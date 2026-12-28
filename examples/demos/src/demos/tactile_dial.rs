@@ -35,8 +35,7 @@ const SLIDER_REST_H: f32 = 14.0;
 const SLIDER_ACTIVE_H: f32 = 24.0;
 const MONO_FONT: &str = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 type BoxRect = (f32, f32, f32, f32);
-#[inline] const fn rgb(r: u8, g: u8, b: u8) -> ColorRgba { ColorRgba::rgb(r, g, b) }
-#[inline] const fn rgba(r: u8, g: u8, b: u8, a: u8) -> ColorRgba { ColorRgba::rgba(r, g, b, a) }
+use super::{rgb, rgba};
 #[inline] fn grad(a: ColorRgba, b: ColorRgba) -> [GradientStop; 2] { [GradientStop::new(0.0, a), GradientStop::new(1.0, b)] }
 
 #[derive(Clone, Copy)]

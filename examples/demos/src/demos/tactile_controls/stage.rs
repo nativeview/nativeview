@@ -1,6 +1,7 @@
 //! Shared studio lighting, camera elevation, polarity, accent, interaction springs, and haptics
 //! context for the procedural tactile hardware controls.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -8,7 +9,9 @@ use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_haptics::{HapticsService, ImpactStyle, InteractionHaptic};
 use nativeview_motion::value::{MotionAnimation, use_animated_signal, with_spring, with_timing};
 use nativeview_motion::{EasingCurve, SpringSpec};
-use nativeview_reactive::{LocalSignal, ReadSignal, provide_context, try_use_context, untrack};
+use nativeview_reactive::{
+    LocalSignal, ReadSignal, create_effect, provide_context, try_use_context, untrack,
+};
 use nativeview_shader::{NodeShaderExt, ShaderView};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
@@ -284,6 +287,15 @@ fn build_stage_state(
     });
 
     let dark_target = LocalSignal::new(init_dark);
+    if initial_dark.is_none() {
+        let last_ambient = Cell::new(init_dark);
+        create_effect(move || {
+            let ambient_dark = use_theme().is_dark();
+            if ambient_dark != last_ambient.replace(ambient_dark) {
+                dark_target.set(ambient_dark);
+            }
+        });
+    }
     let dark_mix = use_animated_signal(init_dark_f, move || {
         stage_spring_anim(
             reduced_override,
@@ -493,27 +505,39 @@ impl Default for TactileInteraction {
 
 /// Single seam binding procedural tactile shader parameters onto a non-clipped shader canvas.
 ///
-/// Keeping uniform emission behind one helper allows Slice 2 (`NvParamOverride` zero-rerender
-/// `MotionValue` -> shader uniform binding) to swap in at one point without rewriting any control.
+/// Every tactile control routes through [`tactile_shader_layer`] or [`tactile_shader_layer_styled`]
+/// so Slice 2 (`NvParamOverride` zero-rerender `MotionValue` -> shader uniform binding) swaps in
+/// at one point across all 6 controls.
 #[must_use]
 pub fn tactile_shader_layer(
     test_id: &'static str,
     build_view: impl Fn() -> ShaderView + 'static,
 ) -> Node {
+    tactile_shader_layer_styled(test_id, build_view, || {
+        TypedStyle::new()
+            .position_absolute()
+            .inset_top_px(0.0)
+            .inset_right_px(0.0)
+            .inset_bottom_px(0.0)
+            .inset_left_px(0.0)
+            .overflow(Overflow::Visible)
+            .pointer_events_none()
+    })
+}
+
+/// Variant of [`tactile_shader_layer`] accepting a custom style closure (e.g. fader shadow bleed
+/// or RTL horizontal mirror) while preserving the single shader-binding seam.
+#[must_use]
+pub fn tactile_shader_layer_styled(
+    test_id: &'static str,
+    build_view: impl Fn() -> ShaderView + 'static,
+    build_style: impl Fn() -> TypedStyle + 'static,
+) -> Node {
     Node::new()
         .test_id(test_id)
         .aria(AriaProps::new().hidden(true))
         .shader(build_view)
-        .style(
-            TypedStyle::new()
-                .position_absolute()
-                .inset_top_px(0.0)
-                .inset_right_px(0.0)
-                .inset_bottom_px(0.0)
-                .inset_left_px(0.0)
-                .overflow(Overflow::Visible)
-                .pointer_events_none(),
-        )
+        .style(build_style)
 }
 
 /// Attaches a crisp layout-neutral `:focus-visible` outline in the active studio accent color.
@@ -553,23 +577,7 @@ pub(crate) fn format_range_value_text(value: f64, min: f64, max: f64, step: f64)
     }
 }
 
-/// Linearly interpolates two RGBA colors by `t` in `[0.0, 1.0]`.
-#[inline]
-#[must_use]
-pub fn lerp_color(a: ColorRgba, b: ColorRgba, t: f32) -> ColorRgba {
-    let k = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 };
-    let mix = |x: u8, y: u8| -> u8 {
-        (f32::from(x) + (f32::from(y) - f32::from(x)) * k)
-            .round()
-            .clamp(0.0, 255.0) as u8
-    };
-    ColorRgba::rgba(
-        mix(a.r, b.r),
-        mix(a.g, b.g),
-        mix(a.b, b.b),
-        mix(a.a, b.a),
-    )
-}
+pub use crate::demos::motion_catalog::palette::lerp_color;
 
 /// Triggers a selection-tick haptic when an imperative [`HapticsService`] is present in context.
 #[inline]

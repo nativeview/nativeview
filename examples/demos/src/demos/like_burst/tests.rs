@@ -355,7 +355,7 @@ fn keyboard_l_launches_flight_and_reel_switching_resets_inflight_hearts() {
     assert_eq!(h.active_flight_slot_count(), 1);
     h.advance_ms(spec.landing_ms() + 1);
     assert!(is_pressed(&h.surface, "like-burst-like-btn"));
-    h.advance_ms(spec.arrival_fade_ms + 2);
+    h.advance_ms(spec.arrival_fade_ms.raw() + 2);
     assert_eq!(h.active_flight_slot_count(), 0, "first flight returns to 0 Hz idle after dissolve");
 
     // Launch another flight and switch to next reel mid-flight -> resets in-flight hearts cleanly!
@@ -388,7 +388,8 @@ fn reduced_motion_commits_calmly_without_flying_translation() {
 
     h.double_tap_media(170.0, 250.0);
     let spec = TargetFlightSpec::pop_and_fly();
-    let fade_in = (spec.reduced_motion_ms / 4).max(40).min(spec.reduced_motion_ms);
+    let fade_in =
+        (spec.reduced_motion_ms.raw() / 4).max(40).min(spec.reduced_motion_ms.raw());
 
     // Commits promptly at fade_in without waiting for full spatial flight (`landing_ms`).
     h.advance_ms(fade_in + 2);
@@ -398,7 +399,7 @@ fn reduced_motion_commits_calmly_without_flying_translation() {
     );
 
     // Settles cleanly back to 0 Hz idle after `reduced_motion_ms`.
-    h.advance_ms(spec.reduced_motion_ms);
+    h.advance_ms(spec.reduced_motion_ms.raw());
     assert_eq!(h.active_flight_slot_count(), 0);
 }
 

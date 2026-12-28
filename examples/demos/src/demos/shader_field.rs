@@ -252,14 +252,9 @@ fn active_motion_preference() -> MotionPreference {
 }
 
 #[inline]
-fn full_bleed() -> TypedStyle {
-    TypedStyle::new().position_absolute().inset_top_px(0.0).inset_left_px(0.0).width_pct(100.0).height_pct(100.0)
-}
-
-#[inline]
 fn radial_bloom(cx: f32, cy: f32, radius: f32, stops: [(f32, ColorRgba); 3]) -> Node {
     let vec = stops.into_iter().map(|(o, c)| GradientStop::new(o, c)).collect::<Vec<_>>();
-    Node::new().style(full_bleed().radial_gradient(cx, cy, radius, vec))
+    Node::new().style(TypedStyle::full_bleed().radial_gradient(cx, cy, radius, vec))
 }
 
 #[inline]
@@ -521,7 +516,7 @@ pub fn view() -> AnyView {
                     ShaderView::custom(shader_source.clone())
                         .uniforms(uniforms).animate(true).paused(pref == MotionPreference::Reduce)
                 })
-                .style(full_bleed().pointer_events_none()),
+                .style(TypedStyle::full_bleed().pointer_events_none()),
             Node::new()
                 .motion_x(halo_x).motion_y(halo_y).motion_scale(halo_scale).motion_opacity(halo_opacity)
                 .style(

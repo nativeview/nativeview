@@ -47,7 +47,7 @@ const ACCENT_BLUE: ColorRgba = ColorRgba::rgb(0x25, 0x63, 0xEB);
 
 /// Resting snap positions of the draggable bottom sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SheetDetent {
+pub enum FluidSheetDetent {
     /// Compact resting bar (~18% stage height) exposing the grabber and quick detent pills.
     Peek = 0,
     /// Mid-height boarding details card (~54% stage height).
@@ -56,7 +56,7 @@ pub enum SheetDetent {
     Full = 2,
 }
 
-impl SheetDetent {
+impl FluidSheetDetent {
     /// All detents ordered from lowest to highest.
     pub const ALL: [Self; 3] = [Self::Peek, Self::Half, Self::Full];
     /// Display label for quick-jump detent pills.
@@ -79,14 +79,14 @@ pub(crate) fn detent_heights(stage_h: f32) -> (f32, f32, f32) {
 }
 
 #[must_use]
-pub(crate) fn detent_translate_y(detent: SheetDetent, stage_h: f32) -> f32 {
+pub(crate) fn detent_translate_y(detent: FluidSheetDetent, stage_h: f32) -> f32 {
     let (peek_h, half_h, full_h) = detent_heights(stage_h);
-    match detent { SheetDetent::Full => 0.0, SheetDetent::Half => (full_h - half_h).max(0.0), SheetDetent::Peek => (full_h - peek_h).max(0.0) }
+    match detent { FluidSheetDetent::Full => 0.0, FluidSheetDetent::Half => (full_h - half_h).max(0.0), FluidSheetDetent::Peek => (full_h - peek_h).max(0.0) }
 }
 
 #[must_use]
 pub(crate) fn apply_sheet_rubber_band(raw_y: f32, stage_h: f32) -> f32 {
-    let (max_y, vp) = (detent_translate_y(SheetDetent::Peek, stage_h), (stage_h * 0.35).max(160.0));
+    let (max_y, vp) = (detent_translate_y(FluidSheetDetent::Peek, stage_h), (stage_h * 0.35).max(160.0));
     if raw_y < 0.0 { RubberBandSpec::APPLE.forward(raw_y, vp).max(-MAX_TOP_OVERDRAG) }
     else if raw_y > max_y { max_y + RubberBandSpec::APPLE.forward(raw_y - max_y, vp).min(MAX_BOTTOM_OVERDRAG) }
     else { raw_y }
@@ -94,7 +94,7 @@ pub(crate) fn apply_sheet_rubber_band(raw_y: f32, stage_h: f32) -> f32 {
 
 #[must_use]
 pub(crate) fn invert_sheet_rubber_band(visual_y: f32, stage_h: f32) -> f32 {
-    let (max_y, vp) = (detent_translate_y(SheetDetent::Peek, stage_h), (stage_h * 0.35).max(160.0));
+    let (max_y, vp) = (detent_translate_y(FluidSheetDetent::Peek, stage_h), (stage_h * 0.35).max(160.0));
     if visual_y < 0.0 { RubberBandSpec::APPLE.inverse(visual_y, vp) }
     else if visual_y > max_y { max_y + RubberBandSpec::APPLE.inverse(visual_y - max_y, vp) }
     else { visual_y }
@@ -102,38 +102,38 @@ pub(crate) fn invert_sheet_rubber_band(visual_y: f32, stage_h: f32) -> f32 {
 
 #[must_use]
 pub(crate) fn sheet_progress(y: f32, stage_h: f32) -> f32 {
-    let max_y = detent_translate_y(SheetDetent::Peek, stage_h);
+    let max_y = detent_translate_y(FluidSheetDetent::Peek, stage_h);
     if max_y <= 1e-3 { 0.0 } else { (1.0 - y / max_y).clamp(0.0, 1.0) }
 }
 
 #[inline] fn scrim_alpha_for_y(y: f32, stage_h: f32) -> f32 { sheet_progress(y, stage_h) * MAX_SCRIM_ALPHA }
 #[inline] fn stage_scale_for_y(y: f32, stage_h: f32) -> f32 { 1.0 - ((sheet_progress(y, stage_h) - 0.45) / 0.55).clamp(0.0, 1.0) * (1.0 - MIN_STAGE_SCALE) }
-fn nearest_detent_for_y(y: f32, stage_h: f32) -> SheetDetent {
-    SheetDetent::ALL.into_iter().min_by(|&a, &b| (y - detent_translate_y(a, stage_h)).abs().total_cmp(&(y - detent_translate_y(b, stage_h)).abs())).unwrap_or(SheetDetent::Peek)
+fn nearest_detent_for_y(y: f32, stage_h: f32) -> FluidSheetDetent {
+    FluidSheetDetent::ALL.into_iter().min_by(|&a, &b| (y - detent_translate_y(a, stage_h)).abs().total_cmp(&(y - detent_translate_y(b, stage_h)).abs())).unwrap_or(FluidSheetDetent::Peek)
 }
 
 #[must_use]
-pub(crate) fn select_target_detent(current_y: f32, velocity_y: f32, start_detent: SheetDetent, stage_h: f32) -> SheetDetent {
+pub(crate) fn select_target_detent(current_y: f32, velocity_y: f32, start_detent: FluidSheetDetent, stage_h: f32) -> FluidSheetDetent {
     let v = if velocity_y.is_finite() { velocity_y } else { 0.0 };
     let projected = nearest_detent_for_y(current_y + v * VELOCITY_PROJECTION_S, stage_h);
-    if v <= -FAST_FLICK_VELOCITY { SheetDetent::Full }
-    else if v >= FAST_FLICK_VELOCITY { SheetDetent::Peek }
+    if v <= -FAST_FLICK_VELOCITY { FluidSheetDetent::Full }
+    else if v >= FAST_FLICK_VELOCITY { FluidSheetDetent::Peek }
     else if v <= -FLICK_VELOCITY { let s = start_detent.step_up(); if (projected as u8) > (s as u8) { projected } else { s } }
     else if v >= FLICK_VELOCITY { let s = start_detent.step_down(); if (projected as u8) < (s as u8) { projected } else { s } }
     else { projected }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum KeyboardAction { ToggleIsland, CollapseIsland, StepSheet(SheetDetent) }
+pub(crate) enum KeyboardAction { ToggleIsland, CollapseIsland, StepSheet(FluidSheetDetent) }
 
 #[must_use]
-pub(crate) fn handle_stage_key(key: &str, island_expanded: bool, detent: SheetDetent) -> Option<KeyboardAction> {
+pub(crate) fn handle_stage_key(key: &str, island_expanded: bool, detent: FluidSheetDetent) -> Option<KeyboardAction> {
     match key {
         " " | "Spacebar" | "i" | "I" => Some(KeyboardAction::ToggleIsland),
         "Escape" if island_expanded => Some(KeyboardAction::CollapseIsland),
-        "Escape" if detent != SheetDetent::Peek => Some(KeyboardAction::StepSheet(SheetDetent::Peek)),
-        "ArrowUp" if detent != SheetDetent::Full => Some(KeyboardAction::StepSheet(detent.step_up())),
-        "ArrowDown" if detent != SheetDetent::Peek => Some(KeyboardAction::StepSheet(detent.step_down())),
+        "Escape" if detent != FluidSheetDetent::Peek => Some(KeyboardAction::StepSheet(FluidSheetDetent::Peek)),
+        "ArrowUp" if detent != FluidSheetDetent::Full => Some(KeyboardAction::StepSheet(detent.step_up())),
+        "ArrowDown" if detent != FluidSheetDetent::Peek => Some(KeyboardAction::StepSheet(detent.step_down())),
         _ => None,
     }
 }
@@ -152,10 +152,10 @@ fn interactive_btn(a11y: &'static str, stop_ptr: bool, pressed: Option<Rc<dyn Fn
     n
 }
 
-struct DragSession { pointer_id: Option<u32>, start_pointer_y: f32, last_pointer_y: f32, start_raw_y: f32, start_detent: SheetDetent, tracker: VelocityTracker }
+struct DragSession { pointer_id: Option<u32>, start_pointer_y: f32, last_pointer_y: f32, start_raw_y: f32, start_detent: FluidSheetDetent, tracker: VelocityTracker }
 impl Default for DragSession {
     fn default() -> Self {
-        Self { pointer_id: None, start_pointer_y: 0.0, last_pointer_y: 0.0, start_raw_y: 0.0, start_detent: SheetDetent::Peek, tracker: VelocityTracker::new(VelocityTrackerConfig::DRAG) }
+        Self { pointer_id: None, start_pointer_y: 0.0, last_pointer_y: 0.0, start_raw_y: 0.0, start_detent: FluidSheetDetent::Peek, tracker: VelocityTracker::new(VelocityTrackerConfig::DRAG) }
     }
 }
 
@@ -203,7 +203,7 @@ pub fn view() -> AnyView {
 
     let island_expanded = LocalSignal::new(false);
     let island_muted = LocalSignal::new(false);
-    let detent = LocalSignal::new(SheetDetent::Peek);
+    let detent = LocalSignal::new(FluidSheetDetent::Peek);
     let is_dragging = LocalSignal::new(false);
     let upgraded_seat = LocalSignal::new(false);
     let perks = LocalSignal::new([true, false, false]);
@@ -213,18 +213,18 @@ pub fn view() -> AnyView {
     let expanded_op = use_derived_scalar(island_morph, ScalarMapping::interpolate(&[0.25, 0.95], &[0.0, 1.0], Extrapolation::Clamp));
     let expanded_sc = use_derived_scalar(island_morph, ScalarMapping::interpolate(&[0.0, 1.0], &[0.94, 1.0], Extrapolation::Clamp));
 
-    let sheet_y = use_motion_value(detent_translate_y(SheetDetent::Peek, DEFAULT_STAGE.1));
+    let sheet_y = use_motion_value(detent_translate_y(FluidSheetDetent::Peek, DEFAULT_STAGE.1));
     let scrim_op = use_motion_value(0.0);
     let stage_sc = use_motion_value(1.0);
     let drag_session = Rc::new(RefCell::new(DragSession::default()));
 
-    let animate_sheet = move |target: SheetDetent, vel_y: f32| {
-        if target == SheetDetent::Full && untrack(|| island_expanded.get()) {
+    let animate_sheet = move |target: FluidSheetDetent, vel_y: f32| {
+        if target == FluidSheetDetent::Full && untrack(|| island_expanded.get()) {
             island_expanded.set(false);
             island_morph.animate(with_spring(0.0, island_spring()));
         }
         let (_, stage_h) = untrack(stage_size);
-        let max_y = detent_translate_y(SheetDetent::Peek, stage_h).max(1.0);
+        let max_y = detent_translate_y(FluidSheetDetent::Peek, stage_h).max(1.0);
         let (ty, sp) = (detent_translate_y(target, stage_h), sheet_spring());
         detent.set(target);
         sheet_y.animate(with_spring(ty, sp).with_velocity(vel_y));
@@ -233,8 +233,8 @@ pub fn view() -> AnyView {
     };
 
     let set_island = move |next: bool| {
-        if next && untrack(|| detent.get()) == SheetDetent::Full {
-            animate_sheet(SheetDetent::Half, 0.0);
+        if next && untrack(|| detent.get()) == FluidSheetDetent::Full {
+            animate_sheet(FluidSheetDetent::Half, 0.0);
         }
         island_expanded.set(next);
         island_morph.animate(with_spring(if next { 1.0 } else { 0.0 }, island_spring()));
@@ -353,7 +353,7 @@ pub fn view() -> AnyView {
             Node::new().style(TypedStyle::row().gap(10.0)).children((
                 action_card("Toggle Live Activity", "Live Activity", move || if island_expanded.get() { "Expanded" } else { "Compact" }, false, move || set_island(!untrack(|| island_expanded.get()))),
                 action_card("Open boarding details", "Open boarding details", move || detent.get().label(), true, move || {
-                    let next = match untrack(|| detent.get()) { SheetDetent::Peek => SheetDetent::Half, SheetDetent::Half => SheetDetent::Full, SheetDetent::Full => SheetDetent::Half };
+                    let next = match untrack(|| detent.get()) { FluidSheetDetent::Peek => FluidSheetDetent::Half, FluidSheetDetent::Half => FluidSheetDetent::Full, FluidSheetDetent::Full => FluidSheetDetent::Half };
                     animate_sheet(next, 0.0);
                 }),
             )),
@@ -362,11 +362,11 @@ pub fn view() -> AnyView {
     let scrim = Node::new().test_id("fluid-sheet-scrim").motion_opacity(scrim_op).z_index(Some(10))
         .on_press(move |_| {
             if untrack(|| island_expanded.get()) { set_island(false); }
-            animate_sheet(SheetDetent::Peek, 0.0);
+            animate_sheet(FluidSheetDetent::Peek, 0.0);
         })
         .style(move || {
             let mut s = TypedStyle::new().position_absolute().inset_top_px(0.0).inset_right_px(0.0).inset_bottom_px(0.0).inset_left_px(0.0).bg(ColorRgba::rgb(0x02, 0x06, 0x17));
-            if detent.get() == SheetDetent::Peek && !is_dragging.get() && !island_expanded.get() { s = s.pointer_events_none(); }
+            if detent.get() == FluidSheetDetent::Peek && !is_dragging.get() && !island_expanded.get() { s = s.pointer_events_none(); }
             s
         });
 
@@ -448,9 +448,9 @@ pub fn view() -> AnyView {
                 Node::new().style(TypedStyle::row().width_pct(100.0).align_items(FlexAlign::Center).justify_content(FlexJustify::SpaceBetween)).children((
                     Text("Boarding Details").style(move || TypedStyle::new().font_size(15.5).font_weight(700).color(use_theme().text.primary)),
                     Node::new().style(TypedStyle::row().gap(6.0)).children((
-                        detent_pill(SheetDetent::Peek, detent, animate_sheet),
-                        detent_pill(SheetDetent::Half, detent, animate_sheet),
-                        detent_pill(SheetDetent::Full, detent, animate_sheet),
+                        detent_pill(FluidSheetDetent::Peek, detent, animate_sheet),
+                        detent_pill(FluidSheetDetent::Half, detent, animate_sheet),
+                        detent_pill(FluidSheetDetent::Full, detent, animate_sheet),
                     )),
                 )),
             )),
@@ -543,7 +543,7 @@ fn action_card(a11y: &'static str, title: &'static str, subtitle: impl Fn() -> &
             }),
         ))
 }
-fn detent_pill(target: SheetDetent, active: LocalSignal<SheetDetent>, go: impl Fn(SheetDetent, f32) + Copy + 'static) -> Node {
+fn detent_pill(target: FluidSheetDetent, active: LocalSignal<FluidSheetDetent>, go: impl Fn(FluidSheetDetent, f32) + Copy + 'static) -> Node {
     interactive_btn(target.label(), true, Some(Rc::new(move || active.get() == target)), move || go(target, 0.0))
         .style(move || {
             let t = use_theme();
@@ -594,20 +594,20 @@ mod tests {
     #[test]
     fn velocity_projected_detent_selection_handles_flicks_and_slow_snaps() {
         let h = 844.0;
-        let (peek_y, half_y) = (detent_translate_y(SheetDetent::Peek, h), detent_translate_y(SheetDetent::Half, h));
-        assert_eq!(select_target_detent(peek_y - 12.0, -700.0, SheetDetent::Peek, h), SheetDetent::Half);
-        assert_eq!(select_target_detent(peek_y - 12.0, -1600.0, SheetDetent::Peek, h), SheetDetent::Full);
-        assert_eq!(select_target_detent(12.0, 700.0, SheetDetent::Full, h), SheetDetent::Half);
-        assert_eq!(select_target_detent(12.0, 1600.0, SheetDetent::Full, h), SheetDetent::Peek);
-        assert_eq!(select_target_detent(half_y + 20.0, 0.0, SheetDetent::Peek, h), SheetDetent::Half);
-        assert_eq!(select_target_detent(peek_y - 25.0, 0.0, SheetDetent::Peek, h), SheetDetent::Peek);
-        assert_eq!(select_target_detent(-40.0, 0.0, SheetDetent::Full, h), SheetDetent::Full);
+        let (peek_y, half_y) = (detent_translate_y(FluidSheetDetent::Peek, h), detent_translate_y(FluidSheetDetent::Half, h));
+        assert_eq!(select_target_detent(peek_y - 12.0, -700.0, FluidSheetDetent::Peek, h), FluidSheetDetent::Half);
+        assert_eq!(select_target_detent(peek_y - 12.0, -1600.0, FluidSheetDetent::Peek, h), FluidSheetDetent::Full);
+        assert_eq!(select_target_detent(12.0, 700.0, FluidSheetDetent::Full, h), FluidSheetDetent::Half);
+        assert_eq!(select_target_detent(12.0, 1600.0, FluidSheetDetent::Full, h), FluidSheetDetent::Peek);
+        assert_eq!(select_target_detent(half_y + 20.0, 0.0, FluidSheetDetent::Peek, h), FluidSheetDetent::Half);
+        assert_eq!(select_target_detent(peek_y - 25.0, 0.0, FluidSheetDetent::Peek, h), FluidSheetDetent::Peek);
+        assert_eq!(select_target_detent(-40.0, 0.0, FluidSheetDetent::Full, h), FluidSheetDetent::Full);
     }
 
     #[test]
     fn rubber_band_overdrag_is_damped_bounded_and_invertible() {
         for h in [320.0, 520.0, 844.0] {
-            let max_y = detent_translate_y(SheetDetent::Peek, h);
+            let max_y = detent_translate_y(FluidSheetDetent::Peek, h);
             let mid = max_y * 0.5;
             assert!((apply_sheet_rubber_band(mid, h) - mid).abs() < 1e-4);
             let top = apply_sheet_rubber_band(-120.0, h);
@@ -621,13 +621,13 @@ mod tests {
 
     #[test]
     fn island_toggle_and_keyboard_shortcuts_coordinate_cleanly() {
-        assert_eq!(handle_stage_key(" ", false, SheetDetent::Peek), Some(KeyboardAction::ToggleIsland));
-        assert_eq!(handle_stage_key("i", true, SheetDetent::Half), Some(KeyboardAction::ToggleIsland));
-        assert_eq!(handle_stage_key("Escape", true, SheetDetent::Full), Some(KeyboardAction::CollapseIsland));
-        assert_eq!(handle_stage_key("Escape", false, SheetDetent::Full), Some(KeyboardAction::StepSheet(SheetDetent::Peek)));
-        assert_eq!(handle_stage_key("Escape", false, SheetDetent::Peek), None);
-        assert_eq!(handle_stage_key("ArrowUp", false, SheetDetent::Peek), Some(KeyboardAction::StepSheet(SheetDetent::Half)));
-        assert_eq!(handle_stage_key("ArrowDown", false, SheetDetent::Half), Some(KeyboardAction::StepSheet(SheetDetent::Peek)));
+        assert_eq!(handle_stage_key(" ", false, FluidSheetDetent::Peek), Some(KeyboardAction::ToggleIsland));
+        assert_eq!(handle_stage_key("i", true, FluidSheetDetent::Half), Some(KeyboardAction::ToggleIsland));
+        assert_eq!(handle_stage_key("Escape", true, FluidSheetDetent::Full), Some(KeyboardAction::CollapseIsland));
+        assert_eq!(handle_stage_key("Escape", false, FluidSheetDetent::Full), Some(KeyboardAction::StepSheet(FluidSheetDetent::Peek)));
+        assert_eq!(handle_stage_key("Escape", false, FluidSheetDetent::Peek), None);
+        assert_eq!(handle_stage_key("ArrowUp", false, FluidSheetDetent::Peek), Some(KeyboardAction::StepSheet(FluidSheetDetent::Half)));
+        assert_eq!(handle_stage_key("ArrowDown", false, FluidSheetDetent::Half), Some(KeyboardAction::StepSheet(FluidSheetDetent::Peek)));
     }
 
     #[test]

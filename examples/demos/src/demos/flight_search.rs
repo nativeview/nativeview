@@ -124,10 +124,6 @@ fn header_count_label(query: &str, count: usize) -> String {
     if query.is_empty() { format!("{} cities", CITIES.len()) } else if count == 1 { "1 match".to_owned() } else { format!("{count} matches") }
 }
 
-fn abs_fill() -> TypedStyle {
-    TypedStyle::new().position_absolute().inset_top_px(0.0).inset_right_px(0.0).inset_bottom_px(0.0).inset_left_px(0.0)
-}
-
 fn label_style(size: f32, weight: u16, color: ColorRgba) -> TypedStyle {
     TypedStyle::new().font_size(size).font_weight(weight).color(color).white_space(WhiteSpace::NoWrap)
 }
@@ -421,7 +417,7 @@ fn build_detail_overlay(
         .style(move || {
             let m = m_root();
             let reveal = ((detail_t.get().clamp(0.0, 1.0) - 0.25) / 0.75).clamp(0.0, 1.0);
-            abs_fill().flex_col().padding_xy(m.pad_x, m.pad_top).gap(if m.h < 360.0 { 8.0 } else { 14.0 }).clip_path(portal_inset().to_box_shape()).opacity(reveal)
+            TypedStyle::abs_fill().flex_col().padding_xy(m.pad_x, m.pad_top).gap(if m.h < 360.0 { 8.0 } else { 14.0 }).clip_path(portal_inset().to_box_shape()).opacity(reveal)
                 .pointer_events(if state.selected_city.get().is_some() { PointerEvents::Auto } else { PointerEvents::None })
         })
         .children((back_btn, price_block, chart, cta_btn)).into_any_view()

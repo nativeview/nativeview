@@ -169,10 +169,6 @@ fn depth_layer_metrics(depth: usize, abs_dx: f32) -> (f32, f32, f32) {
     (y0 + (y1 - y0) * t, s0 + (s1 - s0) * t, o0 + (o1 - o0) * t)
 }
 
-fn fill_abs() -> TypedStyle {
-    TypedStyle::new().position_absolute().inset_top_px(0.0).inset_right_px(0.0).inset_bottom_px(0.0).inset_left_px(0.0)
-}
-
 fn set_or_spring(mv: MotionValue<f32>, target: f32, velocity: f32, spec: SpringSpec, reduced: bool) {
     if reduced { mv.set(target); } else { mv.animate(with_spring(target, spec).with_velocity(velocity)); }
 }
@@ -231,13 +227,13 @@ fn motif_layers(card: &CardSpec) -> AnyView {
             .radial_gradient(0.5, 0.5, 0.95, vec![GradientStop::new(0.0, card.glow), GradientStop::new(0.55, card.glow.with_alpha(52)), GradientStop::new(1.0, card.glow.with_alpha(0))]),
     );
     let geo: AnyView = match card.motif {
-        ArchMotif::Pavilion => Node::new().style(fill_abs().pointer_events_none()).children((
+        ArchMotif::Pavilion => Node::new().style(TypedStyle::abs_fill().pointer_events_none()).children((
             Node::new().style(abs().inset_bottom_px(124.0).inset_left_px(22.0).inset_right_px(22.0).height_px(8.0).radius(2.0).bg(dark)),
             Node::new().style(abs().inset_bottom_px(108.0).inset_left_px(38.0).inset_right_px(38.0).height_px(4.0).bg(line)),
             Node::new().style(abs().inset_bottom_px(0.0).inset_left_px(56.0).width_px(10.0).height_px(124.0).bg(dark)),
             Node::new().style(abs().inset_bottom_px(0.0).inset_right_px(56.0).width_px(10.0).height_px(124.0).bg(dark)),
         )).into_any_view(),
-        ArchMotif::Ridge => Node::new().style(fill_abs().pointer_events_none()).children((
+        ArchMotif::Ridge => Node::new().style(TypedStyle::abs_fill().pointer_events_none()).children((
             Node::new().style(abs().inset_bottom_px(-24.0).inset_left_px(-20.0).width_px(176.0).height_px(176.0).rotate(45.0).bg(soft)),
             Node::new().style(abs().inset_bottom_px(-36.0).inset_right_px(-14.0).width_px(210.0).height_px(210.0).rotate(45.0).bg(dark)),
         )).into_any_view(),
@@ -247,17 +243,17 @@ fn motif_layers(card: &CardSpec) -> AnyView {
         ArchMotif::Courtyard => Node::new()
             .style(TypedStyle::row().position_absolute().inset_bottom_px(0.0).inset_left_px(0.0).inset_right_px(0.0).justify_content(FlexJustify::Center).pointer_events_none())
             .child(Node::new().style(TypedStyle::new().width_px(148.0).height_px(178.0).rounded_top(90.0).bg(dark).border(1.0, line))).into_any_view(),
-        ArchMotif::Cliffside => Node::new().style(fill_abs().pointer_events_none()).children((
+        ArchMotif::Cliffside => Node::new().style(TypedStyle::abs_fill().pointer_events_none()).children((
             Node::new().style(abs().inset_bottom_px(0.0).inset_left_px(0.0).width_pct(74.0).height_px(122.0).rounded_se(26.0).bg(dark)),
             Node::new().style(abs().inset_bottom_px(0.0).inset_left_px(0.0).width_pct(52.0).height_px(164.0).rounded_se(22.0).bg(soft)),
             Node::new().style(abs().inset_bottom_px(76.0).inset_left_px(0.0).inset_right_px(0.0).height_px(1.0).bg(line)),
         )).into_any_view(),
     };
-    Node::new().style(fill_abs().pointer_events_none()).children((orb, geo)).into_any_view()
+    Node::new().style(TypedStyle::abs_fill().pointer_events_none()).children((orb, geo)).into_any_view()
 }
 
 fn art_surface(card: &CardSpec, compact: bool, show_caption: bool) -> Node {
-    let scrim = Node::new().style(fill_abs().pointer_events_none().linear_gradient(180.0, vec![
+    let scrim = Node::new().style(TypedStyle::abs_fill().pointer_events_none().linear_gradient(180.0, vec![
         GradientStop::new(0.0, ColorRgba::rgba(0x0B, 0x0F, 0x1A, 38)),
         GradientStop::new(0.52, ColorRgba::rgba(0x0B, 0x0F, 0x1A, 12)),
         GradientStop::new(1.0, ColorRgba::rgba(0x09, 0x0D, 0x16, 206)),
@@ -523,7 +519,7 @@ pub fn view() -> AnyView {
             move |_, ny, tr| if should_dismiss_detail(ny, tr.vy) { close_detail(); } else { set_or_spring(detail_y, 0.0, tr.vy, SpringSpec::snappy(), reduced_now()); },
             move || set_or_spring(detail_y, 0.0, 0.0, SpringSpec::snappy(), reduced_now()),
         )
-        .style(move || fill_abs().flex_col().z_index(20).overflow_clip().touch_action(TouchAction::empty()).bg(use_theme().surface.base))
+        .style(move || TypedStyle::abs_fill().flex_col().z_index(20).overflow_clip().touch_action(TouchAction::empty()).bg(use_theme().surface.base))
         .children((
             Node::new().style(move || TypedStyle::new().position_relative().width_pct(100.0).height_pct(if metrics_now().compact { 38.0 } else { 48.0 }).min_height_px(if metrics_now().compact { 92.0 } else { 164.0 })).children((
                 art_surface(card, false, false).layout().layout_id_with(card.id, hero_cfg).layout_spring(hero_spring),

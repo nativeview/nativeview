@@ -10,7 +10,7 @@ mod date_controls;
 mod live_media;
 mod mug_timer;
 mod nav_card;
-mod palette;
+pub(crate) mod palette;
 mod playful;
 mod revenue_voice;
 mod shared;

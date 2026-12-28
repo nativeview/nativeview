@@ -14,7 +14,7 @@ use nativeview_primitives::widgets::rotary_dial::{
     AngularDragPhase, AngularDragSample, Root as RotaryDialRoot, RotaryDialMapping,
     use_rotary_dial,
 };
-use nativeview_reactive::{Callback, LocalSignal, Memo, untrack};
+use nativeview_reactive::{Callback, CopyProp, LocalSignal, Memo, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::{Overflow, UserSelect};
@@ -118,19 +118,21 @@ fn build_rotary_modifiers(
     mods
 }
 
-/// Interactive 3D knurled aluminum rotary knob composing `rotary_dial::Root` with
-/// [`KnurledKnobParams`].
-#[component]
 #[allow(clippy::too_many_arguments)]
-pub fn KnurledKnob(
-    #[prop(default = 72.0)] default_value: f64,
-    #[prop(default = 0.0)] min: Prop<f64>,
-    #[prop(default = 100.0)] max: Prop<f64>,
-    #[prop(default = 1.0)] step: Prop<f64>,
-    #[prop(default = 210.0)] size_px: Prop<f32>,
-    #[prop(default)] test_id: OptTextProp,
-    #[prop(default)] accessibility_label: OptTextProp,
-    #[prop(optional, strip_option, into)] on_value_change: Option<Callback<f64>>,
+fn build_tactile_rotary_control(
+    default_value: f64,
+    min: Prop<f64>,
+    max: Prop<f64>,
+    step: Prop<f64>,
+    size_px: Prop<f32>,
+    page_steps: i32,
+    detent_count: u32,
+    default_a11y_label: &'static str,
+    test_id: OptTextProp,
+    accessibility_label: OptTextProp,
+    on_value_change: Option<Callback<f64>>,
+    format_value: impl Fn(f64, f64, f64, f64) -> String + 'static,
+    build_visuals: impl FnOnce(TactileInteraction, CopyProp<f32>) -> AnyView,
 ) -> impl View {
     let stage = use_tactile_stage();
     let min_copy = min.into_copy();
@@ -155,29 +157,27 @@ pub fn KnurledKnob(
     let overscroll_for_cb = Rc::clone(&was_overscrolled);
 
     let mods = build_rotary_modifiers(interaction, at_boundary);
-    let visuals = KnurledKnobVisuals::builder().interaction(interaction).build();
+    let visuals = build_visuals(interaction, size_copy);
 
     RotaryDialRoot::builder()
         .default_value(default_value)
         .min(min_copy)
         .max(max_copy)
         .step(step_copy)
-        .page_steps(10)
+        .page_steps(page_steps)
         .start_angle_rad(TACTILE_KNOB_START_ANGLE_RAD)
         .sweep_angle_rad(TACTILE_KNOB_SWEEP_ANGLE_RAD)
-        .detent_count(Some(KNOB_DETENTS))
+        .detent_count(Some(detent_count))
         .rubber_band(true)
         .inertia(true)
         .reduced_motion(move || stage.reduced_motion_override())
         .fallback_size(size_copy)
         .test_id(test_id)
         .accessibility_label(OptTextProp::Derived(Box::new(move || {
-            a11y_copy
-                .get()
-                .or(Some(Cow::Borrowed("Knurled rotary knob")))
+            a11y_copy.get().or(Some(Cow::Borrowed(default_a11y_label)))
         })))
         .value_text(OptTextProp::Derived(Box::new(move || {
-            Some(Cow::Owned(format_range_value_text(
+            Some(Cow::Owned(format_value(
                 current_val.get(),
                 min_copy.get(),
                 max_copy.get(),
@@ -211,8 +211,39 @@ pub fn KnurledKnob(
             ))
         })
         .with(mods)
-        .children(AnyView::new(visuals))
+        .children(visuals)
         .build()
+}
+
+/// Interactive 3D knurled aluminum rotary knob composing `rotary_dial::Root` with
+/// [`KnurledKnobParams`].
+#[component]
+#[allow(clippy::too_many_arguments)]
+pub fn KnurledKnob(
+    #[prop(default = 72.0)] default_value: f64,
+    #[prop(default = 0.0)] min: Prop<f64>,
+    #[prop(default = 100.0)] max: Prop<f64>,
+    #[prop(default = 1.0)] step: Prop<f64>,
+    #[prop(default = 210.0)] size_px: Prop<f32>,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] accessibility_label: OptTextProp,
+    #[prop(optional, strip_option, into)] on_value_change: Option<Callback<f64>>,
+) -> impl View {
+    build_tactile_rotary_control(
+        default_value,
+        min,
+        max,
+        step,
+        size_px,
+        10,
+        KNOB_DETENTS,
+        "Knurled rotary knob",
+        test_id,
+        accessibility_label,
+        on_value_change,
+        format_range_value_text,
+        |interaction, _| AnyView::new(KnurledKnobVisuals::builder().interaction(interaction).build()),
+    )
 }
 
 #[component]
@@ -248,85 +279,28 @@ pub fn ThermostatDial(
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(optional, strip_option, into)] on_value_change: Option<Callback<f64>>,
 ) -> impl View {
-    let stage = use_tactile_stage();
-    let min_copy = min.into_copy();
-    let max_copy = max.into_copy();
-    let step_copy = step.into_copy();
-    let size_copy = size_px.into_copy();
-    let a11y_copy = accessibility_label.into_copy();
-    let init_val = untrack(|| {
-        RotaryDialMapping {
-            min: min_copy.get(),
-            max: max_copy.get(),
-            step: step_copy.get(),
-            ..RotaryDialMapping::default()
-        }
-        .quantize(default_value)
-    });
-    let current_temp = LocalSignal::new(init_val);
-    let at_boundary = LocalSignal::new(false);
-    let dragging = LocalSignal::new(false);
-    let interaction = TactileInteraction::for_stage(stage);
-    let was_overscrolled = Rc::new(Cell::new(false));
-    let overscroll_for_cb = Rc::clone(&was_overscrolled);
-
-    let mods = build_rotary_modifiers(interaction, at_boundary);
-    let visuals = ThermostatDialVisuals::builder()
-        .interaction(interaction)
-        .size_px(size_copy)
-        .build();
-
-    RotaryDialRoot::builder()
-        .default_value(default_value)
-        .min(min_copy)
-        .max(max_copy)
-        .step(step_copy)
-        .page_steps(4)
-        .start_angle_rad(TACTILE_KNOB_START_ANGLE_RAD)
-        .sweep_angle_rad(TACTILE_KNOB_SWEEP_ANGLE_RAD)
-        .detent_count(Some(THERMOSTAT_DETENTS))
-        .rubber_band(true)
-        .inertia(true)
-        .reduced_motion(move || stage.reduced_motion_override())
-        .fallback_size(size_copy)
-        .test_id(test_id)
-        .accessibility_label(OptTextProp::Derived(Box::new(move || {
-            a11y_copy
-                .get()
-                .or(Some(Cow::Borrowed("Thermostat temperature dial")))
-        })))
-        .value_text(OptTextProp::Derived(Box::new(move || {
-            Some(Cow::Owned(format!("{}°", current_temp.get().round() as i32)))
-        })))
-        .on_value_change(move |v: f64| {
-            current_temp.set(v);
-            if let Some(cb) = on_value_change {
-                let _ = cb.try_call(v);
-            }
-        })
-        .on_detent(move |_idx: i32| {
-            fire_selection_haptic();
-        })
-        .on_sample(move |sample: AngularDragSample| {
-            dragging.set(sample.phase == AngularDragPhase::Dragging);
-            let over = sample.overscroll_rad.abs() > BOUNDARY_OVERSCROLL_RAD;
-            at_boundary.set(over);
-            if over && !overscroll_for_cb.replace(true) {
-                fire_impact_haptic(ImpactStyle::Medium);
-            } else if !over {
-                overscroll_for_cb.set(false);
-            }
-        })
-        .nv_style(move || {
-            Some(rotary_box_style(
-                size_copy.get(),
-                dragging.get(),
-                stage.target_accent(),
-            ))
-        })
-        .with(mods)
-        .children(AnyView::new(visuals))
-        .build()
+    build_tactile_rotary_control(
+        default_value,
+        min,
+        max,
+        step,
+        size_px,
+        4,
+        THERMOSTAT_DETENTS,
+        "Thermostat temperature dial",
+        test_id,
+        accessibility_label,
+        on_value_change,
+        |v, _, _, _| format!("{}°", v.round() as i32),
+        |interaction, size_copy| {
+            AnyView::new(
+                ThermostatDialVisuals::builder()
+                    .interaction(interaction)
+                    .size_px(size_copy)
+                    .build(),
+            )
+        },
+    )
 }
 
 #[component]

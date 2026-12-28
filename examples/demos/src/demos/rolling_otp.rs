@@ -57,10 +57,8 @@ fn check_icon() -> IconSource {
     IconSource::from_stroked_paths(24.0, 24.0, 2.8, &[CHECK_PATH])
 }
 
-#[inline] const fn rgb(r: u8, g: u8, b: u8) -> ColorRgba { ColorRgba::rgb(r, g, b) }
-#[inline] const fn rgba(r: u8, g: u8, b: u8, a: u8) -> ColorRgba { ColorRgba::rgba(r, g, b, a) }
-#[inline] fn row_center(gap: f32) -> TypedStyle { TypedStyle::row().align_items(FlexAlign::Center).justify_content(FlexJustify::Center).gap(gap) }
-#[inline] fn col_center(gap: f32) -> TypedStyle { TypedStyle::col().align_items(FlexAlign::Center).justify_content(FlexJustify::Center).gap(gap) }
+use super::motion_catalog::palette::{col_center, row_center};
+use super::{rgb, rgba};
 #[inline] fn pal() -> Palette { Palette::of(use_theme().is_dark()) }
 
 #[derive(Clone, Copy)]

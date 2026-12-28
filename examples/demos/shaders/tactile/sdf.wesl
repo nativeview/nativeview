@@ -10,11 +10,7 @@ fn sd_rbox(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
 }
 
 fn sd_capsule2(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
-    let pa = p - a;
-    let ba = b - a;
-    let denom = max(dot(ba, ba), 1e-6);
-    let h = clamp(dot(pa, ba) / denom, 0.0, 1.0);
-    return length(pa - ba * h) - r;
+    return sd_tapered_seg(p, a, b, r, r);
 }
 
 // Horizontal stadium (pill) centered at origin with cap centers at (-half_len, 0) and (+half_len, 0).
@@ -103,52 +99,7 @@ fn intersect_sphere(ro: vec3<f32>, rd: vec3<f32>, center: vec3<f32>, radius: f32
     return vec2<f32>(-b - s, -b + s);
 }
 
-// Analytic closed-form ray intersection with a vertical Z-aligned cylinder centered at `center_xy`
-// with radius `rad`, z in [z_min, z_max].
-// Returns vec2(t_hit, surface_kind): 0.0 = miss, 1.0 = top cap, 2.0 = outer wall.
-fn intersect_cylinder_z(
-    ro: vec3<f32>,
-    rd: vec3<f32>,
-    center_xy: vec2<f32>,
-    rad: f32,
-    z_min: f32,
-    z_max: f32
-) -> vec2<f32> {
-    var best_t: f32 = 1e6;
-    var best_kind: f32 = 0.0;
-
-    // 1. Top cap at z = z_max.
-    let t_top = intersect_plane_z(ro, rd, z_max);
-    if (t_top > 0.0) {
-        let hp = ro.xy + rd.xy * t_top - center_xy;
-        if (length(hp) <= rad) {
-            best_t = t_top;
-            best_kind = 1.0;
-        }
-    }
-
-    // 2. Cylindrical sidewall.
-    let oc = ro.xy - center_xy;
-    let a = dot(rd.xy, rd.xy);
-    if (a > 1e-6) {
-        let b = dot(oc, rd.xy);
-        let c = dot(oc, oc) - rad * rad;
-        let disc = b * b - a * c;
-        if (disc >= 0.0) {
-            let s = sqrt(disc);
-            let t_side = (-b - s) / a;
-            if (t_side > 0.0 && t_side < best_t) {
-                let z_hit = ro.z + rd.z * t_side;
-                if (z_hit >= z_min && z_hit <= z_max) {
-                    best_t = t_side;
-                    best_kind = 2.0;
-                }
-            }
-        }
-    }
-
-    if (best_kind < 0.5) {
-        return vec2<f32>(-1.0, 0.0);
-    }
-    return vec2<f32>(best_t, best_kind);
+// Smooth maximum (dual of `smin`) for sculpted concave subtraction.
+fn smax(a: f32, b: f32, k: f32) -> f32 {
+    return -smin(-a, -b, k);
 }

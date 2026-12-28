@@ -13,8 +13,10 @@ pub enum DemoCategory {
     ControlsAndDials,
     /// Fragment shaders, procedural surfaces, and custom canvas demos.
     ShadersAndCanvas,
-    /// Grouped form controls, OTP inputs, and verification flows.
+    /// Verification codes, structured inputs, and animated form fields.
     InputsAndForms,
+    /// Spring physics showcases, micro-interactions, and motion catalogs.
+    Motion,
 }
 
 impl DemoCategory {
@@ -26,6 +28,7 @@ impl DemoCategory {
         Self::ControlsAndDials,
         Self::ShadersAndCanvas,
         Self::InputsAndForms,
+        Self::Motion,
     ];
 
     /// Stable URL-safe identifier for this category.
@@ -38,6 +41,7 @@ impl DemoCategory {
             Self::ControlsAndDials => "controls-and-dials",
             Self::ShadersAndCanvas => "shaders-and-canvas",
             Self::InputsAndForms => "inputs-and-forms",
+            Self::Motion => "motion",
         }
     }
 
@@ -51,6 +55,7 @@ impl DemoCategory {
             Self::ControlsAndDials => "Controls & Dials",
             Self::ShadersAndCanvas => "Shaders & Canvas",
             Self::InputsAndForms => "Inputs & Forms",
+            Self::Motion => "Motion",
         }
     }
 
@@ -331,6 +336,134 @@ pub const DEMOS: &[DemoSpec] = &[
         ],
         source: include_str!("demos/rolling_otp.rs"),
         web_systems: &["motion", "text-input", "haptics"],
+    },
+    DemoSpec {
+        slug: "tactile-controls",
+        route: "/demos/tactile-controls",
+        title: "Tactile Hardware Controls",
+        tagline: "Six 3D procedural hardware controls sharing a spring-tilted studio camera, lighting, and headless primitives.",
+        category: DemoCategory::ControlsAndDials,
+        default_frame: DemoFrame::Wide,
+        accent_hex: "#F1411B",
+        primitives: &[
+            DemoPrimitiveRef {
+                label: "Shader",
+                docs_route: "/docs/modules/shader",
+            },
+            DemoPrimitiveRef {
+                label: "Primitives",
+                docs_route: "/docs/guides/primitives",
+            },
+            DemoPrimitiveRef {
+                label: "Motion",
+                docs_route: "/docs/modules/motion",
+            },
+            DemoPrimitiveRef {
+                label: "Gestures",
+                docs_route: "/docs/modules/gestures",
+            },
+            DemoPrimitiveRef {
+                label: "Haptics",
+                docs_route: "/docs/modules/haptics",
+            },
+        ],
+        source: include_str!("demos/tactile_controls/mod.rs"),
+        web_systems: &["shader", "motion", "gestures", "haptics"],
+    },
+    DemoSpec {
+        slug: "motion-catalog",
+        route: "/demos/motion-catalog",
+        title: "Motion Catalog",
+        tagline: "Interactive studio board of spring-driven micro-interactions spanning charts, dials, media, controls, and playful pills.",
+        category: DemoCategory::Motion,
+        default_frame: DemoFrame::Auto,
+        accent_hex: "#1D5BFF",
+        primitives: &[
+            DemoPrimitiveRef {
+                label: "Motion",
+                docs_route: "/docs/modules/motion",
+            },
+            DemoPrimitiveRef {
+                label: "Primitives",
+                docs_route: "/docs/guides/primitives",
+            },
+            DemoPrimitiveRef {
+                label: "UI Components",
+                docs_route: "/docs/guides/ui-components",
+            },
+            DemoPrimitiveRef {
+                label: "SVG",
+                docs_route: "/docs/modules/svg",
+            },
+            DemoPrimitiveRef {
+                label: "Haptics",
+                docs_route: "/docs/modules/haptics",
+            },
+        ],
+        source: include_str!("demos/motion_catalog/mod.rs"),
+        web_systems: &["motion", "svg", "haptics"],
+    },
+    DemoSpec {
+        slug: "like-burst",
+        route: "/demos/like-burst",
+        title: "Double-Tap Like Burst",
+        tagline: "Double-tap media canvas where tilted gradient hearts pop above touch points and fly along curved arcs into a pulsing like button.",
+        category: DemoCategory::Motion,
+        default_frame: DemoFrame::Phone,
+        accent_hex: "#F62B66",
+        primitives: &[
+            DemoPrimitiveRef {
+                label: "Motion",
+                docs_route: "/docs/modules/motion",
+            },
+            DemoPrimitiveRef {
+                label: "Gestures",
+                docs_route: "/docs/modules/gestures",
+            },
+            DemoPrimitiveRef {
+                label: "SVG",
+                docs_route: "/docs/modules/svg",
+            },
+            DemoPrimitiveRef {
+                label: "Haptics",
+                docs_route: "/docs/modules/haptics",
+            },
+        ],
+        source: include_str!("demos/like_burst/mod.rs"),
+        web_systems: &["motion", "gestures", "svg", "haptics"],
+    },
+    DemoSpec {
+        slug: "mobile-craft",
+        route: "/demos/mobile-craft",
+        title: "Mobile Craft",
+        tagline: "Mobile workspace screen combining transparent cutout masks, rounded-dash rings, squircle icon tiles, a curved-ripple shader card, and concentric floating pill navigation.",
+        category: DemoCategory::CardsAndDeck,
+        default_frame: DemoFrame::Phone,
+        accent_hex: "#2F7DF6",
+        primitives: &[
+            DemoPrimitiveRef {
+                label: "Shapes & Cutouts",
+                docs_route: "/docs/guides/shapes",
+            },
+            DemoPrimitiveRef {
+                label: "UI Components",
+                docs_route: "/docs/guides/ui-components",
+            },
+            DemoPrimitiveRef {
+                label: "Shader",
+                docs_route: "/docs/modules/shader",
+            },
+            DemoPrimitiveRef {
+                label: "Liquid Glass",
+                docs_route: "/docs/modules/glass",
+            },
+            DemoPrimitiveRef {
+                label: "SVG",
+                docs_route: "/docs/modules/svg",
+            },
+        ],
+        source: include_str!("demos/mobile_craft/mod.rs"),
+        web_systems: &["shader", "glass", "svg", "haptics", "motion", "text-input"],
     },
 ];
 

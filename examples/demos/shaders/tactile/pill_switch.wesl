@@ -7,7 +7,7 @@
 import package::common::{
     aa_fill, aa_step, over_pm, premul_rgba, resolve_accent, studio_camera, tactile_px, tactile_uv,
 };
-import package::sdf::{intersect_plane_z, intersect_sphere, sd_stadium, smin};
+import package::sdf::{intersect_plane_z, intersect_sphere, sd_stadium, smax, smin};
 import package::lighting::{ground_shadow_stadium, light_dir_3d, studio_env};
 import package::brushed_metal::{brushed_linear_aluminum, brushed_radial_aluminum};
 
@@ -25,10 +25,6 @@ struct Uniforms {
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
-
-fn smax(a: f32, b: f32, k: f32) -> f32 {
-    return -smin(-a, -b, k);
-}
 
 // 3D SDF of the ceramic stadium housing with deep recessed pill cavity.
 fn sd_pill_housing(p: vec3<f32>) -> f32 {

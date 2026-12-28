@@ -220,6 +220,7 @@ fn segment_tab(
     label: &'static str,
     selected: impl Fn() -> bool + Copy + 'static,
     on_select: impl Fn() + Copy + 'static,
+    on_toggle_sibling: impl Fn() + Copy + 'static,
 ) -> Node {
     Node::new()
         .test_id(test_id)
@@ -263,12 +264,18 @@ fn segment_tab(
             cx.stop_propagation();
             on_select();
         })
-        .on_key(InteractionEvent::KeyDown, move |cx| {
-            if matches!(cx.event().key(), "Enter" | " " | "Space") {
+        .on_key(InteractionEvent::KeyDown, move |cx| match cx.event().key() {
+            "Enter" | " " | "Space" => {
                 cx.stop_propagation();
                 cx.prevent_default();
                 on_select();
             }
+            "ArrowLeft" | "ArrowRight" | "Home" | "End" => {
+                cx.stop_propagation();
+                cx.prevent_default();
+                on_toggle_sibling();
+            }
+            _ => {}
         })
         .child(Text(label).style(move || {
             let dk = stage.dark_value();
@@ -309,6 +316,7 @@ fn bar_divider(stage: TactileStageState, compact: impl Fn() -> bool + Copy + 'st
 fn accent_dot(
     stage: TactileStageState,
     compact: impl Fn() -> bool + Copy + 'static,
+    idx: usize,
     accent: TactileAccent,
 ) -> Node {
     let is_selected = move || stage.target_accent() == accent.color;
@@ -351,10 +359,19 @@ fn accent_dot(
             stage.set_accent(accent.color);
         })
         .on_key(InteractionEvent::KeyDown, move |cx| {
-            if matches!(cx.event().key(), "Enter" | " " | "Space") {
+            let count = TACTILE_ACCENTS.len();
+            let target = match cx.event().key() {
+                "Enter" | " " | "Space" => Some(idx),
+                "ArrowRight" | "ArrowDown" => Some((idx + 1) % count),
+                "ArrowLeft" | "ArrowUp" => Some((idx + count - 1) % count),
+                "Home" => Some(0),
+                "End" => Some(count - 1),
+                _ => None,
+            };
+            if let Some(next) = target {
                 cx.stop_propagation();
                 cx.prevent_default();
-                stage.set_accent(accent.color);
+                stage.set_accent(TACTILE_ACCENTS[next].color);
             }
         })
         .child(
@@ -385,6 +402,7 @@ fn studio_control_bar(
                 "Flat",
                 move || !stage.is_tilted(),
                 move || stage.set_tilted(false),
+                move || stage.set_tilted(!stage.is_tilted()),
             ),
             segment_tab(
                 stage,
@@ -393,6 +411,7 @@ fn studio_control_bar(
                 "3D",
                 move || stage.is_tilted(),
                 move || stage.set_tilted(true),
+                move || stage.set_tilted(!stage.is_tilted()),
             ),
         ));
 
@@ -411,6 +430,7 @@ fn studio_control_bar(
                 "Light",
                 move || !stage.is_dark(),
                 move || stage.set_dark(false),
+                move || stage.set_dark(!stage.is_dark()),
             ),
             segment_tab(
                 stage,
@@ -419,6 +439,7 @@ fn studio_control_bar(
                 "Dark",
                 move || stage.is_dark(),
                 move || stage.set_dark(true),
+                move || stage.set_dark(!stage.is_dark()),
             ),
         ));
 
@@ -438,7 +459,8 @@ fn studio_control_bar(
         .children(
             TACTILE_ACCENTS
                 .into_iter()
-                .map(|acc| accent_dot(stage, compact, acc).into_any_view())
+                .enumerate()
+                .map(|(idx, acc)| accent_dot(stage, compact, idx, acc).into_any_view())
                 .collect::<Vec<_>>(),
         );
 

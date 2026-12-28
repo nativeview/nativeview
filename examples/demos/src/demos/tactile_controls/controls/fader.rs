@@ -14,16 +14,15 @@ use nativeview_motion::{EasingCurve, SpringSpec};
 use nativeview_primitives::Orientation;
 use nativeview_primitives::widgets::slider::{Root as SliderRoot, SliderRange, use_slider};
 use nativeview_reactive::{Callback, LocalSignal, untrack};
-use nativeview_shader::NodeShaderExt;
 use nativeview_style::TypedStyle;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::{Overflow, UserSelect};
-use nativeview_view::{AnyView, AriaProps, Node, OptTextProp, Prop, View, component};
+use nativeview_view::{AnyView, Node, OptTextProp, Prop, View, component};
 
 use super::super::shaders::MixerFaderParams;
 use super::super::stage::{
     TactileInteraction, fire_impact_haptic, fire_selection_haptic, format_range_value_text,
-    use_tactile_stage, with_tactile_focus_ring,
+    tactile_shader_layer_styled, use_tactile_stage, with_tactile_focus_ring,
 };
 
 /// Exact projected vertical cap travel fraction of `size_px` (`cap_y ∈ [-0.52, 0.52]` at the
@@ -180,8 +179,8 @@ fn MixerFaderVisuals(
     let stage = use_tactile_stage();
     let size_copy = size_px.into_copy();
 
-    // Instant 1:1 tracking while actively dragging or under ReducedMotion; snappy spring settle
-    // on press-to-jump or keyboard stepping when motion is enabled.
+    // Instant 1:1 tracking during pointer press/drag or ReducedMotion; snappy spring settle on
+    // keyboard or programmatic stepping when motion is enabled.
     let smooth_ratio = use_animated_signal(initial_ratio, move || {
         let snap = use_slider();
         if snap.dragging || stage.reduced_motion() {
@@ -191,10 +190,9 @@ fn MixerFaderVisuals(
         }
     });
 
-    Node::new()
-        .test_id("tactile-mixer-fader-shader")
-        .aria(AriaProps::new().hidden(true))
-        .shader(move || {
+    tactile_shader_layer_styled(
+        "tactile-mixer-fader-shader",
+        move || {
             let snap = use_slider();
             let value = if snap.dragging || stage.reduced_motion() {
                 snap.ratio
@@ -207,8 +205,8 @@ fn MixerFaderVisuals(
                 value: value.clamp(0.0, 1.0),
             }
             .into_view()
-        })
-        .style(move || {
+        },
+        move || {
             let dim = size_copy.get().max(88.0);
             let pad_x = dim * (1.0 - FADER_TRACK_WIDTH_RATIO) * 0.5;
             let pad_y = dim * (1.0 - FADER_TRACK_HEIGHT_RATIO) * 0.5;
@@ -220,5 +218,6 @@ fn MixerFaderVisuals(
                 .height_px(dim)
                 .overflow(Overflow::Visible)
                 .pointer_events_none()
-        })
+        },
+    )
 }

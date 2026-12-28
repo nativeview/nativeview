@@ -8,7 +8,7 @@ import package::common::{
     tactile_px, tactile_uv,
 };
 import package::sdf::{
-    intersect_plane_z, intersect_sphere, sd_capsule2, sd_rbox3, smin,
+    intersect_plane_z, intersect_sphere, sd_capsule2, sd_rbox3, smax, smin,
 };
 import package::lighting::{ground_shadow_rbox, light_dir_3d};
 import package::brushed_metal::brushed_linear_aluminum;
@@ -27,11 +27,6 @@ struct Uniforms {
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
-
-// Smooth maximum for sculpted concave saddle trough subtraction.
-fn smax(a: f32, b: f32, k: f32) -> f32 {
-    return -smin(-a, -b, k);
-}
 
 // 3D SDF of the sculpted concave saddle fader cap centered at (0, cap_y, cap_z).
 fn sd_fader_cap(p: vec3<f32>, cap_y: f32, cap_z: f32) -> f32 {

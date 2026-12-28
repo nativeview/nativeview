@@ -31,6 +31,10 @@ pub fn build_demo_live(slug: &str) -> Option<AnyView> {
         "tactile-dial" => Some(demos::tactile_dial::view()),
         "shader-field" => Some(demos::shader_field::view()),
         "rolling-otp" => Some(demos::rolling_otp::view()),
+        "tactile-controls" => Some(demos::tactile_controls::view()),
+        "motion-catalog" => Some(demos::motion_catalog::view()),
+        "like-burst" => Some(demos::like_burst::view()),
+        "mobile-craft" => Some(demos::mobile_craft::view()),
         _ => None,
     }
 }
@@ -47,6 +51,10 @@ pub fn build_demo_preview(slug: &str) -> Option<AnyView> {
         "tactile-dial" => Some(demos::tactile_dial::preview()),
         "shader-field" => Some(demos::shader_field::preview()),
         "rolling-otp" => Some(demos::rolling_otp::preview()),
+        "tactile-controls" => Some(demos::tactile_controls::preview()),
+        "motion-catalog" => Some(demos::motion_catalog::preview()),
+        "like-burst" => Some(demos::like_burst::preview()),
+        "mobile-craft" => Some(demos::mobile_craft::preview()),
         _ => None,
     }
 }
@@ -82,7 +90,7 @@ mod tests {
 
     #[test]
     fn catalog_entries_are_well_formed_and_unique() {
-        assert_eq!(DEMOS.len(), 6);
+        assert_eq!(DEMOS.len(), 10);
         let mut slugs = BTreeSet::new();
         let mut routes = BTreeSet::new();
 
@@ -163,8 +171,11 @@ mod tests {
 
         assert_eq!(search_demos("").len(), DEMOS.len());
         assert_eq!(search_demos("   ").len(), DEMOS.len());
-        assert_eq!(search_demos("SHADER").len(), 1);
-        assert_eq!(search_demos("shader")[0].slug, "shader-field");
+        let shader_matches = search_demos("SHADER");
+        assert_eq!(shader_matches.len(), 3);
+        assert_eq!(shader_matches[0].slug, "shader-field");
+        assert_eq!(shader_matches[1].slug, "tactile-controls");
+        assert_eq!(shader_matches[2].slug, "mobile-craft");
         assert_eq!(search_demos("BoxShape").len(), 1);
         assert_eq!(search_demos("BoxShape")[0].slug, "flight-search");
         assert!(search_demos("zzzz-no-match").is_empty());

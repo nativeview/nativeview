@@ -108,6 +108,15 @@ impl TactileStudioParams {
         u.set("uPress", ShaderUniformValue::Float(self.press));
         u.set("uHover", ShaderUniformValue::Float(self.hover));
     }
+
+    /// Packs studio uniforms plus one additional scalar uniform `name = value`.
+    #[must_use]
+    pub fn uniforms_with_f32(self, name: &str, value: f32) -> ShaderUniforms {
+        let mut u = ShaderUniforms::new();
+        self.apply_uniforms(&mut u);
+        u.set(name, ShaderUniformValue::Float(value));
+        u
+    }
 }
 
 /// Uniform state for [`AnalogClockShader`].
@@ -218,6 +227,22 @@ impl KnurledKnobParams {
     }
 }
 
+macro_rules! tactile_shader_view {
+    ($shader:ident, $studio:expr; $($method:ident : $val:expr),* $(,)?) => {{
+        let studio = $studio;
+        $shader::view()
+            .u_accent_color(studio.accent)
+            .u_light_dir(studio.light_dir)
+            .u_tilt(studio.tilt)
+            .u_dark(studio.dark)
+            .u_press(studio.press)
+            .u_hover(studio.hover)
+            $(.$method($val))*
+            .clip_to_bounds(false)
+            .into_view()
+    }};
+}
+
 /// Uniform state for [`MixerFaderShader`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MixerFaderParams {
@@ -231,25 +256,13 @@ impl MixerFaderParams {
     /// Packs typed uniforms for direct rendering or testing.
     #[must_use]
     pub fn uniforms(self) -> ShaderUniforms {
-        let mut u = ShaderUniforms::new();
-        self.studio.apply_uniforms(&mut u);
-        u.set("uValue", ShaderUniformValue::Float(self.value));
-        u
+        self.studio.uniforms_with_f32("uValue", self.value)
     }
 
     /// Builds a [`ShaderView`] configured with these parameters.
     #[must_use]
     pub fn into_view(self) -> ShaderView {
-        MixerFaderShader::view()
-            .u_accent_color(self.studio.accent)
-            .u_light_dir(self.studio.light_dir)
-            .u_tilt(self.studio.tilt)
-            .u_dark(self.studio.dark)
-            .u_press(self.studio.press)
-            .u_hover(self.studio.hover)
-            .u_value(self.value)
-            .clip_to_bounds(false)
-            .into_view()
+        tactile_shader_view!(MixerFaderShader, self.studio; u_value: self.value)
     }
 }
 
@@ -289,17 +302,12 @@ impl ThermostatDialParams {
     /// Builds a [`ShaderView`] configured with these parameters.
     #[must_use]
     pub fn into_view(self) -> ShaderView {
-        ThermostatDialShader::view()
-            .u_accent_color(self.studio.accent)
-            .u_light_dir(self.studio.light_dir)
-            .u_tilt(self.studio.tilt)
-            .u_dark(self.studio.dark)
-            .u_press(self.studio.press)
-            .u_hover(self.studio.hover)
-            .u_angle(self.angle_rad)
-            .u_value(self.value)
-            .clip_to_bounds(false)
-            .into_view()
+        tactile_shader_view!(
+            ThermostatDialShader,
+            self.studio;
+            u_angle: self.angle_rad,
+            u_value: self.value
+        )
     }
 }
 
@@ -316,25 +324,13 @@ impl MechanicalToggleParams {
     /// Packs typed uniforms for direct rendering or testing.
     #[must_use]
     pub fn uniforms(self) -> ShaderUniforms {
-        let mut u = ShaderUniforms::new();
-        self.studio.apply_uniforms(&mut u);
-        u.set("uProgress", ShaderUniformValue::Float(self.progress));
-        u
+        self.studio.uniforms_with_f32("uProgress", self.progress)
     }
 
     /// Builds a [`ShaderView`] configured with these parameters.
     #[must_use]
     pub fn into_view(self) -> ShaderView {
-        MechanicalToggleShader::view()
-            .u_accent_color(self.studio.accent)
-            .u_light_dir(self.studio.light_dir)
-            .u_tilt(self.studio.tilt)
-            .u_dark(self.studio.dark)
-            .u_press(self.studio.press)
-            .u_hover(self.studio.hover)
-            .u_progress(self.progress)
-            .clip_to_bounds(false)
-            .into_view()
+        tactile_shader_view!(MechanicalToggleShader, self.studio; u_progress: self.progress)
     }
 }
 
@@ -351,24 +347,12 @@ impl PillSwitchParams {
     /// Packs typed uniforms for direct rendering or testing.
     #[must_use]
     pub fn uniforms(self) -> ShaderUniforms {
-        let mut u = ShaderUniforms::new();
-        self.studio.apply_uniforms(&mut u);
-        u.set("uProgress", ShaderUniformValue::Float(self.progress));
-        u
+        self.studio.uniforms_with_f32("uProgress", self.progress)
     }
 
     /// Builds a [`ShaderView`] configured with these parameters.
     #[must_use]
     pub fn into_view(self) -> ShaderView {
-        PillSwitchShader::view()
-            .u_accent_color(self.studio.accent)
-            .u_light_dir(self.studio.light_dir)
-            .u_tilt(self.studio.tilt)
-            .u_dark(self.studio.dark)
-            .u_press(self.studio.press)
-            .u_hover(self.studio.hover)
-            .u_progress(self.progress)
-            .clip_to_bounds(false)
-            .into_view()
+        tactile_shader_view!(PillSwitchShader, self.studio; u_progress: self.progress)
     }
 }

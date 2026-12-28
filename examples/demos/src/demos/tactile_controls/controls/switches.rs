@@ -12,20 +12,20 @@ use nativeview_motion::value::{use_animated_signal, with_spring, with_timing};
 use nativeview_motion::{EasingCurve, SpringSpec};
 use nativeview_primitives::widgets::switch::Root as SwitchRoot;
 use nativeview_reactive::{Callback, LocalSignal, untrack};
-use nativeview_shader::{NodeShaderExt, ShaderView};
+use nativeview_shader::ShaderView;
 use nativeview_style::TypedStyle;
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::{Interaction, Layout, Overflow, TouchAction, UserSelect};
 use nativeview_ui::parts::use_is_rtl;
 use nativeview_view::{
-    AnyView, AriaProps, Node, OptProp, OptTextProp, Prop, TypedEventModifier, View,
-    component, table_fn,
+    AnyView, OptProp, OptTextProp, Prop, TypedEventModifier, View, component, table_fn,
 };
 
 use super::super::shaders::{MechanicalToggleParams, PillSwitchParams, TactileStudioParams};
 use super::super::stage::{
-    TactileInteraction, fire_toggle_haptic, use_tactile_stage, with_tactile_focus_ring,
+    TactileInteraction, fire_toggle_haptic, tactile_shader_layer_styled, use_tactile_stage,
+    with_tactile_focus_ring,
 };
 
 /// Minimum horizontal pointer movement (logical px) before a press upgrades into a drag gesture.
@@ -363,10 +363,9 @@ fn tactile_switch_control(
         }),
     });
 
-    let shader_view = Node::new()
-        .test_id(spec.shader_test_id)
-        .aria(AriaProps::new().hidden(true))
-        .shader(move || {
+    let shader_view = tactile_shader_layer_styled(
+        spec.shader_test_id,
+        move || {
             let mut studio =
                 stage.studio_params(interaction.press_value(), interaction.hover_value());
             if spec.mirror_in_rtl && use_is_rtl(dir_copy.get()) {
@@ -380,8 +379,8 @@ fn tactile_switch_control(
                 anim_progress.get()
             };
             build_shader(studio, progress)
-        })
-        .style(move || {
+        },
+        move || {
             let mut style = TypedStyle::new()
                 .position_absolute()
                 .inset_top_px(0.0)
@@ -394,7 +393,8 @@ fn tactile_switch_control(
                 style = style.scale_x(-1.0);
             }
             style
-        });
+        },
+    );
 
     let suppress_for_change = Rc::clone(&suppress_this_press);
     SwitchRoot::builder()
