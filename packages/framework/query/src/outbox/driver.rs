@@ -166,6 +166,8 @@ pub async fn run_outbox_flusher<D>(
         in_flight: Vec::with_capacity(max_concurrent),
     };
     let mut sleep_fut: Option<(u64, BoxFuture<'static, ()>)> = None;
+    let mut last_notified_unauth_epoch: Option<u64> = None;
+    let mut unauth_pause: Option<(u64, u64)> = None;
 
     poll_fn(|cx| {
         loop {
@@ -180,11 +182,18 @@ pub async fn run_outbox_flusher<D>(
                 }
             });
 
-            // 1. Cancel any stale pre-clear dispatches immediately if `clear_epoch` advanced.
+            // 1. Cancel any stale pre-clear dispatches immediately if `clear_epoch` advanced, and
+            //    lift any 401 pause if `clear_epoch` or `retry_epoch` advanced.
             let current_epoch = guard.store.clear_epoch();
             guard
                 .in_flight
                 .retain(|entry| entry.clear_epoch == current_epoch);
+            let current_retry = guard.store.retry_epoch();
+            if let Some((paused_epoch, paused_retry)) = unauth_pause
+                && (paused_epoch != current_epoch || paused_retry != current_retry)
+            {
+                unauth_pause = None;
+            }
 
             // 2. Poll all active in-flight dispatches and settle any completions.
             let mut completed: Vec<(DispatchToken, u64, DispatchResult)> = Vec::new();
@@ -232,17 +241,37 @@ pub async fn run_outbox_flusher<D>(
                         if guard
                             .store
                             .settle_outbox_unauthorized(token, dispatch_epoch)
-                            && let Some(ref cb) = on_unauthorized
                         {
-                            cb(UnauthorizedEvent {
-                                source: UnauthorizedSource::Outbox,
-                                status: RpcStatus::Unauthenticated,
-                                clear_epoch: dispatch_epoch,
-                            });
+                            let retry_before = guard.store.retry_epoch();
+                            unauth_pause = Some((dispatch_epoch, retry_before));
+                            if last_notified_unauth_epoch != Some(dispatch_epoch) {
+                                last_notified_unauth_epoch = Some(dispatch_epoch);
+                                if let Some(ref cb) = on_unauthorized {
+                                    cb(UnauthorizedEvent {
+                                        source: UnauthorizedSource::Outbox,
+                                        status: RpcStatus::Unauthenticated,
+                                        clear_epoch: dispatch_epoch,
+                                    });
+                                }
+                            }
                         }
                     }
                 }
             }
+
+            // Re-check epoch/retry after settling completions (e.g. if `on_unauthorized` cleared
+            // or retried synchronously).
+            let current_epoch = guard.store.clear_epoch();
+            guard
+                .in_flight
+                .retain(|entry| entry.clear_epoch == current_epoch);
+            let current_retry = guard.store.retry_epoch();
+            if let Some((paused_epoch, paused_retry)) = unauth_pause
+                && (paused_epoch != current_epoch || paused_retry != current_retry)
+            {
+                unauth_pause = None;
+            }
+            let unauth_paused = unauth_pause.is_some();
 
             // 3. Poll any active backoff timer.
             if let Some((_, ref mut timer)) = sleep_fut
@@ -252,70 +281,78 @@ pub async fn run_outbox_flusher<D>(
                 progressed = true;
             }
 
-            // 4. Fill available concurrency slots with currently dispatchable mutations.
-            let mut spawned = false;
-            while guard.in_flight.len() < max_concurrent {
-                let now_ms = guard.store.now_ms();
-                let Some((mutation, token, clear_epoch)) =
-                    guard.store.begin_next_outbox_dispatch(now_ms)
-                else {
-                    break;
-                };
-                let fut = dispatcher_ref.dispatch(mutation, token);
-                guard.in_flight.push(InFlightDispatch {
-                    token,
-                    clear_epoch,
-                    fut,
-                });
-                spawned = true;
-            }
-            if spawned {
-                // Immediately poll newly spawned futures so synchronous or fast dispatches settle
-                // and register their wakers on `cx`.
-                continue;
-            }
-
-            // 5. Arm or clear the exact backoff wakeup timer (zero timers when idle or offline).
-            let pre_sleep_now = guard.store.now_ms();
-            match guard.store.next_outbox_wakeup_ms(pre_sleep_now) {
-                Some(0) if guard.in_flight.len() < max_concurrent => {
-                    sleep_fut = None;
+            // 4. Fill available concurrency slots with currently dispatchable mutations unless
+            //    paused by a 401 in the current epoch/retry generation.
+            if !unauth_paused {
+                let mut spawned = false;
+                while guard.in_flight.len() < max_concurrent {
+                    let now_ms = guard.store.now_ms();
+                    let Some((mutation, token, clear_epoch)) =
+                        guard.store.begin_next_outbox_dispatch(now_ms)
+                    else {
+                        break;
+                    };
+                    let fut = dispatcher_ref.dispatch(mutation, token);
+                    guard.in_flight.push(InFlightDispatch {
+                        token,
+                        clear_epoch,
+                        fut,
+                    });
+                    spawned = true;
+                }
+                if spawned {
+                    // Immediately poll newly spawned futures so synchronous or fast dispatches
+                    // settle and register their wakers on `cx`.
                     continue;
                 }
-                Some(delay_ms) if delay_ms > 0 => {
-                    let target_ms = pre_sleep_now.saturating_add(delay_ms);
-                    let needs_new_timer = match &sleep_fut {
-                        Some((existing_target, _)) => target_ms < *existing_target,
-                        None => true,
-                    };
-                    if needs_new_timer {
-                        let clamped = u32::try_from(delay_ms).unwrap_or(u32::MAX);
-                        let mut timer = sleep.sleep_ms(clamped);
-                        if timer.as_mut().poll(cx).is_ready() {
-                            // Guard against a synchronous/instant test SleepHandle with a frozen
-                            // clock spinning infinitely: only loop if clock actually advanced.
-                            let after_now = guard.store.now_ms();
-                            if after_now >= target_ms || after_now > pre_sleep_now {
+            }
+
+            // 5. Arm or clear the exact backoff wakeup timer (zero timers when idle, offline, or
+            //    paused on 401).
+            if unauth_paused {
+                sleep_fut = None;
+            } else {
+                let pre_sleep_now = guard.store.now_ms();
+                match guard.store.next_outbox_wakeup_ms(pre_sleep_now) {
+                    Some(0) if guard.in_flight.len() < max_concurrent => {
+                        sleep_fut = None;
+                        continue;
+                    }
+                    Some(delay_ms) if delay_ms > 0 => {
+                        let target_ms = pre_sleep_now.saturating_add(delay_ms);
+                        let needs_new_timer = match &sleep_fut {
+                            Some((existing_target, _)) => target_ms < *existing_target,
+                            None => true,
+                        };
+                        if needs_new_timer {
+                            let clamped = u32::try_from(delay_ms).unwrap_or(u32::MAX);
+                            let mut timer = sleep.sleep_ms(clamped);
+                            if timer.as_mut().poll(cx).is_ready() {
+                                // Guard against a synchronous/instant test SleepHandle with a
+                                // frozen clock spinning infinitely: only loop if clock advanced.
+                                let after_now = guard.store.now_ms();
+                                if after_now >= target_ms || after_now > pre_sleep_now {
+                                    sleep_fut = None;
+                                    continue;
+                                }
                                 sleep_fut = None;
-                                continue;
+                            } else {
+                                sleep_fut = Some((target_ms, timer));
                             }
-                            sleep_fut = None;
-                        } else {
-                            sleep_fut = Some((target_ms, timer));
                         }
                     }
-                }
-                _ => {
-                    sleep_fut = None;
+                    _ => {
+                        sleep_fut = None;
+                    }
                 }
             }
 
             // 6. Re-check wake flag in case a wakeup arrived while we were settling/arming timers.
             let woken_again = wake_state.with(|st| st.woken);
-            if woken_again || (progressed && guard.in_flight.len() < max_concurrent) {
-                if woken_again {
-                    continue;
-                }
+            if woken_again {
+                continue;
+            }
+            if !unauth_paused && progressed && guard.in_flight.len() < max_concurrent {
                 let now_ms = guard.store.now_ms();
                 if guard.store.next_outbox_wakeup_ms(now_ms) == Some(0) {
                     continue;

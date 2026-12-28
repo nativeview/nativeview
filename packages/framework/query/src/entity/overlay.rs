@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 use crate::types::MutationId;
 
 use super::table::{
-    EntityRecomputeJob, RowPayload, StoredOverlay, TempIdPromotion, TypedOverlayKind,
+    upsert_recompute_job, EntityRecomputeJob, RowPayload, StoredOverlay, TempIdPromotion,
+    TypedOverlayKind,
 };
 use super::types::{EntityRow, OptimisticOverlay, OverlayKind, SnapshotStamp};
 use super::value::{EntityId, EntityRecord, RecordKey};
@@ -31,8 +32,13 @@ impl EntityCache {
         if old_record_id.is_temp() && final_id != old_record_id {
             self.rewrite_temp_id_inner(table, old_record_id, final_id, &mut changed, &mut jobs);
         }
-        let accepted =
-            self.commit_server_row_inner(table.to_owned(), candidate_row, stamp, &mut changed);
+        let accepted = self.commit_server_row_inner(
+            table.to_owned(),
+            candidate_row,
+            stamp,
+            &mut changed,
+            &mut jobs,
+        );
         self.apply_recompute_jobs_inline(jobs);
         self.notify_changed(&changed);
         accepted
@@ -50,8 +56,13 @@ impl EntityCache {
     ) -> bool {
         let mut changed = BTreeSet::new();
         let mut jobs = Vec::new();
-        let accepted =
-            self.commit_server_row_inner(table.to_owned(), server_row, stamp, &mut changed);
+        let accepted = self.commit_server_row_inner(
+            table.to_owned(),
+            server_row,
+            stamp,
+            &mut changed,
+            &mut jobs,
+        );
         for &id in discard_overlays {
             self.remove_overlay_inner(id, &mut changed, &mut jobs);
         }
@@ -155,19 +166,18 @@ impl EntityCache {
                 .or_insert_with(|| OverlayTargets::One(key.clone()));
         }
         if let Some(job) = cell.prepare_recompute_job(&key.table, &key.id) {
-            jobs.push(job);
+            upsert_recompute_job(jobs, job);
         }
         self.mark_record_dirty(&key.table, &key.id);
         changed.insert(key);
     }
 
-    pub(crate) fn push_stored_overlay_inner(
+    pub(crate) fn push_stored_overlay_only(
         &mut self,
         table: String,
         id: EntityId,
         overlay: StoredOverlay,
         changed: &mut BTreeSet<RecordKey>,
-        jobs: &mut Vec<EntityRecomputeJob>,
     ) {
         let mutation_id = overlay.mutation_id();
         let key = RecordKey::new(table, id);
@@ -179,9 +189,6 @@ impl EntityCache {
             .entry(mutation_id)
             .and_modify(|t| t.push_unique(key.clone()))
             .or_insert_with(|| OverlayTargets::One(key.clone()));
-        if let Some(job) = cell.prepare_recompute_job(&key.table, &key.id) {
-            jobs.push(job);
-        }
         self.mark_record_dirty(&key.table, &key.id);
         changed.insert(key);
     }
@@ -212,6 +219,7 @@ impl EntityCache {
         };
         let mut removed_any = false;
         for key in keys {
+            let mut removed_here = false;
             let mut should_remove_cell = false;
             if let Some(tbl) = self.tables.get_mut(&key.table)
                 && let Some(cell) = tbl.records.get_mut(&key.id)
@@ -221,18 +229,19 @@ impl EntityCache {
                 let delta = before - cell.overlays.len();
                 if delta > 0 {
                     self.total_overlays = self.total_overlays.saturating_sub(delta);
+                    removed_here = true;
                     removed_any = true;
                     if cell.is_empty() {
                         should_remove_cell = true;
                     } else if let Some(job) = cell.prepare_recompute_job(&key.table, &key.id) {
-                        jobs.push(job);
+                        upsert_recompute_job(jobs, job);
                     }
                 }
             }
             if should_remove_cell && let Some(tbl) = self.tables.get_mut(&key.table) {
                 tbl.records.remove(&key.id);
             }
-            if removed_any {
+            if removed_here {
                 self.mark_record_dirty(&key.table, &key.id);
                 changed.insert(key);
             }
@@ -324,8 +333,11 @@ impl EntityCache {
         {
             if let Some(srv) = moved_cell.server.as_mut() {
                 match &mut srv.payload {
-                    RowPayload::Fields(row) => {
+                    RowPayload::Fields { row, typed } => {
                         row.id = server_id.clone();
+                        if let Some(tv) = typed.as_mut() {
+                            let _ = tv.rewrite_temp_id(tmp_id, server_id);
+                        }
                     }
                     RowPayload::Typed(tv) => {
                         let _ = tv.rewrite_temp_id(tmp_id, server_id);
@@ -353,7 +365,7 @@ impl EntityCache {
             if let Some(cell) = tbl.records.get_mut(server_id)
                 && let Some(job) = cell.prepare_recompute_job(table, server_id)
             {
-                jobs.push(job);
+                upsert_recompute_job(jobs, job);
             }
             dirty_list.push((table.to_owned(), server_id.clone()));
             changed.insert(new_key.clone());
@@ -365,10 +377,19 @@ impl EntityCache {
                 let mut touched = false;
                 if let Some(srv) = cell.server.as_mut() {
                     match &mut srv.payload {
-                        RowPayload::Fields(row) => {
+                        RowPayload::Fields { row, typed } => {
+                            let mut row_changed = false;
                             for val in row.fields.values_mut() {
                                 if val.rewrite_temp_id(tmp_id, server_id) {
+                                    row_changed = true;
                                     touched = true;
+                                }
+                            }
+                            if let Some(tv) = typed.as_mut() {
+                                if tv.rewrite_temp_id(tmp_id, server_id) {
+                                    touched = true;
+                                } else if row_changed {
+                                    *typed = None;
                                 }
                             }
                         }
@@ -412,7 +433,7 @@ impl EntityCache {
                 if touched {
                     cell.materialized_typed = None;
                     if let Some(job) = cell.prepare_recompute_job(tbl_name, row_id) {
-                        jobs.push(job);
+                        upsert_recompute_job(jobs, job);
                     }
                     dirty_list.push((tbl_name.clone(), row_id.clone()));
                     changed.insert(RecordKey::new(tbl_name.clone(), row_id.clone()));
@@ -482,5 +503,59 @@ impl EntityCache {
             .get(&key.table)
             .and_then(|t| t.records.get(&key.id))
             .is_some_and(|c| !c.overlays.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::types::Shared;
+
+    #[test]
+    fn remove_overlay_inner_only_marks_keys_where_overlay_was_actually_removed() {
+        let mut cache = EntityCache::new();
+        let mid = MutationId(99);
+        let k1 = RecordKey::new("tasks", "t1");
+        let k2 = RecordKey::new("tasks", "t2");
+
+        cache.push_overlay(OptimisticOverlay {
+            mutation_id: mid,
+            owner_tag: 0,
+            table: "tasks".into(),
+            id: EntityId::new("t1"),
+            kind: OverlayKind::Insert(Default::default()),
+        });
+        // Add a second indexed target `k2` whose record cell has no overlay owned by `mid`.
+        cache
+            .overlay_index
+            .entry(mid)
+            .and_modify(|t| t.push_unique(k2.clone()));
+
+        let k1_hits = Shared::new(AtomicUsize::new(0));
+        let k2_hits = Shared::new(AtomicUsize::new(0));
+        let c1 = Shared::clone(&k1_hits);
+        let c2 = Shared::clone(&k2_hits);
+        let _s1 = cache.subscribe_record(
+            k1.clone(),
+            Some(Shared::new(move |_| {
+                c1.fetch_add(1, Ordering::Relaxed);
+            })),
+        );
+        let _s2 = cache.subscribe_record(
+            k2.clone(),
+            Some(Shared::new(move |_| {
+                c2.fetch_add(1, Ordering::Relaxed);
+            })),
+        );
+
+        assert!(cache.remove_overlay(mid));
+        assert_eq!(k1_hits.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            k2_hits.load(Ordering::Relaxed),
+            0,
+            "secondary key without a removed overlay must not be spuriously notified"
+        );
     }
 }

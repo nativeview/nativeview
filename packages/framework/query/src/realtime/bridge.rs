@@ -377,8 +377,8 @@ impl RealtimeBridge {
     }
 
     /// Registers a wake callback invoked strictly outside the lock whenever connection state,
-    /// last error, or coalescing timer armed status changes, returning a monotonic token for
-    /// [`Self::clear_state_wake_callback`].
+    /// last error, `last_event_id`, or coalescing timer armed status changes, returning a
+    /// monotonic token for [`Self::clear_state_wake_callback`].
     pub fn set_state_wake_callback(&self, cb: WakeCallback) -> u64 {
         self.inner.state.with(|s| {
             s.state_wake_cb_id = s.state_wake_cb_id.wrapping_add(1).max(1);
@@ -464,19 +464,25 @@ const MAX_DIRECTIVE_BATCH_DEPTH: usize = 8;
 const MAX_DIRECTIVE_BATCH_OPS: usize = 256;
 
 fn handle_raw_event(inner: &RealtimeBridgeInner, raw: RealtimeRawEvent) {
-    let closed = inner.state.with(|s| {
+    let (closed, id_wake) = inner.state.with(|s| {
         if s.closed {
-            return true;
+            return (true, None);
         }
+        let mut id_changed = false;
         if let Some(ref id) = raw.id
             && !id.is_empty()
+            && s.last_event_id.as_deref() != Some(id.as_str())
         {
             s.last_event_id = Some(id.clone());
+            id_changed = true;
         }
-        false
+        (false, id_changed.then(|| s.state_wake_cb.clone()).flatten())
     });
     if closed {
         return;
+    }
+    if let Some(cb) = id_wake {
+        cb();
     }
 
     let initial = (inner.decoder)(&raw);

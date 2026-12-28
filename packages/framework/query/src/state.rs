@@ -524,7 +524,13 @@ impl CacheState {
             self.gc_cursor += 1;
 
             let meta = self.metas[idx];
-            if meta.is_free() || meta.subscriber_count > 0 {
+            if meta.is_free()
+                || meta.subscriber_count > 0
+                || self.payloads[idx]
+                    .optimistic_layers
+                    .iter()
+                    .any(|l| l.settle_on_fetch_gen.is_none())
+            {
                 continue;
             }
             let inactive_for = now_ms.saturating_sub(self.payloads[idx].last_inactive_ms);
@@ -537,7 +543,13 @@ impl CacheState {
         while self.live_count > max_entries {
             let mut oldest: Option<(QuerySlotId, u64)> = None;
             for (idx, meta) in self.metas.iter().enumerate() {
-                if meta.is_free() || meta.subscriber_count > 0 {
+                if meta.is_free()
+                    || meta.subscriber_count > 0
+                    || self.payloads[idx]
+                        .optimistic_layers
+                        .iter()
+                        .any(|l| l.settle_on_fetch_gen.is_none())
+                {
                     continue;
                 }
                 let ts = self.payloads[idx].last_inactive_ms;

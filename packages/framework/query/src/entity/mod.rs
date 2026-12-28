@@ -10,12 +10,14 @@ mod snapshot;
 pub mod store;
 pub mod table;
 pub mod tx;
+mod typed;
 pub mod types;
 pub mod value;
 
+use core::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::types::{MutationId, Shared};
+use crate::types::{MutationId, Shared, SharedAny};
 
 pub use self::store::EntityStore;
 pub use self::table::{
@@ -33,7 +35,10 @@ pub use self::value::{
     TEMP_ID_PREFIX,
 };
 
-use self::table::{fold_entity_recompute_job, EntityRecomputeJob, TableState};
+use self::table::{
+    dedup_latest_recompute_jobs, fold_entity_recompute_job, upsert_recompute_job,
+    EntityRecomputeJob, TableState,
+};
 
 pub(super) struct SubEntry {
     pub(super) key: RecordKey,
@@ -145,6 +150,8 @@ pub struct EntityCache {
     pub(super) outbox_dirty: bool,
     pub(super) defer_notifications: bool,
     pub(super) deferred: PendingNotifications,
+    pub(super) deferred_jobs: Vec<EntityRecomputeJob>,
+    pub(super) empty_typed_lists: Vec<(TypeId, SharedAny)>,
     pub(super) snapshot_stamp: SnapshotStamp,
 }
 
@@ -175,6 +182,22 @@ impl EntityCache {
 
     pub(crate) fn take_deferred_notifications(&mut self) -> PendingNotifications {
         core::mem::take(&mut self.deferred)
+    }
+
+    pub(crate) fn take_deferred_jobs(&mut self) -> Vec<EntityRecomputeJob> {
+        let raw = core::mem::take(&mut self.deferred_jobs);
+        if raw.is_empty() {
+            return raw;
+        }
+        dedup_latest_recompute_jobs(raw)
+            .into_iter()
+            .filter(|job| {
+                self.tables
+                    .get(&job.key.table)
+                    .and_then(|t| t.records.get(&job.key.id))
+                    .is_some_and(|c| c.optimistic_rev == job.rev)
+            })
+            .collect()
     }
 
     pub(crate) fn has_dirty(&self) -> bool {
@@ -230,6 +253,7 @@ impl EntityCache {
         self.overlay_index.clear();
         self.total_overlays = 0;
         self.pending_temp_promotions.clear();
+        self.deferred_jobs.clear();
         self.snapshot_stamp = SnapshotStamp::default();
         self.dirty_records.clear();
         self.dirty_tables.clear();
@@ -492,8 +516,17 @@ impl EntityCache {
         self.notify_changed(&set);
     }
 
-    pub(super) fn apply_recompute_jobs_inline(&mut self, jobs: Vec<EntityRecomputeJob>) {
-        for job in jobs {
+    pub(crate) fn apply_recompute_jobs_inline(&mut self, jobs: Vec<EntityRecomputeJob>) {
+        if jobs.is_empty() {
+            return;
+        }
+        if self.defer_notifications {
+            for job in jobs {
+                upsert_recompute_job(&mut self.deferred_jobs, job);
+            }
+            return;
+        }
+        for job in dedup_latest_recompute_jobs(jobs) {
             let result = fold_entity_recompute_job(&job);
             if let Some(tbl) = self.tables.get_mut(&job.key.table)
                 && let Some(cell) = tbl.records.get_mut(&job.key.id)

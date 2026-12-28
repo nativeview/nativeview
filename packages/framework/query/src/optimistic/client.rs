@@ -160,6 +160,9 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
 
             let mut jobs = Vec::with_capacity(touched.len());
             for &qh in &touched {
+                if !s.is_live(qh) {
+                    continue;
+                }
                 let idx = qh.slot.index();
                 if let Some(job) =
                     prepare_recompute_job(qh.slot, &mut s.metas[idx], &mut s.payloads[idx])

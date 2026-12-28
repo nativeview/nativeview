@@ -1,5 +1,7 @@
 //! Outbox queue, undo/redo, persistence, and flusher-settlement methods on [`super::EntityStore`].
 
+use core::sync::atomic::Ordering;
+
 use crate::outbox::{
     CommitOutcome, ConflictPolicy, ConflictResolution, DispatchToken, MutationKind, MutationQueue,
     MutationStatus, OutboxError, OutboxFailureKind, OutboxLock, OutboxLockLease, OutboxSummary,
@@ -8,7 +10,7 @@ use crate::outbox::{
 use crate::persist::{PersistError, QueryPersister};
 use crate::types::MutationId;
 
-use super::store::{dispatch_side_effects, EntityStore, EntityStoreState};
+use super::store::{EntityStore, EntityStoreState};
 use super::table::EntityRecordStatus;
 use super::types::{EntityRow, SnapshotStamp};
 use super::value::{Entity, EntityId, EntityRecord, TEMP_ID_PREFIX};
@@ -75,19 +77,20 @@ impl EntityStore {
         f: impl FnOnce(&mut EntityStoreState, u64) -> (T, bool),
     ) -> T {
         let now_ms = self.inner.clock.now_ms();
-        let (res, notifs, wake, outbox_wake) = self.inner.state.with(|s| {
+        let (res, jobs, notifs, wake, outbox_wake) = self.inner.state.with(|s| {
             let (res, changed) = f(s, now_ms);
             if changed {
                 s.cache.mark_outbox_dirty();
             }
             (
                 res,
+                s.cache.take_deferred_jobs(),
                 s.cache.take_deferred_notifications(),
                 changed.then(|| s.wake_cb.clone()).flatten(),
                 changed.then(|| s.outbox_wake_cb.clone()).flatten(),
             )
         });
-        dispatch_side_effects(notifs, wake, outbox_wake);
+        self.flush_deferred(jobs, notifs, wake, outbox_wake);
         res
     }
 
@@ -168,6 +171,7 @@ impl EntityStore {
                 .map(|m| (m.table.clone(), m.record_id.clone()));
             let retried = s.outbox.retry(id);
             if retried {
+                self.inner.retry_epoch.fetch_add(1, Ordering::Release);
                 s.cache.mark_outbox_dirty();
                 if let Some((table, rid)) = target {
                     s.cache.mark_record_status_dirty(&table, &rid);
@@ -200,6 +204,7 @@ impl EntityStore {
                 .collect();
             let count = s.outbox.retry_all_failed();
             if count > 0 {
+                self.inner.retry_epoch.fetch_add(1, Ordering::Release);
                 s.cache.mark_outbox_dirty();
                 for (table, rid) in targets {
                     s.cache.mark_record_status_dirty(&table, &rid);
@@ -323,7 +328,7 @@ impl EntityStore {
         lock_ttl_ms: u64,
     ) -> Result<Option<OutboxLockLease>, PersistError> {
         let now_ms = self.inner.clock.now_ms();
-        let (res, notifs, wake, outbox_wake) = self.inner.state.with(|s| {
+        let (res, jobs, notifs, wake, outbox_wake) = self.inner.state.with(|s| {
             let res = MutationQueue::adopt(
                 persister,
                 storage_key,
@@ -339,16 +344,29 @@ impl EntityStore {
                     s.cache.mark_outbox_dirty();
                     (
                         Ok(Some(lease)),
+                        s.cache.take_deferred_jobs(),
                         s.cache.take_deferred_notifications(),
                         s.wake_cb.clone(),
                         s.outbox_wake_cb.clone(),
                     )
                 }
-                Ok(None) => (Ok(None), PendingNotifications::default(), None, None),
-                Err(err) => (Err(err), PendingNotifications::default(), None, None),
+                Ok(None) => (
+                    Ok(None),
+                    s.cache.take_deferred_jobs(),
+                    PendingNotifications::default(),
+                    None,
+                    None,
+                ),
+                Err(err) => (
+                    Err(err),
+                    s.cache.take_deferred_jobs(),
+                    PendingNotifications::default(),
+                    None,
+                    None,
+                ),
             }
         });
-        dispatch_side_effects(notifs, wake, outbox_wake);
+        self.flush_deferred(jobs, notifs, wake, outbox_wake);
         res
     }
 
@@ -380,22 +398,28 @@ impl EntityStore {
         &self,
         f: impl FnOnce(&mut EntityCache, &mut MutationQueue) -> R,
     ) -> R {
-        let (out, notifs, wake, outbox_wake) = self.inner.state.with(|s| {
+        let (out, jobs, notifs, wake, outbox_wake) = self.inner.state.with(|s| {
             let before = (s.outbox.summary(), s.outbox.can_undo(), s.outbox.can_redo());
             let out = f(&mut s.cache, &mut s.outbox);
             let after = (s.outbox.summary(), s.outbox.can_undo(), s.outbox.can_redo());
             if before != after {
                 s.cache.mark_outbox_dirty();
+                if (after.0.failed < before.0.failed || after.0.conflicted < before.0.conflicted)
+                    && after.0.pending > before.0.pending
+                {
+                    self.inner.retry_epoch.fetch_add(1, Ordering::Release);
+                }
             }
             let wake = s.cache.has_dirty().then(|| s.wake_cb.clone()).flatten();
             (
                 out,
+                s.cache.take_deferred_jobs(),
                 s.cache.take_deferred_notifications(),
                 wake,
                 s.outbox_wake_cb.clone(),
             )
         });
-        dispatch_side_effects(notifs, wake, outbox_wake);
+        self.flush_deferred(jobs, notifs, wake, outbox_wake);
         out
     }
 
@@ -403,30 +427,58 @@ impl EntityStore {
     // Internal helpers for `crate::outbox::driver`
     // -------------------------------------------------------------------------
 
+    fn settle_epoch<R>(
+        &self,
+        dispatch_clear_epoch: u64,
+        default: R,
+        wake_outbox: bool,
+        f: impl FnOnce(&mut EntityStoreState) -> (R, bool),
+    ) -> R {
+        let (res, jobs, notifs, wake, outbox_wake) = self.inner.state.with(|s| {
+            if self.clear_epoch() != dispatch_clear_epoch {
+                return (
+                    default,
+                    Vec::new(),
+                    PendingNotifications::default(),
+                    None,
+                    None,
+                );
+            }
+            let (res, ok) = f(s);
+            if ok {
+                s.cache.mark_outbox_dirty();
+            }
+            (
+                res,
+                s.cache.take_deferred_jobs(),
+                s.cache.take_deferred_notifications(),
+                ok.then(|| s.wake_cb.clone()).flatten(),
+                (ok && wake_outbox)
+                    .then(|| s.outbox_wake_cb.clone())
+                    .flatten(),
+            )
+        });
+        self.flush_deferred(jobs, notifs, wake, outbox_wake);
+        res
+    }
+
     pub(crate) fn begin_next_outbox_dispatch(
         &self,
         now_ms: u64,
     ) -> Option<(QueuedMutation, DispatchToken, u64)> {
         let (res, wake) = self.inner.state.with(|s| {
-            let Some(id) = s.outbox.next_dispatchable(now_ms).first().map(|m| m.id) else {
-                return (None, None);
-            };
-            let Some(token) = s.outbox.begin_dispatch(id, now_ms) else {
-                return (None, None);
-            };
-            let Some(mutation) = s.outbox.mutations().iter().find(|m| m.id == id).cloned() else {
-                return (None, None);
-            };
+            let id = s.outbox.next_dispatchable(now_ms).first()?.id;
+            let token = s.outbox.begin_dispatch(id, now_ms)?;
+            let mutation = s.outbox.mutations().iter().find(|m| m.id == id)?.clone();
             s.cache.mark_outbox_dirty();
             s.cache
                 .mark_record_status_dirty(&mutation.table, &mutation.record_id);
-            let epoch = self.clear_epoch();
-            (Some((mutation, token, epoch)), s.wake_cb.clone())
-        });
+            Some(((mutation, token, self.clear_epoch()), s.wake_cb.clone()))
+        })?;
         if let Some(cb) = wake {
             cb();
         }
-        res
+        Some(res)
     }
 
     pub(crate) fn next_outbox_wakeup_ms(&self, now_ms: u64) -> Option<u64> {
@@ -439,23 +491,10 @@ impl EntityStore {
         dispatch_clear_epoch: u64,
         outcome: CommitOutcome,
     ) -> bool {
-        let (committed, notifs, wake, outbox_wake) = self.inner.state.with(|s| {
-            if self.clear_epoch() != dispatch_clear_epoch {
-                return (false, PendingNotifications::default(), None, None);
-            }
+        self.settle_epoch(dispatch_clear_epoch, false, true, |s| {
             let committed = s.outbox.commit_mutation(&mut s.cache, token, outcome);
-            if committed {
-                s.cache.mark_outbox_dirty();
-            }
-            (
-                committed,
-                s.cache.take_deferred_notifications(),
-                committed.then(|| s.wake_cb.clone()).flatten(),
-                committed.then(|| s.outbox_wake_cb.clone()).flatten(),
-            )
-        });
-        dispatch_side_effects(notifs, wake, outbox_wake);
-        committed
+            (committed, committed)
+        })
     }
 
     pub(crate) fn settle_outbox_failure(
@@ -466,34 +505,16 @@ impl EntityStore {
         policy: TerminalFailurePolicy,
         now_ms: u64,
     ) -> bool {
-        let (accepted, notifs, wake, outbox_wake) = self.inner.state.with(|s| {
-            if self.clear_epoch() != dispatch_clear_epoch {
-                return (false, PendingNotifications::default(), None, None);
-            }
-            let target = s
-                .outbox
-                .mutations()
-                .iter()
-                .find(|m| m.id == token.mutation_id)
-                .map(|m| (m.table.clone(), m.record_id.clone()));
+        self.settle_epoch(dispatch_clear_epoch, false, true, |s| {
+            let target = mutation_target(&s.outbox, token.mutation_id);
             let (accepted, _) =
                 s.outbox
                     .mark_failed_with_policy(&mut s.cache, token, failure, policy, now_ms);
-            if accepted {
-                s.cache.mark_outbox_dirty();
-                if let Some((table, rid)) = target {
-                    s.cache.mark_record_status_dirty(&table, &rid);
-                }
+            if accepted && let Some((table, rid)) = target {
+                s.cache.mark_record_status_dirty(&table, &rid);
             }
-            (
-                accepted,
-                s.cache.take_deferred_notifications(),
-                accepted.then(|| s.wake_cb.clone()).flatten(),
-                accepted.then(|| s.outbox_wake_cb.clone()).flatten(),
-            )
-        });
-        dispatch_side_effects(notifs, wake, outbox_wake);
-        accepted
+            (accepted, accepted)
+        })
     }
 
     pub(crate) fn settle_outbox_conflict(
@@ -504,26 +525,17 @@ impl EntityStore {
         stamp: SnapshotStamp,
         policy: ConflictPolicy,
     ) -> Option<ConflictResolution> {
-        let (res, notifs, wake, outbox_wake) = self.inner.state.with(|s| {
-            if self.clear_epoch() != dispatch_clear_epoch {
-                return (None, PendingNotifications::default(), None, None);
-            }
+        self.settle_epoch(dispatch_clear_epoch, None, true, |s| {
+            let target = mutation_target(&s.outbox, token.mutation_id);
             let res = s
                 .outbox
                 .resolve_conflict(&mut s.cache, token, server_row, stamp, policy);
             let ok = res.is_some();
-            if ok {
-                s.cache.mark_outbox_dirty();
+            if ok && let Some((table, rid)) = target {
+                s.cache.mark_record_status_dirty(&table, &rid);
             }
-            (
-                res,
-                s.cache.take_deferred_notifications(),
-                ok.then(|| s.wake_cb.clone()).flatten(),
-                ok.then(|| s.outbox_wake_cb.clone()).flatten(),
-            )
-        });
-        dispatch_side_effects(notifs, wake, outbox_wake);
-        res
+            (res, ok)
+        })
     }
 
     pub(crate) fn settle_outbox_unauthorized(
@@ -531,29 +543,14 @@ impl EntityStore {
         token: DispatchToken,
         dispatch_clear_epoch: u64,
     ) -> bool {
-        let (accepted, wake) = self.inner.state.with(|s| {
-            if self.clear_epoch() != dispatch_clear_epoch {
-                return (false, None);
-            }
-            let target = s
-                .outbox
-                .mutations()
-                .iter()
-                .find(|m| m.id == token.mutation_id)
-                .map(|m| (m.table.clone(), m.record_id.clone()));
+        self.settle_epoch(dispatch_clear_epoch, false, false, |s| {
+            let target = mutation_target(&s.outbox, token.mutation_id);
             let accepted = s.outbox.pause_unauthorized(token);
-            if accepted {
-                s.cache.mark_outbox_dirty();
-                if let Some((table, rid)) = target {
-                    s.cache.mark_record_status_dirty(&table, &rid);
-                }
+            if accepted && let Some((table, rid)) = target {
+                s.cache.mark_record_status_dirty(&table, &rid);
             }
-            (accepted, accepted.then(|| s.wake_cb.clone()).flatten())
-        });
-        if let Some(cb) = wake {
-            cb();
-        }
-        accepted
+            (accepted, accepted)
+        })
     }
 
     pub(crate) fn cancel_outbox_in_flight(
@@ -561,28 +558,21 @@ impl EntityStore {
         token: DispatchToken,
         dispatch_clear_epoch: u64,
     ) {
-        let wake = self.inner.state.with(|s| {
-            if self.clear_epoch() != dispatch_clear_epoch {
-                return None;
+        self.settle_epoch(dispatch_clear_epoch, (), false, |s| {
+            let target = mutation_target(&s.outbox, token.mutation_id);
+            let ok = s.outbox.cancel_in_flight(token);
+            if ok && let Some((table, rid)) = target {
+                s.cache.mark_record_status_dirty(&table, &rid);
             }
-            let target = s
-                .outbox
-                .mutations()
-                .iter()
-                .find(|m| m.id == token.mutation_id)
-                .map(|m| (m.table.clone(), m.record_id.clone()));
-            if s.outbox.cancel_in_flight(token) {
-                s.cache.mark_outbox_dirty();
-                if let Some((table, rid)) = target {
-                    s.cache.mark_record_status_dirty(&table, &rid);
-                }
-                s.wake_cb.clone()
-            } else {
-                None
-            }
+            ((), ok)
         });
-        if let Some(cb) = wake {
-            cb();
-        }
     }
+}
+
+fn mutation_target(outbox: &MutationQueue, id: MutationId) -> Option<(String, EntityId)> {
+    outbox
+        .mutations()
+        .iter()
+        .find(|m| m.id == id)
+        .map(|m| (m.table.clone(), m.record_id.clone()))
 }

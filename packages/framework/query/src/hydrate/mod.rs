@@ -411,10 +411,12 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                     let meta = s.metas[idx];
                     let payload = &s.payloads[idx];
                     // Fill-only monotonic guard: never overwrite committed data/error, invalidated
-                    // slots, active client fetches, or slots with prior local commits.
+                    // slots, active client fetches, slots with prior local commits, or slots with
+                    // active optimistic layers (e.g. `seed_query` / `upsert_query`).
                     let blocked = meta.has_data()
                         || meta.has_error()
                         || meta.is_invalidated(s.wildcard_epoch)
+                        || !payload.optimistic_layers.is_empty()
                         || (!meta.is_stream_pending()
                             && (meta.is_fetching() || payload.completed_seq > 0))
                         || (is_pending_entry && meta.is_stream_pending());

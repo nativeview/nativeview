@@ -3,7 +3,7 @@
 //! batch types for [`super::EntityCache`] and [`super::EntityStore`].
 
 use core::any::{Any, TypeId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::types::{downcast_shared, into_shared_any, MutationId, Shared, SharedAny};
 
@@ -101,13 +101,19 @@ impl EntityDirtyBatch {
 }
 
 /// Type-erased transform closure for one typed optimistic patch layer.
+///
+/// Receives the current typed value (if materialized) and the current relational [`EntityRow`]
+/// (if backed by relational fields) so both `Entity` patches and `EntityRecord` patches over
+/// field-backed rows fold strictly outside the store lock.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) type TypedPatchFn =
-    Shared<dyn Fn(&dyn Any) -> Option<SharedAny> + Send + Sync + 'static>;
+pub(crate) type TypedPatchFn = Shared<
+    dyn Fn(Option<&dyn Any>, Option<&EntityRow>) -> Option<SharedAny> + Send + Sync + 'static,
+>;
 
 /// Type-erased transform closure for one typed optimistic patch layer.
 #[cfg(target_arch = "wasm32")]
-pub(crate) type TypedPatchFn = Shared<dyn Fn(&dyn Any) -> Option<SharedAny> + 'static>;
+pub(crate) type TypedPatchFn =
+    Shared<dyn Fn(Option<&dyn Any>, Option<&EntityRow>) -> Option<SharedAny> + 'static>;
 
 /// Copy-on-write typed entity box preserving `TypeId` and a type-specific `rewrite_temp_id`
 /// function pointer so atomic `tmp:` promotions rewrite typed foreign keys even while UI snapshots
@@ -165,7 +171,10 @@ impl TypedValue {
 }
 
 pub(crate) enum RowPayload {
-    Fields(EntityRow),
+    Fields {
+        row: EntityRow,
+        typed: Option<TypedValue>,
+    },
     Typed(TypedValue),
 }
 
@@ -181,7 +190,19 @@ impl ServerRecord {
         Self {
             version: row.version,
             deleted: row.deleted,
-            payload: RowPayload::Fields(row),
+            payload: RowPayload::Fields { row, typed: None },
+        }
+    }
+
+    #[inline]
+    pub(crate) fn from_record(row: EntityRow, val: TypedValue) -> Self {
+        Self {
+            version: row.version,
+            deleted: row.deleted,
+            payload: RowPayload::Fields {
+                row,
+                typed: Some(val),
+            },
         }
     }
 
@@ -197,7 +218,7 @@ impl ServerRecord {
     #[inline]
     pub(crate) fn as_entity_row(&self) -> Option<&EntityRow> {
         match &self.payload {
-            RowPayload::Fields(row) => Some(row),
+            RowPayload::Fields { row, .. } => Some(row),
             RowPayload::Typed(_) => None,
         }
     }
@@ -205,7 +226,10 @@ impl ServerRecord {
     #[inline]
     pub(crate) fn as_entity_row_mut(&mut self) -> Option<&mut EntityRow> {
         match &mut self.payload {
-            RowPayload::Fields(row) => Some(row),
+            RowPayload::Fields { row, typed } => {
+                *typed = None;
+                Some(row)
+            }
             RowPayload::Typed(_) => None,
         }
     }
@@ -260,36 +284,79 @@ impl StoredOverlay {
 pub(crate) enum EntityRecomputeStep {
     Insert(TypeId, SharedAny),
     Patch(TypeId, TypedPatchFn),
+    InvalidateTyped(Option<EntityRow>),
     Delete,
 }
 
-/// Lock-free snapshot of a record's typed baseline and ordered optimistic overlay closures so
-/// [`super::EntityStore`] executes all user patch closures strictly outside its lock.
+/// Lock-free snapshot of a record's typed/relational baseline and ordered optimistic overlay
+/// closures so [`super::EntityStore`] executes all user patch closures strictly outside its lock.
 pub(crate) struct EntityRecomputeJob {
     pub(crate) key: RecordKey,
     pub(crate) rev: u16,
     pub(crate) base: Option<(TypeId, SharedAny)>,
+    pub(crate) base_row: Option<EntityRow>,
     pub(crate) steps: Vec<EntityRecomputeStep>,
+}
+
+/// Inserts `job` into `jobs`, replacing any earlier entry for the same [`RecordKey`] so at most
+/// one (latest-revision) recompute job per record is queued.
+pub(crate) fn upsert_recompute_job(
+    jobs: &mut Vec<EntityRecomputeJob>,
+    job: EntityRecomputeJob,
+) {
+    if let Some(existing) = jobs.iter_mut().find(|j| j.key == job.key) {
+        *existing = job;
+    } else {
+        jobs.push(job);
+    }
+}
+
+/// Deduplicates `jobs` by [`RecordKey`], retaining only the last (latest-revision) job per record
+/// while preserving deterministic order.
+pub(crate) fn dedup_latest_recompute_jobs(
+    jobs: Vec<EntityRecomputeJob>,
+) -> Vec<EntityRecomputeJob> {
+    if jobs.len() <= 1 {
+        return jobs;
+    }
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(jobs.len());
+    for job in jobs.into_iter().rev() {
+        if seen.insert(job.key.clone()) {
+            out.push(job);
+        }
+    }
+    out.reverse();
+    out
 }
 
 /// Folds all typed overlay steps in FIFO order outside the store lock.
 pub(crate) fn fold_entity_recompute_job(job: &EntityRecomputeJob) -> Option<(TypeId, SharedAny)> {
     let mut cur = job.base.as_ref().map(|(tid, v)| (*tid, Shared::clone(v)));
+    let mut cur_row = job.base_row.clone();
     for step in &job.steps {
         match step {
             EntityRecomputeStep::Insert(tid, val) => {
                 cur = Some((*tid, Shared::clone(val)));
+                cur_row = None;
             }
             EntityRecomputeStep::Patch(tid, apply) => {
-                if let Some((cur_tid, ref cur_val)) = cur
-                    && cur_tid == *tid
-                    && let Some(next) = (apply)(cur_val.as_ref())
-                {
+                let typed_arg = cur
+                    .as_ref()
+                    .and_then(|(cur_tid, cur_val)| {
+                        (*cur_tid == *tid).then_some(cur_val.as_ref() as &dyn Any)
+                    });
+                if let Some(next) = (apply)(typed_arg, cur_row.as_ref()) {
                     cur = Some((*tid, next));
                 }
             }
+            EntityRecomputeStep::InvalidateTyped(next_row) => {
+                cur = None;
+                cur_row = next_row.clone();
+            }
             EntityRecomputeStep::Delete => {
                 cur = None;
+                cur_row = None;
             }
         }
     }
@@ -358,10 +425,16 @@ impl RecordCell {
         if self.overlays.is_empty()
             && let Some(ref srv) = self.server
             && !srv.deleted
-            && let RowPayload::Typed(ref tv) = srv.payload
-            && tv.type_id == TypeId::of::<E>()
         {
-            return downcast_shared::<E>(&tv.value);
+            let tv = match &srv.payload {
+                RowPayload::Typed(tv) => Some(tv),
+                RowPayload::Fields { typed, .. } => typed.as_ref(),
+            };
+            if let Some(tv) = tv
+                && tv.type_id == TypeId::of::<E>()
+            {
+                return downcast_shared::<E>(&tv.value);
+            }
         }
         None
     }
@@ -415,7 +488,10 @@ impl RecordCell {
             }
             match &srv.payload {
                 RowPayload::Typed(tv) => Some((tv.type_id, Shared::clone(&tv.value))),
-                RowPayload::Fields(_) => None,
+                RowPayload::Fields {
+                    typed: Some(tv), ..
+                } => Some((tv.type_id, Shared::clone(&tv.value))),
+                RowPayload::Fields { typed: None, .. } => None,
             }
         });
         if self.overlays.is_empty() {
@@ -459,16 +535,21 @@ impl RecordCell {
             self.materialized_typed = if invalidated_by_field { None } else { cur };
             return None;
         }
+        let base_row = self.server_entity_row().filter(|r| !r.deleted).cloned();
+        let mut row_state = base_row.clone();
         let mut steps = Vec::with_capacity(self.overlays.len());
         for ov in &self.overlays {
             match ov {
                 StoredOverlay::Typed {
                     kind: TypedOverlayKind::Insert(tv),
                     ..
-                } => steps.push(EntityRecomputeStep::Insert(
-                    tv.type_id,
-                    Shared::clone(&tv.value),
-                )),
+                } => {
+                    row_state = None;
+                    steps.push(EntityRecomputeStep::Insert(
+                        tv.type_id,
+                        Shared::clone(&tv.value),
+                    ));
+                }
                 StoredOverlay::Typed {
                     kind: TypedOverlayKind::Patch { type_id, apply },
                     ..
@@ -476,18 +557,34 @@ impl RecordCell {
                 StoredOverlay::Typed {
                     kind: TypedOverlayKind::Delete,
                     ..
+                } => {
+                    row_state = None;
+                    steps.push(EntityRecomputeStep::Delete);
                 }
-                | StoredOverlay::Field(OptimisticOverlay {
-                    kind: OverlayKind::Delete,
-                    ..
-                }) => steps.push(EntityRecomputeStep::Delete),
-                StoredOverlay::Field(_) => {}
+                StoredOverlay::Field(field_ov) => match &field_ov.kind {
+                    OverlayKind::Insert(fields) => {
+                        let ver = row_state.as_ref().map_or(0, |r| r.version);
+                        row_state = Some(EntityRow::new(id.clone(), fields.clone(), ver));
+                        steps.push(EntityRecomputeStep::InvalidateTyped(row_state.clone()));
+                    }
+                    OverlayKind::Patch(patch) => {
+                        if let Some(ref mut row) = row_state {
+                            apply_field_patch(&mut row.fields, patch);
+                        }
+                        steps.push(EntityRecomputeStep::InvalidateTyped(row_state.clone()));
+                    }
+                    OverlayKind::Delete => {
+                        row_state = None;
+                        steps.push(EntityRecomputeStep::Delete);
+                    }
+                },
             }
         }
         Some(EntityRecomputeJob {
             key: RecordKey::new(table.to_owned(), id.clone()),
             rev: self.optimistic_rev,
             base,
+            base_row,
             steps,
         })
     }
@@ -512,7 +609,7 @@ pub(crate) struct TableState {
     pub(crate) table_version: u32,
     pub(crate) dirty: bool,
     pub(crate) records: BTreeMap<EntityId, RecordCell>,
-    pub(crate) cached_typed_list: Option<(u32, TypeId, SharedAny)>,
+    pub(crate) cached_typed_list: Option<(u32, TypeId, bool, SharedAny)>,
 }
 
 impl Default for TableState {
