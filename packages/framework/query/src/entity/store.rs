@@ -12,10 +12,7 @@ use crate::state::WakeCallback;
 use crate::types::SystemClock;
 use crate::types::{Clock, MutationId, Shared};
 
-use super::table::{
-    dedup_latest_recompute_jobs, fold_entity_recompute_job, upsert_recompute_job,
-    EntityDirtyBatch, EntityRecomputeJob, TableChangeCallback, TableSubId,
-};
+use super::table::{EntityDirtyBatch, EntityRecomputeJob, TableChangeCallback, TableSubId};
 use super::tx::{EntityOptimisticHandle, EntityOptimisticTx};
 use super::types::{
     next_mutation_id, EntityChangeCallback, EntityRow, EntitySubId, RealtimeRowPatch,
@@ -419,11 +416,15 @@ impl EntityStore {
         })
     }
 
-    /// Runs unreferenced row and tombstone GC on the underlying cache.
+    /// Runs unreferenced row and tombstone GC on the underlying cache, dropping any evicted typed
+    /// entities strictly outside the store lock.
     pub fn gc_unreferenced(&self, max_tombstone_seq: u64) -> usize {
-        self.inner
-            .state
-            .with(|s| s.cache.gc_unreferenced(max_tombstone_seq))
+        let (evicted, drops) = self.inner.state.with(|s| {
+            let evicted = s.cache.gc_unreferenced(max_tombstone_seq);
+            (evicted, s.cache.take_deferred_drops())
+        });
+        drop(drops);
+        evicted
     }
 
     /// Applies an [`EntityOptimisticTx`] built outside the lock, folding all typed patch closures
@@ -457,12 +458,8 @@ impl EntityStore {
             }
             let mut jobs = Vec::with_capacity(touched.len());
             for key in &touched {
-                if let Some(tbl) = s.cache.tables.get_mut(&key.table)
-                    && let Some(cell) = tbl.records.get_mut(&key.id)
-                    && let Some(job) = cell.prepare_recompute_job(&key.table, &key.id)
-                {
-                    upsert_recompute_job(&mut jobs, job);
-                }
+                s.cache
+                    .prepare_recompute_for_key(&key.table, &key.id, &mut jobs);
             }
             s.cache.apply_recompute_jobs_inline(jobs);
             s.cache.notify_changed(&changed);
@@ -581,47 +578,6 @@ impl EntityStore {
     ) {
         let recompute_wake = self.recompute_jobs_outside_lock(jobs);
         dispatch_side_effects(notifs, recompute_wake.or(wake), outbox_wake);
-    }
-
-    pub(super) fn recompute_jobs_outside_lock(
-        &self,
-        jobs: Vec<EntityRecomputeJob>,
-    ) -> Option<WakeCallback> {
-        let mut jobs = dedup_latest_recompute_jobs(jobs);
-        let mut wake_out = None;
-        while !jobs.is_empty() {
-            let computed: Vec<_> = jobs
-                .iter()
-                .map(|job| (job.key.clone(), job.rev, fold_entity_recompute_job(job)))
-                .collect();
-            jobs.clear();
-
-            let wake = self.inner.state.with(|s| {
-                let mut wake_cb = None;
-                let mut retried_keys = BTreeSet::new();
-                for (key, rev, result) in computed {
-                    if let Some(tbl) = s.cache.tables.get_mut(&key.table)
-                        && let Some(cell) = tbl.records.get_mut(&key.id)
-                    {
-                        if cell.optimistic_rev == rev {
-                            cell.materialized_typed = result;
-                            s.cache.mark_record_dirty(&key.table, &key.id);
-                            wake_cb = s.wake_cb.clone();
-                        } else if retried_keys.insert(key.clone())
-                            && let Some(retry) =
-                                cell.prepare_recompute_job(&key.table, &key.id)
-                        {
-                            upsert_recompute_job(&mut jobs, retry);
-                        }
-                    }
-                }
-                wake_cb
-            });
-            if wake.is_some() {
-                wake_out = wake;
-            }
-        }
-        wake_out
     }
 }
 

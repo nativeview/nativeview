@@ -429,7 +429,7 @@ fn patch_server_syncs_dual_payload_fields_and_get_server_is_zero_alloc() {
     });
 
     // Two consecutive `patch_server` calls keep BOTH typed and relational `EntityRow` in sync
-    // and advance `srv.version` (10 -> 11 -> 12).
+    // while preserving the authoritative server version (`10`) unchanged.
     assert!(store.patch_server::<Task>("t1", |t| {
         t.done = true;
     }));
@@ -447,22 +447,23 @@ fn patch_server_syncs_dual_payload_fields_and_get_server_is_zero_alloc() {
     assert_eq!(eff.project_id, "p2");
     assert!(eff.done);
 
-    // Stale realtime patch at sequence 12 is rejected; sequence 13 preserves `done` & `project_id`.
+    // Stale realtime patch at sequence 10 is still rejected; sequence 11 is NOT dropped and
+    // preserves both `done` and `project_id`.
     assert!(!store.apply_realtime_patch(RealtimeRowPatch::Patch {
         table: "tasks".into(),
         id: EntityId::new("t1"),
         patch: patch(&[("title", FieldOp::Set(EntityValue::Text("stale".into())))]),
-        sequence: 12,
+        sequence: 10,
     }));
     assert!(store.apply_realtime_patch(RealtimeRowPatch::Patch {
         table: "tasks".into(),
         id: EntityId::new("t1"),
-        patch: patch(&[("title", FieldOp::Set(EntityValue::Text("sse_v13".into())))]),
-        sequence: 13,
+        patch: patch(&[("title", FieldOp::Set(EntityValue::Text("sse_v11".into())))]),
+        sequence: 11,
     }));
     store.rollback_optimistic(&h_field);
     let final_rec = store.get_record::<Task>("t1").unwrap();
-    assert_eq!(final_rec.title, "sse_v13");
+    assert_eq!(final_rec.title, "sse_v11");
     assert_eq!(final_rec.project_id, "p2");
     assert!(final_rec.done);
 

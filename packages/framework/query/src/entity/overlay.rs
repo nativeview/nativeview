@@ -5,13 +5,11 @@ use std::collections::BTreeSet;
 
 use crate::types::MutationId;
 
-use super::table::{
-    upsert_recompute_job, EntityRecomputeJob, RowPayload, StoredOverlay, TempIdPromotion,
-    TypedOverlayKind,
-};
+use super::payload::{StoredOverlay, TypedOverlayKind};
+use super::table::{upsert_recompute_job, EntityRecomputeJob, TempIdPromotion};
 use super::types::{EntityRow, OptimisticOverlay, OverlayKind, SnapshotStamp};
 use super::value::{EntityId, EntityRecord, RecordKey};
-use super::{EntityCache, OverlayTargets};
+use super::{alloc_next_server_rev, EntityCache, OverlayTargets};
 
 impl EntityCache {
     /// Removes `mutation_id`'s overlay, atomically rewrites `old_record_id` -> `final_id` (when
@@ -149,25 +147,29 @@ impl EntityCache {
         {
             self.remove_overlay_inner(mutation_id, changed, jobs);
         }
-        let tbl = self.tables.entry(key.table.clone()).or_default();
-        let cell = tbl.records.entry(key.id.clone()).or_default();
-        if let Some(existing) = cell
-            .overlays
-            .iter_mut()
-            .find(|o| o.mutation_id() == mutation_id)
-        {
-            *existing = StoredOverlay::Field(overlay);
-        } else {
-            cell.overlays.push(StoredOverlay::Field(overlay));
-            self.total_overlays += 1;
-            self.overlay_index
-                .entry(mutation_id)
-                .and_modify(|t| t.push_unique(key.clone()))
-                .or_insert_with(|| OverlayTargets::One(key.clone()));
-        }
-        if let Some(job) = cell.prepare_recompute_job(&key.table, &key.id) {
-            upsert_recompute_job(jobs, job);
-        }
+        let (replaced_ov, prep) = {
+            let tbl = self.tables.entry(key.table.clone()).or_default();
+            let cell = tbl.records.entry(key.id.clone()).or_default();
+            let replaced_ov = if let Some(existing) = cell
+                .overlays
+                .iter_mut()
+                .find(|o| o.mutation_id() == mutation_id)
+            {
+                core::mem::replace(existing, StoredOverlay::Field(overlay)).into_typed_any()
+            } else {
+                cell.overlays.push(StoredOverlay::Field(overlay));
+                self.total_overlays += 1;
+                self.overlay_index
+                    .entry(mutation_id)
+                    .and_modify(|t| t.push_unique(key.clone()))
+                    .or_insert_with(|| OverlayTargets::One(key.clone()));
+                None
+            };
+            let prep = cell.prepare_recompute_job(&key.table, &key.id);
+            (replaced_ov, prep)
+        };
+        self.push_deferred_drop_opt(replaced_ov);
+        self.record_recompute_prep(jobs, prep);
         self.mark_record_dirty(&key.table, &key.id);
         changed.insert(key);
     }
@@ -218,34 +220,39 @@ impl EntityCache {
             OverlayTargets::Many(list) => list,
         };
         let mut removed_any = false;
+        let mut drops = Vec::new();
         for key in keys {
             let mut removed_here = false;
             let mut should_remove_cell = false;
+            let mut prep = (None, None);
             if let Some(tbl) = self.tables.get_mut(&key.table)
                 && let Some(cell) = tbl.records.get_mut(&key.id)
             {
-                let before = cell.overlays.len();
-                cell.overlays.retain(|o| o.mutation_id() != mutation_id);
-                let delta = before - cell.overlays.len();
+                let delta = cell.retain_overlays_for_mutation(mutation_id, &mut drops);
                 if delta > 0 {
                     self.total_overlays = self.total_overlays.saturating_sub(delta);
                     removed_here = true;
                     removed_any = true;
                     if cell.is_empty() {
                         should_remove_cell = true;
-                    } else if let Some(job) = cell.prepare_recompute_job(&key.table, &key.id) {
-                        upsert_recompute_job(jobs, job);
+                    } else {
+                        prep = cell.prepare_recompute_job(&key.table, &key.id);
                     }
                 }
             }
-            if should_remove_cell && let Some(tbl) = self.tables.get_mut(&key.table) {
-                tbl.records.remove(&key.id);
+            if should_remove_cell
+                && let Some(tbl) = self.tables.get_mut(&key.table)
+                && let Some(removed) = tbl.records.remove(&key.id)
+            {
+                removed.drain_all_typed_any(&mut drops);
             }
+            self.record_recompute_prep(jobs, prep);
             if removed_here {
                 self.mark_record_dirty(&key.table, &key.id);
                 changed.insert(key);
             }
         }
+        self.push_deferred_drops(drops);
         removed_any
     }
 
@@ -263,6 +270,7 @@ impl EntityCache {
         self.overlay_index.clear();
         self.total_overlays = 0;
 
+        let mut drops = Vec::new();
         for target in all_targets {
             let keys: Vec<RecordKey> = match target {
                 OverlayTargets::One(k) => vec![k],
@@ -273,20 +281,27 @@ impl EntityCache {
                 if let Some(tbl) = self.tables.get_mut(&key.table)
                     && let Some(cell) = tbl.records.get_mut(&key.id)
                 {
-                    cell.overlays.clear();
+                    cell.clear_overlays_collecting(&mut drops);
                     if cell.is_empty() {
                         remove_cell = true;
                     } else {
-                        let _ = cell.prepare_recompute_job(&key.table, &key.id);
+                        let (_, replaced) = cell.prepare_recompute_job(&key.table, &key.id);
+                        if let Some(any) = replaced {
+                            drops.push(any);
+                        }
                     }
                 }
-                if remove_cell && let Some(tbl) = self.tables.get_mut(&key.table) {
-                    tbl.records.remove(&key.id);
+                if remove_cell
+                    && let Some(tbl) = self.tables.get_mut(&key.table)
+                    && let Some(removed) = tbl.records.remove(&key.id)
+                {
+                    removed.drain_all_typed_any(&mut drops);
                 }
                 self.mark_record_dirty(&key.table, &key.id);
                 changed.insert(key);
             }
         }
+        self.push_deferred_drops(drops);
         self.notify_changed(&changed);
     }
 
@@ -319,10 +334,15 @@ impl EntityCache {
             changed.insert(new_key.clone());
         }
 
+        let mut drops = Vec::new();
         // Release cached typed list references first so uniquely owned `Shared<E>` values can
         // mutate in place during FK rewriting.
         for tbl in self.tables.values_mut() {
-            tbl.cached_typed_list = None;
+            if let Some((_, _, _, any)) = tbl.cached_typed_list.take()
+                && self.defer_notifications
+            {
+                drops.push(any);
+            }
         }
 
         let mut dirty_list: Vec<(String, EntityId)> = Vec::new();
@@ -331,19 +351,8 @@ impl EntityCache {
         if let Some(tbl) = self.tables.get_mut(table)
             && let Some(mut moved_cell) = tbl.records.remove(tmp_id)
         {
-            if let Some(srv) = moved_cell.server.as_mut() {
-                match &mut srv.payload {
-                    RowPayload::Fields { row, typed } => {
-                        row.id = server_id.clone();
-                        if let Some(tv) = typed.as_mut() {
-                            let _ = tv.rewrite_temp_id(tmp_id, server_id);
-                        }
-                    }
-                    RowPayload::Typed(tv) => {
-                        let _ = tv.rewrite_temp_id(tmp_id, server_id);
-                    }
-                }
-            }
+            let rev = alloc_next_server_rev(&mut self.next_server_rev);
+            let _ = moved_cell.rewrite_server_temp_id(rev, tmp_id, server_id, true);
             for ov in &mut moved_cell.overlays {
                 if let StoredOverlay::Field(f) = ov {
                     f.id = server_id.clone();
@@ -353,20 +362,23 @@ impl EntityCache {
                 }
             }
             if let Some(existing) = tbl.records.get_mut(server_id) {
-                if moved_cell.server.is_some() && existing.server.is_none() {
-                    existing.server = moved_cell.server;
-                }
-                existing.overlays.extend(moved_cell.overlays);
-                existing.materialized_typed = None;
+                let merge_rev = alloc_next_server_rev(&mut self.next_server_rev);
+                existing.merge_moved_cell(merge_rev, moved_cell, &mut drops);
             } else {
-                moved_cell.materialized_typed = None;
+                if let Some((_, any)) = moved_cell.materialized_typed.take() {
+                    drops.push(any);
+                }
                 moved_cell.dirty = false;
                 tbl.records.insert(server_id.clone(), moved_cell);
             }
-            if let Some(cell) = tbl.records.get_mut(server_id)
-                && let Some(job) = cell.prepare_recompute_job(table, server_id)
-            {
-                upsert_recompute_job(jobs, job);
+            if let Some(cell) = tbl.records.get_mut(server_id) {
+                let (job, replaced) = cell.prepare_recompute_job(table, server_id);
+                if let Some(any) = replaced {
+                    drops.push(any);
+                }
+                if let Some(job) = job {
+                    upsert_recompute_job(jobs, job, &mut drops);
+                }
             }
             dirty_list.push((table.to_owned(), server_id.clone()));
             changed.insert(new_key.clone());
@@ -375,31 +387,14 @@ impl EntityCache {
         // 2. Rewrite foreign-key references across ALL tables (server rows + overlays).
         for (tbl_name, tbl) in &mut self.tables {
             for (row_id, cell) in &mut tbl.records {
-                let mut touched = false;
-                if let Some(srv) = cell.server.as_mut() {
-                    match &mut srv.payload {
-                        RowPayload::Fields { row, typed } => {
-                            let mut row_changed = false;
-                            for val in row.fields.values_mut() {
-                                if val.rewrite_temp_id(tmp_id, server_id) {
-                                    row_changed = true;
-                                    touched = true;
-                                }
-                            }
-                            if let Some(tv) = typed.as_mut() {
-                                if tv.rewrite_temp_id(tmp_id, server_id) {
-                                    touched = true;
-                                } else if row_changed {
-                                    *typed = None;
-                                }
-                            }
-                        }
-                        RowPayload::Typed(tv) => {
-                            if tv.rewrite_temp_id(tmp_id, server_id) {
-                                touched = true;
-                            }
-                        }
-                    }
+                let next_rev = self.next_server_rev.wrapping_add(1).max(1);
+                let (mut touched, dropped_srv) =
+                    cell.rewrite_server_temp_id(next_rev, tmp_id, server_id, false);
+                if touched {
+                    self.next_server_rev = next_rev;
+                }
+                if let Some(any) = dropped_srv {
+                    drops.push(any);
                 }
                 for ov in &mut cell.overlays {
                     match ov {
@@ -432,15 +427,22 @@ impl EntityCache {
                     }
                 }
                 if touched {
-                    cell.materialized_typed = None;
-                    if let Some(job) = cell.prepare_recompute_job(tbl_name, row_id) {
-                        upsert_recompute_job(jobs, job);
+                    if let Some((_, any)) = cell.materialized_typed.take() {
+                        drops.push(any);
+                    }
+                    let (job, replaced) = cell.prepare_recompute_job(tbl_name, row_id);
+                    if let Some(any) = replaced {
+                        drops.push(any);
+                    }
+                    if let Some(job) = job {
+                        upsert_recompute_job(jobs, job, &mut drops);
                     }
                     dirty_list.push((tbl_name.clone(), row_id.clone()));
                     changed.insert(RecordKey::new(tbl_name.clone(), row_id.clone()));
                 }
             }
         }
+        self.push_deferred_drops(drops);
 
         // 3. Migrate deletion watermarks & stable record subscriptions.
         if let Some(del_seq) = self.deletion_watermarks.remove(&old_key) {

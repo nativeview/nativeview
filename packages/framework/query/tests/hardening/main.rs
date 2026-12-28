@@ -5,6 +5,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 mod entity;
+mod entity_server_ops;
 mod outbox;
 mod query_realtime;
 

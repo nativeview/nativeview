@@ -3,12 +3,11 @@
 
 use std::collections::BTreeSet;
 
-use super::table::{upsert_recompute_job, EntityRecomputeJob, ServerRecord};
-use super::types::{
-    apply_field_patch, EntityRow, RealtimeRowPatch, SnapshotStamp, TableSnapshotBatch,
-};
+use super::payload::ServerRecord;
+use super::table::{upsert_recompute_job, EntityRecomputeJob};
+use super::types::{EntityRow, RealtimeRowPatch, SnapshotStamp, TableSnapshotBatch};
 use super::value::{EntityId, EntityValue, RecordKey};
-use super::EntityCache;
+use super::{alloc_next_server_rev, EntityCache};
 
 impl EntityCache {
     /// Garbage-collects unsubscribed server rows and physical tombstones at `version <= max_seq`
@@ -16,6 +15,7 @@ impl EntityCache {
     /// deleted row. Returns evicted physical row count.
     pub fn gc_unreferenced(&mut self, max_tombstone_seq: u64) -> usize {
         let mut evicted = 0usize;
+        let mut drops = Vec::new();
         for (table, tbl) in &mut self.tables {
             let table_has_subs = self
                 .table_subs_by_name
@@ -26,7 +26,7 @@ impl EntityCache {
                 if !cell.overlays.is_empty() {
                     continue;
                 }
-                let Some(srv) = cell.server.as_ref() else {
+                let Some(srv) = cell.server() else {
                     to_remove.push(id.clone());
                     continue;
                 };
@@ -48,12 +48,21 @@ impl EntityCache {
             }
             if !to_remove.is_empty() {
                 for id in to_remove {
-                    tbl.records.remove(&id);
-                    evicted += 1;
+                    if let Some(removed) = tbl.records.remove(&id) {
+                        if self.defer_notifications {
+                            removed.drain_all_typed_any(&mut drops);
+                        }
+                        evicted += 1;
+                    }
                 }
-                tbl.bump_version();
+                if let Some(old_list) = tbl.bump_version()
+                    && self.defer_notifications
+                {
+                    drops.push(old_list);
+                }
             }
         }
+        self.push_deferred_drops(drops);
         evicted
     }
 
@@ -122,6 +131,7 @@ impl EntityCache {
         }
         let mut seen_ids = BTreeSet::new();
         let mut dirty_ids = Vec::new();
+        let mut drops = Vec::new();
         {
             let tbl = self.tables.entry(table.clone()).or_default();
             for mut row in rows {
@@ -138,7 +148,7 @@ impl EntityCache {
                 let accept = tbl
                     .records
                     .get(&row.id)
-                    .and_then(|c| c.server.as_ref())
+                    .and_then(|c| c.server())
                     .is_none_or(|existing| row.version >= existing.version);
                 if accept {
                     if row.deleted {
@@ -148,10 +158,17 @@ impl EntityCache {
                             .or_insert(row.version);
                     }
                     let id = row.id.clone();
+                    let rev = alloc_next_server_rev(&mut self.next_server_rev);
                     let cell = tbl.records.entry(id.clone()).or_default();
-                    cell.server = Some(ServerRecord::from_row(row));
-                    if let Some(job) = cell.prepare_recompute_job(&table, &id) {
-                        upsert_recompute_job(jobs, job);
+                    if let Some(any) = cell.set_server(ServerRecord::from_row(row), rev) {
+                        drops.push(any);
+                    }
+                    let (job, replaced) = cell.prepare_recompute_job(&table, &id);
+                    if let Some(any) = replaced {
+                        drops.push(any);
+                    }
+                    if let Some(job) = job {
+                        upsert_recompute_job(jobs, job, &mut drops);
                     }
                     dirty_ids.push(id);
                     changed.insert(key);
@@ -160,19 +177,23 @@ impl EntityCache {
             if replace_table {
                 for (id, cell) in &mut tbl.records {
                     if !seen_ids.contains(id)
-                        && let Some(srv) = cell.server.as_mut()
-                        && srv.version <= stamp.sequence
+                        && let Some(prev_ver) = cell
+                            .server()
+                            .filter(|srv| srv.version <= stamp.sequence)
+                            .map(|srv| srv.version)
                     {
-                        let next_ver = srv.version.max(stamp.sequence);
-                        srv.deleted = true;
-                        srv.version = next_ver;
-                        if let Some(row) = srv.as_entity_row_mut() {
-                            row.fields.clear();
-                            row.deleted = true;
-                            row.version = next_ver;
+                        let next_ver = prev_ver.max(stamp.sequence);
+                        let rev = alloc_next_server_rev(&mut self.next_server_rev);
+                        let (_, dropped) = cell.tombstone_server(rev, Some(next_ver));
+                        if let Some(any) = dropped {
+                            drops.push(any);
                         }
-                        if let Some(job) = cell.prepare_recompute_job(&table, id) {
-                            upsert_recompute_job(jobs, job);
+                        let (job, replaced) = cell.prepare_recompute_job(&table, id);
+                        if let Some(any) = replaced {
+                            drops.push(any);
+                        }
+                        if let Some(job) = job {
+                            upsert_recompute_job(jobs, job, &mut drops);
                         }
                         let key = RecordKey::new(table.clone(), id.clone());
                         self.deletion_watermarks
@@ -188,6 +209,7 @@ impl EntityCache {
                 tbl.watermark = stamp.sequence;
             }
         }
+        self.push_deferred_drops(drops);
         for id in &dirty_ids {
             self.mark_record_dirty(&table, id);
         }
@@ -218,25 +240,28 @@ impl EntityCache {
                 {
                     return false;
                 }
-                let tbl = self.tables.entry(table.clone()).or_default();
-                if tbl
-                    .records
-                    .get(&id)
-                    .and_then(|c| c.server.as_ref())
-                    .is_some_and(|existing| sequence > 0 && sequence <= existing.version)
-                {
-                    return false;
-                }
-                let cell = tbl.records.entry(id.clone()).or_default();
-                cell.server = Some(ServerRecord::from_row(EntityRow::new(
-                    id.clone(),
-                    fields,
-                    sequence,
-                )));
+                let (dropped_srv, prep) = {
+                    let tbl = self.tables.entry(table.clone()).or_default();
+                    if tbl
+                        .records
+                        .get(&id)
+                        .and_then(|c| c.server())
+                        .is_some_and(|existing| sequence > 0 && sequence <= existing.version)
+                    {
+                        return false;
+                    }
+                    let rev = alloc_next_server_rev(&mut self.next_server_rev);
+                    let cell = tbl.records.entry(id.clone()).or_default();
+                    let dropped_srv = cell.set_server(
+                        ServerRecord::from_row(EntityRow::new(id.clone(), fields, sequence)),
+                        rev,
+                    );
+                    let prep = cell.prepare_recompute_job(&table, &id);
+                    (dropped_srv, prep)
+                };
+                self.push_deferred_drop_opt(dropped_srv);
                 let mut jobs = Vec::new();
-                if let Some(job) = cell.prepare_recompute_job(&table, &id) {
-                    upsert_recompute_job(&mut jobs, job);
-                }
+                self.record_recompute_prep(&mut jobs, prep);
                 if sequence > self.snapshot_stamp.sequence {
                     self.snapshot_stamp.sequence = sequence;
                 }
@@ -260,29 +285,25 @@ impl EntityCache {
                 {
                     return false;
                 }
-                let Some(cell) = self
-                    .tables
-                    .get_mut(&table)
-                    .and_then(|tbl| tbl.records.get_mut(&id))
-                else {
+                let next_rev = self.next_server_rev.wrapping_add(1).max(1);
+                let patched = {
+                    let Some(cell) = self
+                        .tables
+                        .get_mut(&table)
+                        .and_then(|tbl| tbl.records.get_mut(&id))
+                    else {
+                        return false;
+                    };
+                    cell.patch_server_fields(next_rev, &patch, sequence)
+                        .map(|old_typed| (old_typed, cell.prepare_recompute_job(&table, &id)))
+                };
+                let Some((old_typed, prep)) = patched else {
                     return false;
                 };
-                let Some(srv) = cell.server.as_mut() else {
-                    return false;
-                };
-                if srv.deleted || (sequence > 0 && sequence <= srv.version) {
-                    return false;
-                }
-                let Some(row) = srv.as_entity_row_mut() else {
-                    return false;
-                };
-                apply_field_patch(&mut row.fields, &patch);
-                row.version = row.version.max(sequence);
-                srv.version = row.version;
+                self.next_server_rev = next_rev;
+                self.push_deferred_drop_opt(old_typed);
                 let mut jobs = Vec::new();
-                if let Some(job) = cell.prepare_recompute_job(&table, &id) {
-                    upsert_recompute_job(&mut jobs, job);
-                }
+                self.record_recompute_prep(&mut jobs, prep);
                 if sequence > self.snapshot_stamp.sequence {
                     self.snapshot_stamp.sequence = sequence;
                 }
@@ -305,28 +326,32 @@ impl EntityCache {
                 {
                     return false;
                 }
-                let tbl = self.tables.entry(table.clone()).or_default();
-                if tbl
-                    .records
-                    .get(&id)
-                    .and_then(|c| c.server.as_ref())
-                    .is_some_and(|existing| sequence > 0 && sequence <= existing.version)
-                {
-                    return false;
-                }
-                self.deletion_watermarks
-                    .entry(key.clone())
-                    .and_modify(|w| *w = (*w).max(sequence))
-                    .or_insert(sequence);
-                let cell = tbl.records.entry(id.clone()).or_default();
-                cell.server = Some(ServerRecord::from_row(EntityRow::tombstone(
-                    id.clone(),
-                    sequence,
-                )));
+                let (dropped_srv, prep) = {
+                    let tbl = self.tables.entry(table.clone()).or_default();
+                    if tbl
+                        .records
+                        .get(&id)
+                        .and_then(|c| c.server())
+                        .is_some_and(|existing| sequence > 0 && sequence <= existing.version)
+                    {
+                        return false;
+                    }
+                    self.deletion_watermarks
+                        .entry(key.clone())
+                        .and_modify(|w| *w = (*w).max(sequence))
+                        .or_insert(sequence);
+                    let rev = alloc_next_server_rev(&mut self.next_server_rev);
+                    let cell = tbl.records.entry(id.clone()).or_default();
+                    let dropped_srv = cell.set_server(
+                        ServerRecord::from_row(EntityRow::tombstone(id.clone(), sequence)),
+                        rev,
+                    );
+                    let prep = cell.prepare_recompute_job(&table, &id);
+                    (dropped_srv, prep)
+                };
+                self.push_deferred_drop_opt(dropped_srv);
                 let mut jobs = Vec::new();
-                if let Some(job) = cell.prepare_recompute_job(&table, &id) {
-                    upsert_recompute_job(&mut jobs, job);
-                }
+                self.record_recompute_prep(&mut jobs, prep);
                 if sequence > self.snapshot_stamp.sequence {
                     self.snapshot_stamp.sequence = sequence;
                 }
@@ -416,26 +441,30 @@ impl EntityCache {
         {
             return false;
         }
-        let tbl = self.tables.entry(table.clone()).or_default();
-        let accept = tbl
-            .records
-            .get(&id)
-            .and_then(|c| c.server.as_ref())
-            .is_none_or(|existing| row.version == 0 || row.version >= existing.version);
-        if !accept {
-            return false;
-        }
-        if row.deleted {
-            self.deletion_watermarks
-                .entry(key.clone())
-                .and_modify(|w| *w = (*w).max(row.version))
-                .or_insert(row.version);
-        }
-        let cell = tbl.records.entry(id.clone()).or_default();
-        cell.server = Some(ServerRecord::from_row(row));
-        if let Some(job) = cell.prepare_recompute_job(&table, &id) {
-            upsert_recompute_job(jobs, job);
-        }
+        let (dropped_srv, prep) = {
+            let tbl = self.tables.entry(table.clone()).or_default();
+            let accept = tbl
+                .records
+                .get(&id)
+                .and_then(|c| c.server())
+                .is_none_or(|existing| row.version == 0 || row.version >= existing.version);
+            if !accept {
+                return false;
+            }
+            if row.deleted {
+                self.deletion_watermarks
+                    .entry(key.clone())
+                    .and_modify(|w| *w = (*w).max(row.version))
+                    .or_insert(row.version);
+            }
+            let rev = alloc_next_server_rev(&mut self.next_server_rev);
+            let cell = tbl.records.entry(id.clone()).or_default();
+            let dropped_srv = cell.set_server(ServerRecord::from_row(row), rev);
+            let prep = cell.prepare_recompute_job(&table, &id);
+            (dropped_srv, prep)
+        };
+        self.push_deferred_drop_opt(dropped_srv);
+        self.record_recompute_prep(jobs, prep);
         if let Some(st) = stamp
             && st.sequence > self.snapshot_stamp.sequence
         {
