@@ -54,6 +54,7 @@ pub(crate) struct ControllerEngine {
     pub drag_moved_since_down: bool,
     pub emitted_scroll: EmittedScrollGuard,
     pub pending_prev_visual: Option<Px16Sum>,
+    pub host_visual_scroll: Px16Sum,
     pub last_emitted_prefetch: Range<usize>,
     pub req_seq: u32,
     pub callbacks: ControllerCallbacks,
@@ -121,6 +122,7 @@ impl ControllerEngine {
             drag_moved_since_down: false,
             emitted_scroll: EmittedScrollGuard::default(),
             pending_prev_visual: None,
+            host_visual_scroll: Px16Sum::ZERO,
             last_emitted_prefetch: 0..0,
             req_seq: 0,
             callbacks: ControllerCallbacks::default(),
@@ -442,9 +444,9 @@ impl ControllerEngine {
         }
 
         let total_logical = self.layout.total_extent(&self.sizes);
-        self.coord_mapper
-            .update_metrics(total_logical, self.viewport_main_px16);
-
+        self.coord_mapper.update_metrics(total_logical, self.viewport_main_px16);
+        let max_vis = self.coord_mapper.visual_extent().saturating_sub_px16(self.viewport_main_px16);
+        self.host_visual_scroll = self.host_visual_scroll.min(max_vis);
         let logical_scroll = self.anchor.session().scroll_clamped();
         let mut visual_scroll = self.coord_mapper.logical_to_visual(logical_scroll);
 
@@ -498,25 +500,17 @@ impl ControllerEngine {
         let next_scroll_cmd = if emit_cmd {
             self.req_seq = advance_scroll_seq(self.req_seq);
             self.emitted_scroll.record(prev_visual_scroll, visual_scroll, raw_now_ms, now_ms);
+            self.host_visual_scroll = visual_scroll;
             let target_f32 = visual_scroll.to_f32();
             match self.layout.axis() {
-                Axis::Vertical => ScrollCommand {
-                    req_x: None,
-                    req_y: Some(target_f32),
-                    seq: self.req_seq,
-                },
+                Axis::Vertical => ScrollCommand { req_x: None, req_y: Some(target_f32), seq: self.req_seq },
                 Axis::Horizontal => {
-                    let signed_x =
-                        if self.layout.direction() == InlineDirection::Rtl && target_f32 > 0.0 {
-                            -target_f32
-                        } else {
-                            target_f32
-                        };
-                    ScrollCommand {
-                        req_x: Some(signed_x),
-                        req_y: None,
-                        seq: self.req_seq,
-                    }
+                    let signed_x = if self.layout.direction() == InlineDirection::Rtl && target_f32 > 0.0 {
+                        -target_f32
+                    } else {
+                        target_f32
+                    };
+                    ScrollCommand { req_x: Some(signed_x), req_y: None, seq: self.req_seq }
                 }
             }
         } else {

@@ -93,11 +93,23 @@ impl VirtualListController {
             sticky_scroll_px16: LocalSignal::new(Px16Sum::ZERO),
             persisted_anchor,
         };
+        let axis = config.axis;
         let ctrl = Self { engine: StoredValue::new(engine_val), signals };
-        nativeview_view::ScrollMemory::bind(persisted_anchor.persistent_key(), move || {
-            let max = ctrl.total_extent().get() - f64::from(ctrl.viewport_main().get());
-            ((0.0, ctrl.scroll_offset().get()), (0.0, max))
-        }, move |_, offset| ctrl.scroll_to_offset(offset));
+        nativeview_view::ScrollMemory::bind(
+            persisted_anchor.persistent_key(),
+            move || {
+                let offset = ctrl.scroll_offset().get();
+                let max = (ctrl.total_extent().get() - f64::from(ctrl.viewport_main().get())).max(0.0);
+                match axis {
+                    crate::layout::Axis::Vertical => ((0.0, offset), (0.0, max)),
+                    crate::layout::Axis::Horizontal => ((offset, 0.0), (max, 0.0)),
+                }
+            },
+            move |x, y| match axis {
+                crate::layout::Axis::Vertical => ctrl.scroll_to_offset(y),
+                crate::layout::Axis::Horizontal => ctrl.scroll_to_offset(x),
+            },
+        );
         ctrl
     }
 
@@ -154,6 +166,7 @@ impl VirtualListController {
             eng.anchor.set_user_state(UserScrollState::Idle);
             eng.velocity.reset();
             eng.prepared_window.clear();
+            eng.pending_prev_visual = Some(eng.host_visual_scroll);
             eng.anchor.request_scroll_to_index(index, align);
             eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, false)
         });
@@ -186,10 +199,7 @@ impl VirtualListController {
             eng.velocity.reset();
             eng.velocity.seed_offset(target);
             eng.prepared_window.clear();
-            eng.pending_prev_visual = Some(
-                eng.coord_mapper
-                    .logical_to_visual(eng.anchor.session().scroll_clamped()),
-            );
+            eng.pending_prev_visual = Some(eng.host_visual_scroll);
             eng.anchor.on_user_scroll(
                 UserScrollState::Idle,
                 target.raw().min(i64::MAX as u64) as i64,
@@ -218,10 +228,7 @@ impl VirtualListController {
             eng.velocity.reset();
             eng.velocity.seed_offset(max_scroll);
             eng.prepared_window.clear();
-            eng.pending_prev_visual = Some(
-                eng.coord_mapper
-                    .logical_to_visual(eng.anchor.session().scroll_clamped()),
-            );
+            eng.pending_prev_visual = Some(eng.host_visual_scroll);
             eng.anchor.on_user_scroll(
                 UserScrollState::Idle,
                 max_scroll.raw().min(i64::MAX as u64) as i64,

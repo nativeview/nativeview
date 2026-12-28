@@ -356,6 +356,8 @@ impl SliverEngine {
 
     pub(crate) fn jump_to_scroll(&mut self, signals: SliverSignals, target: Px16Sum) {
         let _ = step_clock(&mut self.synthetic_ms, 0);
+        self.user_state = UserScrollState::Idle;
+        self.scrolling = false;
         self.pending_prev_scroll = Some(self.scroll_px16);
         self.scroll_px16 = target;
         self.prepared_window.clear();
@@ -425,9 +427,10 @@ impl SliverEngine {
     }
 
     pub(crate) fn on_host_scroll(&mut self, signals: SliverSignals, offset_px: f64, now_ms: u64) {
-        let raw = if offset_px.is_finite() { offset_px } else { 0.0 };
+        // `sliver/mod.rs` already negates horizontal RTL host `ev.x()` into positive logical space.
+        let signed = if offset_px.is_finite() { offset_px } else { 0.0 };
         if self.user_state == UserScrollState::Idle {
-            if self.emitted_scroll.check_host_scroll(raw, now_ms, self.synthetic_ms).is_some() {
+            if self.emitted_scroll.check_host_scroll(signed, now_ms, self.synthetic_ms).is_some() {
                 let now = if now_ms > 0 { step_clock(&mut self.synthetic_ms, now_ms) } else { self.synthetic_ms };
                 if self.prepared_window.expire_if_idle(true, now) && self.viewport_main_px16.raw() > 0 {
                     self.sync(signals, false, false);
@@ -439,7 +442,7 @@ impl SliverEngine {
         }
         let now = step_clock(&mut self.synthetic_ms, now_ms);
         let expired = self.prepared_window.expire_if_idle(self.user_state == UserScrollState::Idle, now);
-        let next = Px16Sum::from_f64(sanitize_nonneg_f64(raw));
+        let next = Px16Sum::from_f64(sanitize_nonneg_f64(signed));
         if next == self.scroll_px16 && !expired { return; }
         self.scroll_px16 = next;
         self.scrolling = true;
@@ -608,27 +611,15 @@ impl SliverEngine {
                         sigs.main_offset.set(off);
                     }
                     let next_fixed = match self.specs.get(active.sliver_index) {
-                        Some(
-                            SliverRenderSpec::Box {
-                                fixed_extent: true, ..
-                            }
-                            | SliverRenderSpec::StickyHeader {
-                                fixed_extent: true, ..
-                            },
-                        ) => Some(active.extent_px16.to_f32()),
+                        Some(SliverRenderSpec::Box { fixed_extent: true, .. })
+                        | Some(SliverRenderSpec::StickyHeader { fixed_extent: true, .. }) => {
+                            Some(active.extent_px16.to_f32())
+                        }
                         _ => None,
                     };
-                    if untrack(|| sigs.fixed_extent.get()) != next_fixed {
-                        sigs.fixed_extent.set(next_fixed);
-                    }
-                    let pinned = self
-                        .buffers
-                        .sticky_headers
-                        .iter()
-                        .any(|st| st.sliver_key == skey && st.is_pinned);
-                    if untrack(|| sigs.is_pinned.get()) != pinned {
-                        sigs.is_pinned.set(pinned);
-                    }
+                    if untrack(|| sigs.fixed_extent.get()) != next_fixed { sigs.fixed_extent.set(next_fixed); }
+                    let pinned = self.buffers.sticky_headers.iter().any(|st| st.sliver_key == skey && st.is_pinned);
+                    if untrack(|| sigs.is_pinned.get()) != pinned { sigs.is_pinned.set(pinned); }
                 }
             }
 

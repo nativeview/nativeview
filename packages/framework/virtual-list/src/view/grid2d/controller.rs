@@ -251,6 +251,8 @@ impl VirtualGrid2DController {
                 return;
             };
             let _ = step_clock(&mut eng.synthetic_ms, 0);
+            eng.user_state = UserScrollState::Idle;
+            eng.scrolling = false;
             eng.pending_prev_scroll = Some((eng.scroll_x_px16, eng.scroll_y_px16));
             eng.scroll_x_px16 = tx;
             eng.scroll_y_px16 = ty;
@@ -263,6 +265,8 @@ impl VirtualGrid2DController {
     pub fn scroll_to_offset(self, x: f64, y: f64) {
         self.engine.with_mut(|eng| {
             let _ = step_clock(&mut eng.synthetic_ms, 0);
+            eng.user_state = UserScrollState::Idle;
+            eng.scrolling = false;
             eng.pending_prev_scroll = Some((eng.scroll_x_px16, eng.scroll_y_px16));
             eng.scroll_x_px16 = Px16Sum::from_f64(sanitize_nonneg_f64(x));
             eng.scroll_y_px16 = Px16Sum::from_f64(sanitize_nonneg_f64(y));

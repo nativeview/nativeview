@@ -103,9 +103,13 @@ impl SliverController {
             sliver_count: LocalSignal::new(0),
             visible_sliver_range: LocalSignal::new(0..0),
             scroll_cmd: LocalSignal::new(if restored.is_finite() && restored > 0.0 {
+                let target = restored as f32;
                 let (req_x, req_y) = match config.axis {
-                    Axis::Vertical => (None, Some(restored as f32)),
-                    Axis::Horizontal => (Some(restored as f32), None),
+                    Axis::Vertical => (None, Some(target)),
+                    Axis::Horizontal => {
+                        let signed_x = if config.direction == InlineDirection::Rtl { -target } else { target };
+                        (Some(signed_x), None)
+                    }
                 };
                 eng.req_seq = 1;
                 ScrollCommand { req_x, req_y, seq: 1 }
@@ -117,11 +121,12 @@ impl SliverController {
             sticky_placements: LocalSignal::new(Vec::with_capacity(8)),
             persisted_scroll,
         };
+        let axis = config.axis;
         let ctrl = Self { engine: StoredValue::new(eng), signals };
         nativeview_view::ScrollMemory::bind(persisted_scroll.persistent_key(), move || {
-            let max = ctrl.total_extent().get() - f64::from(ctrl.viewport_main().get());
-            ((0.0, ctrl.scroll_offset().get()), (0.0, max))
-        }, move |_, offset| ctrl.scroll_to_offset(offset));
+            let (off, max) = (ctrl.scroll_offset().get(), (ctrl.total_extent().get() - f64::from(ctrl.viewport_main().get())).max(0.0));
+            if axis == Axis::Horizontal { ((off, 0.0), (max, 0.0)) } else { ((0.0, off), (0.0, max)) }
+        }, move |x, y| ctrl.scroll_to_offset(if axis == Axis::Horizontal { x } else { y }));
         ctrl
     }
 

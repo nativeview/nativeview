@@ -168,6 +168,7 @@ impl VirtualListController {
             }
             let now = eng.now_or_step(now_ms);
             eng.last_scroll_ms = now;
+            eng.host_visual_scroll = Px16Sum::from_f64(signed_px.max(0.0));
 
             let logical_signed_px16 = if signed_px < 0.0 {
                 -((Px16Sum::from_f64(-signed_px).raw()).min(i64::MAX as u64) as i64)

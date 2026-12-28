@@ -146,5 +146,6 @@ impl Harness {
 }
 
 
+mod back_scroll_restore;
 mod modes_and_runtime;
 mod scroll_and_anchor;

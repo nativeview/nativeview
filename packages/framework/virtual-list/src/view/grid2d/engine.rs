@@ -259,6 +259,7 @@ impl Grid2DEngine {
         y: f64,
         now_ms: u64,
     ) -> Option<(f64, f64)> {
+        // `grid2d/mod.rs` already negates RTL host `ev.x()` into positive logical coordinates.
         let sx = if x.is_finite() { x } else { 0.0 };
         let sy = if y.is_finite() { y } else { 0.0 };
         if self.user_state == UserScrollState::Idle {
