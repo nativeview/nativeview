@@ -16,7 +16,8 @@ use crate::policy::{
     LOTTIE_COMP_WORDS, LOTTIE_LAYER_FLAG_HIDDEN, LOTTIE_LAYER_FLAG_MATTE_SOURCE,
     LOTTIE_LAYER_PRECOMP, LOTTIE_LAYER_SHAPE, LOTTIE_LAYER_SOLID, LOTTIE_LAYER_WORDS,
     LOTTIE_MATTE_ALPHA_INVERTED, LOTTIE_MATTE_LUMA_INVERTED, LOTTIE_MATTE_NONE,
-    LOTTIE_MAX_MATTE_DEPTH, LOTTIE_MAX_PRECOMP_DEPTH, LOTTIE_NONE_INDEX,
+    LOTTIE_MAX_EXPANDED_LAYERS, LOTTIE_MAX_MATTE_DEPTH, LOTTIE_MAX_PRECOMP_DEPTH,
+    LOTTIE_NONE_INDEX,
 };
 
 pub use self::geometry::{compute_fit_transform, solve_cubic_bezier_easing, Affine2D, PathCmd};
@@ -293,7 +294,8 @@ impl LottieEvalScratch {
         } else {
             Affine2D::IDENTITY
         };
-        self.eval_comp(asset.words(), &off, 0, safe_frame, root_xf, 1.0, 0, 0, opts);
+        let mut layer_budget = LOTTIE_MAX_EXPANDED_LAYERS;
+        self.eval_comp(asset.words(), &off, 0, safe_frame, root_xf, 1.0, 0, 0, &mut layer_budget, opts);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -307,9 +309,10 @@ impl LottieEvalScratch {
         parent_opacity: f32,
         precomp_depth: usize,
         matte_depth: usize,
+        layer_budget: &mut usize,
         opts: LottieEvalOptions<'_>,
     ) {
-        if precomp_depth > LOTTIE_MAX_PRECOMP_DEPTH {
+        if precomp_depth > LOTTIE_MAX_PRECOMP_DEPTH || *layer_budget == 0 {
             return;
         }
         let cb = off.comps + comp_idx * LOTTIE_COMP_WORDS;
@@ -323,6 +326,9 @@ impl LottieEvalScratch {
             if (flags & (LOTTIE_LAYER_FLAG_HIDDEN | LOTTIE_LAYER_FLAG_MATTE_SOURCE)) != 0 {
                 continue;
             }
+            if *layer_budget == 0 {
+                return;
+            }
             self.eval_layer_with_matte(
                 words,
                 off,
@@ -332,6 +338,7 @@ impl LottieEvalScratch {
                 parent_opacity,
                 precomp_depth,
                 matte_depth,
+                layer_budget,
                 opts,
             );
         }
@@ -348,8 +355,13 @@ impl LottieEvalScratch {
         parent_opacity: f32,
         precomp_depth: usize,
         matte_depth: usize,
+        layer_budget: &mut usize,
         opts: LottieEvalOptions<'_>,
     ) {
+        if *layer_budget == 0 {
+            return;
+        }
+        *layer_budget -= 1;
         let lb = off.layers + li * LOTTIE_LAYER_WORDS;
         let matte_mode = words[lb + 16];
         let matte_layer = words[lb + 17];
@@ -367,6 +379,7 @@ impl LottieEvalScratch {
                 parent_opacity,
                 precomp_depth,
                 matte_depth,
+                layer_budget,
                 opts,
             );
             return;
@@ -389,6 +402,7 @@ impl LottieEvalScratch {
             parent_opacity,
             precomp_depth,
             matte_depth,
+            layer_budget,
             opts,
         );
 
@@ -417,6 +431,7 @@ impl LottieEvalScratch {
                 1.0,
                 precomp_depth,
                 matte_depth + 1,
+                layer_budget,
                 opts,
             );
         }
@@ -439,6 +454,7 @@ impl LottieEvalScratch {
         parent_opacity: f32,
         precomp_depth: usize,
         matte_depth: usize,
+        layer_budget: &mut usize,
         opts: LottieEvalOptions<'_>,
     ) {
         let lb = off.layers + li * LOTTIE_LAYER_WORDS;
@@ -520,6 +536,7 @@ impl LottieEvalScratch {
                     layer_op,
                     precomp_depth + 1,
                     matte_depth,
+                    layer_budget,
                     opts,
                 );
             }

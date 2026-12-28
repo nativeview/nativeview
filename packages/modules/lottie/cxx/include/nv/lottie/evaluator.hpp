@@ -71,7 +71,8 @@ class LottieEvaluator {
     const float safe_f = std::isfinite(frame) ? frame : 0.0f;
     const Affine2D root_xf =
         opts.mirror_x ? Affine2D{-1.0f, 0.0f, 0.0f, 1.0f, h.width, 0.0f} : Affine2D::identity();
-    eval_comp(words, h, 0u, safe_f, root_xf, 1.0f, 0u, 0u, opts);
+    uint32_t layer_budget = detail::kMaxExpandedLayers;
+    eval_comp(words, h, 0u, safe_f, root_xf, 1.0f, 0u, 0u, layer_budget, opts);
   }
 
   std::span<const DrawCommand> commands() const noexcept { return commands_; }
@@ -134,27 +135,29 @@ class LottieEvaluator {
 
   void eval_comp(std::span<const uint32_t> words, const LottieHeader& h, uint32_t comp_idx,
                  float frame, const Affine2D& parent_xf, float parent_op, uint32_t depth,
-                 uint32_t matte_depth, const LottieEvalOptions& opts) {
-    if (depth > NV_LOTTIE_MAX_PRECOMP_DEPTH || comp_idx >= h.comp_count) return;
+                 uint32_t matte_depth, uint32_t& budget, const LottieEvalOptions& opts) {
+    if (depth > NV_LOTTIE_MAX_PRECOMP_DEPTH || comp_idx >= h.comp_count || budget == 0u) return;
     const size_t cb = h.off_comps + static_cast<size_t>(comp_idx) * NV_LOTTIE_COMP_WORDS;
     const uint32_t first_l = words[cb], cnt_l = words[cb + 1];
-    for (uint32_t rev = cnt_l; rev > 0u; --rev) {
+    for (uint32_t rev = cnt_l; rev > 0u && budget > 0u; --rev) {
       const uint32_t li = first_l + (rev - 1u);
       if (li >= h.layer_count) continue;
       const size_t lb = h.off_layers + static_cast<size_t>(li) * NV_LOTTIE_LAYER_WORDS;
       if ((words[lb + 15] & (NV_LOTTIE_LAYER_FLAG_HIDDEN | NV_LOTTIE_LAYER_FLAG_MATTE_SOURCE)) != 0u) continue;
-      eval_layer_with_matte(words, h, li, frame, parent_xf, parent_op, depth, matte_depth, opts);
+      eval_layer_with_matte(words, h, li, frame, parent_xf, parent_op, depth, matte_depth, budget, opts);
     }
   }
 
   void eval_layer_with_matte(std::span<const uint32_t> words, const LottieHeader& h, uint32_t li,
                              float frame, const Affine2D& parent_xf, float parent_op,
-                             uint32_t depth, uint32_t matte_depth, const LottieEvalOptions& opts) {
+                             uint32_t depth, uint32_t matte_depth, uint32_t& budget, const LottieEvalOptions& opts) {
+    if (budget == 0u) return;
+    --budget;
     const size_t lb = h.off_layers + static_cast<size_t>(li) * NV_LOTTIE_LAYER_WORDS;
     const uint32_t mode = words[lb + 16], ml = words[lb + 17];
     if (mode == NV_LOTTIE_MATTE_NONE || ml == NV_LOTTIE_NONE_INDEX || ml >= h.layer_count ||
         matte_depth >= NV_LOTTIE_MAX_MATTE_DEPTH) {
-      eval_layer_body(words, h, li, frame, parent_xf, parent_op, depth, matte_depth, opts);
+      eval_layer_body(words, h, li, frame, parent_xf, parent_op, depth, matte_depth, budget, opts);
       return;
     }
     const size_t begin_idx = commands_.size();
@@ -162,14 +165,14 @@ class LottieEvaluator {
     marker.paint_kind = DrawPaintKind::BeginMatteLayer;
     commands_.push_back(marker);
     const size_t content_start = commands_.size();
-    eval_layer_body(words, h, li, frame, parent_xf, parent_op, depth, matte_depth, opts);
+    eval_layer_body(words, h, li, frame, parent_xf, parent_op, depth, matte_depth, budget, opts);
     if (commands_.size() == content_start) { commands_.resize(begin_idx); return; }
     marker.paint_kind = DrawPaintKind::BeginMatteMask;
     marker.matte_inverted = (mode == NV_LOTTIE_MATTE_ALPHA_INVERTED || mode == NV_LOTTIE_MATTE_LUMA_INVERTED);
     commands_.push_back(marker);
     const size_t mlb = h.off_layers + static_cast<size_t>(ml) * NV_LOTTIE_LAYER_WORDS;
     if ((words[mlb + 15] & NV_LOTTIE_LAYER_FLAG_HIDDEN) == 0u) {
-      eval_layer_with_matte(words, h, ml, frame, parent_xf, 1.0f, depth, matte_depth + 1u, opts);
+      eval_layer_with_matte(words, h, ml, frame, parent_xf, 1.0f, depth, matte_depth + 1u, budget, opts);
     }
     marker.paint_kind = DrawPaintKind::EndMatteLayer;
     marker.matte_inverted = false;
@@ -178,7 +181,7 @@ class LottieEvaluator {
 
   void eval_layer_body(std::span<const uint32_t> words, const LottieHeader& h, uint32_t li,
                        float frame, const Affine2D& parent_xf, float parent_op, uint32_t depth,
-                       uint32_t matte_depth, const LottieEvalOptions& opts) {
+                       uint32_t matte_depth, uint32_t& budget, const LottieEvalOptions& opts) {
     const size_t lb = h.off_layers + static_cast<size_t>(li) * NV_LOTTIE_LAYER_WORDS;
     const float ip = bits_to_f32(words[lb + 2]), op = bits_to_f32(words[lb + 3]);
     if ((frame < ip || frame >= op) &&
@@ -218,7 +221,7 @@ class LottieEvaluator {
       const float st = bits_to_f32(words[lb + 4]), sr = bits_to_f32(words[lb + 14]);
       if (sr != 0.0f) {
         eval_comp(words, h, words[lb + 10], (frame - st) / sr, layer_xf, layer_op, depth + 1u,
-                  matte_depth, opts);
+                  matte_depth, budget, opts);
       }
     }
   }

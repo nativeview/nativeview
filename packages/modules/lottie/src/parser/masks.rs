@@ -9,7 +9,7 @@ use crate::builder::{LottieFillRule, TransformTracks};
 use crate::parser::emit::emit_parsed_shapes;
 use crate::parser::shapes::{parse_path_prop, ParsedPathKf, ParsedShape};
 use crate::parser::tracks::{parse_num_prop, ParsedProp, ParsedTransform, SlotEmitCtx};
-use crate::parser::{parse_bool_tolerant, LottieParseError};
+use crate::parser::{parse_bool_tolerant, LottieParseError, ParseBudget};
 use crate::policy::{
     LOTTIE_LAYER_FLAG_MATTE_SOURCE, LOTTIE_LAYER_SHAPE, LOTTIE_MATTE_ALPHA,
     LOTTIE_MATTE_ALPHA_INVERTED, LOTTIE_MATTE_NONE,
@@ -38,6 +38,7 @@ impl ParsedMask {
 
 pub(crate) fn parse_masks_array(
     s: &mut JsonScanner<'_>,
+    budget: &mut ParseBudget,
 ) -> Result<Vec<ParsedMask>, LottieParseError> {
     if s.peek_kind()? != JsonValueKind::Array {
         s.skip_value()?;
@@ -50,6 +51,7 @@ pub(crate) fn parse_masks_array(
             s.skip_value()?;
             continue;
         }
+        budget.charge_shape_item()?;
         s.begin_object()?;
         let mut mode = String::from("a");
         let mut inverted = false;
@@ -59,7 +61,7 @@ pub(crate) fn parse_masks_array(
             match &*key {
                 "mode" => mode = s.parse_str()?.into_owned(),
                 "inv" => inverted = parse_bool_tolerant(s)?,
-                "pt" => path = parse_path_prop(s)?,
+                "pt" => path = parse_path_prop(s, budget)?,
                 "o" => opacity = parse_num_prop(s, [100.0, 0.0, 0.0, 0.0])?,
                 _ => s.skip_value()?,
             }
@@ -67,6 +69,8 @@ pub(crate) fn parse_masks_array(
         if mode == "n" || path.is_empty() {
             continue;
         }
+        // Each active mask lowers to GroupStart + Path + Fill + GroupEnd (4 shape records).
+        budget.charge_shapes(4)?;
         out.push(ParsedMask {
             inverted,
             is_subtract: mode == "s",
@@ -87,6 +91,9 @@ pub(crate) fn emit_mask_matte_layer(
     op: f32,
     masks: &[ParsedMask],
 ) -> (u32, u32) {
+    if writer.is_overflowed() {
+        return (LOTTIE_MATTE_NONE, crate::policy::LOTTIE_NONE_INDEX);
+    }
     let Some(first) = masks.first() else {
         return (LOTTIE_MATTE_NONE, crate::policy::LOTTIE_NONE_INDEX);
     };
@@ -115,10 +122,12 @@ pub(crate) fn emit_mask_matte_layer(
     }
     let first_shape = writer.shapes.len() as u32;
     emit_parsed_shapes(writer, slots, &shapes);
+    if writer.is_overflowed() {
+        return (LOTTIE_MATTE_NONE, crate::policy::LOTTIE_NONE_INDEX);
+    }
     let shape_count = (writer.shapes.len() as u32) - first_shape;
     let xform = TransformTracks::default();
-    let layer_idx = writer.layers.len() as u32;
-    writer.layers.push([
+    let Some(layer_idx) = writer.push_layer([
         LOTTIE_LAYER_SHAPE,
         owner_layer_idx,
         ip.to_bits(),
@@ -137,6 +146,8 @@ pub(crate) fn emit_mask_matte_layer(
         LOTTIE_LAYER_FLAG_MATTE_SOURCE,
         LOTTIE_MATTE_NONE,
         crate::policy::LOTTIE_NONE_INDEX,
-    ]);
+    ]) else {
+        return (LOTTIE_MATTE_NONE, crate::policy::LOTTIE_NONE_INDEX);
+    };
     (matte_mode, layer_idx)
 }

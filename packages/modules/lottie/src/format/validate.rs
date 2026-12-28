@@ -1,23 +1,27 @@
 //! Strict bounds, finiteness, hash, balanced-group, matte/parent/comp DAG, gradient, dash,
 //! marker, and slot validator for flat `NVLT` v2 `nv.res.lottie` word slabs.
 
+use crate::format::kf_bounds::{check_comp_dag, KfRangeValidator};
 use crate::format::{
     compute_lottie_content_hash, compute_offsets, LottieSectionOffsets, MAX_LOTTIE_WORDS,
 };
 use crate::policy::{
     LOTTIE_ASSET_MAGIC, LOTTIE_ASSET_VERSION, LOTTIE_COMP_WORDS, LOTTIE_DASH_GAP,
     LOTTIE_DASH_LENGTH, LOTTIE_DASH_WORDS, LOTTIE_GRADIENT_LINEAR, LOTTIE_GRADIENT_RADIAL,
-    LOTTIE_GRADIENT_WORDS, LOTTIE_HEADER_WORDS, LOTTIE_KEYFRAME_WORDS, LOTTIE_LAYER_NULL,
-    LOTTIE_LAYER_PRECOMP, LOTTIE_LAYER_SHAPE, LOTTIE_LAYER_SOLID, LOTTIE_LAYER_WORDS,
-    LOTTIE_MARKER_WORDS, LOTTIE_MATTE_LUMA_INVERTED, LOTTIE_MATTE_NONE, LOTTIE_MAX_DASHES,
-    LOTTIE_MAX_DASH_ITEMS, LOTTIE_MAX_GRADIENTS, LOTTIE_MAX_GRADIENT_STOPS, LOTTIE_MAX_GROUP_DEPTH,
-    LOTTIE_MAX_LAYERS, LOTTIE_MAX_MARKERS, LOTTIE_MAX_MATTE_DEPTH, LOTTIE_MAX_PARENT_DEPTH,
-    LOTTIE_MAX_PRECOMP_DEPTH, LOTTIE_MAX_SHAPES, LOTTIE_MAX_SLOTS, LOTTIE_NONE_INDEX,
-    LOTTIE_PATH_KF_WORDS, LOTTIE_SHAPE_ELLIPSE, LOTTIE_SHAPE_FILL, LOTTIE_SHAPE_GRADIENT_FILL,
-    LOTTIE_SHAPE_GRADIENT_STROKE, LOTTIE_SHAPE_GROUP_END, LOTTIE_SHAPE_GROUP_START,
-    LOTTIE_SHAPE_PATH, LOTTIE_SHAPE_POLYSTAR, LOTTIE_SHAPE_RECT, LOTTIE_SHAPE_STROKE,
-    LOTTIE_SHAPE_TRIM, LOTTIE_SHAPE_WORDS, LOTTIE_SLOT_VEC4, LOTTIE_SLOT_WORDS, LOTTIE_TRACK_WORDS,
+    LOTTIE_GRADIENT_WORDS, LOTTIE_HEADER_WORDS, LOTTIE_LAYER_NULL, LOTTIE_LAYER_PRECOMP,
+    LOTTIE_LAYER_SHAPE, LOTTIE_LAYER_SOLID, LOTTIE_LAYER_WORDS, LOTTIE_MARKER_WORDS,
+    LOTTIE_MATTE_LUMA_INVERTED, LOTTIE_MATTE_NONE, LOTTIE_MAX_DASHES, LOTTIE_MAX_DASH_ITEMS,
+    LOTTIE_MAX_GRADIENTS, LOTTIE_MAX_GRADIENT_STOPS, LOTTIE_MAX_GROUP_DEPTH, LOTTIE_MAX_LAYERS,
+    LOTTIE_MAX_MARKERS, LOTTIE_MAX_MATTE_DEPTH, LOTTIE_MAX_PARENT_DEPTH, LOTTIE_MAX_SHAPES,
+    LOTTIE_MAX_SLOTS, LOTTIE_NONE_INDEX, LOTTIE_PATH_KF_WORDS, LOTTIE_SHAPE_ELLIPSE,
+    LOTTIE_SHAPE_FILL, LOTTIE_SHAPE_GRADIENT_FILL, LOTTIE_SHAPE_GRADIENT_STROKE,
+    LOTTIE_SHAPE_GROUP_END, LOTTIE_SHAPE_GROUP_START, LOTTIE_SHAPE_PATH, LOTTIE_SHAPE_POLYSTAR,
+    LOTTIE_SHAPE_RECT, LOTTIE_SHAPE_STROKE, LOTTIE_SHAPE_TRIM, LOTTIE_SHAPE_WORDS,
+    LOTTIE_SLOT_VEC4, LOTTIE_SLOT_WORDS, LOTTIE_TRACK_WORDS,
 };
+
+const MAX_COMP_LAYER_VISITS: usize = LOTTIE_MAX_LAYERS * 4;
+const MAX_LAYER_SHAPE_VISITS: usize = LOTTIE_MAX_SHAPES * 4;
 
 struct SectionCounts {
     comp: usize,
@@ -118,11 +122,12 @@ pub fn validate_lottie_words(words: &[u32]) -> bool {
         }
     }
 
-    if !validate_tracks(words, &off, &counts)
+    let mut kf_validator = KfRangeValidator::new(counts.keyframe, counts.float);
+    if !validate_tracks(words, &off, &counts, &mut kf_validator)
         || !validate_path_kfs(words, &off, &counts)
         || !validate_markers(words, &off, counts.marker)
         || !validate_slots(words, &off, &counts)
-        || !validate_gradients(words, &off, &counts)
+        || !validate_gradients(words, &off, &counts, &mut kf_validator)
         || !validate_dashes(words, &off, &counts)
         || !validate_comps_parents_and_mattes(words, &off, counts.comp, counts.layer)
         || !validate_layers(words, &off, &counts)
@@ -130,11 +135,15 @@ pub fn validate_lottie_words(words: &[u32]) -> bool {
         return false;
     }
 
-    let mut comp_stack = [0usize; LOTTIE_MAX_PRECOMP_DEPTH + 1];
-    check_comp_dag(words, &off, 0, 0, &mut comp_stack)
+    check_comp_dag(words, &off, counts.comp)
 }
 
-fn validate_tracks(words: &[u32], off: &LottieSectionOffsets, counts: &SectionCounts) -> bool {
+fn validate_tracks(
+    words: &[u32],
+    off: &LottieSectionOffsets,
+    counts: &SectionCounts,
+    kf_validator: &mut KfRangeValidator,
+) -> bool {
     for ti in 0..counts.track {
         let base = off.tracks + ti * LOTTIE_TRACK_WORDS;
         let dims = words[base] as usize;
@@ -151,33 +160,8 @@ fn validate_tracks(words: &[u32], off: &LottieSectionOffsets, counts: &SectionCo
             if first.checked_add(dims).is_none_or(|end| end > counts.float) {
                 return false;
             }
-        } else {
-            if first
-                .checked_add(kf_count)
-                .is_none_or(|end| end > counts.keyframe)
-            {
-                return false;
-            }
-            for ki in 0..kf_count {
-                let kb = off.keyframes + (first + ki) * LOTTIE_KEYFRAME_WORDS;
-                let t = f32::from_bits(words[kb]);
-                let val_off = words[kb + 1] as usize;
-                let ox = f32::from_bits(words[kb + 2]);
-                let oy = f32::from_bits(words[kb + 3]);
-                let ix = f32::from_bits(words[kb + 4]);
-                let iy = f32::from_bits(words[kb + 5]);
-                if !t.is_finite()
-                    || !ox.is_finite()
-                    || !oy.is_finite()
-                    || !ix.is_finite()
-                    || !iy.is_finite()
-                    || val_off
-                        .checked_add(dims)
-                        .is_none_or(|end| end > counts.float)
-                {
-                    return false;
-                }
-            }
+        } else if !kf_validator.validate_slice(words, off, first, kf_count, dims) {
+            return false;
         }
     }
     true
@@ -248,7 +232,12 @@ fn validate_slots(words: &[u32], off: &LottieSectionOffsets, counts: &SectionCou
     true
 }
 
-fn validate_gradients(words: &[u32], off: &LottieSectionOffsets, counts: &SectionCounts) -> bool {
+fn validate_gradients(
+    words: &[u32],
+    off: &LottieSectionOffsets,
+    counts: &SectionCounts,
+    kf_validator: &mut KfRangeValidator,
+) -> bool {
     for gi in 0..counts.gradient {
         let gb = off.gradients + gi * LOTTIE_GRADIENT_WORDS;
         let stop_count = words[gb] as usize;
@@ -267,33 +256,8 @@ fn validate_gradients(words: &[u32], off: &LottieSectionOffsets, counts: &Sectio
             {
                 return false;
             }
-        } else {
-            if first_off
-                .checked_add(kf_count)
-                .is_none_or(|end| end > counts.keyframe)
-            {
-                return false;
-            }
-            for ki in 0..kf_count {
-                let kb = off.keyframes + (first_off + ki) * LOTTIE_KEYFRAME_WORDS;
-                let t = f32::from_bits(words[kb]);
-                let val_off = words[kb + 1] as usize;
-                let ox = f32::from_bits(words[kb + 2]);
-                let oy = f32::from_bits(words[kb + 3]);
-                let ix = f32::from_bits(words[kb + 4]);
-                let iy = f32::from_bits(words[kb + 5]);
-                if !t.is_finite()
-                    || !ox.is_finite()
-                    || !oy.is_finite()
-                    || !ix.is_finite()
-                    || !iy.is_finite()
-                    || val_off
-                        .checked_add(needed_floats)
-                        .is_none_or(|end| end > counts.float)
-                {
-                    return false;
-                }
-            }
+        } else if !kf_validator.validate_slice(words, off, first_off, kf_count, needed_floats) {
+            return false;
         }
     }
     true
@@ -320,6 +284,7 @@ fn validate_comps_parents_and_mattes(
     comp_count: usize,
     layer_count: usize,
 ) -> bool {
+    let mut total_comp_layers = 0usize;
     for ci in 0..comp_count {
         let cb = off.comps + ci * LOTTIE_COMP_WORDS;
         let first_l = words[cb] as usize;
@@ -328,6 +293,10 @@ fn validate_comps_parents_and_mattes(
             .checked_add(cnt_l)
             .is_none_or(|end| end > layer_count)
         {
+            return false;
+        }
+        total_comp_layers = total_comp_layers.saturating_add(cnt_l);
+        if total_comp_layers > MAX_COMP_LAYER_VISITS {
             return false;
         }
         for li in first_l..first_l + cnt_l {
@@ -390,6 +359,7 @@ fn validate_layers(words: &[u32], off: &LottieSectionOffsets, counts: &SectionCo
         idx < counts.track && words[off.tracks + idx * LOTTIE_TRACK_WORDS] >= min_dims
     };
 
+    let mut total_shape_visits = 0usize;
     for li in 0..counts.layer {
         let lb = off.layers + li * LOTTIE_LAYER_WORDS;
         let kind = words[lb];
@@ -424,6 +394,10 @@ fn validate_layers(words: &[u32], off: &LottieSectionOffsets, counts: &SectionCo
                     .checked_add(cnt_s)
                     .is_none_or(|end| end > counts.shape)
                 {
+                    return false;
+                }
+                total_shape_visits = total_shape_visits.saturating_add(cnt_s);
+                if total_shape_visits > MAX_LAYER_SHAPE_VISITS {
                     return false;
                 }
                 if !validate_shape_slice(
@@ -605,32 +579,6 @@ fn validate_shape_slice(
             _ => return false,
         }
         si += 1;
-    }
-    true
-}
-
-fn check_comp_dag(
-    words: &[u32],
-    off: &LottieSectionOffsets,
-    comp: usize,
-    depth: usize,
-    stack: &mut [usize; LOTTIE_MAX_PRECOMP_DEPTH + 1],
-) -> bool {
-    if depth > LOTTIE_MAX_PRECOMP_DEPTH || stack[..depth].contains(&comp) {
-        return false;
-    }
-    stack[depth] = comp;
-    let cb = off.comps + comp * LOTTIE_COMP_WORDS;
-    let first = words[cb] as usize;
-    let cnt = words[cb + 1] as usize;
-    for li in first..first + cnt {
-        let lb = off.layers + li * LOTTIE_LAYER_WORDS;
-        if words[lb] == LOTTIE_LAYER_PRECOMP {
-            let child = words[lb + 10] as usize;
-            if !check_comp_dag(words, off, child, depth + 1, stack) {
-                return false;
-            }
-        }
     }
     true
 }

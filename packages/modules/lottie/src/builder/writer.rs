@@ -4,13 +4,14 @@
 use nativeview_abi::Key64;
 
 use crate::builder::{BezierPath, Easing, GradientStopInput, LottieDashItem};
-use crate::format::LottieAsset;
+use crate::format::{LottieAsset, MAX_LOTTIE_WORDS};
 use crate::policy::{
     LOTTIE_ASSET_MAGIC, LOTTIE_ASSET_VERSION, LOTTIE_COMP_WORDS, LOTTIE_DASH_WORDS,
     LOTTIE_GRADIENT_WORDS, LOTTIE_HEADER_WORDS, LOTTIE_KEYFRAME_WORDS, LOTTIE_LAYER_WORDS,
-    LOTTIE_MARKER_WORDS, LOTTIE_MAX_DASHES, LOTTIE_MAX_DASH_ITEMS, LOTTIE_MAX_GRADIENT_STOPS,
-    LOTTIE_MAX_MARKERS, LOTTIE_MAX_SLOTS, LOTTIE_NONE_INDEX, LOTTIE_PATH_KF_WORDS,
-    LOTTIE_SHAPE_WORDS, LOTTIE_SLOT_WORDS, LOTTIE_TRACK_WORDS,
+    LOTTIE_MARKER_WORDS, LOTTIE_MAX_DASHES, LOTTIE_MAX_DASH_ITEMS, LOTTIE_MAX_GRADIENTS,
+    LOTTIE_MAX_GRADIENT_STOPS, LOTTIE_MAX_LAYERS, LOTTIE_MAX_MARKERS, LOTTIE_MAX_SHAPES,
+    LOTTIE_MAX_SLOTS, LOTTIE_NONE_INDEX, LOTTIE_PATH_KF_WORDS, LOTTIE_SHAPE_WORDS,
+    LOTTIE_SLOT_WORDS, LOTTIE_TRACK_WORDS,
 };
 
 /// Raw flat record collector compiling layers, shapes, tracks, keyframes, markers, slots,
@@ -33,6 +34,7 @@ pub struct FlatAssetWriter {
     pub(crate) gradients: Vec<[u32; 4]>,
     pub(crate) dashes: Vec<[u32; 2]>,
     pub(crate) floats: Vec<u32>,
+    overflowed: bool,
 }
 
 impl FlatAssetWriter {
@@ -72,7 +74,89 @@ impl FlatAssetWriter {
             gradients: Vec::new(),
             dashes: Vec::new(),
             floats: Vec::new(),
+            overflowed: false,
         }
+    }
+
+    /// Returns the total encoded `u32` word count accumulated so far.
+    #[inline]
+    #[must_use]
+    pub fn current_words(&self) -> usize {
+        LOTTIE_HEADER_WORDS
+            .saturating_add(self.comps.len().saturating_mul(LOTTIE_COMP_WORDS))
+            .saturating_add(self.layers.len().saturating_mul(LOTTIE_LAYER_WORDS))
+            .saturating_add(self.shapes.len().saturating_mul(LOTTIE_SHAPE_WORDS))
+            .saturating_add(self.tracks.len().saturating_mul(LOTTIE_TRACK_WORDS))
+            .saturating_add(self.keyframes.len().saturating_mul(LOTTIE_KEYFRAME_WORDS))
+            .saturating_add(self.path_kfs.len().saturating_mul(LOTTIE_PATH_KF_WORDS))
+            .saturating_add(self.markers.len().saturating_mul(LOTTIE_MARKER_WORDS))
+            .saturating_add(self.slots.len().saturating_mul(LOTTIE_SLOT_WORDS))
+            .saturating_add(self.gradients.len().saturating_mul(LOTTIE_GRADIENT_WORDS))
+            .saturating_add(self.dashes.len().saturating_mul(LOTTIE_DASH_WORDS))
+            .saturating_add(self.floats.len())
+    }
+
+    /// Returns `true` if any write exceeded `MAX_LOTTIE_WORDS` or section record limits.
+    #[inline]
+    #[must_use]
+    pub fn is_overflowed(&self) -> bool {
+        self.overflowed
+    }
+
+    #[inline]
+    pub(crate) fn can_fit_words(&self, additional: usize) -> bool {
+        !self.overflowed
+            && self
+                .current_words()
+                .checked_add(additional)
+                .is_some_and(|total| total <= MAX_LOTTIE_WORDS)
+    }
+
+    #[inline]
+    pub(crate) fn mark_overflowed(&mut self) {
+        self.overflowed = true;
+    }
+
+    #[inline]
+    fn try_reserve_words(&mut self, additional: usize) -> bool {
+        if self.can_fit_words(additional) {
+            true
+        } else {
+            self.overflowed = true;
+            false
+        }
+    }
+
+    pub(crate) fn alloc_comps(&mut self, count: usize) -> bool {
+        let Some(needed) = count.checked_mul(LOTTIE_COMP_WORDS) else {
+            self.overflowed = true;
+            return false;
+        };
+        if !self.try_reserve_words(needed) {
+            return false;
+        }
+        self.comps.resize(count, [0, 0]);
+        true
+    }
+
+    pub(crate) fn push_layer(&mut self, record: [u32; 18]) -> Option<u32> {
+        if self.layers.len() >= LOTTIE_MAX_LAYERS || !self.try_reserve_words(LOTTIE_LAYER_WORDS) {
+            self.overflowed = true;
+            return None;
+        }
+        let idx = self.layers.len() as u32;
+        self.layers.push(record);
+        Some(idx)
+    }
+
+    pub(crate) fn push_shape(&mut self, record: [u32; 12]) -> Option<usize> {
+        if self.shapes.len() >= LOTTIE_MAX_SHAPES || !self.try_reserve_words(LOTTIE_SHAPE_WORDS) {
+            self.overflowed = true;
+            return None;
+        }
+        let idx = self.shapes.len();
+        self.shapes.push(record);
+        Some(idx)
     }
 
     #[inline]
@@ -86,6 +170,9 @@ impl FlatAssetWriter {
     /// Appends a static constant track of `values.len()` (`1..=4`) floats.
     pub fn add_static_track(&mut self, values: &[f32]) -> u32 {
         let dims = values.len().clamp(1, 4);
+        if !self.try_reserve_words(LOTTIE_TRACK_WORDS + dims) {
+            return LOTTIE_NONE_INDEX;
+        }
         let first_float = self.floats.len() as u32;
         for &v in &values[..dims] {
             self.push_float(v);
@@ -105,6 +192,17 @@ impl FlatAssetWriter {
         }
         if frames.len() == 1 {
             return self.add_static_track(&frames[0].1[..dims]);
+        }
+        let Some(needed) = frames
+            .len()
+            .checked_mul(LOTTIE_KEYFRAME_WORDS + dims)
+            .and_then(|n| n.checked_add(LOTTIE_TRACK_WORDS))
+        else {
+            self.overflowed = true;
+            return LOTTIE_NONE_INDEX;
+        };
+        if !self.try_reserve_words(needed) {
+            return LOTTIE_NONE_INDEX;
         }
         let first_kf = self.keyframes.len() as u32;
         for &(time, vals, ease) in frames {
@@ -145,7 +243,9 @@ impl FlatAssetWriter {
         if let Some(existing) = self.markers.iter_mut().find(|m| m.0 == key.0) {
             existing.1 = safe_t;
             existing.2 = safe_d;
-        } else if self.markers.len() < LOTTIE_MAX_MARKERS {
+        } else if self.markers.len() < LOTTIE_MAX_MARKERS
+            && self.try_reserve_words(LOTTIE_MARKER_WORDS)
+        {
             self.markers.push((key.0, safe_t, safe_d));
         }
     }
@@ -166,7 +266,7 @@ impl FlatAssetWriter {
             existing.1 = kind;
             return idx as u32;
         }
-        if self.slots.len() >= LOTTIE_MAX_SLOTS {
+        if self.slots.len() >= LOTTIE_MAX_SLOTS || !self.try_reserve_words(LOTTIE_SLOT_WORDS) {
             return LOTTIE_NONE_INDEX;
         }
         let idx = self.slots.len() as u32;
@@ -185,12 +285,19 @@ impl FlatAssetWriter {
     /// Appends a static normalized gradient (`1..=32` stops of `[offset, r, g, b, a]`) and returns
     /// its gradient index.
     pub fn add_static_gradient(&mut self, stops: &[GradientStopInput]) -> u32 {
+        if self.gradients.len() >= LOTTIE_MAX_GRADIENTS {
+            self.overflowed = true;
+            return 0;
+        }
         let fallback = [GradientStopInput::rgb(0.0, 0.0, 0.0, 0.0)];
         let slice = if stops.is_empty() {
             &fallback[..]
         } else {
             &stops[..stops.len().min(LOTTIE_MAX_GRADIENT_STOPS)]
         };
+        if !self.try_reserve_words(LOTTIE_GRADIENT_WORDS + slice.len() * 5) {
+            return 0;
+        }
         let first_float = self.floats.len() as u32;
         for s in slice {
             self.push_float(s.offset.clamp(0.0, 1.0));
@@ -216,6 +323,21 @@ impl FlatAssetWriter {
         }
         if frames.len() == 1 {
             return self.add_static_gradient(&frames[0].1[..frames[0].1.len().min(sc)]);
+        }
+        if self.gradients.len() >= LOTTIE_MAX_GRADIENTS {
+            self.overflowed = true;
+            return 0;
+        }
+        let Some(needed) = frames
+            .len()
+            .checked_mul(LOTTIE_KEYFRAME_WORDS + sc * 5)
+            .and_then(|n| n.checked_add(LOTTIE_GRADIENT_WORDS))
+        else {
+            self.overflowed = true;
+            return 0;
+        };
+        if !self.try_reserve_words(needed) {
+            return 0;
         }
         let first_kf = self.keyframes.len() as u32;
         for &(time, stops, ease) in frames {
@@ -257,7 +379,7 @@ impl FlatAssetWriter {
         }
         let avail = LOTTIE_MAX_DASHES.saturating_sub(self.dashes.len());
         let count = items.len().min(LOTTIE_MAX_DASH_ITEMS).min(avail);
-        if count == 0 {
+        if count == 0 || !self.try_reserve_words(count * LOTTIE_DASH_WORDS) {
             return (0, 0);
         }
         let first = self.dashes.len() as u32;
@@ -269,6 +391,25 @@ impl FlatAssetWriter {
 
     /// Appends one or more bezier path keyframes and returns `(first_path_kf, count)`.
     pub fn add_path_keyframes(&mut self, frames: &[(f32, &BezierPath, Easing)]) -> (u32, u32) {
+        let mut total_verts = 0usize;
+        for &(_, path, _) in frames {
+            let Some(next) = total_verts.checked_add(path.vertices.len()) else {
+                self.overflowed = true;
+                return (0, 0);
+            };
+            total_verts = next;
+        }
+        let Some(needed) = frames
+            .len()
+            .checked_mul(LOTTIE_PATH_KF_WORDS)
+            .and_then(|n| total_verts.checked_mul(6).and_then(|v| n.checked_add(v)))
+        else {
+            self.overflowed = true;
+            return (0, 0);
+        };
+        if !self.try_reserve_words(needed) {
+            return (0, 0);
+        }
         let first = self.path_kfs.len() as u32;
         for &(time, path, ease) in frames {
             let foff = self.floats.len() as u32;
@@ -300,6 +441,13 @@ impl FlatAssetWriter {
     /// the flat word buffer into a `NVLT` v2 [`LottieAsset`].
     #[must_use]
     pub fn finish(mut self) -> Option<LottieAsset> {
+        if self.overflowed {
+            return None;
+        }
+        let total = self.current_words();
+        if total > MAX_LOTTIE_WORDS {
+            return None;
+        }
         self.markers.sort_unstable_by_key(|m| m.0);
 
         let slot_count = self.slots.len();
@@ -318,18 +466,6 @@ impl FlatAssetWriter {
             }
         }
 
-        let total = LOTTIE_HEADER_WORDS
-            + self.comps.len() * LOTTIE_COMP_WORDS
-            + self.layers.len() * LOTTIE_LAYER_WORDS
-            + self.shapes.len() * LOTTIE_SHAPE_WORDS
-            + self.tracks.len() * LOTTIE_TRACK_WORDS
-            + self.keyframes.len() * LOTTIE_KEYFRAME_WORDS
-            + self.path_kfs.len() * LOTTIE_PATH_KF_WORDS
-            + self.markers.len() * LOTTIE_MARKER_WORDS
-            + slot_count * LOTTIE_SLOT_WORDS
-            + self.gradients.len() * LOTTIE_GRADIENT_WORDS
-            + self.dashes.len() * LOTTIE_DASH_WORDS
-            + self.floats.len();
         let mut out = Vec::with_capacity(total);
         out.extend_from_slice(&[
             LOTTIE_ASSET_MAGIC,

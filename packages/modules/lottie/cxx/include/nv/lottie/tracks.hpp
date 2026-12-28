@@ -11,6 +11,12 @@
 #include <span>
 #include <vector>
 
+#ifdef slots
+#pragma push_macro("slots")
+#undef slots
+#define NV_LOTTIE_TRACKS_POP_SLOTS 1
+#endif
+
 namespace nv::lottie_cxx {
 
 struct GradientStop {
@@ -313,3 +319,8 @@ inline void resolve_layer_xf(std::span<const uint32_t> words, const LottieHeader
 }
 
 }  // namespace nv::lottie_cxx
+
+#ifdef NV_LOTTIE_TRACKS_POP_SLOTS
+#undef NV_LOTTIE_TRACKS_POP_SLOTS
+#pragma pop_macro("slots")
+#endif

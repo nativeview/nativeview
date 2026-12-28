@@ -8,10 +8,15 @@ use nativeview_abi::Key64;
 use nativeview_codec::json::{JsonScanner, JsonValueKind};
 
 use crate::builder::{Easing, FlatAssetWriter, TransformTracks};
+use crate::format::MAX_LOTTIE_WORDS;
+use crate::parser::split_position::parse_position_prop;
 use crate::parser::{parse_bool_tolerant, parse_f32_tolerant, LottieParseError};
 use crate::policy::{
-    LOTTIE_NONE_INDEX, LOTTIE_SLOT_COLOR, LOTTIE_SLOT_SCALAR, LOTTIE_SLOT_VEC2, LOTTIE_SLOT_VEC4,
+    LOTTIE_KEYFRAME_WORDS, LOTTIE_MAX_SLOTS, LOTTIE_NONE_INDEX, LOTTIE_SLOT_COLOR,
+    LOTTIE_SLOT_SCALAR, LOTTIE_SLOT_VEC2, LOTTIE_SLOT_VEC4, LOTTIE_TRACK_WORDS,
 };
+
+const MAX_PROP_KEYFRAMES: usize = MAX_LOTTIE_WORDS / LOTTIE_KEYFRAME_WORDS;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ParsedKeyframe {
@@ -35,10 +40,12 @@ pub(crate) struct ParsedProp {
     pub inferred_dims: u8,
 }
 
-/// Shared emission context resolving Lottie 2.0 top-level `"slots"` defaults and binding tracks.
+/// Shared emission context resolving Lottie 2.0 top-level `"slots"` defaults and deduplicating
+/// emitted slot tracks across references so repeated `sid` bindings share one flat track.
 pub(crate) struct SlotEmitCtx<'a> {
     pub top_slots: &'a HashMap<String, ParsedProp>,
     pub emitted_sids: HashSet<String>,
+    emitted_top_tracks: HashMap<(String, usize, bool), u32>,
 }
 
 impl<'a> SlotEmitCtx<'a> {
@@ -46,6 +53,7 @@ impl<'a> SlotEmitCtx<'a> {
         Self {
             top_slots,
             emitted_sids: HashSet::new(),
+            emitted_top_tracks: HashMap::new(),
         }
     }
 
@@ -59,6 +67,9 @@ impl<'a> SlotEmitCtx<'a> {
             .collect();
         unused.sort_by(|a, b| a.0.cmp(b.0));
         for (sid, prop) in unused {
+            if writer.is_overflowed() || writer.slots.len() >= LOTTIE_MAX_SLOTS {
+                break;
+            }
             let is_color = sid.contains("color") || sid.contains("Color");
             let (kind, dims) = if is_color {
                 (LOTTIE_SLOT_COLOR, 3)
@@ -70,16 +81,24 @@ impl<'a> SlotEmitCtx<'a> {
                     _ => (LOTTIE_SLOT_VEC4, 4),
                 }
             };
-            let mut resolved = prop.clone();
-            if kind == LOTTIE_SLOT_COLOR {
-                resolved.normalize_color();
+            let track = prop.write_raw_track_ex(writer, dims, kind == LOTTIE_SLOT_COLOR);
+            if writer.is_overflowed() {
+                break;
             }
-            let track = resolved.write_raw_track(writer, dims);
             let slot_idx = writer.add_slot(Key64::of(sid.as_str()), kind, track);
             if slot_idx != LOTTIE_NONE_INDEX {
                 writer.bind_track_slot(track, slot_idx);
             }
         }
+    }
+}
+
+#[inline]
+fn normalize_rgb_in_place(v: &mut [f32; 4]) {
+    if v[0] > 1.0 || v[1] > 1.0 || v[2] > 1.0 {
+        v[0] = (v[0] / 255.0).clamp(0.0, 1.0);
+        v[1] = (v[1] / 255.0).clamp(0.0, 1.0);
+        v[2] = (v[2] / 255.0).clamp(0.0, 1.0);
     }
 }
 
@@ -110,20 +129,13 @@ impl ParsedProp {
 
     /// Normalizes legacy 0..255 RGB color channels into 0..1 when any channel exceeds 1.0.
     pub(crate) fn normalize_color(&mut self) {
-        let norm = |v: &mut [f32; 4]| {
-            if v[0] > 1.0 || v[1] > 1.0 || v[2] > 1.0 {
-                v[0] = (v[0] / 255.0).clamp(0.0, 1.0);
-                v[1] = (v[1] / 255.0).clamp(0.0, 1.0);
-                v[2] = (v[2] / 255.0).clamp(0.0, 1.0);
-            }
-        };
         match &mut self.value {
-            ParsedPropValue::Static(v) => norm(v),
+            ParsedPropValue::Static(v) => normalize_rgb_in_place(v),
             ParsedPropValue::Keyframes(kfs) => {
                 for kf in kfs {
-                    norm(&mut kf.start);
+                    normalize_rgb_in_place(&mut kf.start);
                     if let Some(e) = &mut kf.end {
-                        norm(e);
+                        normalize_rgb_in_place(e);
                     }
                 }
             }
@@ -131,19 +143,51 @@ impl ParsedProp {
     }
 
     pub(crate) fn write_raw_track(&self, writer: &mut FlatAssetWriter, dims: usize) -> u32 {
+        self.write_raw_track_ex(writer, dims, false)
+    }
+
+    pub(crate) fn write_raw_track_ex(
+        &self,
+        writer: &mut FlatAssetWriter,
+        dims: usize,
+        normalize_color: bool,
+    ) -> u32 {
+        if writer.is_overflowed() {
+            return LOTTIE_NONE_INDEX;
+        }
+        let dims = dims.clamp(1, 4);
         match &self.value {
-            ParsedPropValue::Static(v) => writer.add_static_track(&v[..dims]),
+            ParsedPropValue::Static(v) => {
+                let mut val = *v;
+                if normalize_color {
+                    normalize_rgb_in_place(&mut val);
+                }
+                writer.add_static_track(&val[..dims])
+            }
             ParsedPropValue::Keyframes(kfs) => {
+                if kfs.len() > 1 {
+                    let needed = kfs
+                        .len()
+                        .checked_mul(LOTTIE_KEYFRAME_WORDS + dims)
+                        .and_then(|n| n.checked_add(LOTTIE_TRACK_WORDS));
+                    if needed.is_none_or(|n| !writer.can_fit_words(n)) {
+                        writer.mark_overflowed();
+                        return LOTTIE_NONE_INDEX;
+                    }
+                }
                 let mut resolved: Vec<(f32, [f32; 4], Easing)> = Vec::with_capacity(kfs.len());
                 for i in 0..kfs.len() {
                     let kf = &kfs[i];
-                    let val = if kf.has_start {
+                    let mut val = if kf.has_start {
                         kf.start
                     } else if i > 0 {
                         kfs[i - 1].end.unwrap_or(kfs[i - 1].start)
                     } else {
                         [0.0; 4]
                     };
+                    if normalize_color {
+                        normalize_rgb_in_place(&mut val);
+                    }
                     resolved.push((kf.time, val, kf.easing));
                 }
                 resolved.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -159,6 +203,9 @@ impl ParsedProp {
         dims: usize,
         is_color: bool,
     ) -> u32 {
+        if writer.is_overflowed() {
+            return LOTTIE_NONE_INDEX;
+        }
         let Some(sid) = self.sid.as_deref() else {
             return self.write_raw_track(writer, dims);
         };
@@ -172,15 +219,28 @@ impl ParsedProp {
                 _ => LOTTIE_SLOT_VEC4,
             }
         };
-        let track = if let Some(top_prop) = slots.top_slots.get(sid) {
-            let mut p = top_prop.clone();
-            if is_color {
-                p.normalize_color();
+        if let Some(top_prop) = slots.top_slots.get(sid) {
+            let cache_key = (sid.to_owned(), dims, is_color);
+            if let Some(&cached_track) = slots.emitted_top_tracks.get(&cache_key) {
+                return cached_track;
             }
-            p.write_raw_track(writer, dims)
-        } else {
-            self.write_raw_track(writer, dims)
-        };
+            let track = top_prop.write_raw_track_ex(writer, dims, is_color);
+            if writer.is_overflowed() {
+                return LOTTIE_NONE_INDEX;
+            }
+            let slot_idx = writer.add_slot(Key64::of(sid), slot_kind, track);
+            if slot_idx != LOTTIE_NONE_INDEX {
+                writer.bind_track_slot(track, slot_idx);
+            }
+            slots.emitted_sids.insert(sid.to_owned());
+            slots.emitted_top_tracks.insert(cache_key, track);
+            return track;
+        }
+
+        let track = self.write_raw_track_ex(writer, dims, is_color);
+        if writer.is_overflowed() {
+            return LOTTIE_NONE_INDEX;
+        }
         let slot_idx = writer.add_slot(Key64::of(sid), slot_kind, track);
         if slot_idx != LOTTIE_NONE_INDEX {
             writer.bind_track_slot(track, slot_idx);
@@ -245,167 +305,6 @@ pub(crate) fn parse_transform_obj(
         }
     }
     Ok(tr)
-}
-
-/// Parses a Lottie position property, supporting both standard `{a, k, sid}` and split `{s: true, x, y}`.
-fn parse_position_prop(s: &mut JsonScanner<'_>) -> Result<ParsedProp, LottieParseError> {
-    if s.peek_kind()? != JsonValueKind::Object {
-        s.skip_value()?;
-        return Ok(ParsedProp::static_vec2(0.0, 0.0));
-    }
-    s.begin_object()?;
-    let mut split = false;
-    let mut prop_x: Option<ParsedProp> = None;
-    let mut prop_y: Option<ParsedProp> = None;
-    let mut combined: Option<ParsedProp> = None;
-    let mut sid: Option<String> = None;
-
-    while let Some(key) = s.next_key()? {
-        match &*key {
-            "s" => split = parse_bool_tolerant(s)?,
-            "sid" => sid = Some(s.parse_str()?.into_owned()),
-            "x" => {
-                if s.peek_kind()? == JsonValueKind::Object {
-                    prop_x = Some(parse_num_prop(s, [0.0; 4])?);
-                } else {
-                    s.skip_value()?;
-                }
-            }
-            "y" => {
-                if s.peek_kind()? == JsonValueKind::Object {
-                    prop_y = Some(parse_num_prop(s, [0.0; 4])?);
-                } else {
-                    s.skip_value()?;
-                }
-            }
-            "k" => combined = Some(parse_k_value(s, [0.0; 4])?),
-            _ => s.skip_value()?,
-        }
-    }
-
-    let mut result = if split || (combined.is_none() && (prop_x.is_some() || prop_y.is_some())) {
-        let px = prop_x.unwrap_or_else(|| ParsedProp::static_scalar(0.0));
-        let py = prop_y.unwrap_or_else(|| ParsedProp::static_scalar(0.0));
-        merge_split_2d(&px, &py)
-    } else {
-        combined.unwrap_or_else(|| ParsedProp::static_vec2(0.0, 0.0))
-    };
-    if sid.is_some() {
-        result.sid = sid;
-    }
-    Ok(result)
-}
-
-/// Merges separate X and Y scalar properties into one unified 2D track by sampling at the union of
-/// keyframe times.
-fn merge_split_2d(px: &ParsedProp, py: &ParsedProp) -> ParsedProp {
-    let val = match (&px.value, &py.value) {
-        (ParsedPropValue::Static(vx), ParsedPropValue::Static(vy)) => {
-            ParsedPropValue::Static([vx[0], vy[0], 0.0, 0.0])
-        }
-        (ParsedPropValue::Keyframes(kx), ParsedPropValue::Static(vy)) => {
-            let merged = kx
-                .iter()
-                .map(|k| ParsedKeyframe {
-                    time: k.time,
-                    start: [k.start[0], vy[0], 0.0, 0.0],
-                    end: k.end.map(|e| [e[0], vy[0], 0.0, 0.0]),
-                    has_start: k.has_start,
-                    easing: k.easing,
-                })
-                .collect();
-            ParsedPropValue::Keyframes(merged)
-        }
-        (ParsedPropValue::Static(vx), ParsedPropValue::Keyframes(ky)) => {
-            let merged = ky
-                .iter()
-                .map(|k| ParsedKeyframe {
-                    time: k.time,
-                    start: [vx[0], k.start[0], 0.0, 0.0],
-                    end: k.end.map(|e| [vx[0], e[0], 0.0, 0.0]),
-                    has_start: k.has_start,
-                    easing: k.easing,
-                })
-                .collect();
-            ParsedPropValue::Keyframes(merged)
-        }
-        (ParsedPropValue::Keyframes(kx), ParsedPropValue::Keyframes(ky)) => {
-            let mut times: Vec<f32> = Vec::with_capacity(kx.len() + ky.len());
-            for k in kx {
-                times.push(k.time);
-            }
-            for k in ky {
-                if !times.iter().any(|&t| (t - k.time).abs() < 1e-4) {
-                    times.push(k.time);
-                }
-            }
-            times.sort_by(f32::total_cmp);
-            let eval_1d = |kfs: &[ParsedKeyframe], t: f32| -> (f32, Easing) {
-                if kfs.is_empty() {
-                    return (0.0, Easing::LINEAR);
-                }
-                if t <= kfs[0].time {
-                    return (kfs[0].start[0], kfs[0].easing);
-                }
-                let last = kfs.len() - 1;
-                if t >= kfs[last].time {
-                    let v = if kfs[last].has_start {
-                        kfs[last].start[0]
-                    } else if last > 0 {
-                        kfs[last - 1].end.map_or(kfs[last - 1].start[0], |e| e[0])
-                    } else {
-                        0.0
-                    };
-                    return (v, Easing::LINEAR);
-                }
-                for i in 0..last {
-                    if t >= kfs[i].time && t <= kfs[i + 1].time {
-                        let span = (kfs[i + 1].time - kfs[i].time).max(1e-6);
-                        let u = ((t - kfs[i].time) / span).clamp(0.0, 1.0);
-                        let v0 = kfs[i].start[0];
-                        let v1 = if kfs[i + 1].has_start {
-                            kfs[i + 1].start[0]
-                        } else {
-                            kfs[i].end.map_or(v0, |e| e[0])
-                        };
-                        let eased = if kfs[i].easing.hold {
-                            0.0
-                        } else {
-                            crate::eval::solve_cubic_bezier_easing(
-                                u,
-                                kfs[i].easing.ox,
-                                kfs[i].easing.oy,
-                                kfs[i].easing.ix,
-                                kfs[i].easing.iy,
-                            )
-                        };
-                        return (v0 + (v1 - v0) * eased, kfs[i].easing);
-                    }
-                }
-                (kfs[0].start[0], Easing::LINEAR)
-            };
-            let merged = times
-                .into_iter()
-                .map(|t| {
-                    let (vx, ex) = eval_1d(kx, t);
-                    let (vy, _) = eval_1d(ky, t);
-                    ParsedKeyframe {
-                        time: t,
-                        start: [vx, vy, 0.0, 0.0],
-                        end: None,
-                        has_start: true,
-                        easing: ex,
-                    }
-                })
-                .collect();
-            ParsedPropValue::Keyframes(merged)
-        }
-    };
-    ParsedProp {
-        value: val,
-        sid: None,
-        inferred_dims: 2,
-    }
 }
 
 /// Parses a standard Lottie numeric property object `{"a": 0|1, "k": ..., "sid": "..."}` (or raw number/array).
@@ -483,6 +382,11 @@ pub(crate) fn parse_k_value(
                 match s.peek_kind()? {
                     JsonValueKind::Object => {
                         is_kf = true;
+                        if kfs.len() >= MAX_PROP_KEYFRAMES {
+                            return Err(LottieParseError::new(
+                                "Lottie property exceeds maximum keyframe limit",
+                            ));
+                        }
                         let (kf, d) = parse_num_keyframe(s, default_val)?;
                         kf_dims = kf_dims.max(d);
                         kfs.push(kf);

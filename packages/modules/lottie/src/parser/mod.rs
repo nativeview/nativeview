@@ -10,6 +10,7 @@ mod emit;
 mod gradients;
 mod masks;
 mod shapes;
+mod split_position;
 mod tracks;
 
 use std::collections::HashMap;
@@ -19,19 +20,18 @@ use nativeview_abi::Key64;
 use nativeview_codec::json::{JsonError, JsonLimits, JsonScanner, JsonValueKind};
 use nativeview_store::Rgba;
 
-use crate::builder::{FlatAssetWriter, TransformTracks};
-use crate::format::LottieAsset;
+use crate::builder::FlatAssetWriter;
+use crate::format::{LottieAsset, MAX_LOTTIE_WORDS};
 use crate::policy::{
-    LOTTIE_DEFAULT_FPS, LOTTIE_LAYER_FLAG_HIDDEN, LOTTIE_LAYER_FLAG_MATTE_SOURCE,
-    LOTTIE_LAYER_NULL, LOTTIE_LAYER_PRECOMP, LOTTIE_LAYER_SHAPE, LOTTIE_LAYER_SOLID,
-    LOTTIE_MATTE_LUMA_INVERTED, LOTTIE_MATTE_NONE, LOTTIE_MAX_JSON_BYTES, LOTTIE_MAX_LAYERS,
-    LOTTIE_NONE_INDEX,
+    LOTTIE_DEFAULT_FPS, LOTTIE_MATTE_NONE, LOTTIE_MAX_GRADIENTS, LOTTIE_MAX_JSON_BYTES,
+    LOTTIE_MAX_LAYERS, LOTTIE_MAX_SHAPES,
 };
 
-use self::masks::{emit_mask_matte_layer, parse_masks_array, ParsedMask};
+use self::emit::emit_comp_layers;
+use self::masks::{parse_masks_array, ParsedMask};
 use self::shapes::{parse_shapes_array, ParsedShape};
 use self::tracks::{
-    parse_num_prop, parse_transform_obj, write_transform, ParsedProp, ParsedTransform, SlotEmitCtx,
+    parse_num_prop, parse_transform_obj, ParsedProp, ParsedTransform, SlotEmitCtx,
 };
 
 /// Error returned when parsing or validating a Lottie JSON document fails.
@@ -109,6 +109,79 @@ struct ParsedMarker {
     duration: f32,
 }
 
+/// Incremental parser-side memory/record budget enforced before flat emission so crafted JSON
+/// cannot allocate hundreds of megabytes of intermediate ASTs.
+#[derive(Default)]
+pub(crate) struct ParseBudget {
+    layers: usize,
+    shapes: usize,
+    transforms: usize,
+    shape_items: usize,
+    gradients: usize,
+    keyframe_words: usize,
+    path_words: usize,
+}
+
+impl ParseBudget {
+    const MAX_AST_WORDS: usize = MAX_LOTTIE_WORDS * 2;
+
+    pub(crate) fn charge_layer(&mut self) -> Result<(), LottieParseError> {
+        if self.layers >= LOTTIE_MAX_LAYERS {
+            return Err(LottieParseError::new("Lottie asset exceeds maximum layer limit"));
+        }
+        self.layers += 1;
+        Ok(())
+    }
+
+    pub(crate) fn charge_shapes(&mut self, count: usize) -> Result<(), LottieParseError> {
+        self.shapes = self.shapes.saturating_add(count);
+        if self.shapes > LOTTIE_MAX_SHAPES {
+            return Err(LottieParseError::new("Lottie asset exceeds maximum shape limit"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn charge_transform(&mut self) -> Result<(), LottieParseError> {
+        self.transforms = self.transforms.saturating_add(1);
+        if self.transforms > LOTTIE_MAX_SHAPES {
+            return Err(LottieParseError::new("Lottie asset exceeds maximum transform limit"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn charge_shape_item(&mut self) -> Result<(), LottieParseError> {
+        self.shape_items = self.shape_items.saturating_add(1);
+        if self.shape_items > LOTTIE_MAX_SHAPES * 2 {
+            return Err(LottieParseError::new("Lottie asset exceeds maximum shape item limit"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn charge_gradient(&mut self) -> Result<(), LottieParseError> {
+        self.gradients = self.gradients.saturating_add(1);
+        if self.gradients > LOTTIE_MAX_GRADIENTS {
+            return Err(LottieParseError::new("Lottie asset exceeds maximum gradient limit"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn charge_keyframe_words(&mut self, words: usize) -> Result<(), LottieParseError> {
+        self.keyframe_words = self.keyframe_words.saturating_add(words);
+        if self.keyframe_words > Self::MAX_AST_WORDS {
+            return Err(LottieParseError::new("Lottie asset exceeds maximum keyframe budget"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn charge_path_words(&mut self, words: usize) -> Result<(), LottieParseError> {
+        self.path_words = self.path_words.saturating_add(words);
+        if self.path_words > Self::MAX_AST_WORDS {
+            return Err(LottieParseError::new("Lottie asset exceeds maximum path budget"));
+        }
+        Ok(())
+    }
+}
+
 /// Parses a Lottie JSON string into a validated flat [`LottieAsset`].
 pub fn parse_lottie_json(json: &str) -> Result<LottieAsset, LottieParseError> {
     parse_lottie_json_bytes(json.as_bytes())
@@ -138,6 +211,7 @@ fn parse_root(mut s: JsonScanner<'_>) -> Result<LottieAsset, LottieParseError> {
     let mut precomps: Vec<ParsedPrecomp> = Vec::new();
     let mut markers: Vec<ParsedMarker> = Vec::new();
     let mut top_slots: HashMap<String, ParsedProp> = HashMap::new();
+    let mut budget = ParseBudget::default();
 
     while let Some(key) = s.next_key()? {
         match &*key {
@@ -152,8 +226,8 @@ fn parse_root(mut s: JsonScanner<'_>) -> Result<LottieAsset, LottieParseError> {
             "fr" => fps = parse_f32_tolerant(&mut s)?,
             "ip" => in_frame = parse_f32_tolerant(&mut s)?,
             "op" => out_frame = parse_f32_tolerant(&mut s)?,
-            "layers" => root_layers = parse_layers_array(&mut s, in_frame, out_frame)?,
-            "assets" => precomps = parse_assets_array(&mut s, in_frame, out_frame)?,
+            "layers" => root_layers = parse_layers_array(&mut s, in_frame, out_frame, &mut budget)?,
+            "assets" => precomps = parse_assets_array(&mut s, in_frame, out_frame, &mut budget)?,
             "markers" => markers = parse_markers_array(&mut s)?,
             "slots" => top_slots = parse_slots_obj(&mut s)?,
             _ => s.skip_value()?,
@@ -190,7 +264,11 @@ fn parse_root(mut s: JsonScanner<'_>) -> Result<LottieAsset, LottieParseError> {
 
     let mut writer = FlatAssetWriter::new(width, height, fps, in_frame, out_frame);
     let total_comps = 1 + precomps.len();
-    writer.comps.resize(total_comps, [0, 0]);
+    if !writer.alloc_comps(total_comps) {
+        return Err(LottieParseError::new(
+            "Lottie asset exceeds maximum word limit",
+        ));
+    }
 
     for m in &markers {
         writer.add_marker(Key64::of(m.name.as_str()), m.time, m.duration);
@@ -202,163 +280,15 @@ fn parse_root(mut s: JsonScanner<'_>) -> Result<LottieAsset, LottieParseError> {
         emit_comp_layers(&mut writer, &mut slot_ctx, i + 1, &pc.layers, &comp_id_to_idx)?;
     }
     slot_ctx.emit_unused_slots(&mut writer);
+    if writer.is_overflowed() {
+        return Err(LottieParseError::new(
+            "Lottie asset exceeds maximum word limit",
+        ));
+    }
 
     writer
         .finish()
         .ok_or_else(|| LottieParseError::new("compiled Lottie asset failed validation"))
-}
-
-fn emit_comp_layers(
-    writer: &mut FlatAssetWriter,
-    slots: &mut SlotEmitCtx<'_>,
-    comp_slot: usize,
-    layers: &[ParsedLayer],
-    comp_map: &HashMap<String, u32>,
-) -> Result<(), LottieParseError> {
-    let first_layer = writer.layers.len();
-    if first_layer + layers.len() > LOTTIE_MAX_LAYERS {
-        return Err(LottieParseError::new(
-            "Lottie asset exceeds maximum layer limit",
-        ));
-    }
-
-    let mut ind_map: HashMap<i64, u32> = HashMap::with_capacity(layers.len());
-    for (local_i, layer) in layers.iter().enumerate() {
-        if let Some(ind) = layer.ind {
-            ind_map.insert(ind, (first_layer + local_i) as u32);
-        }
-    }
-
-    // Resolve matte targets up front so we can mark matte source layers cleanly.
-    let mut matte_targets: Vec<(u32, u32)> = Vec::with_capacity(layers.len());
-    let mut is_matte_src: Vec<bool> = layers.iter().map(|l| l.is_matte_source).collect();
-
-    for (local_i, layer) in layers.iter().enumerate() {
-        let self_idx = (first_layer + local_i) as u32;
-        if layer.matte_mode >= 1 && layer.matte_mode <= LOTTIE_MATTE_LUMA_INVERTED {
-            let resolved_matte = if let Some(tp) = layer.matte_parent_ind {
-                ind_map.get(&tp).copied()
-            } else if local_i > 0 {
-                Some((first_layer + local_i - 1) as u32)
-            } else {
-                None
-            };
-            if let Some(m_idx) = resolved_matte
-                && m_idx != self_idx
-                && (m_idx as usize) >= first_layer
-                && (m_idx as usize) < first_layer + layers.len()
-            {
-                matte_targets.push((layer.matte_mode, m_idx));
-                is_matte_src[(m_idx as usize) - first_layer] = true;
-                continue;
-            }
-        }
-        matte_targets.push((LOTTIE_MATTE_NONE, LOTTIE_NONE_INDEX));
-    }
-
-    for (local_i, layer) in layers.iter().enumerate() {
-        let parent_idx = layer
-            .parent
-            .and_then(|p| ind_map.get(&p).copied())
-            .unwrap_or(LOTTIE_NONE_INDEX);
-        let xform: TransformTracks = write_transform(writer, slots, &layer.ks);
-        let sr = if layer.sr.is_finite() && layer.sr != 0.0 {
-            layer.sr
-        } else {
-            1.0
-        };
-        let mut flags = if layer.hidden {
-            LOTTIE_LAYER_FLAG_HIDDEN
-        } else {
-            0
-        };
-        if is_matte_src[local_i] {
-            flags |= LOTTIE_LAYER_FLAG_MATTE_SOURCE;
-        }
-        let (matte_mode, matte_layer) = matte_targets[local_i];
-
-        let (kind, aux0, aux1, solid_w, solid_h) = match layer.ty {
-            0 => {
-                if let Some(cid) = layer
-                    .ref_id
-                    .as_ref()
-                    .and_then(|id| comp_map.get(id).copied())
-                {
-                    (LOTTIE_LAYER_PRECOMP, cid, 0, 0.0, 0.0)
-                } else {
-                    (LOTTIE_LAYER_NULL, 0, 0, 0.0, 0.0)
-                }
-            }
-            1 => (
-                LOTTIE_LAYER_SOLID,
-                0,
-                layer.solid_color.to_word(),
-                layer.solid_w.max(0.0),
-                layer.solid_h.max(0.0),
-            ),
-            4 => {
-                let first_shape = writer.shapes.len() as u32;
-                emit::emit_parsed_shapes(writer, slots, &layer.shapes);
-                let shape_count = (writer.shapes.len() as u32) - first_shape;
-                (LOTTIE_LAYER_SHAPE, first_shape, shape_count, 0.0, 0.0)
-            }
-            _ => (LOTTIE_LAYER_NULL, 0, 0, 0.0, 0.0),
-        };
-
-        writer.layers.push([
-            kind,
-            parent_idx,
-            layer.ip.to_bits(),
-            layer.op.to_bits(),
-            layer.st.to_bits(),
-            xform.anchor,
-            xform.position,
-            xform.scale,
-            xform.rotation,
-            xform.opacity,
-            aux0,
-            aux1,
-            solid_w.to_bits(),
-            solid_h.to_bits(),
-            sr.to_bits(),
-            flags,
-            matte_mode,
-            matte_layer,
-        ]);
-    }
-
-    // Lower layer `masksProperties` into synthetic `MATTE_SOURCE` shape layers parented to each
-    // masked layer when no explicit track matte is already set.
-    for (local_i, layer) in layers.iter().enumerate() {
-        if layer.masks.is_empty() {
-            continue;
-        }
-        let owner_idx = first_layer + local_i;
-        if writer.layers[owner_idx][16] != LOTTIE_MATTE_NONE {
-            continue;
-        }
-        if writer.layers.len() >= LOTTIE_MAX_LAYERS {
-            return Err(LottieParseError::new(
-                "Lottie asset exceeds maximum layer limit",
-            ));
-        }
-        let (mode, matte_idx) = emit_mask_matte_layer(
-            writer,
-            slots,
-            owner_idx as u32,
-            layer.ip,
-            layer.op,
-            &layer.masks,
-        );
-        if mode != LOTTIE_MATTE_NONE {
-            writer.layers[owner_idx][16] = mode;
-            writer.layers[owner_idx][17] = matte_idx;
-        }
-    }
-
-    let total_comp_layers = (writer.layers.len() - first_layer) as u32;
-    writer.comps[comp_slot] = [first_layer as u32, total_comp_layers];
-    Ok(())
 }
 
 fn parse_markers_array(s: &mut JsonScanner<'_>) -> Result<Vec<ParsedMarker>, LottieParseError> {
@@ -430,6 +360,7 @@ fn parse_assets_array(
     s: &mut JsonScanner<'_>,
     comp_ip: f32,
     comp_op: f32,
+    budget: &mut ParseBudget,
 ) -> Result<Vec<ParsedPrecomp>, LottieParseError> {
     s.begin_array()?;
     let mut out = Vec::new();
@@ -444,7 +375,7 @@ fn parse_assets_array(
         while let Some(key) = s.next_key()? {
             match &*key {
                 "id" => id = Some(s.parse_str()?.into_owned()),
-                "layers" => layers = Some(parse_layers_array(s, comp_ip, comp_op)?),
+                "layers" => layers = Some(parse_layers_array(s, comp_ip, comp_op, budget)?),
                 _ => s.skip_value()?,
             }
         }
@@ -459,6 +390,7 @@ fn parse_layers_array(
     s: &mut JsonScanner<'_>,
     comp_ip: f32,
     comp_op: f32,
+    budget: &mut ParseBudget,
 ) -> Result<Vec<ParsedLayer>, LottieParseError> {
     s.begin_array()?;
     let mut out = Vec::new();
@@ -467,7 +399,8 @@ fn parse_layers_array(
             s.skip_value()?;
             continue;
         }
-        out.push(parse_layer_obj(s, comp_ip, comp_op)?);
+        budget.charge_layer()?;
+        out.push(parse_layer_obj(s, comp_ip, comp_op, budget)?);
     }
     Ok(out)
 }
@@ -476,6 +409,7 @@ fn parse_layer_obj(
     s: &mut JsonScanner<'_>,
     comp_ip: f32,
     comp_op: f32,
+    budget: &mut ParseBudget,
 ) -> Result<ParsedLayer, LottieParseError> {
     s.begin_object()?;
     let mut layer = ParsedLayer {
@@ -520,8 +454,8 @@ fn parse_layer_obj(
             }
             "tp" => layer.matte_parent_ind = Some(parse_i64_tolerant(s)?),
             "ks" => layer.ks = parse_transform_obj(s)?,
-            "shapes" => layer.shapes = parse_shapes_array(s)?,
-            "masksProperties" => layer.masks = parse_masks_array(s)?,
+            "shapes" => layer.shapes = parse_shapes_array(s, budget)?,
+            "masksProperties" => layer.masks = parse_masks_array(s, budget)?,
             "refId" => layer.ref_id = Some(s.parse_str()?.into_owned()),
             "sc" => {
                 let hex = s.parse_str()?;

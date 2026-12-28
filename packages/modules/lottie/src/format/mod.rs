@@ -1,6 +1,7 @@
 //! Flat 4-byte-aligned [`FlatResource`] binary layout for compiled [`LottieAsset`]s
 //! (`nv.res.lottie`, `NVLT` v2) and [`LottieSlotOverrides`] (`nv.res.lottie_slots`, `NVLS` v1).
 
+mod kf_bounds;
 mod slots;
 mod validate;
 

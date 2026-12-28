@@ -5,10 +5,17 @@ use nativeview_codec::json::{JsonScanner, JsonValueKind};
 
 use crate::builder::{Easing, FlatAssetWriter, GradientStopInput, LottieDashItem, LottieDashKind};
 use crate::parser::tracks::{parse_easing_handle, parse_num_prop, ParsedProp, SlotEmitCtx};
+use crate::format::MAX_LOTTIE_WORDS;
 use crate::parser::{
-    parse_bool_tolerant, parse_f32_tolerant, parse_i64_tolerant, LottieParseError,
+    parse_bool_tolerant, parse_f32_tolerant, parse_i64_tolerant, LottieParseError, ParseBudget,
 };
-use crate::policy::{LOTTIE_MAX_DASH_ITEMS, LOTTIE_MAX_GRADIENT_STOPS};
+use crate::policy::{
+    LOTTIE_GRADIENT_WORDS, LOTTIE_KEYFRAME_WORDS, LOTTIE_MAX_DASH_ITEMS, LOTTIE_MAX_GRADIENTS,
+    LOTTIE_MAX_GRADIENT_STOPS,
+};
+
+const MAX_GRADIENT_KEYFRAMES: usize = MAX_LOTTIE_WORDS / (LOTTIE_KEYFRAME_WORDS + 5);
+const MAX_GRADIENT_RAW_FLOATS: usize = 4096;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ParsedDashEntry {
@@ -107,6 +114,10 @@ impl Default for ParsedGradientStops {
 
 impl ParsedGradientStops {
     pub(crate) fn write(&self, writer: &mut FlatAssetWriter) -> u32 {
+        if writer.is_overflowed() || writer.gradients.len() >= LOTTIE_MAX_GRADIENTS {
+            writer.mark_overflowed();
+            return 0;
+        }
         match self {
             Self::Static(stops) => writer.add_static_gradient(stops),
             Self::Keyframes(kfs) => {
@@ -116,17 +127,28 @@ impl ParsedGradientStops {
                 if kfs.len() == 1 {
                     return writer.add_static_gradient(&kfs[0].stops);
                 }
-                let mut sorted = kfs.clone();
-                sorted.sort_by(|a, b| a.time.total_cmp(&b.time));
-                let target_count = sorted
+                let target_count = kfs
                     .iter()
                     .map(|k| k.stops.len())
                     .max()
                     .unwrap_or(1)
                     .clamp(1, LOTTIE_MAX_GRADIENT_STOPS);
-                let normalized: Vec<(f32, Vec<GradientStopInput>, Easing)> = sorted
+                let needed = kfs
+                    .len()
+                    .checked_mul(LOTTIE_KEYFRAME_WORDS + target_count * 5)
+                    .and_then(|n| n.checked_add(LOTTIE_GRADIENT_WORDS));
+                if needed.is_none_or(|n| !writer.can_fit_words(n)) {
+                    writer.mark_overflowed();
+                    return 0;
+                }
+                let mut order: Vec<usize> = (0..kfs.len()).collect();
+                order.sort_by(|&a, &b| kfs[a].time.total_cmp(&kfs[b].time));
+                let normalized: Vec<(f32, Vec<GradientStopInput>, Easing)> = order
                     .into_iter()
-                    .map(|k| (k.time, resample_stops(&k.stops, target_count), k.easing))
+                    .map(|idx| {
+                        let k = &kfs[idx];
+                        (k.time, resample_stops(&k.stops, target_count), k.easing)
+                    })
                     .collect();
                 let refs: Vec<(f32, &[GradientStopInput], Easing)> = normalized
                     .iter()
@@ -140,11 +162,13 @@ impl ParsedGradientStops {
 
 pub(crate) fn parse_gradient_obj(
     s: &mut JsonScanner<'_>,
+    budget: &mut ParseBudget,
 ) -> Result<ParsedGradientStops, LottieParseError> {
     if s.peek_kind()? != JsonValueKind::Object {
         s.skip_value()?;
         return Ok(ParsedGradientStops::default());
     }
+    budget.charge_gradient()?;
     s.begin_object()?;
     let mut color_count: usize = 0;
     let mut raw_static: Option<Vec<f32>> = None;
@@ -154,7 +178,7 @@ pub(crate) fn parse_gradient_obj(
         match &*key {
             "p" => color_count = parse_i64_tolerant(s)?.max(0) as usize,
             "k" => {
-                let (st, kfs) = parse_gradient_k_prop(s)?;
+                let (st, kfs) = parse_gradient_k_prop(s, budget)?;
                 raw_static = st;
                 raw_kfs = kfs;
             }
@@ -164,6 +188,7 @@ pub(crate) fn parse_gradient_obj(
 
     if let Some(kfs) = raw_kfs {
         let mut out = Vec::with_capacity(kfs.len());
+        let mut max_stops = 1usize;
         for i in 0..kfs.len() {
             let (t, ref start, _, ease) = kfs[i];
             let vals = if let Some(v) = start {
@@ -182,11 +207,23 @@ pub(crate) fn parse_gradient_obj(
             } else {
                 (vals.len() / 4).max(1)
             };
+            let stops = normalize_lottie_gradient_stops(vals, cc);
+            max_stops = max_stops.max(stops.len().min(LOTTIE_MAX_GRADIENT_STOPS));
+            budget.charge_keyframe_words(LOTTIE_KEYFRAME_WORDS + stops.len() * 5)?;
             out.push(ParsedGradientKf {
                 time: t,
-                stops: normalize_lottie_gradient_stops(vals, cc),
+                stops,
                 easing: ease,
             });
+        }
+        // Also bound the post-resample word footprint of this keyframed gradient before emission.
+        let resampled_words = out
+            .len()
+            .saturating_mul(LOTTIE_KEYFRAME_WORDS + max_stops * 5);
+        if resampled_words > MAX_LOTTIE_WORDS {
+            return Err(LottieParseError::new(
+                "Lottie gradient exceeds maximum word limit",
+            ));
         }
         return Ok(ParsedGradientStops::Keyframes(out));
     }
@@ -208,7 +245,10 @@ pub(crate) fn parse_gradient_obj(
 type RawGradientKf = (f32, Option<Vec<f32>>, Option<Vec<f32>>, Easing);
 type ParsedGradK = (Option<Vec<f32>>, Option<Vec<RawGradientKf>>);
 
-fn parse_gradient_k_prop(s: &mut JsonScanner<'_>) -> Result<ParsedGradK, LottieParseError> {
+fn parse_gradient_k_prop(
+    s: &mut JsonScanner<'_>,
+    budget: &mut ParseBudget,
+) -> Result<ParsedGradK, LottieParseError> {
     match s.peek_kind()? {
         JsonValueKind::Object => {
             s.begin_object()?;
@@ -216,7 +256,7 @@ fn parse_gradient_k_prop(s: &mut JsonScanner<'_>) -> Result<ParsedGradK, LottieP
             let mut kfs = None;
             while let Some(key) = s.next_key()? {
                 if &*key == "k" {
-                    let (a, b) = parse_gradient_k_array(s)?;
+                    let (a, b) = parse_gradient_k_array(s, budget)?;
                     st = a;
                     kfs = b;
                 } else {
@@ -225,7 +265,7 @@ fn parse_gradient_k_prop(s: &mut JsonScanner<'_>) -> Result<ParsedGradK, LottieP
             }
             Ok((st, kfs))
         }
-        JsonValueKind::Array => parse_gradient_k_array(s),
+        JsonValueKind::Array => parse_gradient_k_array(s, budget),
         _ => {
             s.skip_value()?;
             Ok((None, None))
@@ -233,7 +273,10 @@ fn parse_gradient_k_prop(s: &mut JsonScanner<'_>) -> Result<ParsedGradK, LottieP
     }
 }
 
-fn parse_gradient_k_array(s: &mut JsonScanner<'_>) -> Result<ParsedGradK, LottieParseError> {
+fn parse_gradient_k_array(
+    s: &mut JsonScanner<'_>,
+    budget: &mut ParseBudget,
+) -> Result<ParsedGradK, LottieParseError> {
     if s.peek_kind()? != JsonValueKind::Array {
         s.skip_value()?;
         return Ok((None, None));
@@ -246,9 +289,20 @@ fn parse_gradient_k_array(s: &mut JsonScanner<'_>) -> Result<ParsedGradK, Lottie
         match s.peek_kind()? {
             JsonValueKind::Object => {
                 is_kf = true;
+                if kfs.len() >= MAX_GRADIENT_KEYFRAMES {
+                    return Err(LottieParseError::new(
+                        "Lottie gradient exceeds maximum keyframe limit",
+                    ));
+                }
+                budget.charge_keyframe_words(LOTTIE_KEYFRAME_WORDS)?;
                 kfs.push(parse_gradient_kf_obj(s)?);
             }
-            JsonValueKind::Number => nums.push(parse_f32_tolerant(s)?),
+            JsonValueKind::Number => {
+                let v = parse_f32_tolerant(s)?;
+                if nums.len() < MAX_GRADIENT_RAW_FLOATS {
+                    nums.push(v);
+                }
+            }
             _ => s.skip_value()?,
         }
     }
@@ -295,7 +349,10 @@ fn parse_f32_vec(s: &mut JsonScanner<'_>) -> Result<Vec<f32>, LottieParseError> 
     s.begin_array()?;
     let mut out = Vec::new();
     while s.next_element()? {
-        out.push(parse_f32_tolerant(s)?);
+        let v = parse_f32_tolerant(s)?;
+        if out.len() < MAX_GRADIENT_RAW_FLOATS {
+            out.push(v);
+        }
     }
     Ok(out)
 }

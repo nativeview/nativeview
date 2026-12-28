@@ -9,6 +9,8 @@ use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 pub const LOTTIE_MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
 /// Default fallback frame rate when omitted in JSON (`60` fps; Rust parser only).
 pub const LOTTIE_DEFAULT_FPS: u32 = 60;
+/// Maximum total expanded layer visits per frame (including precomps and matte chains).
+pub const LOTTIE_MAX_EXPANDED_LAYERS: usize = 16_384;
 
 nativeview_abi::nv_policy! {
     /// Cross-host flags for `nv.lottie` rows (all host languages).

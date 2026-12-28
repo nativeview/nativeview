@@ -4,7 +4,16 @@
 
 #include <nv/lottie/nv_lottie_format_policy.generated.h>
 #include <nv/lottie/nv_lottie_policy.generated.h>
+#ifdef slots
+#pragma push_macro("slots")
+#undef slots
+#define NV_LOTTIE_GEOMETRY_POP_SLOTS 1
+#endif
 #include <nv/lottie/nv_lottie_tables.generated.h>
+#ifdef NV_LOTTIE_GEOMETRY_POP_SLOTS
+#undef NV_LOTTIE_GEOMETRY_POP_SLOTS
+#pragma pop_macro("slots")
+#endif
 
 #include <algorithm>
 #include <cmath>

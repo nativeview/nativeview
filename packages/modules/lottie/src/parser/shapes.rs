@@ -6,11 +6,18 @@ use crate::builder::{
     BezierPath, BezierVertex, Easing, LottieFillRule, LottieGradientKind, LottieStrokeCap,
     LottieStrokeJoin, LottieTrimMode,
 };
+use crate::format::MAX_LOTTIE_WORDS;
 use crate::parser::gradients::{
     parse_dashes_array, parse_gradient_obj, ParsedDashList, ParsedGradientStops,
 };
 use crate::parser::tracks::{parse_easing_handle, parse_num_prop, ParsedProp, ParsedTransform};
-use crate::parser::{parse_bool_tolerant, parse_f32_tolerant, parse_i64_tolerant, LottieParseError};
+use crate::parser::{
+    parse_bool_tolerant, parse_f32_tolerant, parse_i64_tolerant, LottieParseError, ParseBudget,
+};
+use crate::policy::LOTTIE_PATH_KF_WORDS;
+
+const MAX_PATH_KEYFRAMES: usize = MAX_LOTTIE_WORDS / LOTTIE_PATH_KF_WORDS;
+const MAX_PATH_VERTICES: usize = MAX_LOTTIE_WORDS / 6;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ParsedPathKf {
@@ -109,6 +116,7 @@ pub(crate) enum ParsedShape {
 
 pub(crate) fn parse_shapes_array(
     s: &mut JsonScanner<'_>,
+    budget: &mut ParseBudget,
 ) -> Result<Vec<ParsedShape>, LottieParseError> {
     if s.peek_kind()? != JsonValueKind::Array {
         s.skip_value()?;
@@ -117,18 +125,22 @@ pub(crate) fn parse_shapes_array(
     s.begin_array()?;
     let mut out = Vec::new();
     while s.next_element()? {
-        if let Some(item) = parse_shape_item(s)? {
+        if let Some(item) = parse_shape_item(s, budget)? {
             out.push(item);
         }
     }
     Ok(out)
 }
 
-fn parse_shape_item(s: &mut JsonScanner<'_>) -> Result<Option<ParsedShape>, LottieParseError> {
+fn parse_shape_item(
+    s: &mut JsonScanner<'_>,
+    budget: &mut ParseBudget,
+) -> Result<Option<ParsedShape>, LottieParseError> {
     if s.peek_kind()? != JsonValueKind::Object {
         s.skip_value()?;
         return Ok(None);
     }
+    budget.charge_shape_item()?;
     s.begin_object()?;
     let mut ty = String::new();
     let mut hidden = false;
@@ -173,16 +185,16 @@ fn parse_shape_item(s: &mut JsonScanner<'_>) -> Result<Option<ParsedShape>, Lott
         match &*key {
             "ty" => ty = s.parse_str()?.into_owned(),
             "hd" => hidden = parse_bool_tolerant(s)?,
-            "it" => items = parse_shapes_array(s)?,
+            "it" => items = parse_shapes_array(s, budget)?,
             "a" => {
                 let prop = parse_num_prop(s, [0.0; 4])?;
                 tr_anchor = prop.clone();
                 prop_a = Some(prop);
             }
             "h" => prop_h = Some(parse_num_prop(s, [0.0; 4])?),
-            "g" => grad_stops = Some(parse_gradient_obj(s)?),
+            "g" => grad_stops = Some(parse_gradient_obj(s, budget)?),
             "t" => grad_type_raw = parse_i64_tolerant(s)?,
-            "ks" => path_kfs = parse_path_prop(s)?,
+            "ks" => path_kfs = parse_path_prop(s, budget)?,
             "p" => {
                 let prop = parse_num_prop(s, [0.0; 4])?;
                 tr_pos = prop.clone();
@@ -264,6 +276,13 @@ fn parse_shape_item(s: &mut JsonScanner<'_>) -> Result<Option<ParsedShape>, Lott
     } else {
         LottieFillRule::NonZero
     };
+
+    match ty.as_str() {
+        "gr" => budget.charge_shapes(2)?,
+        "sh" | "rc" | "el" | "sr" | "fl" | "st" | "gf" | "gs" | "tm" => budget.charge_shapes(1)?,
+        "tr" => budget.charge_transform()?,
+        _ => {}
+    }
 
     let shape = match ty.as_str() {
         "gr" => {
@@ -379,7 +398,10 @@ fn parse_shape_item(s: &mut JsonScanner<'_>) -> Result<Option<ParsedShape>, Lott
     Ok(shape)
 }
 
-pub(crate) fn parse_path_prop(s: &mut JsonScanner<'_>) -> Result<Vec<ParsedPathKf>, LottieParseError> {
+pub(crate) fn parse_path_prop(
+    s: &mut JsonScanner<'_>,
+    budget: &mut ParseBudget,
+) -> Result<Vec<ParsedPathKf>, LottieParseError> {
     if s.peek_kind()? != JsonValueKind::Object {
         s.skip_value()?;
         return Ok(Vec::new());
@@ -390,7 +412,8 @@ pub(crate) fn parse_path_prop(s: &mut JsonScanner<'_>) -> Result<Vec<ParsedPathK
         if &*key == "k" {
             match s.peek_kind()? {
                 JsonValueKind::Object => {
-                    let path = parse_bezier_obj(s)?;
+                    let path = parse_bezier_obj(s, budget)?;
+                    budget.charge_path_words(LOTTIE_PATH_KF_WORDS)?;
                     kfs.push(ParsedPathKf {
                         time: 0.0,
                         path,
@@ -406,21 +429,29 @@ pub(crate) fn parse_path_prop(s: &mut JsonScanner<'_>) -> Result<Vec<ParsedPathK
                             s.skip_value()?;
                             continue;
                         }
-                        raw_kfs.push(parse_path_keyframe(s)?);
+                        if raw_kfs.len() >= MAX_PATH_KEYFRAMES {
+                            return Err(LottieParseError::new(
+                                "Lottie path exceeds maximum keyframe limit",
+                            ));
+                        }
+                        budget.charge_path_words(LOTTIE_PATH_KF_WORDS)?;
+                        raw_kfs.push(parse_path_keyframe(s, budget)?);
                     }
                     for i in 0..raw_kfs.len() {
                         let (t, start, _end, ease) = &raw_kfs[i];
                         let resolved = if let Some(p) = start {
                             p.clone()
                         } else if i > 0 {
-                            raw_kfs[i - 1]
+                            let fallback = raw_kfs[i - 1]
                                 .2
                                 .clone()
                                 .or_else(|| raw_kfs[i - 1].1.clone())
                                 .unwrap_or(BezierPath {
                                     vertices: Vec::new(),
                                     closed: false,
-                                })
+                                });
+                            budget.charge_path_words(fallback.vertices.len().saturating_mul(6))?;
+                            fallback
                         } else {
                             BezierPath {
                                 vertices: Vec::new(),
@@ -446,6 +477,7 @@ pub(crate) fn parse_path_prop(s: &mut JsonScanner<'_>) -> Result<Vec<ParsedPathK
 
 fn parse_path_keyframe(
     s: &mut JsonScanner<'_>,
+    budget: &mut ParseBudget,
 ) -> Result<(f32, Option<BezierPath>, Option<BezierPath>, Easing), LottieParseError> {
     s.begin_object()?;
     let mut time = 0.0f32;
@@ -455,8 +487,8 @@ fn parse_path_keyframe(
     while let Some(key) = s.next_key()? {
         match &*key {
             "t" => time = parse_f32_tolerant(s)?,
-            "s" => start = parse_bezier_or_wrapped(s)?,
-            "e" => end = parse_bezier_or_wrapped(s)?,
+            "s" => start = parse_bezier_or_wrapped(s, budget)?,
+            "e" => end = parse_bezier_or_wrapped(s, budget)?,
             "h" => easing.hold = parse_bool_tolerant(s)?,
             "o" => {
                 let (ox, oy) = parse_easing_handle(s, 0.0, 0.0)?;
@@ -476,15 +508,16 @@ fn parse_path_keyframe(
 
 fn parse_bezier_or_wrapped(
     s: &mut JsonScanner<'_>,
+    budget: &mut ParseBudget,
 ) -> Result<Option<BezierPath>, LottieParseError> {
     match s.peek_kind()? {
-        JsonValueKind::Object => Ok(Some(parse_bezier_obj(s)?)),
+        JsonValueKind::Object => Ok(Some(parse_bezier_obj(s, budget)?)),
         JsonValueKind::Array => {
             s.begin_array()?;
             let mut out = None;
             while s.next_element()? {
                 if out.is_none() && s.peek_kind()? == JsonValueKind::Object {
-                    out = Some(parse_bezier_obj(s)?);
+                    out = Some(parse_bezier_obj(s, budget)?);
                 } else {
                     s.skip_value()?;
                 }
@@ -498,7 +531,10 @@ fn parse_bezier_or_wrapped(
     }
 }
 
-fn parse_bezier_obj(s: &mut JsonScanner<'_>) -> Result<BezierPath, LottieParseError> {
+fn parse_bezier_obj(
+    s: &mut JsonScanner<'_>,
+    budget: &mut ParseBudget,
+) -> Result<BezierPath, LottieParseError> {
     s.begin_object()?;
     let mut verts: Vec<[f32; 2]> = Vec::new();
     let mut ins: Vec<[f32; 2]> = Vec::new();
@@ -515,6 +551,7 @@ fn parse_bezier_obj(s: &mut JsonScanner<'_>) -> Result<BezierPath, LottieParseEr
         }
     }
 
+    budget.charge_path_words(verts.len().saturating_mul(6))?;
     let mut vertices = Vec::with_capacity(verts.len());
     for (idx, pos) in verts.into_iter().enumerate() {
         vertices.push(BezierVertex {
@@ -550,6 +587,11 @@ fn parse_point_list(s: &mut JsonScanner<'_>) -> Result<Vec<[f32; 2]>, LottiePars
                 y = v;
             }
             idx += 1;
+        }
+        if pts.len() >= MAX_PATH_VERTICES {
+            return Err(LottieParseError::new(
+                "Lottie path exceeds maximum vertex limit",
+            ));
         }
         pts.push([x, y]);
     }

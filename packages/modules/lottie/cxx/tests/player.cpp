@@ -588,6 +588,25 @@ void test_adversarial_validation_and_edge_cases() {
     require(std::fabs(player.step_dt(0.0f).frame - 10.0f) < 1e-3f,
             "default reduced_motion_frame < 0 uses seg_start");
   }
+
+  // Pass 2 DoS: 128^8 diamond DAG rejected in O(V+E); bounded 4^4 diamond accepted & evaluated.
+  auto build_diamond = [](uint32_t levels, uint32_t fanout) {
+    AssetBuilder b;
+    for (uint32_t lvl = 0u; lvl < levels; ++lvl) {
+      const uint32_t first = static_cast<uint32_t>(b.layers.size() / NV_LOTTIE_LAYER_WORDS);
+      for (uint32_t j = 0u; j < fanout; ++j) b.add_layer(NV_LOTTIE_LAYER_PRECOMP, lvl + 1u, 0u);
+      b.comps.push_back(first); b.comps.push_back(fanout);
+    }
+    b.comps.push_back(0u); b.comps.push_back(0u);  // leaf comp
+    return b.build();
+  };
+  {
+    nv::lottie_cxx::LottiePlayer player;
+    require(!player.set_asset(build_diamond(NV_LOTTIE_MAX_PRECOMP_DEPTH, 128u)),
+            "128^8 diamond DAG rejected cleanly in C++ validator");
+    require(player.set_asset(build_diamond(4u, 4u)), "bounded 4^4 diamond DAG accepted");
+    player.step_dt(0.0f);
+  }
 }
 
 }  // namespace

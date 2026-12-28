@@ -412,4 +412,36 @@ final class LottieEvaluatorTest {
         pb.step(rmDefault, slotH, 0f, false);
         assertEquals(10f, pb.frame, 1e-4f);
     }
+
+    private static int[] buildDiamondWords(int levels, int fanout) {
+        final V2TestAssetBuilder b = new V2TestAssetBuilder(100f, 100f, 60f, 0f, 60f);
+        final int none = NvLottieFormatPolicy.LOTTIE_NONE_INDEX;
+        for (int lvl = 0; lvl < levels; lvl++) {
+            final int first = b.layers.size();
+            for (int j = 0; j < fanout; j++) {
+                b.layers.add(new int[] {
+                        NvLottieFormatPolicy.LOTTIE_LAYER_PRECOMP, none,
+                        Float.floatToRawIntBits(0f), Float.floatToRawIntBits(60f), Float.floatToRawIntBits(0f),
+                        none, none, none, none, none,
+                        lvl + 1, 0, 0, 0, Float.floatToRawIntBits(1f),
+                        0, NvLottieFormatPolicy.LOTTIE_MATTE_NONE, none
+                });
+            }
+            b.comps.add(new int[] {first, fanout});
+        }
+        b.comps.add(new int[] {0, 0});
+        return b.buildWords();
+    }
+
+    @Test
+    void precompDiamondDagRejectsExponentialAndAllowsBounded() {
+        final int[] bomb = buildDiamondWords(NvLottieFormatPolicy.LOTTIE_MAX_PRECOMP_DEPTH, 128);
+        assertFalse(LottiePlayback.parseHeader(bomb, new LottiePlayback.Header()));
+
+        final int[] bounded = buildDiamondWords(4, 4);
+        final LottiePlayback.Header h = new LottiePlayback.Header();
+        assertTrue(LottiePlayback.parseHeader(bounded, h));
+        final LottieEvaluator eval = new LottieEvaluator();
+        eval.evaluateFrame(bounded, h, 0f);
+    }
 }

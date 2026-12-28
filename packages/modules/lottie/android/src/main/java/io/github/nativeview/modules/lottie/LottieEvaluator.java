@@ -57,6 +57,7 @@ public final class LottieEvaluator {
     private final int[] parentChain = new int[NvLottieFormatPolicy.LOTTIE_MAX_PARENT_DEPTH + 1];
     private final float[] tmpMat = new float[6];
     private float[][] xfStack = new float[64][6];
+    private int layerBudget = LottieValidator.MAX_EXPANDED_LAYERS;
 
     private float[] xfAt(int depth) {
         if (depth >= xfStack.length) {
@@ -160,6 +161,7 @@ public final class LottieEvaluator {
         pathCmds.clear();
         geoCmds.clear();
         childLen = 0;
+        layerBudget = LottieValidator.MAX_EXPANDED_LAYERS;
         tracks.beginFrame(slotWords, hasPrimaryColor, primaryColorRgba);
 
         final float safeF = Float.isFinite(frame) ? frame : 0f;
@@ -207,13 +209,11 @@ public final class LottieEvaluator {
     private void evalComp(
             int[] w, LottiePlayback.Header h, int compIdx, float frame,
             float[] parentXf, float parentOp, int precompDepth, int matteDepth, int xfDepth) {
-        if (precompDepth > NvLottieFormatPolicy.LOTTIE_MAX_PRECOMP_DEPTH || compIdx < 0 || compIdx >= h.compCount) return;
+        if (precompDepth > NvLottieFormatPolicy.LOTTIE_MAX_PRECOMP_DEPTH || compIdx < 0 || compIdx >= h.compCount || layerBudget <= 0) return;
         final int cb = h.offComps + compIdx * NvLottieFormatPolicy.LOTTIE_COMP_WORDS;
         final int firstL = w[cb], cntL = w[cb + 1];
-        final int skipMask = NvLottieFormatPolicy.LOTTIE_LAYER_FLAG_HIDDEN
-                | NvLottieFormatPolicy.LOTTIE_LAYER_FLAG_MATTE_SOURCE;
-
-        for (int rev = cntL - 1; rev >= 0; rev--) {
+        final int skipMask = NvLottieFormatPolicy.LOTTIE_LAYER_FLAG_HIDDEN | NvLottieFormatPolicy.LOTTIE_LAYER_FLAG_MATTE_SOURCE;
+        for (int rev = cntL - 1; rev >= 0 && layerBudget > 0; rev--) {
             final int li = firstL + rev;
             if (li < 0 || li >= h.layerCount) continue;
             final int lb = h.offLayers + li * NvLottieFormatPolicy.LOTTIE_LAYER_WORDS;
@@ -225,6 +225,8 @@ public final class LottieEvaluator {
     private void evalLayerWithMatte(
             int[] w, LottiePlayback.Header h, int li, float frame,
             float[] parentXf, float parentOp, int precompDepth, int matteDepth, int xfDepth) {
+        if (layerBudget <= 0) return;
+        layerBudget--;
         final int lb = h.offLayers + li * NvLottieFormatPolicy.LOTTIE_LAYER_WORDS;
         final int matteMode = w[lb + 16];
         final int matteIdx = w[lb + 17];

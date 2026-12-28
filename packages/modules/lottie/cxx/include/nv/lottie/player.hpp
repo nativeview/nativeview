@@ -15,6 +15,12 @@
 #include <utility>
 #include <vector>
 
+#ifdef slots
+#pragma push_macro("slots")
+#undef slots
+#define NV_LOTTIE_PLAYER_POP_SLOTS 1
+#endif
+
 namespace nv::lottie_cxx {
 
 using LottieProps = LottieConfig;
@@ -203,3 +209,8 @@ class LottiePlayer {
 };
 
 }  // namespace nv::lottie_cxx
+
+#ifdef NV_LOTTIE_PLAYER_POP_SLOTS
+#undef NV_LOTTIE_PLAYER_POP_SLOTS
+#pragma pop_macro("slots")
+#endif
