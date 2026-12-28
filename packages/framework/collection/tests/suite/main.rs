@@ -10,6 +10,7 @@ mod oracle;
 mod outline;
 mod places;
 mod random;
+mod selection;
 mod store;
 mod stored;
 

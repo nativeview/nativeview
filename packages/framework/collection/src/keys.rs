@@ -1,0 +1,152 @@
+//! What keys and clicks mean in a table: [`Command`] and [`EditOn`].
+
+use crate::selection::Step;
+
+/// A key that is pressed, with the keys held meanwhile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Key<'a> {
+    /// Its name as browsers call it: `ArrowUp`, `Enter`, `a`, `A`.
+    pub name: &'a str,
+    /// Shift is held.
+    pub shift: bool,
+    /// The key for shortcuts is held: Command on Apple devices, Control elsewhere.
+    pub primary: bool,
+    /// Another key that makes a shortcut is held: Option or Alt, or Control on Apple devices.
+    pub other: bool,
+}
+
+/// What a person wants from a table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command<'a> {
+    /// Go to another cell, or select everything on the way there too.
+    Go {
+        /// Where to.
+        step: Step,
+        /// Whether to select what is on the way.
+        extend: bool,
+    },
+    /// Go to the next cell to fill in.
+    Next {
+        /// Backwards.
+        back: bool,
+    },
+    /// Edit the cell, starting from what is in it.
+    Edit,
+    /// Edit the cell, starting with this text.
+    Type(&'a str),
+    /// Check or uncheck the cell, or open its record.
+    Press,
+    /// Empty the selected cells.
+    Clear,
+    /// Copy them.
+    Copy,
+    /// Copy them and empty them.
+    Cut,
+    /// Put in what was copied.
+    Paste,
+    /// Continue the first of the selected records in those below.
+    FillDown,
+    /// Select everything.
+    SelectAll,
+    /// Select only one cell again.
+    Collapse,
+    /// Take back the last step.
+    Undo,
+    /// Do it again.
+    Redo,
+}
+
+impl<'a> Key<'a> {
+    /// What the key means, if a table has a meaning for it.
+    ///
+    /// `page` is how many records fit on the screen. With `is_rtl`, the first column is on the right.
+    #[must_use]
+    pub fn command(self, page: usize, is_rtl: bool) -> Option<Command<'a>> {
+        // Names of keys that write nothing have several ASCII letters. One sign can be several `char`s.
+        let text = Some(self.name).filter(|name| !name.is_empty() && !is_name(name));
+        if self.other {
+            // Many keyboards need Option or AltGr for `@`. With a letter or a digit it is a shortcut.
+            return text.filter(|text| !text.is_ascii() || !text.contains(char::is_alphanumeric)).map(Command::Type);
+        }
+        let go = |step| Some(Command::Go { step, extend: self.shift });
+        let sideways = |to_left: bool| match (to_left != is_rtl, self.primary) {
+            (true, false) => go(Step::Before),
+            (false, false) => go(Step::After),
+            (true, true) => go(Step::First),
+            (false, true) => go(Step::Last),
+        };
+        match (self.name, self.primary, self.shift) {
+            ("ArrowUp", false, _) => go(Step::Up(1)),
+            ("ArrowDown", false, _) => go(Step::Down(1)),
+            ("ArrowUp" | "Home", true, _) => go(Step::Top),
+            ("ArrowDown" | "End", true, _) => go(Step::Bottom),
+            ("ArrowLeft", ..) => sideways(true),
+            ("ArrowRight", ..) => sideways(false),
+            ("PageUp", false, _) => go(Step::Up(page.max(1))),
+            ("PageDown", false, _) => go(Step::Down(page.max(1))),
+            ("Home", false, _) => go(Step::First),
+            ("End", false, _) => go(Step::Last),
+            ("Tab", false, back) => Some(Command::Next { back }),
+            ("Enter" | "F2", false, false) => Some(Command::Edit),
+            ("Escape", false, false) => Some(Command::Collapse),
+            ("Backspace" | "Delete", false, false) => Some(Command::Clear),
+            (" ", false, false) => Some(Command::Press),
+            ("a" | "A", true, false) => Some(Command::SelectAll),
+            ("c" | "C", true, false) => Some(Command::Copy),
+            ("x" | "X", true, false) => Some(Command::Cut),
+            ("v" | "V", true, false) => Some(Command::Paste),
+            ("d" | "D", true, false) => Some(Command::FillDown),
+            ("z" | "Z", true, false) => Some(Command::Undo),
+            ("z" | "Z", true, true) | ("y" | "Y", true, false) => Some(Command::Redo),
+            (" ", ..) | (_, true, _) => None,
+            _ => text.map(Command::Type),
+        }
+    }
+}
+
+fn is_name(key: &str) -> bool {
+    let mut chars = key.chars();
+    chars.next().is_some_and(|first| first.is_ascii_uppercase())
+        && chars.next().is_some_and(|second| second.is_ascii_alphanumeric())
+}
+
+/// What starts an edit. Apps choose it for a table, and for single columns.
+///
+/// ```rust
+/// use nativeview_collection::EditOn;
+///
+/// // A form-like table: every click edits.
+/// let quick = EditOn { click: true, ..EditOn::default() };
+/// // Only on purpose: typing by accident changes nothing.
+/// let careful = EditOn { typing: false, ..EditOn::default() };
+/// assert!(quick.is_possible() && careful.is_possible() && !EditOn::NEVER.is_possible());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(clippy::struct_excessive_bools, reason = "each of them is a way of its own to start an edit")]
+pub struct EditOn {
+    /// A click on the cell.
+    pub click: bool,
+    /// Two clicks on the cell.
+    pub double_click: bool,
+    /// Enter, or F2.
+    pub enter: bool,
+    /// Typing a letter or a digit, which replaces what is in the cell.
+    pub typing: bool,
+}
+
+impl Default for EditOn {
+    fn default() -> Self {
+        Self { click: false, double_click: true, enter: true, typing: true }
+    }
+}
+
+impl EditOn {
+    /// Nothing does: the cells can only be read. That includes pasting, emptying and filling them.
+    pub const NEVER: Self = Self { click: false, double_click: false, enter: false, typing: false };
+
+    /// Whether the cells can be changed at all.
+    #[must_use]
+    pub fn is_possible(self) -> bool {
+        self != Self::NEVER
+    }
+}

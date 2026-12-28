@@ -14,6 +14,7 @@
 //! - [`Collection::copy`], [`paste`](Collection::paste), [`clear`](Collection::clear) and [`extend`](Collection::extend)
 //!   work on [`Cells`] next to each other, as in a spreadsheet.
 //! - [`Outline`] is a view as lines from top to bottom, for everything that scrolls.
+//! - [`Selection`] is where a person is in a table and which cells they mean, and [`Key::command`] what a key does.
 //!
 //! The records stay where they are, for example in the `EntityStore` of `nativeview-query`. Changes come in as the
 //! fields a record has now, and go out as the `FieldPatch` that its outbox, its undo and its conflict rules work with.
@@ -23,12 +24,14 @@ mod collection;
 mod column;
 mod environment;
 mod formula;
+mod keys;
 mod live;
 mod outline;
 mod place;
 mod rank;
 mod read;
 mod schema;
+mod selection;
 mod stored;
 mod view;
 
@@ -36,10 +39,12 @@ pub use cells::{Block, Cells, Edit, Names, Towards};
 pub use collection::{Collection, Records, ViewId};
 pub use environment::Environment;
 pub use formula::{Arithmetic, Comparison, Formula, FormulaError, field};
+pub use keys::{Command, EditOn, Key};
 pub use live::ViewError;
 pub use outline::{Line, Outline};
 pub use place::{Changes, Moved, PlaceError};
 pub use rank::{rank_between, ranks_between};
 pub use read::{GroupRef, ViewRef};
 pub use schema::{ChoiceOption, Field, FieldType, Schema, SchemaError};
+pub use selection::{CellAt, Selection, Shown, Step};
 pub use view::{Aggregate, Group, GroupBy, Layout, Order, Sort, Total, View, ViewSpec};
