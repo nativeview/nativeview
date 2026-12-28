@@ -360,6 +360,7 @@ impl EntityCache {
                 existing.materialized_typed = None;
             } else {
                 moved_cell.materialized_typed = None;
+                moved_cell.dirty = false;
                 tbl.records.insert(server_id.clone(), moved_cell);
             }
             if let Some(cell) = tbl.records.get_mut(server_id)

@@ -153,6 +153,8 @@ fn entity_store_typed_and_relational_warm_reads_and_drain_dirty_are_zero_alloc()
     let (_, warm_allocs) = count_allocs(|| {
         let p = store.get::<Project>("p1").unwrap();
         assert_eq!(p.name, "Alpha");
+        let ps = store.get_server::<Project>("p1").unwrap();
+        assert_eq!(ps.name, "Alpha");
         let plist = store.list::<Project>();
         assert_eq!(plist.len(), 2);
         let t = store.get_record::<Task>("t1").unwrap();
@@ -185,6 +187,8 @@ fn entity_store_typed_and_relational_warm_reads_and_drain_dirty_are_zero_alloc()
     let (_, cache_allocs) = count_allocs(|| {
         let p = cache.get_typed::<Project>("p1").unwrap();
         assert_eq!(p.name, "Alpha");
+        let ps = cache.get_server_typed::<Project>("p1").unwrap();
+        assert_eq!(ps.name, "Alpha");
         let l = cache.table_typed::<Project>();
         assert_eq!(l.len(), 1);
         let _ = cache.record_version("projects", "p1");
@@ -404,6 +408,8 @@ fn entity_store_atomic_temp_id_promotion_rewrites_typed_and_relational_fks_under
     let (_, tmp_lookup_allocs) = count_allocs(|| {
         let p = store.get::<Project>("tmp:p1").unwrap();
         assert_eq!(p.id, "proj_42");
+        let ps = store.get_server::<Project>("tmp:p1").unwrap();
+        assert_eq!(ps.id, "proj_42");
         let st = store.record_status::<Project>("tmp:p1");
         assert!(!st.is_temp, "resolved ID is no longer a temp ID");
     });
@@ -473,4 +479,128 @@ fn entity_store_commit_typed_promotion_atomic_single_batch_with_sibling_overlay(
     store.settle_optimistic(&sibling_handle);
     assert_eq!(store.get::<Project>("proj_99").unwrap().name, "ServerConfirmed");
     assert!(store.unsubscribe_record(sub));
+}
+
+#[test]
+fn entity_store_and_cache_patch_server_notifies_wakes_and_resolves_temp_ids() {
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct OtherTask {
+        id: String,
+    }
+    impl Entity for OtherTask {
+        const TABLE: &'static str = "tasks";
+        fn entity_id(&self) -> EntityId {
+            EntityId::new(self.id.clone())
+        }
+    }
+
+    let store = EntityStore::with_clock(Shared::new(ManualClock::new(1_000)));
+    let tmp_id = EntityId::temp("t7");
+    let srv_id = EntityId::new("task_7");
+    store.upsert(Task {
+        id: tmp_id.as_str().to_owned(),
+        project_id: "p1".into(),
+        title: "v0".into(),
+        done: false,
+    });
+    store.promote_temp_id("tasks", &tmp_id, &srv_id);
+
+    let m1 = store.apply_optimistic(|tx| {
+        tx.patch::<Task>("task_7", |t| {
+            t.title = "local_edit".into();
+        });
+    });
+
+    let rec_snapshots = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let tbl_hits = Arc::new(AtomicUsize::new(0));
+    let wake_hits = Arc::new(AtomicUsize::new(0));
+    let rs = Arc::clone(&rec_snapshots);
+    let th = Arc::clone(&tbl_hits);
+    let wh = Arc::clone(&wake_hits);
+    let st_rec = store.clone();
+    let st_wake = store.clone();
+    let r_sub = store.subscribe_record(
+        RecordKey::new("tasks", srv_id.clone()),
+        Some(Shared::new(move |_| {
+            // Re-entrant read inside subscriber sees rebased effective value AND updated server.
+            let eff = st_rec.get::<Task>("task_7").unwrap();
+            let srv = st_rec.get_server::<Task>("task_7").unwrap();
+            rs.lock().unwrap().push((
+                eff.title.clone(),
+                eff.done,
+                srv.title.clone(),
+                srv.done,
+            ));
+        })),
+    );
+    let t_sub = store.subscribe_table(
+        "tasks",
+        Some(Shared::new(move |_| {
+            th.fetch_add(1, Ordering::Relaxed);
+        })),
+    );
+    let wake_tok = store.set_wake_callback(Shared::new(move || {
+        let _ = st_wake.get_server::<Task>("task_7");
+        wh.fetch_add(1, Ordering::Relaxed);
+    }));
+
+    let mut dirty = EntityDirtyBatch::new();
+    store.drain_dirty(&mut dirty);
+    assert!(
+        dirty
+            .dirty_records
+            .iter()
+            .any(|(t, id, ver)| t == "tasks" && id.as_str() == "task_7" && *ver > 0),
+        "promoted server_id must be reported dirty and cleared on drain_dirty"
+    );
+
+    // Wrong `Entity` type on the same table returns `None` / `false` without firing callbacks.
+    assert!(store.get_server::<OtherTask>("task_7").is_none());
+    assert!(!store.patch_server::<OtherTask>("task_7", |_| {}));
+    assert!(rec_snapshots.lock().unwrap().is_empty());
+    assert_eq!(wake_hits.load(Ordering::Relaxed), 0);
+
+    // Patching via promoted `tmp:` ID resolves cleanly, notifies once, and dirties record + table.
+    assert!(store.patch_server::<Task>("tmp:t7", |t| {
+        t.done = true;
+    }));
+    assert_eq!(
+        *rec_snapshots.lock().unwrap(),
+        vec![("local_edit".to_owned(), true, "v0".to_owned(), true)]
+    );
+    assert_eq!(tbl_hits.load(Ordering::Relaxed), 1);
+    assert_eq!(wake_hits.load(Ordering::Relaxed), 1);
+    store.drain_dirty(&mut dirty);
+    assert_eq!(dirty.dirty_records.len(), 1);
+    assert_eq!(dirty.dirty_tables.len(), 1);
+
+    store.rollback_optimistic(&m1);
+    assert_eq!(
+        *rec_snapshots.lock().unwrap(),
+        vec![
+            ("local_edit".to_owned(), true, "v0".to_owned(), true),
+            ("v0".to_owned(), true, "v0".to_owned(), true),
+        ]
+    );
+    assert_eq!(store.get::<Task>("tmp:t7").unwrap().title, "v0");
+    assert!(store.get::<Task>("tmp:t7").unwrap().done);
+    store.clear_wake_callback(wake_tok);
+    assert!(store.unsubscribe_record(r_sub));
+    assert!(store.unsubscribe_table(t_sub));
+
+    // Direct `EntityCache::get_server_typed` & `patch_server_typed` behavior.
+    let mut cache = EntityCache::new();
+    cache.upsert_typed(Task {
+        id: "c1".into(),
+        project_id: "p1".into(),
+        title: "base".into(),
+        done: false,
+    });
+    assert!(cache.patch_server_typed::<Task>("c1", |t| {
+        t.done = true;
+    }));
+    let c_srv = cache.get_server_typed::<Task>("c1").unwrap();
+    assert_eq!(c_srv.title, "base");
+    assert!(c_srv.done);
+    assert!(!cache.patch_server_typed::<Task>("missing", |_| {}));
 }
