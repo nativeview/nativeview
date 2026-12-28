@@ -125,6 +125,17 @@ impl<'a> GroupRef<'a> {
         groups.map(move |node| GroupRef { shown, node, depth })
     }
 
+    /// The group at this place among the [`groups`](Self::groups) inside this one.
+    #[must_use]
+    pub fn group_at(&self, at: usize) -> Option<GroupRef<'a>> {
+        let node = self.node.groups.get(at)?;
+        Some(GroupRef {
+            shown: self.shown,
+            node,
+            depth: self.depth + 1,
+        })
+    }
+
     /// The group inside this one that has this value.
     #[must_use]
     pub fn group(&self, value: &EntityValue) -> Option<GroupRef<'a>> {

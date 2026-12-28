@@ -48,6 +48,13 @@ impl Environment {
         self.local_seconds(ms).div_euclid(SECONDS_PER_DAY)
     }
 
+    /// The day a point in time belongs to, and the time clocks show then, in milliseconds since midnight.
+    pub(crate) fn day_and_time(&self, ms: i64) -> (i64, i64) {
+        let seconds = self.local_seconds(ms);
+        let time = seconds.rem_euclid(SECONDS_PER_DAY) * 1_000 + ms.rem_euclid(1_000);
+        (seconds.div_euclid(SECONDS_PER_DAY), time)
+    }
+
     fn local_seconds(&self, ms: i64) -> i64 {
         let seconds = ms.div_euclid(1_000);
         seconds.saturating_add(i64::from(self.time_zone.offset_seconds_at_epoch(seconds)))
@@ -55,8 +62,7 @@ impl Environment {
 
     /// The same time of day on another day, `None` if clocks skip the whole of it.
     pub(crate) fn move_to_day(&self, ms: i64, day: i64) -> Option<i64> {
-        let time_of_day = self.local_seconds(ms).rem_euclid(SECONDS_PER_DAY);
-        Some(self.at(day, time_of_day)? + ms.rem_euclid(1_000))
+        self.at(day, self.day_and_time(ms).1)
     }
 
     /// When a day begins, `None` if clocks skip the whole of it.
@@ -64,19 +70,20 @@ impl Environment {
         self.at(day, 0)
     }
 
-    /// Milliseconds since the epoch at which clocks show this day and time.
+    /// Milliseconds since the epoch at which clocks show this day, and this time in milliseconds since midnight.
     ///
     /// A time that a change of the clocks skips moves on by as much as the clocks do, or back if that is another day.
-    fn at(&self, day: i64, time_of_day: i64) -> Option<i64> {
+    pub(crate) fn at(&self, day: i64, time_of_day: i64) -> Option<i64> {
+        let (seconds, ms) = (time_of_day / 1_000, time_of_day % 1_000);
         let time = CalendarTime {
-            hour: (time_of_day / 3_600) as u8,
-            minute: (time_of_day / 60 % 60) as u8,
-            second: (time_of_day % 60) as u8,
+            hour: (seconds / 3_600) as u8,
+            minute: (seconds / 60 % 60) as u8,
+            second: (seconds % 60) as u8,
         };
         let at = |rule| ZonedDateTime::from_local(date(day), time, self.time_zone.clone(), rule);
         [Disambiguation::Compatible, Disambiguation::Earlier]
             .into_iter()
-            .filter_map(|rule| Some(at(rule).ok()?.epoch_seconds() * 1_000))
+            .filter_map(|rule| Some(at(rule).ok()?.epoch_seconds() * 1_000 + ms))
             .find(|ms| self.day_of(*ms) == day)
     }
 }

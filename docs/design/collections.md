@@ -82,6 +82,9 @@ A formula per column fits this model. In a spreadsheet every cell can have a for
 
 1. **Engine** (`nativeview-collection`) — built. Schema, filters, sort, groups, totals, saved views, places, new records.
 2. **Grid** — `use_collection` over `EntityStore` (with a visitor that borrows rows instead of cloning them), an outline of groups and rows for `VirtualGrid2D`, a cell and an editor per field kind, ranges, paste and fill as one undoable step. Replaces `DataGrid` and `DataTable`; keeps their selection, column, editing and CSV engines.
+   - The default look is quiet: hairlines between rows, no lines between columns. Lines like in a sheet are an option, as is the height of the rows.
+   - Table and list are two layouts of the same view, and both work on every platform. Only the default differs: a list on phones, a table elsewhere.
+   - One click selects. A double-click, Enter or typing edits. Apps can change what starts an edit, for the grid or for a field, and turn editing off.
 3. **Board, list, gallery** — on `nativeview_primitives::dnd`, virtualized. Replaces `StageBoard`. A small CRM in `examples/` is the test that it is enough.
 4. **Controls** — filter, sort, group and field menus, saved views with personal changes, state in the URL. One facet engine instead of two; `FilterBar` reads and writes `Formula`.
 5. **Relations, rollups, formulas** — `Formula` over referred records, computed fields, sorting references by title, and its text form.

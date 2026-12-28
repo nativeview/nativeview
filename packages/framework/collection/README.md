@@ -23,6 +23,9 @@ without anything that draws:
 - [`Collection`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection) keeps any number of views up to date, edit by edit.
 - [`Collection::place`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection%3A%3Aplace) says what to write so that records are in another place, and [`Collection::fields_at`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection%3A%3Afields_at) what a
   new record needs to be there.
+- [`Collection::copy`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection%3A%3Acopy), [`paste`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection%3A%3Apaste), [`clear`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection%3A%3Aclear) and [`extend`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection%3A%3Aextend)
+  work on [`Cells`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Cells) next to each other, as in a spreadsheet.
+- [`Outline`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Outline) is a view as lines from top to bottom, for everything that scrolls.
 
 The records stay where they are, for example in the `EntityStore` of `nativeview-query`. Changes come in as the
 fields a record has now, and go out as the `FieldPatch` that its outbox, its undo and its conflict rules work with.

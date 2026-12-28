@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use nativeview_query::{EntityId, FieldMap};
+use nativeview_query::{EntityId, EntityValue, FieldMap};
 
 use crate::column::{Cell, Columns};
 use crate::environment::Environment;
@@ -13,15 +13,22 @@ use crate::read::ViewRef;
 use crate::schema::Schema;
 use crate::view::ViewSpec;
 
-/// Where a collection finds the fields of its records when a view needs one that no view needed before.
+/// Where a collection finds what its records hold: it only keeps the fields that open views need.
 pub trait Records {
     /// Calls `visit` with every record.
     fn visit(&self, visit: &mut dyn FnMut(&EntityId, &FieldMap));
+
+    /// What a field of a record holds, if the record is there and has the field.
+    fn value(&self, record: &EntityId, field: &str) -> Option<EntityValue>;
 }
 
 impl Records for BTreeMap<EntityId, FieldMap> {
     fn visit(&self, visit: &mut dyn FnMut(&EntityId, &FieldMap)) {
         self.iter().for_each(|(id, fields)| visit(id, fields));
+    }
+
+    fn value(&self, record: &EntityId, field: &str) -> Option<EntityValue> {
+        self.get(record)?.get(field).cloned()
     }
 }
 

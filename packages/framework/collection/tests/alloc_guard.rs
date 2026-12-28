@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use nativeview_collection::{
-    Aggregate, Collection, Environment, Field, FieldType, Group, GroupBy, Schema, Sort, Total,
+    Aggregate, Collection, Environment, Field, FieldType, Group, GroupBy, Outline, Schema, Sort, Total,
     ViewSpec, field,
 };
 use nativeview_query::{EntityId, EntityValue, FieldMap};
@@ -72,10 +72,17 @@ fn an_edit_and_reading_the_result_allocate_nothing() {
     let other = EntityId::from("r0530");
     let stays = FieldMap::from_iter(record(500, "won", 1.0));
     collection.apply([(&other, Some(&stays))]);
+    // What a table shows is up to date too: its lines, and where the record stands.
+    let mut outline = Outline::default();
     let mut back_and_forth = || {
         collection.apply([(&id, Some(&won))]);
         collection.apply([(&id, Some(&lead))]);
-        collection.view(view).unwrap().root().total(1)
+        let view = collection.view(view).unwrap();
+        outline.update(view);
+        let at = outline.find(view, &id, 0).unwrap();
+        assert_eq!(outline.record(view, at), Some(&id));
+        assert!(outline.line_of(at).is_some_and(|line| outline.line(view, line).is_some()));
+        view.root().total(1)
     };
     back_and_forth();
     let (max, allocs) = nativeview_test_support::count_allocs(back_and_forth);

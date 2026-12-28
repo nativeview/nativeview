@@ -2,10 +2,12 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "a failure here is a failed test")]
 
+mod cells;
 mod engine;
 mod environment;
 mod formulas;
 mod oracle;
+mod outline;
 mod places;
 mod random;
 mod store;

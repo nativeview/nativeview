@@ -11,15 +11,20 @@
 //! - [`Collection`] keeps any number of views up to date, edit by edit.
 //! - [`Collection::place`] says what to write so that records are in another place, and [`Collection::fields_at`] what a
 //!   new record needs to be there.
+//! - [`Collection::copy`], [`paste`](Collection::paste), [`clear`](Collection::clear) and [`extend`](Collection::extend)
+//!   work on [`Cells`] next to each other, as in a spreadsheet.
+//! - [`Outline`] is a view as lines from top to bottom, for everything that scrolls.
 //!
 //! The records stay where they are, for example in the `EntityStore` of `nativeview-query`. Changes come in as the
 //! fields a record has now, and go out as the `FieldPatch` that its outbox, its undo and its conflict rules work with.
 
+mod cells;
 mod collection;
 mod column;
 mod environment;
 mod formula;
 mod live;
+mod outline;
 mod place;
 mod rank;
 mod read;
@@ -27,10 +32,12 @@ mod schema;
 mod stored;
 mod view;
 
+pub use cells::{Block, Cells, Edit, Names, Towards};
 pub use collection::{Collection, Records, ViewId};
 pub use environment::Environment;
 pub use formula::{Arithmetic, Comparison, Formula, FormulaError, field};
 pub use live::ViewError;
+pub use outline::{Line, Outline};
 pub use place::{Changes, Moved, PlaceError};
 pub use rank::{rank_between, ranks_between};
 pub use read::{GroupRef, ViewRef};
