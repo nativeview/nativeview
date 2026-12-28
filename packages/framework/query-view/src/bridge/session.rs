@@ -16,6 +16,7 @@ use crate::entities::bridge::push_unique_trigger;
 use super::{BridgeSlots, QueryBridge};
 
 pub(super) type UiUnauthorizedCallback = Rc<dyn Fn(UnauthorizedEvent) + 'static>;
+pub(super) type UiRemoteClearCallback = Rc<dyn Fn(u64) + 'static>;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) type PendingUnauthQueue = std::sync::Arc<std::sync::Mutex<Vec<UnauthorizedEvent>>>;
@@ -92,6 +93,7 @@ impl QueryBridge {
             old_coalesce,
             old_flusher,
             old_unauth_cb,
+            old_remote_clear_cb,
         ) = {
             let mut slots = self.slots.borrow_mut();
             slots.alive = false;
@@ -105,12 +107,15 @@ impl QueryBridge {
                 slots.coalesce_task.take().map(|(_, t)| t),
                 slots.outbox_flusher_task.take(),
                 slots.on_unauthorized.take(),
+                slots.on_remote_clear.take(),
             )
         };
         self.realtime_dirty.store(false, Ordering::Release);
         self.has_pending_unauth.store(false, Ordering::Release);
+        self.pending_remote_clear_epoch.store(0, Ordering::Release);
         let _ = drain_unauth_events(&self.pending_unauth);
         drop(old_unauth_cb);
+        drop(old_remote_clear_cb);
         if let Some(task) = old_coalesce {
             task.cancel();
         }
@@ -266,11 +271,22 @@ impl QueryBridge {
         }
     }
 
-    /// Atomically resets the active user session: detaches/closes realtime, cancels all active
-    /// query slot tasks, clears [`super::ErasedQueryClient`] and [`nativeview_query::EntityStore`],
-    /// and notifies `clear_trigger`, all mounted query/entity/table triggers, outbox, and realtime
-    /// observers immediately so zero prior-session data renders.
+    /// Atomically resets the active user session and broadcasts `ClearAll` to attached multi-tab
+    /// sync peers: detaches/closes realtime, cancels all active query slot tasks, clears
+    /// [`super::ErasedQueryClient`] and [`nativeview_query::EntityStore`], and notifies
+    /// `clear_trigger`, all mounted query/entity/table triggers, outbox, and realtime observers
+    /// immediately so zero prior-session data renders.
     pub fn reset_session(&self) {
+        self.reset_session_inner(true);
+    }
+
+    /// Like [`Self::reset_session`], but resets ONLY this local bridge's session without
+    /// broadcasting `ClearAll` to peer tabs over multi-tab sync.
+    pub fn reset_session_local(&self) {
+        self.reset_session_inner(false);
+    }
+
+    fn reset_session_inner(&self, broadcast: bool) {
         let (old_rt, old_rt_tok, old_coalesce, active_tasks, mut triggers_to_notify) = {
             let mut slots = self.slots.borrow_mut();
             if !slots.alive {
@@ -291,6 +307,7 @@ impl QueryBridge {
         };
         self.realtime_dirty.store(false, Ordering::Release);
         self.has_pending_unauth.store(false, Ordering::Release);
+        self.pending_remote_clear_epoch.store(0, Ordering::Release);
         let _ = drain_unauth_events(&self.pending_unauth);
         if let Some(task) = old_coalesce {
             task.cancel();
@@ -305,12 +322,19 @@ impl QueryBridge {
             entry.task.cancel();
         }
 
-        self.client.clear();
+        if broadcast {
+            self.client.clear();
+        } else {
+            self.client.clear_local();
+        }
         self.entity_store.clear();
 
         let alive = {
             let mut slots = self.slots.borrow_mut();
-            slots.last_clear_epoch = self.client.clear_epoch();
+            let cur_clear = self.client.clear_epoch();
+            slots.last_clear_epoch = cur_clear;
+            slots.last_handled_remote_clear_epoch =
+                slots.last_handled_remote_clear_epoch.max(cur_clear);
             slots.entities.sync_clear_epoch(&self.entity_store);
             let BridgeSlots {
                 triggers,
@@ -329,6 +353,77 @@ impl QueryBridge {
         if alive {
             notify_triggers(&triggers_to_notify);
         }
+    }
+
+    pub(super) fn drain_pending_remote_clear(&self) -> bool {
+        let queued = self.pending_remote_clear_epoch.load(Ordering::Acquire);
+        let cur_clear = self.client.clear_epoch();
+        let needs_check = {
+            let slots = self.slots.borrow();
+            if !slots.alive {
+                drop(slots);
+                if queued != 0 {
+                    self.pending_remote_clear_epoch.store(0, Ordering::Release);
+                }
+                return false;
+            }
+            queued > slots.last_handled_remote_clear_epoch || cur_clear != slots.last_clear_epoch
+        };
+        if !needs_check {
+            if queued != 0 {
+                self.pending_remote_clear_epoch.store(0, Ordering::Release);
+            }
+            return false;
+        }
+
+        let drained = self.pending_remote_clear_epoch.swap(0, Ordering::AcqRel);
+        let remote_epoch = drained.max(self.client.remote_clear_epoch());
+        if remote_epoch == 0 {
+            return false;
+        }
+        let cur_clear = self.client.clear_epoch();
+
+        let (old_rt, old_rt_tok, old_coalesce, active_tasks, cb) = {
+            let mut slots = self.slots.borrow_mut();
+            if !slots.alive || remote_epoch <= slots.last_handled_remote_clear_epoch {
+                return false;
+            }
+            slots.last_handled_remote_clear_epoch = remote_epoch;
+            if remote_epoch != cur_clear {
+                // Stale remote clear superseded by a newer local clear/reset.
+                return false;
+            }
+            (
+                slots.realtime.take(),
+                slots.realtime_wake_token.take(),
+                slots.coalesce_task.take().map(|(_, t)| t),
+                slots.slot_tasks.drain_all(),
+                slots.on_remote_clear.clone(),
+            )
+        };
+
+        self.realtime_dirty.store(false, Ordering::Release);
+        self.has_pending_unauth.store(false, Ordering::Release);
+        let _ = drain_unauth_events(&self.pending_unauth);
+        if let Some(task) = old_coalesce {
+            task.cancel();
+        }
+        if let Some(rt) = old_rt {
+            if let Some(tok) = old_rt_tok {
+                rt.clear_state_wake_callback(tok);
+            }
+            rt.close();
+        }
+        for entry in active_tasks {
+            entry.task.cancel();
+        }
+
+        self.entity_store.clear();
+
+        if let Some(cb) = cb {
+            cb(remote_epoch);
+        }
+        true
     }
 
     pub(super) fn drain_pending_unauthorized(&self) {

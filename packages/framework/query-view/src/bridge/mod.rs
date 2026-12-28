@@ -7,7 +7,7 @@ mod session;
 
 use core::cell::RefCell;
 use core::future::Future;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::rc::Rc;
 
 use nativeview_query::{
@@ -27,11 +27,12 @@ use crate::entities::bridge::{push_unique_trigger, EntityBridge, EntityRecordTok
 use crate::sleep::SleepHandle;
 
 pub use self::provider::QueryClientProvider;
-use self::session::{PendingUnauthQueue, UiUnauthorizedCallback};
+use self::session::{PendingUnauthQueue, UiRemoteClearCallback, UiUnauthorizedCallback};
 
 pub(super) struct BridgeSlots {
     pub(super) alive: bool,
     pub(super) last_clear_epoch: u64,
+    pub(super) last_handled_remote_clear_epoch: u64,
     pub(super) suspense_ids: SuspenseIdAllocator,
     pub(super) triggers: SlotTriggerTable,
     pub(super) slot_tasks: SlotTaskTable<Task, u64>,
@@ -45,6 +46,7 @@ pub(super) struct BridgeSlots {
     pub(super) coalesce_task: Option<(u64, Task)>,
     pub(super) outbox_flusher_task: Option<Task>,
     pub(super) on_unauthorized: Option<UiUnauthorizedCallback>,
+    pub(super) on_remote_clear: Option<UiRemoteClearCallback>,
 }
 
 struct SlotTaskGuard {
@@ -85,6 +87,7 @@ pub struct QueryBridge {
     pub(super) realtime_dirty: Shared<AtomicBool>,
     pub(super) pending_unauth: PendingUnauthQueue,
     pub(super) has_pending_unauth: Shared<AtomicBool>,
+    pub(super) pending_remote_clear_epoch: Shared<AtomicU64>,
     pub(super) auto_reset_on_unauthorized: bool,
     pub(super) slots: Rc<RefCell<BridgeSlots>>,
 }
@@ -106,10 +109,13 @@ impl QueryBridge {
         sleep: SleepHandle,
         pending_unauth: PendingUnauthQueue,
         has_pending_unauth: Shared<AtomicBool>,
+        pending_remote_clear_epoch: Shared<AtomicU64>,
         on_unauthorized: Option<UiUnauthorizedCallback>,
+        on_remote_clear: Option<UiRemoteClearCallback>,
         auto_reset_on_unauthorized: bool,
     ) -> Self {
         let initial_clear_epoch = client.clear_epoch();
+        let initial_remote_clear_epoch = client.remote_clear_epoch();
         let initial_entity_clear = entity_store.clear_epoch();
         Self {
             client,
@@ -124,10 +130,12 @@ impl QueryBridge {
             realtime_dirty: Shared::new(AtomicBool::new(false)),
             pending_unauth,
             has_pending_unauth,
+            pending_remote_clear_epoch,
             auto_reset_on_unauthorized,
             slots: Rc::new(RefCell::new(BridgeSlots {
                 alive: true,
                 last_clear_epoch: initial_clear_epoch,
+                last_handled_remote_clear_epoch: initial_remote_clear_epoch,
                 suspense_ids: SuspenseIdAllocator::default(),
                 triggers: SlotTriggerTable::with_capacity(16),
                 slot_tasks: SlotTaskTable::with_capacity(16),
@@ -141,6 +149,7 @@ impl QueryBridge {
                 coalesce_task: None,
                 outbox_flusher_task: None,
                 on_unauthorized,
+                on_remote_clear,
             })),
         }
     }
@@ -413,6 +422,7 @@ impl QueryBridge {
     /// state transitions and notifies ONLY affected detached [`Trigger`]s (**0 heap allocations**
     /// in steady state).
     pub fn flush_dirty_slots(&self) -> usize {
+        let did_remote_clear = self.drain_pending_remote_clear();
         self.drain_pending_unauthorized();
 
         let (mut to_notify, cleared_tasks, did_clear, arm_coalesce_rt) = {
@@ -455,8 +465,11 @@ impl QueryBridge {
                 triggers.push_if_changed(slot.index(), ver, to_notify_buf);
             }
             entities.flush_into(&self.entity_store, self.outbox_trigger, to_notify_buf);
-            if rt_dirty {
+            if rt_dirty || did_remote_clear {
                 push_unique_trigger(to_notify_buf, self.realtime_trigger);
+            }
+            if did_remote_clear {
+                push_unique_trigger(to_notify_buf, self.outbox_trigger);
             }
             (
                 core::mem::take(to_notify_buf),

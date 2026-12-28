@@ -30,6 +30,20 @@ enum ServerRecordRead<R: EntityRecord> {
 }
 
 impl EntityStore {
+    /// Returns the total number of live effective records across all tables (server non-tombstone
+    /// records plus optimistic inserts minus optimistic deletes; zero heap allocations).
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.inner.state.with(|s| s.cache.record_count())
+    }
+
+    /// Returns `true` when no live effective records exist across any table (zero heap
+    /// allocations).
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.inner.state.with(|s| s.cache.is_empty())
+    }
+
     /// Zero-allocation warm read of ONLY the live server-committed typed [`Entity`] in `E::TABLE`,
     /// automatically resolving rewritten `tmp:` IDs without allocating and ignoring all active
     /// optimistic overlays.

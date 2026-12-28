@@ -54,6 +54,28 @@ impl RecordCell {
         self.server.is_none() && self.overlays.is_empty()
     }
 
+    /// Returns `true` when this cell resolves to a live effective record after folding all
+    /// optimistic overlays in FIFO order over server truth (zero heap allocations).
+    #[inline]
+    pub(crate) fn is_effectively_live(&self) -> bool {
+        let mut live = self.server.as_ref().is_some_and(|srv| !srv.deleted);
+        for overlay in &self.overlays {
+            match overlay {
+                StoredOverlay::Field(ov) => match ov.kind {
+                    OverlayKind::Insert(_) => live = true,
+                    OverlayKind::Patch(_) => {}
+                    OverlayKind::Delete => live = false,
+                },
+                StoredOverlay::Typed { kind, .. } => match kind {
+                    TypedOverlayKind::Insert(_) => live = true,
+                    TypedOverlayKind::Patch { .. } => {}
+                    TypedOverlayKind::Delete => live = false,
+                },
+            }
+        }
+        live
+    }
+
     #[inline]
     pub(crate) fn server(&self) -> Option<&ServerRecord> {
         self.server.as_ref()

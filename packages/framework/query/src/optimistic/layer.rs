@@ -96,21 +96,39 @@ pub(crate) fn prepare_recompute_job(
     meta: &mut QueryMeta,
     payload: &mut QueryPayload,
 ) -> Option<RecomputeJob> {
+    let mut ignored = Vec::new();
+    prepare_recompute_job_collecting(slot, meta, payload, &mut ignored)
+}
+
+/// Like [`prepare_recompute_job`], but pushes any cleared `effective_optimistic` value into
+/// `drops` so callers holding `CacheLock` drop user values strictly outside the lock.
+pub(crate) fn prepare_recompute_job_collecting(
+    slot: QuerySlotId,
+    meta: &mut QueryMeta,
+    payload: &mut QueryPayload,
+    drops: &mut Vec<SharedAny>,
+) -> Option<RecomputeJob> {
     meta.optimistic_rev = meta.optimistic_rev.wrapping_add(1);
     if payload.optimistic_layers.is_empty() {
-        payload.effective_optimistic = None;
+        if let Some(old) = payload.effective_optimistic.take() {
+            drops.push(old);
+        }
         return None;
     }
     if payload.committed.is_none() && payload.raw_response.is_some() {
         // Defer folding until lazy `read()` decodes the hydrated `raw_response` so `upsert_query`
         // never executes with a bogus `None` over hydrated data.
-        payload.effective_optimistic = None;
+        if let Some(old) = payload.effective_optimistic.take() {
+            drops.push(old);
+        }
         return None;
     }
     if payload.committed.is_none()
         && !payload.optimistic_layers.iter().any(|layer| layer.can_seed)
     {
-        payload.effective_optimistic = None;
+        if let Some(old) = payload.effective_optimistic.take() {
+            drops.push(old);
+        }
         return None;
     }
     let layers = payload
@@ -153,16 +171,26 @@ pub(crate) fn settle_layers_up_to(payload: &mut QueryPayload, completed_fetch_ge
     }
 }
 
-/// Removes every optimistic layer owned by `mutation_id` (caller recomputes effective value
-/// outside the lock via [`prepare_recompute_job`]).
-pub(crate) fn remove_mutation_layers(payload: &mut QueryPayload, mutation_id: MutationId) -> bool {
+/// Removes every optimistic layer owned by `mutation_id`, moving removed layers into
+/// `dropped_layers` so callers drop closures and seeded payloads strictly outside `CacheLock`.
+pub(crate) fn remove_mutation_layers(
+    payload: &mut QueryPayload,
+    mutation_id: MutationId,
+    dropped_layers: &mut Vec<OptimisticLayer>,
+) -> bool {
     if payload.optimistic_layers.is_empty() {
         return false;
     }
     let before = payload.optimistic_layers.len();
-    payload
-        .optimistic_layers
-        .retain(|l| l.mutation_id != mutation_id);
+    let mut kept = Vec::with_capacity(before);
+    for layer in payload.optimistic_layers.drain(..) {
+        if layer.mutation_id == mutation_id {
+            dropped_layers.push(layer);
+        } else {
+            kept.push(layer);
+        }
+    }
+    payload.optimistic_layers = kept;
     payload.optimistic_layers.len() != before
 }
 

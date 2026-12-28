@@ -178,8 +178,8 @@ pub use suspense::{
 };
 pub use sync::{
     decode_sync_packet, encode_sync_packet, MemoryBroadcastBus, QuerySyncBridge, QuerySyncHandle,
-    QuerySyncTransport, SyncError, SyncMessage, SyncMessageCallback, SyncMessageRef, SyncPacket,
-    SyncSubscription, NVQB_VERSION,
+    QuerySyncTransport, RemoteClearCallback, SyncError, SyncMessage, SyncMessageCallback,
+    SyncMessageRef, SyncPacket, SyncSubscription, NVQB_VERSION,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use types::{SystemClock, WallClock};

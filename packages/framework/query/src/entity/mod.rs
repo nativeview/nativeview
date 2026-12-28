@@ -318,6 +318,28 @@ impl EntityCache {
         self.total_overlays
     }
 
+    /// Returns the total number of live effective records across all tables (server non-tombstone
+    /// records plus optimistic inserts minus optimistic deletes; zero heap allocations).
+    #[inline]
+    pub fn record_count(&self) -> usize {
+        self.tables
+            .values()
+            .flat_map(|tbl| tbl.records.values())
+            .filter(|cell| cell.is_effectively_live())
+            .count()
+    }
+
+    /// Returns `true` when no live effective records exist across any table (zero heap
+    /// allocations).
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        !self
+            .tables
+            .values()
+            .flat_map(|tbl| tbl.records.values())
+            .any(cell::RecordCell::is_effectively_live)
+    }
+
     /// Returns zero-allocation overlay status for `(table, id)`.
     #[inline]
     pub fn record_overlay_status(&self, table: &str, id: &str) -> EntityRecordStatus {

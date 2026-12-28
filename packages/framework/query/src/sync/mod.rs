@@ -40,6 +40,7 @@ use crate::slab::{
     pack_invalidation_version, QuerySlotId, FLAG_HAS_DATA, FLAG_HAS_ERROR, FLAG_HYDRATED,
     FLAG_IS_FETCHING, FLAG_IS_INVALIDATED,
 };
+pub use crate::state::RemoteClearCallback;
 use crate::state::{CacheState, WakeCallback};
 use crate::types::{Shared, WeakShared};
 
@@ -381,7 +382,7 @@ impl<T, C> QueryClient<T, C> {
                 encoded_args,
             } => Ok(self.apply_remote_remove_slot(proc_id, encoded_args)),
             SyncMessageView::ClearAll => {
-                self.clear_inner(false);
+                self.clear_inner(crate::invalidation::ClearOrigin::RemoteSync);
                 Ok(true)
             }
         }

@@ -15,5 +15,6 @@ mod hardening;
 mod infinite;
 mod optimistic;
 mod outbox_and_realtime;
+mod remote_clear;
 mod suspense;
 mod zero_alloc;
