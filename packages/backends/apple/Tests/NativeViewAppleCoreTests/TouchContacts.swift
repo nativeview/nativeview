@@ -126,6 +126,41 @@ final class NvTouchContactTests: XCTestCase {
         XCTAssertFalse(r.cancelsTouchesInView)
     }
 
+    func testEndedClaimsWhenCoreClaimsOnRelease() throws {
+        let r = try makeRecognizer()
+        let t = touch(121, 743)
+        host.outcome = 0
+        r.touchesBegan([t], with: UIEvent())
+        XCTAssertEqual(r.state, .possible)
+        host.outcome = UInt32(NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_PRESSED)
+        r.touchesEnded([t], with: UIEvent())
+        XCTAssertEqual(r.state, .ended)
+        XCTAssertTrue(r.cancelsTouchesInView, "must stay true until UIKit reads it and calls reset()")
+        r.reset()
+        XCTAssertFalse(r.cancelsTouchesInView)
+    }
+
+    func testMultiTouchClaimOnFirstReleaseTransitionsToBeganThenChanged() throws {
+        let r = try makeRecognizer()
+        let (a, b) = (touch(121, 743), touch(281, 743))
+        host.outcome = 0
+        r.touchesBegan([a], with: UIEvent())
+        r.touchesBegan([b], with: UIEvent())
+        XCTAssertEqual(r.state, .possible)
+        host.outcome = UInt32(NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_PRESSED)
+        r.touchesEnded([a], with: UIEvent())
+        XCTAssertEqual(r.state, .began, "second contact still live: must enter .began, not stay .possible")
+        XCTAssertTrue(r.cancelsTouchesInView)
+        host.outcome = 0
+        b.at = CGPoint(x: 285, y: 743)
+        r.touchesMoved([b], with: UIEvent())
+        XCTAssertEqual(r.state, .changed)
+        r.touchesEnded([b], with: UIEvent())
+        XCTAssertEqual(r.state, .ended)
+        r.reset()
+        XCTAssertFalse(r.cancelsTouchesInView)
+    }
+
     func testConcurrentRecognizersNeverShareAContactId() throws {
         let page = try makeRecognizer()
         let sheet = try makeRecognizer()
