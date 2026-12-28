@@ -20,9 +20,7 @@ where
     pub fn run_default(&self, args: P::Args) {
         let key = P::action_key(&args);
         let bridge = self.bridge.with(Clone::clone);
-        let (client, pending_guard) = self.begin_pending_guard_for(Some(key));
-        let req_seq = pending_guard.req_seq;
-        let start_clear_epoch = pending_guard.start_clear_epoch;
+        let (client, mut pending_guard) = self.begin_pending_guard_for(Some(key));
 
         let entities = bridge.entity_store().clone();
         let start_entity_epoch = entities.clear_epoch();
@@ -42,10 +40,8 @@ where
             start_clear_epoch: start_entity_epoch,
             handle: (entity_opt.touched_count() > 0).then_some(entity_opt),
         };
-        let ui = self.ui;
 
         let _ = bridge.spawn_in_provider(async move {
-            let _pending_guard = pending_guard;
             let Some(query_handle) = query_guard.handle.take() else {
                 return;
             };
@@ -58,29 +54,11 @@ where
                             entities.settle_optimistic(&h);
                         }
                     }
-                    if client.clear_epoch() == start_clear_epoch {
-                        let _ = ui.try_write(|w| {
-                            w.record_ok(
-                                start_clear_epoch,
-                                req_seq,
-                                Some(key),
-                                Shared::new(reply.value),
-                            );
-                        });
-                    }
+                    pending_guard.finish_ok(Shared::new(reply.value));
                 }
                 Err(err) => {
                     drop(entity_guard);
-                    if client.clear_epoch() == start_clear_epoch {
-                        let _ = ui.try_write(|w| {
-                            w.record_err(
-                                start_clear_epoch,
-                                req_seq,
-                                Some(key),
-                                Shared::new(err),
-                            );
-                        });
-                    }
+                    pending_guard.finish_err(Shared::new(err));
                 }
             }
         });
@@ -98,9 +76,7 @@ where
     {
         let key = P::action_key(&args);
         let bridge = self.bridge.with(Clone::clone);
-        let (client, pending_guard) = self.begin_pending_guard_for(Some(key));
-        let req_seq = pending_guard.req_seq;
-        let start_clear_epoch = pending_guard.start_clear_epoch;
+        let (client, mut pending_guard) = self.begin_pending_guard_for(Some(key));
 
         let entities = bridge.entity_store().clone();
         let start_entity_epoch = entities.clear_epoch();
@@ -116,7 +92,6 @@ where
             start_clear_epoch: start_entity_epoch,
             handle: (entity_opt.touched_count() > 0).then_some(entity_opt),
         };
-        let ui = self.ui;
 
         match client.execute_action_with_handle::<P>(&args, query_opt).await {
             Ok((reply, _refetch)) => {
@@ -127,31 +102,13 @@ where
                         entities.settle_optimistic(&h);
                     }
                 }
-                if client.clear_epoch() == start_clear_epoch {
-                    let _ = ui.try_write(|w| {
-                        w.record_ok(
-                            start_clear_epoch,
-                            req_seq,
-                            Some(key),
-                            Shared::new(reply.value.clone()),
-                        );
-                    });
-                }
+                pending_guard.finish_ok(Shared::new(reply.value.clone()));
                 Ok(reply)
             }
             Err(err) => {
                 drop(entity_guard);
                 let shared = Shared::new(err);
-                if client.clear_epoch() == start_clear_epoch {
-                    let _ = ui.try_write(|w| {
-                        w.record_err(
-                            start_clear_epoch,
-                            req_seq,
-                            Some(key),
-                            Shared::clone(&shared),
-                        );
-                    });
-                }
+                pending_guard.finish_err(Shared::clone(&shared));
                 Err(shared)
             }
         }

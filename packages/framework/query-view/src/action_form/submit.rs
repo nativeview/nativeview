@@ -302,6 +302,7 @@ fn submit_snapshot_inner<P>(
                 _ => None,
             };
             let bridge = ctrl.action.bridge();
+            let entities = bridge.entity_store().clone();
             let (client, pending_guard) = ctrl.action.begin_pending_guard_for(key);
             let req_seq = pending_guard.req_seq;
             let start_clear_epoch = pending_guard.start_clear_epoch;
@@ -342,7 +343,6 @@ fn submit_snapshot_inner<P>(
                     on_settled,
                     ..
                 })) => {
-                    let entities = bridge.entity_store().clone();
                     let start_entity_epoch = entities.clear_epoch();
                     let qh = client.apply_optimistic(|tx| apply_query(&typed_args, tx));
                     let eh = entities.apply_optimistic(|tx| apply_entity(&typed_args, tx));
@@ -355,7 +355,7 @@ fn submit_snapshot_inner<P>(
                             handle: Some(qh),
                         }),
                         Some(EntityOptimisticDropGuard {
-                            entities,
+                            entities: entities.clone(),
                             start_clear_epoch: start_entity_epoch,
                             handle: (eh.touched_count() > 0).then_some(eh),
                         }),
@@ -371,10 +371,11 @@ fn submit_snapshot_inner<P>(
                 st.form_error = None;
                 st.focus_error_target = None;
             });
-            action.spawn_in_provider(async move {
+            let _ = bridge.spawn_in_provider(async move {
                 let result = action
                     .call_opt_with_pending_guard(
                         client,
+                        entities,
                         typed_args,
                         pending_guard,
                         opt_guard,

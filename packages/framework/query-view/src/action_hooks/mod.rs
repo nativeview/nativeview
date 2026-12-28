@@ -6,7 +6,6 @@
 mod optimistic;
 pub(crate) mod state;
 
-use core::future::Future;
 use core::marker::PhantomData;
 
 use nativeview_query::{ActionKey, OptimisticDropGuard, OptimisticTx, Shared};
@@ -127,7 +126,9 @@ where
     /// Clears the recorded error for `key` without affecting other keys or in-flight requests.
     pub fn clear_error_for_key(&self, key: impl Into<ActionKey>) {
         let key = key.into();
-        let cur_clear = self.bridge.with(|b| b.client().clear_epoch());
+        let Ok(cur_clear) = self.bridge.try_with(|b| b.client().clear_epoch()) else {
+            return;
+        };
         let _ = self.ui.try_write(|w| {
             w.sync_clear_epoch(cur_clear);
             w.clear_error_for_key(key);
@@ -137,7 +138,9 @@ where
     /// Clears recorded `data`, `error`, and per-key errors and invalidates in-flight settlements
     /// from prior calls.
     pub fn reset(&self) {
-        let cur_clear = self.bridge.with(|b| b.client().clear_epoch());
+        let Ok(cur_clear) = self.bridge.try_with(|b| b.client().clear_epoch()) else {
+            return;
+        };
         let _ = self.ui.try_write(|w| {
             w.sync_clear_epoch(cur_clear);
             w.latest_seq = w.latest_seq.wrapping_add(1);
@@ -153,7 +156,9 @@ where
 
     #[inline]
     pub(crate) fn is_latest_seq_in_epoch(&self, req_seq: u64, start_clear_epoch: u64) -> bool {
-        let cur_clear = self.bridge.with(|b| b.client().clear_epoch());
+        let Ok(cur_clear) = self.bridge.try_with(|b| b.client().clear_epoch()) else {
+            return false;
+        };
         if cur_clear != start_clear_epoch {
             return false;
         }
@@ -226,36 +231,20 @@ where
         Opt: FnOnce(&mut OptimisticTx<'_, CborCodec>),
     {
         let bridge = self.bridge.with(Clone::clone);
-        let (client, pending_guard) = self.begin_pending_guard_for(key);
-        let req_seq = pending_guard.req_seq;
-        let start_clear_epoch = pending_guard.start_clear_epoch;
+        let (client, mut pending_guard) = self.begin_pending_guard_for(key);
         let opt_handle = client.apply_optimistic(optimistic);
         if opt_handle.touched_count() > 0 {
             let _ = bridge.flush_dirty_slots();
         }
-        let ui = self.ui;
 
         match client.execute_action_with_handle::<P>(&args, opt_handle).await {
             Ok((reply, _refetch)) => {
-                if client.clear_epoch() == start_clear_epoch {
-                    let _ = ui.try_write(|w| {
-                        w.record_ok(
-                            start_clear_epoch,
-                            req_seq,
-                            key,
-                            Shared::new(reply.value.clone()),
-                        );
-                    });
-                }
+                pending_guard.finish_ok(Shared::new(reply.value.clone()));
                 Ok(reply)
             }
             Err(err) => {
                 let shared = Shared::new(err);
-                if client.clear_epoch() == start_clear_epoch {
-                    let _ = ui.try_write(|w| {
-                        w.record_err(start_clear_epoch, req_seq, key, Shared::clone(&shared));
-                    });
-                }
+                pending_guard.finish_err(Shared::clone(&shared));
                 Err(shared)
             }
         }
@@ -297,11 +286,13 @@ where
         self.bridge.with(Clone::clone)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn call_opt_with_pending_guard(
         &self,
         client: ErasedQueryClient,
+        entities: nativeview_query::EntityStore,
         args: P::Args,
-        pending_guard: PendingGuard<P::Output, P::Error>,
+        mut pending_guard: PendingGuard<P::Output, P::Error>,
         mut opt_guard: Option<OptimisticDropGuard>,
         mut entity_guard: Option<EntityOptimisticDropGuard>,
         on_settled: Option<ActionOnSettledFn<P::Args, P::Output>>,
@@ -309,11 +300,7 @@ where
     where
         P::Output: Clone,
     {
-        let req_seq = pending_guard.req_seq;
         let start_clear_epoch = pending_guard.start_clear_epoch;
-        let key = pending_guard.key;
-        let _pending_guard = pending_guard;
-        let ui = self.ui;
         let res = if let Some(guard) = opt_guard.as_mut()
             && let Some(opt_handle) = guard.handle.take()
         {
@@ -333,40 +320,21 @@ where
                             eg.entities.settle_optimistic(&h);
                         }
                     }
-                } else if let Some(settled_fn) = on_settled {
-                    let entities = self.bridge.with(|b| b.entity_store().clone());
-                    if client.clear_epoch() == start_clear_epoch {
-                        settled_fn(&args, &reply.value, &entities);
-                    }
+                } else if let Some(settled_fn) = on_settled
+                    && client.clear_epoch() == start_clear_epoch
+                {
+                    settled_fn(&args, &reply.value, &entities);
                 }
-                if client.clear_epoch() == start_clear_epoch {
-                    let _ = ui.try_write(|w| {
-                        w.record_ok(
-                            start_clear_epoch,
-                            req_seq,
-                            key,
-                            Shared::new(reply.value.clone()),
-                        );
-                    });
-                }
+                pending_guard.finish_ok(Shared::new(reply.value.clone()));
                 Ok(reply)
             }
             Err(err) => {
                 drop(entity_guard);
                 let shared = Shared::new(err);
-                if client.clear_epoch() == start_clear_epoch {
-                    let _ = ui.try_write(|w| {
-                        w.record_err(start_clear_epoch, req_seq, key, Shared::clone(&shared));
-                    });
-                }
+                pending_guard.finish_err(Shared::clone(&shared));
                 Err(shared)
             }
         }
-    }
-
-    pub(crate) fn spawn_in_provider(&self, fut: impl Future<Output = ()> + 'static) {
-        let bridge = self.bridge.with(Clone::clone);
-        let _ = bridge.spawn_in_provider(fut);
     }
 
     /// Fire-and-forget action trigger spawning inside [`crate::QueryClientProvider`]'s scope so
@@ -410,9 +378,7 @@ where
         Opt: FnOnce(&mut OptimisticTx<'_, CborCodec>),
     {
         let bridge = self.bridge.with(Clone::clone);
-        let (client, pending_guard) = self.begin_pending_guard_for(key);
-        let req_seq = pending_guard.req_seq;
-        let start_clear_epoch = pending_guard.start_clear_epoch;
+        let (client, mut pending_guard) = self.begin_pending_guard_for(key);
         let opt_handle = client.apply_optimistic(optimistic);
         if opt_handle.touched_count() > 0 {
             let _ = bridge.flush_dirty_slots();
@@ -421,26 +387,16 @@ where
             client: client.clone(),
             handle: Some(opt_handle),
         };
-        let ui = self.ui;
         let _ = bridge.spawn_in_provider(async move {
-            let _pending_guard = pending_guard;
             let Some(handle) = opt_guard.handle.take() else {
                 return;
             };
             match client.execute_action_with_handle::<P>(&args, handle).await {
                 Ok((reply, _refetch)) => {
-                    if client.clear_epoch() == start_clear_epoch {
-                        let _ = ui.try_write(|w| {
-                            w.record_ok(start_clear_epoch, req_seq, key, Shared::new(reply.value));
-                        });
-                    }
+                    pending_guard.finish_ok(Shared::new(reply.value));
                 }
                 Err(err) => {
-                    if client.clear_epoch() == start_clear_epoch {
-                        let _ = ui.try_write(|w| {
-                            w.record_err(start_clear_epoch, req_seq, key, Shared::new(err));
-                        });
-                    }
+                    pending_guard.finish_err(Shared::new(err));
                 }
             }
         });

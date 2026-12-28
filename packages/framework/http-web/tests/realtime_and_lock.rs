@@ -301,3 +301,209 @@ fn browser_data_lifecycle_driver_coordinates_queries_outbox_and_realtime() {
     let _guard = attach_browser_data_lifecycle(client.clone(), Some(store), Some(rt));
     client.unsubscribe(h);
 }
+
+#[test]
+fn browser_data_lifecycle_driver_preserves_user_paused_realtime() {
+    let clock = Shared::new(ManualClock::new(1_000));
+    let client = QueryClient::with_clock(
+        NoopTransport,
+        CborCodec::default(),
+        clock.clone(),
+        QueryClientConfig::default(),
+    );
+    let store = EntityStore::with_clock(clock);
+    let src = Shared::new(MemoryRealtimeSource::new());
+    let rt = RealtimeBridge::attach(
+        &client,
+        Some(store.clone()),
+        Shared::clone(&src),
+        default_tag_decoder(),
+        RealtimeBridgeConfig::default(),
+    );
+    src.set_state(RealtimeConnectionState::Connected);
+
+    let driver = BrowserDataLifecycleDriver::new(
+        client.clone(),
+        Some(store.clone()),
+        Some(rt.clone()),
+        false,
+        false,
+    );
+
+    // User explicitly pauses realtime -> visibility & network cycles MUST keep it `Paused`!
+    rt.pause();
+    assert_eq!(rt.state(), RealtimeConnectionState::Paused);
+    assert_eq!(src.resume_count(), 0);
+
+    driver.on_hidden();
+    assert_eq!(rt.state(), RealtimeConnectionState::Paused);
+    driver.on_focus();
+    assert_eq!(
+        rt.state(),
+        RealtimeConnectionState::Paused,
+        "on_focus() must not resume a user-paused realtime bridge"
+    );
+    assert_eq!(src.resume_count(), 0);
+
+    driver.on_offline();
+    assert!(store.is_offline());
+    assert_eq!(rt.state(), RealtimeConnectionState::Paused);
+    driver.on_online();
+    assert!(!store.is_offline());
+    assert_eq!(
+        rt.state(),
+        RealtimeConnectionState::Paused,
+        "on_online() must not resume a user-paused realtime bridge"
+    );
+    assert_eq!(src.resume_count(), 0);
+
+    // Constructing a driver while initially hidden/offline with an already-paused bridge also
+    // respects the user pause once the tab returns online and visible!
+    let hidden_driver = BrowserDataLifecycleDriver::new(
+        client,
+        Some(store),
+        Some(rt.clone()),
+        true,
+        true,
+    );
+    hidden_driver.on_focus();
+    hidden_driver.on_online();
+    assert_eq!(rt.state(), RealtimeConnectionState::Paused);
+    assert_eq!(src.resume_count(), 0);
+
+    // Once the user resumes manually, normal lifecycle pause/resume takes over again.
+    rt.resume();
+    assert_eq!(src.resume_count(), 1);
+    src.set_state(RealtimeConnectionState::Connected);
+
+    driver.on_hidden();
+    assert_eq!(rt.state(), RealtimeConnectionState::Paused);
+    driver.on_focus();
+    assert_eq!(rt.state(), RealtimeConnectionState::Connecting);
+    assert_eq!(src.resume_count(), 2);
+}
+
+#[test]
+fn storage_outbox_lock_preserves_concurrent_same_lease_renewal_during_save() {
+    use core::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
+    use nativeview_query::{OutboxLockLease, PersistError, QueryPersister};
+
+    #[derive(Clone, Default)]
+    struct SharedMemStorage(Arc<Mutex<BTreeMap<String, String>>>);
+
+    impl StorageBackend for SharedMemStorage {
+        fn get_item(&self, key: &str) -> Result<Option<String>, String> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(key)
+                .cloned())
+        }
+
+        fn set_item(&self, key: &str, value: &str) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key.to_owned(), value.to_owned());
+            Ok(())
+        }
+
+        fn remove_item(&self, key: &str) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(key);
+            Ok(())
+        }
+    }
+
+    struct RenewingPersister {
+        inner: MemoryPersister,
+        lock: StorageOutboxLock<SharedMemStorage>,
+        lease: Mutex<Option<OutboxLockLease>>,
+        renew_now_ms: AtomicU64,
+        renew_ttl_ms: AtomicU64,
+    }
+
+    impl QueryPersister for RenewingPersister {
+        fn load(&self, key: &str) -> Result<Option<Vec<u8>>, PersistError> {
+            self.inner.load(key)
+        }
+
+        fn save(&self, key: &str, bytes: &[u8]) -> Result<(), PersistError> {
+            self.inner.save(key, bytes)?;
+            if let Some(ref lease) = *self.lease.lock().unwrap_or_else(|e| e.into_inner()) {
+                let renewed = self
+                    .lock
+                    .renew(
+                        lease,
+                        self.renew_ttl_ms.load(Ordering::Relaxed),
+                        self.renew_now_ms.load(Ordering::Relaxed),
+                    )
+                    .expect("concurrent same-lease renewal during save");
+                assert_eq!(renewed.fencing_token, lease.fencing_token);
+            }
+            Ok(())
+        }
+
+        fn remove(&self, key: &str) -> Result<(), PersistError> {
+            self.inner.remove(key)
+        }
+    }
+
+    let storage = SharedMemStorage::default();
+    let lock = StorageOutboxLock::new(storage);
+    let persister = RenewingPersister {
+        inner: MemoryPersister::new(),
+        lock: lock.clone(),
+        lease: Mutex::new(None),
+        renew_now_ms: AtomicU64::new(5_000),
+        renew_ttl_ms: AtomicU64::new(20_000),
+    };
+
+    // 1. `write_fenced`: concurrent renewal sets `expires_at_ms = 25_000` during `save()`;
+    //    `write_fenced` MUST preserve `25_000` instead of overwriting with stale `6_000`!
+    let lease = lock
+        .try_acquire("outbox:concurrent", "tab-1", 5_000, 1_000)
+        .expect("acquire");
+    assert_eq!(lease.expires_at_ms, 6_000);
+    *persister.lease.lock().unwrap_or_else(|e| e.into_inner()) = Some(lease.clone());
+
+    lock.write_fenced(&persister, "outbox:concurrent", &lease, 2_000, b"payload-1")
+        .expect("write_fenced succeeds");
+    assert_eq!(
+        lock.holder("outbox:concurrent", 2_000)
+            .expect("holder")
+            .expires_at_ms,
+        25_000,
+        "write_fenced must preserve concurrent same-lease expires_at_ms renewal"
+    );
+
+    // 2. `renew_and_write_fenced`: concurrent renewal extends `expires_at_ms = 40_000` during
+    //    `save()` while our call only requested `now(3_000) + ttl(5_000) = 8_000`; `40_000` MUST
+    //    be preserved in both stored record and returned lease!
+    persister.renew_now_ms.store(20_000, Ordering::Relaxed);
+    persister.renew_ttl_ms.store(20_000, Ordering::Relaxed);
+    let updated = lock
+        .renew_and_write_fenced(
+            &persister,
+            "outbox:concurrent",
+            &lease,
+            5_000,
+            3_000,
+            b"payload-2",
+        )
+        .expect("renew_and_write_fenced succeeds");
+    assert_eq!(
+        updated.expires_at_ms, 40_000,
+        "renew_and_write_fenced must not regress a concurrent same-lease renewal"
+    );
+    assert_eq!(
+        lock.holder("outbox:concurrent", 3_000)
+            .expect("holder after renew_and_write_fenced")
+            .expires_at_ms,
+        40_000
+    );
+}

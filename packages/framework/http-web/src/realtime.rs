@@ -60,12 +60,13 @@ pub struct BrowserDataLifecycleDriver<T, C> {
     realtime: Option<RealtimeBridge>,
     hidden: Cell<bool>,
     offline: Cell<bool>,
+    paused_by_lifecycle: Cell<bool>,
 }
 
 impl<T, C> BrowserDataLifecycleDriver<T, C> {
     /// Creates a new lifecycle driver with explicit initial `hidden` and `offline` flags,
     /// immediately syncing [`EntityStore::set_offline`] and pausing realtime if starting hidden
-    /// or offline.
+    /// or offline (without claiming ownership over an already-paused or closed realtime stream).
     pub fn new(
         client: QueryClient<T, C>,
         entities: Option<EntityStore>,
@@ -76,41 +77,61 @@ impl<T, C> BrowserDataLifecycleDriver<T, C> {
         if initially_offline && let Some(ref store) = entities {
             store.set_offline(true);
         }
-        if (initially_hidden || initially_offline) && let Some(ref rt) = realtime {
-            rt.pause();
-        }
-        Self {
+        let driver = Self {
             client,
             entities,
             realtime,
             hidden: Cell::new(initially_hidden),
             offline: Cell::new(initially_offline),
+            paused_by_lifecycle: Cell::new(false),
+        };
+        if initially_hidden || initially_offline {
+            driver.pause_realtime_if_owned();
+        }
+        driver
+    }
+
+    fn pause_realtime_if_owned(&self) {
+        if !self.paused_by_lifecycle.get()
+            && let Some(ref rt) = self.realtime
+            && !matches!(
+                rt.state(),
+                RealtimeConnectionState::Paused | RealtimeConnectionState::Closed
+            )
+        {
+            self.paused_by_lifecycle.set(true);
+            rt.pause();
         }
     }
 
-    /// Handles `visibilitychange -> visible` or `window.focus`: invalidates focus-eligible stale
-    /// queries and resumes realtime when online.
-    pub fn on_focus(&self) {
-        self.hidden.set(false);
-        let handles = self.client.on_window_focus();
-        self.client.invalidate_handles(&handles);
-        if !self.offline.get()
+    fn resume_realtime_if_owned(&self) {
+        if !self.hidden.get()
+            && !self.offline.get()
+            && self.paused_by_lifecycle.replace(false)
             && let Some(ref rt) = self.realtime
         {
             rt.resume();
         }
     }
 
-    /// Handles `visibilitychange -> hidden`: pauses realtime while backgrounded.
+    /// Handles `visibilitychange -> visible` or `window.focus`: invalidates focus-eligible stale
+    /// queries and resumes realtime when online if this driver paused it.
+    pub fn on_focus(&self) {
+        self.hidden.set(false);
+        let handles = self.client.on_window_focus();
+        self.client.invalidate_handles(&handles);
+        self.resume_realtime_if_owned();
+    }
+
+    /// Handles `visibilitychange -> hidden`: pauses realtime while backgrounded unless already
+    /// user-paused or closed.
     pub fn on_hidden(&self) {
         self.hidden.set(true);
-        if let Some(ref rt) = self.realtime {
-            rt.pause();
-        }
+        self.pause_realtime_if_owned();
     }
 
     /// Handles `window.online`: clears [`EntityStore`] offline gating, invalidates
-    /// reconnect-eligible queries, and resumes realtime when visible.
+    /// reconnect-eligible queries, and resumes realtime when visible if this driver paused it.
     pub fn on_online(&self) {
         self.offline.set(false);
         if let Some(ref store) = self.entities {
@@ -118,22 +139,17 @@ impl<T, C> BrowserDataLifecycleDriver<T, C> {
         }
         let handles = self.client.on_network_online();
         self.client.invalidate_handles(&handles);
-        if !self.hidden.get()
-            && let Some(ref rt) = self.realtime
-        {
-            rt.resume();
-        }
+        self.resume_realtime_if_owned();
     }
 
-    /// Handles `window.offline`: enables [`EntityStore`] offline gating and pauses realtime.
+    /// Handles `window.offline`: enables [`EntityStore`] offline gating and pauses realtime unless
+    /// already user-paused or closed.
     pub fn on_offline(&self) {
         self.offline.set(true);
         if let Some(ref store) = self.entities {
             store.set_offline(true);
         }
-        if let Some(ref rt) = self.realtime {
-            rt.pause();
-        }
+        self.pause_realtime_if_owned();
     }
 }
 
@@ -188,6 +204,8 @@ where
 pub struct WebSseRealtimeSource {
     config: crate::sse::SseConfig,
     handle: core::cell::RefCell<Option<crate::sse::SseHandle>>,
+    started: Cell<bool>,
+    paused: Cell<bool>,
     closed: Cell<bool>,
 }
 
@@ -199,6 +217,8 @@ impl WebSseRealtimeSource {
         Self {
             config,
             handle: core::cell::RefCell::new(None),
+            started: Cell::new(false),
+            paused: Cell::new(false),
             closed: Cell::new(false),
         }
     }
@@ -208,6 +228,41 @@ impl WebSseRealtimeSource {
     #[inline]
     pub fn config(&self) -> &crate::sse::SseConfig {
         &self.config
+    }
+
+    /// Converges `handle` to `self.closed` / `self.paused` strictly outside any `RefCell` borrow
+    /// so synchronous state callbacks may freely call `pause`, `resume`, or `close` without
+    /// triggering a `BorrowMutError` or leaking an open stream.
+    fn store_or_reconcile(&self, handle: crate::sse::SseHandle) {
+        loop {
+            if self.closed.get() {
+                handle.close();
+                return;
+            }
+            let cur_state = handle.state();
+            let want_paused = self.paused.get();
+            let is_paused = cur_state == SseConnectionState::Paused;
+            if want_paused && !is_paused && !handle.is_closed() {
+                handle.pause();
+                if handle.state() != cur_state {
+                    continue;
+                }
+            } else if !want_paused && is_paused && !handle.is_closed() {
+                handle.resume();
+                if handle.state() != cur_state {
+                    continue;
+                }
+            }
+            if self.closed.get() {
+                handle.close();
+                return;
+            }
+            let prev = self.handle.borrow_mut().replace(handle);
+            if let Some(old) = prev {
+                old.close();
+            }
+            return;
+        }
     }
 }
 
@@ -219,9 +274,10 @@ impl nativeview_query::RealtimeSource for WebSseRealtimeSource {
         on_state: nativeview_query::RealtimeStateCallback,
         on_error: nativeview_query::RealtimeErrorCallback,
     ) {
-        if self.closed.get() || self.handle.borrow().is_some() {
+        if self.closed.get() || self.started.get() {
             return;
         }
+        self.started.set(true);
         let state_cb = nativeview_query::Shared::clone(&on_state);
         let err_cb = nativeview_query::Shared::clone(&on_error);
         let callbacks = crate::sse::SseCallbacks::new(move |ev| {
@@ -236,7 +292,7 @@ impl nativeview_query::RealtimeSource for WebSseRealtimeSource {
 
         match crate::sse::connect_sse(self.config.clone(), callbacks) {
             Ok(handle) => {
-                *self.handle.borrow_mut() = Some(handle);
+                self.store_or_reconcile(handle);
             }
             Err(err) => {
                 on_error(sse_error_to_realtime(&err));
@@ -246,14 +302,18 @@ impl nativeview_query::RealtimeSource for WebSseRealtimeSource {
     }
 
     fn pause(&self) {
-        if let Some(ref handle) = *self.handle.borrow() {
+        self.paused.set(true);
+        if let Some(handle) = self.handle.borrow_mut().take() {
             handle.pause();
+            self.store_or_reconcile(handle);
         }
     }
 
     fn resume(&self) {
-        if let Some(ref handle) = *self.handle.borrow() {
+        self.paused.set(false);
+        if let Some(handle) = self.handle.borrow_mut().take() {
             handle.resume();
+            self.store_or_reconcile(handle);
         }
     }
 

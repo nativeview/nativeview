@@ -2,7 +2,7 @@
 //! guards for [`super::UseAction`].
 
 use nativeview_query::{ActionKey, EntityOptimisticHandle, EntityStore, Shared};
-use nativeview_reactive::LocalSignal;
+use nativeview_reactive::{untrack, LocalSignal};
 use nativeview_rpc::RpcError;
 
 use crate::bridge::ErasedQueryClient;
@@ -131,25 +131,101 @@ pub(crate) struct PendingGuard<O: 'static, E: 'static> {
     pub(super) key: Option<ActionKey>,
 }
 
-impl<O: 'static, E: 'static> Drop for PendingGuard<O, E> {
-    fn drop(&mut self) {
-        if let Some(sig) = self.sig.take() {
-            let cur_clear = self.client.clear_epoch();
-            let _ = sig.try_write(|w| {
-                if cur_clear != self.start_clear_epoch {
+impl<O: 'static, E: 'static> PendingGuard<O, E> {
+    /// Atomically commits a successful output and decrements pending counts in a single
+    /// `LocalSignal::try_write` notification, disarming [`Drop`].
+    pub(crate) fn finish_ok(&mut self, value: Shared<O>) {
+        self.finish_with(Ok(value));
+    }
+
+    /// Atomically commits an error and decrements pending counts in a single
+    /// `LocalSignal::try_write` notification, disarming [`Drop`].
+    pub(crate) fn finish_err(&mut self, err: Shared<RpcError<E>>) {
+        self.finish_with(Err(err));
+    }
+
+    fn finish_with(&mut self, outcome: Result<Shared<O>, Shared<RpcError<E>>>) {
+        let Some(sig) = self.sig.take() else {
+            return;
+        };
+        let cur_clear = self.client.clear_epoch();
+        if cur_clear != self.start_clear_epoch {
+            let needs_sync = untrack(|| {
+                sig.try_with(|st| st.last_clear_epoch == self.start_clear_epoch)
+                    .unwrap_or(false)
+            });
+            if needs_sync {
+                let _ = sig.try_write(|w| {
                     if w.last_clear_epoch == self.start_clear_epoch {
                         w.sync_clear_epoch(cur_clear);
                     }
-                    return;
-                }
-                if w.last_clear_epoch == self.start_clear_epoch {
-                    w.pending_count = w.pending_count.saturating_sub(1);
-                    if let Some(key) = self.key {
-                        w.dec_key_pending(key);
-                    }
-                }
-            });
+                });
+            }
+            return;
         }
+        let still_same_epoch = untrack(|| {
+            sig.try_with(|st| st.last_clear_epoch == self.start_clear_epoch)
+                .unwrap_or(false)
+        });
+        if !still_same_epoch {
+            return;
+        }
+        let req_seq = self.req_seq;
+        let start_clear_epoch = self.start_clear_epoch;
+        let key = self.key;
+        let _ = sig.try_write(|w| {
+            if w.last_clear_epoch != start_clear_epoch {
+                return;
+            }
+            // Record outcome BEFORE decrementing key pending count so a key error is preserved
+            // when `pending_count` drops to 0.
+            match outcome {
+                Ok(value) => w.record_ok(start_clear_epoch, req_seq, key, value),
+                Err(err) => w.record_err(start_clear_epoch, req_seq, key, err),
+            }
+            w.pending_count = w.pending_count.saturating_sub(1);
+            if let Some(k) = key {
+                w.dec_key_pending(k);
+            }
+        });
+    }
+}
+
+impl<O: 'static, E: 'static> Drop for PendingGuard<O, E> {
+    fn drop(&mut self) {
+        let Some(sig) = self.sig.take() else {
+            return;
+        };
+        let cur_clear = self.client.clear_epoch();
+        if cur_clear != self.start_clear_epoch {
+            let needs_sync = untrack(|| {
+                sig.try_with(|st| st.last_clear_epoch == self.start_clear_epoch)
+                    .unwrap_or(false)
+            });
+            if needs_sync {
+                let _ = sig.try_write(|w| {
+                    if w.last_clear_epoch == self.start_clear_epoch {
+                        w.sync_clear_epoch(cur_clear);
+                    }
+                });
+            }
+            return;
+        }
+        let still_same_epoch = untrack(|| {
+            sig.try_with(|st| st.last_clear_epoch == self.start_clear_epoch)
+                .unwrap_or(false)
+        });
+        if !still_same_epoch {
+            return;
+        }
+        let _ = sig.try_write(|w| {
+            if w.last_clear_epoch == self.start_clear_epoch {
+                w.pending_count = w.pending_count.saturating_sub(1);
+                if let Some(key) = self.key {
+                    w.dec_key_pending(key);
+                }
+            }
+        });
     }
 }
 

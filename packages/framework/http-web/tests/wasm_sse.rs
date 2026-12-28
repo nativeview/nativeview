@@ -206,3 +206,95 @@ async fn web_sse_client_handles_401_403_503_reconnect_and_drop_abort() {
 
     nv_restore_mock_sse_fetch();
 }
+
+#[wasm_bindgen_test]
+async fn web_sse_realtime_source_handles_reentrant_pause_resume_and_close_callbacks() {
+    use nativeview_http_web::WebSseRealtimeSource;
+    use nativeview_query::{RealtimeConnectionState, RealtimeSource};
+
+    nv_install_mock_sse_fetch("stay_open");
+
+    // 1. Reentrant `close()` fired synchronously inside `on_state(Connecting)` during `start()`
+    //    must neither panic (`BorrowMutError`) nor leak an open SSE fetch!
+    let src_close = Rc::new(WebSseRealtimeSource::new(SseConfig::new("/reentrant-close")));
+    let src_close_cb = Rc::clone(&src_close);
+    let states = Rc::new(RefCell::new(Vec::<RealtimeConnectionState>::new()));
+    let states_cb = Rc::clone(&states);
+    src_close.start(
+        Rc::new(|_| {}),
+        Rc::new(move |st| {
+            states_cb.borrow_mut().push(st);
+            if st == RealtimeConnectionState::Connecting {
+                src_close_cb.close();
+            }
+        }),
+        Rc::new(|_| {}),
+    );
+    Delay::ms(20).await;
+    assert!(
+        states.borrow().contains(&RealtimeConnectionState::Closed),
+        "reentrant close during start must close handle cleanly, saw {:?}",
+        *states.borrow()
+    );
+    assert!(nv_mock_sse_abort_count() >= 1);
+
+    // 2. Reentrant `pause()` during `start()`, followed by reentrant `close()` during `pause()`,
+    //    must never trigger `RefCell` `BorrowMutError`!
+    nv_install_mock_sse_fetch("stay_open");
+    let src_pause = Rc::new(WebSseRealtimeSource::new(SseConfig::new("/reentrant-pause")));
+    let src_pause_cb = Rc::clone(&src_pause);
+    let pause_states = Rc::new(RefCell::new(Vec::<RealtimeConnectionState>::new()));
+    let pause_states_cb = Rc::clone(&pause_states);
+    src_pause.start(
+        Rc::new(|_| {}),
+        Rc::new(move |st| {
+            pause_states_cb.borrow_mut().push(st);
+            if st == RealtimeConnectionState::Connecting {
+                src_pause_cb.pause();
+            } else if st == RealtimeConnectionState::Paused {
+                src_pause_cb.close();
+            }
+        }),
+        Rc::new(|_| {}),
+    );
+    Delay::ms(20).await;
+    let seen = pause_states.borrow().clone();
+    assert!(seen.contains(&RealtimeConnectionState::Paused), "{seen:?}");
+    assert!(seen.contains(&RealtimeConnectionState::Closed), "{seen:?}");
+
+    // 3. External `pause()` on an already-stored handle whose `on_state(Paused)` synchronously
+    //    calls `resume()`, followed by a second `pause()` whose `on_state(Paused)` calls `close()`.
+    nv_install_mock_sse_fetch("stay_open");
+    let src_live = Rc::new(WebSseRealtimeSource::new(SseConfig::new("/reentrant-live")));
+    let src_live_cb = Rc::clone(&src_live);
+    let pause_hits = Rc::new(Cell::new(0u32));
+    let pause_hits_cb = Rc::clone(&pause_hits);
+    let live_states = Rc::new(RefCell::new(Vec::<RealtimeConnectionState>::new()));
+    let live_states_cb = Rc::clone(&live_states);
+    src_live.start(
+        Rc::new(|_| {}),
+        Rc::new(move |st| {
+            live_states_cb.borrow_mut().push(st);
+            if st == RealtimeConnectionState::Paused {
+                let n = pause_hits_cb.get() + 1;
+                pause_hits_cb.set(n);
+                if n == 1 {
+                    src_live_cb.resume();
+                } else {
+                    src_live_cb.close();
+                }
+            }
+        }),
+        Rc::new(|_| {}),
+    );
+    Delay::ms(20).await;
+    src_live.pause(); // triggers Paused -> synchronous resume() -> Connecting
+    Delay::ms(20).await;
+    assert_eq!(pause_hits.get(), 1);
+    src_live.pause(); // triggers Paused -> synchronous close() -> Closed
+    Delay::ms(20).await;
+    assert_eq!(pause_hits.get(), 2);
+    assert!(live_states.borrow().contains(&RealtimeConnectionState::Closed));
+
+    nv_restore_mock_sse_fetch();
+}

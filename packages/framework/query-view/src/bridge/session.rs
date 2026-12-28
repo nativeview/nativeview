@@ -273,6 +273,9 @@ impl QueryBridge {
     pub fn reset_session(&self) {
         let (old_rt, old_rt_tok, old_coalesce, active_tasks, mut triggers_to_notify) = {
             let mut slots = self.slots.borrow_mut();
+            if !slots.alive {
+                return;
+            }
             let rt = slots.realtime.take();
             let rt_tok = slots.realtime_wake_token.take();
             let coalesce = slots.coalesce_task.take().map(|(_, t)| t);
@@ -287,6 +290,8 @@ impl QueryBridge {
             (rt, rt_tok, coalesce, tasks, trigs)
         };
         self.realtime_dirty.store(false, Ordering::Release);
+        self.has_pending_unauth.store(false, Ordering::Release);
+        let _ = drain_unauth_events(&self.pending_unauth);
         if let Some(task) = old_coalesce {
             task.cancel();
         }
@@ -341,6 +346,9 @@ impl QueryBridge {
             };
             if !alive {
                 break;
+            }
+            if ev.clear_epoch != self.client.clear_epoch() {
+                continue;
             }
             if self.auto_reset_on_unauthorized {
                 self.reset_session();

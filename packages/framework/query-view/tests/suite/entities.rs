@@ -295,3 +295,342 @@ fn use_entity_follows_temp_id_promotion_in_place_with_single_notification_and_ze
     drop(surface);
     assert_eq!(bridge.live_trigger_count(), 0);
 }
+
+#[test]
+fn temp_id_promotion_merge_disposes_orphaned_trigger_on_unmount_and_keeps_survivor_live() {
+    let clock = Shared::new(ManualClock::new(1_000));
+    let client = erased_query_client_with_clock(
+        ControlledTransport::new(false),
+        clock,
+        QueryClientConfig::default(),
+    );
+    let store = EntityStore::with_clock(client.clock());
+
+    let tmp_x = EntityId::temp("x");
+    let opt_x = store.apply_optimistic(|tx| {
+        tx.insert(Note {
+            id: tmp_x.as_str().to_owned(),
+            title: "Draft X".into(),
+        });
+    });
+    let tmp_y = EntityId::temp("y");
+    let opt_y = store.apply_optimistic(|tx| {
+        tx.insert(Note {
+            id: tmp_y.as_str().to_owned(),
+            title: "Draft Y".into(),
+        });
+    });
+
+    let b_runs = Arc::new(AtomicUsize::new(0));
+    let c_runs = Arc::new(AtomicUsize::new(0));
+    let b_runs_c = Arc::clone(&b_runs);
+    let c_runs_c = Arc::clone(&c_runs);
+
+    let show_a_slot: Rc<RefCell<Option<Signal<bool>>>> = Rc::new(RefCell::new(None));
+    let show_b_slot: Rc<RefCell<Option<Signal<bool>>>> = Rc::new(RefCell::new(None));
+    let show_c_slot: Rc<RefCell<Option<Signal<bool>>>> = Rc::new(RefCell::new(None));
+    let show_d_slot: Rc<RefCell<Option<Signal<bool>>>> = Rc::new(RefCell::new(None));
+    let bridge_slot: Rc<RefCell<Option<QueryBridge>>> = Rc::new(RefCell::new(None));
+    let (sa_cap, sb_cap, sc_cap, sd_cap, br_cap) = (
+        Rc::clone(&show_a_slot),
+        Rc::clone(&show_b_slot),
+        Rc::clone(&show_c_slot),
+        Rc::clone(&show_d_slot),
+        Rc::clone(&bridge_slot),
+    );
+
+    let store_mount = store.clone();
+    let tmp_x_view = tmp_x.clone();
+    let tmp_y_view = tmp_y.clone();
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        QueryClientProvider::new(client, move || {
+            let show_a = Signal::new(true);
+            let show_b = Signal::new(true);
+            let show_c = Signal::new(true);
+            let show_d = Signal::new(true);
+            *sa_cap.borrow_mut() = Some(show_a);
+            *sb_cap.borrow_mut() = Some(show_b);
+            *sc_cap.borrow_mut() = Some(show_c);
+            *sd_cap.borrow_mut() = Some(show_d);
+            *br_cap.borrow_mut() = Some(use_query_bridge());
+
+            Node::new()
+                .child(Show::new(
+                    move || show_a.get(),
+                    move || {
+                        let a = use_entity::<Note, _>(tmp_x_view.clone());
+                        Text(move || format!("A={}", a.get().map_or_else(|| "none".into(), |n| n.title.clone())))
+                    },
+                ))
+                .child(Show::new(
+                    move || show_b.get(),
+                    move || {
+                        let b = use_entity::<Note, _>(EntityId::new("srv_42"));
+                        let br = Arc::clone(&b_runs_c);
+                        create_effect(move || {
+                            let _ = b.get();
+                            br.fetch_add(1, Ordering::Relaxed);
+                        });
+                        Text(move || format!("B={}", b.get().map_or_else(|| "none".into(), |n| n.title.clone())))
+                    },
+                ))
+                .child(Show::new(
+                    move || show_c.get(),
+                    move || {
+                        let c = use_entity::<Note, _>(tmp_y_view.clone());
+                        let cr = Arc::clone(&c_runs_c);
+                        create_effect(move || {
+                            let _ = c.get();
+                            cr.fetch_add(1, Ordering::Relaxed);
+                        });
+                        Text(move || format!("C={}", c.get().map_or_else(|| "none".into(), |n| n.title.clone())))
+                    },
+                ))
+                .child(Show::new(
+                    move || show_d.get(),
+                    move || {
+                        let d = use_entity::<Note, _>(EntityId::new("srv_99"));
+                        Text(move || format!("D={}", d.get().map_or_else(|| "none".into(), |n| n.title.clone())))
+                    },
+                ))
+        })
+        .entity_store(store_mount)
+    });
+
+    let mut frame = 0u64;
+    pump_settled(&mut surface, &mut frame);
+    let bridge = bridge_slot.borrow().clone().expect("bridge");
+    assert_eq!(bridge.live_trigger_count(), 4);
+
+    // Merge tmp:x -> srv_42 and tmp:y -> srv_99 while server-ID components are already mounted.
+    store.commit_typed_promotion(
+        &opt_x,
+        &tmp_x,
+        Note {
+            id: "srv_42".into(),
+            title: "Merged 42".into(),
+        },
+    );
+    store.commit_typed_promotion(
+        &opt_y,
+        &tmp_y,
+        Note {
+            id: "srv_99".into(),
+            title: "Merged 99".into(),
+        },
+    );
+    pump_settled(&mut surface, &mut frame);
+    assert_eq!(bridge.live_trigger_count(), 4);
+
+    // 1. Unmount extra-trigger owner A (tmp:x) while primary owner B (srv_42) stays mounted:
+    //    orphaned extra trigger MUST be disposed immediately!
+    surface.run_in_runtime(|| show_a_slot.borrow().expect("show_a").set(false));
+    pump_settled(&mut surface, &mut frame);
+    assert_eq!(
+        bridge.live_trigger_count(),
+        3,
+        "unmounting promoted temp subscriber must dispose its merged extra trigger immediately"
+    );
+
+    let b_before = b_runs.load(Ordering::Relaxed);
+    store.upsert(Note {
+        id: "srv_42".into(),
+        title: "Updated 42".into(),
+    });
+    pump_settled(&mut surface, &mut frame);
+    assert!(b_runs.load(Ordering::Relaxed) > b_before);
+    assert!(live_texts(surface.store()).join("|").contains("B=Updated 42"));
+
+    // 2. Unmount primary-trigger owner D (srv_99) while extra-trigger owner C (tmp:y) stays
+    //    mounted: primary trigger MUST be disposed and C's surviving trigger promoted!
+    surface.run_in_runtime(|| show_d_slot.borrow().expect("show_d").set(false));
+    pump_settled(&mut surface, &mut frame);
+    assert_eq!(
+        bridge.live_trigger_count(),
+        2,
+        "unmounting primary subscriber must dispose primary trigger and promote survivor"
+    );
+
+    let c_before = c_runs.load(Ordering::Relaxed);
+    store.upsert(Note {
+        id: "srv_99".into(),
+        title: "Updated 99".into(),
+    });
+    pump_settled(&mut surface, &mut frame);
+    assert!(c_runs.load(Ordering::Relaxed) > c_before);
+    assert!(live_texts(surface.store()).join("|").contains("C=Updated 99"));
+
+    // Unmount remaining survivors -> zero triggers left.
+    surface.run_in_runtime(|| {
+        show_b_slot.borrow().expect("show_b").set(false);
+        show_c_slot.borrow().expect("show_c").set(false);
+    });
+    pump_settled(&mut surface, &mut frame);
+    assert_eq!(bridge.live_trigger_count(), 0);
+}
+
+#[test]
+fn entity_bridge_rekeys_promoted_hooks_back_to_raw_id_after_reset_session_and_clear() {
+    let clock = Shared::new(ManualClock::new(1_000));
+    let client = erased_query_client_with_clock(
+        ControlledTransport::new(false),
+        clock,
+        QueryClientConfig::default(),
+    );
+    let store = EntityStore::with_clock(client.clock());
+
+    let tmp_id = EntityId::temp("n1");
+    let opt_h = store.apply_optimistic(|tx| {
+        tx.insert(Note {
+            id: tmp_id.as_str().to_owned(),
+            title: "SessionA Draft".into(),
+        });
+    });
+
+    let tmp_runs = Arc::new(AtomicUsize::new(0));
+    let tmp_runs_c = Arc::clone(&tmp_runs);
+    let bridge_slot: Rc<RefCell<Option<QueryBridge>>> = Rc::new(RefCell::new(None));
+    let show_srv_slot: Rc<RefCell<Option<Signal<bool>>>> = Rc::new(RefCell::new(None));
+    let br_cap = Rc::clone(&bridge_slot);
+    let ss_cap = Rc::clone(&show_srv_slot);
+
+    let store_mount = store.clone();
+    let tmp_view = tmp_id.clone();
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        QueryClientProvider::new(client, move || {
+            let show_srv = Signal::new(false);
+            *ss_cap.borrow_mut() = Some(show_srv);
+            *br_cap.borrow_mut() = Some(use_query_bridge());
+
+            let ent_tmp = use_entity::<Note, _>(tmp_view);
+            let tr = Arc::clone(&tmp_runs_c);
+            create_effect(move || {
+                let _ = ent_tmp.get();
+                tr.fetch_add(1, Ordering::Relaxed);
+            });
+
+            Node::new()
+                .child(Text(move || {
+                    format!(
+                        "tmp={}",
+                        ent_tmp.get().map_or_else(|| "none".into(), |n| n.title.clone())
+                    )
+                }))
+                .child(Show::new(
+                    move || show_srv.get(),
+                    move || {
+                        let ent_srv = use_entity::<Note, _>(EntityId::new("srv-42"));
+                        Text(move || {
+                            format!(
+                                "srv={}",
+                                ent_srv.get().map_or_else(|| "none".into(), |n| n.title.clone())
+                            )
+                        })
+                    },
+                ))
+        })
+        .entity_store(store_mount)
+    });
+
+    let mut frame = 0u64;
+    pump_settled(&mut surface, &mut frame);
+    let bridge = bridge_slot.borrow().clone().expect("bridge");
+
+    // Promote tmp:n1 -> srv-42 in Session A, then mount a second hook on srv-42 (verifying zero
+    // cross-raw_id trigger aliasing!).
+    store.commit_typed_promotion(
+        &opt_h,
+        &tmp_id,
+        Note {
+            id: "srv-42".into(),
+            title: "SessionA Confirmed".into(),
+        },
+    );
+    pump_settled(&mut surface, &mut frame);
+    assert!(live_texts(surface.store())
+        .join("|")
+        .contains("tmp=SessionA Confirmed"));
+
+    surface.run_in_runtime(|| show_srv_slot.borrow().expect("show_srv").set(true));
+    pump_settled(&mut surface, &mut frame);
+    assert!(live_texts(surface.store())
+        .join("|")
+        .contains("srv=SessionA Confirmed"));
+
+    // Reset session -> tmp:n1 hook MUST re-key back to "tmp:n1" (NOT stay keyed under "srv-42").
+    surface.run_in_runtime(|| bridge.reset_session());
+    pump_settled(&mut surface, &mut frame);
+    assert!(live_texts(surface.store()).join("|").contains("tmp=none"));
+    assert!(live_texts(surface.store()).join("|").contains("srv=none"));
+
+    // Unmount srv-42 hook; tmp:n1 hook must remain completely unaffected.
+    surface.run_in_runtime(|| show_srv_slot.borrow().expect("show_srv").set(false));
+    pump_settled(&mut surface, &mut frame);
+
+    // Session B inserts "srv-42": the still-mounted "tmp:n1" hook MUST NOT spuriously react!
+    let runs_before_srv = tmp_runs.load(Ordering::Relaxed);
+    store.upsert(Note {
+        id: "srv-42".into(),
+        title: "SessionB Unrelated Server".into(),
+    });
+    pump_settled(&mut surface, &mut frame);
+    assert_eq!(
+        tmp_runs.load(Ordering::Relaxed),
+        runs_before_srv,
+        "after reset_session(), tmp:n1 hook must NOT spuriously react to srv-42"
+    );
+    assert!(live_texts(surface.store()).join("|").contains("tmp=none"));
+
+    // Session B inserts a brand-new "tmp:n1": the still-mounted hook MUST see it immediately!
+    store.upsert(Note {
+        id: "tmp:n1".into(),
+        title: "SessionB Fresh Temp".into(),
+    });
+    pump_settled(&mut surface, &mut frame);
+    assert_eq!(tmp_runs.load(Ordering::Relaxed), runs_before_srv + 1);
+    assert!(live_texts(surface.store())
+        .join("|")
+        .contains("tmp=SessionB Fresh Temp"));
+
+    // Also verify direct `EntityStore::clear()` (without `reset_session()`) re-keys cleanly!
+    let opt2 = store.apply_optimistic(|tx| {
+        tx.patch::<Note>("tmp:n1", |n| n.title = "SessionB Draft2".into());
+    });
+    store.commit_typed_promotion(
+        &opt2,
+        &tmp_id,
+        Note {
+            id: "srv-88".into(),
+            title: "SessionB Promoted 88".into(),
+        },
+    );
+    pump_settled(&mut surface, &mut frame);
+    assert!(live_texts(surface.store())
+        .join("|")
+        .contains("tmp=SessionB Promoted 88"));
+
+    store.clear();
+    pump_settled(&mut surface, &mut frame);
+    let runs_after_clear = tmp_runs.load(Ordering::Relaxed);
+
+    store.upsert(Note {
+        id: "srv-88".into(),
+        title: "PostClear 88".into(),
+    });
+    pump_settled(&mut surface, &mut frame);
+    assert_eq!(
+        tmp_runs.load(Ordering::Relaxed),
+        runs_after_clear,
+        "after EntityStore::clear(), tmp:n1 hook must NOT react to srv-88"
+    );
+
+    store.upsert(Note {
+        id: "tmp:n1".into(),
+        title: "PostClear Fresh Temp".into(),
+    });
+    pump_settled(&mut surface, &mut frame);
+    assert_eq!(tmp_runs.load(Ordering::Relaxed), runs_after_clear + 1);
+    assert!(live_texts(surface.store())
+        .join("|")
+        .contains("tmp=PostClear Fresh Temp"));
+}

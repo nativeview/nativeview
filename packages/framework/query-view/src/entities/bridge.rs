@@ -18,7 +18,33 @@ struct RecordTriggerBucket {
     primary: Trigger,
     extra: Vec<Trigger>,
     last_ver: u32,
-    tokens: Vec<EntityRecordToken>,
+    tokens: Vec<(EntityRecordToken, Trigger)>,
+}
+
+impl RecordTriggerBucket {
+    #[inline]
+    fn add_trigger(&mut self, trig: Trigger) {
+        if self.primary != trig && !self.extra.contains(&trig) {
+            self.extra.push(trig);
+        }
+    }
+
+    fn remove_and_dispose_trigger(&mut self, trig: Trigger, dispose_out: &mut Vec<Trigger>) {
+        if self.primary == trig {
+            dispose_out.push(trig);
+            if let Some(promoted) = self.extra.pop() {
+                self.primary = promoted;
+            }
+        } else if let Some(pos) = self.extra.iter().position(|t| *t == trig) {
+            dispose_out.push(self.extra.swap_remove(pos));
+        }
+    }
+}
+
+struct TokenLocation {
+    table: String,
+    raw_id: EntityId,
+    current_id: EntityId,
 }
 
 struct TableTriggerBucket {
@@ -40,7 +66,7 @@ pub(crate) struct EntityBridge {
     next_token: u64,
     last_clear_epoch: u64,
     record_triggers: BTreeMap<String, BTreeMap<EntityId, RecordTriggerBucket>>,
-    token_index: BTreeMap<EntityRecordToken, (String, EntityId)>,
+    token_index: BTreeMap<EntityRecordToken, TokenLocation>,
     table_triggers: BTreeMap<String, TableTriggerBucket>,
     pub(crate) dirty_buf: EntityDirtyBatch,
 }
@@ -72,8 +98,28 @@ impl EntityBridge {
 
         let tbl = self.record_triggers.entry(table.to_owned()).or_default();
         let trigger = if let Some(bucket) = tbl.get_mut(&id) {
-            bucket.tokens.push(token);
-            bucket.primary
+            // Share a trigger ONLY among tokens subscribing to the exact same `raw_id` so
+            // `EntityStore::clear()` / `reset_session()` can re-key promoted `tmp:` tokens back
+            // to `raw_id` without aliasing triggers across distinct IDs.
+            let existing = bucket
+                .tokens
+                .iter()
+                .find(|(tok, _)| {
+                    self.token_index
+                        .get(tok)
+                        .is_some_and(|loc| loc.raw_id == *raw_id)
+                })
+                .map(|(_, trig)| *trig);
+            let trig = match existing {
+                Some(t) => t,
+                None => {
+                    let t = Trigger::new_detached();
+                    bucket.add_trigger(t);
+                    t
+                }
+            };
+            bucket.tokens.push((token, trig));
+            trig
         } else {
             let trig = Trigger::new_detached();
             tbl.insert(
@@ -82,29 +128,47 @@ impl EntityBridge {
                     primary: trig,
                     extra: Vec::new(),
                     last_ver: initial_ver,
-                    tokens: vec![token],
+                    tokens: vec![(token, trig)],
                 },
             );
             trig
         };
-        self.token_index.insert(token, (table.to_owned(), id));
+        self.token_index.insert(
+            token,
+            TokenLocation {
+                table: table.to_owned(),
+                raw_id: raw_id.clone(),
+                current_id: id,
+            },
+        );
         (token, trigger)
     }
 
-    /// Releases `token`, pushing any detached triggers whose bucket reached refcount zero into
-    /// `dispose_out` so callers dispose them outside outer borrows.
+    /// Releases `token`, pushing any detached triggers whose remaining token count reached zero
+    /// into `dispose_out` so callers dispose them outside outer borrows.
     pub(crate) fn release_record(&mut self, token: EntityRecordToken, dispose_out: &mut Vec<Trigger>) {
-        let Some((table, id)) = self.token_index.remove(&token) else {
+        let Some(loc) = self.token_index.remove(&token) else {
             return;
         };
-        let remove_table = if let Some(tbl) = self.record_triggers.get_mut(&table) {
-            let remove_record = if let Some(bucket) = tbl.get_mut(&id) {
-                bucket.tokens.retain(|t| *t != token);
-                bucket.tokens.is_empty()
+        let remove_table = if let Some(tbl) = self.record_triggers.get_mut(&loc.table) {
+            let remove_record = if let Some(bucket) = tbl.get_mut(&loc.current_id) {
+                if let Some(pos) = bucket.tokens.iter().position(|(t, _)| *t == token) {
+                    let (_, trig) = bucket.tokens.swap_remove(pos);
+                    if bucket.tokens.is_empty() {
+                        true
+                    } else {
+                        if !bucket.tokens.iter().any(|(_, t)| *t == trig) {
+                            bucket.remove_and_dispose_trigger(trig, dispose_out);
+                        }
+                        false
+                    }
+                } else {
+                    bucket.tokens.is_empty()
+                }
             } else {
                 false
             };
-            if remove_record && let Some(bucket) = tbl.remove(&id) {
+            if remove_record && let Some(bucket) = tbl.remove(&loc.current_id) {
                 dispose_out.push(bucket.primary);
                 dispose_out.extend(bucket.extra);
             }
@@ -113,7 +177,7 @@ impl EntityBridge {
             false
         };
         if remove_table {
-            self.record_triggers.remove(&table);
+            self.record_triggers.remove(&loc.table);
         }
     }
 
@@ -178,9 +242,47 @@ impl EntityBridge {
         out
     }
 
-    /// Resets tracked versions to `0` and appends every live record and table trigger into `out`
-    /// (used on `EntityStore::clear()` and `QueryBridge::reset_session()`).
+    /// Re-keys any promoted buckets back to each token's original `raw_id`, resets tracked
+    /// versions to `0`, and appends every live record and table trigger into `out` (used on
+    /// `EntityStore::clear()` and `QueryBridge::reset_session()`).
     pub(crate) fn collect_all_triggers_and_reset_versions(&mut self, out: &mut Vec<Trigger>) {
+        let has_promoted = self
+            .token_index
+            .values()
+            .any(|loc| loc.current_id != loc.raw_id);
+        if has_promoted {
+            let old_tables = core::mem::take(&mut self.record_triggers);
+            for (table, old_tbl) in old_tables {
+                let mut new_tbl: BTreeMap<EntityId, RecordTriggerBucket> = BTreeMap::new();
+                for (_old_id, bucket) in old_tbl {
+                    for (tok, trig) in bucket.tokens {
+                        let Some(loc) = self.token_index.get_mut(&tok) else {
+                            continue;
+                        };
+                        loc.current_id = loc.raw_id.clone();
+                        let raw_id = loc.raw_id.clone();
+                        if let Some(dest) = new_tbl.get_mut(&raw_id) {
+                            dest.add_trigger(trig);
+                            dest.tokens.push((tok, trig));
+                        } else {
+                            new_tbl.insert(
+                                raw_id,
+                                RecordTriggerBucket {
+                                    primary: trig,
+                                    extra: Vec::new(),
+                                    last_ver: 0,
+                                    tokens: vec![(tok, trig)],
+                                },
+                            );
+                        }
+                    }
+                }
+                if !new_tbl.is_empty() {
+                    self.record_triggers.insert(table, new_tbl);
+                }
+            }
+        }
+
         for tbl in self.record_triggers.values_mut() {
             for bucket in tbl.values_mut() {
                 bucket.last_ver = 0;
@@ -235,17 +337,19 @@ impl EntityBridge {
                 let Some(mut old_bucket) = removed else {
                     continue;
                 };
-                for tok in &old_bucket.tokens {
-                    if let Some(entry) = self.token_index.get_mut(tok) {
-                        entry.1 = promo.server_id.clone();
+                for (tok, _) in &old_bucket.tokens {
+                    if let Some(loc) = self.token_index.get_mut(tok) {
+                        loc.current_id = promo.server_id.clone();
                     }
                 }
                 let new_ver = store.record_version(&promo.table, promo.server_id.as_str());
                 let tbl = self.record_triggers.entry(promo.table).or_default();
                 if let Some(existing) = tbl.get_mut(&promo.server_id) {
                     existing.tokens.extend(old_bucket.tokens);
-                    existing.extra.push(old_bucket.primary);
-                    existing.extra.extend(old_bucket.extra);
+                    existing.add_trigger(old_bucket.primary);
+                    for extra in old_bucket.extra {
+                        existing.add_trigger(extra);
+                    }
                     existing.last_ver = new_ver;
                     push_unique_trigger(to_notify, existing.primary);
                     for &extra in &existing.extra {
