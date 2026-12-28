@@ -1,0 +1,42 @@
+//! A [`Collection`] in an app: it follows a table of the store, and components that read it run again when what they
+//! read changes.
+//!
+//! ```rust
+//! use nativeview_collection_view::prelude::*;
+//! use nativeview_query::{EntityStore, EntityValue, FieldMap, ManualClock, Shared};
+//! use nativeview_reactive::ReactiveRuntime;
+//!
+//! # let store = EntityStore::with_clock(Shared::new(ManualClock::new(0)));
+//! # ReactiveRuntime::new().run(|| -> Result<(), Box<dyn std::error::Error>> {
+//! let schema = Schema::new("deals", vec![
+//!     Field::new("stage", FieldType::choice(["lead", "won"])),
+//!     Field::new("amount", FieldType::Number),
+//! ])?;
+//! let deals = use_collection(&store, schema, Environment::default);
+//! let board = deals.use_view(|| ViewSpec { groups: vec![Group::new("stage")], ..ViewSpec::default() });
+//!
+//! let ids = deals.insert([FieldMap::from([("stage".to_owned(), EntityValue::Text("lead".to_owned()))])])?;
+//! let lead = [EntityValue::Text("lead".to_owned())];
+//! assert_eq!(board.read(|view| view.group(&lead).unwrap().len()), Some(1));
+//!
+//! // Dropping the card in another column writes the field that puts it there.
+//! let won = [EntityValue::Text("won".to_owned())];
+//! let card = Moved { record: ids[0].clone(), from: lead.to_vec() };
+//! board.place(&[card], &won, None)?;
+//! assert_eq!(board.read(|view| view.group(&won).unwrap().len()), Some(1));
+//!
+//! deals.undo()?;
+//! assert_eq!(board.read(|view| view.group(&lead).unwrap().len()), Some(1));
+//! # Ok(())
+//! # }).unwrap();
+//! ```
+
+mod hooks;
+
+pub use hooks::{PlaceOrWriteError, UseCollection, UseView, use_collection};
+
+/// Everything a component with a collection needs.
+pub mod prelude {
+    pub use crate::{PlaceOrWriteError, UseCollection, UseView, use_collection};
+    pub use nativeview_collection::*;
+}

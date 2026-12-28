@@ -94,7 +94,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
   - Let a rich field on Skia grow while an input method composes. The text being composed is not in the store, so the field is measured without it: if it wraps into another line, the field scrolls by one line until it is committed.
   - Evaluate structural edits (`insert_block`, split/join, replacements) incrementally in `Structure::read` instead of re-evaluating the full log (O(1) incremental text updates and `Editor::compact` log/text compaction have shipped).
 - [ ] **Collections: one engine behind tables, boards, calendars and charts** (design and slices: [design/collections.md](design/collections.md)):
-  - Slice 1 (`nativeview-collection`: fields, filters, groups, totals, saved views, drops as field changes) has shipped; next is slice 2, one typed grid over `EntityStore` that replaces `DataGrid` and `DataTable`.
+  - Slice 1 (`nativeview-collection`: fields, filters, groups, totals, saved views, drops as field changes) and the part of slice 2 that draws nothing (lines, cells, `nativeview-collection-view`) have shipped; next is the visible table and list, which replace `DataGrid` and `DataTable`.
   - `StageBoard`, `Schedule`, `FilterBar` and the two facet engines (`nativeview_search::Facets`, `nativeview_primitives::data_table::FacetFilterEngine`) move onto it in slices 3, 4 and 6 and are deleted.
 - [ ] **Studio: designing and editing an app in its own source** (design and slices: [design/studio.md](design/studio.md)):
   - Selecting something on screen leads to the place in the source that wrote it, and an edit changes it there. Components are the unit, variants replace overrides, and designers, developers, and agents send the same edits.

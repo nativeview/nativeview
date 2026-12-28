@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use nativeview_query::{EntityId, EntityValue, FieldMap};
+use nativeview_query::{EntityId, EntityValue, FieldMap, TableWatch};
 
 use crate::column::{Cell, Columns};
 use crate::environment::Environment;
@@ -29,6 +29,16 @@ impl Records for BTreeMap<EntityId, FieldMap> {
 
     fn value(&self, record: &EntityId, field: &str) -> Option<EntityValue> {
         self.get(record)?.get(field).cloned()
+    }
+}
+
+impl Records for TableWatch {
+    fn visit(&self, visit: &mut dyn FnMut(&EntityId, &FieldMap)) {
+        Self::visit(self, visit);
+    }
+
+    fn value(&self, record: &EntityId, field: &str) -> Option<EntityValue> {
+        self.with_record(record, |fields| fields?.get(field).cloned())
     }
 }
 
@@ -224,11 +234,27 @@ impl Collection {
         &mut self,
         changes: impl IntoIterator<Item = (&'a EntityId, Option<&'a FieldMap>)>,
     ) {
+        self.update(|change| changes.into_iter().for_each(|(id, fields)| change(id, fields)));
+    }
+
+    /// Like [`apply`](Self::apply), for a source that shows its records one by one: `tell` calls what it is given for
+    /// each of them.
+    ///
+    /// ```rust
+    /// use nativeview_collection::{Collection, Environment, Schema};
+    /// use nativeview_query::{EntityStore, ManualClock, Shared};
+    ///
+    /// let store = EntityStore::with_clock(Shared::new(ManualClock::new(0)));
+    /// let mut deals = Collection::new(Schema::new("deals", Vec::new())?, Environment::default());
+    /// let watch = store.watch_table("deals");
+    /// // Whenever the table changes:
+    /// deals.update(|change| watch.visit_changes(change));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn update(&mut self, tell: impl FnOnce(&mut dyn FnMut(&EntityId, Option<&FieldMap>))) {
         let words = self.schema.fields().len().div_ceil(64).max(1);
         let mut batch = std::mem::take(&mut self.batch);
-        for (id, fields) in changes {
-            self.stage(&mut batch, words, id, fields);
-        }
+        tell(&mut |id, fields| self.stage(&mut batch, words, id, fields));
 
         let mut views = std::mem::take(&mut self.views);
         let rows = self.rows();

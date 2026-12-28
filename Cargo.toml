@@ -5,6 +5,7 @@ members = [
     "packages/core/hash",
     "packages/framework/hybrid-web",
     "packages/framework/collection",
+    "packages/framework/collection-view",
     "packages/framework/search",
     "packages/framework/timer",
     "packages/framework/tui-app",
@@ -421,6 +422,7 @@ nativeview-web-delivery = { version = "=0.2.0", path = "packages/framework/web-d
 nativeview-http-hyper = { version = "=0.2.0", path = "packages/framework/http-hyper" }
 nativeview-http-web = { version = "=0.2.0", path = "packages/framework/http-web" }
 nativeview-http-wasip2 = { version = "=0.2.0", path = "packages/framework/http-wasip2" }
+nativeview-collection = { version = "=0.2.0", path = "packages/framework/collection" }
 nativeview-query = { version = "=0.2.0", path = "packages/framework/query" }
 nativeview-query-view = { version = "=0.2.0", path = "packages/framework/query-view" }
 nativeview-router = { version = "=0.2.0", path = "packages/framework/router" }

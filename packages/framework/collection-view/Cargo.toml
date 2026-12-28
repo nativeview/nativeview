@@ -1,0 +1,29 @@
+[package]
+name = "nativeview-collection-view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Reactive hooks for nativeview-collection: views that follow a table of the store, write back to it, and wake only the components that show what changed."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "table", "kanban", "database", "reactive"]
+categories = ["gui", "data-structures"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-collection = { workspace = true }
+nativeview-query = { workspace = true }
+nativeview-reactive = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Collections: Lines, Cells, Live Views & One Undo per Step (Slice 2, Before the Grid)
+
+- **`nativeview-collection`**: `Outline` is a grouped view as lines from top to bottom, for everything that scrolls, at the cost of its groups. `copy`, `paste`, `clear` and `extend` work on cells next to each other and say what to write; numbers continue in decimals, dates across months and changes of the clocks.
+- **`nativeview-collection-view`** (`packages/framework/collection-view`, new): `use_collection` follows a table of an `EntityStore`, and `use_view` opens a view for a component. What a component writes is in its views at once, and only components that read a changed view or record run again.
+- **`nativeview-query`**:
+  - `EntityStore::enqueue_outbox_step` enqueues changes of any number of records together: all of them or none, everyone is told once, and one `undo` takes all of them back. `undo` and `redo` return the ids of all changes they make.
+  - `EntityStore::watch_table` tells each `TableWatch` which records came, changed or went since it last looked, and shows their fields without copying them.
+  - `EntityStore::new_temp_id` names new records, never twice, also after a restart.
+  - Undoing an insert over a record that was there brings the record back instead of deleting it.
+  - The saved outbox has a new format (`NVMQ` v3). Outboxes that were saved before are refused.
+
+---
+
 ## Wave 5B & Fading Scroll Edges Part 2 — WebView Embed Policy, All-Host Shortcuts Activation Guard & Native Scrollbar Exemption Parity
 
 - **WebView Web `<iframe>` embed policy (`packages/modules/webview`, `packages/modules/webview/web`)**: added `IframeAllowFlags`, `IframeSandboxFlags`, `IframeReferrerPolicy`, and `IframeContentHeightPx` to `WebView` (`nv.web_view`) with single-sourced `nv_policy! WEBVIEW_POLICY` limits, fail-closed `allow-same-origin` stripping for session-bound iframes, `about:blank`/`srcdoc` clearing prior to policy reset on `closeSession`, `requestAnimationFrame`-coalesced height reporting (`ev.source === iframe.contentWindow`), and a thin JS leaf (`503 <= 509` prod LOC; `7/7` Node tests, `19/19` Dart tests).
