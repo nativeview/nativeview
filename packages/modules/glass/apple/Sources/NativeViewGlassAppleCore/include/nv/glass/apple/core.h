@@ -73,6 +73,21 @@ NS_ASSUME_NONNULL_BEGIN
                      visible:(BOOL)visible
                 cornerRadius:(CGFloat)cornerRadius
            continuousCorners:(BOOL)continuousCorners;
+
+- (void)applyGlassVariantRaw:(uint32_t)variantRaw
+                       flags:(uint32_t)flags
+                     hasTint:(BOOL)hasTint
+                    tintRgba:(uint32_t)tintRgba
+                  refraction:(float)refraction
+                    specular:(float)specular
+                mergeSpacing:(CGFloat)mergeSpacing
+                 baseOpacity:(float)baseOpacity
+                     visible:(BOOL)visible
+               topLeftRadius:(CGFloat)topLeftRadius
+              topRightRadius:(CGFloat)topRightRadius
+           bottomRightRadius:(CGFloat)bottomRightRadius
+            bottomLeftRadius:(CGFloat)bottomLeftRadius
+           continuousCorners:(BOOL)continuousCorners;
 @end
 
 NS_ASSUME_NONNULL_END

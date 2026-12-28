@@ -11,6 +11,10 @@
 
 static const uint32_t kNvGlassFlagInteractive = 1u << 0;
 
+static CGFloat nv_glass_sanitize_radius(CGFloat radius) {
+  return (isfinite(radius) && radius > 0.0) ? radius : 0.0;
+}
+
 static CGFloat nv_glass_clamp_radius(CGFloat radius, CGRect bounds) {
   if (!isfinite(radius) || radius <= 0.0) return 0.0;
   const CGFloat minSide = fmin(bounds.size.width, bounds.size.height);
@@ -75,8 +79,26 @@ NS_ASSUME_NONNULL_BEGIN
 
 @implementation NvAppleGlassSurfaceView {
   BOOL _isContainer;
-  CGFloat _requestedRadius;
+  CGFloat _requestedTL;
+  CGFloat _requestedTR;
+  CGFloat _requestedBR;
+  CGFloat _requestedBL;
   BOOL _continuousCorners;
+#if TARGET_OS_OSX || (!TARGET_OS_VISION && !TARGET_OS_TV)
+  BOOL _appliedEffectInitialized;
+  uint32_t _appliedEffectVariantRaw;
+  BOOL _appliedEffectInteractive;
+  BOOL _appliedEffectHasTint;
+  uint32_t _appliedEffectTintRgba;
+  CGFloat _appliedEffectSpacing;
+  BOOL _appliedCornersInitialized;
+  CGFloat _appliedTL;
+#if !TARGET_OS_OSX
+  CGFloat _appliedTR;
+  CGFloat _appliedBR;
+  CGFloat _appliedBL;
+#endif
+#endif
 #if TARGET_OS_OSX
   NSView *_hostView; // NSGlassEffectView / NSGlassEffectContainerView (macOS 26+) or NSVisualEffectView fallback
   NvGlassFlippedContentView *_childContainer;
@@ -180,7 +202,10 @@ NS_ASSUME_NONNULL_BEGIN
     _nvGlassTintRgba = 0u;
     _nvGlassRefraction = -1.0f;
     _nvGlassSpecular = -1.0f;
-    _requestedRadius = 0.0;
+    _requestedTL = 0.0;
+    _requestedTR = 0.0;
+    _requestedBR = 0.0;
+    _requestedBL = 0.0;
     _nvGlassCornerRadius = 0.0;
     _continuousCorners = NO;
     _nvGlassContinuousCorners = NO;
@@ -217,46 +242,83 @@ NS_ASSUME_NONNULL_BEGIN
 #endif
 
 - (void)_syncGeometry {
-  const CGFloat r = nv_glass_clamp_radius(_requestedRadius, self.bounds);
-  _nvGlassCornerRadius = r;
+  const CGFloat tl = nv_glass_clamp_radius(_requestedTL, self.bounds);
+  const CGFloat tr = nv_glass_clamp_radius(_requestedTR, self.bounds);
+  const CGFloat br = nv_glass_clamp_radius(_requestedBR, self.bounds);
+  const CGFloat bl = nv_glass_clamp_radius(_requestedBL, self.bounds);
+  const CGFloat maxR = fmax(fmax(tl, tr), fmax(br, bl));
+  _nvGlassCornerRadius = maxR;
   _nvGlassContinuousCorners = _continuousCorners;
 #if TARGET_OS_OSX
   if (_hostView != nil) _hostView.frame = self.bounds;
   if (_childContainer != nil) _childContainer.frame = self.bounds;
   if (@available(macOS 26.0, *)) {
     if ([_hostView isKindOfClass:[NSGlassEffectView class]]) {
-      NSGlassEffectView *gv = (NSGlassEffectView *)_hostView;
-      gv.cornerRadius = r;
+      if (!_appliedCornersInitialized || fabs(_appliedTL - maxR) > 1e-3) {
+        NSGlassEffectView *gv = (NSGlassEffectView *)_hostView;
+        gv.cornerRadius = maxR;
+        _appliedCornersInitialized = YES;
+        _appliedTL = maxR;
+      }
     }
   } else {
     if (_hostView != nil && _hostView.layer != nil) {
-      _hostView.layer.cornerRadius = r;
+      _hostView.layer.cornerRadius = maxR;
       if (@available(macOS 10.15, *)) {
         _hostView.layer.cornerCurve = _continuousCorners ? kCACornerCurveContinuous : kCACornerCurveCircular;
       }
-      _hostView.layer.masksToBounds = (r > 0.0);
+      _hostView.layer.masksToBounds = (maxR > 0.0);
     }
     if (_fallbackTintAndRim != nil) {
       _fallbackTintAndRim.frame = self.bounds;
-      _fallbackTintAndRim.layer.cornerRadius = r;
-      _fallbackTintAndRim.layer.masksToBounds = (r > 0.0);
+      _fallbackTintAndRim.layer.cornerRadius = maxR;
+      _fallbackTintAndRim.layer.masksToBounds = (maxR > 0.0);
     }
   }
 #else
   if (!_isContainer) {
-    self.layer.cornerRadius = r;
-    if (@available(iOS 13.0, tvOS 13.0, *)) {
-      self.layer.cornerCurve = _continuousCorners ? kCACornerCurveContinuous : kCACornerCurveCircular;
-    }
-    self.clipsToBounds = (r > 0.0);
-    self.contentView.layer.cornerRadius = r;
-    if (@available(iOS 13.0, tvOS 13.0, *)) {
-      self.contentView.layer.cornerCurve = _continuousCorners ? kCACornerCurveContinuous : kCACornerCurveCircular;
-    }
-    if (_fallbackRimView != nil) {
-      _fallbackRimView.frame = self.bounds;
-      _fallbackRimView.layer.cornerRadius = r;
-      _fallbackRimView.clipsToBounds = (r > 0.0);
+#if !TARGET_OS_VISION && !TARGET_OS_TV
+    if (@available(iOS 26.0, *)) {
+      const BOOL cornersChanged = !_appliedCornersInitialized
+          || fabs(_appliedTL - tl) > 1e-3
+          || fabs(_appliedTR - tr) > 1e-3
+          || fabs(_appliedBR - br) > 1e-3
+          || fabs(_appliedBL - bl) > 1e-3;
+      if (cornersChanged) {
+        const BOOL uniform = fabs(tl - tr) <= 1e-3 && fabs(tr - br) <= 1e-3 && fabs(br - bl) <= 1e-3;
+        if (uniform) {
+          self.cornerConfiguration = [UICornerConfiguration
+              configurationWithUniformRadius:[UICornerRadius fixedRadius:tl]];
+        } else {
+          self.cornerConfiguration = [UICornerConfiguration
+              configurationWithTopLeftRadius:[UICornerRadius fixedRadius:tl]
+                              topRightRadius:[UICornerRadius fixedRadius:tr]
+                            bottomLeftRadius:[UICornerRadius fixedRadius:bl]
+                           bottomRightRadius:[UICornerRadius fixedRadius:br]];
+        }
+        _appliedCornersInitialized = YES;
+        _appliedTL = tl;
+        _appliedTR = tr;
+        _appliedBR = br;
+        _appliedBL = bl;
+      }
+    } else
+#endif
+    {
+      self.layer.cornerRadius = maxR;
+      if (@available(iOS 13.0, tvOS 13.0, *)) {
+        self.layer.cornerCurve = _continuousCorners ? kCACornerCurveContinuous : kCACornerCurveCircular;
+      }
+      self.clipsToBounds = (maxR > 0.0);
+      self.contentView.layer.cornerRadius = maxR;
+      if (@available(iOS 13.0, tvOS 13.0, *)) {
+        self.contentView.layer.cornerCurve = _continuousCorners ? kCACornerCurveContinuous : kCACornerCurveCircular;
+      }
+      if (_fallbackRimView != nil) {
+        _fallbackRimView.frame = self.bounds;
+        _fallbackRimView.layer.cornerRadius = maxR;
+        _fallbackRimView.clipsToBounds = (maxR > 0.0);
+      }
     }
   }
 #endif
@@ -273,10 +335,42 @@ NS_ASSUME_NONNULL_BEGIN
                      visible:(BOOL)visible
                 cornerRadius:(CGFloat)cornerRadius
            continuousCorners:(BOOL)continuousCorners {
+  [self applyGlassVariantRaw:variantRaw
+                       flags:flags
+                     hasTint:hasTint
+                    tintRgba:tintRgba
+                  refraction:refraction
+                    specular:specular
+                mergeSpacing:mergeSpacing
+                 baseOpacity:baseOpacity
+                     visible:visible
+               topLeftRadius:cornerRadius
+              topRightRadius:cornerRadius
+           bottomRightRadius:cornerRadius
+            bottomLeftRadius:cornerRadius
+           continuousCorners:continuousCorners];
+}
+
+- (void)applyGlassVariantRaw:(uint32_t)variantRaw
+                       flags:(uint32_t)flags
+                     hasTint:(BOOL)hasTint
+                    tintRgba:(uint32_t)tintRgba
+                  refraction:(float)refraction
+                    specular:(float)specular
+                mergeSpacing:(CGFloat)mergeSpacing
+                 baseOpacity:(float)baseOpacity
+                     visible:(BOOL)visible
+               topLeftRadius:(CGFloat)topLeftRadius
+              topRightRadius:(CGFloat)topRightRadius
+           bottomRightRadius:(CGFloat)bottomRightRadius
+            bottomLeftRadius:(CGFloat)bottomLeftRadius
+           continuousCorners:(BOOL)continuousCorners {
   const BOOL interactive = (flags & kNvGlassFlagInteractive) != 0u;
   const CGFloat spacing = nv_glass_sanitize_spacing(mergeSpacing);
   const float op = nv_glass_clamp01(baseOpacity, 1.0f);
   const float spec = nv_glass_clamp01(specular, variantRaw == NV_APPLE_GLASS_VARIANT_CLEAR ? 0.90f : 0.85f);
+  const BOOL effHasTint = (hasTint && ((tintRgba >> 24u) & 0xFFu) > 0u) ? YES : NO;
+  const uint32_t effTintRgba = effHasTint ? tintRgba : 0u;
 
   _nvGlassVariantRaw = variantRaw;
   _nvGlassFlags = flags;
@@ -285,36 +379,57 @@ NS_ASSUME_NONNULL_BEGIN
   _nvGlassRefraction = refraction;
   _nvGlassSpecular = spec;
   _nvGlassMergeSpacing = spacing;
-  _requestedRadius = isfinite(cornerRadius) && cornerRadius > 0.0 ? cornerRadius : 0.0;
+  _requestedTL = nv_glass_sanitize_radius(topLeftRadius);
+  _requestedTR = nv_glass_sanitize_radius(topRightRadius);
+  _requestedBR = nv_glass_sanitize_radius(bottomRightRadius);
+  _requestedBL = nv_glass_sanitize_radius(bottomLeftRadius);
   _continuousCorners = continuousCorners;
 
 #if TARGET_OS_OSX
-  self.hidden = !visible;
-  self.alphaValue = visible ? (CGFloat)op : 0.0;
+  const BOOL nextHidden = !visible;
+  if (self.hidden != nextHidden) self.hidden = nextHidden;
+  const CGFloat nextAlpha = visible ? (CGFloat)op : 0.0;
+  if (fabs(self.alphaValue - nextAlpha) > 1e-5) self.alphaValue = nextAlpha;
   if (@available(macOS 26.0, *)) {
-    if ([_hostView isKindOfClass:[NSGlassEffectContainerView class]]) {
-      NSGlassEffectContainerView *cv = (NSGlassEffectContainerView *)_hostView;
-      cv.spacing = spacing;
-    } else if ([_hostView isKindOfClass:[NSGlassEffectView class]]) {
-      NSGlassEffectView *gv = (NSGlassEffectView *)_hostView;
-      gv.style = (variantRaw == NV_APPLE_GLASS_VARIANT_CLEAR)
-          ? NSGlassEffectViewStyleClear
-          : NSGlassEffectViewStyleRegular;
-      if (hasTint && ((tintRgba >> 24u) & 0xFFu) > 0u) {
-        gv.tintColor = nv_glass_nscolor(tintRgba);
-      } else if (variantRaw == NV_APPLE_GLASS_VARIANT_TINTED) {
-        gv.tintColor = [NSColor colorWithSRGBRed:0.945 green:0.961 blue:0.976 alpha:0.25];
-      } else {
-        gv.tintColor = nil;
+    const BOOL isContainer = [_hostView isKindOfClass:[NSGlassEffectContainerView class]];
+    const BOOL effectChanged = !_appliedEffectInitialized
+        || _appliedEffectVariantRaw != variantRaw
+        || (isContainer
+            ? (fabs(_appliedEffectSpacing - spacing) > 1e-3)
+            : (_appliedEffectInteractive != interactive
+               || _appliedEffectHasTint != effHasTint
+               || _appliedEffectTintRgba != effTintRgba));
+    if (effectChanged) {
+      if (isContainer) {
+        NSGlassEffectContainerView *cv = (NSGlassEffectContainerView *)_hostView;
+        cv.spacing = spacing;
+      } else if ([_hostView isKindOfClass:[NSGlassEffectView class]]) {
+        NSGlassEffectView *gv = (NSGlassEffectView *)_hostView;
+        gv.style = (variantRaw == NV_APPLE_GLASS_VARIANT_CLEAR)
+            ? NSGlassEffectViewStyleClear
+            : NSGlassEffectViewStyleRegular;
+        if (effHasTint) {
+          gv.tintColor = nv_glass_nscolor(effTintRgba);
+        } else if (variantRaw == NV_APPLE_GLASS_VARIANT_TINTED) {
+          gv.tintColor = [NSColor colorWithSRGBRed:0.945 green:0.961 blue:0.976 alpha:0.25];
+        } else {
+          gv.tintColor = nil;
+        }
+        if (@available(macOS 27.0, *)) {
+          gv.effectIsInteractive = interactive;
+        }
       }
-      if (@available(macOS 27.0, *)) {
-        gv.effectIsInteractive = interactive;
-      }
+      _appliedEffectInitialized = YES;
+      _appliedEffectVariantRaw = variantRaw;
+      _appliedEffectInteractive = interactive;
+      _appliedEffectHasTint = effHasTint;
+      _appliedEffectTintRgba = effTintRgba;
+      _appliedEffectSpacing = spacing;
     }
   } else if (_fallbackTintAndRim != nil) {
     NSColor *bg = nil;
-    if (hasTint && ((tintRgba >> 24u) & 0xFFu) > 0u) {
-      bg = nv_glass_nscolor(tintRgba);
+    if (effHasTint) {
+      bg = nv_glass_nscolor(effTintRgba);
     } else if (variantRaw == NV_APPLE_GLASS_VARIANT_TINTED) {
       bg = [NSColor colorWithSRGBRed:0.945 green:0.961 blue:0.976 alpha:0.26];
     } else {
@@ -325,31 +440,49 @@ NS_ASSUME_NONNULL_BEGIN
     _fallbackTintAndRim.layer.borderColor = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.45 * spec].CGColor;
   }
 #else
-  self.hidden = !visible;
-  self.alpha = visible ? (CGFloat)op : 0.0;
+  const BOOL nextHidden = !visible;
+  if (self.hidden != nextHidden) self.hidden = nextHidden;
+  const CGFloat nextAlpha = visible ? (CGFloat)op : 0.0;
+  if (fabs(self.alpha - nextAlpha) > 1e-5) self.alpha = nextAlpha;
 #if !TARGET_OS_VISION && !TARGET_OS_TV
   if (@available(iOS 26.0, *)) {
     _nvUsingNativeLiquidGlass = YES;
-    if (variantRaw == NV_APPLE_GLASS_VARIANT_CONTAINER) {
-      _isContainer = YES;
-      UIGlassContainerEffect *ce = [[UIGlassContainerEffect alloc] init];
-      ce.spacing = spacing;
-      self.effect = ce;
-    } else {
-      _isContainer = NO;
-      UIGlassEffectStyle style = (variantRaw == NV_APPLE_GLASS_VARIANT_CLEAR)
-          ? UIGlassEffectStyleClear
-          : UIGlassEffectStyleRegular;
-      UIGlassEffect *ge = [UIGlassEffect effectWithStyle:style];
-      ge.interactive = interactive;
-      if (hasTint && ((tintRgba >> 24u) & 0xFFu) > 0u) {
-        ge.tintColor = nv_glass_uicolor(tintRgba);
-      } else if (variantRaw == NV_APPLE_GLASS_VARIANT_TINTED) {
-        ge.tintColor = [UIColor colorWithRed:0.945 green:0.961 blue:0.976 alpha:0.25];
+    const BOOL isContainer = (variantRaw == NV_APPLE_GLASS_VARIANT_CONTAINER);
+    const BOOL effectChanged = !_appliedEffectInitialized
+        || _appliedEffectVariantRaw != variantRaw
+        || (isContainer
+            ? (fabs(_appliedEffectSpacing - spacing) > 1e-3)
+            : (_appliedEffectInteractive != interactive
+               || _appliedEffectHasTint != effHasTint
+               || _appliedEffectTintRgba != effTintRgba));
+    if (effectChanged) {
+      if (_isContainer != isContainer) _appliedCornersInitialized = NO;
+      _isContainer = isContainer;
+      if (isContainer) {
+        UIGlassContainerEffect *ce = [[UIGlassContainerEffect alloc] init];
+        ce.spacing = spacing;
+        self.effect = ce;
       } else {
-        ge.tintColor = nil;
+        UIGlassEffectStyle style = (variantRaw == NV_APPLE_GLASS_VARIANT_CLEAR)
+            ? UIGlassEffectStyleClear
+            : UIGlassEffectStyleRegular;
+        UIGlassEffect *ge = [UIGlassEffect effectWithStyle:style];
+        ge.interactive = interactive;
+        if (effHasTint) {
+          ge.tintColor = nv_glass_uicolor(effTintRgba);
+        } else if (variantRaw == NV_APPLE_GLASS_VARIANT_TINTED) {
+          ge.tintColor = [UIColor colorWithRed:0.945 green:0.961 blue:0.976 alpha:0.25];
+        } else {
+          ge.tintColor = nil;
+        }
+        self.effect = ge;
       }
-      self.effect = ge;
+      _appliedEffectInitialized = YES;
+      _appliedEffectVariantRaw = variantRaw;
+      _appliedEffectInteractive = interactive;
+      _appliedEffectHasTint = effHasTint;
+      _appliedEffectTintRgba = effTintRgba;
+      _appliedEffectSpacing = spacing;
     }
   } else
 #endif
@@ -360,8 +493,8 @@ NS_ASSUME_NONNULL_BEGIN
       _fallbackRimView.hidden = YES;
     } else {
       _fallbackRimView.hidden = NO;
-      UIColor *bg = (hasTint && ((tintRgba >> 24u) & 0xFFu) > 0u)
-          ? nv_glass_uicolor(tintRgba)
+      UIColor *bg = effHasTint
+          ? nv_glass_uicolor(effTintRgba)
           : [UIColor colorWithRed:1.0 green:1.0 blue:1.0 alpha:variantRaw == NV_APPLE_GLASS_VARIANT_CLEAR ? 0.08 : 0.16];
       _fallbackRimView.backgroundColor = bg;
       _fallbackRimView.layer.borderWidth = 1.0;

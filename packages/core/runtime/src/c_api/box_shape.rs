@@ -11,7 +11,7 @@ use nativeview_engine::shape::{
     PathVerb, box_shape_view_contains_point, emit_box_shape_view,
 };
 use nativeview_store::{FlatResource, ValidatedWords};
-use nativeview_tables::shape::{BoxShapeRes, BoxShapeView};
+use nativeview_tables::shape::{BoxShapeRes, BoxShapeView, CornerKind, CornerSpec};
 
 /// Path verb tag: `MoveTo(x, y)` (2 floats in `out_coords`).
 pub const NV_PATH_VERB_MOVE_TO: u8 = 0;
@@ -220,6 +220,95 @@ pub unsafe extern "C" fn nv_box_shape_offsets_exactly(shape_bytes: *const u8, sh
             })
         }
         .unwrap_or(0)
+    }))
+    .unwrap_or(0)
+}
+
+#[inline]
+fn resolve_rect_corners(corners: [CornerSpec; 4], min_dim: f32) -> ([f32; 4], u8) {
+    let half = 0.5 * min_dim;
+    let mut radii = [0.0f32; 4];
+    let mut continuous = false;
+    for (dst, corner) in radii.iter_mut().zip(corners) {
+        let r = corner.radius.resolve(min_dim);
+        *dst = if r.is_finite() { r.clamp(0.0, half) } else { 0.0 };
+        if matches!(
+            corner.kind.canonical(),
+            CornerKind::Squircle | CornerKind::Superellipse(_) | CornerKind::Smooth(_)
+        ) {
+            continuous = true;
+        }
+    }
+    (radii, if continuous { 2 } else { 1 })
+}
+
+/// Extracts per-corner radii `[TL, TR, BR, BL]` from a rect-like (`Rect`, `Inset`, `Capsule`)
+/// validated flat `nv.res.box_shape` payload for box `(width, height)`.
+///
+/// Resolves each corner radius against `min(width, height)` (or the inset box's `min(iw, ih)` for
+/// `BoxShapeView::Inset`), clamped to `[0.0, 0.5 * min_dim]`, and writes `[tl, tr, br, bl]` to
+/// `out_radii[0..4]`.
+///
+/// Returns:
+/// - `2` when any corner uses `CornerKind::Squircle`, `CornerKind::Superellipse(_)`, or
+///   `CornerKind::Smooth(_)`;
+/// - `1` for circular or other rect corners (including `BoxShapeView::Capsule`);
+/// - `0` for `BoxShapeView::None`, non-rect shapes, collapsed insets, null/malformed inputs, or
+///   non-finite / non-positive `(width, height)`.
+///
+/// # Safety
+/// - When `shape_len > 0`, `shape_bytes` must point to `shape_len` readable bytes.
+/// - Non-null `out_radii` must be writable for 4 contiguous `f32` values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_box_shape_rect_radii(
+    shape_bytes: *const u8,
+    shape_len: u32,
+    width: f32,
+    height: f32,
+    out_radii: *mut f32,
+) -> u8 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if out_radii.is_null() {
+            return 0;
+        }
+        // SAFETY: caller guarantees non-null `out_radii` is writable for 4 `f32` values.
+        unsafe {
+            core::ptr::write_bytes(out_radii, 0, 4);
+        }
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return 0;
+        }
+        // SAFETY: caller guarantees `shape_bytes[..shape_len]` is readable when non-null.
+        let resolved = unsafe {
+            with_validated_shape(shape_bytes, shape_len, |view| match view {
+                BoxShapeView::Rect { corners } => {
+                    Some(resolve_rect_corners(corners, width.min(height)))
+                }
+                BoxShapeView::Inset { top, right, bottom, left, corners } => {
+                    let iw = width - left.resolve(width) - right.resolve(width);
+                    let ih = height - top.resolve(height) - bottom.resolve(height);
+                    if !iw.is_finite() || !ih.is_finite() || iw <= 0.0 || ih <= 0.0 {
+                        None
+                    } else {
+                        Some(resolve_rect_corners(corners, iw.min(ih)))
+                    }
+                }
+                BoxShapeView::Capsule => {
+                    let r = 0.5 * width.min(height);
+                    Some(([r; 4], 1))
+                }
+                _ => None,
+            })
+        }
+        .flatten();
+        let Some((radii, status)) = resolved else {
+            return 0;
+        };
+        // SAFETY: caller guarantees non-null `out_radii` is writable for 4 `f32` values.
+        unsafe {
+            core::ptr::copy_nonoverlapping(radii.as_ptr(), out_radii, 4);
+        }
+        status
     }))
     .unwrap_or(0)
 }

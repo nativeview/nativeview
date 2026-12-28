@@ -38,7 +38,8 @@ pub use nativeview_companion::c_api::{
     NvCompanionHandle,
 };
 pub use nv_runtime::c_api::box_shape::{
-    nv_box_shape_contains_point, nv_box_shape_offsets_exactly, nv_box_shape_resolve,
+    nv_box_shape_contains_point, nv_box_shape_offsets_exactly, nv_box_shape_rect_radii,
+    nv_box_shape_resolve,
 };
 pub use nv_runtime::c_api::url_queue::{
     nv_linking_queue_clear, nv_linking_queue_create, nv_linking_queue_destroy,
@@ -58,12 +59,13 @@ unsafe impl Sync for SyncFnPtr {}
 /// Anchors every `nv_runtime_*`, `nv_companion_*`, camera barcode, and JNI entrypoint in the
 /// unified `libnv_android_shell.so` / `libnv_companion_android` dynamic symbol table.
 #[used]
-static EXPORT_ANCHOR: [SyncFnPtr; 37] = [
+static EXPORT_ANCHOR: [SyncFnPtr; 38] = [
     SyncFnPtr(nv_runtime_get_interface as *const ()),
     SyncFnPtr(nv_runtime_register_wire_bridge as *const ()),
     SyncFnPtr(nv_box_shape_resolve as *const ()),
     SyncFnPtr(nv_box_shape_contains_point as *const ()),
     SyncFnPtr(nv_box_shape_offsets_exactly as *const ()),
+    SyncFnPtr(nv_box_shape_rect_radii as *const ()),
     SyncFnPtr(nv_linking_queue_create as *const ()),
     SyncFnPtr(nv_linking_queue_destroy as *const ()),
     SyncFnPtr(nv_linking_queue_enqueue as *const ()),

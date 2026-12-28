@@ -43,4 +43,11 @@ extern "C" __attribute__((weak)) uint8_t nv_box_shape_offsets_exactly(
   static Fn fn = reinterpret_cast<Fn>(dlsym(RTLD_NEXT, "nv_box_shape_offsets_exactly"));
   return fn ? fn(shape_bytes, shape_len) : 0u;
 }
+
+extern "C" __attribute__((weak)) uint8_t nv_box_shape_rect_radii(
+    const uint8_t *shape_bytes, uint32_t shape_len, float width, float height, float *out_radii) {
+  using Fn = decltype(&nv_box_shape_rect_radii);
+  static Fn fn = reinterpret_cast<Fn>(dlsym(RTLD_NEXT, "nv_box_shape_rect_radii"));
+  return fn ? fn(shape_bytes, shape_len, width, height, out_radii) : 0u;
+}
 #endif

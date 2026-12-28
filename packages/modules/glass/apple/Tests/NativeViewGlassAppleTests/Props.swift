@@ -38,5 +38,53 @@ final class GlassPropsTests: XCTestCase {
             XCTAssertTrue(view.nvUsingNativeLiquidGlass)
         }
     }
+
+    @MainActor
+    func testPerCornerRadiiAndOpacityTickPreservesNativeEffect() {
+        let view = NvAppleGlassSurfaceView(frame: CGRect(x: 0, y: 0, width: 377, height: 360), isContainer: false)
+        view.applyGlassVariantRaw(
+            NvGlassVariant.regular.rawValue,
+            flags: 0,
+            hasTint: false,
+            tintRgba: 0,
+            refraction: -1,
+            specular: -1,
+            mergeSpacing: 24,
+            baseOpacity: 0.25,
+            visible: true,
+            topLeftRadius: 38,
+            topRightRadius: 38,
+            bottomRightRadius: 54,
+            bottomLeftRadius: 54,
+            continuousCorners: true
+        )
+        XCTAssertEqual(view.nvGlassCornerRadius, 54, accuracy: 0.01)
+        XCTAssertTrue(view.nvGlassContinuousCorners)
+
+        #if !os(macOS)
+        let effectBefore = view.effect
+        #endif
+        view.applyGlassVariantRaw(
+            NvGlassVariant.regular.rawValue,
+            flags: 0,
+            hasTint: false,
+            tintRgba: 0,
+            refraction: -1,
+            specular: -1,
+            mergeSpacing: 24,
+            baseOpacity: 1.0,
+            visible: true,
+            topLeftRadius: 38,
+            topRightRadius: 38,
+            bottomRightRadius: 54,
+            bottomLeftRadius: 54,
+            continuousCorners: true
+        )
+        #if !os(macOS)
+        if #available(iOS 26.0, *) {
+            XCTAssertTrue(view.effect === effectBefore, "opacity-only updates must not reassign UIGlassEffect")
+        }
+        #endif
+    }
     #endif
 }
