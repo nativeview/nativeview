@@ -266,3 +266,232 @@ fn delete_record_records_deletion_watermark_and_empty_list_is_zero_alloc() {
     });
     assert_eq!(empty_allocs, 0);
 }
+
+#[test]
+fn patch_server_isolates_sibling_overlays_rebases_and_preserves_rollback() {
+    let store = EntityStore::with_clock(Shared::new(ManualClock::new(1_000)));
+    store.upsert(task("t1", "v0", false));
+
+    // Mutation M1 pushes an in-flight optimistic overlay setting `title = "local_edit"`.
+    let m1 = store.apply_optimistic(|tx| {
+        tx.patch::<Task>("t1", |t| {
+            t.title = "local_edit".into();
+        });
+    });
+    assert_eq!(store.get::<Task>("t1").unwrap().title, "local_edit");
+    assert_eq!(store.get_server::<Task>("t1").unwrap().title, "v0");
+
+    // Partial server settlement updates ONLY server truth (`done = true`) while M1 is in flight.
+    assert!(store.patch_server::<Task>("t1", |t| {
+        t.done = true;
+    }));
+
+    // Server baseline MUST NOT have baked `"local_edit"` into server truth.
+    let srv = store.get_server::<Task>("t1").unwrap();
+    assert_eq!(srv.title, "v0");
+    assert!(srv.done);
+
+    // Effective read and list MUST rebase M1 cleanly onto the updated server baseline.
+    let eff = store.get::<Task>("t1").unwrap();
+    assert_eq!(eff.title, "local_edit");
+    assert!(eff.done);
+    let listed = store.list::<Task>();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].title, "local_edit");
+    assert!(listed[0].done);
+
+    // Rolling back M1 reveals the patched server baseline (`title == "v0", done == true`).
+    store.rollback_optimistic(&m1);
+    let after_rb = store.get::<Task>("t1").unwrap();
+    assert_eq!(after_rb.title, "v0");
+    assert!(after_rb.done);
+    let srv_after_rb = store.get_server::<Task>("t1").unwrap();
+    assert_eq!(srv_after_rb.title, "v0");
+    assert!(srv_after_rb.done);
+
+    // FnOnce closure moving an owned value works cleanly, and optimistic delete stays suppressed
+    // until rolled back.
+    let del_m = store.apply_optimistic(|tx| {
+        tx.delete::<Task>("t1");
+    });
+    assert!(store.get::<Task>("t1").is_none());
+    let owned_title = String::from("settled_title");
+    assert!(store.patch_server::<Task>("t1", move |t| {
+        t.title = owned_title;
+    }));
+    assert_eq!(store.get_server::<Task>("t1").unwrap().title, "settled_title");
+    assert!(store.get::<Task>("t1").is_none());
+    store.rollback_optimistic(&del_m);
+    assert_eq!(store.get::<Task>("t1").unwrap().title, "settled_title");
+
+    // Optimistic-only insert, deleted tombstone, and missing record all return `None` / `false`
+    // without invoking `f`.
+    let _opt_only = store.apply_optimistic(|tx| {
+        tx.insert(task("tmp:opt_only", "Draft", false));
+    });
+    assert!(store.get_server::<Task>("tmp:opt_only").is_none());
+    let mut called = false;
+    assert!(!store.patch_server::<Task>("tmp:opt_only", |_| {
+        called = true;
+    }));
+    assert!(!called);
+
+    store.delete::<Task>("t1");
+    assert!(store.get_server::<Task>("t1").is_none());
+    assert!(!store.patch_server::<Task>("t1", |_| {
+        called = true;
+    }));
+    assert!(!store.patch_server::<Task>("missing", |_| {
+        called = true;
+    }));
+    assert!(!called);
+}
+
+#[test]
+fn patch_server_runs_closure_outside_lock_and_guards_concurrent_writes() {
+    let store = EntityStore::with_clock(Shared::new(ManualClock::new(1_000)));
+    store.upsert(task("t1", "v0", false));
+    let m1 = store.apply_optimistic(|tx| {
+        tx.patch::<Task>("t1", |t| {
+            t.title = "overlay".into();
+        });
+    });
+
+    // 1. Re-entrant reads (`store.get` + `store.get_server`) inside `patch_server` MUST NOT
+    // deadlock or panic (`f` executes strictly outside `CacheLock`).
+    let mut observed_effective = String::new();
+    let mut observed_server = String::new();
+    assert!(store.patch_server::<Task>("t1", |t| {
+        observed_effective = store.get::<Task>("t1").unwrap().title.clone();
+        observed_server = store.get_server::<Task>("t1").unwrap().title.clone();
+        t.done = true;
+    }));
+    assert_eq!(observed_effective, "overlay");
+    assert_eq!(observed_server, "v0");
+    assert!(store.get_server::<Task>("t1").unwrap().done);
+    assert_eq!(store.get::<Task>("t1").unwrap().title, "overlay");
+    assert!(store.get::<Task>("t1").unwrap().done);
+    store.rollback_optimistic(&m1);
+
+    // 2. Concurrent optimistic overlay pushed during `f` still commits and rebases cleanly.
+    let mut concurrent_overlay = None;
+    assert!(store.patch_server::<Task>("t1", |t| {
+        concurrent_overlay = Some(store.apply_optimistic(|tx| {
+            tx.patch::<Task>("t1", |inner| {
+                inner.title = "pushed_during_f".into();
+            });
+        }));
+        t.project_id = "p_rebased".into();
+    }));
+    let eff = store.get::<Task>("t1").unwrap();
+    assert_eq!(eff.title, "pushed_during_f");
+    assert_eq!(eff.project_id, "p_rebased");
+    assert_eq!(store.get_server::<Task>("t1").unwrap().title, "v0");
+    store.rollback_optimistic(concurrent_overlay.as_ref().unwrap());
+
+    // 3. Concurrent server upsert during `f` is NOT clobbered by stale `patch_server` commit.
+    assert!(!store.patch_server::<Task>("t1", |t| {
+        store.upsert(task("t1", "newer_server", false));
+        t.done = true;
+    }));
+    let after_upsert = store.get_server::<Task>("t1").unwrap();
+    assert_eq!(after_upsert.title, "newer_server");
+    assert!(!after_upsert.done);
+
+    // 4. Concurrent server delete during `f` is NOT resurrected by stale `patch_server` commit.
+    assert!(!store.patch_server::<Task>("t1", |t| {
+        store.delete::<Task>("t1");
+        t.done = true;
+    }));
+    assert!(store.get_server::<Task>("t1").is_none());
+
+    // 5. Concurrent `store.clear()` during `f` is NOT resurrected by stale `patch_server` commit.
+    store.upsert(task("t1", "before_clear", false));
+    assert!(!store.patch_server::<Task>("t1", |t| {
+        store.clear();
+        t.done = true;
+    }));
+    assert!(store.get_server::<Task>("t1").is_none());
+}
+
+#[test]
+fn patch_server_syncs_dual_payload_fields_and_get_server_is_zero_alloc() {
+    let store = EntityStore::with_clock(Shared::new(ManualClock::new(1_000)));
+    store.upsert_record(task("t1", "v0", false), 10);
+
+    // Stack a field-level optimistic overlay over a dual-payload `EntityRecord`.
+    let h_field = store.apply_optimistic(|tx| {
+        tx.patch_fields(
+            "tasks",
+            "t1",
+            patch(&[("title", FieldOp::Set(EntityValue::Text("opt_field".into())))]),
+        );
+    });
+
+    // Two consecutive `patch_server` calls keep BOTH typed and relational `EntityRow` in sync
+    // and advance `srv.version` (10 -> 11 -> 12).
+    assert!(store.patch_server::<Task>("t1", |t| {
+        t.done = true;
+    }));
+    assert!(store.patch_server::<Task>("t1", |t| {
+        t.project_id = "p2".into();
+    }));
+
+    let srv = store.get_server::<Task>("t1").unwrap();
+    assert_eq!(srv.title, "v0");
+    assert_eq!(srv.project_id, "p2");
+    assert!(srv.done);
+
+    let eff = store.get_record::<Task>("t1").unwrap();
+    assert_eq!(eff.title, "opt_field");
+    assert_eq!(eff.project_id, "p2");
+    assert!(eff.done);
+
+    // Stale realtime patch at sequence 12 is rejected; sequence 13 preserves `done` & `project_id`.
+    assert!(!store.apply_realtime_patch(RealtimeRowPatch::Patch {
+        table: "tasks".into(),
+        id: EntityId::new("t1"),
+        patch: patch(&[("title", FieldOp::Set(EntityValue::Text("stale".into())))]),
+        sequence: 12,
+    }));
+    assert!(store.apply_realtime_patch(RealtimeRowPatch::Patch {
+        table: "tasks".into(),
+        id: EntityId::new("t1"),
+        patch: patch(&[("title", FieldOp::Set(EntityValue::Text("sse_v13".into())))]),
+        sequence: 13,
+    }));
+    store.rollback_optimistic(&h_field);
+    let final_rec = store.get_record::<Task>("t1").unwrap();
+    assert_eq!(final_rec.title, "sse_v13");
+    assert_eq!(final_rec.project_id, "p2");
+    assert!(final_rec.done);
+
+    // `CountingAlloc` 0-alloc guard on `store.get_server::<Task>` (with active overlay & tmp: ID).
+    store.upsert(task("t_alloc", "ServerBase", false));
+    let _ov = store.apply_optimistic(|tx| {
+        tx.patch::<Task>("t_alloc", |t| {
+            t.title = "LocalEdit".into();
+        });
+    });
+    let tmp = EntityId::temp("alloc_tmp");
+    let srv_id = EntityId::new("srv_alloc");
+    store.upsert(task(tmp.as_str(), "PromotedBase", false));
+    store.promote_temp_id("tasks", &tmp, &srv_id);
+
+    let (_, pos_allocs) = count_allocs(|| {
+        let _probe = String::from("positive-control");
+    });
+    assert!(pos_allocs > 0);
+
+    let (_, warm_allocs) = count_allocs(|| {
+        let s = store.get_server::<Task>("t_alloc").unwrap();
+        assert_eq!(s.title, "ServerBase");
+        let p = store.get_server::<Task>("tmp:alloc_tmp").unwrap();
+        assert_eq!(p.id, "srv_alloc");
+        assert!(store.get_server::<Task>("missing").is_none());
+    });
+    assert_eq!(
+        warm_allocs, 0,
+        "EntityStore::get_server must allocate 0 bytes on warm reads"
+    );
+}

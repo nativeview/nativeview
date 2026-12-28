@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::types::{downcast_shared, into_shared_any, MutationId, Shared, SharedAny};
 
 use super::types::{apply_field_patch, EntityRow, OptimisticOverlay, OverlayKind};
-use super::value::{Entity, EntityId, RecordKey, TEMP_ID_PREFIX};
+use super::value::{Entity, EntityId, FieldMap, RecordKey, TEMP_ID_PREFIX};
 
 /// Stable table-level subscription handle returned by [`super::EntityCache::subscribe_table`].
 #[repr(transparent)]
@@ -115,6 +115,10 @@ pub(crate) type TypedPatchFn = Shared<
 pub(crate) type TypedPatchFn =
     Shared<dyn Fn(Option<&dyn Any>, Option<&EntityRow>) -> Option<SharedAny> + 'static>;
 
+/// Optional type-erased field serializer preserving relational consistency when a dual-payload
+/// [`super::EntityRecord`] server baseline is patched via typed [`super::EntityStore::patch_server`].
+pub(crate) type ToFieldsFn = fn(&dyn Any) -> Option<FieldMap>;
+
 /// Copy-on-write typed entity box preserving `TypeId` and a type-specific `rewrite_temp_id`
 /// function pointer so atomic `tmp:` promotions rewrite typed foreign keys even while UI snapshots
 /// hold previous `Shared<E>` handles.
@@ -123,6 +127,7 @@ pub(crate) struct TypedValue {
     pub(crate) type_id: TypeId,
     pub(crate) value: SharedAny,
     rewrite_fn: fn(&mut SharedAny, &EntityId, &EntityId) -> bool,
+    pub(crate) to_fields_fn: Option<ToFieldsFn>,
 }
 
 fn rewrite_typed_any<E: Entity>(
@@ -161,6 +166,7 @@ impl TypedValue {
             type_id: TypeId::of::<E>(),
             value: into_shared_any(item),
             rewrite_fn: rewrite_typed_any::<E>,
+            to_fields_fn: None,
         }
     }
 
@@ -413,6 +419,19 @@ impl RecordCell {
         self.server.as_ref().map_or(0, |s| s.version)
     }
 
+    /// Zero-allocation warm read of the live typed server baseline, ignoring active overlays.
+    #[inline]
+    pub(crate) fn get_server_typed_fast<E: Entity>(&self) -> Option<Shared<E>> {
+        let srv = self.server.as_ref().filter(|s| !s.deleted)?;
+        let tv = match &srv.payload {
+            RowPayload::Typed(tv) => Some(tv),
+            RowPayload::Fields { typed, .. } => typed.as_ref(),
+        }?;
+        (tv.type_id == TypeId::of::<E>())
+            .then(|| downcast_shared::<E>(&tv.value))
+            .flatten()
+    }
+
     /// Zero-allocation warm read of a typed [`Entity`] if already materialized or directly backed
     /// by a typed server payload with no active overlays.
     #[inline]
@@ -422,21 +441,10 @@ impl RecordCell {
         {
             return downcast_shared::<E>(any);
         }
-        if self.overlays.is_empty()
-            && let Some(ref srv) = self.server
-            && !srv.deleted
-        {
-            let tv = match &srv.payload {
-                RowPayload::Typed(tv) => Some(tv),
-                RowPayload::Fields { typed, .. } => typed.as_ref(),
-            };
-            if let Some(tv) = tv
-                && tv.type_id == TypeId::of::<E>()
-            {
-                return downcast_shared::<E>(&tv.value);
-            }
-        }
-        None
+        self.overlays
+            .is_empty()
+            .then(|| self.get_server_typed_fast::<E>())
+            .flatten()
     }
 
     /// Computes the effective relational [`EntityRow`] by folding field overlays over server truth.

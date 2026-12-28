@@ -6,6 +6,7 @@
 
 mod overlay;
 mod queue;
+mod server_ops;
 mod snapshot;
 pub mod store;
 pub mod table;
