@@ -8,6 +8,7 @@ use naga::{Block, Expression, Function, Handle, Statement, SwitchValue};
 
 use crate::CompileError;
 use crate::emit::clike::expr::ExprWriter;
+use crate::emit::clike::loop_bound::infer_static_loop_bound;
 use crate::emit::clike::types::format_i32_literal;
 use crate::emit::clike::usage::{for_each_expr_child, for_each_stmt_expr};
 use crate::emit::clike::{ClikeDialect, ControlFrame};
@@ -50,8 +51,10 @@ impl<D: ClikeDialect> ExprWriter<'_, '_, D> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn emit_loop(
         &mut self,
+        prev_stmts: &[Statement],
         body: &Block,
         continuing: &Block,
         break_if: Option<Handle<Expression>>,
@@ -69,10 +72,24 @@ impl<D: ClikeDialect> ExprWriter<'_, '_, D> {
         } else {
             !self.ctx.dialect.supports_switch() && block_has_continue_in_switch(body)
         };
+        let in_outer_loop = self.control_stack.iter().any(|f| {
+            matches!(
+                f,
+                ControlFrame::LoopDirect { .. } | ControlFrame::LoopWrapped { .. }
+            )
+        });
+        let bound = infer_static_loop_bound(
+            self.ctx.module,
+            self.func,
+            prev_stmts,
+            body,
+            continuing,
+            in_outer_loop,
+        );
 
         let _ = writeln!(
             out,
-            "{indent}for (int _nv_l{loop_id} = 0; _nv_l{loop_id} < 4096; _nv_l{loop_id}++) {{"
+            "{indent}for (int _nv_l{loop_id} = 0; _nv_l{loop_id} < {bound}; _nv_l{loop_id}++) {{"
         );
         let inner_indent = "    ".repeat(indent_level + 1);
 

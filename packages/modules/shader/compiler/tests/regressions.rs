@@ -502,3 +502,63 @@ fn p2_15_compile_wesl_virtual_rejects_duplicate_normalized_keys() {
         "expected duplicate WESL error, got: {err}"
     );
 }
+
+#[test]
+fn agsl_bounded_for_loops_emit_exact_trip_counts_not_4096() {
+    let wgsl = r#"
+struct U { iResolution: vec2<f32>, uLimit: i32, };
+@group(0) @binding(0) var<uniform> u: U;
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    var acc: f32 = 0.0;
+    // Ascending step 1 inside conditional block (matches raymarching pattern)
+    if (pos.x >= 0.0) {
+        for (var i: i32 = 0; i < 22; i = i + 1) {
+            acc = acc + f32(i) * 0.01;
+            if (acc > 0.5) { break; }
+        }
+    }
+    // Nested loops (re-initialized inner loop var) + step 2 inclusive + descending
+    for (var y: i32 = 0; y <= 6; y = y + 2) {
+        for (var x: i32 = 10; x > 0; x = x - 3) {
+            acc = acc + f32(x + y) * 0.001;
+        }
+    }
+    // Dynamic uniform bound must conservatively keep 4096 cap
+    for (var k: i32 = 0; k < u.uLimit; k = k + 1) {
+        acc = acc + 0.001;
+    }
+    // Induction variable mutated in body must conservatively keep 4096 cap
+    for (var m: i32 = 0; m < 10; m = m + 1) {
+        if (pos.y > 10.0) { m = m - 1; }
+        acc = acc + 0.001;
+    }
+    return vec4<f32>(acc, 0.0, 0.0, 1.0);
+}
+"#;
+    let compiled = compile_wgsl(
+        wgsl,
+        &CompileOptions::new().with_targets(TargetMask::SKSL | TargetMask::GLSL_ES300),
+    )
+    .expect("compile bounded loops");
+    for lang in [ShaderLanguage::Sksl, ShaderLanguage::GlslEs300] {
+        let code = compiled.source.for_language(lang).expect("target code");
+        assert!(
+            code.contains("< 22;"),
+            "{} must emit tight bound `< 22;`:\n{code}",
+            lang.as_str()
+        );
+        assert!(
+            code.contains("< 4;"),
+            "{} must emit tight bound `< 4;` for both `0..=6 step 2` and `10..0 step -3`:\n{code}",
+            lang.as_str()
+        );
+        assert_eq!(
+            code.matches("< 4096;").count(),
+            2,
+            "{} must fall back to 4096 only for the dynamic and body-mutated loops:\n{code}",
+            lang.as_str()
+        );
+    }
+}

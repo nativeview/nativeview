@@ -20,8 +20,8 @@ impl<D: ClikeDialect> ExprWriter<'_, '_, D> {
         out: &mut String,
     ) -> Result<(), CompileError> {
         let indent = "    ".repeat(indent_level);
-        for stmt in block.iter() {
-            self.emit_statement(stmt, indent_level, &indent, out)?;
+        for (idx, stmt) in block.iter().enumerate() {
+            self.emit_statement(stmt, &block[..idx], indent_level, &indent, out)?;
         }
         Ok(())
     }
@@ -29,6 +29,7 @@ impl<D: ClikeDialect> ExprWriter<'_, '_, D> {
     fn emit_statement(
         &mut self,
         stmt: &Statement,
+        prev_stmts: &[Statement],
         indent_level: usize,
         indent: &str,
         out: &mut String,
@@ -91,7 +92,15 @@ impl<D: ClikeDialect> ExprWriter<'_, '_, D> {
                 continuing,
                 break_if,
             } => {
-                self.emit_loop(body, continuing, *break_if, indent_level, indent, out)?;
+                self.emit_loop(
+                    prev_stmts,
+                    body,
+                    continuing,
+                    *break_if,
+                    indent_level,
+                    indent,
+                    out,
+                )?;
             }
             Statement::Break => match self.control_stack.last() {
                 Some(ControlFrame::LoopWrapped { loop_id }) => {
