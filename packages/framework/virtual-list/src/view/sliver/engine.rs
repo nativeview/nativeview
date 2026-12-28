@@ -15,8 +15,8 @@ use crate::sliver::{
     SliverKind, SliverSlice, SliverSliceBuffers, SliverStickyPlacement,
 };
 use crate::view::engine::types::{
-    CallbackCatalog, CallbackSpanProvider, PreparedWindow, ScrollCommand, advance_scroll_seq,
-    resolve_key_index, sanitize_nonneg_f64, step_clock,
+    CallbackCatalog, CallbackSpanProvider, EmittedScrollGuard, PreparedWindow, ScrollCommand,
+    advance_scroll_seq, resolve_key_index, sanitize_nonneg_f64, step_clock,
 };
 use crate::view::sliver::controller::SliverControllerConfig;
 use crate::view::sliver::descriptors::SliverRenderSpec;
@@ -125,7 +125,8 @@ pub(crate) struct SliverEngine {
     pub viewport_cross_px16: Px16,
     pub scroll_px16: Px16Sum,
     pub user_state: UserScrollState,
-    pub last_emitted_scroll: Option<Px16Sum>,
+    pub emitted_scroll: EmittedScrollGuard,
+    pub pending_prev_scroll: Option<Px16Sum>,
     pub(crate) req_seq: u32,
     pub(crate) next_box_keys: Vec<ItemKey>,
     pub mounted_boxes: Vec<(ItemKey, BoxSliverSignals)>,
@@ -137,6 +138,7 @@ pub(crate) struct SliverEngine {
     pub post_dispatch_hook: Option<PostDispatchHookId>,
     pub prepared_window: PreparedWindow,
     pub synthetic_ms: u64,
+    pub pending_raw_now_ms: u64,
     pub sync_count: u64,
 }
 
@@ -161,7 +163,8 @@ impl SliverEngine {
             viewport_cross_px16: Px16::ZERO,
             scroll_px16: Px16Sum::ZERO,
             user_state: UserScrollState::Idle,
-            last_emitted_scroll: None,
+            emitted_scroll: EmittedScrollGuard::default(),
+            pending_prev_scroll: None,
             req_seq: 0,
             next_box_keys: Vec::with_capacity(16),
             mounted_boxes: Vec::with_capacity(16),
@@ -172,6 +175,7 @@ impl SliverEngine {
             post_dispatch_hook: None,
             prepared_window: PreparedWindow::default(),
             synthetic_ms: 0,
+            pending_raw_now_ms: 0,
             sync_count: 0,
         }
     }
@@ -350,42 +354,46 @@ impl SliverEngine {
         }
     }
 
-    pub(crate) fn on_viewport_layout(&mut self, signals: SliverSignals, width: f32, height: f32) {
+    pub(crate) fn jump_to_scroll(&mut self, signals: SliverSignals, target: Px16Sum) {
+        let _ = step_clock(&mut self.synthetic_ms, 0);
+        self.pending_prev_scroll = Some(self.scroll_px16);
+        self.scroll_px16 = target;
+        self.prepared_window.clear();
+        self.sync(signals, true, true);
+    }
+
+    pub(crate) fn on_viewport_layout(
+        &mut self,
+        signals: SliverSignals,
+        width: f32,
+        height: f32,
+        now_ms: u64,
+    ) {
+        self.emitted_scroll.anchor_host_clock(now_ms);
         let (main_px, cross_px) = match self.config.axis {
             Axis::Vertical => (height, width),
             Axis::Horizontal => (width, height),
         };
         let has_main = main_px.is_finite() && main_px > 0.0;
         let has_cross = cross_px.is_finite() && cross_px > 0.0;
-        let new_main = if has_main {
-            Px16::from_f32(main_px)
-        } else {
-            self.viewport_main_px16
-        };
-        let new_cross = if has_cross {
-            Px16::from_f32(cross_px)
-        } else {
-            self.viewport_cross_px16
-        };
+        let new_main = if has_main { Px16::from_f32(main_px) } else { self.viewport_main_px16 };
+        let new_cross = if has_cross { Px16::from_f32(cross_px) } else { self.viewport_cross_px16 };
         let main_changed = has_main && new_main != self.viewport_main_px16;
         let cross_changed = has_cross && new_cross != self.viewport_cross_px16;
         if !main_changed && !cross_changed {
             return;
         }
+        self.pending_raw_now_ms = now_ms;
+        let _ = step_clock(&mut self.synthetic_ms, now_ms);
         let pending_snap = self.pending_mvcp_snap.take().flatten();
-        let snap = if pending_snap.is_some() {
-            pending_snap
-        } else if cross_changed {
-            self.capture_mvcp_if_eligible()
-        } else {
-            None
-        };
+        let snap = if pending_snap.is_some() { pending_snap } else if cross_changed { self.capture_mvcp_if_eligible() } else { None };
         self.viewport_main_px16 = new_main;
         self.viewport_cross_px16 = new_cross;
         self.coordinator.flush_dirty_slivers();
         if cross_changed {
             self.resize_slivers_for_cross_axis(new_cross);
         }
+        self.pending_prev_scroll = Some(self.scroll_px16);
         let emit = self.restore_mvcp(snap);
         self.sync(signals, emit, true);
     }
@@ -410,24 +418,28 @@ impl SliverEngine {
         }
         self.coordinator.flush_dirty_slivers();
         self.prepared_window.clear();
+        self.pending_prev_scroll = Some(self.scroll_px16);
         let emit = self.restore_mvcp(snap);
         self.sync(signals, emit, true);
         true
     }
 
     pub(crate) fn on_host_scroll(&mut self, signals: SliverSignals, offset_px: f64, now_ms: u64) {
+        let raw = if offset_px.is_finite() { offset_px } else { 0.0 };
+        if self.user_state == UserScrollState::Idle {
+            if self.emitted_scroll.check_host_scroll(raw, now_ms, self.synthetic_ms).is_some() {
+                let now = if now_ms > 0 { step_clock(&mut self.synthetic_ms, now_ms) } else { self.synthetic_ms };
+                if self.prepared_window.expire_if_idle(true, now) && self.viewport_main_px16.raw() > 0 {
+                    self.sync(signals, false, false);
+                }
+                return;
+            }
+        } else {
+            self.emitted_scroll.clear();
+        }
         let now = step_clock(&mut self.synthetic_ms, now_ms);
         let expired = self.prepared_window.expire_if_idle(self.user_state == UserScrollState::Idle, now);
-        let next = Px16Sum::from_f64(sanitize_nonneg_f64(offset_px));
-        if self.user_state == UserScrollState::Idle
-            && let Some(emitted) = self.last_emitted_scroll
-            && next.abs_diff(emitted).raw() <= u64::from(Px16::from_px_u32(1).raw())
-        {
-            self.last_emitted_scroll = None;
-            if expired && self.viewport_main_px16.raw() > 0 { self.sync(signals, false, false); }
-            return;
-        }
-        self.last_emitted_scroll = None;
+        let next = Px16Sum::from_f64(sanitize_nonneg_f64(raw));
         if next == self.scroll_px16 && !expired { return; }
         self.scroll_px16 = next;
         self.scrolling = true;
@@ -435,6 +447,7 @@ impl SliverEngine {
     }
 
     pub(crate) fn tick(&mut self, signals: SliverSignals, now_ms: u64) {
+        self.emitted_scroll.anchor_host_clock(now_ms);
         let now = step_clock(&mut self.synthetic_ms, now_ms);
         if self.prepared_window.expire_if_idle(self.user_state == UserScrollState::Idle, now)
             && self.viewport_main_px16.raw() > 0
@@ -444,6 +457,7 @@ impl SliverEngine {
     }
 
     pub(crate) fn on_prepare_rect(&mut self, signals: SliverSignals, x: f32, y: f32, width: f32, height: f32, now_ms: u64) {
+        self.emitted_scroll.anchor_host_clock(now_ms);
         let now = step_clock(&mut self.synthetic_ms, now_ms);
         let next = crate::view::engine::types::extract_prepare_main_visual_range(
             self.config.axis, self.config.direction, x, y, width, height,
@@ -460,17 +474,19 @@ impl SliverEngine {
         emit_scroll_cmd: bool,
         allow_clamp_emit: bool,
     ) {
+        let raw_now_ms = core::mem::take(&mut self.pending_raw_now_ms);
         self.coordinator.flush_dirty_slivers();
         self.pending_measurement = false;
         self.pending_mvcp_snap = None;
         self.sync_count = self.sync_count.wrapping_add(1);
         let total = self.coordinator.total_extent();
         let max_scroll = total.saturating_sub_px16(self.viewport_main_px16);
-        let prev_scroll = self.scroll_px16;
+        let prev_scroll = self.pending_prev_scroll.take().unwrap_or(self.scroll_px16);
+        let pre_clamp = self.scroll_px16;
         self.scroll_px16 = self.scroll_px16.min(max_scroll);
         let clamped = allow_clamp_emit
             && self.viewport_main_px16.raw() > 0
-            && self.scroll_px16 != prev_scroll;
+            && self.scroll_px16 != pre_clamp;
 
         self.sliver_lens_scratch.clear();
         for i in 0..self.coordinator.sliver_count() {
@@ -526,25 +542,18 @@ impl SliverEngine {
 
         let next_cmd = if emit_scroll_cmd || clamped {
             self.req_seq = advance_scroll_seq(self.req_seq);
-            self.last_emitted_scroll = Some(self.scroll_px16);
+            self.emitted_scroll.record(prev_scroll, self.scroll_px16, raw_now_ms, self.synthetic_ms);
             let target = self.scroll_px16.to_f32();
             match self.config.axis {
-                Axis::Vertical => ScrollCommand {
-                    req_x: None,
-                    req_y: Some(target),
+                Axis::Vertical => ScrollCommand { req_x: None, req_y: Some(target), seq: self.req_seq },
+                Axis::Horizontal => ScrollCommand {
+                    req_x: Some(match self.config.direction {
+                        InlineDirection::Ltr => target,
+                        InlineDirection::Rtl => if target > 0.0 { -target } else { 0.0 },
+                    }),
+                    req_y: None,
                     seq: self.req_seq,
                 },
-                Axis::Horizontal => {
-                    let signed = match self.config.direction {
-                        InlineDirection::Ltr => target,
-                        InlineDirection::Rtl => -target,
-                    };
-                    ScrollCommand {
-                        req_x: Some(signed),
-                        req_y: None,
-                        seq: self.req_seq,
-                    }
-                }
             }
         } else {
             untrack(|| signals.scroll_cmd.get())

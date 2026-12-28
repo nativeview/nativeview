@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 4A — Multi-Split Bundle Isolation, `EmittedScrollGuard` & `VirtualGrid2D` RTL, Callsite Child Scopes & Shared Chrome CDP
+
+- **Multi-split bundle isolation (`packages/tools/web-pack`, `packages/backends/web-runtime`)**: isolated every WASM and JS split bundle inside `document.__nvHost._bundles` via shared `HOST_SPLIT_PREAMBLE_JS` / `HOST_SPLIT_DISPATCHER_JS`, per-bundle `nvSelfBundleId(host)` scoping, `new Map` chunk/SRI registries (hardened for `"__proto__"` chunk IDs), `readyTargets` parity across unscoped calls, `sharedTask` rejection handling, boot-failure bundle cleanup, and `js_string_literal` escaping — verified with live Node.js WASM+WASM, JS+JS, and mixed WASM+JS multi-bundle suites.
+- **`EmittedScrollGuard` & `VirtualGrid2D` RTL (`packages/framework/virtual-list`)**: added per-record host-clock-anchored `EmittedScrollGuard` / `EmittedScrollGuard2D` (`ClockOrigin::{Unanchored, AnchoredFromPrior, Host}`, 120 ms TTL, negative bounce bypass, `UserScrollState::Idle` gating, RTL `+0.0`) across 1D lists/grids, `VirtualGrid2D`, and `SliverScrollView` so resize-coupled pre-resize snapshots never clobber MVCP scroll state and post-idle programmatic echoes never falsely expire (`128/128` tests).
+- **Callsite-derived child scopes & unified Chrome CDP harness (`packages/core/reactive`, `scripts/e2e/chrome_cdp.mjs`, `examples/nativeview-docs-site/e2e`)**: verified callsite-derived child scope stability with interleaved keyed/repeated-callsite tests, wired `stopChrome` across docs-site runners, and hardened `chrome_cdp.mjs` (`spawn` cleanup, WebSocket connect timeout, HTTP status checks; `15/15` live Chrome CDP tests, `357/357` Rust tests, `clippy -D warnings` clean).
+
+---
+
 ## Wave 4C — Fullstack HTTP Controls, Multi-Tenant Security, SSR `<head>` & Zero-Alloc SPA Title Sync
 
 - **Fullstack HTTP response controls, multi-tenant security & telemetry (`packages/framework/server`)**: split `ResponseEdits` into replace (`set_headers`) and append (`append_headers`) maps preserving pre-existing `Link`/`Vary`/`Set-Cookie` headers while rejecting reserved framing/connection/`host` headers and CRLF/NUL injection; added combined static+dynamic `CorsPolicy::with_dynamic` / `CsrfPolicy::with_dynamic` + `CsrfPolicy::allows_same_site()`, stack-buffered `build_session_cookie` domain lowercasing, safe multi-line `SseEvent` framing, and double-unwind-safe `ServerConfig::on_request_start` / `on_request_end` duration telemetry (`RequestMetrics`).

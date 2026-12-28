@@ -7,14 +7,23 @@ use nativeview_view::{
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(inline_js = r#"
+function nvSelfBundleId(host) {
+  const u = typeof import.meta !== "undefined" ? import.meta.url : undefined;
+  return u && host?._bundles instanceof Map && host._bundles.has(u) ? u : undefined;
+}
+
 export function nvLoadSplitChunk(hostKey, loaderKey, chunkId) {
   const message = (err) => String(err && err.message ? err.message : err);
   try {
     const host = typeof document === "undefined" ? undefined : document[hostKey];
     const load = host?.[loaderKey];
-    if (typeof load === "function") return Promise.resolve(load.call(host, chunkId)).catch(
-      (err) => { throw message(err); }
-    );
+    if (typeof load === "function") {
+      const bundleId = nvSelfBundleId(host);
+      const call = bundleId !== undefined
+        ? load.call(host, chunkId, bundleId)
+        : load.call(host, chunkId);
+      return Promise.resolve(call).catch((err) => { throw message(err); });
+    }
   } catch (err) {
     return Promise.reject(message(err));
   }
@@ -24,15 +33,25 @@ export function nvPrefetchSplitChunk(hostKey, prefetchKey, chunkId) {
   try {
     const host = typeof document === "undefined" ? undefined : document[hostKey];
     const prefetch = host?.[prefetchKey];
-    if (typeof prefetch === "function") prefetch.call(host, chunkId);
+    if (typeof prefetch === "function") {
+      const bundleId = nvSelfBundleId(host);
+      if (bundleId !== undefined) prefetch.call(host, chunkId, bundleId);
+      else prefetch.call(host, chunkId);
+    }
   } catch {}
 }
 
 export function nvIsSplitChunkLoaded(hostKey, chunkId) {
   try {
     const host = typeof document === "undefined" ? undefined : document[hostKey];
-    // Without a chunk loader the bundle was not split, so every split view is already in it.
-    return typeof host?.isChunkLoaded === "function" ? Boolean(host.isChunkLoaded(chunkId)) : true;
+    if (typeof host?.isChunkLoaded !== "function") return true;
+    // Scope to this bundle when registered so sibling bundles with colliding chunk IDs never interfere.
+    const bundleId = nvSelfBundleId(host);
+    return Boolean(
+      bundleId !== undefined
+        ? host.isChunkLoaded(chunkId, bundleId)
+        : host.isChunkLoaded(chunkId)
+    );
   } catch {
     return false;
   }

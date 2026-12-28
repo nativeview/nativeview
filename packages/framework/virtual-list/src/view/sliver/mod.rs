@@ -47,8 +47,8 @@ fn apply_overrides(ctrl: SliverController, axis: Axis, main: Option<f32>, cross:
     let c = pos_finite(cross).unwrap_or(0.0);
     if m > 0.0 || c > 0.0 {
         match axis {
-            Axis::Vertical => ctrl.on_viewport_layout(c, m),
-            Axis::Horizontal => ctrl.on_viewport_layout(m, c),
+            Axis::Vertical => ctrl.on_viewport_layout(c, m, 0),
+            Axis::Horizontal => ctrl.on_viewport_layout(m, c, 0),
         }
     }
 }
@@ -269,7 +269,8 @@ pub fn SliverScrollView(
                     Axis::Horizontal => h = c,
                 }
             }
-            ctrl.on_viewport_layout(w, h);
+            let now_ms = ev.timestamp().0 / 1_000;
+            ctrl.on_viewport_layout(w, h, now_ms);
         })
         .on_scroll(move |cx| {
             let ev = cx.event();

@@ -493,3 +493,109 @@ fn rtl_grid2d_compute_visible_and_compute_window_are_zero_alloc() {
         "RTL Grid2DLayout::compute_window + compute_visible must perform 0 heap allocations, got {stats:?}"
     );
 }
+
+#[test]
+fn rtl_grid2d_scroll_target_for_cell_variable_widths_edge_clamping_and_zero_overflow() {
+    let mut grid = Grid2DLayout::new(
+        10,
+        8,
+        Grid2DConfig {
+            default_row_height_px16: Px16::from_px_u32(32),
+            default_col_width_px16: Px16::from_px_u32(100),
+            col_gap_px16: Px16::from_px_u32(8),
+            padding_left_px16: Px16::from_px_u32(12),
+            padding_right_px16: Px16::from_px_u32(16),
+            frozen_rows: 1,
+            frozen_cols: 1,
+            direction: InlineDirection::Rtl,
+            ..Grid2DConfig::default()
+        },
+    );
+    grid.set_col_width(0, Px16::from_px_u32(90));
+    grid.set_col_width(2, Px16::from_px_u32(140));
+    grid.set_col_width(5, Px16::from_px_u32(180));
+    grid.set_col_width(7, Px16::from_px_u32(130));
+
+    let total_w = grid.total_width();
+    let vp_w = Px16::from_px_u32(360);
+    let vp_h = Px16::from_px_u32(200);
+    let max_scroll_x = total_w.saturating_sub_px16(vp_w);
+
+    // 1. Variable-width col 5 aligned Start clears frozen col 0 + its trailing gap (8px).
+    let (tx_start, _) = grid
+        .scroll_target_for_cell(
+            3,
+            5,
+            ScrollAlign::Start,
+            ScrollAlign::Start,
+            vp_w,
+            vp_h,
+            Px16Sum::ZERO,
+            Px16Sum::ZERO,
+        )
+        .unwrap();
+    let c5 = grid.cell_rect(CellCoord::new(3, 5), tx_start, Px16Sum::ZERO).unwrap();
+    let fc0 = grid.cell_rect(CellCoord::new(3, 0), tx_start, Px16Sum::ZERO).unwrap();
+    assert_eq!(
+        c5.right_px16().saturating_add_px16(grid.config().col_gap_px16),
+        fc0.pinned_x_px16,
+        "variable-width RTL Start alignment must place col 5 exactly col_gap left of frozen col 0"
+    );
+
+    // 2. Last column (col 7) clamps cleanly to `max_scroll_x` on both Start and End.
+    let (tx_last_start, _) = grid
+        .scroll_target_for_cell(
+            3,
+            7,
+            ScrollAlign::Start,
+            ScrollAlign::Start,
+            vp_w,
+            vp_h,
+            Px16Sum::ZERO,
+            Px16Sum::ZERO,
+        )
+        .unwrap();
+    let (tx_last_end, _) = grid
+        .scroll_target_for_cell(
+            3,
+            7,
+            ScrollAlign::End,
+            ScrollAlign::Start,
+            vp_w,
+            vp_h,
+            Px16Sum::ZERO,
+            Px16Sum::ZERO,
+        )
+        .unwrap();
+    assert!(tx_last_start <= max_scroll_x);
+    assert!(tx_last_end <= max_scroll_x);
+
+    // 3. Zero-overflow (viewport wider than total_width): scroll target clamps to 0 for every col.
+    let wide_vp_w = Px16::from_px_u32(2000);
+    for col in 0..grid.col_count() {
+        for align in [
+            ScrollAlign::Start,
+            ScrollAlign::Center,
+            ScrollAlign::End,
+            ScrollAlign::Nearest,
+        ] {
+            let (tx, _) = grid
+                .scroll_target_for_cell(
+                    2,
+                    col,
+                    align,
+                    ScrollAlign::Nearest,
+                    wide_vp_w,
+                    vp_h,
+                    Px16Sum::ZERO,
+                    Px16Sum::ZERO,
+                )
+                .unwrap();
+            assert_eq!(
+                tx,
+                Px16Sum::ZERO,
+                "zero-overflow RTL scroll_target_for_cell(col={col}, {align:?}) must clamp to 0"
+            );
+        }
+    }
+}

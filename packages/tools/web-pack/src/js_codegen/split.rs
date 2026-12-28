@@ -345,29 +345,32 @@ pub fn pack_js_fallback_from_split_dir(
     Ok(JsFallbackAssets { shim, app, shared, chunks })
 }
 
-/// Renders the self-contained ES module snippet that installs the unified
+/// Renders the self-contained ES module snippet that installs the unified per-bundle
 /// `document.__nvHost.{loadChunk, prefetchChunk, isChunkLoaded}` API (with `globalThis.__nvHost`
-/// fallback for Node.js/Workers) for lazy ES module chunks, using `await import(new URL(rel, import.meta.url).href)`
-/// with concurrent-load deduplication and browser `<link rel="modulepreload" integrity="...">` SRI.
+/// fallback for Node.js/Workers) for lazy ES module chunks, using
+/// `await import(new URL(rel, baseUrl).href)` with concurrent-load deduplication and
+/// browser `<link rel="modulepreload" integrity="...">` SRI.
 #[must_use]
 pub fn render_js_chunk_loader_js(
     chunk_filenames: &BTreeMap<String, String>,
     chunk_sri: &BTreeMap<String, String>,
 ) -> String {
-    let chunks_json = serde_json::to_string(chunk_filenames).unwrap_or_else(|_| "{}".to_owned());
-    let sri_json = serde_json::to_string(chunk_sri).unwrap_or_else(|_| "{}".to_owned());
+    let chunks_entries_json =
+        crate::wasm_split::runtime_js::encode_js_map_entries(chunk_filenames);
+    let sri_entries_json = crate::wasm_split::runtime_js::encode_js_map_entries(chunk_sri);
+    let preamble = crate::wasm_split::runtime_js::HOST_SPLIT_PREAMBLE_JS;
+    let dispatcher = crate::wasm_split::runtime_js::HOST_SPLIT_DISPATCHER_JS;
     format!(
         r#"const __nvInstallJsChunks = () => {{
-  const r = typeof document !== "undefined" ? document : globalThis;
-  const h = (r.__nvHost = r.__nvHost || {{}});
-  const chunks = {chunks_json};
-  const sri = {sri_json};
-  const loaded = (h._loadedChunks = h._loadedChunks instanceof Set ? h._loadedChunks : new Set());
+{preamble}
+  const {{ host: h, bundles, baseUrl, bundleId }} =
+    __nvInitSplitBundle(typeof import.meta !== "undefined" ? import.meta.url : "");
+  const chunks = new Map({chunks_entries_json});
+  const sri = new Map({sri_entries_json});
+  const loaded = new Set();
   const inFlight = new Map();
   const primed = new Set();
-  h._jsChunks = Object.assign(h._jsChunks || {{}}, chunks);
-  h._jsChunkSri = Object.assign(h._jsChunkSri || {{}}, sri);
-  h.isChunkLoaded = (id) => loaded.has(id);
+  const resolveUrl = (rel) => (baseUrl ? new URL(rel, baseUrl).href : new URL(rel).href);
   const primeLink = (url, integrity) => {{
     if (typeof document === "undefined" || !integrity || primed.has(url)) return;
     primed.add(url);
@@ -378,29 +381,40 @@ pub fn render_js_chunk_loader_js(
     link.crossOrigin = "anonymous";
     document.head.appendChild(link);
   }};
-  h.prefetchChunk = (id) => {{
-    if (loaded.has(id) || inFlight.has(id)) return;
-    const rel = h._jsChunks[id];
-    if (!rel) return;
-    primeLink(new URL(rel, import.meta.url).href, h._jsChunkSri?.[id]);
+  const b = {{
+    id: bundleId,
+    kind: "js",
+    baseUrl,
+    _jsChunks: chunks,
+    _jsChunkSri: sri,
+    _loadedChunks: loaded,
+    hasChunk: (id) => chunks.has(id),
+    isChunkLoaded: (id) => loaded.has(id),
+    prefetchChunk: (id) => {{
+      if (loaded.has(id) || inFlight.has(id) || !chunks.has(id)) return;
+      primeLink(resolveUrl(chunks.get(id)), sri.get(id));
+    }},
+    loadChunk: (id) => {{
+      if (loaded.has(id)) return Promise.resolve();
+      const pending = inFlight.get(id);
+      if (pending) return pending;
+      const rel = chunks.get(id);
+      if (rel === undefined) return Promise.reject(new Error(`unknown JS split chunk: ${{id}}`));
+      const url = resolveUrl(rel);
+      primeLink(url, sri.get(id));
+      const task = import(url).then(() => {{
+        loaded.add(id);
+      }}).finally(() => {{
+        inFlight.delete(id);
+      }});
+      inFlight.set(id, task);
+      return task;
+    }},
   }};
-  h.loadChunk = (id) => {{
-    if (loaded.has(id)) return Promise.resolve();
-    const pending = inFlight.get(id);
-    if (pending) return pending;
-    const rel = h._jsChunks[id];
-    if (!rel) return Promise.reject(new Error(`unknown JS split chunk: ${{id}}`));
-    const url = new URL(rel, import.meta.url).href;
-    primeLink(url, h._jsChunkSri?.[id]);
-    const task = import(url).then(() => {{
-      loaded.add(id);
-    }}).finally(() => {{
-      inFlight.delete(id);
-    }});
-    inFlight.set(id, task);
-    return task;
-  }};
-  return h;
+  bundles.set(bundleId, b);
+{dispatcher}
+  __nvEnsureHostDispatch(h);
+  return {{ h, b }};
 }};
 "#
     )

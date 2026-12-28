@@ -36,7 +36,9 @@ fn lazy_web_systems_and_direct_ops_register_on_split_mount_same_frame() {
         header: DirectOpsHeader,
         host_ctx: *mut core::ffi::c_void,
     }
+    // SAFETY: `DummyOps` stores only a plain header and a null test pointer.
     unsafe impl Send for DummyOps {}
+    // SAFETY: `DummyOps` is never mutated after construction in this test.
     unsafe impl Sync for DummyOps {}
     unsafe fn noop_drop(_: *mut core::ffi::c_void) {}
 
@@ -56,6 +58,7 @@ fn lazy_web_systems_and_direct_ops_register_on_split_mount_same_frame() {
     let resolved = WebDirectState::from_env(env).expect("resolve live state from env");
     let iface = InterfaceId(9099);
     let hash = 0x1234_5678_9abc_def0;
+    // SAFETY: `DummyOps` starts with a matching `DirectOpsHeader` and `noop_drop` is a valid no-op destructor for null `host_ctx`.
     let ops = unsafe {
         OwnedHostOps::new(
             DummyOps {
@@ -77,6 +80,7 @@ fn lazy_web_systems_and_direct_ops_register_on_split_mount_same_frame() {
     resolved.register_op(Box::new(ops));
     resolved.retain_guard(Box::new(GuardRecorder(Arc::clone(&events))));
 
+    // SAFETY: `env` was created from live `state` and `DummyOps` matches the registered `iface`/`hash` size.
     let ptr = unsafe {
         (env.get_host_ops.unwrap())(env.env_ctx, iface, hash, core::mem::size_of::<DummyOps>())
     };

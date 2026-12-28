@@ -180,6 +180,7 @@ pub(crate) fn expand_overscan_with_prepared_window(
 pub(crate) struct PendingMeasurement {
     pub trigger: ReconcileTrigger,
     pub now_ms: u64,
+    pub raw_now_ms: u64,
 }
 
 /// Visual spacer and total-extent snapshot consumed by `FlowSpacers`, `PositionedCanvas`,
@@ -198,6 +199,8 @@ pub(crate) struct ScrollCommand {
     pub req_y: Option<f32>,
     pub seq: u32,
 }
+
+pub(crate) use super::scroll_guard::{EmittedScrollGuard, EmittedScrollGuard2D};
 
 /// Initial geometry snapshot read when a slot mounts.
 #[derive(Clone, Copy, Debug)]

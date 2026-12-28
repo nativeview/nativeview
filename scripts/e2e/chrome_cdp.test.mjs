@@ -10,10 +10,13 @@ import {
   buildChromeArgs,
   capturePng,
   collectPageErrors,
+  connectBrowser,
   connectFirstPage,
+  createPageTarget,
   evalJs,
   findChromeBinary,
   launchHeadlessChrome,
+  listTargets,
   navigateAndWait,
   pollUntil,
   setViewport,
@@ -287,6 +290,30 @@ describe("CdpClient protocol routing", () => {
     await assert.rejects(client.send("After.close"), /WebSocket not open/);
   });
 
+  it("rejects connect() on WebSocket handshake timeout and checks HTTP status in target helpers", async () => {
+    const client = new CdpClient("ws://127.0.0.1:9222/devtools/page/hung", {
+      WebSocketImpl: FakeWebSocket,
+      connectTimeoutMs: 30,
+    });
+    await assert.rejects(client.connect(), /handshake timed out after 30ms/);
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 502,
+      json: async () => {
+        throw new Error("must not call json() on non-OK HTTP response");
+      },
+    });
+    try {
+      await assert.rejects(listTargets(9222), /CDP HTTP 502/);
+      await assert.rejects(createPageTarget(9222), /CDP HTTP 502/);
+      await assert.rejects(connectBrowser(9222), /CDP HTTP 502/);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
   it("polls conditions cleanly with pollUntil", async () => {
     let attempts = 0;
     const val = await pollUntil(
@@ -361,6 +388,7 @@ describe("harness wrapper exports parity", () => {
       "findChromeBinary",
       "startStaticServer",
       "launchHeadlessChrome",
+      "stopChrome",
       "CdpSession",
       "assert",
       "createPageCdp",
@@ -398,13 +426,23 @@ describe("harness wrapper exports parity", () => {
 });
 
 describe("headless Chrome live lifecycle", () => {
-  it("cleans up temp profile and tracking when spawning a missing binary fails", async () => {
+  it("cleans up temp profile and tracking when spawning a missing or invalid binary fails", async () => {
     const before = _activeChromeCount();
     await assert.rejects(
       launchHeadlessChrome("/nonexistent/nv-missing-chrome-bin", { timeoutMs: 2000 }),
       /Failed to spawn Chrome/
     );
     assert.equal(_activeChromeCount(), before);
+
+    // Synchronous spawn throw (NUL byte in path) must also delete the ephemeral profile directory.
+    const prefix = `nv-cdp-sync-throw-${process.pid}-`;
+    await assert.rejects(
+      launchHeadlessChrome("/bad\0bin", { profilePrefix: prefix, timeoutMs: 2000 }),
+      /Failed to spawn Chrome/
+    );
+    assert.equal(_activeChromeCount(), before);
+    const leaked = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith(prefix));
+    assert.deepEqual(leaked, [], "synchronous spawn failure must not leak temp userDataDir");
   });
 
   it("launches headless Chrome with custom flags, evaluates JS, captures PNG, and shuts down cleanly", async (t) => {

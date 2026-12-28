@@ -209,7 +209,14 @@ export function launchHeadlessChrome(chromeBin, optionsOrExtraArgs = {}) {
   return new Promise((resolve, reject) => {
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), profilePrefix));
     const args = buildChromeArgs({ ...argOptions, userDataDir });
-    const proc = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let proc;
+    try {
+      proc = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
+    } catch (err) {
+      try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+      reject(new Error(`Failed to spawn Chrome (${bin}): ${err.message}`));
+      return;
+    }
     const entry = { proc, userDataDir, exited: false };
     registerChrome(entry);
 
@@ -315,6 +322,7 @@ export class CdpClient {
   constructor(wsUrl, options = {}) {
     this.wsUrl = wsUrl;
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? 30_000;
+    this.connectTimeoutMs = options.connectTimeoutMs ?? this.defaultTimeoutMs;
     this._WebSocket = options.WebSocketImpl ?? globalThis.WebSocket;
     this.nextId = 1;
     this.pending = new Map();
@@ -330,7 +338,7 @@ export class CdpClient {
     this.pending.clear();
   }
 
-  async connect() {
+  async connect(timeoutMs = this.connectTimeoutMs) {
     if (typeof this._WebSocket !== "function") {
       throw new Error("Node global WebSocket is required (Node 22+).");
     }
@@ -339,19 +347,35 @@ export class CdpClient {
       this.ws = ws;
       let opened = false;
       let settled = false;
+      let timer = null;
+      const finish = (err) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) { clearTimeout(timer); timer = null; }
+        if (err) reject(err);
+        else resolve();
+      };
+      if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
+        timer = setTimeout(() => {
+          const msg = `CDP WebSocket handshake timed out after ${timeoutMs}ms`;
+          this._rejectAll(msg);
+          finish(new Error(msg));
+          try { ws.close(); } catch {}
+        }, timeoutMs);
+      }
       ws.addEventListener("open", () => {
         opened = true;
-        if (!settled) { settled = true; resolve(); }
+        finish(null);
       });
       ws.addEventListener("error", (ev) => {
         const msg = `CDP WebSocket error: ${ev?.message || "unknown"}`;
         this._rejectAll(msg);
-        if (!settled) { settled = true; reject(new Error(msg)); }
+        finish(new Error(msg));
       });
       ws.addEventListener("close", (ev) => {
         const reason = `CDP WebSocket closed (${ev?.code ?? "unknown"})`;
         this._rejectAll(reason);
-        if (!opened && !settled) { settled = true; reject(new Error(reason)); }
+        if (!opened) finish(new Error(reason));
       });
       ws.addEventListener("message", (ev) => {
         const msg = JSON.parse(typeof ev.data === "string" ? ev.data : String(ev.data));
@@ -570,15 +594,22 @@ function resolveDebugPort(chromeOrPort) {
   return port;
 }
 
+async function fetchCdpJson(url, options) {
+  const res = await fetch(url, options);
+  if (!res.ok) {
+    throw new Error(`CDP HTTP ${res.status} for ${url}`);
+  }
+  return res.json();
+}
+
 export async function listTargets(debugPort) {
-  return (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
+  return fetchCdpJson(`http://127.0.0.1:${debugPort}/json/list`);
 }
 
 export async function createPageTarget(debugPort, url = "about:blank") {
-  const res = await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(url)}`, {
+  return fetchCdpJson(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(url)}`, {
     method: "PUT",
   });
-  return res.json();
 }
 
 export async function waitForTarget(debugPort, targetId, timeoutMs = 8_000, intervalMs = 50) {
@@ -606,7 +637,7 @@ export async function connectBrowser(chromeOrPort, options = {}) {
   let wsUrl = typeof chromeOrPort === "object" ? chromeOrPort?.browserWsUrl : null;
   if (!wsUrl) {
     const debugPort = resolveDebugPort(chromeOrPort);
-    const versionInfo = await (await fetch(`http://127.0.0.1:${debugPort}/json/version`)).json();
+    const versionInfo = await fetchCdpJson(`http://127.0.0.1:${debugPort}/json/version`);
     wsUrl = versionInfo.webSocketDebuggerUrl;
   }
   if (!wsUrl) throw new Error("No browser WebSocket debugger URL found");

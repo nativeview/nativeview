@@ -364,6 +364,7 @@ const UA_FIREFOX_IOS: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac O
 const UA_DESKTOP26: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Safari/605.1.15";
 const UA_DESKTOP_CHROME: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36";
 
+#[allow(clippy::too_many_arguments)]
 fn safari_input(
     ua: &'static str,
     w: f32,

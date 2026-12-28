@@ -18,6 +18,7 @@ import {
   launchHeadlessChrome,
   parseArgs,
   startStaticServer,
+  stopChrome,
 } from "./suites/harness.mjs";
 
 const ROUTE = "/docs/modules/camera";
@@ -141,7 +142,7 @@ async function eachCase(chromeArgs, fn) {
       for (const theme of ["light", "dark"]) await fn(chrome.debugPort, theme, viewport);
     }
   } finally {
-    try { chrome.proc.kill("SIGKILL"); } catch {}
+    await stopChrome(chrome);
   }
 }
 

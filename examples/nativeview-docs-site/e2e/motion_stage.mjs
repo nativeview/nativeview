@@ -13,6 +13,7 @@ import {
   launchHeadlessChrome,
   parseArgs,
   startStaticServer,
+  stopChrome,
 } from "./suites/harness.mjs";
 import { realClick } from "./pass2.mjs";
 
@@ -188,8 +189,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   try {
     await runMotionStageScenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
   } finally {
-    try { chrome.proc.kill("SIGTERM"); } catch {}
-    try { fs.rmSync(chrome.userDataDir, { recursive: true, force: true }); } catch {}
+    await stopChrome(chrome);
     server.close();
   }
 }

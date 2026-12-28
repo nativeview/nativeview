@@ -66,6 +66,7 @@ impl VirtualListController {
 
     pub(crate) fn on_viewport_layout(self, width: f32, height: f32, now_ms: u64) {
         let deferred = self.engine.with_mut(|eng| {
+            eng.emitted_scroll.anchor_host_clock(now_ms);
             let (mut main_px, cross_px) = match eng.layout.axis() {
                 Axis::Vertical => (height, width),
                 Axis::Horizontal => (width, height),
@@ -131,7 +132,6 @@ impl VirtualListController {
 
     pub(crate) fn on_host_scroll(self, visual_offset_px: f64, now_ms: u64) {
         let deferred = self.engine.with_mut(|eng| {
-            let now = eng.now_or_step(now_ms);
             let raw_px = if visual_offset_px.is_finite() {
                 visual_offset_px
             } else {
@@ -144,13 +144,16 @@ impl VirtualListController {
             } else {
                 raw_px
             };
-            if eng.anchor.session().user_state == UserScrollState::Idle
-                && let Some(emitted) = eng.last_emitted_visual_scroll
-            {
-                let cur_vis = Px16Sum::from_f64(signed_px.max(0.0));
-                if cur_vis.abs_diff(emitted).raw() <= u64::from(Px16::from_px_u32(1).raw()) {
-                    eng.last_emitted_visual_scroll = None;
-                    if eng.anchor.reveal_phase() == RevealPhase::Settling {
+            if eng.anchor.session().user_state == UserScrollState::Idle {
+                if let Some(matched_target) = eng
+                    .emitted_scroll
+                    .check_host_scroll(signed_px, now_ms, eng.synthetic_ms)
+                {
+                    if now_ms > 0 {
+                        eng.synthetic_ms = eng.synthetic_ms.max(now_ms);
+                    }
+                    if matched_target && eng.anchor.reveal_phase() == RevealPhase::Settling {
+                        let now = eng.now_or_step(now_ms);
                         return eng.reconcile_and_sync(
                             self.signals,
                             ReconcileTrigger::Tick,
@@ -160,8 +163,10 @@ impl VirtualListController {
                     }
                     return Default::default();
                 }
+            } else {
+                eng.emitted_scroll.clear();
             }
-            eng.last_emitted_visual_scroll = None;
+            let now = eng.now_or_step(now_ms);
             eng.last_scroll_ms = now;
 
             let logical_signed_px16 = if signed_px < 0.0 {
@@ -238,6 +243,8 @@ impl VirtualListController {
             let Some(pending) = eng.pending_measurement.take() else {
                 return Default::default();
             };
+            eng.pending_raw_now_ms = pending.raw_now_ms;
+            eng.emitted_scroll.anchor_host_clock(pending.raw_now_ms);
             eng.reconcile_and_sync(self.signals, pending.trigger, pending.now_ms, false)
         });
         deferred.flush();
@@ -302,9 +309,14 @@ impl VirtualListController {
                             pending.trigger = ReconcileTrigger::Measurement;
                         }
                         pending.now_ms = pending.now_ms.max(now);
+                        pending.raw_now_ms = pending.raw_now_ms.max(now_ms);
                     }
                     None => {
-                        eng.pending_measurement = Some(PendingMeasurement { trigger, now_ms: now });
+                        eng.pending_measurement = Some(PendingMeasurement {
+                            trigger,
+                            now_ms: now,
+                            raw_now_ms: now_ms,
+                        });
                     }
                 }
                 return Default::default();

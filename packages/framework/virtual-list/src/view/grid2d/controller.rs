@@ -13,7 +13,7 @@ use crate::layout::{
 use crate::px::{Px16, Px16Sum};
 use crate::recycle::SlotId;
 use crate::view::hold::PlacedSpan;
-use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64};
+use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64, step_clock};
 use crate::view::grid2d::engine::{CellBand, CellSignals, Grid2DEngine, Grid2DSignals};
 use crate::view::rendering::{RowContent, ScrollEdge};
 
@@ -250,6 +250,8 @@ impl VirtualGrid2DController {
             ) else {
                 return;
             };
+            let _ = step_clock(&mut eng.synthetic_ms, 0);
+            eng.pending_prev_scroll = Some((eng.scroll_x_px16, eng.scroll_y_px16));
             eng.scroll_x_px16 = tx;
             eng.scroll_y_px16 = ty;
             eng.clear_prepared_windows();
@@ -260,6 +262,8 @@ impl VirtualGrid2DController {
     /// Programmatically jumps to logical `(x, y)` scroll offsets, clamped to scrollable bounds.
     pub fn scroll_to_offset(self, x: f64, y: f64) {
         self.engine.with_mut(|eng| {
+            let _ = step_clock(&mut eng.synthetic_ms, 0);
+            eng.pending_prev_scroll = Some((eng.scroll_x_px16, eng.scroll_y_px16));
             eng.scroll_x_px16 = Px16Sum::from_f64(sanitize_nonneg_f64(x));
             eng.scroll_y_px16 = Px16Sum::from_f64(sanitize_nonneg_f64(y));
             eng.clear_prepared_windows();
@@ -486,12 +490,22 @@ impl VirtualGrid2DController {
     }
 
     pub(crate) fn on_viewport_layout(self, width: f32, height: f32) -> Option<(f32, f32)> {
+        self.on_viewport_layout_at(width, height, 0)
+    }
+
+    pub(crate) fn on_viewport_layout_at(
+        self,
+        width: f32,
+        height: f32,
+        now_ms: u64,
+    ) -> Option<(f32, f32)> {
         let has_w = width.is_finite() && width > 0.0;
         let has_h = height.is_finite() && height > 0.0;
         if !has_w && !has_h {
             return None;
         }
         self.engine.with_mut(|eng| {
+            eng.emitted_scroll.anchor_host_clock(now_ms);
             let nw = if has_w {
                 Px16::from_f32(width)
             } else {
@@ -505,6 +519,8 @@ impl VirtualGrid2DController {
             if nw == eng.viewport_width_px16 && nh == eng.viewport_height_px16 {
                 return None;
             }
+            eng.pending_raw_now_ms = now_ms;
+            let _ = step_clock(&mut eng.synthetic_ms, now_ms);
             eng.viewport_width_px16 = nw;
             eng.viewport_height_px16 = nh;
             eng.sync(self.signals, false, true);

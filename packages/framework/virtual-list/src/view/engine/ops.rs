@@ -21,8 +21,8 @@ use crate::sticky::{StickyHeaderEngine, StickyHeaderPlacement, StickySpec};
 use crate::view::config::VirtualListControllerConfig;
 use crate::view::engine::types::{
     CallbackCatalog, CallbackSpanProvider, ControllerCallbacks, ControllerSignals,
-    DeferredCallbacks, PendingMeasurement, PreparedWindow, ScrollCommand, advance_scroll_seq,
-    resolve_key_index, step_clock,
+    DeferredCallbacks, EmittedScrollGuard, PendingMeasurement, PreparedWindow, ScrollCommand,
+    advance_scroll_seq, resolve_key_index, step_clock,
 };
 use crate::view::recycled::SlotSignals;
 use crate::view::slot::SlotSet;
@@ -50,8 +50,10 @@ pub(crate) struct ControllerEngine {
     pub text_scale_q: u16,
     pub last_scroll_ms: u64,
     pub synthetic_ms: u64,
+    pub pending_raw_now_ms: u64,
     pub drag_moved_since_down: bool,
-    pub last_emitted_visual_scroll: Option<Px16Sum>,
+    pub emitted_scroll: EmittedScrollGuard,
+    pub pending_prev_visual: Option<Px16Sum>,
     pub last_emitted_prefetch: Range<usize>,
     pub req_seq: u32,
     pub callbacks: ControllerCallbacks,
@@ -115,8 +117,10 @@ impl ControllerEngine {
             text_scale_q: 100,
             last_scroll_ms: 0,
             synthetic_ms: 0,
+            pending_raw_now_ms: 0,
             drag_moved_since_down: false,
-            last_emitted_visual_scroll: None,
+            emitted_scroll: EmittedScrollGuard::default(),
+            pending_prev_visual: None,
             last_emitted_prefetch: 0..0,
             req_seq: 0,
             callbacks: ControllerCallbacks::default(),
@@ -155,6 +159,8 @@ impl ControllerEngine {
 
     #[inline]
     pub(crate) fn now_or_step(&mut self, now_ms: u64) -> u64 {
+        self.pending_raw_now_ms = now_ms;
+        self.emitted_scroll.anchor_host_clock(now_ms);
         step_clock(&mut self.synthetic_ms, now_ms)
     }
 
@@ -209,11 +215,7 @@ impl ControllerEngine {
     pub(crate) fn update_viewport(&mut self, main_px: f32, cross_px: f32) -> (bool, bool) {
         let new_main = Px16::from_f32(main_px);
         let has_cross = cross_px.is_finite() && cross_px > 0.0;
-        let new_cross = if has_cross {
-            Px16::from_f32(cross_px)
-        } else {
-            self.viewport_cross_px16
-        };
+        let new_cross = if has_cross { Px16::from_f32(cross_px) } else { self.viewport_cross_px16 };
         let main_changed = new_main != self.viewport_main_px16;
         let cross_changed = has_cross && new_cross != self.viewport_cross_px16;
         if main_changed {
@@ -322,6 +324,7 @@ impl ControllerEngine {
         force_scroll_cmd: bool,
     ) -> DeferredCallbacks {
         let pending = self.pending_measurement.take();
+        let raw_now_ms = core::mem::take(&mut self.pending_raw_now_ms).max(pending.map_or(0, |p| p.raw_now_ms));
         let trigger = match (trigger, pending) {
             (ReconcileTrigger::Tick, Some(p)) => p.trigger,
             _ => trigger,
@@ -370,6 +373,9 @@ impl ControllerEngine {
             }
         }
 
+        let prev_visual_scroll = self.pending_prev_visual.take().unwrap_or_else(|| {
+            self.coord_mapper.logical_to_visual(self.anchor.session().scroll_clamped())
+        });
         let catalog = self.catalog();
         let mut action = if self.viewport_main_px16.raw() > 0 {
             self.anchor.reconcile(
@@ -456,15 +462,9 @@ impl ControllerEngine {
             self.prepared_window.clear();
         }
         let vp_geom = ViewportGeometry::new(
-            logical_scroll,
-            self.viewport_main_px16,
-            self.viewport_cross_px16,
-            ov_before,
-            ov_after,
+            logical_scroll, self.viewport_main_px16, self.viewport_cross_px16, ov_before, ov_after,
         );
-        let mut window =
-            self.layout
-                .compute_visible(&self.sizes, &catalog, &vp_geom, &mut self.visible_buf);
+        let mut window = self.layout.compute_visible(&self.sizes, &catalog, &vp_geom, &mut self.visible_buf);
 
         if self.visible_buf.is_empty() && !self.sizes.is_empty() && self.layout.is_dirty() {
             let _ = self.layout.recompute_chunk(&self.sizes, 0);
@@ -497,7 +497,7 @@ impl ControllerEngine {
         let emit_cmd = force_scroll_cmd || matches!(action, AnchorAction::Adjust { .. });
         let next_scroll_cmd = if emit_cmd {
             self.req_seq = advance_scroll_seq(self.req_seq);
-            self.last_emitted_visual_scroll = Some(visual_scroll);
+            self.emitted_scroll.record(prev_visual_scroll, visual_scroll, raw_now_ms, now_ms);
             let target_f32 = visual_scroll.to_f32();
             match self.layout.axis() {
                 Axis::Vertical => ScrollCommand {

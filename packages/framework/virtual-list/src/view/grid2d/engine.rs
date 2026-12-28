@@ -13,7 +13,8 @@ use crate::layout::{
 use crate::px::{Px16, Px16Sum};
 use crate::recycle::{SlotId, SlotRequest};
 use crate::view::engine::types::{
-    PreparedWindow, ScrollCommand, advance_scroll_seq, sanitize_nonneg_f64, step_clock,
+    EmittedScrollGuard2D, PreparedWindow, ScrollCommand, advance_scroll_seq, sanitize_nonneg_f64,
+    step_clock,
 };
 use crate::view::grid2d::controller::Grid2DControllerConfig;
 use crate::view::rendering::RowContent;
@@ -115,7 +116,9 @@ pub(crate) struct Grid2DEngine {
     pub scroll_y_px16: Px16Sum,
     pub user_state: UserScrollState,
     pub synthetic_ms: u64,
-    pub last_emitted_scroll: Option<(Px16Sum, Px16Sum)>,
+    pub pending_raw_now_ms: u64,
+    pub emitted_scroll: EmittedScrollGuard2D,
+    pub pending_prev_scroll: Option<(Px16Sum, Px16Sum)>,
     pub req_seq: u32,
     pub body_buf: Vec<PlacedCell>,
     pub frozen_buf: Vec<PlacedCell>,
@@ -148,7 +151,9 @@ impl Grid2DEngine {
             scroll_y_px16: Px16Sum::ZERO,
             user_state: UserScrollState::Idle,
             synthetic_ms: 0,
-            last_emitted_scroll: None,
+            pending_raw_now_ms: 0,
+            emitted_scroll: EmittedScrollGuard2D::default(),
+            pending_prev_scroll: None,
             req_seq: 0,
             body_buf: Vec::with_capacity(128),
             frozen_buf: Vec::with_capacity(64),
@@ -234,6 +239,7 @@ impl Grid2DEngine {
     }
 
     pub(crate) fn tick(&mut self, signals: Grid2DSignals, now_ms: u64) {
+        self.emitted_scroll.anchor_host_clock(now_ms);
         let now = step_clock(&mut self.synthetic_ms, now_ms);
         let idle = self.user_state == UserScrollState::Idle;
         let exp_x = self.prepared_window_x.expire_if_idle(idle, now);
@@ -253,16 +259,17 @@ impl Grid2DEngine {
         y: f64,
         now_ms: u64,
     ) -> Option<(f64, f64)> {
-        let now = step_clock(&mut self.synthetic_ms, now_ms);
-        let idle = self.user_state == UserScrollState::Idle;
-        let expired = self.prepared_window_x.expire_if_idle(idle, now)
-            | self.prepared_window_y.expire_if_idle(idle, now);
-        let nx = Px16Sum::from_f64(sanitize_nonneg_f64(x));
-        let ny = Px16Sum::from_f64(sanitize_nonneg_f64(y));
-        if let Some((ex, ey)) = self.last_emitted_scroll {
-            let tol = u64::from(Px16::from_px_u32(1).raw());
-            if nx.abs_diff(ex).raw() <= tol && ny.abs_diff(ey).raw() <= tol {
-                self.last_emitted_scroll = None;
+        let sx = if x.is_finite() { x } else { 0.0 };
+        let sy = if y.is_finite() { y } else { 0.0 };
+        if self.user_state == UserScrollState::Idle {
+            if self
+                .emitted_scroll
+                .check_host_scroll(sx, sy, now_ms, self.synthetic_ms)
+                .is_some()
+            {
+                let now = if now_ms > 0 { step_clock(&mut self.synthetic_ms, now_ms) } else { self.synthetic_ms };
+                let expired = self.prepared_window_x.expire_if_idle(true, now)
+                    | self.prepared_window_y.expire_if_idle(true, now);
                 if expired
                     && self.viewport_width_px16.raw() > 0
                     && self.viewport_height_px16.raw() > 0
@@ -271,8 +278,15 @@ impl Grid2DEngine {
                 }
                 return None;
             }
+        } else {
+            self.emitted_scroll.clear();
         }
-        self.last_emitted_scroll = None;
+        let now = step_clock(&mut self.synthetic_ms, now_ms);
+        let idle = self.user_state == UserScrollState::Idle;
+        let expired = self.prepared_window_x.expire_if_idle(idle, now)
+            | self.prepared_window_y.expire_if_idle(idle, now);
+        let nx = Px16Sum::from_f64(sanitize_nonneg_f64(sx));
+        let ny = Px16Sum::from_f64(sanitize_nonneg_f64(sy));
         if nx == self.scroll_x_px16 && ny == self.scroll_y_px16 {
             if expired
                 && self.viewport_width_px16.raw() > 0
@@ -298,6 +312,7 @@ impl Grid2DEngine {
         height: f32,
         now_ms: u64,
     ) {
+        self.emitted_scroll.anchor_host_clock(now_ms);
         let now = step_clock(&mut self.synthetic_ms, now_ms);
         let dir = self.layout.config().direction;
         let next_x = crate::view::engine::types::extract_prepare_main_visual_range(
@@ -356,15 +371,20 @@ impl Grid2DEngine {
         emit_scroll_cmd: bool,
         allow_clamp_emit: bool,
     ) {
+        let raw_now_ms = core::mem::take(&mut self.pending_raw_now_ms);
         self.pending_measurement = false;
         self.sync_count = self.sync_count.wrapping_add(1);
-        let prev_x = self.scroll_x_px16;
-        let prev_y = self.scroll_y_px16;
+        let (prev_x, prev_y) = self
+            .pending_prev_scroll
+            .take()
+            .unwrap_or((self.scroll_x_px16, self.scroll_y_px16));
+        let pre_clamp_x = self.scroll_x_px16;
+        let pre_clamp_y = self.scroll_y_px16;
         self.clamp_scroll();
         let clamped = allow_clamp_emit
             && self.viewport_width_px16.raw() > 0
             && self.viewport_height_px16.raw() > 0
-            && (self.scroll_x_px16 != prev_x || self.scroll_y_px16 != prev_y);
+            && (self.scroll_x_px16 != pre_clamp_x || self.scroll_y_px16 != pre_clamp_y);
         let (ov_rows_before, ov_rows_after) = Self::effective_extra_overscan_px(
             self.scroll_y_px16,
             self.viewport_height_px16,
@@ -408,10 +428,18 @@ impl Grid2DEngine {
 
         let next_cmd = if emit_scroll_cmd || clamped {
             self.req_seq = advance_scroll_seq(self.req_seq);
-            self.last_emitted_scroll = Some((self.scroll_x_px16, self.scroll_y_px16));
+            self.emitted_scroll.record(
+                (prev_x, prev_y),
+                (self.scroll_x_px16, self.scroll_y_px16),
+                raw_now_ms,
+                self.synthetic_ms,
+            );
+            let sx_f32 = self.scroll_x_px16.to_f32();
             let req_x = match self.layout.config().direction {
-                InlineDirection::Ltr => self.scroll_x_px16.to_f32(),
-                InlineDirection::Rtl => -self.scroll_x_px16.to_f32(),
+                InlineDirection::Ltr => sx_f32,
+                InlineDirection::Rtl => {
+                    if sx_f32 > 0.0 { -sx_f32 } else { 0.0 }
+                }
             };
             ScrollCommand {
                 req_x: Some(req_x),

@@ -72,9 +72,9 @@ pub fn render_js_fallback_boot_module(
             if let Some(ref sri) = rec.integrity
                 && !sri.is_empty()
             {
-                let u = escape_js_str(&format!("./{}", asset_filename(&rec.path)));
-                let i = escape_js_str(sri);
-                preloads.push_str(&format!("p(\"{u}\",\"{i}\");"));
+                let u = js_string_literal(&format!("./{}", asset_filename(&rec.path)));
+                let i = js_string_literal(sri);
+                preloads.push_str(&format!("p({u},{i});"));
             }
         }
         let shared_preload = fallback
@@ -82,37 +82,38 @@ pub fn render_js_fallback_boot_module(
             .as_ref()
             .and_then(|rec| {
                 let sri = rec.integrity.as_deref().filter(|s| !s.is_empty())?;
-                let u = escape_js_str(&format!("./{}", asset_filename(&rec.path)));
-                let i = escape_js_str(sri);
-                Some(format!("p(\"{u}\",\"{i}\");"))
+                let u = js_string_literal(&format!("./{}", asset_filename(&rec.path)));
+                let i = js_string_literal(sri);
+                Some(format!("p({u},{i});"))
             })
             .unwrap_or_default();
-        let app_url = escape_js_str(&format!("./{app_file}"));
+        let app_url = js_string_literal(&format!("./{app_file}"));
         let preload_helper = if preloads.is_empty() && shared_preload.is_empty() {
             ""
         } else {
             "const p=(u,i)=>{if(typeof document===\"undefined\")return;const k=document.createElement(\"link\");k.rel=\"modulepreload\";k.href=new URL(u,import.meta.url).href;k.integrity=i;k.crossOrigin=\"anonymous\";document.head.appendChild(k);};"
         };
-        // The engine boots once; every `init()` call then loads the chunks still missing from
-        // `_initialChunks`, so concurrent calls and retries after a failed chunk stay correct.
+        // The engine boots once (cleaning up `_bundles` on failure so retries never leak a dead
+        // bundle); every `init()` call then loads the chunks still missing from `_initialChunks`.
         let boot_once = format!(
             "let booted;\
-             const boot=async()=>{{const h=__nvInstallJsChunks();{preloads}\
-             await import(\"{app_url}\");\
-             return{{h,exp:globalThis.__rt.initWbg()}};}};"
+             const boot=async()=>{{const {{h,b}}=__nvInstallJsChunks();\
+             try{{{preloads}await import({app_url});\
+             return{{h,b,exp:globalThis.__rt.initWbg()}};}}\
+             catch(e){{h._bundles?.delete(b.id);throw e;}}}};"
         );
         let boot_body = format!(
             "globalThis.__nvWebEngine=\"js\";\
-             const {{h,exp}}=await(booted??=boot().catch((e)=>{{booted=undefined;throw e;}}));\
-             const todo=(h._initialChunks||[]).filter((id)=>h._jsChunks[id]&&!h.isChunkLoaded(id));\
-             if(todo.length){{{shared_preload}await Promise.all(todo.map((id)=>h.loadChunk(id)));}}\
+             const {{h,b,exp}}=await(booted??=boot().catch((e)=>{{booted=undefined;throw e;}}));\
+             const todo=(h._initialChunks||[]).filter((id)=>b.hasChunk(id)&&!b.isChunkLoaded(id));\
+             if(todo.length){{{shared_preload}await Promise.all(todo.map((id)=>h.loadChunk(id,b.id)));}}\
              return exp;"
         );
         return match wasm_entry_specifier {
             Some(wasm_spec) => {
-                let escaped_wasm = escape_js_str(wasm_spec);
+                let escaped_wasm = js_string_literal(wasm_spec);
                 format!(
-                    "{loader}{preload_helper}{boot_once}export default async function init(a){{if(typeof WebAssembly===\"object\"){{globalThis.__nvWebEngine=\"wasm\";const m=await import(\"{escaped_wasm}\");await m.default(a);return m;}}{boot_body}}}\n"
+                    "{loader}{preload_helper}{boot_once}export default async function init(a){{if(typeof WebAssembly===\"object\"){{globalThis.__nvWebEngine=\"wasm\";const m=await import({escaped_wasm});await m.default(a);return m;}}{boot_body}}}\n"
                 )
             }
             None => format!(
@@ -126,9 +127,9 @@ pub fn render_js_fallback_boot_module(
     let loader = "const l=(u,i)=>new Promise((r,j)=>{const s=document.createElement(\"script\");s.src=new URL(u,import.meta.url).href;if(i){s.integrity=i;s.crossOrigin=\"anonymous\";}s.onload=r;s.onerror=j;document.head.appendChild(s);});";
     match wasm_entry_specifier {
         Some(wasm_spec) => {
-            let escaped_wasm = escape_js_str(wasm_spec);
+            let escaped_wasm = js_string_literal(wasm_spec);
             format!(
-                "{loader}export default async function init(a){{if(typeof WebAssembly===\"object\"){{globalThis.__nvWebEngine=\"wasm\";const m=await import(\"{escaped_wasm}\");await m.default(a);return m;}}globalThis.__nvWebEngine=\"js\";if(globalThis.__wbg_exports)return globalThis.__wbg_exports;await {shim_call};await {app_call};return globalThis.__rt.initWbg();}}\n"
+                "{loader}export default async function init(a){{if(typeof WebAssembly===\"object\"){{globalThis.__nvWebEngine=\"wasm\";const m=await import({escaped_wasm});await m.default(a);return m;}}globalThis.__nvWebEngine=\"js\";if(globalThis.__wbg_exports)return globalThis.__wbg_exports;await {shim_call};await {app_call};return globalThis.__rt.initWbg();}}\n"
             )
         }
         None => format!(
@@ -172,17 +173,20 @@ pub(crate) fn asset_filename(rel_path: &str) -> &str {
     rel_path.rsplit('/').next().unwrap_or(rel_path)
 }
 
-fn escape_js_str(raw: &str) -> String {
-    raw.replace('\\', "\\\\").replace('"', "\\\"")
+fn js_string_literal(raw: &str) -> String {
+    serde_json::to_string(raw)
+        .unwrap_or_else(|_| "\"\"".to_owned())
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
 }
 
 fn format_load_call(rel_url: &str, sri: Option<&str>) -> String {
-    let u = escape_js_str(rel_url);
+    let u = js_string_literal(rel_url);
     match sri {
-        Some(integrity) if !integrity.is_empty() => {
-            format!("l(\"{u}\",\"{}\")", escape_js_str(integrity))
-        }
-        _ => format!("l(\"{u}\")"),
+        Some(integrity) if !integrity.is_empty() => format!("l({u},{})", js_string_literal(integrity)),
+        _ => format!("l({u})"),
     }
 }
 

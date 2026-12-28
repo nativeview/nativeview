@@ -2,7 +2,6 @@
 // Verifies that split routes hydrate the server-rendered DOM in place.
 // Usage: node e2e/split_routes.mjs [dist dir | deployed origin, e.g. https://nativeview.org] [--jitless]
 // --jitless runs Chrome without WebAssembly, so the site must boot its JS engine (`build --web-engine dual`).
-import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -11,6 +10,7 @@ import {
   findChromeBinary,
   launchHeadlessChrome,
   startStaticServer,
+  stopChrome,
 } from "./suites/harness.mjs";
 
 const routes = new Map([
@@ -187,12 +187,7 @@ async function verifySplitRoutes(target) {
         }
       }
     } finally {
-      if (chrome.proc.exitCode === null && chrome.proc.signalCode === null) {
-        const exited = once(chrome.proc, "exit");
-        chrome.proc.kill("SIGTERM");
-        await exited;
-      }
-      fs.rmSync(chrome.userDataDir, { recursive: true, force: true, maxRetries: 3 });
+      await stopChrome(chrome);
     }
   } finally {
     close();

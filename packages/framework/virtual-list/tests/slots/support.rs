@@ -72,7 +72,9 @@ impl Host {
     }
 
     pub fn find(&self, tid: &str) -> NodeId {
-        self.surface.store().find_by_test_id(tid).unwrap_or_else(|| panic!("no node {tid}"))
+        let found = self.surface.store().find_by_test_id(tid);
+        assert!(found.is_some(), "no node {tid}");
+        found.expect("verified node present")
     }
 
     /// One frame: the scroll event, then a commit.
@@ -115,7 +117,8 @@ impl Host {
             self.surface.tick(0);
             self.commit();
         }
-        panic!("never settled");
+        assert!(!more(self.surface.tick_demand(0)), "never settled");
+        500
     }
 
     /// `(top, text)` of every displayed absolutely positioned slot below `parent`, in node order.

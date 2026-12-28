@@ -366,9 +366,10 @@ pub fn VirtualGrid2D(
         ))
         .on_resize(move |cx| {
             let ev = cx.event();
+            let now_ms = ev.timestamp().0 / 1_000;
             let w = pos_finite(untrack(|| vp_w_ov.get())).unwrap_or(ev.width());
             let h = pos_finite(untrack(|| vp_h_ov.get())).unwrap_or(ev.height());
-            if let Some(dim) = ctrl.on_viewport_layout(w, h)
+            if let Some(dim) = ctrl.on_viewport_layout_at(w, h, now_ms)
                 && let Some(cb) = on_viewport_change
             {
                 let _ = cb.try_call(dim);

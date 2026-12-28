@@ -12,9 +12,10 @@ import {
   navigateAndWait,
   pollUntil,
   setViewport,
+  stopChrome,
 } from "../../../../scripts/e2e/chrome_cdp.mjs";
 
-export { findChromeBinary };
+export { findChromeBinary, stopChrome };
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",

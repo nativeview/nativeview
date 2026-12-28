@@ -187,9 +187,7 @@ impl SliverController {
             ) else {
                 return;
             };
-            eng.scroll_px16 = target;
-            eng.prepared_window.clear();
-            eng.sync(self.signals, true, true);
+            eng.jump_to_scroll(self.signals, target);
         });
     }
 
@@ -217,9 +215,7 @@ impl SliverController {
             ) else {
                 return;
             };
-            eng.scroll_px16 = target;
-            eng.prepared_window.clear();
-            eng.sync(self.signals, true, true);
+            eng.jump_to_scroll(self.signals, target);
         });
     }
 
@@ -228,13 +224,8 @@ impl SliverController {
         let clamped = sanitize_nonneg_f64(px);
         self.engine.with_mut(|eng| {
             eng.coordinator.flush_dirty_slivers();
-            let max = eng
-                .coordinator
-                .total_extent()
-                .saturating_sub_px16(eng.viewport_main_px16);
-            eng.scroll_px16 = Px16Sum::from_f64(clamped).min(max);
-            eng.prepared_window.clear();
-            eng.sync(self.signals, true, true);
+            let max = eng.coordinator.total_extent().saturating_sub_px16(eng.viewport_main_px16);
+            eng.jump_to_scroll(self.signals, Px16Sum::from_f64(clamped).min(max));
         });
     }
 
@@ -332,9 +323,9 @@ impl SliverController {
         });
     }
 
-    pub(crate) fn on_viewport_layout(self, width: f32, height: f32) {
+    pub(crate) fn on_viewport_layout(self, width: f32, height: f32, now_ms: u64) {
         self.engine
-            .with_mut(|eng| eng.on_viewport_layout(self.signals, width, height));
+            .with_mut(|eng| eng.on_viewport_layout(self.signals, width, height, now_ms));
     }
 
     pub(crate) fn on_host_scroll(self, offset_px: f64, now_ms: u64) {

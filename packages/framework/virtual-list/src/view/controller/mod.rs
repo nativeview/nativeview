@@ -186,6 +186,10 @@ impl VirtualListController {
             eng.velocity.reset();
             eng.velocity.seed_offset(target);
             eng.prepared_window.clear();
+            eng.pending_prev_visual = Some(
+                eng.coord_mapper
+                    .logical_to_visual(eng.anchor.session().scroll_clamped()),
+            );
             eng.anchor.on_user_scroll(
                 UserScrollState::Idle,
                 target.raw().min(i64::MAX as u64) as i64,
@@ -214,6 +218,10 @@ impl VirtualListController {
             eng.velocity.reset();
             eng.velocity.seed_offset(max_scroll);
             eng.prepared_window.clear();
+            eng.pending_prev_visual = Some(
+                eng.coord_mapper
+                    .logical_to_visual(eng.anchor.session().scroll_clamped()),
+            );
             eng.anchor.on_user_scroll(
                 UserScrollState::Idle,
                 max_scroll.raw().min(i64::MAX as u64) as i64,

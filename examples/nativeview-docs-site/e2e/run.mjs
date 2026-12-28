@@ -28,6 +28,7 @@ import {
   launchHeadlessChrome,
   parseArgs,
   startStaticServer,
+  stopChrome,
 } from "./suites/harness.mjs";
 import { runSsrAndHydrationSuites } from "./suites/ssr_and_hydration.mjs";
 import { runMobileAndLayoutSuites } from "./suites/mobile_and_layout.mjs";
@@ -67,8 +68,7 @@ async function run() {
         : "==> [5/5] HEADLESS CHROME LANDING + DOCS E2E CHECKS PASSED (live WASM examples NOT verified: fallback allowed)"
     );
   } finally {
-    try { chrome.proc.kill("SIGTERM"); } catch {}
-    try { fs.rmSync(chrome.userDataDir, { recursive: true, force: true }); } catch {}
+    await stopChrome(chrome);
     server.close();
   }
 }

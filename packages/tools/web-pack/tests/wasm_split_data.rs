@@ -416,9 +416,11 @@ fn build_slot_lookalike_wasm(shift: bool, changed_main: bool) -> Vec<u8> {
 const HELPER_BODY: [u8; 4] = [0x41, 0xd6, 0x9c, 0x01];
 
 fn helper_is_in_primary(module: &[u8]) -> bool {
-    let SplitResult::Split(out) = split_wasm_module(module).expect("split") else {
-        panic!("expected Split");
-    };
+    let out = match split_wasm_module(module).expect("split") {
+        SplitResult::Split(out) => Some(out),
+        SplitResult::Unsplit => None,
+    }
+    .expect("expected Split");
     let holds = |wasm: &[u8]| wasm.windows(4).any(|w| w == HELPER_BODY);
     let in_primary = holds(&out.primary);
     assert_ne!(in_primary, holds(&out.chunks["alpha"].wasm), "exactly one module holds the helper");

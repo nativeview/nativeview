@@ -16,38 +16,38 @@ fn nested_inner_signal(default: i32) -> Signal<i32> {
 
 #[inline(never)]
 fn scope_a(parent: ScopeId) -> Signal<i32> {
-    let s = create_child_scope(parent).unwrap();
+    let s = create_child_scope(parent).expect("child scope");
     in_scope(s, || Signal::new(1i32))
 }
 
 #[inline(never)]
 fn scope_b(parent: ScopeId) -> Signal<i32> {
-    let s = create_child_scope(parent).unwrap();
+    let s = create_child_scope(parent).expect("child scope");
     in_scope(s, || Signal::new(2i32))
 }
 
 #[inline(never)]
 fn scope_c(parent: ScopeId) -> Signal<i32> {
-    let s = create_child_scope(parent).unwrap();
+    let s = create_child_scope(parent).expect("child scope");
     in_scope(s, || Signal::new(3i32))
 }
 
 #[inline(never)]
 fn scope_fresh(parent: ScopeId) -> Signal<i32> {
-    let s = create_child_scope(parent).unwrap();
+    let s = create_child_scope(parent).expect("child scope");
     in_scope(s, || Signal::new(99i32))
 }
 
 #[inline(never)]
 fn scope_loop_item(parent: ScopeId) -> Signal<i32> {
-    let s = create_child_scope(parent).unwrap();
+    let s = create_child_scope(parent).expect("child scope");
     in_scope(s, || Signal::new(0i32))
 }
 
 #[inline(never)]
 fn gen1_child_scope(parent: ScopeId) -> (ScopeId, u32, u32) {
     let l = line!() + 1;
-    let s = create_child_scope(parent).unwrap();
+    let s = create_child_scope(parent).expect("child scope");
     (s, l, 13)
 }
 
@@ -61,7 +61,7 @@ fn gen1_child_place(parent: ScopeId) -> (ChildPlace, u32, u32) {
 #[inline(never)]
 fn gen1_deleted_scope(parent: ScopeId) -> (ScopeId, u32, u32) {
     let l = line!() + 1;
-    let s = create_child_scope(parent).unwrap();
+    let s = create_child_scope(parent).expect("child scope");
     (s, l, 13)
 }
 
@@ -81,7 +81,7 @@ fn gen1_deleted_scope(parent: ScopeId) -> (ScopeId, u32, u32) {
 #[inline(never)]
 fn gen2_child_scope_shifted(parent: ScopeId) -> (ScopeId, u32, u32) {
     let l = line!() + 1;
-    let s = create_child_scope(parent).unwrap();
+    let s = create_child_scope(parent).expect("child scope");
     (s, l, 13)
 }
 
@@ -95,7 +95,7 @@ fn gen2_child_place_shifted_line_and_col(parent: ScopeId) -> (ChildPlace, u32, u
 #[inline(never)]
 fn gen2_replaced_scope(parent: ScopeId) -> (ScopeId, u32, u32) {
     let l = line!() + 1;
-    let s = create_child_scope(parent).unwrap();
+    let s = create_child_scope(parent).expect("child scope");
     (s, l, 13)
 }
 
@@ -566,5 +566,51 @@ fn place_move_preserves_child_place_and_signals_over_overlapping_replaced_hunk()
         let (_, _, _, s1, _, _, s2, _, _) = build2_branch(ScopeId::ROOT);
         assert_eq!(s1.get(), 777, "Signal::new inside ChildPlace must survive via PlaceMove over Replaced hunk");
         assert_eq!(s2.get(), 888, "second line with distinct col_delta must survive via PlaceMove");
+    });
+}
+
+#[test]
+fn keyed_and_unkeyed_callsite_child_scopes_coexist_across_sibling_edits() {
+    use nativeview_reactive::create_keyed_child_scope;
+
+    let rt1 = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    let snap = rt1.run(|| {
+        let a = scope_a(ScopeId::ROOT);
+        let k1 = create_keyed_child_scope(ScopeId::ROOT, 1001).expect("keyed child scope");
+        let k1_sig = in_scope(k1, || nested_inner_signal(0));
+        let l0 = scope_loop_item(ScopeId::ROOT);
+        let k2 = create_keyed_child_scope(ScopeId::ROOT, 2002).expect("keyed child scope");
+        let k2_sig = in_scope(k2, || nested_inner_signal(0));
+        let l1 = scope_loop_item(ScopeId::ROOT);
+        let b = scope_b(ScopeId::ROOT);
+        a.set(11);
+        k1_sig.set(101);
+        l0.set(301);
+        k2_sig.set(202);
+        l1.set(302);
+        b.set(22);
+        rt1.dump_all_state()
+    });
+
+    // Rebuild with a new unkeyed sibling inserted first, keyed scopes reordered around repeated
+    // unkeyed callsites (`scope_loop_item`), and `scope_a` deleted: keyed scopes, loop callsites,
+    // and surviving unkeyed callsite scopes all keep their exact state.
+    let rt2 = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt2.load_state_snapshot(&snap).unwrap();
+    rt2.run(|| {
+        let fresh = scope_fresh(ScopeId::ROOT);
+        let k2 = create_keyed_child_scope(ScopeId::ROOT, 2002).expect("keyed child scope");
+        let k2_sig = in_scope(k2, || nested_inner_signal(0));
+        let l0 = scope_loop_item(ScopeId::ROOT);
+        let b = scope_b(ScopeId::ROOT);
+        let k1 = create_keyed_child_scope(ScopeId::ROOT, 1001).expect("keyed child scope");
+        let k1_sig = in_scope(k1, || nested_inner_signal(0));
+        let l1 = scope_loop_item(ScopeId::ROOT);
+        assert_eq!(fresh.get(), 99);
+        assert_eq!(k2_sig.get(), 202);
+        assert_eq!(l0.get(), 301);
+        assert_eq!(b.get(), 22);
+        assert_eq!(k1_sig.get(), 101);
+        assert_eq!(l1.get(), 302);
     });
 }

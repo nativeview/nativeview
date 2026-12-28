@@ -356,6 +356,8 @@ fn callback_is_alive(runtime_id: RuntimeId, index: u32, generation: u32) -> bool
     .unwrap_or(false)
 }
 
+type ResolvedCallback<In, Out> = (Rc<RuntimeInner>, ScopeId, Rc<dyn Fn(In) -> Out>);
+
 impl<In: 'static, Out: 'static> Callback<In, Out> {
     /// Creates a scope-owned [`Callback`] anchored to the current reactive scope.
     pub fn new(f: impl Fn(In) -> Out + 'static) -> Self {
@@ -383,7 +385,7 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
     }
 
     /// The runtime, owning scope, and function, unless disposed or foreign.
-    fn resolve(self) -> Option<(Rc<RuntimeInner>, ScopeId, Rc<dyn Fn(In) -> Out>)> {
+    fn resolve(self) -> Option<ResolvedCallback<In, Out>> {
         try_with_pinned_owned_runtime(self.runtime_id, |rt| {
             let core = rt.core.borrow();
             let slot = core
