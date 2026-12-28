@@ -126,8 +126,8 @@ impl<'a> Transaction<'a> {
         deletes
     }
 
-    /// Reads the blocks again after edits.
+    /// Reads the blocks again after edits (incrementally when possible).
     pub(crate) fn refresh(&mut self) {
-        self.structure = Structure::read(self.client.doc(), self.key);
+        self.structure.update(self.client.doc(), self.key);
     }
 }

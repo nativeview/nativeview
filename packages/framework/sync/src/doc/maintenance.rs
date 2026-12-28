@@ -38,6 +38,14 @@ impl SyncDoc {
             }
         }
         self.compacted_through.merge(stable);
+        if stats.removed_rga_tombstones > 0
+            || stats.text.removed_runs > 0
+            || stats.text.removed_chars > 0
+            || stats.text.removed_deletes > 0
+            || stats.text.removed_hidden_bytes > 0
+        {
+            self.note_doc_reset();
+        }
         stats
     }
 
@@ -66,6 +74,7 @@ impl SyncDoc {
         }
         if removed > 0 {
             self.mark_slot_dirty(slot);
+            self.note_doc_reset();
         }
         removed
     }

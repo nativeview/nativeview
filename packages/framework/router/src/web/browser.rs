@@ -276,6 +276,94 @@ impl HistoryBackend for BrowserHistoryBackend {
             doc.set_title(title);
         }
     }
+
+    fn sync_meta(&mut self, meta: &[crate::route::RouteMeta]) {
+        let Some(doc) = self.inner.borrow().window.document() else {
+            return;
+        };
+        let Ok(Some(head)) = doc.query_selector("head") else {
+            return;
+        };
+        let mut existing: Vec<web_sys::Element> = Vec::new();
+        let mut cursor = head.first_element_child();
+        while let Some(el) = cursor {
+            cursor = el.next_element_sibling();
+            if el.has_attribute(super::ROUTE_META_ATTR) {
+                existing.push(el);
+            }
+        }
+        let valid: Vec<&crate::route::RouteMeta> = meta.iter().filter(|m| m.is_valid()).collect();
+        if existing.len() == valid.len()
+            && existing.iter().zip(&valid).all(|(el, tag)| element_matches_meta(el, tag))
+        {
+            return;
+        }
+        for el in existing {
+            el.remove();
+        }
+        for tag in valid {
+            if let Some(el) = create_meta_element(&doc, tag) {
+                let _ = head.append_child(&el);
+            }
+        }
+    }
+
+    fn navigate_external(&mut self, url: &str) -> bool {
+        let Some(clean) = super::url::sanitize_external_url(url, None) else {
+            return false;
+        };
+        self.inner.borrow().location.assign(&clean).is_ok()
+    }
+}
+
+fn element_matches_meta(el: &web_sys::Element, tag: &crate::route::RouteMeta) -> bool {
+    match tag {
+        crate::route::RouteMeta::Name { name, content } => {
+            el.tag_name().eq_ignore_ascii_case("meta")
+                && el.get_attribute("name").as_deref() == Some(name.trim())
+                && el.get_attribute("content").as_deref() == Some(content.as_ref())
+                && !el.has_attribute("property")
+        }
+        crate::route::RouteMeta::Property { property, content } => {
+            el.tag_name().eq_ignore_ascii_case("meta")
+                && el.get_attribute("property").as_deref() == Some(property.trim())
+                && el.get_attribute("content").as_deref() == Some(content.as_ref())
+                && !el.has_attribute("name")
+        }
+        crate::route::RouteMeta::Canonical { href } => {
+            el.tag_name().eq_ignore_ascii_case("link")
+                && el.get_attribute("rel").as_deref() == Some("canonical")
+                && el.get_attribute("href").as_deref() == Some(href.as_ref())
+        }
+    }
+}
+
+fn create_meta_element(
+    doc: &web_sys::Document,
+    tag: &crate::route::RouteMeta,
+) -> Option<web_sys::Element> {
+    let el = match tag {
+        crate::route::RouteMeta::Name { name, content } => {
+            let el = doc.create_element("meta").ok()?;
+            el.set_attribute("name", name.trim()).ok()?;
+            el.set_attribute("content", content).ok()?;
+            el
+        }
+        crate::route::RouteMeta::Property { property, content } => {
+            let el = doc.create_element("meta").ok()?;
+            el.set_attribute("property", property.trim()).ok()?;
+            el.set_attribute("content", content).ok()?;
+            el
+        }
+        crate::route::RouteMeta::Canonical { href } => {
+            let el = doc.create_element("link").ok()?;
+            el.set_attribute("rel", "canonical").ok()?;
+            el.set_attribute("href", href).ok()?;
+            el
+        }
+    };
+    el.set_attribute(super::ROUTE_META_ATTR, "").ok()?;
+    Some(el)
 }
 
 /// Calls `callback` when the page is left, reloaded or closed, for as long as the result lives.

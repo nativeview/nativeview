@@ -6,6 +6,7 @@ mod fragments;
 mod hardening_6c;
 mod harness;
 mod html;
+mod incremental;
 mod random;
 mod refusals;
 mod rewrites;

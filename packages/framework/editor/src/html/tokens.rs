@@ -82,6 +82,7 @@ impl<'a> Tokens<'a> {
 
     fn open(&mut self) -> Token<'a> {
         let end = |c: char| c.is_whitespace() || c == '>' || c == '/';
+        #[expect(clippy::disallowed_methods, reason = "cold clipboard HTML tokenizer normalizes owned tag names")]
         let name = self.take_until(end).to_ascii_lowercase();
         let mut attributes = Vec::new();
         let mut closed = false;
@@ -100,6 +101,7 @@ impl<'a> Tokens<'a> {
                 }
                 Some(_) => closed = false,
             }
+            #[expect(clippy::disallowed_methods, reason = "cold clipboard HTML tokenizer normalizes owned attribute names")]
             let key = self.take_until(|c| end(c) || c == '=').to_ascii_lowercase();
             self.rest = self.rest.trim_start();
             let value = match self.rest.strip_prefix('=') {
@@ -173,6 +175,7 @@ impl<'a> Iterator for Tokens<'a> {
                 self.rest = end;
                 let name = self.take_until(|c| c == '>' || c.is_whitespace());
                 self.skip_past(">");
+                #[expect(clippy::disallowed_methods, reason = "cold clipboard HTML tokenizer normalizes owned close tag names")]
                 return Some(Token::Close(name.to_ascii_lowercase()));
             } else if tag.starts_with(|c: char| c.is_ascii_alphabetic()) {
                 self.rest = tag;

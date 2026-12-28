@@ -1,6 +1,7 @@
 //! Top-layer overlay hoisting for [`YogaLayoutEngine`]: open overlays leave their DOM parent's
 //! Yoga child list and are re-attached under the active root (viewport containing block).
 
+use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeId, NodeStore};
 
 use crate::real::YogaLayoutEngine;
@@ -40,7 +41,7 @@ impl YogaLayoutEngine {
         &mut self,
         store: &NodeStore,
         root: NodeId,
-        env: &nativeview_layout::DisplayEnv<'_>,
+        interaction: Option<&InteractionTracker>,
     ) {
         if self.dry_run || !self.overlays_dirty {
             return;
@@ -101,7 +102,7 @@ impl YogaLayoutEngine {
         // Step 2: Resync old non-root DOM parents first (removes newly-hoisted overlays from them).
         for &p in &parents_to_resync {
             if p != root && store.is_live(p) {
-                self.sync_children_of_with_env(store, p, 0, env);
+                self.sync_children_of(store, p, 0, interaction);
             }
         }
         self.overlay_resync_scratch = parents_to_resync;
@@ -110,7 +111,7 @@ impl YogaLayoutEngine {
         self.hoisted_overlays = next_hoisted;
         self.overlay_hoist_scratch = prev_hoisted;
         if store.is_live(root) {
-            self.sync_children_of_with_env(store, root, 0, env);
+            self.sync_children_of(store, root, 0, interaction);
         }
         self.layout_dirty = true;
     }

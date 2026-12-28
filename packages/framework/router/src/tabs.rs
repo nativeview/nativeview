@@ -341,13 +341,21 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
         Ok(Plan { edit, entry, action, hops, redirected, tab, position: None, arrived: None, again: step })
     }
 
-    pub(crate) fn restore_tab(&mut self, tab: T, route: R) {
-        let Some(&target) = self.index_by_key.get(&tab) else { return };
-        let Ok((route, _)) = self.guards.evaluate(Some(self.current_route()), route, NavigationAction::DeepLink).into_result() else {
-            return;
-        };
-        self.active_index = target;
-        let _ = self.tabs[target].stack.replace(route);
+    pub(crate) fn tab_current_entry(&self, index: usize) -> Option<&RouteEntry<R>> {
+        self.tabs.get(index).map(|slot| slot.stack.current())
+    }
+
+    pub(crate) fn restore_tab(&mut self, tab: T, route: R) -> Option<R> {
+        let &target = self.index_by_key.get(&tab)?;
+        match self.guards.evaluate(Some(self.current_route()), route.clone(), NavigationAction::DeepLink).into_result() {
+            Ok((resolved, _)) => {
+                self.active_index = target;
+                let _ = self.tabs[target].stack.replace(resolved);
+                None
+            }
+            Err(NavigationError::Forbidden) => Some(route),
+            Err(_) => None,
+        }
     }
 
     pub(crate) fn resume_tabs(&mut self, first_id: u64, identity: Option<(u64, Vec<u64>)>) {

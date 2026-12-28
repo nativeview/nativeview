@@ -70,6 +70,8 @@ mod overlay_sync;
 #[cfg(nv_has_rn_yoga)]
 mod real;
 #[cfg(nv_has_rn_yoga)]
+mod responsive;
+#[cfg(nv_has_rn_yoga)]
 mod sizing;
 #[cfg(nv_has_rn_yoga)]
 mod sync;

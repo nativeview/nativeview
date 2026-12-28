@@ -81,7 +81,7 @@ pub mod overlay;
 mod overlay_corridor;
 mod paragraph;
 mod pixel_grid;
-mod responsive;
+pub mod responsive;
 pub mod scene;
 mod spatial;
 #[cfg(feature = "taffy")]

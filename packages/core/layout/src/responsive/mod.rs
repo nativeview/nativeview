@@ -4,17 +4,16 @@
 //! `TaffyStoreLayout`.
 
 pub(crate) mod eval;
-pub(crate) mod scope;
-pub(crate) mod text;
+pub mod scope;
+pub mod style;
+pub mod text;
 
 use std::cell::RefCell;
 
 use nativeview_abi::Key64;
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{Length, NodeId, NodeStore, RowPatchView};
-#[cfg(feature = "taffy")]
-use nativeview_tables::container::ContainerEnv;
-use nativeview_tables::container::container_name_key;
+use nativeview_tables::container::{ContainerEnv, container_name_key};
 use nativeview_tables::interaction::{InteractionState, node_selectors_of, style_rules_of};
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
 use nativeview_tables::rules::{RuleSummaryMask, StructuralFlags};
@@ -22,8 +21,10 @@ use nativeview_tables::tables::{
     BorderStyle, BoxBorders, ContainerType, Layout, Responsive, Visual, is_node_rtl,
 };
 
+type RuleOverflowEntry = (u64, u32, u32, Option<ConditionalTier>);
+
 thread_local! {
-    static RULE_OVERFLOW_SCRATCH: RefCell<Vec<(u64, u32, u32, Option<ConditionalTier>)>> =
+    static RULE_OVERFLOW_SCRATCH: RefCell<Vec<RuleOverflowEntry>> =
         const { RefCell::new(Vec::new()) };
 }
 
@@ -35,7 +36,6 @@ use scope::{ContainerRecord, ContainerScope, GenSlots, resolve_named_container};
 
 const STACK_MATCH_CAP: usize = 16;
 
-#[cfg(feature = "taffy")]
 #[inline(always)]
 fn canon_f32_bits(v: f32) -> u32 {
     if v == 0.0 {
@@ -47,9 +47,8 @@ fn canon_f32_bits(v: f32) -> u32 {
 
 /// Strong 64-bit mix of `seed` and `v` (splitmix64 finalizer): the per-call key mixer of the
 /// layout hot path, where a streaming hasher costs more than the lookup it guards.
-#[cfg(feature = "taffy")]
 #[inline(always)]
-pub(crate) fn mix64(seed: u64, v: u64) -> u64 {
+pub fn mix64(seed: u64, v: u64) -> u64 {
     let mut z = seed ^ v.wrapping_add(0x9E37_79B9_7F4A_7C15).rotate_left(29);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -57,9 +56,8 @@ pub(crate) fn mix64(seed: u64, v: u64) -> u64 {
 }
 
 /// Folds `cenv` into `seed` (container chain hashes and committed paragraph env hashes).
-#[cfg(feature = "taffy")]
 #[inline]
-pub(crate) fn container_env_hash(seed: u64, cenv: ContainerEnv) -> u64 {
+pub fn container_env_hash(seed: u64, cenv: ContainerEnv) -> u64 {
     let bits = |v: Option<f32>| u64::from(canon_f32_bits(v.unwrap_or(0.0)));
     let (sw, sh) = cenv.size_pt.unzip();
     let fb_bits = match cenv.anchored_fallback {
@@ -81,9 +79,8 @@ pub(crate) fn container_env_hash(seed: u64, cenv: ContainerEnv) -> u64 {
 
 /// Deterministic non-zero mix of a media signature and a container chain hash: the O(1)
 /// cache key of responsive subtrees and the recompile key of responsive paragraphs.
-#[cfg(feature = "taffy")]
 #[inline]
-pub(crate) fn env_hash(media_signature: u64, container_chain: u64) -> u64 {
+pub fn env_hash(media_signature: u64, container_chain: u64) -> u64 {
     mix64(mix64(0x4E56_4543_5145_4E56, media_signature), container_chain).max(1)
 }
 
@@ -106,9 +103,8 @@ pub enum RuleVisitScope {
 
 /// Resolves inherited `Direction::Rtl` accounting for `@media` / `@container` / state `StyleRules`
 /// patching `Layout::DIRECTION` on `id` or its ancestors. Zero allocations.
-#[cfg(feature = "taffy")]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn resolve_responsive_is_rtl(
+pub fn resolve_responsive_is_rtl(
     store: &NodeStore,
     id: NodeId,
     media_env: Option<&MediaEnv>,
@@ -165,7 +161,7 @@ fn resolve_pad_len(len: Length, basis_w: f32) -> f32 {
 
 /// Converts border-box `(w, h)` of query container `anc` into content-box `(cw, ch)` via
 /// base + conditional `Layout` padding and [`BoxBorders::resolve_layout_widths`]. Zero allocs.
-pub(crate) fn container_content_box(
+pub fn container_content_box(
     store: &NodeStore, anc: NodeId, w: f32, h: f32,
     media_env: Option<&MediaEnv>, interaction: Option<&InteractionTracker>,
 ) -> (f32, f32) {
@@ -246,7 +242,7 @@ pub(crate) fn visit_node_style_rules_measured<'a>(
 /// `summary_mask` does not intersect `filter_mask` skip in O(1) without decoding any rule.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub(crate) fn visit_node_style_rules<'a>(
+pub fn visit_node_style_rules<'a>(
     store: &'a NodeStore,
     id: NodeId,
     media_env: Option<&MediaEnv>,
@@ -273,7 +269,7 @@ pub(crate) fn visit_node_style_rules<'a>(
 /// Visits matching `StyleRules` patches restricted to `scope` (parent `divide-*` vs own rules).
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub(crate) fn visit_node_style_rules_scoped<'a>(
+pub fn visit_node_style_rules_scoped<'a>(
     store: &'a NodeStore,
     id: NodeId,
     media_env: Option<&MediaEnv>,
@@ -410,7 +406,7 @@ fn visit_rules_for_owner_lookup<'a>(
 
     let mut stack = [(0u64, 0u32, 0u32, None::<ConditionalTier>, RowPatchView::EMPTY); STACK_MATCH_CAP];
     let mut count = 0usize;
-    let mut overflow: Option<Vec<(u64, u32, u32, Option<ConditionalTier>)>> = None;
+    let mut overflow: Option<Vec<RuleOverflowEntry>> = None;
 
     let mut rule_idx = 0u32;
     let mut iter = rules.iter();
@@ -427,10 +423,10 @@ fn visit_rules_for_owner_lookup<'a>(
         }
 
         // 1. `@media` atom.
-        if let Some(mq) = pred.media {
-            if !media_env.is_some_and(|env| mq.matches(env)) {
-                continue;
-            }
+        if let Some(mq) = pred.media
+            && !media_env.is_some_and(|env| mq.matches(env))
+        {
+            continue;
         }
 
         // 2. `0..=4 @container` atoms (all must match).
@@ -593,7 +589,7 @@ fn visit_rules_for_owner_lookup<'a>(
 /// Returns `true` when `id` has a `Responsive::show_on` media gate that fails under `media_env`
 /// (Patch #17: matches Web's `display:none!important;`, beating every conditional rule).
 #[inline]
-pub(crate) fn is_node_show_on_hidden(store: &NodeStore, id: NodeId, media_env: &MediaEnv) -> bool {
+pub fn is_node_show_on_hidden(store: &NodeStore, id: NodeId, media_env: &MediaEnv) -> bool {
     store
         .try_row::<Responsive>(id)
         .and_then(|r| r.show_on())

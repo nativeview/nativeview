@@ -79,6 +79,7 @@ pub(crate) fn make_outlet_context<R: Routable>(
     policy: RetentionPolicy,
     edge_swipe_enabled: bool,
     gesture: BackGestureState,
+    forbidden: Option<RouteRenderer<R>>,
 ) -> OutletContext {
     let source = OutletSource {
         entry: Rc::new(move || {
@@ -94,15 +95,48 @@ pub(crate) fn make_outlet_context<R: Routable>(
         .then(|| Rc::new(move |slots| wrap_edge_swipe_container(nav, gesture, slots)) as Rc<_>);
     OutletContext {
         render: Rc::new(move || {
-            AnyView::new(RetainedOutlet {
+            let outlet = RetainedOutlet {
                 source: source.clone(),
                 screens: screens.clone(),
                 policy,
                 edge_swipe: edge_swipe.clone(),
                 gesture,
-            })
+            };
+            match &forbidden {
+                Some(render_forbidden) => {
+                    wrap_forbidden_outlet(nav, AnyView::new(outlet), render_forbidden.clone())
+                }
+                None => AnyView::new(outlet),
+            }
         }),
     }
+}
+
+fn wrap_forbidden_outlet<R: Routable>(
+    nav: Navigator<R>,
+    outlet: AnyView,
+    render_forbidden: RouteRenderer<R>,
+) -> AnyView {
+    let forbidden_memo = Memo::new(move || nav.forbidden_route());
+    let main_slot = Node::new()
+        .style(move || {
+            if nav.is_forbidden() {
+                TypedStyle::new().display(nativeview_tables::tables::Display::None)
+            } else {
+                TypedStyle::new().width_pct(100.0).height_pct(100.0)
+            }
+        })
+        .aria(AriaProps::new().hidden(move || nav.is_forbidden()))
+        .child(outlet);
+    let fallback_slot = Match::new(forbidden_memo, move |denied: &Option<R>| match denied {
+        Some(route) => render_forbidden.render(route),
+        None => AnyView::empty(),
+    });
+    AnyView::new(
+        Node::new()
+            .style(TypedStyle::new().width_pct(100.0).height_pct(100.0))
+            .child((main_slot, fallback_slot)),
+    )
 }
 
 pub(crate) fn make_modal_context<R: Routable>(nav: Navigator<R>, renderer: RouteRenderer<R>) -> ModalContext {
@@ -194,6 +228,29 @@ impl Outlet {
         render: impl Fn(&R) -> V + 'static,
     ) -> NestedOutlet<P, R> {
         NestedOutlet::new(part, render)
+    }
+
+    /// Creates an [`Outlet`] with a 403 Forbidden fallback view rendered whenever a guard denies
+    /// navigation with [`crate::GuardDecision::Forbidden`], preserving the underlying outlet
+    /// while hidden so clearing the forbidden state restores the active screen without remounting.
+    pub fn forbidden<R: Routable, V: View + 'static>(
+        render_forbidden: impl Fn(&R) -> V + 'static,
+    ) -> impl View {
+        ForbiddenOutlet {
+            render_forbidden: RouteRenderer::new(render_forbidden),
+        }
+    }
+}
+
+struct ForbiddenOutlet<R: Routable> {
+    render_forbidden: RouteRenderer<R>,
+}
+
+impl<R: Routable> View for ForbiddenOutlet<R> {
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        let nav = use_router::<R>();
+        wrap_forbidden_outlet(nav, AnyView::new(Outlet::new()), self.render_forbidden)
+            .mount(cx, target);
     }
 }
 

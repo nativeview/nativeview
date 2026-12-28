@@ -233,6 +233,16 @@ impl RouterEventLog {
                 );
                 Err(NavigationError::Blocked)
             }
+            GuardOutcome::Forbidden => {
+                let from_path = from.map(Routable::to_path).unwrap_or_default();
+                self.record(
+                    RouterEventKind::GuardReject,
+                    from_path,
+                    req_path,
+                    format!("forbidden (403) by guard ({action:?})"),
+                );
+                Err(NavigationError::Forbidden)
+            }
             GuardOutcome::RedirectCycle { hops } => {
                 let from_path = from.map(Routable::to_path).unwrap_or_default();
                 self.record(

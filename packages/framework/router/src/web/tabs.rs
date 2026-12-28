@@ -17,13 +17,21 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
         tabs: &mut TabRouterState<T, R>,
         tab_for: fn(&R) -> T,
         hydrated: bool,
-    ) -> Self {
+    ) -> (Self, Option<R>) {
         let state = adapter.backend.current_state();
         adapter.position = state.as_ref().map_or(0, |s| s.position);
         adapter.last = state.as_ref().map_or(0, |s| s.last.max(s.position));
         let initial = adapter.initial_route_with_anchor();
-        if !hydrated && let Some((route, _)) = &initial {
-            tabs.restore_tab(tab_for(route), route.clone());
+        let mut forbidden = None;
+        if !hydrated {
+            if let Some((route, _)) = &initial {
+                forbidden = tabs.restore_tab(tab_for(route), route.clone());
+            } else if !tabs.guards().is_empty() {
+                let current = tabs.current_route().clone();
+                if matches!(tabs.replace(current.clone()), Err(NavigationError::Forbidden)) {
+                    forbidden = Some(current);
+                }
+            }
         }
         tabs.resume_tabs(adapter.backend.first_entry_id(), state.map(|s| (s.entry_id, s.serials)));
         let entry = tabs.current();
@@ -34,10 +42,10 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
             adapter.identify_current(entry);
             if let Some((_, Some(id))) = initial { adapter.scroll_to_anchor(&id); }
         }
-        adapter.sync_effective_title(tabs.modals(), tabs.current_route());
+        adapter.sync_effective_head(tabs.modals(), tabs.current_route());
         let mut history = Self { adapter, tab_for, visits: BTreeMap::new() };
         history.remember(tabs);
-        history
+        (history, forbidden)
     }
 
     fn remember(&mut self, tabs: &TabRouterState<T, R>) {
@@ -206,7 +214,7 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
         if plan.is_modal() {
             let result = tabs.commit(plan);
             self.adapter
-                .sync_effective_title(tabs.modals(), tabs.current_route());
+                .sync_effective_head(tabs.modals(), tabs.current_route());
             return result;
         }
         let switching = plan.entry.state_key() != tabs.current().state_key();
@@ -260,7 +268,7 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
         result.can_go_back = self.adapter.has_earlier_entry() || tabs.can_go_back();
         result.can_go_forward = self.adapter.has_later_entry();
         self.adapter
-            .sync_effective_title(tabs.modals(), tabs.current_route());
+            .sync_effective_head(tabs.modals(), tabs.current_route());
         result
     }
 }

@@ -20,5 +20,6 @@ mod url_state;
 mod view_ui;
 mod view_ui_regression;
 mod walk;
+mod navigation;
 mod web_history;
 mod zero_alloc;

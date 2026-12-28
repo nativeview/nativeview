@@ -4,8 +4,12 @@
 //! not depend on well-behaved entries: whatever refers to something unknown, or to itself in a
 //! circle, gives way, and what cannot be reached from the start of the document comes at its end.
 
+mod incremental;
+mod ops;
+mod ops_complex;
+
 use core::ops::Range;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use nativeview_crdt::text::{PassageState, TextMarkSpan};
 use nativeview_crdt::{CrdtValue, TextSeq};
@@ -16,6 +20,8 @@ use crate::log::{self, Change, Id, Latest, Logged, Order, SegmentId, Voices};
 use crate::parts::{Part, Parts, Source};
 use crate::replace::{self, OpenPassage, Replacement};
 use crate::suggest::{SuggestedEdit, SuggestedPart, Suggestion, SuggestionStatus};
+
+use self::incremental::{IncrementalState, RANK_STEP};
 
 /// Visible part of a text that belongs to a block.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,15 +192,16 @@ pub struct Structure {
     pub(crate) slots: HashMap<SegmentId, Id>,
     pub(crate) replacements: Vec<Replacement>,
     /// Segments of replaced passages, with the replacements that cover them.
-    covered: Vec<(Segment, Vec<Id>)>,
+    pub(crate) covered: Vec<(Segment, Vec<Id>)>,
     /// Block of every segment that is in one.
-    homes: HashMap<SegmentId, usize>,
-    /// Text keys that participate in any replacement or suggestion (excluded from O(1) text-only
-    /// incremental updates).
-    replacement_texts: std::collections::HashSet<u64>,
+    pub(crate) homes: HashMap<SegmentId, usize>,
+    /// Text keys that participate in any replacement or suggestion.
+    pub(crate) replacement_texts: HashSet<u64>,
     /// Segments marked hidden (`gone[s]`) that currently remain visible only because they still
-    /// contain text; if any such text becomes empty, full rebuild removes the block.
-    hidden_segments: std::collections::HashSet<SegmentId>,
+    /// contain text; if any such text becomes empty, removal runs.
+    pub(crate) hidden_segments: HashSet<SegmentId>,
+    /// Incremental watermark and structural indexes maintained across [`Self::update`] calls.
+    pub(crate) inc: Option<IncrementalState>,
 }
 
 impl Structure {
@@ -216,72 +223,99 @@ impl Structure {
         let builder = Builder::new(doc, parts, &effects, &latest, own);
         let order = builder.walk();
         let gone = builder.hidden(&latest);
-        let mut replacement_texts = std::collections::HashSet::new();
+        let mut replacement_texts = HashSet::new();
         for r in &replacements {
             replacement_texts.insert(log::text_of_entry(key, r.id));
             for stretch in &r.stretches {
                 replacement_texts.insert(stretch.text);
             }
         }
+        let slots = builder.standing();
+        let mut inc = IncrementalState::from_full_read(
+            doc,
+            key,
+            &logged,
+            &effects,
+            &builder.parts,
+            &slots,
+        );
         let mut out = Self {
             unknown_entries,
-            slots: builder.standing(),
+            slots,
             replacement_texts,
             ..Self::default()
         };
         out.replacements.clone_from(&replacements);
-        out.fill(&builder, &latest, &order, &gone);
+        out.fill(&builder, &latest, &order, &gone, &mut inc);
         out.read_suggestions(&source, &builder.parts, &latest, &logged, &voices);
+        out.inc = Some(inc);
         out
     }
 
-    /// Incrementally updates `self` in place when the structure log and statements are unchanged
-    /// and only the text slots in `changed_texts` were mutated. Returns `true` if updated in
-    /// O(`changed_texts.len()`), or `false` when a full [`Self::read`] is required (e.g. a
-    /// separator, replacement, or hidden/removed block was touched).
-    pub(crate) fn try_update_texts(&mut self, doc: &SyncDoc, changed_texts: &[StateKey]) -> bool {
-        for &tk in changed_texts {
-            let raw = tk.raw();
-            if self.replacement_texts.contains(&raw) {
-                return false;
-            }
-            let Some(&block_ix) = self.homes.get(&SegmentId::start(raw)) else {
-                // Text might belong to a removed block becoming visible again, or a new block.
-                return false;
-            };
-            let Some(block) = self.blocks.get_mut(block_ix) else {
-                return false;
-            };
-            let Some(seg) = block
-                .segments
-                .iter_mut()
-                .find(|s| s.id == SegmentId::start(raw))
-            else {
-                return false;
-            };
-            // Multi-segment (split) texts fall back to full read so separator offsets stay exact.
-            if seg.next.is_some() {
-                return false;
-            }
-            let text_str = doc.read_text(tk).map_or("", |t| t.as_str());
-            if text_str.contains(crate::SEPARATOR) {
-                return false;
-            }
-            if text_str.is_empty() && self.hidden_segments.contains(&seg.id) {
-                return false;
-            }
-            seg.range = 0..text_str.len();
+    /// Updates `self` to reflect the current state of `doc` under `key`.
+    ///
+    /// Applies text edits and structural log appends (`insert_block`, `split`, `join`,
+    /// `move_block`, `remove_block`, `set_kind`, `set_attribute`, single-block `rewrite`, and
+    /// non-conflicting concurrent remote ops) incrementally in O(delta) without replaying the
+    /// full op log, falling back cleanly to a full [`Self::read`] only when a causal predecessor,
+    /// `says` toggle, or history compaction requires re-sync.
+    ///
+    /// Returns `true` when satisfied incrementally (including zero-work unchanged hits) and
+    /// `false` when a full rebuild ran.
+    pub fn update(&mut self, doc: &SyncDoc, key: StateKey) -> bool {
+        if self.is_up_to_date(doc, key) {
+            return true;
         }
-        true
+        if self.try_update_incremental(doc, key) {
+            if let Some(inc) = self.inc.as_mut() {
+                inc.incremental_updates = inc.incremental_updates.saturating_add(1);
+            }
+            return true;
+        }
+        let (prev_inc, prev_full) = self
+            .inc
+            .as_ref()
+            .map_or((0, 0), |inc| (inc.incremental_updates, inc.full_rebuilds));
+        *self = Self::read(doc, key);
+        if let Some(inc) = self.inc.as_mut() {
+            inc.incremental_updates = prev_inc;
+            inc.full_rebuilds = prev_full.saturating_add(1);
+        }
+        false
     }
 
-    fn fill(&mut self, builder: &Builder<'_>, latest: &Latest<'_>, order: &[usize], gone: &[bool]) {
+    /// Returns `true` when `self` already matches `doc` at `key` with zero pending work.
+    pub(crate) fn is_up_to_date(&self, doc: &SyncDoc, key: StateKey) -> bool {
+        self.inc.as_ref().is_some_and(|inc| inc.matches_exact(doc, key))
+    }
+
+    /// Number of incremental updates applied to this [`Structure`] without a full log replay.
+    #[inline]
+    pub fn incremental_updates(&self) -> u64 {
+        self.inc.as_ref().map_or(0, |inc| inc.incremental_updates)
+    }
+
+    /// Number of full log replays performed to materialize or re-sync this [`Structure`].
+    #[inline]
+    pub fn full_rebuilds(&self) -> u64 {
+        self.inc.as_ref().map_or(0, |inc| inc.full_rebuilds)
+    }
+
+    fn fill(
+        &mut self,
+        builder: &Builder<'_>,
+        latest: &Latest<'_>,
+        order: &[usize],
+        gone: &[bool],
+        inc: &mut IncrementalState,
+    ) {
         let parts = &builder.parts.all;
         let children = builder.children();
         let mut open_by_behind: HashMap<usize, Vec<OpenPassage>> = HashMap::new();
         for (behind, open) in &builder.parts.open {
             open_by_behind.entry(*behind).or_default().push(open.clone());
         }
+        let mut next_rank = RANK_STEP;
         for &head in order {
             let segments = builder.content(head, &children);
             let mut open: Vec<OpenPassage> = Vec::new();
@@ -299,7 +333,11 @@ impl Structure {
             }
             let is_gone = |&s: &usize| gone[s] && parts[s].range.is_empty();
             if open.is_empty() && segments.iter().all(is_gone) {
-                self.removed.extend(segments.iter().map(|&s| parts[s].id));
+                for &s in &segments {
+                    self.removed.push(parts[s].id);
+                    inc.removed_ranks.push(next_rank);
+                }
+                next_rank = next_rank.saturating_add(RANK_STEP);
                 continue;
             }
             for &s in &segments {
@@ -320,11 +358,17 @@ impl Structure {
                 split_from: parts[head].before.map(|b| parts[b].id),
                 open,
             });
+            inc.block_ranks.push(next_rank);
+            inc.block_new_order
+                .push(inc.text_new_order.get(&id.text).copied().unwrap_or(0));
+            next_rank = next_rank.saturating_add(RANK_STEP);
         }
         for (ix, part) in parts.iter().enumerate().filter(|(_, p)| p.dropped) {
             self.replaced.push(part.id);
             let covers = part.covers.iter().map(|&r| self.replacements[r].id);
             self.covered.push((segment(part), covers.collect()));
+            inc.replaced_orders
+                .push(inc.text_new_order.get(&part.id.text).copied().unwrap_or(0));
             // What named the old passage leads to what stands there now.
             if let Some(&home) = self.homes.get(&parts[builder.parts.shown(ix)].id) {
                 self.homes.insert(part.id, home);
@@ -437,7 +481,7 @@ impl Structure {
     }
 }
 
-fn segment(part: &Part) -> Segment {
+pub(super) fn segment(part: &Part) -> Segment {
     Segment {
         id: part.id,
         range: part.range.clone(),
@@ -448,7 +492,7 @@ fn segment(part: &Part) -> Segment {
 
 /// Kind of the block that begins with `head`. One that was split off and got none has the kind of the
 /// text before it.
-fn kind_of<'a>(latest: &Latest<'a>, parts: &[Part], mut head: usize) -> &'a str {
+pub(super) fn kind_of<'a>(latest: &Latest<'a>, parts: &[Part], mut head: usize) -> &'a str {
     loop {
         let id = parts[head].id;
         if let Some(kind) = latest.kinds.get(&id) {

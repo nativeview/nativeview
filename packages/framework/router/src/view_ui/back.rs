@@ -31,22 +31,29 @@ pub struct BackGestureState {
     pub(super) config: LocalSignal<EdgeSwipeConfig>,
     pub(super) release: LocalSignal<(f32, f32)>,
     pub(super) measured: LocalSignal<f32>,
+    pub(super) edge_swipe_enabled: bool,
     active: Signal<bool>,
     progress: Signal<f32>,
     visual: LocalSignal<EdgeSwipeVisual>,
     machine: LocalSignal<Rc<RefCell<InteractiveBackGesture>>>,
     viewport_bounds: LocalSignal<Rc<Cell<(f32, f32)>>>,
+    external: LocalSignal<Rc<Cell<bool>>>,
+    parent_external: Option<LocalSignal<BackGestureState>>,
 }
 
 impl BackGestureState {
     pub(crate) fn new_in_scope(
-        scope: ScopeId, config: EdgeSwipeConfig, action: LocalSignal<crate::NavigationAction>,
+        scope: ScopeId,
+        config: EdgeSwipeConfig,
+        action: LocalSignal<crate::NavigationAction>,
+        edge_swipe_enabled: bool,
     ) -> Self {
         Self {
             action,
             config: LocalSignal::new_in_scope(scope, config),
             release: LocalSignal::new_in_scope(scope, (0.0, 0.0)),
             measured: LocalSignal::new_in_scope(scope, 0.0),
+            edge_swipe_enabled,
             active: Signal::new_in_scope(scope, false),
             progress: Signal::new_in_scope(scope, 0.0),
             visual: LocalSignal::new_in_scope(scope, EdgeSwipeVisual::default()),
@@ -58,7 +65,24 @@ impl BackGestureState {
                 scope,
                 Rc::new(Cell::new((0.0, FALLBACK_VIEWPORT_WIDTH_DP))),
             ),
+            external: LocalSignal::new_in_scope(scope, Rc::new(Cell::new(false))),
+            parent_external: None,
         }
+    }
+
+    pub(crate) fn with_parent_external(mut self, scope: ScopeId, parent: BackGestureState) -> Self {
+        self.parent_external = Some(LocalSignal::new_in_scope(scope, parent));
+        self
+    }
+
+    #[inline]
+    pub(crate) fn is_external(&self) -> bool {
+        self.external.with_untracked(|e| e.get())
+    }
+
+    #[inline]
+    pub(crate) fn is_pointer_dragging(&self) -> bool {
+        self.active.peek() && !self.is_external()
     }
 
     /// Returns `true` while an edge-swipe or external predictive-back gesture is actively dragging.
@@ -130,14 +154,24 @@ impl BackGestureState {
             m.borrow_mut()
                 .set_external_progress(progress, width, can_pop)
         });
+        let is_ext = matches!(outcome, EdgeSwipeOutcome::Updated(_));
+        self.external.with_untracked(|e| e.set(is_ext));
         self.sync_outcome(outcome);
         outcome
     }
 
     /// Cancels any active interactive or external back gesture, snapping visual state to idle.
     pub fn cancel(&self) {
+        let was_ext = self.external.with_untracked(|e| e.replace(false));
         self.machine.with_untracked(|m| m.borrow_mut().reset());
         self.clear_visuals();
+        if was_ext
+            && let Some(parent_sig) = self.parent_external
+            && let Ok(parent) = parent_sig.try_with_untracked(|&p| p)
+            && parent.is_external()
+        {
+            parent.cancel();
+        }
     }
 
     fn sync_outcome(&self, outcome: EdgeSwipeOutcome) {
@@ -281,6 +315,30 @@ pub(crate) fn wrap_edge_swipe_container<R: Routable>(
     gesture: BackGestureState,
     slots: AnyView,
 ) -> AnyView {
+    wrap_edge_swipe_container_with(
+        move || !nav.has_modal() && nav.can_pop_sync(),
+        move || {
+            let _ = nav.pop();
+        },
+        None,
+        gesture,
+        slots,
+    )
+}
+
+/// Shared edge-swipe container backing both outermost [`super::Outlet`] and [`super::NestedOutlet`].
+///
+/// When `outer_gesture` is present and this nested container claims a drag (`Updated`), it cancels
+/// any pending state on `outer_gesture` and stops propagation so the outer frame stays stationary.
+/// When `can_pop()` returns `false` (e.g. at the root of a nested outlet), events are ignored and
+/// bubble cleanly to the enclosing router's edge-swipe container.
+pub(crate) fn wrap_edge_swipe_container_with(
+    can_pop: impl Fn() -> bool + 'static,
+    on_commit: impl Fn() + 'static,
+    outer_gesture: Option<BackGestureState>,
+    gesture: BackGestureState,
+    slots: AnyView,
+) -> AnyView {
     let container = Node::new()
         .style(
             TypedStyle::new()
@@ -296,7 +354,7 @@ pub(crate) fn wrap_edge_swipe_container<R: Routable>(
         .on_pointer(InteractionEvent::PointerDown, move |ev_cx| {
             let ev = ev_cx.event();
             let (origin_x, width) = gesture.viewport_bounds.with_untracked(|b| b.get());
-            let can_pop = !nav.has_modal() && nav.can_pop_sync();
+            let allowed = can_pop();
             let outcome = gesture.machine.with_untracked(|m| {
                 m.borrow_mut().pointer_down(
                     ev.pointer_id(),
@@ -304,9 +362,10 @@ pub(crate) fn wrap_edge_swipe_container<R: Routable>(
                     ev.y(),
                     width,
                     ev.timestamp().0,
-                    can_pop,
+                    allowed,
                 )
             });
+            gesture.external.with_untracked(|e| e.set(false));
             gesture.sync_outcome(outcome);
         })
         .on_pointer(InteractionEvent::PointerMove, move |ev_cx| {
@@ -320,6 +379,9 @@ pub(crate) fn wrap_edge_swipe_container<R: Routable>(
             });
             if !was_dragging && matches!(outcome, EdgeSwipeOutcome::Updated(_)) {
                 ev_cx.set_pointer_capture(ev_cx.current_target());
+                if let Some(outer) = outer_gesture {
+                    outer.cancel();
+                }
             }
             if matches!(outcome, EdgeSwipeOutcome::Updated(_)) {
                 ev_cx.stop_propagation();
@@ -346,7 +408,7 @@ pub(crate) fn wrap_edge_swipe_container<R: Routable>(
             }
             gesture.sync_outcome(outcome);
             if matches!(outcome, EdgeSwipeOutcome::Committed) {
-                let _ = nav.pop();
+                on_commit();
             }
         })
         .on_pointer(InteractionEvent::PointerCancel, move |ev_cx| {

@@ -149,7 +149,8 @@ pub use drain::{
 pub use view_ui::{
     lazy_route, lazy_route_with_fallback, lazy_route_with_suspense, try_use_back_gesture_state,
     try_use_hero_registry, try_use_router, try_use_tab_navigator, use_active_modal,
-    use_active_tab, use_back_gesture_state, use_can_pop_sync, use_guard, use_hero_registry,
+    use_active_tab, use_back_gesture_state, use_can_pop_sync, use_forbidden_route, use_guard,
+    use_hero_registry,
     use_leave_guard, use_leave_guard_while, use_params, use_route, use_router, use_tab_navigator, use_search_param, SearchParam, use_url_state,
     BackGestureState, Hero, HeroRegistry,
     LeaveAttempt, Link, ModalHost, NavDriver, Navigator, NestedOutlet, OpenLinkError, Outlet,
@@ -164,7 +165,7 @@ pub use query::{
     is_unreserved, percent_decode, percent_encode, percent_encode_into, split_uri,
     PercentDecodeError, QueryParams, RawQueryIter, UriParts,
 };
-pub use route::{normalize_path, Routable};
+pub use route::{normalize_path, Routable, RouteMeta};
 pub use segment::{NoSegment, Segment};
 pub use stack::{
     HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouteEntry, RouterState,
@@ -174,8 +175,9 @@ pub use tabs::{TabRouterState, TabSpec};
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub use web::BrowserHistoryBackend;
 pub use web::{
-    normalize_base_path, EntryState, HistoryBackend, MemoryHistoryBackend, ScrollTarget,
-    WebHistoryAdapter, WebHistoryError, HISTORY_STATE_KEY,
+    is_safe_external_url, is_same_origin, normalize_base_path, sanitize_external_url, EntryState,
+    HistoryBackend, MemoryHistoryBackend, ScrollTarget, WebHistoryAdapter, WebHistoryError,
+    HISTORY_STATE_KEY, ROUTE_META_ATTR,
 };
 
 /// Convenient prelude re-exporting everyday router types, macros, hooks, and components.
@@ -211,7 +213,7 @@ pub mod prelude {
         lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
         try_use_back_gesture_state, try_use_hero_registry, try_use_router, try_use_tab_navigator,
         use_active_modal, use_active_tab, use_back_gesture_state, use_can_pop_sync,
-        use_guard, use_hero_registry, use_leave_guard, use_leave_guard_while, use_params, use_route, use_router,
+        use_forbidden_route, use_guard, use_hero_registry, use_leave_guard, use_leave_guard_while, use_params, use_route, use_router,
         use_tab_navigator, use_search_param, SearchParam, use_url_state, BackGestureState, Hero, HeroRegistry, LeaveAttempt, Link,
         ModalHost, NavDriver, Navigator, NestedOutlet, OpenLinkError, Outlet, RetentionPolicy,
         RouteRenderer, RouterProvider, TabNavigator, Tabs, UrlState, WebHistoryNavDriver,
@@ -219,15 +221,16 @@ pub mod prelude {
     };
     pub use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
     pub use crate::query::QueryParams;
-    pub use crate::route::Routable;
+    pub use crate::route::{Routable, RouteMeta};
     pub use crate::segment::Segment;
     pub use crate::stack::{HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouterState};
     pub use crate::tabs::{TabRouterState, TabSpec};
     #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
     pub use crate::web::BrowserHistoryBackend;
     pub use crate::web::{
-        normalize_base_path, EntryState, HistoryBackend, MemoryHistoryBackend, ScrollTarget,
-        WebHistoryAdapter, WebHistoryError,
+        is_safe_external_url, is_same_origin, normalize_base_path, sanitize_external_url,
+        EntryState, HistoryBackend, MemoryHistoryBackend, ScrollTarget, WebHistoryAdapter,
+        WebHistoryError, ROUTE_META_ATTR,
     };
 }
 

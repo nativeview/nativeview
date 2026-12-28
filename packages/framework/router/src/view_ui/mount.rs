@@ -28,6 +28,7 @@ use super::{Navigator, RouteRenderer};
 pub(crate) struct SubtreeMount<R: Routable> {
     pub(crate) render: RouteRenderer<R>,
     pub(crate) render_modal: Option<RouteRenderer<R>>,
+    pub(crate) render_forbidden: Option<RouteRenderer<R>>,
     pub(crate) retention: RetentionPolicy,
     pub(crate) boundaries: ScreenBoundaries,
     pub(crate) system_back: bool,
@@ -45,7 +46,8 @@ pub(crate) fn mount_router_subtree<R: Routable>(
     target: &mut ChildTarget<'_>,
 ) {
     let config = subtree.edge_swipe.unwrap_or_default();
-    let gesture = BackGestureState::new_in_scope(router_scope, config, nav.action);
+    let gesture =
+        BackGestureState::new_in_scope(router_scope, config, nav.action, subtree.edge_swipe.is_some());
     let hero = HeroRegistry::new_in_scope(router_scope);
     hero.attach_to_surface(cx);
     create_effect_in_scope(router_scope, move || {
@@ -83,6 +85,7 @@ pub(crate) fn mount_router_subtree<R: Routable>(
             subtree.retention,
             subtree.edge_swipe.is_some(),
             gesture,
+            subtree.render_forbidden,
         ),
     );
     let has_modal = subtree.render_modal.is_some();
@@ -105,52 +108,78 @@ pub(crate) fn mount_router_subtree<R: Routable>(
 }
 
 /// Evaluates initial/restored routing on a plain [`RouterState`] AFTER all guards are attached.
+/// Returns `Some(route)` when a guard denied the initial route with 403 Forbidden.
 pub(crate) fn apply_initial_or_restored<R: Routable>(
     router: &mut RouterState<R>,
     hydrated_uri: Option<&str>,
-) {
+) -> Option<R> {
     if let Some(uri) = hydrated_uri
         && let Some(restored) = R::parse_uri(uri)
     {
-        if !router.guards().is_empty() || &restored != router.current_route() {
-            let _ = router.replace(restored);
+        if (!router.guards().is_empty() || &restored != router.current_route())
+            && matches!(
+                router.replace(restored.clone()),
+                Err(crate::stack::NavigationError::Forbidden)
+            )
+        {
+            return Some(restored);
         }
-        return;
+        return None;
     }
     if !router.guards().is_empty() {
         let initial = router.current_route().clone();
-        let _ = router.replace(initial);
+        if matches!(
+            router.replace(initial.clone()),
+            Err(crate::stack::NavigationError::Forbidden)
+        ) {
+            return Some(initial);
+        }
     }
+    None
 }
 
 /// Evaluates initial/restored routing on a history-backed [`RouterState`] AFTER all guards are
 /// attached, preserving `#anchor` fragments and scroll-to-anchor on cold loads while honoring
-/// `StateSlab` snapshot rehydration.
+/// `StateSlab` snapshot rehydration. Returns `Some(route)` if a guard denied with 403 Forbidden.
 pub(crate) fn apply_history_initial_or_restored<R: Routable, H: HistoryBackend>(
     router: &mut RouterState<R>,
     adapter: &mut WebHistoryAdapter<R, H>,
     hydrated_uri: Option<&str>,
-) {
+) -> Option<R> {
     if let Some(uri) = hydrated_uri
         && let Some(restored) = R::parse_uri(uri)
     {
-        if !router.guards().is_empty() || &restored != router.current_route() {
-            let _ = router.replace(restored);
+        let mut forbidden = None;
+        if (!router.guards().is_empty() || &restored != router.current_route())
+            && matches!(
+                router.replace(restored.clone()),
+                Err(crate::stack::NavigationError::Forbidden)
+            )
+        {
+            forbidden = Some(restored);
         }
         adapter.resume(router);
         adapter.write_current(router);
-        adapter.sync_effective_title(router.modals(), router.current_route());
-        return;
+        adapter.sync_effective_head(router.modals(), router.current_route());
+        return forbidden;
     }
 
     if adapter.initial_route().is_none() && !router.guards().is_empty() {
         let initial = router.current_route().clone();
-        let _ = router.replace(initial);
+        let forbidden = matches!(
+            router.replace(initial.clone()),
+            Err(crate::stack::NavigationError::Forbidden)
+        )
+        .then_some(initial);
         adapter.resume(router);
         adapter.write_current(router);
-        adapter.sync_effective_title(router.modals(), router.current_route());
+        adapter.sync_effective_head(router.modals(), router.current_route());
+        forbidden
     } else {
-        let _ = adapter.apply_initial_route(router);
+        match adapter.apply_initial_route_checked(router) {
+            Err((target, crate::stack::NavigationError::Forbidden)) => Some(target),
+            _ => None,
+        }
     }
 }
 

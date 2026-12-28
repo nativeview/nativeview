@@ -44,6 +44,23 @@ impl<'a> DisplayEnv<'a> {
         }
     }
 
+    /// Full responsive environment (`@media`, committed `@container` scopes/records, and live
+    /// pseudo-state) shared by layout engines with responsive query support.
+    #[inline]
+    pub fn with_responsive(
+        media: Option<&'a MediaEnv>,
+        container_scopes: Option<&'a GenSlots<ContainerScope>>,
+        container_records: Option<&'a GenSlots<ContainerRecord>>,
+        interaction: Option<&'a InteractionTracker>,
+    ) -> Self {
+        Self {
+            media,
+            container_scopes,
+            container_records,
+            interaction,
+        }
+    }
+
     #[inline]
     fn cascade(&self) -> StyleCascade<'_, Self> {
         StyleCascade {

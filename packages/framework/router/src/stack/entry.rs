@@ -11,8 +11,10 @@ pub use crate::spec::NavigationAction;
 /// Errors returned when a navigation transition is rejected or out of bounds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavigationError {
-    /// A synchronous guard returned [`GuardDecision::Block`].
+    /// A synchronous guard returned [`crate::GuardDecision::Block`].
     Blocked,
+    /// A synchronous guard returned [`crate::GuardDecision::Forbidden`] (HTTP 403 semantics).
+    Forbidden,
     /// A [`use_leave_guard`](crate::use_leave_guard) asks first. Nothing has changed;
     /// [`LeaveAttempt::proceed`](crate::LeaveAttempt::proceed) goes there.
     Held,
@@ -46,6 +48,7 @@ impl fmt::Display for NavigationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Blocked => write!(f, "navigation blocked by guard"),
+            Self::Forbidden => write!(f, "navigation forbidden (403)"),
             Self::Held => write!(f, "a leave guard asks first"),
             Self::RedirectCycle { hops } => {
                 write!(f, "navigation guard redirect cycle detected after {hops} hop(s)")

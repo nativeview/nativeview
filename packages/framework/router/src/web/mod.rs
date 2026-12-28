@@ -25,7 +25,7 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use crate::query::{split_uri, QueryParams};
-use crate::route::Routable;
+use crate::route::{Routable, RouteMeta};
 use crate::stack::{
     Edit, HistoryMode, NavigationAction, NavigationError, NavigationTransition, Plan, RouteEntry, RouterState, Step,
     Views, Visit,
@@ -37,7 +37,8 @@ pub use browser::BrowserHistoryBackend;
 pub(crate) use browser::{on_page_hide, CloseQuestion};
 pub use entry_state::EntryState;
 pub use memory::MemoryHistoryBackend;
-pub use url::normalize_base_path;
+pub use title::ROUTE_META_ATTR;
+pub use url::{is_safe_external_url, is_same_origin, normalize_base_path, sanitize_external_url};
 use url::{
     decode_anchor_from_href, extract_relative_part,
     extract_same_origin_relative, leading_scheme, parse_origin, repair_escapes, resolve_relative_reference,
@@ -123,6 +124,12 @@ pub trait HistoryBackend {
     fn current_title(&self) -> Option<Cow<'_, str>> { None }
     /// Updates the host document title (e.g. `document.title` in browsers). Default no-op.
     fn set_title(&mut self, _title: &str) {}
+    /// Replaces router-managed `<head>` metadata tags (`data-nv-route-meta`) with `meta`,
+    /// leaving static document `<head>` tags untouched. Default no-op.
+    fn sync_meta(&mut self, _meta: &[RouteMeta]) {}
+    /// Navigates the browser/host to a validated external HTTP(S) URL (`location.assign`).
+    /// Returns `false` if unsupported or if `url` fails safety validation.
+    fn navigate_external(&mut self, _url: &str) -> bool { false }
 }
 
 /// `base_path`-aware Browser History adapter synchronizing [`RouterState<R>`] with [`HistoryBackend`].
@@ -139,6 +146,7 @@ pub struct WebHistoryAdapter<R: Routable, H: HistoryBackend> {
     views: Option<Views>,
     offsets: std::collections::VecDeque<(u64, (f64, f64))>,
     last_title: Option<Cow<'static, str>>,
+    last_meta: Option<Cow<'static, [RouteMeta]>>,
     _route: PhantomData<fn() -> R>,
 }
 
@@ -154,6 +162,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             views: None,
             offsets: Default::default(),
             last_title: None,
+            last_meta: None,
             _route: PhantomData,
         }
     }
@@ -209,10 +218,23 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
     /// browser URL on redirect/block) and scrolling to any `#anchor`. An entry that carries the
     /// state of an earlier document (after a reload) keeps its identity.
     pub fn apply_initial_route(&mut self, router: &mut RouterState<R>) -> Option<R> {
+        self.apply_initial_route_checked(router).ok().flatten()
+    }
+
+    /// Like [`Self::apply_initial_route`], but preserves a guard failure `(target, err)` without
+    /// re-evaluating guards a second time.
+    pub(crate) fn apply_initial_route_checked(
+        &mut self,
+        router: &mut RouterState<R>,
+    ) -> Result<Option<R>, (R, NavigationError)> {
         let found = self.initial_route_with_anchor();
-        let resolved = found.as_ref().and_then(|(target, _)| {
-            router.replace(target.clone()).ok().map(|tr| tr.route)
-        });
+        let outcome = match found.as_ref() {
+            Some((target, _)) => match router.replace(target.clone()) {
+                Ok(tr) => Ok(Some(tr.route)),
+                Err(err) => Err((target.clone(), err)),
+            },
+            None => Ok(None),
+        };
         self.resume(router);
         // An address that leads nowhere stays as it is; one a guard redirected is rewritten.
         if found.as_ref().is_some_and(|(target, _)| target != router.current_route()) {
@@ -220,14 +242,13 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         } else {
             self.identify_current(router.current());
         }
-        self.sync_effective_title(router.modals(), router.current_route());
-        let (target, anchor) = found?;
-        if router.current_route() == &target
-            && let Some(id) = anchor
+        self.sync_effective_head(router.modals(), router.current_route());
+        if let Some((target, Some(id))) = found
+            && router.current_route() == &target
         {
             self.backend.scroll_to_anchor(&id);
         }
-        resolved
+        outcome
     }
 
     /// Gives the current entry of `router` the identity the browser remembers for the page's entry
@@ -479,7 +500,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
                 let Some(position) = position else {
                     // The browser never had the entry (of a stack the app started with).
                     self.write_current(router);
-                    self.sync_effective_title(router.modals(), router.current_route());
+                    self.sync_effective_head(router.modals(), router.current_route());
                     return transition;
                 };
                 let delta = position as isize - std::mem::replace(&mut self.position, position) as isize;
@@ -504,7 +525,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             self.views = Some(router.current().views.clone());
         }
         if !matches!(edit, Edit::Travel(_)) {
-            self.sync_effective_title(router.modals(), router.current_route());
+            self.sync_effective_head(router.modals(), router.current_route());
         }
         transition
     }
@@ -606,22 +627,6 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             return None;
         }
         strip_base_from_relative(&self.base_path, &resolved)
-    }
-
-    /// A complete HTTP(S) address outside the current origin. Relative links,
-    /// credentials and non-web schemes are never handed off.
-    pub fn cross_origin_url(&self, href: &str) -> Option<String> {
-        let origin = self.backend.origin()?;
-        let (scheme, _, _) = parse_origin(&origin)?;
-        if href.contains(['\\', ' ']) || href.chars().any(char::is_control) { return None; }
-        let url = if href.starts_with("//") { format!("{scheme}:{href}") } else { href.to_owned() };
-        parse_origin(&url)?;
-        extract_same_origin_relative(&url, &origin).is_none().then_some(url)
-    }
-
-    /// Opens an external HTTP(S) address through the host's linking service.
-    pub fn open_cross_origin(&self, href: &str, host: &impl nativeview_linking::LinkingBackend) -> bool {
-        self.cross_origin_url(href).is_some_and(|url| host.open_url(&url).is_ok())
     }
 
     /// Delegates anchor scrolling to the underlying [`HistoryBackend`].

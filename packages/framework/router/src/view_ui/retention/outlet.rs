@@ -182,15 +182,13 @@ pub(crate) struct RetainedOutlet<R: Routable> {
 impl<R: Routable> View for RetainedOutlet<R> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let gesture = self.gesture;
-        let outermost = self.source.scroll.is_some();
-        let width = if outermost { gesture.measured } else { LocalSignal::new(0.0) };
         let slots_view = RetainedStackSlots {
-            width,
+            width: gesture.measured,
             outlet_scope: current_scope_id(),
             source: self.source,
             screens: self.screens,
             policy: self.policy,
-            gesture: self.gesture,
+            gesture,
         };
         match self.edge_swipe {
             Some(wrap) => wrap(AnyView::new(slots_view)).mount(cx, target),
@@ -198,11 +196,7 @@ impl<R: Routable> View for RetainedOutlet<R> {
                 .style(TypedStyle::new().position_relative().overflow(nativeview_tables::tables::Overflow::Hidden).width_pct(100.0).height_pct(100.0))
                 .on_layout(move |cx| {
                     let event = cx.event();
-                    if outermost {
-                        gesture.set_viewport_bounds(event.x(), event.width());
-                    } else if event.width().is_finite() {
-                        width.set_if_changed(event.width().max(0.0));
-                    }
+                    gesture.set_viewport_bounds(event.x(), event.width());
                 })
                 .child(slots_view)
                 .mount(cx, target),

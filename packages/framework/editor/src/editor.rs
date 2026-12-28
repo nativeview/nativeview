@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use nativeview_crdt::text::MarkKind;
-use nativeview_crdt::{CrdtValue, History, OpId, PeerId, VersionVector};
+use nativeview_crdt::{CrdtValue, History, OpId, VersionVector};
 use nativeview_sync::{DocCompactionStats, StateKey, SyncClient, SyncDoc, TextCommand};
 
 use crate::error::EditorError;
@@ -24,21 +24,6 @@ pub struct EditorCompactionStats {
     pub doc: DocCompactionStats,
     /// Superseded or permanently disabled structure log entries pruned from the log.
     pub pruned_log_entries: usize,
-}
-
-#[derive(Debug, Clone)]
-struct CachedStructure {
-    doc_id: u64,
-    doc_peer: PeerId,
-    doc_epoch: u32,
-    doc_rev: u64,
-    log_ver: u32,
-    says_rev: u64,
-    structure: Arc<Structure>,
-}
-
-fn log_slot_version(doc: &SyncDoc, key: StateKey) -> u32 {
-    doc.slot_data_version(key)
 }
 
 /// A place in a block: a byte offset in its text.
@@ -61,14 +46,14 @@ impl Position {
 /// Edits one document of a room for one person.
 ///
 /// It holds the undo history and an incremental structure cache that avoids full log replays on
-/// text-only edits: [`Self::structure`] and [`Self::with_structure`] reflect the blocks as they
-/// are now. All commands take the client of the room and the time in milliseconds.
+/// text and structural edits: [`Self::structure`] and [`Self::with_structure`] reflect the blocks
+/// as they are now. All commands take the client of the room and the time in milliseconds.
 #[derive(Debug)]
 pub struct Editor {
     key: StateKey,
     schema: Schema,
     history: History,
-    cache: Arc<Mutex<Option<CachedStructure>>>,
+    cache: Arc<Mutex<Option<Arc<Structure>>>>,
 }
 
 impl Clone for Editor {
@@ -99,79 +84,23 @@ impl Editor {
 
     fn refresh_cache_locked<'a>(
         &self,
-        slot: &'a mut Option<CachedStructure>,
+        slot: &'a mut Option<Arc<Structure>>,
         doc: &SyncDoc,
-    ) -> &'a CachedStructure {
-        let doc_id = doc.instance_id();
-        let doc_peer = doc.local_peer();
-        let doc_epoch = doc.room_epoch();
-        let doc_rev = doc.edit_rev();
-        let log_ver = log_slot_version(doc, self.key);
-        let says_rev = doc.says_revision();
-
-        let hit = if let Some(cached) = slot.as_mut() {
-            if cached.doc_id == doc_id
-                && cached.doc_peer == doc_peer
-                && cached.doc_epoch == doc_epoch
-            {
-                if cached.doc_rev == doc_rev
-                    && cached.log_ver == log_ver
-                    && cached.says_rev == says_rev
-                {
-                    true
-                } else if cached.log_ver == log_ver && cached.says_rev == says_rev {
-                    if let Some(changed) = doc.modified_keys_since(cached.doc_rev) {
-                        if !changed.contains(&self.key)
-                            && Arc::make_mut(&mut cached.structure).try_update_texts(doc, &changed)
-                        {
-                            cached.doc_rev = doc_rev;
-                            true
-                        } else {
-                            false
-                        }
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-
-        if !hit {
-            *slot = Some(CachedStructure {
-                doc_id,
-                doc_peer,
-                doc_epoch,
-                doc_rev,
-                log_ver,
-                says_rev,
-                structure: Arc::new(Structure::read(doc, self.key)),
-            });
+    ) -> &'a Arc<Structure> {
+        let cached = slot.get_or_insert_with(|| Arc::new(Structure::read(doc, self.key)));
+        if !cached.is_up_to_date(doc, self.key) {
+            Arc::make_mut(cached).update(doc, self.key);
         }
-        match slot.as_ref() {
-            Some(cached) => cached,
-            None => unreachable!(),
-        }
+        cached
     }
 
-    fn take_structure(&self, doc: &SyncDoc) -> (Structure, u64, u32, u64) {
-        let doc_rev = doc.edit_rev();
-        let log_ver = log_slot_version(doc, self.key);
-        let says_rev = doc.says_revision();
+    fn take_structure(&self, doc: &SyncDoc) -> Structure {
         let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         let _ = self.refresh_cache_locked(&mut guard, doc);
-        let structure = match guard.take() {
-            Some(cached) => {
-                Arc::try_unwrap(cached.structure).unwrap_or_else(|arc| (*arc).clone())
-            }
+        match guard.take() {
+            Some(cached) => Arc::try_unwrap(cached).unwrap_or_else(|arc| (*arc).clone()),
             None => Structure::read(doc, self.key),
-        };
-        (structure, doc_rev, log_ver, says_rev)
+        }
     }
 
     /// Borrows the current materialized [`Structure`] without cloning it and without holding any
@@ -179,7 +108,7 @@ impl Editor {
     pub fn with_structure<R>(&self, doc: &SyncDoc, f: impl FnOnce(&Structure) -> R) -> R {
         let structure = {
             let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            Arc::clone(&self.refresh_cache_locked(&mut guard, doc).structure)
+            Arc::clone(self.refresh_cache_locked(&mut guard, doc))
         };
         f(&structure)
     }
@@ -304,36 +233,40 @@ impl Editor {
         command: impl FnOnce(&Schema, &mut Transaction<'_>) -> Result<R, EditorError>,
     ) -> Result<R, EditorError> {
         self.forget_refused(client);
-        let (structure, pre_rev, pre_log_ver, pre_says_rev) = self.take_structure(client.doc());
+        let structure = self.take_structure(client.doc());
         let (key, schema) = (self.key, &self.schema);
-        let (out, step, mut structure) = client.unit(now_ms, |client| {
+        let mut on_err_structure: Option<Structure> = None;
+        let res = client.unit(now_ms, |client| {
             let mut tx = Transaction::new(client, key, now_ms, structure);
-            let out = command(schema, &mut tx)?;
-            Ok::<_, EditorError>((out, tx.step, tx.structure))
-        })?;
+            match command(schema, &mut tx) {
+                Ok(out) => Ok((out, tx.step, tx.structure)),
+                Err(err) => {
+                    if tx.step.is_empty() {
+                        on_err_structure = Some(tx.structure);
+                    }
+                    Err(err)
+                }
+            }
+        });
+        let (out, step, mut structure) = match res {
+            Ok(v) => v,
+            Err(err) => {
+                if let Some(s) = on_err_structure
+                    && s.is_up_to_date(client.doc(), self.key)
+                {
+                    let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+                    *guard = Some(Arc::new(s));
+                }
+                return Err(err);
+            }
+        };
         self.history.record(step, join);
 
-        // Return the owned `Structure` to the cache if only non-structural texts changed.
-        let doc = client.doc();
-        let post_log_ver = log_slot_version(doc, self.key);
-        let post_says_rev = doc.says_revision();
-        if post_log_ver == pre_log_ver
-            && post_says_rev == pre_says_rev
-            && let Some(changed) = doc.modified_keys_since(pre_rev)
-            && !changed.contains(&self.key)
-            && structure.try_update_texts(doc, &changed)
-        {
-            let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            *guard = Some(CachedStructure {
-                doc_id: doc.instance_id(),
-                doc_peer: doc.local_peer(),
-                doc_epoch: doc.room_epoch(),
-                doc_rev: doc.edit_rev(),
-                log_ver: post_log_ver,
-                says_rev: post_says_rev,
-                structure: Arc::new(structure),
-            });
-        }
+        // Incrementally update `structure` for both text and structural changes and return it to
+        // the cache so the next command or read avoids replaying the full log.
+        structure.update(client.doc(), self.key);
+        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(Arc::new(structure));
         Ok(out)
     }
 

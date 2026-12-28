@@ -7,21 +7,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use nativeview_engine::ext::slot_registry::SlotRegistry;
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
 use nativeview_layout::{
-    DisplayEnv, HeuristicTextMeasurer, LeafMeasureHook, MAX_TREE_DEPTH, ParagraphStore,
-    ResolvedTextStyle, SizeConstraints, StoreLayoutEngine, SurfaceMeasure, TextMeasurer,
-    TopLayerIndex,
+    HeuristicTextMeasurer, LeafMeasureHook, ParagraphStore, ResolvedTextStyle, SizeConstraints,
+    StoreLayoutEngine, SurfaceMeasure, TextMeasurer, TopLayerIndex,
 };
-use nativeview_store::{ChangeSet, NodeId, NodeStore, TableSet, TableSlot};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatchView, TableSet, TableSlot};
+use nativeview_tables::media::{ConditionalTier, MediaEnv};
+use nativeview_tables::rules::RuleSummaryMask;
 
 use crate::anchor::SubtreeRelayoutRequest;
 use crate::YogaUnavailableError;
 use crate::ffi::{
     YGConfigRef, YGNodeRef, nv_yg_config_free, nv_yg_config_new,
     nv_yg_config_set_point_scale_factor, nv_yg_node_calculate_layout,
-    nv_yg_node_detach_and_clear, nv_yg_node_free, nv_yg_node_get_layout_rect,
-    nv_yg_node_mark_dirty, nv_yg_node_set_fixed_size,
+    nv_yg_node_detach_and_clear, nv_yg_node_free, nv_yg_node_mark_dirty,
+    nv_yg_node_set_fixed_size,
 };
 use crate::measure::{ActiveYogaMeasureScope, YogaNodeEntry};
+use crate::responsive::{MAX_CONTAINER_PASSES, YogaResponsiveState, display_env_of};
 
 /// Real React Native Yoga C++20 implementation of [`StoreLayoutEngine`].
 pub struct YogaLayoutEngine {
@@ -30,8 +32,8 @@ pub struct YogaLayoutEngine {
     pub(crate) computed_rects: HashMap<NodeId, LayoutRect>,
     pub(crate) paragraphs: ParagraphStore,
     pub(crate) resolved_text: Vec<ResolvedTextStyle>,
-    /// Debug builds warn once that `@media` / `@container` rules are ignored by this engine.
-    pub(crate) warned_responsive: bool,
+    /// `@media` and `@container` query state shared with `nativeview_layout::responsive`.
+    pub(crate) resp: YogaResponsiveState,
     pub(crate) resolved_rtl: Vec<bool>,
     pub(crate) text_measurer: Arc<dyn TextMeasurer>,
     pub(crate) measure_hooks: SlotRegistry<Arc<dyn LeafMeasureHook>>,
@@ -131,7 +133,7 @@ impl YogaLayoutEngine {
             computed_rects: HashMap::new(),
             paragraphs: ParagraphStore::new(),
             resolved_text: Vec::new(),
-            warned_responsive: false,
+            resp: YogaResponsiveState::new(),
             resolved_rtl: Vec::new(),
             text_measurer,
             measure_hooks: SlotRegistry::new(),
@@ -256,97 +258,6 @@ impl YogaLayoutEngine {
         self.computed_rects.clear();
         self.deferred_stretch_count = 0;
     }
-
-    fn collect_rects(
-        &mut self,
-        store: &NodeStore,
-        root: NodeId,
-        viewport_w: f32,
-        interaction: Option<&InteractionTracker>,
-    ) {
-        self.collect_rects_from(store, root, None, viewport_w, interaction);
-    }
-
-    pub(crate) fn collect_rects_from(
-        &mut self,
-        store: &NodeStore,
-        root: NodeId,
-        root_rect_override: Option<LayoutRect>,
-        viewport_w: f32,
-        interaction: Option<&InteractionTracker>,
-    ) {
-        self.rect_stack.clear();
-        let initial_hidden = root_rect_override.is_some()
-            && self.nodes.get(&root).is_some_and(|e| e.committed_hidden || e.is_display_none);
-        self.rect_stack.push((root, 0.0, 0.0, 0, initial_hidden));
-        let mut places = core::mem::take(&mut self.ph_scratch.places);
-        while let Some((id, origin_x, origin_y, depth, ancestor_hidden)) = self.rect_stack.pop() {
-            if depth > MAX_TREE_DEPTH || store.is_inline(id) { continue; }
-            let Some(entry) = self.nodes.get_mut(&id) else { continue };
-            let hidden = ancestor_hidden || entry.is_display_none;
-            entry.committed_hidden = hidden;
-            let (rect, child_ox, child_oy) = if hidden {
-                (LayoutRect::default(), origin_x, origin_y)
-            } else if depth == 0 && let Some(ov) = root_rect_override {
-                (ov, ov.x, ov.y)
-            } else if entry.is_display_contents {
-                (LayoutRect { x: origin_x, y: origin_y, width: 0.0, height: 0.0 }, origin_x, origin_y)
-            } else {
-                // SAFETY: `entry.yg_node` is a live owned Yoga node after `calculate_layout`.
-                let raw = unsafe { nv_yg_node_get_layout_rect(entry.yg_node) };
-                let rect = LayoutRect { x: origin_x + raw.x, y: origin_y + raw.y, width: raw.width, height: raw.height };
-                (rect, rect.x, rect.y)
-            };
-            self.computed_rects.insert(id, rect);
-            if depth < MAX_TREE_DEPTH && !store.is_inline_context_root(id) {
-                if !hidden && root_rect_override.is_none() && id == root && !self.hoisted_overlays.is_empty() {
-                    for &ov in self.hoisted_overlays.iter().rev() {
-                        if store.is_live(ov) && !store.is_inline(ov) {
-                            self.rect_stack.push((ov, child_ox, child_oy, depth + 1, false));
-                        }
-                    }
-                }
-                for &child in store.children(id).iter().rev() {
-                    if !store.is_inline(child) && !self.nodes.get(&child).is_some_and(|e| e.is_hoisted_overlay) {
-                        self.rect_stack.push((child, child_ox, child_oy, depth + 1, hidden));
-                    }
-                }
-            } else if depth < MAX_TREE_DEPTH && self.paragraphs.has_placeholders(id) {
-                if hidden {
-                    store.for_each_box_child_rev(id, |wid| {
-                        if store.is_live(wid) && !self.nodes.get(&wid).is_some_and(|e| e.is_hoisted_overlay) {
-                            self.rect_stack.push((wid, child_ox, child_oy, depth + 1, true));
-                        }
-                    });
-                    continue;
-                }
-                let cb_w = self.containing_block_width_laid_out(store, id, viewport_w, interaction);
-                let (pb_l, pb_t, pb_r, pb_b) = crate::sync::paragraph_content_insets_yoga(store, id, cb_w, interaction);
-                if let Some(e) = self.nodes.get_mut(&id) { e.content_insets = (pb_l, pb_t, pb_r, pb_b); }
-                if let Some(view) = self.paragraphs.layout_paragraph_view(store, id) {
-                    let content_w = (rect.width - pb_l - pb_r).max(0.0);
-                    places.clear();
-                    let _ = self.text_measurer.layout_paragraph_placeholders(&view, Some(content_w), &mut places);
-                    for pl in &places {
-                        let wid = pl.node_id;
-                        if !store.is_live(wid) || self.nodes.get(&wid).is_some_and(|e| e.is_hoisted_overlay) { continue; }
-                        let (ml, mr, mt, mb) = crate::sync::widget_margins_yoga(store, wid, content_w);
-                        let w_rect = LayoutRect {
-                            x: rect.x + pb_l + pl.x + ml, y: rect.y + pb_t + pl.y + mt,
-                            width: (pl.width - ml - mr).max(0.0), height: (pl.height - mt - mb).max(0.0),
-                        };
-                        self.computed_rects.insert(wid, w_rect);
-                        for &gc in store.children(wid).iter().rev() {
-                            if !store.is_inline(gc) && !self.nodes.get(&gc).is_some_and(|e| e.is_hoisted_overlay) {
-                                self.rect_stack.push((gc, w_rect.x, w_rect.y, depth + 2, false));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        self.ph_scratch.places = places;
-    }
 }
 
 impl Drop for YogaLayoutEngine {
@@ -390,11 +301,27 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         interaction: &InteractionTracker,
         dirty_nodes: &[NodeId],
     ) -> (&[NodeId], &[NodeId]) {
-        let layout_count = self
-            .paragraphs
-            .sync_interaction_dirty(store, interaction, dirty_nodes, None)
-            .0
-            .len();
+        let layout_count = if self.resp.active() {
+            let scopes = &self.resp.container_scopes;
+            let records = &self.resp.container_records;
+            let lookup = |n: NodeId| {
+                nativeview_layout::responsive::scope::committed_container_scope(scopes, n)
+            };
+            let resp_env = nativeview_layout::ResponsiveTextEnv::new(
+                &self.resp.media_env,
+                &lookup,
+                Some(records),
+            );
+            self.paragraphs
+                .sync_interaction_dirty(store, interaction, dirty_nodes, Some(resp_env))
+                .0
+                .len()
+        } else {
+            self.paragraphs
+                .sync_interaction_dirty(store, interaction, dirty_nodes, None)
+                .0
+                .len()
+        };
         for i in 0..layout_count {
             let pid = self.paragraphs.dirty_layout_paragraphs()[i];
             self.mark_paragraph_dirty(pid);
@@ -403,7 +330,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         for &id in dirty_nodes {
             let _ = self.refresh_state_display(store, id, interaction);
         }
-        let env = DisplayEnv::with_interaction(Some(interaction));
+        let env = display_env_of(&self.resp, Some(interaction));
         if self.top_layer.sync_nodes(store, dirty_nodes, &env) {
             self.overlays_dirty = true;
             self.layout_dirty = true;
@@ -459,19 +386,31 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             self.layout_dirty = true;
         }
         self.active_root = root;
-        let env = DisplayEnv::with_interaction(interaction);
-        if self.top_layer.refresh(store, root, &env) {
+        self.prepare_responsive_pass(store, viewport);
+        let top_changed = {
+            let env = display_env_of(&self.resp, interaction);
+            self.top_layer.refresh(store, root, &env)
+        };
+        if top_changed {
             self.overlays_dirty = true;
         }
         if !self.tree_seeded || !self.nodes.contains_key(&root) {
-            self.sync_subtree_if_unseen_with_state(store, root, &env, interaction, viewport.width);
+            self.sync_subtree_if_unseen_with_state(store, root, interaction, viewport.width);
             self.tree_seeded = true;
             self.typo_dirty = true;
             self.overlays_dirty = true;
             self.layout_dirty = true;
         }
-        self.reconcile_hoisted_overlays(store, root, &env);
+        self.resync_media_responsive_nodes(store, interaction);
+        {
+            let env = display_env_of(&self.resp, interaction);
+            if self.top_layer.refresh(store, root, &env) {
+                self.overlays_dirty = true;
+            }
+        }
+        self.reconcile_hoisted_overlays(store, root, interaction);
         self.propagate_typography(store, root, interaction);
+        self.sync_responsive_paragraphs(store, interaction);
         if self.hooks_dirty {
             self.reconcile_leaf_measure_hooks(store);
             self.hooks_dirty = false;
@@ -486,32 +425,34 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         };
         self.measurer_panicked.store(false, Ordering::Release);
         let _ = self.prelayout_placeholder_widgets_with_interaction(store, viewport.width, scale, false, interaction);
-        {
+        let run_yoga_pass = |this: &mut Self| {
             let _scope = ActiveYogaMeasureScope::enter(
-                store, &self.paragraphs, &*self.text_measurer,
-                &self.measure_hooks, &self.resolved_text, &self.measurer_panicked,
+                store, &this.paragraphs, &*this.text_measurer,
+                &this.measure_hooks, &this.resolved_text, &this.measurer_panicked,
             );
-            // SAFETY: `self.config` and `root_yg` are live owned Yoga handles; `_scope` stays live.
+            // SAFETY: `this.config` and `root_yg` are live owned Yoga handles; `_scope` stays live.
             unsafe {
-                nv_yg_config_set_point_scale_factor(self.config, scale);
+                nv_yg_config_set_point_scale_factor(this.config, scale);
                 nv_yg_node_set_fixed_size(root_yg, viewport.width, viewport.height);
                 nv_yg_node_calculate_layout(root_yg, viewport.width, viewport.height);
+            }
+        };
+        run_yoga_pass(self);
+        // Converge `@container` queries across nested containers (fixed-point, bounded).
+        if self.resp.has_container_nodes {
+            for _ in 0..MAX_CONTAINER_PASSES {
+                if !self.update_container_scopes_after_pass(store, root, interaction) {
+                    break;
+                }
+                let _ = self.prelayout_placeholder_widgets_with_interaction(store, viewport.width, scale, false, interaction);
+                run_yoga_pass(self);
             }
         }
         // Refine percentage state insets and placeholder widgets against laid-out containing-block widths.
         let insets_refined = self.refresh_active_state_insets_after_layout(store, viewport.width, interaction);
         let ph_refined = self.prelayout_placeholder_widgets_with_interaction(store, viewport.width, scale, true, interaction);
         if insets_refined || ph_refined {
-            let _scope = ActiveYogaMeasureScope::enter(
-                store, &self.paragraphs, &*self.text_measurer,
-                &self.measure_hooks, &self.resolved_text, &self.measurer_panicked,
-            );
-            // SAFETY: `self.config` and `root_yg` are live owned Yoga handles; `_scope` stays live.
-            unsafe {
-                nv_yg_config_set_point_scale_factor(self.config, scale);
-                nv_yg_node_set_fixed_size(root_yg, viewport.width, viewport.height);
-                nv_yg_node_calculate_layout(root_yg, viewport.width, viewport.height);
-            }
+            run_yoga_pass(self);
         }
         self.computed_rects.clear();
         self.collect_rects(store, root, viewport.width, interaction);
@@ -584,6 +525,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         self.paragraphs.reset();
         self.resolved_text.clear();
         self.resolved_rtl.clear();
+        self.resp.reset();
         self.top_layer.clear();
         self.hoisted_overlays.clear();
         self.overlays_dirty = true;
@@ -594,6 +536,63 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         self.last_pass = None;
         self.anchor_index.clear();
         self.has_in_tree_anchors = false;
+    }
+
+    fn set_media_env(&mut self, env: MediaEnv) -> bool {
+        if self.resp.media_env == env {
+            return false;
+        }
+        self.resp.media_env = env;
+        self.resp.media_signature_dirty = true;
+        if self.resp.active() || self.resp.counts_dirty {
+            self.resp.responsive_epoch = self.resp.responsive_epoch.wrapping_add(1).max(1);
+            self.resp.media_props_dirty = true;
+            self.typo_dirty = true;
+            self.layout_dirty = true;
+            self.top_layer.invalidate();
+        }
+        true
+    }
+
+    fn media_env(&self) -> MediaEnv {
+        self.resp.media_env
+    }
+
+    fn visit_style_rules_scoped<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+        scope: nativeview_layout::responsive::RuleVisitScope,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
+    ) {
+        let cscope = nativeview_layout::responsive::scope::committed_container_scope(
+            &self.resp.container_scopes,
+            id,
+        );
+        nativeview_layout::responsive::visit_node_style_rules_scoped(
+            store,
+            id,
+            Some(&self.resp.media_env),
+            cscope,
+            Some(&self.resp.container_records),
+            interaction,
+            RuleSummaryMask::NONE,
+            scope,
+            f,
+        );
+    }
+
+    fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.is_node_show_on_hidden_yoga(store, id)
+    }
+
+    fn responsive_epoch(&self) -> u64 {
+        self.resp.responsive_epoch
+    }
+
+    fn committed_cq_basis(&self, id: NodeId) -> (f32, f32) {
+        self.cq_basis_of(id)
     }
 
     fn relayout_overlay_with_size(

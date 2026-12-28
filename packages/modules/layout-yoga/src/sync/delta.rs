@@ -1,20 +1,19 @@
 //! Incremental `ChangeSet` delta synchronization for [`YogaLayoutEngine`].
 
-use nativeview_engine::{InteractionTracker, LayoutRect};
+use nativeview_engine::InteractionTracker;
 use nativeview_layout::{InheritedText, MAX_TREE_DEPTH};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::{
     Accessibility, DebugId, Layout, Overlay, Responsive, Scroll, Transform, Typography, Visual,
 };
 
-use crate::ffi::nv_yg_node_get_layout_rect;
 use crate::measure::node_depth_within_limit;
 use crate::real::YogaLayoutEngine;
+use crate::responsive::display_env_of;
 use crate::sizing::{
     child_pct_height_state, preserve_scroll_child_intrinsic_size,
     static_node_forms_containing_block,
 };
-use super::{paragraph_content_insets_yoga, widget_margins_yoga};
 
 impl YogaLayoutEngine {
     fn resync_table_delta_children(
@@ -77,34 +76,32 @@ impl YogaLayoutEngine {
         interaction: Option<&InteractionTracker>,
     ) {
         self.ensure_inherit_capacity(store.capacity());
-        if cfg!(debug_assertions)
-            && !self.warned_responsive
-            && let Some(rtd) = changes.table(Responsive::slot())
-            && rtd
-                .nodes
-                .iter()
-                .any(|&nid| {
-                    store
-                        .try_row::<Responsive>(nid)
-                        .is_some_and(|r| r.show_on().is_some() || r.has_style_rules())
-                })
-        {
-            self.warned_responsive = true;
-            eprintln!(
-                "nativeview-layout-yoga: `@media` / `@container` rules (`Responsive` rows) are ignored by \
-                 the Yoga engine; use the default `TaffyStoreLayout` for responsive styles"
-            );
+        let responsive_touched = changes.table(Responsive::slot()).is_some();
+        let container_flag_touched = changes.table(Layout::slot()).is_some()
+            || !changes.created.is_empty()
+            || !changes.removed.is_empty();
+        if responsive_touched || container_flag_touched {
+            self.resp.counts_dirty = true;
         }
-        if changes.table(Responsive::slot()).is_some()
+        if responsive_touched {
+            self.resp.media_signature_dirty = true;
+            self.resp.media_props_dirty = true;
+            self.resp.para_last_env_hash.reset_all();
+            self.typo_dirty = true;
+            self.layout_dirty = true;
+        }
+        if responsive_touched
             || (self.has_in_tree_anchors && changes.table(DebugId::slot()).is_some())
         {
             self.has_in_tree_anchors = self.has_live_in_tree_anchors(store);
             self.layout_dirty = true;
         }
-        // The index recomputes only when overlay rows changed or a `display` / `input_kind` /
-        // structural change touched an overlay owner's ancestor chain. Yoga has no `@media` /
-        // `@container` support, so its effective display is the static rows plus `StateRules`.
-        let env = nativeview_layout::DisplayEnv::with_interaction(interaction);
+        if self.resp.counts_dirty && self.resp.rebuild_counts(store) {
+            self.typo_dirty = true;
+            self.layout_dirty = true;
+            self.top_layer.invalidate();
+        }
+        let env = display_env_of(&self.resp, interaction);
         let top_layer_changed = self.top_layer.sync(store, changes, &env);
         // Committed `StyleRules` / base `Layout` / `Visual` edits on a node in an active
         // pseudo-state re-resolve its effective display and state insets.
@@ -165,18 +162,41 @@ impl YogaLayoutEngine {
             self.overlays_dirty = true;
         }
 
-        // `@media` / `@container` typography needs the canonical `TaffyStoreLayout` engine.
-        self.paragraphs.sync_changes(
-            store,
-            changes,
-            InheritedText {
-                text: &self.resolved_text,
-                rtl: &self.resolved_rtl,
-                responsive: None,
-            },
-            interaction,
-            self.typo_dirty,
-        );
+        if self.resp.active() {
+            let scopes = &self.resp.container_scopes;
+            let records = &self.resp.container_records;
+            let lookup = |n: NodeId| {
+                nativeview_layout::responsive::scope::committed_container_scope(scopes, n)
+            };
+            let resp_env = nativeview_layout::ResponsiveTextEnv::new(
+                &self.resp.media_env,
+                &lookup,
+                Some(records),
+            );
+            self.paragraphs.sync_changes(
+                store,
+                changes,
+                InheritedText {
+                    text: &self.resolved_text,
+                    rtl: &self.resolved_rtl,
+                    responsive: Some(resp_env),
+                },
+                interaction,
+                self.typo_dirty,
+            );
+        } else {
+            self.paragraphs.sync_changes(
+                store,
+                changes,
+                InheritedText {
+                    text: &self.resolved_text,
+                    rtl: &self.resolved_rtl,
+                    responsive: None,
+                },
+                interaction,
+                self.typo_dirty,
+            );
+        }
         if !self.paragraphs.box_to_inline_transitions().is_empty()
             || !self.paragraphs.inline_to_box_transitions().is_empty()
         {
@@ -231,6 +251,10 @@ impl YogaLayoutEngine {
         let epoch = self.next_sync_epoch();
 
         for &id in &changes.removed {
+            let idx = id.index();
+            self.resp.container_records.clear_slot(idx);
+            self.resp.container_scopes.clear_slot(idx);
+            self.resp.para_last_env_hash.clear_slot(idx);
             if let Some(entry) = self.nodes.remove(&id) {
                 if entry.deferred_stretch_host.is_some() {
                     self.deferred_stretch_count = self.deferred_stretch_count.saturating_sub(1);
@@ -281,7 +305,7 @@ impl YogaLayoutEngine {
                 && !store.children(id).is_empty()
                 && node_depth_within_limit(store, id).is_some_and(|d| d < MAX_TREE_DEPTH)
             {
-                self.sync_children_of_with_env(store, id, epoch, &env);
+                self.sync_children_of(store, id, epoch, interaction);
             }
             if let Some(parent) = store.parent(id)
                 && store.is_live(parent)
@@ -290,7 +314,7 @@ impl YogaLayoutEngine {
                 && node_depth_within_limit(store, parent).is_some_and(|d| d < MAX_TREE_DEPTH)
             {
                 let _ = self.ensure_node_with_state(store, parent, epoch, interaction, fallback_w);
-                self.sync_children_of_with_env(store, parent, epoch, &env);
+                self.sync_children_of(store, parent, epoch, interaction);
             }
         }
         for &id in &changes.created {
@@ -300,7 +324,7 @@ impl YogaLayoutEngine {
                 && !store.children(id).is_empty()
                 && node_depth_within_limit(store, id).is_some_and(|d| d < MAX_TREE_DEPTH)
             {
-                self.sync_children_of_with_env(store, id, epoch, &env);
+                self.sync_children_of(store, id, epoch, interaction);
             }
         }
 
@@ -322,7 +346,7 @@ impl YogaLayoutEngine {
                 && !store.children(id).is_empty()
                 && node_depth_within_limit(store, id).is_some_and(|d| d < MAX_TREE_DEPTH)
             {
-                self.sync_children_of_with_env(store, id, epoch, &env);
+                self.sync_children_of(store, id, epoch, interaction);
             }
         }
 
@@ -397,7 +421,7 @@ impl YogaLayoutEngine {
                     && node_depth_within_limit(store, id).is_some_and(|d| d < MAX_TREE_DEPTH)
                 {
                     let _ = self.ensure_node_with_state(store, id, epoch, interaction, fallback_w);
-                    self.sync_children_of_with_env(store, id, 0, &env);
+                    self.sync_children_of(store, id, 0, interaction);
                     self.layout_dirty = true;
                 }
                 let mut cur = store.parent(id);
@@ -411,7 +435,7 @@ impl YogaLayoutEngine {
                             && node_depth_within_limit(store, p).is_some_and(|d| d < MAX_TREE_DEPTH)
                         {
                             let _ = self.ensure_node_with_state(store, p, epoch, interaction, fallback_w);
-                            self.sync_children_of_with_env(store, p, 0, &env);
+                            self.sync_children_of(store, p, 0, interaction);
                             self.layout_dirty = true;
                         }
                         break;
@@ -433,217 +457,8 @@ impl YogaLayoutEngine {
                 if !store.children(parent).is_empty() {
                     self.resync_children_if_shrink_changed(store, parent, epoch);
                 }
-                self.sync_children_of_with_env(store, parent, epoch, &env);
+                self.sync_children_of(store, parent, epoch, interaction);
             }
         }
-    }
-
-    pub(crate) fn reconcile_clipped_placeholders_impl(&mut self, store: &NodeStore) {
-        use nativeview_abi::{TextRunFlags, NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS};
-        let mut ordered_spans = core::mem::take(&mut self.ph_scratch.ordered_spans);
-        ordered_spans.clear();
-        for (si, span) in self.paragraphs.spans().iter().enumerate() {
-            if (span.flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) == 0 { continue; }
-            let (mut depth, mut cur) = (0u16, store.parent(span.owner_node_id));
-            while let Some(p) = cur {
-                depth = depth.saturating_add(1);
-                if depth as usize >= MAX_TREE_DEPTH { break; }
-                cur = store.parent(p).filter(|&gp| gp != p);
-            }
-            ordered_spans.push((depth, si));
-        }
-        if ordered_spans.is_empty() {
-            self.ph_scratch.ordered_spans = ordered_spans;
-            return;
-        }
-        ordered_spans.sort_unstable_by_key(|&(d, _)| d);
-        let mut stack = core::mem::take(&mut self.ph_scratch.trans_stack);
-        let mut vis_ids = core::mem::take(&mut self.ph_scratch.vis_ids);
-        let mut places = core::mem::take(&mut self.ph_scratch.places);
-        let mut nested_places = core::mem::take(&mut self.ph_scratch.nested_places);
-        let push_box_descendants = |parent: NodeId, out: &mut Vec<NodeId>, top_layer: &nativeview_layout::TopLayerIndex, nodes: &std::collections::HashMap<NodeId, crate::measure::YogaNodeEntry>| {
-            if store.is_inline_context_root(parent) {
-                store.for_each_box_child_rev(parent, |gc| {
-                    if !top_layer.is_hoisted(gc) && !store.is_out_of_flow(gc) && !nodes.get(&gc).is_some_and(|e| e.is_hoisted_overlay) {
-                        out.push(gc);
-                    }
-                });
-            } else {
-                for &gc in store.children(parent).iter().rev() {
-                    if !store.is_inline(gc) && !top_layer.is_hoisted(gc) && !store.is_out_of_flow(gc) && !nodes.get(&gc).is_some_and(|e| e.is_hoisted_overlay) {
-                        out.push(gc);
-                    }
-                }
-            }
-        };
-        for &(_, si) in &ordered_spans {
-            let pid = self.paragraphs.spans()[si].owner_node_id;
-            let Some(&p_rect) = self.computed_rects.get(&pid) else { continue };
-            let para_hidden = self.nodes.get(&pid).is_some_and(|e| e.committed_hidden || e.is_display_none);
-            let visible = self.paragraphs.paragraph_runs_slice(pid);
-            vis_ids.clear();
-            if !para_hidden {
-                for r in visible {
-                    if r.run_flags.contains(TextRunFlags::PLACEHOLDER) { vis_ids.push(r.node_id); }
-                }
-                vis_ids.sort_unstable();
-            }
-            let (mut clipped_any, mut restored_any) = (false, false);
-            stack.clear();
-            store.for_each_box_child_rev(pid, |child| {
-                if self.top_layer.is_hoisted(child) || store.is_out_of_flow(child)
-                    || self.nodes.get(&child).is_some_and(|e| e.is_hoisted_overlay)
-                { return; }
-                let vis = !para_hidden && vis_ids.binary_search(&child).is_ok();
-                if !vis { clipped_any = true; stack.push(child); }
-                else if self.computed_rects.get(&child).is_none_or(|r| *r == LayoutRect::default()) { restored_any = true; }
-            });
-            if clipped_any {
-                while let Some(nid) = stack.pop() {
-                    self.computed_rects.insert(nid, LayoutRect::default());
-                    push_box_descendants(nid, &mut stack, &self.top_layer, &self.nodes);
-                }
-            }
-            let painted_view = self.paragraphs.paragraph_view(store, pid);
-            let layout_view = self.paragraphs.layout_paragraph_view(store, pid);
-            let truncated = matches!((&layout_view, &painted_view), (Some(lv), Some(pv)) if lv.runs != pv.runs || lv.run_count != pv.run_count);
-            if restored_any || (!para_hidden && truncated) {
-                let (pb_l, pb_t, content_w) = self.paragraphs.last_overflow_content_box(pid).unwrap_or_else(|| {
-                    let (l, t, r) = self.nodes.get(&pid).map(|e| (e.content_insets.0, e.content_insets.1, e.content_insets.2)).unwrap_or_else(|| {
-                        let cb_w = self.containing_block_width_laid_out(store, pid, self.last_pass.map_or(p_rect.width, |(_, vw, _, _)| vw), None);
-                        let (l, t, r, _) = paragraph_content_insets_yoga(store, pid, cb_w, None);
-                        (l, t, r)
-                    });
-                    (l, t, (p_rect.width - l - r).max(0.0))
-                });
-                if let Some(view) = painted_view.or(layout_view) {
-                    places.clear();
-                    let _ = self.text_measurer.layout_paragraph_placeholders(&view, Some(content_w), &mut places);
-                    for pl in &places {
-                        if vis_ids.binary_search(&pl.node_id).is_err() { continue; }
-                        let (ml, mr, mt, mb) = widget_margins_yoga(store, pl.node_id, content_w);
-                        let w_rect = LayoutRect {
-                            x: p_rect.x + pb_l + pl.x + ml, y: p_rect.y + pb_t + pl.y + mt,
-                            width: (pl.width - ml - mr).max(0.0), height: (pl.height - mt - mb).max(0.0),
-                        };
-                        let prev = self.computed_rects.insert(pl.node_id, w_rect);
-                        if let Some(pr) = prev && pr != LayoutRect::default() {
-                            let (dx, dy) = (w_rect.x - pr.x, w_rect.y - pr.y);
-                            if dx != 0.0 || dy != 0.0 {
-                                stack.clear();
-                                push_box_descendants(pl.node_id, &mut stack, &self.top_layer, &self.nodes);
-                                while let Some(nid) = stack.pop() {
-                                    if let Some(r) = self.computed_rects.get_mut(&nid) && *r != LayoutRect::default() {
-                                        r.x += dx; r.y += dy;
-                                    }
-                                    push_box_descendants(nid, &mut stack, &self.top_layer, &self.nodes);
-                                }
-                            }
-                            continue;
-                        }
-                        self.rect_stack.clear();
-                        stack.clear();
-                        push_box_descendants(pl.node_id, &mut stack, &self.top_layer, &self.nodes);
-                        for &gc in &stack { self.rect_stack.push((gc, w_rect.x, w_rect.y, 1, false)); }
-                        while let Some((id, ox, oy, depth, ancestor_hidden)) = self.rect_stack.pop() {
-                            if depth > MAX_TREE_DEPTH || store.is_inline(id) { continue; }
-                            let Some(entry) = self.nodes.get(&id) else { continue };
-                            let hidden = ancestor_hidden || entry.is_display_none;
-                            let (r, cx, cy) = if hidden {
-                                (LayoutRect::default(), ox, oy)
-                            } else if entry.is_display_contents {
-                                (LayoutRect { x: ox, y: oy, width: 0.0, height: 0.0 }, ox, oy)
-                            } else {
-                                // SAFETY: `entry.yg_node` is a live owned Yoga node.
-                                let raw = unsafe { nv_yg_node_get_layout_rect(entry.yg_node) };
-                                let rr = LayoutRect { x: ox + raw.x, y: oy + raw.y, width: raw.width, height: raw.height };
-                                (rr, rr.x, rr.y)
-                            };
-                            self.computed_rects.insert(id, r);
-                            if depth < MAX_TREE_DEPTH && !store.is_inline_context_root(id) {
-                                for &gc in store.children(id).iter().rev() {
-                                    if !store.is_inline(gc) && !self.top_layer.is_hoisted(gc)
-                                        && !store.is_out_of_flow(gc) && !self.nodes.get(&gc).is_some_and(|e| e.is_hoisted_overlay)
-                                    { self.rect_stack.push((gc, cx, cy, depth + 1, hidden)); }
-                                }
-                            } else if depth < MAX_TREE_DEPTH && !hidden && self.paragraphs.has_placeholders(id)
-                                && let Some(nv) = self.paragraphs.paragraph_view(store, id).or_else(|| self.paragraphs.layout_paragraph_view(store, id))
-                            {
-                                let (npl, npt, ncw) = self.paragraphs.last_overflow_content_box(id).unwrap_or_else(|| {
-                                    let (l, t, r_in) = self.nodes.get(&id).map(|e| (e.content_insets.0, e.content_insets.1, e.content_insets.2)).unwrap_or_else(|| {
-                                        let cb_w = self.containing_block_width_laid_out(store, id, self.last_pass.map_or(r.width, |(_, vw, _, _)| vw), None);
-                                        let (l, t, r_in, _) = paragraph_content_insets_yoga(store, id, cb_w, None);
-                                        (l, t, r_in)
-                                    });
-                                    (l, t, (r.width - l - r_in).max(0.0))
-                                });
-                                nested_places.clear();
-                                let _ = self.text_measurer.layout_paragraph_placeholders(&nv, Some(ncw), &mut nested_places);
-                                for npl_item in &nested_places {
-                                    let wid = npl_item.node_id;
-                                    if !store.is_live(wid) || self.top_layer.is_hoisted(wid) || self.nodes.get(&wid).is_some_and(|e| e.is_hoisted_overlay) { continue; }
-                                    let (nml, nmr, nmt, nmb) = widget_margins_yoga(store, wid, ncw);
-                                    let nr = LayoutRect {
-                                        x: r.x + npl + npl_item.x + nml, y: r.y + npt + npl_item.y + nmt,
-                                        width: (npl_item.width - nml - nmr).max(0.0), height: (npl_item.height - nmt - nmb).max(0.0),
-                                    };
-                                    self.computed_rects.insert(wid, nr);
-                                    stack.clear();
-                                    push_box_descendants(wid, &mut stack, &self.top_layer, &self.nodes);
-                                    for &gc in &stack { self.rect_stack.push((gc, nr.x, nr.y, depth + 2, false)); }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        self.ph_scratch.ordered_spans = ordered_spans;
-        self.ph_scratch.trans_stack = stack;
-        self.ph_scratch.vis_ids = vis_ids;
-        self.ph_scratch.places = places;
-        self.ph_scratch.nested_places = nested_places;
-    }
-
-    /// Re-evaluates active state insets and base percentage padding against laid-out containing-block content widths.
-    pub(crate) fn refresh_active_state_insets_after_layout(
-        &mut self, store: &NodeStore, viewport_w: f32, interaction: Option<&InteractionTracker>,
-    ) -> bool {
-        let mut cands = core::mem::take(&mut self.ph_scratch.avail_chain);
-        cands.clear();
-        for (&id, entry) in &self.nodes {
-            if !store.is_live(id) { continue; }
-            let has_base_pct = entry.state_insets.is_none()
-                && store.try_row::<Layout>(id).is_some_and(|l| {
-                    l.padding_left().is_percent() || l.padding_right().is_percent()
-                        || l.padding_top().is_percent() || l.padding_bottom().is_percent()
-                });
-            if (interaction.is_some() && entry.state_insets.is_some()) || has_base_pct {
-                cands.push(id);
-            }
-        }
-        if cands.is_empty() { self.ph_scratch.avail_chain = cands; return false; }
-        let cascade = nativeview_layout::StyleCascade {
-            responsive: &nativeview_layout::NoResponsivePatches, interaction, inert: None,
-        };
-        let mut dirty = core::mem::take(&mut self.ph_scratch.wids);
-        dirty.clear();
-        for &id in &cands {
-            let basis = self.containing_block_width_laid_out(store, id, viewport_w, interaction);
-            let next = cascade.paragraph_content_insets(store, id, basis);
-            if let Some(entry) = self.nodes.get_mut(&id) {
-                if entry.state_insets.is_some() {
-                    if entry.state_insets != Some(next) { entry.state_insets = Some(next); dirty.push(id); }
-                } else if entry.resolved_pct_insets != Some(next) {
-                    entry.resolved_pct_insets = Some(next);
-                    entry.content_insets = next;
-                    dirty.push(id);
-                }
-            }
-        }
-        let changed = !dirty.is_empty();
-        for &id in &dirty { self.sync_node_props(store, id, 0); self.mark_paragraph_dirty(id); }
-        (self.ph_scratch.avail_chain, self.ph_scratch.wids) = (cands, dirty);
-        changed
     }
 }

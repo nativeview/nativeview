@@ -4,18 +4,14 @@
 
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
-#[cfg(any(feature = "taffy", test))]
 use nativeview_tables::interaction::style_rules_of;
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
 use nativeview_tables::rules::RuleSummaryMask;
-use nativeview_tables::tables::{Responsive, Typography};
-#[cfg(any(feature = "taffy", test))]
-use nativeview_tables::tables::{Layout, Visual};
+use nativeview_tables::tables::{Layout, Responsive, Typography, Visual};
 
 use crate::measure::ResolvedTextStyle;
 use crate::text_inherit::resolve_inherited_text;
 use super::scope::{ContainerRecord, ContainerScope, GenSlots};
-#[cfg(feature = "taffy")]
 use super::mix64;
 use super::{is_node_show_on_hidden, visit_node_style_rules};
 
@@ -26,6 +22,23 @@ pub struct ResponsiveTextEnv<'a> {
     pub(crate) media: &'a MediaEnv,
     pub(crate) container_scope_of: &'a dyn Fn(NodeId) -> ContainerScope,
     pub(crate) container_records: Option<&'a GenSlots<ContainerRecord>>,
+}
+
+impl<'a> ResponsiveTextEnv<'a> {
+    /// Creates a [`ResponsiveTextEnv`] from the active `@media` env, per-node `@container` scope
+    /// resolver, and optional committed [`ContainerRecord`] table for named containers.
+    #[inline]
+    pub fn new(
+        media: &'a MediaEnv,
+        container_scope_of: &'a dyn Fn(NodeId) -> ContainerScope,
+        container_records: Option<&'a GenSlots<ContainerRecord>>,
+    ) -> Self {
+        Self {
+            media,
+            container_scope_of,
+            container_records,
+        }
+    }
 }
 
 impl crate::scene::ResponsivePatches for ResponsiveTextEnv<'_> {
@@ -61,8 +74,7 @@ const MAX_STYLED_ANCESTORS: usize = 128;
 
 /// Returns `true` if `id` carries a `StyleRules` patch affecting `Typography` / direction /
 /// visibility (O(1) via `RuleSummaryMask`).
-#[cfg(any(feature = "taffy", test))]
-pub(crate) fn node_has_own_responsive_typo(store: &NodeStore, id: NodeId) -> bool {
+pub fn node_has_own_responsive_typo(store: &NodeStore, id: NodeId) -> bool {
     let Some(rules) = style_rules_of(store, id) else {
         return false;
     };
@@ -74,7 +86,6 @@ pub(crate) fn node_has_own_responsive_typo(store: &NodeStore, id: NodeId) -> boo
         && rules.iter().any(|rv| rv.patch.get_prop(Visual::VISIBILITY).is_some())
 }
 
-#[cfg(any(feature = "taffy", test))]
 #[inline]
 fn patch_touches_inline_content(pv: RowPatchView<'_>) -> bool {
     pv.has_table::<Typography>()
@@ -87,7 +98,6 @@ fn patch_touches_inline_content(pv: RowPatchView<'_>) -> bool {
 /// Returns `true` if inline descendant `id` carries a `Responsive` gate or rule affecting
 /// paragraph compilation (`show_on`, `Typography`, `Layout::DISPLAY`, `Visual::BACKGROUND`, or
 /// `Visual::VISIBILITY`).
-#[cfg(any(feature = "taffy", test))]
 fn inline_node_has_responsive_content(store: &NodeStore, id: NodeId) -> bool {
     let Some(resp) = store.try_row::<Responsive>(id) else {
         return false;
@@ -108,8 +118,7 @@ fn inline_node_has_responsive_content(store: &NodeStore, id: NodeId) -> bool {
 /// `background`/`visibility`). Out-of-flow subtrees (an overlay card under a link) are boxes with
 /// their own paragraphs and are skipped. Zero allocations: inline subtrees deeper than the fixed
 /// stack answer `true` (conservative: it only costs a scratch compile per measure).
-#[cfg(any(feature = "taffy", test))]
-pub(crate) fn paragraph_has_inline_responsive_typo(store: &NodeStore, pid: NodeId) -> bool {
+pub fn paragraph_has_inline_responsive_typo(store: &NodeStore, pid: NodeId) -> bool {
     const CAP: usize = 64;
     if node_has_own_responsive_typo(store, pid) {
         return true;
@@ -167,7 +176,7 @@ pub(crate) fn apply_patch_to_resolved_text_style(
 /// ancestor, then inherited, exactly like CSS cascade-then-inherit. When no ancestor-or-self
 /// carries a `Responsive` row the fold is skipped and `resolve_inherited_text(parent_text)` is
 /// returned unchanged.
-pub(crate) fn responsive_inherited_text(
+pub fn responsive_inherited_text(
     store: &NodeStore,
     id: NodeId,
     parent_text: ResolvedTextStyle,
@@ -216,8 +225,7 @@ pub(crate) fn responsive_inherited_text(
 
 /// Recompile key of a responsive paragraph: the `MediaEnv` plus the committed `@container` scope of
 /// `pid` and of every `Responsive` ancestor whose typography it may inherit.
-#[cfg(feature = "taffy")]
-pub(crate) fn paragraph_env_hash(
+pub fn paragraph_env_hash(
     store: &NodeStore,
     pid: NodeId,
     media_signature: u64,

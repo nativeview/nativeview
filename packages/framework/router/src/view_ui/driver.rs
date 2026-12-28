@@ -27,6 +27,12 @@ impl<R> NavigationGuard<R> for BoxedGuard<R> {
 pub trait NavDriver<R: Routable> {
     /// Returns the currently active main-stack [`RouteEntry`].
     fn current_entry(&self) -> RouteEntry<R>;
+    /// Returns the root [`RouteEntry`] of the active stack.
+    fn root_entry(&self) -> RouteEntry<R>;
+    /// Returns the current [`RouteEntry`] of tab `index`, if this driver manages tabs.
+    fn tab_entry(&self, _index: usize) -> Option<RouteEntry<R>> {
+        None
+    }
     /// Returns the entry `delta` steps from the active one, if it is known.
     fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>>;
     /// Returns the outermost views of all tabs' current entries (just the current one for
@@ -61,6 +67,10 @@ pub trait NavDriver<R: Routable> {
     fn plan_arrival(&mut self) -> Option<Result<Plan<R>, NavigationError>> {
         None
     }
+    /// Parses the browser's current location route before `plan_arrival` may rewind on refusal.
+    fn arrival_route(&self) -> Option<R> {
+        None
+    }
     /// Plans and commits `step` without asking any leave guard.
     fn step(&mut self, step: Step<R>) -> Result<NavigationTransition<R>, NavigationError> {
         let plan = self.plan(step)?;
@@ -82,6 +92,10 @@ pub trait NavDriver<R: Routable> {
     /// The route an address of this app leads to.
     fn route_of(&self, _link: &str) -> Option<R> {
         None
+    }
+    /// Navigates to a validated cross-origin HTTP(S) URL via the underlying history backend.
+    fn navigate_external(&mut self, _href: &str) -> bool {
+        false
     }
 
     /// Browser history for the shared mount and teardown hooks.
@@ -125,6 +139,9 @@ pub trait NavDriver<R: Routable> {
 impl<R: Routable> NavDriver<R> for RouterState<R> {
     fn current_entry(&self) -> RouteEntry<R> {
         self.current().clone()
+    }
+    fn root_entry(&self) -> RouteEntry<R> {
+        self.entries()[0].clone()
     }
     fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>> {
         self.entry_at(delta).cloned()
@@ -232,6 +249,9 @@ impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> 
     fn current_entry(&self) -> RouteEntry<R> {
         self.router.current().clone()
     }
+    fn root_entry(&self) -> RouteEntry<R> {
+        self.router.entries()[0].clone()
+    }
     fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>> {
         self.adapter.entry_at(&self.router, delta).cloned()
     }
@@ -269,6 +289,9 @@ impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> 
     fn plan_arrival(&mut self) -> Option<Result<Plan<R>, NavigationError>> {
         self.adapter.plan_arrival(&mut self.router)
     }
+    fn arrival_route(&self) -> Option<R> {
+        self.adapter.initial_route()
+    }
     fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) -> GuardId {
         self.router.add_guard(BoxedGuard(guard))
     }
@@ -283,6 +306,9 @@ impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> 
     }
     fn route_of(&self, link: &str) -> Option<R> {
         self.adapter.route_of(link)
+    }
+    fn navigate_external(&mut self, href: &str) -> bool {
+        self.adapter.navigate_external(href)
     }
     #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
     fn history_backend(&mut self) -> Option<&mut dyn HistoryBackend> {
@@ -325,6 +351,12 @@ pub(crate) struct SharedTabDriver<T: Copy + Eq + Ord + 'static, R: Routable, H: 
 impl<T: Copy + Eq + Ord + 'static, R: Routable, H: HistoryBackend> NavDriver<R> for SharedTabDriver<T, R, H> {
     fn current_entry(&self) -> RouteEntry<R> {
         self.0.borrow().current().clone()
+    }
+    fn root_entry(&self) -> RouteEntry<R> {
+        self.0.borrow().active_stack().entries()[0].clone()
+    }
+    fn tab_entry(&self, index: usize) -> Option<RouteEntry<R>> {
+        self.0.borrow().tab_current_entry(index).cloned()
     }
     fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>> {
         match &self.1 {
@@ -386,6 +418,9 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable, H: HistoryBackend> NavDriver<R> 
     fn plan_arrival(&mut self) -> Option<Result<Plan<R>, NavigationError>> {
         self.1.as_mut()?.arrival(&mut self.0.borrow_mut())
     }
+    fn arrival_route(&self) -> Option<R> {
+        self.1.as_ref()?.adapter.initial_route()
+    }
     fn refuse(&mut self, plan: &Plan<R>) {
         if let Some(history) = &mut self.1 { history.adapter.refuse(plan); }
     }
@@ -398,6 +433,9 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable, H: HistoryBackend> NavDriver<R> 
     }
     fn route_of(&self, link: &str) -> Option<R> {
         self.1.as_ref()?.adapter.route_of(link)
+    }
+    fn navigate_external(&mut self, href: &str) -> bool {
+        self.1.as_mut().is_some_and(|h| h.adapter.navigate_external(href))
     }
     fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) -> GuardId {
         self.0.borrow_mut().add_guard(BoxedGuard(guard))

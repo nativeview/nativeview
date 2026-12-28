@@ -23,6 +23,19 @@ fn document(blocks: usize) -> Result<(SyncClient, Editor), EditorError> {
 }
 
 #[test]
+fn unchanged_with_structure_read_allocates_nothing() {
+    let (client, editor) = document(100).expect("document");
+    // Warm cache once.
+    let len = editor.with_structure(client.doc(), |s| s.blocks.len());
+    assert_eq!(len, 100);
+    let (count, allocs) = count_allocs(|| {
+        black_box(editor.with_structure(client.doc(), |s| s.blocks.len()))
+    });
+    assert_eq!(count, 100);
+    assert_eq!(allocs, 0, "unchanged with_structure must perform zero allocations");
+}
+
+#[test]
 fn looking_at_blocks_allocates_nothing() {
     let (client, editor) = document(50).expect("document");
     let structure = editor.structure(client.doc());

@@ -1,19 +1,21 @@
 //! Zero-alloc Yoga child synchronization with CSS `display: contents` flattening and Flexbox/Grid
 //! `order` sorting for [`YogaLayoutEngine`].
 
+use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::Display;
 
 use crate::ffi::{nv_yg_node_mark_dirty, nv_yg_node_set_children};
 use crate::real::YogaLayoutEngine;
+use crate::responsive::display_env_of;
 
 impl YogaLayoutEngine {
-    pub(crate) fn sync_children_of_with_env(
+    pub(crate) fn sync_children_of(
         &mut self,
         store: &NodeStore,
         parent: NodeId,
         epoch: u32,
-        env: &nativeview_layout::DisplayEnv<'_>,
+        interaction: Option<&InteractionTracker>,
     ) {
         if store.is_inline(parent) {
             return;
@@ -36,6 +38,7 @@ impl YogaLayoutEngine {
         let mut now_flattened = false;
         let restore_start = self.ph_scratch.contents_restore.len();
         if !is_para {
+            let env = display_env_of(&self.resp, interaction);
             let parent_ordered = self
                 .nodes
                 .get(&parent)
@@ -150,7 +153,7 @@ impl YogaLayoutEngine {
         // or the container stops being Flex/Grid.
         while self.ph_scratch.contents_restore.len() > restore_start {
             if let Some(cw) = self.ph_scratch.contents_restore.pop() {
-                self.sync_children_of_with_env(store, cw, 0, env);
+                self.sync_children_of(store, cw, 0, interaction);
             }
         }
         let has_leaf_hook = !is_para

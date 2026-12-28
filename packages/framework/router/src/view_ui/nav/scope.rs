@@ -22,6 +22,12 @@ pub(crate) trait RouteOps<R: Routable> {
     fn href(&self, route: &R) -> String;
     /// Back within the frame that owns this screen.
     fn previous(&self) -> Option<RouteEntry<R>> { None }
+    /// Pops the enclosing navigation stack by one entry.
+    fn pop(&self) -> Result<(), NavigationError> { Err(NavigationError::CannotPopRoot) }
+    /// Synchronously predicts whether a Back pop is permitted by guards.
+    fn can_pop_sync(&self) -> bool { false }
+    /// Whether a modal overlay is currently active above this router.
+    fn has_modal(&self) -> bool { false }
     fn navigate(&self, route: R, to: Destination) -> Result<(), NavigationError>;
     /// Changes the current route in place. Refused when the view it is for is not shown.
     fn edit(&self, mode: HistoryMode, f: &mut dyn FnMut(&mut R)) -> Result<(), NavigationError>;

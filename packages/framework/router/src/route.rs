@@ -7,6 +7,119 @@ use nativeview_view::KeepAlive;
 
 use crate::query::{percent_decode, percent_encode_into, split_uri, QueryParams};
 
+/// Route-level `<head>` metadata tag synchronized during browser SPA navigation.
+///
+/// Mirrors `nativeview-backend-web`'s `DocumentHead` metadata semantics:
+/// `<meta name="..." content="...">`, `<meta property="..." content="...">`, and
+/// `<link rel="canonical" href="...">`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum RouteMeta {
+    /// `<meta name="{name}" content="{content}">` (e.g. `description`, `robots`, `twitter:card`).
+    Name {
+        /// The `name` attribute value.
+        name: Cow<'static, str>,
+        /// The `content` attribute value.
+        content: Cow<'static, str>,
+    },
+    /// `<meta property="{property}" content="{content}">` (e.g. `og:title`, `og:description`).
+    Property {
+        /// The `property` attribute value.
+        property: Cow<'static, str>,
+        /// The `content` attribute value.
+        content: Cow<'static, str>,
+    },
+    /// `<link rel="canonical" href="{href}">`.
+    Canonical {
+        /// Canonical URL (relative path or `http://` / `https://` URL).
+        href: Cow<'static, str>,
+    },
+}
+
+impl RouteMeta {
+    /// Constructs a `<meta name="..." content="...">` tag.
+    #[inline]
+    pub fn name(
+        name: impl Into<Cow<'static, str>>,
+        content: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        Self::Name {
+            name: name.into(),
+            content: content.into(),
+        }
+    }
+
+    /// Constructs a `<meta property="..." content="...">` tag.
+    #[inline]
+    pub fn property(
+        property: impl Into<Cow<'static, str>>,
+        content: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        Self::Property {
+            property: property.into(),
+            content: content.into(),
+        }
+    }
+
+    /// Constructs a `<link rel="canonical" href="...">` tag.
+    #[inline]
+    pub fn canonical(href: impl Into<Cow<'static, str>>) -> Self {
+        Self::Canonical { href: href.into() }
+    }
+
+    /// Constructs a `<meta name="description" content="...">` tag.
+    #[inline]
+    pub fn description(content: impl Into<Cow<'static, str>>) -> Self {
+        Self::name("description", content)
+    }
+
+    /// Constructs a `<meta name="robots" content="...">` tag.
+    #[inline]
+    pub fn robots(content: impl Into<Cow<'static, str>>) -> Self {
+        Self::name("robots", content)
+    }
+
+    /// Constructs an OpenGraph `<meta property="og:{key}" content="...">` tag.
+    #[inline]
+    pub fn open_graph(key: &str, content: impl Into<Cow<'static, str>>) -> Self {
+        Self::property(format!("og:{key}"), content)
+    }
+
+    /// Constructs a Twitter card `<meta name="twitter:{key}" content="...">` tag.
+    #[inline]
+    pub fn twitter(key: &str, content: impl Into<Cow<'static, str>>) -> Self {
+        Self::name(format!("twitter:{key}"), content)
+    }
+
+    /// Returns `true` when this tag has non-empty, control-free attributes and (for canonical links)
+    /// a safe relative (non-protocol-relative) or validated `http(s)://` URL.
+    pub(crate) fn is_valid(&self) -> bool {
+        let no_ctrl = |s: &str| !s.chars().any(char::is_control);
+        match self {
+            Self::Name { name, content } => {
+                !name.trim().is_empty() && no_ctrl(name) && no_ctrl(content)
+            }
+            Self::Property { property, content } => {
+                !property.trim().is_empty() && no_ctrl(property) && no_ctrl(content)
+            }
+            Self::Canonical { href } => {
+                if href.is_empty()
+                    || href.starts_with("//")
+                    || href
+                        .chars()
+                        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+                {
+                    return false;
+                }
+                if href.split(['/', '?', '#']).next().unwrap_or("").contains(':') {
+                    crate::web::is_safe_external_url(href)
+                } else {
+                    true
+                }
+            }
+        }
+    }
+}
+
 /// Implemented by route enums to bidirectionally convert between typed Rust variants and URI paths.
 pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
     /// Names of the query parameters each variant uses. [`crate::define_routes!`] refuses a frame
@@ -33,6 +146,12 @@ pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
     /// navigation (supporting both static and dynamic titles). Defaults to [`Self::title`].
     fn document_title(&self) -> Option<Cow<'static, str>> {
         self.title().map(Cow::Borrowed)
+    }
+
+    /// Optional route-level `<meta>` and `<link rel="canonical">` tags synced to `<head>` on
+    /// browser SPA navigation. Zero-allocation default (`&[]`).
+    fn document_meta(&self) -> Cow<'static, [RouteMeta]> {
+        Cow::Borrowed(&[])
     }
 
     /// Optional static route pattern (e.g. `"/issues/:id"`) for route parameter inspection.

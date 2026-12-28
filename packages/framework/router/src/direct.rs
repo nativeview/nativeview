@@ -307,7 +307,9 @@ impl DirectRouterEngine {
 #[inline]
 fn map_nav_error(err: NavigationError) -> NvModStatus {
     match err {
-        NavigationError::Blocked | NavigationError::Held => NvModStatus::PermissionDenied,
+        NavigationError::Blocked | NavigationError::Forbidden | NavigationError::Held => {
+            NvModStatus::PermissionDenied
+        }
         NavigationError::RedirectCycle { .. }
         | NavigationError::CannotPopRoot
         | NavigationError::HistoryOutOfBounds { .. }
@@ -451,12 +453,14 @@ impl RouterHybrid for DirectRouterEngine {
                 pattern_name: route.pattern_name,
                 redirect_hops: u32::try_from(hops).unwrap_or(u32::MAX),
             }),
-            crate::guard::GuardOutcome::Blocked => Ok(NavigationCheckResult {
-                decision: GuardRuleAction::Block,
-                resolved_uri: String::new(),
-                pattern_name: String::new(),
-                redirect_hops: 0,
-            }),
+            crate::guard::GuardOutcome::Blocked | crate::guard::GuardOutcome::Forbidden => {
+                Ok(NavigationCheckResult {
+                    decision: GuardRuleAction::Block,
+                    resolved_uri: String::new(),
+                    pattern_name: String::new(),
+                    redirect_hops: 0,
+                })
+            }
             crate::guard::GuardOutcome::RedirectCycle { .. } => Err(NvModStatus::InvalidArg),
         }
     }

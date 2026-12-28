@@ -18,6 +18,10 @@ pub enum GuardDecision<R> {
     Redirect(R),
     /// Reject navigation without mutating router state.
     Block,
+    /// Deny navigation with 403 Forbidden semantics, surfacing [`crate::NavigationError::Forbidden`]
+    /// and rendering any configured forbidden fallback view on [`crate::RouterProvider`] /
+    /// [`crate::Tabs`] / [`crate::Outlet`].
+    Forbidden,
 }
 
 /// Read-only context supplied to [`NavigationGuard::check`].
@@ -73,6 +77,8 @@ pub enum GuardOutcome<R> {
     },
     /// Navigation rejected by a guard.
     Blocked,
+    /// Navigation denied with 403 Forbidden semantics by a guard.
+    Forbidden,
     /// Redirect chain exceeded `max_hops` or revisited a route in the same transition.
     RedirectCycle {
         /// Number of hops attempted when the cycle or limit was hit.
@@ -87,6 +93,7 @@ impl<R> GuardOutcome<R> {
             Self::Allowed(r) => Ok((r, 0)),
             Self::Redirected { route, hops } => Ok((route, hops)),
             Self::Blocked => Err(crate::stack::NavigationError::Blocked),
+            Self::Forbidden => Err(crate::stack::NavigationError::Forbidden),
             Self::RedirectCycle { hops } => Err(crate::stack::NavigationError::RedirectCycle { hops }),
         }
     }
@@ -97,7 +104,7 @@ impl<R> GuardOutcome<R> {
     pub fn into_route(self) -> Option<R> {
         match self {
             Self::Allowed(r) | Self::Redirected { route: r, .. } => Some(r),
-            Self::Blocked | Self::RedirectCycle { .. } => None,
+            Self::Blocked | Self::Forbidden | Self::RedirectCycle { .. } => None,
         }
     }
 }
@@ -231,6 +238,7 @@ impl<R: Routable> GuardChain<R> {
                 match guard.check(&ctx) {
                     GuardDecision::Allow => {}
                     GuardDecision::Block => return GuardOutcome::Blocked,
+                    GuardDecision::Forbidden => return GuardOutcome::Forbidden,
                     GuardDecision::Redirect(next) => {
                         if hops >= self.max_redirect_hops || next == current || visited.contains(&next)
                         {

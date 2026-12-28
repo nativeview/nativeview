@@ -102,26 +102,50 @@ impl ScrollMemory {
         let settle = crate::use_frame_loop(move |_| {
             let Some((origin, target)) = pending.peek() else { return false };
             let (now, limit) = bounds();
-            if now != origin {
+            let lim = (limit.0.max(0.0), limit.1.max(0.0));
+            let expected = (origin.0.min(lim.0), origin.1.min(lim.1));
+            if (now.0 - expected.0).abs() > 0.5 || (now.1 - expected.1).abs() > 0.5 {
                 pending.set(None);
                 last = None;
                 return false;
             }
-            if last.replace((origin, target, limit)) != Some((origin, target, limit)) { return true; }
+            if last.replace((expected, target, lim)) != Some((expected, target, lim)) {
+                return true;
+            }
             last = None;
             pending.set(None);
-            clamp(target.0.min(limit.0.max(0.0)), target.1.min(limit.1.max(0.0)));
+            clamp(target.0.min(lim.0), target.1.min(lim.1));
             false
         });
+        let prev_lim = std::cell::Cell::new(None::<(f64, f64)>);
         create_effect(move || {
             let (now @ (x, y), (max_x, max_y)) = read();
+            let lim_x = max_x.max(0.0);
+            let lim_y = max_y.max(0.0);
+            let last_lim = prev_lim.replace(Some((lim_x, lim_y)));
             if let Some((origin, (tx, ty))) = pending.get() {
-                if now != origin {
+                // Dataset shrinks on a same-view route switch can clamp `now` down to `lim`
+                // before the new route's items load; treat clamping as non-user movement.
+                let expected = (origin.0.min(lim_x), origin.1.min(lim_y));
+                let moved_by_user =
+                    (now.0 - expected.0).abs() > 0.5 || (now.1 - expected.1).abs() > 0.5;
+                let at_target = (now.0 - tx).abs() <= 0.5 && (now.1 - ty).abs() <= 0.5;
+                let limit_just_crossed =
+                    last_lim.is_some_and(|(px, py)| px < tx || py < ty) && tx <= lim_x && ty <= lim_y;
+                if moved_by_user && !(at_target && limit_just_crossed) {
+                    // User actively dragged/flung (including straight through `target`): cancel
+                    // pending restore without invoking `seek` so we never kill drag/momentum.
                     pending.set(None);
-                } else if tx <= max_x.max(0.0) && ty <= max_y.max(0.0) {
+                    if x.is_finite() && y.is_finite() {
+                        memory.moved(ScrollPosition { container, x: x as f32, y: y as f32 });
+                    }
+                } else if tx <= lim_x && ty <= lim_y {
                     pending.set(None);
                     untrack(|| seek(tx, ty));
                 } else {
+                    if expected != origin {
+                        pending.set(Some((expected, (tx, ty))));
+                    }
                     settle.start();
                 }
             } else if x.is_finite() && y.is_finite() {

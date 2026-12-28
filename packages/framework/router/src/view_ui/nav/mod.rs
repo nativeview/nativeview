@@ -1,11 +1,11 @@
 //! [`Navigator`], [`TabNavigator`] and the hooks that read the current place.
 
 mod leave;
+mod ops;
 mod scope;
 mod scroll;
 mod tabs;
 
-use std::any::Any;
 use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
@@ -13,8 +13,7 @@ use std::rc::Rc;
 use nativeview_app::DirectHostHandle;
 use nativeview_host_services::ServiceSlots;
 use nativeview_reactive::{
-    batch, create_effect_in_scope, on_cleanup, provide_context_in_scope, try_use_context, FlatStr,
-    LocalSignal, Memo, ScopeId, Signal,
+    batch, create_effect_in_scope, provide_context_in_scope, FlatStr, LocalSignal, ScopeId, Signal,
 };
 
 use crate::deeplink::{DeepLinkConfig, DeepLinkError, UnmatchedDeepLink};
@@ -27,6 +26,10 @@ use super::driver::{NavDriver, SharedDriver};
 
 pub use leave::{use_leave_guard, use_leave_guard_while, LeaveAttempt};
 pub(crate) use leave::{CurrentView, LeaveGuards, Leaving};
+use ops::{NoOps, ScreenOps};
+pub use ops::{
+    try_use_router, use_active_modal, use_can_pop_sync, use_forbidden_route, use_guard, use_router,
+};
 pub(crate) use scope::{try_use_route_scope, Destination, RouteOps, RouteScope};
 pub use scope::{use_params, use_route, use_search_param, SearchParam, use_url_state, RoutePart, UrlState};
 pub(crate) use scroll::ScrollHistory;
@@ -54,6 +57,7 @@ pub struct Navigator<R: Routable> {
     pub(crate) driver: LocalSignal<SharedDriver<R>>,
     pub(crate) rev: Signal<u64>,
     pub(crate) action: LocalSignal<crate::NavigationAction>,
+    pub(crate) forbidden: LocalSignal<Option<R>>,
     route_uri: Signal<FlatStr>,
     scope: RouteScope<R>,
     shared: LocalSignal<Rc<Shared<R>>>,
@@ -106,6 +110,7 @@ impl<R: Routable> Navigator<R> {
         route_uri: Signal<FlatStr>,
         links: Option<DeepLinkConfig>,
         tab_index: Option<Signal<u32>>,
+        initial_forbidden: Option<R>,
     ) -> Self {
         let entry = driver.with_untracked(|d| d.borrow().current_entry());
         let _ = route_uri.set_str(&entry.route.to_path());
@@ -122,6 +127,7 @@ impl<R: Routable> Navigator<R> {
             driver,
             rev: Signal::new_in_scope(scope, 0),
             action: LocalSignal::new_in_scope(scope, crate::NavigationAction::Snapshot),
+            forbidden: LocalSignal::new_in_scope(scope, initial_forbidden),
             route_uri,
             scope: RouteScope { entry: LocalSignal::new_in_scope(scope, entry), ops },
             shared: LocalSignal::new_in_scope(scope, Rc::clone(&shared)),
@@ -175,7 +181,41 @@ impl<R: Routable> Navigator<R> {
 
     /// Goes where `step` leads once every guard of what is left agrees.
     pub(super) fn run(&self, step: Step<R>) -> NavResult<R> {
-        self.go_on(Vec::new(), None, self.plan(step)?)
+        let attempted = self.target_of_step(&step);
+        let plan = match self.plan(step) {
+            Ok(plan) => plan,
+            Err(NavigationError::Forbidden) => {
+                if let Some(route) = attempted {
+                    self.forbidden.set(Some(route));
+                }
+                return Err(NavigationError::Forbidden);
+            }
+            Err(err) => return Err(err),
+        };
+        self.go_on(Vec::new(), None, plan)
+    }
+
+    fn target_of_step(&self, step: &Step<R>) -> Option<R> {
+        match step {
+            Step::Push(r)
+            | Step::Replace(r)
+            | Step::DeepLink(r)
+            | Step::Adopt(r)
+            | Step::OpenModal(r) => Some(r.clone()),
+            Step::Branch { next, .. } => Some(next.clone()),
+            Step::Pop => self.previous_route(),
+            Step::PopToRoot => Some(self.with_driver(NavDriver::root_entry).route),
+            Step::SwitchTab(idx) => {
+                if *idx == self.with_driver(NavDriver::active_tab_index) as usize {
+                    Some(self.with_driver(NavDriver::root_entry).route)
+                } else {
+                    self.with_driver(|d| d.tab_entry(*idx)).map(|e| e.route)
+                }
+            }
+            Step::Go(delta) => self.with_driver(|d| d.entry_at(*delta)).map(|e| e.route),
+            Step::Visit(v) => Some(v.entry.route.clone()),
+            _ => None,
+        }
     }
 
     fn plan(&self, step: Step<R>) -> Result<Plan<R>, NavigationError> {
@@ -217,6 +257,9 @@ impl<R: Routable> Navigator<R> {
         }
         let done = driver.borrow_mut().commit(plan);
         self.action.set(done.action);
+        if self.forbidden.with_untracked(Option::is_some) {
+            self.forbidden.set(None);
+        }
         if !leads.left.is_empty() {
             shared.leave.has_left(&leads.left);
         }
@@ -514,107 +557,50 @@ impl<R: Routable> Navigator<R> {
         self.driver.try_with_untracked(Rc::clone).is_ok_and(|d| d.borrow_mut().remove_guard(id))
     }
 
+    /// Route denied with 403 Forbidden by a guard, if the outlet is currently showing a 403 state.
+    #[inline]
+    pub fn forbidden_route(&self) -> Option<R> {
+        self.forbidden.get()
+    }
+
+    /// Returns `true` when the last navigation was denied with [`NavigationError::Forbidden`].
+    #[inline]
+    pub fn is_forbidden(&self) -> bool {
+        self.forbidden.with(Option::is_some)
+    }
+
+    /// Clears the active 403 Forbidden state without changing the underlying route stack.
+    #[inline]
+    pub fn clear_forbidden(&self) {
+        if self.forbidden.with_untracked(Option::is_some) {
+            self.forbidden.set(None);
+        }
+    }
+
+    /// Navigates to a validated cross-origin HTTP(S) URL via the attached history backend.
+    /// Rejects same-origin URLs, relative paths, credentials, and dangerous schemes
+    /// (`javascript:`, `vbscript:`, `data:`, etc.).
+    pub fn open_external(&self, href: &str) -> bool {
+        self.driver
+            .with_untracked(Rc::clone)
+            .borrow_mut()
+            .navigate_external(href)
+    }
+
     /// Follows the browser to where it went by itself (`popstate`).
     pub fn handle_popstate(&self) -> Option<R> {
         let driver = self.driver.with_untracked(Rc::clone);
-        let plan = driver.borrow_mut().plan_arrival()?.ok()?;
+        let attempted = driver.borrow().arrival_route();
+        let plan = match driver.borrow_mut().plan_arrival()? {
+            Ok(plan) => plan,
+            Err(NavigationError::Forbidden) => {
+                if let Some(route) = attempted {
+                    self.forbidden.set(Some(route));
+                }
+                return None;
+            }
+            Err(_) => return None,
+        };
         self.go_on(Vec::new(), None, plan).ok().map(|done| done.route)
     }
-}
-
-struct NoOps;
-
-impl<R: Routable> RouteOps<R> for NoOps {
-    fn href(&self, route: &R) -> String {
-        route.to_path()
-    }
-    fn navigate(&self, _: R, _: Destination) -> Result<(), NavigationError> {
-        Err(NavigationError::Blocked)
-    }
-    fn edit(&self, _: HistoryMode, _: &mut dyn FnMut(&mut R)) -> Result<(), NavigationError> {
-        Err(NavigationError::Blocked)
-    }
-    fn part_of(&self, _: &dyn Any) -> Option<R> {
-        None
-    }
-}
-
-/// Operations of a screen of the outermost outlet, or of the frame around it (`view: None`).
-struct ScreenOps<R: Routable> {
-    nav: Navigator<R>,
-    view: Option<ViewId>,
-}
-
-impl<R: Routable> RouteOps<R> for ScreenOps<R> {
-    fn previous(&self) -> Option<RouteEntry<R>> {
-        let _ = self.nav.rev.get();
-        self.nav.previous_entry()
-    }
-
-    fn href(&self, route: &R) -> String {
-        self.nav.with_driver(|d| d.href_for(route))
-    }
-
-    fn navigate(&self, route: R, to: Destination) -> Result<(), NavigationError> {
-        match to {
-            Destination::History(HistoryMode::Push) => self.nav.push(route),
-            Destination::History(HistoryMode::Replace) => self.nav.replace(route),
-            Destination::Modal => self.nav.open_modal(route),
-        }
-        .map(drop)
-    }
-
-    fn edit(&self, mode: HistoryMode, f: &mut dyn FnMut(&mut R)) -> Result<(), NavigationError> {
-        let current = self.nav.current_entry();
-        if self.view.is_some_and(|view| current.views.first() != Some(&view)) {
-            // A late write of a screen in the background must not change another one's address.
-            return Err(NavigationError::NotShown);
-        }
-        let mut next = current.route.clone();
-        f(&mut next);
-        self.nav.apply_edit(mode, current, next)
-    }
-
-    #[expect(clippy::disallowed_methods, reason = "leave guards of nested routes do not know the outermost type")]
-    fn part_of(&self, outermost: &dyn Any) -> Option<R> {
-        outermost.downcast_ref::<R>().cloned()
-    }
-}
-
-/// Registers `guard` for as long as the current view lives. To ask before unsaved work is lost,
-/// use [`use_leave_guard`].
-pub fn use_guard<R: Routable>(guard: impl NavigationGuard<R> + 'static) {
-    let nav = use_router::<R>();
-    let id = nav.add_guard(guard);
-    on_cleanup(move || {
-        nav.remove_guard(id);
-    });
-}
-
-/// Returns the [`Navigator<R>`] from the nearest enclosing [`RouterProvider`] or [`Tabs`].
-pub fn use_router<R: Routable>() -> Navigator<R> {
-    try_use_router::<R>().expect("use_router called outside a RouterProvider or Tabs scope")
-}
-
-/// Fallible variant of [`use_router`].
-pub fn try_use_router<R: Routable>() -> Option<Navigator<R>> {
-    try_use_context::<Navigator<R>>()
-}
-
-/// Returns a reactive [`Memo<Option<R>>`] tracking the top-most modal route.
-pub fn use_active_modal<R: Routable>() -> Memo<Option<R>> {
-    let nav = use_router::<R>();
-    Memo::new(move || {
-        let _ = nav.rev.get();
-        nav.active_modal()
-    })
-}
-
-/// Returns a reactive [`Memo<bool>`] tracking synchronous [`Navigator::can_pop_sync`].
-pub fn use_can_pop_sync<R: Routable>() -> Memo<bool> {
-    let nav = use_router::<R>();
-    Memo::new(move || {
-        let _ = nav.rev.get();
-        nav.can_pop_sync()
-    })
 }

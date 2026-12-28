@@ -1,5 +1,8 @@
 //! Deterministic in-memory [`HistoryBackend`].
 
+use crate::route::RouteMeta;
+
+use super::url::is_safe_external_url;
 use super::{EntryState, HistoryBackend, ScrollTarget};
 
 /// Deterministic in-memory [`HistoryBackend`] available on all targets for native host tests.
@@ -15,6 +18,9 @@ pub struct MemoryHistoryBackend {
     scroll_events: Vec<ScrollTarget>,
     title: Option<String>,
     title_history: Vec<String>,
+    meta: Vec<RouteMeta>,
+    meta_history: Vec<Vec<RouteMeta>>,
+    external_navigations: Vec<String>,
 }
 
 impl Default for MemoryHistoryBackend {
@@ -36,6 +42,9 @@ impl MemoryHistoryBackend {
             scroll_events: Vec::new(),
             title: None,
             title_history: Vec::new(),
+            meta: Vec::new(),
+            meta_history: Vec::new(),
+            external_navigations: Vec::new(),
         }
     }
 
@@ -82,6 +91,16 @@ impl MemoryHistoryBackend {
     }
     /// Clears recorded document title history.
     pub fn clear_title_history(&mut self) { self.title_history.clear(); }
+    /// Currently active router-managed `<head>` metadata tags.
+    #[inline] pub fn current_meta(&self) -> &[RouteMeta] { &self.meta }
+    /// Chronological history of every [`HistoryBackend::sync_meta`] snapshot written.
+    #[inline] pub fn meta_history(&self) -> &[Vec<RouteMeta>] { &self.meta_history }
+    /// Clears recorded `<meta>` sync history.
+    pub fn clear_meta_history(&mut self) { self.meta_history.clear(); }
+    /// All safe external cross-origin URLs passed to [`HistoryBackend::navigate_external`].
+    #[inline] pub fn external_navigations(&self) -> &[String] { &self.external_navigations }
+    /// Clears recorded external navigations.
+    pub fn clear_external_navigations(&mut self) { self.external_navigations.clear(); }
 
     /// Simulates clicking browser Back (`go(-1)`) before `popstate`.
     pub fn go_back(&mut self) -> Option<&str> { self.go(-1) }
@@ -146,5 +165,17 @@ impl HistoryBackend for MemoryHistoryBackend {
     fn set_title(&mut self, title: &str) {
         self.title = Some(title.to_owned());
         self.title_history.push(title.to_owned());
+    }
+    fn sync_meta(&mut self, meta: &[RouteMeta]) {
+        let valid: Vec<RouteMeta> = meta.iter().filter(|m| m.is_valid()).cloned().collect();
+        self.meta = valid.clone();
+        self.meta_history.push(valid);
+    }
+    fn navigate_external(&mut self, url: &str) -> bool {
+        if !is_safe_external_url(url) {
+            return false;
+        }
+        self.external_navigations.push(url.to_owned());
+        true
     }
 }

@@ -54,6 +54,7 @@ pub(super) fn declarations(style: &str) -> impl Iterator<Item = (String, String)
     parts.filter_map(|part| {
         let (name, value) = part.split_once(':')?;
         let value = value.trim().trim_end_matches("!important").trim();
+        #[expect(clippy::disallowed_methods, reason = "cold clipboard HTML paste boundary normalizes CSS declarations")]
         Some((name.trim().to_ascii_lowercase(), value.to_ascii_lowercase()))
     })
 }
@@ -182,6 +183,7 @@ impl Look {
                 "hidden" => self.hidden |= value != "until-found",
                 "face" => self.signs = Signs::of(value),
                 "data-nv-marker" => self.marker = true,
+                #[expect(clippy::disallowed_methods, reason = "cold clipboard HTML paste boundary normalizes bgcolor value")]
                 "bgcolor" => self.ground = color(&value.to_ascii_lowercase()).or(self.ground),
                 _ => {}
             }

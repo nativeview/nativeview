@@ -34,7 +34,7 @@ use super::{
     Navigator, RouteRenderer, SharedDriver, SharedTabDriver, TabNavigator, WebHistoryNavDriver,
 };
 
-type HistoryBuilder<R> = Box<dyn FnOnce(RouterState<R>, Option<&str>) -> SharedDriver<R>>;
+type HistoryBuilder<R> = Box<dyn FnOnce(RouterState<R>, Option<&str>) -> (SharedDriver<R>, Option<R>)>;
 type HistoryHook<R> = Box<dyn FnOnce(ScopeId, Navigator<R>, &SharedDriver<R>)>;
 
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
@@ -66,6 +66,7 @@ pub struct RouterProvider<R: Routable> {
     on_dispose: Option<Box<dyn FnOnce()>>,
     render: RouteRenderer<R>,
     render_modal: Option<RouteRenderer<R>>,
+    render_forbidden: Option<RouteRenderer<R>>,
     retention: RetentionPolicy,
     boundaries: ScreenBoundaries,
     system_back: bool,
@@ -95,6 +96,7 @@ impl<R: Routable> RouterProvider<R> {
             on_dispose: None,
             render: RouteRenderer::new(render),
             render_modal: None,
+            render_forbidden: None,
             retention: RetentionPolicy::default_for_router(),
             boundaries: ScreenBoundaries::default(),
             system_back: true,
@@ -112,8 +114,8 @@ impl<R: Routable> RouterProvider<R> {
         mut adapter: WebHistoryAdapter<R, H>,
     ) -> Self {
         self.history_builder = Some(Box::new(move |mut router, hydrated_uri| {
-            apply_history_initial_or_restored(&mut router, &mut adapter, hydrated_uri);
-            Rc::new(RefCell::new(WebHistoryNavDriver::new(router, adapter)))
+            let forbidden = apply_history_initial_or_restored(&mut router, &mut adapter, hydrated_uri);
+            (Rc::new(RefCell::new(WebHistoryNavDriver::new(router, adapter))), forbidden)
         }));
         self.history_hook = None;
         self
@@ -160,6 +162,16 @@ impl<R: Routable> RouterProvider<R> {
         render_modal: impl Fn(&R) -> MV + 'static,
     ) -> Self {
         self.render_modal = Some(RouteRenderer::new(render_modal));
+        self
+    }
+
+    /// Configures a 403 Forbidden fallback view rendered inside [`Outlet`] whenever a guard
+    /// denies navigation with [`GuardDecision::Forbidden`].
+    pub fn on_forbidden<FV: View + 'static>(
+        mut self,
+        render_forbidden: impl Fn(&R) -> FV + 'static,
+    ) -> Self {
+        self.render_forbidden = Some(RouteRenderer::new(render_forbidden));
         self
     }
 
@@ -234,12 +246,16 @@ impl<R: Routable> View for RouterProvider<R> {
                 router_state.add_guard(BoxedGuard(g));
             }
             let history_builder = self.history_builder;
+            let initial_forbidden = RefCell::new(None);
             let driver: LocalSignal<SharedDriver<R>> = use_local_from(route_uri, |restored_uri| {
                 let hydrated = (!restored_uri.is_empty()).then_some(restored_uri);
                 if let Some(build_history) = history_builder {
-                    build_history(router_state, hydrated)
+                    let (drv, forbidden) = build_history(router_state, hydrated);
+                    *initial_forbidden.borrow_mut() = forbidden;
+                    drv
                 } else {
-                    apply_initial_or_restored(&mut router_state, hydrated);
+                    *initial_forbidden.borrow_mut() =
+                        apply_initial_or_restored(&mut router_state, hydrated);
                     Rc::new(RefCell::new(router_state))
                 }
             });
@@ -248,7 +264,14 @@ impl<R: Routable> View for RouterProvider<R> {
             // Navigation contexts exist before the first drain, so `on_notification_event` hooks
             // can use `use_router()`; the subtree mounts after it and renders the linked route.
             let links = self.deep_links.config.clone();
-            let nav = Navigator::provide_in_scope(router_scope, driver, route_uri, links, None);
+            let nav = Navigator::provide_in_scope(
+                router_scope,
+                driver,
+                route_uri,
+                links,
+                None,
+                initial_forbidden.into_inner(),
+            );
 
             if let Some(hook) = self.history_hook {
                 hook(router_scope, nav, &shared_driver);
@@ -283,6 +306,7 @@ impl<R: Routable> View for RouterProvider<R> {
                 SubtreeMount {
                     render: self.render,
                     render_modal: self.render_modal,
+                    render_forbidden: self.render_forbidden,
                     retention: self.retention,
                     boundaries: self.boundaries,
                     system_back: self.system_back,
@@ -296,7 +320,8 @@ impl<R: Routable> View for RouterProvider<R> {
     }
 }
 
-type TabBuilder<T, R> = Box<dyn FnOnce(Rc<RefCell<TabRouterState<T, R>>>, bool) -> SharedDriver<R>>;
+type TabBuilder<T, R> =
+    Box<dyn FnOnce(Rc<RefCell<TabRouterState<T, R>>>, bool) -> (SharedDriver<R>, Option<R>)>;
 
 /// Provides a multi-tab [`TabRouterState<T, R>`], [`Navigator<R>`], [`TabNavigator<T, R>`],
 /// [`Outlet`], and optional [`ModalHost`] renderer to its subtree.
@@ -309,6 +334,7 @@ pub struct Tabs<T: Copy + Eq + Ord + Debug + 'static, R: Routable> {
     on_dispose: Option<Box<dyn FnOnce()>>,
     render: RouteRenderer<R>,
     render_modal: Option<RouteRenderer<R>>,
+    render_forbidden: Option<RouteRenderer<R>>,
     retention: RetentionPolicy,
     boundaries: ScreenBoundaries,
     system_back: bool,
@@ -326,8 +352,9 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
     ) -> Self {
         self.history_hook = None;
         self.history_builder = Some(Box::new(move |tabs, hydrated| {
-            let history = crate::web::TabHistory::new(adapter, &mut tabs.borrow_mut(), tab_for, hydrated);
-            Rc::new(RefCell::new(SharedTabDriver(tabs, Some(history))))
+            let (history, forbidden) =
+                crate::web::TabHistory::new(adapter, &mut tabs.borrow_mut(), tab_for, hydrated);
+            (Rc::new(RefCell::new(SharedTabDriver(tabs, Some(history)))), forbidden)
         }));
         self
     }
@@ -368,6 +395,7 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
             on_dispose: None,
             render: RouteRenderer::new(render),
             render_modal: None,
+            render_forbidden: None,
             retention: RetentionPolicy::default_for_tabs(),
             boundaries: ScreenBoundaries::default(),
             system_back: true,
@@ -404,6 +432,16 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
         render_modal: impl Fn(&R) -> MV + 'static,
     ) -> Self {
         self.render_modal = Some(RouteRenderer::new(render_modal));
+        self
+    }
+
+    /// Configures a 403 Forbidden fallback view rendered inside [`Outlet`] whenever a guard
+    /// denies navigation with [`GuardDecision::Forbidden`].
+    pub fn on_forbidden<FV: View + 'static>(
+        mut self,
+        render_forbidden: impl Fn(&R) -> FV + 'static,
+    ) -> Self {
+        self.render_forbidden = Some(RouteRenderer::new(render_forbidden));
         self
     }
 
@@ -473,7 +511,9 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
             for g in self.guards {
                 tab_state.add_guard(BoxedGuard(g));
             }
+            let has_history = self.history_builder.is_some();
             let restored_tab_raw = active_tab_index.peek();
+            let initial_forbidden = RefCell::new(None);
             let tab_state_sig: LocalSignal<Rc<RefCell<TabRouterState<T, R>>>> =
                 use_local_from(route_uri, |restored_uri| {
                     let hydrated_uri = (!restored_uri.is_empty()).then_some(restored_uri);
@@ -484,40 +524,73 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
                     if let Some(idx) = hydrated_tab
                         && idx != tab_state.active_tab_index()
                         && idx < tab_state.tab_count()
-                        && tab_state.switch_tab_by_index(idx).is_err()
                     {
-                        tab_switch_blocked = true;
+                        match tab_state.switch_tab_by_index(idx) {
+                            Ok(_) => {}
+                            Err(crate::stack::NavigationError::Forbidden) => {
+                                tab_switch_blocked = true;
+                                if let Some(entry) = tab_state.tab_current_entry(idx) {
+                                    *initial_forbidden.borrow_mut() = Some(entry.route.clone());
+                                }
+                            }
+                            Err(_) => {
+                                tab_switch_blocked = true;
+                            }
+                        }
                     }
 
                     if !tab_switch_blocked
                         && let Some(uri) = hydrated_uri
                         && let Some(restored) = R::parse_uri(uri)
                     {
-                        if !tab_state.guards().is_empty()
-                            || &restored != tab_state.current_route()
+                        if (!tab_state.guards().is_empty()
+                            || &restored != tab_state.current_route())
+                            && matches!(
+                                tab_state.replace(restored.clone()),
+                                Err(crate::stack::NavigationError::Forbidden)
+                            )
                         {
-                            let _ = tab_state.replace(restored);
+                            *initial_forbidden.borrow_mut() = Some(restored);
                         }
-                    } else if !tab_state.guards().is_empty() {
+                    } else if !has_history && !tab_state.guards().is_empty() {
                         let initial = tab_state.current_route().clone();
-                        let _ = tab_state.replace(initial);
+                        if matches!(
+                            tab_state.replace(initial.clone()),
+                            Err(crate::stack::NavigationError::Forbidden)
+                        ) {
+                            *initial_forbidden.borrow_mut() = Some(initial);
+                        }
                     }
 
                     Rc::new(RefCell::new(tab_state))
                 });
 
             let shared_tab = tab_state_sig.with_untracked(Rc::clone);
-            let driver: SharedDriver<R> = match self.history_builder {
-                Some(build) => build(shared_tab.clone(), route_uri.peek_view(|uri| !uri.is_empty()) || restored_tab_raw != u32::MAX),
-                None => Rc::new(RefCell::new(SharedTabDriver::<_, _, crate::MemoryHistoryBackend>(
-                    shared_tab.clone(), None,
-                ))),
+            let (driver, history_forbidden): (SharedDriver<R>, Option<R>) = match self.history_builder {
+                Some(build) => build(
+                    shared_tab.clone(),
+                    route_uri.peek_view(|uri| !uri.is_empty()) || restored_tab_raw != u32::MAX,
+                ),
+                None => (
+                    Rc::new(RefCell::new(SharedTabDriver::<_, _, crate::MemoryHistoryBackend>(
+                        shared_tab.clone(), None,
+                    ))),
+                    None,
+                ),
             };
             active_tab_index.set(shared_tab.borrow().active_tab_index() as u32);
             let driver_sig = LocalSignal::new_in_scope(router_scope, driver.clone());
 
             let links = self.deep_links.config.clone();
-            let nav = Navigator::provide_in_scope(router_scope, driver_sig, route_uri, links, Some(active_tab_index));
+            let forbidden = history_forbidden.or_else(|| initial_forbidden.into_inner());
+            let nav = Navigator::provide_in_scope(
+                router_scope,
+                driver_sig,
+                route_uri,
+                links,
+                Some(active_tab_index),
+                forbidden,
+            );
             if let Some(hook) = self.history_hook {
                 hook(router_scope, nav, &driver);
             }
@@ -547,6 +620,7 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
                 SubtreeMount {
                     render: self.render,
                     render_modal: self.render_modal,
+                    render_forbidden: self.render_forbidden,
                     retention: self.retention,
                     boundaries: self.boundaries,
                     system_back: self.system_back,
