@@ -17,6 +17,7 @@
 #include <QWheelEvent>
 
 #include <nv/host/box_shape.hpp>
+#include <nv/host/interactive_control.hpp>
 #include <nv/host/scroll_snap.hpp>
 #include <nv/host/top_layer_scene.hpp>
 
@@ -235,9 +236,7 @@ bool NvQtQuickItem::Impl::is_subtree_disabled(const QuickNodeView& v) const noex
 }
 
 QSizeF NvQtQuickItem::Impl::scroll_content_size(const QuickNodeView& v) const noexcept {
-  qreal cw = v.local.width(), ch = v.local.height();
-  for (const QuickNodeView* c : v.children) { cw = std::max(cw, c->local.right()); ch = std::max(ch, c->local.bottom()); }
-  return QSizeF(cw, ch);
+  return quick_scroll_content_size_of(v);
 }
 
 void NvQtQuickItem::Impl::cancel_scroll_snap(uint32_t node_id) noexcept {
@@ -348,7 +347,13 @@ bool NvQtQuickItem::Impl::key(QKeyEvent& event) {
   const auto alive = alive_token();
   QuickNodeView* f = focused_ != 0u ? find(focused_) : nullptr;
   const bool composing = f != nullptr && f->native_item != nullptr && native_components_.is_composing(f->primary_slot, f->native_item);
+  const bool in_text = f != nullptr && (f->captures_text_keys || (f->native_item != nullptr && native_components_.captures_text_keys(f->primary_slot, f->native_item)));
   const MappedQtKey mapped = map_qt_key(event, composing);
+  const bool in_interactive = !composing && !in_text && f != nullptr && runtime_session() != nullptr && [&] {
+    auto g = runtime_session()->acquire_scene();
+    return g && host::is_interactive_activation_node(g->reader(), f->id);
+  }();
+  const uint32_t key_flags = mapped.flags | (in_text ? NV_EVENT_FLAG_IN_TEXT_INPUT : 0u) | (in_interactive ? NV_EVENT_FLAG_IN_INTERACTIVE_CONTROL : 0u);
   const bool owns_close = tree_.top_layer().owns_close_request(mapped.key);
   bool key_dispatched = false;
   uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
@@ -357,7 +362,7 @@ bool NvQtQuickItem::Impl::key(QKeyEvent& event) {
     if (listener == nullptr && root_.wants(NV_INTERACTION_EVENT_KEY_DOWN)) listener = &root_;
     if (listener == nullptr && host::is_close_request_key(mapped.key)) listener = f != nullptr ? f : &root_;
     if (listener != nullptr) {
-      key_dispatched = dispatch_key_ex(listener->id, NV_INTERACTION_EVENT_KEY_DOWN, mapped.key, mapped.code, mapped.flags, mapped.key_code, &disp);
+      key_dispatched = dispatch_key_ex(listener->id, NV_INTERACTION_EVENT_KEY_DOWN, mapped.key, mapped.code, key_flags, mapped.key_code, &disp);
       if (!alive->load(std::memory_order_acquire)) return true;
       f = focused_ != 0u ? find(focused_) : nullptr;
     }

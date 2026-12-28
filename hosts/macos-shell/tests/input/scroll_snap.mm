@@ -271,6 +271,117 @@ int main() {
     CHECK(ScrollSnapTestApp::g_events.empty());
 
     [view.nvHost teardownSession];
+
+    // 9. Fading edges mask `contentView.layer` (never `scrollView.layer` or sibling `NSScroller`s)
+    //    and respect RTL horizontal scroll coordinates.
+    {
+      CALayer *contentLayer = [CALayer layer];
+      contentLayer.frame = CGRectMake(0.0, 0.0, 600.0, 200.0);
+      auto edgeAlpha = [](CAGradientLayer *g, NSUInteger idx) -> double {
+        if (g == nil || idx >= g.colors.count) return -1.0;
+        return CGColorGetAlpha((__bridge CGColorRef)g.colors[idx]);
+      };
+      // RTL horizontal start (native offset = maxX = 400 -> core_x = 0): left fades (alpha 0), right stays crisp (alpha 1).
+      nv::apple::apply_scroll_fading_edge_mask(
+          contentLayer, NV_SCROLL_AXES_HORIZONTAL, 40.0f, CGSizeMake(200.0, 100.0),
+          CGPointMake(400.0, 0.0), CGSizeMake(600.0, 100.0), true);
+      CHECK([contentLayer.mask isKindOfClass:[CAGradientLayer class]]);
+      CAGradientLayer *g = (CAGradientLayer *)contentLayer.mask;
+      CHECK(std::abs(edgeAlpha(g, 0u) - 0.0) < 0.01);
+      CHECK(std::abs(edgeAlpha(g, 3u) - 1.0) < 0.01);
+      CHECK(std::abs(g.frame.origin.x - 400.0) < 0.01);
+      // RTL horizontal end (native offset = 0 -> core_x = -400): left crisp (alpha 1), right fades (alpha 0).
+      nv::apple::apply_scroll_fading_edge_mask(
+          contentLayer, NV_SCROLL_AXES_HORIZONTAL, 40.0f, CGSizeMake(200.0, 100.0),
+          CGPointMake(0.0, 0.0), CGSizeMake(600.0, 100.0), true);
+      CHECK(contentLayer.mask == g);  // reused CAGradientLayer, zero steady-state allocation
+      CHECK(std::abs(edgeAlpha(g, 0u) - 1.0) < 0.01);
+      CHECK(std::abs(edgeAlpha(g, 3u) - 0.0) < 0.01);
+      // Clearing fade length removes the mask.
+      nv::apple::apply_scroll_fading_edge_mask(
+          contentLayer, NV_SCROLL_AXES_HORIZONTAL, 0.0f, CGSizeMake(200.0, 100.0),
+          CGPointMake(0.0, 0.0), CGSizeMake(600.0, 100.0), true);
+      CHECK(contentLayer.mask == nil);
+
+      // Mounted AppKit `NvMacScrollView`: fading mask stays strictly on `contentView.layer`,
+      // leaving `scrollView.layer` and sibling `NSScroller`s untouched.
+      nv::apple::NodeView scrollNode{};
+      scrollNode.node_id = 50u;
+      scrollNode.kind = nv::apple::NodeKind::Scroll;
+      scrollNode.scroll_axes = NV_SCROLL_AXES_VERTICAL;
+      scrollNode.scrollbars = NV_SCROLLBARS_ALWAYS;
+      scrollNode.scroll_fading_edge_length = 30.0f;
+      NSScrollView *macScroll = (NSScrollView *)[view nvCreateNativeViewForNode:scrollNode];
+      CHECK([macScroll isKindOfClass:[NSScrollView class]]);
+      macScroll.frame = NSMakeRect(0.0, 0.0, 200.0, 100.0);
+      [view nvUpdateScrollView:macScroll contentSize:CGSizeMake(200.0, 400.0)];
+      [view nvUpdateNativeView:macScroll forNode:scrollNode];
+      CHECK(macScroll.layer.mask == nil);
+      CHECK([macScroll.contentView.layer.mask isKindOfClass:[CAGradientLayer class]]);
+      CHECK(macScroll.verticalScroller == nil || macScroll.verticalScroller.layer.mask == nil);
+      [view nvWillDestroyNativeView:macScroll forNodeId:scrollNode.node_id];
+    }
+
+    // 10. `sync_scroll_layer_masks` keeps `clip_path`, `border_shape`, and `mask_image` pinned to
+    //     the scroll viewport on scroll/resize (even when `fading_edge_length == 0`) and is a no-op
+    //     when no mask is attached.
+    {
+      CALayer *scrollLayer = [CALayer layer];
+      scrollLayer.frame = CGRectMake(0.0, 0.0, 200.0, 100.0);
+      nv::apple::sync_scroll_layer_masks(scrollLayer, CGSizeMake(200.0, 100.0), CGPointMake(25.0, 60.0));
+      CHECK(scrollLayer.mask == nil);
+
+      const auto rrect = nv::host::encode_continuous_rrect_box_shape(16.0f);
+      const std::array<uint8_t, 4> capsule{3u, 0u, 0u, 0u};
+      const std::array<uint32_t, 7> linMaskWords{
+          1u, std::bit_cast<uint32_t>(180.0f), 2u,
+          std::bit_cast<uint32_t>(0.0f), 0xFF000000u,
+          std::bit_cast<uint32_t>(1.0f), 0u,
+      };
+      const std::span<const uint8_t> linMaskBytes(
+          reinterpret_cast<const uint8_t *>(linMaskWords.data()), sizeof(linMaskWords));
+
+      // clip_path alone stays pinned to scroll offset.
+      nv::apple::apply_clip_path_mask(scrollLayer, rrect, CGSizeMake(200.0, 100.0));
+      CHECK([scrollLayer.mask isKindOfClass:[CAShapeLayer class]]);
+      nv::apple::sync_scroll_layer_masks(scrollLayer, CGSizeMake(200.0, 100.0), CGPointMake(35.0, 80.0));
+      CHECK(std::abs(scrollLayer.mask.frame.origin.x - 35.0) < 0.01);
+      CHECK(std::abs(scrollLayer.mask.frame.origin.y - 80.0) < 0.01);
+      CHECK(std::abs(scrollLayer.mask.frame.size.width - 200.0) < 0.01);
+      CHECK(std::abs(scrollLayer.mask.frame.size.height - 100.0) < 0.01);
+
+      // border_shape + clip_path + mask_image compose with outer mask pinned at scroll offset and
+      // inner chained masks anchored at (0, 0) in outer mask space across repeated scroll ticks
+      // (regression guard against cached-layer mask cycles in `nv_reconcile_layer_mask`).
+      nv::apple::apply_box_shape_mask(scrollLayer, capsule, true, 2.0f, CGSizeMake(200.0, 100.0));
+      nv::apple::apply_mask_image_mask(scrollLayer, linMaskBytes, CGSizeMake(200.0, 100.0));
+      const std::array<CGPoint, 5> scrollOffsets{
+          CGPointMake(12.0, 95.0), CGPointMake(24.0, 110.0), CGPointMake(36.0, 145.0),
+          CGPointMake(0.0, 200.0), CGPointMake(18.0, 64.0),
+      };
+      for (const CGPoint off : scrollOffsets) {
+        nv::apple::sync_scroll_layer_masks(scrollLayer, CGSizeMake(220.0, 130.0), off);
+        CALayer *outer = scrollLayer.mask;
+        CHECK(outer != nil && outer.mask != nil && outer.mask.mask != nil && outer.mask.mask.mask == nil);
+        CHECK(std::abs(outer.frame.origin.x - off.x) < 0.01);
+        CHECK(std::abs(outer.frame.origin.y - off.y) < 0.01);
+        CHECK(std::abs(outer.frame.size.width - 220.0) < 0.01);
+        CHECK(std::abs(outer.frame.size.height - 130.0) < 0.01);
+        CHECK(std::abs(outer.mask.frame.origin.x) < 0.01 && std::abs(outer.mask.frame.origin.y) < 0.01);
+        CHECK(std::abs(outer.mask.mask.frame.origin.x) < 0.01 && std::abs(outer.mask.mask.frame.origin.y) < 0.01);
+      }
+
+      // mask_image alone stays pinned on subsequent scroll offset update.
+      nv::apple::apply_clip_path_mask(scrollLayer, {}, CGSizeMake(220.0, 130.0));
+      nv::apple::apply_box_shape_mask(scrollLayer, {}, false, 0.0f, CGSizeMake(220.0, 130.0));
+      nv::apple::sync_scroll_layer_masks(scrollLayer, CGSizeMake(220.0, 130.0), CGPointMake(48.0, 140.0));
+      CHECK(scrollLayer.mask != nil);
+      CHECK(std::abs(scrollLayer.mask.frame.origin.x - 48.0) < 0.01);
+      CHECK(std::abs(scrollLayer.mask.frame.origin.y - 140.0) < 0.01);
+      nv::apple::remove_layer_style(scrollLayer);
+      CHECK(scrollLayer.mask == nil);
+    }
+
     std::printf("macos_scroll_snap_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }
   return g_failures == 0 ? 0 : 1;

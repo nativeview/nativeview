@@ -9,7 +9,7 @@
 
 #include <nv/host/box_shape.hpp>
 #include <nv/host/core_resources.hpp>
-#include <nv/host/detail/host_dispatch.hpp>
+#include <nv/host/detail/dispatch.hpp>
 #include <nv/host/filter_stages.hpp>
 #include <nv/generated/nv_mask_image.generated.hpp>
 #include <nv/host/retained_tree.hpp>
@@ -204,6 +204,7 @@ struct WinNodeVisual {
   uint64_t touched_pass = 0u;  // damage pass that queued this node's bounds (dedup)
   uint64_t subtree_pass = 0u;  // damage pass that queued every descendant's bounds
   bool has_scroll = false;
+  bool is_rtl = false;
   bool synced = false;
 
   [[nodiscard]] bool wants(NvInteractionEvent ev) const noexcept {

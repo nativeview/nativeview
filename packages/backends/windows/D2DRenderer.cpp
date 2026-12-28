@@ -178,8 +178,8 @@ class Painter {
                                    : host::is_scrollable_overflow(n.visual.overflow_x);
       const bool ay = n.has_scroll ? (n.scroll.axes == NV_SCROLL_AXES_VERTICAL || n.scroll.axes == NV_SCROLL_AXES_BOTH)
                                    : (host::is_scrollable_overflow(n.visual.overflow_y) || n.kind == host::NodeKind::Scroll);
-      const host::ScrollFadingStops stops = host::resolve_scroll_fading_stops(
-          n.scroll_x, n.scroll_y, cw, ch, r.width, r.height, n.scroll.fading_edge_length, ax, ay);
+      const host::ScrollFadingStops stops = host::resolve_scroll_fading_stops_rtl(
+          n.scroll_x, n.scroll_y, cw, ch, r.width, r.height, n.scroll.fading_edge_length, ax, ay, n.is_rtl);
       if (stops.y) p.fade_y = push_fade_layer(r, *stops.y, false);
       if (stops.x) p.fade_x = push_fade_layer(r, *stops.x, true);
     }

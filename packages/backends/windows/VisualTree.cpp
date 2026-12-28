@@ -32,21 +32,12 @@ float shadow_reach(std::span<const host::BoxShadow> shadows) noexcept {
 
 TextPaint TextPaint::from(const host::TextStyle& s) {
   TextPaint p;
-  p.color = s.color;
-  p.font_size = s.font_size;
-  p.line_height = s.line_height;
-  p.letter_spacing = s.letter_spacing;
-  p.font_family.assign(s.font_family);
-  p.max_lines = s.max_lines;
-  p.font_weight = s.font_weight;
-  p.font_style = s.font_style;
-  p.white_space = s.white_space;
-  p.word_break = s.word_break;
-  p.overflow_wrap = s.overflow_wrap;
-  p.text_align = s.text_align;
-  p.text_decoration = s.text_decoration;
-  p.text_decoration_style = s.text_decoration_style;
-  p.user_select = s.user_select;
+  p.color = s.color; p.font_size = s.font_size; p.line_height = s.line_height;
+  p.letter_spacing = s.letter_spacing; p.font_family.assign(s.font_family);
+  p.max_lines = s.max_lines; p.font_weight = s.font_weight; p.font_style = s.font_style;
+  p.white_space = s.white_space; p.word_break = s.word_break; p.overflow_wrap = s.overflow_wrap;
+  p.text_align = s.text_align; p.text_decoration = s.text_decoration;
+  p.text_decoration_style = s.text_decoration_style; p.user_select = s.user_select;
   return p;
 }
 
@@ -273,17 +264,19 @@ host::ScrollbarThumbs NvWinVisualTree::scrollbar_thumbs(const WinNodeVisual& nod
                            : (host::is_scrollable_overflow(node.visual.overflow_y) || node.kind == host::NodeKind::Scroll);
   if (!allow_x) cw = rect.width;
   if (!allow_y) ch = rect.height;
-  return host::scrollbar_thumbs(rect.layout(), node.scroll_x, node.scroll_y, cw, ch);
+  return host::scrollbar_thumbs_rtl(rect.layout(), node.scroll_x, node.scroll_y, cw, ch, node.is_rtl);
 }
 
 std::pair<float, float> NvWinVisualTree::content_size(const WinNodeVisual& node) const {
-  float w = node.local.width, h = node.local.height;
+  float min_x = 0.0f, w = node.local.width, h = node.local.height;
   for (const uint32_t id : node.children) {
-    if (const WinNodeVisual* c = find(id)) {
+    if (const WinNodeVisual* c = find(id); c != nullptr && !c->display_none && !c->is_top_layer) {
+      if (node.is_rtl) min_x = std::min(min_x, c->local.x);
       w = std::max(w, c->local.right());
       h = std::max(h, c->local.bottom());
     }
   }
+  if (node.is_rtl) w = std::max(w, node.local.width - min_x);
   return {w, h};
 }
 
@@ -477,6 +470,7 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
                         : std::nullopt;
   }
   const bool is_rtl = tree->scene_ != nullptr && host::effective_is_rtl(tree->scene_->reader(), tree->tables_.layout, node.index);
+  v.is_rtl = is_rtl;
   v.resolved_borders = host::resolve_box_borders(
       node.visual.border_width, node.visual.border_color, node.visual.border_style,
       v.box_borders ? &*v.box_borders : nullptr, is_rtl);

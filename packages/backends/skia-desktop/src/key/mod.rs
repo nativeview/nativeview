@@ -40,6 +40,10 @@ impl<A: DesktopApp> DesktopSession<A> {
             return Ok(false);
         }
         let store = self.replica.store();
+        let mut flags = EventFlags::from_modifiers(meta, ctrl, shift, alt, false);
+        if nativeview_engine::is_interactive_activation_target(store, target) {
+            flags |= EventFlags::IN_INTERACTIVE_CONTROL;
+        }
         let mut node_id = target;
         let mut cur = target;
         for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
@@ -57,7 +61,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         let mut batch = std::mem::take(&mut self.event_batch_scratch);
         batch.clear();
-        batch.push_key_down(nativeview_abi::KeyEventInput { surface: self.surface_id, node: node_id, timestamp: TimestampUs(now_us()), key, code: "", flags: EventFlags::from_modifiers(meta, ctrl, shift, alt, false), key_code: 0 });
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: self.surface_id, node: node_id, timestamp: TimestampUs(now_us()), key, code: "", flags, key_code: 0 });
         let handled = self.dispatch_app_events(batch.as_validated());
         self.event_batch_scratch = batch;
         if handled {

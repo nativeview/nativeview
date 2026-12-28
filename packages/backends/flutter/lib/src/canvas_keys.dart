@@ -106,3 +106,47 @@ int nvHardwareModifiers() {
   }
   return (key: key, code: _w3cCode(event.physicalKey), modifiers: mods);
 }
+
+/// Returns `true` when [role] (`NvAriaRole.*`) is an interactive activation control (Enter/Space).
+bool nvIsInteractiveActivationRole(int role) =>
+    role == NvAriaRole.button ||
+    role == NvAriaRole.link ||
+    role == NvAriaRole.switchValue ||
+    role == NvAriaRole.checkbox ||
+    role == NvAriaRole.radio ||
+    role == NvAriaRole.slider ||
+    role == NvAriaRole.tab ||
+    role == NvAriaRole.menuItem ||
+    role == NvAriaRole.option ||
+    role == NvAriaRole.treeItem ||
+    role == NvAriaRole.comboBox;
+
+/// Returns `true` when [nodeId] in [s] is a live, enabled, non-inert, non-text interactive
+/// activation control (`Accessibility::role` or `InteractionEvent.press` listener).
+bool nvIsInteractiveActivationNode(SceneReader s, TableReader? interaction, int nodeId) {
+  if (nodeId == 0) return false;
+  final idx = s.indexOf(nodeId);
+  if (idx <= 0 || !s.isLive(idx)) return false;
+  if (interaction != null) {
+    var cur = idx;
+    for (var depth = 0; cur > 0 && depth < 512; depth++) {
+      final ir = s.rowOf(interaction, cur);
+      if (ir >= 0 && (interaction.boolean(ir, InteractionTable.disabled) || interaction.boolean(ir, InteractionTable.inert))) {
+        return false;
+      }
+      if (cur == 1) break;
+      final parentId = s.parentId(cur);
+      cur = parentId == 0 ? 0 : s.indexOf(parentId);
+    }
+    final selfIr = s.rowOf(interaction, idx);
+    if (selfIr >= 0 && interaction.boolean(selfIr, InteractionTable.capturesTextKeys)) return false;
+  }
+  final a11y = s.findTable(AccessibilityTable.key);
+  final ar = s.rowOf(a11y, idx);
+  if (ar >= 0) {
+    final role = a11y!.optEnumValue(ar, AccessibilityTable.role);
+    if (role != null && nvIsInteractiveActivationRole(role)) return true;
+  }
+  final ir = s.rowOf(interaction, idx);
+  return ir >= 0 && (interaction!.eventMask(ir, InteractionTable.eventsWord) & (1 << NvInteractionEvent.press.code)) != 0;
+}

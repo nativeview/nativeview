@@ -153,7 +153,7 @@ public struct NvRuntimeTables {
         let bb: NvBoxBorders? = bbId != 0 ? flatResource(bbId, kind: NvBoxBordersView.resourceKind).flatMap { NvBoxBordersView.decode($0) } : nil
         return NvBoxBordersView.resolve(
             baseWidth: Float(borderWidth(i)), baseColor: visualField(i) { $0.color($1, NvTables.Visual.borderColor) } ?? Rgba(packed: 0),
-            baseStyle: borderStyle(i), borders: bb, isRtl: isRtl(i)
+            baseStyle: borderStyle(i), borders: bb, isRtl: effectiveIsRtl(i)
         )
     }
     public func borderRadius(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.borderRadius) } ?? 0)) }
@@ -345,12 +345,16 @@ public struct NvRuntimeTables {
     /// Content extent of scroll container `i` (children bounds + optional virtual totals).
     public func scrollContentSize(_ i: Int) -> CGSize {
         let box = rect(i)
+        let rtl = effectiveIsRtl(i)
+        var minX: CGFloat = 0
         var cw = box.width, ch = box.height
         for c in paintOrderedChildren(i) {
             let cr = rect(c)
+            if rtl { minX = min(minX, cr.minX - box.minX) }
             cw = max(cw, cr.maxX - box.minX)
             ch = max(ch, cr.maxY - box.minY)
         }
+        if rtl { cw = max(cw, box.width - minX) }
         if let vw = scrollVirtualTotalWidth(i) { cw = max(cw, CGFloat(vw)) }
         if let vh = scrollVirtualTotalHeight(i) { ch = max(ch, CGFloat(vh)) }
         return CGSize(width: cw, height: ch)

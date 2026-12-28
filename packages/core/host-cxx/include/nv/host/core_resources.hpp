@@ -174,18 +174,33 @@ struct AriaRelations {
   return out;
 }
 
-/// Single-axis scroll fading-edge extents `(start_px, end_px)` matching `nativeview_tables::compute_fading_edge_extents`.
-[[nodiscard]] inline std::pair<float, float> compute_fading_edge_extents(
-    float scroll_offset, float content_extent, float viewport_extent, float fading_edge_length) noexcept {
+/// Direction-aware single-axis scroll fading-edge extents `(left_or_top_px, right_or_bottom_px)`
+/// matching `nativeview_tables::compute_fading_edge_extents_rtl`.
+/// Under `is_rtl == true` (horizontal RTL scrollports where `scroll_offset ∈ [-max_scroll, 0.0]`):
+/// - `scroll_offset == 0.0` sits at the right (start) edge -> `right_fade = 0.0`, `left_fade > 0`.
+/// - `scroll_offset == -max_scroll` sits at the left (end) edge -> `left_fade = 0.0`, `right_fade > 0`.
+[[nodiscard]] inline std::pair<float, float> compute_fading_edge_extents_rtl(
+    float scroll_offset, float content_extent, float viewport_extent, float fading_edge_length,
+    bool is_rtl) noexcept {
   if (!std::isfinite(scroll_offset) || !std::isfinite(content_extent) || !std::isfinite(viewport_extent) ||
       !std::isfinite(fading_edge_length) || viewport_extent <= 0.0f || fading_edge_length <= 0.0f) {
     return {0.0f, 0.0f};
   }
   const float max_scroll = content_extent - viewport_extent;
   if (max_scroll <= 0.5f) return {0.0f, 0.0f};
-  const float clamped = std::clamp(scroll_offset, 0.0f, max_scroll);
   const float cap = std::min(fading_edge_length, viewport_extent * 0.5f);
+  if (is_rtl) {
+    const float clamped = std::clamp(scroll_offset, -max_scroll, 0.0f);
+    return {std::min(max_scroll + clamped, cap), std::min(-clamped, cap)};
+  }
+  const float clamped = std::clamp(scroll_offset, 0.0f, max_scroll);
   return {std::min(clamped, cap), std::min(max_scroll - clamped, cap)};
+}
+
+/// Single-axis scroll fading-edge extents `(start_px, end_px)` matching `nativeview_tables::compute_fading_edge_extents`.
+[[nodiscard]] inline std::pair<float, float> compute_fading_edge_extents(
+    float scroll_offset, float content_extent, float viewport_extent, float fading_edge_length) noexcept {
+  return compute_fading_edge_extents_rtl(scroll_offset, content_extent, viewport_extent, fading_edge_length, false);
 }
 
 struct FadingEdgeStops {
@@ -210,14 +225,15 @@ struct ScrollFadingStops {
   [[nodiscard]] bool active() const noexcept { return x.has_value() || y.has_value(); }
 };
 
-/// Resolves horizontal and vertical scroll fading-edge masks in one call across all C++ backends.
-[[nodiscard]] inline ScrollFadingStops resolve_scroll_fading_stops(
+/// Direction-aware `resolve_scroll_fading_stops`: under `is_rtl == true`, `scroll_x` uses core RTL
+/// coordinates (`[-max_x, 0.0]`) while vertical `scroll_y` stays `[0.0, max_y]`.
+[[nodiscard]] inline ScrollFadingStops resolve_scroll_fading_stops_rtl(
     float scroll_x, float scroll_y, float content_w, float content_h, float viewport_w, float viewport_h,
-    float fading_edge_length, bool allow_x, bool allow_y) noexcept {
+    float fading_edge_length, bool allow_x, bool allow_y, bool is_rtl) noexcept {
   ScrollFadingStops out;
   if (!std::isfinite(fading_edge_length) || fading_edge_length <= 0.0f) return out;
   if (allow_x && viewport_w > 0.0f) {
-    const auto [ls, rs] = compute_fading_edge_extents(scroll_x, content_w, viewport_w, fading_edge_length);
+    const auto [ls, rs] = compute_fading_edge_extents_rtl(scroll_x, content_w, viewport_w, fading_edge_length, is_rtl);
     out.x = fading_edge_mask_stops(ls, rs, viewport_w);
   }
   if (allow_y && viewport_h > 0.0f) {
@@ -225,6 +241,14 @@ struct ScrollFadingStops {
     out.y = fading_edge_mask_stops(ts, bs, viewport_h);
   }
   return out;
+}
+
+/// Resolves horizontal and vertical scroll fading-edge masks in one call across all C++ backends.
+[[nodiscard]] inline ScrollFadingStops resolve_scroll_fading_stops(
+    float scroll_x, float scroll_y, float content_w, float content_h, float viewport_w, float viewport_h,
+    float fading_edge_length, bool allow_x, bool allow_y) noexcept {
+  return resolve_scroll_fading_stops_rtl(scroll_x, scroll_y, content_w, content_h, viewport_w, viewport_h,
+                                         fading_edge_length, allow_x, allow_y, false);
 }
 
 /// Fixed byte length of a flat `nv.res.box_shape` `BoxShape::Rect` payload (`1` tag + `4 × 4` corner words).

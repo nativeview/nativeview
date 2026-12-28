@@ -13,6 +13,7 @@
 
 #include "../check.h"
 #include "nv/host/core_resources.hpp"
+#include "nv/host/scrollbar.hpp"
 #include "nv/host/demo_counter_app.hpp"
 #include "nv/host/session.hpp"
 #include "nv/host/nv02_writer.hpp"
@@ -679,7 +680,23 @@ void test_truncated_text_labels_the_full_text() {
   }
 }
 
+void test_scrollbar_thumbs_ltr_and_rtl() {
+  const NvLayoutRect vp{10.0f, 20.0f, 200.0f, 100.0f};
+  const ScrollbarThumbs ltr = scrollbar_thumbs(vp, 0.0f, 0.0f, 600.0f, 300.0f);
+  CHECK(ltr.has_vertical() && ltr.has_horizontal());
+  CHECK(ltr.vertical.x > vp.x + vp.width - 20.0f);  // right edge in LTR
+
+  const ScrollbarThumbs rtl_start = scrollbar_thumbs_rtl(vp, 0.0f, 0.0f, 600.0f, 300.0f, true);
+  const ScrollbarThumbs rtl_end = scrollbar_thumbs_rtl(vp, -400.0f, 0.0f, 600.0f, 300.0f, true);
+  CHECK(rtl_start.has_vertical() && rtl_start.has_horizontal());
+  CHECK(rtl_end.has_vertical() && rtl_end.has_horizontal());
+  CHECK(std::abs(rtl_start.vertical.x - (vp.x + 3.0f)) < 0.5f);  // left edge in RTL
+  CHECK(rtl_start.horizontal.x > rtl_end.horizontal.x);          // right-start -> left-end
+  CHECK(rtl_start.horizontal.x > ltr.horizontal.x);              // RTL start sits at right, LTR start at left
+}
+
 int main() {
+  test_scrollbar_thumbs_ltr_and_rtl();
   test_event_bits();
   test_truncated_text_labels_the_full_text();
   test_display_none_and_closed_overlay_are_hidden();

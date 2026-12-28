@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QWheelEvent>
 
+#include <nv/host/interactive_control.hpp>
 #include <nv/host/scroll_snap.hpp>
 
 #include <algorithm>
@@ -35,23 +36,27 @@ class NvQtFadingEdgeEffect final : public QGraphicsEffect {
       painter->drawPixmap(offset, src);
       return;
     }
-    QImage buf = src.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    if (scratch_.size() != src.size() || scratch_.format() != QImage::Format_ARGB32_Premultiplied)
+      scratch_ = QImage(src.size(), QImage::Format_ARGB32_Premultiplied);
+    scratch_.setDevicePixelRatio(src.devicePixelRatio());
     {
-      QPainter bp(&buf);
-      const QWidget* vp = view_->scroll->viewport();
-      const QWidget* inner = view_->scroll->widget();
-      const QSizeF vp_size = vp != nullptr ? QSizeF(vp->size()) : QSizeF(buf.size()) / buf.devicePixelRatio();
-      const QSizeF content = inner ? QSizeF(inner->size()) : vp_size;
-      const QPointF sc(view_->scroll->horizontalScrollBar()->value(), view_->scroll->verticalScrollBar()->value());
+      QPainter bp(&scratch_);
+      bp.setCompositionMode(QPainter::CompositionMode_Source); bp.drawPixmap(QPointF(0.0, 0.0), src);
+      bp.setCompositionMode(QPainter::CompositionMode_SourceOver);
+      const QWidget *vp = view_->scroll->viewport(), *inner = view_->scroll->widget();
+      const QSizeF vp_size = vp != nullptr ? QSizeF(vp->size()) : QSizeF(src.size()) / scratch_.devicePixelRatio();
+      QScrollBar* hbar = view_->scroll->horizontalScrollBar();
+      const float cx = host::native_scroll_x_to_core(static_cast<float>(hbar->value()), static_cast<float>(hbar->maximum()), view_->is_rtl);
       bp.translate(-offset);
-      paint_fading_edges(bp, QRectF(QPointF(0, 0), vp_size),
-                         view_->axes, view_->fading_edge_length, sc, content);
+      paint_fading_edges(bp, QRectF(QPointF(0, 0), vp_size), view_->axes, view_->fading_edge_length,
+                         QPointF(cx, view_->scroll->verticalScrollBar()->value()), inner ? QSizeF(inner->size()) : vp_size, view_->is_rtl);
     }
-    painter->drawImage(offset, buf);
+    painter->drawImage(offset, scratch_);
   }
 
  private:
   QtNodeView* view_;
+  QImage scratch_;
 };
 
 class NvQtOverscrollFilter final : public QObject {
@@ -96,14 +101,9 @@ class NvQtOverscrollFilter final : public QObject {
       if (bar == nullptr || std::abs(delta) <= 1e-4) return false;
       return (delta > 0.0 && bar->value() <= bar->minimum()) || (delta < 0.0 && bar->value() >= bar->maximum());
     };
-    const bool block_x = allow_x && view_->overscroll_behavior_x != NV_OVERSCROLL_BEHAVIOR_AUTO &&
-                         at_edge(hbar, d.x());
-    const bool block_y = allow_y && view_->overscroll_behavior_y != NV_OVERSCROLL_BEHAVIOR_AUTO &&
-                         at_edge(vbar, d.y());
-    if (block_x || block_y) {
-      we->accept();
-      return true;
-    }
+    const bool block_x = allow_x && view_->overscroll_behavior_x != NV_OVERSCROLL_BEHAVIOR_AUTO && at_edge(hbar, d.x());
+    const bool block_y = allow_y && view_->overscroll_behavior_y != NV_OVERSCROLL_BEHAVIOR_AUTO && at_edge(vbar, d.y());
+    if (block_x || block_y) { we->accept(); return true; }
     return false;
   }
 
@@ -139,37 +139,41 @@ void view_focus(QtNodeView* view, bool focused) {
   (void)view->host->dispatch_focus(view->id, focused);
 }
 
+uint32_t key_flags_for(const QtNodeView* view, uint32_t focused_id, NvInteractionEvent kind, uint32_t base, bool composing) {
+  if (kind != NV_INTERACTION_EVENT_KEY_DOWN || composing || (base & NV_EVENT_FLAG_IN_TEXT_INPUT) != 0u ||
+      focused_id == 0u || view->host->runtime_session() == nullptr) return base;
+  auto g = view->host->runtime_session()->acquire_scene();
+  return (g && host::is_interactive_activation_node(g->reader(), focused_id)) ? (base | NV_EVENT_FLAG_IN_INTERACTIVE_CONTROL) : base;
+}
+
 bool view_key(QtNodeView* view, NvInteractionEvent kind, const QKeyEvent& event, bool composing,
               uint32_t* out_disposition) {
   if (out_disposition != nullptr) *out_disposition = NV_INPUT_DISPOSITION_PASS_THROUGH;
   if (view == nullptr || view->host->is_subtree_disabled(view)) return false;
   const uint32_t bit = host::event_set_bit(kind);
+  const bool in_text = view->kind == NativeKind::NativeComponent &&
+                       view->host->native_components_.captures_text_keys(view->primary_slot, view->widget);
   if (view->host->virtual_focused_node_ != 0u) {
     const MappedQtKey mapped = map_qt_key(event, composing);
     if (mapped.key.empty()) return false;
-    const QtNodeView* vv = view->host->find(view->host->virtual_focused_node_);
+    const uint32_t vf = view->host->virtual_focused_node_;
+    const QtNodeView* vv = view->host->find(vf);
     const bool listened = vv != nullptr && !view->host->is_subtree_disabled(vv) && (vv->interaction_events & bit) != 0u;
-    return view->host->dispatch_key_ex(view->host->virtual_focused_node_, kind, mapped.key, mapped.code,
-                                       mapped.flags, mapped.key_code, out_disposition) || listened;
+    const uint32_t kflags = key_flags_for(view, vf, kind, mapped.flags, composing);
+    return view->host->dispatch_key_ex(vf, kind, mapped.key, mapped.code, kflags, mapped.key_code, out_disposition) || listened;
   }
   if (const QWidget* fw = view->widget->window()->focusWidget();
       fw != nullptr && view->widget->isAncestorOf(fw) && node_id_at_or_above(fw) != view->id) return false;
   const MappedQtKey mapped = map_qt_key(event, composing);
   if (mapped.key.empty()) return false;
+  const uint32_t kflags = key_flags_for(view, view->id, kind, mapped.flags | (in_text ? NV_EVENT_FLAG_IN_TEXT_INPUT : 0u), composing);
   uint32_t target = kind == NV_INTERACTION_EVENT_KEY_DOWN && host::is_close_request_key(mapped.key) ? view->id : 0u;
   bool listener_owned = false;
-  int depth = 0;
-  for (const QtNodeView* c = view; c != nullptr && depth < 512; c = view->host->logical_parent_of(c), ++depth) {
+  for (const QtNodeView* c = view; c != nullptr; c = view->host->logical_parent_of(c)) {
     if (c->sem.disabled) return false;
-    if ((c->interaction_events & bit) != 0u) {
-      target = c->id;
-      listener_owned = true;
-      break;
-    }
+    if ((c->interaction_events & bit) != 0u) { target = c->id; listener_owned = true; break; }
   }
-  if (target == 0u) return false;
-  return view->host->dispatch_key_ex(target, kind, mapped.key, mapped.code, mapped.flags, mapped.key_code, out_disposition) ||
-         listener_owned;
+  return target != 0u && (view->host->dispatch_key_ex(target, kind, mapped.key, mapped.code, kflags, mapped.key_code, out_disposition) || listener_owned);
 }
 
 void NvQtWidget::Impl::update_native_semantics(uint32_t node_id, const std::function<void(NodeSemantics&)>& fn) {
@@ -469,20 +473,14 @@ void NvQtWidget::Impl::update_visual(QtNodeView& v, const host::NodeData& node) 
   (void)resolve_visual(v.visual, node, v.applied);
   v.filter = v.visual.filter;
   v.clips = node.visual.overflow_x != NV_OVERFLOW_VISIBLE || node.visual.overflow_y != NV_OVERFLOW_VISIBLE;
+  const bool rtl_changed = v.is_rtl != node.is_rtl;
   v.is_rtl = node.is_rtl;
+  if (rtl_changed && v.scroll != nullptr && v.fading_edge_length > 0.0f) v.scroll->viewport()->update();
   QWidget* parent = v.widget->parentWidget();
-  if (!v.visual.has_outer_decoration()) {
-    delete v.shadow;
-    v.shadow = nullptr;
-  } else if (v.shadow == nullptr) {
-    v.shadow = new NvQtShadowWidget(parent);
-    if (parent != nullptr) restack_.insert(parent);
-  }
+  if (!v.visual.has_outer_decoration()) { delete v.shadow; v.shadow = nullptr; }
+  else if (v.shadow == nullptr) { v.shadow = new NvQtShadowWidget(parent); if (parent != nullptr) restack_.insert(parent); }
   apply_box(v, node);
-  if (v.shadow != nullptr) {
-    v.shadow->setVisible(parent != nullptr && v.visible);
-    v.shadow->setWindowOpacity(1.0);
-  }
+  if (v.shadow != nullptr) { v.shadow->setVisible(parent != nullptr && v.visible); v.shadow->setWindowOpacity(1.0); }
   sync_layer_effect(v);
 }
 

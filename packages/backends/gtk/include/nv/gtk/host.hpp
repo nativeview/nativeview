@@ -6,7 +6,7 @@
 #include <nv/gtk/component.hpp>
 
 #include <nv/host/core_resources.hpp>
-#include <nv/host/detail/host_dispatch.hpp>
+#include <nv/host/detail/dispatch.hpp>
 #include <nv/host/environment.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>
@@ -195,6 +195,11 @@ class NvGtkHost {
   bool handle_paste_shortcut(uint32_t flags);
   /// Processes a GDK key press/release (`GtkEventControllerKey` entry point; also callable in tests).
   bool handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkModifierType state);
+  /// Forwards a key from a native text-input widget's capture `GtkEventControllerKey` (skipping
+  /// events already dispatched by `overlay_wrapper_`'s capture controller); returns `true` iff
+  /// `pressed && !composing && key_default_prevented(disp)`.
+  bool dispatch_native_text_key(uint32_t node_id, bool pressed, guint keyval, guint keycode,
+                                GdkModifierType state, bool composing, GdkEvent* current_event);
   /// Moves focus to `node_id` (`0` blurs), syncing GTK focus and dispatching Blur/Focus events.
   bool set_focused_node(uint32_t node_id);
   void on_widget_focus_change(GtkNodeView& view, bool focused);
@@ -495,6 +500,7 @@ class NvGtkHost {
   bool background_inert_ = false;
   bool settling_focus_ = false;  // `settle_overlay_focus` re-entrancy guard
   GtkEventController* key_controller_ = nullptr;
+  GdkEvent* last_capture_key_event_ = nullptr;
   /// Reused by every `measure_text` (created on first use from `root_widget_`'s Pango context).
   mutable PangoLayout* measure_layout_ = nullptr;
   GdkDisplay* display_ = nullptr;

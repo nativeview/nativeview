@@ -3,6 +3,8 @@
 // scoped to the runtime's `topmost_modal` fact (plus the overlays above it).
 #include <nv/windows/host.hpp>
 
+#include <nv/host/interactive_control.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -122,12 +124,20 @@ KeyResult NvWinHost::handle_key(bool pressed, std::string_view key, std::string_
   // `Escape` / `GoBack` are plain keys; an unconsumed one is the runtime's close request. The host
   // reports the key consumed iff an open overlay would close for it.
   const bool owns_close_request = pressed && tree_.top_layer().owns_close_request(key);
+  uint32_t dispatch_flags = flags;
+  if (pressed && focused_ != 0u &&
+      (flags & (NV_EVENT_FLAG_COMPOSING | NV_EVENT_FLAG_IN_TEXT_INPUT)) == 0u) {
+    if (auto g = session_->runtime().acquire_scene();
+        g && host::is_interactive_activation_node(g->reader(), focused_)) {
+      dispatch_flags |= NV_EVENT_FLAG_IN_INTERACTIVE_CONTROL;
+    }
+  }
   const uint32_t target = key_target(focused_, kind);
   if (target != 0u) {
     const WinNodeVisual* tv = tree_.find(target);
     const bool listened = tv != nullptr && tv->wants(kind);
     uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
-    r.changed = dispatch_key_ex(target, kind, key, code, flags, key_code, &disp) || r.changed;
+    r.changed = dispatch_key_ex(target, kind, key, code, dispatch_flags, key_code, &disp) || r.changed;
     r.dispatched = true;
     r.default_prevented = pressed && host::key_default_prevented(disp);
     r.handled = r.handled || listened || r.changed || owns_close_request || r.default_prevented;
@@ -145,8 +155,8 @@ KeyResult NvWinHost::handle_key(bool pressed, std::string_view key, std::string_
     return r;
   }
 
-  if (pressed && no_cmd && (key == "Enter" || key == " ") && focused_ != 0u &&
-      !is_node_disabled(focused_)) {
+  if (pressed && !r.default_prevented && no_cmd && (key == "Enter" || key == " ") &&
+      focused_ != 0u && !is_node_disabled(focused_)) {
     const WinNodeVisual* fv = tree_.find(focused_);
     if (fv != nullptr && !tree_.captures_text_keys(*fv)) {
       if (fv->wants(NV_INTERACTION_EVENT_PRESS)) {

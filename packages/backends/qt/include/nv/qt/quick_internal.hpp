@@ -36,7 +36,6 @@ struct QuickRaster {
   QImage painted;       // the node's box (null: nothing, or a `solid` background)
   QRectF painted_rect;  // logical bounds of `painted` in node-local space (empty -> `QRectF(0, 0, size)`)
   QImage foreground;    // optional `PaintLayer::Foreground` pass above children (null when inactive)
-  QImage fade_overlay;  // optional scroll fading-edge overlay above clipped children
   QImage shadow;        // outer box shadows reaching past the box (null: none)
   QRectF shadow_rect;
   bool solid = false;            // a plain `paint.visual.background` rect
@@ -77,6 +76,7 @@ struct QuickNodeView {
   bool clips = false;  // `overflow` != visible, or a scroll container
 
   bool scrollable = false;
+  bool is_rtl = false;
   bool scroll_paging = false;
   uint8_t scroll_snap_axis = NV_SCROLL_SNAP_AXIS_NONE;
   bool wants_scroll_snap = false;
@@ -175,11 +175,43 @@ inline void mark_children_dirty(QuickNodeView& v) noexcept {
   return false;
 }
 
+/// Scroll content extent of `v` (including RTL negative child origins).
+[[nodiscard]] inline QSizeF quick_scroll_content_size_of(const QuickNodeView& v) noexcept {
+  qreal min_x = 0.0, cw = v.local.width(), ch = v.local.height();
+  for (const QuickNodeView* c : v.children) {
+    if (c == nullptr || c->top_layer || c->display_none) continue;
+    if (v.is_rtl) min_x = std::min(min_x, c->local.left());
+    cw = std::max(cw, c->local.right());
+    ch = std::max(ch, c->local.bottom());
+  }
+  if (v.is_rtl) cw = std::max(cw, v.local.width() - min_x);
+  return QSizeF(cw, ch);
+}
+
+/// Returns `true` when `v` is a scroll container with active fading-edge stops on at least one axis.
+[[nodiscard]] inline bool quick_has_active_fading_edge(const QuickNodeView& v) noexcept {
+  if (!v.scrollable || !(v.fading_edge_length > 0.0f) || !(v.local.width() > 0.0) || !(v.local.height() > 0.0)) {
+    return false;
+  }
+  const QSizeF content = quick_scroll_content_size_of(v);
+  return host::resolve_scroll_fading_stops_rtl(
+             static_cast<float>(v.scroll.x()), static_cast<float>(v.scroll.y()),
+             static_cast<float>(content.width()), static_cast<float>(content.height()),
+             static_cast<float>(v.local.width()), static_cast<float>(v.local.height()),
+             v.fading_edge_length,
+             v.scroll_axes == NV_SCROLL_AXES_HORIZONTAL || v.scroll_axes == NV_SCROLL_AXES_BOTH,
+             v.scroll_axes == NV_SCROLL_AXES_VERTICAL || v.scroll_axes == NV_SCROLL_AXES_BOTH,
+             v.is_rtl)
+      .active();
+}
+
 /// Returns `true` when `v` must composite itself + its subtree into one offscreen `QImage`
-/// (`mask_image`, `filter`, or a direct child using `mix-blend-mode` / `backdrop-filter`).
+/// (`mask_image`, `filter`, active fading-edge scroll mask, or a direct child using
+/// `mix-blend-mode` / `backdrop-filter`).
 [[nodiscard]] inline bool quick_captures_subtree(const QuickNodeView& v) noexcept {
   return v.paint.visual.has_mask_image() || !v.paint.visual.filter.empty() ||
-         quick_has_blended_child(v) || quick_has_backdrop_filter_child(v);
+         quick_has_active_fading_edge(v) || quick_has_blended_child(v) ||
+         quick_has_backdrop_filter_child(v);
 }
 
 /// Rasterizes `v` and its entire visible non-top-layer child subtree into one premultiplied HiDPI
@@ -242,6 +274,7 @@ class NvQtQuickItem::Impl final : public QtHost {
   /// Marks `v` for the next `updatePaintNode` and schedules it (polish first: O(1), queued once).
   void mark_dirty(QuickNodeView& v);
   void bump_paint(QuickNodeView& v);
+  void bump_capturing_ancestors(QuickNodeView& v);
   /// GUI thread (`updatePolish`): rasterizes every queued record whose paint is stale at `dpr`.
   void rasterize_dirty(qreal dpr);
   /// Qt dropped (or will drop) the scene graph: no record keeps a wrapper pointer, all are queued.

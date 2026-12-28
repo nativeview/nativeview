@@ -859,6 +859,85 @@ void test_scroll_paging_and_snap() {
   widget.hide();
 }
 
+void test_scroll_fading_edge_leaves_scrollbar_unmasked_and_handles_rtl() {
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  constexpr uint32_t kVert = 2u, kVertChild = 3u, kRtl = 4u, kRtlChild = 5u;
+  w.create(1u);
+  w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN);
+  w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(20, 20, 20));
+  w.create(kVert);
+  size_node(w, kVert, 200.0f, 100.0f);
+  w.set(kVert, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_VERTICAL);
+  w.set(kVert, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_SCROLLBARS, NV_SCROLLBARS_ALWAYS);
+  w.set_f32(kVert, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_FADING_EDGE_LENGTH, 30.0f);
+  w.create(kVertChild);
+  size_node(w, kVertChild, 200.0f, 400.0f);
+  w.set_f32(kVertChild, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_SHRINK, 0.0f);
+  w.set(kVertChild, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  const uint32_t vk[] = {kVertChild};
+  w.set_children(kVert, vk);
+
+  w.create(kRtl);
+  size_node(w, kRtl, 200.0f, 80.0f);
+  w.set(kRtl, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL);
+  w.set(kRtl, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_ROW);
+  w.set(kRtl, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_HORIZONTAL);
+  w.set(kRtl, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_SCROLLBARS, NV_SCROLLBARS_NEVER);
+  w.set_f32(kRtl, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_FADING_EDGE_LENGTH, 30.0f);
+  w.create(kRtlChild);
+  size_node(w, kRtlChild, 500.0f, 80.0f);
+  w.set_f32(kRtlChild, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_SHRINK, 0.0f);
+  w.set(kRtlChild, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  const uint32_t rk[] = {kRtlChild};
+  w.set_children(kRtl, rk);
+
+  const uint32_t kids[] = {kVert, kRtl};
+  w.set_children(1u, kids);
+
+  NvQtWidget widget;
+  widget.resize(200, 180);
+  widget.show();
+  QtHost& host = widget.host();
+  host.set_surface_size(200.0f, 180.0f, 1.0f);
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  QCoreApplication::processEvents();
+
+  QWidget* vertFrame = widget.nativeWidgetForNodeId(kVert);
+  NV_CHECK(vertFrame != nullptr);
+  auto* vertArea = vertFrame->findChild<QScrollArea*>();
+  NV_CHECK(vertArea != nullptr);
+  // Fading effect lives strictly on `viewport()`, NEVER on `QScrollArea` or its `QScrollBar`s!
+  NV_CHECK(vertArea->graphicsEffect() == nullptr);
+  NV_CHECK(vertArea->viewport()->graphicsEffect() != nullptr);
+  NV_CHECK(vertArea->verticalScrollBar()->graphicsEffect() == nullptr);
+  NV_CHECK(vertArea->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOn);
+
+  // Grab rendered widget image: RTL scroller at scroll_x=0 (right start) keeps right edge white
+  // and fades left edge toward dark root background (20,20,20).
+  const QImage shot = widget.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+  const QColor rtl_right = shot.pixelColor(196, 140);
+  const QColor rtl_left = shot.pixelColor(2, 140);
+  NV_CHECK(rtl_right.red() > 235 && rtl_right.green() > 235 && rtl_right.blue() > 235);
+  NV_CHECK(rtl_left.red() < 60 && rtl_left.green() < 60 && rtl_left.blue() < 60);
+
+  // Dynamically flipping direction RTL -> LTR on the same fading-edge scroll view must repaint
+  // immediately: at scroll_x=0 (left start), left edge is now white and right edge fades!
+  w.set(kRtl, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_LTR);
+  flush(host);
+  QWidget* rtlFrame = widget.nativeWidgetForNodeId(kRtl);
+  auto* rtlArea = rtlFrame != nullptr ? rtlFrame->findChild<QScrollArea*>() : nullptr;
+  NV_CHECK(rtlArea != nullptr);
+  rtlArea->horizontalScrollBar()->setValue(0);
+  QCoreApplication::processEvents();
+  const QImage shot_ltr = widget.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+  const QColor ltr_left = shot_ltr.pixelColor(2, 140);
+  const QColor ltr_right = shot_ltr.pixelColor(196, 140);
+  NV_CHECK(ltr_left.red() > 235 && ltr_left.green() > 235 && ltr_left.blue() > 235);
+  NV_CHECK(ltr_right.red() < 60 && ltr_right.green() < 60 && ltr_right.blue() < 60);
+  widget.hide();
+}
+
 }  // namespace
 
 void nv_test_qt_input_and_scroll() {
@@ -868,6 +947,7 @@ void nv_test_qt_input_and_scroll() {
 #endif
   test_scroll_views();
   test_scroll_paging_and_snap();
+  test_scroll_fading_edge_leaves_scrollbar_unmasked_and_handles_rtl();
   test_pointer_cursor_links_and_removal();
   test_press_filter_dedup_and_swallowed_release();
   test_external_drag_and_drop();

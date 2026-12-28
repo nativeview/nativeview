@@ -11,6 +11,7 @@
 #include <nv/host/box_shape.hpp>
 #include <nv/generated/nv_mask_image.generated.hpp>
 #include <nv/host/ascii.hpp>
+#include <nv/host/sticky.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -338,21 +339,29 @@ void nv_reconcile_layer_mask(CALayer *layer, NvLayerMaskState *state) {
       ? std::nullopt
       : nv::host::decode_mask_image(state->maskImageBytes);
   const bool hasMaskImage = decodedMask.has_value() && state->maskImageBox.width > 0.0 && state->maskImageBox.height > 0.0;
+  // Detach cached mask links before rebuilding so reused layers can never form a cycle.
+  if (state->fadePrimary != nil) state->fadePrimary.mask = nil;
+  if (state->fadeSecondary != nil) state->fadeSecondary.mask = nil;
+  if (state->clipLayer != nil) state->clipLayer.mask = nil;
+  if (state->borderShapeMaskLayer != nil) state->borderShapeMaskLayer.mask = nil;
+  if (state->maskImageLayer != nil) state->maskImageLayer.mask = nil;
   if (!hasClip && !hasBorderMask && !hasFade && !hasMaskImage) {
     state->maskImageLayer = nil;
     if ([layer.mask.name isEqualToString:kNvClipPathMaskName] ||
         [layer.mask.name isEqualToString:kNvBorderShapeMaskName] ||
         [layer.mask.name isEqualToString:kNvFadingEdgeMaskName] ||
-        [layer.mask.name isEqualToString:kNvMaskImageMaskName]) {
-      layer.mask = nil;
-    }
+        [layer.mask.name isEqualToString:kNvMaskImageMaskName]) layer.mask = nil;
     return;
   }
   CALayer *chain = nil;
   auto push_mask = [&](CALayer *m) {
+    if (m == nil || m == chain) return;
     CALayer *tail = m;
-    while (tail.mask != nil) tail = tail.mask;
-    tail.mask = chain;
+    for (int depth = 0; tail.mask != nil && depth < 16; ++depth) {
+      if (tail.mask == chain || tail.mask == m) { tail.mask = nil; break; }
+      tail = tail.mask;
+    }
+    if (tail != chain) tail.mask = chain;
     chain = m;
   };
   if (hasFade) {
@@ -505,35 +514,40 @@ void apply_mask_image_mask(CALayer *layer, std::span<const uint8_t> bytes, CGSiz
   nv_reconcile_layer_mask(layer, state);
 }
 
-void sync_clip_path_mask(CALayer *layer, CGSize box) {
-  if (layer == nil) return;
-  NvLayerMaskState *state = nv_mask_state(layer, false);
+void sync_scroll_layer_masks(CALayer *layer, CGSize box, CGPoint offset) {
+  NvLayerMaskState *state = layer != nil ? nv_mask_state(layer, false) : nil;
   if (state == nil) return;
-  bool dirty = false;
-  if (nv::host::box_shape_active(state->clipPathBytes)) {
-    state->clipBox = box;
-    dirty = true;
+  bool dirty = !CGPointEqualToPoint(state->fadeOffset, offset);
+  state->fadeOffset = offset;
+  if (nv::host::box_shape_active(state->clipPathBytes) && !CGSizeEqualToSize(state->clipBox, box)) {
+    state->clipBox = box; dirty = true;
   }
-  if (state->borderShapeClips && !state->borderShapeBytes.empty()) {
-    state->borderShapeBox = box;
-    dirty = true;
+  if (state->borderShapeClips && !state->borderShapeBytes.empty() && !CGSizeEqualToSize(state->borderShapeBox, box)) {
+    state->borderShapeBox = box; dirty = true;
   }
-  if (!state->maskImageBytes.empty()) {
-    state->maskImageBox = box;
-    dirty = true;
+  if (!state->maskImageBytes.empty() && !CGSizeEqualToSize(state->maskImageBox, box)) {
+    state->maskImageBox = box; dirty = true;
   }
   if (dirty) nv_reconcile_layer_mask(layer, state);
 }
 
+void sync_clip_path_mask(CALayer *layer, CGSize box) {
+  if (NvLayerMaskState *state = layer != nil ? nv_mask_state(layer, false) : nil) {
+    sync_scroll_layer_masks(layer, box, state->fadeOffset);
+  }
+}
+
 void apply_scroll_fading_edge_mask(CALayer *layer, uint8_t axes, float length, CGSize viewport, CGPoint offset,
-                                   CGSize content) {
+                                   CGSize content, bool is_rtl) {
   if (layer == nil) return;
   const bool allowX = axes == NV_SCROLL_AXES_HORIZONTAL || axes == NV_SCROLL_AXES_BOTH;
   const bool allowY = axes == NV_SCROLL_AXES_VERTICAL || axes == NV_SCROLL_AXES_BOTH;
-  const nv::host::ScrollFadingStops stops = nv::host::resolve_scroll_fading_stops(
-      static_cast<float>(offset.x), static_cast<float>(offset.y),
+  const float maxX = std::max(0.0f, static_cast<float>(content.width - viewport.width));
+  const float coreX = nv::host::native_scroll_x_to_core(static_cast<float>(offset.x), maxX, is_rtl);
+  const nv::host::ScrollFadingStops stops = nv::host::resolve_scroll_fading_stops_rtl(
+      coreX, static_cast<float>(offset.y),
       static_cast<float>(content.width), static_cast<float>(content.height),
-      static_cast<float>(viewport.width), static_cast<float>(viewport.height), length, allowX, allowY);
+      static_cast<float>(viewport.width), static_cast<float>(viewport.height), length, allowX, allowY, is_rtl);
   const bool anyFade = stops.x.has_value() || stops.y.has_value();
   NvLayerMaskState *state = nv_mask_state(layer, anyFade);
   if (state == nil) return;

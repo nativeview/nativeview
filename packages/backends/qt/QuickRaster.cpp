@@ -74,6 +74,100 @@ QRectF quick_subtree_bounds(const QuickNodeView& v) {
 }
 
 void paint_quick_subtree_into(QImage& canvas, QPainter& p, const QuickNodeView& v, qreal dpr,
+                              const QtPaintRegistry* components);
+
+void paint_quick_children_into(QImage& canvas, QPainter& p, const QuickNodeView& v, const QRectF& box,
+                               const std::vector<const QuickNodeView*>& kids, qreal dpr,
+                               const QtPaintRegistry* components) {
+  p.save();
+  if (v.paint.visual.has_clip_path()) p.setClipPath(box_shape_path(box, v.paint.visual.clip_path_bytes), Qt::IntersectClip);
+  if (v.clips) {
+    if (v.paint.visual.has_border_shape()) p.setClipPath(box_shape_path(box, v.paint.visual.border_shape_bytes, static_cast<float>(v.paint.visual.border_width)), Qt::IntersectClip);
+    else if (v.paint.visual.radius > 0.0) p.setClipPath(rounded_path(box, v.paint.visual.radius, v.paint.visual.corner_curve), Qt::IntersectClip);
+    else p.setClipRect(box, Qt::IntersectClip);
+  }
+  p.translate(-v.scroll);
+  for (const QuickNodeView* c : kids) {
+    const QSizeF csz = c->local.size();
+    if (!(csz.width() > 0.0) || !(csz.height() > 0.0)) continue;
+    if (c->visible && !c->paint.visual.backdrop_filter.empty()) {
+      const QTransform child_tf = child_local_transform(*c) * p.worldTransform();
+      const QRectF cbox(QPointF(), csz);
+      const qreal pad = std::ceil(static_cast<qreal>(host::filter_paint_outset(c->paint.visual.backdrop_filter)));
+      const QRect dev = QTransform::fromScale(dpr, dpr)
+                            .mapRect(child_tf.mapRect(cbox).adjusted(-pad, -pad, pad, pad))
+                            .toAlignedRect()
+                            .intersected(canvas.rect());
+      if (!dev.isEmpty()) {
+        QImage bg_patch = canvas.copy(dev);
+        if (!bg_patch.isNull()) {
+          bg_patch.setDevicePixelRatio(dpr);
+          apply_filter_stages(bg_patch, c->paint.visual.backdrop_filter, static_cast<float>(dpr), true);
+          p.save();
+          p.setTransform(child_local_transform(*c), true);
+          if (c->paint.visual.has_border_shape()) {
+            p.setClipPath(box_shape_path(cbox, c->paint.visual.border_shape_bytes, 0.0f), Qt::IntersectClip);
+          } else if (c->paint.visual.radius > 0.0) {
+            p.setClipPath(rounded_path(cbox, c->paint.visual.radius, c->paint.visual.corner_curve), Qt::IntersectClip);
+          } else {
+            p.setClipRect(cbox, Qt::IntersectClip);
+          }
+          p.resetTransform();
+          p.setOpacity(p.opacity() * c->opacity);
+          p.drawImage(QPointF(static_cast<qreal>(dev.x()) / dpr, static_cast<qreal>(dev.y()) / dpr), bg_patch);
+          p.restore();
+        }
+      }
+    }
+    const uint8_t bm = c->paint.visual.mix_blend_mode;
+    const bool c_non_cutout_mask = c->paint.visual.has_mask_image() && !is_cutout_mask(c->paint.visual.mask_image_bytes);
+    const bool needs_iso = bm != NV_BLEND_MODE_NORMAL || c_non_cutout_mask || !c->paint.visual.filter.empty() ||
+                           quick_has_active_fading_edge(*c) || quick_has_blended_child(*c) ||
+                           quick_has_backdrop_filter_child(*c) || c->opacity < 0.999;
+    if (needs_iso) {
+      QRectF sub_rect;
+      const QImage sub = rasterize_quick_subtree_image(*c, dpr, components, &sub_rect);
+      if (sub.isNull()) continue;
+      if (is_qt_hsl_blend_mode(bm)) {
+        const QTransform child_tf = child_local_transform(*c) * p.worldTransform();
+        const QRect dev = QTransform::fromScale(dpr, dpr).mapRect(child_tf.mapRect(sub_rect)).toAlignedRect().intersected(canvas.rect());
+        if (!dev.isEmpty()) {
+          QImage src_patch(dev.size(), QImage::Format_ARGB32_Premultiplied), bg_patch = canvas.copy(dev);
+          if (!src_patch.isNull() && !bg_patch.isNull()) {
+            src_patch.setDevicePixelRatio(dpr); src_patch.fill(Qt::transparent);
+            {
+              QPainter sp(&src_patch);
+              sp.setRenderHint(QPainter::Antialiasing, true);
+              sp.translate(-static_cast<qreal>(dev.x()) / dpr, -static_cast<qreal>(dev.y()) / dpr);
+              sp.setTransform(child_tf, true);
+              sp.drawImage(sub_rect.topLeft(), sub);
+            }
+            blend_hsl_onto_qimage(bg_patch, src_patch, QPoint(0, 0), bm, p.opacity() * c->opacity);
+            bg_patch.setDevicePixelRatio(dpr);
+            p.save(); p.resetTransform(); p.setOpacity(1.0); p.setCompositionMode(QPainter::CompositionMode_Source);
+            p.drawImage(QPointF(static_cast<qreal>(dev.x()) / dpr, static_cast<qreal>(dev.y()) / dpr), bg_patch);
+            p.restore();
+          }
+        }
+      } else {
+        p.save();
+        p.setTransform(child_local_transform(*c), true);
+        p.setOpacity(p.opacity() * c->opacity);
+        if (bm != NV_BLEND_MODE_NORMAL) p.setCompositionMode(qt_composition_mode(bm));
+        p.drawImage(sub_rect.topLeft(), sub);
+        p.restore();
+      }
+    } else {
+      p.save();
+      p.setTransform(child_local_transform(*c), true);
+      paint_quick_subtree_into(canvas, p, *c, dpr, components);
+      p.restore();
+    }
+  }
+  p.restore();
+}
+
+void paint_quick_subtree_into(QImage& canvas, QPainter& p, const QuickNodeView& v, qreal dpr,
                               const QtPaintRegistry* components) {
   if (v.display_none) return;
   const QSizeF size = v.local.size();
@@ -89,91 +183,25 @@ void paint_quick_subtree_into(QImage& canvas, QPainter& p, const QuickNodeView& 
     std::vector<const QuickNodeView*> kids;
     kids.reserve(v.paint_order.size());
     for (const QuickNodeView* c : v.paint_order) if (c != nullptr && !c->top_layer && !c->display_none && c->opacity > 0.0) kids.push_back(c);
-    p.save();
-    if (v.paint.visual.has_clip_path()) p.setClipPath(box_shape_path(box, v.paint.visual.clip_path_bytes), Qt::IntersectClip);
-    if (v.clips) {
-      if (v.paint.visual.has_border_shape()) p.setClipPath(box_shape_path(box, v.paint.visual.border_shape_bytes, static_cast<float>(v.paint.visual.border_width)), Qt::IntersectClip);
-      else if (v.paint.visual.radius > 0.0) p.setClipPath(rounded_path(box, v.paint.visual.radius, v.paint.visual.corner_curve), Qt::IntersectClip);
-      else p.setClipRect(box, Qt::IntersectClip);
-    }
-    p.translate(-v.scroll);
-    for (const QuickNodeView* c : kids) {
-      const QSizeF csz = c->local.size();
-      if (!(csz.width() > 0.0) || !(csz.height() > 0.0)) continue;
-      if (c->visible && !c->paint.visual.backdrop_filter.empty()) {
-        const QTransform child_tf = child_local_transform(*c) * p.worldTransform();
-        const QRectF cbox(QPointF(), csz);
-        const qreal pad = std::ceil(static_cast<qreal>(host::filter_paint_outset(c->paint.visual.backdrop_filter)));
-        const QRect dev = QTransform::fromScale(dpr, dpr)
-                              .mapRect(child_tf.mapRect(cbox).adjusted(-pad, -pad, pad, pad))
-                              .toAlignedRect()
-                              .intersected(canvas.rect());
-        if (!dev.isEmpty()) {
-          QImage bg_patch = canvas.copy(dev);
-          if (!bg_patch.isNull()) {
-            bg_patch.setDevicePixelRatio(dpr);
-            apply_filter_stages(bg_patch, c->paint.visual.backdrop_filter, static_cast<float>(dpr), true);
-            p.save();
-            p.setTransform(child_local_transform(*c), true);
-            if (c->paint.visual.has_border_shape()) {
-              p.setClipPath(box_shape_path(cbox, c->paint.visual.border_shape_bytes, 0.0f), Qt::IntersectClip);
-            } else if (c->paint.visual.radius > 0.0) {
-              p.setClipPath(rounded_path(cbox, c->paint.visual.radius, c->paint.visual.corner_curve), Qt::IntersectClip);
-            } else {
-              p.setClipRect(cbox, Qt::IntersectClip);
-            }
-            p.resetTransform();
-            p.setOpacity(p.opacity() * c->opacity);
-            p.drawImage(QPointF(static_cast<qreal>(dev.x()) / dpr, static_cast<qreal>(dev.y()) / dpr), bg_patch);
-            p.restore();
-          }
+    if (quick_has_active_fading_edge(v)) {
+      const QSize px(std::clamp(static_cast<int>(std::ceil(size.width() * dpr)), 1, 4096),
+                     std::clamp(static_cast<int>(std::ceil(size.height() * dpr)), 1, 4096));
+      QImage child_layer(px, QImage::Format_ARGB32_Premultiplied);
+      if (!child_layer.isNull()) {
+        child_layer.setDevicePixelRatio(dpr);
+        child_layer.fill(Qt::transparent);
+        {
+          QPainter cp(&child_layer);
+          cp.setRenderHint(QPainter::Antialiasing, true);
+          paint_quick_children_into(child_layer, cp, v, box, kids, dpr, components);
+          paint_fading_edges(cp, box, v.scroll_axes, v.fading_edge_length, v.scroll,
+                             quick_scroll_content_size_of(v), v.is_rtl);
         }
+        p.drawImage(QPointF(0.0, 0.0), child_layer);
       }
-      const uint8_t bm = c->paint.visual.mix_blend_mode;
-      const bool c_non_cutout_mask = c->paint.visual.has_mask_image() && !is_cutout_mask(c->paint.visual.mask_image_bytes);
-      const bool needs_iso = bm != NV_BLEND_MODE_NORMAL || c_non_cutout_mask || !c->paint.visual.filter.empty() ||
-                             quick_has_blended_child(*c) || quick_has_backdrop_filter_child(*c) || c->opacity < 0.999;
-      if (needs_iso) {
-        QRectF sub_rect;
-        const QImage sub = rasterize_quick_subtree_image(*c, dpr, components, &sub_rect);
-        if (sub.isNull()) continue;
-        if (is_qt_hsl_blend_mode(bm)) {
-          const QTransform child_tf = child_local_transform(*c) * p.worldTransform();
-          const QRect dev = QTransform::fromScale(dpr, dpr).mapRect(child_tf.mapRect(sub_rect)).toAlignedRect().intersected(canvas.rect());
-          if (!dev.isEmpty()) {
-            QImage src_patch(dev.size(), QImage::Format_ARGB32_Premultiplied), bg_patch = canvas.copy(dev);
-            if (!src_patch.isNull() && !bg_patch.isNull()) {
-              src_patch.setDevicePixelRatio(dpr); src_patch.fill(Qt::transparent);
-              {
-                QPainter sp(&src_patch);
-                sp.setRenderHint(QPainter::Antialiasing, true);
-                sp.translate(-static_cast<qreal>(dev.x()) / dpr, -static_cast<qreal>(dev.y()) / dpr);
-                sp.setTransform(child_tf, true);
-                sp.drawImage(sub_rect.topLeft(), sub);
-              }
-              blend_hsl_onto_qimage(bg_patch, src_patch, QPoint(0, 0), bm, p.opacity() * c->opacity);
-              bg_patch.setDevicePixelRatio(dpr);
-              p.save(); p.resetTransform(); p.setOpacity(1.0); p.setCompositionMode(QPainter::CompositionMode_Source);
-              p.drawImage(QPointF(static_cast<qreal>(dev.x()) / dpr, static_cast<qreal>(dev.y()) / dpr), bg_patch);
-              p.restore();
-            }
-          }
-        } else {
-          p.save();
-          p.setTransform(child_local_transform(*c), true);
-          p.setOpacity(p.opacity() * c->opacity);
-          if (bm != NV_BLEND_MODE_NORMAL) p.setCompositionMode(qt_composition_mode(bm));
-          p.drawImage(sub_rect.topLeft(), sub);
-          p.restore();
-        }
-      } else {
-        p.save();
-        p.setTransform(child_local_transform(*c), true);
-        paint_quick_subtree_into(canvas, p, *c, dpr, components);
-        p.restore();
-      }
+    } else {
+      paint_quick_children_into(canvas, p, v, box, kids, dpr, components);
     }
-    p.restore();
   }
   if (v.visible && v.parent != nullptr && components != nullptr && (v.paint.active_paint & components->paint_foreground_mask()).any()) {
     paint_node_foreground(p, box, v.paint, components);
@@ -227,7 +255,6 @@ void NvQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
   r.captures_subtree = !v.display_none && !empty && quick_captures_subtree(v);
   if (r.captures_subtree != prev_capture) v.children_dirty = true;
   r.shadow = QImage(); r.shadow_rect = QRectF(); r.painted_rect = QRectF();
-  r.fade_overlay = QImage();
   if (v.display_none) {
     r.painted = QImage(); r.foreground = QImage(); r.solid = false;
     return;
@@ -244,30 +271,6 @@ void NvQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
       paint_outer_box_outline(p, QRectF(QPointF(), area.size()), local, visual);
       if (cut) p.restore();
       r.shadow_rect = c.logical_rect(area.topLeft()); r.shadow = std::move(c.image);
-    }
-  }
-  if (!empty && v.visible && v.scrollable && v.fading_edge_length > 0.0f) {
-    qreal cw = size.width(), ch = size.height();
-    for (const QuickNodeView* c : v.children) { cw = std::max(cw, c->local.right()); ch = std::max(ch, c->local.bottom()); }
-    const auto stops = host::resolve_scroll_fading_stops(
-        static_cast<float>(v.scroll.x()), static_cast<float>(v.scroll.y()), static_cast<float>(cw), static_cast<float>(ch),
-        static_cast<float>(size.width()), static_cast<float>(size.height()), v.fading_edge_length,
-        v.scroll_axes == NV_SCROLL_AXES_HORIZONTAL || v.scroll_axes == NV_SCROLL_AXES_BOTH,
-        v.scroll_axes == NV_SCROLL_AXES_VERTICAL || v.scroll_axes == NV_SCROLL_AXES_BOTH);
-    if (stops.x || stops.y) {
-      QColor bg = root_.paint.visual.background;
-      for (const QuickNodeView* a = &v; a != nullptr; a = a->parent) if (a->paint.visual.background.alpha() > 0) { bg = a->paint.visual.background; break; }
-      if (bg.alpha() == 0) bg = Qt::white;
-      const QRectF vp(QPointF(), size);
-      r.fade_overlay = raster(size, dpr, [&](QPainter& p) {
-        auto paint_axis = [&](const host::FadingEdgeStops& st, bool horiz) {
-          QLinearGradient grad(vp.topLeft(), horiz ? vp.topRight() : vp.bottomLeft());
-          for (int k = 0; k < 4; ++k) { QColor c = bg; c.setAlphaF(std::clamp(1.0 - static_cast<double>(st.alphas[k]), 0.0, 1.0) * bg.alphaF()); grad.setColorAt(st.positions[k], c); }
-          p.fillRect(vp, grad);
-        };
-        if (stops.y) paint_axis(*stops.y, false);
-        if (stops.x) paint_axis(*stops.x, true);
-      });
     }
   }
   if (r.captures_subtree) {

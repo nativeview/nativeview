@@ -86,7 +86,8 @@ using nv::apple::NodeView;
   const NSSize doc = self.documentView != nil ? self.documentView.frame.size : NSZeroSize;
   const NSRect clip = self.contentView.bounds;
   nv::apple::apply_scroll_fading_edge_mask(
-      self.contentView.layer, self.nvScrollAxes, self.nvFadingEdgeLength, clip.size, clip.origin, doc);
+      self.contentView.layer, self.nvScrollAxes, self.nvFadingEdgeLength, clip.size, clip.origin, doc,
+      self.nvIsRtl == YES);
 }
 - (void)scrollWheel:(NSEvent *)event {
   if (self.superview.enclosingScrollView != nil && self.documentView != nil) {
@@ -382,6 +383,7 @@ using nv::apple::NodeView;
         [(NvMacScrollDocumentView *)scroll.documentView nvResetLastPreparedRect];
       }
       nvScroll.nvWantsScrollPrepare = wantsPrepare;
+      nvScroll.nvIsRtl = node.style.is_rtl ? YES : NO;
       [nvScroll nvSyncFadingEdgeMask];
     }
     const bool allow_x =
@@ -400,7 +402,6 @@ using nv::apple::NodeView;
         (node.overscroll_behavior_y == NV_OVERSCROLL_BEHAVIOR_NONE) ? NSScrollElasticityNone
         : node.scroll_bounce                                         ? NSScrollElasticityAllowed
                                                                      : NSScrollElasticityAutomatic;
-    if ([scroll isKindOfClass:[NvMacScrollView class]]) ((NvMacScrollView *)scroll).nvIsRtl = node.style.is_rtl ? YES : NO;
   }
 
   if (node.interactive && !node.semantics.disabled && !node.style.pointer_events_none && node.style.visible) {

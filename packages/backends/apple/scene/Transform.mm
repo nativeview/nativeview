@@ -140,6 +140,15 @@ nv::host::Mat4 parent_sublayer_in_child(NvPlatformView *view, float ax, float ay
   return nv::host::Mat4::translation(ax, ay, 0.0f) * about_anchor * nv::host::Mat4::translation(-ax, -ay, 0.0f);
 }
 
+NvPlatformView *sublayer_transform_host(NvPlatformView *view) {
+#if !TARGET_OS_OSX
+  if ([view conformsToProtocol:@protocol(NvScrollContentHost)]) {
+    if (UIView *content = ((id<NvScrollContentHost>)view).nvContentView) return content;
+  }
+#endif
+  return view;
+}
+
 }  // namespace
 
 bool set_view_frame(NvPlatformView *view, CGRect frame) {
@@ -170,17 +179,26 @@ void set_view_transform(NvPlatformView *view, const nv::host::Transform2D &trans
   const auto w = static_cast<float>(size.width), h = static_cast<float>(size.height);
   const auto ax = static_cast<float>(layer.anchorPoint.x) * w;
   const auto ay = static_cast<float>(layer.anchorPoint.y) * h;
+  NvPlatformView *sub_host = sublayer_transform_host(view);
+  CALayer *sub_layer = sub_host.layer != nil ? sub_host.layer : layer;
+  const CGSize sub_size = sub_layer == layer ? size : sub_layer.bounds.size;
+  const auto sub_ax = static_cast<float>(sub_layer.anchorPoint.x * sub_size.width);
+  const auto sub_ay = static_cast<float>(sub_layer.anchorPoint.y * sub_size.height);
   const bool y_down = parent_space_y_down(view);
   const auto to_layer_ca = [&](const nv::host::Mat4 &m) -> CATransform3D {
     const nv::host::Mat4 adj = y_down ? m : conjugate_y_up(m, h);
     return to_ca(adj.about(ax, ay));
+  };
+  const auto to_sub_ca = [&](const nv::host::Mat4 &m) -> CATransform3D {
+    const nv::host::Mat4 adj = y_down ? m : conjugate_y_up(m, h);
+    return to_ca(adj.about(sub_ax, sub_ay));
   };
 
   CATransform3D next = CATransform3DIdentity;
   CATransform3D next_sub = CATransform3DIdentity;
   nv::host::Mat4 persp{};
   if (transform.child_perspective_matrix(0.0f, 0.0f, w, h, persp)) {
-    next_sub = to_layer_ca(persp);
+    next_sub = to_sub_ca(persp);
   } else if (transform.is_preserve_3d()) {
     // Core Animation flattens sublayers of a regular `CALayer` unless the 3D transform lives on
     // `sublayerTransform`. Composing an enclosing stage's `sublayerTransform` with this node's 3D
@@ -190,7 +208,7 @@ void set_view_transform(NvPlatformView *view, const nv::host::Transform2D &trans
                                          ? (y_down ? transform.matrix_3d(w, h) : conjugate_y_up(transform.matrix_3d(w, h), h))
                                          : nv::host::Mat4::identity();
     const nv::host::Mat4 inherited = parent_sublayer_in_child(view, ax, ay);
-    next_sub = to_ca((inherited * own_local).about(ax, ay));
+    next_sub = to_ca((inherited * own_local).about(sub_ax, sub_ay));
     objc_setAssociatedObject(layer, &kPreserve3dFlagKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(layer, &kOwnMat3dKey, [NSValue valueWithCATransform3D:to_ca(own_local)],
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -218,15 +236,18 @@ void set_view_transform(NvPlatformView *view, const nv::host::Transform2D &trans
   // `view.transform3D` (and frame/compositing/accessibility) stuck on its initial transform.
   if (!CATransform3DEqualToTransform(view.transform3D, next)) view.transform3D = next;
 #endif
-  const bool sub_changed = !CATransform3DEqualToTransform(layer.sublayerTransform, next_sub);
-  if (sub_changed) layer.sublayerTransform = next_sub;
+  if (sub_layer != layer && !CATransform3DIsIdentity(layer.sublayerTransform)) {
+    layer.sublayerTransform = CATransform3DIdentity;
+  }
+  const bool sub_changed = !CATransform3DEqualToTransform(sub_layer.sublayerTransform, next_sub);
+  if (sub_changed) sub_layer.sublayerTransform = next_sub;
   const BOOL next_double_sided = transform.is_backface_hidden() ? NO : YES;
   if (layer.doubleSided != next_double_sided) layer.doubleSided = next_double_sided;
 
   // If this stage's `sublayerTransform` changed, refresh any direct `preserve-3d` subviews whose
   // composed `sublayerTransform` inherited it.
   if (sub_changed) {
-    for (NvPlatformView *sub in view.subviews) sync_sublayer_transform_on_attach(sub);
+    for (NvPlatformView *sub in sub_host.subviews) sync_sublayer_transform_on_attach(sub);
   }
 }
 
@@ -237,11 +258,15 @@ void sync_sublayer_transform_on_attach(NvPlatformView *view) {
   NSValue *own_val = objc_getAssociatedObject(sub_layer, &kOwnMat3dKey);
   const nv::host::Mat4 own_local = own_val != nil ? from_ca(own_val.CATransform3DValue) : nv::host::Mat4::identity();
   const CGSize sub_sz = untransformed_frame(view).size;
-  const auto sax = static_cast<float>(sub_layer.anchorPoint.x * sub_sz.width);
-  const auto say = static_cast<float>(sub_layer.anchorPoint.y * sub_sz.height);
-  const nv::host::Mat4 inherited = parent_sublayer_in_child(view, sax, say);
-  const CATransform3D composed = to_ca((inherited * own_local).about(sax, say));
-  if (!CATransform3DEqualToTransform(sub_layer.sublayerTransform, composed)) sub_layer.sublayerTransform = composed;
+  const auto ax = static_cast<float>(sub_layer.anchorPoint.x * sub_sz.width);
+  const auto ay = static_cast<float>(sub_layer.anchorPoint.y * sub_sz.height);
+  CALayer *target_layer = sublayer_transform_host(view).layer ?: sub_layer;
+  const CGSize tgt_sz = target_layer == sub_layer ? sub_sz : target_layer.bounds.size;
+  const auto tax = static_cast<float>(target_layer.anchorPoint.x * tgt_sz.width);
+  const auto tay = static_cast<float>(target_layer.anchorPoint.y * tgt_sz.height);
+  const nv::host::Mat4 inherited = parent_sublayer_in_child(view, ax, ay);
+  const CATransform3D composed = to_ca((inherited * own_local).about(tax, tay));
+  if (!CATransform3DEqualToTransform(target_layer.sublayerTransform, composed)) target_layer.sublayerTransform = composed;
 }
 
 static CATransform3D effective_layer_transform(CALayer *layer) {

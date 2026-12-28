@@ -342,8 +342,8 @@ pub fn is_interactive_activation_element(
 ) -> bool {
     const INPUT_TYPES: &[&str] = &["button", "submit", "reset", "image", "checkbox", "radio"];
     const ROLES: &[&str] = &[
-        "button", "link", "switch", "checkbox", "radio", "tab", "menuitem", "option", "treeitem",
-        "combobox",
+        "button", "link", "switch", "checkbox", "radio", "tab", "menuitem", "menuitemcheckbox",
+        "menuitemradio", "option", "treeitem", "combobox",
     ];
     tag.eq_ignore_ascii_case("BUTTON")
         || tag.eq_ignore_ascii_case("SUMMARY")
@@ -488,7 +488,13 @@ mod wasm {
             super::is_interactive_activation_element(
                 &e.tag_name(), input_type.as_deref(), role.as_deref(), e.has_attribute("href"),
             )
-        });
+        }) || (!in_text_input
+            && !chain.is_empty()
+            && sinks
+                .find(&chain[..1], |st, id| {
+                    !st.is_disabled(id) && st.listens::<Interaction>(id, InteractionEvent::Press)
+                })
+                .is_some());
         let ownership = el.as_ref().map_or(ArrowOwnership::default(), arrow_ownership);
         let down = WebKeyDown {
             key: &key,

@@ -13,6 +13,7 @@ import android.widget.TextView;
 
 import io.github.nativeview.android.internal.*;
 import io.github.nativeview.host.FrameHost;
+import io.github.nativeview.host.SceneActivation;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.RuntimeSurface;
 import io.github.nativeview.host.SceneSemantics;
@@ -111,6 +112,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         return n.view.requestFocus() || (n.style.keepFocusOnPress && n.view.requestFocusFromTouch());
     }
     int focusedNodeId(View focusView) { final int v = overlayLayer.virtualFocusedNodeId(); return v != 0 ? v : nodeIdOf(focusView); }
+    boolean isInteractiveActivationNode(int nodeId) { final NvViewNode n = nodes.get(nodeId); return n != null && n.interactiveActivation; }
     void clearVirtualFocus(FrameHost surface) { overlayLayer.clearVirtualFocus(surface); }
 
     /** Clears native focus from realized node {@code nodeId}, delegating to native-view components when present. */
@@ -431,6 +433,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     void onNodeUpsertedForStacking(SceneReader s, int i, NvViewNode n) {
         final int parentIdx = SceneSemantics.boxParentIndex(s, i);
         n.sceneParentId = parentIdx > 0 ? s.nodeId(parentIdx) : 0;
+        n.interactiveActivation = SceneActivation.isInteractiveActivationIndex(s, tables, i);
         stackingPromotion.noteNode(n, s, tables, i);
         stackingPromotion.syncOrderedContainer(this, s, i, n);
     }

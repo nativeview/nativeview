@@ -15,6 +15,7 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/ffi.dart';
 
 import 'canvas_focus.dart';
+import 'canvas_keys.dart' show nvIsInteractiveActivationNode;
 import 'scene_style.dart' show NvTextStyle, nvDecodeFontSettings, nvResolveTextRes;
 import 'scene_text_keys.dart';
 import 'scene_text_measure.dart';
@@ -470,13 +471,14 @@ class NvCanvasController extends ChangeNotifier {
   int forwardKeyDisposition(String key, String code, {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0, int? nodeId}) {
     if (isDisposed) return nvInputDispositionPassThrough;
     final target = nodeId ?? focusedNodeId;
-    final inText = target != 0 && withTree((t) {
+    final flags = target != 0 ? withTree((t) {
       final i = t.s.indexOf(target), r = i < 0 ? -1 : t.s.rowOf(t.interaction, i);
-      return r >= 0 && t.interaction!.boolean(r, InteractionTable.capturesTextKeys);
-    });
+      final inText = r >= 0 && t.interaction!.boolean(r, InteractionTable.capturesTextKeys);
+      return (inText: inText, inInteractive: down && !composing && !inText && nvIsInteractiveActivationNode(t.s, t.interaction, target));
+    }) : (inText: false, inInteractive: false);
     return _sendKeyDisposition(RuntimeEvent.key(
       down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp, target != 0 ? target : rootNodeId, key, code,
-      modifiers: modifiers, keyCode: keyCode, composing: composing, inTextInput: inText, timestampUs: _nowUs(),
+      modifiers: modifiers, keyCode: keyCode, composing: composing, inTextInput: flags.inText, inInteractiveControl: flags.inInteractive, timestampUs: _nowUs(),
     ));
   }
 

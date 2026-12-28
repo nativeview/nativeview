@@ -130,12 +130,13 @@ void NvQtQuickItem::Impl::reset_scene_graph() {
 void NvQtQuickItem::Impl::bump_paint(QuickNodeView& v) {
   ++v.paint_generation;
   mark_dirty(v);
+  bump_capturing_ancestors(v);
+}
+
+void NvQtQuickItem::Impl::bump_capturing_ancestors(QuickNodeView& v) {
   for (QuickNodeView* p = v.paint_host != nullptr ? v.paint_host : v.parent; p != nullptr;
        p = p->paint_host != nullptr ? p->paint_host : p->parent) {
-    if (p->raster.captures_subtree || quick_captures_subtree(*p)) {
-      ++p->paint_generation;
-      mark_dirty(*p);
-    }
+    if (p->raster.captures_subtree || quick_captures_subtree(*p)) { ++p->paint_generation; mark_dirty(*p); }
   }
 }
 
@@ -299,7 +300,9 @@ void NvQtQuickItem::Impl::Adapter::destroy(uint32_t id, QuickNodeView*& v) {
     unlink_from_parent(*v);
     host->schedule_paint_order(*parent);
     mark_children_dirty(*parent);
-    host->mark_dirty(*parent);
+    if (parent->fading_edge_length > 0.0f || parent->raster.captures_subtree || quick_captures_subtree(*parent))
+      host->bump_paint(*parent);
+    else { host->mark_dirty(*parent); host->bump_capturing_ancestors(*parent); }
   }
   if (host->focused_ == id) host->focused_ = 0u;
   delete v;
@@ -348,11 +351,8 @@ void NvQtQuickItem::Impl::move_record(QuickNodeView& v, const host::NodeGeometry
   if (local != v.base_local && !promoted_nodes_.empty()) any_stacking_dirty_in_sync_ = true;
   v.base_local = local; v.local = local; v.transform = node.transform; v.paint.content_box = content;
   sync_stacking(v, node.index); refresh_sticky(v, node.index); sync_subtree_native_items(v);
-  if (repaint) {
-    bump_paint(v);  // re-rasterized at the new size (text re-wraps in the new content box)
-  } else {
-    mark_dirty(v);  // the transform only
-  }
+  if (repaint) bump_paint(v);
+  else { mark_dirty(v); bump_capturing_ancestors(v); }
 }
 
 void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& node) {
@@ -382,6 +382,7 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
   sync_stacking(v, node.index);
 
   v.scrollable = node.scrollable();
+  if (v.is_rtl != node.is_rtl) { v.is_rtl = node.is_rtl; if (v.fading_edge_length > 0.0f) repaint = true; }
   v.clips = overflow_clips || v.scrollable;
   if (v.scrollable) {
     scrollers_.insert(&v);
@@ -452,11 +453,8 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
   }
   v.synced = true;
   refresh_sticky(v, node.index); sync_subtree_native_items(v);
-  if (repaint) {
-    bump_paint(v);
-  } else {
-    mark_dirty(v);  // transform / opacity / clip / visibility
-  }
+  if (repaint) bump_paint(v);
+  else { mark_dirty(v); bump_capturing_ancestors(v); }  // transform / opacity / clip / visibility
 }
 
 void NvQtQuickItem::Impl::update_native_semantics(uint32_t node_id, const std::function<void(NodeSemantics&)>& fn) {

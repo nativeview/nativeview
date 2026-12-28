@@ -329,7 +329,8 @@ class NvSurfaceController(
         val kind = if (down) NvAbi.INTERACTION_EVENT_KEY_DOWN else NvAbi.INTERACTION_EVENT_KEY_UP
         val target = if (nodeId != 0) nodeId else focusedNodeId
         val inText = activeTextInputNodeId != 0 && target == activeTextInputNodeId
-        val flags = modifiers or (if (composing) NvAbi.EVENT_FLAG_COMPOSING else 0) or (if (inText) NvAbi.EVENT_FLAG_IN_TEXT_INPUT else 0)
+        val inInteractive = down && !composing && !inText && target != 0 && scene[target]?.let { !it.semantics.disabled && (it.pressable || io.github.nativeview.host.SceneActivation.isInteractiveRole(it.semantics.role ?: -1)) } == true
+        val flags = modifiers or (if (composing) NvAbi.EVENT_FLAG_COMPOSING else 0) or (if (inText) NvAbi.EVENT_FLAG_IN_TEXT_INPUT else 0) or (if (inInteractive) NvAbi.EVENT_FLAG_IN_INTERACTIVE_CONTROL else 0)
         keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
         keySend.sendEx(host, kind, target, now(), key, code, flags, keyCode, keyDispositionOut)
         return down && !composing &&

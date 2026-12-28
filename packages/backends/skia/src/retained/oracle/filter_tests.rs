@@ -26,6 +26,81 @@ fn setup_backend(w: f32, h: f32) -> SkiaBackend {
 }
 
 #[test]
+fn oracle_emits_fading_edge_ops_outside_scrollbars_ltr_and_rtl() {
+    use nativeview_tables::tables::{Direction, FlexDirection, Scroll, ScrollAxes, Scrollbars};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = setup_backend(200.0, 120.0);
+
+    let (ltr_sc, rtl_sc) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(200.0))
+            .height(Length::points(120.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::BLACK);
+
+        let ltr = tx.create();
+        tx.edit::<Layout>(ltr)
+            .width(Length::points(200.0))
+            .height(Length::points(60.0));
+        tx.edit::<Scroll>(ltr)
+            .axes(ScrollAxes::Vertical)
+            .scrollbars(Scrollbars::Auto)
+            .fading_edge_length(20.0);
+        let ltr_c = tx.create();
+        tx.edit::<Layout>(ltr_c)
+            .width(Length::points(200.0))
+            .height(Length::points(240.0))
+            .flex_shrink(0.0);
+        tx.edit::<Visual>(ltr_c).background(Rgba::WHITE);
+        tx.set_children(ltr, &[ltr_c]);
+
+        let rtl = tx.create();
+        tx.edit::<Layout>(rtl)
+            .width(Length::points(200.0))
+            .height(Length::points(60.0))
+            .flex_direction(FlexDirection::Row)
+            .direction(Direction::Rtl);
+        tx.edit::<Scroll>(rtl)
+            .axes(ScrollAxes::Horizontal)
+            .scrollbars(Scrollbars::Auto)
+            .fading_edge_length(24.0);
+        let rtl_c = tx.create();
+        tx.edit::<Layout>(rtl_c)
+            .width(Length::points(500.0))
+            .height(Length::points(60.0))
+            .flex_shrink(0.0);
+        tx.edit::<Visual>(rtl_c).background(Rgba::rgb(240, 240, 255));
+        tx.set_children(rtl, &[rtl_c]);
+
+        tx.set_children(NodeId::ROOT, &[ltr, rtl]);
+        tx.commit_into(&mut changes);
+        (ltr, rtl)
+    };
+
+    backend.commit(&store, &changes).expect("commit");
+    backend.set_scroll_offset(&store, ltr_sc, 0.0, 40.0);
+    backend.set_scroll_offset(&store, rtl_sc, 0.0, 0.0);
+
+    let oracle_ops = backend.rebuild_display_list(&store).ops.clone();
+    let fade_pushes: Vec<_> = oracle_ops
+        .iter()
+        .filter_map(|op| match op {
+            PaintOp::PushFadingEdge { edges, .. } => Some(*edges),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fade_pushes.len(), 2, "oracle must emit PushFadingEdge for both scrollers");
+    // LTR vertical scrolled mid-way: top & bottom fade.
+    assert!(fade_pushes[0].top > 0.0 && fade_pushes[0].bottom > 0.0);
+    // RTL horizontal at scroll_x=0 (right start): left fades, right stays 0.
+    assert!(fade_pushes[1].left > 0.0 && fade_pushes[1].right == 0.0);
+    assert_scene_matches_fresh_display_list(&mut backend, &store, 200, 120, "fading_edge_ltr_rtl");
+}
+
+#[test]
 fn oracle_emits_filter_and_backdrop_ops_and_matches_scene_pixel_for_pixel() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();

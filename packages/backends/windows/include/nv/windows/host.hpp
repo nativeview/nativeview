@@ -2,7 +2,7 @@
 
 #include <nv/windows/visual_tree.hpp>
 
-#include <nv/host/detail/host_dispatch.hpp>
+#include <nv/host/detail/dispatch.hpp>
 #include <nv/host/environment.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>

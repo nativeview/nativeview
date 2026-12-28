@@ -39,14 +39,12 @@ class NodeSG final : public QSGTransformNode {
     if (on == clipping) return;
     clipping = on;
     clip_parent->removeChildNode(scroll);
-    if (fade_overlay.node != nullptr) clip_parent->removeChildNode(fade_overlay.node);
     opacity->removeChildNode(clip_parent);
     delete clip_parent;
     clip_parent = on ? static_cast<QSGNode*>(new QSGClipNode()) : new QSGTransformNode();
     if (foreground.node != nullptr) opacity->insertChildNodeBefore(clip_parent, foreground.node);
     else opacity->appendChildNode(clip_parent);
     clip_parent->appendChildNode(scroll);
-    if (fade_overlay.node != nullptr) clip_parent->appendChildNode(fade_overlay.node);
     clip_size = QSizeF(); clip_radius = -1.0; clip_curve = NV_CORNER_CURVE_CIRCULAR;
     clip_overflow = false; clip_shape.clear(); clip_border_shape.clear(); clip_border_width = 0.0;
   }
@@ -87,7 +85,7 @@ class NodeSG final : public QSGTransformNode {
 
   const uint32_t id;
   QSGOpacityNode* opacity = new QSGOpacityNode();
-  TextureQuad shadow, painted, foreground, fade_overlay;
+  TextureQuad shadow, painted, foreground;
   QSGSimpleRectNode* rect = nullptr;
   QSGNode* clip_parent = new QSGTransformNode();
   QSGTransformNode* scroll = new QSGTransformNode();
@@ -220,7 +218,6 @@ bool update_visual(NodeSG& sg, const QuickNodeView& v, QQuickWindow& window, Sce
   sg.set_quad(sg.painted, window, r.painted, r.painted_rect.isValid() ? r.painted_rect : box, sg.clip_parent);
   if (!r.solid) sg.drop_rect();
   else { if (sg.rect == nullptr) ++stats.solidRectNodes; sg.set_rect(box, v.paint.visual.background); }
-  sg.set_quad(sg.fade_overlay, window, r.fade_overlay, box, nullptr, sg.clip_parent);
   sg.set_quad(sg.foreground, window, r.foreground, box, nullptr);
   return current;
 }

@@ -77,6 +77,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     private EmittedEventListener emittedEventListener;
     private Runnable onIntrinsicSizeInvalidated;
     private KeyEvent activeActivityKeyEvent;
+    private KeyEvent activeSurfaceKeyEvent;
     private boolean forwardingUnhandledCloseKey;
     private int emittedDispatchDepth;
     private float density;
@@ -323,8 +324,9 @@ public final class NvAndroidViewSurface extends FrameLayout {
         final int action = event.getAction();
         if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
             final View focused = findFocus();
-            final boolean composing = focused instanceof EditText && ((EditText) focused).getText() != null && BaseInputConnection.getComposingSpanStart(((EditText) focused).getText()) >= 0;
-            final int flags = modifiers(event) | (composing ? NvAbi.EVENT_FLAG_COMPOSING : 0);
+            final boolean inText = focused instanceof EditText;
+            final boolean composing = inText && ((EditText) focused).getText() != null && BaseInputConnection.getComposingSpanStart(((EditText) focused).getText()) >= 0;
+            final int flags = modifiers(event) | (inText ? NvAbi.EVENT_FLAG_IN_TEXT_INPUT : 0) | (composing ? NvAbi.EVENT_FLAG_COMPOSING : 0);
             final int disp = sendKeyDisposition(action == KeyEvent.ACTION_DOWN, code, event.getUnicodeChar(), flags);
             if (destroyed) return false;
             if (action == KeyEvent.ACTION_DOWN && !composing && (disp & NvRuntimeAbi.INPUT_DISPOSITION_MASK) == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT) return true;
@@ -336,54 +338,37 @@ public final class NvAndroidViewSurface extends FrameLayout {
     }
 
     private boolean handleTabFocus(boolean reverse) {
-        final int cur = renderer.focusedNodeId(findFocus());
-        final int dir = reverse ? NvRuntimeAbi.FOCUS_DIR_PREV : NvRuntimeAbi.FOCUS_DIR_NEXT;
+        final int cur = renderer.focusedNodeId(findFocus()), dir = reverse ? NvRuntimeAbi.FOCUS_DIR_PREV : NvRuntimeAbi.FOCUS_DIR_NEXT;
         final int flags = NvRuntimeAbi.FOCUS_TRAVERSE_NO_WRAP | NvRuntimeAbi.FOCUS_TRAVERSE_SCROLL_INTO_VIEW;
-        focusTargetOut[0] = 0;
-        focusFlagsOut[0] = 0;
-        final int st = backend.focusTraverse(cur, dir, flags, focusTargetOut, focusFlagsOut);
-        if (st != NvRuntimeAbi.STATUS_OK) return false;
-        if ((focusFlagsOut[0] & NvRuntimeAbi.FOCUS_TRAVERSE_OUT_SCROLLED) != 0) {
-            backend.render();
-            if (destroyed) return false;
-        }
+        focusTargetOut[0] = 0; focusFlagsOut[0] = 0;
+        if (backend.focusTraverse(cur, dir, flags, focusTargetOut, focusFlagsOut) != NvRuntimeAbi.STATUS_OK) return false;
+        if ((focusFlagsOut[0] & NvRuntimeAbi.FOCUS_TRAVERSE_OUT_SCROLLED) != 0) { backend.render(); if (destroyed) return false; }
         final int target = focusTargetOut[0];
         final boolean trapped = (focusFlagsOut[0] & NvRuntimeAbi.FOCUS_TRAVERSE_OUT_TRAPPED) != 0;
         if (target == 0) { if (!trapped) renderer.clearVirtualFocus(backend); return trapped; }
-        if (renderer.focusNode(target, backend)) return true;
-        return trapped;
+        return renderer.focusNode(target, backend) || trapped;
     }
 
-    /**
-     * Routes an Activity-level {@code dispatchKeyEvent} through this surface without duplicating
-     * delivery when {@code superDispatch} subsequently enters {@link #dispatchKeyEvent(KeyEvent)}
-     * or {@link #handleBackPressed()}.
-     */
+    /** Routes an Activity-level {@code dispatchKeyEvent} without duplicating {@link #dispatchKeyEvent} / {@link #handleBackPressed}. */
     public boolean dispatchActivityKeyEvent(KeyEvent event, BooleanSupplier superDispatch) {
         if (event == null) return superDispatch.getAsBoolean();
         if (handleKeyEvent(event)) return true;
-        final KeyEvent prev = activeActivityKeyEvent;
-        final boolean prevBack = forwardingUnhandledCloseKey;
-        activeActivityKeyEvent = event;
-        forwardingUnhandledCloseKey = NvBackCloseRequest.isCloseKey(event.getKeyCode());
-        try {
-            return superDispatch.getAsBoolean();
-        } finally {
-            activeActivityKeyEvent = prev;
-            forwardingUnhandledCloseKey = prevBack;
-        }
+        final KeyEvent prev = activeActivityKeyEvent; final boolean prevBack = forwardingUnhandledCloseKey;
+        activeActivityKeyEvent = event; forwardingUnhandledCloseKey = NvBackCloseRequest.isCloseKey(event.getKeyCode());
+        try { return superDispatch.getAsBoolean(); } finally { activeActivityKeyEvent = prev; forwardingUnhandledCloseKey = prevBack; }
     }
 
     /** Forwards a direct {@code Activity.onBackPressed()} call; returns {@code true} when consumed. */
-    public boolean handleBackPressed() {
-        if (destroyed || forwardingUnhandledCloseKey) return false;
-        return back.onBackPressed(renderer.closeTarget());
-    }
+    public boolean handleBackPressed() { return !destroyed && !forwardingUnhandledCloseKey && back.onBackPressed(renderer.closeTarget()); }
+
+    /** Returns {@code true} while {@link #dispatchKeyEvent} is forwarding {@code event} after {@link #handleKeyEvent}. */
+    public boolean isDispatchingKeyEvent(KeyEvent event) { return event != null && event == activeSurfaceKeyEvent; }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event != null && event != activeActivityKeyEvent && handleKeyEvent(event)) return true;
-        return super.dispatchKeyEvent(event);
+        final KeyEvent prev = activeSurfaceKeyEvent; activeSurfaceKeyEvent = event;
+        try { return super.dispatchKeyEvent(event); } finally { activeSurfaceKeyEvent = prev; }
     }
 
     private static int clampMeasurePx(double px) {
@@ -635,9 +620,9 @@ public final class NvAndroidViewSurface extends FrameLayout {
     }
     private int sendKeyDisposition(boolean down, int code, int unicodeChar, int flags) {
         if (destroyed) return NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
+        final int focused = renderer.focusedNodeId(findFocus()), kf = flags | (down && (flags & (NvAbi.EVENT_FLAG_COMPOSING | NvAbi.EVENT_FLAG_IN_TEXT_INPUT)) == 0 && renderer.isInteractiveActivationNode(focused) ? NvAbi.EVENT_FLAG_IN_INTERACTIVE_CONTROL : 0);
         keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
-        keySend.sendEx(backend, down ? NvAbi.INTERACTION_EVENT_KEY_DOWN : NvAbi.INTERACTION_EVENT_KEY_UP,
-                renderer.focusedNodeId(findFocus()), NvSceneRenderer.now(), AndroidKeys.key(code, unicodeChar), AndroidKeys.code(code), flags, code, keyDispositionOut);
+        keySend.sendEx(backend, down ? NvAbi.INTERACTION_EVENT_KEY_DOWN : NvAbi.INTERACTION_EVENT_KEY_UP, focused, NvSceneRenderer.now(), AndroidKeys.key(code, unicodeChar), AndroidKeys.code(code), kf, code, keyDispositionOut);
         return keyDispositionOut[0];
     }
     private boolean sendKeyEx(boolean down, int code, int unicodeChar, int flags) {

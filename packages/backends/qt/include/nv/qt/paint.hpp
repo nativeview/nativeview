@@ -200,7 +200,8 @@ void paint_outer_box_outline(QPainter& p, const QRectF& area, const QRectF& box,
 /// NonZero vs EvenOdd fill rule) inside `box` with concentric `inset_px`.
 [[nodiscard]] QPainterPath box_shape_path(const QRectF& box, std::span<const uint8_t> bytes, float inset_px = 0.0f);
 /// Composites `CompositionMode_DestinationIn` fading-edge gradients onto `p` over `viewport`.
-void paint_fading_edges(QPainter& p, const QRectF& viewport, uint8_t axes, float length, QPointF scroll, QSizeF content);
+void paint_fading_edges(QPainter& p, const QRectF& viewport, uint8_t axes, float length, QPointF scroll,
+                        QSizeF content, bool is_rtl = false);
 /// Maps `NV_BLEND_MODE_*` onto `QPainter::CompositionMode` (`BlendMask.cpp`).
 [[nodiscard]] QPainter::CompositionMode qt_composition_mode(uint8_t blend_mode) noexcept;
 /// Returns `true` for the four non-separable W3C HSL blend modes (`Hue`/`Saturation`/`Color`/`Luminosity`).

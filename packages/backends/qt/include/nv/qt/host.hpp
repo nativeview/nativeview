@@ -8,7 +8,7 @@
 #include <nv/qt/semantics.hpp>
 
 #include <nv/host/core_resources.hpp>
-#include <nv/host/detail/host_dispatch.hpp>
+#include <nv/host/detail/dispatch.hpp>
 #include <nv/host/environment.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>

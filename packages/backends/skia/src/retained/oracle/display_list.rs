@@ -15,7 +15,8 @@ use nativeview_store::NodeStore;
 use nativeview_tables::filter::FilterStages;
 use nativeview_tables::BoxShape;
 use nativeview_tables::tables::{
-    is_translucent_opacity, BackfaceVisibility, CornerCurve, TextContent, TransformStyle,
+    is_translucent_opacity, BackfaceVisibility, CornerCurve, FadingEdgeExtents, TextContent,
+    TransformStyle,
 };
 use nativeview_tables::transform::{Mat4, Transform2D};
 
@@ -53,6 +54,7 @@ struct OracleClipEntry {
     cs_idx: ClipScrollIdx,
     pushed_clip: bool,
     pushed_border_shape_clip: bool,
+    pushed_fading_edge: bool,
     offset_after: (f32, f32),
     clip_after: LayoutRect,
     empty_clip: bool,
@@ -181,11 +183,18 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
 
     fn pop_border_shape_clip_op(&mut self) {
         if let Some(m) = self.depth_markers.pop() {
-            if self.ops.len() == m + 1 {
-                self.ops.pop();
-            } else {
-                self.ops.push(PaintOp::PopBorderShapeClip);
-            }
+            if self.ops.len() == m + 1 { self.ops.pop(); } else { self.ops.push(PaintOp::PopBorderShapeClip); }
+        }
+    }
+
+    fn push_fading_edge_op(&mut self, rect: LayoutRect, edges: FadingEdgeExtents) {
+        self.depth_markers.push(self.ops.len());
+        self.ops.push(PaintOp::PushFadingEdge { rect, edges });
+    }
+
+    fn pop_fading_edge_op(&mut self) {
+        if let Some(m) = self.depth_markers.pop() {
+            if self.ops.len() == m + 1 { self.ops.pop(); } else { self.ops.push(PaintOp::PopFadingEdge); }
         }
     }
 
@@ -306,12 +315,9 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         let lca = self.plan.lca_clip(self.current_clip_idx(), target);
         while self.current_clip_idx() != lca {
             if let Some(entry) = self.clips.pop() {
-                if entry.pushed_border_shape_clip {
-                    self.pop_border_shape_clip_op();
-                }
-                if entry.pushed_clip {
-                    self.pop_clip_op();
-                }
+                if entry.pushed_fading_edge { self.pop_fading_edge_op(); }
+                if entry.pushed_border_shape_clip { self.pop_border_shape_clip_op(); }
+                if entry.pushed_clip { self.pop_clip_op(); }
             }
         }
         let mut to_push = Vec::new();
@@ -335,6 +341,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             };
             let mut pushed_clip = false;
             let mut pushed_border_shape_clip = false;
+            let mut pushed_fading_edge = false;
             let mut clip_after = prev_clip;
             let mut empty_clip = prev_empty;
             if cs.clips() {
@@ -348,20 +355,18 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                     pushed_clip = true;
                 }
                 if !any_tf && !prev_empty {
-                    if let Some(r) = intersect_rects(prev_clip, world_rect) {
-                        clip_after = r;
-                    } else {
-                        empty_clip = true;
-                    }
+                    if let Some(r) = intersect_rects(prev_clip, world_rect) { clip_after = r; }
+                    else { empty_clip = true; }
                 }
             }
+            if cs.has_scroll() && let Some(edges) = self.resolve_scroll_fading_edge(cs.owner, world_rect) {
+                self.push_fading_edge_op(world_rect, edges);
+                pushed_fading_edge = true;
+            }
             self.clips.push(OracleClipEntry {
-                cs_idx,
-                pushed_clip,
-                pushed_border_shape_clip,
+                cs_idx, pushed_clip, pushed_border_shape_clip, pushed_fading_edge,
                 offset_after: (prev_off.0 + delta.0 - sx, prev_off.1 + delta.1 - sy),
-                clip_after,
-                empty_clip,
+                clip_after, empty_clip,
             });
         }
     }

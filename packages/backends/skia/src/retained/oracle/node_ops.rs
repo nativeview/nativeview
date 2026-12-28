@@ -12,7 +12,8 @@ use nativeview_layout::{intersects_clip, ItemPaintPhase, StackingItem, StoreLayo
 use nativeview_store::{NodeStore, Rgba};
 use nativeview_tables::BoxShape;
 use nativeview_tables::tables::{
-    BackgroundFillRes, BorderStyle, BoxShadows, CornerCurve, OutlineOuterBox, Overlay, TextContent,
+    BackgroundFillRes, BorderStyle, BoxShadows, CornerCurve, FadingEdgeExtents, OutlineOuterBox,
+    Overlay, TextContent, compute_fading_edge_extents, compute_fading_edge_extents_rtl,
 };
 
 use super::display_list::OracleCtx;
@@ -49,6 +50,37 @@ pub(super) fn resolve_tree_typography<L: StoreLayoutEngine>(
 }
 
 impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
+    pub(super) fn resolve_scroll_fading_edge(
+        &self,
+        owner: NodeId,
+        world_rect: LayoutRect,
+    ) -> Option<FadingEdgeExtents> {
+        let fade_len = self.layout_tree.scene().effective_fading_edge_length(self.store, owner);
+        if !(fade_len.is_finite() && fade_len > 0.0) {
+            return None;
+        }
+        let (allow_x, allow_y) = self.layout_tree.scene().scroll_axes_allow(self.store, owner);
+        let is_rtl = self.layout_tree.scene().style_cascade().is_rtl(self.store, owner);
+        let (cw, ch) = self
+            .layout_tree
+            .scene()
+            .scroll_content_size(self.store, owner)
+            .unwrap_or((world_rect.width, world_rect.height));
+        let (sx, sy) = self.layout_tree.scene().scroll_offset(owner);
+        let (left, right) = if allow_x {
+            compute_fading_edge_extents_rtl(sx, cw, world_rect.width, fade_len, is_rtl)
+        } else {
+            (0.0, 0.0)
+        };
+        let (top, bottom) = if allow_y {
+            compute_fading_edge_extents(sy, ch, world_rect.height, fade_len)
+        } else {
+            (0.0, 0.0)
+        };
+        let edges = FadingEdgeExtents { left, right, top, bottom };
+        edges.is_active().then_some(edges)
+    }
+
     pub(super) fn emit_item(&mut self, item: StackingItem, any_tf: bool) {
         if item.child_scope.is_some() {
             self.emit_scope(item.child_scope, any_tf);

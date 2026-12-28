@@ -202,3 +202,126 @@ fn svg_exports_cutout_mask_bounds_and_rounded_even_dash_pattern() {
         "missing rounded-even dash attributes: {svg}"
     );
 }
+
+#[test]
+fn svg_export_places_scrollbar_thumbs_outside_fading_edge_mask_in_ltr_and_rtl() {
+    use nativeview_tables::tables::{Direction, Scroll, ScrollAxes, Scrollbars};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (ltr_sc, rtl_sc) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(200.0))
+            .height(Length::points(200.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::BLACK);
+
+        // 1. LTR vertical scroller with fading edges + visible scrollbar thumb.
+        let ltr = tx.create();
+        tx.edit::<Layout>(ltr)
+            .width(Length::points(200.0))
+            .height(Length::points(100.0));
+        tx.edit::<Scroll>(ltr)
+            .axes(ScrollAxes::Vertical)
+            .scrollbars(Scrollbars::Auto)
+            .fading_edge_length(30.0)
+            .requested_scroll_y(Some(50.0))
+            .requested_scroll_seq(1);
+        let ltr_child = tx.create();
+        tx.edit::<Layout>(ltr_child)
+            .width(Length::points(200.0))
+            .height(Length::points(400.0))
+            .flex_shrink(0.0);
+        tx.edit::<Visual>(ltr_child).background(Rgba::WHITE);
+        tx.set_children(ltr, &[ltr_child]);
+
+        // 2. RTL both-axes scroller with fading edges + visible vertical (left-edge) & horizontal thumbs.
+        let rtl = tx.create();
+        tx.edit::<Layout>(rtl)
+            .width(Length::points(200.0))
+            .height(Length::points(100.0))
+            .flex_direction(FlexDirection::Row)
+            .direction(Direction::Rtl);
+        tx.edit::<Scroll>(rtl)
+            .axes(ScrollAxes::Both)
+            .scrollbars(Scrollbars::Auto)
+            .fading_edge_length(30.0)
+            .requested_scroll_y(Some(20.0))
+            .requested_scroll_seq(1);
+        let rtl_child = tx.create();
+        tx.edit::<Layout>(rtl_child)
+            .width(Length::points(500.0))
+            .height(Length::points(300.0))
+            .flex_shrink(0.0);
+        tx.edit::<Visual>(rtl_child).background(Rgba::rgb(230, 240, 255));
+        tx.set_children(rtl, &[rtl_child]);
+
+        tx.set_children(NodeId::ROOT, &[ltr, rtl]);
+        tx.commit_into(&mut changes);
+        (ltr, rtl)
+    };
+    let _ = (ltr_sc, rtl_sc);
+
+    let mut backend = SvgBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 200.0, height: 200.0, scale_factor: 1.0 },
+    );
+    backend.commit(&store, &changes).expect("commit");
+    let svg = backend.export_svg(&store);
+
+    // Valid SVG document.
+    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default(), &usvg::Resolvers::default())
+        .unwrap_or_else(|e| panic!("usvg failed: {e}\n{svg}"));
+    assert!(tree.size().width() > 0.0);
+
+    // Walk `<g ...>` / `</g>` nesting over the SVG body (after `</defs>`) and verify EVERY
+    // scrollbar thumb `<rect>` (`fill="#94a3b8"`, i.e. `SCROLLBAR_THUMB_COLOR = rgb(148,163,184)`)
+    // is emitted at mask-group depth 0 (strictly outside every `<g mask="url(#m...)">`).
+    let body = svg.split_once("</defs>").map_or(svg.as_str(), |(_, b)| b);
+    let mut mask_depth = 0usize;
+    let mut group_stack: Vec<bool> = Vec::new();
+    let mut masked_content_rects = 0usize;
+    let mut unmasked_thumb_rects = 0usize;
+    let mut has_ltr_right_thumb = false;
+    let mut has_rtl_left_thumb = false;
+    let mut cursor = body;
+    while let Some(lt) = cursor.find('<') {
+        cursor = &cursor[lt..];
+        let Some(gt) = cursor.find('>') else { break };
+        let tag = &cursor[..=gt];
+        cursor = &cursor[gt + 1..];
+        if tag.starts_with("<g ") || tag == "<g>" {
+            let is_mask = tag.contains("mask=\"url(#m");
+            group_stack.push(is_mask);
+            if is_mask {
+                mask_depth += 1;
+            }
+        } else if tag == "</g>" {
+            if let Some(true) = group_stack.pop() {
+                mask_depth -= 1;
+            }
+        } else if tag.starts_with("<rect ") {
+            if tag.contains("fill=\"#94a3b8\"") {
+                assert_eq!(
+                    mask_depth, 0,
+                    "scrollbar thumb rect must sit strictly outside fading-edge mask group: {tag}\n{svg}"
+                );
+                unmasked_thumb_rects += 1;
+                if tag.contains("x=\"191\"") && tag.contains("width=\"6\"") {
+                    has_ltr_right_thumb = true;
+                }
+                if tag.contains("x=\"3\"") && tag.contains("width=\"6\"") {
+                    has_rtl_left_thumb = true;
+                }
+            } else if mask_depth > 0 {
+                masked_content_rects += 1;
+            }
+        }
+    }
+    assert!(masked_content_rects >= 2, "expected content rects inside fading-edge masks: {svg}");
+    assert_eq!(unmasked_thumb_rects, 3, "expected 1 LTR vertical + 2 RTL thumbs outside masks: {svg}");
+    assert!(has_ltr_right_thumb, "expected LTR vertical thumb on right edge (x=191): {svg}");
+    assert!(has_rtl_left_thumb, "expected RTL vertical thumb on left edge (x=3): {svg}");
+}

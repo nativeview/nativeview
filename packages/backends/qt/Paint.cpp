@@ -230,13 +230,14 @@ QConicalGradient make_conic_gradient(const QRectF& box, qreal cx_n, qreal cy_n, 
   return QConicalGradient(c, qt_angle);
 }
 
-void paint_fading_edges(QPainter& p, const QRectF& vp, uint8_t axes, float len, QPointF scroll, QSizeF content) {
+void paint_fading_edges(QPainter& p, const QRectF& vp, uint8_t axes, float len, QPointF scroll, QSizeF content,
+                        bool is_rtl) {
   if (!(len > 0.0f) || !(vp.width() > 0.0) || !(vp.height() > 0.0)) return;
-  const auto stops = host::resolve_scroll_fading_stops(
+  const auto stops = host::resolve_scroll_fading_stops_rtl(
       static_cast<float>(scroll.x()), static_cast<float>(scroll.y()), static_cast<float>(content.width()),
       static_cast<float>(content.height()), static_cast<float>(vp.width()), static_cast<float>(vp.height()), len,
       axes == NV_SCROLL_AXES_HORIZONTAL || axes == NV_SCROLL_AXES_BOTH,
-      axes == NV_SCROLL_AXES_VERTICAL || axes == NV_SCROLL_AXES_BOTH);
+      axes == NV_SCROLL_AXES_VERTICAL || axes == NV_SCROLL_AXES_BOTH, is_rtl);
   auto apply_axis = [&](const host::FadingEdgeStops& st, bool horiz) {
     QLinearGradient g(vp.topLeft(), horiz ? vp.topRight() : vp.bottomLeft());
     for (int k = 0; k < 4; ++k) g.setColorAt(st.positions[k], QColor(0, 0, 0, static_cast<int>(st.alphas[k] * 255.0f)));

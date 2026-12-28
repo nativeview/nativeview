@@ -17,7 +17,23 @@
 using nv::apple::NodeKind;
 using nv::apple::NodeView;
 
-@interface NvIosScrollView : UIScrollView
+/// Transparent child host inside `NvIosScrollView` so fading-edge masks apply strictly to scrolling
+/// content while UIKit's `_UIScrollViewScrollIndicator` subviews and `UIScrollView` box chrome stay
+/// outside the mask. Passes empty-space hits through to `NvIosScrollView` identically to direct kids.
+@interface NvIosScrollContentView : UIView
+@end
+
+@implementation NvIosScrollContentView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+  if (self.hidden || !self.userInteractionEnabled || self.alpha <= 0.01) return nil;
+  UIView *outset = nil;
+  if (UIView *exact = nv::apple::hit_test_subviews(self, point, event, &outset)) return exact;
+  return outset;
+}
+@end
+
+@interface NvIosScrollView : UIScrollView <NvScrollContentHost>
+@property (nonatomic, strong, readonly) UIView *nvContentView;
 @property (nonatomic, assign) uint8_t nvScrollAxes;
 @property (nonatomic, assign) float nvFadingEdgeLength;
 @property (nonatomic, assign) BOOL nvScrollPaging;
@@ -26,15 +42,37 @@ using nv::apple::NodeView;
 @property (nonatomic, assign) BOOL nvWantsScrollPrepare;
 @property (nonatomic, assign) BOOL nvScrollDisabled;
 @property (nonatomic, assign) BOOL nvIsRtl;
+- (void)nvSyncContentViewFrame;
 - (void)nvSyncFadingEdgeMask;
 @end
 
 @implementation NvIosScrollView
+- (instancetype)initWithFrame:(CGRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    _nvContentView = [[NvIosScrollContentView alloc] initWithFrame:CGRectZero];
+    _nvContentView.backgroundColor = UIColor.clearColor;
+    _nvContentView.opaque = NO;
+    _nvContentView.clipsToBounds = NO;
+    _nvContentView.userInteractionEnabled = YES;
+    [self insertSubview:_nvContentView atIndex:0];
+  }
+  return self;
+}
+- (void)nvSyncContentViewFrame {
+  const CGRect next = CGRectMake(
+      0.0, 0.0,
+      std::max(self.bounds.size.width, self.contentSize.width),
+      std::max(self.bounds.size.height, self.contentSize.height));
+  if (!CGRectEqualToRect(_nvContentView.frame, next)) _nvContentView.frame = next;
+  if (self.subviews.firstObject != _nvContentView) [self sendSubviewToBack:_nvContentView];
+}
 - (void)nvSyncFadingEdgeMask {
   nv::apple::sync_box_paint(self.layer, self.bounds.size);
+  nv::apple::sync_scroll_layer_masks(self.layer, self.bounds.size, self.contentOffset);
+  [self nvSyncContentViewFrame];
   nv::apple::apply_scroll_fading_edge_mask(
-      self.layer, self.nvScrollAxes, self.nvFadingEdgeLength,
-      self.bounds.size, self.contentOffset, self.contentSize);
+      self.nvContentView.layer, self.nvScrollAxes, self.nvFadingEdgeLength,
+      self.bounds.size, self.contentOffset, self.contentSize, self.nvIsRtl == YES);
 }
 - (void)layoutSubviews {
   [super layoutSubviews];
@@ -209,9 +247,19 @@ using nv::apple::NodeView;
 - (void)nvWillDestroyNativeView:(UIView *)view forNodeId:(uint32_t)nodeId {
   (void)nodeId;
   if ([view isKindOfClass:[NvAppleContainerView class]]) ((NvAppleContainerView *)view).nvFocusHost = nil;
+  if ([view isKindOfClass:[NvIosScrollView class]]) {
+    nv::apple::remove_layer_style(((NvIosScrollView *)view).nvContentView.layer);
+  }
   if ([view isKindOfClass:[UIScrollView class]] && ![view isKindOfClass:[NvIosSelectableTextView class]]) {
     ((UIScrollView *)view).delegate = nil;
   }
+}
+
+- (UIView *)nvChildContainerForParentView:(UIView *)parentView {
+  if ([parentView isKindOfClass:[NvIosScrollView class]]) {
+    return ((NvIosScrollView *)parentView).nvContentView;
+  }
+  return parentView;
 }
 
 - (void)nvUpdateNativeView:(UIView *)view forNode:(const NodeView &)node {
@@ -333,10 +381,11 @@ using nv::apple::NodeView;
 - (void)nvUpdateScrollView:(UIView *)scrollView contentSize:(CGSize)contentSize {
   if (![scrollView isKindOfClass:[UIScrollView class]]) return;
   UIScrollView *scroll = (UIScrollView *)scrollView;
-  if (CGSizeEqualToSize(scroll.contentSize, contentSize)) return;
-  _updatingScrollFrame = YES;
-  scroll.contentSize = contentSize;
-  _updatingScrollFrame = NO;
+  if (!CGSizeEqualToSize(scroll.contentSize, contentSize)) {
+    _updatingScrollFrame = YES;
+    scroll.contentSize = contentSize;
+    _updatingScrollFrame = NO;
+  }
   if ([scroll isKindOfClass:[NvIosScrollView class]]) [(NvIosScrollView *)scroll nvSyncFadingEdgeMask];
 }
 

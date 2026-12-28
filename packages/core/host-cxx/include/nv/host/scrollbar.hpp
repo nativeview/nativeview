@@ -25,6 +25,9 @@ extern "C" {
 NV_RUNTIME_API uint8_t nv_scrollbar_thumbs(NvLayoutRect rect, float scroll_x, float scroll_y, float content_width,
                                            float content_height, NvLayoutRect* out_vertical,
                                            NvLayoutRect* out_horizontal);
+NV_RUNTIME_API uint8_t nv_scrollbar_thumbs_rtl(NvLayoutRect rect, float scroll_x, float scroll_y, float content_width,
+                                               float content_height, uint8_t is_rtl, NvLayoutRect* out_vertical,
+                                               NvLayoutRect* out_horizontal);
 NV_RUNTIME_API float nv_scrollbar_drag_offset(NvLayoutRect rect, float content_width, float content_height,
                                               uint8_t vertical, float start, float delta);
 NV_RUNTIME_API uint32_t nv_scrollbar_thumb_rgba(void);
@@ -47,13 +50,23 @@ struct ScrollbarThumbs {
   [[nodiscard]] constexpr bool any() const noexcept { return has_vertical() || has_horizontal(); }
 };
 
+/// Direction-aware overlay thumbs of a container painted at `rect`, scrolled to `(scroll_x, scroll_y)`,
+/// whose content spans `content_width` x `content_height`. Under `is_rtl == true`, the vertical
+/// thumb sits on the left edge and `scroll_x ∈ [-max_x, 0.0]` maps right-start to left-end.
+[[nodiscard]] inline ScrollbarThumbs scrollbar_thumbs_rtl(NvLayoutRect rect, float scroll_x, float scroll_y,
+                                                          float content_width, float content_height,
+                                                          bool is_rtl) noexcept {
+  ScrollbarThumbs t;
+  (void)nv_scrollbar_thumbs_rtl(rect, scroll_x, scroll_y, content_width, content_height,
+                                static_cast<uint8_t>(is_rtl ? 1u : 0u), &t.vertical, &t.horizontal);
+  return t;
+}
+
 /// Thumbs of a container painted at `rect`, scrolled to `(scroll_x, scroll_y)`, whose content
 /// spans `content_width` x `content_height`.
 [[nodiscard]] inline ScrollbarThumbs scrollbar_thumbs(NvLayoutRect rect, float scroll_x, float scroll_y,
                                                       float content_width, float content_height) noexcept {
-  ScrollbarThumbs t;
-  (void)nv_scrollbar_thumbs(rect, scroll_x, scroll_y, content_width, content_height, &t.vertical, &t.horizontal);
-  return t;
+  return scrollbar_thumbs_rtl(rect, scroll_x, scroll_y, content_width, content_height, false);
 }
 
 /// Offset along one axis after its thumb was dragged `delta` px from a press at offset `start`.

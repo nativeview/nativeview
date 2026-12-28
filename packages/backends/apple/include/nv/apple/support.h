@@ -13,6 +13,12 @@ typedef NSFont NvPlatformFont;
 #import <UIKit/UIKit.h>
 typedef UIView NvPlatformView;
 typedef UIFont NvPlatformFont;
+
+/// Scroll view hosting managed child subviews in an inner `nvContentView` (separating scrolling
+/// content from `UIScrollView` scroll indicators and box chrome).
+@protocol NvScrollContentHost <NSObject>
+@property (nonatomic, strong, readonly) UIView *_Nonnull nvContentView;
+@end
 #endif
 
 /// The rect a `NvContentBoxView` lays its content out in: the CSS content box the reconciler last
@@ -405,10 +411,15 @@ void apply_box_shape_mask(CALayer *_Nullable layer, std::span<const uint8_t> byt
 /// Re-computes an attached `clip-path` / `border_shape` `CAShapeLayer` mask after a geometry-only resize.
 void sync_clip_path_mask(CALayer *_Nullable layer, CGSize box);
 
+/// Keeps `clip-path`, `border_shape`, and `mask-image` masks pinned to the scroll viewport on
+/// `UIScrollView.layer` when scroll `offset` or `box` changes (zero-alloc no-op when unmasked).
+void sync_scroll_layer_masks(CALayer *_Nullable layer, CGSize box, CGPoint offset);
+
 /// Applies or removes a viewport-pinned `CAGradientLayer` fading-edge mask on a scroll layer,
 /// composing cleanly with any active `clip-path` mask on the same layer.
 void apply_scroll_fading_edge_mask(CALayer *_Nullable layer, uint8_t axes, float length,
-                                   CGSize viewport, CGPoint offset, CGSize content);
+                                   CGSize viewport, CGPoint offset, CGSize content,
+                                   bool is_rtl = false);
 
 /// Returns `true` when `localPoint` passes any active `clip-path` mask attached to `layer`.
 bool clip_path_contains_point(CALayer *_Nullable layer, CGPoint localPoint, CGSize box) noexcept;

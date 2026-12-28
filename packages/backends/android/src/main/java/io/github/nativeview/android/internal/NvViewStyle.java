@@ -355,23 +355,40 @@ public final class NvViewStyle {
                 ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_IF_CONTENT_SCROLLS;
         final int mY = t.scroll.u32(r, NvTables.Scroll.OVERSCROLL_BEHAVIOR_Y) == NvTables.Values.OverscrollBehavior.NONE
                 ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_IF_CONTENT_SCROLLS;
+        final int scrollbars = t.scroll.u32(r, NvTables.Scroll.SCROLLBARS);
+        final boolean showBars = scrollbars != NvTables.Values.Scrollbars.NEVER;
+        final boolean fadeBars = scrollbars != NvTables.Values.Scrollbars.ALWAYS;
         final int fadePx = Math.max(0, px(SceneSemantics.finite(t.scroll.f32(r, NvTables.Scroll.FADING_EDGE_LENGTH), 0f), density));
         if (axes == NvTables.Values.ScrollAxes.HORIZONTAL) {
             n.view.setOverScrollMode(mX);
+            n.view.setHorizontalScrollBarEnabled(showBars);
+            n.view.setVerticalScrollBarEnabled(false);
+            n.view.setScrollbarFadingEnabled(fadeBars);
             n.view.setHorizontalFadingEdgeEnabled(fadePx > 0);
             n.view.setFadingEdgeLength(fadePx);
         } else if (axes == NvTables.Values.ScrollAxes.VERTICAL) {
             n.view.setOverScrollMode(mY);
+            n.view.setVerticalScrollBarEnabled(showBars);
+            n.view.setHorizontalScrollBarEnabled(false);
+            n.view.setScrollbarFadingEnabled(fadeBars);
             n.view.setVerticalFadingEdgeEnabled(fadePx > 0);
             n.view.setFadingEdgeLength(fadePx);
         } else if (axes == NvTables.Values.ScrollAxes.BOTH) {
             n.view.setOverScrollMode(mY);
-            n.view.setVerticalFadingEdgeEnabled(fadePx > 0);
-            n.view.setFadingEdgeLength(fadePx);
+            n.view.setVerticalScrollBarEnabled(showBars);
+            n.view.setHorizontalScrollBarEnabled(false);
+            n.view.setScrollbarFadingEnabled(fadeBars);
+            // Keep outer native vertical fade off so it never masks inner's horizontal scrollbar.
+            n.view.setVerticalFadingEdgeEnabled(false);
+            n.view.setFadingEdgeLength(0);
             final View inner = ((ViewGroup) n.view).getChildAt(0);
             inner.setOverScrollMode(mX);
-            inner.setHorizontalFadingEdgeEnabled(fadePx > 0);
-            inner.setFadingEdgeLength(fadePx);
+            inner.setHorizontalScrollBarEnabled(showBars);
+            inner.setVerticalScrollBarEnabled(false);
+            inner.setScrollbarFadingEnabled(fadeBars);
+            inner.setHorizontalFadingEdgeEnabled(false);
+            inner.setFadingEdgeLength(0);
+            NvBoxScrollViews.setBothAxisFadingEdgeLength(inner, fadePx);
         }
     }
 

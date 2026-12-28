@@ -332,7 +332,8 @@ public enum NvSceneRenderer {
                     viewportW: Float(rect.width), viewportH: Float(rect.height),
                     fadingEdgeLength: fadeLen,
                     allowX: axes == .horizontal || axes == .both,
-                    allowY: axes == .vertical || axes == .both
+                    allowY: axes == .vertical || axes == .both,
+                    isRtl: t.effectiveIsRtl(i)
                 )
                 fadeX = stops.x
                 fadeY = stops.y

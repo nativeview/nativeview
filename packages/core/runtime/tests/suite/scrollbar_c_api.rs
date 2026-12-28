@@ -3,9 +3,10 @@
 
 use nativeview_abi::NvLayoutRect;
 use nativeview_engine::LayoutRect;
-use nativeview_layout::{SCROLLBAR_THUMB_COLOR, scrollbar_thumbs};
+use nativeview_layout::{SCROLLBAR_THUMB_COLOR, scrollbar_thumbs, scrollbar_thumbs_rtl};
 use nv_runtime::c_api::scrollbar::{
     nv_scrollbar_drag_offset, nv_scrollbar_thumb_rgba, nv_scrollbar_thumbs,
+    nv_scrollbar_thumbs_rtl,
 };
 
 const SENTINEL: NvLayoutRect = NvLayoutRect {
@@ -108,5 +109,39 @@ fn thumb_colour_is_the_shared_constant() {
     assert_eq!(
         nv_scrollbar_thumb_rgba().to_le_bytes(),
         [148, 163, 184, 150]
+    );
+}
+
+#[test]
+fn rtl_thumbs_flip_vertical_to_left_and_map_negative_horizontal_scroll() {
+    let r = rect(10.0, 20.0, 200.0, 100.0);
+    let lr = LayoutRect {
+        x: 10.0,
+        y: 20.0,
+        width: 200.0,
+        height: 100.0,
+    };
+    for scroll in [(0.0, 0.0), (-200.0, 50.0), (-400.0, 200.0)] {
+        let (mut v, mut h) = (SENTINEL, SENTINEL);
+        // SAFETY: both out pointers are valid, writable locals.
+        let n = unsafe {
+            nv_scrollbar_thumbs_rtl(r, scroll.0, scroll.1, 600.0, 300.0, 1, &raw mut v, &raw mut h)
+        };
+        let (ev, eh) = scrollbar_thumbs_rtl(lr, scroll, (600.0, 300.0), (0.0, 0.0), true);
+        assert_eq!(n, 2);
+        assert_eq!((v, h), (as_abi(ev), as_abi(eh)));
+        // Vertical thumb sits on the left edge under RTL (x = 10 + 3 = 13).
+        assert!((v.x - 13.0).abs() < 1e-3, "expected left-edge RTL thumb, got {v:?}");
+    }
+    let (mut v0, mut h_start) = (SENTINEL, SENTINEL);
+    let (mut v1, mut h_end) = (SENTINEL, SENTINEL);
+    // SAFETY: valid locals.
+    unsafe {
+        nv_scrollbar_thumbs_rtl(r, 0.0, 0.0, 600.0, 300.0, 1, &raw mut v0, &raw mut h_start);
+        nv_scrollbar_thumbs_rtl(r, -400.0, 0.0, 600.0, 300.0, 1, &raw mut v1, &raw mut h_end);
+    }
+    assert!(
+        h_start.x > h_end.x,
+        "RTL horizontal thumb at scroll_x=0 ({h_start:?}) must sit right of scroll_x=-max ({h_end:?})"
     );
 }

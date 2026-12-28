@@ -4,6 +4,7 @@
 
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/bound_table.hpp>
+#include <nv/host/interactive_control.hpp>
 #include <nv/host/owned_events.hpp>
 #include <nv/host/top_layer_scene.hpp>
 
@@ -305,6 +306,9 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   }
   const uint32_t focused = [self _focusedNodeId];
   const uint32_t target = focused != 0u ? focused : nv::host::kRootIndex;
+  if (down && focused != 0u && (flags & (NV_EVENT_FLAG_COMPOSING | NV_EVENT_FLAG_IN_TEXT_INPUT)) == 0u) {
+    if (auto guard = _session.acquire_scene(); guard && nv::host::is_interactive_activation_node(guard->reader(), focused)) flags |= NV_EVENT_FLAG_IN_INTERACTIVE_CONTROL;
+  }
   const char *code_utf8 = code.UTF8String;
   _keyEvents.clear();  // reused: no per-key allocation
   uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;

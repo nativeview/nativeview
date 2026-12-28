@@ -76,6 +76,8 @@ public final class NvViewNode {
     public boolean backfaceCulled;
     /** True when this node established a 3D perspective stage or {@code preserve-3d} context on its last apply. */
     public boolean had3DContext;
+    /** True when this node is an enabled, non-text interactive activation control (Enter/Space). */
+    public boolean interactiveActivation;
 
     /** Published table slot for a component node, or {@code -1} for core views. */
     public final int componentSlot;

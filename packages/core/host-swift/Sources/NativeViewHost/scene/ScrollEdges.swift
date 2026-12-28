@@ -5,17 +5,23 @@ public struct NvFadingEdgeStops: Equatable, Sendable {
     public let p0: Float, p1: Float, p2: Float, p3: Float
     public let a0: Float, a1: Float, a2: Float, a3: Float
 
-    /// Computes `(startFadePx, endFadePx)` matching `nativeview_tables::compute_fading_edge_extents`.
+    /// Direction-aware single-axis fading-edge extents `(leftOrTopPx, rightOrBottomPx)` matching
+    /// `nativeview_tables::compute_fading_edge_extents_rtl`.
     public static func computeExtents(
-        scrollOffset: Float, contentExtent: Float, viewportExtent: Float, fadingEdgeLength: Float
+        scrollOffset: Float, contentExtent: Float, viewportExtent: Float, fadingEdgeLength: Float,
+        isRtl: Bool = false
     ) -> (Float, Float) {
         guard scrollOffset.isFinite, contentExtent.isFinite, viewportExtent.isFinite, fadingEdgeLength.isFinite,
               viewportExtent > 0, fadingEdgeLength > 0
         else { return (0, 0) }
         let maxScroll = contentExtent - viewportExtent
         guard maxScroll > 0.5 else { return (0, 0) }
-        let clamped = min(max(scrollOffset, 0), maxScroll)
         let cap = min(fadingEdgeLength, viewportExtent * 0.5)
+        if isRtl {
+            let clamped = min(max(scrollOffset, -maxScroll), 0)
+            return (min(maxScroll + clamped, cap), min(-clamped, cap))
+        }
+        let clamped = min(max(scrollOffset, 0), maxScroll)
         return (min(clamped, cap), min(maxScroll - clamped, cap))
     }
 
@@ -38,11 +44,14 @@ public struct NvScrollFadingStops: Equatable, Sendable {
     public static func resolve(
         scrollX: Float, scrollY: Float, contentW: Float, contentH: Float,
         viewportW: Float, viewportH: Float, fadingEdgeLength: Float,
-        allowX: Bool, allowY: Bool
+        allowX: Bool, allowY: Bool, isRtl: Bool = false
     ) -> NvScrollFadingStops {
         guard fadingEdgeLength.isFinite, fadingEdgeLength > 0 else { return NvScrollFadingStops(x: nil, y: nil) }
         let sx: NvFadingEdgeStops? = allowX && viewportW > 0 ? {
-            let (s, e) = NvFadingEdgeStops.computeExtents(scrollOffset: scrollX, contentExtent: contentW, viewportExtent: viewportW, fadingEdgeLength: fadingEdgeLength)
+            let (s, e) = NvFadingEdgeStops.computeExtents(
+                scrollOffset: scrollX, contentExtent: contentW, viewportExtent: viewportW,
+                fadingEdgeLength: fadingEdgeLength, isRtl: isRtl
+            )
             return NvFadingEdgeStops.maskStops(startPx: s, endPx: e, viewportExtent: viewportW)
         }() : nil
         let sy: NvFadingEdgeStops? = allowY && viewportH > 0 ? {

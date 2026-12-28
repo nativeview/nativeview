@@ -31,6 +31,23 @@ final class ScrollEdgesTests: XCTestCase {
         XCTAssertTrue(both.isActive)
         XCTAssertEqual(both.x?.a0, 0); XCTAssertEqual(both.x?.a3, 0)
         XCTAssertEqual(both.y?.a0, 1); XCTAssertEqual(both.y?.a3, 0)
+
+        // RTL horizontal fading stops (`scrollX ∈ [-maxScroll, 0]`).
+        let rtlStart = NvScrollFadingStops.resolve(
+            scrollX: 0, scrollY: 0, contentW: 500, contentH: 200,
+            viewportW: 200, viewportH: 200, fadingEdgeLength: 40, allowX: true, allowY: false, isRtl: true
+        )
+        XCTAssertEqual(rtlStart.x?.a0, 0); XCTAssertEqual(rtlStart.x?.a3, 1)
+        let rtlMid = NvScrollFadingStops.resolve(
+            scrollX: -150, scrollY: 0, contentW: 500, contentH: 200,
+            viewportW: 200, viewportH: 200, fadingEdgeLength: 40, allowX: true, allowY: false, isRtl: true
+        )
+        XCTAssertEqual(rtlMid.x?.a0, 0); XCTAssertEqual(rtlMid.x?.a3, 0)
+        let rtlEnd = NvScrollFadingStops.resolve(
+            scrollX: -300, scrollY: 0, contentW: 500, contentH: 200,
+            viewportW: 200, viewportH: 200, fadingEdgeLength: 40, allowX: true, allowY: false, isRtl: true
+        )
+        XCTAssertEqual(rtlEnd.x?.a0, 1); XCTAssertEqual(rtlEnd.x?.a3, 0)
     }
 
     func testPagingSnapTargetMath() {

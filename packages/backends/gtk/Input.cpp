@@ -3,6 +3,7 @@
 #include <nv/gtk/internal.hpp>
 
 #include <nv/host/drag_events.hpp>
+#include <nv/host/interactive_control.hpp>
 #include <nv/host/scroll_snap.hpp>
 #include <nv/host/scrollbar.hpp>
 
@@ -352,7 +353,15 @@ bool NvGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMod
   }
   const bool composing = focused != nullptr && focused->kind == WidgetKind::NativeComponent &&
                          components_.is_composing(focused->primary_slot, focused->widget);
-  const uint32_t flags = mapped.flags | (composing ? NV_EVENT_FLAG_COMPOSING : 0u);
+  const bool focused_captures_text = focused != nullptr && (focused->captures_text_keys ||
+      (focused->kind == WidgetKind::NativeComponent && components_.captures_text_keys(focused->primary_slot, focused->widget)));
+  const bool in_interactive = pressed && !composing && !focused_captures_text && focused_node_id_ != 0u && [&] {
+    auto g = session_->runtime().acquire_scene();
+    return g && host::is_interactive_activation_node(g->reader(), focused_node_id_);
+  }();
+  const uint32_t flags = mapped.flags | (composing ? NV_EVENT_FLAG_COMPOSING : 0u) |
+                         (focused_captures_text ? NV_EVENT_FLAG_IN_TEXT_INPUT : 0u) |
+                         (in_interactive ? NV_EVENT_FLAG_IN_INTERACTIVE_CONTROL : 0u);
   const NvInteractionEvent kind = pressed ? NV_INTERACTION_EVENT_KEY_DOWN : NV_INTERACTION_EVENT_KEY_UP;
 
   if (composing) {
@@ -364,28 +373,21 @@ bool NvGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMod
   }
 
   const bool no_cmd_mods = (flags & (NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_META)) == 0u;
-  const bool is_tab = mapped.key == "Tab" && no_cmd_mods;
-  if (pressed && is_tab) {
+  if (pressed && mapped.key == "Tab" && no_cmd_mods) {
     uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
     if (const uint32_t target = find_key_target(focused_node_id_, kind); target != 0u) {
       (void)dispatch_key_ex(target, kind, mapped.key, mapped.code, flags, mapped.key_code, &disp);
-      if (!alive->load(std::memory_order_acquire)) return true;
-      if (host::key_default_prevented(disp)) return true;
+      if (!alive->load(std::memory_order_acquire) || host::key_default_prevented(disp)) return true;
     }
     return step_tab_focus((flags & NV_EVENT_FLAG_MOD_SHIFT) != 0u);
   }
-  // `Escape` is a plain `KeyDown`: an unconsumed one becomes the runtime's single close request
-  // ([INV:close-request-single-path]); the host never closes an overlay itself.
-
   const uint32_t target = find_key_target(focused_node_id_, kind);
   const GtkNodeView* tv = find_view(target);
   const bool listener_owned = tv != nullptr && !tv->sem.disabled &&
                               (kind == NV_INTERACTION_EVENT_KEY_DOWN ? tv->wants_key_down : tv->wants_key_up);
   uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
-  const bool dispatched =
-      target != 0u && dispatch_key_ex(target, kind, mapped.key, mapped.code, flags, mapped.key_code, &disp);
-  if (!alive->load(std::memory_order_acquire)) return true;
-  if (pressed && host::key_default_prevented(disp)) return true;
+  const bool dispatched = target != 0u && dispatch_key_ex(target, kind, mapped.key, mapped.code, flags, mapped.key_code, &disp);
+  if (!alive->load(std::memory_order_acquire) || (pressed && host::key_default_prevented(disp))) return true;
   const bool is_paste = pressed && (((flags & NV_EVENT_FLAG_MOD_CTRL) != 0u &&
       (flags & (NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_META)) == 0u && (mapped.key == "v" || mapped.key == "V")) ||
       (mapped.key == "Insert" && (flags & NV_EVENT_FLAG_MOD_SHIFT) != 0u && no_cmd_mods));
@@ -395,28 +397,26 @@ bool NvGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMod
   focused = find_view(focused_node_id_);
   if (focused == nullptr || focused->sem.disabled) return listener_owned || dispatched;
 
-  const bool captures_text =
-      focused->captures_text_keys ||
-      (focused->kind == WidgetKind::NativeComponent &&
-       components_.captures_text_keys(focused->primary_slot, focused->widget));
+  const bool captures_text = focused->captures_text_keys ||
+      (focused->kind == WidgetKind::NativeComponent && components_.captures_text_keys(focused->primary_slot, focused->widget));
   if (pressed && !captures_text && no_cmd_mods && (mapped.key == "Enter" || mapped.key == " ")) {
-    if (focused->wants_press) {
-      (void)simulate_press(focused->id);
-      return true;
-    }
+    if (focused->wants_press) { (void)simulate_press(focused->id); return true; }
   }
-  // Let text-key-capturing native components process non-Tab typing, caret movement, and IME.
   return !captures_text && (listener_owned || dispatched);
 }
 
-gboolean NvGtkHost::on_key_pressed(GtkEventControllerKey*, guint keyval, guint keycode, GdkModifierType state,
+gboolean NvGtkHost::on_key_pressed(GtkEventControllerKey* ctrl, guint keyval, guint keycode, GdkModifierType state,
                                     gpointer user_data) {
-  return static_cast<NvGtkHost*>(user_data)->handle_gdk_key(true, keyval, keycode, state) ? TRUE : FALSE;
+  auto* host = static_cast<NvGtkHost*>(user_data);
+  host->last_capture_key_event_ = ctrl != nullptr ? gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(ctrl)) : nullptr;
+  return host->handle_gdk_key(true, keyval, keycode, state) ? TRUE : FALSE;
 }
 
-void NvGtkHost::on_key_released(GtkEventControllerKey*, guint keyval, guint keycode, GdkModifierType state,
+void NvGtkHost::on_key_released(GtkEventControllerKey* ctrl, guint keyval, guint keycode, GdkModifierType state,
                                  gpointer user_data) {
-  (void)static_cast<NvGtkHost*>(user_data)->handle_gdk_key(false, keyval, keycode, state);
+  auto* host = static_cast<NvGtkHost*>(user_data);
+  host->last_capture_key_event_ = ctrl != nullptr ? gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(ctrl)) : nullptr;
+  (void)host->handle_gdk_key(false, keyval, keycode, state);
 }
 
 // --- Input dispatch ----------------------------------------------------------------------------
