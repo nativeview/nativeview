@@ -1,10 +1,13 @@
-//! Playgrounds of the modules between an app and its platform (`document-extract`, `storage`,
-//! `system-env`, `web-html`, `webview`), in the `pg_platform` chunk.
+//! Playgrounds of the modules between an app and its platform (`assets`, `document-extract`,
+//! `storage`, `system-env`, `web-element`, `web-html`, `websocket`, `webview`), in the
+//! `pg_platform` chunk.
 
+mod assets;
 mod document_extract;
 mod socket;
 mod storage;
 mod system_env;
+mod web_element;
 mod web_html;
 mod webview;
 
@@ -17,6 +20,8 @@ const SYSTEM_ENV: u8 = 2;
 const WEB_HTML: u8 = 3;
 const WEBVIEW: u8 = 4;
 const WEBSOCKET: u8 = 5;
+const WEB_ELEMENT: u8 = 6;
+const ASSETS: u8 = 7;
 
 define_split_view!(
     pg_platform_split,
@@ -28,6 +33,8 @@ define_split_view!(
         WEB_HTML => AnyView::new(web_html::ModuleWebHtmlDemo::new()),
         WEBSOCKET => AnyView::new(socket::ModuleSocketDemo::new()),
         WEBVIEW => AnyView::new(webview::ModuleWebviewDemo::new()),
+        WEB_ELEMENT => AnyView::new(web_element::ModuleWebElementDemo::new()),
+        ASSETS => AnyView::new(assets::ModuleAssetsDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -35,6 +42,7 @@ define_split_view!(
         nativeview_backend_web::register_lazy_web_systems(cx, "web:pg_platform", |reg| {
             nativeview_checkbox_web::register(reg);
             nativeview_webview_web::register_webview_web_tables(reg);
+            reg.register(nativeview_web_element_web::WebElementWebSystem);
         });
         #[cfg(all(target_arch = "wasm32", feature = "web"))]
         {
@@ -89,5 +97,17 @@ pub(super) fn register(reg: &mut PlaygroundRegistry) {
             .with_description("Choose a pickup point on the embedded web page: it tells the app, which takes the order.")
             .with_default_height(340),
         || pg_platform_split(WEBVIEW),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-web-element", "Web Element", web_element::source())
+            .with_description("Drive a Shadow DOM custom element with reactive attributes and classes while keeping its own upgraded class.")
+            .with_default_height(260),
+        || pg_platform_split(WEB_ELEMENT),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-assets", "Assets", assets::source())
+            .with_description("Resolve bundled asset:// URIs, inspect space encoding, and see path traversal blocked before any network request.")
+            .with_default_height(320),
+        || pg_platform_split(ASSETS),
     );
 }

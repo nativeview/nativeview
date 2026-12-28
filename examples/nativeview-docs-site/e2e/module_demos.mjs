@@ -466,6 +466,254 @@ const demos = {
     await cdp.waitFor(`${byId("island-region")}?.getAttribute("data-nv-hydrate") === "load" && ${byId("island-region")}?.getAttribute("data-nv-hydrated") === "true"`, 3000, "load trigger hydrates automatically");
     await waitText(cdp, "island-badge", "Awake");
   },
+  "web-element": async (cdp, shot) => {
+    const bar = byId("uptime-bar");
+    await cdp.waitFor(
+      `(() => { const el = ${bar}; return el && el.tagName.toLowerCase() === "nv-uptime-bar" && !!el.shadowRoot && el.classList.contains("upgraded"); })()`,
+      5000,
+      "custom element upgraded with Shadow DOM",
+    );
+    assert((await cdp.eval(`${bar}.getAttribute("role")`)) === "group", "uptime bar exposes group role for aria-label");
+    assert((await cdp.eval(`${bar}.getAttribute("status")`)) === "operational", "starts operational");
+    assert((await cdp.eval(`${byId("uptime-set-ok")}.getAttribute("aria-pressed")`)) === "true", "operational pressed");
+    assert((await cdp.eval(`${bar}.getAttribute("incident")`)) === null, "no initial incident");
+    await click(cdp, "uptime-set-warn");
+    await cdp.waitFor(`${bar}.getAttribute("status") === "degraded" && ${bar}.getAttribute("incident") === "Elevated queue wait"`, 3000, "degraded attrs synced");
+    assert((await cdp.eval(`${byId("uptime-set-warn")}.getAttribute("aria-pressed")`)) === "true", "degraded pressed");
+    assert(await cdp.eval(`${bar}.classList.contains("is-warn") && ${bar}.classList.contains("upgraded")`), "upgraded class survives WebElement::classes update");
+    await click(cdp, "pg-mod-web-element-region-option-tokyo");
+    await cdp.waitFor(`${bar}.getAttribute("region") === "Tokyo" && (${bar}.shadowRoot.textContent || "").includes("Tokyo · Degraded")`, 3000, "shadow DOM reflects Tokyo degraded");
+    await sleep(220); // allow 160ms bar color/height CSS transition to settle before screenshot
+    await shot("degraded");
+    await click(cdp, "uptime-set-down");
+    await cdp.waitFor(`${bar}.getAttribute("status") === "outage" && ${bar}.getAttribute("latency") === "No response" && ${bar}.classList.contains("is-down")`, 3000, "outage state synced");
+    await click(cdp, "uptime-density");
+    await cdp.waitFor(`${byId("uptime-density")}.getAttribute("aria-pressed") === "true" && (${byId("uptime-density")}.textContent || "").trim() === "Roomy"`, 2000, "density toggle pressed with stable label");
+    assert(await cdp.eval(`${bar}.classList.contains("upgraded")`), "upgraded class survives TypedStyle padding commit");
+    await click(cdp, "uptime-set-ok");
+    await cdp.waitFor(`${bar}.getAttribute("status") === "operational" && ${bar}.getAttribute("incident") === null`, 3000, "incident attr cleanly removed");
+    await waitText(cdp, "uptime-summary", "Tokyo · Operational (42 ms)");
+  },
+  assets: async (cdp, shot) => {
+    await loaded(cdp, "asset-preview-image");
+    assert((await cdp.eval(`${byId("asset-pick-lake")}.getAttribute("aria-pressed")`)) === "true", "lake active");
+    await waitText(cdp, "asset-resolved", "docs/media/lake.jpg");
+    await click(cdp, "asset-pick-dunes");
+    await cdp.waitFor(`(${byId("asset-preview-image")}?.getAttribute("src") || "").includes("dunes.jpg")`, 3000, "switches to dunes");
+    await loaded(cdp, "asset-preview-image");
+    await shot("dunes");
+    await click(cdp, "asset-pick-night");
+    await cdp.waitFor(`(${byId("asset-preview-image")}?.getAttribute("src") || "").includes("night.jpg")`, 3000, "switches to night");
+    await loaded(cdp, "asset-preview-image");
+    await click(cdp, "asset-pick-spaces");
+    await waitText(cdp, "asset-preview-encoded", "lake%20view.jpg");
+    await shot("encoded");
+    await click(cdp, "asset-pick-escape");
+    await waitText(cdp, "asset-preview-blocked", "PathTraversal");
+    await shot("blocked");
+  },
+  tv: async (cdp, shot) => {
+    const pressKey = async (key, code, vk, modifiers = 0) => {
+      const text = key === "Enter" ? "\r" : undefined;
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: text ? "keyDown" : "rawKeyDown",
+        key,
+        code,
+        modifiers,
+        ...(text ? { text } : {}),
+        windowsVirtualKeyCode: vk,
+      });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, modifiers, windowsVirtualKeyCode: vk });
+    };
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    assert((await cdp.eval(`${byId("tv-card-1")}?.getAttribute("aria-selected")`)) === "true", "card 1 selected initially");
+    assert(
+      await cdp.eval(`(() => { const s = ${byId("tv-screen")}; const c = ${byId("tv-card-1")}; return s?.getAttribute("aria-activedescendant") === "tv-card-1" && document.getElementById("tv-card-1") === c; })()`),
+      "activedescendant resolves to card 1 DOM element",
+    );
+    await cdp.eval(`${byId("tv-screen")}.focus()`);
+    // Modifier shortcuts (Ctrl+ArrowRight) pass through without moving focus.
+    await pressKey("ArrowRight", "ArrowRight", 39, 2);
+    await sleep(60);
+    assert((await cdp.eval(`${byId("tv-card-1")}?.getAttribute("aria-selected")`)) === "true", "Ctrl+ArrowRight ignored");
+    await pressKey("ArrowRight", "ArrowRight", 39);
+    await pressKey("ArrowRight", "ArrowRight", 39);
+    await cdp.waitFor(`(() => { const s = ${byId("tv-screen")}; const c = ${byId("tv-card-3")}; return c?.getAttribute("aria-selected") === "true" && s?.getAttribute("aria-activedescendant") === "tv-card-3" && document.getElementById("tv-card-3") === c; })()`, 3000, "ArrowRight reaches card 3 and resolves activedescendant");
+    await pressKey("ArrowDown", "ArrowDown", 40);
+    await pressKey("ArrowLeft", "ArrowLeft", 37);
+    await cdp.waitFor(`${byId("tv-card-5")}?.getAttribute("aria-selected") === "true"`, 3000, "moves to row 2 card 5");
+    await pressKey("ArrowUp", "ArrowUp", 38);
+    await cdp.waitFor(`${byId("tv-card-3")}?.getAttribute("aria-selected") === "true"`, 3000, "row 1 LRU memory restores card 3");
+    await pressKey("Enter", "Enter", 13);
+    await waitText(cdp, "tv-status", "Playing Glass City");
+    // Moving while playing cleanly returns to browse state instead of leaving status desynced.
+    await pressKey("ArrowLeft", "ArrowLeft", 37);
+    await waitText(cdp, "tv-status", "Focused: Night Harbor");
+    // Direct card click focuses and plays that card; Escape exits playback.
+    await click(cdp, "tv-card-4");
+    await waitText(cdp, "tv-status", "Playing Deep Current");
+    await pressKey("Escape", "Escape", 27);
+    await waitText(cdp, "tv-status", "Focused: Deep Current");
+    await click(cdp, "pg-mod-tv-overscan-option-on");
+    await cdp.waitFor(`getComputedStyle(${byId("tv-overscan-frame")}).borderTopWidth !== "0px"`, 3000, "title-safe frame visible");
+    // Verify true 5% overscan inset (~17px x ~9.6px) and clearance outside cards.
+    const geom = await cdp.eval(`(() => {
+      const s = ${byId("tv-screen")}.getBoundingClientRect();
+      const f = ${byId("tv-overscan-frame")}.getBoundingClientRect();
+      const c1 = ${byId("tv-card-1")}.getBoundingClientRect();
+      return { ix: f.left - s.left, iy: f.top - s.top, clearLeft: c1.left - f.left, clearTop: c1.top - f.top };
+    })()`);
+    assert(geom.ix >= 14 && geom.ix <= 22 && geom.iy >= 7 && geom.iy <= 14, `5% overscan insets: ${JSON.stringify(geom)}`);
+    assert(geom.clearLeft >= 4 && geom.clearTop >= 12, `cards clear safe-frame border: ${JSON.stringify(geom)}`);
+    await shot("overscan");
+    await click(cdp, "tv-dpad-up");
+    await cdp.waitFor(`${byId("tv-card-2")}?.getAttribute("aria-selected") === "true"`, 3000, "D-Pad button restores row 1 memory");
+  },
+  "scroll-physics": async (cdp, shot) => {
+    const cardW = () => cdp.eval(`${byId("scroll-viewport")}.getBoundingClientRect().width`);
+    const offset = () =>
+      cdp.eval(`${byId("scroll-track")}.getBoundingClientRect().left - ${byId("scroll-viewport")}.getBoundingClientRect().left`);
+    const rests = (x) =>
+      cdp.waitFor(
+        `Math.abs(${byId("scroll-track")}.getBoundingClientRect().left - ${byId("scroll-viewport")}.getBoundingClientRect().left - (${x})) < 2`,
+        3000,
+        `scroll track rests at ${x}`,
+      );
+    const w = await cardW();
+    await waitText(cdp, "scroll-status", "Chapter 1 of 3 · rubber-band");
+    await click(cdp, "scroll-pull-edge");
+    await waitText(cdp, "scroll-status", "stretched");
+    await rests(0);
+    // Switching to Windows immediately clears stale Apple stretch readout.
+    await click(cdp, "pg-mod-scroll-physics-profile-option-windows");
+    await waitText(cdp, "scroll-status", "hard clamp");
+    assert(!(await cdp.eval(`(${byId("scroll-status")}?.textContent || "").includes("stretched")`)), "switching to Windows clears stale stretch");
+    await click(cdp, "scroll-pull-edge");
+    await waitText(cdp, "scroll-status", "Chapter 1 of 3 · hard clamp");
+    assert(!(await cdp.eval(`(${byId("scroll-status")}?.textContent || "").includes("stretched")`)), "Windows clamps hard without rubber-band stretch");
+    await shot("windows");
+    // Back to Apple -> Next -> Chapter 2 settled screenshot -> Next -> Chapter 3 trailing edge pull.
+    await click(cdp, "pg-mod-scroll-physics-profile-option-apple");
+    await waitText(cdp, "scroll-status", "rubber-band");
+    await click(cdp, "scroll-next");
+    await waitText(cdp, "scroll-status", "Chapter 2 of 3");
+    await rests(-w);
+    await shot("chapter2");
+    await click(cdp, "scroll-next");
+    await waitText(cdp, "scroll-status", "Chapter 3 of 3");
+    await rests(-2 * w);
+    await click(cdp, "scroll-pull-edge");
+    await waitText(cdp, "scroll-status", "Chapter 3 of 3 · rubber-band stretched");
+    await rests(-2 * w);
+    await click(cdp, "scroll-prev");
+    await click(cdp, "scroll-prev");
+    await rests(0);
+    // Real horizontal drag gesture under Apple tracks the finger and settles on Chapter 2.
+    const box = await cdp.eval(`(() => { const r = ${byId("scroll-viewport")}.getBoundingClientRect(); return { x: r.left, y: r.top + r.height / 2 }; })()`);
+    const finger = (type, dx) =>
+      cdp.touch
+        ? cdp.send("Input.dispatchTouchEvent", {
+            type: { down: "touchStart", move: "touchMove", up: "touchEnd" }[type],
+            touchPoints: type === "up" ? [] : [{ x: box.x + dx, y: box.y }],
+          })
+        : cdp.send("Input.dispatchMouseEvent", {
+            type: { down: "mousePressed", move: "mouseMoved", up: "mouseReleased" }[type],
+            x: box.x + dx,
+            y: box.y,
+            button: "left",
+            buttons: type === "up" ? 0 : 1,
+            clickCount: 1,
+          });
+    await finger("down", 240);
+    for (let i = 1; i <= 8; i++) {
+      await finger("move", 240 - (140 * i) / 8);
+      await sleep(30);
+    }
+    const mid = await offset();
+    assert(mid < -80 && mid > -220, `scroll track follows horizontal drag: ${mid}`);
+    await finger("up", 100);
+    await waitText(cdp, "scroll-status", "Chapter 2 of 3");
+    await rests(-w);
+    // Pull right past Chapter 1 edge under Apple -> rubber-band resists asymptotically and rebounds.
+    await click(cdp, "scroll-prev");
+    await rests(0);
+    await finger("down", 60);
+    for (let i = 1; i <= 6; i++) {
+      await finger("move", 60 + (140 * i) / 6);
+      await sleep(20);
+    }
+    const pulled = await offset();
+    assert(pulled > 20 && pulled < 120, `Apple rubber-bands past leading edge: ${pulled}`);
+    await finger("up", 200);
+    await rests(0);
+    // Mid-flight interruption: launch spring to Chapter 2, catch genuinely mid-flight after pan
+    // engages, and reverse back to Chapter 1.
+    await click(cdp, "scroll-next");
+    await cdp.eval(`new Promise((resolve, reject) => {
+      const deadline = performance.now() + 2000;
+      const step = () => {
+        const x = ${byId("scroll-track")}.getBoundingClientRect().left - ${byId("scroll-viewport")}.getBoundingClientRect().left;
+        if (x < -10 && x > -(${w}) + 10) return resolve(x);
+        if (performance.now() > deadline) return reject(new Error("spring never entered mid-flight: " + x));
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    })`);
+    await finger("down", 120);
+    await finger("move", 136);
+    const caught = await offset();
+    assert(caught < -5 && caught > -w + 25, `caught genuinely mid-flight after pan engage: ${caught} (w=${w})`);
+    for (let i = 1; i <= 4; i++) {
+      await finger("move", 136 + (80 * i) / 4);
+      await sleep(20);
+    }
+    await finger("up", 216);
+    await waitText(cdp, "scroll-status", "Chapter 1 of 3");
+    await rests(0);
+    // OS prefers-reduced-motion: reduce snaps both Pull edge and chapter spring jumps immediately.
+    await media(cdp, cdp.scheme, "reduce");
+    await sleep(120);
+    await click(cdp, "scroll-pull-edge");
+    await waitText(cdp, "scroll-status", "Chapter 1 of 3 · rubber-band · wheel");
+    await rests(0);
+    await click(cdp, "scroll-next");
+    await sleep(32);
+    const snappedOs = await offset();
+    assert(Math.abs(snappedOs + w) < 2, `OS reduced-motion snaps chapter spring immediately: ${snappedOs}`);
+    await click(cdp, "scroll-prev");
+    await rests(0);
+    await media(cdp, cdp.scheme, "no-preference");
+    await sleep(120);
+    // Workbench Reduce motion switch also drives MotionValues::global() and survives OS dark/light flips.
+    const hasWorkbench = await cdp.eval(`(${byId("docs-workbench-toggle")}?.getBoundingClientRect().width || 0) > 0`);
+    if (hasWorkbench) {
+      const closeWorkbench = async () => {
+        await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+        await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+        await cdp.waitFor(`!${byId("docs-workbench-reduced-motion")}`, 3000, "workbench popover closes");
+      };
+      await click(cdp, "docs-workbench-toggle");
+      await cdp.waitFor(`!!${byId("docs-workbench-reduced-motion")}`, 3000, "workbench popover opens");
+      await click(cdp, "docs-workbench-reduced-motion");
+      await sleep(60);
+      await closeWorkbench();
+      const altScheme = cdp.scheme === "dark" ? "light" : "dark";
+      await media(cdp, altScheme, "no-preference");
+      await sleep(120);
+      await click(cdp, "scroll-next");
+      await sleep(32);
+      const snappedWb = await offset();
+      assert(Math.abs(snappedWb + w) < 2, `Workbench reduced-motion snaps spring and survives OS scheme flip: ${snappedWb}`);
+      await click(cdp, "scroll-prev");
+      await rests(0);
+      await media(cdp, cdp.scheme, "no-preference");
+      await sleep(80);
+      await click(cdp, "docs-workbench-toggle");
+      await cdp.waitFor(`!!${byId("docs-workbench-reduced-motion")}`, 3000, "workbench reopens");
+      await click(cdp, "docs-workbench-reduced-motion");
+      await closeWorkbench();
+    }
+  },
   "document-extract": async (cdp, shot) => {
     const field = `${byId("pg-mod-document-extract-root")}.querySelector("input")`;
     const search = async (text) => {

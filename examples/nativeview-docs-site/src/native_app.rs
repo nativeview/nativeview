@@ -29,6 +29,8 @@ pub struct DocsSiteModule {
     /// Pure-spec host state; theme and clipboard sync live via `NV_IFACE_DIRECT_HOST = 6`.
     host: DocsHost,
     app: ReactiveRuntimeApp,
+    motion_hooks_installed: bool,
+    synced_reduced_motion: Option<bool>,
     last_state_buf: Vec<u8>,
 }
 
@@ -46,8 +48,37 @@ impl DocsSiteModule {
             viewport,
             host,
             app,
+            motion_hooks_installed: false,
+            synced_reduced_motion: None,
             last_state_buf: Vec::new(),
         }
+    }
+
+    fn sync_reduced_motion_fields(
+        host: &DocsHost,
+        motion_hooks_installed: bool,
+        synced: &mut Option<bool>,
+    ) {
+        if !motion_hooks_installed {
+            return;
+        }
+        let Some(reduced) = host.state_handle().read_with(|s| s.reduced_motion) else {
+            return;
+        };
+        if *synced != Some(reduced) {
+            *synced = Some(reduced);
+            nativeview_motion::MotionValues::global().set_preference(
+                nativeview_motion::MotionPreference::from_reduced_motion(reduced),
+            );
+        }
+    }
+
+    fn sync_reduced_motion(&mut self) {
+        Self::sync_reduced_motion_fields(
+            &self.host,
+            self.motion_hooks_installed,
+            &mut self.synced_reduced_motion,
+        );
     }
 
     pub fn surface(&self) -> &ReactiveSurface {
@@ -79,11 +110,24 @@ impl NvApp for DocsSiteModule {
     }
 
     fn render(&mut self, frame_id: FrameId) -> &[u8] {
-        self.app.surface_mut().render_nv02_slice(frame_id)
+        Self::sync_reduced_motion_fields(
+            &self.host,
+            self.motion_hooks_installed,
+            &mut self.synced_reduced_motion,
+        );
+        let slice = self.app.surface_mut().render_nv02_slice(frame_id);
+        Self::sync_reduced_motion_fields(
+            &self.host,
+            self.motion_hooks_installed,
+            &mut self.synced_reduced_motion,
+        );
+        slice
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        self.app.dispatch_events(events)
+        let dirty = self.app.dispatch_events(events);
+        self.sync_reduced_motion();
+        dirty
     }
 
     fn take_close_request(&mut self) -> bool {
@@ -116,6 +160,8 @@ impl NvApp for DocsSiteModule {
     fn install_tick_hooks(&mut self, hooks: &mut TickHookRegistrar<'_>) {
         let _ =
             nativeview_motion::install_tick_hooks(hooks, nativeview_motion::MotionValues::global());
+        self.motion_hooks_installed = true;
+        self.sync_reduced_motion();
     }
 
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
@@ -196,10 +242,14 @@ impl NvApp for DocsSiteModule {
     }
 
     fn set_color_scheme(&mut self, scheme: ColorScheme) -> bool {
-        self.host.publish_theme(ThemeSnapshot {
-            color_scheme: Some(scheme),
-            ..ThemeSnapshot::default()
-        });
+        let mut snapshot = self
+            .host
+            .services()
+            .system_env()
+            .and_then(|s| s.theme_snapshot().ok())
+            .unwrap_or_default();
+        snapshot.color_scheme = Some(scheme);
+        self.host.publish_theme(snapshot);
         true
     }
 
@@ -386,5 +436,28 @@ mod tests {
             !committed_stale,
             "native set_props(\"language\", ...) must advance entity_search_gen and reject stale async commits"
         );
+    }
+
+    #[test]
+    fn native_set_color_scheme_preserves_reduced_motion_and_font_scale() {
+        let mut module = DocsSiteModule::with_host(SurfaceId::ROOT, DocsHost::native());
+        let _ = module.render(FrameId(1));
+        module.host().publish_theme(ThemeSnapshot {
+            color_scheme: Some(ColorScheme::Dark),
+            reduced_motion: true,
+            font_scale_x1000: 1250,
+            ..ThemeSnapshot::default()
+        });
+        let _ = module.render(FrameId(2));
+        assert!(module.set_color_scheme(ColorScheme::Light));
+        let _ = module.render(FrameId(3));
+
+        let (reduced, scale) = module
+            .host()
+            .state_handle()
+            .read_with(|s| (s.reduced_motion, s.text_scale))
+            .expect("mounted state");
+        assert!(reduced, "color scheme switch must preserve reduced_motion");
+        assert!((scale - 1.25).abs() < 0.01, "color scheme switch must preserve font scale: {scale}");
     }
 }

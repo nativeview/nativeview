@@ -57,7 +57,6 @@ fn no_page_shows_a_component_tag_as_text() {
 const MODULES_WITHOUT_A_DEMO: &[&str] = &[
     "app-lifecycle",
     "app-scene",
-    "assets",
     "audio",
     "desktop-menu",
     "drag-out",
@@ -67,14 +66,11 @@ const MODULES_WITHOUT_A_DEMO: &[&str] = &[
     "location",
     "native-component",
     "print",
-    "scroll-physics",
     "secure-store",
     "sensors",
     "splash",
-    "tv",
     "updater",
     "web-auth",
-    "web-element",
     "widgets",
 ];
 
@@ -249,4 +245,90 @@ fn island_comment_region_stamps_attributes_and_defers_reset_while_paused() {
     assert_eq!(h.text_of("island-badge"), "Awake");
     h.press("pg-mod-island-wake-option-load");
     assert_eq!(h.text_of("island-badge"), "Awake");
+}
+
+#[test]
+fn web_element_uptime_bar_emits_custom_tag_classes_and_attributes() {
+    let html = ssr("/docs/modules/web-element");
+    assert!(html.contains("<nv-uptime-bar"), "SSR should emit custom element tag");
+    assert!(html.contains("status=\"operational\""), "SSR should emit initial status attr");
+    assert!(html.contains("region=\"Frankfurt\""), "SSR should emit initial region attr");
+    let mut h = InteractiveHarness::mount("/docs/modules/web-element");
+    assert!(h.text_of("uptime-summary").contains("Frankfurt · Operational (18 ms)"));
+    h.press("uptime-set-warn");
+    assert!(h.text_of("uptime-summary").contains("Degraded — Elevated queue wait"));
+    h.press("pg-mod-web-element-region-option-tokyo");
+    assert!(h.text_of("uptime-summary").contains("Tokyo · Degraded"));
+    h.press("uptime-set-down");
+    assert!(h.text_of("uptime-summary").contains("Edge node unreachable"));
+    h.press("uptime-set-ok");
+    assert!(h.text_of("uptime-summary").contains("Tokyo · Operational (42 ms)"));
+}
+
+#[test]
+fn assets_browser_resolves_photos_encodes_spaces_and_blocks_traversal() {
+    let html = ssr("/docs/modules/assets");
+    assert!(html.contains("asset://docs/media/lake.jpg"));
+    let prefixed = render_nv_docs_ssr(
+        "/docs/modules/assets",
+        "/native-view-engine",
+        DocsViewport::desktop_default(),
+    )
+    .expect("prefixed SSR")
+    .html;
+    assert!(prefixed.contains("/native-view-engine/assets/docs/media/lake.jpg"));
+    let mut h = InteractiveHarness::mount("/docs/modules/assets");
+    assert!(h.text_of("asset-resolved").contains("docs/media/lake.jpg"));
+    h.press("asset-pick-dunes");
+    assert!(h.text_of("asset-resolved").contains("docs/media/dunes.jpg"));
+    h.press("asset-pick-night");
+    assert!(h.text_of("asset-resolved").contains("docs/media/night.jpg"));
+    h.press("asset-pick-spaces");
+    assert!(h.text_of("asset-resolved").contains("lake%20view.jpg"));
+    h.press("asset-pick-escape");
+    assert!(h.text_of("asset-resolved").contains("PathTraversal"));
+}
+
+#[test]
+fn tv_cinema_shelf_moves_spatial_focus_and_preserves_row_memory() {
+    let html = ssr("/docs/modules/tv");
+    assert!(html.contains("role=\"listbox\""));
+    assert!(html.contains("aria-activedescendant=\"tv-card-1\""));
+    let mut h = InteractiveHarness::mount("/docs/modules/tv");
+    assert!(h.text_of("tv-status").contains("Alpine Rail"));
+    h.press("tv-dpad-right");
+    h.press("tv-dpad-right");
+    assert!(h.text_of("tv-status").contains("Glass City"));
+    h.press("tv-dpad-down");
+    h.press("tv-dpad-left");
+    assert!(h.text_of("tv-status").contains("Solaris Lab"));
+    // Returning to row 1 restores Glass City via SpatialFocusGroupId LRU memory.
+    h.press("tv-dpad-up");
+    assert!(h.text_of("tv-status").contains("Glass City"));
+    h.press("tv-dpad-select");
+    assert!(h.text_of("tv-status").contains("Playing Glass City"));
+    // Navigating while playing exits playback cleanly so focus and status never desync.
+    h.press("tv-dpad-left");
+    assert!(h.text_of("tv-status").contains("Focused: Night Harbor"));
+}
+
+#[test]
+fn scroll_physics_strip_compares_rubber_band_and_hard_clamp_presets() {
+    let html = ssr("/docs/modules/scroll-physics");
+    assert!(html.contains("01 · Morning"));
+    let mut h = InteractiveHarness::mount("/docs/modules/scroll-physics");
+    assert!(h.text_of("scroll-status").contains("Chapter 1 of 3 · rubber-band"));
+    h.press("scroll-pull-edge");
+    assert!(h.text_of("scroll-status").contains("stretched"));
+    // Switching directly to Windows clears stale Apple stretch text immediately.
+    h.press("pg-mod-scroll-physics-profile-option-windows");
+    assert!(h.text_of("scroll-status").contains("hard clamp"));
+    assert!(!h.text_of("scroll-status").contains("stretched"));
+    // Chapter 3 trailing-edge pull under Apple stays on Chapter 3 instead of jumping to Chapter 1.
+    h.press("pg-mod-scroll-physics-profile-option-apple");
+    h.press("scroll-next");
+    h.press("scroll-next");
+    assert!(h.text_of("scroll-status").contains("Chapter 3 of 3"));
+    h.press("scroll-pull-edge");
+    assert!(h.text_of("scroll-status").contains("Chapter 3 of 3 · rubber-band stretched"));
 }

@@ -124,6 +124,7 @@ struct DocsWebSession {
     persisted_mode: ThemeMode,
     persisted_language: DocsLanguage,
     rendered_dark_mode: bool,
+    synced_reduced_motion: Option<bool>,
     hydration_report: HydrationReport,
     host: Rc<DocsHost>,
     waker: Waker,
@@ -131,11 +132,28 @@ struct DocsWebSession {
 }
 
 impl DocsWebSession {
+    /// Mirrors the effective `DocsState::reduced_motion` (OS `prefers-reduced-motion` + Workbench
+    /// override) into `MotionValues::global()` only when it changes, so unrelated dark-mode flips
+    /// or per-stage reduced-motion overrides are never clobbered.
+    fn sync_reduced_motion(&mut self) {
+        let Some(reduced) = self.host.state_handle().read_with(|s| s.reduced_motion) else {
+            return;
+        };
+        if self.synced_reduced_motion != Some(reduced) {
+            self.synced_reduced_motion = Some(reduced);
+            nativeview_motion::MotionValues::global().set_preference(
+                nativeview_motion::MotionPreference::from_reduced_motion(reduced),
+            );
+        }
+    }
+
     fn render_next_frame(&mut self) -> Result<(), String> {
+        self.sync_reduced_motion();
         self.frame_id = self.frame_id.next();
         self.app
             .commit_to(self.frame_id, &mut self.backend)
             .map_err(|e| format!("WebBackend commit_to failed: {e}"))?;
+        self.sync_reduced_motion();
         self.sync_tick_demand();
         Ok(())
     }
@@ -527,6 +545,7 @@ pub fn hydrate_docs_app(
         persisted_mode,
         persisted_language,
         rendered_dark_mode: host.theme().is_dark(),
+        synced_reduced_motion: None,
         hydration_report: HydrationReport::default(),
         host: Rc::clone(&host),
         waker,

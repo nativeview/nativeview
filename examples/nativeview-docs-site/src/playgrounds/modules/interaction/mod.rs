@@ -1,5 +1,6 @@
 //! Playgrounds of the modules a reader touches, types, or waits for (`accessibility`, `clipboard`,
-//! `date-text`, `gestures`, `inspector`, `island`, `shortcuts`), in the `pg_interaction` chunk.
+//! `date-text`, `gestures`, `inspector`, `island`, `scroll-physics`, `shortcuts`, `tv`), in the
+//! `pg_interaction` chunk.
 
 mod accessibility;
 mod clipboard;
@@ -7,7 +8,9 @@ mod date_text;
 mod gestures;
 mod inspector;
 mod island;
+mod scroll_physics;
 mod shortcuts;
+mod tv;
 
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 use nativeview_view::{AnyView, define_split_view};
@@ -19,6 +22,8 @@ const SHORTCUTS: u8 = 3;
 const ACCESSIBILITY: u8 = 4;
 const INSPECTOR: u8 = 5;
 const ISLAND: u8 = 6;
+const TV: u8 = 7;
+const SCROLL_PHYSICS: u8 = 8;
 
 define_split_view!(
     pg_interaction_split,
@@ -31,6 +36,8 @@ define_split_view!(
         ACCESSIBILITY => AnyView::new(accessibility::ModuleAccessibilityDemo::new()),
         INSPECTOR => AnyView::new(inspector::ModuleInspectorDemo::new()),
         ISLAND => AnyView::new(island::ModuleIslandDemo::new()),
+        TV => AnyView::new(tv::ModuleTvDemo::new()),
+        SCROLL_PHYSICS => AnyView::new(scroll_physics::ModuleScrollPhysicsDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -85,5 +92,17 @@ pub(super) fn register(reg: &mut PlaygroundRegistry) {
             .with_description("The comment card stays asleep until its trigger fires, and can pause or queue a clean reset.")
             .with_default_height(320),
         || pg_interaction_split(ISLAND),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-tv", "TV & D-Pad Navigation", tv::source())
+            .with_description("Move across the shelf with arrow keys or the D-Pad: each row remembers its last focused card inside the 5% title-safe frame.")
+            .with_default_height(340),
+        || pg_interaction_split(TV),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-scroll-physics", "Scroll Physics", scroll_physics::source())
+            .with_description("Drag between chapters or pull past the edge to compare Apple and Android rubber-banding against Windows and Linux hard clamping.")
+            .with_default_height(280),
+        || pg_interaction_split(SCROLL_PHYSICS),
     );
 }
