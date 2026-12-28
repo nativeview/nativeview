@@ -86,6 +86,61 @@ define_routes! {
         #[route("/examples/kitchen-sink", title = "NV Kitchen Sink Gallery")]
         #[view(|| island_page::ExampleIslandPage::new("kitchen-sink"))]
         KitchenSink,
+        #[route("/demos", title = "Demos", split = "docs_demos")]
+        #[view(|| crate::demos::DemosCatalogPage::new(), setup: |cx| {
+            crate::demos::setup_demos_catalog_web(cx);
+        })]
+        Demos,
+        #[route("/demos/flight-search", title = "Aligned Flight Search", split = "demo_flight_search")]
+        #[view(|| crate::demos::DemoStagePage::new("flight-search"), setup: |cx| {
+            crate::demos::setup_flight_search_web(cx);
+        })]
+        DemoFlightSearch,
+        #[route("/demos/fluid-sheet", title = "Fluid Sheet & Island", split = "demo_fluid_sheet")]
+        #[view(|| crate::demos::DemoStagePage::new("fluid-sheet"), setup: |cx| {
+            crate::demos::setup_fluid_sheet_web(cx);
+        })]
+        DemoFluidSheet,
+        #[route("/demos/shared-deck", title = "Shared-Element Deck", split = "demo_shared_deck")]
+        #[view(|| crate::demos::DemoStagePage::new("shared-deck"), setup: |cx| {
+            crate::demos::setup_shared_deck_web(cx);
+        })]
+        DemoSharedDeck,
+        #[route("/demos/tactile-dial", title = "Tactile Elastic Dial", split = "demo_tactile_dial")]
+        #[view(|| crate::demos::DemoStagePage::new("tactile-dial"), setup: |cx| {
+            crate::demos::setup_tactile_dial_web(cx);
+        })]
+        DemoTactileDial,
+        #[route("/demos/shader-field", title = "Interactive Shader Field", split = "demo_shader_field")]
+        #[view(|| crate::demos::DemoStagePage::new("shader-field"), setup: |cx| {
+            crate::demos::setup_shader_field_web(cx);
+        })]
+        DemoShaderField,
+        #[route("/demos/rolling-otp", title = "Rolling OTP Input", split = "demo_rolling_otp")]
+        #[view(|| crate::demos::DemoStagePage::new("rolling-otp"), setup: |cx| {
+            crate::demos::setup_rolling_otp_web(cx);
+        })]
+        DemoRollingOtp,
+        #[route("/demos/tactile-controls", title = "Tactile Hardware Controls", split = "demo_tactile_controls")]
+        #[view(|| crate::demos::DemoStagePage::new("tactile-controls"), setup: |cx| {
+            crate::demos::setup_tactile_controls_web(cx);
+        })]
+        DemoTactileControls,
+        #[route("/demos/motion-catalog", title = "Motion Catalog", split = "demo_motion_catalog")]
+        #[view(|| crate::demos::DemoStagePage::new("motion-catalog"), setup: |cx| {
+            crate::demos::setup_motion_catalog_web(cx);
+        })]
+        DemoMotionCatalog,
+        #[route("/demos/like-burst", title = "Double-Tap Like Burst", split = "demo_like_burst")]
+        #[view(|| crate::demos::DemoStagePage::new("like-burst"), setup: |cx| {
+            crate::demos::setup_like_burst_web(cx);
+        })]
+        DemoLikeBurst,
+        #[route("/demos/mobile-craft", title = "Mobile Craft", split = "demo_mobile_craft")]
+        #[view(|| crate::demos::DemoStagePage::new("mobile-craft"), setup: |cx| {
+            crate::demos::setup_mobile_craft_web(cx);
+        })]
+        DemoMobileCraft,
         #[route("/download", title = "Download Companion", split = "docs_download")]
         #[view(|| download::DownloadPage::new())]
         Download,
@@ -280,6 +335,7 @@ pub(crate) fn SiteFooter() -> impl View {
                 ("Why Native View", "/docs/getting-started/why-nativeview", false),
                 ("Companion app", "/download", false),
                 ("Examples", "/examples", false),
+                ("Demos", "/demos", false),
             ],
         ),
         (

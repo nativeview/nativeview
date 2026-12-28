@@ -33,19 +33,45 @@ fn register_web_haptics_direct_ops() {
     }
 }
 
+#[cfg_attr(not(all(target_arch = "wasm32", feature = "web")), allow(dead_code))]
+#[derive(Clone, Copy)]
+struct DemoWebSystems {
+    shader: bool,
+    glass: bool,
+    gestures: bool,
+    haptics: bool,
+}
+
+fn setup_demo_web(cx: &mut MountCx<'_>, key: &'static str, sys: DemoWebSystems) {
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    {
+        nativeview_backend_web::register_lazy_web_systems(cx, key, move |reg| {
+            if sys.shader {
+                reg.register(nativeview_shader_web::ShaderWebSystem::new());
+            }
+            if sys.glass {
+                reg.register(nativeview_glass_web::GlassWebSystem::new());
+            }
+            if sys.gestures {
+                reg.register(nativeview_gestures_web::WebGestureSystem::new());
+            }
+            if sys.haptics {
+                reg.register(nativeview_haptics_web::HapticWebSystem::new());
+            }
+        });
+        if sys.haptics {
+            register_web_haptics_direct_ops();
+        }
+    }
+    let _ = (cx, key, sys);
+}
+
 /// Registers lazy web systems required by static `/demos` gallery previews (`shader` for
 /// `shader-field` / `tactile-controls` / `mobile-craft` and `glass` for `fluid-sheet` /
 /// `shader-field` / `mobile-craft`). Kept inside the `docs_demos` split chunk so Frame-0 `/`
 /// remains slim.
 pub(crate) fn setup_demos_catalog_web(cx: &mut MountCx<'_>) {
-    #[cfg(all(target_arch = "wasm32", feature = "web"))]
-    {
-        nativeview_backend_web::register_lazy_web_systems(cx, "web:demos_catalog", |reg| {
-            reg.register(nativeview_shader_web::ShaderWebSystem::new())
-                .register(nativeview_glass_web::GlassWebSystem::new());
-        });
-    }
-    let _ = cx;
+    setup_demo_web(cx, "web:demos_catalog", DemoWebSystems { shader: true, glass: true, gestures: false, haptics: false });
 }
 
 /// Registers lazy web systems required by `flight-search` (`motion` and `text-input` are already
@@ -56,127 +82,52 @@ pub(crate) fn setup_flight_search_web(cx: &mut MountCx<'_>) {
 
 /// Registers lazy web systems required by `fluid-sheet` (`gestures`, `glass`, `haptics`).
 pub(crate) fn setup_fluid_sheet_web(cx: &mut MountCx<'_>) {
-    #[cfg(all(target_arch = "wasm32", feature = "web"))]
-    {
-        nativeview_backend_web::register_lazy_web_systems(cx, "web:demo_fluid_sheet", |reg| {
-            reg.register(nativeview_gestures_web::WebGestureSystem::new())
-                .register(nativeview_glass_web::GlassWebSystem::new())
-                .register(nativeview_haptics_web::HapticWebSystem::new());
-        });
-        register_web_haptics_direct_ops();
-    }
-    let _ = cx;
+    setup_demo_web(cx, "web:demo_fluid_sheet", DemoWebSystems { shader: false, glass: true, gestures: true, haptics: true });
 }
 
 /// Registers lazy web systems required by `shared-deck` (`gestures`, `haptics`).
 pub(crate) fn setup_shared_deck_web(cx: &mut MountCx<'_>) {
-    #[cfg(all(target_arch = "wasm32", feature = "web"))]
-    {
-        nativeview_backend_web::register_lazy_web_systems(cx, "web:demo_shared_deck", |reg| {
-            reg.register(nativeview_gestures_web::WebGestureSystem::new())
-                .register(nativeview_haptics_web::HapticWebSystem::new());
-        });
-        register_web_haptics_direct_ops();
-    }
-    let _ = cx;
+    setup_demo_web(cx, "web:demo_shared_deck", DemoWebSystems { shader: false, glass: false, gestures: true, haptics: true });
 }
 
 /// Registers lazy web systems required by `tactile-dial` (`gestures`, `haptics`).
 pub(crate) fn setup_tactile_dial_web(cx: &mut MountCx<'_>) {
-    #[cfg(all(target_arch = "wasm32", feature = "web"))]
-    {
-        nativeview_backend_web::register_lazy_web_systems(cx, "web:demo_tactile_dial", |reg| {
-            reg.register(nativeview_gestures_web::WebGestureSystem::new())
-                .register(nativeview_haptics_web::HapticWebSystem::new());
-        });
-        register_web_haptics_direct_ops();
-    }
-    let _ = cx;
+    setup_demo_web(cx, "web:demo_tactile_dial", DemoWebSystems { shader: false, glass: false, gestures: true, haptics: true });
 }
 
 /// Registers lazy web systems required by `shader-field` (`shader`, `glass`, `gestures`, `haptics`).
 pub(crate) fn setup_shader_field_web(cx: &mut MountCx<'_>) {
-    #[cfg(all(target_arch = "wasm32", feature = "web"))]
-    {
-        nativeview_backend_web::register_lazy_web_systems(cx, "web:demo_shader_field", |reg| {
-            reg.register(nativeview_shader_web::ShaderWebSystem::new())
-                .register(nativeview_glass_web::GlassWebSystem::new())
-                .register(nativeview_gestures_web::WebGestureSystem::new())
-                .register(nativeview_haptics_web::HapticWebSystem::new());
-        });
-        register_web_haptics_direct_ops();
-    }
-    let _ = cx;
+    setup_demo_web(cx, "web:demo_shader_field", DemoWebSystems { shader: true, glass: true, gestures: true, haptics: true });
 }
 
 /// Registers lazy web systems required by `rolling-otp` (`haptics`; `motion`, `text-input`, and
 /// `svg` are already mounted on the Frame-0 shell).
 pub(crate) fn setup_rolling_otp_web(cx: &mut MountCx<'_>) {
-    #[cfg(all(target_arch = "wasm32", feature = "web"))]
-    {
-        nativeview_backend_web::register_lazy_web_systems(cx, "web:demo_rolling_otp", |reg| {
-            reg.register(nativeview_haptics_web::HapticWebSystem::new());
-        });
-        register_web_haptics_direct_ops();
-    }
-    let _ = cx;
+    setup_demo_web(cx, "web:demo_rolling_otp", DemoWebSystems { shader: false, glass: false, gestures: false, haptics: true });
 }
 
 /// Registers lazy web systems required by `tactile-controls` (`shader`, `gestures`, `haptics`;
 /// `motion` is already mounted on the Frame-0 shell).
 pub(crate) fn setup_tactile_controls_web(cx: &mut MountCx<'_>) {
-    #[cfg(all(target_arch = "wasm32", feature = "web"))]
-    {
-        nativeview_backend_web::register_lazy_web_systems(cx, "web:demo_tactile_controls", |reg| {
-            reg.register(nativeview_shader_web::ShaderWebSystem::new())
-                .register(nativeview_gestures_web::WebGestureSystem::new())
-                .register(nativeview_haptics_web::HapticWebSystem::new());
-        });
-        register_web_haptics_direct_ops();
-    }
-    let _ = cx;
+    setup_demo_web(cx, "web:demo_tactile_controls", DemoWebSystems { shader: true, glass: false, gestures: true, haptics: true });
 }
 
 /// Registers lazy web systems required by `motion-catalog` (`haptics`; `motion` and `svg` are
 /// already mounted on the Frame-0 shell).
 pub(crate) fn setup_motion_catalog_web(cx: &mut MountCx<'_>) {
-    #[cfg(all(target_arch = "wasm32", feature = "web"))]
-    {
-        nativeview_backend_web::register_lazy_web_systems(cx, "web:demo_motion_catalog", |reg| {
-            reg.register(nativeview_haptics_web::HapticWebSystem::new());
-        });
-        register_web_haptics_direct_ops();
-    }
-    let _ = cx;
+    setup_demo_web(cx, "web:demo_motion_catalog", DemoWebSystems { shader: false, glass: false, gestures: false, haptics: true });
 }
 
 /// Registers lazy web systems required by `like-burst` (`gestures`, `haptics`; `motion` and `svg`
 /// are already mounted on the Frame-0 shell).
 pub(crate) fn setup_like_burst_web(cx: &mut MountCx<'_>) {
-    #[cfg(all(target_arch = "wasm32", feature = "web"))]
-    {
-        nativeview_backend_web::register_lazy_web_systems(cx, "web:demo_like_burst", |reg| {
-            reg.register(nativeview_gestures_web::WebGestureSystem::new())
-                .register(nativeview_haptics_web::HapticWebSystem::new());
-        });
-        register_web_haptics_direct_ops();
-    }
-    let _ = cx;
+    setup_demo_web(cx, "web:demo_like_burst", DemoWebSystems { shader: false, glass: false, gestures: true, haptics: true });
 }
 
 /// Registers lazy web systems required by `mobile-craft` (`shader`, `glass`, `haptics`; `motion`,
 /// `text-input`, and `svg` are already mounted on the Frame-0 shell).
 pub(crate) fn setup_mobile_craft_web(cx: &mut MountCx<'_>) {
-    #[cfg(all(target_arch = "wasm32", feature = "web"))]
-    {
-        nativeview_backend_web::register_lazy_web_systems(cx, "web:demo_mobile_craft", |reg| {
-            reg.register(nativeview_shader_web::ShaderWebSystem::new())
-                .register(nativeview_glass_web::GlassWebSystem::new())
-                .register(nativeview_haptics_web::HapticWebSystem::new());
-        });
-        register_web_haptics_direct_ops();
-    }
-    let _ = cx;
+    setup_demo_web(cx, "web:demo_mobile_craft", DemoWebSystems { shader: true, glass: true, gestures: false, haptics: true });
 }
 
 define_split_view!(

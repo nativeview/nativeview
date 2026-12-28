@@ -208,6 +208,264 @@ const demos = {
     assert(shared.title === "Jazz in the Park" && shared.url.endsWith("/jazz-in-the-park"), `shared: ${JSON.stringify(shared)}`);
     await shot("shared");
   },
+  haptics: async (cdp, shot) => {
+    const last = () => cdp.eval(`JSON.stringify(window.__buzz.at(-1))`);
+    await cdp.eval(`window.__buzz = []; Navigator.prototype.vibrate = (pattern) => !!window.__buzz.push(pattern)`);
+    const buzzes = (count, why) => cdp.waitFor(`window.__buzz.length === ${count}`, 3000, why);
+    const guests = (count) => waitText(cdp, "guests-count", count === 1 ? "1 guest" : `${count} guests`);
+    let presses = 0;
+    const press = async (button, expected) => {
+      await click(cdp, button);
+      await buzzes(++presses, `press ${presses} buzzes once`);
+      await guests(expected);
+      return last();
+    };
+    const tick = await press("guests-more", 3);
+    for (let count = 4; count <= 8; count++) assert((await press("guests-more", count)) === tick, `a tick up to ${count}`);
+    const stop = await press("guests-more", 8);
+    assert(stop !== tick, `a hard stop feels different: ${stop}`);
+    for (let count = 7; count >= 1; count--) assert((await press("guests-less", count)) === tick, `a tick down to ${count}`);
+    assert((await press("guests-less", 1)) === stop, "the same hard stop at the other end");
+    await click(cdp, "guests-book");
+    await waitText(cdp, "guests-book", "Table booked");
+    await buzzes(++presses, "the booking buzzes");
+    assert(![tick, stop].includes(await last()), "a booking has its own pattern");
+    // Tapping a limit button after booking plays the hard stop without un-booking the table.
+    assert((await press("guests-less", 1)) === stop, "limit tap stays at 1 guest");
+    await waitText(cdp, "guests-book", "Table booked");
+    await shot("booked");
+    // Desktop browsers without navigator.vibrate still update cleanly without throwing.
+    await cdp.eval(`Navigator.prototype.vibrate = undefined`);
+    await click(cdp, "guests-more");
+    await guests(2);
+    await waitText(cdp, "guests-book", "Book a table");
+    // iOS Safari overlay path: dynamic label updates must preserve `<label data-nv-decoration data-nv-haptic>`.
+    const { identifier } = await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: "window.__NV_FORCE_IOS_HAPTIC_OVERLAY = true;",
+    });
+    try {
+      await cdp.navigate(`${cdp.origin}/docs/modules/haptics/`);
+      await cdp.waitFor(`!!window.__NV_DOCS__ && !!${byId("guests-book")}`, 15000, "ios overlay reload");
+      const hasOverlay = `!!${byId("guests-book")}.querySelector('label[data-nv-decoration][data-nv-haptic]')`;
+      await cdp.waitFor(hasOverlay, 5000, "ios haptic overlay attached before booking");
+      await click(cdp, "guests-book");
+      await waitText(cdp, "guests-book", "Table booked");
+      assert(await cdp.eval(hasOverlay), "ios haptic overlay must survive button label update");
+    } finally {
+      await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    }
+  },
+  notifications: async (cdp, shot) => {
+    const { origin } = new URL(await cdp.eval(`location.href`));
+    const allow = (setting) => cdp.send("Browser.setPermission", { origin, permission: { name: "notifications" }, setting });
+    const clearShown = () =>
+      cdp.eval(`navigator.serviceWorker.getRegistration().then((reg) => reg ? reg.getNotifications().then((all) => all.forEach((n) => n.close())) : undefined)`);
+    await cdp.waitFor(`navigator.serviceWorker.getRegistration().then((reg) => !!reg?.active)`, 10000, "the worker runs");
+    await clearShown();
+    try {
+      await waitText(cdp, "tea-status", "Takes 5 seconds in this demo");
+      // Dismissed prompt (`default` -> NotDetermined) offers retry instead of blaming settings.
+      await cdp.eval(`window.__origPerm = Notification.requestPermission.bind(Notification); Notification.requestPermission = () => Promise.resolve("default");`);
+      await click(cdp, "tea-remind");
+      await waitText(cdp, "tea-status", "Allow notifications when asked to get the reminder");
+      await cdp.eval(`Notification.requestPermission = window.__origPerm;`);
+      await allow("denied");
+      await click(cdp, "tea-remind");
+      await waitText(cdp, "tea-status", "Allow notifications in the settings to get the reminder");
+      await shot("denied");
+      await allow("granted");
+      await click(cdp, "tea-remind");
+      await waitText(cdp, "tea-status", "Set. You can look at something else now.");
+      await shot("set");
+      // Re-clicking resets the timer with visible feedback; cancelling clears it cleanly.
+      await click(cdp, "tea-remind");
+      await waitText(cdp, "tea-status", "Reset for 5 seconds from now.");
+      await click(cdp, "tea-cancel");
+      await waitText(cdp, "tea-status", "Reminder cancelled.");
+      // Schedule again and verify the delivered notification's title, body, and tag.
+      await cdp.eval(`(() => {
+        window.__nvNotifSettled = false;
+        window.__nvOrigShowNotif = ServiceWorkerRegistration.prototype.showNotification;
+        ServiceWorkerRegistration.prototype.showNotification = function (...args) {
+          return window.__nvOrigShowNotif.apply(this, args).then((res) => {
+            window.__nvNotifSettled = true;
+            return res;
+          });
+        };
+      })()`);
+      await click(cdp, "tea-remind");
+      await waitText(cdp, "tea-status", "Set. You can look at something else now.");
+      const shown = `navigator.serviceWorker.getRegistration().then((reg) => reg.getNotifications()).then((all) => JSON.stringify(all.map((one) => ({ title: one.title, body: one.body, tag: one.tag }))))`;
+      assert((await cdp.eval(shown)) === "[]", "nothing before the time is up");
+      // Wait for showNotification() to resolve, then wait past Chromium's quiet window before
+      // reading getNotifications() once (polling while in flight drops undisplayed records; see UPSTREAM.md).
+      await cdp.waitFor(`window.__nvNotifSettled === true`, 8000, "showNotification settled");
+      await sleep(1600);
+      const list = JSON.parse(await cdp.eval(shown));
+      assert(
+        list.length === 1 &&
+          list[0].title === "Your tea is ready" &&
+          list[0].body === "Take the leaves out now." &&
+          list[0].tag === "tea",
+        `expected one delivered tea notification, got ${JSON.stringify(list)}`,
+      );
+    } finally {
+      await cdp.eval(`if (window.__nvOrigShowNotif) { ServiceWorkerRegistration.prototype.showNotification = window.__nvOrigShowNotif; delete window.__nvOrigShowNotif; }`).catch(() => {});
+      await clearShown().catch(() => {});
+    }
+  },
+  accessibility: async (cdp, shot) => {
+    const attr = (id, name) => cdp.eval(`${byId(id)}?.getAttribute(${JSON.stringify(name)})`);
+    const pressKey = async (key, code, vk) => {
+      const text = key === "Enter" ? "\r" : key === " " ? " " : undefined;
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: text ? "keyDown" : "rawKeyDown",
+        key,
+        code,
+        ...(text ? { text } : {}),
+        windowsVirtualKeyCode: vk,
+      });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk });
+    };
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    assert((await attr("departures-table", "aria-rowcount")) === "5", "5 rows including header");
+    assert((await attr("departures-table", "aria-colcount")) === "3", "3 columns");
+    assert((await attr("departures-filters", "aria-orientation")) === "horizontal", "horizontal radio group");
+    assert((await attr("departures-sort-minutes-cell", "aria-sort")) === "ascending", "starts sorted by leaves in");
+    assert((await attr("departures-sort-minutes-cell", "aria-rowindex")) === "1", "header rowindex 1");
+    assert((await attr("departures-sort-minutes-cell", "aria-colindex")) === "3", "minutes colindex 3");
+    assert((await attr("departures-row-0", "aria-rowindex")) === "2", "first data rowindex 2");
+    assert((await attr("departures-filter-all", "aria-posinset")) === "1" && (await attr("departures-filter-all", "aria-setsize")) === "3", "radio set position");
+    assert((await attr("departures-filter-all", "tabindex")) === "0", "active radio has tabindex 0");
+    assert((await attr("departures-filter-soon", "tabindex")) === "-1", "inactive radio has tabindex -1");
+    // WAI-ARIA RadioGroup keyboard roving focus: ArrowRight, End, Home.
+    await cdp.eval(`${byId("departures-filter-all")}.focus()`);
+    await pressKey("ArrowRight", "ArrowRight", 39);
+    await cdp.waitFor(`document.activeElement === ${byId("departures-filter-soon")}`, 3000, "ArrowRight moves focus to soon");
+    assert((await attr("departures-filter-soon", "aria-checked")) === "true", "ArrowRight selects soon");
+    assert((await attr("departures-table", "aria-rowcount")) === "4", "rowcount updates to 4");
+    await pressKey("End", "End", 35);
+    await cdp.waitFor(`document.activeElement === ${byId("departures-filter-low")}`, 3000, "End moves focus to low");
+    assert((await attr("departures-filter-low", "aria-checked")) === "true", "End selects low platforms");
+    assert((await attr("departures-table", "aria-rowcount")) === "3", "rowcount updates to 3");
+    await pressKey("Home", "Home", 36);
+    await cdp.waitFor(`document.activeElement === ${byId("departures-filter-all")}`, 3000, "Home moves focus back to all");
+    assert((await attr("departures-table", "aria-rowcount")) === "5", "rowcount restored to 5");
+    // Keyboard sort on column header button via Enter, then click to reverse.
+    await cdp.eval(`${byId("departures-sort-destination")}.focus()`);
+    await pressKey("Enter", "Enter", 13);
+    await waitText(cdp, "departures-row-0", "Hamburg Hbf");
+    assert((await attr("departures-sort-destination-cell", "aria-sort")) === "ascending", "destination ascending");
+    assert((await attr("departures-sort-minutes-cell", "aria-sort")) === "none", "previous sort cleared");
+    await click(cdp, "departures-sort-destination");
+    await waitText(cdp, "departures-row-0", "Zurich HB");
+    assert((await attr("departures-sort-destination-cell", "aria-sort")) === "descending", "destination descending");
+    await click(cdp, "departures-filter-soon");
+    await waitText(cdp, "departures-status", "3 trains");
+    assert((await attr("departures-table", "aria-rowcount")) === "4", "rowcount tracks filter");
+    assert((await attr("departures-filter-soon", "aria-checked")) === "true", "radio checked updates");
+    await shot("sorted");
+  },
+  inspector: async (cdp, shot) => {
+    const hasOverlay = `!!document.querySelector('[data-nv-inspector-host]')`;
+    const pressEscape = async () => {
+      for (const type of ["rawKeyDown", "keyUp"]) {
+        await cdp.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      }
+    };
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    assert(!(await cdp.eval(hasOverlay)), "inspector starts closed");
+    await click(cdp, "inspector-add-seat");
+    await waitText(cdp, "inspector-seats", "3 seats");
+    await click(cdp, "inspector-padding");
+    await waitText(cdp, "inspector-padding", "Compact padding");
+    await click(cdp, "inspector-toggle");
+    await cdp.waitFor(hasOverlay, 10000, "live inspector ShadowRoot overlay mounts");
+    await waitText(cdp, "inspector-toggle", "Close inspector");
+    // Pin the stacking-context badge to exit picker mode and verify live box-model geometry.
+    await click(cdp, "inspector-badge");
+    await cdp.waitFor(
+      `(() => {
+        const sr = document.querySelector('[data-nv-inspector-host]')?.shadowRoot;
+        const nid = sr?.querySelector('[data-role="box-model"]')?.getAttribute("data-node-id");
+        if (!nid) return false;
+        const target = document.querySelector('[data-nv-id="' + nid + '"]');
+        return !!target && ${byId("inspector-badge")}.contains(target);
+      })()`,
+      3000,
+      "box-model pins a node inside inspector-badge",
+    );
+    // Enable SC badges from the ShadowRoot HUD -> confirms our z_index(2) badge renders `SC z=2`.
+    await cdp.eval(`document.querySelector('[data-nv-inspector-host]')?.shadowRoot?.querySelector('[data-flag="sc"]')?.click()`);
+    await cdp.waitFor(
+      `[...(document.querySelector('[data-nv-inspector-host]')?.shadowRoot?.querySelectorAll('[data-role="sc-layer"] .sc[data-active="1"]') || [])].some((el) => (el.textContent || "").includes("z=2"))`,
+      3000,
+      "active stacking-context badge shows SC z=2",
+    );
+    await shot("inspecting");
+    // First Escape unpins the box model; second Escape closes the inspector and syncs the button.
+    await pressEscape();
+    await cdp.waitFor(
+      `!document.querySelector('[data-nv-inspector-host]')?.shadowRoot?.querySelector('[data-role="box-model"]')?.getAttribute("data-node-id")`,
+      3000,
+      "first Escape unpins box model",
+    );
+    assert(await cdp.eval(hasOverlay), "inspector stays open after unpinning");
+    await pressEscape();
+    await cdp.waitFor(`!(${hasOverlay})`, 5000, "second Escape closes inspector overlay");
+    await waitText(cdp, "inspector-toggle", "Inspect this card");
+    // Re-open and close via the ShadowRoot HUD × button -> demo toggle button stays synced.
+    await click(cdp, "inspector-toggle");
+    await cdp.waitFor(hasOverlay, 5000, "inspector re-opens cleanly");
+    await waitText(cdp, "inspector-toggle", "Close inspector");
+    await cdp.eval(`document.querySelector('[data-nv-inspector-host]')?.shadowRoot?.querySelector('[data-flag="close"]')?.click()`);
+    await cdp.waitFor(`!(${hasOverlay})`, 5000, "HUD close button unmounts overlay");
+    await waitText(cdp, "inspector-toggle", "Inspect this card");
+  },
+  island: async (cdp, shot) => {
+    const attr = (id, name) => cdp.eval(`${byId(id)}?.getAttribute(${JSON.stringify(name)})`);
+    assert((await attr("island-region", "data-nv-island")) === "demo-comments-1", "initial island id");
+    assert((await attr("island-region", "data-nv-hydrate")) === "interaction", "interaction directive");
+    assert((await attr("island-region", "data-nv-hydrated")) === null, "starts asleep");
+    await waitText(cdp, "island-badge", "Sleeping");
+    // Pausing while sleeping disarms the watcher and disables the action button.
+    await click(cdp, "island-pause");
+    await waitText(cdp, "island-badge", "Paused");
+    assert(await cdp.eval(`${byId("island-helpful")}.disabled`), "helpful button disabled while paused");
+    await click(cdp, "island-region");
+    await sleep(150);
+    assert((await attr("island-region", "data-nv-hydrated")) === null, "paused sleeping card must not hydrate on tap");
+    await waitText(cdp, "island-badge", "Paused");
+    await click(cdp, "island-pause");
+    await waitText(cdp, "island-badge", "Sleeping");
+    // Tapping once resumed wakes the island and handles the button click.
+    await click(cdp, "island-helpful");
+    await cdp.waitFor(`${byId("island-region")}?.getAttribute("data-nv-hydrated") === "true"`, 3000, "region hydrates on interaction");
+    await waitText(cdp, "island-badge", "Awake");
+    await waitText(cdp, "island-helpful", "Helpful (4)");
+    await shot("awake");
+    // Direct Reset while awake remounts a fresh sleeping region.
+    await click(cdp, "island-reset");
+    await cdp.waitFor(`${byId("island-region")}?.getAttribute("data-nv-island") === "demo-comments-2" && ${byId("island-region")}?.getAttribute("data-nv-hydrated") === null`, 3000, "direct reset remounts fresh sleeping region");
+    await waitText(cdp, "island-badge", "Sleeping");
+    await waitText(cdp, "island-helpful", "Helpful (3)");
+    // Deferred Reset while paused queues remount until Resume.
+    await click(cdp, "island-pause");
+    await waitText(cdp, "island-badge", "Paused");
+    await click(cdp, "island-reset");
+    await waitText(cdp, "island-badge", "Paused (reset queued)");
+    await click(cdp, "island-pause");
+    await cdp.waitFor(`${byId("island-region")}?.getAttribute("data-nv-island") === "demo-comments-3" && ${byId("island-region")}?.getAttribute("data-nv-hydrated") === null`, 3000, "resume remounts fresh sleeping region");
+    await waitText(cdp, "island-badge", "Sleeping");
+    await waitText(cdp, "island-helpful", "Helpful (3)");
+    // Both Idle and Load triggers hydrate automatically.
+    await click(cdp, "pg-mod-island-wake-option-idle");
+    await cdp.waitFor(`${byId("island-region")}?.getAttribute("data-nv-hydrate") === "idle" && ${byId("island-region")}?.getAttribute("data-nv-hydrated") === "true"`, 4000, "idle trigger hydrates automatically");
+    await waitText(cdp, "island-badge", "Awake");
+    await click(cdp, "pg-mod-island-wake-option-load");
+    await cdp.waitFor(`${byId("island-region")}?.getAttribute("data-nv-hydrate") === "load" && ${byId("island-region")}?.getAttribute("data-nv-hydrated") === "true"`, 3000, "load trigger hydrates automatically");
+    await waitText(cdp, "island-badge", "Awake");
+  },
   "document-extract": async (cdp, shot) => {
     const field = `${byId("pg-mod-document-extract-root")}.querySelector("input")`;
     const search = async (text) => {
@@ -570,12 +828,22 @@ const demos = {
     await sleep(1400);
   },
   glass: async (cdp, shot) => {
-    const blurred = `["glass-zoom-out", "glass-favorite", "glass-zoom-in"].filter((id) => getComputedStyle(document.querySelector('[data-testid="' + id + '"]')).backdropFilter.includes("blur"))`;
-    assert((await cdp.eval(`${blurred}.length`)) === 3, "all three buttons are made of glass");
+    const mergedCount = `["glass-zoom-out", "glass-favorite", "glass-zoom-in"].filter((id) => document.querySelector('[data-testid="' + id + '"]')?.hasAttribute("data-nv-glass-merged")).length`;
+    assert((await cdp.eval(mergedCount)) === 3, "all three buttons share the merged glass container");
+    assert(
+      await cdp.eval(`getComputedStyle(document.querySelector('[data-nv-glass-root] > [data-nv-decoration]')).backdropFilter.includes("blur")`),
+      "shared glass layer blurs the backdrop",
+    );
     await click(cdp, "glass-zoom-in");
     await click(cdp, "glass-favorite");
     await cdp.waitFor(`!${byId("glass-zoom-out")}.disabled`, 2000, "zoom out enabled");
     await shot("zoomed");
+    const layerMask = `(document.querySelector('[data-nv-glass-root] > [data-nv-decoration]')?.style.maskImage || document.querySelector('[data-nv-glass-root] > [data-nv-decoration]')?.style.webkitMaskImage || "")`;
+    assert(await cdp.eval(`${layerMask}.includes("feGaussianBlur")`), "fluid merge uses smooth-union blur mask");
+    await click(cdp, "pg-mod-glass-merge-option-sharp");
+    await cdp.waitFor(`!${layerMask}.includes("feGaussianBlur")`, 2000, "sharp merge removes smooth-union blur");
+    await click(cdp, "pg-mod-glass-merge-option-fluid");
+    await cdp.waitFor(`${layerMask}.includes("feGaussianBlur")`, 2000, "fluid merge restores smooth-union blur");
     await click(cdp, "pg-mod-glass-variant-option-clear");
     await sleep(200);
     await shot("clear");

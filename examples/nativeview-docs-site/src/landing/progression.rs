@@ -113,7 +113,7 @@ fn DevAndBenchProgressionInner() -> impl View {
                                             Progress::new()
                                                 .value(l2_plus_count as f32)
                                                 .total(tracked_dirs.max(1) as f32)
-                                                .tint(move || Some(state.theme().status.accent.solid))
+                                                .tint(move || Some(nativeview_ui::accent_indicator(&state.theme())))
                                                 .accessibility_label("Working core package readiness"),
                                         ),
                                 )

@@ -19,7 +19,7 @@ use nativeview_mdx::{API_MANIFEST_FILE_NAME, SEARCH_INDEX_FILE_NAME};
 use nativeview_web_delivery::manifest::resolve_asset_url;
 
 use crate::api_pages::{
-    ApiPageInputs, ApiPagesStamp, api_crate_for_public_route, collect_api_ssr_routes,
+    ApiPageInputs, ApiPagesStamp, CrateShardCache, collect_api_ssr_routes,
     emit_api_routes_parallel, load_optional_api_index, remove_api_pages,
 };
 use crate::check::validate_content_dir_with_api;
@@ -37,8 +37,8 @@ use crate::machine_readable::{
 };
 use crate::readme_svgs::emit_readme_svgs;
 use crate::ssg_assets::{
-    emit_ssg_pages_and_datasets, resolve_target_dir, stage_demo_media, stage_history_data,
-    stage_web_fonts,
+    attach_stored_code_refs, emit_ssg_pages_and_datasets, resolve_target_dir, stage_demo_media,
+    stage_history_data, stage_web_fonts,
 };
 use crate::wasm_bundle::{DocsWebEngine, build_wasm_hydration_bundle, wasm_manifest_stamp};
 
@@ -151,7 +151,11 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         .map_err(|e| format!("failed to write {SEARCH_INDEX_FILE_NAME}: {e}"))?;
 
     let api_ref = api_index.as_ref().map(|(idx, _)| idx);
-    let ssg_assets = emit_ssg_pages_and_datasets(&opts.out, &site, api_ref.map(Arc::as_ref))?;
+    // Hydrate prose pages symmetrically with the exact slim manifest (`api-manifest.nv-api`) and
+    // per-page `StoredCodeRefs` (including stdlib links even without `--api-index`) that the
+    // browser receives before Frame 0 hydration.
+    let ssr_docs_site = attach_stored_code_refs(&site, api_ref.map(Arc::as_ref));
+    let ssg_assets = emit_ssg_pages_and_datasets(&opts.out, &ssr_docs_site)?;
     println!(
         "  SSG data: {} ({:.1} KiB) + {} pages ({:.1} KiB) | progress {:.1} KiB | benchmarks {:.1} KiB",
         ssg_assets.nav_manifest_rel,
@@ -310,18 +314,9 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                 (build_head(&preloads), scripts, mode)
             };
         let (html_len, css_len) = write_ssr_document(
-            &ssr_out,
-            &head,
-            &opts.out,
-            meta.route,
-            &base_path,
-            &site_root,
-            meta.title,
-            Some(meta.description),
-            &page_head_chrome,
-            page_body_scripts.as_deref(),
-            hydration_mode,
-            Some(&external_ssr_css),
+            &ssr_out, &head, &opts.out, meta.route, &base_path, &site_root,
+            &site_cfg, None, meta.title, Some(meta.description), &page_head_chrome,
+            page_body_scripts.as_deref(), hydration_mode, Some(&external_ssr_css),
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
@@ -329,14 +324,21 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     }
 
     let docs_backend = nativeview_docs_site::ssr::new_docs_web_backend(None);
-    for page in &site.pages {
+    let slim_api_arc = api_ref.map(|idx| Arc::new(idx.slim_projection()));
+    let emitted_docs_routes: std::collections::BTreeSet<String> = ssr_docs_site
+        .pages
+        .iter()
+        .map(|p| site_cfg.docs_route_for_content(&p.route).as_str().to_owned())
+        .chain(api_routes.iter().map(|(r, _, _)| r.clone()))
+        .collect();
+    for page in &ssr_docs_site.pages {
         let public_route = site_cfg.docs_route_for_content(&page.route);
         let page_title = format!("{} — Native View Engine", page.title);
         let desc = (!page.description.is_empty()).then_some(page.description.as_str());
         let (ssr_out, head, mounted_chunks) = nativeview_docs_site::ssr::render_docs_ssr_with_chunks(
             &docs_backend,
-            &site,
-            api_ref,
+            &ssr_docs_site,
+            slim_api_arc.as_ref(),
             public_route.as_str(),
             &base_path,
             DocsViewport::desktop_default(),
@@ -359,18 +361,9 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             has_playground,
         );
         let (html_len, css_len) = write_ssr_document(
-            &ssr_out,
-            &head,
-            &opts.out,
-            public_route.as_str(),
-            &base_path,
-            &site_root,
-            &page_title,
-            desc,
-            &page_head,
-            Some(page_scripts.as_str()),
-            SsrHydrationMode::IslandsOnly,
-            Some(&external_ssr_css),
+            &ssr_out, &head, &opts.out, public_route.as_str(), &base_path, &site_root,
+            &site_cfg, Some(&emitted_docs_routes), &page_title, desc, &page_head,
+            Some(page_scripts.as_str()), SsrHydrationMode::IslandsOnly, Some(&external_ssr_css),
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
@@ -384,30 +377,32 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
 
     if !api_cached {
         let t_api = Instant::now();
+        let shard_cache = match (slim_api_arc.as_ref(), api_ref) {
+            (Some(slim), Some(full)) => Some(CrateShardCache::new(full, Arc::clone(slim))),
+            _ => None,
+        };
         let (api_count, api_html, api_css) = emit_api_routes_parallel(
             &api_routes,
             || nativeview_docs_site::ssr::new_docs_web_backend(None),
             |worker_backend, public_route, title, desc| {
                 let shard_crate = api_ref.and_then(|_| {
-                    api_crate_for_public_route(public_route, nativeview_docs_site::DOCS_ROUTE_PREFIX)
+                    nativeview_docs::api_crate_for_public_route(&site_cfg, public_route)
                 });
+                let api_for_route = match (shard_crate, shard_cache.as_ref(), slim_api_arc.as_ref()) {
+                    (Some(crate_name), Some(cache), _) => Some(cache.for_crate(crate_name)?),
+                    (None, _, Some(slim)) => Some(Arc::clone(slim)),
+                    _ => api_ref.cloned(),
+                };
                 let (ssr_out, head, mounted_chunks) =
                     nativeview_docs_site::ssr::render_docs_ssr_with_chunks(
-                        worker_backend,
-                        &site,
-                        api_ref,
-                        public_route,
-                        &base_path,
-                        DocsViewport::desktop_default(),
+                        worker_backend, &site, api_for_route.as_ref(),
+                        public_route, &base_path, DocsViewport::desktop_default(),
                     )?;
                 let preloads = RoutePreloads {
                     initial_chunks: &mounted_chunks,
                     nav_manifest: Some(&ssg_assets.nav_manifest_rel),
-                    initial_page: None,
-                    progress_data: None,
-                    benchmarks_data: None,
-                    has_api_index: api_ref.is_some(),
-                    api_crate_shard: shard_crate,
+                    initial_page: None, progress_data: None, benchmarks_data: None,
+                    has_api_index: api_ref.is_some(), api_crate_shard: shard_crate,
                 };
                 let page_head = build_head(&preloads);
                 let page_scripts = build_scripts(&preloads);
@@ -417,18 +412,9 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                     SsrHydrationMode::Static
                 };
                 write_ssr_document(
-                    &ssr_out,
-                    &head,
-                    &opts.out,
-                    public_route,
-                    &base_path,
-                    &site_root,
-                    title,
-                    desc,
-                    &page_head,
-                    page_scripts.as_deref(),
-                    api_mode,
-                    Some(&external_ssr_css),
+                    &ssr_out, &head, &opts.out, public_route, &base_path, &site_root,
+                    &site_cfg, Some(&emitted_docs_routes), title, desc, &page_head,
+                    page_scripts.as_deref(), api_mode, Some(&external_ssr_css),
                 )
             },
         )?;
@@ -450,9 +436,10 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let corpus = DocsCorpus::new(&site, &site_cfg, &site_root, api_ref.map(Arc::as_ref));
     let machine = emit_machine_readable(&opts.out, &corpus)?;
     println!(
-        "  Phase [machine-readable]: {} .md pages, {} modules, llms-full.txt {:.1} KiB ({:.1}s)",
+        "  Phase [machine-readable]: {} .md pages, {} modules, {} demos, llms-full.txt {:.1} KiB ({:.1}s)",
         machine.markdown_pages,
         machine.modules,
+        machine.demos,
         machine.llms_full_bytes as f64 / 1024.0,
         t_md.elapsed().as_secs_f64()
     );
@@ -512,17 +499,20 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         svgs.len() + doc_svgs.len(),
         t_svgs.elapsed().as_secs_f64()
     );
-    let t_bento = Instant::now();
-    let bento_assets = crate::bento_export::emit_bento_assets(&opts.out, None)?;
-    for (name, bytes) in &bento_assets {
-        let kind = if name.ends_with(".svg") { "SVG" } else { "PNG" };
-        println!("  {kind}: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let t_bento = Instant::now();
+        let bento_assets = crate::bento_export::emit_bento_assets(&opts.out, None)?;
+        for (name, bytes) in &bento_assets {
+            let kind = if name.ends_with(".svg") { "SVG" } else { "PNG" };
+            println!("  {kind}: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
+        }
+        println!(
+            "  Phase [bento assets]: {} files ({:.1}s)",
+            bento_assets.len(),
+            t_bento.elapsed().as_secs_f64()
+        );
     }
-    println!(
-        "  Phase [bento assets]: {} files ({:.1}s)",
-        bento_assets.len(),
-        t_bento.elapsed().as_secs_f64()
-    );
 
     let summary = BuildSummary {
         pages_emitted,
@@ -548,6 +538,8 @@ fn write_ssr_document(
     public_route: &str,
     base_path: &str,
     site_root: &str,
+    site_cfg: &nativeview_docs::DocsSiteConfig,
+    emitted_routes: Option<&std::collections::BTreeSet<String>>,
     title: &str,
     description: Option<&str>,
     head_chrome: &str,
@@ -562,6 +554,21 @@ fn write_ssr_document(
     };
 
     let canonical = canonical_url_for(site_root, public_route);
+    let (lang_code, unlocalized) = site_cfg.detect_locale_in_route(public_route);
+    let mut hreflang_tags = String::new();
+    if let Some(emitted) = emitted_routes
+        && site_cfg.content_route_for(public_route).is_some()
+    {
+        for (hl, href) in site_cfg.hreflang_alternates_for_routes(site_root, &unlocalized, |r| {
+            emitted.contains(r)
+        }) {
+            let esc_hl = escape_html_attr(&hl);
+            let esc_href = escape_html_attr(&href);
+            hreflang_tags.push_str(&format!(
+                "<link rel=\"alternate\" hreflang=\"{esc_hl}\" href=\"{esc_href}\">"
+            ));
+        }
+    }
     let og_image = nativeview_docs_site::bento::og_bento_for_route(public_route)
         .map(|spec| bento_og_url(site_root, spec.id));
     let favicon = resolve_asset_url(base_path, "assets/docs/favicon.svg");
@@ -573,10 +580,10 @@ fn write_ssr_document(
             canonical_url: Some(canonical),
             og_image,
             favicon: Some(favicon),
-            lang: Some("en".to_string()),
+            lang: Some(lang_code),
             stylesheet_links: Vec::new(),
             external_ssr_css: external_ssr_css.cloned(),
-            head_extra: Some(format!("{head}{head_chrome}")),
+            head_extra: Some(format!("{head}{hreflang_tags}{head_chrome}")),
             body_scripts: body_scripts.map(str::to_string),
             enable_event_replay: body_scripts.is_some(),
             style_nonce: None,
@@ -587,48 +594,34 @@ fn write_ssr_document(
 
     let out_file = route_output_path(out_dir, public_route);
     if let Some(parent) = out_file.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+        fs::create_dir_all(parent).map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
     }
-    fs::write(&out_file, &doc_html)
-        .map_err(|e| format!("failed to write {}: {e}", out_file.display()))?;
+    fs::write(&out_file, &doc_html).map_err(|e| format!("failed to write {}: {e}", out_file.display()))?;
     Ok((doc_html.len(), css_bytes))
 }
 
 fn print_build_summary(out: &Path, s: &BuildSummary, elapsed: Duration) {
     println!(
         "✓ docs build complete in {:.1}s -> {} ({} pages | examples: studio={}, kitchen-sink={})",
-        elapsed.as_secs_f64(),
-        out.display(),
-        s.pages_emitted,
-        s.examples.studio_mode,
-        s.examples.kitchen_sink_mode,
+        elapsed.as_secs_f64(), out.display(), s.pages_emitted, s.examples.studio_mode, s.examples.kitchen_sink_mode,
     );
     println!(
         "  HTML: {:.1} KiB | CSS (inlined across pages): {:.1} KiB | {SEARCH_INDEX_FILE_NAME}: {:.1} KiB",
-        s.total_html_bytes as f64 / 1024.0,
-        s.total_css_bytes as f64 / 1024.0,
-        s.search_index_bytes as f64 / 1024.0
+        s.total_html_bytes as f64 / 1024.0, s.total_css_bytes as f64 / 1024.0, s.search_index_bytes as f64 / 1024.0
     );
     if let Some(raw) = s.wasm_raw_bytes {
-        let gz = s
-            .wasm_gzip_bytes
-            .map(|b| format!(", {:.1} KiB gzip", b as f64 / 1024.0))
-            .unwrap_or_default();
-        let br = s
-            .wasm_brotli_bytes
-            .map(|b| format!(", {:.1} KiB brotli", b as f64 / 1024.0))
-            .unwrap_or_default();
-        let js = s
-            .js_brotli_bytes
-            .map(|b| format!(" | JS: {:.1} KiB brotli", b as f64 / 1024.0))
-            .unwrap_or_default();
-        println!(
-            "  WASM: {} bytes ({:.1} KiB raw{gz}{br}){js}",
-            raw,
-            raw as f64 / 1024.0,
-        );
+        let gz = s.wasm_gzip_bytes.map(|b| format!(", {:.1} KiB gzip", b as f64 / 1024.0)).unwrap_or_default();
+        let br = s.wasm_brotli_bytes.map(|b| format!(", {:.1} KiB brotli", b as f64 / 1024.0)).unwrap_or_default();
+        let js = s.js_brotli_bytes.map(|b| format!(" | JS: {:.1} KiB brotli", b as f64 / 1024.0)).unwrap_or_default();
+        println!("  WASM: {} bytes ({:.1} KiB raw{gz}{br}){js}", raw, raw as f64 / 1024.0);
     }
+}
+
+fn escape_html_attr(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn route_output_path(out_dir: &Path, route: &str) -> PathBuf {

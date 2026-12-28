@@ -92,14 +92,14 @@ pub fn SeatMap() -> impl View {
                 .iter()
                 .filter_map(|seat| scene.rects().get(seat.index as usize))
                 .map(|seat| {
-                    let color = if chosen.contains(&seat.id) {
+                    let seat_fill = if chosen.contains(&seat.id) {
                         theme.status.accent.solid
                     } else if is_taken(seat.id) {
                         theme.border.default
                     } else {
                         theme.status.success.solid
                     };
-                    (camera.world_to_screen(seat.origin), seat.size[0] * camera.zoom, color)
+                    (camera.world_to_screen(seat.origin), seat.size[0] * camera.zoom, seat_fill)
                 })
                 .collect::<Vec<DrawnSeat>>()
         }

@@ -110,13 +110,12 @@ fn read_opt_f64(r: &mut ByteReader<'_>) -> Result<Option<f64>, BenchmarksDataErr
     }
 }
 
-fn write_str(w: &mut ByteWriter, s: &str) -> Result<(), BenchmarksDataError> {
-    w.write_str(s)?;
-    Ok(())
+pub(crate) fn write_str(w: &mut ByteWriter, s: &str) -> Result<(), CodecError> {
+    w.write_str(s)
 }
 
-fn read_str(r: &mut ByteReader<'_>) -> Result<String, BenchmarksDataError> {
-    Ok(r.read_string(DEFAULT_MAX_BYTES)?)
+pub(crate) fn read_str(r: &mut ByteReader<'_>) -> Result<String, CodecError> {
+    r.read_string(DEFAULT_MAX_BYTES)
 }
 
 impl BenchmarksDataset {

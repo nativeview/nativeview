@@ -52,13 +52,7 @@ fn asset_url(base_path: &str, rel: &str) -> String {
     }
 }
 
-fn promise_then2(promise: &js_sys::Promise, on_ok: &JsValue, on_err: &JsValue) {
-    if let Ok(then_val) = js_sys::Reflect::get(promise, &JsValue::from_str("then"))
-        && let Ok(then_fn) = then_val.dyn_into::<js_sys::Function>()
-    {
-        let _ = then_fn.call2(promise, on_ok, on_err);
-    }
-}
+use super::promise_then2;
 
 fn warn(tag: &str, msg: &str) {
     web_sys::console::warn_1(&JsValue::from_str(&format!("[nativeview-docs-site {tag}] {msg}")));

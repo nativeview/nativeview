@@ -107,7 +107,7 @@ impl Stage {
 
     fn preview_session(&self) -> Option<u32> {
         let node = self.find("camera-stage-preview")?;
-        self.app.surface().store().try_row::<CameraPreviewTable>(node).map(|r| r.session_id())
+        self.app.surface().store().try_row::<CameraPreviewTable>(node).map(|r| r.session_id().0)
     }
 }
 

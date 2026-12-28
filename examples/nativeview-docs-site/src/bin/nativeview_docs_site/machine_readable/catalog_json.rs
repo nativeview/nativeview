@@ -5,6 +5,7 @@ use nativeview_mdx::{ApiCrate, ApiIndex, ApiItem};
 use serde_json::{Value, json};
 
 use super::{DocsCorpus, KEY_SYMBOLS, bento_og_url, one_line};
+use crate::document::canonical_url_for;
 
 /// Schema version of both JSON files; bump on incompatible field changes.
 pub(super) const SCHEMA_VERSION: u32 = 1;
@@ -112,4 +113,40 @@ pub(super) fn api_index_json(c: &DocsCorpus<'_>, api: &ApiIndex) -> Result<Strin
     serde_json::to_string(&doc)
         .map(|s| s + "\n")
         .map_err(|e| format!("failed to serialize api index.json: {e}"))
+}
+
+/// Structured JSON array of every interactive demo in `nativeview_demos::DEMOS`.
+pub(super) fn demos_json(c: &DocsCorpus<'_>) -> Result<String, String> {
+    let links = &c.links;
+    let demos: Vec<Value> = nativeview_demos::DEMOS
+        .iter()
+        .map(|spec| {
+            let primitives: Vec<Value> = spec
+                .primitives
+                .iter()
+                .map(|pref| {
+                    json!({
+                        "label": pref.label,
+                        "docs_route": pref.docs_route,
+                        "docs_url": canonical_url_for(links.root, pref.docs_route),
+                    })
+                })
+                .collect();
+            json!({
+                "slug": spec.slug,
+                "title": spec.title,
+                "tagline": spec.tagline,
+                "category": spec.category.label(),
+                "category_slug": spec.category.slug(),
+                "route": spec.route,
+                "url": canonical_url_for(links.root, spec.route),
+                "source_url": links.file_url(&format!("demos/{}.rs", spec.slug)),
+                "default_frame": spec.default_frame.slug(),
+                "primitives": primitives,
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&demos)
+        .map(|s| s + "\n")
+        .map_err(|e| format!("failed to serialize demos.json: {e}"))
 }

@@ -11,7 +11,6 @@ use nativeview_abi::{
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_docs::{DocsLanguage, DocsRoute, DocsViewport};
 use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp, TickHookRegistrar};
-use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
     decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot, EVENT_THEME_CHANGED,
     NV_MOD_SYSTEM_ENV_SERVICE_ID,
@@ -25,6 +24,7 @@ use crate::site::embedded_compiled_site;
 pub struct DocsSiteModule {
     surface_id: SurfaceId,
     route: String,
+    initial_anchor: Option<String>,
     viewport: DocsViewport,
     /// Pure-spec host state; theme and clipboard sync live via `NV_IFACE_DIRECT_HOST = 6`.
     host: DocsHost,
@@ -42,6 +42,7 @@ impl DocsSiteModule {
         Self {
             surface_id,
             route,
+            initial_anchor: None,
             viewport,
             host,
             app,
@@ -58,10 +59,11 @@ impl DocsSiteModule {
     }
 
     fn rebuild_surface(&mut self) {
-        let next = self.host.mount(
+        let next = self.host.mount_with_anchor(
             self.surface_id,
             embedded_compiled_site(),
             &self.route,
+            self.initial_anchor.as_deref(),
             "",
             self.viewport,
         );
@@ -152,20 +154,39 @@ impl NvApp for DocsSiteModule {
             .and_then(DocsLanguage::parse)
             && self.host.language() != lang
         {
-            self.host.restore_language(lang);
-            let _ = self.host.state_handle().write_with(|s| s.set_language(lang));
+            // Update mounted state FIRST so `DocsAppState::set_language` sees the change and
+            // invalidates any in-flight async entity search; only write the host cell directly
+            // when no mounted surface has bound yet.
+            if self
+                .host
+                .state_handle()
+                .write_with(|s| s.set_language(lang))
+                .is_none()
+            {
+                self.host.restore_language(lang);
+            }
             changed = true;
         }
-        if let Some(route) = props.get("route").and_then(|v| v.as_str()) {
-            let normalized = DocsRoute::new(route);
+        if let Some(raw_route) = props.get("route").and_then(|v| v.as_str())
+            && let Some((normalized, anchor)) = DocsRoute::from_deep_link(raw_route)
+        {
             let current = self
                 .host
                 .state_handle()
                 .active_route()
                 .unwrap_or_else(|| DocsRoute::new(&self.route));
-            if normalized != current {
+            if normalized != current || anchor.is_some() || anchor != self.initial_anchor {
                 self.route = normalized.as_str().to_owned();
-                if !self.host.state_handle().navigate(normalized) {
+                self.initial_anchor = anchor.clone();
+                let routed = if let Some(a) = anchor {
+                    self.host
+                        .state_handle()
+                        .write_with(|s| s.navigate_with_anchor(Some(normalized.clone()), Some(a)))
+                        .is_some()
+                } else {
+                    self.host.state_handle().navigate(normalized)
+                };
+                if !routed {
                     self.rebuild_surface();
                 }
                 changed = true;
@@ -288,9 +309,82 @@ impl NvApp for DocsSiteModule {
                 return;
             }
             self.route = normalized.as_str().to_owned();
+            self.initial_anchor = None;
             if !self.host.state_handle().navigate(normalized) {
                 self.rebuild_surface();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_abi::{NvMapEntry, NvStrSlice, NvValue};
+    use nativeview_docs::DocsSearchEntity;
+
+    use super::*;
+
+    fn set_str_prop(module: &mut DocsSiteModule, key: &str, value: &str) -> bool {
+        let entry = [NvMapEntry {
+            key: NvStrSlice::from_str(key),
+            value: NvValue::from_str(value),
+        }];
+        // SAFETY: `entry` slices remain valid for the duration of this synchronous call.
+        module.set_props(unsafe { NvPropsRef::from_slice(&entry) })
+    }
+
+    #[test]
+    fn cold_start_route_prop_preserves_heading_anchor_before_frame_1() {
+        let mut module = DocsSiteModule::with_host(SurfaceId::ROOT, DocsHost::native());
+        assert!(set_str_prop(&mut module, "route", "/docs/modules/camera#install"));
+
+        let _ = module.render(FrameId(1));
+
+        let (route, anchor, seq) = module
+            .host()
+            .state_handle()
+            .read_with(|s| (s.active_route.as_str().to_owned(), s.active_anchor.clone(), s.anchor_nav_seq))
+            .expect("mounted state after Frame 1");
+        assert_eq!(route, "/docs/modules/camera");
+        assert_eq!(anchor.as_deref(), Some("install"));
+        assert!(seq >= 1, "initial anchor jump must bump anchor_nav_seq");
+    }
+
+    #[test]
+    fn native_language_prop_invalidates_in_flight_async_entity_search() {
+        let mut module = DocsSiteModule::with_host(SurfaceId::ROOT, DocsHost::native());
+        let _ = module.render(FrameId(1));
+
+        // Simulate an in-flight async entity search started while on Rust.
+        let gen_before = module
+            .host()
+            .state_handle()
+            .write_with(|s| {
+                s.set_search_query("camera".to_owned());
+                let _ = s.search_context(8);
+                s.entity_search_generation()
+            })
+            .expect("mounted state");
+
+        assert!(set_str_prop(&mut module, "language", "swift"));
+        assert_eq!(module.host().language(), DocsLanguage::Swift);
+
+        let committed_stale = module
+            .host()
+            .state_handle()
+            .write_with(|s| {
+                s.commit_async_entity_hits(
+                    gen_before,
+                    vec![
+                        DocsSearchEntity::new("stale", "API", "Stale Rust hit")
+                            .with_route("/docs/modules/camera"),
+                    ],
+                )
+            })
+            .expect("mounted state");
+        assert!(
+            !committed_stale,
+            "native set_props(\"language\", ...) must advance entity_search_gen and reject stale async commits"
+        );
     }
 }

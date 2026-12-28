@@ -70,7 +70,7 @@ pub fn EmptyProjects(pattern: LocalSignal<PatternKind>, fade: LocalSignal<bool>)
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("paint_effects.rs"), "demo")
+    region(include_str!("paint.rs"), "demo")
 }
 
 #[component]

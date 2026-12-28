@@ -34,9 +34,9 @@ fn stage_pages_render_text_beside_their_live_stage() {
 
 #[test]
 fn every_module_page_names_its_crate_and_prose_pages_stay_a_reading_column() {
-    let haptics = ssr("/docs/modules/haptics");
-    assert!(haptics.contains("docs-module-crate") && haptics.contains("nativeview-haptics"));
-    assert!(!haptics.contains("docs-split-stage"), "no stage forced onto a prose page");
+    let updater = ssr("/docs/modules/updater");
+    assert!(updater.contains("docs-module-crate") && updater.contains("nativeview-updater"));
+    assert!(!updater.contains("docs-split-stage"), "no stage forced onto a prose page");
     let overview = ssr("/docs/modules");
     assert!(!overview.contains("docs-module-crate"), "the directory itself is no module page");
     let guide = ssr("/docs/guides/styling");
@@ -55,19 +55,21 @@ fn no_page_shows_a_component_tag_as_text() {
 /// Modules whose page has no live demo yet. A new module ships with one; delete a line here when
 /// its demo lands.
 const MODULES_WITHOUT_A_DEMO: &[&str] = &[
-    "accessibility",
+    "app-lifecycle",
     "app-scene",
     "assets",
+    "audio",
     "desktop-menu",
-    "haptics",
+    "drag-out",
+    "fonts",
     "http",
-    "inspector",
-    "island",
     "layout-yoga",
+    "location",
     "native-component",
-    "notifications",
+    "print",
     "scroll-physics",
     "secure-store",
+    "sensors",
     "splash",
     "tv",
     "updater",
@@ -135,4 +137,116 @@ fn sdk_language_is_chosen_once_and_follows_the_sdk_pages() {
     h.press(&format!("docs-language-option-{}", DocsLanguage::Dart.as_str()));
     assert_eq!(h.text_of("docs-page-title"), "Language SDKs");
     assert!(h.text_of("docs-language-trigger").contains("Dart"));
+}
+
+#[test]
+fn reconnect_window_stops_at_the_budget_and_can_restart() {
+    let mut h = InteractiveHarness::mount("/docs/modules/websocket");
+    for expected in ["125–250 ms", "250–500 ms", "500–1000 ms", "1000–2000 ms", "2000–4000 ms"] {
+        assert!(h.text_of("socket-delay").contains(expected));
+        h.press("socket-advance");
+    }
+    assert!(h.text_of("socket-delay").contains("No more retries"));
+    h.press("socket-reset");
+    assert!(h.text_of("socket-delay").contains("125–250 ms"));
+}
+
+#[test]
+fn haptics_table_booking_clamps_and_keeps_booking_at_limits() {
+    let mut h = InteractiveHarness::mount("/docs/modules/haptics");
+    assert_eq!(h.text_of("guests-count"), "2 guests");
+    h.press("guests-less");
+    assert_eq!(h.text_of("guests-count"), "1 guest");
+    h.press("guests-book");
+    assert_eq!(h.text_of("guests-book"), "Table booked");
+    // Pressing `-` at the 1-guest limit keeps both guest count and booking intact.
+    h.press("guests-less");
+    assert_eq!(h.text_of("guests-count"), "1 guest");
+    assert_eq!(h.text_of("guests-book"), "Table booked");
+    // Changing guest count resets the booking state and clamps at 8.
+    for expected in 2..=8 {
+        h.press("guests-more");
+        assert_eq!(h.text_of("guests-count"), format!("{expected} guests"));
+    }
+    assert_eq!(h.text_of("guests-book"), "Book a table");
+    h.press("guests-book");
+    assert_eq!(h.text_of("guests-book"), "Table booked");
+    h.press("guests-more");
+    assert_eq!(h.text_of("guests-count"), "8 guests");
+    assert_eq!(h.text_of("guests-book"), "Table booked");
+}
+
+#[test]
+fn notifications_tea_reminder_reports_unavailable_without_host_client() {
+    let mut h = InteractiveHarness::mount("/docs/modules/notifications");
+    assert_eq!(h.text_of("tea-status"), "Takes 5 seconds in this demo");
+    h.press("tea-remind");
+    assert_eq!(h.text_of("tea-status"), "Reminders do not work here");
+}
+
+#[test]
+fn accessibility_departures_emits_table_and_set_aria_and_updates_on_sort() {
+    let html = ssr("/docs/modules/accessibility");
+    for needle in [
+        "aria-rowcount=\"5\"",
+        "aria-colcount=\"3\"",
+        "aria-sort=\"ascending\"",
+        "aria-posinset=\"1\"",
+        "aria-setsize=\"3\"",
+        "aria-orientation=\"horizontal\"",
+        "aria-hidden=\"true\"",
+    ] {
+        assert!(html.contains(needle), "accessibility SSR missing {needle}");
+    }
+    let mut h = InteractiveHarness::mount("/docs/modules/accessibility");
+    assert!(h.text_of("departures-status").contains("4 trains · sorted by leaves in, ascending"));
+    h.press("departures-sort-destination");
+    assert!(h.text_of("departures-status").contains("sorted by destination, ascending"));
+    assert!(h.text_of("departures-row-0").contains("Hamburg Hbf"));
+    h.press("departures-sort-destination");
+    assert!(h.text_of("departures-status").contains("sorted by destination, descending"));
+    assert!(h.text_of("departures-row-0").contains("Zurich HB"));
+    h.press("departures-filter-soon");
+    assert!(h.text_of("departures-status").contains("3 trains"));
+    h.press("departures-filter-low");
+    assert!(h.text_of("departures-status").contains("2 trains"));
+}
+
+#[test]
+fn inspector_ticket_toggles_docs_inspector_and_padding_state() {
+    let mut h = InteractiveHarness::mount("/docs/modules/inspector");
+    assert_eq!(h.text_of("inspector-seats"), "2 seats");
+    h.press("inspector-add-seat");
+    assert_eq!(h.text_of("inspector-seats"), "3 seats");
+    assert_eq!(h.text_of("inspector-padding"), "Roomy padding");
+    h.press("inspector-padding");
+    assert_eq!(h.text_of("inspector-padding"), "Compact padding");
+    assert_eq!(h.text_of("inspector-toggle"), "Inspect this card");
+    h.press("inspector-toggle");
+    assert_eq!(h.text_of("inspector-toggle"), "Close inspector");
+    h.press("inspector-toggle");
+    assert_eq!(h.text_of("inspector-toggle"), "Inspect this card");
+}
+
+#[test]
+fn island_comment_region_stamps_attributes_and_defers_reset_while_paused() {
+    let html = ssr("/docs/modules/island");
+    assert!(html.contains("data-nv-island=\"demo-comments-1\""));
+    assert!(html.contains("data-nv-hydrate=\"interaction\""));
+    let mut h = InteractiveHarness::mount("/docs/modules/island");
+    assert_eq!(h.text_of("island-badge"), "Sleeping");
+    h.press("island-helpful");
+    assert_eq!(h.text_of("island-badge"), "Awake");
+    assert_eq!(h.text_of("island-helpful"), "Helpful (4)");
+    h.press("island-pause");
+    assert_eq!(h.text_of("island-badge"), "Paused");
+    h.press("island-reset");
+    assert_eq!(h.text_of("island-badge"), "Paused (reset queued)");
+    h.press("island-pause");
+    assert_eq!(h.text_of("island-badge"), "Sleeping");
+    assert_eq!(h.text_of("island-helpful"), "Helpful (3)");
+    h.press("pg-mod-island-wake-option-idle");
+    assert_eq!(h.text_of("island-badge"), "Awake");
+    h.press("pg-mod-island-wake-option-load");
+    assert_eq!(h.text_of("island-badge"), "Awake");
 }

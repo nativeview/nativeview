@@ -1,9 +1,12 @@
-//! Playgrounds of the modules a reader touches, types, or waits for (`clipboard`, `date-text`,
-//! `gestures`, `shortcuts`), in the `pg_interaction` chunk.
+//! Playgrounds of the modules a reader touches, types, or waits for (`accessibility`, `clipboard`,
+//! `date-text`, `gestures`, `inspector`, `island`, `shortcuts`), in the `pg_interaction` chunk.
 
+mod accessibility;
 mod clipboard;
 mod date_text;
 mod gestures;
+mod inspector;
+mod island;
 mod shortcuts;
 
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
@@ -13,6 +16,9 @@ const CLIPBOARD: u8 = 0;
 const DATE_TEXT: u8 = 1;
 const GESTURES: u8 = 2;
 const SHORTCUTS: u8 = 3;
+const ACCESSIBILITY: u8 = 4;
+const INSPECTOR: u8 = 5;
+const ISLAND: u8 = 6;
 
 define_split_view!(
     pg_interaction_split,
@@ -22,6 +28,9 @@ define_split_view!(
         DATE_TEXT => AnyView::new(date_text::ModuleDateTextDemo::new()),
         GESTURES => AnyView::new(gestures::ModuleGesturesDemo::new()),
         SHORTCUTS => AnyView::new(shortcuts::ModuleShortcutsDemo::new()),
+        ACCESSIBILITY => AnyView::new(accessibility::ModuleAccessibilityDemo::new()),
+        INSPECTOR => AnyView::new(inspector::ModuleInspectorDemo::new()),
+        ISLAND => AnyView::new(island::ModuleIslandDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -58,5 +67,23 @@ pub(super) fn register(reg: &mut PlaygroundRegistry) {
             .with_description("Click a mail, then go through the inbox with the arrow keys, archive with E, and undo.")
             .with_default_height(310),
         || pg_interaction_split(SHORTCUTS),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-accessibility", "Accessibility", accessibility::source())
+            .with_description("Sort or filter the departures board: table coordinates, sort direction, and set counts update for screen readers.")
+            .with_default_height(320),
+        || pg_interaction_split(ACCESSIBILITY),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-inspector", "Inspector", inspector::source())
+            .with_description("Turn on the live layout inspector to measure box padding, spot paint flashes, and inspect stacking layers on this ticket.")
+            .with_default_height(300),
+        || pg_interaction_split(INSPECTOR),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-island", "Island", island::source())
+            .with_description("The comment card stays asleep until its trigger fires, and can pause or queue a clean reset.")
+            .with_default_height(320),
+        || pg_interaction_split(ISLAND),
     );
 }

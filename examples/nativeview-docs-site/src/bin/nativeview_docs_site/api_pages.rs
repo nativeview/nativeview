@@ -35,18 +35,6 @@ pub(crate) fn load_optional_api_index(
     Ok(Some((Arc::new(idx), bytes)))
 }
 
-pub(crate) fn api_crate_for_public_route<'a>(
-    public_route: &'a str,
-    docs_prefix: &str,
-) -> Option<&'a str> {
-    let trimmed = public_route.trim().trim_end_matches('/');
-    let prefix = docs_prefix.trim().trim_end_matches('/');
-    let after_docs = trimmed.strip_prefix(prefix)?;
-    let after_api = after_docs.strip_prefix("/api/")?;
-    let crate_seg = after_api.split('/').next()?;
-    (!crate_seg.is_empty()).then_some(crate_seg)
-}
-
 pub(crate) fn collect_api_ssr_routes(
     api_index: Option<&ApiIndex>,
     site_cfg: &DocsSiteConfig,
@@ -59,32 +47,37 @@ pub(crate) fn collect_api_ssr_routes(
     let Some(idx) = api_index else {
         return routes;
     };
-    for krate in &idx.crates {
-        let route = site_cfg.docs_route_for_content(&krate.route());
+    // Emit each crate overview immediately followed by its own item routes so parallel workers
+    // stay localized to a single crate's shard cache entry at a time.
+    let mut seen_routes = std::collections::BTreeSet::new();
+    for (crate_idx, krate) in idx.crates.iter().enumerate() {
+        let crate_route = site_cfg.docs_route_for_content(&krate.route());
         let desc = (!krate.summary.is_empty()).then(|| krate.summary.clone());
         routes.push((
-            route.as_str().to_owned(),
+            crate_route.as_str().to_owned(),
             format!("{} — API Reference — Native View Engine", krate.name),
             desc,
         ));
-    }
-    let mut seen_routes = std::collections::BTreeSet::new();
-    for item in &idx.items {
-        let krate = &idx.crates[usize::from(item.crate_idx)];
-        let route = site_cfg.docs_route_for_content(&item.route(&krate.name));
-        if !seen_routes.insert(route.as_str().to_owned()) {
-            continue;
+        for item in idx
+            .items
+            .iter()
+            .filter(|it| usize::from(it.crate_idx) == crate_idx)
+        {
+            let route = site_cfg.docs_route_for_content(&item.route(&krate.name));
+            if !seen_routes.insert(route.as_str().to_owned()) {
+                continue;
+            }
+            let item_desc = (!item.summary.is_empty()).then(|| item.summary.clone());
+            routes.push((
+                route.as_str().to_owned(),
+                format!(
+                    "{} in {} — API — Native View Engine",
+                    item.display_name(),
+                    krate.lib_name
+                ),
+                item_desc,
+            ));
         }
-        let desc = (!item.summary.is_empty()).then(|| item.summary.clone());
-        routes.push((
-            route.as_str().to_owned(),
-            format!(
-                "{} in {} — API — Native View Engine",
-                item.display_name(),
-                krate.lib_name
-            ),
-            desc,
-        ));
     }
     routes
 }
@@ -253,6 +246,83 @@ impl ApiPagesStamp {
         }
         fs::write(&self.path, stamp)
             .map_err(|e| format!("failed to write {}: {e}", self.path.display()))
+    }
+}
+
+/// Bounded thread-safe singleflight cache of merged `(slim + analyzed Rust crate shard)`
+/// [`ApiIndex`] views.
+///
+/// Concurrent workers requesting the same uncached crate share a per-crate mutex slot so
+/// `store_shard_analysis` runs at most once per crate while keeping at most `MAX_CACHED_CRATES`
+/// merged projections resident in memory.
+pub(crate) struct CrateShardCache<'a> {
+    full: &'a ApiIndex,
+    slim: Arc<ApiIndex>,
+    state: std::sync::Mutex<ShardCacheState>,
+}
+
+struct ShardCacheState {
+    recent: std::collections::VecDeque<(String, Arc<ApiIndex>)>,
+    in_flight: std::collections::BTreeMap<String, Arc<std::sync::Mutex<Option<Arc<ApiIndex>>>>>,
+}
+
+impl<'a> CrateShardCache<'a> {
+    const MAX_CACHED_CRATES: usize = 4;
+
+    pub(crate) fn new(full: &'a ApiIndex, slim: Arc<ApiIndex>) -> Self {
+        Self {
+            full,
+            slim,
+            state: std::sync::Mutex::new(ShardCacheState {
+                recent: std::collections::VecDeque::with_capacity(Self::MAX_CACHED_CRATES),
+                in_flight: std::collections::BTreeMap::new(),
+            }),
+        }
+    }
+
+    pub(crate) fn for_crate(&self, crate_name: &str) -> Result<Arc<ApiIndex>, String> {
+        let slot = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((_, cached)) = st.recent.iter().find(|(name, _)| name == crate_name) {
+                return Ok(Arc::clone(cached));
+            }
+            Arc::clone(
+                st.in_flight
+                    .entry(crate_name.to_owned())
+                    .or_insert_with(|| Arc::new(std::sync::Mutex::new(None))),
+            )
+        };
+
+        let mut slot_guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ready) = slot_guard.as_ref() {
+            return Ok(Arc::clone(ready));
+        }
+
+        let built = match self.full.crate_by_name(crate_name) {
+            Some((idx, _)) => match self.full.crate_shard_in(idx, nativeview_mdx::ApiLanguage::Rust)
+            {
+                Some(mut shard) => {
+                    self.full.store_shard_analysis(&mut shard).map_err(|e| {
+                        format!("failed to analyze API shard {crate_name} (rust): {e}")
+                    })?;
+                    Arc::new(self.slim.merge_crate_shard(&shard))
+                }
+                None => Arc::clone(&self.slim),
+            },
+            None => Arc::clone(&self.slim),
+        };
+        *slot_guard = Some(Arc::clone(&built));
+        drop(slot_guard);
+
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.in_flight.remove(crate_name);
+        if !st.recent.iter().any(|(name, _)| name == crate_name) {
+            if st.recent.len() >= Self::MAX_CACHED_CRATES {
+                st.recent.pop_front();
+            }
+            st.recent.push_back((crate_name.to_owned(), Arc::clone(&built)));
+        }
+        Ok(built)
     }
 }
 

@@ -7,12 +7,35 @@ use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use nativeview_hash::xxh64;
 use nativeview_mdx::{
     ApiIndex, CompiledPage, CompiledSite, NAV_MANIFEST_FILE_NAME, NavManifest, NavPageMeta,
     page_asset_slug,
 };
+
+/// Attaches precomputed `StoredCodeRefs` (including stdlib links when `api_index` is `None`) to
+/// every page once so SSR and emitted `.nv-page` blobs hydrate symmetrically.
+pub(crate) fn attach_stored_code_refs(
+    site: &CompiledSite,
+    api_index: Option<&ApiIndex>,
+) -> Arc<CompiledSite> {
+    let empty_api = ApiIndex::default();
+    let ref_index = api_index.unwrap_or(&empty_api);
+    Arc::new(CompiledSite::new(
+        site.pages
+            .iter()
+            .map(|page| CompiledPage {
+                code_refs: Some(ref_index.stored_page_refs(page)),
+                ..page.clone()
+            })
+            .collect(),
+        site.nav.clone(),
+        site.prev_next.clone(),
+        (*site.search_index).clone(),
+    ))
+}
 
 /// Content-hashed binary SSG page and dataset artifacts emitted into `<out>/pages/` and `<out>/data/`.
 #[derive(Debug, Clone)]
@@ -32,10 +55,11 @@ fn short_hash12(bytes: &[u8]) -> String {
     format!("{:016x}", xxh64(bytes, 0))[..12].to_owned()
 }
 
+/// Emits `.nv-page` blobs (reusing `page.code_refs` attached by [`attach_stored_code_refs`], or
+/// falling back to stdlib-only refs if absent) together with `manifest.nv-nav` and dataset blobs.
 pub(crate) fn emit_ssg_pages_and_datasets(
     out_dir: &Path,
     site: &CompiledSite,
-    api_index: Option<&ApiIndex>,
 ) -> Result<SsgDataAssets, String> {
     let pages_dir = out_dir.join("pages");
     fs::create_dir_all(&pages_dir)
@@ -49,9 +73,14 @@ pub(crate) fn emit_ssg_pages_and_datasets(
     let mut nav_pages = Vec::with_capacity(site.pages.len());
     let mut pages_total_bytes = 0usize;
 
+    let empty_api = ApiIndex::default();
     for page in &site.pages {
         let stored = CompiledPage {
-            code_refs: api_index.map(|idx| idx.stored_page_refs(page)),
+            code_refs: Some(
+                page.code_refs
+                    .clone()
+                    .unwrap_or_else(|| empty_api.stored_page_refs(page)),
+            ),
             ..page.clone()
         };
         let bytes = stored
@@ -190,6 +219,9 @@ pub(crate) fn stage_web_fonts(repo_root: &Path, out_dir: &Path) -> Result<(), St
 
 /// Copies the files playgrounds load (`assets/media/`) to `<out>/assets/docs/media/`.
 pub(crate) fn stage_demo_media(repo_root: &Path, out_dir: &Path) -> Result<(), String> {
+    let worker = out_dir.join(nativeview_notifications_web::DEFAULT_SERVICE_WORKER_PATH.trim_start_matches('/'));
+    fs::write(&worker, nativeview_notifications_web::SERVICE_WORKER_JS)
+        .map_err(|e| format!("failed to write {}: {e}", worker.display()))?;
     let src_dir = repo_root.join("examples/nativeview-docs-site/assets/media");
     let dst_dir = out_dir.join("assets/docs/media");
     fs::create_dir_all(&dst_dir).map_err(|e| format!("failed to create {}: {e}", dst_dir.display()))?;
@@ -278,5 +310,60 @@ mod tests {
             ),
             PathBuf::from("/work/sub/cli-target")
         );
+    }
+
+    #[test]
+    fn emit_ssg_pages_without_api_index_embeds_stdlib_refs_and_handles_plain_pages() {
+        let tmp = env::temp_dir().join(format!("nv-ssg-assets-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("mkdir");
+        let snippet = "fn load() -> Result<Vec<u8>, Box<str>> { Ok(Vec::new()) }";
+        let mut source = nativeview_mdx::SiteSource::new();
+        source.insert(
+            "index.mdx",
+            format!("---\ntitle: Code\n---\n\n```rust\n{snippet}\n```\n"),
+        );
+        source.insert("plain.mdx", "---\ntitle: Plain\n---\n\nJust prose.\n");
+        let raw = nativeview_mdx::compile_site(&source, &nativeview_mdx::CompileOptions::default());
+
+        let prepared = attach_stored_code_refs(&raw, None);
+        let assets = emit_ssg_pages_and_datasets(&tmp, &prepared).expect("emit");
+
+        let code_blob = fs::read(tmp.join(&assets.page_paths["/"])).expect("read code page");
+        let code_page = CompiledPage::decode(&code_blob).expect("decode code page");
+        let refs = code_page.code_refs.expect("stdlib StoredCodeRefs must be present");
+        let empty = ApiIndex::default();
+        let resolved = refs.code_refs(&empty, nativeview_mdx::ApiLanguage::Rust, snippet);
+        assert!(
+            resolved.iter().any(|r| matches!(
+                r.target,
+                nativeview_mdx::CodeRefTarget::Std(url) if url.contains("doc.rust-lang.org/std")
+            )),
+            "expected stdlib links in StoredCodeRefs without ApiIndex: {resolved:?}"
+        );
+
+        let plain_blob = fs::read(tmp.join(&assets.page_paths["/plain"])).expect("read plain page");
+        let plain_page = CompiledPage::decode(&plain_blob).expect("decode plain page");
+        assert!(plain_page.code_refs.is_some(), "plain pages still carry explicit empty StoredCodeRefs");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn stage_demo_media_writes_notifications_service_worker() {
+        let tmp = env::temp_dir().join(format!("nv-ssg-media-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("mkdir");
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("repo root");
+        stage_demo_media(repo_root, &tmp).expect("stage demo media");
+        let sw = fs::read_to_string(
+            tmp.join(nativeview_notifications_web::DEFAULT_SERVICE_WORKER_PATH.trim_start_matches('/')),
+        )
+        .expect("read staged worker");
+        assert_eq!(sw, nativeview_notifications_web::SERVICE_WORKER_JS);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

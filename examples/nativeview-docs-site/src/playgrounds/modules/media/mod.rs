@@ -5,6 +5,7 @@ mod animated_icons;
 mod icons;
 mod image;
 mod lottie;
+#[path = "fit.rs"]
 mod media_fit;
 mod video;
 

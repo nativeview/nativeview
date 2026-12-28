@@ -300,6 +300,12 @@ fn walk_blocks_for_demos(
                     }
                 }
             }
+            Block::Details {
+                summary, blocks, ..
+            } => {
+                walk_inlines_for_demos(summary, file, playgrounds, seen_ids, out);
+                walk_blocks_for_demos(blocks, file, playgrounds, seen_ids, out);
+            }
             Block::CodeBlock(_) | Block::Math { .. } | Block::ThematicBreak { .. } => {}
         }
     }
@@ -329,7 +335,14 @@ fn walk_inlines_for_demos(
                     );
                 }
             }
-            Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => {
+            Inline::Strong(c)
+            | Inline::Emphasis(c)
+            | Inline::Strikethrough(c)
+            | Inline::Underline(c)
+            | Inline::Highlight(c)
+            | Inline::Kbd(c)
+            | Inline::Subscript(c)
+            | Inline::Superscript(c) => {
                 walk_inlines_for_demos(c, file, playgrounds, seen_ids, out);
             }
             Inline::Link { text, .. } => {

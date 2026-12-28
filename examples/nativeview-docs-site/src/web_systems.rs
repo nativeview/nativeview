@@ -27,13 +27,15 @@ pub const LAZY_REALIZED_TABLE_KEYS: &[u64] = &[
     Key64::of("nv.gesture").0,
     Key64::of("nv.date_text").0,
     Key64::of("nv.web_view").0,
+    Key64::of("nv.haptic").0,
 ];
 
 /// Minimal Frame-0 `WebTableRegistry` plugins needed by `DocsShell`, articles, and API pages.
 ///
 /// Capability-specific web systems (`charts`, `gauge`, `progress`, `slider`, `checkbox`,
 /// `date-picker`, `time-picker`, `stepper`, `color-picker`, `context-menu`, `canvas`, `camera`,
-/// `gestures`, `date-text`) register lazily inside their split chunks' `setup: |cx|` hooks.
+/// `gestures`, `date-text`, `webview`, `haptics`) register lazily inside their split chunks'
+/// `setup: |cx|` hooks.
 pub fn register_shell_web_systems(registry: &mut WebTableRegistry) {
     register_shell_web_systems_with_island(registry, nativeview_island_web::IslandWebSystem::new());
 }
@@ -90,6 +92,7 @@ pub fn register_web_systems_with_island(
         .register(nativeview_webview_web::WebViewWebSystem::new())
         .register(nativeview_gauge_web::GaugeWebSystem)
         .register(nativeview_glass_web::GlassWebSystem::new())
+        .register(nativeview_haptics_web::HapticWebSystem::new())
         .register(nativeview_lottie_web::LottieWebSystem::new())
         .register(nativeview_particles_web::ParticlesWebSystem::new())
         .register(nativeview_shader_web::ShaderWebSystem::new())

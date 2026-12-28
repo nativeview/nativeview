@@ -15,15 +15,7 @@ use wasm_bindgen::prelude::JsValue;
 
 use crate::host::DocsHost;
 
-use super::{DocsWebSession, schedule_session_repaint};
-
-fn promise_then2(promise: &js_sys::Promise, on_fulfilled: &JsValue, on_rejected: &JsValue) {
-    if let Ok(then_val) = js_sys::Reflect::get(promise, &JsValue::from_str("then"))
-        && let Ok(then_fn) = then_val.dyn_into::<js_sys::Function>()
-    {
-        let _ = then_fn.call2(promise, on_fulfilled, on_rejected);
-    }
-}
+use super::{DocsWebSession, promise_then2, schedule_session_repaint};
 
 fn warn_fetch(tag: &str, msg: &str) {
     web_sys::console::warn_1(&JsValue::from_str(&format!("[nativeview-docs-site {tag}] {msg}")));
@@ -326,13 +318,12 @@ pub(super) fn route_needs_api_index(route: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// Extracts `<crate>` from `/docs/api/<crate>` or `/docs/api/<crate>/...` routes so the browser
-/// can lazily fetch and merge `api/<crate>.nv-api`.
+/// Extracts `<crate>` from `/docs/api/<crate>` or locale-prefixed `/docs/<locale>/api/<crate>`
+/// routes using the shared strict [`nativeview_docs::api_crate_for_public_route`] helper against
+/// a lazily cached immutable site config (zero rebuild/allocations per lookup).
 pub(super) fn api_crate_for_route(route: &str) -> Option<&str> {
-    let trimmed = route.trim().trim_end_matches('/');
-    let prefix = crate::site::DOCS_ROUTE_PREFIX.trim_end_matches('/');
-    let after_docs = trimmed.strip_prefix(prefix)?;
-    let after_api = after_docs.strip_prefix("/api/")?;
-    let crate_seg = after_api.split('/').next()?;
-    (!crate_seg.is_empty()).then_some(crate_seg)
+    static ROUTE_CONFIG: std::sync::OnceLock<nativeview_docs::DocsSiteConfig> =
+        std::sync::OnceLock::new();
+    let cfg = ROUTE_CONFIG.get_or_init(|| crate::site::nv_docs_site_config(""));
+    nativeview_docs::api_crate_for_public_route(cfg, route)
 }

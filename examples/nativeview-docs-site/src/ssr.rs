@@ -306,6 +306,8 @@ mod tests {
             "/",
             "/progress",
             "/examples",
+            "/demos",
+            "/demos/flight-search",
             "/docs/guides/ui-components",
             "/docs/modules/button",
             "/docs/api",
@@ -364,6 +366,17 @@ mod tests {
         let expected: &[(&str, &[&str])] = &[
             ("/", &["docs_landing"]),
             ("/examples", &["docs_examples", "pg_systems"]),
+            ("/demos", &["docs_demos"]),
+            ("/demos/flight-search", &["demo_flight_search"]),
+            ("/demos/fluid-sheet", &["demo_fluid_sheet"]),
+            ("/demos/shared-deck", &["demo_shared_deck"]),
+            ("/demos/tactile-dial", &["demo_tactile_dial"]),
+            ("/demos/shader-field", &["demo_shader_field"]),
+            ("/demos/rolling-otp", &["demo_rolling_otp"]),
+            ("/demos/tactile-controls", &["demo_tactile_controls"]),
+            ("/demos/motion-catalog", &["demo_motion_catalog"]),
+            ("/demos/like-burst", &["demo_like_burst"]),
+            ("/demos/mobile-craft", &["demo_mobile_craft"]),
             ("/download", &["docs_download"]),
             ("/progress", &["docs_progress"]),
             ("/benchmarks", &["docs_benchmarks"]),
@@ -387,6 +400,25 @@ mod tests {
                     !chunks.contains(&"pg_devtools"),
                     "/examples Frame 0 mounts ui-components and must not eagerly pull pg_devtools: {chunks:?}"
                 );
+            }
+            if route == "/demos" {
+                for live_chunk in [
+                    "demo_live_flight_search",
+                    "demo_live_fluid_sheet",
+                    "demo_live_shared_deck",
+                    "demo_live_tactile_dial",
+                    "demo_live_shader_field",
+                    "demo_live_rolling_otp",
+                    "demo_live_tactile_controls",
+                    "demo_live_motion_catalog",
+                    "demo_live_like_burst",
+                    "demo_live_mobile_craft",
+                ] {
+                    assert!(
+                        !chunks.contains(&live_chunk),
+                        "/demos Frame 0 must rest on static previews and not eagerly pull {live_chunk}: {chunks:?}"
+                    );
+                }
             }
 
             let mut hydrated = WebBackend::hydrate_from_ssr(&ssr_out);
@@ -417,5 +449,190 @@ mod tests {
                 "route {route}: expected 0 replaced nodes"
             );
         }
+    }
+
+    #[test]
+    fn api_linked_pages_hydrate_cleanly_with_slim_manifest_and_stored_refs() {
+        use nativeview_mdx::{
+            ApiCrate, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberExample,
+            ApiMemberKind, CompileOptions, CompiledPage, SiteSource, compile_site,
+        };
+
+        let mut src = SiteSource::new();
+        src.insert(
+            "index.mdx",
+            "---\ntitle: Camera\n---\n\nUse `DirectCameraClient` and `DirectCameraClient::take_photo`.\n\n```rust\nuse nativeview_camera::DirectCameraClient;\nfn demo(c: &DirectCameraClient) {\n    let _ = c.take_photo(1);\n}\n```\n",
+        );
+        let raw_site = compile_site(&src, &CompileOptions::default());
+
+        let full_api = Arc::new(ApiIndex::new(
+            vec![ApiCrate {
+                name: "nativeview-camera".into(),
+                lib_name: "nativeview_camera".into(),
+                version: "0.2.0".into(),
+                summary: "Camera capture.".into(),
+                docs: "Full camera crate docs.".into(),
+                published: false,
+            }],
+            vec![ApiItem {
+                crate_idx: 0,
+                language: ApiLanguage::Rust,
+                kind: ApiItemKind::Struct,
+                name: "DirectCameraClient".into(),
+                module_path: String::new(),
+                signature: "pub struct DirectCameraClient".into(),
+                summary: "Direct camera client.".into(),
+                docs: "Controls live camera capture.".into(),
+                source_file: "packages/modules/camera/src/spec.rs".into(),
+                source_line: 10,
+                members: vec![ApiMember {
+                    kind: ApiMemberKind::Method,
+                    name: "take_photo".into(),
+                    signature: "pub fn take_photo(&self, session_id: u32) -> Option<u64>".into(),
+                    summary: "Captures a photo.".into(),
+                    docs: "Captures a photo asynchronously.\n\n# Examples\n\n```rust\nclient.take_photo(1);\n```".into(),
+                    examples: vec![ApiMemberExample {
+                        label: None,
+                        code: "client.take_photo(1);".into(),
+                        language: Some("rust".into()),
+                    }],
+                }],
+            }],
+        ));
+
+        let slim_api = Arc::new(full_api.slim_projection());
+        let pages_with_refs: Vec<CompiledPage> = raw_site
+            .pages
+            .iter()
+            .map(|p| CompiledPage {
+                code_refs: Some(full_api.stored_page_refs(p)),
+                ..p.clone()
+            })
+            .collect();
+        let stored_site = Arc::new(CompiledSite::new(
+            pages_with_refs,
+            raw_site.nav.clone(),
+            raw_site.prev_next.clone(),
+            (*raw_site.search_index).clone(),
+        ));
+
+        let viewport = DocsViewport::desktop_default();
+        let backend = new_docs_web_backend(None);
+
+        // 1. Docs prose page with inline + fenced code API links: SSR and WASM both use
+        // `stored_site` + `slim_api`, yielding 0 mismatches and 0 replaced nodes.
+        let (ssr_out, _head, _) = render_docs_ssr_with_chunks(
+            &backend,
+            &stored_site,
+            Some(&slim_api),
+            "/docs",
+            "",
+            viewport,
+        )
+        .expect("SSR prose with API links");
+        assert!(
+            ssr_out.html.contains("docs-inline-api-link")
+                && ssr_out.html.contains("docs-code-api-link"),
+            "expected API links in SSR HTML"
+        );
+
+        let mut hydrated = WebBackend::hydrate_from_ssr(&ssr_out);
+        crate::register_web_systems(hydrated.table_registry_mut());
+        let mut surface = os_host(BASE, Some(&slim_api)).mount_eager(
+            SurfaceId::ROOT,
+            Arc::clone(&stored_site),
+            "/docs",
+            "",
+            viewport,
+        );
+        {
+            let _enter = surface.runtime().enter();
+            provide_root_host_traits(PlatformOs::Web, &hydrated.host_environment_batch());
+        }
+        surface.commit_to(FrameId(1), &mut hydrated).expect("hydrate prose");
+        let report = hydrated.hydration_report();
+        assert!(report.is_clean(), "API-linked prose mismatches: {:?}", report.mismatches);
+        assert_eq!(report.replaced_nodes, 0);
+
+        // 2. API item page with structured member examples: SSR and WASM both use
+        // `slim_api.merge_crate_shard(&shard)` with stored analysis.
+        let mut shard = full_api.crate_shard_in(0, ApiLanguage::Rust).expect("rust shard");
+        full_api.store_shard_analysis(&mut shard).expect("store analysis");
+        let merged_api = Arc::new(slim_api.merge_crate_shard(&shard));
+        let api_route = "/docs/api/nativeview-camera/struct.DirectCameraClient";
+        let (api_ssr, _head, _) = render_docs_ssr_with_chunks(
+            &backend,
+            &stored_site,
+            Some(&merged_api),
+            api_route,
+            "",
+            viewport,
+        )
+        .expect("SSR api item");
+        assert!(
+            api_ssr.html.contains("docs-api-member-examples-take_photo"),
+            "expected structured member examples in API SSR HTML"
+        );
+        let mut hydrated_api = WebBackend::hydrate_from_ssr(&api_ssr);
+        crate::register_web_systems(hydrated_api.table_registry_mut());
+        let mut api_surface = os_host(BASE, Some(&merged_api)).mount_eager(
+            SurfaceId::ROOT,
+            Arc::clone(&stored_site),
+            api_route,
+            "",
+            viewport,
+        );
+        {
+            let _enter = api_surface.runtime().enter();
+            provide_root_host_traits(PlatformOs::Web, &hydrated_api.host_environment_batch());
+        }
+        api_surface.commit_to(FrameId(1), &mut hydrated_api).expect("hydrate api item");
+        let api_report = hydrated_api.hydration_report();
+        assert!(api_report.is_clean(), "API item mismatches: {:?}", api_report.mismatches);
+        assert_eq!(api_report.replaced_nodes, 0);
+    }
+
+    #[test]
+    fn no_api_index_stdlib_code_refs_hydrate_with_zero_mismatches() {
+        use nativeview_mdx::{
+            ApiIndex, CompileOptions, CompiledPage, CompiledSite, SiteSource, compile_site,
+        };
+
+        let mut source = SiteSource::new();
+        source.insert(
+            "index.mdx",
+            "---\ntitle: Stdlib\n---\n\n```rust\nfn demo() -> Result<Vec<u8>, Box<str>> { Ok(Vec::new()) }\n```\n",
+        );
+        let raw_site = compile_site(&source, &CompileOptions::default());
+        let empty = ApiIndex::default();
+        let stored_site = Arc::new(CompiledSite::new(
+            raw_site
+                .pages
+                .iter()
+                .map(|p| CompiledPage { code_refs: Some(empty.stored_page_refs(p)), ..p.clone() })
+                .collect(),
+            raw_site.nav.clone(),
+            raw_site.prev_next.clone(),
+            (*raw_site.search_index).clone(),
+        ));
+        let viewport = DocsViewport::desktop_default();
+        let backend = new_docs_web_backend(None);
+        let (ssr_out, _head, _) =
+            render_docs_ssr_with_chunks(&backend, &stored_site, None, "/docs", "", viewport)
+                .expect("SSR without api_index");
+        assert!(ssr_out.html.contains("doc.rust-lang.org/std"), "expected stdlib links in SSR");
+
+        let mut hydrated = WebBackend::hydrate_from_ssr(&ssr_out);
+        crate::register_web_systems(hydrated.table_registry_mut());
+        let mut surface =
+            os_host(BASE, None).mount_eager(SurfaceId::ROOT, Arc::clone(&stored_site), "/docs", "", viewport);
+        {
+            let _enter = surface.runtime().enter();
+            provide_root_host_traits(PlatformOs::Web, &hydrated.host_environment_batch());
+        }
+        surface.commit_to(FrameId(1), &mut hydrated).expect("hydrate without api_index");
+        let report = hydrated.hydration_report();
+        assert!(report.is_clean(), "no-api-index mismatches: {:?}", report.mismatches);
+        assert_eq!(report.replaced_nodes, 0);
     }
 }

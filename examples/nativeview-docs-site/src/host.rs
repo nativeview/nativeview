@@ -488,6 +488,21 @@ impl DocsHost {
         base_path: &str,
         viewport: DocsViewport,
     ) -> ReactiveSurface {
+        self.mount_with_anchor(surface_id, site, route, None, base_path, viewport)
+    }
+
+    /// Mounts the official docs app for `site` at `route` with an optional initial heading anchor
+    /// slug (applied before Frame 1 reconciliation so cold-start `--route /docs/foo#bar` deep links
+    /// preserve their anchor).
+    pub fn mount_with_anchor(
+        &self,
+        surface_id: SurfaceId,
+        site: Arc<CompiledSite>,
+        route: &str,
+        initial_anchor: Option<&str>,
+        base_path: &str,
+        viewport: DocsViewport,
+    ) -> ReactiveSurface {
         let config = nv_docs_site_config_with_theme(base_path, self.default_dark)
             .with_state_handle(self.state_handle.clone());
         let mut initial_state = DocsAppState::new_with_pages(
@@ -500,7 +515,8 @@ impl DocsHost {
             viewport,
         )
         .with_theme_mode(self.theme_mode.clone())
-        .with_language(self.language.clone());
+        .with_language(self.language.clone())
+        .with_initial_anchor(initial_anchor.map(str::to_owned));
         if let Some(cached) = self
             .cached_search_index
             .lock()

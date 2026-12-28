@@ -2,6 +2,7 @@
 
 mod adaptive_paint;
 mod glass;
+#[path = "paint.rs"]
 mod paint_effects;
 mod particles;
 mod shader;

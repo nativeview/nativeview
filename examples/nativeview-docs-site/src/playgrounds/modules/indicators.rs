@@ -200,9 +200,9 @@ pub fn ModuleDialDemo() -> impl View {
     let heat = move || {
         let status = use_theme().status;
         Some(DialPaint::Gradient(vec![
-            GradientStop::new(0.0, status.success.solid),
-            GradientStop::new(0.5, status.warning.solid),
-            GradientStop::new(1.0, status.danger.solid),
+            GradientStop::new(0.0, status.success.text),
+            GradientStop::new(0.5, status.warning.text),
+            GradientStop::new(1.0, status.danger.text),
         ]))
     };
     let dials = view! {
@@ -231,8 +231,8 @@ pub fn ModuleDialDemo() -> impl View {
                 max: 100.0,
                 size_px: SIZE,
                 origin: Some(50.0),
-                fill: move || Some(DialPaint::Solid(use_theme().status.success.solid)),
-                fill_below: move || Some(DialPaint::Solid(use_theme().status.danger.solid)),
+                fill: move || Some(DialPaint::Solid(use_theme().status.success.text)),
+                fill_below: move || Some(DialPaint::Solid(use_theme().status.danger.text)),
                 marker: DialMarker::Dot,
                 label: "Change from 50",
                 value_text: spoken,

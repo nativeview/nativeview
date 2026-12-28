@@ -72,7 +72,7 @@ pub fn ProfilePicture(photo: String, crop: LocalSignal<Crop>) -> impl View {
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("media_fit.rs"), "demo")
+    region(include_str!("fit.rs"), "demo")
 }
 
 #[component]

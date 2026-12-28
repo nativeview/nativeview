@@ -186,25 +186,106 @@ pub fn ComposeDraft() -> impl View {
 #[component]
 pub fn SaveButton() -> impl View {
     let toast = use_toast();
+    let archived = Signal::new(false);
 
     view! {
-        Button(label: "Save", on_press: move |()| {
-            save();
-            toast.success("Changes saved");
-        })
+        Row(gap: 8.0) {
+            Button(label: "Save", on_press: move |()| {
+                let _ = toast.promise_keyed(
+                    "save-doc",
+                    save_async(),
+                    "Saving changes...",
+                    |_| ToastOptions::new("Changes saved").with_variant(ToastVariant::Success),
+                    |err| {
+                        ToastOptions::new("Save failed")
+                            .with_description(*err)
+                            .with_variant(ToastVariant::Danger)
+                    },
+                );
+            })
+            Button(
+                label: move || if archived.get() { "Archived" } else { "Archive" },
+                variant: ButtonVariant::Secondary,
+                on_press: move |()| {
+                    archived.set(true);
+                    let _ = UndoToastBridge::push(toast, "Draft archived", move || {
+                        archived.set(false);
+                    });
+                },
+            )
+        }
     }
 }
 // endregion: toast
+
+// region: overlay_composition
+#[component]
+pub fn RichOverlaysDemo() -> impl View {
+    let pop_open = Signal::new(false);
+    let menu_open = Signal::new(false);
+    let sheet_open = Signal::new(false);
+    let wrap_lines = Signal::new(true);
+
+    view! {
+        Row(gap: 8.0) {
+            PopoverAnchor(id: "profile-chip") {
+                Popover(
+                    open: pop_open,
+                    trigger_label: "Account menu",
+                    trigger: AnyView::new(Avatar::builder().name("Ada Lovelace").build()),
+                    anchor_id: "profile-chip",
+                    on_open_change: move |v| pop_open.set(v),
+                ) {
+                    { Node::new()
+                        .child(PopoverArrow::builder().build())
+                        .child(Text("Signed in as Ada")) }
+                }
+            }
+            DropdownMenu(
+                open: menu_open,
+                trigger_label: "Editor options",
+                items: move || vec![
+                    MenuItem::heading("Display"),
+                    MenuItem::checkbox("wrap", "Word wrap", wrap_lines.get()).shortcut("⌥Z"),
+                    MenuItem::separator(),
+                    MenuItem::new("delete", "Delete").destructive(true),
+                ],
+                on_open_change: move |v| menu_open.set(v),
+                on_select: move |id| {
+                    if id == "wrap" {
+                        wrap_lines.set(!wrap_lines.get());
+                    }
+                },
+            )
+            Button(label: "Inspector", on_press: move |()| sheet_open.set(!sheet_open.get()))
+        }
+        Sheet(
+            open: sheet_open,
+            modal: false,
+            edge: SheetEdge::Trailing,
+            title: "Inspector",
+            on_open_change: move |v| sheet_open.set(v),
+        ) {
+            Text("Edit properties while interacting with the list beside this sheet.")
+        }
+    }
+}
+// endregion: overlay_composition
 
 // region: growing_field
 #[component]
 pub fn CommentField() -> impl View {
     let comment = LocalSignal::new(String::new());
+    let anchor = LocalSignal::new(None::<TextSelectionRect>);
 
     AutoResizeTextarea::builder()
         .accessibility_label("Comment")
         .placeholder("Write a comment")
         .value(move || comment.get())
+        .min_rows(2u16)
+        .max_rows(6u16)
+        .rect_query(TextRectQuery::LiveSelection)
+        .on_selection_rect(move |rect: TextSelectionRect| anchor.set(Some(rect)))
         .on_change(move |text: String| comment.set(text))
         .build()
 }
@@ -299,6 +380,11 @@ pub fn Article() -> impl View {
 // endregion: scroll_away
 
 fn save() {}
+async fn save_async() -> Result<(), &'static str> {
+    nativeview_timer::sleep_ms(600).await;
+    save();
+    Ok(())
+}
 fn cancel() {}
 fn delete() {}
 
@@ -337,3 +423,226 @@ pub fn PriceDial(price: Signal<f32>, close: f32) -> impl View {
     }
 }
 // endregion: dial_origin
+
+// region: schedule_view
+#[component]
+pub fn TeamCalendar() -> impl View {
+    let day = nativeview_i18n::CalendarDate { year: 2026, month: 6, day: 15 };
+    let events = vec![
+        ScheduleEvent::all_day_span(
+            "sprint",
+            "Release week",
+            day,
+            nativeview_i18n::CalendarDate { year: 2026, month: 6, day: 17 },
+        ),
+        ScheduleEvent::timed("review", "Design review", day, 600, 660)
+            .tone(ScheduleTone::Accent),
+    ];
+
+    view! {
+        TimeGridScheduleView(
+            anchor_date: day,
+            events: events,
+            mode: ScheduleViewMode::Week,
+        )
+    }
+}
+// endregion: schedule_view
+
+// region: cell_paint_grid
+#[component]
+pub fn AvailabilityMatrix() -> impl View {
+    let brushes = vec![
+        CellBrush::new(0, "Clear", Some('0'), CellPaintTone::Empty),
+        CellBrush::new(1, "Available", Some('1'), CellPaintTone::Success),
+        CellBrush::new(2, "Busy", Some('2'), CellPaintTone::Danger),
+    ];
+
+    view! {
+        CellPaintGrid(
+            rows: 5usize,
+            cols: 7usize,
+            brushes: brushes,
+            row_labels: vec!["Mon".into(), "Tue".into(), "Wed".into(), "Thu".into(), "Fri".into()],
+            col_labels: vec!["9a".into(), "10a".into(), "11a".into(), "12p".into(), "1p".into(), "2p".into(), "3p".into()],
+        )
+    }
+}
+// endregion: cell_paint_grid
+
+// region: sidebar_glide
+#[component]
+pub fn WorkspaceShell() -> impl View {
+    let active = Signal::new(Some(String::from("inbox")));
+
+    SidebarLayout::builder()
+        .active(move || active.get())
+        .on_active_change(move |next| active.set(next))
+        .default_expanded(vec![String::from("projects")])
+        .indicator_style(SidebarIndicatorStyle::Elevated)
+        .hover_style(SidebarHoverStyle::Glide)
+        .sidebar(AnyView::new(
+            Sidebar::builder()
+                .children(AnyView::new(
+                    SidebarBody::builder()
+                        .children(AnyView::new((
+                            SidebarItem::builder().value("inbox").label("Inbox").build(),
+                            SidebarSubgroup::builder()
+                                .value("projects")
+                                .label("Projects")
+                                .children(ChildrenFn::new(|| {
+                                    AnyView::new((
+                                        SidebarItem::builder().value("sso").label("SSO rollout").build(),
+                                        SidebarItem::builder().value("billing").label("Billing revamp").build(),
+                                    ))
+                                }))
+                                .build(),
+                        )))
+                        .build(),
+                ))
+                .build(),
+        ))
+        .content(AnyView::new(
+            SidebarContent::builder()
+                .children(AnyView::new(Text("Workspace")))
+                .build(),
+        ))
+        .build()
+}
+// endregion: sidebar_glide
+
+// region: data_table
+#[component]
+pub fn OrdersTable() -> impl View {
+    let rows = LocalSignal::new(vec![
+        ("ORD-1".to_owned(), "Ada".to_owned(), "Open".to_owned(), 120u32),
+        ("ORD-2".to_owned(), "Lin".to_owned(), "Shipped".to_owned(), 84u32),
+        ("ORD-3".to_owned(), "Noa".to_owned(), "Closed".to_owned(), 210u32),
+    ]);
+    let table = use_data_table(DataTableState::new(vec![
+        ColumnSpec::new("id", "Order").width(100).pinned(true).hideable(false),
+        ColumnSpec::new("customer", "Customer").width(180).priority(0),
+        ColumnSpec::new("status", "Status").width(120).priority(1),
+        ColumnSpec::new("total", "Total").width(120).priority(2),
+    ]).with_selectable(true).with_editable(true));
+    table.set_sort_comparator(move |col, a, b| rows.with(|l| match col {
+        "customer" => l[a].1.cmp(&l[b].1),
+        "status" => l[a].2.cmp(&l[b].2),
+        "total" => l[a].3.cmp(&l[b].3),
+        _ => l[a].0.cmp(&l[b].0),
+    }));
+    let statuses = ["Open", "Shipped", "Closed"];
+    let rebuild_facets = move || {
+        let active: Vec<usize> = (0..statuses.len()).filter(|&v| table.is_facet_selected(0, v)).collect();
+        let mut eng = FacetFilterEngine::new(rows.with(Vec::len), vec![FacetDef::new("status", "Status", statuses)], |r, _| rows.with(|l| statuses.iter().position(|s| *s == l[r].2)));
+        for v in active { let _ = eng.toggle_value(0, v); }
+        table.set_facets(eng);
+    };
+    rebuild_facets();
+    let exported = LocalSignal::new(String::from("Select rows to export"));
+    view! {
+        DataTable(
+            table: table, row_count: 3usize, show_facet_bar: true, show_column_controls: true,
+            edit_value: move |(rk, col): (String, String)| {
+                let i: usize = rk.strip_prefix("row-").and_then(|s| s.parse().ok()).unwrap_or(0);
+                rows.with(|l| match col.as_str() { "id" => l[i].0.clone(), "customer" => l[i].1.clone(), "status" => l[i].2.clone(), _ => l[i].3.to_string() })
+            },
+            validate_edit: move |(_, col, val): (String, String, String)| if col == "total" && val.trim().parse::<u32>().is_err() { Err("Total must be a whole number".to_owned()) } else { Ok(()) },
+            on_action: move |a: DataTableAction| if let DataTableAction::EditCommitted { row_key, col_id, value } = a {
+                if let Some(i) = row_key.strip_prefix("row-").and_then(|s| s.parse::<usize>().ok()) {
+                    rows.with_mut(|l| if let Some(r) = l.get_mut(i) { match col_id.as_str() { "id" => r.0 = value, "customer" => r.1 = value, "status" => r.2 = value, "total" => if let Ok(n) = value.trim().parse() { r.3 = n; }, _ => {} } });
+                    if col_id == "status" { rebuild_facets(); } else { table.refresh_rows(); }
+                }
+            },
+            render_footer: move |()| AnyView::new(Text(move || exported.get())),
+            bulk_actions: ChildrenFn::new(move || AnyView::new(view! {
+                Button(label: "Export selected CSV", variant: ButtonVariant::Secondary, on_press: move |()| {
+                    exported.set(table.export_displayed_csv(true, |r, c| rows.with(|l| match c { 0 => l[r].0.clone(), 1 => l[r].1.clone(), 2 => l[r].2.clone(), _ => format!("${}", l[r].3) }), &CsvExportOptions::excel_for_locale("en-US")));
+                })
+            })),
+            render_cell: move |ctx: DataTableCellContext| AnyView::new(Text(move || ctx.data_row.map_or_else(String::new, |r| rows.with(|l| match ctx.col_spec_index { 0 => l[r].0.clone(), 1 => l[r].1.clone(), 2 => l[r].2.clone(), _ => format!("${}", l[r].3) })))),
+        )
+    }
+}
+// endregion: data_table
+
+// region: standard_controls
+#[component]
+pub fn AccountSafetyPanel() -> impl View {
+    let password = LocalSignal::new(String::new());
+    let confirm_open = LocalSignal::new(false);
+    let align = LocalSignal::new(String::from("start"));
+    let crumbs = vec![
+        BreadcrumbItem::new("Workspace").href("/"),
+        BreadcrumbItem::new("Settings").href("/settings"),
+        BreadcrumbItem::new("Security"),
+    ];
+
+    view! {
+        Col(gap: 12.0) {
+            SkipLink(target_id: "security-main")
+            Breadcrumb(items: crumbs),
+            {
+                Node::new()
+                    .debug_id("security-main")
+                    .aria(nativeview_view::AriaProps::new().role(nativeview_tables::tables::AriaRole::Main))
+                    .with(nativeview_ui::parts::InteractionProps::new().focusable(true).tab_index(-1i16))
+                    .child(view! {
+                        Col(gap: 12.0) {
+                            Row(gap: 8.0) {
+                                Spinner(size: SpinnerSize::Sm, label: "Checking status", show_label: true)
+                                Skeleton(variant: SkeletonVariant::Text, lines: 2usize)
+                            }
+                            ToggleGroup(
+                                value: move || Some(align.get()),
+                                on_value_change: move |next: String| align.set(next),
+                                accessibility_label: "Text alignment",
+                            ) {
+                                ToggleGroupItem(value: "start", label: "Start")
+                                ToggleGroupItem(value: "center", label: "Center")
+                                ToggleGroupItem(value: "end", label: "End")
+                            }
+                            PasswordInput(
+                                label: "Current password",
+                                value: move || password.get(),
+                                on_change: move |next: String| password.set(next),
+                            )
+                            LinkifiedText(text: "Security guidelines live at https://nativeview.org/docs or security@nativeview.org.")
+                            Row(gap: 8.0) {
+                                HoldToConfirm(label: "Hold to revoke keys", on_confirm: move |()| delete())
+                                Button(
+                                    label: "Delete workspace",
+                                    variant: ButtonVariant::Destructive,
+                                    on_press: move |()| confirm_open.set(true),
+                                )
+                            }
+                            EmptyState(title: "No active tokens", description: "Create a token to access the API.")
+                        }
+                    })
+            }
+            AlertDialog(
+                open: confirm_open,
+                title: "Delete workspace?",
+                description: "This removes every project permanently.",
+                destructive: true,
+                on_confirm: move |()| delete(),
+                on_open_change: move |open: bool| confirm_open.set(open),
+            )
+        }
+    }
+}
+// endregion: standard_controls
+
+// region: scroll_area
+#[component]
+pub fn WorkspaceSplitScroll() -> impl View {
+    use nativeview_tables::tables::ScrollAxes;
+    let mut rows = Node::new().style(TypedStyle::col().gap(6.0));
+    for i in 1..=12 { rows = rows.child(Node::new().style(TypedStyle::row().padding_y(8.0)).child(Text(format!("Channel {i}")))); }
+    let list = ScrollArea::builder().axes(ScrollAxes::Vertical).scrollbars(ScrollAreaScrollbar::ThinOverlay)
+        .fading_edge_length(20.0).scroll_padding(8.0).nv_style(TypedStyle::new().height_px(220.0)).children(AnyView::new(rows)).build();
+    SplitPane::builder().orientation(Orientation::Horizontal).initial_ratio(0.35)
+        .min_primary(SplitBound::Pixels(180.0)).min_secondary(SplitBound::Pixels(240.0))
+        .primary(AnyView::new(list)).secondary(AnyView::new(Text("Detail view"))).build()
+}
+// endregion: scroll_area

@@ -6,8 +6,10 @@
 
 use std::fmt;
 
-use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
+use nativeview_codec::{ByteReader, ByteWriter, CodecError};
 use nativeview_hash::xxh64;
+
+use crate::benchmarks::codec::{read_str, write_str};
 
 /// 16-byte ASCII magic header identifying a binary progress dataset (`*.nv-data`).
 pub const PROGRESS_DATA_MAGIC: &[u8; 16] = b"NV_PROG_DATA\0\0\0\0";
@@ -155,15 +157,6 @@ fn write_u32_usize(w: &mut ByteWriter, v: usize) {
 
 fn read_u32_usize(r: &mut ByteReader<'_>) -> Result<usize, ProgressDataError> {
     Ok(r.read_u32()? as usize)
-}
-
-fn write_str(w: &mut ByteWriter, s: &str) -> Result<(), ProgressDataError> {
-    w.write_str(s)?;
-    Ok(())
-}
-
-fn read_str(r: &mut ByteReader<'_>) -> Result<String, ProgressDataError> {
-    Ok(r.read_string(DEFAULT_MAX_BYTES)?)
 }
 
 fn write_str_vec(w: &mut ByteWriter, items: &[String]) -> Result<(), ProgressDataError> {

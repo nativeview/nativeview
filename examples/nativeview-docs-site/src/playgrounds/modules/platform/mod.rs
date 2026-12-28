@@ -2,6 +2,7 @@
 //! `system-env`, `web-html`, `webview`), in the `pg_platform` chunk.
 
 mod document_extract;
+mod socket;
 mod storage;
 mod system_env;
 mod web_html;
@@ -15,6 +16,7 @@ const STORAGE: u8 = 1;
 const SYSTEM_ENV: u8 = 2;
 const WEB_HTML: u8 = 3;
 const WEBVIEW: u8 = 4;
+const WEBSOCKET: u8 = 5;
 
 define_split_view!(
     pg_platform_split,
@@ -24,6 +26,7 @@ define_split_view!(
         STORAGE => AnyView::new(storage::ModuleStorageDemo::new()),
         SYSTEM_ENV => AnyView::new(system_env::ModuleSystemEnvDemo::new()),
         WEB_HTML => AnyView::new(web_html::ModuleWebHtmlDemo::new()),
+        WEBSOCKET => AnyView::new(socket::ModuleSocketDemo::new()),
         WEBVIEW => AnyView::new(webview::ModuleWebviewDemo::new()),
         _ => AnyView::new(()),
     },
@@ -74,6 +77,12 @@ pub(super) fn register(reg: &mut PlaygroundRegistry) {
             .with_description("Open the answers. The browser folds them itself, and its page search finds them while closed.")
             .with_default_height(280),
         || pg_platform_split(WEB_HTML),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-websocket", "WebSocket", socket::source())
+            .with_description("Step through the delay before each attempt to reconnect.")
+            .with_default_height(260),
+        || pg_platform_split(WEBSOCKET),
     );
     reg.register_split(
         PlaygroundMeta::new("module-webview", "WebView", webview::source())

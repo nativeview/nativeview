@@ -5,19 +5,19 @@ use nativeview_docs::{DemoPanel, demo_choice};
 use crate::playgrounds::source::region;
 
 // region: demo
-use nativeview_abi::ColorRgba;
 use nativeview_adaptive_paint::{AdaptiveColor, SystemColor, TypedStyleAdaptiveExt};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AlignSelf, ColorSchemeHint};
+use nativeview_ui::Theme;
 use nativeview_view::{View, component, view};
-
-/// The shop's own green, once for light and once for dark surroundings.
-const BRAND: AdaptiveColor =
-    AdaptiveColor::pair(ColorRgba::rgb(209, 250, 229), ColorRgba::rgb(6, 78, 59));
 
 #[component]
 pub fn ParcelNotice(appearance: LocalSignal<ColorSchemeHint>) -> impl View {
+    let brand = AdaptiveColor::pair(
+        Theme::LIGHT.status.success.subtle,
+        Theme::DARK.status.success.subtle,
+    );
     view! {
         Node(
             test_id: "parcel-notice",
@@ -39,7 +39,7 @@ pub fn ParcelNotice(appearance: LocalSignal<ColorSchemeHint>) -> impl View {
                     .radius(999.0)
                     .font_size(12.0)
                     .font_weight(600)
-                    .bg_adaptive(BRAND)
+                    .bg_adaptive(brand)
                     .color_adaptive(SystemColor::LabelPrimary),
             )
             Text(

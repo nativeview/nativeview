@@ -43,15 +43,6 @@ pub(super) fn centered(style: TypedStyle) -> TypedStyle {
     style.flex_col().align_items(FlexAlign::Center).justify_content(FlexJustify::Center)
 }
 
-fn fill() -> TypedStyle {
-    TypedStyle::new()
-        .position_absolute()
-        .inset_top_px(0.0)
-        .inset_left_px(0.0)
-        .width_pct(100.0)
-        .height_pct(100.0)
-}
-
 /// Translucent dark capsule used for every label over the image.
 fn glass_chip() -> TypedStyle {
     TypedStyle::new()
@@ -70,7 +61,7 @@ fn picture_layer(picture: SvgPicture) -> Node {
         .with(table_effect(move || (), move |tx, node, ()| {
             tx.edit::<Svg>(node).picture(Some(&picture));
         }))
-        .style(fill().pointer_events_none())
+        .style(TypedStyle::full_bleed().pointer_events_none())
 }
 
 /// The session's video, mirrored for user-facing cameras by the host.
@@ -81,12 +72,12 @@ fn preview(stage: LocalSignal<Stage>) -> Node {
             move || stage.with(|s| s.session),
             |tx, node, &session| {
                 tx.edit::<CameraPreviewTable>(node)
-                    .session_id(session)
+                    .session_id(nativeview_camera::CameraSessionId(session))
                     .fit(CameraResizeMode::Cover)
                     .mirror(CameraMirrorMode::Auto);
             },
         ))
-        .style(|| fill().bg(shade(255)))
+        .style(|| TypedStyle::full_bleed().bg(shade(255)))
 }
 
 fn status_chip(stage: LocalSignal<Stage>) -> Node {
@@ -276,7 +267,7 @@ pub(super) fn viewfinder(stage: LocalSignal<Stage>, camera: Camera) -> Node {
             Lower::Blocked => (AnyView::new(blocked_plate(stage, cam.clone())), true),
         };
         let place = if middle {
-            centered(fill())
+            centered(TypedStyle::full_bleed())
         } else {
             TypedStyle::new()
                 .position_absolute()

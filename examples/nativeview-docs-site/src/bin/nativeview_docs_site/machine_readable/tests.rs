@@ -238,7 +238,10 @@ fn llms_txt_lists_every_page_grouped_by_section() {
         for expected in [
             "- [Full documentation](https://example.org/base/llms-full.txt)",
             "- [Module catalog](https://example.org/base/docs/modules.json)",
+            "- [Demo catalog](https://example.org/base/demos.json)",
             "- [API index](https://example.org/base/docs/api/index.json)",
+            "## Demos\n\n- [Interactive demos](https://example.org/base/demos/)",
+            "- [Aligned Flight Search](https://example.org/base/demos/flight-search/) ([source](https://example.org/base/demos/flight-search.rs)):",
             "## Docs\n\n- [",
             "- [Home](https://example.org/base/docs.md): Rust UI engine for native views.\n",
             "- [Routing & Links](https://example.org/base/docs/guides/routing.md): Route matching and links.",
@@ -336,6 +339,7 @@ fn emit_writes_every_file_next_to_its_html_route() {
     let summary = with_corpus(Some(&api), |c| emit_machine_readable(&out, c)).expect("emit");
     assert_eq!(summary.markdown_pages, 5);
     assert_eq!(summary.modules, 1);
+    assert_eq!(summary.demos, nativeview_demos::DEMOS.len());
     for rel in [
         "docs.md",
         "docs/guides/routing.md",
@@ -344,11 +348,32 @@ fn emit_writes_every_file_next_to_its_html_route() {
         "docs/modules/camera/capture.md",
         "llms.txt",
         "llms-full.txt",
+        "demos.json",
+        "demos/flight-search.rs",
+        "demos/fluid-sheet.rs",
+        "demos/shared-deck.rs",
+        "demos/tactile-dial.rs",
+        "demos/shader-field.rs",
+        "demos/rolling-otp.rs",
+        "demos/tactile-controls.rs",
+        "demos/motion-catalog.rs",
+        "demos/like-burst.rs",
+        "demos/mobile-craft.rs",
         "docs/modules.json",
         "docs/api/index.json",
     ] {
         assert!(out.join(rel).is_file(), "{rel} missing");
     }
+    let demos_raw = fs::read_to_string(out.join("demos.json")).expect("read demos.json");
+    let demos_val: Value = serde_json::from_str(&demos_raw).expect("valid demos.json");
+    let demos_arr = demos_val.as_array().expect("demos.json must be a JSON array");
+    assert_eq!(demos_arr.len(), nativeview_demos::DEMOS.len());
+    assert_eq!(demos_arr[0]["slug"], "flight-search");
+    assert_eq!(demos_arr[0]["route"], "/demos/flight-search");
+    assert_eq!(demos_arr[0]["source_url"], "https://example.org/base/demos/flight-search.rs");
+    assert!(demos_arr[0]["primitives"].as_array().is_some_and(|p| !p.is_empty()));
+    let flight_rs = fs::read_to_string(out.join("demos/flight-search.rs")).expect("read flight-search.rs");
+    assert!(flight_rs.contains("pub fn view()"));
     let full = fs::read_to_string(out.join("llms-full.txt")).expect("read");
     assert_eq!(full.len(), summary.llms_full_bytes);
     let _ = fs::remove_dir_all(&out);
@@ -391,9 +416,9 @@ fn embedded_docs_corpus_is_clean() {
 #[test]
 fn review_regressions_escape_captions_root_out_path_and_code_spans() {
     let out = PathBuf::from("/tmp/nv-mr-test");
-    assert_eq!(out_path(&out, "/", ".md"), out.join("index.md"));
-    assert_eq!(out_path(&out, "/", "/index.json"), out.join("index.json"));
-    assert_eq!(out_path(&out, "/docs/modules", ".md"), out.join("docs/modules.md"));
+    assert_eq!(out_path(&out, "/", ".md"), Ok(out.join("index.md")));
+    assert_eq!(out_path(&out, "/", "/index.json"), Ok(out.join("index.json")));
+    assert_eq!(out_path(&out, "/docs/modules", ".md"), Ok(out.join("docs/modules.md")));
 
     assert_eq!(code_span(""), "");
     assert_eq!(code_span(" x "), "`  x  `");

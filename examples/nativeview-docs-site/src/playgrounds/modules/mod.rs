@@ -48,7 +48,7 @@ use crate::playgrounds::motion_stage::{MODULE_MOTION_SOURCE, MotionStageDemo};
 use crate::playgrounds::native_controls::NativeControlsDemo;
 
 /// All interactive module playground IDs registered in [`PlaygroundRegistry`].
-pub const MODULE_PLAYGROUND_IDS: [&str; 46] = [
+pub const MODULE_PLAYGROUND_IDS: [&str; 55] = [
     "module-button",
     "module-checkbox",
     "module-toggle",
@@ -90,11 +90,20 @@ pub const MODULE_PLAYGROUND_IDS: [&str; 46] = [
     "module-storage",
     "module-system-env",
     "module-web-html",
+    "module-websocket",
     "module-webview",
     "module-filesystem",
     "module-linking",
     "module-media-picker",
     "module-share",
+    "module-haptics",
+    "module-biometrics",
+    "module-network",
+    "module-permissions",
+    "module-notifications",
+    "module-accessibility",
+    "module-inspector",
+    "module-island",
 ];
 
 pub(crate) const PG_CTRL_NATIVE_CONTROLS: u8 = 0;

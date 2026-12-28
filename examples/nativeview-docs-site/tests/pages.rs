@@ -34,8 +34,8 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
     let module_pages = site.pages.len() - core_pages;
     assert_eq!(
         core_pages,
-        37,
-        "expected 37 core docs/content pages, got {core_pages}"
+        39,
+        "expected 39 core docs/content pages, got {core_pages}"
     );
     assert!(
         module_pages >= 9,
@@ -62,6 +62,7 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
     for id in [
         "ui-components",
         "docked-sheet",
+        "rounded-drawer",
         "native-controls",
         "virtual-list-100k",
         "router-sandbox",
@@ -207,8 +208,8 @@ fn zero_mismatch_hydrate_from_ssr_preserves_dom_identity() {
     )
     .expect("/docs/modules/charts/getting-started SSR");
     assert!(
-        charts_ssr.html.contains("docs-heading-using-from-other-languages"),
-        "/docs/modules/charts/getting-started SSR must render Using from Other Languages past block 15"
+        charts_ssr.html.contains("docs-heading-embed-on-other-platforms"),
+        "/docs/modules/charts/getting-started SSR must render Embed on other platforms past block 15"
     );
 }
 
@@ -531,6 +532,85 @@ fn playground_1_ui_components_settings_card_is_interactive() {
     h.press("pg-docked-sheet-close");
     assert!(h.maybe_find("pg-docked-sheet-dialog").is_none());
     assert!(h.maybe_find("pg-docked-sheet-dock").is_none());
+}
+
+#[test]
+fn playground_rounded_drawer_adapts_corners_and_opens_footer() {
+    use nativeview_store::{Length, NodeId};
+    use nativeview_tables::shape::{BoxShapeRes, BoxShapeView, CornerKind, CornerSpec};
+    use nativeview_tables::tables::{CornerShapeKind, Layout, Visual};
+
+    let mut h = InteractiveHarness::mount("/docs/guides/ui-components");
+
+    assert!(h.maybe_find("pg-rounded-drawer-root").is_some());
+    let screen = h.find("pg-rounded-drawer-screen");
+    let screen_lay = h.surface.store().try_row::<Layout>(screen).expect("screen layout");
+    assert_eq!(
+        screen_lay.padding_top(),
+        Length::points(0.0),
+        "RoundedScreen must mount SheetPresenter flush with zero outer inset padding"
+    );
+    assert!(h.maybe_find("pg-rounded-drawer-dialog").is_none());
+
+    // Open on default Phone (62pt continuous) profile -> 54pt continuous outer bottom corners.
+    h.press("pg-rounded-drawer-open");
+    let dialog = h.find("pg-rounded-drawer-dialog");
+    assert!(
+        h.maybe_find("pg-rounded-drawer-done").is_some(),
+        "rounded drawer footer Done button should render when open"
+    );
+    let read_corners = |h: &InteractiveHarness, id: NodeId| {
+        let shape_id = h
+            .surface
+            .store()
+            .try_row::<Visual>(id)
+            .expect("visual row")
+            .border_shape();
+        assert!(!shape_id.is_none(), "expected explicit border_shape on drawer");
+        match h.surface.store().resource::<BoxShapeRes>(shape_id) {
+            Some(BoxShapeView::Rect { corners }) => corners,
+            other => panic!("expected BoxShapeView::Rect on drawer, got {other:?}"),
+        }
+    };
+    let phone_corners = read_corners(&h, dialog);
+    assert_eq!(phone_corners[2], CornerSpec::new(54.0, CornerKind::Squircle));
+    assert_eq!(phone_corners[3], CornerSpec::new(54.0, CornerKind::Squircle));
+
+    // Close via the pinned footer Done button.
+    h.press("pg-rounded-drawer-done");
+    assert!(h.maybe_find("pg-rounded-drawer-dialog").is_none());
+
+    // Switch to asymmetric Fold profile and verify bottom corners differ (hinge vs outer).
+    h.press("pg-rounded-drawer-profile-fold");
+    h.press("pg-rounded-drawer-open");
+    let fold_dialog = h.find("pg-rounded-drawer-dialog");
+    let fold_corners = read_corners(&h, fold_dialog);
+    assert_ne!(
+        fold_corners[2].radius, fold_corners[3].radius,
+        "Fold profile should produce asymmetric outer bottom corners, got {fold_corners:?}"
+    );
+    h.press("pg-rounded-drawer-close");
+    assert!(h.maybe_find("pg-rounded-drawer-dialog").is_none());
+
+    // Switch to Square display and Side edge, reopen, and close cleanly.
+    h.press("pg-rounded-drawer-profile-square");
+    let sq_vis = h
+        .surface
+        .store()
+        .try_row::<Visual>(h.find("pg-rounded-drawer-screen"))
+        .expect("screen visual");
+    assert_eq!(
+        sq_vis.corner_shape(),
+        CornerShapeKind::Square,
+        "Square profile should emit CornerShapeKind::Square boundary on RoundedScreen"
+    );
+    h.press("pg-rounded-drawer-edge-side");
+    h.press("pg-rounded-drawer-open");
+    let side_dialog = h.find("pg-rounded-drawer-dialog");
+    let square_corners = read_corners(&h, side_dialog);
+    assert_ne!(square_corners[2], CornerSpec::new(54.0, CornerKind::Squircle));
+    h.press("pg-rounded-drawer-done");
+    assert!(h.maybe_find("pg-rounded-drawer-dialog").is_none());
 }
 
 #[test]

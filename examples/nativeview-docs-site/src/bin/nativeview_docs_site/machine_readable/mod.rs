@@ -11,7 +11,6 @@ mod llms;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,9 +20,9 @@ use nativeview_docs_site::bento::overview::{ModuleCatalog, ModuleEntry};
 use nativeview_mdx::to_markdown::{
     RenderContext, code_span, escape_link_label, fenced, one_line, plain, render_page,
 };
-use nativeview_mdx::{ApiCrate, ApiIndex, ApiItem, CompiledPage, CompiledSite, NavNode};
+use nativeview_mdx::{ApiCrate, ApiIndex, ApiItem, CompiledPage, CompiledSite};
 
-use crate::document::{canonical_url_for, escape_xml};
+use crate::document::canonical_url_for;
 
 /// Name used as the `llms.txt` / `llms-full.txt` title.
 pub(crate) const PROJECT_NAME: &str = "Native View Engine";
@@ -35,6 +34,7 @@ const MODULE_PAGE_SYMBOLS: usize = 60;
 /// `<out>`-relative output files written by [`emit_machine_readable`].
 pub(crate) const LLMS_TXT: &str = "llms.txt";
 pub(crate) const LLMS_FULL_TXT: &str = "llms-full.txt";
+pub(crate) const DEMOS_JSON: &str = "demos.json";
 /// Docs content routes and suffixes of the JSON catalogs (`/docs/modules.json`,
 /// `/docs/api/index.json`).
 const MODULES_JSON: (&str, &str) = ("/modules", ".json");
@@ -43,18 +43,12 @@ const API_INDEX_JSON: (&str, &str) = ("/api", "/index.json");
 /// URL of a page's Markdown twin: `{site_root}{public_route}.md` (`/docs/modules` →
 /// `/docs/modules.md`).
 pub(crate) fn markdown_url(site_root: &str, public_route: &str) -> String {
-    let trimmed = public_route.trim().trim_end_matches('/');
-    let stem = if trimmed.is_empty() { "/index" } else { trimmed };
-    format!("{site_root}{stem}.md")
+    nativeview_docs::llms::markdown_url_for(site_root, public_route)
 }
 
 /// `<head>` tag advertising the Markdown twin of an HTML docs page.
 pub(crate) fn markdown_alternate_link(site_root: &str, public_route: &str, title: &str) -> String {
-    format!(
-        "<link rel=\"alternate\" type=\"text/markdown\" href=\"{}\" title=\"{} (Markdown)\">",
-        escape_xml(&markdown_url(site_root, public_route)),
-        escape_xml(title)
-    )
+    nativeview_docs::llms::markdown_alternate_link_tag(site_root, public_route, title)
 }
 
 /// OpenGraph PNG of a module bento (emitted by `bento_export` into `assets/docs/bento/`).
@@ -335,28 +329,7 @@ impl RenderContext for PageContext<'_, '_> {
 /// Pages in sidebar order (folder index page before its children), then any page the sidebar
 /// omits, in compile order.
 fn nav_ordered_pages(site: &CompiledSite) -> Vec<&CompiledPage> {
-    fn collect(nodes: &[NavNode], routes: &mut Vec<String>) {
-        for node in nodes {
-            match node {
-                NavNode::Page { route, .. } => routes.push(route.clone()),
-                NavNode::Folder { index_route, children, .. } => {
-                    routes.extend(index_route.iter().cloned());
-                    collect(children, routes);
-                }
-                NavNode::Separator { .. } | NavNode::ExternalLink { .. } => {}
-            }
-        }
-    }
-    let mut routes = Vec::new();
-    collect(&site.nav.items, &mut routes);
-    let mut seen = BTreeSet::new();
-    let mut pages = Vec::with_capacity(site.pages.len());
-    for page in routes.iter().filter_map(|r| site.page(r)).chain(site.pages.iter()) {
-        if seen.insert(page.route.as_str()) {
-            pages.push(page);
-        }
-    }
-    pages
+    nativeview_docs::llms::nav_ordered_pages(site)
 }
 
 /// Counts reported by [`emit_machine_readable`].
@@ -365,6 +338,7 @@ pub(crate) struct MachineReadableSummary {
     pub markdown_pages: usize,
     pub llms_full_bytes: usize,
     pub modules: usize,
+    pub demos: usize,
 }
 
 fn write_file(path: &Path, contents: &str) -> Result<(), String> {
@@ -378,35 +352,30 @@ fn write_file(path: &Path, contents: &str) -> Result<(), String> {
 ///
 /// Mirrors [`markdown_url`] on root `"/"` (`index.md`) and strips leading `'/'` when `stem` is
 /// empty so `out.join(...)` never discards `out`.
-fn out_path(out: &Path, public_route: &str, suffix: &str) -> PathBuf {
-    let stem = public_route.trim().trim_matches('/');
-    if stem.is_empty() {
-        if suffix == ".md" {
-            out.join("index.md")
-        } else {
-            out.join(suffix.trim_start_matches('/'))
-        }
-    } else {
-        out.join(format!("{stem}{suffix}"))
-    }
+fn out_path(out: &Path, public_route: &str, suffix: &str) -> Result<PathBuf, String> {
+    nativeview_docs::llms::out_path_for(out, public_route, suffix)
 }
 
-/// Writes every `<route>.md`, `llms.txt`, `llms-full.txt`, `docs/modules.json`, and (with an API
-/// index) `docs/api/index.json` into `out`.
+/// Writes every `<route>.md`, `llms.txt`, `llms-full.txt`, `demos.json`, `demos/<slug>.rs`,
+/// `docs/modules.json`, and (with an API index) `docs/api/index.json` into `out`.
 pub(crate) fn emit_machine_readable(out: &Path, corpus: &DocsCorpus<'_>) -> Result<MachineReadableSummary, String> {
     for page in &corpus.pages {
         let public = corpus.links.public(&page.route);
-        write_file(&out_path(out, &public, ".md"), &corpus.page_markdown(page))?;
+        write_file(&out_path(out, &public, ".md")?, &corpus.page_markdown(page))?;
     }
     write_file(&out.join(LLMS_TXT), &llms::llms_txt(corpus))?;
     let full = llms::llms_full_txt(corpus);
     write_file(&out.join(LLMS_FULL_TXT), &full)?;
+    write_file(&out.join(DEMOS_JSON), &catalog_json::demos_json(corpus)?)?;
+    for spec in nativeview_demos::DEMOS {
+        write_file(&out.join("demos").join(format!("{}.rs", spec.slug)), spec.source)?;
+    }
     let (route, suffix) = MODULES_JSON;
-    write_file(&out_path(out, &corpus.links.public(route), suffix), &catalog_json::modules_json(corpus)?)?;
+    write_file(&out_path(out, &corpus.links.public(route), suffix)?, &catalog_json::modules_json(corpus)?)?;
     if let Some(api) = corpus.api {
         let (route, suffix) = API_INDEX_JSON;
         write_file(
-            &out_path(out, &corpus.links.public(route), suffix),
+            &out_path(out, &corpus.links.public(route), suffix)?,
             &catalog_json::api_index_json(corpus, api)?,
         )?;
     }
@@ -414,5 +383,6 @@ pub(crate) fn emit_machine_readable(out: &Path, corpus: &DocsCorpus<'_>) -> Resu
         markdown_pages: corpus.pages.len(),
         llms_full_bytes: full.len(),
         modules: corpus.catalog.modules.len(),
+        demos: nativeview_demos::DEMOS.len(),
     })
 }

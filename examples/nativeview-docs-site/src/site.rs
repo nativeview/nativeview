@@ -5,7 +5,7 @@
 use std::io::Read as _;
 use std::sync::{Arc, OnceLock};
 
-use nativeview_docs::{DocsNavSection, DocsSiteConfig};
+use nativeview_docs::{DocsLocaleConfig, DocsNavSection, DocsSiteConfig};
 #[cfg(not(target_arch = "wasm32"))]
 use nativeview_mdx::{
     CompiledSite, SearchIndex, SiteSource, build_navigation, compile_document,
@@ -91,6 +91,61 @@ pub const CUSTOM_ROUTES: &[CustomRouteMeta] = &[
         route: "/examples/kitchen-sink",
         title: "Component gallery — Native View Engine",
         description: "Interactive showcase of UI components with theme, density, locale, overlays, vector canvas, and error recovery.",
+    },
+    CustomRouteMeta {
+        route: "/demos",
+        title: "Demos — Native View Engine",
+        description: "Interactive cross-platform demos for motion, gestures, shaders, glass, and controls in Rust.",
+    },
+    CustomRouteMeta {
+        route: nativeview_demos::DEMOS[0].route,
+        title: "Aligned Flight Search — Demos — Native View Engine",
+        description: nativeview_demos::DEMOS[0].tagline,
+    },
+    CustomRouteMeta {
+        route: nativeview_demos::DEMOS[1].route,
+        title: "Fluid Sheet & Island — Demos — Native View Engine",
+        description: nativeview_demos::DEMOS[1].tagline,
+    },
+    CustomRouteMeta {
+        route: nativeview_demos::DEMOS[2].route,
+        title: "Shared-Element Deck — Demos — Native View Engine",
+        description: nativeview_demos::DEMOS[2].tagline,
+    },
+    CustomRouteMeta {
+        route: nativeview_demos::DEMOS[3].route,
+        title: "Tactile Elastic Dial — Demos — Native View Engine",
+        description: nativeview_demos::DEMOS[3].tagline,
+    },
+    CustomRouteMeta {
+        route: nativeview_demos::DEMOS[4].route,
+        title: "Interactive Shader Field — Demos — Native View Engine",
+        description: nativeview_demos::DEMOS[4].tagline,
+    },
+    CustomRouteMeta {
+        route: nativeview_demos::DEMOS[5].route,
+        title: "Rolling OTP Input — Demos — Native View Engine",
+        description: nativeview_demos::DEMOS[5].tagline,
+    },
+    CustomRouteMeta {
+        route: nativeview_demos::DEMOS[6].route,
+        title: "Tactile Hardware Controls — Demos — Native View Engine",
+        description: nativeview_demos::DEMOS[6].tagline,
+    },
+    CustomRouteMeta {
+        route: nativeview_demos::DEMOS[7].route,
+        title: "Motion Catalog — Demos — Native View Engine",
+        description: nativeview_demos::DEMOS[7].tagline,
+    },
+    CustomRouteMeta {
+        route: nativeview_demos::DEMOS[8].route,
+        title: "Double-Tap Like Burst — Demos — Native View Engine",
+        description: nativeview_demos::DEMOS[8].tagline,
+    },
+    CustomRouteMeta {
+        route: nativeview_demos::DEMOS[9].route,
+        title: "Mobile Craft — Demos — Native View Engine",
+        description: nativeview_demos::DEMOS[9].tagline,
     },
     CustomRouteMeta {
         route: "/download",
@@ -279,6 +334,10 @@ pub fn nv_docs_site_config_with_theme(base_path: &str, default_dark: bool) -> Do
         )
         .with_base_path(base_path)
         .with_docs_prefix(DOCS_ROUTE_PREFIX)
+        .with_locales(
+            vec![DocsLocaleConfig::english(), DocsLocaleConfig::german()],
+            "en",
+        )
         .with_default_dark(default_dark)
         .with_sections(vec![
             DocsNavSection::new("docs", "Docs", "/docs", "/docs"),
@@ -290,5 +349,6 @@ pub fn nv_docs_site_config_with_theme(base_path: &str, default_dark: bool) -> Do
                 .with_sidebar_root("sdks"),
             DocsNavSection::new("api", "API", "/docs/api", "/docs/api"),
             DocsNavSection::new("examples", "Examples", "/examples", "/examples"),
+            DocsNavSection::new("demos", "Demos", "/demos", "/demos"),
         ])
 }

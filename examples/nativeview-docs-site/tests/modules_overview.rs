@@ -273,9 +273,9 @@ fn tiles_and_cards_zoom_their_semantic_parts_into_the_module_page() {
 
     // A directory card hands over its own parts; a page without a stage simply has none.
     let mut h = InteractiveHarness::mount("/docs/modules");
-    h.press("modules-directory-card-haptics");
+    h.press("modules-directory-card-updater");
     let proj = read_layout_projection(h.surface.store(), h.find("docs-page-title")).expect("title part");
-    assert_eq!(proj.layout_id, scoped("modules-directory-haptics/title"));
+    assert_eq!(proj.layout_id, scoped("modules-directory-updater/title"));
     assert!(h.maybe_find("docs-split-stage").is_none());
 
     // Direct visits (and later visits by other means) carry no stale shared element.

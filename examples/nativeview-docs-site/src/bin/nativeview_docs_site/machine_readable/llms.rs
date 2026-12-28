@@ -2,8 +2,10 @@
 //! docs corpus as one Markdown file).
 
 use super::{
-    API_INDEX_JSON, DocsCorpus, KEY_SYMBOLS, LLMS_FULL_TXT, MODULES_JSON, PROJECT_NAME, plain,
+    API_INDEX_JSON, DEMOS_JSON, DocsCorpus, KEY_SYMBOLS, LLMS_FULL_TXT, MODULES_JSON,
+    PROJECT_NAME, escape_link_label, plain,
 };
+use crate::document::canonical_url_for;
 
 /// `llms.txt`: title, summary, machine-readable files, then pages grouped as `Docs`,
 /// `Modules: <category>`, and `API Reference`.
@@ -24,6 +26,10 @@ pub(super) fn llms_txt(c: &DocsCorpus<'_>) -> String {
     md.push_str(&format!(
         "- [Module catalog]({}): JSON list of modules with crate, category, guides, and public API symbols\n",
         links.route_file_url(MODULES_JSON.0, MODULES_JSON.1)
+    ));
+    md.push_str(&format!(
+        "- [Demo catalog]({}): JSON list of interactive demos with routes, categories, primitives, and Rust source URLs\n",
+        links.file_url(DEMOS_JSON)
     ));
     if c.api.is_some() {
         md.push_str(&format!(
@@ -50,6 +56,23 @@ pub(super) fn llms_txt(c: &DocsCorpus<'_>) -> String {
                 md.push('\n');
             }
         }
+    }
+
+    md.push_str("\n## Demos\n\n");
+    md.push_str(&format!(
+        "- [Interactive demos]({}): Filterable catalog of interactive Rust UI demos\n",
+        canonical_url_for(links.root, "/demos")
+    ));
+    for spec in nativeview_demos::DEMOS {
+        let route_url = canonical_url_for(links.root, spec.route);
+        let source_url = links.file_url(&format!("demos/{}.rs", spec.slug));
+        md.push_str(&format!(
+            "- [{}]({}) ([source]({})): {}\n",
+            escape_link_label(spec.title),
+            route_url,
+            source_url,
+            plain(spec.tagline),
+        ));
     }
 
     if let Some(api) = c.api {
@@ -83,6 +106,21 @@ pub(super) fn llms_full_txt(c: &DocsCorpus<'_>) -> String {
     for page in &c.pages {
         md.push_str("\n---\n\n");
         md.push_str(&c.page_markdown(page));
+    }
+    md.push_str(&format!(
+        "\n---\n\n# Interactive Demos\n\nURL: {}\n\n",
+        canonical_url_for(c.links.root, "/demos")
+    ));
+    for spec in nativeview_demos::DEMOS {
+        let route_url = canonical_url_for(c.links.root, spec.route);
+        let source_url = c.links.file_url(&format!("demos/{}.rs", spec.slug));
+        md.push_str(&format!(
+            "- [{}]({}) ([source]({})): {}\n",
+            escape_link_label(spec.title),
+            route_url,
+            source_url,
+            plain(spec.tagline),
+        ));
     }
     let Some(api) = c.api else {
         return md;

@@ -48,9 +48,14 @@ fn GlassButton(
 
 /// A photo with zoom and favorite buttons. `zoom` counts steps from 0 (the whole photo) to 3.
 #[component]
-pub fn PhotoViewer(photo: String, glass: LocalSignal<GlassSpec>) -> impl View {
+pub fn PhotoViewer(
+    photo: String,
+    glass: LocalSignal<GlassSpec>,
+    #[prop(default = 32.0)] merge_spacing: Prop<f32>,
+) -> impl View {
     let zoom = LocalSignal::new(0u8);
     let favorite = LocalSignal::new(false);
+    let merge_spacing = merge_spacing.into_copy();
     let visible_part = move || {
         let size = 1.0 - f32::from(zoom.get()) * 0.2;
         ViewBox::new((1.0 - size) * 0.66, (1.0 - size) * 0.43, size, size)
@@ -79,7 +84,10 @@ pub fn PhotoViewer(photo: String, glass: LocalSignal<GlassSpec>) -> impl View {
                     .width_pct(100.0)
                     .height_pct(100.0),
             )
-            Node(style: TypedStyle::row().gap(12.0)) {
+            Node(
+                style: TypedStyle::row().position_relative().gap(6.0),
+                with: glass_modifier(move || Some(GlassSpec::container(merge_spacing.get()))),
+            ) {
                 GlassButton(
                     label: "Zoom out",
                     test_id: "glass-zoom-out",
@@ -120,17 +128,27 @@ pub fn ModuleGlassDemo() -> impl View {
         (GlassVariant::Clear, "clear", "Clear"),
         (GlassVariant::Tinted, "tinted", "Tinted"),
     ];
+    const MERGE: [(bool, &str, &str); 2] = [(true, "fluid", "Fluid"), (false, "sharp", "Sharp")];
     let glass = LocalSignal::new(GlassSpec::regular());
+    let merged = LocalSignal::new(true);
+    let accent = nativeview_ui::accent_indicator(&nativeview_ui::use_theme());
     let choose = move |variant| {
         glass.set(match variant {
-            GlassVariant::Tinted => GlassSpec::tinted(ColorRgba::rgba(56, 120, 248, 110)),
+            GlassVariant::Tinted => GlassSpec::tinted(accent.with_alpha(110)),
             GlassVariant::Clear => GlassSpec::clear(),
             _ => GlassSpec::regular(),
         });
     };
     DemoPanel::new("pg-mod-glass-root")
         .control(demo_choice("pg-mod-glass-variant", "Glass variant", &VARIANTS, move || glass.get().variant, choose))
-        .demo(PhotoViewer::new(media_url("lake.jpg"), glass))
+        .control(demo_choice("pg-mod-glass-merge", "Merge", &MERGE, move || merged.get(), move |v| merged.set(v)))
+        .demo(view! {
+            PhotoViewer(
+                photo: media_url("lake.jpg"),
+                glass: glass,
+                merge_spacing: move || if merged.get() { 32.0 } else { 0.0 },
+            )
+        })
         .fill()
         .build()
 }

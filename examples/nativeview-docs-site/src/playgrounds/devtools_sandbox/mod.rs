@@ -227,7 +227,7 @@ impl SandboxEngine {
     }
 
     fn dispatch_app_event(&mut self, event: &PluginUiEvent) -> Option<PluginSurfaceFrame> {
-        let target = NodeId::from_raw(event.node_id)?;
+        let target = (!event.node_id.is_null()).then_some(event.node_id)?;
         if !matches!(event.kind, PluginUiEventKind::Press) {
             return None;
         }
@@ -288,7 +288,7 @@ impl SandboxEngine {
             let backend = &self.backend;
             let ctx = DevToolsContext {
                 viewport: vp,
-                overlay_flags,
+                overlay_flags: nativeview_engine::devtools::OverlayFlags(overlay_flags),
                 selected_node: selected,
                 hovered_node: hovered,
                 layout_of: &|id| backend.layout_of(id),
@@ -314,7 +314,7 @@ impl SandboxEngine {
         };
 
         if let Some(f) = effects.overlay_flags {
-            self.overlay_flags = f;
+            self.overlay_flags = f.bits();
         }
         if let Some(sel) = effects.selected_node {
             self.selected = sel;
@@ -367,7 +367,7 @@ pub fn DevToolsSandboxDemo() -> impl View {
             snap.nodes
                 .iter()
                 .find(|n| n.test_id.as_deref() == Some("order-hero-card"))
-                .map(|n| n.node_id)
+                .map(|n| n.node_id.raw())
         })
     }) {
         dt_state.select_node(hero_id);
@@ -519,7 +519,8 @@ mod tests {
             .iter()
             .find(|n| n.test_id.as_deref() == Some("order-hero-card"))
             .expect("order-hero-card")
-            .node_id;
+            .node_id
+            .raw();
         let (detail0_resp, _) = engine.handle_request(&DevToolsRequest::GetNodeDetail {
             node_id: hero_id,
             include_defaults: false,

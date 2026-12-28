@@ -6,6 +6,8 @@ use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
 use nativeview_backend_web::WebBackend;
 use nativeview_docs::DocsViewport;
 use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_interop::traits::reactive::provide_root_host_traits;
+use nativeview_interop::traits::PlatformOs;
 use nativeview_style::TypedStyle;
 use nativeview_ui::{Theme, ThemeProvider};
 use nativeview_view::{Node, ReactiveSurface};
@@ -34,6 +36,10 @@ fn devtools_guide_ssr_and_zero_mismatch_hydration() {
         register_web_systems(hydrated.table_registry_mut());
 
         let mut surface = create_nv_docs_surface(route, "", vp);
+        {
+            let _enter = surface.runtime().enter();
+            provide_root_host_traits(PlatformOs::Web, &hydrated.host_environment_batch());
+        }
         surface
             .commit_to(FrameId(1), &mut hydrated)
             .expect("hydrate commit_to");

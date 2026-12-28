@@ -1,9 +1,12 @@
-//! Playgrounds of the modules that open a dialog or another app of the system (`filesystem`,
-//! `linking`, `media-picker`, `share`), in the `pg_system` chunk.
+//! Playgrounds of the modules that reach out of the page into the system (`filesystem`, `haptics`,
+//! `linking`, `media-picker`, `notifications`, `share`), in the `pg_system` chunk.
 
+mod access;
 mod filesystem;
+mod haptics;
 mod linking;
 mod media_picker;
+mod notifications;
 mod share;
 
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
@@ -13,7 +16,12 @@ const FILESYSTEM: u8 = 0;
 const LINKING: u8 = 1;
 const MEDIA_PICKER: u8 = 2;
 const SHARE: u8 = 3;
+const HAPTICS: u8 = 4;
+const NOTIFICATIONS: u8 = 5;
 
+const BIOMETRICS: u8 = 6;
+const NETWORK: u8 = 7;
+const PERMISSIONS: u8 = 8;
 define_split_view!(
     pg_system_split,
     "pg_system",
@@ -22,6 +30,28 @@ define_split_view!(
         LINKING => AnyView::new(linking::ModuleLinkingDemo::new()),
         MEDIA_PICKER => AnyView::new(media_picker::ModuleMediaPickerDemo::new()),
         SHARE => AnyView::new(share::ModuleShareDemo::new()),
+        HAPTICS => AnyView::new(haptics::ModuleHapticsDemo::new()),
+        BIOMETRICS => access::biometrics(),
+        NETWORK => access::network(),
+        PERMISSIONS => access::permissions(),
+        NOTIFICATIONS => {
+            #[cfg(all(target_arch = "wasm32", feature = "web"))]
+            {
+                let path = nativeview_docs::try_use_docs_state()
+                    .map(|docs| {
+                        docs.with_untracked(|state| {
+                            state.config.resolve_asset_href(
+                                nativeview_notifications_web::DEFAULT_SERVICE_WORKER_PATH,
+                            )
+                        })
+                    })
+                    .unwrap_or_else(|| {
+                        nativeview_notifications_web::DEFAULT_SERVICE_WORKER_PATH.to_owned()
+                    });
+                nativeview_notifications_web::register_notifications_service_worker(&path);
+            }
+            AnyView::new(notifications::ModuleNotificationsDemo::new())
+        }
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -29,7 +59,9 @@ define_split_view!(
         {
             use nativeview_clipboard_web::{web_clipboard, web_clipboard_host_ops};
             use nativeview_filesystem_web::{web_filesystem, web_filesystem_host_ops};
+            use nativeview_haptics_web::{HapticWebSystem, WebHaptics};
             use nativeview_media_picker_web::{web_media_picker, web_media_picker_host_ops};
+            use nativeview_notifications_web::{web_notifications, web_notifications_host_ops};
             use nativeview_share_web::{web_share, web_share_host_ops};
 
             static ON: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -38,6 +70,22 @@ define_split_view!(
                 state.register_op(Box::new(web_filesystem_host_ops(web_filesystem())));
                 state.register_op(Box::new(web_media_picker_host_ops(web_media_picker())));
                 state.register_op(Box::new(web_share_host_ops(web_share())));
+                state.register_op(Box::new(nativeview_biometrics::box_biometrics_host_ops(
+                    std::sync::Arc::new(nativeview_biometrics_web::WebBiometrics::default()),
+                )));
+                state.register_op(Box::new(nativeview_network::box_network_host_ops(
+                    std::sync::Arc::new(nativeview_network_web::WebNetwork::default()),
+                )));
+                state.register_op(Box::new(nativeview_permissions::box_permissions_host_ops(
+                    std::sync::Arc::new(nativeview_permissions_web::WebPermissions::default()),
+                )));
+                state.register_op(Box::new(web_notifications_host_ops(web_notifications())));
+                state.register_op(Box::new(nativeview_haptics::box_haptics_host_ops(
+                    std::sync::Arc::new(WebHaptics::default()),
+                )));
+            });
+            nativeview_backend_web::register_lazy_web_systems(cx, "web:pg_system", |reg| {
+                reg.register(HapticWebSystem::new());
             });
         }
         let _ = cx;
@@ -68,5 +116,32 @@ pub(super) fn register(reg: &mut PlaygroundRegistry) {
             .with_description("Share the event with the share sheet of your system. Where there is none, the button copies the link.")
             .with_default_height(240),
         || pg_system_split(SHARE),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-haptics", "Haptics", haptics::source())
+            .with_description("Feel a tick on each step, a hard stop at the ends, and a confirmation pattern when booking. On iOS Safari each tap plays a single switch tick; most desktop browsers stay silent.")
+            .with_default_height(220),
+        || pg_system_split(HAPTICS),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-notifications", "Notifications", notifications::source())
+            .with_description("Allow notifications, then switch to another window: the reminder arrives after 5 seconds.")
+            .with_default_height(240),
+        || pg_system_split(NOTIFICATIONS),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-biometrics", "Biometrics", access::source("biometrics"))
+            .with_default_height(260),
+        || pg_system_split(BIOMETRICS),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-network", "Network", access::source("network"))
+            .with_default_height(260),
+        || pg_system_split(NETWORK),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-permissions", "Permissions", access::source("permissions"))
+            .with_default_height(260),
+        || pg_system_split(PERMISSIONS),
     );
 }

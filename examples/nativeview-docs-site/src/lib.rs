@@ -9,6 +9,7 @@
 
 pub mod benchmarks;
 pub mod bento;
+pub mod demos;
 pub mod host;
 pub mod landing;
 pub mod native_app;
@@ -27,12 +28,68 @@ pub use web_systems::{register_web_systems, register_web_systems_with_island};
 #[cfg(feature = "web")]
 pub use web_systems::{register_shell_web_systems, register_shell_web_systems_with_island};
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, RwLock};
 
 use nativeview_abi::SurfaceId;
 use nativeview_docs::{DocsViewport, PlaygroundRegistry};
 use nativeview_mdx::CompiledSite;
+use nativeview_reactive::SharedSignal;
 use nativeview_view::ReactiveSurface;
+
+/// Shared lazily-fetched dataset cell backing both `benchmarks` and `progress` pages (embedded
+/// synchronously on native/SSR, populated asynchronously via `.nv-data` fetch on `wasm32`).
+pub(crate) struct LazyDatasetSlot<T: Default + Send + Sync + 'static> {
+    store: OnceLock<RwLock<Option<Arc<T>>>>,
+    rev: OnceLock<SharedSignal<u64>>,
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    embedded: fn() -> T,
+}
+
+impl<T: Default + Send + Sync + 'static> LazyDatasetSlot<T> {
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    pub(crate) const fn new(embedded: fn() -> T) -> Self {
+        Self { store: OnceLock::new(), rev: OnceLock::new(), embedded }
+    }
+
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    pub(crate) const fn new_lazy() -> Self {
+        Self { store: OnceLock::new(), rev: OnceLock::new() }
+    }
+
+    fn lock(&self) -> &RwLock<Option<Arc<T>>> {
+        self.store.get_or_init(|| {
+            #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+            {
+                RwLock::new(Some(Arc::new((self.embedded)())))
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "web"))]
+            {
+                RwLock::new(None)
+            }
+        })
+    }
+
+    pub(crate) fn rev(&self) -> SharedSignal<u64> {
+        self.rev.get_or_init(|| SharedSignal::new(0)).clone()
+    }
+
+    pub(crate) fn is_loaded(&self) -> bool {
+        self.lock().read().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
+    pub(crate) fn get(&self) -> Arc<T> {
+        self.lock()
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(|| Arc::new(T::default()))
+    }
+
+    pub(crate) fn install(&self, value: T) {
+        *self.lock().write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(value));
+        self.rev().with_mut(|v| *v = v.wrapping_add(1));
+    }
+}
 
 pub use host::{DocsHost, LANGUAGE_STORAGE_KEY, THEME_MODE_STORAGE_KEY};
 pub use landing::island_page::{

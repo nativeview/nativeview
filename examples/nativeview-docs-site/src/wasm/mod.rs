@@ -21,6 +21,15 @@ mod toc_scroll;
 pub use controller::DocsWebController;
 pub(crate) use pump::schedule_in_session_and_repaint;
 
+/// Attaches `on_ok` and `on_err` callbacks to a JS `Promise` via `Reflect::get("then")`.
+pub(super) fn promise_then2(promise: &js_sys::Promise, on_ok: &JsValue, on_err: &JsValue) {
+    if let Ok(then_val) = js_sys::Reflect::get(promise, &JsValue::from_str("then"))
+        && let Ok(then_fn) = then_val.dyn_into::<js_sys::Function>()
+    {
+        let _ = then_fn.call2(promise, on_ok, on_err);
+    }
+}
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
@@ -299,12 +308,12 @@ impl DocsWebSession {
 
         if let Some(api) = self.host.api_index()
             && let Some(crate_name) = api_crate_for_route(&self.last_route)
-            && api.crate_by_name(crate_name).is_some_and(|(idx, _)| api.crate_has_language(idx, language.to_api()))
+            && api.crate_by_name(crate_name).is_some_and(|(idx, _)| api.crate_has_language(idx, language))
         {
             fetch_and_merge_api_crate_shard(
                 &self.base_path,
                 crate_name,
-                language.to_api(),
+                language,
                 Rc::downgrade(&self.host),
                 self.self_weak.clone(),
                 Rc::clone(&self.fetches.api_shards_in_flight),
@@ -561,7 +570,7 @@ pub fn hydrate_docs_app(
                 let on_sdk_page = s
                     .config
                     .content_route_for(s.active_route.as_str())
-                    .and_then(|r| DocsLanguage::for_sdk_route(&r))
+                    .and_then(|r| nativeview_docs::docs_language_for_sdk_route(&r))
                     .is_some();
                 let language = !on_sdk_page && s.language() != persisted_language;
                 let mode = s.theme_mode() != persisted_mode;

@@ -77,7 +77,7 @@ pub fn PickupPoint(page: &'static str) -> impl View {
             Node(
                 test_id: "pickup-page",
                 with: table_effect(move || session.get(), |tx, node, &id| {
-                    tx.edit::<WebView>(node).session_id(id);
+                    tx.edit::<WebView>(node).session_id(nativeview_webview::WebViewSessionId(id));
                 }),
                 style: move || TypedStyle::new()
                     .width_pct(100.0)

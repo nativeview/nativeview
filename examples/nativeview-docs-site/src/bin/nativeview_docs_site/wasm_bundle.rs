@@ -15,7 +15,9 @@ use nativeview_cargo::artifact::{ArtifactOwner, parse_cdylib_artifact};
 use nativeview_web_delivery::manifest::{ASSET_MANIFEST_FILENAME, AssetManifest, JsFallbackAssets};
 use nativeview_web_pack::bindgen::{BindgenOptions, Bindings, bindgen_web};
 use nativeview_web_pack::html::emit_js_fallback_boot_module;
-use nativeview_web_pack::js_codegen::{JsCodegenBuildSpec, pack_js_fallback};
+use nativeview_web_pack::js_codegen::{
+    JsCodegenBuildSpec, pack_js_fallback, probe_build_std_support, wasm_build_std_cargo_args,
+};
 use nativeview_web_pack::manifest_json::encode_asset_manifest;
 use nativeview_web_pack::{PackOptions, pack_web_bundle};
 
@@ -156,13 +158,58 @@ pub(crate) fn build_wasm_hydration_bundle(
     Ok(manifest)
 }
 
-/// Runs the `docs-wasm` alias of `.cargo/config.toml` and returns the module cargo built.
+/// Whether size-optimized `std` (`optimize_for_size`) is enabled for docs-site builds
+/// (default `true`; opt out with `NV_DOCS_OPTIMIZE_STD=0`).
+pub(crate) fn docs_optimize_std_enabled() -> bool {
+    std::env::var("NV_DOCS_OPTIMIZE_STD")
+        .ok()
+        .is_none_or(|v| !matches!(v.trim(), "0" | "false" | "off" | "no"))
+}
+
+/// Cargo arguments for compiling the docs-site `wasm32` hydration bundle, appending
+/// `-Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size` when supported.
+pub(crate) fn docs_wasm_cargo_args(use_build_std: bool) -> Vec<String> {
+    if !use_build_std {
+        return vec!["docs-wasm".to_owned()];
+    }
+    let mut args: Vec<String> = [
+        "rustc", "--locked", "--package", "nativeview-docs-site", "--lib", "--crate-type",
+        "cdylib", "--no-default-features", "--features", docs_wasm_features_csv(),
+        "--target", "wasm32-unknown-unknown", "--profile", "wasm-release",
+        "--message-format", "json-render-diagnostics",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    args.extend(wasm_build_std_cargo_args().into_iter().map(str::to_owned));
+    args.extend(["--", "-C", "link-arg=--emit-relocs"].into_iter().map(str::to_owned));
+    args
+}
+
+fn docs_build_std_support(repo_root: &Path) -> nativeview_web_pack::js_codegen::BuildStdSupport {
+    if docs_optimize_std_enabled() {
+        return probe_build_std_support(repo_root);
+    }
+    nativeview_web_pack::js_codegen::BuildStdSupport {
+        supported: false,
+        reason: Some("disabled via NV_DOCS_OPTIMIZE_STD".to_owned()),
+    }
+}
+
+/// Compiles the docs-site `wasm32` module using size-optimized `-Zbuild-std` when available,
+/// falling back cleanly to the `docs-wasm` alias of `.cargo/config.toml`.
 fn compile_docs_wasm(repo_root: &Path, target_dir: &Path) -> Result<PathBuf, String> {
-    println!("==> Compiling nativeview-docs-site (wasm32-unknown-unknown, wasm-release)...");
+    let support = docs_build_std_support(repo_root);
+    let note = if support.supported {
+        "-Zbuild-std optimize_for_size".to_owned()
+    } else {
+        format!("prebuilt std: {}", support.reason.as_deref().unwrap_or("fallback"))
+    };
+    println!("==> Compiling nativeview-docs-site (wasm32-unknown-unknown, wasm-release, {note})...");
     let out = Command::new("cargo")
         .current_dir(repo_root)
         .env("CARGO_TARGET_DIR", target_dir)
-        .arg("docs-wasm")
+        .args(docs_wasm_cargo_args(support.supported))
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .output()
@@ -178,7 +225,14 @@ fn build_docs_js_fallback(
     target_dir: &Path,
     out_dir: &Path,
 ) -> Result<JsFallbackAssets, String> {
-    println!("==> Compiling nativeview-docs-site zero-WASM JS fallback (rustc-codegen-js)...");
+    let support = docs_build_std_support(repo_root);
+    let optimize_std = support.supported;
+    let note = if optimize_std {
+        ", optimize_for_size std".to_owned()
+    } else {
+        format!(", standard std ({})", support.reason.as_deref().unwrap_or("fallback"))
+    };
+    println!("==> Compiling nativeview-docs-site zero-WASM JS fallback (rustc-codegen-js{note})...");
     let spec = JsCodegenBuildSpec {
         manifest_path: repo_root.join("Cargo.toml"),
         package: Some("nativeview-docs-site".to_owned()),
@@ -187,16 +241,14 @@ fn build_docs_js_fallback(
         locked: true,
         lib_stem: BUNDLE_STEM.to_owned(),
         profile: "wasm-release".to_owned(),
-        features: docs_wasm_features_csv()
-            .split(',')
-            .map(str::to_owned)
-            .collect(),
+        features: docs_wasm_features_csv().split(',').map(str::to_owned).collect(),
         no_default_features: true,
         extra_cargo_args: Vec::new(),
         target_dir: target_dir.to_path_buf(),
         out_dir: out_dir.to_path_buf(),
         assets_subdir: "assets".to_owned(),
         release: true,
+        optimize_std,
         precompress: true,
         emit_sri: true,
         cache_dir: Some(target_dir.join("nv-web-cache")),
@@ -581,5 +633,14 @@ export default async function init(p) {{
         let alias = config.split_once("docs-wasm = [").expect("docs-wasm alias").1;
         let alias = alias.split_once("]\n").map_or(alias, |(alias, _)| alias);
         assert!(alias.contains(&format!("\"--features\", \"{}\"", docs_wasm_features_csv())), "{alias}");
+
+        assert_eq!(docs_wasm_cargo_args(false), vec!["docs-wasm".to_owned()]);
+        let opt_args = docs_wasm_cargo_args(true);
+        assert!(opt_args.contains(&"-Zbuild-std=std,panic_abort".to_owned()), "{opt_args:?}");
+        assert!(
+            opt_args.contains(&"-Zbuild-std-features=optimize_for_size".to_owned()),
+            "{opt_args:?}"
+        );
+        assert!(opt_args.contains(&docs_wasm_features_csv().to_owned()), "{opt_args:?}");
     }
 }

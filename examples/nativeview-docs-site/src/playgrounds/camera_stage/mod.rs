@@ -53,7 +53,7 @@ camera.open_session(
 // Any node becomes the live preview (`<video>` on the web, the OS preview layer natively).
 Node::new().with(table_effect(move || session_id.get(), |tx, node, &id| {
     tx.edit::<CameraPreviewTable>(node)
-        .session_id(id)
+        .session_id(CameraSessionId(id))
         .fit(CameraResizeMode::Cover)
         .mirror(CameraMirrorMode::Auto);
 }));

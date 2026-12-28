@@ -58,6 +58,7 @@ web = [
     "dep:nativeview-gauge-web",
     "dep:nativeview-gestures-web",
     "dep:nativeview-glass-web",
+    "dep:nativeview-haptics-web",
     "dep:nativeview-image-web",
     "dep:nativeview-adaptive-paint-web",
     "dep:nativeview-paint-effects-web",
@@ -86,6 +87,11 @@ web = [
     "dep:nativeview-filesystem-web",
     "dep:nativeview-media-picker-web",
     "dep:nativeview-share-web",
+    "dep:nativeview-biometrics-web",
+    "dep:nativeview-network-web",
+    "dep:nativeview-permissions-web",
+    "dep:nativeview-notifications-web",
+    "nativeview-timer/web-dom",
 ]
 island-frame0 = ["web", "dep:nativeview-example-kitchen-sink-app", "dep:nativeview-studio-workspace-app"]
 
@@ -124,6 +130,10 @@ nativeview-gauge-web = { workspace = true, optional = true }
 nativeview-gestures = { workspace = true, features = ["view"] }
 nativeview-gestures-web = { workspace = true, optional = true }
 nativeview-glass-web = { workspace = true, optional = true }
+nativeview-haptics = { workspace = true, features = ["view"] }
+nativeview-haptics-web = { workspace = true, optional = true }
+nativeview-demos = { workspace = true }
+nativeview-timer = { workspace = true, default-features = false }
 nativeview-gpu-canvas = { version = "=0.2.0", path = "../../packages/modules/gpu-canvas", default-features = false }
 nativeview-graph-layout = { workspace = true }
 nativeview-icons = { workspace = true }
@@ -164,12 +174,21 @@ nativeview-resources = { workspace = true }
 nativeview-style = { workspace = true, features = ["physics"] }
 nativeview-view = { version = "=0.2.0", path = "../../packages/core/view", features = ["macros"] }
 nativeview-web-html = { version = "=0.2.0", path = "../../packages/modules/web-html", features = ["view"] }
+nativeview-websocket = { workspace = true }
 nativeview-webview = { workspace = true }
 nativeview-filesystem = { workspace = true }
 nativeview-filesystem-web = { workspace = true, optional = true }
 nativeview-media-picker = { workspace = true }
 nativeview-media-picker-web = { workspace = true, optional = true }
 nativeview-share = { workspace = true }
+nativeview-biometrics = { workspace = true }
+nativeview-biometrics-web = { workspace = true, optional = true }
+nativeview-network = { workspace = true }
+nativeview-network-web = { workspace = true, optional = true }
+nativeview-permissions = { workspace = true }
+nativeview-permissions-web = { workspace = true, optional = true }
+nativeview-notifications = { workspace = true }
+nativeview-notifications-web = { workspace = true, optional = true }
 nativeview-share-web = { workspace = true, optional = true }
 nativeview-webview-web = { workspace = true, optional = true }
 nativeview-web-html-web = { workspace = true, optional = true }
@@ -184,14 +203,17 @@ nativeview-clipboard = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-ui = { version = "=0.2.0", path = "../../packages/framework/ui", default-features = false, features = ["all-widgets"] }
 
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))'.dependencies]
+nativeview-backend-skia = { workspace = true }
+nativeview-canvas-skia = { workspace = true }
+nativeview-svg-skia = { workspace = true }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nativeview-docs = { version = "=0.2.0", path = "../../packages/framework/docs", default-features = false, features = ["compile", "highlight-core"] }
 nativeview-mdx = { version = "=0.2.0", path = "../../packages/framework/mdx", default-features = false, features = ["compile", "highlight-core"] }
 nativeview-backend-headless = { workspace = true }
-nativeview-backend-skia = { workspace = true }
 nativeview-backend-svg = { workspace = true }
 nativeview-backend-web = { version = "=0.2.0", path = "../../packages/backends/web", default-features = false, features = ["ssr", "hydrate"], optional = true }
-nativeview-canvas-skia = { workspace = true }
 nativeview-canvas-svg = { workspace = true }
 nativeview-cargo = { workspace = true }
 nativeview-export-fonts = { workspace = true }
@@ -200,7 +222,6 @@ nativeview-golden = { workspace = true }
 # Same features as `hosts/web-shell`'s `app-studio`, whose bundle hydrates this prerendered frame.
 nativeview-studio-workspace-app = { workspace = true, features = ["filesystem", "web"], optional = true }
 nativeview-svg-export = { workspace = true }
-nativeview-svg-skia = { workspace = true }
 nativeview-web-delivery = { workspace = true }
 nativeview-web-pack = { workspace = true, features = ["bundle", "bindgen"] }
 serde_json = { workspace = true }

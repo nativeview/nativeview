@@ -15,7 +15,9 @@ pub mod headless_forms;
 pub mod modules;
 pub mod motion_stage;
 pub mod native_controls;
+pub mod rounded_drawer;
 pub mod router_sandbox;
+pub mod sidebar_glide;
 pub(crate) mod source;
 pub mod theme_studio;
 pub mod ui;
@@ -34,7 +36,9 @@ use devtools_sandbox::{DEVTOOLS_SANDBOX_SOURCE, DevToolsSandboxDemo};
 use docked_sheet::{DockedSheetDemo, docked_sheet_source};
 use headless_forms::{HEADLESS_FORMS_SOURCE, HeadlessFormsDemo};
 use native_controls::NATIVE_CONTROLS_SOURCE;
+use rounded_drawer::{RoundedDrawerDemo, rounded_drawer_source};
 use router_sandbox::{ROUTER_SANDBOX_SOURCE, RouterSandboxDemo};
+use sidebar_glide::{SIDEBAR_GLIDE_SOURCE, SidebarGlideDemo};
 use theme_studio::{THEME_STUDIO_SOURCE, ThemeStudioDemo};
 use ui::{UI_COMPONENTS_SOURCE, UiComponentsDemo};
 use virtual_list::{VIRTUAL_LIST_SOURCE, VirtualList100kDemo};
@@ -79,6 +83,8 @@ pub(crate) const PG_SYS_BOX_SHAPES: u8 = 4;
 pub(crate) const PG_SYS_HEADLESS_FORMS: u8 = 5;
 pub(crate) const PG_SYS_MODULE_AI: u8 = 6;
 pub(crate) const PG_SYS_DOCKED_SHEET: u8 = 7;
+pub(crate) const PG_SYS_SIDEBAR_GLIDE: u8 = 8;
+pub(crate) const PG_SYS_ROUNDED_DRAWER: u8 = 9;
 
 #[cfg(feature = "devtools")]
 define_split_view!(pg_devtools_split, "pg_devtools", || {
@@ -97,6 +103,8 @@ define_split_view!(
         PG_SYS_HEADLESS_FORMS => AnyView::new(HeadlessFormsDemo::new()),
         PG_SYS_MODULE_AI => AnyView::new(modules::ai::ModuleAiDemo::new()),
         PG_SYS_DOCKED_SHEET => AnyView::new(DockedSheetDemo::new()),
+        PG_SYS_SIDEBAR_GLIDE => AnyView::new(SidebarGlideDemo::new()),
+        PG_SYS_ROUNDED_DRAWER => AnyView::new(RoundedDrawerDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -131,6 +139,24 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
             )
             .with_default_height(340),
         || pg_systems_split(PG_SYS_DOCKED_SHEET),
+    );
+
+    reg.register_split(
+        PlaygroundMeta::new("rounded-drawer", "Rounded drawer", rounded_drawer_source())
+            .with_description(
+                "A sharing card inside a rounded screen frame that opens a floating bottom or side drawer matched to the display corners.",
+            )
+            .with_default_height(380),
+        || pg_systems_split(PG_SYS_ROUNDED_DRAWER),
+    );
+
+    reg.register_split(
+        PlaygroundMeta::new("sidebar-glide", "Gliding sidebar and hover indicator", SIDEBAR_GLIDE_SOURCE)
+            .with_description(
+                "A collapsible workspace sidebar whose active selection and hover highlights glide across top-level rows, nested subgroups, and sub-tabs.",
+            )
+            .with_default_height(460),
+        || pg_systems_split(PG_SYS_SIDEBAR_GLIDE),
     );
 
     reg.register_split(

@@ -131,14 +131,22 @@ pub fn ModuleSystemEnvDemo() -> impl View {
     ));
     if let Some(docs) = docs {
         let (on_theme, on_locale) = (yours.clone(), yours.clone());
-        let changes = docs.with_untracked(|state| {
-            let events = state.host_services.typed_events();
-            (
-                SystemEnvBridge::subscribe_theme(events, false, move |theme| on_theme.with_mut(|now| now.0 = *theme)),
-                SystemEnvBridge::subscribe_locale(events, false, move |locale| on_locale.with_mut(|now| now.1 = locale.clone())),
-            )
+        let (services, theme_sub, locale_sub) = docs.with_untracked(|state| {
+            let services = state.host_services.clone();
+            let events = services.typed_events();
+            let theme_sub = SystemEnvBridge::subscribe_theme(events, false, move |theme| {
+                on_theme.with_mut(|now| now.0 = *theme)
+            });
+            let locale_sub = SystemEnvBridge::subscribe_locale(events, false, move |locale| {
+                on_locale.with_mut(|now| now.1 = locale.clone())
+            });
+            (services, theme_sub, locale_sub)
         });
-        on_cleanup(move || drop(changes));
+        on_cleanup(move || {
+            let events = services.typed_events();
+            events.unsubscribe(theme_sub);
+            events.unsubscribe(locale_sub);
+        });
     }
 
     let now = use_shared_signal(&yours);
