@@ -11,6 +11,7 @@ mod clear_and_dependent;
 mod dependent_edge;
 mod entities;
 mod form_and_lifecycle;
+mod hardening;
 mod infinite;
 mod optimistic;
 mod outbox_and_realtime;

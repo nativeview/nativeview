@@ -199,7 +199,7 @@ impl<B: StorageBackend> OutboxLock for StorageOutboxLock<B> {
         if lease.lock_name != storage_key {
             return Err(OutboxError::LeaseLost);
         }
-        let mut cur = self
+        let cur = self
             .read_record(storage_key)
             .map_err(|_| OutboxError::LeaseLost)?
             .ok_or(OutboxError::LeaseLost)?;
@@ -210,16 +210,19 @@ impl<B: StorageBackend> OutboxLock for StorageOutboxLock<B> {
         persister
             .save(storage_key, bytes)
             .map_err(OutboxError::Persist)?;
-        // Re-verify before advancing `last_written_token` so a concurrent takeover isn't clobbered.
-        let after = self
+        // Re-verify before advancing `last_written_token` so a concurrent takeover or renewal
+        // isn't clobbered.
+        let mut after = self
             .read_record(storage_key)
             .map_err(|_| OutboxError::LeaseLost)?
             .ok_or(OutboxError::LeaseLost)?;
-        if !after.matches_active_lease(lease, now_ms) {
+        if !after.matches_active_lease(lease, now_ms)
+            || lease.fencing_token < after.last_written_token
+        {
             return Err(OutboxError::LeaseLost);
         }
-        cur.last_written_token = cur.last_written_token.max(lease.fencing_token);
-        self.write_record(storage_key, &cur)
+        after.last_written_token = after.last_written_token.max(lease.fencing_token);
+        self.write_record(storage_key, &after)
             .map_err(|e| OutboxError::Persist(nativeview_query::PersistError::Storage(e)))?;
         Ok(())
     }
@@ -236,7 +239,7 @@ impl<B: StorageBackend> OutboxLock for StorageOutboxLock<B> {
         if lease.lock_name != storage_key {
             return Err(OutboxError::LeaseLost);
         }
-        let mut cur = self
+        let cur = self
             .read_record(storage_key)
             .map_err(|_| OutboxError::LeaseLost)?
             .ok_or(OutboxError::LeaseLost)?;
@@ -247,17 +250,19 @@ impl<B: StorageBackend> OutboxLock for StorageOutboxLock<B> {
         persister
             .save(storage_key, bytes)
             .map_err(OutboxError::Persist)?;
-        let after = self
+        let mut after = self
             .read_record(storage_key)
             .map_err(|_| OutboxError::LeaseLost)?
             .ok_or(OutboxError::LeaseLost)?;
-        if !after.matches_active_lease(lease, now_ms) {
+        if !after.matches_active_lease(lease, now_ms)
+            || lease.fencing_token < after.last_written_token
+        {
             return Err(OutboxError::LeaseLost);
         }
-        let next_exp = now_ms.saturating_add(ttl_ms);
-        cur.expires_at_ms = next_exp;
-        cur.last_written_token = cur.last_written_token.max(lease.fencing_token);
-        self.write_record(storage_key, &cur)
+        let next_exp = after.expires_at_ms.max(now_ms.saturating_add(ttl_ms));
+        after.expires_at_ms = next_exp;
+        after.last_written_token = after.last_written_token.max(lease.fencing_token);
+        self.write_record(storage_key, &after)
             .map_err(|e| OutboxError::Persist(nativeview_query::PersistError::Storage(e)))?;
         Ok(OutboxLockLease {
             lock_name: lease.lock_name.clone(),

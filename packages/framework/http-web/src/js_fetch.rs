@@ -164,7 +164,10 @@ export function nvAttachLifecycle(onFocus, onHidden, onOnline, onOffline) {
   const vis = () => {
     if (!doc) return;
     if (doc.visibilityState === "visible") fireFocus();
-    else if (doc.visibilityState === "hidden" && onHidden) onHidden();
+    else if (doc.visibilityState === "hidden") {
+      lastFocus = -1000;
+      if (onHidden) onHidden();
+    }
   };
   if (doc && doc.addEventListener) doc.addEventListener("visibilitychange", vis);
   if (win && win.addEventListener) {
