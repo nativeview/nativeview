@@ -4,11 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
-## Wave 6D (Part 1) — Yoga `@media`/`@container` Parity, Incremental Editor `Structure::read` & Router Meta/Swipe/403 Hardening (`5f0175399e`)
+## Wave 6D — Yoga `@media`/`@container` Parity, Incremental Editor `Structure::read`, Router Meta/Swipe/403 & Virtualized-List Back Scroll Restore (`5f0175399e`, `ad63c0f4e8`)
 
 - **Yoga `@media` & `@container` query parity (`packages/core/layout`, `packages/modules/layout-yoga`)**: factored shared responsive evaluation into `packages/core/layout/src/responsive/{mod,style,scope,text}.rs` and wired full `@media` / `@container` convergence (`MAX_CONTAINER_PASSES = 8`, live `is_display_none` subtree clearing, last-container demotion/removal teardown, `measure_root` container loop, `Layout::CALC_EXPRS`, and `display_env_of`) into `nativeview-layout-yoga` (`responsive_parity.rs` + `parity_yoga`).
 - **Incremental `Structure::read` (`packages/framework/editor`, `packages/framework/sync`)**: split `structure.rs` into `structure/{mod,incremental,ops,ops_complex}.rs` for O(delta) structural evaluation, 0-alloc `Arc<Structure>` unchanged reads, multi-segment split fallback, and `note_doc_reset()` watermark invalidation in `SyncDoc::{compact,compact_rga_entries}`.
-- **Router SPA `<meta>` sync, `NestedOutlet` edge-swipe reveal, 403 lifecycle & `ScrollMemory` hardening (`packages/framework/router`, `packages/core/view`)**: added `Routable::document_meta()` DOM diffing, `NestedOutlet::with_edge_swipe_back` (`can_pop_sync`, live RTL/`ReducedMotion`), full 403 Forbidden lifecycle (`GuardDecision::Forbidden`, `SwitchTab`/`PopToRoot`/`popstate`/cold-load), hardened cross-origin helpers (`is_same_origin`, `sanitize_external_url`, `open_external`), and drag/clamp-safe `ScrollMemory::bind` (`1,395/1,395` tests, `clippy -D warnings` and `wasm32` clean).
+- **Router SPA `<meta>` sync, `NestedOutlet` edge-swipe reveal, 403 lifecycle & virtualized-list Back scroll restore (`packages/framework/router`, `packages/core/view`, `packages/framework/virtual-list`)**: added `Routable::document_meta()` DOM diffing, `NestedOutlet::with_edge_swipe_back` (`can_pop_sync`, live RTL/`ReducedMotion`), full 403 Forbidden lifecycle (`GuardDecision::Forbidden`, `SwitchTab`/`PopToRoot`/`popstate`/cold-load), hardened cross-origin helpers (`is_same_origin`, `sanitize_external_url`, `open_external`), drag/clamp-safe `ScrollMemory::bind`, and `host_visual_scroll` + horizontal/RTL `ScrollMemory::bind` Back/Forward scroll restoration across 1D lists, `VirtualGrid2D`, and `SliverScrollView` (`1,395/1,395` tests, `clippy -D warnings` and `wasm32` clean).
 
 ---
 
