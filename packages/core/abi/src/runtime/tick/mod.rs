@@ -13,7 +13,14 @@ use crate::ffi::{NvAppHandle, NvBufferSlice, NV_IFACE_TICK_HOOKS};
 use crate::id::NodeId;
 use crate::table::NvTableView;
 
-use super::{NvAnimKeyframe, NvCompositorAnimation, NvLayoutRect, NvNodeRow, NvScrollOffset};
+mod param_override;
+
+pub use param_override::*;
+pub(super) use param_override::{PARAM_OVERRIDE_CALLBACKS, PARAM_OVERRIDE_CONSTS};
+
+use super::{
+    NvAnimKeyframe, NvCompositorAnimation, NvLayoutRect, NvNodeRow, NvScrollOffset,
+};
 
 abi_consts! {
     pub(super) const TICK_CONSTS;
@@ -534,7 +541,7 @@ pub struct NvCommitView {
 /// Module-free C-ABI `FrameTickHook` vtable registered via [`super::NvRuntimeApi::add_tick_hook`].
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NvAbi)]
-#[nativeview_abi(size_64 = 128)]
+#[nativeview_abi(size_64 = 136)]
 pub struct NvTickHookVtable {
     /// Must equal `sizeof(NvTickHookVtable)`.
     #[nativeview_abi(offset64 = 0)]
@@ -588,6 +595,9 @@ pub struct NvTickHookVtable {
     /// notification ([`NvTickHookClockFn`]).
     #[nativeview_abi(offset64 = 120)]
     pub on_clock: Option<NvTickHookClockFn>,
+    /// Optional collector emitting active [`super::NvParamOverride`] entries.
+    #[nativeview_abi(offset64 = 128)]
+    pub collect_param_overrides: Option<NvTickHookCollectParamOverridesFn>,
 }
 
 /// Registrar the runtime passes to an app's [`NvTickHooksApi::install`]: the app registers its
@@ -633,6 +643,6 @@ const _: () = {
     assert!(offset_of!(NvScrollContainer, content_width) == 8 && offset_of!(NvScrollContainer, content_height) == 12);
     assert!(offset_of!(NvScrollContainer, border_width) == 16 && offset_of!(NvScrollContainer, virtual_top_spacer) == 20);
     assert!(size_of::<NvCommitView>() == 24 + 7 * size_of::<*const u8>());
-    assert!(size_of::<NvTickHookVtable>() == 8 + 15 * size_of::<*const u8>());
+    assert!(size_of::<NvTickHookVtable>() == 8 + 16 * size_of::<*const u8>());
     assert!(size_of::<NvTickHookRegistrar>() == 2 * size_of::<*const u8>());
 };

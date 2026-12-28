@@ -62,6 +62,8 @@ export interface SceneLayout {
   readonly compositorAnimations: number;
   readonly animKeyframes: number;
   readonly animKeyframeCount: number;
+  readonly paramOverrideCount: number;
+  readonly paramOverrides: number;
   readonly sceneFact: SceneFactLayout;
   readonly tableView: TableViewLayout;
 }

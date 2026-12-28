@@ -12,8 +12,9 @@ use core::marker::PhantomData;
 
 use nativeview_abi::{
     NodeId, NvAnimKeyframe, NvCommitView, NvCompositorAnimation, NvEmitCompositorAnimationFn,
-    NvEmitPublishOverrideFn, NvEmitResourceOverrideFn, NvEmitSettledOverrideFn, NvLayoutRect, NvRuntimeStatus,
-    NvScrollContainer, NvScrollOffset, NvTickHookRegistrar, NvTickHookVtable, NvTickHookWakeFn,
+    NvEmitParamOverrideFn, NvEmitPublishOverrideFn, NvEmitResourceOverrideFn,
+    NvEmitSettledOverrideFn, NvLayoutRect, NvParamOverride, NvRuntimeStatus, NvScrollContainer,
+    NvScrollOffset, NvTickHookRegistrar, NvTickHookVtable, NvTickHookWakeFn, NV_SETTLED_PARAMS,
     NV_SETTLED_RECT, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
 
@@ -76,6 +77,9 @@ pub trait AppTickHook: Send + 'static {
 
     /// Emits active compositor-offloaded animation tracks and keyframe slices.
     fn collect_compositor_animations(&mut self, _out: &mut CompositorAnimSink<'_>) {}
+
+    /// Emits active per-node typed parameter overrides (`NvParamOverride`).
+    fn collect_param_overrides(&mut self, _out: &mut ParamOverrideSink<'_>) {}
 
     /// Drops per-node state when the surface resets its scene.
     fn on_scene_reset(&mut self) {}
@@ -159,6 +163,7 @@ impl PublishOverrideSink<'_> {
             (&mut overrides.settled_transform, NV_SETTLED_TRANSFORM),
             (&mut overrides.settled_typography, NV_SETTLED_TYPOGRAPHY),
             (&mut overrides.settled_rect, NV_SETTLED_RECT),
+            (&mut overrides.settled_params, NV_SETTLED_PARAMS),
         ];
         for (list, mask) in lists {
             for node in list.drain(..) {
@@ -186,6 +191,42 @@ impl CompositorAnimSink<'_> {
         };
         // SAFETY: The runtime's sink is valid for the synchronous collect call.
         unsafe { (self.emit_anim)(self.ctx, &raw const *anim, kf_ptr, keyframes.len() as u32) };
+    }
+}
+
+/// The runtime's parameter-override sink handed to [`AppTickHook::collect_param_overrides`].
+pub struct ParamOverrideSink<'a> {
+    ctx: *mut c_void,
+    emit_param: NvEmitParamOverrideFn,
+    _borrow: PhantomData<&'a mut ScenePublishOverrides>,
+}
+
+unsafe extern "C" fn emit_param_into_overrides(ctx: *mut c_void, ov: *const NvParamOverride) {
+    if ctx.is_null() || ov.is_null() {
+        return;
+    }
+    // SAFETY: `from_overrides` guarantees `ctx` points to a live `ScenePublishOverrides` for `'a`.
+    let out = unsafe { &mut *ctx.cast::<ScenePublishOverrides>() };
+    // SAFETY: `ParamOverrideSink::push` passes a valid stack reference to `NvParamOverride`.
+    out.push_param_override(unsafe { *ov });
+}
+
+impl<'a> ParamOverrideSink<'a> {
+    /// Creates a [`ParamOverrideSink`] writing directly into `out`.
+    #[inline]
+    pub fn from_overrides(out: &'a mut ScenePublishOverrides) -> Self {
+        Self {
+            ctx: core::ptr::from_mut(out).cast(),
+            emit_param: emit_param_into_overrides,
+            _borrow: PhantomData,
+        }
+    }
+
+    /// Emits one active [`NvParamOverride`].
+    #[inline]
+    pub fn push(&mut self, ov: NvParamOverride) {
+        // SAFETY: The runtime's sink is valid for the synchronous collect call.
+        unsafe { (self.emit_param)(self.ctx, &raw const ov) };
     }
 }
 
@@ -241,6 +282,7 @@ pub const fn tick_hook_vtable<H: AppTickHook>() -> NvTickHookVtable {
         set_compositor_anim_caps: Some(hook_set_compositor_anim_caps::<H>),
         collect_compositor_animations: Some(hook_collect_compositor_anims::<H>),
         on_clock: Some(hook_on_clock::<H>),
+        collect_param_overrides: Some(hook_collect_param_overrides::<H>),
     }
 }
 
@@ -365,6 +407,17 @@ unsafe extern "C" fn hook_collect_compositor_anims<H: AppTickHook>(
     with_hook_raw::<H, _>("NvTickHookVtable::collect_compositor_animations", ctx, (), |h| {
         let mut sink = CompositorAnimSink { ctx: sink_ctx, emit_anim, _borrow: PhantomData };
         h.collect_compositor_animations(&mut sink);
+    });
+}
+
+unsafe extern "C" fn hook_collect_param_overrides<H: AppTickHook>(
+    ctx: *mut c_void,
+    sink_ctx: *mut c_void,
+    emit_param: NvEmitParamOverrideFn,
+) {
+    with_hook_raw::<H, _>("NvTickHookVtable::collect_param_overrides", ctx, (), |h| {
+        let mut sink = ParamOverrideSink { ctx: sink_ctx, emit_param, _borrow: PhantomData };
+        h.collect_param_overrides(&mut sink);
     });
 }
 

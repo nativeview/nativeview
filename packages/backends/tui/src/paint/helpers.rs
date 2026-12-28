@@ -391,7 +391,8 @@ pub(super) fn paint_plugin_op(
             is_hovered,
             is_active,
             presenter.as_deref_mut(),
-        );
+        )
+        .with_param_overrides(registry.param_overrides_of(node_id));
         let _ = sys.paint(store, node_id, &mut painter);
         if let Some(pos) = painter.caret() {
             caret = Some((pos, painter.caret_color()));

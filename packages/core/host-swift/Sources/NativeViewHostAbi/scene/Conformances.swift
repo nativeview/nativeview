@@ -9,6 +9,7 @@ extension NvScrollOffset: ScrollOffsetABI {}
 extension NvTextRun: TextRunABI {}
 extension NvParagraphSpan: ParagraphSpanABI {}
 extension NvOverlayItem: OverlayItemABI {}
+extension NvParamOverride: ParamOverrideABI {}
 extension NvSceneView: SceneViewABI {}
 extension NvSceneFact: SceneFactABI {}
 

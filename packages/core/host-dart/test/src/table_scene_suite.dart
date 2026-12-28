@@ -369,4 +369,70 @@ void _runSceneTableSetAndLayoutHash(Check c) {
   c.that(s.tableLayoutHash != sReordered.tableLayoutHash, 'tableLayoutHash changes when table order changes');
   c.that(s.tableLayoutHash != sSingle.tableLayoutHash, 'tableLayoutHash changes when table count changes');
   c.that(s.tableLayoutHash != sOtherKey.tableLayoutHash, 'tableLayoutHash changes when table key changes');
+
+  // NvParamOverride validation and O(log N) lookup.
+  Uint32List mkOv(List<(int, int, int, int, double, double, double, double)> entries) {
+    final bd = ByteData(entries.length * 32);
+    for (var i = 0; i < entries.length; i++) {
+      final (node, kind, lo, hi, v0, v1, v2, v3) = entries[i];
+      final at = i * 32;
+      bd.setUint32(at, node, Endian.little);
+      bd.setUint32(at + 4, kind, Endian.little);
+      bd.setUint32(at + 8, lo, Endian.little);
+      bd.setUint32(at + 12, hi, Endian.little);
+      if (kind == 5) {
+        bd.setInt32(at + 16, v0.toInt(), Endian.little);
+      } else {
+        bd.setFloat32(at + 16, v0, Endian.little);
+      }
+      bd.setFloat32(at + 20, v1, Endian.little);
+      bd.setFloat32(at + 24, v2, Endian.little);
+      bd.setFloat32(at + 28, v3, Endian.little);
+    }
+    return Uint32List.view(bd.buffer);
+  }
+  final n1 = (1 << 24) | 1, n2 = (1 << 24) | 2;
+  final ovs = mkOv([(n1, 0, 10, 0, 0.5, 0, 0, 0), (n1, 5, 20, 0, -23, 0, 0, 0), (n2, 1, 10, 0, 1.5, 2.5, 0, 0)]);
+  final sp = SceneReader(
+    expectedSchema: schema,
+    schemaHash: schema,
+    frameId: const Key64(1, 0),
+    nodeCapacity: cap,
+    rows: Uint32List(cap * nodeRowWords)..[nodeRowWords + 7] = (1 << 24),
+    rects: Float32List(cap * layoutRectFloats),
+    textSlab: Uint8List(0),
+    childrenSlab: Uint32List(0),
+    dirtyIndices: Uint32List(0),
+    removedIds: Uint32List(0),
+    facts: sceneFactEntries(topLayerStates: Uint8List(cap), boxKinds: Uint8List(cap)),
+    paramOverrides: ovs,
+  );
+  c.eq(sp.paramOverrideCount, 3, 'paramOverrideCount');
+  c.eq(sp.paramOverridesRange(n1), (0, 2), 'paramOverridesRange n1');
+  final r1 = sp.paramOverridesOf(n1);
+  c.eq(r1.length, 2, 'paramOverridesOf n1 len');
+  c.eq(r1[0].v0, 0.5, 'paramOverridesOf n1 f32');
+  c.eq(r1[1].asInt32, -23, 'paramOverridesOf n1 i32');
+  c.eq(sp.paramOverridesOf(n2).length, 1, 'paramOverridesOf n2 len');
+  c.eq(sp.paramOverridesOf((1 << 24) | 9).length, 0, 'paramOverridesOf absent');
+  c.throwsA<SceneException>(
+    () => SceneReader(
+      expectedSchema: schema, schemaHash: schema, frameId: const Key64(1, 0), nodeCapacity: cap,
+      rows: Uint32List(cap * nodeRowWords), rects: Float32List(cap * layoutRectFloats),
+      textSlab: Uint8List(0), childrenSlab: Uint32List(0), dirtyIndices: Uint32List(0), removedIds: Uint32List(0),
+      facts: sceneFactEntries(topLayerStates: Uint8List(cap), boxKinds: Uint8List(cap)),
+      paramOverrides: mkOv([(n1, 6, 1, 0, 0, 0, 0, 0)]),
+    ),
+    'bad param override kind rejected',
+  );
+  c.throwsA<SceneException>(
+    () => SceneReader(
+      expectedSchema: schema, schemaHash: schema, frameId: const Key64(1, 0), nodeCapacity: cap,
+      rows: Uint32List(cap * nodeRowWords), rects: Float32List(cap * layoutRectFloats),
+      textSlab: Uint8List(0), childrenSlab: Uint32List(0), dirtyIndices: Uint32List(0), removedIds: Uint32List(0),
+      facts: sceneFactEntries(topLayerStates: Uint8List(cap), boxKinds: Uint8List(cap)),
+      paramOverrides: mkOv([(n2, 0, 1, 0, 0, 0, 0, 0), (n1, 0, 1, 0, 0, 0, 0, 0)]),
+    ),
+    'unsorted param overrides rejected',
+  );
 }

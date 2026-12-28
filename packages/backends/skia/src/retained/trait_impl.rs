@@ -158,8 +158,19 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         if base_dirty {
             self.sync_table_hit_test_hooks();
         }
+        let mut param_dirty = std::mem::take(&mut self.param_dirty_scratch);
+        param_dirty.clear();
+        if !self.frame_hooks.is_empty() {
+            self.frame_hooks.take_param_dirty(&mut param_dirty);
+            self.refresh_param_overrides(!param_dirty.is_empty());
+            for &id in &param_dirty {
+                self.bump_plugin_epoch(id);
+            }
+        } else if !self.table_registry.param_overrides_is_empty() {
+            self.table_registry.param_overrides_mut().clear();
+        }
         let chunks_before = self.scene.stats().chunks_emitted;
-        let dirty_kind = self.sync_scene_for_commit(
+        let mut dirty_kind = self.sync_scene_for_commit(
             store,
             changes,
             vp_dirty,
@@ -173,11 +184,18 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             scroll_comp.clear();
             self.frame_hooks.take_rect_dirty(&mut scroll_comp);
             if !scroll_comp.is_empty() { self.update_scene_rect_override_nodes(store, &scroll_comp); }
+            if !param_dirty.is_empty() && dirty_kind != SceneDirtyKind::LayoutOrTree {
+                self.patch_scene_plugin_epoch_nodes(store, &param_dirty);
+                if dirty_kind == SceneDirtyKind::None {
+                    dirty_kind = SceneDirtyKind::PaintOnly;
+                }
+            }
             // Always consume the request; a layout/tree commit already synced the full scene.
             if self.frame_hooks.take_needs_full_sync() && dirty_kind != SceneDirtyKind::LayoutOrTree {
                 self.sync_full_scene(store);
             }
         }
+        self.param_dirty_scratch = param_dirty;
         self.motion_scratch = scroll_comp;
         self.motion_paint_scratch = scroll_paint;
         let chunks_delta = self
@@ -226,6 +244,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.table_registry.reset();
         self.table_events.clear();
         self.plugin_epochs.clear();
+        self.param_dirty_scratch.clear();
         self.base_plugin_epoch = next_plugin_epoch();
         self.plugin_base_epoch_dirty = false;
     }

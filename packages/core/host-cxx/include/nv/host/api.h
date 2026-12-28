@@ -12,7 +12,6 @@
 #endif
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h>
 
 #if defined(__cplusplus)
 #define NV_EXTERN_C_BEGIN extern "C" {
@@ -115,7 +114,8 @@ NV_INLINE uint8_t nv_rgba_a(uint32_t v) { return (uint8_t)((v >> 24u) & 0xFFu); 
 /* Zero-initializes `size` bytes at `out` when both `host` and `out` are non-NULL; returns 1 on success. */
 static inline int nv_zero_out_if_valid(const void* host, void* out, size_t size) {
   if (host == NULL || out == NULL) return 0;
-  memset(out, 0, size);
+  unsigned char* p = (unsigned char*)out;
+  for (size_t i = 0u; i < size; ++i) p[i] = 0u;
   return 1;
 }
 

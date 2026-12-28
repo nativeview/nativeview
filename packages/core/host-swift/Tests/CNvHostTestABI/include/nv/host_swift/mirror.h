@@ -116,6 +116,13 @@ typedef struct NvTestParagraphSpan {
   uint32_t full_text_len;
 } NvTestParagraphSpan;
 
+typedef struct NvTestParamOverride {
+  uint32_t node_id;
+  uint32_t kind;
+  uint64_t key;
+  float values[4];
+} NvTestParamOverride;
+
 typedef struct NvTestSceneView {
   uint64_t schema_hash;
   uint64_t frame_id;
@@ -152,6 +159,8 @@ typedef struct NvTestSceneView {
   const NvTestOverlayItem* overlays;
   const NvTestSceneFact* facts;
   uint32_t fact_count;
+  uint32_t param_override_count;
+  const NvTestParamOverride* param_overrides;
 } NvTestSceneView;
 
 _Static_assert(sizeof(NvTestNodeRow) == 32, "NvNodeRow is 32 bytes");
@@ -184,8 +193,9 @@ _Static_assert(offsetof(NvTestSceneView, paragraph_runs) == 184, "NvSceneView.pa
 _Static_assert(offsetof(NvTestSceneView, paragraph_text) == 192, "NvSceneView.paragraph_text @192");
 _Static_assert(offsetof(NvTestSceneView, overlays) == 200, "NvSceneView.overlays @200");
 _Static_assert(offsetof(NvTestSceneView, facts) == 208, "NvSceneView.facts @208");
+_Static_assert(sizeof(NvTestParamOverride) == 32, "NvParamOverride is 32 bytes");
 _Static_assert(offsetof(NvTestSceneView, fact_count) == 216, "NvSceneView.fact_count @216");
-_Static_assert(sizeof(NvTestSceneView) == 224, "NvSceneView is 224 bytes");
+_Static_assert(sizeof(NvTestSceneView) == 232, "NvTestSceneView is 232 bytes");
 _Static_assert(sizeof(NvTestSceneFact) == 24, "NvSceneFact is 24 bytes");
 _Static_assert(offsetof(NvTestSceneFact, data) == 16, "NvSceneFact.data @16");
 _Static_assert(offsetof(NvTestTableView, detached_count) == 24, "NvTableView.detached_count @24");

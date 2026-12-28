@@ -17,7 +17,7 @@ mod incremental;
 mod sticky_layout;
 
 use nativeview_abi::table::NvTableView;
-use nativeview_abi::{slab_ptr, NodeId, NvLayoutRect, NvNodeRow};
+use nativeview_abi::{slab_ptr, NodeId, NvLayoutRect, NvNodeRow, NvParamOverride};
 use nativeview_engine::{LayoutRect, ScenePublishOverrides};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene};
 use nativeview_store::{ChangeSet, NodeSlotTable, NodeStore, NvTable, TableSlot};
@@ -110,6 +110,8 @@ pub(crate) struct PublishOverrideBuffers {
     pub(super) active_scratch: Vec<NodeId>,
     pub(super) changed_scratch: Vec<NodeId>,
     pub(super) settled_scratch: Vec<NodeId>,
+    prev_param_overrides: Vec<NvParamOverride>,
+    param_dirty_nodes: Vec<NodeId>,
 }
 
 /// Updates `synthetic_bits` for `(id, mask)` without requiring a whole-`PublishOverrideBuffers` borrow.
@@ -169,6 +171,8 @@ impl PublishOverrideBuffers {
         self.transform_active.clear();
         self.typography_active.clear();
         self.cur_scratch.clear();
+        self.prev_param_overrides.clear();
+        self.param_dirty_nodes.clear();
     }
 
     #[inline]
@@ -178,6 +182,11 @@ impl PublishOverrideBuffers {
             || !self.typography_active.is_empty()
             || self.layout_sticky.has_prev()
             || self.rects.has_prev()
+    }
+
+    #[inline]
+    pub(crate) fn has_prev_param_overrides(&self) -> bool {
+        !self.prev_param_overrides.is_empty()
     }
 
     #[inline]
@@ -353,7 +362,7 @@ impl PublishOverrideBuffers {
             && scene.changed_concentric().is_empty()
             && scene.pending_concentric_dirty().is_empty()
             && carried_concentric.is_empty()
-            && overrides.is_empty()
+            && !overrides.has_visual_or_layout_overrides()
             && !self.has_prev_overrides()
         {
             self.global_epochs = cur_epochs;
@@ -506,5 +515,34 @@ impl PublishOverrideBuffers {
         let detached_len = sort_and_dedup_tail(&mut self.dirty_buf, detached_start);
 
         DirtyPatch { table_idx, dirty_start, dirty_len, detached_start, detached_len }
+    }
+
+    /// Diffs finalized `param_overrides` + `settled_params` against the previous published frame,
+    /// marks every affected node content-dirty on `delta` without mutating `NodeStore`, and
+    /// copies the active sorted slab into `prev_param_overrides` (0 allocations once warm).
+    pub(crate) fn apply_param_overrides(
+        &mut self,
+        store: &NodeStore,
+        overrides: &ScenePublishOverrides,
+        delta: &mut SceneDelta,
+    ) {
+        if self.prev_param_overrides.is_empty()
+            && overrides.param_overrides.is_empty()
+            && overrides.settled_params.is_empty()
+        {
+            return;
+        }
+        nativeview_engine::diff_param_overrides(
+            &self.prev_param_overrides,
+            &overrides.param_overrides,
+            &overrides.settled_params,
+            &mut self.param_dirty_nodes,
+        );
+        for &id in &self.param_dirty_nodes {
+            delta.mark_dirty_node(store, id);
+        }
+        self.prev_param_overrides.clear();
+        self.prev_param_overrides
+            .extend_from_slice(&overrides.param_overrides);
     }
 }

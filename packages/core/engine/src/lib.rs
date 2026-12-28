@@ -114,6 +114,7 @@ pub mod focus_query;
 pub mod launch_props;
 #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
 pub mod loader;
+pub mod param_overrides;
 pub mod persistence;
 /// 6-stage microsecond frame profiler with Chrome/Perfetto trace export.
 pub mod profiler;
@@ -138,7 +139,12 @@ pub use app::c_abi::{CAbiAppError, CAbiAppInstance, CAbiAppTables};
 pub use app::c_abi_hook::{CAbiTickHook, SharedTickHooks};
 pub use app::raw_tick_hook::{read_tick_hook_vtable, tick_hook_priority};
 pub use app::tick_hooks::{
-    AppTickHook, CompositorAnimSink, PublishOverrideSink, TickHookRegistrar, TickHookWaker,
+    AppTickHook, CompositorAnimSink, ParamOverrideSink, PublishOverrideSink, TickHookRegistrar,
+    TickHookWaker,
+};
+pub use param_overrides::{
+    diff_param_overrides, finalize_param_overrides_vec, param_overrides_slice_of,
+    ParamOverrideStore, ParamSamplerFn,
 };
 pub use app_module::NvAppModule;
 pub use editing::{

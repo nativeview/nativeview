@@ -18,6 +18,8 @@ import {
   NV_PARAGRAPH_NONE,
   NV_PARAGRAPH_SPAN_LAYOUT,
   NV_PARAGRAPH_SPAN_SIZE,
+  NV_PARAM_OVERRIDE_KIND_MAX,
+  NV_PARAM_OVERRIDE_LAYOUT,
   NV_SCROLL_OFFSET_LAYOUT,
   NV_TEXT_RUN_LAYOUT,
   NV_TEXT_RUN_SIZE,
@@ -62,6 +64,7 @@ const RECT = NV_LAYOUT_RECT_LAYOUT;
 const SCROLL = NV_SCROLL_OFFSET_LAYOUT;
 const SPAN = NV_PARAGRAPH_SPAN_LAYOUT;
 const RUN = NV_TEXT_RUN_LAYOUT;
+const PARAM_OV = NV_PARAM_OVERRIDE_LAYOUT;
 
 export class SceneReader {
   /** Exact 64-bit frame counter. */
@@ -81,6 +84,7 @@ export class SceneReader {
   readonly scrollCount: number;
   readonly paragraphCount: number;
   readonly paragraphRunCount: number;
+  readonly paramOverrideCount: number;
   readonly tables: readonly TableReader[];
   readonly textSlab: Uint8Array;
   readonly paragraphTextSlab: Uint8Array;
@@ -98,6 +102,7 @@ export class SceneReader {
   private readonly nodeToPara: DataView;
   private readonly paras: DataView;
   private readonly paraRuns: DataView;
+  private readonly paramOv: DataView;
   /** The frame's validated scene facts (`closeTarget`, `topmostModal`, `topLayerStates`): the runtime's answers. */
   readonly facts: SceneFacts;
   private readonly bySlot: (TableReader | undefined)[];
@@ -137,6 +142,7 @@ export class SceneReader {
       this.nodeToPara = s.nodeToParagraph ?? EMPTY;
       this.paras = s.paragraphs ?? EMPTY;
       this.paraRuns = s.paragraphRuns ?? EMPTY;
+      this.paramOv = s.paramOverrides ?? EMPTY;
       this.dirtyCount = recordCount(this.dirty, 4, 'dirtyIndices');
       this.movedCount = recordCount(this.moved, 4, 'movedIndices');
       this.removedCount = recordCount(this.removed, 4, 'removedIds');
@@ -144,6 +150,7 @@ export class SceneReader {
       this.scrollCount = recordCount(this.scroll, SCROLL.size, 'scrollOffsets');
       this.paragraphCount = recordCount(this.paras, NV_PARAGRAPH_SPAN_SIZE, 'paragraphs');
       this.paragraphRunCount = recordCount(this.paraRuns, NV_TEXT_RUN_SIZE, 'paragraphRuns');
+      this.paramOverrideCount = recordCount(this.paramOv, PARAM_OV.size, 'paramOverrides');
       if (this.paragraphCount > 0 || this.nodeToPara.byteLength > 0) {
         requireRecords(this.nodeToPara, cap, 4, 'nodeToParagraph');
       }
@@ -233,6 +240,18 @@ export class SceneReader {
       }
       ascending(this.scroll, this.scrollCount, SCROLL.size, 'scroll offset node ids');
       ascending(this.resources, this.dirtyResourceCount, 4, 'dirty resource ids');
+      for (let i = 0, pNode = 0, pHi = 0, pLo = 0; i < this.paramOverrideCount; i++) {
+        const at = i * PARAM_OV.size;
+        const node = this.paramOv.getUint32(at + PARAM_OV.nodeId, true);
+        const kind = this.paramOv.getUint32(at + PARAM_OV.kind, true);
+        const lo = this.paramOv.getUint32(at + PARAM_OV.key, true);
+        const hi = this.paramOv.getUint32(at + PARAM_OV.key + 4, true);
+        if (kind > NV_PARAM_OVERRIDE_KIND_MAX) throw new SceneError('missingSlab', `param override kind ${kind}`);
+        if (i > 0 && (node < pNode || (node === pNode && (hi < pHi || (hi === pHi && lo <= pLo))))) {
+          throw new SceneError('missingSlab', `param overrides not strictly ascending at ${node}`);
+        }
+        pNode = node; pHi = hi; pLo = lo;
+      }
       this.overlays = new OverlaySlab(this, s.overlays ?? EMPTY, this.facts.topLayerStates, this.facts.topmostModal, treeScratch);
       // The close target and the topmost modal are open overlays (liveness checked by resolve).
       this.requireHoisted(this.facts.closeTarget, 'close target');
@@ -406,6 +425,44 @@ export class SceneReader {
       else hi = mid;
     }
     return [0, 0];
+  }
+
+  // ---- parameter overrides -------------------------------------------------------------------
+
+  private paramAt(i: number): number {
+    if (!isIntIn(i, 0, this.paramOverrideCount - 1)) throw new RangeError(`paramOverride ${i} outside ${this.paramOverrideCount}`);
+    return i * PARAM_OV.size;
+  }
+  paramOverrideNodeId(i: number): number { return this.paramOv.getUint32(this.paramAt(i) + PARAM_OV.nodeId, true); }
+  paramOverrideKind(i: number): number { return this.paramOv.getUint32(this.paramAt(i) + PARAM_OV.kind, true); }
+  paramOverrideKey(i: number): Key64 {
+    const at = this.paramAt(i) + PARAM_OV.key;
+    return new Key64(this.paramOv.getUint32(at, true), this.paramOv.getUint32(at + 4, true));
+  }
+  paramOverrideFloat(i: number, lane: number): number {
+    if (!isIntIn(lane, 0, 3)) throw new RangeError(`paramOverride lane ${lane} outside 0..3`);
+    return this.paramOv.getFloat32(this.paramAt(i) + PARAM_OV.values + lane * 4, true);
+  }
+  paramOverrideInt(i: number): number { return this.paramOv.getInt32(this.paramAt(i) + PARAM_OV.values, true); }
+  /** O(log N) half-open `[start, end)` index range for packed `nodeId`. */
+  paramOverridesRange(nodeId: number): [number, number] {
+    const target = nodeId >>> 0;
+    let lo = 0, hi = this.paramOverrideCount;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.paramOv.getUint32(mid * PARAM_OV.size + PARAM_OV.nodeId, true) < target) lo = mid + 1; else hi = mid;
+    }
+    const start = lo; hi = this.paramOverrideCount;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.paramOv.getUint32(mid * PARAM_OV.size + PARAM_OV.nodeId, true) <= target) lo = mid + 1; else hi = mid;
+    }
+    return [start, lo];
+  }
+  /** Zero-allocation O(log N) visitor over parameter override indices for packed `nodeId`. */
+  forEachParamOverride(nodeId: number, fn: (index: number) => void): void {
+    const [start, end] = this.paramOverridesRange(nodeId);
+    for (let i = start; i < end; i++) fn(i);
   }
 
   // ---- children ------------------------------------------------------------------------------

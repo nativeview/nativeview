@@ -2,8 +2,10 @@
 
 use std::sync::Arc;
 
+use nativeview_abi::NvParamOverride;
 use nativeview_compositor::RetainedTableRegistry;
 use nativeview_engine::ext::slot_registry::{MaskedSlotsIter, SlotRegistryIter};
+use nativeview_engine::{finalize_param_overrides_vec, param_overrides_slice_of};
 use nativeview_resources::external_frame::{
     ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle,
 };
@@ -33,6 +35,7 @@ pub struct SkiaTableRegistry {
     wake_sink: Option<Arc<dyn Fn() + Send + Sync>>,
     reduced_motion: bool,
     removed: RemovedNodeLog,
+    param_overrides: Vec<NvParamOverride>,
 }
 
 impl Default for SkiaTableRegistry {
@@ -53,6 +56,7 @@ impl SkiaTableRegistry {
             wake_sink: None,
             reduced_motion: false,
             removed: RemovedNodeLog::new(),
+            param_overrides: Vec::new(),
         }
     }
 
@@ -150,6 +154,31 @@ impl SkiaTableRegistry {
     pub fn reset(&mut self) {
         self.inner.reset();
         self.removed = RemovedNodeLog::new();
+        self.param_overrides.clear();
+    }
+
+    /// Mutable access to the reusable sorted [`NvParamOverride`] slab for this frame.
+    #[inline]
+    pub fn param_overrides_mut(&mut self) -> &mut Vec<NvParamOverride> {
+        &mut self.param_overrides
+    }
+
+    /// Finalizes (sanitizes, sorts, and deduplicates) the stored [`NvParamOverride`] slab in place.
+    #[inline]
+    pub fn finalize_param_overrides(&mut self) {
+        finalize_param_overrides_vec(&mut self.param_overrides);
+    }
+
+    /// O(log N) lookup returning active [`NvParamOverride`] records targeting `node`.
+    #[inline]
+    pub fn param_overrides_of(&self, node: NodeId) -> &[NvParamOverride] {
+        param_overrides_slice_of(&self.param_overrides, node)
+    }
+
+    /// Returns `true` when no parameter overrides are currently stored.
+    #[inline]
+    pub fn param_overrides_is_empty(&self) -> bool {
+        self.param_overrides.is_empty()
     }
     pub(crate) fn set_reduce_animations(&mut self, reduced: bool) {
         if self.reduced_motion != reduced {

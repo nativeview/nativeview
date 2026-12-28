@@ -69,8 +69,9 @@ public final class SceneReader {
     private final IdSlab removed = new IdSlab();
     private final IdSlab dirtyResources = new IdSlab();
     private ByteBuffer scroll;
-    private int scrollBase;
-    private int scrollCount;
+    private int scrollBase, scrollCount;
+    private ByteBuffer paramOverrides;
+    private int paramOverridesBase, paramOverrideCount;
     private final ParagraphSlabs paragraphs = new ParagraphSlabs();
     private final OverlaySlab overlaySlab = new OverlaySlab(this);
     private final NvSceneFacts facts = new NvSceneFacts();
@@ -116,14 +117,9 @@ public final class SceneReader {
     }
 
     /** {@code true} when the most recent successful {@link #attach} skipped {@code text_slab} UTF-8 validation. */
-    public boolean lastTextSlabValidationCached() {
-        return validationCache.lastTextSlabCached;
-    }
-
+    public boolean lastTextSlabValidationCached() { return validationCache.lastTextSlabCached; }
     /** {@code true} when the most recent successful {@link #attach} skipped paragraph slab validation. */
-    public boolean lastParagraphValidationCached() {
-        return validationCache.lastParagraphCached;
-    }
+    public boolean lastParagraphValidationCached() { return validationCache.lastParagraphCached; }
 
     private SceneReader attachPacked(long[] h, ByteBuffer[] s) {
         if (h == null || s == null || h.length < H_TABLES || s.length < S_TABLES) {
@@ -148,6 +144,7 @@ public final class SceneReader {
         final int paraRunN = count(h[H_PARAGRAPH_RUN_COUNT], "paragraphRunCount");
         final int paraTextN = count(h[H_PARAGRAPH_TEXT_LEN], "paragraphTextLen");
         final int overlayN = count(h[H_OVERLAY_COUNT], "overlayCount");
+        final int paramN = count(h[H_PARAM_OVERRIDE_COUNT], "paramOverrideCount");
         final int epoch = (int) h[H_SCENE_EPOCH];
         final long tEpoch = h[H_TEXT_SLAB_EPOCH];
         final long pEpoch = h[H_PARAGRAPH_EPOCH];
@@ -172,6 +169,7 @@ public final class SceneReader {
         requireAscending(s[S_DIRTY_RESOURCES], 0, 4, dirtyResN, "dirty resource ids");
         requireAscending(s[S_SCROLL_OFFSETS], NvRuntimeAbi.SCROLL_OFFSET_OFFSET_NODE_ID, SCROLL_SIZE, scrollN,
                 "scroll offset node ids");
+        requireParamOverrides(s[S_PARAM_OVERRIDES], paramN);
         final boolean paragraphMatched = validationCache.matchesParagraphSlabs(
                 textSlabMatched, pEpoch, cap, s, n2pN, paraN, paraRunN, paraTextN);
         paragraphs.attach(s[S_NODE_TO_PARAGRAPH], n2pN, s[S_PARAGRAPHS], paraN, s[S_PARAGRAPH_RUNS], paraRunN,
@@ -234,6 +232,9 @@ public final class SceneReader {
         scroll = le(s[S_SCROLL_OFFSETS]);
         scrollBase = base(s[S_SCROLL_OFFSETS]);
         scrollCount = scrollN;
+        paramOverrides = le(s[S_PARAM_OVERRIDES]);
+        paramOverridesBase = base(s[S_PARAM_OVERRIDES]);
+        paramOverrideCount = paramN;
         tableCount = tables;
         tableLayoutHash = layoutHash;
         attachFacts(s, overlayN, cap);
@@ -284,9 +285,9 @@ public final class SceneReader {
         textSlabEpoch = 0L;
         paragraphEpoch = 0L;
         capacity = 0;
-        rows = rects = text = children = scroll = null;
-        rowsBase = rectsBase = textBase = childrenBase = scrollBase = 0;
-        textLen = childrenLen = scrollCount = 0;
+        rows = rects = text = children = scroll = paramOverrides = null;
+        rowsBase = rectsBase = textBase = childrenBase = scrollBase = paramOverridesBase = 0;
+        textLen = childrenLen = scrollCount = paramOverrideCount = 0;
         facts.clear();
         paragraphs.detach();
         overlaySlab.detach();
@@ -336,18 +337,10 @@ public final class SceneReader {
 
     // ---- node ids ------------------------------------------------------------------------------
 
-    public static int indexOf(int nodeId) {
-        return nodeId & INDEX_MASK;
-    }
-
-    public static int generationOf(int nodeId) {
-        return nodeId >>> INDEX_BITS;
-    }
-
+    public static int indexOf(int nodeId) { return nodeId & INDEX_MASK; }
+    public static int generationOf(int nodeId) { return nodeId >>> INDEX_BITS; }
     /** Raw {@code NodeId} of live slot {@code index}, or {@code 0} when the slot is free. */
-    public int nodeId(int index) {
-        return isLive(index) ? (generation(index) << INDEX_BITS) | index : 0;
-    }
+    public int nodeId(int index) { return isLive(index) ? (generation(index) << INDEX_BITS) | index : 0; }
 
     /** Index of live {@code nodeId} whose generation matches, or {@code -1} (stale / free / out of range). */
     public int resolve(int nodeId) {
@@ -453,21 +446,10 @@ public final class SceneReader {
 
     // ---- layout rects --------------------------------------------------------------------------
 
-    public float x(int index) {
-        return rects.getFloat(rectAt(index, NvRuntimeAbi.LAYOUT_RECT_OFFSET_X));
-    }
-
-    public float y(int index) {
-        return rects.getFloat(rectAt(index, NvRuntimeAbi.LAYOUT_RECT_OFFSET_Y));
-    }
-
-    public float width(int index) {
-        return rects.getFloat(rectAt(index, NvRuntimeAbi.LAYOUT_RECT_OFFSET_WIDTH));
-    }
-
-    public float height(int index) {
-        return rects.getFloat(rectAt(index, NvRuntimeAbi.LAYOUT_RECT_OFFSET_HEIGHT));
-    }
+    public float x(int index) { return rects.getFloat(rectAt(index, NvRuntimeAbi.LAYOUT_RECT_OFFSET_X)); }
+    public float y(int index) { return rects.getFloat(rectAt(index, NvRuntimeAbi.LAYOUT_RECT_OFFSET_Y)); }
+    public float width(int index) { return rects.getFloat(rectAt(index, NvRuntimeAbi.LAYOUT_RECT_OFFSET_WIDTH)); }
+    public float height(int index) { return rects.getFloat(rectAt(index, NvRuntimeAbi.LAYOUT_RECT_OFFSET_HEIGHT)); }
 
     private int rectAt(int index, int offset) {
         if (index < 0 || index >= capacity) throw new IndexOutOfBoundsException("rect " + index + " of " + capacity);
@@ -506,6 +488,26 @@ public final class SceneReader {
     private int scrollAt(int i, int offset) {
         if (i < 0 || i >= scrollCount) throw new IndexOutOfBoundsException("scroll offset " + i + " of " + scrollCount);
         return scrollBase + i * SCROLL_SIZE + offset;
+    }
+
+    // ---- parameter overrides -------------------------------------------------------------------
+
+    public int paramOverrideCount() { return paramOverrideCount; }
+    public int paramOverrideNodeId(int idx) { return paramOverrides.getInt(paramAt(idx, NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_NODE_ID)); }
+    public int paramOverrideKind(int idx) { return paramOverrides.getInt(paramAt(idx, NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_KIND)); }
+    public long paramOverrideKey(int idx) { return paramOverrides.getLong(paramAt(idx, NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_KEY)); }
+    public float paramOverrideFloat(int idx, int lane) {
+        if (lane < 0 || lane > 3) throw new IndexOutOfBoundsException("param lane " + lane);
+        return paramOverrides.getFloat(paramAt(idx, NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_VALUES + lane * 4));
+    }
+    public int paramOverrideInt(int idx) { return paramOverrides.getInt(paramAt(idx, NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_VALUES)); }
+    /** O(log N) packed {@code (start << 32) | end} range for {@code nodeId} (zero allocations). */
+    public long paramOverridesRange(int nodeId) {
+        return FrameSlabs.paramOverridesRange(paramOverrides, paramOverridesBase, paramOverrideCount, nodeId);
+    }
+    private int paramAt(int idx, int offset) {
+        if (idx < 0 || idx >= paramOverrideCount) throw new IndexOutOfBoundsException("param override " + idx + " of " + paramOverrideCount);
+        return paramOverridesBase + idx * NvRuntimeAbi.SIZEOF_PARAM_OVERRIDE + offset;
     }
 
     // ---- top-layer overlays --------------------------------------------------------------------

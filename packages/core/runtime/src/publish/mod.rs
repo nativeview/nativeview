@@ -259,6 +259,11 @@ impl SurfaceState {
         if !self.published_tables.is_empty() && v.tables != self.published_tables.as_ptr() {
             return false;
         }
+        if v.param_override_count as usize != self.publish_overrides.param_overrides.len()
+            || v.param_overrides != slab_ptr(&self.publish_overrides.param_overrides)
+        {
+            return false;
+        }
         let override_dirty = self.override_buffers.dirty_buf();
         for tv in &self.published_tables {
             let dirty_ok = ptr_range_in_slice(
@@ -398,6 +403,7 @@ impl SurfaceState {
 
         self.tick_hooks
             .collect_publish_overrides(&mut self.publish_overrides);
+        self.publish_overrides.finalize_param_overrides();
         self.override_resources.materialize(&mut self.publish_overrides);
 
         store.publish_table_views(
@@ -415,6 +421,8 @@ impl SurfaceState {
             &mut self.published_tables,
             &mut self.delta,
         );
+        self.override_buffers
+            .apply_param_overrides(store, &self.publish_overrides, &mut self.delta);
         self.pass0_delta_carry.clear();
 
         // Resource ids whose bytes changed this frame (created, recycled from the free list, or an
@@ -525,6 +533,8 @@ impl SurfaceState {
             compositor_animations: slab_ptr(&self.publish_overrides.compositor_animations),
             anim_keyframes: slab_ptr(&self.publish_overrides.anim_keyframes),
             anim_keyframe_count: self.publish_overrides.anim_keyframes.len() as u32,
+            param_override_count: self.publish_overrides.param_overrides.len() as u32,
+            param_overrides: slab_ptr(&self.publish_overrides.param_overrides),
         };
 
         self.published_resources = resources;

@@ -85,8 +85,8 @@ fn register_deduplicates_by_type_id_replacing_existing_hook() {
     hooks.register(HookB(Arc::clone(&b_count)));
     assert_eq!(hooks.len(), 2, "distinct hook type must coexist");
 
-    let (mut comp, mut paint, mut rect) = (Vec::new(), Vec::new(), Vec::new());
-    let (changed, _) = hooks.advance_collecting(0.016, &mut comp, &mut paint, &mut rect);
+    let (mut comp, mut paint, mut rect, mut param) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (changed, _) = hooks.advance_collecting(0.016, &mut comp, &mut paint, &mut rect, &mut param);
     assert!(changed);
     assert_eq!(first_a.load(Ordering::Relaxed), 0, "replaced hook must not run");
     assert_eq!(second_a.load(Ordering::Relaxed), 1, "replacement hook must run once");

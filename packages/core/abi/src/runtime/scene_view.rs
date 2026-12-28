@@ -8,7 +8,8 @@ use crate::table::NvTableView;
 
 use super::{
     NvAnimKeyframe, NvCompositorAnimation, NvLayoutRect, NvNodeRow, NvOverlayItem,
-    NvParagraphSpan, NvSceneFact, NvScrollOffset, NvTextRun, NV_RUNTIME_SCHEMA_HASH,
+    NvParagraphSpan, NvParamOverride, NvSceneFact, NvScrollOffset, NvTextRun,
+    NV_RUNTIME_SCHEMA_HASH,
 };
 
 /// Zero-copy borrowed scene view guarded by `scene_acquire` / `scene_release`.
@@ -18,8 +19,8 @@ use super::{
 /// `NvTableView`s, and per-container `NvScrollOffset`s straight from the store's slabs (no
 /// per-node intermediate record).
 ///
-/// `align(8)` keeps one layout on every data model (`88 + 18 pointers + 16` bytes: 248 on 64-bit,
-/// 176 on 32-bit), also on i686, whose `u64` aligns to 4.
+/// `align(8)` keeps one layout on every data model (`(88 + 19 pointers + 16)` rounded to 8 bytes:
+/// 256 on 64-bit, 184 on 32-bit), also on i686, whose `u64` aligns to 4.
 #[repr(C, align(8))]
 #[derive(Debug, Clone, Copy, NvAbi)]
 pub struct NvSceneView {
@@ -133,6 +134,11 @@ pub struct NvSceneView {
     pub anim_keyframes: *const NvAnimKeyframe,
     /// Number of [`NvAnimKeyframe`] entries in `anim_keyframes`.
     pub anim_keyframe_count: u32,
+    /// Number of [`NvParamOverride`] entries in `param_overrides`.
+    pub param_override_count: u32,
+    /// Borrowed slice of `param_override_count` [`NvParamOverride`] entries sorted strictly
+    /// ascending by `(node_id.raw(), key)`.
+    pub param_overrides: *const NvParamOverride,
 }
 
 impl Default for NvSceneView {
@@ -177,6 +183,8 @@ impl Default for NvSceneView {
             compositor_animations: core::ptr::null(),
             anim_keyframes: core::ptr::null(),
             anim_keyframe_count: 0,
+            param_override_count: 0,
+            param_overrides: core::ptr::null(),
         }
     }
 }
@@ -192,5 +200,7 @@ const _: () = {
     assert!(offset_of!(NvSceneView, compositor_animations) == 88 + 16 * size_of::<*const u8>() + 8);
     assert!(offset_of!(NvSceneView, anim_keyframes) == 88 + 17 * size_of::<*const u8>() + 8);
     assert!(offset_of!(NvSceneView, anim_keyframe_count) == 88 + 18 * size_of::<*const u8>() + 8);
-    assert!(size_of::<NvSceneView>() == 88 + 18 * size_of::<*const u8>() + 16);
+    assert!(offset_of!(NvSceneView, param_override_count) == 88 + 18 * size_of::<*const u8>() + 12);
+    assert!(offset_of!(NvSceneView, param_overrides) == 88 + 18 * size_of::<*const u8>() + 16);
+    assert!(size_of::<NvSceneView>() == (88 + 19 * size_of::<*const u8>() + 16).next_multiple_of(8));
 };

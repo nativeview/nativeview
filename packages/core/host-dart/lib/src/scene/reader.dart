@@ -15,12 +15,14 @@ import '../generated/scene_facts.generated.dart';
 import '../codec/key64.dart';
 import 'overlay_slab.dart';
 import 'paragraph_slabs.dart';
+import 'param_override.dart';
 import 'table_reader.dart';
 import 'validation_cache.dart';
 import '../codec/utf8.dart';
 
 export 'overlay_slab.dart';
 export 'paragraph_slabs.dart';
+export 'param_override.dart' show ParamOverride, paramOverrideWords;
 export 'resources.dart' show ResourceVersions;
 export 'validation_cache.dart';
 
@@ -110,6 +112,7 @@ final class SceneReader {
     Uint32List? paragraphRuns,
     Uint8List? paragraphText,
     Uint32List? overlays,
+    Uint32List? paramOverrides,
     SceneValidationCache? validationCache,
     int textSlabAddr = 0,
     int nodeToParagraphAddr = 0,
@@ -127,6 +130,7 @@ final class SceneReader {
         _paragraphs = paragraphs ?? Uint32List(0),
         _paragraphRuns = paragraphRuns ?? Uint32List(0),
         _paragraphText = paragraphText ?? Uint8List(0),
+        _paramOverrides = paramOverrides ?? Uint32List(0),
         _factEntries = facts,
         dirtyIndices = dirtyIndices,
         removedIds = removedIds,
@@ -236,6 +240,8 @@ final class SceneReader {
             SceneErrorKind.missingSlab, 'dirty resource ids not strictly ascending at ${dirtyResources[i]}');
       }
     }
+    validateParamOverrides(_paramOverrides);
+    _paramOverridesF = Float32List.sublistView(_paramOverrides);
     try {
       facts = SceneFacts.resolve(_factEntries, nodeCapacity, (id) => indexOf(id) >= 0);
     } on SceneFactException catch (e) {
@@ -324,6 +330,8 @@ final class SceneReader {
   final Uint32List _paragraphRuns;
   late final Float32List _paragraphRunsF;
   final Uint8List _paragraphText;
+  final Uint32List _paramOverrides;
+  late final Float32List _paramOverridesF;
   final List<SceneFactEntry> _factEntries;
   final List<TableReader?> _bySlot;
 
@@ -331,6 +339,16 @@ final class SceneReader {
   int get paragraphCount => _paragraphs.length ~/ paragraphSpanWords;
   int get paragraphRunCount => _paragraphRuns.length ~/ textRunWords;
   Uint8List get paragraphTextSlab => _paragraphText;
+  int get paramOverrideCount => _paramOverrides.length ~/ paramOverrideWords;
+  Uint32List get paramOverrides => _paramOverrides;
+  Float32List get paramOverridesF => _paramOverridesF;
+  (int, int) paramOverridesRange(int nodeId) => paramOverridesRangeIn(_paramOverrides, nodeId);
+  ParamOverride paramOverrideAt(int idx) => decodeParamOverrideAt(_paramOverrides, _paramOverridesF, idx);
+  List<ParamOverride> paramOverridesOf(int nodeId) {
+    final (start, end) = paramOverridesRangeIn(_paramOverrides, nodeId);
+    if (start >= end) return const <ParamOverride>[];
+    return List<ParamOverride>.generate(end - start, (i) => decodeParamOverrideAt(_paramOverrides, _paramOverridesF, start + i), growable: false);
+  }
   // ---- node rows -----------------------------------------------------------------------------
 
   int _packed(int index) => _rows[index * nodeRowWords + _packedWord];

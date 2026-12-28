@@ -43,6 +43,7 @@ final class RuntimeSceneTest {
     static void run(Check c) {
         nodes(c);
         tablesAndText(c);
+        paramOverrides(c);
         paragraphs(c);
         overlays(c);
         semantics(c);
@@ -521,6 +522,43 @@ final class RuntimeSceneTest {
         };
         for (int w = 0; w < 64; w++) emptyTextLoop.run();
         c.eq(Alloc.bytes(emptyTextLoop), 0, "steady-state attach + empty text + detach allocates 0 bytes");
+    }
+
+    static void paramOverrides(Check c) {
+        final PackedSceneBuilder b = builder();
+        final long[] h = b.header();
+        final ByteBuffer[] sl = b.slabs();
+        final int n1 = b.nodeId(1), n2 = child(b);
+        final ByteBuffer ovs = ByteBuffer.allocateDirect(3 * NvRuntimeAbi.SIZEOF_PARAM_OVERRIDE).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        ovs.putInt(0, n1).putInt(4, NvRuntimeAbi.PARAM_OVERRIDE_F32).putLong(8, 10L).putFloat(16, 0.75f);
+        ovs.putInt(32, n1).putInt(36, NvRuntimeAbi.PARAM_OVERRIDE_I32).putLong(40, 20L).putInt(48, -37);
+        ovs.putInt(64, n2).putInt(68, NvRuntimeAbi.PARAM_OVERRIDE_VEC2).putLong(72, 10L).putFloat(80, 1.5f).putFloat(84, 2.5f);
+        h[H_PARAM_OVERRIDE_COUNT] = 3;
+        sl[S_PARAM_OVERRIDES] = ovs;
+        final SceneReader s = new SceneReader().attach(h, sl);
+        c.eq(s.paramOverrideCount(), 3, "paramOverrideCount");
+        final long r1 = s.paramOverridesRange(n1);
+        c.eq((int) (r1 >>> 32), 0, "paramOverridesRange n1 start");
+        c.eq((int) r1, 2, "paramOverridesRange n1 end");
+        c.eq(s.paramOverrideNodeId(0), n1, "paramOverrideNodeId 0");
+        c.eq(s.paramOverrideKind(0), NvRuntimeAbi.PARAM_OVERRIDE_F32, "paramOverrideKind 0");
+        c.eq(s.paramOverrideKey(0), 10L, "paramOverrideKey 0");
+        c.that(s.paramOverrideFloat(0, 0) == 0.75f, "paramOverrideFloat 0");
+        c.eq(s.paramOverrideInt(1), -37, "paramOverrideInt 1");
+        final long r2 = s.paramOverridesRange(n2);
+        c.eq((int) (r2 >>> 32), 2, "paramOverridesRange n2 start");
+        c.eq((int) r2, 3, "paramOverridesRange n2 end");
+        c.eq(s.paramOverridesRange((9 << 24) | 3), 0L, "paramOverridesRange absent");
+        // Reject invalid kind & unsorted (node_id, key).
+        final ByteBuffer badKind = ByteBuffer.allocateDirect(NvRuntimeAbi.SIZEOF_PARAM_OVERRIDE).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        badKind.putInt(0, n1).putInt(4, NvRuntimeAbi.PARAM_OVERRIDE_KIND_MAX + 1).putLong(8, 1L);
+        c.that(reject(c, b, (hh, sll) -> { hh[H_PARAM_OVERRIDE_COUNT] = 1; sll[S_PARAM_OVERRIDES] = badKind; }, "bad param kind")
+                == SceneException.Kind.INVALID_NODE, "bad param kind rejected");
+        final ByteBuffer unsorted = ByteBuffer.allocateDirect(2 * NvRuntimeAbi.SIZEOF_PARAM_OVERRIDE).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        unsorted.putInt(0, n2).putInt(4, 0).putLong(8, 1L);
+        unsorted.putInt(32, n1).putInt(36, 0).putLong(40, 1L);
+        c.that(reject(c, b, (hh, sll) -> { hh[H_PARAM_OVERRIDE_COUNT] = 2; sll[S_PARAM_OVERRIDES] = unsorted; }, "unsorted params")
+                == SceneException.Kind.INVALID_NODE, "unsorted params rejected");
     }
 }
 

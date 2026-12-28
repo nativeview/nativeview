@@ -240,3 +240,47 @@ test('hardening: specs, NaN / fractional / Infinity arguments, hostile tables, B
   assert.equal(b.text(0, 7), '\ufeff\ufeffx');
   assert.equal(b.text(0, 3), '\ufeff');
 });
+
+test('param overrides validation and O(log N) lookup', () => {
+  const mk = (entries: readonly (readonly [number, number, number, number, number, number, number, number])[]) => {
+    const dv = new DataView(new ArrayBuffer(entries.length * 32));
+    entries.forEach(([node, kind, lo, hi, v0, v1, v2, v3], i) => {
+      const at = i * 32;
+      dv.setUint32(at, node, true);
+      dv.setUint32(at + 4, kind, true);
+      dv.setUint32(at + 8, lo, true);
+      dv.setUint32(at + 12, hi, true);
+      if (kind === 5) dv.setInt32(at + 16, v0, true); else dv.setFloat32(at + 16, v0, true);
+      dv.setFloat32(at + 20, v1, true);
+      dv.setFloat32(at + 24, v2, true);
+      dv.setFloat32(at + 28, v3, true);
+    });
+    return dv;
+  };
+  const n1 = NODE_ID(1, 1), n2 = NODE_ID(2, 2), nHi = NODE_ID(2, 0x80);
+  const valid = mk([
+    [n1, 0, 10, 0, 0.75, 0, 0, 0],
+    [n1, 5, 20, 0, -19, 0, 0, 0],
+    [n2, 1, 10, 0, 1.5, 2.5, 0, 0],
+    [nHi, 0, 30, 0, 4.25, 0, 0, 0],
+  ]);
+  const s = new SceneReader(slabs({ paramOverrides: valid }));
+  assert.equal(s.paramOverrideCount, 4);
+  assert.deepEqual(s.paramOverridesRange(n1), [0, 2]);
+  assert.deepEqual(s.paramOverridesRange(n2), [2, 3]);
+  assert.deepEqual(s.paramOverridesRange(nHi), [3, 4]);
+  assert.deepEqual(s.paramOverridesRange((0x80 << 24) | 2), [3, 4], 'signed high-bit nodeId coerces to u32');
+  assert.deepEqual(s.paramOverridesRange(NODE_ID(3, 1)), [2, 2]);
+  assert.deepEqual(s.paramOverridesRange(NODE_ID(3, 3)), [3, 3]);
+  assert.equal(s.paramOverrideNodeId(0), n1);
+  assert.equal(s.paramOverrideKind(0), 0);
+  assert.equal(s.paramOverrideKey(0).lo, 10);
+  assert.equal(s.paramOverrideFloat(0, 0), 0.75);
+  assert.equal(s.paramOverrideInt(1), -19);
+  const seen: number[] = [];
+  s.forEachParamOverride(n1, (idx) => seen.push(idx));
+  assert.deepEqual(seen, [0, 1]);
+  expectScene('missingSlab', () => new SceneReader(slabs({ paramOverrides: mk([[n1, 6, 1, 0, 0, 0, 0, 0]]) })), 'bad kind');
+  expectScene('missingSlab', () => new SceneReader(slabs({ paramOverrides: mk([[n2, 0, 1, 0, 0, 0, 0, 0], [n1, 0, 1, 0, 0, 0, 0, 0]]) })), 'unsorted');
+  expectScene('missingSlab', () => new SceneReader(slabs({ paramOverrides: mk([[n1, 0, 5, 0, 0, 0, 0, 0], [n1, 0, 5, 0, 0, 0, 0, 0]]) })), 'duplicate key');
+});

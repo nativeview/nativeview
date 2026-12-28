@@ -1,5 +1,6 @@
 package io.github.nativeview.host;
 
+import io.github.nativeview.host.generated.NvRuntimeAbi;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
@@ -79,5 +80,54 @@ final class FrameSlabs {
             }
         }
         return -1;
+    }
+
+    /** Validates {@code NvParamOverride} slab size, kind bounds, and strictly ascending {@code (node_id, key)}. */
+    static void requireParamOverrides(ByteBuffer b, int n) {
+        final int stride = NvRuntimeAbi.SIZEOF_PARAM_OVERRIDE;
+        requireBytes(b, (long) n * stride, "paramOverrides");
+        if (n == 0) return;
+        final ByteBuffer d = le(b);
+        final int at = base(b);
+        int prevNode = 0;
+        long prevKey = 0L;
+        for (int i = 0; i < n; i++) {
+            final int off = at + i * stride;
+            final int kind = d.getInt(off + NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_KIND);
+            if (Integer.compareUnsigned(kind, NvRuntimeAbi.PARAM_OVERRIDE_KIND_MAX) > 0) {
+                throw new SceneException(SceneException.Kind.INVALID_NODE, "param override kind " + kind);
+            }
+            final int node = d.getInt(off + NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_NODE_ID);
+            final long key = d.getLong(off + NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_KEY);
+            if (i > 0) {
+                final int nc = Integer.compareUnsigned(prevNode, node);
+                if (nc > 0 || (nc == 0 && Long.compareUnsigned(prevKey, key) >= 0)) {
+                    throw new SceneException(SceneException.Kind.INVALID_NODE, "param overrides not strictly ascending at " + i);
+                }
+            }
+            prevNode = node;
+            prevKey = key;
+        }
+    }
+
+    /** O(log count) packed {@code (start << 32) | end} range of {@code nodeId} in {@code paramOverrides}. */
+    static long paramOverridesRange(ByteBuffer d, int base, int count, int nodeId) {
+        if (count == 0) return 0L;
+        final int stride = NvRuntimeAbi.SIZEOF_PARAM_OVERRIDE;
+        final int nodeOff = base + NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_NODE_ID;
+        int lo = 0, hi = count;
+        while (lo < hi) {
+            final int mid = (lo + hi) >>> 1;
+            if (Integer.compareUnsigned(d.getInt(nodeOff + mid * stride), nodeId) < 0) lo = mid + 1;
+            else hi = mid;
+        }
+        final int start = lo;
+        hi = count;
+        while (lo < hi) {
+            final int mid = (lo + hi) >>> 1;
+            if (Integer.compareUnsigned(d.getInt(nodeOff + mid * stride), nodeId) <= 0) lo = mid + 1;
+            else hi = mid;
+        }
+        return start < lo ? (((long) start << 32) | (lo & 0xFFFFFFFFL)) : 0L;
     }
 }

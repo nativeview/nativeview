@@ -8,17 +8,17 @@ use nativeview_abi::{
     decode_pointer_captures, decode_pointer_captures_with, decode_publish_overrides,
     decode_publish_overrides_with, encode_pointer_captures, encode_publish_overrides,
     pack_wasm_slice, unpack_wasm_slice, GuestTickDemand, GuestTickResult, NodeId, NvGuestAbiInfo,
-    NvPointerCaptureRequest, NvPublishOverride, NV_GUEST_ABI_INFO_BYTES, NV_GUEST_ABI_VERSION,
-    NV_GUEST_POINTER_CAPTURE_RECORD_BYTES, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_BACKGROUND,
-    NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT,
-    NV_OVERRIDE_MIX_BLEND_MODE, NV_OVERRIDE_MIX_BLEND_MODE_SHIFT, NV_OVERRIDE_OPACITY,
-    NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG, NV_OVERRIDE_SCALE_X,
-    NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TOP_LAYER_PROMOTE,
-    NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_TRANSLATE_X, NV_OVERRIDE_TRANSLATE_Y,
-    NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH, NV_SETTLED_ALL_MASK,
+    NvParamOverride, NvPointerCaptureRequest, NvPublishOverride, NV_GUEST_ABI_INFO_BYTES,
+    NV_GUEST_ABI_VERSION, NV_GUEST_POINTER_CAPTURE_RECORD_BYTES, NV_OVERRIDE_ALL_MASK,
+    NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS,
+    NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_MIX_BLEND_MODE, NV_OVERRIDE_MIX_BLEND_MODE_SHIFT,
+    NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_RES_BORDER_SHAPE, NV_OVERRIDE_RES_FIELDS,
+    NV_OVERRIDE_RES_FILTER, NV_OVERRIDE_RES_MASK_IMAGE, NV_OVERRIDE_RES_MAX_WORDS,
+    NV_OVERRIDE_ROTATE_DEG, NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR,
+    NV_OVERRIDE_TOP_LAYER_PROMOTE, NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_TRANSLATE_X,
+    NV_OVERRIDE_TRANSLATE_Y, NV_PARAM_OVERRIDE_KIND_MAX, NV_POINTER_TYPE_MOUSE,
+    NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH, NV_SETTLED_ALL_MASK, NV_SETTLED_PARAMS,
     NV_SETTLED_RECT, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
-    NV_OVERRIDE_RES_BORDER_SHAPE, NV_OVERRIDE_RES_FIELDS, NV_OVERRIDE_RES_FILTER,
-    NV_OVERRIDE_RES_MASK_IMAGE, NV_OVERRIDE_RES_MAX_WORDS,
     ResourceOverrideRecord, ResourceOverrideSlice,
 };
 use nativeview_test_support::count_allocs;
@@ -240,10 +240,10 @@ fn pointer_capture_codec_roundtrip_zero_alloc_and_hostile_vectors() {
 #[test]
 fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
     let mut buf = Vec::new();
-    encode_publish_overrides(&[], &[], ResourceOverrideSlice::default(), &mut buf).unwrap();
+    encode_publish_overrides(&[], &[], ResourceOverrideSlice::default(), &[], &mut buf).unwrap();
     assert!(buf.is_empty());
     let empty = decode_publish_overrides(&[]).unwrap();
-    assert!(empty.overrides.is_empty() && empty.settled.is_empty());
+    assert!(empty.overrides.is_empty() && empty.settled.is_empty() && empty.params.is_empty());
 
     let opacity_only = NvPublishOverride {
         node_id: NodeId::new(10, 1),
@@ -257,11 +257,12 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
         perspective_origin_y: 0.5,
         ..NvPublishOverride::default()
     };
-    encode_publish_overrides(&[opacity_only], &[], ResourceOverrideSlice::default(), &mut buf).unwrap();
-    assert_eq!(buf.len(), 24);
+    encode_publish_overrides(&[opacity_only], &[], ResourceOverrideSlice::default(), &[], &mut buf).unwrap();
+    assert_eq!(buf.len(), 28);
     let decoded_opacity = decode_publish_overrides(&buf).unwrap();
     assert_eq!(decoded_opacity.overrides, vec![opacity_only]);
     assert!(decoded_opacity.settled.is_empty());
+    assert!(decoded_opacity.params.is_empty());
 
     let per_channel = NvPublishOverride {
         node_id: NodeId::new(11, 2),
@@ -331,7 +332,7 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
     };
     let settled = vec![
         (NodeId::new(20, 1), NV_SETTLED_VISUAL | NV_SETTLED_TRANSFORM),
-        (NodeId::new(21, 1), NV_SETTLED_TYPOGRAPHY | NV_SETTLED_RECT),
+        (NodeId::new(21, 1), NV_SETTLED_TYPOGRAPHY | NV_SETTLED_RECT | NV_SETTLED_PARAMS),
         (NodeId::new(22, 1), NV_SETTLED_ALL_MASK),
     ];
     let words: Vec<u32> = (0..30).map(|i| 0x1000 + i).collect();
@@ -341,19 +342,35 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
         ResourceOverrideRecord { node: NodeId::new(14, 1), field: NV_OVERRIDE_RES_MASK_IMAGE, kind: 11, start: 26, len: 4 },
     ];
     let resources = ResourceOverrideSlice { records: &records, words: &words };
-    encode_publish_overrides(&[per_channel_neg_zero, full_all], &settled, resources, &mut buf).unwrap();
+    let params = [
+        NvParamOverride::f32(NodeId::new(12, 3), 0xAA, 1.5),
+        NvParamOverride::color_rgba(NodeId::new(12, 3), 0xBB, [-0.5, 0.25, 2.0, 1.0]),
+        NvParamOverride::i32(NodeId::new(14, 1), 0xCC, -1),
+    ];
+    encode_publish_overrides(&[per_channel_neg_zero, full_all], &settled, resources, &params, &mut buf).unwrap();
     let decoded = decode_publish_overrides(&buf).unwrap();
     assert_eq!(decoded.overrides, vec![per_channel, full_all]);
     assert_eq!(decoded.overrides[0].translate_y.to_bits(), 0.0f32.to_bits());
     assert_eq!(decoded.settled, settled);
     assert_eq!(decoded.resources, records);
     assert_eq!(decoded.resource_words, words);
+    assert_eq!(decoded.params.len(), 3);
+    assert_eq!(decoded.params[0], params[0]);
+    assert_eq!(decoded.params[1].values, [0.0, 0.25, 1.0, 1.0]);
+    assert_eq!(decoded.params[2].as_i32(), -1);
 
-    let (mut ov_seen, mut st_seen, mut res_seen) = (0usize, 0usize, 0usize);
+    let (mut ov_seen, mut st_seen, mut res_seen, mut param_seen) = (0usize, 0usize, 0usize, 0usize);
     let (_, allocs) = count_allocs(|| {
-        decode_publish_overrides_with(&buf, |_| ov_seen += 1, |_, _| st_seen += 1, |r| res_seen += r.len() as usize).unwrap();
+        decode_publish_overrides_with(
+            &buf,
+            |_| ov_seen += 1,
+            |_, _| st_seen += 1,
+            |r| res_seen += r.len() as usize,
+            |_| param_seen += 1,
+        )
+        .unwrap();
     });
-    assert_eq!((ov_seen, st_seen, res_seen), (2, 3, 30));
+    assert_eq!((ov_seen, st_seen, res_seen, param_seen), (2, 3, 30, 3));
     assert_eq!(allocs, 0, "decode_publish_overrides_with must not allocate");
 
     let bad_mask_ov = NvPublishOverride {
@@ -361,11 +378,12 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
         ..opacity_only
     };
     assert!(matches!(
-        encode_publish_overrides(&[bad_mask_ov], &[], ResourceOverrideSlice::default(), &mut buf),
+        encode_publish_overrides(&[bad_mask_ov], &[], ResourceOverrideSlice::default(), &[], &mut buf),
         Err(CodecError::NonZeroReserved(_))
     ));
     let mut bad_wire = Vec::new();
     bad_wire.extend_from_slice(&1u32.to_le_bytes());
+    bad_wire.extend_from_slice(&0u32.to_le_bytes());
     bad_wire.extend_from_slice(&0u32.to_le_bytes());
     bad_wire.extend_from_slice(&0u32.to_le_bytes());
     bad_wire.extend_from_slice(&NodeId::new(1, 1).raw().to_le_bytes());
@@ -379,18 +397,20 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
         &[opacity_only],
         &[(NodeId::new(1, 1), NV_SETTLED_VISUAL)],
         ResourceOverrideSlice::default(),
+        &[],
         &mut buf,
     )
     .unwrap();
     let len = buf.len();
-    buf[len - 4..].copy_from_slice(&(1u32 << 4).to_le_bytes());
+    buf[len - 4..].copy_from_slice(&(1u32 << 5).to_le_bytes());
     let (mut ov_cnt, mut st_cnt) = (0usize, 0usize);
-    let err = decode_publish_overrides_with(&buf, |_| ov_cnt += 1, |_, _| st_cnt += 1, |_| {});
+    let err = decode_publish_overrides_with(&buf, |_| ov_cnt += 1, |_, _| st_cnt += 1, |_| {}, |_| {});
     assert!(matches!(err, Err(CodecError::NonZeroReserved(_))));
     assert_eq!((ov_cnt, st_cnt), (0, 0));
 
     let mut oom = Vec::new();
     oom.extend_from_slice(&u32::MAX.to_le_bytes());
+    oom.extend_from_slice(&0u32.to_le_bytes());
     oom.extend_from_slice(&0u32.to_le_bytes());
     oom.extend_from_slice(&0u32.to_le_bytes());
     assert!(matches!(
@@ -402,12 +422,13 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
     let long: Vec<u32> = vec![0; NV_OVERRIDE_RES_MAX_WORDS as usize + 1];
     for (field, len) in [(NV_OVERRIDE_RES_FILTER, 0u32), (NV_OVERRIDE_RES_FILTER, NV_OVERRIDE_RES_MAX_WORDS + 1), (NV_OVERRIDE_RES_FIELDS, 1)] {
         let rec = [ResourceOverrideRecord { node: NodeId::new(1, 1), field, kind: 1, start: 0, len }];
-        assert!(encode_publish_overrides(&[], &[], ResourceOverrideSlice { records: &rec, words: &long }, &mut buf).is_err());
+        assert!(encode_publish_overrides(&[], &[], ResourceOverrideSlice { records: &rec, words: &long }, &[], &mut buf).is_err());
         assert!(buf.is_empty());
         let mut wire = Vec::new();
         wire.extend_from_slice(&0u32.to_le_bytes());
         wire.extend_from_slice(&0u32.to_le_bytes());
         wire.extend_from_slice(&1u32.to_le_bytes());
+        wire.extend_from_slice(&0u32.to_le_bytes());
         wire.extend_from_slice(&NodeId::new(1, 1).raw().to_le_bytes());
         wire.extend_from_slice(&field.to_le_bytes());
         wire.extend_from_slice(&1u64.to_le_bytes());
@@ -416,13 +437,20 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
     }
     // Out-of-range record slices are rejected, not read past the arena.
     let rec = [ResourceOverrideRecord { node: NodeId::new(1, 1), field: NV_OVERRIDE_RES_FILTER, kind: 1, start: 5, len: 4 }];
-    assert!(encode_publish_overrides(&[], &[], ResourceOverrideSlice { records: &rec, words: &[1, 2, 3] }, &mut buf).is_err());
+    assert!(encode_publish_overrides(&[], &[], ResourceOverrideSlice { records: &rec, words: &[1, 2, 3] }, &[], &mut buf).is_err());
+
+    // Invalid param override kind rejected on encode and decode.
+    let bad_param = NvParamOverride { kind: NV_PARAM_OVERRIDE_KIND_MAX + 1, ..NvParamOverride::f32(NodeId::new(1, 1), 1, 1.0) };
+    assert!(matches!(
+        encode_publish_overrides(&[], &[], ResourceOverrideSlice::default(), &[bad_param], &mut buf),
+        Err(CodecError::BadEnum { ty: "NvParamOverrideKind", .. })
+    ));
 
     // Pre-check rejects slices whose minimum encoded size exceeds MAX_HOST_RPC_PAYLOAD_BYTES
     // without attempting a huge allocation.
     let oversized_settled = vec![(NodeId::new(1, 1), NV_SETTLED_VISUAL); (4 * 1024 * 1024) / 8 + 1];
     assert!(matches!(
-        encode_publish_overrides(&[], &oversized_settled, ResourceOverrideSlice::default(), &mut buf),
+        encode_publish_overrides(&[], &oversized_settled, ResourceOverrideSlice::default(), &[], &mut buf),
         Err(CodecError::LenOverflow { .. })
     ));
     assert!(buf.is_empty());
@@ -431,6 +459,7 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
     for bad_float in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         let mut wire = Vec::new();
         wire.extend_from_slice(&2u32.to_le_bytes()); // 2 overrides: first valid, second non-finite
+        wire.extend_from_slice(&0u32.to_le_bytes());
         wire.extend_from_slice(&0u32.to_le_bytes());
         wire.extend_from_slice(&0u32.to_le_bytes());
         // Record 0: valid opacity
@@ -443,7 +472,7 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
         wire.extend_from_slice(&bad_float.to_bits().to_le_bytes());
 
         let (mut ov_cnt, mut st_cnt) = (0usize, 0usize);
-        let err = decode_publish_overrides_with(&wire, |_| ov_cnt += 1, |_, _| st_cnt += 1, |_| {});
+        let err = decode_publish_overrides_with(&wire, |_| ov_cnt += 1, |_, _| st_cnt += 1, |_| {}, |_| {});
         assert!(
             matches!(err, Err(CodecError::BadEnum { ty: "f32", .. })),
             "expected non-finite float rejection for {bad_float:?}, got {err:?}"

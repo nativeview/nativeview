@@ -78,6 +78,27 @@ impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
             &mut plugin_dirty,
             false,
         );
+        let mut param_dirty = std::mem::take(&mut self.table_registry.param_dirty_scratch);
+        param_dirty.clear();
+        if !self.frame_hooks.is_empty() {
+            self.frame_hooks.take_param_dirty(&mut param_dirty);
+            if !param_dirty.is_empty()
+                || self.frame_hooks.has_param_overrides()
+                || !self.table_registry.param_overrides_is_empty()
+            {
+                self.frame_hooks
+                    .collect_all_param_overrides(self.table_registry.param_overrides_mut());
+            }
+            for &id in &param_dirty {
+                self.bump_plugin_epoch(id);
+                if !plugin_dirty.contains(&id) {
+                    plugin_dirty.push(id);
+                }
+            }
+        } else if !self.table_registry.param_overrides_is_empty() {
+            self.table_registry.clear_param_overrides();
+        }
+        self.table_registry.param_dirty_scratch = param_dirty;
         let base_changed = self.plugin_base_epoch_dirty;
         self.plugin_base_epoch_dirty = false;
         self.refresh_time_varying_nodes(store);
@@ -121,6 +142,7 @@ impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
     fn reset(&mut self) {
         self.frame_hooks.reset();
         self.table_registry.reset();
+        self.table_registry.clear_param_overrides();
         self.plugin_epochs.clear();
         self.base_plugin_epoch = next_plugin_epoch();
         self.plugin_base_epoch_dirty = false;

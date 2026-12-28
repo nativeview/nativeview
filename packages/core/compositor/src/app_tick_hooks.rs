@@ -6,15 +6,15 @@
 //! with zero locks, zero FFI calls, and zero heap allocations.
 
 use nativeview_abi::{
-    NodeId, NvLayoutRect, NvScrollContainer, NvScrollOffset, NV_BOX_KIND_BOX, NV_BOX_KIND_NONE,
-    NV_LAYOUT_FLAG_SCROLL_ONLY,
+    NodeId, NvLayoutRect, NvParamOverride, NvScrollContainer, NvScrollOffset, NV_BOX_KIND_BOX,
+    NV_BOX_KIND_NONE, NV_LAYOUT_FLAG_SCROLL_ONLY,
 };
 use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_engine::{
-    LayoutRect, NodePublishOverride, ScenePublishOverrides, SharedTickHooks, OVERRIDE_BACKGROUND,
-    OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_CLIP_RECT, OVERRIDE_MIX_BLEND_MODE,
-    OVERRIDE_OPACITY, OVERRIDE_RECT, OVERRIDE_RESOURCES, OVERRIDE_TEXT_COLOR,
-    OVERRIDE_TRANSFORM_ANY_MASK,
+    diff_param_overrides, LayoutRect, NodePublishOverride, ScenePublishOverrides, SharedTickHooks,
+    OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_CLIP_RECT,
+    OVERRIDE_MIX_BLEND_MODE, OVERRIDE_OPACITY, OVERRIDE_RECT, OVERRIDE_RESOURCES,
+    OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSFORM_ANY_MASK,
 };
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_tables::transform::Transform2D;
@@ -66,6 +66,8 @@ pub struct AppTickHooksCompositorHook {
     needs_full_sync: bool,
     epoch: u64,
     rect_dirty: Vec<NodeId>,
+    param_dirty: Vec<NodeId>,
+    param_dirty_scratch: Vec<NodeId>,
     layout_rects: Vec<NvLayoutRect>,
     box_kinds: Vec<u8>,
     scroll_offsets: Vec<NvScrollOffset>,
@@ -91,6 +93,8 @@ impl AppTickHooksCompositorHook {
             needs_full_sync: false,
             epoch: 1,
             rect_dirty: Vec::new(),
+            param_dirty: Vec::new(),
+            param_dirty_scratch: Vec::new(),
             layout_rects: Vec::new(),
             box_kinds: Vec::new(),
             scroll_offsets: Vec::new(),
@@ -145,7 +149,11 @@ impl AppTickHooksCompositorHook {
         let should_collect = self.shared.with_registry(|reg| {
             let dirty = reg.take_publish_dirty();
             let has = reg.has_publish_overrides();
-            if dirty || has || !self.overrides.entries.is_empty() {
+            if dirty
+                || has
+                || !self.overrides.entries.is_empty()
+                || !self.overrides.param_overrides.is_empty()
+            {
                 std::mem::swap(&mut self.prev_overrides, &mut self.overrides);
                 reg.collect_publish_overrides(&mut self.overrides);
                 true
@@ -156,6 +164,7 @@ impl AppTickHooksCompositorHook {
         if !should_collect {
             return false;
         }
+        self.overrides.finalize_param_overrides();
 
         let prev_top_layer = self.has_top_layer_promotions;
         self.update_cached_flags();
@@ -201,22 +210,35 @@ impl AppTickHooksCompositorHook {
         }
 
         // 3. Honor explicit settled lists.
-        for i in 0..self.overrides.settled_transform.len() {
+        for &node in &self.overrides.settled_transform {
             changed = true;
-            push_unique(composite_dirty, self.overrides.settled_transform[i]);
+            push_unique(composite_dirty, node);
         }
-        for i in 0..self.overrides.settled_visual.len() {
+        for &node in &self.overrides.settled_visual {
             changed = true;
-            push_unique(paint_dirty, self.overrides.settled_visual[i]);
+            push_unique(paint_dirty, node);
         }
-        for i in 0..self.overrides.settled_typography.len() {
+        for &node in &self.overrides.settled_typography {
             changed = true;
-            push_unique(paint_dirty, self.overrides.settled_typography[i]);
+            push_unique(paint_dirty, node);
         }
         for i in 0..self.overrides.settled_rect.len() {
             changed = true;
             let node = self.overrides.settled_rect[i];
             push_unique(&mut self.rect_dirty, node);
+        }
+
+        // 4. Diff finalized param overrides + settled_params into `self.param_dirty`.
+        diff_param_overrides(
+            &self.prev_overrides.param_overrides,
+            &self.overrides.param_overrides,
+            &self.overrides.settled_params,
+            &mut self.param_dirty_scratch,
+        );
+        for i in 0..self.param_dirty_scratch.len() {
+            changed = true;
+            let node = self.param_dirty_scratch[i];
+            push_unique(&mut self.param_dirty, node);
         }
 
         if prev_top_layer != self.has_top_layer_promotions {
@@ -250,7 +272,11 @@ impl CompositorFrameHook for AppTickHooksCompositorHook {
 
     fn after_commit(&mut self, store: &NodeStore, changes: &ChangeSet, _targets: TargetsOf<'_>) {
         if !self.shared.has_hooks() {
-            if !self.overrides.entries.is_empty() {
+            if !self.overrides.entries.is_empty() || !self.overrides.param_overrides.is_empty() {
+                for i in 0..self.overrides.param_overrides.len() {
+                    let node = self.overrides.param_overrides[i].node_id;
+                    push_unique(&mut self.param_dirty, node);
+                }
                 self.overrides.clear();
                 self.prev_overrides.clear();
                 self.update_cached_flags();
@@ -263,7 +289,11 @@ impl CompositorFrameHook for AppTickHooksCompositorHook {
             reg.refresh_active_with_store(store, changes, now_ms);
             let dirty = reg.take_publish_dirty();
             let has = reg.has_publish_overrides();
-            if dirty || has || !self.overrides.entries.is_empty() {
+            if dirty
+                || has
+                || !self.overrides.entries.is_empty()
+                || !self.overrides.param_overrides.is_empty()
+            {
                 std::mem::swap(&mut self.prev_overrides, &mut self.overrides);
                 reg.collect_publish_overrides(&mut self.overrides);
                 true
@@ -272,12 +302,25 @@ impl CompositorFrameHook for AppTickHooksCompositorHook {
             }
         });
         if collected {
+            self.overrides.finalize_param_overrides();
+            diff_param_overrides(
+                &self.prev_overrides.param_overrides,
+                &self.overrides.param_overrides,
+                &self.overrides.settled_params,
+                &mut self.param_dirty_scratch,
+            );
+            for i in 0..self.param_dirty_scratch.len() {
+                let node = self.param_dirty_scratch[i];
+                push_unique(&mut self.param_dirty, node);
+            }
             let prev_top_layer = self.has_top_layer_promotions;
             self.update_cached_flags();
             if prev_top_layer != self.has_top_layer_promotions {
                 self.needs_full_sync = true;
             }
-            if self.overrides.entries != self.prev_overrides.entries {
+            if self.overrides.entries != self.prev_overrides.entries
+                || !self.param_dirty_scratch.is_empty()
+            {
                 self.epoch = self.epoch.wrapping_add(1).max(1);
             }
         }
@@ -306,11 +349,12 @@ impl CompositorFrameHook for AppTickHooksCompositorHook {
             self.elapsed = self.elapsed.saturating_add(step);
         }
         let now_ms = self.now_ms();
-        let mut tx = self.dummy_store.tx();
-        self.shared.with_registry(|reg| {
-            let _ = reg.tick_active(&mut tx, dt_s, now_ms);
-        });
-        drop(tx);
+        {
+            let mut tx = self.dummy_store.tx();
+            self.shared.with_registry(|reg| {
+                let _ = reg.tick_active(&mut tx, dt_s, now_ms);
+            });
+        }
         self.refresh_overrides_diffing(composite_dirty, paint_dirty)
     }
 
@@ -493,7 +537,25 @@ impl CompositorFrameHook for AppTickHooksCompositorHook {
     }
 
     fn take_rect_dirty(&mut self, out: &mut Vec<NodeId>) {
-        out.extend(self.rect_dirty.drain(..));
+        out.append(&mut self.rect_dirty);
+    }
+
+    #[inline]
+    fn param_overrides(&self, node: NodeId) -> &[NvParamOverride] {
+        self.overrides.param_overrides_of(node)
+    }
+
+    #[inline]
+    fn has_param_overrides(&self) -> bool {
+        !self.overrides.param_overrides.is_empty()
+    }
+
+    fn collect_all_param_overrides(&self, out: &mut Vec<NvParamOverride>) {
+        out.extend_from_slice(&self.overrides.param_overrides);
+    }
+
+    fn take_param_dirty(&mut self, out: &mut Vec<NodeId>) {
+        out.append(&mut self.param_dirty);
     }
 
     #[inline]
@@ -543,6 +605,8 @@ impl CompositorFrameHook for AppTickHooksCompositorHook {
         self.overrides.clear();
         self.prev_overrides.clear();
         self.rect_dirty.clear();
+        self.param_dirty.clear();
+        self.param_dirty_scratch.clear();
         self.scroll_offsets.clear();
         self.scroll_containers.clear();
         self.has_rect_overrides = false;

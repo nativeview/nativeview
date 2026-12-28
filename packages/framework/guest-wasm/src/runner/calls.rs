@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use nativeview_abi::{
     decode_publish_overrides_with, unpack_wasm_slice, DirectHostRegistry, DispatchResult,
-    EventBatchBuf, FrameId, GuestTickResult, NodeId, NvHostCallbacks, NvPublishOverride,
-    SurfaceToken, ValidatedEvents, NV_GUEST_PROPS_COLOR_SCHEME,
+    EventBatchBuf, FrameId, GuestTickResult, NodeId, NvHostCallbacks, NvParamOverride,
+    NvPublishOverride, SurfaceToken, ValidatedEvents, NV_GUEST_PROPS_COLOR_SCHEME,
 };
 
 use crate::error::{GuestTrapKind, GuestTrapState};
@@ -38,6 +38,7 @@ pub(crate) struct GuestVm {
     pub(crate) override_decoded_buf: Vec<NvPublishOverride>,
     pub(crate) override_settled_buf: Vec<(NodeId, u32)>,
     pub(crate) override_resource_buf: super::hooks::GuestResources,
+    pub(crate) override_param_buf: Vec<NvParamOverride>,
     pub(crate) emitted_buf: Vec<u8>,
     pub(crate) ev_wire_buf: Vec<u8>,
     pub(crate) ev_batch_buf: EventBatchBuf,
@@ -342,6 +343,7 @@ impl GuestVm {
         self.override_decoded_buf.clear();
         self.override_settled_buf.clear();
         self.override_resource_buf.clear();
+        self.override_param_buf.clear();
         let has_bytes = !self.collect_overrides(now_ms).is_empty();
         if !has_bytes {
             self.override_sync.clear_if_active();
@@ -363,11 +365,13 @@ impl GuestVm {
                     len: res.len(),
                 });
             },
+            |param| self.override_param_buf.push(param),
         );
         if let Err(err) = decode_res {
             self.override_decoded_buf.clear();
             self.override_settled_buf.clear();
             self.override_resource_buf.clear();
+            self.override_param_buf.clear();
             self.override_sync.clear_if_active();
             self.record_custom_trap(
                 GuestTrapKind::InvalidAbiOutput,
@@ -376,8 +380,12 @@ impl GuestVm {
             );
             return;
         }
-        self.override_sync
-            .publish(&self.override_decoded_buf, &self.override_settled_buf, &self.override_resource_buf);
+        self.override_sync.publish(
+            &self.override_decoded_buf,
+            &self.override_settled_buf,
+            &self.override_resource_buf,
+            &self.override_param_buf,
+        );
     }
 
     pub(crate) fn collect_overrides(&mut self, now_ms: u64) -> &[u8] {

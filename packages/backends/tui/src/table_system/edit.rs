@@ -238,18 +238,28 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             let mut composite_dirty = std::mem::take(&mut self.motion_scratch);
             let mut paint_dirty = std::mem::take(&mut self.motion_paint_scratch);
             let mut rect_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
+            let mut param_dirty = std::mem::take(&mut self.table_registry.param_dirty_scratch);
             composite_dirty.clear();
             paint_dirty.clear();
             rect_dirty.clear();
+            param_dirty.clear();
 
             let (stepped, needs_full) = self.frame_hooks.advance_collecting(
                 dt_s,
                 &mut composite_dirty,
                 &mut paint_dirty,
                 &mut rect_dirty,
+                &mut param_dirty,
             );
+            if !param_dirty.is_empty() || (stepped && needs_full) {
+                self.frame_hooks
+                    .collect_all_param_overrides(self.table_registry.param_overrides_mut());
+            }
             if stepped {
                 hook_stepped = true;
+                for &id in &param_dirty {
+                    self.bump_plugin_epoch(id);
+                }
                 if needs_full {
                     let empty = ChangeSet::default();
                     let params = SyncCommitParams {
@@ -274,12 +284,16 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
                         if !rect_dirty.is_empty() {
                             compositor.update_rect_override_nodes(env, &rect_dirty);
                         }
+                        if !param_dirty.is_empty() {
+                            compositor.update_plugin_epoch_nodes(env, &param_dirty);
+                        }
                     });
                 }
             }
             self.motion_scratch = composite_dirty;
             self.motion_paint_scratch = paint_dirty;
             self.plugin_dirty_scratch = rect_dirty;
+            self.table_registry.param_dirty_scratch = param_dirty;
         }
 
         if !self.time_varying_nodes.is_empty() {

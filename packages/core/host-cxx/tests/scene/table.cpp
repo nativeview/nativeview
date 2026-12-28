@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "nv/generated/nv_jni_frame.generated.hpp"
+#include "nv/host/retained_tree.hpp"
 #include "nv/host/runtime_session.hpp"
 #include "nv/host/scene_reader.hpp"
 #include "nv/host/table_reader.hpp"
@@ -518,6 +519,123 @@ int main() {
   test_scene_reader();
   test_scene_reader_rejects();
   test_scene_reader_paragraphs();
+  // `NvParamOverride` validation, O(log N) lookup, and `ParamOverrideTracker` diffing.
+  {
+    SceneFixture fx;
+    const uint64_t k1 = Key64::of("alpha").value;
+    const uint64_t k2 = Key64::of("beta").value;
+    const uint64_t klo = std::min(k1, k2), khi = std::max(k1, k2);
+    const uint32_t n1 = 0x01000001u, n2 = 0x01000002u;
+    int32_t iv = -17;
+    float iv_f = 0.0f;
+    std::memcpy(&iv_f, &iv, sizeof(iv));
+    const std::array<NvParamOverride, 3> ovs = {{
+        NvParamOverride{n1, NV_PARAM_OVERRIDE_F32, klo, {0.5f, 0.0f, 0.0f, 0.0f}},
+        NvParamOverride{n1, NV_PARAM_OVERRIDE_I32, khi, {iv_f, 0.0f, 0.0f, 0.0f}},
+        NvParamOverride{n2, NV_PARAM_OVERRIDE_VEC2, klo, {1.0f, 2.0f, 0.0f, 0.0f}},
+    }};
+    NvSceneView v = fx.view();
+    v.param_override_count = static_cast<uint32_t>(ovs.size());
+    v.param_overrides = ovs.data();
+    SceneError err = SceneError::None;
+    const auto r = SceneReader::open(&v, kSchema, &err);
+    CHECK(r.has_value() && err == SceneError::None);
+    if (r) {
+      CHECK(r->param_overrides().size() == 3u);
+      const auto r1 = r->param_overrides_of(n1);
+      CHECK(r1.size() == 2u && r1[0].key == klo && r1[0].values[0] == 0.5f && r1[1].key == khi);
+      int32_t got_i = 0;
+      std::memcpy(&got_i, &r1[1].values[0], sizeof(got_i));
+      CHECK(got_i == -17);
+      CHECK(r->param_overrides_of(n2).size() == 1u);
+      CHECK(r->param_overrides_of(0x01000009u).empty());
+    }
+    // Reject invalid kind, duplicate (node, key), unsorted order, and null slab.
+    std::array<NvParamOverride, 2> bad_kind = {ovs[0], ovs[1]};
+    bad_kind[1].kind = NV_PARAM_OVERRIDE_KIND_MAX + 1u;
+    v.param_override_count = 2u; v.param_overrides = bad_kind.data();
+    CHECK(!SceneReader::open(&v, kSchema, &err).has_value() && err == SceneError::InvalidParamOverride);
+    std::array<NvParamOverride, 2> bad_dup = {ovs[0], ovs[0]};
+    v.param_overrides = bad_dup.data();
+    CHECK(!SceneReader::open(&v, kSchema, &err).has_value() && err == SceneError::InvalidParamOverride);
+    std::array<NvParamOverride, 2> bad_order = {ovs[2], ovs[0]};
+    v.param_overrides = bad_order.data();
+    CHECK(!SceneReader::open(&v, kSchema, &err).has_value() && err == SceneError::InvalidParamOverride);
+    v.param_overrides = nullptr;
+    CHECK(!SceneReader::open(&v, kSchema, &err).has_value() && err == SceneError::NullSlab);
+
+    // ParamOverrideTracker: appear -> unchanged -> mutate -> clear -> epoch reset.
+    nv::host::ParamOverrideTracker tr;
+    std::vector<uint32_t> changed;
+    tr.diff_changed_nodes(1u, {}, true, [&](uint32_t id) { changed.push_back(id); });
+    CHECK(changed.empty());
+    tr.diff_changed_nodes(1u, ovs, false, [&](uint32_t id) { changed.push_back(id); });
+    CHECK((changed == std::vector<uint32_t>{n1, n2}));
+    changed.clear();
+    tr.diff_changed_nodes(1u, ovs, false, [&](uint32_t id) { changed.push_back(id); });
+    CHECK(changed.empty());
+    auto ovs2 = ovs;
+    ovs2[2].values[1] = 3.0f;
+    tr.diff_changed_nodes(1u, ovs2, false, [&](uint32_t id) { changed.push_back(id); });
+    CHECK((changed == std::vector<uint32_t>{n2}));
+    changed.clear();
+    tr.diff_changed_nodes(1u, {}, false, [&](uint32_t id) { changed.push_back(id); });
+    CHECK((changed == std::vector<uint32_t>{n1, n2}));
+
+    // RetainedTree param-dirty dispatch: prepare_batch fires on appear, change, and clear even with 0 table dirty_owners!
+    struct ParamPrepAdapter {
+      using Handle = int;
+      uint8_t watched_slot = 0u;
+      std::vector<std::vector<uint32_t>> prep_calls;
+      uint32_t tag(const nv::host::NodeData&) const noexcept { return 0u; }
+      Handle create(const nv::host::NodeData&) { return 1; }
+      void update(Handle&, const nv::host::NodeData&) {}
+      void update_root(const nv::host::NodeData&) {}
+      void destroy(uint32_t, Handle&) {}
+      void set_children(const nv::host::NodeGeometry&, Handle*, std::span<Handle* const>) {}
+      bool wants_table_prepare(uint8_t slot) const noexcept { return slot == watched_slot; }
+      void prepare_batch(const SceneReader&, const nv::host::SceneTables&, const TableReader&,
+                         std::span<const uint32_t> dirty, std::span<const uint32_t>,
+                         std::span<const uint32_t>, nv::host::ResourceBinder&) {
+        prep_calls.emplace_back(dirty.begin(), dirty.end());
+      }
+    };
+    nv::host::RetainedTree<ParamPrepAdapter> tree;
+    nv::host::SceneTables st;
+    ParamPrepAdapter ad;
+    ad.watched_slot = static_cast<uint8_t>(fx.tables[0].slot);
+    fx.node_rows[2].table_set[0] = uint32_t{1} << ad.watched_slot;
+    fx.tables[0].dirty_count = 0u;
+    fx.tables[0].dirty_owners = nullptr;
+    const uint32_t node2_id = 2u;
+    const auto sync_frame = [&](uint64_t fid, std::span<const NvParamOverride> p) {
+      NvSceneView fv = fx.view();
+      fv.frame_id = fid;
+      fv.dirty_count = fid == 1u ? fv.dirty_count : 0u;
+      fv.dirty_indices = fid == 1u ? fv.dirty_indices : nullptr;
+      fv.moved_count = 0u; fv.moved_indices = nullptr;
+      fv.removed_count = 0u; fv.removed_ids = nullptr;
+      fv.param_override_count = static_cast<uint32_t>(p.size());
+      fv.param_overrides = p.empty() ? nullptr : p.data();
+      const auto sr = SceneReader::open(&fv, kSchema);
+      CHECK(sr.has_value());
+      if (sr) (void)tree.sync(*sr, st, ad);
+    };
+    sync_frame(1u, {});  // Frame 1: full sync
+    ad.prep_calls.clear();
+    const std::array<NvParamOverride, 1> p_a = {NvParamOverride{node2_id, NV_PARAM_OVERRIDE_F32, klo, {0.25f, 0, 0, 0}}};
+    sync_frame(2u, p_a);  // Frame 2: param appears -> prepare_batch fires for node2_id
+    CHECK(ad.prep_calls.size() == 1u && ad.prep_calls[0] == std::vector<uint32_t>{node2_id});
+    ad.prep_calls.clear();
+    sync_frame(3u, p_a);  // Frame 3: unchanged -> prepare_batch skipped
+    CHECK(ad.prep_calls.empty());
+    const std::array<NvParamOverride, 1> p_b = {NvParamOverride{node2_id, NV_PARAM_OVERRIDE_F32, klo, {0.75f, 0, 0, 0}}};
+    sync_frame(4u, p_b);  // Frame 4: mutated -> prepare_batch fires
+    CHECK(ad.prep_calls.size() == 1u && ad.prep_calls[0] == std::vector<uint32_t>{node2_id});
+    ad.prep_calls.clear();
+    sync_frame(5u, {});  // Frame 5: cleared -> prepare_batch fires
+    CHECK(ad.prep_calls.size() == 1u && ad.prep_calls[0] == std::vector<uint32_t>{node2_id});
+  }
   if (g_failures != 0) {
     fprintf(stderr, "nv_host_table_scene_test: %d failure(s)\n", g_failures);
     return 1;

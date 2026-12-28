@@ -16,6 +16,7 @@
 
 #include "../generated/nv_runtime_abi.generated.h"
 #include "../generated/nv_scene_facts.generated.hpp"
+#include "detail/param_overrides.hpp"
 #include "table_reader.hpp"
 #include "text_res.hpp"
 #include "top_layer_policy.hpp"
@@ -39,6 +40,7 @@ enum class SceneError : uint8_t {
   InvalidOverlay,          ///< an `NvOverlayItem` entry has an invalid or repeated node id, non-finite rect, layer, flags, or pad
   InvalidSceneFact,        ///< the `facts` table is rejected by `SceneFacts::resolve` (`fact_error()` says why)
   InvalidTopLayerState,    ///< an overlay item is not hoisted, or the close target / topmost modal is no open overlay
+  InvalidParamOverride,    ///< `param_overrides` has an unknown kind or is not strictly ascending by `(node_id, key)`
 };
 
 /// Per-session validation cache for `SceneReader::open(...)`.
@@ -307,6 +309,12 @@ class SceneReader {
   [[nodiscard]] std::span<const NvAnimKeyframe> anim_keyframes() const noexcept {
     return anim_keyframes_;
   }
+  /// Active per-node parameter overrides sorted strictly ascending by `(node_id, key)`.
+  [[nodiscard]] std::span<const NvParamOverride> param_overrides() const noexcept { return param_overrides_; }
+  /// Active parameter overrides for packed `node_id` (O(log N), zero allocations).
+  [[nodiscard]] std::span<const NvParamOverride> param_overrides_of(uint32_t node_id) const noexcept {
+    return param_overrides_range(param_overrides_, node_id);
+  }
 
   /// The shared top-layer policy over `overlays()` (`find`, topmost modal / close-request target,
   /// pointer-down light-dismiss).
@@ -372,6 +380,7 @@ class SceneReader {
         overlays_(span_of(v.overlays, v.overlay_count)),
         compositor_animations_(span_of(v.compositor_animations, v.compositor_animation_count)),
         anim_keyframes_(span_of(v.anim_keyframes, v.anim_keyframe_count)),
+        param_overrides_(span_of(v.param_overrides, v.param_override_count)),
         facts_(facts) {}
 
   template <class T>
@@ -416,6 +425,10 @@ class SceneReader {
     if (const SceneError e = check_slab(v->anim_keyframes, v->anim_keyframe_count);
         e != SceneError::None) {
       return e;
+    }
+    if (const SceneError e = check_slab(v->param_overrides, v->param_override_count); e != SceneError::None) return e;
+    if (!param_overrides_valid(span_of(v->param_overrides, v->param_override_count))) {
+      return SceneError::InvalidParamOverride;
     }
 
     const bool text_slab_matched =
@@ -579,6 +592,7 @@ class SceneReader {
   std::span<const NvOverlayItem> overlays_;
   std::span<const NvCompositorAnimation> compositor_animations_;
   std::span<const NvAnimKeyframe> anim_keyframes_;
+  std::span<const NvParamOverride> param_overrides_;
   SceneFacts facts_;
   const NvRuntimeApi* res_api_ = nullptr;
   NvRuntimeHandle res_handle_ = nullptr;

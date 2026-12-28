@@ -204,6 +204,17 @@ public struct StubTableView: TableViewABI {
     }
 }
 
+public struct StubParamOverride: ParamOverrideABI {
+    public var node_id: UInt32
+    public var kind: UInt32
+    public var key: UInt64
+    public var values: (Float, Float, Float, Float)
+
+    public init(node_id: UInt32 = 0, kind: UInt32 = 0, key: UInt64 = 0, values: (Float, Float, Float, Float) = (0, 0, 0, 0)) {
+        self.node_id = node_id; self.kind = kind; self.key = key; self.values = values
+    }
+}
+
 public struct StubSceneView: SceneViewABI {
     public typealias Row = StubNodeRow
     public typealias Rect = StubLayoutRect
@@ -213,6 +224,7 @@ public struct StubSceneView: SceneViewABI {
     public typealias TextRun = StubTextRun
     public typealias OverlayItem = StubOverlayItem
     public typealias Fact = StubSceneFact
+    public typealias ParamOverride = StubParamOverride
 
     public var schema_hash: UInt64
     public var frame_id: UInt64
@@ -249,6 +261,8 @@ public struct StubSceneView: SceneViewABI {
     public var overlays: UnsafePointer<OverlayItem>!
     public var facts: UnsafePointer<Fact>!
     public var fact_count: UInt32
+    public var param_override_count: UInt32
+    public var param_overrides: UnsafePointer<ParamOverride>!
 
     public init(
         schema_hash: UInt64, frame_id: UInt64 = 1, node_capacity: UInt32,
@@ -264,7 +278,8 @@ public struct StubSceneView: SceneViewABI {
         dirty_resources: UnsafePointer<UInt32>! = nil, moved_indices: UnsafePointer<UInt32>! = nil,
         node_to_paragraph: UnsafePointer<UInt32>! = nil, paragraphs: UnsafePointer<ParagraphSpan>! = nil,
         paragraph_runs: UnsafePointer<TextRun>! = nil, paragraph_text: UnsafePointer<UInt8>! = nil,
-        overlays: UnsafePointer<OverlayItem>! = nil, facts: UnsafePointer<Fact>!, fact_count: UInt32
+        overlays: UnsafePointer<OverlayItem>! = nil, facts: UnsafePointer<Fact>!, fact_count: UInt32,
+        param_override_count: UInt32 = 0, param_overrides: UnsafePointer<ParamOverride>! = nil
     ) {
         self.schema_hash = schema_hash; self.frame_id = frame_id; self.node_capacity = node_capacity
         self.dirty_count = dirty_count; self.removed_count = removed_count; self.text_slab_len = text_slab_len
@@ -279,6 +294,7 @@ public struct StubSceneView: SceneViewABI {
         self.node_to_paragraph = node_to_paragraph; self.paragraphs = paragraphs
         self.paragraph_runs = paragraph_runs; self.paragraph_text = paragraph_text
         self.overlays = overlays; self.facts = facts; self.fact_count = fact_count
+        self.param_override_count = param_override_count; self.param_overrides = param_overrides
     }
 }
 

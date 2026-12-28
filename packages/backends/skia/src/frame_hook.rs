@@ -45,15 +45,18 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let mut composite_dirty = std::mem::take(&mut self.motion_scratch);
         let mut paint_dirty = std::mem::take(&mut self.motion_paint_scratch);
         let mut rect_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
+        let mut param_dirty = std::mem::take(&mut self.param_dirty_scratch);
         composite_dirty.clear();
         paint_dirty.clear();
         rect_dirty.clear();
+        param_dirty.clear();
         let (mut changed, mut needs_full) = self.frame_hooks.set_reduce_animations_collecting(
             store,
             reduced,
             &mut composite_dirty,
             &mut paint_dirty,
             &mut rect_dirty,
+            &mut param_dirty,
         );
         if media_changed && !self.frame_hooks.is_empty() {
             let before_epoch = self.frame_hooks.overrides_epoch();
@@ -69,13 +72,20 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             let empty = nativeview_store::ChangeSet::default();
             self.frame_hooks
                 .after_commit_with_cascade(store, &empty, &targets, &erased);
+            self.frame_hooks.take_param_dirty(&mut param_dirty);
             if self.frame_hooks.overrides_epoch() != before_epoch {
                 changed = true;
                 needs_full = true;
             }
         }
-        if changed {
+        if !param_dirty.is_empty() || (changed && needs_full) {
+            self.refresh_param_overrides(true);
+        }
+        if changed || !param_dirty.is_empty() {
             if needs_full {
+                for &id in &param_dirty {
+                    self.bump_plugin_epoch(id);
+                }
                 self.sync_full_scene(store);
             } else {
                 if !composite_dirty.is_empty() {
@@ -87,11 +97,15 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 if !rect_dirty.is_empty() {
                     self.update_scene_rect_override_nodes(store, &rect_dirty);
                 }
+                if !param_dirty.is_empty() {
+                    self.update_scene_plugin_epoch_nodes(store, &param_dirty);
+                }
             }
         }
         self.motion_scratch = composite_dirty;
         self.motion_paint_scratch = paint_dirty;
         self.plugin_dirty_scratch = rect_dirty;
+        self.param_dirty_scratch = param_dirty;
     }
 
     /// Effective visual of `node` including in-flight animated values.
@@ -141,17 +155,26 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let mut composite_dirty = std::mem::take(&mut self.motion_scratch);
         let mut paint_dirty = std::mem::take(&mut self.motion_paint_scratch);
         let mut rect_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
+        let mut param_dirty = std::mem::take(&mut self.param_dirty_scratch);
         composite_dirty.clear();
         paint_dirty.clear();
         rect_dirty.clear();
+        param_dirty.clear();
         let (stepped, needs_full) = self.frame_hooks.advance_collecting(
             dt_s,
             &mut composite_dirty,
             &mut paint_dirty,
             &mut rect_dirty,
+            &mut param_dirty,
         );
+        if !param_dirty.is_empty() || (stepped && needs_full) {
+            self.refresh_param_overrides(true);
+        }
         if stepped {
             if needs_full {
+                for &id in &param_dirty {
+                    self.bump_plugin_epoch(id);
+                }
                 self.sync_full_scene(store);
             } else {
                 if !composite_dirty.is_empty() {
@@ -172,12 +195,16 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 if !rect_dirty.is_empty() {
                     self.update_scene_rect_override_nodes(store, &rect_dirty);
                 }
+                if !param_dirty.is_empty() {
+                    self.update_scene_plugin_epoch_nodes(store, &param_dirty);
+                }
             }
         }
         let still_animating = self.frame_hooks.needs_next_frame();
         self.motion_scratch = composite_dirty;
         self.motion_paint_scratch = paint_dirty;
         self.plugin_dirty_scratch = rect_dirty;
+        self.param_dirty_scratch = param_dirty;
         (still_animating, stepped && needs_full)
     }
 

@@ -143,6 +143,7 @@ class RetainedTree {
       }
     }
     if (!full) batch_.propagate_extra_watchers(scene, tables, adapter);
+    batch_.collect_param_override_dirty(scene, adapter, full);
     batch_.res_dirty.finalize();
     batch_.removed_by_slot.finalize();
     batch_.extra_dirty.finalize();
@@ -197,6 +198,7 @@ class RetainedTree {
     }
     batch_.flush_unmounts(adapter);
     batch_.clear();
+    batch_.reset_param_overrides();
     users_.reset();
     initialized_ = false;
     has_scene_epoch_ = false;

@@ -10,8 +10,8 @@ use std::rc::Rc;
 use nativeview_abi::table::{NV_ROW_INDEX_PAGE_LEN, NvTableView};
 use nativeview_abi::{
     EventBatchBuf, FrameId, Key64, NodeId, NvLayoutRect, NvNodeRow, NvOverlayItem,
-    NvParagraphSpan, NvSceneFact, NvSceneView, NvScrollOffset, NvTextRun, SceneFact,
-    SurfaceId, TimestampUs, ValidatedEvents,
+    NvParagraphSpan, NvParamOverride, NvSceneFact, NvSceneView, NvScrollOffset, NvTextRun,
+    SceneFact, SurfaceId, TimestampUs, ValidatedEvents,
 };
 use nativeview_codec::ByteWriter;
 use nativeview_codegen::abi::jni_frame;
@@ -278,6 +278,7 @@ fn encode_jni_scene_view(
             "overlay_count" => i64::from(v.overlay_count),
             "text_slab_epoch" => v.text_slab_epoch as i64,
             "paragraph_epoch" => v.paragraph_epoch as i64,
+            "param_override_count" => i64::from(v.param_override_count),
             other => return Err(format!("unmapped NvJniFrame::HEADER slot `{other}`")),
         };
         header.push(word);
@@ -322,6 +323,7 @@ fn encode_jni_scene_view(
                 "paragraph_runs" => raw_bytes::<NvTextRun>(v.paragraph_runs, v.paragraph_run_count as usize),
                 "paragraph_text" => raw_bytes::<u8>(v.paragraph_text, v.paragraph_text_len.as_usize()),
                 "overlays" => raw_bytes::<NvOverlayItem>(v.overlays, v.overlay_count as usize),
+                "param_overrides" => raw_bytes::<NvParamOverride>(v.param_overrides, v.param_override_count as usize),
                 other => return Err(format!("unmapped NvJniFrame::SLABS slot `{other}`")),
             }
         };

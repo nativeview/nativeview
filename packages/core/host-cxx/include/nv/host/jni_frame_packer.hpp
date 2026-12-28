@@ -114,6 +114,7 @@ class JniFramePacker {
     h[frame::H_OVERLAY_COUNT] = v.overlay_count;
     h[frame::H_TEXT_SLAB_EPOCH] = static_cast<jlong>(v.text_slab_epoch);
     h[frame::H_PARAGRAPH_EPOCH] = static_cast<jlong>(v.paragraph_epoch);
+    h[frame::H_PARAM_OVERRIDE_COUNT] = v.param_override_count;
     const size_t n2p_bytes =
         v.node_to_paragraph != nullptr ? static_cast<size_t>(v.node_capacity) * sizeof(uint32_t) : 0u;
     const bool slabs_ok =
@@ -132,7 +133,8 @@ class JniFramePacker {
         set_slab(env, slabs, frame::S_PARAGRAPH_RUNS, v.paragraph_runs,
                  static_cast<size_t>(v.paragraph_run_count) * sizeof(NvTextRun)) &&
         set_slab(env, slabs, frame::S_PARAGRAPH_TEXT, v.paragraph_text, v.paragraph_text_len) &&
-        set_slab(env, slabs, frame::S_OVERLAYS, r.overlays().data(), bytes_of(r.overlays()));
+        set_slab(env, slabs, frame::S_OVERLAYS, r.overlays().data(), bytes_of(r.overlays())) &&
+        set_slab(env, slabs, frame::S_PARAM_OVERRIDES, r.param_overrides().data(), bytes_of(r.param_overrides()));
     if (!slabs_ok) return fail();
     // Fact `i` is slab `S_FACTS + i`: the slab `SceneFacts::resolve` validated when
     // `SceneReader::open` accepted the frame (a rejected table never reaches `pack`).

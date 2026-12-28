@@ -3,7 +3,7 @@
 //! typography helpers used by [`crate::CompositorScene`].
 
 use nativeview_abi::num::canonical_f32;
-use nativeview_abi::{ColorRgba, NodeId};
+use nativeview_abi::{ColorRgba, NodeId, NvParamOverride};
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
     HitOverrideSourceId, HitOverrides, LaidOutScene, StackingOverrides, StoreLayoutEngine,
@@ -71,6 +71,18 @@ pub trait CompositorFrameHooks: StackingOverrides {
     #[inline]
     fn resolve_rect(&self, _node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
         base
+    }
+
+    /// Active sorted parameter overrides for `node` (`&[]` when none).
+    #[inline]
+    fn param_overrides(&self, _node: NodeId) -> &[NvParamOverride] {
+        &[]
+    }
+
+    /// Returns `true` when any hook currently holds active parameter overrides.
+    #[inline]
+    fn has_param_overrides(&self) -> bool {
+        false
     }
 
     /// Returns `true` when any hook currently promotes a node into the top layer

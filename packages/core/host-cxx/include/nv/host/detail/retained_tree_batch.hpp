@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "param_overrides.hpp"
 #include "resource_users.hpp"
 #include "../scene_nodes.hpp"
 
@@ -324,7 +325,10 @@ struct BatchSyncState {
   TableSlotIds res_dirty, removed_by_slot, extra_dirty;
   std::vector<uint32_t> mounted_nodes, moved_nodes, table_dirty, table_detached, slot_res_dirty;
   std::vector<SyncItem<Handle>> table_sync;
+  ParamOverrideTracker param_tracker;
   uint32_t batch_epoch = 0u;
+
+  void reset_param_overrides() noexcept { param_tracker.clear(); }
 
   void clear() noexcept {
     unmounts.clear(); mounts.clear(); res_dirty.clear(); removed_by_slot.clear(); extra_dirty.clear();
@@ -487,6 +491,24 @@ struct BatchSyncState {
           }
         }
       }
+    }
+  }
+
+  template <class Adapter>
+  void collect_param_override_dirty(const SceneReader& scene, Adapter& adapter, bool full) {
+    if constexpr (TablePrepareAdapter<Adapter> || TableSyncAdapter<Adapter>) {
+      param_tracker.diff_changed_nodes(scene.scene_epoch(), scene.param_overrides(), full, [&](uint32_t nid) {
+        const uint32_t idx = node_index(nid);
+        if (!scene.is_live(idx) || scene.node_id(idx) != nid) return;
+        if (const NvNodeRow* r = scene.row(idx)) {
+          for (uint32_t w = 0u; w < 4u; ++w) {
+            for (uint32_t bits = r->table_set[w]; bits != 0u; bits &= bits - 1u) {
+              const uint8_t s = static_cast<uint8_t>((w << 5u) | static_cast<uint32_t>(std::countr_zero(bits)));
+              if (adapter_wants_prep(adapter, s) || adapter_wants_sync(adapter, s)) extra_dirty.push(s, nid);
+            }
+          }
+        }
+      });
     }
   }
 

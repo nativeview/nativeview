@@ -11,6 +11,7 @@ extension NvTestScrollOffset: ScrollOffsetABI {}
 extension NvTestTextRun: TextRunABI {}
 extension NvTestParagraphSpan: ParagraphSpanABI {}
 extension NvTestOverlayItem: OverlayItemABI {}
+extension NvTestParamOverride: ParamOverrideABI {}
 extension NvTestSceneView: SceneViewABI {}
 extension NvTestSceneFact: SceneFactABI {}
 
@@ -509,6 +510,49 @@ final class TableSceneTests: XCTestCase {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    func testParamOverridesValidationAndLookup() throws {
+        var v = testScene()
+        let k1: UInt64 = 10
+        let k2: UInt64 = 20
+        let n1: UInt32 = 0x0100_0001
+        let n2: UInt32 = 0x0100_0002
+        let iv: Int32 = -42
+        let ovs: [NvTestParamOverride] = [
+            NvTestParamOverride(node_id: n1, kind: nvParamOverrideF32, key: k1, values: (0.25, 0, 0, 0)),
+            NvTestParamOverride(node_id: n1, kind: nvParamOverrideI32, key: k2, values: (Float(bitPattern: UInt32(bitPattern: iv)), 0, 0, 0)),
+            NvTestParamOverride(node_id: n2, kind: nvParamOverrideVec2, key: k1, values: (1, 2, 0, 0)),
+        ]
+        try ovs.withUnsafeBufferPointer { buf in
+            v.param_override_count = UInt32(buf.count)
+            v.param_overrides = buf.baseAddress
+            let s = try SceneReader.open(v, expectedSchema: schema)
+            XCTAssertEqual(s.paramOverrides.count, 3)
+            let r1 = s.paramOverrides(for: n1)
+            XCTAssertEqual(r1.count, 2)
+            XCTAssertEqual(r1[0].values.0, 0.25)
+            XCTAssertEqual(r1[1].asInt32, -42)
+            XCTAssertEqual(s.paramOverrides(for: n2).count, 1)
+            XCTAssertEqual(s.paramOverrides(for: 0x0100_0009).count, 0)
+        }
+        var badKind = ovs
+        badKind[0].kind = nvParamOverrideKindMax + 1
+        try badKind.withUnsafeBufferPointer { buf in
+            v.param_override_count = UInt32(buf.count)
+            v.param_overrides = buf.baseAddress
+            XCTAssertThrowsError(try SceneReader.open(v, expectedSchema: schema)) { err in
+                XCTAssertEqual(err as? SceneError, .invalidParamOverride)
+            }
+        }
+        let unsorted = [ovs[2], ovs[0]]
+        try unsorted.withUnsafeBufferPointer { buf in
+            v.param_override_count = UInt32(buf.count)
+            v.param_overrides = buf.baseAddress
+            XCTAssertThrowsError(try SceneReader.open(v, expectedSchema: schema)) { err in
+                XCTAssertEqual(err as? SceneError, .invalidParamOverride)
             }
         }
     }

@@ -126,6 +126,19 @@ extension ParagraphSpanABI {
     public var isTruncated: Bool { text_off != full_text_off || text_len != full_text_len }
 }
 
+/// Shape of the generated C `NvParamOverride` (32 bytes): one per-node typed parameter override.
+public protocol ParamOverrideABI {
+    var node_id: UInt32 { get }
+    var kind: UInt32 { get }
+    var key: UInt64 { get }
+    var values: (Float, Float, Float, Float) { get }
+}
+
+public extension ParamOverrideABI {
+    var nodeId: NodeId { NodeId(raw: node_id) }
+    var asInt32: Int32 { Int32(bitPattern: values.0.bitPattern) }
+}
+
 /// Shape of the generated C `NvSceneView` (pointers implicitly unwrapped, as Swift imports C).
 public protocol SceneViewABI {
     associatedtype Row: NodeRowABI
@@ -136,6 +149,7 @@ public protocol SceneViewABI {
     associatedtype TextRun: TextRunABI
     associatedtype OverlayItem: OverlayItemABI
     associatedtype Fact: SceneFactABI
+    associatedtype ParamOverride: ParamOverrideABI
 
     var schema_hash: UInt64 { get }
     var frame_id: UInt64 { get }
@@ -172,6 +186,8 @@ public protocol SceneViewABI {
     var overlays: UnsafePointer<OverlayItem>! { get }
     var facts: UnsafePointer<Fact>! { get }
     var fact_count: UInt32 { get }
+    var param_override_count: UInt32 { get }
+    var param_overrides: UnsafePointer<ParamOverride>! { get }
 }
 
 public extension SceneViewABI {
@@ -199,6 +215,8 @@ public enum SceneError: Error, Equatable, Sendable {
     case invalidSceneFact(SceneFactError)
     /// An overlay item is not hoisted, or the close target / topmost modal is no open overlay.
     case invalidTopLayerState
+    /// `param_overrides` has an invalid kind or is not strictly ascending by `(node_id, key)`.
+    case invalidParamOverride
 }
 
 /// Node identity (Rust `nativeview_store::NodeId`): `index: 24 | generation: 8`; raw `0` is the null node.

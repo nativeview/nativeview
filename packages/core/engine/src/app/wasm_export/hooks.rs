@@ -4,8 +4,8 @@
 use core::ffi::c_void;
 
 use nativeview_abi::{
-    NodeId, NvPublishOverride, NvRuntimeStatus, NvTickHookVtable, ResourceOverrideRecord,
-    ResourceOverrideSlice,
+    NodeId, NvParamOverride, NvPublishOverride, NvRuntimeStatus, NvTickHookVtable,
+    ResourceOverrideRecord, ResourceOverrideSlice,
 };
 
 use crate::app::raw_tick_hook::{read_tick_hook_vtable, OverrideSink, RawTickHook};
@@ -15,6 +15,7 @@ use crate::app::raw_tick_hook::{read_tick_hook_vtable, OverrideSink, RawTickHook
 pub(super) struct GuestOverrides {
     pub(super) overrides: Vec<NvPublishOverride>,
     pub(super) settled: Vec<(NodeId, u32)>,
+    pub(super) params: Vec<NvParamOverride>,
     resources: Vec<ResourceOverrideRecord>,
     resource_words: Vec<u32>,
 }
@@ -23,12 +24,16 @@ impl GuestOverrides {
     pub(super) fn clear(&mut self) {
         self.overrides.clear();
         self.settled.clear();
+        self.params.clear();
         self.resources.clear();
         self.resource_words.clear();
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.overrides.is_empty() && self.settled.is_empty() && self.resources.is_empty()
+        self.overrides.is_empty()
+            && self.settled.is_empty()
+            && self.params.is_empty()
+            && self.resources.is_empty()
     }
 
     pub(super) fn resources(&self) -> ResourceOverrideSlice<'_> {
@@ -49,6 +54,10 @@ impl OverrideSink for GuestOverrides {
 
     fn push_settled(&mut self, node: NodeId, mask: u32) {
         self.settled.push((node, mask));
+    }
+
+    fn push_param(&mut self, ov: &NvParamOverride) {
+        self.params.push(*ov);
     }
 }
 

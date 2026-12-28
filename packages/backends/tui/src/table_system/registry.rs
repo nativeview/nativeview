@@ -3,8 +3,10 @@
 use std::ops::Deref;
 use std::sync::Arc;
 
+use nativeview_abi::NvParamOverride;
 use nativeview_compositor::RetainedTableRegistry;
 use nativeview_engine::ext::slot_registry::{MaskedSlotsIter, SlotRegistryIter};
+use nativeview_engine::{finalize_param_overrides_vec, param_overrides_slice_of};
 use nativeview_store::{NodeId, NodeStore};
 
 use crate::units::CellRect;
@@ -24,6 +26,8 @@ pub type TuiMaskedSystemsIter<'a> = MaskedSlotsIter<'a, Arc<dyn TuiTableSystem>>
 pub struct TuiTableRegistry {
     inner: RetainedTableRegistry<Arc<dyn TuiTableSystem>>,
     may_be_time_varying: u128,
+    param_overrides: Vec<NvParamOverride>,
+    pub(crate) param_dirty_scratch: Vec<NodeId>,
 }
 
 impl Default for TuiTableRegistry {
@@ -47,7 +51,40 @@ impl TuiTableRegistry {
         Self {
             inner: RetainedTableRegistry::new(),
             may_be_time_varying: 0,
+            param_overrides: Vec::new(),
+            param_dirty_scratch: Vec::new(),
         }
+    }
+
+    /// Mutable access to the reusable sorted [`NvParamOverride`] slab for this frame.
+    #[inline]
+    pub fn param_overrides_mut(&mut self) -> &mut Vec<NvParamOverride> {
+        &mut self.param_overrides
+    }
+
+    /// Finalizes (sanitizes, sorts, and deduplicates) the stored [`NvParamOverride`] slab in place.
+    #[inline]
+    pub fn finalize_param_overrides(&mut self) {
+        finalize_param_overrides_vec(&mut self.param_overrides);
+    }
+
+    /// O(log N) lookup returning active [`NvParamOverride`] records targeting `node`.
+    #[inline]
+    pub fn param_overrides_of(&self, node: NodeId) -> &[NvParamOverride] {
+        param_overrides_slice_of(&self.param_overrides, node)
+    }
+
+    /// Returns `true` when no parameter overrides are currently stored.
+    #[inline]
+    pub fn param_overrides_is_empty(&self) -> bool {
+        self.param_overrides.is_empty()
+    }
+
+    /// Clears stored parameter overrides and scratch buffers (preserving capacity).
+    #[inline]
+    pub fn clear_param_overrides(&mut self) {
+        self.param_overrides.clear();
+        self.param_dirty_scratch.clear();
     }
 
     /// Registers a [`TuiTableSystem`] plugin at its [`nativeview_compositor::CompositorTableSystem::slot`].

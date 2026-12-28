@@ -36,6 +36,7 @@ pub const fn empty_tick_hook_vtable(priority: i32) -> NvTickHookVtable {
         set_compositor_anim_caps: None,
         collect_compositor_animations: None,
         on_clock: None,
+        collect_param_overrides: None,
     }
 }
 

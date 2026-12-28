@@ -33,16 +33,16 @@ const FACT_STRING_ALLOWED: [&str; 3] = ["docs/", "packages/core/codegen/template
 
 /// `NvSceneView`'s scalar fields (counts, lengths, identity, slab-version epochs): pinned, so the view cannot grow a
 /// per-frame answer outside the fact table.
-pub const SCENE_VIEW_SCALARS: [&str; 21] = [
+pub const SCENE_VIEW_SCALARS: [&str; 22] = [
     "schema_hash", "frame_id", "node_capacity", "dirty_count", "removed_count", "text_slab_len",
     "children_slab_len", "table_count", "scroll_count", "scene_epoch", "dirty_resource_count", "moved_count",
     "paragraph_count", "paragraph_run_count", "paragraph_text_len", "overlay_count", "text_slab_epoch",
-    "paragraph_epoch", "fact_count", "compositor_animation_count", "anim_keyframe_count",
+    "paragraph_epoch", "fact_count", "compositor_animation_count", "anim_keyframe_count", "param_override_count",
 ];
 
 /// `NvSceneView`'s borrowed slabs and why each is a view field rather than a [`SceneFact`]
 /// (`nativeview_abi::SceneFact`): a new pointer needs a row here, a per-frame fact goes in the registry.
-pub const SCENE_VIEW_POINTERS: [(&str, &str); 18] = [
+pub const SCENE_VIEW_POINTERS: [(&str, &str); 19] = [
     ("rows", "the node rows every reader walks (the scene itself)"),
     ("rects", "layout rects, one per node row"),
     ("text_slab", "text bytes the rows reference by offset"),
@@ -61,6 +61,7 @@ pub const SCENE_VIEW_POINTERS: [(&str, &str); 18] = [
     ("facts", "the scene-fact table itself"),
     ("compositor_animations", "variable-length compositor-offloaded animation tracks, not per node slot"),
     ("anim_keyframes", "variable-length keyframe stops indexed by compositor_animations"),
+    ("param_overrides", "variable-length per-node parameter overrides sorted by (node_id, key)"),
 ];
 
 /// Host, backend, and pack source trees whose hand-written files must never spell a fact id.

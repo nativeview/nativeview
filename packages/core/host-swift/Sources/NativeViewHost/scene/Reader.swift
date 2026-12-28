@@ -157,6 +157,8 @@ public struct SceneReader<View: SceneViewABI> {
     public let paragraphText: UnsafeBufferPointer<UInt8>
     /// Open top-layer overlays in back-to-front paint/hit-test order (`NvSceneView.overlays`).
     public let overlays: UnsafeBufferPointer<View.OverlayItem>
+    /// Active per-node parameter overrides sorted strictly ascending by `(node_id, key)`.
+    public let paramOverrides: UnsafeBufferPointer<View.ParamOverride>
     /// The validated scene facts (`topLayerStates`, `closeTarget`, `topmostModal`; read node states via `topLayerState(for:)`).
     public let facts: SceneFacts
 
@@ -222,6 +224,7 @@ public struct SceneReader<View: SceneViewABI> {
         let paragraphRuns = try buffer(v.paragraph_runs, v.paragraph_run_count)
         let paragraphText = try buffer(v.paragraph_text, v.paragraph_text_len)
         let overlays = try buffer(v.overlays, v.overlay_count)
+        let paramOverrides = try buffer(v.param_overrides, v.param_override_count)
         _ = try buffer(v.facts, v.fact_count)
 
         let textAddr = UInt(bitPattern: v.text_slab)
@@ -258,6 +261,16 @@ public struct SceneReader<View: SceneViewABI> {
         let outOfRange = { (index: UInt32) in index >= v.node_capacity }
         guard !dirty.contains(where: outOfRange), !moved.contains(where: outOfRange) else { throw .nodeIndexOutOfRange }
         guard strictlyAscending(scrolls, \.node_id), strictlyAscending(dirtyResources, \.self) else { throw .unsortedIds }
+        for i in 0..<paramOverrides.count {
+            let cur = paramOverrides[i]
+            guard cur.kind <= nvParamOverrideKindMax else { throw .invalidParamOverride }
+            if i > 0 {
+                let prev = paramOverrides[i - 1]
+                guard prev.node_id < cur.node_id || (prev.node_id == cur.node_id && prev.key < cur.key) else {
+                    throw .invalidParamOverride
+                }
+            }
+        }
         var seen: (lo: UInt64, hi: UInt64) = (0, 0)
         for (i, t) in tables.enumerated() {
             guard TableReader(view: t) != nil, t.slot < 128 else { throw .invalidTable(index: i) }
@@ -343,7 +356,25 @@ public struct SceneReader<View: SceneViewABI> {
             childrenSlab: children, dirtyIndices: dirty, movedIndices: moved, removedIds: removed, tables: tables,
             scrollOffsets: scrolls, dirtyResources: dirtyResources, nodeToParagraph: nodeToParagraph,
             paragraphs: paragraphs, paragraphRuns: paragraphRuns, paragraphText: paragraphText,
-            overlays: overlays, facts: facts)
+            overlays: overlays, paramOverrides: paramOverrides, facts: facts)
+    }
+
+    /// Active parameter overrides for packed `nodeId` (O(log N), zero allocations).
+    public func paramOverrides(for nodeId: UInt32) -> UnsafeBufferPointer<View.ParamOverride> {
+        var lo = 0, hi = paramOverrides.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if paramOverrides[mid].node_id < nodeId { lo = mid + 1 } else { hi = mid }
+        }
+        let start = lo
+        hi = paramOverrides.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if paramOverrides[mid].node_id <= nodeId { lo = mid + 1 } else { hi = mid }
+        }
+        return start < lo
+            ? UnsafeBufferPointer(rebasing: paramOverrides[start..<lo])
+            : UnsafeBufferPointer(start: nil, count: 0)
     }
 
     /// O(1) top-layer state of packed `id`; `.none` for stale or out-of-range ids. Hosts never

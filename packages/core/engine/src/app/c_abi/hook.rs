@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::table::NvTableView;
 use nativeview_abi::{
     slab_ptr, NodeId, NvAnimKeyframe, NvAppHandle, NvBufferSlice, NvCommitView,
-    NvCompositorAnimation, NvLayoutRect, NvNodeRow, NvPublishOverride, NvRuntimeStatus,
-    NvScrollContainer, NvScrollOffset, NvTickHookRegistrar, NvTickHookVtable, NvTickHooksApi,
-    NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS, NV_COMMIT_FLAG_TOKENS_CHANGED,
-    NV_SETTLED_RECT, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
+    NvCompositorAnimation, NvLayoutRect, NvNodeRow, NvParamOverride, NvPublishOverride,
+    NvRuntimeStatus, NvScrollContainer, NvScrollOffset, NvTickHookRegistrar, NvTickHookVtable,
+    NvTickHooksApi, NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS, NV_COMMIT_FLAG_TOKENS_CHANGED,
+    NV_SETTLED_PARAMS, NV_SETTLED_RECT, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY,
+    NV_SETTLED_VISUAL,
 };
 use nativeview_store::{ChangeSet, NodeStore, ResourceId, ResourceStore, Transaction};
 
@@ -61,11 +62,16 @@ impl OverrideSink for ScenePublishOverrides {
             (NV_SETTLED_TRANSFORM, &mut self.settled_transform),
             (NV_SETTLED_TYPOGRAPHY, &mut self.settled_typography),
             (NV_SETTLED_RECT, &mut self.settled_rect),
+            (NV_SETTLED_PARAMS, &mut self.settled_params),
         ] {
             if (mask & bit) != 0 {
                 settled.push(node);
             }
         }
+    }
+
+    fn push_param(&mut self, ov: &NvParamOverride) {
+        self.push_param_override(*ov);
     }
 }
 
@@ -247,6 +253,7 @@ impl FrameTickHook for CAbiTickHook {
 
     fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
         self.raw.collect_publish_overrides(out);
+        self.raw.collect_param_overrides(out);
         if let Some(f) = self.raw.vtable.collect_compositor_animations {
             // SAFETY: `out` lives for the synchronous call; the trampoline pushes directly into it.
             unsafe {

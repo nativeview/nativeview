@@ -27,6 +27,6 @@ static const NvTestSceneView kScene = {
     UINT64_C(0xF00DFACEC0FFEE11), 7u, 4u, 2u, 1u, 7u, 2u, 1u, 1u, 5u, 2u, 1u,
     0u, 0u, 0u, 0u, UINT64_C(0), UINT64_C(0),
     kRows, kRects, kText, kChildren, kDirty, kRemoved, kTables, kScroll, kDirtyResources, kMoved,
-    NULL, NULL, NULL, NULL, NULL, NULL, 0u};
+    NULL, NULL, NULL, NULL, NULL, NULL, 0u, 0u, NULL};
 
 const NvTestSceneView* nv_test_scene(void) { return &kScene; }

@@ -28,6 +28,7 @@ pub const HEADER: &[&str] = &[
     "overlay_count",
     "text_slab_epoch",
     "paragraph_epoch",
+    "param_override_count",
 ];
 /// Per-table header words (`TH_*`), repeated `MAX_TABLES` times after `HEADER`.
 pub const TABLE_HEADER: &[&str] = &[
@@ -57,6 +58,7 @@ pub const SLABS: &[&str] = &[
     "paragraph_runs",
     "paragraph_text",
     "overlays",
+    "param_overrides",
 ];
 /// Per-table slabs (`TS_*`), repeated `MAX_TABLES` times after `SLABS`.
 pub const TABLE_SLABS: &[&str] = &[

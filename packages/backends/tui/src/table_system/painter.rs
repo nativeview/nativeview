@@ -4,7 +4,7 @@
 //! `(0..width, 0..height)`, automatically translated to grid coordinates and clipped against the
 //! active compositor clip rectangle with zero heap allocations.
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, NvParamOverride};
 use nativeview_store::{Length, NodeId, NodeStore};
 use nativeview_tables::tables::{is_node_rtl, Layout, Visual};
 use unicode_segmentation::UnicodeSegmentation;
@@ -35,6 +35,7 @@ pub struct TuiPainter<'a> {
     caret: Option<(u16, u16)>,
     caret_color: Option<ColorRgba>,
     pub(super) presenter: Option<&'a mut PixelPresenter>,
+    param_overrides: &'a [NvParamOverride],
 }
 
 impl<'a> TuiPainter<'a> {
@@ -118,7 +119,21 @@ impl<'a> TuiPainter<'a> {
             caret: None,
             caret_color: None,
             presenter,
+            param_overrides: &[],
         }
+    }
+
+    /// Configures live sorted [`NvParamOverride`] records targeting this node.
+    #[inline]
+    pub fn with_param_overrides(mut self, overrides: &'a [NvParamOverride]) -> Self {
+        self.param_overrides = overrides;
+        self
+    }
+
+    /// Live sorted [`NvParamOverride`] records targeting this node (`&[]` when none).
+    #[inline]
+    pub const fn param_overrides(&self) -> &'a [NvParamOverride] {
+        self.param_overrides
     }
 
     /// Anchors the terminal hardware cursor at node-local `(local_x, local_y)` if that cell lies

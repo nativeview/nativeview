@@ -5,7 +5,8 @@
 use core::ffi::c_void;
 
 use nativeview_abi::{
-    NodeId, NvPublishOverride, NvTickHookVtable, NvTickHookWakeFn, NV_OVERRIDE_RES_MAX_WORDS,
+    NodeId, NvParamOverride, NvPublishOverride, NvTickHookVtable, NvTickHookWakeFn,
+    NV_OVERRIDE_RES_MAX_WORDS, NV_PARAM_OVERRIDE_KIND_MAX,
 };
 
 use crate::ext::frame::{TickDemand, TickPriority};
@@ -16,6 +17,7 @@ pub(in crate::app) trait OverrideSink {
     fn push_override(&mut self, ov: &NvPublishOverride);
     fn push_resource(&mut self, node: NodeId, field: u32, kind: u64, words: &[u32]);
     fn push_settled(&mut self, node: NodeId, mask: u32);
+    fn push_param(&mut self, ov: &NvParamOverride);
 }
 
 unsafe extern "C" fn emit_override<S: OverrideSink>(sink: *mut c_void, ov: *const NvPublishOverride) {
@@ -62,6 +64,20 @@ unsafe extern "C" fn emit_settled<S: OverrideSink>(sink: *mut c_void, node: Node
     }
     // SAFETY: `sink` is the `&mut S` of the synchronous `collect_publish_overrides` call.
     unsafe { &mut *sink.cast::<S>() }.push_settled(node, mask);
+}
+
+unsafe extern "C" fn emit_param<S: OverrideSink>(sink: *mut c_void, ov: *const NvParamOverride) {
+    if sink.is_null() || ov.is_null() || !ov.is_aligned() {
+        return;
+    }
+    // SAFETY: Non-null, aligned `ov` points to a readable `NvParamOverride`.
+    let ov = unsafe { *ov };
+    if ov.node_id.is_null() || ov.kind > NV_PARAM_OVERRIDE_KIND_MAX {
+        return;
+    }
+    let clean = ov.sanitized();
+    // SAFETY: `sink` is the `&mut S` of the synchronous `collect_param_overrides` call.
+    unsafe { &mut *sink.cast::<S>() }.push_param(&clean);
 }
 
 /// Validates and copies a caller's [`NvTickHookVtable`] (`struct_size`, required `tick`).
@@ -182,6 +198,16 @@ impl RawTickHook {
         }
     }
 
+    pub(in crate::app) fn collect_param_overrides<S: OverrideSink>(&mut self, sink: &mut S) {
+        if let Some(f) = self.vtable.collect_param_overrides {
+            // SAFETY: `ctx` is live and `sink` outlives this synchronous call; the trampoline is
+            // instantiated for its type.
+            unsafe {
+                f(self.ctx, core::ptr::from_mut(sink).cast(), emit_param::<S>);
+            }
+        }
+    }
+
     /// # Safety
     /// `wake_ctx` must stay valid for `wake` until `destroy` or the next `bind_waker` returned.
     pub(in crate::app) unsafe fn bind_waker(&mut self, wake: NvTickHookWakeFn, wake_ctx: *mut c_void) {
@@ -214,6 +240,7 @@ pub(super) mod tests {
         overrides: Vec<NodeId>,
         resources: Vec<(NodeId, u32, u64, Vec<u32>)>,
         settled: Vec<(NodeId, u32)>,
+        params: Vec<NvParamOverride>,
     }
 
     impl OverrideSink for Recorder {
@@ -227,6 +254,10 @@ pub(super) mod tests {
 
         fn push_settled(&mut self, node: NodeId, mask: u32) {
             self.settled.push((node, mask));
+        }
+
+        fn push_param(&mut self, ov: &NvParamOverride) {
+            self.params.push(*ov);
         }
     }
 
@@ -266,6 +297,7 @@ pub(super) mod tests {
             set_compositor_anim_caps: None,
             collect_compositor_animations: None,
             on_clock: None,
+            collect_param_overrides: None,
         }
     }
 

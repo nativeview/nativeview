@@ -125,7 +125,7 @@ nativeview_abi_macros::abi_consts! {
     const RUNTIME_BASE_CONSTS;
 
     /// Current C ABI version expected by `nv_runtime_get_interface(uint32_t abi_version)`.
-    pub const NV_RUNTIME_ABI_VERSION: u32 = 25;
+    pub const NV_RUNTIME_ABI_VERSION: u32 = 26;
     /// Exact byte size of one `NvLayoutRect` record (16 bytes).
     pub const NV_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NvNodeRow` record (32 bytes, matching `nativeview_store::NodeRow`).
@@ -554,6 +554,7 @@ concat_abi_slices!(RUNTIME_CONSTS: [crate::schema::AbiConstDescriptor] = [
     input::INPUT_CONSTS,
     leaf_measure::LEAF_MEASURE_CONSTS,
     paragraph::PARAGRAPH_CONSTS,
+    tick::PARAM_OVERRIDE_CONSTS,
     tick::TICK_CONSTS,
     wm::WM_CONSTS,
 ]);
@@ -562,6 +563,7 @@ concat_abi_slices!(RUNTIME_CALLBACKS: [AbiCallbackDescriptor] = [
     RUNTIME_HOOK_CALLBACKS,
     vtable::RUNTIME_HOST_CALLBACKS,
     leaf_measure::LEAF_MEASURE_CALLBACKS,
+    tick::PARAM_OVERRIDE_CALLBACKS,
     tick::TICK_HOOK_CALLBACKS,
     vtable::RUNTIME_ENTRY_CALLBACKS,
 ]);
@@ -595,6 +597,7 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvGestureSettings as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvAnimKeyframe as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvCompositorAnimation as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvParamOverride as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvSceneView as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvWmRect as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvWmOpenDesc as NvStructSchema>::SCHEMA),

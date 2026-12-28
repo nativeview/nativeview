@@ -232,7 +232,16 @@ impl PluginPictureCache {
             recording.clip_rect(bounds, ClipOp::Intersect, true);
             let cell = text_ctx.as_deref_mut().map(|c| RefCell::new(PluginTextCtx { font_mgr: c.font_mgr, text_engine: c.text_engine, base_typefaces: c.base_typefaces, shaped_scratch: c.shaped_scratch, typeface_hits: c.typeface_hits, typeface_misses: c.typeface_misses }));
             let driver: Option<&dyn PluginTextDriver> = cell.as_ref().map(|c| c as &dyn PluginTextDriver);
-            let target = PluginCanvas::with_text_driver(recording, rect.width, rect.height, inherited_text_color, is_rtl, is_dark_color_scheme, driver);
+            let target = PluginCanvas::with_text_driver(
+                recording,
+                rect.width,
+                rect.height,
+                inherited_text_color,
+                is_rtl,
+                is_dark_color_scheme,
+                driver,
+            )
+            .with_param_overrides(registry.param_overrides_of(node));
             if !sys.composites_src_over() {
                 target.isolate();
             }

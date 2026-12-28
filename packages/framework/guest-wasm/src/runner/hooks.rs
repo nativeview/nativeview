@@ -2,13 +2,14 @@
 //! populated by `GuestVm` whenever `has_overrides == 1` (0-alloc idle steady-state, 0 WASM calls
 //! and 0 blocking on the UI thread) alongside host `DeclarativeMotionTickHook`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 
 use nativeview_abi::ResourceOverrideRecord;
-use nativeview_abi::{NodeId, NvPublishOverride};
+use nativeview_abi::{NodeId, NvParamOverride, NvPublishOverride};
 use nativeview_engine::{
-    AppTickHook, NodePublishOverride, PublishOverrideSink, TickDemand, TickHookWaker, TickPriority,
+    AppTickHook, NodePublishOverride, ParamOverrideSink, PublishOverrideSink, TickDemand,
+    TickHookWaker, TickPriority,
 };
 
 /// Cached O(1) side-effect-free scheduling demand updated after every guest boundary call.
@@ -55,9 +56,11 @@ impl CachedTickDemand {
 /// [`GuestOverridesTickHook`].
 #[derive(Default)]
 struct OverrideSnapshot {
+    generation: u64,
     overrides: Vec<NodePublishOverride>,
     settled: Vec<(NodeId, u32)>,
     resources: GuestResources,
+    params: Vec<NvParamOverride>,
 }
 
 /// Resource override records and their payload words, copied between the VM and the tick hook.
@@ -84,6 +87,7 @@ impl GuestResources {
 pub(crate) struct OverrideSyncState {
     pub(crate) has_overrides: AtomicBool,
     pub(crate) publish_dirty: AtomicBool,
+    snapshot_gen: AtomicU64,
     snapshot: Mutex<OverrideSnapshot>,
     waker: Mutex<Option<TickHookWaker>>,
 }
@@ -93,6 +97,7 @@ impl OverrideSyncState {
         Self {
             has_overrides: AtomicBool::new(false),
             publish_dirty: AtomicBool::new(false),
+            snapshot_gen: AtomicU64::new(0),
             snapshot: Mutex::new(OverrideSnapshot::default()),
             waker: Mutex::new(None),
         }
@@ -114,7 +119,13 @@ impl OverrideSyncState {
         nativeview_abi::with_locked_option(&self.waker, TickHookWaker::wake);
     }
 
-    pub(crate) fn publish(&self, raw_overrides: &[NvPublishOverride], settled: &[(NodeId, u32)], resources: &GuestResources) {
+    pub(crate) fn publish(
+        &self,
+        raw_overrides: &[NvPublishOverride],
+        settled: &[(NodeId, u32)],
+        resources: &GuestResources,
+        params: &[NvParamOverride],
+    ) {
         let mut guard = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
         guard.resources.copy_from(resources);
         guard.overrides.clear();
@@ -122,6 +133,10 @@ impl OverrideSyncState {
             .overrides
             .extend(raw_overrides.iter().filter_map(NodePublishOverride::from_abi));
         guard.settled.extend_from_slice(settled);
+        guard.params.clear();
+        guard.params.extend_from_slice(params);
+        guard.generation = guard.generation.wrapping_add(1).max(1);
+        self.snapshot_gen.store(guard.generation, Ordering::Release);
         drop(guard);
         self.has_overrides.store(true, Ordering::Release);
         self.publish_dirty.store(true, Ordering::Release);
@@ -137,6 +152,9 @@ impl OverrideSyncState {
         guard.overrides.clear();
         guard.settled.clear();
         guard.resources.clear();
+        guard.params.clear();
+        guard.generation = guard.generation.wrapping_add(1).max(1);
+        self.snapshot_gen.store(guard.generation, Ordering::Release);
         drop(guard);
         self.publish_dirty.store(true, Ordering::Release);
         self.wake_tick_hook();
@@ -147,10 +165,11 @@ impl OverrideSyncState {
         out_overrides: &mut Vec<NodePublishOverride>,
         out_settled: &mut Vec<(NodeId, u32)>,
         out_resources: &mut GuestResources,
-    ) -> bool {
+        out_params: &mut Vec<NvParamOverride>,
+    ) -> Option<u64> {
         let mut guard = match self.snapshot.try_lock() {
             Ok(g) => g,
-            Err(TryLockError::WouldBlock) => return false,
+            Err(TryLockError::WouldBlock) => return None,
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
         };
         out_overrides.clear();
@@ -158,7 +177,20 @@ impl OverrideSyncState {
         out_settled.clear();
         out_settled.append(&mut guard.settled);
         out_resources.copy_from(&guard.resources);
-        true
+        out_params.clear();
+        out_params.extend_from_slice(&guard.params);
+        Some(guard.generation)
+    }
+
+    pub(crate) fn try_read_params_into(&self, out_params: &mut Vec<NvParamOverride>) -> Option<u64> {
+        let guard = match self.snapshot.try_lock() {
+            Ok(g) => g,
+            Err(TryLockError::WouldBlock) => return None,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+        };
+        out_params.clear();
+        out_params.extend_from_slice(&guard.params);
+        Some(guard.generation)
     }
 }
 
@@ -175,6 +207,8 @@ pub(crate) struct GuestOverridesTickHook {
     cached_overrides: Vec<NodePublishOverride>,
     settled_scratch: Vec<(NodeId, u32)>,
     cached_resources: GuestResources,
+    cached_params: Vec<NvParamOverride>,
+    params_gen: u64,
 }
 
 impl GuestOverridesTickHook {
@@ -185,6 +219,8 @@ impl GuestOverridesTickHook {
             cached_overrides: Vec::new(),
             settled_scratch: Vec::new(),
             cached_resources: GuestResources::default(),
+            cached_params: Vec::new(),
+            params_gen: 0,
         }
     }
 }
@@ -228,12 +264,20 @@ impl AppTickHook for GuestOverridesTickHook {
     fn collect_publish_overrides(&mut self, out: &mut PublishOverrideSink<'_>) {
         if !self.sync.has_overrides.load(Ordering::Acquire) {
             self.cached_overrides.clear();
+            self.settled_scratch.clear();
+            self.cached_params.clear();
+            self.params_gen = 0;
             return;
         }
         self.settled_scratch.clear();
-        let _ = self
-            .sync
-            .try_read_into(&mut self.cached_overrides, &mut self.settled_scratch, &mut self.cached_resources);
+        if let Some(snap_gen) = self.sync.try_read_into(
+            &mut self.cached_overrides,
+            &mut self.settled_scratch,
+            &mut self.cached_resources,
+            &mut self.cached_params,
+        ) {
+            self.params_gen = snap_gen;
+        }
         for ov in &self.cached_overrides {
             out.emit(ov);
         }
@@ -249,11 +293,30 @@ impl AppTickHook for GuestOverridesTickHook {
         }
     }
 
+    fn collect_param_overrides(&mut self, out: &mut ParamOverrideSink<'_>) {
+        if !self.sync.has_overrides.load(Ordering::Acquire) {
+            self.cached_params.clear();
+            self.params_gen = 0;
+            return;
+        }
+        let latest = self.sync.snapshot_gen.load(Ordering::Acquire);
+        if self.params_gen != latest
+            && let Some(snap_gen) = self.sync.try_read_params_into(&mut self.cached_params)
+        {
+            self.params_gen = snap_gen;
+        }
+        for &ov in &self.cached_params {
+            out.push(ov);
+        }
+    }
+
     fn on_scene_reset(&mut self) {
         self.sync.clear_if_active();
         self.cached_overrides.clear();
         self.settled_scratch.clear();
         self.cached_resources.clear();
+        self.cached_params.clear();
+        self.params_gen = 0;
     }
 
     fn bind_waker(&mut self, waker: TickHookWaker) {
@@ -318,7 +381,7 @@ mod tests {
         assert!(frames_to_idle(&mut rt, &mut now_ms, 8).is_some());
 
         // A settled guest animation keeps its end value as an override (`has_overrides` stays set).
-        sync.publish(&[], &[], &GuestResources::default());
+        sync.publish(&[], &[], &GuestResources::default(), &[]);
         assert!(!rt.tick_ex(1.0 / 60.0, now_ms + 16).expect("tick").demand.is_idle());
         now_ms += 16;
         let frames = frames_to_idle(&mut rt, &mut now_ms, 8).expect("held overrides must settle");
@@ -326,7 +389,7 @@ mod tests {
         assert!(sync.has_overrides.load(std::sync::atomic::Ordering::Acquire));
 
         // A later snapshot wakes the runtime again, then settles again.
-        sync.publish(&[], &[], &GuestResources::default());
+        sync.publish(&[], &[], &GuestResources::default(), &[]);
         assert!(frames_to_idle(&mut rt, &mut now_ms, 8).is_some());
         sync.clear_if_active();
         assert!(frames_to_idle(&mut rt, &mut now_ms, 8).is_some());
@@ -337,13 +400,52 @@ mod tests {
         let sync = Arc::new(OverrideSyncState::new());
         let mut rt = runtime(&sync);
         let mut now_ms = 0;
-        sync.publish(&[], &[], &GuestResources::default());
+        sync.publish(&[], &[], &GuestResources::default(), &[]);
         assert!(frames_to_idle(&mut rt, &mut now_ms, 8).is_some());
         drop(rt);
         // `GuestVm` outlives the hook (it clears overrides in its own `Drop`): neither call may
         // reach the destroyed hook's waker.
-        sync.publish(&[], &[], &GuestResources::default());
+        sync.publish(&[], &[], &GuestResources::default(), &[]);
         sync.clear_if_active();
         assert!(sync.waker.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn collect_param_overrides_is_order_independent_and_preserves_settled() {
+        use nativeview_abi::{NodeId, NvParamOverride};
+        use nativeview_engine::{AppTickHook, ParamOverrideSink, ScenePublishOverrides};
+
+        let sync = Arc::new(OverrideSyncState::new());
+        let mut hook = GuestOverridesTickHook::new(Arc::clone(&sync));
+        let n = NodeId::new(2, 0);
+        let p1 = NvParamOverride::f32(n, 0xAA, 1.5);
+        sync.publish(&[], &[(n, 0b11)], &GuestResources::default(), &[p1]);
+
+        // Calling collect_param_overrides BEFORE collect_publish_overrides must still read p1.
+        let mut frame_ovs = ScenePublishOverrides::default();
+        let mut psink = ParamOverrideSink::from_overrides(&mut frame_ovs);
+        hook.collect_param_overrides(&mut psink);
+        assert_eq!(frame_ovs.param_overrides.as_slice(), &[p1]);
+
+        // Settled notifications must remain intact in the shared snapshot until publish reads them.
+        let (mut ovs, mut settled, mut res, mut params) =
+            (Vec::new(), Vec::new(), GuestResources::default(), Vec::new());
+        assert!(sync.try_read_into(&mut ovs, &mut settled, &mut res, &mut params).is_some());
+        assert_eq!(settled.as_slice(), &[(n, 0b11)]);
+
+        // A newer publish must also refresh cached_params without requiring collect_publish_overrides.
+        let p2 = NvParamOverride::f32(n, 0xAA, 2.75);
+        sync.publish(&[], &[], &GuestResources::default(), &[p2]);
+        frame_ovs.clear();
+        let mut psink2 = ParamOverrideSink::from_overrides(&mut frame_ovs);
+        hook.collect_param_overrides(&mut psink2);
+        assert_eq!(frame_ovs.param_overrides.as_slice(), &[p2]);
+
+        // Clearing overrides empties collect_param_overrides immediately.
+        sync.clear_if_active();
+        frame_ovs.clear();
+        let mut psink3 = ParamOverrideSink::from_overrides(&mut frame_ovs);
+        hook.collect_param_overrides(&mut psink3);
+        assert!(frame_ovs.param_overrides.is_empty());
     }
 }

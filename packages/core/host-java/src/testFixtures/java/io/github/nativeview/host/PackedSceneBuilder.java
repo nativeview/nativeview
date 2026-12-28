@@ -493,6 +493,7 @@ public final class PackedSceneBuilder {
         h[H_OVERLAY_COUNT] = overlays.size();
         h[H_TEXT_SLAB_EPOCH] = textSlabEpoch;
         h[H_PARAGRAPH_EPOCH] = paragraphEpoch;
+        h[H_PARAM_OVERRIDE_COUNT] = 0;
         for (int t = 0; t < tables.size(); t++) tables.get(t).writeHeader(h, H_TABLES + t * TABLE_HEADER_STRIDE, capacity);
         return h;
     }
@@ -611,6 +612,7 @@ public final class PackedSceneBuilder {
             ovBuf.putInt(at + NvRuntimeAbi.OVERLAY_ITEM_OFFSET_ANCHOR_NODE_ID, o.anchorIndex == 0 ? 0 : nodeId(o.anchorIndex));
         }
         s[S_OVERLAYS] = ovBuf;
+        s[S_PARAM_OVERRIDES] = buf(0);
         final ByteBuffer tlBuf = buf(capacity);
         for (int idx : hiddenOverlays) tlBuf.put(idx, (byte) NvRuntimeAbi.TOP_LAYER_STATE_HIDDEN);
         for (BuiltOverlay o : overlays) tlBuf.put(o.nodeIndex, (byte) NvRuntimeAbi.TOP_LAYER_STATE_HOISTED);

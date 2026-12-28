@@ -27,6 +27,7 @@ impl RuntimeInner {
     /// covered; returns `(removed, wake_host)`.
     pub(crate) fn remove_tick_hook_locked(&mut self, id: TickHookId) -> (bool, bool) {
         let had_overrides = self.state.override_buffers.has_prev_overrides()
+            || self.state.override_buffers.has_prev_param_overrides()
             || self.state.top_layer_shadow.is_active()
             || self.state.tick_hooks.has_publish_overrides();
         let removed = self.state.tick_hooks.remove(id);

@@ -58,9 +58,10 @@ void runRuntimeIngress(Check c) {
   c.eq(batchOffset((b) => b.eventCount = 1), 2 * _ptr, 'NvEventBatch.eventCount');
   c.eq(batchOffset((b) => b.bytesLen = 1), 2 * _ptr + 4, 'NvEventBatch.bytesLen');
   final viewSize = ffi.sizeOf<NvSceneView>();
-  // 88 B of scalars + 18 pointers + 16 B (fact_count, compositor_animation_count, anim_keyframe_count + tail pad).
-  c.eq(viewSize, 88 + 18 * _ptr + 16, 'NvSceneView size (248 on 64-bit, 176 on 32-bit)');
+  // 88 B of scalars + 19 pointers + 16 B (rounded to 8 B alignment: 256 on 64-bit, 184 on 32-bit).
+  c.eq(viewSize, ((88 + 19 * _ptr + 16) + 7) & ~7, 'NvSceneView size (256 on 64-bit, 184 on 32-bit)');
   c.eq(ffi.sizeOf<NvOverlayItem>(), nvOverlayItemSize, 'NvOverlayItem size (32 B)');
+  c.eq(ffi.sizeOf<NvParamOverride>(), nvParamOverrideSize, 'NvParamOverride size (32 B)');
   c.eq(ffi.sizeOf<NvAnimKeyframe>(), nvAnimKeyframeSize, 'NvAnimKeyframe size (32 B)');
   c.eq(ffi.sizeOf<NvCompositorAnimation>(), nvCompositorAnimationSize, 'NvCompositorAnimation size (96 B)');
   c.eq(ffi.sizeOf<NvTextRun>(), nvTextRunSize, 'NvTextRun size (56 B)');
@@ -102,7 +103,9 @@ void runRuntimeIngress(Check c) {
   c.eq(viewOffset((v) => v.compositorAnimationCount = 1, 4), 88 + 16 * _ptr + 4, 'compositor_animation_count');
   c.eq(viewOffset((v) => v.compositorAnimations = p.cast(), _ptr), 88 + 16 * _ptr + 8, 'compositor_animations');
   c.eq(viewOffset((v) => v.animKeyframes = p.cast(), _ptr), 88 + 17 * _ptr + 8, 'anim_keyframes');
-  c.eq(viewOffset((v) => v.animKeyframeCount = 1, 4), 88 + 18 * _ptr + 8, 'anim_keyframe_count is last');
+  c.eq(viewOffset((v) => v.animKeyframeCount = 1, 4), 88 + 18 * _ptr + 8, 'anim_keyframe_count');
+  c.eq(viewOffset((v) => v.paramOverrideCount = 1, 4), 88 + 18 * _ptr + 12, 'param_override_count');
+  c.eq(viewOffset((v) => v.paramOverrides = p.cast(), _ptr), 88 + 18 * _ptr + 16, 'param_overrides is last');
   c.eq(_offsetOf<NvScrollOffset>(12, (s) => s.ref.y = 1, 4), 8, 'NvScrollOffset.y @8');
   int tableOffset(void Function(NvTableView t) write, [int width = 4]) =>
       _offsetOf<NvTableView>(ffi.sizeOf<NvTableView>(), (t) => write(t.ref), width);

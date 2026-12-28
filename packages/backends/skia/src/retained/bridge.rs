@@ -75,13 +75,21 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         if !self.frame_hooks.is_empty() {
             let mut comp = std::mem::take(&mut self.motion_scratch);
             let mut paint = std::mem::take(&mut self.motion_paint_scratch);
+            let mut param_dirty = std::mem::take(&mut self.param_dirty_scratch);
             comp.clear();
             paint.clear();
+            param_dirty.clear();
             self.frame_hooks.on_scroll(store, scroll_id, clamped_x, clamped_y, &mut comp, &mut paint);
+            self.frame_hooks.take_param_dirty(&mut param_dirty);
             if !comp.is_empty() { self.update_scene_composite_nodes(store, &comp); }
             if !paint.is_empty() { self.update_scene_paint_nodes(store, &paint); }
+            if !param_dirty.is_empty() {
+                self.refresh_param_overrides(true);
+                self.update_scene_plugin_epoch_nodes(store, &param_dirty);
+            }
             self.motion_scratch = comp;
             self.motion_paint_scratch = paint;
+            self.param_dirty_scratch = param_dirty;
         }
         let env = sync_env!(self, store);
         let _ = self.scene.update_scroll(&env, scroll_id, clamped_x, clamped_y);
@@ -132,6 +140,34 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }
         let env = sync_env!(self, store);
         self.scene.update_rect_override_nodes(&env, nodes);
+    }
+
+    pub(crate) fn refresh_param_overrides(&mut self, force: bool) {
+        if force
+            || self.frame_hooks.has_param_overrides()
+            || !self.table_registry.param_overrides_is_empty()
+        {
+            self.frame_hooks
+                .collect_all_param_overrides(self.table_registry.param_overrides_mut());
+        }
+    }
+
+    pub(crate) fn patch_scene_plugin_epoch_nodes(&mut self, store: &NodeStore, nodes: &[NodeId]) {
+        if !self.scene.is_initialized() || nodes.is_empty() {
+            return;
+        }
+        let env = sync_env!(self, store);
+        self.scene.update_plugin_epoch_nodes(&env, nodes);
+    }
+
+    pub(crate) fn update_scene_plugin_epoch_nodes(&mut self, store: &NodeStore, nodes: &[NodeId]) {
+        if nodes.is_empty() {
+            return;
+        }
+        for &id in nodes {
+            self.bump_plugin_epoch(id);
+        }
+        self.patch_scene_plugin_epoch_nodes(store, nodes);
     }
 
     pub(crate) fn reconcile_overlays_if_open(&mut self, store: &NodeStore) {

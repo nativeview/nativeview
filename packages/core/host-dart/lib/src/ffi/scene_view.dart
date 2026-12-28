@@ -261,6 +261,11 @@ SceneReader _readSceneImpl(
         : require(v.overlays, v.overlayCount, overlayItemWords * 4, 'overlays')
             .cast<ffi.Uint32>()
             .asTypedList(v.overlayCount * overlayItemWords),
+    paramOverrides: v.paramOverrideCount == 0
+        ? null
+        : require(v.paramOverrides, v.paramOverrideCount, paramOverrideWords * 4, 'paramOverrides', align: 8)
+            .cast<ffi.Uint32>()
+            .asTypedList(v.paramOverrideCount * paramOverrideWords),
     validationCache: validationCache,
     textSlabAddr: v.textSlab.address,
     nodeToParagraphAddr: v.nodeToParagraph.address,

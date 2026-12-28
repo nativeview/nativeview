@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, NvParamOverride};
 use nativeview_engine::LayoutRect;
 use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::Rgba;
@@ -90,6 +90,7 @@ pub struct PluginCanvas<'a> {
     isolated: Cell<bool>,
     path_bytes: Cell<usize>,
     text_driver: Option<&'a (dyn PluginTextDriver + 'a)>,
+    param_overrides: &'a [NvParamOverride],
 }
 
 /// Heap bytes a recorded `picture` keeps alive, given the `path_bytes` of the paths drawn into
@@ -120,12 +121,19 @@ impl<'a> PluginCanvas<'a> {
     #[inline]
     pub fn with_dark_color_scheme(mut self, is_dark: bool) -> Self { self.is_dark_color_scheme = is_dark; self }
 
+    /// Configures live sorted [`NvParamOverride`] records targeting this node.
+    #[inline]
+    pub fn with_param_overrides(mut self, overrides: &'a [NvParamOverride]) -> Self {
+        self.param_overrides = overrides;
+        self
+    }
+
     #[inline]
     pub(crate) fn with_text_driver(
         canvas: &'a Canvas, width: f32, height: f32, inherited_text_color: Rgba, is_rtl: bool,
         is_dark_color_scheme: bool, text_driver: Option<&'a (dyn PluginTextDriver + 'a)>,
     ) -> Self {
-        Self { canvas, width, height, inherited_text_color, is_rtl, is_dark_color_scheme, isolated: Cell::new(false), path_bytes: Cell::new(0), text_driver }
+        Self { canvas, width, height, inherited_text_color, is_rtl, is_dark_color_scheme, isolated: Cell::new(false), path_bytes: Cell::new(0), text_driver, param_overrides: &[] }
     }
 
     /// Underlying Skia [`Canvas`] in node-local logical coordinates.
@@ -140,6 +148,8 @@ impl<'a> PluginCanvas<'a> {
     #[inline] pub fn is_rtl(&self) -> bool { self.is_rtl }
     /// Resolved inherited color scheme of the node (`true` = dark, `false` = light).
     #[inline] pub fn is_dark_color_scheme(&self) -> bool { self.is_dark_color_scheme }
+    /// Live sorted [`NvParamOverride`] records targeting this node (`&[]` when none).
+    #[inline] pub fn param_overrides(&self) -> &'a [NvParamOverride] { self.param_overrides }
 
     /// Composites everything this plugin draws on this node (also what it drew before the call)
     /// through its own transparent layer, so `BlendMode::Clear` / `BlendMode::Src` replace only

@@ -12,6 +12,7 @@ mod interaction_tracker;
 mod loader;
 #[cfg(feature = "dynamic-loader")]
 mod loader_host;
+mod param_overrides;
 mod persistence;
 mod press_focus;
 mod semantics;

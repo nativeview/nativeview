@@ -417,6 +417,7 @@ impl<A: NvApp> WasmGuestApp<A> {
         for hook in &mut self.hooks {
             if hook.has_publish_overrides() {
                 hook.collect_publish_overrides(&mut self.overrides);
+                hook.collect_param_overrides(&mut self.overrides);
             }
             let _ = hook.take_publish_dirty();
         }
@@ -431,6 +432,7 @@ impl<A: NvApp> WasmGuestApp<A> {
             &self.overrides.overrides,
             &self.overrides.settled,
             self.overrides.resources(),
+            &self.overrides.params,
             &mut self.override_buf,
         )
         .is_err()

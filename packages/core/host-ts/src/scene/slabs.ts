@@ -9,6 +9,7 @@ import {
   NV_NODE_ROW_LAYOUT,
   NV_OVERLAY_ITEM_SIZE,
   NV_PARAGRAPH_SPAN_SIZE,
+  NV_PARAM_OVERRIDE_SIZE,
   NV_ROW_INDEX_PAGE_LEN,
   NV_SCENE_FACT_MAX,
   NV_SCROLL_OFFSET_LAYOUT,
@@ -67,6 +68,7 @@ export interface SceneSlabs {
   readonly paragraphRuns?: DataView;
   readonly paragraphText?: Uint8Array;
   readonly overlays?: DataView;
+  readonly paramOverrides?: DataView;
   /** The `NvSceneView::facts` entries (resolved by the generated `resolveSceneFacts`). */
   readonly facts: readonly SceneFactEntry[];
 }
@@ -179,6 +181,7 @@ export function sceneSlabsFromLinearMemory(memory: ArrayBuffer, viewPtr: number,
     paragraphRuns: slab(field(layout.paragraphRuns), field(layout.paragraphRunCount), NV_TEXT_RUN_SIZE, 'paragraphRuns'),
     paragraphText: new Uint8Array(paraText.buffer, paraText.byteOffset, paraText.byteLength),
     overlays: slab(field(layout.overlays), field(layout.overlayCount), NV_OVERLAY_ITEM_SIZE, 'overlays'),
+    paramOverrides: slab(field(layout.paramOverrides), field(layout.paramOverrideCount), NV_PARAM_OVERRIDE_SIZE, 'paramOverrides'),
     facts,
     tables,
   };

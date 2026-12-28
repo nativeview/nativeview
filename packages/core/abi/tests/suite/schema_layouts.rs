@@ -248,13 +248,23 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         alias_names,
         ["NvRuntimeHandle", "NvModuleHandle", "NvOverlayFlags", "NvOverlayLayer"]
     );
-    assert_eq!(rt.callbacks.len(), 30);
+    assert_eq!(rt.callbacks.len(), 32);
     assert_eq!(rt.enums.len(), 2);
-    assert_eq!(rt.records.len(), 32);
+    assert_eq!(rt.records.len(), 33);
     assert!(rt.records.iter().any(|r| matches!(
         r,
-        AbiRecordDescriptor::Struct(s) if s.name == "NvTickHookVtable" && s.size == 128
+        AbiRecordDescriptor::Struct(s) if s.name == "NvTickHookVtable" && s.size == 136
     )));
+    assert!(rt.records.iter().any(|r| matches!(
+        r,
+        AbiRecordDescriptor::Struct(s) if s.name == "NvParamOverride" && s.size == 32
+    )));
+    assert!(rt.consts.iter().any(|c| c.name == "NV_PARAM_OVERRIDE_F32" && c.value == 0));
+    assert!(rt.consts.iter().any(|c| c.name == "NV_PARAM_OVERRIDE_I32" && c.value == 5));
+    assert!(rt.consts.iter().any(|c| c.name == "NV_PARAM_OVERRIDE_KIND_MAX" && c.value == 5));
+    assert!(rt.consts.iter().any(|c| c.name == "NV_SETTLED_PARAMS" && c.value == 1 << 4));
+    assert!(rt.callbacks.iter().any(|cb| cb.name == "NvEmitParamOverrideFn"));
+    assert!(rt.callbacks.iter().any(|cb| cb.name == "NvTickHookCollectParamOverridesFn"));
     assert!(rt.records.iter().any(|r| matches!(
         r,
         AbiRecordDescriptor::Struct(s) if s.name == "NvTickHookRegistrar" && s.size == 16
@@ -376,4 +386,53 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         <InteractionEvent as NvSchema>::ITEM,
         AbiItemDescriptor::Enum(<InteractionEvent as NvEnumSchema>::SCHEMA)
     );
+}
+
+#[test]
+fn param_override_constructors_and_sanitization_cover_all_kinds() {
+    use nativeview_abi::{
+        NvParamOverride, NV_PARAM_OVERRIDE_COLOR_RGBA, NV_PARAM_OVERRIDE_F32,
+        NV_PARAM_OVERRIDE_I32, NV_PARAM_OVERRIDE_KIND_MAX, NV_PARAM_OVERRIDE_VEC2,
+        NV_PARAM_OVERRIDE_VEC3, NV_PARAM_OVERRIDE_VEC4,
+    };
+
+    let n = NodeId::new(7, 2);
+    let k = nativeview_abi::xxh64(b"progress", 0);
+
+    let s = NvParamOverride::f32(n, k, -0.0).sanitized();
+    assert_eq!(s.kind, NV_PARAM_OVERRIDE_F32);
+    assert_eq!(s.values[0].to_bits(), 0.0f32.to_bits());
+    assert_eq!(s.values, [0.0; 4]);
+
+    let s_nan = NvParamOverride { values: [f32::NAN, 9.0, 8.0, 7.0], ..NvParamOverride::f32(n, k, 1.0) }.sanitized();
+    assert_eq!(s_nan.values, [0.0; 4]);
+
+    let v2 = NvParamOverride { values: [1.5, f32::INFINITY, 9.0, 9.0], ..NvParamOverride::vec2(n, k, [0.0; 2]) }.sanitized();
+    assert_eq!(v2.kind, NV_PARAM_OVERRIDE_VEC2);
+    assert_eq!(v2.values, [1.5, 0.0, 0.0, 0.0]);
+
+    let v3 = NvParamOverride { values: [1.0, -2.0, f32::NEG_INFINITY, 9.0], ..NvParamOverride::vec3(n, k, [0.0; 3]) }.sanitized();
+    assert_eq!(v3.kind, NV_PARAM_OVERRIDE_VEC3);
+    assert_eq!(v3.values, [1.0, -2.0, 0.0, 0.0]);
+
+    let v4 = NvParamOverride::vec4(n, k, [1.0, 2.0, 3.0, f32::NAN]).sanitized();
+    assert_eq!(v4.kind, NV_PARAM_OVERRIDE_VEC4);
+    assert_eq!(v4.values, [1.0, 2.0, 3.0, 0.0]);
+
+    let col = NvParamOverride::color_rgba(n, k, [-0.5, 0.25, 1.8, f32::NAN]).sanitized();
+    assert_eq!(col.kind, NV_PARAM_OVERRIDE_COLOR_RGBA);
+    assert_eq!(col.values, [0.0, 0.25, 1.0, 0.0]);
+
+    // Raw i32 bits that correspond to IEEE-754 quiet NaN must survive `sanitized()` intact.
+    let nan_like_i32 = 0x7FC0_1234u32 as i32;
+    let iv = NvParamOverride { values: [f32::from_bits(nan_like_i32 as u32), 3.0, 4.0, 5.0], ..NvParamOverride::i32(n, k, nan_like_i32) }.sanitized();
+    assert_eq!(iv.kind, NV_PARAM_OVERRIDE_I32);
+    assert_eq!(iv.as_i32(), nan_like_i32);
+    assert_eq!(iv.values[1..], [0.0, 0.0, 0.0]);
+
+    let neg_iv = NvParamOverride::i32(n, k, -42).sanitized();
+    assert_eq!(neg_iv.as_i32(), -42);
+
+    let unknown = NvParamOverride { node_id: n, kind: NV_PARAM_OVERRIDE_KIND_MAX + 1, key: k, values: [1.0; 4] }.sanitized();
+    assert_eq!(unknown.values, [0.0; 4]);
 }

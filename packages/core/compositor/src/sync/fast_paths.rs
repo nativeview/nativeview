@@ -428,4 +428,75 @@ impl CompositorScene {
         }
         true
     }
+
+    /// Zero-allocation O(dirty) fast path for per-node parameter override updates: patches
+    /// `NodeChunkMeta::plugin_epoch` and every matching `LocalPaintOp::Plugin { plugin_epoch, .. }`
+    /// in-place and records chunk damage without retiring arena ops or allocating. Falls back to
+    /// incremental dirty paint re-emission only for nodes that lack an existing
+    /// `LocalPaintOp::Plugin` op.
+    pub fn update_plugin_epoch_nodes<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
+        &mut self,
+        env: &SceneSyncEnv<'_, L, H, P>,
+        nodes: &[NodeId],
+    ) {
+        if !self.initialized || nodes.is_empty() {
+            return;
+        }
+        let mut damage = DamageRegion::empty();
+        self.begin_dirty_queue();
+        let mut any_patched = false;
+        for &id in nodes {
+            let Some(cidx) = self.live_chunk_idx(id) else {
+                if env.store.is_connected(id) {
+                    self.enqueue_dirty(id);
+                }
+                continue;
+            };
+            let meta = self.chunks[cidx.index()];
+            let start = meta.op_start as usize;
+            let end = start.saturating_add(meta.op_len.as_usize());
+            let epoch = env.plugin_epoch_of(id);
+            let mut patched_node = false;
+            if let Some(ops) = self.arenas.ops.get_mut(start..end) {
+                for op in ops {
+                    if let LocalPaintOp::Plugin { node_id, plugin_epoch, .. } = op
+                        && *node_id == id
+                    {
+                        *plugin_epoch = epoch;
+                        patched_node = true;
+                    }
+                }
+            }
+            if patched_node {
+                self.chunks[cidx.index()].plugin_epoch = epoch;
+                self.record_chunk_damage(cidx, &mut damage);
+                self.stats.chunks_emitted += 1;
+                any_patched = true;
+            } else if env.store.is_connected(id) {
+                self.enqueue_dirty(id);
+            }
+        }
+        if any_patched {
+            self.push_damage(damage);
+            self.stats.last_dirty_kind = Some(SceneDirtyKind::PaintOnly);
+            self.stats.paint_incremental_paths += 1;
+        }
+        if !self.dirty_nodes_scratch.is_empty() {
+            let mut fb_damage = DamageRegion::empty();
+            if self.has_display_none_transition(env) {
+                self.stats.last_dirty_kind = Some(SceneDirtyKind::LayoutOrTree);
+                self.stats.layout_tree_syncs += 1;
+                self.sync_full_tree(env, &ChangeSet::default(), &[], false, true, None, &mut fb_damage);
+            } else {
+                self.stats.last_dirty_kind = Some(SceneDirtyKind::PaintOnly);
+                self.stats.paint_incremental_paths += 1;
+                self.reemit_dirty_nodes_with_inheritance(env, None, &mut fb_damage);
+            }
+            self.push_damage(fb_damage);
+        }
+    }
 }

@@ -85,6 +85,7 @@ impl AbiCompat<abi::SurfaceToken> for probe_abi::NvSurfaceToken {}
 impl AbiCompat<abi::DirectOpsHeader> for probe_abi::NvDirectOpsHeader {}
 impl AbiCompat<abi::NvDirectHostEnv> for probe_abi::NvDirectHostEnv {}
 impl AbiCompat<abi::NvPublishOverride> for probe_abi::NvPublishOverride {}
+impl AbiCompat<abi::NvParamOverride> for probe_abi::NvParamOverride {}
 impl AbiCompat<abi::NvTickHookVtable> for probe_abi::NvTickHookVtable {}
 impl AbiCompat<abi::NvTickHookRegistrar> for probe_abi::NvTickHookRegistrar {}
 
@@ -198,6 +199,14 @@ const _: () = {
     assert!(probe_abi::NV_OVERRIDE_SKEW_X == abi::NV_OVERRIDE_SKEW_X);
     assert!(probe_abi::NV_OVERRIDE_SKEW_Y == abi::NV_OVERRIDE_SKEW_Y);
     assert!(probe_abi::NV_OVERRIDE_MIX_BLEND_MODE == abi::NV_OVERRIDE_MIX_BLEND_MODE);
+    assert!(probe_abi::NV_PARAM_OVERRIDE_F32 == abi::NV_PARAM_OVERRIDE_F32);
+    assert!(probe_abi::NV_PARAM_OVERRIDE_VEC2 == abi::NV_PARAM_OVERRIDE_VEC2);
+    assert!(probe_abi::NV_PARAM_OVERRIDE_VEC3 == abi::NV_PARAM_OVERRIDE_VEC3);
+    assert!(probe_abi::NV_PARAM_OVERRIDE_VEC4 == abi::NV_PARAM_OVERRIDE_VEC4);
+    assert!(probe_abi::NV_PARAM_OVERRIDE_COLOR_RGBA == abi::NV_PARAM_OVERRIDE_COLOR_RGBA);
+    assert!(probe_abi::NV_PARAM_OVERRIDE_I32 == abi::NV_PARAM_OVERRIDE_I32);
+    assert!(probe_abi::NV_PARAM_OVERRIDE_KIND_MAX == abi::NV_PARAM_OVERRIDE_KIND_MAX);
+    assert!(probe_abi::NV_SETTLED_PARAMS == abi::NV_SETTLED_PARAMS);
 
     // ---- Core POD structs & unions ----
     assert_layout_parity!(probe_abi::NvBufferSlice, abi::NvBufferSlice, ptr, len);
@@ -394,6 +403,11 @@ const _: () = {
         abi::runtime::NvTickHookCollectCompositorAnimsFn,
     >();
     assert_abi_compat::<probe_abi::NvTickHookClockFn, abi::runtime::NvTickHookClockFn>();
+    assert_abi_compat::<probe_abi::NvEmitParamOverrideFn, abi::runtime::NvEmitParamOverrideFn>();
+    assert_abi_compat::<
+        probe_abi::NvTickHookCollectParamOverridesFn,
+        abi::runtime::NvTickHookCollectParamOverridesFn,
+    >();
 
     assert_layout_parity!(
         probe_abi::NvPublishOverride,
@@ -432,6 +446,14 @@ const _: () = {
         skew_y,
     );
     assert_layout_parity!(
+        probe_abi::NvParamOverride,
+        abi::NvParamOverride,
+        node_id,
+        kind,
+        key,
+        values,
+    );
+    assert_layout_parity!(
         probe_abi::NvTickHookVtable,
         abi::NvTickHookVtable,
         struct_size,
@@ -451,6 +473,7 @@ const _: () = {
         set_compositor_anim_caps,
         collect_compositor_animations,
         on_clock,
+        collect_param_overrides,
     );
     assert!(
         probe_abi::NvTickHookVtable::EMPTY.struct_size
@@ -486,6 +509,14 @@ fn shared_abi_defs_empty_defaults_match_nativeview_abi() {
     let abi_bytes: [u8; size_of::<abi::NvPublishOverride>()] =
         unsafe { core::mem::transmute(abi::NvPublishOverride::default()) };
     assert_eq!(probe_bytes, abi_bytes);
+
+    // SAFETY: Both `NvParamOverride` structs are 32-byte POD `#[repr(C, align(8))]` types with zero padding.
+    let probe_param: [u8; size_of::<abi::NvParamOverride>()] =
+        unsafe { core::mem::transmute(probe_abi::NvParamOverride::EMPTY) };
+    // SAFETY: Same POD guarantee for `nativeview_abi::NvParamOverride::default()`.
+    let abi_param: [u8; size_of::<abi::NvParamOverride>()] =
+        unsafe { core::mem::transmute(abi::NvParamOverride::default()) };
+    assert_eq!(probe_param, abi_param);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -505,6 +536,7 @@ fn shared_abi_defs_compiles_standalone_cdylib_with_deny_warnings() {
                 + std::mem::size_of::<NvTickHookRegistrar>()\n\
                 + std::mem::size_of::<NvTickHooksApi>()\n\
                 + std::mem::size_of::<NvPublishOverride>()\n\
+                + std::mem::size_of::<NvParamOverride>()\n\
         }}\n"
     );
     std::fs::write(&src_path, src).expect("write standalone probe");

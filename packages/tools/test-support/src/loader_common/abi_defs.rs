@@ -39,6 +39,15 @@ pub const NV_OVERRIDE_SKEW_X: u32 = 1 << 19;
 pub const NV_OVERRIDE_SKEW_Y: u32 = 1 << 20;
 pub const NV_OVERRIDE_MIX_BLEND_MODE: u32 = 1 << 21;
 
+pub const NV_PARAM_OVERRIDE_F32: u32 = 0;
+pub const NV_PARAM_OVERRIDE_VEC2: u32 = 1;
+pub const NV_PARAM_OVERRIDE_VEC3: u32 = 2;
+pub const NV_PARAM_OVERRIDE_VEC4: u32 = 3;
+pub const NV_PARAM_OVERRIDE_COLOR_RGBA: u32 = 4;
+pub const NV_PARAM_OVERRIDE_I32: u32 = 5;
+pub const NV_PARAM_OVERRIDE_KIND_MAX: u32 = 5;
+pub const NV_SETTLED_PARAMS: u32 = 1 << 4;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct NvBufferSlice {
@@ -382,6 +391,28 @@ pub type NvTickHookCollectCompositorAnimsFn =
     unsafe extern "C" fn(*mut c_void, *mut c_void, NvEmitCompositorAnimationFn);
 pub type NvTickHookClockFn = unsafe extern "C" fn(*mut c_void, u64);
 
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+pub struct NvParamOverride {
+    pub node_id: u32,
+    pub kind: u32,
+    pub key: u64,
+    pub values: [f32; 4],
+}
+
+impl NvParamOverride {
+    pub const EMPTY: Self = Self {
+        node_id: 0,
+        kind: 0,
+        key: 0,
+        values: [0.0; 4],
+    };
+}
+
+pub type NvEmitParamOverrideFn = unsafe extern "C" fn(*mut c_void, *const NvParamOverride);
+pub type NvTickHookCollectParamOverridesFn =
+    unsafe extern "C" fn(*mut c_void, *mut c_void, NvEmitParamOverrideFn);
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct NvTickHookVtable {
@@ -402,6 +433,7 @@ pub struct NvTickHookVtable {
     pub set_compositor_anim_caps: Option<NvTickHookCompositorAnimCapsFn>,
     pub collect_compositor_animations: Option<NvTickHookCollectCompositorAnimsFn>,
     pub on_clock: Option<NvTickHookClockFn>,
+    pub collect_param_overrides: Option<NvTickHookCollectParamOverridesFn>,
 }
 
 impl NvTickHookVtable {
@@ -423,6 +455,7 @@ impl NvTickHookVtable {
         set_compositor_anim_caps: None,
         collect_compositor_animations: None,
         on_clock: None,
+        collect_param_overrides: None,
     };
 }
 

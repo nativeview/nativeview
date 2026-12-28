@@ -6,6 +6,7 @@ mod inline_overlay;
 mod layout_direction;
 mod overlay;
 mod overlay_zero_alloc;
+mod param_overrides;
 mod scene_epoch;
 mod scene_facts;
 mod scroll;
