@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web: a List That Gets Shorter No Longer Asks About Dialogs for Every Node It Drops
+
+- **`nativeview-web-html-web`**: Every node a commit removes went through the whole bookkeeping of the top layer (scroll lock, close requests, `history.state`), also with nothing open. `track` now returns at once for an element that is not open. Dropping 199 rows read the document element and the history 796 times, now not at all; in an optimised build a list of 399 rows filtered down to 25 spent 3.3 of 22 ms there.
+- `web_html_removed_nodes_touch_the_top_layer_only_where_an_overlay_goes` (Chrome) counts those reads, with nothing open and beside an open dialog, and checks that a dialog that goes along is still taken off.
+
+---
+
 ## Soft Page Changes: Only Where the Next Page Needs No Script, and the Place Is Kept
 
 - **`packages/backends/web/js/soft_nav.js`**: A page that is swapped in never runs its scripts, so an island page reached by a click stayed without its program, and declarative shadow roots were lost. A change is now soft only when the next page has no such roots and each of its scripts already runs and is marked as one that serves every page (`data-nv-persist` for a script of the application); anything else is a normal load. Without that mark, pages with a script of their own no longer change softly.

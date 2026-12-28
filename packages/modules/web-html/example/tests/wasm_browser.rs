@@ -152,6 +152,28 @@ export function nv_test_history_app_route() {
   const s = window.history.state;
   return (s && typeof s === 'object' && typeof s.appRoute === 'string') ? s.appRoute : '';
 }
+let documentReads;
+export function nv_test_count_document_reads() {
+  let reads = 0;
+  const has = Element.prototype.hasAttribute;
+  const state = Object.getOwnPropertyDescriptor(History.prototype, 'state');
+  Element.prototype.hasAttribute = function (name) {
+    if (this === document.documentElement) reads++;
+    return has.call(this, name);
+  };
+  Object.defineProperty(window.history, 'state', { configurable: true, get() { reads++; return state.get.call(window.history); } });
+  documentReads = () => {
+    Element.prototype.hasAttribute = has;
+    delete window.history.state;
+    return reads;
+  };
+}
+export function nv_test_document_reads() {
+  return documentReads();
+}
+export function nv_test_count(root, selector) {
+  return root.querySelectorAll(selector).length;
+}
 ")]
 extern "C" {
     fn nv_test_pointer_down_center(el: &web_sys::Element);
@@ -165,6 +187,10 @@ extern "C" {
     fn nv_test_restore_user_agent();
     fn nv_test_seed_history_state();
     fn nv_test_history_app_route() -> String;
+    /// Counts how often the document element and the state of the history are read, until [`nv_test_document_reads`].
+    fn nv_test_count_document_reads();
+    fn nv_test_document_reads() -> u32;
+    fn nv_test_count(root: &web_sys::Element, selector: &str) -> u32;
 }
 
 struct CloseWatcherRestoreGuard;
@@ -581,6 +607,96 @@ fn web_html_portaled_toast_survives_reconciliation_and_modal_unmount() {
         toast_el.matches(":popover-open").unwrap_or(false),
         "restored toast must remain :popover-open in top layer"
     );
+
+    drop(session);
+    host.remove();
+}
+
+/// A list that gets shorter drops hundreds of ordinary nodes in one commit. None of them can change what is open, so none
+/// may make the runtime look at the document or at the history again. An overlay that goes with them still does.
+#[wasm_bindgen_test]
+fn web_html_removed_nodes_touch_the_top_layer_only_where_an_overlay_goes() {
+    use nativeview_abi::SurfaceId;
+    use nativeview_app::ReactiveRuntimeApp;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_backend_web_runtime::WebAppSession;
+    use nativeview_engine::Viewport;
+    use nativeview_reactive::LocalSignal;
+    use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
+    use nativeview_view::{For, Node, Prop, Show, Text, table_fn};
+    use nativeview_web_html::{HtmlSemantics, SemanticElement};
+    use nativeview_web_html_web::register_web_html_systems;
+
+    const ROWS: u32 = 200;
+    let doc = web_sys::window().expect("window").document().expect("document");
+    let host = doc.create_element("div").expect("host");
+    doc.body().expect("body").append_child(&host).expect("append host");
+
+    let make_app = move || -> Node {
+        let rows = LocalSignal::new(ROWS);
+        let dialog = LocalSignal::new(false);
+        let paragraph = |i: u32| {
+            Node::new()
+                .test_id("row")
+                .with(table_fn(|tx, node| {
+                    tx.edit::<HtmlSemantics>(node).element(Some(SemanticElement::Paragraph));
+                }))
+                .child(Text(format!("Row {i}")))
+        };
+        Node::new()
+            .child(Node::new().test_id("fewer").on_press(move |_| rows.set(1)).child(Text("Fewer")))
+            .child(Node::new().test_id("more").on_press(move |_| rows.set(ROWS)).child(Text("More")))
+            .child(Node::new().test_id("toggle").on_press(move |_| dialog.set(!dialog.get())).child(Text("Dialog")))
+            .child(For::new(move || (0..rows.get()).collect::<Vec<_>>(), |&i| i, move |i| paragraph(i.peek())))
+            .child(Show::new(Prop::Derived(Box::new(move || dialog.get())), move || {
+                Node::new().test_id("shell").child(paragraph(0)).child(
+                    Node::new()
+                        .test_id("dialog")
+                        .with(table_fn(|tx, node| {
+                            tx.edit::<Overlay>(node).layer(OverlayLayer::Modal).options(OverlayFlags::OPEN | OverlayFlags::CLOSE_ON_ESCAPE);
+                            tx.edit::<HtmlSemantics>(node).element(Some(SemanticElement::Dialog)).open(true);
+                        }))
+                        .child(Text("Open")),
+                )
+            }))
+    };
+    let mut session = WebAppSession::new_reactive(
+        SurfaceId::ROOT,
+        ReactiveRuntimeApp::from_view(SurfaceId::ROOT, make_app),
+        register_web_html_systems,
+        WebBackend::mount_into(host.clone()),
+        Viewport { width: 1024.0, height: 768.0, scale_factor: 1.0 },
+    );
+    session.render_initial().expect("render initial");
+
+    let find = |id: &str| host.query_selector(&format!("[data-testid='{id}']")).expect("qs");
+    let rows = || nv_test_count(&host, "[data-testid='row']");
+    let mut press = |id: &str| {
+        nv_test_count_document_reads();
+        find(id).expect(id).dyn_into::<HtmlElement>().expect("HtmlElement").click();
+        session.pump_events().expect("pump");
+        nv_test_document_reads()
+    };
+    let locked = || doc.document_element().expect("html").has_attribute("data-nv-scroll-locked");
+
+    assert_eq!(rows(), ROWS);
+    let nothing_happens = press("more");
+    assert_eq!(press("fewer"), nothing_happens, "with nothing open, no removed node asks about the top layer");
+    assert_eq!(rows(), 1);
+
+    press("more");
+    press("toggle");
+    let dialog = find("dialog").expect("dialog");
+    assert!(dialog.matches(":modal").unwrap_or(false) && locked());
+    assert_eq!(rows(), ROWS + 1);
+    assert_eq!(press("fewer"), nothing_happens, "with a dialog open, neither");
+    assert_eq!(rows(), 2);
+    assert!(dialog.matches(":modal").unwrap_or(false) && locked(), "the dialog stays as it was");
+    assert!(dialog.has_attribute("data-nv-overlay-order"));
+
+    assert!(press("toggle") > nothing_happens, "the overlay that goes is taken off");
+    assert!(find("dialog").is_none() && !locked());
+    assert!(!dialog.has_attribute("data-nv-overlay-order"));
 
     drop(session);
     host.remove();
