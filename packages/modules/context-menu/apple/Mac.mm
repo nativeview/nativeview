@@ -170,6 +170,7 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
   uint32_t lastDismissRevision_;
   BOOL hasDismissRevision_;
   NvMacMenuScrubber *scrubber_;
+  NSView *activeScrubControl_;
   std::vector<uint32_t> deferredRequests_;
 }
 
@@ -187,13 +188,8 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
   return self;
 }
 
-- (void)dealloc {
-  [self _restoreAccessoriesNow];
-}
-
-- (NSUInteger)mountedAccessoryPanelCount {
-  return mountedAccessories_.size();
-}
+- (void)dealloc { [self _restoreAccessoriesNow]; }
+- (NSUInteger)mountedAccessoryPanelCount { return mountedAccessories_.size(); }
 
 - (uint32_t)_accessoryNodeAtScreenPoint:(NSPoint)point {
   for (auto it = mountedAccessories_.rbegin(); it != mountedAccessories_.rend(); ++it) {
@@ -206,8 +202,24 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
   return 0u;
 }
 
+- (BOOL)_driveAccessoryControlAtScreenPoint:(NSPoint)point kind:(NvInteractionEvent)kind {
+  if (kind == NV_INTERACTION_EVENT_POINTER_CANCEL) {
+    (void)nv::apple::scrub_drive_native_control(nil, CGPointZero, NV_INTERACTION_EVENT_POINTER_CANCEL, &activeScrubControl_);
+    return NO;
+  }
+  for (auto it = mountedAccessories_.rbegin(); it != mountedAccessories_.rend(); ++it) {
+    NSView *content = it->accessory.interactive ? it->panel.contentView : nil;
+    if (content == nil || !NSPointInRect(point, it->panel.frame)) continue;
+    const NSPoint local = [content convertPoint:[it->panel convertPointFromScreen:point] fromView:nil];
+    return nv::apple::scrub_drive_native_control(content, local, kind, &activeScrubControl_) ? YES : NO;
+  }
+  (void)nv::apple::scrub_drive_native_control(nil, CGPointZero, NV_INTERACTION_EVENT_POINTER_CANCEL, &activeScrubControl_);
+  return NO;
+}
+
 - (void)_restoreAccessoriesNow {
   [scrubber_ cancel];
+  nv::apple::scrub_drive_native_control(nil, CGPointZero, NV_INTERACTION_EVENT_POINTER_CANCEL, &activeScrubControl_);
   ++presentationToken_;
   NvAppleComponentHost *host = self.host;
   // Restore in reverse order so original sibling indices remain exact.
@@ -228,27 +240,16 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
 
 - (void)dismissActiveMenu {
   [self _restoreAccessoriesNow];
-  NSMenu *menu = self.activeMenu;
-  if (menu != nil) {
-    [menu cancelTracking];
-  }
+  if (NSMenu *menu = self.activeMenu; menu != nil) [menu cancelTracking];
 }
 
 - (void)invalidate {
   [self _restoreAccessoriesNow];
-  _host = nil;
-  _anchorView = nil;
-  _nodeId = 0u;
-  _interactive = NO;
-  NSMenu *menu = _activeMenu;
-  _activeMenu = nil;
-  menu.delegate = nil;
-  if (menu != nil) {
-    [menu cancelTracking];
-  }
+  _host = nil; _anchorView = nil; _nodeId = 0u; _interactive = NO;
+  NSMenu *menu = _activeMenu; _activeMenu = nil; menu.delegate = nil;
+  if (menu != nil) [menu cancelTracking];
   [_deferredPlaceholders removeAllObjects];
-  spec_ = {};
-  deferred_ = {};
+  spec_ = {}; deferred_ = {};
 }
 
 - (void)_dispatchEvent:(uint32_t)eventId word0:(uint32_t)w0 hasWord:(BOOL)hasWord {
@@ -516,33 +517,22 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
                   styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
                     backing:NSBackingStoreBuffered
                       defer:NO];
-    panel.level = NSPopUpMenuWindowLevel;
-    panel.backgroundColor = [NSColor clearColor];
-    panel.opaque = NO;
-    panel.hasShadow = YES;
-    panel.hidesOnDeactivate = YES;
-    panel.releasedWhenClosed = NO;
+    panel.level = NSPopUpMenuWindowLevel; panel.backgroundColor = [NSColor clearColor];
+    panel.opaque = NO; panel.hasShadow = YES; panel.hidesOnDeactivate = YES; panel.releasedWhenClosed = NO;
     panel.ignoresMouseEvents = acc.interactive ? NO : YES;
-    panel.collectionBehavior =
-        NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorMoveToActiveSpace |
-        NSWindowCollectionBehaviorIgnoresCycle;
+    panel.collectionBehavior = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorIgnoresCycle;
     if (appearance != nil) panel.appearance = appearance;
 
     NvMacContextMenuAccessoryContentView *contentView = [[NvMacContextMenuAccessoryContentView alloc]
         initWithFrame:NSMakeRect(0.0, 0.0, panelFrame.size.width, panelFrame.size.height)];
-    contentView.wantsLayer = YES;
-    panel.contentView = contentView;
+    contentView.wantsLayer = YES; panel.contentView = contentView;
 
     [src removeFromSuperview];
-    src.wantsLayer = YES;
-    src.frame = contentView.bounds;
+    src.wantsLayer = YES; src.frame = contentView.bounds;
     src.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    src.hidden = NO;
-    src.alphaValue = 1.0;
+    src.hidden = NO; src.alphaValue = 1.0;
     if (src.layer != nil) src.layer.opacity = 1.0f;
-    if ([src isKindOfClass:[NvAppleContainerView class]]) {
-      ((NvAppleContainerView *)src).nvPointerEventsNone = acc.interactive ? NO : YES;
-    }
+    if ([src isKindOfClass:[NvAppleContainerView class]]) ((NvAppleContainerView *)src).nvPointerEventsNone = acc.interactive ? NO : YES;
     [contentView addSubview:src];
 
     const auto tr = acc.transition;
@@ -572,33 +562,29 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
           p.alphaValue = 1.0;
           return;
         }
-        [NSAnimationContext
-            runAnimationGroup:^(NSAnimationContext *ctx) {
-              ctx.duration = (tr == nv::context_menu::AccessoryTransition::Fade) ? 0.18 : 0.20;
-              ctx.allowsImplicitAnimation = YES;
-              ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-              p.animator.alphaValue = 1.0;
-              if (tr == nv::context_menu::AccessoryTransition::Slide) {
-                [p.animator setFrame:panelFrame display:YES];
-              } else if (tr == nv::context_menu::AccessoryTransition::FadeScale && cv.layer != nil) {
-                CABasicAnimation *anim = [CABasicAnimation animationWithKeyPath:@"transform"];
-                anim.fromValue = [NSValue valueWithCATransform3D:cv.layer.transform];
-                anim.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
-                anim.duration = ctx.duration;
-                anim.timingFunction = ctx.timingFunction;
-                cv.layer.transform = CATransform3DIdentity;
-                [cv.layer addAnimation:anim forKey:@"nvAccessoryScale"];
-              }
-            }
-            completionHandler:^{
-              NvMacContextMenuTarget *s2 = weakSelf;
-              NvMacContextMenuAccessoryPanel *p2 = weakPanel;
-              if (s2 == nil || s2->presentationToken_ != token || p2 == nil) return;
-              p2.alphaValue = 1.0;
-              if (tr == nv::context_menu::AccessoryTransition::Slide) {
-                [p2 setFrame:panelFrame display:YES];
-              }
-            }];
+    [NSAnimationContext
+        runAnimationGroup:^(NSAnimationContext *ctx) {
+          ctx.duration = (tr == nv::context_menu::AccessoryTransition::Fade) ? 0.18 : 0.20;
+          ctx.allowsImplicitAnimation = YES;
+          ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+          p.animator.alphaValue = 1.0;
+          if (tr == nv::context_menu::AccessoryTransition::Slide) [p.animator setFrame:panelFrame display:YES];
+          else if (tr == nv::context_menu::AccessoryTransition::FadeScale && cv.layer != nil) {
+            CABasicAnimation *anim = [CABasicAnimation animationWithKeyPath:@"transform"];
+            anim.fromValue = [NSValue valueWithCATransform3D:cv.layer.transform];
+            anim.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+            anim.duration = ctx.duration; anim.timingFunction = ctx.timingFunction;
+            cv.layer.transform = CATransform3DIdentity;
+            [cv.layer addAnimation:anim forKey:@"nvAccessoryScale"];
+          }
+        }
+        completionHandler:^{
+          NvMacContextMenuTarget *s2 = weakSelf;
+          NvMacContextMenuAccessoryPanel *p2 = weakPanel;
+          if (s2 == nil || s2->presentationToken_ != token || p2 == nil) return;
+          p2.alphaValue = 1.0;
+          if (tr == nv::context_menu::AccessoryTransition::Slide) [p2 setFrame:panelFrame display:YES];
+        }];
       };
       if (delayMs > 0u) {
         const int64_t delayNs = static_cast<int64_t>(delayMs) * static_cast<int64_t>(NSEC_PER_MSEC);
@@ -619,7 +605,10 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
   if (!mountedAccessories_.empty()) {
     __weak NvMacContextMenuTarget *weakSelf = self;
     [scrubber_ beginWithHost:self.host
-           nodeAtScreenPoint:^uint32_t(NSPoint point) { return [weakSelf _accessoryNodeAtScreenPoint:point]; }];
+           nodeAtScreenPoint:^uint32_t(NSPoint point) { return [weakSelf _accessoryNodeAtScreenPoint:point]; }
+           driveControlAtScreenPoint:^BOOL(NSPoint point, NvInteractionEvent kind) {
+             return [weakSelf _driveAccessoryControlAtScreenPoint:point kind:kind];
+           }];
   }
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_OPEN word0:0u hasWord:NO];
 }

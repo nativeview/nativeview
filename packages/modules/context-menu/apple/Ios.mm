@@ -13,7 +13,6 @@ using nv::context_menu::apple::layout_uikit_mounted_accessories;
 using nv::context_menu::apple::resolve_uikit_overlay_window;
 using nv::context_menu::apple::restore_ui_view_record;
 using nv::context_menu::apple::uikit_animate_accessories_in;
-using nv::context_menu::apple::uikit_animate_accessories_out;
 using nv::context_menu::apple::uikit_color_from_rgba;
 using nv::context_menu::apple::uikit_make_targeted_preview;
 using nv::context_menu::apple::uikit_mount_accessory_slots;
@@ -27,7 +26,9 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
   uint32_t lastDismissRevision_;
   BOOL hasDismissRevision_;
   BOOL isDismissing_;
+  BOOL accessoriesHiddenForDismissal_;
   __weak NvIOSContextMenuPreviewController *activePreviewController_;
+  UIView *activeScrubControl_;
 }
 
 - (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId {
@@ -38,15 +39,14 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
     _pendingDeferred = [NSMutableDictionary dictionary];
     _touchScrubber = [[NvAppleTouchScrubber alloc] initWithHost:host];
     __weak NvIOSContextMenuDelegate *weakSelf = self;
-    _touchScrubber.nodeUnderTouch = ^uint32_t(UITouch *touch) {
-      return [weakSelf _accessoryNodeUnderTouch:touch];
+    _touchScrubber.nodeUnderTouch = ^uint32_t(UITouch *touch) { return [weakSelf _accessoryNodeUnderTouch:touch]; };
+    _touchScrubber.driveControlAtTouch = ^BOOL(UITouch *_Nullable touch, NvInteractionEvent kind) {
+      return [weakSelf _driveAccessoryControlForTouch:touch kind:kind];
     };
     _touchScrubber.onEnd = ^{ [weakSelf _settleAccessories]; };
-    previewToken_ = 0u;
-    presentationToken_ = 0u;
+    previewToken_ = presentationToken_ = 0u;
     lastDismissRevision_ = 0u;
-    hasDismissRevision_ = NO;
-    isDismissing_ = NO;
+    hasDismissRevision_ = isDismissing_ = accessoriesHiddenForDismissal_ = NO;
   }
   return self;
 }
@@ -67,12 +67,11 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
 
 - (void)_restoreAccessoriesNow {
   [_touchScrubber cancelScrub];
+  nv::apple::scrub_drive_native_control(nil, CGPointZero, NV_INTERACTION_EVENT_POINTER_CANCEL, &activeScrubControl_);
+  accessoriesHiddenForDismissal_ = NO;
   NvAppleComponentHost *host = self.host;
-  // Restore in reverse order so original sibling indices remain exact.
   for (auto it = mountedAccessories_.rbegin(); it != mountedAccessories_.rend(); ++it) {
-    if (host != nil && it->node_id != 0u) {
-      [host setNodeId:it->node_id externallyHosted:NO];
-    }
+    if (host != nil && it->node_id != 0u) [host setNodeId:it->node_id externallyHosted:NO];
     restore_ui_view_record(*it);
   }
   mountedAccessories_.clear();
@@ -81,19 +80,54 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
   _mountedAccessoryContainer = nil;
 }
 
+- (void)_hideAccessoriesForDismissal {
+  isDismissing_ = YES;
+  [_touchScrubber cancelScrub];
+  nv::apple::scrub_drive_native_control(nil, CGPointZero, NV_INTERACTION_EVENT_POINTER_CANCEL, &activeScrubControl_);
+  if (accessoriesHiddenForDismissal_ || mountedAccessories_.empty()) return;
+  accessoriesHiddenForDismissal_ = YES;
+  _mountedAccessoryContainer.userInteractionEnabled = NO;
+  const BOOL instant = UIAccessibilityIsReduceMotionEnabled();
+  const uint64_t token = presentationToken_;
+  __weak NvIOSContextMenuDelegate *weakSelf = self;
+  auto hideSlots = ^{
+    for (const auto &rec : mountedAccessories_) {
+      UIView *slot = rec.slot_view;
+      if (slot == nil) continue;
+      slot.userInteractionEnabled = NO;
+      slot.alpha = 0.0;
+      if (instant || rec.accessory.transition == nv::context_menu::AccessoryTransition::None) slot.hidden = YES;
+      else slot.transform = nv::context_menu::apple::uikit_accessory_hidden_transform(rec.accessory.transition, rec.resolved_visual_edge);
+    }
+  };
+  if (instant) {
+    hideSlots();
+    _mountedAccessoryContainer.hidden = YES;
+  } else {
+    [UIView animateWithDuration:0.12 delay:0.0
+                        options:UIViewAnimationOptionBeginFromCurrentState
+                     animations:hideSlots
+                     completion:^(BOOL) {
+                       NvIOSContextMenuDelegate *s = weakSelf;
+                       if (s != nil && s->presentationToken_ == token && s->isDismissing_) {
+                         s->_mountedAccessoryContainer.hidden = YES;
+                       }
+                     }];
+  }
+}
+
 - (void)_restorePreviewNow {
   ++previewToken_;
   NvAppleComponentHost *host = self.host;
   if (mountedPreview_.has_value()) {
     const MountedUiViewRecord rec = *mountedPreview_;
     mountedPreview_.reset();
-    if (host != nil && rec.node_id != 0u) {
-      [host setNodeId:rec.node_id externallyHosted:NO];
-    }
+    if (host != nil && rec.node_id != 0u) [host setNodeId:rec.node_id externallyHosted:NO];
     restore_ui_view_record(rec);
   }
   if (activePreviewController_ != nil) {
     activePreviewController_.onLayout = nil;
+    activePreviewController_.onWillDisappear = nil;
     activePreviewController_.onHostViewLoaded = nil;
   }
   activePreviewController_ = nil;
@@ -152,6 +186,40 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
     if (node != 0u) return node;
   }
   return 0u;
+}
+
+- (void)_restoreAccessoriesAfterCancelledDismissal {
+  if (!accessoriesHiddenForDismissal_ || mountedAccessories_.empty()) return;
+  isDismissing_ = accessoriesHiddenForDismissal_ = NO;
+  _mountedAccessoryContainer.hidden = NO; _mountedAccessoryContainer.userInteractionEnabled = YES;
+  for (const auto &rec : mountedAccessories_) {
+    if (UIView *s = rec.slot_view) { s.hidden = NO; s.userInteractionEnabled = rec.accessory.interactive; s.alpha = 1.0; s.transform = CGAffineTransformIdentity; }
+  }
+}
+
+- (void)_handlePreviewWillDisappear:(nullable id<UIViewControllerTransitionCoordinator>)coordinator {
+  const uint64_t token = presentationToken_;
+  [self _hideAccessoriesForDismissal];
+  if (coordinator == nil) return;
+  __weak NvIOSContextMenuDelegate *weakSelf = self;
+  [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+    if (NvIOSContextMenuDelegate *s = weakSelf; s != nil && s->presentationToken_ == token && ctx.isCancelled) [s _restoreAccessoriesAfterCancelledDismissal];
+  }];
+}
+
+- (BOOL)_driveAccessoryControlForTouch:(nullable UITouch *)touch kind:(NvInteractionEvent)kind {
+  if (isDismissing_ || touch == nil || kind == NV_INTERACTION_EVENT_POINTER_CANCEL) {
+    (void)nv::apple::scrub_drive_native_control(nil, CGPointZero, NV_INTERACTION_EVENT_POINTER_CANCEL, &activeScrubControl_);
+    return NO;
+  }
+  for (auto it = mountedAccessories_.rbegin(); it != mountedAccessories_.rend(); ++it) {
+    UIView *slot = it->accessory.interactive ? it->slot_view : nil;
+    if (slot.window == nil) continue;
+    const CGPoint local = [touch locationInView:slot];
+    if (CGRectContainsPoint(slot.bounds, local)) return nv::apple::scrub_drive_native_control(slot, local, kind, &activeScrubControl_) ? YES : NO;
+  }
+  (void)nv::apple::scrub_drive_native_control(nil, CGPointZero, NV_INTERACTION_EVENT_POINTER_CANCEL, &activeScrubControl_);
+  return NO;
 }
 
 - (void)syncMountedSurfaceBounds {
@@ -377,20 +445,12 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
   if (resolvedAny && !mountedAccessories_.empty()) {
     const uint64_t token = presentationToken_;
     __weak NvIOSContextMenuDelegate *weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [weakSelf _relayoutAccessoriesIfToken:token];
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf _relayoutAccessoriesIfToken:token]; });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      [UIView animateWithDuration:0.18 delay:0.0
+                          options:(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction)
+                       animations:^{ [weakSelf _relayoutAccessoriesIfToken:token]; } completion:nil];
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.35 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-                     [UIView animateWithDuration:0.18
-                                           delay:0.0
-                                         options:(UIViewAnimationOptionBeginFromCurrentState |
-                                                  UIViewAnimationOptionAllowUserInteraction)
-                                      animations:^{
-                                        [weakSelf _relayoutAccessoriesIfToken:token];
-                                      }
-                                      completion:nil];
-                   });
   }
 }
 
@@ -422,25 +482,13 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
       const BOOL canLiveMount = (targetView == nil || (src != targetView && ![targetView isDescendantOfView:src]));
       if (canLiveMount) {
         [s _restorePreviewNow];
-        MountedUiViewRecord rec = capture_ui_view_record(pv.custom_node_id, src);
-        s->mountedPreview_ = rec;
+        s->mountedPreview_ = capture_ui_view_record(pv.custom_node_id, src);
         [s.host setNodeId:pv.custom_node_id externallyHosted:YES];
         const uint64_t pvTok = ++s->previewToken_;
-
-        src.hidden = NO;
-        src.transform = CGAffineTransformIdentity;
-        src.alpha = 1.0;
-        src.layer.opacity = 1.0f;
-        src.userInteractionEnabled = YES;
-        if ([src isKindOfClass:[NvAppleContainerView class]]) {
-          ((NvAppleContainerView *)src).nvPointerEventsNone = NO;
-        }
+        src.hidden = NO; src.transform = CGAffineTransformIdentity; src.alpha = 1.0; src.layer.opacity = 1.0f; src.userInteractionEnabled = YES;
+        if ([src isKindOfClass:[NvAppleContainerView class]]) ((NvAppleContainerView *)src).nvPointerEventsNone = NO;
         NvIOSContextMenuPreviewController *vc = [[NvIOSContextMenuPreviewController alloc]
-            initWithContentView:src
-                  preferredSize:pref
-                   cornerRadius:radius
-                backgroundColor:bgColor
-                       sizeMode:pv.size_mode
+            initWithContentView:src preferredSize:pref cornerRadius:radius backgroundColor:bgColor sizeMode:pv.size_mode
                      onTeardown:^{ [weakSelf _restorePreviewIfToken:pvTok]; }];
         vc.onHostViewLoaded = ^(UIView *hostView) {
           NvIOSContextMenuDelegate *strongSelf = weakSelf;
@@ -450,10 +498,9 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
         };
         vc.onLayout = ^{
           NvIOSContextMenuDelegate *strongSelf = weakSelf;
-          if (strongSelf != nil) {
-            [strongSelf _relayoutAccessoriesIfToken:strongSelf->presentationToken_];
-          }
+          if (strongSelf != nil) [strongSelf _relayoutAccessoriesIfToken:strongSelf->presentationToken_];
         };
+        vc.onWillDisappear = ^(id<UIViewControllerTransitionCoordinator> _Nullable coord) { [weakSelf _handlePreviewWillDisappear:coord]; };
         s->activePreviewController_ = vc;
         return vc;
       }
@@ -461,21 +508,13 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
       const CGFloat prevAlpha = src.alpha;
       const float prevLayerOp = src.layer.opacity;
       const BOOL prevHidden = src.hidden;
-      src.hidden = NO;
-      src.alpha = 1.0;
-      src.layer.opacity = 1.0f;
+      src.hidden = NO; src.alpha = 1.0; src.layer.opacity = 1.0f;
       UIView *snap = [src snapshotViewAfterScreenUpdates:YES];
-      src.alpha = prevAlpha;
-      src.layer.opacity = prevLayerOp;
-      src.hidden = prevHidden;
+      src.alpha = prevAlpha; src.layer.opacity = prevLayerOp; src.hidden = prevHidden;
       if (snap == nil) return nil;
       NvIOSContextMenuPreviewController *vc = [[NvIOSContextMenuPreviewController alloc]
-          initWithContentView:snap
-                preferredSize:pref
-                 cornerRadius:radius
-              backgroundColor:bgColor
-                     sizeMode:pv.size_mode
-                   onTeardown:nil];
+          initWithContentView:snap preferredSize:pref cornerRadius:radius backgroundColor:bgColor sizeMode:pv.size_mode onTeardown:nil];
+      vc.onWillDisappear = ^(id<UIViewControllerTransitionCoordinator> _Nullable coord) { [weakSelf _handlePreviewWillDisappear:coord]; };
       s->activePreviewController_ = vc;
       return vc;
     };
@@ -522,7 +561,7 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
   (void)configuration;
   self.interaction = interaction;
   const uint64_t token = ++presentationToken_;
-  isDismissing_ = NO;
+  isDismissing_ = accessoriesHiddenForDismissal_ = NO;
   [self _restoreAccessoriesNow];
 
   UIView *anchor = [self _resolvedAnchorViewForInteraction:interaction];
@@ -539,34 +578,19 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
 
     if (!mountedAccessories_.empty()) {
       __weak NvIOSContextMenuDelegate *weakSelf = self;
-      overlay.onLayout = ^{
-        [weakSelf _relayoutAccessoriesIfToken:token];
-      };
-      if (activePreviewController_ != nil) {
-        activePreviewController_.onLayout = ^{
-          [weakSelf _relayoutAccessoriesIfToken:token];
-        };
-      }
+      overlay.onLayout = ^{ [weakSelf _relayoutAccessoriesIfToken:token]; };
+      if (activePreviewController_ != nil) activePreviewController_.onLayout = ^{ [weakSelf _relayoutAccessoriesIfToken:token]; };
       [win addSubview:overlay];
       [win bringSubviewToFront:overlay];
       self.mountedAccessoryContainer = overlay;
       layout_uikit_mounted_accessories(mountedAccessories_, spec_, win, anchor, activePreviewController_);
       uikit_animate_accessories_in(
           mountedAccessories_, animator,
-          ^BOOL {
-            NvIOSContextMenuDelegate *s = weakSelf;
-            return s != nil && s->presentationToken_ == token && !s->isDismissing_;
-          },
-          ^{
-            [weakSelf _relayoutAccessoriesIfToken:token];
-          });
-      dispatch_async(dispatch_get_main_queue(), ^{
-        [weakSelf _relayoutAccessoriesIfToken:token];
-      });
+          ^BOOL { NvIOSContextMenuDelegate *s = weakSelf; return s != nil && s->presentationToken_ == token && !s->isDismissing_; },
+          ^{ [weakSelf _relayoutAccessoriesIfToken:token]; });
+      dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf _relayoutAccessoriesIfToken:token]; });
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.25 * NSEC_PER_SEC)),
-                     dispatch_get_main_queue(), ^{
-                       [weakSelf _relayoutAccessoriesIfToken:token];
-                     });
+                     dispatch_get_main_queue(), ^{ [weakSelf _relayoutAccessoriesIfToken:token]; });
     }
   }
 
@@ -588,46 +612,36 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
 - (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
     willPerformPreviewActionForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
                                             animator:(id<UIContextMenuInteractionCommitAnimating>)animator {
-  (void)interaction;
-  (void)configuration;
+  (void)interaction; (void)configuration;
+  [self _hideAccessoriesForDismissal];
   const auto style = spec_.preview.has_value() ? spec_.preview->commit_style
                                                : nv::context_menu::PreviewCommitStyle::Dismiss;
   animator.preferredCommitStyle = (style == nv::context_menu::PreviewCommitStyle::Pop)
                                       ? UIContextMenuInteractionCommitStylePop
                                       : UIContextMenuInteractionCommitStyleDismiss;
   __weak NvIOSContextMenuDelegate *weakSelf = self;
-  [animator addCompletion:^{
-    [weakSelf _dispatchEvent:NV_CONTEXT_MENU_EVENT_PREVIEW_COMMIT word0:0u hasWord:NO];
-  }];
+  [animator addCompletion:^{ [weakSelf _dispatchEvent:NV_CONTEXT_MENU_EVENT_PREVIEW_COMMIT word0:0u hasWord:NO]; }];
 }
 
 - (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
        willEndForConfiguration:(UIContextMenuConfiguration *)configuration
                       animator:(nullable id<UIContextMenuInteractionAnimating>)animator {
-  (void)interaction;
-  (void)configuration;
+  (void)interaction; (void)configuration;
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_WILL_CLOSE word0:0u hasWord:NO];
   const uint64_t token = presentationToken_;
-  isDismissing_ = YES;
-  [_touchScrubber cancelScrub];
+  [self _hideAccessoriesForDismissal];
+  auto finish = ^{
+    [self _restoreAllNow]; [self _cancelPendingDeferred];
+    [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_CLOSE word0:0u hasWord:NO];
+  };
   if (animator != nil) {
     __weak NvIOSContextMenuDelegate *weakSelf = self;
-    uikit_animate_accessories_out(mountedAccessories_, animator, ^BOOL {
-      NvIOSContextMenuDelegate *s = weakSelf;
-      return s != nil && s->presentationToken_ == token;
-    });
     [animator addCompletion:^{
-      NvIOSContextMenuDelegate *s = weakSelf;
-      if (s == nil || s->presentationToken_ != token) return;
-      [s _restoreAllNow];
-      [s _cancelPendingDeferred];
-      [s _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_CLOSE word0:0u hasWord:NO];
+      if (NvIOSContextMenuDelegate *s = weakSelf; s != nil && s->presentationToken_ == token) {
+        [s _restoreAllNow]; [s _cancelPendingDeferred]; [s _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_CLOSE word0:0u hasWord:NO];
+      }
     }];
-  } else {
-    [self _restoreAllNow];
-    [self _cancelPendingDeferred];
-    [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_CLOSE word0:0u hasWord:NO];
-  }
+  } else finish();
 }
 
 @end

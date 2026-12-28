@@ -307,7 +307,9 @@ inline std::vector<CGRect> compute_accessory_frames(std::span<const MenuAccessor
 /// loop swallows the mouse events, so the button and the cursor are sampled from its run-loop mode.
 /// `NSMenu` highlights and activates its own rows; only accessories are targets here.
 @interface NvMacMenuScrubber : NSObject
-- (void)beginWithHost:(nullable NvAppleComponentHost *)host nodeAtScreenPoint:(uint32_t (^)(NSPoint))nodeAtScreenPoint;
+- (void)beginWithHost:(nullable NvAppleComponentHost *)host
+    nodeAtScreenPoint:(uint32_t (^)(NSPoint))nodeAtScreenPoint
+    driveControlAtScreenPoint:(BOOL (^ _Nullable)(NSPoint, NvInteractionEvent))driveControlAtScreenPoint;
 /// The menu closed on its own: activates the target when that was the release of the button.
 - (void)menuClosed;
 /// Ends the scrub without activation.
@@ -399,9 +401,6 @@ void uikit_animate_accessories_in(const std::vector<MountedUiViewRecord> &mounte
                                   id<UIContextMenuInteractionAnimating> _Nullable animator,
                                   BOOL (^isValid)(void),
                                   void (^ _Nullable relayout)(void));
-void uikit_animate_accessories_out(const std::vector<MountedUiViewRecord> &mounted,
-                                   id<UIContextMenuInteractionAnimating> _Nullable animator,
-                                   BOOL (^isValid)(void));
 CGSize uikit_resolve_preview_preferred_size(const PreviewConfig &pv, UIView *src, UIView *_Nullable anchor);
 UITargetedPreview *_Nullable uikit_make_targeted_preview(const MenuSpec &spec, UIView *_Nullable target_view);
 
@@ -433,6 +432,7 @@ void layout_uikit_mounted_accessories(std::vector<MountedUiViewRecord> &mounted,
 @property (nonatomic, assign) nv::context_menu::PreviewSize sizeMode;
 @property (nonatomic, copy, nullable) void (^onTeardown)(void);
 @property (nonatomic, copy, nullable) void (^onLayout)(void);
+@property (nonatomic, copy, nullable) void (^onWillDisappear)(id<UIViewControllerTransitionCoordinator> _Nullable coordinator);
 @property (nonatomic, copy, nullable) void (^onHostViewLoaded)(UIView *hostView);
 - (instancetype)initWithContentView:(UIView *)contentView
                       preferredSize:(CGSize)preferredSize

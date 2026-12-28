@@ -5,26 +5,31 @@
 @implementation NvMacMenuScrubber {
   __weak NvAppleComponentHost *_host;
   uint32_t (^_nodeAtScreenPoint)(NSPoint);
+  BOOL (^_driveControlAtScreenPoint)(NSPoint, NvInteractionEvent);
   NSTimer *_timer;
   NSUInteger _button;
+  NSPoint _scrubOrigin;
+  BOOL _scrubEngaged;
 }
 
 - (void)dealloc { [_timer invalidate]; }
 
-- (void)beginWithHost:(nullable NvAppleComponentHost *)host nodeAtScreenPoint:(uint32_t (^)(NSPoint))nodeAtScreenPoint {
+- (void)beginWithHost:(nullable NvAppleComponentHost *)host
+    nodeAtScreenPoint:(uint32_t (^)(NSPoint))nodeAtScreenPoint
+    driveControlAtScreenPoint:(BOOL (^ _Nullable)(NSPoint, NvInteractionEvent))driveControlAtScreenPoint {
   [self cancel];
   _button = NSEvent.pressedMouseButtons;
   if (_button == 0u || host == nil) return;
   _host = host;
   _nodeAtScreenPoint = [nodeAtScreenPoint copy];
+  _driveControlAtScreenPoint = [driveControlAtScreenPoint copy];
+  _scrubOrigin = NSEvent.mouseLocation;
+  _scrubEngaged = NO;
   __weak NvMacMenuScrubber *weakSelf = self;
   const NSInteger fps = MAX(NSScreen.mainScreen.maximumFramesPerSecond, static_cast<NSInteger>(60));
-  _timer = [NSTimer timerWithTimeInterval:1.0 / static_cast<NSTimeInterval>(fps)
-                                  repeats:YES
-                                    block:^(NSTimer *timer) {
-                                      (void)timer;
-                                      [weakSelf sample];
-                                    }];
+  _timer = [NSTimer timerWithTimeInterval:1.0 / static_cast<NSTimeInterval>(fps) repeats:YES block:^(NSTimer *) {
+    [weakSelf sample];
+  }];
   [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
   [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSEventTrackingRunLoopMode];
   [self _send:NV_INTERACTION_EVENT_POINTER_DOWN];
@@ -57,13 +62,23 @@
   [_timer invalidate];
   _timer = nil;
   [self _send:kind];
+  _scrubEngaged = NO;
 }
 
 - (void)_send:(NvInteractionEvent)kind {
   const NSPoint cursor = NSEvent.mouseLocation;
   const bool hits = kind == NV_INTERACTION_EVENT_POINTER_MOVE || kind == NV_INTERACTION_EVENT_POINTER_UP;
+  if (hits && !_scrubEngaged) {
+    const double dx = cursor.x - _scrubOrigin.x, dy = cursor.y - _scrubOrigin.y;
+    if (dx * dx + dy * dy >= static_cast<double>(nv::apple::kScrubSlopPx * nv::apple::kScrubSlopPx)) _scrubEngaged = YES;
+  }
+  BOOL nativeCommitted = NO;
+  if (_driveControlAtScreenPoint != nil) {
+    if (kind == NV_INTERACTION_EVENT_POINTER_CANCEL) (void)_driveControlAtScreenPoint(cursor, kind);
+    else if (hits && _scrubEngaged) nativeCommitted = _driveControlAtScreenPoint(cursor, kind);
+  }
   (void)[_host dispatchScrub:kind
-                      nodeId:hits ? _nodeAtScreenPoint(cursor) : 0u
+                      nodeId:(hits && !nativeCommitted) ? _nodeAtScreenPoint(cursor) : 0u
                        point:cursor
                    pointerId:1u
                  pointerType:NV_POINTER_TYPE_MOUSE

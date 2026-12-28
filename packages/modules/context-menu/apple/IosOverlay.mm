@@ -136,33 +136,6 @@ void uikit_animate_accessories_in(const std::vector<MountedUiViewRecord> &mounte
   }
 }
 
-void uikit_animate_accessories_out(const std::vector<MountedUiViewRecord> &mounted,
-                                   id<UIContextMenuInteractionAnimating> _Nullable animator,
-                                   BOOL (^isValid)(void)) {
-  if (animator == nil) return;
-  NSMutableArray<UIView *> *animatedSlots = [NSMutableArray array];
-  std::vector<CGAffineTransform> targetTransforms;
-  for (const auto &rec : mounted) {
-    UIView *slot = rec.slot_view;
-    if (slot == nil) continue;
-    if (rec.accessory.transition == AccessoryTransition::None) {
-      slot.alpha = 0.0;
-    } else {
-      [animatedSlots addObject:slot];
-      targetTransforms.push_back(uikit_accessory_hidden_transform(rec.accessory.transition, rec.resolved_visual_edge));
-    }
-  }
-  if (animatedSlots.count == 0u) return;
-  [animator addAnimations:^{
-    if (!isValid()) return;
-    for (NSUInteger i = 0u; i < animatedSlots.count && i < targetTransforms.size(); ++i) {
-      UIView *slot = animatedSlots[i];
-      slot.alpha = 0.0;
-      slot.transform = targetTransforms[i];
-    }
-  }];
-}
-
 CGSize uikit_resolve_preview_preferred_size(const PreviewConfig &pv, UIView *src, UIView *_Nullable anchor) {
   CGFloat w = pv.width > 0.0f ? static_cast<CGFloat>(pv.width) : src.bounds.size.width;
   CGFloat h = pv.height > 0.0f ? static_cast<CGFloat>(pv.height) : src.bounds.size.height;
@@ -514,7 +487,9 @@ void layout_uikit_mounted_accessories(std::vector<MountedUiViewRecord> &mounted,
 
 @end
 
-@implementation NvIOSContextMenuPreviewController
+@implementation NvIOSContextMenuPreviewController {
+  BOOL _hasAppeared;
+}
 
 - (instancetype)initWithContentView:(UIView *)contentView
                       preferredSize:(CGSize)preferredSize
@@ -586,7 +561,15 @@ void layout_uikit_mounted_accessories(std::vector<MountedUiViewRecord> &mounted,
 
 - (void)viewDidAppear:(BOOL)animated {
   [super viewDidAppear:animated];
+  _hasAppeared = YES;
   if (self.onLayout != nil) self.onLayout();
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+  [super viewWillDisappear:animated];
+  if (_hasAppeared && (self.isBeingDismissed || self.isMovingFromParentViewController) && self.onWillDisappear != nil) {
+    self.onWillDisappear(self.transitionCoordinator);
+  }
 }
 
 @end

@@ -12,5 +12,5 @@ endif()
 nv_define_desktop_component_module(
   TARGET nv_context_menu_windows ALIAS nv::context_menu_windows TOOLKIT WINDOWS
   SOURCES Component.cpp Control.cpp LIBS nv::context_menu_cxx
-  WIN32_LIBS user32
+  WIN32_LIBS user32 comctl32
 )
