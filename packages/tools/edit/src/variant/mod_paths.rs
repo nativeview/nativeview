@@ -172,7 +172,7 @@ fn collect_use_imports_in(
             continue;
         }
         if lex.is_ident(i, "use") {
-            let is_pub = is_pub_before(lex, start, i);
+            let is_pub = crate::structure::is_pub_preceding(lex, start, i);
             let mut semi = i + 1;
             while semi < end && !lex.is_punct(semi, b';') {
                 semi = lex.step_over(semi);
@@ -198,33 +198,6 @@ fn collect_use_imports_in(
         }
     }
     (named, globs)
-}
-
-fn is_pub_before(lex: &Lex<'_>, bound: usize, use_tok: usize) -> bool {
-    if use_tok <= bound {
-        return false;
-    }
-    if lex.is_ident(use_tok - 1, "pub") {
-        return true;
-    }
-    if lex.is_punct(use_tok - 1, b')') {
-        let mut depth = 1usize;
-        let mut cur = use_tok - 1;
-        while cur > bound {
-            cur -= 1;
-            match lex.punct_byte(cur) {
-                Some(b')') => depth += 1,
-                Some(b'(') => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return cur > bound && lex.is_ident(cur - 1, "pub");
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    false
 }
 
 fn collect_use_tree(
