@@ -2,6 +2,7 @@ mod changes;
 mod component_inspect;
 mod edits;
 mod live;
+mod live_calls;
 mod project;
 mod random;
 mod read;

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use nativeview_view_syntax::Lex;
 
-use super::{collect_pat_ident_names, ComponentFn};
+use super::{ComponentFn, collect_pat_ident_names};
 
 /// Collects parameter and local binding names in `comp` whose declared type (or `&expr` shared
 /// borrow) is guaranteed `Copy`, so moving them into a closure never invalidates later uses.
@@ -87,7 +87,7 @@ pub(crate) fn known_copy_bindings(lex: &Lex<'_>, comp: &ComponentFn) -> BTreeSet
     out
 }
 
-fn is_known_copy_type(ty: &str) -> bool {
+pub(crate) fn is_known_copy_type(ty: &str) -> bool {
     let t = ty.trim();
     if t.is_empty() {
         return false;
@@ -103,14 +103,21 @@ fn is_known_copy_type(ty: &str) -> bool {
         };
         return !rest.starts_with("mut ") && !rest.starts_with("mut\t") && rest != "mut";
     }
-    if t.starts_with("*const") || t.starts_with("*mut") || t.starts_with("fn(") || t.starts_with("fn ") {
+    if t.starts_with("*const")
+        || t.starts_with("*mut")
+        || t.starts_with("fn(")
+        || t.starts_with("fn ")
+    {
         return true;
     }
     if t == "()" {
         return true;
     }
     if let Some(inner) = t.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
-        return !inner.is_empty() && split_top_level_commas(inner).iter().all(|p| is_known_copy_type(p));
+        return !inner.is_empty()
+            && split_top_level_commas(inner)
+                .iter()
+                .all(|p| is_known_copy_type(p));
     }
     if let Some(inner) = t
         .strip_prefix("Option<")
@@ -225,7 +232,9 @@ fn unwrap_string_literal(raw: &str) -> Option<&str> {
         let end_delim_len = 1 + hashes;
         if body.len() >= end_delim_len
             && body.as_bytes()[body.len() - end_delim_len] == b'"'
-            && body.as_bytes()[body.len() - hashes..].iter().all(|&b| b == b'#')
+            && body.as_bytes()[body.len() - hashes..]
+                .iter()
+                .all(|&b| b == b'#')
         {
             return Some(&body[..body.len() - end_delim_len]);
         }

@@ -49,25 +49,26 @@ mod project;
 mod read;
 mod rollback;
 mod signature;
-mod structure;
 mod source;
+mod structure;
 #[cfg(test)]
 mod tests;
 mod variant;
 
 pub use change::{Change, Hunk, Patch};
 pub use document::Document;
-pub use edit::{made_by_position, Edit, EditError, Input};
-pub use live::{live_edits, LiveEdit, NeedsBuild};
+pub use edit::{Edit, EditError, Input, made_by_position};
+pub use live::{LiveEdit, NeedsBuild, live_edits, live_edits_with_elements};
 pub use project::{DiskOp, Project, RollbackOutcome, StepId, StepOp};
-pub use read::{read, Asked, Code, Value};
+pub use read::{Asked, Code, Value, read};
+pub use signature::{Param, component, is_literal, params};
 pub use structure::{
-    compute_place_moves, ElementId, ElementMap, MovedRange, ParsedSite, PlaceMove, TreeNode,
-    TreeNodeId, ViewForest, ViewNodeKind,
+    ElementId, ElementMap, MovedRange, ParsedSite, PlaceMove, Placement, StructuralApplied,
+    StructuralEdit, TreeNode, TreeNodeId, ViewForest, ViewNodeKind, compute_place_moves,
+    plan_extract_component, plan_insert, plan_move, plan_remove, plan_unwrap, plan_wrap,
 };
-pub use signature::{component, is_literal, params, Param};
 pub use variant::{
-    component_has_recipe, enclosing_component, shared_styles, ComponentAxisSummary,
-    ComponentPropSummary, ComponentRecipeSummary, ComponentSummary, ComponentUseSummary,
-    SharedStyle, VariantAdded,
+    ComponentAxisSummary, ComponentPropSummary, ComponentRecipeSummary, ComponentSummary,
+    ComponentUseSummary, SharedStyle, VariantAdded, component_has_recipe, enclosing_component,
+    shared_styles,
 };

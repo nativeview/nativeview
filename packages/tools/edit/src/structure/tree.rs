@@ -309,7 +309,7 @@ fn describe_node(
 ) {
     match node {
         ViewNode::Element(el) => {
-            let tag = format_tag(el);
+            let tag = format_tag(lex, el);
             let test_id = extract_test_id(el, lex);
             let static_text = extract_static_text(el, lex);
             let norm_args = el
@@ -400,7 +400,7 @@ fn describe_node(
     }
 }
 
-fn format_tag(el: &ElementNode) -> String {
+fn format_tag(lex: &Lex<'_>, el: &ElementNode) -> String {
     let mut out = String::new();
     if el.leading_colon {
         out.push_str("::");
@@ -408,7 +408,7 @@ fn format_tag(el: &ElementNode) -> String {
     out.push_str(&el.path_segments.join("::"));
     if let Some(ref g) = el.generics {
         out.push_str("::");
-        out.push_str(&g.raw);
+        out.push_str(&normalize_tokens_in_span(lex, g.span));
     }
     out
 }

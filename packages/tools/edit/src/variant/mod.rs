@@ -6,7 +6,7 @@
 
 mod closures;
 mod component;
-mod copy_analysis;
+pub(crate) mod copy_analysis;
 mod derive;
 mod enum_match;
 mod enum_resolve;
@@ -14,7 +14,7 @@ mod extend;
 mod imports;
 mod inspect;
 mod match_pats;
-mod mod_paths;
+pub(crate) mod mod_paths;
 mod props_wire;
 mod recipe_parse;
 mod tw_import;
@@ -22,15 +22,15 @@ mod tw_import;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use nativeview_view_syntax::{is_rust_keyword, LexTables, SyntaxError};
+use nativeview_view_syntax::{LexTables, SyntaxError, is_rust_keyword};
 
-use crate::change::{display_position, Change, Patch};
+use crate::change::{Change, Patch, display_position};
 use crate::edit::EditError;
 use crate::project::{DiskOp, Project, StepId, StepOp};
 
 pub(crate) use component::{
-    collect_pat_ident_names, component_bound_names, declared_type_names, find_all_components,
-    insert_variant_prop_change, locate_component, ComponentFn,
+    ComponentFn, collect_pat_ident_names, component_bound_names, declared_type_names,
+    find_all_components, insert_variant_prop_change, locate_component,
 };
 pub(crate) use extend::recipe_arm_at;
 pub use inspect::{
@@ -87,14 +87,18 @@ pub(crate) fn validate_variant_name(name: &str) -> Result<(), EditError> {
         )));
     }
     let mut chars = name.chars();
-    let first = chars.next().unwrap();
+    let Some(first) = chars.next() else {
+        return Err(EditError::Variant("variant name cannot be empty".into()));
+    };
     if !first.is_ascii_uppercase() || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err(EditError::Variant(format!(
             "variant name must be a PascalCase Rust identifier (e.g. `Compact`), got `{name}`"
         )));
     }
     if syn::parse_str::<syn::Ident>(name).is_err() {
-        return Err(EditError::Variant(format!("`{name}` is not a valid Rust identifier")));
+        return Err(EditError::Variant(format!(
+            "`{name}` is not a valid Rust identifier"
+        )));
     }
     Ok(())
 }
@@ -112,19 +116,29 @@ pub fn enclosing_component(text: &str, offset: usize) -> Option<usize> {
 /// Returns `true` if the `#[component]` at `(def_path, def_offset)` directly uses a tracked
 /// `recipe!` definition in `project`.
 pub fn component_has_recipe(project: &Project, def_path: &Path, def_offset: usize) -> bool {
-    let Some(doc) = project.document(def_path) else { return false };
-    let Ok(tables) = LexTables::tokenize(doc.text()) else { return false };
+    let Some(doc) = project.document(def_path) else {
+        return false;
+    };
+    let Ok(tables) = LexTables::tokenize(doc.text()) else {
+        return false;
+    };
     let lex = tables.lex(doc.text());
-    let Ok(comp) = locate_component(&lex, def_offset) else { return false };
+    let Ok(comp) = locate_component(&lex, def_offset) else {
+        return false;
+    };
     extend::find_component_recipe(project, def_path, &lex, &comp).is_some()
 }
 
 /// Returns style expressions in the `#[component]` at `def_offset` that remain shared across
 /// variants (`TypedStyle` chains, helper functions, `const` styles, dynamic `style:` / `class:`).
 pub fn shared_styles(text: &str, def_offset: usize) -> Vec<SharedStyle> {
-    let Ok(tables) = LexTables::tokenize(text) else { return Vec::new() };
+    let Ok(tables) = LexTables::tokenize(text) else {
+        return Vec::new();
+    };
     let lex = tables.lex(text);
-    let Some(comp) = locate_component(&lex, def_offset).ok() else { return Vec::new() };
+    let Some(comp) = locate_component(&lex, def_offset).ok() else {
+        return Vec::new();
+    };
     derive::collect_shared_styles(&lex, &comp)
 }
 
@@ -147,8 +161,8 @@ impl Project {
             .document(def_path)
             .ok_or_else(|| EditError::MissingFile(def_path.to_path_buf()))?;
         let def_text = def_doc.text().to_owned();
-        let tables =
-            LexTables::tokenize(&def_text).map_err(|e| EditError::Syntax(SyntaxError::from(e).to_string()))?;
+        let tables = LexTables::tokenize(&def_text)
+            .map_err(|e| EditError::Syntax(SyntaxError::from(e).to_string()))?;
         let lex = tables.lex(&def_text);
         let comp = locate_component(&lex, def_offset)?;
 
@@ -189,12 +203,29 @@ impl Project {
                     file_changes.entry(path).or_default().extend(changes);
                 }
                 let shared = derive::collect_shared_styles(&lex, &comp);
-                (plan.recipe, plan.axis, plan.prop_name, plan.enum_name, false, shared)
+                (
+                    plan.recipe,
+                    plan.axis,
+                    plan.prop_name,
+                    plan.enum_name,
+                    false,
+                    shared,
+                )
             } else {
                 let plan = derive::plan_first_variant(self, def_path, &lex, &comp, variant_name)?;
-                file_changes.entry(def_path.to_path_buf()).or_default().extend(plan.changes);
+                file_changes
+                    .entry(def_path.to_path_buf())
+                    .or_default()
+                    .extend(plan.changes);
                 let prop = plan.axis.clone();
-                (plan.recipe, plan.axis, Some(prop), plan.enum_name, true, plan.shared)
+                (
+                    plan.recipe,
+                    plan.axis,
+                    Some(prop),
+                    plan.enum_name,
+                    true,
+                    plan.shared,
+                )
             };
 
         let def_patch = file_changes
@@ -232,13 +263,24 @@ impl Project {
         let step_id = step_id
             .ok_or_else(|| EditError::Variant("variant edit produced no source changes".into()))?;
 
-        let post_def_text = self.document(def_path).map(|d| d.text()).unwrap_or(&def_text);
+        let post_def_text = self
+            .document(def_path)
+            .map(|d| d.text())
+            .unwrap_or(&def_text);
         let shared = shared_raw
             .into_iter()
             .map(|s| {
-                let mapped = def_patch.map(s.offset).unwrap_or(s.offset).min(post_def_text.len());
+                let mapped = def_patch
+                    .map(s.offset)
+                    .unwrap_or(s.offset)
+                    .min(post_def_text.len());
                 let (line, col) = display_position(post_def_text, mapped);
-                SharedStyle { offset: mapped, line, col, code: s.code }
+                SharedStyle {
+                    offset: mapped,
+                    line,
+                    col,
+                    code: s.code,
+                }
             })
             .collect();
 
@@ -260,7 +302,10 @@ impl Project {
 pub(crate) fn line_indent(src: &str, offset: usize) -> &str {
     let ls = src[..offset].rfind('\n').map_or(0, |i| i + 1);
     let rest = &src[ls..];
-    let n = rest.bytes().take_while(|b| *b == b' ' || *b == b'\t').count();
+    let n = rest
+        .bytes()
+        .take_while(|b| *b == b' ' || *b == b'\t')
+        .count();
     &rest[..n]
 }
 

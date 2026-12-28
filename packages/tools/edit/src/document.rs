@@ -6,7 +6,11 @@ use nativeview_view_syntax::ByteSpan;
 
 use crate::change::{Patch, display_col_offset, display_position};
 use crate::edit::{Edit, EditError, patch};
-use crate::structure::{ElementId, ElementMap, MovedRange, PlaceMove, compute_place_moves};
+use crate::live::{LiveEdit, NeedsBuild, live_edits_with_elements};
+use crate::structure::{
+    ElementId, ElementMap, MovedRange, PlaceMove, Placement, StructuralEdit, compute_place_moves,
+    plan_extract_component, plan_insert, plan_move, plan_remove, plan_unwrap, plan_wrap,
+};
 
 #[derive(Debug, Clone)]
 struct PendingElementStep {
@@ -396,6 +400,92 @@ impl Document {
                 build.since.push(patch.clone());
             }
         }
+    }
+
+    /// Computes live edits (value edits + Tier-1 `Code::Template` structural diffs) from build
+    /// `id` to `self.text()` using the tracked [`ElementMap`]s for exact duplicate-sibling
+    /// identity matching. Returns `None` if build `id` is unknown.
+    pub fn live_edits_since(&self, id: u64) -> Option<Result<Vec<LiveEdit>, NeedsBuild>> {
+        let build = self.builds.iter().find(|b| b.id == id)?;
+        Some(live_edits_with_elements(
+            &build.text,
+            &self.text,
+            build.elements.get(),
+            self.elements(),
+        ))
+    }
+
+    /// Applies an already-planned [`StructuralEdit`] to this document, preserving exact
+    /// [`ElementId`]s through `edit.moves`.
+    pub fn apply_structural(&mut self, edit: &StructuralEdit) {
+        self.apply_with_moves(&edit.patch, &edit.moves);
+    }
+
+    /// Plans and applies structural `Insert` on this document.
+    pub fn insert_node(
+        &mut self,
+        target_offset: usize,
+        placement: Placement,
+        tag: &str,
+        props: &[(String, String)],
+        text: Option<&str>,
+    ) -> Result<StructuralEdit, EditError> {
+        let edit = plan_insert(&self.text, target_offset, placement, tag, props, text)?;
+        self.apply_structural(&edit);
+        Ok(edit)
+    }
+
+    /// Plans and applies structural `Remove` on this document.
+    pub fn remove_node(&mut self, target_offset: usize) -> Result<StructuralEdit, EditError> {
+        let edit = plan_remove(&self.text, target_offset)?;
+        self.apply_structural(&edit);
+        Ok(edit)
+    }
+
+    /// Plans and applies structural `Move` on this document.
+    pub fn move_node(
+        &mut self,
+        source_offset: usize,
+        dest_offset: usize,
+        placement: Placement,
+    ) -> Result<StructuralEdit, EditError> {
+        let edit = plan_move(&self.text, source_offset, dest_offset, placement)?;
+        self.apply_structural(&edit);
+        Ok(edit)
+    }
+
+    /// Plans and applies structural `Wrap` on this document.
+    pub fn wrap_node(
+        &mut self,
+        target_offset: usize,
+        tag: &str,
+        props: &[(String, String)],
+    ) -> Result<StructuralEdit, EditError> {
+        let edit = plan_wrap(&self.text, target_offset, tag, props)?;
+        self.apply_structural(&edit);
+        Ok(edit)
+    }
+
+    /// Plans and applies structural `Unwrap` on this document.
+    pub fn unwrap_node(
+        &mut self,
+        target_offset: usize,
+        force: bool,
+    ) -> Result<StructuralEdit, EditError> {
+        let edit = plan_unwrap(&self.text, target_offset, force)?;
+        self.apply_structural(&edit);
+        Ok(edit)
+    }
+
+    /// Plans and applies structural `ExtractComponent` on this document.
+    pub fn extract_component(
+        &mut self,
+        target_offset: usize,
+        name: &str,
+    ) -> Result<StructuralEdit, EditError> {
+        let edit = plan_extract_component(&self.text, target_offset, name)?;
+        self.apply_structural(&edit);
+        Ok(edit)
     }
 
     /// Changes the thing at `offset`, and returns the changed bytes. `required` names the inputs

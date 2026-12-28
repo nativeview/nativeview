@@ -5,13 +5,13 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use nativeview_view_syntax::{
-    analyze_unescaped_template, parse_arg, InterpPart, InterpSlotKind, LexTables, StringAnalysis,
-    SyntaxError, ViewArg,
+    InterpPart, InterpSlotKind, LexTables, StringAnalysis, SyntaxError, ViewArg,
+    analyze_unescaped_template, parse_arg,
 };
 
-use crate::change::{join_touching, Change, Patch};
+use crate::change::{Change, Patch, join_touching};
 use crate::literal;
-use crate::source::{first_line, is_named, Source};
+use crate::source::{Source, first_line, is_named};
 
 /// A change of the thing at a place in the source.
 ///
@@ -86,6 +86,9 @@ pub enum EditError {
     InvalidPatch(PathBuf),
     /// A variant could not be derived or added for the target component.
     Variant(String),
+    /// A structural view edit (`Insert`, `Remove`, `Move`, `Wrap`, `Unwrap`, `ExtractComponent`)
+    /// could not be performed cleanly.
+    Structure(String),
 }
 
 impl fmt::Display for EditError {
@@ -93,15 +96,21 @@ impl fmt::Display for EditError {
         match self {
             Self::Syntax(why) => write!(f, "the file cannot be read: {why}"),
             Self::NoCode => f.write_str("there is nothing to edit at this place"),
-            Self::NotLiteral(code) => write!(f, "`{code}` is calculated, so it has to be changed in the code"),
+            Self::NotLiteral(code) => write!(
+                f,
+                "`{code}` is calculated, so it has to be changed in the code"
+            ),
             Self::NoClass(class) => write!(f, "there is no class `{class}` at this place"),
             Self::BadClass(class) => write!(f, "`{class}` is not one class"),
             Self::NoInput(name) => write!(f, "`{name}` is not given at this place"),
             Self::BadValue(value) => write!(f, "`{value}` is not one value"),
             Self::MissingFile(path) => write!(f, "`{}` is not in the project", path.display()),
-            Self::FileExists(path) => write!(f, "`{}` already exists in the project", path.display()),
+            Self::FileExists(path) => {
+                write!(f, "`{}` already exists in the project", path.display())
+            }
             Self::InvalidPatch(path) => write!(f, "the patch does not fit `{}`", path.display()),
             Self::Variant(why) => f.write_str(why),
+            Self::Structure(why) => f.write_str(why),
         }
     }
 }
@@ -111,16 +120,30 @@ impl std::error::Error for EditError {}
 /// The bytes that `edit` changes at `offset` of `text`.
 ///
 /// `required` names the inputs of the component at the place that `new` takes by position.
-pub(crate) fn patch(text: &str, offset: usize, required: &[String], edit: &Edit) -> Result<Patch, EditError> {
-    let tables = LexTables::tokenize(text).map_err(|e| EditError::Syntax(SyntaxError::from(e).to_string()))?;
+pub(crate) fn patch(
+    text: &str,
+    offset: usize,
+    required: &[String],
+    edit: &Edit,
+) -> Result<Patch, EditError> {
+    let tables = LexTables::tokenize(text)
+        .map_err(|e| EditError::Syntax(SyntaxError::from(e).to_string()))?;
     let source = Source::new(tables.lex(text));
-    let at = source.lex.tokens.binary_search_by_key(&offset, |t| t.start).map_err(|_| EditError::NoCode)?;
+    let at = source
+        .lex
+        .tokens
+        .binary_search_by_key(&offset, |t| t.start)
+        .map_err(|_| EditError::NoCode)?;
     let mut changes = match edit {
         Edit::Classes { remove, add } => classes(&source, source.string(at)?, remove, add)?,
         Edit::Text(text) => source.write_text(source.string(at)?, text),
         Edit::Type { input, text } => {
-            let (_, span) = source.value(at, input.as_deref(), required).ok_or(EditError::NoCode)?;
-            source.shown(span).ok_or_else(|| EditError::NotLiteral(first_line(span.slice(source.src()))))?;
+            let (_, span) = source
+                .value(at, input.as_deref(), required)
+                .ok_or(EditError::NoCode)?;
+            source
+                .shown(span)
+                .ok_or_else(|| EditError::NotLiteral(first_line(span.slice(source.src()))))?;
             match source.string_in(span) {
                 Ok(token) if source.has_expressions(span) => {
                     check_template(text)?;
@@ -153,7 +176,11 @@ pub(crate) fn patch(text: &str, offset: usize, required: &[String], edit: &Edit)
 pub fn made_by_position(text: &str, offset: usize, input: &str) -> Option<String> {
     let tables = LexTables::tokenize(text).ok()?;
     let source = Source::new(tables.lex(text));
-    let at = source.lex.tokens.binary_search_by_key(&offset, |t| t.start).ok()?;
+    let at = source
+        .lex
+        .tokens
+        .binary_search_by_key(&offset, |t| t.start)
+        .ok()?;
     let call = source.call(at).ok()?;
     let is_positional = |arg: &ViewArg| matches!(arg, ViewArg::Positional { .. });
     if !call.args.iter().flatten().any(is_positional) {
@@ -162,7 +189,13 @@ pub fn made_by_position(text: &str, offset: usize, input: &str) -> Option<String
     let name = match source.element(call.path_span) {
         Some(element) if source.named(element, input).is_some() => return None,
         Some(_) => call.path_segments.last(),
-        None if source.chain(source.end(&call)).iter().any(|m| is_named(&m.call, input)) => return None,
+        None if source
+            .chain(source.end(&call))
+            .iter()
+            .any(|m| is_named(&m.call, input)) =>
+        {
+            return None;
+        }
         None => match call.path_segments.as_slice() {
             [.., name, new] if new == "new" => Some(name),
             _ => None,
@@ -177,7 +210,7 @@ fn is_expression(code: &str) -> bool {
 }
 
 /// `value` has to be one expression, whatever stands behind it.
-fn check_value(value: &str) -> Result<(), EditError> {
+pub(crate) fn check_value(value: &str) -> Result<(), EditError> {
     let is_one = || {
         if !is_expression(value) {
             return None;
@@ -194,7 +227,8 @@ fn check_value(value: &str) -> Result<(), EditError> {
         }
         // `view!` has to find the same end.
         let arg = parse_arg(&lex, 0).ok()?;
-        let is_whole = arg.attrs().is_empty() && arg.value().span.end == end && value[end..].trim().is_empty();
+        let is_whole =
+            arg.attrs().is_empty() && arg.value().span.end == end && value[end..].trim().is_empty();
         (is_whole && matches!(arg, ViewArg::Positional { .. })).then_some(())
     };
     is_one().ok_or_else(|| EditError::BadValue(value.to_owned()))
@@ -204,7 +238,9 @@ fn check_value(value: &str) -> Result<(), EditError> {
 fn check_template(text: &str) -> Result<(), EditError> {
     let is_valid = |part: &InterpPart| match part {
         InterpPart::Literal(_) => true,
-        InterpPart::Expr(slot) => slot.kind != InterpSlotKind::Positional && is_expression(&slot.expr),
+        InterpPart::Expr(slot) => {
+            slot.kind != InterpSlotKind::Positional && is_expression(&slot.expr)
+        }
     };
     match analyze_unescaped_template(text) {
         Ok(StringAnalysis::Static(_)) => Ok(()),
@@ -214,9 +250,18 @@ fn check_template(text: &str) -> Result<(), EditError> {
 }
 
 /// Swaps, removes and adds classes in the string `token`.
-fn classes(source: &Source<'_>, token: usize, remove: &[String], add: &[String]) -> Result<Vec<Change>, EditError> {
+fn classes(
+    source: &Source<'_>,
+    token: usize,
+    remove: &[String],
+    add: &[String],
+) -> Result<Vec<Change>, EditError> {
     for class in add {
-        if class.is_empty() || class.contains(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '{' | '}')) {
+        if class.is_empty()
+            || class.contains(|c: char| {
+                c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '{' | '}')
+            })
+        {
             return Err(EditError::BadClass(class.clone()));
         }
     }
@@ -230,11 +275,16 @@ fn classes(source: &Source<'_>, token: usize, remove: &[String], add: &[String])
     let mut found: Vec<usize> = Vec::new();
     for class in remove {
         // A class that is there twice counts where it wins: the last time.
-        let word = (0..words.len()).rev().find(|i| words[*i].text == *class && !found.contains(i));
+        let word = (0..words.len())
+            .rev()
+            .find(|i| words[*i].text == *class && !found.contains(i));
         found.push(word.ok_or_else(|| EditError::NoClass(class.clone()))?);
     }
-    let mut changes: Vec<Change> =
-        found.iter().zip(add).map(|(&word, class)| Change::new(at(words[word].range.clone()), class)).collect();
+    let mut changes: Vec<Change> = found
+        .iter()
+        .zip(add)
+        .map(|(&word, class)| Change::new(at(words[word].range.clone()), class))
+        .collect();
     let mut gone = found.split_off(add.len().min(found.len()));
     gone.sort_unstable();
     let inside = literal::content(literal);
@@ -250,7 +300,9 @@ fn classes(source: &Source<'_>, token: usize, remove: &[String], add: &[String])
     }
     let new = add[remove.len().min(add.len())..].join(" ");
     if !new.is_empty() {
-        let (end, gap) = words.last().map_or((inside.start, ""), |last| (last.range.end, " "));
+        let (end, gap) = words
+            .last()
+            .map_or((inside.start, ""), |last| (last.range.end, " "));
         changes.push(Change::new(at(end..end), format!("{gap}{new}")));
     }
     Ok(join_touching(changes))
