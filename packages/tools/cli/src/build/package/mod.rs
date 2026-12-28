@@ -8,6 +8,7 @@ pub(crate) mod archive;
 pub(crate) mod delta;
 pub(crate) mod inventory;
 pub(crate) mod ios;
+pub(crate) mod ios_cloud_archive;
 pub(crate) mod linux;
 pub(crate) mod macos;
 pub(crate) mod macos_universal;

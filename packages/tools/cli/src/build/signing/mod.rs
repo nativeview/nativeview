@@ -270,6 +270,64 @@ pub(crate) fn find_tool_on_path(program: &str) -> Option<PathBuf> {
     None
 }
 
+fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    !n.is_empty() && h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
+fn format_command_failure_detail(stdout: &str, stderr: &str) -> String {
+    let out = stdout.trim();
+    let err = stderr.trim();
+    match (out.is_empty(), err.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => out.to_owned(),
+        (true, false) => err.to_owned(),
+        (false, false) => {
+            // Keep stderr plus diagnostic lines and the tail of stdout so tools like
+            // `xcodebuild` (which emit compiler/linker/signing errors on stdout and only
+            // a summary on stderr) never lose their actual failure reason.
+            const MAX_DIAGNOSTIC_LINES: usize = 60;
+            const MAX_TAIL_LINES: usize = 80;
+            let lines: Vec<&str> = out.lines().collect();
+            let diag: Vec<&str> = lines
+                .iter()
+                .copied()
+                .filter(|line| {
+                    [
+                        "error:",
+                        "fatal error:",
+                        "undefined symbol",
+                        "duplicate symbol",
+                        "ld:",
+                        "provisioning",
+                        "code sign",
+                        "signing for ",
+                        "failed with exit code",
+                    ]
+                    .iter()
+                    .any(|needle| contains_ascii_ci(line, needle))
+                })
+                .collect();
+            let tail_start = lines.len().saturating_sub(MAX_TAIL_LINES);
+            let mut detail = String::from(err);
+            if !diag.is_empty() {
+                detail.push_str("\n--- stdout diagnostics ---\n");
+                for line in diag.iter().take(MAX_DIAGNOSTIC_LINES) {
+                    detail.push_str(line);
+                    detail.push('\n');
+                }
+            }
+            detail.push_str("\n--- stdout tail ---\n");
+            for line in &lines[tail_start..] {
+                detail.push_str(line);
+                detail.push('\n');
+            }
+            detail.trim_end().to_owned()
+        }
+    }
+}
+
 /// Executes a [`ResolvedCommand`], attaching secret env vars and optional stdin secret, and
 /// reporting only the redacted command line on failure.
 pub(crate) fn run_resolved_command(
@@ -307,7 +365,7 @@ pub(crate) fn run_resolved_command(
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let detail = if !stderr.trim().is_empty() { stderr.trim() } else { stdout.trim() };
+        let detail = format_command_failure_detail(&stdout, &stderr);
         let redacted = spec.format_redacted();
         return Err(if detail.is_empty() {
             format!("`{redacted}` failed with {}", output.status)
@@ -316,4 +374,27 @@ pub(crate) fn run_resolved_command(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod failure_detail_tests {
+    use super::format_command_failure_detail;
+
+    #[test]
+    fn preserves_stdout_diagnostics_when_stderr_is_non_empty() {
+        let stdout = "Build settings...\nld: Undefined symbols for architecture arm64:\n  \"_foo\", referenced from:\nerror: linker command failed with exit code 1\n";
+        let stderr = "** ARCHIVE FAILED **\n";
+        let detail = format_command_failure_detail(stdout, stderr);
+        assert!(detail.contains("** ARCHIVE FAILED **"), "{detail}");
+        assert!(detail.contains("stdout diagnostics"), "{detail}");
+        assert!(detail.contains("Undefined symbols"), "{detail}");
+        assert!(detail.contains("linker command failed"), "{detail}");
+    }
+
+    #[test]
+    fn falls_back_cleanly_when_either_stream_is_empty() {
+        assert_eq!(format_command_failure_detail("", ""), "");
+        assert_eq!(format_command_failure_detail("only out\n", "  "), "only out");
+        assert_eq!(format_command_failure_detail(" ", "only err\n"), "only err");
+    }
 }

@@ -293,8 +293,22 @@ fn ios_mobileprovision_export_options_commands_and_manifest_recording() {
         &auto_opts,
     )
     .format_redacted();
-    assert!(arch_str.contains("-allowProvisioningUpdates") && arch_str.contains("-authenticationKeyID KEY999"));
+    assert!(arch_str.contains("CODE_SIGNING_ALLOWED=NO"));
+    assert!(!arch_str.contains("-allowProvisioningUpdates"));
     assert!(!arch_str.contains("SKIP_INSTALL=NO"), "embedded/main archive must not override SKIP_INSTALL: {arch_str}");
+
+    let local_auto_opts = IosArchiveSigningOptions { asc_auth_key: None, ..auto_opts.clone() };
+    let local_arch_str = build_ios_archive_command(
+        Path::new("/out/Demo.xcodeproj"),
+        "Demo",
+        "Release",
+        Some(Path::new("/out/DerivedData")),
+        Path::new("/out/Demo.xcarchive"),
+        &local_auto_opts,
+    )
+    .format_redacted();
+    assert!(local_arch_str.contains("-allowProvisioningUpdates"));
+    assert!(!local_arch_str.contains("CODE_SIGNING_ALLOWED=NO"));
 
     let embedded_clip_str = build_ios_archive_command_for(
         Path::new("/out/Demo.xcodeproj"),
@@ -331,7 +345,12 @@ fn ios_mobileprovision_export_options_commands_and_manifest_recording() {
         &auto_opts,
     )
     .format_redacted();
-    assert!(exp_str.contains("-exportArchive") && exp_str.contains("-exportPath /out/export"));
+    assert!(
+        exp_str.contains("-exportArchive")
+            && exp_str.contains("-exportPath /out/export")
+            && exp_str.contains("-allowProvisioningUpdates")
+            && exp_str.contains("-authenticationKeyID KEY999")
+    );
 
     let manual_opts = IosArchiveSigningOptions {
         provisioning_profile_specifier: Some("PROF-UUID".to_owned()),
