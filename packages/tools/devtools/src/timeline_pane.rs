@@ -1,12 +1,17 @@
 //! Animation scrubber, playback speed controls, and recomposition flush timeline pane.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_engine::devtools::{ActiveAnimationInfo, FlushTraceWire, TimelineSnapshot};
+use nativeview_engine::devtools::{
+    ActiveAnimationInfo, FlushTraceWire, TimelineSnapshot, TreeSnapshot,
+};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{CursorKind, FlexWrap, Overflow};
 use nativeview_view::{IntoAnyView, Match, Node, Show, Text, View};
 
 use crate::palette::DevToolsPalette;
+use crate::perf::memory::memory_section_view;
+use crate::perf::waterfall::waterfall_section_view;
+use crate::perf::PerfMemorySnapshot;
 use crate::state::DevToolsState;
 use crate::MONO_FONT;
 
@@ -41,9 +46,29 @@ pub(crate) fn timeline_pane_view(
                 .bg(p.bg)
         })
         .child(Match::new(
-            move || s_tl.timeline.get(),
-            move |tl: &TimelineSnapshot| {
-                timeline_body_view(state.clone(), pal, tl.clone()).into_any_view()
+            move || {
+                (
+                    s_tl.timeline.get(),
+                    s_tl.perf.get(),
+                    s_tl.selected_frame.get(),
+                    s_tl.tree.get(),
+                )
+            },
+            move |(tl, perf, sel_frame, tree): &(
+                TimelineSnapshot,
+                PerfMemorySnapshot,
+                Option<u64>,
+                Option<TreeSnapshot>,
+            )| {
+                timeline_body_view(
+                    state.clone(),
+                    pal,
+                    tl.clone(),
+                    perf.clone(),
+                    *sel_frame,
+                    tree.clone(),
+                )
+                .into_any_view()
             },
         ))
 }
@@ -52,6 +77,9 @@ fn timeline_body_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
     state: DevToolsState,
     pal: P,
     tl: TimelineSnapshot,
+    perf: PerfMemorySnapshot,
+    selected_frame: Option<u64>,
+    tree: Option<TreeSnapshot>,
 ) -> impl View + use<P> {
     let tc = tl.time_control;
     let s_pause = state.clone();
@@ -247,6 +275,18 @@ fn timeline_body_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
 
     Node::new()
         .style(TypedStyle::new().flex_col().gap(8.0))
+        .child(waterfall_section_view(
+            state.clone(),
+            pal,
+            &perf,
+            selected_frame,
+        ))
+        .child(memory_section_view(
+            state,
+            pal,
+            perf.atlas.as_ref(),
+            tree.as_ref(),
+        ))
         .child(controls)
         .child(anim_card)
         .child(flushes_card)

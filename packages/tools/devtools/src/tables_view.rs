@@ -3,23 +3,51 @@
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_engine::devtools::{WireFieldSnapshot, WireTableSnapshot, WireValue};
+use nativeview_reactive::untrack;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{CursorKind, FlexWrap};
 use nativeview_view::{AnyView, IntoAnyView, Node, Show, Text, View};
 
+use crate::inspector::tokens::match_field_token;
 use crate::palette::DevToolsPalette;
 use crate::source::link::place_link;
 use crate::state::DevToolsState;
 use crate::MONO_FONT;
 
 /// Renders one `WireTableSnapshot` card (`nv.layout`, `nv.visual`, `nv.text`, etc.) with all of
-/// its interactive field rows.
+/// its interactive field rows matching `filter_needle`. Returns `None` when filtered out.
 pub(crate) fn table_card_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
     state: DevToolsState,
     pal: P,
     table: WireTableSnapshot,
     overridden: &[(u64, String)],
-) -> impl View + use<P> {
+    filter_needle: &str,
+) -> Option<impl View + use<P>> {
+    let dark = untrack(|| state.dark_mode.get());
+    let table_matches = filter_needle.is_empty()
+        || nativeview_abi::contains_ignore_ascii_case(&table.name, filter_needle);
+    let fields: Vec<WireFieldSnapshot> = if table_matches {
+        table.fields
+    } else {
+        table
+            .fields
+            .into_iter()
+            .filter(|f| {
+                nativeview_abi::contains_ignore_ascii_case(&f.name, filter_needle)
+                    || nativeview_abi::contains_ignore_ascii_case(
+                        &f.value.display_compact(),
+                        filter_needle,
+                    )
+                    || match_field_token(&table.name, &f.name, &f.value, dark).is_some_and(|m| {
+                        nativeview_abi::contains_ignore_ascii_case(m.token, filter_needle)
+                    })
+            })
+            .collect()
+    };
+    if !filter_needle.is_empty() && fields.is_empty() {
+        return None;
+    }
+
     let tkey = table.key;
     let tname = table.name.clone();
     let header_label = if table.inherited {
@@ -71,7 +99,7 @@ pub(crate) fn table_card_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
                 .child(Text(l))
         }));
 
-    for field in table.fields {
+    for field in fields {
         let is_overridden = overridden
             .iter()
             .any(|(k, f)| *k == tkey && f == &field.name);
@@ -81,9 +109,10 @@ pub(crate) fn table_card_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
             tname.clone(),
             field,
             is_overridden,
+            dark,
         ));
     }
-    card
+    Some(card)
 }
 
 fn field_row_view(
@@ -92,9 +121,11 @@ fn field_row_view(
     table_name: String,
     field: WireFieldSnapshot,
     is_overridden: bool,
+    dark: bool,
 ) -> AnyView {
     let fname = field.name.clone();
     let val_display = field.value.display_compact();
+    let matched_token = match_field_token(&table_name, &fname, &field.value, dark);
     let initial_edit = if matches!(field.value, WireValue::None) {
         String::new()
     } else {
@@ -257,6 +288,24 @@ fn field_row_view(
                     .border_color(p.border)
                     .bg(swatch)
             }));
+        }
+        if let Some(tok) = matched_token {
+            val_btn = val_btn.child(
+                Node::new()
+                    .test_id(format!("nv-dt-tok-badge-{table_name}.{fname}"))
+                    .style(move || {
+                        let p = pal();
+                        TypedStyle::new()
+                            .padding_xy(4.0, 1.0)
+                            .border_radius(3.0)
+                            .bg(p.component_bg)
+                            .font_family(MONO_FONT)
+                            .font_size(9.0)
+                            .font_weight(600)
+                            .text_color(p.component)
+                    })
+                    .child(Text(tok.token)),
+            );
         }
         val_btn = val_btn.child(
             Node::new()

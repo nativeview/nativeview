@@ -68,6 +68,8 @@ struct PeerSlot {
     tx: Sender<Vec<u8>>,
     /// `None` until the host says what it is.
     is_web: Option<bool>,
+    /// `true` when this peer identified as an external `"devtools"` observer client.
+    is_devtools: bool,
     /// Content hash of the bundle running on this peer (from `ClientHello`).
     bundle_hash: String,
     /// Running build generation of this peer (`reloaded_generation.max(1)` from `ClientHello`).
@@ -96,8 +98,15 @@ impl SharedHosts {
 impl Hosts {
     /// Tells a host that says what it is what the others show, and delivers any frames held
     /// while awaiting `ClientHello` using its reported `bundle_hash` and `reloaded_generation`.
-    fn welcome(&mut self, peer_id: u64, is_web: bool, bundle_hash: &str, reloaded_generation: u64) {
+    fn welcome(&mut self, peer_id: u64, client_kind: &str, bundle_hash: &str, reloaded_generation: u64) {
         let Some(peer) = self.peers.get_mut(&peer_id) else { return };
+        if client_kind == "devtools" {
+            peer.is_devtools = true;
+            peer.is_web = Some(false);
+            peer.held.clear();
+            return;
+        }
+        let is_web = client_kind == "web";
         peer.is_web = Some(is_web);
         peer.bundle_hash = bundle_hash.to_owned();
         peer.running_gen = reloaded_generation.max(1);
@@ -127,7 +136,11 @@ impl Hosts {
     /// buffers both for peers that have not yet identified themselves via `ClientHello`.
     fn send_dylib_reload_split(&mut self, native_bytes: &[u8], web: WebDylibReload) -> usize {
         let mut delivered = 0;
-        self.peers.retain(|_, peer| match peer.is_web {
+        self.peers.retain(|_, peer| {
+            if peer.is_devtools {
+                return true;
+            }
+            match peer.is_web {
             Some(false) => {
                 let sent = peer.tx.try_send(native_bytes.to_vec()).is_ok();
                 delivered += usize::from(sent);
@@ -148,6 +161,7 @@ impl Hosts {
                 });
                 true
             }
+        }
         });
         delivered
     }
@@ -157,6 +171,9 @@ impl Hosts {
     fn send(&mut self, bytes: &[u8], skip_web: bool) -> usize {
         let mut delivered = 0;
         self.peers.retain(|_, peer| {
+            if peer.is_devtools {
+                return true;
+            }
             if skip_web && peer.is_web != Some(false) {
                 if peer.is_web.is_none() {
                     peer.held.push(HeldFrame::NativeOnly(bytes.to_vec()));
@@ -414,6 +431,7 @@ fn run_ws_peer(
         PeerSlot {
             tx: out_tx,
             is_web: None,
+            is_devtools: false,
             bundle_hash: String::new(),
             running_gen: 1,
             held: Vec::new(),
@@ -458,7 +476,7 @@ fn run_ws_peer(
                         } => {
                             hosts.lock().welcome(
                                 peer_id,
-                                client_kind == "web",
+                                &client_kind,
                                 &bundle_hash,
                                 reloaded_generation,
                             );
@@ -535,12 +553,12 @@ mod tests {
         let (late_nat_tx, late_nat_rx) = bounded(8);
         let (late_web_tx, late_web_rx) = bounded(8);
 
-        hosts.peers.insert(1, PeerSlot { tx: nat_tx, is_web: Some(false), bundle_hash: String::new(), running_gen: 2, held: Vec::new() });
-        hosts.peers.insert(2, PeerSlot { tx: open_tab_tx, is_web: Some(true), bundle_hash: "hash-v1".into(), running_gen: 1, held: Vec::new() });
-        hosts.peers.insert(3, PeerSlot { tx: refreshed_tab_tx, is_web: Some(true), bundle_hash: "hash-v2".into(), running_gen: 1, held: Vec::new() });
-        hosts.peers.insert(4, PeerSlot { tx: unknown_tab_tx, is_web: Some(true), bundle_hash: "ancient".into(), running_gen: 1, held: Vec::new() });
-        hosts.peers.insert(5, PeerSlot { tx: late_nat_tx, is_web: None, bundle_hash: String::new(), running_gen: 1, held: Vec::new() });
-        hosts.peers.insert(6, PeerSlot { tx: late_web_tx, is_web: None, bundle_hash: String::new(), running_gen: 1, held: Vec::new() });
+        hosts.peers.insert(1, PeerSlot { tx: nat_tx, is_web: Some(false), is_devtools: false, bundle_hash: String::new(), running_gen: 2, held: Vec::new() });
+        hosts.peers.insert(2, PeerSlot { tx: open_tab_tx, is_web: Some(true), is_devtools: false, bundle_hash: "hash-v1".into(), running_gen: 1, held: Vec::new() });
+        hosts.peers.insert(3, PeerSlot { tx: refreshed_tab_tx, is_web: Some(true), is_devtools: false, bundle_hash: "hash-v2".into(), running_gen: 1, held: Vec::new() });
+        hosts.peers.insert(4, PeerSlot { tx: unknown_tab_tx, is_web: Some(true), is_devtools: false, bundle_hash: "ancient".into(), running_gen: 1, held: Vec::new() });
+        hosts.peers.insert(5, PeerSlot { tx: late_nat_tx, is_web: None, is_devtools: false, bundle_hash: String::new(), running_gen: 1, held: Vec::new() });
+        hosts.peers.insert(6, PeerSlot { tx: late_web_tx, is_web: None, is_devtools: false, bundle_hash: String::new(), running_gen: 1, held: Vec::new() });
 
         let mut remaps_by_hash = HashMap::new();
         remaps_by_hash.insert("hash-v1".to_owned(), vec![1, 1]);
@@ -573,8 +591,8 @@ mod tests {
         assert_eq!(decode(&unknown_tab_rx), (3, 0, Vec::new()));
 
         // Late ClientHello identifies native peer 5 and web peer 6 (reloaded into hash-v2 at gen 2).
-        hosts.welcome(5, false, "", 0);
-        hosts.welcome(6, true, "hash-v2", 2);
+        hosts.welcome(5, "native", "", 0);
+        hosts.welcome(6, "web", "hash-v2", 2);
         assert_eq!(decode(&late_nat_rx), (3, 2, vec![9, 9]));
         assert_eq!(decode(&late_web_rx), (3, 2, vec![2, 2]));
     }

@@ -113,11 +113,13 @@ pub(crate) fn run_debug_proxy(
     Ok(())
 }
 
-/// Spawns the detached Mode A `nv-devtools` desktop window targeting the running `nv dev` session.
+/// Spawns the detached Mode A `nv-devtools` desktop window targeting either a direct WebSocket
+/// endpoint (`ws_url`) or the running `nv dev` session via `nv debug proxy`.
 pub(crate) fn run_debug_ui(
     opts: &DebugOptions,
     repo_root: &Path,
     target_dir: &Path,
+    ws_url: Option<&str>,
     width: f32,
     height: f32,
 ) -> Result<(), String> {
@@ -125,8 +127,6 @@ pub(crate) fn run_debug_ui(
         .map_err(|e| format!("failed to locate current `nv` executable: {e}"))?;
 
     let mut ui_args: Vec<String> = vec![
-        "--nv-bin".to_owned(),
-        nv_exe.display().to_string(),
         "--timeout-ms".to_owned(),
         opts.timeout_ms.to_string(),
         "--width".to_owned(),
@@ -134,6 +134,13 @@ pub(crate) fn run_debug_ui(
         "--height".to_owned(),
         format!("{height:.0}"),
     ];
+    if let Some(ws) = ws_url {
+        ui_args.push("--ws".to_owned());
+        ui_args.push(ws.to_owned());
+    } else {
+        ui_args.push("--nv-bin".to_owned());
+        ui_args.push(nv_exe.display().to_string());
+    }
     if let Some(ref host) = opts.host {
         ui_args.push("--host".to_owned());
         ui_args.push(host.clone());

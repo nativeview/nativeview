@@ -1,17 +1,172 @@
 //! Searchable Elements & `#[component]` tree pane with collapsible subtrees, live hover sync,
 //! and bottom component/source breadcrumb bar.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_engine::devtools::TreeNodeInfo;
 use nativeview_reactive::{untrack, ReadSignal};
+use nativeview_store::NodeId;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{CursorKind, Overflow};
+use nativeview_tables::tables::{CursorKind, Interaction, Overflow};
 use nativeview_ui::Input;
-use nativeview_view::{view, For, Node, Show, Text, View};
+use nativeview_view::{view, For, Modifier, MountCx, Node, Show, Text, View};
 
 use crate::palette::DevToolsPalette;
 use crate::state::DevToolsState;
 use crate::MONO_FONT;
+
+struct FocusableTree;
+
+impl Modifier for FocusableTree {
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        cx.tx.edit::<Interaction>(node).focusable(true).tab_index(Some(0));
+    }
+}
+
+impl DevToolsState {
+    /// Computes visible tree rows honoring `search_query` (retaining ancestors of matches) and
+    /// `collapsed` subtrees.
+    pub fn visible_tree_rows(&self) -> Vec<TreeNodeInfo> {
+        let Some(tree) = self.tree.get() else {
+            return Vec::new();
+        };
+        let query = self.search_query.get();
+        let needle = query.trim();
+        let collapsed = self.collapsed.get();
+
+        if needle.is_empty() {
+            let mut out = Vec::with_capacity(tree.nodes.len());
+            let mut skip_depth: Option<u16> = None;
+            for node in &tree.nodes {
+                if let Some(sd) = skip_depth {
+                    if node.depth > sd {
+                        continue;
+                    }
+                    skip_depth = None;
+                }
+                out.push(node.clone());
+                if node.child_count > 0 && collapsed.contains(&node.node_id) {
+                    skip_depth = Some(node.depth);
+                }
+            }
+            return out;
+        }
+
+        let parent_map: BTreeMap<u32, u32> =
+            tree.nodes.iter().map(|n| (n.node_id, n.parent_id)).collect();
+        let mut keep = BTreeSet::new();
+        for node in &tree.nodes {
+            if matches_query(node, needle) {
+                keep.insert(node.node_id);
+                let mut cur = node.node_id;
+                for _ in 0..128 {
+                    let Some(&p) = parent_map.get(&cur) else {
+                        break;
+                    };
+                    if p == 0 || p == cur {
+                        break;
+                    }
+                    keep.insert(p);
+                    cur = p;
+                }
+            }
+        }
+        tree.nodes
+            .into_iter()
+            .filter(|n| keep.contains(&n.node_id))
+            .collect()
+    }
+
+    /// Keyboard navigation: selects the next visible row in the Elements tree (`ArrowDown`).
+    pub fn select_next_visible_node(&self) -> Option<u32> {
+        let rows = untrack(|| self.visible_tree_rows());
+        if rows.is_empty() {
+            return None;
+        }
+        let cur = untrack(|| self.selected_id.get());
+        let next = match cur.and_then(|id| rows.iter().position(|r| r.node_id == id)) {
+            Some(idx) => rows[(idx + 1).min(rows.len() - 1)].node_id,
+            None => rows[0].node_id,
+        };
+        self.select_node(next);
+        Some(next)
+    }
+
+    /// Keyboard navigation: selects the previous visible row in the Elements tree (`ArrowUp`).
+    pub fn select_prev_visible_node(&self) -> Option<u32> {
+        let rows = untrack(|| self.visible_tree_rows());
+        if rows.is_empty() {
+            return None;
+        }
+        let cur = untrack(|| self.selected_id.get());
+        let prev = match cur.and_then(|id| rows.iter().position(|r| r.node_id == id)) {
+            Some(idx) => rows[idx.saturating_sub(1)].node_id,
+            None => rows[0].node_id,
+        };
+        self.select_node(prev);
+        Some(prev)
+    }
+
+    /// Keyboard navigation (`ArrowRight`): expands a collapsed node (when not filtering) or
+    /// descends to its first visible child.
+    pub fn expand_or_descend_selected(&self) {
+        let rows = untrack(|| self.visible_tree_rows());
+        let Some(cur) = untrack(|| self.selected_id.get()) else {
+            return;
+        };
+        let Some(idx) = rows.iter().position(|r| r.node_id == cur) else {
+            return;
+        };
+        if rows[idx].child_count == 0 {
+            return;
+        }
+        let searching = !untrack(|| self.search_query.get().trim().is_empty());
+        if !searching && untrack(|| self.collapsed.get().contains(&cur)) {
+            self.toggle_collapse(cur);
+        } else if let Some(child) = rows.get(idx + 1)
+            && child.parent_id == cur
+        {
+            self.select_node(child.node_id);
+        }
+    }
+
+    /// Keyboard navigation (`ArrowLeft`): collapses an expanded node (when not filtering) or
+    /// ascends to its visible parent.
+    pub fn collapse_or_ascend_selected(&self) {
+        let rows = untrack(|| self.visible_tree_rows());
+        let Some(cur) = untrack(|| self.selected_id.get()) else {
+            return;
+        };
+        let Some(row) = rows.iter().find(|r| r.node_id == cur) else {
+            return;
+        };
+        let searching = !untrack(|| self.search_query.get().trim().is_empty());
+        if !searching && row.child_count > 0 && !untrack(|| self.collapsed.get().contains(&cur)) {
+            self.toggle_collapse(cur);
+        } else if row.parent_id != 0 && rows.iter().any(|r| r.node_id == row.parent_id) {
+            self.select_node(row.parent_id);
+        }
+    }
+}
+
+/// Whether `n` matches the tree search `needle` (`#<node id>`, or any of its table, component,
+/// test id, text preview, or source file containing `needle` ignoring ASCII case).
+fn matches_query(n: &TreeNodeInfo, needle: &str) -> bool {
+    let id_str = format!("#{}", n.node_id);
+    let fields = [
+        Some(id_str.as_str()),
+        Some(n.primary_table.as_str()),
+        n.component.as_deref(),
+        n.test_id.as_deref(),
+        n.text_preview.as_deref(),
+        n.place.as_ref().map(|p| p.file.as_str()),
+    ];
+    fields
+        .into_iter()
+        .flatten()
+        .any(|s| nativeview_abi::contains_ignore_ascii_case(s, needle))
+}
 
 /// Renders the searchable Elements & Components tree pane with bottom breadcrumb bar.
 pub(crate) fn tree_pane_view(
@@ -68,9 +223,10 @@ pub(crate) fn tree_pane_view(
                 }),
         )
         .child(
-            // Scrollable tree rows
+            // Scrollable focusable tree rows with keyboard navigation
             Node::new()
                 .test_id("nv-devtools-tree-list")
+                .with(FocusableTree)
                 .style(
                     TypedStyle::new()
                         .flex_col()
@@ -86,6 +242,28 @@ pub(crate) fn tree_pane_view(
                 )
                 .on_pointer(InteractionEvent::PointerLeave, move |_| {
                     s_leave.hover_node(None);
+                })
+                .on_key(InteractionEvent::KeyDown, {
+                    let s_nav = state.clone();
+                    move |cx| match cx.event().key() {
+                        nativeview_abi::key_names::ARROW_DOWN => {
+                            cx.prevent_default();
+                            s_nav.select_next_visible_node();
+                        }
+                        nativeview_abi::key_names::ARROW_UP => {
+                            cx.prevent_default();
+                            s_nav.select_prev_visible_node();
+                        }
+                        nativeview_abi::key_names::ARROW_RIGHT => {
+                            cx.prevent_default();
+                            s_nav.expand_or_descend_selected();
+                        }
+                        nativeview_abi::key_names::ARROW_LEFT => {
+                            cx.prevent_default();
+                            s_nav.collapse_or_ascend_selected();
+                        }
+                        _ => {}
+                    }
                 })
                 .child(For::new(
                     move || s_rows.visible_tree_rows(),

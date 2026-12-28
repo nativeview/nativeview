@@ -178,8 +178,7 @@ fn devtools_ui_isolates_store_picks_edits_switches_dock_modes_and_resets() {
         on_dock_change: Some(Rc::new(move |mode| {
             dock_log.borrow_mut().push(mode);
         })),
-        on_close: None,
-        source: None,
+        ..DevToolsCallbacks::default()
     };
 
     // Build isolated DevTools surface in default Mode B (`Right` docked) and mount Frame 1.

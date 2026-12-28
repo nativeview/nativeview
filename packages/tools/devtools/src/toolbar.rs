@@ -5,7 +5,7 @@ use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::untrack;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{CursorKind, FlexWrap};
-use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, Text, View};
+use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, Show, Text, View};
 
 use crate::dock::DevToolsDockMode;
 use crate::palette::DevToolsPalette;
@@ -225,7 +225,7 @@ pub(crate) fn toolbar_view(
                 )
                 .child(chip_button(
                     "nv-dt-tab-timeline",
-                    "Timeline",
+                    "Perf",
                     move || s_tab_t_on.active_tab.get() == DevToolsTab::Timeline,
                     pal,
                     move || {
@@ -281,7 +281,12 @@ pub(crate) fn toolbar_view(
                             .plugins
                             .get()
                             .into_iter()
-                            .filter(|p| p.has_ui)
+                            .filter(|p| {
+                                p.has_ui
+                                    && p.id != crate::perf::PERF_PLUGIN_ID
+                                    && p.id != crate::a11y::OS_A11Y_PLUGIN_ID
+                                    && p.id != crate::reactivity::REACTIVE_VALUES_PLUGIN_ID
+                            })
                             .map(|p| (p.id, p.title))
                             .collect::<Vec<_>>()
                     },
@@ -406,12 +411,9 @@ pub(crate) fn toolbar_view(
                             }
                         })),
                 )
-                .child(chip_button(
-                    "nv-dt-close",
-                    "×",
-                    || false,
-                    pal,
-                    move || s_close.close(),
-                )),
+                .child(Show::new(s_close.has_close_callback(), move || {
+                    let s_c = s_close.clone();
+                    chip_button("nv-dt-close", "×", || false, pal, move || s_c.close())
+                })),
         )
 }

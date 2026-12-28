@@ -34,6 +34,11 @@ impl DevCoordinator {
                     })
                 }
                 WsHubEvent::Hello { peer_id, client_kind, bundle_hash, reloaded_generation } => {
+                    if client_kind == "devtools" {
+                        st.ws_hosts.remove(&peer_id);
+                        st.devtools_peers.insert(peer_id);
+                        None
+                    } else {
                     let mut acked_gen = reloaded_generation;
                     let cycle_info = st.last_cycle.as_ref().map(|c| (c.seq, c.generation, c.web_bundle_hash.clone()));
                     if let Some((_, cur_gen, ref web_hash)) = cycle_info {
@@ -83,6 +88,7 @@ impl DevCoordinator {
                         applied_ms: 0,
                         detail: None,
                     })
+                    }
                 }
                 WsHubEvent::ReloadAck { peer_id, generation, ok, applied, applied_ms, detail } => {
                     let eff_gen = if generation == 0 {
@@ -114,7 +120,19 @@ impl DevCoordinator {
                     })
                 }
                 WsHubEvent::DebugRequest { peer_id, req_id, payload, is_local } => {
-                    self.debug_rpc.answer_host(self.trigger_tx.clone(), peer_id, req_id, payload, is_local);
+                    if st.devtools_peers.contains(&peer_id) {
+                        let target = crate::debug::rpc::select_ws_peer(&st, None);
+                        self.debug_rpc.answer_devtools_peer(
+                            self.trigger_tx.clone(),
+                            peer_id,
+                            target,
+                            req_id,
+                            payload,
+                            is_local,
+                        );
+                    } else {
+                        self.debug_rpc.answer_host(self.trigger_tx.clone(), peer_id, req_id, payload, is_local);
+                    }
                     None
                 }
                 WsHubEvent::NeedsBuild { refused, why } => {
@@ -127,6 +145,9 @@ impl DevCoordinator {
                 }
                 WsHubEvent::Disconnected { peer_id } => {
                     self.debug_rpc.host_left(peer_id, &self.trigger_tx);
+                    if st.devtools_peers.remove(&peer_id) {
+                        return;
+                    }
                     st.ws_hosts.remove(&peer_id).map(|removed| {
                         let cycle_info = st.last_cycle.as_ref().map(|c| (c.ok, c.generation, c.tier == "tier2"));
                         if let Some((true, cur_gen, is_tier2)) = cycle_info

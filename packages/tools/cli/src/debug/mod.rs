@@ -130,11 +130,14 @@ pub(crate) enum DebugAction {
     },
     /// Launch the detached Mode A Elements & Styles DevTools desktop window (`nv-devtools`).
     Ui {
+        /// Optional direct `ws://host:port` target URL (bypasses local `nv dev` session discovery).
+        #[arg(long)]
+        ws: Option<String>,
         /// Initial window width in logical pixels.
-        #[arg(long, default_value_t = 960.0)]
+        #[arg(long, default_value_t = 1120.0)]
         width: f32,
         /// Initial window height in logical pixels.
-        #[arg(long, default_value_t = 680.0)]
+        #[arg(long, default_value_t = 740.0)]
         height: f32,
     },
     /// Internal binary stdio transport proxy used by `nv-devtools` (`[u32_le len][NV_DEVTOOLS]`).
@@ -153,6 +156,25 @@ pub(crate) struct DebugOptions {
 
 pub(crate) fn cmd_debug(opts: DebugOptions) {
     let (repo_root, target_dir) = resolve_dev_client_workspace_dirs(opts.app_path.as_deref(), &[]);
+
+    if let DebugAction::Ui { ref ws, width, height } = opts.action {
+        if !width.is_finite() || width < 100.0 || !height.is_finite() || height < 100.0 {
+            fail_cli(opts.json, "invalid --width/--height (must be finite and >= 100)", 2);
+        }
+        if ws.is_some() && opts.host.is_some() {
+            fail_cli(opts.json, "--host cannot be combined with --ws; omit --ws to target a host via `nv dev`", 2);
+        }
+        if ws.is_none()
+            && let Err(err) = discover_live_session(&target_dir, &repo_root, opts.package.as_deref())
+        {
+            fail_cli(opts.json, &err, 2);
+        }
+        if let Err(err) = proxy::run_debug_ui(&opts, &repo_root, &target_dir, ws.as_deref(), width, height) {
+            fail_cli(opts.json, &err, 1);
+        }
+        return;
+    }
+
     let session = match discover_live_session(&target_dir, &repo_root, opts.package.as_deref()) {
         Ok(s) => s,
         Err(err) => {
@@ -167,13 +189,6 @@ pub(crate) fn cmd_debug(opts: DebugOptions) {
             std::process::exit(2);
         }
     };
-
-    if let DebugAction::Ui { width, height } = opts.action {
-        if let Err(err) = proxy::run_debug_ui(&opts, &repo_root, &target_dir, width, height) {
-            fail_cli(opts.json, &err, 1);
-        }
-        return;
-    }
 
     if matches!(opts.action, DebugAction::Proxy) {
         if let Err(err) = proxy::run_debug_proxy(&session, opts.host.as_deref(), opts.timeout_ms) {

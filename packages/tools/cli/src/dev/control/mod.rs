@@ -1,6 +1,6 @@
 //! Race-free `Settle` coordinator tracking builds, WebSocket `ReloadAck`s, and paired `FrameAck`s.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -81,6 +81,7 @@ pub(crate) struct CoordinatorState {
     pub in_flight: bool,
     pub last_cycle: Option<CycleSnapshot>,
     pub ws_hosts: HashMap<u64, WsHostEntry>,
+    pub devtools_peers: HashSet<u64>,
     pub pair_hosts: HashMap<u32, PairHostEntry>,
     pub pending_web_reloads: HashMap<u64, (usize, Instant)>,
     pub host_disconnect_err: Option<(u64, String)>,
@@ -130,6 +131,7 @@ impl DevCoordinator {
                 in_flight: false,
                 last_cycle: None,
                 ws_hosts: HashMap::new(),
+                devtools_peers: HashSet::new(),
                 pair_hosts: HashMap::new(),
                 pending_web_reloads: HashMap::new(),
                 host_disconnect_err: None,

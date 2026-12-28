@@ -7,14 +7,17 @@
 //!   / [`DevToolsDockMode::Bottom`]).
 //! - **Mode A**: detached pop-out OS window or browser tab ([`DevToolsDockMode::Detached`]).
 
-mod a11y_pane;
+pub mod a11y;
 mod box_model;
 pub mod dock;
+pub mod inspector;
 mod inspector_pane;
 pub mod palette;
+pub mod perf;
 mod plugin;
 mod pressable;
-mod reactivity_pane;
+pub mod reactivity;
+pub mod remote;
 #[cfg(feature = "skia")]
 pub mod skia_dock;
 mod source;
@@ -25,8 +28,9 @@ mod toolbar;
 mod tree_pane;
 mod warnings_pane;
 
-use nativeview_abi::SurfaceId;
+use nativeview_abi::{InteractionEvent, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
+use nativeview_reactive::untrack;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Overflow;
 use nativeview_ui::{Theme, ThemeProvider};
@@ -38,6 +42,9 @@ pub use dock::{
 };
 pub use nativeview_view::devtools::{kit, PluginSurfaceView, PluginUiContext, ViewDevToolsPlugin};
 pub use palette::DevToolsPalette;
+#[cfg(not(target_arch = "wasm32"))]
+pub use remote::ws_transport::{SharedWsTransport, WsDevToolsTransport};
+pub use remote::{ConnectionStatus, ReconnectFn, RemoteConnectionInfo};
 #[cfg(not(target_arch = "wasm32"))]
 pub use source::async_source::async_source_callback;
 pub use source::edit::{SourceFn, SourceReply};
@@ -79,6 +86,7 @@ pub fn devtools_view(state: DevToolsState) -> impl View {
     let s_warn = state.clone();
     let s_plug = state.clone();
 
+    let s_key = state.clone();
     let root = Node::new()
         .test_id("nv-devtools-root")
         .style(move || {
@@ -91,6 +99,16 @@ pub fn devtools_view(state: DevToolsState) -> impl View {
                 .bg(p.bg)
                 .text_color(p.text)
         })
+        .on_key(InteractionEvent::KeyDown, move |cx| {
+            if !cx.event().is_composing()
+                && cx.event().key() == nativeview_abi::key_names::ESCAPE
+                && untrack(|| s_key.editing.get().is_some())
+            {
+                cx.prevent_default();
+                s_key.cancel_edit();
+            }
+        })
+        .child(remote::connection_bar::connection_bar_view(state.clone(), pal))
         .child(toolbar::toolbar_view(state.clone(), pal))
         .child(Show::new(
             move || s_tab_el.active_tab.get() == DevToolsTab::Elements,
@@ -124,11 +142,11 @@ pub fn devtools_view(state: DevToolsState) -> impl View {
         ))
         .child(Show::new(
             move || s_tab_r.active_tab.get() == DevToolsTab::Reactivity,
-            move || reactivity_pane::reactivity_pane_view(s_react.clone(), pal),
+            move || reactivity::view::reactivity_pane_view(s_react.clone(), pal),
         ))
         .child(Show::new(
             move || s_tab_a.active_tab.get() == DevToolsTab::A11y,
-            move || a11y_pane::a11y_pane_view(s_a11y.clone(), pal),
+            move || a11y::view::a11y_pane_view(s_a11y.clone(), pal),
         ))
         .child(Show::new(
             move || s_tab_t.active_tab.get() == DevToolsTab::Timeline,
@@ -169,11 +187,10 @@ pub fn build_devtools_app(
         std::rc::Rc::new(std::cell::RefCell::new(None));
     let slot_for_view = std::rc::Rc::clone(&state_slot);
     let app = ReactiveRuntimeApp::from_view(surface_id, move || -> AnyView {
-        let st = slot_for_view
-            .borrow()
-            .clone()
-            .expect("DevToolsState initialized in root scope before Frame 1");
-        devtools_view(st).into_any_view()
+        match slot_for_view.borrow().clone() {
+            Some(st) => devtools_view(st).into_any_view(),
+            None => Node::new().into_any_view(),
+        }
     });
     // Allocate signals inside `ScopeId::ROOT` without pre-reconciling Frame 1 so any host
     // (`Skia`, `Web`, `Headless`) receives a complete Frame-1 keyframe on first render.

@@ -19,8 +19,8 @@ use crate::source::{SharedSources, Started};
 
 pub(crate) struct DebugRpcState {
     ws_hub: Mutex<Option<Arc<DevWsHub>>>,
-    next_req_id: AtomicU64,
-    pending: Mutex<HashMap<u64, Sender<Vec<u8>>>>,
+    next_req_id: Arc<AtomicU64>,
+    pending: Arc<Mutex<HashMap<u64, Sender<Vec<u8>>>>>,
     pub(crate) sources: SharedSources,
     /// The host whose DevTools try something out.
     previewing: Mutex<Option<u64>>,
@@ -60,8 +60,8 @@ impl DebugRpcState {
         std::thread::spawn(move || serve_hosts(&served, &incoming));
         Self {
             ws_hub: Mutex::new(None),
-            next_req_id: AtomicU64::new(1),
-            pending: Mutex::new(HashMap::new()),
+            next_req_id: Arc::new(AtomicU64::new(1)),
+            pending: Arc::new(Mutex::new(HashMap::new())),
             sources,
             previewing: Mutex::new(None),
             requests,
@@ -116,6 +116,111 @@ impl DebugRpcState {
             Err(e) => (400, e.to_string()),
         };
         respond(DevToolsResponse::Error { code, message });
+    }
+
+    /// Answers a [`HotPatchMsg::DebugRequest`] sent by a detached `client_kind == "devtools"`
+    /// WebSocket observer, routing `Source` to `nv dev` and forwarding live inspection/mutation
+    /// requests asynchronously to `target_host` so the WS event pump never blocks.
+    pub(crate) fn answer_devtools_peer(
+        &self,
+        watch_loop: Sender<WatchTrigger>,
+        peer_id: u64,
+        target_host: Option<(u64, String)>,
+        req_id: u64,
+        payload: Vec<u8>,
+        is_local: bool,
+    ) {
+        let Some(hub) = self.ws_hub.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+            return;
+        };
+        let send_resp = |hub: &DevWsHub, response: DevToolsResponse| {
+            if let Ok(bytes) = response.to_bytes() {
+                let _ = hub.send_to_peer(peer_id, &HotPatchMsg::DebugResponse { req_id, payload: bytes });
+            }
+        };
+        let request = match DevToolsRequest::from_bytes(&payload) {
+            Ok(req) => req,
+            Err(e) => {
+                send_resp(&hub, DevToolsResponse::Error { code: 400, message: e.to_string() });
+                return;
+            }
+        };
+        if matches!(request, DevToolsRequest::Source(_)) {
+            self.answer_host(watch_loop, peer_id, req_id, payload, is_local);
+            return;
+        }
+        if !is_local && is_mutating_devtools_request(&request) {
+            send_resp(
+                &hub,
+                DevToolsResponse::Error {
+                    code: 403,
+                    message: "remote DevTools mutations require a local connection to `nv dev`".to_owned(),
+                },
+            );
+            return;
+        }
+        let Some((target_peer, host_label)) = target_host else {
+            send_resp(
+                &hub,
+                DevToolsResponse::Error {
+                    code: 503,
+                    message: "no WS app host is currently connected to `nv dev`".to_owned(),
+                },
+            );
+            return;
+        };
+
+        let fwd_req_id = self.next_req_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = bounded::<Vec<u8>>(1);
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(fwd_req_id, tx);
+
+        if let Err(err) = hub.send_to_peer(target_peer, &HotPatchMsg::DebugRequest { req_id: fwd_req_id, payload }) {
+            self.pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&fwd_req_id);
+            send_resp(&hub, DevToolsResponse::Error { code: 503, message: err });
+            return;
+        }
+
+        let pending = Arc::clone(&self.pending);
+        let sources = self.sources.clone();
+        let _ = std::thread::Builder::new()
+            .name(format!("nv-devtools-fwd-{fwd_req_id}"))
+            .spawn(move || {
+                let response = match rx.recv_timeout(Duration::from_secs(5)) {
+                    Ok(raw) if raw.is_empty() => DevToolsResponse::Error {
+                        code: 501,
+                        message: "connected host does not have the `devtools` feature enabled".to_owned(),
+                    },
+                    Ok(raw) => match DevToolsResponse::from_bytes(&raw) {
+                        Ok(mut decoded) => {
+                            sources.lock().fill(&mut decoded);
+                            decoded
+                        }
+                        Err(e) => DevToolsResponse::Error {
+                            code: 502,
+                            message: format!("failed to decode DevTools response: {e}"),
+                        },
+                    },
+                    Err(_) => {
+                        pending
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&fwd_req_id);
+                        DevToolsResponse::Error {
+                            code: 504,
+                            message: format!("timed out waiting for DevTools response from {host_label}"),
+                        }
+                    }
+                };
+                if let Ok(bytes) = response.to_bytes() {
+                    let _ = hub.send_to_peer(peer_id, &HotPatchMsg::DebugResponse { req_id, payload: bytes });
+                }
+            });
     }
 
     /// A host is gone. Nobody is left to end what its DevTools tried out.
@@ -314,7 +419,22 @@ fn answer(response: DevToolsResponse, hosts: Vec<HostSummary>, watched_roots: Ve
     }
 }
 
-fn select_ws_peer(st: &CoordinatorState, filter: Option<&str>) -> Option<(u64, String)> {
+fn is_mutating_devtools_request(req: &DevToolsRequest) -> bool {
+    matches!(
+        req,
+        DevToolsRequest::SetOverlay { .. }
+            | DevToolsRequest::SetFieldOverride { .. }
+            | DevToolsRequest::ResetOverrides { .. }
+            | DevToolsRequest::SetForcedPseudo { .. }
+            | DevToolsRequest::SetTimeControl { .. }
+            | DevToolsRequest::InvokePluginAction { .. }
+            | DevToolsRequest::DispatchPluginUiEvent { .. }
+            | DevToolsRequest::SetComponentPage(_)
+            | DevToolsRequest::Source(_)
+    )
+}
+
+pub(crate) fn select_ws_peer(st: &CoordinatorState, filter: Option<&str>) -> Option<(u64, String)> {
     let mut peers: Vec<(u64, &str)> = st
         .ws_hosts
         .iter()

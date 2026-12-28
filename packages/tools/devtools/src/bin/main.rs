@@ -8,10 +8,11 @@ use std::cell::RefCell;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::rc::Rc;
+use std::time::Duration;
 
 use nativeview_devtools::{
     async_source_callback, run_detached_devtools_window_with_callbacks, DevToolsCallbacks,
-    SharedTransport,
+    SharedTransport, SharedWsTransport,
 };
 use nativeview_engine::devtools::{
     DevToolsRequest, DevToolsResponse, DevToolsTransport, SourceRequest,
@@ -21,6 +22,7 @@ const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone)]
 struct CliArgs {
+    ws_url: Option<String>,
     nv_bin: String,
     host: Option<String>,
     package: Option<String>,
@@ -34,14 +36,15 @@ struct CliArgs {
 impl Default for CliArgs {
     fn default() -> Self {
         Self {
+            ws_url: None,
             nv_bin: "nv".to_owned(),
             host: None,
             package: None,
             app_path: None,
             timeout_ms: 5_000,
             title: "NativeView DevTools".to_owned(),
-            width: 960.0,
-            height: 680.0,
+            width: 1120.0,
+            height: 740.0,
         }
     }
 }
@@ -51,6 +54,7 @@ fn parse_args() -> Result<CliArgs, String> {
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
+            "--ws" => cfg.ws_url = Some(it.next().ok_or("--ws requires a ws:// URL")?),
             "--nv-bin" => cfg.nv_bin = it.next().ok_or("--nv-bin requires a path")?,
             "--host" => cfg.host = Some(it.next().ok_or("--host requires a value")?),
             "-p" | "--package" => cfg.package = Some(it.next().ok_or("--package requires a value")?),
@@ -70,12 +74,22 @@ fn parse_args() -> Result<CliArgs, String> {
             }
             "-h" | "--help" => {
                 println!(
-                    "Usage: nv-devtools [--nv-bin <path>] [--host <id>] [-p <pkg>] [--app-path <dir>] [--timeout-ms <ms>] [--width <px>] [--height <px>]"
+                    "Usage: nv-devtools [--ws <ws://host:port>] [--nv-bin <path>] [--host <id>] [-p <pkg>] [--app-path <dir>] [--timeout-ms <ms>] [--width <px>] [--height <px>]"
                 );
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument `{other}`")),
         }
+    }
+    if !cfg.width.is_finite() || cfg.width < 100.0 || !cfg.height.is_finite() || cfg.height < 100.0
+    {
+        return Err("invalid --width/--height (must be finite and >= 100)".to_owned());
+    }
+    if cfg.ws_url.is_some() && cfg.host.is_some() {
+        return Err(
+            "--host cannot be combined with --ws; omit --ws to target a host via `nv dev`"
+                .to_owned(),
+        );
     }
     Ok(cfg)
 }
@@ -184,6 +198,33 @@ fn main() {
         }
     };
 
+    if let Some(ref ws_url) = cfg.ws_url {
+        let ws = match SharedWsTransport::connect(ws_url, Duration::from_millis(cfg.timeout_ms)) {
+            Ok(w) => w,
+            Err(err) => {
+                eprintln!("error: failed to connect to `{ws_url}`: {err}");
+                std::process::exit(1);
+            }
+        };
+        let callbacks = DevToolsCallbacks {
+            on_reconnect: Some(ws.reconnect_callback()),
+            initial_remote: Some(ws.connection_info()),
+            ..DevToolsCallbacks::default()
+        };
+        let transport: SharedTransport = ws.into_shared_transport();
+        if let Err(err) = run_detached_devtools_window_with_callbacks(
+            transport,
+            cfg.title,
+            cfg.width,
+            cfg.height,
+            callbacks,
+        ) {
+            eprintln!("error: DevTools window failed: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let transport_impl = match StdioProxyTransport::spawn(&cfg) {
         Ok(t) => t,
         Err(err) => {
@@ -209,10 +250,13 @@ fn main() {
                 }
             }
         }
-        let resp = bg_proxy
-            .as_mut()
-            .expect("source proxy initialized")
-            .send(&DevToolsRequest::Source(req));
+        let resp = match bg_proxy.as_mut() {
+            Some(proxy) => proxy.send(&DevToolsRequest::Source(req)),
+            None => DevToolsResponse::Error {
+                code: 503,
+                message: "source proxy unavailable".to_owned(),
+            },
+        };
         if matches!(resp, DevToolsResponse::Error { code: 503, .. }) {
             bg_proxy = None;
         }

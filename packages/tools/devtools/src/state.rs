@@ -10,12 +10,16 @@ use std::rc::Rc;
 
 use nativeview_engine::devtools::{
     A11yAuditSnapshot, DevToolsPluginMeta, DevToolsRequest, DevToolsResponse, DevToolsTransport,
-    NodeDetailInfo, PluginSurfaceFrame, ReactiveGraphWire, TimelineSnapshot,
-    TreeNodeInfo, TreeSnapshot, WarningEntry, WireValue,
+    NodeDetailInfo, PluginSurfaceFrame, ReactiveGraphWire, TimelineSnapshot, TreeSnapshot,
+    WarningEntry, WireValue,
 };
 use nativeview_reactive::{untrack, LocalSignal};
 
+use crate::a11y::OsA11yTreeSnapshot;
 use crate::dock::DevToolsDockMode;
+use crate::perf::PerfMemorySnapshot;
+use crate::reactivity::{ReactiveFilter, ReactiveNodeRef, ReactiveValueMap};
+use crate::remote::{ReconnectFn, RemoteConnectionInfo};
 use crate::source::edit::{SourceEditing, SourceFn};
 
 /// Overlay flag bit for Box Model rings (`InspectorFlags::BOX_MODEL`).
@@ -71,6 +75,10 @@ pub struct DevToolsCallbacks {
     pub on_close: Option<Rc<dyn Fn()>>,
     /// Asks `nv dev` about the source, where the transport reaches only the app.
     pub source: Option<SourceFn>,
+    /// Invoked when the user clicks Connect / Reconnect in the detached remote header bar.
+    pub on_reconnect: Option<ReconnectFn>,
+    /// Initial detached remote endpoint metadata shown on Frame 1.
+    pub initial_remote: Option<RemoteConnectionInfo>,
 }
 
 /// Active inline field editor draft (`table`, `field`, `raw_text`).
@@ -134,6 +142,28 @@ pub struct DevToolsState {
     pub status_error: LocalSignal<Option<String>>,
     /// Short transient confirmation text (e.g. `"set #12 nv.visual.background"`).
     pub status_note: LocalSignal<Option<String>>,
+    /// Detached remote WebSocket connection metadata (URL, status, RTT).
+    pub remote_info: LocalSignal<RemoteConnectionInfo>,
+    /// Editable target URL draft bound to the detached connection bar input.
+    pub remote_url_draft: LocalSignal<String>,
+    /// Monotonic counter bumping the controlled remote URL `Input`.
+    pub remote_url_gen: LocalSignal<u32>,
+    /// Search filter applied to property/token rows in the Styles Inspector.
+    pub style_filter: LocalSignal<String>,
+    /// Optional live value previews for Signals/Memos (`nv.reactive_values` plugin).
+    pub reactive_values: LocalSignal<ReactiveValueMap>,
+    /// Active filter chip in the Reactive Graph Panel.
+    pub reactive_filter: LocalSignal<ReactiveFilter>,
+    /// Selected Signal / Memo / Effect in the Reactive Graph Panel.
+    pub selected_reactive: LocalSignal<Option<ReactiveNodeRef>>,
+    /// Frame/layout/paint/GPU waterfall & texture/font atlas memory diagnostics.
+    pub perf: LocalSignal<PerfMemorySnapshot>,
+    /// Selected frame index in the Performance waterfall.
+    pub selected_frame: LocalSignal<Option<u64>>,
+    /// Live or projected OS accessibility tree snapshot for side-by-side comparison.
+    pub os_a11y: LocalSignal<OsA11yTreeSnapshot>,
+    /// When `true`, filters the A11y comparison table to divergent rows only.
+    pub a11y_diffs_only: LocalSignal<bool>,
 }
 
 impl DevToolsState {
@@ -144,6 +174,8 @@ impl DevToolsState {
         initial_dock: DevToolsDockMode,
         callbacks: DevToolsCallbacks,
     ) -> Self {
+        let initial_remote = callbacks.initial_remote.clone().unwrap_or_default();
+        let initial_url = initial_remote.url.clone();
         let state = Self {
             transport,
             callbacks,
@@ -170,6 +202,17 @@ impl DevToolsState {
             edit_gen: LocalSignal::new(0),
             status_error: LocalSignal::new(None),
             status_note: LocalSignal::new(None),
+            remote_info: LocalSignal::new(initial_remote),
+            remote_url_draft: LocalSignal::new(initial_url),
+            remote_url_gen: LocalSignal::new(0),
+            style_filter: LocalSignal::new(String::new()),
+            reactive_values: LocalSignal::new(ReactiveValueMap::default()),
+            reactive_filter: LocalSignal::new(ReactiveFilter::All),
+            selected_reactive: LocalSignal::new(None),
+            perf: LocalSignal::new(PerfMemorySnapshot::default()),
+            selected_frame: LocalSignal::new(None),
+            os_a11y: LocalSignal::new(OsA11yTreeSnapshot::default()),
+            a11y_diffs_only: LocalSignal::new(false),
         };
         state.refresh();
         state
@@ -188,14 +231,30 @@ impl DevToolsState {
 
     /// Refreshes the element tree, layout warnings, and (if selected) full node details.
     pub fn refresh(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let started = std::time::Instant::now();
         match self.request(&DevToolsRequest::GetTree {
             root: None,
             max_depth: 0,
         }) {
             DevToolsResponse::Tree(snap) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let rtt_us = started.elapsed().as_micros() as u64;
+                    let mut info = untrack(|| self.remote_info.get());
+                    if !info.url.is_empty()
+                        || untrack(|| self.dock_mode.get()) == DevToolsDockMode::Detached
+                    {
+                        info.last_rtt_us = Some(rtt_us.max(1));
+                        info.status = crate::remote::ConnectionStatus::Connected;
+                        self.remote_info.set(info);
+                    }
+                }
                 self.source_refreshed();
                 self.overlay_flags.set(snap.overlay_flags);
-                let host_sel = snap.selected_node;
+                let host_sel = snap
+                    .selected_node
+                    .filter(|id| snap.nodes.iter().any(|n| n.node_id == *id));
                 let cur_sel = untrack(|| self.selected_id.get());
                 let next_sel = cur_sel
                     .filter(|id| snap.nodes.iter().any(|n| n.node_id == *id))
@@ -210,9 +269,13 @@ impl DevToolsState {
                     self.fetch_detail(id);
                 } else {
                     self.detail.set(None);
+                    self.editing.set(None);
                 }
             }
-            DevToolsResponse::Error { message, .. } => {
+            DevToolsResponse::Error { code, message } => {
+                if code == 503 {
+                    self.mark_remote_disconnected(message.clone());
+                }
                 self.status_error.set(Some(message));
             }
             _ => {}
@@ -228,27 +291,30 @@ impl DevToolsState {
         self.sync_component_page_status();
     }
 
-    /// Refreshes the live reactivity causality graph (`GetReactivityGraph`).
+    /// Refreshes the live reactivity causality graph (`GetReactivityGraph`) and value previews.
     pub fn refresh_reactivity(&self) {
         if let DevToolsResponse::ReactivityGraph(g) =
             self.request(&DevToolsRequest::GetReactivityGraph)
         {
             self.reactivity.set(g);
         }
+        self.refresh_reactive_values();
     }
 
-    /// Refreshes the live semantic A11y tree and WCAG audit (`GetA11yAudit`).
+    /// Refreshes the live semantic A11y tree, WCAG audit (`GetA11yAudit`), and OS a11y parity tree.
     pub fn refresh_a11y(&self) {
         if let DevToolsResponse::A11yAudit(a) = self.request(&DevToolsRequest::GetA11yAudit) {
             self.a11y.set(a);
         }
+        self.refresh_os_a11y();
     }
 
-    /// Refreshes the animation/recomposition timeline snapshot (`GetTimeline`).
+    /// Refreshes the animation/recomposition timeline (`GetTimeline`) and perf/memory diagnostics.
     pub fn refresh_timeline(&self) {
         if let DevToolsResponse::Timeline(t) = self.request(&DevToolsRequest::GetTimeline) {
             self.timeline.set(t);
         }
+        self.refresh_perf();
     }
 
     /// Sends a [`DevToolsRequest::SetTimeControl`] command and refreshes the Timeline snapshot.
@@ -294,7 +360,12 @@ impl DevToolsState {
                 self.read_source(d);
                 self.refresh_node_plugin_sections(node_id);
             }
-            DevToolsResponse::Error { message, .. } => {
+            DevToolsResponse::Error { code, message } => {
+                self.detail.set(None);
+                self.editing.set(None);
+                if code == 503 {
+                    self.mark_remote_disconnected(message.clone());
+                }
                 self.status_error.set(Some(message));
             }
             _ => {}
@@ -451,10 +522,17 @@ impl DevToolsState {
         }
     }
 
-    /// Cancels inline field editing.
+    /// Cancels inline field editing without clobbering unrelated transport errors.
     pub fn cancel_edit(&self) {
-        self.editing.set(None);
-        self.status_error.set(None);
+        if untrack(|| self.editing.get().is_some()) {
+            self.editing.set(None);
+            if matches!(
+                untrack(|| self.remote_info.get().status),
+                crate::remote::ConnectionStatus::Connected
+            ) {
+                self.status_error.set(None);
+            }
+        }
     }
 
     /// Applies an ephemeral live [`DevToolsRequest::SetFieldOverride`] on the selected node.
@@ -551,74 +629,11 @@ impl DevToolsState {
         self.callbacks.source.clone()
     }
 
-    /// Computes visible tree rows honoring `search_query` (retaining ancestors of matches) and
-    /// `collapsed` subtrees.
-    pub fn visible_tree_rows(&self) -> Vec<TreeNodeInfo> {
-        let Some(tree) = self.tree.get() else {
-            return Vec::new();
-        };
-        let query = self.search_query.get();
-        let needle = query.trim();
-        let collapsed = self.collapsed.get();
-
-        if needle.is_empty() {
-            let mut out = Vec::with_capacity(tree.nodes.len());
-            let mut skip_depth: Option<u16> = None;
-            for node in &tree.nodes {
-                if let Some(sd) = skip_depth {
-                    if node.depth > sd {
-                        continue;
-                    }
-                    skip_depth = None;
-                }
-                out.push(node.clone());
-                if node.child_count > 0 && collapsed.contains(&node.node_id) {
-                    skip_depth = Some(node.depth);
-                }
-            }
-            return out;
-        }
-
-        let parent_map: BTreeMap<u32, u32> =
-            tree.nodes.iter().map(|n| (n.node_id, n.parent_id)).collect();
-        let mut keep = BTreeSet::new();
-        for node in &tree.nodes {
-            if matches_query(node, needle) {
-                keep.insert(node.node_id);
-                let mut cur = node.node_id;
-                for _ in 0..128 {
-                    let Some(&p) = parent_map.get(&cur) else {
-                        break;
-                    };
-                    if p == 0 || p == cur {
-                        break;
-                    }
-                    keep.insert(p);
-                    cur = p;
-                }
-            }
-        }
-        tree.nodes
-            .into_iter()
-            .filter(|n| keep.contains(&n.node_id))
-            .collect()
+    pub(crate) fn reconnect_fn(&self) -> Option<ReconnectFn> {
+        self.callbacks.on_reconnect.clone()
     }
-}
 
-/// Whether `n` matches the tree search `needle` (`#<node id>`, or any of its table, component,
-/// test id, text preview, or source file containing `needle` ignoring ASCII case).
-fn matches_query(n: &TreeNodeInfo, needle: &str) -> bool {
-    let id_str = format!("#{}", n.node_id);
-    let fields = [
-        Some(id_str.as_str()),
-        Some(n.primary_table.as_str()),
-        n.component.as_deref(),
-        n.test_id.as_deref(),
-        n.text_preview.as_deref(),
-        n.place.as_ref().map(|p| p.file.as_str()),
-    ];
-    fields
-        .into_iter()
-        .flatten()
-        .any(|s| nativeview_abi::contains_ignore_ascii_case(s, needle))
+    pub(crate) fn has_close_callback(&self) -> bool {
+        self.callbacks.on_close.is_some()
+    }
 }

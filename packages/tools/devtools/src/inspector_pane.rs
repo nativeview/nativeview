@@ -13,6 +13,7 @@ use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::{view, IntoAnyView, Match, Node, Show, Text, View};
 
 use crate::box_model::box_model_view;
+use crate::inspector::{computed_layout_card, token_presets_strip};
 use crate::palette::DevToolsPalette;
 use crate::source::link::{component_path, place_row};
 use crate::source::pane::source_pane_view;
@@ -113,8 +114,14 @@ pub(crate) fn inspector_pane_view(
         ))
         .child(source_pane_view(&s_source, pal))
         .child(Match::new(
-            move || s_detail.detail.get(),
-            move |opt_detail: &Option<NodeDetailInfo>| {
+            move || {
+                (
+                    s_detail.detail.get(),
+                    s_detail.style_filter.get(),
+                    s_detail.dark_mode.get(),
+                )
+            },
+            move |(opt_detail, filter, _dark): &(Option<NodeDetailInfo>, String, bool)| {
                 let Some(detail) = opt_detail.as_ref() else {
                     return Node::new()
                         .style(move || {
@@ -129,7 +136,7 @@ pub(crate) fn inspector_pane_view(
                         .child(Text("Click any node in the tree or use Pick to inspect styles & box model."))
                         .into_any_view();
                 };
-                detail_body_view(s_detail.clone(), pal, detail.clone()).into_any_view()
+                detail_body_view(s_detail.clone(), pal, detail.clone(), filter.clone()).into_any_view()
             },
         ))
 }
@@ -253,6 +260,7 @@ fn inline_editor_bar(
                                 .child(Text("Cancel")),
                         ),
                 )
+                .child(token_presets_strip(state.clone(), pal))
         },
     )
 }
@@ -410,6 +418,7 @@ fn detail_body_view(
     state: DevToolsState,
     pal: impl Fn() -> DevToolsPalette + Copy + 'static,
     detail: NodeDetailInfo,
+    style_filter: String,
 ) -> impl View {
     let overridden_set: Vec<(u64, String)> = detail.overridden_fields.clone();
     let forced_pseudo = detail.forced_pseudo;
@@ -417,19 +426,25 @@ fn detail_body_view(
 
     let s_defaults = state.clone();
     let s_defaults_lbl = state.clone();
+    let s_flt_val = state.clone();
+    let s_flt_chg = state.clone();
+    let needle = style_filter.trim();
 
     let mut root = Node::new()
         .style(TypedStyle::new().flex_col().gap(8.0))
+        .child(computed_layout_card(&detail, pal))
         .child(box_model_view(state.clone(), pal, &detail))
         .child(pseudo_bar_view(state.clone(), pal, forced_pseudo))
         .child(
-            // Tables section header + Authored/All toggle
+            // Tables section header + Filter + Authored/All toggle
             Node::new()
                 .style(
                     TypedStyle::new()
                         .flex_row()
+                        .flex_wrap(FlexWrap::Wrap)
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::SpaceBetween)
+                        .gap(6.0)
                         .padding_xy(2.0, 2.0),
                 )
                 .child(
@@ -441,7 +456,19 @@ fn detail_body_view(
                                 .font_weight(700)
                                 .text_color(p.text_muted)
                         })
-                        .child(Text(format!("Tables ({})", tables.len()))),
+                        .child(Text(format!("Styles & Tokens ({} tables)", tables.len()))),
+                )
+                .child(
+                    Node::new()
+                        .style(TypedStyle::new().flex_grow(1.0).min_width_px(120.0))
+                        .child(view! {
+                            Input(
+                                test_id: "nv-dt-style-filter",
+                                placeholder: "Filter styles, tables, tokens...",
+                                value: move || s_flt_val.style_filter.get(),
+                                on_change: move |v: String| s_flt_chg.style_filter.set(v),
+                            )
+                        }),
                 )
                 .child(
                     Node::new()
@@ -470,7 +497,9 @@ fn detail_body_view(
         );
 
     for table in tables {
-        root = root.child(table_card_view(state.clone(), pal, table, &overridden_set));
+        if let Some(card) = table_card_view(state.clone(), pal, table, &overridden_set, needle) {
+            root = root.child(card);
+        }
     }
     let plugin_sections = untrack(|| state.node_plugin_frames.get());
     for (plugin_id, title, frame) in plugin_sections {

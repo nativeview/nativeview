@@ -432,8 +432,9 @@ fn devtools_component_page_ancestor_picker_and_in_app_close_and_selection_sync()
 /// - Stacked `Pressable > Pressable` pills send distinct `stack_index: Some(2)` vs `Some(3)`.
 #[test]
 fn devtools_overlay_selection_preserves_page_syncs_interactive_errors_and_stack_index() {
+    type OpenCall = (Option<u32>, Option<u16>);
     let app_surr = Rc::new(Cell::new(ComponentPageSurroundings::default()));
-    let open_calls: Rc<RefCell<Vec<(Option<u32>, Option<u16>)>>> = Rc::new(RefCell::new(Vec::new()));
+    let open_calls: Rc<RefCell<Vec<OpenCall>>> = Rc::new(RefCell::new(Vec::new()));
     let close_calls = Rc::new(Cell::new(0u32));
     let fail_next_open = Rc::new(Cell::new(false));
 
