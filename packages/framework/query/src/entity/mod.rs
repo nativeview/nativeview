@@ -16,6 +16,7 @@ pub mod tx;
 mod typed;
 pub mod types;
 pub mod value;
+mod watch;
 
 use core::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,12 +38,14 @@ pub use self::value::{
     EntityRecord, EntityValue, FieldMap, FieldOp, FieldPatch, RecordKey, MAX_ENTITY_VALUE_DEPTH,
     TEMP_ID_PREFIX,
 };
+pub use self::watch::TableWatch;
 
 pub(crate) use self::table::PendingNotifications;
 use self::table::{
     dedup_latest_recompute_jobs, dedup_latest_recompute_jobs_collecting, fold_entity_recompute_job,
     upsert_recompute_job, EntityRecomputeJob, OverlayTargets, SubEntry, TableState, TableSubEntry,
 };
+use self::watch::Watches;
 
 /// Unified relational & typed entity cache keeping server-committed truth strictly separated
 /// from per-record optimistic overlays, with durable deletion watermarks, zero-alloc warm typed
@@ -71,6 +74,7 @@ pub struct EntityCache {
     pub(super) empty_typed_lists: Vec<(TypeId, SharedAny)>,
     pub(super) snapshot_stamp: SnapshotStamp,
     pub(super) next_server_rev: u64,
+    watches: Watches,
 }
 
 impl core::fmt::Debug for EntityCache {
@@ -243,6 +247,7 @@ impl EntityCache {
         for (tbl_name, tbl) in &self.tables {
             changed_tables.insert(tbl_name.clone());
             for id in tbl.records.keys() {
+                self.watches.note(tbl_name, id);
                 changed.insert(RecordKey::new(tbl_name.clone(), id.clone()));
             }
         }
@@ -466,6 +471,7 @@ impl EntityCache {
     }
 
     pub(super) fn mark_record_dirty(&mut self, table: &str, id: &EntityId) {
+        self.watches.note(table, id);
         let evicted = if let Some(tbl) = self.tables.get_mut(table) {
             let evicted = tbl.bump_version();
             if !tbl.dirty {

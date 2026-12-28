@@ -1,4 +1,4 @@
-//! Versioned binary `NVMQ` v2 persistence codec (`XXH64`-checksummed, symmetric encode/decode
+//! Versioned binary `NVMQ` v3 persistence codec (`XXH64`-checksummed, symmetric encode/decode
 //! bounds) for [`super::MutationQueue`].
 
 use std::collections::BTreeMap;
@@ -11,26 +11,37 @@ use crate::entity::{
 };
 use crate::types::MutationId;
 
-use super::{MutationKind, MutationStatus, OutboxUndoEntry, QueuedMutation};
+use super::types::{MutationKind, MutationStatus, QueuedMutation, UndoEntry, UndoStep};
 
 /// Magic bytes prefixing every persisted [`super::MutationQueue`] binary blob.
-pub const NVMQ_MAGIC: &[u8; 8] = b"NVMQ_V02";
+pub const NVMQ_MAGIC: &[u8; 8] = b"NVMQ_V03";
 
 /// Current binary format version for `NVMQ` outbox snapshots.
-pub const NVMQ_VERSION: u32 = 2;
+pub const NVMQ_VERSION: u32 = 3;
 
 /// Maximum serialized outbox size enforced identically on encode and decode (`4 MiB`).
 pub const MAX_OUTBOX_BYTES: usize = 4 * 1024 * 1024;
 
-const NVMQ_CRC_SEED: u64 = 0x4E56_4D51_5F56_3032;
+const NVMQ_CRC_SEED: u64 = 0x4E56_4D51_5F56_3033;
+
+/// What is saved of an outbox. Queue and history can lie in two parts each, so that a change is
+/// measured before it is made.
+pub(super) struct OutboxImage<'a> {
+    pub client_id: u64,
+    pub next_idempotency_seq: u64,
+    pub queue: [&'a [QueuedMutation]; 2],
+    pub id_rewrites: &'a BTreeMap<EntityId, EntityId>,
+    pub undo: [&'a [UndoStep]; 2],
+    pub redo: [&'a [UndoStep]; 2],
+}
 
 pub(super) struct PersistedOutbox {
     pub client_id: u64,
     pub next_idempotency_seq: u64,
     pub queue: Vec<QueuedMutation>,
     pub id_rewrites: BTreeMap<EntityId, EntityId>,
-    pub undo_stack: Vec<OutboxUndoEntry>,
-    pub redo_stack: Vec<OutboxUndoEntry>,
+    pub undo_stack: Vec<UndoStep>,
+    pub redo_stack: Vec<UndoStep>,
 }
 
 pub(super) fn encode_kind(kind: &MutationKind, w: &mut ByteWriter) -> Result<(), CodecError> {
@@ -154,7 +165,7 @@ fn decode_mutation(r: &mut ByteReader<'_>) -> Result<QueuedMutation, CodecError>
     })
 }
 
-fn encode_undo_entry(entry: &OutboxUndoEntry, w: &mut ByteWriter) -> Result<(), CodecError> {
+fn encode_undo_entry(entry: &UndoEntry, w: &mut ByteWriter) -> Result<(), CodecError> {
     w.write_u64(entry.source_mutation_id.0);
     w.write_str_max(&entry.table, DEFAULT_MAX_BYTES)?;
     w.write_str_max(entry.record_id.as_str(), DEFAULT_MAX_BYTES)?;
@@ -163,13 +174,13 @@ fn encode_undo_entry(entry: &OutboxUndoEntry, w: &mut ByteWriter) -> Result<(), 
     Ok(())
 }
 
-fn decode_undo_entry(r: &mut ByteReader<'_>) -> Result<OutboxUndoEntry, CodecError> {
+fn decode_undo_entry(r: &mut ByteReader<'_>) -> Result<UndoEntry, CodecError> {
     let source_mutation_id = MutationId(r.read_u64()?);
     let table = r.read_string(DEFAULT_MAX_BYTES)?;
     let record_id = EntityId(r.read_string(DEFAULT_MAX_BYTES)?);
     let forward = decode_kind(r)?;
     let inverse = decode_kind(r)?;
-    Ok(OutboxUndoEntry {
+    Ok(UndoEntry {
         source_mutation_id,
         table,
         record_id,
@@ -178,33 +189,51 @@ fn decode_undo_entry(r: &mut ByteReader<'_>) -> Result<OutboxUndoEntry, CodecErr
     })
 }
 
-pub(super) fn encode_outbox(snapshot: &PersistedOutbox) -> Result<Vec<u8>, CodecError> {
-    let mut w = ByteWriter::with_capacity(256 + snapshot.queue.len() * 64);
+fn encode_undo_step(step: &UndoStep, w: &mut ByteWriter) -> Result<(), CodecError> {
+    encode_list([step, &[]], w, encode_undo_entry)
+}
+
+fn decode_undo_step(r: &mut ByteReader<'_>) -> Result<UndoStep, CodecError> {
+    decode_list(r, 12, decode_undo_entry)
+}
+
+fn encode_list<T>(
+    parts: [&[T]; 2],
+    w: &mut ByteWriter,
+    encode: impl Fn(&T, &mut ByteWriter) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    w.write_len_max(parts[0].len() + parts[1].len(), DEFAULT_MAX_ITEMS)?;
+    parts.into_iter().flatten().try_for_each(|item| encode(item, w))
+}
+
+/// Reads a list whose items take at least `min_item_bytes` each.
+fn decode_list<T>(
+    r: &mut ByteReader<'_>,
+    min_item_bytes: usize,
+    decode: impl Fn(&mut ByteReader<'_>) -> Result<T, CodecError>,
+) -> Result<Vec<T>, CodecError> {
+    let len = r.read_len(DEFAULT_MAX_ITEMS, min_item_bytes)?;
+    (0..len).map(|_| decode(r)).collect()
+}
+
+pub(super) fn encode_outbox(image: &OutboxImage<'_>) -> Result<Vec<u8>, CodecError> {
+    let queued = image.queue[0].len() + image.queue[1].len();
+    let mut w = ByteWriter::with_capacity(256 + queued * 64);
     w.write_raw(NVMQ_MAGIC);
     w.write_u32(NVMQ_VERSION);
-    w.write_u64(snapshot.client_id);
-    w.write_u64(snapshot.next_idempotency_seq);
+    w.write_u64(image.client_id);
+    w.write_u64(image.next_idempotency_seq);
 
-    w.write_len_max(snapshot.queue.len(), DEFAULT_MAX_ITEMS)?;
-    for m in &snapshot.queue {
-        encode_mutation(m, &mut w)?;
-    }
+    encode_list(image.queue, &mut w, encode_mutation)?;
 
-    w.write_len_max(snapshot.id_rewrites.len(), DEFAULT_MAX_ITEMS)?;
-    for (tmp_id, srv_id) in &snapshot.id_rewrites {
+    w.write_len_max(image.id_rewrites.len(), DEFAULT_MAX_ITEMS)?;
+    for (tmp_id, srv_id) in image.id_rewrites {
         w.write_str_max(tmp_id.as_str(), DEFAULT_MAX_BYTES)?;
         w.write_str_max(srv_id.as_str(), DEFAULT_MAX_BYTES)?;
     }
 
-    w.write_len_max(snapshot.undo_stack.len(), DEFAULT_MAX_ITEMS)?;
-    for entry in &snapshot.undo_stack {
-        encode_undo_entry(entry, &mut w)?;
-    }
-
-    w.write_len_max(snapshot.redo_stack.len(), DEFAULT_MAX_ITEMS)?;
-    for entry in &snapshot.redo_stack {
-        encode_undo_entry(entry, &mut w)?;
-    }
+    encode_list(image.undo, &mut w, encode_undo_step)?;
+    encode_list(image.redo, &mut w, encode_undo_step)?;
 
     let crc = xxh64(w.as_slice(), NVMQ_CRC_SEED);
     w.write_u64(crc);
@@ -247,11 +276,7 @@ pub(super) fn decode_outbox(bytes: &[u8]) -> Result<PersistedOutbox, CodecError>
     let client_id = r.read_u64()?;
     let next_idempotency_seq = r.read_u64()?;
 
-    let q_len = r.read_len(DEFAULT_MAX_ITEMS, 16)?;
-    let mut queue = Vec::with_capacity(q_len);
-    for _ in 0..q_len {
-        queue.push(decode_mutation(&mut r)?);
-    }
+    let queue = decode_list(&mut r, 16, decode_mutation)?;
 
     let rw_len = r.read_len(DEFAULT_MAX_ITEMS, 8)?;
     let mut id_rewrites = BTreeMap::new();
@@ -261,17 +286,8 @@ pub(super) fn decode_outbox(bytes: &[u8]) -> Result<PersistedOutbox, CodecError>
         id_rewrites.insert(k, v);
     }
 
-    let u_len = r.read_len(DEFAULT_MAX_ITEMS, 12)?;
-    let mut undo_stack = Vec::with_capacity(u_len);
-    for _ in 0..u_len {
-        undo_stack.push(decode_undo_entry(&mut r)?);
-    }
-
-    let rd_len = r.read_len(DEFAULT_MAX_ITEMS, 12)?;
-    let mut redo_stack = Vec::with_capacity(rd_len);
-    for _ in 0..rd_len {
-        redo_stack.push(decode_undo_entry(&mut r)?);
-    }
+    let undo_stack = decode_list(&mut r, 4, decode_undo_step)?;
+    let redo_stack = decode_list(&mut r, 4, decode_undo_step)?;
 
     r.finish()?;
     Ok(PersistedOutbox {

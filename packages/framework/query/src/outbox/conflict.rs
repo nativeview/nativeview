@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::entity::{
-    EntityCache, EntityRow, EntityValue, FieldOp, FieldPatch, OptimisticOverlay, OverlayKind,
+    EntityCache, EntityRow, EntityValue, FieldOp, FieldPatch, OptimisticOverlay,
     SnapshotStamp,
 };
 use crate::types::MutationId;
@@ -193,16 +193,9 @@ impl MutationQueue {
                     m.status = MutationStatus::Pending;
                     m.retry_after_ms = 0;
                     m.last_error = None;
-                    let overlay = OptimisticOverlay {
-                        mutation_id: id,
-                        owner_tag: m.idempotency_key,
-                        table: m.table.clone(),
-                        id: m.record_id.clone(),
-                        kind: OverlayKind::Patch {
-                            patch: merged.clone(),
-                        },
-                    };
-                    if let Some(u) = self.undo_stack.iter_mut().find(|e| e.source_mutation_id == id)
+                    let overlay = m.overlay();
+                    let mut undo = self.undo_stack.iter_mut().flatten();
+                    if let Some(u) = undo.find(|e| e.source_mutation_id == id)
                     {
                         u.forward = MutationKind::Patch { patch: merged };
                         if let Some(inv) = compute_inverse(&u.forward, Some(&auth_row)) {

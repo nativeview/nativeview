@@ -14,7 +14,9 @@ mod realtime_bridge;
 mod regression;
 mod ssr_stream;
 mod stream_pending;
+mod table_watch;
 mod tag_interest;
+mod undo_steps;
 
 use core::future::Future;
 use core::task::{Context, Poll, Waker};

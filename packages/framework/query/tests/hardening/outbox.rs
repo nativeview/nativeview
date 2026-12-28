@@ -147,8 +147,8 @@ fn reentrant_typed_patch_never_deadlocks_on_outbox_or_clear() {
             },
         )
         .unwrap();
-    let m_undo = store.undo().unwrap().expect("undo enqueues inverse");
-    let m_redo = store.redo().unwrap().expect("redo enqueues forward");
+    let m_undo = store.undo().unwrap()[0];
+    let m_redo = store.redo().unwrap()[0];
     let _ = store.discard_mutation(m1);
     let _ = store.discard_mutation(m_undo);
     let _ = store.discard_mutation(m_redo);

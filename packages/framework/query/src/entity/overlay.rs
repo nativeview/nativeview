@@ -127,9 +127,16 @@ impl EntityCache {
 
     /// Pushes a non-mutating optimistic overlay onto the per-record stack and notifies subscribers.
     pub fn push_overlay(&mut self, overlay: OptimisticOverlay) {
+        self.push_overlays([overlay]);
+    }
+
+    /// Pushes any number of overlays and notifies each affected subscriber once.
+    pub fn push_overlays(&mut self, overlays: impl IntoIterator<Item = OptimisticOverlay>) {
         let mut changed = BTreeSet::new();
         let mut jobs = Vec::new();
-        self.push_overlay_inner(overlay, &mut changed, &mut jobs);
+        for overlay in overlays {
+            self.push_overlay_inner(overlay, &mut changed, &mut jobs);
+        }
         self.apply_recompute_jobs_inline(jobs);
         self.notify_changed(&changed);
     }
@@ -453,6 +460,7 @@ impl EntityCache {
         }
 
         // 4. Mark all dirtied records/tables and emit TempIdPromotion event.
+        self.watches.note(table, tmp_id);
         for (tbl_name, rid) in dirty_list {
             self.mark_record_dirty(&tbl_name, &rid);
         }

@@ -1,4 +1,4 @@
-//! Discard cascading, bounded mutation-backed Undo/Redo, and atomic `tmp:` ID rewriting for
+//! Discard cascading and atomic `tmp:` ID rewriting in the queue and the undo history of
 //! [`super::MutationQueue`].
 
 use std::collections::BTreeSet;
@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use crate::entity::{EntityCache, EntityId, RecordKey};
 use crate::types::MutationId;
 
-use super::types::{MutationKind, OutboxError};
-use super::{alloc_unique_mutation_id, MutationQueue};
+use super::types::MutationKind;
+use super::MutationQueue;
 
 impl MutationQueue {
     /// Discards `id`, rolls back its overlay, cascades to `tmp:` dependents, and prunes undo state.
@@ -59,83 +59,13 @@ impl MutationQueue {
         }
 
         let dropped: BTreeSet<MutationId> = discarded.iter().copied().collect();
-        self.undo_stack
-            .retain(|e| !dropped.contains(&e.source_mutation_id));
-        self.redo_stack
-            .retain(|e| !dropped.contains(&e.source_mutation_id));
+        for steps in [&mut self.undo_stack, &mut self.redo_stack] {
+            steps.retain_mut(|step| {
+                step.retain(|entry| !dropped.contains(&entry.source_mutation_id));
+                !step.is_empty()
+            });
+        }
         discarded
-    }
-
-    /// Undoes the most recent user mutation enforcing `max_queue_len` and exact durable bounds.
-    ///
-    /// Allocates and reserves the collision-free [`MutationId`] BEFORE popping `undo_stack` so the
-    /// popped entry's ID can never be reused and [`OutboxError::IdSpaceExhausted`] leaves history
-    /// untouched.
-    pub fn try_undo(
-        &mut self,
-        cache: &mut EntityCache,
-        now_ms: u64,
-    ) -> Result<Option<MutationId>, OutboxError> {
-        let Some(entry) = self.undo_stack.last() else {
-            return Ok(None);
-        };
-        self.validate_prospective_enqueue(
-            cache,
-            &entry.table,
-            &entry.record_id,
-            &entry.inverse,
-            None,
-        )?;
-        let used_ids = self.collect_used_mutation_ids();
-        let id = alloc_unique_mutation_id(self.client_id, cache, &used_ids)?;
-        let Some(entry) = self.undo_stack.pop() else {
-            return Ok(None);
-        };
-        let id = self.enqueue_internal_with_id(
-            cache,
-            id,
-            entry.table.clone(),
-            entry.record_id.clone(),
-            entry.inverse.clone(),
-            now_ms,
-        );
-        self.redo_stack.push(entry);
-        Ok(Some(id))
-    }
-
-    /// Redoes the most recently undone mutation enforcing `max_queue_len` and exact durable bounds.
-    ///
-    /// Allocates and reserves the collision-free [`MutationId`] BEFORE popping `redo_stack`.
-    pub fn try_redo(
-        &mut self,
-        cache: &mut EntityCache,
-        now_ms: u64,
-    ) -> Result<Option<MutationId>, OutboxError> {
-        let Some(entry) = self.redo_stack.last() else {
-            return Ok(None);
-        };
-        self.validate_prospective_enqueue(
-            cache,
-            &entry.table,
-            &entry.record_id,
-            &entry.forward,
-            None,
-        )?;
-        let used_ids = self.collect_used_mutation_ids();
-        let id = alloc_unique_mutation_id(self.client_id, cache, &used_ids)?;
-        let Some(entry) = self.redo_stack.pop() else {
-            return Ok(None);
-        };
-        let id = self.enqueue_internal_with_id(
-            cache,
-            id,
-            entry.table.clone(),
-            entry.record_id.clone(),
-            entry.forward.clone(),
-            now_ms,
-        );
-        self.undo_stack.push(entry);
-        Ok(Some(id))
     }
 
     /// Returns the record keys that currently have queued mutations.
@@ -165,7 +95,7 @@ impl MutationQueue {
                 }
             }
         }
-        for entry in self.undo_stack.iter_mut().chain(self.redo_stack.iter_mut()) {
+        for entry in self.history_mut() {
             if entry.table == table && entry.record_id == *tmp_id {
                 entry.record_id = server_id.clone();
             }

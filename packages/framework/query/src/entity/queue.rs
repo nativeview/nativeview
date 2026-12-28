@@ -5,7 +5,7 @@ use core::sync::atomic::Ordering;
 use crate::outbox::{
     CommitOutcome, ConflictPolicy, ConflictResolution, DispatchToken, MutationKind, MutationQueue,
     MutationStatus, OutboxError, OutboxFailureKind, OutboxLock, OutboxLockLease, OutboxSummary,
-    QueuedMutation, TerminalFailurePolicy,
+    QueuedMutation, RecordMutation, TerminalFailurePolicy,
 };
 use crate::persist::{PersistError, QueryPersister};
 use crate::types::MutationId;
@@ -94,6 +94,12 @@ impl EntityStore {
         res
     }
 
+    /// An id for a record that the server has not named yet. See [`MutationQueue::new_temp_id`].
+    #[must_use]
+    pub fn new_temp_id(&self) -> EntityId {
+        self.inner.state.with(|s| s.outbox.new_temp_id())
+    }
+
     /// Enqueues a durable optimistic mutation into the integrated [`MutationQueue`], applying its
     /// overlay immediately and waking UI and outbox flushers outside the lock.
     pub fn enqueue_outbox(
@@ -108,6 +114,29 @@ impl EntityStore {
                 .try_enqueue(&mut s.cache, table, record_id, kind, now_ms);
             let ok = res.is_ok();
             (res, ok)
+        })
+    }
+
+    /// Enqueues changes of any number of records as one undo step: all of them, or none if they do not fit.
+    ///
+    /// Everyone is told once. Returns the id of every change, in order.
+    pub fn enqueue_outbox_step(
+        &self,
+        changes: impl IntoIterator<Item = RecordMutation>,
+    ) -> Result<Vec<MutationId>, OutboxError> {
+        // Whoever makes the changes may read the store for them.
+        let changes: Vec<RecordMutation> = changes.into_iter().collect();
+        self.mutate_outbox_step(|s, now_ms| s.outbox.try_enqueue_step(&mut s.cache, changes, now_ms))
+    }
+
+    fn mutate_outbox_step(
+        &self,
+        f: impl FnOnce(&mut EntityStoreState, u64) -> Result<Vec<MutationId>, OutboxError>,
+    ) -> Result<Vec<MutationId>, OutboxError> {
+        self.mutate_outbox(|s, now_ms| {
+            let res = f(s, now_ms);
+            let changed = res.as_ref().is_ok_and(|ids| !ids.is_empty());
+            (res, changed)
         })
     }
 
@@ -272,31 +301,23 @@ impl EntityStore {
         })
     }
 
-    /// Undoes the most recent user mutation in the integrated outbox.
-    pub fn undo(&self) -> Result<Option<MutationId>, OutboxError> {
-        self.mutate_outbox(|s, now_ms| {
-            let res = s.outbox.try_undo(&mut s.cache, now_ms);
-            let changed = matches!(res, Ok(Some(_)));
-            (res, changed)
-        })
+    /// Undoes the last step in the integrated outbox. Returns the changes that do so, none if there is no step.
+    pub fn undo(&self) -> Result<Vec<MutationId>, OutboxError> {
+        self.mutate_outbox_step(|s, now_ms| s.outbox.try_undo(&mut s.cache, now_ms))
     }
 
-    /// Redoes the most recently undone mutation in the integrated outbox.
-    pub fn redo(&self) -> Result<Option<MutationId>, OutboxError> {
-        self.mutate_outbox(|s, now_ms| {
-            let res = s.outbox.try_redo(&mut s.cache, now_ms);
-            let changed = matches!(res, Ok(Some(_)));
-            (res, changed)
-        })
+    /// Redoes the step that was undone last. Returns the changes that do so, none if there is no step.
+    pub fn redo(&self) -> Result<Vec<MutationId>, OutboxError> {
+        self.mutate_outbox_step(|s, now_ms| s.outbox.try_redo(&mut s.cache, now_ms))
     }
 
-    /// Returns `true` when at least one mutation can be undone.
+    /// Returns `true` when there is a step to undo.
     #[inline]
     pub fn can_undo(&self) -> bool {
         self.inner.state.with(|s| s.outbox.can_undo())
     }
 
-    /// Returns `true` when at least one undone mutation can be redone.
+    /// Returns `true` when there is an undone step to redo.
     #[inline]
     pub fn can_redo(&self) -> bool {
         self.inner.state.with(|s| s.outbox.can_redo())

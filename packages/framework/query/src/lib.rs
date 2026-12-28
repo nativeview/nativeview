@@ -133,7 +133,7 @@ pub use entity::{
     EntityChangeCallback, EntityDirtyBatch, EntityId, EntityOptimisticHandle, EntityOptimisticTx,
     EntityRecord, EntityRecordStatus, EntityRow, EntityStore, EntitySubId, EntityValue, FieldMap,
     FieldOp, FieldPatch, OptimisticOverlay, OverlayKind, RealtimeRowPatch, RecordKey,
-    SnapshotStamp, TableChangeCallback, TableSnapshotBatch, TableSubId, TempIdPromotion,
+    SnapshotStamp, TableChangeCallback, TableSnapshotBatch, TableSubId, TableWatch, TempIdPromotion,
     MAX_ENTITY_VALUE_DEPTH, TEMP_ID_PREFIX,
 };
 pub use infinite::{
@@ -144,7 +144,7 @@ pub use outbox::{
     run_outbox_flusher, CommitOutcome, ConflictPolicy, ConflictResolution, DispatchResult,
     DispatchToken, FieldConflict, MemoryOutboxLock, MutationKind, MutationQueue, MutationStatus,
     OutboxDispatcher, OutboxError, OutboxFailureKind, OutboxFlushConfig, OutboxLock,
-    OutboxLockLease, OutboxSummary, OutboxUndoEntry, QueuedMutation, TerminalFailurePolicy,
+    OutboxLockLease, OutboxSummary, QueuedMutation, RecordMutation, TerminalFailurePolicy,
     DEFAULT_MAX_OUTBOX_LEN, MAX_OUTBOX_BYTES, NVMQ_MAGIC, NVMQ_VERSION,
 };
 #[cfg(not(target_arch = "wasm32"))]

@@ -10,6 +10,7 @@ mod history;
 pub mod lock;
 mod persist;
 mod status;
+mod steps;
 mod types;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -18,10 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nativeview_hash::xxh64;
 
-use crate::entity::types::{next_mutation_seq_u32, peek_mutation_seq_u32};
-use crate::entity::{
-    apply_field_patch, EntityCache, EntityId, EntityRow, OptimisticOverlay,
-};
+use crate::entity::types::next_mutation_seq_u32;
+use crate::entity::{apply_field_patch, EntityCache, EntityId, EntityRow};
 use crate::types::MutationId;
 
 pub use self::codec::{MAX_OUTBOX_BYTES, NVMQ_MAGIC, NVMQ_VERSION};
@@ -33,11 +32,10 @@ pub use self::lock::{MemoryOutboxLock, OutboxLock, OutboxLockLease};
 pub use self::status::{OutboxSummary, TerminalFailurePolicy};
 pub use self::types::{
     CommitOutcome, DispatchToken, MutationKind, MutationStatus, OutboxError, OutboxFailureKind,
-    OutboxUndoEntry, QueuedMutation, DEFAULT_MAX_OUTBOX_LEN,
+    QueuedMutation, RecordMutation, DEFAULT_MAX_OUTBOX_LEN,
 };
 
-use self::codec::{encode_outbox, PersistedOutbox};
-use self::types::compute_inverse;
+use self::types::{UndoEntry, UndoStep};
 
 #[cfg(not(target_arch = "wasm32"))]
 static NEXT_CLIENT_ID_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -85,30 +83,6 @@ pub(super) fn make_client_mutation_id(client_id: u64, seq: u32) -> MutationId {
     }
 }
 
-/// Checks whether at least one free collision-free [`MutationId`] exists for `client_id` without
-/// advancing the allocator (returns `Err(OutboxError::IdSpaceExhausted)` if exhausted).
-pub(super) fn check_free_mutation_id(
-    client_id: u64,
-    cache: &EntityCache,
-    used_ids: &BTreeSet<MutationId>,
-) -> Result<(), OutboxError> {
-    let occupied = used_ids.len().saturating_add(cache.overlay_count());
-    let start = peek_mutation_seq_u32();
-    let max_probes = (occupied.saturating_add(1)).min(u32::MAX as usize);
-    let mut seq = start;
-    for _ in 0..max_probes {
-        let cand = make_client_mutation_id(client_id, seq);
-        if !cache.has_overlay_id(cand) && !used_ids.contains(&cand) {
-            return Ok(());
-        }
-        seq = if seq == u32::MAX { 1 } else { seq + 1 };
-        if seq == start {
-            break;
-        }
-    }
-    Err(OutboxError::IdSpaceExhausted)
-}
-
 /// Single shared collision-aware mutation-ID allocator used by BOTH `adopt()` and ordinary
 /// enqueueing: probes `1..=u32::MAX` (wrapping `u32::MAX -> 1`), skipping every ID occupied in
 /// `cache` or `used_ids` (active queue + undo/redo history), returning
@@ -139,8 +113,8 @@ pub struct MutationQueue {
     pub(super) next_idempotency_seq: u64,
     pub(super) queue: Vec<QueuedMutation>,
     pub(super) id_rewrites: BTreeMap<EntityId, EntityId>,
-    pub(super) undo_stack: Vec<OutboxUndoEntry>,
-    pub(super) redo_stack: Vec<OutboxUndoEntry>,
+    undo_stack: Vec<UndoStep>,
+    redo_stack: Vec<UndoStep>,
     max_queue_len: usize,
     max_undo_depth: usize,
     max_attempts: u32,
@@ -205,7 +179,7 @@ impl MutationQueue {
         self
     }
 
-    /// Configures maximum mutation-backed undo depth (`>= 1`).
+    /// Configures how many steps can be undone (`>= 1`), however many changes each of them has.
     pub fn with_max_undo_depth(mut self, depth: usize) -> Self {
         self.max_undo_depth = depth.max(1);
         self
@@ -258,16 +232,26 @@ impl MutationQueue {
         cur
     }
 
-    /// Returns `true` when at least one mutation can be undone.
+    /// Returns `true` when there is a step to undo.
     #[inline]
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
     }
 
-    /// Returns `true` when at least one undone mutation can be redone.
+    /// Returns `true` when there is an undone step to redo.
     #[inline]
     pub fn can_redo(&self) -> bool {
         !self.redo_stack.is_empty()
+    }
+
+    /// Everything that can be undone or redone.
+    fn history(&self) -> impl Iterator<Item = &UndoEntry> {
+        self.undo_stack.iter().chain(&self.redo_stack).flatten()
+    }
+
+    /// See [`Self::history`].
+    fn history_mut(&mut self) -> impl Iterator<Item = &mut UndoEntry> {
+        self.undo_stack.iter_mut().chain(&mut self.redo_stack).flatten()
     }
 
     pub(super) fn collect_used_mutation_ids(&self) -> BTreeSet<MutationId> {
@@ -275,170 +259,8 @@ impl MutationQueue {
         for m in &self.queue {
             used.insert(m.id);
         }
-        for e in self.undo_stack.iter().chain(self.redo_stack.iter()) {
-            used.insert(e.source_mutation_id);
-        }
+        used.extend(self.history().map(|entry| entry.source_mutation_id));
         used
-    }
-
-    pub(super) fn validate_prospective_enqueue(
-        &self,
-        cache: &EntityCache,
-        table: &str,
-        record_id: &EntityId,
-        kind: &MutationKind,
-        inverse: Option<&MutationKind>,
-    ) -> Result<(), OutboxError> {
-        if self.queue.len() >= self.max_queue_len {
-            return Err(OutboxError::QueueFull {
-                max_len: self.max_queue_len,
-            });
-        }
-        let used_ids = self.collect_used_mutation_ids();
-        check_free_mutation_id(self.client_id, cache, &used_ids)?;
-        // Encode the EXACT prospective PersistedOutbox (including real baseline fields, IDs, and
-        // undo inverse entry) BEFORE publishing any optimistic overlay!
-        let server_row = cache.server_row(table, record_id);
-        let mut queue = self.queue.clone();
-        queue.push(QueuedMutation {
-            id: MutationId(u64::MAX),
-            idempotency_key: u64::MAX,
-            attempt_token: 0,
-            table: table.to_owned(),
-            record_id: record_id.clone(),
-            kind: kind.clone(),
-            status: MutationStatus::Pending,
-            attempts: 0,
-            enqueued_at_ms: 0,
-            retry_after_ms: 0,
-            base_version: server_row.map_or(0, |r| r.version),
-            base_fields: server_row.map(|r| r.fields.clone()),
-            last_error: None,
-        });
-        let mut undo_stack = self.undo_stack.clone();
-        if let Some(inv) = inverse {
-            undo_stack.push(OutboxUndoEntry {
-                source_mutation_id: MutationId(u64::MAX),
-                table: table.to_owned(),
-                record_id: record_id.clone(),
-                forward: kind.clone(),
-                inverse: inv.clone(),
-            });
-            if undo_stack.len() > self.max_undo_depth {
-                undo_stack.remove(0);
-            }
-        }
-        let prospective = PersistedOutbox {
-            client_id: self.client_id,
-            next_idempotency_seq: self.next_idempotency_seq.wrapping_add(1).max(1),
-            queue,
-            id_rewrites: self.id_rewrites.clone(),
-            undo_stack,
-            redo_stack: if inverse.is_some() {
-                Vec::new()
-            } else {
-                self.redo_stack.clone()
-            },
-        };
-        let _ = encode_outbox(&prospective).map_err(|e| {
-            OutboxError::Persist(crate::persist::PersistError::Storage(e.to_string()))
-        })?;
-        Ok(())
-    }
-
-    /// Enqueues a new optimistic mutation (validating queue length and exact durable encoded
-    /// bounds upfront), applies its overlay onto `cache`, and pushes its tied inverse entry onto
-    /// the undo stack.
-    pub fn try_enqueue(
-        &mut self,
-        cache: &mut EntityCache,
-        table: impl Into<String>,
-        record_id: impl Into<EntityId>,
-        kind: MutationKind,
-        now_ms: u64,
-    ) -> Result<MutationId, OutboxError> {
-        let table = table.into();
-        let record_id = self.resolve_id(&record_id.into()).clone();
-        let mut rewritten_kind = kind;
-        for (tmp_id, srv_id) in &self.id_rewrites {
-            rewritten_kind.rewrite_temp_id(tmp_id, srv_id);
-        }
-        let prev_effective = cache.effective_row(&table, &record_id);
-        let inverse = compute_inverse(&rewritten_kind, prev_effective.as_ref());
-        self.validate_prospective_enqueue(
-            cache,
-            &table,
-            &record_id,
-            &rewritten_kind,
-            inverse.as_ref(),
-        )?;
-        let used_ids = self.collect_used_mutation_ids();
-        let id = alloc_unique_mutation_id(self.client_id, cache, &used_ids)?;
-
-        self.enqueue_internal_with_id(
-            cache,
-            id,
-            table.clone(),
-            record_id.clone(),
-            rewritten_kind.clone(),
-            now_ms,
-        );
-        if let Some(inv) = inverse {
-            self.redo_stack.clear();
-            self.undo_stack.push(OutboxUndoEntry {
-                source_mutation_id: id,
-                table,
-                record_id,
-                forward: rewritten_kind,
-                inverse: inv,
-            });
-            if self.undo_stack.len() > self.max_undo_depth {
-                self.undo_stack.remove(0);
-            }
-        }
-        Ok(id)
-    }
-
-    pub(super) fn enqueue_internal_with_id(
-        &mut self,
-        cache: &mut EntityCache,
-        id: MutationId,
-        table: String,
-        record_id: EntityId,
-        kind: MutationKind,
-        now_ms: u64,
-    ) -> MutationId {
-        let seq = self.next_idempotency_seq;
-        self.next_idempotency_seq = self.next_idempotency_seq.wrapping_add(1).max(1);
-        let idempotency_key = derive_idempotency_key(self.client_id, seq);
-
-        let server_row = cache.server_row(&table, &record_id);
-        let base_version = server_row.map_or(0, |r| r.version);
-        let base_fields = server_row.map(|r| r.fields.clone());
-
-        cache.push_overlay(OptimisticOverlay {
-            mutation_id: id,
-            owner_tag: idempotency_key,
-            table: table.clone(),
-            id: record_id.clone(),
-            kind: kind.clone(),
-        });
-        self.queue.push(QueuedMutation {
-            id,
-            idempotency_key,
-            attempt_token: 0,
-            table,
-            record_id,
-            kind,
-            status: MutationStatus::Pending,
-            attempts: 0,
-            enqueued_at_ms: now_ms,
-            retry_after_ms: 0,
-            base_version,
-            base_fields,
-            last_error: None,
-        });
-        id
     }
 
     /// Returns all currently dispatchable mutations at `now_ms`, honoring offline gating,

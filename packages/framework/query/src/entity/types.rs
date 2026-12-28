@@ -51,12 +51,6 @@ pub fn advance_mutation_id_floor(min_next: u64) {
     }
 }
 
-/// Returns the current candidate 32-bit mutation sequence without consuming it.
-#[inline]
-pub fn peek_mutation_seq_u32() -> u32 {
-    NEXT_MUTATION_SEQ_U32.load(Ordering::Relaxed).max(1)
-}
-
 /// Stable subscription handle returned by [`super::EntityCache::subscribe_record`].
 ///
 /// Survives atomic `tmp:` -> server ID rewrites without leaking: unsubscribing by handle always
@@ -182,6 +176,21 @@ pub enum MutationKind {
 }
 
 impl MutationKind {
+    /// Does this to `row`, which is the record `id` or none if it is not there. A deleted record leaves its
+    /// tombstone.
+    pub(crate) fn apply_to(&self, id: &EntityId, row: &mut Option<EntityRow>) {
+        let version = row.as_ref().map_or(0, |row| row.version);
+        match self {
+            Self::Insert { fields } => *row = Some(EntityRow::new(id.clone(), fields.clone(), version)),
+            Self::Patch { patch } => {
+                if let Some(row) = row.as_mut().filter(|row| !row.deleted) {
+                    apply_field_patch(&mut row.fields, patch);
+                }
+            }
+            Self::Delete => *row = Some(EntityRow::tombstone(id.clone(), version)),
+        }
+    }
+
     /// Collects all temporary (`tmp:...`) foreign-key references inside this mutation's payload.
     pub fn collect_temp_refs(&self, out: &mut BTreeSet<EntityId>) {
         match self {

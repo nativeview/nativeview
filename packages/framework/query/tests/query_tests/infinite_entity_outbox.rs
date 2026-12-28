@@ -545,7 +545,7 @@ fn mutation_queue_fenced_staged_persist_tmp_chain_conflicts_and_bounded_undo() {
                 i += 1;
             }
         }
-        let crc = nativeview_hash::xxh64(&raw[..body_len], 0x4E56_4D51_5F56_3032);
+        let crc = nativeview_hash::xxh64(&raw[..body_len], 0x4E56_4D51_5F56_3033);
         raw[body_len..].copy_from_slice(&crc.to_le_bytes());
     };
     let max_low_id: u64 = (0xABCD_1234u64 << 32) | u64::from(u32::MAX);

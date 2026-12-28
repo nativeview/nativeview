@@ -17,10 +17,11 @@ impl EntityCache {
         let mut evicted = 0usize;
         let mut drops = Vec::new();
         for (table, tbl) in &mut self.tables {
-            let table_has_subs = self
-                .table_subs_by_name
-                .get(table)
-                .is_some_and(|v| !v.is_empty());
+            let table_is_used = self.watches.has(table)
+                || self
+                    .table_subs_by_name
+                    .get(table)
+                    .is_some_and(|v| !v.is_empty());
             let mut to_remove = Vec::new();
             for (id, cell) in &tbl.records {
                 if !cell.overlays.is_empty() {
@@ -42,7 +43,7 @@ impl EntityCache {
                             .or_insert(srv.version);
                         to_remove.push(id.clone());
                     }
-                } else if !table_has_subs {
+                } else if !table_is_used {
                     to_remove.push(id.clone());
                 }
             }

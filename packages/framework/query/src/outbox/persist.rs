@@ -8,18 +8,16 @@
 
 use nativeview_hash::xxh64;
 
-use crate::entity::{
-    advance_mutation_id_floor, EntityCache, EntityRow, OptimisticOverlay, SnapshotStamp,
-};
+use crate::entity::{advance_mutation_id_floor, EntityCache, EntityRow, SnapshotStamp};
 use crate::persist::{PersistError, QueryPersister};
 use crate::types::MutationId;
 
-use super::codec::{decode_outbox, encode_outbox, PersistedOutbox};
+use super::codec::{decode_outbox, encode_outbox, OutboxImage};
 use super::conflict::{ConflictCacheDelta, ConflictPolicy, ConflictResolution};
 use super::lock::{OutboxLock, OutboxLockLease};
 use super::{
     alloc_unique_mutation_id, CommitOutcome, DispatchToken, MutationQueue, MutationStatus,
-    OutboxError, OutboxFailureKind,
+    OutboxError, OutboxFailureKind, QueuedMutation,
 };
 
 const ADOPT_CLIENT_SEED: u64 = 0x4E56_4144_4F50_5431;
@@ -41,7 +39,7 @@ fn derive_adopted_client_id(
 }
 
 impl MutationQueue {
-    /// Serializes this outbox into `NVMQ` v2 bytes and writes atomically through
+    /// Serializes this outbox into `NVMQ` v3 bytes and writes atomically through
     /// [`OutboxLock::write_fenced`] bound to `storage_key` and `lease.fencing_token`.
     pub fn persist_fenced<P: QueryPersister, L: OutboxLock>(
         &self,
@@ -76,11 +74,10 @@ impl MutationQueue {
         if !self.has_durable_client_id() {
             return Err(OutboxError::MissingClientId);
         }
-        let mut staged = self.clone();
-        staged.queue.clear();
-        staged.id_rewrites.clear();
-        staged.undo_stack.clear();
-        staged.redo_stack.clear();
+        let staged = Self {
+            next_idempotency_seq: self.next_idempotency_seq,
+            ..Self::with_client_id(self.client_id)
+        };
         let bytes = staged.encode_snapshot_bytes().map_err(|e| {
             OutboxError::Persist(PersistError::Storage(format!("encode outbox failed: {e}")))
         })?;
@@ -90,15 +87,14 @@ impl MutationQueue {
     }
 
     pub(super) fn encode_snapshot_bytes(&self) -> Result<Vec<u8>, nativeview_codec::CodecError> {
-        let snap = PersistedOutbox {
+        encode_outbox(&OutboxImage {
             client_id: self.client_id,
             next_idempotency_seq: self.next_idempotency_seq,
-            queue: self.queue.clone(),
-            id_rewrites: self.id_rewrites.clone(),
-            undo_stack: self.undo_stack.clone(),
-            redo_stack: self.redo_stack.clone(),
-        };
-        encode_outbox(&snap)
+            queue: [&self.queue, &[]],
+            id_rewrites: &self.id_rewrites,
+            undo: [&self.undo_stack, &[]],
+            redo: [&self.redo_stack, &[]],
+        })
     }
 
     /// Staged atomic fenced persist-before-dispatch: stages `InFlight` transition on a clone,
@@ -246,7 +242,7 @@ impl MutationQueue {
 
     /// Reload-adoption entry point for cross-tab recovery:
     /// requires a non-empty unique `owner_id`, acquires an exclusive [`OutboxLockLease`] bound to
-    /// `storage_key`, loads & decodes the persisted `NVMQ` v2 outbox (releasing the lease on any
+    /// `storage_key`, loads & decodes the persisted `NVMQ` v3 outbox (releasing the lease on any
     /// load/decode/corrupt-client-id error), resets orphaned `InFlight` mutations back to
     /// `Pending`, derives a unique durable `client_id` when initializing fresh storage, advances
     /// the global mutation ID floor, and replays overlays onto `cache`.
@@ -313,7 +309,7 @@ impl MutationQueue {
             max_low = max_low.max(m.id.0 & 0xFFFF_FFFF);
             used_ids.insert(m.id);
         }
-        for e in outbox.undo_stack.iter().chain(outbox.redo_stack.iter()) {
+        for e in outbox.history() {
             max_low = max_low.max(e.source_mutation_id.0 & 0xFFFF_FFFF);
             used_ids.insert(e.source_mutation_id);
         }
@@ -353,7 +349,7 @@ impl MutationQueue {
             }
         }
         if !remapped.is_empty() {
-            for e in outbox.undo_stack.iter_mut().chain(outbox.redo_stack.iter_mut()) {
+            for e in outbox.history_mut() {
                 if let Some(&fresh) = remapped.get(&e.source_mutation_id) {
                     e.source_mutation_id = fresh;
                 }
@@ -363,14 +359,8 @@ impl MutationQueue {
             if m.status == MutationStatus::InFlight {
                 m.status = MutationStatus::Pending;
             }
-            cache.push_overlay(OptimisticOverlay {
-                mutation_id: m.id,
-                owner_tag: m.idempotency_key,
-                table: m.table.clone(),
-                id: m.record_id.clone(),
-                kind: m.kind.clone(),
-            });
         }
+        cache.push_overlays(outbox.queue.iter().map(QueuedMutation::overlay));
         Ok(Some((outbox, lease)))
     }
 }

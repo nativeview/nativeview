@@ -1,10 +1,11 @@
 //! Core types for [`super::MutationQueue`]: [`MutationKind`], [`MutationStatus`],
 //! [`OutboxFailureKind`], [`OutboxError`], [`DispatchToken`], [`QueuedMutation`],
-//! [`CommitOutcome`], and [`OutboxUndoEntry`].
+//! [`RecordMutation`], and [`CommitOutcome`].
 
 use std::collections::BTreeMap;
+use std::fmt;
 
-use crate::entity::{EntityId, EntityRow, FieldMap, FieldOp, SnapshotStamp};
+use crate::entity::{EntityId, EntityRow, FieldMap, FieldOp, OptimisticOverlay, SnapshotStamp};
 use crate::persist::PersistError;
 use crate::types::MutationId;
 
@@ -66,6 +67,27 @@ pub enum OutboxError {
     Persist(PersistError),
 }
 
+impl fmt::Display for OutboxError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::QueueFull { max_len } => write!(f, "more than {max_len} changes would wait for the server"),
+            Self::LeaseLost => f.write_str("another tab has taken over the outbox"),
+            Self::MissingClientId => f.write_str("an outbox without a client id cannot be saved"),
+            Self::IdSpaceExhausted => f.write_str("there are no free mutation ids left"),
+            Self::Persist(error) => write!(f, "the outbox cannot be saved: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for OutboxError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Persist(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
 /// Token issued by [`super::MutationQueue::begin_dispatch`] and verified on settlement so stale
 /// pre-reload, superseded, or ID-reused attempts can never commit, fail, or resolve a different
 /// mutation or attempt.
@@ -88,6 +110,28 @@ impl DispatchToken {
         m.id.0 == self.mutation_id.0
             && m.attempt_token == self.attempt_token
             && m.idempotency_key == self.idempotency_key
+    }
+}
+
+/// A change of one record, for [`super::MutationQueue::try_enqueue_step`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordMutation {
+    /// Target relational table name.
+    pub table: String,
+    /// Target row ID (may be a `tmp:` ID, also one that has a server ID by now).
+    pub record_id: EntityId,
+    /// Mutation payload.
+    pub kind: MutationKind,
+}
+
+impl RecordMutation {
+    /// Changes the record `record_id` of `table` by `kind`.
+    pub fn new(table: impl Into<String>, record_id: impl Into<EntityId>, kind: MutationKind) -> Self {
+        Self {
+            table: table.into(),
+            record_id: record_id.into(),
+            kind,
+        }
     }
 }
 
@@ -122,6 +166,19 @@ pub struct QueuedMutation {
     pub last_error: Option<String>,
 }
 
+impl QueuedMutation {
+    /// What shows this mutation until the server has it.
+    pub(super) fn overlay(&self) -> OptimisticOverlay {
+        OptimisticOverlay {
+            mutation_id: self.id,
+            owner_tag: self.idempotency_key,
+            table: self.table.clone(),
+            id: self.record_id.clone(),
+            kind: self.kind.clone(),
+        }
+    }
+}
+
 /// Result returned by the server when committing an outbox mutation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitOutcome {
@@ -133,10 +190,13 @@ pub struct CommitOutcome {
     pub stamp: Option<SnapshotStamp>,
 }
 
+/// Changes that are undone and redone together. There is at least one.
+pub(super) type UndoStep = Vec<UndoEntry>;
+
 /// Recorded forward/inverse mutation pair tied to its `source_mutation_id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutboxUndoEntry {
-    /// Mutation ID that created this history step (keeps history consistent on discard/merge).
+pub(super) struct UndoEntry {
+    /// Mutation ID that created this entry (keeps history consistent on discard/merge).
     pub source_mutation_id: MutationId,
     /// Target table name.
     pub table: String,
@@ -148,9 +208,22 @@ pub struct OutboxUndoEntry {
     pub inverse: MutationKind,
 }
 
+impl UndoEntry {
+    pub(super) fn to_undo(&self) -> RecordMutation {
+        RecordMutation::new(self.table.clone(), self.record_id.clone(), self.inverse.clone())
+    }
+
+    pub(super) fn to_redo(&self) -> RecordMutation {
+        RecordMutation::new(self.table.clone(), self.record_id.clone(), self.forward.clone())
+    }
+}
+
+/// What takes `kind` back, if the record was `prev` (or not there) before.
 pub(super) fn compute_inverse(kind: &MutationKind, prev: Option<&EntityRow>) -> Option<MutationKind> {
     match kind {
-        MutationKind::Insert { .. } => Some(MutationKind::Delete),
+        MutationKind::Insert { .. } => Some(prev.map_or(MutationKind::Delete, |row| MutationKind::Insert {
+            fields: row.fields.clone(),
+        })),
         MutationKind::Delete => prev.map(|row| MutationKind::Insert {
             fields: row.fields.clone(),
         }),

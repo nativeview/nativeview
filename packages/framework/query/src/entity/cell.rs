@@ -3,6 +3,7 @@
 //! for zero-allocation warm reads.
 
 use core::any::TypeId;
+use std::borrow::Cow;
 
 use crate::types::{downcast_shared, MutationId, Shared, SharedAny};
 
@@ -419,37 +420,27 @@ impl RecordCell {
 
     /// Computes the effective relational [`EntityRow`] by folding field overlays over server truth.
     pub(crate) fn effective_row(&self, id: &EntityId) -> Option<EntityRow> {
-        let mut current = self.server_entity_row().cloned();
+        self.effective(id).map(Cow::into_owned)
+    }
+
+    /// The effective relational [`EntityRow`], which is the server's own while there are no overlays.
+    pub(crate) fn effective(&self, id: &EntityId) -> Option<Cow<'_, EntityRow>> {
+        let server = self.server_entity_row();
+        if self.overlays.is_empty() {
+            return server.filter(|row| !row.deleted).map(Cow::Borrowed);
+        }
+        let mut current = server.cloned();
         for overlay in &self.overlays {
             match overlay {
-                StoredOverlay::Field(ov) => match &ov.kind {
-                    OverlayKind::Insert { fields } => {
-                        let version = current.as_ref().map_or(0, |r| r.version);
-                        current = Some(EntityRow::new(id.clone(), fields.clone(), version));
-                    }
-                    OverlayKind::Patch { patch } => {
-                        if let Some(ref mut row) = current
-                            && !row.deleted
-                        {
-                            apply_field_patch(&mut row.fields, patch);
-                        }
-                    }
-                    OverlayKind::Delete => {
-                        let version = current.as_ref().map_or(0, |r| r.version);
-                        current = Some(EntityRow::tombstone(id.clone(), version));
-                    }
-                },
+                StoredOverlay::Field(ov) => ov.kind.apply_to(id, &mut current),
                 StoredOverlay::Typed {
                     kind: TypedOverlayKind::Delete,
                     ..
-                } => {
-                    let version = current.as_ref().map_or(0, |r| r.version);
-                    current = Some(EntityRow::tombstone(id.clone(), version));
-                }
+                } => OverlayKind::Delete.apply_to(id, &mut current),
                 StoredOverlay::Typed { .. } => {}
             }
         }
-        current.filter(|r| !r.deleted)
+        current.filter(|r| !r.deleted).map(Cow::Owned)
     }
 
     /// Prepares a lock-free [`EntityRecomputeJob`] if any typed patch closure needs folding, or

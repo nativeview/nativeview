@@ -2,6 +2,7 @@
 
 use nativeview_query::{
     EntityId, EntityRecord, MutationId, MutationKind, OutboxError, OutboxSummary, QueuedMutation,
+    RecordMutation,
 };
 use nativeview_reactive::StoredValue;
 
@@ -108,7 +109,7 @@ impl UseOutbox {
             .with(|b| b.entity_store().discard_terminal_failed())
     }
 
-    /// Returns `true` when at least one user mutation can be undone (0 allocs).
+    /// Returns `true` when there is a step to undo (0 allocs).
     #[inline]
     pub fn can_undo(&self) -> bool {
         self.bridge.with(|b| {
@@ -118,7 +119,7 @@ impl UseOutbox {
         })
     }
 
-    /// Returns `true` when at least one undone mutation can be redone (0 allocs).
+    /// Returns `true` when there is an undone step to redo (0 allocs).
     #[inline]
     pub fn can_redo(&self) -> bool {
         self.bridge.with(|b| {
@@ -128,15 +129,15 @@ impl UseOutbox {
         })
     }
 
-    /// Undoes the most recent user mutation in the outbox.
+    /// Undoes the last step. Returns the changes that do so, none if there is no step.
     #[inline]
-    pub fn undo(&self) -> Result<Option<MutationId>, OutboxError> {
+    pub fn undo(&self) -> Result<Vec<MutationId>, OutboxError> {
         self.bridge.with(|b| b.entity_store().undo())
     }
 
-    /// Redoes the most recently undone mutation in the outbox.
+    /// Redoes the step that was undone last. Returns the changes that do so, none if there is no step.
     #[inline]
-    pub fn redo(&self) -> Result<Option<MutationId>, OutboxError> {
+    pub fn redo(&self) -> Result<Vec<MutationId>, OutboxError> {
         self.bridge.with(|b| b.entity_store().redo())
     }
 
@@ -160,6 +161,16 @@ impl UseOutbox {
     ) -> Result<MutationId, OutboxError> {
         self.bridge
             .with(|b| b.entity_store().enqueue_outbox(table, id, kind))
+    }
+
+    /// Enqueues changes of any number of records as one undo step: all of them, or none if they do not fit.
+    #[inline]
+    pub fn enqueue_outbox_step(
+        &self,
+        changes: impl IntoIterator<Item = RecordMutation>,
+    ) -> Result<Vec<MutationId>, OutboxError> {
+        self.bridge
+            .with(|b| b.entity_store().enqueue_outbox_step(changes))
     }
 }
 
