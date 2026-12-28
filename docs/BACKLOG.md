@@ -247,6 +247,10 @@ Remaining unshipped craft patterns from the 2,245-post audit (shipped craft prim
 - [ ] **Web WASM Phase 4 (Stage-3 `nv_dom.js` Raw `NV02` Boundary) & Route-Level Code Splitting**:
   - Stage-3 raw `NV02` boundary (`nv_dom.js`, 0-import / 5-export WASM pinned to `WebDomMirror`, [docs/research/wasm-size/boundary.md](./research/wasm-size/boundary.md)).
   - Extend `packages/tools/web-pack/src/wasm_split/` (per-chunk `.data`/`.rodata` partitioning + `nativeview-docs-site` 13-chunk SSG split shipped in Track 3A) to extract shared multi-route chunks, add incremental per-route `nv dev --web` builds, and verify on real 100+ route apps.
+- [ ] **Reusable iOS Release Workflow — Monorepo & Git-Locked SDK Support (`.github/workflows/ios-release.yml`)**:
+  - Add optional `workspace-dir` and `sdk-ref` inputs (alongside the existing root `vendor/nativeview` submodule mode) so repositories whose Cargo workspace lives in a subdirectory and pins NativeView via `Cargo.lock` git revisions can invoke the reusable workflow directly.
+- [ ] **Apple `NativeStorage` — Declarative iCloud Backup Exclusion**:
+  - Surface `AppleFileStorageHost(excludeFromBackup:)` (`NSURLIsExcludedFromBackupKey`) and a non-backed-up option for default Apple storage hosts via `nativeview.toml` / Rust `NativeStorage` configuration so offline caches and sensitive local state opt out of iCloud backups declaratively.
 
 ---
 
