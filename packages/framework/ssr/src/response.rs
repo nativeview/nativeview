@@ -1,8 +1,15 @@
 //! Commit one HTTP head before either transport sends the first byte.
 use crate::{DocumentHead, FAST_PATH_HTTP_HEADERS, ResponseControl, SsrError, SsrPageOptions};
 use http::{HeaderName, HeaderValue, Response};
-use nativeview_reactive::{ScopeId, provide_context_in_scope};
+use nativeview_reactive::{ScopeId, provide_context_in_scope, try_use_context};
 use nativeview_view::ReactiveSurface;
+
+/// Returns the active request's [`ResponseControl`] handle during SSR rendering, or `None`
+/// outside an SSR render scope.
+#[inline]
+pub fn try_use_response_control() -> Option<ResponseControl> {
+    try_use_context::<ResponseControl>()
+}
 
 impl SsrPageOptions {
     /// Install root attributes and structured metadata on both rendering paths.
@@ -43,9 +50,40 @@ impl SsrPageOptions {
         self.response.set_header(name, value)?;
         Ok(self)
     }
-    /// Append one Set-Cookie field.
+
+    /// Append a default response field without overwriting earlier values (e.g. `Link`, `Vary`).
+    pub fn with_append_header(
+        mut self,
+        name: HeaderName,
+        value: HeaderValue,
+    ) -> Result<Self, &'static str> {
+        self.response.append_header(name, value)?;
+        Ok(self)
+    }
+
+    /// Parse and set a default response header from strings, rejecting CRLF injection and
+    /// reserved framing headers.
+    pub fn with_header_str(mut self, name: &str, value: &str) -> Result<Self, &'static str> {
+        self.response.set_header_str(name, value)?;
+        Ok(self)
+    }
+
+    /// Parse and append a default response header from strings, rejecting CRLF injection and
+    /// reserved framing headers.
+    pub fn with_append_header_str(mut self, name: &str, value: &str) -> Result<Self, &'static str> {
+        self.response.append_header_str(name, value)?;
+        Ok(self)
+    }
+
+    /// Append one `Set-Cookie` field.
     pub fn with_cookie(mut self, value: HeaderValue) -> Result<Self, &'static str> {
         self.response.set_cookie(value)?;
+        Ok(self)
+    }
+
+    /// Parse and append one `Set-Cookie` field from a string, rejecting CRLF injection.
+    pub fn with_cookie_str(mut self, cookie: &str) -> Result<Self, &'static str> {
+        self.response.append_cookie(cookie)?;
         Ok(self)
     }
     pub(crate) fn install_response(&self, surface: &ReactiveSurface) -> ResponseControl {

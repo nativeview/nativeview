@@ -116,9 +116,31 @@ impl<S, U> Cx<S, U> {
     ) -> Result<(), &'static str> {
         self.response.set_header(name, value)
     }
-    /// Append a complete Set-Cookie header.
+    /// Append a response header without overwriting earlier or pre-existing values.
+    pub fn append_header(
+        &self,
+        name: http::HeaderName,
+        value: http::HeaderValue,
+    ) -> Result<(), &'static str> {
+        self.response.append_header(name, value)
+    }
+    /// Parse and set a response header from strings, rejecting invalid names, reserved framing
+    /// fields, and CRLF injection.
+    pub fn set_header_str(&self, name: &str, value: &str) -> Result<(), &'static str> {
+        self.response.set_header_str(name, value)
+    }
+    /// Parse and append a response header from strings, rejecting invalid names, reserved framing
+    /// fields, and CRLF injection.
+    pub fn append_header_str(&self, name: &str, value: &str) -> Result<(), &'static str> {
+        self.response.append_header_str(name, value)
+    }
+    /// Append a complete `Set-Cookie` header.
     pub fn set_cookie(&self, value: http::HeaderValue) -> Result<(), &'static str> {
         self.response.set_cookie(value)
+    }
+    /// Parse and append a `Set-Cookie` header from a string, rejecting CRLF injection.
+    pub fn append_cookie(&self, cookie: &str) -> Result<(), &'static str> {
+        self.response.append_cookie(cookie)
     }
 
     /// Marks `tag` as invalidated in this action's `Nv-Invalidate` response header.

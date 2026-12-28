@@ -126,6 +126,20 @@ impl CorsPolicy {
         )
     }
 
+    /// Attaches a dynamic per-request origin predicate alongside any static allowlist.
+    /// Static origins are checked first with zero allocations; non-matching origins fall through
+    /// to `predicate`.
+    pub fn with_dynamic(
+        mut self,
+        predicate: impl for<'a> Fn(&'a str, &'a Parts) -> nativeview_rpc::BoxFuture<'a, bool>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.predicate = Some(Predicate(std::sync::Arc::new(predicate)));
+        self
+    }
+
     fn new(
         allowed_origins: Vec<String>,
         allowed_header_values: Vec<HeaderValue>,
@@ -189,6 +203,9 @@ impl CorsPolicy {
         &self,
         parts: &Parts,
     ) -> Result<Option<AdmittedOrigin>, &'static str> {
+        if let Some(idx) = self.match_origin(&parts.headers)? {
+            return Ok(Some(AdmittedOrigin::Static(idx)));
+        }
         if let Some(predicate) = &self.predicate {
             let Some(raw) = single_header_str(&parts.headers, ORIGIN)? else {
                 return Ok(None);
@@ -203,9 +220,7 @@ impl CorsPolicy {
                 })
                 .transpose();
         }
-        Ok(self
-            .match_origin(&parts.headers)?
-            .map(AdmittedOrigin::Static))
+        Ok(None)
     }
 
     fn value<'a>(&'a self, origin: &'a AdmittedOrigin) -> Option<&'a HeaderValue> {

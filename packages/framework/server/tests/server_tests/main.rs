@@ -9,6 +9,7 @@ mod error_sanitizer;
 mod get_query_cache;
 mod raw_rpc_hook;
 mod routes;
+mod telemetry_and_controls;
 
 use core::future::Future;
 use core::task::{Context, Poll, Waker};

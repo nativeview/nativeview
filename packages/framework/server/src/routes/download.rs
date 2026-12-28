@@ -47,7 +47,7 @@ fn bounds(raw: &str, len: usize) -> Option<std::ops::Range<usize>> {
         )
     };
     // When nonempty both positions are bounded by the original usize length.
-    (start < end).then(|| start as usize..end as usize)
+    (start < end).then_some(start as usize..end as usize)
 }
 
 /// Serve a GET from an existing byte buffer, without copying the selected bytes.

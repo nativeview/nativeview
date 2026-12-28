@@ -46,7 +46,7 @@ fn document(name: &str, side: Option<&str>, selected: &[u32]) -> App {
     App::Project {
         id: 7,
         page: Page::Document {
-            name: name.parse().unwrap(),
+            name: name.parse().expect("valid test segment"),
             side: side.map(Into::into),
             selected: selected.to_vec(),
             line: None,
@@ -106,7 +106,7 @@ fn special_characters_survive_every_part_of_a_nested_address() {
         let route = App::Project {
             id: 1,
             page: Page::Document {
-                name: name.parse().unwrap(),
+                name: name.parse().expect("valid test segment"),
                 side: Some(name.into()),
                 selected: vec![],
                 line: Some(4),

@@ -1,5 +1,6 @@
 //! Type-safe [`Routable`] trait and pattern matching/formatting runtime for [`crate::define_routes!`].
 
+use std::borrow::Cow;
 use std::fmt::Debug;
 
 use nativeview_view::KeepAlive;
@@ -26,6 +27,12 @@ pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
     /// Optional static human-readable title for accessibility and native navigation bars.
     fn title(&self) -> Option<&'static str> {
         None
+    }
+
+    /// Optional human-readable document title synced to `document.title` on browser SPA
+    /// navigation (supporting both static and dynamic titles). Defaults to [`Self::title`].
+    fn document_title(&self) -> Option<Cow<'static, str>> {
+        self.title().map(Cow::Borrowed)
     }
 
     /// Optional static route pattern (e.g. `"/issues/:id"`) for route parameter inspection.

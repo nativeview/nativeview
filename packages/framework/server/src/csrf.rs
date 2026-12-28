@@ -172,10 +172,30 @@ impl CsrfPolicy {
         }
     }
 
+    /// Attaches an asynchronous per-request origin predicate alongside any static allowlist.
+    /// Static origins are checked first with zero allocations; non-matching origins fall through
+    /// to `predicate`.
+    pub fn with_dynamic(
+        mut self,
+        predicate: impl for<'a> Fn(&'a str, &'a Parts) -> nativeview_rpc::BoxFuture<'a, bool>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.predicate = Some(Predicate(std::sync::Arc::new(predicate)));
+        self
+    }
+
     /// Admit sibling subdomains only when accompanied by an independently trusted Origin.
     pub fn allow_same_site(mut self, allow: bool) -> Self {
         self.same_site = allow;
         self
+    }
+
+    /// Returns `true` when `Sec-Fetch-Site: same-site` requests with a trusted `Origin` are admitted.
+    #[inline]
+    pub const fn allows_same_site(&self) -> bool {
+        self.same_site
     }
 
     /// Request-aware variant of the static origin check, including tenant predicates.
@@ -229,6 +249,9 @@ impl CsrfPolicy {
     }
 
     /// Validates origin & fetch-metadata rules for a state-changing request without allocating.
+    ///
+    /// For dynamic origin predicates (`CsrfPolicy::dynamic` / `with_dynamic`), call
+    /// [`Self::check_request_origin`] instead.
     pub fn check_origin(
         &self,
         method: &Method,
@@ -551,17 +574,22 @@ pub fn build_session_cookie(
         if !dns_name(domain) {
             return Err("invalid cookie domain");
         }
-        let domain = domain.to_ascii_lowercase();
+        let mut lower_buf = [0u8; 253];
+        let lower = &mut lower_buf[..domain.len()];
+        for (dst, &src) in lower.iter_mut().zip(domain.as_bytes()) {
+            *dst = src.to_ascii_lowercase();
+        }
+        let domain = core::str::from_utf8(lower).map_err(|_| "invalid cookie domain")?;
         if domain
             .rsplit('.')
             .next()
             .is_none_or(|tld| tld.bytes().all(|b| b.is_ascii_digit()))
-            || psl::domain_str(&domain).is_none()
+            || psl::domain_str(domain).is_none()
         {
             return Err("invalid cookie domain");
         }
         out.push_str("; Domain=");
-        out.push_str(&domain);
+        out.push_str(domain);
     }
     if let Some(max_age) = max_age_secs {
         use core::fmt::Write as _;

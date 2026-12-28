@@ -15,7 +15,7 @@ fn search_fields_preserve_siblings_reject_invalid_edits_and_follow_history() {
         })
     });
     surface.reconcile(FrameId(1));
-    let (nav, side, selected) = handles.borrow().clone().unwrap();
+    let (nav, side, selected) = (*handles.borrow()).expect("captured handles");
     surface.run_in_runtime(|| {
         assert!(side.set(Some("left&右")));
         assert!(selected.set(Some("42")));

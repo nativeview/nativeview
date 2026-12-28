@@ -13,6 +13,8 @@ pub struct MemoryHistoryBackend {
     push_count: usize,
     replace_count: usize,
     scroll_events: Vec<ScrollTarget>,
+    title: Option<String>,
+    title_history: Vec<String>,
 }
 
 impl Default for MemoryHistoryBackend {
@@ -32,6 +34,8 @@ impl MemoryHistoryBackend {
             push_count: 0,
             replace_count: 0,
             scroll_events: Vec::new(),
+            title: None,
+            title_history: Vec::new(),
         }
     }
 
@@ -67,6 +71,17 @@ impl MemoryHistoryBackend {
     #[inline] pub fn last_scroll(&self) -> Option<&ScrollTarget> { self.scroll_events.last() }
     /// Clears all recorded viewport scroll events.
     pub fn clear_scroll_events(&mut self) { self.scroll_events.clear(); }
+    /// Current synced document title, if any.
+    #[inline] pub fn current_title(&self) -> Option<&str> { self.title.as_deref() }
+    /// Every document title written via [`HistoryBackend::set_title`] in chronological order.
+    #[inline] pub fn title_history(&self) -> &[String] { &self.title_history }
+    /// Simulates an external document title mutation (e.g. third-party script setting
+    /// `document.title`) without adding to router-initiated [`Self::title_history`].
+    pub fn set_title(&mut self, title: impl Into<String>) {
+        self.title = Some(title.into());
+    }
+    /// Clears recorded document title history.
+    pub fn clear_title_history(&mut self) { self.title_history.clear(); }
 
     /// Simulates clicking browser Back (`go(-1)`) before `popstate`.
     pub fn go_back(&mut self) -> Option<&str> { self.go(-1) }
@@ -125,4 +140,11 @@ impl HistoryBackend for MemoryHistoryBackend {
         self.scroll_events.push(ScrollTarget::Top);
     }
     fn origin(&self) -> Option<String> { self.origin.clone() }
+    fn current_title(&self) -> Option<std::borrow::Cow<'_, str>> {
+        self.title.as_deref().map(std::borrow::Cow::Borrowed)
+    }
+    fn set_title(&mut self, title: &str) {
+        self.title = Some(title.to_owned());
+        self.title_history.push(title.to_owned());
+    }
 }

@@ -387,9 +387,7 @@ fn unmount_rehydrates_scroll_and_signal_nested_inside_show_and_match() {
         let sig_c = Rc::clone(&sig_cap);
         RouterProvider::new(R::Page(1), move |route| {
             *nav_c.borrow_mut() = Some(use_router::<R>());
-            let page_num = match *route {
-                R::Page(n) => n,
-            };
+            let R::Page(page_num) = *route;
             let visible = Signal::new(true);
             let mode = Signal::new(page_num);
             let sig_c2 = Rc::clone(&sig_c);

@@ -129,8 +129,10 @@ where
     }
 
     /// Applies opt-in CORS response headers when `ServerConfig::cors` is enabled and `req_headers`
-    /// contains a single allowed `Origin`. Safe to call on error responses (`401`, `404`, `413`,
-    /// `408`) so browsers expose error statuses and `Nv-Error-Kind` instead of opaque `TypeError`.
+    /// contains a single allowed static `Origin`. Safe to call on error responses (`401`, `404`,
+    /// `413`, `408`) so browsers expose error statuses and `Nv-Error-Kind` instead of opaque
+    /// `TypeError`. For dynamic CORS policies (`CorsPolicy::dynamic` / `with_dynamic`), call
+    /// [`Self::apply_prepared_cors_token`] instead.
     pub fn apply_cors_headers(&self, req_headers: &HeaderMap, resp: &mut Response<Bytes>) {
         if let Some(cors) = &self.inner.config.cors {
             cors.apply_if_allowed(req_headers, resp);

@@ -58,7 +58,10 @@ unsafe extern "C" fn capture_route_event_sink(
         NavigationAction::decode(&mut r),
         RouteSnapshot::decode(&mut r),
     ) {
-        ROUTE_EVENTS.lock().unwrap().push((rid, act, snap, flags));
+        ROUTE_EVENTS
+            .lock()
+            .expect("lock route events")
+            .push((rid, act, snap, flags));
     }
     0
 }

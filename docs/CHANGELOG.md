@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 4C — Fullstack HTTP Controls, Multi-Tenant Security, SSR `<head>` & Zero-Alloc SPA Title Sync
+
+- **Fullstack HTTP response controls, multi-tenant security & telemetry (`packages/framework/server`)**: split `ResponseEdits` into replace (`set_headers`) and append (`append_headers`) maps preserving pre-existing `Link`/`Vary`/`Set-Cookie` headers while rejecting reserved framing/connection/`host` headers and CRLF/NUL injection; added combined static+dynamic `CorsPolicy::with_dynamic` / `CsrfPolicy::with_dynamic` + `CsrfPolicy::allows_same_site()`, stack-buffered `build_session_cookie` domain lowercasing, safe multi-line `SseEvent` framing, and double-unwind-safe `ServerConfig::on_request_start` / `on_request_end` duration telemetry (`RequestMetrics`).
+- **SSR `<head>` metadata builders, no-FOUC hydration & crawlers (`packages/framework/ssr`)**: exported `HeadMeta` and unified `SsrPageOptions` `<head>`/`<html>`/no-FOUC theme-hydration builders (`with_canonical`, `with_og_*`, `with_twitter_*`, `with_robots`, `with_apple_*`, `with_theme_color`, `with_manifest`, `with_html_class*`, `with_html_data`, `with_theme_hydration`) over the single `DocumentHead` source with SSG cache invalidation, added `try_use_response_control()` + SSR header/cookie builders across both fast-path and suspended `PreparedSsr::Streaming` renders, and added structured `render_sitemap_xml` / `render_robots_txt` (`SitemapEntry`, `ChangeFreq`, `RobotsRule`).
+- **Zero-alloc SPA `document.title` sync (`packages/framework/router`)**: added `Routable::document_title() -> Option<Cow<'static, str>>`, live `HistoryBackend::current_title()` detection for external mutations, zero-alloc `Option<Cow<'static, str>>` deduplication, and single-pass `sync_effective_title(modals, current)` walking the modal stack top-down across mount, hydration, navigation, `Edit::Append`, `popstate`, modals, and `TabHistory` (`288/288` tests across `server`/`ssr`/`web-delivery`/`router`, `clippy -D warnings` and `wasm32` clean).
+
+---
+
 ## Wave 4B — Flutter Keyboard Insets & iOS Cutout Plugin, Compose Clip/3D Parity & Swift Teardown Hardening
 
 - **Flutter soft keyboard insets & iOS landscape cutout plugin (`packages/backends/flutter`)**: added zero-steady-state-allocation `NV_EVENT_WINDOW_KEYBOARD_INSETS` encoding (`resolveFlutterKeyboardInsets` + `OS_ADJUSTS_RESIZE` zero-gap handling under `Scaffold(resizeToAvoidBottomInset: true)` + post-layout `_trackPosition()` synchronization + embedded surface height clamping), gated platform-channel queries behind `NvViewMetricsTracker` so 60–120 Hz keyboard animation frames incur zero IPC, and shipped the Swift 6 `@MainActor`-isolated iOS `NvFlutterPlugin` (`Plugin.swift` + `nativeview_flutter.podspec`) reporting the true sensor cutout edge in landscape (`105/105` Flutter widget tests, Swift 5 & 6 `-warnings-as-errors` against `Flutter.xcframework`).

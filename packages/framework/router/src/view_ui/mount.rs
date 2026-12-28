@@ -139,6 +139,7 @@ pub(crate) fn apply_history_initial_or_restored<R: Routable, H: HistoryBackend>(
         }
         adapter.resume(router);
         adapter.write_current(router);
+        adapter.sync_effective_title(router.modals(), router.current_route());
         return;
     }
 
@@ -147,6 +148,7 @@ pub(crate) fn apply_history_initial_or_restored<R: Routable, H: HistoryBackend>(
         let _ = router.replace(initial);
         adapter.resume(router);
         adapter.write_current(router);
+        adapter.sync_effective_title(router.modals(), router.current_route());
     } else {
         let _ = adapter.apply_initial_route(router);
     }

@@ -68,8 +68,13 @@
 #![warn(missing_docs)]
 
 mod crawlers;
+mod head;
 mod links;
-pub use crawlers::{robots_txt, sitemap_xml};
+pub use crawlers::{
+    ChangeFreq, RobotsRule, SitemapEntry, render_robots_txt, render_sitemap_xml, robots_txt,
+    sitemap_xml,
+};
+pub use head::HeadMeta;
 mod options;
 mod response;
 pub use nativeview_backend_web::{
@@ -77,6 +82,7 @@ pub use nativeview_backend_web::{
     ssr::{DocumentHead, THEME_SCRIPT_CSP},
 };
 pub use nativeview_server::ResponseControl;
+pub use response::try_use_response_control;
 mod route;
 pub use route::{HydrationStrategy, RenderMode, RouteDelivery};
 mod soft_nav;

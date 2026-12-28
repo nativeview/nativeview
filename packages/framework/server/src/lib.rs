@@ -82,8 +82,8 @@ pub mod csrf;
 pub mod direct;
 mod routes;
 pub use routes::{
-    DispatchOptions, FormPart, HttpRouter, RequestEvent, ResponseBody, attachment,
-    byte_range_response, multipart,
+    DispatchOptions, FormPart, HttpRouter, RequestEvent, RequestMetrics, ResponseBody, SseEvent,
+    attachment, byte_range_response, multipart,
 };
 mod form_dispatch;
 pub mod image_negotiation;

@@ -264,6 +264,18 @@ impl HistoryBackend for BrowserHistoryBackend {
     fn origin(&self) -> Option<String> {
         self.inner.borrow().location.origin().ok().filter(|o| !o.is_empty() && o != "null")
     }
+
+    fn current_title(&self) -> Option<std::borrow::Cow<'_, str>> {
+        Some(std::borrow::Cow::Owned(
+            self.inner.borrow().window.document()?.title(),
+        ))
+    }
+
+    fn set_title(&mut self, title: &str) {
+        if let Some(doc) = self.inner.borrow().window.document() {
+            doc.set_title(title);
+        }
+    }
 }
 
 /// Calls `callback` when the page is left, reloaded or closed, for as long as the result lives.

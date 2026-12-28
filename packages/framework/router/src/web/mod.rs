@@ -12,6 +12,7 @@ mod browser;
 mod entry_state;
 mod memory;
 mod tabs;
+mod title;
 pub(crate) use tabs::TabHistory;
 #[cfg(any(test, all(target_arch = "wasm32", feature = "web-dom")))]
 mod outbox;
@@ -19,6 +20,7 @@ mod outbox;
 mod throttle;
 mod url;
 
+use std::borrow::Cow;
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -117,6 +119,10 @@ pub trait HistoryBackend {
     fn restore_window(&mut self, _x: f64, _y: f64) {}
     /// Returns the active origin (`"https://example.com"`), if known.
     fn origin(&self) -> Option<String> { None }
+    /// Returns the live host document title (e.g. `document.title`), if observable.
+    fn current_title(&self) -> Option<Cow<'_, str>> { None }
+    /// Updates the host document title (e.g. `document.title` in browsers). Default no-op.
+    fn set_title(&mut self, _title: &str) {}
 }
 
 /// `base_path`-aware Browser History adapter synchronizing [`RouterState<R>`] with [`HistoryBackend`].
@@ -132,6 +138,7 @@ pub struct WebHistoryAdapter<R: Routable, H: HistoryBackend> {
     /// Views of the current entry, to tell a new view from a change of state.
     views: Option<Views>,
     offsets: std::collections::VecDeque<(u64, (f64, f64))>,
+    last_title: Option<Cow<'static, str>>,
     _route: PhantomData<fn() -> R>,
 }
 
@@ -146,6 +153,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             last: 0,
             views: None,
             offsets: Default::default(),
+            last_title: None,
             _route: PhantomData,
         }
     }
@@ -212,6 +220,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         } else {
             self.identify_current(router.current());
         }
+        self.sync_effective_title(router.modals(), router.current_route());
         let (target, anchor) = found?;
         if router.current_route() == &target
             && let Some(id) = anchor
@@ -470,6 +479,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
                 let Some(position) = position else {
                     // The browser never had the entry (of a stack the app started with).
                     self.write_current(router);
+                    self.sync_effective_title(router.modals(), router.current_route());
                     return transition;
                 };
                 let delta = position as isize - std::mem::replace(&mut self.position, position) as isize;
@@ -492,6 +502,9 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         }
         if !transition.is_modal {
             self.views = Some(router.current().views.clone());
+        }
+        if !matches!(edit, Edit::Travel(_)) {
+            self.sync_effective_title(router.modals(), router.current_route());
         }
         transition
     }

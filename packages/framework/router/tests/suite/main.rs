@@ -15,6 +15,7 @@ mod mobile_back;
 mod notification_drain;
 mod retention;
 mod routes_and_state;
+mod title_sync;
 mod url_state;
 mod view_ui;
 mod view_ui_regression;

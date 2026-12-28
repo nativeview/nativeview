@@ -2,11 +2,39 @@
 use http::{HeaderMap, HeaderName, HeaderValue, Response, StatusCode, header::*};
 use std::sync::{Arc, Mutex};
 
-/// Validated response edits. Cookies and Vary fields append, other fields replace.
+fn is_reserved_header(name: &HeaderName) -> bool {
+    matches!(
+        name.as_str(),
+        "host"
+            | "content-length"
+            | "transfer-encoding"
+            | "connection"
+            | "trailer"
+            | "upgrade"
+            | "te"
+            | "keep-alive"
+            | "proxy-connection"
+    )
+}
+
+fn parse_header_name(name: &str) -> Result<HeaderName, &'static str> {
+    HeaderName::from_bytes(name.as_bytes()).map_err(|_| "invalid response header name")
+}
+
+fn parse_header_value(value: &str) -> Result<HeaderValue, &'static str> {
+    if value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
+        return Err("response header value contains forbidden control characters");
+    }
+    HeaderValue::from_str(value).map_err(|_| "invalid response header value")
+}
+
+/// Validated response edits. Cookies, Vary, and explicitly appended fields append without
+/// overwriting existing response headers; other set fields replace.
 #[derive(Debug, Default, Clone)]
 pub struct ResponseEdits {
     status: Option<StatusCode>,
-    headers: HeaderMap,
+    set_headers: HeaderMap,
+    append_headers: HeaderMap,
 }
 
 impl ResponseEdits {
@@ -19,32 +47,60 @@ impl ResponseEdits {
         Ok(())
     }
 
-    /// Set an application field. Framing and connection fields belong to the transport.
+    /// Set an application field (replacing any existing value except for `Set-Cookie` and `Vary`,
+    /// which always append). Framing and connection fields belong to the transport.
     pub fn set_header(&mut self, name: HeaderName, value: HeaderValue) -> Result<(), &'static str> {
-        if matches!(
-            name.as_str(),
-            "content-length"
-                | "transfer-encoding"
-                | "connection"
-                | "trailer"
-                | "upgrade"
-                | "te"
-                | "keep-alive"
-                | "proxy-connection"
-        ) {
+        if is_reserved_header(&name) {
             return Err("reserved response field");
         }
         if name == SET_COOKIE || name == VARY {
-            self.headers.append(name, value);
+            self.append_headers.append(name, value);
         } else {
-            self.headers.insert(name, value);
+            self.append_headers.remove(&name);
+            self.set_headers.insert(name, value);
         }
         Ok(())
     }
 
-    /// Append one complete Set-Cookie field.
+    /// Append an application field without overwriting earlier values or pre-existing response
+    /// headers (e.g. `Link`, `Set-Cookie`, `Vary`). Rejects reserved framing/connection fields.
+    pub fn append_header(
+        &mut self,
+        name: HeaderName,
+        value: HeaderValue,
+    ) -> Result<(), &'static str> {
+        if is_reserved_header(&name) {
+            return Err("reserved response field");
+        }
+        self.append_headers.append(name, value);
+        Ok(())
+    }
+
+    /// Parse and set an application header from strings, rejecting invalid names, reserved
+    /// framing headers, and CRLF / control-byte injection.
+    pub fn set_header_str(&mut self, name: &str, value: &str) -> Result<(), &'static str> {
+        let name = parse_header_name(name)?;
+        let value = parse_header_value(value)?;
+        self.set_header(name, value)
+    }
+
+    /// Parse and append an application header from strings, rejecting invalid names, reserved
+    /// framing headers, and CRLF / control-byte injection.
+    pub fn append_header_str(&mut self, name: &str, value: &str) -> Result<(), &'static str> {
+        let name = parse_header_name(name)?;
+        let value = parse_header_value(value)?;
+        self.append_header(name, value)
+    }
+
+    /// Append one complete `Set-Cookie` field.
     pub fn set_cookie(&mut self, value: HeaderValue) -> Result<(), &'static str> {
-        self.set_header(SET_COOKIE, value)
+        self.append_header(SET_COOKIE, value)
+    }
+
+    /// Parse and append one `Set-Cookie` field from a string, rejecting CRLF / control injection.
+    pub fn append_cookie(&mut self, cookie: &str) -> Result<(), &'static str> {
+        let value = parse_header_value(cookie)?;
+        self.append_header(SET_COOKIE, value)
     }
 
     /// Whether a conditional response must be recomputed.
@@ -52,21 +108,24 @@ impl ResponseEdits {
         self.status.is_some()
             || [SET_COOKIE, CACHE_CONTROL, VARY, ETAG]
                 .iter()
-                .any(|key| self.headers.contains_key(key))
+                .any(|key| self.set_headers.contains_key(key) || self.append_headers.contains_key(key))
     }
 
     /// Merge edits into the response before the transport commits its head.
-    pub fn apply<B>(mut self, response: &mut Response<B>) {
+    pub fn apply<B>(self, response: &mut Response<B>) {
         if let Some(status) = self.status {
             *response.status_mut() = status;
         }
-        for name in [SET_COOKIE, VARY] {
-            for value in self.headers.get_all(&name) {
-                response.headers_mut().append(name.clone(), value.clone());
+        response.headers_mut().extend(self.set_headers);
+        let mut last_name: Option<HeaderName> = None;
+        for (name, value) in self.append_headers {
+            if let Some(key) = name {
+                last_name = Some(key);
             }
-            self.headers.remove(name);
+            if let Some(ref key) = last_name {
+                response.headers_mut().append(key.clone(), value);
+            }
         }
-        response.headers_mut().extend(self.headers);
         if response.headers().contains_key(SET_COOKIE) {
             response
                 .headers_mut()
@@ -102,9 +161,25 @@ impl ResponseControl {
     pub fn set_header(&self, name: HeaderName, value: HeaderValue) -> Result<(), &'static str> {
         self.edit(|v| v.set_header(name, value))
     }
+    /// Append a validated HTTP header without overwriting existing values.
+    pub fn append_header(&self, name: HeaderName, value: HeaderValue) -> Result<(), &'static str> {
+        self.edit(|v| v.append_header(name, value))
+    }
+    /// Parse and set a header from strings, rejecting invalid names, reserved headers, and CRLF.
+    pub fn set_header_str(&self, name: &str, value: &str) -> Result<(), &'static str> {
+        self.edit(|v| v.set_header_str(name, value))
+    }
+    /// Parse and append a header from strings, rejecting invalid names, reserved headers, and CRLF.
+    pub fn append_header_str(&self, name: &str, value: &str) -> Result<(), &'static str> {
+        self.edit(|v| v.append_header_str(name, value))
+    }
     /// Append a cookie without overwriting earlier cookies.
     pub fn set_cookie(&self, value: HeaderValue) -> Result<(), &'static str> {
-        self.set_header(SET_COOKIE, value)
+        self.append_header(SET_COOKIE, value)
+    }
+    /// Parse and append one `Set-Cookie` header from a string, rejecting CRLF injection.
+    pub fn append_cookie(&self, cookie: &str) -> Result<(), &'static str> {
+        self.edit(|v| v.append_cookie(cookie))
     }
     /// Freeze all clones and return the collected edits once.
     pub fn finish(&self) -> ResponseEdits {

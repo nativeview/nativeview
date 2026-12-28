@@ -3,8 +3,9 @@ mod body;
 mod download;
 mod multipart;
 use crate::{AuthResolver, PreparedCors, Server, ServerConfig};
-pub use body::ResponseBody;
+pub use body::{ResponseBody, SseEvent};
 use bytes::Bytes;
+use core::time::Duration;
 pub use download::{attachment, byte_range_response};
 use http::{Method, Request, Response, StatusCode, Uri, header, request::Parts};
 pub use multipart::{FormPart, multipart};
@@ -37,6 +38,8 @@ type Handler = dyn Fn(Request<Bytes>) -> BoxFuture<'static, Reply> + Send + Sync
 type Before = dyn for<'a> Fn(&'a mut Parts) -> BoxFuture<'a, Option<Reply>> + Send + Sync;
 type After = dyn Fn(&mut Reply) + Send + Sync;
 type Observer<T> = Arc<dyn Fn(&Method, &Uri, T) + Send + Sync>;
+type StartHook = Arc<dyn Fn(&Method, &str) + Send + Sync>;
+type EndHook = Arc<dyn Fn(RequestMetrics<'_>) + Send + Sync>;
 
 /// Request progress up to response handoff. Cancelled includes pre-header disconnects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +50,55 @@ pub enum RequestEvent {
     Responded(StatusCode),
     /// The dispatch future was dropped before returning headers.
     Cancelled,
+}
+
+/// Request completion telemetry delivered to [`ServerConfig::on_request_end`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RequestMetrics<'a> {
+    /// HTTP method (`GET`, `POST`, `PROPFIND`, etc.).
+    pub method: &'a Method,
+    /// Request URI path (without query string).
+    pub path: &'a str,
+    /// Full request URI (including any query string).
+    pub uri: &'a Uri,
+    /// Committed HTTP response status, or `None` when cancelled before headers.
+    pub status: Option<StatusCode>,
+    /// Elapsed wall-clock duration from request start to response handoff (or cancellation).
+    pub duration: Duration,
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+#[derive(Clone, Copy)]
+struct ClockStamp(std::time::Instant);
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[derive(Clone, Copy)]
+struct ClockStamp;
+
+impl ClockStamp {
+    #[inline]
+    fn now() -> Self {
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            Self(std::time::Instant::now())
+        }
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            Self
+        }
+    }
+
+    #[inline]
+    fn elapsed(self) -> Duration {
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            self.0.elapsed()
+        }
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            Duration::ZERO
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -78,6 +130,8 @@ pub struct HttpRouter {
     before: Vec<Arc<Before>>,
     after: Vec<Arc<After>>,
     observer: Option<Observer<RequestEvent>>,
+    on_start: Option<StartHook>,
+    on_end: Option<EndHook>,
     error: Option<Observer<StatusCode>>,
 }
 
@@ -142,6 +196,8 @@ impl ServerConfig {
     /// Install raw routes and middleware.
     pub fn with_http_router(mut self, mut router: HttpRouter) -> Self {
         router.observer = self.http.observer.take();
+        router.on_start = self.http.on_start.take();
+        router.on_end = self.http.on_end.take();
         router.error = self.http.error.take();
         self.http = router;
         self
@@ -152,6 +208,22 @@ impl ServerConfig {
         hook: impl Fn(&Method, &Uri, RequestEvent) + Send + Sync + 'static,
     ) -> Self {
         self.http.observer = Some(Arc::new(hook));
+        self
+    }
+    /// Observe request start with the HTTP method and path.
+    pub fn on_request_start(
+        mut self,
+        hook: impl Fn(&Method, &str) + Send + Sync + 'static,
+    ) -> Self {
+        self.http.on_start = Some(Arc::new(hook));
+        self
+    }
+    /// Observe request completion (or cancellation) with method, path, status, and duration.
+    pub fn on_request_end(
+        mut self,
+        hook: impl Fn(RequestMetrics<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.http.on_end = Some(Arc::new(hook));
         self
     }
     /// Observe client and server error responses, including preflight and body failures.
@@ -169,6 +241,7 @@ struct Lifecycle<'a> {
     router: &'a HttpRouter,
     method: Method,
     uri: Uri,
+    started_at: Option<ClockStamp>,
     status: Option<StatusCode>,
 }
 impl Drop for Lifecycle<'_> {
@@ -177,18 +250,33 @@ impl Drop for Lifecycle<'_> {
             self.status = Some(StatusCode::INTERNAL_SERVER_ERROR);
         }
         if let Some(hook) = &self.router.observer {
-            hook(
-                &self.method,
-                &self.uri,
-                self.status
-                    .map_or(RequestEvent::Cancelled, RequestEvent::Responded),
-            );
+            let event = self
+                .status
+                .map_or(RequestEvent::Cancelled, RequestEvent::Responded);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                hook(&self.method, &self.uri, event);
+            }));
+        }
+        if let Some(hook) = &self.router.on_end {
+            let duration = self.started_at.map_or(Duration::ZERO, ClockStamp::elapsed);
+            let metrics = RequestMetrics {
+                method: &self.method,
+                path: self.uri.path(),
+                uri: &self.uri,
+                status: self.status,
+                duration,
+            };
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                hook(metrics);
+            }));
         }
         if let Some(status) = self.status
             && (status.is_client_error() || status.is_server_error())
             && let Some(hook) = &self.router.error
         {
-            hook(&self.method, &self.uri, status);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                hook(&self.method, &self.uri, status);
+            }));
         }
     }
 }
@@ -223,17 +311,23 @@ where
     ) -> Reply {
         *cors = None;
         let router = &self.config().http;
-        let mut lifecycle = (router.observer.is_some() || router.error.is_some()).then(|| {
-            if let Some(hook) = &router.observer {
-                hook(&parts.method, &parts.uri, RequestEvent::Started);
-            }
-            Lifecycle {
-                router,
-                method: parts.method.clone(),
-                uri: parts.uri.clone(),
-                status: None,
-            }
+        let mut lifecycle = (router.observer.is_some()
+            || router.on_start.is_some()
+            || router.on_end.is_some()
+            || router.error.is_some())
+        .then(|| Lifecycle {
+            router,
+            method: parts.method.clone(),
+            uri: parts.uri.clone(),
+            started_at: router.on_end.is_some().then(ClockStamp::now),
+            status: None,
         });
+        if let Some(hook) = &router.on_start {
+            hook(&parts.method, parts.uri.path());
+        }
+        if let Some(hook) = &router.observer {
+            hook(&parts.method, &parts.uri, RequestEvent::Started);
+        }
         let head = parts.method == Method::HEAD;
         let mut response = self.route_http(parts, options, cors, read).await;
         // Only the route's decision to switch protocols requires socket access.

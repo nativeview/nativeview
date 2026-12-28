@@ -34,6 +34,7 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
             adapter.identify_current(entry);
             if let Some((_, Some(id))) = initial { adapter.scroll_to_anchor(&id); }
         }
+        adapter.sync_effective_title(tabs.modals(), tabs.current_route());
         let mut history = Self { adapter, tab_for, visits: BTreeMap::new() };
         history.remember(tabs);
         history
@@ -203,7 +204,10 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
             return snapshot;
         }
         if plan.is_modal() {
-            return tabs.commit(plan);
+            let result = tabs.commit(plan);
+            self.adapter
+                .sync_effective_title(tabs.modals(), tabs.current_route());
+            return result;
         }
         let switching = plan.entry.state_key() != tabs.current().state_key();
         if switching {
@@ -255,6 +259,8 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
         }
         result.can_go_back = self.adapter.has_earlier_entry() || tabs.can_go_back();
         result.can_go_forward = self.adapter.has_later_entry();
+        self.adapter
+            .sync_effective_title(tabs.modals(), tabs.current_route());
         result
     }
 }
