@@ -5,6 +5,11 @@ use crate::html::{push_style_css_escaped, write_style_nonce_attr};
 use crate::ssr::{SsrDocumentOptions, SsrHydrationMode};
 
 /// Controls progressive client-side soft navigation on standalone SSR documents.
+///
+/// A page that is swapped in never runs its scripts. A change is therefore soft only when the next page has no
+/// declarative shadow roots and each of its scripts already runs and carries a mark that one run serves every page;
+/// anything else is a normal load. For a script of the application that mark is `data-nv-persist`: it then has to set
+/// up the page that was swapped in on the window's `nv:navigate` event.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SsrSoftNavigation {
     /// Default: enabled for [`SsrHydrationMode::Static`] and [`SsrHydrationMode::IslandsOnly`],

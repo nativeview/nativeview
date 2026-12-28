@@ -20,14 +20,45 @@ export default () => {
   let histIdx =
     history.state && typeof history.state.nvIdx === "number" ? history.state.nvIdx : 0;
 
-  try {
-    if ("scrollRestoration" in history) history.scrollRestoration = "manual";
-    history.replaceState(
-      { ...(history.state || {}), nvIdx: histIdx, nvScrollX: win.scrollX, nvScrollY: win.scrollY },
-      "",
-      location.href,
+  // The browser finds the place in a page that is reloaded or come back to by a real load. Only between soft
+  // changes it cannot: it would scroll the page that still stands there.
+  const ownScroll = (own) => {
+    try {
+      if ("scrollRestoration" in history) history.scrollRestoration = own ? "manual" : "auto";
+    } catch {}
+  };
+  win.addEventListener("pagehide", () => ownScroll(false));
+  // Where each entry was left; its state keeps the place for a time after a reload. `shownIdx` is the entry
+  // whose page stands there, which lags behind `histIdx` while the next one loads.
+  const places = new Map();
+  let shownIdx = histIdx;
+  const savePlace = () => {
+    const place = { x: win.scrollX, y: win.scrollY };
+    places.set(shownIdx, place);
+    return place;
+  };
+
+  // A page that is parsed and swapped in never runs its scripts and gets no declarative shadow roots, so a
+  // page change is soft only where neither page needs them. The `LASTING` scripts act on the window or the
+  // document: one run serves every page that carries the same one.
+  const LASTING =
+    "[data-nv-soft-nav],[data-nv-reader-enhance],[data-nv-vt],[data-nv-theme],[data-nv-persist]";
+  const RUNS = /^(?:module|(?:text|application)\/(?:x-)?(?:java|ecma)script)?$/i;
+  const code = (script) => script.src || script.textContent;
+  const needsLoad = (page) => {
+    const running = new Set(Array.from(doc.scripts, code));
+    return (
+      !!page.querySelector("template[shadowrootmode]") ||
+      Array.from(page.scripts).some(
+        (s) =>
+          RUNS.test((s.getAttribute("type") || "").trim()) &&
+          !(s.matches(LASTING) && running.has(code(s))),
+      )
     );
-  } catch {}
+  };
+  // `assign` to the address the page already has, as after `popstate`, would at most move to its fragment.
+  const load = (url) =>
+    url.href === location.href ? location.reload() : location.assign(url.href);
 
   const persistHeader = () => {
     const out = [];
@@ -203,12 +234,12 @@ export default () => {
     const result = await loadHtml(urlObj, true);
     if (seq !== navSeq) return;
     if (!result || result.aborted || typeof result.html !== "string") {
-      if (!result?.aborted) location.assign(urlObj.href);
+      if (!result?.aborted) load(urlObj);
       return;
     }
     const nextDoc = new DOMParser().parseFromString(result.html, "text/html");
-    if (!nextDoc || !nextDoc.body) {
-      location.assign(urlObj.href);
+    if (!nextDoc?.body || needsLoad(nextDoc)) {
+      load(urlObj);
       return;
     }
     const finalUrl = new URL(result.finalUrl || urlObj.href, location.href);
@@ -282,6 +313,7 @@ export default () => {
         histIdx += 1;
         history.pushState({ nvIdx: histIdx, nvScrollX: 0, nvScrollY: 0 }, "", finalUrl.href);
       }
+      shownIdx = histIdx;
       curUrl = location.href;
       curPS = location.pathname + location.search;
 
@@ -349,7 +381,7 @@ export default () => {
     (ev) => {
       if (ev.pointerType === "touch" || skipPrefetch()) return;
       const hit = resolveLink(ev.target);
-      if (!hit || hit.a === hoverLink) return;
+      if (!hit || hit.a === hoverLink || needsLoad(doc)) return;
       if (hoverTimer) clearTimeout(hoverTimer);
       hoverLink = hit.a;
       hoverTimer = setTimeout(() => {
@@ -375,26 +407,33 @@ export default () => {
   doc.addEventListener("focusin", (ev) => {
     if (skipPrefetch()) return;
     const hit = resolveLink(ev.target);
-    if (hit) loadHtml(hit.url, false);
+    if (hit && !needsLoad(doc)) loadHtml(hit.url, false);
   });
 
   doc.addEventListener("click", (ev) => {
     if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey)
       return;
     const hit = resolveLink(ev.target);
-    if (!hit) return;
+    if (!hit || needsLoad(doc)) return;
     ev.preventDefault();
+    ownScroll(true);
+    const { x, y } = savePlace();
     try {
-      history.replaceState(
-        { ...(history.state || {}), nvIdx: histIdx, nvScrollX: win.scrollX, nvScrollY: win.scrollY },
-        "",
-        location.href,
-      );
+      if (shownIdx === histIdx) {
+        history.replaceState(
+          { ...(history.state || {}), nvIdx: histIdx, nvScrollX: x, nvScrollY: y },
+          "",
+          location.href,
+        );
+      }
     } catch {}
     navigate(hit.url.href, "forward", true, null);
   });
 
   win.addEventListener("popstate", (ev) => {
+    // A page with a program of its own answers for the entries it pushes.
+    if (needsLoad(doc)) return;
+    ownScroll(true);
     const nextPS = location.pathname + location.search;
     if (nextPS === curPS) {
       curUrl = location.href;
@@ -402,10 +441,12 @@ export default () => {
     }
     const st = ev.state || {};
     const nextIdx = typeof st.nvIdx === "number" ? st.nvIdx : 0;
+    savePlace();
     const dir = nextIdx < histIdx ? "back" : "forward";
     histIdx = nextIdx;
     const savedScroll =
-      typeof st.nvScrollY === "number" ? { x: st.nvScrollX || 0, y: st.nvScrollY } : null;
+      places.get(nextIdx) ||
+      (typeof st.nvScrollY === "number" ? { x: st.nvScrollX || 0, y: st.nvScrollY } : null);
     navigate(location.href, dir, false, savedScroll);
   });
 };

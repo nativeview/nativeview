@@ -181,6 +181,7 @@ This table says which suite covers which paths. Pick the smallest one that can f
 | `packages/framework/**`, `packages/core/hash/**` | + `check-all.sh --only features,wasip2` |
 | `hosts/{web-kit,rn-kit,nitro-ui-kit}/**` | `check-all.sh --only host-kits`; web-kit: `node hosts/web-kit/e2e/run.mjs` |
 | `packages/tools/rustc-codegen-js/**` | `check-all.sh --only codegen-js` |
+| `packages/backends/web/js/soft_nav.js` | `node --test packages/backends/web/js/soft_nav.test.mjs` (Chrome, 8 s) |
 | `packages/tools/cache-cdn/**` | `node --test packages/tools/cache-cdn/test/*.test.mjs` |
 | `**/benches/**`, `benchmarks/**` | `check-all.sh --only bench` |
 | platform leaves (`*/apple`, `*/windows`, `hosts/qt-shell`, `packages/backends/compose`, …) | that platform suite (`--only swiftui,macos,ios`, `windows`, `qt`, `gtk`, `android`, `flutter`, `skia`, `tui`, `wasm`, `web-e2e`) |
