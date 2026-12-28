@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 7D — Native `KeyboardMode` Scroll Reveal (iOS/GTK4/Qt 6/Flutter) & ContextMenu `TouchScrubber` Leaves (`94dfc61a94`, `fb272dc79e`)
+
+- **Native `KeyboardMode` focused-field scroll reveal (`apple`, `gtk`, `qt`, `flutter`)**: wired canonical `keyboard_reveal_limit` + `reveal_delta` (`8px` margin, full `Overlay` & `OS_ADJUSTS_RESIZE` parity, top-layer boundaries, drag/manual-scroll preservation, and clean dismiss restoration) across iOS UIKit nested `UIScrollView`s, GTK4 `GtkScrolledWindow` (`pump()`-first + `ScopedBoolFlag`), Qt 6 `QScrollArea` & QML `Flickable` (`originY`, `dispatch_scroll`, reset cleanup), and Flutter zero-steady-state-allocation hoisted scratch buffers (`14/14` Flutter tests + live Apple/GTK4/Qt 6 runtime tests).
+- **`TouchScrubber` hold → drag → release across remaining context-menu leaves (`apple`, `context-menu/{apple,watchos,gtk,windows}`)**: extended Apple `scrub_target_in_view` / `scrub_drive_native_control` to switches, sliders (`isContinuous` + tick marks), segmented controls, steppers, and unchecked macOS checkboxes behind the `10px` slop gate with zero double-activation; added iOS preview pull-to-dismiss accessory cleanup with cancelled-gesture recovery; gated SwiftUI `DragGesture` on `menuPresented` with scrolled visual rects and `display: none` filtering; unified GTK4 surface/host DIP coordinates with capture-phase popover/accessory scrubbing and ref-counted popdown safety; and wired Windows `SetWindowSubclass` (`comctl32`) + RAII `WH_MSGFILTER` hook preserving `Shift+F10`/`VK_APPS` and DPI-scaled accessory child hit-testing (`8/8` Rust, `5/5` Swift, `5/5` Flutter, `-Wall -Wextra -Werror` across all 4 toolchains).
+
+---
+
 ## Zero-Rerender 120 Hz `NvParamOverride` Pipeline & Tactile Hardware Controls (`1bb1e549d7`, `b5d4430c90`, `775e56e9b8`, `74040f0ab3`)
 
 - **Core ABI, 5 host runtimes, engine/runtime/compositor & Skia/TUI (`1bb1e549d7`)**: added 32-byte `NvParamOverride` (`F32..I32`, `COLOR_RGBA`, `NV_SETTLED_PARAMS`, `NV_RUNTIME_ABI_VERSION` `25 -> 26`, `NvSceneView::{param_override_count, param_overrides}`), zero-copy O(log N) ingress and lookup across `host-{cxx,swift,java,dart,ts}` (including `host-cxx` `ParamOverrideTracker` -> `RetainedTree::sync`), concrete `ParamOverrideStore`, zero-alloc runtime publication, `CompositorScene::update_plugin_epoch_nodes` (preserving `PluginPictureCache` for resting siblings), and `PluginCanvas::param_overrides()` / `TuiPainter::param_overrides()` (`458/458` generated ABI files, `CountingAlloc == 0`).
