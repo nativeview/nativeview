@@ -144,6 +144,8 @@
 pub mod ai;
 pub mod audit;
 pub mod components;
+#[cfg(feature = "origins")]
+mod dev_registry;
 pub mod focus;
 pub mod form;
 pub use form::controller as form_controller;
@@ -518,6 +520,8 @@ pub use theme::{
 };
 
 pub mod prelude;
+#[cfg(feature = "origins")]
+pub use dev_registry::register_dev_components;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 nativeview_test_support::install_counting_allocator!();

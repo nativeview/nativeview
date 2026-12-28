@@ -122,6 +122,7 @@ pub fn UiProvider(
 
     #[cfg(feature = "origins")]
     let scoped_values = {
+        crate::register_dev_components();
         let theme_override_fn: std::rc::Rc<dyn Fn() -> Option<ThemeOverride>> =
             std::rc::Rc::new(move || theme_override.get());
         let theme_override_for_stage = std::rc::Rc::clone(&theme_override_fn);

@@ -12,6 +12,8 @@
 #![warn(missing_docs)]
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+#[cfg(feature = "origins")]
+mod dev_registry;
 pub mod focus;
 #[cfg(feature = "overlays")]
 pub mod hover_corridor;
@@ -26,6 +28,8 @@ pub mod pressable;
 pub mod typeahead;
 pub mod widgets;
 
+#[cfg(feature = "origins")]
+pub use dev_registry::register_dev_components;
 pub use focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusScope, FocusScopeProvider,
     FocusTrap, FocusTrapAction, FocusableEntry, Orientation, RovingFocus,

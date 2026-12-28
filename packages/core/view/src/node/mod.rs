@@ -454,6 +454,27 @@ impl Node {
         self.children.push(AnyView::new(children));
         self
     }
+
+    /// Mounts this [`Node`] shell (and any builder `.child(...)` children into a dedicated
+    /// leading child group) and returns its opened [`NodeId`] so live templates can attach or
+    /// reparent template children after builder children without clobbering them.
+    #[doc(hidden)]
+    pub fn mount_open(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) -> NodeId {
+        let node = self.core.mount_node(cx, target);
+        if !self.children.is_empty() {
+            let root = cx.regions.create_root_group(node);
+            let builder_group = cx.regions.create_child_group(root);
+            let mut child_target = ChildTarget::region(builder_group, None);
+            for child in self.children {
+                if cx.scope_is_faulted() {
+                    break;
+                }
+                child.mount(cx, &mut child_target);
+            }
+            cx.regions.mark_parent_dirty(node);
+        }
+        node
+    }
 }
 
 impl View for Node {
@@ -495,6 +516,14 @@ impl LeafNode {
     pub fn new() -> Self {
         Self {
             core: ElementCore::here(),
+        }
+    }
+
+    /// Child-free node that a control or live template added on behalf of `by`.
+    #[cfg(feature = "origins")]
+    pub(crate) fn added(by: WrittenBy) -> Self {
+        Self {
+            core: ElementCore::added(by),
         }
     }
 }

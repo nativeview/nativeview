@@ -56,5 +56,10 @@ name = "source_edits"
 harness = false
 required-features = ["macros", "origins"]
 
+[[bench]]
+name = "live_template"
+harness = false
+required-features = ["macros", "origins"]
+
 [lints]
 workspace = true

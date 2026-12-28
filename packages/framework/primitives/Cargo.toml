@@ -24,6 +24,8 @@ text-input = ["dep:nativeview-text-input"]
 overlays = ["dep:nativeview-layout", "dep:nativeview-timer"]
 web-dom = ["nativeview-timer?/web-dom"]
 web-html = ["dep:nativeview-web-html"]
+# Dev-only source origin tracking & zero-linker dev component constructor registry.
+origins = ["nativeview-view/origins"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

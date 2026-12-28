@@ -72,12 +72,24 @@ pub struct ComponentTrace {
     /// The edits of the source that the surface shows ([`crate::origins::edits_so_far`]).
     #[cfg(feature = "origins")]
     pub(crate) seen_edits: u64,
+    /// Last style/value edit revision applied on this surface.
+    #[cfg(feature = "origins")]
+    pub(crate) seen_style_value_rev: u64,
+    /// Last live-template batch revision applied on this surface.
+    #[cfg(feature = "origins")]
+    pub(crate) seen_template_batch_rev: u64,
     /// Dev-only repeatable input captures keyed by live [`ComponentId`].
     #[cfg(feature = "origins")]
     captured: FxHashMap<ComponentId, crate::origins::capture::CapturedComponentUse>,
     /// Per-surface Component Page overlay controller.
     #[cfg(feature = "origins")]
     pub(crate) component_page: crate::origins::component_page::ComponentPageHost,
+    /// Per-surface registry of live mounted `view!` template instances.
+    #[cfg(feature = "origins")]
+    pub(crate) live_templates: crate::origins::template::SurfaceTemplates,
+    /// Per-surface registry of live remountable `#[component]` instances.
+    #[cfg(feature = "origins")]
+    pub(crate) live_components: crate::origins::template::SurfaceRemountableComponents,
 }
 
 impl ComponentTrace {
@@ -188,6 +200,28 @@ impl ComponentTrace {
         }
     }
 
+    /// Reassigns child component frames and direct node ownership entries from `old_id` to
+    /// `new_id` when a Layer-B component instance remounts in place with hoisted live children.
+    #[cfg(feature = "origins")]
+    pub(crate) fn reparent_children(&mut self, old_id: ComponentId, new_id: ComponentId) {
+        if old_id == new_id {
+            return;
+        }
+        for frame in self.frames.values_mut() {
+            if frame.parent == Some(old_id) {
+                frame.parent = Some(new_id);
+            }
+        }
+        let nodes: Vec<NodeId> = self
+            .node_owner
+            .iter()
+            .filter_map(|(node, &owner)| (owner == old_id).then_some(node))
+            .collect();
+        for node in nodes {
+            self.node_owner.insert(node, new_id);
+        }
+    }
+
     /// Associates a newly created `node` with the active component frame (or scope/parent owner).
     pub fn bind_node(&mut self, node: NodeId, scope: ScopeId, parent_node: NodeId) {
         if node.is_null() {
@@ -281,6 +315,8 @@ impl ComponentTrace {
             self.applied_once.reset();
             self.shown_ops.reset();
             self.captured.clear();
+            self.live_templates.clear();
+            self.live_components.clear();
         }
     }
 }

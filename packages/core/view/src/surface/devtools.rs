@@ -42,6 +42,19 @@ impl ReactiveSurface {
         Ok(())
     }
 
+    /// Takes any delayed live-template refusal recorded when a newly mounted branch/row or
+    /// runtime reconcile rejected a standing `LiveTemplate` (signaling callers to trigger a
+    /// Tier-2 rebuild rather than silently ignoring the mismatch).
+    #[cfg(feature = "origins")]
+    pub fn take_live_template_refusal(&mut self) -> Option<String> {
+        let local = self
+            .component_trace
+            .as_deref_mut()
+            .and_then(|trace| trace.live_templates.take_refusal());
+        let global = crate::origins::template::take_standing_template_refusal();
+        local.or(global)
+    }
+
     /// Opens, updates surroundings of, queries, or closes the in-app Component Page overlay.
     ///
     /// Mounting/updating/closing applies on the next [`Self::reconcile`] pass (marking the runtime

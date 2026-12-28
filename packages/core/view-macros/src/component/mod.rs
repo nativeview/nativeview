@@ -4,6 +4,7 @@
 
 mod attrs;
 mod builder;
+mod dev_registry;
 mod origins;
 mod props;
 
@@ -95,13 +96,22 @@ fn generate_component(func: ItemFn, records: bool) -> syn::Result<TokenStream> {
     }
 
     let generics = &func.sig.generics;
-    let origin = OriginTokens::new(records, &view, struct_name, generics, &props);
+    let provides_context = block_provides_context(body);
+    let origin = OriginTokens::new(
+        records,
+        &view,
+        struct_name,
+        generics,
+        &props,
+        provides_context,
+    );
     let OriginTokens {
         track_caller,
         field: origin_def,
         init: origin_init,
         pattern: origin_pat,
-        note: note_origin,
+        dev_methods,
+        custom_mount_body,
         ..
     } = &origin;
 
@@ -255,6 +265,25 @@ fn generate_component(func: ItemFn, records: bool) -> syn::Result<TokenStream> {
         quote! { false }
     };
 
+    let mount_body_stmts = if let Some(custom) = custom_mount_body {
+        quote! { #custom }
+    } else {
+        quote! {
+            if #view::DEVTOOLS_ENABLED {
+                let __nv_parent = __nv_target.parent(__nv_cx);
+                __nv_cx.in_component_scope_at(stringify!(#struct_name), __nv_parent, __nv_place, move |__nv_cx| {
+                    let __nv_view = Self::__nv_render(#(#field_idents),*);
+                    #view::View::mount(__nv_view, __nv_cx, __nv_target);
+                });
+            } else {
+                __nv_cx.in_child_scope_at(__nv_place, move |__nv_cx| {
+                    let __nv_view = Self::__nv_render(#(#field_idents),*);
+                    #view::View::mount(__nv_view, __nv_cx, __nv_target);
+                });
+            }
+        }
+    };
+
     Ok(quote! {
         #(#shared_attrs)*
         #(#struct_only_attrs)*
@@ -262,7 +291,7 @@ fn generate_component(func: ItemFn, records: bool) -> syn::Result<TokenStream> {
         #vis struct #struct_name #generics #where_clause {
             #(#field_defs,)*
             #[doc(hidden)]
-            __nv_place: &'static ::core::panic::Location<'static>,
+            __nv_place: #view::__macro_support::CallSitePlace,
             #origin_def
             #struct_phantom_def
         }
@@ -276,13 +305,15 @@ fn generate_component(func: ItemFn, records: bool) -> syn::Result<TokenStream> {
             pub fn new #new_gen_tokens(#(#new_params),*) -> Self {
                 Self {
                     #(#new_field_inits,)*
-                    __nv_place: ::core::panic::Location::caller(),
+                    __nv_place: #view::__macro_support::CallSitePlace(::core::panic::Location::caller()),
                     #origin_init
                     #struct_phantom_init
                 }
             }
 
             #(#direct_setters)*
+
+            #dev_methods
 
             #(#render_lint_attrs)*
             #(#fn_only_attrs)*
@@ -298,20 +329,8 @@ fn generate_component(func: ItemFn, records: bool) -> syn::Result<TokenStream> {
                 __nv_target: &mut #view::ChildTarget<'_>,
             ) {
                 let Self { #(#field_idents,)* __nv_place, #origin_pat #struct_phantom_pat } = self;
-                if #view::DEVTOOLS_ENABLED {
-                    let __nv_parent = __nv_target.parent(__nv_cx);
-                    __nv_cx.in_component_scope_at(stringify!(#struct_name), __nv_parent, __nv_place, move |__nv_cx| {
-                        #note_origin
-                        let __nv_view = Self::__nv_render(#(#field_idents),*);
-                        #view::View::mount(__nv_view, __nv_cx, __nv_target);
-                    });
-                } else {
-                    __nv_cx.in_child_scope_at(__nv_place, move |__nv_cx| {
-                        #note_origin
-                        let __nv_view = Self::__nv_render(#(#field_idents),*);
-                        #view::View::mount(__nv_view, __nv_cx, __nv_target);
-                    });
-                }
+                let __nv_place = __nv_place.0;
+                #mount_body_stmts
             }
         }
 
@@ -349,6 +368,46 @@ fn extract_field_ident(pat: &Pat, idx: usize) -> syn::Result<Ident> {
 /// subscriptions always report `View::IS_STATIC == false`.
 fn block_has_reactive_hooks(block: &syn::Block) -> bool {
     stream_has_reactive_ident(quote::ToTokens::to_token_stream(block))
+}
+
+/// Returns `true` when the component body provides reactive context or wraps children in a
+/// theme/trait/boundary provider scope so `LiveViewSlot` must never hoist `AnyView` children above
+/// the component's own scope.
+fn block_provides_context(block: &syn::Block) -> bool {
+    stream_provides_context(quote::ToTokens::to_token_stream(block))
+}
+
+fn stream_provides_context(ts: TokenStream) -> bool {
+    for tt in ts {
+        match tt {
+            proc_macro2::TokenTree::Ident(id) => {
+                let s = id.to_string();
+                if s == "provide"
+                    || s == "provide_in_scope"
+                    || s.starts_with("provide_")
+                    || s.ends_with("Provider")
+                    || s.ends_with("_provider")
+                    || matches!(
+                        s.as_str(),
+                        "ScopedTheme"
+                            | "ThemeScope"
+                            | "TraitScope"
+                            | "TraitValueScope"
+                            | "ShortcutScope"
+                            | "ErrorBoundary"
+                            | "SuspenseBoundary"
+                    )
+                {
+                    return true;
+                }
+            }
+            proc_macro2::TokenTree::Group(g) if stream_provides_context(g.stream()) => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn stream_has_reactive_ident(ts: TokenStream) -> bool {
@@ -464,6 +523,9 @@ mod tests {
             "note_component_capture",
             "in_component_page_mount",
             "__nv_origin",
+            "__nv_register_dev_component",
+            "mount_remountable_component",
+            "LiveProp",
         ] {
             assert!(
                 !release.contains(forbidden),
@@ -482,6 +544,7 @@ mod tests {
         )
         .to_string();
         assert!(dev.contains("nv_capture"));
-        assert!(dev.contains("note_component_capture"));
+        assert!(dev.contains("__nv_register_dev_component"));
+        assert!(dev.contains("mount_remountable_component"));
     }
 }

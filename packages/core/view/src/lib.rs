@@ -199,19 +199,61 @@ pub use macros::{component, view, FlatState, ReactiveStore};
 
 #[doc(hidden)]
 pub mod __macro_support {
-    pub use nativeview_reactive as reactive;
-    pub use nativeview_style as style;
     pub use crate::node::template::{
-        mount_node_with_children, mount_template, StaticOp, StaticTemplate, NO_STYLE,
+        NO_STYLE, StaticOp, StaticTemplate, mount_node_with_children, mount_template,
     };
+    #[cfg(feature = "origins")]
+    pub use crate::origins::template::{BuiltOp, BuiltTemplate, mount_live_template};
     pub use crate::prop::interp::{
         AsReactiveHandle, EagerInterpCapture, EagerSlot, ForKeyWrap, InterpWrap, IntoForVec,
         OwnedForKey, ReactiveHandle, ReactiveSlot, Set, Unset,
     };
     pub use crate::view::{
-        and_witness, fn_view_is_static, tag_static, text_with_witness, view_witness,
-        FnViewReturn, StaticFalse, StaticTrue, StaticWitness,
+        FnViewReturn, StaticFalse, StaticTrue, StaticWitness, and_witness, fn_view_is_static,
+        tag_static, text_with_witness, view_witness,
     };
+    pub use nativeview_reactive as reactive;
+    #[cfg(feature = "origins")]
+    pub use nativeview_store::NodeId;
+    pub use nativeview_style as style;
+    #[cfg(feature = "origins")]
+    pub use nativeview_style_live::{Code as LiveCode, Expr as LiveExpr};
+
+    /// Transparent wrapper around a component construction callsite [`core::panic::Location`]
+    /// whose `PartialEq`, `Eq`, `PartialOrd`, `Ord`, and `Hash` implementations ignore the
+    /// callsite so `#[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]` on `#[component]` structs
+    /// compares only the component's props regardless of where it is constructed.
+    #[derive(Clone, Copy, Debug)]
+    #[repr(transparent)]
+    pub struct CallSitePlace(pub &'static ::core::panic::Location<'static>);
+
+    impl PartialEq for CallSitePlace {
+        #[inline]
+        fn eq(&self, _: &Self) -> bool {
+            true
+        }
+    }
+
+    impl Eq for CallSitePlace {}
+
+    impl PartialOrd for CallSitePlace {
+        #[inline]
+        fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+
+    impl Ord for CallSitePlace {
+        #[inline]
+        fn cmp(&self, _: &Self) -> core::cmp::Ordering {
+            core::cmp::Ordering::Equal
+        }
+    }
+
+    impl core::hash::Hash for CallSitePlace {
+        #[inline]
+        fn hash<H: core::hash::Hasher>(&self, _: &mut H) {}
+    }
 }
 
 /// Convenient prelude re-exporting the everyday view-layer building blocks.

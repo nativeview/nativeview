@@ -99,8 +99,8 @@ web-dom = [
 # Embeds `nativeview-ui` component and recipe source strings via `include_str!` for `nv add`
 # and Studio copy-from-library tooling (disabled by default so apps pay zero binary size).
 source-catalog = []
-# Dev-only source origin tracking & live Component Page support.
-origins = ["nativeview-view/origins"]
+# Dev-only source origin tracking, live Component Page, & dev component registry support.
+origins = ["nativeview-view/origins", "nativeview-primitives/origins"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

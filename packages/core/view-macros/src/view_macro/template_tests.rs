@@ -253,3 +253,120 @@ fn view_syntax_xxh64_matches_nativeview_hash_across_lengths_and_seeds() {
         }
     }
 }
+
+#[test]
+fn origins_mode_emits_unified_live_template_matching_walk_template_block_1to1() {
+    let cases: &[(&str, TokenStream)] = &[
+        (
+            "open_slot_and_static_mix",
+            quote! {
+                Node(class: "p-2") {
+                    Node(gap: 8.0, class: "flex-row") {
+                        Text("Child A")
+                        LeafNode()
+                        Button(label: "Save")
+                    }
+                    Text("After")
+                }
+            },
+        ),
+        (
+            "dynamic_only_block",
+            quote! {
+                Button(label: "A")
+                Button(label: "B")
+            },
+        ),
+        (
+            "cfg_attributed_block",
+            quote! {
+                Text("First")
+                #[cfg(test)]
+                LeafNode()
+            },
+        ),
+        (
+            "nested_control_flow_and_component_children",
+            quote! {
+                Node(class: "gap-2") {
+                    if show { Text("On") } else { Text("Off") }
+                    Card(title: "Plans") {
+                        Text("Inner")
+                        Button(label: "Go")
+                    }
+                }
+            },
+        ),
+    ];
+
+    for (name, ts) in cases {
+        let dev_flat = FlatTokens::new(ts.clone(), true);
+        let dev_block = parse_view_body(&dev_flat.src).expect("parse dev");
+        let plan = plan_of(&dev_flat.src);
+        let dev_out = super::super::lower_block(&dev_block, &dev_flat, None)
+            .expect("lower dev")
+            .to_string();
+
+        assert!(
+            dev_out.contains("BuiltTemplate"),
+            "dev `{name}` must emit BuiltTemplate: {dev_out}"
+        );
+        assert!(
+            dev_out.contains("mount_live_template"),
+            "dev `{name}` must call mount_live_template: {dev_out}"
+        );
+        assert!(
+            dev_out.contains("place_here"),
+            "dev `{name}` must anchor via origins::place_here(): {dev_out}"
+        );
+        let expected_hash = format!("built_hash : {}u64", plan.built_hash);
+        let expected_statics = format!("static_count : {}u16", plan.static_count);
+        let expected_slots = format!("slot_count : {}u16", plan.slot_count);
+        assert!(
+            dev_out.contains(&expected_hash),
+            "dev `{name}` missing `{expected_hash}` in: {dev_out}"
+        );
+        assert!(
+            dev_out.contains(&expected_statics),
+            "dev `{name}` missing `{expected_statics}` in: {dev_out}"
+        );
+        assert!(
+            dev_out.contains(&expected_slots),
+            "dev `{name}` missing `{expected_slots}` in: {dev_out}"
+        );
+
+        if *name == "open_slot_and_static_mix" {
+            assert!(
+                dev_out.contains("BuiltOp :: OpenSlotNode"),
+                "dev `{name}` must emit BuiltOp::OpenSlotNode: {dev_out}"
+            );
+            assert!(
+                dev_out.contains("Node :: mount_open"),
+                "dev `{name}` must invoke Node::mount_open: {dev_out}"
+            );
+        }
+
+        // Release (`records == false`) MUST emit ZERO live-template / origin code!
+        let rel_flat = FlatTokens::new(ts.clone(), false);
+        let rel_block = parse_view_body(&rel_flat.src).expect("parse release");
+        let rel_out = super::super::lower_block(&rel_block, &rel_flat, None)
+            .expect("lower release")
+            .to_string();
+        for forbidden in [
+            "BuiltTemplate",
+            "BuiltOp",
+            "mount_live_template",
+            "place_here",
+            "mount_open",
+        ] {
+            assert!(
+                !rel_out.contains(forbidden),
+                "release `{name}` must not emit `{forbidden}`: {rel_out}"
+            );
+        }
+    }
+
+    // Single unattributed `{expr}` must preserve its exact concrete type even under `records == true`.
+    let expr_out = super::super::expand_view(quote! { { my_leaf } }, true).to_string();
+    assert!(!expr_out.contains("BuiltTemplate") && expr_out.contains("my_leaf"));
+}

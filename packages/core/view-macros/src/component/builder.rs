@@ -272,7 +272,7 @@ pub(super) fn generate_typestate_builder(
         {
             #(#builder_fields,)*
             #[doc(hidden)]
-            __nv_place: &'static ::core::panic::Location<'static>,
+            __nv_place: #view::__macro_support::CallSitePlace,
             #origin_def
             #phantom_field_def
         }
@@ -285,7 +285,7 @@ pub(super) fn generate_typestate_builder(
             ) -> #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#unset_args,)* #(#consts_arg,)*> {
                 #builder_name {
                     #(#builder_init_fields,)*
-                    __nv_place: ::core::panic::Location::caller(),
+                    __nv_place: #view::__macro_support::CallSitePlace(::core::panic::Location::caller()),
                     #origin_init
                     #phantom_field_init
                 }

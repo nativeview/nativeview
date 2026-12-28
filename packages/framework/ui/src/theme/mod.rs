@@ -152,7 +152,10 @@ pub fn ThemeProvider(
     let ctx = LocalSignal::new(initial);
     provide_context(ctx);
     #[cfg(feature = "origins")]
-    provide_ui_surroundings_wrapper(ctx, None, None);
+    {
+        crate::register_dev_components();
+        provide_ui_surroundings_wrapper(ctx, None, None);
+    }
     let has_explicit_recipe = crate::recipes::has_explicit_recipe_theme();
     let needs_recipe_ctx = !has_explicit_recipe
         && (initial.look == PlatformLook::Terminal

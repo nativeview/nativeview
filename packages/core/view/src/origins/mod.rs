@@ -15,6 +15,8 @@ mod edits;
 #[cfg(feature = "origins")]
 mod recorded;
 #[cfg(feature = "origins")]
+pub mod template;
+#[cfg(feature = "origins")]
 mod text;
 
 use nativeview_style::TypedStyle;
@@ -59,7 +61,21 @@ pub(crate) use edits::{edited_now, edited_style_now, edits_so_far, follow_edits,
 #[cfg(feature = "origins")]
 pub use recorded::*;
 #[cfg(feature = "origins")]
+pub use template::{
+    DevComponentBuildFn, DevComponentCheckFn, DevComponentEntry, DevPropSpec, list_dev_components,
+    lookup_dev_component, register_dev_component,
+};
+#[cfg(feature = "origins")]
 pub use text::{interpolated, Interpolated, TextPart};
+
+/// Returns the caller's source [`Place`] (`const fn` helper for `quote_spanned!` in `view!`).
+#[cfg(feature = "origins")]
+#[doc(hidden)]
+#[track_caller]
+#[inline]
+pub const fn place_here() -> Place {
+    core::panic::Location::caller()
+}
 
 /// `built`, or the value that stands now where the current writer stands.
 #[inline(always)]

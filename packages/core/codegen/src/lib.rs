@@ -68,6 +68,7 @@
 
 pub mod abi;
 pub mod build;
+pub mod dev_components;
 pub mod direct_specs;
 pub mod embedded_templates;
 /// Structured parse, validation, template-drift, and I/O errors returned by codegen APIs.
@@ -123,6 +124,9 @@ pub use abi::flat_record::vectors::{
 };
 pub use abi::java_host::generate_java_host_files;
 pub use abi::policy::{PolicySymbol, generate_policy_files, policy_container, policy_langs, policy_read_symbols};
+pub use dev_components::{
+    DEV_COMPONENTS_MANIFEST_FILE, discover_dev_components, emit_dev_components_manifest,
+};
 pub use direct_specs::{
     ANDROID_DIRECT_JNI_CMAKE_PATH, ModuleLayout, ModuleLeaf, SpecCrate,
     generate_android_direct_jni_cmake, load_spec_crate, module_layouts_from_manifests,

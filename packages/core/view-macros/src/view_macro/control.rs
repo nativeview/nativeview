@@ -209,12 +209,14 @@ pub(crate) fn lower_for(node: &ForNode, flat: &FlatTokens) -> syn::Result<TokenS
             }
         };
 
+        let at = flat.first_span(node.span);
         let render_row = if is_simple_ident_pat(&pat_ts) {
             quote! { move |#pat_ts| #body_ts }
         } else {
-            quote! {
+            quote_spanned! { at =>
                 move |__nv_row| {
-                    #view::MatchSwitch::new(move || {
+                    use #view::MatchSwitch as __NvMatchSwitch;
+                    __NvMatchSwitch::new(move || {
                         let #pat_ts = __nv_row.get();
                         #view::BranchUpdate::Replace(
                             #view::__macro_support::reactive::untrack(|| #view::AnyView::new(#body_ts))
@@ -224,8 +226,11 @@ pub(crate) fn lower_for(node: &ForNode, flat: &FlatTokens) -> syn::Result<TokenS
             }
         };
 
-        Ok(quote! {
-            #view::For::new(#each_expr, #key_fn, #render_row)
+        Ok(quote_spanned! { at =>
+            {
+                use #view::For as __NvFor;
+                __NvFor::new(#each_expr, #key_fn, #render_row)
+            }
         })
     } else {
         Ok(quote! {

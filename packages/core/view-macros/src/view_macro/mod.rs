@@ -4,6 +4,7 @@ mod args;
 mod control;
 pub(crate) mod flat_tokens;
 mod interp;
+mod live_template;
 mod template;
 
 use nativeview_view_syntax::{
@@ -62,6 +63,9 @@ pub(crate) fn lower_block(
     flat: &FlatTokens,
     mut hoist: Option<&mut HoistCtx>,
 ) -> syn::Result<TokenStream> {
+    if flat.records {
+        return live_template::lower_live_block(block, flat, hoist);
+    }
     if let Some(ts) = template::try_lower_block_template(block, flat, hoist.as_deref_mut())? {
         return Ok(ts);
     }
@@ -141,7 +145,7 @@ pub(crate) fn lower_node(
 
 /// Gives every token of a path the span of the element, so the recorded caller is the element and
 /// not the `view!` around it.
-fn at_span(path: TokenStream, span: proc_macro2::Span) -> TokenStream {
+pub(crate) fn at_span(path: TokenStream, span: proc_macro2::Span) -> TokenStream {
     path.into_iter()
         .map(|mut t| {
             t.set_span(span);

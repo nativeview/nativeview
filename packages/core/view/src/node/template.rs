@@ -54,7 +54,7 @@ pub struct StaticTemplate {
 /// Allocates one bare `NodeStore` node, registers its scope cleanup, optionally sets static
 /// `TextContent` and applies a `ConstPackedStyle` — with zero `ElementCore`, `ErasedClass`,
 /// `FastOp`, or `AnyView` heap allocations.
-fn mount_bare_node(
+pub(crate) fn mount_bare_node(
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
     style: Option<fn() -> StyleSpec>,
