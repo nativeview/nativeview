@@ -10,9 +10,9 @@ use core::task::Waker;
 
 use crate::invalidation::ActiveTagTracker;
 use crate::slab::{
-    QueryMeta, QueryPayload, QuerySlotId, TagIndex, FLAG_HYDRATED, FLAG_IN_DIRTY_QUEUE,
-    FLAG_IS_FETCHING, FLAG_IS_INVALIDATED, FLAG_REFETCH_ON_FOCUS, FLAG_REFETCH_ON_RECONNECT,
-    FLAG_STREAM_PENDING, FLAG_SUBSCRIBED_ALL, NONE_IDX,
+    DeferredDrops, QueryMeta, QueryPayload, QuerySlotId, TagIndex, FLAG_HYDRATED,
+    FLAG_IN_DIRTY_QUEUE, FLAG_IS_FETCHING, FLAG_IS_INVALIDATED, FLAG_REFETCH_ON_FOCUS,
+    FLAG_REFETCH_ON_RECONNECT, FLAG_STREAM_PENDING, FLAG_SUBSCRIBED_ALL, NONE_IDX,
 };
 use crate::types::{IdentityBuildHasher, QueryHandle, QueryOptions};
 
@@ -372,7 +372,9 @@ impl CacheState {
             optimistic_rev: 0,
         };
         let payload = &mut self.payloads[slot.index()];
-        let _ = payload.reset();
+        let mut empty_drops = DeferredDrops::default();
+        let _ = payload.reset(&mut empty_drops);
+        debug_assert!(empty_drops.values.is_empty() && empty_drops.layers.is_empty());
         payload.proc_name = proc_name;
         payload.encoded_args = encoded_args;
         payload.last_inactive_ms = now_ms;
@@ -387,7 +389,12 @@ impl CacheState {
         }
     }
 
-    pub(crate) fn evict_slot(&mut self, slot: QuerySlotId, waiters_out: &mut Vec<Waker>) {
+    pub(crate) fn evict_slot(
+        &mut self,
+        slot: QuerySlotId,
+        waiters_out: &mut Vec<Waker>,
+        drops_out: &mut DeferredDrops,
+    ) {
         let idx = slot.index();
         if self.metas[idx].is_free() || self.metas[idx].subscriber_count > 0 {
             return;
@@ -422,7 +429,7 @@ impl CacheState {
 
         let mut first_edge = self.metas[idx].first_tag_edge;
         self.tags.unlink_slot(&mut first_edge);
-        waiters_out.extend(self.payloads[idx].reset());
+        waiters_out.extend(self.payloads[idx].reset(drops_out));
 
         let dirty_bit = self.metas[idx].flags & FLAG_IN_DIRTY_QUEUE;
         let next_gen = self.metas[idx].slot_gen.wrapping_add(1).max(1);
@@ -526,6 +533,7 @@ impl CacheState {
         max_steps: usize,
         max_entries: usize,
         waiters_out: &mut Vec<Waker>,
+        drops_out: &mut DeferredDrops,
     ) -> usize {
         if self.metas.is_empty() {
             return 0;
@@ -551,7 +559,7 @@ impl CacheState {
             }
             let inactive_for = now_ms.saturating_sub(self.payloads[idx].last_inactive_ms);
             if inactive_for >= u64::from(meta.gc_time_ms) {
-                self.evict_slot(QuerySlotId(idx as u32), waiters_out);
+                self.evict_slot(QuerySlotId(idx as u32), waiters_out, drops_out);
                 evicted += 1;
             }
         }
@@ -575,7 +583,7 @@ impl CacheState {
             }
             match oldest {
                 Some((slot, _)) => {
-                    self.evict_slot(slot, waiters_out);
+                    self.evict_slot(slot, waiters_out, drops_out);
                     evicted += 1;
                 }
                 None => break,

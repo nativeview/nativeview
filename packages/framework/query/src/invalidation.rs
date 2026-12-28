@@ -7,14 +7,13 @@ use std::collections::HashMap;
 use nativeview_rpc::Tag64;
 
 use crate::engine::{run_side_effects, QueryClient};
-use crate::optimistic::OptimisticLayer;
 use crate::slab::{
-    QuerySlotId, FLAG_HAS_DATA, FLAG_HAS_ERROR, FLAG_HYDRATED, FLAG_IS_FETCHING,
-    FLAG_IS_INVALIDATED, FLAG_REFETCH_ON_FOCUS, FLAG_REFETCH_ON_RECONNECT,
+    DeferredDrops, QuerySlotId, FLAG_HAS_DATA, FLAG_HAS_ERROR, FLAG_HYDRATED, FLAG_IN_DIRTY_QUEUE,
+    FLAG_IS_FETCHING, FLAG_IS_INVALIDATED, FLAG_REFETCH_ON_FOCUS, FLAG_REFETCH_ON_RECONNECT,
 };
 use crate::state::{CacheState, RemoteClearCallback, WakeCallback};
 use crate::sync::SyncMessageRef;
-use crate::types::{IdentityBuildHasher, QueryHandle, QueryOptions, SharedAny};
+use crate::types::{IdentityBuildHasher, QueryHandle, QueryOptions};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ClearOrigin {
@@ -254,57 +253,94 @@ impl<T, C> QueryClient<T, C> {
         self.inner.state.with(|s| s.remote_clear_epoch)
     }
 
+    /// Atomically snapshots `(clear_epoch, remote_clear_epoch)` under a single cache lock
+    /// acquisition so bridges never observe a split between local/remote clear epochs.
+    #[inline]
+    pub fn clear_epochs(&self) -> (u64, u64) {
+        self.inner.state.with(|s| {
+            (
+                self.inner.clear_epoch.load(Ordering::Acquire),
+                s.remote_clear_epoch,
+            )
+        })
+    }
+
+    /// Atomically snapshots `(clear_epoch, remote_clear_epoch)` and drains dirty slots ONLY when
+    /// `remote_clear_epoch <= handled_remote_epoch`. When a newer remote `ClearAll` is pending,
+    /// leaves `dirty_slots` untouched so bridges can clear `EntityStore`, detach realtime, and run
+    /// `on_remote_clear` strictly before notifying reactive query slots.
+    pub fn drain_dirty_slots_unless_remote_clear(
+        &self,
+        handled_remote_epoch: u64,
+        out: &mut Vec<(QuerySlotId, u32)>,
+    ) -> (u64, u64) {
+        out.clear();
+        self.inner.state.with(|s| {
+            let cur_clear = self.inner.clear_epoch.load(Ordering::Acquire);
+            let remote_clear = s.remote_clear_epoch;
+            if remote_clear > handled_remote_epoch {
+                return (cur_clear, remote_clear);
+            }
+            for slot in s.dirty_slots.drain(..) {
+                let meta = &mut s.metas[slot.index()];
+                meta.flags &= !FLAG_IN_DIRTY_QUEUE;
+                if !meta.is_free() {
+                    out.push((slot, meta.data_version));
+                }
+            }
+            (cur_clear, remote_clear)
+        })
+    }
+
     /// Registers a callback invoked strictly outside the cache lock whenever a remote multi-tab
     /// sync peer delivers `ClearAll`, receiving the newly advanced [`Self::clear_epoch`].
     ///
     /// Never fires for local [`Self::clear`] or [`Self::clear_local`] calls. Returns a monotonic
     /// token for [`Self::clear_remote_clear_callback`].
     pub fn set_remote_clear_callback(&self, cb: RemoteClearCallback) -> u64 {
-        self.inner.state.with(|s| {
+        let (token, old) = self.inner.state.with(|s| {
             s.remote_clear_cb_id = s.remote_clear_cb_id.wrapping_add(1).max(1);
-            s.remote_clear_cb = Some(cb);
-            s.remote_clear_cb_id
-        })
+            let old = s.remote_clear_cb.replace(cb);
+            (s.remote_clear_cb_id, old)
+        });
+        drop(old);
+        token
     }
 
     /// Detaches the remote-clear callback registered under `token` (no-op if another callback has
     /// since replaced it).
     pub fn clear_remote_clear_callback(&self, token: u64) {
-        self.inner.state.with(|s| {
+        let old = self.inner.state.with(|s| {
             if s.remote_clear_cb_id == token {
-                s.remote_clear_cb = None;
+                s.remote_clear_cb.take()
+            } else {
+                None
             }
         });
+        drop(old);
     }
 
     pub(crate) fn clear_inner(&self, origin: ClearOrigin) {
         let now_i64 = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
-        let (new_epoch, drops, dropped_layers, wake, waiters, sync_cb, remote_clear_cb) =
+        let (new_epoch, drops, wake, waiters, sync_cb, remote_clear_cb) =
             self.inner.state.with(|s| {
                 s.wildcard_epoch = s.wildcard_epoch.wrapping_add(1);
                 s.wildcard_invalidated_at_ms = s.wildcard_invalidated_at_ms.max(now_i64);
                 let mut waiters = Vec::new();
-                let mut drops: Vec<SharedAny> = Vec::new();
-                let mut dropped_layers: Vec<OptimisticLayer> = Vec::new();
+                let mut drops = DeferredDrops::default();
                 for idx in 0..s.metas.len() {
                     if s.metas[idx].is_free() {
                         continue;
                     }
                     let slot = QuerySlotId(idx as u32);
-                    let payload = &mut s.payloads[idx];
-                    if let Some(c) = payload.committed.take() {
-                        drops.push(c);
-                    }
-                    if let Some(e) = payload.committed_error.take() {
-                        drops.push(e);
-                    }
-                    if let Some(o) = payload.effective_optimistic.take() {
-                        drops.push(o);
-                    }
-                    dropped_layers.append(&mut payload.optimistic_layers);
                     if s.metas[idx].subscriber_count == 0 {
-                        s.evict_slot(slot, &mut waiters);
+                        s.evict_slot(slot, &mut waiters, &mut drops);
                     } else {
+                        let payload = &mut s.payloads[idx];
+                        drops.push_value(payload.committed.take());
+                        drops.push_value(payload.committed_error.take());
+                        drops.push_value(payload.effective_optimistic.take());
+                        drops.layers.append(&mut payload.optimistic_layers);
                         s.clear_stream_pending(
                             idx,
                             FLAG_HAS_DATA
@@ -320,6 +356,7 @@ impl<T, C> QueryClient<T, C> {
                         meta.invalidated_epoch = s.wildcard_epoch;
 
                         let payload = &mut s.payloads[idx];
+                        payload.bump_committed_rev();
                         payload.invalidated_at_ms = payload.invalidated_at_ms.max(now_i64);
                         waiters.append(&mut payload.in_flight_waiters);
                         payload.raw_response = None;
@@ -347,7 +384,6 @@ impl<T, C> QueryClient<T, C> {
                 (
                     new_epoch,
                     drops,
-                    dropped_layers,
                     s.wake_cb.clone(),
                     waiters,
                     sync_cb,
@@ -355,7 +391,6 @@ impl<T, C> QueryClient<T, C> {
                 )
             });
         drop(drops);
-        drop(dropped_layers);
         if let Some(cb) = remote_clear_cb {
             cb(new_epoch);
         }
@@ -489,19 +524,23 @@ impl<T, C> QueryClient<T, C> {
     }
 
     /// Runs a bounded incremental GC sweep over up to `max_steps` slots, returning how many
-    /// expired inactive slots were evicted (waking any waiting callers strictly outside the lock).
+    /// expired inactive slots were evicted (waking waiters and dropping evicted payloads strictly
+    /// outside the lock).
     pub fn gc_sweep(&self, max_steps: usize) -> usize {
         let now_ms = self.inner.clock.now_ms();
-        let (evicted, waiters) = self.inner.state.with(|s| {
+        let (evicted, waiters, drops) = self.inner.state.with(|s| {
             let mut waiters = Vec::new();
+            let mut drops = DeferredDrops::default();
             let evicted = s.gc_sweep(
                 now_ms,
                 max_steps,
                 self.inner.config.max_entries,
                 &mut waiters,
+                &mut drops,
             );
-            (evicted, waiters)
+            (evicted, waiters, drops)
         });
+        drop(drops);
         run_side_effects(None, waiters);
         evicted
     }
@@ -528,21 +567,26 @@ impl<T, C> QueryClient<T, C> {
     /// reference count transitions `0 -> 1` or `1 -> 0` (or active wildcard interest toggles),
     /// returning a monotonic token for [`Self::clear_tag_interest_callback`].
     pub fn set_tag_interest_callback(&self, cb: WakeCallback) -> u64 {
-        self.inner.state.with(|s| {
+        let (token, old) = self.inner.state.with(|s| {
             s.tag_interest_cb_id = s.tag_interest_cb_id.wrapping_add(1).max(1);
-            s.tag_interest_cb = Some(cb);
-            s.tag_interest_cb_id
-        })
+            let old = s.tag_interest_cb.replace(cb);
+            (s.tag_interest_cb_id, old)
+        });
+        drop(old);
+        token
     }
 
     /// Detaches the tag-interest callback registered under `token` (no-op if another callback has
     /// since replaced it).
     pub fn clear_tag_interest_callback(&self, token: u64) {
-        self.inner.state.with(|s| {
+        let old = self.inner.state.with(|s| {
             if s.tag_interest_cb_id == token {
-                s.tag_interest_cb = None;
+                s.tag_interest_cb.take()
+            } else {
+                None
             }
         });
+        drop(old);
     }
 
     /// Returns `true` if any active (mounted) query slot currently requires wildcard subscription.

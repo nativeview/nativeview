@@ -238,6 +238,23 @@ impl QueryMeta {
     }
 }
 
+/// Displaced user payloads and optimistic layers collected under `CacheLock` and dropped strictly
+/// outside the lock (preventing native mutex deadlocks and `wasm32` `RefCell` re-entrancy panics).
+#[derive(Default)]
+pub(crate) struct DeferredDrops {
+    pub values: Vec<SharedAny>,
+    pub layers: Vec<OptimisticLayer>,
+}
+
+impl DeferredDrops {
+    #[inline]
+    pub(crate) fn push_value(&mut self, val: Option<SharedAny>) {
+        if let Some(v) = val {
+            self.values.push(v);
+        }
+    }
+}
+
 /// Cold per-slot storage holding encoded args, raw response bytes, decoded values, and optimistic
 /// layers. Kept out of [`QueryMeta`] so hot sweeps never touch heap pointers.
 pub(crate) struct QueryPayload {
@@ -250,6 +267,9 @@ pub(crate) struct QueryPayload {
     pub committed_error: Option<SharedAny>,
     pub effective_optimistic: Option<SharedAny>,
     pub optimistic_layers: Vec<OptimisticLayer>,
+    /// Monotonic counter bumped strictly on real committed baseline writes/clears (never on lazy
+    /// SSR `raw_response` decoding) to guard lock-free committed-patch CAS without pointer ABA.
+    pub committed_rev: u64,
     pub last_inactive_ms: u64,
     pub active_pos: u32,
     pub completed_seq: u32,
@@ -276,6 +296,7 @@ impl QueryPayload {
             committed_error: None,
             effective_optimistic: None,
             optimistic_layers: Vec::new(),
+            committed_rev: 0,
             last_inactive_ms: 0,
             active_pos: NONE_IDX,
             completed_seq: 0,
@@ -301,23 +322,29 @@ impl QueryPayload {
     }
 
     #[inline]
+    pub(crate) fn bump_committed_rev(&mut self) {
+        self.committed_rev = self.committed_rev.wrapping_add(1).max(1);
+    }
+
+    #[inline]
     pub(crate) fn record_commit(&mut self, inv_ver: u64) {
         self.completed_seq = self.completed_seq.wrapping_add(1).max(1);
         self.completed_invalidation_version = inv_ver;
     }
 
-    /// Resets cold payload storage WITHOUT waking waiters under the cache lock; callers must wake
-    /// returned waiters after releasing the lock.
-    pub(crate) fn reset(&mut self) -> Vec<core::task::Waker> {
+    /// Resets cold payload storage WITHOUT waking waiters or dropping user values/layers under
+    /// `CacheLock`; callers must wake returned waiters and drop `drops` after releasing the lock.
+    pub(crate) fn reset(&mut self, drops: &mut DeferredDrops) -> Vec<core::task::Waker> {
         self.proc_name = "";
         self.encoded_args = Bytes::new();
         self.raw_response = None;
         self.raw_body_hash = 0;
         self.raw_error = None;
-        self.committed = None;
-        self.committed_error = None;
-        self.effective_optimistic = None;
-        self.optimistic_layers.clear();
+        drops.push_value(self.committed.take());
+        drops.push_value(self.committed_error.take());
+        drops.push_value(self.effective_optimistic.take());
+        drops.layers.append(&mut self.optimistic_layers);
+        self.committed_rev = 0;
         self.last_inactive_ms = 0;
         self.active_pos = NONE_IDX;
         self.completed_seq = 0;

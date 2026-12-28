@@ -29,13 +29,14 @@ pub(crate) enum HydrateMode {
 }
 use crate::engine::{query_key_hash, run_side_effects, QueryClient, BODY_HASH_SEED};
 use crate::slab::{
-    pack_invalidation_version, QueryMeta, QueryPayload, QuerySlotId, RawErrorWire, FLAG_HAS_DATA,
-    FLAG_HAS_ERROR, FLAG_HYDRATED, FLAG_IS_FETCHING, FLAG_IS_INVALIDATED,
+    pack_invalidation_version, DeferredDrops, QueryMeta, QueryPayload, QuerySlotId, RawErrorWire,
+    FLAG_HAS_DATA, FLAG_HAS_ERROR, FLAG_HYDRATED, FLAG_IS_FETCHING, FLAG_IS_INVALIDATED,
     FLAG_SUBSCRIBED_ALL,
 };
 use crate::state::{CacheState, WakeCallback};
 use crate::types::{IdentityBuildHasher, QueryHandle};
 
+#[allow(clippy::too_many_arguments)]
 fn apply_hydrated_error(
     s: &mut CacheState,
     slot: QuerySlotId,
@@ -44,6 +45,7 @@ fn apply_hydrated_error(
     raw_error: RawErrorWire,
     waiters: &mut Vec<core::task::Waker>,
     wake_cb: &mut Option<WakeCallback>,
+    drops: &mut DeferredDrops,
 ) {
     let idx = slot.index();
     s.clear_stream_pending(
@@ -62,9 +64,10 @@ fn apply_hydrated_error(
     payload.raw_response = None;
     payload.raw_body_hash = 0;
     payload.raw_error = Some(raw_error);
-    payload.committed = None;
-    payload.committed_error = None;
-    payload.effective_optimistic = None;
+    payload.bump_committed_rev();
+    drops.push_value(payload.committed.take());
+    drops.push_value(payload.committed_error.take());
+    drops.push_value(payload.effective_optimistic.take());
     payload.record_commit(pack_invalidation_version(s.wildcard_epoch, meta.fetch_gen));
     *wake_cb = s.mark_dirty(slot);
 }
@@ -375,13 +378,14 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                 include_domain_errors,
             } => (false, extra_age_ms, false, Some(include_domain_errors)),
         };
-        let (applied, wake, waiters, tag_cb) = self.inner.state.with(|s| {
+        let (applied, wake, waiters, tag_cb, drops) = self.inner.state.with(|s| {
             let mut applied = 0usize;
             let mut waiters = Vec::new();
+            let mut drops = DeferredDrops::default();
             let mut wake_cb: Option<WakeCallback> = None;
             let mut interest_changed = false;
             if is_stream_chunk && s.wildcard_epoch > 0 {
-                return (applied, wake_cb, waiters, None);
+                return (applied, wake_cb, waiters, None, drops);
             }
 
             let now_i64 = i64::try_from(now_ms).unwrap_or(i64::MAX);
@@ -429,7 +433,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                     existing
                 } else {
                     let target_cap = self.inner.config.max_entries.saturating_sub(1);
-                    s.gc_sweep(now_ms, 16, target_cap, &mut waiters);
+                    s.gc_sweep(now_ms, 16, target_cap, &mut waiters, &mut drops);
                     // Pass `now_ms` as `last_inactive_ms` so SSR entries with `age_ms >= gc_time_ms`
                     // are not immediately evicted before the client mounts and reads them.
                     s.insert_slot(
@@ -470,9 +474,10 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                         payload.raw_response = Some(raw_body);
                         payload.raw_body_hash = body_hash;
                         payload.raw_error = None;
-                        payload.committed = None;
-                        payload.committed_error = None;
-                        payload.effective_optimistic = None;
+                        payload.bump_committed_rev();
+                        drops.push_value(payload.committed.take());
+                        drops.push_value(payload.committed_error.take());
+                        drops.push_value(payload.effective_optimistic.take());
                         payload.record_commit(pack_invalidation_version(
                             s.wildcard_epoch,
                             meta.fetch_gen,
@@ -488,6 +493,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                             RawErrorWire::Domain { status, body },
                             &mut waiters,
                             &mut wake_cb,
+                            &mut drops,
                         );
                     }
                     HydratedPayload::ProtocolErr { status, message } => {
@@ -499,6 +505,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                             RawErrorWire::Protocol { status, message },
                             &mut waiters,
                             &mut wake_cb,
+                            &mut drops,
                         );
                     }
                 }
@@ -507,8 +514,9 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             let tag_cb = interest_changed
                 .then(|| s.tag_interest_cb.clone())
                 .flatten();
-            (applied, wake_cb, waiters, tag_cb)
+            (applied, wake_cb, waiters, tag_cb, drops)
         });
+        drop(drops);
         run_side_effects(wake, waiters);
         if let Some(cb) = tag_cb {
             cb();

@@ -8,8 +8,8 @@ use nativeview_rpc::{ProcId, RawReply, ReplyKind, RpcStatus, Tag64, TransportErr
 use crate::engine::{query_key_hash, run_side_effects, QueryClient, BODY_HASH_SEED};
 use crate::invalidation::apply_subscribe_options;
 use crate::slab::{
-    pack_invalidation_version, QuerySlotId, RawErrorWire, FLAG_HAS_DATA, FLAG_HAS_ERROR,
-    FLAG_HYDRATED, FLAG_IS_FETCHING, FLAG_IS_INVALIDATED,
+    pack_invalidation_version, DeferredDrops, QuerySlotId, RawErrorWire, FLAG_HAS_DATA,
+    FLAG_HAS_ERROR, FLAG_HYDRATED, FLAG_IS_FETCHING, FLAG_IS_INVALIDATED,
 };
 use crate::types::{FetchTicket, QueryHandle, QueryOptions};
 use nativeview_hash::xxh64;
@@ -53,8 +53,9 @@ impl<T, C> QueryClient<T, C> {
         let key_hash = query_key_hash(proc_id, &encoded_args);
         let now_ms = self.inner.clock.now_ms();
 
-        let (handle, waiters, tag_cb) = self.inner.state.with(|s| {
+        let (handle, waiters, tag_cb, drops) = self.inner.state.with(|s| {
             let mut waiters = Vec::new();
+            let mut drops = DeferredDrops::default();
             let mut interest_changed = false;
             let handle = if let Some(slot) = s.lookup_slot(proc_id, key_hash, &encoded_args) {
                 let idx = slot.index();
@@ -68,7 +69,7 @@ impl<T, C> QueryClient<T, C> {
                 }
             } else {
                 let target_cap = self.inner.config.max_entries.saturating_sub(1);
-                s.gc_sweep(now_ms, 16, target_cap, &mut waiters);
+                s.gc_sweep(now_ms, 16, target_cap, &mut waiters, &mut drops);
                 let h = s.insert_slot(
                     proc_id,
                     "",
@@ -90,8 +91,9 @@ impl<T, C> QueryClient<T, C> {
             let tag_cb = interest_changed
                 .then(|| s.tag_interest_cb.clone())
                 .flatten();
-            (handle, waiters, tag_cb)
+            (handle, waiters, tag_cb, drops)
         });
+        drop(drops);
         run_side_effects(None, waiters);
         if let Some(cb) = tag_cb {
             cb();
@@ -146,8 +148,9 @@ impl<T, C> QueryClient<T, C> {
         let key_hash = query_key_hash(proc_id, &encoded_args);
         let now_ms = self.inner.clock.now_ms();
 
-        let (handle, wake, waiters, sync_payload) = self.inner.state.with(|s| {
+        let (handle, wake, waiters, sync_payload, drops) = self.inner.state.with(|s| {
             let mut waiters = Vec::new();
+            let mut drops = DeferredDrops::default();
             let handle = if let Some(slot) = s.lookup_slot(proc_id, key_hash, &encoded_args) {
                 let idx = slot.index();
                 QueryHandle {
@@ -156,7 +159,7 @@ impl<T, C> QueryClient<T, C> {
                 }
             } else {
                 let target_cap = self.inner.config.max_entries.saturating_sub(1);
-                s.gc_sweep(now_ms, 16, target_cap, &mut waiters);
+                s.gc_sweep(now_ms, 16, target_cap, &mut waiters, &mut drops);
                 s.insert_slot(
                     proc_id,
                     "",
@@ -185,13 +188,15 @@ impl<T, C> QueryClient<T, C> {
             payload.raw_response = Some(raw_body);
             payload.raw_body_hash = raw_hash;
             payload.raw_error = None;
-            payload.committed = None;
-            payload.committed_error = None;
+            payload.bump_committed_rev();
+            drops.push_value(payload.committed.take());
+            drops.push_value(payload.committed_error.take());
             payload.record_commit(pack_invalidation_version(s.wildcard_epoch, new_fetch_gen));
             let wake = s.mark_dirty(handle.slot);
             let sync_payload = crate::sync::prepare_slot_sync_emit(s, handle.slot, now_ms);
-            (handle, wake, waiters, sync_payload)
+            (handle, wake, waiters, sync_payload, drops)
         });
+        drop(drops);
         run_side_effects(wake, waiters);
         if let Some((cb, emit)) = sync_payload {
             emit.dispatch(&cb, i64::try_from(now_ms).unwrap_or(i64::MAX));
@@ -235,9 +240,10 @@ impl<T, C> QueryClient<T, C> {
         result: Result<RawReply, TransportError>,
     ) {
         let now_ms = self.inner.clock.now_ms();
-        let (wake, waiters) = self.inner.state.with(|s| {
+        let (wake, waiters, drops) = self.inner.state.with(|s| {
+            let mut drops = DeferredDrops::default();
             if !s.is_live(ticket.handle) {
-                return (None, Vec::new());
+                return (None, Vec::new(), drops);
             }
             let idx = ticket.handle.slot.index();
             let same_fetch = s.metas[idx].fetch_gen == ticket.fetch_gen;
@@ -246,9 +252,9 @@ impl<T, C> QueryClient<T, C> {
                     s.clear_stream_pending(idx, FLAG_IS_FETCHING);
                     let waiters = core::mem::take(&mut s.payloads[idx].in_flight_waiters);
                     let wake = s.mark_dirty(ticket.handle.slot);
-                    return (wake, waiters);
+                    return (wake, waiters, drops);
                 }
-                return (None, Vec::new());
+                return (None, Vec::new(), drops);
             }
             s.clear_stream_pending(idx, FLAG_IS_FETCHING | FLAG_IS_INVALIDATED | FLAG_HYDRATED);
             let meta = &mut s.metas[idx];
@@ -265,8 +271,9 @@ impl<T, C> QueryClient<T, C> {
                         payload.raw_response = Some(reply.body);
                         payload.raw_body_hash = body_hash;
                         payload.raw_error = None;
-                        payload.committed = None;
-                        payload.committed_error = None;
+                        payload.bump_committed_rev();
+                        drops.push_value(payload.committed.take());
+                        drops.push_value(payload.committed_error.take());
                     }
                     ReplyKind::Domain | ReplyKind::FormValidation => {
                         meta.flags |= FLAG_HAS_ERROR;
@@ -274,7 +281,7 @@ impl<T, C> QueryClient<T, C> {
                             status: RpcStatus::from_http_status(reply.http_status) as u8,
                             body: reply.body,
                         });
-                        payload.committed_error = None;
+                        drops.push_value(payload.committed_error.take());
                     }
                     ReplyKind::Protocol => {
                         let status = RpcStatus::from_http_status(reply.http_status);
@@ -282,7 +289,7 @@ impl<T, C> QueryClient<T, C> {
                             .unwrap_or(status.code_str());
                         meta.flags |= FLAG_HAS_ERROR;
                         payload.raw_error = Some(RawErrorWire::from_protocol(status, msg));
-                        payload.committed_error = None;
+                        drops.push_value(payload.committed_error.take());
                     }
                 },
                 Err(terr) => {
@@ -293,13 +300,14 @@ impl<T, C> QueryClient<T, C> {
                             "cancelled",
                         ))
                     });
-                    payload.committed_error = None;
+                    drops.push_value(payload.committed_error.take());
                 }
             }
             payload.record_commit(pack_invalidation_version(s.wildcard_epoch, meta.fetch_gen));
             let wake = s.mark_dirty(ticket.handle.slot);
-            (wake, waiters)
+            (wake, waiters, drops)
         });
+        drop(drops);
         run_side_effects(wake, waiters);
     }
 

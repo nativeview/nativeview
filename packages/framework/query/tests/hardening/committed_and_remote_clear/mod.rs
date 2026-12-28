@@ -2,6 +2,8 @@
 //! get_committed_query_data}`, lock-free `QueryClient::{patch_committed_query_data,
 //! patch_each_committed}`, and cross-tab `RemoteClearCallback` ordering & lock safety.
 
+mod races_and_drops;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 

@@ -321,6 +321,22 @@ where
     P: Procedure<Effect = Query> + 'static,
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
+    let state = create_query_hook_state_detached::<P>(args, options);
+    install_client_driver_if_needed::<P>(state);
+    state
+}
+
+/// Initializes a [`QueryHookState`] and registers scope cleanup WITHOUT installing the client-mode
+/// clear/fetch driver effect yet, allowing callers (e.g. [`super::UseQuery::dependent_with_enabled`])
+/// to register reactive `args`/`enabled` sync effects strictly earlier in `creation_order`.
+pub(super) fn create_query_hook_state_detached<P>(
+    args: Option<&P::Args>,
+    options: QueryOptions,
+) -> StoredValue<QueryHookState<P::Output, P::Error>>
+where
+    P: Procedure<Effect = Query> + 'static,
+    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+{
     let bridge = consume_bridge();
     let initial_clear_epoch = bridge.client().clear_epoch();
     let (bound, last_invalidation_ver, bind_error) = match args {
@@ -333,7 +349,7 @@ where
     let rebind_trigger = Trigger::new();
 
     let state = StoredValue::new(QueryHookState {
-        bridge: bridge.clone(),
+        bridge,
         bound,
         bind_error,
         rebind_trigger,
@@ -359,11 +375,18 @@ where
         }
     });
 
-    if bridge.client().mode() == QueryMode::Client {
+    state
+}
+
+pub(super) fn install_client_driver_if_needed<P>(
+    state: StoredValue<QueryHookState<P::Output, P::Error>>,
+) where
+    P: Procedure<Effect = Query> + 'static,
+    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+{
+    if state.with(|st| st.bridge.client().mode()) == QueryMode::Client {
         install_client_driver::<P>(state);
     }
-
-    state
 }
 
 fn install_client_driver<P>(state: StoredValue<QueryHookState<P::Output, P::Error>>)

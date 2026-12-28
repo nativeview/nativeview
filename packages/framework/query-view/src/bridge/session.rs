@@ -112,7 +112,7 @@ impl QueryBridge {
         };
         self.realtime_dirty.store(false, Ordering::Release);
         self.has_pending_unauth.store(false, Ordering::Release);
-        self.pending_remote_clear_epoch.store(0, Ordering::Release);
+        self.clear_pending_remote_epoch_if(self.pending_remote_clear_epoch.load(Ordering::Acquire));
         let _ = drain_unauth_events(&self.pending_unauth);
         drop(old_unauth_cb);
         drop(old_remote_clear_cb);
@@ -307,7 +307,7 @@ impl QueryBridge {
         };
         self.realtime_dirty.store(false, Ordering::Release);
         self.has_pending_unauth.store(false, Ordering::Release);
-        self.pending_remote_clear_epoch.store(0, Ordering::Release);
+        self.clear_pending_remote_epoch_if(self.pending_remote_clear_epoch.load(Ordering::Acquire));
         let _ = drain_unauth_events(&self.pending_unauth);
         if let Some(task) = old_coalesce {
             task.cancel();
@@ -331,7 +331,7 @@ impl QueryBridge {
 
         let alive = {
             let mut slots = self.slots.borrow_mut();
-            let cur_clear = self.client.clear_epoch();
+            let (cur_clear, _) = self.client.clear_epochs();
             slots.last_clear_epoch = cur_clear;
             slots.last_handled_remote_clear_epoch =
                 slots.last_handled_remote_clear_epoch.max(cur_clear);
@@ -355,44 +355,64 @@ impl QueryBridge {
         }
     }
 
-    pub(super) fn drain_pending_remote_clear(&self) -> bool {
+    #[inline]
+    fn clear_pending_remote_epoch_if(&self, expected: u64) {
+        if expected != 0 {
+            let _ = self.pending_remote_clear_epoch.compare_exchange(
+                expected,
+                0,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+    }
+
+    #[inline]
+    pub(super) fn has_pending_remote_clear(&self) -> bool {
+        let queued = self.pending_remote_clear_epoch.load(Ordering::Acquire);
+        if queued == 0 {
+            return false;
+        }
+        let slots = self.slots.borrow();
+        slots.alive && queued > slots.last_handled_remote_clear_epoch
+    }
+
+    pub(super) fn drain_pending_remote_clear(&self, min_known_remote: u64) -> bool {
         let queued = self.pending_remote_clear_epoch.load(Ordering::Acquire);
         let cur_clear = self.client.clear_epoch();
         let needs_check = {
             let slots = self.slots.borrow();
             if !slots.alive {
                 drop(slots);
-                if queued != 0 {
-                    self.pending_remote_clear_epoch.store(0, Ordering::Release);
-                }
+                self.clear_pending_remote_epoch_if(queued);
                 return false;
             }
-            queued > slots.last_handled_remote_clear_epoch || cur_clear != slots.last_clear_epoch
+            queued.max(min_known_remote) > slots.last_handled_remote_clear_epoch
+                || cur_clear != slots.last_clear_epoch
         };
         if !needs_check {
-            if queued != 0 {
-                self.pending_remote_clear_epoch.store(0, Ordering::Release);
-            }
+            self.clear_pending_remote_epoch_if(queued);
             return false;
         }
 
         let drained = self.pending_remote_clear_epoch.swap(0, Ordering::AcqRel);
-        let remote_epoch = drained.max(self.client.remote_clear_epoch());
+        let (_cur_clear, client_remote_epoch) = self.client.clear_epochs();
+        let remote_epoch = drained.max(min_known_remote).max(client_remote_epoch);
         if remote_epoch == 0 {
             return false;
         }
-        let cur_clear = self.client.clear_epoch();
 
         let (old_rt, old_rt_tok, old_coalesce, active_tasks, cb) = {
             let mut slots = self.slots.borrow_mut();
             if !slots.alive || remote_epoch <= slots.last_handled_remote_clear_epoch {
                 return false;
             }
+            // Note: `reset_session()` / `reset_session_local()` already advance
+            // `last_handled_remote_clear_epoch = max(cur_clear)` to suppress superseded remote
+            // clears, whereas a raw `client.clear()` after a remote `ClearAll` leaves
+            // `remote_epoch > last_handled_remote_clear_epoch` so `EntityStore::clear()`,
+            // `RealtimeBridge::close()`, and `on_remote_clear(remote_epoch)` still run once.
             slots.last_handled_remote_clear_epoch = remote_epoch;
-            if remote_epoch != cur_clear {
-                // Stale remote clear superseded by a newer local clear/reset.
-                return false;
-            }
             (
                 slots.realtime.take(),
                 slots.realtime_wake_token.take(),

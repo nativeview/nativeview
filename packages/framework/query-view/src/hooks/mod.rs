@@ -16,8 +16,9 @@ use nativeview_rpc::{CborCodec, Procedure, Query, RpcCodec, RpcError};
 use nativeview_view::{BranchUpdate, IntoOptProp, IntoProp, MatchSwitch, View};
 
 use self::state::{
-    create_query_hook_state, empty_snapshot, rebind_option_ref_inner, set_enabled_inner,
-    spawn_ssr_fetch, QueryHookState,
+    create_query_hook_state, create_query_hook_state_detached, empty_snapshot,
+    install_client_driver_if_needed, rebind_option_ref_inner, set_enabled_inner, spawn_ssr_fetch,
+    QueryHookState,
 };
 use crate::bridge::{ErasedQueryClient, QueryBridge};
 use crate::suspense::BoundaryQuerySet;
@@ -102,8 +103,18 @@ where
 
         let initial_enabled = base_enabled && untrack(|| enabled_prop.get());
         let initial_opts = options.enabled(initial_enabled);
-        let query = untrack(|| args_prop.with(|opt| use_query_option_ref::<P>(opt, initial_opts)));
+        let state = untrack(|| {
+            args_prop.with(|opt| create_query_hook_state_detached::<P>(opt, initial_opts))
+        });
+        let query = Self {
+            state,
+            _marker: PhantomData,
+        };
 
+        // Register the reactive `enabled`/`args` sync effect BEFORE installing the internal
+        // clear/fetch driver effect in the same scope so `creation_order` guarantees `enabled`
+        // flips `false` (or `args` flips `None`) before the driver evaluates `clear_trigger` in
+        // `FlushMode::Manual` waves.
         if args_prop.is_reactive() || enabled_prop.is_reactive() {
             create_effect(move || {
                 let eff_enabled = base_enabled && enabled_prop.get();
@@ -113,6 +124,7 @@ where
                 });
             });
         }
+        install_client_driver_if_needed::<P>(state);
         query
     }
 

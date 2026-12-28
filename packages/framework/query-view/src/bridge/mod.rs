@@ -114,8 +114,7 @@ impl QueryBridge {
         on_remote_clear: Option<UiRemoteClearCallback>,
         auto_reset_on_unauthorized: bool,
     ) -> Self {
-        let initial_clear_epoch = client.clear_epoch();
-        let initial_remote_clear_epoch = client.remote_clear_epoch();
+        let (initial_clear_epoch, initial_remote_clear_epoch) = client.clear_epochs();
         let initial_entity_clear = entity_store.clear_epoch();
         Self {
             client,
@@ -422,15 +421,37 @@ impl QueryBridge {
     /// state transitions and notifies ONLY affected detached [`Trigger`]s (**0 heap allocations**
     /// in steady state).
     pub fn flush_dirty_slots(&self) -> usize {
-        let did_remote_clear = self.drain_pending_remote_clear();
-        self.drain_pending_unauthorized();
+        let mut did_remote_clear = false;
+        let mut min_known_remote = 0u64;
+        let (mut to_notify, cleared_tasks, did_clear, arm_coalesce_rt) = loop {
+            while self.drain_pending_remote_clear(min_known_remote) {
+                did_remote_clear = true;
+                min_known_remote = 0;
+            }
+            min_known_remote = 0;
+            self.drain_pending_unauthorized();
+            if self.has_pending_remote_clear() {
+                continue;
+            }
 
-        let (mut to_notify, cleared_tasks, did_clear, arm_coalesce_rt) = {
             let mut slots = self.slots.borrow_mut();
             if !slots.alive {
                 return 0;
             }
-            let cur_clear = self.client.clear_epoch();
+            let handled_remote = slots.last_handled_remote_clear_epoch;
+            let (cur_clear, remote_clear) = self
+                .client
+                .drain_dirty_slots_unless_remote_clear(handled_remote, &mut slots.dirty_buf);
+            if remote_clear > handled_remote {
+                // A remote `ClearAll` landed after `drain_pending_remote_clear` returned (or a
+                // second remote `ClearAll` arrived mid-drain): leave `last_clear_epoch` untouched
+                // and run remote-clear teardown (`EntityStore::clear`, `RealtimeBridge::close`,
+                // `on_remote_clear`) strictly before notifying `clear_trigger` or dirty slots.
+                min_known_remote = remote_clear;
+                drop(slots);
+                continue;
+            }
+
             let (cleared_tasks, did_clear) = if cur_clear != slots.last_clear_epoch {
                 slots.last_clear_epoch = cur_clear;
                 (
@@ -460,7 +481,6 @@ impl QueryBridge {
                 ..
             } = &mut *slots;
             to_notify_buf.clear();
-            self.client.drain_dirty_slots(dirty_buf);
             for &(slot, ver) in dirty_buf.iter() {
                 triggers.push_if_changed(slot.index(), ver, to_notify_buf);
             }
@@ -471,12 +491,12 @@ impl QueryBridge {
             if did_remote_clear {
                 push_unique_trigger(to_notify_buf, self.outbox_trigger);
             }
-            (
+            break (
                 core::mem::take(to_notify_buf),
                 cleared_tasks,
                 did_clear,
                 arm_coalesce_rt,
-            )
+            );
         };
 
         for entry in cleared_tasks {

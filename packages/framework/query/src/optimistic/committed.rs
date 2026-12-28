@@ -37,7 +37,9 @@ where
             "Procedure::ID must match ProcId::of(Procedure::NAME)"
         );
     }
-    KEY_ENCODE_SCRATCH.with(|cell| {
+    let mut f = Some(f);
+    match KEY_ENCODE_SCRATCH.try_with(|cell| {
+        let f = f.take().expect("try_with invokes closure once");
         if let Ok(mut buf) = cell.try_borrow_mut() {
             buf.clear();
             let res = codec.encode_into(args, &mut buf).map(|()| {
@@ -55,12 +57,16 @@ where
             let key_hash = query_key_hash(P::ID, &buf);
             Ok(f(key_hash, &buf))
         }
-    })
-}
-
-#[inline]
-fn shared_data_ptr<T: ?Sized>(s: &Shared<T>) -> *const () {
-    Shared::as_ptr(s).cast::<()>()
+    }) {
+        Ok(res) => res,
+        Err(_) => {
+            let f = f.take().expect("closure not invoked on AccessError");
+            let mut buf = Vec::with_capacity(64);
+            codec.encode_into(args, &mut buf)?;
+            let key_hash = query_key_hash(P::ID, &buf);
+            Ok(f(key_hash, &buf))
+        }
+    }
 }
 
 fn encode_raw_best_effort<O, C: RpcCodec<O>>(codec: &C, value: &O) -> Option<(Bytes, u64)> {
@@ -77,6 +83,16 @@ enum DataLookup<T> {
     LazyRaw {
         handle: QueryHandle,
         raw: Bytes,
+        expected_committed_rev: u64,
+        expected_hash: u64,
+    },
+}
+
+enum LazyCommitOutcome<T> {
+    Done(Option<Shared<T>>, Option<RecomputeJob>),
+    Retry {
+        raw: Bytes,
+        expected_committed_rev: u64,
         expected_hash: u64,
     },
 }
@@ -84,23 +100,19 @@ enum DataLookup<T> {
 enum SlotBaseline<T> {
     Committed {
         handle: QueryHandle,
+        committed_rev: u64,
         committed: Shared<T>,
     },
     LazyRaw {
         handle: QueryHandle,
+        committed_rev: u64,
         raw: Bytes,
-        expected_hash: u64,
     },
-}
-
-enum ExpectedBaseline {
-    CommittedPtr(*const ()),
-    LazyRawHash(u64),
 }
 
 struct PendingCommittedPatch {
     handle: QueryHandle,
-    expected: ExpectedBaseline,
+    expected_committed_rev: u64,
     next_any: SharedAny,
     raw_encoded: Option<(Bytes, u64)>,
 }
@@ -120,7 +132,7 @@ fn commit_patched_slot_locked(
 ) -> bool {
     let PendingCommittedPatch {
         handle,
-        expected,
+        expected_committed_rev,
         next_any,
         raw_encoded,
     } = pending;
@@ -129,28 +141,16 @@ fn commit_patched_slot_locked(
         return false;
     }
     let idx = handle.slot.index();
-    if s.metas[idx].proc_id != proc_id {
-        drops.push(next_any);
-        return false;
-    }
-    let matches = match expected {
-        ExpectedBaseline::CommittedPtr(expected_ptr) => s.payloads[idx]
-            .committed
-            .as_ref()
-            .is_some_and(|cur| shared_data_ptr(cur) == expected_ptr),
-        ExpectedBaseline::LazyRawHash(expected_hash) => {
-            s.metas[idx].has_data()
-                && s.payloads[idx].committed.is_none()
-                && s.payloads[idx].raw_body_hash == expected_hash
-                && s.payloads[idx].raw_response.is_some()
-        }
-    };
-    if !matches {
+    if s.metas[idx].proc_id != proc_id
+        || !s.metas[idx].has_data()
+        || s.payloads[idx].committed_rev != expected_committed_rev
+    {
         drops.push(next_any);
         return false;
     }
 
     let payload = &mut s.payloads[idx];
+    payload.bump_committed_rev();
     if let Some(old) = payload.committed.replace(next_any) {
         drops.push(old);
     }
@@ -237,6 +237,7 @@ impl<T, C> QueryClient<T, C> {
                             generation: meta.slot_gen,
                         },
                         raw: raw.clone(),
+                        expected_committed_rev: payload.committed_rev,
                         expected_hash: payload.raw_body_hash,
                     };
                 }
@@ -254,61 +255,104 @@ impl<T, C> QueryClient<T, C> {
             DataLookup::Hit(hit) => hit,
             DataLookup::LazyRaw {
                 handle,
-                raw,
-                expected_hash,
-            } => {
+                mut raw,
+                mut expected_committed_rev,
+                mut expected_hash,
+            } => loop {
                 let decoded: P::Output = self.inner.codec.decode_bounded(&raw).ok()?;
                 let shared = Shared::new(decoded);
                 let cloned = Shared::clone(&shared);
                 let candidate_any: SharedAny = cloned;
-                let (unused, job, drops) = self.inner.state.with(|s| {
+                let (outcome, unused, drops) = self.inner.state.with(|s| {
                     let mut drops = Vec::new();
                     if !s.is_live(handle) {
-                        return (Some(candidate_any), None, drops);
+                        return (LazyCommitOutcome::Done(None, None), Some(candidate_any), drops);
                     }
                     let idx = handle.slot.index();
                     if s.metas[idx].proc_id != P::ID || !s.metas[idx].has_data() {
-                        return (Some(candidate_any), None, drops);
+                        return (LazyCommitOutcome::Done(None, None), Some(candidate_any), drops);
                     }
                     let payload = &mut s.payloads[idx];
-                    if payload.committed.is_none() && payload.raw_body_hash == expected_hash {
-                        payload.committed = Some(candidate_any);
-                        let job = if !payload.optimistic_layers.is_empty() {
-                            prepare_recompute_job_collecting(
-                                handle.slot,
-                                &mut s.metas[idx],
-                                payload,
-                                &mut drops,
+                    if payload.committed.is_none() {
+                        if payload.committed_rev == expected_committed_rev
+                            && payload.raw_body_hash == expected_hash
+                        {
+                            payload.committed = Some(candidate_any);
+                            let job = if !payload.optimistic_layers.is_empty() {
+                                prepare_recompute_job_collecting(
+                                    handle.slot,
+                                    &mut s.metas[idx],
+                                    payload,
+                                    &mut drops,
+                                )
+                            } else {
+                                None
+                            };
+                            (
+                                LazyCommitOutcome::Done(Some(Shared::clone(&shared)), job),
+                                None,
+                                drops,
+                            )
+                        } else if let Some(new_raw) = payload.raw_response.as_ref() {
+                            (
+                                LazyCommitOutcome::Retry {
+                                    raw: new_raw.clone(),
+                                    expected_committed_rev: payload.committed_rev,
+                                    expected_hash: payload.raw_body_hash,
+                                },
+                                Some(candidate_any),
+                                drops,
                             )
                         } else {
-                            None
-                        };
-                        (None, job, drops)
+                            (LazyCommitOutcome::Done(None, None), Some(candidate_any), drops)
+                        }
                     } else {
-                        (Some(candidate_any), None, drops)
+                        let current = if committed_only {
+                            payload.committed.as_ref()
+                        } else {
+                            payload.visible_data()
+                        }
+                        .and_then(downcast_shared::<P::Output>);
+                        (LazyCommitOutcome::Done(current, None), Some(candidate_any), drops)
                     }
                 });
                 drop(unused);
                 drop(drops);
-                if let Some(job) = job {
-                    let _ = self.recompute_jobs_outside_lock(vec![job]);
-                    if !committed_only {
-                        return self.inner.state.with(|s| {
-                            if !s.is_live(handle) {
-                                return None;
+                drop(shared);
+                match outcome {
+                    LazyCommitOutcome::Retry {
+                        raw: next_raw,
+                        expected_committed_rev: next_rev,
+                        expected_hash: next_hash,
+                    } => {
+                        raw = next_raw;
+                        expected_committed_rev = next_rev;
+                        expected_hash = next_hash;
+                    }
+                    LazyCommitOutcome::Done(result, job) => {
+                        if let Some(job) = job {
+                            if let Some(wake) = self.recompute_jobs_outside_lock(vec![job]) {
+                                wake();
                             }
-                            let idx = handle.slot.index();
-                            if s.metas[idx].proc_id != P::ID {
-                                return None;
+                            if !committed_only {
+                                return self.inner.state.with(|s| {
+                                    if !s.is_live(handle) {
+                                        return None;
+                                    }
+                                    let idx = handle.slot.index();
+                                    if s.metas[idx].proc_id != P::ID || !s.metas[idx].has_data() {
+                                        return None;
+                                    }
+                                    s.payloads[idx]
+                                        .visible_data()
+                                        .and_then(downcast_shared::<P::Output>)
+                                });
                             }
-                            s.payloads[idx]
-                                .visible_data()
-                                .and_then(downcast_shared::<P::Output>)
-                        });
+                        }
+                        return result;
                     }
                 }
-                Some(shared)
-            }
+            },
         }
     }
 
@@ -341,9 +385,17 @@ impl<T, C> QueryClient<T, C> {
                     generation: meta.slot_gen,
                 };
                 let clear_epoch = self.inner.clear_epoch.load(Ordering::Acquire);
+                let committed_rev = payload.committed_rev;
                 if let Some(ref committed_any) = payload.committed {
                     let committed = downcast_shared::<P::Output>(committed_any)?;
-                    Some((clear_epoch, SlotBaseline::Committed { handle, committed }))
+                    Some((
+                        clear_epoch,
+                        SlotBaseline::Committed {
+                            handle,
+                            committed_rev,
+                            committed,
+                        },
+                    ))
                 } else if meta.has_data()
                     && let Some(ref raw) = payload.raw_response
                 {
@@ -351,8 +403,8 @@ impl<T, C> QueryClient<T, C> {
                         clear_epoch,
                         SlotBaseline::LazyRaw {
                             handle,
+                            committed_rev,
                             raw: raw.clone(),
-                            expected_hash: payload.raw_body_hash,
                         },
                     ))
                 } else {
@@ -368,23 +420,25 @@ impl<T, C> QueryClient<T, C> {
         };
 
         // Phase 2: decode (if lazy-hydrated), execute `f`, and encode strictly outside `CacheLock`.
-        // Keep `baseline` alive across Phase 3 so the committed `Shared` allocation cannot be
-        // freed/reused (eliminating pointer ABA on CAS).
         let pending = match &baseline {
-            SlotBaseline::Committed { handle, committed } => {
+            SlotBaseline::Committed {
+                handle,
+                committed_rev,
+                committed,
+            } => {
                 let next_val = f(committed);
                 let raw_encoded = encode_raw_best_effort(&self.inner.codec, &next_val);
                 PendingCommittedPatch {
                     handle: *handle,
-                    expected: ExpectedBaseline::CommittedPtr(shared_data_ptr(committed)),
+                    expected_committed_rev: *committed_rev,
                     next_any: into_shared_any(next_val),
                     raw_encoded,
                 }
             }
             SlotBaseline::LazyRaw {
                 handle,
+                committed_rev,
                 raw,
-                expected_hash,
             } => {
                 let Ok(decoded) = RpcCodec::<P::Output>::decode_bounded(&self.inner.codec, raw)
                 else {
@@ -395,7 +449,7 @@ impl<T, C> QueryClient<T, C> {
                 let raw_encoded = encode_raw_best_effort(&self.inner.codec, &next_val);
                 PendingCommittedPatch {
                     handle: *handle,
-                    expected: ExpectedBaseline::LazyRawHash(*expected_hash),
+                    expected_committed_rev: *committed_rev,
                     next_any: into_shared_any(next_val),
                     raw_encoded,
                 }
@@ -460,17 +514,22 @@ impl<T, C> QueryClient<T, C> {
                     generation: meta.slot_gen,
                 };
                 let payload = &s.payloads[idx];
+                let committed_rev = payload.committed_rev;
                 if let Some(ref committed_any) = payload.committed {
                     if let Some(committed) = downcast_shared::<P::Output>(committed_any) {
-                        out.push(SlotBaseline::Committed { handle, committed });
+                        out.push(SlotBaseline::Committed {
+                            handle,
+                            committed_rev,
+                            committed,
+                        });
                     }
                 } else if meta.has_data()
                     && let Some(ref raw) = payload.raw_response
                 {
                     out.push(SlotBaseline::LazyRaw {
                         handle,
+                        committed_rev,
                         raw: raw.clone(),
-                        expected_hash: payload.raw_body_hash,
                     });
                 }
             }
@@ -481,17 +540,20 @@ impl<T, C> QueryClient<T, C> {
             return 0;
         }
 
-        // Phase 2: evaluate `f` strictly outside `CacheLock`, keeping `snapshots` alive past
-        // Phase 3 to guarantee ABA-free CAS pointers.
+        // Phase 2: evaluate `f` strictly outside `CacheLock`.
         let mut pending = Vec::new();
         for snap in &snapshots {
             match snap {
-                SlotBaseline::Committed { handle, committed } => {
+                SlotBaseline::Committed {
+                    handle,
+                    committed_rev,
+                    committed,
+                } => {
                     if let Some(next_val) = f(committed) {
                         let raw_encoded = encode_raw_best_effort(&self.inner.codec, &next_val);
                         pending.push(PendingCommittedPatch {
                             handle: *handle,
-                            expected: ExpectedBaseline::CommittedPtr(shared_data_ptr(committed)),
+                            expected_committed_rev: *committed_rev,
                             next_any: into_shared_any(next_val),
                             raw_encoded,
                         });
@@ -499,8 +561,8 @@ impl<T, C> QueryClient<T, C> {
                 }
                 SlotBaseline::LazyRaw {
                     handle,
+                    committed_rev,
                     raw,
-                    expected_hash,
                 } => {
                     let Ok(decoded) = RpcCodec::<P::Output>::decode_bounded(&self.inner.codec, raw)
                     else {
@@ -512,7 +574,7 @@ impl<T, C> QueryClient<T, C> {
                         let raw_encoded = encode_raw_best_effort(&self.inner.codec, &next_val);
                         pending.push(PendingCommittedPatch {
                             handle: *handle,
-                            expected: ExpectedBaseline::LazyRawHash(*expected_hash),
+                            expected_committed_rev: *committed_rev,
                             next_any: into_shared_any(next_val),
                             raw_encoded,
                         });

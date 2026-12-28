@@ -4,6 +4,8 @@
 //! outbox commits) with `CountingAlloc` zero-alloc guards, primary-key immutability rejection, and
 //! lock-free entity drops that re-enter `CacheLock`.
 
+mod len_promotion;
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -514,118 +516,5 @@ fn reentrant_drop_never_executes_inside_cache_lock_during_patch_server_or_overla
     assert!(
         drop_reads.load(Ordering::Relaxed) >= 8,
         "DropProbe::drop must have executed and re-entered CacheLock across all paths"
-    );
-}
-
-#[test]
-fn entity_store_and_cache_len_is_empty_track_effective_records_with_zero_allocs() {
-    let store = EntityStore::with_clock(Shared::new(ManualClock::new(1_000)));
-    assert_eq!(store.len(), 0);
-    assert!(store.is_empty());
-
-    // 1. Live server records across multiple tables (typed + dual + snapshot).
-    store.upsert(task("t1", "A", false));
-    store.upsert_record(task("t2", "B", false), 1);
-    assert!(store.apply_table_snapshot(
-        "projects",
-        vec![
-            EntityRow::new("p1", BTreeMap::new(), 1),
-            EntityRow::tombstone("p_dead", 1),
-        ],
-        SnapshotStamp::new(1, 1_000),
-        true,
-    ));
-    assert_eq!(store.len(), 3, "server tombstones must not be counted");
-    assert!(!store.is_empty());
-
-    // 2. Optimistic patch on missing or tombstoned records must NOT inflate `len`.
-    let opt_noop = store.apply_optimistic(|tx| {
-        tx.patch::<Task>("missing_task", |t| t.done = true);
-        tx.patch_fields(
-            "projects",
-            "p_dead",
-            patch(&[("name", FieldOp::Set(EntityValue::Text("ghost".into())))]),
-        );
-    });
-    assert_eq!(store.len(), 3);
-    store.rollback_optimistic(&opt_noop);
-
-    // 3. Optimistic inserts (typed on missing + field over tombstone) increment `len`.
-    let opt_ins = store.apply_optimistic(|tx| {
-        tx.insert(task("tmp:t3", "OptNew", false));
-        tx.insert_fields("projects", "p_dead", BTreeMap::new());
-    });
-    assert_eq!(store.len(), 5);
-
-    // 4. Optimistic deletes over live server & optimistic records decrement `len`.
-    let opt_del = store.apply_optimistic(|tx| {
-        tx.delete::<Task>("t1");
-        tx.delete_raw("projects", "p1");
-        tx.delete::<Task>("tmp:t3");
-    });
-    assert_eq!(store.len(), 2);
-
-    // 5. Deleting remaining live records yields `len == 0` and `is_empty() == true`.
-    let opt_del_rest = store.apply_optimistic(|tx| {
-        tx.delete::<Task>("t2");
-        tx.delete_raw("projects", "p_dead");
-    });
-    assert_eq!(store.len(), 0);
-    assert!(store.is_empty());
-
-    // 6. Rollback restores exact counts; realtime server delete decrements cleanly.
-    store.rollback_optimistic(&opt_del_rest);
-    assert_eq!(store.len(), 2);
-    store.rollback_optimistic(&opt_del);
-    assert_eq!(store.len(), 5);
-    store.rollback_optimistic(&opt_ins);
-    assert_eq!(store.len(), 3);
-    assert!(store.apply_realtime_patch(RealtimeRowPatch::Delete {
-        table: "tasks".into(),
-        id: EntityId::new("t2"),
-        sequence: 2,
-    }));
-    assert_eq!(store.len(), 2);
-
-    // 7. `CountingAlloc` zero-alloc guard for `EntityStore::{len, is_empty}` and
-    //    `EntityCache::{record_count, is_empty}` with positive control.
-    let (_, pos) = count_allocs(|| {
-        let _probe = String::from("len-positive-control");
-    });
-    assert!(pos > 0);
-
-    let (store_sum, store_allocs) = count_allocs(|| {
-        let mut acc = 0usize;
-        for _ in 0..100 {
-            acc += store.len();
-            acc += usize::from(store.is_empty());
-        }
-        acc
-    });
-    assert_eq!(store_sum, 200);
-    assert_eq!(
-        store_allocs, 0,
-        "EntityStore::len/is_empty must allocate 0 bytes"
-    );
-
-    let mut cache = EntityCache::new();
-    cache.upsert_typed(task("c1", "Cache1", false));
-    assert!(cache.apply_realtime_patch(RealtimeRowPatch::Delete {
-        table: "tasks".into(),
-        id: EntityId::new("c_dead"),
-        sequence: 1,
-    }));
-    let (cache_sum, cache_allocs) = count_allocs(|| {
-        let mut acc = 0usize;
-        for _ in 0..100 {
-            acc += cache.record_count();
-            acc += usize::from(cache.is_empty());
-        }
-        acc
-    });
-    assert_eq!(cache_sum, 100);
-    assert_eq!(
-        cache_allocs, 0,
-        "EntityCache::record_count/is_empty must allocate 0 bytes"
     );
 }
