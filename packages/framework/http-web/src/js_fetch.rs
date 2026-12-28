@@ -151,7 +151,7 @@ export function nvPerfNowMs() {
     : Date.now();
 }
 
-export function nvAttachLifecycle(onFocus, onOnline) {
+export function nvAttachLifecycle(onFocus, onHidden, onOnline, onOffline) {
   const doc = globalThis.document;
   const win = globalThis.window;
   let lastFocus = -1000;
@@ -161,19 +161,33 @@ export function nvAttachLifecycle(onFocus, onOnline) {
     lastFocus = now;
     onFocus();
   };
-  const vis = () => { if (doc && doc.visibilityState === "visible") fireFocus(); };
+  const vis = () => {
+    if (!doc) return;
+    if (doc.visibilityState === "visible") fireFocus();
+    else if (doc.visibilityState === "hidden" && onHidden) onHidden();
+  };
   if (doc && doc.addEventListener) doc.addEventListener("visibilitychange", vis);
   if (win && win.addEventListener) {
     win.addEventListener("focus", fireFocus);
     win.addEventListener("online", onOnline);
+    if (onOffline) win.addEventListener("offline", onOffline);
   }
   return () => {
     if (doc && doc.removeEventListener) doc.removeEventListener("visibilitychange", vis);
     if (win && win.removeEventListener) {
       win.removeEventListener("focus", fireFocus);
       win.removeEventListener("online", onOnline);
+      if (onOffline) win.removeEventListener("offline", onOffline);
     }
   };
+}
+
+export function nvNavigatorOffline() {
+  return Boolean(globalThis.navigator && globalThis.navigator.onLine === false);
+}
+
+export function nvDocumentHidden() {
+  return Boolean(globalThis.document && globalThis.document.visibilityState === "hidden");
 }
 "#)]
 extern "C" {
@@ -195,7 +209,18 @@ extern "C" {
     fn nv_perf_now_ms() -> f64;
 
     #[wasm_bindgen(js_name = nvAttachLifecycle)]
-    fn nv_attach_lifecycle(on_focus: &JsValue, on_online: &JsValue) -> Function;
+    fn nv_attach_lifecycle(
+        on_focus: &JsValue,
+        on_hidden: &JsValue,
+        on_online: &JsValue,
+        on_offline: &JsValue,
+    ) -> Function;
+
+    #[wasm_bindgen(js_name = nvNavigatorOffline)]
+    fn nv_navigator_offline() -> bool;
+
+    #[wasm_bindgen(js_name = nvDocumentHidden)]
+    fn nv_document_hidden() -> bool;
 }
 
 struct PromiseState {
@@ -345,7 +370,9 @@ pub(crate) fn perf_now_ms() -> u64 {
 pub(crate) struct JsLifecycleInner {
     detach: Function,
     _on_focus: Closure<dyn FnMut()>,
+    _on_hidden: Option<Closure<dyn FnMut()>>,
     _on_online: Closure<dyn FnMut()>,
+    _on_offline: Option<Closure<dyn FnMut()>>,
 }
 
 impl Drop for JsLifecycleInner {
@@ -360,10 +387,52 @@ pub(crate) fn attach_js_lifecycle(
 ) -> JsLifecycleInner {
     let focus_cb = Closure::wrap(on_focus);
     let online_cb = Closure::wrap(on_online);
-    let detach = nv_attach_lifecycle(focus_cb.as_ref(), online_cb.as_ref());
+    let detach = nv_attach_lifecycle(
+        focus_cb.as_ref(),
+        &JsValue::NULL,
+        online_cb.as_ref(),
+        &JsValue::NULL,
+    );
     JsLifecycleInner {
         detach,
         _on_focus: focus_cb,
+        _on_hidden: None,
         _on_online: online_cb,
+        _on_offline: None,
     }
+}
+
+pub(crate) fn attach_js_data_lifecycle(
+    on_focus: Box<dyn FnMut()>,
+    on_hidden: Box<dyn FnMut()>,
+    on_online: Box<dyn FnMut()>,
+    on_offline: Box<dyn FnMut()>,
+) -> JsLifecycleInner {
+    let focus_cb = Closure::wrap(on_focus);
+    let hidden_cb = Closure::wrap(on_hidden);
+    let online_cb = Closure::wrap(on_online);
+    let offline_cb = Closure::wrap(on_offline);
+    let detach = nv_attach_lifecycle(
+        focus_cb.as_ref(),
+        hidden_cb.as_ref(),
+        online_cb.as_ref(),
+        offline_cb.as_ref(),
+    );
+    JsLifecycleInner {
+        detach,
+        _on_focus: focus_cb,
+        _on_hidden: Some(hidden_cb),
+        _on_online: online_cb,
+        _on_offline: Some(offline_cb),
+    }
+}
+
+#[inline]
+pub(crate) fn is_browser_offline() -> bool {
+    nv_navigator_offline()
+}
+
+#[inline]
+pub(crate) fn is_document_hidden() -> bool {
+    nv_document_hidden()
 }

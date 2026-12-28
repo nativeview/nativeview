@@ -70,6 +70,8 @@ pub struct EntityDirtyBatch {
     pub dirty_tables: Vec<(String, u32)>,
     /// Atomic `tmp:` -> server ID promotions recorded since the last drain.
     pub temp_promotions: Vec<TempIdPromotion>,
+    /// `true` when outbox status, offline state, or undo/redo availability changed since last drain.
+    pub outbox_dirty: bool,
 }
 
 impl EntityDirtyBatch {
@@ -85,14 +87,16 @@ impl EntityDirtyBatch {
         self.dirty_records.clear();
         self.dirty_tables.clear();
         self.temp_promotions.clear();
+        self.outbox_dirty = false;
     }
 
-    /// Returns `true` when no records, tables, or `tmp:` promotions were recorded.
+    /// Returns `true` when no records, tables, `tmp:` promotions, or outbox changes were recorded.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.dirty_records.is_empty()
             && self.dirty_tables.is_empty()
             && self.temp_promotions.is_empty()
+            && !self.outbox_dirty
     }
 }
 

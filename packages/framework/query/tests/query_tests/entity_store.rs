@@ -409,3 +409,68 @@ fn entity_store_atomic_temp_id_promotion_rewrites_typed_and_relational_fks_under
     });
     assert_eq!(tmp_lookup_allocs, 0);
 }
+
+#[test]
+fn entity_store_commit_typed_promotion_atomic_single_batch_with_sibling_overlay() {
+    let store = EntityStore::with_clock(Shared::new(ManualClock::new(1_000)));
+    let tmp_id = EntityId::temp("p9");
+    let srv_id = EntityId::new("proj_99");
+
+    let insert_handle = store.apply_optimistic(|tx| {
+        tx.insert(Project {
+            id: tmp_id.as_str().to_owned(),
+            name: "Draft".into(),
+        });
+    });
+    let sibling_handle = store.apply_optimistic(|tx| {
+        tx.patch::<Project>(tmp_id.clone(), |p| {
+            p.name = format!("{} + sibling", p.name);
+        });
+    });
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let h_cb = Arc::clone(&hits);
+    let sub = store.subscribe_record(
+        RecordKey::new("projects", tmp_id.clone()),
+        Some(Shared::new(move |_| {
+            h_cb.fetch_add(1, Ordering::Relaxed);
+        })),
+    );
+
+    let mut dirty = EntityDirtyBatch::new();
+    store.drain_dirty(&mut dirty);
+
+    store.commit_typed_promotion(
+        &insert_handle,
+        &tmp_id,
+        Project {
+            id: srv_id.as_str().to_owned(),
+            name: "ServerConfirmed".into(),
+        },
+    );
+
+    assert_eq!(
+        hits.load(Ordering::Relaxed),
+        1,
+        "commit_typed_promotion must emit exactly ONE notification batch"
+    );
+    assert_eq!(store.resolve_id(&tmp_id), srv_id);
+    assert_eq!(
+        store.get::<Project>("proj_99").unwrap().name,
+        "ServerConfirmed + sibling",
+        "surviving sibling overlay must rebase cleanly onto confirmed server truth"
+    );
+    store.drain_dirty(&mut dirty);
+    assert_eq!(
+        dirty.temp_promotions,
+        vec![TempIdPromotion {
+            table: "projects".into(),
+            tmp_id,
+            server_id: srv_id,
+        }]
+    );
+
+    store.settle_optimistic(&sibling_handle);
+    assert_eq!(store.get::<Project>("proj_99").unwrap().name, "ServerConfirmed");
+    assert!(store.unsubscribe_record(sub));
+}

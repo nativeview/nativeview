@@ -129,9 +129,11 @@ fn http_web_reexports_identical_sans_io_sse_types_as_nativeview_http() {
     assert!(!is_retryable_sse_status(403));
 
     // Verify SseCallbacks compiles and is constructible on native targets.
-    let mut seen = 0usize;
-    let mut cbs = SseCallbacks::new(move |_| seen += 1)
+    let seen = std::rc::Rc::new(core::cell::Cell::new(0usize));
+    let seen_cb = std::rc::Rc::clone(&seen);
+    let mut cbs = SseCallbacks::new(move |_| seen_cb.set(seen_cb.get() + 1))
         .on_state_change(|_| {})
         .on_error(|_| {});
     (cbs.on_event)(same_ev);
+    assert_eq!(seen.get(), 1);
 }

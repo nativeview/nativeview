@@ -142,6 +142,7 @@ pub struct EntityCache {
     pub(super) dirty_records: Vec<(String, EntityId)>,
     pub(super) dirty_tables: Vec<String>,
     pub(super) pending_temp_promotions: Vec<TempIdPromotion>,
+    pub(super) outbox_dirty: bool,
     pub(super) defer_notifications: bool,
     pub(super) deferred: PendingNotifications,
     pub(super) snapshot_stamp: SnapshotStamp,
@@ -180,6 +181,35 @@ impl EntityCache {
         !self.dirty_records.is_empty()
             || !self.dirty_tables.is_empty()
             || !self.pending_temp_promotions.is_empty()
+            || self.outbox_dirty
+    }
+
+    /// Marks outbox summary / offline / undo state dirty so reactive UI hooks wake on next drain.
+    #[inline]
+    pub(crate) fn mark_outbox_dirty(&mut self) {
+        self.outbox_dirty = true;
+    }
+
+    /// Marks `(table, id)`'s record status dirty without invalidating table list caches (used when
+    /// an outbox mutation changes status between `Pending`/`InFlight`/`Failed` on that record).
+    pub(crate) fn mark_record_status_dirty(&mut self, table: &str, id: &EntityId) {
+        if let Some(tbl) = self.tables.get_mut(table)
+            && let Some(cell) = tbl.records.get_mut(id)
+        {
+            cell.bump_version();
+            if !cell.dirty {
+                cell.dirty = true;
+                self.dirty_records.push((table.to_owned(), id.clone()));
+            }
+            return;
+        }
+        if !self
+            .dirty_records
+            .iter()
+            .any(|(t, rid)| t == table && rid == id)
+        {
+            self.dirty_records.push((table.to_owned(), id.clone()));
+        }
     }
 
     /// Drops every cached server table, table watermark, durable deletion watermark, and
@@ -203,6 +233,7 @@ impl EntityCache {
         self.snapshot_stamp = SnapshotStamp::default();
         self.dirty_records.clear();
         self.dirty_tables.clear();
+        self.outbox_dirty = true;
         for key in &changed {
             self.dirty_records.push((key.table.clone(), key.id.clone()));
         }
@@ -289,6 +320,8 @@ impl EntityCache {
         }
         out.temp_promotions
             .append(&mut self.pending_temp_promotions);
+        out.outbox_dirty = self.outbox_dirty;
+        self.outbox_dirty = false;
     }
 
     /// Subscribes to `key` with an optional change callback, returning a stable [`EntitySubId`]

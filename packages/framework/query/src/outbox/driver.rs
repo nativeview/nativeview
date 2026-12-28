@@ -141,7 +141,7 @@ pub async fn run_outbox_flusher<D>(
     config: OutboxFlushConfig,
     on_unauthorized: Option<UnauthorizedCallback>,
 ) where
-    D: OutboxDispatcher,
+    D: OutboxDispatcher + ?Sized,
 {
     let max_concurrent = config.max_concurrent_records.max(1);
     let wake_state = Shared::new(CacheLock::new(FlusherWakeState {

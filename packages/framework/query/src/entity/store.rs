@@ -13,8 +13,8 @@ use crate::types::SystemClock;
 use crate::types::{Clock, MutationId, Shared};
 
 use super::table::{
-    fold_entity_recompute_job, EntityDirtyBatch, EntityRecomputeJob, EntityRecordStatus,
-    TableChangeCallback, TableSubId,
+    fold_entity_recompute_job, EntityDirtyBatch, EntityRecomputeJob, TableChangeCallback,
+    TableSubId,
 };
 use super::tx::{EntityOptimisticHandle, EntityOptimisticTx};
 use super::types::{
@@ -292,48 +292,6 @@ impl EntityStore {
         self.inner.state.with(|s| s.cache.table_version(table))
     }
 
-    /// Returns the zero-allocation optimistic/outbox status of typed record `(E::TABLE, id)`.
-    #[inline]
-    pub fn record_status<E: Entity>(&self, id: &str) -> EntityRecordStatus {
-        self.record_status_raw(E::TABLE, id)
-    }
-
-    /// Returns the zero-allocation optimistic/outbox status of `(table, id)` combining active
-    /// overlays and queued outbox mutations.
-    #[inline]
-    pub fn record_status_raw(&self, table: &str, id: &str) -> EntityRecordStatus {
-        self.inner.state.with(|s| {
-            let resolved = if id.starts_with(TEMP_ID_PREFIX) {
-                s.outbox.resolve_id_str(id)
-            } else {
-                id
-            };
-            let mut st = s.cache.record_overlay_status(table, resolved);
-            let (pending, failed, conflicted) = s.outbox.record_counts(table, resolved);
-            st.pending_mutations = pending;
-            st.failed_mutations = failed;
-            st.conflicted_mutations = conflicted;
-            if pending > 0 || failed > 0 || conflicted > 0 {
-                st.is_optimistic = true;
-            }
-            st
-        })
-    }
-
-    /// Returns the most recent outbox failure reason recorded for `(table, id)`, if any.
-    pub fn record_error(&self, table: &str, id: &str) -> Option<String> {
-        self.inner.state.with(|s| {
-            s.outbox
-                .last_error_for_record(table, id)
-                .map(str::to_owned)
-        })
-    }
-
-    /// Resolves a `tmp:` ID to its promoted server ID if already rewritten.
-    pub fn resolve_id(&self, id: &EntityId) -> EntityId {
-        self.inner.state.with(|s| s.outbox.resolve_id(id).clone())
-    }
-
     /// Returns the highest server [`SnapshotStamp`] applied across all tables.
     #[inline]
     pub fn snapshot_stamp(&self) -> SnapshotStamp {
@@ -535,12 +493,74 @@ impl EntityStore {
                 .rewrite_temp_id_in_queue_only(table, tmp_id, server_id);
             s.cache
                 .rewrite_temp_id_inner(table, tmp_id, server_id, &mut changed, &mut jobs);
+            s.cache.mark_outbox_dirty();
             s.cache.notify_changed(&changed);
             (
                 jobs,
                 s.cache.take_deferred_notifications(),
                 s.wake_cb.clone(),
                 s.outbox_wake_cb.clone(),
+            )
+        });
+        let recompute_wake = self.recompute_jobs_outside_lock(jobs);
+        dispatch_side_effects(notifs, recompute_wake.or(wake), outbox_wake);
+    }
+
+    /// Atomically settles `handle`'s optimistic overlays, promotes `tmp_id` -> `confirmed.entity_id()`
+    /// across cache, foreign keys, subscriptions, and outbox, and upserts `confirmed` as server
+    /// truth in ONE lock acquisition and ONE coalesced notification batch (zero UI flicker).
+    pub fn commit_typed_promotion<E: Entity>(
+        &self,
+        handle: &EntityOptimisticHandle,
+        tmp_id: &EntityId,
+        confirmed: E,
+    ) {
+        let server_id = confirmed.entity_id();
+        let promoted = tmp_id != &server_id;
+        let (jobs, notifs, wake, outbox_wake) = self.inner.state.with(|s| {
+            let mut changed = BTreeSet::new();
+            let mut jobs = Vec::new();
+            if handle.mutation_id.0 != 0 {
+                let _ = s
+                    .cache
+                    .remove_overlay_inner(handle.mutation_id, &mut changed, &mut jobs);
+            }
+            if promoted {
+                s.outbox
+                    .rewrite_temp_id_in_queue_only(E::TABLE, tmp_id, &server_id);
+                s.cache.rewrite_temp_id_inner(
+                    E::TABLE,
+                    tmp_id,
+                    &server_id,
+                    &mut changed,
+                    &mut jobs,
+                );
+                s.cache.mark_outbox_dirty();
+            }
+            s.cache
+                .upsert_typed_inner(confirmed, 0, &mut changed, &mut jobs);
+            // Retain only the latest recompute job per record matching current `optimistic_rev`.
+            let mut latest_jobs: Vec<EntityRecomputeJob> = Vec::with_capacity(jobs.len());
+            for job in jobs.into_iter().rev() {
+                if !latest_jobs.iter().any(|j| j.key == job.key)
+                    && s.cache
+                        .tables
+                        .get(&job.key.table)
+                        .and_then(|t| t.records.get(&job.key.id))
+                        .is_some_and(|c| c.optimistic_rev == job.rev)
+                {
+                    latest_jobs.push(job);
+                }
+            }
+            latest_jobs.reverse();
+            s.cache.notify_changed(&changed);
+            let wake = s.cache.has_dirty().then(|| s.wake_cb.clone()).flatten();
+            let outbox_wake = promoted.then(|| s.outbox_wake_cb.clone()).flatten();
+            (
+                latest_jobs,
+                s.cache.take_deferred_notifications(),
+                wake,
+                outbox_wake,
             )
         });
         let recompute_wake = self.recompute_jobs_outside_lock(jobs);

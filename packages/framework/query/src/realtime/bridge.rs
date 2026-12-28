@@ -460,6 +460,9 @@ fn handle_error(inner: &RealtimeBridgeInner, err: RealtimeError) {
     }
 }
 
+const MAX_DIRECTIVE_BATCH_DEPTH: usize = 8;
+const MAX_DIRECTIVE_BATCH_OPS: usize = 256;
+
 fn handle_raw_event(inner: &RealtimeBridgeInner, raw: RealtimeRawEvent) {
     let closed = inner.state.with(|s| {
         if s.closed {
@@ -476,55 +479,72 @@ fn handle_raw_event(inner: &RealtimeBridgeInner, raw: RealtimeRawEvent) {
         return;
     }
 
-    let directive = (inner.decoder)(&raw);
-    match directive {
-        RealtimeDirective::Ignore => {}
-        RealtimeDirective::InvalidateAll => {
-            inner.state.with(|s| {
-                s.pending_tags.clear();
-                s.pending_coalesce_since_ms = None;
-            });
-            (inner.invalidate_all)();
+    let initial = (inner.decoder)(&raw);
+    let mut stack: Vec<(RealtimeDirective, usize)> = vec![(initial, 0)];
+    let mut processed = 0usize;
+
+    while let Some((directive, depth)) = stack.pop() {
+        if processed >= MAX_DIRECTIVE_BATCH_OPS {
+            break;
         }
-        RealtimeDirective::Resync => {
-            dispatch_resync(inner);
-        }
-        RealtimeDirective::InvalidateTags(tags) => {
-            if tags.is_empty() {
-                return;
-            }
-            if inner.config.coalesce_ms == 0 {
-                (inner.invalidate_tags)(&tags);
-            } else {
-                let now = (inner.now_ms)();
-                let wake = inner.state.with(|s| {
-                    if s.closed {
-                        return None;
+        processed += 1;
+        match directive {
+            RealtimeDirective::Ignore => {}
+            RealtimeDirective::Batch(items) => {
+                if depth < MAX_DIRECTIVE_BATCH_DEPTH {
+                    let next_depth = depth + 1;
+                    for item in items.into_iter().rev() {
+                        stack.push((item, next_depth));
                     }
-                    let newly_armed = s.pending_coalesce_since_ms.is_none();
-                    if newly_armed {
-                        s.pending_coalesce_since_ms = Some(now);
-                    }
-                    for tag in tags {
-                        if !s.pending_tags.contains(&tag) {
-                            s.pending_tags.push(tag);
-                        }
-                    }
-                    newly_armed.then(|| s.state_wake_cb.clone()).flatten()
-                });
-                if let Some(cb) = wake {
-                    cb();
                 }
             }
-        }
-        RealtimeDirective::EntityPatch(patch) => {
-            if let Some(ref entities) = inner.entities {
-                let _ = entities.apply_realtime_patch(patch);
+            RealtimeDirective::InvalidateAll => {
+                inner.state.with(|s| {
+                    s.pending_tags.clear();
+                    s.pending_coalesce_since_ms = None;
+                });
+                (inner.invalidate_all)();
             }
-        }
-        RealtimeDirective::EntitySnapshot { batches, stamp } => {
-            if let Some(ref entities) = inner.entities {
-                let _ = entities.apply_multi_table_snapshot(batches, stamp);
+            RealtimeDirective::Resync => {
+                dispatch_resync(inner);
+            }
+            RealtimeDirective::InvalidateTags(tags) => {
+                if tags.is_empty() {
+                    continue;
+                }
+                if inner.config.coalesce_ms == 0 {
+                    (inner.invalidate_tags)(&tags);
+                } else {
+                    let now = (inner.now_ms)();
+                    let wake = inner.state.with(|s| {
+                        if s.closed {
+                            return None;
+                        }
+                        let newly_armed = s.pending_coalesce_since_ms.is_none();
+                        if newly_armed {
+                            s.pending_coalesce_since_ms = Some(now);
+                        }
+                        for tag in tags {
+                            if !s.pending_tags.contains(&tag) {
+                                s.pending_tags.push(tag);
+                            }
+                        }
+                        newly_armed.then(|| s.state_wake_cb.clone()).flatten()
+                    });
+                    if let Some(cb) = wake {
+                        cb();
+                    }
+                }
+            }
+            RealtimeDirective::EntityPatch(patch) => {
+                if let Some(ref entities) = inner.entities {
+                    let _ = entities.apply_realtime_patch(patch);
+                }
+            }
+            RealtimeDirective::EntitySnapshot { batches, stamp } => {
+                if let Some(ref entities) = inner.entities {
+                    let _ = entities.apply_multi_table_snapshot(batches, stamp);
+                }
             }
         }
     }

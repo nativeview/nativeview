@@ -116,6 +116,10 @@ pub enum RealtimeDirective {
         /// Authoritative server snapshot stamp.
         stamp: SnapshotStamp,
     },
+    /// Apply multiple directives from one push event in order (e.g. an [`Self::EntityPatch`]
+    /// paired with [`Self::InvalidateTags`]). Nested batches are bounded to prevent stack/queue
+    /// amplification.
+    Batch(Vec<RealtimeDirective>),
     /// Trigger catch-up resynchronization (`resync_tags` if configured, otherwise `invalidate_all`).
     Resync,
     /// Ignore this event (e.g. heartbeat/keepalive or unrecognized message).

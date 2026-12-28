@@ -539,3 +539,61 @@ fn flusher_clear_epoch_race_guard_unauthorized_propagation_and_cancellation_safe
     assert!(flusher.as_mut().poll(&mut cx).is_pending());
     assert!(store.outbox_summary().is_idle());
 }
+
+#[test]
+fn flusher_accepts_unsized_dyn_dispatcher_and_sets_outbox_dirty_and_ui_wakes() {
+    let clock = Shared::new(ManualClock::new(1_000));
+    let store = EntityStore::with_clock(clock);
+    let sleep_ctrl = MockSleepController::default();
+
+    let ui_wakes = Arc::new(AtomicUsize::new(0));
+    let uw = Arc::clone(&ui_wakes);
+    let _tok = store.set_wake_callback(Shared::new(move || {
+        uw.fetch_add(1, Ordering::Relaxed);
+    }));
+
+    // Toggling `set_offline` marks `outbox_dirty` and invokes UI `wake_cb`!
+    let mut dirty = nativeview_query::EntityDirtyBatch::new();
+    store.set_offline(true);
+    assert_eq!(ui_wakes.load(Ordering::Relaxed), 1);
+    store.drain_dirty(&mut dirty);
+    assert!(dirty.outbox_dirty);
+
+    let _ = store
+        .enqueue_outbox(
+            "tasks",
+            "t1",
+            MutationKind::Insert {
+                fields: fields(&[("v", EntityValue::Int(1))]),
+            },
+        )
+        .unwrap();
+    store.drain_dirty(&mut dirty);
+    assert!(dirty.outbox_dirty);
+
+    let dyn_dispatcher: Shared<dyn OutboxDispatcher> =
+        ControlledDispatcher::new_scripted([DispatchResult::Committed(CommitOutcome {
+            server_id: None,
+            server_row: None,
+            stamp: Some(SnapshotStamp::new(1, 1_100)),
+        })]);
+
+    let waker = Waker::from(CountingWaker::new());
+    let mut cx = Context::from_waker(&waker);
+    let mut flusher = std::pin::pin!(run_outbox_flusher(
+        store.clone(),
+        dyn_dispatcher,
+        sleep_ctrl.handle(),
+        OutboxFlushConfig::default(),
+        None,
+    ));
+
+    store.set_offline(false);
+    store.drain_dirty(&mut dirty);
+    assert!(dirty.outbox_dirty);
+
+    assert!(flusher.as_mut().poll(&mut cx).is_pending());
+    assert!(store.outbox_summary().is_idle());
+    store.drain_dirty(&mut dirty);
+    assert!(dirty.outbox_dirty);
+}

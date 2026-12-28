@@ -83,6 +83,7 @@
 pub mod action_form;
 pub mod action_hooks;
 pub mod bridge;
+pub mod entities;
 pub mod hooks;
 pub mod infinite;
 pub mod ssr_hydrate;
@@ -95,23 +96,33 @@ pub mod sleep {
 }
 
 pub use action_form::{use_action_form, ActionForm, UseActionForm};
-pub use action_hooks::{use_action, UseAction};
+pub use action_hooks::{use_action, use_optimistic_action, UseAction, UseOptimisticAction};
 pub use bridge::{
-    erased_query_client_with_clock, DynTransport, ErasedQueryClient, QueryBridge,
-    QueryClientProvider,
+    erased_query_client_with_clock, use_query_bridge, use_session_reset, DynTransport,
+    ErasedQueryClient, QueryBridge, QueryClientProvider,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use bridge::{erased_query_client, erased_ssr_query_client};
+pub use entities::{
+    use_entities, use_entity, use_entity_store, use_outbox, use_realtime, UseEntities, UseEntity,
+    UseOutbox, UseRealtime,
+};
 pub use hooks::{
-    use_dependent_query, use_query, use_query_client, use_query_enabled, use_query_option,
-    use_query_with, QueryOutcome, UseQuery,
+    use_dependent_query, use_query, use_query_client, use_query_enabled, use_query_of,
+    use_query_of_with, use_query_option, use_query_with, QueryOutcome, UseQuery,
 };
 pub use infinite::{
     use_infinite_query, use_infinite_query_enabled, use_infinite_query_with, UseInfiniteQuery,
 };
 pub use nativeview_query::{
-    DehydrateCursor, DehydrateError, InfinitePage, InfiniteQueryOptions, InfiniteQuerySnapshot,
-    PageDirection,
+    ActionKey, DehydrateCursor, DehydrateError, Entity, EntityId, EntityOptimisticHandle,
+    EntityOptimisticTx, EntityRecord, EntityRecordStatus, EntityStore, InfinitePage,
+    InfiniteQueryOptions, InfiniteQuerySnapshot, MutationId, MutationKind, MutationStatus,
+    OptimisticAction, OptimisticTx, OutboxDispatcher, OutboxError, OutboxFlushConfig,
+    OutboxSummary, PageDirection, QueuedMutation, RealtimeBridge, RealtimeBridgeConfig,
+    RealtimeConnectionState, RealtimeDecoder, RealtimeDirective, RealtimeError, RealtimeRawEvent,
+    RealtimeRowPatch, RealtimeSource, SnapshotStamp, TerminalFailurePolicy, UnauthorizedEvent,
+    UnauthorizedSource,
 };
 pub use nativeview_reactive::{ErrorBoundaryReset, UiError, UiErrorReport};
 pub use sleep::{default_sleep_callback, SleepCallback, SleepHandle};
@@ -121,19 +132,26 @@ pub use suspense::{
     SsrBoundaryRegistry, NV_SUSPENSE_ATTR,
 };
 
-/// Convenient glob-import prelude for reactive query, action, suspense, and form APIs.
+/// Convenient glob-import prelude for reactive query, action, entity, outbox, realtime, suspense,
+/// and form APIs.
 pub mod prelude {
     pub use crate::action_form::{use_action_form, ActionForm, UseActionForm};
-    pub use crate::action_hooks::{use_action, UseAction};
+    pub use crate::action_hooks::{
+        use_action, use_optimistic_action, UseAction, UseOptimisticAction,
+    };
     pub use crate::bridge::{
-        erased_query_client_with_clock, DynTransport, ErasedQueryClient, QueryBridge,
-        QueryClientProvider,
+        erased_query_client_with_clock, use_query_bridge, use_session_reset, DynTransport,
+        ErasedQueryClient, QueryBridge, QueryClientProvider,
     };
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::bridge::{erased_query_client, erased_ssr_query_client};
+    pub use crate::entities::{
+        use_entities, use_entity, use_entity_store, use_outbox, use_realtime, UseEntities,
+        UseEntity, UseOutbox, UseRealtime,
+    };
     pub use crate::hooks::{
-        use_dependent_query, use_query, use_query_client, use_query_enabled, use_query_option,
-        use_query_with, QueryOutcome, UseQuery,
+        use_dependent_query, use_query, use_query_client, use_query_enabled, use_query_of,
+        use_query_of_with, use_query_option, use_query_with, QueryOutcome, UseQuery,
     };
     pub use crate::infinite::{
         use_infinite_query, use_infinite_query_enabled, use_infinite_query_with, UseInfiniteQuery,
@@ -145,8 +163,14 @@ pub mod prelude {
         SsrBoundaryRegistry, NV_SUSPENSE_ATTR,
     };
     pub use nativeview_query::{
-        DehydrateCursor, DehydrateError, InfinitePage, InfiniteQueryOptions,
-        InfiniteQuerySnapshot, PageDirection,
+        ActionKey, DehydrateCursor, DehydrateError, Entity, EntityId, EntityOptimisticHandle,
+        EntityOptimisticTx, EntityRecord, EntityRecordStatus, EntityStore, InfinitePage,
+        InfiniteQueryOptions, InfiniteQuerySnapshot, MutationId, MutationKind, MutationStatus,
+        OptimisticAction, OptimisticTx, OutboxDispatcher, OutboxError, OutboxFlushConfig,
+        OutboxSummary, PageDirection, QueuedMutation, RealtimeBridge, RealtimeBridgeConfig,
+        RealtimeConnectionState, RealtimeDecoder, RealtimeDirective, RealtimeError,
+        RealtimeRawEvent, RealtimeRowPatch, RealtimeSource, SnapshotStamp, TerminalFailurePolicy,
+        UnauthorizedEvent, UnauthorizedSource,
     };
     pub use nativeview_reactive::{ErrorBoundaryReset, UiError, UiErrorReport};
 }

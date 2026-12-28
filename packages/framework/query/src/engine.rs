@@ -178,6 +178,12 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         self.inner.clock.now_ms()
     }
 
+    /// Returns a shared handle to the configured [`Clock`] (portable across native and `wasm32`).
+    #[inline]
+    pub fn clock(&self) -> Shared<dyn Clock> {
+        Shared::clone(&self.inner.clock)
+    }
+
     /// Registers a host wake callback invoked whenever one or more cache slots change state,
     /// returning a monotonic token for [`Self::clear_wake_callback`].
     pub fn set_wake_callback(&self, cb: WakeCallback) -> u64 {

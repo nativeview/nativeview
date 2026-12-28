@@ -60,7 +60,7 @@ impl FeedTransport {
     fn new(prefix: &str, defer: bool) -> Self {
         let t = Self::default();
         {
-            let mut g = t.state.lock().unwrap();
+            let mut g = t.state.lock().expect("feed transport lock");
             g.prefix = prefix.to_owned();
             g.defer = defer;
         }
@@ -69,7 +69,7 @@ impl FeedTransport {
 
     fn set_defer(&self, defer: bool) {
         let wakers = {
-            let mut g = self.state.lock().unwrap();
+            let mut g = self.state.lock().expect("feed transport lock");
             g.defer = defer;
             if !defer {
                 core::mem::take(&mut g.wakers)
@@ -83,7 +83,7 @@ impl FeedTransport {
     }
 
     fn call_count(&self) -> usize {
-        self.state.lock().unwrap().calls
+        self.state.lock().expect("feed transport lock").calls
     }
 }
 
@@ -92,7 +92,7 @@ impl Transport for FeedTransport {
         let state = Arc::clone(&self.state);
         Box::pin(async move {
             core::future::poll_fn(|cx| {
-                let mut g = state.lock().unwrap();
+                let mut g = state.lock().expect("feed transport lock");
                 if g.defer {
                     g.wakers.push(cx.waker().clone());
                     core::task::Poll::Pending
@@ -102,9 +102,11 @@ impl Transport for FeedTransport {
             })
             .await;
 
-            let cur: Option<u32> = CborCodec::default().decode_bounded(&req.body).unwrap();
+            let cur: Option<u32> = CborCodec::default()
+                .decode_bounded(&req.body)
+                .expect("decode cursor");
             let (prefix, page_idx) = {
-                let mut g = state.lock().unwrap();
+                let mut g = state.lock().expect("feed transport lock");
                 g.calls += 1;
                 (g.prefix.clone(), cur.unwrap_or(0))
             };
@@ -114,7 +116,9 @@ impl Transport for FeedTransport {
                 next_cursor: (page_idx < 3).then_some(page_idx + 1),
             };
             let mut body = Vec::new();
-            CborCodec::default().encode_into(&wire, &mut body).unwrap();
+            CborCodec::default()
+                .encode_into(&wire, &mut body)
+                .expect("encode feed page");
             Ok(RawReply {
                 http_status: 200,
                 kind: ReplyKind::Ok,
