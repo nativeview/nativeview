@@ -4,6 +4,35 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 6D (Part 1) — Yoga `@media`/`@container` Parity, Incremental Editor `Structure::read` & Router Meta/Swipe/403 Hardening (`5f0175399e`)
+
+- **Yoga `@media` & `@container` query parity (`packages/core/layout`, `packages/modules/layout-yoga`)**: factored shared responsive evaluation into `packages/core/layout/src/responsive/{mod,style,scope,text}.rs` and wired full `@media` / `@container` convergence (`MAX_CONTAINER_PASSES = 8`, live `is_display_none` subtree clearing, last-container demotion/removal teardown, `measure_root` container loop, `Layout::CALC_EXPRS`, and `display_env_of`) into `nativeview-layout-yoga` (`responsive_parity.rs` + `parity_yoga`).
+- **Incremental `Structure::read` (`packages/framework/editor`, `packages/framework/sync`)**: split `structure.rs` into `structure/{mod,incremental,ops,ops_complex}.rs` for O(delta) structural evaluation, 0-alloc `Arc<Structure>` unchanged reads, multi-segment split fallback, and `note_doc_reset()` watermark invalidation in `SyncDoc::{compact,compact_rga_entries}`.
+- **Router SPA `<meta>` sync, `NestedOutlet` edge-swipe reveal, 403 lifecycle & `ScrollMemory` hardening (`packages/framework/router`, `packages/core/view`)**: added `Routable::document_meta()` DOM diffing, `NestedOutlet::with_edge_swipe_back` (`can_pop_sync`, live RTL/`ReducedMotion`), full 403 Forbidden lifecycle (`GuardDecision::Forbidden`, `SwitchTab`/`PopToRoot`/`popstate`/cold-load), hardened cross-origin helpers (`is_same_origin`, `sanitize_external_url`, `open_external`), and drag/clamp-safe `ScrollMemory::bind` (`1,395/1,395` tests, `clippy -D warnings` and `wasm32` clean).
+
+---
+
+## Wave 6B — WASM Crash/Source-Map Observability, `ErrorBoundary`, Browser HTTP Zero-Copy & Dart/TS Defaults (`c53a1a4e74`)
+
+- **WASM source maps, crash reporting & `ErrorBoundary` (`web-pack`, `cli`, `web-runtime`, `reactive`, `view`)**: added `WasmDebugInfo::{Strip,Dwarf,SourceMap}` (`[web].{wasm_debug,source_map_url}`, step cache `v4`, strict URL validation), ref-counted `CrashReporterGuard`, pure-JS `globalThis` `"error"`/`"unhandledrejection"` post-boot WASM trap guard + `<template>` fallback once-guard, `ErrorBoundary::{try_new,reset_key}` (`IntoResetKey`), nested fallback escalation (`find_absorbable_error_context`), and cross-runtime `try_is_scope_alive()`.
+- **Browser HTTP single-copy streaming & Dart/TS request defaults (`packages/modules/http`, `packages/core/codegen`)**: eliminated extra stream copies in `http/web` (single write into WASM linear memory with `try/finally` reader release, within `[INV:module-foreign-leaf-thin]`) and generated Dart const-defaultable tagged-enum variants and TypeScript `<TaggedEnum>Input` / `create<TaggedEnum>` / zero-alloc `encode<TaggedEnum>Wire` defaults (`596/596` + `146/146` CLI + `245/245` codegen + `7/7` JS/WASM HTTP).
+
+---
+
+## Fading Scroll Edges Part 1 — `fading-edge-*` Syntax, Web Scrollbar Exemption, `nativeview-ui` Scrollers & Live Docs (`8dd0ca9b46`)
+
+- **`fading-edge-*` style syntax, lowering & runtime (`style-syntax`, `style`, `view`)**: added `fading-edge-{none,0,px,<scale>,[<len>],(--var)}` with `OVERRIDE_SCROLL_OWNED`, `clear_scroll_diff` De Morgan fix, and `StyleSpec::split_scroll_chrome_and_viewport` (`calc_exprs` preserved).
+- **Web scrollbar-exempt fading & `nativeview-ui` scrollers (`packages/backends/web`, `packages/framework/ui`, `examples/nativeview-docs-site`)**: separated scrollport masking from scrollbar chrome in Web `FadingEdgeManager` (with Firefox/Safari `< 26` fallback, `post_commit_refresh`, zero hot-path `getComputedStyle`, and `anchor_fallback` scroll-offset fix), split `tabs/` and updated `Table`/`Breadcrumb`/`ScrollArea`/`FloatingPill` chrome separation, and shipped public docs + `<LiveDemo id="fading-scroll-edges">` verified live in Chrome CDP across dark/light, solid/gradient/checkerboard, LTR/RTL, and scrollbar visibility (`526/526` + `116/116` `view` + `42/42` `ui` + `docs check`).
+
+---
+
+## Wave 6A & Web `ViewTransition` Hardening — All-Host TextInput `prevent_default`, Skia Angular Drag & Issues E2E (`64d979f923`, `7621028e4f`)
+
+- **All-host `KeyDown::prevent_default` (`text-input/{android,gtk,qt,watchos}`, `backends/android`)**: wired `NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT` into Android Views (symmetric `NvAndroidViewSurface` dedup), GTK4 (`CaptureKeyToken` + bubble-phase clear), Qt 6 Widgets & Quick (`inputMethodEvent` IME reset + auto-repeat + `Shift+Tab`), and watchOS (`FieldView.swift`, `555 <= 591` prod LOC, modifier-guarded Return + `unicodeScalars` code mapping).
+- **Skia `angular_drag`, Fullstack Issues E2E & Web `ViewTransition` (`backends/skia`, `examples/fullstack-issues`, `backends/web`)**: fixed Skia `inspector_e2e_tests.rs` `NodeId` dispatch (`angular_drag` 1/1 PASS), resolved Fullstack Issues Suite 3 `inside-chunk-style` & Suite 7 mount-layout settle (9/9 Chrome CDP PASS), and settled `vt.ready`/`vt.updateCallbackDone`/`vt.finished` cleanly in `view_transition.js` and `replay_page.js` (`<= 3500` B) so cancelled cross-document navigations never emit `unhandledrejection`.
+
+---
+
 ## Web: a List That Gets Shorter No Longer Asks About Dialogs for Every Node It Drops
 
 - **`nativeview-web-html-web`**: Every node a commit removes went through the whole bookkeeping of the top layer (scroll lock, close requests, `history.state`), also with nothing open. `track` now returns at once for an element that is not open. Dropping 199 rows read the document element and the history 796 times, now not at all; in an optimised build a list of 399 rows filtered down to 25 spent 3.3 of 22 ms there.
