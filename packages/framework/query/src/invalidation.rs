@@ -7,13 +7,21 @@ use std::collections::HashMap;
 use nativeview_rpc::Tag64;
 
 use crate::engine::{run_side_effects, QueryClient};
+use crate::optimistic::OptimisticLayer;
 use crate::slab::{
     QuerySlotId, FLAG_HAS_DATA, FLAG_HAS_ERROR, FLAG_HYDRATED, FLAG_IS_FETCHING,
     FLAG_IS_INVALIDATED, FLAG_REFETCH_ON_FOCUS, FLAG_REFETCH_ON_RECONNECT,
 };
-use crate::state::{CacheState, WakeCallback};
+use crate::state::{CacheState, RemoteClearCallback, WakeCallback};
 use crate::sync::SyncMessageRef;
-use crate::types::{IdentityBuildHasher, QueryHandle, QueryOptions};
+use crate::types::{IdentityBuildHasher, QueryHandle, QueryOptions, SharedAny};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClearOrigin {
+    LocalBroadcast,
+    LocalSilent,
+    RemoteSync,
+}
 
 /// Tracks reference counts of [`Tag64`]s attached to active (mounted) query slots and coalesces
 /// `0 -> 1` / `1 -> 0` transitions into net pending deltas for server-push subscription bridges.
@@ -230,56 +238,127 @@ impl<T, C> QueryClient<T, C> {
     /// [`crate::MutationQueue::clear`] (or [`crate::MutationQueue::clear_persisted`]) alongside
     /// this method.
     pub fn clear(&self) {
-        self.clear_inner(true);
+        self.clear_inner(ClearOrigin::LocalBroadcast);
     }
 
-    pub(crate) fn clear_inner(&self, emit_sync: bool) {
-        let now_i64 = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
-        let (wake, waiters, sync_cb) = self.inner.state.with(|s| {
-            s.wildcard_epoch = s.wildcard_epoch.wrapping_add(1);
-            s.wildcard_invalidated_at_ms = s.wildcard_invalidated_at_ms.max(now_i64);
-            let mut waiters = Vec::new();
-            for idx in 0..s.metas.len() {
-                if s.metas[idx].is_free() {
-                    continue;
-                }
-                let slot = QuerySlotId(idx as u32);
-                if s.metas[idx].subscriber_count == 0 {
-                    s.evict_slot(slot, &mut waiters);
-                } else {
-                    s.clear_stream_pending(
-                        idx,
-                        FLAG_HAS_DATA
-                            | FLAG_HAS_ERROR
-                            | FLAG_HYDRATED
-                            | FLAG_IS_INVALIDATED
-                            | FLAG_IS_FETCHING,
-                    );
-                    let meta = &mut s.metas[idx];
-                    meta.fetch_gen = meta.fetch_gen.wrapping_add(1).max(1);
-                    meta.optimistic_rev = meta.optimistic_rev.wrapping_add(1);
-                    meta.updated_at_ms = 0;
-                    meta.invalidated_epoch = s.wildcard_epoch;
+    /// Like [`Self::clear`], but wipes ONLY this client's local cache without broadcasting
+    /// `ClearAll` to attached multi-tab sync peers and without invoking the remote-clear callback.
+    pub fn clear_local(&self) {
+        self.clear_inner(ClearOrigin::LocalSilent);
+    }
 
-                    let payload = &mut s.payloads[idx];
-                    payload.invalidated_at_ms = payload.invalidated_at_ms.max(now_i64);
-                    waiters.append(&mut payload.in_flight_waiters);
-                    payload.raw_response = None;
-                    payload.raw_body_hash = 0;
-                    payload.raw_error = None;
-                    payload.committed = None;
-                    payload.committed_error = None;
-                    payload.effective_optimistic = None;
-                    payload.optimistic_layers.clear();
-                    payload.completed_seq = 0;
-                    payload.completed_invalidation_version = 0;
-                    let _ = s.mark_dirty(slot);
-                }
+    /// Returns the most recent [`Self::clear_epoch`] triggered by a remote multi-tab `ClearAll`
+    /// sync message (`0` if no remote `ClearAll` has been applied on this client).
+    #[inline]
+    pub fn remote_clear_epoch(&self) -> u64 {
+        self.inner.state.with(|s| s.remote_clear_epoch)
+    }
+
+    /// Registers a callback invoked strictly outside the cache lock whenever a remote multi-tab
+    /// sync peer delivers `ClearAll`, receiving the newly advanced [`Self::clear_epoch`].
+    ///
+    /// Never fires for local [`Self::clear`] or [`Self::clear_local`] calls. Returns a monotonic
+    /// token for [`Self::clear_remote_clear_callback`].
+    pub fn set_remote_clear_callback(&self, cb: RemoteClearCallback) -> u64 {
+        self.inner.state.with(|s| {
+            s.remote_clear_cb_id = s.remote_clear_cb_id.wrapping_add(1).max(1);
+            s.remote_clear_cb = Some(cb);
+            s.remote_clear_cb_id
+        })
+    }
+
+    /// Detaches the remote-clear callback registered under `token` (no-op if another callback has
+    /// since replaced it).
+    pub fn clear_remote_clear_callback(&self, token: u64) {
+        self.inner.state.with(|s| {
+            if s.remote_clear_cb_id == token {
+                s.remote_clear_cb = None;
             }
-            self.inner.clear_epoch.fetch_add(1, Ordering::Release);
-            let sync_cb = emit_sync.then(|| s.sync_cb.clone()).flatten();
-            (s.wake_cb.clone(), waiters, sync_cb)
         });
+    }
+
+    pub(crate) fn clear_inner(&self, origin: ClearOrigin) {
+        let now_i64 = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
+        let (new_epoch, drops, dropped_layers, wake, waiters, sync_cb, remote_clear_cb) =
+            self.inner.state.with(|s| {
+                s.wildcard_epoch = s.wildcard_epoch.wrapping_add(1);
+                s.wildcard_invalidated_at_ms = s.wildcard_invalidated_at_ms.max(now_i64);
+                let mut waiters = Vec::new();
+                let mut drops: Vec<SharedAny> = Vec::new();
+                let mut dropped_layers: Vec<OptimisticLayer> = Vec::new();
+                for idx in 0..s.metas.len() {
+                    if s.metas[idx].is_free() {
+                        continue;
+                    }
+                    let slot = QuerySlotId(idx as u32);
+                    let payload = &mut s.payloads[idx];
+                    if let Some(c) = payload.committed.take() {
+                        drops.push(c);
+                    }
+                    if let Some(e) = payload.committed_error.take() {
+                        drops.push(e);
+                    }
+                    if let Some(o) = payload.effective_optimistic.take() {
+                        drops.push(o);
+                    }
+                    dropped_layers.append(&mut payload.optimistic_layers);
+                    if s.metas[idx].subscriber_count == 0 {
+                        s.evict_slot(slot, &mut waiters);
+                    } else {
+                        s.clear_stream_pending(
+                            idx,
+                            FLAG_HAS_DATA
+                                | FLAG_HAS_ERROR
+                                | FLAG_HYDRATED
+                                | FLAG_IS_INVALIDATED
+                                | FLAG_IS_FETCHING,
+                        );
+                        let meta = &mut s.metas[idx];
+                        meta.fetch_gen = meta.fetch_gen.wrapping_add(1).max(1);
+                        meta.optimistic_rev = meta.optimistic_rev.wrapping_add(1);
+                        meta.updated_at_ms = 0;
+                        meta.invalidated_epoch = s.wildcard_epoch;
+
+                        let payload = &mut s.payloads[idx];
+                        payload.invalidated_at_ms = payload.invalidated_at_ms.max(now_i64);
+                        waiters.append(&mut payload.in_flight_waiters);
+                        payload.raw_response = None;
+                        payload.raw_body_hash = 0;
+                        payload.raw_error = None;
+                        payload.completed_seq = 0;
+                        payload.completed_invalidation_version = 0;
+                        let _ = s.mark_dirty(slot);
+                    }
+                }
+                let new_epoch = self
+                    .inner
+                    .clear_epoch
+                    .fetch_add(1, Ordering::AcqRel)
+                    .wrapping_add(1);
+                if origin == ClearOrigin::RemoteSync {
+                    s.remote_clear_epoch = new_epoch;
+                }
+                let sync_cb = (origin == ClearOrigin::LocalBroadcast)
+                    .then(|| s.sync_cb.clone())
+                    .flatten();
+                let remote_clear_cb = (origin == ClearOrigin::RemoteSync)
+                    .then(|| s.remote_clear_cb.clone())
+                    .flatten();
+                (
+                    new_epoch,
+                    drops,
+                    dropped_layers,
+                    s.wake_cb.clone(),
+                    waiters,
+                    sync_cb,
+                    remote_clear_cb,
+                )
+            });
+        drop(drops);
+        drop(dropped_layers);
+        if let Some(cb) = remote_clear_cb {
+            cb(new_epoch);
+        }
         run_side_effects(wake, waiters);
         if let Some(cb) = sync_cb {
             cb(now_i64, SyncMessageRef::ClearAll);

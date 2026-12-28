@@ -3,7 +3,7 @@
 //! into a single reactive scope.
 
 use core::marker::PhantomData;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::rc::Rc;
 
 use nativeview_query::{
@@ -19,7 +19,9 @@ use nativeview_view::{ChildTarget, MountCx, View};
 
 use crate::sleep::{default_sleep_callback, SleepHandle};
 
-use super::session::{new_unauth_queue, push_unauth_event, UiUnauthorizedCallback};
+use super::session::{
+    new_unauth_queue, push_unauth_event, UiRemoteClearCallback, UiUnauthorizedCallback,
+};
 use super::QueryBridge;
 
 struct OutboxProviderConfig {
@@ -44,6 +46,7 @@ pub struct QueryClientProvider<F, V> {
     outbox: Option<OutboxProviderConfig>,
     realtime: Option<RealtimeProviderConfig>,
     on_unauthorized: Option<UiUnauthorizedCallback>,
+    on_remote_clear: Option<UiRemoteClearCallback>,
     auto_reset_on_unauthorized: bool,
     sleep: Option<SleepHandle>,
     ssr_hydration: bool,
@@ -66,6 +69,7 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> QueryClientProvider<F, V> {
             outbox: None,
             realtime: None,
             on_unauthorized: None,
+            on_remote_clear: None,
             auto_reset_on_unauthorized: false,
             sleep: None,
             ssr_hydration: true,
@@ -121,6 +125,18 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> QueryClientProvider<F, V> {
         self
     }
 
+    /// Registers a UI-thread callback invoked whenever a remote multi-tab sync peer delivers
+    /// `ClearAll`, receiving the newly advanced `clear_epoch`.
+    ///
+    /// Executes AFTER detaching realtime and clearing the provider's [`EntityStore`], and BEFORE
+    /// `clear_trigger` and reactive query slots notify so apps can disable auth-gated queries
+    /// before mounted hooks re-evaluate.
+    #[inline]
+    pub fn on_remote_clear(mut self, cb: impl Fn(u64) + 'static) -> Self {
+        self.on_remote_clear = Some(Rc::new(cb));
+        self
+    }
+
     /// When `true`, automatically calls [`QueryBridge::reset_session`] BEFORE invoking the user's
     /// [`Self::on_unauthorized`] callback so stale session data is wiped immediately on 401.
     #[inline]
@@ -158,6 +174,7 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> View for QueryClientProvider
         let outbox_cfg = self.outbox;
         let realtime_cfg = self.realtime;
         let on_unauthorized = self.on_unauthorized;
+        let on_remote_clear = self.on_remote_clear;
         let auto_reset_on_unauthorized = self.auto_reset_on_unauthorized;
         let sleep_handle = self
             .sleep
@@ -169,6 +186,7 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> View for QueryClientProvider
             let surface_waker = current_surface_waker();
             let pending_unauth = new_unauth_queue();
             let has_pending_unauth = Shared::new(AtomicBool::new(false));
+            let pending_remote_clear_epoch = Shared::new(AtomicU64::new(0));
             let register_unauth = on_unauthorized.is_some() || auto_reset_on_unauthorized;
 
             let bridge = QueryBridge::new_full(
@@ -179,7 +197,9 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> View for QueryClientProvider
                 sleep_handle.clone(),
                 pending_unauth.clone(),
                 Shared::clone(&has_pending_unauth),
+                Shared::clone(&pending_remote_clear_epoch),
                 on_unauthorized,
+                on_remote_clear,
                 auto_reset_on_unauthorized,
             );
 
@@ -187,6 +207,15 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> View for QueryClientProvider
             let wake_token = client.set_wake_callback(Shared::new(move || {
                 waker_for_query.wake();
             }));
+
+            let remote_clear_token = {
+                let pending = pending_remote_clear_epoch;
+                let w = surface_waker.clone();
+                client.set_remote_clear_callback(Shared::new(move |epoch| {
+                    pending.fetch_max(epoch, Ordering::AcqRel);
+                    w.wake();
+                }))
+            };
 
             let waker_for_entities = surface_waker.clone();
             let entity_wake_token = entity_store.set_wake_callback(Shared::new(move || {
@@ -250,6 +279,7 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> View for QueryClientProvider
                 let _detach_ssr_hydration = ssr_guard;
                 bridge_for_drop.mark_unmounted();
                 client_for_drop.clear_wake_callback(wake_token);
+                client_for_drop.clear_remote_clear_callback(remote_clear_token);
                 entities_for_drop.clear_wake_callback(entity_wake_token);
                 if let Some(tok) = unauth_token {
                     client_for_drop.clear_unauthorized_callback(tok);

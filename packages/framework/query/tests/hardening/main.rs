@@ -4,6 +4,7 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+mod committed_and_remote_clear;
 mod entity;
 mod entity_server_ops;
 mod outbox;

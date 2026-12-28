@@ -24,6 +24,16 @@ pub type WakeCallback = std::sync::Arc<dyn Fn() + Send + Sync>;
 #[cfg(target_arch = "wasm32")]
 pub type WakeCallback = std::rc::Rc<dyn Fn()>;
 
+/// Callback invoked strictly outside the cache lock when a remote multi-tab sync peer delivers
+/// `ClearAll`, receiving the newly advanced [`crate::QueryClient::clear_epoch`].
+#[cfg(not(target_arch = "wasm32"))]
+pub type RemoteClearCallback = std::sync::Arc<dyn Fn(u64) + Send + Sync>;
+
+/// Callback invoked strictly outside the cache lock when a remote multi-tab sync peer delivers
+/// `ClearAll`, receiving the newly advanced [`crate::QueryClient::clear_epoch`].
+#[cfg(target_arch = "wasm32")]
+pub type RemoteClearCallback = std::rc::Rc<dyn Fn(u64)>;
+
 pub(crate) struct CacheState {
     pub metas: Vec<QueryMeta>,
     pub payloads: Vec<QueryPayload>,
@@ -51,6 +61,9 @@ pub(crate) struct CacheState {
     pub unauthorized_cb: Option<crate::auth::UnauthorizedCallback>,
     pub unauthorized_cb_id: u64,
     pub last_unauthorized_epoch: Option<u64>,
+    pub remote_clear_cb: Option<RemoteClearCallback>,
+    pub remote_clear_cb_id: u64,
+    pub remote_clear_epoch: u64,
 }
 
 impl CacheState {
@@ -80,6 +93,9 @@ impl CacheState {
             unauthorized_cb: None,
             unauthorized_cb_id: 0,
             last_unauthorized_epoch: None,
+            remote_clear_cb: None,
+            remote_clear_cb_id: 0,
+            remote_clear_epoch: 0,
         }
     }
 

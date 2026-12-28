@@ -9,7 +9,8 @@ use nativeview_rpc::{CallReply, CodecFormat, ProcId, Procedure, Query, RawCall, 
 use crate::auth::UnauthorizedSource;
 use crate::engine::{run_side_effects, QueryClient, BODY_HASH_SEED};
 use crate::optimistic::{
-    fold_recompute_job, prepare_recompute_job, settle_layers_up_to, RecomputeJob,
+    fold_recompute_job, prepare_recompute_job, prepare_recompute_job_collecting,
+    settle_layers_up_to, RecomputeJob,
 };
 use crate::slab::{
     pack_invalidation_version, QuerySlotId, RawErrorWire, FLAG_HAS_DATA, FLAG_HAS_ERROR,
@@ -346,11 +347,15 @@ impl<T, C> QueryClient<T, C> {
                 .collect();
             jobs.clear();
 
-            let wake = self.inner.state.with(|s| {
+            let (wake, drops) = self.inner.state.with(|s| {
                 let mut wake_cb = None;
+                let mut drops: Vec<crate::types::SharedAny> = Vec::new();
                 for (slot, generation, rev, value) in computed {
                     let handle = QueryHandle { slot, generation };
                     if !s.is_live(handle) {
+                        if let Some(unused) = value {
+                            drops.push(unused);
+                        }
                         if track.is_some_and(|(th, _, _)| th == handle) {
                             ownership_lost = true;
                             tracked_ver = None;
@@ -359,7 +364,11 @@ impl<T, C> QueryClient<T, C> {
                     }
                     let idx = slot.index();
                     if s.metas[idx].optimistic_rev == rev {
-                        s.payloads[idx].effective_optimistic = value;
+                        if let Some(old) =
+                            core::mem::replace(&mut s.payloads[idx].effective_optimistic, value)
+                        {
+                            drops.push(old);
+                        }
                         if let Some(cb) = s.mark_dirty(slot) {
                             wake_cb = Some(cb);
                         }
@@ -373,14 +382,23 @@ impl<T, C> QueryClient<T, C> {
                                 tracked_ver = None;
                             }
                         }
-                    } else if let Some(retry) =
-                        prepare_recompute_job(slot, &mut s.metas[idx], &mut s.payloads[idx])
-                    {
-                        jobs.push(retry);
+                    } else {
+                        if let Some(unused) = value {
+                            drops.push(unused);
+                        }
+                        if let Some(retry) = prepare_recompute_job_collecting(
+                            slot,
+                            &mut s.metas[idx],
+                            &mut s.payloads[idx],
+                            &mut drops,
+                        ) {
+                            jobs.push(retry);
+                        }
                     }
                 }
-                wake_cb
+                (wake_cb, drops)
             });
+            drop(drops);
             if wake.is_some() {
                 wake_out = wake;
             }
