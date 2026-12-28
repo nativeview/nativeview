@@ -253,6 +253,8 @@ pub struct QuerySnapshot<T, E> {
     /// Allows reactive hooks to avoid re-fetching an invalidation already answered by an error
     /// commit while still refetching any invalidation that arrives afterward.
     pub completed_invalidation_version: u64,
+    /// Number of active rebaseable optimistic layers stacked on this slot (`0` when settled).
+    pub optimistic_count: u32,
 }
 
 impl<T, E> Clone for QuerySnapshot<T, E> {
@@ -268,11 +270,18 @@ impl<T, E> Clone for QuerySnapshot<T, E> {
             invalidation_version: self.invalidation_version,
             completed_seq: self.completed_seq,
             completed_invalidation_version: self.completed_invalidation_version,
+            optimistic_count: self.optimistic_count,
         }
     }
 }
 
 impl<T, E> QuerySnapshot<T, E> {
+    /// Returns `true` when one or more rebaseable optimistic layers are active on this slot.
+    #[inline]
+    pub const fn is_optimistic(&self) -> bool {
+        self.optimistic_count > 0
+    }
+
     /// True before the first successful value or error has arrived.
     #[inline]
     pub fn is_pending(&self) -> bool {

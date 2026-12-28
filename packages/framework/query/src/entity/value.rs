@@ -2,9 +2,11 @@
 //! operations, and symmetric bounded binary codec helpers for [`super::EntityCache`] and
 //! [`crate::outbox::MutationQueue`].
 
+use core::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES, DEFAULT_MAX_ITEMS};
+use nativeview_rpc::{MaybeSend, MaybeSync};
 
 /// Prefix identifying client-generated temporary entity IDs awaiting server assignment.
 pub const TEMP_ID_PREFIX: &str = "tmp:";
@@ -58,6 +60,20 @@ impl From<String> for EntityId {
     #[inline]
     fn from(value: String) -> Self {
         Self(value)
+    }
+}
+
+impl Borrow<str> for EntityId {
+    #[inline]
+    fn borrow(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl AsRef<str> for EntityId {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
     }
 }
 
@@ -418,15 +434,29 @@ pub fn decode_field_patch(r: &mut ByteReader<'_>) -> Result<FieldPatch, CodecErr
     Ok(patch)
 }
 
-/// Optional adapter trait allowing strongly typed Rust structs to convert cleanly to and from
-/// normalized [`FieldMap`] rows.
-pub trait EntityRecord: Sized {
-    /// Table name in [`super::EntityCache`].
+/// Domain-neutral typed entity stored directly inside [`super::EntityCache`] and
+/// [`super::EntityStore`] with zero [`FieldMap`] marshaling on hot paths.
+pub trait Entity: Clone + MaybeSend + MaybeSync + 'static {
+    /// Canonical relational table name (e.g. `"tasks"`, `"projects"`, `"documents"`).
     const TABLE: &'static str;
 
-    /// Extracts this record's primary key.
+    /// Extracts this entity's primary key.
     fn entity_id(&self) -> EntityId;
 
+    /// Rewrites any embedded temporary foreign-key or self-ID matching `tmp` to `server`.
+    ///
+    /// Returns `true` if one or more fields changed so dependent records invalidate their
+    /// materialized caches and emit dirty notifications on atomic `tmp:` promotion.
+    #[inline]
+    fn rewrite_temp_id(&mut self, _tmp: &EntityId, _server: &EntityId) -> bool {
+        false
+    }
+}
+
+/// Optional relational adapter trait extending [`Entity`] so strongly typed Rust structs can also
+/// convert cleanly to and from normalized [`FieldMap`] rows for sparse patches, 3-way conflict
+/// merges, and persistent `NVMQ` outbox mutations.
+pub trait EntityRecord: Entity + Sized {
     /// Converts this record into a normalized [`FieldMap`].
     fn to_fields(&self) -> FieldMap;
 

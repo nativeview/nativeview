@@ -1,12 +1,16 @@
-//! Optimistic overlay queries and atomic `tmp:` -> server ID rewriting for [`super::EntityCache`].
+//! Optimistic overlay management, atomic `tmp:` -> server ID rewriting, and effective row/table
+//! queries on unified per-table [`super::table::TableState`] storage for [`super::EntityCache`].
 
 use std::collections::BTreeSet;
 
 use crate::types::MutationId;
 
-use super::types::{apply_field_patch, EntityRow, OptimisticOverlay, OverlayKind, SnapshotStamp};
+use super::table::{
+    EntityRecomputeJob, RowPayload, StoredOverlay, TempIdPromotion, TypedOverlayKind,
+};
+use super::types::{EntityRow, OptimisticOverlay, OverlayKind, SnapshotStamp};
 use super::value::{EntityId, EntityRecord, RecordKey};
-use super::EntityCache;
+use super::{EntityCache, OverlayTargets};
 
 impl EntityCache {
     /// Removes `mutation_id`'s overlay, atomically rewrites `old_record_id` -> `final_id` (when
@@ -22,11 +26,14 @@ impl EntityCache {
         stamp: Option<SnapshotStamp>,
     ) -> bool {
         let mut changed = BTreeSet::new();
-        self.remove_overlay_inner(mutation_id, &mut changed);
+        let mut jobs = Vec::new();
+        self.remove_overlay_inner(mutation_id, &mut changed, &mut jobs);
         if old_record_id.is_temp() && final_id != old_record_id {
-            self.rewrite_temp_id_inner(table, old_record_id, final_id, &mut changed);
+            self.rewrite_temp_id_inner(table, old_record_id, final_id, &mut changed, &mut jobs);
         }
-        let accepted = self.commit_server_row_inner(table.to_owned(), candidate_row, stamp, &mut changed);
+        let accepted =
+            self.commit_server_row_inner(table.to_owned(), candidate_row, stamp, &mut changed);
+        self.apply_recompute_jobs_inline(jobs);
         self.notify_changed(&changed);
         accepted
     }
@@ -42,14 +49,16 @@ impl EntityCache {
         replace_overlay: Option<OptimisticOverlay>,
     ) -> bool {
         let mut changed = BTreeSet::new();
+        let mut jobs = Vec::new();
         let accepted =
             self.commit_server_row_inner(table.to_owned(), server_row, stamp, &mut changed);
         for &id in discard_overlays {
-            self.remove_overlay_inner(id, &mut changed);
+            self.remove_overlay_inner(id, &mut changed, &mut jobs);
         }
         if let Some(overlay) = replace_overlay {
-            self.push_overlay_inner(overlay, &mut changed);
+            self.push_overlay_inner(overlay, &mut changed, &mut jobs);
         }
+        self.apply_recompute_jobs_inline(jobs);
         self.notify_changed(&changed);
         accepted
     }
@@ -57,22 +66,34 @@ impl EntityCache {
     /// Returns `true` when `mutation_id` currently owns an overlay in this cache (zero allocs).
     #[inline]
     pub fn has_overlay_id(&self, mutation_id: MutationId) -> bool {
-        self.overlay_record_by_id.contains_key(&mutation_id)
+        self.overlay_index.contains_key(&mutation_id)
     }
 
-    /// Borrows the active optimistic overlay owned by `mutation_id`, if present (zero allocs).
+    /// Borrows the active field-level optimistic overlay owned by `mutation_id`, if present
+    /// (zero allocs).
     #[inline]
     pub fn overlay_for_id(&self, mutation_id: MutationId) -> Option<&OptimisticOverlay> {
-        let key = self.overlay_record_by_id.get(&mutation_id)?;
-        self.overlays_by_record
-            .get(key)?
+        let target = self.overlay_index.get(&mutation_id)?;
+        let key = match target {
+            OverlayTargets::One(k) => k,
+            OverlayTargets::Many(list) => list.first()?,
+        };
+        self.tables
+            .get(&key.table)?
+            .records
+            .get(&key.id)?
+            .overlays
             .iter()
-            .find(|o| o.mutation_id == mutation_id)
+            .find_map(|o| {
+                (o.mutation_id() == mutation_id)
+                    .then(|| o.as_field())
+                    .flatten()
+            })
     }
 
-    /// Finds an active overlay on `(table, record_id)` matching durable `owner_tag != 0` and
-    /// `kind`, enabling idempotent reattachment across repeated `adopt()` calls even after a prior
-    /// foreign-collision remap.
+    /// Finds an active field-level overlay on `(table, record_id)` matching durable
+    /// `owner_tag != 0` and `kind`, enabling idempotent reattachment across repeated `adopt()`
+    /// calls even after a prior foreign-collision remap.
     pub fn find_overlay_by_owner_tag(
         &self,
         owner_tag: u64,
@@ -83,16 +104,24 @@ impl EntityCache {
         if owner_tag == 0 {
             return None;
         }
-        let key = RecordKey::new(table.to_owned(), record_id.clone());
-        self.overlays_by_record.get(&key)?.iter().find_map(|o| {
-            (o.owner_tag == owner_tag && o.kind == *kind).then_some(o.mutation_id)
-        })
+        self.tables
+            .get(table)?
+            .records
+            .get(record_id)?
+            .overlays
+            .iter()
+            .find_map(|o| {
+                let f = o.as_field()?;
+                (f.owner_tag == owner_tag && f.kind == *kind).then_some(f.mutation_id)
+            })
     }
 
     /// Pushes a non-mutating optimistic overlay onto the per-record stack and notifies subscribers.
     pub fn push_overlay(&mut self, overlay: OptimisticOverlay) {
         let mut changed = BTreeSet::new();
-        self.push_overlay_inner(overlay, &mut changed);
+        let mut jobs = Vec::new();
+        self.push_overlay_inner(overlay, &mut changed, &mut jobs);
+        self.apply_recompute_jobs_inline(jobs);
         self.notify_changed(&changed);
     }
 
@@ -100,73 +129,177 @@ impl EntityCache {
         &mut self,
         overlay: OptimisticOverlay,
         changed: &mut BTreeSet<RecordKey>,
+        jobs: &mut Vec<EntityRecomputeJob>,
     ) {
         let key = RecordKey::new(overlay.table.clone(), overlay.id.clone());
-        if let Some(old_key) = self.overlay_record_by_id.get(&overlay.mutation_id).cloned()
-            && old_key != key
+        let mutation_id = overlay.mutation_id;
+        if let Some(OverlayTargets::One(old_key)) = self.overlay_index.get(&mutation_id)
+            && *old_key != key
         {
-            self.remove_overlay_inner(overlay.mutation_id, changed);
+            self.remove_overlay_inner(mutation_id, changed, jobs);
         }
-        let list = self.overlays_by_record.entry(key.clone()).or_default();
-        if let Some(existing) = list.iter_mut().find(|o| o.mutation_id == overlay.mutation_id) {
-            *existing = overlay;
+        let tbl = self.tables.entry(key.table.clone()).or_default();
+        let cell = tbl.records.entry(key.id.clone()).or_default();
+        if let Some(existing) = cell
+            .overlays
+            .iter_mut()
+            .find(|o| o.mutation_id() == mutation_id)
+        {
+            *existing = StoredOverlay::Field(overlay);
         } else {
-            self.overlay_record_by_id
-                .insert(overlay.mutation_id, key.clone());
-            list.push(overlay);
+            cell.overlays.push(StoredOverlay::Field(overlay));
+            self.total_overlays += 1;
+            self.overlay_index
+                .entry(mutation_id)
+                .and_modify(|t| t.push_unique(key.clone()))
+                .or_insert_with(|| OverlayTargets::One(key.clone()));
         }
+        if let Some(job) = cell.prepare_recompute_job(&key.table, &key.id) {
+            jobs.push(job);
+        }
+        self.mark_record_dirty(&key.table, &key.id);
         changed.insert(key);
     }
 
-    /// Removes the optimistic overlay for `mutation_id` in O(log N) and notifies subscribers.
+    pub(crate) fn push_stored_overlay_inner(
+        &mut self,
+        table: String,
+        id: EntityId,
+        overlay: StoredOverlay,
+        changed: &mut BTreeSet<RecordKey>,
+        jobs: &mut Vec<EntityRecomputeJob>,
+    ) {
+        let mutation_id = overlay.mutation_id();
+        let key = RecordKey::new(table, id);
+        let tbl = self.tables.entry(key.table.clone()).or_default();
+        let cell = tbl.records.entry(key.id.clone()).or_default();
+        cell.overlays.push(overlay);
+        self.total_overlays += 1;
+        self.overlay_index
+            .entry(mutation_id)
+            .and_modify(|t| t.push_unique(key.clone()))
+            .or_insert_with(|| OverlayTargets::One(key.clone()));
+        if let Some(job) = cell.prepare_recompute_job(&key.table, &key.id) {
+            jobs.push(job);
+        }
+        self.mark_record_dirty(&key.table, &key.id);
+        changed.insert(key);
+    }
+
+    /// Removes the optimistic overlay(s) for `mutation_id` in O(touched records) and notifies
+    /// subscribers.
     pub fn remove_overlay(&mut self, mutation_id: MutationId) -> bool {
         let mut changed = BTreeSet::new();
-        let removed = self.remove_overlay_inner(mutation_id, &mut changed);
+        let mut jobs = Vec::new();
+        let removed = self.remove_overlay_inner(mutation_id, &mut changed, &mut jobs);
+        self.apply_recompute_jobs_inline(jobs);
         self.notify_changed(&changed);
         removed
     }
 
-    pub(super) fn remove_overlay_inner(
+    pub(crate) fn remove_overlay_inner(
         &mut self,
         mutation_id: MutationId,
         changed: &mut BTreeSet<RecordKey>,
+        jobs: &mut Vec<EntityRecomputeJob>,
     ) -> bool {
-        let Some(key) = self.overlay_record_by_id.remove(&mutation_id) else {
+        let Some(targets) = self.overlay_index.remove(&mutation_id) else {
             return false;
         };
-        if let Some(list) = self.overlays_by_record.get_mut(&key) {
-            list.retain(|o| o.mutation_id != mutation_id);
-            if list.is_empty() {
-                self.overlays_by_record.remove(&key);
+        let keys: Vec<RecordKey> = match targets {
+            OverlayTargets::One(k) => vec![k],
+            OverlayTargets::Many(list) => list,
+        };
+        let mut removed_any = false;
+        for key in keys {
+            let mut should_remove_cell = false;
+            if let Some(tbl) = self.tables.get_mut(&key.table)
+                && let Some(cell) = tbl.records.get_mut(&key.id)
+            {
+                let before = cell.overlays.len();
+                cell.overlays.retain(|o| o.mutation_id() != mutation_id);
+                let delta = before - cell.overlays.len();
+                if delta > 0 {
+                    self.total_overlays = self.total_overlays.saturating_sub(delta);
+                    removed_any = true;
+                    if cell.is_empty() {
+                        should_remove_cell = true;
+                    } else if let Some(job) = cell.prepare_recompute_job(&key.table, &key.id) {
+                        jobs.push(job);
+                    }
+                }
+            }
+            if should_remove_cell && let Some(tbl) = self.tables.get_mut(&key.table) {
+                tbl.records.remove(&key.id);
+            }
+            if removed_any {
+                self.mark_record_dirty(&key.table, &key.id);
+                changed.insert(key);
             }
         }
-        changed.insert(key);
-        true
+        removed_any
     }
 
     /// Clears all optimistic overlays while leaving server-committed tables completely intact.
     pub fn clear_overlays(&mut self) {
-        let changed: BTreeSet<RecordKey> = self.overlays_by_record.keys().cloned().collect();
-        self.overlays_by_record.clear();
-        self.overlay_record_by_id.clear();
+        let mut changed = BTreeSet::new();
+        let all_targets: Vec<OverlayTargets> = self
+            .overlay_index
+            .values()
+            .map(|t| match t {
+                OverlayTargets::One(k) => OverlayTargets::One(k.clone()),
+                OverlayTargets::Many(v) => OverlayTargets::Many(v.clone()),
+            })
+            .collect();
+        self.overlay_index.clear();
+        self.total_overlays = 0;
+
+        for target in all_targets {
+            let keys: Vec<RecordKey> = match target {
+                OverlayTargets::One(k) => vec![k],
+                OverlayTargets::Many(v) => v,
+            };
+            for key in keys {
+                let mut remove_cell = false;
+                if let Some(tbl) = self.tables.get_mut(&key.table)
+                    && let Some(cell) = tbl.records.get_mut(&key.id)
+                {
+                    cell.overlays.clear();
+                    if cell.is_empty() {
+                        remove_cell = true;
+                    } else {
+                        let _ = cell.prepare_recompute_job(&key.table, &key.id);
+                    }
+                }
+                if remove_cell && let Some(tbl) = self.tables.get_mut(&key.table) {
+                    tbl.records.remove(&key.id);
+                }
+                self.mark_record_dirty(&key.table, &key.id);
+                changed.insert(key);
+            }
+        }
         self.notify_changed(&changed);
     }
 
-    /// Atomically rewrites `tmp_id` -> `server_id` across server tables, foreign-key refs,
-    /// deletion watermarks, stable subscription handles, and indexed overlays, notifying each
-    /// affected subscriber once.
+    /// Atomically rewrites `tmp_id` -> `server_id` across server tables (both relational fields
+    /// and typed [`super::Entity`] payloads), foreign-key refs, deletion watermarks, stable
+    /// subscription handles, and indexed overlays, recording a [`TempIdPromotion`] and notifying
+    /// each affected subscriber once.
     pub fn rewrite_temp_id(&mut self, table: &str, tmp_id: &EntityId, server_id: &EntityId) {
         let mut changed = BTreeSet::new();
-        self.rewrite_temp_id_inner(table, tmp_id, server_id, &mut changed);
+        let mut jobs = Vec::new();
+        self.rewrite_temp_id_inner(table, tmp_id, server_id, &mut changed, &mut jobs);
+        self.apply_recompute_jobs_inline(jobs);
         self.notify_changed(&changed);
     }
 
-    pub(super) fn rewrite_temp_id_inner(
+    pub(crate) fn rewrite_temp_id_inner(
         &mut self,
         table: &str,
         tmp_id: &EntityId,
         server_id: &EntityId,
         changed: &mut BTreeSet<RecordKey>,
+        jobs: &mut Vec<EntityRecomputeJob>,
     ) {
         if tmp_id == server_id {
             return;
@@ -177,26 +310,117 @@ impl EntityCache {
             changed.insert(new_key.clone());
         }
 
-        if let Some(tbl) = self.server_tables.get_mut(table)
-            && let Some(mut row) = tbl.remove(tmp_id)
+        // Release cached typed list references first so uniquely owned `Shared<E>` values can
+        // mutate in place during FK rewriting.
+        for tbl in self.tables.values_mut() {
+            tbl.cached_typed_list = None;
+        }
+
+        let mut dirty_list: Vec<(String, EntityId)> = Vec::new();
+
+        // 1. Move primary cell in `table` from `tmp_id` -> `server_id`.
+        if let Some(tbl) = self.tables.get_mut(table)
+            && let Some(mut moved_cell) = tbl.records.remove(tmp_id)
         {
-            row.id = server_id.clone();
-            tbl.insert(server_id.clone(), row);
+            if let Some(srv) = moved_cell.server.as_mut() {
+                match &mut srv.payload {
+                    RowPayload::Fields(row) => {
+                        row.id = server_id.clone();
+                    }
+                    RowPayload::Typed(tv) => {
+                        let _ = tv.rewrite_temp_id(tmp_id, server_id);
+                    }
+                }
+            }
+            for ov in &mut moved_cell.overlays {
+                if let StoredOverlay::Field(f) = ov {
+                    f.id = server_id.clone();
+                }
+                if let Some(target) = self.overlay_index.get_mut(&ov.mutation_id()) {
+                    target.replace_key(&old_key, &new_key);
+                }
+            }
+            if let Some(existing) = tbl.records.get_mut(server_id) {
+                if moved_cell.server.is_some() && existing.server.is_none() {
+                    existing.server = moved_cell.server;
+                }
+                existing.overlays.extend(moved_cell.overlays);
+                existing.materialized_typed = None;
+            } else {
+                moved_cell.materialized_typed = None;
+                tbl.records.insert(server_id.clone(), moved_cell);
+            }
+            if let Some(cell) = tbl.records.get_mut(server_id)
+                && let Some(job) = cell.prepare_recompute_job(table, server_id)
+            {
+                jobs.push(job);
+            }
+            dirty_list.push((table.to_owned(), server_id.clone()));
             changed.insert(new_key.clone());
         }
-        for (tbl_name, tbl) in &mut self.server_tables {
-            for (row_id, row) in tbl.iter_mut() {
+
+        // 2. Rewrite foreign-key references across ALL tables (server rows + overlays).
+        for (tbl_name, tbl) in &mut self.tables {
+            for (row_id, cell) in &mut tbl.records {
                 let mut touched = false;
-                for val in row.fields.values_mut() {
-                    if val.rewrite_temp_id(tmp_id, server_id) {
-                        touched = true;
+                if let Some(srv) = cell.server.as_mut() {
+                    match &mut srv.payload {
+                        RowPayload::Fields(row) => {
+                            for val in row.fields.values_mut() {
+                                if val.rewrite_temp_id(tmp_id, server_id) {
+                                    touched = true;
+                                }
+                            }
+                        }
+                        RowPayload::Typed(tv) => {
+                            if tv.rewrite_temp_id(tmp_id, server_id) {
+                                touched = true;
+                            }
+                        }
+                    }
+                }
+                for ov in &mut cell.overlays {
+                    match ov {
+                        StoredOverlay::Field(f) => match &mut f.kind {
+                            OverlayKind::Insert(fields) => {
+                                for val in fields.values_mut() {
+                                    if val.rewrite_temp_id(tmp_id, server_id) {
+                                        touched = true;
+                                    }
+                                }
+                            }
+                            OverlayKind::Patch(patch) => {
+                                for op in patch.values_mut() {
+                                    if op.rewrite_temp_id(tmp_id, server_id) {
+                                        touched = true;
+                                    }
+                                }
+                            }
+                            OverlayKind::Delete => {}
+                        },
+                        StoredOverlay::Typed {
+                            kind: TypedOverlayKind::Insert(tv),
+                            ..
+                        } => {
+                            if tv.rewrite_temp_id(tmp_id, server_id) {
+                                touched = true;
+                            }
+                        }
+                        StoredOverlay::Typed { .. } => {}
                     }
                 }
                 if touched {
+                    cell.materialized_typed = None;
+                    if let Some(job) = cell.prepare_recompute_job(tbl_name, row_id) {
+                        jobs.push(job);
+                    }
+                    dirty_list.push((tbl_name.clone(), row_id.clone()));
                     changed.insert(RecordKey::new(tbl_name.clone(), row_id.clone()));
                 }
             }
         }
+
+        // 3. Migrate deletion watermarks & stable record subscriptions.
         if let Some(del_seq) = self.deletion_watermarks.remove(&old_key) {
             self.deletion_watermarks
                 .entry(new_key.clone())
@@ -215,94 +439,33 @@ impl EntityCache {
                 .extend(moved_subs);
             changed.insert(new_key.clone());
         }
-        if let Some(mut moved) = self.overlays_by_record.remove(&old_key) {
-            for overlay in &mut moved {
-                overlay.id = server_id.clone();
-                self.overlay_record_by_id
-                    .insert(overlay.mutation_id, new_key.clone());
-            }
-            self.overlays_by_record
-                .entry(new_key.clone())
-                .or_default()
-                .extend(moved);
-            changed.insert(new_key);
+
+        // 4. Mark all dirtied records/tables and emit TempIdPromotion event.
+        for (tbl_name, rid) in dirty_list {
+            self.mark_record_dirty(&tbl_name, &rid);
         }
-        for (rec_key, list) in &mut self.overlays_by_record {
-            let mut touched = false;
-            for overlay in list {
-                match &mut overlay.kind {
-                    OverlayKind::Insert(fields) => {
-                        for val in fields.values_mut() {
-                            if val.rewrite_temp_id(tmp_id, server_id) {
-                                touched = true;
-                            }
-                        }
-                    }
-                    OverlayKind::Patch(patch) => {
-                        for op in patch.values_mut() {
-                            if op.rewrite_temp_id(tmp_id, server_id) {
-                                touched = true;
-                            }
-                        }
-                    }
-                    OverlayKind::Delete => {}
-                }
-            }
-            if touched {
-                changed.insert(rec_key.clone());
-            }
-        }
+        self.pending_temp_promotions.push(TempIdPromotion {
+            table: table.to_owned(),
+            tmp_id: tmp_id.clone(),
+            server_id: server_id.clone(),
+        });
     }
 
-    /// Computes the effective visible row for `(table, id)` by folding indexed overlays in FIFO order.
+    /// Computes the effective visible relational row for `(table, id)` by folding field overlays
+    /// in FIFO order.
     pub fn effective_row(&self, table: &str, id: &EntityId) -> Option<EntityRow> {
-        let mut current: Option<EntityRow> = self
-            .server_tables
-            .get(table)
-            .and_then(|tbl| tbl.get(id))
-            .cloned();
-
-        let key = RecordKey::new(table.to_owned(), id.clone());
-        if let Some(list) = self.overlays_by_record.get(&key) {
-            for overlay in list {
-                match &overlay.kind {
-                    OverlayKind::Insert(fields) => {
-                        let version = current.as_ref().map_or(0, |r| r.version);
-                        current = Some(EntityRow::new(id.clone(), fields.clone(), version));
-                    }
-                    OverlayKind::Patch(patch) => {
-                        if let Some(ref mut row) = current
-                            && !row.deleted
-                        {
-                            apply_field_patch(&mut row.fields, patch);
-                        }
-                    }
-                    OverlayKind::Delete => {
-                        let version = current.as_ref().map_or(0, |r| r.version);
-                        current = Some(EntityRow::tombstone(id.clone(), version));
-                    }
-                }
-            }
-        }
-
-        current.filter(|r| !r.deleted)
+        self.tables.get(table)?.records.get(id)?.effective_row(id)
     }
 
-    /// Returns all live effective rows in `table` in deterministic [`EntityId`] order.
+    /// Returns all live effective relational rows in `table` in deterministic [`EntityId`] order
+    /// in O(records in `table`) time.
     pub fn effective_table(&self, table: &str) -> Vec<EntityRow> {
-        let mut ids: BTreeSet<EntityId> = BTreeSet::new();
-        if let Some(tbl) = self.server_tables.get(table) {
-            for id in tbl.keys() {
-                ids.insert(id.clone());
-            }
-        }
-        for key in self.overlays_by_record.keys() {
-            if key.table == table {
-                ids.insert(key.id.clone());
-            }
-        }
-        ids.into_iter()
-            .filter_map(|id| self.effective_row(table, &id))
+        let Some(tbl) = self.tables.get(table) else {
+            return Vec::new();
+        };
+        tbl.records
+            .iter()
+            .filter_map(|(id, cell)| cell.effective_row(id))
             .collect()
     }
 
@@ -313,7 +476,11 @@ impl EntityCache {
     }
 
     /// Returns `true` when `key` has one or more active optimistic overlays (zero allocations).
+    #[inline]
     pub fn has_pending_overlay(&self, key: &RecordKey) -> bool {
-        self.overlays_by_record.contains_key(key)
+        self.tables
+            .get(&key.table)
+            .and_then(|t| t.records.get(&key.id))
+            .is_some_and(|c| !c.overlays.is_empty())
     }
 }

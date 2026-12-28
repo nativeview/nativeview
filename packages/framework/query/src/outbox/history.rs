@@ -147,7 +147,7 @@ impl MutationQueue {
         keys.into_iter().collect()
     }
 
-    pub(super) fn rewrite_temp_id_in_queue_only(
+    pub(crate) fn rewrite_temp_id_in_queue_only(
         &mut self,
         table: &str,
         tmp_id: &EntityId,

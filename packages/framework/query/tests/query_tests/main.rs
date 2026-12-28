@@ -5,11 +5,15 @@
 mod adversarial;
 mod cache;
 mod clear_and_enabled;
+mod entity_store;
 mod infinite_entity_outbox;
+mod optimistic_and_auth;
+mod outbox_flusher;
 mod persist_sync;
 #[cfg(nv_workspace_snippets)]
 #[path = "../../../../../examples/nativeview-docs-site/snippets/query.rs"]
 mod quickstart_snippet;
+mod realtime_bridge;
 mod regression;
 mod ssr_stream;
 mod stream_pending;

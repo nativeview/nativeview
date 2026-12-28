@@ -113,6 +113,7 @@ pub(super) fn empty_snapshot<T, E>() -> QuerySnapshot<T, E> {
         invalidation_version: 0,
         completed_seq: 0,
         completed_invalidation_version: 0,
+        optimistic_count: 0,
     }
 }
 

@@ -1,85 +1,215 @@
-//! Normalized relational entity cache ([`EntityCache`]) with per-record indexed non-mutating
-//! optimistic overlay patches, per-table/multi-table atomic `SnapshotStamp` watermarks,
-//! durable deletion watermarks surviving tombstone GC, stable [`EntitySubId`] subscription
-//! handles with single-notification-per-transaction fanout, and atomic `tmp:` -> server ID
-//! foreign-key rewriting.
+//! Normalized relational and typed entity cache ([`EntityCache`]) and thread-safe [`EntityStore`]
+//! with per-table [`TableState`] storage, zero-allocation warm typed reads, non-mutating
+//! optimistic overlay patches, atomic `SnapshotStamp` watermarks, durable deletion watermarks
+//! surviving tombstone GC, record- and table-level subscriptions, and atomic `tmp:` -> server ID
+//! promotion.
 
 mod overlay;
+mod queue;
+mod snapshot;
+pub mod store;
+pub mod table;
+pub mod tx;
 pub mod types;
 pub mod value;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::types::MutationId;
+use crate::types::{MutationId, Shared};
 
+pub use self::store::EntityStore;
+pub use self::table::{
+    EntityDirtyBatch, EntityRecordStatus, TableChangeCallback, TableSubId, TempIdPromotion,
+};
+pub use self::tx::{EntityOptimisticHandle, EntityOptimisticTx};
 pub use self::types::{
     advance_mutation_id_floor, apply_field_patch, next_mutation_id, EntityChangeCallback,
     EntityRow, EntitySubId, OptimisticOverlay, OverlayKind, RealtimeRowPatch, SnapshotStamp,
     TableSnapshotBatch,
 };
 pub use self::value::{
-    decode_field_map, decode_field_patch, encode_field_map, encode_field_patch, EntityId,
+    decode_field_map, decode_field_patch, encode_field_map, encode_field_patch, Entity, EntityId,
     EntityRecord, EntityValue, FieldMap, FieldOp, FieldPatch, RecordKey, MAX_ENTITY_VALUE_DEPTH,
     TEMP_ID_PREFIX,
 };
 
-struct SubEntry {
-    key: RecordKey,
-    on_change: Option<EntityChangeCallback>,
+use self::table::{fold_entity_recompute_job, EntityRecomputeJob, TableState};
+
+pub(super) struct SubEntry {
+    pub(super) key: RecordKey,
+    pub(super) on_change: Option<EntityChangeCallback>,
 }
 
-/// Normalized relational entity store keeping server-committed truth strictly separated from
-/// per-record indexed optimistic overlays, with durable deletion watermarks and single-notify
-/// per-transaction subscription handles.
+pub(super) struct TableSubEntry {
+    pub(super) table: String,
+    pub(super) on_change: Option<TableChangeCallback>,
+}
+
+pub(super) enum OverlayTargets {
+    One(RecordKey),
+    Many(Vec<RecordKey>),
+}
+
+impl OverlayTargets {
+    pub(super) fn push_unique(&mut self, key: RecordKey) {
+        match self {
+            Self::One(existing) => {
+                if *existing != key {
+                    let prev = existing.clone();
+                    *self = Self::Many(vec![prev, key]);
+                }
+            }
+            Self::Many(list) => {
+                if !list.contains(&key) {
+                    list.push(key);
+                }
+            }
+        }
+    }
+
+    pub(super) fn replace_key(&mut self, old: &RecordKey, new: &RecordKey) {
+        match self {
+            Self::One(existing) => {
+                if existing == old {
+                    *existing = new.clone();
+                }
+            }
+            Self::Many(list) => {
+                let mut has_new = false;
+                for k in list.iter_mut() {
+                    if k == old {
+                        *k = new.clone();
+                    }
+                    if k == new {
+                        has_new = true;
+                    }
+                }
+                if has_new {
+                    let mut deduped = Vec::with_capacity(list.len());
+                    for k in list.drain(..) {
+                        if !deduped.contains(&k) {
+                            deduped.push(k);
+                        }
+                    }
+                    *list = deduped;
+                }
+            }
+        }
+    }
+}
+
+/// Deferred record and table subscriber notifications drained out of [`EntityStore`]'s lock
+/// so user callbacks always execute strictly outside the lock.
+#[derive(Default)]
+pub(crate) struct PendingNotifications {
+    record_cbs: Vec<(EntityChangeCallback, RecordKey)>,
+    table_cbs: Vec<(TableChangeCallback, String)>,
+}
+
+impl PendingNotifications {
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.record_cbs.is_empty() && self.table_cbs.is_empty()
+    }
+
+    pub(crate) fn fire(self) {
+        for (cb, key) in self.record_cbs {
+            cb(&key);
+        }
+        for (cb, table) in self.table_cbs {
+            cb(&table);
+        }
+    }
+}
+
+/// Unified relational & typed entity cache keeping server-committed truth strictly separated
+/// from per-record optimistic overlays, with durable deletion watermarks, zero-alloc warm typed
+/// reads, record/table subscriptions, and single-notify per-transaction fanout.
 #[derive(Default)]
 pub struct EntityCache {
-    server_tables: BTreeMap<String, BTreeMap<EntityId, EntityRow>>,
-    table_watermarks: BTreeMap<String, u64>,
+    pub(super) tables: BTreeMap<String, TableState>,
     /// Durable per-record deletion watermarks retained even after physical tombstone GC so older
     /// realtime upserts can never resurrect a deleted row.
-    deletion_watermarks: BTreeMap<RecordKey, u64>,
-    overlays_by_record: BTreeMap<RecordKey, Vec<OptimisticOverlay>>,
-    overlay_record_by_id: BTreeMap<MutationId, RecordKey>,
+    pub(super) deletion_watermarks: BTreeMap<RecordKey, u64>,
+    pub(super) overlay_index: BTreeMap<MutationId, OverlayTargets>,
+    pub(super) total_overlays: usize,
     next_sub_id: u64,
-    subs_by_id: BTreeMap<EntitySubId, SubEntry>,
-    subs_by_record: BTreeMap<RecordKey, Vec<EntitySubId>>,
-    snapshot_stamp: SnapshotStamp,
+    pub(super) subs_by_id: BTreeMap<EntitySubId, SubEntry>,
+    pub(super) subs_by_record: BTreeMap<RecordKey, Vec<EntitySubId>>,
+    next_table_sub_id: u64,
+    pub(super) table_subs_by_id: BTreeMap<TableSubId, TableSubEntry>,
+    pub(super) table_subs_by_name: BTreeMap<String, Vec<TableSubId>>,
+    pub(super) dirty_records: Vec<(String, EntityId)>,
+    pub(super) dirty_tables: Vec<String>,
+    pub(super) pending_temp_promotions: Vec<TempIdPromotion>,
+    pub(super) defer_notifications: bool,
+    pub(super) deferred: PendingNotifications,
+    pub(super) snapshot_stamp: SnapshotStamp,
 }
 
 impl core::fmt::Debug for EntityCache {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("EntityCache")
-            .field("tables", &self.server_tables.len())
-            .field("overlays", &self.overlay_record_by_id.len())
+            .field("tables", &self.tables.len())
+            .field("overlays", &self.total_overlays)
             .field("subscriptions", &self.subs_by_id.len())
+            .field("table_subscriptions", &self.table_subs_by_id.len())
             .field("snapshot_stamp", &self.snapshot_stamp)
             .finish()
     }
 }
 
 impl EntityCache {
-    /// Creates an empty relational entity cache at [`SnapshotStamp::default`].
+    /// Creates an empty entity cache at [`SnapshotStamp::default`].
     pub fn new() -> Self {
         Self::default()
     }
 
+    pub(crate) fn new_deferred() -> Self {
+        Self {
+            defer_notifications: true,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn take_deferred_notifications(&mut self) -> PendingNotifications {
+        core::mem::take(&mut self.deferred)
+    }
+
+    pub(crate) fn has_dirty(&self) -> bool {
+        !self.dirty_records.is_empty()
+            || !self.dirty_tables.is_empty()
+            || !self.pending_temp_promotions.is_empty()
+    }
+
     /// Drops every cached server table, table watermark, durable deletion watermark, and
     /// optimistic overlay, resetting [`Self::snapshot_stamp`] to default while keeping active
-    /// record subscriptions registered and notifying each subscribed record once.
-    ///
-    /// On account sign-out / user switch, call this alongside [`crate::QueryClient::clear`] and
-    /// [`crate::MutationQueue::clear`] (or [`crate::MutationQueue::clear_persisted`]).
+    /// record and table subscriptions registered and notifying each subscriber once.
     pub fn clear(&mut self) {
-        self.server_tables.clear();
-        self.table_watermarks.clear();
-        self.deletion_watermarks.clear();
-        self.overlays_by_record.clear();
-        self.overlay_record_by_id.clear();
-        self.snapshot_stamp = SnapshotStamp::default();
-        if !self.subs_by_record.is_empty() {
-            let changed: BTreeSet<RecordKey> = self.subs_by_record.keys().cloned().collect();
-            self.notify_changed(&changed);
+        let mut changed: BTreeSet<RecordKey> = self.subs_by_record.keys().cloned().collect();
+        let mut changed_tables: BTreeSet<String> =
+            self.table_subs_by_name.keys().cloned().collect();
+        for (tbl_name, tbl) in &self.tables {
+            changed_tables.insert(tbl_name.clone());
+            for id in tbl.records.keys() {
+                changed.insert(RecordKey::new(tbl_name.clone(), id.clone()));
+            }
         }
+        self.tables.clear();
+        self.deletion_watermarks.clear();
+        self.overlay_index.clear();
+        self.total_overlays = 0;
+        self.pending_temp_promotions.clear();
+        self.snapshot_stamp = SnapshotStamp::default();
+        self.dirty_records.clear();
+        self.dirty_tables.clear();
+        for key in &changed {
+            self.dirty_records.push((key.table.clone(), key.id.clone()));
+        }
+        for tbl in &changed_tables {
+            self.dirty_tables.push(tbl.clone());
+        }
+        self.notify_changed_with_tables(&changed, &changed_tables);
     }
 
     /// Returns the highest server [`SnapshotStamp`] applied across all tables.
@@ -88,10 +218,25 @@ impl EntityCache {
         self.snapshot_stamp
     }
 
-    /// Returns the last snapshot sequence watermark applied to `table`.
+    /// Returns the last snapshot sequence watermark applied to `table` (zero allocations).
     #[inline]
     pub fn table_watermark(&self, table: &str) -> u64 {
-        self.table_watermarks.get(table).copied().unwrap_or(0)
+        self.tables.get(table).map_or(0, |t| t.watermark)
+    }
+
+    /// Returns the monotonic version of `(table, id)` (`0` if absent; zero allocations).
+    #[inline]
+    pub fn record_version(&self, table: &str, id: &str) -> u32 {
+        self.tables
+            .get(table)
+            .and_then(|t| t.records.get(id))
+            .map_or(0, |c| c.record_version)
+    }
+
+    /// Returns the monotonic version of `table` (`0` if absent; zero allocations).
+    #[inline]
+    pub fn table_version(&self, table: &str) -> u32 {
+        self.tables.get(table).map_or(0, |t| t.table_version)
     }
 
     /// Returns the durable deletion watermark for `key`, if any (survives physical tombstone GC).
@@ -102,8 +247,48 @@ impl EntityCache {
 
     /// Returns the total number of active optimistic overlays (zero allocations).
     #[inline]
-    pub fn overlay_count(&self) -> usize {
-        self.overlay_record_by_id.len()
+    pub const fn overlay_count(&self) -> usize {
+        self.total_overlays
+    }
+
+    /// Returns zero-allocation overlay status for `(table, id)`.
+    #[inline]
+    pub fn record_overlay_status(&self, table: &str, id: &str) -> EntityRecordStatus {
+        match self.tables.get(table).and_then(|t| t.records.get(id)) {
+            Some(cell) => cell.overlay_status(id),
+            None => EntityRecordStatus {
+                is_temp: id.starts_with(TEMP_ID_PREFIX),
+                ..EntityRecordStatus::default()
+            },
+        }
+    }
+
+    /// Drains all coalesced dirty record versions, dirty table versions, and `tmp:` promotions
+    /// since the last drain into `out` (zero heap allocations in steady state when reusing `out`).
+    pub fn drain_dirty(&mut self, out: &mut EntityDirtyBatch) {
+        out.clear();
+        for (table, id) in self.dirty_records.drain(..) {
+            let ver = if let Some(tbl) = self.tables.get_mut(&table)
+                && let Some(cell) = tbl.records.get_mut(&id)
+            {
+                cell.dirty = false;
+                cell.record_version
+            } else {
+                0
+            };
+            out.dirty_records.push((table, id, ver));
+        }
+        for table in self.dirty_tables.drain(..) {
+            let ver = if let Some(tbl) = self.tables.get_mut(&table) {
+                tbl.dirty = false;
+                tbl.table_version
+            } else {
+                0
+            };
+            out.dirty_tables.push((table, ver));
+        }
+        out.temp_promotions
+            .append(&mut self.pending_temp_promotions);
     }
 
     /// Subscribes to `key` with an optional change callback, returning a stable [`EntitySubId`]
@@ -138,6 +323,45 @@ impl EntityCache {
         true
     }
 
+    /// Subscribes to all changes in `table` with an optional change callback, returning a stable
+    /// [`TableSubId`].
+    pub fn subscribe_table(
+        &mut self,
+        table: impl Into<String>,
+        on_change: Option<TableChangeCallback>,
+    ) -> TableSubId {
+        let table = table.into();
+        self.next_table_sub_id = self.next_table_sub_id.wrapping_add(1).max(1);
+        let sub_id = TableSubId(self.next_table_sub_id);
+        self.table_subs_by_name
+            .entry(table.clone())
+            .or_default()
+            .push(sub_id);
+        self.table_subs_by_id
+            .insert(sub_id, TableSubEntry { table, on_change });
+        sub_id
+    }
+
+    /// Unsubscribes table subscription `sub_id`. Returns `true` if the handle was active.
+    pub fn unsubscribe_table(&mut self, sub_id: TableSubId) -> bool {
+        let Some(entry) = self.table_subs_by_id.remove(&sub_id) else {
+            return false;
+        };
+        if let Some(list) = self.table_subs_by_name.get_mut(&entry.table) {
+            list.retain(|id| *id != sub_id);
+            if list.is_empty() {
+                self.table_subs_by_name.remove(&entry.table);
+            }
+        }
+        true
+    }
+
+    /// Returns the active subscriber count for `table` (zero allocations).
+    #[inline]
+    pub fn table_subscriber_count(&self, table: &str) -> usize {
+        self.table_subs_by_name.get(table).map_or(0, Vec::len)
+    }
+
     /// Returns the active subscriber count for `key` (zero allocations).
     #[inline]
     pub fn subscriber_count(&self, key: &RecordKey) -> usize {
@@ -150,390 +374,101 @@ impl EntityCache {
         self.subs_by_id.len()
     }
 
-    pub(super) fn notify_changed(&self, changed: &BTreeSet<RecordKey>) {
-        if self.subs_by_id.is_empty() || changed.is_empty() {
+    pub(super) fn mark_record_dirty(&mut self, table: &str, id: &EntityId) {
+        if let Some(tbl) = self.tables.get_mut(table) {
+            tbl.bump_version();
+            if !tbl.dirty {
+                tbl.dirty = true;
+                self.dirty_tables.push(table.to_owned());
+            }
+            if let Some(cell) = tbl.records.get_mut(id) {
+                cell.bump_version();
+                if !cell.dirty {
+                    cell.dirty = true;
+                    self.dirty_records.push((table.to_owned(), id.clone()));
+                }
+            } else {
+                self.dirty_records.push((table.to_owned(), id.clone()));
+            }
+        }
+    }
+
+    pub(super) fn notify_changed(&mut self, changed: &BTreeSet<RecordKey>) {
+        if changed.is_empty() {
             return;
         }
-        let mut notified_subs = BTreeSet::new();
-        for key in changed {
-            if let Some(sub_ids) = self.subs_by_record.get(key) {
-                for &sub_id in sub_ids {
-                    if notified_subs.insert(sub_id)
-                        && let Some(cb) = self.subs_by_id.get(&sub_id).and_then(|e| e.on_change.as_ref())
-                    {
-                        cb(key);
+        let tables: BTreeSet<String> = changed.iter().map(|k| k.table.clone()).collect();
+        self.notify_changed_with_tables(changed, &tables);
+    }
+
+    fn notify_changed_with_tables(
+        &mut self,
+        changed: &BTreeSet<RecordKey>,
+        changed_tables: &BTreeSet<String>,
+    ) {
+        if self.subs_by_id.is_empty() && self.table_subs_by_id.is_empty() {
+            return;
+        }
+        let mut batch = PendingNotifications::default();
+        if !self.subs_by_id.is_empty() && !changed.is_empty() {
+            let mut notified_subs = BTreeSet::new();
+            for key in changed {
+                if let Some(sub_ids) = self.subs_by_record.get(key) {
+                    for &sub_id in sub_ids {
+                        if notified_subs.insert(sub_id)
+                            && let Some(cb) =
+                                self.subs_by_id.get(&sub_id).and_then(|e| e.on_change.as_ref())
+                        {
+                            batch.record_cbs.push((Shared::clone(cb), key.clone()));
+                        }
                     }
                 }
             }
         }
-    }
-
-    pub(super) fn notify_one(&self, key: &RecordKey) {
-        if let Some(sub_ids) = self.subs_by_record.get(key) {
-            for &sub_id in sub_ids {
-                if let Some(cb) = self.subs_by_id.get(&sub_id).and_then(|e| e.on_change.as_ref()) {
-                    cb(key);
-                }
-            }
-        }
-    }
-
-    /// Garbage-collects unsubscribed server rows and physical tombstones at `version <= max_seq`
-    /// while **preserving `deletion_watermarks`** so older realtime upserts can never resurrect a
-    /// deleted row. Returns evicted physical row count.
-    pub fn gc_unreferenced(&mut self, max_tombstone_seq: u64) -> usize {
-        let mut evicted = 0usize;
-        for (table, tbl) in &mut self.server_tables {
-            let mut to_remove = Vec::new();
-            for (id, row) in tbl.iter() {
-                let key = RecordKey::new(table.clone(), id.clone());
-                if self.subs_by_record.contains_key(&key)
-                    || self.overlays_by_record.contains_key(&key)
-                {
-                    continue;
-                }
-                if row.deleted {
-                    if row.version <= max_tombstone_seq {
-                        self.deletion_watermarks
-                            .entry(key)
-                            .and_modify(|w| *w = (*w).max(row.version))
-                            .or_insert(row.version);
-                        to_remove.push(id.clone());
+        if !self.table_subs_by_id.is_empty() && !changed_tables.is_empty() {
+            let mut notified_tbl_subs = BTreeSet::new();
+            for table in changed_tables {
+                if let Some(sub_ids) = self.table_subs_by_name.get(table) {
+                    for &sub_id in sub_ids {
+                        if notified_tbl_subs.insert(sub_id)
+                            && let Some(cb) = self
+                                .table_subs_by_id
+                                .get(&sub_id)
+                                .and_then(|e| e.on_change.as_ref())
+                        {
+                            batch.table_cbs.push((Shared::clone(cb), table.clone()));
+                        }
                     }
-                } else {
-                    to_remove.push(id.clone());
                 }
             }
-            for id in to_remove {
-                tbl.remove(&id);
-                evicted += 1;
-            }
         }
-        evicted
+        if batch.is_empty() {
+            return;
+        }
+        if self.defer_notifications {
+            self.deferred.record_cbs.extend(batch.record_cbs);
+            self.deferred.table_cbs.extend(batch.table_cbs);
+        } else {
+            batch.fire();
+        }
     }
 
-    /// Applies multiple table snapshots atomically at `stamp`, notifying each affected subscriber
-    /// at most once at transaction end. Returns the number of tables applied.
-    pub fn apply_multi_table_snapshot(
-        &mut self,
-        batches: Vec<TableSnapshotBatch>,
-        stamp: SnapshotStamp,
-    ) -> usize {
-        let mut applied = 0usize;
-        let mut changed = BTreeSet::new();
-        for batch in batches {
-            if self.apply_table_snapshot_inner(
-                batch.table,
-                batch.rows,
-                stamp,
-                batch.replace_table,
-                &mut changed,
-            ) {
-                applied += 1;
-            }
-        }
-        self.notify_changed(&changed);
-        applied
+    pub(super) fn notify_one(&mut self, key: &RecordKey) {
+        let mut set = BTreeSet::new();
+        set.insert(key.clone());
+        self.notify_changed(&set);
     }
 
-    /// Applies a server snapshot for `table` if `stamp.sequence` is newer than `table`'s watermark.
-    pub fn apply_table_snapshot(
-        &mut self,
-        table: impl Into<String>,
-        rows: impl IntoIterator<Item = EntityRow>,
-        stamp: SnapshotStamp,
-        replace_table: bool,
-    ) -> bool {
-        let mut changed = BTreeSet::new();
-        let ok = self.apply_table_snapshot_inner(
-            table.into(),
-            rows,
-            stamp,
-            replace_table,
-            &mut changed,
-        );
-        self.notify_changed(&changed);
-        ok
-    }
-
-    fn apply_table_snapshot_inner(
-        &mut self,
-        table: String,
-        rows: impl IntoIterator<Item = EntityRow>,
-        stamp: SnapshotStamp,
-        replace_table: bool,
-        changed: &mut BTreeSet<RecordKey>,
-    ) -> bool {
-        let watermark = self.table_watermark(&table);
-        if stamp.sequence > 0 && stamp.sequence <= watermark {
-            return false;
-        }
-        let tbl = self.server_tables.entry(table.clone()).or_default();
-        let mut seen_ids = BTreeSet::new();
-        for mut row in rows {
-            if row.version == 0 {
-                row.version = stamp.sequence;
-            }
-            let key = RecordKey::new(table.clone(), row.id.clone());
-            if let Some(&del_seq) = self.deletion_watermarks.get(&key)
-                && row.version <= del_seq
+    pub(super) fn apply_recompute_jobs_inline(&mut self, jobs: Vec<EntityRecomputeJob>) {
+        for job in jobs {
+            let result = fold_entity_recompute_job(&job);
+            if let Some(tbl) = self.tables.get_mut(&job.key.table)
+                && let Some(cell) = tbl.records.get_mut(&job.key.id)
+                && cell.optimistic_rev == job.rev
             {
-                continue;
-            }
-            seen_ids.insert(row.id.clone());
-            let accept = tbl
-                .get(&row.id)
-                .is_none_or(|existing| row.version >= existing.version);
-            if accept {
-                if row.deleted {
-                    self.deletion_watermarks
-                        .entry(key.clone())
-                        .and_modify(|w| *w = (*w).max(row.version))
-                        .or_insert(row.version);
-                }
-                tbl.insert(row.id.clone(), row);
-                changed.insert(key);
+                cell.materialized_typed = result;
+                self.mark_record_dirty(&job.key.table, &job.key.id);
             }
         }
-        if replace_table {
-            for (id, row) in tbl.iter_mut() {
-                if !seen_ids.contains(id) && row.version <= stamp.sequence {
-                    row.fields.clear();
-                    row.deleted = true;
-                    row.version = row.version.max(stamp.sequence);
-                    let key = RecordKey::new(table.clone(), id.clone());
-                    self.deletion_watermarks
-                        .entry(key.clone())
-                        .and_modify(|w| *w = (*w).max(row.version))
-                        .or_insert(row.version);
-                    changed.insert(key);
-                }
-            }
-        }
-        if stamp.sequence > watermark {
-            self.table_watermarks.insert(table, stamp.sequence);
-        }
-        if stamp.sequence > self.snapshot_stamp.sequence {
-            self.snapshot_stamp = stamp;
-        }
-        true
-    }
-
-    /// Applies an incoming realtime server row event to server truth without mutating overlays.
-    ///
-    /// Rejects stale events (`sequence <= existing.version` OR `sequence <= deletion_watermark`),
-    /// and rejects sparse `Patch` events targeting missing or tombstoned rows.
-    pub fn apply_realtime_patch(&mut self, event: RealtimeRowPatch) -> bool {
-        match event {
-            RealtimeRowPatch::Upsert {
-                table,
-                id,
-                fields,
-                sequence,
-            } => {
-                let key = RecordKey::new(table.clone(), id.clone());
-                if sequence > 0
-                    && self
-                        .deletion_watermarks
-                        .get(&key)
-                        .is_some_and(|&del| sequence <= del)
-                {
-                    return false;
-                }
-                let tbl = self.server_tables.entry(table).or_default();
-                if tbl
-                    .get(&id)
-                    .is_some_and(|existing| sequence > 0 && sequence <= existing.version)
-                {
-                    return false;
-                }
-                tbl.insert(id.clone(), EntityRow::new(id, fields, sequence));
-                if sequence > self.snapshot_stamp.sequence {
-                    self.snapshot_stamp.sequence = sequence;
-                }
-                self.notify_one(&key);
-                true
-            }
-            RealtimeRowPatch::Patch {
-                table,
-                id,
-                patch,
-                sequence,
-            } => {
-                let key = RecordKey::new(table.clone(), id.clone());
-                if sequence > 0
-                    && self
-                        .deletion_watermarks
-                        .get(&key)
-                        .is_some_and(|&del| sequence <= del)
-                {
-                    return false;
-                }
-                let Some(row) = self
-                    .server_tables
-                    .get_mut(&table)
-                    .and_then(|tbl| tbl.get_mut(&id))
-                else {
-                    return false;
-                };
-                if row.deleted || (sequence > 0 && sequence <= row.version) {
-                    return false;
-                }
-                apply_field_patch(&mut row.fields, &patch);
-                row.version = row.version.max(sequence);
-                if sequence > self.snapshot_stamp.sequence {
-                    self.snapshot_stamp.sequence = sequence;
-                }
-                self.notify_one(&key);
-                true
-            }
-            RealtimeRowPatch::Delete {
-                table,
-                id,
-                sequence,
-            } => {
-                let key = RecordKey::new(table.clone(), id.clone());
-                if sequence > 0
-                    && self
-                        .deletion_watermarks
-                        .get(&key)
-                        .is_some_and(|&del| sequence <= del)
-                {
-                    return false;
-                }
-                let tbl = self.server_tables.entry(table).or_default();
-                if tbl
-                    .get(&id)
-                    .is_some_and(|existing| sequence > 0 && sequence <= existing.version)
-                {
-                    return false;
-                }
-                self.deletion_watermarks
-                    .entry(key.clone())
-                    .and_modify(|w| *w = (*w).max(sequence))
-                    .or_insert(sequence);
-                tbl.insert(id.clone(), EntityRow::tombstone(id, sequence));
-                if sequence > self.snapshot_stamp.sequence {
-                    self.snapshot_stamp.sequence = sequence;
-                }
-                self.notify_one(&key);
-                true
-            }
-        }
-    }
-
-    /// Read-only preview of the authoritative row that [`Self::commit_server_row`] would retain
-    /// for `(table, candidate)` without mutating cache state (including durable deletion watermark
-    /// versions after physical tombstone GC).
-    pub fn preview_commit_server_row(&self, table: &str, candidate: &EntityRow) -> EntityRow {
-        let key = RecordKey::new(table.to_owned(), candidate.id.clone());
-        if let Some(&del) = self.deletion_watermarks.get(&key)
-            && candidate.version > 0
-            && (candidate.version < del || (!candidate.deleted && candidate.version == del))
-        {
-            return self
-                .server_row_raw(table, &candidate.id)
-                .cloned()
-                .unwrap_or_else(|| EntityRow::tombstone(candidate.id.clone(), del));
-        }
-        if let Some(existing) = self.server_row_raw(table, &candidate.id)
-            && candidate.version > 0
-            && candidate.version < existing.version
-        {
-            return existing.clone();
-        }
-        candidate.clone()
-    }
-
-    /// Returns the authoritative server row or tombstone for `(table, id)`, honoring durable
-    /// `deletion_watermarks` even after physical tombstone GC.
-    pub fn authoritative_row_or_tombstone(
-        &self,
-        table: &str,
-        id: &EntityId,
-        fallback_seq: u64,
-    ) -> EntityRow {
-        if let Some(row) = self.server_row_raw(table, id) {
-            return row.clone();
-        }
-        let key = RecordKey::new(table.to_owned(), id.clone());
-        let seq = self
-            .deletion_watermarks
-            .get(&key)
-            .copied()
-            .unwrap_or(fallback_seq);
-        EntityRow::tombstone(id.clone(), seq)
-    }
-
-    /// Commits a server-confirmed row to server truth if it is not older than existing server
-    /// version or deletion watermark. Returns `true` if accepted.
-    pub fn commit_server_row(
-        &mut self,
-        table: impl Into<String>,
-        row: EntityRow,
-        stamp: Option<SnapshotStamp>,
-    ) -> bool {
-        let mut changed = BTreeSet::new();
-        let accepted = self.commit_server_row_inner(table.into(), row, stamp, &mut changed);
-        self.notify_changed(&changed);
-        accepted
-    }
-
-    pub(super) fn commit_server_row_inner(
-        &mut self,
-        table: String,
-        row: EntityRow,
-        stamp: Option<SnapshotStamp>,
-        changed: &mut BTreeSet<RecordKey>,
-    ) -> bool {
-        let key = RecordKey::new(table.clone(), row.id.clone());
-        if row.version > 0
-            && self
-                .deletion_watermarks
-                .get(&key)
-                .is_some_and(|&del| row.version < del || (!row.deleted && row.version == del))
-        {
-            return false;
-        }
-        let tbl = self.server_tables.entry(table).or_default();
-        let accept = tbl
-            .get(&row.id)
-            .is_none_or(|existing| row.version == 0 || row.version >= existing.version);
-        if !accept {
-            return false;
-        }
-        if row.deleted {
-            self.deletion_watermarks
-                .entry(key.clone())
-                .and_modify(|w| *w = (*w).max(row.version))
-                .or_insert(row.version);
-        }
-        tbl.insert(row.id.clone(), row);
-        if let Some(st) = stamp
-            && st.sequence > self.snapshot_stamp.sequence
-        {
-            self.snapshot_stamp = st;
-        }
-        changed.insert(key);
-        true
-    }
-
-    /// Returns the pure server-committed live row (zero allocations, ignoring overlays).
-    pub fn server_row(&self, table: &str, id: &EntityId) -> Option<&EntityRow> {
-        self.server_tables
-            .get(table)
-            .and_then(|tbl| tbl.get(id))
-            .filter(|row| !row.deleted)
-    }
-
-    /// Returns the raw server row including tombstones (zero allocations).
-    pub fn server_row_raw(&self, table: &str, id: &EntityId) -> Option<&EntityRow> {
-        self.server_tables.get(table).and_then(|tbl| tbl.get(id))
-    }
-
-    /// Borrows a scalar field directly from the server baseline without allocating.
-    #[inline]
-    pub fn server_field(&self, table: &str, id: &EntityId, field: &str) -> Option<&EntityValue> {
-        self.server_row(table, id)?.fields.get(field)
     }
 }

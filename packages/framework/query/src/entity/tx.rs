@@ -1,0 +1,227 @@
+//! Declarative [`EntityOptimisticTx`] builder and [`EntityOptimisticHandle`] for
+//! [`super::EntityStore`].
+
+use core::any::{Any, TypeId};
+
+use nativeview_rpc::{MaybeSend, MaybeSync};
+
+use crate::types::{into_shared_any, MutationId, Shared};
+
+use super::table::{TypedOverlayKind, TypedPatchFn, TypedValue};
+use super::types::{OptimisticOverlay, OverlayKind};
+use super::value::{Entity, EntityId, FieldMap, FieldPatch, RecordKey};
+
+/// Opaque handle returned by [`super::EntityStore::apply_optimistic`], tracking every `(table, id)`
+/// cell touched by the transaction so rollback and settlement execute in O(touched records).
+#[derive(Debug, Clone)]
+pub struct EntityOptimisticHandle {
+    pub(crate) mutation_id: MutationId,
+    pub(crate) touched: Vec<RecordKey>,
+}
+
+impl EntityOptimisticHandle {
+    /// Returns the globally unique [`MutationId`] assigned to this optimistic transaction.
+    #[inline]
+    pub const fn mutation_id(&self) -> MutationId {
+        self.mutation_id
+    }
+
+    /// Returns how many distinct entity records received an overlay from this transaction.
+    #[inline]
+    pub fn touched_count(&self) -> usize {
+        self.touched.len()
+    }
+
+    /// Returns the slice of [`RecordKey`]s touched by this transaction.
+    #[inline]
+    pub fn touched_records(&self) -> &[RecordKey] {
+        &self.touched
+    }
+}
+
+pub(crate) enum PendingEntityOp {
+    TypedInsert {
+        table: String,
+        id: EntityId,
+        value: TypedValue,
+    },
+    TypedPatch {
+        table: String,
+        id: EntityId,
+        type_id: TypeId,
+        apply: TypedPatchFn,
+    },
+    TypedDelete {
+        table: String,
+        id: EntityId,
+    },
+    FieldOverlay {
+        table: String,
+        id: EntityId,
+        kind: OverlayKind,
+    },
+}
+
+impl PendingEntityOp {
+    pub(crate) fn into_stored(
+        self,
+        mutation_id: MutationId,
+    ) -> (String, EntityId, super::table::StoredOverlay) {
+        match self {
+            Self::TypedInsert { table, id, value } => (
+                table,
+                id,
+                super::table::StoredOverlay::Typed {
+                    mutation_id,
+                    kind: TypedOverlayKind::Insert(value),
+                },
+            ),
+            Self::TypedPatch {
+                table,
+                id,
+                type_id,
+                apply,
+            } => (
+                table,
+                id,
+                super::table::StoredOverlay::Typed {
+                    mutation_id,
+                    kind: TypedOverlayKind::Patch { type_id, apply },
+                },
+            ),
+            Self::TypedDelete { table, id } => (
+                table,
+                id,
+                super::table::StoredOverlay::Typed {
+                    mutation_id,
+                    kind: TypedOverlayKind::Delete,
+                },
+            ),
+            Self::FieldOverlay { table, id, kind } => {
+                let ov = OptimisticOverlay {
+                    mutation_id,
+                    owner_tag: 0,
+                    table: table.clone(),
+                    id: id.clone(),
+                    kind,
+                };
+                (table, id, super::table::StoredOverlay::Field(ov))
+            }
+        }
+    }
+}
+
+/// Declarative builder for recording typed and field-level optimistic entity overlays strictly
+/// outside the [`super::EntityStore`] lock.
+pub struct EntityOptimisticTx<'a> {
+    pub(crate) ops: Vec<PendingEntityOp>,
+    _marker: core::marker::PhantomData<&'a ()>,
+}
+
+impl<'a> EntityOptimisticTx<'a> {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self {
+            ops: Vec::new(),
+            _marker: core::marker::PhantomData,
+        }
+    }
+
+    /// Returns `true` when no optimistic operations have been recorded yet.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.ops.is_empty()
+    }
+
+    /// Optimistically inserts a typed [`Entity`] into `E::TABLE` (commonly using a `tmp:` ID).
+    pub fn insert<E: Entity>(&mut self, item: E) -> &mut Self {
+        let id = item.entity_id();
+        self.ops.push(PendingEntityOp::TypedInsert {
+            table: E::TABLE.to_owned(),
+            id,
+            value: TypedValue::new(item),
+        });
+        self
+    }
+
+    /// Optimistically patches the typed [`Entity`] at `(E::TABLE, id)` via `f`.
+    ///
+    /// The closure `f` runs strictly outside the [`super::EntityStore`] lock on a cloned value so
+    /// re-entrant reads never deadlock and concurrent sibling mutations rebase cleanly.
+    pub fn patch<E: Entity + Clone>(
+        &mut self,
+        id: impl Into<EntityId>,
+        f: impl Fn(&mut E) + MaybeSend + MaybeSync + 'static,
+    ) -> &mut Self {
+        let apply: TypedPatchFn = Shared::new(move |any: &dyn Any| {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "type-erased entity optimistic patch layer"
+            )]
+            let cur = any.downcast_ref::<E>()?;
+            let mut next = cur.clone();
+            f(&mut next);
+            Some(into_shared_any(next))
+        });
+        self.ops.push(PendingEntityOp::TypedPatch {
+            table: E::TABLE.to_owned(),
+            id: id.into(),
+            type_id: TypeId::of::<E>(),
+            apply,
+        });
+        self
+    }
+
+    /// Optimistically deletes the record at `(E::TABLE, id)` until settled or rolled back.
+    pub fn delete<E: Entity>(&mut self, id: impl Into<EntityId>) -> &mut Self {
+        self.ops.push(PendingEntityOp::TypedDelete {
+            table: E::TABLE.to_owned(),
+            id: id.into(),
+        });
+        self
+    }
+
+    /// Optimistically applies a sparse relational [`FieldPatch`] to `(table, id)`.
+    pub fn patch_fields(
+        &mut self,
+        table: impl Into<String>,
+        id: impl Into<EntityId>,
+        patch: FieldPatch,
+    ) -> &mut Self {
+        self.ops.push(PendingEntityOp::FieldOverlay {
+            table: table.into(),
+            id: id.into(),
+            kind: OverlayKind::Patch(patch),
+        });
+        self
+    }
+
+    /// Optimistically inserts a relational [`FieldMap`] row at `(table, id)`.
+    pub fn insert_fields(
+        &mut self,
+        table: impl Into<String>,
+        id: impl Into<EntityId>,
+        fields: FieldMap,
+    ) -> &mut Self {
+        self.ops.push(PendingEntityOp::FieldOverlay {
+            table: table.into(),
+            id: id.into(),
+            kind: OverlayKind::Insert(fields),
+        });
+        self
+    }
+
+    /// Optimistically deletes the record at `(table, id)` by table name.
+    pub fn delete_raw(
+        &mut self,
+        table: impl Into<String>,
+        id: impl Into<EntityId>,
+    ) -> &mut Self {
+        self.ops.push(PendingEntityOp::FieldOverlay {
+            table: table.into(),
+            id: id.into(),
+            kind: OverlayKind::Delete,
+        });
+        self
+    }
+}

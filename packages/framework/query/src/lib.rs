@@ -84,6 +84,7 @@
 pub mod spec;
 
 pub mod actions;
+pub mod auth;
 #[cfg(feature = "cdylib")]
 mod cdylib_exports;
 /// Opt-in Query Cache inspection snapshots and runtime NativeView `view!` DevTools plugin.
@@ -100,6 +101,7 @@ pub mod invalidation;
 pub mod optimistic;
 pub mod outbox;
 pub mod persist;
+pub mod realtime;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runtime_service;
 pub mod slab;
@@ -123,23 +125,27 @@ pub use devtools::{
     pack_query_handle_id, query_devtools_plugin, unpack_query_handle_id, QueryCacheSnapshot,
     QueryEntrySnapshot, QueryEntryState,
 };
+pub use auth::{UnauthorizedCallback, UnauthorizedEvent, UnauthorizedSource};
 pub use engine::{DehydrateError, QueryClient, WakeCallback};
 pub use fetch::FetchHandleOutcome;
 pub use entity::{
-    advance_mutation_id_floor, apply_field_patch, next_mutation_id, EntityCache,
-    EntityChangeCallback, EntityId, EntityRecord, EntityRow, EntitySubId, EntityValue, FieldMap,
+    advance_mutation_id_floor, apply_field_patch, next_mutation_id, Entity, EntityCache,
+    EntityChangeCallback, EntityDirtyBatch, EntityId, EntityOptimisticHandle, EntityOptimisticTx,
+    EntityRecord, EntityRecordStatus, EntityRow, EntityStore, EntitySubId, EntityValue, FieldMap,
     FieldOp, FieldPatch, OptimisticOverlay, OverlayKind, RealtimeRowPatch, RecordKey,
-    SnapshotStamp, TableSnapshotBatch, MAX_ENTITY_VALUE_DEPTH, TEMP_ID_PREFIX,
+    SnapshotStamp, TableChangeCallback, TableSnapshotBatch, TableSubId, TempIdPromotion,
+    MAX_ENTITY_VALUE_DEPTH, TEMP_ID_PREFIX,
 };
 pub use infinite::{
     InfinitePage, InfinitePageStore, InfiniteQueryOptions, InfiniteQuerySnapshot, PageDirection,
     PageFetchTicket,
 };
 pub use outbox::{
-    CommitOutcome, ConflictPolicy, ConflictResolution, DispatchToken, FieldConflict,
-    MemoryOutboxLock, MutationKind, MutationQueue, MutationStatus, OutboxError, OutboxFailureKind,
-    OutboxLock, OutboxLockLease, OutboxUndoEntry, QueuedMutation, DEFAULT_MAX_OUTBOX_LEN,
-    MAX_OUTBOX_BYTES, NVMQ_MAGIC, NVMQ_VERSION,
+    run_outbox_flusher, CommitOutcome, ConflictPolicy, ConflictResolution, DispatchResult,
+    DispatchToken, FieldConflict, MemoryOutboxLock, MutationKind, MutationQueue, MutationStatus,
+    OutboxDispatcher, OutboxError, OutboxFailureKind, OutboxFlushConfig, OutboxLock,
+    OutboxLockLease, OutboxSummary, OutboxUndoEntry, QueuedMutation, TerminalFailurePolicy,
+    DEFAULT_MAX_OUTBOX_LEN, MAX_OUTBOX_BYTES, NVMQ_MAGIC, NVMQ_VERSION,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use erased::{erased_query_client, erased_ssr_query_client};
@@ -148,7 +154,15 @@ pub use erased::{
     OptimisticDropGuard,
 };
 pub use hydrate::{nv0q_entry_count, DehydrateCursor};
-pub use optimistic::{OptimisticHandle, OptimisticTx};
+pub use optimistic::{ActionKey, OptimisticAction, OptimisticHandle, OptimisticTx};
+#[cfg(not(target_arch = "wasm32"))]
+pub use realtime::HttpSseRealtimeSource;
+pub use realtime::{
+    default_tag_decoder, default_tag_event_decoder, MemoryRealtimeSource, RealtimeBridge,
+    RealtimeBridgeConfig, RealtimeConnectionState, RealtimeDecoder, RealtimeDirective,
+    RealtimeError, RealtimeErrorCallback, RealtimeEventCallback, RealtimeRawEvent, RealtimeSource,
+    RealtimeStateCallback,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use persist::FilePersister;
 pub use persist::{
