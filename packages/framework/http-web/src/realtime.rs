@@ -16,26 +16,26 @@ use crate::transport::LifecycleGuard;
 /// Converts an [`SseConnectionState`] into the target-independent [`RealtimeConnectionState`].
 #[inline]
 pub const fn sse_state_to_realtime(state: SseConnectionState) -> RealtimeConnectionState {
-    match state.map_or_reconnecting(
-        RealtimeConnectionState::Connecting,
-        RealtimeConnectionState::Connected,
-        RealtimeConnectionState::Paused,
-        RealtimeConnectionState::Closed,
-    ) {
-        Ok(mapped) => mapped,
-        Err((attempt, delay_ms)) => RealtimeConnectionState::Reconnecting { attempt, delay_ms },
+    match state {
+        SseConnectionState::Connecting => RealtimeConnectionState::Connecting,
+        SseConnectionState::Connected => RealtimeConnectionState::Connected,
+        SseConnectionState::Reconnecting { attempt, delay_ms } => {
+            RealtimeConnectionState::Reconnecting { attempt, delay_ms }
+        }
+        SseConnectionState::Paused => RealtimeConnectionState::Paused,
+        SseConnectionState::Closed => RealtimeConnectionState::Closed,
     }
 }
 
 /// Converts an [`SseStreamError`] into the target-independent [`RealtimeError`].
 pub fn sse_error_to_realtime(err: &SseStreamError) -> RealtimeError {
-    err.fold(
-        RealtimeError::Unauthorized,
-        RealtimeError::Forbidden,
-        RealtimeError::HttpStatus,
-        |msg| RealtimeError::Transport(msg.to_owned()),
-        || RealtimeError::FrameTooLarge,
-    )
+    match err {
+        SseStreamError::Unauthorized(code) => RealtimeError::Unauthorized(*code),
+        SseStreamError::Forbidden(code) => RealtimeError::Forbidden(*code),
+        SseStreamError::HttpStatus(code) => RealtimeError::HttpStatus(*code),
+        SseStreamError::Transport(msg) => RealtimeError::Transport(msg.clone()),
+        SseStreamError::FrameTooLarge => RealtimeError::FrameTooLarge,
+    }
 }
 
 /// Converts a parsed [`SseEvent`] into a [`RealtimeRawEvent`] (normalizing empty IDs to `None`).
