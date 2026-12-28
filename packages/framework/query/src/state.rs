@@ -8,6 +8,7 @@ use nativeview_rpc::{ProcId, Tag64};
 
 use core::task::Waker;
 
+use crate::invalidation::ActiveTagTracker;
 use crate::slab::{
     QueryMeta, QueryPayload, QuerySlotId, TagIndex, FLAG_HYDRATED, FLAG_IN_DIRTY_QUEUE,
     FLAG_IS_FETCHING, FLAG_IS_INVALIDATED, FLAG_REFETCH_ON_FOCUS, FLAG_REFETCH_ON_RECONNECT,
@@ -22,100 +23,6 @@ pub type WakeCallback = std::sync::Arc<dyn Fn() + Send + Sync>;
 /// Callback invoked when the query cache marks one or more slots dirty.
 #[cfg(target_arch = "wasm32")]
 pub type WakeCallback = std::rc::Rc<dyn Fn()>;
-
-/// Tracks reference counts of [`Tag64`]s attached to active (mounted) query slots and coalesces
-/// `0 -> 1` / `1 -> 0` transitions into net pending deltas for server-push subscription bridges.
-pub(crate) struct ActiveTagTracker {
-    counts: HashMap<Tag64, u32, IdentityBuildHasher>,
-    pending_deltas: HashMap<Tag64, i8, IdentityBuildHasher>,
-    subscribed_all_count: usize,
-}
-
-impl ActiveTagTracker {
-    pub(crate) fn new() -> Self {
-        Self {
-            counts: HashMap::with_hasher(IdentityBuildHasher),
-            pending_deltas: HashMap::with_hasher(IdentityBuildHasher),
-            subscribed_all_count: 0,
-        }
-    }
-
-    pub(crate) fn inc_tag(&mut self, tag: Tag64) -> bool {
-        let entry = self.counts.entry(tag).or_insert(0);
-        let was_zero = *entry == 0;
-        *entry = entry.saturating_add(1);
-        if was_zero {
-            if self.pending_deltas.get(&tag) == Some(&-1) {
-                self.pending_deltas.remove(&tag);
-            } else {
-                self.pending_deltas.insert(tag, 1);
-            }
-            true
-        } else {
-            false
-        }
-    }
-
-    pub(crate) fn dec_tag(&mut self, tag: Tag64) -> bool {
-        let Some(cnt) = self.counts.get_mut(&tag) else {
-            return false;
-        };
-        *cnt = cnt.saturating_sub(1);
-        if *cnt == 0 {
-            self.counts.remove(&tag);
-            if self.pending_deltas.get(&tag) == Some(&1) {
-                self.pending_deltas.remove(&tag);
-            } else {
-                self.pending_deltas.insert(tag, -1);
-            }
-            true
-        } else {
-            false
-        }
-    }
-
-    #[inline]
-    pub(crate) fn inc_subscribed_all(&mut self) -> bool {
-        let was_zero = self.subscribed_all_count == 0;
-        self.subscribed_all_count += 1;
-        was_zero
-    }
-
-    #[inline]
-    pub(crate) fn dec_subscribed_all(&mut self) -> bool {
-        let was_one = self.subscribed_all_count == 1;
-        self.subscribed_all_count = self.subscribed_all_count.saturating_sub(1);
-        was_one
-    }
-
-    #[inline]
-    pub(crate) fn has_subscribed_all(&self) -> bool {
-        self.subscribed_all_count > 0
-    }
-
-    #[inline]
-    pub(crate) fn active_len(&self) -> usize {
-        self.counts.len()
-    }
-
-    pub(crate) fn snapshot_into(&self, out: &mut Vec<Tag64>) -> bool {
-        out.clear();
-        out.extend(self.counts.keys().copied());
-        self.subscribed_all_count > 0
-    }
-
-    pub(crate) fn drain_deltas(&mut self, added: &mut Vec<Tag64>, removed: &mut Vec<Tag64>) {
-        added.clear();
-        removed.clear();
-        for (tag, delta) in self.pending_deltas.drain() {
-            if delta > 0 {
-                added.push(tag);
-            } else if delta < 0 {
-                removed.push(tag);
-            }
-        }
-    }
-}
 
 pub(crate) struct CacheState {
     pub metas: Vec<QueryMeta>,
@@ -141,6 +48,9 @@ pub(crate) struct CacheState {
     pub tag_interest_cb_id: u64,
     pub sync_cb: Option<crate::sync::SyncEventCallback>,
     pub sync_cb_id: u64,
+    pub unauthorized_cb: Option<crate::auth::UnauthorizedCallback>,
+    pub unauthorized_cb_id: u64,
+    pub last_unauthorized_epoch: Option<u64>,
 }
 
 impl CacheState {
@@ -167,6 +77,9 @@ impl CacheState {
             tag_interest_cb_id: 0,
             sync_cb: None,
             sync_cb_id: 0,
+            unauthorized_cb: None,
+            unauthorized_cb_id: 0,
+            last_unauthorized_epoch: None,
         }
     }
 

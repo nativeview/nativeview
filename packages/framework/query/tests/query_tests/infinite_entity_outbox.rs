@@ -538,7 +538,7 @@ fn mutation_queue_fenced_staged_persist_tmp_chain_conflicts_and_bounded_undo() {
         let needle = old_id.to_le_bytes();
         let mut i = 0;
         while i + 8 <= body_len {
-            if &raw[i..i + 8] == needle {
+            if raw[i..i + 8] == needle {
                 raw[i..i + 8].copy_from_slice(&new_id.to_le_bytes());
                 i += 8;
             } else {

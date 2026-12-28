@@ -5,9 +5,11 @@
 
 mod codec;
 pub mod conflict;
+pub mod driver;
 mod history;
 pub mod lock;
 mod persist;
+mod status;
 mod types;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -24,7 +26,11 @@ use crate::types::MutationId;
 
 pub use self::codec::{MAX_OUTBOX_BYTES, NVMQ_MAGIC, NVMQ_VERSION};
 pub use self::conflict::{ConflictPolicy, ConflictResolution, FieldConflict};
+pub use self::driver::{
+    run_outbox_flusher, DispatchResult, OutboxDispatcher, OutboxFlushConfig,
+};
 pub use self::lock::{MemoryOutboxLock, OutboxLock, OutboxLockLease};
+pub use self::status::{OutboxSummary, TerminalFailurePolicy};
 pub use self::types::{
     CommitOutcome, DispatchToken, MutationKind, MutationStatus, OutboxError, OutboxFailureKind,
     OutboxUndoEntry, QueuedMutation, DEFAULT_MAX_OUTBOX_LEN,

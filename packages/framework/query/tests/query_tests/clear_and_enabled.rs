@@ -39,13 +39,13 @@ struct DeferredState {
 impl DeferredTransport {
     fn new(label: &str) -> Self {
         let t = Self::default();
-        t.state.lock().unwrap().label = label.to_owned();
+        t.state.lock().expect("state lock").label = label.to_owned();
         t
     }
 
     fn release_all(&self) {
         let wakers = {
-            let mut g = self.state.lock().unwrap();
+            let mut g = self.state.lock().expect("state lock");
             g.release = true;
             core::mem::take(&mut g.wakers)
         };
@@ -60,11 +60,11 @@ impl Transport for DeferredTransport {
         let state = Arc::clone(&self.state);
         Box::pin(async move {
             {
-                let mut g = state.lock().unwrap();
+                let mut g = state.lock().expect("state lock");
                 g.calls += 1;
             }
             poll_fn(|cx| {
-                let mut g = state.lock().unwrap();
+                let mut g = state.lock().expect("state lock");
                 if g.release {
                     Poll::Ready(())
                 } else {
@@ -74,20 +74,24 @@ impl Transport for DeferredTransport {
             })
             .await;
             let (fail, label) = {
-                let g = state.lock().unwrap();
+                let g = state.lock().expect("state lock");
                 (g.fail, g.label.clone())
             };
             if fail {
                 return Err(TransportError::network("late pre-clear failure"));
             }
-            let id: u64 = CborCodec::default().decode_bounded(&req.body).unwrap();
+            let id: u64 = CborCodec::default()
+                .decode_bounded(&req.body)
+                .expect("decode id");
             let item = Item {
                 id,
                 title: format!("{label}#{id}"),
                 closed: false,
             };
             let mut body = Vec::new();
-            CborCodec::default().encode_into(&item, &mut body).unwrap();
+            CborCodec::default()
+                .encode_into(&item, &mut body)
+                .expect("encode item");
             Ok(RawReply {
                 http_status: 200,
                 kind: ReplyKind::Ok,
@@ -114,7 +118,9 @@ fn ok_reply(val: &Item) -> CallReply<Item> {
 
 fn encode_item(item: &Item) -> Bytes {
     let mut buf = Vec::new();
-    CborCodec::default().encode_into(item, &mut buf).unwrap();
+    CborCodec::default()
+        .encode_into(item, &mut buf)
+        .expect("encode item");
     Bytes::from(buf)
 }
 
@@ -174,7 +180,7 @@ fn clear_evicts_inactive_wipes_active_and_rejects_late_pre_clear_commits() {
     assert!(client.read::<GetItem>(h_err).is_error());
 
     // Register a wait_for_settled waiter on h_inflight to ensure clear() wakes it.
-    let mut wait_fut = Box::pin(client.wait_for_settled(h_inflight));
+    let mut wait_fut = std::pin::pin!(client.wait_for_settled(h_inflight));
     let waker_fired = Arc::new(AtomicBool::new(false));
     let waker = std::task::Waker::from(Arc::new(FlagWaker(Arc::clone(&waker_fired))));
     let mut cx = Context::from_waker(&waker);
@@ -265,7 +271,7 @@ fn clear_discards_in_flight_async_fetch_handle_ok_and_err_responses() {
         .subscribe::<GetItem>(&7, QueryOptions::default().stale_time_ms(60_000))
         .unwrap();
 
-    let mut fut = Box::pin(client.fetch_handle::<GetItem>(h));
+    let mut fut = std::pin::pin!(client.fetch_handle::<GetItem>(h));
     let noop = Waker::noop();
     let mut cx = Context::from_waker(noop);
     assert!(matches!(fut.as_mut().poll(&mut cx), Poll::Pending));
@@ -294,7 +300,7 @@ fn clear_discards_in_flight_async_fetch_handle_ok_and_err_responses() {
     let he = client_err
         .subscribe::<GetItem>(&8, QueryOptions::default())
         .unwrap();
-    let mut err_fut = Box::pin(client_err.fetch_handle::<GetItem>(he));
+    let mut err_fut = std::pin::pin!(client_err.fetch_handle::<GetItem>(he));
     assert!(matches!(err_fut.as_mut().poll(&mut cx), Poll::Pending));
     client_err.clear();
     transport_err.release_all();

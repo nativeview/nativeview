@@ -49,12 +49,24 @@ impl MutationKind {
     /// Rewrites matching temporary foreign-key references in place.
     pub fn rewrite_temp_id(&mut self, tmp_id: &EntityId, server_id: &EntityId) -> bool {
         match self {
-            Self::Insert { fields } => fields
-                .values_mut()
-                .fold(false, |acc, v| v.rewrite_temp_id(tmp_id, server_id) || acc),
-            Self::Patch { patch } => patch
-                .values_mut()
-                .fold(false, |acc, op| op.rewrite_temp_id(tmp_id, server_id) || acc),
+            Self::Insert { fields } => {
+                let mut changed = false;
+                for v in fields.values_mut() {
+                    if v.rewrite_temp_id(tmp_id, server_id) {
+                        changed = true;
+                    }
+                }
+                changed
+            }
+            Self::Patch { patch } => {
+                let mut changed = false;
+                for op in patch.values_mut() {
+                    if op.rewrite_temp_id(tmp_id, server_id) {
+                        changed = true;
+                    }
+                }
+                changed
+            }
             Self::Delete => false,
         }
     }

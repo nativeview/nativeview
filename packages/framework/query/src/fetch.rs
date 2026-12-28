@@ -1,9 +1,12 @@
 //! Sans-I/O fetch lifecycle (`begin_fetch`, `begin_fetch_for`, `complete_fetch`, cancellation)
 //! and outside-lock optimistic layer recomputation on [`QueryClient`].
 
-use nativeview_hash::xxh64;
-use nativeview_rpc::{CallReply, CodecFormat, ProcId, Procedure, Query, RawCall, RpcError};
+use core::sync::atomic::Ordering;
 
+use nativeview_hash::xxh64;
+use nativeview_rpc::{CallReply, CodecFormat, ProcId, Procedure, Query, RawCall, RpcError, RpcStatus};
+
+use crate::auth::UnauthorizedSource;
 use crate::engine::{run_side_effects, QueryClient, BODY_HASH_SEED};
 use crate::optimistic::{
     fold_recompute_job, prepare_recompute_job, settle_layers_up_to, RecomputeJob,
@@ -109,6 +112,7 @@ impl<T, C> QueryClient<T, C> {
                 return (FetchStart::Unavailable, None);
             }
             meta.flags |= FLAG_IS_FETCHING;
+            payload.in_flight_clear_epoch = self.inner.clear_epoch.load(Ordering::Acquire);
             #[cfg(feature = "devtools")]
             {
                 payload.fetch_count = payload.fetch_count.saturating_add(1);
@@ -177,93 +181,102 @@ impl<T, C> QueryClient<T, C> {
     {
         let now_ms = self.inner.clock.now_ms();
         let is_ok_result = result.is_ok();
-        let (accepted, committed_ver, wake, waiters, job, sync_payload) = self.inner.state.with(|s| {
-            if !s.is_live(ticket.handle) {
-                return (false, None, None, Vec::new(), None, None);
-            }
-            let idx = ticket.handle.slot.index();
-            let same_fetch =
-                s.metas[idx].proc_id == P::ID && s.metas[idx].fetch_gen == ticket.fetch_gen;
-            if !same_fetch || s.wildcard_epoch != ticket.wildcard_epoch {
-                let (wake, waiters) = if same_fetch {
-                    s.clear_stream_pending(idx, FLAG_IS_FETCHING);
-                    let waiters = core::mem::take(&mut s.payloads[idx].in_flight_waiters);
-                    let wake = s.mark_dirty(ticket.handle.slot);
-                    (wake, waiters)
-                } else {
-                    (None, Vec::new())
-                };
-                return (false, None, wake, waiters, None, None);
-            }
-            s.clear_stream_pending(idx, FLAG_IS_FETCHING | FLAG_HYDRATED);
-            let meta = &mut s.metas[idx];
-            let payload = &mut s.payloads[idx];
-            let waiters = core::mem::take(&mut payload.in_flight_waiters);
-
-            match result {
-                Ok(reply) => {
-                    let body_hash = xxh64(&reply.raw_body, BODY_HASH_SEED);
-                    let same_bytes = meta.has_data()
-                        && !meta.has_error()
-                        && payload.raw_body_hash == body_hash
-                        && payload
-                            .raw_response
-                            .as_ref()
-                            .is_some_and(|prev| prev.as_ref() == reply.raw_body.as_ref());
-                    let has_layers = !payload.optimistic_layers.is_empty();
-
-                    meta.updated_at_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
-                    meta.invalidated_epoch = ticket.wildcard_epoch;
-                    meta.flags |= FLAG_HAS_DATA;
-                    meta.flags &= !(FLAG_HAS_ERROR | FLAG_IS_INVALIDATED);
-                    payload.raw_error = None;
-                    payload.record_commit(pack_invalidation_version(
-                        ticket.wildcard_epoch,
-                        ticket.fetch_gen,
-                    ));
-
-                    let job = if !same_bytes || has_layers {
-                        payload.raw_response = Some(reply.raw_body);
-                        payload.raw_body_hash = body_hash;
-                        payload.committed = Some(into_shared_any(reply.value));
-                        payload.committed_error = None;
-                        settle_layers_up_to(payload, ticket.fetch_gen);
-                        prepare_recompute_job(ticket.handle.slot, meta, payload)
+        let (accepted, committed_ver, wake, waiters, job, sync_payload, unauth_epoch) =
+            self.inner.state.with(|s| {
+                if !s.is_live(ticket.handle) {
+                    return (false, None, None, Vec::new(), None, None, None);
+                }
+                let idx = ticket.handle.slot.index();
+                let same_fetch =
+                    s.metas[idx].proc_id == P::ID && s.metas[idx].fetch_gen == ticket.fetch_gen;
+                if !same_fetch || s.wildcard_epoch != ticket.wildcard_epoch {
+                    let (wake, waiters) = if same_fetch {
+                        s.clear_stream_pending(idx, FLAG_IS_FETCHING);
+                        let waiters = core::mem::take(&mut s.payloads[idx].in_flight_waiters);
+                        let wake = s.mark_dirty(ticket.handle.slot);
+                        (wake, waiters)
                     } else {
-                        None
+                        (None, Vec::new())
                     };
-                    let wake = s.mark_dirty(ticket.handle.slot);
-                    let committed_ver = Some(s.metas[idx].data_version);
-                    let sync_payload =
-                        crate::sync::prepare_slot_sync_emit(s, ticket.handle.slot, now_ms);
-                    (true, committed_ver, wake, waiters, job, sync_payload)
+                    return (false, None, wake, waiters, None, None, None);
                 }
-                Err(ref err)
-                    if matches!(
-                        err.as_ref(),
-                        RpcError::Transport(terr)
-                            if terr.kind == nativeview_rpc::TransportErrorKind::Cancelled
-                    ) =>
-                {
-                    let wake = s.mark_dirty(ticket.handle.slot);
-                    (true, None, wake, waiters, None, None)
-                }
-                Err(shared_err) => {
-                    if !meta.has_data() {
+                s.clear_stream_pending(idx, FLAG_IS_FETCHING | FLAG_HYDRATED);
+                let meta = &mut s.metas[idx];
+                let payload = &mut s.payloads[idx];
+                let waiters = core::mem::take(&mut payload.in_flight_waiters);
+
+                match result {
+                    Ok(reply) => {
+                        let body_hash = xxh64(&reply.raw_body, BODY_HASH_SEED);
+                        let same_bytes = meta.has_data()
+                            && !meta.has_error()
+                            && payload.raw_body_hash == body_hash
+                            && payload
+                                .raw_response
+                                .as_ref()
+                                .is_some_and(|prev| prev.as_ref() == reply.raw_body.as_ref());
+                        let has_layers = !payload.optimistic_layers.is_empty();
+
                         meta.updated_at_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
+                        meta.invalidated_epoch = ticket.wildcard_epoch;
+                        meta.flags |= FLAG_HAS_DATA;
+                        meta.flags &= !(FLAG_HAS_ERROR | FLAG_IS_INVALIDATED);
+                        payload.raw_error = None;
+                        payload.record_commit(pack_invalidation_version(
+                            ticket.wildcard_epoch,
+                            ticket.fetch_gen,
+                        ));
+
+                        let job = if !same_bytes || has_layers {
+                            payload.raw_response = Some(reply.raw_body);
+                            payload.raw_body_hash = body_hash;
+                            payload.committed = Some(into_shared_any(reply.value));
+                            payload.committed_error = None;
+                            settle_layers_up_to(payload, ticket.fetch_gen);
+                            prepare_recompute_job(ticket.handle.slot, meta, payload)
+                        } else {
+                            None
+                        };
+                        let wake = s.mark_dirty(ticket.handle.slot);
+                        let committed_ver = Some(s.metas[idx].data_version);
+                        let sync_payload =
+                            crate::sync::prepare_slot_sync_emit(s, ticket.handle.slot, now_ms);
+                        (true, committed_ver, wake, waiters, job, sync_payload, None)
                     }
-                    meta.flags |= FLAG_HAS_ERROR;
-                    payload.committed_error = Some(shared_err);
-                    payload.raw_error = raw_error;
-                    payload.record_commit(pack_invalidation_version(
-                        ticket.wildcard_epoch,
-                        ticket.fetch_gen,
-                    ));
-                    let wake = s.mark_dirty(ticket.handle.slot);
-                    (true, None, wake, waiters, None, None)
+                    Err(ref err)
+                        if matches!(
+                            err.as_ref(),
+                            RpcError::Transport(terr)
+                                if terr.kind == nativeview_rpc::TransportErrorKind::Cancelled
+                        ) =>
+                    {
+                        let wake = s.mark_dirty(ticket.handle.slot);
+                        (true, None, wake, waiters, None, None, None)
+                    }
+                    Err(shared_err) => {
+                        let unauth_epoch = matches!(
+                            shared_err.as_ref(),
+                            RpcError::Protocol {
+                                status: RpcStatus::Unauthenticated,
+                                ..
+                            }
+                        )
+                        .then_some(payload.in_flight_clear_epoch);
+                        if !meta.has_data() {
+                            meta.updated_at_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
+                        }
+                        meta.flags |= FLAG_HAS_ERROR;
+                        payload.committed_error = Some(shared_err);
+                        payload.raw_error = raw_error;
+                        payload.record_commit(pack_invalidation_version(
+                            ticket.wildcard_epoch,
+                            ticket.fetch_gen,
+                        ));
+                        let wake = s.mark_dirty(ticket.handle.slot);
+                        (true, None, wake, waiters, None, None, unauth_epoch)
+                    }
                 }
-            }
-        });
+            });
         let (recompute_wake, recompute_ver, recompute_ownership_lost) = match job {
             Some(j) => self.recompute_jobs_outside_lock_tracking(
                 vec![j],
@@ -280,6 +293,9 @@ impl<T, C> QueryClient<T, C> {
         run_side_effects(recompute_wake.or(wake), waiters);
         if let Some((cb, emit)) = sync_payload {
             emit.dispatch(&cb, i64::try_from(now_ms).unwrap_or(i64::MAX));
+        }
+        if let Some(epoch) = unauth_epoch {
+            let _ = self.notify_unauthorized(UnauthorizedSource::Query(P::ID), epoch);
         }
         (accepted, final_ver)
     }
@@ -324,7 +340,7 @@ impl<T, C> QueryClient<T, C> {
         let mut tracked_ver = None;
         let mut ownership_lost = false;
         while !jobs.is_empty() {
-            let computed: Vec<(QuerySlotId, u32, u16, crate::types::SharedAny)> = jobs
+            let computed: Vec<(QuerySlotId, u32, u16, Option<crate::types::SharedAny>)> = jobs
                 .iter()
                 .map(|job| (job.slot, job.generation, job.rev, fold_recompute_job(job)))
                 .collect();
@@ -343,7 +359,7 @@ impl<T, C> QueryClient<T, C> {
                     }
                     let idx = slot.index();
                     if s.metas[idx].optimistic_rev == rev {
-                        s.payloads[idx].effective_optimistic = Some(value);
+                        s.payloads[idx].effective_optimistic = value;
                         if let Some(cb) = s.mark_dirty(slot) {
                             wake_cb = Some(cb);
                         }

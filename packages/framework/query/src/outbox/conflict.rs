@@ -141,7 +141,7 @@ impl MutationQueue {
             ConflictPolicy::KeepMine => {
                 let m = &mut self.queue[pos];
                 m.base_version = auth_row.version;
-                m.base_fields = (!auth_row.deleted).then(|| auth_row.fields);
+                m.base_fields = (!auth_row.deleted).then_some(auth_row.fields);
                 m.status = MutationStatus::Pending;
                 m.retry_after_ms = 0;
                 m.last_error = None;
@@ -217,7 +217,7 @@ impl MutationQueue {
                     ))
                 } else if prefer_mine_on_overlap {
                     m.base_version = auth_row.version;
-                    m.base_fields = (!auth_row.deleted).then(|| auth_row.fields);
+                    m.base_fields = (!auth_row.deleted).then_some(auth_row.fields);
                     m.status = MutationStatus::Pending;
                     m.retry_after_ms = 0;
                     m.last_error = None;

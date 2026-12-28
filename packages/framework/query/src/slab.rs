@@ -255,6 +255,7 @@ pub(crate) struct QueryPayload {
     pub completed_seq: u32,
     pub completed_invalidation_version: u64,
     pub invalidated_at_ms: i64,
+    pub in_flight_clear_epoch: u64,
     pub in_flight_waiters: Vec<core::task::Waker>,
     pub options: QueryOptions,
     /// Exact count of active subscribers that currently have `enabled == true`.
@@ -280,6 +281,7 @@ impl QueryPayload {
             completed_seq: 0,
             completed_invalidation_version: 0,
             invalidated_at_ms: i64::MIN,
+            in_flight_clear_epoch: 0,
             in_flight_waiters: Vec::new(),
             options: QueryOptions::default(),
             enabled_subscribers: 0,
@@ -321,6 +323,7 @@ impl QueryPayload {
         self.completed_seq = 0;
         self.completed_invalidation_version = 0;
         self.invalidated_at_ms = i64::MIN;
+        self.in_flight_clear_epoch = 0;
         self.options = QueryOptions::default();
         self.enabled_subscribers = 0;
         #[cfg(feature = "devtools")]

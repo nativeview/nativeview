@@ -568,6 +568,7 @@ fn build_snapshot<P: Procedure<Effect = Query>>(
         invalidation_version: pack_invalidation_version(wildcard_epoch, meta.fetch_gen),
         completed_seq: payload.completed_seq,
         completed_invalidation_version: payload.completed_invalidation_version,
+        optimistic_count: u32::try_from(payload.optimistic_layers.len()).unwrap_or(u32::MAX),
     }
 }
 
@@ -584,6 +585,7 @@ fn empty_snapshot<T, E>() -> QuerySnapshot<T, E> {
         invalidation_version: 0,
         completed_seq: 0,
         completed_invalidation_version: 0,
+        optimistic_count: 0,
     }
 }
 
