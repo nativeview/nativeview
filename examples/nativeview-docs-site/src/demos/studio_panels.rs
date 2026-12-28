@@ -296,7 +296,8 @@ pub(super) fn frame_container_style(frame: DemoFrame) -> TypedStyle {
             let (w, h) = frame.dimensions().unwrap_or((390.0, 844.0));
             base.width_px(w)
                 .height_px(h)
-                .radius(32.0)
+                .radius(48.0)
+                .squircle()
                 .border(1.0, theme.border.strong)
         }
         DemoFrame::Square | DemoFrame::Wide => {

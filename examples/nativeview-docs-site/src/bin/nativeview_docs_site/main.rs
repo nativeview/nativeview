@@ -7,7 +7,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod api_pages;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 mod bento_export;
 #[cfg(not(target_arch = "wasm32"))]
 mod build;
@@ -216,12 +216,20 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
         ParsedCommand::Check { content } => check::run_check(&content),
         ParsedCommand::Build(opts) => build::run_build(&opts).map(|_| ()),
         ParsedCommand::Bento { out, module } => {
-            let assets = bento_export::emit_bento_assets(&out, module.as_deref())?;
-            for (name, bytes) in &assets {
-                let kind = if name.ends_with(".svg") { "SVG" } else { "PNG" };
-                println!("  {kind}: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                let assets = bento_export::emit_bento_assets(&out, module.as_deref())?;
+                for (name, bytes) in &assets {
+                    let kind = if name.ends_with(".svg") { "SVG" } else { "PNG" };
+                    println!("  {kind}: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
+                }
+                Ok(())
             }
-            Ok(())
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            {
+                let _ = (out, module);
+                Err("`bento` asset export is only available on desktop targets".to_owned())
+            }
         }
     }
 }
