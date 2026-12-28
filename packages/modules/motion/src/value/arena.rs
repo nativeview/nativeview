@@ -11,11 +11,19 @@ use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
 #[path = "advance.rs"]
 mod advance;
 
+use super::arena_params::ParamBinding;
 use super::binding::{Binding, MotionChannel};
 use super::derived::ValueKind;
 use super::modifiers::MotionAnimation;
 use super::player::ActiveAnimation;
 use crate::spring::MotionPreference;
+
+/// Slot change bit: changed since last channel binding drain.
+pub(super) const CHANGED_CHANNEL: u8 = 1 << 0;
+/// Slot change bit: changed since last parameter binding drain.
+pub(super) const CHANGED_PARAM: u8 = 1 << 1;
+/// Both channel and parameter change bits.
+pub(super) const CHANGED_ALL: u8 = CHANGED_CHANNEL | CHANGED_PARAM;
 
 /// Callback run once an animation started with
 /// [`MotionValue::animate_with_on_complete`](super::MotionValue::animate_with_on_complete) ends:
@@ -45,6 +53,9 @@ pub trait MotionValueObserver: Send {
     /// `node`'s `channel` binding was added (`bound`) or removed.
     fn binding_changed(&mut self, arena: &MotionValueArena, node: NodeId, channel: MotionChannel, bound: bool);
 
+    /// `node`'s parameter binding `key` was added/updated (`bound`) or removed.
+    fn param_binding_changed(&mut self, _arena: &MotionValueArena, _node: NodeId, _key: u64, _bound: bool) {}
+
     /// Elapsed seconds of `id`'s running animation as presented on screen (Web: the WAAPI
     /// `currentTime`), read when the animation is interrupted. `None` keeps the arena's clock.
     fn presentation_elapsed_s(&mut self, _arena: &MotionValueArena, _id: MotionValueId) -> Option<f32> {
@@ -53,6 +64,13 @@ pub trait MotionValueObserver: Send {
 
     /// The arena's playback speed multiplier changed.
     fn time_scale_changed(&mut self, _arena: &MotionValueArena, _time_scale: f32) {}
+
+    /// Optional post-unlock notification callback invoked by [`MotionValues`](super::MotionValues)
+    /// strictly after dropping the arena mutex (e.g. `ParamOverrideStore::global().notify_changed()`),
+    /// ensuring deadlock-free re-entrant sampling inside wake subscribers.
+    fn take_post_unlock_notify(&mut self) -> Option<fn()> {
+        None
+    }
 }
 
 /// One fixed-size part of a scalar or color schedule.
@@ -76,8 +94,9 @@ pub(super) struct Slot {
     tracker: VelocityTracker,
     /// Arena time (s) of the last `set`, for decaying the drag velocity.
     set_at_s: f64,
-    /// Value or color changed since the last binding drain.
-    pub(super) changed: bool,
+    /// Bitmask of channel/parameter dirty flags since the last drain (`CHANGED_CHANNEL` /
+    /// `CHANGED_PARAM`), so draining one never clears the other for a shared `MotionValue`.
+    pub(super) changed_mask: u8,
 }
 
 /// Completion callbacks of animations that ended, with their `finished` flags.
@@ -91,6 +110,8 @@ pub struct MotionValueArena {
     order: Vec<u32>,
     pub(super) bindings: Vec<Binding>,
     pub(super) released: Vec<(NodeId, MotionChannel)>,
+    pub(super) param_bindings: Vec<ParamBinding>,
+    pub(super) released_params: Vec<(NodeId, u64)>,
     pub(super) completions: Completions,
     notify: Vec<u32>,
     next_serial: u32,
@@ -154,6 +175,8 @@ impl MotionValueArena {
             order: Vec::with_capacity(cap),
             bindings: Vec::with_capacity(cap),
             released: Vec::with_capacity(cap / 4),
+            param_bindings: Vec::with_capacity(cap / 4),
+            released_params: Vec::with_capacity(cap / 4),
             completions: Vec::with_capacity(cap / 4),
             notify: Vec::with_capacity(cap / 4),
             next_serial: 0,
@@ -189,6 +212,21 @@ impl MotionValueArena {
     /// Installs the presentation [`MotionValueObserver`].
     pub fn set_observer(&mut self, observer: Box<dyn MotionValueObserver>) {
         self.observer = Some(observer);
+    }
+
+    /// Replaces the presentation [`MotionValueObserver`] and returns the previous one so callers
+    /// can drop it strictly outside the arena mutex.
+    pub fn replace_observer(
+        &mut self,
+        observer: Option<Box<dyn MotionValueObserver>>,
+    ) -> Option<Box<dyn MotionValueObserver>> {
+        std::mem::replace(&mut self.observer, observer)
+    }
+
+    /// Consumes any pending post-unlock notification callback requested by the observer.
+    #[inline]
+    pub fn take_post_unlock_notify(&mut self) -> Option<fn()> {
+        self.observer.as_mut().and_then(|o| o.take_post_unlock_notify())
     }
 
     /// Whether animations advance from the clock rather than frame ticks.
@@ -345,7 +383,7 @@ impl MotionValueArena {
             follow_target: initial,
             tracker: VelocityTracker::new(VelocityTrackerConfig::DRAG),
             set_at_s: 0.0,
-            changed: true,
+            changed_mask: CHANGED_ALL,
         };
         let idx = match self.free.pop() {
             Some(idx) => {
@@ -385,6 +423,7 @@ impl MotionValueArena {
                 i += 1;
             }
         }
+        self.prune_param_bindings_for_value(idx);
         for (i, slot) in self.slots.iter_mut().enumerate() {
             if slot.live && slot.kind.source() == Some(idx) {
                 slot.kind = slot.kind.frozen();
@@ -427,7 +466,9 @@ impl MotionValueArena {
         slot.set_at_s = self.time_s;
         // `refresh` sees only changes it makes itself: a moved source is publish-dirty here.
         let moved = slot.value.to_bits() != value.to_bits();
-        slot.changed |= moved;
+        if moved {
+            slot.changed_mask |= CHANGED_ALL;
+        }
         slot.value = value;
         self.publish_dirty |= moved;
         if moved {
@@ -467,7 +508,9 @@ impl MotionValueArena {
         // `refresh` sees only changes it makes itself: a start that moves the value (an instant
         // or reduced-motion animation lands on its target here) is publish-dirty, as in `set`.
         let moved = slot.value.to_bits() != active.value().to_bits();
-        slot.changed |= moved;
+        if moved {
+            slot.changed_mask |= CHANGED_ALL;
+        }
         (slot.value, slot.velocity) = (active.value(), active.velocity());
         slot.anim = Some(active);
         slot.tail = tail;
@@ -555,7 +598,9 @@ impl MotionValueArena {
             let moved = slot.value.to_bits() != anim.value().to_bits() || tint != slot.color;
             slot.color = tint;
             (slot.value, slot.velocity) = (anim.value(), anim.velocity());
-            slot.changed |= moved;
+            if moved {
+                slot.changed_mask |= CHANGED_ALL;
+            }
             self.publish_dirty |= moved;
             if moved {
                 self.override_epoch = self.override_epoch.wrapping_add(1);

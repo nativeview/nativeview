@@ -189,10 +189,13 @@ pub use tick_hook::MotionRuntimeTickHook;
 pub use waker::DriverWaker;
 #[cfg(feature = "view")]
 pub use view_ext::{
-    animate_modifier, motion_bind_modifier, scroll_animation_modifier, starting_pose_modifier,
-    transition_modifier, MotionBindModifier, MotionFieldModifier, NodeMotionExt,
+    animate_modifier, motion_bind_modifier, motion_param_color_modifier, motion_param_i32_modifier,
+    motion_param_modifier, motion_param_vec2_modifier, motion_param_vec3_modifier,
+    motion_param_vec4_modifier, scroll_animation_modifier, starting_pose_modifier,
+    transition_modifier, MotionBindModifier, MotionFieldModifier, MotionParamModifier,
+    NodeMotionExt,
 };
-pub use value::{MotionValue, MotionValueTickHook, MotionValues};
+pub use value::{MotionValue, MotionValueTickHook, MotionValues, ParamBinding};
 
 #[cfg(doctest)]
 mod mdx_doctests {

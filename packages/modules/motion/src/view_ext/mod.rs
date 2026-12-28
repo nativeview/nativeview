@@ -22,6 +22,14 @@
 use nativeview_store::{NodeId, Transaction};
 use nativeview_view::{table_cleanup, table_effect, IntoProp, LeafNode, Modifier, MountCx, Node, Prop};
 
+mod params;
+
+pub use params::{
+    motion_param_color_modifier, motion_param_i32_modifier, motion_param_modifier,
+    motion_param_vec2_modifier, motion_param_vec3_modifier, motion_param_vec4_modifier,
+    MotionParamModifier,
+};
+
 use nativeview_abi::ColorRgba;
 
 use crate::value::{MotionChannel, MotionValue, MotionValueType};
@@ -291,6 +299,38 @@ pub trait NodeMotionExt: Sized {
         self.motion_bind(value, MotionChannel::TextColor)
     }
 
+    /// Drives a named scalar `f32` parameter override (`NV_PARAM_OVERRIDE_F32`) from `value`.
+    fn motion_param(self, name: &str, value: MotionValue<f32>) -> Self;
+
+    /// Drives a named normalized RGBA color parameter override (`NV_PARAM_OVERRIDE_COLOR_RGBA`)
+    /// from `value`.
+    fn motion_param_color(self, name: &str, value: MotionValue<ColorRgba>) -> Self;
+
+    /// Drives a named 2-lane `vec2` parameter override (`NV_PARAM_OVERRIDE_VEC2`) from `(x, y)`.
+    fn motion_param_vec2(self, name: &str, x: MotionValue<f32>, y: MotionValue<f32>) -> Self;
+
+    /// Drives a named 3-lane `vec3` parameter override (`NV_PARAM_OVERRIDE_VEC3`) from `(x, y, z)`.
+    fn motion_param_vec3(
+        self,
+        name: &str,
+        x: MotionValue<f32>,
+        y: MotionValue<f32>,
+        z: MotionValue<f32>,
+    ) -> Self;
+
+    /// Drives a named 4-lane `vec4` parameter override (`NV_PARAM_OVERRIDE_VEC4`) from `(x, y, z, w)`.
+    fn motion_param_vec4(
+        self,
+        name: &str,
+        x: MotionValue<f32>,
+        y: MotionValue<f32>,
+        z: MotionValue<f32>,
+        w: MotionValue<f32>,
+    ) -> Self;
+
+    /// Drives a named signed `i32` parameter override (`NV_PARAM_OVERRIDE_I32`) from `value`.
+    fn motion_param_i32(self, name: &str, value: MotionValue<f32>) -> Self;
+
     /// Animates the node in when it is created: a pose preset sets its starting pose and the
     /// spec of that entry (and of its return from an interrupted [`crate::Presence`] exit); a
     /// keyframe preset plays on the node's `animations` field.
@@ -414,6 +454,49 @@ macro_rules! impl_node_motion_ext {
             #[inline]
             fn motion_bind<T: MotionValueType>(self, value: MotionValue<T>, channel: MotionChannel) -> Self {
                 self.with(motion_bind_modifier(value, channel))
+            }
+
+            #[inline]
+            fn motion_param(self, name: &str, value: MotionValue<f32>) -> Self {
+                self.with(motion_param_modifier(name, value))
+            }
+
+            #[inline]
+            fn motion_param_color(self, name: &str, value: MotionValue<ColorRgba>) -> Self {
+                self.with(motion_param_color_modifier(name, value))
+            }
+
+            #[inline]
+            fn motion_param_vec2(self, name: &str, x: MotionValue<f32>, y: MotionValue<f32>) -> Self {
+                self.with(motion_param_vec2_modifier(name, x, y))
+            }
+
+            #[inline]
+            fn motion_param_vec3(
+                self,
+                name: &str,
+                x: MotionValue<f32>,
+                y: MotionValue<f32>,
+                z: MotionValue<f32>,
+            ) -> Self {
+                self.with(motion_param_vec3_modifier(name, x, y, z))
+            }
+
+            #[inline]
+            fn motion_param_vec4(
+                self,
+                name: &str,
+                x: MotionValue<f32>,
+                y: MotionValue<f32>,
+                z: MotionValue<f32>,
+                w: MotionValue<f32>,
+            ) -> Self {
+                self.with(motion_param_vec4_modifier(name, x, y, z, w))
+            }
+
+            #[inline]
+            fn motion_param_i32(self, name: &str, value: MotionValue<f32>) -> Self {
+                self.with(motion_param_i32_modifier(name, value))
             }
 
             #[inline]

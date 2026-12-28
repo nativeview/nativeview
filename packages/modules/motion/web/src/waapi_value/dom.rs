@@ -26,6 +26,9 @@ use web_sys::{Animation, Element};
 
 use crate::waapi_dom::{element_animate, element_hold, set};
 
+use super::params::{
+    for_each_param_binding_root, notify_param_store, register_param_sampler, ParamObserverState,
+};
 use super::{
     channel_css, compile_waapi_track, format_channel_value, transform_group,
     unbound_timeout_delay_ms, ValueChain, WaapiDirection, WaapiFill, WaapiKeyframePlan,
@@ -182,10 +185,18 @@ pub fn install_motion_value_driver(values: MotionValues, root: Option<Element>) 
         retrying: false,
         css: String::new(),
     };
-    // Drop any previous observer before publishing its replacement driver.
-    values.with_arena(|a| {
+    // Drop any previous observer strictly outside the arena lock before registering the new
+    // `ParamOverrideStore` sampler and publishing its replacement driver.
+    let old_observer = values.with_arena(|a| a.replace_observer(None));
+    drop(old_observer);
+    let owner = register_param_sampler(values);
+    let has_params = values.with_arena(|a| {
         a.set_clock(now_s, true);
-        a.set_observer(Box::new(WebObserver { values }));
+        a.set_observer(Box::new(WebObserver {
+            values,
+            params: ParamObserverState::new(owner),
+        }));
+        !a.param_bindings().is_empty()
     });
     DRIVERS.with(|d| {
         let mut drivers = d.borrow_mut();
@@ -204,6 +215,9 @@ pub fn install_motion_value_driver(values: MotionValues, root: Option<Element>) 
             }
         });
     });
+    if has_params {
+        notify_param_store();
+    }
 }
 
 fn register_transform_properties() {
@@ -220,9 +234,10 @@ fn register_transform_properties() {
     }
 }
 
-/// Forwards arena notifications into the arena's thread-local driver.
+/// Forwards arena notifications into the arena's thread-local driver and parameter store bridge.
 struct WebObserver {
     values: MotionValues,
+    params: ParamObserverState,
 }
 
 impl Drop for WebObserver {
@@ -238,6 +253,7 @@ impl Drop for WebObserver {
 
 impl MotionValueObserver for WebObserver {
     fn trajectory_changed(&mut self, arena: &MotionValueArena, id: MotionValueId) {
+        self.params.on_trajectory_changed(arena, id);
         with_driver(self.values, |d| d.refresh_root(arena, id));
     }
 
@@ -249,6 +265,15 @@ impl MotionValueObserver for WebObserver {
                 d.release(arena, node, channel);
             }
         });
+    }
+
+    fn param_binding_changed(&mut self, arena: &MotionValueArena, node: NodeId, key: u64, bound: bool) {
+        self.params.on_param_binding_changed(arena, node, key, bound);
+        if bound {
+            with_driver(self.values, |d| {
+                for_each_param_binding_root(arena, node, key, |root| d.sync_unbound(arena, root));
+            });
+        }
     }
 
     /// The last track spans the whole animation (its `delay` covers the earlier tracks, and its
@@ -266,6 +291,7 @@ impl MotionValueObserver for WebObserver {
     }
 
     fn time_scale_changed(&mut self, arena: &MotionValueArena, time_scale: f32) {
+        self.params.on_time_scale_changed(arena);
         let rate = JsValue::from_f64(f64::from(time_scale));
         let now_ms = nativeview_backend_web::performance_now_ms();
         with_driver(self.values, |d| {
@@ -294,6 +320,10 @@ impl MotionValueObserver for WebObserver {
                 }
             }
         });
+    }
+
+    fn take_post_unlock_notify(&mut self) -> Option<fn()> {
+        self.params.take_post_unlock_notify()
     }
 }
 

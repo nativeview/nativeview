@@ -18,6 +18,8 @@
 mod authored;
 #[cfg(target_arch = "wasm32")]
 mod dom;
+#[cfg(any(target_arch = "wasm32", test))]
+mod params;
 #[cfg(test)]
 mod tests;
 mod timing;

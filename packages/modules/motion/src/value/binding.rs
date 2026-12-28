@@ -17,7 +17,7 @@ use nativeview_tables::transform::Transform2D;
 
 pub use crate::keyframes::MotionChannel;
 
-use super::arena::{Completions, MotionValueArena, MotionValueId};
+use super::arena::{Completions, MotionValueArena, MotionValueId, CHANGED_CHANNEL};
 use super::MotionValues;
 use crate::spring::MotionPreference;
 use crate::waker::DriverWaker;
@@ -103,8 +103,8 @@ impl MotionValueArena {
             Err(i) => self.bindings.insert(i, binding),
         }
         self.released.retain(|&(n, c)| (n, c) != (node, channel));
-        // A settled value bound to a live node publishes on the next frame (Skia reads `changed`).
-        self.slots[id.index()].changed = true;
+        // A settled value bound to a live node publishes on the next frame (Skia reads `changed_mask`).
+        self.slots[id.index()].changed_mask |= CHANGED_CHANNEL;
         self.publish_dirty = true;
         self.notify_binding(node, channel, true);
         true
@@ -129,7 +129,7 @@ impl MotionValueArena {
         }
     }
 
-    /// Removes every binding whose node fails `live`.
+    /// Removes every channel and parameter binding whose node fails `live`.
     pub fn retain_bound_nodes(&mut self, mut live: impl FnMut(NodeId) -> bool) {
         let mut i = 0;
         while i < self.bindings.len() {
@@ -141,6 +141,7 @@ impl MotionValueArena {
                 self.release_binding(b.node, b.channel);
             }
         }
+        self.retain_param_nodes(live);
     }
 
     pub(super) fn release_binding(&mut self, node: NodeId, channel: MotionChannel) {
@@ -197,16 +198,16 @@ impl MotionValueArena {
         }
     }
 
-    /// Calls `f` for every binding whose value changed since the last drain, then clears the
-    /// change flags.
+    /// Calls `f` for every channel binding whose value changed since the last drain, then clears
+    /// only the channel-changed bit (parameter-changed bits stay intact).
     pub fn drain_changed(&mut self, mut f: impl FnMut(NodeId, MotionChannel)) {
         for b in &self.bindings {
-            if self.slots[b.value as usize].changed {
+            if (self.slots[b.value as usize].changed_mask & CHANGED_CHANNEL) != 0 {
                 f(b.node, b.channel);
             }
         }
         for slot in &mut self.slots {
-            slot.changed = false;
+            slot.changed_mask &= !CHANGED_CHANNEL;
         }
     }
 
@@ -218,7 +219,8 @@ impl MotionValueArena {
         self.released.clear();
     }
 
-    /// Drains released bindings into `out`'s settled lists so hosts restore authored values.
+    /// Drains released channel and parameter bindings into `out`'s settled lists so hosts restore
+    /// authored values.
     pub fn drain_released(&mut self, out: &mut ScenePublishOverrides) {
         self.drain_released_with(|node, channel| {
             let list = if channel.is_transform() {
@@ -232,18 +234,22 @@ impl MotionValueArena {
                 list.push(node);
             }
         });
+        self.drain_released_params(out);
     }
 
     /// Whether a publish must include this arena's overrides or released bindings.
     #[inline]
     pub fn has_publish_overrides(&self) -> bool {
-        !self.bindings.is_empty() || !self.released.is_empty()
+        !self.bindings.is_empty()
+            || !self.released.is_empty()
+            || !self.param_bindings.is_empty()
+            || !self.released_params.is_empty()
     }
 
     /// Whether bound values or bindings changed since the last drain (a repaint is pending).
     #[inline]
     pub fn has_pending_publish(&self) -> bool {
-        self.publish_dirty || !self.released.is_empty()
+        self.publish_dirty || !self.released.is_empty() || !self.released_params.is_empty()
     }
 
     /// Overrides `style` with every bound visual / text-color channel of `node` (0 allocations).
@@ -290,15 +296,6 @@ impl MotionValueArena {
             }
         }
         Some(tf)
-    }
-
-    /// Routes every changed and released binding into `composite` / `paint` dirty lists and clears
-    /// the publish flag (0 allocations once warm).
-    #[cfg(feature = "compositor")]
-    pub(crate) fn drain_dirty_tiers(&mut self, composite: &mut Vec<NodeId>, paint: &mut Vec<NodeId>) {
-        self.take_publish_dirty();
-        self.drain_changed(|node, channel| route_dirty_tier(channel, node, composite, paint));
-        self.drain_released_with(|node, channel| route_dirty_tier(channel, node, composite, paint));
     }
 }
 
@@ -404,7 +401,7 @@ impl MotionValueTickHook {
         self.advance_with(
             dt_s,
             |a| {
-                if !a.bindings().is_empty() {
+                if !a.bindings().is_empty() || !a.param_bindings().is_empty() {
                     a.retain_bound_nodes(&mut live);
                 }
             },
@@ -435,7 +432,7 @@ const fn demand_of(needs_frame: bool) -> TickDemand {
 
 impl FrameTickHook for MotionValueTickHook {
     fn demand(&self) -> TickDemand {
-        let needs = self.values.with_arena_ref(|a| a.needs_frame() || a.publish_dirty);
+        let needs = self.values.with_arena_ref(|a| a.needs_frame() || a.has_pending_publish());
         demand_of(needs)
     }
 
@@ -459,6 +456,7 @@ impl FrameTickHook for MotionValueTickHook {
     fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
         self.values.with_arena(|a| {
             a.for_each_override(|ov| out.entries.push(ov));
+            a.for_each_param_override(|ov| out.push_param_override(ov));
             a.drain_released(out);
         });
     }
@@ -470,7 +468,7 @@ impl FrameTickHook for MotionValueTickHook {
     fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
         let needs = self.values.with_arena(|a| {
             a.set_preference(MotionPreference::from_reduced_motion(reduced));
-            a.needs_frame() || a.publish_dirty
+            a.needs_frame() || a.has_pending_publish()
         });
         demand_of(needs)
     }

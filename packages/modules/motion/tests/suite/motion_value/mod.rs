@@ -2,6 +2,7 @@
 //! interruption, completion callbacks, disposal, reduced motion, and publish-time overrides.
 
 mod edge_cases;
+mod params;
 #[cfg(feature = "view")]
 mod runtime;
 

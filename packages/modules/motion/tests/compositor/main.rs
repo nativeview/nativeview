@@ -5,6 +5,7 @@
 nativeview_test_support::install_counting_allocator!();
 
 mod keyframes;
+mod param_overrides;
 mod projection;
 mod scroll_driven;
 mod tw_transitions;

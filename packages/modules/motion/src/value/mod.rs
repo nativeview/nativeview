@@ -45,6 +45,7 @@
 //! ```
 
 mod arena;
+mod arena_params;
 mod binding;
 mod derived;
 mod drivers;
@@ -65,6 +66,7 @@ use crate::waker::DriverWaker;
 
 pub use arena::{CompletionCallback, MotionValueArena, MotionValueId, MotionValueObserver};
 use arena::Completions;
+pub use arena_params::{lane_count_for_kind, ParamBinding};
 pub use binding::{Binding, MotionChannel, MotionValueTickHook};
 #[cfg(feature = "compositor")]
 pub(crate) use binding::route_dirty_tier;
@@ -127,15 +129,64 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Opaque batch of animation completion callbacks (and optional post-unlock observer
+/// notification) deferred by [`MotionValues::with_arena_deferring_completions`] so callers
+/// executing under an external lock can run them asynchronously without re-entering that lock.
+#[derive(Default)]
+pub struct DeferredCompletions {
+    completions: Completions,
+    post_notify: Option<fn()>,
+}
+
+impl std::fmt::Debug for DeferredCompletions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeferredCompletions")
+            .field("completions", &self.completions.len())
+            .field("has_post_notify", &self.post_notify.is_some())
+            .finish()
+    }
+}
+
+impl DeferredCompletions {
+    /// Returns `true` when there are no deferred callbacks or notifications to run.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.completions.is_empty() && self.post_notify.is_none()
+    }
+
+    /// Executes any deferred post-unlock notification followed by all queued completion callbacks.
+    pub fn run(&mut self) {
+        if let Some(notify) = self.post_notify.take() {
+            notify();
+        }
+        MotionValues::run_completions(&mut self.completions);
+    }
+}
+
 impl MotionValues {
-    /// Runs `f` on the locked arena, then wakes the bound runtime if `f` made a frame necessary
-    /// (an idle arena started animating or changed a bound value) and runs completion callbacks
-    /// outside the lock. Reads never wake: a runtime with pending work is already scheduled.
-    pub fn with_arena<R>(&self, f: impl FnOnce(&mut MotionValueArena) -> R) -> R {
-        let Some(shared) = self.shared() else { return f(&mut MotionValueArena::empty()) };
-        let (result, wake, mut done) = {
+    /// Runs `f` on the locked arena, wakes bound drivers if `f` made a frame necessary, and
+    /// returns any queued completion callbacks and post-unlock observer notification in a
+    /// [`DeferredCompletions`] batch instead of invoking them synchronously.
+    ///
+    /// Steady-state calls with no finished animations allocate nothing.
+    pub fn with_arena_deferring_completions<R>(
+        &self,
+        f: impl FnOnce(&mut MotionValueArena) -> R,
+    ) -> (R, DeferredCompletions) {
+        let Some(shared) = self.shared() else {
+            let mut empty = MotionValueArena::empty();
+            let result = f(&mut empty);
+            let completions = if empty.completions.is_empty() {
+                Vec::new()
+            } else {
+                std::mem::take(&mut empty.completions)
+            };
+            let post_notify = empty.take_post_unlock_notify();
+            return (result, DeferredCompletions { completions, post_notify });
+        };
+        let (result, wake, completions, post_notify) = {
             let mut arena = lock(&shared.arena);
-            let pending = |a: &MotionValueArena| a.needs_frame() || a.publish_dirty;
+            let pending = |a: &MotionValueArena| a.needs_frame() || a.has_pending_publish();
             let before = pending(&arena);
             let result = f(&mut arena);
             let scale_bits = arena.time_scale().to_bits();
@@ -143,13 +194,26 @@ impl MotionValues {
                 shared.time_scale.store(scale_bits, Ordering::Release);
             }
             let wake = !before && pending(&arena);
-            let done = if arena.completions.is_empty() { Vec::new() } else { std::mem::take(&mut arena.completions) };
-            (result, wake, done)
+            let completions = if arena.completions.is_empty() {
+                Vec::new()
+            } else {
+                std::mem::take(&mut arena.completions)
+            };
+            let post_notify = arena.take_post_unlock_notify();
+            (result, wake, completions, post_notify)
         };
         if wake {
             self.wake_drivers(|_| true);
         }
-        Self::run_completions(&mut done);
+        (result, DeferredCompletions { completions, post_notify })
+    }
+
+    /// Runs `f` on the locked arena, then wakes the bound runtime if `f` made a frame necessary
+    /// (an idle arena started animating or changed a bound value) and runs completion callbacks
+    /// outside the lock. Reads never wake: a runtime with pending work is already scheduled.
+    pub fn with_arena<R>(&self, f: impl FnOnce(&mut MotionValueArena) -> R) -> R {
+        let (result, mut deferred) = self.with_arena_deferring_completions(f);
+        deferred.run();
         result
     }
 
@@ -172,12 +236,18 @@ impl MotionValues {
         after: impl FnOnce(&mut MotionValueArena),
     ) -> bool {
         let Some(shared) = self.shared() else { return false };
-        let mut arena = lock(&shared.arena);
-        before(&mut arena);
-        let needs = arena.tick(dt_s);
-        after(&mut arena);
-        if !arena.completions.is_empty() {
-            std::mem::swap(&mut arena.completions, completions);
+        let (needs, post_notify) = {
+            let mut arena = lock(&shared.arena);
+            before(&mut arena);
+            let needs = arena.tick(dt_s);
+            after(&mut arena);
+            if !arena.completions.is_empty() {
+                std::mem::swap(&mut arena.completions, completions);
+            }
+            (needs, arena.take_post_unlock_notify())
+        };
+        if let Some(notify) = post_notify {
+            notify();
         }
         needs
     }
@@ -438,6 +508,11 @@ impl<T: MotionValueType> MotionValue<T> {
     #[inline]
     pub const fn id(&self) -> MotionValueId {
         self.id
+    }
+
+    #[inline]
+    pub(crate) const fn generation(&self) -> u32 {
+        self.generation
     }
 
     #[inline]

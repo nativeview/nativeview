@@ -7,6 +7,12 @@
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
+nativeview_test_support::install_counting_allocator!();
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "bench/param_overrides.rs"]
+mod param_overrides;
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "bench/projection.rs"]
 mod projection;
 #[cfg(not(target_arch = "wasm32"))]
@@ -138,7 +144,13 @@ mod native {
         });
     }
 
-    criterion_group!(benches, bench_motion, crate::projection::bench, crate::values::bench);
+    criterion_group!(
+        benches,
+        bench_motion,
+        crate::param_overrides::bench,
+        crate::projection::bench,
+        crate::values::bench
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -101,7 +101,9 @@ impl MotionValueArena {
                 _ => {}
             }
             let moved = slot.value.to_bits() != prev_value.to_bits() || slot.color != prev_color;
-            slot.changed |= moved;
+            if moved {
+                slot.changed_mask |= super::CHANGED_ALL;
+            }
             changed |= moved;
         }
         self.needs_frame = active;

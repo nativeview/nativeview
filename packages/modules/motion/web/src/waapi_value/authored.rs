@@ -105,6 +105,7 @@ pub(crate) fn sync_authored(
             for &(node, _) in &d.pending { collect_dead(node); }
             d.values.with_arena_ref(|arena| {
                 for b in arena.bindings() { collect_dead(b.node); }
+                for b in arena.param_bindings() { collect_dead(b.node); }
             });
             if !dead.is_empty() {
                 dead_by_arena.push((d.values, dead));

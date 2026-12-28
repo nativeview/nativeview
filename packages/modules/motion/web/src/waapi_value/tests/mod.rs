@@ -16,6 +16,7 @@ use nativeview_motion::{DecaySpec, EasingCurve, MotionPreference, MotionValues, 
 
 use super::*;
 
+mod params;
 mod regressions;
 
 const FULL: MotionPreference = MotionPreference::Full;

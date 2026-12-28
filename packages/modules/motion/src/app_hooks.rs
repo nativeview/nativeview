@@ -6,7 +6,8 @@
 
 use nativeview_abi::{NvCommitView, NvRuntimeStatus};
 use nativeview_engine::{
-    AppTickHook, FrameTickHook, PublishOverrideSink, TickDemand, TickHookRegistrar, TickHookWaker, TickPriority,
+    AppTickHook, FrameTickHook, ParamOverrideSink, PublishOverrideSink, TickDemand,
+    TickHookRegistrar, TickHookWaker, TickPriority,
 };
 
 use crate::declarative::{DeclarativeMotionHandle, DeclarativeMotionTickHook};
@@ -50,7 +51,10 @@ impl AppTickHook for MotionValueTickHook {
             // SAFETY: The runtime passes `removed_count` readable ids for this call.
             let removed = unsafe { core::slice::from_raw_parts(commit.removed, commit.removed_count as usize) };
             let values = self.values();
-            if values.with_arena_ref(|a| a.bindings().iter().any(|b| removed.contains(&b.node))) {
+            if values.with_arena_ref(|a| {
+                a.bindings().iter().any(|b| removed.contains(&b.node))
+                    || a.param_bindings().iter().any(|b| removed.contains(&b.node))
+            }) {
                 values.with_arena(|a| a.retain_bound_nodes(|n| !removed.contains(&n)));
             }
         }
@@ -85,6 +89,12 @@ impl AppTickHook for MotionValueTickHook {
             a.drain_released(scratch);
         });
         out.drain(scratch);
+    }
+
+    fn collect_param_overrides(&mut self, out: &mut ParamOverrideSink<'_>) {
+        self.values().with_arena_ref(|a| {
+            a.for_each_param_override(|ov| out.push(ov));
+        });
     }
 
     #[inline]
