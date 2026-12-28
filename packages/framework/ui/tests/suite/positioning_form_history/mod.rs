@@ -3,10 +3,10 @@
 //! 2. Headless type-safe `FormState` / `FieldState<T>` validation & dirty-tracking
 //! 3. Bounded transactional & burst-coalescing `UndoRedoStack<T>` (in `history.rs`)
 
-mod form_ergonomics;
-mod form_ergonomics_hardening;
-mod form_ergonomics_live;
-mod form_ergonomics_typed;
+mod ergonomics;
+mod ergonomics_hardening;
+mod ergonomics_live;
+mod ergonomics_typed;
 mod history;
 
 use nativeview_ui::form::{FieldState, FormState};

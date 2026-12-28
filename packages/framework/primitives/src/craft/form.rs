@@ -1,4 +1,4 @@
-//! Domain-neutral form craft primitives (`nativeview_primitives::craft::form_craft`):
+//! Domain-neutral form craft primitives (`nativeview_primitives::craft::form`):
 //!
 //! - [`MaxLengthGuard`]: overflow-tolerant character/grapheme length validation that allows
 //!   exceeding `max_length` during active CJK/IME composition and surfaces an actionable

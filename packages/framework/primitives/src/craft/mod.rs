@@ -3,7 +3,7 @@
 pub mod blur_morph;
 pub mod collapse_card;
 pub mod error_message;
-pub mod form_craft;
+pub mod form;
 pub mod hex_color;
 pub mod natural_date;
 pub mod optical;
@@ -26,7 +26,7 @@ pub use collapse_card::{
 pub use error_message::{
     ErrorLivePoliteness, ErrorPlacement, StructuredError, write_error_announcement,
 };
-pub use form_craft::{
+pub use form::{
     MaxLengthGuard, MaxLengthOutcome, SubmitShakeConfig, SubmitShakeState, is_secret_field_key,
 };
 pub use hex_color::{

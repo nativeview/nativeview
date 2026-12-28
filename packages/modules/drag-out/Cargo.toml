@@ -40,7 +40,7 @@ nativeview-workspace-hack.workspace = true
 workspace = true
 
 [[bench]]
-name = "drag_out"
+name = "core"
 harness = false
 
 [package.metadata.nativeview.direct_host]

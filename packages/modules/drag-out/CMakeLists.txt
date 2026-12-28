@@ -23,7 +23,7 @@ nv_define_os_module(
 if(PROJECT_IS_TOP_LEVEL)
   enable_testing()
   nv_add_module_test(nv_drag_out_cxx_test
-    SOURCES cxx/tests/host_test.cpp
+    SOURCES cxx/tests/host.cpp
     LIBS nv::drag_out_cxx
   )
 endif()
