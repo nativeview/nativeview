@@ -9,6 +9,18 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+if(IOS AND NOT DEFINED CMAKE_Swift_COMPILER_TARGET)
+  set(_nv_swift_ios_ver "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+  if(NOT _nv_swift_ios_ver)
+    set(_nv_swift_ios_ver "17.0")
+  endif()
+  if(CMAKE_OSX_SYSROOT MATCHES "Simulator|iphonesimulator")
+    set(CMAKE_Swift_COMPILER_TARGET "arm64-apple-ios${_nv_swift_ios_ver}-simulator")
+  else()
+    set(CMAKE_Swift_COMPILER_TARGET "arm64-apple-ios${_nv_swift_ios_ver}")
+  endif()
+endif()
+
 set(NV_MODULES "svg;canvas;gpu-canvas;shader;image;glass;lottie;particles;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;context-menu;notifications;share;splash;web-auth" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;gpu-canvas;shader;image;glass;lottie;particles;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;context-menu;notifications;share;splash;web-auth;camera;video;webview)")
 
 option(NV_ENABLE_COMPANION "Build iOS shell in Native View Companion mode" OFF)

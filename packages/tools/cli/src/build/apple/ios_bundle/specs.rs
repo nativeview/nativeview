@@ -193,6 +193,7 @@ pub(crate) fn ios_sim_cmake_configure_args(
     args.push("-DCMAKE_OSX_SYSROOT=iphonesimulator".to_owned());
     args.push("-DCMAKE_OSX_ARCHITECTURES=arm64".to_owned());
     args.push(format!("-DCMAKE_OSX_DEPLOYMENT_TARGET={min_ios}"));
+    args.push(format!("-DCMAKE_Swift_COMPILER_TARGET=arm64-apple-ios{min_ios}-simulator"));
     args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(profile)));
     args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
     args.push(format!("-DNV_RUNTIME_CARGO_TARGET={IOS_SIM_RUST_TARGET}"));

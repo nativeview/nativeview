@@ -134,6 +134,10 @@ fn ios_and_macos_universal_cmake_args_pass_nv_runtime_cargo_target() {
         sim_args.iter().any(|a| a == "-DNV_RUNTIME_CARGO_TARGET=aarch64-apple-ios-sim"),
         "iOS Simulator CMake configure must pass NV_RUNTIME_CARGO_TARGET: {sim_args:?}"
     );
+    assert!(
+        sim_args.iter().any(|a| a == "-DCMAKE_Swift_COMPILER_TARGET=arm64-apple-ios17.0-simulator"),
+        "iOS Simulator CMake configure must pass CMAKE_Swift_COMPILER_TARGET: {sim_args:?}"
+    );
 
     let dev_args = crate::build::apple::ios_device::ios_static_host_cmake_configure_args(
         Path::new("/repo/hosts/ios-shell"),
@@ -149,6 +153,10 @@ fn ios_and_macos_universal_cmake_args_pass_nv_runtime_cargo_target() {
     assert!(
         dev_args.iter().any(|a| a == "-DNV_RUNTIME_CARGO_TARGET=aarch64-apple-ios"),
         "iOS Device CMake configure must pass NV_RUNTIME_CARGO_TARGET: {dev_args:?}"
+    );
+    assert!(
+        dev_args.iter().any(|a| a == "-DCMAKE_Swift_COMPILER_TARGET=arm64-apple-ios17.0"),
+        "iOS Device CMake configure must pass CMAKE_Swift_COMPILER_TARGET: {dev_args:?}"
     );
 
     let mut arm64_args = vec!["-GNinja".to_owned()];
