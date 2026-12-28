@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::fs;
 
 use nativeview_cargo::canonicalize_preserving_missing;
-use nativeview_edit::{params, read, Asked, Document, Edit, Input};
+use nativeview_edit::{Asked, Document, Edit, Input, params, read};
 use nativeview_engine::devtools::{
     ComponentUse, DevToolsResponse, SourceChange, SourcePlace, SourceQuestion, SourceValue,
 };
@@ -21,7 +21,10 @@ const MAX_CODE_CHARS: usize = 2_000;
 impl Sources {
     /// The answers to `asked`, in the same order.
     pub(super) fn read_places(&self, asked: Vec<SourceQuestion>) -> Vec<SourcePlace> {
-        let mut places: Vec<_> = asked.iter().map(|question| question.place.clone()).collect();
+        let mut places: Vec<_> = asked
+            .iter()
+            .map(|question| question.place.clone())
+            .collect();
         self.answer_questions(asked.into_iter().zip(&mut places).collect());
         places
     }
@@ -30,17 +33,25 @@ impl Sources {
     /// node, so they are left out: one node at a time can be asked for.
     pub(crate) fn fill(&self, response: &mut DevToolsResponse) {
         fn of_component(c: &mut ComponentUse) -> impl Iterator<Item = &mut SourcePlace> {
-            c.defined.iter_mut().chain(&mut c.used).chain(c.inputs.iter_mut().map(|(_, place)| place))
+            c.defined
+                .iter_mut()
+                .chain(&mut c.used)
+                .chain(c.inputs.iter_mut().map(|(_, place)| place))
         }
         let asked = match response {
             DevToolsResponse::NodeDetail(detail) => detail.questions(),
             DevToolsResponse::HitTest(hit) => {
-                let places = hit.place.iter_mut().chain(hit.components.iter_mut().flat_map(of_component));
+                let places = hit
+                    .place
+                    .iter_mut()
+                    .chain(hit.components.iter_mut().flat_map(of_component));
                 places.map(SourceQuestion::about).collect()
             }
-            DevToolsResponse::Warnings(list) => {
-                list.iter_mut().filter_map(|w| w.place.as_mut()).map(SourceQuestion::about).collect()
-            }
+            DevToolsResponse::Warnings(list) => list
+                .iter_mut()
+                .filter_map(|w| w.place.as_mut())
+                .map(SourceQuestion::about)
+                .collect(),
             DevToolsResponse::Tree(_)
             | DevToolsResponse::ReactivityGraph(_)
             | DevToolsResponse::A11yAudit(_)
@@ -61,19 +72,28 @@ impl Sources {
     fn answer_questions(&self, asked: Vec<(SourceQuestion, &mut SourcePlace)>) {
         let mut files: HashMap<String, Vec<_>> = HashMap::new();
         for question in asked {
-            files.entry(question.0.place.file.clone()).or_default().push(question);
+            files
+                .entry(question.0.place.file.clone())
+                .or_default()
+                .push(question);
         }
         let mut required: HashMap<(String, u32, u32), Vec<String>> = HashMap::new();
         for asked in files.into_values() {
-            let Some(file) = self.open_file(&asked[0].0.place) else { continue };
+            let Some(file) = self.open_file(&asked[0].0.place) else {
+                continue;
+            };
             let document = file.document();
             // Without the places that are gone.
             let mut found = Vec::with_capacity(asked.len());
             for (question, place) in asked {
-                let Some(offset) = file.find(self, &question.place) else { continue };
+                let Some(offset) = file.find(self, &question.place) else {
+                    continue;
+                };
                 let component = question.component.as_ref().map(|c| {
                     let key = (c.file.clone(), c.line, c.col);
-                    required.entry(key.clone()).or_insert_with(|| self.required_inputs(c));
+                    required
+                        .entry(key.clone())
+                        .or_insert_with(|| self.required_inputs(c));
                     key
                 });
                 found.push((offset, question.input, component, place));
@@ -84,7 +104,10 @@ impl Sources {
                 .map(|(offset, input, component, _)| Asked {
                     offset: *offset,
                     input: input.as_deref(),
-                    required: component.as_ref().and_then(|c| required.get(c)).unwrap_or(&nothing),
+                    required: component
+                        .as_ref()
+                        .and_then(|c| required.get(c))
+                        .unwrap_or(&nothing),
                 })
                 .collect();
             let codes = read(document.text(), &questions);
@@ -93,9 +116,11 @@ impl Sources {
                 let now = document.position(offset);
                 place.now = (now != (place.line, place.col)).then_some(now);
                 place.code = Some(shortened(&code.text));
-                let value = code
-                    .value
-                    .map(|v| SourceValue { name: v.name, text: v.text, variant: v.variant });
+                let value = code.value.map(|v| SourceValue {
+                    name: v.name,
+                    text: v.text,
+                    variant: v.variant,
+                });
                 place.value = value.filter(|_| file.is_editable());
             }
         }
@@ -103,7 +128,10 @@ impl Sources {
 
     fn open_file(&self, place: &SourcePlace) -> Option<File<'_>> {
         let path = self.roots.find(&place.file)?;
-        if let Some(document) = self.project.document(&canonicalize_preserving_missing(&path)) {
+        if let Some(document) = self
+            .project
+            .document(&canonicalize_preserving_missing(&path))
+        {
             return Some(File::Watched(document));
         }
         let is_editable_ui_library =
@@ -142,14 +170,24 @@ impl File<'_> {
     fn find(&self, sources: &Sources, place: &SourcePlace) -> Option<usize> {
         match self {
             Self::Watched(_) => sources.find(place).ok().map(|found| found.offset),
-            Self::Library(document) | Self::Other(document) => document.find(0, place.line, place.col),
+            Self::Library(document) | Self::Other(document) => {
+                document.find(0, place.line, place.col)
+            }
         }
     }
 }
 
 /// The code at `offset`, as [`SourcePlace::code`] has it.
 pub(super) fn code_at(document: &Document, offset: usize) -> Option<String> {
-    let code = read(document.text(), &[Asked { offset, input: None, required: &[] }]).pop()??;
+    let code = read(
+        document.text(),
+        &[Asked {
+            offset,
+            input: None,
+            required: &[],
+        }],
+    )
+    .pop()??;
     Some(shortened(&code.text))
 }
 
@@ -191,32 +229,60 @@ pub(crate) fn component_name_at_call(text: &str, offset: usize) -> Option<String
         [.., comp] => comp,
         _ => return None,
     };
-    name.starts_with(|c: char| c.is_ascii_uppercase()).then(|| name.clone())
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        .then(|| name.clone())
 }
 
 /// The inputs that every use has to give of the component whose name starts at `offset`.
 pub(crate) fn required(text: &str, offset: usize) -> Vec<String> {
-    params(text, offset).into_iter().flatten().filter(|p| !p.optional).map(|p| p.name).collect()
+    params(text, offset)
+        .into_iter()
+        .flatten()
+        .filter(|p| !p.optional)
+        .map(|p| p.name)
+        .collect()
 }
 
 /// The edit, and the name of the input it is about.
 pub(crate) fn change_of(change: &SourceChange) -> Option<(Edit, Option<&str>)> {
     Some(match change {
-        SourceChange::Classes { remove, add } => {
-            (Edit::Classes { remove: remove.clone(), add: add.clone() }, None)
-        }
+        SourceChange::Classes { remove, add } => (
+            Edit::Classes {
+                remove: remove.clone(),
+                add: add.clone(),
+            },
+            None,
+        ),
         SourceChange::Text(text) => (Edit::Text(text.clone()), None),
-        SourceChange::Type { input, text } => {
-            (Edit::Type { input: input.clone(), text: text.clone() }, input.as_deref())
-        }
-        SourceChange::Input { name, value } => {
-            (Edit::Set { input: Input::Named(name.clone()), value: value.clone() }, Some(name))
-        }
-        SourceChange::Argument { index, value } => {
-            (Edit::Set { input: Input::At(*index as usize), value: value.clone() }, None)
-        }
+        SourceChange::Type { input, text } => (
+            Edit::Type {
+                input: input.clone(),
+                text: text.clone(),
+            },
+            input.as_deref(),
+        ),
+        SourceChange::Input { name, value } => (
+            Edit::Set {
+                input: Input::Named(name.clone()),
+                value: value.clone(),
+            },
+            Some(name),
+        ),
+        SourceChange::Argument { index, value } => (
+            Edit::Set {
+                input: Input::At(*index as usize),
+                value: value.clone(),
+            },
+            None,
+        ),
         SourceChange::RemoveInput(name) => (Edit::Unset(name.clone()), Some(name)),
-        SourceChange::AddVariant { .. } => return None,
+        SourceChange::AddVariant { .. }
+        | SourceChange::Insert { .. }
+        | SourceChange::Remove
+        | SourceChange::Move { .. }
+        | SourceChange::Wrap { .. }
+        | SourceChange::Unwrap { .. }
+        | SourceChange::ExtractComponent { .. } => return None,
     })
 }
 
@@ -227,10 +293,18 @@ mod tests {
     use super::*;
 
     fn code_in(sources: &Sources, file: &str, line: u32, col: u32) -> Option<String> {
-        let mut place = SourcePlace { file: file.into(), line, col, ..SourcePlace::default() };
+        let mut place = SourcePlace {
+            file: file.into(),
+            line,
+            col,
+            ..SourcePlace::default()
+        };
         let question = SourceQuestion::about(&mut place).0;
         let read = sources.read_places(vec![question]).remove(0);
-        assert_eq!(read.value, None, "nobody can type over the source of a library");
+        assert_eq!(
+            read.value, None,
+            "nobody can type over the source of a library"
+        );
         read.code
     }
 
@@ -239,7 +313,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         fs::write(tmp.path().join("lib.rs"), source).unwrap();
         let roots = SourceRoots::of_app(&[tmp.path().to_path_buf()]);
-        code_in(&Sources { roots, ..Sources::default() }, "lib.rs", line, col)
+        code_in(
+            &Sources {
+                roots,
+                ..Sources::default()
+            },
+            "lib.rs",
+            line,
+            col,
+        )
     }
 
     #[test]
@@ -252,7 +334,10 @@ mod tests {
     #[test]
     fn columns_match_rustc_display_width() {
         // `😀` has display width 2 in rustc `Location::column()`, so `gap` starts at column 19.
-        assert_eq!(code("Text(\"Größe 😀\"), gap\n", 1, 19).as_deref(), Some("gap"));
+        assert_eq!(
+            code("Text(\"Größe 😀\"), gap\n", 1, 19).as_deref(),
+            Some("gap")
+        );
     }
 
     #[test]

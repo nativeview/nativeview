@@ -40,7 +40,10 @@ pub use plugin::{
     DevToolsPluginMeta, PluginActionDesc, PluginInspectContext, PluginParamDesc,
     PluginSurfaceFrame, PluginUiEvent, PluginUiEventKind, PluginValue,
 };
-pub use source::{SourceAnswer, SourceChange, SourceEdit, SourceQuestion, SourceRequest};
+pub use source::{
+    ComponentCatalogEntry, ComponentCatalogProp, SourceAnswer, SourceChange, SourceEdit,
+    SourcePlacement, SourceQuestion, SourceRequest,
+};
 pub use types::{
     BoxEdgesWire, DevToolsRequest, DevToolsResponse, HitTestResult, NodeDetailInfo,
     TreeNodeInfo, TreeSnapshot, WarningEntry, WireFieldSnapshot,

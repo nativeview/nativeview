@@ -4,14 +4,14 @@ use nativeview_engine::devtools::{
     ComponentQuery, DevToolsRequest, PluginValue, SourceChange, SourceEdit, SourceRequest,
     WireValue,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::debug::parse_pseudo_mask;
 use crate::source::{parse_component_query, parse_place};
 
 /// Returns the JSON array of MCP `tools/list` descriptors exposed by `nv mcp`.
 pub(crate) fn tool_definitions() -> Value {
-    json!([
+    let mut defs = json!([
         {
             "name": "nv_list_hosts",
             "description": "List live NativeView hosts (Skia, Web, TUI, mobile) currently connected to `nv dev`.",
@@ -229,7 +229,11 @@ pub(crate) fn tool_definitions() -> Value {
                 }
             }
         }
-    ])
+    ]);
+    if let Value::Array(arr) = &mut defs {
+        arr.extend(super::structure::structural_tool_definitions());
+    }
+    defs
 }
 
 /// Decoded MCP tool invocation mapped onto either `ListHosts`, `ExportBundle`, or a [`DevToolsRequest`].
@@ -248,10 +252,7 @@ pub(crate) enum DecodedToolCall {
 
 /// Parses an MCP `tools/call` `(name, arguments)` pair into a [`DecodedToolCall`].
 pub(crate) fn decode_tool_call(name: &str, args: &Value) -> Result<DecodedToolCall, String> {
-    let host = args
-        .get("host")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let host = args.get("host").and_then(Value::as_str).map(str::to_owned);
 
     if name == "nv_list_hosts" {
         return Ok(DecodedToolCall::ListHosts);
@@ -263,14 +264,17 @@ pub(crate) fn decode_tool_call(name: &str, args: &Value) -> Result<DecodedToolCa
             .map(std::path::PathBuf::from);
         return Ok(DecodedToolCall::ExportBundle { host, out });
     }
+    if let Some(res) = super::structure::decode_structural_tool_call(name, args) {
+        return Ok(DecodedToolCall::Debug {
+            host: None,
+            request: res?,
+        });
+    }
 
     let request = match name {
         "nv_get_tree" => DevToolsRequest::GetTree {
             root: args.get("root").and_then(Value::as_u64).map(|v| v as u32),
-            max_depth: args
-                .get("max_depth")
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as u16,
+            max_depth: args.get("max_depth").and_then(Value::as_u64).unwrap_or(0) as u16,
         },
         "nv_inspect_node" => DevToolsRequest::GetNodeDetail {
             node_id: req_u32(args, "node_id")?,
@@ -293,7 +297,10 @@ pub(crate) fn decode_tool_call(name: &str, args: &Value) -> Result<DecodedToolCa
             raw_text: Some(req_str(args, "value")?.to_owned()),
         },
         "nv_reset_overrides" => DevToolsRequest::ResetOverrides {
-            node_id: args.get("node_id").and_then(Value::as_u64).map(|v| v as u32),
+            node_id: args
+                .get("node_id")
+                .and_then(Value::as_u64)
+                .map(|v| v as u32),
         },
         "nv_edit_source" => {
             let edit = SourceEdit {
@@ -301,13 +308,24 @@ pub(crate) fn decode_tool_call(name: &str, args: &Value) -> Result<DecodedToolCa
                 change: decode_change(args)?,
                 component: None,
             };
-            let preview = args.get("preview").and_then(Value::as_bool).unwrap_or(false);
-            DevToolsRequest::Source(if preview { SourceRequest::Preview(edit) } else { SourceRequest::Edit(edit) })
+            let preview = args
+                .get("preview")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            DevToolsRequest::Source(if preview {
+                SourceRequest::Preview(edit)
+            } else {
+                SourceRequest::Edit(edit)
+            })
         }
         "nv_end_preview" => DevToolsRequest::Source(SourceRequest::EndPreview),
         "nv_undo_source_edit" => {
             let redo = args.get("redo").and_then(Value::as_bool).unwrap_or(false);
-            DevToolsRequest::Source(if redo { SourceRequest::Redo } else { SourceRequest::Undo })
+            DevToolsRequest::Source(if redo {
+                SourceRequest::Redo
+            } else {
+                SourceRequest::Undo
+            })
         }
         "nv_get_component" => {
             let query = if let Some(place) = args.get("place").and_then(Value::as_str) {
@@ -328,8 +346,14 @@ pub(crate) fn decode_tool_call(name: &str, args: &Value) -> Result<DecodedToolCa
         "nv_get_timeline" => DevToolsRequest::GetTimeline,
         "nv_set_time_control" => DevToolsRequest::SetTimeControl {
             paused: args.get("paused").and_then(Value::as_bool),
-            time_scale: args.get("time_scale").and_then(Value::as_f64).map(|v| v as f32),
-            step_ms: args.get("step_ms").and_then(Value::as_f64).map(|v| v as f32),
+            time_scale: args
+                .get("time_scale")
+                .and_then(Value::as_f64)
+                .map(|v| v as f32),
+            step_ms: args
+                .get("step_ms")
+                .and_then(Value::as_f64)
+                .map(|v| v as f32),
         },
         "nv_list_plugins" => DevToolsRequest::ListPlugins,
         "nv_plugin_snapshot" => DevToolsRequest::GetPluginSnapshot {
@@ -373,10 +397,16 @@ fn decode_change(args: &Value) -> Result<SourceChange, String> {
     }
     changes.extend(text("text").map(SourceChange::Text));
     if let Some(name) = text("input") {
-        changes.push(SourceChange::Input { name, value: req_str(args, "value")?.to_owned() });
+        changes.push(SourceChange::Input {
+            name,
+            value: req_str(args, "value")?.to_owned(),
+        });
     }
     if args.get("argument").is_some() {
-        let (index, value) = (req_u32(args, "argument")?, req_str(args, "value")?.to_owned());
+        let (index, value) = (
+            req_u32(args, "argument")?,
+            req_str(args, "value")?.to_owned(),
+        );
         changes.push(SourceChange::Argument { index, value });
     }
     changes.extend(text("remove_input").map(SourceChange::RemoveInput));
@@ -434,7 +464,10 @@ mod tests {
 
     fn decode(name: &str, args: Value) -> Result<SourceRequest, String> {
         match decode_tool_call(name, &args)? {
-            DecodedToolCall::Debug { request: DevToolsRequest::Source(request), .. } => Ok(request),
+            DecodedToolCall::Debug {
+                request: DevToolsRequest::Source(request),
+                ..
+            } => Ok(request),
             other => panic!("{other:?}"),
         }
     }
@@ -445,7 +478,10 @@ mod tests {
             args["place"] = json!("app/src/card.rs:12:9");
             decode("nv_edit_source", args).map(|request| match request {
                 SourceRequest::Edit(edit) => {
-                    assert_eq!((edit.place.file.as_str(), edit.place.now), ("app/src/card.rs", Some((12, 9))));
+                    assert_eq!(
+                        (edit.place.file.as_str(), edit.place.now),
+                        ("app/src/card.rs", Some((12, 9)))
+                    );
                     edit.change
                 }
                 other => panic!("{other:?}"),
@@ -453,21 +489,38 @@ mod tests {
         };
         assert_eq!(
             change(json!({ "remove_classes": ["p-4"], "add_classes": ["p-6", "gap-2"] })),
-            Ok(SourceChange::Classes { remove: vec!["p-4".into()], add: vec!["p-6".into(), "gap-2".into()] })
+            Ok(SourceChange::Classes {
+                remove: vec!["p-4".into()],
+                add: vec!["p-6".into(), "gap-2".into()]
+            })
         );
-        assert_eq!(change(json!({ "text": "Prices" })), Ok(SourceChange::Text("Prices".into())));
+        assert_eq!(
+            change(json!({ "text": "Prices" })),
+            Ok(SourceChange::Text("Prices".into()))
+        );
         assert_eq!(
             change(json!({ "input": "wide", "value": "true" })),
-            Ok(SourceChange::Input { name: "wide".into(), value: "true".into() })
+            Ok(SourceChange::Input {
+                name: "wide".into(),
+                value: "true".into()
+            })
         );
         assert_eq!(
             change(json!({ "argument": 0, "value": "8.0" })),
-            Ok(SourceChange::Argument { index: 0, value: "8.0".into() })
+            Ok(SourceChange::Argument {
+                index: 0,
+                value: "8.0".into()
+            })
         );
-        assert_eq!(change(json!({ "remove_input": "wide" })), Ok(SourceChange::RemoveInput("wide".into())));
+        assert_eq!(
+            change(json!({ "remove_input": "wide" })),
+            Ok(SourceChange::RemoveInput("wide".into()))
+        );
         assert_eq!(
             change(json!({ "new_variant": "Compact" })),
-            Ok(SourceChange::AddVariant { name: "Compact".into() })
+            Ok(SourceChange::AddVariant {
+                name: "Compact".into()
+            })
         );
         for wrong in [
             json!({}),
@@ -478,19 +531,36 @@ mod tests {
         ] {
             assert!(change(wrong.clone()).is_err(), "{wrong}");
         }
-        assert!(decode("nv_edit_source", json!({ "text": "a" })).is_err(), "a place is needed");
+        assert!(
+            decode("nv_edit_source", json!({ "text": "a" })).is_err(),
+            "a place is needed"
+        );
     }
 
     #[test]
     fn a_preview_ends_and_an_edit_is_undone() {
         let preview = json!({ "place": "a.rs:1:1", "text": "b", "preview": true });
-        assert!(matches!(decode("nv_edit_source", preview), Ok(SourceRequest::Preview(_))));
-        assert_eq!(decode("nv_end_preview", json!({})), Ok(SourceRequest::EndPreview));
-        assert_eq!(decode("nv_undo_source_edit", json!({})), Ok(SourceRequest::Undo));
-        assert_eq!(decode("nv_undo_source_edit", json!({ "redo": true })), Ok(SourceRequest::Redo));
+        assert!(matches!(
+            decode("nv_edit_source", preview),
+            Ok(SourceRequest::Preview(_))
+        ));
+        assert_eq!(
+            decode("nv_end_preview", json!({})),
+            Ok(SourceRequest::EndPreview)
+        );
+        assert_eq!(
+            decode("nv_undo_source_edit", json!({})),
+            Ok(SourceRequest::Undo)
+        );
+        assert_eq!(
+            decode("nv_undo_source_edit", json!({ "redo": true })),
+            Ok(SourceRequest::Redo)
+        );
         assert_eq!(
             decode("nv_get_component", json!({ "name": "KpiCard" })),
-            Ok(SourceRequest::Component(ComponentQuery::Name("KpiCard".into())))
+            Ok(SourceRequest::Component(ComponentQuery::Name(
+                "KpiCard".into()
+            )))
         );
         assert!(matches!(
             decode("nv_get_component", json!({ "place": "src/card.rs:10:5" })),

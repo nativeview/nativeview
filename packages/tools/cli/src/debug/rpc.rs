@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
-use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse, SourceRequest};
+use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use nativeview_engine::HotPatchMsg;
+use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse, SourceRequest};
 
 use crate::dev::control::{CoordinatorState, WatchTrigger};
-use crate::dev::settle::{collect_hosts, make_error_resp, ControlResponse, HostSummary};
+use crate::dev::settle::{ControlResponse, HostSummary, collect_hosts, make_error_resp};
 use crate::dev::ws::DevWsHub;
 use crate::source::{SharedSources, Started};
 
@@ -37,7 +37,12 @@ struct HostRequest {
 }
 
 fn serve_hosts(sources: &SharedSources, requests: &Receiver<HostRequest>) {
-    for HostRequest { request, watch_loop, respond } in requests {
+    for HostRequest {
+        request,
+        watch_loop,
+        respond,
+    } in requests
+    {
         let started = sources.start(request, &watch_loop);
         let Some(respond) = respond else { continue };
         match started {
@@ -54,7 +59,8 @@ impl DebugRpcState {
         library_roots: &[PathBuf],
         app_root: Option<PathBuf>,
     ) -> Self {
-        let sources = SharedSources::with_library_roots_and_app(watched_roots, library_roots, app_root);
+        let sources =
+            SharedSources::with_library_roots_and_app(watched_roots, library_roots, app_root);
         let (requests, incoming) = unbounded();
         let served = sources.clone();
         std::thread::spawn(move || serve_hosts(&served, &incoming));
@@ -94,7 +100,14 @@ impl DebugRpcState {
         payload: Vec<u8>,
         is_local: bool,
     ) {
-        let Some(hub) = self.ws_hub.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+        let Some(hub) = self
+            .ws_hub
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        else {
+            return;
+        };
         let respond = move |response: DevToolsResponse| {
             if let Ok(payload) = response.to_bytes() {
                 let _ = hub.send_to_peer(peer_id, &HotPatchMsg::DebugResponse { req_id, payload });
@@ -102,16 +115,29 @@ impl DebugRpcState {
         };
         let (code, message) = match DevToolsRequest::from_bytes(&payload) {
             Ok(DevToolsRequest::Source(request)) if is_local => {
-                if !matches!(request, SourceRequest::Read(_) | SourceRequest::Open(_)) {
+                if !matches!(
+                    request,
+                    SourceRequest::Read(_)
+                        | SourceRequest::Open(_)
+                        | SourceRequest::Component(_)
+                        | SourceRequest::ListComponents
+                ) {
                     let is_preview = matches!(request, SourceRequest::Preview(_));
-                    *self.previewing.lock().unwrap_or_else(|e| e.into_inner()) = is_preview.then_some(peer_id);
+                    *self.previewing.lock().unwrap_or_else(|e| e.into_inner()) =
+                        is_preview.then_some(peer_id);
                 }
-                let _ = self.requests.send(HostRequest { request, watch_loop, respond: Some(Box::new(respond)) });
+                let _ = self.requests.send(HostRequest {
+                    request,
+                    watch_loop,
+                    respond: Some(Box::new(respond)),
+                });
                 return;
             }
-            Ok(DevToolsRequest::Source(_)) => {
-                (403, "the source can only be read and changed on the computer that runs `nv dev`".to_owned())
-            }
+            Ok(DevToolsRequest::Source(_)) => (
+                403,
+                "the source can only be read and changed on the computer that runs `nv dev`"
+                    .to_owned(),
+            ),
             Ok(_) => (501, "ask the app itself".to_owned()),
             Err(e) => (400, e.to_string()),
         };
@@ -130,18 +156,35 @@ impl DebugRpcState {
         payload: Vec<u8>,
         is_local: bool,
     ) {
-        let Some(hub) = self.ws_hub.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        let Some(hub) = self
+            .ws_hub
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        else {
             return;
         };
         let send_resp = |hub: &DevWsHub, response: DevToolsResponse| {
             if let Ok(bytes) = response.to_bytes() {
-                let _ = hub.send_to_peer(peer_id, &HotPatchMsg::DebugResponse { req_id, payload: bytes });
+                let _ = hub.send_to_peer(
+                    peer_id,
+                    &HotPatchMsg::DebugResponse {
+                        req_id,
+                        payload: bytes,
+                    },
+                );
             }
         };
         let request = match DevToolsRequest::from_bytes(&payload) {
             Ok(req) => req,
             Err(e) => {
-                send_resp(&hub, DevToolsResponse::Error { code: 400, message: e.to_string() });
+                send_resp(
+                    &hub,
+                    DevToolsResponse::Error {
+                        code: 400,
+                        message: e.to_string(),
+                    },
+                );
                 return;
             }
         };
@@ -154,7 +197,8 @@ impl DebugRpcState {
                 &hub,
                 DevToolsResponse::Error {
                     code: 403,
-                    message: "remote DevTools mutations require a local connection to `nv dev`".to_owned(),
+                    message: "remote DevTools mutations require a local connection to `nv dev`"
+                        .to_owned(),
                 },
             );
             return;
@@ -177,12 +221,24 @@ impl DebugRpcState {
             .unwrap_or_else(|e| e.into_inner())
             .insert(fwd_req_id, tx);
 
-        if let Err(err) = hub.send_to_peer(target_peer, &HotPatchMsg::DebugRequest { req_id: fwd_req_id, payload }) {
+        if let Err(err) = hub.send_to_peer(
+            target_peer,
+            &HotPatchMsg::DebugRequest {
+                req_id: fwd_req_id,
+                payload,
+            },
+        ) {
             self.pending
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&fwd_req_id);
-            send_resp(&hub, DevToolsResponse::Error { code: 503, message: err });
+            send_resp(
+                &hub,
+                DevToolsResponse::Error {
+                    code: 503,
+                    message: err,
+                },
+            );
             return;
         }
 
@@ -194,7 +250,8 @@ impl DebugRpcState {
                 let response = match rx.recv_timeout(Duration::from_secs(5)) {
                     Ok(raw) if raw.is_empty() => DevToolsResponse::Error {
                         code: 501,
-                        message: "connected host does not have the `devtools` feature enabled".to_owned(),
+                        message: "connected host does not have the `devtools` feature enabled"
+                            .to_owned(),
                     },
                     Ok(raw) => match DevToolsResponse::from_bytes(&raw) {
                         Ok(mut decoded) => {
@@ -213,12 +270,20 @@ impl DebugRpcState {
                             .remove(&fwd_req_id);
                         DevToolsResponse::Error {
                             code: 504,
-                            message: format!("timed out waiting for DevTools response from {host_label}"),
+                            message: format!(
+                                "timed out waiting for DevTools response from {host_label}"
+                            ),
                         }
                     }
                 };
                 if let Ok(bytes) = response.to_bytes() {
-                    let _ = hub.send_to_peer(peer_id, &HotPatchMsg::DebugResponse { req_id, payload: bytes });
+                    let _ = hub.send_to_peer(
+                        peer_id,
+                        &HotPatchMsg::DebugResponse {
+                            req_id,
+                            payload: bytes,
+                        },
+                    );
                 }
             });
     }
@@ -229,7 +294,11 @@ impl DebugRpcState {
         if previewing.take_if(|peer| *peer == peer_id).is_some() {
             // Behind what the host asked for before it left.
             let (request, watch_loop) = (SourceRequest::EndPreview, watch_loop.clone());
-            let _ = self.requests.send(HostRequest { request, watch_loop, respond: None });
+            let _ = self.requests.send(HostRequest {
+                request,
+                watch_loop,
+                respond: None,
+            });
         }
     }
 
@@ -258,7 +327,11 @@ impl DebugRpcState {
         let request = match request {
             // No host is needed to change the source.
             DevToolsRequest::Source(request) => {
-                return answer(self.sources.serve(request, watch_loop), hosts, watched_roots);
+                return answer(
+                    self.sources.serve(request, watch_loop),
+                    hosts,
+                    watched_roots,
+                );
             }
             request => request,
         };
@@ -281,7 +354,11 @@ impl DebugRpcState {
             );
         };
 
-        let hub = self.ws_hub.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let hub = self
+            .ws_hub
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let Some(hub) = hub else {
             return make_error_resp(
                 "unavailable",
@@ -359,7 +436,10 @@ impl DebugRpcState {
                         "timed out waiting for DevTools response from {}",
                         host_label.unwrap_or_else(|| format!("ws-{peer_id}"))
                     ),
-                    Some("Ensure the connected host was built with the `devtools` / `dev` feature.".to_owned()),
+                    Some(
+                        "Ensure the connected host was built with the `devtools` / `dev` feature."
+                            .to_owned(),
+                    ),
                 );
             }
         };
@@ -393,7 +473,11 @@ impl DebugRpcState {
     }
 }
 
-fn answer(response: DevToolsResponse, hosts: Vec<HostSummary>, watched_roots: Vec<String>) -> ControlResponse {
+fn answer(
+    response: DevToolsResponse,
+    hosts: Vec<HostSummary>,
+    watched_roots: Vec<String>,
+) -> ControlResponse {
     let error = match &response {
         DevToolsResponse::Error { message, .. } => Some(message.clone()),
         _ => None,

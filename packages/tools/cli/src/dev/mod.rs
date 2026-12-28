@@ -5,9 +5,8 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Instant;
 
-use crossbeam_channel::{bounded, unbounded, Sender};
+use crossbeam_channel::{Sender, bounded, unbounded};
 use nativeview_cli::manifest::NvManifest;
 
 pub(crate) mod companion;
@@ -22,6 +21,7 @@ mod skia;
 mod tier1;
 mod tty;
 mod tui;
+mod verify;
 pub(crate) mod wait;
 mod watch;
 mod watch_loop;
@@ -29,38 +29,38 @@ mod web;
 pub(crate) mod ws;
 
 use crate::cargo_env::{self, AppSelector};
-use diag as cargo_diag;
-use crate::pair::{self, PairControlMsg, PairDaemonEvent};
+use crate::pair::PairControlMsg;
 use crate::web_shell::WebShellToolchain;
 use control::{DevCoordinator, WatchTrigger};
-use session::{print_dev_banner, DevSessionFiles, DevSessionInfo};
+use launch::runner::{DevBuildRunner, DevPairStarter};
+use session::{DevSessionFiles, DevSessionInfo, print_dev_banner};
+use shutdown::DevShutdownCoordinator;
 #[cfg(test)]
 use skia::{
-    plan_desktop_dev_launch, plan_skia_dev_launch, resolve_explicit_skia_shell_bin,
-    skia_shell_args, wait_for_skia_launch_ready, ChildProcessGuard, SkiaLaunchMode,
+    ChildProcessGuard, SkiaLaunchMode, plan_desktop_dev_launch, plan_skia_dev_launch,
+    resolve_explicit_skia_shell_bin, skia_shell_args, wait_for_skia_launch_ready,
 };
-use shutdown::DevShutdownCoordinator;
+#[cfg(test)]
+use std::process::Command as ProcessCommand;
+#[cfg(test)]
+use std::time::{Duration, Instant};
 use tty::DevLogSink;
-use tui::{prepare_tui_dev_runtime, run_preview_or_tui_mode, PreviewModeConfig};
+use tui::{PreviewModeConfig, prepare_tui_dev_runtime, run_preview_or_tui_mode};
 use wait::DevControlServer;
+pub(crate) use watch::{
+    dylib_path_for_package_in, make_dylib_reload_msg, resolve_watch_roots, ws_bind_addr,
+};
 #[cfg(test)]
 use watch::{
     is_relevant_source_path, is_relevant_source_path_in, should_trigger_rebuild, web_dev_redirect,
 };
-pub(crate) use watch::{
-    dylib_path_for_package_in, make_dylib_reload_msg, resolve_watch_roots, ws_bind_addr,
-};
-use ws::{DevWsHub, WebDylibReload, WsHubEvent};
-#[cfg(test)]
-use std::process::Command as ProcessCommand;
-#[cfg(test)]
-use std::time::Duration;
-use watch_loop::{run_watch_loop, BuildOutcome, BuildRemap, WatchLoopState};
+use watch_loop::{BuildOutcome, BuildRemap, WatchLoopState, run_watch_loop_with_verifier};
 #[cfg(test)]
 use web::{
-    format_standalone_web_url, resolve_dev_web_topology, should_force_tier2_for_web,
-    web_asset_watch_paths, DevWebTopology,
+    DevWebTopology, format_standalone_web_url, resolve_dev_web_topology,
+    should_force_tier2_for_web, web_asset_watch_paths,
 };
+use ws::{DevWsHub, WsHubEvent};
 
 pub(crate) const DEFAULT_DEV_HOST: &str = "0.0.0.0";
 pub(crate) const DEFAULT_DEV_PORT: u16 = 8089;
@@ -116,17 +116,32 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     let web_requested = opts.web || parsed_target == Some(launch::DevLaunchTarget::Web);
     // Validate CLI flag conflicts immediately before invoking `cargo metadata`.
     if let Err(err) = launch::resolve_dev_mode_for_os(
-        opts.skia, opts.shell.as_deref(), parsed_target, opts.headless, web_requested,
-        opts.pair, opts.no_pair, companion_requested, &NvManifest::default(), true,
-        std::env::consts::OS, crate::build::pipeline::detect_linux_default_shell,
+        opts.skia,
+        opts.shell.as_deref(),
+        parsed_target,
+        opts.headless,
+        web_requested,
+        opts.pair,
+        opts.no_pair,
+        companion_requested,
+        &NvManifest::default(),
+        true,
+        std::env::consts::OS,
+        crate::build::pipeline::detect_linux_default_shell,
     ) {
         eprintln!("error: {err}");
         std::process::exit(1);
     }
 
-    let selector = AppSelector { app_path: opts.app_path.clone(), package: opts.package.clone() };
+    let selector = AppSelector {
+        app_path: opts.app_path.clone(),
+        package: opts.package.clone(),
+    };
     let (mut app, sdk_root) = cargo_env::resolve_app_and_optional_sdk(
-        &selector, opts.sdk_root.as_deref(), &cwd, cargo_env::host_target_triple(),
+        &selector,
+        opts.sdk_root.as_deref(),
+        &cwd,
+        cargo_env::host_target_triple(),
     )
     .unwrap_or_else(|e| {
         eprintln!("error: {e}");
@@ -138,9 +153,18 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     });
     app.apply_manifest_host_modules(&manifest);
     let dev_mode = launch::resolve_dev_mode_for_os(
-        opts.skia, opts.shell.as_deref(), parsed_target, opts.headless, web_requested,
-        opts.pair, opts.no_pair, companion_requested, &manifest, sdk_root.is_some(),
-        std::env::consts::OS, crate::build::pipeline::detect_linux_default_shell,
+        opts.skia,
+        opts.shell.as_deref(),
+        parsed_target,
+        opts.headless,
+        web_requested,
+        opts.pair,
+        opts.no_pair,
+        companion_requested,
+        &manifest,
+        sdk_root.is_some(),
+        std::env::consts::OS,
+        crate::build::pipeline::detect_linux_default_shell,
     )
     .unwrap_or_else(|e| {
         eprintln!("error: {e}");
@@ -167,8 +191,15 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     if let Some(target) = parsed_target
         && launch::can_reuse_running_daemon_for_target(&opts)
         && let Some(res) = launch::try_reuse_running_session_for_target(
-            target, &app, sdk_root.as_ref(), &manifest, &session_root,
-            opts.device.as_deref(), opts.team.as_deref(), opts.headless, dev_mode.android_shell,
+            target,
+            &app,
+            sdk_root.as_ref(),
+            &manifest,
+            &session_root,
+            opts.device.as_deref(),
+            opts.team.as_deref(),
+            opts.headless,
+            dev_mode.android_shell,
         )
     {
         if let Err(err) = res {
@@ -180,7 +211,10 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     if let Some(ct) = parsed_companion
         && companion::can_reuse_running_daemon_for_companion(&opts)
         && let Some(res) = companion::try_reuse_running_session_for_companion(
-            ct, &app, &session_root, opts.device.as_deref(),
+            ct,
+            &app,
+            &session_root,
+            opts.device.as_deref(),
         )
     {
         if let Err(err) = res {
@@ -191,7 +225,12 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     }
 
     let web_topology = web::resolve_dev_web_topology(
-        &app, sdk_root.as_ref(), &manifest, web_requested, opts.no_web, desktop_enabled,
+        &app,
+        sdk_root.as_ref(),
+        &manifest,
+        web_requested,
+        opts.no_web,
+        desktop_enabled,
         suppress_auto_web,
     )
     .unwrap_or_else(|e| {
@@ -213,8 +252,16 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
 
     let ws_port_req = if opts.auto_ports { 0 } else { opts.port };
     let web_port_req = if opts.auto_ports { 0 } else { opts.web_port };
-    let pair_udp_req = if opts.auto_ports { 0 } else { opts.pair_udp_port };
-    let pair_ws_req = if opts.auto_ports { 0 } else { opts.pair_ws_port };
+    let pair_udp_req = if opts.auto_ports {
+        0
+    } else {
+        opts.pair_udp_port
+    };
+    let pair_ws_req = if opts.auto_ports {
+        0
+    } else {
+        opts.pair_ws_port
+    };
 
     let session_files = Arc::new(
         DevSessionFiles::create(&app.target_directory, &session_root, &app.package_name)
@@ -282,9 +329,18 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     });
 
     print_dev_banner(
-        &app.package_name, &app.manifest_dir, &watch_roots, &opts.host, ws_port, &client_ws_url,
-        control_server.local_addr(), session_files.events_path(),
-        started_web.as_ref().map(|w| (w.url.as_str(), w.banner_detail)), desktop_shell,
+        &app.package_name,
+        &app.manifest_dir,
+        &watch_roots,
+        &opts.host,
+        ws_port,
+        &client_ws_url,
+        control_server.local_addr(),
+        session_files.events_path(),
+        started_web
+            .as_ref()
+            .map(|w| (w.url.as_str(), w.banner_detail)),
+        desktop_shell,
         pair_enabled.then_some((pair_udp_req, pair_ws_req)),
         parsed_target.map(launch::DevLaunchTarget::label),
         parsed_companion.map(companion::CompanionTarget::label),
@@ -301,7 +357,8 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         control_server.local_addr().to_string(),
         session_files.events_path().to_path_buf(),
     )));
-    let _ = session_files.write_session_info(&session_info.lock().unwrap_or_else(|e| e.into_inner()));
+    let _ =
+        session_files.write_session_info(&session_info.lock().unwrap_or_else(|e| e.into_inner()));
 
     let dylib_path = Arc::new(Mutex::new(dylib_path_for_package_in(
         &app.target_directory,
@@ -335,186 +392,55 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     let pre_resolved_tui_bin = tui_runtime.shell_bin;
     let headless_tui_snapshot = tui_runtime.headless_snapshot;
 
-    let build_once = {
-        let app_for_build = app.clone();
-        let sdk_for_build = sdk_root.clone();
-        let manifest_for_build = manifest.clone();
-        let web_topology_for_build = web_topology.clone();
-        let dylib_for_build = Arc::clone(&dylib_path);
-        let web_toolchain_slot = Arc::clone(&web_toolchain_slot);
-        let ws_hub = Arc::clone(&ws_hub);
-        let pair_tx_slot = Arc::clone(&pair_tx_slot);
-        let web_lock = Arc::clone(&web_lock);
-        let coord = Arc::clone(&coord);
-        let dev_log = Arc::clone(&dev_log);
-        let headless_tui_snapshot = headless_tui_snapshot.clone();
-        move |generation: u64, files: &[PathBuf], tier: &str, reason: Option<&str>, remap: &BuildRemap| -> BuildOutcome {
-            let seq = coord.begin_cycle(generation, tier, files, reason);
-            let t0 = Instant::now();
-            let build_res = cargo_diag::build_package_cdylib_detailed(&app_for_build, &dev_log);
-            let built_dylib = match build_res {
-                Ok(path) => {
-                    *dylib_for_build.lock().unwrap_or_else(|e| e.into_inner()) = path.clone();
-                    path
-                }
-                Err((err_msg, diags)) => {
-                    let elapsed_ms = t0.elapsed().as_millis() as u64;
-                    dev_log.error(&format!(
-                        "[gen {generation}] build failed after {elapsed_ms}ms: {err_msg}"
-                    ));
-                    coord.record_error(seq, generation, tier, files, elapsed_ms, err_msg.clone(), diags);
-                    return BuildOutcome::failed(err_msg);
-                }
-            };
-
-            // Decouple optional web WASM rebuild from native `DylibReload` so a web build
-            // failure never blocks Skia/TUI/iOS Simulator hot reload.
-            let mut web_hash: Option<String> = None;
-            let mut web_err: Option<String> = None;
-            if web_topology_for_build.is_enabled() {
-                match web::rebuild_dev_web(
-                    &web_topology_for_build,
-                    &app_for_build,
-                    sdk_for_build.as_ref(),
-                    &manifest_for_build,
-                    &web_toolchain_slot,
-                    &web_lock,
-                    &dev_log,
-                ) {
-                    Ok(hash) => web_hash = hash,
-                    Err(err) => {
-                        dev_log.error(&format!("[dev] web WASM dev build failed: {err}"));
-                        web_err = Some(err);
-                    }
-                }
-            }
-
-            let elapsed_ms = t0.elapsed().as_millis() as u64;
-            let web_failed = web_err.is_some();
-            if let Some(ref err) = web_err
-                && web_topology_for_build.is_enabled()
-                && !desktop_enabled
-                && !pair_enabled
-            {
-                coord.record_error(seq, generation, tier, files, elapsed_ms, err.clone(), Vec::new());
-                return BuildOutcome::failed(err.clone());
-            }
-            let native_msg = make_dylib_reload_msg(generation, remap.native_base_gen, &built_dylib, elapsed_ms, &remap.native_remap);
-            let web_reload = (!web_failed).then(|| WebDylibReload {
-                generation,
-                dylib_path: built_dylib.to_string_lossy().into_owned(),
-                build_ms: elapsed_ms,
-                remaps_by_hash: remap.web_remaps.clone(),
-            });
-            if let Some(ref refresh_snapshot) = headless_tui_snapshot {
-                refresh_snapshot(&built_dylib);
-            }
-            let pair_tx = pair_tx_slot
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
-            // Publish cycle state to coordinator BEFORE broadcasting/sending to pair so fast
-            // host acks, browser reload disconnects, or `ReloadApplied` events are never dropped.
-            coord.record_built(
-                seq,
-                generation,
-                tier,
-                files,
-                elapsed_ms,
-                Some(&built_dylib),
-                web_hash.clone(),
-                0,
-                pair_tx.is_some(),
-            );
-            dev_log.info(&format!(
-                "[gen {generation}] rebuilt {}{} in {elapsed_ms}ms -> {}",
-                app_for_build.package_name,
-                if web_hash.is_some() { " + web-wasm" } else { "" },
-                built_dylib.display()
-            ));
-            let _ = ws_hub.broadcast_dylib_reload(&native_msg, web_reload);
-            if let Some(tx) = pair_tx
-                && tx
-                    .send(PairControlMsg::DylibReload {
-                        generation,
-                        base_generation: remap.native_base_gen,
-                        path: built_dylib.clone(),
-                        place_remap: remap.native_remap.clone(),
-                    })
-                    .is_err()
-            {
-                coord.mark_pair_send_failed(generation, "pairing session thread exited".to_owned());
-            }
-            BuildOutcome::with_web_error(true, if web_failed { None } else { web_hash }, web_err)
-        }
+    let build_runner = DevBuildRunner {
+        app: app.clone(),
+        sdk_root: sdk_root.clone(),
+        manifest: manifest.clone(),
+        web_topology: web_topology.clone(),
+        desktop_enabled,
+        pair_enabled,
+        dylib_path: Arc::clone(&dylib_path),
+        web_toolchain_slot: Arc::clone(&web_toolchain_slot),
+        ws_hub: Arc::clone(&ws_hub),
+        pair_tx_slot: Arc::clone(&pair_tx_slot),
+        web_lock: Arc::clone(&web_lock),
+        coord: Arc::clone(&coord),
+        dev_log: Arc::clone(&dev_log),
+        headless_tui_snapshot,
+    };
+    let build_once = move |generation: u64,
+                           files: &[PathBuf],
+                           tier: &str,
+                           reason: Option<&str>,
+                           remap: &BuildRemap|
+          -> BuildOutcome {
+        build_runner.build_once(generation, files, tier, reason, remap)
     };
 
-    let start_pair_server = {
-        let pair_host = opts.host.clone();
-        let pair_token = opts.pair_token.clone();
-        let pkg_for_mdns = app.package_name.clone();
-        let no_mdns = opts.no_mdns;
-        let companion_device = opts.device.clone();
-        let dylib_for_pair = Arc::clone(&dylib_path);
-        let pair_tx_slot = Arc::clone(&pair_tx_slot);
-        let mdns_slot = Arc::clone(&mdns_slot);
-        let companion_auto_launched = Arc::clone(&companion_auto_launched);
-        let coord = Arc::clone(&coord);
-        let session_info = Arc::clone(&session_info);
-        let session_files = Arc::clone(&session_files);
-        let dev_log = Arc::clone(&dev_log);
-        let shutdown_for_mdns = Arc::clone(&shutdown);
-        move || {
-            if !pair_enabled
-                || pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).is_some()
-            {
-                return;
-            }
-            let token = pair::resolve_or_generate_token(pair_token.clone());
-            let live_dylib = dylib_for_pair.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            let (pair_ev_tx, pair_ev_rx) = unbounded::<PairDaemonEvent>();
-            let coord_pair = Arc::clone(&coord);
-            let _ = std::thread::Builder::new()
-                .name("nv-dev-pair-events".to_owned())
-                .spawn(move || {
-                    while let Ok(ev) = pair_ev_rx.recv() {
-                        coord_pair.on_pair_event(ev);
-                    }
-                });
-            match pair::spawn_dylib_pair_thread(
-                live_dylib, pair_host.clone(), pair_udp_req, pair_ws_req, token, 393.0, 852.0, 60,
-                Some(pair_ev_tx), Some(dev_log.error_sink()),
-            ) {
-                Ok(started) => {
-                    dev_log.info(&started.banner);
-                    *pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(started.control_tx);
-                    let launch_uri = started.uri.clone();
-                    let mdns_guard = companion::maybe_start_dev_mdns(
-                        &pkg_for_mdns, started.lan_host.as_deref(),
-                        started.udp_addr.port(), started.ws_addr.port(), no_mdns, &dev_log,
-                        Some(&shutdown_for_mdns),
-                    );
-                    *mdns_slot.lock().unwrap_or_else(|e| e.into_inner()) = mdns_guard;
-                    let mut info = session_info.lock().unwrap_or_else(|e| e.into_inner());
-                    info.pair_ws_url = Some(started.ws_url);
-                    info.pair_udp_addr = Some(started.udp_addr.to_string());
-                    info.pair_token = Some(started.token);
-                    info.pair_uri = Some(started.uri);
-                    info.pair_lan_uri = started.lan_uri;
-                    info.pair_cert_hash = Some(started.cert_hash_hex);
-                    let _ = session_files.write_session_info(&info);
-                    drop(info);
-                    companion::auto_launch_companion_once(
-                        parsed_companion, &companion_auto_launched, &launch_uri,
-                        companion_device.as_deref(), &dev_log,
-                    );
-                }
-                Err(err) => dev_log.error(&format!("[pair] failed to start live pairing server: {err}")),
-            }
-        }
+    let pair_starter = DevPairStarter {
+        pair_enabled,
+        pair_host: opts.host.clone(),
+        pair_udp_req,
+        pair_ws_req,
+        pair_token: opts.pair_token.clone(),
+        pkg_for_mdns: app.package_name.clone(),
+        no_mdns: opts.no_mdns,
+        parsed_companion,
+        companion_device: opts.device.clone(),
+        dylib_path: Arc::clone(&dylib_path),
+        pair_tx_slot: Arc::clone(&pair_tx_slot),
+        mdns_slot: Arc::clone(&mdns_slot),
+        companion_auto_launched: Arc::clone(&companion_auto_launched),
+        coord: Arc::clone(&coord),
+        session_info: Arc::clone(&session_info),
+        session_files: Arc::clone(&session_files),
+        dev_log: Arc::clone(&dev_log),
+        shutdown: Arc::clone(&shutdown),
     };
+    let start_pair_server = move || pair_starter.start();
 
-    let initial_snapshot = live::Live::snapshot(&watch_roots, &web_asset_paths, &excluded_dirs, &[]);
+    let initial_snapshot =
+        live::Live::snapshot(&watch_roots, &web_asset_paths, &excluded_dirs, &[]);
     let initial_outcome = build_once(1, &[], "initial", None, &BuildRemap::default());
     let initial_ok = initial_outcome.native_ok;
     if initial_ok {
@@ -537,12 +463,25 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         let web_lock = Arc::clone(&web_lock);
         let dev_log = Arc::clone(&dev_log);
         move || match web::rebuild_dev_web(
-            &web_topology_for_sync, &app_for_sync, sdk_for_sync.as_ref(), &manifest_for_sync,
-            &web_toolchain_slot, &web_lock, &dev_log,
+            &web_topology_for_sync,
+            &app_for_sync,
+            sdk_for_sync.as_ref(),
+            &manifest_for_sync,
+            &web_toolchain_slot,
+            &web_lock,
+            &dev_log,
         ) {
-            Ok(Some(hash)) => { dev_log.info(&format!("[tier-1] synced standalone web PWA ({hash})")); Some(hash) }
+            Ok(Some(hash)) => {
+                dev_log.info(&format!("[tier-1] synced standalone web PWA ({hash})"));
+                Some(hash)
+            }
             Ok(None) => None,
-            Err(err) => { dev_log.error(&format!("[dev] standalone web PWA sync failed after Tier-1 patch: {err}")); None }
+            Err(err) => {
+                dev_log.error(&format!(
+                    "[dev] standalone web PWA sync failed after Tier-1 patch: {err}"
+                ));
+                None
+            }
         }
     };
 
@@ -590,31 +529,53 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         && let Err(err) = launch::launch_target_for_session(target, &launch_ctx)
     {
         eprintln!("[dev] failed to launch {}: {err}", target.label());
-        eprintln!("[dev] daemon remains running — press the shortcut key to retry or scan the QR code.");
+        eprintln!(
+            "[dev] daemon remains running — press the shortcut key to retry or scan the QR code."
+        );
     }
 
+    let bg_verifier =
+        verify::BgVerifier::cargo_check(app.clone(), sdk_root.clone(), web_topology.clone());
     let mut exit_err: Option<String> = None;
     if let Some(shell) = desktop_shell {
-        let sdk_for_desktop = sdk_root.as_ref().expect("validated sdk_root for desktop preview");
-        let mut watch_slot = Some((watch_state, build_once, start_pair_server, sync_standalone_web));
+        let sdk_for_desktop = sdk_root
+            .as_ref()
+            .expect("validated sdk_root for desktop preview");
+        let mut watch_slot = Some((
+            watch_state,
+            build_once,
+            start_pair_server,
+            sync_standalone_web,
+            bg_verifier,
+        ));
         let preview_res = run_preview_or_tui_mode(
             PreviewModeConfig {
-                shell, pre_resolved_tui_bin, tui_handoff, app: &app, sdk_root: sdk_for_desktop,
-                manifest: &manifest, dylib_path: &dylib_path, ws_url: &client_ws_url,
-                tui_log_path: &tui_log_path, tui_screenshot_path: &tui_screenshot_path,
-                dev_log: &dev_log, initial_ok, ready_rx: &skia_ready_rx,
-                trigger_tx: &trigger_tx, shutdown: &shutdown,
+                shell,
+                pre_resolved_tui_bin,
+                tui_handoff,
+                app: &app,
+                sdk_root: sdk_for_desktop,
+                manifest: &manifest,
+                dylib_path: &dylib_path,
+                ws_url: &client_ws_url,
+                tui_log_path: &tui_log_path,
+                tui_screenshot_path: &tui_screenshot_path,
+                dev_log: &dev_log,
+                initial_ok,
+                ready_rx: &skia_ready_rx,
+                trigger_tx: &trigger_tx,
+                shutdown: &shutdown,
             },
             || {
-                watch_slot.take().map(|(ws, bo, sp, sw)| {
-                    std::thread::spawn(move || run_watch_loop(ws, bo, sp, sw))
+                watch_slot.take().map(|(ws, bo, sp, sw, bv)| {
+                    std::thread::spawn(move || run_watch_loop_with_verifier(ws, bo, sp, sw, bv))
                 })
             },
         );
         match preview_res {
             Ok(false) => {
-                if let Some((ws, bo, sp, sw)) = watch_slot.take() {
-                    run_watch_loop(ws, bo, sp, sw);
+                if let Some((ws, bo, sp, sw, bv)) = watch_slot.take() {
+                    run_watch_loop_with_verifier(ws, bo, sp, sw, bv);
                 }
             }
             Ok(true) => {}
@@ -623,10 +584,20 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         }
     } else {
         let _tty_guard = tty::spawn_tty_shortcuts(launch_ctx, trigger_tx, Arc::clone(&shutdown));
-        run_watch_loop(watch_state, build_once, start_pair_server, sync_standalone_web);
+        run_watch_loop_with_verifier(
+            watch_state,
+            build_once,
+            start_pair_server,
+            sync_standalone_web,
+            bg_verifier,
+        );
     }
 
-    if let Some(tx) = pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+    if let Some(tx) = pair_tx_slot
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
         let _ = tx.send(PairControlMsg::Shutdown);
     }
     *mdns_slot.lock().unwrap_or_else(|e| e.into_inner()) = None;

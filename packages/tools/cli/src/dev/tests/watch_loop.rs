@@ -22,7 +22,7 @@ use super::super::settle::WaitForMode;
 use super::super::tty::DevLogSink;
 use super::super::watch_loop::{run_watch_loop, BuildOutcome, BuildRemap, WatchLoopState};
 use super::super::ws::{DevWsHub, WebDylibReload};
-use crate::source::Show;
+use crate::source::{Show, VerifyMode};
 
 const PAGE: &str = "fn page() -> impl View {\n    view! { Node(class: \"p-4\") }\n}\n";
 
@@ -209,13 +209,14 @@ fn saved_followed_by_preview_in_same_window_preserves_order() {
         .send(WatchTrigger::Show(Show::Saved {
             paths: vec![page_path.clone()],
             reply: saved_tx,
-            rollback_on_failure: None,
+            verify: VerifyMode::None,
         }))
         .unwrap();
     triggers
         .send(WatchTrigger::Show(Show::Preview {
             path: page_path,
             text: PAGE.replace("p-4", "p-9"),
+            precomputed_edits: None,
             is_too_late: Arc::new(AtomicBool::new(false)),
             reply: prev_tx,
         }))
@@ -297,7 +298,7 @@ fn failed_initial_web_build_and_tier1_web_sync_track_web_base_independently() {
         .send(WatchTrigger::Show(Show::Saved {
             paths: vec![src.join("page.rs")],
             reply: reply_tx2,
-            rollback_on_failure: None,
+            verify: VerifyMode::None,
         }))
         .unwrap();
     assert!(reply_rx2.recv_timeout(Duration::from_secs(3)).unwrap().unwrap().is_some());
@@ -321,7 +322,7 @@ fn failed_initial_web_build_and_tier1_web_sync_track_web_base_independently() {
         .send(WatchTrigger::Show(Show::Saved {
             paths: vec![src.join("page.rs")],
             reply: reply_tx3,
-            rollback_on_failure: None,
+            verify: VerifyMode::None,
         }))
         .unwrap();
     assert_eq!(reply_rx3.recv_timeout(Duration::from_secs(3)).unwrap(), Ok(None));
@@ -340,7 +341,7 @@ fn failed_initial_web_build_and_tier1_web_sync_track_web_base_independently() {
         .send(WatchTrigger::Show(Show::Saved {
             paths: vec![src.join("page.rs")],
             reply: reply_tx4,
-            rollback_on_failure: None,
+            verify: VerifyMode::None,
         }))
         .unwrap();
     assert!(reply_rx4.recv_timeout(Duration::from_secs(3)).unwrap().unwrap().is_some());
@@ -429,7 +430,7 @@ fn open_and_refreshed_web_tabs_both_receive_and_accept_exact_remap_across_tier1_
         .send(WatchTrigger::Show(Show::Saved {
             paths: vec![src.join("page.rs")],
             reply: r1_tx,
-            rollback_on_failure: None,
+            verify: VerifyMode::None,
         }))
         .unwrap();
     assert_eq!(r1_rx.recv_timeout(Duration::from_secs(3)).unwrap(), Ok(None));
@@ -453,7 +454,7 @@ fn open_and_refreshed_web_tabs_both_receive_and_accept_exact_remap_across_tier1_
         .send(WatchTrigger::Show(Show::Saved {
             paths: vec![src.join("page.rs")],
             reply: r2_tx,
-            rollback_on_failure: None,
+            verify: VerifyMode::None,
         }))
         .unwrap();
     assert!(r2_rx.recv_timeout(Duration::from_secs(3)).unwrap().unwrap().is_some());

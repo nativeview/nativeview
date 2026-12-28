@@ -5,8 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{select, unbounded, Receiver, Sender};
-use nativeview_edit::StepId;
+use crossbeam_channel::{Receiver, Sender, select, unbounded};
 use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::pair::PairControlMsg;
@@ -15,9 +14,13 @@ use super::control::{DevCoordinator, WatchTrigger};
 use super::live::{Live, WatchSnapshot};
 use super::tier1::Tier1;
 use super::tty::DevLogSink;
+use super::verify::{
+    BgVerifier, SavedBatch, finish_verified_replies, handle_already_seen_saved,
+    prepare_tier2_batch, queue_tier1_verified,
+};
 use super::watch::{collect_relevant_paths, drain_notify_events};
 use super::ws::DevWsHub;
-use crate::source::{RollbackReport, Show, ShowReply};
+use crate::source::Show;
 
 /// Shared runtime handles consumed by [`run_watch_loop`].
 pub(crate) struct WatchLoopState {
@@ -60,7 +63,12 @@ pub(crate) struct BuildOutcome {
 
 impl BuildOutcome {
     pub(crate) fn ok(native_ok: bool, web_hash: Option<String>) -> Self {
-        Self { native_ok, web_hash, error: None, web_error: None }
+        Self {
+            native_ok,
+            web_hash,
+            error: None,
+            web_error: None,
+        }
     }
 
     pub(crate) fn with_web_error(
@@ -68,11 +76,21 @@ impl BuildOutcome {
         web_hash: Option<String>,
         web_error: Option<String>,
     ) -> Self {
-        Self { native_ok, web_hash, error: None, web_error }
+        Self {
+            native_ok,
+            web_hash,
+            error: None,
+            web_error,
+        }
     }
 
     pub(crate) fn failed(error: impl Into<String>) -> Self {
-        Self { native_ok: false, web_hash: None, error: Some(error.into()), web_error: None }
+        Self {
+            native_ok: false,
+            web_hash: None,
+            error: Some(error.into()),
+            web_error: None,
+        }
     }
 
     /// Returns `true` if this build outcome passed verification for a variant step.
@@ -94,11 +112,34 @@ impl BuildOutcome {
 
 /// Runs the blocking `notify` + `ForceScan` watch loop for `nv dev`, dispatching Tier-1 `view!`
 /// hot-patches or Tier-2 incremental rebuilds.
+#[cfg(test)]
 pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     state: WatchLoopState,
     build_once: FBuild,
     start_pair_server: FPair,
     sync_standalone_web: FWebSync,
+) where
+    FBuild: Fn(u64, &[PathBuf], &str, Option<&str>, &BuildRemap) -> BuildOutcome,
+    FPair: Fn(),
+    FWebSync: Fn() -> Option<String>,
+{
+    run_watch_loop_with_verifier(
+        state,
+        build_once,
+        start_pair_server,
+        sync_standalone_web,
+        BgVerifier::disabled(),
+    );
+}
+
+/// Like [`run_watch_loop`], wiring an explicit debounced [`BgVerifier`] for Tier-1 structural
+/// edits (real verify-only `cargo check` in `nv dev`, injectable mocks in unit tests).
+pub(crate) fn run_watch_loop_with_verifier<FBuild, FPair, FWebSync>(
+    state: WatchLoopState,
+    build_once: FBuild,
+    start_pair_server: FPair,
+    sync_standalone_web: FWebSync,
+    mut bg_verifier: BgVerifier,
 ) where
     FBuild: Fn(u64, &[PathBuf], &str, Option<&str>, &BuildRemap) -> BuildOutcome,
     FPair: Fn(),
@@ -124,7 +165,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     let mut has_built_once = initial_outcome.native_ok;
     let mut web_was_failing = initial_outcome.web_error.is_some();
     let mut last_build_outcome = initial_outcome.clone();
-    let mut last_build_prev_web_failed = false;
+    let mut last_build_prev_web_failed = initial_outcome.web_error.is_some();
     let mut live = Live::new(&workspace_root, coord.sources());
     let tier1 = Tier1 {
         ws_hub,
@@ -140,14 +181,35 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     } else {
         live.record_failed(initial_snapshot);
     }
+    let mut last_tier2_fingerprint: Option<u64> =
+        Some(coord.sources().lock().content_fingerprint());
+
+    let sync_web_after_tier1 = |live: &mut Live, changed: &[PathBuf]| {
+        if sync_standalone_web_on_tier1 {
+            let web_snap = Live::snapshot(&watch_roots, &web_asset_paths, &excluded_dirs, changed);
+            if let Some(hash) = sync_standalone_web() {
+                live.adopt_web_snapshot(&hash, &web_snap);
+            }
+        }
+    };
+
     // Builds what is saved now, attaching independent place-remap tables for native hosts and
     // per-`bundle_hash` web tabs.
-    let rebuild = |live: &mut Live, has_built_once: &mut bool, generation: u64, paths: &[PathBuf], why: &str| -> BuildOutcome {
+    let rebuild = |live: &mut Live,
+                   has_built_once: &mut bool,
+                   generation: u64,
+                   paths: &[PathBuf],
+                   why: &str|
+     -> BuildOutcome {
         let snapshot = Live::snapshot(&watch_roots, &web_asset_paths, &excluded_dirs, paths);
         let remap = if *has_built_once {
             let (native_base_gen, native_remap) = live.compute_place_remap(&snapshot);
             let web_remaps = live.compute_web_place_remaps(&snapshot);
-            BuildRemap { native_base_gen, native_remap, web_remaps }
+            BuildRemap {
+                native_base_gen,
+                native_remap,
+                web_remaps,
+            }
         } else {
             BuildRemap::default()
         };
@@ -194,24 +256,30 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
         let mut changed_paths: Vec<PathBuf> = Vec::new();
         let mut force_scan_epoch: Option<u64> = None;
         let mut rebuild_because: Option<String> = None;
-        let mut show_replies: Vec<ShowReply> = Vec::new();
-        let mut verify_replies: Vec<(StepId, String, ShowReply)> = Vec::new();
+        let mut batch = SavedBatch::default();
         let mut shutdown = false;
 
         let apply_trigger = |trig: Result<WatchTrigger, _>,
-                                 live: &mut Live,
-                                 generation: &mut u64,
-                                 changed_paths: &mut Vec<PathBuf>,
-                                 force_scan_epoch: &mut Option<u64>,
-                                 rebuild_because: &mut Option<String>,
-                                 show_replies: &mut Vec<ShowReply>,
-                                 verify_replies: &mut Vec<(StepId, String, ShowReply)>,
-                                 shutdown: &mut bool| {
+                             live: &mut Live,
+                             generation: &mut u64,
+                             changed_paths: &mut Vec<PathBuf>,
+                             force_scan_epoch: &mut Option<u64>,
+                             rebuild_because: &mut Option<String>,
+                             batch: &mut SavedBatch,
+                             shutdown: &mut bool| {
             match trig {
-                Ok(WatchTrigger::ForceScan { paths, target_scan_epoch }) => {
+                Ok(WatchTrigger::ForceScan {
+                    paths,
+                    target_scan_epoch,
+                }) => {
                     *force_scan_epoch = Some(target_scan_epoch);
                     drain_notify_events(&notify_rx, &watch_roots, &excluded_dirs, changed_paths);
-                    for p in live.disk_changed_paths(&watch_roots, &web_asset_paths, &excluded_dirs, &paths) {
+                    for p in live.disk_changed_paths(
+                        &watch_roots,
+                        &web_asset_paths,
+                        &excluded_dirs,
+                        &paths,
+                    ) {
                         if !changed_paths.contains(&p) {
                             changed_paths.push(p);
                         }
@@ -221,13 +289,22 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                     *rebuild_because = Some(why);
                 }
                 // Several hosts can refuse the same edits, and one build is enough.
-                Ok(WatchTrigger::HostNeedsBuild { refused, .. }) if refused <= built_generation => {}
+                Ok(WatchTrigger::HostNeedsBuild { refused, .. }) if refused <= built_generation => {
+                }
                 Ok(WatchTrigger::HostNeedsBuild { why, .. }) => {
                     *rebuild_because = Some(why);
                 }
                 Ok(WatchTrigger::Show(show)) if show.is_too_late() => {}
-                Ok(WatchTrigger::Show(Show::Preview { path, text, reply, .. })) => {
-                    let shown = live.preview(path, &text).and_then(|()| live.message(*generation + 1));
+                Ok(WatchTrigger::Show(Show::Preview {
+                    path,
+                    text,
+                    precomputed_edits,
+                    reply,
+                    ..
+                })) => {
+                    let shown = live
+                        .preview_with_edits(path, &text, precomputed_edits)
+                        .and_then(|()| live.message(*generation + 1));
                     if let Ok(message) = &shown {
                         *generation += 1;
                         tier1.preview(message, *generation);
@@ -242,19 +319,24 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                     }
                     let _ = reply.send(Ok(None));
                 }
-                Ok(WatchTrigger::Show(Show::Saved { paths, reply, rollback_on_failure })) => {
+                Ok(WatchTrigger::Show(Show::Saved {
+                    paths,
+                    reply,
+                    verify,
+                })) => {
                     for path in paths {
                         if !changed_paths.contains(&path) {
                             changed_paths.push(path);
                         }
                     }
-                    match rollback_on_failure {
-                        Some((step_id, label)) => verify_replies.push((step_id, label, reply)),
-                        None => show_replies.push(reply),
-                    }
+                    batch.push_saved(reply, verify);
                 }
                 Ok(WatchTrigger::Shutdown) => {
-                    if let Some(tx) = pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                    if let Some(tx) = pair_tx_slot
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_ref()
+                    {
                         let _ = tx.send(PairControlMsg::Shutdown);
                     }
                     *shutdown = true;
@@ -273,12 +355,25 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                 &mut changed_paths,
                 &mut force_scan_epoch,
                 &mut rebuild_because,
-                &mut show_replies,
-                &mut verify_replies,
+                &mut batch,
                 &mut shutdown,
             );
         } else {
             select! {
+                recv(bg_verifier.outcome_rx()) -> outcome => {
+                    if let Ok(outcome) = outcome {
+                        follow_up_paths = bg_verifier.handle_outcome(
+                            outcome,
+                            &coord,
+                            &mut live,
+                            &tier1,
+                            &dev_log,
+                            &mut generation,
+                            sync_web_after_tier1,
+                        );
+                    }
+                    continue;
+                }
                 recv(notify_rx) -> ev => {
                     if let Ok(Ok(event)) = ev {
                         collect_relevant_paths(&event, &watch_roots, &excluded_dirs, &mut changed_paths);
@@ -287,28 +382,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                         }
                         std::thread::sleep(Duration::from_millis(40));
                         drain_notify_events(&notify_rx, &watch_roots, &excluded_dirs, &mut changed_paths);
-                        // Drain ONLY leading `Show::Saved` triggers that arrived during the 40ms
-                        // debounce window so `show_replies` / `verify_replies` get this save's
-                        // exact outcome, while preserving any subsequent non-`Saved` trigger.
-                        while let Ok(trig) = trigger_rx.try_recv() {
-                            match trig {
-                                WatchTrigger::Show(Show::Saved { paths, reply, rollback_on_failure }) => {
-                                    for path in paths {
-                                        if !changed_paths.contains(&path) {
-                                            changed_paths.push(path);
-                                        }
-                                    }
-                                    match rollback_on_failure {
-                                        Some((step_id, label)) => verify_replies.push((step_id, label, reply)),
-                                        None => show_replies.push(reply),
-                                    }
-                                }
-                                other => {
-                                    pending_trigger = Some(other);
-                                    break;
-                                }
-                            }
-                        }
+                        drain_leading_saved(&trigger_rx, &mut changed_paths, &mut batch, &mut pending_trigger);
                     }
                 }
                 recv(trigger_rx) -> trig => {
@@ -319,36 +393,11 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                         &mut changed_paths,
                         &mut force_scan_epoch,
                         &mut rebuild_because,
-                        &mut show_replies,
-                        &mut verify_replies,
+                        &mut batch,
                         &mut shutdown,
                     );
-                    if !show_replies.is_empty() || !verify_replies.is_empty() {
-                        while let Ok(next_trig) = trigger_rx.try_recv() {
-                            match next_trig {
-                                WatchTrigger::Show(Show::Saved {
-                                    paths,
-                                    reply,
-                                    rollback_on_failure,
-                                }) => {
-                                    for path in paths {
-                                        if !changed_paths.contains(&path) {
-                                            changed_paths.push(path);
-                                        }
-                                    }
-                                    match rollback_on_failure {
-                                        Some((step_id, label)) => {
-                                            verify_replies.push((step_id, label, reply));
-                                        }
-                                        None => show_replies.push(reply),
-                                    }
-                                }
-                                other => {
-                                    pending_trigger = Some(other);
-                                    break;
-                                }
-                            }
-                        }
+                    if !batch.is_empty() {
+                        drain_leading_saved(&trigger_rx, &mut changed_paths, &mut batch, &mut pending_trigger);
                     }
                 }
             }
@@ -358,25 +407,33 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
         }
 
         if let Some(why) = rebuild_because {
+            // Both `ForceRebuild` and `HostNeedsBuild` drain any pending unverified Studio steps
+            // so a failing Tier-2 build rolls them back cleanly instead of orphaning them.
+            prepare_tier2_batch(&mut bg_verifier, &mut batch, &why, true);
             generation += 1;
             built_generation = generation;
             let prev_web_failed = web_was_failing;
             let outcome = rebuild(&mut live, &mut has_built_once, generation, &[], &why);
             web_was_failing = outcome.web_error.is_some();
+            if last_build_outcome.web_error.is_none() || outcome.web_error.is_none() {
+                last_build_prev_web_failed = prev_web_failed;
+            }
             last_build_outcome = outcome.clone();
-            last_build_prev_web_failed = prev_web_failed;
-            for reply in show_replies.drain(..) {
-                let _ = reply.send(Ok(Some(why.clone())));
+            last_tier2_fingerprint = Some(coord.sources().lock().content_fingerprint());
+            if outcome.is_verified_ok(prev_web_failed) {
+                bg_verifier.clear_after_tier2_success();
             }
             if finish_verified_replies(
                 &coord,
                 &mut live,
+                &tier1,
                 &dev_log,
-                &mut verify_replies,
+                &mut batch.tier2_sync,
                 &outcome,
                 prev_web_failed,
             ) {
                 web_was_failing = prev_web_failed;
+                last_tier2_fingerprint = None;
                 follow_up_paths =
                     live.disk_changed_paths(&watch_roots, &web_asset_paths, &excluded_dirs, &[]);
             }
@@ -399,14 +456,19 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
             } else if !has_built_once {
                 Err("awaiting first successful build".to_owned())
             } else {
-                live.save(&changed_paths).and_then(|changed| Ok((live.message(generation)?, changed)))
+                live.save(&changed_paths)
+                    .and_then(|changed| Ok((live.message(generation)?, changed)))
             };
-            for reply in show_replies.drain(..) {
-                let _ = reply.send(Ok(saved.as_ref().err().cloned()));
-            }
             let first = changed_paths[0].display();
             match saved {
                 Err(reason) => {
+                    let triggered_by_verified = batch.has_verified_steps();
+                    prepare_tier2_batch(
+                        &mut bg_verifier,
+                        &mut batch,
+                        &reason,
+                        triggered_by_verified,
+                    );
                     if was_trying {
                         show_saved(&live, &tier1, generation);
                         generation += 1;
@@ -414,20 +476,35 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                     dev_log.info(&format!("[tier-2] {first} ({reason}) — rebuilding..."));
                     built_generation = generation;
                     let prev_web_failed = web_was_failing;
-                    let outcome =
-                        rebuild(&mut live, &mut has_built_once, generation, &changed_paths, &reason);
+                    let outcome = rebuild(
+                        &mut live,
+                        &mut has_built_once,
+                        generation,
+                        &changed_paths,
+                        &reason,
+                    );
                     web_was_failing = outcome.web_error.is_some();
                     last_build_outcome = outcome.clone();
                     last_build_prev_web_failed = prev_web_failed;
+                    last_tier2_fingerprint = Some(coord.sources().lock().content_fingerprint());
+                    if outcome.is_verified_ok(prev_web_failed) {
+                        bg_verifier.clear_after_tier2_success();
+                    } else if !triggered_by_verified && bg_verifier.has_pending() {
+                        // External disk edit failed Tier-2 while unverified Studio steps existed:
+                        // re-arm background verification so those steps are never left orphaned.
+                        bg_verifier.rearm_if_pending(&coord.sources());
+                    }
                     if finish_verified_replies(
                         &coord,
                         &mut live,
+                        &tier1,
                         &dev_log,
-                        &mut verify_replies,
+                        &mut batch.tier2_sync,
                         &outcome,
                         prev_web_failed,
                     ) {
                         web_was_failing = prev_web_failed;
+                        last_tier2_fingerprint = None;
                         follow_up_paths = live.disk_changed_paths(
                             &watch_roots,
                             &web_asset_paths,
@@ -437,64 +514,48 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                     }
                 }
                 Ok((_, changed)) if changed.is_empty() => {
-                    dev_log.info(&format!("[watch] {first} — nothing on screen is different (no-op)"));
+                    last_tier2_fingerprint = None;
+                    dev_log.info(&format!(
+                        "[watch] {first} — nothing on screen is different (no-op)"
+                    ));
                     if was_trying {
                         show_saved(&live, &tier1, generation);
                     } else {
                         generation -= 1;
                     }
                     coord.record_noop(generation, &changed_paths);
-                    for (_, _, reply) in verify_replies.drain(..) {
-                        let _ = reply.send(Ok(None));
-                    }
+                    queue_tier1_verified(&coord, &mut bg_verifier, &mut batch);
                 }
                 Ok((message, changed)) => {
+                    last_tier2_fingerprint = None;
                     tier1.save(&message, generation, &changed, since);
-                    if sync_standalone_web_on_tier1 {
-                        let web_snap = Live::snapshot(
-                            &watch_roots,
-                            &web_asset_paths,
-                            &excluded_dirs,
-                            &changed_paths,
-                        );
-                        if let Some(hash) = sync_standalone_web() {
-                            live.adopt_web_snapshot(&hash, &web_snap);
-                        }
-                    }
-                    for (_, _, reply) in verify_replies.drain(..) {
-                        let _ = reply.send(Ok(None));
-                    }
+                    sync_web_after_tier1(&mut live, &changed_paths);
+                    queue_tier1_verified(&coord, &mut bg_verifier, &mut batch);
                 }
             }
         }
         // The system was faster to report the file, and it is built or shown already. Something that was
         // tried out before the save can have come behind that.
-        if !show_replies.is_empty() || !verify_replies.is_empty() {
+        if !batch.is_empty() {
             if live.end_preview() {
                 generation += 1;
                 show_saved(&live, &tier1, generation);
             }
-            let failed = live.has_failed().then(|| "the build failed".to_owned());
-            for reply in show_replies {
-                let _ = reply.send(Ok(failed.clone()));
-            }
-            if !verify_replies.is_empty() {
-                if finish_verified_replies(
-                    &coord,
-                    &mut live,
-                    &dev_log,
-                    &mut verify_replies,
-                    &last_build_outcome,
-                    last_build_prev_web_failed,
-                ) {
-                    web_was_failing = last_build_prev_web_failed;
-                    follow_up_paths = live.disk_changed_paths(
-                        &watch_roots,
-                        &web_asset_paths,
-                        &excluded_dirs,
-                        &[],
-                    );
-                }
+            if handle_already_seen_saved(
+                &coord,
+                &mut live,
+                &tier1,
+                &dev_log,
+                &mut bg_verifier,
+                &mut batch,
+                &last_build_outcome,
+                last_build_prev_web_failed,
+                last_tier2_fingerprint,
+            ) {
+                web_was_failing = last_build_prev_web_failed;
+                last_tier2_fingerprint = None;
+                follow_up_paths =
+                    live.disk_changed_paths(&watch_roots, &web_asset_paths, &excluded_dirs, &[]);
             }
         }
 
@@ -504,93 +565,39 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     }
 }
 
+/// Drains ONLY leading `Show::Saved` triggers queued in `trigger_rx`, stashing any subsequent
+/// non-`Saved` trigger into `pending_trigger` to preserve exact trigger ordering.
+fn drain_leading_saved(
+    trigger_rx: &Receiver<WatchTrigger>,
+    changed_paths: &mut Vec<PathBuf>,
+    batch: &mut SavedBatch,
+    pending_trigger: &mut Option<WatchTrigger>,
+) {
+    while let Ok(trig) = trigger_rx.try_recv() {
+        match trig {
+            WatchTrigger::Show(Show::Saved {
+                paths,
+                reply,
+                verify,
+            }) => {
+                for path in paths {
+                    if !changed_paths.contains(&path) {
+                        changed_paths.push(path);
+                    }
+                }
+                batch.push_saved(reply, verify);
+            }
+            other => {
+                *pending_trigger = Some(other);
+                break;
+            }
+        }
+    }
+}
+
 /// Shows what is saved, after something else was tried out.
 fn show_saved(live: &Live, tier1: &Tier1, generation: u64) {
     if let Ok(message) = live.message(generation) {
         tier1.preview(&message, generation);
-    }
-}
-
-/// Resolves build-verified replies (e.g. `AddVariant`): on build success reports `Ok(None)`; on
-/// native or web build failure automatically rolls back the exact [`StepId`]s of the failed
-/// variant edits on disk and reports the compiler explanation. Returns `true` when files were
-/// rolled back so the watch loop immediately scans for any pre-existing unbuilt saves (or native
-/// resync after a web-only failure).
-fn finish_verified_replies(
-    coord: &DevCoordinator,
-    live: &mut Live,
-    dev_log: &DevLogSink,
-    verify_replies: &mut Vec<(StepId, String, ShowReply)>,
-    outcome: &BuildOutcome,
-    prev_web_failed: bool,
-) -> bool {
-    if verify_replies.is_empty() {
-        return false;
-    }
-    if outcome.is_verified_ok(prev_web_failed) {
-        if outcome.web_error.is_some() && prev_web_failed {
-            dev_log.info(
-                "[tier-2] native build succeeded; ignoring pre-existing web build error for variant verification",
-            );
-        }
-        for (_, _, reply) in verify_replies.drain(..) {
-            let _ = reply.send(Ok(None));
-        }
-        return false;
-    }
-    let why = outcome.failure_reason();
-    let step_ids: Vec<StepId> = verify_replies.iter().map(|(id, _, _)| *id).collect();
-    let rollback = coord.sources().lock().rollback_steps(&step_ids);
-    match rollback {
-        Ok(RollbackReport::Reverted(restored)) => {
-            live.mark_rolled_back(&restored, outcome.native_ok);
-            dev_log.error(&format!(
-                "[tier-2] build failed ({why}); automatically rolled back {} file(s)",
-                restored.len()
-            ));
-            for (_, label, reply) in verify_replies.drain(..) {
-                let _ = reply.send(Err(format!(
-                    "rolled back {label} because the build failed: {why}"
-                )));
-            }
-            true
-        }
-        Ok(RollbackReport::AlreadyUndone) => {
-            live.mark_rolled_back(&[], outcome.native_ok);
-            dev_log.error(&format!(
-                "[tier-2] build failed ({why}); variant step was already undone"
-            ));
-            for (_, label, reply) in verify_replies.drain(..) {
-                let _ = reply.send(Err(format!(
-                    "build failed for {label} (already undone): {why}"
-                )));
-            }
-            true
-        }
-        Ok(RollbackReport::Conflicted(paths)) => {
-            let names: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
-            dev_log.error(&format!(
-                "[tier-2] build failed ({why}); skipped rollback because newer edits overlapped {}",
-                names.join(", ")
-            ));
-            for (_, label, reply) in verify_replies.drain(..) {
-                let _ = reply.send(Err(format!(
-                    "build failed for {label} ({why}); skipped automatic rollback to preserve newer edits in {}",
-                    names.join(", ")
-                )));
-            }
-            false
-        }
-        Err(rb_err) => {
-            dev_log.error(&format!(
-                "[tier-2] build failed ({why}); rollback also failed: {rb_err}"
-            ));
-            for (_, label, reply) in verify_replies.drain(..) {
-                let _ = reply.send(Err(format!(
-                    "build failed for {label} ({why}), and automatic rollback failed: {rb_err}"
-                )));
-            }
-            false
-        }
     }
 }

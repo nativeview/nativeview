@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use nativeview_abi::{FilePlaceRemap, PlaceHunk, PlaceMove, PlaceRemap, xxh64};
 use nativeview_cargo::{canonicalize_preserving_missing, source_path};
 use nativeview_codec::NvEncode;
-use nativeview_edit::{ElementMap, Patch, compute_place_moves, live_edits};
+use nativeview_edit::{ElementMap, Patch, compute_place_moves};
 use nativeview_engine::HotPatchMsg;
 use nativeview_style_live::Edit;
 
@@ -49,34 +49,22 @@ fn is_excluded_dir(path: &Path, excluded_dirs: &[PathBuf]) -> bool {
     excluded_dirs.iter().any(|ex| canon.starts_with(ex))
 }
 
-fn visit_rs_files(dir: &Path, excluded_dirs: &[PathBuf], f: &mut impl FnMut(PathBuf)) {
-    if is_excluded_dir(dir, excluded_dirs) {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if let Some(name) = path.file_name().and_then(|n| n.to_str())
-                && is_ignored_dir_name(name)
-            {
-                continue;
-            }
-            visit_rs_files(&path, excluded_dirs, f);
-        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            f(path);
+fn visit_files(
+    path: &Path,
+    excluded_dirs: &[PathBuf],
+    rust_only: bool,
+    f: &mut impl FnMut(PathBuf),
+) {
+    let matches_kind = |p: &Path| {
+        let is_rs = p.extension().and_then(|e| e.to_str()) == Some("rs");
+        if rust_only {
+            is_rs
+        } else {
+            !is_rs && !is_ignored_file_name(p)
         }
-    }
-}
-
-fn visit_asset_files(path: &Path, excluded_dirs: &[PathBuf], f: &mut impl FnMut(PathBuf)) {
+    };
     if path.is_file() {
-        if path.extension().and_then(|e| e.to_str()) != Some("rs")
-            && !is_ignored_file_name(path)
-            && !is_excluded_dir(path, excluded_dirs)
-        {
+        if !rust_only && matches_kind(path) && !is_excluded_dir(path, excluded_dirs) {
             f(path.to_path_buf());
         }
         return;
@@ -95,13 +83,19 @@ fn visit_asset_files(path: &Path, excluded_dirs: &[PathBuf], f: &mut impl FnMut(
             {
                 continue;
             }
-            visit_asset_files(&child, excluded_dirs, f);
-        } else if child.extension().and_then(|e| e.to_str()) != Some("rs")
-            && !is_ignored_file_name(&child)
-        {
+            visit_files(&child, excluded_dirs, rust_only, f);
+        } else if matches_kind(&child) {
             f(child);
         }
     }
+}
+
+fn visit_rs_files(dir: &Path, excluded_dirs: &[PathBuf], f: &mut impl FnMut(PathBuf)) {
+    visit_files(dir, excluded_dirs, true, f);
+}
+
+fn visit_asset_files(path: &Path, excluded_dirs: &[PathBuf], f: &mut impl FnMut(PathBuf)) {
+    visit_files(path, excluded_dirs, false, f);
 }
 
 /// The edits of one file, by the lines of the build.
@@ -194,6 +188,41 @@ impl Live {
         snap
     }
 
+    fn remap_file_entry(
+        &self,
+        sources: &crate::source::Sources,
+        path: &Path,
+        old_text: &str,
+        new_text: &str,
+        use_sources_build: bool,
+    ) -> Option<FilePlaceRemap> {
+        if old_text == new_text {
+            return None;
+        }
+        let patch = if use_sources_build {
+            sources
+                .patch_since_build(path, new_text)
+                .unwrap_or_else(|| Patch::between(old_text, new_text))
+        } else {
+            Patch::between(old_text, new_text)
+        };
+        let hunks = hunks_of(&patch, old_text);
+        let moves = if use_sources_build {
+            sources
+                .place_moves_since_build(path, new_text)
+                .map(moves_to_abi)
+                .unwrap_or_else(|| moves_between(old_text, new_text, &patch))
+        } else {
+            moves_between(old_text, new_text, &patch)
+        };
+        (!hunks.is_empty() || !moves.is_empty()).then(|| FilePlaceRemap {
+            file: self.compiled_name(path),
+            hunks,
+            moves,
+            ambiguous: false,
+        })
+    }
+
     /// Computes `(base_generation, encoded PlaceRemap)` mapping `next` back to the native build
     /// currently running on hosts. Files saved while the running build was in flight (`unsure`)
     /// are marked `ambiguous: true` so callsite-keyed signals reset cleanly instead of swapping.
@@ -211,29 +240,10 @@ impl Live {
                     moves: Vec::new(),
                     ambiguous: true,
                 });
-                continue;
-            }
-            let Some(old_text) = sources.built(path) else {
-                continue;
-            };
-            if old_text == new_text {
-                continue;
-            }
-            let patch = sources
-                .patch_since_build(path, new_text)
-                .unwrap_or_else(|| Patch::between(old_text, new_text));
-            let hunks = hunks_of(&patch, old_text);
-            let moves = sources
-                .place_moves_since_build(path, new_text)
-                .map(moves_to_abi)
-                .unwrap_or_else(|| moves_between(old_text, new_text, &patch));
-            if !hunks.is_empty() || !moves.is_empty() {
-                files.push(FilePlaceRemap {
-                    file: self.compiled_name(path),
-                    hunks,
-                    moves,
-                    ambiguous: false,
-                });
+            } else if let Some(old_text) = sources.built(path)
+                && let Some(entry) = self.remap_file_entry(&sources, path, old_text, new_text, true)
+            {
+                files.push(entry);
             }
         }
         (self.native_base_gen, encode_remap_files(files))
@@ -259,38 +269,13 @@ impl Live {
                         moves: Vec::new(),
                         ambiguous: true,
                     });
-                    continue;
-                }
-                let Some(old_text) = base.files.get(path) else {
-                    continue;
-                };
-                if old_text == new_text {
-                    continue;
-                }
-                let matches_sources_build = sources.built(path) == Some(old_text.as_str());
-                let patch = if matches_sources_build {
-                    sources
-                        .patch_since_build(path, new_text)
-                        .unwrap_or_else(|| Patch::between(old_text, new_text))
-                } else {
-                    Patch::between(old_text, new_text)
-                };
-                let hunks = hunks_of(&patch, old_text);
-                let moves = if matches_sources_build {
-                    sources
-                        .place_moves_since_build(path, new_text)
-                        .map(moves_to_abi)
-                        .unwrap_or_else(|| moves_between(old_text, new_text, &patch))
-                } else {
-                    moves_between(old_text, new_text, &patch)
-                };
-                if !hunks.is_empty() || !moves.is_empty() {
-                    files.push(FilePlaceRemap {
-                        file: self.compiled_name(path),
-                        hunks,
-                        moves,
-                        ambiguous: false,
-                    });
+                } else if let Some(old_text) = base.files.get(path) {
+                    let use_sources = sources.built(path) == Some(old_text.as_str());
+                    if let Some(entry) =
+                        self.remap_file_entry(&sources, path, old_text, new_text, use_sources)
+                    {
+                        files.push(entry);
+                    }
                 }
             }
             out.insert(base.bundle_hash.clone(), encode_remap_files(files));
@@ -503,8 +488,31 @@ impl Live {
     }
 
     /// Shows `path` with `text`, which is not saved.
+    #[cfg(test)]
     pub(crate) fn preview(&mut self, path: PathBuf, text: &str) -> Result<(), String> {
-        let edits = self.edits_of(&path, text)?;
+        self.preview_with_edits(path, text, None)
+    }
+
+    /// Shows `path` with `text` (using precomputed tracked `LiveEdit`s for structural previews
+    /// so duplicate-sibling `Move` preserves exact `ElementId`s).
+    pub(crate) fn preview_with_edits(
+        &mut self,
+        path: PathBuf,
+        text: &str,
+        precomputed: Option<Result<Vec<nativeview_edit::LiveEdit>, String>>,
+    ) -> Result<(), String> {
+        let edits = match precomputed {
+            Some(res) => {
+                if self.unsure.contains(&path) {
+                    return Err(format!(
+                        "{} was saved while the app was built",
+                        path.display()
+                    ));
+                }
+                self.wire_edits(&path, res?)
+            }
+            None => self.edits_of(&path, text)?,
+        };
         self.preview = Some((path, edits));
         Ok(())
     }
@@ -514,6 +522,19 @@ impl Live {
         self.preview.take().is_some()
     }
 
+    fn wire_edits(&self, path: &Path, edits: Vec<nativeview_edit::LiveEdit>) -> Edits {
+        let file = self.compiled_name(path);
+        edits
+            .into_iter()
+            .map(|e| Edit {
+                file: file.clone(),
+                line: e.line,
+                column: e.column,
+                code: e.code,
+            })
+            .collect()
+    }
+
     fn edits_of(&self, path: &Path, text: &str) -> Result<Edits, String> {
         if self.unsure.contains(path) {
             return Err(format!(
@@ -521,22 +542,8 @@ impl Live {
                 path.display()
             ));
         }
-        let sources = self.sources.lock();
-        let built = sources
-            .built(path)
-            .ok_or_else(|| format!("new uncached Rust file: {}", path.display()))?;
-        let file = self.compiled_name(path);
-        let edits = live_edits(built, text)
-            .map_err(|e| e.to_string())?
-            .into_iter();
-        Ok(edits
-            .map(|e| Edit {
-                file: file.clone(),
-                line: e.line,
-                column: e.column,
-                code: e.code,
-            })
-            .collect())
+        let edits = self.sources.lock().live_edits_since_build(path, text)?;
+        Ok(self.wire_edits(path, edits))
     }
 
     /// Everything the hosts show besides their build.

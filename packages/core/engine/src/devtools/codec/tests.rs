@@ -5,10 +5,11 @@ use crate::devtools::types::{
     TreeSnapshot, WarningEntry, WireFieldSnapshot, WireTableSnapshot, WireValue,
 };
 use crate::devtools::{
-    ComponentAxisMeta, ComponentInfo, ComponentPageAxisInfo, ComponentPageRequest,
-    ComponentPageStatus, ComponentPageSurroundings, ComponentPropInfo, ComponentQuery,
-    ComponentRecipeInfo, ComponentUse, ComponentUseSite, SourceAnswer, SourceChange, SourceEdit,
-    SourcePlace, SourceQuestion, SourceRequest, SourceValue,
+    ComponentAxisMeta, ComponentCatalogEntry, ComponentCatalogProp, ComponentInfo,
+    ComponentPageAxisInfo, ComponentPageRequest, ComponentPageStatus, ComponentPageSurroundings,
+    ComponentPropInfo, ComponentQuery, ComponentRecipeInfo, ComponentUse, ComponentUseSite,
+    DEVTOOLS_WIRE_VERSION, DevToolsDecodeError, SourceAnswer, SourceChange, SourceEdit,
+    SourcePlace, SourcePlacement, SourceQuestion, SourceRequest, SourceValue,
 };
 use crate::LayoutRect;
 
@@ -81,6 +82,60 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
         DevToolsRequest::Source(SourceRequest::Undo),
         DevToolsRequest::Source(SourceRequest::Open(place(8, None))),
         DevToolsRequest::Source(SourceRequest::Component(ComponentQuery::Name("Card".into()))),
+        DevToolsRequest::Source(SourceRequest::ListComponents),
+        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+            place: place(4, None),
+            change: SourceChange::Insert {
+                placement: SourcePlacement::Before,
+                tag: "Text".into(),
+                props: vec![("class".into(), ""text-sm"".into())],
+                text: Some("Hello".into()),
+            },
+            component: None,
+        })),
+        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+            place: place(5, None),
+            change: SourceChange::Insert {
+                placement: SourcePlacement::InsideAt(2),
+                tag: "Button".into(),
+                props: vec![("label".into(), ""Save"".into())],
+                text: None,
+            },
+            component: None,
+        })),
+        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+            place: place(6, None),
+            change: SourceChange::Remove,
+            component: None,
+        })),
+        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+            place: place(7, None),
+            change: SourceChange::Move {
+                target: place(10, None),
+                placement: SourcePlacement::InsideFirst,
+            },
+            component: None,
+        })),
+        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+            place: place(8, None),
+            change: SourceChange::Wrap {
+                tag: "Node".into(),
+                props: vec![("class".into(), ""flex-col gap-2"".into())],
+            },
+            component: None,
+        })),
+        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+            place: place(9, None),
+            change: SourceChange::Unwrap { force: true },
+            component: None,
+        })),
+        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+            place: place(11, None),
+            change: SourceChange::ExtractComponent {
+                name: "SummaryCard".into(),
+            },
+            component: None,
+        })),
         DevToolsRequest::SetForcedPseudo { node_id: 4, pseudo_mask: 0x05 },
         DevToolsRequest::SetComponentPage(ComponentPageRequest::Open {
             node_id: Some(7),
@@ -203,6 +258,31 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             can_redo: false,
             shared: vec![place(12, Some("TypedStyle::new().gap(4.0)"))],
             customized: Some("Customized · nativeview-ui v0.1.0".into()),
+            components: vec![
+                ComponentCatalogEntry {
+                    name: "Node".into(),
+                    source: "primitive".into(),
+                    accepts_children: true,
+                    file: None,
+                    props: vec![ComponentCatalogProp {
+                        name: "class".into(),
+                        ty: "StyleSpec".into(),
+                        required: false,
+                    }],
+                },
+                ComponentCatalogEntry {
+                    name: "Button".into(),
+                    source: "library".into(),
+                    accepts_children: true,
+                    file: Some("nativeview-ui/src/components/inputs/actions/button.rs".into()),
+                    props: vec![ComponentCatalogProp {
+                        name: "label".into(),
+                        ty: "OptTextProp".into(),
+                        required: false,
+                    }],
+                },
+            ],
+            focus_place: Some(place(5, Some("Text(\"Hello\")"))),
         }),
         DevToolsResponse::ComponentPage(ComponentPageStatus {
             open: true,
@@ -257,4 +337,49 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
         assert_eq!(DevToolsResponse::from_bytes(&bytes).unwrap(), *resp);
         assert!(DevToolsRequest::from_bytes(&bytes).is_err());
     }
+}
+
+#[test]
+fn devtools_wire_version_8_roundtrips_all_placements_and_rejects_v7() {
+    assert_eq!(DEVTOOLS_WIRE_VERSION, 8);
+    for placement in [
+        SourcePlacement::Before,
+        SourcePlacement::After,
+        SourcePlacement::InsideFirst,
+        SourcePlacement::InsideLast,
+        SourcePlacement::InsideAt(0),
+        SourcePlacement::InsideAt(7),
+    ] {
+        let req = DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+            place: place(4, None),
+            change: SourceChange::Move {
+                target: place(9, None),
+                placement,
+            },
+            component: None,
+        }));
+        let mut bytes = req.to_bytes().unwrap();
+        assert_eq!(DevToolsRequest::from_bytes(&bytes).unwrap(), req);
+
+        bytes[16] = 7;
+        assert_eq!(
+            DevToolsRequest::from_bytes(&bytes),
+            Err(DevToolsDecodeError::UnsupportedVersion(7))
+        );
+    }
+
+    let list_req = DevToolsRequest::Source(SourceRequest::ListComponents);
+    let list_bytes = list_req.to_bytes().unwrap();
+    assert_eq!(DevToolsRequest::from_bytes(&list_bytes).unwrap(), list_req);
+
+    let unwrap_req = DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+        place: place(3, None),
+        change: SourceChange::Unwrap { force: false },
+        component: None,
+    }));
+    let unwrap_bytes = unwrap_req.to_bytes().unwrap();
+    assert_eq!(
+        DevToolsRequest::from_bytes(&unwrap_bytes).unwrap(),
+        unwrap_req
+    );
 }

@@ -31,6 +31,11 @@ pub(super) const KNOWN_UI_COMPONENTS: &[&str] = &[
     "Button",
     "Calendar",
     "Card",
+    "CardContent",
+    "CardDescription",
+    "CardFooter",
+    "CardHeader",
+    "CardTitle",
     "Checkbox",
     "Col",
     "Collapsible",
@@ -40,6 +45,7 @@ pub(super) const KNOWN_UI_COMPONENTS: &[&str] = &[
     "DataGrid",
     "DatePicker",
     "Dialog",
+    "Disclosure",
     "Divider",
     "Drawer",
     "DropdownMenu",
@@ -48,33 +54,58 @@ pub(super) const KNOWN_UI_COMPONENTS: &[&str] = &[
     "FormField",
     "FormSubmitButton",
     "Gauge",
+    "HoldToConfirm",
+    "HoverCard",
+    "HoverCardGroup",
     "Icon",
     "IconButton",
     "Image",
     "Input",
     "Label",
     "Link",
+    "LinkifiedText",
     "Menu",
     "Modal",
+    "Navbar",
     "NumberInput",
     "Pagination",
+    "PasswordInput",
+    "PinInput",
     "Popover",
     "Progress",
     "RadioGroup",
     "RangeSlider",
+    "RoundedScreen",
     "Row",
     "ScrollArea",
     "SegmentedControl",
     "Select",
     "Separator",
     "Sheet",
+    "SheetDock",
+    "Sidebar",
+    "SidebarBody",
+    "SidebarContent",
+    "SidebarFooter",
+    "SidebarGroup",
+    "SidebarGroupLabel",
+    "SidebarHeader",
+    "SidebarItem",
+    "SidebarLayout",
+    "SidebarSearchTrigger",
+    "SidebarSubgroup",
+    "SidebarTrigger",
     "Skeleton",
+    "SkipLink",
     "Slider",
     "Spinner",
     "SplitPane",
     "Stack",
     "Stepper",
     "Switch",
+    "TabList",
+    "TabPanel",
+    "TabTrigger",
     "Table",
     "Tabs",
     "TabsRoot",
@@ -84,7 +115,12 @@ pub(super) const KNOWN_UI_COMPONENTS: &[&str] = &[
     "ThemeProvider",
     "TimePicker",
     "Toast",
+    "ToastViewport",
     "Toggle",
+    "ToggleGroup",
+    "ToggleGroupItem",
+    "Toolbar",
+    "ToolbarGroup",
     "Tooltip",
     "TreeView",
     "UiProvider",
@@ -374,4 +410,21 @@ fn resolve_component_import_prefix(
         return Some("nativeview_ui".to_owned());
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KNOWN_UI_COMPONENTS;
+
+    #[test]
+    fn known_ui_components_is_strictly_sorted() {
+        for pair in KNOWN_UI_COMPONENTS.windows(2) {
+            assert!(
+                pair[0] < pair[1],
+                "KNOWN_UI_COMPONENTS must stay strictly sorted for binary_search: {:?} >= {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
 }

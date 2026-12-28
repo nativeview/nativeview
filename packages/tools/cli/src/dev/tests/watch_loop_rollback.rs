@@ -17,7 +17,7 @@ use super::super::session::DevSessionFiles;
 use super::super::tty::DevLogSink;
 use super::super::watch_loop::{run_watch_loop, BuildOutcome, BuildRemap, WatchLoopState};
 use super::super::ws::DevWsHub;
-use crate::source::Show;
+use crate::source::{Show, VerifyMode};
 
 fn setup_workspace(tag: &str) -> (PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!(
@@ -328,7 +328,7 @@ fn c1_two_coalesced_variants_in_one_failed_build_both_roll_back() {
         .send(WatchTrigger::Show(Show::Saved {
             paths: vec![src.join("other.rs")],
             reply: w_tx,
-            rollback_on_failure: None,
+            verify: VerifyMode::None,
         }))
         .unwrap();
     in_b0_rx.recv_timeout(Duration::from_secs(3)).expect("build #0 paused");

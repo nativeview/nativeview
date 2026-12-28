@@ -29,6 +29,51 @@ pub enum SourceRequest {
     Open(SourcePlace),
     /// Inspects a component's source metadata (props, recipe, call sites, shared styles).
     Component(ComponentQuery),
+    /// Lists all insertable primitives, project `#[component]`s, and `nativeview-ui` components.
+    ListComponents,
+}
+
+/// Where to place an inserted or moved `view!` element relative to a target node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, NvCodec)]
+pub enum SourcePlacement {
+    /// Immediately before the target sibling.
+    Before,
+    /// Immediately after the target sibling.
+    After,
+    /// As the first child inside the target container.
+    InsideFirst,
+    /// As the last child inside the target container.
+    InsideLast,
+    /// At 0-based child index inside the target container.
+    InsideAt(u32),
+}
+
+/// One prop entry in a [`ComponentCatalogEntry`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, NvCodec)]
+pub struct ComponentCatalogProp {
+    /// Parameter name.
+    pub name: String,
+    /// Rust type expression as written in the signature.
+    pub ty: String,
+    /// `true` when callers must supply this prop.
+    pub required: bool,
+}
+
+/// One insertable primitive, project `#[component]`, or `nativeview-ui` component.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, NvCodec)]
+pub struct ComponentCatalogEntry {
+    /// Component or primitive tag name (e.g. `"Node"`, `"KpiCard"`, `"Button"`).
+    pub name: String,
+    /// `"primitive"`, `"project"`, or `"library"` (`nativeview-ui`).
+    pub source: String,
+    /// Whether this component accepts `{ ... }` children.
+    pub accepts_children: bool,
+    /// Source file path for project/library components, or `None` for built-in primitives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Declared named props in signature order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub props: Vec<ComponentCatalogProp>,
 }
 
 /// A place that a tool asks about.
@@ -46,7 +91,14 @@ pub struct SourceQuestion {
 impl SourceQuestion {
     /// Asks for what stands at `place` itself.
     pub fn about(place: &mut SourcePlace) -> (Self, &mut SourcePlace) {
-        (Self { place: place.clone(), input: None, component: None }, place)
+        (
+            Self {
+                place: place.clone(),
+                input: None,
+                component: None,
+            },
+            place,
+        )
     }
 }
 
@@ -57,14 +109,27 @@ impl NodeDetailInfo {
         for component in &mut self.components {
             let defined = component.defined.clone();
             asked.extend(component.inputs.iter_mut().map(|(name, place)| {
-                let question =
-                    SourceQuestion { place: place.clone(), input: Some(name.clone()), component: defined.clone() };
+                let question = SourceQuestion {
+                    place: place.clone(),
+                    input: Some(name.clone()),
+                    component: defined.clone(),
+                };
                 (question, place)
             }));
-            asked.extend(component.defined.iter_mut().chain(&mut component.used).map(SourceQuestion::about));
+            asked.extend(
+                component
+                    .defined
+                    .iter_mut()
+                    .chain(&mut component.used)
+                    .map(SourceQuestion::about),
+            );
         }
         let fields = self.tables.iter_mut().flat_map(|table| &mut table.fields);
-        asked.extend(fields.flat_map(|field| &mut field.places).map(SourceQuestion::about));
+        asked.extend(
+            fields
+                .flat_map(|field| &mut field.places)
+                .map(SourceQuestion::about),
+        );
         asked
     }
 }
@@ -123,6 +188,43 @@ pub enum SourceChange {
         /// PascalCase name of the new variant (e.g. `"Compact"`).
         name: String,
     },
+    /// Inserts a new `view!` element relative to the target place.
+    Insert {
+        /// Where to place the new element relative to `place`.
+        placement: SourcePlacement,
+        /// Element or component tag (e.g. `"Node"`, `"Text"`, `"Button"`, `"ui::Badge"`).
+        tag: String,
+        /// `(name, expr)` props to write onto the element.
+        props: Vec<(String, String)>,
+        /// Optional text content (positional string for `Text(...)` or inner text child).
+        text: Option<String>,
+    },
+    /// Removes the `view!` element at `place`.
+    Remove,
+    /// Moves the `view!` element at `place` to `target` with `placement`.
+    Move {
+        /// Destination element place.
+        target: SourcePlace,
+        /// Where to place the moved element relative to `target`.
+        placement: SourcePlacement,
+    },
+    /// Wraps the `view!` element at `place` inside a new container `tag(props...) { ... }`.
+    Wrap {
+        /// Wrapper tag name.
+        tag: String,
+        /// `(name, expr)` props on the wrapper element.
+        props: Vec<(String, String)>,
+    },
+    /// Unwraps the container element at `place`, hoisting its children into its parent.
+    Unwrap {
+        /// When `true`, unwrap even if the wrapper carries non-trivial props/styles.
+        force: bool,
+    },
+    /// Extracts the `view!` subtree at `place` into a new `#[component] fn <name>`.
+    ExtractComponent {
+        /// PascalCase name for the extracted component.
+        name: String,
+    },
 }
 
 /// What came of a [`SourceRequest`].
@@ -147,12 +249,21 @@ pub struct SourceAnswer {
     /// `[ui.copied.*]` in `nativeview.toml`, describes its origin (e.g. `"Customized · nativeview-ui v0.1.0"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub customized: Option<String>,
+    /// Available insertable primitives, project `#[component]`s, and `nativeview-ui` components
+    /// returned by [`SourceRequest::ListComponents`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<ComponentCatalogEntry>,
+    /// Post-edit location of the newly inserted, moved, wrapped, unwrapped, or extracted element
+    /// so DevTools/Studio selection stays locked onto it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus_place: Option<SourcePlace>,
 }
 
 /// Answer of an app that is asked itself.
 pub(super) fn not_in_the_app() -> DevToolsResponse {
     DevToolsResponse::Error {
         code: 501,
-        message: "only `nv dev` can change the source, and the app is not connected to it".to_owned(),
+        message: "only `nv dev` can change the source, and the app is not connected to it"
+            .to_owned(),
     }
 }

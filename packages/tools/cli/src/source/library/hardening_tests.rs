@@ -234,12 +234,12 @@ pub fn Footer() -> impl View {
         &tx,
     );
     let WatchTrigger::Show(Show::Saved {
-        rollback_on_failure: Some((step_id, _)),
+        verify: crate::source::VerifyMode::Tier2Sync(step_id, _),
         reply,
         ..
     }) = rx.recv().expect("saved trigger")
     else {
-        panic!("expected Show::Saved with rollback_on_failure");
+        panic!("expected Show::Saved with VerifyMode::Tier2Sync");
     };
     assert!(dir.path().join("src/ui/button.rs").is_file());
 

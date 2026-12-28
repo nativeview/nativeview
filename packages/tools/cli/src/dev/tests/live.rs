@@ -258,7 +258,7 @@ fn a_change_that_needs_a_build_sends_nothing() {
     let mut app = App::new("refuse");
     for (from, to) in [
         ("p-4", "p-four"),
-        ("(class: \"p-4\")", ""),
+        ("class: \"p-4\"", "class: dyn_class"),
         ("padding(2.0)", "padding(self.gap)"),
         ("Text(\"Plans\"", "Card(\"Plans\""),
     ] {
