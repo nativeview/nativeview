@@ -27,7 +27,7 @@ mod native {
         tx.commit_into(&mut changes);
 
         let mut web = WebBackend::new();
-        web.table_registry_mut().register(WebViewWebSystem::default());
+        web.table_registry_mut().register(WebViewWebSystem);
 
         c.bench_function("webview_web_ssr_render_16_iframes", |b| {
             b.iter(|| {

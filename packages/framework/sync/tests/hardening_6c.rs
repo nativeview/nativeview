@@ -540,7 +540,7 @@ fn retire_peer_closes_causal_gaps_and_persists_across_save_restore() {
     // accepted ops (seqs 2 & 4) ahead of missing seq 1 into one persisted range `2..=4`.
     let rid1 = RoomId::of("restore-gap1-bridged");
     let cfg1 = RoomConfig::new(rid1).with_storage(RoomStorage::App).with_max_out_of_order_gaps(1);
-    let mut r1 = Room::with_policy(cfg1.clone(), RefuseRgaPolicy, &SystemSyncRandom).expect("r1");
+    let mut r1 = Room::with_policy(cfg1, RefuseRgaPolicy, &SystemSyncRandom).expect("r1");
     let (s1, p1) = (SessionId::new(2).expect("s1"), PeerId::new(11));
     r1.handle_sync_frame(Connection::from(s1), join_frame(rid1, p1, 0), 10).expect("j1");
     let mut d1 = SyncDoc::new(p1);

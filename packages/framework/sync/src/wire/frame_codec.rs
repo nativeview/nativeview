@@ -31,6 +31,7 @@ pub struct SnapshotReassembler {
 impl SnapshotReassembler {
     /// Pushes one [`SyncBody::SnapshotChunk`] into `slot`, resetting on a new transfer header and
     /// returning `Ok(Some(combined_bytes))` once all chunks have arrived.
+    #[allow(clippy::too_many_arguments)]
     pub fn push_chunk(
         slot: &mut Option<Self>,
         room_epoch: u32,

@@ -300,8 +300,7 @@ impl<P: RoomPolicy> Room<P> {
                         }
                     }
                     if !unblocked_placeholders.is_empty() {
-                        let mut ph_outcome = Outcome::default();
-                        ph_outcome.placeholders = unblocked_placeholders;
+                        let ph_outcome = Outcome { placeholders: unblocked_placeholders, ..Outcome::default() };
                         let _ = self.pass_on(principal, ph_outcome, applied_out)?;
                     }
                     if partial {

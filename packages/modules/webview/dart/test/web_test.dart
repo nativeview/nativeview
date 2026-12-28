@@ -53,7 +53,7 @@ void main() {
 
   test('InMemoryWebViewBackend, UnsupportedWebViewBackend, and WebViewTable work without dart:ffi', () async {
     expect(NvWebviewTables.all, isNotEmpty);
-    expect(WebViewTable.words, 4);
+    expect(WebViewTable.words, 7);
 
     const unsupported = UnsupportedWebViewBackend();
     expect(unsupported.capabilities().supported, isFalse);

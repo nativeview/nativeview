@@ -62,6 +62,12 @@ impl ShortcutSequence {
         self.len as usize
     }
 
+    /// Returns `true` when this sequence has zero steps (always `false` for constructed sequences).
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
     /// Returns `true` when this sequence is a multi-key chord (`len > 1`).
     #[inline]
     pub const fn is_chord(&self) -> bool {
@@ -142,8 +148,8 @@ impl PackedChord {
     pub(crate) fn unpack(self) -> Option<ShortcutSequence> {
         let first = self.rules[0].unpack()?;
         let mut seq = ShortcutSequence::single(first).timeout_ms(self.timeout_ms.raw());
-        for i in 1..(self.len as usize) {
-            seq = seq.then(self.rules[i].unpack()?);
+        for rule in self.rules.iter().take(self.len as usize).skip(1) {
+            seq = seq.then(rule.unpack()?);
         }
         Some(seq)
     }

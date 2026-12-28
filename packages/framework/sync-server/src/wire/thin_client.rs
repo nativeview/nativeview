@@ -64,6 +64,7 @@ pub(super) fn retry_thin_client_keyframes(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn attach_thin_client_session<P: RoomPolicy + Send + 'static>(
     ctx: WireDispatchCtx<P>,
     pool: UiHostPool,

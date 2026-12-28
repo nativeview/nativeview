@@ -365,8 +365,9 @@ impl PackedShortcutRule {
         (self.meta & Self::BIT_ALLOW_ON_INTERACTIVE_CONTROL) != 0
     }
 
-    /// Returns `true` when this rule binds a control's own unmodified activation key (`Enter` or
-    /// `Space`, with no `PRIMARY`/`CTRL`/`META`/`ALT` modifier).
+    /// Returns `true` when this rule binds a control's own activation key (`Enter` / `Shift+Enter`
+    /// or unmodified `Space`, with no `PRIMARY`/`CTRL`/`META`/`ALT` modifier; `Shift+Space` is
+    /// excluded to match browser/Web button activation semantics).
     #[inline]
     pub const fn is_control_activation_key(self) -> bool {
         let mods = self.mods();
@@ -377,17 +378,19 @@ impl PackedShortcutRule {
         {
             return false;
         }
+        let has_shift = mods.contains(ModFlags::SHIFT);
         match self.kind() {
             Some(KeyMatchKind::NamedKey) => {
                 let id = self.key_id() as u8;
-                id == NamedShortcutKey::Enter.as_u8() || id == NamedShortcutKey::Space.as_u8()
+                id == NamedShortcutKey::Enter.as_u8()
+                    || (!has_shift && id == NamedShortcutKey::Space.as_u8())
             }
-            Some(KeyMatchKind::LogicalChar) => self.ch == (' ' as u32),
+            Some(KeyMatchKind::LogicalChar) => !has_shift && self.ch == (' ' as u32),
             Some(KeyMatchKind::PhysicalCode) => {
                 let id = self.key_id() as u8;
                 id == PhysicalKeyCode::Enter.as_u8()
                     || id == PhysicalKeyCode::NumpadEnter.as_u8()
-                    || id == PhysicalKeyCode::Space.as_u8()
+                    || (!has_shift && id == PhysicalKeyCode::Space.as_u8())
             }
             None => false,
         }

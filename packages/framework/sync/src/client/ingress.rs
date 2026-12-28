@@ -331,8 +331,10 @@ impl SyncClient {
             return;
         }
         for proof in proofs {
-            if self.op_proofs.contains_key(&proof.ops) {
-                self.op_proofs.insert(proof.ops, proof);
+            if let std::collections::hash_map::Entry::Occupied(mut entry) =
+                self.op_proofs.entry(proof.ops)
+            {
+                entry.insert(proof);
                 continue;
             }
             while self.op_proofs.len() >= self.max_op_proofs

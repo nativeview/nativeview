@@ -296,7 +296,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
             };
             if !old_sessions.is_empty() {
                 let mut new_guard = new_arc.lock().unwrap_or_else(|e| e.into_inner());
-                new_guard.room.ask_to_join(old_sessions.into_iter());
+                new_guard.room.ask_to_join(old_sessions);
             }
         }
     }

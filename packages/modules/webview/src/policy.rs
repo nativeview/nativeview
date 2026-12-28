@@ -37,6 +37,10 @@ nativeview_abi::nv_policy! {
     pub const WEBVIEW_MAX_MESSAGE_BYTES: usize = 256 * 1024;
     /// Maximum accepted ASCII byte length for `WebViewConfig::data_partition`.
     pub const WEBVIEW_MAX_DATA_PARTITION_BYTES: usize = 128;
+    /// Maximum accepted measured iframe content height in CSS pixels (32,768 px).
+    pub const WEBVIEW_MAX_CONTENT_HEIGHT_PX: usize = 32_768;
+    /// Maximum accepted UTF-8 byte length of a `nv:webview:height` postMessage JSON envelope.
+    pub const WEBVIEW_MAX_CONTENT_HEIGHT_MSG_BYTES: usize = 256;
 }
 
 /// Alias for [`WEBVIEW_MAX_URL_BYTES`] for ergonomic Rust callers.
@@ -47,6 +51,12 @@ pub const MAX_MESSAGE_BYTES: usize = WEBVIEW_MAX_MESSAGE_BYTES;
 
 /// Alias for [`WEBVIEW_MAX_DATA_PARTITION_BYTES`] for ergonomic Rust callers.
 pub const MAX_DATA_PARTITION_BYTES: usize = WEBVIEW_MAX_DATA_PARTITION_BYTES;
+
+/// Alias for [`WEBVIEW_MAX_CONTENT_HEIGHT_PX`] for ergonomic Rust callers.
+pub const MAX_CONTENT_HEIGHT_PX: usize = WEBVIEW_MAX_CONTENT_HEIGHT_PX;
+
+/// Alias for [`WEBVIEW_MAX_CONTENT_HEIGHT_MSG_BYTES`] for ergonomic Rust callers.
+pub const MAX_CONTENT_HEIGHT_MSG_BYTES: usize = WEBVIEW_MAX_CONTENT_HEIGHT_MSG_BYTES;
 
 use nativeview_abi::starts_with_ignore_ascii_case;
 

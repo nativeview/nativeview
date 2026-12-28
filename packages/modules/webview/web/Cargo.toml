@@ -24,6 +24,7 @@ nativeview-hybrid-web = { workspace = true }
 web-sys = { workspace = true, features = ["Element", "Event", "EventInit"] }
 
 [dev-dependencies]
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-engine = { workspace = true }
 nativeview-test-support = { workspace = true }
 

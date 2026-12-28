@@ -8,11 +8,13 @@ use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceId, S
 use nativeview_host_services::ServiceSlots;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_webview::{
-    box_web_view_host_ops, clamp_message_body, is_safe_webview_url, is_valid_data_partition,
+    box_web_view_host_ops, clamp_message_body, format_content_height_message, is_safe_webview_url,
+    is_valid_data_partition, parse_content_height_message, sanitize_content_height_px,
     validate_data_partition, validate_message_body, validate_webview_url, DirectWebViewClient,
+    IframeAllowFlags, IframeContentHeightPx, IframeReferrerPolicy, IframeSandboxFlags,
     MemoryWebView, WebView, WebViewAsyncBackend, WebViewBackend, WebViewConfig,
-    WebViewDirectEvent, MAX_DATA_PARTITION_BYTES, MAX_MESSAGE_BYTES, MAX_URL_BYTES,
-    NV_MOD_WEB_VIEW_SERVICE_ID,
+    WebViewDirectEvent, MAX_CONTENT_HEIGHT_PX, MAX_DATA_PARTITION_BYTES, MAX_MESSAGE_BYTES,
+    MAX_URL_BYTES, NV_MOD_WEB_VIEW_SERVICE_ID, WEBVIEW_CONTENT_HEIGHT_MSG_TYPE,
 };
 
 #[derive(Default)]
@@ -168,7 +170,188 @@ fn slim_webview_table_has_zero_events_and_expected_defaults() {
     assert_eq!(row.session_id(), nativeview_webview::WebViewSessionId::NONE);
     assert!(row.scrollable());
     assert_eq!(row.initial_url(), "https://nv.dev");
+    assert_eq!(row.allow(), IframeAllowFlags::NONE);
+    assert_eq!(row.sandbox(), IframeSandboxFlags::DEFAULT);
+    assert_eq!(row.referrer_policy(), IframeReferrerPolicy::NoReferrer);
+    assert!(!row.measure_content_height());
     assert!(changes.created.contains(&n));
+}
+
+#[test]
+fn iframe_embed_policy_allow_sandbox_referrer_and_height_reject_injection() {
+    // 1. Opt-in `allow` permissions serialization, unknown-bit masking, and strict parsing.
+    assert_eq!(IframeAllowFlags::NONE.to_allow_attr(), "");
+    let all_allow = IframeAllowFlags::AUTOPLAY
+        | IframeAllowFlags::FULLSCREEN
+        | IframeAllowFlags::ENCRYPTED_MEDIA
+        | IframeAllowFlags::PICTURE_IN_PICTURE
+        | IframeAllowFlags::CLIPBOARD_WRITE;
+    assert_eq!(
+        all_allow.to_allow_attr(),
+        "autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write"
+    );
+    // Out-of-range bits are masked away cleanly.
+    assert_eq!(IframeAllowFlags(0xFFFF_FFFF).canonical(), all_allow);
+    assert_eq!(
+        IframeAllowFlags::parse_allow_attr("fullscreen; autoplay"),
+        Some(IframeAllowFlags::AUTOPLAY | IframeAllowFlags::FULLSCREEN)
+    );
+    assert_eq!(IframeAllowFlags::parse_allow_attr(""), Some(IframeAllowFlags::NONE));
+    for bad_allow in [
+        "camera",
+        "microphone",
+        "geolocation",
+        "autoplay; camera",
+        "autoplay; ",
+        ";autoplay",
+        "autoplay \" onload=\"alert(1)",
+        "autoplay\nfullscreen",
+        "fullscreen 'src'",
+        "autoplay *",
+        "<script>alert(1)</script>",
+    ] {
+        assert_eq!(
+            IframeAllowFlags::parse_allow_attr(bad_allow),
+            None,
+            "must reject disallowed/injected allow value: {bad_allow:?}"
+        );
+    }
+
+    // 2. Configurable `sandbox` flags, default omits `allow-same-origin`, and strict parsing.
+    assert_eq!(
+        IframeSandboxFlags::DEFAULT.to_sandbox_attr(),
+        "allow-scripts allow-forms"
+    );
+    assert!(!IframeSandboxFlags::DEFAULT.contains(IframeSandboxFlags::ALLOW_SAME_ORIGIN));
+    assert!(!IframeSandboxFlags::DEFAULT.has_sandbox_escape_risk());
+    assert_eq!(IframeSandboxFlags::STRICT.to_sandbox_attr(), "");
+    assert!(IframeSandboxFlags::STRICT.is_strict());
+    let custom_sb = IframeSandboxFlags::DEFAULT
+        | IframeSandboxFlags::ALLOW_POPUPS
+        | IframeSandboxFlags::ALLOW_PRESENTATION
+        | IframeSandboxFlags::ALLOW_DOWNLOADS;
+    assert_eq!(
+        custom_sb.to_sandbox_attr(),
+        "allow-scripts allow-forms allow-popups allow-presentation allow-downloads"
+    );
+    let same_origin_sb = IframeSandboxFlags::DEFAULT | IframeSandboxFlags::ALLOW_SAME_ORIGIN;
+    assert!(same_origin_sb.has_sandbox_escape_risk());
+    assert_eq!(same_origin_sb.without_same_origin(), IframeSandboxFlags::DEFAULT);
+    assert_eq!(
+        IframeSandboxFlags::DEFAULT.without_scripts().to_sandbox_attr(),
+        "allow-forms"
+    );
+    assert_eq!(
+        IframeSandboxFlags::parse_sandbox_attr("allow-forms allow-scripts"),
+        Some(IframeSandboxFlags::DEFAULT)
+    );
+    assert_eq!(
+        IframeSandboxFlags::parse_sandbox_attr(""),
+        Some(IframeSandboxFlags::STRICT)
+    );
+    for bad_sb in [
+        "allow-top-navigation",
+        "allow-scripts allow-top-navigation",
+        "allow-scripts\" onerror=\"alert(1)",
+        "allow-scripts\nallow-forms",
+        "allow-unknown",
+        "allow-scripts\0",
+    ] {
+        assert_eq!(
+            IframeSandboxFlags::parse_sandbox_attr(bad_sb),
+            None,
+            "must reject disallowed/injected sandbox value: {bad_sb:?}"
+        );
+    }
+
+    // 3. `referrerpolicy` allowlist & injection rejection.
+    for (variant, expected) in [
+        (IframeReferrerPolicy::NoReferrer, "no-referrer"),
+        (
+            IframeReferrerPolicy::NoReferrerWhenDowngrade,
+            "no-referrer-when-downgrade",
+        ),
+        (IframeReferrerPolicy::Origin, "origin"),
+        (
+            IframeReferrerPolicy::OriginWhenCrossOrigin,
+            "origin-when-cross-origin",
+        ),
+        (IframeReferrerPolicy::SameOrigin, "same-origin"),
+        (IframeReferrerPolicy::StrictOrigin, "strict-origin"),
+        (
+            IframeReferrerPolicy::StrictOriginWhenCrossOrigin,
+            "strict-origin-when-cross-origin",
+        ),
+        (IframeReferrerPolicy::UnsafeUrl, "unsafe-url"),
+    ] {
+        assert_eq!(variant.as_attr(), expected);
+        assert_eq!(IframeReferrerPolicy::from_attr(expected), Some(variant));
+    }
+    for bad_ref in [
+        "",
+        " origin",
+        "origin ",
+        "ORIGIN",
+        "no-referrer\" onload=\"alert(1)",
+        "always",
+        "no-referrer\n",
+    ] {
+        assert_eq!(
+            IframeReferrerPolicy::from_attr(bad_ref),
+            None,
+            "must reject invalid referrerpolicy: {bad_ref:?}"
+        );
+    }
+
+    // 4. Content-height validation and structured `postMessage` envelope parsing.
+    assert_eq!(sanitize_content_height_px(420.0), Some(IframeContentHeightPx(420)));
+    assert_eq!(sanitize_content_height_px(420.1), Some(IframeContentHeightPx(421)));
+    assert_eq!(
+        sanitize_content_height_px(MAX_CONTENT_HEIGHT_PX as f64),
+        Some(IframeContentHeightPx(MAX_CONTENT_HEIGHT_PX as u32))
+    );
+    for bad_h in [
+        0.0,
+        -1.0,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        (MAX_CONTENT_HEIGHT_PX as f64) + 1.0,
+    ] {
+        assert_eq!(sanitize_content_height_px(bad_h), None);
+    }
+
+    let formatted = format_content_height_message(IframeContentHeightPx(640));
+    assert_eq!(
+        formatted,
+        format!("{{\"type\":\"{WEBVIEW_CONTENT_HEIGHT_MSG_TYPE}\",\"height\":640}}")
+    );
+    assert_eq!(
+        parse_content_height_message(&formatted),
+        Some(IframeContentHeightPx(640))
+    );
+    assert_eq!(
+        parse_content_height_message(" { \"height\" : 512.2 , \"type\" : \"nv:webview:height\" } "),
+        Some(IframeContentHeightPx(513))
+    );
+    for bad_msg in [
+        "",
+        "{}",
+        r#"{"type":"other","height":100}"#,
+        r#"{"type":"nv:webview:height","height":0}"#,
+        r#"{"type":"nv:webview:height","height":-10}"#,
+        r#"{"type":"nv:webview:height","height":"100"}"#,
+        r#"{"type":"nv:webview:height","height":999999}"#,
+        r#"{"type":"nv:webview:height","height":100,"extra":1}"#,
+        r#"{"type":"nv:webview:height","height":100} trailing"#,
+        &format!("{{\"type\":\"nv:webview:height\",\"height\":100{}}}", " ".repeat(300)),
+    ] {
+        assert_eq!(
+            parse_content_height_message(bad_msg),
+            None,
+            "must reject invalid height message: {bad_msg:?}"
+        );
+    }
 }
 
 #[test]

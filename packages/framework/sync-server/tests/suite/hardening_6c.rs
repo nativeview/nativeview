@@ -23,14 +23,16 @@ use nativeview_wire::{
 };
 
 fn extract_join_ack_epoch(outbound: &[(SessionId, OutboundPacket)]) -> u32 {
-    for (_, pkt) in outbound {
-        if let Ok(frame) = SyncFrame::decode(&pkt.payload, MAX_WIRE_BYTES)
-            && let SyncBody::JoinAck { room_epoch, .. } = frame.body
-        {
-            return room_epoch;
-        }
-    }
-    panic!("JoinAck not found in outbound packets");
+    outbound
+        .iter()
+        .find_map(|(_, pkt)| match SyncFrame::decode(&pkt.payload, MAX_WIRE_BYTES) {
+            Ok(SyncFrame {
+                body: SyncBody::JoinAck { room_epoch, .. },
+                ..
+            }) => Some(room_epoch),
+            _ => None,
+        })
+        .expect("JoinAck not found in outbound packets")
 }
 
 /// Policy whose `validate_record` on `slow_peer` pauses on a bounded gate until another room makes

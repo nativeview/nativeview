@@ -554,12 +554,11 @@ fn emit_all_rooms_resync<P: RoomPolicy + Send + 'static>(shared: &RegistryShared
         if !any_dirty {
             entry.needs_broker_resync = true;
         }
-        if entry.needs_broker_resync {
-            if let Ok((sync_snap, presence_snaps)) =
+        if entry.needs_broker_resync
+            && let Ok((sync_snap, presence_snaps)) =
                 build_room_snapshot_bytes(*room_id, &entry.room, now_ms)
-            {
-                per_room.push((*room_id, sync_snap, presence_snaps));
-            }
+        {
+            per_room.push((*room_id, sync_snap, presence_snaps));
         }
     }
 

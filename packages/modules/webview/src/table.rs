@@ -4,6 +4,8 @@ use core::fmt;
 
 use nativeview_store::{word_newtype, NvTable, Str};
 
+use crate::embed::{IframeAllowFlags, IframeReferrerPolicy, IframeSandboxFlags};
+
 word_newtype! {
     /// Typed embedded WebView session identifier (`0` = SSR / unbound).
     pub struct WebViewSessionId(pub u32);
@@ -65,4 +67,16 @@ pub struct WebView {
     pub scrollable: bool,
     #[effect(realize, paint)]
     pub initial_url: Str,
+    #[effect(realize, paint)]
+    #[default(IframeAllowFlags::NONE)]
+    pub allow: IframeAllowFlags,
+    #[effect(realize, paint)]
+    #[default(IframeSandboxFlags::DEFAULT)]
+    pub sandbox: IframeSandboxFlags,
+    #[effect(realize, paint)]
+    #[default(IframeReferrerPolicy::NoReferrer)]
+    pub referrer_policy: IframeReferrerPolicy,
+    #[effect(realize, paint)]
+    #[default(false)]
+    pub measure_content_height: bool,
 }

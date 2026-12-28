@@ -338,7 +338,7 @@ final class RuntimeEvent {
     String code, {
     int modifiers = 0,
     int keyCode = 0,
-    bool composing = false, bool inTextInput = false,
+    bool composing = false, bool inTextInput = false, bool inInteractiveControl = false,
     int surfaceId = 0,
     int timestampUs = 0,
     Key64? timestamp,
@@ -350,7 +350,7 @@ final class RuntimeEvent {
           key: key,
           code: code,
           keyCode: keyCode,
-          flags: (modifiers & _modMask) | (composing ? nvEventFlagComposing : 0) | (inTextInput ? nvEventFlagInTextInput : 0),
+          flags: (modifiers & _modMask) | (composing ? nvEventFlagComposing : 0) | (inTextInput ? nvEventFlagInTextInput : 0) | (inInteractiveControl ? nvEventFlagInInteractiveControl : 0),
           timestampUs: timestampUs,
           timestamp: timestamp,
         );
