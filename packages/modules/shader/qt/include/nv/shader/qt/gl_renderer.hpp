@@ -37,7 +37,7 @@ namespace nv::shader_qt {
 /// custom shaders directly from validated `ShaderSourceView` SPIR-V words.
 using SpirvRenderHook =
     std::function<QImage(std::span<const uint32_t> spirv_words, const shader_cxx::SpirvHeaderInfo& header, uint32_t w,
-                         uint32_t h, float time_s, float scale, const shader_cxx::ShaderUniformsView* uniforms)>;
+                         uint32_t h, float time_s, float scale, shader_cxx::ShaderUniformOverlay uniforms)>;
 
 #if defined(QT_OPENGL_LIB)
 
@@ -77,7 +77,7 @@ class QtGlShaderRenderer {
   QtGlShaderRenderer& operator=(const QtGlShaderRenderer&) = delete;
 
   [[nodiscard]] QImage render_image(uint64_t source_hash, std::string_view glsl_es300, uint32_t w, uint32_t h,
-                                    float time_s, float scale, const shader_cxx::ShaderUniformsView* uniforms) {
+                                    float time_s, float scale, shader_cxx::ShaderUniformOverlay uniforms) {
     if (source_hash == 0u || glsl_es300.empty() || w == 0u || h == 0u) return {};
     if (!ensure_context()) return {};
 
@@ -421,7 +421,7 @@ class QtGlShaderRenderer {
   }
 
   static void bind_uniforms(const CompiledQtGlProgram& compiled, QOpenGLFunctions& gl, uint32_t w, uint32_t h,
-                            float time_s, float scale, const shader_cxx::ShaderUniformsView* uniforms) noexcept {
+                            float time_s, float scale, shader_cxx::ShaderUniformOverlay uniforms) noexcept {
     QOpenGLShaderProgram& prog = *compiled.program;
     if (compiled.loc_resolution >= 0) {
       gl.glUniform2f(compiled.loc_resolution, static_cast<GLfloat>(w), static_cast<GLfloat>(h));
@@ -438,48 +438,29 @@ class QtGlShaderRenderer {
     for (const ActiveQtGlUniform& u : compiled.active_uniforms) {
       if (u.is_builtin) continue;
       zero_uniform(prog, gl, u);
-      if (uniforms == nullptr) continue;
-      const auto val = uniforms->get_by_hash_and_name(u.name_hash, u.name);
-      if (!val) continue;
-      switch (val->type) {
-        case shader_cxx::UniformType::Float:
-          if (u.gl_type == GL_FLOAT) gl.glUniform1f(u.location, static_cast<GLfloat>(val->f[0]));
-          break;
-        case shader_cxx::UniformType::Vec2:
-          if (u.gl_type == GL_FLOAT_VEC2) {
-            gl.glUniform2f(u.location, static_cast<GLfloat>(val->f[0]), static_cast<GLfloat>(val->f[1]));
-          }
-          break;
-        case shader_cxx::UniformType::Vec3:
-          if (u.gl_type == GL_FLOAT_VEC3) {
-            gl.glUniform3f(u.location, static_cast<GLfloat>(val->f[0]), static_cast<GLfloat>(val->f[1]),
-                           static_cast<GLfloat>(val->f[2]));
-          }
-          break;
-        case shader_cxx::UniformType::Vec4:
-          if (u.gl_type == GL_FLOAT_VEC4) {
-            gl.glUniform4f(u.location, static_cast<GLfloat>(val->f[0]), static_cast<GLfloat>(val->f[1]),
-                           static_cast<GLfloat>(val->f[2]), static_cast<GLfloat>(val->f[3]));
-          }
-          break;
-        case shader_cxx::UniformType::Color:
-          if (u.gl_type == GL_FLOAT_VEC4) {
-            const auto rgba = val->color.to_f32();
-            gl.glUniform4f(u.location, static_cast<GLfloat>(rgba[0]), static_cast<GLfloat>(rgba[1]),
-                           static_cast<GLfloat>(rgba[2]), static_cast<GLfloat>(rgba[3]));
-          }
-          break;
-        case shader_cxx::UniformType::Int:
-          if (u.gl_type == GL_INT || u.gl_type == GL_BOOL) {
-            gl.glUniform1i(u.location, static_cast<GLint>(val->i));
-          }
+      if (uniforms.empty()) continue;
+      const auto val = uniforms.get_matching(u.name_hash, u.name, [&](const shader_cxx::ShaderUniformValue& v) noexcept {
+        if (u.gl_type == GL_FLOAT) return v.as_float().has_value();
+        if (u.gl_type == GL_FLOAT_VEC2) return v.as_vec2().has_value();
+        if (u.gl_type == GL_FLOAT_VEC3) return v.as_vec3().has_value();
+        if (u.gl_type == GL_FLOAT_VEC4) return v.as_rgba_f32().has_value();
 #ifdef GL_UNSIGNED_INT
-          else if (u.gl_type == GL_UNSIGNED_INT) {
-            prog.setUniformValue(u.location, static_cast<GLuint>(val->i));
-          }
+        if (u.gl_type == GL_UNSIGNED_INT) return v.as_int().has_value();
 #endif
-          break;
+        return (u.gl_type == GL_INT || u.gl_type == GL_BOOL) && v.as_int().has_value();
+      });
+      if (!val) continue;
+      if (u.gl_type == GL_FLOAT) gl.glUniform1f(u.location, static_cast<GLfloat>(val->f[0]));
+      else if (u.gl_type == GL_FLOAT_VEC2) gl.glUniform2f(u.location, static_cast<GLfloat>(val->f[0]), static_cast<GLfloat>(val->f[1]));
+      else if (u.gl_type == GL_FLOAT_VEC3) gl.glUniform3f(u.location, static_cast<GLfloat>(val->f[0]), static_cast<GLfloat>(val->f[1]), static_cast<GLfloat>(val->f[2]));
+      else if (u.gl_type == GL_FLOAT_VEC4) {
+        const auto c = *val->as_rgba_f32();
+        gl.glUniform4f(u.location, static_cast<GLfloat>(c[0]), static_cast<GLfloat>(c[1]), static_cast<GLfloat>(c[2]), static_cast<GLfloat>(c[3]));
       }
+#ifdef GL_UNSIGNED_INT
+      else if (u.gl_type == GL_UNSIGNED_INT) prog.setUniformValue(u.location, static_cast<GLuint>(val->i));
+#endif
+      else gl.glUniform1i(u.location, static_cast<GLint>(val->i));
     }
   }
 

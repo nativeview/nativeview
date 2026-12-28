@@ -7,10 +7,12 @@ use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_haptics::{HapticsService, ImpactStyle, InteractionHaptic};
-use nativeview_motion::value::{MotionAnimation, use_animated_signal, with_spring, with_timing};
-use nativeview_motion::{EasingCurve, SpringSpec};
+use nativeview_motion::value::{
+    MotionAnimation, MotionValue, use_motion_value, with_clamp, with_spring, with_timing,
+};
+use nativeview_motion::{EasingCurve, MotionParamModifier, NodeMotionExt, SpringSpec};
 use nativeview_reactive::{
-    LocalSignal, ReadSignal, create_effect, provide_context, try_use_context, untrack,
+    LocalSignal, create_effect, provide_context, try_use_context, untrack,
 };
 use nativeview_shader::{NodeShaderExt, ShaderView};
 use nativeview_style::TypedStyle;
@@ -24,13 +26,10 @@ use super::shaders::{TACTILE_ACCENT_DEFAULT, TACTILE_LIGHT_DIR_DEFAULT, TactileS
 
 /// Smooth studio camera elevation spring (`zeta ≈ 0.88`, crisp zero-wobble perspective glide).
 pub const STUDIO_TILT_SPRING: SpringSpec = SpringSpec::from_raw(220.0, 26.0, 1.0);
-
 /// Smooth polarity and accent transition spring.
 pub const STUDIO_TONE_SPRING: SpringSpec = SpringSpec::from_raw(180.0, 24.0, 1.0);
-
 /// Fast physical depression spring for `uPress`.
 pub const TACTILE_PRESS_SPRING: SpringSpec = SpringSpec::from_raw(520.0, 34.0, 1.0);
-
 /// Subtle studio catchlight lift spring for `uHover`.
 pub const TACTILE_HOVER_SPRING: SpringSpec = SpringSpec::from_raw(300.0, 28.0, 1.0);
 
@@ -47,45 +46,70 @@ pub struct TactileAccent {
 
 /// Four curated studio indicator accents (Braun / Teenage Engineering vermilion through emerald).
 pub const TACTILE_ACCENTS: [TactileAccent; 4] = [
-    TactileAccent {
-        slug: "vermilion",
-        label: "Vermilion",
-        color: TACTILE_ACCENT_DEFAULT,
-    },
-    TactileAccent {
-        slug: "amber",
-        label: "Amber",
-        color: ColorRgba::rgb(232, 122, 20),
-    },
-    TactileAccent {
-        slug: "cobalt",
-        label: "Cobalt",
-        color: ColorRgba::rgb(59, 130, 246),
-    },
-    TactileAccent {
-        slug: "emerald",
-        label: "Emerald",
-        color: ColorRgba::rgb(16, 185, 129),
-    },
+    TactileAccent { slug: "vermilion", label: "Vermilion", color: TACTILE_ACCENT_DEFAULT },
+    TactileAccent { slug: "amber", label: "Amber", color: ColorRgba::rgb(232, 122, 20) },
+    TactileAccent { slug: "cobalt", label: "Cobalt", color: ColorRgba::rgb(59, 130, 246) },
+    TactileAccent { slug: "emerald", label: "Emerald", color: ColorRgba::rgb(16, 185, 129) },
 ];
 
-/// Reactive studio lighting, camera tilt, polarity, and accent state shared by all tactile
+#[inline]
+fn drive_scalar_mv(
+    mv: MotionValue<f32>,
+    target: f32,
+    spec: SpringSpec,
+    bounds: Option<(f32, f32)>,
+    reduced: bool,
+) {
+    if reduced {
+        mv.set(target);
+    } else {
+        let anim = with_spring(target, spec);
+        let anim = match bounds {
+            Some((lo, hi)) => with_clamp(lo, hi, anim),
+            None => anim,
+        };
+        mv.animate(anim.reduced_motion_instant(false));
+    }
+}
+
+#[inline]
+fn channel_to_u8(norm: f32) -> u8 {
+    if norm.is_finite() { (norm.clamp(0.0, 1.0) * 255.0).round() as u8 } else { 0 }
+}
+
+/// Zero-rerender studio lighting, camera tilt, polarity, and accent state shared by all tactile
 /// controls inside a [`TactileStageProvider`] subtree.
 #[derive(Clone, Copy)]
 pub struct TactileStageState {
     tilt_target: LocalSignal<f32>,
-    tilt: ReadSignal<f32>,
+    tilt_mv: MotionValue<f32>,
     dark_target: LocalSignal<bool>,
-    dark_mix: ReadSignal<f32>,
+    dark_mv: MotionValue<f32>,
     accent_target: LocalSignal<ColorRgba>,
-    accent_r: ReadSignal<f32>,
-    accent_g: ReadSignal<f32>,
-    accent_b: ReadSignal<f32>,
+    accent_rgba_mv: [MotionValue<f32>; 4],
     light_dir: LocalSignal<[f32; 2]>,
     reduced_override: LocalSignal<Option<bool>>,
 }
 
 impl TactileStageState {
+    /// Zero-rerender [`MotionValue`] driving `uTilt` (`0.0` flat .. `1.0` ~34° 3D).
+    #[inline]
+    pub const fn tilt_mv(self) -> MotionValue<f32> {
+        self.tilt_mv
+    }
+
+    /// Zero-rerender [`MotionValue`] driving `uDark` (`0.0` light .. `1.0` dark).
+    #[inline]
+    pub const fn dark_mv(self) -> MotionValue<f32> {
+        self.dark_mv
+    }
+
+    /// Normalized `[r, g, b, a]` (`0.0..=1.0`) [`MotionValue`] lanes driving `uAccent`.
+    #[inline]
+    pub const fn accent_rgba_mvs(self) -> [MotionValue<f32>; 4] {
+        self.accent_rgba_mv
+    }
+
     /// Returns `true` when the target camera preset is the angled 3D studio view.
     #[inline]
     pub fn is_tilted(self) -> bool {
@@ -101,27 +125,14 @@ impl TactileStageState {
     /// Sets an arbitrary target camera elevation tilt (`0.0..=1.25`).
     #[inline]
     pub fn set_tilt(self, tilt: f32) {
-        let clamped = if tilt.is_finite() {
-            tilt.clamp(0.0, 1.25)
-        } else {
-            0.0
-        };
-        self.tilt_target.set(clamped);
+        self.tilt_target.set(if tilt.is_finite() { tilt.clamp(0.0, 1.25) } else { 0.0 });
     }
 
-    /// Returns the spring-animated camera elevation tilt (`0.0` flat .. `1.0` ~34° 3D).
+    /// Non-reactive live camera elevation tilt snapshot (`0.0` flat .. `1.0` ~34° 3D).
     #[inline]
     pub fn tilt_value(self) -> f32 {
-        let v = if self.reduced_motion() {
-            self.tilt_target.get()
-        } else {
-            self.tilt.get()
-        };
-        if v.is_finite() {
-            v.clamp(0.0, 1.25)
-        } else {
-            0.0
-        }
+        let v = self.tilt_mv.get();
+        if v.is_finite() { v.clamp(0.0, 1.25) } else { 0.0 }
     }
 
     /// Returns `true` when dark studio polarity is selected.
@@ -136,18 +147,11 @@ impl TactileStageState {
         self.dark_target.set(dark);
     }
 
-    /// Returns the spring-interpolated dark studio blend (`0.0` light .. `1.0` dark).
+    /// Non-reactive live dark studio blend snapshot (`0.0` light .. `1.0` dark).
     #[inline]
     pub fn dark_value(self) -> f32 {
-        if self.reduced_motion() {
-            return if self.dark_target.get() { 1.0 } else { 0.0 };
-        }
-        let v = self.dark_mix.get();
-        if v.is_finite() {
-            v.clamp(0.0, 1.0)
-        } else {
-            0.0
-        }
+        let v = self.dark_mv.get();
+        if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
     }
 
     /// Returns the currently selected target accent color.
@@ -162,23 +166,14 @@ impl TactileStageState {
         self.accent_target.set(color);
     }
 
-    /// Returns the spring-interpolated indicator accent color.
+    /// Non-reactive live spring-interpolated indicator accent color snapshot.
     #[inline]
     pub fn accent_color(self) -> ColorRgba {
-        if self.reduced_motion() {
-            return self.accent_target.get();
-        }
-        let clamp_u8 = |v: f32| {
-            if v.is_finite() {
-                v.round().clamp(0.0, 255.0) as u8
-            } else {
-                0
-            }
-        };
-        ColorRgba::rgb(
-            clamp_u8(self.accent_r.get()),
-            clamp_u8(self.accent_g.get()),
-            clamp_u8(self.accent_b.get()),
+        ColorRgba::rgba(
+            channel_to_u8(self.accent_rgba_mv[0].get()),
+            channel_to_u8(self.accent_rgba_mv[1].get()),
+            channel_to_u8(self.accent_rgba_mv[2].get()),
+            channel_to_u8(self.accent_rgba_mv[3].get()),
         )
     }
 
@@ -199,9 +194,7 @@ impl TactileStageState {
     /// Returns whether reduced motion is currently active (override or host `ReducedMotion` trait).
     #[inline]
     pub fn reduced_motion(self) -> bool {
-        self.reduced_override
-            .get()
-            .unwrap_or_else(|| use_trait::<ReducedMotion>())
+        self.reduced_override.get().unwrap_or_else(|| use_trait::<ReducedMotion>())
     }
 
     /// Returns the explicit reduced-motion override for this stage (`None` follows host trait).
@@ -216,9 +209,7 @@ impl TactileStageState {
         self.reduced_override.set(reduced);
     }
 
-    /// Builds a spring animation honoring this stage's [`Self::reduced_motion`] preference: snaps
-    /// immediately when reduced motion is active and animates normally when explicitly overridden
-    /// to `Some(false)` even if the host requests reduced motion.
+    /// Builds a spring animation honoring this stage's [`Self::reduced_motion`] preference.
     #[inline]
     pub fn spring_anim(self, target: f32, spec: SpringSpec) -> MotionAnimation {
         if self.reduced_motion() {
@@ -232,38 +223,26 @@ impl TactileStageState {
     /// accent with a control's local `press` and `hover` values.
     #[inline]
     pub fn studio_params(self, press: f32, hover: f32) -> TactileStudioParams {
+        self.studio_params_with_light(self.light_dir(), press, hover)
+    }
+
+    /// Builds [`TactileStudioParams`] using an explicit `light_dir` and non-reactive snapshots of
+    /// the stage's [`MotionValue`] channels for initial static `ShaderView` construction.
+    #[inline]
+    pub fn studio_params_with_light(
+        self,
+        light_dir: [f32; 2],
+        press: f32,
+        hover: f32,
+    ) -> TactileStudioParams {
         TactileStudioParams {
             tilt: self.tilt_value(),
-            light_dir: self.light_dir(),
+            light_dir,
             dark: self.dark_value(),
             accent: self.accent_color(),
-            press: if press.is_finite() {
-                press.clamp(0.0, 1.0)
-            } else {
-                0.0
-            },
-            hover: if hover.is_finite() {
-                hover.clamp(0.0, 1.0)
-            } else {
-                0.0
-            },
+            press: if press.is_finite() { press.clamp(0.0, 1.0) } else { 0.0 },
+            hover: if hover.is_finite() { hover.clamp(0.0, 1.0) } else { 0.0 },
         }
-    }
-}
-
-#[inline]
-fn stage_spring_anim(
-    reduced_override: LocalSignal<Option<bool>>,
-    target: f32,
-    spec: SpringSpec,
-) -> MotionAnimation {
-    let reduced = reduced_override
-        .get()
-        .unwrap_or_else(|| use_trait::<ReducedMotion>());
-    if reduced {
-        with_timing(target, 0, EasingCurve::Linear)
-    } else {
-        with_spring(target, spec).reduced_motion_instant(false)
     }
 }
 
@@ -272,18 +251,19 @@ fn build_stage_state(
     initial_dark: Option<bool>,
     initial_accent: ColorRgba,
 ) -> TactileStageState {
-    let init_tilt = if initial_tilt.is_finite() {
-        initial_tilt.clamp(0.0, 1.25)
-    } else {
-        0.0
-    };
+    let init_tilt = if initial_tilt.is_finite() { initial_tilt.clamp(0.0, 1.25) } else { 0.0 };
     let init_dark = initial_dark.unwrap_or_else(|| untrack(|| use_theme().is_dark()));
-    let init_dark_f = if init_dark { 1.0 } else { 0.0 };
     let reduced_override = LocalSignal::new(None);
+    let reduced_now = move || reduced_override.get().unwrap_or_else(|| use_trait::<ReducedMotion>());
 
     let tilt_target = LocalSignal::new(init_tilt);
-    let tilt = use_animated_signal(init_tilt, move || {
-        stage_spring_anim(reduced_override, tilt_target.get(), STUDIO_TILT_SPRING)
+    let tilt_mv = use_motion_value(init_tilt);
+    let tilt_init = Cell::new(false);
+    create_effect(move || {
+        let (target, reduced) = (tilt_target.get(), reduced_now());
+        if tilt_init.replace(true) {
+            drive_scalar_mv(tilt_mv, target, STUDIO_TILT_SPRING, Some((0.0, 1.25)), reduced);
+        }
     });
 
     let dark_target = LocalSignal::new(init_dark);
@@ -296,46 +276,46 @@ fn build_stage_state(
             }
         });
     }
-    let dark_mix = use_animated_signal(init_dark_f, move || {
-        stage_spring_anim(
-            reduced_override,
-            if dark_target.get() { 1.0 } else { 0.0 },
-            STUDIO_TONE_SPRING,
-        )
+    let dark_mv = use_motion_value(if init_dark { 1.0 } else { 0.0 });
+    let dark_init = Cell::new(false);
+    create_effect(move || {
+        let (target, reduced) = (if dark_target.get() { 1.0 } else { 0.0 }, reduced_now());
+        if dark_init.replace(true) {
+            drive_scalar_mv(dark_mv, target, STUDIO_TONE_SPRING, Some((0.0, 1.0)), reduced);
+        }
     });
 
     let accent_target = LocalSignal::new(initial_accent);
-    let accent_r = use_animated_signal(f32::from(initial_accent.r), move || {
-        stage_spring_anim(
-            reduced_override,
-            f32::from(accent_target.get().r),
-            STUDIO_TONE_SPRING,
-        )
-    });
-    let accent_g = use_animated_signal(f32::from(initial_accent.g), move || {
-        stage_spring_anim(
-            reduced_override,
-            f32::from(accent_target.get().g),
-            STUDIO_TONE_SPRING,
-        )
-    });
-    let accent_b = use_animated_signal(f32::from(initial_accent.b), move || {
-        stage_spring_anim(
-            reduced_override,
-            f32::from(accent_target.get().b),
-            STUDIO_TONE_SPRING,
-        )
+    let accent_rgba_mv = [
+        use_motion_value(f32::from(initial_accent.r) / 255.0),
+        use_motion_value(f32::from(initial_accent.g) / 255.0),
+        use_motion_value(f32::from(initial_accent.b) / 255.0),
+        use_motion_value(f32::from(initial_accent.a) / 255.0),
+    ];
+    let accent_init = Cell::new(false);
+    create_effect(move || {
+        let (color, reduced) = (accent_target.get(), reduced_now());
+        if !accent_init.replace(true) {
+            return;
+        }
+        let targets = [
+            f32::from(color.r) / 255.0,
+            f32::from(color.g) / 255.0,
+            f32::from(color.b) / 255.0,
+            f32::from(color.a) / 255.0,
+        ];
+        for (mv, target) in accent_rgba_mv.into_iter().zip(targets) {
+            drive_scalar_mv(mv, target, STUDIO_TONE_SPRING, Some((0.0, 1.0)), reduced);
+        }
     });
 
     TactileStageState {
         tilt_target,
-        tilt,
+        tilt_mv,
         dark_target,
-        dark_mix,
+        dark_mv,
         accent_target,
-        accent_r,
-        accent_g,
-        accent_b,
+        accent_rgba_mv,
         light_dir: LocalSignal::new(TACTILE_LIGHT_DIR_DEFAULT),
         reduced_override,
     }
@@ -376,105 +356,121 @@ pub fn use_tactile_stage() -> TactileStageState {
         .unwrap_or_else(|| build_stage_state(0.0, None, TACTILE_ACCENT_DEFAULT))
 }
 
-/// Shared spring-animated hover and press depression feedback for any tactile control.
+/// Shared zero-rerender spring-animated hover and press depression feedback for any tactile
+/// control.
 #[derive(Clone, Copy)]
 pub struct TactileInteraction {
     /// Whether a pointer currently hovers the control.
     pub hovered: LocalSignal<bool>,
     /// Whether a primary pointer currently depresses the control.
     pub pressed: LocalSignal<bool>,
-    /// Spring-smoothed hover highlight factor (`0.0..=1.0`).
-    pub hover: ReadSignal<f32>,
-    /// Spring-smoothed press depression factor (`0.0..=1.0`).
-    pub press: ReadSignal<f32>,
+    /// Zero-rerender spring-smoothed hover highlight factor (`0.0..=1.0`).
+    pub hover_mv: MotionValue<f32>,
+    /// Zero-rerender spring-smoothed press depression factor (`0.0..=1.0`).
+    pub press_mv: MotionValue<f32>,
+    stage: Option<TactileStageState>,
 }
 
 impl TactileInteraction {
-    /// Creates spring-backed hover and press signals bound to `stage`'s reduced-motion policy.
+    /// Creates zero-rerender hover and press motion values bound to `stage`'s reduced-motion policy.
     pub fn for_stage(stage: TactileStageState) -> Self {
-        let hovered = LocalSignal::new(false);
-        let pressed = LocalSignal::new(false);
-        let hover = use_animated_signal(0.0, move || {
-            stage.spring_anim(
-                if hovered.get() { 1.0 } else { 0.0 },
-                TACTILE_HOVER_SPRING,
-            )
-        });
-        let press = use_animated_signal(0.0, move || {
-            stage.spring_anim(
-                if pressed.get() { 1.0 } else { 0.0 },
-                TACTILE_PRESS_SPRING,
-            )
-        });
         Self {
-            hovered,
-            pressed,
-            hover,
-            press,
+            hovered: LocalSignal::new(false),
+            pressed: LocalSignal::new(false),
+            hover_mv: use_motion_value(0.0),
+            press_mv: use_motion_value(0.0),
+            stage: Some(stage),
         }
     }
 
-    /// Creates spring-backed hover and press signals owned by the current reactive scope,
-    /// inheriting the enclosing [`TactileStageState`]'s reduced-motion override when present.
+    /// Creates zero-rerender hover and press motion values owned by the current reactive scope.
     pub fn new() -> Self {
         if let Some(stage) = try_use_context::<TactileStageState>() {
             return Self::for_stage(stage);
         }
-        let hovered = LocalSignal::new(false);
-        let pressed = LocalSignal::new(false);
-        let hover = use_animated_signal(0.0, move || {
-            with_spring(
-                if hovered.get() { 1.0 } else { 0.0 },
-                TACTILE_HOVER_SPRING,
-            )
-        });
-        let press = use_animated_signal(0.0, move || {
-            with_spring(
-                if pressed.get() { 1.0 } else { 0.0 },
-                TACTILE_PRESS_SPRING,
-            )
-        });
         Self {
-            hovered,
-            pressed,
-            hover,
-            press,
+            hovered: LocalSignal::new(false),
+            pressed: LocalSignal::new(false),
+            hover_mv: use_motion_value(0.0),
+            press_mv: use_motion_value(0.0),
+            stage: None,
         }
     }
 
-    /// Returns the sanitized spring-animated hover factor (`0.0..=1.0`).
+    /// Zero-rerender [`MotionValue`] driving `uHover`.
+    #[inline]
+    pub const fn hover_mv(self) -> MotionValue<f32> {
+        self.hover_mv
+    }
+
+    /// Zero-rerender [`MotionValue`] driving `uPress`.
+    #[inline]
+    pub const fn press_mv(self) -> MotionValue<f32> {
+        self.press_mv
+    }
+
+    /// Sanitized live hover factor snapshot (`0.0..=1.0`).
     #[inline]
     pub fn hover_value(self) -> f32 {
-        let v = self.hover.get();
+        let v = self.hover_mv.get();
         if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
     }
 
-    /// Returns the sanitized spring-animated press depression factor (`0.0..=1.0`).
+    /// Sanitized live press depression factor snapshot (`0.0..=1.0`).
     #[inline]
     pub fn press_value(self) -> f32 {
-        let v = self.press.get();
+        let v = self.press_mv.get();
         if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
     }
 
-    /// Returns pointer modifiers tracking hover and press without stealing capture or blocking
-    /// sibling listeners on the same node.
+    /// Pointer modifiers tracking hover and press without stealing capture or blocking siblings.
     pub fn pointer_modifiers(self) -> ModifierList {
-        let hovered = self.hovered;
-        let pressed = self.pressed;
+        let (hovered, pressed) = (self.hovered, self.pressed);
+        let (hover_mv, press_mv, stage) = (self.hover_mv, self.press_mv, self.stage);
+        let reduced_now = move || {
+            untrack(|| {
+                stage.map_or_else(|| use_trait::<ReducedMotion>(), TactileStageState::reduced_motion)
+            })
+        };
+        let set_hover = move |next: bool| {
+            if untrack(|| hovered.get()) != next {
+                hovered.set(next);
+                drive_scalar_mv(
+                    hover_mv,
+                    if next { 1.0 } else { 0.0 },
+                    TACTILE_HOVER_SPRING,
+                    Some((0.0, 1.0)),
+                    reduced_now(),
+                );
+            }
+        };
+        let set_press = move |next: bool| {
+            if untrack(|| pressed.get()) != next {
+                pressed.set(next);
+                drive_scalar_mv(
+                    press_mv,
+                    if next { 1.0 } else { 0.0 },
+                    TACTILE_PRESS_SPRING,
+                    Some((0.0, 1.0)),
+                    reduced_now(),
+                );
+            }
+        };
+
         ModifierList::new()
             .with(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::PointerEnter,
-                listener: Rc::new(move |_| hovered.set(true)),
+                listener: Rc::new(move |_| set_hover(true)),
             })
             .with(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::PointerLeave,
-                listener: Rc::new(move |_| hovered.set(false)),
+                listener: Rc::new(move |_| set_hover(false)),
             })
             .with(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::PointerDown,
                 listener: Rc::new(move |cx| {
                     if cx.event().pointer_button() == 0 {
-                        pressed.set(true);
+                        set_press(true);
                     }
                 }),
             })
@@ -482,17 +478,17 @@ impl TactileInteraction {
                 event: InteractionEvent::PointerUp,
                 listener: Rc::new(move |cx| {
                     if cx.event().pointer_button() == 0 {
-                        pressed.set(false);
+                        set_press(false);
                     }
                 }),
             })
             .with(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::PointerCancel,
-                listener: Rc::new(move |_| pressed.set(false)),
+                listener: Rc::new(move |_| set_press(false)),
             })
             .with(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::LostPointerCapture,
-                listener: Rc::new(move |_| pressed.set(false)),
+                listener: Rc::new(move |_| set_press(false)),
             })
     }
 }
@@ -503,17 +499,17 @@ impl Default for TactileInteraction {
     }
 }
 
-/// Single seam binding procedural tactile shader parameters onto a non-clipped shader canvas.
-///
-/// Every tactile control routes through [`tactile_shader_layer`] or [`tactile_shader_layer_styled`]
-/// so Slice 2 (`NvParamOverride` zero-rerender `MotionValue` -> shader uniform binding) swaps in
-/// at one point across all 6 controls.
+/// Single zero-rerender seam binding procedural tactile shader parameters onto a non-clipped
+/// shader canvas.
 #[must_use]
 pub fn tactile_shader_layer(
     test_id: &'static str,
+    stage: TactileStageState,
+    interaction: TactileInteraction,
+    extra_params: impl IntoIterator<Item = MotionParamModifier>,
     build_view: impl Fn() -> ShaderView + 'static,
 ) -> Node {
-    tactile_shader_layer_styled(test_id, build_view, || {
+    tactile_shader_layer_styled(test_id, stage, interaction, extra_params, build_view, || {
         TypedStyle::new()
             .position_absolute()
             .inset_top_px(0.0)
@@ -525,19 +521,32 @@ pub fn tactile_shader_layer(
     })
 }
 
-/// Variant of [`tactile_shader_layer`] accepting a custom style closure (e.g. fader shadow bleed
-/// or RTL horizontal mirror) while preserving the single shader-binding seam.
+/// Variant of [`tactile_shader_layer`] accepting a custom style closure while preserving the
+/// single zero-rerender shader-binding seam.
 #[must_use]
 pub fn tactile_shader_layer_styled(
     test_id: &'static str,
+    stage: TactileStageState,
+    interaction: TactileInteraction,
+    extra_params: impl IntoIterator<Item = MotionParamModifier>,
     build_view: impl Fn() -> ShaderView + 'static,
     build_style: impl Fn() -> TypedStyle + 'static,
 ) -> Node {
-    Node::new()
+    let [ar, ag, ab, aa] = stage.accent_rgba_mvs();
+    let mut node = Node::new()
         .test_id(test_id)
         .aria(AriaProps::new().hidden(true))
         .shader(build_view)
         .style(build_style)
+        .motion_param("uTilt", stage.tilt_mv())
+        .motion_param("uDark", stage.dark_mv())
+        .motion_param("uHover", interaction.hover_mv())
+        .motion_param("uPress", interaction.press_mv())
+        .motion_param_vec4("uAccent", ar, ag, ab, aa);
+    for param in extra_params {
+        node = node.with(param);
+    }
+    node
 }
 
 /// Attaches a crisp layout-neutral `:focus-visible` outline in the active studio accent color.
@@ -551,11 +560,7 @@ pub fn with_tactile_focus_ring(style: TypedStyle, accent: ColorRgba) -> TypedSty
 /// domain is `[0, 100]` and keeping fractional digits when `step` or `value` is non-integer.
 #[must_use]
 pub(crate) fn format_range_value_text(value: f64, min: f64, max: f64, step: f64) -> String {
-    let v = if value.is_finite() && value != 0.0 {
-        value
-    } else {
-        0.0
-    };
+    let v = if value.is_finite() && value != 0.0 { value } else { 0.0 };
     let (lo, hi) = if min.is_finite() && max.is_finite() {
         (min.min(max), min.max(max))
     } else {
@@ -570,11 +575,7 @@ pub(crate) fn format_range_value_text(value: f64, min: f64, max: f64, step: f64)
     } else {
         format!("{}", v.round() as i64)
     };
-    if is_pct {
-        format!("{num}%")
-    } else {
-        num
-    }
+    if is_pct { format!("{num}%") } else { num }
 }
 
 pub use crate::demos::motion_catalog::palette::lerp_color;
@@ -599,11 +600,7 @@ pub fn fire_impact_haptic(style: ImpactStyle) {
 #[inline]
 pub fn fire_toggle_haptic(checked: bool) {
     if let Some(svc) = try_use_context::<Arc<HapticsService>>() {
-        let kind = if checked {
-            InteractionHaptic::ToggleOn
-        } else {
-            InteractionHaptic::ToggleOff
-        };
+        let kind = if checked { InteractionHaptic::ToggleOn } else { InteractionHaptic::ToggleOff };
         let _ = svc.interaction(kind);
     }
 }

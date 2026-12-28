@@ -70,7 +70,7 @@ void GtkShaderPaintComponent::prepare_batch(const host::SceneReader& scene, cons
 cairo_surface_t* GtkShaderPaintComponent::rasterize_surface(const shader_cxx::ShaderPaintState::Entry& entry,
                                                             uint32_t w, uint32_t h, float time_s,
                                                             float scale) noexcept {
-  const shader_cxx::ShaderUniformsView* uniforms = entry.uniforms_view ? &*entry.uniforms_view : nullptr;
+  const shader_cxx::ShaderUniformOverlay uniforms = entry.effective_uniforms();
 
   if (entry.row.preset == shader_cxx::ShaderPreset::Custom && entry.source_view.has_value()) {
     if (const auto glsl = entry.source_view->glsl_es300(); glsl.has_value()) {
@@ -137,7 +137,7 @@ bool GtkShaderPaintComponent::paint(nv::gtk::GtkPaintContext& ctx, uint32_t node
   const int64_t qtime = shader_cxx::quantize_time_s(raw_time_s);
   const shader_cxx::ShaderSurfaceKey key{
       static_cast<uint8_t>(entry->row.preset),
-      entry->uniforms_hash,
+      entry->effective_uniforms_hash,
       qtime,
       rw,
       rh,

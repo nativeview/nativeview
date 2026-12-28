@@ -902,6 +902,114 @@ final class ShaderAppleCoreTests: XCTestCase {
         XCTAssertEqual(cpuRenderer.stats.cpuFallbackRenders, 6)
     }
 
+    func testMetalParamOverridesLookupPackingAndCacheHash() throws {
+        let kGain = Key64.of("uGain")
+        let kVec2 = Key64.of("uVec2")
+        let kVec3 = Key64.of("uVec3")
+        let kVec4 = Key64.of("uVec4")
+        let kTint = Key64.of("uTint")
+        let kMode = Key64.of("uMode")
+        let i32Bits = { (v: Int32) -> Float in Float(bitPattern: UInt32(bitPattern: v)) }
+
+        var rawOverrides: [NvParamOverride] = [
+            NvParamOverride(node_id: 2, kind: nvParamOverrideF32, key: kGain.value, values: (0.5, 0, 0, 0)),
+            NvParamOverride(node_id: 2, kind: nvParamOverrideVec2, key: kVec2.value, values: (0.2, 0.8, 0, 0)),
+            NvParamOverride(node_id: 2, kind: nvParamOverrideVec3, key: kVec3.value, values: (1, 2, 3, 0)),
+            NvParamOverride(node_id: 2, kind: nvParamOverrideVec4, key: kVec4.value, values: (-1, 0.5, 2, 3)),
+            NvParamOverride(node_id: 2, kind: nvParamOverrideColorRgba, key: kTint.value, values: (-0.2, 0.8, 1.5, 1.0)),
+            NvParamOverride(node_id: 2, kind: nvParamOverrideI32, key: kMode.value, values: (i32Bits(Int32.min), 0, 0, 0)),
+        ]
+        rawOverrides.sort { $0.key < $1.key }
+
+        XCTAssertEqual(NvShaderParamOverrides.empty.contentHash, 0)
+        XCTAssertEqual(NvShaderParamOverrides.combineHash(base: 0x1234, overrides: 0), 0x1234)
+
+        rawOverrides.withUnsafeBufferPointer { buf in
+            let ov = NvShaderParamOverrides(buf)
+            XCTAssertEqual(ov.lookup(key: kGain), .float(0.5))
+            XCTAssertEqual(ov.lookup(key: kVec2), .vec2(SIMD2(0.2, 0.8)))
+            XCTAssertEqual(ov.lookup(key: kVec3), .vec3(SIMD3(1, 2, 3)))
+            XCTAssertEqual(ov.lookup(key: kVec4), .vec4(SIMD4(-1, 0.5, 2, 3)))
+            XCTAssertEqual(ov.lookup(key: kTint), .vec4(SIMD4(0.0, 0.8, 1.0, 1.0)))
+            XCTAssertEqual(ov.lookup(key: kMode), .int(Int32.min))
+            XCTAssertNil(ov.lookup(key: Key64.of("uAbsent")))
+            let h1 = ov.contentHash
+            XCTAssertNotEqual(h1, 0)
+            XCTAssertNotEqual(NvShaderParamOverrides.combineHash(base: 0x1234, overrides: h1), 0x1234)
+        }
+
+        // Live Metal GPU render + kind-mismatch fallback to base uniforms + clear restores base!
+        let renderer = NvShaderMetalRenderer(maxCachedPipelines: 16, maxPooledTextures: 4)
+        guard renderer.isMetalAvailable else { return }
+        let msl = """
+        #include <metal_stdlib>
+        using namespace metal;
+        struct U { float4 uTint; float uGain; int uMode; };
+        fragment float4 ov_frag(float4 pos [[position]], constant U& u [[buffer(0)]]) {
+            float3 c = (u.uMode < 0) ? float3(u.uTint.r * u.uGain, u.uTint.g, u.uTint.b)
+                                     : float3(u.uTint.r, u.uTint.g * u.uGain, u.uTint.b);
+            return float4(clamp(c, 0.0, 1.0), 1.0);
+        }
+        """
+        let baseBytes = try XCTUnwrap(NvShaderUniformsView.encode([
+            ("uTint", .color(Rgba(r: 240, g: 40, b: 20))),
+            ("uGain", .float(1.0)),
+            ("uMode", .int(1)),
+        ]))
+        try baseBytes.withUnsafeBytes { raw in
+            let view = try XCTUnwrap(NvShaderUniformsView(bytes: raw))
+            // Authored: (240, 40, 20)
+            let imgBase = try XCTUnwrap(renderer.renderRgbaBytes(preset: .custom, customMsl: msl, uniforms: view, width: 8, height: 8, timeS: 0))
+            XCTAssertLessThanOrEqual(abs(Int(imgBase[0]) - 240), 2)
+            XCTAssertLessThanOrEqual(abs(Int(imgBase[1]) - 40), 2)
+            XCTAssertLessThanOrEqual(abs(Int(imgBase[2]) - 20), 2)
+
+            // Overridden: uTint=(0.8, 0.4, 0.6, 1.0), uGain=0.5, uMode=-7 -> r=0.4*255=102, g=102, b=153
+            var ovs: [NvParamOverride] = [
+                NvParamOverride(node_id: 2, kind: nvParamOverrideColorRgba, key: kTint.value, values: (0.8, 0.4, 0.6, 1.0)),
+                NvParamOverride(node_id: 2, kind: nvParamOverrideF32, key: kGain.value, values: (0.5, 0, 0, 0)),
+                NvParamOverride(node_id: 2, kind: nvParamOverrideI32, key: kMode.value, values: (i32Bits(-7), 0, 0, 0)),
+            ]
+            ovs.sort { $0.key < $1.key }
+            try ovs.withUnsafeBufferPointer { buf in
+                let imgOv = try XCTUnwrap(renderer.renderRgbaBytes(
+                    preset: .custom, customMsl: msl, uniforms: view,
+                    paramOverrides: NvShaderParamOverrides(buf), width: 8, height: 8, timeS: 0
+                ))
+                XCTAssertLessThanOrEqual(abs(Int(imgOv[0]) - 102), 2)
+                XCTAssertLessThanOrEqual(abs(Int(imgOv[1]) - 102), 2)
+                XCTAssertLessThanOrEqual(abs(Int(imgOv[2]) - 153), 2)
+            }
+
+            // Kind-mismatch override on uTint (`I32` instead of `ColorRgba`/`Vec4`) falls back cleanly to base uTint!
+            let badOvs: [NvParamOverride] = [
+                NvParamOverride(node_id: 2, kind: nvParamOverrideI32, key: kTint.value, values: (i32Bits(123), 0, 0, 0)),
+            ]
+            try badOvs.withUnsafeBufferPointer { buf in
+                let imgFallback = try XCTUnwrap(renderer.renderRgbaBytes(
+                    preset: .custom, customMsl: msl, uniforms: view,
+                    paramOverrides: NvShaderParamOverrides(buf), width: 8, height: 8, timeS: 0
+                ))
+                XCTAssertLessThanOrEqual(abs(Int(imgFallback[0]) - 240), 2)
+                XCTAssertLessThanOrEqual(abs(Int(imgFallback[1]) - 40), 2)
+                XCTAssertLessThanOrEqual(abs(Int(imgFallback[2]) - 20), 2)
+            }
+
+            // CPU preset fallback also respects paramOverrides!
+            let kColorA = NvShaderCpuReference.uColorA
+            let cpuOvs = [NvParamOverride(node_id: 2, kind: nvParamOverrideColorRgba, key: kColorA.value, values: (0.0, 1.0, 0.0, 1.0))]
+            let pxDef = NvShaderCpuReference.evalPresetRgba(preset: .meshGradient, u: 0, v: 0, timeS: 0, uniforms: view)
+            cpuOvs.withUnsafeBufferPointer { buf in
+                let pxOv = NvShaderCpuReference.evalPresetRgba(
+                    preset: .meshGradient, u: 0, v: 0, timeS: 0, uniforms: view,
+                    paramOverrides: NvShaderParamOverrides(buf)
+                )
+                XCTAssertNotEqual(pxDef.1, pxOv.1)
+                XCTAssertGreaterThan(pxOv.1, 200)
+            }
+        }
+    }
+
     private func assertBuffersMatch(_ lhs: Data, _ rhs: Data, maxDiff: Int, label: String) {
         XCTAssertEqual(lhs.count, rhs.count, "\(label): byte length mismatch")
         var worst = 0

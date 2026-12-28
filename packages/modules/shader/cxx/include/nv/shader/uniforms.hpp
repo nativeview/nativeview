@@ -8,14 +8,17 @@
 //     [hash_lo, hash_hi, tag, value_words..., name_byte_len, name_utf8_zero_padded_words...]
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <span>
 #include <string_view>
 
+#include <nv/generated/nv_runtime_abi.generated.h>
 #include <nv/host/api.h>
 #include <nv/host/xxh64.hpp>
 
@@ -114,40 +117,22 @@ struct ShaderUniformValue {
   int32_t i = 0;
 
   [[nodiscard]] static constexpr ShaderUniformValue make_float(float v) noexcept {
-    ShaderUniformValue out{};
-    out.type = UniformType::Float;
-    out.f[0] = sanitize_f32(v);
-    return out;
+    return {UniformType::Float, {sanitize_f32(v), 0.0f, 0.0f, 0.0f}, {}, 0};
   }
   [[nodiscard]] static constexpr ShaderUniformValue make_vec2(float x, float y) noexcept {
-    ShaderUniformValue out{};
-    out.type = UniformType::Vec2;
-    out.f = {sanitize_f32(x), sanitize_f32(y), 0.0f, 0.0f};
-    return out;
+    return {UniformType::Vec2, {sanitize_f32(x), sanitize_f32(y), 0.0f, 0.0f}, {}, 0};
   }
   [[nodiscard]] static constexpr ShaderUniformValue make_vec3(float x, float y, float z) noexcept {
-    ShaderUniformValue out{};
-    out.type = UniformType::Vec3;
-    out.f = {sanitize_f32(x), sanitize_f32(y), sanitize_f32(z), 0.0f};
-    return out;
+    return {UniformType::Vec3, {sanitize_f32(x), sanitize_f32(y), sanitize_f32(z), 0.0f}, {}, 0};
   }
   [[nodiscard]] static constexpr ShaderUniformValue make_vec4(float x, float y, float z, float w) noexcept {
-    ShaderUniformValue out{};
-    out.type = UniformType::Vec4;
-    out.f = {sanitize_f32(x), sanitize_f32(y), sanitize_f32(z), sanitize_f32(w)};
-    return out;
+    return {UniformType::Vec4, {sanitize_f32(x), sanitize_f32(y), sanitize_f32(z), sanitize_f32(w)}, {}, 0};
   }
   [[nodiscard]] static constexpr ShaderUniformValue make_color(ColorRgba c) noexcept {
-    ShaderUniformValue out{};
-    out.type = UniformType::Color;
-    out.color = c;
-    return out;
+    return {UniformType::Color, {}, c, 0};
   }
   [[nodiscard]] static constexpr ShaderUniformValue make_int(int32_t v) noexcept {
-    ShaderUniformValue out{};
-    out.type = UniformType::Int;
-    out.i = v;
-    return out;
+    return {UniformType::Int, {}, {}, v};
   }
 
   [[nodiscard]] constexpr std::optional<float> as_float() const noexcept {
@@ -261,32 +246,15 @@ class ShaderUniformsView {
         return;
       }
 
+      const auto rf = [&](size_t k) noexcept { return std::bit_cast<float>(detail::read_u32_word(bytes_, word_pos_ + k)); };
       ShaderUniformValue val{};
       switch (static_cast<UniformType>(tag)) {
-        case UniformType::Float:
-          val = ShaderUniformValue::make_float(std::bit_cast<float>(detail::read_u32_word(bytes_, word_pos_)));
-          break;
-        case UniformType::Vec2:
-          val = ShaderUniformValue::make_vec2(std::bit_cast<float>(detail::read_u32_word(bytes_, word_pos_)),
-                                              std::bit_cast<float>(detail::read_u32_word(bytes_, word_pos_ + 1u)));
-          break;
-        case UniformType::Vec3:
-          val = ShaderUniformValue::make_vec3(std::bit_cast<float>(detail::read_u32_word(bytes_, word_pos_)),
-                                              std::bit_cast<float>(detail::read_u32_word(bytes_, word_pos_ + 1u)),
-                                              std::bit_cast<float>(detail::read_u32_word(bytes_, word_pos_ + 2u)));
-          break;
-        case UniformType::Vec4:
-          val = ShaderUniformValue::make_vec4(std::bit_cast<float>(detail::read_u32_word(bytes_, word_pos_)),
-                                              std::bit_cast<float>(detail::read_u32_word(bytes_, word_pos_ + 1u)),
-                                              std::bit_cast<float>(detail::read_u32_word(bytes_, word_pos_ + 2u)),
-                                              std::bit_cast<float>(detail::read_u32_word(bytes_, word_pos_ + 3u)));
-          break;
-        case UniformType::Color:
-          val = ShaderUniformValue::make_color(ColorRgba::from_packed_le(detail::read_u32_word(bytes_, word_pos_)));
-          break;
-        case UniformType::Int:
-          val = ShaderUniformValue::make_int(static_cast<int32_t>(detail::read_u32_word(bytes_, word_pos_)));
-          break;
+        case UniformType::Float: val = ShaderUniformValue::make_float(rf(0u)); break;
+        case UniformType::Vec2: val = ShaderUniformValue::make_vec2(rf(0u), rf(1u)); break;
+        case UniformType::Vec3: val = ShaderUniformValue::make_vec3(rf(0u), rf(1u), rf(2u)); break;
+        case UniformType::Vec4: val = ShaderUniformValue::make_vec4(rf(0u), rf(1u), rf(2u), rf(3u)); break;
+        case UniformType::Color: val = ShaderUniformValue::make_color(ColorRgba::from_packed_le(detail::read_u32_word(bytes_, word_pos_))); break;
+        case UniformType::Int: val = ShaderUniformValue::make_int(static_cast<int32_t>(detail::read_u32_word(bytes_, word_pos_))); break;
       }
       word_pos_ += val_words;
 
@@ -433,6 +401,95 @@ class ShaderUniformsView {
   std::span<const uint8_t> bytes_{};
   uint64_t content_hash_ = 0u;
   size_t count_ = 0u;
+};
+
+/// Decodes one `NvParamOverride` into a sanitized `ShaderUniformValue` (or `nullopt` if unknown kind).
+[[nodiscard]] inline std::optional<ShaderUniformValue> param_override_to_uniform(const NvParamOverride& o) noexcept {
+  switch (o.kind) {
+    case NV_PARAM_OVERRIDE_F32: return ShaderUniformValue::make_float(o.values[0]);
+    case NV_PARAM_OVERRIDE_VEC2: return ShaderUniformValue::make_vec2(o.values[0], o.values[1]);
+    case NV_PARAM_OVERRIDE_VEC3: return ShaderUniformValue::make_vec3(o.values[0], o.values[1], o.values[2]);
+    case NV_PARAM_OVERRIDE_VEC4: return ShaderUniformValue::make_vec4(o.values[0], o.values[1], o.values[2], o.values[3]);
+    case NV_PARAM_OVERRIDE_COLOR_RGBA: {
+      const auto c = [](float v) noexcept { return std::clamp(sanitize_f32(v), 0.0f, 1.0f); };
+      return ShaderUniformValue::make_vec4(c(o.values[0]), c(o.values[1]), c(o.values[2]), c(o.values[3]));
+    }
+    case NV_PARAM_OVERRIDE_I32: {
+      int32_t iv = 0;
+      std::memcpy(&iv, &o.values[0], sizeof(iv));
+      return ShaderUniformValue::make_int(iv);
+    }
+    default: return std::nullopt;
+  }
+}
+
+/// Deterministic `xxh64` over a node's sorted `NvParamOverride` slice (`0` when empty).
+[[nodiscard]] inline uint64_t hash_param_overrides(std::span<const NvParamOverride> ovs) noexcept {
+  if (ovs.empty()) return 0u;
+  host::Xxh64Hasher h(kUniformsKind.value ^ 0x504152414D4F5652ULL);
+  for (const NvParamOverride& o : ovs) {
+    h.update_u64(o.key);
+    h.update_u32(o.kind);
+    h.update(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(o.values), sizeof(o.values)));
+  }
+  const uint64_t d = h.digest();
+  return d == 0u ? 1u : d;
+}
+
+/// Mixes `base_hash` and `ov_hash`, preserving `base_hash` verbatim when `ov_hash == 0`.
+[[nodiscard]] inline uint64_t combine_uniforms_hash(uint64_t base_hash, uint64_t ov_hash) noexcept {
+  if (ov_hash == 0u) return base_hash;
+  host::Xxh64Hasher h(base_hash);
+  h.update_u64(ov_hash);
+  return h.digest();
+}
+
+/// Zero-copy uniform overlay: consults sorted per-node `NvParamOverride`s before `base`.
+struct ShaderUniformOverlay {
+  const ShaderUniformsView* base = nullptr;
+  std::span<const NvParamOverride> overrides{};
+
+  constexpr ShaderUniformOverlay() noexcept = default;
+  constexpr ShaderUniformOverlay(const ShaderUniformsView* b, std::span<const NvParamOverride> ovs = {}) noexcept
+      : base(b), overrides(ovs) {}
+
+  [[nodiscard]] constexpr bool empty() const noexcept { return (base == nullptr || base->empty()) && overrides.empty(); }
+
+  [[nodiscard]] std::optional<ShaderUniformValue> find_override(host::Key64 target) const noexcept {
+    const auto it = std::lower_bound(overrides.begin(), overrides.end(), target.value,
+                                     [](const NvParamOverride& o, uint64_t k) noexcept { return o.key < k; });
+    return (it != overrides.end() && it->key == target.value) ? param_override_to_uniform(*it) : std::nullopt;
+  }
+
+  [[nodiscard]] std::optional<ShaderUniformValue> get_by_hash_and_name(host::Key64 target,
+                                                                       std::string_view name) const noexcept {
+    if (const auto ov = find_override(target)) return ov;
+    return base != nullptr ? base->get_by_hash_and_name(target, name) : std::nullopt;
+  }
+
+  /// Kind-checked lookup: falls back cleanly to `base` when an override's kind mismatches.
+  template <class Pred>
+  [[nodiscard]] std::optional<ShaderUniformValue> get_matching(host::Key64 target, std::string_view name,
+                                                               Pred&& matches) const noexcept {
+    if (const auto ov = find_override(target); ov && matches(*ov)) return ov;
+    if (base != nullptr) {
+      if (const auto bv = base->get_by_hash_and_name(target, name); bv && matches(*bv)) return bv;
+    }
+    return std::nullopt;
+  }
+
+  [[nodiscard]] float float_by_hash_or(host::Key64 target, float def) const noexcept {
+    if (const auto ov = find_override(target); ov && ov->as_float()) return *ov->as_float();
+    return base != nullptr ? base->float_by_hash_or(target, def) : def;
+  }
+  [[nodiscard]] std::array<float, 2> vec2_by_hash_or(host::Key64 target, std::array<float, 2> def) const noexcept {
+    if (const auto ov = find_override(target); ov && ov->as_vec2()) return *ov->as_vec2();
+    return base != nullptr ? base->vec2_by_hash_or(target, def) : def;
+  }
+  [[nodiscard]] std::array<float, 4> rgba_by_hash_or(host::Key64 target, std::array<float, 4> def) const noexcept {
+    if (const auto ov = find_override(target); ov && ov->as_rgba_f32()) return *ov->as_rgba_f32();
+    return base != nullptr ? base->rgba_by_hash_or(target, def) : def;
+  }
 };
 
 }  // namespace nv::shader_cxx

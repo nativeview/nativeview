@@ -1,5 +1,5 @@
 //! Studio console vertical [`MixerFader`] composing `nativeview_primitives::widgets::slider::Root`
-//! with [`MixerFaderParams`].
+//! with [`MixerFaderParams`] driven by zero-rerender `MotionValue` parameter overrides.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -9,11 +9,11 @@ use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_haptics::{
     HapticTrigger, ImpactStyle, PressHaptic, haptic_modifier, press_haptic_modifier,
 };
-use nativeview_motion::value::{use_animated_signal, with_spring, with_timing};
-use nativeview_motion::{EasingCurve, SpringSpec};
+use nativeview_motion::value::{use_motion_value, with_clamp, with_spring};
+use nativeview_motion::{SpringSpec, motion_param_modifier};
 use nativeview_primitives::Orientation;
 use nativeview_primitives::widgets::slider::{Root as SliderRoot, SliderRange, use_slider};
-use nativeview_reactive::{Callback, LocalSignal, untrack};
+use nativeview_reactive::{Callback, LocalSignal, create_effect, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::{Overflow, UserSelect};
@@ -121,7 +121,7 @@ pub fn MixerFader(
             let hit_lo = prev > lo + 1e-6 && v <= lo + 1e-6;
             let hit_hi = prev < hi - 1e-6 && v >= hi - 1e-6;
             let on_edge = v <= lo + 1e-6 || v >= hi - 1e-6;
-            at_boundary.set(on_edge);
+            at_boundary.set_if_changed(on_edge);
             if hit_lo || hit_hi {
                 fire_impact_haptic(ImpactStyle::Medium);
             }
@@ -178,31 +178,55 @@ fn MixerFaderVisuals(
 ) -> impl View {
     let stage = use_tactile_stage();
     let size_copy = size_px.into_copy();
+    let value_mv = use_motion_value(initial_ratio.clamp(0.0, 1.0));
 
-    // Instant 1:1 tracking during pointer press/drag or ReducedMotion; snappy spring settle on
-    // keyboard or programmatic stepping when motion is enabled.
-    let smooth_ratio = use_animated_signal(initial_ratio, move || {
+    // Instant 1:1 tracking during pointer drag or ReducedMotion; snappy zero-rerender spring
+    // settle on keyboard or programmatic stepping when motion is enabled.
+    let initialized = Cell::new(false);
+    let was_dragging = Cell::new(false);
+    create_effect(move || {
         let snap = use_slider();
-        if snap.dragging || stage.reduced_motion() {
-            with_timing(snap.ratio, 0, EasingCurve::Linear)
+        let reduced = stage.reduced_motion();
+        let target = snap.ratio.clamp(0.0, 1.0);
+        if !initialized.replace(true) {
+            was_dragging.set(snap.dragging);
+            return;
+        }
+        let prev_dragging = was_dragging.replace(snap.dragging);
+        if snap.dragging || reduced || (prev_dragging && (value_mv.get() - target).abs() < 1e-4) {
+            value_mv.set(target);
         } else {
-            with_spring(snap.ratio, SpringSpec::snappy()).reduced_motion_instant(false)
+            let vel = if value_mv.is_animating() {
+                value_mv.velocity()
+            } else {
+                0.0
+            };
+            value_mv.animate(
+                with_clamp(
+                    0.0,
+                    1.0,
+                    with_spring(target, SpringSpec::snappy()).with_velocity(vel),
+                )
+                .reduced_motion_instant(false),
+            );
         }
     });
 
     tactile_shader_layer_styled(
         "tactile-mixer-fader-shader",
+        stage,
+        interaction,
+        [motion_param_modifier("uValue", value_mv)],
         move || {
-            let snap = use_slider();
-            let value = if snap.dragging || stage.reduced_motion() {
-                snap.ratio
-            } else {
-                smooth_ratio.get()
-            };
-            let studio = stage.studio_params(interaction.press_value(), interaction.hover_value());
+            let light_dir = stage.light_dir();
+            let studio = stage.studio_params_with_light(
+                light_dir,
+                interaction.press_value(),
+                interaction.hover_value(),
+            );
             MixerFaderParams {
                 studio,
-                value: value.clamp(0.0, 1.0),
+                value: value_mv.get().clamp(0.0, 1.0),
             }
             .into_view()
         },

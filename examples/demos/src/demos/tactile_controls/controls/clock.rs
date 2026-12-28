@@ -1,29 +1,32 @@
-//! Procedural brushed-steel [`AnalogClock`] with `wasm32`-safe continuous motion sweep, 1 Hz
-//! stepped ticks under `ReducedMotion`, and interactive bezel time scrubbing.
+//! Procedural brushed-steel [`AnalogClock`] with `wasm32`-safe 120 Hz zero-rerender motion
+//! sweep, 1 Hz stepped ticks under `ReducedMotion`, and interactive bezel time scrubbing.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::f32::consts::TAU;
 use std::rc::Rc;
 
-use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent, NodeId, xxh64};
 use nativeview_gestures::view::{AngularDragHandle, AngularDragModifier};
 use nativeview_gestures::{AngularBounds, AngularDetents, AngularDragConfig, AngularDragPhase};
 use nativeview_haptics::{HapticTrigger, ImpactStyle, PressHaptic, haptic_modifier};
-use nativeview_motion::value::{Repeat, use_animated_signal, with_repeat, with_timing};
 use nativeview_motion::EasingCurve;
-use nativeview_reactive::{LocalSignal, Memo, create_effect, untrack};
+use nativeview_motion::value::{
+    MotionValue, Repeat, ScalarMapping, use_derived_scalar, use_motion_value, with_repeat,
+    with_timing,
+};
+use nativeview_reactive::{LocalSignal, create_effect, on_cleanup, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::{AriaRole, Interaction, Overflow, TouchAction, UserSelect};
 use nativeview_view::{
-    AriaProps, Node, OptTextProp, Prop, View, component, table_fn,
+    AriaProps, Modifier, MountCx, Node, OptTextProp, Prop, View, component, table_fn,
 };
 
 use super::super::shaders::AnalogClockParams;
 use super::super::stage::{
-    TactileInteraction, fire_selection_haptic, tactile_shader_layer, use_tactile_stage,
-    with_tactile_focus_ring,
+    TactileInteraction, TactileStageState, fire_selection_haptic, tactile_shader_layer,
+    use_tactile_stage, with_tactile_focus_ring,
 };
 
 /// Default watchmaker product-photography starting time (`10:09:30`).
@@ -36,6 +39,10 @@ const CLOCK_CYCLE_MS: u32 = 43_200_000;
 const SECONDS_PER_TURN: f32 = 3600.0;
 /// 12 detents per bezel turn = 5-minute haptic ticks while scrubbing time.
 const SCRUB_DETENTS_PER_TURN: u32 = 12;
+
+const KEY_U_HOURS: u64 = xxh64(b"uHours", 0);
+const KEY_U_MINUTES: u64 = xxh64(b"uMinutes", 0);
+const KEY_U_SECONDS: u64 = xxh64(b"uSeconds", 0);
 
 /// Decomposes total elapsed seconds into continuous analog hand positions `(hours, minutes,
 /// seconds)` in `[0, 12)`, `[0, 60)`, and `[0, 60)`.
@@ -55,6 +62,30 @@ pub(crate) fn decompose_clock_hands(total_seconds: f32, stepped_seconds: bool) -
     let minutes = (effective / 60.0).rem_euclid(60.0);
     let hours = (effective / 3600.0).rem_euclid(12.0);
     (hours, minutes, seconds)
+}
+
+fn clock_hours_smooth(total: f32) -> f32 {
+    decompose_clock_hands(total, false).0
+}
+
+fn clock_minutes_smooth(total: f32) -> f32 {
+    decompose_clock_hands(total, false).1
+}
+
+fn clock_seconds_smooth(total: f32) -> f32 {
+    decompose_clock_hands(total, false).2
+}
+
+fn clock_hours_stepped(total: f32) -> f32 {
+    decompose_clock_hands(total, true).0
+}
+
+fn clock_minutes_stepped(total: f32) -> f32 {
+    decompose_clock_hands(total, true).1
+}
+
+fn clock_seconds_stepped(total: f32) -> f32 {
+    decompose_clock_hands(total, true).2
 }
 
 /// Formats a live 12-hour clock reading (`"10:09:30"`) for `aria-valuetext`.
@@ -85,9 +116,64 @@ fn clock_scrub_config(reduced: bool) -> AngularDragConfig {
         .reduced_motion(reduced)
 }
 
-/// Interactive procedural brushed-steel analog hardware clock driven by `nativeview_motion`
-/// (100% `wasm32`-safe with zero `SystemTime`/`Instant` calls) and interactive bezel time
-/// scrubbing.
+#[inline]
+fn normalize_clock_seconds(raw: f32) -> f32 {
+    if raw.is_finite() {
+        raw.rem_euclid(CLOCK_CYCLE_SECONDS)
+    } else {
+        INITIAL_CLOCK_SECONDS
+    }
+}
+
+/// Binds `(uHours, uMinutes, uSeconds)` param overrides to either the continuous or 1 Hz stepped
+/// derived clock hands, switching cleanly without `NodeStore` commits when `ReducedMotion` or
+/// bezel scrubbing toggles.
+struct ClockHandParamModifier {
+    stage: TactileStageState,
+    scrubbing: LocalSignal<bool>,
+    smooth: [MotionValue<f32>; 3],
+    stepped: [MotionValue<f32>; 3],
+}
+
+impl Modifier for ClockHandParamModifier {
+    fn apply(self, _cx: &mut MountCx<'_>, node: NodeId) {
+        let values = self.smooth[0].values();
+        let bind_triple = move |triple: [MotionValue<f32>; 3]| {
+            let _ = values.bind_param_f32(node, KEY_U_HOURS, triple[0]);
+            let _ = values.bind_param_f32(node, KEY_U_MINUTES, triple[1]);
+            let _ = values.bind_param_f32(node, KEY_U_SECONDS, triple[2]);
+        };
+
+        let init_stepped = untrack(|| self.stage.reduced_motion() && !self.scrubbing.get());
+        bind_triple(if init_stepped {
+            self.stepped
+        } else {
+            self.smooth
+        });
+
+        let last_stepped = Cell::new(init_stepped);
+        let stage = self.stage;
+        let scrubbing = self.scrubbing;
+        let smooth = self.smooth;
+        let stepped = self.stepped;
+        create_effect(move || {
+            let want_stepped = stage.reduced_motion() && !scrubbing.get();
+            if want_stepped != last_stepped.replace(want_stepped) {
+                bind_triple(if want_stepped { stepped } else { smooth });
+            }
+        });
+
+        on_cleanup(move || {
+            values.unbind_param_key(node, KEY_U_HOURS);
+            values.unbind_param_key(node, KEY_U_MINUTES);
+            values.unbind_param_key(node, KEY_U_SECONDS);
+        });
+    }
+}
+
+/// Interactive procedural brushed-steel analog hardware clock driven by zero-rerender
+/// `nativeview_motion` `MotionValue`s (100% `wasm32`-safe with zero `SystemTime`/`Instant` calls)
+/// and interactive bezel time scrubbing.
 #[component]
 pub fn AnalogClock(
     #[prop(default = INITIAL_CLOCK_SECONDS)] initial_seconds: f32,
@@ -100,35 +186,43 @@ pub fn AnalogClock(
     let a11y_copy = accessibility_label.into_copy();
     let interaction = TactileInteraction::for_stage(stage);
     let scrubbing = LocalSignal::new(false);
-    let scrub_offset_s = LocalSignal::new(0.0_f32);
 
-    // Continuous 12-hour motion ramp driven by `ReactiveSurface`'s VSync frame tick on native and
-    // Web (never touches `std::time::SystemTime` or `Instant`, so it is 100% `wasm32`-safe).
-    let elapsed_s = use_animated_signal(0.0_f32, move || {
-        with_repeat(
-            with_timing(CLOCK_CYCLE_SECONDS, CLOCK_CYCLE_MS, EasingCurve::Linear),
-            Repeat::Infinite,
-            false,
-        )
-        .reduced_motion_instant(false)
-    });
+    let init_sec = normalize_clock_seconds(initial_seconds);
+    let aria_seconds = LocalSignal::new(init_sec.floor() as u32);
+    let total_mv = use_motion_value(init_sec);
 
-    let total_seconds = move || initial_seconds + elapsed_s.get() + scrub_offset_s.get();
-    // Whole-second memo so the accessible label updates at 1 Hz instead of every VSync frame.
-    let whole_second = Memo::new(move || {
-        let raw = total_seconds();
-        let norm = if raw.is_finite() {
-            raw.rem_euclid(CLOCK_CYCLE_SECONDS)
-        } else {
-            INITIAL_CLOCK_SECONDS
-        };
-        norm.floor() as u32
-    });
+    let start_clock_ramp = move |from_sec: f32| {
+        let base = normalize_clock_seconds(from_sec);
+        total_mv.set(base);
+        total_mv.animate(
+            with_repeat(
+                with_timing(
+                    base + CLOCK_CYCLE_SECONDS,
+                    CLOCK_CYCLE_MS,
+                    EasingCurve::Linear,
+                ),
+                Repeat::Infinite,
+                false,
+            )
+            .reduced_motion_instant(false),
+        );
+    };
+    start_clock_ramp(init_sec);
+
+    let hours_smooth = use_derived_scalar(total_mv, ScalarMapping::Map(clock_hours_smooth));
+    let minutes_smooth = use_derived_scalar(total_mv, ScalarMapping::Map(clock_minutes_smooth));
+    let seconds_smooth = use_derived_scalar(total_mv, ScalarMapping::Map(clock_seconds_smooth));
+    let hours_stepped = use_derived_scalar(total_mv, ScalarMapping::Map(clock_hours_stepped));
+    let minutes_stepped = use_derived_scalar(total_mv, ScalarMapping::Map(clock_minutes_stepped));
+    let seconds_stepped = use_derived_scalar(total_mv, ScalarMapping::Map(clock_seconds_stepped));
 
     let handle_slot: Rc<RefCell<Option<AngularDragHandle>>> = Rc::new(RefCell::new(None));
     let handle_mount = Rc::clone(&handle_slot);
     let handle_sync = Rc::clone(&handle_slot);
     let handle_key = Rc::clone(&handle_slot);
+    let last_angle_rad = Rc::new(Cell::new(0.0_f32));
+    let last_angle_drag = Rc::clone(&last_angle_rad);
+    let last_angle_key = Rc::clone(&last_angle_rad);
 
     create_effect(move || {
         let reduced = stage.reduced_motion();
@@ -142,8 +236,17 @@ pub fn AnalogClock(
     let init_reduced = untrack(|| stage.reduced_motion());
     let init_dim = untrack(|| size_copy.get().max(88.0));
     let angular_mod = AngularDragModifier::new(clock_scrub_config(init_reduced), move |sample| {
-        scrubbing.set(sample.phase == AngularDragPhase::Dragging);
-        scrub_offset_s.set((sample.angle_rad / TAU) * SECONDS_PER_TURN);
+        let is_drag = sample.phase == AngularDragPhase::Dragging;
+        scrubbing.set_if_changed(is_drag);
+        let prev_angle = last_angle_drag.replace(sample.angle_rad);
+        let delta_sec = ((sample.angle_rad - prev_angle) / TAU) * SECONDS_PER_TURN;
+        let next_sec = normalize_clock_seconds(total_mv.get() + delta_sec);
+        if sample.phase == AngularDragPhase::Idle {
+            start_clock_ramp(next_sec);
+        } else {
+            total_mv.set(next_sec);
+        }
+        aria_seconds.set_if_changed(next_sec.floor() as u32);
         if sample.detent_crossed.is_some() {
             fire_selection_haptic();
         }
@@ -166,22 +269,34 @@ pub fn AnalogClock(
             .touch_action(TouchAction::NONE);
     }));
 
-    let shader = tactile_shader_layer("tactile-analog-clock-shader", move || {
-        let stepped = stage.reduced_motion() && !scrubbing.get();
-        let secs = if stepped {
-            whole_second.get() as f32
-        } else {
-            total_seconds()
-        };
-        let (hours, minutes, seconds) = decompose_clock_hands(secs, stepped);
-        let studio = stage.studio_params(interaction.press_value(), interaction.hover_value());
-        AnalogClockParams {
-            studio,
-            hours,
-            minutes,
-            seconds,
-        }
-        .into_view()
+    let shader = tactile_shader_layer(
+        "tactile-analog-clock-shader",
+        stage,
+        interaction,
+        core::iter::empty(),
+        move || {
+            let light_dir = stage.light_dir();
+            let studio = stage.studio_params_with_light(
+                light_dir,
+                interaction.press_value(),
+                interaction.hover_value(),
+            );
+            let stepped = untrack(|| stage.reduced_motion() && !scrubbing.get());
+            let (hours, minutes, seconds) = decompose_clock_hands(total_mv.get(), stepped);
+            AnalogClockParams {
+                studio,
+                hours,
+                minutes,
+                seconds,
+            }
+            .into_view()
+        },
+    )
+    .with(ClockHandParamModifier {
+        stage,
+        scrubbing,
+        smooth: [hours_smooth, minutes_smooth, seconds_smooth],
+        stepped: [hours_stepped, minutes_stepped, seconds_stepped],
     });
 
     Node::new()
@@ -195,9 +310,9 @@ pub fn AnalogClock(
                 .hint("Drag bezel or use arrow keys to adjust clock")
                 .value_min(0.0_f32)
                 .value_max(CLOCK_CYCLE_SECONDS)
-                .value_now(move || Some(whole_second.get() as f32))
+                .value_now(move || Some(aria_seconds.get() as f32))
                 .value_text(OptTextProp::Derived(Box::new(move || {
-                    Some(Cow::Owned(format_clock_time(whole_second.get() as f32)))
+                    Some(Cow::Owned(format_clock_time(aria_seconds.get() as f32)))
                 }))),
         )
         .style(move || {
@@ -222,23 +337,30 @@ pub fn AnalogClock(
             )
         })
         .with(mods)
+        .on_focus(move |_| {
+            aria_seconds.set_if_changed(
+                (normalize_clock_seconds(total_mv.get()).floor() as u32) % 43_200,
+            );
+        })
         .on_key(InteractionEvent::KeyDown, move |cx| {
             let ev = cx.event();
             if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
                 return;
             }
-            let next_offset = match ev.key() {
-                "ArrowRight" | "ArrowUp" => untrack(|| scrub_offset_s.get()) + 60.0,
-                "ArrowLeft" | "ArrowDown" => untrack(|| scrub_offset_s.get()) - 60.0,
-                "PageUp" => untrack(|| scrub_offset_s.get()) + 3600.0,
-                "PageDown" => untrack(|| scrub_offset_s.get()) - 3600.0,
-                "Home" => 0.0,
+            let next_sec = match ev.key() {
+                "ArrowRight" | "ArrowUp" => normalize_clock_seconds(total_mv.get() + 60.0),
+                "ArrowLeft" | "ArrowDown" => normalize_clock_seconds(total_mv.get() - 60.0),
+                "PageUp" => normalize_clock_seconds(total_mv.get() + 3600.0),
+                "PageDown" => normalize_clock_seconds(total_mv.get() - 3600.0),
+                "Home" => init_sec,
                 _ => return,
             };
             cx.stop_propagation();
             cx.prevent_default();
-            scrub_offset_s.set(next_offset);
-            let angle = (next_offset / SECONDS_PER_TURN) * TAU;
+            start_clock_ramp(next_sec);
+            aria_seconds.set_if_changed(next_sec.floor() as u32);
+            let angle = ((next_sec - init_sec) / SECONDS_PER_TURN) * TAU;
+            last_angle_key.set(angle);
             if let Some(h) = handle_key.borrow().as_ref() {
                 let _ = h.set_angle(angle);
             }

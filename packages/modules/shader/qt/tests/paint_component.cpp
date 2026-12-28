@@ -180,7 +180,7 @@ void test_qt_custom_glsl_spirv_and_source_hash_invalidation() {
   size_t hook_calls = 0u;
   uint32_t seen_bound = 0u;
   comp.set_spirv_render_hook([&](std::span<const uint32_t> words, const SpirvHeaderInfo& hdr, uint32_t w, uint32_t h,
-                                 float, float, const ShaderUniformsView*) -> QImage {
+                                 float, float, ShaderUniformOverlay) -> QImage {
     ++hook_calls;
     seen_bound = (words.size() >= 4u) ? words[3] : 0u;
     CHECK(hdr.bound == 9u);

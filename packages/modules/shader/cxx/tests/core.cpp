@@ -557,6 +557,7 @@ int main() {
   test_row_and_surface_cache();
   test_paint_state_lifecycle_and_clock();
   test_source_hash_uniform_packer_and_program_cache();
+  test_param_overrides_overlay_and_paint_state();
   if (g_failures != 0) {
     std::fprintf(stderr, "nv_shader_core_test FAILED (%d failures)\n", g_failures);
     return EXIT_FAILURE;

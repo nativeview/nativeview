@@ -49,15 +49,9 @@ public final class ShaderSource {
     private static final int[] SLOT_BITS = {BIT_SKSL, BIT_GLSL_ES300, BIT_WGSL, BIT_MSL, BIT_HLSL};
     private static final int[] SLOT_LANGS = {LANG_SKSL, LANG_GLSL_ES300, LANG_WGSL, LANG_MSL, LANG_HLSL};
 
-    /** Validation error returned by {@link #validateText(int, String)} and SPIR-V validators. */
     public enum ValidationError {
-        EMPTY,
-        TOO_LARGE,
-        DISALLOWED_CONTROL_CHAR,
-        UNBALANCED_DELIMITERS,
-        MISSING_ENTRY_POINT,
-        INVALID_SPIRV,
-        BINARY_TARGET_NOT_TEXT
+        EMPTY, TOO_LARGE, DISALLOWED_CONTROL_CHAR, UNBALANCED_DELIMITERS,
+        MISSING_ENTRY_POINT, INVALID_SPIRV, BINARY_TARGET_NOT_TEXT
     }
 
     private ShaderSource() {}
@@ -70,10 +64,7 @@ public final class ShaderSource {
         if (words.length > MAX_SPIRV_WORDS) {
             return ValidationError.TOO_LARGE;
         }
-        if (words.length < SPIRV_MIN_WORDS) {
-            return ValidationError.INVALID_SPIRV;
-        }
-        if (words[0] != SPIRV_MAGIC || words[3] == 0 || words[4] != 0) {
+        if (words.length < SPIRV_MIN_WORDS || words[0] != SPIRV_MAGIC || words[3] == 0 || words[4] != 0) {
             return ValidationError.INVALID_SPIRV;
         }
         return null;
@@ -240,67 +231,35 @@ public final class ShaderSource {
     /** Zero-copy validated view over a flat {@code nv.res.shader_source} payload. */
     public static final class View {
         private final byte[] bytes;
-        private final int offset;
-        private final int length;
+        private final int offset, length;
 
-        private View(byte[] bytes, int offset, int length) {
-            this.bytes = bytes;
-            this.offset = offset;
-            this.length = length;
-        }
-
-        public static View tryDecode(byte[] bytes) {
-            if (bytes == null) return null;
-            return tryDecode(bytes, 0, bytes.length);
-        }
-
+        private View(byte[] bytes, int offset, int length) { this.bytes = bytes; this.offset = offset; this.length = length; }
+        public static View tryDecode(byte[] bytes) { return bytes == null ? null : tryDecode(bytes, 0, bytes.length); }
         public static View tryDecode(byte[] bytes, int offset, int length) {
-            if (!validate(bytes, offset, length)) return null;
-            return new View(bytes, offset, length);
+            return validate(bytes, offset, length) ? new View(bytes, offset, length) : null;
         }
-
-        public static View tryDecode(ByteBuffer src) {
-            return tryDecode(ShaderUniforms.remainingBytes(src));
-        }
-
-        public long contentHash() {
-            return WireCodec.getU64(bytes, offset);
-        }
-
-        public int languageMask() {
-            return WireCodec.getU32(bytes, offset + 8);
-        }
-
-        public int spirvWordCount() {
-            return WireCodec.getU32(bytes, offset + 12);
-        }
-
-        public boolean has(int lang) {
-            final int bit = langBit(lang);
-            return bit != 0 && (languageMask() & bit) != 0;
-        }
-
+        public static View tryDecode(ByteBuffer src) { return tryDecode(ShaderUniforms.remainingBytes(src)); }
+        public long contentHash() { return WireCodec.getU64(bytes, offset); }
+        public int languageMask() { return WireCodec.getU32(bytes, offset + 8); }
+        public int spirvWordCount() { return WireCodec.getU32(bytes, offset + 12); }
+        public boolean has(int lang) { final int bit = langBit(lang); return bit != 0 && (languageMask() & bit) != 0; }
         public String sksl() { return readSlot(BIT_SKSL, 0); }
         public String glslEs300() { return readSlot(BIT_GLSL_ES300, 1); }
         public String wgsl() { return readSlot(BIT_WGSL, 2); }
         public String msl() { return readSlot(BIT_MSL, 3); }
         public String hlsl() { return readSlot(BIT_HLSL, 4); }
 
-        /** Zero-copy read-only little-endian ByteBuffer view over the attached SPIR-V words, or {@code null}. */
         public ByteBuffer spirvByteBuffer() {
             if ((languageMask() & BIT_SPIRV) == 0) return null;
-            final int wc = spirvWordCount();
-            return ByteBuffer.wrap(bytes, offset + (HEADER_WORDS << 2), wc << 2).slice().asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
+            return ByteBuffer.wrap(bytes, offset + (HEADER_WORDS << 2), spirvWordCount() << 2)
+                    .slice().asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
         }
 
-        /** Decoded SPIR-V 32-bit word array, or {@code null} if not attached. */
         public int[] spirvWords() {
             if ((languageMask() & BIT_SPIRV) == 0) return null;
             final int wc = spirvWordCount();
             final int[] out = new int[wc];
-            for (int i = 0; i < wc; i++) {
-                out[i] = WireCodec.getU32(bytes, offset + ((HEADER_WORDS + i) << 2));
-            }
+            for (int i = 0; i < wc; i++) out[i] = WireCodec.getU32(bytes, offset + ((HEADER_WORDS + i) << 2));
             return out;
         }
 
@@ -311,9 +270,7 @@ public final class ShaderSource {
                 case LANG_WGSL: return wgsl();
                 case LANG_MSL: return msl();
                 case LANG_HLSL: return hlsl();
-                case LANG_SPIRV:
-                default:
-                    return null;
+                default: return null;
             }
         }
 
@@ -321,11 +278,8 @@ public final class ShaderSource {
             if ((languageMask() & bit) == 0) return null;
             final int packBase = offset + ((HEADER_WORDS + spirvWordCount()) << 2);
             int off = packBase + (TEXT_TARGETS << 2);
-            for (int i = 0; i < slot; i++) {
-                off += WireCodec.getU32(bytes, packBase + i * 4);
-            }
-            final int len = WireCodec.getU32(bytes, packBase + slot * 4);
-            return new String(bytes, off, len, StandardCharsets.UTF_8);
+            for (int i = 0; i < slot; i++) off += WireCodec.getU32(bytes, packBase + i * 4);
+            return new String(bytes, off, WireCodec.getU32(bytes, packBase + slot * 4), StandardCharsets.UTF_8);
         }
     }
 
@@ -387,11 +341,7 @@ public final class ShaderSource {
 
     /** Fluent builder encoding a validated multi-target {@code nv.res.shader_source} bundle. */
     public static final class Builder {
-        private String sksl;
-        private String glslEs300;
-        private String wgsl;
-        private String msl;
-        private String hlsl;
+        private String sksl, glslEs300, wgsl, msl, hlsl;
         private int[] spirv;
         private boolean invalidSpirv;
 
@@ -400,29 +350,14 @@ public final class ShaderSource {
         public Builder wgsl(String src) { this.wgsl = src; return this; }
         public Builder msl(String src) { this.msl = src; return this; }
         public Builder hlsl(String src) { this.hlsl = src; return this; }
-
-        public Builder spirv(int[] words) {
-            this.spirv = words;
-            this.invalidSpirv = false;
-            return this;
-        }
+        public Builder spirv(int[] words) { this.spirv = words; this.invalidSpirv = false; return this; }
 
         public Builder spirvBytes(byte[] bytes) {
-            if (bytes == null) {
-                this.spirv = null;
-                this.invalidSpirv = false;
-                return this;
-            }
-            if (validateSpirvBytes(bytes, 0, bytes.length) != null) {
-                this.spirv = null;
-                this.invalidSpirv = true;
-                return this;
-            }
+            if (bytes == null) { this.spirv = null; this.invalidSpirv = false; return this; }
+            if (validateSpirvBytes(bytes, 0, bytes.length) != null) { this.spirv = null; this.invalidSpirv = true; return this; }
             final int wc = bytes.length >>> 2;
             final int[] words = new int[wc];
-            for (int i = 0; i < wc; i++) {
-                words[i] = WireCodec.getU32(bytes, i << 2);
-            }
+            for (int i = 0; i < wc; i++) words[i] = WireCodec.getU32(bytes, i << 2);
             this.spirv = words;
             this.invalidSpirv = false;
             return this;
@@ -431,79 +366,54 @@ public final class ShaderSource {
         /** Encodes canonical wire bytes, or returns {@code null} if empty or invalid. */
         public byte[] encode() {
             if (invalidSpirv) return null;
-            int mask = 0;
-            int spirvWc = 0;
+            int mask = 0, spirvWc = 0;
             if (spirv != null) {
                 if (validateSpirvWords(spirv) != null) return null;
                 mask |= BIT_SPIRV;
                 spirvWc = spirv.length;
             }
-
             final byte[][] parts = new byte[TEXT_TARGETS][];
             final String[] texts = {sksl, glslEs300, wgsl, msl, hlsl};
             int totalBytes = 0;
             for (int i = 0; i < TEXT_TARGETS; i++) {
                 final String text = texts[i];
-                if (text != null) {
-                    if (text.isEmpty()) return null;
-                    final int len;
-                    try {
-                        len = Utf8.encodedLength(text);
-                    } catch (RuntimeException e) {
-                        return null;
-                    }
-                    if (len > MAX_SOURCE_BYTES) return null;
-                    final byte[] enc = new byte[len];
-                    Utf8.encode(text, enc, 0);
-                    if (validateUtf8Bytes(SLOT_LANGS[i], enc, 0, len) != null) return null;
-                    parts[i] = enc;
-                    mask |= SLOT_BITS[i];
-                    totalBytes += len;
-                }
+                if (text == null) continue;
+                if (text.isEmpty()) return null;
+                final int len;
+                try { len = Utf8.encodedLength(text); } catch (RuntimeException e) { return null; }
+                if (len > MAX_SOURCE_BYTES) return null;
+                final byte[] enc = new byte[len];
+                Utf8.encode(text, enc, 0);
+                if (validateUtf8Bytes(SLOT_LANGS[i], enc, 0, len) != null) return null;
+                parts[i] = enc;
+                mask |= SLOT_BITS[i];
+                totalBytes += len;
             }
             if (mask == 0) return null;
-            final int packWordOffset = HEADER_WORDS + spirvWc;
-            final int payloadWords = (totalBytes + 3) >>> 2;
+            final int packWordOffset = HEADER_WORDS + spirvWc, payloadWords = (totalBytes + 3) >>> 2;
             final byte[] out = new byte[(packWordOffset + TEXT_TARGETS + payloadWords) << 2];
             final ByteBuffer bb = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN);
             bb.putInt(8, mask);
             bb.putInt(12, spirvWc);
-            for (int i = 0; i < spirvWc; i++) {
-                bb.putInt((HEADER_WORDS + i) << 2, spirv[i]);
-            }
+            for (int i = 0; i < spirvWc; i++) bb.putInt((HEADER_WORDS + i) << 2, spirv[i]);
             final int packBase = packWordOffset << 2;
             int off = packBase + (TEXT_TARGETS << 2);
             for (int i = 0; i < TEXT_TARGETS; i++) {
                 final int len = parts[i] == null ? 0 : parts[i].length;
                 bb.putInt(packBase + i * 4, len);
-                if (len > 0) {
-                    System.arraycopy(parts[i], 0, out, off, len);
-                    off += len;
-                }
+                if (len > 0) { System.arraycopy(parts[i], 0, out, off, len); off += len; }
             }
-            final long hash = Xxh64.hash(out, 8, out.length - 8, KIND.value());
-            bb.putLong(0, hash);
+            bb.putLong(0, Xxh64.hash(out, 8, out.length - 8, KIND.value()));
             return out;
         }
     }
 
-    private static boolean isDisallowedControlByte(int b) {
-        return b == 0 || (b < 0x20 && b != '\n' && b != '\r' && b != '\t') || b == 0x7F;
-    }
-
-    private static boolean isAsciiWs(int b) {
-        return b == ' ' || b == '\t' || b == '\r' || b == '\n';
-    }
-
-    private static boolean isIdByte(int b) {
-        return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_';
-    }
-
+    private static boolean isDisallowedControlByte(int b) { return b == 0 || (b < 0x20 && b != '\n' && b != '\r' && b != '\t') || b == 0x7F; }
+    private static boolean isAsciiWs(int b) { return b == ' ' || b == '\t' || b == '\r' || b == '\n'; }
+    private static boolean isIdByte(int b) { return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'; }
     private static boolean startsWith(byte[] bytes, int off, int end, byte[] tok) {
         if (end - off < tok.length) return false;
-        for (int k = 0; k < tok.length; k++) {
-            if (bytes[off + k] != tok[k]) return false;
-        }
+        for (int k = 0; k < tok.length; k++) if (bytes[off + k] != tok[k]) return false;
         return true;
     }
 

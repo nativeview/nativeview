@@ -27,7 +27,7 @@ class AppleMetalRenderer {
 
   std::pair<MetalStatus, CGImageRef> render_custom(uint64_t source_hash, std::string_view msl, uint32_t w,
                                                    uint32_t h, float time_s, float scale,
-                                                   const nv::shader_cxx::ShaderUniformsView *uniforms) noexcept;
+                                                   nv::shader_cxx::ShaderUniformOverlay uniforms) noexcept;
   void trim_memory(NvMemoryPressureLevel level) noexcept;
   void clear() noexcept;
 

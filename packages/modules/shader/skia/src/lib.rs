@@ -314,8 +314,14 @@ impl SkiaTableSystem for ShaderSkiaSystem {
         }
         let uniforms = store.resource::<ShaderUniforms>(row.uniforms());
         let mut stack_buf = [0u8; MAX_PACKED_UNIFORM_BYTES];
-        let Some(packed_len) = compiled.pack_uniforms(w, h, time_s, uniforms, &mut stack_buf)
-        else {
+        let Some(packed_len) = compiled.pack_uniforms(
+            w,
+            h,
+            time_s,
+            uniforms,
+            target.param_overrides(),
+            &mut stack_buf,
+        ) else {
             return false;
         };
         let uniform_data = Data::new_copy(&stack_buf[..packed_len]);

@@ -69,7 +69,7 @@ fn render_tile_png_rgba(
 
     let mut packed = [0u8; MAX_PACKED_UNIFORM_BYTES];
     let len = compiled
-        .pack_uniforms(tile_w as f32, tile_h as f32, 0.0, uview, &mut packed)
+        .pack_uniforms(tile_w as f32, tile_h as f32, 0.0, uview, &[], &mut packed)
         .expect("pack Skia uniforms");
     let data = Data::new_copy(&packed[..len]);
     let shader = compiled
@@ -276,7 +276,12 @@ fn all_six_tactile_shaders_compile_for_all_targets_and_render_skia_contact_sheet
 
             let center_idx = ((tile_w / 2) * tile_w + (tile_w / 2)) as usize * 4;
             let corner_alpha = rgba[3];
-            let opaque_pixels = rgba.chunks_exact(4).filter(|px| px[3] > 200).count();
+            let opaque_pixels = rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[3] > 200)
+                .count();
             assert!(
                 opaque_pixels > 4_000,
                 "row {row_idx} {name} rendered too few opaque pixels ({opaque_pixels})"

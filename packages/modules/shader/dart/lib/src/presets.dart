@@ -64,30 +64,40 @@ double _clamp(double v, double lo, double hi) => v < lo ? lo : (v > hi ? hi : v)
 
 (double, double, double) _rgbOr(
   NvShaderUniformsView? uniforms,
+  NvShaderParamOverrides? overrides,
   Key64 hash,
   (double, double, double, double) def,
 ) {
-  final c = uniforms == null ? def : uniforms.rgbaByHashOr(hash, def);
+  final c = overrides != null && !overrides.isEmpty
+      ? overrides.rgbaOr(hash, uniforms, def)
+      : (uniforms == null ? def : uniforms.rgbaByHashOr(hash, def));
   return (c.$1, c.$2, c.$3);
 }
 
-double _floatOr(NvShaderUniformsView? uniforms, Key64 hash, double def) =>
-    uniforms == null ? def : uniforms.floatByHashOr(hash, def);
+double _floatOr(NvShaderUniformsView? uniforms, NvShaderParamOverrides? overrides, Key64 hash, double def) =>
+    overrides != null && !overrides.isEmpty
+        ? overrides.floatOr(hash, uniforms, def)
+        : (uniforms == null ? def : uniforms.floatByHashOr(hash, def));
 
-(double, double) _vec2Or(NvShaderUniformsView? uniforms, Key64 hash, (double, double) def) =>
-    uniforms == null ? def : uniforms.vec2ByHashOr(hash, def);
+(double, double) _vec2Or(
+  NvShaderUniformsView? uniforms,
+  NvShaderParamOverrides? overrides,
+  Key64 hash,
+  (double, double) def,
+) =>
+    overrides != null && !overrides.isEmpty
+        ? overrides.vec2Or(hash, uniforms, def)
+        : (uniforms == null ? def : uniforms.vec2ByHashOr(hash, def));
 
 /// Evaluates a built-in [NvShaderPreset] at normalized `(u, v)` (`(0, 0)` top-left, `(1, 1)`
 /// bottom-right) and [timeS], returning 8-bit `(r, g, b, a)`.
-///
-/// For [NvShaderPreset.custom] (or unknown discriminants), returns the opaque dark slate fallback
-/// `(15, 23, 42, 255)`.
 (int r, int g, int b, int a) evalShaderPresetRgba(
   int preset,
   double u,
   double v,
   double timeS, [
   NvShaderUniformsView? uniforms,
+  NvShaderParamOverrides? overrides,
 ]) {
   final su = sanitizeShaderF32(u);
   final sv = sanitizeShaderF32(v);
@@ -95,45 +105,48 @@ double _floatOr(NvShaderUniformsView? uniforms, Key64 hash, double def) =>
 
   switch (preset) {
     case NvShaderPreset.meshGradient:
-      final ca = _rgbOr(uniforms, NvShaderUniformKeys.colorA, _defMeshA);
-      final cb = _rgbOr(uniforms, NvShaderUniformKeys.colorB, _defMeshB);
-      final cc = _rgbOr(uniforms, NvShaderUniformKeys.colorC, _defMeshC);
-      final cd = _rgbOr(uniforms, NvShaderUniformKeys.colorD, _defMeshD);
-      final speed = _floatOr(uniforms, NvShaderUniformKeys.speed, 1.0);
-      return _evalMeshGradient(su, sv, time * speed, ca, cb, cc, cd);
-
+      return _evalMeshGradient(
+        su, sv, time * _floatOr(uniforms, overrides, NvShaderUniformKeys.speed, 1.0),
+        _rgbOr(uniforms, overrides, NvShaderUniformKeys.colorA, _defMeshA),
+        _rgbOr(uniforms, overrides, NvShaderUniformKeys.colorB, _defMeshB),
+        _rgbOr(uniforms, overrides, NvShaderUniformKeys.colorC, _defMeshC),
+        _rgbOr(uniforms, overrides, NvShaderUniformKeys.colorD, _defMeshD),
+      );
     case NvShaderPreset.auroraGlow:
-      final primary = _rgbOr(uniforms, NvShaderUniformKeys.primary, _defAuroraPrimary);
-      final secondary = _rgbOr(uniforms, NvShaderUniformKeys.secondary, _defAuroraSecondary);
-      final bg = _rgbOr(uniforms, NvShaderUniformKeys.background, _defAuroraBg);
-      final intensity = _clamp(_floatOr(uniforms, NvShaderUniformKeys.intensity, 0.85), 0.0, 2.0);
-      final speed = _floatOr(uniforms, NvShaderUniformKeys.speed, 1.0);
-      return _evalAuroraGlow(su, sv, time * speed, primary, secondary, bg, intensity);
-
+      return _evalAuroraGlow(
+        su, sv, time * _floatOr(uniforms, overrides, NvShaderUniformKeys.speed, 1.0),
+        _rgbOr(uniforms, overrides, NvShaderUniformKeys.primary, _defAuroraPrimary),
+        _rgbOr(uniforms, overrides, NvShaderUniformKeys.secondary, _defAuroraSecondary),
+        _rgbOr(uniforms, overrides, NvShaderUniformKeys.background, _defAuroraBg),
+        _clamp(_floatOr(uniforms, overrides, NvShaderUniformKeys.intensity, 0.85), 0.0, 2.0),
+      );
     case NvShaderPreset.rippleWave:
-      final ca = _rgbOr(uniforms, NvShaderUniformKeys.colorA, _defRippleA);
-      final cb = _rgbOr(uniforms, NvShaderUniformKeys.colorB, _defRippleB);
-      final center = _vec2Or(uniforms, NvShaderUniformKeys.center, (0.5, 0.5));
-      final freq = _floatOr(uniforms, NvShaderUniformKeys.frequency, 18.0);
-      final amp = _floatOr(uniforms, NvShaderUniformKeys.amplitude, 0.65);
-      final speed = _floatOr(uniforms, NvShaderUniformKeys.speed, 2.5);
-      return _evalRippleWave(su, sv, time, ca, cb, center.$1, center.$2, freq, amp, speed);
-
+      final center = _vec2Or(uniforms, overrides, NvShaderUniformKeys.center, (0.5, 0.5));
+      return _evalRippleWave(
+        su, sv, time,
+        _rgbOr(uniforms, overrides, NvShaderUniformKeys.colorA, _defRippleA),
+        _rgbOr(uniforms, overrides, NvShaderUniformKeys.colorB, _defRippleB),
+        center.$1, center.$2,
+        _floatOr(uniforms, overrides, NvShaderUniformKeys.frequency, 18.0),
+        _floatOr(uniforms, overrides, NvShaderUniformKeys.amplitude, 0.65),
+        _floatOr(uniforms, overrides, NvShaderUniformKeys.speed, 2.5),
+      );
     case NvShaderPreset.noiseGrain:
-      final tint = _rgbOr(uniforms, NvShaderUniformKeys.tint, _defNoiseTint);
-      final bg = _rgbOr(uniforms, NvShaderUniformKeys.background, _defNoiseBg);
-      final amount = _clamp01(_floatOr(uniforms, NvShaderUniformKeys.amount, 0.28));
-      final rawScale = _floatOr(uniforms, NvShaderUniformKeys.scale, 64.0);
-      final scale = rawScale < 1.0 ? 1.0 : rawScale;
-      return _evalNoiseGrain(su, sv, time, tint, bg, amount, scale);
-
+      final rawScale = _floatOr(uniforms, overrides, NvShaderUniformKeys.scale, 64.0);
+      return _evalNoiseGrain(
+        su, sv, time,
+        _rgbOr(uniforms, overrides, NvShaderUniformKeys.tint, _defNoiseTint),
+        _rgbOr(uniforms, overrides, NvShaderUniformKeys.background, _defNoiseBg),
+        _clamp01(_floatOr(uniforms, overrides, NvShaderUniformKeys.amount, 0.28)),
+        rawScale < 1.0 ? 1.0 : rawScale,
+      );
     case NvShaderPreset.chromaticGlass:
-      final tint = _rgbOr(uniforms, NvShaderUniformKeys.tint, _defGlassTint);
-      final dispersion = _floatOr(uniforms, NvShaderUniformKeys.dispersion, 0.25);
-      final intensity = _clamp01(_floatOr(uniforms, NvShaderUniformKeys.intensity, 0.75));
-      final speed = _floatOr(uniforms, NvShaderUniformKeys.speed, 1.0);
-      return _evalChromaticGlass(su, sv, time * speed, tint, dispersion, intensity);
-
+      return _evalChromaticGlass(
+        su, sv, time * _floatOr(uniforms, overrides, NvShaderUniformKeys.speed, 1.0),
+        _rgbOr(uniforms, overrides, NvShaderUniformKeys.tint, _defGlassTint),
+        _floatOr(uniforms, overrides, NvShaderUniformKeys.dispersion, 0.25),
+        _clamp01(_floatOr(uniforms, overrides, NvShaderUniformKeys.intensity, 0.75)),
+      );
     default:
       return (15, 23, 42, 255);
   }
@@ -280,117 +293,65 @@ Uint8List? renderShaderPresetRgba(
   int height,
   double timeS, {
   NvShaderUniformsView? uniforms,
+  NvShaderParamOverrides? overrides,
   Uint8List? out,
 }) {
-  if (width <= 0 || height <= 0 || width > _maxRenderPixels ~/ height) {
-    return null;
-  }
+  if (width <= 0 || height <= 0 || width > _maxRenderPixels ~/ height) return null;
   final byteLen = width * height * 4;
   final buf = out ?? Uint8List(byteLen);
-  if (buf.length < byteLen) {
-    return null;
+  if (buf.length < byteLen) return null;
+  final time = sanitizeShaderF32(timeS), invW = 1.0 / width, invH = 1.0 / height;
+
+  void fill((int, int, int, int) Function(double u, double v) eval) {
+    var off = 0;
+    for (var y = 0; y < height; y++) {
+      final v = (y + 0.5) * invH;
+      for (var x = 0; x < width; x++) {
+        final px = eval((x + 0.5) * invW, v);
+        buf[off++] = px.$1; buf[off++] = px.$2; buf[off++] = px.$3; buf[off++] = px.$4;
+      }
+    }
   }
-  final time = sanitizeShaderF32(timeS);
-  final invW = 1.0 / width;
-  final invH = 1.0 / height;
 
   switch (preset) {
     case NvShaderPreset.meshGradient:
-      final ca = _rgbOr(uniforms, NvShaderUniformKeys.colorA, _defMeshA);
-      final cb = _rgbOr(uniforms, NvShaderUniformKeys.colorB, _defMeshB);
-      final cc = _rgbOr(uniforms, NvShaderUniformKeys.colorC, _defMeshC);
-      final cd = _rgbOr(uniforms, NvShaderUniformKeys.colorD, _defMeshD);
-      final t = time * _floatOr(uniforms, NvShaderUniformKeys.speed, 1.0);
-      var off = 0;
-      for (var y = 0; y < height; y++) {
-        final v = (y + 0.5) * invH;
-        for (var x = 0; x < width; x++) {
-          final px = _evalMeshGradient((x + 0.5) * invW, v, t, ca, cb, cc, cd);
-          buf[off++] = px.$1;
-          buf[off++] = px.$2;
-          buf[off++] = px.$3;
-          buf[off++] = px.$4;
-        }
-      }
-
+      final ca = _rgbOr(uniforms, overrides, NvShaderUniformKeys.colorA, _defMeshA);
+      final cb = _rgbOr(uniforms, overrides, NvShaderUniformKeys.colorB, _defMeshB);
+      final cc = _rgbOr(uniforms, overrides, NvShaderUniformKeys.colorC, _defMeshC);
+      final cd = _rgbOr(uniforms, overrides, NvShaderUniformKeys.colorD, _defMeshD);
+      final t = time * _floatOr(uniforms, overrides, NvShaderUniformKeys.speed, 1.0);
+      fill((u, v) => _evalMeshGradient(u, v, t, ca, cb, cc, cd));
     case NvShaderPreset.auroraGlow:
-      final primary = _rgbOr(uniforms, NvShaderUniformKeys.primary, _defAuroraPrimary);
-      final secondary = _rgbOr(uniforms, NvShaderUniformKeys.secondary, _defAuroraSecondary);
-      final bg = _rgbOr(uniforms, NvShaderUniformKeys.background, _defAuroraBg);
-      final intensity = _clamp(_floatOr(uniforms, NvShaderUniformKeys.intensity, 0.85), 0.0, 2.0);
-      final t = time * _floatOr(uniforms, NvShaderUniformKeys.speed, 1.0);
-      var off = 0;
-      for (var y = 0; y < height; y++) {
-        final v = (y + 0.5) * invH;
-        for (var x = 0; x < width; x++) {
-          final px = _evalAuroraGlow((x + 0.5) * invW, v, t, primary, secondary, bg, intensity);
-          buf[off++] = px.$1;
-          buf[off++] = px.$2;
-          buf[off++] = px.$3;
-          buf[off++] = px.$4;
-        }
-      }
-
+      final primary = _rgbOr(uniforms, overrides, NvShaderUniformKeys.primary, _defAuroraPrimary);
+      final secondary = _rgbOr(uniforms, overrides, NvShaderUniformKeys.secondary, _defAuroraSecondary);
+      final bg = _rgbOr(uniforms, overrides, NvShaderUniformKeys.background, _defAuroraBg);
+      final intensity = _clamp(_floatOr(uniforms, overrides, NvShaderUniformKeys.intensity, 0.85), 0.0, 2.0);
+      final t = time * _floatOr(uniforms, overrides, NvShaderUniformKeys.speed, 1.0);
+      fill((u, v) => _evalAuroraGlow(u, v, t, primary, secondary, bg, intensity));
     case NvShaderPreset.rippleWave:
-      final ca = _rgbOr(uniforms, NvShaderUniformKeys.colorA, _defRippleA);
-      final cb = _rgbOr(uniforms, NvShaderUniformKeys.colorB, _defRippleB);
-      final center = _vec2Or(uniforms, NvShaderUniformKeys.center, (0.5, 0.5));
-      final freq = _floatOr(uniforms, NvShaderUniformKeys.frequency, 18.0);
-      final amp = _floatOr(uniforms, NvShaderUniformKeys.amplitude, 0.65);
-      final speed = _floatOr(uniforms, NvShaderUniformKeys.speed, 2.5);
-      var off = 0;
-      for (var y = 0; y < height; y++) {
-        final v = (y + 0.5) * invH;
-        for (var x = 0; x < width; x++) {
-          final px = _evalRippleWave((x + 0.5) * invW, v, time, ca, cb, center.$1, center.$2, freq, amp, speed);
-          buf[off++] = px.$1;
-          buf[off++] = px.$2;
-          buf[off++] = px.$3;
-          buf[off++] = px.$4;
-        }
-      }
-
+      final ca = _rgbOr(uniforms, overrides, NvShaderUniformKeys.colorA, _defRippleA);
+      final cb = _rgbOr(uniforms, overrides, NvShaderUniformKeys.colorB, _defRippleB);
+      final center = _vec2Or(uniforms, overrides, NvShaderUniformKeys.center, (0.5, 0.5));
+      final freq = _floatOr(uniforms, overrides, NvShaderUniformKeys.frequency, 18.0);
+      final amp = _floatOr(uniforms, overrides, NvShaderUniformKeys.amplitude, 0.65);
+      final speed = _floatOr(uniforms, overrides, NvShaderUniformKeys.speed, 2.5);
+      fill((u, v) => _evalRippleWave(u, v, time, ca, cb, center.$1, center.$2, freq, amp, speed));
     case NvShaderPreset.noiseGrain:
-      final tint = _rgbOr(uniforms, NvShaderUniformKeys.tint, _defNoiseTint);
-      final bg = _rgbOr(uniforms, NvShaderUniformKeys.background, _defNoiseBg);
-      final amount = _clamp01(_floatOr(uniforms, NvShaderUniformKeys.amount, 0.28));
-      final rawScale = _floatOr(uniforms, NvShaderUniformKeys.scale, 64.0);
+      final tint = _rgbOr(uniforms, overrides, NvShaderUniformKeys.tint, _defNoiseTint);
+      final bg = _rgbOr(uniforms, overrides, NvShaderUniformKeys.background, _defNoiseBg);
+      final amount = _clamp01(_floatOr(uniforms, overrides, NvShaderUniformKeys.amount, 0.28));
+      final rawScale = _floatOr(uniforms, overrides, NvShaderUniformKeys.scale, 64.0);
       final scale = rawScale < 1.0 ? 1.0 : rawScale;
-      var off = 0;
-      for (var y = 0; y < height; y++) {
-        final v = (y + 0.5) * invH;
-        for (var x = 0; x < width; x++) {
-          final px = _evalNoiseGrain((x + 0.5) * invW, v, time, tint, bg, amount, scale);
-          buf[off++] = px.$1;
-          buf[off++] = px.$2;
-          buf[off++] = px.$3;
-          buf[off++] = px.$4;
-        }
-      }
-
+      fill((u, v) => _evalNoiseGrain(u, v, time, tint, bg, amount, scale));
     case NvShaderPreset.chromaticGlass:
-      final tint = _rgbOr(uniforms, NvShaderUniformKeys.tint, _defGlassTint);
-      final dispersion = _floatOr(uniforms, NvShaderUniformKeys.dispersion, 0.25);
-      final intensity = _clamp01(_floatOr(uniforms, NvShaderUniformKeys.intensity, 0.75));
-      final t = time * _floatOr(uniforms, NvShaderUniformKeys.speed, 1.0);
-      var off = 0;
-      for (var y = 0; y < height; y++) {
-        final v = (y + 0.5) * invH;
-        for (var x = 0; x < width; x++) {
-          final px = _evalChromaticGlass((x + 0.5) * invW, v, t, tint, dispersion, intensity);
-          buf[off++] = px.$1;
-          buf[off++] = px.$2;
-          buf[off++] = px.$3;
-          buf[off++] = px.$4;
-        }
-      }
-
+      final tint = _rgbOr(uniforms, overrides, NvShaderUniformKeys.tint, _defGlassTint);
+      final dispersion = _floatOr(uniforms, overrides, NvShaderUniformKeys.dispersion, 0.25);
+      final intensity = _clamp01(_floatOr(uniforms, overrides, NvShaderUniformKeys.intensity, 0.75));
+      final t = time * _floatOr(uniforms, overrides, NvShaderUniformKeys.speed, 1.0);
+      fill((u, v) => _evalChromaticGlass(u, v, t, tint, dispersion, intensity));
     default:
       for (var off = 0; off < byteLen; off += 4) {
-        buf[off] = 15;
-        buf[off + 1] = 23;
-        buf[off + 2] = 42;
-        buf[off + 3] = 255;
+        buf[off] = 15; buf[off + 1] = 23; buf[off + 2] = 42; buf[off + 3] = 255;
       }
   }
   return buf;

@@ -372,3 +372,152 @@ void test_source_hash_uniform_packer_and_program_cache() {
   CHECK(metal_rgba[4] == 128u && metal_rgba[5] == 90u && metal_rgba[6] == 128u && metal_rgba[7] == 128u);
 }
 
+void test_param_overrides_overlay_and_paint_state() {
+  const auto i32_as_f32 = [](int32_t v) noexcept {
+    float f = 0.0f;
+    std::memcpy(&f, &v, sizeof(f));
+    return f;
+  };
+  const auto ubytes = words_to_bytes(kRustUniformWords);
+  const auto uview = ShaderUniformsView::decode(ubytes);
+  CHECK(uview.has_value());
+  if (!uview) return;
+
+  // 1. All 6 NvParamOverride kinds + bit-exact I32 extremes + ColorRgba clamping + binary search.
+  using F2 = std::array<float, 2>;
+  using F3 = std::array<float, 3>;
+  using F4 = std::array<float, 4>;
+  const nv::host::Key64 kSpeed = uniform_name_hash("uSpeed");
+  const nv::host::Key64 kCenter = uniform_name_hash("uCenter");
+  const nv::host::Key64 kDir = uniform_name_hash("uDir");
+  const nv::host::Key64 kExtra = uniform_name_hash("uExtra");
+  const nv::host::Key64 kColorA = uniform_name_hash("uColorA");
+  const nv::host::Key64 kMode = uniform_name_hash("uMode");
+  const nv::host::Key64 kMissing = uniform_name_hash("uNoSuchParam");
+  std::vector<NvParamOverride> ovs = {
+      NvParamOverride{2u, NV_PARAM_OVERRIDE_F32, kSpeed.value, {9.25f, 0.0f, 0.0f, 0.0f}},
+      NvParamOverride{2u, NV_PARAM_OVERRIDE_VEC2, kCenter.value, {0.1f, 0.9f, 0.0f, 0.0f}},
+      NvParamOverride{2u, NV_PARAM_OVERRIDE_VEC3, kDir.value, {1.0f, 2.0f, 3.0f, 0.0f}},
+      NvParamOverride{2u, NV_PARAM_OVERRIDE_VEC4, kExtra.value, {-2.0f, 0.5f, 3.0f, 4.0f}},
+      NvParamOverride{2u, NV_PARAM_OVERRIDE_COLOR_RGBA, kColorA.value, {-0.5f, 0.5f, 1.5f, 1.0f}},
+      NvParamOverride{2u, NV_PARAM_OVERRIDE_I32, kMode.value, {i32_as_f32(std::numeric_limits<int32_t>::min()), 0.0f, 0.0f, 0.0f}},
+  };
+  std::sort(ovs.begin(), ovs.end(), [](const NvParamOverride& a, const NvParamOverride& b) { return a.key < b.key; });
+
+  const ShaderUniformOverlay overlay(&*uview, ovs);
+  CHECK(overlay.get_by_hash_and_name(kSpeed, "uSpeed")->as_float() == std::optional<float>(9.25f));
+  CHECK(overlay.get_by_hash_and_name(kCenter, "uCenter")->as_vec2() == std::optional<F2>(F2{0.1f, 0.9f}));
+  CHECK(overlay.get_by_hash_and_name(kDir, "uDir")->as_vec3() == std::optional<F3>(F3{1.0f, 2.0f, 3.0f}));
+  CHECK(overlay.get_by_hash_and_name(kExtra, "uExtra")->as_vec4() == std::optional<F4>(F4{-2.0f, 0.5f, 3.0f, 4.0f}));
+  CHECK(overlay.get_by_hash_and_name(kColorA, "uColorA")->as_rgba_f32() == std::optional<F4>(F4{0.0f, 0.5f, 1.0f, 1.0f}));
+  CHECK(overlay.get_by_hash_and_name(kMode, "uMode")->as_int() == std::optional<int32_t>(std::numeric_limits<int32_t>::min()));
+  CHECK(!overlay.get_by_hash_and_name(kMissing, "uNoSuchParam").has_value());
+  CHECK(overlay.get_by_hash_and_name(uniform_name_hash("uScale"), "uScale")->as_float() == std::optional<float>(32.0f));
+
+  // Verify INT32_MAX, -1, and -42 bit-exact decode.
+  for (const int32_t iv : {0, -1, -42, std::numeric_limits<int32_t>::max(), std::numeric_limits<int32_t>::min()}) {
+    const NvParamOverride o{2u, NV_PARAM_OVERRIDE_I32, kMode.value, {i32_as_f32(iv), 0.0f, 0.0f, 0.0f}};
+    CHECK(param_override_to_uniform(o)->as_int() == std::optional<int32_t>(iv));
+  }
+
+  // 2. Kind-mismatch fallback to `base` in `get_matching`, `pack_reflected_uniforms_std140`, `pack_custom_uniforms_std140`, and CPU preset evaluator.
+  const std::array<NvParamOverride, 1> mismatch_ov = {
+      NvParamOverride{2u, NV_PARAM_OVERRIDE_I32, kSpeed.value, {i32_as_f32(99), 0.0f, 0.0f, 0.0f}},
+  };
+  const ShaderUniformOverlay mismatch_overlay(&*uview, mismatch_ov);
+  CHECK(mismatch_overlay.float_by_hash_or(kSpeed, 0.0f) == 1.75f);  // falls back to base uSpeed!
+  const std::vector<ReflectedUniformSlot> slots = {
+      {kSpeed, "uSpeed", 0u, 4u, ReflectedUniformKind::Float},
+      {kColorA, "uColorA", 16u, 16u, ReflectedUniformKind::Vec4},
+      {kMode, "uMode", 32u, 4u, ReflectedUniformKind::Int},
+  };
+  std::array<uint8_t, 48> packed{};
+  CHECK(pack_reflected_uniforms_std140(slots, packed.size(), CustomUniformInputs{16.0f, 16.0f, 0.0f, 1.0f, mismatch_overlay}, packed) == 48u);
+  CHECK(std::bit_cast<float>(nv_load_u32_le(packed.data() + 0u)) == 1.75f);
+  CHECK(pack_reflected_uniforms_std140(slots, packed.size(), CustomUniformInputs{16.0f, 16.0f, 0.0f, 1.0f, overlay}, packed) == 48u);
+  CHECK(std::bit_cast<float>(nv_load_u32_le(packed.data() + 0u)) == 9.25f);
+  CHECK(std::bit_cast<float>(nv_load_u32_le(packed.data() + 16u)) == 0.0f);
+  CHECK(std::bit_cast<float>(nv_load_u32_le(packed.data() + 20u)) == 0.5f);
+  CHECK(std::bit_cast<float>(nv_load_u32_le(packed.data() + 24u)) == 1.0f);
+  CHECK(static_cast<int32_t>(nv_load_u32_le(packed.data() + 32u)) == std::numeric_limits<int32_t>::min());
+
+  std::vector<uint8_t> canonical_ov;
+  CHECK(pack_custom_uniforms_std140(CustomUniformInputs{16.0f, 16.0f, 0.0f, 1.0f, overlay}, canonical_ov) >= 16u);
+  std::vector<uint8_t> canonical_base;
+  CHECK(pack_custom_uniforms_std140(CustomUniformInputs{16.0f, 16.0f, 0.0f, 1.0f, &*uview}, canonical_base) == canonical_ov.size());
+  CHECK(canonical_ov != canonical_base);
+
+  // CPU preset evaluator respects overrides and falls back cleanly on mismatch.
+  const auto px_base = eval_preset_rgba(ShaderPreset::MeshGradient, 0.0f, 0.0f, 0.0f, &*uview);
+  const auto px_ov = eval_preset_rgba(ShaderPreset::MeshGradient, 0.0f, 0.0f, 0.0f, overlay);
+  CHECK(px_base != px_ov);
+  CHECK(eval_preset_rgba(ShaderPreset::MeshGradient, 0.0f, 0.0f, 0.0f, mismatch_overlay) == px_base);
+
+  // 3. `hash_param_overrides` & `combine_uniforms_hash`.
+  CHECK(hash_param_overrides({}) == 0u);
+  const uint64_t h1 = hash_param_overrides(ovs);
+  CHECK(h1 != 0u);
+  CHECK(combine_uniforms_hash(uview->content_hash(), 0u) == uview->content_hash());
+  CHECK(combine_uniforms_hash(uview->content_hash(), h1) != uview->content_hash());
+  auto ovs_mut = ovs;
+  ovs_mut[0].values[0] = 4.5f;
+  CHECK(hash_param_overrides(ovs_mut) != h1);
+
+  // 4. `ShaderPaintState::prepare_batch_at` with param_overrides appear -> unchanged -> mutate -> clear
+  //    while `nv.shader` table row and `ShaderUniforms` resource bytes stay completely unchanged!
+  nv::shader_test::ShaderSceneFixture fx;
+  fx.set_resource(10u, kUniformsKind, ubytes);
+  const uint32_t nid = fx.add_shader_node({.preset = ShaderPreset::MeshGradient, .uniforms_id = 10u});
+  ShaderPaintState state;
+  nv::host::ResourceUsers res_users;
+  std::vector<uint32_t> invalidated;
+  const nv::host::PaintInvalidator invalidator{
+      [](void* ctx, uint32_t id) noexcept { static_cast<std::vector<uint32_t>*>(ctx)->push_back(id); },
+      &invalidated,
+  };
+  const std::array<uint32_t, 1> one_nid = {nid};
+  auto sync = [&](bool full) {
+    invalidated.clear();
+    const auto reader = fx.open_scene();
+    nv::host::SceneTables tables;
+    tables.bind(reader);
+    const auto tbl = reader.find_table(nv::host::Key64{NV_TABLE_SHADER_DESC.key});
+    CHECK(tbl.has_value());
+    if (!tbl) return;
+    nv::host::ResourceBinder binder(res_users, static_cast<uint16_t>(tbl->slot()));
+    state.prepare_batch_at(reader, tables, *tbl, one_nid, {}, {}, binder, fx.resource_lookup(), invalidator, full, 0u);
+  };
+
+  sync(true);
+  const auto* e = state.find(nid);
+  CHECK(e != nullptr && invalidated.size() == 1u);
+  if (e == nullptr) return;
+  const uint64_t base_hash = e->uniforms_hash;
+  CHECK(base_hash != 0u && e->effective_uniforms_hash == base_hash && e->param_overrides.empty());
+
+  // Appear: table row & uniforms unchanged, param_overrides set -> invalidates & flips effective_uniforms_hash.
+  fx.set_param_overrides({NvParamOverride{nid, NV_PARAM_OVERRIDE_F32, kSpeed.value, {5.5f, 0.0f, 0.0f, 0.0f}}});
+  sync(false);
+  CHECK(invalidated.size() == 1u && invalidated[0] == nid);
+  CHECK(e->effective_uniforms_hash != base_hash);
+  CHECK(e->effective_uniforms().float_by_hash_or(kSpeed, 0.0f) == 5.5f);
+
+  // Unchanged: identical override -> ZERO invalidations!
+  sync(false);
+  CHECK(invalidated.empty());
+
+  // Mutate: value changes -> invalidates & updates effective_uniforms_hash.
+  const uint64_t hash_appear = e->effective_uniforms_hash;
+  fx.set_param_overrides({NvParamOverride{nid, NV_PARAM_OVERRIDE_F32, kSpeed.value, {8.0f, 0.0f, 0.0f, 0.0f}}});
+  sync(false);
+  CHECK(invalidated.size() == 1u && e->effective_uniforms_hash != hash_appear && e->effective_uniforms_hash != base_hash);
+  CHECK(e->effective_uniforms().float_by_hash_or(kSpeed, 0.0f) == 8.0f);
+
+  // Clear: empty overrides -> invalidates once and restores authored hash & uniform!
+  fx.set_param_overrides({});
+  sync(false);
+  CHECK(invalidated.size() == 1u && e->param_overrides.empty());
+  CHECK(e->effective_uniforms_hash == base_hash);
+  CHECK(e->effective_uniforms().float_by_hash_or(kSpeed, 0.0f) == 1.75f);
+}
+

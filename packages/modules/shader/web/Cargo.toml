@@ -13,7 +13,9 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
+nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true }
+nativeview-engine = { workspace = true }
 nativeview-shader = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
@@ -41,9 +43,7 @@ web-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
-nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
-nativeview-engine = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }

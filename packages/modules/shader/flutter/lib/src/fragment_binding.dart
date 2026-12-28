@@ -31,85 +31,48 @@ enum NvFlutterUniformSlotKind {
 
 /// Declarative descriptor for one custom uniform bound to sequential `FragmentShader.setFloat` slots.
 final class NvFlutterUniformSlot {
-  const NvFlutterUniformSlot.float(
-    this.name, {
-    double defaultValue = 0.0,
-  })  : kind = NvFlutterUniformSlotKind.float,
-        _d0 = defaultValue,
-        _d1 = 0.0,
-        _d2 = 0.0,
-        _d3 = 0.0,
-        _defaultInt = 0;
+  const NvFlutterUniformSlot._(
+    this.name,
+    this.kind, [
+    this._d0 = 0.0,
+    this._d1 = 0.0,
+    this._d2 = 0.0,
+    this._d3 = 0.0,
+    this._defaultInt = 0,
+  ]);
 
-  const NvFlutterUniformSlot.vec2(
-    this.name, {
-    double defaultX = 0.0,
-    double defaultY = 0.0,
-  })  : kind = NvFlutterUniformSlotKind.vec2,
-        _d0 = defaultX,
-        _d1 = defaultY,
-        _d2 = 0.0,
-        _d3 = 0.0,
-        _defaultInt = 0;
+  const NvFlutterUniformSlot.float(String name, {double defaultValue = 0.0})
+      : this._(name, NvFlutterUniformSlotKind.float, defaultValue);
 
-  const NvFlutterUniformSlot.vec3(
-    this.name, {
-    double defaultX = 0.0,
-    double defaultY = 0.0,
-    double defaultZ = 0.0,
-  })  : kind = NvFlutterUniformSlotKind.vec3,
-        _d0 = defaultX,
-        _d1 = defaultY,
-        _d2 = defaultZ,
-        _d3 = 0.0,
-        _defaultInt = 0;
+  const NvFlutterUniformSlot.vec2(String name, {double defaultX = 0.0, double defaultY = 0.0})
+      : this._(name, NvFlutterUniformSlotKind.vec2, defaultX, defaultY);
+
+  const NvFlutterUniformSlot.vec3(String name, {double defaultX = 0.0, double defaultY = 0.0, double defaultZ = 0.0})
+      : this._(name, NvFlutterUniformSlotKind.vec3, defaultX, defaultY, defaultZ);
 
   const NvFlutterUniformSlot.vec4(
-    this.name, {
+    String name, {
     double defaultX = 0.0,
     double defaultY = 0.0,
     double defaultZ = 0.0,
     double defaultW = 0.0,
-  })  : kind = NvFlutterUniformSlotKind.vec4,
-        _d0 = defaultX,
-        _d1 = defaultY,
-        _d2 = defaultZ,
-        _d3 = defaultW,
-        _defaultInt = 0;
+  }) : this._(name, NvFlutterUniformSlotKind.vec4, defaultX, defaultY, defaultZ, defaultW);
 
   const NvFlutterUniformSlot.color(
-    this.name, {
+    String name, {
     double r = 0.0,
     double g = 0.0,
     double b = 0.0,
     double a = 1.0,
-  })  : kind = NvFlutterUniformSlotKind.color,
-        _d0 = r,
-        _d1 = g,
-        _d2 = b,
-        _d3 = a,
-        _defaultInt = 0;
+  }) : this._(name, NvFlutterUniformSlotKind.color, r, g, b, a);
 
-  const NvFlutterUniformSlot.intAsFloat(
-    this.name, {
-    int defaultValue = 0,
-  })  : kind = NvFlutterUniformSlotKind.intAsFloat,
-        _d0 = 0.0,
-        _d1 = 0.0,
-        _d2 = 0.0,
-        _d3 = 0.0,
-        _defaultInt = defaultValue;
+  const NvFlutterUniformSlot.intAsFloat(String name, {int defaultValue = 0})
+      : this._(name, NvFlutterUniformSlotKind.intAsFloat, 0.0, 0.0, 0.0, 0.0, defaultValue);
 
   /// Verbatim uniform name matching `NvShaderUniformsView` (e.g. `'uColorA'`, `'uIntensity'`).
   final String name;
-
-  /// Expected uniform slot kind and float arity.
   final NvFlutterUniformSlotKind kind;
-
-  final double _d0;
-  final double _d1;
-  final double _d2;
-  final double _d3;
+  final double _d0, _d1, _d2, _d3;
   final int _defaultInt;
 
   int get floatCount => kind.floatCount;
@@ -165,48 +128,58 @@ final class NvFlutterShaderProgram {
     return count;
   }
 
-  /// Packs built-in (`iResolution`, `iTime`, `iScale`) and ordered custom [uniforms] into
-  /// sequential float slots via [setFloat] with zero heap allocations. Returns slots written.
+  /// Packs built-in (`iResolution`, `iTime`, `iScale`) and ordered custom [uniforms] (with
+  /// per-node [overrides] taking precedence on kind match) into sequential float slots.
   int packUniformFloats(
     NvFloatUniformSetter setFloat, {
     required ui.Size size,
     required double timeS,
     double scale = 1.0,
     NvShaderUniformsView? uniforms,
+    NvShaderParamOverrides? overrides,
   }) {
     var idx = 0;
     if (includeResolution) {
       setFloat(idx++, sanitizeShaderF32(size.width));
       setFloat(idx++, sanitizeShaderF32(size.height));
     }
-    if (includeTime) {
-      setFloat(idx++, sanitizeShaderF32(timeS));
-    }
-    if (includeScale) {
-      final s = (scale.isFinite && scale > 0.0) ? sanitizeShaderF32(scale) : 1.0;
-      setFloat(idx++, s);
-    }
+    if (includeTime) setFloat(idx++, sanitizeShaderF32(timeS));
+    if (includeScale) setFloat(idx++, (scale.isFinite && scale > 0.0) ? sanitizeShaderF32(scale) : 1.0);
+    final hasOv = overrides != null && !overrides.isEmpty;
 
     for (var i = 0; i < uniformSlots.length; i++) {
-      final slot = uniformSlots[i];
-      final val = uniforms?.getByHashAndName(_slotHashes[i], slot.name);
+      final slot = uniformSlots[i], hash = _slotHashes[i];
       switch (slot.kind) {
         case NvFlutterUniformSlotKind.float:
-          final v = val is NvShaderFloat ? val.value : slot._d0;
+          final ov = hasOv ? overrides.tryFloat(hash) : null;
+          final v = ov ??
+              switch (uniforms?.getByHashAndName(hash, slot.name)) {
+                final NvShaderFloat f => f.value,
+                _ => slot._d0,
+              };
           setFloat(idx++, sanitizeShaderF32(v));
         case NvFlutterUniformSlotKind.vec2:
-          if (val is NvShaderVec2) {
-            setFloat(idx++, sanitizeShaderF32(val.x));
-            setFloat(idx++, sanitizeShaderF32(val.y));
+          final ov = hasOv ? overrides.tryVec2(hash) : null;
+          if (ov != null) {
+            setFloat(idx++, ov.$1);
+            setFloat(idx++, ov.$2);
+          } else if (uniforms?.getByHashAndName(hash, slot.name) case final NvShaderVec2 v) {
+            setFloat(idx++, sanitizeShaderF32(v.x));
+            setFloat(idx++, sanitizeShaderF32(v.y));
           } else {
             setFloat(idx++, sanitizeShaderF32(slot._d0));
             setFloat(idx++, sanitizeShaderF32(slot._d1));
           }
         case NvFlutterUniformSlotKind.vec3:
-          if (val is NvShaderVec3) {
-            setFloat(idx++, sanitizeShaderF32(val.x));
-            setFloat(idx++, sanitizeShaderF32(val.y));
-            setFloat(idx++, sanitizeShaderF32(val.z));
+          final ov = hasOv ? overrides.tryVec3(hash) : null;
+          if (ov != null) {
+            setFloat(idx++, ov.$1);
+            setFloat(idx++, ov.$2);
+            setFloat(idx++, ov.$3);
+          } else if (uniforms?.getByHashAndName(hash, slot.name) case final NvShaderVec3 v) {
+            setFloat(idx++, sanitizeShaderF32(v.x));
+            setFloat(idx++, sanitizeShaderF32(v.y));
+            setFloat(idx++, sanitizeShaderF32(v.z));
           } else {
             setFloat(idx++, sanitizeShaderF32(slot._d0));
             setFloat(idx++, sanitizeShaderF32(slot._d1));
@@ -214,7 +187,8 @@ final class NvFlutterShaderProgram {
           }
         case NvFlutterUniformSlotKind.vec4:
         case NvFlutterUniformSlotKind.color:
-          final rgba = val?.asRgbaF32;
+          final rgba = (hasOv ? overrides.tryVec4(hash) : null) ??
+              uniforms?.getByHashAndName(hash, slot.name)?.asRgbaF32;
           if (rgba != null) {
             setFloat(idx++, sanitizeShaderF32(rgba.$1));
             setFloat(idx++, sanitizeShaderF32(rgba.$2));
@@ -227,8 +201,13 @@ final class NvFlutterShaderProgram {
             setFloat(idx++, sanitizeShaderF32(slot._d3));
           }
         case NvFlutterUniformSlotKind.intAsFloat:
-          final v = val is NvShaderInt ? val.value.toDouble() : slot._defaultInt.toDouble();
-          setFloat(idx++, sanitizeShaderF32(v));
+          final ov = hasOv ? overrides.tryInt(hash) : null;
+          final v = ov ??
+              switch (uniforms?.getByHashAndName(hash, slot.name)) {
+                final NvShaderInt iv => iv.value,
+                _ => slot._defaultInt,
+              };
+          setFloat(idx++, sanitizeShaderF32(v.toDouble()));
       }
     }
     return idx;
@@ -241,6 +220,7 @@ final class NvFlutterShaderProgram {
     required double timeS,
     double scale = 1.0,
     NvShaderUniformsView? uniforms,
+    NvShaderParamOverrides? overrides,
   }) =>
       packUniformFloats(
         shader.setFloat,
@@ -248,6 +228,7 @@ final class NvFlutterShaderProgram {
         timeS: timeS,
         scale: scale,
         uniforms: uniforms,
+        overrides: overrides,
       );
 }
 
@@ -348,15 +329,10 @@ final class NvFragmentShaderBinding {
     NvShaderUniformsView? uniforms,
     NvShaderSourceView? source, {
     double scale = 1.0,
+    NvShaderParamOverrides? overrides,
   }) {
     final entry = resolveEntry(preset, source);
     if (entry == null) return 0;
-    return entry.applyToShader(
-      shader,
-      size: size,
-      timeS: timeS,
-      scale: scale,
-      uniforms: uniforms,
-    );
+    return entry.applyToShader(shader, size: size, timeS: timeS, scale: scale, uniforms: uniforms, overrides: overrides);
   }
 }

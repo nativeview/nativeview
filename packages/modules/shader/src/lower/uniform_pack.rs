@@ -1,8 +1,9 @@
 //! Shared fullscreen vertex shader and std140/WGSL uniform buffer packing for built-in
 //! [`ShaderPreset`]s.
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, NvParamOverride};
 
+use crate::param_overrides::{resolve_f32, resolve_vec2, resolve_vec4};
 use crate::presets::{
     DEFAULT_AURORA_BG, DEFAULT_AURORA_PRIMARY, DEFAULT_AURORA_SECONDARY, DEFAULT_GLASS_TINT,
     DEFAULT_MESH_A, DEFAULT_MESH_B, DEFAULT_MESH_C, DEFAULT_MESH_D, DEFAULT_NOISE_BG,
@@ -59,42 +60,221 @@ fn write_vec4(out: &mut [u8], offset: usize, v: [f32; 4]) {
 
 #[inline]
 fn resolve_rgba(
+    overrides: &[NvParamOverride],
     uniforms: Option<ShaderUniformsView<'_>>,
     hash: UniformNameHash,
     name: &str,
     default: ColorRgba,
 ) -> [f32; 4] {
-    let def = color_to_f32(default);
-    uniforms
-        .and_then(|u| u.get_by_hash_and_name(hash, name))
-        .and_then(|v| v.as_rgba_f32())
-        .unwrap_or(def)
+    resolve_vec4(overrides, uniforms, hash, name).unwrap_or_else(|| color_to_f32(default))
 }
 
 #[inline]
 fn resolve_float(
+    overrides: &[NvParamOverride],
     uniforms: Option<ShaderUniformsView<'_>>,
     hash: UniformNameHash,
     name: &str,
     default: f32,
 ) -> f32 {
-    uniforms
-        .and_then(|u| u.get_by_hash_and_name(hash, name))
-        .and_then(|v| v.as_float())
-        .unwrap_or(default)
+    resolve_f32(overrides, uniforms, hash, name).unwrap_or(default)
 }
 
 #[inline]
-fn resolve_vec2(
+fn resolve_v2(
+    overrides: &[NvParamOverride],
     uniforms: Option<ShaderUniformsView<'_>>,
     hash: UniformNameHash,
     name: &str,
     default: [f32; 2],
 ) -> [f32; 2] {
-    uniforms
-        .and_then(|u| u.get_by_hash_and_name(hash, name))
-        .and_then(|v| v.as_vec2())
-        .unwrap_or(default)
+    resolve_vec2(overrides, uniforms, hash, name).unwrap_or(default)
+}
+
+/// Packs `iResolution`, `iTime`, and preset uniforms (consulting sorted per-node `overrides`
+/// before `uniforms`, then preset defaults) into `out` matching the exact WGSL `struct Uniforms`
+/// layout emitted by [`crate::lower_preset`] for [`crate::ShaderLanguage::Wgsl`].
+///
+/// Performs **zero heap allocations**. Returns the byte count written, or `None` for
+/// [`ShaderPreset::Custom`] or when `out.len()` is smaller than [`preset_wgsl_uniform_size`].
+pub fn pack_preset_wgsl_uniforms_with_overrides(
+    preset: ShaderPreset,
+    width: f32,
+    height: f32,
+    time_s: f32,
+    uniforms: Option<ShaderUniformsView<'_>>,
+    overrides: &[NvParamOverride],
+    out: &mut [u8],
+) -> Option<usize> {
+    let size = preset_wgsl_uniform_size(preset)?;
+    if out.len() < size {
+        return None;
+    }
+    out[..size].fill(0);
+    write_vec2(out, 0, [width, height]);
+    write_f32(out, 8, time_s);
+
+    match preset {
+        ShaderPreset::Custom => return None,
+        ShaderPreset::MeshGradient => {
+            write_f32(
+                out,
+                12,
+                resolve_float(overrides, uniforms, U_SPEED, "uSpeed", 1.0),
+            );
+            write_vec4(
+                out,
+                16,
+                resolve_rgba(overrides, uniforms, U_COLOR_A, "uColorA", DEFAULT_MESH_A),
+            );
+            write_vec4(
+                out,
+                32,
+                resolve_rgba(overrides, uniforms, U_COLOR_B, "uColorB", DEFAULT_MESH_B),
+            );
+            write_vec4(
+                out,
+                48,
+                resolve_rgba(overrides, uniforms, U_COLOR_C, "uColorC", DEFAULT_MESH_C),
+            );
+            write_vec4(
+                out,
+                64,
+                resolve_rgba(overrides, uniforms, U_COLOR_D, "uColorD", DEFAULT_MESH_D),
+            );
+        }
+        ShaderPreset::AuroraGlow => {
+            write_f32(
+                out,
+                12,
+                resolve_float(overrides, uniforms, U_SPEED, "uSpeed", 1.0),
+            );
+            write_vec4(
+                out,
+                16,
+                resolve_rgba(
+                    overrides,
+                    uniforms,
+                    U_PRIMARY,
+                    "uPrimary",
+                    DEFAULT_AURORA_PRIMARY,
+                ),
+            );
+            write_vec4(
+                out,
+                32,
+                resolve_rgba(
+                    overrides,
+                    uniforms,
+                    U_SECONDARY,
+                    "uSecondary",
+                    DEFAULT_AURORA_SECONDARY,
+                ),
+            );
+            write_vec4(
+                out,
+                48,
+                resolve_rgba(
+                    overrides,
+                    uniforms,
+                    U_BACKGROUND,
+                    "uBackground",
+                    DEFAULT_AURORA_BG,
+                ),
+            );
+            write_f32(
+                out,
+                64,
+                resolve_float(overrides, uniforms, U_INTENSITY, "uIntensity", 0.85),
+            );
+            // Offsets 68..80 are zero-initialized std140 tail padding.
+        }
+        ShaderPreset::RippleWave => {
+            write_f32(
+                out,
+                12,
+                resolve_float(overrides, uniforms, U_SPEED, "uSpeed", 2.5),
+            );
+            write_vec4(
+                out,
+                16,
+                resolve_rgba(overrides, uniforms, U_COLOR_A, "uColorA", DEFAULT_RIPPLE_A),
+            );
+            write_vec4(
+                out,
+                32,
+                resolve_rgba(overrides, uniforms, U_COLOR_B, "uColorB", DEFAULT_RIPPLE_B),
+            );
+            write_vec2(
+                out,
+                48,
+                resolve_v2(overrides, uniforms, U_CENTER, "uCenter", [0.5, 0.5]),
+            );
+            write_f32(
+                out,
+                56,
+                resolve_float(overrides, uniforms, U_FREQUENCY, "uFrequency", 18.0),
+            );
+            write_f32(
+                out,
+                60,
+                resolve_float(overrides, uniforms, U_AMPLITUDE, "uAmplitude", 0.65),
+            );
+        }
+        ShaderPreset::NoiseGrain => {
+            write_f32(
+                out,
+                12,
+                resolve_float(overrides, uniforms, U_AMOUNT, "uAmount", 0.28),
+            );
+            write_vec4(
+                out,
+                16,
+                resolve_rgba(overrides, uniforms, U_TINT, "uTint", DEFAULT_NOISE_TINT),
+            );
+            write_vec4(
+                out,
+                32,
+                resolve_rgba(
+                    overrides,
+                    uniforms,
+                    U_BACKGROUND,
+                    "uBackground",
+                    DEFAULT_NOISE_BG,
+                ),
+            );
+            write_f32(
+                out,
+                48,
+                resolve_float(overrides, uniforms, U_SCALE, "uScale", 64.0),
+            );
+            // Offsets 52..64 are zero-initialized std140 tail padding.
+        }
+        ShaderPreset::ChromaticGlass => {
+            write_f32(
+                out,
+                12,
+                resolve_float(overrides, uniforms, U_SPEED, "uSpeed", 1.0),
+            );
+            write_vec4(
+                out,
+                16,
+                resolve_rgba(overrides, uniforms, U_TINT, "uTint", DEFAULT_GLASS_TINT),
+            );
+            write_f32(
+                out,
+                32,
+                resolve_float(overrides, uniforms, U_DISPERSION, "uDispersion", 0.25),
+            );
+            write_f32(
+                out,
+                36,
+                resolve_float(overrides, uniforms, U_INTENSITY, "uIntensity", 0.75),
+            );
+            // Offsets 40..48 are zero-initialized std140 tail padding.
+        }
+    }
+    Some(size)
 }
 
 /// Packs `iResolution`, `iTime`, and preset uniforms (with defaults and 16-byte-aligned std140
@@ -111,89 +291,5 @@ pub fn pack_preset_wgsl_uniforms(
     uniforms: Option<ShaderUniformsView<'_>>,
     out: &mut [u8],
 ) -> Option<usize> {
-    let size = preset_wgsl_uniform_size(preset)?;
-    if out.len() < size {
-        return None;
-    }
-    out[..size].fill(0);
-    write_vec2(out, 0, [width, height]);
-    write_f32(out, 8, time_s);
-
-    match preset {
-        ShaderPreset::Custom => return None,
-        ShaderPreset::MeshGradient => {
-            write_f32(out, 12, resolve_float(uniforms, U_SPEED, "uSpeed", 1.0));
-            write_vec4(out, 16, resolve_rgba(uniforms, U_COLOR_A, "uColorA", DEFAULT_MESH_A));
-            write_vec4(out, 32, resolve_rgba(uniforms, U_COLOR_B, "uColorB", DEFAULT_MESH_B));
-            write_vec4(out, 48, resolve_rgba(uniforms, U_COLOR_C, "uColorC", DEFAULT_MESH_C));
-            write_vec4(out, 64, resolve_rgba(uniforms, U_COLOR_D, "uColorD", DEFAULT_MESH_D));
-        }
-        ShaderPreset::AuroraGlow => {
-            write_f32(out, 12, resolve_float(uniforms, U_SPEED, "uSpeed", 1.0));
-            write_vec4(
-                out,
-                16,
-                resolve_rgba(uniforms, U_PRIMARY, "uPrimary", DEFAULT_AURORA_PRIMARY),
-            );
-            write_vec4(
-                out,
-                32,
-                resolve_rgba(uniforms, U_SECONDARY, "uSecondary", DEFAULT_AURORA_SECONDARY),
-            );
-            write_vec4(
-                out,
-                48,
-                resolve_rgba(uniforms, U_BACKGROUND, "uBackground", DEFAULT_AURORA_BG),
-            );
-            write_f32(out, 64, resolve_float(uniforms, U_INTENSITY, "uIntensity", 0.85));
-            // Offsets 68..80 are zero-initialized std140 tail padding.
-        }
-        ShaderPreset::RippleWave => {
-            write_f32(out, 12, resolve_float(uniforms, U_SPEED, "uSpeed", 2.5));
-            write_vec4(
-                out,
-                16,
-                resolve_rgba(uniforms, U_COLOR_A, "uColorA", DEFAULT_RIPPLE_A),
-            );
-            write_vec4(
-                out,
-                32,
-                resolve_rgba(uniforms, U_COLOR_B, "uColorB", DEFAULT_RIPPLE_B),
-            );
-            write_vec2(out, 48, resolve_vec2(uniforms, U_CENTER, "uCenter", [0.5, 0.5]));
-            write_f32(out, 56, resolve_float(uniforms, U_FREQUENCY, "uFrequency", 18.0));
-            write_f32(out, 60, resolve_float(uniforms, U_AMPLITUDE, "uAmplitude", 0.65));
-        }
-        ShaderPreset::NoiseGrain => {
-            write_f32(out, 12, resolve_float(uniforms, U_AMOUNT, "uAmount", 0.28));
-            write_vec4(
-                out,
-                16,
-                resolve_rgba(uniforms, U_TINT, "uTint", DEFAULT_NOISE_TINT),
-            );
-            write_vec4(
-                out,
-                32,
-                resolve_rgba(uniforms, U_BACKGROUND, "uBackground", DEFAULT_NOISE_BG),
-            );
-            write_f32(out, 48, resolve_float(uniforms, U_SCALE, "uScale", 64.0));
-            // Offsets 52..64 are zero-initialized std140 tail padding.
-        }
-        ShaderPreset::ChromaticGlass => {
-            write_f32(out, 12, resolve_float(uniforms, U_SPEED, "uSpeed", 1.0));
-            write_vec4(
-                out,
-                16,
-                resolve_rgba(uniforms, U_TINT, "uTint", DEFAULT_GLASS_TINT),
-            );
-            write_f32(
-                out,
-                32,
-                resolve_float(uniforms, U_DISPERSION, "uDispersion", 0.25),
-            );
-            write_f32(out, 36, resolve_float(uniforms, U_INTENSITY, "uIntensity", 0.75));
-            // Offsets 40..48 are zero-initialized std140 tail padding.
-        }
-    }
-    Some(size)
+    pack_preset_wgsl_uniforms_with_overrides(preset, width, height, time_s, uniforms, &[], out)
 }

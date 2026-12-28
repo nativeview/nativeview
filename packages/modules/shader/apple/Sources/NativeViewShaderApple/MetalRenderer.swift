@@ -135,6 +135,7 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
     /// Renders `preset` (or custom MSL from `customMsl`) into tightly packed sRGB RGBA8 bytes.
     public func renderRgbaBytes(
         preset: NvShaderPreset, customMsl: String? = nil, uniforms: NvShaderUniformsView? = nil,
+        paramOverrides: NvShaderParamOverrides = .empty,
         width: Int, height: Int, timeS: Float, displayScale: Float = 1.0
     ) -> Data? {
         guard width > 0, height > 0, width <= Self.maxRenderDimension, height <= Self.maxRenderDimension else { return nil }
@@ -144,7 +145,8 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
             if let msl = resolvedMsl, !msl.isEmpty {
                 if let compiled = getOrCompilePipeline(device: dev, msl: msl, preset: preset) {
                     if let gpuBytes = executeMetalRender(device: dev, queue: queue, pipeline: compiled, uniforms: uniforms,
-                                                         width: width, height: height, timeS: timeS, displayScale: displayScale) {
+                                                         paramOverrides: paramOverrides, width: width, height: height,
+                                                         timeS: timeS, displayScale: displayScale) {
                         lock.lock(); gpuRenders &+= 1; lock.unlock()
                         return gpuBytes
                     }
@@ -156,17 +158,22 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
         #endif
         lock.lock(); cpuFallbackRenders &+= 1; lock.unlock()
         var out = Data(count: width * height * 4)
-        let ok = out.withUnsafeMutableBytes { NvShaderCpuReference.renderPresetRgbaBuffer(preset: preset, width: width, height: height, timeS: timeS, uniforms: uniforms, into: $0) }
+        let ok = out.withUnsafeMutableBytes {
+            NvShaderCpuReference.renderPresetRgbaBuffer(preset: preset, width: width, height: height, timeS: timeS,
+                                                        uniforms: uniforms, paramOverrides: paramOverrides, into: $0)
+        }
         return ok ? out : nil
     }
 
     /// Renders `preset` (or custom MSL) into an sRGB `CGImage`.
     public func renderCGImage(
         preset: NvShaderPreset, customMsl: String? = nil, uniforms: NvShaderUniformsView? = nil,
+        paramOverrides: NvShaderParamOverrides = .empty,
         width: Int, height: Int, timeS: Float, displayScale: Float = 1.0
     ) -> CGImage? {
         guard let bytes = renderRgbaBytes(preset: preset, customMsl: customMsl, uniforms: uniforms,
-                                          width: width, height: height, timeS: timeS, displayScale: displayScale) else { return nil }
+                                          paramOverrides: paramOverrides, width: width, height: height,
+                                          timeS: timeS, displayScale: displayScale) else { return nil }
         return NvShaderCpuReference.makeCGImage(rgbaBytes: bytes, width: width, height: height)
     }
 
@@ -293,7 +300,8 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
 
     private func executeMetalRender(
         device: any MTLDevice, queue: any MTLCommandQueue, pipeline: CompiledPipeline,
-        uniforms: NvShaderUniformsView?, width: Int, height: Int, timeS: Float, displayScale: Float
+        uniforms: NvShaderUniformsView?, paramOverrides: NvShaderParamOverrides,
+        width: Int, height: Int, timeS: Float, displayScale: Float
     ) -> Data? {
         guard let checked = checkoutTexture(device: device, width: width, height: height) else { return nil }
         defer { returnTexture(checked.texture, gen: checked.gen) }
@@ -310,7 +318,8 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
         for binding in pipeline.uniformBindings {
             withUnsafeTemporaryAllocation(byteCount: binding.size, alignment: 16) { tmp in
                 NvMetalUniformPacker.pack(slots: binding.slots, totalSize: binding.size, width: Float(width), height: Float(height),
-                                          timeS: timeS, displayScale: displayScale, uniforms: uniforms, into: tmp)
+                                          timeS: timeS, displayScale: displayScale, uniforms: uniforms,
+                                          paramOverrides: paramOverrides, into: tmp)
                 encoder.setFragmentBytes(tmp.baseAddress!, length: binding.size, index: binding.index)
             }
         }

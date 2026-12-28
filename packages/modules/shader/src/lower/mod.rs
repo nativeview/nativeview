@@ -7,7 +7,7 @@ mod uniform_pack;
 
 pub use uniform_pack::{
     MAX_WGSL_PRESET_UNIFORM_BYTES, WEBGL2_FULLSCREEN_VERT, pack_preset_wgsl_uniforms,
-    preset_wgsl_uniform_size,
+    pack_preset_wgsl_uniforms_with_overrides, preset_wgsl_uniform_size,
 };
 
 use crate::presets::ShaderPreset;

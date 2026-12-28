@@ -97,7 +97,7 @@ ID2D1Bitmap* WinShaderPaintComponent::rasterize_bitmap(ID2D1RenderTarget* rt,
   if (rt == nullptr || w == 0u || h == 0u) return nullptr;
   const size_t pitch = static_cast<size_t>(w) * 4u;
   const size_t byte_len = pitch * static_cast<size_t>(h);
-  const shader_cxx::ShaderUniformsView* uniforms = entry.uniforms_view ? &*entry.uniforms_view : nullptr;
+  const shader_cxx::ShaderUniformOverlay uniforms = entry.effective_uniforms();
 
   bool rendered_gpu = false;
   if (entry.row.preset == shader_cxx::ShaderPreset::Custom && entry.source_view.has_value()) {
@@ -151,15 +151,9 @@ bool WinShaderPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node
 
   const float raw_time_s = entry->resolved_time_s(host::steady_now_ms());
   const int64_t qtime = shader_cxx::quantize_time_s(raw_time_s);
-  const shader_cxx::ShaderSurfaceKey key{
-      static_cast<uint8_t>(entry->row.preset),
-      entry->uniforms_hash,
-      qtime,
-      rw,
-      rh,
-      entry->source_hash,
-      shader_cxx::quantize_scale(scale),
-  };
+  const shader_cxx::ShaderSurfaceKey key{static_cast<uint8_t>(entry->row.preset),
+                                         entry->effective_uniforms_hash, qtime, rw, rh,
+                                         entry->source_hash, shader_cxx::quantize_scale(scale)};
 
   ID2D1Bitmap* bmp = nullptr;
   ID2D1Bitmap* owned_transient = nullptr;

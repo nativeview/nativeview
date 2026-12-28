@@ -68,7 +68,7 @@ class GtkGlShaderRenderer {
 
   [[nodiscard]] cairo_surface_t* render_surface(uint64_t source_hash, std::string_view glsl_es300, uint32_t w,
                                                 uint32_t h, float time_s, float scale,
-                                                const shader_cxx::ShaderUniformsView* uniforms) noexcept {
+                                                shader_cxx::ShaderUniformOverlay uniforms) noexcept {
     try {
       if (source_hash == 0u || glsl_es300.empty() || w == 0u || h == 0u) return nullptr;
       if (!ensure_context()) return nullptr;
@@ -484,7 +484,7 @@ class GtkGlShaderRenderer {
   }
 
   static void bind_uniforms(const CompiledGtkGlProgram& compiled, uint32_t w, uint32_t h, float time_s, float scale,
-                            const shader_cxx::ShaderUniformsView* uniforms) noexcept {
+                            shader_cxx::ShaderUniformOverlay uniforms) noexcept {
     if (compiled.loc_resolution >= 0) {
       glUniform2f(compiled.loc_resolution, static_cast<GLfloat>(w), static_cast<GLfloat>(h));
     }
@@ -498,45 +498,23 @@ class GtkGlShaderRenderer {
     for (const ActiveGtkGlUniform& u : compiled.active_uniforms) {
       if (u.is_builtin) continue;
       zero_uniform(u);
-      if (uniforms == nullptr) continue;
-      const auto val = uniforms->get_by_hash_and_name(u.name_hash, u.name);
+      if (uniforms.empty()) continue;
+      const auto val = uniforms.get_matching(u.name_hash, u.name, [&](const shader_cxx::ShaderUniformValue& v) noexcept {
+        if (u.gl_type == GL_FLOAT) return v.as_float().has_value();
+        if (u.gl_type == GL_FLOAT_VEC2) return v.as_vec2().has_value();
+        if (u.gl_type == GL_FLOAT_VEC3) return v.as_vec3().has_value();
+        if (u.gl_type == GL_FLOAT_VEC4) return v.as_rgba_f32().has_value();
+        return (u.gl_type == GL_INT || u.gl_type == GL_BOOL || u.gl_type == GL_UNSIGNED_INT) && v.as_int().has_value();
+      });
       if (!val) continue;
-      switch (val->type) {
-        case shader_cxx::UniformType::Float:
-          if (u.gl_type == GL_FLOAT) glUniform1f(u.location, static_cast<GLfloat>(val->f[0]));
-          break;
-        case shader_cxx::UniformType::Vec2:
-          if (u.gl_type == GL_FLOAT_VEC2) {
-            glUniform2f(u.location, static_cast<GLfloat>(val->f[0]), static_cast<GLfloat>(val->f[1]));
-          }
-          break;
-        case shader_cxx::UniformType::Vec3:
-          if (u.gl_type == GL_FLOAT_VEC3) {
-            glUniform3f(u.location, static_cast<GLfloat>(val->f[0]), static_cast<GLfloat>(val->f[1]),
-                        static_cast<GLfloat>(val->f[2]));
-          }
-          break;
-        case shader_cxx::UniformType::Vec4:
-          if (u.gl_type == GL_FLOAT_VEC4) {
-            glUniform4f(u.location, static_cast<GLfloat>(val->f[0]), static_cast<GLfloat>(val->f[1]),
-                        static_cast<GLfloat>(val->f[2]), static_cast<GLfloat>(val->f[3]));
-          }
-          break;
-        case shader_cxx::UniformType::Color:
-          if (u.gl_type == GL_FLOAT_VEC4) {
-            const auto rgba = val->color.to_f32();
-            glUniform4f(u.location, static_cast<GLfloat>(rgba[0]), static_cast<GLfloat>(rgba[1]),
-                        static_cast<GLfloat>(rgba[2]), static_cast<GLfloat>(rgba[3]));
-          }
-          break;
-        case shader_cxx::UniformType::Int:
-          if (u.gl_type == GL_INT || u.gl_type == GL_BOOL) {
-            glUniform1i(u.location, static_cast<GLint>(val->i));
-          } else if (u.gl_type == GL_UNSIGNED_INT) {
-            glUniform1ui(u.location, static_cast<GLuint>(val->i));
-          }
-          break;
-      }
+      if (u.gl_type == GL_FLOAT) glUniform1f(u.location, static_cast<GLfloat>(val->f[0]));
+      else if (u.gl_type == GL_FLOAT_VEC2) glUniform2f(u.location, static_cast<GLfloat>(val->f[0]), static_cast<GLfloat>(val->f[1]));
+      else if (u.gl_type == GL_FLOAT_VEC3) glUniform3f(u.location, static_cast<GLfloat>(val->f[0]), static_cast<GLfloat>(val->f[1]), static_cast<GLfloat>(val->f[2]));
+      else if (u.gl_type == GL_FLOAT_VEC4) {
+        const auto c = *val->as_rgba_f32();
+        glUniform4f(u.location, static_cast<GLfloat>(c[0]), static_cast<GLfloat>(c[1]), static_cast<GLfloat>(c[2]), static_cast<GLfloat>(c[3]));
+      } else if (u.gl_type == GL_UNSIGNED_INT) glUniform1ui(u.location, static_cast<GLuint>(val->i));
+      else glUniform1i(u.location, static_cast<GLint>(val->i));
     }
   }
 
@@ -557,7 +535,7 @@ class GtkGlShaderRenderer {
 class GtkGlShaderRenderer {
  public:
   [[nodiscard]] cairo_surface_t* render_surface(uint64_t, std::string_view, uint32_t, uint32_t, float, float,
-                                                const shader_cxx::ShaderUniformsView*) noexcept {
+                                                shader_cxx::ShaderUniformOverlay) noexcept {
     return nullptr;
   }
   void trim_programs() noexcept {}

@@ -51,6 +51,7 @@ data class NvShaderSnapshot(
     val continuousCorners: Boolean,
     override val resourceId: Int,
     val uniformsResourceId: Int,
+    val paramOverrides: ShaderUniforms.ParamOverrideOverlay = ShaderUniforms.ParamOverrideOverlay.EMPTY,
 ) : NvComponentSnapshot {
     override val secondaryResourceId: Int get() = uniformsResourceId
 }
@@ -68,14 +69,9 @@ class NvShaderComposeComponent(
     private val liveTickerEnabled: Boolean = true,
 ) : NvComposePaintComponent {
     override val tableKey: Key64 = NvShaderTables.Shader.KEY
-
     override val paintLayer: NvComposePaintLayer = NvComposePaintLayer.BEFORE_BORDERS
-
     fun runtimeCache(): ShaderRuntimeCache = runtimeCache
-
-    override fun onMemoryPressure(level: Int) {
-        runtimeCache.onMemoryPressure(level)
-    }
+    override fun onMemoryPressure(level: Int) = runtimeCache.onMemoryPressure(level)
 
     override fun capture(
         scene: SceneReader,
@@ -90,22 +86,14 @@ class NvShaderComposeComponent(
         val prevShader = prev as? NvShaderSnapshot
 
         val sourceId = table.u32(row, NvShaderTables.Shader.SOURCE)
-        val sourceBytes = if (
-            prevShader?.sourceBytes != null &&
-            prevShader.resourceId == sourceId &&
-            reusable(sourceId)
-        ) {
+        val sourceBytes = if (prevShader?.sourceBytes != null && prevShader.resourceId == sourceId && reusable(sourceId)) {
             prevShader.sourceBytes
         } else {
             resources.copyOf(sourceId, NvShaderTables.Shader.SOURCE_RESOURCE_KIND)
         }
 
         val uniformsId = table.u32(row, NvShaderTables.Shader.UNIFORMS)
-        val uniformsBytes = if (
-            prevShader?.uniformsBytes != null &&
-            prevShader.uniformsResourceId == uniformsId &&
-            reusable(uniformsId)
-        ) {
+        val uniformsBytes = if (prevShader?.uniformsBytes != null && prevShader.uniformsResourceId == uniformsId && reusable(uniformsId)) {
             prevShader.uniformsBytes
         } else {
             resources.copyOf(uniformsId, NvShaderTables.Shader.UNIFORMS_RESOURCE_KIND)
@@ -113,14 +101,13 @@ class NvShaderComposeComponent(
 
         val visual = scene.findTable(NvTables.Visual.KEY)
         val vRow = if (visual != null) scene.rowOf(visual, nodeIndex) else -1
-        val borderRadiusDp = if (vRow >= 0) {
-            val r = visual!!.f32(vRow, NvTables.Visual.BORDER_RADIUS)
-            if (r.isFinite() && r > 0f) r else 0f
-        } else {
-            0f
-        }
+        val rawR = if (vRow >= 0) visual!!.f32(vRow, NvTables.Visual.BORDER_RADIUS) else 0f
+        val borderRadiusDp = if (rawR.isFinite() && rawR > 0f) rawR else 0f
         val continuousCorners = vRow >= 0 &&
             visual!!.u32(vRow, NvTables.Visual.CORNER_CURVE) == NvTables.Values.CornerCurve.CONTINUOUS
+        val paramOverrides = ShaderUniforms.ParamOverrideOverlay.copyFrom(
+            scene, scene.nodeId(nodeIndex), prevShader?.paramOverrides,
+        )
 
         return NvShaderSnapshot(
             preset = table.u32(row, NvShaderTables.Shader.PRESET),
@@ -132,6 +119,7 @@ class NvShaderComposeComponent(
             continuousCorners = continuousCorners,
             resourceId = sourceId,
             uniformsResourceId = uniformsId,
+            paramOverrides = paramOverrides,
         )
     }
 
@@ -260,36 +248,24 @@ class NvShaderComposeComponent(
                 var paintedHw = false
                 if (drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
                     val runtime = runtimeCache.prepareRuntimeShader(
-                        snap.preset,
-                        cachedSource,
-                        w,
-                        h,
-                        resolvedTimeS,
-                        scope.density,
-                        cachedUniforms,
+                        snap.preset, cachedSource, w, h, resolvedTimeS, scope.density,
+                        cachedUniforms, snap.paramOverrides,
                     )
                     if (runtime != null) {
                         try {
                             drawRect(brush = ShaderBrush(runtime), topLeft = Offset.Zero, size = size)
                             paintedHw = true
                         } catch (_: IllegalArgumentException) {
-                            // Fall back to CPU preset bitmap on software-backed canvases.
                         } catch (_: UnsupportedOperationException) {
-                            // Fall back to CPU preset bitmap if RuntimeShader is unsupported.
                         }
                     }
                 }
                 if (!paintedHw) {
                     val bmp = runtimeCache.getOrRenderFallbackBitmapDouble(
-                        snap.preset,
-                        w.toDouble(),
-                        h.toDouble(),
-                        resolvedTimeS,
-                        cachedUniforms,
+                        snap.preset, w.toDouble(), h.toDouble(), resolvedTimeS,
+                        cachedUniforms, snap.paramOverrides,
                     )
                     if (bmp != null) {
-                        // Draw into exact float `scope.size` (`RectF(0, 0, w, h)`) so fractional
-                        // bounds never overflow when `clip_to_bounds` is false.
                         srcRect.set(0, 0, bmp.width, bmp.height)
                         dstRectF.set(0f, 0f, w, h)
                         drawContext.canvas.nativeCanvas.drawBitmap(bmp, srcRect, dstRectF, bitmapPaint)
@@ -303,12 +279,7 @@ class NvShaderComposeComponent(
                         NvBoxContour.continuousPath(clipPath.asAndroidPath(), 0f, 0f, w, h, radiusPx)
                     } else {
                         clipPath.rewind()
-                        clipPath.addRoundRect(
-                            RoundRect(
-                                rect = Rect(0f, 0f, w, h),
-                                cornerRadius = CornerRadius(radiusPx, radiusPx),
-                            ),
-                        )
+                        clipPath.addRoundRect(RoundRect(Rect(0f, 0f, w, h), CornerRadius(radiusPx, radiusPx)))
                     }
                     scope.clipPath(clipPath, block = drawBody)
                 } else {

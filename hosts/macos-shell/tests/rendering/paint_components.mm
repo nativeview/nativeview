@@ -9,6 +9,7 @@
 #import <nv/gauge/apple/plugin.h>
 #import <nv/shader/apple/plugin.h>
 #import <nv/apple/paint_host_view.h>
+#import <nv/apple/scene_reconciler.h>
 #import <nv/macos_shell/component_view.h>
 
 #include <nv/charts/model.hpp>
@@ -18,6 +19,7 @@
 #include <nv/shader/source.hpp>
 #include <nv/shader/uniforms.hpp>
 #include <nv/host/nv02_builder.hpp>
+#include <nv/host/runtime_session.hpp>
 #include <nv/host/xxh64.hpp>
 
 #include <algorithm>
@@ -618,6 +620,121 @@ using namespace metal;
   CHECK(rep_at(render_view(vFrag), 32, 32).a == 0u);
 }
 
+void test_shader_metal_param_overrides_live() {
+  constexpr uint8_t kSlot = 36u;
+  constexpr uint32_t kSrcRes = 90u;
+  constexpr uint32_t kUniRes = 91u;
+  constexpr std::string_view kMsl = R"(
+#include <metal_stdlib>
+using namespace metal;
+struct Uniforms { float4 uColor; float uGain; int uMode; };
+fragment float4 fs_ov(float4 pos [[position]], constant Uniforms& u [[buffer(0)]]) {
+  float3 c = (u.uMode < 0) ? float3(u.uColor.r * u.uGain, u.uColor.g, u.uColor.b)
+                           : float3(u.uColor.r, u.uColor.g * u.uGain, u.uColor.b);
+  return float4(clamp(c, 0.0, 1.0), 1.0);
+}
+)";
+  const auto src_bytes = build_msl_source_bytes(kMsl);
+  const auto uni_red = build_color_uniform_bytes("uColor", nv::shader_cxx::ColorRgba::rgb(240u, 80u, 40u));
+
+  auto sess = nv::host::RuntimeSession::create(nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION));
+  CHECK(sess.has_value());
+  if (!sess) return;
+
+  Nv02FrameBuilder f1(1u);
+  f1.declare_core_tables();
+  declare_mod_table(f1, kSlot, NV_TABLE_SHADER_DESC, NV_TABLE_SHADER_DEFAULTS, NV_TABLE_SHADER_WORD_EFFECTS);
+  f1.create_nodes({1u, 2u});
+  set_layout(f1, 2u, 48.0f, 48.0f);
+  f1.define_resource(kSrcRes, nv::shader_cxx::kSourceKind, src_bytes);
+  f1.define_resource(kUniRes, nv::shader_cxx::kUniformsKind, uni_red);
+  std::array<uint32_t, NV_TABLE_SHADER_WORDS> row{};
+  std::copy(std::begin(NV_TABLE_SHADER_DEFAULTS), std::end(NV_TABLE_SHADER_DEFAULTS), row.begin());
+  f1.patch(kSlot, 2u,
+           set_field(row, NV_TABLE_SHADER_PRESET, NV_SHADER_PRESET_CUSTOM) |
+               set_field(row, NV_TABLE_SHADER_SOURCE, kSrcRes) |
+               set_field(row, NV_TABLE_SHADER_UNIFORMS, kUniRes),
+           row);
+  f1.set_children(1u, {2u});
+  const auto raw_f1 = f1.finish();
+  CHECK(sess->submit_nv02(raw_f1) == NV_RUNTIME_OK);
+  auto guard = sess->acquire_scene();
+  CHECK(guard.has_value());
+  if (!guard) return;
+
+  RCTNvMacComponentView *adapter = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 80, 80)];
+  NvAppleSceneReconciler *rec = [[NvAppleSceneReconciler alloc]
+      initWithAdapter:(id<NvAppleComponentViewAdapter>)adapter
+            resources:^NSData *(uint32_t rid, uint64_t expectedKind) {
+              if (rid == kSrcRes && expectedKind == nv::shader_cxx::kSourceKind.value)
+                return [NSData dataWithBytes:src_bytes.data() length:src_bytes.size()];
+              if (rid == kUniRes && expectedKind == nv::shader_cxx::kUniformsKind.value)
+                return [NSData dataWithBytes:uni_red.data() length:uni_red.size()];
+              return nil;
+            }];
+  [rec registerTablePlugin:nv::shader::apple::make_shader_paint_component()];
+
+  // Frame 1: authored ShaderUniforms (red: uColor=(240,80,40), uGain=0, uMode=0 -> (240, 0, 40)).
+  [rec syncFromScene:guard->reader()];
+  NvApplePaintHostView *view = (NvApplePaintHostView *)[rec nativeViewForNodeId:2u];
+  CHECK(view != nil);
+  if (view == nil) return;
+  const Rgba8 p1 = rep_at(render_view(view), 24, 24);
+  CHECK(std::abs(int(p1.r) - 240) <= 4 && p1.g <= 4u && std::abs(int(p1.b) - 40) <= 4 && p1.a == 255u);
+
+  const auto i32_f32 = [](int32_t v) noexcept { float f = 0.0f; std::memcpy(&f, &v, sizeof(f)); return f; };
+  const uint32_t nid = guard->reader().node_id(2u);
+  const auto kColor = nv::shader_cxx::uniform_name_hash("uColor").value;
+  const auto kGain = nv::shader_cxx::uniform_name_hash("uGain").value;
+  const auto kMode = nv::shader_cxx::uniform_name_hash("uMode").value;
+  uint64_t fid = 2u;
+  auto sync_overrides = [&](std::vector<NvParamOverride> ovs) {
+    std::sort(ovs.begin(), ovs.end(), [](const NvParamOverride &a, const NvParamOverride &b) { return a.key < b.key; });
+    NvSceneView v = guard->raw();
+    v.frame_id = fid++;
+    v.dirty_count = 0u;
+    v.dirty_indices = nullptr;
+    v.param_overrides = ovs.empty() ? nullptr : ovs.data();
+    v.param_override_count = static_cast<uint32_t>(ovs.size());
+    auto reader = nv::host::SceneReader::open(&v);
+    CHECK(reader.has_value());
+    if (reader) [rec syncFromScene:*reader];
+  };
+
+  // Frame 2: override uColor, uGain, uMode with ZERO table/resource dirtiness -> live Metal updates!
+  const uint64_t rBefore = view.redrawCount;
+  sync_overrides({
+      NvParamOverride{nid, NV_PARAM_OVERRIDE_COLOR_RGBA, kColor, {0.8f, 0.9f, 0.6f, 1.0f}},
+      NvParamOverride{nid, NV_PARAM_OVERRIDE_F32, kGain, {0.5f, 0.0f, 0.0f, 0.0f}},
+      NvParamOverride{nid, NV_PARAM_OVERRIDE_I32, kMode, {i32_f32(-5), 0.0f, 0.0f, 0.0f}},
+  });
+  CHECK(view.redrawCount > rBefore);
+  const Rgba8 p2 = rep_at(render_view(view), 24, 24);
+  CHECK(std::abs(int(p2.r) - 102) <= 4 && std::abs(int(p2.g) - 230) <= 4 &&
+        std::abs(int(p2.b) - 153) <= 4 && p2.a == 255u);
+
+  // Frame 3: identical overrides -> zero spurious redraw!
+  const uint64_t rSteady = view.redrawCount;
+  sync_overrides({
+      NvParamOverride{nid, NV_PARAM_OVERRIDE_COLOR_RGBA, kColor, {0.8f, 0.9f, 0.6f, 1.0f}},
+      NvParamOverride{nid, NV_PARAM_OVERRIDE_F32, kGain, {0.5f, 0.0f, 0.0f, 0.0f}},
+      NvParamOverride{nid, NV_PARAM_OVERRIDE_I32, kMode, {i32_f32(-5), 0.0f, 0.0f, 0.0f}},
+  });
+  CHECK(view.redrawCount == rSteady);
+
+  // Frame 4: kind-mismatch I32 override on float4 uColor falls back cleanly to authored red uColor!
+  sync_overrides({NvParamOverride{nid, NV_PARAM_OVERRIDE_I32, kColor, {i32_f32(42), 0.0f, 0.0f, 0.0f}}});
+  const Rgba8 pMismatch = rep_at(render_view(view), 24, 24);
+  CHECK(std::abs(int(pMismatch.r) - 240) <= 4 && pMismatch.g <= 4u && std::abs(int(pMismatch.b) - 40) <= 4);
+
+  // Frame 5: clear overrides -> invalidates and restores authored uColor!
+  const uint64_t rBeforeClear = view.redrawCount;
+  sync_overrides({});
+  CHECK(view.redrawCount > rBeforeClear);
+  const Rgba8 pClear = rep_at(render_view(view), 24, 24);
+  CHECK(std::abs(int(pClear.r) - 240) <= 4 && pClear.g <= 4u && std::abs(int(pClear.b) - 40) <= 4 && pClear.a == 255u);
+}
+
 }  // namespace
 
 int main() {
@@ -627,6 +744,7 @@ int main() {
     test_date_text_ancestor_typography_extremes_and_live_timer();
     test_charts_all_seven_kinds_log10_dirty_palette_and_malformed();
     test_shader_custom_metal_transparent_and_stitchable();
+    test_shader_metal_param_overrides_live();
   }
   if (g_failures != 0) {
     std::fprintf(stderr, "macos_paint_components_test: %d failure(s)\n", g_failures);

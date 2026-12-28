@@ -161,20 +161,19 @@ inline constexpr float kTau = 6.28318530717958647692f;
   return static_cast<uint8_t>(clamped * 255.0f + 0.5f);
 }
 
-[[nodiscard]] inline std::array<float, 3> rgb_or(const ShaderUniformsView* uniforms, host::Key64 hash,
+[[nodiscard]] inline std::array<float, 3> rgb_or(ShaderUniformOverlay uniforms, host::Key64 hash,
                                                  ColorRgba def) noexcept {
-  const auto d = def.to_f32();
-  const auto c = uniforms != nullptr ? uniforms->rgba_by_hash_or(hash, d) : d;
+  const auto c = uniforms.rgba_by_hash_or(hash, def.to_f32());
   return {c[0], c[1], c[2]};
 }
 
-[[nodiscard]] inline float float_or(const ShaderUniformsView* uniforms, host::Key64 hash, float def) noexcept {
-  return uniforms != nullptr ? uniforms->float_by_hash_or(hash, def) : def;
+[[nodiscard]] inline float float_or(ShaderUniformOverlay uniforms, host::Key64 hash, float def) noexcept {
+  return uniforms.float_by_hash_or(hash, def);
 }
 
-[[nodiscard]] inline std::array<float, 2> vec2_or(const ShaderUniformsView* uniforms, host::Key64 hash,
+[[nodiscard]] inline std::array<float, 2> vec2_or(ShaderUniformOverlay uniforms, host::Key64 hash,
                                                   std::array<float, 2> def) noexcept {
-  return uniforms != nullptr ? uniforms->vec2_by_hash_or(hash, def) : def;
+  return uniforms.vec2_by_hash_or(hash, def);
 }
 
 struct PresetContext {
@@ -190,7 +189,7 @@ struct PresetContext {
   float p2 = 0.0f;
 
   [[nodiscard]] static PresetContext resolve(ShaderPreset preset, float time_s,
-                                             const ShaderUniformsView* uniforms) noexcept {
+                                             ShaderUniformOverlay uniforms) noexcept {
     PresetContext ctx{};
     ctx.preset = preset;
     ctx.time = sanitize_f32(time_s);
@@ -312,14 +311,14 @@ struct PresetContext {
 /// Zero-allocation deterministic CPU evaluator matching `nativeview_shader::eval_preset_rgba`.
 [[nodiscard]] inline std::array<uint8_t, 4> eval_preset_rgba(
     ShaderPreset preset, float u, float v, float time_s,
-    const ShaderUniformsView* uniforms = nullptr) noexcept {
+    ShaderUniformOverlay uniforms = {}) noexcept {
   return eval_detail::PresetContext::resolve(preset, time_s, uniforms).eval(u, v);
 }
 
 /// Renders `preset` into a caller-supplied strided RGBA8 buffer (`stride_bytes >= width * 4`).
 /// Uses pixel centers `((x + 0.5) / width, (y + 0.5) / height)` matching GPU/Skia rasterization.
 [[nodiscard]] inline bool render_preset_rgba_strided(ShaderPreset preset, uint32_t width, uint32_t height,
-                                                     float time_s, const ShaderUniformsView* uniforms,
+                                                     float time_s, ShaderUniformOverlay uniforms,
                                                      uint8_t* dst, size_t stride_bytes) noexcept {
   if (dst == nullptr || width == 0u || height == 0u) return false;
   const size_t min_stride = static_cast<size_t>(width) * 4u;
@@ -347,7 +346,7 @@ struct PresetContext {
 
 /// Renders `preset` into a tightly packed RGBA8 buffer (`out.size() >= width * height * 4`).
 [[nodiscard]] inline bool render_preset_rgba_buffer(ShaderPreset preset, uint32_t width, uint32_t height,
-                                                    float time_s, const ShaderUniformsView* uniforms,
+                                                    float time_s, ShaderUniformOverlay uniforms,
                                                     std::span<uint8_t> out) noexcept {
   if (width == 0u || height == 0u) return false;
   const uint64_t pixels = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
@@ -361,7 +360,7 @@ struct PresetContext {
 /// Renders `preset` directly into native-endian `CAIRO_FORMAT_ARGB32` premultiplied pixels
 /// (`(a << 24) | (r << 16) | (g << 8) | b`, BGRA in memory on little-endian hosts).
 [[nodiscard]] inline bool render_preset_argb32_strided(ShaderPreset preset, uint32_t width, uint32_t height,
-                                                       float time_s, const ShaderUniformsView* uniforms,
+                                                       float time_s, ShaderUniformOverlay uniforms,
                                                        uint8_t* dst, size_t stride_bytes) noexcept {
   if (dst == nullptr || width == 0u || height == 0u) return false;
   const size_t min_stride = static_cast<size_t>(width) * 4u;

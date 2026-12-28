@@ -635,4 +635,178 @@ void main() {
     expect(shaderPainter.imageCacheLength, 2);
     painter.dispose();
   });
+
+  test('packUniformFloats honors NvShaderParamOverrides with kind-mismatch fallback and NvShaderTablePainter repaints & restores on unset',
+      () async {
+    Uint32List packOvs(List<(int nodeId, int kind, Key64 key, double v0, double v1, double v2, double v3, int i0)> recs) {
+      final sorted = [...recs]..sort((a, b) {
+          final nc = a.$1.compareTo(b.$1);
+          return nc != 0 ? nc : a.$3.compareTo(b.$3);
+        });
+      final bd = ByteData(sorted.length * nvParamOverrideSize);
+      for (var i = 0; i < sorted.length; i++) {
+        final (nid, kind, key, v0, v1, v2, v3, i0) = sorted[i];
+        final at = i * nvParamOverrideSize;
+        bd
+          ..setUint32(at, nid, Endian.little)
+          ..setUint32(at + 4, kind, Endian.little)
+          ..setUint32(at + 8, key.lo, Endian.little)
+          ..setUint32(at + 12, key.hi, Endian.little);
+        if (kind == nvParamOverrideI32) {
+          bd.setInt32(at + 16, i0, Endian.little);
+        } else {
+          bd
+            ..setFloat32(at + 16, v0, Endian.little)
+            ..setFloat32(at + 20, v1, Endian.little)
+            ..setFloat32(at + 24, v2, Endian.little)
+            ..setFloat32(at + 28, v3, Endian.little);
+        }
+      }
+      return Uint32List.view(bd.buffer);
+    }
+
+    // 1. NvFlutterShaderProgram.packUniformFloats checks overrides before uniforms and falls back on kind mismatch.
+    final program = NvFlutterShaderProgram(
+      uniformSlots: const <NvFlutterUniformSlot>[
+        NvFlutterUniformSlot.float('uGain', defaultValue: 0.5),
+        NvFlutterUniformSlot.vec2('uCenter', defaultX: 0.1, defaultY: 0.2),
+        NvFlutterUniformSlot.vec3('uDir', defaultX: 0.1, defaultY: 0.2, defaultZ: 0.3),
+        NvFlutterUniformSlot.color('uColorA', r: 0.0, g: 0.0, b: 0.0, a: 1.0),
+        NvFlutterUniformSlot.vec4('uExtra', defaultX: 1.0, defaultY: 2.0, defaultZ: 3.0, defaultW: 4.0),
+        NvFlutterUniformSlot.intAsFloat('uMode', defaultValue: 2),
+        NvFlutterUniformSlot.float('uMismatch', defaultValue: 1.0),
+      ],
+    );
+    final baseUniforms = NvShaderUniformsView.tryDecode(encodeShaderUniforms(<String, NvShaderUniformValue>{
+      'uGain': const NvShaderFloat(1.0),
+      'uCenter': const NvShaderVec2(0.25, 0.25),
+      'uDir': const NvShaderVec3(1.0, 2.0, 3.0),
+      'uColorA': NvShaderColor.rgba(255, 0, 0),
+      'uMode': const NvShaderInt(9),
+      'uMismatch': const NvShaderFloat(4.5),
+    })!)!;
+    final overrides = NvShaderParamOverrides.fromRange(
+      packOvs([
+        (2, nvParamOverrideF32, constId('uGain'), 2.75, 0, 0, 0, 0),
+        (2, nvParamOverrideVec2, constId('uCenter'), 0.8, 0.9, 0, 0, 0),
+        (2, nvParamOverrideVec3, constId('uDir'), 4.0, 5.0, 6.0, 0, 0),
+        (2, nvParamOverrideColorRgba, constId('uColorA'), 0.0, 1.0, 0.0, 1.0, 0),
+        (2, nvParamOverrideVec4, constId('uExtra'), 7.0, 8.0, 9.0, 10.0, 0),
+        (2, nvParamOverrideI32, constId('uMode'), 0, 0, 0, 0, -42),
+        (2, nvParamOverrideI32, constId('uMismatch'), 0, 0, 0, 0, 99),
+      ]),
+      0,
+      7,
+    );
+    final slots = Float32List(program.totalFloatCount);
+    program.packUniformFloats(
+      (int i, double v) => slots[i] = v,
+      size: const Size(64, 48),
+      timeS: 1.0,
+      uniforms: baseUniforms,
+      overrides: overrides,
+    );
+    expect(slots[4], closeTo(2.75, 1e-5));
+    expect(slots[5], closeTo(0.8, 1e-5));
+    expect(slots[6], closeTo(0.9, 1e-5));
+    expect(slots[7], closeTo(4.0, 1e-5));
+    expect(slots[8], closeTo(5.0, 1e-5));
+    expect(slots[9], closeTo(6.0, 1e-5));
+    expect(slots[10], closeTo(0.0, 1e-5));
+    expect(slots[11], closeTo(1.0, 1e-5));
+    expect(slots[12], closeTo(0.0, 1e-5));
+    expect(slots[13], closeTo(1.0, 1e-5));
+    expect(slots[14], closeTo(7.0, 1e-5));
+    expect(slots[15], closeTo(8.0, 1e-5));
+    expect(slots[16], closeTo(9.0, 1e-5));
+    expect(slots[17], closeTo(10.0, 1e-5));
+    expect(slots[18], closeTo(-42.0, 1e-5));
+    expect(slots[19], closeTo(4.5, 1e-5), reason: 'kind mismatch falls back to base uniforms');
+
+    // 2. Live NvShaderTablePainter override repaint & unset restore with unchanged uniform resource.
+    NvSceneTree sceneWithOvs(Key64 frameId, Uint32List? ovs) {
+      const schema = Key64(0x1234, 0x5678);
+      const cap = 3;
+      final rows = Uint32List(cap * nodeRowWords);
+      // node 1 (root): live, child [2]
+      rows[1 * nodeRowWords + 5] = 0; // childOff
+      rows[1 * nodeRowWords + 6] = 1; // childLen
+      rows[1 * nodeRowWords + 7] = (1 << 24) | (0xFF << 8);
+      // node 2 (shader): live, parent=1, table_set bit 29, primary_slot=29
+      rows[2 * nodeRowWords + 0] = 1 << 29;
+      rows[2 * nodeRowWords + 4] = 1; // parent
+      rows[2 * nodeRowWords + 7] = (1 << 24) | (29 << 8);
+      final rects = Float32List(cap * layoutRectFloats)
+        ..[4] = 0 ..[5] = 0 ..[6] = 32 ..[7] = 32
+        ..[8] = 0 ..[9] = 0 ..[10] = 32 ..[11] = 32;
+      final shaderRow = Uint32List.fromList(ShaderTable.defaults)
+        ..[ShaderTable.preset.word] = NvShaderPreset.meshGradient
+        ..[ShaderTable.uniforms.word] = 1
+        ..[ShaderTable.shaderFlags.word] = NvShaderFlags.clipToBounds;
+      final shaderTable = TableReader.sparse(
+        key: ShaderTable.key,
+        slot: 29,
+        words: ShaderTable.words,
+        rows: ByteData.sublistView(shaderRow),
+        owners: const <int>[2],
+      );
+      return NvSceneTree(SceneReader(
+        expectedSchema: schema,
+        schemaHash: schema,
+        frameId: frameId,
+        nodeCapacity: cap,
+        rows: rows,
+        rects: rects,
+        textSlab: Uint8List(0),
+        childrenSlab: Uint32List.fromList(<int>[2]),
+        dirtyIndices: Uint32List(0),
+        removedIds: Uint32List(0),
+        tables: <TableReader>[shaderTable],
+        paramOverrides: ovs,
+        facts: sceneFactEntries(
+          topLayerStates: Uint8List(cap),
+          boxKinds: Uint8List(cap)..fillRange(1, cap, nvBoxKindBox),
+        ),
+      ));
+    }
+
+    final redUniforms = encodeShaderUniforms(<String, NvShaderUniformValue>{
+      'uColorA': NvShaderColor.rgba(255, 0, 0),
+      'uColorB': NvShaderColor.rgba(255, 0, 0),
+      'uColorC': NvShaderColor.rgba(255, 0, 0),
+      'uColorD': NvShaderColor.rgba(255, 0, 0),
+    })!;
+    final resources = InMemorySceneResources(<int, (Key64, Uint8List)>{
+      1: (ShaderTable.uniformsResourceKind, redUniforms),
+    });
+    final shaderPainter = NvShaderTablePainter(liveTickerEnabled: false);
+    var repaints = 0;
+    shaderPainter.repaint.addListener(() => repaints++);
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[shaderPainter]);
+
+    // Frame 1: base uniforms red.
+    await rasterize(32, 32, (c) => painter.paint(c, sceneWithOvs(const Key64(1, 0), null), Offset.zero, resources: resources));
+    await shaderPainter.imageCache.drainPending();
+    final px1 = await rasterize(32, 32, (c) => painter.paint(c, sceneWithOvs(const Key64(2, 0), null), Offset.zero, resources: resources));
+    expect(pixelAt(px1, 32, 16, 16), (255, 0, 0, 255));
+    final repaintsBeforeOv = repaints;
+
+    // Frame 3: paramOverrides turn shader green (no dirty resources!).
+    final greenOvs = packOvs([
+      (2, nvParamOverrideColorRgba, NvShaderUniformKeys.colorA, 0, 1, 0, 1, 0),
+      (2, nvParamOverrideColorRgba, NvShaderUniformKeys.colorB, 0, 1, 0, 1, 0),
+      (2, nvParamOverrideColorRgba, NvShaderUniformKeys.colorC, 0, 1, 0, 1, 0),
+      (2, nvParamOverrideColorRgba, NvShaderUniformKeys.colorD, 0, 1, 0, 1, 0),
+    ]);
+    await rasterize(32, 32, (c) => painter.paint(c, sceneWithOvs(const Key64(3, 0), greenOvs), Offset.zero, resources: resources));
+    await shaderPainter.imageCache.drainPending();
+    expect(repaints, greaterThan(repaintsBeforeOv), reason: 'new override image decode fires repaint');
+    final px2 = await rasterize(32, 32, (c) => painter.paint(c, sceneWithOvs(const Key64(4, 0), greenOvs), Offset.zero, resources: resources));
+    expect(pixelAt(px2, 32, 16, 16), (0, 255, 0, 255));
+
+    // Frame 5: overrides cleared -> restores base red uniforms immediately from cache!
+    final px3 = await rasterize(32, 32, (c) => painter.paint(c, sceneWithOvs(const Key64(5, 0), null), Offset.zero, resources: resources));
+    expect(pixelAt(px3, 32, 16, 16), (255, 0, 0, 255));
+    painter.dispose();
+  });
 }

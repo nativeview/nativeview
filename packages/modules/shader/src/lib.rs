@@ -51,6 +51,7 @@ mod cpu;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 mod lower;
+pub mod param_overrides;
 pub mod policy;
 mod presets;
 mod source;
@@ -58,12 +59,20 @@ mod uniforms;
 #[cfg(feature = "view")]
 pub mod view_ext;
 
-pub use cpu::{eval_preset_rgba, render_preset_rgba_buffer};
+pub use cpu::{
+    eval_preset_rgba, eval_preset_rgba_with_overrides, render_preset_rgba_buffer,
+    render_preset_rgba_buffer_with_overrides,
+};
 pub use lower::{
     MAX_WGSL_PRESET_UNIFORM_BYTES, WEBGL2_FULLSCREEN_VERT, lower_preset, lower_preset_spirv,
-    pack_preset_wgsl_uniforms, preset_wgsl_uniform_size,
+    pack_preset_wgsl_uniforms, pack_preset_wgsl_uniforms_with_overrides, preset_wgsl_uniform_size,
 };
 pub use nativeview_abi::ColorRgba;
+pub use param_overrides::{
+    ShaderUniformKind, combine_uniforms_hash, find_param_override, hash_param_overrides,
+    param_override_as_value, resolve_f32, resolve_i32, resolve_uniform_for_kind, resolve_vec2,
+    resolve_vec3, resolve_vec4,
+};
 pub use policy::{
     MAX_SHADER_RASTER_DIM, SHADER_FLAG_ANIMATE, SHADER_FLAG_CLIP_TO_BOUNDS, SHADER_FLAG_PAUSED,
 };

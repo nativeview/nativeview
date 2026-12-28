@@ -38,8 +38,8 @@ use nativeview_backend_tui::{
 use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_layout::StoreLayoutEngine;
 use nativeview_shader::{
-    render_preset_rgba_buffer, Shader, ShaderFlags, ShaderPreset, ShaderSource, ShaderUniforms,
-    MAX_SHADER_RASTER_DIM,
+    combine_uniforms_hash, render_preset_rgba_buffer_with_overrides, Shader, ShaderFlags,
+    ShaderPreset, ShaderSource, ShaderUniforms, MAX_SHADER_RASTER_DIM,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, ResourceId, TableSet, TableSlot};
 use nativeview_tables::tables::{Layout, Visual};
@@ -55,6 +55,7 @@ struct ShaderCacheKey {
     preset: ShaderPreset,
     source: ResourceId,
     uniforms: ResourceId,
+    uniforms_hash: u64,
     time_bits: u32,
     px_w: u32,
     px_h: u32,
@@ -182,10 +183,13 @@ impl TuiTableSystem for ShaderTuiSystem {
         let uniforms_res = row.uniforms();
         let flags = row.shader_flags();
         let time_s = self.resolve_time(row.time_s(), flags);
+        let overrides = painter.param_overrides();
+        let uniforms_hash = combine_uniforms_hash(u64::from(uniforms_res.raw()), overrides);
         let key = ShaderCacheKey {
             preset,
             source: source_res,
             uniforms: uniforms_res,
+            uniforms_hash,
             time_bits: time_s.to_bits(),
             px_w,
             px_h,
@@ -219,6 +223,7 @@ impl TuiTableSystem for ShaderTuiSystem {
                 px_h,
                 time_s,
                 uview,
+                overrides,
                 &mut slot.rgba,
             )
         };
@@ -229,7 +234,15 @@ impl TuiTableSystem for ShaderTuiSystem {
         };
 
         if !gpu_rendered
-            && !render_preset_rgba_buffer(preset, px_w, px_h, time_s, uview, &mut slot.rgba)
+            && !render_preset_rgba_buffer_with_overrides(
+                preset,
+                px_w,
+                px_h,
+                time_s,
+                uview,
+                overrides,
+                &mut slot.rgba,
+            )
         {
             return false;
         }

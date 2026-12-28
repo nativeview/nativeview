@@ -4,6 +4,8 @@
 
 #[cfg(target_arch = "wasm32")]
 mod gl_context;
+#[cfg(any(target_arch = "wasm32", test))]
+mod params;
 #[cfg(target_arch = "wasm32")]
 mod watcher;
 #[cfg(target_arch = "wasm32")]

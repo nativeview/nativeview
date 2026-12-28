@@ -88,6 +88,10 @@ class ShaderSceneFixture {
     resources_[id] = StoredResource{kind, std::move(bytes)};
   }
 
+  void set_param_overrides(std::vector<NvParamOverride> ovs) {
+    param_overrides_ = std::move(ovs);
+  }
+
   host::SceneReader open_scene(uint64_t frame_id = 1u) {
     const uint32_t cap = static_cast<uint32_t>(rows_.size());
     rects_.assign(cap, NvLayoutRect{});
@@ -126,6 +130,8 @@ class ShaderSceneFixture {
     view_.rects = rects_.data();
     view_.tables = table_views_.empty() ? nullptr : table_views_.data();
     view_.table_count = static_cast<uint32_t>(table_views_.size());
+    view_.param_overrides = param_overrides_.empty() ? nullptr : param_overrides_.data();
+    view_.param_override_count = static_cast<uint32_t>(param_overrides_.size());
     facts_.bind(view_);
     host::SceneError err = host::SceneError::None;
     auto opened = host::SceneReader::open(&view_, host::Key64{NV_RUNTIME_SCHEMA_HASH}, &err);
@@ -188,6 +194,7 @@ class ShaderSceneFixture {
   std::map<uint64_t, SparseTableData> sparse_tables_;
   std::vector<NvTableView> table_views_;
   std::map<uint32_t, StoredResource> resources_;
+  std::vector<NvParamOverride> param_overrides_;
   uint32_t next_slot_ = 0u;
   NvSceneView view_{};
 };

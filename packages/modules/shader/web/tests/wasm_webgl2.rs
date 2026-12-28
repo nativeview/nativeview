@@ -747,3 +747,144 @@ fn shared_custom_program_zeroes_omitted_uniforms_across_nodes() {
 
     backend.reset();
 }
+
+#[wasm_bindgen_test]
+fn absolute_inset_shader_canvas_stretches_to_parent_box_in_browser() {
+    use nativeview_tables::tables::Position;
+
+    let guard = BrowserMountGuard::new("nv-shader-webgl2-inset-stretch");
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = mount_backend(&guard.container);
+
+    let canvas_node = {
+        let mut tx = store.tx();
+        let parent = tx.create();
+        tx.edit::<Layout>(parent)
+            .position(Position::Relative)
+            .width(Length::points(210.0))
+            .height(Length::points(210.0));
+
+        let n = ShaderView::custom(ShaderSource::glsl_es300(SOLID_UNIFORM_FRAG_GLSL))
+            .uniform_color("uColor", ColorRgba::rgb(241, 65, 27))
+            .uniform_float("uGain", 1.0)
+            .uniform_int("uSwap", 0)
+            .clip_to_bounds(false)
+            .create(&mut tx);
+        tx.edit::<Layout>(n)
+            .position(Position::Absolute)
+            .inset_top(Length::points(0.0))
+            .inset_right(Length::points(0.0))
+            .inset_bottom(Length::points(0.0))
+            .inset_left(Length::points(0.0));
+
+        tx.set_children(parent, &[n]);
+        tx.set_children(NodeId::ROOT, &[parent]);
+        tx.commit_into(&mut changes);
+        n
+    };
+    backend
+        .commit(&store, &changes)
+        .expect("inset shader canvas commit");
+
+    let canvas = query_canvas(&guard.container, canvas_node);
+    let rect = canvas.get_bounding_client_rect();
+    assert!(
+        (rect.width() - 210.0).abs() < 1.0 && (rect.height() - 210.0).abs() < 1.0,
+        "inset:0 shader <canvas> must fill its 210x210 parent instead of HTML 300x150 default, got {}x{}",
+        rect.width(),
+        rect.height()
+    );
+    assert_rgba_near(
+        read_canvas_pixel(&canvas, 0.5, 0.5),
+        [241, 65, 27, 255],
+        2,
+        "inset-stretched custom shader renders across 210x210 box",
+    );
+
+    backend.reset();
+}
+
+#[wasm_bindgen_test]
+async fn param_override_updates_webgl2_pixels_without_uniform_attr_mutation() {
+    use nativeview_abi::{NvParamOverride, xxh64};
+    use nativeview_engine::ParamOverrideStore;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let guard = BrowserMountGuard::new("nv-shader-webgl2-param-override");
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = mount_backend(&guard.container);
+
+    let node = {
+        let mut tx = store.tx();
+        let n = ShaderView::custom(ShaderSource::glsl_es300(SOLID_UNIFORM_FRAG_GLSL))
+            .uniform_color("uColor", ColorRgba::rgb(240, 20, 20))
+            .uniform_float("uGain", 1.0)
+            .uniform_int("uSwap", 0)
+            .create(&mut tx);
+        tx.edit::<Layout>(n)
+            .width(Length::points(64.0))
+            .height(Length::points(48.0));
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+    backend
+        .commit(&store, &changes)
+        .expect("initial param override commit");
+
+    let canvas = query_canvas(&guard.container, node);
+    let initial_uniform_attr = canvas.get_attribute("data-nv-shader-uniforms");
+    assert_rgba_near(
+        read_canvas_pixel(&canvas, 0.5, 0.5),
+        [240, 20, 20, 255],
+        2,
+        "authored initial pixel before override",
+    );
+
+    let active = Arc::new(AtomicBool::new(true));
+    let active_flag = Arc::clone(&active);
+    let owner = 0x51C2_0001_u64;
+    let key_color = xxh64(b"uColor", 0);
+    let key_swap = xxh64(b"uSwap", 0);
+    ParamOverrideStore::global().register_sampler(
+        owner,
+        Arc::new(move |target, out| {
+            if target == node && active_flag.load(Ordering::Relaxed) {
+                out.push(NvParamOverride::color_rgba(target, key_color, [0.0, 0.8, 0.2, 1.0]));
+                out.push(NvParamOverride::i32(target, key_swap, 1));
+            }
+            false
+        }),
+    );
+    ParamOverrideStore::global().notify_changed();
+    flush_microtasks().await;
+
+    assert_eq!(
+        canvas.get_attribute("data-nv-shader-uniforms"),
+        initial_uniform_attr,
+        "live ParamOverride must not mutate data-nv-shader-uniforms attribute"
+    );
+    assert_rgba_near(
+        read_canvas_pixel(&canvas, 0.5, 0.5),
+        [204, 51, 0, 255],
+        2,
+        "live ParamOverride updates WebGL2 uColor + uSwap (GBR) without NodeStore commit",
+    );
+
+    active.store(false, Ordering::Relaxed);
+    ParamOverrideStore::global().unregister_sampler(owner);
+    ParamOverrideStore::global().notify_changed();
+    flush_microtasks().await;
+
+    assert_rgba_near(
+        read_canvas_pixel(&canvas, 0.5, 0.5),
+        [240, 20, 20, 255],
+        2,
+        "clearing ParamOverride restores authored WebGL2 pixel",
+    );
+
+    backend.reset();
+}

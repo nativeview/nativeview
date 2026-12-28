@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <list>
 #include <optional>
 #include <span>
@@ -223,10 +224,16 @@ class ShaderPaintState {
     std::vector<uint8_t> uniforms_bytes;
     std::optional<ShaderUniformsView> uniforms_view;
     uint64_t uniforms_hash = 0u;
+    std::vector<NvParamOverride> param_overrides;
+    uint64_t effective_uniforms_hash = 0u;
     std::vector<uint8_t> source_bytes;
     std::optional<ShaderSourceView> source_view;
     uint64_t source_hash = 0u;
     AnimationClock clock;
+
+    [[nodiscard]] ShaderUniformOverlay effective_uniforms() const noexcept {
+      return ShaderUniformOverlay(uniforms_view ? &*uniforms_view : nullptr, param_overrides);
+    }
 
     void sync_clock(bool reduced, uint64_t now_ms) noexcept {
       clock.sync(row.time_s, row.flags.animate(), row.flags.is_running(), reduced, now_ms);
@@ -352,6 +359,19 @@ class ShaderPaintState {
           }
           changed = true;
         }
+      }
+
+      const std::span<const NvParamOverride> ovs = scene.param_overrides_of(nid);
+      static_assert(sizeof(NvParamOverride) == NV_PARAM_OVERRIDE_SIZE);
+      const bool ovs_same = ovs.size() == e.param_overrides.size() &&
+                            (ovs.empty() || std::memcmp(ovs.data(), e.param_overrides.data(),
+                                                        ovs.size() * sizeof(NvParamOverride)) == 0);
+      if (inserted || !ovs_same) {
+        e.param_overrides.assign(ovs.begin(), ovs.end());
+        changed = true;
+      }
+      if (changed) {
+        e.effective_uniforms_hash = combine_uniforms_hash(e.uniforms_hash, hash_param_overrides(e.param_overrides));
       }
 
       e.sync_clock(reduced_, now_ms);

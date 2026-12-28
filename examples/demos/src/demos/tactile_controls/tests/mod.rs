@@ -2,14 +2,19 @@ use std::sync::Arc;
 
 use nativeview_abi::{
     ColorRgba, EventBatchBuf, EventFlags, FrameId, InteractionEvent, KeyEventInput,
-    NV_POINTER_TYPE_TOUCH, NodeId, PointerEventInput, SurfaceId, TimestampUs,
+    NV_POINTER_TYPE_TOUCH, NodeId, NvParamOverride, PointerEventInput, SurfaceId, TimestampUs,
 };
 use nativeview_haptics::{
     HapticTrigger, HapticsService, ImpactStyle, InteractionHaptic, MemoryHaptics, RecordedHaptic,
     node_haptic_for,
 };
+use nativeview_motion::MotionValues;
+use nativeview_motion::value::provide_motion_values;
 use nativeview_reactive::provide_context;
-use nativeview_shader::{Shader, ShaderUniformValue, ShaderUniforms};
+use nativeview_shader::{
+    Shader, ShaderUniformKind, ShaderUniformValue, ShaderUniforms, UniformNameHash,
+    resolve_uniform_for_kind,
+};
 use nativeview_tables::tables::{
     Accessibility, AriaRole, AriaTriState, DebugId, Overflow, Visual, register_core_tables,
 };
@@ -25,8 +30,9 @@ use super::{INITIAL_CLOCK_SECONDS, preview, studio_cell_size, view};
 mod interactions;
 #[cfg(not(target_arch = "wasm32"))]
 mod skia_contact_sheet;
+mod zero_commit;
 
-fn find_by_test_id(surface: &ReactiveSurface, id: &str) -> NodeId {
+pub(super) fn find_by_test_id(surface: &ReactiveSurface, id: &str) -> NodeId {
     let store = surface.store();
     let found = store.live_nodes().find(|&n| {
         store
@@ -37,33 +43,75 @@ fn find_by_test_id(surface: &ReactiveSurface, id: &str) -> NodeId {
     found.unwrap_or(NodeId::ROOT)
 }
 
-fn read_shader_uniform(surface: &ReactiveSurface, test_id: &str, name: &str) -> ShaderUniformValue {
+pub(super) fn read_authored_shader_uniform(
+    surface: &ReactiveSurface,
+    test_id: &str,
+    name: &str,
+) -> Option<ShaderUniformValue> {
     let node = find_by_test_id(surface, test_id);
-    let row = surface
-        .store()
-        .try_row::<Shader>(node)
-        .expect("shader row on test_id");
-    let uview = surface
-        .store()
-        .resource::<ShaderUniforms>(row.uniforms())
-        .expect("shader uniforms resource");
-    uview.get(name).expect("expected shader uniform")
+    let row = surface.store().try_row::<Shader>(node)?;
+    let uview = surface.store().resource::<ShaderUniforms>(row.uniforms())?;
+    uview.get(name)
 }
 
-fn read_shader_float(surface: &ReactiveSurface, test_id: &str, name: &str) -> f32 {
-    match read_shader_uniform(surface, test_id, name) {
-        ShaderUniformValue::Float(v) => v,
-        other => {
-            assert!(
-                matches!(other, ShaderUniformValue::Float(_)),
-                "expected Float uniform '{name}', got {other:?}"
-            );
-            0.0
-        }
+pub(super) fn collect_node_param_overrides(
+    values: MotionValues,
+    node: NodeId,
+) -> (Vec<NvParamOverride>, bool) {
+    let mut ovs = Vec::new();
+    let animating = values.with_arena_ref(|a| a.write_node_param_overrides(node, &mut ovs));
+    (ovs, animating)
+}
+
+pub(super) fn read_effective_shader_uniform(
+    surface: &ReactiveSurface,
+    values: MotionValues,
+    test_id: &str,
+    name: &str,
+    kind: ShaderUniformKind,
+) -> Option<ShaderUniformValue> {
+    let node = find_by_test_id(surface, test_id);
+    let row = surface.store().try_row::<Shader>(node)?;
+    let uview = surface.store().resource::<ShaderUniforms>(row.uniforms());
+    let (ovs, _) = collect_node_param_overrides(values, node);
+    resolve_uniform_for_kind(&ovs, uview, UniformNameHash::of(name), name, kind)
+}
+
+pub(super) fn read_effective_shader_float(
+    surface: &ReactiveSurface,
+    values: MotionValues,
+    test_id: &str,
+    name: &str,
+) -> f32 {
+    let val = read_effective_shader_uniform(surface, values, test_id, name, ShaderUniformKind::Float);
+    assert!(
+        matches!(val, Some(ShaderUniformValue::Float(_))),
+        "expected Float uniform '{name}' on '{test_id}', got {val:?}"
+    );
+    match val {
+        Some(ShaderUniformValue::Float(v)) => v,
+        _ => 0.0,
     }
 }
 
-fn dispatch_key(surface: &mut ReactiveSurface, node: NodeId, key: &str, frame: u64) {
+pub(super) fn read_effective_shader_vec4(
+    surface: &ReactiveSurface,
+    values: MotionValues,
+    test_id: &str,
+    name: &str,
+) -> [f32; 4] {
+    let val = read_effective_shader_uniform(surface, values, test_id, name, ShaderUniformKind::Vec4);
+    assert!(
+        matches!(val, Some(ShaderUniformValue::Vec4(_))),
+        "expected Vec4 uniform '{name}' on '{test_id}', got {val:?}"
+    );
+    match val {
+        Some(ShaderUniformValue::Vec4(v)) => v,
+        _ => [0.0; 4],
+    }
+}
+
+pub(super) fn dispatch_key(surface: &mut ReactiveSurface, node: NodeId, key: &str, frame: u64) {
     let mut batch = EventBatchBuf::with_capacity(4, 256);
     batch.push_key(
         InteractionEvent::KeyDown,
@@ -81,19 +129,19 @@ fn dispatch_key(surface: &mut ReactiveSurface, node: NodeId, key: &str, frame: u
     let _ = surface.reconcile(FrameId(frame));
 }
 
-fn dispatch_press_at(surface: &mut ReactiveSurface, node: NodeId, ms: u64, frame: u64) {
+pub(super) fn dispatch_press_at(surface: &mut ReactiveSurface, node: NodeId, ms: u64, frame: u64) {
     let mut batch = EventBatchBuf::with_capacity(4, 256);
     batch.push_press(SurfaceId::ROOT, node, TimestampUs(ms * 1_000), 12.0, 12.0);
     let _ = surface.dispatch_events(batch.as_validated());
     let _ = surface.reconcile(FrameId(frame));
 }
 
-fn dispatch_press(surface: &mut ReactiveSurface, node: NodeId, frame: u64) {
+pub(super) fn dispatch_press(surface: &mut ReactiveSurface, node: NodeId, frame: u64) {
     dispatch_press_at(surface, node, frame * 16, frame);
 }
 
 #[allow(clippy::too_many_arguments)]
-fn push_pointer(
+pub(super) fn push_pointer(
     batch: &mut EventBatchBuf,
     node: NodeId,
     event: InteractionEvent,
@@ -124,7 +172,7 @@ fn push_pointer(
     });
 }
 
-fn drag_horizontal(
+pub(super) fn drag_horizontal(
     surface: &mut ReactiveSurface,
     node: NodeId,
     start_ms: u64,
@@ -180,8 +228,8 @@ fn pure_helpers_cover_oled_projection_clock_switch_and_layout_edges() {
     // Responsive cell sizing and color interpolation.
     let wide = studio_cell_size(Some(LayoutRect { x: 0.0, y: 0.0, width: 920.0, height: 560.0 }));
     let phone = studio_cell_size(Some(LayoutRect { x: 0.0, y: 0.0, width: 390.0, height: 844.0 }));
-    assert!(wide >= 190.0 && wide <= 210.0);
-    assert!(phone >= 146.0 && phone <= 184.0);
+    assert!((190.0..=210.0).contains(&wide));
+    assert!((146.0..=184.0).contains(&phone));
     assert_eq!(
         lerp_color(ColorRgba::rgb(0, 0, 0), ColorRgba::rgb(100, 200, 50), 0.5),
         ColorRgba::rgb(50, 100, 25)
@@ -201,7 +249,11 @@ fn preview_and_view_mount_all_six_controls_with_accessible_roles_and_shaders() {
         .count();
     assert_eq!(prev_shaders, 6, "preview card must mount all 6 tactile shaders");
 
-    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, view);
+    let values = MotionValues::new();
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        provide_motion_values(values);
+        view()
+    });
     surface.reconcile(FrameId(1));
     let store = surface.store();
 
@@ -211,19 +263,18 @@ fn preview_and_view_mount_all_six_controls_with_accessible_roles_and_shaders() {
         .count();
     assert_eq!(live_shaders, 6, "live studio showcase must mount all 6 tactile shaders");
 
-    // Stage enables vertical scrolling so landscape phones and narrow split-views never clip.
     let stage_node = find_by_test_id(&surface, "tactile-controls-stage");
-    let stage_vis = store.try_row::<Visual>(stage_node).expect("stage visual");
-    assert_eq!(stage_vis.overflow_y(), Overflow::Auto);
+    assert_eq!(
+        store.try_row::<Visual>(stage_node).map(|r| r.overflow_y()),
+        Some(Overflow::Auto)
+    );
 
-    // Accent picker container exposes WAI-ARIA RadioGroup role.
     let accent_group = find_by_test_id(&surface, "tactile-accent-group");
-    let accent_a11y = store
-        .try_row::<Accessibility>(accent_group)
-        .expect("accent group a11y");
-    assert_eq!(accent_a11y.role(), Some(AriaRole::RadioGroup));
+    assert_eq!(
+        store.try_row::<Accessibility>(accent_group).and_then(|r| r.role()),
+        Some(AriaRole::RadioGroup)
+    );
 
-    // Verify canonical ARIA roles and initial accessible values across all 6 controls.
     let clock = find_by_test_id(&surface, "tactile-analog-clock");
     let knob = find_by_test_id(&surface, "tactile-knurled-knob");
     let fader = find_by_test_id(&surface, "tactile-mixer-fader");
@@ -231,58 +282,73 @@ fn preview_and_view_mount_all_six_controls_with_accessible_roles_and_shaders() {
     let toggle = find_by_test_id(&surface, "tactile-mechanical-toggle");
     let pill = find_by_test_id(&surface, "tactile-pill-switch");
 
-    let clock_a11y = store.try_row::<Accessibility>(clock).expect("clock a11y");
-    assert_eq!(clock_a11y.role(), Some(AriaRole::Slider));
-    assert_eq!(clock_a11y.value_text(), "10:09:30");
-    assert_eq!(
-        clock_a11y.hint(),
-        "Drag bezel or use arrow keys to adjust clock"
-    );
-    assert_eq!(clock_a11y.value_min(), Some(0.0));
-    assert_eq!(clock_a11y.value_max(), Some(43_200.0));
-    assert_eq!(clock_a11y.value_now(), Some(INITIAL_CLOCK_SECONDS));
+    let clock_a11y = store.try_row::<Accessibility>(clock);
+    assert!(clock_a11y.is_some(), "missing clock a11y");
+    if let Some(a) = clock_a11y {
+        assert_eq!(a.role(), Some(AriaRole::Slider));
+        assert_eq!(a.value_text(), "10:09:30");
+        assert_eq!(a.hint(), "Drag bezel or use arrow keys to adjust clock");
+        assert_eq!(a.value_min(), Some(0.0));
+        assert_eq!(a.value_max(), Some(43_200.0));
+        assert_eq!(a.value_now(), Some(INITIAL_CLOCK_SECONDS));
+    }
 
-    let knob_a11y = store.try_row::<Accessibility>(knob).expect("knob a11y");
-    assert_eq!(knob_a11y.role(), Some(AriaRole::Slider));
-    assert_eq!(knob_a11y.value_now(), Some(72.0));
-    assert_eq!(knob_a11y.value_text(), "72%");
+    let knob_a11y = store.try_row::<Accessibility>(knob);
+    assert!(knob_a11y.is_some(), "missing knob a11y");
+    if let Some(a) = knob_a11y {
+        assert_eq!(a.role(), Some(AriaRole::Slider));
+        assert_eq!(a.value_now(), Some(72.0));
+        assert_eq!(a.value_text(), "72%");
+    }
 
-    let fader_a11y = store.try_row::<Accessibility>(fader).expect("fader a11y");
-    assert_eq!(fader_a11y.role(), Some(AriaRole::Slider));
-    assert_eq!(fader_a11y.value_now(), Some(78.0));
-    assert_eq!(fader_a11y.value_text(), "78%");
+    let fader_a11y = store.try_row::<Accessibility>(fader);
+    assert!(fader_a11y.is_some(), "missing fader a11y");
+    if let Some(a) = fader_a11y {
+        assert_eq!(a.role(), Some(AriaRole::Slider));
+        assert_eq!(a.value_now(), Some(78.0));
+        assert_eq!(a.value_text(), "78%");
+    }
 
-    let thermo_a11y = store.try_row::<Accessibility>(thermo).expect("thermo a11y");
-    assert_eq!(thermo_a11y.role(), Some(AriaRole::Slider));
-    assert_eq!(thermo_a11y.value_now(), Some(24.0));
-    assert_eq!(thermo_a11y.value_text(), "24°");
+    let thermo_a11y = store.try_row::<Accessibility>(thermo);
+    assert!(thermo_a11y.is_some(), "missing thermo a11y");
+    if let Some(a) = thermo_a11y {
+        assert_eq!(a.role(), Some(AriaRole::Slider));
+        assert_eq!(a.value_now(), Some(24.0));
+        assert_eq!(a.value_text(), "24°");
+    }
 
-    let toggle_a11y = store.try_row::<Accessibility>(toggle).expect("toggle a11y");
-    assert_eq!(toggle_a11y.role(), Some(AriaRole::Switch));
-    assert_eq!(toggle_a11y.checked(), Some(AriaTriState::True));
+    let toggle_a11y = store.try_row::<Accessibility>(toggle);
+    assert!(toggle_a11y.is_some(), "missing toggle a11y");
+    if let Some(a) = toggle_a11y {
+        assert_eq!(a.role(), Some(AriaRole::Switch));
+        assert_eq!(a.checked(), Some(AriaTriState::True));
+    }
     assert_eq!(
         node_haptic_for(store, toggle, HapticTrigger::PressActivate),
-        None,
-        "MechanicalToggle must fire toggle haptics inside commit_checked, not PressActivate"
+        None
     );
 
-    let pill_a11y = store.try_row::<Accessibility>(pill).expect("pill a11y");
-    assert_eq!(pill_a11y.role(), Some(AriaRole::Switch));
-    assert_eq!(pill_a11y.checked(), Some(AriaTriState::True));
+    let pill_a11y = store.try_row::<Accessibility>(pill);
+    assert!(pill_a11y.is_some(), "missing pill a11y");
+    if let Some(a) = pill_a11y {
+        assert_eq!(a.role(), Some(AriaRole::Switch));
+        assert_eq!(a.checked(), Some(AriaTriState::True));
+    }
     assert_eq!(
         node_haptic_for(store, pill, HapticTrigger::PressActivate),
-        None,
-        "PillSwitch must fire toggle haptics inside commit_checked, not PressActivate"
+        None
     );
 }
 
 #[test]
 fn interactive_keyboard_pointer_drag_haptics_and_stage_controls_work() {
     register_core_tables();
+    let values = MotionValues::new();
     let haptics = Arc::new(MemoryHaptics::new());
     let haptics_for_mount = Arc::clone(&haptics);
 
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        provide_motion_values(values);
         provide_context(Arc::new(HapticsService::new(Arc::clone(&haptics_for_mount))));
         view()
     });
@@ -298,18 +364,25 @@ fn interactive_keyboard_pointer_drag_haptics_and_stage_controls_work() {
     // 1. Keyboard stepping on knob, thermostat, fader, and clock.
     dispatch_key(&mut surface, knob, "ArrowUp", 2);
     assert_eq!(
-        surface.store().try_row::<Accessibility>(knob).expect("knob").value_now(),
+        surface.store().try_row::<Accessibility>(knob).and_then(|r| r.value_now()),
         Some(73.0)
     );
+    let knob_val = read_effective_shader_float(&surface, values, "tactile-knurled-knob-shader", "uValue");
+    assert!((knob_val - 0.73).abs() < 0.015, "knob uValue param must update to ~0.73, got {knob_val}");
 
     dispatch_key(&mut surface, thermo, "ArrowUp", 3);
-    let t_row = surface.store().try_row::<Accessibility>(thermo).expect("thermo");
-    assert_eq!(t_row.value_now(), Some(25.0));
-    assert_eq!(t_row.value_text(), "25°");
+    assert_eq!(
+        surface.store().try_row::<Accessibility>(thermo).and_then(|r| r.value_now()),
+        Some(25.0)
+    );
+    assert_eq!(
+        surface.store().try_row::<Accessibility>(thermo).map(|r| r.value_text()),
+        Some("25°")
+    );
 
     dispatch_key(&mut surface, fader, "Home", 4);
     assert_eq!(
-        surface.store().try_row::<Accessibility>(fader).expect("fader").value_now(),
+        surface.store().try_row::<Accessibility>(fader).and_then(|r| r.value_now()),
         Some(0.0)
     );
     assert!(
@@ -319,8 +392,8 @@ fn interactive_keyboard_pointer_drag_haptics_and_stage_controls_work() {
 
     dispatch_key(&mut surface, clock, "ArrowRight", 5);
     assert_eq!(
-        surface.store().try_row::<Accessibility>(clock).expect("clock").value_text(),
-        "10:10:30",
+        surface.store().try_row::<Accessibility>(clock).map(|r| r.value_text()),
+        Some("10:10:30"),
         "ArrowRight on AnalogClock must advance value_text by +1 minute"
     );
 
@@ -328,7 +401,7 @@ fn interactive_keyboard_pointer_drag_haptics_and_stage_controls_work() {
     let before_toggle = haptics.log().len();
     dispatch_press(&mut surface, toggle, 6);
     assert_eq!(
-        surface.store().try_row::<Accessibility>(toggle).expect("toggle").checked(),
+        surface.store().try_row::<Accessibility>(toggle).and_then(|r| r.checked()),
         Some(AriaTriState::False)
     );
     assert_eq!(
@@ -341,17 +414,14 @@ fn interactive_keyboard_pointer_drag_haptics_and_stage_controls_work() {
     let before_drag = haptics.log().len();
     drag_horizontal(&mut surface, pill, 100, 140.0, 30.0, 7);
     assert_eq!(
-        surface.store().try_row::<Accessibility>(pill).expect("pill").checked(),
-        Some(AriaTriState::False),
-        "dragging PillSwitch left must commit OFF"
+        surface.store().try_row::<Accessibility>(pill).and_then(|r| r.checked()),
+        Some(AriaTriState::False)
     );
 
-    // Synthetic Press arriving 12 ms after PointerUp (148 ms -> 160 ms) is suppressed.
     dispatch_press_at(&mut surface, pill, 160, 8);
     assert_eq!(
-        surface.store().try_row::<Accessibility>(pill).expect("pill").checked(),
-        Some(AriaTriState::False),
-        "synthetic Press after drag commit must not double-toggle switch"
+        surface.store().try_row::<Accessibility>(pill).and_then(|r| r.checked()),
+        Some(AriaTriState::False)
     );
     let drag_slice = haptics.log();
     let drag_events = &drag_slice[before_drag..];
@@ -360,48 +430,39 @@ fn interactive_keyboard_pointer_drag_haptics_and_stage_controls_work() {
             .iter()
             .filter(|h| **h == RecordedHaptic::Interaction(InteractionHaptic::ToggleOff))
             .count(),
-        1,
-        "drag+synthetic Press must fire exactly one ToggleOff haptic, got {drag_events:?}"
+        1
     );
     assert_eq!(
         drag_events
             .iter()
             .filter(|h| **h == RecordedHaptic::Interaction(InteractionHaptic::ToggleOn))
             .count(),
-        0,
-        "drag+synthetic Press must never fire an opposite ToggleOn haptic, got {drag_events:?}"
+        0
     );
 
-    // Dragging back ON with NO immediate synthetic Press (simulating release outside control):
-    // a genuine Press arriving > 120 ms later (248 ms -> 450 ms) must NOT stay suppressed.
+    // Stale post-drag suppression expires so a later genuine Press toggles cleanly.
     drag_horizontal(&mut surface, pill, 200, 30.0, 140.0, 9);
     assert_eq!(
-        surface.store().try_row::<Accessibility>(pill).expect("pill").checked(),
+        surface.store().try_row::<Accessibility>(pill).and_then(|r| r.checked()),
         Some(AriaTriState::True)
     );
     dispatch_press_at(&mut surface, pill, 450, 10);
     assert_eq!(
-        surface.store().try_row::<Accessibility>(pill).expect("pill").checked(),
-        Some(AriaTriState::False),
-        "stale post-drag suppression must expire so a later genuine Press toggles cleanly"
+        surface.store().try_row::<Accessibility>(pill).and_then(|r| r.checked()),
+        Some(AriaTriState::False)
     );
 
-    // 4. TactileStage bar: starts in 3D view; toggle Flat, dark studio, and cobalt accent, then back to 3D!
+    // 4. TactileStage bar: starts in 3D view; toggle Flat, dark studio, and cobalt accent, then back to 3D.
     let btn_flat = find_by_test_id(&surface, "tactile-angle-flat");
     let btn_3d = find_by_test_id(&surface, "tactile-angle-3d");
     let btn_dark = find_by_test_id(&surface, "tactile-studio-dark");
     let btn_cobalt = find_by_test_id(&surface, "tactile-accent-cobalt");
     assert_eq!(
-        surface.store().try_row::<Accessibility>(btn_3d).expect("3d tab").selected(),
-        Some(AriaTriState::True),
-        "studio showcase should default to angled 3D perspective"
+        surface.store().try_row::<Accessibility>(btn_3d).and_then(|r| r.selected()),
+        Some(AriaTriState::True)
     );
     assert!(
-        matches!(
-            read_shader_uniform(&surface, "tactile-knurled-knob-shader", "uTilt"),
-            ShaderUniformValue::Float(tilt) if tilt > 0.95
-        ),
-        "initial uTilt must start at ~1.0 in 3D mode"
+        read_effective_shader_float(&surface, values, "tactile-knurled-knob-shader", "uTilt") > 0.95
     );
 
     dispatch_press(&mut surface, btn_flat, 11);
@@ -409,58 +470,46 @@ fn interactive_keyboard_pointer_drag_haptics_and_stage_controls_work() {
     dispatch_press(&mut surface, btn_cobalt, 13);
 
     assert_eq!(
-        surface.store().try_row::<Accessibility>(btn_flat).expect("flat tab").selected(),
+        surface.store().try_row::<Accessibility>(btn_flat).and_then(|r| r.selected()),
         Some(AriaTriState::True)
     );
     assert_eq!(
-        surface.store().try_row::<Accessibility>(btn_dark).expect("dark tab").selected(),
+        surface.store().try_row::<Accessibility>(btn_dark).and_then(|r| r.selected()),
         Some(AriaTriState::True)
     );
     assert_eq!(
-        surface.store().try_row::<Accessibility>(btn_cobalt).expect("cobalt radio").checked(),
+        surface.store().try_row::<Accessibility>(btn_cobalt).and_then(|r| r.checked()),
         Some(AriaTriState::True)
     );
 
-    // Step animation frames so studio springs settle to Flat / Dark / Cobalt.
-    let mut now_ms = 500u64;
-    for frame in 14..114u64 {
-        let _ = surface.tick(now_ms);
-        surface.reconcile(FrameId(frame));
-        now_ms += 16;
+    // Step MotionValues so studio springs settle to Flat / Dark / Cobalt with zero store commits.
+    for _ in 0..120 {
+        let _ = values.tick(1.0 / 60.0);
     }
 
+    let tilt_flat =
+        read_effective_shader_float(&surface, values, "tactile-knurled-knob-shader", "uTilt");
+    assert!(tilt_flat < 0.08, "uTilt must animate to ~0.0 in Flat mode, got {tilt_flat}");
+    let dark_val =
+        read_effective_shader_float(&surface, values, "tactile-knurled-knob-shader", "uDark");
+    assert!(dark_val > 0.9, "uDark must animate to ~1.0 in Dark mode, got {dark_val}");
+    let accent =
+        read_effective_shader_vec4(&surface, values, "tactile-knurled-knob-shader", "uAccent");
+    let cobalt = TACTILE_ACCENTS[2].color;
     assert!(
-        matches!(
-            read_shader_uniform(&surface, "tactile-knurled-knob-shader", "uTilt"),
-            ShaderUniformValue::Float(tilt) if tilt < 0.08
-        ),
-        "uTilt must animate to ~0.0 in Flat mode"
-    );
-    assert!(
-        matches!(
-            read_shader_uniform(&surface, "tactile-knurled-knob-shader", "uDark"),
-            ShaderUniformValue::Float(dark) if dark > 0.9
-        ),
-        "uDark must animate to ~1.0 in Dark mode"
-    );
-    assert_eq!(
-        read_shader_uniform(&surface, "tactile-knurled-knob-shader", "uAccent"),
-        ShaderUniformValue::Color(TACTILE_ACCENTS[2].color),
-        "uAccent must settle to Cobalt"
+        (accent[0] - f32::from(cobalt.r) / 255.0).abs() < 0.02
+            && (accent[1] - f32::from(cobalt.g) / 255.0).abs() < 0.02
+            && (accent[2] - f32::from(cobalt.b) / 255.0).abs() < 0.02
+            && (accent[3] - 1.0).abs() < 0.02,
+        "uAccent must settle to Cobalt, got {accent:?}"
     );
 
     // Toggle back to 3D and verify spring returns to ~1.0.
-    dispatch_press(&mut surface, btn_3d, 115);
-    for frame in 116..216u64 {
-        let _ = surface.tick(now_ms);
-        surface.reconcile(FrameId(frame));
-        now_ms += 16;
+    dispatch_press(&mut surface, btn_3d, 14);
+    for _ in 0..120 {
+        let _ = values.tick(1.0 / 60.0);
     }
-    assert!(
-        matches!(
-            read_shader_uniform(&surface, "tactile-knurled-knob-shader", "uTilt"),
-            ShaderUniformValue::Float(tilt) if tilt > 0.9
-        ),
-        "uTilt must animate back to ~1.0 in 3D mode"
-    );
+    let tilt_3d =
+        read_effective_shader_float(&surface, values, "tactile-knurled-knob-shader", "uTilt");
+    assert!(tilt_3d > 0.9, "uTilt must animate back to ~1.0 in 3D mode, got {tilt_3d}");
 }

@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntConsumer;
@@ -46,8 +47,10 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
         ShaderSource.View source;
         int uniformsResourceId;
         long uniformsBoundPass;
+        long overridesBoundPass;
         byte[] uniformsBytes;
         ShaderUniforms.View uniforms;
+        ShaderUniforms.ParamOverrideOverlay paramOverrides = ShaderUniforms.ParamOverrideOverlay.EMPTY;
         final ShaderAnimClock animClock = new ShaderAnimClock();
     }
 
@@ -56,6 +59,7 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
     private final boolean liveTickerEnabled;
     private final Map<Integer, List<Integer>> byUniformsResource = new HashMap<>();
     private final HashSet<Integer> liveNodes = new HashSet<>();
+    private final HashSet<Integer> overriddenNodes = new HashSet<>();
     private final ResourcePaintTableCache<Entry> cache = new ResourcePaintTableCache<>(Entry::new, this::bindRow);
     private final ShaderPainter painter = new ShaderPainter();
     private final Runnable frameTickRunnable = this::onFrameTick;
@@ -139,6 +143,7 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
         cache.clear();
         byUniformsResource.clear();
         liveNodes.clear();
+        overriddenNodes.clear();
         cancelFrameTick();
         lastInvalidate = null;
         runtimeCache.clear();
@@ -166,6 +171,7 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
             if (fullSync) {
                 byUniformsResource.clear();
                 liveNodes.clear();
+                overriddenNodes.clear();
                 inFullSync = true;
                 try {
                     cache.prepareBatch(scene, table, host, true, invalidateNode);
@@ -179,12 +185,14 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
             for (int k = 0; k < scene.removedCount(); k++) {
                 final int id = scene.removedId(k);
                 liveNodes.remove(id);
+                overriddenNodes.remove(id);
                 final Entry e = cache.get(id);
                 if (e != null) indexUniforms(e, id, 0);
             }
             for (int k = 0; k < table.detachedCount(); k++) {
                 final int id = table.detachedOwner(k);
                 liveNodes.remove(id);
+                overriddenNodes.remove(id);
                 final Entry e = cache.get(id);
                 if (e != null) indexUniforms(e, id, 0);
             }
@@ -200,21 +208,52 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
                     if (u >= users.size()) continue;
                     final int nodeId = users.get(u);
                     final Entry entry = cache.get(nodeId);
-                    if (entry == null) {
-                        users.remove(u);
-                        continue;
-                    }
+                    if (entry == null) { users.remove(u); continue; }
                     if (entry.uniformsBoundPass == uniformsPass) continue;
                     entry.uniformsBoundPass = uniformsPass;
-                    if (reloadUniforms(entry, resId, host)) {
-                        invalidateNode.accept(nodeId);
-                    }
+                    if (reloadUniforms(entry, resId, host)) invalidateNode.accept(nodeId);
                 }
                 if (users.isEmpty()) byUniformsResource.remove(resId);
             }
+            syncParamOverrides(scene, invalidateNode);
             syncTicker();
         } finally {
             activeVisualTable = null;
+        }
+    }
+
+    private void syncParamOverrides(SceneReader scene, IntConsumer invalidateNode) {
+        final int ovCount = scene.paramOverrideCount();
+        for (int i = 0; i < ovCount; ) {
+            final int nodeId = scene.paramOverrideNodeId(i);
+            int end = i + 1;
+            while (end < ovCount && scene.paramOverrideNodeId(end) == nodeId) end++;
+            final Entry entry = cache.get(nodeId);
+            if (entry != null && entry.overridesBoundPass != uniformsPass) {
+                entry.overridesBoundPass = uniformsPass;
+                final ShaderUniforms.ParamOverrideOverlay next =
+                        ShaderUniforms.ParamOverrideOverlay.copyFromRange(scene, i, end, entry.paramOverrides);
+                if (next != entry.paramOverrides) {
+                    entry.paramOverrides = next;
+                    overriddenNodes.add(nodeId);
+                    invalidateNode.accept(nodeId);
+                }
+            }
+            i = end;
+        }
+        if (overriddenNodes.isEmpty()) return;
+        final Iterator<Integer> it = overriddenNodes.iterator();
+        while (it.hasNext()) {
+            final int nodeId = it.next();
+            final Entry entry = cache.get(nodeId);
+            if (entry == null) { it.remove(); continue; }
+            if (entry.overridesBoundPass == uniformsPass) continue;
+            entry.overridesBoundPass = uniformsPass;
+            if (!entry.paramOverrides.isEmpty()) {
+                entry.paramOverrides = ShaderUniforms.ParamOverrideOverlay.EMPTY;
+                it.remove();
+                invalidateNode.accept(nodeId);
+            }
         }
     }
 
@@ -274,10 +313,16 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
         indexUniforms(entry, nodeId, uniformsId);
         if (uniformsIdChanged || force || (uniformsId != 0 && scene.isResourceDirty(uniformsId))) {
             entry.uniformsBoundPass = uniformsPass;
-            if (reloadUniforms(entry, uniformsId, host)) {
-                changed = true;
-            }
+            if (reloadUniforms(entry, uniformsId, host)) changed = true;
         }
+        entry.overridesBoundPass = uniformsPass;
+        final ShaderUniforms.ParamOverrideOverlay nextOv =
+                ShaderUniforms.ParamOverrideOverlay.copyFrom(scene, nodeId, entry.paramOverrides);
+        if (nextOv != entry.paramOverrides) {
+            entry.paramOverrides = nextOv;
+            changed = true;
+        }
+        if (nextOv.isEmpty()) overriddenNodes.remove(nodeId); else overriddenNodes.add(nodeId);
         return changed;
     }
 
@@ -379,7 +424,7 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
         final Entry entry = cache.get(nodeId);
         if (entry == null || widthPx <= 0 || heightPx <= 0) return;
         painter.paint(
-                canvas, runtimeCache, entry.preset, entry.source, entry.uniforms,
+                canvas, runtimeCache, entry.preset, entry.source, entry.uniforms, entry.paramOverrides,
                 entry.animClock.resolveTimeS(entry.shaderFlags, nowUptimeMillis.getAsLong()), entry.shaderFlags,
                 entry.borderRadiusDp, entry.continuousCorners, widthPx, heightPx, density);
     }

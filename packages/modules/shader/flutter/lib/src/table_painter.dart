@@ -360,6 +360,7 @@ final class NvShaderTablePainter extends NvTablePainter {
     required double timeS,
     required double scale,
     required NvShaderUniformsView? uniforms,
+    NvShaderParamOverrides? overrides,
   }) {
     if (bindingEntry != null) {
       bindingEntry.packUniformFloats(
@@ -368,6 +369,7 @@ final class NvShaderTablePainter extends NvTablePainter {
         timeS: timeS,
         scale: scale,
         uniforms: uniforms,
+        overrides: overrides,
       );
     } else {
       setFloat(0, size.width);
@@ -400,6 +402,7 @@ final class NvShaderTablePainter extends NvTablePainter {
 
     final uniforms = _decodeUniforms(resources, versions, uniformsId);
     final source = _decodeSource(resources, versions, sourceId);
+    final overrides = NvShaderParamOverrides.fromScene(ctx.tree.s, nodeId);
     final clipToBounds = NvShaderFlags.isClipToBounds(flags);
 
     final canvas = ctx.canvas;
@@ -409,8 +412,7 @@ final class NvShaderTablePainter extends NvTablePainter {
         final clampedRadius = radius.clamp(0.0, (rect.width < rect.height ? rect.width : rect.height) * 0.5);
         final visual = ctx.tree.s.findTable(VisualTable.key);
         final vr = visual == null ? -1 : ctx.tree.s.rowOf(visual, index);
-        final continuous = vr >= 0 &&
-            visual!.enumValue(vr, VisualTable.cornerCurve) == NvCornerCurve.continuous;
+        final continuous = vr >= 0 && visual!.enumValue(vr, VisualTable.cornerCurve) == NvCornerCurve.continuous;
         if (continuous) {
           canvas.clipPath(nvBoxPath(rect, clampedRadius, true));
         } else {
@@ -432,16 +434,7 @@ final class NvShaderTablePainter extends NvTablePainter {
       );
       if (program != null) {
         _paintFragmentProgram(
-          canvas,
-          rect,
-          nodeId,
-          program,
-          bindingEntry,
-          preset,
-          timeS,
-          effectiveDpr,
-          uniforms,
-          source,
+          canvas, rect, nodeId, program, bindingEntry, preset, timeS, effectiveDpr, uniforms, overrides, source,
         );
         return;
       }
@@ -451,33 +444,26 @@ final class NvShaderTablePainter extends NvTablePainter {
       final uniformVersion = (uniformsId == 0 || versions == null) ? 0 : versions.versionOf(uniformsId);
       final quantizedTime = quantizeTime(timeS);
       final renderTimeS = dequantizeTime(quantizedTime);
-      final sourceHash = source?.contentHash ?? const Key64(0, 0);
+      final sourceHash = NvShaderParamOverrides.mixHash(source?.contentHash ?? const Key64(0, 0), overrides.contentHash);
       final quantizedScale = quantizeScale(effectiveDpr);
       final imgKey = (preset, uniformVersion, quantizedTime, w, h, sourceHash, quantizedScale);
       final img = imageCache.resolveOrRequest(
         imgKey,
         timeS: renderTimeS,
         uniforms: uniforms,
+        overrides: overrides,
         onReady: _notifyReady,
       );
       if (img != null) {
-        _paint
-          ..shader = null
-          ..color = const Color(0xFFFFFFFF);
-        final srcRect = Rect.fromLTWH(0.0, 0.0, img.width.toDouble(), img.height.toDouble());
-        canvas.drawImageRect(img, srcRect, rect, _paint);
+        _paint..shader = null..color = const Color(0xFFFFFFFF);
+        canvas.drawImageRect(img, Rect.fromLTWH(0.0, 0.0, img.width.toDouble(), img.height.toDouble()), rect, _paint);
       } else {
-        // Immediate solid center-sample fallback while the async ui.Image decode settles.
-        final px = evalShaderPresetRgba(preset, 0.5, 0.5, renderTimeS, uniforms);
-        _paint
-          ..shader = null
-          ..color = Color.fromARGB(px.$4, px.$1, px.$2, px.$3);
+        final px = evalShaderPresetRgba(preset, 0.5, 0.5, renderTimeS, uniforms, overrides);
+        _paint..shader = null..color = Color.fromARGB(px.$4, px.$1, px.$2, px.$3);
         canvas.drawRect(rect, _paint);
       }
     } finally {
-      if (clipToBounds) {
-        canvas.restore();
-      }
+      if (clipToBounds) canvas.restore();
     }
   }
 
@@ -510,6 +496,7 @@ final class NvShaderTablePainter extends NvTablePainter {
     double timeS,
     double scale,
     NvShaderUniformsView? uniforms,
+    NvShaderParamOverrides overrides,
     NvShaderSourceView? source,
   ) {
     final shader = _acquireFragmentShader(program, nodeId);
@@ -524,6 +511,7 @@ final class NvShaderTablePainter extends NvTablePainter {
         timeS: timeS,
         scale: scale,
         uniforms: uniforms,
+        overrides: overrides,
       );
     }
     // Translate to `(rect.left, rect.top)` and draw at `Offset.zero & rect.size` with white paint

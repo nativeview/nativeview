@@ -64,6 +64,7 @@ final class NvShaderImageCache {
     NvShaderImageKey key, {
     required double timeS,
     NvShaderUniformsView? uniforms,
+    NvShaderParamOverrides? overrides,
     VoidCallback? onReady,
   }) {
     if (_disposed) return null;
@@ -84,7 +85,7 @@ final class NvShaderImageCache {
     if (_inFlight.length >= maxInFlightRenders) {
       return null;
     }
-    final future = renderAndCache(key, timeS: timeS, uniforms: uniforms);
+    final future = renderAndCache(key, timeS: timeS, uniforms: uniforms, overrides: overrides);
     if (onReady != null) {
       future.then((ui.Image? img) {
         if (img != null && !_disposed && identical(_entries[key], img)) {
@@ -95,12 +96,11 @@ final class NvShaderImageCache {
     return null;
   }
 
-  /// Renders [key] into RGBA pixels using [renderShaderPresetRgba], decodes it into a [ui.Image],
-  /// inserts it into the LRU cache, and returns the image (or `null` if disposed/invalidated).
   Future<ui.Image?> renderAndCache(
     NvShaderImageKey key, {
     required double timeS,
     NvShaderUniformsView? uniforms,
+    NvShaderParamOverrides? overrides,
   }) {
     if (_disposed) return Future<ui.Image?>.value(null);
     final cached = getCached(key);
@@ -109,7 +109,7 @@ final class NvShaderImageCache {
     if (existing != null) return existing.future;
 
     final (preset, _, _, width, height, _, _) = key;
-    final pixels = renderShaderPresetRgba(preset, width, height, timeS, uniforms: uniforms);
+    final pixels = renderShaderPresetRgba(preset, width, height, timeS, uniforms: uniforms, overrides: overrides);
     if (pixels == null) {
       return Future<ui.Image?>.value(null);
     }

@@ -86,10 +86,7 @@ CGImageRef rasterize_cpu_cgimage(const nv::shader_cxx::ShaderPaintState::Entry &
   NSMutableData *pixels = [NSMutableData dataWithLength:total_bytes];
   if (pixels == nil) return nullptr;
   auto *dst = static_cast<uint8_t *>(pixels.mutableBytes);
-  const nv::shader_cxx::ShaderUniformsView *uniforms =
-      entry.uniforms_view ? &*entry.uniforms_view : nullptr;
-  if (!nv::shader_cxx::render_preset_rgba_strided(entry.row.preset, w, h, time_s, uniforms, dst,
-                                                  row_bytes)) {
+  if (!nv::shader_cxx::render_preset_rgba_strided(entry.row.preset, w, h, time_s, entry.effective_uniforms(), dst, row_bytes)) {
     return nullptr;
   }
   return make_cgimage_from_rgba(pixels, w, h, row_bytes);
@@ -147,7 +144,7 @@ class AppleShaderPaintComponent final : public nv::apple::PaintComponent {
     const float raw_time_s = entry->resolved_time_s(nv::host::steady_now_ms());
     const int64_t qtime = nv::shader_cxx::quantize_time_s(raw_time_s);
     const nv::shader_cxx::ShaderSurfaceKey key{
-        static_cast<uint8_t>(entry->row.preset), entry->uniforms_hash, qtime, rw, rh,
+        static_cast<uint8_t>(entry->row.preset), entry->effective_uniforms_hash, qtime, rw, rh,
         entry->source_hash, nv::shader_cxx::quantize_scale(effective_scale)};
 
     CGImageRef retained = nullptr;
@@ -164,8 +161,7 @@ class AppleShaderPaintComponent final : public nv::apple::PaintComponent {
         if (!entry->source_view.has_value()) return;
         const auto msl = entry->source_view->msl();
         if (!msl.has_value() || msl->empty()) return;
-        const auto *u = entry->uniforms_view ? &*entry->uniforms_view : nullptr;
-        const auto [status, img] = metal_.render_custom(entry->source_hash, *msl, rw, rh, t_s, effective_scale, u);
+        const auto [status, img] = metal_.render_custom(entry->source_hash, *msl, rw, rh, t_s, effective_scale, entry->effective_uniforms());
         if (status != MetalStatus::Rendered || img == nullptr) return;
         rendered = img;
       } else {

@@ -60,19 +60,19 @@ public enum NvShaderCpuReference {
     }
 
     @inline(__always)
-    private static func rgbOr(_ uniforms: NvShaderUniformsView?, _ key: Key64, _ def: Rgba) -> SIMD3<Float> {
-        let c = uniforms?.rgba(for: key, default: def) ?? NvShaderUniformValue.colorToFloat4(def)
+    private static func rgbOr(_ uniforms: NvShaderUniformsView?, _ ov: NvShaderParamOverrides, _ key: Key64, _ def: Rgba) -> SIMD3<Float> {
+        let c = ov.lookup(key: key)?.asRgbaFloat4 ?? uniforms?.rgba(for: key, default: def) ?? NvShaderUniformValue.colorToFloat4(def)
         return SIMD3<Float>(c.x, c.y, c.z)
     }
 
     @inline(__always)
-    private static func floatOr(_ uniforms: NvShaderUniformsView?, _ key: Key64, _ def: Float) -> Float {
-        uniforms?.float(for: key, default: def) ?? def
+    private static func floatOr(_ uniforms: NvShaderUniformsView?, _ ov: NvShaderParamOverrides, _ key: Key64, _ def: Float) -> Float {
+        ov.lookup(key: key)?.asFloat ?? uniforms?.float(for: key, default: def) ?? def
     }
 
     @inline(__always)
-    private static func vec2Or(_ uniforms: NvShaderUniformsView?, _ key: Key64, _ def: SIMD2<Float>) -> SIMD2<Float> {
-        uniforms?.vec2(for: key, default: def) ?? def
+    private static func vec2Or(_ uniforms: NvShaderUniformsView?, _ ov: NvShaderParamOverrides, _ key: Key64, _ def: SIMD2<Float>) -> SIMD2<Float> {
+        ov.lookup(key: key)?.asVec2 ?? uniforms?.vec2(for: key, default: def) ?? def
     }
 
     /// Evaluates `preset` at normalized top-left `(u, v)` and `timeS`, returning sRGB RGBA8.
@@ -82,50 +82,33 @@ public enum NvShaderCpuReference {
         u rawU: Float,
         v rawV: Float,
         timeS rawTime: Float,
-        uniforms: NvShaderUniformsView? = nil
+        uniforms: NvShaderUniformsView? = nil,
+        paramOverrides: NvShaderParamOverrides = .empty
     ) -> (UInt8, UInt8, UInt8, UInt8) {
-        let u = NvShaderUniformValue.sanitizeFloat(rawU)
-        let v = NvShaderUniformValue.sanitizeFloat(rawV)
-        let time = NvShaderUniformValue.sanitizeFloat(rawTime)
-
+        let u = NvShaderUniformValue.sanitizeFloat(rawU), v = NvShaderUniformValue.sanitizeFloat(rawV)
+        let time = NvShaderUniformValue.sanitizeFloat(rawTime), ov = paramOverrides
         let rgb: SIMD3<Float>
         switch preset {
         case .custom:
             return (15, 23, 42, 255)
         case .meshGradient:
-            let ca = rgbOr(uniforms, uColorA, defaultMeshA)
-            let cb = rgbOr(uniforms, uColorB, defaultMeshB)
-            let cc = rgbOr(uniforms, uColorC, defaultMeshC)
-            let cd = rgbOr(uniforms, uColorD, defaultMeshD)
-            let speed = floatOr(uniforms, uSpeed, 1.0)
-            rgb = evalMesh(u: u, v: v, t: time * speed, ca: ca, cb: cb, cc: cc, cd: cd)
+            let ca = rgbOr(uniforms, ov, uColorA, defaultMeshA), cb = rgbOr(uniforms, ov, uColorB, defaultMeshB)
+            let cc = rgbOr(uniforms, ov, uColorC, defaultMeshC), cd = rgbOr(uniforms, ov, uColorD, defaultMeshD)
+            rgb = evalMesh(u: u, v: v, t: time * floatOr(uniforms, ov, uSpeed, 1.0), ca: ca, cb: cb, cc: cc, cd: cd)
         case .auroraGlow:
-            let primary = rgbOr(uniforms, uPrimary, defaultAuroraPrimary)
-            let secondary = rgbOr(uniforms, uSecondary, defaultAuroraSecondary)
-            let bg = rgbOr(uniforms, uBackground, defaultAuroraBg)
-            let intensity = min(max(floatOr(uniforms, uIntensity, 0.85), 0), 2.0)
-            let speed = floatOr(uniforms, uSpeed, 1.0)
-            rgb = evalAurora(u: u, v: v, t: time * speed, primary: primary, secondary: secondary, bg: bg, intensity: intensity)
+            let primary = rgbOr(uniforms, ov, uPrimary, defaultAuroraPrimary), secondary = rgbOr(uniforms, ov, uSecondary, defaultAuroraSecondary)
+            let bg = rgbOr(uniforms, ov, uBackground, defaultAuroraBg), intensity = min(max(floatOr(uniforms, ov, uIntensity, 0.85), 0), 2.0)
+            rgb = evalAurora(u: u, v: v, t: time * floatOr(uniforms, ov, uSpeed, 1.0), primary: primary, secondary: secondary, bg: bg, intensity: intensity)
         case .rippleWave:
-            let ca = rgbOr(uniforms, uColorA, defaultRippleA)
-            let cb = rgbOr(uniforms, uColorB, defaultRippleB)
-            let center = vec2Or(uniforms, uCenter, SIMD2<Float>(0.5, 0.5))
-            let freq = floatOr(uniforms, uFrequency, 18.0)
-            let amp = floatOr(uniforms, uAmplitude, 0.65)
-            let speed = floatOr(uniforms, uSpeed, 2.5)
-            rgb = evalRipple(u: u, v: v, time: time, ca: ca, cb: cb, center: center, freq: freq, amp: amp, speed: speed)
+            let ca = rgbOr(uniforms, ov, uColorA, defaultRippleA), cb = rgbOr(uniforms, ov, uColorB, defaultRippleB)
+            let center = vec2Or(uniforms, ov, uCenter, SIMD2<Float>(0.5, 0.5))
+            rgb = evalRipple(u: u, v: v, time: time, ca: ca, cb: cb, center: center, freq: floatOr(uniforms, ov, uFrequency, 18.0), amp: floatOr(uniforms, ov, uAmplitude, 0.65), speed: floatOr(uniforms, ov, uSpeed, 2.5))
         case .noiseGrain:
-            let tint = rgbOr(uniforms, uTint, defaultNoiseTint)
-            let bg = rgbOr(uniforms, uBackground, defaultNoiseBg)
-            let amount = clamp01(floatOr(uniforms, uAmount, 0.28))
-            let scale = max(floatOr(uniforms, uScale, 64.0), 1.0)
-            rgb = evalNoise(u: u, v: v, time: time, tint: tint, bg: bg, amount: amount, scale: scale)
+            let tint = rgbOr(uniforms, ov, uTint, defaultNoiseTint), bg = rgbOr(uniforms, ov, uBackground, defaultNoiseBg)
+            rgb = evalNoise(u: u, v: v, time: time, tint: tint, bg: bg, amount: clamp01(floatOr(uniforms, ov, uAmount, 0.28)), scale: max(floatOr(uniforms, ov, uScale, 64.0), 1.0))
         case .chromaticGlass:
-            let tint = rgbOr(uniforms, uTint, defaultGlassTint)
-            let dispersion = floatOr(uniforms, uDispersion, 0.25)
-            let intensity = clamp01(floatOr(uniforms, uIntensity, 0.75))
-            let speed = floatOr(uniforms, uSpeed, 1.0)
-            rgb = evalChromatic(u: u, v: v, t: time * speed, tint: tint, dispersion: dispersion, intensity: intensity)
+            let tint = rgbOr(uniforms, ov, uTint, defaultGlassTint)
+            rgb = evalChromatic(u: u, v: v, t: time * floatOr(uniforms, ov, uSpeed, 1.0), tint: tint, dispersion: floatOr(uniforms, ov, uDispersion, 0.25), intensity: clamp01(floatOr(uniforms, ov, uIntensity, 0.75)))
         }
         return (toU8(rgb.x), toU8(rgb.y), toU8(rgb.z), 255)
     }
@@ -207,11 +190,8 @@ public enum NvShaderCpuReference {
     /// using pixel centers `((x + 0.5) / width, (y + 0.5) / height)`. Pre-resolves uniforms once per frame.
     @discardableResult
     public static func renderPresetRgbaBuffer(
-        preset: NvShaderPreset,
-        width: Int,
-        height: Int,
-        timeS rawTime: Float,
-        uniforms: NvShaderUniformsView? = nil,
+        preset: NvShaderPreset, width: Int, height: Int, timeS rawTime: Float,
+        uniforms: NvShaderUniformsView? = nil, paramOverrides: NvShaderParamOverrides = .empty,
         into out: UnsafeMutableRawBufferPointer
     ) -> Bool {
         guard width > 0, height > 0 else { return false }
@@ -219,9 +199,8 @@ public enum NvShaderCpuReference {
         let (byteLen, o2) = pxCount.multipliedReportingOverflow(by: 4)
         guard !o1, !o2, out.count >= byteLen else { return false }
 
-        let time = NvShaderUniformValue.sanitizeFloat(rawTime)
-        let invW: Float = 1.0 / Float(width)
-        let invH: Float = 1.0 / Float(height)
+        let time = NvShaderUniformValue.sanitizeFloat(rawTime), ov = paramOverrides
+        let invW: Float = 1.0 / Float(width), invH: Float = 1.0 / Float(height)
         let dst = out.bindMemory(to: UInt8.self)
 
         @inline(__always)
@@ -239,36 +218,30 @@ public enum NvShaderCpuReference {
 
         switch preset {
         case .custom:
-            var off = 0
-            while off < byteLen {
-                dst[off] = 15; dst[off + 1] = 23; dst[off + 2] = 42; dst[off + 3] = 255
-                off += 4
-            }
+            for off in stride(from: 0, to: byteLen, by: 4) { dst[off] = 15; dst[off + 1] = 23; dst[off + 2] = 42; dst[off + 3] = 255 }
         case .meshGradient:
-            let ca = rgbOr(uniforms, uColorA, defaultMeshA), cb = rgbOr(uniforms, uColorB, defaultMeshB)
-            let cc = rgbOr(uniforms, uColorC, defaultMeshC), cd = rgbOr(uniforms, uColorD, defaultMeshD)
-            let t = time * floatOr(uniforms, uSpeed, 1.0)
+            let ca = rgbOr(uniforms, ov, uColorA, defaultMeshA), cb = rgbOr(uniforms, ov, uColorB, defaultMeshB)
+            let cc = rgbOr(uniforms, ov, uColorC, defaultMeshC), cd = rgbOr(uniforms, ov, uColorD, defaultMeshD)
+            let t = time * floatOr(uniforms, ov, uSpeed, 1.0)
             fillOpaque { evalMesh(u: $0, v: $1, t: t, ca: ca, cb: cb, cc: cc, cd: cd) }
         case .auroraGlow:
-            let primary = rgbOr(uniforms, uPrimary, defaultAuroraPrimary)
-            let secondary = rgbOr(uniforms, uSecondary, defaultAuroraSecondary)
-            let bg = rgbOr(uniforms, uBackground, defaultAuroraBg)
-            let intensity = min(max(floatOr(uniforms, uIntensity, 0.85), 0), 2.0)
-            let t = time * floatOr(uniforms, uSpeed, 1.0)
+            let primary = rgbOr(uniforms, ov, uPrimary, defaultAuroraPrimary), secondary = rgbOr(uniforms, ov, uSecondary, defaultAuroraSecondary)
+            let bg = rgbOr(uniforms, ov, uBackground, defaultAuroraBg), intensity = min(max(floatOr(uniforms, ov, uIntensity, 0.85), 0), 2.0)
+            let t = time * floatOr(uniforms, ov, uSpeed, 1.0)
             fillOpaque { evalAurora(u: $0, v: $1, t: t, primary: primary, secondary: secondary, bg: bg, intensity: intensity) }
         case .rippleWave:
-            let ca = rgbOr(uniforms, uColorA, defaultRippleA), cb = rgbOr(uniforms, uColorB, defaultRippleB)
-            let center = vec2Or(uniforms, uCenter, SIMD2<Float>(0.5, 0.5))
-            let freq = floatOr(uniforms, uFrequency, 18.0), amp = floatOr(uniforms, uAmplitude, 0.65), speed = floatOr(uniforms, uSpeed, 2.5)
+            let ca = rgbOr(uniforms, ov, uColorA, defaultRippleA), cb = rgbOr(uniforms, ov, uColorB, defaultRippleB)
+            let center = vec2Or(uniforms, ov, uCenter, SIMD2<Float>(0.5, 0.5))
+            let freq = floatOr(uniforms, ov, uFrequency, 18.0), amp = floatOr(uniforms, ov, uAmplitude, 0.65), speed = floatOr(uniforms, ov, uSpeed, 2.5)
             fillOpaque { evalRipple(u: $0, v: $1, time: time, ca: ca, cb: cb, center: center, freq: freq, amp: amp, speed: speed) }
         case .noiseGrain:
-            let tint = rgbOr(uniforms, uTint, defaultNoiseTint), bg = rgbOr(uniforms, uBackground, defaultNoiseBg)
-            let amount = clamp01(floatOr(uniforms, uAmount, 0.28)), scale = max(floatOr(uniforms, uScale, 64.0), 1.0)
+            let tint = rgbOr(uniforms, ov, uTint, defaultNoiseTint), bg = rgbOr(uniforms, ov, uBackground, defaultNoiseBg)
+            let amount = clamp01(floatOr(uniforms, ov, uAmount, 0.28)), scale = max(floatOr(uniforms, ov, uScale, 64.0), 1.0)
             fillOpaque { evalNoise(u: $0, v: $1, time: time, tint: tint, bg: bg, amount: amount, scale: scale) }
         case .chromaticGlass:
-            let tint = rgbOr(uniforms, uTint, defaultGlassTint)
-            let dispersion = floatOr(uniforms, uDispersion, 0.25), intensity = clamp01(floatOr(uniforms, uIntensity, 0.75))
-            let t = time * floatOr(uniforms, uSpeed, 1.0)
+            let tint = rgbOr(uniforms, ov, uTint, defaultGlassTint)
+            let dispersion = floatOr(uniforms, ov, uDispersion, 0.25), intensity = clamp01(floatOr(uniforms, ov, uIntensity, 0.75))
+            let t = time * floatOr(uniforms, ov, uSpeed, 1.0)
             fillOpaque { evalChromatic(u: $0, v: $1, t: t, tint: tint, dispersion: dispersion, intensity: intensity) }
         }
         return true
@@ -276,11 +249,8 @@ public enum NvShaderCpuReference {
 
     /// Renders `preset` into an sRGB `CGImage` on CPU (fallback when Metal is unavailable).
     public static func renderCGImage(
-        preset: NvShaderPreset,
-        width: Int,
-        height: Int,
-        timeS: Float,
-        uniforms: NvShaderUniformsView? = nil
+        preset: NvShaderPreset, width: Int, height: Int, timeS: Float,
+        uniforms: NvShaderUniformsView? = nil, paramOverrides: NvShaderParamOverrides = .empty
     ) -> CGImage? {
         guard width > 0, height > 0 else { return nil }
         let (pxCount, o1) = width.multipliedReportingOverflow(by: height)
@@ -288,10 +258,9 @@ public enum NvShaderCpuReference {
         guard !o1, !o2 else { return nil }
         var data = Data(count: byteLen)
         let ok = data.withUnsafeMutableBytes { buf in
-            renderPresetRgbaBuffer(preset: preset, width: width, height: height, timeS: timeS, uniforms: uniforms, into: buf)
+            renderPresetRgbaBuffer(preset: preset, width: width, height: height, timeS: timeS, uniforms: uniforms, paramOverrides: paramOverrides, into: buf)
         }
-        guard ok else { return nil }
-        return makeCGImage(rgbaBytes: data, width: width, height: height)
+        return ok ? makeCGImage(rgbaBytes: data, width: width, height: height) : nil
     }
 
     /// Wraps a tightly packed sRGB premultiplied RGBA8 `Data` buffer as a `CGImage`.

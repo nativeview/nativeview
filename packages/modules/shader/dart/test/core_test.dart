@@ -525,4 +525,135 @@ void main() {
       }
     });
   });
+
+  group('NvShaderParamOverrides', () {
+    Uint32List packOverrides(List<(int nodeId, int kind, Key64 key, double v0, double v1, double v2, double v3, int i0)> recs) {
+      final sorted = [...recs]..sort((a, b) {
+          final nc = a.$1.compareTo(b.$1);
+          return nc != 0 ? nc : a.$3.compareTo(b.$3);
+        });
+      final bd = ByteData(sorted.length * nvParamOverrideSize);
+      for (var i = 0; i < sorted.length; i++) {
+        final (nid, kind, key, v0, v1, v2, v3, i0) = sorted[i];
+        final at = i * nvParamOverrideSize;
+        bd
+          ..setUint32(at, nid, Endian.little)
+          ..setUint32(at + 4, kind, Endian.little)
+          ..setUint32(at + 8, key.lo, Endian.little)
+          ..setUint32(at + 12, key.hi, Endian.little);
+        if (kind == nvParamOverrideI32) {
+          bd.setInt32(at + 16, i0, Endian.little);
+        } else {
+          bd
+            ..setFloat32(at + 16, v0, Endian.little)
+            ..setFloat32(at + 20, v1, Endian.little)
+            ..setFloat32(at + 24, v2, Endian.little)
+            ..setFloat32(at + 28, v3, Endian.little);
+        }
+      }
+      return Uint32List.view(bd.buffer);
+    }
+
+    test('all 6 kinds, unsigned Key64 binary search, kind-mismatch fallback, and deterministic hash', () {
+      const kLow = Key64(1, 0);
+      const kMidPos = Key64(0xFFFFFFFF, 0x7FFFFFFF);
+      const kMidNeg = Key64(0, 0x80000000);
+      const kMax = Key64(0xFFFFFFFF, 0xFFFFFFFF);
+      final kVec3 = constId('uDir');
+      final kColor = constId('uTint');
+      final kMinI32 = constId('uMin');
+      final kNeg1 = constId('uNeg1');
+      final kMaxI32 = constId('uMax');
+
+      const nodeId = 2;
+      final ovWords = packOverrides([
+        (nodeId, nvParamOverrideF32, kLow, 3.25, 0, 0, 0, 0),
+        (nodeId, nvParamOverrideVec2, kMidPos, 0.25, 0.75, 0, 0, 0),
+        (nodeId, nvParamOverrideVec4, kMidNeg, 1.5, -2.0, 3.0, 4.0, 0),
+        (nodeId, nvParamOverrideI32, kMax, 0, 0, 0, 0, -37),
+        (nodeId, nvParamOverrideVec3, kVec3, 0.125, 0.25, 0.5, 0, 0),
+        (nodeId, nvParamOverrideColorRgba, kColor, 1.5, -0.25, 0.5, double.nan, 0),
+        (nodeId, nvParamOverrideI32, kMinI32, 0, 0, 0, 0, -2147483648),
+        (nodeId, nvParamOverrideI32, kNeg1, 0, 0, 0, 0, -1),
+        (nodeId, nvParamOverrideI32, kMaxI32, 0, 0, 0, 0, 2147483647),
+      ]);
+
+      const schema = Key64(0x1234, 0x5678);
+      final reader = SceneReader(
+        expectedSchema: schema,
+        schemaHash: schema,
+        frameId: const Key64(1, 0),
+        nodeCapacity: 4,
+        rows: Uint32List(4 * nodeRowWords)
+          ..[nodeRowWords + 7] = (1 << 24)
+          ..[2 * nodeRowWords + 7] = (1 << 24),
+        rects: Float32List(4 * layoutRectFloats),
+        textSlab: Uint8List(0),
+        childrenSlab: Uint32List(0),
+        dirtyIndices: Uint32List(0),
+        removedIds: Uint32List(0),
+        facts: sceneFactEntries(topLayerStates: Uint8List(4), boxKinds: Uint8List(4)),
+        paramOverrides: ovWords,
+      );
+
+      final fromScene = NvShaderParamOverrides.fromScene(reader, nodeId);
+      final fromList = NvShaderParamOverrides.fromList(reader.paramOverridesOf(nodeId));
+      expect(identical(reader.paramOverridesF, reader.paramOverridesF), isTrue);
+      expect(reader.paramOverridesF.length, reader.paramOverrides.length);
+      expect(fromScene.isEmpty, isFalse);
+      expect(fromScene.length, 9);
+      expect(fromScene.contentHash, isNot(Key64.zero));
+      expect(fromList.contentHash, fromScene.contentHash);
+      expect(NvShaderParamOverrides.fromScene(reader, 3).isEmpty, isTrue);
+      expect(NvShaderParamOverrides.empty.contentHash, Key64.zero);
+
+      final base = NvShaderUniformsView.tryDecode(encodeShaderUniforms(<String, NvShaderUniformValue>{
+        'uTint': const NvShaderFloat(9.5),
+        'uDir': const NvShaderInt(42),
+        'uBaseOnly': const NvShaderFloat(6.25),
+      })!)!;
+
+      // Unsigned 64-bit key lookup across signed boundary
+      expect(fromScene.floatOr(kLow, base, 0.0), 3.25);
+      expect(fromScene.vec2Or(kMidPos, base, (0.0, 0.0)), (0.25, 0.75));
+      expect(fromScene.rgbaOr(kMidNeg, base, (0, 0, 0, 0)), (1.5, -2.0, 3.0, 4.0));
+      expect(fromScene.intOr(kMax, base, 0), -37);
+      expect(fromScene.vec3Or(kVec3, base, (0, 0, 0)), (0.125, 0.25, 0.5));
+      expect(fromScene.rgbaOr(kColor, base, (0, 0, 0, 0)), (1.0, 0.0, 0.5, 0.0));
+      expect(fromScene.intOr(kMinI32, base, 0), -2147483648);
+      expect(fromScene.intOr(kNeg1, base, 0), -1);
+      expect(fromScene.intOr(kMaxI32, base, 0), 2147483647);
+
+      // Kind mismatch falls back cleanly to base NvShaderUniformsView
+      expect(fromScene.floatOr(kColor, base, -1.0), 9.5);
+      expect(fromScene.intOr(kVec3, base, -1), 42);
+      expect(fromScene.floatOr(constId('uBaseOnly'), base, -1.0), 6.25);
+
+      // Hash mixing is identity for empty and distinct for non-empty
+      expect(NvShaderParamOverrides.mixHash(base.contentHash, Key64.zero), base.contentHash);
+      expect(NvShaderParamOverrides.mixHash(base.contentHash, fromScene.contentHash), isNot(base.contentHash));
+
+      // Preset evaluation prioritizes overrides over base uniforms and reverts when cleared
+      final redBase = NvShaderUniformsView.tryDecode(encodeShaderUniforms(<String, NvShaderUniformValue>{
+        'uColorA': NvShaderColor.rgba(255, 0, 0),
+        'uColorB': NvShaderColor.rgba(255, 0, 0),
+        'uColorC': NvShaderColor.rgba(255, 0, 0),
+        'uColorD': NvShaderColor.rgba(255, 0, 0),
+      })!)!;
+      final greenOv = NvShaderParamOverrides.fromRange(
+        packOverrides([
+          (nodeId, nvParamOverrideColorRgba, NvShaderUniformKeys.colorA, 0, 1, 0, 1, 0),
+          (nodeId, nvParamOverrideColorRgba, NvShaderUniformKeys.colorB, 0, 1, 0, 1, 0),
+          (nodeId, nvParamOverrideColorRgba, NvShaderUniformKeys.colorC, 0, 1, 0, 1, 0),
+          (nodeId, nvParamOverrideColorRgba, NvShaderUniformKeys.colorD, 0, 1, 0, 1, 0),
+        ]),
+        0,
+        4,
+      );
+      expect(evalShaderPresetRgba(NvShaderPreset.meshGradient, 0.5, 0.5, 0.0, redBase), (255, 0, 0, 255));
+      expect(evalShaderPresetRgba(NvShaderPreset.meshGradient, 0.5, 0.5, 0.0, redBase, greenOv), (0, 255, 0, 255));
+      final rendered = renderShaderPresetRgba(NvShaderPreset.meshGradient, 4, 4, 0.0, uniforms: redBase, overrides: greenOv)!;
+      expect((rendered[0], rendered[1], rendered[2], rendered[3]), (0, 255, 0, 255));
+    });
+  });
 }

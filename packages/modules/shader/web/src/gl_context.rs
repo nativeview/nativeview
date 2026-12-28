@@ -4,10 +4,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use nativeview_abi::NvParamOverride;
 use nativeview_hash::xxh64;
 use nativeview_shader::{
-    ShaderPreset, ShaderUniformValue, ShaderUniformsView, UniformNameHash,
-    WEBGL2_FULLSCREEN_VERT, color_to_f32, render_preset_rgba_buffer, sanitize_f32,
+    ShaderPreset, ShaderUniformKind, ShaderUniformValue, ShaderUniformsView, UniformNameHash,
+    WEBGL2_FULLSCREEN_VERT, color_to_f32, resolve_uniform_for_kind, sanitize_f32,
 };
 use nativeview_store::NodeId;
 use wasm_bindgen::closure::Closure;
@@ -351,6 +352,18 @@ pub(crate) fn apply_backing_with_css_lock(
     }
 }
 
+#[inline]
+fn gl_type_to_uniform_kind(gl_type: u32) -> Option<ShaderUniformKind> {
+    match gl_type {
+        Gl::FLOAT => Some(ShaderUniformKind::Float),
+        Gl::FLOAT_VEC2 => Some(ShaderUniformKind::Vec2),
+        Gl::FLOAT_VEC3 => Some(ShaderUniformKind::Vec3),
+        Gl::FLOAT_VEC4 => Some(ShaderUniformKind::Vec4),
+        Gl::INT | Gl::BOOL | Gl::UNSIGNED_INT => Some(ShaderUniformKind::Int),
+        _ => None,
+    }
+}
+
 pub(crate) struct FrameRenderInput<'a> {
     pub(crate) system_id: u64,
     pub(crate) node: NodeId,
@@ -359,6 +372,7 @@ pub(crate) struct FrameRenderInput<'a> {
     pub(crate) preset: ShaderPreset,
     pub(crate) time_s: f32,
     pub(crate) uniforms: Option<ShaderUniformsView<'a>>,
+    pub(crate) param_overrides: &'a [NvParamOverride],
 }
 
 pub(crate) fn render_offscreen_webgl2_and_blit(
@@ -461,17 +475,29 @@ pub(crate) fn render_offscreen_webgl2_and_blit(
             let Some(loc) = loc_opt.as_ref() else {
                 continue;
             };
-            let val = input
-                .uniforms
-                .and_then(|u| u.get_by_hash_and_name(def.hash, def.name))
-                .unwrap_or(def.value);
+            let kind = ShaderUniformKind::from_value(def.value);
+            let val = resolve_uniform_for_kind(
+                input.param_overrides,
+                input.uniforms,
+                def.hash,
+                def.name,
+                kind,
+            )
+            .unwrap_or(def.value);
             upload_uniform(gl, loc, val);
         }
     } else {
         for u in &prog.active_custom_uniforms {
-            let uploaded = input
-                .uniforms
-                .and_then(|uview| uview.get_by_hash_and_name(u.name_hash, &u.name))
+            let uploaded = gl_type_to_uniform_kind(u.gl_type)
+                .and_then(|kind| {
+                    resolve_uniform_for_kind(
+                        input.param_overrides,
+                        input.uniforms,
+                        u.name_hash,
+                        &u.name,
+                        kind,
+                    )
+                })
                 .is_some_and(|val| upload_typed_uniform(gl, &u.location, u.gl_type, val));
             if !uploaded {
                 zero_uniform(gl, &u.location, u.gl_type);
@@ -542,19 +568,17 @@ pub(crate) fn render_canvas2d_fallback(
         ctx2d.clear_rect(0.0, 0.0, f64::from(cw), f64::from(ch));
         return;
     }
-    let Some(byte_len) = (cw as usize)
-        .checked_mul(ch as usize)
-        .and_then(|n| n.checked_mul(4))
-    else {
+    let Some(pixels) = crate::params::render_canvas2d_pixels(
+        input.preset,
+        cw,
+        ch,
+        input.time_s,
+        input.uniforms,
+        input.param_overrides,
+        cpu_scratch,
+    ) else {
         return;
     };
-    if cpu_scratch.len() < byte_len {
-        cpu_scratch.resize(byte_len, 0);
-    }
-    let pixels = &mut cpu_scratch[..byte_len];
-    if !render_preset_rgba_buffer(input.preset, cw, ch, input.time_s, input.uniforms, pixels) {
-        return;
-    }
     if let Ok(img) = ImageData::new_with_u8_clamped_array_and_sh(Clamped(pixels), cw, ch) {
         let _ = ctx2d.put_image_data(&img, 0.0, 0.0);
     }

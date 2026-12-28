@@ -1,6 +1,7 @@
 //! Tactile toggle switches (`MechanicalToggle` and `PillSwitch`) composing the headless
 //! `nativeview_primitives::widgets::switch::Root` primitive with horizontal drag-to-flip / 1:1
-//! puck scrubbing, velocity-handoff commit, mechanical spring overshoot, and RTL support.
+//! puck scrubbing, velocity-handoff commit, mechanical spring overshoot, and RTL support via
+//! zero-rerender `MotionValue` parameter overrides.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -8,10 +9,10 @@ use std::rc::Rc;
 
 use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent, LayoutEvent};
 use nativeview_haptics::{HapticTrigger, ImpactStyle, PressHaptic, haptic_modifier};
-use nativeview_motion::value::{use_animated_signal, with_spring, with_timing};
-use nativeview_motion::{EasingCurve, SpringSpec};
+use nativeview_motion::value::{use_motion_value, with_spring};
+use nativeview_motion::{SpringSpec, motion_param_modifier};
 use nativeview_primitives::widgets::switch::Root as SwitchRoot;
-use nativeview_reactive::{Callback, LocalSignal, untrack};
+use nativeview_reactive::{Callback, LocalSignal, create_effect, untrack};
 use nativeview_shader::ShaderView;
 use nativeview_style::TypedStyle;
 use nativeview_tables::LayoutDirection;
@@ -116,31 +117,46 @@ fn tactile_switch_control(
     let a11y_copy = accessibility_label.into_copy();
 
     let checked = LocalSignal::new(default_checked);
-    let drag_progress: LocalSignal<Option<f32>> = LocalSignal::new(None);
     let is_dragging = LocalSignal::new(false);
     let interaction = TactileInteraction::for_stage(stage);
 
     let drag_state = Rc::new(Cell::new(SwitchDragState::default()));
     let layout_width = Rc::new(Cell::new(0.0_f32));
-    let release_velocity = Rc::new(Cell::new(0.0_f32));
     let suppress_press_at_us: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
     let suppress_this_press = Rc::new(Cell::new(false));
 
     let init_progress = if default_checked { 1.0 } else { 0.0 };
-    let vel_for_anim = Rc::clone(&release_velocity);
-    let anim_progress = use_animated_signal(init_progress, move || {
-        if let Some(p) = drag_progress.get() {
-            with_timing(p, 0, EasingCurve::Linear)
+    let progress_mv = use_motion_value(init_progress);
+
+    let animate_progress_to = move |target: f32, explicit_velocity: Option<f32>| {
+        if untrack(|| stage.reduced_motion()) {
+            progress_mv.set(target);
         } else {
-            let target = if checked.get() { 1.0 } else { 0.0 };
-            let vel = vel_for_anim.replace(0.0);
-            if stage.reduced_motion() {
-                with_timing(target, 0, EasingCurve::Linear)
-            } else {
+            let vel = explicit_velocity.unwrap_or_else(|| {
+                if progress_mv.is_animating() {
+                    progress_mv.velocity()
+                } else {
+                    0.0
+                }
+            });
+            progress_mv.animate(
                 with_spring(target, spec.spring)
                     .with_velocity(vel)
-                    .reduced_motion_instant(false)
-            }
+                    .reduced_motion_instant(false),
+            );
+        }
+    };
+
+    // Snap an in-flight switch spring if reduced motion flips on while idle.
+    let reduced_init = Cell::new(false);
+    create_effect(move || {
+        let reduced = stage.reduced_motion();
+        if !reduced_init.replace(true) {
+            return;
+        }
+        if reduced && !untrack(|| is_dragging.get()) {
+            let target = if untrack(|| checked.get()) { 1.0 } else { 0.0 };
+            progress_mv.set(target);
         }
     });
 
@@ -170,16 +186,15 @@ fn tactile_switch_control(
 
     let abort_drag = {
         let drag_state = Rc::clone(&drag_state);
-        let release_velocity = Rc::clone(&release_velocity);
         move || {
             let st = drag_state.get();
             if st.pointer.is_none() {
                 return;
             }
             drag_state.set(SwitchDragState::default());
-            is_dragging.set(false);
-            release_velocity.set(0.0);
-            drag_progress.set(None);
+            is_dragging.set_if_changed(false);
+            let rest = if untrack(|| checked.get()) { 1.0 } else { 0.0 };
+            animate_progress_to(rest, Some(0.0));
         }
     };
 
@@ -229,7 +244,7 @@ fn tactile_switch_control(
         }),
     });
 
-    // Horizontal pointer drag-to-flip / 1:1 puck scrubbing.
+    // Horizontal pointer drag-to-flip / 1:1 puck scrubbing with live mid-flight grab preservation.
     let ds_down = Rc::clone(&drag_state);
     let suppress_at_down = Rc::clone(&suppress_press_at_us);
     let suppress_flag_down = Rc::clone(&suppress_this_press);
@@ -246,7 +261,7 @@ fn tactile_switch_control(
                 if stage.reduced_motion() {
                     if checked.get() { 1.0 } else { 0.0 }
                 } else {
-                    let live = anim_progress.get();
+                    let live = progress_mv.get();
                     if live.is_finite() {
                         live.clamp(0.0, 1.0)
                     } else if checked.get() {
@@ -292,7 +307,7 @@ fn tactile_switch_control(
                 return;
             }
             st.dragged = true;
-            is_dragging.set(true);
+            is_dragging.set_if_changed(true);
 
             let mirrored = spec.mirror_in_rtl && untrack(|| use_is_rtl(dir_copy.get()));
             let signed_dx = if mirrored { -dx_raw } else { dx_raw };
@@ -310,12 +325,11 @@ fn tactile_switch_control(
             ds_move.set(st);
 
             let visual = rubber_band_switch_progress(raw, spec.overshoot_limit);
-            drag_progress.set(Some(visual));
+            progress_mv.set(visual);
         }),
     });
 
     let ds_up = Rc::clone(&drag_state);
-    let vel_up = Rc::clone(&release_velocity);
     let suppress_at_up = Rc::clone(&suppress_press_at_us);
     let suppress_flag_up = Rc::clone(&suppress_this_press);
     mods.push(TypedEventModifier::<Interaction> {
@@ -329,13 +343,13 @@ fn tactile_switch_control(
             let up_ts_us = ev.timestamp().0;
             let _ = cx.release_pointer_capture(cx.current_target());
             ds_up.set(SwitchDragState::default());
-            is_dragging.set(false);
+            is_dragging.set_if_changed(false);
             if st.dragged {
                 suppress_at_up.set(Some(up_ts_us));
                 suppress_flag_up.set(false);
                 let next = resolve_switch_drag_commit(st.last_raw, st.velocity);
-                vel_up.set(st.velocity.clamp(-8.0, 8.0));
-                drag_progress.set(None);
+                let target = if next { 1.0 } else { 0.0 };
+                animate_progress_to(target, Some(st.velocity.clamp(-8.0, 8.0)));
                 commit_checked(next);
             }
         }),
@@ -365,20 +379,20 @@ fn tactile_switch_control(
 
     let shader_view = tactile_shader_layer_styled(
         spec.shader_test_id,
+        stage,
+        interaction,
+        [motion_param_modifier("uProgress", progress_mv)],
         move || {
-            let mut studio =
-                stage.studio_params(interaction.press_value(), interaction.hover_value());
+            let mut light_dir = stage.light_dir();
             if spec.mirror_in_rtl && use_is_rtl(dir_copy.get()) {
-                studio.light_dir[0] = -studio.light_dir[0];
+                light_dir[0] = -light_dir[0];
             }
-            let progress = if let Some(p) = drag_progress.get() {
-                p
-            } else if stage.reduced_motion() {
-                if checked.get() { 1.0 } else { 0.0 }
-            } else {
-                anim_progress.get()
-            };
-            build_shader(studio, progress)
+            let studio = stage.studio_params_with_light(
+                light_dir,
+                interaction.press_value(),
+                interaction.hover_value(),
+            );
+            build_shader(studio, progress_mv.get())
         },
         move || {
             let mut style = TypedStyle::new()
@@ -404,6 +418,7 @@ fn tactile_switch_control(
                 return;
             }
             commit_checked(next);
+            animate_progress_to(if next { 1.0 } else { 0.0 }, None);
         })
         .test_id(test_id)
         .accessibility_label(OptTextProp::Derived(Box::new(move || {

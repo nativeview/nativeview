@@ -57,147 +57,130 @@ public final class ShaderPresetEvaluator {
 
     /** Evaluates {@code preset} at normalized {@code (u, v)} and {@code timeS}, returning Android ARGB8888. */
     public static int evalArgb(int preset, float u, float v, float timeS, ShaderUniforms.View uniforms) {
+        return evalArgb(preset, u, v, timeS, uniforms, null);
+    }
+
+    /** Evaluates {@code preset} with per-node {@link ShaderUniforms.ParamOverrideOverlay} taking precedence. */
+    public static int evalArgb(
+            int preset, float u, float v, float timeS,
+            ShaderUniforms.View uniforms, ShaderUniforms.ParamOverrideOverlay ov) {
         final float su = ShaderUniforms.sanitizeF32(u);
         final float sv = ShaderUniforms.sanitizeF32(v);
         final float time = ShaderUniforms.sanitizeF32(timeS);
-        final float[] c0 = new float[4];
-        final float[] c1 = new float[4];
-        final float[] c2 = new float[4];
-        final float[] c3 = new float[4];
-        final float[] v2 = new float[2];
+        final float[] c0 = new float[4], c1 = new float[4], c2 = new float[4], c3 = new float[4], v2 = new float[2];
         switch (preset) {
             case ShaderPreset.MESH_GRADIENT: {
-                rgbaOr(uniforms, U_COLOR_A, c0, DEF_MESH_A);
-                rgbaOr(uniforms, U_COLOR_B, c1, DEF_MESH_B);
-                rgbaOr(uniforms, U_COLOR_C, c2, DEF_MESH_C);
-                rgbaOr(uniforms, U_COLOR_D, c3, DEF_MESH_D);
-                final float speed = floatOr(uniforms, U_SPEED, 1.0f);
-                return evalMesh(su, sv, time * speed, c0, c1, c2, c3);
+                rgbaOr(uniforms, ov, U_COLOR_A, c0, DEF_MESH_A);
+                rgbaOr(uniforms, ov, U_COLOR_B, c1, DEF_MESH_B);
+                rgbaOr(uniforms, ov, U_COLOR_C, c2, DEF_MESH_C);
+                rgbaOr(uniforms, ov, U_COLOR_D, c3, DEF_MESH_D);
+                return evalMesh(su, sv, time * floatOr(uniforms, ov, U_SPEED, 1.0f), c0, c1, c2, c3);
             }
             case ShaderPreset.AURORA_GLOW: {
-                rgbaOr(uniforms, U_PRIMARY, c0, DEF_AURORA_PRIMARY);
-                rgbaOr(uniforms, U_SECONDARY, c1, DEF_AURORA_SECONDARY);
-                rgbaOr(uniforms, U_BACKGROUND, c2, DEF_AURORA_BG);
-                final float intensity = clamp(floatOr(uniforms, U_INTENSITY, 0.85f), 0.0f, 2.0f);
-                final float speed = floatOr(uniforms, U_SPEED, 1.0f);
-                return evalAurora(su, sv, time * speed, c0, c1, c2, intensity);
+                rgbaOr(uniforms, ov, U_PRIMARY, c0, DEF_AURORA_PRIMARY);
+                rgbaOr(uniforms, ov, U_SECONDARY, c1, DEF_AURORA_SECONDARY);
+                rgbaOr(uniforms, ov, U_BACKGROUND, c2, DEF_AURORA_BG);
+                final float intensity = clamp(floatOr(uniforms, ov, U_INTENSITY, 0.85f), 0.0f, 2.0f);
+                return evalAurora(su, sv, time * floatOr(uniforms, ov, U_SPEED, 1.0f), c0, c1, c2, intensity);
             }
             case ShaderPreset.RIPPLE_WAVE: {
-                rgbaOr(uniforms, U_COLOR_A, c0, DEF_RIPPLE_A);
-                rgbaOr(uniforms, U_COLOR_B, c1, DEF_RIPPLE_B);
-                vec2Or(uniforms, U_CENTER, v2, 0.5f, 0.5f);
-                final float freq = floatOr(uniforms, U_FREQUENCY, 18.0f);
-                final float amp = floatOr(uniforms, U_AMPLITUDE, 0.65f);
-                final float speed = floatOr(uniforms, U_SPEED, 2.5f);
-                return evalRipple(su, sv, time, c0, c1, v2[0], v2[1], freq, amp, speed);
+                rgbaOr(uniforms, ov, U_COLOR_A, c0, DEF_RIPPLE_A);
+                rgbaOr(uniforms, ov, U_COLOR_B, c1, DEF_RIPPLE_B);
+                vec2Or(uniforms, ov, U_CENTER, v2, 0.5f, 0.5f);
+                return evalRipple(su, sv, time, c0, c1, v2[0], v2[1],
+                        floatOr(uniforms, ov, U_FREQUENCY, 18.0f),
+                        floatOr(uniforms, ov, U_AMPLITUDE, 0.65f),
+                        floatOr(uniforms, ov, U_SPEED, 2.5f));
             }
             case ShaderPreset.NOISE_GRAIN: {
-                rgbaOr(uniforms, U_TINT, c0, DEF_NOISE_TINT);
-                rgbaOr(uniforms, U_BACKGROUND, c1, DEF_NOISE_BG);
-                final float amount = clamp01(floatOr(uniforms, U_AMOUNT, 0.28f));
-                final float scale = Math.max(floatOr(uniforms, U_SCALE, 64.0f), 1.0f);
-                return evalNoise(su, sv, time, c0, c1, amount, scale);
+                rgbaOr(uniforms, ov, U_TINT, c0, DEF_NOISE_TINT);
+                rgbaOr(uniforms, ov, U_BACKGROUND, c1, DEF_NOISE_BG);
+                return evalNoise(su, sv, time, c0, c1,
+                        clamp01(floatOr(uniforms, ov, U_AMOUNT, 0.28f)),
+                        Math.max(floatOr(uniforms, ov, U_SCALE, 64.0f), 1.0f));
             }
             case ShaderPreset.CHROMATIC_GLASS: {
-                rgbaOr(uniforms, U_TINT, c0, DEF_GLASS_TINT);
-                final float dispersion = floatOr(uniforms, U_DISPERSION, 0.25f);
-                final float intensity = clamp01(floatOr(uniforms, U_INTENSITY, 0.75f));
-                final float speed = floatOr(uniforms, U_SPEED, 1.0f);
-                return evalGlass(su, sv, time * speed, c0, dispersion, intensity);
+                rgbaOr(uniforms, ov, U_TINT, c0, DEF_GLASS_TINT);
+                return evalGlass(su, sv, time * floatOr(uniforms, ov, U_SPEED, 1.0f), c0,
+                        floatOr(uniforms, ov, U_DISPERSION, 0.25f),
+                        clamp01(floatOr(uniforms, ov, U_INTENSITY, 0.75f)));
             }
-            default:
-                return CUSTOM_FALLBACK_ARGB;
+            default: return CUSTOM_FALLBACK_ARGB;
         }
     }
 
     /** Renders {@code preset} into tightly packed Android ARGB8888 pixels ({@code width * height}). */
     public static boolean renderArgbPixels(
-            int preset,
-            int width,
-            int height,
-            float timeS,
-            ShaderUniforms.View uniforms,
-            int[] outArgb) {
-        if (width <= 0 || height <= 0 || outArgb == null || outArgb.length < (long) width * height) {
-            return false;
-        }
-        final float time = ShaderUniforms.sanitizeF32(timeS);
-        final float invW = 1.0f / width;
-        final float invH = 1.0f / height;
-        final float[] c0 = new float[4];
-        final float[] c1 = new float[4];
-        final float[] c2 = new float[4];
-        final float[] c3 = new float[4];
-        final float[] v2 = new float[2];
+            int preset, int width, int height, float timeS, ShaderUniforms.View uniforms, int[] outArgb) {
+        return renderArgbPixels(preset, width, height, timeS, uniforms, null, outArgb);
+    }
+
+    /** Renders {@code preset} into ARGB8888 pixels with per-node {@link ShaderUniforms.ParamOverrideOverlay}. */
+    public static boolean renderArgbPixels(
+            int preset, int width, int height, float timeS,
+            ShaderUniforms.View uniforms, ShaderUniforms.ParamOverrideOverlay ov, int[] outArgb) {
+        if (width <= 0 || height <= 0 || outArgb == null || outArgb.length < (long) width * height) return false;
+        final float time = ShaderUniforms.sanitizeF32(timeS), invW = 1.0f / width, invH = 1.0f / height;
+        final float[] c0 = new float[4], c1 = new float[4], c2 = new float[4], c3 = new float[4], v2 = new float[2];
         int idx = 0;
 
         switch (preset) {
             case ShaderPreset.MESH_GRADIENT: {
-                rgbaOr(uniforms, U_COLOR_A, c0, DEF_MESH_A);
-                rgbaOr(uniforms, U_COLOR_B, c1, DEF_MESH_B);
-                rgbaOr(uniforms, U_COLOR_C, c2, DEF_MESH_C);
-                rgbaOr(uniforms, U_COLOR_D, c3, DEF_MESH_D);
-                final float t = time * floatOr(uniforms, U_SPEED, 1.0f);
+                rgbaOr(uniforms, ov, U_COLOR_A, c0, DEF_MESH_A);
+                rgbaOr(uniforms, ov, U_COLOR_B, c1, DEF_MESH_B);
+                rgbaOr(uniforms, ov, U_COLOR_C, c2, DEF_MESH_C);
+                rgbaOr(uniforms, ov, U_COLOR_D, c3, DEF_MESH_D);
+                final float t = time * floatOr(uniforms, ov, U_SPEED, 1.0f);
                 for (int y = 0; y < height; y++) {
                     final float v = (y + 0.5f) * invH;
-                    for (int x = 0; x < width; x++) {
-                        outArgb[idx++] = evalMesh((x + 0.5f) * invW, v, t, c0, c1, c2, c3);
-                    }
+                    for (int x = 0; x < width; x++) outArgb[idx++] = evalMesh((x + 0.5f) * invW, v, t, c0, c1, c2, c3);
                 }
                 return true;
             }
             case ShaderPreset.AURORA_GLOW: {
-                rgbaOr(uniforms, U_PRIMARY, c0, DEF_AURORA_PRIMARY);
-                rgbaOr(uniforms, U_SECONDARY, c1, DEF_AURORA_SECONDARY);
-                rgbaOr(uniforms, U_BACKGROUND, c2, DEF_AURORA_BG);
-                final float intensity = clamp(floatOr(uniforms, U_INTENSITY, 0.85f), 0.0f, 2.0f);
-                final float t = time * floatOr(uniforms, U_SPEED, 1.0f);
+                rgbaOr(uniforms, ov, U_PRIMARY, c0, DEF_AURORA_PRIMARY);
+                rgbaOr(uniforms, ov, U_SECONDARY, c1, DEF_AURORA_SECONDARY);
+                rgbaOr(uniforms, ov, U_BACKGROUND, c2, DEF_AURORA_BG);
+                final float intensity = clamp(floatOr(uniforms, ov, U_INTENSITY, 0.85f), 0.0f, 2.0f);
+                final float t = time * floatOr(uniforms, ov, U_SPEED, 1.0f);
                 for (int y = 0; y < height; y++) {
                     final float v = (y + 0.5f) * invH;
-                    for (int x = 0; x < width; x++) {
-                        outArgb[idx++] = evalAurora((x + 0.5f) * invW, v, t, c0, c1, c2, intensity);
-                    }
+                    for (int x = 0; x < width; x++) outArgb[idx++] = evalAurora((x + 0.5f) * invW, v, t, c0, c1, c2, intensity);
                 }
                 return true;
             }
             case ShaderPreset.RIPPLE_WAVE: {
-                rgbaOr(uniforms, U_COLOR_A, c0, DEF_RIPPLE_A);
-                rgbaOr(uniforms, U_COLOR_B, c1, DEF_RIPPLE_B);
-                vec2Or(uniforms, U_CENTER, v2, 0.5f, 0.5f);
-                final float freq = floatOr(uniforms, U_FREQUENCY, 18.0f);
-                final float amp = floatOr(uniforms, U_AMPLITUDE, 0.65f);
-                final float speed = floatOr(uniforms, U_SPEED, 2.5f);
+                rgbaOr(uniforms, ov, U_COLOR_A, c0, DEF_RIPPLE_A);
+                rgbaOr(uniforms, ov, U_COLOR_B, c1, DEF_RIPPLE_B);
+                vec2Or(uniforms, ov, U_CENTER, v2, 0.5f, 0.5f);
+                final float freq = floatOr(uniforms, ov, U_FREQUENCY, 18.0f);
+                final float amp = floatOr(uniforms, ov, U_AMPLITUDE, 0.65f);
+                final float speed = floatOr(uniforms, ov, U_SPEED, 2.5f);
                 for (int y = 0; y < height; y++) {
                     final float v = (y + 0.5f) * invH;
-                    for (int x = 0; x < width; x++) {
-                        outArgb[idx++] = evalRipple((x + 0.5f) * invW, v, time, c0, c1, v2[0], v2[1], freq, amp, speed);
-                    }
+                    for (int x = 0; x < width; x++) outArgb[idx++] = evalRipple((x + 0.5f) * invW, v, time, c0, c1, v2[0], v2[1], freq, amp, speed);
                 }
                 return true;
             }
             case ShaderPreset.NOISE_GRAIN: {
-                rgbaOr(uniforms, U_TINT, c0, DEF_NOISE_TINT);
-                rgbaOr(uniforms, U_BACKGROUND, c1, DEF_NOISE_BG);
-                final float amount = clamp01(floatOr(uniforms, U_AMOUNT, 0.28f));
-                final float scale = Math.max(floatOr(uniforms, U_SCALE, 64.0f), 1.0f);
+                rgbaOr(uniforms, ov, U_TINT, c0, DEF_NOISE_TINT);
+                rgbaOr(uniforms, ov, U_BACKGROUND, c1, DEF_NOISE_BG);
+                final float amount = clamp01(floatOr(uniforms, ov, U_AMOUNT, 0.28f));
+                final float scale = Math.max(floatOr(uniforms, ov, U_SCALE, 64.0f), 1.0f);
                 for (int y = 0; y < height; y++) {
                     final float v = (y + 0.5f) * invH;
-                    for (int x = 0; x < width; x++) {
-                        outArgb[idx++] = evalNoise((x + 0.5f) * invW, v, time, c0, c1, amount, scale);
-                    }
+                    for (int x = 0; x < width; x++) outArgb[idx++] = evalNoise((x + 0.5f) * invW, v, time, c0, c1, amount, scale);
                 }
                 return true;
             }
             case ShaderPreset.CHROMATIC_GLASS: {
-                rgbaOr(uniforms, U_TINT, c0, DEF_GLASS_TINT);
-                final float dispersion = floatOr(uniforms, U_DISPERSION, 0.25f);
-                final float intensity = clamp01(floatOr(uniforms, U_INTENSITY, 0.75f));
-                final float t = time * floatOr(uniforms, U_SPEED, 1.0f);
+                rgbaOr(uniforms, ov, U_TINT, c0, DEF_GLASS_TINT);
+                final float dispersion = floatOr(uniforms, ov, U_DISPERSION, 0.25f);
+                final float intensity = clamp01(floatOr(uniforms, ov, U_INTENSITY, 0.75f));
+                final float t = time * floatOr(uniforms, ov, U_SPEED, 1.0f);
                 for (int y = 0; y < height; y++) {
                     final float v = (y + 0.5f) * invH;
-                    for (int x = 0; x < width; x++) {
-                        outArgb[idx++] = evalGlass((x + 0.5f) * invW, v, t, c0, dispersion, intensity);
-                    }
+                    for (int x = 0; x < width; x++) outArgb[idx++] = evalGlass((x + 0.5f) * invW, v, t, c0, dispersion, intensity);
                 }
                 return true;
             }
@@ -286,25 +269,21 @@ public final class ShaderPresetEvaluator {
                 tint[2] + (ib - tint[2]) * mixK + add);
     }
 
-    static void rgbaOr(ShaderUniforms.View u, long hash, float[] out, int defRgba) {
-        if (u != null) {
-            u.rgbaByHashOr(hash, out, defRgba);
-        } else {
-            ShaderUniforms.unpackRgbaF32(defRgba, out);
-        }
+    static void rgbaOr(ShaderUniforms.View u, ShaderUniforms.ParamOverrideOverlay ov, long hash, float[] out, int defRgba) {
+        if (ov != null && !ov.isEmpty()) ov.rgbaOr(hash, u, out, defRgba);
+        else if (u != null) u.rgbaByHashOr(hash, out, defRgba);
+        else ShaderUniforms.unpackRgbaF32(defRgba, out);
     }
 
-    static float floatOr(ShaderUniforms.View u, long hash, float def) {
+    static float floatOr(ShaderUniforms.View u, ShaderUniforms.ParamOverrideOverlay ov, long hash, float def) {
+        if (ov != null && !ov.isEmpty()) return ov.floatOr(hash, u, def);
         return u != null ? u.floatByHashOr(hash, def) : def;
     }
 
-    static void vec2Or(ShaderUniforms.View u, long hash, float[] out, float dx, float dy) {
-        if (u != null) {
-            u.vec2ByHashOr(hash, out, dx, dy);
-        } else {
-            out[0] = dx;
-            out[1] = dy;
-        }
+    static void vec2Or(ShaderUniforms.View u, ShaderUniforms.ParamOverrideOverlay ov, long hash, float[] out, float dx, float dy) {
+        if (ov != null && !ov.isEmpty()) ov.vec2Or(hash, u, out, dx, dy);
+        else if (u != null) u.vec2ByHashOr(hash, out, dx, dy);
+        else { out[0] = dx; out[1] = dy; }
     }
 
     private static float clamp01(float v) {

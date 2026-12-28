@@ -75,7 +75,7 @@ struct CustomUniformInputs {
   float height = 0.0f;
   float time_s = 0.0f;
   float scale = 1.0f;
-  const ShaderUniformsView* uniforms = nullptr;
+  ShaderUniformOverlay uniforms{};
 };
 
 /// Sanitizes device pixel scale (`scale > 0 && isfinite`, else `1.0f`).
@@ -150,6 +150,9 @@ struct CustomUniformInputs {
   const auto write_f32 = [&](size_t off, float v) noexcept {
     nv_store_u32_le(out.data() + off, std::bit_cast<uint32_t>(sanitize_f32(v)));
   };
+  const auto write_vec = [&](size_t off, std::span<const float> vs) noexcept {
+    for (size_t i = 0u; i < vs.size(); ++i) write_f32(off + i * 4u, vs[i]);
+  };
 
   for (const ReflectedUniformSlot& slot : uniform_slots) {
     const uint32_t need = reflected_uniform_kind_bytes(slot.kind);
@@ -157,64 +160,33 @@ struct CustomUniformInputs {
     const size_t off = static_cast<size_t>(slot.offset_bytes);
     if (off > buffer_size_bytes || (buffer_size_bytes - off) < need) continue;
 
-    switch (slot.kind) {
-      case ReflectedUniformKind::Resolution:
-        write_f32(off + 0u, w);
-        write_f32(off + 4u, h);
-        continue;
-      case ReflectedUniformKind::Time:
-        write_f32(off, t);
-        continue;
-      case ReflectedUniformKind::Scale:
-        write_f32(off, sc);
-        continue;
-      default:
-        break;
-    }
+    if (slot.kind == ReflectedUniformKind::Resolution) { write_f32(off, w); write_f32(off + 4u, h); continue; }
+    if (slot.kind == ReflectedUniformKind::Time) { write_f32(off, t); continue; }
+    if (slot.kind == ReflectedUniformKind::Scale) { write_f32(off, sc); continue; }
+    if (inputs.uniforms.empty()) continue;
 
-    if (inputs.uniforms == nullptr) continue;
-    const auto val = inputs.uniforms->get_by_hash_and_name(slot.name_hash, slot.name);
+    const auto match_kind = [&](const ShaderUniformValue& v) noexcept {
+      switch (slot.kind) {
+        case ReflectedUniformKind::Float: return v.as_float().has_value();
+        case ReflectedUniformKind::Vec2: return v.as_vec2().has_value();
+        case ReflectedUniformKind::Vec3: return v.as_vec3().has_value();
+        case ReflectedUniformKind::Vec4: return v.as_rgba_f32().has_value();
+        case ReflectedUniformKind::Int:
+        case ReflectedUniformKind::Uint: return v.as_int().has_value();
+        default: return false;
+      }
+    };
+    const auto val = inputs.uniforms.get_matching(slot.name_hash, slot.name, match_kind);
     if (!val) continue;
 
     switch (slot.kind) {
-      case ReflectedUniformKind::Float:
-        if (const auto v = val->as_float()) write_f32(off, *v);
-        break;
-      case ReflectedUniformKind::Vec2:
-        if (const auto v = val->as_vec2()) {
-          write_f32(off + 0u, (*v)[0]);
-          write_f32(off + 4u, (*v)[1]);
-        }
-        break;
-      case ReflectedUniformKind::Vec3:
-        if (const auto v = val->as_vec3()) {
-          write_f32(off + 0u, (*v)[0]);
-          write_f32(off + 4u, (*v)[1]);
-          write_f32(off + 8u, (*v)[2]);
-        }
-        break;
-      case ReflectedUniformKind::Vec4:
-        if (const auto v = val->as_rgba_f32()) {
-          write_f32(off + 0u, (*v)[0]);
-          write_f32(off + 4u, (*v)[1]);
-          write_f32(off + 8u, (*v)[2]);
-          write_f32(off + 12u, (*v)[3]);
-        }
-        break;
+      case ReflectedUniformKind::Float: write_f32(off, *val->as_float()); break;
+      case ReflectedUniformKind::Vec2: write_vec(off, *val->as_vec2()); break;
+      case ReflectedUniformKind::Vec3: write_vec(off, *val->as_vec3()); break;
+      case ReflectedUniformKind::Vec4: write_vec(off, *val->as_rgba_f32()); break;
       case ReflectedUniformKind::Int:
-        if (const auto v = val->as_int()) {
-          nv_store_u32_le(out.data() + off, static_cast<uint32_t>(*v));
-        }
-        break;
-      case ReflectedUniformKind::Uint:
-        if (const auto v = val->as_int()) {
-          nv_store_u32_le(out.data() + off, static_cast<uint32_t>(*v));
-        }
-        break;
-      case ReflectedUniformKind::Resolution:
-      case ReflectedUniformKind::Time:
-      case ReflectedUniformKind::Scale:
-        break;
+      case ReflectedUniformKind::Uint: nv_store_u32_le(out.data() + off, static_cast<uint32_t>(*val->as_int())); break;
+      default: break;
     }
   }
   return buffer_size_bytes;
@@ -224,36 +196,24 @@ struct CustomUniformInputs {
 /// a canonical 16-byte-rounded std140 byte buffer. Returns the packed byte length.
 [[nodiscard]] inline size_t pack_custom_uniforms_std140(const CustomUniformInputs& inputs,
                                                         std::vector<uint8_t>& out) {
-  auto align_up = [](size_t off, size_t align) noexcept -> size_t {
-    return (off + (align - 1u)) & ~(align - 1u);
+  const auto align_up = [](size_t off, size_t a) noexcept -> size_t { return (off + (a - 1u)) & ~(a - 1u); };
+  const auto layout_of = [](UniformType ty) noexcept -> std::pair<size_t, size_t> {
+    switch (ty) {
+      case UniformType::Float:
+      case UniformType::Int: return {4u, 4u};
+      case UniformType::Vec2: return {8u, 8u};
+      case UniformType::Vec3: return {16u, 12u};
+      case UniformType::Vec4:
+      case UniformType::Color: return {16u, 16u};
+    }
+    return {4u, 4u};
   };
 
   size_t total = 16u;  // iResolution (0..8), iTime (8..12), iScale (12..16)
-  if (inputs.uniforms != nullptr) {
-    for (const ShaderUniformRef& entry : *inputs.uniforms) {
-      size_t align = 4u;
-      size_t sz = 4u;
-      switch (entry.value.type) {
-        case UniformType::Float:
-        case UniformType::Int:
-          align = 4u;
-          sz = 4u;
-          break;
-        case UniformType::Vec2:
-          align = 8u;
-          sz = 8u;
-          break;
-        case UniformType::Vec3:
-          align = 16u;
-          sz = 12u;
-          break;
-        case UniformType::Vec4:
-        case UniformType::Color:
-          align = 16u;
-          sz = 16u;
-          break;
-      }
-      total = align_up(total, align) + sz;
+  if (inputs.uniforms.base != nullptr) {
+    for (const ShaderUniformRef& entry : *inputs.uniforms.base) {
+      const auto [al, sz] = layout_of(entry.value.type);
+      total = align_up(total, al) + sz;
     }
   }
   total = align_up(total, 16u);
@@ -272,51 +232,27 @@ struct CustomUniformInputs {
   write_f32(12u, sanitize_scale(inputs.scale));
 
   size_t cursor = 16u;
-  if (inputs.uniforms != nullptr) {
-    for (const ShaderUniformRef& entry : *inputs.uniforms) {
-      switch (entry.value.type) {
-        case UniformType::Float:
-          cursor = align_up(cursor, 4u);
-          write_f32(cursor, entry.value.f[0]);
-          cursor += 4u;
-          break;
-        case UniformType::Vec2:
-          cursor = align_up(cursor, 8u);
-          write_f32(cursor + 0u, entry.value.f[0]);
-          write_f32(cursor + 4u, entry.value.f[1]);
-          cursor += 8u;
-          break;
-        case UniformType::Vec3:
-          cursor = align_up(cursor, 16u);
-          write_f32(cursor + 0u, entry.value.f[0]);
-          write_f32(cursor + 4u, entry.value.f[1]);
-          write_f32(cursor + 8u, entry.value.f[2]);
-          cursor += 12u;
-          break;
-        case UniformType::Vec4:
-          cursor = align_up(cursor, 16u);
-          write_f32(cursor + 0u, entry.value.f[0]);
-          write_f32(cursor + 4u, entry.value.f[1]);
-          write_f32(cursor + 8u, entry.value.f[2]);
-          write_f32(cursor + 12u, entry.value.f[3]);
-          cursor += 16u;
-          break;
-        case UniformType::Color: {
-          cursor = align_up(cursor, 16u);
-          const auto rgba = entry.value.color.to_f32();
-          write_f32(cursor + 0u, rgba[0]);
-          write_f32(cursor + 4u, rgba[1]);
-          write_f32(cursor + 8u, rgba[2]);
-          write_f32(cursor + 12u, rgba[3]);
-          cursor += 16u;
-          break;
-        }
-        case UniformType::Int:
-          cursor = align_up(cursor, 4u);
-          nv_store_u32_le(out.data() + cursor, static_cast<uint32_t>(entry.value.i));
-          cursor += 4u;
-          break;
+  if (inputs.uniforms.base != nullptr) {
+    for (const ShaderUniformRef& entry : *inputs.uniforms.base) {
+      const auto [al, sz] = layout_of(entry.value.type);
+      cursor = align_up(cursor, al);
+      const auto ov = inputs.uniforms.find_override(entry.name_hash);
+      const auto effective = [&]() noexcept -> ShaderUniformValue {
+        if (!ov) return entry.value;
+        const bool ok = (entry.value.type == UniformType::Color || entry.value.type == UniformType::Vec4)
+                            ? ov->as_rgba_f32().has_value()
+                            : (ov->type == entry.value.type);
+        return ok ? *ov : entry.value;
+      }();
+      if (effective.type == UniformType::Int) {
+        nv_store_u32_le(out.data() + cursor, static_cast<uint32_t>(effective.i));
+      } else if (effective.type == UniformType::Color) {
+        const auto rgba = effective.color.to_f32();
+        for (size_t i = 0u; i < 4u; ++i) write_f32(cursor + i * 4u, rgba[i]);
+      } else {
+        for (size_t i = 0u; i < sz / 4u; ++i) write_f32(cursor + i * 4u, effective.f[i]);
       }
+      cursor += sz;
     }
   }
   return total;

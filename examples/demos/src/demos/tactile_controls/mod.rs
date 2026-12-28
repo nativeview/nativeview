@@ -14,6 +14,8 @@ mod tests;
 
 use nativeview_abi::{ColorRgba, EdgeInsets, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_haptics::{NodeHapticExt, PressHaptic};
+use nativeview_motion::value::{ColorMapping, Extrapolation, MotionValue, use_derived_color};
+use nativeview_motion::NodeMotionExt;
 use nativeview_shader::NodeShaderExt;
 use nativeview_style::TypedStyle;
 use nativeview_tables::interaction::CursorKind;
@@ -40,10 +42,28 @@ use shaders::{
     AnalogClockParams, KnurledKnobParams, MechanicalToggleParams, MixerFaderParams,
     PillSwitchParams, TACTILE_ACCENT_DEFAULT, TactileStudioParams, ThermostatDialParams,
 };
-use stage::{lerp_color, with_tactile_focus_ring};
+use stage::with_tactile_focus_ring;
 
 const LIGHT_CYCLORAMA: ColorRgba = ColorRgba::rgb(248, 249, 250);
 const DARK_CYCLORAMA: ColorRgba = ColorRgba::rgb(17, 19, 23);
+const PILL_BG_LIGHT: ColorRgba = ColorRgba::rgba(255, 255, 255, 232);
+const PILL_BG_DARK: ColorRgba = ColorRgba::rgba(26, 29, 36, 232);
+const PILL_BORDER_LIGHT: ColorRgba = ColorRgba::rgba(15, 23, 42, 20);
+const PILL_BORDER_DARK: ColorRgba = ColorRgba::rgba(255, 255, 255, 24);
+const BAR_SEP_LIGHT: ColorRgba = ColorRgba::rgba(15, 23, 42, 22);
+const BAR_SEP_DARK: ColorRgba = ColorRgba::rgba(255, 255, 255, 24);
+
+#[inline]
+fn dark_mix_color(
+    stage: TactileStageState,
+    light: ColorRgba,
+    dark: ColorRgba,
+) -> MotionValue<ColorRgba> {
+    use_derived_color(
+        stage.dark_mv(),
+        ColorMapping::interpolate(&[0.0, 1.0], &[light, dark], Extrapolation::Clamp),
+    )
+}
 
 /// Computes the square cell dimension for each hardware control from the live stage viewport so
 /// desktop renders a balanced 3×2 studio grid while tablet and mobile wrap cleanly to 2×3 or 1×6
@@ -237,13 +257,13 @@ fn segment_tab(
         }))
         .haptic(PressHaptic::Selection)
         .style(move || {
-            let dk = stage.dark_value();
+            let dark = stage.is_dark();
             let active = selected();
-            let active_bg = lerp_color(
-                ColorRgba::rgba(15, 23, 42, 22),
-                ColorRgba::rgba(255, 255, 255, 28),
-                dk,
-            );
+            let active_bg = if dark {
+                ColorRgba::rgba(255, 255, 255, 28)
+            } else {
+                ColorRgba::rgba(15, 23, 42, 22)
+            };
             with_tactile_focus_ring(
                 TypedStyle::row()
                     .align_items(FlexAlign::Center)
@@ -278,18 +298,18 @@ fn segment_tab(
             _ => {}
         })
         .child(Text(label).style(move || {
-            let dk = stage.dark_value();
+            let dark = stage.is_dark();
             let active = selected();
-            let ink_active = lerp_color(
-                ColorRgba::rgb(15, 23, 42),
-                ColorRgba::rgb(248, 250, 252),
-                dk,
-            );
-            let ink_idle = lerp_color(
-                ColorRgba::rgb(100, 116, 139),
-                ColorRgba::rgb(148, 163, 184),
-                dk,
-            );
+            let ink_active = if dark {
+                ColorRgba::rgb(248, 250, 252)
+            } else {
+                ColorRgba::rgb(15, 23, 42)
+            };
+            let ink_idle = if dark {
+                ColorRgba::rgb(148, 163, 184)
+            } else {
+                ColorRgba::rgb(100, 116, 139)
+            };
             TypedStyle::new()
                 .font_size(12.0)
                 .font_weight(if active { 600 } else { 500 })
@@ -299,18 +319,21 @@ fn segment_tab(
 }
 
 fn bar_divider(stage: TactileStageState, compact: impl Fn() -> bool + Copy + 'static) -> Node {
-    Node::new().style(move || {
-        let sep = lerp_color(
-            ColorRgba::rgba(15, 23, 42, 22),
-            ColorRgba::rgba(255, 255, 255, 24),
-            stage.dark_value(),
-        );
-        TypedStyle::new()
-            .width_px(1.0)
-            .height_px(15.0)
-            .margin_xy(if compact() { 1.5 } else { 3.0 }, 0.0)
-            .bg(sep)
-    })
+    let sep_mv = dark_mix_color(stage, BAR_SEP_LIGHT, BAR_SEP_DARK);
+    Node::new()
+        .style(move || {
+            let sep = if stage.is_dark() {
+                BAR_SEP_DARK
+            } else {
+                BAR_SEP_LIGHT
+            };
+            TypedStyle::new()
+                .width_px(1.0)
+                .height_px(15.0)
+                .margin_xy(if compact() { 1.5 } else { 3.0 }, 0.0)
+                .bg(sep)
+        })
+        .motion_bg(sep_mv)
 }
 
 fn accent_dot(
@@ -336,11 +359,11 @@ fn accent_dot(
         .haptic(PressHaptic::Selection)
         .style(move || {
             let active = is_selected();
-            let ring = lerp_color(
-                ColorRgba::rgba(15, 23, 42, 165),
-                ColorRgba::rgba(248, 250, 252, 210),
-                stage.dark_value(),
-            );
+            let ring = if stage.is_dark() {
+                ColorRgba::rgba(248, 250, 252, 210)
+            } else {
+                ColorRgba::rgba(15, 23, 42, 165)
+            };
             let outer = if compact() { 19.0 } else { 22.0 };
             let mut st = TypedStyle::row()
                 .width_px(outer)
@@ -464,26 +487,25 @@ fn studio_control_bar(
                 .collect::<Vec<_>>(),
         );
 
+    let pill_bg_mv = dark_mix_color(stage, PILL_BG_LIGHT, PILL_BG_DARK);
+    let pill_border_mv = dark_mix_color(stage, PILL_BORDER_LIGHT, PILL_BORDER_DARK);
+
     Node::new()
         .test_id("tactile-studio-bar")
         .style(move || {
-            let dk = stage.dark_value();
+            let dark = stage.is_dark();
             let is_compact = compact();
-            let pill_bg = lerp_color(
-                ColorRgba::rgba(255, 255, 255, 232),
-                ColorRgba::rgba(26, 29, 36, 232),
-                dk,
-            );
-            let pill_border = lerp_color(
-                ColorRgba::rgba(15, 23, 42, 20),
-                ColorRgba::rgba(255, 255, 255, 24),
-                dk,
-            );
-            let pill_shadow = lerp_color(
-                ColorRgba::rgba(15, 23, 42, 18),
-                ColorRgba::rgba(0, 0, 0, 120),
-                dk,
-            );
+            let pill_bg = if dark { PILL_BG_DARK } else { PILL_BG_LIGHT };
+            let pill_border = if dark {
+                PILL_BORDER_DARK
+            } else {
+                PILL_BORDER_LIGHT
+            };
+            let pill_shadow = if dark {
+                ColorRgba::rgba(0, 0, 0, 120)
+            } else {
+                ColorRgba::rgba(15, 23, 42, 18)
+            };
             TypedStyle::row()
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::Center)
@@ -495,6 +517,8 @@ fn studio_control_bar(
                 .border(1.0, pill_border)
                 .box_shadows([BoxShadow::new(0.0, 8.0, 24.0, pill_shadow.into())])
         })
+        .motion_bg(pill_bg_mv)
+        .motion_border_color(pill_border_mv)
         .children((
             angle_group,
             bar_divider(stage, compact),
@@ -566,11 +590,17 @@ pub fn view() -> AnyView {
                 .build(),
         ));
 
+    let cyclorama_bg_mv = dark_mix_color(stage, LIGHT_CYCLORAMA, DARK_CYCLORAMA);
+
     Node::new()
         .node_ref(root_ref)
         .test_id("tactile-controls-stage")
         .style(move || {
-            let bg = lerp_color(LIGHT_CYCLORAMA, DARK_CYCLORAMA, stage.dark_value());
+            let bg = if stage.is_dark() {
+                DARK_CYCLORAMA
+            } else {
+                LIGHT_CYCLORAMA
+            };
             TypedStyle::col()
                 .width_pct(100.0)
                 .height_pct(100.0)
@@ -578,6 +608,7 @@ pub fn view() -> AnyView {
                 .user_select(UserSelect::None)
                 .overflow_y(Overflow::Auto)
         })
+        .motion_bg(cyclorama_bg_mv)
         .child(
             SafeArea::new()
                 .edges(SafeAreaEdges::ALL)

@@ -1,11 +1,18 @@
 //! `wasm32` shader runtime managing mounted `<canvas>` nodes, retag identity, shared rAF
-//! animation loop, ResizeObserver/DPR watchers, and context-loss recovery.
+//! animation loop, live [`ParamOverrideStore`] wakeups, ResizeObserver/DPR watchers, and
+//! context-loss recovery.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use nativeview_abi::NvParamOverride;
 use nativeview_backend_web::MemoryPressureLevel;
+use nativeview_backend_web::table_system::css_lock::{
+    current_clamped_dpr, inset_stretched_axes, resolve_logical_size, should_skip_hidden_resize,
+};
+use nativeview_backend_web::table_system::reduce_animations::prefers_reduce_animations as prefers_reduced_motion;
+use nativeview_engine::ParamOverrideStore;
 use nativeview_shader::{
     PortableShader, Shader, ShaderFlags, ShaderLanguage, ShaderPreset, ShaderSource,
     ShaderUniforms, ShaderUniformsView, sanitize_f32,
@@ -20,42 +27,38 @@ use crate::gl_context::{
     CanvasMetrics, FrameRenderInput, SharedGlContext, render_canvas2d_fallback,
     render_offscreen_webgl2_and_blit,
 };
-use nativeview_backend_web::table_system::reduce_animations::prefers_reduce_animations as prefers_reduced_motion;
-use nativeview_backend_web::table_system::css_lock::{
-    current_clamped_dpr, inset_stretched_axes, resolve_logical_size, should_skip_hidden_resize,
+use crate::params::{
+    NodeParamState, ParamWakeGate, clear_param_scratch, commit_sampled_params,
+    ensure_param_subscription, return_param_scratch, sample_and_paint_keys, sync_raf_driver,
+    take_param_scratch,
 };
 use crate::watcher::{
-    nv_web_shader_arm_raf, nv_web_shader_disarm_raf,
-    nv_web_shader_observe_element, nv_web_shader_schedule_microtask,
+    nv_web_shader_disarm_raf, nv_web_shader_observe_element, nv_web_shader_schedule_microtask,
     nv_web_shader_unobserve_element, nv_web_shader_unwatch_dpr, nv_web_shader_watch_dpr,
     performance_now_ms,
 };
 
-#[derive(Clone)]
-struct MountedShaderNode {
-    canvas: HtmlCanvasElement,
+pub(crate) struct MountedShaderNode {
+    pub(crate) canvas: HtmlCanvasElement,
     preset: ShaderPreset,
     custom_glsl: Option<Arc<str>>,
     uniform_words: Option<Vec<u32>>,
     base_time_s: f32,
-    /// Flags of the `nv.shader` row.
     authored: ShaderFlags,
-    /// `authored`, held paused while the reader prefers reduced motion.
-    flags: ShaderFlags,
+    pub(crate) flags: ShaderFlags,
     accumulated_s: f64,
     started_at_ms: Option<f64>,
     explicit_w: Option<f64>,
     explicit_h: Option<f64>,
     last_paint: Option<(f64, f64, f64)>,
+    pub(crate) param_state: NodeParamState,
 }
 
-/// `authored`, held paused while the reader prefers reduced motion.
 fn motion_flags(authored: ShaderFlags) -> ShaderFlags {
     authored.with_reduced_motion(prefers_reduced_motion())
 }
 
 impl MountedShaderNode {
-    /// Follows a changed motion preference: the picture stops where it is and goes on from there.
     fn sync_motion_preference(&mut self, now_ms: f64) {
         let flags = motion_flags(self.authored);
         if flags == self.flags {
@@ -83,6 +86,27 @@ impl MountedShaderNode {
         let words = self.uniform_words.as_deref()?;
         ValidatedWords::<ShaderUniforms>::try_new(words).map(ShaderUniforms::view)
     }
+
+    pub(crate) fn resolved_connected_metrics(&self, dpr: f64) -> Option<CanvasMetrics> {
+        if !self.canvas.is_connected() {
+            return None;
+        }
+        let css_w = f64::from(self.canvas.client_width());
+        let css_h = f64::from(self.canvas.client_height());
+        if !(css_w > 0.0 && css_h > 0.0)
+            && self.explicit_w.is_none()
+            && self.explicit_h.is_none()
+        {
+            return None;
+        }
+        let (logical_w, logical_h) =
+            resolve_logical_size(css_w, css_h, self.explicit_w, self.explicit_h);
+        Some(CanvasMetrics {
+            logical_w,
+            logical_h,
+            dpr,
+        })
+    }
 }
 
 struct SystemWatcher {
@@ -91,39 +115,50 @@ struct SystemWatcher {
 }
 
 #[derive(Default)]
-struct WebShaderRuntime {
-    nodes: HashMap<(u64, NodeId), MountedShaderNode>,
+pub(crate) struct WebShaderRuntime {
+    pub(crate) nodes: HashMap<(u64, NodeId), MountedShaderNode>,
     watchers: HashMap<u64, SystemWatcher>,
     shared_gl: Option<SharedGlContext>,
     gl_unavailable: bool,
     cpu_scratch: Vec<u8>,
-    raf_closure: Option<Closure<dyn FnMut(f64) -> bool>>,
+    pub(crate) tick_scratch: Vec<(u64, NodeId)>,
+    pub(crate) param_wake: ParamWakeGate,
+    pub(crate) raf_closure: Option<Closure<dyn FnMut(f64) -> bool>>,
     redraw_scheduled: bool,
     redraw_closure: Option<Closure<dyn FnMut()>>,
 }
 
 thread_local! {
-    static RUNTIME: RefCell<WebShaderRuntime> = RefCell::new(WebShaderRuntime::default());
+    pub(crate) static RUNTIME: RefCell<WebShaderRuntime> = RefCell::new(WebShaderRuntime::default());
 }
 
-fn paint_mounted_entry(
+pub(crate) fn paint_node_by_key(
     rt: &mut WebShaderRuntime,
     system_id: u64,
     node: NodeId,
-    entry: &MountedShaderNode,
     metrics: CanvasMetrics,
     now_ms: f64,
+    param_overrides: &[NvParamOverride],
 ) {
-    let time_s = entry.effective_time_s(now_ms);
-    let uniforms = entry.uniforms_view();
+    let WebShaderRuntime {
+        nodes,
+        shared_gl,
+        gl_unavailable,
+        cpu_scratch,
+        ..
+    } = rt;
+    let Some(entry) = nodes.get(&(system_id, node)) else {
+        return;
+    };
     let input = FrameRenderInput {
         system_id,
         node,
         target_canvas: &entry.canvas,
         metrics,
         preset: entry.preset,
-        time_s,
-        uniforms,
+        time_s: entry.effective_time_s(now_ms),
+        uniforms: entry.uniforms_view(),
+        param_overrides,
     };
     let frag_src = if entry.preset.is_builtin() {
         nativeview_shader::lower_preset(entry.preset, ShaderLanguage::GlslEs300)
@@ -133,117 +168,54 @@ fn paint_mounted_entry(
 
     let mut rendered_gpu = false;
     if let Some(src) = frag_src
-        && !rt.gl_unavailable
+        && !*gl_unavailable
     {
-        if rt.shared_gl.is_none() {
+        if shared_gl.is_none() {
             match SharedGlContext::create(on_shared_context_lost, on_shared_context_restored) {
-                Some(ctx) => rt.shared_gl = Some(ctx),
-                None => rt.gl_unavailable = true,
+                Some(ctx) => *shared_gl = Some(ctx),
+                None => *gl_unavailable = true,
             }
         }
-        if let Some(shared) = rt.shared_gl.as_mut() {
+        if let Some(shared) = shared_gl.as_mut() {
             rendered_gpu = render_offscreen_webgl2_and_blit(shared, &input, src);
         }
     }
     if !rendered_gpu {
-        render_canvas2d_fallback(&mut rt.cpu_scratch, &input);
+        render_canvas2d_fallback(cpu_scratch, &input);
     }
 }
 
-fn sync_raf_driver(rt: &mut WebShaderRuntime) {
-    let any_running = rt.nodes.values().any(|n| n.flags.is_running());
-    if any_running {
-        if rt.raf_closure.is_none() {
-            let cb = Closure::<dyn FnMut(f64) -> bool>::new(|_ts: f64| on_raf_tick());
-            nv_web_shader_arm_raf(cb.as_ref());
-            rt.raf_closure = Some(cb);
-        }
-    } else if rt.raf_closure.take().is_some() {
-        nv_web_shader_disarm_raf();
-    }
-}
-
-fn release_idle_resources(rt: &mut WebShaderRuntime) {
+pub(crate) fn release_idle_resources(rt: &mut WebShaderRuntime) {
     if rt.nodes.is_empty() {
         rt.shared_gl = None;
         rt.gl_unavailable = false;
         rt.cpu_scratch.clear();
         rt.cpu_scratch.shrink_to_fit();
+        clear_param_scratch();
+        rt.tick_scratch.clear();
+        rt.tick_scratch.shrink_to_fit();
         if rt.raf_closure.take().is_some() {
             nv_web_shader_disarm_raf();
         }
     }
 }
 
-fn on_raf_tick() -> bool {
-    let now_ms = performance_now_ms();
-    let dpr = current_clamped_dpr();
-    let snapshot: Vec<((u64, NodeId), MountedShaderNode)> = RUNTIME.with(|cell| {
-        let mut rt = cell.borrow_mut();
-        let mut stale = Vec::new();
-        for (&key, entry) in &rt.nodes {
-            if !entry.canvas.is_connected() {
-                stale.push((key, entry.canvas.clone()));
-            }
-        }
-        for ((sid, nid), old_canvas) in stale {
-            rt.nodes.remove(&(sid, nid));
-            crate::SHADER_LOCKS.with(|l| l.forget(sid, nid));
-            nv_web_shader_unobserve_element(sid as f64, old_canvas.as_ref());
-            decrement_watcher(&mut rt, sid);
-        }
-        let running: Vec<_> = rt
-            .nodes
-            .iter()
-            .filter(|(_, e)| e.flags.is_running())
-            .map(|(&k, e)| (k, e.clone()))
-            .collect();
-        if running.is_empty() {
-            rt.raf_closure = None;
-            nv_web_shader_disarm_raf();
-            release_idle_resources(&mut rt);
-        }
-        running
-    });
-
-    if snapshot.is_empty() {
-        return false;
+pub(crate) fn prune_disconnected_nodes(rt: &mut WebShaderRuntime) {
+    if rt.nodes.values().all(|e| e.canvas.is_connected()) {
+        return;
     }
-
-    for ((sid, nid), entry) in snapshot {
+    let mut stale = Vec::new();
+    for (&key, entry) in &rt.nodes {
         if !entry.canvas.is_connected() {
-            continue;
+            stale.push((key, entry.canvas.clone()));
         }
-        let css_w = f64::from(entry.canvas.client_width());
-        let css_h = f64::from(entry.canvas.client_height());
-        if !(css_w > 0.0 && css_h > 0.0)
-            && entry.explicit_w.is_none()
-            && entry.explicit_h.is_none()
-        {
-            continue;
-        }
-        let (logical_w, logical_h) =
-            resolve_logical_size(css_w, css_h, entry.explicit_w, entry.explicit_h);
-        RUNTIME.with(|cell| {
-            let mut rt = cell.borrow_mut();
-            let metrics = CanvasMetrics {
-                logical_w,
-                logical_h,
-                dpr,
-            };
-            paint_mounted_entry(&mut rt, sid, nid, &entry, metrics, now_ms);
-        });
     }
-
-    RUNTIME.with(|cell| {
-        let mut rt = cell.borrow_mut();
-        let keep = rt.nodes.values().any(|n| n.flags.is_running());
-        if !keep {
-            rt.raf_closure = None;
-            nv_web_shader_disarm_raf();
-        }
-        keep
-    })
+    for ((sid, nid), old_canvas) in stale {
+        rt.nodes.remove(&(sid, nid));
+        crate::SHADER_LOCKS.with(|l| l.forget(sid, nid));
+        nv_web_shader_unobserve_element(sid as f64, old_canvas.as_ref());
+        decrement_watcher(rt, sid);
+    }
 }
 
 fn schedule_full_redraw() {
@@ -265,36 +237,25 @@ fn schedule_full_redraw() {
 fn repaint_all_connected() {
     let now_ms = performance_now_ms();
     let dpr = current_clamped_dpr();
-    let items: Vec<((u64, NodeId), MountedShaderNode)> = RUNTIME.with(|cell| {
+    let mut keys = RUNTIME.with(|cell| {
         let mut rt = cell.borrow_mut();
         rt.redraw_scheduled = false;
-        rt.nodes
-            .iter()
-            .filter(|(_, e)| e.canvas.is_connected())
-            .map(|(&k, e)| (k, e.clone()))
-            .collect()
-    });
-    for ((sid, nid), entry) in items {
-        let css_w = f64::from(entry.canvas.client_width());
-        let css_h = f64::from(entry.canvas.client_height());
-        if !(css_w > 0.0 && css_h > 0.0)
-            && entry.explicit_w.is_none()
-            && entry.explicit_h.is_none()
-        {
-            continue;
+        let mut keys = std::mem::take(&mut rt.tick_scratch);
+        keys.clear();
+        for (&k, e) in &rt.nodes {
+            if e.canvas.is_connected() {
+                keys.push(k);
+            }
         }
-        let (logical_w, logical_h) =
-            resolve_logical_size(css_w, css_h, entry.explicit_w, entry.explicit_h);
-        RUNTIME.with(|cell| {
-            let mut rt = cell.borrow_mut();
-            let metrics = CanvasMetrics {
-                logical_w,
-                logical_h,
-                dpr,
-            };
-            paint_mounted_entry(&mut rt, sid, nid, &entry, metrics, now_ms);
-        });
-    }
+        keys
+    });
+    sample_and_paint_keys(&keys, now_ms, dpr, true);
+    keys.clear();
+    RUNTIME.with(|cell| {
+        let mut rt = cell.borrow_mut();
+        rt.tick_scratch = keys;
+        sync_raf_driver(&mut rt);
+    });
 }
 
 fn on_shared_context_lost() {
@@ -323,45 +284,53 @@ fn on_shared_context_restored() {
 fn on_system_resize_or_dpr(system_id: u64, force_all: bool) {
     let now_ms = performance_now_ms();
     let dpr = current_clamped_dpr();
-    let items: Vec<(NodeId, MountedShaderNode)> = RUNTIME.with(|cell| {
-        let mut rt = cell.borrow_mut();
-        let mut stale = Vec::new();
-        let mut live = Vec::new();
-        for (&(sid, nid), entry) in &mut rt.nodes {
-            if sid != system_id {
-                continue;
+    let store = ParamOverrideStore::global();
+    let live: Vec<(NodeId, HtmlCanvasElement, Option<f64>, Option<f64>, Option<(f64, f64, f64)>)> =
+        RUNTIME.with(|cell| {
+            let mut rt = cell.borrow_mut();
+            let mut stale = Vec::new();
+            let mut live = Vec::new();
+            for (&(sid, nid), entry) in &mut rt.nodes {
+                if sid != system_id {
+                    continue;
+                }
+                entry.sync_motion_preference(now_ms);
+                if !entry.canvas.is_connected() {
+                    stale.push((nid, entry.canvas.clone()));
+                } else {
+                    live.push((
+                        nid,
+                        entry.canvas.clone(),
+                        entry.explicit_w,
+                        entry.explicit_h,
+                        entry.last_paint,
+                    ));
+                }
             }
-            entry.sync_motion_preference(now_ms);
-            if !entry.canvas.is_connected() {
-                stale.push((nid, entry.canvas.clone()));
-            } else {
-                live.push((nid, entry.clone()));
+            for (nid, old_canvas) in stale {
+                rt.nodes.remove(&(system_id, nid));
+                crate::SHADER_LOCKS.with(|l| l.forget(system_id, nid));
+                nv_web_shader_unobserve_element(system_id as f64, old_canvas.as_ref());
+                decrement_watcher(&mut rt, system_id);
             }
-        }
-        for (nid, old_canvas) in stale {
-            rt.nodes.remove(&(system_id, nid));
-            crate::SHADER_LOCKS.with(|l| l.forget(system_id, nid));
-            nv_web_shader_unobserve_element(system_id as f64, old_canvas.as_ref());
-            decrement_watcher(&mut rt, system_id);
-        }
-        sync_raf_driver(&mut rt);
-        release_idle_resources(&mut rt);
-        live
-    });
+            sync_raf_driver(&mut rt);
+            release_idle_resources(&mut rt);
+            live
+        });
 
-    for (nid, entry) in items {
-        if !entry.canvas.is_connected() {
+    let mut scratch = take_param_scratch();
+    for (nid, canvas, explicit_w, explicit_h, last_paint) in live {
+        if !canvas.is_connected() {
             continue;
         }
-        let css_w = f64::from(entry.canvas.client_width());
-        let css_h = f64::from(entry.canvas.client_height());
+        let css_w = f64::from(canvas.client_width());
+        let css_h = f64::from(canvas.client_height());
         if should_skip_hidden_resize(force_all, css_w, css_h) {
             continue;
         }
-        let (logical_w, logical_h) =
-            resolve_logical_size(css_w, css_h, entry.explicit_w, entry.explicit_h);
+        let (logical_w, logical_h) = resolve_logical_size(css_w, css_h, explicit_w, explicit_h);
         let needs = force_all
-            || entry.last_paint.is_none_or(|(pw, ph, pd)| {
+            || last_paint.is_none_or(|(pw, ph, pd)| {
                 (pw - logical_w).abs() > 0.25
                     || (ph - logical_h).abs() > 0.25
                     || (pd - dpr).abs() > 0.001
@@ -369,22 +338,38 @@ fn on_system_resize_or_dpr(system_id: u64, force_all: bool) {
         if !needs {
             continue;
         }
-        nv_web_shader_observe_element(system_id as f64, entry.canvas.as_ref(), logical_w, logical_h);
+        nv_web_shader_observe_element(system_id as f64, canvas.as_ref(), logical_w, logical_h);
+        // Sample strictly outside `RUNTIME.borrow_mut()` so re-entrant samplers never panic.
+        let animating = store.sample_into(nid, &mut scratch);
         RUNTIME.with(|cell| {
             let mut rt = cell.borrow_mut();
-            if let Some(live_entry) = rt.nodes.get_mut(&(system_id, nid))
-                && live_entry.canvas == entry.canvas
+            let should_paint = if let Some(live_entry) = rt.nodes.get_mut(&(system_id, nid))
+                && live_entry.canvas == canvas
             {
                 live_entry.last_paint = Some((logical_w, logical_h, dpr));
-            }
-            let metrics = CanvasMetrics {
-                logical_w,
-                logical_h,
-                dpr,
+                let _ = commit_sampled_params(&scratch, animating, &mut live_entry.param_state);
+                true
+            } else {
+                false
             };
-            paint_mounted_entry(&mut rt, system_id, nid, &entry, metrics, now_ms);
+            if should_paint {
+                paint_node_by_key(
+                    &mut rt,
+                    system_id,
+                    nid,
+                    CanvasMetrics {
+                        logical_w,
+                        logical_h,
+                        dpr,
+                    },
+                    now_ms,
+                    &scratch,
+                );
+            }
+            sync_raf_driver(&mut rt);
         });
     }
+    return_param_scratch(scratch);
 }
 
 fn ensure_watcher_for_system(rt: &mut WebShaderRuntime, system_id: u64) {
@@ -527,8 +512,17 @@ pub(crate) fn render_shader_dom(system_id: u64, el: &Element, store: &NodeStore,
     let resolved_size =
         (!hidden_auto).then(|| resolve_logical_size(css_w, css_h, explicit_w, explicit_h));
 
-    let entry = RUNTIME.with(|cell| {
+    let param_store = ParamOverrideStore::global();
+    // Sample strictly outside `RUNTIME.borrow_mut()` and paint before `observe_element` so
+    // re-entrant callbacks cannot panic and sampled overrides cannot be clobbered before paint.
+    let mut scratch = take_param_scratch();
+    let animating = param_store.sample_into(node, &mut scratch);
+    let mut param_state = NodeParamState::default();
+    let _ = commit_sampled_params(&scratch, animating, &mut param_state);
+
+    RUNTIME.with(|cell| {
         let mut rt = cell.borrow_mut();
+        ensure_param_subscription(&mut rt);
         let prev = rt.nodes.remove(&(system_id, node));
         let (accumulated_s, started_at_ms) = match &prev {
             Some(old) => {
@@ -560,37 +554,42 @@ pub(crate) fn render_shader_dom(system_id: u64, el: &Element, store: &NodeStore,
             }
         };
 
-        let entry = MountedShaderNode {
-            canvas: canvas.clone(),
-            preset,
-            custom_glsl,
-            uniform_words,
-            base_time_s,
-            authored,
-            flags,
-            accumulated_s,
-            started_at_ms,
-            explicit_w,
-            explicit_h,
-            last_paint: resolved_size.map(|(w, h)| (w, h, dpr)),
-        };
-        rt.nodes.insert((system_id, node), entry.clone());
+        rt.nodes.insert(
+            (system_id, node),
+            MountedShaderNode {
+                canvas: canvas.clone(),
+                preset,
+                custom_glsl,
+                uniform_words,
+                base_time_s,
+                authored,
+                flags,
+                accumulated_s,
+                started_at_ms,
+                explicit_w,
+                explicit_h,
+                last_paint: resolved_size.map(|(w, h)| (w, h, dpr)),
+                param_state,
+            },
+        );
         sync_raf_driver(&mut rt);
-        entry
+        if let Some((logical_w, logical_h)) = resolved_size {
+            paint_node_by_key(
+                &mut rt,
+                system_id,
+                node,
+                CanvasMetrics {
+                    logical_w,
+                    logical_h,
+                    dpr,
+                },
+                now_ms,
+                &scratch,
+            );
+        }
     });
+    return_param_scratch(scratch);
 
     let (obs_w, obs_h) = resolved_size.unwrap_or((0.0, 0.0));
     nv_web_shader_observe_element(system_id as f64, canvas.as_ref(), obs_w, obs_h);
-
-    if let Some((logical_w, logical_h)) = resolved_size {
-        RUNTIME.with(|cell| {
-            let mut rt = cell.borrow_mut();
-            let metrics = CanvasMetrics {
-                logical_w,
-                logical_h,
-                dpr,
-            };
-            paint_mounted_entry(&mut rt, system_id, node, &entry, metrics, now_ms);
-        });
-    }
 }

@@ -414,3 +414,160 @@ half4 main(float2 p) {
     backend.commit(&store, &changes).expect("remove commit");
     backend.reset();
 }
+
+#[test]
+fn skia_param_overrides_live_update_kind_mismatch_fallback_and_clear_restore() {
+    use std::sync::Mutex;
+
+    use nativeview_abi::NvParamOverride;
+    use nativeview_backend_skia::{CompositorFrameHook, TargetsOf};
+    use nativeview_shader::UniformNameHash;
+
+    struct SharedParamHook {
+        state: Arc<Mutex<(Vec<NvParamOverride>, Vec<NodeId>)>>,
+    }
+
+    impl CompositorFrameHook for SharedParamHook {
+        fn register_tables(&self) {}
+        fn after_commit(&mut self, _: &NodeStore, _: &ChangeSet, _: TargetsOf<'_>) {}
+        fn sync_nodes(&mut self, _: &NodeStore, _: &[NodeId], _: TargetsOf<'_>) {}
+        fn advance(&mut self, _: f32) -> bool {
+            false
+        }
+        fn advance_collecting(
+            &mut self,
+            _: f32,
+            _: &mut Vec<NodeId>,
+            _: &mut Vec<NodeId>,
+        ) -> bool {
+            !self.state.lock().unwrap().1.is_empty()
+        }
+        fn needs_next_frame(&self) -> bool {
+            false
+        }
+        fn set_reduce_animations(&mut self, _: bool) -> bool {
+            false
+        }
+        fn has_param_overrides(&self) -> bool {
+            !self.state.lock().unwrap().0.is_empty()
+        }
+        fn collect_all_param_overrides(&self, out: &mut Vec<NvParamOverride>) {
+            out.extend_from_slice(&self.state.lock().unwrap().0);
+        }
+        fn take_param_dirty(&mut self, out: &mut Vec<NodeId>) {
+            out.append(&mut self.state.lock().unwrap().1);
+        }
+        fn reset(&mut self) {
+            let mut g = self.state.lock().unwrap();
+            g.0.clear();
+            g.1.clear();
+        }
+    }
+
+    let sksl = r#"
+uniform float4 uColor;
+uniform float uScalar;
+uniform float2 uVec2;
+uniform float3 uVec3;
+uniform int uInt;
+
+half4 main(float2 p) {
+    float intBoost = (uInt == -7) ? 0.5 : ((uInt == 3) ? 0.25 : 0.0);
+    float r = clamp(uColor.r * uScalar, 0.0, 1.0);
+    float g = clamp(uVec2.x + uVec3.y, 0.0, 1.0);
+    float b = clamp(uColor.b + intBoost, 0.0, 1.0);
+    return half4(r, g, b, 1.0);
+}
+"#;
+
+    let hook_state = Arc::new(Mutex::new((Vec::new(), Vec::new())));
+    let mut backend = SkiaBackend::new();
+    backend.register_table_system(ShaderSkiaSystem::with_cache(Arc::new(
+        ShaderEffectCache::new(8, 256 * 1024),
+    )));
+    backend.register_frame_hook(SharedParamHook {
+        state: Arc::clone(&hook_state),
+    });
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = ShaderView::custom(ShaderSource::sksl(sksl))
+            .uniform_color("uColor", ColorRgba::rgb(51, 0, 51))
+            .uniform_float("uScalar", 1.0)
+            .uniform_vec2("uVec2", [0.1, 0.0])
+            .uniform_vec3("uVec3", [0.0, 0.1, 0.0])
+            .uniform_int("uInt", 3)
+            .create(&mut tx);
+        tx.edit::<Layout>(n)
+            .width(Length::points(32.0))
+            .height(Length::points(32.0));
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+    backend.commit(&store, &changes).expect("initial commit");
+
+    let mut surface = CpuSkiaSurface::new(32, 32).expect("surface");
+    let baseline = render_backend_frame(&backend, &store, &mut surface, 32, 32);
+    let (br, bg, bb) = baseline.get_rgb(16, 16).expect("baseline px");
+    assert!(br.abs_diff(51) <= 2, "baseline r={br}");
+    assert!(bg.abs_diff(51) <= 2, "baseline g={bg}");
+    assert!(bb.abs_diff(115) <= 3, "baseline b={bb}");
+
+    // Apply live NvParamOverrides (including COLOR_RGBA clamping & negative I32 = -7) WITHOUT
+    // mutating NodeStore ShaderUniforms!
+    {
+        let mut g = hook_state.lock().unwrap();
+        g.0 = vec![
+            NvParamOverride::color_rgba(node, UniformNameHash::of("uColor").0, [1.5, 0.0, 0.4, 1.0]),
+            NvParamOverride::f32(node, UniformNameHash::of("uScalar").0, 0.8),
+            NvParamOverride::vec2(node, UniformNameHash::of("uVec2").0, [0.4, 0.0]),
+            NvParamOverride::vec3(node, UniformNameHash::of("uVec3").0, [0.0, 0.3, 0.0]),
+            NvParamOverride::i32(node, UniformNameHash::of("uInt").0, -7),
+        ];
+        g.1.push(node);
+    }
+    assert!(!backend.advance_animations(&store, 0.016));
+    let overridden = render_backend_frame(&backend, &store, &mut surface, 32, 32);
+    let (or, og, ob) = overridden.get_rgb(16, 16).expect("overridden px");
+    // r = clamp(1.0 * 0.8) = 0.8 (~204), g = 0.4 + 0.3 = 0.7 (~179), b = 0.4 + 0.5 = 0.9 (~230)
+    assert!(or.abs_diff(204) <= 3, "override r={or}");
+    assert!(og.abs_diff(179) <= 3, "override g={og}");
+    assert!(ob.abs_diff(230) <= 3, "override b={ob}");
+
+    // Kind mismatch on every uniform falls back cleanly to authored ShaderUniforms!
+    {
+        let mut g = hook_state.lock().unwrap();
+        g.0 = vec![
+            NvParamOverride::f32(node, UniformNameHash::of("uColor").0, 1.0),
+            NvParamOverride::i32(node, UniformNameHash::of("uScalar").0, 99),
+            NvParamOverride::vec4(node, UniformNameHash::of("uVec2").0, [1.0; 4]),
+            NvParamOverride::vec2(node, UniformNameHash::of("uVec3").0, [1.0, 1.0]),
+            NvParamOverride::f32(node, UniformNameHash::of("uInt").0, -7.0),
+        ];
+        g.1.push(node);
+    }
+    assert!(!backend.advance_animations(&store, 0.016));
+    let mismatched = render_backend_frame(&backend, &store, &mut surface, 32, 32);
+    assert_eq!(
+        mismatched.get_rgb(16, 16),
+        Some((br, bg, bb)),
+        "kind-mismatched overrides must fall back to authored ShaderUniforms"
+    );
+
+    // Clearing overrides restores exact authored pixels!
+    {
+        let mut g = hook_state.lock().unwrap();
+        g.0.clear();
+        g.1.push(node);
+    }
+    assert!(!backend.advance_animations(&store, 0.016));
+    let restored = render_backend_frame(&backend, &store, &mut surface, 32, 32);
+    assert_eq!(
+        restored.get_rgb(16, 16),
+        Some((br, bg, bb)),
+        "clearing overrides must restore authored pixels"
+    );
+}

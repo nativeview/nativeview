@@ -207,7 +207,7 @@ bool append_slot(NSString *ns, MTLDataType dt, NSUInteger off, size_t max_b, std
 }
 
 void pack_binding(const MetalBinding &b, float w, float h, float time_s, float scale,
-                  const nv::shader_cxx::ShaderUniformsView *u, uint8_t *buf) noexcept {
+                  nv::shader_cxx::ShaderUniformOverlay u, uint8_t *buf) noexcept {
   std::memset(buf, 0, b.size);
   const auto put = [&](size_t off, bool half, float v) noexcept {
     const float sv = nv::shader_cxx::sanitize_f32(v);
@@ -220,24 +220,24 @@ void pack_binding(const MetalBinding &b, float w, float h, float time_s, float s
     if (s.kind == SlotKind::Resolution) { put(s.off, half, w); put(s.off + st, half, h); }
     else if (s.kind == SlotKind::Time) put(s.off, half, time_s);
     else if (s.kind == SlotKind::Scale) put(s.off, half, nv::shader_cxx::sanitize_scale(scale));
-    else if (u != nullptr) {
-      const auto val = u->get_by_hash_and_name(s.key, s.name);
+    else if (!u.empty()) {
+      const auto match = [&](const nv::shader_cxx::ShaderUniformValue &v) noexcept {
+        if (s.kind == SlotKind::Int) return v.as_int().has_value();
+        if (s.comps == 1u) return v.as_float().has_value();
+        if (s.comps == 2u) return v.as_vec2().has_value();
+        if (s.comps == 3u) return v.as_vec3().has_value();
+        return s.comps == 4u && v.as_rgba_f32().has_value();
+      };
+      const auto val = u.get_matching(s.key, s.name, match);
       if (!val) continue;
       if (s.kind == SlotKind::Int) {
-        if (const auto iv = val->as_int()) {
-          const uint32_t r = static_cast<uint32_t>(*iv);
-          if (s.sz == 1u) buf[s.off] = static_cast<uint8_t>(r);
-          else if (s.sz == 2u) { buf[s.off] = static_cast<uint8_t>(r); buf[s.off + 1u] = static_cast<uint8_t>(r >> 8u); }
-          else nv_store_u32_le(buf + s.off, r);
-        }
+        const uint32_t r = static_cast<uint32_t>(*val->as_int());
+        if (s.sz == 1u) buf[s.off] = static_cast<uint8_t>(r);
+        else if (s.sz == 2u) { buf[s.off] = static_cast<uint8_t>(r); buf[s.off + 1u] = static_cast<uint8_t>(r >> 8u); }
+        else nv_store_u32_le(buf + s.off, r);
       } else {
-        std::array<float, 4> fv{};
-        bool ok = false;
-        if (s.comps == 1u) { if (const auto v = val->as_float()) { fv[0] = *v; ok = true; } }
-        else if (s.comps == 2u) { if (const auto v = val->as_vec2()) { fv[0] = (*v)[0]; fv[1] = (*v)[1]; ok = true; } }
-        else if (s.comps == 3u) { if (const auto v = val->as_vec3()) { fv[0] = (*v)[0]; fv[1] = (*v)[1]; fv[2] = (*v)[2]; ok = true; } }
-        else if (s.comps == 4u) { if (const auto v = val->as_rgba_f32()) { fv = *v; ok = true; } }
-        if (ok) for (uint8_t c = 0u; c < s.comps; ++c) put(s.off + static_cast<size_t>(c) * st, half, fv[c]);
+        const auto fv = s.comps == 4u ? *val->as_rgba_f32() : val->f;
+        for (uint8_t c = 0u; c < s.comps; ++c) put(s.off + static_cast<size_t>(c) * st, half, fv[c]);
       }
     }
   }
@@ -324,7 +324,7 @@ AppleMetalRenderer::~AppleMetalRenderer() noexcept = default;
 
 std::pair<MetalStatus, CGImageRef> AppleMetalRenderer::render_custom(
     uint64_t source_hash, std::string_view msl, uint32_t w, uint32_t h, float time_s, float scale,
-    const nv::shader_cxx::ShaderUniformsView *uniforms) noexcept {
+    nv::shader_cxx::ShaderUniformOverlay uniforms) noexcept {
   if (source_hash == 0u || msl.empty() || w == 0u || h == 0u) return {MetalStatus::Failed, nullptr};
   @autoreleasepool {
     try {
@@ -404,7 +404,7 @@ struct AppleMetalRenderer::Impl {};
 AppleMetalRenderer::AppleMetalRenderer() : impl_(std::make_unique<Impl>()) {}
 AppleMetalRenderer::~AppleMetalRenderer() noexcept = default;
 std::pair<MetalStatus, CGImageRef> AppleMetalRenderer::render_custom(
-    uint64_t, std::string_view, uint32_t, uint32_t, float, float, const nv::shader_cxx::ShaderUniformsView *) noexcept {
+    uint64_t, std::string_view, uint32_t, uint32_t, float, float, nv::shader_cxx::ShaderUniformOverlay) noexcept {
   return {MetalStatus::Unavailable, nullptr};
 }
 void AppleMetalRenderer::trim_memory(NvMemoryPressureLevel) noexcept {}

@@ -27,7 +27,10 @@ import io.github.nativeview.compose.NvComposeComponentRegistry
 import io.github.nativeview.compose.NvResource
 import io.github.nativeview.compose.NvSceneCapture
 import io.github.nativeview.compose.NvSceneState
+import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvJniFrame
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.shader.ShaderFlags
 import io.github.nativeview.modules.shader.ShaderPresetEvaluator
@@ -36,6 +39,7 @@ import io.github.nativeview.modules.shader.ShaderUniforms
 import io.github.nativeview.modules.shader.generated.NvShaderTables
 import io.github.nativeview.modules.shader.generated.NvShaderTables.Values.ShaderPreset
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -317,5 +321,78 @@ class NvShaderComposeComponentTest {
         // P1 #16: Huge finite rect (1e20 x 5e19) must clamp safely in Double with aspect preservation (no crash).
         val hugeImg = render(painter, snapUnclipped, canvasW = 32, canvasH = 32, drawW = 1e20f, drawH = 5e19f)
         assertEquals(255, Color.alpha(hugeImg.toPixelMap()[16, 16].toArgb()))
+    }
+
+    @Test
+    fun capturesParamOverridesUpdatesSnapshotEqualityReusesUnchangedAndRestoresOnClear() {
+        val cache = ShaderRuntimeCache(8, 8, 256, 60f, false)
+        val comp = NvShaderComposeComponent(cache)
+        val registry = NvComposeComponentRegistry().register(comp)
+        val state = NvSceneState()
+        val painter = comp.createPainter() as NvShaderComposeComponent.ShaderComposePainter
+
+        val redUniforms = ShaderUniforms.Builder()
+            .setColor("uColorA", 255, 0, 0, 255)
+            .setColor("uColorB", 255, 0, 0, 255)
+            .setColor("uColorC", 255, 0, 0, 255)
+            .setColor("uColorD", 255, 0, 0, 255)
+            .encode()
+        val lookup = { id: Int ->
+            if (id == 10) NvResource(ShaderUniforms.KIND, ByteBuffer.wrap(redUniforms)) else null
+        }
+
+        fun readerWithColorOverrides(scene: TestScene, r: Float, g: Float, b: Float, include: Boolean): SceneReader {
+            val (h, sl) = scene.build()
+            if (!include) return SceneReader().attach(h, sl)
+            val nid = scene.id(2)
+            val keys = longArrayOf(
+                ShaderPresetEvaluator.U_COLOR_A,
+                ShaderPresetEvaluator.U_COLOR_B,
+                ShaderPresetEvaluator.U_COLOR_C,
+                ShaderPresetEvaluator.U_COLOR_D,
+            ).sortedWith { x, y -> java.lang.Long.compareUnsigned(x, y) }
+            val buf = ByteBuffer.allocateDirect(keys.size * NvRuntimeAbi.SIZEOF_PARAM_OVERRIDE)
+                .order(ByteOrder.LITTLE_ENDIAN)
+            keys.forEachIndexed { idx, key ->
+                val at = idx * NvRuntimeAbi.SIZEOF_PARAM_OVERRIDE
+                buf.putInt(at + NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_NODE_ID, nid)
+                buf.putInt(at + NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_KIND, NvRuntimeAbi.PARAM_OVERRIDE_COLOR_RGBA)
+                buf.putLong(at + NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_KEY, key)
+                buf.putFloat(at + NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_VALUES, r)
+                buf.putFloat(at + NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_VALUES + 4, g)
+                buf.putFloat(at + NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_VALUES + 8, b)
+                buf.putFloat(at + NvRuntimeAbi.PARAM_OVERRIDE_OFFSET_VALUES + 12, 1f)
+            }
+            h[NvJniFrame.H_PARAM_OVERRIDE_COUNT] = keys.size.toLong()
+            sl[NvJniFrame.S_PARAM_OVERRIDES] = buf
+            return SceneReader().attach(h, sl)
+        }
+
+        val f1 = makeScene(1L, ShaderPreset.MESH_GRADIENT, uniformsId = 10)
+        NvSceneCapture.capture(readerWithColorOverrides(f1, 0f, 0f, 0f, false), lookup, state, registry)
+        val snap1 = state[f1.id(2)]?.component as NvShaderSnapshot
+        assertTrue(snap1.paramOverrides.isEmpty)
+        assertEquals(Color.RED, render(painter, snap1).toPixelMap()[16, 16].toArgb())
+
+        val f2 = makeScene(2L, ShaderPreset.MESH_GRADIENT, uniformsId = 10).also { it.dirty = intArrayOf(2) }
+        NvSceneCapture.capture(readerWithColorOverrides(f2, 0f, 0f, 1f, true), lookup, state, registry)
+        val snap2 = state[f2.id(2)]?.component as NvShaderSnapshot
+        assertNotEquals(snap1, snap2)
+        assertEquals(Color.BLUE, render(painter, snap2).toPixelMap()[16, 16].toArgb())
+
+        // Unchanged overrides reuse the exact same ParamOverrideOverlay instance.
+        val f3 = makeScene(3L, ShaderPreset.MESH_GRADIENT, uniformsId = 10).also { it.dirty = intArrayOf(2) }
+        NvSceneCapture.capture(readerWithColorOverrides(f3, 0f, 0f, 1f, true), lookup, state, registry)
+        val snap3 = state[f3.id(2)]?.component as NvShaderSnapshot
+        assertEquals(snap2, snap3)
+        assertSame(snap2.paramOverrides, snap3.paramOverrides)
+
+        // Clearing overrides updates snapshot and restores base red uniforms.
+        val f4 = makeScene(4L, ShaderPreset.MESH_GRADIENT, uniformsId = 10).also { it.dirty = intArrayOf(2) }
+        NvSceneCapture.capture(readerWithColorOverrides(f4, 0f, 0f, 0f, false), lookup, state, registry)
+        val snap4 = state[f4.id(2)]?.component as NvShaderSnapshot
+        assertTrue(snap4.paramOverrides.isEmpty)
+        assertNotEquals(snap3, snap4)
+        assertEquals(Color.RED, render(painter, snap4).toPixelMap()[16, 16].toArgb())
     }
 }

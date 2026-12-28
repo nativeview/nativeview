@@ -192,7 +192,7 @@ class D3D11HlslRenderer {
   /// Returns `false` if D3D11/D3DCompiler is unavailable, HLSL fails compilation, or drawing fails.
   [[nodiscard]] bool render_bgra_premultiplied(uint64_t source_hash, std::string_view hlsl_src, uint32_t w,
                                                uint32_t h, float time_s, float scale,
-                                               const shader_cxx::ShaderUniformsView* uniforms,
+                                               shader_cxx::ShaderUniformOverlay uniforms,
                                                std::vector<uint8_t>& out_bgra) {
     if (source_hash == 0u || hlsl_src.empty() || w == 0u || h == 0u) return false;
     if (!ensure_device()) return false;

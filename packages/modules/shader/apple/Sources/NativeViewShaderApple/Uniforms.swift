@@ -1,3 +1,4 @@
+import CNvAbi
 import Foundation
 import NativeViewHost
 
@@ -128,33 +129,19 @@ public struct NvShaderUniformsView {
     private static func isValidUniformName(_ bytes: UnsafeRawBufferPointer) -> Bool {
         let n = bytes.count
         guard n > 0, n <= maxNameBytes else { return false }
-        let first = bytes[0]
-        guard (first >= 0x41 && first <= 0x5A) || (first >= 0x61 && first <= 0x7A) || first == 0x5F else {
-            return false
-        }
-        var i = 1
-        while i < n {
-            let b = bytes[i]
-            let ok = (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) || b == 0x5F
-            if !ok { return false }
-            i += 1
-        }
+        let isAlpha = { (b: UInt8) in (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || b == 0x5F }
+        guard isAlpha(bytes[0]) else { return false }
+        for i in 1..<n where !(isAlpha(bytes[i]) || (bytes[i] >= 0x30 && bytes[i] <= 0x39)) { return false }
         return true
     }
 
     @inline(__always)
     private static func isLexicographicallyLess(
-        _ raw: UnsafeRawBufferPointer,
-        _ lhsStart: Int, _ lhsLen: Int,
-        _ rhsStart: Int, _ rhsLen: Int
+        _ raw: UnsafeRawBufferPointer, _ lhsStart: Int, _ lhsLen: Int, _ rhsStart: Int, _ rhsLen: Int
     ) -> Bool {
-        let minLen = min(lhsLen, rhsLen)
-        var i = 0
-        while i < minLen {
-            let a = raw[lhsStart + i]
-            let b = raw[rhsStart + i]
+        for i in 0..<min(lhsLen, rhsLen) {
+            let a = raw[lhsStart + i], b = raw[rhsStart + i]
             if a != b { return a < b }
-            i += 1
         }
         return lhsLen < rhsLen
     }
@@ -186,58 +173,31 @@ public struct NvShaderUniformsView {
 
         for _ in 0..<entryCount {
             guard pos + 3 <= wordCount else { return nil }
-            let lo = Self.loadWord(bytes, pos)
-            let hi = Self.loadWord(bytes, pos + 1)
+            let hash = UInt64(Self.loadWord(bytes, pos)) | (UInt64(Self.loadWord(bytes, pos + 1)) << 32)
             let tag = Self.loadWord(bytes, pos + 2)
-            let hash = UInt64(lo) | (UInt64(hi) << 32)
             pos += 3
-
-            guard let valWords = Self.valueWordCount(forTag: tag), pos + valWords <= wordCount else {
-                return nil
-            }
+            guard let valWords = Self.valueWordCount(forTag: tag), pos + valWords <= wordCount else { return nil }
             if tag >= Self.tagFloat && tag <= Self.tagVec4 {
                 for j in 0..<valWords {
                     let bits = Self.loadWord(bytes, pos + j)
-                    if bits == Self.negZeroBits || !Float(bitPattern: bits).isFinite {
-                        return nil
-                    }
+                    if bits == Self.negZeroBits || !Float(bitPattern: bits).isFinite { return nil }
                 }
             }
             pos += valWords
-
             guard pos < wordCount else { return nil }
             let rawNameLen = Self.loadWord(bytes, pos)
             guard rawNameLen > 0, rawNameLen <= UInt32(Self.maxNameBytes) else { return nil }
-            let nameLen = Int(rawNameLen)
-            let strWords = (nameLen + 3) >> 2
+            let nameLen = Int(rawNameLen), strWords = (nameLen + 3) >> 2
             guard pos + 1 + strWords <= wordCount else { return nil }
-
             let rem = nameLen & 3
-            if rem != 0 {
-                let padMask = ~((UInt32(1) << UInt32(rem * 8)) - 1)
-                if (Self.loadWord(bytes, pos + strWords) & padMask) != 0 {
-                    return nil
-                }
-            }
-
+            if rem != 0, (Self.loadWord(bytes, pos + strWords) & ~((UInt32(1) << UInt32(rem * 8)) - 1)) != 0 { return nil }
             let nameStart = (pos + 1) << 2
             let nameSlice = UnsafeRawBufferPointer(rebasing: bytes[nameStart..<(nameStart + nameLen)])
             guard Self.isValidUniformName(nameSlice) else { return nil }
-
-            var nameHasher = Xxh64Hasher(seed: 0)
-            nameHasher.update(nameSlice)
+            var nameHasher = Xxh64Hasher(seed: 0); nameHasher.update(nameSlice)
             guard nameHasher.digest() == hash else { return nil }
-
-            if hasPrev {
-                if hash < prevHash { return nil }
-                if hash == prevHash && !Self.isLexicographicallyLess(bytes, prevNameStart, prevNameLen, nameStart, nameLen) {
-                    return nil
-                }
-            }
-            hasPrev = true
-            prevHash = hash
-            prevNameStart = nameStart
-            prevNameLen = nameLen
+            if hasPrev && (hash < prevHash || (hash == prevHash && !Self.isLexicographicallyLess(bytes, prevNameStart, prevNameLen, nameStart, nameLen))) { return nil }
+            hasPrev = true; prevHash = hash; prevNameStart = nameStart; prevNameLen = nameLen
             pos += 1 + strWords
         }
 
@@ -387,5 +347,63 @@ public struct NvShaderUniformsView {
         }
         withUnsafeBytes(of: digest.littleEndian) { for idx in 0..<8 { bytes[idx] = $0[idx] } }
         return bytes
+    }
+}
+
+/// Zero-copy borrowed view over one node's sorted `NvParamOverride` slice for shader uniforms.
+public struct NvShaderParamOverrides {
+    public static var empty: NvShaderParamOverrides { NvShaderParamOverrides(UnsafeBufferPointer(start: nil, count: 0)) }
+    private let buffer: UnsafeBufferPointer<NvParamOverride>
+
+    public init(_ buffer: UnsafeBufferPointer<NvParamOverride>) { self.buffer = buffer }
+    @inline(__always) public var isEmpty: Bool { buffer.isEmpty }
+    @inline(__always) public var count: Int { buffer.count }
+
+    /// O(log N) binary-search lookup by `Key64` (`key` is sorted strictly ascending per node).
+    public func lookup(key: Key64) -> NvShaderUniformValue? {
+        var lo = 0, hi = buffer.count
+        while lo < hi {
+            let mid = (lo + hi) >> 1, k = buffer[mid].key
+            if k < key.value { lo = mid + 1 }
+            else if k > key.value { hi = mid }
+            else { return Self.decode(buffer[mid]) }
+        }
+        return nil
+    }
+
+    /// Deterministic XXH64 hash over `(key, kind, raw value bits)` (`0` when empty).
+    public var contentHash: UInt64 {
+        guard !buffer.isEmpty else { return 0 }
+        var h = Xxh64Hasher(seed: NvShaderTables.Shader.uniformsResourceKind.value ^ 0x5041_5241_4D4F_5652)
+        for o in buffer {
+            h.update(u64: o.key); h.update(u32: o.kind)
+            h.update(u32: o.values.0.bitPattern); h.update(u32: o.values.1.bitPattern)
+            h.update(u32: o.values.2.bitPattern); h.update(u32: o.values.3.bitPattern)
+        }
+        let d = h.digest()
+        return d == 0 ? 1 : d
+    }
+
+    /// Mixes authored `base` hash with `overrides` hash (`base` unchanged when `overrides == 0`).
+    public static func combineHash(base: UInt64, overrides: UInt64) -> UInt64 {
+        guard overrides != 0 else { return base }
+        var h = Xxh64Hasher(seed: base)
+        h.update(u64: overrides)
+        return h.digest()
+    }
+
+    private static func decode(_ o: NvParamOverride) -> NvShaderUniformValue? {
+        let v = o.values, s = NvShaderUniformValue.sanitizeFloat
+        switch o.kind {
+        case nvParamOverrideF32: return .float(s(v.0))
+        case nvParamOverrideVec2: return .vec2(SIMD2(s(v.0), s(v.1)))
+        case nvParamOverrideVec3: return .vec3(SIMD3(s(v.0), s(v.1), s(v.2)))
+        case nvParamOverrideVec4: return .vec4(SIMD4(s(v.0), s(v.1), s(v.2), s(v.3)))
+        case nvParamOverrideColorRgba:
+            let c = { (x: Float) -> Float in min(max(s(x), 0), 1) }
+            return .vec4(SIMD4(c(v.0), c(v.1), c(v.2), c(v.3)))
+        case nvParamOverrideI32: return .int(Int32(bitPattern: v.0.bitPattern))
+        default: return nil
+        }
     }
 }

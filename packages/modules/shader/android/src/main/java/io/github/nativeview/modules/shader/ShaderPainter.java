@@ -34,6 +34,24 @@ final class ShaderPainter {
             int widthPx,
             int heightPx,
             float density) {
+        paint(canvas, runtimeCache, preset, source, uniforms, null, timeS, shaderFlags,
+                cornerRadiusDp, continuousCorners, widthPx, heightPx, density);
+    }
+
+    void paint(
+            Canvas canvas,
+            ShaderRuntimeCache runtimeCache,
+            int preset,
+            ShaderSource.View source,
+            ShaderUniforms.View uniforms,
+            ShaderUniforms.ParamOverrideOverlay overrides,
+            float timeS,
+            int shaderFlags,
+            float cornerRadiusDp,
+            boolean continuousCorners,
+            int widthPx,
+            int heightPx,
+            float density) {
         if (widthPx <= 0 || heightPx <= 0) return;
         final float d = Float.isFinite(density) && density > 0f ? density : 1f;
         final boolean clip = ShaderFlags.isClipToBounds(shaderFlags);
@@ -43,7 +61,7 @@ final class ShaderPainter {
         try {
             if (canvas.isHardwareAccelerated()) {
                 final Shader runtime = runtimeCache.prepareRuntimeShader(
-                        preset, source, widthPx, heightPx, timeS, d, uniforms);
+                        preset, source, widthPx, heightPx, timeS, d, uniforms, overrides);
                 if (runtime != null) {
                     shaderPaint.setShader(runtime);
                     try {
@@ -56,7 +74,7 @@ final class ShaderPainter {
                     }
                 }
             }
-            final Bitmap fallback = runtimeCache.getOrRenderFallbackBitmap(preset, widthPx, heightPx, timeS, uniforms);
+            final Bitmap fallback = runtimeCache.getOrRenderFallbackBitmap(preset, widthPx, heightPx, timeS, uniforms, overrides);
             if (fallback != null) {
                 srcRect.set(0, 0, fallback.getWidth(), fallback.getHeight());
                 canvas.drawBitmap(fallback, srcRect, dstRect, bitmapPaint);

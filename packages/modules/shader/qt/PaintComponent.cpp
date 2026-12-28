@@ -69,7 +69,7 @@ void QtShaderPaintComponent::prepare_batch(const host::SceneReader& scene, const
 
 QImage QtShaderPaintComponent::rasterize_image(const shader_cxx::ShaderPaintState::Entry& entry, uint32_t w, uint32_t h,
                                                float time_s, float scale) {
-  const shader_cxx::ShaderUniformsView* uniforms = entry.uniforms_view ? &*entry.uniforms_view : nullptr;
+  const shader_cxx::ShaderUniformOverlay uniforms = entry.effective_uniforms();
 
   if (entry.row.preset == shader_cxx::ShaderPreset::Custom && entry.source_view.has_value()) {
     if (spirv_hook_ && entry.source_view->spirv_word_count() > 0u) {
@@ -117,7 +117,7 @@ bool QtShaderPaintComponent::paint(nv::qt::QtPaintContext& ctx, uint32_t node_id
   const int64_t qtime = shader_cxx::quantize_time_s(raw_time_s);
   const shader_cxx::ShaderSurfaceKey key{
       static_cast<uint8_t>(entry->row.preset),
-      entry->uniforms_hash,
+      entry->effective_uniforms_hash,
       qtime,
       rw,
       rh,

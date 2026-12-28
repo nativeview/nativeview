@@ -203,33 +203,15 @@ public final class NvShaderSwiftUIPaintComponent: NvSwiftUIPaintComponent, @unch
         let (pixelW, pixelH) = Self.resolveRasterDimensions(width: rect.width, height: rect.height, scale: scale)
         guard pixelW > 0, pixelH > 0 else { return }
 
-        let rendered: CGImage?
-        if let uBytes = uniformBytes {
-            rendered = uBytes.withUnsafeBytes { raw in
-                let view = NvShaderUniformsView(bytes: raw)
-                return resolveOrRenderFrame(
-                    preset: preset,
-                    customMsl: customMsl,
-                    sourceHash: sourceHash,
-                    uniforms: view,
-                    timeS: timeS,
-                    pixelW: pixelW,
-                    pixelH: pixelH,
-                    displayScale: Float(scale)
-                )
-            }
-        } else {
-            rendered = resolveOrRenderFrame(
-                preset: preset,
-                customMsl: customMsl,
-                sourceHash: sourceHash,
-                uniforms: nil,
-                timeS: timeS,
-                pixelW: pixelW,
-                pixelH: pixelH,
-                displayScale: Float(scale)
+        let paramOverrides = NvShaderParamOverrides(scene.paramOverrides(for: paintContext.nodeId.raw))
+        let render = { (view: NvShaderUniformsView?) in
+            self.resolveOrRenderFrame(
+                preset: preset, customMsl: customMsl, sourceHash: sourceHash,
+                uniforms: view, paramOverrides: paramOverrides,
+                timeS: timeS, pixelW: pixelW, pixelH: pixelH, displayScale: Float(scale)
             )
         }
+        let rendered = uniformBytes.map { $0.withUnsafeBytes { render(NvShaderUniformsView(bytes: $0)) } } ?? render(nil)
 
         guard let cgImage = rendered else { return }
         let swiftImage = Image(decorative: cgImage, scale: scale)
@@ -251,21 +233,16 @@ public final class NvShaderSwiftUIPaintComponent: NvSwiftUIPaintComponent, @unch
     }
 
     private func resolveOrRenderFrame(
-        preset: NvShaderPreset,
-        customMsl: String?,
-        sourceHash: UInt64,
-        uniforms: NvShaderUniformsView?,
-        timeS: Float,
-        pixelW: Int,
-        pixelH: Int,
-        displayScale: Float
+        preset: NvShaderPreset, customMsl: String?, sourceHash: UInt64,
+        uniforms: NvShaderUniformsView?, paramOverrides: NvShaderParamOverrides,
+        timeS: Float, pixelW: Int, pixelH: Int, displayScale: Float
     ) -> CGImage? {
         let quantizedTime = Self.quantizeTimeS(timeS)
         let scaleSanitized = NvShaderUniformValue.sanitizeFloat(displayScale > 0 ? displayScale : 1.0)
         let key = FrameCacheKey(
             presetRaw: preset.rawValue,
             sourceHash: sourceHash,
-            uniformsHash: uniforms?.contentHash ?? 0,
+            uniformsHash: NvShaderParamOverrides.combineHash(base: uniforms?.contentHash ?? 0, overrides: paramOverrides.contentHash),
             quantizedTime: quantizedTime,
             pixelW: pixelW,
             pixelH: pixelH,
@@ -288,6 +265,7 @@ public final class NvShaderSwiftUIPaintComponent: NvSwiftUIPaintComponent, @unch
             preset: preset,
             customMsl: customMsl,
             uniforms: uniforms,
+            paramOverrides: paramOverrides,
             width: pixelW,
             height: pixelH,
             timeS: Self.dequantizeTimeS(quantizedTime),

@@ -3,12 +3,13 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
+use nativeview_abi::NvParamOverride;
 use nativeview_backend_skia::MemoryPressureLevel;
 use nativeview_hash::xxh64;
 use nativeview_resources::{MemoryPressureHub, MemoryTrimOutcome, MemoryTrimParticipant};
 use nativeview_shader::{
     MAX_SHADER_SOURCE_BYTES, ShaderPreset, ShaderUniformValue, ShaderUniformsView, UniformNameHash,
-    color_to_f32, sanitize_f32,
+    color_to_f32, resolve_f32, resolve_i32, resolve_vec2, resolve_vec3, resolve_vec4, sanitize_f32,
 };
 use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use skia_safe::runtime_effect::{RuntimeEffect, uniform::Type as UniformType};
@@ -113,8 +114,9 @@ impl CompiledEffect {
         self.name_buf.get(start..end).unwrap_or("")
     }
 
-    /// Packs `iResolution`, `iTime`, `iScale`, and typed `uniforms` (with preset defaults) into
-    /// `out` with zero heap allocations and hash-collision-safe exact uniform name matching.
+    /// Packs `iResolution`, `iTime`, `iScale`, and typed `uniforms` (consulting sorted per-node
+    /// `overrides` before `uniforms` with strict kind matching, then preset defaults) into `out`
+    /// with zero heap allocations and hash-collision-safe exact uniform name matching.
     /// Returns the exact byte length written, or `None` if `out` is too small.
     pub fn pack_uniforms(
         &self,
@@ -122,6 +124,7 @@ impl CompiledEffect {
         height: f32,
         time_s: f32,
         uniforms: Option<ShaderUniformsView<'_>>,
+        overrides: &[NvParamOverride],
         out: &mut [u8],
     ) -> Option<usize> {
         let total = self.uniform_size;
@@ -152,52 +155,44 @@ impl CompiledEffect {
                     dst[0..4].copy_from_slice(&1.0_f32.to_le_bytes());
                 }
                 ReflectedKind::Float if slot.size == 4 => {
-                    if let Some(ShaderUniformValue::Float(v)) =
-                        uniforms.and_then(|u| u.get_by_hash_and_name(slot.name_hash, name))
-                    {
-                        dst.copy_from_slice(&sanitize_f32(v).to_le_bytes());
+                    if let Some(v) = resolve_f32(overrides, uniforms, slot.name_hash, name) {
+                        dst.copy_from_slice(&v.to_le_bytes());
                     } else {
                         dst.copy_from_slice(&slot.default_bytes[..4]);
                     }
                 }
                 ReflectedKind::Float2 if slot.size == 8 => {
-                    if let Some(ShaderUniformValue::Vec2([x, y])) =
-                        uniforms.and_then(|u| u.get_by_hash_and_name(slot.name_hash, name))
-                    {
-                        dst[0..4].copy_from_slice(&sanitize_f32(x).to_le_bytes());
-                        dst[4..8].copy_from_slice(&sanitize_f32(y).to_le_bytes());
+                    if let Some([x, y]) = resolve_vec2(overrides, uniforms, slot.name_hash, name) {
+                        dst[0..4].copy_from_slice(&x.to_le_bytes());
+                        dst[4..8].copy_from_slice(&y.to_le_bytes());
                     } else {
                         dst.copy_from_slice(&slot.default_bytes[..8]);
                     }
                 }
                 ReflectedKind::Float3 if slot.size == 12 => {
-                    if let Some(ShaderUniformValue::Vec3([x, y, z])) =
-                        uniforms.and_then(|u| u.get_by_hash_and_name(slot.name_hash, name))
+                    if let Some([x, y, z]) = resolve_vec3(overrides, uniforms, slot.name_hash, name)
                     {
-                        dst[0..4].copy_from_slice(&sanitize_f32(x).to_le_bytes());
-                        dst[4..8].copy_from_slice(&sanitize_f32(y).to_le_bytes());
-                        dst[8..12].copy_from_slice(&sanitize_f32(z).to_le_bytes());
+                        dst[0..4].copy_from_slice(&x.to_le_bytes());
+                        dst[4..8].copy_from_slice(&y.to_le_bytes());
+                        dst[8..12].copy_from_slice(&z.to_le_bytes());
                     } else {
                         dst.copy_from_slice(&slot.default_bytes[..12]);
                     }
                 }
                 ReflectedKind::Float4 if slot.size == 16 => {
-                    if let Some(val) =
-                        uniforms.and_then(|u| u.get_by_hash_and_name(slot.name_hash, name))
-                        && let Some([r, g, b, a]) = val.as_rgba_f32()
+                    if let Some([r, g, b, a]) =
+                        resolve_vec4(overrides, uniforms, slot.name_hash, name)
                     {
-                        dst[0..4].copy_from_slice(&sanitize_f32(r).to_le_bytes());
-                        dst[4..8].copy_from_slice(&sanitize_f32(g).to_le_bytes());
-                        dst[8..12].copy_from_slice(&sanitize_f32(b).to_le_bytes());
-                        dst[12..16].copy_from_slice(&sanitize_f32(a).to_le_bytes());
+                        dst[0..4].copy_from_slice(&r.to_le_bytes());
+                        dst[4..8].copy_from_slice(&g.to_le_bytes());
+                        dst[8..12].copy_from_slice(&b.to_le_bytes());
+                        dst[12..16].copy_from_slice(&a.to_le_bytes());
                     } else {
                         dst.copy_from_slice(&slot.default_bytes[..16]);
                     }
                 }
                 ReflectedKind::Int if slot.size == 4 => {
-                    if let Some(ShaderUniformValue::Int(i)) =
-                        uniforms.and_then(|u| u.get_by_hash_and_name(slot.name_hash, name))
-                    {
+                    if let Some(i) = resolve_i32(overrides, uniforms, slot.name_hash, name) {
                         dst.copy_from_slice(&i.to_le_bytes());
                     } else {
                         dst.copy_from_slice(&slot.default_bytes[..4]);
