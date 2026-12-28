@@ -7,7 +7,7 @@ use nativeview_rpc::{MaybeSend, MaybeSync};
 
 use crate::types::{into_shared_any, MutationId, Shared};
 
-use super::table::{TypedOverlayKind, TypedPatchFn, TypedValue};
+use super::payload::{StoredOverlay, TypedOverlayKind, TypedPatchFn, TypedValue};
 use super::types::{EntityRow, OptimisticOverlay, OverlayKind};
 use super::value::{Entity, EntityId, EntityRecord, FieldMap, FieldPatch, RecordKey};
 
@@ -63,15 +63,12 @@ pub(crate) enum PendingEntityOp {
 }
 
 impl PendingEntityOp {
-    pub(crate) fn into_stored(
-        self,
-        mutation_id: MutationId,
-    ) -> (String, EntityId, super::table::StoredOverlay) {
+    pub(crate) fn into_stored(self, mutation_id: MutationId) -> (String, EntityId, StoredOverlay) {
         match self {
             Self::TypedInsert { table, id, value } => (
                 table,
                 id,
-                super::table::StoredOverlay::Typed {
+                StoredOverlay::Typed {
                     mutation_id,
                     kind: TypedOverlayKind::Insert(value),
                 },
@@ -84,7 +81,7 @@ impl PendingEntityOp {
             } => (
                 table,
                 id,
-                super::table::StoredOverlay::Typed {
+                StoredOverlay::Typed {
                     mutation_id,
                     kind: TypedOverlayKind::Patch { type_id, apply },
                 },
@@ -92,7 +89,7 @@ impl PendingEntityOp {
             Self::TypedDelete { table, id } => (
                 table,
                 id,
-                super::table::StoredOverlay::Typed {
+                StoredOverlay::Typed {
                     mutation_id,
                     kind: TypedOverlayKind::Delete,
                 },
@@ -105,7 +102,7 @@ impl PendingEntityOp {
                     id: id.clone(),
                     kind,
                 };
-                (table, id, super::table::StoredOverlay::Field(ov))
+                (table, id, StoredOverlay::Field(ov))
             }
         }
     }

@@ -4,7 +4,9 @@
 //! surviving tombstone GC, record- and table-level subscriptions, and atomic `tmp:` -> server ID
 //! promotion.
 
+mod cell;
 mod overlay;
+mod payload;
 mod queue;
 mod server_ops;
 mod snapshot;
@@ -36,97 +38,11 @@ pub use self::value::{
     TEMP_ID_PREFIX,
 };
 
+pub(crate) use self::table::PendingNotifications;
 use self::table::{
-    dedup_latest_recompute_jobs, fold_entity_recompute_job, upsert_recompute_job,
-    EntityRecomputeJob, TableState,
+    dedup_latest_recompute_jobs, dedup_latest_recompute_jobs_collecting, fold_entity_recompute_job,
+    upsert_recompute_job, EntityRecomputeJob, OverlayTargets, SubEntry, TableState, TableSubEntry,
 };
-
-pub(super) struct SubEntry {
-    pub(super) key: RecordKey,
-    pub(super) on_change: Option<EntityChangeCallback>,
-}
-
-pub(super) struct TableSubEntry {
-    pub(super) table: String,
-    pub(super) on_change: Option<TableChangeCallback>,
-}
-
-pub(super) enum OverlayTargets {
-    One(RecordKey),
-    Many(Vec<RecordKey>),
-}
-
-impl OverlayTargets {
-    pub(super) fn push_unique(&mut self, key: RecordKey) {
-        match self {
-            Self::One(existing) => {
-                if *existing != key {
-                    let prev = existing.clone();
-                    *self = Self::Many(vec![prev, key]);
-                }
-            }
-            Self::Many(list) => {
-                if !list.contains(&key) {
-                    list.push(key);
-                }
-            }
-        }
-    }
-
-    pub(super) fn replace_key(&mut self, old: &RecordKey, new: &RecordKey) {
-        match self {
-            Self::One(existing) => {
-                if existing == old {
-                    *existing = new.clone();
-                }
-            }
-            Self::Many(list) => {
-                let mut has_new = false;
-                for k in list.iter_mut() {
-                    if k == old {
-                        *k = new.clone();
-                    }
-                    if k == new {
-                        has_new = true;
-                    }
-                }
-                if has_new {
-                    let mut deduped = Vec::with_capacity(list.len());
-                    for k in list.drain(..) {
-                        if !deduped.contains(&k) {
-                            deduped.push(k);
-                        }
-                    }
-                    *list = deduped;
-                }
-            }
-        }
-    }
-}
-
-/// Deferred record and table subscriber notifications drained out of [`EntityStore`]'s lock
-/// so user callbacks always execute strictly outside the lock.
-#[derive(Default)]
-pub(crate) struct PendingNotifications {
-    record_cbs: Vec<(EntityChangeCallback, RecordKey)>,
-    table_cbs: Vec<(TableChangeCallback, String)>,
-}
-
-impl PendingNotifications {
-    #[inline]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.record_cbs.is_empty() && self.table_cbs.is_empty()
-    }
-
-    pub(crate) fn fire(self) {
-        for (cb, key) in self.record_cbs {
-            cb(&key);
-        }
-        for (cb, table) in self.table_cbs {
-            cb(&table);
-        }
-    }
-}
 
 /// Unified relational & typed entity cache keeping server-committed truth strictly separated
 /// from per-record optimistic overlays, with durable deletion watermarks, zero-alloc warm typed
@@ -154,6 +70,7 @@ pub struct EntityCache {
     pub(super) deferred_jobs: Vec<EntityRecomputeJob>,
     pub(super) empty_typed_lists: Vec<(TypeId, SharedAny)>,
     pub(super) snapshot_stamp: SnapshotStamp,
+    pub(super) next_server_rev: u64,
 }
 
 impl core::fmt::Debug for EntityCache {
@@ -185,20 +102,100 @@ impl EntityCache {
         core::mem::take(&mut self.deferred)
     }
 
+    #[inline]
+    pub(super) fn alloc_server_rev(&mut self) -> u64 {
+        alloc_next_server_rev(&mut self.next_server_rev)
+    }
+
+    #[inline]
+    pub(super) fn push_deferred_drop(&mut self, val: SharedAny) {
+        if self.defer_notifications {
+            self.deferred.deferred_drops.push(val);
+        }
+    }
+
+    #[inline]
+    pub(super) fn push_deferred_drop_opt(&mut self, val: Option<SharedAny>) {
+        if let Some(any) = val {
+            self.push_deferred_drop(any);
+        }
+    }
+
+    #[inline]
+    pub(super) fn push_deferred_drops(&mut self, mut drops: Vec<SharedAny>) {
+        if self.defer_notifications {
+            self.deferred.deferred_drops.append(&mut drops);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn drain_deferred_drops_into(&mut self, out: &mut Vec<SharedAny>) {
+        out.append(&mut self.deferred.deferred_drops);
+    }
+
+    #[inline]
+    pub(crate) fn take_deferred_drops(&mut self) -> Vec<SharedAny> {
+        core::mem::take(&mut self.deferred.deferred_drops)
+    }
+
+    pub(super) fn record_recompute_prep(
+        &mut self,
+        jobs: &mut Vec<EntityRecomputeJob>,
+        prep: (Option<EntityRecomputeJob>, Option<SharedAny>),
+    ) {
+        let (job, replaced) = prep;
+        self.push_deferred_drop_opt(replaced);
+        if let Some(job) = job {
+            if self.defer_notifications {
+                upsert_recompute_job(jobs, job, &mut self.deferred.deferred_drops);
+            } else {
+                let mut ignored = Vec::new();
+                upsert_recompute_job(jobs, job, &mut ignored);
+            }
+        }
+    }
+
+    pub(crate) fn prepare_recompute_for_key(
+        &mut self,
+        table: &str,
+        id: &EntityId,
+        jobs: &mut Vec<EntityRecomputeJob>,
+    ) {
+        let prep = match self
+            .tables
+            .get_mut(table)
+            .and_then(|t| t.records.get_mut(id))
+        {
+            Some(cell) => cell.prepare_recompute_job(table, id),
+            None => return,
+        };
+        self.record_recompute_prep(jobs, prep);
+    }
+
     pub(crate) fn take_deferred_jobs(&mut self) -> Vec<EntityRecomputeJob> {
         let raw = core::mem::take(&mut self.deferred_jobs);
         if raw.is_empty() {
             return raw;
         }
-        dedup_latest_recompute_jobs(raw)
-            .into_iter()
-            .filter(|job| {
-                self.tables
-                    .get(&job.key.table)
-                    .and_then(|t| t.records.get(&job.key.id))
-                    .is_some_and(|c| c.optimistic_rev == job.rev)
-            })
-            .collect()
+        let deduped = if self.defer_notifications {
+            dedup_latest_recompute_jobs_collecting(raw, &mut self.deferred.deferred_drops)
+        } else {
+            dedup_latest_recompute_jobs(raw)
+        };
+        let mut active = Vec::with_capacity(deduped.len());
+        for job in deduped {
+            let matches = self
+                .tables
+                .get(&job.key.table)
+                .and_then(|t| t.records.get(&job.key.id))
+                .is_some_and(|c| c.optimistic_rev == job.rev);
+            if matches {
+                active.push(job);
+            } else if self.defer_notifications {
+                job.drain_shared_any(&mut self.deferred.deferred_drops);
+            }
+        }
+        active
     }
 
     pub(crate) fn has_dirty(&self) -> bool {
@@ -249,12 +246,26 @@ impl EntityCache {
                 changed.insert(RecordKey::new(tbl_name.clone(), id.clone()));
             }
         }
-        self.tables.clear();
+        if self.defer_notifications {
+            for (_, mut tbl) in core::mem::take(&mut self.tables) {
+                if let Some((_, _, _, list_any)) = tbl.cached_typed_list.take() {
+                    self.deferred.deferred_drops.push(list_any);
+                }
+                for (_, cell) in tbl.records {
+                    cell.drain_all_typed_any(&mut self.deferred.deferred_drops);
+                }
+            }
+            for job in self.deferred_jobs.drain(..) {
+                job.drain_shared_any(&mut self.deferred.deferred_drops);
+            }
+        } else {
+            self.tables.clear();
+            self.deferred_jobs.clear();
+        }
         self.deletion_watermarks.clear();
         self.overlay_index.clear();
         self.total_overlays = 0;
         self.pending_temp_promotions.clear();
-        self.deferred_jobs.clear();
         self.snapshot_stamp = SnapshotStamp::default();
         self.dirty_records.clear();
         self.dirty_tables.clear();
@@ -433,8 +444,8 @@ impl EntityCache {
     }
 
     pub(super) fn mark_record_dirty(&mut self, table: &str, id: &EntityId) {
-        if let Some(tbl) = self.tables.get_mut(table) {
-            tbl.bump_version();
+        let evicted = if let Some(tbl) = self.tables.get_mut(table) {
+            let evicted = tbl.bump_version();
             if !tbl.dirty {
                 tbl.dirty = true;
                 self.dirty_tables.push(table.to_owned());
@@ -448,7 +459,11 @@ impl EntityCache {
             } else {
                 self.dirty_records.push((table.to_owned(), id.clone()));
             }
-        }
+            evicted
+        } else {
+            None
+        };
+        self.push_deferred_drop_opt(evicted);
     }
 
     pub(super) fn notify_changed(&mut self, changed: &BTreeSet<RecordKey>) {
@@ -523,7 +538,11 @@ impl EntityCache {
         }
         if self.defer_notifications {
             for job in jobs {
-                upsert_recompute_job(&mut self.deferred_jobs, job);
+                upsert_recompute_job(
+                    &mut self.deferred_jobs,
+                    job,
+                    &mut self.deferred.deferred_drops,
+                );
             }
             return;
         }
@@ -538,4 +557,10 @@ impl EntityCache {
             }
         }
     }
+}
+
+#[inline]
+pub(super) fn alloc_next_server_rev(counter: &mut u64) -> u64 {
+    *counter = counter.wrapping_add(1).max(1);
+    *counter
 }

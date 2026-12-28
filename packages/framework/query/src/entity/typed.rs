@@ -1,25 +1,33 @@
-//! Typed [`Entity`] and dual-mode [`EntityRecord`] reads, writes, version-cached table lists,
-//! and durable-watermark server deletions on [`super::EntityCache`].
+//! Typed [`Entity`] and dual-mode [`EntityRecord`] reads, writes, server-baseline patches,
+//! version-cached table lists, and durable-watermark server deletions on [`super::EntityCache`].
 
-use core::any::{Any, TypeId};
+use core::any::TypeId;
 use std::collections::BTreeSet;
 
 use crate::types::{downcast_shared, Shared, SharedAny};
 
-use super::table::{
-    upsert_recompute_job, EntityRecomputeJob, RecordCell, RowPayload, ServerRecord, ToFieldsFn,
-    TypedValue,
-};
+use super::cell::RecordCell;
+use super::payload::{RowPayload, ServerRecord, ToFieldsFn, TypedValue};
+use super::table::EntityRecomputeJob;
 use super::types::EntityRow;
 use super::value::{Entity, EntityId, EntityRecord, FieldMap, RecordKey};
 use super::EntityCache;
 
-fn typed_to_fields<R: EntityRecord>(any: &dyn Any) -> Option<FieldMap> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "syncing typed EntityRecord server baseline back to relational FieldMap"
-    )]
-    any.downcast_ref::<R>().map(EntityRecord::to_fields)
+/// Lock-free snapshot of a live server record for [`super::EntityStore::get_server_record`] and
+/// [`super::EntityStore::patch_server_record`].
+pub(crate) enum ServerRecordSnapshot<R: EntityRecord> {
+    /// Already populated with typed `R` (zero decode cost, zero alloc on warm reads).
+    Typed {
+        baseline: Shared<R>,
+        server_rev: u64,
+        is_fields_backed: bool,
+    },
+    /// Field-backed relational row requiring `R::from_fields` outside `CacheLock`.
+    Fields {
+        row_id: EntityId,
+        fields: FieldMap,
+        server_rev: u64,
+    },
 }
 
 impl EntityCache {
@@ -54,17 +62,24 @@ impl EntityCache {
         let table = E::TABLE;
         let id = item.entity_id();
         let key = RecordKey::new(table.to_owned(), id.clone());
-        let tbl = self.tables.entry(table.to_owned()).or_default();
-        let cell = tbl.records.entry(id.clone()).or_default();
-        let next_ver = if version > 0 {
-            version
-        } else {
-            cell.server_version()
+        let rev = self.alloc_server_rev();
+        let (dropped_srv, prep) = {
+            let tbl = self.tables.entry(table.to_owned()).or_default();
+            let cell = tbl.records.entry(id.clone()).or_default();
+            let next_ver = if version > 0 {
+                version
+            } else {
+                cell.server_version()
+            };
+            let dropped_srv = cell.set_server(
+                ServerRecord::from_typed(TypedValue::new(item), next_ver),
+                rev,
+            );
+            let prep = cell.prepare_recompute_job(table, &id);
+            (dropped_srv, prep)
         };
-        cell.server = Some(ServerRecord::from_typed(TypedValue::new(item), next_ver));
-        if let Some(job) = cell.prepare_recompute_job(table, &id) {
-            upsert_recompute_job(jobs, job);
-        }
+        self.push_deferred_drop_opt(dropped_srv);
+        self.record_recompute_prep(jobs, prep);
         self.mark_record_dirty(table, &id);
         changed.insert(key);
     }
@@ -90,20 +105,22 @@ impl EntityCache {
         let table = R::TABLE;
         let id = record.entity_id();
         let key = RecordKey::new(table.to_owned(), id.clone());
-        let tbl = self.tables.entry(table.to_owned()).or_default();
-        let cell = tbl.records.entry(id.clone()).or_default();
-        let next_ver = if version > 0 {
-            version
-        } else {
-            cell.server_version()
+        let rev = self.alloc_server_rev();
+        let (dropped_srv, prep) = {
+            let tbl = self.tables.entry(table.to_owned()).or_default();
+            let cell = tbl.records.entry(id.clone()).or_default();
+            let next_ver = if version > 0 {
+                version
+            } else {
+                cell.server_version()
+            };
+            let row = EntityRow::new(id.clone(), record.to_fields(), next_ver);
+            let dropped_srv = cell.set_server(ServerRecord::from_record(row, record), rev);
+            let prep = cell.prepare_recompute_job(table, &id);
+            (dropped_srv, prep)
         };
-        let row = EntityRow::new(id.clone(), record.to_fields(), next_ver);
-        let mut tv = TypedValue::new(record);
-        tv.to_fields_fn = Some(typed_to_fields::<R>);
-        cell.server = Some(ServerRecord::from_record(row, tv));
-        if let Some(job) = cell.prepare_recompute_job(table, &id) {
-            upsert_recompute_job(jobs, job);
-        }
+        self.push_deferred_drop_opt(dropped_srv);
+        self.record_recompute_prep(jobs, prep);
         self.mark_record_dirty(table, &id);
         changed.insert(key);
     }
@@ -127,34 +144,41 @@ impl EntityCache {
     ) {
         let entity_id = EntityId::new(id);
         let key = RecordKey::new(table.to_owned(), entity_id.clone());
-        let Some(tbl) = self.tables.get_mut(table) else {
+        if !self
+            .tables
+            .get(table)
+            .is_some_and(|tbl| tbl.records.contains_key(&entity_id))
+        {
             return;
-        };
-        let Some(cell) = tbl.records.get_mut(&entity_id) else {
-            return;
-        };
-        let mut deleted_version = 0u64;
-        if let Some(srv) = cell.server.as_mut() {
-            deleted_version = srv.version;
-            srv.deleted = true;
-            if let Some(row) = srv.as_entity_row_mut() {
-                row.fields.clear();
-                row.deleted = true;
-            }
         }
+        let rev = self.alloc_server_rev();
+        let mut drops = Vec::new();
+        let (deleted_version, prep) = {
+            let tbl = self.tables.get_mut(table).expect("checked above");
+            let cell = tbl.records.get_mut(&entity_id).expect("checked above");
+            let (deleted_version, dropped_srv) = cell.tombstone_server(rev, None);
+            if let Some(any) = dropped_srv {
+                drops.push(any);
+            }
+            let prep = if cell.overlays.is_empty() {
+                cell.optimistic_rev = cell.optimistic_rev.wrapping_add(1);
+                if let Some(removed) = tbl.records.remove(&entity_id) {
+                    removed.drain_all_typed_any(&mut drops);
+                }
+                (None, None)
+            } else {
+                cell.prepare_recompute_job(table, &entity_id)
+            };
+            (deleted_version, prep)
+        };
         if deleted_version > 0 {
             self.deletion_watermarks
                 .entry(key.clone())
                 .and_modify(|w| *w = (*w).max(deleted_version))
                 .or_insert(deleted_version);
         }
-        if cell.overlays.is_empty() {
-            cell.optimistic_rev = cell.optimistic_rev.wrapping_add(1);
-            cell.materialized_typed = None;
-            tbl.records.remove(&entity_id);
-        } else if let Some(job) = cell.prepare_recompute_job(table, &entity_id) {
-            upsert_recompute_job(jobs, job);
-        }
+        self.push_deferred_drops(drops);
+        self.record_recompute_prep(jobs, prep);
         self.mark_record_dirty(table, &entity_id);
         changed.insert(key);
     }
@@ -169,11 +193,14 @@ impl EntityCache {
             .get_typed_fast::<E>()
     }
 
-    /// Zero-allocation warm read of ONLY the live server-committed [`Entity`] in `E::TABLE`,
+    /// Zero-allocation warm read of ONLY the live server-committed typed [`Entity`] in `E::TABLE`,
     /// ignoring all active optimistic overlays.
     ///
-    /// Returns `None` if no live server baseline of type `E` exists (including tombstoned rows or
-    /// optimistic-only inserts).
+    /// Reads typed ([`Self::upsert_typed`]) and populated dual-payload ([`Self::upsert_record`])
+    /// rows. Returns `None` if no live typed server baseline of type `E` exists (including
+    /// tombstoned rows, optimistic-only inserts, or undecoded relational rows populated by
+    /// [`Self::apply_table_snapshot`], [`Self::apply_realtime_patch`], or outbox commits — use
+    /// [`Self::get_server_record`] for relational [`EntityRecord`] rows).
     #[inline]
     pub fn get_server_typed<E: Entity>(&self, id: &str) -> Option<Shared<E>> {
         self.tables
@@ -183,11 +210,42 @@ impl EntityCache {
             .get_server_typed_fast::<E>()
     }
 
-    /// Mutates ONLY the live server-committed baseline of `(E::TABLE, id)` via `f`, rebasing all
-    /// surviving optimistic overlays onto the updated baseline and notifying subscribers once.
+    /// Reads ONLY the live server-committed [`EntityRecord`] in `R::TABLE`, ignoring all active
+    /// optimistic overlays.
     ///
-    /// Returns `true` if a live server baseline of type `E` existed and was updated, or `false`
-    /// otherwise.
+    /// Works across typed, dual-payload, and relational rows populated by snapshots, realtime
+    /// patches, or outbox commits. Decoded rows are memoized inside the server record so every
+    /// subsequent warm read allocates zero heap memory.
+    pub fn get_server_record<R: EntityRecord>(&mut self, id: &str) -> Option<Shared<R>> {
+        let tbl = self.tables.get_mut(R::TABLE)?;
+        let cell = tbl.records.get_mut(id)?;
+        if let Some(hit) = cell.get_server_typed_fast::<R>() {
+            return Some(hit);
+        }
+        let srv = cell.server().filter(|s| !s.deleted)?;
+        let RowPayload::Fields { row, .. } = &srv.payload else {
+            return None;
+        };
+        let decoded = R::from_fields(&row.id, &row.fields)?;
+        let shared = Shared::new(decoded);
+        let tv = TypedValue::from_shared_record(Shared::clone(&shared));
+        let _ = cell.cache_server_record_typed(tv);
+        if matches!(tbl.cached_typed_list, Some((_, _, false, _))) {
+            tbl.cached_typed_list = None;
+        }
+        Some(shared)
+    }
+
+    /// Mutates ONLY the live server-committed baseline of `(E::TABLE, id)` via `f`, preserving its
+    /// authoritative server version, rebasing all surviving optimistic overlays onto the updated
+    /// baseline, and notifying subscribers once.
+    ///
+    /// Operates on typed ([`Self::upsert_typed`]) and populated dual-payload
+    /// ([`Self::upsert_record`]) rows; for relational [`EntityRecord`] rows populated by
+    /// snapshots, realtime patches, or outbox commits, use [`Self::patch_server_record`].
+    ///
+    /// `f` must not mutate `entity_id()`: if `entity_id()` changes, the patch is rejected without
+    /// modifying the record and `false` is returned.
     pub fn patch_server_typed<E: Entity + Clone>(
         &mut self,
         id: &str,
@@ -203,9 +261,6 @@ impl EntityCache {
         patched
     }
 
-    /// Patches ONLY the live server-committed baseline of `(E::TABLE, id)` via `f`, incrementing
-    /// `srv.version`, marking the record and table dirty, and preparing any overlay recompute job
-    /// without firing notifications yet.
     pub(crate) fn patch_server_typed_inner<E: Entity + Clone>(
         &mut self,
         id: &str,
@@ -213,31 +268,81 @@ impl EntityCache {
         changed: &mut BTreeSet<RecordKey>,
         jobs: &mut Vec<EntityRecomputeJob>,
     ) -> bool {
-        let Some((baseline, _ver, to_fields)) = self.server_typed_snapshot::<E>(id) else {
+        let Some((baseline, _server_rev, to_fields)) = self.server_typed_snapshot::<E>(id) else {
             return false;
         };
         let mut next = (*baseline).clone();
         f(&mut next);
+        if next.entity_id().as_str() != id {
+            return false;
+        }
         let next_fields = to_fields.and_then(|tf| tf(&next));
         self.commit_patched_server_typed_inner(id, next, next_fields, None, changed, jobs)
             .is_ok()
     }
 
-    /// Captures a live typed server baseline, its server version, and any relational field
-    /// serializer so [`super::EntityStore::patch_server`] can execute user closures strictly
-    /// outside the store lock.
+    /// Mutates ONLY the live server-committed [`EntityRecord`] baseline of `(R::TABLE, id)` via
+    /// `f`, preserving its authoritative server version, syncing relational [`FieldMap`] fields,
+    /// rebasing surviving optimistic overlays, and notifying subscribers once.
+    ///
+    /// Works seamlessly across typed, dual-payload, and undecoded relational rows populated by
+    /// [`Self::apply_table_snapshot`], [`Self::apply_realtime_patch`], or outbox commits.
+    ///
+    /// `f` must not mutate `entity_id()`: if `entity_id()` changes, the patch is rejected without
+    /// modifying the record and `false` is returned.
+    pub fn patch_server_record<R: EntityRecord>(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut R),
+    ) -> bool {
+        let mut changed = BTreeSet::new();
+        let mut jobs = Vec::new();
+        let patched = self.patch_server_record_inner(id, f, &mut changed, &mut jobs);
+        if patched {
+            self.apply_recompute_jobs_inline(jobs);
+            self.notify_changed(&changed);
+        }
+        patched
+    }
+
+    pub(crate) fn patch_server_record_inner<R: EntityRecord>(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut R),
+        changed: &mut BTreeSet<RecordKey>,
+        jobs: &mut Vec<EntityRecomputeJob>,
+    ) -> bool {
+        let (mut next, needs_fields) = match self.server_record_snapshot::<R>(id) {
+            Some(ServerRecordSnapshot::Typed {
+                baseline,
+                is_fields_backed,
+                ..
+            }) => ((*baseline).clone(), is_fields_backed),
+            Some(ServerRecordSnapshot::Fields { row_id, fields, .. }) => {
+                let Some(decoded) = R::from_fields(&row_id, &fields) else {
+                    return false;
+                };
+                (decoded, true)
+            }
+            None => return false,
+        };
+        f(&mut next);
+        if next.entity_id().as_str() != id {
+            return false;
+        }
+        let next_fields = needs_fields.then(|| next.to_fields());
+        self.commit_patched_server_record_inner(id, next, next_fields, None, changed, jobs)
+            .is_ok()
+    }
+
+    /// Captures a live typed server baseline, its monotonic `server_rev`, and any relational field
+    /// serializer so [`super::EntityStore::patch_server`] executes user closures outside locks.
     pub(crate) fn server_typed_snapshot<E: Entity>(
         &self,
         id: &str,
     ) -> Option<(Shared<E>, u64, Option<ToFieldsFn>)> {
-        let srv = self
-            .tables
-            .get(E::TABLE)?
-            .records
-            .get(id)?
-            .server
-            .as_ref()
-            .filter(|s| !s.deleted)?;
+        let cell = self.tables.get(E::TABLE)?.records.get(id)?;
+        let srv = cell.server().filter(|s| !s.deleted)?;
         let tv = match &srv.payload {
             RowPayload::Typed(tv) => Some(tv),
             RowPayload::Fields { typed, .. } => typed.as_ref(),
@@ -246,7 +351,63 @@ impl EntityCache {
             return None;
         }
         let shared = downcast_shared::<E>(&tv.value)?;
-        Some((shared, srv.version, tv.to_fields_fn))
+        Some((shared, cell.server_rev(), tv.to_fields_fn()))
+    }
+
+    /// Captures a live server record snapshot for [`super::EntityStore::get_server_record`] and
+    /// [`super::EntityStore::patch_server_record`], hitting the warm typed path with zero
+    /// allocations when already populated.
+    pub(crate) fn server_record_snapshot<R: EntityRecord>(
+        &self,
+        id: &str,
+    ) -> Option<ServerRecordSnapshot<R>> {
+        let cell = self.tables.get(R::TABLE)?.records.get(id)?;
+        let srv = cell.server().filter(|s| !s.deleted)?;
+        if let Some(baseline) = cell.get_server_typed_fast::<R>() {
+            return Some(ServerRecordSnapshot::Typed {
+                baseline,
+                server_rev: cell.server_rev(),
+                is_fields_backed: matches!(srv.payload, RowPayload::Fields { .. }),
+            });
+        }
+        let RowPayload::Fields { row, .. } = &srv.payload else {
+            return None;
+        };
+        Some(ServerRecordSnapshot::Fields {
+            row_id: row.id.clone(),
+            fields: row.fields.clone(),
+            server_rev: cell.server_rev(),
+        })
+    }
+
+    /// Best-effort memoization of a decoded [`EntityRecord`] onto an unchanged live relational
+    /// server row, returning any displaced/unused [`SharedAny`] payloads for lock-free dropping.
+    pub(crate) fn memoize_server_record_typed<R: EntityRecord>(
+        &mut self,
+        id: &str,
+        expected_server_rev: u64,
+        tv: TypedValue,
+    ) -> (Option<SharedAny>, Option<SharedAny>) {
+        let Some(tbl) = self.tables.get_mut(R::TABLE) else {
+            return (Some(tv.into_value()), None);
+        };
+        let Some(cell) = tbl.records.get_mut(id) else {
+            return (Some(tv.into_value()), None);
+        };
+        if cell.server_rev() != expected_server_rev {
+            return (Some(tv.into_value()), None);
+        }
+        match cell.cache_server_record_typed(tv) {
+            Ok(replaced) => {
+                let evicted_list = if matches!(tbl.cached_typed_list, Some((_, _, false, _))) {
+                    tbl.cached_typed_list.take().map(|(_, _, _, any)| any)
+                } else {
+                    None
+                };
+                (replaced, evicted_list)
+            }
+            Err(unused) => (Some(unused), None),
+        }
     }
 
     pub(crate) fn commit_patched_server_typed_inner<E: Entity>(
@@ -254,56 +415,61 @@ impl EntityCache {
         id: &str,
         next: E,
         next_fields: Option<FieldMap>,
-        expected: Option<(*const (), u64)>,
+        expected_server_rev: Option<u64>,
         changed: &mut BTreeSet<RecordKey>,
         jobs: &mut Vec<EntityRecomputeJob>,
-    ) -> Result<TypedValue, (E, Option<FieldMap>)> {
-        let Some(tbl) = self.tables.get_mut(E::TABLE) else {
-            return Err((next, next_fields));
-        };
-        let Some(cell) = tbl.records.get_mut(id) else {
-            return Err((next, next_fields));
-        };
-        let Some(srv) = cell.server.as_mut().filter(|s| !s.deleted) else {
-            return Err((next, next_fields));
-        };
-        let (tv_ref, row_opt) = match &mut srv.payload {
-            RowPayload::Typed(tv) => (tv, None),
-            RowPayload::Fields {
-                row,
-                typed: Some(tv),
-            } => (tv, Some(row)),
-            RowPayload::Fields { typed: None, .. } => return Err((next, next_fields)),
-        };
-        if tv_ref.type_id != TypeId::of::<E>() {
-            return Err((next, next_fields));
-        }
-        if let Some((ptr, ver)) = expected
-            && (srv.version != ver
-                || !core::ptr::eq(Shared::as_ptr(&tv_ref.value).cast::<()>(), ptr))
-        {
-            return Err((next, next_fields));
-        }
-
-        let next_ver = srv.version.saturating_add(1);
-        let mut new_tv = TypedValue::new(next);
-        new_tv.to_fields_fn = tv_ref.to_fields_fn;
-        let old = core::mem::replace(tv_ref, new_tv);
-        if let Some(row) = row_opt {
-            if let Some(fields) = next_fields {
-                row.fields = fields;
-            }
-            row.version = next_ver;
-        }
-        srv.version = next_ver;
-
+    ) -> Result<(), (E, Option<FieldMap>)> {
+        let next_rev = self.next_server_rev.wrapping_add(1).max(1);
         let entity_id = EntityId::new(id);
-        if let Some(job) = cell.prepare_recompute_job(E::TABLE, &entity_id) {
-            upsert_recompute_job(jobs, job);
-        }
+        let res = {
+            let Some(cell) = self
+                .tables
+                .get_mut(E::TABLE)
+                .and_then(|t| t.records.get_mut(id))
+            else {
+                return Err((next, next_fields));
+            };
+            cell.commit_server_typed_patch(next_rev, next, next_fields, expected_server_rev)
+                .map(|old_any| (old_any, cell.prepare_recompute_job(E::TABLE, &entity_id)))
+        };
+        let (old_any, prep) = res?;
+        self.next_server_rev = next_rev;
+        self.push_deferred_drop_opt(old_any);
+        self.record_recompute_prep(jobs, prep);
         self.mark_record_dirty(E::TABLE, &entity_id);
         changed.insert(RecordKey::new(E::TABLE.to_owned(), entity_id));
-        Ok(old)
+        Ok(())
+    }
+
+    pub(crate) fn commit_patched_server_record_inner<R: EntityRecord>(
+        &mut self,
+        id: &str,
+        next: R,
+        next_fields: Option<FieldMap>,
+        expected_server_rev: Option<u64>,
+        changed: &mut BTreeSet<RecordKey>,
+        jobs: &mut Vec<EntityRecomputeJob>,
+    ) -> Result<(), (R, Option<FieldMap>)> {
+        let next_rev = self.next_server_rev.wrapping_add(1).max(1);
+        let entity_id = EntityId::new(id);
+        let res = {
+            let Some(cell) = self
+                .tables
+                .get_mut(R::TABLE)
+                .and_then(|t| t.records.get_mut(id))
+            else {
+                return Err((next, next_fields));
+            };
+            cell.commit_server_record_patch(next_rev, next, next_fields, expected_server_rev)
+                .map(|old_any| (old_any, cell.prepare_recompute_job(R::TABLE, &entity_id)))
+        };
+        let (old_any, prep) = res?;
+        self.next_server_rev = next_rev;
+        self.push_deferred_drop_opt(old_any);
+        self.record_recompute_prep(jobs, prep);
+        self.mark_record_dirty(R::TABLE, &entity_id);
+        changed.insert(RecordKey::new(R::TABLE.to_owned(), entity_id));
+        Ok(())
     }
 
     /// Reads a typed [`EntityRecord`] as a [`Shared<R>`], caching the decoded value inside its
