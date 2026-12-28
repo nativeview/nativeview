@@ -28,6 +28,7 @@ use crate::change::{Change, Patch, display_position};
 use crate::edit::EditError;
 use crate::project::{DiskOp, Project, StepId, StepOp};
 
+pub use component::is_component_attr;
 pub(crate) use component::{
     ComponentFn, collect_pat_ident_names, component_bound_names, declared_type_names,
     find_all_components, insert_variant_prop_change, locate_component,

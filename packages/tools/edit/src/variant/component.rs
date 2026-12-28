@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use nativeview_view_syntax::{is_macro_rules_at, is_rust_keyword, ByteSpan, Lex};
+use nativeview_view_syntax::{ByteSpan, Lex, is_macro_rules_at, is_rust_keyword};
 use syn::Pat;
 
 use super::closures::{collect_closure_param_names, find_closures_in_body};
@@ -45,7 +45,9 @@ pub(crate) fn locate_component(lex: &Lex<'_>, offset: usize) -> Result<Component
             "cannot derive a variant for a macro-generated component".into(),
         ));
     }
-    Err(EditError::Variant("no `#[component]` function found at this place".into()))
+    Err(EditError::Variant(
+        "no `#[component]` function found at this place".into(),
+    ))
 }
 
 /// Whether `offset` starts at or sits inside a macro invocation (`foo!(...)`) or `macro_rules!`.
@@ -160,7 +162,9 @@ fn scan_items_for_components(lex: &Lex<'_>, start: usize, end: usize, out: &mut 
     }
 }
 
-fn is_component_attr(lex: &Lex<'_>, start: usize, end: usize) -> bool {
+/// Returns `true` when the token range `start..end` inside `#[...]` names a `component`
+/// attribute (e.g. `#[component]` or `#[nativeview::component(...)]`).
+pub fn is_component_attr(lex: &Lex<'_>, start: usize, end: usize) -> bool {
     if start >= end {
         return false;
     }
@@ -436,13 +440,20 @@ pub(crate) fn insert_variant_prop_change(
     }
     let last_tok = comp.params_close - 1;
     let has_trailing_comma = lex.is_punct(last_tok, b',');
-    let last_content_tok = if has_trailing_comma { last_tok - 1 } else { last_tok };
+    let last_content_tok = if has_trailing_comma {
+        last_tok - 1
+    } else {
+        last_tok
+    };
     let last_end = lex.tokens[last_content_tok].end;
     let between = &src[open..close];
     let is_multiline = between.contains('\n');
     if !is_multiline {
         return if has_trailing_comma {
-            Change::new(lex.tokens[last_tok].end..lex.tokens[last_tok].end, format!(" {prop_text}"))
+            Change::new(
+                lex.tokens[last_tok].end..lex.tokens[last_tok].end,
+                format!(" {prop_text}"),
+            )
         } else {
             Change::new(last_end..last_end, format!(", {prop_text}"))
         };

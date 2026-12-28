@@ -450,7 +450,7 @@ fn scan_range_for_components(
             let mut cur = i;
             while cur + 1 < end && lex.is_punct(cur, b'#') && lex.is_punct(cur + 1, b'[') {
                 let close = lex.close(cur + 1);
-                if is_component_attr(lex, cur + 2, close) {
+                if nativeview_edit::is_component_attr(lex, cur + 2, close) {
                     has_component = true;
                 }
                 if is_cfg_test_attr(lex, cur + 2, close) {
@@ -481,23 +481,6 @@ fn scan_range_for_components(
             i += 1;
         }
     }
-}
-
-fn is_component_attr(lex: &Lex<'_>, start: usize, end: usize) -> bool {
-    let mut cur = start;
-    let mut last = None;
-    while cur < end {
-        if let Some(id) = lex.ident(cur) {
-            last = Some(id);
-            cur += 1;
-            if cur + 1 < end && lex.is_punct(cur, b':') && lex.is_punct(cur + 1, b':') {
-                cur += 2;
-                continue;
-            }
-        }
-        break;
-    }
-    last == Some("component") && (cur == end || lex.is_punct(cur, b'('))
 }
 
 fn is_cfg_test_attr(lex: &Lex<'_>, start: usize, end: usize) -> bool {

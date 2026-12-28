@@ -67,8 +67,59 @@ pub use structure::{
     StructuralEdit, TreeNode, TreeNodeId, ViewForest, ViewNodeKind, compute_place_moves,
     plan_extract_component, plan_insert, plan_move, plan_remove, plan_unwrap, plan_wrap,
 };
+pub use variant::is_component_attr;
 pub use variant::{
     ComponentAxisSummary, ComponentPropSummary, ComponentRecipeSummary, ComponentSummary,
     ComponentUseSummary, SharedStyle, VariantAdded, component_has_recipe, enclosing_component,
     shared_styles,
 };
+
+/// A decoded Rust string's whitespace-delimited words and their byte ranges within the literal.
+/// Includes raw strings and Unicode escapes. Accepts a single complete string literal token.
+pub fn literal_words(
+    token: &str,
+) -> Option<impl Iterator<Item = (std::ops::Range<usize>, String)>> {
+    let tables = nativeview_view_syntax::LexTables::tokenize(token).ok()?;
+    let lex = tables.lex(token);
+    if lex.len() != 1 || !lex.is_string_lit(0) || lex.text(0) != token {
+        return None;
+    }
+    Some(
+        literal::words(token)?
+            .into_iter()
+            .map(|word| (word.range, word.text)),
+    )
+}
+
+/// Translate a byte span in a decoded word back into its original escaped Rust spelling.
+/// The input is the source fragment between the quotes, without delimiters.
+pub fn literal_word_range(
+    raw: &str,
+    decoded: std::ops::Range<usize>,
+) -> Option<std::ops::Range<usize>> {
+    let literal = format!("\"{raw}\"");
+    let mut offset = 0;
+    let mut start = None;
+    for (bytes, c) in literal::chars(&literal)? {
+        if offset == decoded.start {
+            start = Some(bytes.start - 1);
+        }
+        offset += c.len_utf8();
+        if offset == decoded.end {
+            return Some(start?..bytes.end - 1);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod mapped_words {
+    #[test]
+    fn only_the_requested_segment_is_replaced() {
+        let raw = r#"h\u{6f}vre:content-[\"a\\b\"]"#;
+        let range = super::literal_word_range(raw, 0..5).expect("variant span");
+        let mut fixed = raw.to_owned();
+        fixed.replace_range(range, "hover");
+        assert_eq!(fixed, r#"hover:content-[\"a\\b\"]"#);
+    }
+}
