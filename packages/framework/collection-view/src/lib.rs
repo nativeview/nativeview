@@ -30,13 +30,22 @@
 //! # Ok(())
 //! # }).unwrap();
 //! ```
+//!
+//! [`UseCollection::use_table`] adds what a table needs that people work in: a cursor, a selection, an editor, copy and
+//! paste.
 
 mod hooks;
+mod table;
+mod titles;
 
 pub use hooks::{PlaceOrWriteError, UseCollection, UseView, use_collection};
+pub use table::{Editing, Outcome, Problem, Rules, UseTable};
+pub use titles::Titles;
 
 /// Everything a component with a collection needs.
 pub mod prelude {
-    pub use crate::{PlaceOrWriteError, UseCollection, UseView, use_collection};
+    pub use crate::{
+        Editing, Outcome, PlaceOrWriteError, Problem, Rules, Titles, UseCollection, UseTable, UseView, use_collection,
+    };
     pub use nativeview_collection::*;
 }

@@ -1,0 +1,416 @@
+//! A view that people work in cell by cell: [`UseTable`].
+
+mod edit;
+mod rules;
+
+pub use rules::{Editing, Outcome, Problem, Rules};
+
+use nativeview_collection::{
+    Block, CellAt, CellTotals, Cells, Line, Order, Outline, Schema, Selection, Shown, Step, ViewId, ViewRef, ViewSpec,
+};
+use nativeview_query::{EntityId, EntityValue, FieldMap};
+use nativeview_reactive::{
+    LocalSignal, StoredValue, Trigger, create_effect, notify_triggers, untrack,
+};
+
+use crate::hooks::{UseCollection, UseView};
+
+/// A view of a [`UseCollection`] as lines and columns, with a cursor, a selection and an editor. It is `Copy`.
+///
+/// It draws nothing. A layout shows [`lines`](Self::lines) and [`fields`](Self::fields), and hands on what people do:
+/// [`run`](Self::run) for keys, [`press`](Self::press) and [`extend`](Self::extend) for the pointer.
+///
+/// ```rust
+/// use nativeview_collection_view::prelude::*;
+/// use nativeview_query::{EntityStore, EntityValue, FieldMap, ManualClock, Shared};
+/// use nativeview_reactive::{LocalSignal, ReactiveRuntime};
+///
+/// # let store = EntityStore::with_clock(Shared::new(ManualClock::new(0)));
+/// # ReactiveRuntime::new().run(|| -> Result<(), Box<dyn std::error::Error>> {
+/// let schema = Schema::new("deals", vec![
+///     Field::new("title", FieldType::Text),
+///     Field::new("amount", FieldType::Number),
+/// ])?;
+/// let deals = use_collection(&store, schema, Environment::default);
+/// let table = deals.use_table(LocalSignal::new(ViewSpec::default()), Rules::default);
+///
+/// // Three rows from another program make three records.
+/// let rows = [["Harbour", "10"], ["Kestrel", "20"], ["Alder", ""]];
+/// table.paste(rows.map(|row| row.map(str::to_owned).to_vec()).to_vec());
+/// assert_eq!(table.lines(), 3);
+///
+/// // The corner of 10 and 20 is dragged down.
+/// table.select(CellAt { record: 0, field: 1 });
+/// table.extend(CellAt { record: 1, field: 1 });
+/// table.fill(2);
+/// assert_eq!(table.totals().map(|totals| totals.sum), Some(60.0));
+///
+/// deals.undo()?;
+/// assert_eq!(table.totals().map(|totals| totals.sum), Some(30.0));
+/// # Ok(())
+/// # }).unwrap();
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UseTable {
+    view: UseView,
+    spec: LocalSignal<ViewSpec>,
+    state: StoredValue<State>,
+}
+
+struct State {
+    rules: Rules,
+    /// What the outline and the selection are up to date with.
+    version: Option<(ViewId, u64)>,
+    outline: Outline,
+    fields: Vec<String>,
+    selection: Selection,
+    editing: Option<Editing>,
+    /// What was copied last, with the values that a text can say less about.
+    copied: Option<Block>,
+    problem: Option<Problem>,
+    reveal: Reveal,
+    told: Triggers,
+}
+
+/// What to show after people went somewhere.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reveal {
+    Nothing,
+    Cursor,
+    /// The end of a selection that people pull.
+    End,
+}
+
+/// Runs those who read a part of the state.
+#[derive(Clone, Copy)]
+struct Triggers {
+    lines: Trigger,
+    selection: Trigger,
+    editing: Trigger,
+    problem: Trigger,
+    /// People went somewhere, so the cursor has to be on the screen.
+    reveal: Trigger,
+}
+
+impl State {
+    /// Takes in what is new in the view and in the columns.
+    fn refresh(&mut self, table: UseTable, force: bool) -> Vec<Trigger> {
+        let version = table.view.version();
+        let fields = table.collection().examine(|collection, _| {
+            table.spec.with_untracked(|spec| spec.shown_fields(collection.schema()))
+        });
+        if !force && version == self.version && fields == self.fields {
+            return Vec::new();
+        }
+        (self.version, self.fields) = (version, fields);
+        let before = self.selection.clone();
+        table.look(|view| {
+            self.outline.update(view);
+            self.selection.follow(Shown { view, outline: &self.outline, fields: &self.fields });
+        });
+        let mut told = vec![self.told.lines];
+        if self.selection != before {
+            told.push(self.told.selection);
+        }
+        // The editor is where the cursor is. If its record has left the view, there is no place for it.
+        let is_there = |editing: &Editing| self.selection.current() == Some((&editing.record, &*editing.field));
+        if self.editing.as_ref().is_some_and(|editing| !is_there(editing)) {
+            self.editing = None;
+            told.push(self.told.editing);
+        }
+        told
+    }
+}
+
+impl UseCollection {
+    /// Opens a view for the current component that people work in cell by cell.
+    ///
+    /// `spec` is what it shows. When people sort by a column, move, hide or resize it, the table writes that there.
+    /// `rules` runs again when something reactive in it changes.
+    pub fn use_table(self, spec: LocalSignal<ViewSpec>, rules: impl Fn() -> Rules + 'static) -> UseTable {
+        let view = self.use_view(move || spec.get());
+        let state = StoredValue::new(State {
+            rules: untrack(&rules),
+            version: None,
+            outline: Outline::default(),
+            fields: Vec::new(),
+            selection: Selection::default(),
+            editing: None,
+            copied: None,
+            problem: None,
+            reveal: Reveal::Nothing,
+            told: Triggers {
+                lines: Trigger::new(),
+                selection: Trigger::new(),
+                editing: Trigger::new(),
+                problem: Trigger::new(),
+                reveal: Trigger::new(),
+            },
+        });
+        let table = UseTable { view, spec, state };
+        table.refresh();
+        create_effect(move || {
+            let rules = rules();
+            table.change(|state| {
+                state.rules = rules;
+                vec![state.told.lines]
+            });
+        });
+        // After the effect of the view, so that both have the same columns and records.
+        create_effect(move || {
+            spec.with(|_| ());
+            view.read(|_| ());
+            untrack(|| table.refresh());
+        });
+        table
+    }
+}
+
+impl UseTable {
+    fn change(self, change: impl FnOnce(&mut State) -> Vec<Trigger>) {
+        notify_triggers(&self.state.with_mut(change));
+    }
+
+    fn refresh(self) {
+        self.change(|state| state.refresh(self, false));
+    }
+
+    fn look<R>(self, read: impl FnOnce(ViewRef<'_>) -> R) -> Option<R> {
+        untrack(|| self.view.read(read))
+    }
+
+    /// Reads what the table shows now, without running again when that changes.
+    fn now<R>(self, read: impl FnOnce(&State, Shown<'_>) -> R) -> Option<R> {
+        self.refresh();
+        self.state.with(|state| {
+            self.look(|view| read(state, Shown { view, outline: &state.outline, fields: &state.fields }))
+        })
+    }
+
+    /// The collection that the records are in.
+    #[must_use]
+    pub const fn collection(self) -> UseCollection {
+        self.view.collection()
+    }
+
+    /// The view behind the table.
+    #[must_use]
+    pub const fn view(self) -> UseView {
+        self.view
+    }
+
+    /// What the view shows, and how.
+    #[must_use]
+    pub const fn spec(self) -> LocalSignal<ViewSpec> {
+        self.spec
+    }
+
+    /// Reads the lines and columns. The caller runs again when they change, but not when only a value in a cell does.
+    pub fn read<R>(self, read: impl FnOnce(Shown<'_>) -> R) -> Option<R> {
+        self.state.with(|state| {
+            state.told.lines.track();
+            self.look(|view| read(Shown { view, outline: &state.outline, fields: &state.fields }))
+        })
+    }
+
+    /// How many lines there are. The caller runs again when the lines change.
+    #[must_use]
+    pub fn lines(self) -> usize {
+        self.read(|shown| shown.outline.len()).unwrap_or(0)
+    }
+
+    /// Reads what is in a line. The caller runs again when the lines change.
+    pub fn line<R>(self, at: usize, read: impl FnOnce(Shown<'_>, Line<'_>) -> R) -> Option<R> {
+        self.read(|shown| Some(read(shown, shown.outline.line(shown.view, at)?))).flatten()
+    }
+
+    /// The fields that have a column, in order. The caller runs again when they change.
+    #[must_use]
+    pub fn fields(self) -> Vec<String> {
+        self.state.with(|state| {
+            state.told.lines.track();
+            state.fields.clone()
+        })
+    }
+
+    /// Reads what people can do. The caller runs again when that changes.
+    pub fn rules<R>(self, read: impl FnOnce(&Rules) -> R) -> R {
+        self.state.with(|state| {
+            state.told.lines.track();
+            read(&state.rules)
+        })
+    }
+
+    /// Reads what is selected. The caller runs again when that changes.
+    pub fn selection<R>(self, read: impl FnOnce(&Selection) -> R) -> R {
+        self.state.with(|state| {
+            state.told.selection.track();
+            read(&state.selection)
+        })
+    }
+
+    /// The cell that is edited. The caller runs again when another one is, or its text changes.
+    #[must_use]
+    pub fn editing(self) -> Option<Editing> {
+        self.state.with(|state| {
+            state.told.editing.track();
+            state.editing.clone()
+        })
+    }
+
+    /// Why the last thing people did was not done, or not completely. The caller runs again when that changes.
+    #[must_use]
+    pub fn problem(self) -> Option<Problem> {
+        self.state.with(|state| {
+            state.told.problem.track();
+            state.problem.clone()
+        })
+    }
+
+    /// The line and the column people went to. The caller runs again whenever they go somewhere, to scroll there.
+    #[must_use]
+    pub fn place_to_reveal(self) -> Option<(usize, usize)> {
+        self.state.with(|state| {
+            state.told.reveal.track();
+            let cell = match state.reveal {
+                Reveal::Nothing => None,
+                Reveal::Cursor => state.selection.cursor(),
+                Reveal::End => state.selection.end(),
+            }?;
+            Some((state.outline.line_of(cell.record)?, cell.field))
+        })
+    }
+
+    /// What the selected cells add up to, or none if it is only one. The caller runs again when that changes.
+    #[must_use]
+    pub fn totals(self) -> Option<CellTotals> {
+        self.collection().with(|_| ());
+        let is_range = self.selection(Selection::is_range);
+        if !is_range {
+            return None;
+        }
+        let (records, fields) = self.read(|shown| self.state.with(|state| {
+            let (records, fields) = state.selection.cells(shown);
+            (records, fields.to_vec())
+        }))?;
+        let cells = Cells { records: &records, fields: &fields };
+        Some(self.collection().examine(|collection, records| collection.add_up(cells, records)))
+    }
+
+    /// The value of a cell. The caller runs again when it changes.
+    #[must_use]
+    pub fn value(self, record: &EntityId, field: &str) -> EntityValue {
+        let value = |fields: Option<&FieldMap>| fields?.get(field).cloned();
+        self.collection().with_record(record, value).unwrap_or(EntityValue::Null)
+    }
+
+    /// Opens or closes a group. An edit in it ends.
+    pub fn set_open(self, group: &[EntityValue], open: bool) {
+        self.leave();
+        self.change(|state| {
+            let is_new = state.outline.set_open(group, open);
+            if is_new { state.refresh(self, true) } else { Vec::new() }
+        });
+    }
+
+    /// Changes the selection.
+    fn go<R>(self, reveal: Reveal, go: impl FnOnce(&mut Selection, Shown<'_>) -> R) -> Option<R> {
+        self.refresh();
+        let mut result = None;
+        self.change(|state| {
+            let before = state.selection.clone();
+            result = self.look(|view| {
+                go(&mut state.selection, Shown { view, outline: &state.outline, fields: &state.fields })
+            });
+            state.reveal = reveal;
+            let told = [
+                (reveal != Reveal::Nothing).then_some(state.told.reveal),
+                (state.selection != before).then_some(state.told.selection),
+            ];
+            told.into_iter().flatten().collect()
+        });
+        result
+    }
+
+    /// Selects a cell, or the closest one there is. An edit in another one ends.
+    pub fn select(self, cell: CellAt) {
+        let left = self.take_edit();
+        self.go(Reveal::Cursor, |selection, shown| selection.select(shown, cell));
+        self.write_left(left);
+    }
+
+    /// Selects everything from the cursor to a cell, as a drag does, or a click with Shift.
+    pub fn extend(self, cell: CellAt) {
+        let left = self.take_edit();
+        self.go(Reveal::End, |selection, shown| selection.extend(shown, cell));
+        self.write_left(left);
+    }
+
+    /// Selects a record, and says whether the table shows it. The cursor stays in its column.
+    pub fn select_record(self, record: &EntityId) -> bool {
+        let left = self.take_edit();
+        let is_there = self.go(Reveal::Cursor, |selection, shown| {
+            let before = selection.cursor().unwrap_or_default();
+            let at = shown.outline.find(shown.view, record, before.record)?;
+            selection.select(shown, CellAt { record: at, field: before.field });
+            Some(())
+        });
+        self.write_left(left);
+        is_there.flatten().is_some()
+    }
+
+    /// Sorts by a field, then the other way round, then not any more. With `also`, the other sorts still count.
+    pub fn sort_next(self, field: &str, also: bool) {
+        self.leave();
+        self.spec.with_mut(|spec| spec.sort_next(field, also));
+    }
+
+    /// Sorts by a field, or not any more.
+    pub fn sort_by(self, field: &str, order: Option<Order>) {
+        self.leave();
+        self.spec.with_mut(|spec| spec.sort_by(field, order, false));
+    }
+
+    /// Hides the column of a field, unless it is the last one.
+    pub fn hide(self, field: &str) {
+        self.leave();
+        self.arrange(|spec, schema| spec.hide(schema, field));
+    }
+
+    /// Puts the column of a field in front of the one at `to` among the others. A hidden one is shown there.
+    pub fn show(self, field: &str, to: usize) {
+        self.leave();
+        self.arrange(|spec, schema| spec.show(schema, field, to));
+    }
+
+    fn arrange(self, arrange: impl FnOnce(&mut ViewSpec, &Schema) -> bool) {
+        let mut spec = self.spec.with_untracked(Clone::clone);
+        if self.collection().examine(|collection, _| arrange(&mut spec, collection.schema())) {
+            self.spec.set(spec);
+            self.refresh();
+        }
+    }
+
+    /// How wide people made the column of a field. The caller runs again when the view changes.
+    #[must_use]
+    pub fn width(self, field: &str) -> Option<f32> {
+        self.spec.with(|spec| spec.layout.width(field))
+    }
+
+    /// Makes the column of a field as wide as this, or as wide as it was at first.
+    pub fn resize(self, field: &str, width: Option<f32>) {
+        let mut layout = self.spec.with_untracked(|spec| spec.layout.clone());
+        if layout.set_width(field, width) {
+            self.spec.with_mut(|spec| spec.layout = layout);
+        }
+    }
+
+    /// Goes to another cell, or selects everything on the way there too.
+    fn step(self, step: Step, extend: bool) -> Outcome {
+        let is_somewhere = self.go(if extend { Reveal::End } else { Reveal::Cursor }, |selection, shown| {
+            selection.go(shown, step, extend);
+            selection.cursor().is_some()
+        });
+        if is_somewhere == Some(true) { Outcome::Done } else { Outcome::Ignored }
+    }
+}

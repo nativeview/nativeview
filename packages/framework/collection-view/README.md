@@ -39,6 +39,9 @@ deals.undo()?;
 assert_eq!(board.read(|view| view.group(&lead).unwrap().len()), Some(1));
 ```
 
+[`UseCollection::use_table`](https://docs.rs/nativeview-collection-view/latest/nativeview_collection_view/?search=UseCollection%3A%3Ause_table) adds what a table needs that people work in: a cursor, a selection, an editor, copy and
+paste.
+
 ## License
 
 Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

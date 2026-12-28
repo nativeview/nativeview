@@ -81,7 +81,7 @@ A formula per column fits this model. In a spreadsheet every cell can have a for
 ## 4. Slices
 
 1. **Engine** (`nativeview-collection`) — built. Schema, filters, sort, groups, totals, saved views, places, new records.
-2. **Grid** — `use_collection` over `EntityStore`, an outline of groups and rows, and copy, paste and fill as one undoable step are built. Next: a cell and an editor per field kind, and ranges, on `VirtualGrid2D`. Replaces `DataGrid` and `DataTable`; keeps their selection, column, editing and CSV engines.
+2. **Grid** — `use_collection` over `EntityStore`, an outline of groups and rows, copy, paste and fill as one undoable step, and `use_table`, which does everything a table does except drawing, are built. Next: a cell and an editor per field kind on `VirtualGrid2D`, and the list. Replaces `DataGrid` and `DataTable`; keeps their selection, column, editing and CSV engines.
    - The default look is quiet: hairlines between rows, no lines between columns. Lines like in a sheet are an option, as is the height of the rows.
    - Table and list are two layouts of the same view, and both work on every platform. Only the default differs: a list on phones, a table elsewhere.
    - One click selects. A double-click, Enter or typing edits. Apps can change what starts an edit, for the grid or for a field, and turn editing off.

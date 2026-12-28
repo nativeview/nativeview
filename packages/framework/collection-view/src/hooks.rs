@@ -5,13 +5,13 @@ use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nativeview_collection::{
-    Changes, Collection, Environment, Moved, PlaceError, Schema, ViewError, ViewId, ViewRef, ViewSpec,
+    Changes, Collection, Edit, Environment, Moved, PlaceError, Schema, ViewError, ViewId, ViewRef, ViewSpec,
 };
 use nativeview_query::{
-    EntityId, EntityStore, FieldMap, MutationKind, OutboxError, RecordMutation, Shared, TableWatch,
+    EntityId, EntityStore, EntityValue, FieldMap, MutationKind, OutboxError, RecordMutation, Shared, TableWatch,
 };
 use nativeview_reactive::{
-    StoredValue, Trigger, create_effect, current_scope_id, current_surface_waker, notify_triggers, on_cleanup,
+    ReactiveError, StoredValue, Trigger, create_effect, current_scope_id, current_surface_waker, notify_triggers, on_cleanup,
     register_drain_hook, untrack,
 };
 
@@ -25,11 +25,18 @@ const RECORD_TRIGGERS: usize = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UseCollection {
     state: StoredValue<State>,
+    later: StoredValue<Vec<Change>>,
 }
+
+/// Something to do with the collection. It returns who has to know.
+type Change = Box<dyn FnOnce(&mut State) -> Vec<Trigger>>;
 
 struct State {
     collection: Collection,
     watch: TableWatch,
+    /// Something in the store has changed.
+    is_behind: Shared<AtomicBool>,
+    revision: u64,
     /// Runs those who read the collection as a whole.
     any: Trigger,
     records: [Trigger; RECORD_TRIGGERS],
@@ -46,6 +53,8 @@ struct OpenView {
 impl State {
     /// Takes in what changed in the store. Returns who has to know.
     fn catch_up(&mut self) -> Vec<Trigger> {
+        // First of all: what changes from here on is a reason to look again.
+        self.is_behind.store(false, Ordering::Release);
         let mut told = Vec::new();
         let (watch, records) = (&self.watch, &self.records);
         self.collection.update(|put| {
@@ -58,6 +67,7 @@ impl State {
             });
         });
         if !told.is_empty() {
+            self.revision += 1;
             told.push(self.any);
         }
         self.views_told(&mut told);
@@ -88,30 +98,32 @@ pub fn use_collection(
     schema: Schema,
     environment: impl Fn() -> Environment + 'static,
 ) -> UseCollection {
-    let watch = store.watch_table(schema.table());
+    let table = schema.table().to_owned();
+    let is_behind = Shared::new(AtomicBool::new(false));
     let state = StoredValue::new(State {
         collection: Collection::new(schema, untrack(&environment)),
+        watch: store.watch_table(&*table),
+        is_behind: Shared::clone(&is_behind),
+        revision: 0,
         any: Trigger::new(),
         records: std::array::from_fn(|_| Trigger::new()),
         views: Vec::new(),
-        watch,
     });
-    let collection = UseCollection { state };
-    collection.catch_up();
+    let collection = UseCollection { state, later: StoredValue::new(Vec::new()) };
 
     // Changes can come from any thread. The surface takes them in before its next frame.
-    let is_behind = Shared::new(AtomicBool::new(false));
     let (told, waker) = (Shared::clone(&is_behind), current_surface_waker());
-    let table = state.with(|state| state.watch.table().to_owned());
     let subscription = store.subscribe_table(table, Some(Shared::new(move |_: &str| {
         told.store(true, Ordering::Release);
         waker.wake();
     })));
     register_drain_hook(current_scope_id(), move || {
-        if is_behind.swap(false, Ordering::AcqRel) {
-            collection.catch_up();
+        if is_behind.load(Ordering::Acquire) {
+            collection.change(State::catch_up);
         }
     });
+    // After subscribing, so that nothing gets lost in between.
+    collection.change(State::catch_up);
     let store = store.clone();
     on_cleanup(move || {
         let _was_there = store.unsubscribe_table(subscription);
@@ -126,14 +138,31 @@ pub fn use_collection(
 }
 
 impl UseCollection {
-    fn catch_up(self) {
-        if let Ok(told) = self.state.try_write(State::catch_up) {
-            notify_triggers(&told);
+    /// Changes the collection and tells those who have to know. While somebody reads it, that has to wait until they
+    /// have finished.
+    fn change(self, change: impl FnOnce(&mut State) -> Vec<Trigger> + 'static) {
+        let mut change = Some(change);
+        let told = self.state.try_write(|state| change.take().map(|change| change(state)).unwrap_or_default());
+        match (told, change) {
+            (Ok(told), _) => notify_triggers(&told),
+            (Err(ReactiveError::BorrowConflict), Some(change)) => {
+                self.later.with_mut(|later| later.push(Box::new(change)));
+            }
+            // The component of the collection is gone.
+            _ => {}
         }
     }
 
+    /// Reads the state, and then does what had to wait for that.
+    fn look<R>(self, read: impl FnOnce(&State) -> R) -> R {
+        let result = self.state.with(read);
+        let later = self.later.try_write(std::mem::take).unwrap_or_default();
+        later.into_iter().for_each(|change| self.change(change));
+        result
+    }
+
     fn set_environment(self, environment: Environment) {
-        let told = self.state.try_write(|state| {
+        self.change(move |state| {
             let mut told = Vec::new();
             if *state.collection.environment() != environment {
                 state.collection.set_environment(environment);
@@ -142,12 +171,11 @@ impl UseCollection {
             }
             told
         });
-        notify_triggers(&told.unwrap_or_default());
     }
 
     /// Reads the collection. The caller runs again when any record changes.
     pub fn with<R>(self, read: impl FnOnce(&Collection) -> R) -> R {
-        self.state.with(|state| {
+        self.look(|state| {
             state.any.track();
             read(&state.collection)
         })
@@ -157,21 +185,46 @@ impl UseCollection {
     ///
     /// The store is locked meanwhile: `read` must not use it.
     pub fn with_record<R>(self, record: &EntityId, read: impl FnOnce(Option<&FieldMap>) -> R) -> R {
-        self.state.with(|state| {
+        self.look(|state| {
+            // A record is known by another id once the server has it.
+            let named = record.is_temp().then(|| state.watch.store().resolve_id(record));
+            let record = named.as_ref().unwrap_or(record);
             state.records[slot_of(record)].track();
             state.watch.with_record(record, read)
         })
     }
 
+    /// Reads the collection and the records without running again.
+    pub(crate) fn examine<R>(self, read: impl FnOnce(&Collection, &TableWatch) -> R) -> R {
+        self.look(|state| read(&state.collection, &state.watch))
+    }
+
+    /// A number that is different after every change of a record.
+    pub(crate) fn revision(self) -> u64 {
+        self.look(|state| state.revision)
+    }
+
     /// Changes fields of records. One undo takes all of it back.
     ///
-    /// Views show it as soon as this returns.
+    /// Views show it as soon as this returns, or if it is called while one of them is read, as soon as that is over.
     ///
     /// # Errors
     ///
     /// If the changes do not fit into the outbox. Nothing is changed then.
     pub fn write(self, changes: Changes) -> Result<(), OutboxError> {
         self.step(changes.into_iter().map(|(record, patch)| (record, MutationKind::Patch { patch })))
+    }
+
+    /// Works out how to change some cells, and changes them. One undo takes all of it back. Returns how many cells were
+    /// left alone, because they cannot hold what was meant for them.
+    ///
+    /// # Errors
+    ///
+    /// If the changes do not fit into the outbox. Nothing is changed then.
+    pub fn edit(self, edit: impl FnOnce(&Collection, &TableWatch) -> Edit) -> Result<usize, OutboxError> {
+        let Edit { changes, refused } = self.examine(edit);
+        self.write(changes)?;
+        Ok(refused)
     }
 
     /// Adds records, and returns the ids they have until the server gives them others. One undo takes all of them
@@ -181,7 +234,7 @@ impl UseCollection {
     ///
     /// If they do not fit into the outbox. None is added then.
     pub fn insert(self, records: impl IntoIterator<Item = FieldMap>) -> Result<Vec<EntityId>, OutboxError> {
-        let store = self.state.with(|state| state.watch.store().clone());
+        let store = self.store();
         let new: Vec<_> = records
             .into_iter()
             .map(|fields| (store.new_temp_id(), MutationKind::Insert { fields }))
@@ -206,10 +259,10 @@ impl UseCollection {
     ///
     /// If the changes do not fit into the outbox. Nothing is changed then.
     pub fn step(self, changes: impl IntoIterator<Item = (EntityId, MutationKind)>) -> Result<(), OutboxError> {
-        let (store, table) = self.state.with(|state| (state.watch.store().clone(), state.watch.table().to_owned()));
+        let (store, table) = self.look(|state| (state.watch.store().clone(), state.watch.table().to_owned()));
         let changes = changes.into_iter().map(|(record, kind)| RecordMutation::new(table.clone(), record, kind));
         store.enqueue_outbox_step(changes)?;
-        self.catch_up();
+        self.change(State::catch_up);
         Ok(())
     }
 
@@ -232,10 +285,15 @@ impl UseCollection {
     }
 
     fn history<T>(self, go: impl FnOnce(&EntityStore) -> Result<Vec<T>, OutboxError>) -> Result<bool, OutboxError> {
-        let store = self.state.with(|state| state.watch.store().clone());
-        let is_done = !go(&store)?.is_empty();
-        self.catch_up();
+        let is_done = !go(&self.store())?.is_empty();
+        self.change(State::catch_up);
         Ok(is_done)
+    }
+
+    /// The store of the records.
+    #[must_use]
+    pub fn store(self) -> EntityStore {
+        self.look(|state| state.watch.store().clone())
     }
 
     /// Opens a view for the current component. It closes with it.
@@ -283,41 +341,46 @@ struct Shown {
 
 impl UseView {
     fn show(self, spec: ViewSpec) {
-        let (before, trigger, is_shown) =
-            self.state.with(|shown| (shown.id, shown.changed, shown.spec.as_ref() == Some(&spec)));
-        if is_shown {
-            return;
+        if self.state.try_with(|shown| shown.spec.as_ref() != Some(&spec)) == Ok(true) {
+            self.collection.change(move |state| self.open(state, spec));
         }
-        let opened = self.collection.state.with_mut(|state| {
-            let id = state.collection.open(spec.clone(), &state.watch)?;
+    }
+
+    fn open(self, state: &mut State, spec: ViewSpec) -> Vec<Trigger> {
+        // The component can be gone since it asked for this.
+        let Ok((before, trigger)) = self.state.try_with(|shown| (shown.id, shown.changed)) else {
+            return Vec::new();
+        };
+        // The view reads values from the store, and has to find there what the other views have been told.
+        let mut told = state.catch_up();
+        let opened = state.collection.open(spec.clone(), &state.watch);
+        if let Ok(id) = opened {
             // Closed after the new one is open, so that what both need is not read again.
             if let Some(before) = before {
                 state.close(before);
             }
             let revision = state.collection.view(id).map_or(0, |view| view.revision());
             state.views.push(OpenView { id, trigger, revision });
-            Ok(id)
-        });
-        let told = self.state.with_mut(|shown| {
+            told.push(trigger);
+        }
+        self.state.with_mut(|shown| {
             shown.spec = Some(spec);
-            let (error, opened) = match opened {
-                Ok(id) => {
-                    shown.id = Some(id);
-                    (None, Some(shown.changed))
-                }
-                Err(error) => (Some(error), None),
-            };
-            let failed = (shown.error != error).then_some(shown.failed);
-            shown.error = error;
-            [opened, failed]
+            shown.id = opened.as_ref().ok().copied().or(shown.id);
+            let error = opened.err();
+            if shown.error != error {
+                shown.error = error;
+                told.push(shown.failed);
+            }
         });
-        told.into_iter().flatten().for_each(Trigger::notify);
+        told
     }
 
     fn close(self) {
-        // The collection can be gone already, if both belong to the same component.
         if let Ok(Some(id)) = self.state.try_with(|shown| shown.id) {
-            let _gone = self.collection.state.try_write(|state| state.close(id));
+            self.collection.change(move |state| {
+                state.close(id);
+                Vec::new()
+            });
         }
     }
 
@@ -335,7 +398,13 @@ impl UseView {
             shown.changed.track();
             shown.id
         })?;
-        self.collection.state.with(|state| state.collection.view(id).map(read))
+        self.collection.look(|state| state.collection.view(id).map(read))
+    }
+
+    /// Something that is different whenever [`read`](Self::read) shows something else.
+    pub(crate) fn version(self) -> Option<(ViewId, u64)> {
+        let id = self.state.with(|shown| shown.id)?;
+        self.collection.look(|state| Some((id, state.collection.view(id)?.revision())))
     }
 
     /// Why the view that was asked for last is not shown. The caller runs again when that changes.
@@ -355,12 +424,31 @@ impl UseView {
     pub fn place(
         self,
         moved: &[Moved],
-        to: &[nativeview_query::EntityValue],
+        to: &[EntityValue],
         before: Option<&EntityId>,
     ) -> Result<(), PlaceOrWriteError> {
-        let id = self.state.with(|shown| shown.id).ok_or(PlaceError::NoView)?;
-        let changes = self.collection.state.with(|state| state.collection.place(id, moved, to, before))?;
+        let changes = self.work_out(|collection, view| collection.place(view, moved, to, before))?;
         Ok(self.collection.write(changes)?)
+    }
+
+    /// What `count` new records need to be in a place of the view, and what else to write, see
+    /// [`Collection::fields_at`].
+    ///
+    /// # Errors
+    ///
+    /// If no record can be in that place.
+    pub fn fields_at(
+        self,
+        to: &[EntityValue],
+        before: Option<&EntityId>,
+        count: usize,
+    ) -> Result<(Vec<FieldMap>, Changes), PlaceError> {
+        self.work_out(|collection, view| collection.fields_at(view, to, before, count))
+    }
+
+    fn work_out<R>(self, f: impl FnOnce(&Collection, ViewId) -> Result<R, PlaceError>) -> Result<R, PlaceError> {
+        let id = self.state.with(|shown| shown.id).ok_or(PlaceError::NoView)?;
+        self.collection.look(|state| f(&state.collection, id))
     }
 }
 

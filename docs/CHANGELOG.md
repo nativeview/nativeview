@@ -22,6 +22,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Collections: a Table Without the Drawing, and Fixes From a Review (Slice 2, Before the Grid)
+
+- **`nativeview-collection-view`**: `UseCollection::use_table` is everything a table does except drawing: lines, columns, the cursor, selected cells, the editor, copy and paste, filling, sorting, moving and hiding columns, new and deleted records. What people arrange is written into the `ViewSpec`. `Rules` say what they can change, for the table or for a column. `Titles` finds and shows records of another collection by name.
+- **`nativeview-collection`**:
+  - `Selection` keeps the cursor on its record when an edit sorts it somewhere else, and `Key::command` says what a key means in a table, the same on every host.
+  - `ViewSpec` can sort, hide, show and move columns, and holds their widths. Choices have a name and a colour (`ChoiceOption`). `Collection::set` writes one value into many cells, and `add_up` totals them exactly.
+  - Copied and extended cells hold what their field can hold. "TOP 10" is no amount of money, whole numbers above 2^53 stay exact, a time after the last day is refused, and an hour that comes twice in autumn keeps its place in a series.
+- **`nativeview-query`**:
+  - A discarded change hands what it found down to the undo steps after it. An undo that the server refused can be done again, and a redo after a merged conflict repeats the merged change.
+  - A closure over a record can clear an optional field, and what it does is in the fields of the record at once. `EntityOptimisticTx::insert_record` adds a typed record that way.
+  - The size of the outbox is kept while it changes. It used to encode the whole outbox for every edit.
+- Hooks read a record by its first name also after the server gave it another, and take in changes that arrive while the collection is being read.
+
+---
+
 ## Collections: Lines, Cells, Live Views & One Undo per Step (Slice 2, Before the Grid)
 
 - **`nativeview-collection`**: `Outline` is a grouped view as lines from top to bottom, for everything that scrolls, at the cost of its groups. `copy`, `paste`, `clear` and `extend` work on cells next to each other and say what to write; numbers continue in decimals, dates across months and changes of the clocks.

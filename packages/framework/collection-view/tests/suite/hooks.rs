@@ -1,32 +1,16 @@
 //! What components see of a collection, and when they run again.
 
-#![cfg(not(target_arch = "wasm32"))]
-#![allow(clippy::unwrap_used, reason = "a failure here is a failed test")]
-
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+use std::ops::Deref;
 use std::rc::Rc;
-use std::task::Waker;
 
 use nativeview_collection_view::prelude::*;
 use nativeview_query::{
-    CommitOutcome, EntityId, EntityRow, EntityStore, EntityValue, FieldMap, FieldOp, FieldPatch, ManualClock,
-    MutationKind, MutationQueue, OutboxError, Shared, SnapshotStamp,
+    CommitOutcome, EntityId, EntityRow, EntityValue, FieldMap, MutationKind, MutationQueue, OutboxError, SnapshotStamp,
 };
-use nativeview_reactive::{
-    ReactiveRuntime, ScopeId, Signal, create_child_scope, create_effect, dispose_scope, in_scope,
-};
+use nativeview_reactive::{Signal, create_child_scope, create_effect, dispose_scope, in_scope};
 
-fn text(text: &str) -> EntityValue {
-    EntityValue::Text(text.to_owned())
-}
-
-fn deal(title: &str, stage: &str) -> FieldMap {
-    FieldMap::from([("title".to_owned(), text(title)), ("stage".to_owned(), text(stage))])
-}
-
-fn set(field: &str, value: &str) -> FieldPatch {
-    FieldPatch::from([(field.to_owned(), FieldOp::Set(text(value)))])
-}
+use crate::{Surface, deal, set, taken, text};
 
 fn schema() -> Schema {
     let stage = FieldType::choice(["lead", "won"]);
@@ -52,10 +36,16 @@ fn board(view: ViewRef<'_>) -> String {
 
 /// A store with two leads and a won deal, and a component that shows them.
 struct App {
-    runtime: ReactiveRuntime,
-    store: EntityStore,
-    component: ScopeId,
+    surface: Surface,
     deals: UseCollection,
+}
+
+impl Deref for App {
+    type Target = Surface;
+
+    fn deref(&self) -> &Surface {
+        &self.surface
+    }
 }
 
 impl App {
@@ -64,42 +54,13 @@ impl App {
     }
 
     fn with_outbox(outbox: MutationQueue) -> Self {
-        let store = EntityStore::with_outbox(Shared::new(ManualClock::new(1_000)), outbox);
+        let surface = Surface::new(outbox);
         let rows = [("a", "lead"), ("b", "lead"), ("c", "won")];
         let rows = rows.map(|(id, stage)| EntityRow::new(id, deal(id, stage), 1));
-        store.apply_table_snapshot("deals", rows, SnapshotStamp::new(1, 1), true);
-        let runtime = ReactiveRuntime::new();
-        let (component, deals) = runtime.run(|| {
-            let component = create_child_scope(ScopeId::ROOT).unwrap();
-            (component, in_scope(component, || use_collection(&store, schema(), Environment::default)))
-        });
-        Self { runtime, store, component, deals }
+        surface.store.apply_table_snapshot("deals", rows, SnapshotStamp::new(1, 1), true);
+        let deals = surface.run(|| use_collection(&surface.store, schema(), Environment::default));
+        Self { surface, deals }
     }
-
-    fn run<R>(&self, f: impl FnOnce() -> R) -> R {
-        self.runtime.run(|| in_scope(self.component, f))
-    }
-
-    /// What a surface does for a frame.
-    fn frame(&self) {
-        while self.runtime.poll_work(Waker::noop()) {
-            self.runtime.flush();
-        }
-        self.runtime.flush();
-    }
-
-    /// Runs `read` as a component does, and keeps all that it returned.
-    fn watch<T: 'static>(&self, read: impl Fn() -> T + 'static) -> Rc<RefCell<Vec<T>>> {
-        let seen = Rc::new(RefCell::new(Vec::new()));
-        let all = Rc::clone(&seen);
-        self.run(|| create_effect(move || all.borrow_mut().push(read())));
-        self.frame();
-        seen
-    }
-}
-
-fn taken<T>(seen: &Rc<RefCell<Vec<T>>>) -> Vec<T> {
-    seen.take()
 }
 
 #[test]
@@ -367,4 +328,85 @@ fn nothing_is_left_when_the_component_goes() {
     app.frame();
     app.store.undo().unwrap();
     assert!(app.store.gc_unreferenced(u64::MAX) > 0, "nobody watches the table any more");
+}
+
+#[test]
+fn whoever_reads_a_record_by_its_first_name_still_hears_of_it() {
+    let app = App::new();
+    let deals = app.deals;
+    // Whether both names share a trigger is chance, so there are many.
+    let ids = app.run(|| deals.insert((0..20).map(|_| deal("new", "won")))).unwrap();
+    let titles = |id: &EntityId| {
+        let id = id.clone();
+        app.watch(move || deals.with_record(&id, |deal| deal.map(|deal| deal["title"].clone())))
+    };
+    let seen: Vec<_> = ids.iter().map(titles).collect();
+    for (at, id) in ids.iter().enumerate() {
+        app.store.with_cache_and_outbox(|cache, outbox| {
+            let mutation = outbox.mutations().iter().find(|m| m.record_id == *id).unwrap().id;
+            let token = outbox.begin_dispatch(mutation, 2_000).unwrap();
+            let outcome = CommitOutcome { server_id: Some(format!("s{at}").into()), server_row: None, stamp: None };
+            assert!(outbox.commit_mutation(cache, token, outcome));
+        });
+    }
+    app.frame();
+    seen.iter().for_each(|seen| drop(taken(seen)));
+    let rows = (0..20).map(|at| EntityRow::new(format!("s{at}"), deal("renamed", "won"), 9));
+    app.store.apply_table_snapshot("deals", rows, SnapshotStamp::new(9, 9), false);
+    app.frame();
+    for seen in &seen {
+        assert_eq!(taken(seen), [Some(text("renamed"))]);
+    }
+}
+
+#[test]
+fn a_view_that_opens_late_sees_one_state() {
+    let app = App::new();
+    let deals = app.deals;
+    let first = app.run(|| deals.use_view(by_stage));
+    let boards = app.watch(move || first.read(board));
+    taken(&boards);
+    app.store.enqueue_outbox("deals", "a", MutationKind::Patch { patch: set("stage", "won") }).unwrap();
+    app.store.delete_raw("deals", "b");
+    // Titles were not needed until now, and the change has not been taken in yet.
+    let by_title = || ViewSpec { filter: Some(field("title").equals(Formula::from("b"))), ..by_stage() };
+    let second = app.run(|| deals.use_view(by_title));
+    assert_eq!(app.run(|| second.read(board)).unwrap(), "lead: | won:");
+    assert_eq!(app.run(|| first.read(board)).unwrap(), "lead: | won: a c");
+    app.frame();
+    assert_eq!(taken(&boards), [Some("lead: | won: a c".to_owned())]);
+}
+
+#[test]
+fn what_happens_while_somebody_reads_happens_afterwards() {
+    let app = App::new();
+    let (day, group) = app.run(|| (Signal::new(5_i64), Signal::new("stage".to_owned())));
+    let tasks = {
+        let schema = Schema::new("deals", vec![Field::new("title", FieldType::Text), Field::new("stage", FieldType::Text)]).unwrap();
+        let environment = move || Environment { now_ms: day.get(), ..Environment::default() };
+        app.run(|| use_collection(&app.store, schema, environment))
+    };
+    let view = app.run(|| tasks.use_view(move || ViewSpec { groups: vec![Group::new(group.get())], ..ViewSpec::default() }));
+    let inner = app.run(|| create_child_scope(app.component).unwrap());
+    app.runtime.run(|| in_scope(inner, || tasks.use_view(by_stage)));
+    app.frame();
+
+    // The effects run, and a component goes, while the collection is being read.
+    app.run(|| {
+        tasks.with(|_| {
+            day.set(9);
+            group.set("title".to_owned());
+            app.runtime.flush();
+            dispose_scope(inner);
+        });
+    });
+    app.frame();
+    assert_eq!(app.run(|| tasks.with(|tasks| tasks.environment().now_ms)), 9);
+    assert_eq!(app.run(|| view.read(|view| view.root().groups().len())), Some(3));
+
+    // And a change from elsewhere that arrives in the middle of it.
+    app.store.delete_raw("deals", "a");
+    app.run(|| tasks.with(|_| app.frame()));
+    app.frame();
+    assert_eq!(app.run(|| view.read(|view| view.root().len())), Some(2));
 }
