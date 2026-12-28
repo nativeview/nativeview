@@ -133,7 +133,7 @@ pub use format::{
     format_timestamp_tooltip, month_name, weekday_name,
 };
 pub use collate::{
-    CaseFirst, CollationOptions, CollationSensitivity, compare_localized, sort_localized,
+    CaseFirst, CollationOptions, CollationSensitivity, compare_localized, sort_key, sort_localized,
 };
 pub use format::{
     CalendarDate, CalendarTime, CompactDisplay, Currency, CurrencyInfo, DateStyle, DurationParts,

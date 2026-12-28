@@ -5517,6 +5517,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-collection"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-codec",
+ "nativeview-i18n",
+ "nativeview-query",
+ "nativeview-search",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-color-picker"
 version = "0.2.0"
 dependencies = [

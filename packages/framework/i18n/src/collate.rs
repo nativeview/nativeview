@@ -60,6 +60,10 @@ impl CaseFirst {
     }
 }
 
+mod sort_key;
+
+pub use sort_key::sort_key;
+
 /// Options controlling locale-aware string comparison (`Intl.Collator`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct CollationOptions {

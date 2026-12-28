@@ -463,20 +463,25 @@ pub(crate) fn civil_from_epoch_i128(
     let minute = ((secs_of_day % 3_600) / 60) as u8;
     let second = (secs_of_day % 60) as u8;
 
-    let (year_i128, month, day) = civil_ymd_from_unix_days(days);
-    let year = i32::try_from(year_i128).map_err(|_| I18nError::InvalidDate {
-        year: if year_i128 < 0 { i32::MIN } else { i32::MAX },
-        month,
-        day,
-    })?;
     Ok((
-        CalendarDate { year, month, day },
+        date_from_unix_days(days)?,
         CalendarTime {
             hour,
             minute,
             second,
         },
     ))
+}
+
+/// The date `days` after 1970-01-01, unless its year does not fit an `i32`.
+pub(crate) fn date_from_unix_days(days: i128) -> Result<CalendarDate, I18nError> {
+    let (year_i128, month, day) = civil_ymd_from_unix_days(days);
+    let year = i32::try_from(year_i128).map_err(|_| I18nError::InvalidDate {
+        year: if year_i128 < 0 { i32::MIN } else { i32::MAX },
+        month,
+        day,
+    })?;
+    Ok(CalendarDate { year, month, day })
 }
 
 /// Howard Hinnant's exact civil-from-days conversion (shared by `ZonedDateTime`, `posix`, and `wasm_intl_ext`).

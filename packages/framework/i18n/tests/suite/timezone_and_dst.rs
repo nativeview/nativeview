@@ -268,3 +268,26 @@ fn natural_relative_timestamps_and_local_utc_tooltip() {
     assert!(tip.contains("Jun 15, 2026") && tip.contains("2:30:00 PM"), "{tip}");
     assert!(tip.contains("(2026-06-15 12:30:00 UTC)"), "tooltip must include exact UTC: {tip}");
 }
+
+#[test]
+fn days_since_1970_and_dates_are_each_others_inverse() {
+    let date = |year, month, day| CalendarDate::new(year, month, day).unwrap();
+    for (days, expected) in [
+        (0, date(1970, 1, 1)),
+        (-1, date(1969, 12, 31)),
+        (19_782, date(2024, 2, 29)),
+        (-719_468, date(0, 3, 1)),
+    ] {
+        assert_eq!(CalendarDate::from_days_since_unix_epoch(days).unwrap(), expected);
+    }
+    let mut last = CalendarDate::from_days_since_unix_epoch(-800_001).unwrap();
+    for days in -800_000..800_000 {
+        let date = CalendarDate::from_days_since_unix_epoch(days).unwrap();
+        assert!(last < date, "{last} {date}");
+        assert_eq!(date.days_since_unix_epoch(), days);
+        assert_eq!(CalendarDate::new(date.year, date.month, date.day).unwrap(), date);
+        last = date;
+    }
+    assert!(CalendarDate::from_days_since_unix_epoch(i64::MAX).is_err());
+    assert!(CalendarDate::from_days_since_unix_epoch(i64::MIN).is_err());
+}

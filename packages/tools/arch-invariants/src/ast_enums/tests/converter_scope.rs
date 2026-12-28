@@ -157,6 +157,53 @@ fn view_to_owned_payload_tag_and_derived_forwarders_are_not_converters() {
 }
 
 #[test]
+fn an_enum_that_carries_the_other_is_no_copy_of_it() {
+    let codec = |variants: &str| {
+        format!(
+            r#"
+            pub enum Stored {{ Null, Int(i64), Text(String), List(Vec<Stored>) }}
+            pub enum Formula {{ {variants} }}
+            impl Formula {{
+                pub fn to_value(&self) -> Stored {{
+                    match self {{
+                        Self::Today => Stored::Null,
+                        Self::Days(days) => Stored::Int(*days),
+                        Self::Field(id) => Stored::Text(id.clone()),
+                        Self::All(all) => Stored::List(all.iter().map(Self::to_value).collect()),
+                        _ => Stored::Null,
+                    }}
+                }}
+                pub fn from_value(stored: &Stored) -> Option<Self> {{
+                    Some(match stored {{
+                        Stored::Null => Self::Today,
+                        Stored::Int(days) => Self::Days(*days),
+                        Stored::Text(id) => Self::Field(id.clone()),
+                        Stored::List(all) => Self::All(all.iter().filter_map(Self::from_value).collect()),
+                    }})
+                }}
+            }}
+            "#
+        )
+    };
+    let converters = |variants: &str| {
+        let src = codec(variants);
+        let ast = syn::parse_file(&src).expect("valid");
+        let mut violations = Vec::new();
+        scan_duplicate_enums_and_converters(&[("examples/a/src/lib.rs".into(), &src, &ast)], &mut violations);
+        violations
+    };
+    let carrying = converters("Today, Days(i64), Field(String), All(Vec<Formula>), Value(Stored)");
+    assert!(carrying.is_empty(), "a codec into the enum that is carried is no converter: {carrying:?}");
+    let copying = converters("Today, Days(i64), Field(String), All(Vec<Formula>)");
+    for name in ["`fn to_value`", "`fn from_value`"] {
+        assert!(
+            copying.iter().any(|v| v.reason.contains(name)),
+            "{name} between two enums that say the same stays flagged: {copying:?}"
+        );
+    }
+}
+
+#[test]
 fn hybrid_spec_enums_flag_same_crate_duplicates_but_allow_cross_crate_and_tagged_wire_projections() {
     let core_src = r#"
         pub enum FlyoutEdge { Top, Bottom, Left, Right, Auto }

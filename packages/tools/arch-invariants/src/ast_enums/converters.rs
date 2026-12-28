@@ -315,9 +315,7 @@ fn scan_converters_in_items(
                     && s != d
                     && internal_enums.contains(&s)
                     && internal_enums.contains(&d)
-                    && !embedded_variant_types
-                        .get(&d)
-                        .is_some_and(|fields| fields.contains(&s))
+                    && !carries(embedded_variant_types, &d, &s)
                 {
                     flagged_from_impl = true;
                     let ln = imp.impl_token.span.start().line;
@@ -368,6 +366,17 @@ fn scan_converters_in_items(
             _ => {}
         }
     }
+}
+
+/// Whether a variant of `outer` holds an `inner`.
+fn carries(
+    embedded_variant_types: &BTreeMap<String, BTreeSet<String>>,
+    outer: &str,
+    inner: &str,
+) -> bool {
+    embedded_variant_types
+        .get(outer)
+        .is_some_and(|payloads| payloads.contains(inner))
 }
 
 fn check_converter_fn(
@@ -475,10 +484,19 @@ fn check_converter_fn(
         && (embedded_variant_types.contains_key(param_enums.iter().next().unwrap())
             != embedded_variant_types.contains_key(ret_enums.iter().next().unwrap()));
 
+    // An enum that carries the other one as a payload has more to say than it, so reading one from the other
+    // (`Formula::Value(EntityValue)`, stored as an `EntityValue`) is a codec and not a copy to collapse.
+    let one_carries_other = param_enums.iter().any(|param| {
+        ret_enums.iter().any(|ret| {
+            carries(embedded_variant_types, param, ret) || carries(embedded_variant_types, ret, param)
+        })
+    });
+
     let distinct_e2e = !param_enums.is_empty()
         && !ret_enums.is_empty()
         && param_enums != ret_enums
         && !crosses_payload_unit
+        && !one_carries_other
         && !delegates_derived
         && total_args == 1
         && ((is_named_converter && !body_is_many_to_one_classification(block, scope, self_ty))

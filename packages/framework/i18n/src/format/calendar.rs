@@ -149,6 +149,15 @@ impl CalendarDate {
         era * 146_097 + doe - 719_468
     }
 
+    /// The date this many days after `1970-01-01`, the inverse of [`Self::days_since_unix_epoch`].
+    ///
+    /// # Errors
+    ///
+    /// If its year does not fit an `i32`.
+    pub fn from_days_since_unix_epoch(days: i64) -> Result<Self, I18nError> {
+        crate::tz::date_from_unix_days(i128::from(days))
+    }
+
     /// Computes the exact proleptic Gregorian day of the week.
     #[inline]
     pub fn weekday(self) -> Weekday {

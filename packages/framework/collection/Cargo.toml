@@ -1,0 +1,36 @@
+[package]
+name = "nativeview-collection"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Headless collections: typed fields, filters, sorting, groups and totals kept up to date edit by edit, for tables, boards, calendars and charts."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "table", "kanban", "database", "incremental"]
+categories = ["gui", "data-structures"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-i18n = { version = "=0.2.0", path = "../i18n", default-features = false }
+nativeview-query = { workspace = true }
+nativeview-search = { version = "=0.2.0", path = "../search" }
+
+[dev-dependencies]
+nativeview-codec = { workspace = true }
+nativeview-i18n = { workspace = true }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true
