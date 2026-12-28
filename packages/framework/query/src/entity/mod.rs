@@ -580,7 +580,7 @@ impl EntityCache {
                 && let Some(cell) = tbl.records.get_mut(&job.key.id)
                 && cell.optimistic_rev == job.rev
             {
-                cell.materialized_typed = result;
+                drop(cell.set_folded(result));
                 self.mark_record_dirty(&job.key.table, &job.key.id);
             }
         }

@@ -9,8 +9,8 @@ use crate::types::{Shared, SharedAny};
 
 use super::cell::RecordCell;
 use super::payload::TypedPatchFn;
-use super::types::{EntityChangeCallback, EntityRow};
-use super::value::{EntityId, RecordKey};
+use super::types::{EntityChangeCallback, EntityRow, OverlayKind};
+use super::value::{EntityId, FieldMap, RecordKey};
 
 /// Stable table-level subscription handle returned by [`super::EntityCache::subscribe_table`].
 #[repr(transparent)]
@@ -105,8 +105,7 @@ impl EntityDirtyBatch {
 pub(crate) enum EntityRecomputeStep {
     Insert(TypeId, SharedAny),
     Patch(TypeId, TypedPatchFn),
-    InvalidateTyped(Option<EntityRow>),
-    Delete,
+    Fields(OverlayKind),
 }
 
 /// Lock-free snapshot of a record's typed/relational baseline and ordered optimistic overlay
@@ -186,37 +185,45 @@ pub(crate) fn dedup_latest_recompute_jobs_collecting(
     dedup_latest_recompute_jobs_with(jobs, Some(drops))
 }
 
-/// Folds all typed overlay steps in FIFO order outside the store lock.
-pub(crate) fn fold_entity_recompute_job(job: &EntityRecomputeJob) -> Option<(TypeId, SharedAny)> {
-    let mut cur = job.base.as_ref().map(|(tid, v)| (*tid, Shared::clone(v)));
-    let mut cur_row = job.base_row.clone();
+/// A record with all its overlays.
+pub(crate) struct Folded {
+    pub(crate) typed: Option<(TypeId, SharedAny)>,
+    pub(crate) row: Option<EntityRow>,
+}
+
+/// Folds all overlay steps in FIFO order outside the store lock.
+pub(crate) fn fold_entity_recompute_job(job: &EntityRecomputeJob) -> Folded {
+    let id = &job.key.id;
+    let mut typed = job.base.as_ref().map(|(type_id, value)| (*type_id, Shared::clone(value)));
+    let mut row = job.base_row.clone();
     for step in &job.steps {
         match step {
-            EntityRecomputeStep::Insert(tid, val) => {
-                cur = Some((*tid, Shared::clone(val)));
-                cur_row = None;
+            EntityRecomputeStep::Insert(type_id, value) => {
+                typed = Some((*type_id, Shared::clone(value)));
+                row = None;
             }
-            EntityRecomputeStep::Patch(tid, apply) => {
-                let typed_arg = cur
-                    .as_ref()
-                    .and_then(|(cur_tid, cur_val)| {
-                        (*cur_tid == *tid).then_some(cur_val.as_ref() as &dyn Any)
-                    });
-                if let Some(next) = (apply)(typed_arg, cur_row.as_ref()) {
-                    cur = Some((*tid, next));
+            EntityRecomputeStep::Patch(type_id, apply) => {
+                let same_type = typed.as_ref().filter(|(current, _)| current == type_id);
+                let value = same_type.map(|(_, value)| value.as_ref() as &dyn Any);
+                let Some(patched) = apply(value, row.as_ref().filter(|row| !row.deleted)) else {
+                    continue;
+                };
+                typed = Some((*type_id, patched.value));
+                if let Some(fields) = patched.fields {
+                    // Fields that the type does not know stay.
+                    row.get_or_insert_with(|| EntityRow::new(id.clone(), FieldMap::new(), 0)).fields.extend(fields);
                 }
             }
-            EntityRecomputeStep::InvalidateTyped(next_row) => {
-                cur = None;
-                cur_row = next_row.clone();
-            }
-            EntityRecomputeStep::Delete => {
-                cur = None;
-                cur_row = None;
+            EntityRecomputeStep::Fields(kind) => {
+                typed = None;
+                kind.apply_to(id, &mut row);
             }
         }
     }
-    cur
+    Folded {
+        typed,
+        row: row.filter(|row| !row.deleted),
+    }
 }
 
 /// Per-table container holding monotonic watermark, table version, record cells in deterministic

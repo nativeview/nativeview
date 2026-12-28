@@ -23,6 +23,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
   - `EntityStore::watch_table` tells each `TableWatch` which records came, changed or went since it last looked, and shows their fields without copying them.
   - `EntityStore::new_temp_id` names new records, never twice, also after a restart.
   - Undoing an insert over a record that was there brings the record back instead of deleting it.
+  - Optimistic closures (`patch_record`) and field changes of one record add up in the order they were made. A field change used to hide what a closure had changed, and reading a record by its fields never showed it.
   - The saved outbox has a new format (`NVMQ` v3). Outboxes that were saved before are refused.
 
 ---

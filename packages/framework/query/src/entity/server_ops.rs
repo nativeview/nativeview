@@ -339,17 +339,11 @@ impl EntityStore {
                         && let Some(cell) = tbl.records.get_mut(&key.id)
                     {
                         if cell.optimistic_rev == rev {
-                            if let Some((_, old)) =
-                                core::mem::replace(&mut cell.materialized_typed, result)
-                            {
-                                drops.push(old);
-                            }
+                            drops.extend(cell.set_folded(result));
                             s.cache.mark_record_dirty(&key.table, &key.id);
                             wake_cb = s.wake_cb.clone();
                         } else {
-                            if let Some((_, unused)) = result {
-                                drops.push(unused);
-                            }
+                            drops.extend(result.typed.map(|(_, unused)| unused));
                             if retried_keys.insert(key.clone()) {
                                 let (retry, replaced) =
                                     cell.prepare_recompute_job(&key.table, &key.id);
@@ -361,8 +355,8 @@ impl EntityStore {
                                 }
                             }
                         }
-                    } else if let Some((_, unused)) = result {
-                        drops.push(unused);
+                    } else {
+                        drops.extend(result.typed.map(|(_, unused)| unused));
                     }
                 }
                 s.cache.drain_deferred_drops_into(&mut drops);

@@ -8,6 +8,7 @@ mod clear_and_enabled;
 mod entity_store;
 mod infinite_entity_outbox;
 mod optimistic_and_auth;
+mod optimistic_records;
 mod outbox_flusher;
 mod persist_sync;
 mod realtime_bridge;

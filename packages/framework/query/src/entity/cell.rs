@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use crate::types::{downcast_shared, MutationId, Shared, SharedAny};
 
 use super::payload::{RowPayload, ServerRecord, StoredOverlay, TypedOverlayKind, TypedValue};
-use super::table::{EntityRecomputeJob, EntityRecomputeStep, EntityRecordStatus};
+use super::table::{EntityRecomputeJob, EntityRecomputeStep, EntityRecordStatus, Folded};
 use super::types::{apply_field_patch, EntityRow, OptimisticOverlay, OverlayKind};
 use super::value::{Entity, EntityId, EntityRecord, FieldMap, FieldPatch, RecordKey, TEMP_ID_PREFIX};
 
@@ -20,6 +20,8 @@ pub(crate) struct RecordCell {
     server_rev: u64,
     pub(crate) overlays: Vec<StoredOverlay>,
     pub(crate) materialized_typed: Option<(TypeId, SharedAny)>,
+    /// The record with all overlays, while one of them is a typed patch, whose closure must not run under the lock.
+    folded_row: Option<Box<EntityRow>>,
     pub(crate) record_version: u32,
     pub(crate) optimistic_rev: u16,
     pub(crate) dirty: bool,
@@ -39,6 +41,7 @@ impl RecordCell {
             server_rev: 0,
             overlays: Vec::new(),
             materialized_typed: None,
+            folded_row: None,
             record_version: 1,
             optimistic_rev: 0,
             dirty: false,
@@ -429,6 +432,9 @@ impl RecordCell {
         if self.overlays.is_empty() {
             return server.filter(|row| !row.deleted).map(Cow::Borrowed);
         }
+        if let Some(row) = &self.folded_row {
+            return Some(Cow::Borrowed(row));
+        }
         let mut current = server.cloned();
         for overlay in &self.overlays {
             match overlay {
@@ -441,6 +447,12 @@ impl RecordCell {
             }
         }
         current.filter(|r| !r.deleted).map(Cow::Owned)
+    }
+
+    /// Takes in what a recompute job has found out. Returns the value it replaces.
+    pub(crate) fn set_folded(&mut self, folded: Folded) -> Option<SharedAny> {
+        self.folded_row = folded.row.map(Box::new);
+        core::mem::replace(&mut self.materialized_typed, folded.typed).map(|(_, value)| value)
     }
 
     /// Prepares a lock-free [`EntityRecomputeJob`] if any typed patch closure needs folding, or
@@ -465,11 +477,13 @@ impl RecordCell {
             }
         });
         if self.overlays.is_empty() {
+            self.folded_row = None;
             let replaced = core::mem::replace(&mut self.materialized_typed, base).map(|(_, v)| v);
             return (None, replaced);
         }
         let has_typed_patch = self.overlays.iter().any(StoredOverlay::is_typed_patch);
         if !has_typed_patch {
+            self.folded_row = None;
             let mut cur = base;
             let mut invalidated_by_field = false;
             for ov in &self.overlays {
@@ -507,50 +521,19 @@ impl RecordCell {
             return (None, replaced);
         }
         let base_row = self.server_entity_row().filter(|r| !r.deleted).cloned();
-        let mut row_state = base_row.clone();
-        let mut steps = Vec::with_capacity(self.overlays.len());
-        for ov in &self.overlays {
-            match ov {
-                StoredOverlay::Typed {
-                    kind: TypedOverlayKind::Insert(tv),
-                    ..
-                } => {
-                    row_state = None;
-                    steps.push(EntityRecomputeStep::Insert(
-                        tv.type_id,
-                        Shared::clone(&tv.value),
-                    ));
+        let steps = self.overlays.iter().map(|overlay| match overlay {
+            StoredOverlay::Field(field) => EntityRecomputeStep::Fields(field.kind.clone()),
+            StoredOverlay::Typed { kind, .. } => match kind {
+                TypedOverlayKind::Insert(value) => {
+                    EntityRecomputeStep::Insert(value.type_id, Shared::clone(&value.value))
                 }
-                StoredOverlay::Typed {
-                    kind: TypedOverlayKind::Patch { type_id, apply },
-                    ..
-                } => steps.push(EntityRecomputeStep::Patch(*type_id, Shared::clone(apply))),
-                StoredOverlay::Typed {
-                    kind: TypedOverlayKind::Delete,
-                    ..
-                } => {
-                    row_state = None;
-                    steps.push(EntityRecomputeStep::Delete);
+                TypedOverlayKind::Patch { type_id, apply } => {
+                    EntityRecomputeStep::Patch(*type_id, Shared::clone(apply))
                 }
-                StoredOverlay::Field(field_ov) => match &field_ov.kind {
-                    OverlayKind::Insert { fields } => {
-                        let ver = row_state.as_ref().map_or(0, |r| r.version);
-                        row_state = Some(EntityRow::new(id.clone(), fields.clone(), ver));
-                        steps.push(EntityRecomputeStep::InvalidateTyped(row_state.clone()));
-                    }
-                    OverlayKind::Patch { patch } => {
-                        if let Some(ref mut row) = row_state {
-                            apply_field_patch(&mut row.fields, patch);
-                        }
-                        steps.push(EntityRecomputeStep::InvalidateTyped(row_state.clone()));
-                    }
-                    OverlayKind::Delete => {
-                        row_state = None;
-                        steps.push(EntityRecomputeStep::Delete);
-                    }
-                },
-            }
-        }
+                TypedOverlayKind::Delete => EntityRecomputeStep::Fields(OverlayKind::Delete),
+            },
+        });
+        let steps = steps.collect();
         (
             Some(EntityRecomputeJob {
                 key: RecordKey::new(table.to_owned(), id.clone()),

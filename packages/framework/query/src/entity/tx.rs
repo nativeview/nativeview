@@ -7,7 +7,7 @@ use nativeview_rpc::{MaybeSend, MaybeSync};
 
 use crate::types::{into_shared_any, MutationId, Shared};
 
-use super::payload::{StoredOverlay, TypedOverlayKind, TypedPatchFn, TypedValue};
+use super::payload::{Patched, StoredOverlay, TypedOverlayKind, TypedPatchFn, TypedValue};
 use super::types::{EntityRow, OptimisticOverlay, OverlayKind};
 use super::value::{Entity, EntityId, EntityRecord, FieldMap, FieldPatch, RecordKey};
 
@@ -159,7 +159,7 @@ impl<'a> EntityOptimisticTx<'a> {
                 let cur = typed?.downcast_ref::<E>()?;
                 let mut next = cur.clone();
                 f(&mut next);
-                Some(into_shared_any(next))
+                Some(Patched { value: into_shared_any(next), fields: None })
             },
         );
         self.ops.push(PendingEntityOp::TypedPatch {
@@ -197,7 +197,8 @@ impl<'a> EntityOptimisticTx<'a> {
                     R::from_fields(&row.id, &row.fields)?
                 };
                 f(&mut next);
-                Some(into_shared_any(next))
+                let fields = Some(next.to_fields());
+                Some(Patched { value: into_shared_any(next), fields })
             },
         );
         self.ops.push(PendingEntityOp::TypedPatch {

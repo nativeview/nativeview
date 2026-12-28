@@ -15,13 +15,20 @@ use super::value::{Entity, EntityId, EntityRecord, FieldMap};
 /// field-backed rows fold strictly outside the store lock.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type TypedPatchFn = Shared<
-    dyn Fn(Option<&dyn Any>, Option<&EntityRow>) -> Option<SharedAny> + Send + Sync + 'static,
+    dyn Fn(Option<&dyn Any>, Option<&EntityRow>) -> Option<Patched> + Send + Sync + 'static,
 >;
 
 /// Type-erased transform closure for one typed optimistic patch layer.
 #[cfg(target_arch = "wasm32")]
 pub(crate) type TypedPatchFn =
-    Shared<dyn Fn(Option<&dyn Any>, Option<&EntityRow>) -> Option<SharedAny> + 'static>;
+    Shared<dyn Fn(Option<&dyn Any>, Option<&EntityRow>) -> Option<Patched> + 'static>;
+
+/// What a typed optimistic patch makes of a record.
+pub(crate) struct Patched {
+    pub(crate) value: SharedAny,
+    /// The same as fields, if the type can say so ([`EntityRecord`]).
+    pub(crate) fields: Option<FieldMap>,
+}
 
 /// Optional type-erased field serializer preserving relational consistency when a dual-payload
 /// [`super::EntityRecord`] server baseline is patched via typed [`super::EntityStore::patch_server`].
