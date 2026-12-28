@@ -78,11 +78,11 @@ private class NvClippedIndicationNode(
             interactionSource.interactions.collect { interaction ->
                 when (interaction) {
                     is PressInteraction.Press -> pressCount++
-                    is PressInteraction.Release, is PressInteraction.Cancel -> pressCount--
+                    is PressInteraction.Release, is PressInteraction.Cancel -> pressCount = maxOf(0, pressCount - 1)
                     is HoverInteraction.Enter -> hoverCount++
-                    is HoverInteraction.Exit -> hoverCount--
+                    is HoverInteraction.Exit -> hoverCount = maxOf(0, hoverCount - 1)
                     is FocusInteraction.Focus -> focusCount++
-                    is FocusInteraction.Unfocus -> focusCount--
+                    is FocusInteraction.Unfocus -> focusCount = maxOf(0, focusCount - 1)
                 }
                 val p = pressCount > 0; val h = hoverCount > 0; val f = focusCount > 0
                 if (p != isPressed || h != isHovered || f != isFocused) {
@@ -134,8 +134,8 @@ internal fun Modifier.nvClickable(
     val clip = node.box.clipPath
     val borderShape = node.box.borderShape
     val cutoutMask = node.box.maskImage?.takeIf { it.tag == NvRuntimeAbi.MASK_IMAGE_TAG_CUTOUT }
-    val clippedIndication = if (!node.box.clipsOverflow && node.box.radius > 0f) {
-        val outline = remember(node.box.radius, node.box.continuousCorners, density) { node.box.outline(density) }
+    val clippedIndication = if (!node.box.clipsOverflow && (node.box.radius > 0f || borderShape != null)) {
+        val outline = remember(borderShape, node.box.radius, node.box.continuousCorners, density) { node.box.outline(density) }
         remember(outline) { NvClippedIndication(outline) }
     } else null
     if (clip == null && borderShape == null && cutoutMask == null && !inCanvasMatrixSubtree) {

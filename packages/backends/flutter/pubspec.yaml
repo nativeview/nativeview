@@ -27,3 +27,9 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   nativeview_flutter_test_support: ^0.2.0
+
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: NvFlutterPlugin

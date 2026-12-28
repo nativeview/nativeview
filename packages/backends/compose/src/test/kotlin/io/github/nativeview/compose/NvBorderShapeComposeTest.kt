@@ -271,6 +271,7 @@ class NvBorderShapeComposeTest {
             .node(5, 2, 130f, 30f, 60f, 60f)
             .node(6, 5, 176f, 24f, 20f, 20f)
         val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+        val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
         s.set(vis, 2, NvTables.Visual.BACKGROUND, abgr(240, 240, 240))
             .set(vis, 3, NvTables.Visual.BACKGROUND, abgr(59, 130, 246))
             .set(vis, 3, NvTables.Visual.BORDER_RADIUS, 24f)
@@ -280,6 +281,7 @@ class NvBorderShapeComposeTest {
             .set(vis, 5, NvTables.Visual.BORDER_SHAPE, 301)
             .set(vis, 6, NvTables.Visual.BACKGROUND, abgr(220, 38, 38))
         for (i in 2..6) s.set(vis, i, NvTables.Visual.OPACITY, 1f)
+        s.setEvents(inter, 5, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
 
         val host = FakeRuntimeHost(s)
         host.resources[301] = NvResource(BoxShapeNative.RESOURCE_KIND, ByteBuffer.wrap(ConcaveShape.BYTES))
@@ -293,14 +295,79 @@ class NvBorderShapeComposeTest {
         compose.waitForIdle()
 
         val density = hostView!!.resources.displayMetrics.density
-        val bmp = android.graphics.Bitmap.createBitmap((240 * density).toInt(), (120 * density).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
-        compose.runOnIdle { hostView!!.draw(android.graphics.Canvas(bmp)) }
         fun px(x: Int, y: Int): Triple<Int, Int, Int> {
+            val bmp = android.graphics.Bitmap.createBitmap((240 * density).toInt(), (120 * density).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+            compose.runOnIdle { hostView!!.draw(android.graphics.Canvas(bmp)) }
             val c = bmp.getPixel((x * density).toInt(), (y * density).toInt())
             return Triple(android.graphics.Color.red(c), android.graphics.Color.green(c), android.graphics.Color.blue(c))
         }
-        val red = Triple(220, 38, 38)
+        val red = Triple(220, 38, 38); val blue = Triple(59, 130, 246); val bg = Triple(240, 240, 240)
         assertEquals("unclipped squircle preserves overhanging badge", red, px(82, 28))
         assertEquals("unclipped border_shape preserves overhanging badge", red, px(192, 28))
+
+        // Press inside the concave border_shape box: interior darkens, top-left concave notch (130..160 x 30..60) stays bg, badge stays red.
+        compose.onNodeWithTag("surface").performTouchInput { down(Offset(145f * density, 65f * density)) }
+        compose.waitForIdle()
+        assertTrue("border_shape press darkens interior", px(145, 65).third < blue.third - 20)
+        assertEquals("border_shape press stays clipped out of concave notch", bg, px(140, 40))
+        assertEquals("border_shape overhanging badge remains unclipped during press", red, px(192, 28))
+        compose.onNodeWithTag("surface").performTouchInput { up() }
+        compose.waitForIdle()
+        assertTrue(host.rings.any { it.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PRESS) && it.node(0) == s.id(5) })
+    }
+
+    @Test
+    fun midPressRadiusChangeDoesNotUnderflowClippedIndicationPressCount() {
+        fun abgr(r: Int, g: Int, b: Int): Int = (0xFF shl 24) or (b shl 16) or (g shl 8) or r
+        fun buildScene(frameId: Long, radius: Float): TestScene {
+            val s = TestScene(frameId = frameId)
+                .node(2, 1, 0f, 0f, 120f, 120f)
+                .node(3, 2, 20f, 20f, 80f, 80f)
+            val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+            s.set(vis, 2, NvTables.Visual.BACKGROUND, abgr(240, 240, 240))
+                .set(vis, 3, NvTables.Visual.BACKGROUND, abgr(59, 130, 246))
+                .set(vis, 3, NvTables.Visual.BORDER_RADIUS, radius)
+                .set(vis, 2, NvTables.Visual.OPACITY, 1f)
+                .set(vis, 3, NvTables.Visual.OPACITY, 1f)
+            s.setEvents(inter, 3, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+            return s
+        }
+
+        val host = FakeRuntimeHost(buildScene(1L, 16f))
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        var hostView: android.view.View? = null
+        compose.setContent {
+            hostView = LocalView.current
+            NvSurface(controller, Modifier.size(120.dp, 120.dp).testTag("surface"))
+        }
+        compose.waitForIdle()
+        val density = hostView!!.resources.displayMetrics.density
+        fun px(x: Int, y: Int): Triple<Int, Int, Int> {
+            val bmp = android.graphics.Bitmap.createBitmap((120 * density).toInt(), (120 * density).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+            compose.runOnIdle { hostView!!.draw(android.graphics.Canvas(bmp)) }
+            val c = bmp.getPixel((x * density).toInt(), (y * density).toInt())
+            return Triple(android.graphics.Color.red(c), android.graphics.Color.green(c), android.graphics.Color.blue(c))
+        }
+        val blue = Triple(59, 130, 246)
+
+        // Start press on radius=16, recreate NvClippedIndication mid-press by changing radius -> 28,
+        // then release (sends Release to fresh node with pressCount=0; must clamp at 0, never -1).
+        compose.onNodeWithTag("surface").performTouchInput { down(Offset(60f * density, 60f * density)) }
+        compose.waitForIdle()
+        host.scene = buildScene(2L, 28f).apply { dirty = intArrayOf(3) }
+        compose.runOnIdle { host.render() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("surface").performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals("released interior restores blue", blue, px(60, 60))
+
+        // Subsequent press MUST immediately darken interior (proves pressCount did not underflow to -1).
+        compose.onNodeWithTag("surface").performTouchInput { down(Offset(60f * density, 60f * density)) }
+        compose.waitForIdle()
+        assertTrue("subsequent press after mid-press outline change must darken interior", px(60, 60).third < blue.third - 20)
+        compose.onNodeWithTag("surface").performTouchInput { up() }
+        compose.waitForIdle()
     }
 }

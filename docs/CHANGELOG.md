@@ -4,6 +4,24 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 4B — Flutter Keyboard Insets & iOS Cutout Plugin, Compose Clip/3D Parity & Swift Teardown Hardening
+
+- **Flutter soft keyboard insets & iOS landscape cutout plugin (`packages/backends/flutter`)**: added zero-steady-state-allocation `NV_EVENT_WINDOW_KEYBOARD_INSETS` encoding (`resolveFlutterKeyboardInsets` + `OS_ADJUSTS_RESIZE` zero-gap handling under `Scaffold(resizeToAvoidBottomInset: true)` + post-layout `_trackPosition()` synchronization + embedded surface height clamping), gated platform-channel queries behind `NvViewMetricsTracker` so 60–120 Hz keyboard animation frames incur zero IPC, and shipped the Swift 6 `@MainActor`-isolated iOS `NvFlutterPlugin` (`Plugin.swift` + `nativeview_flutter.podspec`) reporting the true sensor cutout edge in landscape (`105/105` Flutter widget tests, Swift 5 & 6 `-warnings-as-errors` against `Flutter.xcframework`).
+- **Jetpack Compose `border_shape` press indication & `translate_z` 3D parity (`packages/backends/compose`)**: clipped press indication cleanly to custom `border_shape` outlines even when `overflow: Visible` without clipping overflowing children, clamped `NvClippedIndicationNode` interaction counters against mid-press recreation underflow, and verified Android Views/Compose perspective `translate_z` matrix scaling + hit-testing (`115/115` unit tests).
+- **Swift host runtime teardown barrier (`packages/core/host-swift`)**: verified `NvServiceRegistry` multi-session stack fallback under 8-way concurrent stress and added an in-flight call lease drain + concurrent `shutdown()` barrier around `cancel_host_request` in `NvRuntimeRouterTransport` so `NvRuntimeSession.deinit` never races `destroy(handle)` (`176/176` Swift tests).
+
+---
+
+## Collections: One Engine Behind Tables, Boards & Calendars (Slice 1)
+
+- **`nativeview-collection`** (`packages/framework/collection`, [design](design/collections.md)) keeps any number of views on the records of a table up to date, edit by edit: filter, sort, nested groups and totals over typed fields. It draws nothing and does no I/O.
+  - `Collection::place` turns a drop into the changes that put a record there: the option of a board column, the day of a calendar at the same time of day, one tag of several, the rank between two rows. `fields_at` does the same for a new record, with the values the filter asks for.
+  - `View` stores a `ViewSpec` as a record, so views are synced, shared and undone as any other. Personal changes are a `FieldPatch` over it.
+  - Totals are exact and do not depend on the order of the edits. Every option of a choice has its group, also without a record.
+- **`nativeview_i18n::sort_key`** gives bytes that sort as a text does in a language, the same on every platform. **`CalendarDate::from_days_since_unix_epoch`** is the inverse of `days_since_unix_epoch`.
+
+---
+
 ## Docs Site Live Module Demos, `/demos` Catalog & Hydration Parity (`94a9cdd997`, `8d5ace1a31`)
 
 - **Interactive module demos & `/demos` catalog**: added live demos for `haptics`, `notifications`, `accessibility`, `inspector`, `island`, `rounded-drawer`, `sidebar-glide`, and `glass` smooth-union merging (`examples/nativeview-docs-site/src/playgrounds/**`); registered `tactile-controls`, `mobile-craft`, `rolling-otp`, `motion-catalog`, and `like-burst` under `/demos` and `/demos/<slug>` with `llms.txt` / `demos.json` outputs and compiled `charts`, `query`, `sentry_interop`, and `graphiql_interop` snippets.

@@ -525,4 +525,74 @@ class NvTransformComposeTest {
         )
         assertEquals(groupId, scratch.hitNodeId)
     }
+
+    @Test
+    fun ownPerspectiveTranslateZAndCombinedRotateYRouteThroughMatrixAndMatchHitTesting() {
+        // Node 3 (40, 40, 80, 80): own perspective=800 + translateZ=+200 (s=4/3 about center (80,80))
+        //   => painted x in [26.7, 133.3], y in [26.7, 133.3] (expanded outside original 40..120).
+        // Node 4 (200, 40, 80, 80): own perspective=800 + translateZ=+200 + rotateY=45deg
+        //   => routes through NvTransformMatrix (usesCanvasMatrix == true) + NvMatrixHitRouter.
+        val s = TestScene()
+            .node(2, 1, 0f, 0f, 340f, 180f)
+            .node(3, 2, 40f, 40f, 80f, 80f)
+            .node(4, 2, 200f, 40f, 80f, 80f)
+        val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+        val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        val tf = s.table(NvTables.Transform.KEY, NvTables.Transform.WORDS)
+        s.set(vis, 2, NvTables.Visual.BACKGROUND, abgr(240, 240, 240))
+            .set(vis, 3, NvTables.Visual.BACKGROUND, abgr(220, 38, 38))
+            .set(vis, 4, NvTables.Visual.BACKGROUND, abgr(37, 99, 235))
+        for (i in 2..4) s.set(vis, i, NvTables.Visual.OPACITY, 1f)
+        s.setEvents(inter, 3, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        s.setEvents(inter, 4, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        s.transform(3); s.transform(4)
+        s.set(tf, 3, NvTables.Transform.PERSPECTIVE, 800f)
+            .set(tf, 3, NvTables.Transform.TRANSLATE_Z, 200f)
+        s.set(tf, 4, NvTables.Transform.PERSPECTIVE, 800f)
+            .set(tf, 4, NvTables.Transform.TRANSLATE_Z, 200f)
+            .set(tf, 4, NvTables.Transform.ROTATE_Y, 45f)
+
+        val host = FakeRuntimeHost(s)
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        var hostView: android.view.View? = null
+        compose.setContent {
+            hostView = LocalView.current
+            NvSurface(controller, Modifier.size(340.dp, 180.dp).testTag("surface"))
+        }
+        compose.waitForIdle()
+
+        assertTrue("own perspective + translateZ + rotateY must route through NvTransformMatrix", controller.scene[s.id(4)]!!.usesCanvasMatrix())
+        val density = hostView!!.resources.displayMetrics.density
+        fun px(x: Int, y: Int): Triple<Int, Int, Int> {
+            val bmp = android.graphics.Bitmap.createBitmap((340 * density).toInt(), (180 * density).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+            compose.runOnIdle { hostView!!.draw(android.graphics.Canvas(bmp)) }
+            val c = bmp.getPixel((x * density).toInt(), (y * density).toInt())
+            return Triple(android.graphics.Color.red(c), android.graphics.Color.green(c), android.graphics.Color.blue(c))
+        }
+        fun pressedAt(x: Float, y: Float): Int? {
+            host.rings.clear()
+            compose.onNodeWithTag("surface").performTouchInput { click(Offset(x * density, y * density)) }
+            compose.waitForIdle()
+            return host.rings.firstOrNull { it.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PRESS) }?.node(0)
+        }
+
+        val red = Triple(220, 38, 38); val blue = Triple(37, 99, 235); val bg = Triple(240, 240, 240)
+        // Own-perspective node 3 expands from 40..120 to 26.7..133.3:
+        assertEquals(red, px(32, 80))
+        assertEquals(red, px(128, 80))
+        assertEquals(bg, px(20, 80))
+        assertEquals("expanded near edge hits own-perspective translateZ node 3", s.id(3), pressedAt(32f, 80f))
+        assertEquals("expanded far edge hits own-perspective translateZ node 3", s.id(3), pressedAt(128f, 80f))
+        assertNull("outside projected quad misses node 3", pressedAt(20f, 80f))
+
+        // Combined perspective + translateZ + rotateY node 4 projects center (240, 80), expands vertically
+        // on the left/near side, and foreshortens horizontally on the right/far side to x ≈ 275.98 (inside original 280):
+        assertEquals(blue, px(240, 80))
+        assertEquals(blue, px(215, 34))
+        assertEquals(bg, px(279, 80))
+        assertEquals("projected matrix quad center hits node 4", s.id(4), pressedAt(240f, 80f))
+        assertEquals("projected near-edge vertical expansion hits node 4", s.id(4), pressedAt(215f, 34f))
+        assertNull("foreshortened far edge outside projected quad misses node 4", pressedAt(279f, 80f))
+    }
 }

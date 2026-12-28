@@ -402,4 +402,234 @@ final class RuntimeSessionTests: XCTestCase {
         XCTAssertEqual(log.channels.map { [$0.id, $0.flags] }, [[5, 1]])
         XCTAssertEqual(log.channels.map(\.bytes), [[3]])
     }
+
+    func testSessionDeinitDrainsInFlightRouterTransportCallsBeforeDestroy() throws {
+        final class DrainProbe: @unchecked Sendable {
+            struct State {
+                var inFlight = 0
+                var destroyed = false
+                var useAfterDestroy = false
+                var destroyWhileInFlight = false
+                var callsCompleted = 0
+                var holdFirstCall = true
+                var nestedDone = false
+                var transport: (any NvServiceTransport)?
+            }
+            let state = NvLockedState(State())
+            let entered = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+        }
+
+        let probe = DrainProbe()
+        // Shared global pointer for C callback without capturing Swift context.
+        enum Holder {
+            nonisolated(unsafe) static var current: DrainProbe?
+        }
+        Holder.current = probe
+        defer { Holder.current = nil }
+
+        try RecordingRuntime.withApi({ api in
+            api.invoke_host_service = { _, _, svc, method, _, _, _, outLen, _, _, _ in
+                outLen?.pointee = 0
+                guard let p = Holder.current else { return NV_HOST_OK.rawValue }
+                let (isFirst, tx): (Bool, (any NvServiceTransport)?) = p.state.withLock { s in
+                    if s.destroyed { s.useAfterDestroy = true }
+                    s.inFlight += 1
+                    let first = s.holdFirstCall && method == 1
+                    if first { s.holdFirstCall = false }
+                    return (first, s.transport)
+                }
+                if isFirst {
+                    p.entered.signal()
+                    p.release.wait()
+                    // Re-entrant nested call while another thread is blocked inside shutdown() must not deadlock.
+                    if let tx, (try? tx.invokeSync(serviceId: svc, methodId: 2, request: [])) != nil {
+                        p.state.withLock { $0.nestedDone = true }
+                    }
+                } else {
+                    Thread.sleep(forTimeInterval: 0.002)
+                }
+                p.state.withLock { s in
+                    if s.destroyed { s.useAfterDestroy = true }
+                    s.inFlight -= 1
+                    s.callsCompleted += 1
+                }
+                return NV_HOST_OK.rawValue
+            }
+            api.destroy = { _ in
+                guard let p = Holder.current else { return }
+                p.state.withLock { s in
+                    if s.inFlight != 0 { s.destroyWhileInFlight = true }
+                    s.destroyed = true
+                }
+            }
+        }) { api in
+            // 1. Deterministic drain + re-entrant nested call while Session.deinit waits in shutdown().
+            final class SessionBox: @unchecked Sendable {
+                var session: NvRuntimeSession?
+                init(_ session: NvRuntimeSession) { self.session = session }
+            }
+            let box = SessionBox(try NvRuntimeSession(api: api))
+            let tx = NvServiceRegistry.shared.defaultTransport()!
+            probe.state.withLock { $0.transport = tx }
+
+            let workerDone = expectation(description: "in-flight invoke finishes before destroy")
+            DispatchQueue.global().async {
+                _ = try? tx.invokeSync(serviceId: 0x5001, methodId: 1, request: [])
+                workerDone.fulfill()
+            }
+            XCTAssertEqual(probe.entered.wait(timeout: .now() + 2), .success)
+
+            let deinitDone = expectation(description: "deinit finishes after drain")
+            DispatchQueue.global().async {
+                box.session = nil
+                deinitDone.fulfill()
+            }
+            // Give deinit thread time to enter shutdown() and block on activeCalls.
+            Thread.sleep(forTimeInterval: 0.03)
+            XCTAssertFalse(probe.state.withLock { $0.destroyed }, "destroy must wait for in-flight invoke")
+
+            probe.release.signal()
+            wait(for: [workerDone, deinitDone], timeout: 3)
+
+            let snap = probe.state.withLock { $0 }
+            XCTAssertTrue(snap.destroyed)
+            XCTAssertTrue(snap.nestedDone, "re-entrant nested call during shutdown drain must succeed without deadlock")
+            XCTAssertFalse(snap.destroyWhileInFlight, "destroy must never run while invoke_host_service is active")
+            XCTAssertFalse(snap.useAfterDestroy, "invoke_host_service must never observe a destroyed handle")
+            XCTAssertThrowsError(try tx.invokeSync(serviceId: 0x5001, methodId: 2, request: [])) { err in
+                XCTAssertEqual(err as? DirectError, DirectError.status(ModStatus.cancelled.rawValue))
+            }
+
+            // 2. Concurrent multi-thread teardown stress across 12 rapid session lifecycles.
+            for _ in 0..<12 {
+                probe.state.withLock { s in
+                    s.inFlight = 0
+                    s.destroyed = false
+                    s.holdFirstCall = false
+                    s.transport = nil
+                }
+                var s: NvRuntimeSession? = try NvRuntimeSession(api: api)
+                let stx = NvServiceRegistry.shared.defaultTransport()!
+                let group = DispatchGroup()
+                for _ in 0..<4 {
+                    group.enter()
+                    DispatchQueue.global().async {
+                        for _ in 0..<8 {
+                            _ = try? stx.invokeSync(serviceId: 0x5001, methodId: 2, request: [])
+                        }
+                        group.leave()
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.002)
+                // Drop session while 4 worker threads hammer stx.invokeSync concurrently.
+                s = nil
+                XCTAssertNil(s)
+                XCTAssertEqual(group.wait(timeout: .now() + 5), .success)
+                let stressSnap = probe.state.withLock { $0 }
+                XCTAssertTrue(stressSnap.destroyed)
+                XCTAssertFalse(stressSnap.destroyWhileInFlight)
+                XCTAssertFalse(stressSnap.useAfterDestroy)
+            }
+        }
+    }
+
+    func testRouterTransportShutdownReEntrantDrainAndConcurrentCancelBarrier() {
+        final class BarrierProbe: @unchecked Sendable {
+            struct State {
+                var cancelFinished = false
+                var secondShutdownReturnedBeforeCancel = false
+                var router: NvRuntimeRouterTransport?
+            }
+            let state = NvLockedState(State())
+            let threadAEntered = DispatchSemaphore(value: 0)
+            let threadBEntered = DispatchSemaphore(value: 0)
+            let threadBRelease = DispatchSemaphore(value: 0)
+            let cancelEntered = DispatchSemaphore(value: 0)
+            let cancelRelease = DispatchSemaphore(value: 0)
+        }
+
+        let probe = BarrierProbe()
+        enum Holder { nonisolated(unsafe) static var current: BarrierProbe? }
+        Holder.current = probe
+        defer { Holder.current = nil }
+
+        RecordingRuntime.withApi({ api in
+            api.invoke_host_service = { _, _, _, method, _, _, _, outLen, _, _, _ in
+                outLen?.pointee = 0
+                guard let p = Holder.current else { return NV_HOST_OK.rawValue }
+                if method == 1 {
+                    // Thread A holds an active lease (activeCalls == 2 once Thread B enters) and calls shutdown().
+                    p.threadAEntered.signal()
+                    _ = p.threadBEntered.wait(timeout: .now() + 2)
+                    p.state.withLock { $0.router }?.shutdown()
+                } else if method == 2 {
+                    // Thread B holds a concurrent lease; finishes while Thread A waits in shutdown() (activeCalls 2 -> 1).
+                    p.threadBEntered.signal()
+                    _ = p.threadBRelease.wait(timeout: .now() + 2)
+                }
+                return NV_HOST_OK.rawValue
+            }
+            api.cancel_host_request = { _, _, _ in
+                guard let p = Holder.current else { return 0 }
+                p.cancelEntered.signal()
+                _ = p.cancelRelease.wait(timeout: .now() + 2)
+                p.state.withLock { $0.cancelFinished = true }
+                return 0
+            }
+        }) { api in
+            // (a) Thread A holds an active invokeSync lease and invokes shutdown() while Thread B is
+            //     also in flight (activeCalls: 2 -> 1). Must wake Thread A and never deadlock.
+            let handle = UnsafeMutableRawPointer(bitPattern: 0x3333)!
+            let routerA = NvRuntimeRouterTransport(api: api, handle: handle, ownerTag: 11)
+            probe.state.withLock { $0.router = routerA }
+
+            let doneA = expectation(description: "thread A finishes re-entrant shutdown without deadlock")
+            let doneB = expectation(description: "thread B finishes concurrent invokeSync")
+            DispatchQueue.global().async {
+                _ = try? routerA.invokeSync(serviceId: 0x5002, methodId: 1, request: [])
+                doneA.fulfill()
+            }
+            XCTAssertEqual(probe.threadAEntered.wait(timeout: .now() + 2), .success)
+            DispatchQueue.global().async {
+                _ = try? routerA.invokeSync(serviceId: 0x5002, methodId: 2, request: [])
+                doneB.fulfill()
+            }
+            // Wait until Thread A enters cancel_host_request inside shutdown(), let cancel proceed, then release Thread B.
+            XCTAssertEqual(probe.cancelEntered.wait(timeout: .now() + 2), .success)
+            probe.cancelRelease.signal()
+            Thread.sleep(forTimeInterval: 0.02)
+            probe.threadBRelease.signal()
+            wait(for: [doneA, doneB], timeout: 3)
+
+            // (b) Two threads concurrently call shutdown() while cancel_host_request is paused mid-flight.
+            //     The second caller must wait until cancel_host_request finishes before returning.
+            probe.state.withLock {
+                $0.cancelFinished = false
+                $0.secondShutdownReturnedBeforeCancel = false
+                $0.router = nil
+            }
+            let routerB = NvRuntimeRouterTransport(api: api, handle: handle, ownerTag: 22)
+            let s1Done = expectation(description: "first shutdown finishes")
+            let s2Done = expectation(description: "second shutdown waits for cancel_host_request")
+            DispatchQueue.global().async {
+                routerB.shutdown()
+                s1Done.fulfill()
+            }
+            XCTAssertEqual(probe.cancelEntered.wait(timeout: .now() + 2), .success)
+            DispatchQueue.global().async {
+                routerB.shutdown()
+                probe.state.withLock { s in
+                    if !s.cancelFinished { s.secondShutdownReturnedBeforeCancel = true }
+                }
+                s2Done.fulfill()
+            }
+            Thread.sleep(forTimeInterval: 0.03)
+            XCTAssertFalse(probe.state.withLock { $0.secondShutdownReturnedBeforeCancel })
+            probe.cancelRelease.signal()
+            wait(for: [s1Done, s2Done], timeout: 3)
+            XCTAssertTrue(probe.state.withLock { $0.cancelFinished })
+            XCTAssertFalse(probe.state.withLock { $0.secondShutdownReturnedBeforeCancel })
+        }
+    }
 }

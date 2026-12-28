@@ -148,6 +148,10 @@ public final class NvRuntimeRouterTransport: NvDirectDecodeTransport, @unchecked
         var syncThread: ObjectIdentifier? = nil
         var hookGen: UInt64 = 0
         var shutdown: Bool = false
+        var shutdownInProgress: Bool = false
+        var shutdownThread: ObjectIdentifier? = nil
+        var activeCalls: Int = 0
+        var activeThreads: [ObjectIdentifier: Int] = [:]
         var nextSubId: UInt64 = 0
         var retainedSeq: UInt64 = 0
         var subscribers: [UInt64: SubscriberEntry] = [:]
@@ -156,8 +160,34 @@ public final class NvRuntimeRouterTransport: NvDirectDecodeTransport, @unchecked
 
     private let cond = NSCondition()
     private var evState = EventState()
-    private let closedFlag = NvLockedState<Bool>(false)
     private let verifiedSchemas = NvLockedState<[UInt32: UInt64]>([:])
+
+    private func isClosed() -> Bool {
+        cond.lock(); defer { cond.unlock() }
+        return evState.shutdown
+    }
+
+    /// Acquires an in-flight call lease on `handle`, returning `false` once `shutdown()` has begun.
+    /// Re-entrant calls on a thread already holding a lease succeed while `shutdown()` drains.
+    private func beginHandleCall() -> Bool {
+        let me = ObjectIdentifier(Thread.current)
+        cond.lock(); defer { cond.unlock() }
+        let depth = evState.activeThreads[me, default: 0]
+        if evState.shutdown && depth == 0 { return false }
+        evState.activeCalls += 1
+        evState.activeThreads[me] = depth + 1
+        return true
+    }
+
+    private func endHandleCall() {
+        let me = ObjectIdentifier(Thread.current)
+        cond.lock()
+        evState.activeCalls -= 1
+        let nextDepth = evState.activeThreads[me, default: 1] - 1
+        if nextDepth <= 0 { evState.activeThreads.removeValue(forKey: me) } else { evState.activeThreads[me] = nextDepth }
+        if evState.shutdown { cond.broadcast() }
+        cond.unlock()
+    }
 
     public init(
         api: UnsafePointer<NvRuntimeApi>,
@@ -171,36 +201,42 @@ public final class NvRuntimeRouterTransport: NvDirectDecodeTransport, @unchecked
         self.eventBufferingPolicy = eventBufferingPolicy
     }
 
-    deinit {
-        shutdown()
-    }
+    deinit { shutdown() }
 
     public func shutdown() {
-        let alreadyClosed = closedFlag.withLock { c -> Bool in
-            if c { return true }
-            c = true
-            return false
-        }
-        if alreadyClosed { return }
-        let subsToFinish: [@Sendable () -> Void]
-        cond.lock()
-        evState.shutdown = true
-        subsToFinish = evState.subscribers.values.map { $0.finish }
-        evState.subscribers.removeAll()
-        evState.retained.removeAll()
-        evState.hookGen &+= 1
         let me = ObjectIdentifier(Thread.current)
-        while evState.syncInProgress && evState.syncThread != me {
+        cond.lock()
+        let alreadyStarted = evState.shutdown
+        let subsToFinish: [@Sendable () -> Void]
+        if !alreadyStarted {
+            evState.shutdown = true
+            evState.shutdownInProgress = true
+            evState.shutdownThread = me
+            subsToFinish = evState.subscribers.values.map { $0.finish }
+            evState.subscribers.removeAll()
+            evState.retained.removeAll()
+            evState.hookGen &+= 1
+        } else {
+            subsToFinish = []
+        }
+        while evState.syncInProgress && evState.syncThread != me { cond.wait() }
+        cond.unlock()
+        if !alreadyStarted {
+            syncEventHook()
+            for finish in subsToFinish { finish() }
+            if ownerTag != 0 { _ = api.pointee.cancel_host_request(handle, ownerTag, 0) }
+            cond.lock()
+            evState.shutdownInProgress = false
+            evState.shutdownThread = nil
+            cond.broadcast()
+            cond.unlock()
+        }
+        cond.lock()
+        while (evState.shutdownInProgress && evState.shutdownThread != me)
+            || evState.activeCalls > evState.activeThreads[me, default: 0] {
             cond.wait()
         }
         cond.unlock()
-        syncEventHook()
-        for finish in subsToFinish {
-            finish()
-        }
-        if ownerTag != 0 {
-            _ = api.pointee.cancel_host_request(handle, ownerTag, 0)
-        }
     }
 
     private func syncEventHook() {
@@ -296,9 +332,10 @@ public final class NvRuntimeRouterTransport: NvDirectDecodeTransport, @unchecked
     }
 
     public func verifySchema(serviceId: UInt32, schemaHash: UInt64, serviceName: String) throws {
-        if closedFlag.withLock({ $0 }) {
+        guard beginHandleCall() else {
             throw DirectError.status(ModStatus.cancelled.rawValue)
         }
+        defer { endHandleCall() }
         let alreadyOk = verifiedSchemas.withLock { $0[serviceId] == schemaHash }
         if alreadyOk { return }
         var req = [UInt8]()
@@ -344,9 +381,10 @@ public final class NvRuntimeRouterTransport: NvDirectDecodeTransport, @unchecked
         request: UnsafeBufferPointer<UInt8>,
         decode: (UnsafeBufferPointer<UInt8>) throws -> T
     ) throws -> T {
-        if closedFlag.withLock({ $0 }) {
+        guard beginHandleCall() else {
             throw DirectError.status(ModStatus.cancelled.rawValue)
         }
+        defer { endHandleCall() }
         var outLen: Int = 0
         var decoded: T? = nil
         var decodeErr: Error? = nil
@@ -391,17 +429,18 @@ public final class NvRuntimeRouterTransport: NvDirectDecodeTransport, @unchecked
         request: some WireBytes,
         decode: @escaping @Sendable (UnsafeBufferPointer<UInt8>) throws -> T
     ) async throws -> T {
-        if closedFlag.withLock({ $0 }) || Task.isCancelled {
+        if isClosed() || Task.isCancelled {
             throw DirectError.status(ModStatus.cancelled.rawValue)
         }
         let cancelBox = _RouterCancelBox()
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
-                if self.closedFlag.withLock({ $0 }) || Task.isCancelled {
+                if Task.isCancelled || !self.beginHandleCall() {
                     cont.resume(throwing: DirectError.status(ModStatus.cancelled.rawValue))
                     return
                 }
+                defer { self.endHandleCall() }
                 let ctx = _RouterAsyncRegistry.shared.insert { status, buf in
                     if status == _nvHostOk {
                         do { cont.resume(returning: try decode(buf)) } catch { cont.resume(throwing: error) }
@@ -449,7 +488,7 @@ public final class NvRuntimeRouterTransport: NvDirectDecodeTransport, @unchecked
                         s.reqId = reqId
                         return s.cancelled
                     }
-                    if shouldCancelNow && reqId != 0 && !self.closedFlag.withLock({ $0 }) {
+                    if shouldCancelNow && reqId != 0 && !self.isClosed() {
                         _ = self.api.pointee.cancel_host_request(self.handle, self.ownerTag, reqId)
                     }
                     return
@@ -468,7 +507,8 @@ public final class NvRuntimeRouterTransport: NvDirectDecodeTransport, @unchecked
                 s.cancelled = true
                 return s.reqId
             }
-            if idToCancel != 0 && !self.closedFlag.withLock({ $0 }) {
+            if idToCancel != 0, self.beginHandleCall() {
+                defer { self.endHandleCall() }
                 _ = self.api.pointee.cancel_host_request(self.handle, self.ownerTag, idToCancel)
             }
         }

@@ -201,4 +201,46 @@ final class ServiceRegistryTests: XCTestCase {
         got = await task.value
         XCTAssertEqual(got.map(\.payload), [[1, 2, 3], [4, 5]])
     }
+
+    func testDuplicateUnregisterIdempotencyAndConcurrentSessionStackAccess() async {
+        let txA = StubTransport()
+        let txB = StubTransport()
+        let tokA = NvServiceRegistry.shared.pushSessionTransport(txA)
+        let tokB = NvServiceRegistry.shared.pushSessionTransport(txB)
+
+        // Duplicate and unknown token removals are idempotent and must not disturb live sessions.
+        NvServiceRegistry.shared.removeSessionTransport(token: 0)
+        NvServiceRegistry.shared.removeSessionTransport(token: 999_999)
+        XCTAssertTrue((NvServiceRegistry.shared.defaultTransport() as AnyObject?) === txB)
+
+        NvServiceRegistry.shared.removeSessionTransport(token: tokB)
+        NvServiceRegistry.shared.removeSessionTransport(token: tokB)
+        XCTAssertTrue((NvServiceRegistry.shared.defaultTransport() as AnyObject?) === txA)
+
+        NvServiceRegistry.shared.removeSessionTransport(token: tokA)
+        NvServiceRegistry.shared.removeSessionTransport(token: tokA)
+        XCTAssertNil(NvServiceRegistry.shared.defaultTransport())
+
+        // Concurrent push / read / remove stress across parallel tasks must remain race-free and
+        // leave the stack empty once every task unregisters its tokens.
+        let svc: UInt32 = 0x7055
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    var tokens: [UInt64] = []
+                    for _ in 0..<64 {
+                        let tok = NvServiceRegistry.shared.pushSessionTransport(StubTransport())
+                        tokens.append(tok)
+                        _ = NvServiceRegistry.shared.defaultTransport()
+                        _ = NvServiceRegistry.shared.eventTransport(for: svc)
+                    }
+                    for tok in tokens.reversed() {
+                        NvServiceRegistry.shared.removeSessionTransport(token: tok)
+                        NvServiceRegistry.shared.removeSessionTransport(token: tok)
+                    }
+                }
+            }
+        }
+        XCTAssertNil(NvServiceRegistry.shared.defaultTransport())
+    }
 }

@@ -4,7 +4,7 @@
 /// close-request keys (`Escape`, system Back as `GoBack`), and exposes live semantics.
 library;
 
-import 'dart:ui' show DisplayFeatureType;
+import 'dart:ui' show DisplayFeature, DisplayFeatureType;
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, listEquals;
 import 'package:flutter/gestures.dart';
@@ -18,6 +18,7 @@ import 'canvas_semantics.dart';
 import 'canvas_trackpad.dart';
 import 'canvas_controller.dart';
 import 'display_corners.dart';
+import 'display_cutout.dart';
 import 'pointer_scrub.dart' show nvPointerTypeOf;
 import 'scene_effects.dart';
 import 'scene_painter.dart';
@@ -31,8 +32,21 @@ part 'canvas_overlay_mount.dart';
 part 'canvas_render_box.dart';
 
 class NvCanvasView extends StatefulWidget {
-  const NvCanvasView({super.key, required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.overlays, this.autofocus = false, this.displayCornerRadii})
-      : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.');
+  const NvCanvasView({
+    super.key,
+    required this.controller,
+    this.backgroundColor,
+    this.painter,
+    this.tablePainters,
+    this.layerPainters,
+    this.overlays,
+    this.autofocus = false,
+    this.displayCornerRadii,
+    this.displayCutoutLandscapeEdge,
+  }) : assert(
+          painter == null || (tablePainters == null && layerPainters == null),
+          'Pass either painter or tablePainters/layerPainters, not both.',
+        );
 
   final NvCanvasController controller;
   final Color? backgroundColor;
@@ -50,6 +64,9 @@ class NvCanvasView extends StatefulWidget {
   /// this surface actually touches). When omitted, queries [nvDisplayCornersChannel] if registered
   /// and falls back to [inferDisplayCornerRadii].
   final NvDisplayCornerRadiiData? displayCornerRadii;
+  /// Optional override for the iOS landscape sensor-housing edge (`left` / `right` / `none`).
+  /// When omitted on iOS, queries [nvDisplayCutoutChannel] (`NvFlutterPlugin`).
+  final NvDisplayCutoutEdge? displayCutoutLandscapeEdge;
 
   @override
   State<NvCanvasView> createState() => _NvCanvasViewState();
@@ -73,6 +90,22 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   bool _platformCornersUnsupported = false;
   bool _platformCornersQueryInFlight = false;
   bool _platformCornersNeedsRequery = false;
+  NvDisplayCutoutEdge? _platformLandscapeCutoutEdge;
+  bool _platformCutoutUnsupported = false;
+  bool _platformCutoutQueryInFlight = false;
+  bool _platformCutoutNeedsRequery = false;
+  bool _metricsDirty = false;
+  bool _platformQueriedThisFrame = false;
+  bool _nonKbSynced = false;
+  EdgeInsets? _lastNonKbPadding;
+  Size? _lastNonKbSize;
+  double? _lastNonKbDpr;
+  Rect? _lastNonKbSurface;
+  List<DisplayFeature>? _lastNonKbFeatures;
+  NvDisplayCornerRadiiData? _lastNonKbExplicitCorners;
+  NvDisplayCornerRadiiData? _lastNonKbPlatformCorners;
+  NvDisplayCutoutEdge? _lastNonKbLandscapeEdge;
+  final NvViewMetricsTracker _viewMetrics = NvViewMetricsTracker();
 
   bool get _hasOverlays => widget.overlays != null && widget.overlays!.isNotEmpty;
 
@@ -85,22 +118,61 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     widget.controller.focusedNode.addListener(_onFocusedNodeChanged);
     _captureOverlays();
     _queryPlatformDisplayCorners();
+    _queryPlatformLandscapeCutoutEdge();
     _trackPosition();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncMediaQueryMetrics();
+    // Subscribe to MediaQuery updates here, then synchronize once layout finishes in `_trackPosition`
+    // so `MediaQuery` and `_surfaceInWindow()` always come from the same completed frame.
+    MediaQuery.maybeOf(context);
+    _viewMetrics.shouldRequeryPlatformChannels(View.maybeOf(context));
+    _metricsDirty = true;
   }
 
   @override
   void didChangeMetrics() {
     super.didChangeMetrics();
-    if (mounted) {
+    if (!mounted) return;
+    if (_viewMetrics.shouldRequeryPlatformChannels(View.maybeOf(context))) {
+      _platformQueriedThisFrame = true;
       _queryPlatformDisplayCorners();
-      _syncMediaQueryMetrics();
+      _queryPlatformLandscapeCutoutEdge();
     }
+    _metricsDirty = true;
+  }
+
+  void _queryPlatformLandscapeCutoutEdge() {
+    if (defaultTargetPlatform != TargetPlatform.iOS ||
+        widget.displayCutoutLandscapeEdge != null ||
+        _platformCutoutUnsupported) {
+      return;
+    }
+    if (_platformCutoutQueryInFlight) {
+      _platformCutoutNeedsRequery = true;
+      return;
+    }
+    _platformCutoutQueryInFlight = true;
+    queryPlatformLandscapeCutoutEdge().then((result) {
+      if (!mounted) return;
+      if (result.unsupported) {
+        _platformCutoutUnsupported = true;
+        _platformCutoutNeedsRequery = false;
+        return;
+      }
+      if (result.edge != _platformLandscapeCutoutEdge) {
+        _platformLandscapeCutoutEdge = result.edge;
+        _syncIfLaidOut();
+      }
+    }).whenComplete(() {
+      _platformCutoutQueryInFlight = false;
+      if (_platformCutoutNeedsRequery && mounted) {
+        _platformCutoutNeedsRequery = false;
+        _queryPlatformLandscapeCutoutEdge();
+      }
+    });
   }
 
   void _queryPlatformDisplayCorners() {
@@ -119,7 +191,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
       }
       if (result.corners != _platformDisplayCorners) {
         _platformDisplayCorners = result.corners;
-        _syncMediaQueryMetrics();
+        _syncIfLaidOut();
       }
     }).whenComplete(() {
       _platformCornersQueryInFlight = false;
@@ -130,28 +202,26 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     });
   }
 
-  Size? _physicalDisplayLogicalSize() {
-    final view = View.maybeOf(context);
-    if (view == null) return null;
-    final display = view.display;
-    final displayDpr = display.devicePixelRatio;
-    if (display.size.isFinite && !display.size.isEmpty && displayDpr.isFinite && displayDpr > 0) {
-      return Size(display.size.width / displayDpr, display.size.height / displayDpr);
-    }
-    final viewDpr = view.devicePixelRatio;
-    if (view.physicalSize.isFinite && !view.physicalSize.isEmpty && viewDpr.isFinite && viewDpr > 0) {
-      return Size(view.physicalSize.width / viewDpr, view.physicalSize.height / viewDpr);
-    }
-    return null;
-  }
-
-  /// Follows this view through the window: an ancestor can move it without rebuilding, laying out or
-  /// repainting it. A post-frame callback runs with frames that happen anyway and asks for none.
+  /// Follows this view through the window: an ancestor can move or resize it without rebuilding,
+  /// and `MediaQuery` changes sync here once layout completes so insets and surface rect match.
   void _trackPosition() => WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        if (_surfaceInWindow() case final rect? when rect != _reportedSurface) _syncMediaQueryMetrics();
+        final rect = _surfaceInWindow();
+        if (rect != null && (_metricsDirty || rect != _reportedSurface)) {
+          _metricsDirty = false;
+          _syncMediaQueryMetrics(surface: rect);
+        }
         _trackPosition();
       });
+
+  void _syncIfLaidOut() {
+    if (_surfaceInWindow() case final rect?) {
+      _metricsDirty = false;
+      _syncMediaQueryMetrics(surface: rect);
+    } else {
+      _metricsDirty = true;
+    }
+  }
 
   /// Where the canvas is in the window; null before its first layout.
   Rect? _surfaceInWindow() {
@@ -160,11 +230,53 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     return ro.localToGlobal(Offset.zero) & ro.size;
   }
 
-  void _syncMediaQueryMetrics() {
+  void _syncMediaQueryMetrics({required Rect surface}) {
     final mq = MediaQuery.maybeOf(context);
     if (mq == null || widget.controller.isDisposed) return;
+    _reportedSurface = surface;
+    final view = View.maybeOf(context);
+    final kb = resolveFlutterKeyboardInsets(
+      mqViewInsetBottom: mq.viewInsets.bottom,
+      viewInsetBottom: NvViewMetricsTracker.viewKeyboardInsetBottom(view, mq.size.height),
+      windowHeight: mq.size.height,
+      surface: surface,
+    );
+    widget.controller.reportKeyboardInsets(height: kb.height, flags: kb.flags);
+
+    final alreadyQueried = _platformQueriedThisFrame;
+    _platformQueriedThisFrame = false;
     final vp = mq.viewPadding;
-    final surface = _reportedSurface = _surfaceInWindow();
+    final isIos = defaultTargetPlatform == TargetPlatform.iOS;
+    final landscapeEdge = isIos
+        ? (widget.displayCutoutLandscapeEdge ?? _platformLandscapeCutoutEdge ?? NvDisplayCutoutEdge.none)
+        : NvDisplayCutoutEdge.none;
+    if (_nonKbSynced &&
+        vp == _lastNonKbPadding &&
+        mq.size == _lastNonKbSize &&
+        mq.devicePixelRatio == _lastNonKbDpr &&
+        surface == _lastNonKbSurface &&
+        listEquals(mq.displayFeatures, _lastNonKbFeatures) &&
+        widget.displayCornerRadii == _lastNonKbExplicitCorners &&
+        _platformDisplayCorners == _lastNonKbPlatformCorners &&
+        landscapeEdge == _lastNonKbLandscapeEdge) {
+      return;
+    }
+    final windowGeomChanged = _nonKbSynced &&
+        (vp != _lastNonKbPadding || mq.size != _lastNonKbSize || mq.devicePixelRatio != _lastNonKbDpr);
+    _nonKbSynced = true;
+    _lastNonKbPadding = vp;
+    _lastNonKbSize = mq.size;
+    _lastNonKbDpr = mq.devicePixelRatio;
+    _lastNonKbSurface = surface;
+    _lastNonKbFeatures = mq.displayFeatures;
+    _lastNonKbExplicitCorners = widget.displayCornerRadii;
+    _lastNonKbPlatformCorners = _platformDisplayCorners;
+    _lastNonKbLandscapeEdge = landscapeEdge;
+    if (windowGeomChanged && !alreadyQueried) {
+      _queryPlatformDisplayCorners();
+      _queryPlatformLandscapeCutoutEdge();
+    }
+
     final cutouts = <NvWindowRect>[
       for (final f in mq.displayFeatures)
         if (f.type == DisplayFeatureType.cutout && !f.bounds.isEmpty)
@@ -177,29 +289,26 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
           logicalSize: mq.size,
           devicePixelRatio: mq.devicePixelRatio,
           viewPadding: vp,
-          physicalScreenSize: _physicalDisplayLogicalSize(),
+          physicalScreenSize: NvViewMetricsTracker.physicalDisplayLogicalSize(view),
         );
-    final maskedCorners = surface == null
-        ? null
-        : rawCorners.forSurfaceInWindow(
-            windowWidth: mq.size.width,
-            windowHeight: mq.size.height,
-            surface: (x: surface.left, y: surface.top, width: surface.width, height: surface.height),
-          );
+    final maskedCorners = rawCorners.forSurfaceInWindow(
+      windowWidth: mq.size.width,
+      windowHeight: mq.size.height,
+      surface: (x: surface.left, y: surface.top, width: surface.width, height: surface.height),
+    );
+    final cutoutReport = encodeDisplayCutoutReport(
+      safeArea: (top: vp.top, right: vp.right, bottom: vp.bottom, left: vp.left),
+      windowWidth: mq.size.width,
+      windowHeight: mq.size.height,
+      surface: (x: surface.left, y: surface.top, width: surface.width, height: surface.height),
+      // iOS leaves `displayFeatures` empty; an iPad's insets are too small to mean a cutout.
+      source: isIos ? NvDisplayCutoutSource.iphone : NvDisplayCutoutSource.rects,
+      rects: cutouts,
+    );
+    if (isIos) cutoutReport[NvDisplayCutoutReportLayout.landscapeEdge] = landscapeEdge.code;
     widget.controller.reportWindowMetrics(
       safeTop: vp.top, safeRight: vp.right, safeBottom: vp.bottom, safeLeft: vp.left,
-      // Which part of a cutout or display corner touches this view is unknown until it has a place.
-      displayCutoutReport: surface == null ? null : encodeDisplayCutoutReport(
-        safeArea: (top: vp.top, right: vp.right, bottom: vp.bottom, left: vp.left),
-        windowWidth: mq.size.width,
-        windowHeight: mq.size.height,
-        surface: (x: surface.left, y: surface.top, width: surface.width, height: surface.height),
-        // iOS leaves `displayFeatures` empty; an iPad's insets are too small to mean a cutout.
-        source: defaultTargetPlatform == TargetPlatform.iOS
-            ? NvDisplayCutoutSource.iphone
-            : NvDisplayCutoutSource.rects,
-        rects: cutouts,
-      ),
+      displayCutoutReport: cutoutReport,
       displayCornerRadii: maskedCorners,
     );
   }
@@ -237,19 +346,27 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     final controllerChanged = !identical(oldWidget.controller, widget.controller);
     if (controllerChanged) {
       _reportedSurface = null; // the new session has no report yet
+      _nonKbSynced = false;
       oldWidget.controller.focusedNode.removeListener(_onFocusedNodeChanged);
       widget.controller.focusedNode.addListener(_onFocusedNodeChanged);
     }
     _syncLeaves(oldWidget);
     _syncOverlayListener(oldWidget.controller);
     _captureOverlays();
-    if (controllerChanged || oldWidget.displayCornerRadii != widget.displayCornerRadii) {
+    final cornersChanged = oldWidget.displayCornerRadii != widget.displayCornerRadii;
+    final cutoutEdgeChanged = oldWidget.displayCutoutLandscapeEdge != widget.displayCutoutLandscapeEdge;
+    if (controllerChanged || cornersChanged || cutoutEdgeChanged) {
       if (widget.displayCornerRadii == null) {
         _queryPlatformDisplayCorners();
       } else {
         _platformCornersNeedsRequery = false;
       }
-      _syncMediaQueryMetrics();
+      if (widget.displayCutoutLandscapeEdge == null) {
+        _queryPlatformLandscapeCutoutEdge();
+      } else {
+        _platformCutoutNeedsRequery = false;
+      }
+      _metricsDirty = true;
     }
   }
 
