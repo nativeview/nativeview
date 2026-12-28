@@ -116,6 +116,16 @@ impl Selection {
         self.0.as_ref().map(|selected| (&selected.cursor.record, selected.cursor.field.as_str()))
     }
 
+    /// The cell people came to last: the far end of a drag, or the cursor.
+    #[must_use]
+    pub fn end(&self) -> Option<CellAt> {
+        self.0.as_ref().map(|selected| match selected.cursor.at {
+            cursor if cursor == selected.from.at => selected.to.at,
+            cursor if cursor == selected.to.at => selected.from.at,
+            cursor => cursor,
+        })
+    }
+
     /// The first and the last of the selected cells. They are the same if it is one cell.
     #[must_use]
     pub fn range(&self) -> Option<(CellAt, CellAt)> {
@@ -203,9 +213,8 @@ impl Selection {
         if !extend {
             return self.select(shown, selected.cursor.at.go(step));
         }
-        // The corner that moves is the one the cursor is not in.
-        let corner = if selected.from.at == selected.cursor.at { selected.to.at } else { selected.from.at };
-        self.extend(shown, corner.go(step));
+        let end = self.end().unwrap_or_default();
+        self.extend(shown, end.go(step));
     }
 
     /// Goes to the next cell as Tab does, or down as Enter does, and says whether there is one.

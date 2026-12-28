@@ -400,3 +400,20 @@ fn what_starts_an_edit_can_be_chosen() {
     assert!(!EditOn::NEVER.is_possible());
     assert!(EditOn { enter: true, ..EditOn::NEVER }.is_possible());
 }
+
+#[test]
+fn the_end_of_a_selection_is_where_people_came_to() {
+    let mut sheet = Sheet::new();
+    let end = |sheet: &Sheet| sheet.selection.end().map(|cell| (cell.record, cell.field));
+    assert_eq!(end(&sheet), None);
+    sheet.select(1, 1);
+    assert_eq!(end(&sheet), Some((1, 1)));
+    sheet.extend(3, 2);
+    assert_eq!(end(&sheet), Some((3, 2)));
+    sheet.extend(0, 0);
+    assert_eq!(end(&sheet), Some((0, 0)));
+    // While the cells are filled in one by one, it is the one that is next.
+    sheet.extend(3, 2);
+    sheet.next(true, false);
+    assert_eq!(end(&sheet), Some((2, 1)));
+}

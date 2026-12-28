@@ -13,6 +13,7 @@ use nativeview_query::{EntityId, EntityValue, FieldOp, FieldPatch};
 
 use crate::collection::{Collection, Records};
 use crate::column::{id_in, number_in, text_in};
+use crate::live::exact_sum::ExactSum;
 use crate::place::Changes;
 use crate::schema::{Field, FieldType};
 
@@ -47,6 +48,25 @@ pub struct Edit {
     pub refused: usize,
 }
 
+/// What some cells have in them.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CellTotals {
+    /// How many there are.
+    pub cells: usize,
+    /// How many of them have a number.
+    pub numbers: usize,
+    /// The sum of the numbers.
+    pub sum: f64,
+}
+
+impl CellTotals {
+    /// The average of the numbers, if there are any.
+    #[must_use]
+    pub fn average(&self) -> Option<f64> {
+        (self.numbers > 0).then_some(self.sum / self.numbers as f64)
+    }
+}
+
 /// Which way cells are dragged further.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Towards {
@@ -65,6 +85,16 @@ impl Block {
         Self {
             rows: rows.into_iter().map(|row| row.into_iter().map(cell).collect()).collect(),
         }
+    }
+
+    /// Whether these are the texts of the cells: then nothing else was copied in the meantime, and the values can be
+    /// taken instead of the texts.
+    #[must_use]
+    pub fn has_text(&self, rows: &[Vec<String>]) -> bool {
+        let same = |(own, row): (&Vec<Copied>, &Vec<String>)| {
+            own.len() == row.len() && own.iter().zip(row).all(|(cell, text)| cell.text == *text)
+        };
+        self.rows.len() == rows.len() && self.rows.iter().zip(rows).all(same)
     }
 
     /// The text of a cell, for other programs.
@@ -90,6 +120,20 @@ impl Block {
         } else {
             (own_rows, own_fields)
         }
+    }
+}
+
+impl Edit {
+    /// Leaves out changes of fields that people cannot change here, and counts them as refused.
+    #[must_use]
+    pub fn only(mut self, can_change: impl Fn(&str) -> bool) -> Self {
+        for (_, patch) in &mut self.changes {
+            let before = patch.len();
+            patch.retain(|field, _| can_change(field));
+            self.refused += before - patch.len();
+        }
+        self.changes.retain(|(_, patch)| !patch.is_empty());
+        self
     }
 }
 
@@ -123,10 +167,12 @@ impl<'a, R: Records> Edits<'a, R> {
             self.edit.refused += 1;
             return;
         };
-        let old = self.records.value(record, &field.id).unwrap_or(EntityValue::Null);
+        // Other clients can have written anything. It stays with them, and is no reason for a change.
+        let value = held(&field.kind, &value);
+        let old = held(&field.kind, &self.records.value(record, &field.id).unwrap_or(EntityValue::Null));
         let changes = &mut self.edit.changes;
         let known = self.at.get(record).copied();
-        if is_same(&field.kind, &old, &value) {
+        if old == value {
             // Something further up in the same edit may have set it.
             if let Some(at) = known {
                 changes[at].1.remove(&field.id);
@@ -191,6 +237,38 @@ impl Collection {
         edits.done()
     }
 
+    /// Puts the same value into some cells.
+    pub fn set(&self, cells: Cells<'_>, value: &EntityValue, records: &impl Records) -> Edit {
+        let mut edits = Edits::new(self, records);
+        for record in cells.records {
+            for id in cells.fields {
+                match edits.field(id) {
+                    Some(field) => edits.set(record, field, Some(value.clone())),
+                    None => edits.edit.refused += 1,
+                }
+            }
+        }
+        edits.done()
+    }
+
+    /// What the numbers in some cells add up to. Dates are none.
+    pub fn add_up(&self, cells: Cells<'_>, records: &impl Records) -> CellTotals {
+        let mut totals = CellTotals { cells: cells.records.len() * cells.fields.len(), ..CellTotals::default() };
+        let mut sum = ExactSum::new();
+        let kinds = cells.fields.iter().filter_map(|id| self.schema().field(id));
+        for field in kinds.filter(|field| matches!(field.kind, FieldType::Number | FieldType::Integer)) {
+            for record in cells.records {
+                let number = number_in(&field.kind, records.value(record, &field.id).as_ref());
+                if !number.is_nan() {
+                    totals.numbers += 1;
+                    sum.add(number);
+                }
+            }
+        }
+        totals.sum = sum.value();
+        totals
+    }
+
     /// Takes the values out of some cells.
     pub fn clear(&self, cells: Cells<'_>, records: &impl Records) -> Edit {
         let mut edits = Edits::new(self, records);
@@ -233,25 +311,29 @@ impl Collection {
     }
 }
 
-/// Whether a field holds the same with either value. What it cannot hold is the same as nothing.
-fn is_same(kind: &FieldType, a: &EntityValue, b: &EntityValue) -> bool {
-    let ids = |value: &EntityValue| -> Vec<String> {
-        let values = match value {
-            EntityValue::List(values) if kind.is_many() => values.as_slice(),
-            value => std::slice::from_ref(value),
-        };
-        let mut ids: Vec<String> = Vec::new();
-        for id in values.iter().filter_map(|value| id_in(kind, value)) {
-            if !ids.iter().any(|known| known == id) {
-                ids.push(id.to_owned());
+/// What a field holds if this is stored in it: a value of its kind, or none.
+fn held(kind: &FieldType, value: &EntityValue) -> EntityValue {
+    let number = || Some(number_in(kind, Some(value))).filter(|number| !number.is_nan());
+    let held = match kind {
+        FieldType::Text | FieldType::Rank => text_in(kind, Some(value)).map(|text| EntityValue::Text(text.to_owned())),
+        FieldType::Number => number().map(EntityValue::Float),
+        FieldType::Integer | FieldType::Date | FieldType::DateTime => number().map(|number| match value {
+            // Not every `i64` is an `f64`.
+            EntityValue::Int(_) => value.clone(),
+            _ => EntityValue::Int(number as i64),
+        }),
+        FieldType::Checkbox => Some(EntityValue::Bool(*value == EntityValue::Bool(true))),
+        FieldType::Choice { .. } | FieldType::Reference { .. } if kind.is_many() => {
+            let values = if let EntityValue::List(values) = value { values } else { std::slice::from_ref(value) };
+            let mut held: Vec<EntityValue> = Vec::new();
+            for value in values.iter().filter(|value| id_in(kind, value).is_some()) {
+                if !held.contains(value) {
+                    held.push(value.clone());
+                }
             }
+            Some(EntityValue::List(held))
         }
-        ids
+        FieldType::Choice { .. } | FieldType::Reference { .. } => id_in(kind, value).map(|_| value.clone()),
     };
-    match kind {
-        FieldType::Text | FieldType::Rank => text_in(kind, Some(a)) == text_in(kind, Some(b)),
-        FieldType::Checkbox => (*a == EntityValue::Bool(true)) == (*b == EntityValue::Bool(true)),
-        FieldType::Choice { .. } | FieldType::Reference { .. } => ids(a) == ids(b),
-        _ => number_in(kind, Some(a)).to_bits() == number_in(kind, Some(b)).to_bits(),
-    }
+    held.unwrap_or_else(|| kind.empty())
 }

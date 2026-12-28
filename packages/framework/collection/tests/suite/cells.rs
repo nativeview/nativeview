@@ -25,6 +25,10 @@ impl Names for People {
         let ids = ["ann", "bob", "p1", "p2"].map(EntityId::from);
         ids.into_iter().find(|id| self.name(table, id).as_deref() == Some(name))
     }
+
+    fn search(&self, _: &str, _: &str, _: usize) -> Vec<(EntityId, String)> {
+        Vec::new()
+    }
 }
 
 fn locale(tag: &str) -> Environment {
@@ -58,9 +62,9 @@ fn ids<const N: usize>(ids: [&str; N]) -> Vec<EntityId> {
 fn what_is_written_is_read_back() {
     let options = |many| FieldType::Choice {
         options: vec![
-            ChoiceOption { id: "a".into(), name: "Alpha, Beta".into() },
-            ChoiceOption { id: "b".into(), name: "Alpha".into() },
-            ChoiceOption { id: "c".into(), name: "Beta".into() },
+            ChoiceOption::new("a").named("Alpha, Beta"),
+            ChoiceOption::new("b").named("Alpha"),
+            ChoiceOption::new("c").named("Beta"),
         ],
         many,
     };
@@ -336,4 +340,147 @@ fn a_record_that_is_selected_twice_is_written_once() {
     // What it is already in the end is no change.
     assert_eq!(paste("2", "1"), []);
     assert_eq!(collection.clear(cells, &table).changes.len(), 1);
+}
+
+fn berlin() -> Environment {
+    Environment { time_zone: TimeZoneId::parse("Europe/Berlin").unwrap(), ..Environment::default() }
+}
+
+#[test]
+fn a_time_after_the_last_day_is_refused() {
+    let read = |text: &str| FieldType::DateTime.read(text, &Environment::default(), &());
+    for text in ["300000000-01-01T00:00Z", "300000000-01-01", "584556019-04-04T00:00:00Z", "-300000000-01-01 10:00", "2147483647-12-31 10:00+02:00"] {
+        assert_eq!(read(text), None, "{text}");
+    }
+    let last = 100_000_000 * DAY;
+    assert_eq!(read("275760-09-13"), Some(EntityValue::Int(last)));
+    assert_eq!(read("275760-09-13 00:01"), None);
+}
+
+#[test]
+fn an_offset_is_written_as_everywhere() {
+    let read = |zone: &str| FieldType::DateTime.read(&format!("2024-02-29 09:30{zone}"), &Environment::default(), &());
+    let at = |hours: i64| Some(EntityValue::Int(day(2024, 2, 29) * DAY + hours * 3_600_000 + 1_800_000));
+    assert_eq!([read("+02:00"), read("+0200"), read(" -01:00"), read("Z"), read(" z")], [at(7), at(7), at(10), at(9), at(9)]);
+    for zone in ["+0:2:0:0", "+020:0", "+2", "+25:00", " Europe/Berlin", " noon"] {
+        assert_eq!(read(zone), None, "{zone}");
+    }
+}
+
+#[test]
+fn an_hour_that_comes_twice_keeps_its_place() {
+    // Clocks go back from three to two.
+    let half_past_two = |second: i64| EntityValue::Int(day(2024, 10, 27) * DAY + 1_800_000 + second * 3_600_000);
+    let write = |value: &EntityValue| FieldType::DateTime.write(value, &berlin(), &());
+    assert_eq!(write(&half_past_two(0)), "2024-10-27 02:30");
+    assert_eq!(write(&half_past_two(1)), "2024-10-27 02:30+01:00");
+    for value in [half_past_two(0), half_past_two(1)] {
+        assert_eq!(FieldType::DateTime.read(&write(&value), &berlin(), &()), Some(value));
+    }
+    // An hour is an hour, even if clocks show the same time.
+    let on = dragged("made", &[half_past_two(0), half_past_two(1)], 2, Towards::End, berlin());
+    assert_eq!(on, [half_past_two(2), half_past_two(3)]);
+}
+
+#[test]
+fn a_word_with_a_number_is_no_amount_of_money() {
+    let amount = |tag: &str, text: &str| FieldType::Number.read(text, &locale(tag), &());
+    let float = |number| Some(EntityValue::Float(number));
+    for text in ["TOP 10", "TRY 3", "ALL 5", "all 5", "CVE 2024", "PEN 7", "500Ft", "50KM", "12 EUR"] {
+        assert_eq!(amount("en-US", text), None, "{text}");
+        assert_eq!(FieldType::Integer.read(text, &locale("en-US"), &()), None, "{text}");
+    }
+    // A sign is clear in every language, a name in its own.
+    assert_eq!([amount("en-US", "$5"), amount("en-US", "€ 1,200"), amount("en-US", "USD 12")], [5.0, 1200.0, 12.0].map(float));
+    assert_eq!([amount("de-DE", "1.200,50 €"), amount("de-DE", "12 EUR"), amount("sv-SE", "100 kr")], [1200.5, 12.0, 100.0].map(float));
+}
+
+#[test]
+fn a_whole_number_stays_exact() {
+    let kind = FieldType::Integer;
+    let read = |text: &str| kind.read(text, &Environment::default(), &());
+    for number in [i64::MAX, i64::MIN, (1 << 53) + 1, -(1 << 53) - 1] {
+        assert_eq!(kind.write(&EntityValue::Int(number), &Environment::default(), &()), number.to_string());
+        assert_eq!(read(&number.to_string()), Some(EntityValue::Int(number)));
+    }
+    assert_eq!(read("9,007,199,254,740,993"), Some(EntityValue::Int(9_007_199_254_740_993)));
+    for text in ["9223372036854775808", "-9223372036854775809", "1e19", "9223372036854776000"] {
+        assert_eq!(read(text), None, "{text}");
+    }
+}
+
+#[test]
+fn what_gets_into_a_cell_is_what_its_field_holds() {
+    let odd = fields([
+        ("amount", text("bad")),
+        ("watchers", list([reference("ann"), reference("ann"), text("x")])),
+        ("owner", list([reference("ann")])),
+    ]);
+    let full = fields([
+        ("done", EntityValue::Bool(true)), ("tags", list([text("hot")])), ("amount", EntityValue::Float(5.0)),
+        ("watchers", list([reference("bob")])), ("owner", reference("bob")), ("title", text("Deal")),
+    ]);
+    let table = Table::from([("a".into(), odd), ("b".into(), full)]);
+    let collection = collection(&table, Environment::default());
+    let all = names(["done", "tags", "amount", "watchers", "owner", "title"]);
+    let from = Cells { records: &ids(["a"]), fields: &all };
+    let set = |field: &str, value| (field.to_owned(), FieldOp::Set(value));
+    let expected = [
+        set("done", EntityValue::Bool(false)), set("tags", list([])), set("amount", EntityValue::Null),
+        set("watchers", list([reference("ann")])), set("owner", EntityValue::Null), set("title", EntityValue::Null),
+    ];
+    let expected = vec![("b".into(), expected.into())];
+    let block = collection.copy(from, &table, &());
+    assert_eq!(block.text(0, 4), "", "one owner is not a list of them");
+    let into = Cells { records: &ids(["b"]), fields: &all };
+    assert_eq!(collection.paste(&block, into, &table, &()).changes, expected);
+    assert_eq!(collection.extend(from, &ids(["b"]), Towards::End, &table).changes, expected);
+}
+
+#[test]
+fn some_fields_cannot_be_changed_here() {
+    let table = Table::from([("a".into(), fields([("title", text("x")), ("amount", EntityValue::Float(1.0))])), ("b".into(), fields([("amount", EntityValue::Float(2.0))]))]);
+    let collection = collection(&table, Environment::default());
+    let both = names(["title", "amount"]);
+    let edit = collection.clear(Cells { records: &ids(["a", "b"]), fields: &both }, &table);
+    let edit = edit.only(|field| field == "title");
+    assert_eq!(edit.changes, [("a".into(), [("title".to_owned(), FieldOp::Set(EntityValue::Null))].into())]);
+    assert_eq!(edit.refused, 2);
+}
+
+#[test]
+fn a_block_knows_its_text() {
+    let table = Table::from([("a".into(), fields([("title", text("x")), ("done", EntityValue::Bool(true))]))]);
+    let collection = collection(&table, Environment::default());
+    let fields = names(["title", "done"]);
+    let block = collection.copy(Cells { records: &ids(["a"]), fields: &fields }, &table, &());
+    let row = |cells: &[&str]| cells.iter().map(|cell| (*cell).to_owned()).collect::<Vec<_>>();
+    assert!(block.has_text(&[row(&["x", "TRUE"])]));
+    for other in [vec![], vec![row(&["x"])], vec![row(&["x", "FALSE"])], vec![row(&["x", "TRUE"]), row(&[])], vec![row(&["x", "TRUE", ""])]] {
+        assert!(!block.has_text(&other), "{other:?}");
+    }
+}
+
+#[test]
+fn cells_get_a_value_and_add_up() {
+    let table = Table::from([
+        ("a".into(), fields([("amount", EntityValue::Float(0.1)), ("seats", EntityValue::Int(2)), ("due", EntityValue::Int(7))])),
+        ("b".into(), fields([("amount", EntityValue::Float(0.2)), ("seats", text("many"))])),
+        ("c".into(), fields([("amount", EntityValue::Float(-0.3))])),
+    ]);
+    let collection = collection(&table, Environment::default());
+    let all = names(["amount", "seats", "due", "title", "what?"]);
+    let records = ids(["a", "b", "c"]);
+    let totals = collection.add_up(Cells { records: &records, fields: &all }, &table);
+    assert_eq!((totals.cells, totals.numbers, totals.average()), (15, 4, Some(0.5)));
+    // Exactly what the three doubles add up to, and not what is left after rounding twice.
+    let three = collection.add_up(Cells { records: &records, fields: &all[..1] }, &table);
+    assert_eq!(three.sum, 2.775_557_561_562_891_4e-17);
+    let none = collection.add_up(Cells { records: &records, fields: &all[2..] }, &table);
+    assert_eq!((none.cells, none.numbers, none.sum, none.average()), (9, 0, 0.0, None));
+
+    let done = names(["done", "place"]);
+    let edit = collection.set(Cells { records: &records[..2], fields: &done }, &EntityValue::Bool(true), &table);
+    let checked = |id: &str| (EntityId::from(id), [("done".to_owned(), FieldOp::Set(EntityValue::Bool(true)))].into());
+    assert_eq!((edit.changes, edit.refused), (vec![checked("a"), checked("b")], 2));
 }

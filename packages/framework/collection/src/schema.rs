@@ -64,6 +64,22 @@ pub struct ChoiceOption {
     pub id: String,
     /// What people read.
     pub name: String,
+    /// The colour people know it by.
+    pub tint: Tint,
+}
+
+/// The colour of an option.
+///
+/// It is a hue and not a finished colour, so that it can be read in light, dark and high contrast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Tint {
+    /// One that follows from the place of the option, so that neighbours differ.
+    #[default]
+    Auto,
+    /// Grey, for what needs no attention.
+    Gray,
+    /// An angle on the colour wheel: 25 is red, 75 amber, 150 green, 260 blue.
+    Hue(u16),
 }
 
 /// Why a [`Schema`] cannot be.
@@ -111,18 +127,18 @@ impl Field {
 }
 
 impl FieldType {
-    /// A choice of one option. Every option is read as its id.
-    pub fn choice<S: Into<String>>(options: impl IntoIterator<Item = S>) -> Self {
+    /// A choice of one option. An option that is only an id is read as that.
+    pub fn choice<O: Into<ChoiceOption>>(options: impl IntoIterator<Item = O>) -> Self {
         Self::Choice {
-            options: options.into_iter().map(ChoiceOption::new).collect(),
+            options: options.into_iter().map(Into::into).collect(),
             many: false,
         }
     }
 
     /// A choice of several options.
-    pub fn choices<S: Into<String>>(options: impl IntoIterator<Item = S>) -> Self {
+    pub fn choices<O: Into<ChoiceOption>>(options: impl IntoIterator<Item = O>) -> Self {
         Self::Choice {
-            options: options.into_iter().map(ChoiceOption::new).collect(),
+            options: options.into_iter().map(Into::into).collect(),
             many: true,
         }
     }
@@ -160,7 +176,28 @@ impl ChoiceOption {
         Self {
             name: id.clone(),
             id,
+            tint: Tint::Auto,
         }
+    }
+
+    /// The same option under another name.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    /// The same option in another colour.
+    #[must_use]
+    pub const fn tinted(mut self, tint: Tint) -> Self {
+        self.tint = tint;
+        self
+    }
+}
+
+impl From<&str> for ChoiceOption {
+    fn from(id: &str) -> Self {
+        Self::new(id)
     }
 }
 

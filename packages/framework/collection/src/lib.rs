@@ -19,6 +19,7 @@
 //! The records stay where they are, for example in the `EntityStore` of `nativeview-query`. Changes come in as the
 //! fields a record has now, and go out as the `FieldPatch` that its outbox, its undo and its conflict rules work with.
 
+mod arrange;
 mod cells;
 mod collection;
 mod column;
@@ -26,6 +27,7 @@ mod environment;
 mod formula;
 mod keys;
 mod live;
+mod named;
 mod outline;
 mod place;
 mod rank;
@@ -35,16 +37,17 @@ mod selection;
 mod stored;
 mod view;
 
-pub use cells::{Block, Cells, Edit, Names, Towards};
+pub use cells::{Block, CellTotals, Cells, Edit, Names, Towards};
 pub use collection::{Collection, Records, ViewId};
 pub use environment::Environment;
 pub use formula::{Arithmetic, Comparison, Formula, FormulaError, field};
 pub use keys::{Command, EditOn, Key};
 pub use live::ViewError;
+pub use named::Named;
 pub use outline::{Line, Outline};
 pub use place::{Changes, Moved, PlaceError};
 pub use rank::{rank_between, ranks_between};
 pub use read::{GroupRef, ViewRef};
-pub use schema::{ChoiceOption, Field, FieldType, Schema, SchemaError};
+pub use schema::{ChoiceOption, Field, FieldType, Schema, SchemaError, Tint};
 pub use selection::{CellAt, Selection, Shown, Step};
 pub use view::{Aggregate, Group, GroupBy, Layout, Order, Sort, Total, View, ViewSpec};

@@ -1,16 +1,18 @@
 //! Values as people read and type them, also in other programs.
 
 use nativeview_i18n::{
-    CalendarDate, NumberSymbols, parse_currency, parse_date, parse_number,
+    CalendarDate, NumberSymbols, TimeZoneId, locale_metadata, parse_currency, parse_date, parse_number,
 };
 use nativeview_query::{EntityId, EntityValue};
 use nativeview_search::fold;
 
-use crate::column::{can_hold, id_in, number_in, text_in};
+use crate::column::{MAX_DAYS, can_hold, id_in, number_in, text_in};
 use crate::environment::Environment;
 use crate::schema::{ChoiceOption, FieldType};
 
 const MS_PER_DAY: i64 = 86_400_000;
+/// From here on, not every whole number is an `f64`.
+const EXACT: f64 = 9_007_199_254_740_992.0;
 
 /// What the records of other tables are called. A reference is stored as an id, which nobody types.
 pub trait Names {
@@ -18,6 +20,8 @@ pub trait Names {
     fn name(&self, table: &str, id: &EntityId) -> Option<String>;
     /// The record with this name.
     fn find(&self, table: &str, name: &str) -> Option<EntityId>;
+    /// Up to `limit` records that people can mean by what they typed so far, and their names, the best first.
+    fn search(&self, table: &str, text: &str, limit: usize) -> Vec<(EntityId, String)>;
 }
 
 /// Nobody has a name. References are written as ids, and cannot be read.
@@ -28,6 +32,10 @@ impl Names for () {
 
     fn find(&self, _: &str, _: &str) -> Option<EntityId> {
         None
+    }
+
+    fn search(&self, _: &str, _: &str, _: usize) -> Vec<(EntityId, String)> {
+        Vec::new()
     }
 }
 
@@ -51,6 +59,7 @@ impl FieldType {
         };
         match self {
             Self::Text | Self::Rank => text_in(self, Some(value)).unwrap_or_default().to_owned(),
+            Self::Integer if let EntityValue::Int(number) = value => number.to_string(),
             Self::Number | Self::Integer => number().map_or_else(String::new, |number| {
                 let sign = NumberSymbols::for_locale(&environment.locale).decimal_sep;
                 number.to_string().replace('.', sign)
@@ -59,7 +68,7 @@ impl FieldType {
             Self::Date => number().map_or_else(String::new, |day| write_day(day as i64)),
             Self::DateTime => number().map_or_else(String::new, |ms| write_time(ms as i64, environment)),
             Self::Choice { .. } | Self::Reference { .. } => match value {
-                EntityValue::List(values) => {
+                EntityValue::List(values) if self.is_many() => {
                     // A value that is in the list twice counts once, as everywhere.
                     let is_first = |(at, value): &(usize, &EntityValue)| !values[..*at].contains(value);
                     let values = values.iter().enumerate().filter(is_first);
@@ -81,8 +90,12 @@ impl FieldType {
         }
         let locale = &environment.locale;
         let number = || {
-            let number = parse_number(locale, trimmed);
-            number.or_else(|_| parse_currency(locale, trimmed).map(|money| money.amount)).ok()
+            parse_number(locale, trimmed).ok().or_else(|| {
+                let money = parse_currency(locale, trimmed).ok()?;
+                // `TOP 10` is no money of Tonga. A sign as `€` is clear everywhere, a name only where it is used.
+                let is_name = trimmed.contains(char::is_alphabetic);
+                (!is_name || money.currency_code == locale_metadata(locale).currency_code).then_some(money.amount)
+            })
         };
         let one = |text: &str| match self {
             Self::Choice { options, .. } => option_of(options, text).map(|id| EntityValue::Text(id.to_owned())),
@@ -93,7 +106,12 @@ impl FieldType {
             Self::Text => Some(EntityValue::Text(text.to_owned())),
             Self::Number => number().map(EntityValue::Float),
             Self::Integer => {
-                number().filter(|number| can_hold(self, *number)).map(|number| EntityValue::Int(number as i64))
+                let number = number()?;
+                if number.abs() < EXACT {
+                    return can_hold(self, number).then_some(EntityValue::Int(number as i64));
+                }
+                let digits: String = trimmed.chars().filter(|c| c.is_ascii_digit() || *c == '-').collect();
+                digits.parse::<i64>().ok().filter(|exact| *exact as f64 == number).map(EntityValue::Int)
             }
             Self::Checkbox => {
                 let is = |words: [&str; 7]| words.iter().any(|word| word.eq_ignore_ascii_case(trimmed));
@@ -164,8 +182,8 @@ fn write_day(day: i64) -> String {
     )
 }
 
-fn write_time(ms: i64, environment: &Environment) -> String {
-    let (day, time) = environment.day_and_time(ms);
+fn write_time(at: i64, environment: &Environment) -> String {
+    let (day, time) = environment.day_and_time(at);
     let (seconds, ms) = (time / 1_000, time % 1_000);
     let mut text = format!("{} {:02}:{:02}", write_day(day), seconds / 3_600, seconds / 60 % 60);
     if time % 60_000 != 0 {
@@ -174,13 +192,20 @@ fn write_time(ms: i64, environment: &Environment) -> String {
     if ms != 0 {
         text += &format!(".{ms:03}");
     }
+    // When clocks go back, an hour comes twice. Without an offset, the text means the first one.
+    let ahead = (day * MS_PER_DAY + time - at) / 60_000;
+    if environment.at(day, time) != Some(at) {
+        let sign = if ahead < 0 { '-' } else { '+' };
+        text += &format!("{sign}{:02}:{:02}", ahead.abs() / 60, ahead.abs() % 60);
+    }
     text
 }
 
 /// Milliseconds since 1970 of a day, or of a day and a time, as clocks there show it or with a zone.
 fn read_time(text: &str, environment: &Environment) -> Option<i64> {
     let day_of = |text: &str| {
-        parse_date(&environment.locale, text).ok().map(CalendarDate::days_since_unix_epoch)
+        let day = parse_date(&environment.locale, text).ok()?.days_since_unix_epoch();
+        (day.unsigned_abs() <= MAX_DAYS as u64).then_some(day)
     };
     let Some(colon) = text.find(':') else {
         return environment.at(day_of(text)?, 0);
@@ -228,16 +253,8 @@ fn read_time(text: &str, environment: &Environment) -> Option<i64> {
     }
 }
 
-/// How far clocks in a zone are ahead, from `Z`, `+02:00` or `+0200`.
+/// How many milliseconds clocks in a zone are ahead, from `Z`, `+02:00` or `+0200`.
 fn read_offset(zone: &str) -> Option<i64> {
-    if zone.eq_ignore_ascii_case("z") {
-        return Some(0);
-    }
-    let sign = if zone.starts_with('-') { -1 } else { 1 };
-    let digits: String = zone.strip_prefix(['+', '-'])?.chars().filter(|c| *c != ':').collect();
-    if digits.len() != 4 || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
-        return None;
-    }
-    let (hours, minutes) = (digits[..2].parse::<i64>().ok()?, digits[2..].parse::<i64>().ok()?);
-    (hours < 24 && minutes < 60).then_some(sign * (hours * 60 + minutes) * 60_000)
+    let seconds = TimeZoneId::parse(zone).ok()?.fixed_offset_seconds()?;
+    Some(i64::from(seconds) * 1_000)
 }

@@ -5,6 +5,8 @@ use nativeview_i18n::{
 };
 use nativeview_query::EntityId;
 
+use crate::column::MAX_DAYS;
+
 const SECONDS_PER_DAY: i64 = 86_400;
 
 /// The time, the place and the person a view is shown for.
@@ -74,6 +76,9 @@ impl Environment {
     ///
     /// A time that a change of the clocks skips moves on by as much as the clocks do, or back if that is another day.
     pub(crate) fn at(&self, day: i64, time_of_day: i64) -> Option<i64> {
+        if day.unsigned_abs() > MAX_DAYS as u64 {
+            return None;
+        }
         let (seconds, ms) = (time_of_day / 1_000, time_of_day % 1_000);
         let time = CalendarTime {
             hour: (seconds / 3_600) as u8,

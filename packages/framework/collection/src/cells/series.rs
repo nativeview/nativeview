@@ -81,7 +81,10 @@ impl Series {
                 let time = split().next()??.1;
                 if split().all(|at| at.is_some_and(|(_, other)| other == time)) {
                     // At nine every day, also when clocks change.
-                    return Days::of(split().map(|at| at.map(|(day, _)| day))).map(|days| Self::DayAt(days, time));
+                    let days = Days::of(split().map(|at| at.map(|(day, _)| day)));
+                    if let Some(days) = days {
+                        return Some(Self::DayAt(days, time));
+                    }
                 }
                 steps(whole()).map(|(first, step)| Self::Time { first, step })
             }

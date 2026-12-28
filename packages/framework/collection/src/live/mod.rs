@@ -1,6 +1,6 @@
 //! A view that is open: its records, divided, ordered and added up.
 
-mod exact_sum;
+pub(crate) mod exact_sum;
 pub(crate) mod level;
 mod ranges;
 mod totals;

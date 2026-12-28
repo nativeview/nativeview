@@ -127,10 +127,10 @@ impl Collection {
         Ok(changes)
     }
 
-    /// The fields of a new record that belongs in the group `to`, in front of `before`, and what else to write.
+    /// The fields of `count` new records that belong in the group `to`, in front of `before`, and what else to write.
     ///
-    /// It also gets the values the filter asks for, if there is one it has to have: a record made in a view of what
-    /// is assigned to me is assigned to me.
+    /// They also get the values the filter asks for, if there is one they have to have: a record made in a view of
+    /// what is assigned to me is assigned to me.
     ///
     /// # Errors
     ///
@@ -140,7 +140,8 @@ impl Collection {
         view: ViewId,
         to: &[EntityValue],
         before: Option<&EntityId>,
-    ) -> Result<(FieldMap, Changes), PlaceError> {
+        count: usize,
+    ) -> Result<(Vec<FieldMap>, Changes), PlaceError> {
         let shown = self.view(view).ok_or(PlaceError::NoView)?;
         let (path, unseen) = self.path(shown, to)?;
         let mut asked = Vec::new();
@@ -151,19 +152,21 @@ impl Collection {
         for (field, cell) in self.values_at(shown, &path, &[], None, asked)? {
             self.write(&mut patch, field, None, &cell, &unseen);
         }
+        let mut patches = vec![patch; count];
         let mut others = Changes::new();
         if let Some(rank) = shown.view.rank {
             let ranks;
-            (ranks, others) = self.ranks(shown, rank, to, &[u32::MAX], before);
-            for new in ranks {
-                self.write_rank(&mut patch, rank, None, &new);
+            (ranks, others) = self.ranks(shown, rank, to, &vec![u32::MAX; count], before);
+            for (patch, new) in patches.iter_mut().zip(ranks) {
+                self.write_rank(patch, rank, None, &new);
             }
         }
         let set = |(field, change)| match change {
             FieldOp::Set(value) => Some((field, value)),
             FieldOp::Delete => None,
         };
-        Ok((patch.into_iter().filter_map(set).collect(), others))
+        let records = patches.into_iter().map(|patch| patch.into_iter().filter_map(set).collect());
+        Ok((records.collect(), others))
     }
 
     fn key(&self, level: &Level, value: &EntityValue) -> Option<Key> {
