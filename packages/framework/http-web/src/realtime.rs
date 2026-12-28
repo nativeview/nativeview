@@ -257,7 +257,7 @@ impl WebSseRealtimeSource {
                 handle.close();
                 return;
             }
-            let prev = self.handle.borrow_mut().replace(handle);
+            let prev = self.handle.replace(Some(handle));
             if let Some(old) = prev {
                 old.close();
             }
@@ -303,7 +303,7 @@ impl nativeview_query::RealtimeSource for WebSseRealtimeSource {
 
     fn pause(&self) {
         self.paused.set(true);
-        if let Some(handle) = self.handle.borrow_mut().take() {
+        if let Some(handle) = self.handle.take() {
             handle.pause();
             self.store_or_reconcile(handle);
         }
@@ -311,7 +311,7 @@ impl nativeview_query::RealtimeSource for WebSseRealtimeSource {
 
     fn resume(&self) {
         self.paused.set(false);
-        if let Some(handle) = self.handle.borrow_mut().take() {
+        if let Some(handle) = self.handle.take() {
             handle.resume();
             self.store_or_reconcile(handle);
         }
@@ -319,7 +319,7 @@ impl nativeview_query::RealtimeSource for WebSseRealtimeSource {
 
     fn close(&self) {
         self.closed.set(true);
-        if let Some(handle) = self.handle.borrow_mut().take() {
+        if let Some(handle) = self.handle.take() {
             handle.close();
         }
     }

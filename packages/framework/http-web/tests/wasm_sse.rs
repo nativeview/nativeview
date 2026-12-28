@@ -123,7 +123,7 @@ impl Future for Delay {
             let waker = Rc::clone(&self.2);
             let cb = Closure::<dyn FnMut()>::new(move || {
                 done.set(true);
-                if let Some(w) = waker.borrow_mut().take() {
+                if let Some(w) = waker.take() {
                     w.wake();
                 }
             });
@@ -182,11 +182,13 @@ async fn web_sse_client_handles_401_403_503_reconnect_and_drop_abort() {
     assert_eq!(handle.state(), SseConnectionState::Closed);
     assert_eq!(nv_mock_sse_request_count(), 3);
     assert_eq!(nv_mock_sse_last_event_id(2), "e1");
-    let received = events.borrow();
-    assert_eq!(received.len(), 2);
-    assert_eq!(received[0].data, "one 🦀");
-    assert_eq!(received[1].event, "tick");
-    assert_eq!(received[1].data, "two");
+    {
+        let received = events.borrow();
+        assert_eq!(received.len(), 2);
+        assert_eq!(received[0].data, "one 🦀");
+        assert_eq!(received[1].event, "tick");
+        assert_eq!(received[1].data, "two");
+    }
     drop(handle);
 
     // 4. Drop-safety: dropping SseHandle aborts active fetch cleanly.
@@ -295,6 +297,88 @@ async fn web_sse_realtime_source_handles_reentrant_pause_resume_and_close_callba
     Delay::ms(20).await;
     assert_eq!(pause_hits.get(), 2);
     assert!(live_states.borrow().contains(&RealtimeConnectionState::Closed));
+
+    nv_restore_mock_sse_fetch();
+}
+
+#[wasm_bindgen_test]
+async fn web_sse_realtime_source_plain_pause_resume_close_and_lifecycle_hidden_focus_no_borrow_panic() {
+    use nativeview_http_web::{BrowserClock, BrowserDataLifecycleDriver, WebSseRealtimeSource};
+    use nativeview_query::{
+        Clock, QueryClient, QueryClientConfig, RealtimeBridge, RealtimeBridgeConfig,
+        RealtimeConnectionState, RealtimeDirective, RealtimeSource, Shared,
+    };
+    use nativeview_rpc::{BoxFuture, CborCodec, RawCall, RawReply, Transport, TransportError};
+
+    struct NoopTransport;
+    impl Transport for NoopTransport {
+        fn call_raw<'a>(&'a self, _req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
+            Box::pin(async { Err(TransportError::network("noop")) })
+        }
+    }
+
+    // 1. Plain non-reentrant pause -> resume -> pause -> close on a stored handle must never
+    //    panic with RefCell BorrowMutError (`if let` temporary lifetime regression).
+    nv_install_mock_sse_fetch("stay_open");
+    let src = WebSseRealtimeSource::new(SseConfig::new("/plain-pause-resume"));
+    let states = Rc::new(RefCell::new(Vec::<RealtimeConnectionState>::new()));
+    let states_cb = Rc::clone(&states);
+    src.start(
+        Rc::new(|_| {}),
+        Rc::new(move |st| states_cb.borrow_mut().push(st)),
+        Rc::new(|_| {}),
+    );
+    Delay::ms(20).await;
+    src.pause();
+    Delay::ms(10).await;
+    src.resume();
+    Delay::ms(20).await;
+    src.pause();
+    Delay::ms(10).await;
+    src.close();
+    Delay::ms(10).await;
+    let seen = states.borrow().clone();
+    assert!(
+        seen.iter().filter(|&&s| s == RealtimeConnectionState::Paused).count() >= 2,
+        "expected two Paused transitions across pause/resume/pause, got {seen:?}"
+    );
+    assert!(
+        seen.contains(&RealtimeConnectionState::Closed),
+        "expected Closed after close(), got {seen:?}"
+    );
+
+    // 2. End-to-end BrowserDataLifecycleDriver on_hidden -> on_focus -> on_offline -> on_online
+    //    -> on_hidden (tab hide / tab close path) wired to RealtimeBridge + WebSseRealtimeSource.
+    let clock: Shared<dyn Clock> = Shared::new(BrowserClock::default());
+    let client = QueryClient::with_clock(
+        NoopTransport,
+        CborCodec::default(),
+        clock,
+        QueryClientConfig::default(),
+    );
+    let live_src = Shared::new(WebSseRealtimeSource::new(SseConfig::new("/lifecycle-sse")));
+    let rt = RealtimeBridge::attach(
+        &client,
+        None,
+        live_src,
+        Shared::new(|_| RealtimeDirective::Ignore),
+        RealtimeBridgeConfig::default(),
+    );
+    let driver = BrowserDataLifecycleDriver::new(client, None, Some(rt.clone()), false, false);
+    Delay::ms(20).await;
+    driver.on_hidden();
+    assert_eq!(rt.state(), RealtimeConnectionState::Paused);
+    driver.on_focus();
+    assert_ne!(rt.state(), RealtimeConnectionState::Paused);
+    Delay::ms(10).await;
+    driver.on_offline();
+    assert_eq!(rt.state(), RealtimeConnectionState::Paused);
+    driver.on_online();
+    assert_ne!(rt.state(), RealtimeConnectionState::Paused);
+    driver.on_hidden();
+    assert_eq!(rt.state(), RealtimeConnectionState::Paused);
+    rt.close();
+    assert_eq!(rt.state(), RealtimeConnectionState::Closed);
 
     nv_restore_mock_sse_fetch();
 }
