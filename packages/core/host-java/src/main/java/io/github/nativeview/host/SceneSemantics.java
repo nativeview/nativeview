@@ -283,8 +283,8 @@ public final class SceneSemantics {
         if (a.u32Or(a11yRow, NvTables.Accessibility.ROLE, -1) != NvTables.Values.AriaRole.PRESENTATION) return false;
         if (!disabled(s, t, index) && s.facts().focusableAt(index) != 0) return false;
         return s.text(a, a11yRow, NvTables.Accessibility.LABEL).isEmpty()
-                && s.text(a, a11yRow, NvTables.Accessibility.HINT).isEmpty()
-                && !a.isPresent(a11yRow, NvTables.Accessibility.LIVE)
+                && s.text(a, a11yRow, NvTables.Accessibility.HINT).isEmpty() && s.text(a, a11yRow, NvTables.Accessibility.KEY_SHORTCUTS).isEmpty()
+                && a.u32(a11yRow, NvTables.Accessibility.RELATIONS) == 0 && !a.isPresent(a11yRow, NvTables.Accessibility.LIVE)
                 && !a.isPresent(a11yRow, NvTables.Accessibility.CURRENT)
                 && !a.bool(a11yRow, NvTables.Accessibility.INVALID)
                 && !a.bool(a11yRow, NvTables.Accessibility.BUSY)

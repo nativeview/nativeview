@@ -216,10 +216,11 @@ public extension NvSceneStore {
             let hasLive = a11y?.live != nil && a11y?.live != .off
             let hasRange = a11y?.valueNow != nil && a11y?.valueMin != nil && a11y?.valueMax != nil
             let hasListPos = (a11y?.posInSet ?? 0) > 0 && (a11y?.setSize ?? 0) > 0
+            let keyShortcuts = a11y?.keyShortcuts?.isEmpty == true ? nil : a11y?.keyShortcuts
             let hasRichA11y = interactive || role == .header || role == .image ||
                 a11y?.current != nil || a11y?.selected != nil || a11y?.checked != nil ||
                 a11y?.expanded != nil || a11y?.required == true || hasLive || hasRange || hasListPos ||
-                (value?.isEmpty == false) || (hint?.isEmpty == false)
+                (value?.isEmpty == false) || (hint?.isEmpty == false) || keyShortcuts != nil
             let skipPlainInListItem = insideListItem && !isList && !isListItem && !hasRichA11y
             if !skipPlainInListItem && (hasRichA11y || (!label.isEmpty && role != .none) || a11y?.label != nil) {
                 out.append(NvSceneAccessibilityElement(
@@ -229,7 +230,7 @@ public extension NvSceneStore {
                     isRequired: a11y?.required == true,
                     checked: a11y?.checked, expanded: a11y?.expanded, live: a11y?.live,
                     valueNow: a11y?.valueNow, valueMin: a11y?.valueMin, valueMax: a11y?.valueMax,
-                    posInSet: a11y?.posInSet ?? 0, setSize: a11y?.setSize ?? 0))
+                    posInSet: a11y?.posInSet ?? 0, setSize: a11y?.setSize ?? 0, keyShortcuts: keyShortcuts))
                 if interactive { return }  // A control's subtree is its label.
                 if isListItem { childInsideListItem = true }
             }
@@ -254,6 +255,7 @@ public extension NvSceneStore {
         if t.scene.facts.focusableAt(UInt32(i)) != 0 { return false }
         if let l = a11y?.label, !l.isEmpty { return false }
         if let h = a11y?.hint, !h.isEmpty { return false }
+        if let ks = a11y?.keyShortcuts, !ks.isEmpty { return false }
         return a11y?.current == nil && a11y?.live == nil
     }
 

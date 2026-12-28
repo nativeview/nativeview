@@ -221,7 +221,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             stackingPromotion.reconcile(this, s);
             scrollSync.layoutUpdatedScrollContents(this);
             overlayLayer.reconcile(s, nodes, surface, density, focusedBefore, this, forceFull);
-            systemBars.update(root, s.facts().colorScheme(), systemBars.resolveRootBackgroundArgb(s, tables, nodes));
+            systemBars.update(root, s.facts().colorScheme(), systemBars.resolveRootBackgroundArgb(s, tables, nodes, rootStyle));
             scrollSync.applyScrollOffsets(this, s);
             zoomTransition.sync(s, tables.sharedTransition, this::viewOf, density);
             lastFrameId = s.frameId();

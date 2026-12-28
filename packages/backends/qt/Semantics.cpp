@@ -15,7 +15,8 @@ namespace nv::qt {
 
 bool operator==(const NodeSemantics& a, const NodeSemantics& b) noexcept {
   const auto same = [](float x, float y) { return (std::isnan(x) && std::isnan(y)) || x == y; };
-  return a.role == b.role && a.label == b.label && a.hint == b.hint && a.value_text == b.value_text &&
+  return a.role == b.role && a.label == b.label && a.hint == b.hint && a.key_shortcuts == b.key_shortcuts &&
+         a.value_text == b.value_text &&
          a.placeholder == b.placeholder && a.level == b.level && a.checked == b.checked && a.selected == b.selected &&
          a.current == b.current && a.expanded == b.expanded && a.pressed == b.pressed && same(a.value_now, b.value_now) &&
          same(a.value_min, b.value_min) && same(a.value_max, b.value_max) && a.disabled == b.disabled &&
@@ -117,6 +118,7 @@ class NvQtAccessibleWidget final : public QAccessibleWidget, public SemanticsInt
     switch (t) {
       case QAccessible::Name: return s.label;
       case QAccessible::Description: return s.hint;
+      case QAccessible::Accelerator: return s.key_shortcuts;
       case QAccessible::Value: return accessible_value(s);
       default: return QAccessibleWidget::text(t);
     }
@@ -164,6 +166,10 @@ class NvQtAccessibleWidget final : public QAccessibleWidget, public SemanticsInt
 
   QStringList actionNames() const override { return press_action_names(carrier_->semantics()); }
 
+  QStringList keyBindingsForAction(const QString& action) const override {
+    return press_action_key_bindings(carrier_->semantics(), action);
+  }
+
   void doAction(const QString& name) override {
     if (is_press_action(carrier_->semantics(), name)) carrier_->activate();
   }
@@ -191,6 +197,13 @@ QStringList press_action_names(const NodeSemantics& s) {
 
 bool is_press_action(const NodeSemantics& s, const QString& name) {
   return s.activatable && !s.disabled && name == QAccessibleActionInterface::pressAction();
+}
+
+QStringList press_action_key_bindings(const NodeSemantics& s, const QString& action) {
+  if (!s.key_shortcuts.isEmpty() && is_press_action(s, action)) {
+    return s.key_shortcuts.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+  }
+  return {};
 }
 
 void* SemanticsInterfaces::semantics_interface(QAccessible::InterfaceType t) {
@@ -245,6 +258,7 @@ NodeSemantics node_semantics(const host::NodeData& node, std::optional<host::Ari
   if (host::is_effective_presentation(node)) return s;
   s.label = qstr(host::accessible_label(node));
   s.hint = qstr(a.hint);
+  s.key_shortcuts = qstr(a.key_shortcuts);
   s.value_text = qstr(a.value_text);
   s.level = a.level;
   s.checked = a.checked;
@@ -335,6 +349,7 @@ void notify_semantics_change(QAccessibleInterface* target, const NodeSemantics& 
   };
   if (before.label != after.label) post(QAccessible::NameChanged);
   if (before.hint != after.hint) post(QAccessible::DescriptionChanged);
+  if (before.key_shortcuts != after.key_shortcuts) post(QAccessible::AcceleratorChanged);
   if (accessible_value(before) != accessible_value(after)) {
     const QVariant val = std::isfinite(after.value_now)
         ? QVariant(static_cast<double>(after.value_now))

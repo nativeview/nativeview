@@ -164,6 +164,7 @@ NodeView node_view(const NodeData &n) {
       a.has_explicit_label = true;
     }
     a.hint = n.a11y.hint;
+    a.key_shortcuts = n.a11y.key_shortcuts;
     a.value = n.a11y.value_text;
     a.has_explicit_value = !a.value.empty();
     if (std::isfinite(n.a11y.value_now)) a.value_now = n.a11y.value_now;

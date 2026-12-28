@@ -113,20 +113,13 @@ public final class NvSliderAndroidComponent extends NvStatefulViewComponent<NvSl
         final float cw = Math.max(0f, baseW - insetX);
         final float ch = Math.max(0f, baseH - insetY);
         final float thumbW = Math.max(0f, NvSliderPolicy.SLIDER_THUMB_DIAMETER_PX - insetX);
-        final float thumbH = Math.max(0f, NvSliderPolicy.SLIDER_THUMB_DIAMETER_PX - insetY);
         float iw = cw;
-        float ih = ch;
+        final float ih = ch;
         if (!vertical) {
             if (in.availWidthKind == NvRuntimeAbi.AVAIL_SPACE_DEFINITE) {
                 iw = Math.min(cw, LeafMeasure.clampNonNeg(in.availWidth));
             } else if (in.availWidthKind == NvRuntimeAbi.AVAIL_SPACE_MIN_CONTENT) {
                 iw = thumbW;
-            }
-        } else {
-            if (in.availHeightKind == NvRuntimeAbi.AVAIL_SPACE_DEFINITE) {
-                ih = Math.min(ch, LeafMeasure.clampNonNeg(in.availHeight));
-            } else if (in.availHeightKind == NvRuntimeAbi.AVAIL_SPACE_MIN_CONTENT) {
-                ih = thumbH;
             }
         }
         outWh[0] = LeafMeasure.hasKnown(in.knownWidth) ? LeafMeasure.clampNonNeg(in.knownWidth) : iw;

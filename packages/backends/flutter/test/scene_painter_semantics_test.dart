@@ -507,6 +507,57 @@ void main() {
       expect(identical(f2.single, f1.single), isTrue, reason: 'same NodeId reuses SemanticsNode');
       expect(f2.single.getSemanticsData().flagsCollection.isSelected, Tristate.none);
     });
+
+    test('forwards aria-keyshortcuts without clobbering author hint and clears cleanly', () {
+      final b1 = SceneBuilder();
+      final root1 = b1.node(const Rect.fromLTWH(0, 0, 200, 120));
+      final onlyKs = b1.node(const Rect.fromLTWH(0, 0, 100, 40), parent: root1);
+      final withHint = b1.node(const Rect.fromLTWH(0, 40, 100, 40), parent: root1);
+      final bareKs = b1.node(const Rect.fromLTWH(0, 80, 100, 40), parent: root1);
+      b1
+        ..str(a11yShape, onlyKs, AccessibilityTable.label, 'Save')
+        ..str(a11yShape, onlyKs, AccessibilityTable.keyShortcuts, 'Control+S')
+        ..str(a11yShape, withHint, AccessibilityTable.label, 'Command Palette')
+        ..str(a11yShape, withHint, AccessibilityTable.hint, 'Opens quick actions')
+        ..str(a11yShape, withHint, AccessibilityTable.keyShortcuts, 'Meta+K')
+        ..str(a11yShape, bareKs, AccessibilityTable.keyShortcuts, 'Escape');
+
+      final asm = NvCanvasSemanticsAssembler();
+      final f1 = asm.build(b1.tree(frameId: const Key64(1, 0)), const Rect.fromLTWH(0, 0, 200, 120), (_, __) {});
+      expect(f1, hasLength(3));
+      expect(f1[0].getSemanticsData().hint, 'Shortcut: Control+S');
+      expect(f1[1].getSemanticsData().hint, 'Opens quick actions, Shortcut: Meta+K');
+      expect(f1[2].getSemanticsData().hint, 'Shortcut: Escape');
+
+      final b2 = SceneBuilder();
+      final root2 = b2.node(const Rect.fromLTWH(0, 0, 200, 120));
+      final onlyKs2 = b2.node(const Rect.fromLTWH(0, 0, 100, 40), parent: root2);
+      final withHint2 = b2.node(const Rect.fromLTWH(0, 40, 100, 40), parent: root2);
+      b2
+        ..str(a11yShape, onlyKs2, AccessibilityTable.label, 'Save')
+        ..str(a11yShape, withHint2, AccessibilityTable.label, 'Command Palette')
+        ..str(a11yShape, withHint2, AccessibilityTable.hint, 'Opens quick actions');
+      final f2 = asm.build(b2.tree(frameId: const Key64(2, 0)), const Rect.fromLTWH(0, 0, 200, 120), (_, __) {});
+      expect(f2, hasLength(2));
+      expect(f2[0].getSemanticsData().hint, isEmpty);
+      expect(f2[1].getSemanticsData().hint, 'Opens quick actions');
+    });
+
+    test('aria-keyshortcuts overrides role="presentation" per WAI-ARIA conflict resolution', () {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 200, 100));
+      final plainPres = b.node(const Rect.fromLTWH(0, 0, 100, 40), parent: root);
+      final shortcutPres = b.node(const Rect.fromLTWH(0, 40, 100, 40), parent: root);
+      b
+        ..optBits(a11yShape, plainPres, AccessibilityTable.role, NvAriaRole.presentation)
+        ..optBits(a11yShape, shortcutPres, AccessibilityTable.role, NvAriaRole.presentation)
+        ..str(a11yShape, shortcutPres, AccessibilityTable.keyShortcuts, 'Shift+?');
+
+      final asm = NvCanvasSemanticsAssembler();
+      final nodes = asm.build(b.tree(frameId: const Key64(1, 0)), const Rect.fromLTWH(0, 0, 200, 100), (_, __) {});
+      expect(nodes, hasLength(1));
+      expect(nodes.single.getSemanticsData().hint, 'Shortcut: Shift+?');
+    });
   });
 }
 

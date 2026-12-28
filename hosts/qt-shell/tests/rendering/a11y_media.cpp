@@ -75,6 +75,7 @@ void test_a11y_images_and_visuals() {
   w.create(kCheck);
   a11y(w, kCheck, NV_ARIA_ROLE_CHECKBOX, "Agree");
   (void)w.set_str(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_HINT, "Accept the terms");
+  (void)w.set_str(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_KEY_SHORTCUTS, "Control+Shift+A");
   w.set(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_CHECKED, NV_ARIA_TRI_STATE_TRUE);
   subscribe(w, kCheck, {NV_INTERACTION_EVENT_PRESS});
   w.set(kCheck, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(0, 0, 255));
@@ -157,9 +158,12 @@ void test_a11y_images_and_visuals() {
   QAccessibleInterface* check = iface(kCheck);
   NV_CHECK(check->role() == QAccessible::CheckBox && check->text(QAccessible::Name) == "Agree");
   NV_CHECK(check->text(QAccessible::Description) == "Accept the terms");
+  NV_CHECK(check->text(QAccessible::Accelerator) == "Control+Shift+A");
   NV_CHECK(check->state().checkable && check->state().checked && !check->state().disabled);
   QAccessibleActionInterface* act = check->actionInterface();
   NV_CHECK(act != nullptr && act->actionNames() == QStringList{QAccessibleActionInterface::pressAction()});
+  NV_CHECK(act->keyBindingsForAction(QAccessibleActionInterface::pressAction()) == QStringList{"Control+Shift+A"});
+  NV_CHECK(act->keyBindingsForAction(QStringLiteral("NonExistent")).isEmpty());
   act->doAction(QAccessibleActionInterface::pressAction());
   NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kCheck) == 1u);  // the accessible press reaches the app
   QAccessibleInterface* disabled = iface(kDisabled);
@@ -195,13 +199,22 @@ void test_a11y_images_and_visuals() {
   QAccessible::setActive(true);
   g_events.clear();
   (void)w.set_str(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_LABEL, "Agreed");
+  (void)w.set_str(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_KEY_SHORTCUTS, "Alt+A");
   w.set(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_CHECKED, NV_ARIA_TRI_STATE_FALSE);
   flush(host);
   QAccessible::installUpdateHandler(nullptr);
   QAccessible::installRootObjectHandler(nullptr);
   NV_CHECK(std::count(g_events.begin(), g_events.end(), QAccessible::NameChanged) == 1);
+  NV_CHECK(std::count(g_events.begin(), g_events.end(), QAccessible::AcceleratorChanged) == 1);
   NV_CHECK(std::count(g_events.begin(), g_events.end(), QAccessible::StateChanged) == 1);
   NV_CHECK(iface(kCheck)->text(QAccessible::Name) == "Agreed" && !iface(kCheck)->state().checked);
+  NV_CHECK(iface(kCheck)->text(QAccessible::Accelerator) == "Alt+A");
+  NV_CHECK(iface(kCheck)->actionInterface()->keyBindingsForAction(QAccessibleActionInterface::pressAction()) ==
+           QStringList{"Alt+A"});
+  (void)w.set_str(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_KEY_SHORTCUTS, "");
+  flush(host);
+  NV_CHECK(iface(kCheck)->text(QAccessible::Accelerator).isEmpty());
+  NV_CHECK(iface(kCheck)->actionInterface()->keyBindingsForAction(QAccessibleActionInterface::pressAction()).isEmpty());
 
   // --- Typography: inherited italic / family / underline / color; heading clamps to one line.
   auto* head = dynamic_cast<NvQtNodeWidget*>(widget.nativeWidgetForNodeId(kHeading));

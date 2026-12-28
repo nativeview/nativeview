@@ -171,6 +171,22 @@ final class _Collector {
         (liveVal != null && liveVal >= NvAriaLive.polite);
   }
 
+  bool _isEffectivePresentation(int index, int ar) {
+    if (ar < 0 || a11y == null) return false;
+    final a = a11y!;
+    if (a.optEnumValue(ar, AccessibilityTable.role) != NvAriaRole.presentation) return false;
+    if (!t.isSubtreeDisabled(index) && s.facts.focusableAt(index) != 0) return false;
+    return s.str(a, ar, AccessibilityTable.label).isEmpty &&
+        s.str(a, ar, AccessibilityTable.hint).isEmpty &&
+        s.str(a, ar, AccessibilityTable.keyShortcuts).isEmpty &&
+        a.optEnumValue(ar, AccessibilityTable.live) == null &&
+        a.optEnumValue(ar, AccessibilityTable.current) == null &&
+        !a.boolean(ar, AccessibilityTable.invalid) &&
+        !a.boolean(ar, AccessibilityTable.busy) &&
+        a.optEnumValue(ar, AccessibilityTable.hasPopup) == null &&
+        a.resource(ar, AccessibilityTable.relations) == 0;
+  }
+
   void _emit(int index, Rect rect, int ar, List<SemanticsNode> dest, Offset parentOrigin,
       bool parentIsList, bool inListItem,
       {List<SemanticsNode>? listChildren}) {
@@ -178,10 +194,11 @@ final class _Collector {
     if (skipNodeIds?.contains(id) ?? false) {
       return;
     }
-    final role = ar >= 0 ? a11y!.optEnumValue(ar, AccessibilityTable.role) : null;
-    if (role == NvAriaRole.presentation) {
+    final rawRole = ar >= 0 ? a11y!.optEnumValue(ar, AccessibilityTable.role) : null;
+    if (_isEffectivePresentation(index, ar)) {
       return;
     }
+    final role = rawRole == NvAriaRole.presentation ? null : rawRole;
     final tr = s.rowOf(text, index);
     final pressable = t.eventMask(index) & NvInteractionEventSet.press != 0;
     var isImage = role == NvAriaRole.image;
@@ -191,6 +208,10 @@ final class _Collector {
     if (label.isEmpty) label = a11yStr(AccessibilityTable.label);
     var value = a11yStr(AccessibilityTable.valueText);
     final hint = a11yStr(AccessibilityTable.hint);
+    final keyShortcuts = a11yStr(AccessibilityTable.keyShortcuts);
+    final effectiveHint = keyShortcuts.isEmpty
+        ? hint
+        : (hint.isEmpty ? 'Shortcut: $keyShortcuts' : '$hint, Shortcut: $keyShortcuts');
     for (final (painter, table) in boundPainters) {
       final row = s.rowOf(table, index);
       if (row < 0) continue;
@@ -215,7 +236,7 @@ final class _Collector {
           role == NvAriaRole.option ||
           role == NvAriaRole.list ||
           role == NvAriaRole.listItem;
-      if (!isInteractiveRole && value.isEmpty && hint.isEmpty && !_hasRichAriaState(ar)) {
+      if (!isInteractiveRole && value.isEmpty && effectiveHint.isEmpty && !_hasRichAriaState(ar)) {
         return;
       }
     }
@@ -232,7 +253,7 @@ final class _Collector {
         label = _computeChildAccessibleName(index, stopAtList: role == NvAriaRole.listItem);
       }
     }
-    if (label.isEmpty && value.isEmpty && hint.isEmpty && !pressable && ar < 0 && !isImage && !isTextField) {
+    if (label.isEmpty && value.isEmpty && effectiveHint.isEmpty && !pressable && ar < 0 && !isImage && !isTextField) {
       return;
     }
     live.add(id);
@@ -241,7 +262,7 @@ final class _Collector {
       ..isSemanticBoundary = true
       ..label = label
       ..value = value
-      ..hint = hint
+      ..hint = effectiveHint
       ..textDirection = TextDirection.ltr
       ..isButton = role == NvAriaRole.button || (pressable && !isTextField && role == null)
       ..isLink = role == NvAriaRole.link

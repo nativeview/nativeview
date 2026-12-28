@@ -241,8 +241,8 @@ struct NodeData : NodeGeometry {
   const bool focusable = !i.disabled && (i.focusable || i.tab_index.has_value() || i.captures_text_keys ||
       (i.events & (event_set_bit(NV_INTERACTION_EVENT_FOCUS) | event_set_bit(NV_INTERACTION_EVENT_BLUR))) != 0u);
   const auto& a = node.a11y;
-  const bool global_aria = a.present && (!a.label.empty() || !a.hint.empty() || a.live.has_value() ||
-      a.current.has_value() || a.invalid || a.busy || a.has_popup.has_value() || a.relations != 0u);
+  const bool global_aria = a.present && (!a.label.empty() || !a.hint.empty() || !a.key_shortcuts.empty() ||
+      a.live.has_value() || a.current.has_value() || a.invalid || a.busy || a.has_popup.has_value() || a.relations != 0u);
   return focusable || global_aria;
 }
 

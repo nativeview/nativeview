@@ -37,10 +37,15 @@ NS_ASSUME_NONNULL_BEGIN
 
 #if TARGET_OS_OSX
 @property (nonatomic, readonly) NSPopover *popover;
-/// When the OS began to close it (`steady_now_us`; `0`: it did not). `popoverDidClose:` comes only
-/// after the fade, about half a second later.
+/// When the OS began to close it (`steady_now_us`; `0`: it did not). `popoverWillClose:` fires
+/// immediately while `popoverDidClose:` arrives ~0.52s later after the fade completes.
 @property (nonatomic, readonly) uint64_t osCloseBeganUs;
+/// `YES` between `popoverWillClose:` and `popoverDidClose:` while the OS fade is in flight.
+@property (nonatomic, readonly) BOOL osClosing;
+/// `YES` once `popoverDidClose:` (or forced teardown) has finished closing the popover.
+@property (nonatomic, readonly) BOOL fadeFinished;
 - (nullable NSWindow *)popoverWindow;
+- (void)forceCloseForTeardown;
 #else
 @property (nonatomic, readonly) UIViewController *viewController;
 @property (nonatomic, strong, nullable) UIGestureRecognizer *pressRecognizer;
@@ -73,6 +78,11 @@ namespace nv::apple {
 class NativePopoverManager {
  public:
   static constexpr uint64_t kAnchorBounceSuppressUs = 150'000u;
+
+  NativePopoverManager() = default;
+  ~NativePopoverManager() { clear(); }
+  NativePopoverManager(const NativePopoverManager &) = delete;
+  NativePopoverManager &operator=(const NativePopoverManager &) = delete;
 
   void set_callbacks(NativePopoverCallbacks callbacks) { callbacks_ = std::move(callbacks); }
 
@@ -109,6 +119,10 @@ class NativePopoverManager {
 
   NativePopoverCallbacks callbacks_;
   std::vector<Entry> portals_;
+#if TARGET_OS_OSX
+  std::vector<NvAppleNativePopoverPortal *> fading_portals_;
+  void sweep_finished_fading();
+#endif
   std::unordered_map<uint32_t, uint64_t> recent_os_dismiss_us_;
 };
 

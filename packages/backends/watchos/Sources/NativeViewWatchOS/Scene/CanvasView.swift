@@ -204,7 +204,7 @@ struct NvSceneAccessibilityLayer: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(elem.label))
                 .accessibilityValue(Text(Self.accessibilityValueText(for: elem)))
-                .accessibilityHint(Text(elem.hint ?? ""))
+                .accessibilityHint(Text(Self.accessibilityHintText(for: elem)))
                 .accessibilityAddTraits(Self.traits(for: elem))
                 .accessibilityAction {
                     if elem.isInteractive { press(elem.id, at: CGPoint(x: elem.frame.midX, y: elem.frame.midY)) }
@@ -237,6 +237,12 @@ struct NvSceneAccessibilityLayer: View {
             parts.append("\(element.posInSet) of \(element.setSize)")
         }
         return parts.joined(separator: ", ")
+    }
+
+    internal static func accessibilityHintText(for element: NvSceneAccessibilityElement) -> String {
+        let hint = element.hint ?? ""
+        guard let ks = element.keyShortcuts, !ks.isEmpty else { return hint }
+        return hint.isEmpty ? "Shortcut: \(ks)" : "\(hint), Shortcut: \(ks)"
     }
 
     static func traits(for element: NvSceneAccessibilityElement) -> AccessibilityTraits {

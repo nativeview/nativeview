@@ -62,6 +62,8 @@ pub struct AccessKitTreeBridge {
     hidden_id_map: HashMap<String, NodeId>,
     /// Emitted `position: sticky` nodes tracked for O(1 + sticky_count) scroll updates.
     sticky_nodes: Vec<NodeId>,
+    /// Emitted nodes whose baked label depends on `aria-labelledby` (refreshed on incremental text edits).
+    baked_labelledby_nodes: Vec<NodeId>,
     /// Reusable traversal & scratch buffers.
     walk_stack: Vec<NodeId>,
     reachable_order: Vec<NodeId>,
@@ -95,6 +97,7 @@ impl AccessKitTreeBridge {
             visit_marks: Vec::new(), visit_epoch: MarkEpoch::ZERO,
             dirty_marks: Vec::new(), dirty_epoch: MarkEpoch::ZERO,
             id_map: HashMap::new(), hidden_id_map: HashMap::new(), sticky_nodes: Vec::new(),
+            baked_labelledby_nodes: Vec::new(),
             walk_stack: Vec::new(), reachable_order: Vec::new(), dirty_list: Vec::new(),
             child_buf: Vec::new(), visible_child_ids: Vec::new(), rel_buf: Vec::new(),
             inline_walk_stack: Vec::new(), inline_text_buf: String::new(),
@@ -105,78 +108,37 @@ impl AccessKitTreeBridge {
     }
 
     /// Returns `true` when assistive technology has activated the bridge.
-    #[inline]
-    pub fn is_active(&self) -> bool {
-        self.active
-    }
-
+    #[inline] pub fn is_active(&self) -> bool { self.active }
     /// Returns the current [`StoreEpoch`] stamped onto emitted AccessKit node IDs.
-    #[inline]
-    pub fn epoch(&self) -> StoreEpoch {
-        self.epoch
-    }
-
+    #[inline] pub fn epoch(&self) -> StoreEpoch { self.epoch }
     /// Number of nodes projected during the most recent `build_full_tree_update` / `sync_*` call.
-    #[inline]
-    pub fn last_sync_nodes_built(&self) -> usize {
-        self.last_sync_nodes_built
-    }
-
-    /// Marks the bridge active (called on `ActivationHandler::request_initial_tree` /
-    /// `WindowEvent::InitialTreeRequested`).
-    pub fn activate(&mut self) {
-        self.active = true;
-    }
+    #[inline] pub fn last_sync_nodes_built(&self) -> usize { self.last_sync_nodes_built }
+    /// Marks the bridge active (called on `InitialTreeRequested`).
+    pub fn activate(&mut self) { self.active = true; }
 
     /// Deactivates the bridge and releases cached tree state so future frames do zero work.
-    pub fn deactivate(&mut self) {
-        self.active = false;
-        self.has_full_tree = false;
-        self.node_hashes.clear();
-        self.live_ids.clear();
-        self.node_rects.clear();
-        self.id_map.clear(); self.hidden_id_map.clear();
-        self.sticky_nodes.clear();
-        self.last_focus_store = None;
-        self.last_focus_a11y = None;
-        self.last_sync_nodes_built = 0;
-    }
+    pub fn deactivate(&mut self) { self.active = false; self.reset_cache(); }
 
     /// Bumps [`StoreEpoch`] (e.g. on Tier-2 `DylibReload` or keyframe reset), invalidating all
     /// prior-epoch action IDs and scheduling a full tree rebuild on the next sync.
-    pub fn advance_epoch(&mut self) {
-        self.epoch = self.epoch.next();
+    pub fn advance_epoch(&mut self) { self.epoch = self.epoch.next(); self.reset_cache(); }
+
+    fn reset_cache(&mut self) {
         self.has_full_tree = false;
-        self.node_hashes.clear();
-        self.live_ids.clear();
-        self.node_rects.clear();
+        self.node_hashes.clear(); self.live_ids.clear(); self.node_rects.clear();
         self.id_map.clear(); self.hidden_id_map.clear();
-        self.sticky_nodes.clear();
-        self.last_focus_store = None;
-        self.last_focus_a11y = None;
-        self.last_sync_nodes_built = 0;
+        self.sticky_nodes.clear(); self.baked_labelledby_nodes.clear();
+        self.last_focus_store = None; self.last_focus_a11y = None; self.last_sync_nodes_built = 0;
     }
 
     /// Encodes `id` using this bridge's current [`StoreEpoch`].
-    #[inline]
-    pub fn encode_store_node_id(&self, id: NodeId) -> AccessKitNodeId {
-        encode_store_node_id(self.epoch, id)
-    }
-
+    #[inline] pub fn encode_store_node_id(&self, id: NodeId) -> AccessKitNodeId { encode_store_node_id(self.epoch, id) }
     /// Decodes a primary [`NodeId`] if it belongs to this bridge's current [`StoreEpoch`].
-    #[inline]
-    pub fn decode_store_node_id(&self, id: AccessKitNodeId) -> Option<NodeId> {
-        decode_store_node_id(id, self.epoch)
-    }
+    #[inline] pub fn decode_store_node_id(&self, id: AccessKitNodeId) -> Option<NodeId> { decode_store_node_id(id, self.epoch) }
 
     /// Translates an [`ActionRequest`] against this bridge's current [`StoreEpoch`].
     pub fn translate_action(&self, req: &ActionRequest) -> Option<ResolvedA11yAction> {
-        translate_action_request(
-            req,
-            self.epoch,
-            DEFAULT_SCROLL_STEP_ITEM,
-            DEFAULT_SCROLL_STEP_PAGE,
-        )
+        translate_action_request(req, self.epoch, DEFAULT_SCROLL_STEP_ITEM, DEFAULT_SCROLL_STEP_PAGE)
     }
 
     fn ensure_slot_len(&mut self, idx: usize) {
@@ -226,7 +188,7 @@ impl AccessKitTreeBridge {
     ) -> MarkEpoch {
         let mark = self.visit_epoch.bump(&mut self.visit_marks);
         self.id_map.clear(); self.hidden_id_map.clear();
-        self.sticky_nodes.clear();
+        self.sticky_nodes.clear(); self.baked_labelledby_nodes.clear();
         self.reachable_order.clear();
         self.walk_stack.clear();
         if store.is_live(NodeId::ROOT) && !is_node_excluded(store, geo, NodeId::ROOT) {
@@ -355,6 +317,9 @@ impl AccessKitTreeBridge {
         self.live_ids[idx] = id;
         self.node_hashes[idx] = built.hash;
         self.node_rects[idx] = resolve_a11y_rect(store, geo, id);
+        let tracked = self.baked_labelledby_nodes.iter().position(|&n| n == id);
+        if built.baked_labelledby && tracked.is_none() { self.baked_labelledby_nodes.push(id); }
+        else if !built.baked_labelledby && let Some(pos) = tracked { self.baked_labelledby_nodes.swap_remove(pos); }
         if changed {
             nodes.push((encode_store_node_id(self.epoch, id), built.node));
             if let Some((run_id, run_node)) = built.text_run {
@@ -397,37 +362,17 @@ impl AccessKitTreeBridge {
     }
 
     /// O(1) targeted scroll-container sync (plus tracked sticky headers, if any).
-    pub fn sync_scroll_node(
-        &mut self,
-        store: &NodeStore,
-        geo: &dyn A11yGeometryProvider,
-        window_title: &str,
-        scroll_node: NodeId,
-    ) -> Option<TreeUpdate> {
+    pub fn sync_scroll_node(&mut self, store: &NodeStore, geo: &dyn A11yGeometryProvider, window_title: &str, scroll_node: NodeId) -> Option<TreeUpdate> {
         self.sync_dirty_nodes(store, geo, window_title, &[scroll_node])
     }
 
     /// O(1) targeted `TextInput` value/caret/selection sync.
-    pub fn sync_text_input_node(
-        &mut self,
-        store: &NodeStore,
-        geo: &dyn A11yGeometryProvider,
-        window_title: &str,
-        input_node: NodeId,
-    ) -> Option<TreeUpdate> {
+    pub fn sync_text_input_node(&mut self, store: &NodeStore, geo: &dyn A11yGeometryProvider, window_title: &str, input_node: NodeId) -> Option<TreeUpdate> {
         self.sync_dirty_nodes(store, geo, window_title, &[input_node])
     }
 
-    /// Computes a minimal incremental [`TreeUpdate`] for `changes` (or `None` when nothing changed
-    /// or the bridge is inactive).
-    pub fn sync_changes(
-        &mut self,
-        store: &NodeStore,
-        changes: &ChangeSet,
-        geo: &dyn A11yGeometryProvider,
-        window_title: &str,
-        force_geometry_or_scroll: bool,
-    ) -> Option<TreeUpdate> {
+    /// Computes a minimal incremental [`TreeUpdate`] for `changes` (or `None` when nothing changed).
+    pub fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet, geo: &dyn A11yGeometryProvider, window_title: &str, force_geometry_or_scroll: bool) -> Option<TreeUpdate> {
         self.sync_changes_with_dirty(store, changes, geo, window_title, &[], force_geometry_or_scroll)
     }
 
@@ -589,6 +534,13 @@ impl AccessKitTreeBridge {
                 || is_node_display_contents_any(store, geo, id) { return None; }
         }
 
+        // Refresh nodes whose baked `aria-labelledby` label may reference a modified target.
+        if !self.baked_labelledby_nodes.is_empty() && !self.dirty_list.is_empty() {
+            for i in 0..self.baked_labelledby_nodes.len() {
+                let nid = self.baked_labelledby_nodes[i];
+                if self.is_tracked_live(nid) { self.push_dirty_unique(nid, mark); }
+            }
+        }
         let mut nodes: Vec<(AccessKitNodeId, Node)> = Vec::new();
         for i in 0..self.dirty_list.len() {
             let id = self.dirty_list[i];

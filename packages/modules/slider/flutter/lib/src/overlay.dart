@@ -155,20 +155,13 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
     final cw = math.max(0.0, (vertical ? thickness : defLen) - insetX);
     final ch = math.max(0.0, (vertical ? defLen : thickness) - insetY);
     final thumbW = math.max(0.0, NvSliderPolicy.sliderThumbDiameterPx.toDouble() - insetX);
-    final thumbH = math.max(0.0, NvSliderPolicy.sliderThumbDiameterPx.toDouble() - insetY);
     var iw = cw;
-    var ih = ch;
+    final ih = ch;
     if (!vertical) {
       if (input.availWidthKind == nvAvailSpaceDefinite) {
         iw = math.min(cw, NvLeafMeasureInput.clampNonNeg(input.availWidth));
       } else if (input.availWidthKind == nvAvailSpaceMinContent) {
         iw = thumbW;
-      }
-    } else {
-      if (input.availHeightKind == nvAvailSpaceDefinite) {
-        ih = math.min(ch, NvLeafMeasureInput.clampNonNeg(input.availHeight));
-      } else if (input.availHeightKind == nvAvailSpaceMinContent) {
-        ih = thumbH;
       }
     }
     return Size(

@@ -65,6 +65,7 @@ pub(crate) struct BuiltA11yNode {
     pub node: Node,
     pub text_run: Option<(AccessKitNodeId, Node)>,
     pub hash: A11yNodeHash,
+    pub baked_labelledby: bool,
 }
 
 /// Projects `id` into an [`accesskit::Node`] (plus optional synthetic `Role::TextRun` child for
@@ -298,14 +299,8 @@ pub(crate) fn build_a11y_node(
         }
         match a11y.autocomplete() {
             None | Some(AriaAutoComplete::None) => {}
-            Some(AriaAutoComplete::Inline) => {
-                node.set_auto_complete(AutoComplete::Inline);
-                h.write(&[17, 1]);
-            }
-            Some(AriaAutoComplete::List) => {
-                node.set_auto_complete(AutoComplete::List);
-                h.write(&[17, 2]);
-            }
+            Some(AriaAutoComplete::Inline) => { node.set_auto_complete(AutoComplete::Inline); h.write(&[17, 1]); }
+            Some(AriaAutoComplete::List) => { node.set_auto_complete(AutoComplete::List); h.write(&[17, 2]); }
         }
         if let Some(hp) = a11y.has_popup().and_then(|v| match v {
             AriaHasPopup::None => None,
@@ -332,42 +327,19 @@ pub(crate) fn build_a11y_node(
         }
         match a11y.checked().or_else(|| a11y.pressed()) {
             None => {}
-            Some(AriaTriState::False) => {
-                node.set_toggled(Toggled::False);
-                h.write(&[18, 0]);
-            }
-            Some(AriaTriState::True) => {
-                node.set_toggled(Toggled::True);
-                h.write(&[18, 1]);
-            }
-            Some(AriaTriState::Mixed) => {
-                node.set_toggled(Toggled::Mixed);
-                h.write(&[18, 2]);
-            }
+            Some(AriaTriState::False) => { node.set_toggled(Toggled::False); h.write(&[18, 0]); }
+            Some(AriaTriState::True) => { node.set_toggled(Toggled::True); h.write(&[18, 1]); }
+            Some(AriaTriState::Mixed) => { node.set_toggled(Toggled::Mixed); h.write(&[18, 2]); }
         }
         match a11y.selected() {
             None => {}
-            Some(AriaTriState::False) => {
-                node.set_selected(false);
-                h.write(&[19, 0]);
-            }
-            Some(AriaTriState::True | AriaTriState::Mixed) => {
-                node.set_selected(true);
-                h.write(&[19, 1]);
-            }
+            Some(AriaTriState::False) => { node.set_selected(false); h.write(&[19, 0]); }
+            Some(AriaTriState::True | AriaTriState::Mixed) => { node.set_selected(true); h.write(&[19, 1]); }
         }
         match a11y.expanded() {
             None => {}
-            Some(AriaTriState::False) => {
-                node.set_expanded(false);
-                node.add_action(Action::Expand);
-                h.write(&[20, 0]);
-            }
-            Some(AriaTriState::True | AriaTriState::Mixed) => {
-                node.set_expanded(true);
-                node.add_action(Action::Collapse);
-                h.write(&[20, 1]);
-            }
+            Some(AriaTriState::False) => { node.set_expanded(false); node.add_action(Action::Expand); h.write(&[20, 0]); }
+            Some(AriaTriState::True | AriaTriState::Mixed) => { node.set_expanded(true); node.add_action(Action::Collapse); h.write(&[20, 1]); }
         }
         if let Some(raw_v) = a11y.value_now()
             && raw_v.is_finite()
@@ -419,9 +391,24 @@ pub(crate) fn build_a11y_node(
                     h.write(&[25]);
                     for r in rel_scratch.iter() { hash_u64(&mut h, r.0); }
                 }
-                if explicit_label.is_none()
-                    && let Some(txt) = collect_hidden_idrefs_text_into(store, labelled_by, hidden_id_map, inline_stack, inline_text_buf)
-                { node.set_label(txt); hash_str(&mut h, 30, txt); has_hidden_labelled_by = true; }
+                if collect_hidden_idrefs_text_into(store, labelled_by, hidden_id_map, inline_stack, inline_text_buf).is_some() {
+                    // W3C AccName 1.2 §2B: `aria-labelledby` takes precedence over `aria-label`
+                    // whenever any referenced target is hidden (falling back to `explicit_label`
+                    // only if the computed `aria-labelledby` text is empty).
+                    inline_text_buf.clear();
+                    nativeview_engine::semantics::compute_accessible_name_into(
+                        store,
+                        &nativeview_engine::semantics::StaticSemanticOracle,
+                        id,
+                        semantic_scratch,
+                        inline_text_buf,
+                    );
+                    if !inline_text_buf.is_empty() {
+                        node.set_label(inline_text_buf.as_str());
+                        hash_str(&mut h, 30, inline_text_buf.as_str());
+                        has_hidden_labelled_by = true;
+                    }
+                }
             }
             let described_by = rel.described_by();
             if !described_by.is_empty() {
@@ -466,8 +453,8 @@ pub(crate) fn build_a11y_node(
 
     // Platform adapters name a `Role::Label` by its value (`label_comes_from_value`): an explicit
     // label of a text node (`aria-label`, e.g. a rolling number whose glyphs are hidden) is that value.
-    let label_is_value = role == Role::Label && explicit_label.is_some() && id != NodeId::ROOT;
-    if let Some(lbl) = explicit_label {
+    let label_is_value = role == Role::Label && !has_hidden_labelled_by && explicit_label.is_some() && id != NodeId::ROOT;
+    if !has_hidden_labelled_by && let Some(lbl) = explicit_label {
         if label_is_value { node.set_value(lbl) } else { node.set_label(lbl) }
         hash_str(&mut h, 30, lbl);
     }
@@ -633,5 +620,6 @@ pub(crate) fn build_a11y_node(
         node,
         text_run,
         hash: A11yNodeHash::new(h.finish()),
+        baked_labelledby: has_hidden_labelled_by,
     }
 }

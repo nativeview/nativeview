@@ -6,6 +6,7 @@ extension NvRuntimeTables {
         public let level: Int
         public let label: String?
         public let hint: String?
+        public let keyShortcuts: String?
         public let value: String?
         public let hidden: Bool
         public let required: Bool
@@ -62,6 +63,7 @@ extension NvRuntimeTables {
             level: Int(accessibility.u32(r, NvTables.Accessibility.level) ?? 0),
             label: string(accessibility, i, NvTables.Accessibility.label),
             hint: string(accessibility, i, NvTables.Accessibility.hint),
+            keyShortcuts: string(accessibility, i, NvTables.Accessibility.keyShortcuts),
             value: string(accessibility, i, NvTables.Accessibility.valueText),
             hidden: accessibility.bool(r, NvTables.Accessibility.hidden) == true,
             required: accessibility.bool(r, NvTables.Accessibility.required) == true,

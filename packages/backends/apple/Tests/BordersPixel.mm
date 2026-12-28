@@ -227,6 +227,53 @@ void test_dotted_border_gaps_and_border_shape_per_side() {
     check(botMid.b > 220 && botMid.r < 30 && botMid.g < 30, "border_shape bottom blue");
     check(cornerOut.r > 235 && cornerOut.g > 235 && cornerOut.b > 235, "border_shape corner clipped");
   }
+
+  // border_shape + clip-path + clips_children + uniform border: border renders at border box
+  // (clipped by clip-path), while an overflowing child is clipped to the padding shape (border inset).
+  NSView *root3 = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+  root3.wantsLayer = YES;
+  root3.layer.backgroundColor = [NSColor whiteColor].CGColor;
+  NSView *both = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(10, 10, 80, 80)];
+  both.wantsLayer = YES;
+  [root3 addSubview:both];
+  NSView *child = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 80, 80)];
+  child.wantsLayer = YES;
+  child.layer.backgroundColor = [NSColor colorWithRed:0.0 green:1.0 blue:0.0 alpha:1.0].CGColor;
+  [both addSubview:child];
+
+  // clip-path: rectangle inset 10px on left/right (so x < 10 and x > 70 in box coords are clipped).
+  const auto clipBytes = make_rect_shape(10.0f, 0.0f, 70.0f, 80.0f);
+
+  nv::apple::NodeStyle st3{};
+  st3.visible = true;
+  st3.opacity = 1.0f;
+  st3.clips_children = true;
+  st3.background_rgba = 0xFFE6E6E6u;
+  st3.border_width = 8.0f;
+  st3.border_rgba = 0xFF0000FFu;
+  st3.border_shape_bytes = shapeBytes;
+  st3.clip_path_bytes = clipBytes;
+  st3.resolved_borders = nv::host::resolve_box_borders(8.0f, 0xFF0000FFu, NV_BORDER_STYLE_SOLID, nullptr, false);
+  nv::apple::apply_common_layer_style(both.layer, st3, CGSizeMake(80, 80), false);
+  nv::apple::sync_outline_layer_host(both.layer);
+
+  bgra.clear();
+  const bool ok3 = nv::apple::capture_view_to_bgra(root3, 100, 100, 1.0f, bgra, pw, ph, &err);
+  check(ok3, "capture border_shape + clip-path padding clip view");
+  if (ok3) {
+    // Top border band at box x=40 (root x=50), box y=3 (root y=13): MUST show red border, NOT green child!
+    const Px topBorder = sample(bgra, pw, 50, 13);
+    // Padding interior at box x=40 (root x=50), box y=40 (root y=50): MUST show green child!
+    const Px interior = sample(bgra, pw, 50, 50);
+    // Outside clip-path (box x=4 -> root x=14, box y=40 -> root y=50): MUST be white background!
+    const Px outsideClip = sample(bgra, pw, 14, 50);
+    check(topBorder.r > 200 && topBorder.g < 40 && topBorder.b < 40,
+          "border_shape + clip-path: child clipped to padding shape so red border stays visible");
+    check(interior.g > 200 && interior.r < 40 && interior.b < 40,
+          "border_shape + clip-path: child renders inside padding shape");
+    check(outsideClip.r > 235 && outsideClip.g > 235 && outsideClip.b > 235,
+          "border_shape + clip-path: border & child clipped by clip-path");
+  }
 }
 
 void test_blend_mode_recycle_and_superview_ci_filters() {
@@ -572,6 +619,93 @@ void test_svg_clip_path_nonzero_vs_evenodd_pixels_and_hit_test() {
   }
 }
 
+std::vector<uint8_t> make_linear_alpha_mask(float angle_deg, uint32_t top_rgba, uint32_t bot_rgba) {
+  const uint32_t words[7] = {
+      NV_MASK_IMAGE_TAG_LINEAR | (NV_MASK_MODE_ALPHA << 8u),
+      std::bit_cast<uint32_t>(angle_deg),
+      2u,
+      std::bit_cast<uint32_t>(0.0f), top_rgba,
+      std::bit_cast<uint32_t>(1.0f), bot_rgba,
+  };
+  std::vector<uint8_t> out(sizeof(words));
+  std::memcpy(out.data(), words, sizeof(words));
+  return out;
+}
+
+void test_paint_as_sibling_first_frame_mask_orientation_and_per_side_border_clip() {
+  // 1. First frame: `border_shape` + `clips_children` (`paintAsSibling`) + vertical linear
+  //    `mask_image` (opaque top -> transparent bottom at 180deg) must NOT Y-invert.
+  NSView *root = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+  root.wantsLayer = YES;
+  root.layer.backgroundColor = [NSColor whiteColor].CGColor;
+  NSView *box = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(10, 10, 80, 80)];
+  box.wantsLayer = YES;
+  [root addSubview:box];
+
+  const auto rectShape = make_rect_shape(0.0f, 0.0f, 80.0f, 80.0f);
+  const auto linearMask = make_linear_alpha_mask(180.0f, 0xFF000000u, 0x00000000u);
+  nv::apple::NodeStyle st{};
+  st.visible = true;
+  st.opacity = 1.0f;
+  st.clips_children = true;
+  st.background_rgba = 0xFF0000FFu;  // red fill
+  st.border_shape_bytes = rectShape;
+  st.mask_image_bytes = linearMask;
+  nv::apple::apply_common_layer_style(box.layer, st, CGSizeMake(80, 80), false);
+
+  std::vector<uint8_t> bgra;
+  uint32_t pw = 0, ph = 0;
+  std::string err;
+  const bool ok = nv::apple::capture_view_to_bgra(root, 100, 100, 1.0f, bgra, pw, ph, &err);
+  check(ok, "capture paintAsSibling first-frame linear mask_image");
+  if (ok) {
+    const Px topPx = sample(bgra, pw, 50, 16);  // near top: opaque mask -> strong red
+    const Px botPx = sample(bgra, pw, 50, 84);  // near bottom: transparent mask -> white
+    check(topPx.r > 200 && topPx.g < 60 && topPx.b < 60,
+          "first-frame paintAsSibling linear mask keeps top opaque (no Y-inversion)");
+    check(botPx.r > 210 && botPx.g > 210 && botPx.b > 210,
+          "first-frame paintAsSibling linear mask fades bottom transparent");
+  }
+
+  // 2. `border_shape` + `clips_children` + non-uniform per-side borders (top red 8px, bottom blue 8px):
+  //    a full-bleed green child must be clipped to the per-side padding box and never paint over borders.
+  NSView *root2 = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+  root2.wantsLayer = YES;
+  root2.layer.backgroundColor = [NSColor whiteColor].CGColor;
+  NSView *shaped = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(10, 10, 80, 80)];
+  shaped.wantsLayer = YES;
+  [root2 addSubview:shaped];
+  NSView *child = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 80, 80)];
+  child.wantsLayer = YES;
+  child.layer.backgroundColor = [NSColor colorWithSRGBRed:0.0 green:1.0 blue:0.0 alpha:1.0].CGColor;
+  [shaped addSubview:child];
+
+  nv::apple::NodeStyle ps{};
+  ps.visible = true;
+  ps.opacity = 1.0f;
+  ps.clips_children = true;
+  ps.background_rgba = 0xFFFFFFFFu;
+  ps.border_shape_bytes = rectShape;
+  ps.resolved_borders.sides[0] = nv::host::ResolvedSideBorder{8.0f, 0xFF0000FFu, NV_BORDER_STYLE_SOLID};  // top red
+  ps.resolved_borders.sides[2] = nv::host::ResolvedSideBorder{8.0f, 0xFFFF0000u, NV_BORDER_STYLE_SOLID};  // bottom blue
+  nv::apple::apply_common_layer_style(shaped.layer, ps, CGSizeMake(80, 80), false);
+
+  bgra.clear();
+  const bool ok2 = nv::apple::capture_view_to_bgra(root2, 100, 100, 1.0f, bgra, pw, ph, &err);
+  check(ok2, "capture border_shape per-side border padding clip");
+  if (ok2) {
+    const Px topBorder = sample(bgra, pw, 50, 14);   // y=4 inside box -> red top border
+    const Px midChild = sample(bgra, pw, 50, 50);    // y=40 inside box -> green child
+    const Px botBorder = sample(bgra, pw, 50, 86);   // y=76 inside box -> blue bottom border
+    check(topBorder.r > 220 && topBorder.g < 30 && topBorder.b < 30,
+          "border_shape per-side top border stays visible above full-bleed child");
+    check(midChild.g > 220 && midChild.r < 30 && midChild.b < 30,
+          "border_shape per-side interior renders full-bleed child");
+    check(botBorder.b > 220 && botBorder.r < 30 && botBorder.g < 30,
+          "border_shape per-side bottom border stays visible above full-bleed child");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -585,6 +719,7 @@ int main() {
     test_scalar_continuous_shadows_cutout_mask_and_custom_dash();
     test_unflipped_inset_shadow_and_dynamic_mask_host();
     test_svg_clip_path_nonzero_vs_evenodd_pixels_and_hit_test();
+    test_paint_as_sibling_first_frame_mask_orientation_and_per_side_border_clip();
   }
   if (g_failures == 0) {
     std::printf("nv_apple_borders_pixel_test: all checks passed\n");

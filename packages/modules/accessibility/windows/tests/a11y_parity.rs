@@ -605,3 +605,101 @@ fn windows_bridge_list_item_set_position_excludes_box_kind_none_items() {
     assert_eq!((find(&upd2, &mirror, b).unwrap().position_in_set(), find(&upd2, &mirror, b).unwrap().size_of_set()), (Some(1), Some(3)));
     assert_eq!((find(&upd2, &mirror, c).unwrap().position_in_set(), find(&upd2, &mirror, c).unwrap().size_of_set()), (Some(2), Some(3)));
 }
+
+#[test]
+fn windows_bridge_projects_key_shortcuts_and_computed_accessible_names() {
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+    let (vis_lbl, hid_lbl, mixed_btn, child_btn, rel_id) = {
+        let mut tx = store.tx();
+        let vis_lbl = tx.create();
+        tx.edit::<DebugId>(vis_lbl).id("vis-lbl");
+        tx.edit::<TextContent>(vis_lbl).text("Export");
+
+        let hid_lbl = tx.create();
+        tx.edit::<DebugId>(hid_lbl).id("hid-lbl");
+        tx.edit::<Accessibility>(hid_lbl).hidden(true);
+        tx.edit::<TextContent>(hid_lbl).text("report");
+
+        let mixed_btn = tx.create();
+        tx.edit::<Accessibility>(mixed_btn)
+            .role(Some(AriaRole::Button))
+            .label("Fallback label overridden by labelledby")
+            .key_shortcuts("Control+Shift+E")
+            .relations(Some(&AriaRelations {
+                labelled_by: "vis-lbl hid-lbl".into(),
+                ..AriaRelations::default()
+            }));
+
+        let child_btn = tx.create();
+        tx.edit::<Accessibility>(child_btn)
+            .role(Some(AriaRole::Button))
+            .key_shortcuts("Control+S");
+        let btn_txt = tx.create();
+        tx.edit::<TextContent>(btn_txt).text("Save draft");
+        let btn_icon = tx.create();
+        tx.edit::<Accessibility>(btn_icon).hidden(true);
+        tx.edit::<TextContent>(btn_icon).text("icon");
+        tx.set_children(child_btn, &[btn_txt, btn_icon]);
+
+        tx.set_children(NodeId::ROOT, &[vis_lbl, hid_lbl, mixed_btn, child_btn]);
+        tx.commit_into(&mut changes);
+        let rel_id = store
+            .try_row::<Accessibility>(mixed_btn)
+            .map_or(ResourceId::NONE, |a| a.relations());
+        (vis_lbl, hid_lbl, mixed_btn, child_btn, rel_id)
+    };
+    let _ = (vis_lbl, hid_lbl);
+
+    let resources = MapResources::from_store(&store, &[(rel_id, AriaRelations::KIND.0)]);
+    let pub1 = PublishedScene::build(&store, &changes, 1, 1, vec![]);
+    let view1 = pub1.view(&store);
+
+    let mut mirror = WinA11yBridge::new();
+    mirror.activate();
+    // SAFETY: `view1` borrows live local slices for this call.
+    let upd1 = unsafe { mirror.sync_scene(&view1, &resources, 0, 1.0, "AccNameTest") }
+        .expect("initial tree update");
+
+    let mixed_ak = mirror.encode_store_node_id(mixed_btn);
+    let child_ak = mirror.encode_store_node_id(child_btn);
+    let mixed_node = upd1.nodes.iter().find(|(id, _)| *id == mixed_ak).map(|(_, n)| n).unwrap();
+    assert_eq!(mixed_node.keyboard_shortcut(), Some("Control+Shift+E"));
+    assert_eq!(mixed_node.label(), Some("Export report"));
+
+    let child_node = upd1.nodes.iter().find(|(id, _)| *id == child_ak).map(|(_, n)| n).unwrap();
+    assert_eq!(child_node.keyboard_shortcut(), Some("Control+S"));
+    assert_eq!(child_node.label(), Some("Save draft"));
+
+    // Clearing key_shortcuts on frame 2 clears keyboard_shortcut() in incremental update.
+    changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Accessibility>(child_btn).key_shortcuts("");
+        tx.commit_into(&mut changes);
+    }
+    let pub2 = PublishedScene::build(&store, &changes, 2, 1, vec![]);
+    let view2 = pub2.view(&store);
+    // SAFETY: `view2` borrows live local slices for this call.
+    let upd2 = unsafe { mirror.sync_scene(&view2, &resources, 0, 1.0, "AccNameTest") }
+        .expect("incremental key_shortcuts clear");
+    let child_node2 = upd2.nodes.iter().find(|(id, _)| *id == child_ak).map(|(_, n)| n).unwrap();
+    assert_eq!(child_node2.keyboard_shortcut(), None);
+
+    // Frame 3: incremental edit on visible target `vis-lbl` (without resizing) refreshes
+    // `mixed_btn`'s baked `aria-labelledby` label (`"Export report"` -> `"Share report"`).
+    changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<TextContent>(vis_lbl).text("Share");
+        tx.commit_into(&mut changes);
+    }
+    let pub3 = PublishedScene::build(&store, &changes, 3, 1, vec![]);
+    let view3 = pub3.view(&store);
+    // SAFETY: `view3` borrows live local slices for this call.
+    let upd3 = unsafe { mirror.sync_scene(&view3, &resources, 0, 1.0, "AccNameTest") }
+        .expect("incremental visible aria-labelledby target update");
+    let mixed_node3 = upd3.nodes.iter().find(|(id, _)| *id == mixed_ak).map(|(_, n)| n).unwrap();
+    assert_eq!(mixed_node3.label(), Some("Share report"));
+}

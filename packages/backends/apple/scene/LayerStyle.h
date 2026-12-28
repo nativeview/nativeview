@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/support.h>
+#include <array>
 
 // The applied values are also the source of truth on geometry-only updates.
 @interface NvAppliedLayerStyle : NSObject <CALayerDelegate> {
@@ -51,6 +52,8 @@ NvAppliedLayerStyle *applied_layer_style(CALayer *layer);
 CALayer *sibling_host(CALayer *layer);
 void apply_box_paint(CALayer *layer, NvAppliedLayerStyle *state, bool gradient_changed);
 void sync_box_paint_host(CALayer *layer);
+void apply_box_shape_mask_insets(CALayer *layer, std::span<const uint8_t> bytes, bool clips_children,
+                                 std::array<float, 4> side_insets, CGSize box);
 void clear_layer_masks(CALayer *layer);
 void reset_layer_filters_for_recycle(CALayer *layer);
 void rehide_uikit_ci_originals(CALayer *layer);

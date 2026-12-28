@@ -172,4 +172,46 @@ class NvSystemBarsTest {
 
         surface.destroy()
     }
+
+    @Test
+    fun pureWhiteLightRootAndReapplyAfterWrapperReattachSyncSystemBarsAndGutter() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val backend = FakeSurfaceBackend()
+        val surface = NvAndroidViewSurface(activity, 1, backend)
+        val wrapper = NvSystemBars.wrapWithSystemBarInsets(activity, surface)
+        activity.setContentView(wrapper)
+
+        fun rootBgScene(frameId: Long, scheme: Int, r: Int, g: Int, b: Int): TestScene {
+            val s = TestScene(frameId = frameId).colorScheme(scheme)
+                .node(1, 0, 0f, 0f, 400f, 800f)
+            val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            s.set(vis, 1, NvTables.Visual.BACKGROUND, abgr(r, g, b))
+                .set(vis, 1, NvTables.Visual.OPACITY, 1f)
+            return s
+        }
+
+        // Pure white (#FFFFFFFF == -1) must not collide with any UNSET sentinel when toggling or reapplying.
+        backend.nextScene = rootBgScene(1L, NvRuntimeAbi.COLOR_SCHEME_DARK, 10, 12, 16)
+        assertTrue(surface.render())
+        assertEquals(Color.rgb(10, 12, 16), (wrapper.background as? ColorDrawable)?.color)
+
+        backend.nextScene = rootBgScene(2L, NvRuntimeAbi.COLOR_SCHEME_LIGHT, 255, 255, 255)
+        assertTrue(surface.render())
+        assertEquals(Color.WHITE, (wrapper.background as? ColorDrawable)?.color)
+        val lightMask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        val wic = surface.windowInsetsController ?: activity.window.insetsController
+        assertEquals(lightMask, wic!!.systemBarsAppearance and lightMask)
+
+        // Detach and reparent into a fresh SafeAreaHostLayout: onAttachedToWindow -> reapplySystemBars
+        // must repaint the new wrapper with Color.WHITE even though the color value did not change.
+        wrapper.removeView(surface)
+        val freshWrapper = NvSystemBars.wrapWithSystemBarInsets(activity, surface)
+        activity.setContentView(freshWrapper)
+        assertEquals(Color.WHITE, (freshWrapper.background as? ColorDrawable)?.color)
+        assertEquals(lightMask, wic.systemBarsAppearance and lightMask)
+
+        surface.destroy()
+    }
 }

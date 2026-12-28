@@ -88,6 +88,7 @@ struct NodeSemantics {
   /// Logical text of a text node (never its painted `text-overflow` cut): a text view's value.
   std::string text;
   std::string hint;
+  std::string key_shortcuts;
   std::string value;
   bool has_explicit_value{false};
   std::optional<float> value_now;

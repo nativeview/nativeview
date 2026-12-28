@@ -395,6 +395,7 @@ void sync_box_paint_host(CALayer *layer) {
   NvAppliedLayerStyle *state = applied_layer_style(layer);
   if (state == nil || state->paintHostLayer == nil) return;
   CALayer *paint = state->paintHostLayer;
+  const BOOL flippedBefore = paint.contentsAreFlipped;
   CALayer *host = state->paintAsSibling ? sibling_host(layer) : nil;
   if (host != nil) {
     if (paint.superlayer != host) {
@@ -404,6 +405,11 @@ void sync_box_paint_host(CALayer *layer) {
     }
     mirror_layer_geometry(paint, layer);
     sync_y_down_geometry(paint, host);
+    if (paint.contentsAreFlipped != flippedBefore && (!state->clipPathBytes.empty() || !state->maskImageBytes.empty())) {
+      clear_layer_masks(paint);
+      apply_clip_path_mask(paint, state->clipPathBytes, state->box);
+      apply_mask_image_mask(paint, state->maskImageBytes, state->box);
+    }
 #if TARGET_OS_OSX
     state->paintOwner = layer;
     if (paint.delegate != state) paint.delegate = state;
@@ -487,11 +493,13 @@ void apply_box_paint(CALayer *layer, NvAppliedLayerStyle *state, bool gradient_c
     CGColorRelease(col);
     return;
   }
-  if (state->paintAsSibling) {
+  sync_box_paint_host(layer);
+  if (state->paintAsSibling && state->paintHostLayer != nil) {
     apply_clip_path_mask(state->paintHostLayer, state->clipPathBytes, state->box);
     apply_mask_image_mask(state->paintHostLayer, state->maskImageBytes, state->box);
+  } else if (state->paintHostLayer != nil) {
+    clear_layer_masks(state->paintHostLayer);
   }
-  sync_box_paint_host(layer);
 }
 
 void sync_box_paint(CALayer *layer, CGSize box) {

@@ -16,6 +16,7 @@ public struct NvSliderDescriptor: Identifiable, Equatable, Sendable {
     public let frame: CGRect
     public let visibleClip: CGRect?
     public let model: NvSliderModel
+    public let isRtl: Bool
     public let coreDisabled: Bool
     public let isDisabled: Bool
     public let normalizedRange: ClosedRange<Double>
@@ -35,6 +36,7 @@ public struct NvSliderDescriptor: Identifiable, Equatable, Sendable {
         frame: CGRect,
         visibleClip: CGRect?,
         model: NvSliderModel,
+        isRtl: Bool = false,
         coreDisabled: Bool,
         background: NvColor? = nil,
         borderColor: NvColor? = nil,
@@ -50,6 +52,7 @@ public struct NvSliderDescriptor: Identifiable, Equatable, Sendable {
         self.frame = frame
         self.visibleClip = visibleClip
         self.model = model
+        self.isRtl = isRtl
         self.coreDisabled = coreDisabled
         self.isDisabled = model.disabled || coreDisabled
         let (lo, hi) = model.normalizedBounds
@@ -230,7 +233,11 @@ internal struct NvSwiftUISliderView: View {
                     .rotationEffect(.degrees(-90))
                     .frame(width: frame.width, height: frame.height)
             )
-            : AnyView(nativeSlider.frame(width: frame.width, height: frame.height))
+            : AnyView(
+                nativeSlider
+                    .environment(\.layoutDirection, descriptor.isRtl ? .rightToLeft : .leftToRight)
+                    .frame(width: frame.width, height: frame.height)
+            )
 
         let styled = oriented
             .tint(resolvedTint)
@@ -341,15 +348,11 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         let cw = max(0, (vertical ? thickness : defLen) - insetX)
         let ch = max(0, (vertical ? defLen : thickness) - insetY)
         let thumbW = max(0, CGFloat(NvSliderModel.thumbDiameterPx) - insetX)
-        let thumbH = max(0, CGFloat(NvSliderModel.thumbDiameterPx) - insetY)
         var iw = cw
-        var ih = ch
+        let ih = ch
         if !vertical {
             if UInt32(input.avail_width_kind) == nvAvailSpaceDefinite { iw = min(cw, NvLeafMeasureInput.clampNonNeg(input.avail_width)) }
             else if UInt32(input.avail_width_kind) == nvAvailSpaceMinContent { iw = thumbW }
-        } else {
-            if UInt32(input.avail_height_kind) == nvAvailSpaceDefinite { ih = min(ch, NvLeafMeasureInput.clampNonNeg(input.avail_height)) }
-            else if UInt32(input.avail_height_kind) == nvAvailSpaceMinContent { ih = thumbH }
         }
         let outW = input.known_width.isFinite ? NvLeafMeasureInput.clampNonNeg(input.known_width) : iw
         let outH = input.known_height.isFinite ? NvLeafMeasureInput.clampNonNeg(input.known_height) : ih
@@ -384,6 +387,7 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             frame: borderBox,
             visibleClip: visibleClip,
             model: model,
+            isRtl: tables.effectiveIsRtl(nodeIndex),
             coreDisabled: tables.isSubtreeDisabled(nodeIndex),
             background: tables.background(nodeIndex),
             borderColor: tables.borderColor(nodeIndex),

@@ -17,6 +17,7 @@ public struct NvSceneAccessibilityElement: Identifiable, Equatable, Sendable {
     public let label: String
     public let value: String?
     public let hint: String?
+    public let keyShortcuts: String?
     public let role: NvAccessibilityRole
     public let isInteractive: Bool
     public let isSecure: Bool
@@ -37,9 +38,10 @@ public struct NvSceneAccessibilityElement: Identifiable, Equatable, Sendable {
         isInteractive: Bool, isSecure: Bool, current: NvAriaCurrent?, isSelected: Bool, isRequired: Bool,
         checked: NvAriaTriState? = nil, expanded: NvAriaTriState? = nil, live: NvAriaLive? = nil,
         valueNow: Float? = nil, valueMin: Float? = nil, valueMax: Float? = nil,
-        posInSet: Int = 0, setSize: Int = 0
+        posInSet: Int = 0, setSize: Int = 0, keyShortcuts: String? = nil
     ) {
         self.id = id; self.frame = frame; self.label = label; self.value = value; self.hint = hint
+        self.keyShortcuts = keyShortcuts
         self.role = role; self.isInteractive = isInteractive; self.isSecure = isSecure
         self.current = current; self.isSelected = isSelected; self.isRequired = isRequired
         self.checked = checked; self.expanded = expanded; self.live = live

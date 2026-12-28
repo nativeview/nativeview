@@ -84,6 +84,11 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
   BOOL _presented;
   /// The OS closed it (light dismiss): never re-presented before Rust closes or reopens it.
   BOOL _dismissedByOs;
+#if TARGET_OS_OSX
+  /// Retained crisp snapshot mounted inside `_contentView` when Rust detaches `_hostedView`
+  /// during an in-flight OS fade (`popoverWillClose:` -> `popoverDidClose:`).
+  NSView *_fadeSnapshotView;
+#endif
 }
 
 - (instancetype)initWithNodeId:(uint32_t)nodeId {
@@ -108,12 +113,52 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
 }
 
 - (void)dealloc {
+#if TARGET_OS_OSX
+  [self forceCloseForTeardown];
+#else
   [self closeFromRust];
+#endif
 }
 
 #if TARGET_OS_OSX
 - (nullable NSWindow *)popoverWindow {
-  return _popover.shown ? _contentView.window : nil;
+  return (_popover.shown && !_osClosing) ? _contentView.window : nil;
+}
+
+- (void)_captureFadeSnapshot {
+  if (_fadeSnapshotView != nil || _contentView == nil) return;
+  const NSRect b = _contentView.bounds;
+  if (!(b.size.width > 0.0) || !(b.size.height > 0.0)) return;
+  NSBitmapImageRep *rep = [_contentView bitmapImageRepForCachingDisplayInRect:b];
+  if (rep == nil) return;
+  [_contentView cacheDisplayInRect:b toBitmapImageRep:rep];
+  CGImageRef cg = rep.CGImage;
+  if (cg == nullptr) return;
+  NvApplePopoverContentView *snap = [[NvApplePopoverContentView alloc] initWithFrame:b];
+  snap.wantsLayer = YES;
+  snap.layer.contents = (__bridge id)cg;
+  const CGFloat scale = nv::apple::backing_scale(_contentView);
+  if (scale > 0.0) snap.layer.contentsScale = scale;
+  snap.layer.contentsGravity = kCAGravityResize;
+  _fadeSnapshotView = snap;
+}
+
+- (void)_mountFadeSnapshot {
+  if (_fadeSnapshotView == nil) [self _captureFadeSnapshot];
+  if (_fadeSnapshotView != nil && _fadeSnapshotView.superview != _contentView) {
+    _fadeSnapshotView.frame = _contentView.bounds;
+    [_contentView addSubview:_fadeSnapshotView];
+  }
+}
+
+- (void)forceCloseForTeardown {
+  _osClosing = NO;
+  _fadeFinished = YES;
+  if (_fadeSnapshotView != nil) {
+    [_fadeSnapshotView removeFromSuperview];
+    _fadeSnapshotView = nil;
+  }
+  [self closeFromRust];
 }
 #endif
 
@@ -134,6 +179,7 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
   nv::apple::mount_overlay_view_in_content(_contentView, view, contentSize);
 
 #if TARGET_OS_OSX
+  if (_popover.delegate != self) _popover.delegate = self;
   _popover.behavior = _lightDismiss ? NSPopoverBehaviorTransient : NSPopoverBehaviorApplicationDefined;
   _popover.animates = YES;
   if (!CGSizeEqualToSize(_popover.contentSize, contentSize)) {
@@ -202,20 +248,40 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
 /// once. Any other OS close leaves it open in Rust, so the next sync presents it again.
 - (void)_osDidClose {
   _presented = NO;
-  if (_closingFromRust || !_lightDismiss) return;
+  if (_closingFromRust || !_lightDismiss || _dismissedByOs) return;
   _dismissedByOs = YES;
   void (^cb)(uint32_t, uint32_t) = _onOsLightDismiss;
+  _onOsLightDismiss = nil;
   if (cb != nil) cb(_nodeId, _anchorNodeId);
 }
 
 - (void)closeFromRust {
   _closingFromRust = YES;
   _onOsLightDismiss = nil;
+  _presented = NO;
 #if TARGET_OS_OSX
+  // When AppKit is mid-fade (`popoverWillClose:` already fired, `popoverDidClose:` still pending),
+  // keep the fading popover alive with its captured snapshot mounted so it never flashes blank,
+  // while immediately detaching `_hostedView` so Rust can destroy, recycle, or re-open it cleanly.
+  if (_osClosing && !_fadeFinished && _popover.shown) {
+    [self _mountFadeSnapshot];
+    NvPlatformView *hosted = _hostedView;
+    if (hosted != nil && hosted.superview == _contentView) {
+      nv::apple::detach_view(hosted);
+    }
+    _hostedView = nil;
+    return;
+  }
   _popover.delegate = nil;
   if (_popover.shown) {
     [_popover close];
   }
+  if (_fadeSnapshotView != nil) {
+    [_fadeSnapshotView removeFromSuperview];
+    _fadeSnapshotView = nil;
+  }
+  _osClosing = NO;
+  _fadeFinished = YES;
 #else
   _viewController.popoverPresentationController.delegate = nil;
   if (_pressRecognizer != nil) {
@@ -226,7 +292,6 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
     [_viewController dismissViewControllerAnimated:YES completion:nil];
   }
 #endif
-  _presented = NO;
   NvPlatformView *hosted = _hostedView;
   if (hosted != nil && hosted.superview == _contentView) {
     nv::apple::detach_view(hosted);
@@ -237,11 +302,25 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
 #if TARGET_OS_OSX
 - (void)popoverWillClose:(NSNotification *)notification {
   (void)notification;
-  if (!_closingFromRust) _osCloseBeganUs = nv::host::steady_now_us();
+  if (_closingFromRust || _dismissedByOs) return;
+  _osCloseBeganUs = nv::host::steady_now_us();
+  _osClosing = YES;
+  _fadeFinished = NO;
+  [self _captureFadeSnapshot];
+  // Report dismissal immediately so Rust updates open state right away (allowing clicks on the
+  // trigger during the ~0.52s fade to re-open cleanly) while keeping content visible mid-fade.
+  [self _osDidClose];
 }
 
 - (void)popoverDidClose:(NSNotification *)notification {
   (void)notification;
+  _osClosing = NO;
+  _fadeFinished = YES;
+  _popover.delegate = nil;
+  if (_fadeSnapshotView != nil) {
+    [_fadeSnapshotView removeFromSuperview];
+    _fadeSnapshotView = nil;
+  }
   [self _osDidClose];
 }
 #else
@@ -265,9 +344,23 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
 
 namespace nv::apple {
 
+#if TARGET_OS_OSX
+void NativePopoverManager::sweep_finished_fading() {
+  for (size_t i = fading_portals_.size(); i-- > 0u;) {
+    NvAppleNativePopoverPortal *p = fading_portals_[i];
+    if (p == nil || p.fadeFinished || !p.popover.shown) {
+      fading_portals_.erase(fading_portals_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+  }
+}
+#endif
+
 void NativePopoverManager::open_or_update(const NvOverlayItem &ov,
                                           NvPlatformView *view,
                                           NvPlatformView *root) {
+#if TARGET_OS_OSX
+  sweep_finished_fading();
+#endif
   NvAppleNativePopoverPortal *portal = nil;
   for (Entry &e : portals_) {
     if (e.node_id == ov.node_id) {
@@ -333,12 +426,21 @@ bool NativePopoverManager::present_pending() {
 }
 
 void NativePopoverManager::prune(std::span<const uint32_t> active_ids) {
+#if TARGET_OS_OSX
+  sweep_finished_fading();
+#endif
   for (size_t i = portals_.size(); i-- > 0u;) {
     const uint32_t id = portals_[i].node_id;
     const bool still_active =
         std::find(active_ids.begin(), active_ids.end(), id) != active_ids.end();
     if (!still_active) {
-      [portals_[i].portal closeFromRust];
+      NvAppleNativePopoverPortal *portal = portals_[i].portal;
+      [portal closeFromRust];
+#if TARGET_OS_OSX
+      if (portal != nil && portal.osClosing && !portal.fadeFinished && portal.popover.shown) {
+        fading_portals_.push_back(portal);
+      }
+#endif
       portals_.erase(portals_.begin() + static_cast<std::ptrdiff_t>(i));
     }
   }
@@ -346,9 +448,19 @@ void NativePopoverManager::prune(std::span<const uint32_t> active_ids) {
 
 void NativePopoverManager::clear() {
   for (Entry &e : portals_) {
+#if TARGET_OS_OSX
+    [e.portal forceCloseForTeardown];
+#else
     [e.portal closeFromRust];
+#endif
   }
   portals_.clear();
+#if TARGET_OS_OSX
+  for (NvAppleNativePopoverPortal *p : fading_portals_) {
+    [p forceCloseForTeardown];
+  }
+  fading_portals_.clear();
+#endif
   recent_os_dismiss_us_.clear();
 }
 

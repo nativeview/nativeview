@@ -7,7 +7,8 @@ namespace nv::gtk {
 
 bool operator==(const GtkNodeSemantics& a, const GtkNodeSemantics& b) noexcept {
   const auto same_f = [](float x, float y) { return (std::isnan(x) && std::isnan(y)) || x == y; };
-  return a.role == b.role && a.label == b.label && a.hint == b.hint && a.value_text == b.value_text &&
+  return a.role == b.role && a.label == b.label && a.hint == b.hint && a.key_shortcuts == b.key_shortcuts &&
+         a.value_text == b.value_text &&
          a.placeholder == b.placeholder && a.level == b.level && a.checked == b.checked &&
          a.selected == b.selected && a.current == b.current && a.expanded == b.expanded && a.pressed == b.pressed &&
          same_f(a.value_now, b.value_now) && same_f(a.value_min, b.value_min) && same_f(a.value_max, b.value_max) &&
@@ -133,6 +134,7 @@ GtkNodeSemantics node_semantics(const host::NodeData& node, std::optional<host::
   if (host::is_effective_presentation(node)) return s;
   s.label.assign(host::accessible_label(node));
   s.hint.assign(a.hint);
+  s.key_shortcuts.assign(a.key_shortcuts);
   s.value_text.assign(a.value_text);
   s.level = a.level;
   s.checked = a.checked;
@@ -165,6 +167,7 @@ void apply_accessibility(GtkWidget* widget, const GtkNodeSemantics& s) {
   GtkAccessible* acc = GTK_ACCESSIBLE(widget);
   set_or_reset_string(acc, GTK_ACCESSIBLE_PROPERTY_LABEL, s.label);
   set_or_reset_string(acc, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, s.hint);
+  set_or_reset_string(acc, GTK_ACCESSIBLE_PROPERTY_KEY_SHORTCUTS, s.key_shortcuts);
   set_or_reset_string(acc, GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT, s.value_text);
   set_or_reset_string(acc, GTK_ACCESSIBLE_PROPERTY_PLACEHOLDER, s.placeholder);
   set_or_reset_double(acc, GTK_ACCESSIBLE_PROPERTY_VALUE_NOW, s.value_now);

@@ -5,6 +5,8 @@ import io.github.nativeview.host.generated.NvTables;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.function.IntFunction;
 
 /**
  * W3C AccName 1.2 accessible-name computation over {@link SceneReader}, shared by Android Views
@@ -12,7 +14,33 @@ import java.nio.charset.StandardCharsets;
  * visited-set cycle guards and no artificial depth truncation.
  */
 public final class SceneAccName {
+    /** Canonical resource kind for {@code nv.res.aria_relations}. */
+    public static final Key64 ARIA_RELATIONS_KIND = Key64.of("nv.res.aria_relations");
+
     private SceneAccName() {}
+
+    /** Reusable scratch buffers for zero-allocation steady-state accessible-name computation. */
+    public static final class Scratch {
+        boolean[] visited = new boolean[64];
+        boolean[] scanVisited = new boolean[64];
+        final StringBuilder out = new StringBuilder(64);
+
+        void reset(int cap) {
+            if (visited.length < cap) {
+                visited = new boolean[cap];
+                scanVisited = new boolean[cap];
+            } else {
+                Arrays.fill(visited, 0, cap, false);
+            }
+            out.setLength(0);
+        }
+
+        boolean[] resetScan(int cap) {
+            if (scanVisited.length < cap) scanVisited = new boolean[cap];
+            else Arrays.fill(scanVisited, 0, cap, false);
+            return scanVisited;
+        }
+    }
 
     /** True when {@code index} or any ancestor sets {@code nv.interaction.inert}. */
     public static boolean inert(SceneReader s, Tables t, int index) {
@@ -56,8 +84,16 @@ public final class SceneAccName {
 
     /** Decodes {@code labelled_by} IDREFs from {@code nv.res.aria_relations} (returns empty if none). */
     public static String decodeLabelledBy(FrameHost surface, int relationsResId) {
-        if (surface == null || relationsResId == 0) return "";
-        final ByteBuffer buf = surface.resource(relationsResId);
+        return (surface == null || relationsResId == 0) ? "" : decodeLabelledByBuf(surface.resource(relationsResId));
+    }
+
+    /** Decodes {@code labelled_by} IDREFs using any raw resource buffer lookup (returns empty if none). */
+    public static String decodeLabelledBy(IntFunction<ByteBuffer> resourceLookup, int relationsResId) {
+        if (resourceLookup == null || relationsResId == 0) return "";
+        return decodeLabelledByBuf(resourceLookup.apply(relationsResId));
+    }
+
+    private static String decodeLabelledByBuf(ByteBuffer buf) {
         if (buf == null || buf.remaining() < 16) return "";
         final ByteBuffer le = buf.duplicate().order(ByteOrder.LITTLE_ENDIAN);
         final int nControls = le.getInt();
@@ -73,23 +109,74 @@ public final class SceneAccName {
         return new String(bytes, StandardCharsets.UTF_8);
     }
 
-    /** Computes W3C AccName 1.2 accessible name ({@code aria-labelledby} &gt; {@code aria-label} &gt; children). */
+    private static boolean supportsNameFromContent(SceneReader s, Tables t, int index, int ar) {
+        if (ar >= 0 && t.accessibility.isPresent(ar, NvTables.Accessibility.ROLE)) {
+            final int role = t.accessibility.u32(ar, NvTables.Accessibility.ROLE);
+            if (role != NvTables.Values.AriaRole.PRESENTATION) {
+                return roleSupportsNameFromContent(role);
+            }
+            if (SceneSemantics.isEffectivePresentation(s, t, index, ar)) return false;
+        }
+        if (t.text != null && s.rowOf(t.text, index) >= 0) return true;
+        if (s.paragraphSlot(index) >= 0) return true;
+        return SceneSemantics.pressable(s, t, index);
+    }
+
+    /** Computes W3C AccName 1.2 accessible name ({@code aria-labelledby} &gt; {@code aria-label} &gt; gated children). */
     public static String computeAccessibleName(SceneReader s, Tables t, FrameHost surface, int index) {
+        return computeAccessibleName(s, t, surface, index, null, true);
+    }
+
+    /** Zero-allocation overload taking {@link FrameHost} and reusable {@link Scratch} directly. */
+    public static String computeAccessibleName(
+            SceneReader s, Tables t, FrameHost surface, int index, Scratch scratch, boolean allowContentFallback) {
+        if (s == null || t == null || index <= 0) return "";
+        final int ar = t.accessibility == null ? -1 : s.rowOf(t.accessibility, index);
+        final ByteBuffer relBuf = (ar >= 0 && surface != null)
+                ? resolveSurfaceRelations(surface, t.accessibility.u32(ar, NvTables.Accessibility.RELATIONS))
+                : null;
+        return computeAccessibleName(s, t, relBuf, index, scratch, allowContentFallback);
+    }
+
+    private static ByteBuffer resolveSurfaceRelations(FrameHost surface, int relId) {
+        return relId == 0 ? null : surface.resource(relId);
+    }
+
+    /**
+     * Computes W3C AccName 1.2 accessible name using any resource lookup and optional reusable
+     * {@link Scratch} buffers.
+     */
+    public static String computeAccessibleName(
+            SceneReader s, Tables t, IntFunction<ByteBuffer> resourceLookup, int index, Scratch scratch) {
+        if (s == null || t == null || index <= 0) return "";
+        final int ar = t.accessibility == null ? -1 : s.rowOf(t.accessibility, index);
+        final int relId = ar >= 0 ? t.accessibility.u32(ar, NvTables.Accessibility.RELATIONS) : 0;
+        final ByteBuffer relBuf = (relId != 0 && resourceLookup != null) ? resourceLookup.apply(relId) : null;
+        return computeAccessibleName(s, t, relBuf, index, scratch, true);
+    }
+
+    /**
+     * Core W3C AccName 1.2 computation ({@code aria-labelledby} &gt; {@code aria-label} &gt; Step 2F
+     * child content gated by {@code allowContentFallback} and {@link #roleSupportsNameFromContent}).
+     */
+    public static String computeAccessibleName(
+            SceneReader s, Tables t, ByteBuffer relationsBuf, int index, Scratch scratch, boolean allowContentFallback) {
         if (s == null || t == null || index <= 0) return "";
         final int cap = Math.max(s.nodeCapacity(), index + 1);
-        final boolean[] visited = new boolean[cap];
-        final StringBuilder out = new StringBuilder();
+        final Scratch sc = scratch != null ? scratch : new Scratch();
+        sc.reset(cap);
+        final boolean[] visited = sc.visited;
+        final StringBuilder out = sc.out;
         final int ar = t.accessibility == null ? -1 : s.rowOf(t.accessibility, index);
 
         // Step 2B: `aria-labelledby` (follows directly referenced hidden targets).
-        if (ar >= 0 && surface != null) {
-            final int relId = t.accessibility.u32(ar, NvTables.Accessibility.RELATIONS);
-            final String idrefs = decodeLabelledBy(surface, relId);
+        if (relationsBuf != null) {
+            final String idrefs = decodeLabelledByBuf(relationsBuf);
             if (!idrefs.isEmpty()) {
                 for (String tok : idrefs.trim().split("\\s+")) {
                     final int target = findByDebugId(s, t, tok);
                     if (target > 0) {
-                        collectNode(s, t, target, false, isNodeHidden(s, t, target), true, visited, out);
+                        collectNode(s, t, target, false, isNodeHidden(s, t, target), true, visited, sc, cap, out);
                     }
                 }
                 if (out.length() > 0) return out.toString();
@@ -102,19 +189,20 @@ public final class SceneAccName {
             if (!lbl.isEmpty()) return lbl;
         }
 
-        // Step 2F: child content.
+        // Step 2F: child content (only for name-from-content roles when caller allows fallback).
+        if (!allowContentFallback || !supportsNameFromContent(s, t, index, ar)) return "";
         visited[index] = true;
         final int count = s.childCount(index);
         for (int k = 0; k < count; k++) {
             final int ci = s.resolve(s.childId(index, k));
-            if (ci > 0) collectNode(s, t, ci, false, false, false, visited, out);
+            if (ci > 0) collectNode(s, t, ci, false, false, false, visited, sc, cap, out);
         }
         return out.toString();
     }
 
     /** Back-compat overload without {@link FrameHost} (skips {@code aria-labelledby} resource decode). */
     public static String computeAccessibleName(SceneReader s, Tables t, int index) {
-        return computeAccessibleName(s, t, null, index);
+        return computeAccessibleName(s, t, (ByteBuffer) null, index, null, true);
     }
 
     private static int findByDebugId(SceneReader s, Tables t, String id) {
@@ -165,8 +253,8 @@ public final class SceneAccName {
 
     private static void collectNode(
             SceneReader s, Tables t, int idx, boolean parentVisHidden, boolean allowHidden,
-            boolean isDirectRoot, boolean[] visited, StringBuilder out) {
-        if (idx <= 0 || idx >= visited.length || visited[idx] || !s.isLive(idx)) return;
+            boolean isDirectRoot, boolean[] visited, Scratch scratch, int cap, StringBuilder out) {
+        if (idx <= 0 || idx >= cap || visited[idx] || !s.isLive(idx)) return;
         visited[idx] = true;
         if (!allowHidden) {
             if (SceneSemantics.displayNone(s, idx)) return;
@@ -203,7 +291,7 @@ public final class SceneAccName {
                 }
             }
             final int pSlot = s.paragraphSlot(idx);
-            if (pSlot >= 0 && !hasHiddenInlineDescendant(s, t, idx, new boolean[visited.length])) {
+            if (pSlot >= 0 && !hasHiddenInlineDescendant(s, t, idx, scratch.resetScan(cap))) {
                 final String pt = s.paragraphFullText(pSlot).trim();
                 if (!pt.isEmpty()) {
                     if (out.length() > 0) out.append(' ');
@@ -225,7 +313,7 @@ public final class SceneAccName {
         final int count = s.childCount(idx);
         for (int k = 0; k < count; k++) {
             final int ci = s.resolve(s.childId(idx, k));
-            if (ci > 0) collectNode(s, t, ci, visHidden, allowHidden, false, visited, out);
+            if (ci > 0) collectNode(s, t, ci, visHidden, allowHidden, false, visited, scratch, cap, out);
         }
     }
 }

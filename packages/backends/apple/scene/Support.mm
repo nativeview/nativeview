@@ -363,6 +363,12 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool simpleUniformSolidBorder = !hasShape && !rb.has_dash && rb.is_uniform_border() &&
                                         rb.sides[0].style == NV_BORDER_STYLE_SOLID && rb.sides[0].visible();
   const float borderWidth = simpleUniformSolidBorder ? rb.sides[0].width : 0.0f;
+  const auto effSide = [](const nv::host::ResolvedSideBorder &s) noexcept {
+    return (s.style == NV_BORDER_STYLE_NONE || !std::isfinite(s.width) || !(s.width > 0.0f)) ? 0.0f : s.width;
+  };
+  const std::array<float, 4> shapeSideInsets = hasShape
+      ? std::array<float, 4>{effSide(rb.sides[0]), effSide(rb.sides[1]), effSide(rb.sides[2]), effSide(rb.sides[3])}
+      : std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f};
   const bool bordersChanged = !init || cached->resolvedBorders != rb || cached->borderStyle != style.border_style;
   const bool borderChanged = bordersChanged || cached->borderWidth != borderWidth || cached->borderRgba != style.border_rgba;
   const bool clipsChanged = !init || cached->clipsChildren != style.clips_children;
@@ -377,17 +383,18 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool maskImageChanged = !maskResUnchanged &&
                                 (!init || !std::ranges::equal(cached->maskImageBytes, style.mask_image_bytes));
   if (boxChanged || maskImageChanged) apply_mask_image_mask(layer, style.mask_image_bytes, box);
-  // Without a clip path the shaped background can sit outside the padding-box mask.
-  const bool hasClipPath = !style.clip_path_bytes.empty();  // `Nodes.mm` keeps only active shapes
+  // Clip children to the padding shape (`border_shape` inset by per-side border widths) even when
+  // `clip-path` is also active; shaped border/background paint lives in the sibling host layer
+  // (masked by `clip-path`/`mask-image` only) so uniform and per-side borders stay crisp.
   if (boxChanged || shapeChanged || clipsChanged || borderChanged || clipPathChanged) {
-    apply_box_shape_mask(layer, style.border_shape_bytes, style.clips_children, hasClipPath ? 0.0f : borderWidth, box);
+    apply_box_shape_mask_insets(layer, style.border_shape_bytes, style.clips_children, shapeSideInsets, box);
   }
   // Sublayers cover a layer's own contents, including text and drawRect: output.
   const bool hasOuterShadows = std::any_of(
       style.box_shadows.begin(), style.box_shadows.end(),
       [](const nv::host::BoxShadow &s) { return !s.inset && (s.color >> 24u) != 0u; });
   const bool paintAsSibling = paints_content ||
-                              (hasShape && layer.mask != nil && !hasClipPath) ||
+                              (hasShape && style.clips_children) ||
                               (!hasShape && hasOuterShadows && style.clips_children);
   const bool hostChanged = !init || cached->paintAsSibling != paintAsSibling;
 

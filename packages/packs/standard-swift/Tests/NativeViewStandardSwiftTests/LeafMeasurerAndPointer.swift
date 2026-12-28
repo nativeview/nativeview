@@ -352,5 +352,116 @@ final class NvLeafMeasurerAndPointerTests: XCTestCase {
 
         try capturePng("kitchen-sink-forms-bottom.png")
     }
+
+    @MainActor
+    func testLiveKitchenSinkFormsSlidersAndLabelsDoNotOverlap() throws {
+        guard let rtPath = Self.findBuiltLibrary(env: "NV_RUNTIME_LIB", stem: "nv_runtime"),
+              let ksPath = Self.findBuiltLibrary(env: "NV_KITCHEN_SINK_LIB", stem: "nativeview_example_kitchen_sink")
+        else {
+            throw XCTSkip("libnv_runtime.dylib / libnativeview_example_kitchen_sink.dylib not built")
+        }
+        guard let lib = dlopen(rtPath, RTLD_NOW | RTLD_LOCAL),
+              let sym = dlsym(lib, "nv_runtime_get_interface")
+        else {
+            XCTFail("Failed to load libnv_runtime at \(rtPath)")
+            return
+        }
+        typealias GetIface = @convention(c) (UInt32) -> UnsafePointer<NvRuntimeApi>?
+        let api = try XCTUnwrap(unsafeBitCast(sym, to: GetIface.self)(NV_RUNTIME_ABI_VERSION))
+
+        let modes: [(String, NvSwiftUIComponentRegistry)] = [
+            ("standard", NvStandardComponents.makeRegistry()),
+            ("bare-watchos", NvSwiftUIComponentRegistry()),
+        ]
+        let viewports: [CGSize] = [
+            CGSize(width: 390, height: 844),
+            CGSize(width: 640, height: 900),
+            CGSize(width: 800, height: 900),
+            CGSize(width: 960, height: 1400),
+            CGSize(width: 1280, height: 900),
+            CGSize(width: 1440, height: 900),
+        ]
+
+        for (modeName, registry) in modes {
+            let controller = try NvSurfaceController(dylibPath: ksPath, runtimeApi: api, components: registry)
+            controller.resize(CGSize(width: 960, height: 1400), scale: 2.0)
+
+            let formsNodeId: NodeId? = controller.store.withTables { t -> NodeId? in
+                for i in 1..<t.scene.nodeCapacity {
+                    guard t.scene.isLive(i), let txt = t.text(i), txt == "Forms" else { continue }
+                    return t.scene.nodeId(at: i)
+                }
+                return nil
+            } ?? nil
+            let formsNode = try XCTUnwrap(formsNodeId, "[\(modeName)] Kitchen Sink Forms nav item must be present")
+            controller.dispatchBatch {
+                $0.pushPress(surface: controller.surfaceId, node: formsNode.raw, timestamp: EventRecord.nowUs(), x: 40, y: 40)
+            }
+            controller.pump()
+
+            for vp in viewports {
+                controller.resize(vp, scale: 2.0)
+                let rects: (gainLbl: CGRect?, balanceLbl: CGRect?, priceLbl: CGRect?, priceTrack: CGRect?, balanceBox: CGRect?, priceBox: CGRect?) =
+                    controller.store.withTables { t in
+                        var gainLbl: CGRect?
+                        var balanceLbl: CGRect?
+                        var priceLbl: CGRect?
+                        var priceTrack: CGRect?
+                        var balanceBox: CGRect?
+                        var priceBox: CGRect?
+                        let dbg = t.scene.table(key: NvTables.DebugId.key)
+                        for i in 1..<t.scene.nodeCapacity {
+                            guard t.scene.isLive(i), !t.isDisplayNone(i) else { continue }
+                            let r = t.rect(i)
+                            if let txt = t.text(i) {
+                                if txt == "Gain (vertical)" { gainLbl = r }
+                                else if txt == "Balance (RTL)" { balanceLbl = r }
+                                else if txt == "Price range" { priceLbl = r }
+                            }
+                            if let dbg, let tid = t.string(dbg, i, NvTables.DebugId.testId) {
+                                if tid == "ks-slider-rtl" { balanceBox = r }
+                                else if tid == "ks-range-price" { priceBox = r }
+                                else if tid == "ks-range-price-track" { priceTrack = r }
+                            }
+                        }
+                        return (gainLbl, balanceLbl, priceLbl, priceTrack, balanceBox, priceBox)
+                    } ?? (nil, nil, nil, nil, nil, nil)
+
+                let tag = "[\(modeName) \(Int(vp.width))x\(Int(vp.height))]"
+                let bLbl = try XCTUnwrap(rects.balanceLbl, "\(tag) Balance (RTL) label missing")
+                let pLbl = try XCTUnwrap(rects.priceLbl, "\(tag) Price range label missing")
+                let pTrk = try XCTUnwrap(rects.priceTrack, "\(tag) Price range track missing")
+                let pBox = try XCTUnwrap(rects.priceBox, "\(tag) ks-range-price missing")
+                XCTAssertFalse(
+                    bLbl.intersects(pBox),
+                    "\(tag) Price range (\(pBox)) must not overlap Balance (RTL) label (\(bLbl))"
+                )
+                XCTAssertFalse(
+                    bLbl.intersects(pLbl),
+                    "\(tag) Price range label (\(pLbl)) must not overlap Balance (RTL) label (\(bLbl))"
+                )
+                XCTAssertFalse(
+                    bLbl.intersects(pTrk),
+                    "\(tag) Price range track (\(pTrk)) must not overlap Balance (RTL) label (\(bLbl))"
+                )
+                XCTAssertLessThanOrEqual(
+                    bLbl.maxY, pBox.minY + 0.5,
+                    "\(tag) Price range (\(pBox)) must sit strictly below Balance (RTL) label (\(bLbl))"
+                )
+                if let bBox = rects.balanceBox {
+                    XCTAssertFalse(
+                        bBox.intersects(pBox),
+                        "\(tag) Price range (\(pBox)) must not overlap Balance (RTL) slider (\(bBox))"
+                    )
+                }
+                if let gLbl = rects.gainLbl {
+                    XCTAssertFalse(
+                        gLbl.intersects(pBox),
+                        "\(tag) Price range (\(pBox)) must not overlap Gain (vertical) label (\(gLbl))"
+                    )
+                }
+            }
+        }
+    }
     #endif
 }

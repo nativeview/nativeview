@@ -139,4 +139,92 @@ class NvGenericA11ySemanticsTest : RendererTestBase() {
         assertEquals(1, view(s2, 4).createAccessibilityNodeInfo().collectionItemInfo.rowIndex)
         assertEquals(2, view(s2, 5).createAccessibilityNodeInfo().collectionItemInfo.rowIndex)
     }
+
+    @Test
+    fun keyShortcutsProjectsIntoHintTextAndExtrasWithoutClobberingAuthorHint() {
+        fun scene(frameId: Long, hint: String, shortcuts: String): TestScene {
+            val s = TestScene(frameId = frameId)
+                .node(2, 1, 0f, 0f, 200f, 48f)
+            val a11y = s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+            s.set(a11y, 2, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.BUTTON)
+            s.set(a11y, 2, NvTables.Accessibility.LABEL, "Search")
+            if (hint.isNotEmpty()) s.set(a11y, 2, NvTables.Accessibility.HINT, hint)
+            if (shortcuts.isNotEmpty()) s.set(a11y, 2, NvTables.Accessibility.KEY_SHORTCUTS, shortcuts)
+            return s
+        }
+
+        // Shortcut only: populates hintText and extras without clobbering label.
+        val s1 = scene(1L, "", "Meta+K")
+        apply(s1)
+        val info1 = view(s1, 2).createAccessibilityNodeInfo()
+        assertEquals("Search", view(s1, 2).contentDescription?.toString())
+        assertEquals("Shortcut: Meta+K", info1.hintText?.toString())
+        assertEquals("Meta+K", info1.extras.getCharSequence("nv.aria.keyshortcuts")?.toString())
+
+        // Both author hint and shortcut: appends shortcut cleanly without clobbering author hint.
+        val s2 = scene(2L, "Opens quick command palette", "Meta+K Control+K").also { it.dirty = intArrayOf(2) }
+        apply(s2)
+        val info2 = view(s2, 2).createAccessibilityNodeInfo()
+        assertEquals("Opens quick command palette, Shortcut: Meta+K Control+K", info2.hintText?.toString())
+        assertEquals("Meta+K Control+K", info2.extras.getCharSequence("nv.aria.keyshortcuts")?.toString())
+
+        // Clearing shortcut preserves author hint and clears extras key.
+        val s3 = scene(3L, "Opens quick command palette", "").also { it.dirty = intArrayOf(2) }
+        apply(s3)
+        val info3 = view(s3, 2).createAccessibilityNodeInfo()
+        assertEquals("Opens quick command palette", info3.hintText?.toString())
+        assertEquals(null, info3.extras.getCharSequence("nv.aria.keyshortcuts"))
+    }
+
+    @Test
+    fun dialogWithDescribedByOnlyDoesNotConcatenateChildTextAndPresentationConflictPreservesShortcut() {
+        fun encodeDescribedBy(describedBy: String): ByteArray {
+            val d = describedBy.toByteArray(Charsets.UTF_8)
+            val buf = java.nio.ByteBuffer.allocate(16 + d.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(0).putInt(0).putInt(d.size).putInt(0).put(d)
+            return buf.array()
+        }
+
+        val s = TestScene(frameId = 1L)
+            .node(2, 1, 0f, 0f, 300f, 200f)
+            .node(3, 2, 0f, 0f, 280f, 40f)
+            .node(4, 1, 0f, 210f, 160f, 40f)
+            .node(5, 1, 0f, 260f, 160f, 40f)
+        val dbg = s.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+        s.set(dbg, 3, NvTables.DebugId.ID, "dlg-desc")
+        val txt = s.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+        s.set(txt, 3, NvTables.Text.TEXT, "Body copy that must not become dialog name")
+        val a11y = s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+        s.set(a11y, 2, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.DIALOG)
+        s.set(a11y, 2, NvTables.Accessibility.RELATIONS, 71)
+        // Node 4: presentation defeated by aria-keyshortcuts.
+        s.set(a11y, 4, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.PRESENTATION)
+        s.set(a11y, 4, NvTables.Accessibility.KEY_SHORTCUTS, "Shift+?")
+        // Node 5: plain presentation without conflict remains excluded.
+        s.set(a11y, 5, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.PRESENTATION)
+        host.resources[71] = java.nio.ByteBuffer.wrap(encodeDescribedBy("dlg-desc"))
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+
+        apply(s)
+        assertEquals(null, view(s, 2).contentDescription)
+        val conflictView = view(s, 4)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, conflictView.importantForAccessibility)
+        assertEquals("Shortcut: Shift+?", conflictView.createAccessibilityNodeInfo().hintText?.toString())
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, view(s, 5).importantForAccessibility)
+
+        // Native widget (EditText) placeholder hint is preserved when combined with key_shortcuts.
+        val edit = android.widget.EditText(context).apply { hint = "Search files..." }
+        val st = io.github.nativeview.android.internal.NvViewStyle.ViewState()
+        val sEdit = TestScene(frameId = 2L).node(2, 1, 0f, 0f, 200f, 48f)
+        val ea = sEdit.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+        sEdit.set(ea, 2, NvTables.Accessibility.KEY_SHORTCUTS, "Meta+K")
+        val r = sEdit.reader()
+        val tables = io.github.nativeview.host.SceneSemantics.Tables()
+        tables.bind(r)
+        io.github.nativeview.android.internal.NvViewA11y.apply(
+            edit, st, tables, r, 2, sEdit.id(2), host, false, true, true,
+        )
+        val editInfo = edit.createAccessibilityNodeInfo()
+        assertEquals("Search files..., Shortcut: Meta+K", editInfo.hintText?.toString())
+    }
 }

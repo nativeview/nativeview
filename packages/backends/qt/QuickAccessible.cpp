@@ -98,6 +98,7 @@ class RecordAccessible : public QAccessibleInterface,
     switch (t) {
       case QAccessible::Name: return s.label;
       case QAccessible::Description: return s.hint;
+      case QAccessible::Accelerator: return s.key_shortcuts;
       case QAccessible::Value: {
         const QuickNodeView* v = record();
         if (v != nullptr && v->native_item != nullptr) {
@@ -126,7 +127,9 @@ class RecordAccessible : public QAccessibleInterface,
   }
 
   QStringList actionNames() const override { return press_action_names(accessible_semantics()); }
-  QStringList keyBindingsForAction(const QString&) const override { return {}; }
+  QStringList keyBindingsForAction(const QString& action) const override {
+    return press_action_key_bindings(accessible_semantics(), action);
+  }
   void doAction(const QString& name) override {
     const QuickNodeView* v = record();
     if (v == nullptr || !is_press_action(v->sem, name)) return;

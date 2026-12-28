@@ -41,6 +41,7 @@ struct GtkNodeSemantics {
   GtkAccessibleRole role = GTK_ACCESSIBLE_ROLE_GENERIC;
   std::string label;
   std::string hint;
+  std::string key_shortcuts;
   std::string value_text;
   std::string placeholder;
   uint8_t level = 0u;

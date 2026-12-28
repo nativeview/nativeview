@@ -561,4 +561,45 @@ void run_basic_runtime_a11y_tests() {
     // UIKit: `<li>` containing interactive control or nested list stays a container.
     CHECK(!nv::apple::uikit_list_item_is_element(itemSem, true));
   }
+
+  // 17. `key_shortcuts` exposes via AppKit `accessibilityHelp` without clobbering author `hint`.
+  {
+    NSView *btn = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 120, 36)];
+    nv::apple::NodeSemantics sem{};
+    sem.role = nv::apple::A11yRole::Button;
+    sem.label = "Search";
+    sem.has_explicit_label = true;
+    sem.key_shortcuts = "Meta+K";
+    nv::apple::apply_node_accessibility(btn, nv::apple::NodeKind::Container, sem);
+    CHECK([btn.accessibilityLabel isEqualToString:@"Search"]);
+    CHECK([btn.accessibilityHelp isEqualToString:@"Shortcut: Meta+K"]);
+
+    // Combining author hint and key_shortcuts keeps both intact.
+    sem.hint = "Open command palette";
+    nv::apple::apply_node_accessibility(btn, nv::apple::NodeKind::Container, sem);
+    CHECK([btn.accessibilityHelp isEqualToString:@"Open command palette, Shortcut: Meta+K"]);
+
+    // Clearing key_shortcuts restores plain author hint.
+    sem.key_shortcuts.clear();
+    nv::apple::apply_node_accessibility(btn, nv::apple::NodeKind::Container, sem);
+    CHECK([btn.accessibilityHelp isEqualToString:@"Open command palette"]);
+
+    // Plain Group with only key_shortcuts is still exposed as an element.
+    NSView *grp = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 80, 30)];
+    nv::apple::NodeSemantics grpSem{};
+    grpSem.role = nv::apple::A11yRole::Group;
+    grpSem.key_shortcuts = "Shift+?";
+    nv::apple::apply_node_accessibility(grp, nv::apple::NodeKind::Container, grpSem);
+    CHECK(grp.accessibilityElement == YES);
+    CHECK([grp.accessibilityHelp isEqualToString:@"Shortcut: Shift+?"]);
+
+    // WAI-ARIA §5.2.8.1: `aria-keyshortcuts` defeats `role="presentation"`.
+    nv::host::NodeData presNode{};
+    presNode.a11y.present = true;
+    presNode.a11y.role = static_cast<uint8_t>(NV_ARIA_ROLE_PRESENTATION);
+    CHECK(nv::host::is_effective_presentation(presNode));
+    presNode.a11y.key_shortcuts = "Shift+?";
+    CHECK(nv::host::presentational_role_conflict(presNode));
+    CHECK(!nv::host::is_effective_presentation(presNode));
+  }
 }

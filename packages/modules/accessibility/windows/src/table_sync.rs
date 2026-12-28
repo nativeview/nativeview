@@ -391,6 +391,7 @@ pub(crate) fn sync_all_tables(
         sync_str_prop(tx, id, text_slab, w, Accessibility::LABEL);
         sync_str_prop(tx, id, text_slab, w, Accessibility::HINT);
         sync_str_prop(tx, id, text_slab, w, Accessibility::VALUE_TEXT);
+        sync_str_prop(tx, id, text_slab, w, Accessibility::KEY_SHORTCUTS);
         let rid = w
             .get(Accessibility::RELATIONS.word() as usize)
             .copied()

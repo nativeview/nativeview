@@ -9,7 +9,9 @@ use crate::Slider;
 /// Zero-allocation intrinsic [`LeafMeasureHook`] for standalone [`Slider`] (`nv.slider`) nodes.
 ///
 /// Measures `160x28` (horizontal) or `28x160` (vertical) from [`crate::policy::SLIDER_POLICY`],
-/// clamping the primary axis to definite `available_space`, honoring `known_dimensions`,
+/// clamping horizontal inline width to definite `available_space.width` (with thumb-diameter
+/// `MinContent` floor), preserving intrinsic vertical length `160px` unless `known_dimensions.height`
+/// constrains it (matching CSS replaced-element vertical sizing and all 5 native slider leaves),
 /// subtracting explicit `Layout` padding + `Visual` border so callers never hit double-padding,
 /// and deferring (`None`) whenever visual children exist (ignoring `Display::None` children).
 #[derive(Debug, Default, Clone, Copy)]
@@ -54,7 +56,6 @@ impl LeafMeasureHook for SliderMeasureHook {
 
         let non_neg = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
         let thumb_floor_w = (slider_thumb_diameter() - exp_px - exp_bw * 2.0).max(0.0);
-        let thumb_floor_h = (slider_thumb_diameter() - exp_py - exp_bw * 2.0).max(0.0);
         let intrinsic_w = if vertical {
             content_w
         } else {
@@ -64,15 +65,12 @@ impl LeafMeasureHook for SliderMeasureHook {
                 AvailableSpace::MaxContent => content_w,
             }
         };
-        let intrinsic_h = if vertical {
-            match ctx.available_space.height {
-                AvailableSpace::Definite(h) => content_h.min(non_neg(h)),
-                AvailableSpace::MinContent => thumb_floor_h,
-                AvailableSpace::MaxContent => content_h,
-            }
-        } else {
-            content_h
-        };
+        // Vertical sliders preserve intrinsic `slider_default_length()` across `MinContent` and
+        // `Definite` probes when `known_dimensions.height` is unset (matching CSS replaced-element
+        // vertical sizing, `Slider` drawn `min_height_px`, and all 5 native leaves) so flex-wrap
+        // rows never under-measure their height and overlap following siblings; explicit heights
+        // (`h-*`, `align-items: stretch`, `flex-shrink`) still pass `known_dimensions.height`.
+        let intrinsic_h = content_h;
 
         let width = ctx.known_dimensions.width.map_or(intrinsic_w, non_neg);
         let height = ctx.known_dimensions.height.map_or(intrinsic_h, non_neg);
@@ -223,6 +221,36 @@ mod tests {
                 aspect_ratio: None,
             })
             .expect("vert MinContent");
-        assert!((min_v.height - slider_thumb_diameter()).abs() < 0.01, "{min_v:?}");
+        assert!((min_v.height - len).abs() < 0.01, "{min_v:?}");
+        let def_v = SliderMeasureHook
+            .measure(&LeafMeasureContext {
+                store: &store,
+                node: vert,
+                known_dimensions: Size { width: None, height: None },
+                available_space: Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::Definite(40.0),
+                },
+                text_measurer: &measurer,
+                resolved_text: &resolved,
+                aspect_ratio: None,
+            })
+            .expect("vert Definite without known_height");
+        assert!((def_v.height - len).abs() < 0.01, "{def_v:?}");
+        let known_v = SliderMeasureHook
+            .measure(&LeafMeasureContext {
+                store: &store,
+                node: vert,
+                known_dimensions: Size { width: None, height: Some(96.0) },
+                available_space: Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::Definite(96.0),
+                },
+                text_measurer: &measurer,
+                resolved_text: &resolved,
+                aspect_ratio: None,
+            })
+            .expect("vert explicit known_height");
+        assert!((known_v.height - 96.0).abs() < 0.01, "{known_v:?}");
     }
 }

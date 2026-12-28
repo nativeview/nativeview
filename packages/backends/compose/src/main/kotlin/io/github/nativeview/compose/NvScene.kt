@@ -169,6 +169,7 @@ data class NvSemantics(
     val posInSet: Int = 0,
     val setSize: Int = 0,
     val listItemCount: Int = 0,
+    val keyShortcuts: String = "",
 )
 
 /** One node with its rect relative to its parent (scroll content is unscrolled), in dp. */

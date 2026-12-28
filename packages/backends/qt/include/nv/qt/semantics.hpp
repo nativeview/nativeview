@@ -26,6 +26,7 @@ struct NodeSemantics {
   QAccessible::Role role = QAccessible::Grouping;
   QString label;        // name: explicit label, else text / image alt / input placeholder
   QString hint;         // description
+  QString key_shortcuts;  // ARIA `aria-keyshortcuts` -> `QAccessible::Accelerator`
   QString value_text;
   QString placeholder;
   uint8_t level = 0u;   // heading level
@@ -100,6 +101,7 @@ class SemanticsCarrier {
 /// The press action while `s` is activatable and enabled.
 [[nodiscard]] QStringList press_action_names(const NodeSemantics& s);
 [[nodiscard]] bool is_press_action(const NodeSemantics& s, const QString& name);
+[[nodiscard]] QStringList press_action_key_bindings(const NodeSemantics& s, const QString& action);
 
 /// Value (`value_now` / min / max; app-controlled, read-only) and attributes (heading level)
 /// interfaces over a node's semantics, shared by the widget and the Qt Quick node interfaces.

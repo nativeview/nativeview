@@ -66,6 +66,7 @@ public final class NvSystemBars {
 
     private int applied = UNSET;
     private int appliedBg = Color.TRANSPARENT;
+    private boolean hasAppliedBg;
     private int lastColorScheme = NvRuntimeAbi.COLOR_SCHEME_NONE;
     private int lastRootBgArgb = Color.TRANSPARENT;
     private boolean hasState;
@@ -137,10 +138,15 @@ public final class NvSystemBars {
         final int lightIcons = dark ? 1 : 0;
         if (lightIcons != applied && apply(view, dark)) applied = lightIcons;
         final int gutterBg = (rootBgArgb >>> 24) == 0xFF ? rootBgArgb : Color.TRANSPARENT;
-        if (gutterBg != appliedBg && view.getParent() instanceof SafeAreaHostLayout) {
+        if ((!hasAppliedBg || gutterBg != appliedBg) && view.getParent() instanceof SafeAreaHostLayout) {
             ((SafeAreaHostLayout) view.getParent()).setBackgroundColor(gutterBg);
             appliedBg = gutterBg;
+            hasAppliedBg = true;
         }
+    }
+
+    public int resolveRootBackgroundArgb(SceneReader s, SceneSemantics.Tables tables, Map<Integer, NvViewNode> nodes) {
+        return resolveRootBackgroundArgb(s, tables, nodes, null);
     }
 
     /**
@@ -149,7 +155,9 @@ public final class NvSystemBars {
      * {@code 0} when the root surface is transparent or root viewport dimensions are unknown.
      * Steady-state allocates nothing.
      */
-    public int resolveRootBackgroundArgb(SceneReader s, SceneSemantics.Tables tables, Map<Integer, NvViewNode> nodes) {
+    public int resolveRootBackgroundArgb(
+            SceneReader s, SceneSemantics.Tables tables, Map<Integer, NvViewNode> nodes,
+            NvViewStyle.ViewState rootStyle) {
         if (tables.visual == null || s.nodeCapacity() <= 1 || !s.isLive(1)) return 0;
         final float rootX = SceneSemantics.finite(s.x(1), 0f);
         final float rootY = SceneSemantics.finite(s.y(1), 0f);
@@ -160,7 +168,7 @@ public final class NvSystemBars {
         if (rootVr >= 0 && SceneSemantics.finite(tables.visual.f32(rootVr, NvTables.Visual.OPACITY), 1f) < 0.999f) {
             return 0;
         }
-        final int rootBg = resolveNodeOpaqueBgArgb(s, tables, nodes, 1);
+        final int rootBg = resolveNodeOpaqueBgArgb(s, tables, nodes, rootStyle, 1);
         if (rootBg != 0) return rootBg;
         final float rootRight = rootX + rootW;
         final float rootBottom = rootY + rootH;
@@ -189,7 +197,7 @@ public final class NvSystemBars {
                             || (cx + cw) < rootRight - 1f || (cy + ch) < rootBottom - 1f) {
                         continue;
                     }
-                    final int bg = resolveNodeOpaqueBgArgb(s, tables, nodes, ci);
+                    final int bg = resolveNodeOpaqueBgArgb(s, tables, nodes, null, ci);
                     if (bg != 0) return bg;
                 }
                 if (tail == bgQueue.length) bgQueue = Arrays.copyOf(bgQueue, bgQueue.length * 2);
@@ -200,12 +208,13 @@ public final class NvSystemBars {
     }
 
     private static int resolveNodeOpaqueBgArgb(
-            SceneReader s, SceneSemantics.Tables tables, Map<Integer, NvViewNode> nodes, int idx) {
+            SceneReader s, SceneSemantics.Tables tables, Map<Integer, NvViewNode> nodes,
+            NvViewStyle.ViewState rootStyle, int idx) {
         final int r = s.rowOf(tables.visual, idx);
         if (r < 0) return 0;
         if (tables.visual.u32(r, NvTables.Visual.BACKGROUND_FILL) != 0) {
-            final NvViewNode node = nodes.get(s.nodeId(idx));
-            final BackgroundFill fill = node != null ? node.style.bgFill : null;
+            final NvViewNode node = nodes != null ? nodes.get(s.nodeId(idx)) : null;
+            final BackgroundFill fill = node != null ? node.style.bgFill : (rootStyle != null ? rootStyle.bgFill : null);
             if (fill != null && (fill.tag == BackgroundFill.TAG_SOLID || fill.tag == BackgroundFill.TAG_WIDE_SOLID)) {
                 final int argb = fill.toSrgbArgb();
                 if ((argb >>> 24) == 0xFF) return argb;
@@ -219,6 +228,7 @@ public final class NvSystemBars {
     public void reapply(View view) {
         if (!hasState) return;
         applied = UNSET;
+        hasAppliedBg = false;
         update(view, lastColorScheme, lastRootBgArgb);
     }
 

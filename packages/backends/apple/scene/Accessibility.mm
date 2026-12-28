@@ -106,8 +106,19 @@ bool uikit_list_item_is_element(const NodeSemantics &sem, bool has_blocking_desc
   const bool hasLive = sem.live.has_value() && *sem.live != NV_ARIA_LIVE_OFF;
   const bool isSelected =
       (sem.selected.has_value() && *sem.selected == NV_ARIA_TRI_STATE_TRUE) || sem.current.has_value();
-  return sem.has_explicit_label || !sem.label.empty() || !sem.hint.empty() || sem.focusable ||
-         isSelected || sem.expanded.has_value() || hasLive || (sem.pos_in_set > 0u && sem.set_size > 0u);
+  return sem.has_explicit_label || !sem.label.empty() || !sem.hint.empty() || !sem.key_shortcuts.empty() ||
+         sem.focusable || isSelected || sem.expanded.has_value() || hasLive ||
+         (sem.pos_in_set > 0u && sem.set_size > 0u);
+}
+
+static NSString *_Nullable nsstring_hint_with_key_shortcuts(const std::string &hint,
+                                                            const std::string &key_shortcuts) {
+  if (key_shortcuts.empty()) return nsstring_or_nil_from_utf8(hint);
+  NSString *ks = nsstring_or_nil_from_utf8(key_shortcuts);
+  if (ks == nil) return nsstring_or_nil_from_utf8(hint);
+  NSString *h = nsstring_or_nil_from_utf8(hint);
+  if (h == nil || h.length == 0u) return [NSString stringWithFormat:@"Shortcut: %@", ks];
+  return [NSString stringWithFormat:@"%@, Shortcut: %@", h, ks];
 }
 
 std::string format_uikit_list_item_value(const NodeSemantics &sem, std::string_view combined_value) {
@@ -168,8 +179,8 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
       static_cast<NvAppliedAccessibility *>(objc_getAssociatedObject(view, &kNvAppliedA11yKey));
   const bool hasLive = sem.live.has_value() && *sem.live != NV_ARIA_LIVE_OFF;
   const BOOL isElement = !sem.hidden && sem.role != A11yRole::None &&
-      (sem.role != A11yRole::Group || sem.has_explicit_label || !sem.hint.empty() || sem.explicit_role ||
-       sem.current.has_value() || sem.selected.has_value() || sem.expanded.has_value() || hasLive);
+      (sem.role != A11yRole::Group || sem.has_explicit_label || !sem.hint.empty() || !sem.key_shortcuts.empty() ||
+       sem.explicit_role || sem.current.has_value() || sem.selected.has_value() || sem.expanded.has_value() || hasLive);
   // Fast path: pristine layout container with default non-element, non-live, non-hidden semantics
   // needs zero `setAccessibility*:` calls and zero `objc_setAssociatedObject` allocations.
   if (cached == nil && kind == NodeKind::Container && !isElement && !hasLive &&
@@ -215,7 +226,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
     ((NvAppleContainerView *)view).nvKeepFocusOnPress = sem.keep_focus_on_press;
   }
   const bool isSelected = isElement && ((sem.selected.has_value() && *sem.selected == NV_ARIA_TRI_STATE_TRUE) || sem.current.has_value());
-  NSString *hintStr = isElement ? nsstring_or_nil_from_utf8(sem.hint) : nil;
+  NSString *hintStr = isElement ? nsstring_hint_with_key_shortcuts(sem.hint, sem.key_shortcuts) : nil;
   NSString *expStr = (isElement && sem.expanded.has_value())
                          ? (*sem.expanded != NV_ARIA_TRI_STATE_FALSE ? @"expanded" : @"collapsed") : nil;
   NSString *combinedVal = (isElement && sem.has_explicit_value)
@@ -256,7 +267,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
     view.accessibilityValue = nsstring_or_nil_from_utf8(sem.text);
   } else if (![view isKindOfClass:[NSTextField class]]) view.accessibilityValue = nil;
 #else
-  const bool hasLeafSemantics = sem.has_explicit_label || !sem.hint.empty() || sem.focusable || isSelected || sem.expanded.has_value() || hasLive;
+  const bool hasLeafSemantics = sem.has_explicit_label || !sem.hint.empty() || !sem.key_shortcuts.empty() || sem.focusable || isSelected || sem.expanded.has_value() || hasLive;
   const BOOL isAlwaysContainer =
       (kind == NodeKind::Scroll) || sem.role == A11yRole::None || sem.role == A11yRole::ScrollArea ||
       sem.role == A11yRole::List || sem.role == A11yRole::Tree || [view isKindOfClass:[UIScrollView class]];

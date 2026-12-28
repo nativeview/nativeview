@@ -233,6 +233,29 @@ final class NvSliderOverlayComponentTests: XCTestCase {
         let minMeasured = try XCTUnwrap(comp.measureLeaf(minInput, textMeasurer: tm))
         XCTAssertEqual(minMeasured.width, CGFloat(NvSliderModel.thumbDiameterPx))
 
+        // Vertical slider preserves its intrinsic default length across MinContent/Definite
+        // available height probes (preventing flex-wrap ComputeSize/PerformLayout overlap) while
+        // still honoring an explicit known_height.
+        var vertRow = NvSliderTables.Slider.defaults
+        NvSwiftUISceneDouble.put(&vertRow, NvSliderTables.Slider.vertical, 1)
+        try vertRow.withUnsafeBufferPointer { buf in
+            var vertIn = bare
+            vertIn.row_words = buf.baseAddress
+            vertIn.row_word_count = UInt32(buf.count)
+            vertIn.avail_height_kind = UInt8(nvAvailSpaceMinContent)
+            let vMin = try XCTUnwrap(comp.measureLeaf(vertIn, textMeasurer: tm))
+            XCTAssertEqual(vMin.height, CGFloat(NvSliderModel.defaultLengthPx))
+
+            vertIn.avail_height_kind = UInt8(nvAvailSpaceDefinite)
+            vertIn.avail_height = 40
+            let vDef = try XCTUnwrap(comp.measureLeaf(vertIn, textMeasurer: tm))
+            XCTAssertEqual(vDef.height, CGFloat(NvSliderModel.defaultLengthPx))
+
+            vertIn.known_height = 96
+            let vKnown = try XCTUnwrap(comp.measureLeaf(vertIn, textMeasurer: tm))
+            XCTAssertEqual(vKnown.height, 96)
+        }
+
         // Enabled slider paints vivid accent fill (#2563EB); disabled paints muted slate (#94A3B8 @ 50%).
         let enabledModel = NvSliderModel(value: 50, min: 0, max: 100, disabled: false)
         let disabledModel = NvSliderModel(value: 50, min: 0, max: 100, disabled: true)
@@ -360,5 +383,27 @@ final class NvSliderOverlayComponentTests: XCTestCase {
         vertRenderer.scale = 1
         let vertImg = try XCTUnwrap(vertRenderer.cgImage)
         XCTAssertGreaterThan(nvPixelAt(vertImg, x: 14, y: 116).1, 140, "default vertical slider fill reaches bottom edge")
+    }
+
+    @MainActor
+    func testDescriptorCapturesEffectiveRtlDirection() throws {
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 220, height: 100))
+        let ltr = d.addNode(parent: root, rect: CGRect(x: 10, y: 10, width: 160, height: 28))
+        let rtl = d.addNode(parent: root, rect: CGRect(x: 10, y: 50, width: 160, height: 28))
+        d.setChildren(root, [ltr, rtl])
+        d.edit(NvTables.Layout.key, words: NvTables.Layout.words, sparse: false, defaults: NvTables.Layout.defaults, rtl) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Layout.direction, UInt32(NV_DIRECTION_RTL))
+        }
+        for n in [ltr, rtl] {
+            d.edit(NvSliderTables.Slider.key, words: NvSliderTables.Slider.words, sparse: true, defaults: NvSliderTables.Slider.defaults, n, primary: true) {
+                NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.value, Float(30).bitPattern)
+            }
+        }
+        let controller = try d.makeController(surfaceId: 305, components: NvSwiftUIComponentRegistry(overlays: [NvSliderOverlayComponent()]))
+        controller.store.sync()
+        let sliders = controller.store.sliders()
+        XCTAssertEqual(sliders.count, 2)
+        XCTAssertFalse(sliders[0].isRtl)
+        XCTAssertTrue(sliders[1].isRtl)
     }
 }

@@ -2,6 +2,7 @@ package io.github.nativeview.compose
 
 import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.FontSettings
+import io.github.nativeview.host.SceneAccName
 import io.github.nativeview.host.SceneListSemantics
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
@@ -67,16 +68,28 @@ internal fun captureDecodeFontSettings(resId: Int, features: Boolean, resources:
             ?.takeIf { !it.isEmpty() }
     }
 
-internal fun captureSemantics(s: SceneReader, t: SceneSemantics.Tables, i: Int, disabled: Boolean): NvSemantics {
+internal fun captureSemantics(
+    s: SceneReader,
+    t: SceneSemantics.Tables,
+    i: Int,
+    disabled: Boolean,
+    resources: NvResourceLookup = NvResourceLookup.EMPTY,
+    accScratch: SceneAccName.Scratch? = null,
+    isTextNode: Boolean = false,
+    isNativeComponent: Boolean = false,
+): NvSemantics {
     val testRow = s.rowOf(t.debugId, i)
     val testId = if (testRow >= 0) s.text(t.debugId, testRow, NvTables.DebugId.TEST_ID) else ""
     val hiddenStyle = SceneSemantics.displayNone(s, i) ||
         SceneSemantics.effectiveVisibilityHidden(s, t, i) ||
-        SceneSemantics.hasHiddenA11yAncestor(s, t, i)
+        SceneSemantics.hasHiddenA11yAncestor(s, t, i) ||
+        SceneAccName.inert(s, t, i)
     val r = s.rowOf(t.accessibility, i)
     if (r < 0) return NvSemantics(testId = testId, hidden = hiddenStyle, disabled = disabled)
     val a = t.accessibility!!
-    val hidden = a.bool(r, NvTables.Accessibility.HIDDEN) || hiddenStyle
+    val hidden = a.bool(r, NvTables.Accessibility.HIDDEN) ||
+        a.bool(r, NvTables.Accessibility.UNTIL_FOUND) ||
+        hiddenStyle
     val presentation = SceneSemantics.isEffectivePresentation(s, t, i, r)
     val rawRole = if (a.isPresent(r, NvTables.Accessibility.ROLE)) a.u32(r, NvTables.Accessibility.ROLE) else null
     val role = if (rawRole == NvTables.Values.AriaRole.PRESENTATION && !presentation) null else rawRole
@@ -93,8 +106,20 @@ internal fun captureSemantics(s: SceneReader, t: SceneSemantics.Tables, i: Int, 
     } else if (role == NvTables.Values.AriaRole.LIST) {
         listItemCount = SceneListSemantics.listItemCount(s, a, i)
     }
+    val relId = a.u32(r, NvTables.Accessibility.RELATIONS)
+    val relBuf = if (relId != 0) {
+        resources.resource(relId)?.takeIf { it.kind == SceneAccName.ARIA_RELATIONS_KIND }?.bytes
+    } else {
+        null
+    }
+    val label = if (!isNativeComponent) {
+        SceneAccName.computeAccessibleName(s, t, relBuf, i, accScratch, !isTextNode)
+    } else {
+        s.text(a, r, NvTables.Accessibility.LABEL)
+    }
     return NvSemantics(
-        role = role, label = s.text(a, r, NvTables.Accessibility.LABEL), hint = s.text(a, r, NvTables.Accessibility.HINT),
+        role = role, label = label, hint = s.text(a, r, NvTables.Accessibility.HINT),
+        keyShortcuts = s.text(a, r, NvTables.Accessibility.KEY_SHORTCUTS),
         testId = testId, hidden = false, disabled = disabled,
         current = if (a.isPresent(r, NvTables.Accessibility.CURRENT)) a.u32(r, NvTables.Accessibility.CURRENT) else null,
         valueText = s.text(a, r, NvTables.Accessibility.VALUE_TEXT),

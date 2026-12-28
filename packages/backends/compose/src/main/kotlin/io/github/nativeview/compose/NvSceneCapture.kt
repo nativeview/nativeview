@@ -5,6 +5,7 @@ import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxBorders
 import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.FontSettings
+import io.github.nativeview.host.SceneAccName
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.SharedTransitions
@@ -447,9 +448,11 @@ object NvSceneCapture {
         } else {
             nodeBox
         }
+        val accScratch = ACC_SCRATCH.get() ?: SceneAccName.Scratch().also { ACC_SCRATCH.set(it) }
         return NvNode(
             id = s.nodeId(i), kind = kind, x = g[0], y = g[1], width = g[2], height = g[3],
-            box = effectiveBox, semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
+            box = effectiveBox,
+            semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i), resources, accScratch, kind == NvNodeKind.TEXT, compSlot >= 0),
             pressable = SceneSemantics.pressable(s, t, i), hasPressEvent = SceneSemantics.hasPressEvent(s, t, i),
             ownDisabled = SceneSemantics.ownDisabled(s, t, i),
             pointerEventsNone = SceneSemantics.pointerEventsNone(s, t, i),
@@ -564,8 +567,19 @@ object NvSceneCapture {
     private fun decodeFontSettings(resId: Int, features: Boolean, resources: NvResourceLookup): FontSettings? =
         captureDecodeFontSettings(resId, features, resources)
 
-    private fun semantics(s: SceneReader, t: Tables, i: Int, disabled: Boolean): NvSemantics =
-        captureSemantics(s, t, i, disabled)
+    private val ACC_SCRATCH = ThreadLocal<SceneAccName.Scratch>()
+
+    private fun semantics(
+        s: SceneReader,
+        t: Tables,
+        i: Int,
+        disabled: Boolean,
+        resources: NvResourceLookup,
+        accScratch: SceneAccName.Scratch,
+        isTextNode: Boolean,
+        isNativeComponent: Boolean,
+    ): NvSemantics =
+        captureSemantics(s, t, i, disabled, resources, accScratch, isTextNode, isNativeComponent)
 }
 
 private fun boxShape(resources: NvResourceLookup, resId: Int): NvBoxShape? = captureBoxShape(resources, resId)

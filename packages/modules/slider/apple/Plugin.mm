@@ -300,15 +300,11 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
     const float cw = std::max(0.0f, base_w - inset_x);
     const float ch = std::max(0.0f, base_h - inset_y);
     const float thumb_w = std::max(0.0f, static_cast<float>(NV_SLIDER_THUMB_DIAMETER_PX) - inset_x);
-    const float thumb_h = std::max(0.0f, static_cast<float>(NV_SLIDER_THUMB_DIAMETER_PX) - inset_y);
     float iw = cw;
-    float ih = ch;
+    const float ih = ch;
     if (!vertical) {
       if (input.avail_width_kind == NV_AVAIL_SPACE_DEFINITE) iw = std::min(cw, nv::host::leaf_clamp_non_neg(input.avail_width));
       else if (input.avail_width_kind == NV_AVAIL_SPACE_MIN_CONTENT) iw = thumb_w;
-    } else {
-      if (input.avail_height_kind == NV_AVAIL_SPACE_DEFINITE) ih = std::min(ch, nv::host::leaf_clamp_non_neg(input.avail_height));
-      else if (input.avail_height_kind == NV_AVAIL_SPACE_MIN_CONTENT) ih = thumb_h;
     }
     out_w = nv::host::leaf_has_known(input.known_width) ? nv::host::leaf_clamp_non_neg(input.known_width) : iw;
     out_h = nv::host::leaf_has_known(input.known_height) ? nv::host::leaf_clamp_non_neg(input.known_height) : ih;

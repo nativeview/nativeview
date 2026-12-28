@@ -28,6 +28,9 @@ import java.nio.ByteOrder;
 
 /** TalkBack accessibility semantics and bidirectional screen-reader actions for Android Views. */
 public final class NvViewA11y {
+    private static final ThreadLocal<SceneAccName.Scratch> ACC_SCRATCH =
+            ThreadLocal.withInitial(SceneAccName.Scratch::new);
+
     private NvViewA11y() {}
 
     /** Reusable per-view {@link View.AccessibilityDelegate}, refreshed in place each frame. */
@@ -52,7 +55,14 @@ public final class NvViewA11y {
         int setSize = 0;
         int listItemCount = 0;
         String hint = "";
+        String keyShortcuts = "";
         String valueText = "";
+
+        private static String combineHintAndShortcuts(String hint, String keyShortcuts) {
+            if (keyShortcuts.isEmpty()) return hint;
+            if (hint.isEmpty()) return "Shortcut: " + keyShortcuts;
+            return hint + ", Shortcut: " + keyShortcuts;
+        }
 
         @Override
         public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
@@ -70,7 +80,18 @@ public final class NvViewA11y {
             if (role == NvTables.Values.AriaRole.LIST_ITEM && posInSet > 0) {
                 info.setCollectionItemInfo(collectionItemInfo(posInSet - 1));
             }
-            if (Build.VERSION.SDK_INT >= 26 && !hint.isEmpty()) info.setHintText(hint);
+            if (Build.VERSION.SDK_INT >= 26) {
+                String baseHint = hint;
+                if (nativeWidget && baseHint.isEmpty() && !keyShortcuts.isEmpty()) {
+                    final CharSequence existing = info.getHintText();
+                    if (existing != null) baseHint = existing.toString();
+                }
+                final String combinedHint = combineHintAndShortcuts(baseHint, keyShortcuts);
+                if (!combinedHint.isEmpty()) info.setHintText(combinedHint);
+            }
+            if (!keyShortcuts.isEmpty()) {
+                info.getExtras().putCharSequence("nv.aria.keyshortcuts", keyShortcuts);
+            }
             if (Build.VERSION.SDK_INT >= 30) {
                 final String sd = SceneSemantics.stateDescription(valueText, current, expanded);
                 if (!sd.isEmpty()) info.setStateDescription(sd);
@@ -258,7 +279,7 @@ public final class NvViewA11y {
             d.valueMin = Float.NaN; d.valueMax = Float.NaN; d.valueNow = Float.NaN;
             d.required = false;
             d.posInSet = 0; d.setSize = 0; d.listItemCount = 0;
-            d.hint = ""; d.valueText = "";
+            d.hint = ""; d.keyShortcuts = ""; d.valueText = "";
             view.setSelected(false);
             view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
             if (dispNone || visHidden || ancestorHidden) {
@@ -284,7 +305,7 @@ public final class NvViewA11y {
             d.valueMin = Float.NaN; d.valueMax = Float.NaN; d.valueNow = Float.NaN;
             d.required = false;
             d.posInSet = 0; d.setSize = 0; d.listItemCount = 0;
-            d.hint = ""; d.valueText = "";
+            d.hint = ""; d.keyShortcuts = ""; d.valueText = "";
             view.setSelected(false);
             view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
             view.setAccessibilityDelegate(null);
@@ -293,18 +314,10 @@ public final class NvViewA11y {
                     : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             return;
         }
-        String label = "";
-        final int relId = a.u32(row, NvTables.Accessibility.RELATIONS);
-        if (relId != 0 && surface != null && !preserveDefaultLabel) {
-            label = SceneAccName.computeAccessibleName(s, t, surface, index);
-        }
-        if (label.isEmpty()) {
-            label = s.text(a, row, NvTables.Accessibility.LABEL);
-        }
-        if (label.isEmpty() && !preserveDefaultLabel && SceneAccName.roleSupportsNameFromContent(d.role)) {
-            label = SceneAccName.computeAccessibleName(s, t, surface, index);
-        }
+        final String label = SceneAccName.computeAccessibleName(
+                s, t, surface, index, ACC_SCRATCH.get(), !preserveDefaultLabel);
         d.hint = s.text(a, row, NvTables.Accessibility.HINT);
+        d.keyShortcuts = s.text(a, row, NvTables.Accessibility.KEY_SHORTCUTS);
         d.valueText = s.text(a, row, NvTables.Accessibility.VALUE_TEXT);
         d.checked = a.u32Or(row, NvTables.Accessibility.CHECKED, -1);
         d.current = a.u32Or(row, NvTables.Accessibility.CURRENT, -1);

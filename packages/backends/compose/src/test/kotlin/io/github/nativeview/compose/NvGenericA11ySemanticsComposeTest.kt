@@ -239,4 +239,140 @@ class NvGenericA11ySemanticsComposeTest {
             },
         )
     }
+
+    @Test
+    fun keyShortcutsAndComputedAccessibleNamesProjectInCompose() {
+        fun encodeAriaRelations(labelledBy: String): ByteArray {
+            val lby = labelledBy.toByteArray(Charsets.UTF_8)
+            val buf = java.nio.ByteBuffer.allocate(16 + lby.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(0).putInt(lby.size).putInt(0).putInt(0)
+            buf.put(lby)
+            return buf.array()
+        }
+
+        val s1 = TestScene(frameId = 1L)
+            .node(2, 1, 0f, 0f, 320f, 240f)
+            // 3: Hidden label referenced by aria-labelledby on node 4
+            .node(3, 2, 0f, 0f, 100f, 20f)
+            // 4: Button with aria-labelledby + key_shortcuts
+            .node(4, 2, 0f, 30f, 200f, 40f)
+            // 5: Button deriving accessible name from visible child text (skipping aria-hidden child)
+            .node(5, 2, 0f, 80f, 200f, 40f)
+            .node(6, 5, 0f, 0f, 80f, 20f)
+            .node(7, 5, 80f, 0f, 40f, 20f)
+        val dbg = s1.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+        s1.set(dbg, 3, NvTables.DebugId.ID, "ext-lbl")
+        s1.set(dbg, 4, NvTables.DebugId.TEST_ID, "btn-labelled")
+        s1.set(dbg, 5, NvTables.DebugId.TEST_ID, "btn-from-content")
+
+        val txt = s1.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+        s1.set(txt, 3, NvTables.Text.TEXT, "Command Palette")
+        s1.set(txt, 6, NvTables.Text.TEXT, "Save Draft")
+        s1.set(txt, 7, NvTables.Text.TEXT, "Decorative")
+
+        val a11y = s1.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+        s1.set(a11y, 3, NvTables.Accessibility.HIDDEN, 1)
+        s1.set(a11y, 4, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.BUTTON)
+        s1.set(a11y, 4, NvTables.Accessibility.RELATIONS, 41)
+        s1.set(a11y, 4, NvTables.Accessibility.KEY_SHORTCUTS, "Meta+K")
+        s1.set(a11y, 4, NvTables.Accessibility.REQUIRED, 1)
+        s1.set(a11y, 5, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.BUTTON)
+        s1.set(a11y, 5, NvTables.Accessibility.KEY_SHORTCUTS, "Control+S")
+        s1.set(a11y, 7, NvTables.Accessibility.HIDDEN, 1)
+
+        val host = FakeRuntimeHost(s1)
+        host.resources[41] = NvResource(
+            io.github.nativeview.host.Key64.of("nv.res.aria_relations"),
+            java.nio.ByteBuffer.wrap(encodeAriaRelations("ext-lbl")).order(java.nio.ByteOrder.LITTLE_ENDIAN),
+        )
+        val ctrl = NvSurfaceController(host)
+        ctrl.start(NvSource.App("/libnv_app.so"))
+        compose.setContent { NvSurface(ctrl, Modifier.size(320.dp, 240.dp)) }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("btn-labelled")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Command Palette")))
+            .assert(SemanticsMatcher.expectValue(NvKeyShortcutsSemanticsKey, "Meta+K"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "required, Shortcut: Meta+K"))
+
+        compose.onNodeWithTag("btn-from-content")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Save Draft")))
+            .assert(SemanticsMatcher.expectValue(NvKeyShortcutsSemanticsKey, "Control+S"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Shortcut: Control+S"))
+    }
+
+    @Test
+    fun dialogAndTextWithDescribedByOnlyDoNotRunStep2FAndWrongKindOrPresentationConflictHandled() {
+        fun encodeRelations(labelledBy: String, describedBy: String): ByteArray {
+            val l = labelledBy.toByteArray(Charsets.UTF_8)
+            val d = describedBy.toByteArray(Charsets.UTF_8)
+            val buf = java.nio.ByteBuffer.allocate(16 + l.size + d.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(0).putInt(l.size).putInt(d.size).putInt(0).put(l).put(d)
+            return buf.array()
+        }
+
+        val s = TestScene(frameId = 1L)
+            .node(2, 1, 0f, 0f, 320f, 240f)
+            // 3: Dialog with aria-describedby only + child text (4) -> must NOT concatenate child text.
+            .node(3, 2, 0f, 0f, 300f, 60f)
+            .node(4, 3, 0f, 0f, 280f, 30f)
+            // 5: Text node with aria-describedby only -> must NOT duplicate into ContentDescription.
+            .node(5, 2, 0f, 70f, 200f, 30f)
+            // 6: Button pointing at a wrong-kind resource -> must ignore wrong-kind buffer.
+            .node(6, 2, 0f, 110f, 200f, 30f)
+            // 7: role="presentation" + aria-keyshortcuts -> conflict overrides presentation.
+            .node(7, 2, 0f, 150f, 200f, 30f)
+        val dbg = s.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+        s.set(dbg, 3, NvTables.DebugId.TEST_ID, "dlg-desc-only")
+        s.set(dbg, 4, NvTables.DebugId.ID, "desc-body")
+        s.set(dbg, 5, NvTables.DebugId.TEST_ID, "txt-desc-only")
+        s.set(dbg, 6, NvTables.DebugId.TEST_ID, "btn-wrong-kind")
+        s.set(dbg, 7, NvTables.DebugId.TEST_ID, "pres-shortcut")
+
+        val txt = s.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+        s.set(txt, 4, NvTables.Text.TEXT, "Are you sure you want to delete?")
+        s.set(txt, 5, NvTables.Text.TEXT, "Inline helper")
+
+        val a11y = s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+        s.set(a11y, 3, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.DIALOG)
+        s.set(a11y, 3, NvTables.Accessibility.RELATIONS, 51)
+        s.set(a11y, 5, NvTables.Accessibility.RELATIONS, 51)
+        s.set(a11y, 6, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.BUTTON)
+        s.set(a11y, 6, NvTables.Accessibility.RELATIONS, 52)
+        s.set(a11y, 7, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.PRESENTATION)
+        s.set(a11y, 7, NvTables.Accessibility.KEY_SHORTCUTS, "Shift+?")
+
+        val host = FakeRuntimeHost(s)
+        host.resources[51] = NvResource(
+            io.github.nativeview.host.SceneAccName.ARIA_RELATIONS_KIND,
+            java.nio.ByteBuffer.wrap(encodeRelations("", "desc-body")).order(java.nio.ByteOrder.LITTLE_ENDIAN),
+        )
+        host.resources[52] = NvResource(
+            io.github.nativeview.host.Key64.of("nv.res.box_shape"),
+            java.nio.ByteBuffer.wrap(encodeRelations("desc-body", "")).order(java.nio.ByteOrder.LITTLE_ENDIAN),
+        )
+        val ctrl = NvSurfaceController(host)
+        ctrl.start(NvSource.App("/libnv_app.so"))
+        compose.setContent { NvSurface(ctrl, Modifier.size(320.dp, 240.dp)) }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("dlg-desc-only").assert(
+            SemanticsMatcher("No ContentDescription on Dialog with describedby only") {
+                it.config.getOrNull(SemanticsProperties.ContentDescription) == null
+            },
+        )
+        compose.onNodeWithTag("txt-desc-only").assert(
+            SemanticsMatcher("No ContentDescription on Text with describedby only") {
+                it.config.getOrNull(SemanticsProperties.ContentDescription) == null
+            },
+        )
+        compose.onNodeWithTag("btn-wrong-kind").assert(
+            SemanticsMatcher("Wrong resource kind ignored for aria-labelledby") {
+                it.config.getOrNull(SemanticsProperties.ContentDescription) == null
+            },
+        )
+        compose.onNodeWithTag("pres-shortcut")
+            .assert(SemanticsMatcher.expectValue(NvKeyShortcutsSemanticsKey, "Shift+?"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Shortcut: Shift+?"))
+    }
 }

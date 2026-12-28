@@ -538,6 +538,9 @@ private fun Modifier.nvLayer(box: NvBox): Modifier {
 /** Compose semantics key marking an `aria-required="true"` field. */
 val NvRequiredSemanticsKey: SemanticsPropertyKey<Boolean> = SemanticsPropertyKey("Required")
 
+/** Compose semantics key exposing `aria-keyshortcuts` (`Accessibility.KEY_SHORTCUTS`). */
+val NvKeyShortcutsSemanticsKey: SemanticsPropertyKey<String> = SemanticsPropertyKey("KeyShortcuts")
+
 private fun Modifier.nvSemantics(
     node: NvNode,
     visible: Boolean,
@@ -553,7 +556,7 @@ private fun Modifier.nvSemantics(
     val now = s.valueNow
     val hasRange = min != null && max != null && now != null && max >= min
     if (s.label.isEmpty() && s.testId.isEmpty() && !disabled && s.role == null &&
-        s.current == null && s.selected == null && s.valueText.isEmpty() &&
+        s.current == null && s.selected == null && s.valueText.isEmpty() && s.keyShortcuts.isEmpty() &&
         !hasLive && s.expanded == null && s.checked == null && !hasRange && !s.required &&
         s.posInSet == 0 && s.listItemCount == 0
     ) return this
@@ -575,7 +578,13 @@ private fun Modifier.nvSemantics(
             progressBarRangeInfo = ProgressBarRangeInfo(now!!.coerceIn(min!!, max!!), min..max)
         }
         if (s.required) this[NvRequiredSemanticsKey] = true
-        val sd = SceneSemantics.stateDescription(s.valueText, s.current ?: -1, s.expanded ?: -1, s.required)
+        if (s.keyShortcuts.isNotEmpty()) this[NvKeyShortcutsSemanticsKey] = s.keyShortcuts
+        val baseSd = SceneSemantics.stateDescription(s.valueText, s.current ?: -1, s.expanded ?: -1, s.required)
+        val sd = when {
+            s.keyShortcuts.isEmpty() -> baseSd
+            baseSd.isEmpty() -> "Shortcut: ${s.keyShortcuts}"
+            else -> "$baseSd, Shortcut: ${s.keyShortcuts}"
+        }
         if (sd.isNotEmpty()) stateDescription = sd
         if (!disabled && node.pressable) {
             if (s.expanded == NvTables.Values.AriaTriState.FALSE) {

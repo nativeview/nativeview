@@ -14,6 +14,7 @@
 #include <nv/host/sticky.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <mutex>
 #include <string>
@@ -26,13 +27,14 @@
   CGSize clipBox;
   std::vector<uint8_t> borderShapeBytes;
   bool borderShapeClips;
-  float borderShapeInset;
+  std::array<float, 4> borderShapeSideInsets;
   CGSize borderShapeBox;
   CGPoint fadeOffset;
   CGSize fadeViewport;
   bool hasFade;
   CAShapeLayer *clipLayer;
   CAShapeLayer *borderShapeMaskLayer;
+  CAShapeLayer *borderPaddingLayer;
   CAGradientLayer *fadePrimary;
   CAGradientLayer *fadeSecondary;
   std::vector<uint8_t> maskImageBytes;
@@ -103,15 +105,9 @@ struct MaskCGImageCacheEntry {
   }
   MaskCGImageCacheEntry(const MaskCGImageCacheEntry &) = delete;
   MaskCGImageCacheEntry &operator=(const MaskCGImageCacheEntry &) = delete;
-  MaskCGImageCacheEntry(MaskCGImageCacheEntry &&o) noexcept
-      : uri(std::move(o.uri)), luminance(o.luminance), image(std::exchange(o.image, nullptr)) {}
+  MaskCGImageCacheEntry(MaskCGImageCacheEntry &&o) noexcept : uri(std::move(o.uri)), luminance(o.luminance), image(std::exchange(o.image, nullptr)) {}
   MaskCGImageCacheEntry &operator=(MaskCGImageCacheEntry &&o) noexcept {
-    if (this != &o) {
-      if (image != nullptr) CGImageRelease(image);
-      uri = std::move(o.uri);
-      luminance = o.luminance;
-      image = std::exchange(o.image, nullptr);
-    }
+    if (this != &o) { if (image != nullptr) CGImageRelease(image); uri = std::move(o.uri); luminance = o.luminance; image = std::exchange(o.image, nullptr); }
     return *this;
   }
 };
@@ -344,6 +340,7 @@ void nv_reconcile_layer_mask(CALayer *layer, NvLayerMaskState *state) {
   if (state->fadeSecondary != nil) state->fadeSecondary.mask = nil;
   if (state->clipLayer != nil) state->clipLayer.mask = nil;
   if (state->borderShapeMaskLayer != nil) state->borderShapeMaskLayer.mask = nil;
+  if (state->borderPaddingLayer != nil) state->borderPaddingLayer.mask = nil;
   if (state->maskImageLayer != nil) state->maskImageLayer.mask = nil;
   if (!hasClip && !hasBorderMask && !hasFade && !hasMaskImage) {
     state->maskImageLayer = nil;
@@ -402,18 +399,30 @@ void nv_reconcile_layer_mask(CALayer *layer, NvLayerMaskState *state) {
     push_mask(state->clipLayer);
   }
   if (hasBorderMask) {
+    const auto &ins = state->borderShapeSideInsets;
+    const float minIns = std::min({ins[0], ins[1], ins[2], ins[3]}), maxIns = std::max({ins[0], ins[1], ins[2], ins[3]});
+    const CGRect boxRect = CGRectMake(0.0, 0.0, state->borderShapeBox.width, state->borderShapeBox.height);
+    if (maxIns > minIns) {
+      if (state->borderPaddingLayer == nil) {
+        state->borderPaddingLayer = [CAShapeLayer layer];
+        state->borderPaddingLayer.name = kNvBorderShapeMaskName;
+        state->borderPaddingLayer.actions = nv_mask_no_actions();
+      }
+      state->borderPaddingLayer.frame = boxRect;
+      const CGRect padRect = CGRectMake(ins[3], ins[0], std::max<CGFloat>(0.0, boxRect.size.width - ins[3] - ins[1]),
+                                        std::max<CGFloat>(0.0, boxRect.size.height - ins[0] - ins[2]));
+      CGPathRef pr = CGPathCreateWithRect(padRect, nullptr);
+      state->borderPaddingLayer.path = pr; CGPathRelease(pr);
+      push_mask(state->borderPaddingLayer);
+    }
     if (state->borderShapeMaskLayer == nil) {
       state->borderShapeMaskLayer = [CAShapeLayer layer];
       state->borderShapeMaskLayer.name = kNvBorderShapeMaskName;
       state->borderShapeMaskLayer.actions = nv_mask_no_actions();
     }
-    state->borderShapeMaskLayer.fillRule =
-        nv::host::box_shape_is_nonzero(state->borderShapeBytes) ? kCAFillRuleNonZero : kCAFillRuleEvenOdd;
-    state->borderShapeMaskLayer.frame =
-        CGRectMake(state->fadeOffset.x, state->fadeOffset.y, state->borderShapeBox.width, state->borderShapeBox.height);
-    CGPathRef p = create_box_shape_path(
-        state->borderShapeBytes, CGRectMake(0.0, 0.0, state->borderShapeBox.width, state->borderShapeBox.height),
-        state->borderShapeInset);
+    state->borderShapeMaskLayer.fillRule = nv::host::box_shape_is_nonzero(state->borderShapeBytes) ? kCAFillRuleNonZero : kCAFillRuleEvenOdd;
+    state->borderShapeMaskLayer.frame = CGRectMake(state->fadeOffset.x, state->fadeOffset.y, boxRect.size.width, boxRect.size.height);
+    CGPathRef p = create_box_shape_path(state->borderShapeBytes, boxRect, minIns);
     state->borderShapeMaskLayer.path = p;
     if (p != nullptr) CGPathRelease(p);
     push_mask(state->borderShapeMaskLayer);
@@ -478,8 +487,8 @@ void apply_clip_path_mask(CALayer *layer, std::span<const uint8_t> clip, CGSize 
   nv_reconcile_layer_mask(layer, state);
 }
 
-void apply_box_shape_mask(CALayer *layer, std::span<const uint8_t> bytes, bool clips_children, float border_width,
-                          CGSize box) {
+void apply_box_shape_mask_insets(CALayer *layer, std::span<const uint8_t> bytes, bool clips_children,
+                                 std::array<float, 4> side_insets, CGSize box) {
   if (layer == nil) return;
   const bool active = !bytes.empty();
   if ([layer.delegate isKindOfClass:[NvAppleContainerView class]]) {
@@ -491,9 +500,16 @@ void apply_box_shape_mask(CALayer *layer, std::span<const uint8_t> bytes, bool c
     state->borderShapeBytes.assign(bytes.begin(), bytes.end());
   }
   state->borderShapeClips = active && clips_children;
-  state->borderShapeInset = std::isfinite(border_width) ? std::max(0.0f, border_width) : 0.0f;
+  for (size_t i = 0u; i < 4u; ++i) {
+    state->borderShapeSideInsets[i] = std::isfinite(side_insets[i]) ? std::max(0.0f, side_insets[i]) : 0.0f;
+  }
   state->borderShapeBox = box;
   nv_reconcile_layer_mask(layer, state);
+}
+
+void apply_box_shape_mask(CALayer *layer, std::span<const uint8_t> bytes, bool clips_children, float border_width,
+                          CGSize box) {
+  apply_box_shape_mask_insets(layer, bytes, clips_children, {border_width, border_width, border_width, border_width}, box);
 }
 
 void apply_mask_image_mask(CALayer *layer, std::span<const uint8_t> bytes, CGSize box) {
@@ -594,27 +610,15 @@ bool clip_path_contains_point(CALayer *layer, CGPoint localPoint, CGSize box) no
   if (layer == nil) return true;
   NvLayerMaskState *state = nv_mask_state(layer, false);
   if (state == nil) return true;
-  const float px = static_cast<float>(localPoint.x);
-  const float py = static_cast<float>(localPoint.y);
-  const float w = static_cast<float>(box.width);
-  const float h = static_cast<float>(box.height);
-  if (nv::host::box_shape_active(state->clipPathBytes) &&
-      !nv::host::box_shape_contains_point(state->clipPathBytes, px, py, w, h)) {
-    return false;
-  }
+  const float px = static_cast<float>(localPoint.x), py = static_cast<float>(localPoint.y);
+  const float w = static_cast<float>(box.width), h = static_cast<float>(box.height);
+  if (nv::host::box_shape_active(state->clipPathBytes) && !nv::host::box_shape_contains_point(state->clipPathBytes, px, py, w, h)) return false;
   if (!state->maskImageBytes.empty()) {
-    if (const auto m = nv::host::decode_mask_image(state->maskImageBytes);
-        m.has_value() && m->tag == NV_MASK_IMAGE_TAG_CUTOUT) {
-      if ((m->cutout_flags & NV_MASK_CUTOUT_FLAG_CLIP_TO_BOX) != 0u &&
-          (px < 0.0f || py < 0.0f || px > w || py > h)) {
-        return false;
-      }
+    if (const auto m = nv::host::decode_mask_image(state->maskImageBytes); m.has_value() && m->tag == NV_MASK_IMAGE_TAG_CUTOUT) {
+      if ((m->cutout_flags & NV_MASK_CUTOUT_FLAG_CLIP_TO_BOX) != 0u && (px < 0.0f || py < 0.0f || px > w || py > h)) return false;
       for (uint32_t i = 0u; i < m->cutout_count; ++i) {
         const auto shape = m->cutout_shape_bytes(i);
-        if (nv::host::box_shape_active(shape) &&
-            nv::host::box_shape_contains_point(shape, px, py, w, h)) {
-          return false;
-        }
+        if (nv::host::box_shape_active(shape) && nv::host::box_shape_contains_point(shape, px, py, w, h)) return false;
       }
     }
   }

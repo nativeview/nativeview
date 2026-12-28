@@ -215,4 +215,53 @@ final class NvGenericA11ySemanticsTests: XCTestCase {
         XCTAssertEqual(innerEl.label, "Inner child")
         XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: innerEl), "1 of 1")
     }
+
+    func testKeyShortcutsExposedAndCombinedWithHint() throws {
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 320, height: 200))
+        let onlyKs = s.node(parent: root, rect: CGRect(x: 0, y: 0, width: 160, height: 30))
+        let withHint = s.node(parent: root, rect: CGRect(x: 0, y: 40, width: 160, height: 30))
+        let presKs = s.node(parent: root, rect: CGRect(x: 0, y: 80, width: 160, height: 30))
+        s.setChildren(root, [onlyKs, withHint, presKs])
+
+        let lblSave = s.str("Save")
+        let ksSave = s.str("Control+S")
+        s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, onlyKs) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.button.rawValue)
+            SceneBuilder.put(&$0, NvTables.Accessibility.label, lblSave)
+            SceneBuilder.put(&$0, NvTables.Accessibility.keyShortcuts, ksSave)
+        }
+        let lblSearch = s.str("Search")
+        let hintSearch = s.str("Opens command bar")
+        let ksSearch = s.str("Meta+K")
+        s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, withHint) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.button.rawValue)
+            SceneBuilder.put(&$0, NvTables.Accessibility.label, lblSearch)
+            SceneBuilder.put(&$0, NvTables.Accessibility.hint, hintSearch)
+            SceneBuilder.put(&$0, NvTables.Accessibility.keyShortcuts, ksSearch)
+        }
+        let ksPres = s.str("Escape")
+        s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, presKs) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.presentation.rawValue)
+            SceneBuilder.put(&$0, NvTables.Accessibility.keyShortcuts, ksPres)
+        }
+
+        m.scene = s
+        m.frameId = 1
+        let store = NvSceneStore(session: try makeSession())
+        store.sync()
+
+        let byId = Dictionary(uniqueKeysWithValues: store.accessibilityElements().map { ($0.id, $0) })
+        let saveEl = try XCTUnwrap(byId[onlyKs])
+        XCTAssertEqual(saveEl.keyShortcuts, "Control+S")
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityHintText(for: saveEl), "Shortcut: Control+S")
+
+        let searchEl = try XCTUnwrap(byId[withHint])
+        XCTAssertEqual(searchEl.keyShortcuts, "Meta+K")
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityHintText(for: searchEl), "Opens command bar, Shortcut: Meta+K")
+
+        let presEl = try XCTUnwrap(byId[presKs], "aria-keyshortcuts is a global ARIA attribute that defeats role=presentation")
+        XCTAssertEqual(presEl.keyShortcuts, "Escape")
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityHintText(for: presEl), "Shortcut: Escape")
+    }
 }
