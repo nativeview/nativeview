@@ -1,0 +1,279 @@
+//! Swift 6 `#[batchable]` command-buffer emitter:
+//! - `<Pascal>Batch` (`Sendable`) + private zero-alloc static reply decoders
+//! - `<Pascal>DirectClient.submitBatch` (`impl = "rust"`)
+//! - `Hybrid<Pascal>Host` default `beginBatch` / `endBatch` / `executeBatch` (strict 4-step Patch D.2)
+//! - `<Pascal>HostRegistration` `@convention(c)` `submit_batch` thunk + `wireToDirect` batch dispatch.
+
+mod host;
+
+use crate::naming::{swift_ident, to_camel_case, to_pascal_case, to_snake_case};
+use crate::schema::hybrid::HybridFileSpec;
+use crate::targets::batch_model::DirectBatchSpec;
+use crate::targets::direct_model::mod_c_fn_name;
+use crate::writer::CodeWriter;
+
+use super::super::codec_emitter::{
+    SwiftMethodHeader, emit_swift_borrowing_method_open, swift_type,
+};
+use super::codec::{emit_swift_wire_read, emit_swift_wire_write};
+pub(crate) use host::{
+    emit_swift_host_batch_extension, emit_swift_host_batch_protocol_members,
+    emit_swift_host_submit_batch_thunk, emit_swift_wire_batch_case,
+};
+
+/// Emits `<Pascal>Batch` command-buffer builder (usable for both `impl = "rust"` and `impl = "host"`).
+pub(crate) fn emit_swift_batch_builder(
+    out: &mut CodeWriter,
+    batch: &DirectBatchSpec<'_>,
+    spec: &HybridFileSpec,
+) {
+    let m = batch.module;
+    let pascal = to_pascal_case(&m.name);
+    let snake = to_snake_case(&m.name);
+
+    if batch.has_replies {
+        for bm in &batch.methods {
+            if !bm.has_reply {
+                continue;
+            }
+            let mn = to_snake_case(&bm.method.name);
+            let ok_ty = swift_type(bm.ok_ty);
+            writeln!(
+                out,
+                "private func _nvDec_{snake}_{mn}(_ r: inout WireReader) throws(WireCodecError) -> {ok_ty} {{"
+            );
+            writeln!(out, "    let _val: {ok_ty}");
+            emit_swift_wire_read(out, "    ", "r", "_val", bm.ok_ty, spec, 0);
+            writeln!(out, "    return _val");
+            writeln!(out, "}}");
+        }
+        writeln!(out);
+    }
+
+    writeln!(out, "public struct {pascal}Batch: Sendable {{");
+    writeln!(out, "    public static let schemaHash: UInt64 = {pascal}DirectConstants.schemaHash");
+    writeln!(out, "    private var writer: WireWriter");
+    writeln!(out, "    public private(set) var opCount: UInt32 = 0");
+    writeln!(out, "    public private(set) var expectedReplies: UInt32 = 0");
+    writeln!(out, "    public private(set) var batchGen: UInt32 = 0");
+    writeln!(out, "    private var encodeErr: Int32 = ModStatus.ok.rawValue");
+    writeln!(out);
+    writeln!(out, "    public init(capacity: Int = 256) {{");
+    writeln!(out, "        self.writer = WireWriter(capacity: capacity)");
+    writeln!(out, "        self.resetBatch()");
+    writeln!(out, "    }}");
+    writeln!(out);
+    writeln!(out, "    public mutating func resetBatch() {{");
+    writeln!(out, "        writer.clear()");
+    writeln!(out, "        opCount = 0");
+    writeln!(out, "        expectedReplies = 0");
+    writeln!(out, "        batchGen = nextBatchGen()");
+    writeln!(out, "        encodeErr = ModStatus.ok.rawValue");
+    writeln!(out, "        writeBatchHeader(into: &writer, opCount: 0, schemaHash: Self.schemaHash)");
+    writeln!(out, "    }}");
+    writeln!(out);
+    writeln!(out, "    public var isBatchEmpty: Bool {{ opCount == 0 && encodeErr == ModStatus.ok.rawValue }}");
+    writeln!(out);
+    writeln!(out, "    public func batchBytes() throws(BatchError) -> [UInt8] {{");
+    writeln!(out, "        if encodeErr != ModStatus.ok.rawValue {{ throw .overflow(\"batch encode error\") }}");
+    writeln!(out, "        if opCount == 0 {{ return [] }}");
+    writeln!(out, "        return writer.bytes");
+    writeln!(out, "    }}");
+
+    for bm in &batch.methods {
+        let mname = swift_ident(&to_camel_case(&bm.method.name));
+        let mn_snake = to_snake_case(&bm.method.name);
+        writeln!(out);
+        if bm.has_reply {
+            let ok_ty = swift_type(bm.ok_ty);
+            let ret_ty = format!("BatchReplyToken<{ok_ty}>");
+            emit_swift_borrowing_method_open(
+                out,
+                &SwiftMethodHeader {
+                    is_mutating: true,
+                    name: &mname,
+                    params: &bm.method.params,
+                    unlabeled: false,
+                    is_async: false,
+                    throws: false,
+                    return_type: Some(&ret_ty),
+                },
+                true,
+            );
+            writeln!(out, "        let _ridx = expectedReplies");
+            writeln!(out, "        if encodeErr == ModStatus.ok.rawValue {{");
+            writeln!(out, "            if opCount >= nvDirectBatchMaxOps {{");
+            writeln!(out, "                encodeErr = ModStatus.codec.rawValue");
+            writeln!(out, "            }} else {{");
+            writeln!(out, "                do {{");
+            writeln!(out, "                    writer.putU16({})", bm.opcode);
+            for p in &bm.method.params {
+                emit_swift_wire_write(
+                    out,
+                    "                    ",
+                    "writer",
+                    &swift_ident(&p.name),
+                    &p.ty,
+                    spec,
+                    0,
+                );
+            }
+            writeln!(out, "                    guard writer.bytes.count <= Int(nvDirectBatchMaxBytes) else {{ throw WireCodecError.lenOverflow }}");
+            writeln!(out, "                    opCount += 1");
+            writeln!(out, "                    expectedReplies += 1");
+            writeln!(out, "                    try writer.patchU32(at: 4, opCount)");
+            writeln!(out, "                }} catch {{");
+            writeln!(out, "                    encodeErr = ModStatus.codec.rawValue");
+            writeln!(out, "                }}");
+            writeln!(out, "            }}");
+            writeln!(out, "        }}");
+            writeln!(
+                out,
+                "        return BatchReplyToken<{ok_ty}>(replyIdx: _ridx, batchGen: batchGen, expectedOpcode: {}, decode: _nvDec_{snake}_{mn_snake})",
+                bm.opcode
+            );
+            writeln!(out, "    }}");
+        } else {
+            emit_swift_borrowing_method_open(
+                out,
+                &SwiftMethodHeader {
+                    is_mutating: true,
+                    name: &mname,
+                    params: &bm.method.params,
+                    unlabeled: false,
+                    is_async: false,
+                    throws: false,
+                    return_type: None,
+                },
+                true,
+            );
+            writeln!(out, "        if encodeErr == ModStatus.ok.rawValue {{");
+            writeln!(out, "            if opCount >= nvDirectBatchMaxOps {{");
+            writeln!(out, "                encodeErr = ModStatus.codec.rawValue");
+            writeln!(out, "            }} else {{");
+            writeln!(out, "                do {{");
+            writeln!(out, "                    writer.putU16({})", bm.opcode);
+            for p in &bm.method.params {
+                emit_swift_wire_write(
+                    out,
+                    "                    ",
+                    "writer",
+                    &swift_ident(&p.name),
+                    &p.ty,
+                    spec,
+                    0,
+                );
+            }
+            writeln!(out, "                    guard writer.bytes.count <= Int(nvDirectBatchMaxBytes) else {{ throw WireCodecError.lenOverflow }}");
+            writeln!(out, "                    opCount += 1");
+            writeln!(out, "                    try writer.patchU32(at: 4, opCount)");
+            writeln!(out, "                }} catch {{");
+            writeln!(out, "                    encodeErr = ModStatus.codec.rawValue");
+            writeln!(out, "                }}");
+            writeln!(out, "            }}");
+            writeln!(out, "        }}");
+            writeln!(out, "    }}");
+        }
+    }
+
+    writeln!(out, "}}");
+    writeln!(out);
+}
+
+/// Emits `submitBatch(_ batch: <Pascal>Batch)` on `<Pascal>DirectClient` (`impl = "rust"`).
+pub(crate) fn emit_swift_direct_client_submit_batch(
+    out: &mut CodeWriter,
+    batch: &DirectBatchSpec<'_>,
+) {
+    let m = batch.module;
+    let pascal = to_pascal_case(&m.name);
+    let c_fn = mod_c_fn_name(&m.name, "submit_batch");
+    let ret_part = if batch.has_replies {
+        " -> BatchReplyTable"
+    } else {
+        ""
+    };
+
+    writeln!(out, "    public func submitBatch(_ batch: {pascal}Batch) throws(BatchError){ret_part} {{");
+    if !m.stateless {
+        writeln!(out, "        guard let _h = self.handle else {{ throw .protocolError(opIndex: nil, status: ModStatus.nullHandle.rawValue) }}");
+    }
+    writeln!(out, "        let _cmds = try batch.batchBytes()");
+    if batch.has_replies {
+        writeln!(out, "        if _cmds.isEmpty {{ return .empty(batchGen: batch.batchGen) }}");
+    } else {
+        writeln!(out, "        if _cmds.isEmpty {{ return }}");
+    }
+    writeln!(out, "        var _failedOp: UInt32 = nvDirectBatchNoOpIndex");
+    let uses_ok = batch.has_replies;
+    let uses_err = batch.uses_err_sink();
+    let mut args = Vec::new();
+    if !m.stateless {
+        args.push("_h".to_owned());
+    }
+    args.push("_b.isEmpty ? nil : _b.baseAddress".to_owned());
+    args.push("_b.count".to_owned());
+    args.push("&_failedOp".to_owned());
+    if uses_ok {
+        args.push("_okCb".to_owned());
+        args.push("_okCtx".to_owned());
+    }
+    if uses_err {
+        args.push("_errCb".to_owned());
+        args.push("_errCtx".to_owned());
+    }
+    if uses_ok && uses_err {
+        writeln!(out, "        let (_rawRes, _okSink, _okBytes) = withDirectOwnedBytes {{ _okCb, _okCtx in");
+        writeln!(out, "            withDirectStringBytes {{ _errCb, _errCtx in");
+        writeln!(out, "                _cmds.withUnsafeBufferPointer {{ _b in {c_fn}({}) }}", args.join(", "));
+        writeln!(out, "            }}");
+        writeln!(out, "        }}");
+        writeln!(out, "        let (_st, _errSink, _errMsg, _errBadUtf8) = _rawRes");
+    } else if uses_ok {
+        writeln!(out, "        let (_st, _okSink, _okBytes) = withDirectOwnedBytes {{ _okCb, _okCtx in");
+        writeln!(out, "            _cmds.withUnsafeBufferPointer {{ _b in {c_fn}({}) }}", args.join(", "));
+        writeln!(out, "        }}");
+    } else if uses_err {
+        writeln!(out, "        let (_st, _errSink, _errMsg, _errBadUtf8) = withDirectStringBytes {{ _errCb, _errCtx in");
+        writeln!(out, "            _cmds.withUnsafeBufferPointer {{ _b in {c_fn}({}) }}", args.join(", "));
+        writeln!(out, "        }}");
+    } else {
+        writeln!(out, "        let _st: Int32 = _cmds.withUnsafeBufferPointer {{ _b in");
+        writeln!(out, "            {c_fn}({})", args.join(", "));
+        writeln!(out, "        }}");
+    }
+    if uses_ok {
+        writeln!(out, "        if _okSink.violated {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"batch ok sink violation\") }}");
+    }
+    if uses_err {
+        writeln!(out, "        if _errSink.violated {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"batch err sink violation\") }}");
+    }
+    writeln!(out, "        if _st < 0 {{");
+    if uses_ok {
+        writeln!(out, "            if _okSink.called {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"on_ok called on batch error\") }}");
+    }
+    writeln!(out, "            let _oi: UInt32? = _failedOp == nvDirectBatchNoOpIndex ? nil : _failedOp");
+    writeln!(out, "            if let _idx = _oi, _idx >= batch.opCount {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"out-of-range failedOp from peer\") }}");
+    if uses_err {
+        writeln!(out, "            var _detail: String? = nil");
+        writeln!(out, "            if _errSink.called {{");
+        writeln!(out, "                if _errBadUtf8 {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"invalid UTF-8 in batch error\") }}");
+        writeln!(out, "                _detail = _errMsg");
+        writeln!(out, "            }}");
+        writeln!(out, "            if let _idx = _oi, let _msg = _detail, !isBatchProtocolStatus(_st) {{ throw .opFailed(opIndex: _idx, status: _st, detail: _msg) }}");
+        writeln!(out, "            throw .protocolError(opIndex: _oi, status: _st, detail: _detail)");
+    } else {
+        writeln!(out, "            if let _idx = _oi, !isBatchProtocolStatus(_st) {{ throw .opFailed(opIndex: _idx, status: _st) }}");
+        writeln!(out, "            throw .protocolError(opIndex: _oi, status: _st)");
+    }
+    writeln!(out, "        }}");
+    if uses_err {
+        writeln!(out, "        if _errSink.called {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"on_err called on batch ok\") }}");
+    }
+    writeln!(out, "        guard _st == ModStatus.ok.rawValue else {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"unexpected batch status\") }}");
+    if uses_ok {
+        writeln!(out, "        guard _okSink.called else {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"on_ok not called on batch ok\") }}");
+        writeln!(out, "        return try BatchReplyTable.parse(_okBytes, batchGen: batch.batchGen, expectedReplies: batch.expectedReplies)");
+    }
+    writeln!(out, "    }}");
+}

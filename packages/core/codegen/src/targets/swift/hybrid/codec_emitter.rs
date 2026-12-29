@@ -49,40 +49,94 @@ pub(in crate::targets::swift) fn swift_type(ty: &HybridType) -> String {
     }
 }
 
+/// Structured Swift method signature passed to [`emit_swift_borrowing_method_open`], making the
+/// `[mutating ]func <name>(<params>)[ async][ throws][ -> <ret>]` structure hold by construction
+/// without runtime string splitting or fallback mismatches.
+pub(super) struct SwiftMethodHeader<'a> {
+    pub(super) is_mutating: bool,
+    pub(super) name: &'a str,
+    pub(super) params: &'a [crate::schema::hybrid::HybridParamSpec],
+    pub(super) unlabeled: bool,
+    pub(super) is_async: bool,
+    pub(super) throws: bool,
+    pub(super) return_type: Option<&'a str>,
+}
+
+impl SwiftMethodHeader<'_> {
+    /// Renders the full `public [mutating ]func ...` signature (for method emission and
+    /// `GeneratedApi` registration).
+    pub(super) fn public_sig(&self) -> String {
+        self.render("public ", self.name, false)
+    }
+
+    fn render(&self, access: &str, name: &str, borrowed_bytes: bool) -> String {
+        let mutating_kw = if self.is_mutating { "mutating " } else { "" };
+        let async_kw = if self.is_async { " async" } else { "" };
+        let throws_kw = if self.throws { " throws" } else { "" };
+        let ret_part = match self.return_type {
+            Some(ret) if !ret.is_empty() && ret != "Void" => format!(" -> {ret}"),
+            _ => String::new(),
+        };
+        let params_sig = format_swift_params(self.params, self.unlabeled, borrowed_bytes);
+        format!("{access}{mutating_kw}func {name}({params_sig}){async_kw}{throws_kw}{ret_part}")
+    }
+}
+
+fn format_swift_params(
+    params: &[crate::schema::hybrid::HybridParamSpec],
+    unlabeled: bool,
+    borrowed_bytes: bool,
+) -> String {
+    params
+        .iter()
+        .map(|p| {
+            let pn = swift_ident(&p.name);
+            let pty = match &p.ty {
+                HybridType::Bytes if borrowed_bytes => "UnsafeBufferPointer<UInt8>".to_string(),
+                HybridType::Bytes => "some WireBytes".to_string(),
+                other => swift_type(other),
+            };
+            if unlabeled {
+                format!("_ {pn}: {pty}")
+            } else {
+                format!("{pn}: {pty}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Opens a method whose bytes parameters are generic. Callers live in other modules, where an
 /// opaque generic body would dispatch through witness tables, so the public method is an
 /// `@inlinable` wrapper that borrows each argument and calls a body typed on
-/// `UnsafeBufferPointer<UInt8>`. `sig` is the public signature after its access modifier
-/// (`[mutating ]func name(params)[ throws][ -> R]`); the caller emits the body and its closing brace.
+/// `UnsafeBufferPointer<UInt8>`; the caller emits the body and its closing brace.
 pub(super) fn emit_swift_borrowing_method_open(
     out: &mut CodeWriter,
-    sig: &str,
-    params: &[crate::schema::hybrid::HybridParamSpec],
-    unlabeled: bool,
+    header: &SwiftMethodHeader<'_>,
     borrow: bool,
 ) {
     let is_bytes = |p: &&crate::schema::hybrid::HybridParamSpec| matches!(p.ty, HybridType::Bytes);
-    if !borrow || !params.iter().any(|p| is_bytes(&p)) {
-        writeln!(out, "    public {sig} {{");
+    let public_sig = header.public_sig();
+    if !borrow || !header.params.iter().any(|p| is_bytes(&p)) {
+        writeln!(out, "    {public_sig} {{");
         return;
     }
-    let (head, rest) = sig.split_once("func ").expect("signature declares a func");
-    let (name, tail) = rest.split_once('(').expect("signature has a parameter list");
-    let body = format!("_nvBorrowed{}", to_pascal_case(name.trim_matches('`')));
-    let try_kw = if tail.contains(") throws") { "try " } else { "" };
+    let body = format!("_nvBorrowed{}", to_pascal_case(header.name.trim_matches('`')));
+    let try_kw = if header.throws { "try " } else { "" };
     writeln!(out, "    @inlinable");
-    writeln!(out, "    public {sig} {{");
+    writeln!(out, "    {public_sig} {{");
     let mut indent = "        ".to_owned();
-    for p in params.iter().filter(is_bytes) {
+    for p in header.params.iter().filter(is_bytes) {
         let pn = swift_ident(&p.name);
         writeln!(out, "{indent}{try_kw}{pn}.withWireByteBuffer {{ {pn} in");
         indent.push_str("    ");
     }
-    let args: Vec<String> = params
+    let args: Vec<String> = header
+        .params
         .iter()
         .map(|p| {
             let pn = swift_ident(&p.name);
-            if unlabeled { pn } else { format!("{}: {pn}", swift_label(&p.name)) }
+            if header.unlabeled { pn } else { format!("{}: {pn}", swift_label(&p.name)) }
         })
         .collect();
     writeln!(out, "{indent}{try_kw}self.{body}({})", args.join(", "));
@@ -93,7 +147,7 @@ pub(super) fn emit_swift_borrowing_method_open(
     writeln!(out, "    }}");
     writeln!(out);
     writeln!(out, "    @usableFromInline");
-    writeln!(out, "    {head}func {body}({} {{", tail.replace("some WireBytes", "UnsafeBufferPointer<UInt8>"));
+    writeln!(out, "    {} {{", header.render("", &body, true));
 }
 
 /// Swift parameter type for client / batch / spec entry points: widens `HybridType::Bytes`

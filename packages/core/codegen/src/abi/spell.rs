@@ -416,20 +416,32 @@ pub mod dart {
 pub mod swift {
     use super::*;
 
+    /// Swift keywords that must be escaped with a trailing `_` when used as an identifier.
+    const KEYWORDS: &[&str] = &[
+        "Any", "Self", "as", "break", "case", "catch", "class", "continue", "default", "defer",
+        "deinit", "do", "else", "enum", "extension", "fallthrough", "false", "for", "func",
+        "guard", "if", "import", "in", "init", "inout", "internal", "is", "let", "nil",
+        "operator", "private", "protocol", "public", "repeat", "rethrows", "return", "self",
+        "static", "struct", "subscript", "super", "switch", "throw", "throws", "true", "try",
+        "typealias", "var", "where", "while",
+    ];
+
+    /// Swift property/parameter name (`lowerCamel`, appending `_` only for Swift keywords).
+    pub fn ident(name: &str) -> String {
+        let id = camel(name);
+        if KEYWORDS.contains(&id.as_str()) {
+            format!("{id}_")
+        } else {
+            id
+        }
+    }
+
     /// Swift enum case / static constant name: `lowerCamel`, with a trailing `_` for Swift
     /// keywords (and `none`, which would shadow `Optional.none`).
     pub fn variant(name: &str) -> String {
-        const RESERVED: &[&str] = &[
-            "Any", "Self", "as", "break", "case", "catch", "class", "continue", "default", "defer",
-            "deinit", "do", "else", "enum", "extension", "fallthrough", "false", "for", "func",
-            "guard", "if", "import", "in", "init", "inout", "internal", "is", "let", "nil", "none",
-            "operator", "private", "protocol", "public", "repeat", "rethrows", "return", "self",
-            "static", "struct", "subscript", "super", "switch", "throw", "throws", "true", "try",
-            "typealias", "var", "where", "while",
-        ];
-        let id = camel(name);
-        if RESERVED.contains(&id.as_str()) {
-            format!("{id}_")
+        let id = ident(name);
+        if id == "none" {
+            "none_".to_owned()
         } else {
             id
         }

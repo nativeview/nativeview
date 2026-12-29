@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use nativeview_hash::Xxh64Hasher;
+
 use super::hash::{
     expand_transitive_refs, hash_alias, hash_enum, hash_method, hash_str, hash_struct,
     hash_tagged_enum, hash_transitive_types,

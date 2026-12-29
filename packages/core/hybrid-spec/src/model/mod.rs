@@ -4,3 +4,4 @@
 pub mod batch;
 pub mod client;
 pub mod direct;
+pub mod wire;

@@ -75,8 +75,7 @@ pub fn parse_spec_crate_metadata(manifest_path: &Path) -> Result<SpecCrateMetada
                     manifest_path.display()
                 ))
             })?;
-            validate_swift_target(s, manifest_path)?;
-            Some(s.to_owned())
+            Some(validate_swift_target(s, manifest_path)?)
         }
         None => None,
     };
@@ -89,8 +88,7 @@ pub fn parse_spec_crate_metadata(manifest_path: &Path) -> Result<SpecCrateMetada
                     manifest_path.display()
                 ))
             })?;
-            validate_java_package(s, manifest_path)?;
-            Some(s.to_owned())
+            Some(validate_java_package(s, manifest_path)?)
         }
         None => None,
     };
@@ -120,7 +118,7 @@ pub(crate) fn workspace_rel_prefix(crate_dir: &Path) -> Option<String> {
     None
 }
 
-fn validate_swift_target(target: &str, manifest: &Path) -> Result<(), CodegenError> {
+pub(crate) fn validate_swift_target(target: &str, manifest: &Path) -> Result<String, CodegenError> {
     let valid = target.chars().next().is_some_and(|c| c.is_ascii_uppercase())
         && target.chars().all(|c| c.is_ascii_alphanumeric());
     if !valid {
@@ -129,10 +127,10 @@ fn validate_swift_target(target: &str, manifest: &Path) -> Result<(), CodegenErr
             manifest.display()
         )));
     }
-    Ok(())
+    Ok(target.to_owned())
 }
 
-fn validate_java_package(pkg: &str, manifest: &Path) -> Result<(), CodegenError> {
+pub(crate) fn validate_java_package(pkg: &str, manifest: &Path) -> Result<String, CodegenError> {
     let valid = !pkg.is_empty()
         && pkg.split('.').all(|seg| {
             !seg.is_empty()
@@ -144,11 +142,11 @@ fn validate_java_package(pkg: &str, manifest: &Path) -> Result<(), CodegenError>
         });
     if !valid {
         return Err(CodegenError::validation(format!(
-            "{}: java_package `{pkg}` must be a dot-separated Java package identifier",
+            "{}: java_package `{pkg}` must be a dot-separated Java package identifier (e.g. `io.github.nativeview.modules.image`)",
             manifest.display()
         )));
     }
-    Ok(())
+    Ok(pkg.to_owned())
 }
 
 /// Returns the sorted `Cargo.toml` paths of every workspace member reported by

@@ -3,21 +3,32 @@
 //!
 //! Backed by compile-time checked Askama templates under `packages/core/codegen/templates/export_pkg/`.
 
+mod apple;
+mod nitro;
+
 #[cfg(test)]
 mod tests;
+
+pub use apple::{
+    emit_apple_export_anchor_h, emit_apple_export_anchor_m, emit_ios_framework_info_plist,
+};
+pub use nitro::{
+    emit_nitro_android_build_gradle, emit_nitro_package_swift, emit_nitro_pkg_index_ts,
+    emit_nitro_pkg_package_json,
+};
+#[cfg(test)]
+use nitro::swift_ios_platform_spec;
 
 use std::collections::BTreeSet;
 
 use askama::Template;
 
 use crate::error::CodegenError;
-use crate::naming::{escape_c_like_string, to_pascal_case, web_component_tag};
+use crate::naming::{to_pascal_case, web_component_tag};
 use crate::schema::hybrid::HybridFileSpec;
-use crate::targets::export_common::{
-    event_stem_pascal, ios_core_framework_name, nitro_ios_anchor_fn, rn_codegen_spec_name,
-};
+use crate::targets::export_common::{event_stem_pascal, rn_codegen_spec_name};
 
-fn render_template(template: &impl Template, label: &str) -> Result<String, CodegenError> {
+pub(super) fn render_template(template: &impl Template, label: &str) -> Result<String, CodegenError> {
     let mut out = template
         .render()
         .map_err(|e| CodegenError::validation(format!("failed to render {label} template: {e}")))?;
@@ -33,7 +44,7 @@ fn render_template(template: &impl Template, label: &str) -> Result<String, Code
 }
 
 /// Encodes `value` as a valid RFC 8259 JSON string literal without depending on `serde_json`.
-fn json_str(value: &str) -> String {
+pub(super) fn json_str(value: &str) -> String {
     let mut out = String::new();
     nativeview_codec::json::push_string(&mut out, value);
     out
@@ -56,7 +67,7 @@ pub fn xml_escape(value: &str) -> String {
 }
 
 /// Sanitizes an Apple `CFBundleIdentifier` by replacing `_` (and any non-RFC-1034 character) with `-`.
-fn sanitize_ios_bundle_id(bundle_id: &str) -> String {
+pub(super) fn sanitize_ios_bundle_id(bundle_id: &str) -> String {
     bundle_id
         .chars()
         .map(|ch| {
@@ -70,7 +81,7 @@ fn sanitize_ios_bundle_id(bundle_id: &str) -> String {
 }
 
 /// Strips semver pre-release (`-...`) and build metadata (`+...`) for Apple `CFBundleShortVersionString`.
-fn sanitize_ios_short_version(version: &str) -> &str {
+pub(super) fn sanitize_ios_short_version(version: &str) -> &str {
     version
         .split(['-', '+'])
         .next()
@@ -400,232 +411,5 @@ pub fn emit_android_library_manifest_xml() -> Result<String, CodegenError> {
     render_template(
         &AndroidLibraryManifestXmlTemplate,
         "export_pkg/rn/AndroidManifest.xml",
-    )
-}
-
-// ===========================================================================
-// `nitro-ui-pkg` manifests (thin bare package; depends on `@nativeview/nitro-ui`)
-// ===========================================================================
-
-struct NitroMultiViewEntry<'a> {
-    name: &'a str,
-    value_exports: String,
-    type_exports: String,
-}
-
-#[derive(Template)]
-#[template(path = "export_pkg/nitro_ui/index.ts", escape = "none")]
-struct NitroIndexTsTemplate<'a> {
-    single_view: Option<&'a str>,
-    views: Vec<NitroMultiViewEntry<'a>>,
-}
-
-#[derive(Template)]
-#[template(path = "export_pkg/nitro_ui/package.json", escape = "none")]
-struct NitroPackageJsonTemplate {
-    name: String,
-    version: String,
-    description: String,
-}
-
-#[derive(Template)]
-#[template(path = "export_pkg/nitro_ui/Package.swift", escape = "none")]
-struct NitroPackageSwiftTemplate<'a> {
-    mod_name: &'a str,
-    ios_plat: String,
-    views: Vec<&'a str>,
-}
-
-#[derive(Template)]
-#[template(path = "export_pkg/nitro_ui/build.gradle", escape = "none")]
-struct NitroAndroidBuildGradleTemplate;
-
-/// Emits `<pkg>/src/index.ts` re-exporting every Nitro UI view registration and typed spec.
-/// Multi-view specs emit explicit non-colliding named exports so shared enums/structs avoid `TS2308`.
-pub fn emit_nitro_pkg_index_ts(spec: &HybridFileSpec) -> Result<String, CodegenError> {
-    if spec.views.len() == 1 {
-        return render_template(
-            &NitroIndexTsTemplate {
-                single_view: Some(&spec.views[0].name),
-                views: Vec::new(),
-            },
-            "export_pkg/nitro_ui/index.ts",
-        );
-    }
-    let mut exported_shared = BTreeSet::new();
-    let mut views = Vec::with_capacity(spec.views.len());
-    for view in &spec.views {
-        let (enums, structs) = view.referenced_types(spec);
-        let mut value_exports = vec![format!("Native{}", view.name)];
-        for e in &enums {
-            if exported_shared.insert(e.name.clone()) {
-                value_exports.push(e.name.clone());
-            }
-        }
-        let mut type_exports = Vec::new();
-        for ev in &view.events {
-            if !ev.params.is_empty() {
-                type_exports.push(format!("{}{}Event", view.name, event_stem_pascal(&ev.name)));
-            }
-        }
-        for s in &structs {
-            if exported_shared.insert(s.name.clone()) {
-                type_exports.push(s.name.clone());
-            }
-        }
-        views.push(NitroMultiViewEntry {
-            name: &view.name,
-            value_exports: value_exports.join(", "),
-            type_exports: type_exports.join(", "),
-        });
-    }
-    render_template(
-        &NitroIndexTsTemplate {
-            single_view: None,
-            views,
-        },
-        "export_pkg/nitro_ui/index.ts",
-    )
-}
-
-/// Emits `<pkg>/package.json` matching `margelo/nitro-ui` 0.6.1 bare packages with `@nativeview/nitro-ui` peer.
-pub fn emit_nitro_pkg_package_json(meta: &ExportPackageMeta<'_>) -> Result<String, CodegenError> {
-    let description = format!(
-        "Embeddable NV Nitro UI bare package for {}",
-        meta.primary_view_name
-    );
-    render_template(
-        &NitroPackageJsonTemplate {
-            name: json_str(meta.npm_package_name),
-            version: json_str(meta.version),
-            description: json_str(&description),
-        },
-        "export_pkg/nitro_ui/package.json",
-    )
-}
-
-fn swift_ios_platform_spec(min_ios: &str) -> String {
-    // NitroUI 0.6.1 hardcodes `platforms: [.iOS(.v16)]` in `.nitro/app/Package.swift`;
-    // SwiftPM rejects any dependency whose minimum iOS platform exceeds the host app's (or is < 12).
-    let major = min_ios
-        .split('.')
-        .next()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(16)
-        .clamp(12, 16);
-    format!(".iOS(.v{major})")
-}
-
-/// Emits thin `<pkg>/Package.swift` depending on sibling `../app-nativeviewhost` (`NativeViewHost`, `NativeViewAppleHost`)
-/// plus this component's dynamic `<Mod>Core.xcframework` and `<Mod>Anchor` C target.
-pub fn emit_nitro_package_swift(
-    spec: &HybridFileSpec,
-    ios_module_name: &str,
-    min_ios: &str,
-) -> Result<String, CodegenError> {
-    let views = spec.views.iter().map(|v| v.name.as_str()).collect();
-    render_template(
-        &NitroPackageSwiftTemplate {
-            mod_name: ios_module_name,
-            ios_plat: swift_ios_platform_spec(min_ios),
-            views,
-        },
-        "export_pkg/nitro_ui/Package.swift",
-    )
-}
-
-/// Emits thin `<pkg>/android/build.gradle` registering ONLY this component's `src/main/jniLibs`.
-pub fn emit_nitro_android_build_gradle() -> Result<String, CodegenError> {
-    render_template(
-        &NitroAndroidBuildGradleTemplate,
-        "export_pkg/nitro_ui/build.gradle",
-    )
-}
-
-// ===========================================================================
-// Shared Apple export anchor & dynamic `.framework` `Info.plist`
-// ===========================================================================
-
-#[derive(Template)]
-#[template(path = "export_pkg/apple/Anchor.h", escape = "none")]
-struct AppleExportAnchorHTemplate {
-    anchors: Vec<String>,
-}
-
-struct ExportAnchorEntry {
-    anchor: String,
-    symbol: String,
-}
-
-#[derive(Template)]
-#[template(path = "export_pkg/apple/Anchor.m.tmpl", escape = "none")]
-struct AppleExportAnchorMTemplate {
-    framework_name: String,
-    entries: Vec<ExportAnchorEntry>,
-}
-
-#[derive(Template)]
-#[template(path = "export_pkg/apple/Info.plist", escape = "none")]
-struct IosFrameworkInfoPlistTemplate {
-    framework_name: String,
-    bundle_id: String,
-    version: String,
-    min_ios: String,
-    platform_name: String,
-}
-
-/// Emits `NvExportAnchor.h` declaring C anchor functions returning each view's `nv_get_interface*`
-/// function pointer (never anchors `nv_runtime_get_interface`).
-pub fn emit_apple_export_anchor_h(spec: &HybridFileSpec) -> Result<String, CodegenError> {
-    let anchors = spec
-        .views
-        .iter()
-        .map(|v| nitro_ios_anchor_fn(&v.name))
-        .collect();
-    render_template(
-        &AppleExportAnchorHTemplate { anchors },
-        "export_pkg/apple/Anchor.h",
-    )
-}
-
-/// Emits `NvExportAnchor.m` resolving each view's `<vtable_sym>` from its own isolated dynamic
-/// `<Mod>Core.framework` via `dlopen(RTLD_NOW | RTLD_LOCAL)` + `dlsym` (cached with `dispatch_once`).
-pub fn emit_apple_export_anchor_m(
-    spec: &HybridFileSpec,
-    ios_module_name: &str,
-) -> Result<String, CodegenError> {
-    let framework_name = escape_c_like_string(&ios_core_framework_name(ios_module_name));
-    let entries = spec
-        .views
-        .iter()
-        .map(|view| ExportAnchorEntry {
-            anchor: nitro_ios_anchor_fn(&view.name),
-            symbol: escape_c_like_string(&view.vtable_symbol(spec)),
-        })
-        .collect();
-    render_template(
-        &AppleExportAnchorMTemplate {
-            framework_name,
-            entries,
-        },
-        "export_pkg/apple/Anchor.m.tmpl",
-    )
-}
-
-/// Emits a minimal valid `Info.plist` for a dynamic iOS `.framework` slice inside an `.xcframework`.
-pub fn emit_ios_framework_info_plist(
-    meta: &IosFrameworkPlistMeta<'_>,
-) -> Result<String, CodegenError> {
-    let clean_bundle_id = sanitize_ios_bundle_id(meta.bundle_id);
-    let clean_version = sanitize_ios_short_version(meta.version);
-    render_template(
-        &IosFrameworkInfoPlistTemplate {
-            framework_name: xml_escape(meta.framework_name),
-            bundle_id: xml_escape(&clean_bundle_id),
-            version: xml_escape(clean_version),
-            min_ios: xml_escape(meta.min_ios),
-            platform_name: xml_escape(meta.platform_name),
-        },
-        "export_pkg/apple/Info.plist",
     )
 }

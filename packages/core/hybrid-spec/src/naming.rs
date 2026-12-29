@@ -321,23 +321,49 @@ pub fn int_enum_variant_camel(v: i32) -> String {
     }
 }
 
-/// Escapes a string literal for C11, C++20, ObjC++, Rust, and Swift double-quoted literals.
-///
-/// Escaping `\` -> `\\` also prevents Swift `\(...)` string interpolation.
-pub fn escape_c_like_string(s: &str) -> String {
+#[derive(Clone, Copy)]
+struct StringEscape {
+    quote: char,
+    escape_dollar: bool,
+    unicode_nul: bool,
+    escape_line_seps: bool,
+}
+
+fn escape_quoted_string(s: &str, cfg: StringEscape) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     for ch in s.chars() {
         match ch {
             '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
+            c if c == cfg.quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            '$' if cfg.escape_dollar => out.push_str("\\$"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            '\0' => out.push_str("\\0"),
+            '\0' => out.push_str(if cfg.unicode_nul { "\\u0000" } else { "\\0" }),
+            '\u{2028}' if cfg.escape_line_seps => out.push_str("\\u2028"),
+            '\u{2029}' if cfg.escape_line_seps => out.push_str("\\u2029"),
             c => out.push(c),
         }
     }
     out
+}
+
+/// Escapes a string literal for C11, C++20, ObjC++, Rust, and Swift double-quoted literals.
+///
+/// Escaping `\` -> `\\` also prevents Swift `\(...)` string interpolation.
+pub fn escape_c_like_string(s: &str) -> String {
+    escape_quoted_string(
+        s,
+        StringEscape {
+            quote: '"',
+            escape_dollar: false,
+            unicode_nul: false,
+            escape_line_seps: false,
+        },
+    )
 }
 
 /// Escapes a string literal for Kotlin double-quoted literals.
@@ -345,20 +371,15 @@ pub fn escape_c_like_string(s: &str) -> String {
 /// Escapes `$` -> `\$` so `"$HOME"` and `"${expr}"` never trigger Kotlin string interpolation,
 /// and escapes `\0` as `\u0000` (Kotlin does not accept `\0`).
 pub fn escape_kotlin_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '$' => out.push_str("\\$"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\0' => out.push_str("\\u0000"),
-            c => out.push(c),
-        }
-    }
-    out
+    escape_quoted_string(
+        s,
+        StringEscape {
+            quote: '"',
+            escape_dollar: true,
+            unicode_nul: true,
+            escape_line_seps: false,
+        },
+    )
 }
 
 /// Escapes a string literal for Dart single-quoted literals.
@@ -366,20 +387,15 @@ pub fn escape_kotlin_string(s: &str) -> String {
 /// Escapes `$` -> `\$` so `'$HOME'` and `'${expr}'` never trigger Dart string interpolation,
 /// and escapes `\0` as `\u0000`.
 pub fn escape_dart_single_quoted_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '\'' => out.push_str("\\'"),
-            '$' => out.push_str("\\$"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\0' => out.push_str("\\u0000"),
-            c => out.push(c),
-        }
-    }
-    out
+    escape_quoted_string(
+        s,
+        StringEscape {
+            quote: '\'',
+            escape_dollar: true,
+            unicode_nul: true,
+            escape_line_seps: false,
+        },
+    )
 }
 
 /// Sanitizes untrusted text for inclusion in a single-line (`//` or `///`) comment.
@@ -424,21 +440,15 @@ pub fn format_float_literal(f: f64) -> String {
 
 /// Escapes a string literal for TypeScript/JavaScript single-quoted literals.
 pub fn escape_ts_single_quoted(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '\'' => out.push_str("\\'"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\0' => out.push_str("\\u0000"),
-            '\u{2028}' => out.push_str("\\u2028"),
-            '\u{2029}' => out.push_str("\\u2029"),
-            c => out.push(c),
-        }
-    }
-    out
+    escape_quoted_string(
+        s,
+        StringEscape {
+            quote: '\'',
+            escape_dollar: false,
+            unicode_nul: true,
+            escape_line_seps: true,
+        },
+    )
 }
 
 #[cfg(test)]

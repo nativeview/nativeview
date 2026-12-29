@@ -20,64 +20,7 @@ use crate::abi::spell;
 
 /// Swift property/parameter name (`lowerCamel`, appending `_` only for Swift keywords).
 pub fn swift_ident(name: &str) -> String {
-    const RESERVED: &[&str] = &[
-        "Any",
-        "Self",
-        "as",
-        "break",
-        "case",
-        "catch",
-        "class",
-        "continue",
-        "default",
-        "defer",
-        "deinit",
-        "do",
-        "else",
-        "enum",
-        "extension",
-        "fallthrough",
-        "false",
-        "for",
-        "func",
-        "guard",
-        "if",
-        "import",
-        "in",
-        "init",
-        "inout",
-        "internal",
-        "is",
-        "let",
-        "nil",
-        "operator",
-        "private",
-        "protocol",
-        "public",
-        "repeat",
-        "rethrows",
-        "return",
-        "self",
-        "static",
-        "struct",
-        "subscript",
-        "super",
-        "switch",
-        "throw",
-        "throws",
-        "true",
-        "try",
-        "typealias",
-        "var",
-        "where",
-        "while",
-    ];
-    let id = spell::camel(name);
-    if RESERVED.contains(&id.as_str()) {
-        format!("{id}_")
-    } else {
-        id
-    }
+    spell::swift::ident(name)
 }
 
 /// Java field/parameter name (`lowerCamel`, appending `_` for Java keywords).
