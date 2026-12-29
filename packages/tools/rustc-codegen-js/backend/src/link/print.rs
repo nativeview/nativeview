@@ -29,7 +29,10 @@ pub(super) fn print_units(sess: &Session, units: &[Unit<'_>]) -> Vec<String> {
     let opts = crate::opts::get();
     let mut bodies: Vec<(String, Vec<u32>)> = units
         .iter()
-        .map(|unit| write_program(&JsModule::prologue(&unit.label), &unit.items))
+        .map(|unit| {
+            let header = (!opts.minify).then(|| JsModule::prologue(&unit.label));
+            write_program(header.as_deref(), &unit.items)
+        })
         .collect();
 
     // Short 2-char top-level aliases for hot `__rt.*` helpers & live views (`DV`, `U8`) in
@@ -51,9 +54,11 @@ pub(super) fn print_units(sess: &Session, units: &[Unit<'_>]) -> Vec<String> {
                 }
             });
         }
+        // Module locals do not cross chunk boundaries. Reuse the same shortest names in
+        // every unit. The global item allocator below still reserves their union.
         let allow_bare_dollar = opts.modules == Modules::Esm;
         for (body, _) in &mut bodies {
-            *body = crate::minify::shorten_rt_helpers_with(body, &mut excluded, allow_bare_dollar);
+            *body = crate::minify::shorten_rt_helpers_with(body, &excluded, allow_bare_dollar);
         }
     }
 
@@ -80,6 +85,9 @@ pub(super) fn print_units(sess: &Session, units: &[Unit<'_>]) -> Vec<String> {
         let mut text = crate::minify::apply_renames(body, &renames);
         if !prop_renames.is_empty() {
             text = crate::minify::apply_prop_renames(&text, &prop_renames);
+        }
+        if opts.minify && opts.minify_items && opts.hoist_consts {
+            text = crate::minify::pool_strings(text);
         }
         // After the rename, so that the clause is written once, out of the names that survived it,
         // and never scanned as if it were an item's code.

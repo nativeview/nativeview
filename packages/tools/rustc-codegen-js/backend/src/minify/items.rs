@@ -107,7 +107,16 @@ pub(crate) enum IdentKind {
 /// *label* (`outer: for (;;)`) can wear that shape too when it opens a block. Confusing the two
 /// only ever costs a name its rename, never its meaning, so the ambiguity is resolved towards
 /// calling it a property.
-pub(crate) fn for_each_ident_kind<'a>(text: &'a str, mut f: impl FnMut(usize, &'a str, IdentKind)) {
+pub(crate) fn for_each_ident_kind<'a>(text: &'a str, f: impl FnMut(usize, &'a str, IdentKind)) {
+    visit_tokens(text, f, |_, _| {});
+}
+
+/// The printer emits double-quoted strings. Visit them verbatim, delimiters included.
+pub(super) fn visit_tokens<'a>(
+    text: &'a str,
+    mut f: impl FnMut(usize, &'a str, IdentKind),
+    mut string: impl FnMut(usize, &'a str),
+) {
     let bytes = text.as_bytes();
     let start = |c: u8| c.is_ascii_alphabetic() || c == b'_' || c == b'$';
     let part = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
@@ -119,6 +128,7 @@ pub(crate) fn for_each_ident_kind<'a>(text: &'a str, mut f: impl FnMut(usize, &'
     while i < bytes.len() {
         match bytes[i] {
             b'"' => {
+                let at = i;
                 previous = b'"';
                 i += 1;
                 while i < bytes.len() {
@@ -126,6 +136,7 @@ pub(crate) fn for_each_ident_kind<'a>(text: &'a str, mut f: impl FnMut(usize, &'
                         b'\\' => i += 2,
                         b'"' => {
                             i += 1;
+                            string(at, &text[at..i]);
                             break;
                         }
                         _ => i += 1,

@@ -543,3 +543,83 @@ fn stmt_uses_label(s: &Stmt, label: &str) -> bool {
         _ => false,
     }
 }
+
+/// Lower small, non-fallthrough switches after local renaming. The scratch name is fresh
+/// throughout the function, including free variables and captures. A block-local declaration
+/// keeps nested decisions independent and snapshots even a getter or a call exactly once.
+pub(crate) fn compact_switch(stmt: &mut Stmt, scratch: &str) {
+    let Stmt::Switch(disc, cases) = stmt else { return };
+    let Some((fallback, arms)) = cases.split_last() else { return };
+    if !fallback.tests.is_empty()
+        || !matches!(arms.len(), 1 | 2)
+        || arms.iter().any(|c| c.tests.len() != 1 || !ends_with_exit(&c.body))
+        || cases.iter().any(|c| {
+            let body = arm_body(&c.body);
+            has_lexical_decl(body) || stmts_have_ctrl(body, None, false, false, false)
+        })
+    {
+        return;
+    }
+
+    // Hybrid enum tags often materialize a boolean as `predicate ? 0 : 1` for MIR.
+    // Both arms are known here. Keep the predicate in its original truthiness context.
+    if let [first, second] = arms
+        && let Expr::Cond(test, yes, no) = disc
+        && let (Expr::Num(x), Expr::Num(y)) = (&**yes, &**no)
+        && let ([Expr::Num(a)], [Expr::Num(b)]) = (&first.tests[..], &second.tests[..])
+        && x.is_finite() && y.is_finite() && a != b
+        && ((x == a && y == b) || (x == b && y == a))
+    {
+        let (yes, no) = if x == a { (first, second) } else { (second, first) };
+        let yes = arm_body(&yes.body).to_vec();
+        let no = arm_body(&no.body).to_vec();
+        *stmt = match (yes.is_empty(), no.is_empty()) {
+            (false, false) => if_else(*test.clone(), yes, no),
+            (false, true) => if_(*test.clone(), yes),
+            (true, false) => if_(not(*test.clone()), no),
+            (true, true) => if_(*test.clone(), Vec::new()),
+        };
+        return;
+    }
+
+    // Only the final unlabeled break targets the removed switch. Preserve labeled exits,
+    // loop continues and breaks belonging to inner loops/switches. A default is still
+    // necessary even for a two-variant enum (NaN, wrong numeric domain, invalid tag).
+    let mut result = Vec::new();
+    let value = if arms.len() == 1 {
+        disc.clone()
+    } else {
+        result.push(let_(scratch, disc.clone()));
+        id(scratch)
+    };
+    let mut tail = arm_body(&fallback.body).to_vec();
+    for arm in arms.iter().rev() {
+        let body = arm_body(&arm.body).to_vec();
+        let exits = ends_with_exit(&body);
+        let inverted = body.is_empty() || (!exits && ends_with_exit(&tail));
+        let test = binary(
+            if inverted { BinOp::StrictNe } else { BinOp::StrictEq },
+            value.clone(),
+            arm.tests[0].clone(),
+        );
+        let (yes, no) = if inverted { (tail, body) } else { (body, tail) };
+        if no.is_empty() || ends_with_exit(&yes) {
+            tail = vec![if_(test, yes)];
+            tail.extend(no);
+        } else {
+            tail = vec![if_else(test, yes, no)];
+        }
+    }
+    result.extend(tail);
+    let next = Stmt::Block(result);
+    // Compare the actual compact spellings, including any needed braces and scratch.
+    if stmt_to_string_styled(&next, Style::Compact).len()
+        < stmt_to_string_styled(stmt, Style::Compact).len()
+    {
+        *stmt = next;
+    }
+}
+
+fn arm_body(body: &[Stmt]) -> &[Stmt] {
+    body.strip_suffix(&[Stmt::Break(None)]).unwrap_or(body)
+}

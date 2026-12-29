@@ -52,7 +52,11 @@ pub(crate) fn shorten_locals_in(decl: &mut Stmt) {
     let no_exclusions = BTreeSet::new();
     let labels = assign(&[], &collect.labels, &collect.label_tally, &no_exclusions);
 
-    let mut apply = Apply { vars: &vars, labels: &labels };
+    let scratch = (collect.has_switch && !collect.tally.contains_key("eval")).then(|| {
+        excluded.extend(vars.values().cloned());
+        Names::locals(&excluded).take()
+    });
+    let mut apply = Apply { vars: &vars, labels: &labels, scratch };
     match decl {
         Stmt::FunctionDecl { params, body, .. } => {
             for param in params.iter_mut() {
@@ -102,11 +106,13 @@ pub(super) trait Visit {
     fn used(&mut self, name: &mut String);
     fn label_declared(&mut self, name: &mut String);
     fn label_used(&mut self, name: &mut String);
+    fn switch(&mut self, stmt: &mut Stmt);
 }
 
 /// Every name a declaration binds, every name it mentions, and how often.
 #[derive(Default)]
 pub(super) struct Collect {
+    has_switch: bool,
     pub(super) declared: BTreeSet<String>,
     /// Parameters in the order they are declared, function's own first. Deduplicated: two arrows
     /// may spell their parameter the same way.
@@ -128,6 +134,10 @@ impl Collect {
 }
 
 impl Visit for Collect {
+    fn switch(&mut self, _: &mut Stmt) {
+        self.has_switch = true;
+    }
+
     fn declared(&mut self, name: &mut String) {
         self.declared.insert(name.clone());
         *self.tally.entry(name.clone()).or_default() += 1;
@@ -153,6 +163,7 @@ impl Visit for Collect {
 }
 
 pub(super) struct Apply<'a> {
+    scratch: Option<String>,
     pub(super) vars: &'a BTreeMap<String, String>,
     pub(super) labels: &'a BTreeMap<String, String>,
 }
@@ -170,6 +181,12 @@ impl Apply<'_> {
 }
 
 impl Visit for Apply<'_> {
+    fn switch(&mut self, stmt: &mut Stmt) {
+        if let Some(name) = &self.scratch {
+            jsast::compact_switch(stmt, name);
+        }
+    }
+
     fn declared(&mut self, name: &mut String) {
         Apply::rename(self.vars, name);
     }
@@ -238,6 +255,7 @@ pub(super) fn walk_stmt<V: Visit>(stmt: &mut Stmt, v: &mut V) {
                 }
                 walk_stmts(&mut case.body, v);
             }
+            v.switch(stmt);
         }
         Stmt::Labeled(label, inner) => {
             v.label_declared(label);

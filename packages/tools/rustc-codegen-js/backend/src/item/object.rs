@@ -93,7 +93,7 @@ pub(crate) fn write_object(
     types: &crate::ir::TypeTable,
     wbg_sections: &[Vec<u8>],
     comments: bool,
-) -> String {
+) -> Result<String, postcard::Error> {
     let mut body = String::new();
     body.push_str(prologue);
 
@@ -132,25 +132,48 @@ pub(crate) fn write_object(
         items: table,
         wbg_sections: wbg_sections.to_vec(),
     };
-    let mut encoded =
-        postcard::to_allocvec(&FORMAT_VERSION).expect("a `u16` is always serializable");
-    encoded.extend(postcard::to_allocvec(&obj).expect("the item table is always serializable"));
+    // A postcard tuple concatenates its fields. Encode directly into one buffer while
+    // retaining the separate version prefix consumed by read_object.
+    let encoded = postcard::to_allocvec(&(FORMAT_VERSION, obj))?;
     let payload = base64::engine::general_purpose::STANDARD.encode(encoded);
-    format!("{body}{FOOTER_PREFIX}{payload}\n")
+    Ok(format!("{body}{FOOTER_PREFIX}{payload}\n"))
 }
 
 /// Renders items as a finished program: runnable JavaScript, no item table.
 ///
 /// Returns the text and the line each item starts on, which is what rebases the item-relative
 /// source map entries onto the program that came out.
-pub(crate) fn write_program(prologue: &str, items: &[&LinkItem]) -> (String, Vec<u32>) {
-    let mut out = String::from(prologue);
-    let mut line = prologue.matches('\n').count() as u32;
-    let mut starts = Vec::with_capacity(items.len());
+///
+/// With no prologue (minified, unmapped output), consecutive declarations of the same
+/// kind share a keyword. Binding initialization order and the temporal dead zone are unchanged.
+pub(crate) fn write_program(prologue: Option<&str>, items: &[&LinkItem]) -> (String, Vec<u32>) {
+    let mut out = String::from(prologue.unwrap_or_default());
+    let mut line = out.matches('\n').count() as u32;
+    let mut starts = Vec::new();
+    let mut previous = None;
     for item in items {
-        starts.push(line);
-        out.push_str(&item.js);
-        line += item.js.matches('\n').count() as u32;
+        if prologue.is_some() {
+            starts.push(line);
+            out.push_str(&item.js);
+            line += item.js.matches('\n').count() as u32;
+            continue;
+        }
+        let keyword = if item.kind.is_binding() {
+            ["const ", "let "].into_iter().find(|kw| item.js.starts_with(kw))
+        } else {
+            None
+        };
+        if let Some(prefix) = keyword
+            && previous == keyword
+            && out.ends_with(";\n")
+        {
+            out.truncate(out.len() - 2);
+            out.push(',');
+            out.push_str(&item.js[prefix.len()..]);
+        } else {
+            out.push_str(&item.js);
+        }
+        previous = keyword;
     }
     (out, starts)
 }
@@ -225,4 +248,21 @@ pub(crate) fn read_object(text: &str) -> Result<Option<ParsedObject>, String> {
         });
     }
     Ok(Some(ParsedObject { types: obj.types, items, wbg_sections: obj.wbg_sections }))
+}
+
+#[test]
+fn object_footer_preserves_version_prefix_and_binary_sections() -> Result<(), String> {
+    let sections = [vec![0, 0xff, 0x80], vec![]];
+    let object = write_object(
+        "// object\n",
+        &[],
+        &crate::ir::TypeTable::default(),
+        &sections,
+        false,
+    )
+    .map_err(|err| err.to_string())?;
+    let parsed = read_object(&object)?.ok_or("missing object footer")?;
+    assert_eq!(parsed.wbg_sections, sections);
+    assert!(parsed.items.is_empty());
+    Ok(())
 }

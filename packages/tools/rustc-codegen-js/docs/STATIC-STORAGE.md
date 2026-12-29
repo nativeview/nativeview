@@ -21,3 +21,21 @@ with `scripts/compile_core.sh` on each revision using the same options. Preserve
 order of 31 pairs of fresh Node processes under `--jitless`, checks identical stdout, and reports
 raw sizes and median compile, initialization plus entry, and total times. It excludes file reads
 and Node startup. The measurements cover static resources. UI hydration needs a separate workload.
+
+## Measuring split modules
+
+Save each version's emitted modules and ES module shim in a directory of their own.
+For the two-island fixture, use the directory prepared by `scripts/run-chunks.sh`.
+
+```sh
+node scripts/startup.mjs --esm before after a.js b.js shared.js main.js
+node scripts/startup.mjs --split before after nativeview_docs_site.js shared.js chunk_docs_progress.js
+node scripts/startup.mjs --split before after nativeview_docs_site.js shared.js chunk_docs_benchmarks.js
+```
+
+List the modules reachable from the entry, with the entry last. The harness includes
+`shim.js` automatically. The split mode expects the primary module first, initializes its
+wasm-bindgen bindings, and checks that the route registered. Compilation includes linking.
+Evaluation includes the entry module's top-level code. This measures module startup only.
+The script reports each file's raw and Brotli sizes separately so a shared dependency
+can be counted once across routes.

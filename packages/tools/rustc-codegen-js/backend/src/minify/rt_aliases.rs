@@ -6,6 +6,7 @@
 //!   `lin_load_slice`, `lin_store_slice`, etc.) are bound once via `const $x = $r.<helper>`.
 //! - Live linear-memory views (`DV`, `U8`) are bound to `let` slots kept in sync with
 //!   `ArrayBuffer` init and growth via `$r._on_views((_0,_1)=>{$d=_0;$u=_1})`.
+//! - Repeated DataView method names become computed keys, keeping each live method lookup.
 //! - Remaining `__rt.<prop>` accesses (`sp`, `__wbg_*`, etc.) share the short `$r` alias.
 //!
 //! All alias names live in the `$` namespace (disjoint from minified locals) and are emitted
@@ -177,11 +178,14 @@ const IMMUTABLE_BUILTIN_METHODS: &[(&str, &str)] = &[
 /// Bare JS builtin constructors/converters that are frequently called without a member suffix.
 const IMMUTABLE_BARE_BUILTINS: &[&str] = &["BigInt", "Number", "Uint8Array", "Array"];
 
+// Separate namespace for a property string, as opposed to a callable binding.
+const VIEW_KEY: &str = "DataView";
+
 #[derive(Clone, Copy)]
 struct RtSite<'a> {
     rt_start: usize,
     prop_end: usize,
-    /// `"__rt"` for runtime shim accesses, or a JS builtin root (`"BigInt"`, `"Math"`, etc.).
+    /// `"__rt"` for the runtime, a JS builtin root, or `VIEW_KEY` for a computed key.
     root: &'a str,
     /// Empty for bare builtin calls (`BigInt(x)`, `new Uint8Array(n)`), otherwise member name.
     prop: &'a str,
@@ -190,7 +194,7 @@ struct RtSite<'a> {
 /// Rewrites hot `__rt.*` member accesses in `body` to 2-char `$`-prefixed top-level aliases and
 /// prepends the compact alias prelude right after leading comments / `import` lines.
 #[cfg(test)]
-pub(crate) fn shorten_rt_helpers(body: &str, excluded: &mut BTreeSet<String>) -> String {
+pub(crate) fn shorten_rt_helpers(body: &str, excluded: &BTreeSet<String>) -> String {
     shorten_rt_helpers_with(body, excluded, false)
 }
 
@@ -198,7 +202,7 @@ pub(crate) fn shorten_rt_helpers(body: &str, excluded: &mut BTreeSet<String>) ->
 /// take the 1-char identifier `$` when `allow_bare_dollar` is `true` (ES module output).
 pub(crate) fn shorten_rt_helpers_with(
     body: &str,
-    excluded: &mut BTreeSet<String>,
+    excluded: &BTreeSet<String>,
     allow_bare_dollar: bool,
 ) -> String {
     let insert_at = prelude_insert_offset(body);
@@ -286,8 +290,18 @@ pub(crate) fn shorten_rt_helpers_with(
         };
         alias_of.insert(key, alias);
     }
-    for alias in alias_of.values() {
-        excluded.insert(alias.clone());
+
+    // A computed property still reads the method on the current view before evaluating
+    // arguments, even if an argument grows memory. A cached or detached method would
+    // change the receiver, or call a stale getter. Charge for the actual alias width.
+    for (&(root, prop), &count) in &counts {
+        if root == VIEW_KEY && count > 1 {
+            let alias = names.take();
+            let saved = prop.len().saturating_sub(alias.len() + 1) * count;
+            if saved > alias.len() + prop.len() + 4 {
+                alias_of.insert((root, prop), alias);
+            }
+        }
     }
 
     let rt_alias = alias_of.get(&("__rt", "")).map(String::as_str);
@@ -315,6 +329,8 @@ pub(crate) fn shorten_rt_helpers_with(
         if root == "__rt" {
             let ra = rt_alias.unwrap_or("__rt");
             const_decls.push(format!("{alias}={ra}.{prop}"));
+        } else if root == VIEW_KEY {
+            const_decls.push(format!(r#"{alias}="{prop}""#));
         } else if prop.is_empty() {
             const_decls.push(format!("{alias}={root}"));
         } else {
@@ -359,7 +375,13 @@ pub(crate) fn shorten_rt_helpers_with(
         }
         if let Some(alias) = alias_of.get(&(site.root, site.prop)) {
             out.push_str(&body[cursor..site.rt_start]);
-            out.push_str(alias);
+            if site.root == VIEW_KEY {
+                out.push('[');
+                out.push_str(alias);
+                out.push(']');
+            } else {
+                out.push_str(alias);
+            }
             cursor = site.prop_end;
         } else if site.root == "__rt"
             && let Some(ra) = rt_alias
@@ -385,9 +407,26 @@ fn collect_rt_sites(body: &str, min_offset: usize) -> Vec<RtSite<'_>> {
     let bytes = body.as_bytes();
     let is_start = |c: u8| c.is_ascii_alphabetic() || c == b'_' || c == b'$';
     let is_part = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
-    let mut sites = Vec::new();
+    let mut sites: Vec<RtSite<'_>> = Vec::new();
     for_each_ident_kind(body, |at, ident, kind| {
-        if at < min_offset || kind != IdentKind::Code {
+        if at < min_offset {
+            return;
+        }
+        if kind == IdentKind::Property {
+            if let Some(view) = sites.last()
+                && view.root == "__rt"
+                && view.prop == "DV"
+                && view.prop_end + 1 == at
+                && bytes[view.prop_end] == b'.'
+                && bytes.get(at + ident.len()) == Some(&b'(')
+            {
+                sites.push(RtSite {
+                    rt_start: at - 1,
+                    prop_end: at + ident.len(),
+                    root: VIEW_KEY,
+                    prop: ident,
+                });
+            }
             return;
         }
         let is_method_root = matches!(
@@ -439,7 +478,7 @@ fn is_direct_assign(bytes: &[u8], mut pos: usize) -> bool {
 }
 
 /// Byte offset immediately after any leading `//` prologue comments and ES module `import` lines.
-fn prelude_insert_offset(body: &str) -> usize {
+pub(super) fn prelude_insert_offset(body: &str) -> usize {
     let mut offset = 0usize;
     for line in body.split_inclusive('\n') {
         let trimmed = line.trim_start();
@@ -471,8 +510,8 @@ mod tests {
             "__rt.lin_copy(b,c,4);__rt.lin_copy(c,b,4);let s=\"__rt.sp_alloc\";",
             "return __rt.sp}\n",
         );
-        let mut excluded = BTreeSet::new();
-        let out = shorten_rt_helpers(input, &mut excluded);
+        let excluded = BTreeSet::new();
+        let out = shorten_rt_helpers(input, &excluded);
         assert!(out.starts_with("// rustc_codegen_js — program\nimport{__rt}from\"./shim.js\";\nlet "));
         assert!(out.contains("._on_views((_0,_1)=>{"), "{out}");
         assert!(out.contains("let s=\"__rt.sp_alloc\";"), "string literal mutated:\n{out}");
@@ -488,8 +527,8 @@ mod tests {
             "function f(a,b){return BigInt.asUintN(64,BigInt.asUintN(64,a)+BigInt.asUintN(64,b))",
             "+BigInt(Math.imul(1,Math.imul(2,Math.imul(3,4))))}\n",
         );
-        let mut excluded = BTreeSet::new();
-        let out = shorten_rt_helpers(input, &mut excluded);
+        let excluded = BTreeSet::new();
+        let out = shorten_rt_helpers(input, &excluded);
         assert!(out.contains("=BigInt.asUintN"), "{out}");
         assert!(out.contains("=Math.imul"), "{out}");
         assert_eq!(out.matches("BigInt.asUintN").count(), 1, "{out}");
@@ -500,8 +539,8 @@ mod tests {
     fn skips_unprofitable_short_rt_helpers_and_supports_esm_bare_dollar_and_bare_builtins() {
         // Two uses of `__rt.u` (len 1): aliasing `,$b=$a.u` costs 8B and saves 2*3=6B -> skip!
         let small = "function f(a){return __rt.u(a)+__rt.u(a+1)}\n";
-        let mut excl = BTreeSet::new();
-        assert_eq!(shorten_rt_helpers(small, &mut excl), small);
+        let excl = BTreeSet::new();
+        assert_eq!(shorten_rt_helpers(small, &excl), small);
 
         // Bare `BigInt(...)` repeated 5 times + ESM bare `$` for the #1 hottest helper.
         let esm = concat!(
@@ -509,11 +548,11 @@ mod tests {
             "function f(a,b){return BigInt(a)+BigInt(b)+BigInt(1)+BigInt(2)+BigInt(3)",
             "+BigInt.asUintN(64,BigInt.asUintN(64,BigInt.asUintN(64,BigInt.asUintN(64,a))))}\n",
         );
-        let mut excl2 = BTreeSet::new();
-        let out = shorten_rt_helpers_with(esm, &mut excl2, true);
+        let excl2 = BTreeSet::new();
+        let out = shorten_rt_helpers_with(esm, &excl2, true);
         assert!(out.contains("const $=BigInt,"), "hottest alias should use bare `$`:\n{out}");
         assert!(out.contains("=BigInt.asUintN;"), "{out}");
-        assert!(excl2.contains("$"));
+        assert!(excl2.is_empty(), "local aliases must not consume names in sibling units");
 
         // P1 #4: Imports above `prelude_insert_offset` MUST NEVER be rewritten or counted.
         let with_imports = concat!(
@@ -522,8 +561,8 @@ mod tests {
             "import{BigInt as HostBigInt}from\"./host.js\";\n",
             "function f(a){return BigInt(a)+BigInt(1)+BigInt(2)+BigInt(3)+BigInt(4)}\n",
         );
-        let mut excl3 = BTreeSet::new();
-        let out3 = shorten_rt_helpers_with(with_imports, &mut excl3, true);
+        let excl3 = BTreeSet::new();
+        let out3 = shorten_rt_helpers_with(with_imports, &excl3, true);
         assert!(
             out3.starts_with(
                 "// rustc_codegen_js — program\nimport{__rt}from\"./shim.js\";\nimport{BigInt as HostBigInt}from\"./host.js\";\nconst $=BigInt;\n"

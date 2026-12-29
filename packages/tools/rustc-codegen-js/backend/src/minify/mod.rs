@@ -79,6 +79,7 @@ mod items;
 mod locals;
 mod props;
 mod rt_aliases;
+mod strings;
 #[cfg(test)]
 mod tests;
 
@@ -86,6 +87,7 @@ pub(crate) use items::*;
 pub(crate) use locals::*;
 pub(crate) use props::*;
 pub(crate) use rt_aliases::*;
+pub(crate) use strings::pool_strings;
 
 /// Globals the emitted JavaScript reads. A generated name is never one of these.
 ///
@@ -141,23 +143,18 @@ const REST: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01234567
 /// A direct port of js_of_ocaml's `Var_printer.Alphabet.to_string`.
 fn nth_name(first: &str, rest: &str, n: usize) -> String {
     let (first, rest) = (first.as_bytes(), rest.as_bytes());
-    // How many characters `n` needs: one, plus one per whole `rest.len()` beyond the first block.
-    let mut size = 1;
+    // Fill backwards in one pass. Each continuation consumes at least one bit.
+    let mut digits = [0; usize::BITS as usize + 1];
+    let mut start = digits.len() - 1;
     let mut x = n;
     while x >= first.len() {
-        x = (x - first.len()) / rest.len();
-        size += 1;
-    }
-
-    let mut out = vec![0u8; size];
-    let mut x = n;
-    for i in (1..size).rev() {
         x -= first.len();
-        out[i] = rest[x % rest.len()];
+        digits[start] = rest[x % rest.len()];
+        start -= 1;
         x /= rest.len();
     }
-    out[0] = first[x];
-    String::from_utf8(out).expect("the alphabets are ASCII")
+    digits[start] = first[x];
+    digits[start..].iter().copied().map(char::from).collect()
 }
 
 /// Hands out the shortest name not yet used and not in an exclusion set.

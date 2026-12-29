@@ -16,7 +16,7 @@ use std::collections::HashSet;
 use super::*;
 
 pub(crate) use expr::simplify_expr;
-pub(crate) use stmt::stmts_use_label;
+pub(crate) use stmt::{compact_switch, stmts_use_label};
 
 const MAX_STMT_ROUNDS: usize = 3;
 const MAX_DEAD_WRITE_ROUNDS: usize = 4;

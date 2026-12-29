@@ -51,7 +51,7 @@ impl JsModule {
         }
     }
 
-    /// The banner every object file and every finished program starts with.
+    /// The banner for object files and readable linked programs.
     pub(crate) fn prologue(label: &str) -> String {
         format!("// rustc_codegen_js — {label}\n")
     }
@@ -160,7 +160,8 @@ fn emit_module(
         &module.types,
         &module.wbg_sections,
         crate::opts::get().comments,
-    );
+    )
+    .map_err(|err| format!("error encoding JS item table for `{name}`: {err}"))?;
 
     if let Err(err) = fs::write(&tmp_file, text.as_bytes()) {
         return Err(format!("error writing js file `{}`: {err}", tmp_file.display()));
