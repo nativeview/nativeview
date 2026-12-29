@@ -1,4 +1,5 @@
 #include <nv/companion/gtk/bridge.hpp>
+#include <nv/host/ascii.hpp>
 
 #include <cstdlib>
 #include <utility>
@@ -15,25 +16,28 @@ constexpr std::string_view kAppDirName = "nativeview-companion";
   return (val != nullptr && val[0] != '\0') ? std::string(val) : std::string{};
 }
 
-[[nodiscard]] std::string join_posix_path(std::string_view base, std::string_view suffix) {
-  const std::string_view clean = nv::companion::detail::strip_trailing_separators(base);
-  if (clean.empty()) return std::string(suffix);
-  std::string out;
-  out.reserve(clean.size() + 1u + suffix.size());
-  out.append(clean);
-  if (out.back() != '/') out.push_back('/');
-  out.append(suffix);
-  return out;
-}
-
 #if defined(NV_COMPANION_WITH_GTK4) || defined(NV_COMPANION_WITH_GTK4_ACTIONS)
 struct GuardedCtx {
   Bridge* bridge = nullptr;
   std::shared_ptr<std::atomic<bool>> alive;
+  void (*pump_primary)(Bridge*) = nullptr;
 };
 
 void delete_guarded_ctx(gpointer p) { delete static_cast<GuardedCtx*>(p); }
 void delete_guarded_ctx_closure(gpointer p, GClosure*) { delete_guarded_ctx(p); }
+
+void run_guarded_action(gpointer user_data, CompanionAction action, bool pump_after) {
+  auto* ctx = static_cast<GuardedCtx*>(user_data);
+  if (ctx == nullptr || ctx->bridge == nullptr || !ctx->alive) return;
+  const auto alive = ctx->alive;
+  Bridge* const bridge = ctx->bridge;
+  void (*const pump_fn)(Bridge*) = ctx->pump_primary;
+  if (!alive->load(std::memory_order_acquire)) return;
+  (void)bridge->handle_action(action);
+  if (pump_after && pump_fn != nullptr && alive->load(std::memory_order_acquire)) {
+    pump_fn(bridge);
+  }
+}
 #endif
 
 }  // namespace
@@ -42,19 +46,19 @@ std::string resolve_data_root(
     std::string_view xdg_data_home_override,
     std::string_view home_override) {
   if (!xdg_data_home_override.empty()) {
-    return join_posix_path(xdg_data_home_override, kAppDirName);
+    return nv::host::join_path_with_sep(xdg_data_home_override, kAppDirName, '/');
   }
   if (!home_override.empty()) {
-    return join_posix_path(join_posix_path(home_override, ".local/share"), kAppDirName);
+    return nv::host::join_path_with_sep(nv::host::join_path_with_sep(home_override, ".local/share", '/'), kAppDirName, '/');
   }
   if (std::string env_override = read_env("NV_COMPANION_DATA_ROOT"); !env_override.empty()) {
     return env_override;
   }
   if (std::string xdg = read_env("XDG_DATA_HOME"); !xdg.empty()) {
-    return join_posix_path(xdg, kAppDirName);
+    return nv::host::join_path_with_sep(xdg, kAppDirName, '/');
   }
   if (std::string home = read_env("HOME"); !home.empty()) {
-    return join_posix_path(join_posix_path(home, ".local/share"), kAppDirName);
+    return nv::host::join_path_with_sep(nv::host::join_path_with_sep(home, ".local/share", '/'), kAppDirName, '/');
   }
   return {};
 }
@@ -63,16 +67,16 @@ std::string resolve_cache_root(
     std::string_view xdg_cache_home_override,
     std::string_view home_override) {
   if (!xdg_cache_home_override.empty()) {
-    return join_posix_path(xdg_cache_home_override, kAppDirName);
+    return nv::host::join_path_with_sep(xdg_cache_home_override, kAppDirName, '/');
   }
   if (!home_override.empty()) {
-    return join_posix_path(join_posix_path(home_override, ".cache"), kAppDirName);
+    return nv::host::join_path_with_sep(nv::host::join_path_with_sep(home_override, ".cache", '/'), kAppDirName, '/');
   }
   if (std::string xdg = read_env("XDG_CACHE_HOME"); !xdg.empty()) {
-    return join_posix_path(xdg, kAppDirName);
+    return nv::host::join_path_with_sep(xdg, kAppDirName, '/');
   }
   if (std::string home = read_env("HOME"); !home.empty()) {
-    return join_posix_path(join_posix_path(home, ".cache"), kAppDirName);
+    return nv::host::join_path_with_sep(nv::host::join_path_with_sep(home, ".cache", '/'), kAppDirName, '/');
   }
   return {};
 }
@@ -209,40 +213,15 @@ void Bridge::remove_menu_bar_widget() noexcept {
 }
 
 void Bridge::on_action_dev_sheet(GSimpleAction*, GVariant*, gpointer user_data) {
-  auto* ctx = static_cast<GuardedCtx*>(user_data);
-  if (ctx == nullptr || ctx->bridge == nullptr || !ctx->alive ||
-      !ctx->alive->load(std::memory_order_acquire)) {
-    return;
-  }
-  (void)ctx->bridge->handle_action(CompanionAction::DevSheet);
+  run_guarded_action(user_data, CompanionAction::DevSheet, false);
 }
 
 void Bridge::on_action_reload(GSimpleAction*, GVariant*, gpointer user_data) {
-  auto* ctx = static_cast<GuardedCtx*>(user_data);
-  if (ctx == nullptr || ctx->bridge == nullptr || !ctx->alive) return;
-  const auto alive = ctx->alive;
-  Bridge* const bridge = ctx->bridge;
-  if (!alive->load(std::memory_order_acquire)) return;
-  (void)bridge->handle_action(CompanionAction::Reload);
-#if defined(NV_COMPANION_WITH_GTK4)
-  if (alive->load(std::memory_order_acquire)) {
-    if (auto* host = bridge->primary_host(); host != nullptr) (void)host->pump();
-  }
-#endif
+  run_guarded_action(user_data, CompanionAction::Reload, true);
 }
 
 void Bridge::on_action_return_home(GSimpleAction*, GVariant*, gpointer user_data) {
-  auto* ctx = static_cast<GuardedCtx*>(user_data);
-  if (ctx == nullptr || ctx->bridge == nullptr || !ctx->alive) return;
-  const auto alive = ctx->alive;
-  Bridge* const bridge = ctx->bridge;
-  if (!alive->load(std::memory_order_acquire)) return;
-  (void)bridge->handle_action(CompanionAction::ReturnHome);
-#if defined(NV_COMPANION_WITH_GTK4)
-  if (alive->load(std::memory_order_acquire)) {
-    if (auto* host = bridge->primary_host(); host != nullptr) (void)host->pump();
-  }
-#endif
+  run_guarded_action(user_data, CompanionAction::ReturnHome, true);
 }
 
 gboolean Bridge::on_poll_timeout(gpointer user_data) {
@@ -300,13 +279,19 @@ void Bridge::install_menu_and_actions(GtkApplication* app, GtkWidget* root_box) 
     has_app_ref_ = true;
   }
 
+  void (*pump_primary_fn)(Bridge*) = nullptr;
+#if defined(NV_COMPANION_WITH_GTK4)
+  pump_primary_fn = +[](Bridge* b) {
+    if (auto* host = b->primary_host(); host != nullptr) (void)host->pump();
+  };
+#endif
   const auto add_action = [&](const char* name, GCallback cb) {
     GSimpleAction* act = g_simple_action_new(name, nullptr);
     g_signal_connect_data(
         act,
         "activate",
         cb,
-        new GuardedCtx{this, alive_},
+        new GuardedCtx{this, alive_, pump_primary_fn},
         &delete_guarded_ctx_closure,
         static_cast<GConnectFlags>(0));
     g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(act));

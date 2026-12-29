@@ -67,14 +67,6 @@ namespace detail {
   };
 }
 
-[[nodiscard]] inline std::string_view strip_trailing_separators(std::string_view path) noexcept {
-  while (path.size() > 1u && (path.back() == '/' || path.back() == '\\')) {
-    if (path.size() == 3u && path[1] == ':' && (path[2] == '\\' || path[2] == '/')) break;
-    path.remove_suffix(1u);
-  }
-  return path;
-}
-
 }  // namespace detail
 
 /// Classifies the leading scheme/command of `raw` with zero heap allocations.

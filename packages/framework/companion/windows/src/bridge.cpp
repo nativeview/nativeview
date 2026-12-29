@@ -1,4 +1,5 @@
 #include <nv/companion/windows/bridge.hpp>
+#include <nv/host/ascii.hpp>
 #include <nv/linking/windows/ipc.hpp>
 
 #include <cstdlib>
@@ -42,43 +43,34 @@ constexpr std::string_view kAppFolderName = "NativeViewCompanion";
 #endif
 }
 
-[[nodiscard]] std::string join_win_path(std::string_view base, std::string_view suffix) {
-  const std::string_view clean = nv::companion::detail::strip_trailing_separators(base);
-  if (clean.empty()) return std::string(suffix);
-  std::string out;
-  out.reserve(clean.size() + 1u + suffix.size());
-  out.append(clean);
-  if (out.back() != '\\' && out.back() != '/') out.push_back('\\');
-  out.append(suffix);
-  return out;
-}
-
 }  // namespace
 
 std::string resolve_data_root(
     std::string_view local_app_data_override,
     std::string_view user_profile_override) {
   if (!local_app_data_override.empty()) {
-    return join_win_path(local_app_data_override, kAppFolderName);
+    return nv::host::join_path_with_sep(local_app_data_override, kAppFolderName, '\\');
   }
   if (!user_profile_override.empty()) {
-    return join_win_path(join_win_path(user_profile_override, "AppData\\Local"), kAppFolderName);
+    return nv::host::join_path_with_sep(
+        nv::host::join_path_with_sep(user_profile_override, "AppData\\Local", '\\'), kAppFolderName, '\\');
   }
   if (std::string env_override = read_env_utf8("NV_COMPANION_DATA_ROOT"); !env_override.empty()) {
     return env_override;
   }
   if (std::string local_app = read_env_utf8("LOCALAPPDATA"); !local_app.empty()) {
-    return join_win_path(local_app, kAppFolderName);
+    return nv::host::join_path_with_sep(local_app, kAppFolderName, '\\');
   }
   if (std::string profile = read_env_utf8("USERPROFILE"); !profile.empty()) {
-    return join_win_path(join_win_path(profile, "AppData\\Local"), kAppFolderName);
+    return nv::host::join_path_with_sep(
+        nv::host::join_path_with_sep(profile, "AppData\\Local", '\\'), kAppFolderName, '\\');
   }
   return {};
 }
 
 std::string resolve_cache_root(std::string_view data_root) {
   if (data_root.empty()) return {};
-  return join_win_path(data_root, "cache");
+  return nv::host::join_path_with_sep(data_root, "cache", '\\');
 }
 
 std::optional<std::string> decode_copydata_uri(
