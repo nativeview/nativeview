@@ -109,6 +109,9 @@ suite_host_java() {
       while IFS= read -r -d '' src; do ffm_sources+=("$src"); done \
         < <(host_runtime_java_sources "$HOST_RT_ROOT/packages/core/host-java/src/main/java22")
       if [ -d "$HOST_RT_ROOT/packages/core/host-java/src/test/java22" ]; then
+        # The cases that the FFM transport has in common with the JNI one, which keeps them.
+        local jni_tests="$HOST_RT_ROOT/packages/core/host-java/jni/tests/jvm/io/github/nativeview/android/jni"
+        javac --release 11 -Xlint:all -Werror -cp "$out" -d "$out" "$jni_tests"/{TransportSuite,NativeAllocCounter}.java
         while IFS= read -r -d '' src; do ffm_sources+=("$src"); done \
           < <(host_runtime_java_sources "$HOST_RT_ROOT/packages/core/host-java/src/test/java22")
       fi
