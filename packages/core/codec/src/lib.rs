@@ -70,9 +70,11 @@ pub mod base64;
 pub mod html_entity;
 pub mod json;
 pub mod media_type;
+pub mod raster;
 mod reader;
 mod traits;
 pub mod transport;
+pub mod web_url;
 mod wire_protocol;
 mod writer;
 

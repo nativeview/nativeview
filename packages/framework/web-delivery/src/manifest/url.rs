@@ -3,6 +3,10 @@
 
 use crate::manifest::AssetRecord;
 
+pub use nativeview_codec::web_url::{
+    contains_header_control_chars, is_safe_srcset_url, validate_same_origin_web_path,
+};
+
 /// Joins `base_prefix` with a slash-separated relative asset path (`"assets/app.abc123.js"`).
 pub fn resolve_asset_url(base_prefix: &str, rel_path: &str) -> String {
     let rel = rel_path.trim_start_matches('/');
@@ -70,13 +74,6 @@ pub(crate) fn escape_attr(value: &str) -> String {
         .replace('"', "&quot;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
-}
-
-/// Returns `true` if `value` contains any ASCII control byte (`< 0x20` or `0x7f`), including
-/// `\r` and `\n`, which must never appear in HTTP headers or `_headers` files.
-#[must_use]
-pub fn contains_header_control_chars(value: &str) -> bool {
-    value.bytes().any(|b| b < 0x20 || b == 0x7f)
 }
 
 /// Normalizes a public URL `base_path` into a root-relative prefix (either `""` for root or

@@ -91,6 +91,7 @@ pub mod tag;
 pub mod transport;
 
 pub use bytes::Bytes;
+pub use nativeview_codec::raster;
 pub use cbor::{validate_cbor, CborCodec, CborLimits, CodecFormat, RpcCodec, CONTENT_TYPE_CBOR};
 #[cfg(feature = "devtools")]
 pub use devtools::{
