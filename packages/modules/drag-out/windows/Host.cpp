@@ -1,4 +1,5 @@
 #include <nv/drag_out/provider.hpp>
+#include <nv/host/utf16.hpp>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -15,14 +16,7 @@
 namespace nv::drag_out {
 namespace {
 
-std::wstring utf8_to_wide(std::string_view s) {
-  if (s.empty()) return {};
-  const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-  if (n <= 0) return {};
-  std::wstring out(static_cast<size_t>(n), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
-  return out;
-}
+std::wstring utf8_to_wide(std::string_view s) { return nv::host::utf8_to_wstring_lossy(s); }
 
 DWORD ole_effects(uint8_t m) noexcept {
   return ((m & kAllowCopy) ? DROPEFFECT_COPY : 0) | ((m & kAllowMove) ? DROPEFFECT_MOVE : 0) |

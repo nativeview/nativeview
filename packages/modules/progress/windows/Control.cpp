@@ -35,44 +35,16 @@ HWND WinProgressComponent::hwnd_for(uint32_t node_id) const noexcept {
 }
 
 void WinProgressComponent::sync_native_children(WinNativeSyncContext& ctx, NvWinVisualTree& tree) {
-  host_ = ctx.host;
-  parent_ = static_cast<HWND>(ctx.parent_hwnd);
-  if (host_ == nullptr || parent_ == nullptr) return;
-
-  const float safe_scale =
-      (std::isfinite(ctx.scale) && ctx.scale > 0.0f) ? std::clamp(ctx.scale, 0.25f, 16.0f) : 1.0f;
   const int64_t now_s = host::current_epoch_seconds();
-
-  for (auto it = entries_.begin(); it != entries_.end();) {
-    if (tree.find(it->first) == nullptr) {
-      destroy_hwnd(it->second);
-      it = entries_.erase(it);
-    } else {
-      ++it;
-    }
-  }
-
-  for (auto& [id, e] : entries_) {
-    const WinNodeVisual* v = tree.find(id);
-    if (v == nullptr) continue;
-
-    // Defer to visual children: destroy any native progress HWND so D2D renders the child tree.
-    if (e.state.defer_to_children()) {
-      if (e.hwnd != nullptr) {
-        destroy_hwnd(e);
-        tree.set_native_view_handle(id, WinNativeViewHandle{nullptr});
-      }
-      continue;
-    }
-
-    const auto frame = tree.frame_of(id);
-    if (!frame) continue;
-    if (e.hwnd == nullptr) create_hwnd(id, e, e.state.indeterminate());
-    if (e.hwnd != nullptr) {
-      tree.set_native_view_handle(id, WinNativeViewHandle{e.hwnd});
-      update_hwnd(e, *frame, safe_scale, now_s);
-    }
-  }
+  nv::win_child::sync_child_controls<WinNativeViewHandle>(
+      ctx, tree, host_, parent_, entries_, *this,
+      [&](uint32_t id, Entry& e, const WinNodeVisual&, const PaintFrame& frame, float safe_scale) {
+        if (e.hwnd == nullptr) create_hwnd(id, e, e.state.indeterminate());
+        if (e.hwnd != nullptr) {
+          tree.set_native_view_handle(id, WinNativeViewHandle{e.hwnd});
+          update_hwnd(e, frame, safe_scale, now_s);
+        }
+      });
 }
 
 void WinProgressComponent::detach_native_children() noexcept {

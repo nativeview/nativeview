@@ -2,6 +2,8 @@
 // programmatic `EndMenu()` dismissal for `nv.context_menu`.
 #include "Internal.hpp"
 
+#include <nv/host/utf16.hpp>
+
 #if defined(_WIN32)
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -80,14 +82,7 @@ bool ensure_accessory_popup_class() {
   return registered;
 }
 
-std::wstring utf8_to_wide(std::string_view utf8) {
-  if (utf8.empty()) return {};
-  const int needed = ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
-  if (needed <= 0) return {};
-  std::wstring out(static_cast<size_t>(needed), L'\0');
-  ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), needed);
-  return out;
-}
+std::wstring utf8_to_wide(std::string_view utf8) { return nv::host::utf8_to_wstring_lossy(utf8); }
 
 void build_win32_menu(HMENU menu, const std::vector<nv::context_menu::MenuItem>& items,
                       const nv::context_menu::DeferredPayload& deferred, UINT& next_cmd,

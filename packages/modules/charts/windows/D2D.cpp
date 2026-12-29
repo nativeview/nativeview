@@ -213,13 +213,9 @@ bool render_chart_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2
                          const D2D1_RECT_F& bounds, std::span<const uint8_t> spec_bytes,
                          const charts::ChartPalette& palette,
                          std::optional<charts::ChartSelection> selected) noexcept {
-  try {
-    const std::optional<charts::ChartSpecModelView> spec = charts::decode_spec_view(spec_bytes);
-    if (!spec) return false;
-    return render_chart_to_d2d(rt, brush, factory, bounds, *spec, palette, nullptr, 0u, selected);
-  } catch (...) {
-    return false;
-  }
+  return charts::with_decoded_spec(spec_bytes, [&](const charts::ChartSpecModelView& spec) {
+    return render_chart_to_d2d(rt, brush, factory, bounds, spec, palette, nullptr, 0u, selected);
+  });
 }
 #endif
 

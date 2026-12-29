@@ -293,8 +293,10 @@ void WinWebViewHost::stopLoading(NvSurfaceToken surface, uint32_t sessionId) {
 #endif
 }
 
-void WinWebViewHost::goBack(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.require(surface, sessionId);
+namespace {
+void navigate_history_step(WinWebViewRegistry& registry, NvSurfaceToken surface, uint32_t session_id,
+                           bool forward) {
+  auto s = registry.sessions_.require(surface, session_id);
 #if defined(_WIN32)
   abi::ICoreWebView2* wv2 = nullptr;
   {
@@ -306,43 +308,29 @@ void WinWebViewHost::goBack(NvSurfaceToken surface, uint32_t sessionId) {
   }
   if (wv2 != nullptr) {
     BOOL can = FALSE;
-    if (SUCCEEDED(wv2->lpVtbl->get_CanGoBack(wv2, &can)) && can != FALSE) {
-      (void)wv2->lpVtbl->GoBack(wv2);
+    const HRESULT hr =
+        forward ? wv2->lpVtbl->get_CanGoForward(wv2, &can) : wv2->lpVtbl->get_CanGoBack(wv2, &can);
+    if (SUCCEEDED(hr) && can != FALSE) {
+      (void)(forward ? wv2->lpVtbl->GoForward(wv2) : wv2->lpVtbl->GoBack(wv2));
     }
     wv2->lpVtbl->Release(wv2);
   }
 #else
+  (void)forward;
   std::lock_guard<std::mutex> lock(s->mu);
   if (!s->allows_back_forward) {
     throw nv::host::DirectError(NV_MOD_PERMISSION_DENIED, "back/forward navigation disabled");
   }
 #endif
 }
+}  // namespace
+
+void WinWebViewHost::goBack(NvSurfaceToken surface, uint32_t sessionId) {
+  navigate_history_step(*registry_, surface, sessionId, false);
+}
 
 void WinWebViewHost::goForward(NvSurfaceToken surface, uint32_t sessionId) {
-  auto s = registry_->sessions_.require(surface, sessionId);
-#if defined(_WIN32)
-  abi::ICoreWebView2* wv2 = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(s->mu);
-    if (!s->allows_back_forward) {
-      throw nv::host::DirectError(NV_MOD_PERMISSION_DENIED, "back/forward navigation disabled");
-    }
-    wv2 = addref_webview_locked(*s);
-  }
-  if (wv2 != nullptr) {
-    BOOL can = FALSE;
-    if (SUCCEEDED(wv2->lpVtbl->get_CanGoForward(wv2, &can)) && can != FALSE) {
-      (void)wv2->lpVtbl->GoForward(wv2);
-    }
-    wv2->lpVtbl->Release(wv2);
-  }
-#else
-  std::lock_guard<std::mutex> lock(s->mu);
-  if (!s->allows_back_forward) {
-    throw nv::host::DirectError(NV_MOD_PERMISSION_DENIED, "back/forward navigation disabled");
-  }
-#endif
+  navigate_history_step(*registry_, surface, sessionId, true);
 }
 
 void WinWebViewHost::setAllowsBackForward(NvSurfaceToken surface, uint32_t sessionId,

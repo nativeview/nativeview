@@ -24,9 +24,7 @@ static_assert(NV_WEB_AUTH_WIN_INTERNAL_ERROR == NV_MOD_INTERNAL_ERROR,
 
 namespace {
 
-using nv::host::bytes_or_null;
 using nv::host::throw_if_status_error;
-using nv::web_auth_detail::validate_request;
 
 }  // namespace
 
@@ -52,35 +50,8 @@ void WindowsWebAuthHost::authenticate(
     uint64_t request_id,
     const nv::hybrid::WebAuthRequest& request,
     std::function<void(int32_t, nv::hybrid::WebAuthResult)> on_done) {
-  auto flag = cancel_tracker_->register_or_suppress(request_id);
-  if (!flag) return;
-  if (!validate_request(request)) {
-    if (!cancel_tracker_->finish_and_check_suppressed(request_id, flag) && on_done) {
-      on_done(NV_MOD_INVALID_ARG, nv::hybrid::WebAuthResult{});
-    }
-    return;
-  }
-  auto state = std::make_unique<nv::web_auth_detail::AuthCallbackState>();
-  state->request_id = request_id;
-  state->tracker = cancel_tracker_;
-  state->cancelled = flag;
-  state->on_done = on_done;
-  const int32_t rc = nv_web_auth_win_authenticate(
-      raw_,
-      bytes_or_null(request.url),
-      request.url.size(),
-      bytes_or_null(request.callbackScheme),
-      request.callbackScheme.size(),
-      request.ephemeralSession ? 1u : 0u,
-      &nv::web_auth_detail::on_auth_done,
-      state.get());
-  if (rc == NV_WEB_AUTH_WIN_OK) {
-    (void)state.release();
-  } else {
-    if (!cancel_tracker_->finish_and_check_suppressed(request_id, flag) && on_done) {
-      on_done(rc, nv::hybrid::WebAuthResult{});
-    }
-  }
+  nv::web_auth_detail::dispatch_c_authenticate(
+      raw_, &nv_web_auth_win_authenticate, cancel_tracker_, request_id, request, std::move(on_done));
 }
 
 void WindowsWebAuthHost::cancelSession(NvSurfaceToken /*surface*/) {

@@ -28,12 +28,8 @@ void WinCheckboxComponent::sync_batch(WinNativeSyncContext& ctx, const host::Sce
                                       const host::SceneTables& tables, const host::TableReader& table,
                                       std::span<const host::SyncItem<WinNativeViewHandle>> items,
                                       std::span<const uint32_t> detached_owners) {
-  host_ = ctx.host;
-  for (const uint32_t id : detached_owners) erase_entry(id);
-  for (const auto& it : items) {
-    Entry& e = entries_[it.id];
-    (void)nv::checkbox::resolve_checkbox_state(scene, tables, table, it.index, e.state);
-  }
+  nv::win_child::sync_control_batch(ctx, scene, tables, table, items, detached_owners, host_, entries_, *this,
+                                    &nv::checkbox::resolve_checkbox_state);
 }
 
 void WinCheckboxComponent::unmount_batch(WinNativeSyncContext&,

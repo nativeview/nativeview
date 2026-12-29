@@ -147,25 +147,7 @@ void WinTimePickerComponent::reconcile_time(Entry& e, bool force) noexcept {
 
 void WinTimePickerComponent::update_hwnd(Entry& e, const WinNodeVisual& v, const PaintFrame& frame, float scale) {
   reconcile_time(e, false);
-
-  const bool enabled = !e.state.effective_disabled();
-  if (!e.props_synced || e.enabled_sent != enabled) {
-    ::EnableWindow(e.hwnd, enabled ? TRUE : FALSE);
-    e.enabled_sent = enabled;
-  }
-  e.props_synced = true;
-
-  const float font_dip = e.state.style.font_size.value_or(14.0f);
-  const uint16_t weight = e.state.style.font_weight.value_or(400u);
-  const std::string& family_u8 = !e.state.style.font_family.empty() ? e.state.style.font_family
-                                                                    : v.text_style.font_family;
-  nv::win_child::apply_child_font(e.hwnd, font_dip, weight, family_u8, scale, e.font, e.font_key,
-                                  [&](const std::string& fam) { return host_->text_measurer().resolve_family(fam); });
-
-  const Rect& r = frame.rect;
-  const Rect shown = frame.clipped ? r.intersect(frame.clip) : r;
-  nv::win_child::place_hwnd(e.hwnd, e.placement, r.x, r.y, r.right(), r.bottom(), shown.x, shown.y, shown.right(),
-                            shown.bottom(), shown.empty(), shown == r, frame.visible && frame.opacity > 0.0f, scale);
+  nv::win_child::finish_child_hwnd_update(e, v, frame, scale, host_, 14.0f, 400u);
 }
 
 bool WinTimePickerComponent::on_notify(LPARAM lparam) {

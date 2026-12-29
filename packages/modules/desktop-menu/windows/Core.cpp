@@ -1,5 +1,5 @@
 #include <nv/desktop_menu/windows/host.hpp>
-#include <nv/host/service_registry.hpp>
+#include <nv/os_modules/auto_register.hpp>
 
 #include "core.h"
 
@@ -192,17 +192,7 @@ void WinDesktopMenuHost::setWindowMenu(NvSurfaceToken, uint32_t surfaceId,
 }
 
 void WinDesktopMenuHost::updateItem(NvSurfaceToken, const MenuItemPatch& patch) {
-  const NvDmWinPatch raw{
-      .item_id = patch.itemId,
-      .has_label = static_cast<uint8_t>(patch.label.has_value() ? 1u : 0u),
-      .has_enabled = static_cast<uint8_t>(patch.enabled.has_value() ? 1u : 0u),
-      .has_checked = static_cast<uint8_t>(patch.checked.has_value() ? 1u : 0u),
-      .enabled = static_cast<uint8_t>((patch.enabled.has_value() && *patch.enabled) ? 1u : 0u),
-      .checked = static_cast<uint8_t>((patch.checked.has_value() && *patch.checked) ? 1u : 0u),
-      .label = patch.label.has_value() ? reinterpret_cast<const uint8_t*>(patch.label->data())
-                                       : nullptr,
-      .label_len = patch.label.has_value() ? patch.label->size() : 0u,
-  };
+  const auto raw = pack_item_patch<NvDmWinPatch>(patch);
   throw_if_win_err(nv_dm_win_update_item(impl_->core, &raw), "updateItem failed");
 }
 
@@ -224,40 +214,12 @@ void WinDesktopMenuHost::showContextMenu(NvSurfaceToken surface, const ContextMe
 void WinDesktopMenuHost::setTrayIcon(NvSurfaceToken, const TrayIconSpec& spec) {
   const auto packed_items = pack_item_views(spec.menuItems);
   const auto packed_frames = pack_frame_views(spec.iconFrames);
-  const NvDmWinTraySpec raw{
-      .tray_id = spec.trayId,
-      .title = reinterpret_cast<const uint8_t*>(spec.title.data()),
-      .title_len = spec.title.size(),
-      .tooltip = reinterpret_cast<const uint8_t*>(spec.tooltip.data()),
-      .tooltip_len = spec.tooltip.size(),
-      .accessible_label = reinterpret_cast<const uint8_t*>(spec.accessibleLabel.data()),
-      .accessible_label_len = spec.accessibleLabel.size(),
-      .frames = packed_frames.data(),
-      .frame_count = packed_frames.size(),
-      .is_template = static_cast<uint8_t>(spec.isTemplate ? 1u : 0u),
-      .visible = static_cast<uint8_t>(spec.visible ? 1u : 0u),
-      .menu_on_left_click = static_cast<uint8_t>(spec.menuOnLeftClick ? 1u : 0u),
-      .menu_items = packed_items.data(),
-      .menu_item_count = packed_items.size(),
-  };
+  const auto raw = pack_tray_spec<NvDmWinTraySpec>(spec, packed_items, packed_frames);
   throw_if_win_err(nv_dm_win_set_tray_icon(impl_->core, &raw), "setTrayIcon failed");
 }
 
 void WinDesktopMenuHost::updateTrayIcon(NvSurfaceToken, const TrayIconPatch& patch) {
-  const NvDmCTrayPatchView raw{
-      .tray_id = patch.trayId,
-      .has_title = static_cast<uint8_t>(patch.title.has_value() ? 1u : 0u),
-      .has_tooltip = static_cast<uint8_t>(patch.tooltip.has_value() ? 1u : 0u),
-      .has_visible = static_cast<uint8_t>(patch.visible.has_value() ? 1u : 0u),
-      .visible = static_cast<uint8_t>((patch.visible.has_value() && *patch.visible) ? 1u : 0u),
-      .title = patch.title.has_value() ? reinterpret_cast<const uint8_t*>(patch.title->data())
-                                       : nullptr,
-      .title_len = patch.title.has_value() ? patch.title->size() : 0u,
-      .tooltip = patch.tooltip.has_value()
-                     ? reinterpret_cast<const uint8_t*>(patch.tooltip->data())
-                     : nullptr,
-      .tooltip_len = patch.tooltip.has_value() ? patch.tooltip->size() : 0u,
-  };
+  const auto raw = pack_tray_patch(patch);
   throw_if_win_err(nv_dm_win_update_tray_icon(impl_->core, &raw), "updateTrayIcon failed");
 }
 
@@ -385,38 +347,11 @@ std::string WinDesktopMenuHost::tray_tooltip(uint32_t tray_id) const {
 }
 
 namespace {
-struct DesktopMenuWinDefaultState {
-  std::mutex mu;
-  std::shared_ptr<nv::host::LocalEventHub> hub;
-  std::shared_ptr<WinDesktopMenuHost> host;
-};
-DesktopMenuWinDefaultState& default_win_state() {
-  static auto* s = new DesktopMenuWinDefaultState();
-  return *s;
-}
-struct DesktopMenuWinAutoRegister {
-  DesktopMenuWinAutoRegister() {
-    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::DesktopMenuProvider>(
-        nv::hybrid::DesktopMenuClient::kServiceId,
-        []() -> std::shared_ptr<nv::hybrid::DesktopMenuProvider> {
-          auto& st = default_win_state();
-          std::lock_guard<std::mutex> lock(st.mu);
-          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
-          if (!st.host) st.host = std::make_shared<WinDesktopMenuHost>(st.hub->direct_event_sink());
-          return st.host;
-        });
-    nv::host::ServiceRegistry::register_default_event_transport_factory(
-        nv::hybrid::DesktopMenuClient::kServiceId,
-        []() -> std::shared_ptr<nv::host::ServiceTransport> {
-          auto& st = default_win_state();
-          std::lock_guard<std::mutex> lock(st.mu);
-          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
-          if (st.host) st.host->set_event_sink(st.hub->direct_event_sink());
-          return st.hub;
-        });
-  }
-};
-const DesktopMenuWinAutoRegister g_desktop_menu_win_autoregister{};
+const nv::os_modules::AutoRegisterOsModule<
+    nv::hybrid::DesktopMenuProvider, WinDesktopMenuHost, nv::hybrid::DesktopMenuClient::kServiceId,
+    nv::os_modules::AutoRegisterEventMode::SharedHubCtor>
+    g_desktop_menu_win_autoregister{
+        [](WinDesktopMenuHost& h, NvDirectEventSink s) { h.set_event_sink(s); }};
 }  // namespace
 
 }  // namespace nv::desktop_menu

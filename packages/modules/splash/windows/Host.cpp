@@ -1,4 +1,5 @@
 #include <nv/splash/windows/host.hpp>
+#include <nv/os_modules/auto_register.hpp>
 
 #include <nv/splash/validation.h>
 
@@ -70,20 +71,9 @@ nv::hybrid::SplashMetrics WindowsSplashHost::metrics(NvSurfaceToken /*surface*/)
 }
 
 namespace {
-struct SplashWinAutoRegister {
-  SplashWinAutoRegister() {
-    auto shared_host = std::make_shared<std::shared_ptr<WindowsSplashHost>>();
-    auto shared_mu = std::make_shared<std::mutex>();
-    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::SplashProvider>(
-        nv::hybrid::SplashClient::kServiceId,
-        [shared_host, shared_mu]() -> std::shared_ptr<nv::hybrid::SplashProvider> {
-          std::lock_guard<std::mutex> lock(*shared_mu);
-          if (!*shared_host) *shared_host = std::make_shared<WindowsSplashHost>();
-          return *shared_host;
-        });
-  }
-};
-const SplashWinAutoRegister g_splash_win_autoregister{};
+const nv::os_modules::AutoRegisterOsModule<
+    nv::hybrid::SplashProvider, WindowsSplashHost, nv::hybrid::SplashClient::kServiceId>
+    g_splash_win_autoregister{};
 }  // namespace
 
 }  // namespace nv::splash::windows

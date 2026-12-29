@@ -33,12 +33,8 @@ void WinStepperComponent::sync_batch(WinNativeSyncContext& ctx, const host::Scen
                                      const host::SceneTables& tables, const host::TableReader& table,
                                      std::span<const host::SyncItem<WinNativeViewHandle>> items,
                                      std::span<const uint32_t> detached_owners) {
-  host_ = ctx.host;
-  for (const uint32_t id : detached_owners) erase_entry(id);
-  for (const auto& it : items) {
-    Entry& e = entries_[it.id];
-    (void)nv::stepper::resolve_stepper_state(scene, tables, table, it.index, e.state);
-  }
+  nv::win_child::sync_control_batch(ctx, scene, tables, table, items, detached_owners, host_, entries_, *this,
+                                    &nv::stepper::resolve_stepper_state);
 }
 
 void WinStepperComponent::unmount_batch(WinNativeSyncContext&,

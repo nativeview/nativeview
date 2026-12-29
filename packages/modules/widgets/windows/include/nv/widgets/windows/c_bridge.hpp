@@ -206,46 +206,12 @@ class WidgetCBridge final {
 
   [[nodiscard]] std::optional<WidgetActionResult> dispatch_action(const WidgetActionRequest& req,
                                                                   int32_t* out_status = nullptr) const {
-    if (api_.dispatch_action == nullptr) {
-      if (out_status != nullptr) *out_status = -1;
-      return std::nullopt;
-    }
-    host::WireWriter w;
-    req.encode_wire(w);
-    const auto bytes = w.bytes();
-    if (!w.ok() || bytes.size() > UINT32_MAX) {
-      if (out_status != nullptr) *out_status = -1;
-      return std::nullopt;
-    }
-    NvBufferSlice raw{nullptr, 0u};
-    const int32_t rc =
-        api_.dispatch_action(bytes.empty() ? nullptr : bytes.data(), static_cast<uint32_t>(bytes.size()), &raw);
-    OwnedWidgetBuffer guard(raw, api_.free_buffer);
-    if (out_status != nullptr) *out_status = rc;
-    if (rc != 0) return std::nullopt;
-    return WidgetActionResult::decode_exact(guard.bytes());
+    return invoke_action_rpc(api_.dispatch_action, req, out_status);
   }
 
   [[nodiscard]] std::optional<WidgetActionResult> complete_http_action(const HttpActionCompletion& comp,
                                                                        int32_t* out_status = nullptr) const {
-    if (api_.complete_http_action == nullptr) {
-      if (out_status != nullptr) *out_status = -1;
-      return std::nullopt;
-    }
-    host::WireWriter w;
-    comp.encode_wire(w);
-    const auto bytes = w.bytes();
-    if (!w.ok() || bytes.size() > UINT32_MAX) {
-      if (out_status != nullptr) *out_status = -1;
-      return std::nullopt;
-    }
-    NvBufferSlice raw{nullptr, 0u};
-    const int32_t rc = api_.complete_http_action(bytes.empty() ? nullptr : bytes.data(),
-                                                 static_cast<uint32_t>(bytes.size()), &raw);
-    OwnedWidgetBuffer guard(raw, api_.free_buffer);
-    if (out_status != nullptr) *out_status = rc;
-    if (rc != 0) return std::nullopt;
-    return WidgetActionResult::decode_exact(guard.bytes());
+    return invoke_action_rpc(api_.complete_http_action, comp, out_status);
   }
 
   [[nodiscard]] std::optional<std::vector<WidgetConfigOption>> list_config_options(
@@ -277,6 +243,30 @@ class WidgetCBridge final {
   }
 
  private:
+  template <class Payload>
+  [[nodiscard]] std::optional<WidgetActionResult> invoke_action_rpc(
+      int32_t (*fn)(const uint8_t*, uint32_t, NvBufferSlice*), const Payload& payload,
+      int32_t* out_status) const {
+    if (fn == nullptr) {
+      if (out_status != nullptr) *out_status = -1;
+      return std::nullopt;
+    }
+    host::WireWriter w;
+    payload.encode_wire(w);
+    const auto bytes = w.bytes();
+    if (!w.ok() || bytes.size() > UINT32_MAX) {
+      if (out_status != nullptr) *out_status = -1;
+      return std::nullopt;
+    }
+    NvBufferSlice raw{nullptr, 0u};
+    const int32_t rc =
+        fn(bytes.empty() ? nullptr : bytes.data(), static_cast<uint32_t>(bytes.size()), &raw);
+    OwnedWidgetBuffer guard(raw, api_.free_buffer);
+    if (out_status != nullptr) *out_status = rc;
+    if (rc != 0) return std::nullopt;
+    return WidgetActionResult::decode_exact(guard.bytes());
+  }
+
   WidgetCApi api_{};
 };
 

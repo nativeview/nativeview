@@ -1,5 +1,6 @@
 #include <nv/notifications/c_abi.hpp>
 #include <nv/notifications/windows/host.h>
+#include <nv/os_modules/auto_register.hpp>
 
 #include "core.h"
 
@@ -343,31 +344,12 @@ void WindowsNotificationsHost::cancel(NvSurfaceToken /*surface*/, uint64_t reque
 }
 
 namespace {
-struct NotificationsWinAutoRegister {
-  NotificationsWinAutoRegister() {
-    auto shared_host = std::make_shared<std::shared_ptr<WindowsNotificationsHost>>();
-    auto shared_mu = std::make_shared<std::mutex>();
-    auto ensure_host = [shared_host, shared_mu]() -> std::shared_ptr<WindowsNotificationsHost> {
-      std::lock_guard<std::mutex> lock(*shared_mu);
-      if (!*shared_host) *shared_host = std::make_shared<WindowsNotificationsHost>();
-      return *shared_host;
-    };
-    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::NotificationsProvider>(
-        nv::hybrid::NotificationsClient::kServiceId,
-        [ensure_host]() -> std::shared_ptr<nv::hybrid::NotificationsProvider> {
-          return ensure_host();
-        });
-    nv::host::ServiceRegistry::register_default_event_transport_factory(
-        nv::hybrid::NotificationsClient::kServiceId,
-        [ensure_host]() -> std::shared_ptr<nv::host::ServiceTransport> {
-          auto host = ensure_host();
-          auto hub = std::make_shared<nv::host::LocalEventHub>();
-          host->set_event_sink(hub->direct_event_sink());
-          return hub;
-        });
-  }
-};
-const NotificationsWinAutoRegister g_notifications_win_autoregister{};
+const nv::os_modules::AutoRegisterOsModule<
+    nv::hybrid::NotificationsProvider, WindowsNotificationsHost,
+    nv::hybrid::NotificationsClient::kServiceId,
+    nv::os_modules::AutoRegisterEventMode::BindSinkAfterCreate>
+    g_notifications_win_autoregister{
+        [](WindowsNotificationsHost& h, NvDirectEventSink s) { h.set_event_sink(s); }};
 }  // namespace
 
 }  // namespace nv::notifications::windows

@@ -45,46 +45,18 @@ HWND WinToggleComponent::hwnd_for(uint32_t node_id) const noexcept {
 }
 
 void WinToggleComponent::sync_native_children(WinNativeSyncContext& ctx, NvWinVisualTree& tree) {
-  host_ = ctx.host;
-  parent_ = static_cast<HWND>(ctx.parent_hwnd);
   on_tab_ = ctx.on_tab;
   window_user_ = ctx.window_user;
-  if (host_ == nullptr || parent_ == nullptr) return;
-
-  const float safe_scale =
-      (std::isfinite(ctx.scale) && ctx.scale > 0.0f) ? std::clamp(ctx.scale, 0.25f, 16.0f) : 1.0f;
   const BusyGuard busy(busy_);
-
-  for (auto it = entries_.begin(); it != entries_.end();) {
-    if (tree.find(it->first) == nullptr) {
-      destroy_hwnd(it->second);
-      it = entries_.erase(it);
-    } else {
-      ++it;
-    }
-  }
-
-  for (auto& [id, e] : entries_) {
-    const WinNodeVisual* v = tree.find(id);
-    if (v == nullptr) continue;
-
-    // Defer to visual children: destroy any native checkbox HWND so D2D renders the child tree.
-    if (e.state.defer_to_children()) {
-      if (e.hwnd != nullptr) {
-        destroy_hwnd(e);
-        tree.set_native_view_handle(id, WinNativeViewHandle{nullptr});
-      }
-      continue;
-    }
-
-    const auto frame = tree.frame_of(id);
-    if (!frame) continue;
-    if (e.hwnd == nullptr) create_hwnd(id, e);
-    if (e.hwnd != nullptr) {
-      tree.set_native_view_handle(id, WinNativeViewHandle{e.hwnd});
-      update_hwnd(e, *v, *frame, safe_scale);
-    }
-  }
+  nv::win_child::sync_child_controls<WinNativeViewHandle>(
+      ctx, tree, host_, parent_, entries_, *this,
+      [&](uint32_t id, Entry& e, const WinNodeVisual& v, const PaintFrame& frame, float safe_scale) {
+        if (e.hwnd == nullptr) create_hwnd(id, e);
+        if (e.hwnd != nullptr) {
+          tree.set_native_view_handle(id, WinNativeViewHandle{e.hwnd});
+          update_hwnd(e, v, frame, safe_scale);
+        }
+      });
 }
 
 void WinToggleComponent::detach_native_children() noexcept {
@@ -231,78 +203,10 @@ HBRUSH WinToggleComponent::on_ctl_color(HDC hdc, HWND control) {
 LRESULT CALLBACK WinToggleComponent::control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
                                                   UINT_PTR node_id, DWORD_PTR self_ptr) {
   auto* self = reinterpret_cast<WinToggleComponent*>(self_ptr);
-  const auto id = static_cast<uint32_t>(node_id);
-  const auto comp_alive = self->alive_;
-  const auto host_alive = self->host_ != nullptr ? self->host_->alive_token() : nullptr;
-  const auto node_alive = [&] {
-    return comp_alive->load(std::memory_order_acquire) &&
-           (host_alive == nullptr || host_alive->load(std::memory_order_acquire)) && self->host_ != nullptr &&
-           self->entries_.find(id) != self->entries_.end() && ::IsWindow(hwnd);
-  };
-
-  switch (msg) {
-    case WM_SETFOCUS:
-      if (self->host_ != nullptr) {
-        (void)self->host_->dispatch_focus(id, true);
-        if (!node_alive()) return 0;
-      }
-      break;
-    case WM_KILLFOCUS:
-      if (self->host_ != nullptr) {
-        (void)self->host_->dispatch_focus(id, false);
-        if (!node_alive()) return 0;
-      }
-      break;
-    case WM_KEYDOWN:
-    case WM_SYSKEYDOWN: {
-      if (self->host_ != nullptr) {
-        const nv::win::MappedWinKey mk = nv::win::map_win32_key(wparam, lparam, true);
-        const bool no_cmd =
-            (mk.flags & (NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_META)) == 0u;
-        if (wparam == VK_TAB && no_cmd && self->on_tab_ != nullptr) {
-          (void)self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code);
-          if (node_alive() && self->on_tab_ != nullptr) {
-            self->on_tab_(self->window_user_, (mk.flags & NV_EVENT_FLAG_MOD_SHIFT) != 0u);
-          }
-          return 0;
-        }
-        (void)self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code);
-        if (!node_alive()) return 0;
-        if ((wparam == VK_RETURN || wparam == VK_SPACE) && no_cmd) {
-          const bool is_repeat = (static_cast<uint64_t>(lparam) & (1ULL << 30u)) != 0u;
-          if (!is_repeat) {
-            if (const auto cur = self->entries_.find(id);
-                cur != self->entries_.end() && !cur->second.state.effective_disabled()) {
-              (void)self->host_->simulate_press(id);
-              if (!node_alive()) return 0;
-            }
-          }
-          return 0;
-        }
-      }
-      break;
-    }
-    case WM_KEYUP:
-    case WM_SYSKEYUP:
-      if (self->host_ != nullptr) {
-        const nv::win::MappedWinKey mk = nv::win::map_win32_key(wparam, lparam, false);
-        (void)self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_UP, mk.key, mk.code, mk.flags, mk.key_code);
-        if (!node_alive()) return 0;
-        if (wparam == VK_SPACE) return 0;
-      }
-      break;
-    case WM_NCDESTROY:
-      ::RemoveWindowSubclass(hwnd, &WinToggleComponent::control_proc, node_id);
-      if (comp_alive->load(std::memory_order_acquire)) {
-        self->by_hwnd_.erase(hwnd);
-        if (const auto cur = self->entries_.find(id); cur != self->entries_.end() && cur->second.hwnd == hwnd) {
-          cur->second.hwnd = nullptr;
-        }
-      }
-      break;
-    default: break;
-  }
-  return ::DefSubclassProc(hwnd, msg, wparam, lparam);
+  return nv::win_child::handle_child_control_proc(
+      hwnd, msg, wparam, lparam, node_id, &WinToggleComponent::control_proc, self->alive_, self->host_, self->on_tab_,
+      self->window_user_, self->by_hwnd_, self->entries_, nv::win_child::ControlKeyActivate::EnterAndSpace,
+      &nv::win::map_win32_key);
 }
 
 }  // namespace nv::toggle_windows

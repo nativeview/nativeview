@@ -87,29 +87,11 @@ void WinCheckboxComponent::detach_native_children() noexcept {
 
 bool WinCheckboxComponent::handle_parent_message(WinNativeSyncContext& ctx, uint32_t msg, uintptr_t wparam,
                                                  intptr_t lparam, intptr_t* out_result) {
-  host_ = ctx.host;
-  if (msg == WM_COMMAND) {
-    if (nv::win_child::handle_bn_clicked(host_, busy_, by_hwnd_, entries_, static_cast<WPARAM>(wparam),
-                                         static_cast<LPARAM>(lparam))) {
-      if (out_result != nullptr) *out_result = 0;
-      return true;
-    }
-    return false;
-  }
-  if (msg == WM_CTLCOLORSTATIC) {
-    const auto control = reinterpret_cast<HWND>(lparam);
-    const auto hit = control != nullptr ? by_hwnd_.find(control) : by_hwnd_.end();
-    if (hit == by_hwnd_.end()) return false;
-    const auto eit = entries_.find(hit->second);
-    if (eit == entries_.end()) return false;
-    Entry& e = eit->second;
-    if (HBRUSH br = nv::win_child::apply_ctl_color(reinterpret_cast<HDC>(wparam), e.state.style.text_color,
-                                                   e.state.style.visual_background, e.bg_brush, e.bg_brush_rgba)) {
-      if (out_result != nullptr) *out_result = reinterpret_cast<intptr_t>(br);
-      return true;
-    }
-  }
-  return false;
+  return nv::win_child::handle_command_and_ctl_color(
+      host_, ctx, msg, wparam, lparam, out_result, by_hwnd_, entries_, /*include_edit_ctl_color=*/false,
+      [&](WPARAM wp, LPARAM lp) {
+        return nv::win_child::handle_bn_clicked(host_, busy_, by_hwnd_, entries_, wp, lp);
+      });
 }
 
 bool WinCheckboxComponent::handle_a11y_action(WinNativeSyncContext& ctx, uint32_t node_id,

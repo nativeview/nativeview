@@ -147,6 +147,19 @@ static void nv_event_from_args(const NvToastArgs* args, uint8_t kind, NvNotifica
 
 static int nv_iid_eq(REFIID a, const IID* b) { return memcmp(a, b, sizeof(IID)) == 0; }
 
+static HRESULT nv_com_qi_atomic(void* self, volatile LONG* refs, REFIID iid, const IID* primary,
+                                void** out) {
+  if (out == NULL) return E_POINTER;
+  if (nv_iid_eq(iid, &kIidUnknown) || nv_iid_eq(iid, primary) ||
+      nv_iid_eq(iid, &kIidAgileObject)) {
+    *out = self;
+    (void)InterlockedIncrement(refs);
+    return S_OK;
+  }
+  *out = NULL;
+  return E_NOINTERFACE;
+}
+
 /* ---- INotificationActivationCallback ---- */
 
 typedef struct NvActivator {
@@ -156,15 +169,7 @@ typedef struct NvActivator {
 } NvActivator;
 
 static HRESULT STDMETHODCALLTYPE act_qi(NvActivationCallback* self, REFIID iid, void** out) {
-  if (out == NULL) return E_POINTER;
-  if (nv_iid_eq(iid, &kIidUnknown) || nv_iid_eq(iid, &kIidActivationCallback) ||
-      nv_iid_eq(iid, &kIidAgileObject)) {
-    *out = self;
-    (void)self->v->AddRef(self);
-    return S_OK;
-  }
-  *out = NULL;
-  return E_NOINTERFACE;
+  return nv_com_qi_atomic(self, &((NvActivator*)self)->refs, iid, &kIidActivationCallback, out);
 }
 
 static ULONG STDMETHODCALLTYPE act_add_ref(NvActivationCallback* self) {
@@ -242,15 +247,7 @@ typedef struct NvFactory {
 } NvFactory;
 
 static HRESULT STDMETHODCALLTYPE fac_qi(NvClassFactory* self, REFIID iid, void** out) {
-  if (out == NULL) return E_POINTER;
-  if (nv_iid_eq(iid, &kIidUnknown) || nv_iid_eq(iid, &kIidClassFactory) ||
-      nv_iid_eq(iid, &kIidAgileObject)) {
-    *out = self;
-    (void)self->v->AddRef(self);
-    return S_OK;
-  }
-  *out = NULL;
-  return E_NOINTERFACE;
+  return nv_com_qi_atomic(self, &((NvFactory*)self)->refs, iid, &kIidClassFactory, out);
 }
 
 static ULONG STDMETHODCALLTYPE fac_add_ref(NvClassFactory* self) {
@@ -318,15 +315,7 @@ typedef struct NvDismissDelegate {
 } NvDismissDelegate;
 
 static HRESULT STDMETHODCALLTYPE dis_qi(NvDismissHandler* self, REFIID iid, void** out) {
-  if (out == NULL) return E_POINTER;
-  if (nv_iid_eq(iid, &kIidUnknown) || nv_iid_eq(iid, &kIidDismissHandler) ||
-      nv_iid_eq(iid, &kIidAgileObject)) {
-    *out = self;
-    (void)self->v->AddRef(self);
-    return S_OK;
-  }
-  *out = NULL;
-  return E_NOINTERFACE;
+  return nv_com_qi_atomic(self, &((NvDismissDelegate*)self)->refs, iid, &kIidDismissHandler, out);
 }
 
 static ULONG STDMETHODCALLTYPE dis_add_ref(NvDismissHandler* self) {

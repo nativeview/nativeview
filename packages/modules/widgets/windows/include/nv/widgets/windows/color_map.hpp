@@ -169,10 +169,10 @@ struct ResolvedTextColor {
   const uint8_t lo = std::min(r, std::min(g, b));
   const uint8_t chroma = static_cast<uint8_t>(hi - lo);
   if (chroma >= 56u) {
-    if (r >= 170u && g >= 110u && b < 95u && (r - b) >= 85u) return {"warning", false};
-    if (r > g && r > b && (r - g) >= 48u && (r - b) >= 48u) return {"attention", false};
-    if (g >= r && g > b && (g - r) >= 32u && (g - b) >= 32u) return {"good", false};
-    if (b > r && b >= g && (b - r) >= 32u) return {"accent", false};
+    if (r >= 170u && g >= 110u && b < 95u && (r - b) >= 85) return {"warning", false};
+    if (r > g && r > b && (r - g) >= 48 && (r - b) >= 48) return {"attention", false};
+    if (g >= r && g > b && (g - r) >= 32 && (g - b) >= 32) return {"good", false};
+    if (b > r && b >= g && (b - r) >= 32) return {"accent", false};
   }
   const uint32_t lum = rgba_luminance(c);
   if (lum >= 208u) return {"light", false};
@@ -190,10 +190,10 @@ struct ResolvedTextColor {
   const uint8_t lo = std::min(r, std::min(g, b));
   const uint8_t chroma = static_cast<uint8_t>(hi - lo);
   if (chroma >= 48u) {
-    if (r >= 170u && g >= 110u && b < 95u && (r - b) >= 75u) return "warning";
-    if (r > g && r > b && (r - g) >= 40u && (r - b) >= 40u) return "attention";
-    if (g >= r && g > b && (g - r) >= 28u && (g - b) >= 28u) return "good";
-    if (b > r && b >= g && (b - r) >= 28u) return "accent";
+    if (r >= 170u && g >= 110u && b < 95u && (r - b) >= 75) return "warning";
+    if (r > g && r > b && (r - g) >= 40 && (r - b) >= 40) return "attention";
+    if (g >= r && g > b && (g - r) >= 28 && (g - b) >= 28) return "good";
+    if (b > r && b >= g && (b - r) >= 28) return "accent";
   }
   const uint32_t lum = rgba_luminance(c);
   if (lum >= 246u || lum <= 18u) return "default";

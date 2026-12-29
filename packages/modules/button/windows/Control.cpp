@@ -296,73 +296,10 @@ bool WinButtonComponent::on_custom_draw(LPARAM lparam, intptr_t* out_result) {
 LRESULT CALLBACK WinButtonComponent::control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
                                                   UINT_PTR node_id, DWORD_PTR self_ptr) {
   auto* self = reinterpret_cast<WinButtonComponent*>(self_ptr);
-  const auto id = static_cast<uint32_t>(node_id);
-  const auto comp_alive = self->alive_;
-  const auto host_alive = self->host_ != nullptr ? self->host_->alive_token() : nullptr;
-  const auto node_alive = [&] {
-    return comp_alive->load(std::memory_order_acquire) &&
-           (host_alive == nullptr || host_alive->load(std::memory_order_acquire)) && self->host_ != nullptr &&
-           self->entries_.find(id) != self->entries_.end() && ::IsWindow(hwnd);
-  };
-
-  switch (msg) {
-    case WM_SETFOCUS:
-      if (self->host_ != nullptr) {
-        (void)self->host_->dispatch_focus(id, true);
-        if (!node_alive()) return 0;
-      }
-      break;
-    case WM_KILLFOCUS:
-      if (self->host_ != nullptr) {
-        (void)self->host_->dispatch_focus(id, false);
-        if (!node_alive()) return 0;
-      }
-      break;
-    case WM_KEYDOWN:
-    case WM_SYSKEYDOWN: {
-      if (self->host_ != nullptr) {
-        const nv::win::MappedWinKey mk = nv::win::map_win32_key(wparam, lparam, true);
-        const bool no_cmd =
-            (mk.flags & (NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_META)) == 0u;
-        if (wparam == VK_TAB && no_cmd && self->on_tab_ != nullptr) {
-          (void)self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code);
-          if (node_alive() && self->on_tab_ != nullptr) {
-            self->on_tab_(self->window_user_, (mk.flags & NV_EVENT_FLAG_MOD_SHIFT) != 0u);
-          }
-          return 0;
-        }
-        (void)self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code);
-        if (!node_alive()) return 0;
-        if (wparam == VK_RETURN && no_cmd) {
-          if (const auto cur = self->entries_.find(id);
-              cur != self->entries_.end() && !cur->second.state.effective_disabled()) {
-            (void)self->host_->simulate_press(id);
-          }
-          return 0;
-        }
-      }
-      break;
-    }
-    case WM_KEYUP:
-    case WM_SYSKEYUP:
-      if (self->host_ != nullptr) {
-        const nv::win::MappedWinKey mk = nv::win::map_win32_key(wparam, lparam, false);
-        (void)self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_UP, mk.key, mk.code, mk.flags, mk.key_code);
-        if (!node_alive()) return 0;
-      }
-      break;
-    case WM_NCDESTROY:
-      ::RemoveWindowSubclass(hwnd, &WinButtonComponent::control_proc, node_id);
-      if (comp_alive->load(std::memory_order_acquire)) {
-        self->by_hwnd_.erase(hwnd);
-        if (const auto cur = self->entries_.find(id); cur != self->entries_.end() && cur->second.hwnd == hwnd) {
-          cur->second.hwnd = nullptr;
-        }
-      }
-      break;
-    default: break;
-  }
-  return ::DefSubclassProc(hwnd, msg, wparam, lparam);
+  return nv::win_child::handle_child_control_proc(
+      hwnd, msg, wparam, lparam, node_id, &WinButtonComponent::control_proc, self->alive_, self->host_, self->on_tab_,
+      self->window_user_, self->by_hwnd_, self->entries_, nv::win_child::ControlKeyActivate::Enter,
+      &nv::win::map_win32_key);
 }
 
 }  // namespace nv::button_windows

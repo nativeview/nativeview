@@ -328,9 +328,8 @@ int32_t nv_camera_win_core_attach_preview(
   return rc;
 }
 
-void nv_camera_win_core_detach_preview(NvCameraWinCore* core, void* hwnd) {
-  if (core == NULL || hwnd == NULL) return;
-  NvWinCameraSession* snapshot[NV_WIN_CAM_MAX_SESSIONS];
+static uint32_t nv_win_cam_snapshot_sessions(
+    NvCameraWinCore* core, NvWinCameraSession** snapshot) {
   uint32_t count = 0u;
   AcquireSRWLockShared(&core->lock);
   if (InterlockedCompareExchange(&core->destroyed, 0, 0) == 0) {
@@ -342,6 +341,13 @@ void nv_camera_win_core_detach_preview(NvCameraWinCore* core, void* hwnd) {
     }
   }
   ReleaseSRWLockShared(&core->lock);
+  return count;
+}
+
+void nv_camera_win_core_detach_preview(NvCameraWinCore* core, void* hwnd) {
+  if (core == NULL || hwnd == NULL) return;
+  NvWinCameraSession* snapshot[NV_WIN_CAM_MAX_SESSIONS];
+  const uint32_t count = nv_win_cam_snapshot_sessions(core, snapshot);
   for (uint32_t i = 0u; i < count; ++i) {
     nv_win_cam_session_detach_preview(snapshot[i], (HWND)hwnd);
     nv_win_cam_session_release(snapshot[i]);
@@ -353,17 +359,7 @@ void nv_camera_win_core_update_preview_layout(
     uint8_t resize_mode, uint8_t mirror_mode, uint8_t orientation_lock) {
   if (core == NULL || hwnd == NULL) return;
   NvWinCameraSession* snapshot[NV_WIN_CAM_MAX_SESSIONS];
-  uint32_t count = 0u;
-  AcquireSRWLockShared(&core->lock);
-  if (InterlockedCompareExchange(&core->destroyed, 0, 0) == 0) {
-    for (uint32_t i = 0u; i < NV_WIN_CAM_MAX_SESSIONS; ++i) {
-      if (core->sessions[i] != NULL) {
-        nv_win_cam_session_acquire(core->sessions[i]);
-        snapshot[count++] = core->sessions[i];
-      }
-    }
-  }
-  ReleaseSRWLockShared(&core->lock);
+  const uint32_t count = nv_win_cam_snapshot_sessions(core, snapshot);
   for (uint32_t i = 0u; i < count; ++i) {
     nv_win_cam_session_update_preview(
         snapshot[i], (HWND)hwnd, resize_mode, mirror_mode, orientation_lock);
