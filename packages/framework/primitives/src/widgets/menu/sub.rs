@@ -157,7 +157,7 @@ impl MenuLevel {
     }
 
     #[cfg(feature = "overlays")]
-    fn rects(&self, buf: &mut [Rect; 8]) -> (Option<Rect>, Option<Rect>, usize) {
+    fn active_rects(&self) -> (Option<Rect>, Option<Rect>) {
         let trig = self
             .active_sub_trigger_rect
             .borrow()
@@ -168,6 +168,12 @@ impl MenuLevel {
             .borrow()
             .and_then(|s| s.try_with(|v| *v).ok().flatten())
             .map(layout_to_rect);
+        (trig, cont)
+    }
+
+    #[cfg(feature = "overlays")]
+    fn rects(&self, buf: &mut [Rect; 8]) -> (Option<Rect>, Option<Rect>, usize) {
+        let (trig, cont) = self.active_rects();
         let mut count = 0usize;
         if let Some(child) = self.active_sub_level.borrow().as_ref() {
             child.collect_descendants(buf, &mut count);
@@ -201,12 +207,13 @@ impl MenuLevel {
 
     #[cfg(feature = "overlays")]
     pub fn arm_from_leave(&self, sample: PointerSample, sub_id: &str) {
-        if untrack(|| self.open_sub.get()).as_deref() != Some(sub_id) {
-            return;
-        }
-        let mut buf = [Rect::default(); 8];
-        let (trig, cont, _) = self.rects(&mut buf);
-        let _ = self.corridor.arm(sample, trig, cont, self.commit_pending);
+        let _ = self.corridor.arm_for_open_submenu(
+            &self.open_sub,
+            sub_id,
+            sample,
+            || self.active_rects(),
+            self.commit_pending,
+        );
     }
 
     #[cfg(feature = "overlays")]

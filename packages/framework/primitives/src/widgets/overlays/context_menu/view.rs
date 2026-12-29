@@ -27,33 +27,7 @@ use crate::presentation::{PresentationCaps, PresentationPolicy, use_presentation
 
 use super::state::{ContextMenuContext, capture_focus_scope};
 
-#[cfg(feature = "web-html")]
-pub(super) fn data_attrs_modifier(
-    pairs: impl Fn() -> Vec<(String, String)> + 'static,
-) -> ModifierList {
-    use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
-    ModifierList::new().with(table_effect(
-        Prop::Derived(Box::new(pairs)),
-        |tx, node, entries: &Vec<(String, String)>| {
-            if entries.is_empty() {
-                if tx.store().has::<HtmlDataAttrs>(node) {
-                    tx.detach::<HtmlDataAttrs>(node);
-                }
-            } else {
-                let list = DataAttrList::from_pairs(entries.clone());
-                tx.edit::<HtmlDataAttrs>(node).entries(Some(&list));
-            }
-        },
-    ))
-}
-
-#[cfg(not(feature = "web-html"))]
-#[inline]
-pub(super) fn data_attrs_modifier(
-    _pairs: impl Fn() -> Vec<(String, String)> + 'static,
-) -> ModifierList {
-    ModifierList::new()
-}
+pub(super) use crate::widgets::html_data_attrs_mod as data_attrs_modifier;
 
 #[cfg(feature = "web-html")]
 pub(super) fn popover_semantics_modifier(

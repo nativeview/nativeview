@@ -475,18 +475,30 @@ impl DragDropEngine {
             .count()
     }
 
-    pub(super) fn announce_pickup(
+    fn announce_container_slot(
         &mut self,
         item: DndItemId,
         container: DndContainerId,
         index: usize,
+        dropped: bool,
     ) {
         let total = self.container_item_count(container);
-        let kind = DndAnnouncementKind::PickedUp {
-            item: find_item_label(&self.items, item),
-            container: find_container_label(&self.containers, container),
-            index,
-            total,
+        let item_l = find_item_label(&self.items, item);
+        let cont_l = find_container_label(&self.containers, container);
+        let kind = if dropped {
+            DndAnnouncementKind::Dropped {
+                item: item_l,
+                container: cont_l,
+                index,
+                total,
+            }
+        } else {
+            DndAnnouncementKind::PickedUp {
+                item: item_l,
+                container: cont_l,
+                index,
+                total,
+            }
         };
         format_announcement(
             self.custom_announcements.as_deref(),
@@ -494,6 +506,15 @@ impl DragDropEngine {
             &mut self.announcement,
         );
         self.announcement_seq = self.announcement_seq.wrapping_add(1);
+    }
+
+    pub(super) fn announce_pickup(
+        &mut self,
+        item: DndItemId,
+        container: DndContainerId,
+        index: usize,
+    ) {
+        self.announce_container_slot(item, container, index, false);
     }
 
     pub(super) fn announce_move(&mut self, item: DndItemId, hit: CollisionHit) {
@@ -528,19 +549,7 @@ impl DragDropEngine {
         container: DndContainerId,
         index: usize,
     ) {
-        let total = self.container_item_count(container);
-        let kind = DndAnnouncementKind::Dropped {
-            item: find_item_label(&self.items, item),
-            container: find_container_label(&self.containers, container),
-            index,
-            total,
-        };
-        format_announcement(
-            self.custom_announcements.as_deref(),
-            kind,
-            &mut self.announcement,
-        );
-        self.announcement_seq = self.announcement_seq.wrapping_add(1);
+        self.announce_container_slot(item, container, index, true);
     }
 
     pub(super) fn announce_cancel(

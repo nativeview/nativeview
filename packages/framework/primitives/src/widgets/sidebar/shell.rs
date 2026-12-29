@@ -143,6 +143,27 @@ pub fn Panel(
     node.child(children)
 }
 
+fn sidebar_slot_node(
+    default_slot: &'static str,
+    test_id: OptTextProp,
+    data_slot: OptTextProp,
+    class: Prop<StyleSpec>,
+    nv_style: OptProp<TypedStyle>,
+    with: ModifierList,
+    children: AnyView,
+) -> Node {
+    let nv_copy = nv_style.into_copy();
+    let mut node = Node::new()
+        .test_id(test_id)
+        .data_slot(slot_or_default(data_slot, default_slot))
+        .class(class)
+        .with(with);
+    if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
+        node = node.style(move || nv_copy.get().unwrap_or_default());
+    }
+    node.child(children)
+}
+
 /// Pinned header region at the top of a sidebar [`Panel`] (workspace switcher, search, trigger).
 #[component]
 pub fn Header(
@@ -153,16 +174,7 @@ pub fn Header(
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    let nv_copy = nv_style.into_copy();
-    let mut node = Node::new()
-        .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "sidebar-header"))
-        .class(class)
-        .with(with);
-    if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
-        node = node.style(move || nv_copy.get().unwrap_or_default());
-    }
-    node.child(children)
+    sidebar_slot_node("sidebar-header", test_id, data_slot, class, nv_style, with, children)
 }
 
 /// Navigation body establishing the isolated [`glide::Scope`] and roving focus group for all
@@ -242,16 +254,7 @@ pub fn Footer(
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    let nv_copy = nv_style.into_copy();
-    let mut node = Node::new()
-        .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "sidebar-footer"))
-        .class(class)
-        .with(with);
-    if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
-        node = node.style(move || nv_copy.get().unwrap_or_default());
-    }
-    node.child(children)
+    sidebar_slot_node("sidebar-footer", test_id, data_slot, class, nv_style, with, children)
 }
 
 /// Logical section grouping related sidebar navigation items (`role="group"`).
@@ -292,16 +295,15 @@ pub fn GroupLabel(
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    let nv_copy = nv_style.into_copy();
-    let mut node = Node::new()
-        .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "sidebar-group-label"))
-        .class(class)
-        .with(with);
-    if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
-        node = node.style(move || nv_copy.get().unwrap_or_default());
-    }
-    node.child(children)
+    sidebar_slot_node(
+        "sidebar-group-label",
+        test_id,
+        data_slot,
+        class,
+        nv_style,
+        with,
+        children,
+    )
 }
 
 /// Gliding active-selection indicator projected from [`glide::Indicator`] (`GlideSource::Active`).

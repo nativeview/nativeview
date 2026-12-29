@@ -7,6 +7,7 @@ pub mod dock;
 mod drag;
 pub mod edge;
 pub mod geometry;
+pub mod layout;
 pub mod presenter;
 mod presenter_host;
 mod queries;
@@ -27,6 +28,13 @@ pub use geometry::{
     MIN_CONCENTRIC_FLOATING_RADIUS_PX, SheetCornerResolutionInput, SheetGeometryStyle,
     adjust_safe_area_for_inset, drawer_spring, floating_edge_margins, resolve_sheet_corners,
     resolve_strict_concentric_sheet_corners,
+};
+pub use layout::{
+    KeyedSettledRect, ResolvedSheetMorph, SHEET_SCROLLBAR_GUTTER_BASE_PX, SettledOpenKey,
+    effective_display_corners, effective_extra_toolbar_height, effective_sheet_extent_px,
+    floating_available_extent_px, resolve_floating_geometry, resolve_sheet_detents,
+    safari_below_icb_px, safari_right_rail_px, safari_under_toolbar_active, safe_edges_for_side,
+    scrub_sheet_scrim, sheet_scrollbar_gutter_px,
 };
 pub use presenter::{
     MAX_STACKED_SHEETS, PresenterEffectConfig, PresenterTransform, SheetHost, SheetPresenter,

@@ -4,6 +4,7 @@
 pub mod combobox;
 pub mod dropzone;
 pub mod field;
+pub mod input_mask;
 #[cfg(all(feature = "button", feature = "text-input"))]
 pub mod number_field;
 #[cfg(feature = "text-input")]

@@ -115,6 +115,55 @@ fn build_group_container(
     node.child(children)
 }
 
+#[cfg(feature = "button")]
+#[allow(clippy::too_many_arguments)]
+fn mount_choice_root(
+    role: ChoiceRole,
+    orientation: Prop<Orientation>,
+    direction: OptProp<LayoutDirection>,
+    activation: ChoiceActivation,
+    loop_navigation: bool,
+    disabled: Prop<bool>,
+    id: OptTextProp,
+    accessibility_label: OptTextProp,
+    test_id: OptTextProp,
+    data_slot: OptTextProp,
+    class: Prop<StyleSpec>,
+    nv_style: OptProp<TypedStyle>,
+    with: ModifierList,
+    children: AnyView,
+    provide: impl FnOnce(ChoiceGroupConfig),
+) -> impl View {
+    let orient_copy = orientation.into_copy();
+    let dir_copy = direction.into_copy();
+    let dis_copy = disabled.into_copy();
+    let root_node = use_node_ref();
+    provide(ChoiceGroupConfig {
+        role,
+        orientation: orient_copy,
+        direction: dir_copy,
+        activation,
+        loop_navigation,
+        disabled: dis_copy,
+        root_node,
+    });
+    build_group_container(
+        root_node,
+        role,
+        orient_copy,
+        dis_copy,
+        id,
+        test_id,
+        accessibility_label,
+        data_slot,
+        "choice-group-root",
+        class,
+        nv_style,
+        with,
+        children,
+    )
+}
+
 /// Single-select headless choice group container (`choice_group::Root`).
 ///
 /// Manages controlled or uncontrolled single selection, roving `tabIndex`, keyboard navigation,
@@ -143,39 +192,24 @@ pub fn Root(
     children: AnyView,
 ) -> impl View {
     let sig = use_controlled_signal(value, default_value, on_value_change);
-    let orient_copy = orientation.into_copy();
-    let dir_copy = direction.into_copy();
-    let dis_copy = disabled.into_copy();
-    let root_node = use_node_ref();
-
-    ChoiceGroupContext::provide_single(
-        sig,
-        required,
-        ChoiceGroupConfig {
-            role,
-            orientation: orient_copy,
-            direction: dir_copy,
-            activation,
-            loop_navigation,
-            disabled: dis_copy,
-            root_node,
-        },
-    );
-
-    build_group_container(
-        root_node,
+    mount_choice_root(
         role,
-        orient_copy,
-        dis_copy,
+        orientation,
+        direction,
+        activation,
+        loop_navigation,
+        disabled,
         id,
-        test_id,
         accessibility_label,
+        test_id,
         data_slot,
-        "choice-group-root",
         class,
         nv_style,
         with,
         children,
+        move |cfg| {
+            let _ = ChoiceGroupContext::provide_single(sig, required, cfg);
+        },
     )
 }
 
@@ -207,38 +241,24 @@ pub fn MultiRoot(
     children: AnyView,
 ) -> impl View {
     let sig = use_controlled_signal(values, default_values, on_values_change);
-    let orient_copy = orientation.into_copy();
-    let dir_copy = direction.into_copy();
-    let dis_copy = disabled.into_copy();
-    let root_node = use_node_ref();
-
-    ChoiceGroupContext::provide_multiple(
-        sig,
-        ChoiceGroupConfig {
-            role,
-            orientation: orient_copy,
-            direction: dir_copy,
-            activation,
-            loop_navigation,
-            disabled: dis_copy,
-            root_node,
-        },
-    );
-
-    build_group_container(
-        root_node,
+    mount_choice_root(
         role,
-        orient_copy,
-        dis_copy,
+        orientation,
+        direction,
+        activation,
+        loop_navigation,
+        disabled,
         id,
-        test_id,
         accessibility_label,
+        test_id,
         data_slot,
-        "choice-group-root",
         class,
         nv_style,
         with,
         children,
+        move |cfg| {
+            let _ = ChoiceGroupContext::provide_multiple(sig, cfg);
+        },
     )
 }
 

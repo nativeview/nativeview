@@ -5,9 +5,23 @@
 //! Pre-warmed once at engine creation (including flight completion / `settled` notification slab)
 //! so steady-state drops, retargets, ticks, completion, and mid-flight re-grabs allocate 0 bytes.
 
-use nativeview_physics::SpringSpec;
+use nativeview_physics::{HeroRect, SpringSpec};
 
 use super::geometry::DndRect;
+
+#[inline]
+fn pack_flight_sample(
+    cur: HeroRect,
+    progress: f32,
+    velocity: [f32; 4],
+) -> (DndRect, f32, [f32; 2]) {
+    let [vx, vy, ..] = velocity;
+    (
+        DndRect::new(cur.x, cur.y, cur.width.max(1.0), cur.height.max(1.0)),
+        progress.clamp(0.0, 1.0),
+        [vx, vy],
+    )
+}
 
 #[cfg(feature = "motion")]
 mod imp {
@@ -199,12 +213,10 @@ mod imp {
         pub(crate) fn sample(&self) -> Option<(DndRect, f32, [f32; 2])> {
             let flight = self.engine.flight_of(DST_NODE)?;
             let tf = flight.sample();
-            let cur = tf.current_rect;
-            let [vx, vy, ..] = flight.velocity();
-            Some((
-                DndRect::new(cur.x, cur.y, cur.width.max(1.0), cur.height.max(1.0)),
-                tf.progress.clamp(0.0, 1.0),
-                [vx, vy],
+            Some(super::pack_flight_sample(
+                tf.current_rect,
+                tf.progress,
+                flight.velocity(),
             ))
         }
 
@@ -288,12 +300,10 @@ mod imp {
         pub(crate) fn sample(&self) -> Option<(DndRect, f32, [f32; 2])> {
             let flight = self.flight.as_ref()?;
             let tf = flight.sample();
-            let cur = tf.current_rect;
-            let [vx, vy, ..] = flight.velocity();
-            Some((
-                DndRect::new(cur.x, cur.y, cur.width.max(1.0), cur.height.max(1.0)),
-                tf.progress.clamp(0.0, 1.0),
-                [vx, vy],
+            Some(super::pack_flight_sample(
+                tf.current_rect,
+                tf.progress,
+                flight.velocity(),
             ))
         }
 

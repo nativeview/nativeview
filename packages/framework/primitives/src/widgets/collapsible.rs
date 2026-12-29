@@ -4,14 +4,13 @@ use std::borrow::Cow;
 
 use nativeview_reactive::{provide_context, try_use_context, untrack, Callback, CopyProp};
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::AriaTriState;
 use nativeview_view::{
     component, use_controlled_signal, AnyView, ChildrenFn, ControlledSignal, ModifierList, Node,
     OptProp, OptTextProp, Prop, Show, View,
 };
 
 use crate::id::use_instance_id;
-use crate::pressable::Pressable;
+use crate::widgets::disclosure_trigger;
 
 #[derive(Clone)]
 struct CollapsibleContext {
@@ -65,49 +64,31 @@ pub fn Trigger(
     children: AnyView,
 ) -> impl View {
     let ctx = try_use_context::<CollapsibleContext>();
-    let dis_prop = disabled.into_copy();
-    let effective_disabled = Prop::Derived(Box::new({
-        let ctx = ctx.clone();
-        move || dis_prop.get() || ctx.as_ref().is_some_and(|c| c.disabled.get())
-    }));
-    let expanded = ctx.as_ref().map(|c| {
-        let s = c.open.clone();
-        OptProp::Derived(Box::new(move || {
-            Some(if s.get() {
-                AriaTriState::True
-            } else {
-                AriaTriState::False
-            })
-        }))
-    });
-    let controls = ctx
-        .as_ref()
-        .map(|c| OptTextProp::Static(Some(Cow::Owned(c.content_id.clone()))))
-        .unwrap_or_default();
+    let parent_disabled = ctx.as_ref().map(|c| c.disabled);
+    let open = ctx.as_ref().map(|c| c.open.clone());
+    let content_id = ctx.as_ref().map(|c| c.content_id.clone());
     let on_press = ctx.map(|c| {
         Callback::new(move |()| {
             let cur = untrack(|| c.open.get());
             c.open.set(!cur);
         })
     });
-
-    let mut b = Pressable::builder()
-        .disabled(effective_disabled)
-        .test_id(test_id)
-        .data_slot("collapsible-trigger")
-        .accessibility_label(accessibility_label)
-        .aria_controls(controls)
-        .class(class)
-        .nv_style(nv_style)
-        .with(with)
-        .children(children);
-    if let Some(exp) = expanded {
-        b = b.aria_expanded(exp);
-    }
-    if let Some(cb) = on_press {
-        b = b.on_press(cb);
-    }
-    b.build()
+    disclosure_trigger(
+        "collapsible-trigger",
+        None,
+        None,
+        disabled,
+        parent_disabled,
+        open,
+        content_id,
+        on_press,
+        test_id,
+        accessibility_label,
+        class,
+        nv_style,
+        with,
+        children,
+    )
 }
 
 /// Content region shown while the enclosing [`Root`] is open.

@@ -7,6 +7,7 @@
 //! keyboard stepping, AccessKit `setnumericvalue`, `on_commit` / `on_detent` callbacks, and full
 //! WAI-ARIA `role="slider"` semantics with zero visual opinions.
 
+mod fluid;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -33,6 +34,7 @@ use nativeview_view::{
 
 use crate::focus::Orientation;
 
+pub use fluid::{apply_fluid_stretch_transform, step_by_ticks};
 pub use state::{
     SliderKeyStep, SliderRange, SliderSnapshot, parse_slider_key, pick_range_thumb,
     slider_axis_norm, slider_detent_index, slider_invert_axis, slider_touch_action,

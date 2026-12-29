@@ -99,51 +99,31 @@ pub fn Trigger(
     children: AnyView,
 ) -> impl View {
     let ctx = try_use_context::<SelectContext>();
-    let dis_prop = disabled.into_copy();
-    let effective_disabled = Prop::Derived(Box::new({
-        let ctx = ctx.clone();
-        move || dis_prop.get() || ctx.as_ref().is_some_and(|c| c.disabled.get())
-    }));
-    let expanded = ctx.as_ref().map(|c| {
-        let s = c.open.clone();
-        OptProp::Derived(Box::new(move || {
-            Some(if s.get() {
-                AriaTriState::True
-            } else {
-                AriaTriState::False
-            })
-        }))
-    });
-    let controls = ctx
-        .as_ref()
-        .map(|c| OptTextProp::Static(Some(Cow::Owned(c.content_id.clone()))))
-        .unwrap_or_default();
+    let parent_disabled = ctx.as_ref().map(|c| c.disabled);
+    let open = ctx.as_ref().map(|c| c.open.clone());
+    let content_id = ctx.as_ref().map(|c| c.content_id.clone());
     let on_press = ctx.map(|c| {
         Callback::new(move |()| {
             let cur = untrack(|| c.open.get());
             c.set_open(!cur);
         })
     });
-
-    let mut b = Pressable::builder()
-        .disabled(effective_disabled)
-        .role(AriaRole::ComboBox)
-        .test_id(test_id)
-        .data_slot("select-trigger")
-        .accessibility_label(accessibility_label)
-        .aria_haspopup(AriaHasPopup::Listbox)
-        .aria_controls(controls)
-        .class(class)
-        .nv_style(nv_style)
-        .with(with)
-        .children(children);
-    if let Some(exp) = expanded {
-        b = b.aria_expanded(exp);
-    }
-    if let Some(cb) = on_press {
-        b = b.on_press(cb);
-    }
-    b.build()
+    crate::widgets::disclosure_trigger(
+        "select-trigger",
+        Some(AriaRole::ComboBox),
+        Some(AriaHasPopup::Listbox),
+        disabled,
+        parent_disabled,
+        open,
+        content_id,
+        on_press,
+        test_id,
+        accessibility_label,
+        class,
+        nv_style,
+        with,
+        children,
+    )
 }
 
 /// Displays the currently selected value or `placeholder`.

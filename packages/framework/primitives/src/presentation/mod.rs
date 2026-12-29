@@ -471,21 +471,41 @@ impl From<PresentationMode> for PresentationPolicy {
     }
 }
 
+fn provide_signal_with<T: Clone + 'static>(prop: Prop<T>, update: fn(LocalSignal<T>, T)) {
+    let reactive = prop.is_reactive();
+    let initial = untrack(|| prop.get());
+    let sig = LocalSignal::new(initial);
+    provide_context(sig);
+    if reactive {
+        create_effect(move || {
+            update(sig, prop.get());
+        });
+    }
+}
+
+/// Installs a `LocalSignal<T>` in the current reactive scope initialized from `prop` and keeps it
+/// synchronized when `prop` is reactive.
+#[inline]
+pub fn provide_reactive_signal<T: Clone + 'static>(prop: Prop<T>) {
+    provide_signal_with(prop, |sig, val| sig.set(val));
+}
+
+/// Installs a `LocalSignal<T>` in the current reactive scope initialized from `prop`, updating
+/// subscribers only when `prop` changes value (`set_if_changed`).
+#[inline]
+pub fn provide_reactive_signal_dedup<T: Clone + PartialEq + 'static>(prop: Prop<T>) {
+    provide_signal_with(prop, |sig, val| {
+        let _ = sig.set_if_changed(val);
+    });
+}
+
 /// Provides a reactive [`PresentationPolicy`] to descendant controls.
 #[component]
 pub fn PresentationPolicyProvider(
     #[prop(default)] policy: Prop<PresentationPolicy>,
     children: AnyView,
 ) -> impl View {
-    let reactive = policy.is_reactive();
-    let initial = untrack(|| policy.get());
-    let sig = LocalSignal::new(initial);
-    provide_context(sig);
-    if reactive {
-        create_effect(move || {
-            sig.set_if_changed(policy.get());
-        });
-    }
+    provide_reactive_signal_dedup(policy);
     children
 }
 

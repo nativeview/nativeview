@@ -39,10 +39,12 @@ pub use craft::{
     BadgeAnchorOffset, BadgeCorner, BadgePlacementConfig, BlurEdgeSide, BlurSwapConfig,
     BlurSwapSample, BlurSwapState, ButtonToInputConfig, ButtonToInputState, CivilDate,
     CivilWeekday, CollapseCardHandle, CollapseCardPhase, CollapseCardState, ComposerEnterAction,
-    ComposerEnterMode, ControlCursorRole, CursorPolicy, DateLocale, ErrorLivePoliteness,
-    ErrorPlacement, FSI, FontCapMetrics, GraphemeIter, HexSegmentIter, HexTextSegment,
-    HexTokenIter, HexTokenSpan, IconShapeKind, LRI, LogoDimensions, LogoOpticalConfig,
-    MAX_PROGRESSIVE_BLUR_BANDS, MaxLengthGuard, MaxLengthOutcome, MiddleTruncateConfig,
+    ComposerEnterMode, ControlCursorRole, CursorPolicy, DEFAULT_MARQUEE_SPEED_PX_PER_SEC,
+    DateLocale, ErrorLivePoliteness, ErrorPlacement, FSI, FontCapMetrics, GraphemeIter,
+    HexSegmentIter, HexTextSegment, HexTokenIter, HexTokenSpan, IconShapeKind, InlineEditAction,
+    InlineEditBlurBehavior, InlineEditHandle, InlineEditState, LRI, LogoDimensions,
+    LogoOpticalConfig, MAX_PROGRESSIVE_BLUR_BANDS, MarqueeController, MaxLengthGuard,
+    MaxLengthOutcome, MiddleTruncateConfig,
     MiddleTruncateParts, MorphFrame, MorphPhase, NaturalDateKind, NaturalDateMatch, OpticalOffset,
     PDI, ParsedHexColor, PasteEntry, PasteIntentController, PasteIntentKind, PasteInterceptOutcome,
     PasteWithIntentHandle, PlaceholderFieldKind, ProgressiveBlurBand, ProgressiveBlurConfig,
@@ -63,7 +65,8 @@ pub use craft::{
     parse_natural_date, parse_natural_date_with_week_start, progressive_blur_velocity_scale,
     provide_cursor_policy, resolve_composer_enter, scan_hex_color_tokens, should_allow_pull,
     should_handle_enter, split_hex_color_segments, start_of_week_for, text_box_trim_style,
-    use_collapse_card, use_cursor_policy, use_paste_with_intent, use_pull_to_refresh,
+    use_collapse_card, use_cursor_policy, use_inline_edit, use_marquee, use_paste_with_intent,
+    use_pull_to_refresh,
     use_scroll_landmark, use_submit_flight_guard, write_error_announcement,
     write_middle_truncated_into,
 };
@@ -129,7 +132,8 @@ pub use positioning::{
 pub use presentation::{
     MAX_PRESENTATION_RULES, PresentationCaps, PresentationMatch, PresentationMode,
     PresentationPolicy, PresentationPolicyProvider, PresentationRule, leaf_presentation,
-    native_leaf_when, use_leaf_presentation_mode, use_overlay_presentation, use_presentation_mode,
+    native_leaf_when, provide_reactive_signal, provide_reactive_signal_dedup,
+    use_leaf_presentation_mode, use_overlay_presentation, use_presentation_mode,
     use_presentation_policy,
 };
 #[cfg(feature = "button")]
@@ -153,6 +157,9 @@ pub use widgets::choice_group::{
     step_enabled_index, toggle_choice_value, use_choice_group, use_choice_item_selected,
     use_choice_item_value,
 };
+pub use widgets::command_palette::{
+    COMMAND_PALETTE_PAGE_STEP, CommandItem, CommandPaletteAction, CommandPaletteState, fuzzy_score,
+};
 pub use widgets::data_table::{
     ActiveCellEdit, CellEditCommitOutcome, CellEditCommitRequest, CellEditKeyAction, CellEditPhase,
     CellEditState, ColumnManager, ColumnReorderKeyAction, ColumnSpec, CsvDelimiter,
@@ -165,9 +172,18 @@ pub use widgets::data_table::{
     SortDirection, SortKey, TableLayoutMode, TopScrollbarMetrics, encode_delimited_cells,
     export_csv, needs_formula_neutralization, parse_delimited_cells, sanitize_csv_cell,
 };
+pub use widgets::emoji_picker::{
+    DEFAULT_EMOJI_COLUMNS, DEFAULT_MAX_RECENT_EMOJIS, EMOJI_CATALOG, EmojiCategory, EmojiEntry,
+    EmojiPickerAction, EmojiPickerHandle, EmojiPickerState, SkinTone, apply_skin_tone,
+    find_emoji_by_glyph, find_emoji_by_shortcode, find_emoji_index_by_shortcode, use_emoji_picker,
+};
 #[cfg(feature = "text-input")]
 pub use widgets::forms::pin_input;
-pub use widgets::forms::{combobox, dropzone, field};
+pub use widgets::forms::input_mask::{
+    InputMaskHandle, InputMaskState, MaskEditResult, MaskPattern, MaskSelection, MaskSlotKind,
+    MaskToken, MaskValidationState, byte_to_char, char_to_byte, use_input_mask,
+};
+pub use widgets::forms::{combobox, dropzone, field, input_mask};
 #[cfg(all(feature = "button", feature = "text-input"))]
 pub use widgets::forms::{number_field, tag_input};
 pub use widgets::glide::{
@@ -203,15 +219,22 @@ pub use widgets::sidebar::{
 #[cfg(feature = "button")]
 pub use widgets::sidebar::{SidebarContext, use_sidebar, use_sidebar_depth};
 pub use widgets::slider::{
-    SliderKeyStep, SliderRange, SliderSnapshot, parse_slider_key, pick_range_thumb,
-    slider_axis_norm, slider_detent_index, slider_invert_axis, slider_touch_action, use_slider,
-    use_slider_ratio,
+    SliderKeyStep, SliderRange, SliderSnapshot, apply_fluid_stretch_transform, parse_slider_key,
+    pick_range_thumb, slider_axis_norm, slider_detent_index, slider_invert_axis,
+    slider_touch_action, step_by_ticks, use_slider, use_slider_ratio,
 };
 pub use widgets::swipe_reveal::{SwipeReveal, SwipeRevealState, use_swipe_reveal};
 #[cfg(feature = "button")]
 pub use widgets::{
     accordion, collapsible, dialog, menu, popover, radio_group, select, sheet, switch, tabs,
 };
-pub use widgets::{choice_group, data_table, glide, rotary_dial, selection_area, sidebar, slider};
+pub use widgets::wizard::{
+    StepStatus, ValidationTicket, WizardDirection, WizardHandle, WizardMode, WizardState,
+    WizardStep, WizardValidationResult, use_wizard,
+};
+pub use widgets::{
+    choice_group, command_palette, data_table, emoji_picker, glide, html_data_attrs_mod,
+    rotary_dial, selection_area, sidebar, slider, wizard,
+};
 #[cfg(feature = "overlays")]
 pub use widgets::{hover_card, tooltip};

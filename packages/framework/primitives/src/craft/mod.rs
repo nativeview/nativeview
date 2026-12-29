@@ -5,6 +5,8 @@ pub mod collapse_card;
 pub mod error_message;
 pub mod form;
 pub mod hex_color;
+pub mod inline_edit;
+pub mod marquee;
 pub mod natural_date;
 pub mod optical;
 pub mod paste_intent;
@@ -34,6 +36,10 @@ pub use hex_color::{
     contrast_safe_swatch_border, contrast_safe_swatch_border_with_tokens, parse_hex_color,
     scan_hex_color_tokens, split_hex_color_segments,
 };
+pub use inline_edit::{
+    InlineEditAction, InlineEditBlurBehavior, InlineEditHandle, InlineEditState, use_inline_edit,
+};
+pub use marquee::{DEFAULT_MARQUEE_SPEED_PX_PER_SEC, MarqueeController, use_marquee};
 pub use natural_date::{
     CivilDate, CivilWeekday, DateLocale, NaturalDateKind, NaturalDateMatch, civil_from_days,
     days_from_civil, days_in_month, end_of_week_for, is_leap_year, parse_natural_date,

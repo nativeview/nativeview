@@ -9,7 +9,11 @@
 
 mod components;
 pub mod island;
+pub mod managed;
+pub mod options;
 mod queue;
+pub mod swipe;
+pub mod undo;
 
 pub use components::{
     Action, Close, Description, Provider, Root, Title, Viewport, use_toast_controller,
@@ -19,7 +23,21 @@ pub use island::{
     IslandToastPhase, IslandToastPhysics, IslandToastRect, SWIPE_DISMISS_DISTANCE_PT,
     SWIPE_DISMISS_VELOCITY_PT_S, VIEWPORT_SIDE_MARGIN_PT, resolve_island_geometry,
 };
+pub use managed::{ManagedToastController, provide_managed_toast, use_managed_toast};
+pub use options::{
+    ManagedToastQueue, ToastAction, ToastItem, ToastLive, ToastMeta, ToastOptions,
+    ToastPresentation, ToastSurface, ToastVariant,
+};
 pub use queue::{DEFAULT_TOAST_DURATION_MS, ToastPriority, ToastQueue, ToastRecord};
+pub use swipe::{
+    CORNER_SWIPE_DISMISS_PX, CORNER_SWIPE_REVERSAL_VELOCITY_PX_S,
+    CORNER_SWIPE_RUBBER_BAND_DIM_PX, CORNER_SWIPE_VELOCITY_PX_S, CornerToastSwipePhysics,
+    corner_toast_rubber_band_offset, should_dismiss_corner_swipe,
+};
+pub use undo::{
+    DEFAULT_UNDO_TOAST_DURATION_MS, UndoToastBridge, UndoToastConfig, UndoToastHandle,
+    UndoToastState,
+};
 
 use nativeview_reactive::{Signal, StoredValue};
 
