@@ -32,6 +32,8 @@ pub struct BleedTableOptions {
     pub caption: Option<String>,
     /// Optional custom button label for the expand trigger (defaults to `"Expand"`).
     pub expand_label: Option<String>,
+    /// Optional accessible name of the button closing the expanded dialog (defaults to `"Close"`).
+    pub close_label: Option<String>,
 }
 
 impl Default for BleedTableOptions {
@@ -41,6 +43,7 @@ impl Default for BleedTableOptions {
             expandable: true,
             caption: None,
             expand_label: None,
+            close_label: None,
         }
     }
 }
@@ -83,13 +86,22 @@ impl BleedTableOptions {
         self.expand_label = (!trimmed.is_empty()).then(|| trimmed.to_owned());
         self
     }
+
+    /// Overrides the accessible name of the dialog's close button (defaults to `"Close"`).
+    #[must_use]
+    pub fn with_close_label(mut self, label: impl Into<String>) -> Self {
+        let s = label.into();
+        let trimmed = s.trim();
+        self.close_label = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        self
+    }
 }
 
 /// Attaches `[data-nv-bleed-table]` (and optional `[data-nv-sticky-first-col]` /
-/// `[data-nv-bleed-title]`) attributes onto any container wrapping a semantic `<table>`.
+/// `[data-nv-bleed-title]` / `[data-nv-bleed-close-label]`) attributes onto any container wrapping a semantic `<table>`.
 #[must_use]
 pub fn bleed_table_modifier(opts: &BleedTableOptions) -> ModifierList {
-    let mut pairs = Vec::with_capacity(3);
+    let mut pairs = Vec::with_capacity(4);
     pairs.push(("nv-bleed-table".to_owned(), String::new()));
     if opts.sticky_first_column {
         pairs.push(("nv-sticky-first-col".to_owned(), "true".to_owned()));
@@ -100,6 +112,9 @@ pub fn bleed_table_modifier(opts: &BleedTableOptions) -> ModifierList {
             pairs.push(("nv-bleed-title".to_owned(), trimmed.to_owned()));
         }
     }
+    if let Some(label) = opts.close_label.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
+        pairs.push(("nv-bleed-close-label".to_owned(), label.to_owned()));
+    }
     static_data_attrs_mod(pairs)
 }
 
@@ -107,6 +122,7 @@ pub fn bleed_table_modifier(opts: &BleedTableOptions) -> ModifierList {
 struct BleedAttrState {
     sticky_first_column: bool,
     caption: Option<String>,
+    close_label: Option<String>,
 }
 
 /// Composable full-bleed scrollable and fullscreen-expandable table wrapper.
@@ -130,6 +146,9 @@ pub fn BleedTable(
     /// Optional custom label for the expand button (defaults to `"Expand"`).
     #[prop(default)]
     expand_label: OptTextProp,
+    /// Optional accessible name of the fullscreen dialog's close button (defaults to `"Close"`).
+    #[prop(default)]
+    close_label: OptTextProp,
     /// Accessible region label (falls back to `caption`, then `"Data table"`).
     #[prop(default)]
     aria_label: OptTextProp,
@@ -149,12 +168,17 @@ pub fn BleedTable(
     let expandable_copy = expandable.into_copy();
     let caption_copy = caption.into_copy();
     let expand_label_copy = expand_label.into_copy();
+    let close_label_copy = close_label.into_copy();
     let aria_label_copy = aria_label.into_copy();
     let nv_style_copy = nv_style.into_copy();
 
     let attr_prop = Prop::Derived(Box::new(move || BleedAttrState {
         sticky_first_column: sticky_copy.get(),
         caption: caption_copy
+            .get()
+            .map(|c| c.trim().to_owned())
+            .filter(|s| !s.is_empty()),
+        close_label: close_label_copy
             .get()
             .map(|c| c.trim().to_owned())
             .filter(|s| !s.is_empty()),
@@ -170,6 +194,7 @@ pub fn BleedTable(
                 ("nv-bleed-table", Some("")),
                 ("nv-sticky-first-col", sticky_val),
                 ("nv-bleed-title", title_val),
+                ("nv-bleed-close-label", state.close_label.as_deref()),
             ],
         );
     });

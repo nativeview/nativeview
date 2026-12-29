@@ -195,6 +195,7 @@ pub fn is_safe_web_attr(name: &str, value: &str) -> bool {
         "data-nv-bleed-scroll",
         "data-nv-bleed-toolbar",
         "data-nv-bleed-expand",
+        "data-nv-bleed-close-label",
         "data-nv-bleed-title",
         "data-nv-sticky-first-col",
         "data-nv-fn-ref",

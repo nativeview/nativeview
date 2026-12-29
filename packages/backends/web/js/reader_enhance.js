@@ -94,6 +94,7 @@ export default () => {
     activeTrigger = trigger;
     pinned = pin;
     trigger.setAttribute("aria-expanded", "true");
+    pop.setAttribute("aria-label", trigger.getAttribute("aria-label") || trigger.textContent.trim());
 
     const body = doc.createElement("div");
     body.className = "nv-fn-popover-body";
@@ -137,6 +138,7 @@ export default () => {
     if (!table) return;
     const dlg = doc.createElement("dialog");
     dlg.className = "nv-bleed-dialog";
+    dlg.setAttribute("aria-labelledby", "nv-bleed-dialog-title");
     const titleText =
       wrap.getAttribute("data-nv-bleed-title") ||
       table.querySelector("caption")?.textContent?.trim() ||
@@ -146,11 +148,12 @@ export default () => {
     hdr.className = "nv-bleed-dialog-hdr";
     const heading = doc.createElement("span");
     heading.className = "nv-bleed-dialog-title";
+    heading.id = "nv-bleed-dialog-title";
     heading.textContent = titleText;
     const closeBtn = doc.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "nv-bleed-dialog-close";
-    closeBtn.setAttribute("aria-label", "Close");
+    closeBtn.setAttribute("aria-label", wrap.getAttribute("data-nv-bleed-close-label") || "Close");
     closeBtn.textContent = "\u00d7";
     closeBtn.addEventListener("click", () => dlg.close());
     hdr.append(heading, closeBtn);
@@ -248,13 +251,14 @@ export default () => {
       return;
     const ref = ev.target instanceof Element ? ev.target.closest("[data-nv-fn-ref]") : null;
     if (!ref) return;
-    ev.preventDefault();
     if (activeTrigger === ref && pinned && fnPop?.matches(":popover-open")) {
+      ev.preventDefault();
       restoreFocusOnClose = false;
       fnPop.hidePopover();
       return;
     }
-    openFootnote(ref, true);
+    // Where the note cannot open, the link leads to it.
+    if (openFootnote(ref, true)) ev.preventDefault();
   });
 
   doc.addEventListener("keydown", (ev) => {
@@ -264,10 +268,7 @@ export default () => {
     }
     if (ev.key === "Enter" || ev.key === " ") {
       const ref = ev.target instanceof Element ? ev.target.closest("[data-nv-fn-ref]") : null;
-      if (ref) {
-        ev.preventDefault();
-        openFootnote(ref, true);
-      }
+      if (ref && openFootnote(ref, true)) ev.preventDefault();
     }
   });
 

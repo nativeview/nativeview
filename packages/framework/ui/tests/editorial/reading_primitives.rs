@@ -65,7 +65,8 @@ fn persist_region_and_hard_nav_modifiers_emit_safe_data_attrs_and_compose() {
 fn bleed_table_and_modifier_emit_scroll_sticky_and_expand_hooks() {
     let opts = BleedTableOptions::new()
         .with_sticky_first_column(true)
-        .with_caption("Raw Wrapper");
+        .with_caption("Raw Wrapper")
+        .with_close_label(" Fermer ");
 
     let html = render_doc(SsrHydrationMode::Full, move || {
         view! {
@@ -77,6 +78,7 @@ fn bleed_table_and_modifier_emit_scroll_sticky_and_expand_hooks() {
                     sticky_first_column: true,
                     expandable: true,
                     expand_label: "Fullscreen",
+                    close_label: "Schließen",
                 ) {
                     Table(caption: "Quarterly Metrics") {
                         TableHead {
@@ -103,6 +105,8 @@ fn bleed_table_and_modifier_emit_scroll_sticky_and_expand_hooks() {
     assert!(html.contains(r#"data-nv-sticky-first-col="true""#), "{html}");
     assert!(html.contains(r#"data-nv-bleed-title="Quarterly Metrics""#), "{html}");
     assert!(html.contains(r#"data-nv-bleed-title="Raw Wrapper""#), "{html}");
+    assert!(html.contains(r#"data-nv-bleed-close-label="Schließen""#), "{html}");
+    assert!(html.contains(r#"data-nv-bleed-close-label="Fermer""#), "{html}");
     assert!(html.contains(r#"data-nv-bleed-scroll="""#), "{html}");
     assert!(html.contains(r#"data-nv-bleed-toolbar="""#), "{html}");
     assert!(html.contains(r#"data-nv-bleed-expand="""#), "{html}");
