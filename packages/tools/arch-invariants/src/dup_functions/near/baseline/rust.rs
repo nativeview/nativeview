@@ -97,8 +97,6 @@ pub const NEAR_DUP_RUST_ALLOWLIST: &[super::Pair] = &[
     ("packages/modules/date-picker/skia/src/lib.rs::DatePickerSkiaSystem::paint", "packages/modules/time-picker/skia/src/lib.rs::TimePickerSkiaSystem::paint"),
     ("packages/modules/date-picker/src/types.rs::days_from_civil", "packages/modules/date-picker/tui/src/calendar.rs::iso_weekday"),
     ("packages/modules/date-text/example/src/main.rs::run", "packages/modules/shader/example/src/main.rs::run"),
-    ("packages/modules/desktop-menu/src/native/linux.rs::PlatformDesktopMenu::get_tray_anchor_rect", "packages/modules/desktop-menu/src/native/linux.rs::PlatformDesktopMenu::remove_tray_icon"),
-    ("packages/modules/desktop-menu/src/native/linux.rs::SniHandle::set_tray_icon", "packages/modules/desktop-menu/src/native/mod.rs::PlatformDesktopMenu::set_tray_icon"),
     ("packages/modules/document-extract/src/direct.rs::DirectDocumentExtractEngine::extract_bytes_async", "packages/modules/document-extract/src/direct.rs::DirectDocumentExtractEngine::extract_file_async"),
     ("packages/modules/filesystem/src/lib.rs::MemoryFilesystem::delete_file", "packages/modules/filesystem/src/lib.rs::MemoryFilesystem::release_grant"),
     ("packages/modules/gauge/tui/src/lib.rs::GaugeTuiCache::new", "packages/modules/svg/tui/src/lib.rs::SvgTuiCache::new"),

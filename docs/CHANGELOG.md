@@ -11,6 +11,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave Q6 — `host-cxx` Universal Factorization, GTK/Qt/Windows `-368` LOC Slimming & C-Family/JNI/Rust Deduplication
+
+- **Shared `host-cxx` keyboard reveal, session pinning & backend slimming (`host-cxx`, `backends/{gtk,qt,windows}`, `cxx/include/nv/os_modules`)**: factored `keyboard_reveal.hpp` (NaN/UB-safe `keyboard_reveal_restore_target`, `extract_stale_keyboard_scrolls`, re-entrancy-safe `seq`-tracked 0-alloc `push_keyboard_insets` verified with `AllocScope` + ASan/UBSan), `HostDispatchAccess` with `std::shared_ptr<HostSession>` pinning across GTK4/Qt 6/Windows, `StandardDirectBundleOps`, `EventFactory::rect_event`, `Mat4::rotate_plane<A, B>`, `NvWinDropTarget::dispatch_payload`, and `join_path_with_sep` — cutting **368 net production LOC** across GTK4 (`-118`), Qt 6 (`-114`), and Windows (`-136`).
+- **JNI UTF-16 & CheckJNI hardening, Companion & Desktop-Menu dedup (`i18n/android/jni`, `companion`, `desktop-menu`, `arch-invariants`)**: refactored `i18n/android/jni/bridge.c` onto lock-safe `begin_jni_method_call`, per-call `lookup_static_method` exception clearing, and zero-alloc `GetStringChars` UTF-16 -> standard UTF-8 decoding (handling supplementary `U+10000..U+10FFFF`); unified GTK/Windows companion bridges + `desktop-menu` `with_packed_tray_spec`; and atomically pruned **25** eliminated near-dup baseline entries (`23` in `c_family.rs`, `2` in `rust.rs`, 2-pass `# READY`).
+
+---
+
 ## Wave 7E — `nativeview-search` Intent Search, Embeddable `nativeview-docs`, Cross-Platform Dropped-File Reads & `tv/web` Overlay Back Guard
 
 - **`tv/web` unified overlay Back dismissal & Android history guard (`packages/modules/tv/web`)**: split `dom/{mod,overlay}.rs` to query `<dialog open>`, `[popover]:popover-open`, and plain/ARIA overlays in true DOM order with `dom::laid_out` visibility checks and standalone ARIA `Escape` -> `nvcloserequest`; added `BackHistoryGuard` (`back_guard.rs`) for Android browsers without `CloseWatcher`, coordinating with `web-html`'s `__nvCloseGuard` token, coalescing overlay lifecycle via a `disposed`-guarded `MutationObserver` (zero WASM `Closure` UAF), and guarding post-`uninstall` deferred syncs (`35/35` tests, native & `wasm32` `clippy -D warnings`, 3-pass `# READY`).

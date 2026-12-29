@@ -12,7 +12,7 @@ use crate::c_abi::{
 use crate::{
     emit_desktop_menu_menu_action, emit_desktop_menu_tray_activated,
     emit_desktop_menu_tray_availability_changed, BarEdge, MenuEventSource, MenuItemPatch,
-    MenuItemSpec, TrayAnchorRect, TrayIconFrame, TrayIconPatch, TrayTrigger,
+    MenuItemSpec, TrayAnchorRect, TrayIconFrame, TrayIconPatch, TrayIconSpec, TrayTrigger,
 };
 
 pub type SinkBox = Mutex<Option<NvDirectEventSink>>;
@@ -21,6 +21,24 @@ pub(super) type RawItem = NvDmCItemView;
 pub(super) type RawTrayFrame = NvDmCTrayFrameView;
 pub(super) type RawTrayPatch = NvDmCTrayPatchView;
 pub(super) type RawTrayAnchorRect = NvDmCTrayAnchorRect;
+
+#[repr(C)]
+pub(super) struct RawTraySpec {
+    pub tray_id: u32,
+    pub title: *const u8,
+    pub title_len: usize,
+    pub tooltip: *const u8,
+    pub tooltip_len: usize,
+    pub accessible_label: *const u8,
+    pub accessible_label_len: usize,
+    pub frames: *const RawTrayFrame,
+    pub frame_count: usize,
+    pub is_template: u8,
+    pub visible: u8,
+    pub menu_on_left_click: u8,
+    pub menu_items: *const RawItem,
+    pub menu_item_count: usize,
+}
 
 #[repr(C)]
 pub(super) struct RawPatch {
@@ -80,6 +98,31 @@ pub(super) fn pack_frames(frames: &[TrayIconFrame]) -> Vec<RawTrayFrame> {
             rgba_len: f.rgba.len(),
         })
         .collect()
+}
+
+pub(super) fn with_packed_tray_spec<R>(
+    spec: &TrayIconSpec,
+    f: impl FnOnce(&RawTraySpec) -> R,
+) -> R {
+    let packed_frames = pack_frames(&spec.icon_frames);
+    let packed_items = pack_items(&spec.menu_items);
+    let raw = RawTraySpec {
+        tray_id: spec.tray_id,
+        title: spec.title.as_ptr(),
+        title_len: spec.title.len(),
+        tooltip: spec.tooltip.as_ptr(),
+        tooltip_len: spec.tooltip.len(),
+        accessible_label: spec.accessible_label.as_ptr(),
+        accessible_label_len: spec.accessible_label.len(),
+        frames: packed_frames.as_ptr(),
+        frame_count: packed_frames.len(),
+        is_template: u8::from(spec.is_template),
+        visible: u8::from(spec.visible),
+        menu_on_left_click: u8::from(spec.menu_on_left_click),
+        menu_items: packed_items.as_ptr(),
+        menu_item_count: packed_items.len(),
+    };
+    f(&raw)
 }
 
 pub(super) fn pack_patch(patch: &MenuItemPatch) -> RawPatch {

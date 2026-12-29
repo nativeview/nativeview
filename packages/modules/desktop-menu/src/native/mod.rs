@@ -34,8 +34,9 @@ mod platform {
 
     use super::c_common::{
         anchor_into_public, clear_sink_box, emit_availability, emit_menu, emit_tray, new_sink_box,
-        pack_frames, pack_items, pack_patch, pack_tray_patch, snapshot_sink, status_to_result,
-        update_sink_box, RawItem, RawPatch, RawTrayAnchorRect, RawTrayFrame, RawTrayPatch, SinkBox,
+        pack_items, pack_patch, pack_tray_patch, snapshot_sink, status_to_result, update_sink_box,
+        with_packed_tray_spec, RawItem, RawPatch, RawTrayAnchorRect, RawTrayPatch, RawTraySpec,
+        SinkBox,
     };
 
     type RawCapabilities = NvDmCCapabilities;
@@ -50,24 +51,6 @@ mod platform {
         y: f32,
         items: *const RawItem,
         item_count: usize,
-    }
-
-    #[repr(C)]
-    struct RawTraySpec {
-        tray_id: u32,
-        title: *const u8,
-        title_len: usize,
-        tooltip: *const u8,
-        tooltip_len: usize,
-        accessible_label: *const u8,
-        accessible_label_len: usize,
-        frames: *const RawTrayFrame,
-        frame_count: usize,
-        is_template: u8,
-        visible: u8,
-        menu_on_left_click: u8,
-        menu_items: *const RawItem,
-        menu_item_count: usize,
     }
 
     #[repr(C)]
@@ -333,26 +316,10 @@ mod platform {
         }
 
         pub fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), ServiceError> {
-            let packed_items = pack_items(&spec.menu_items);
-            let packed_frames = pack_frames(&spec.icon_frames);
-            let raw = RawTraySpec {
-                tray_id: spec.tray_id,
-                title: spec.title.as_ptr(),
-                title_len: spec.title.len(),
-                tooltip: spec.tooltip.as_ptr(),
-                tooltip_len: spec.tooltip.len(),
-                accessible_label: spec.accessible_label.as_ptr(),
-                accessible_label_len: spec.accessible_label.len(),
-                frames: packed_frames.as_ptr(),
-                frame_count: packed_frames.len(),
-                is_template: u8::from(spec.is_template),
-                visible: u8::from(spec.visible),
-                menu_on_left_click: u8::from(spec.menu_on_left_click),
-                menu_items: packed_items.as_ptr(),
-                menu_item_count: packed_items.len(),
-            };
-            // SAFETY: `raw` borrows `spec`, `packed_frames`, and `packed_items` for the call.
-            status_to_result(unsafe { c_set_tray_icon(self.core, &raw) })
+            // SAFETY: `raw` borrows `spec` and packed slices for the synchronous call.
+            status_to_result(with_packed_tray_spec(&spec, |raw| unsafe {
+                c_set_tray_icon(self.core, raw)
+            }))
         }
 
         pub fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), ServiceError> {

@@ -21,27 +21,9 @@ mod gio_sni {
 
     use super::super::c_common::{
         anchor_into_public, clear_sink_box, emit_availability, emit_menu, emit_tray, new_sink_box,
-        pack_frames, pack_items, pack_patch, pack_tray_patch, status_to_result, update_sink_box,
-        RawItem, RawPatch, RawTrayAnchorRect, RawTrayFrame, RawTrayPatch, SinkBox,
+        pack_patch, pack_tray_patch, status_to_result, update_sink_box, with_packed_tray_spec,
+        RawPatch, RawTrayAnchorRect, RawTrayPatch, RawTraySpec, SinkBox,
     };
-
-    #[repr(C)]
-    struct RawLinuxSniTraySpec {
-        tray_id: u32,
-        title: *const u8,
-        title_len: usize,
-        tooltip: *const u8,
-        tooltip_len: usize,
-        accessible_label: *const u8,
-        accessible_label_len: usize,
-        frames: *const RawTrayFrame,
-        frame_count: usize,
-        is_template: u8,
-        visible: u8,
-        menu_on_left_click: u8,
-        menu_items: *const RawItem,
-        menu_item_count: usize,
-    }
 
     #[repr(C)]
     struct RawLinuxSniCallbacks {
@@ -61,7 +43,7 @@ mod gio_sni {
         fn nv_dm_linux_sni_rs_watcher_present(sni: *const c_void) -> u8;
         fn nv_dm_linux_sni_rs_set_tray_icon(
             sni: *mut c_void,
-            spec: *const RawLinuxSniTraySpec,
+            spec: *const RawTraySpec,
         ) -> i32;
         fn nv_dm_linux_sni_rs_update_tray_icon(
             sni: *mut c_void,
@@ -160,26 +142,10 @@ mod gio_sni {
         }
 
         pub fn set_tray_icon(&self, spec: &TrayIconSpec) -> Result<(), ServiceError> {
-            let packed_frames = pack_frames(&spec.icon_frames);
-            let packed_items = pack_items(&spec.menu_items);
-            let raw = RawLinuxSniTraySpec {
-                tray_id: spec.tray_id,
-                title: spec.title.as_ptr(),
-                title_len: spec.title.len(),
-                tooltip: spec.tooltip.as_ptr(),
-                tooltip_len: spec.tooltip.len(),
-                accessible_label: spec.accessible_label.as_ptr(),
-                accessible_label_len: spec.accessible_label.len(),
-                frames: packed_frames.as_ptr(),
-                frame_count: packed_frames.len(),
-                is_template: u8::from(spec.is_template),
-                visible: u8::from(spec.visible),
-                menu_on_left_click: u8::from(spec.menu_on_left_click),
-                menu_items: packed_items.as_ptr(),
-                menu_item_count: packed_items.len(),
-            };
-            // SAFETY: `raw` borrows `spec`, `packed_frames`, and `packed_items` for the call.
-            status_to_result(unsafe { nv_dm_linux_sni_rs_set_tray_icon(self.sni, &raw) })
+            // SAFETY: `raw` borrows `spec` and packed slices for the synchronous call.
+            status_to_result(with_packed_tray_spec(spec, |raw| unsafe {
+                nv_dm_linux_sni_rs_set_tray_icon(self.sni, raw)
+            }))
         }
 
         pub fn update_tray_icon(&self, patch: &TrayIconPatch) -> Result<(), ServiceError> {
@@ -215,39 +181,54 @@ mod gio_sni {
     }
 }
 
+#[cfg(not(all(target_os = "linux", nv_linux_gio)))]
+mod gio_sni {
+    use nativeview_abi::NvDirectEventSink;
+    use nativeview_host_services::ServiceError;
+
+    use crate::{MenuItemPatch, TrayAnchorRect, TrayIconPatch, TrayIconSpec};
+
+    #[derive(Debug)]
+    pub struct SniHandle;
+
+    impl SniHandle {
+        pub fn new(_event_sink: NvDirectEventSink) -> Self { Self }
+        pub fn set_event_sink(&self, _event_sink: NvDirectEventSink) {}
+        pub fn watcher_present(&self) -> bool { false }
+        pub fn set_tray_icon(&self, _spec: &TrayIconSpec) -> Result<(), ServiceError> {
+            Err(ServiceError::Unsupported)
+        }
+        pub fn update_tray_icon(&self, _patch: &TrayIconPatch) -> Result<(), ServiceError> {
+            Err(ServiceError::Unsupported)
+        }
+        pub fn update_menu_item(&self, _patch: &MenuItemPatch) -> Result<(), ServiceError> {
+            Err(ServiceError::Unsupported)
+        }
+        pub fn remove_tray_icon(&self, _tray_id: u32) -> Result<(), ServiceError> {
+            Err(ServiceError::Unsupported)
+        }
+        pub fn get_tray_anchor_rect(&self, _tray_id: u32) -> Result<Option<TrayAnchorRect>, ServiceError> {
+            Err(ServiceError::Unsupported)
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct PlatformDesktopMenu {
-    #[cfg(all(target_os = "linux", nv_linux_gio))]
     sni: gio_sni::SniHandle,
 }
 
 impl PlatformDesktopMenu {
     pub fn new(event_sink: NvDirectEventSink) -> Self {
-        #[cfg(all(target_os = "linux", nv_linux_gio))]
-        {
-            Self {
-                sni: gio_sni::SniHandle::new(event_sink),
-            }
-        }
-        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
-        {
-            let _ = event_sink;
-            Self {}
-        }
+        Self { sni: gio_sni::SniHandle::new(event_sink) }
     }
 
     pub fn set_event_sink(&self, event_sink: NvDirectEventSink) {
-        #[cfg(all(target_os = "linux", nv_linux_gio))]
         self.sni.set_event_sink(event_sink);
-        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
-        let _ = event_sink;
     }
 
     pub fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError> {
-        #[cfg(all(target_os = "linux", nv_linux_gio))]
         let has_system_tray = self.sni.watcher_present();
-        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
-        let has_system_tray = false;
         Ok(DesktopMenuCapabilities {
             has_app_menu_bar: false,
             has_window_menu_bar: false,
@@ -276,14 +257,7 @@ impl PlatformDesktopMenu {
 
     pub fn update_item(&self, patch: MenuItemPatch) -> Result<(), ServiceError> {
         validate_menu_item_patch(&patch).map_err(ServiceError::from)?;
-        #[cfg(all(target_os = "linux", nv_linux_gio))]
-        {
-            self.sni.update_menu_item(&patch)
-        }
-        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
-        {
-            Err(ServiceError::Unsupported)
-        }
+        self.sni.update_menu_item(&patch)
     }
 
     pub fn show_context_menu(
@@ -297,49 +271,21 @@ impl PlatformDesktopMenu {
 
     pub fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), ServiceError> {
         validate_tray_icon_spec(&spec).map_err(ServiceError::from)?;
-        #[cfg(all(target_os = "linux", nv_linux_gio))]
-        {
-            self.sni.set_tray_icon(&spec)
-        }
-        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
-        {
-            Err(ServiceError::Unsupported)
-        }
+        self.sni.set_tray_icon(&spec)
     }
 
     pub fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), ServiceError> {
         validate_tray_icon_patch(&patch).map_err(ServiceError::from)?;
-        #[cfg(all(target_os = "linux", nv_linux_gio))]
-        {
-            self.sni.update_tray_icon(&patch)
-        }
-        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
-        {
-            Err(ServiceError::Unsupported)
-        }
+        self.sni.update_tray_icon(&patch)
     }
 
     pub fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
         validate_tray_id(tray_id).map_err(ServiceError::from)?;
-        #[cfg(all(target_os = "linux", nv_linux_gio))]
-        {
-            self.sni.remove_tray_icon(tray_id)
-        }
-        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
-        {
-            Err(ServiceError::Unsupported)
-        }
+        self.sni.remove_tray_icon(tray_id)
     }
 
     pub fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, ServiceError> {
         validate_tray_id(tray_id).map_err(ServiceError::from)?;
-        #[cfg(all(target_os = "linux", nv_linux_gio))]
-        {
-            self.sni.get_tray_anchor_rect(tray_id)
-        }
-        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
-        {
-            Err(ServiceError::Unsupported)
-        }
+        self.sni.get_tray_anchor_rect(tray_id)
     }
 }
