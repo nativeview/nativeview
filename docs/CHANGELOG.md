@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 7H — `rustc_codegen_js` Word-Storage Erasure Diagnostics & `--jitless` Size/Startup Optimization
+
+- **JS bundle size & `--jitless` startup cuts (`packages/tools/rustc-codegen-js`)**: added cycle-safe lazy heavy-binding emission (`prune_cyclic_candidates`), `Uint8Array` static/UTF-8 buffers with promoted linear visibility (`__rt._isBuf` across `linCopy`/`fromHandle`/`read_u64`/`lin_array_view`, `!ArrayBuffer.isView` in `unscale`, `Array.isArray` guards in `heap.js`, zero-copy `subarray` in `text.js`), IIFE-scoped float bit-cast `DataView` with `u64_f64(undefined) -> 0n`, `BinOp::Nullish` (`?? 0n`) with `&&`/`||` parenthesization, and single-eval `$b128` 128-bit stores.
+- **Compile-time word-storage erasure diagnostics (`packages/tools/rustc-codegen-js`)**: expanded JS-resident type detection (`String`, `Rc`/`Arc`/`Weak`, std & JS-host collections, capturing closures, `CoroutineClosure`) across `NonNull::cast`, `transmute`, `transmute_copy`, and aligned word-storage wrappers while eliminating false positives on `*mut MaybeUninit<u8>` and allocator `NonNull<[u8]>` (`190/190` Rust tests, `73/73` JS tests, `20/20` emit tests, `67/67` `node --jitless` parity, 2-pass `# READY`).
+
+---
+
 ## Wave Q1 — Core Quality, Deduplication, File Splits & Zero-Alloc Perf (`reactive`, `store`, `style`, `style-syntax`, `resources`, `tables`)
 
 - **Core reactive & store universal deduplication (`nativeview-reactive`, `nativeview-store`)**: eliminated 20 `NEAR_DUP_RUST_ALLOWLIST` pairs via minimal shared roots (`try_with_tagged_erased`, `lookup_arena_chunk` with `!stored` guard, unified `Signal` collection mutations, `RuntimeCore` dep subscription, `TxCore`/`NodeMut` resource setters, `RowWriter` explicit-bit toggles, `ResolvedRow::resolve`), added sorted early-exit in `RowPatchView::table_ops`, and fixed `clippy --all-targets -- -D warnings`.

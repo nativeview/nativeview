@@ -56,7 +56,7 @@ pub(crate) fn cast_pointer<'tcx>(
     if let Some(converted) = cast_str(fx, from_pointee, to_pointee, value.clone()) {
         return converted;
     }
-    cast_pointer_at(fx, from_pointee, to_pointee, value, 0)
+    cast_pointer_at(fx, from_pointee, from_pointee, to_pointee, value, 0)
 }
 
 /// The depth at which a cast stops peeling and reports. A window, a slice and a wrapper each strip
@@ -65,9 +65,12 @@ pub(crate) fn cast_pointer<'tcx>(
 pub(super) const CAST_DEPTH: u32 = 16;
 
 /// [`cast_pointer`] once the `str` rows are behind it, with the recursion depth the array and
-/// wrapper rows spend.
+/// wrapper rows spend. `seed_from` preserves an outer fixed-size array pointee (e.g.
+/// `[MaybeUninit<u64>; N]`) so a failing cast seeds the array itself into `ByteSet` instead of
+/// losing it to a scalar element boundary.
 pub(super) fn cast_pointer_at<'tcx>(
     fx: &FnCx<'_, 'tcx>,
+    seed_from: Ty<'tcx>,
     from_pointee: Ty<'tcx>,
     to_pointee: Ty<'tcx>,
     value: Expr,
@@ -75,7 +78,7 @@ pub(super) fn cast_pointer_at<'tcx>(
 ) -> Expr {
     let tcx = fx.tcx;
     let unsupported = || {
-        let from_id = fx.cgu.intern_type(from_pointee);
+        let from_id = fx.cgu.intern_type(seed_from);
         let to_id = fx.cgu.intern_type(to_pointee);
         fx.record_seed(crate::ir::ByteSeed::PtrCast { from: from_id, to: to_id });
         fx.zombie(format!(
@@ -135,7 +138,7 @@ pub(super) fn cast_pointer_at<'tcx>(
             ref_to_raw(fx, to, value)
         }
     } else {
-        cast_pointer_sized(fx, from_pointee, to_pointee, from, to, value, depth)
+        cast_pointer_sized(fx, seed_from, from_pointee, to_pointee, from, to, value, depth)
     }
 }
 
@@ -143,6 +146,7 @@ pub(super) fn cast_pointer_at<'tcx>(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn cast_pointer_sized<'tcx>(
     fx: &FnCx<'_, 'tcx>,
+    seed_from: Ty<'tcx>,
     from_pointee: Ty<'tcx>,
     to_pointee: Ty<'tcx>,
     from: Ty<'tcx>,
@@ -152,7 +156,7 @@ pub(super) fn cast_pointer_sized<'tcx>(
 ) -> Expr {
     let tcx = fx.tcx;
     let unsupported = || {
-        let from_id = fx.cgu.intern_type(from_pointee);
+        let from_id = fx.cgu.intern_type(seed_from);
         let to_id = fx.cgu.intern_type(to_pointee);
         fx.record_seed(crate::ir::ByteSeed::PtrCast { from: from_id, to: to_id });
         fx.zombie(format!(
@@ -188,7 +192,7 @@ pub(super) fn cast_pointer_sized<'tcx>(
                 unsupported()
             };
         }
-        (ty::Slice(element), _) => return cast_pointer_at(fx, element, to, value, depth + 1),
+        (ty::Slice(element), _) => return cast_pointer_at(fx, element, element, to, value, depth + 1),
         // The data half of a trait object, which is the *reference* form of the concrete value —
         // an object for an aggregate, a slot for anything else. The cast asks for the raw pointer
         // that reference denotes, and the target type cannot say which form it has: the concrete
@@ -248,7 +252,7 @@ pub(super) fn cast_pointer_sized<'tcx>(
     // it already is.
     if let ty::Array(element, _) = from.kind() {
         let unwindowed = jsast::rt_call("unwindow", vec![value]);
-        return cast_pointer_at(fx, element, to, unwindowed, depth + 1);
+        return cast_pointer_at(fx, seed_from, element, to, unwindowed, depth + 1);
     }
 
     // One byte to a different one byte. The record needs no re-keying, so this would be the

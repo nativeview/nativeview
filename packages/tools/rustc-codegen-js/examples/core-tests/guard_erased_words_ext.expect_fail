@@ -1,0 +1,14 @@
+guard_erased_words_ext.rs:19:
+guard_erased_words_ext.rs:26:
+guard_erased_words_ext.rs:31:
+guard_erased_words_ext.rs:35:
+guard_erased_words_ext.rs:43:
+guard_erased_words_ext.rs:45:
+guard_erased_words_ext.rs:49:
+JavaScript-resident
+Vec<i32>
+String
+BTreeMap<u32, u32>
+Rc<u32>
+Box::into_raw
+linear memory

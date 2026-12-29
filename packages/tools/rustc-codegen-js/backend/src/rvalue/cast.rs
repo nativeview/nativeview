@@ -158,6 +158,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
             // Treated as a plain transmute: the cast only adds UB when the input is not a valid
             // `Box`, and nothing here detects UB.
             CastKind::Transmute | CastKind::BoxDerefTransmute => {
+                self.check_word_transmute(Some(operand), from_ty, to_ty);
                 crate::intrinsics::codegen_transmute(self, from_ty, to_ty, value)
             }
         }

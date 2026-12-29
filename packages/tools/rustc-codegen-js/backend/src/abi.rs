@@ -56,15 +56,29 @@ impl<'tcx> FnCx<'_, 'tcx> {
     ) -> Vec<Stmt> {
         let tcx = self.tcx;
         let func_ty = self.monomorphize(func.ty(&self.mir.local_decls, tcx));
-        // At low MIR optimization levels pointer::cast remains a call into core.
-        // Diagnose it here so the error points at the application, not core's generic body.
-        if let ty::FnDef(id, _) = func_ty.kind()
+        // At low MIR optimization levels `pointer::cast`, `NonNull::cast`, and `mem::transmute_copy`
+        // remain calls into `core`. Diagnose word-storage erasure here so the error points at the
+        // application span rather than `core`'s generic body.
+        if let ty::FnDef(id, generic_args) = func_ty.kind()
             && tcx.crate_name(id.krate) == rustc_span::sym::core
-            && tcx.opt_item_name(id).is_some_and(|name| name.as_str() == "cast")
             && let [src] = args
         {
-            let target = self.monomorphize(destination.ty(&self.mir.local_decls, tcx).ty);
-            self.check_word_cast(&src.node, target);
+            let item_name = tcx.opt_item_name(id);
+            match item_name.as_ref().map(|name| name.as_str()) {
+                Some("cast") => {
+                    let target = self.monomorphize(destination.ty(&self.mir.local_decls, tcx).ty);
+                    self.check_word_cast(&src.node, target);
+                }
+                Some("transmute_copy") => {
+                    if let Some(ga) = generic_args.no_bound_vars()
+                        && let (Some(src_ty), Some(dst_ty)) =
+                            (ga.types().next(), ga.types().nth(1))
+                    {
+                        self.check_word_transmute(Some(&src.node), src_ty, dst_ty);
+                    }
+                }
+                _ => {}
+            }
         }
         let fn_sig = func_ty.fn_sig(tcx);
         let is_rust_call = fn_sig.abi() == ExternAbi::RustCall;
@@ -132,12 +146,14 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     jsast::undefined()
                 } else if crate::value::is_indirect(tcx, src_ty) {
                     src_ref
+                } else if matches!(src_ref, Expr::Ident(_)) {
+                    crate::ptr::slot_element(src_ref)
                 } else {
-                    let s = jsast::id("$s");
-                    jsast::call(
-                        jsast::arrow(vec!["$s".to_owned()], crate::ptr::slot_element(s)),
-                        vec![src_ref],
-                    )
+                    let s = jsast::id(self.temp_name());
+                    jsast::seq(vec![
+                        jsast::assign(s.clone(), src_ref),
+                        crate::ptr::slot_element(s),
+                    ])
                 };
                 let transmuted = crate::intrinsics::codegen_transmute(self, src_ty, dst_ty, val);
                 let out = if crate::value::needs_clone(tcx, dst_ty) {
