@@ -384,4 +384,26 @@ inline bool read_opt_str(std::span<const uint8_t> in, size_t& pos, std::optional
   return push_drag_event(out, surface, node, ts, kind, x, y, meta, 0u, encoded);
 }
 
+/// Dispatches one external OS drag-and-drop event through `session` (`dispatch_ok`), keeping hot
+/// `DragMove` / `DragOver` / `DragLeave` and payload-free events stack-allocated (0 heap allocs).
+template <class Session>
+[[nodiscard]] inline bool dispatch_external_drag_event(
+    Session& session, uint32_t surface_id, uint32_t node_id, uint64_t ts, NvDragDropEvent kind,
+    float x, float y, uint32_t session_id, uint8_t drop_effect,
+    std::span<const std::string> file_paths, std::string_view text = {}) {
+  if (drag_event_forbids_payload_bytes(kind) || (file_paths.empty() && text.empty())) {
+    const uint32_t count =
+        !file_paths.empty()
+            ? static_cast<uint32_t>(std::min<size_t>(file_paths.size(), size_t{NV_DRAG_MAX_FILES}))
+            : (!text.empty() ? 1u : 0u);
+    return session.dispatch_ok(
+        make_external_drag_event(surface_id, node_id, ts, kind, x, y, session_id, drop_effect, count));
+  }
+  OwnedEvents evs;
+  if (!push_external_drag_event(evs, surface_id, node_id, ts, kind, x, y, session_id, drop_effect, file_paths, text)) {
+    return false;
+  }
+  return session.dispatch_ok(evs.batch());
+}
+
 }  // namespace nv::host

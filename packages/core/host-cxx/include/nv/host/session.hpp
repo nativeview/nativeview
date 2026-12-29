@@ -98,51 +98,36 @@ struct EventFactory {
     return ev;
   }
 
-  [[nodiscard]] NvEvent scroll(uint32_t node, float x, float y, float content_w, float content_h) const noexcept {
-    NvEvent ev = base(NV_TABLE_SCROLL, node, NV_SCROLL_EVENT_SCROLL);
-    ev.payload[0] = std::bit_cast<uint32_t>(x);
-    ev.payload[1] = std::bit_cast<uint32_t>(y);
-    ev.payload[2] = std::bit_cast<uint32_t>(content_w);
-    ev.payload[3] = std::bit_cast<uint32_t>(content_h);
+  [[nodiscard]] NvEvent rect_event(uint64_t table, uint32_t node, uint32_t event_id,
+                                   float a, float b, float c, float d, uint32_t extra = 0u) const noexcept {
+    NvEvent ev = base(table, node, event_id);
+    ev.payload[0] = std::bit_cast<uint32_t>(a);
+    ev.payload[1] = std::bit_cast<uint32_t>(b);
+    ev.payload[2] = std::bit_cast<uint32_t>(c);
+    ev.payload[3] = std::bit_cast<uint32_t>(d);
+    ev.payload[4] = extra;
     return ev;
+  }
+
+  [[nodiscard]] NvEvent scroll(uint32_t node, float x, float y, float content_w, float content_h) const noexcept {
+    return rect_event(NV_TABLE_SCROLL, node, NV_SCROLL_EVENT_SCROLL, x, y, content_w, content_h);
   }
 
   [[nodiscard]] NvEvent scroll_snap(uint32_t node, float x, float y, float content_w, float content_h,
                                     uint32_t item_index_plus_one = 0u) const noexcept {
-    NvEvent ev = base(NV_TABLE_SCROLL, node, NV_SCROLL_EVENT_SNAP);
-    ev.payload[0] = std::bit_cast<uint32_t>(x);
-    ev.payload[1] = std::bit_cast<uint32_t>(y);
-    ev.payload[2] = std::bit_cast<uint32_t>(content_w);
-    ev.payload[3] = std::bit_cast<uint32_t>(content_h);
-    ev.payload[4] = item_index_plus_one;
-    return ev;
+    return rect_event(NV_TABLE_SCROLL, node, NV_SCROLL_EVENT_SNAP, x, y, content_w, content_h, item_index_plus_one);
   }
 
   [[nodiscard]] NvEvent scroll_prepare(uint32_t node, float x, float y, float width, float height) const noexcept {
-    NvEvent ev = base(NV_TABLE_SCROLL, node, NV_SCROLL_EVENT_PREPARE);
-    ev.payload[0] = std::bit_cast<uint32_t>(x);
-    ev.payload[1] = std::bit_cast<uint32_t>(y);
-    ev.payload[2] = std::bit_cast<uint32_t>(width);
-    ev.payload[3] = std::bit_cast<uint32_t>(height);
-    return ev;
+    return rect_event(NV_TABLE_SCROLL, node, NV_SCROLL_EVENT_PREPARE, x, y, width, height);
   }
 
   [[nodiscard]] NvEvent layout(uint32_t node, float x, float y, float width, float height) const noexcept {
-    NvEvent ev = base(NV_TABLE_LAYOUT, node, NV_LAYOUT_EVENT_LAYOUT);
-    ev.payload[0] = std::bit_cast<uint32_t>(x);
-    ev.payload[1] = std::bit_cast<uint32_t>(y);
-    ev.payload[2] = std::bit_cast<uint32_t>(width);
-    ev.payload[3] = std::bit_cast<uint32_t>(height);
-    return ev;
+    return rect_event(NV_TABLE_LAYOUT, node, NV_LAYOUT_EVENT_LAYOUT, x, y, width, height);
   }
 
   [[nodiscard]] NvEvent resize(uint32_t node, float width, float height) const noexcept {
-    NvEvent ev = base(NV_TABLE_LAYOUT, node, NV_LAYOUT_EVENT_RESIZE);
-    ev.payload[0] = std::bit_cast<uint32_t>(0.0f);
-    ev.payload[1] = std::bit_cast<uint32_t>(0.0f);
-    ev.payload[2] = std::bit_cast<uint32_t>(width);
-    ev.payload[3] = std::bit_cast<uint32_t>(height);
-    return ev;
+    return rect_event(NV_TABLE_LAYOUT, node, NV_LAYOUT_EVENT_RESIZE, 0.0f, 0.0f, width, height);
   }
 };
 
@@ -269,14 +254,7 @@ class HostSession {
   bool attach_shared_module(NvModuleHandle module, std::string_view surface_key = {},
                             std::span<const uint8_t> props_bytes = {}, ModuleError* out_error = nullptr,
                             std::string* out_message = nullptr) {
-    const ModuleError e = module_error(runtime_.attach_module(module, surface_key, props_bytes));
-    if (out_error != nullptr) *out_error = e;
-    if (e != ModuleError::None) {
-      if (out_message != nullptr) *out_message = runtime_.last_error();
-      return false;
-    }
-    on_source_changed(true, true);
-    return true;
+    return finish_module_attach(runtime_.attach_module(module, surface_key, props_bytes), out_error, out_message);
   }
 
   template <class PumpFn>
@@ -603,7 +581,11 @@ class HostSession {
   HostSession(RuntimeSession rt, uint32_t surface_id) : runtime_(std::move(rt)) { events_.surface_id = surface_id; }
 
   bool load(std::string_view path, bool carry_state, ModuleError* out_error, std::string* out_message) {
-    const ModuleError e = module_error(runtime_.load_app_module(path, carry_state));
+    return finish_module_attach(runtime_.load_app_module(path, carry_state), out_error, out_message);
+  }
+
+  bool finish_module_attach(NvRuntimeStatus status, ModuleError* out_error, std::string* out_message) {
+    const ModuleError e = module_error(status);
     if (out_error != nullptr) *out_error = e;
     if (e != ModuleError::None) {
       if (out_message != nullptr) *out_message = runtime_.last_error();

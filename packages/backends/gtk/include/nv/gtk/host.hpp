@@ -8,6 +8,7 @@
 #include <nv/host/core_resources.hpp>
 #include <nv/host/detail/dispatch.hpp>
 #include <nv/host/environment.hpp>
+#include <nv/host/keyboard_reveal.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>
 #include <nv/host/trackpad.hpp>
@@ -83,28 +84,8 @@ struct GtkHostConfig {
   float scale_factor = 1.0f;
 };
 
-/// Exact port of `nativeview_abi::keyboard::keyboard_reveal_limit`: layout y a focused widget's
-/// bottom edge must stay above while a keyboard shows, or `NAN` when hidden/invalid.
-[[nodiscard]] inline float keyboard_reveal_limit(float layout_height, float keyboard_height, bool visible,
-                                                 bool os_adjusts_resize) noexcept {
-  if (!visible || !std::isfinite(layout_height) || layout_height <= 0.0f) return NAN;
-  const float covered =
-      os_adjusts_resize ? 0.0f : ((std::isfinite(keyboard_height) && keyboard_height > 0.0f) ? keyboard_height : 0.0f);
-  return std::max(0.0f, layout_height - covered - static_cast<float>(NV_KEYBOARD_REVEAL_MARGIN_PX));
-}
-
-/// Exact port of `nativeview_abi::reveal::reveal_delta`: minimal 1D scroll delta bringing
-/// `[target_start, target_end]` into `[view_start, view_end]`.
-[[nodiscard]] inline float reveal_delta(float target_start, float target_end, float view_start,
-                                        float view_end) noexcept {
-  if (!std::isfinite(target_start) || !std::isfinite(target_end) || !std::isfinite(view_start) ||
-      !std::isfinite(view_end) || view_end <= view_start) {
-    return 0.0f;
-  }
-  if (target_start < view_start) return target_start - view_start;
-  if (target_end > view_end) return std::min(target_end - view_end, target_start - view_start);
-  return 0.0f;
-}
+using host::keyboard_reveal_limit;
+using host::reveal_delta;
 
 /// Native GTK4 host: one `libnv_runtime` surface (`HostSession`) mirrored into retained GTK
 /// widgets by `RetainedTree` (O(changed) per frame). View → `GtkFixed` (subclass supporting
@@ -190,12 +171,7 @@ class NvGtkHost {
   /// Dispatches one arbitrary table event carrying inline `words` payload and re-syncs views.
   bool dispatch_table_event(uint64_t table, uint32_t node_id, uint32_t event_id,
                             std::array<uint32_t, 6> words = {}, uint32_t flags = 0u) {
-    if (syncing_) return false;
-    const auto alive = alive_;
-    const bool changed = session_->dispatch_table_event(table, node_id, event_id, flags, words);
-    if (!alive->load(std::memory_order_acquire)) return changed;
-    sync_views();
-    return changed;
+    return host::HostDispatchAccess::dispatch_table_event(*this, table, node_id, event_id, flags, words);
   }
   friend struct host::HostDispatchAccess;
 
@@ -477,7 +453,7 @@ class NvGtkHost {
 
   uint32_t host_instance_id_;
   GtkHostConfig config_;
-  std::unique_ptr<host::HostSession> session_;
+  std::shared_ptr<host::HostSession> session_;
   host::SceneTables tables_;
   GtkComponentRegistry components_;
   host::LeafMeasurerBinder leaf_measurers_;
@@ -589,10 +565,7 @@ class NvGtkHost {
     double saved_y = 0.0;
     double last_revealed_y = 0.0;
   };
-  bool has_keyboard_insets_ = false;
-  float last_keyboard_height_ = 0.0f;
-  uint16_t last_keyboard_duration_ = 0u;
-  uint16_t last_keyboard_flags_ = 0u;
+  host::KeyboardInsetState keyboard_insets_{};
   std::vector<SavedKeyboardScroll> saved_keyboard_scrolls_;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };

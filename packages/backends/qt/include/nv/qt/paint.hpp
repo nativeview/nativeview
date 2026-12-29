@@ -28,11 +28,8 @@
 namespace nv::qt {
 
 /// Packed RGBA8888 (`r` in the low byte) as a `QColor`.
-[[nodiscard]] inline QColor qcolor(uint32_t rgba) noexcept {
-  return QColor(static_cast<int>(rgba & 0xFFu), static_cast<int>((rgba >> 8u) & 0xFFu),
-                static_cast<int>((rgba >> 16u) & 0xFFu), static_cast<int>((rgba >> 24u) & 0xFFu));
-}
-[[nodiscard]] inline QColor qcolor(host::Rgba c) noexcept { return qcolor(c.packed); }
+[[nodiscard]] inline QColor qcolor(host::Rgba c) noexcept { return QColor(c.r(), c.g(), c.b(), c.a()); }
+[[nodiscard]] inline QColor qcolor(uint32_t rgba) noexcept { return qcolor(host::Rgba{rgba}); }
 /// Converts a decoded `WideColor` into an OKLab gamut-mapped sRGB `QColor`.
 [[nodiscard]] QColor qcolor_from_wide(const host::WideColor& c) noexcept;
 /// Decodes solid / wide-solid `nv.res.background_fill` bytes into an override `QColor`, or `nullopt`

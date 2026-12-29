@@ -10,6 +10,7 @@
 #include <nv/host/core_resources.hpp>
 #include <nv/host/detail/dispatch.hpp>
 #include <nv/host/environment.hpp>
+#include <nv/host/keyboard_reveal.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>
 #include <nv/host/trackpad.hpp>
@@ -47,28 +48,8 @@ struct MappedQtKey {
   uint32_t key_code = 0u;
 };
 
-/// Exact port of `nativeview_abi::keyboard::keyboard_reveal_limit`: layout y a focused item's
-/// bottom edge must stay above while a keyboard shows, or `NAN` when hidden/invalid.
-[[nodiscard]] inline float keyboard_reveal_limit(float layout_height, float keyboard_height, bool visible,
-                                                 bool os_adjusts_resize) noexcept {
-  if (!visible || !std::isfinite(layout_height) || layout_height <= 0.0f) return NAN;
-  const float covered =
-      os_adjusts_resize ? 0.0f : ((std::isfinite(keyboard_height) && keyboard_height > 0.0f) ? keyboard_height : 0.0f);
-  return std::max(0.0f, layout_height - covered - static_cast<float>(NV_KEYBOARD_REVEAL_MARGIN_PX));
-}
-
-/// Exact port of `nativeview_abi::reveal::reveal_delta`: minimal 1D scroll delta bringing
-/// `[target_start, target_end]` into `[view_start, view_end]`.
-[[nodiscard]] inline float reveal_delta(float target_start, float target_end, float view_start,
-                                        float view_end) noexcept {
-  if (!std::isfinite(target_start) || !std::isfinite(target_end) || !std::isfinite(view_start) ||
-      !std::isfinite(view_end) || view_end <= view_start) {
-    return 0.0f;
-  }
-  if (target_start < view_start) return target_start - view_start;
-  if (target_end > view_end) return std::min(target_end - view_end, target_start - view_start);
-  return 0.0f;
-}
+using host::keyboard_reveal_limit;
+using host::reveal_delta;
 
 /// `NV_EVENT_FLAG_MOD_*` bits of Qt keyboard modifiers `mods`.
 [[nodiscard]] uint32_t qt_modifier_flags(Qt::KeyboardModifiers mods) noexcept;
@@ -169,13 +150,9 @@ class QtHost {
   bool reveal_focused_above_keyboard();
   /// Restores any scroll offsets shifted by keyboard reveal.
   void restore_keyboard_scroll_reveals();
-  [[nodiscard]] bool keyboard_visible() const noexcept {
-    return (last_keyboard_flags_ & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u && last_keyboard_height_ > 0.5f;
-  }
-  [[nodiscard]] float last_keyboard_height() const noexcept { return last_keyboard_height_; }
-  [[nodiscard]] bool keyboard_os_adjusts_resize() const noexcept {
-    return (last_keyboard_flags_ & NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE) != 0u;
-  }
+  [[nodiscard]] bool keyboard_visible() const noexcept { return keyboard_insets_.visible(); }
+  [[nodiscard]] float last_keyboard_height() const noexcept { return keyboard_insets_.height; }
+  [[nodiscard]] bool keyboard_os_adjusts_resize() const noexcept { return keyboard_insets_.os_adjusts_resize(); }
   /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to the runtime hub and component caches.
   void notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
     if (session_) (void)session_->notify_memory_pressure(level);
@@ -232,24 +209,18 @@ class QtHost {
   /// Dispatches custom event `name` with payload `data` (e.g. `nv.native_component` events) and re-syncs views.
   bool dispatch_custom(uint32_t node_id, std::string_view name, std::span<const uint8_t> data = {},
                        uint32_t flags = NV_EVENT_FLAG_NO_BUBBLE);
+  friend struct host::HostDispatchAccess;
+
   /// Dispatches one arbitrary table event carrying inline `words` payload and re-syncs views.
   bool dispatch_table_event(uint64_t table, uint32_t node_id, uint32_t event_id,
                             std::array<uint32_t, 6> words = {}, uint32_t flags = 0u) {
-    if (syncing_) return false;
-    const auto alive = alive_;
-    const bool changed = session_->dispatch_table_event(table, node_id, event_id, flags, words);
-    if (alive->load(std::memory_order_acquire)) (void)sync();
-    return changed;
+    return host::HostDispatchAccess::dispatch_table_event(*this, table, node_id, event_id, flags, words);
   }
   /// Dispatches one arbitrary table event and returns delivery success (`NV_RUNTIME_OK`), even when
   /// the handler records the event without mutating the scene.
   bool dispatch_table_event_ok(uint64_t table, uint32_t node_id, uint32_t event_id,
                                std::array<uint32_t, 6> words = {}, uint32_t flags = 0u) {
-    if (syncing_) return false;
-    const auto alive = alive_;
-    const bool ok = session_->dispatch_table_event_ok(table, node_id, event_id, flags, words);
-    if (alive->load(std::memory_order_acquire)) (void)sync();
-    return ok;
+    return host::HostDispatchAccess::dispatch_ok(*this, table, node_id, event_id, flags, words);
   }
   /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.
   bool dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id, std::string_view text,
@@ -423,32 +394,12 @@ class QtHost {
   size_t sync();
 
  private:
-  /// Runs `dispatch` on the session and syncs; its default result while a sync runs.
-  template <class Dispatch>
-  auto dispatch_synced(Dispatch dispatch) -> decltype(dispatch(std::declval<host::HostSession &>())) {
-    if (syncing_) return {};
-    const auto alive = alive_;
-    const auto result = dispatch(*session_);
-    if (alive->load(std::memory_order_acquire)) (void)sync();
-    return result;
-  }
   void create_session();
   void clear_timers() noexcept;
   void drain_pending_scrolls() {
-    if (draining_pending_scrolls_ || pending_scrolls_.empty()) return;
-    draining_pending_scrolls_ = true;
-    const auto alive = alive_;
-    for (int drain = 0; drain < host::PendingScrollQueue::kMaxDrains && !pending_scrolls_.empty(); ++drain) {
-      pending_scrolls_.take_into(pending_scroll_scratch_);
-      for (const host::PendingScroll& s : pending_scroll_scratch_) {
-        if (!alive->load(std::memory_order_acquire)) return;
-        if (!has_scroll_node(s.node_id)) continue;
-        (void)dispatch_scroll(s.node_id, s.x, s.y, s.content_width, s.content_height);
-      }
-    }
-    if (!alive->load(std::memory_order_acquire)) return;
-    pending_scrolls_.clear();
-    draining_pending_scrolls_ = false;
+    host::HostDispatchAccess::drain_pending_scrolls(*this, [this](const host::PendingScroll& s) {
+      if (has_scroll_node(s.node_id)) (void)dispatch_scroll(s.node_id, s.x, s.y, s.content_width, s.content_height);
+    });
   }
   void update_live_paint_timer();
   void sync_tick_timer();
@@ -465,7 +416,7 @@ class QtHost {
 
   QObject* ui_;
   QtHostConfig config_;
-  std::unique_ptr<host::HostSession> session_;
+  std::shared_ptr<host::HostSession> session_;
   EventCallback sink_;
   TextMeasurer measurer_;
   const host::RuntimeSceneGuard* scene_ = nullptr;  // set during `sync_views`
@@ -483,10 +434,7 @@ class QtHost {
   bool draining_pending_scrolls_ = false;
   bool syncing_ = false;
   NvDisplayCornerRadii last_display_corners_{};
-  bool has_keyboard_insets_ = false;
-  float last_keyboard_height_ = 0.0f;
-  uint16_t last_keyboard_duration_ = 0u;
-  uint16_t last_keyboard_flags_ = 0u;
+  host::KeyboardInsetState keyboard_insets_{};
   std::function<void()> on_surface_recreated_;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };

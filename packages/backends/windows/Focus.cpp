@@ -12,27 +12,9 @@
 
 namespace nv::win {
 
-namespace {
-template <typename DispatchFn, typename SyncFn>
-bool dispatch_and_sync(bool syncing, uint32_t node_id, const std::shared_ptr<std::atomic<bool>>& alive,
-                       uint32_t* out_disposition, DispatchFn&& dispatch_fn, SyncFn&& sync_fn) {
-  if (syncing || node_id == 0u) {
-    if (out_disposition != nullptr) *out_disposition = NV_INPUT_DISPOSITION_PASS_THROUGH;
-    return false;
-  }
-  const auto guard = alive;
-  const bool changed = dispatch_fn();
-  if (guard->load(std::memory_order_acquire)) sync_fn();
-  return changed;
-}
-}  // namespace
-
 bool NvWinHost::dispatch_key_ex(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
                                 uint32_t flags, uint32_t key_code, uint32_t* out_disposition) {
-  return dispatch_and_sync(
-      syncing_, node_id, alive_, out_disposition,
-      [&] { return session_->dispatch_key_ex(node_id, kind, key, code, flags, key_code, out_disposition); },
-      [&] { sync_views(); });
+  return host::HostDispatchAccess::dispatch_key_ex(*this, node_id, kind, key, code, flags, key_code, out_disposition, true);
 }
 
 bool NvWinHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
@@ -43,10 +25,7 @@ bool NvWinHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::str
 bool NvWinHost::dispatch_paste_ex(uint32_t node_id, std::optional<std::string_view> text,
                                   std::optional<std::string_view> html, std::span<const host::PasteFileSpan> files,
                                   bool truncated, uint32_t flags, uint32_t* out_disposition) {
-  return dispatch_and_sync(
-      syncing_, node_id, alive_, out_disposition,
-      [&] { return session_->dispatch_paste_ex(node_id, text, html, files, truncated, flags, out_disposition); },
-      [&] { sync_views(); });
+  return host::HostDispatchAccess::dispatch_paste_ex(*this, node_id, text, html, files, truncated, flags, out_disposition);
 }
 
 bool NvWinHost::is_node_disabled(uint32_t node_id) const noexcept {
@@ -80,11 +59,8 @@ bool NvWinHost::set_focused_node(uint32_t node_id) {
   }
   if (focused_ != 0u && tree_.find(focused_) != nullptr) {
     changed |= dispatch(session_->events().focus(focused_, true));
-    if (alive->load(std::memory_order_acquire) && has_keyboard_insets_ &&
-        (last_keyboard_flags_ & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u &&
-        (last_keyboard_flags_ & NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE) == 0u &&
-        last_keyboard_height_ > 0.5f) {
-      changed |= reveal_above_keyboard(focused_, last_keyboard_height_);
+    if (alive->load(std::memory_order_acquire) && keyboard_insets_.visible() && !keyboard_insets_.os_adjusts_resize()) {
+      changed |= reveal_above_keyboard(focused_, keyboard_insets_.height);
     }
   }
   return changed;
@@ -201,22 +177,9 @@ bool scroll_into_view_impl(NvWinHost& host,
     if (sc == nullptr || !sc_frame || !tgt_frame) continue;
     const Rect& vp = sc_frame->rect;
     const Rect& tr = tgt_frame->rect;
-    float dx = 0.0f, dy = 0.0f;
-    if (allow_horizontal) {
-      if (tr.x < vp.x) {
-        dx = tr.x - vp.x;
-      } else if (tr.right() > vp.right()) {
-        dx = std::min(tr.right() - vp.right(), tr.x - vp.x);
-      }
-    }
+    const float dx = allow_horizontal ? host::reveal_delta(tr.x, tr.right(), vp.x, vp.right()) : 0.0f;
     const float vp_bottom = has_bottom_limit ? std::min(vp.bottom(), bottom_limit_dips) : vp.bottom();
-    if (vp_bottom > vp.y) {
-      if (tr.y < vp.y) {
-        dy = tr.y - vp.y;
-      } else if (tr.bottom() > vp_bottom) {
-        dy = std::min(tr.bottom() - vp_bottom, tr.y - vp.y);
-      }
-    }
+    const float dy = host::reveal_delta(tr.y, tr.bottom(), vp.y, vp_bottom);
     if (std::abs(dx) > 1e-3f || std::abs(dy) > 1e-3f) {
       const float prev_x = sc->scroll_x, prev_y = sc->scroll_y;
       if (host.dispatch_scroll(sc_id, prev_x + dx, prev_y + dy)) {
@@ -242,13 +205,8 @@ bool NvWinHost::scroll_into_view(uint32_t node_id) {
 bool NvWinHost::reveal_above_keyboard(uint32_t node_id, float keyboard_height_dips) {
   if (syncing_ || node_id == 0u || tree_.find(node_id) == nullptr) return false;
   if (!std::isfinite(keyboard_height_dips) || keyboard_height_dips <= 0.5f) return false;
-#ifdef NV_KEYBOARD_REVEAL_MARGIN_PX
-  constexpr float kRevealMarginDips = static_cast<float>(NV_KEYBOARD_REVEAL_MARGIN_PX);
-#else
-  constexpr float kRevealMarginDips = 8.0f;
-#endif
-  const float limit_y = std::max(0.0f, config_.height - keyboard_height_dips - kRevealMarginDips);
-  return scroll_into_view_impl(*this, tree_, alive_, node_id, limit_y, true, false);
+  const float limit_y = host::keyboard_reveal_limit(config_.height, keyboard_height_dips, true, false);
+  return std::isfinite(limit_y) && scroll_into_view_impl(*this, tree_, alive_, node_id, limit_y, true, false);
 }
 
 }  // namespace nv::win

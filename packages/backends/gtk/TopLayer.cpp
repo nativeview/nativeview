@@ -463,16 +463,7 @@ void NvGtkHost::set_background_inert(bool inert) {
 }
 
 void NvGtkHost::settle_overlay_focus() {
-  // The focus moves below dispatch blur / focus and sync again: settle once, at the outermost sync.
-  if (settling_focus_) return;
-  settling_focus_ = true;
-  const auto alive = alive_;
-  const auto live = [&] { return alive->load(std::memory_order_acquire); };
-  host::settle_overlay_focus(
-      session_->runtime(), modal_focus_, [&] { return focused_node_id_; },
-      [&](uint32_t node) { (void)set_focused_node(node); return live(); },
-      [&] { (void)step_tab_focus(false); return live(); });
-  if (live()) settling_focus_ = false;
+  host::HostDispatchAccess::settle_overlay_focus(*this, focused_node_id_);
 }
 
 void NvGtkHost::clear_top_layer_scrims() {
@@ -505,32 +496,16 @@ uint32_t NvGtkHost::node_id_for_widget(GtkWidget* widget) const noexcept {
 
 uint32_t NvGtkHost::dispatch_pointer_scrub(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
                                            uint8_t pointer_type, uint32_t node) {
-  if (syncing_ || !session_) return 0u;
-  const auto alive = alive_;
-  const uint32_t outcome = session_->dispatch_pointer_scrub(kind, x, y, pointer_id, pointer_type, node);
-  if (alive->load(std::memory_order_acquire)) sync_views();
-  return outcome;
+  if (!session_) return 0u;
+  return host::HostDispatchAccess::run_synced(*this, [&](host::HostSession& s) {
+    return s.dispatch_pointer_scrub(kind, x, y, pointer_id, pointer_type, node);
+  });
 }
 
 bool NvGtkHost::push_keyboard_insets(float height_px, uint16_t animation_duration_ms, uint16_t flags) {
-  if (!session_) return false;
-  const auto alive = alive_;
-  const float h = (std::isfinite(height_px) && height_px > 0.0f) ? height_px : 0.0f;
-  uint16_t clean_flags = static_cast<uint16_t>(flags & 0x0007u);
-  if (h <= 0.0f) clean_flags = static_cast<uint16_t>(clean_flags & ~static_cast<uint16_t>(NV_KEYBOARD_INSET_FLAG_VISIBLE));
-  if (has_keyboard_insets_ && last_keyboard_height_ == h && last_keyboard_flags_ == clean_flags &&
-      last_keyboard_duration_ == animation_duration_ms) return false;
-  NvKeyboardInsets rec{h, animation_duration_ms, clean_flags};
-  if (session_->push_host_event(NV_SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS,
-                                std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(&rec), sizeof(rec))) != NV_RUNTIME_OK) return false;
-  if (!alive->load(std::memory_order_acquire)) return true;
-  has_keyboard_insets_ = true; last_keyboard_height_ = h; last_keyboard_duration_ = animation_duration_ms; last_keyboard_flags_ = clean_flags;
-  if (!syncing_) (void)pump();
-  if (!alive->load(std::memory_order_acquire)) return true;
-  const bool visible = (clean_flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u && h > 0.5f;
-  if (visible) (void)reveal_focused_above_keyboard();
-  else restore_keyboard_scroll_reveals();
-  return true;
+  return host::HostDispatchAccess::push_keyboard_insets(
+      *this, height_px, animation_duration_ms, flags,
+      [this] { (void)reveal_focused_above_keyboard(); }, [this] { restore_keyboard_scroll_reveals(); });
 }
 
 namespace {
@@ -579,18 +554,16 @@ void NvGtkHost::restore_keyboard_scroll_reveals() {
     GtkNodeView& sc = **found; GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(sc.widget);
     if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(sw)) {
       const double cur_y = gtk_adjustment_get_value(va), lo = gtk_adjustment_get_lower(va), mx = gtk_scroller_max_y(sc, va);
-      const double ty = (std::abs(cur_y - rec.last_revealed_y) <= 1.0) ? std::clamp(rec.saved_y, lo, mx) : std::clamp(cur_y, lo, mx);
+      const double ty = host::keyboard_reveal_restore_target(cur_y, rec.saved_y, rec.last_revealed_y, lo, mx, 1.0);
       if (std::abs(ty - cur_y) > 0.5) gtk_apply_scroller_y(*this, sc, sw, va, ty);
     }
   }
 }
 
 bool NvGtkHost::reveal_focused_above_keyboard() {
-  if (syncing_ || focused_node_id_ == 0u) return false;
-  const bool visible = (last_keyboard_flags_ & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u && last_keyboard_height_ > 0.5f;
-  if (!visible) return false;
-  const bool os_resize = (last_keyboard_flags_ & NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE) != 0u;
-  const float limit_y = keyboard_reveal_limit(config_.height, last_keyboard_height_, true, os_resize);
+  if (syncing_ || focused_node_id_ == 0u || !keyboard_insets_.visible()) return false;
+  const float limit_y = host::keyboard_reveal_limit(
+      config_.height, keyboard_insets_.height, true, keyboard_insets_.os_adjusts_resize());
   GtkNodeView* const* f_ptr = std::isfinite(limit_y) ? tree_.find(focused_node_id_) : nullptr;
   if (f_ptr == nullptr || *f_ptr == nullptr) return false;
 
@@ -603,17 +576,18 @@ bool NvGtkHost::reveal_focused_above_keyboard() {
     if (p != nullptr && p->kind == WidgetKind::Scrolled && p->scroll_axes != NV_SCROLL_AXES_HORIZONTAL) active_scrollers.push_back(p->id);
   }
   const auto alive = alive_;
-  for (size_t i = saved_keyboard_scrolls_.size(); i-- > 0u;) {
+  const auto stale_scrolls = host::extract_stale_keyboard_scrolls(
+      saved_keyboard_scrolls_, [&](const SavedKeyboardScroll& rec) {
+        return std::find(active_scrollers.begin(), active_scrollers.end(), rec.scroller_id) != active_scrollers.end();
+      });
+  for (const auto& rec : stale_scrolls) {
     if (!alive->load(std::memory_order_acquire)) return false;
-    const auto rec = saved_keyboard_scrolls_[i];
-    if (std::find(active_scrollers.begin(), active_scrollers.end(), rec.scroller_id) != active_scrollers.end()) continue;
-    saved_keyboard_scrolls_.erase(saved_keyboard_scrolls_.begin() + static_cast<ptrdiff_t>(i));
     GtkNodeView* const* sp = tree_.find(rec.scroller_id);
     if (sp == nullptr || *sp == nullptr || (*sp)->kind != WidgetKind::Scrolled || (*sp)->widget == nullptr) continue;
     GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW((*sp)->widget);
     if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(sw)) {
       const double cur_y = gtk_adjustment_get_value(va), lo = gtk_adjustment_get_lower(va), mx = gtk_scroller_max_y(**sp, va);
-      const double ty = (std::abs(cur_y - rec.last_revealed_y) <= 1.0) ? std::clamp(rec.saved_y, lo, mx) : std::clamp(cur_y, lo, mx);
+      const double ty = host::keyboard_reveal_restore_target(cur_y, rec.saved_y, rec.last_revealed_y, lo, mx, 1.0);
       if (std::abs(ty - cur_y) > 0.5) gtk_apply_scroller_y(*this, **sp, sw, va, ty);
     }
   }

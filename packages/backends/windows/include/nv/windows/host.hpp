@@ -4,6 +4,7 @@
 
 #include <nv/host/detail/dispatch.hpp>
 #include <nv/host/environment.hpp>
+#include <nv/host/keyboard_reveal.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>
 #include <nv/host/trackpad.hpp>
@@ -124,33 +125,12 @@ class NvWinHost {
     const auto alive = alive_;
     const auto session = session_;
     if (!session) return false;
-    const float h = (std::isfinite(height_dips) && height_dips > 0.0f) ? height_dips : 0.0f;
-    uint16_t clean_flags = static_cast<uint16_t>(flags & 0x0007u);
-    if (h <= 0.0f) clean_flags = static_cast<uint16_t>(clean_flags & ~static_cast<uint16_t>(NV_KEYBOARD_INSET_FLAG_VISIBLE));
-    if (has_keyboard_insets_ && last_keyboard_height_ == h && last_keyboard_flags_ == clean_flags &&
-        (animation_duration_ms == 0u || last_keyboard_duration_ == animation_duration_ms)) {
-      return false;
-    }
-    uint8_t payload[8];
-    uint32_t h_bits = 0u;
-    std::memcpy(&h_bits, &h, 4u);
-    for (int i = 0; i < 4; ++i) payload[i] = static_cast<uint8_t>((h_bits >> (8 * i)) & 0xFFu);
-    payload[4] = static_cast<uint8_t>(animation_duration_ms & 0xFFu);
-    payload[5] = static_cast<uint8_t>((animation_duration_ms >> 8u) & 0xFFu);
-    payload[6] = static_cast<uint8_t>(clean_flags & 0xFFu);
-    payload[7] = static_cast<uint8_t>((clean_flags >> 8u) & 0xFFu);
-    if (session->push_host_event(NV_SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS,
-                                 std::span<const uint8_t>(payload, sizeof(payload))) != NV_RUNTIME_OK) {
+    if (!host::push_keyboard_insets(*session, alive, keyboard_insets_, height_dips, animation_duration_ms, flags, true)) {
       return false;
     }
     if (!alive->load(std::memory_order_acquire)) return true;
-    has_keyboard_insets_ = true;
-    last_keyboard_height_ = h;
-    last_keyboard_duration_ = animation_duration_ms;
-    last_keyboard_flags_ = clean_flags;
-    if ((clean_flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u &&
-        (clean_flags & NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE) == 0u && h > 0.5f && focused_ != 0u) {
-      (void)reveal_above_keyboard(focused_, h);
+    if (keyboard_insets_.visible() && !keyboard_insets_.os_adjusts_resize() && focused_ != 0u) {
+      (void)reveal_above_keyboard(focused_, keyboard_insets_.height);
       if (!alive->load(std::memory_order_acquire)) return true;
     }
     (void)pump();
@@ -228,11 +208,7 @@ class NvWinHost {
   /// Dispatches one arbitrary table event carrying inline `words` payload and re-syncs views.
   bool dispatch_table_event(uint64_t table, uint32_t node_id, uint32_t event_id,
                             std::array<uint32_t, 6> words = {}, uint32_t flags = 0u) {
-    if (syncing_) return false;
-    const auto alive = alive_;
-    const bool changed = session_->dispatch_table_event(table, node_id, event_id, flags, words);
-    if (alive->load(std::memory_order_acquire)) sync_views();
-    return changed;
+    return host::HostDispatchAccess::dispatch_table_event(*this, table, node_id, event_id, flags, words);
   }
   friend struct host::HostDispatchAccess;
 
@@ -332,24 +308,10 @@ class NvWinHost {
   void source_changed();
   void sync_views();
   void drain_pending_scrolls() {
-    if (draining_pending_scrolls_ || pending_scrolls_.empty()) return;
-    draining_pending_scrolls_ = true;
-    const auto alive = alive_;
-    for (int drain = 0; drain < host::PendingScrollQueue::kMaxDrains; ++drain) {
-      if (pending_scrolls_.empty()) break;
-      pending_scrolls_.take_into(pending_scroll_scratch_);
-      for (size_t i = 0u, n = pending_scroll_scratch_.size(); i < n; ++i) {
-        const host::PendingScroll s = pending_scroll_scratch_[i];
-        const WinNodeVisual* v = tree_.find(s.node_id);
-        if (v == nullptr || !v->scrollable() || is_node_disabled(s.node_id)) continue;
-        (void)dispatch_scroll(s.node_id, s.x, s.y);
-        if (!alive->load(std::memory_order_acquire)) return;
-      }
-      if (!alive->load(std::memory_order_acquire)) return;
-    }
-    if (!alive->load(std::memory_order_acquire)) return;
-    pending_scrolls_.clear();
-    draining_pending_scrolls_ = false;
+    host::HostDispatchAccess::drain_pending_scrolls(*this, [this](const host::PendingScroll& s) {
+      const WinNodeVisual* v = tree_.find(s.node_id);
+      if (v != nullptr && v->scrollable() && !is_node_disabled(s.node_id)) (void)dispatch_scroll(s.node_id, s.x, s.y);
+    });
   }
   void notify_if_changed(uint64_t before);
   /// Shows `node` scrolled to `(x, y)` and reports it (`Scroll` to subscribers).
@@ -388,10 +350,7 @@ class NvWinHost {
   uint64_t last_notified_revision_ = 0u;
   uint64_t sync_post_count_ = 0u;
   NvDisplayCornerRadii last_display_corners_{};
-  bool has_keyboard_insets_ = false;
-  float last_keyboard_height_ = 0.0f;
-  uint16_t last_keyboard_duration_ = 0u;
-  uint16_t last_keyboard_flags_ = 0u;
+  host::KeyboardInsetState keyboard_insets_{};
   bool draining_pending_scrolls_ = false;
   bool syncing_ = false;
   /// False once destruction began: a pump / dispatch whose event sink destroyed the host stops

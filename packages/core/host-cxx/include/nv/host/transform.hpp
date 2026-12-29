@@ -111,38 +111,11 @@ struct Mat4 {
     }};
   }
 
-  [[nodiscard]] static Mat4 rotate_x(float deg) noexcept {
-    const float rad = deg * (std::numbers::pi_v<float> / 180.0f);
-    const float s = std::sin(rad), c = std::cos(rad);
-    return Mat4{{
-        1.0f, 0.0f, 0.0f, 0.0f,  //
-        0.0f, c,    s,    0.0f,  //
-        0.0f, -s,   c,    0.0f,  //
-        0.0f, 0.0f, 0.0f, 1.0f,  //
-    }};
-  }
+  [[nodiscard]] static Mat4 rotate_x(float deg) noexcept { return rotate_plane<1u, 2u>(deg); }
 
-  [[nodiscard]] static Mat4 rotate_y(float deg) noexcept {
-    const float rad = deg * (std::numbers::pi_v<float> / 180.0f);
-    const float s = std::sin(rad), c = std::cos(rad);
-    return Mat4{{
-        c,    0.0f, -s,   0.0f,  //
-        0.0f, 1.0f, 0.0f, 0.0f,  //
-        s,    0.0f, c,    0.0f,  //
-        0.0f, 0.0f, 0.0f, 1.0f,  //
-    }};
-  }
+  [[nodiscard]] static Mat4 rotate_y(float deg) noexcept { return rotate_plane<2u, 0u>(deg); }
 
-  [[nodiscard]] static Mat4 rotate_z(float deg) noexcept {
-    const float rad = deg * (std::numbers::pi_v<float> / 180.0f);
-    const float s = std::sin(rad), c = std::cos(rad);
-    return Mat4{{
-        c,    s,    0.0f, 0.0f,  //
-        -s,   c,    0.0f, 0.0f,  //
-        0.0f, 0.0f, 1.0f, 0.0f,  //
-        0.0f, 0.0f, 0.0f, 1.0f,  //
-    }};
-  }
+  [[nodiscard]] static Mat4 rotate_z(float deg) noexcept { return rotate_plane<0u, 1u>(deg); }
 
   [[nodiscard]] static Mat4 skew_x(float deg) noexcept {
     const float t = safe_skew_tan(deg);
@@ -280,6 +253,20 @@ struct Mat4 {
     }
     const double inv_22 = c22 / det;
     return !std::isfinite(inv_22) || inv_22 <= 1e-6;
+  }
+
+ private:
+  template <size_t A, size_t B>
+  [[nodiscard]] static Mat4 rotate_plane(float deg) noexcept {
+    static_assert(A < 3u && B < 3u && A != B, "Mat4::rotate_plane requires distinct 3D axis indices");
+    const float rad = deg * (std::numbers::pi_v<float> / 180.0f);
+    const float s = std::sin(rad), c = std::cos(rad);
+    Mat4 out{};
+    out.m[A * 4u + A] = c;
+    out.m[A * 4u + B] = s;
+    out.m[B * 4u + A] = -s;
+    out.m[B * 4u + B] = c;
+    return out;
   }
 };
 

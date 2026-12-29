@@ -75,22 +75,12 @@ bool NvQtQuickItem::Impl::step_tab(bool forward) {
 }
 
 void NvQtQuickItem::Impl::settle_overlay_focus() {
-  // Moving focus may dispatch blur / focus and sync again: settle once, at the outermost sync.
-  if (settling_focus_ || tearing_down_) return;
-  settling_focus_ = true;
-  const auto alive = alive_token();
-  const auto live = [&] { return alive->load(std::memory_order_acquire); };
-  host::settle_overlay_focus(
-      session().runtime(), modal_focus_, [&] { return focused_; },
-      [&](uint32_t node) {
-        set_focus(node);
-        return live();
-      },
-      [&] {
-        (void)step_tab(true);
-        return live();
-      });
-  if (live()) settling_focus_ = false;
+  if (tearing_down_) return;
+  host::settle_guarded_overlay_focus(
+      settling_focus_, alive_token(), session().runtime(), modal_focus_,
+      [&] { return focused_; },
+      [&](uint32_t node) { set_focus(node); },
+      [&] { (void)step_tab(true); });
 }
 
 bool NvQtQuickItem::Impl::handle_paste_shortcut(const QuickNodeView* focused, uint32_t flags) {
@@ -155,9 +145,8 @@ void NvQtQuickItem::Impl::on_keyboard_reveal_restore() {
       const QSizeF cs = quick_scroll_content_size_of(*sc);
       const float cur_y = static_cast<float>(sc->scroll.y());
       const float max_y = std::max(0.0f, static_cast<float>(cs.height() - sc->local.height()));
-      const float target_y = (std::abs(cur_y - rec.last_revealed_y) <= 1.0f)
-                                 ? std::clamp(rec.saved_y, 0.0f, max_y)
-                                 : std::clamp(cur_y, 0.0f, max_y);
+      const float target_y = host::keyboard_reveal_restore_target(
+          cur_y, rec.saved_y, rec.last_revealed_y, 0.0f, max_y, 1.0f);
       if (std::abs(target_y - cur_y) <= 0.5f) continue;
       if (const auto now = set_scroll_offset(sc->id, static_cast<float>(sc->scroll.x()), target_y)) {
         sc->scroll = *now;
@@ -176,9 +165,8 @@ void NvQtQuickItem::Impl::on_keyboard_reveal_restore() {
       const double origin_y = rec.item->property("originY").toDouble();
       const double max_y = origin_y + std::max(0.0, rec.item->property("contentHeight").toDouble() - rec.item->height());
       const double cur_y = rec.item->property("contentY").toDouble();
-      const double target_y = (std::abs(cur_y - rec.last_revealed_y) <= 1.0)
-                                  ? std::clamp(rec.saved_y, origin_y, max_y)
-                                  : std::clamp(cur_y, origin_y, max_y);
+      const double target_y = host::keyboard_reveal_restore_target(
+          cur_y, rec.saved_y, rec.last_revealed_y, origin_y, max_y, 1.0);
       if (std::abs(target_y - cur_y) > 0.5) rec.item->setProperty("contentY", target_y);
     }
   }
@@ -203,16 +191,18 @@ bool NvQtQuickItem::Impl::on_keyboard_reveal_requested(float keyboard_height_dp,
     if (p->top_layer) { crossed_top_layer = true; break; }
     if (p != f && p->scrollable && p->scroll_axes != NV_SCROLL_AXES_HORIZONTAL) active_scrollers.push_back(p->id);
   }
-  for (size_t i = saved_keyboard_scrolls_.size(); i-- > 0u;) {
+  const auto stale_scrolls = host::extract_stale_keyboard_scrolls(
+      saved_keyboard_scrolls_, [&](const SavedQuickScroll& rec) {
+        return std::find(active_scrollers.begin(), active_scrollers.end(), rec.scroller_id) != active_scrollers.end();
+      });
+  for (const auto& rec : stale_scrolls) {
     if (!alive->load(std::memory_order_acquire)) return false;
-    const auto rec = saved_keyboard_scrolls_[i];
-    if (std::find(active_scrollers.begin(), active_scrollers.end(), rec.scroller_id) != active_scrollers.end()) continue;
-    saved_keyboard_scrolls_.erase(saved_keyboard_scrolls_.begin() + static_cast<ptrdiff_t>(i));
     if (QuickNodeView* sc = find(rec.scroller_id); sc != nullptr && sc->scrollable) {
       const QSizeF cs = quick_scroll_content_size_of(*sc);
       const float cur_y = static_cast<float>(sc->scroll.y());
       const float max_y = std::max(0.0f, static_cast<float>(cs.height() - sc->local.height()));
-      const float ty = (std::abs(cur_y - rec.last_revealed_y) <= 1.0f) ? std::clamp(rec.saved_y, 0.0f, max_y) : std::clamp(cur_y, 0.0f, max_y);
+      const float ty = host::keyboard_reveal_restore_target(
+          cur_y, rec.saved_y, rec.last_revealed_y, 0.0f, max_y, 1.0f);
       if (std::abs(ty - cur_y) > 0.5f) {
         if (const auto now = set_scroll_offset(sc->id, static_cast<float>(sc->scroll.x()), ty)) {
           sc->scroll = *now;

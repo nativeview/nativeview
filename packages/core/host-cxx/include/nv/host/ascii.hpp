@@ -127,4 +127,31 @@ namespace nv::host {
   return out;
 }
 
+/// Joins `base` and `suffix` with `sep`, stripping redundant trailing separators from `base` and
+/// leading separators from `suffix` while preserving POSIX `/` and Windows UNC (`\\`) / drive
+/// (`C:\`, `C:/`) roots. For POSIX (`sep == '/'`), literal `\` characters are preserved.
+[[nodiscard]] inline std::string join_path_with_sep(
+    std::string_view base, std::string_view suffix, char sep) {
+  if (suffix.empty()) return std::string(base);
+  if (base.empty()) return std::string(suffix);
+  const auto is_sep = [sep](char c) noexcept { return c == sep || (sep == '\\' && c == '/'); };
+  const auto is_unc_root = [sep, is_sep](std::string_view s) noexcept {
+    return sep == '\\' && s.size() == 2u && is_sep(s[0]) && is_sep(s[1]);
+  };
+  const auto is_drive_root = [sep, is_sep](std::string_view s) noexcept {
+    return sep == '\\' && s.size() == 3u && s[1] == ':' && is_sep(s[2]);
+  };
+  while (base.size() > 1u && is_sep(base.back()) && !is_unc_root(base) && !is_drive_root(base)) {
+    base.remove_suffix(1u);
+  }
+  while (!suffix.empty() && is_sep(suffix.front())) suffix.remove_prefix(1u);
+  if (suffix.empty()) return std::string(base);
+  std::string out;
+  out.reserve(base.size() + 1u + suffix.size());
+  out.append(base);
+  if (!is_sep(out.back())) out.push_back(sep);
+  out.append(suffix);
+  return out;
+}
+
 }  // namespace nv::host

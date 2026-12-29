@@ -65,38 +65,15 @@ uint32_t QtHost::cancel_native_gesture() {
 }
 
 bool QtHost::push_keyboard_insets(float height_dp, uint16_t animation_duration_ms, uint16_t flags) {
-  if (!session_) return false;
-  const auto alive = alive_;
-  const float h = (std::isfinite(height_dp) && height_dp > 0.0f) ? height_dp : 0.0f;
-  uint16_t clean_flags = static_cast<uint16_t>(flags & 0x0007u);
-  if (h <= 0.0f) clean_flags = static_cast<uint16_t>(clean_flags & ~static_cast<uint16_t>(NV_KEYBOARD_INSET_FLAG_VISIBLE));
-  if (has_keyboard_insets_ && last_keyboard_height_ == h && last_keyboard_flags_ == clean_flags &&
-      last_keyboard_duration_ == animation_duration_ms) {
-    return false;
-  }
-  NvKeyboardInsets rec{h, animation_duration_ms, clean_flags};
-  if (session_->push_host_event(NV_SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS,
-                                std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(&rec), sizeof(rec))) !=
-      NV_RUNTIME_OK) {
-    return false;
-  }
-  if (!alive->load(std::memory_order_acquire)) return true;
-  has_keyboard_insets_ = true;
-  last_keyboard_height_ = h;
-  last_keyboard_duration_ = animation_duration_ms;
-  last_keyboard_flags_ = clean_flags;
-  if (!syncing_) (void)pump();
-  if (!alive->load(std::memory_order_acquire)) return true;
-  const bool visible = (clean_flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u && h > 0.5f;
-  const bool os_resize = (clean_flags & NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE) != 0u;
-  if (visible) (void)on_keyboard_reveal_requested(h, os_resize);
-  else on_keyboard_reveal_restore();
-  return true;
+  return host::HostDispatchAccess::push_keyboard_insets(
+      *this, height_dp, animation_duration_ms, flags,
+      [this] { (void)on_keyboard_reveal_requested(keyboard_insets_.height, keyboard_insets_.os_adjusts_resize()); },
+      [this] { on_keyboard_reveal_restore(); });
 }
 
 bool QtHost::reveal_focused_above_keyboard() {
   if (syncing_ || !keyboard_visible()) return false;
-  return on_keyboard_reveal_requested(last_keyboard_height_, keyboard_os_adjusts_resize());
+  return on_keyboard_reveal_requested(keyboard_insets_.height, keyboard_insets_.os_adjusts_resize());
 }
 
 void QtHost::restore_keyboard_scroll_reveals() { on_keyboard_reveal_restore(); }

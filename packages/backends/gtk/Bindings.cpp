@@ -256,13 +256,9 @@ uint64_t NvGtkHost::component_redraw_count_for_node_id(uint32_t node_id) const n
 // --- Surface -----------------------------------------------------------------------------------
 
 void NvGtkHost::set_surface_size(float width, float height, float scale_factor) {
-  if (!std::isfinite(width) || !std::isfinite(height) || width <= 0.0f || height <= 0.0f) return;
-  config_.width = width;
-  config_.height = height;
-  config_.scale_factor = gtk_internal::positive_or(scale_factor, config_.scale_factor);
-  resize_active_scrims();
-  (void)session_->runtime().set_viewport(config_.width, config_.height, config_.scale_factor);
-  (void)pump();
+  (void)host::update_surface_viewport(
+      config_, *session_, width, height, scale_factor, [this] { return pump(); }, false,
+      [this] { resize_active_scrims(); });
 }
 
 double NvGtkHost::query_widget_scale(GtkWidget* widget) noexcept {
@@ -484,15 +480,7 @@ void NvGtkHost::on_window_destroy(GtkWidget*, gpointer u) { static_cast<NvGtkHos
 bool NvGtkHost::dispatch_paste_ex(uint32_t node_id, std::optional<std::string_view> text,
                                   std::optional<std::string_view> html, std::span<const host::PasteFileSpan> files,
                                   bool truncated, uint32_t flags, uint32_t* out_disposition) {
-  if (syncing_ || node_id == 0u) {
-    if (out_disposition != nullptr) *out_disposition = NV_INPUT_DISPOSITION_PASS_THROUGH;
-    return false;
-  }
-  const auto alive = alive_;
-  const bool changed = session_->dispatch_paste_ex(node_id, text, html, files, truncated, flags, out_disposition);
-  if (!alive->load(std::memory_order_acquire)) return changed;
-  sync_views();
-  return changed;
+  return host::HostDispatchAccess::dispatch_paste_ex(*this, node_id, text, html, files, truncated, flags, out_disposition);
 }
 
 bool NvGtkHost::handle_paste_shortcut(uint32_t flags) {

@@ -70,35 +70,12 @@ class GtkDirectModulesBundle {
   GtkDirectModulesBundle& operator=(const GtkDirectModulesBundle&) = delete;
 
   bool register_all(const NvRuntimeApi* api, NvDirectRegisterWireBridgeFn wire_reg = nullptr) {
-    if (api == nullptr || api->register_host_ops == nullptr) return false;
-    dispatch_gate_->reopen();
-    const NvDirectEventSink sink{nullptr, api->direct_event_emit};
-    linking_.set_event_sink(sink);
-    system_env_.start_watching(sink);
-    desktop_menu_.set_event_sink(sink);
-    app_scene_.set_event_sink(sink);
-    optional_modules_.set_event_sink(sink);
-    const bool ok = register_direct_module_regs(
-        api, wire_reg, clipboard_reg_, filesystem_reg_, secure_store_reg_, linking_reg_,
-        system_env_reg_, haptics_reg_, desktop_menu_reg_, app_scene_reg_, optional_modules_);
-    if (!ok) {
-      unregister_all();
-      return false;
-    }
-    optional_modules_.activate_sinks(sink);
-    return true;
+    return StandardDirectBundleOps::register_all(
+        *this, api, wire_reg, [this] { dispatch_gate_->reopen(); }, []() noexcept {});
   }
 
   void unregister_all() noexcept {
-    dispatch_gate_->close();
-    system_env_.stop_watching();
-    linking_.set_event_sink({nullptr, nullptr});
-    desktop_menu_.set_event_sink({nullptr, nullptr});
-    app_scene_.set_event_sink({nullptr, nullptr});
-    optional_modules_.set_event_sink({nullptr, nullptr});
-    unregister_direct_module_regs(
-        optional_modules_, app_scene_reg_, desktop_menu_reg_, haptics_reg_, system_env_reg_,
-        linking_reg_, secure_store_reg_, filesystem_reg_, clipboard_reg_);
+    StandardDirectBundleOps::unregister_all(*this, [this]() noexcept { dispatch_gate_->close(); });
   }
 
   void set_application(GtkApplication* app) noexcept {
@@ -138,6 +115,7 @@ class GtkDirectModulesBundle {
   }
 
  private:
+  friend struct StandardDirectBundleOps;
   std::shared_ptr<UiDispatchGate> dispatch_gate_;
   ClipboardHost clipboard_;
   FilesystemHost filesystem_;

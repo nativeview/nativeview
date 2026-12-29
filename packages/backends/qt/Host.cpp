@@ -361,15 +361,11 @@ void QtHost::update_live_paint_timer() {
 // --- Input -------------------------------------------------------------------------------------
 
 bool QtHost::dispatch(const NvEvent& ev) {
-  if (syncing_) return false;
-  const auto alive = alive_;  // the event sink may destroy this host during the dispatch
-  const bool changed = session_->dispatch(ev);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return changed;
+  return host::HostDispatchAccess::dispatch_event(*this, ev);
 }
 
 bool QtHost::dispatch(NvEventBatch batch) {
-  return dispatch_synced([&](host::HostSession& s) { return s.dispatch(batch); });
+  return host::HostDispatchAccess::run_synced(*this, [&](host::HostSession& s) { return s.dispatch(batch); });
 }
 
 bool QtHost::simulate_press(uint32_t node_id, float x, float y) {
@@ -377,16 +373,12 @@ bool QtHost::simulate_press(uint32_t node_id, float x, float y) {
 }
 
 bool QtHost::dispatch_custom(uint32_t node_id, std::string_view name, std::span<const uint8_t> data, uint32_t flags) {
-  if (syncing_ || node_id == 0u || name.empty()) return false;
-  const auto alive = alive_;
-  const bool changed = session_->dispatch_custom(node_id, name, data, flags);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return changed;
+  return host::HostDispatchAccess::dispatch_custom(*this, node_id, name, data, flags);
 }
 
 bool QtHost::dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id,
                                        std::string_view text, uint32_t flags, std::array<uint32_t, 6> words) {
-  return dispatch_synced([&](host::HostSession& s) { return s.dispatch_table_event_text(table, node_id, event_id, text, flags, words); });
+  return host::HostDispatchAccess::dispatch_table_event_text(*this, table, node_id, event_id, text, flags, words);
 }
 
 bool QtHost::dispatch_focus(uint32_t node_id, bool focused) {
@@ -395,9 +387,7 @@ bool QtHost::dispatch_focus(uint32_t node_id, bool focused) {
 
 bool QtHost::dispatch_key_ex(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
                              uint32_t flags, uint32_t key_code, uint32_t* out_disposition) {
-  return dispatch_synced([&](host::HostSession& s) {
-    return s.dispatch_key_ex(node_id, kind, key, code, flags, key_code, out_disposition);
-  });
+  return host::HostDispatchAccess::dispatch_key_ex(*this, node_id, kind, key, code, flags, key_code, out_disposition);
 }
 
 bool QtHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
@@ -408,37 +398,34 @@ bool QtHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string
 bool QtHost::dispatch_paste_ex(uint32_t node_id, std::optional<std::string_view> text,
                                std::optional<std::string_view> html, std::span<const host::PasteFileSpan> files,
                                bool truncated, uint32_t flags, uint32_t* out_disposition) {
-  return dispatch_synced([&](host::HostSession& s) {
-    return s.dispatch_paste_ex(node_id, text, html, files, truncated, flags, out_disposition);
-  });
+  return host::HostDispatchAccess::dispatch_paste_ex(
+      *this, node_id, text, html, files, truncated, flags, out_disposition, false);
 }
 
 bool QtHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width,
                              float content_height) {
-  if (node_id == 0u || !std::isfinite(offset_x) || !std::isfinite(offset_y)) return false;
-  if (syncing_) {
-    pending_scrolls_.push(host::PendingScroll{node_id, offset_x, offset_y, content_width, content_height});
-    return true;
-  }
-  (void)set_scroll_offset(node_id, offset_x, offset_y);
-  return dispatch(session_->events().scroll(node_id, offset_x, offset_y, content_width, content_height));
+  return host::HostDispatchAccess::dispatch_scroll(*this, node_id, offset_x, offset_y, content_width, content_height);
 }
 
 uint32_t QtHost::dispatch_pointer_raw(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
                                       uint8_t pointer_type, uint8_t button, uint16_t buttons, uint64_t timestamp_us) {
-  return dispatch_synced([&](host::HostSession& s) { return s.dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, nullptr, timestamp_us); });
+  return host::HostDispatchAccess::run_synced(*this, [&](host::HostSession& s) {
+    return s.dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, nullptr, timestamp_us);
+  });
 }
 
 uint32_t QtHost::dispatch_pointer_scrub(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
                                         uint8_t pointer_type, uint32_t node) {
-  return dispatch_synced([&](host::HostSession& s) { return s.dispatch_pointer_scrub(kind, x, y, pointer_id, pointer_type, node); });
+  return host::HostDispatchAccess::run_synced(*this, [&](host::HostSession& s) {
+    return s.dispatch_pointer_scrub(kind, x, y, pointer_id, pointer_type, node);
+  });
 }
 
 bool QtHost::dispatch_wheel(uint32_t node_id, float dx, float dy, uint32_t flags, uint64_t timestamp_us) {
-  if (syncing_ || node_id == 0u) return false;
-  const auto alive = alive_;
-  const uint32_t outcome = session_->dispatch_wheel(node_id, dx, dy, flags, timestamp_us);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
+  if (node_id == 0u) return false;
+  const uint32_t outcome = host::HostDispatchAccess::run_synced(*this, [&](host::HostSession& s) {
+    return s.dispatch_wheel(node_id, dx, dy, flags, timestamp_us);
+  });
   return (outcome & NV_POINTER_OUTCOME_CONSUMED) != 0u;
 }
 
@@ -449,28 +436,8 @@ bool QtHost::dispatch_pointer(uint32_t node_id, NvInteractionEvent kind, float x
 bool QtHost::dispatch_external_drag(uint32_t node_id, NvDragDropEvent kind, float x, float y, uint32_t session_id,
                                     uint8_t drop_effect, std::span<const std::string> file_paths,
                                     std::string_view text) {
-  if (syncing_ || node_id == 0u) return false;
-  const uint64_t ts = host::EventFactory::now_us();
-  const auto alive = alive_;
-  bool ok = false;
-  if (host::drag_event_forbids_payload_bytes(kind) || (file_paths.empty() && text.empty())) {
-    const uint32_t count =
-        !file_paths.empty()
-            ? static_cast<uint32_t>(std::min<size_t>(file_paths.size(), size_t{NV_DRAG_MAX_FILES}))
-            : (!text.empty() ? 1u : 0u);
-    const NvEvent ev =
-        host::make_external_drag_event(config_.surface_id, node_id, ts, kind, x, y, session_id, drop_effect, count);
-    ok = session_->dispatch_ok(ev);
-  } else {
-    host::OwnedEvents evs;
-    if (!host::push_external_drag_event(evs, config_.surface_id, node_id, ts, kind, x, y, session_id, drop_effect,
-                                        file_paths, text)) {
-      return false;
-    }
-    ok = session_->dispatch_ok(evs.batch());
-  }
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return ok;
+  return host::HostDispatchAccess::dispatch_external_drag(
+      *this, node_id, kind, x, y, session_id, drop_effect, file_paths, text);
 }
 
 bool QtHost::activate(uint32_t node_id, bool wants_press, float x, float y) {
@@ -485,22 +452,16 @@ std::optional<QPointF> QtHost::scroll_by(uint32_t node_id, float dx, float dy) {
 }
 
 std::optional<QPointF> QtHost::set_scroll_offset(uint32_t node_id, float x, float y) {
-  const std::optional<QPointF> current = scroll_by(node_id, 0.0f, 0.0f);
-  if (!current) return std::nullopt;
-  return scroll_by(node_id, x - static_cast<float>(current->x()), y - static_cast<float>(current->y()));
+  float ox = 0.0f;
+  float oy = 0.0f;
+  if (session_->runtime().scroll_to(node_id, x, y, &ox, &oy) != NV_RUNTIME_OK) return std::nullopt;
+  return QPointF(ox, oy);
 }
 
 // --- Surface -----------------------------------------------------------------------------------
 
 void QtHost::set_surface_size(float width, float height, float scale_factor) {
-  if (!std::isfinite(width) || !std::isfinite(height) || width <= 0.0f || height <= 0.0f) return;
-  const float scale = positive_or(scale_factor, config_.scale_factor);
-  if (width == config_.width && height == config_.height && scale == config_.scale_factor) return;
-  config_.width = width;
-  config_.height = height;
-  config_.scale_factor = scale;
-  (void)session_->runtime().set_viewport(width, height, scale);
-  (void)pump();
+  (void)host::update_surface_viewport(config_, *session_, width, height, scale_factor, [this] { return pump(); }, true);
 }
 
 void QtHost::set_surface_id(uint32_t surface_id) {

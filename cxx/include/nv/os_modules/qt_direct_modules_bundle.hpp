@@ -106,43 +106,16 @@ class QtDirectModulesBundle {
   QtDirectModulesBundle& operator=(const QtDirectModulesBundle&) = delete;
 
   bool register_all(const NvRuntimeApi* api, NvDirectRegisterWireBridgeFn wire_reg = nullptr) {
-    if (api == nullptr || api->register_host_ops == nullptr) return false;
-    dispatch_gate_->reopen();
-    const NvDirectEventSink sink{nullptr, api->direct_event_emit};
-    linking_.set_event_sink(sink);
-    file_open_bridge_.install();
-    system_env_.start_watching(sink);
-    desktop_menu_.set_event_sink(sink);
-    app_scene_.set_event_sink(sink);
-    optional_modules_.set_event_sink(sink);
-#if defined(_WIN32)
-    win_accel_filter_.install();
-#endif
-    const bool ok = register_direct_module_regs(
-        api, wire_reg, clipboard_reg_, filesystem_reg_, secure_store_reg_, linking_reg_,
-        system_env_reg_, haptics_reg_, desktop_menu_reg_, app_scene_reg_, optional_modules_);
-    if (!ok) {
-      unregister_all();
-      return false;
-    }
-    optional_modules_.activate_sinks(sink);
-    return true;
+    return StandardDirectBundleOps::register_all(
+        *this, api, wire_reg, [this] { dispatch_gate_->reopen(); },
+        [this] { install_platform_hooks(); });
   }
 
   void unregister_all() noexcept {
-    dispatch_gate_->close();
-#if defined(_WIN32)
-    win_accel_filter_.remove();
-#endif
-    system_env_.stop_watching();
-    file_open_bridge_.remove();
-    linking_.set_event_sink({nullptr, nullptr});
-    desktop_menu_.set_event_sink({nullptr, nullptr});
-    app_scene_.set_event_sink({nullptr, nullptr});
-    optional_modules_.set_event_sink({nullptr, nullptr});
-    unregister_direct_module_regs(
-        optional_modules_, app_scene_reg_, desktop_menu_reg_, haptics_reg_, system_env_reg_,
-        linking_reg_, secure_store_reg_, filesystem_reg_, clipboard_reg_);
+    StandardDirectBundleOps::unregister_all(*this, [this]() noexcept {
+      dispatch_gate_->close();
+      remove_platform_hooks();
+    });
   }
 
   void attach_menu_window(uint32_t sid, QWidget* w, QMenuBar* bar = nullptr) noexcept {
@@ -214,6 +187,22 @@ class QtDirectModulesBundle {
   }
 
  private:
+  friend struct StandardDirectBundleOps;
+
+  void install_platform_hooks() noexcept {
+    file_open_bridge_.install();
+#if defined(_WIN32)
+    win_accel_filter_.install();
+#endif
+  }
+
+  void remove_platform_hooks() noexcept {
+#if defined(_WIN32)
+    win_accel_filter_.remove();
+#endif
+    file_open_bridge_.remove();
+  }
+
   std::shared_ptr<UiDispatchGate> dispatch_gate_{std::make_shared<UiDispatchGate>()};
   ClipboardHost clipboard_;
   FilesystemHost filesystem_;

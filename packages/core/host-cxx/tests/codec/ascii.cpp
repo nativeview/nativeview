@@ -71,11 +71,44 @@ void test_locale_independence() {
   std::setlocale(LC_ALL, "C");
 }
 
+void test_join_path_with_sep() {
+  // POSIX (`sep == '/'`): literal trailing `\` preserved, roots preserved, no double `/`.
+  CHECK(join_path_with_sep("/home/user", "app", '/') == "/home/user/app");
+  CHECK(join_path_with_sep("/home/user///", "app", '/') == "/home/user/app");
+  CHECK(join_path_with_sep("/home/user/", "/app", '/') == "/home/user/app");
+  CHECK(join_path_with_sep("/home/user\\", "app", '/') == "/home/user\\/app");
+  CHECK(join_path_with_sep("/", "app", '/') == "/app");
+  CHECK(join_path_with_sep("/", "/app", '/') == "/app");
+  CHECK(join_path_with_sep("///", "///app", '/') == "/app");
+  CHECK(join_path_with_sep("/home/user", "", '/') == "/home/user");
+  CHECK(join_path_with_sep("/home/user", "///", '/') == "/home/user");
+  CHECK(join_path_with_sep("", "app", '/') == "app");
+  CHECK(join_path_with_sep("", "/app", '/') == "/app");
+  CHECK(join_path_with_sep("", "", '/') == "");
+  // Windows (`sep == '\\'`): drive roots and UNC roots preserved, both `/` and `\` treated as seps.
+  CHECK(join_path_with_sep("C:\\Users\\Alice\\", "App", '\\') == "C:\\Users\\Alice\\App");
+  CHECK(join_path_with_sep("C:\\Users\\Alice\\\\", "\\App", '\\') == "C:\\Users\\Alice\\App");
+  CHECK(join_path_with_sep("C:\\Users\\Alice/", "/App", '\\') == "C:\\Users\\Alice\\App");
+  CHECK(join_path_with_sep("C:\\", "App", '\\') == "C:\\App");
+  CHECK(join_path_with_sep("C:\\", "\\App", '\\') == "C:\\App");
+  CHECK(join_path_with_sep("C:\\\\\\", "App", '\\') == "C:\\App");
+  CHECK(join_path_with_sep("C:/", "App", '\\') == "C:/App");
+  CHECK(join_path_with_sep("C:/", "/App", '\\') == "C:/App");
+  CHECK(join_path_with_sep("\\\\", "server", '\\') == "\\\\server");
+  CHECK(join_path_with_sep("\\\\", "\\server", '\\') == "\\\\server");
+  CHECK(join_path_with_sep("\\\\\\", "server", '\\') == "\\\\server");
+  CHECK(join_path_with_sep("\\\\server\\share\\", "App", '\\') == "\\\\server\\share\\App");
+  CHECK(join_path_with_sep("C:\\", "", '\\') == "C:\\");
+  CHECK(join_path_with_sep("", "App", '\\') == "App");
+  CHECK(join_path_with_sep("", "\\App", '\\') == "\\App");
+}
+
 }  // namespace
 
 int main() {
   test_case_folding_and_splitting();
   test_locale_independence();
+  test_join_path_with_sep();
   if (g_failures != 0) {
     fprintf(stderr, "nv_host_ascii_test: %d failure(s)\n", g_failures);
     return 1;

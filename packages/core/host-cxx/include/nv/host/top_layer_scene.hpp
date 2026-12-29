@@ -9,7 +9,10 @@
 // (`HostSession::press_top_layer` does both for hosts on a `HostSession`.)
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <memory>
+#include <utility>
 
 #include "bound_table.hpp"
 #include "owned_events.hpp"
@@ -96,6 +99,22 @@ void settle_overlay_focus(const RuntimeSession& runtime, OverlayFocusRestore& re
       if (const uint32_t now = focused(); now != 0u && !in_active_layer(runtime, now)) (void)focus(0u);
       return;
   }
+}
+
+/// Re-entrancy- and lifetime-guarded wrapper over `settle_overlay_focus`: settles once at the
+/// outermost sync and stops touching `settling` if a focus callback destroys the host.
+template <class Focused, class Focus, class Trap>
+void settle_guarded_overlay_focus(bool& settling, std::shared_ptr<std::atomic<bool>> alive,
+                                  const RuntimeSession& runtime, OverlayFocusRestore& restore,
+                                  Focused&& focused, Focus&& focus, Trap&& trap) {
+  if (settling) return;
+  settling = true;
+  const auto live = [&alive] { return !alive || alive->load(std::memory_order_acquire); };
+  settle_overlay_focus(
+      runtime, restore, std::forward<Focused>(focused),
+      [&](uint32_t node) { (void)focus(node); return live(); },
+      [&] { (void)trap(); return live(); });
+  if (live()) settling = false;
 }
 
 }  // namespace nv::host

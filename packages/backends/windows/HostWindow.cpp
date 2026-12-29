@@ -115,14 +115,7 @@ class NvWinDropTarget final : public IDropTarget {
     return next;
   }
   HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override {
-    if (host_ == nullptr || hwnd_ == nullptr || effect == nullptr) return E_UNEXPECTED;
-    const DWORD allowed = *effect;
-    std::vector<std::string> files;
-    std::string text;
-    extract_data_object(data, files, text);
-    const auto [x, y] = to_dips(pt);
-    *effect = clamp_ole_effect(host_->external_drag_enter(x, y, files, text), allowed);
-    return S_OK;
+    return dispatch_payload(data, pt, effect, false);
   }
   HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL pt, DWORD* effect) override {
     if (host_ == nullptr || hwnd_ == nullptr || effect == nullptr) return E_UNEXPECTED;
@@ -136,17 +129,22 @@ class NvWinDropTarget final : public IDropTarget {
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override {
+    return dispatch_payload(data, pt, effect, true);
+  }
+
+ private:
+  HRESULT dispatch_payload(IDataObject* data, POINTL pt, DWORD* effect, bool is_drop) {
     if (host_ == nullptr || hwnd_ == nullptr || effect == nullptr) return E_UNEXPECTED;
     const DWORD allowed = *effect;
     std::vector<std::string> files;
     std::string text;
     extract_data_object(data, files, text);
     const auto [x, y] = to_dips(pt);
-    *effect = clamp_ole_effect(host_->external_drop(x, y, files, text), allowed);
+    const uint8_t wanted =
+        is_drop ? host_->external_drop(x, y, files, text) : host_->external_drag_enter(x, y, files, text);
+    *effect = clamp_ole_effect(wanted, allowed);
     return S_OK;
   }
-
- private:
   std::pair<float, float> to_dips(POINTL pt) const noexcept {
     POINT client{pt.x, pt.y};
     ::ScreenToClient(hwnd_, &client);

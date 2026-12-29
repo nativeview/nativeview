@@ -167,6 +167,24 @@ void test_skew_2d_3d_and_singularity_clamping() {
   CHECK(m3.unproject_2d(px, py, ux, uy) && near(ux, 30) && near(uy, 40));
 }
 
+void test_mat4_axis_rotations() {
+  using nv::host::Mat4;
+  // 90-degree rotations match column-major right-handed basis vectors.
+  const Mat4 rx = Mat4::rotate_x(90.0f);
+  CHECK(near(rx.m[0], 1) && near(rx.m[5], 0) && near(rx.m[6], 1) && near(rx.m[9], -1) && near(rx.m[10], 0));
+  const Mat4 ry = Mat4::rotate_y(90.0f);
+  CHECK(near(ry.m[0], 0) && near(ry.m[2], -1) && near(ry.m[5], 1) && near(ry.m[8], 1) && near(ry.m[10], 0));
+  const Mat4 rz = Mat4::rotate_z(90.0f);
+  CHECK(near(rz.m[0], 0) && near(rz.m[1], 1) && near(rz.m[4], -1) && near(rz.m[5], 0) && near(rz.m[10], 1));
+  // Composing opposite angles recovers identity.
+  for (const Mat4 prod : {Mat4::rotate_x(37.0f) * Mat4::rotate_x(-37.0f),
+                          Mat4::rotate_y(-23.0f) * Mat4::rotate_y(23.0f),
+                          Mat4::rotate_z(115.0f) * Mat4::rotate_z(-115.0f)}) {
+    const Mat4 id = Mat4::identity();
+    for (size_t i = 0; i < 16; ++i) CHECK(near(prod.m[i], id.m[i]));
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -179,6 +197,7 @@ int main() {
   test_inverse_map();
   test_3d_projection_unprojection_and_backface();
   test_skew_2d_3d_and_singularity_clamping();
+  test_mat4_axis_rotations();
   if (g_failures != 0) {
     fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

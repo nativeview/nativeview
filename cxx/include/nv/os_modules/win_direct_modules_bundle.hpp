@@ -24,33 +24,11 @@ class WinDirectModulesBundle {
   WinDirectModulesBundle& operator=(const WinDirectModulesBundle&) = delete;
 
   bool register_all(const NvRuntimeApi* api, NvDirectRegisterWireBridgeFn wire_reg = nullptr) {
-    if (api == nullptr || api->register_host_ops == nullptr) return false;
-    const NvDirectEventSink sink{nullptr, api->direct_event_emit};
-    linking_.set_event_sink(sink);
-    system_env_.start_watching(sink);
-    desktop_menu_.set_event_sink(sink);
-    app_scene_.set_event_sink(sink);
-    optional_modules_.set_event_sink(sink);
-    const bool ok = register_direct_module_regs(
-        api, wire_reg, clipboard_reg_, filesystem_reg_, secure_store_reg_, linking_reg_,
-        system_env_reg_, haptics_reg_, desktop_menu_reg_, app_scene_reg_, optional_modules_);
-    if (!ok) {
-      unregister_all();
-      return false;
-    }
-    optional_modules_.activate_sinks(sink);
-    return true;
+    return StandardDirectBundleOps::register_all(*this, api, wire_reg, []() noexcept {}, []() noexcept {});
   }
 
   void unregister_all() noexcept {
-    system_env_.stop_watching();
-    linking_.set_event_sink({nullptr, nullptr});
-    desktop_menu_.set_event_sink({nullptr, nullptr});
-    app_scene_.set_event_sink({nullptr, nullptr});
-    optional_modules_.set_event_sink({nullptr, nullptr});
-    unregister_direct_module_regs(
-        optional_modules_, app_scene_reg_, desktop_menu_reg_, haptics_reg_, system_env_reg_,
-        linking_reg_, secure_store_reg_, filesystem_reg_, clipboard_reg_);
+    StandardDirectBundleOps::unregister_all(*this, []() noexcept {});
   }
 
   void set_owner_hwnd(void* hwnd) noexcept {
@@ -74,6 +52,7 @@ class WinDirectModulesBundle {
   }
 
  private:
+  friend struct StandardDirectBundleOps;
   clipboard_win::WinClipboardHost clipboard_;
   filesystem_win::WinFilesystemHost filesystem_;
   secure_store_win::WinSecureStoreHost secure_store_;
