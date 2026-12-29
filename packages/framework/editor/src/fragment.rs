@@ -61,11 +61,11 @@ impl Editor {
             settled(block, &range)?;
             let mut text = RichText::new(&block.text(doc)[range.clone()]);
             for &(kind, is_origin) in self.schema().marks() {
-                let marks = block.marks_in(doc, range.clone(), |text, bytes| {
+                let marks = block.marks_in(doc, range.clone(), |text, bytes, extra| {
                     if is_origin {
                         return text.marks_on_own_text(kind.id, bytes);
                     }
-                    let mut marks = text.mark_spans_in(bytes);
+                    let mut marks = text.mark_spans_with_extra(bytes, extra);
                     marks.retain(|mark| mark.kind == kind.id);
                     marks
                 });
@@ -187,7 +187,11 @@ fn dress(
     let block = tx.structure.blocks[find(tx, segment)?].clone();
     if block.kind != from.kind {
         let kind = from.kind.clone();
-        tx.push(Change::Kind { segment, kind })?;
+        tx.push(Change::Kind {
+            segment,
+            kind,
+            was: None,
+        })?;
     }
     let names = block.attributes.keys().chain(from.attributes.keys());
     let mut names: Vec<u16> = names.copied().collect();

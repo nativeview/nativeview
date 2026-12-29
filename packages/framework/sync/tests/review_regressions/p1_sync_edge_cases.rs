@@ -497,7 +497,7 @@ fn handle_offer_rolls_back_doc_atomically_on_mid_offer_apply_error() {
         room_id,
         SyncBody::Offer(
             NvCrdtDelta::new(peer_b, VersionVector::new(), vec![r_ok.clone(), r_bad])
-                .with_units(vec![Unit { ids: IdSpan::new(r_ok.op_ids().id, 2) }]),
+                .with_units(vec![Unit::new(IdSpan::new(r_ok.op_ids().id, 2))]),
         ),
     )
     .with_proofs(vec![p_ok, p_bad]);

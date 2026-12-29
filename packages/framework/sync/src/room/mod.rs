@@ -354,6 +354,9 @@ impl<P: RoomPolicy> Room<P> {
             SyncBody::Offer(delta) => {
                 self.handle_offer(session_id, delta, frame.proofs, now_ms, applied_out)
             }
+            SyncBody::RequestText { key, spans } => {
+                self.handle_request_text(session_id, key, spans)
+            }
             // Only the room says these.
             SyncBody::SyncAck { .. }
             | SyncBody::JoinAck { .. }

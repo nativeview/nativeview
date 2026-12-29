@@ -50,15 +50,57 @@ impl SyncDoc {
     /// skips them, and a list of suggestions shows them as declined.
     #[inline]
     pub fn stand(&self, key: StateKey, op: OpId) -> Stand {
-        if self.says.is_empty() {
+        if !self.says.has_says() {
             return Stand::Unsaid;
         }
         self.says.stand(self.slot_name(key), op)
     }
 
+    /// Whether `op` belongs to a proposed unit (no effect until a statement says `On`).
+    #[inline]
+    pub fn is_proposed(&self, op: OpId) -> bool {
+        self.says.is_proposed(op)
+    }
+
+    /// Whether the entry or formatting `op` in `key` is currently in effect, accounting for
+    /// proposed units.
+    #[inline]
+    pub fn is_on(&self, key: StateKey, op: OpId) -> bool {
+        if self.says.is_empty() {
+            return true;
+        }
+        self.says.is_on(self.slot_name(key), op)
+    }
+
+    /// Deleted (or visible) text records for `spans` in `key`, used by a room to answer a permitted
+    /// [`crate::SyncClient::request_text`], bounded to `max_bytes` of estimated wire payload.
+    pub(crate) fn hidden_text(
+        &self,
+        key: StateKey,
+        spans: &[IdSpan],
+        max_bytes: usize,
+    ) -> Result<Vec<CrdtRecord>, SyncError> {
+        let Some(text) = self.read_text(key) else {
+            return Ok(Vec::new());
+        };
+        let slot = self.slot_name(key);
+        let mut ops = Vec::new();
+        let mut used_bytes = 0usize;
+        for &span in spans {
+            if !text.hidden_text_bounded(span, max_bytes, &mut used_bytes, &mut ops) {
+                return Err(SyncError::PayloadTooLarge {
+                    kind: "hidden_text",
+                    len: used_bytes,
+                    max: max_bytes,
+                });
+            }
+        }
+        Ok(ops.into_iter().map(|op| text_record(slot, op)).collect())
+    }
+
     /// Operation ids of the currently standing [`Say`] statements about `(key, op)`.
     pub fn standing_says(&self, key: StateKey, op: OpId) -> Vec<OpId> {
-        if self.says.is_empty() {
+        if !self.says.has_says() {
             return Vec::new();
         }
         self.says

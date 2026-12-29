@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use nativeview_crdt::CrdtValue;
-use nativeview_editor::{Change, Edge, Entry, Id, Ids, SegmentId, Stretch, Suggested};
+use nativeview_editor::{Change, Edge, Entry, Id, Ids, SegmentId, Stretch};
 use nativeview_sync::{CborSync, SyncValue};
 
 use super::harness::{DOC, Desk};
@@ -15,39 +15,46 @@ fn send(desk: &mut Desk, entry: Entry) {
     desk.sync();
 }
 
-fn replace(text: u64, spans: &[(u64, u32)]) -> Change {
+fn choose_entry(spans: &[(u64, u32)]) -> Change {
     let ids = |&(seq, len): &(u64, u32)| Ids {
         first: Id { peer: 1, seq },
         len,
     };
-    Change::Replace {
-        stretches: vec![Stretch {
-            text,
-            from: Edge::Segment(SegmentId::start(text)),
-            to: Edge::End,
-            chars: spans.iter().map(ids).collect(),
-        }],
-        deletes: Vec::new(),
+    Change::Choose {
+        place: Id { peer: 1, seq: 1 },
+        version: Some(Id { peer: 1, seq: 1 }),
+        seen: spans.iter().map(ids).collect(),
     }
 }
 
-/// How long a passage claims to be costs nothing. An entry can claim billions; this many are enough to
-/// notice, without filling the memory when it goes wrong.
+/// P14: How long a passage or choice span claims to be costs nothing. An entry can claim billions;
+/// reading it stays instant.
 #[test]
 fn a_passage_that_claims_millions_of_characters_is_read_at_once() {
     let mut desk = Desk::with(2, &["one", "two"]);
     let text = desk.id(0, "one").text;
-    for suggested in [
-        Some(Suggested {
-            first: None,
-            part: 0,
-        }),
-        None,
-    ] {
-        let change = replace(text, &[(1, 20_000_000)]);
-        let entry = Entry { change, suggested };
-        send(&mut desk, entry);
-    }
+    let replace = Change::Replace {
+        stretches: vec![Stretch {
+            text,
+            from: Edge::Segment(SegmentId::start(text)),
+            to: Edge::End,
+        }],
+        seen_marks: Vec::new(),
+    };
+    send(
+        &mut desk,
+        Entry {
+            change: replace,
+            group: None,
+        },
+    );
+    send(
+        &mut desk,
+        Entry {
+            change: choose_entry(&[(1, 2_000_000_000)]),
+            group: None,
+        },
+    );
     let start = Instant::now();
     desk.check();
     assert!(
@@ -62,11 +69,11 @@ fn an_entry_that_makes_no_sense_is_not_read() {
     let value = |change| {
         let entry = Entry {
             change,
-            suggested: None,
+            group: None,
         };
         CborSync(entry).to_crdt_value().expect("value")
     };
-    let read = |spans: &[(u64, u32)]| Entry::from_value(&value(replace(7, spans)));
+    let read = |spans: &[(u64, u32)]| Entry::from_value(&value(choose_entry(spans)));
     assert!(read(&[(1, 5), (9, 1)]).is_some());
     for spans in [
         &[(0, 1)][..],

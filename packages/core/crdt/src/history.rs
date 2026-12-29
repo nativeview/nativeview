@@ -159,7 +159,8 @@ impl Step {
         self.inserted.is_empty() && self.made.is_empty() && !self.has_said()
     }
 
-    fn append(&mut self, next: Self) {
+    /// Combines another step's operations into this step so both undo and redo together.
+    pub fn append(&mut self, next: Self) {
         for (slot, ops) in next.inserted {
             add_ops(&mut self.inserted, slot, ops);
         }
@@ -219,7 +220,15 @@ impl Step {
 
     fn redo<T: UndoTarget>(&mut self, doc: &mut T, by: &mut Vec<IdSpan>) -> Result<(), T::Error> {
         self.turn(Side::Done, doc, by)?;
-        let mut goals = vec![(true, about(&self.made)), (false, about(&self.removed))];
+        // Proposed operations stay inactive when redone (returning to `Open` via `turn` above);
+        // only non-proposed operations need a `Say(On)` if somebody turned them off since.
+        let non_proposed: Vec<(Slot, IdSpan)> = self
+            .made
+            .iter()
+            .copied()
+            .filter(|(_, ops)| !doc.says().is_proposed(ops.id))
+            .collect();
+        let mut goals = vec![(true, about(&non_proposed)), (false, about(&self.removed))];
         for (say, reason) in &self.said {
             if *reason == Reason::Edit
                 && let Some(say) = doc.says().get(*say)
@@ -335,6 +344,28 @@ impl History {
         });
         self.next += 1;
         self.open = true;
+    }
+
+    /// Records a single [`CrdtRecord`] without allocating a temporary [`Step`] when joining onto
+    /// the current open typing step.
+    pub fn record_op(&mut self, record: &CrdtRecord, join: bool) {
+        if join
+            && self.open
+            && let Some(last) = self.undo.last_mut()
+        {
+            for past in self.redo.drain(..) {
+                if self.left.len() == MAX_STEPS {
+                    self.left.pop_front();
+                }
+                self.left.push_back(past);
+            }
+            self.redo_from = self.next;
+            last.step.add(record);
+            return;
+        }
+        let mut step = Step::default();
+        step.add(record);
+        self.record(step, join);
     }
 
     /// Returns `true` when there is something to undo.

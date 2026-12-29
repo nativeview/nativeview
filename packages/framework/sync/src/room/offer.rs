@@ -87,14 +87,16 @@ impl<P: RoomPolicy> Room<P> {
                                 accepted.push(placeholder);
                             }
                         }
+                        if let Some(unit) = group.unit {
+                            self.doc.add_unit(unit);
+                            units.push(unit);
+                        }
                         for part in &parts {
                             self.doc.apply_record_data(part, now_ms)?;
                             self.doc.observe_ops(part.op_ids());
                         }
                         if let Some(unit) = group.unit {
-                            self.doc.units.insert(unit);
                             self.doc.observe_ops(unit.ids);
-                            units.push(unit);
                         }
                         accepted.extend(parts);
                     }

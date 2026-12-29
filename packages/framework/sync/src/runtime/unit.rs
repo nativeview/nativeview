@@ -40,7 +40,7 @@ impl InProcessRoom {
         let ids = IdSpan::new(OpId::new(self.doc.local_peer(), first), len);
         if is_ok {
             if self.host_records.len() - at > 1 {
-                self.doc.units.insert(Unit { ids });
+                self.doc.add_unit(Unit::new(ids));
             }
             return;
         }

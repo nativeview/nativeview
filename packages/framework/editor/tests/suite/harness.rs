@@ -148,11 +148,20 @@ impl<P: RoomPolicy> Desk<P> {
         self.sync();
     }
 
-    /// Everybody sees the same blocks, and every segment is in one place.
+    /// Everybody sees the same blocks, every segment is in one place, and cached incremental
+    /// structures match cold `Structure::read`.
     pub fn check(&self) {
         let first = self.structure(0);
         for who in 0..self.people.len() {
             let structure = self.structure(who);
+            let cold = Structure::read(self.client(who).doc(), DOC);
+            assert_eq!(structure.blocks, cold.blocks, "peer {who} cache vs cold blocks");
+            assert_eq!(structure.removed, cold.removed, "peer {who} cache vs cold removed");
+            assert_eq!(structure.replaced, cold.replaced, "peer {who} cache vs cold replaced");
+            assert_eq!(
+                structure.suggestions, cold.suggestions,
+                "peer {who} cache vs cold suggestions"
+            );
             assert_eq!(structure.blocks, first.blocks);
             assert_eq!(structure.removed, first.removed);
             assert_eq!(structure.replaced, first.replaced);

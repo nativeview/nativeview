@@ -120,8 +120,8 @@ pub struct SyncClient {
     /// Epoch whose state this client has. Behind [`Self::room_epoch`] while it still waits for the
     /// state of a room that knows less.
     pub(crate) state_epoch: u32,
-    /// First operation of the unit that is being written.
-    pub(crate) open_unit: Option<u64>,
+    /// First operation of the unit that is being written, and whether it is proposed.
+    pub(crate) open_unit: Option<(u64, bool)>,
 }
 
 /// First pause before joining again.

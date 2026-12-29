@@ -1,11 +1,25 @@
 //! Evaluation of the log: which segment continues which, and where every block stands.
 
-use std::collections::HashMap;
-
 use nativeview_sync::SyncDoc;
 
 use crate::log::{Behind, Change, Effect, Id, Latest, Order, Place, SegmentId};
 use crate::parts::Parts;
+use crate::{FastMap, fast_map_with_capacity};
+
+/// Compressed sparse row (CSR) table of child segments per parent segment (2 flat `Vec`s total).
+pub(crate) struct Children {
+    offsets: Vec<u32>,
+    items: Vec<usize>,
+}
+
+impl Children {
+    #[inline]
+    pub(crate) fn of(&self, segment: usize) -> &[usize] {
+        let start = self.offsets[segment] as usize;
+        let end = self.offsets[segment + 1] as usize;
+        &self.items[start..end]
+    }
+}
 
 /// A place where a block stands or stood. It stays when the block moves away, so what follows it
 /// does not move along.
@@ -20,7 +34,8 @@ pub(crate) struct Builder<'a> {
     doc: &'a SyncDoc,
     pub(crate) parts: Parts,
     slots: Vec<Slot>,
-    slot_by_entry: HashMap<Id, usize>,
+    slot_by_entry: FastMap<Id, usize>,
+    has_through: bool,
     /// First slot of each segment.
     birth: Vec<usize>,
     /// Slot where each segment stands.
@@ -45,10 +60,11 @@ impl<'a> Builder<'a> {
         let mut builder = Self {
             doc,
             parts,
-            slots: Vec::new(),
-            slot_by_entry: HashMap::new(),
-            birth: Vec::new(),
-            current: Vec::new(),
+            slots: Vec::with_capacity(count),
+            slot_by_entry: fast_map_with_capacity(count),
+            has_through: false,
+            birth: Vec::with_capacity(count),
+            current: Vec::with_capacity(count),
             joined: Vec::new(),
             continues: vec![None; count],
         };
@@ -76,6 +92,9 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let slot = self.slots.len();
+            if through.is_some() {
+                self.has_through = true;
+            }
             self.slots.push(Slot {
                 order: *order,
                 segment,
@@ -84,7 +103,7 @@ impl<'a> Builder<'a> {
             });
             self.slot_by_entry.insert(order.1, slot);
             birth[segment].get_or_insert(slot);
-            if effect.is_on {
+            if effect.is_on || effect.open_new {
                 current[segment] = Some(slot);
             }
         }
@@ -148,29 +167,60 @@ impl<'a> Builder<'a> {
     }
 
     /// For every segment, those that continue it. The rest of its own text comes first.
-    pub(crate) fn children(&self) -> Vec<Vec<usize>> {
-        let mut out = vec![Vec::new(); self.parts.all.len()];
+    /// Uses a 2-Vec CSR layout instead of per-segment heap allocations.
+    pub(crate) fn children(&self) -> Children {
+        let n = self.parts.all.len();
+        let mut counts = vec![0u32; n];
+        let mut total = 0usize;
+        for &segment in &self.joined {
+            if let Some(onto) = self.continues[segment] {
+                counts[onto] += 1;
+                total += 1;
+            }
+        }
+        let mut offsets = Vec::with_capacity(n + 1);
+        let mut acc = 0u32;
+        offsets.push(0);
+        for c in &counts {
+            acc += *c;
+            offsets.push(acc);
+        }
+        let mut write = offsets[..n].to_vec();
+        let mut items = vec![0usize; total];
         for own_text in [true, false] {
             for &segment in &self.joined {
                 if let Some(onto) = self.continues[segment]
                     && (self.parts.all[segment].before == Some(onto)) == own_text
                 {
-                    out[onto].push(segment);
+                    let pos = write[onto] as usize;
+                    write[onto] += 1;
+                    items[pos] = segment;
                 }
             }
         }
-        out
+        Children { offsets, items }
     }
 
-    /// Segments of the block that begins with `head`, in order.
-    pub(crate) fn content(&self, head: usize, children: &[Vec<usize>]) -> Vec<usize> {
-        let mut out = Vec::new();
-        let mut open = vec![head];
-        while let Some(segment) = open.pop() {
-            out.push(segment);
-            open.extend(children[segment].iter().rev());
+    /// Appends the segments of the block that begins with `head` into `out` using reusable `stack`.
+    pub(crate) fn content_into(
+        &self,
+        head: usize,
+        children: &Children,
+        out: &mut Vec<usize>,
+        stack: &mut Vec<usize>,
+    ) {
+        out.clear();
+        let direct = children.of(head);
+        if direct.is_empty() {
+            out.push(head);
+            return;
         }
-        out
+        stack.clear();
+        stack.push(head);
+        while let Some(segment) = stack.pop() {
+            out.push(segment);
+            stack.extend(children.of(segment).iter().rev().copied());
+        }
     }
 
     fn is_unmoved_split(&self, segment: usize) -> bool {
@@ -235,7 +285,9 @@ impl<'a> Builder<'a> {
         let Some(&parent) = self.slot_by_entry.get(&place.slot) else {
             return Some(None);
         };
-        if let Some(holding) = self.parts.holding(self.doc, place.behind) {
+        if self.parts.has_separators(place.behind.segment.text)
+            && let Some(holding) = self.parts.holding(self.doc, place.behind)
+        {
             let head = self.head(self.slots[parent].segment);
             let holding = self.head(holding);
             let split = self.split_off(head, holding);
@@ -260,59 +312,95 @@ impl<'a> Builder<'a> {
 
     /// First segments of all blocks in document order.
     pub(crate) fn walk(&self) -> Vec<usize> {
+        const NONE: u32 = u32::MAX;
         let count = self.parts.all.len();
+        let n_slots = self.slots.len();
         let mut roots = Vec::new();
-        let mut followers: Vec<Vec<usize>> = vec![Vec::new(); self.slots.len()];
-        for slot in 0..self.slots.len() {
+        // Flat intrusive linked list per parent slot: 2 flat Vecs instead of n_slots heap Vecs.
+        let mut first_follower = vec![NONE; n_slots];
+        let mut next_follower = vec![NONE; n_slots];
+        for (slot, next) in next_follower.iter_mut().enumerate() {
             match self.parent(slot) {
                 None => roots.push(slot),
-                Some(Some(parent)) => followers[parent].push(slot),
+                Some(Some(parent)) => {
+                    *next = first_follower[parent];
+                    first_follower[parent] = slot as u32;
+                }
                 Some(None) => {}
             }
         }
         // What was put behind a block last stands directly behind it. Slots are popped from the end.
-        for list in followers.iter_mut().chain([&mut roots]) {
-            list.sort_unstable_by_key(|&slot| self.slots[slot].order);
+        if roots.len() > 1 {
+            roots.sort_unstable_by_key(|&slot| self.slots[slot].order);
         }
         let is_head = |s: usize| self.continues[s].is_none() && !self.parts.all[s].dropped;
-        let along: Vec<Vec<usize>> = (0..count)
-            .map(|s| {
-                if is_head(s) {
-                    self.companions(self.current[s])
-                } else {
-                    Vec::new()
-                }
-            })
-            .collect();
-        let mut moves_along = vec![false; count];
-        along.iter().flatten().for_each(|&s| moves_along[s] = true);
+        let (along, moves_along) = if self.has_through {
+            let along: Vec<Vec<usize>> = (0..count)
+                .map(|s| {
+                    if is_head(s) {
+                        self.companions(self.current[s])
+                    } else {
+                        Vec::new()
+                    }
+                })
+                .collect();
+            let mut moves_along = vec![false; count];
+            along.iter().flatten().for_each(|&s| moves_along[s] = true);
+            (along, moves_along)
+        } else {
+            (Vec::new(), Vec::new())
+        };
 
         let mut out = Vec::with_capacity(count);
         let mut done = vec![false; count];
-        let mut emit = |segment: usize, done: &mut Vec<bool>| {
-            for s in [segment].into_iter().chain(along[segment].iter().copied()) {
-                if !core::mem::replace(&mut done[s], true) {
-                    out.push(s);
+        let emit = |segment: usize, done: &mut Vec<bool>, out: &mut Vec<usize>| {
+            if !core::mem::replace(&mut done[segment], true) {
+                out.push(segment);
+            }
+            if let Some(extra) = along.get(segment) {
+                for &s in extra {
+                    if !core::mem::replace(&mut done[s], true) {
+                        out.push(s);
+                    }
                 }
             }
         };
-        let mut seen = vec![false; self.slots.len()];
+        let mut seen = vec![false; n_slots];
         let mut open = roots;
+        let mut tmp_followers: Vec<usize> = Vec::new();
         while let Some(slot) = open.pop() {
             if core::mem::replace(&mut seen[slot], true) {
                 continue;
             }
             let segment = self.slots[slot].segment;
-            if is_head(segment) && self.current[segment] == slot && !moves_along[segment] {
-                emit(segment, &mut done);
+            if is_head(segment)
+                && self.current[segment] == slot
+                && !moves_along.get(segment).copied().unwrap_or(false)
+            {
+                emit(segment, &mut done, &mut out);
             }
-            open.extend(&followers[slot]);
+            let first = first_follower[slot];
+            if first != NONE {
+                let second = next_follower[first as usize];
+                if second == NONE {
+                    open.push(first as usize);
+                } else {
+                    tmp_followers.clear();
+                    let mut cur = first;
+                    while cur != NONE {
+                        tmp_followers.push(cur as usize);
+                        cur = next_follower[cur as usize];
+                    }
+                    tmp_followers.sort_unstable_by_key(|&s| self.slots[s].order);
+                    open.extend(tmp_followers.iter().copied());
+                }
+            }
         }
         // Not reachable: behind a slot whose entry was refused, or in a circle.
         let mut rest: Vec<usize> = (0..count).filter(|&s| is_head(s) && !done[s]).collect();
         rest.sort_unstable_by_key(|&s| (self.slots[self.current[s]].order, s));
         for segment in rest {
-            emit(segment, &mut done);
+            emit(segment, &mut done, &mut out);
         }
         out
     }
@@ -349,11 +437,20 @@ impl<'a> Builder<'a> {
     }
 
     /// The entry that made the slot of every segment that has one.
-    pub(crate) fn standing(&self) -> HashMap<SegmentId, Id> {
-        let parts = self.parts.all.iter().zip(&self.current);
-        parts
-            .map(|(part, &slot)| (part.id, self.slots[slot].order.1))
-            .filter(|(_, entry)| *entry != NO_ENTRY)
-            .collect()
+    pub(crate) fn standing(&self) -> FastMap<SegmentId, Id> {
+        let mut out = fast_map_with_capacity(self.parts.all.len());
+        for (part, &slot) in self.parts.all.iter().zip(&self.current) {
+            let entry = self.slots[slot].order.1;
+            if entry != NO_ENTRY {
+                out.insert(part.id, entry);
+            }
+        }
+        out
+    }
+
+    /// Entry id of the birth slot of `segment`, if any.
+    pub(crate) fn birth_entry(&self, segment: usize) -> Option<Id> {
+        let entry = self.slots.get(*self.birth.get(segment)?)?.order.1;
+        (entry != NO_ENTRY).then_some(entry)
     }
 }

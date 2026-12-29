@@ -32,7 +32,7 @@ fn typed(behind: &'static str, text: &'static str) -> impl Fn(&mut Desk, usize) 
     move |desk, who| type_behind(desk, who, behind, text)
 }
 
-pub fn type_behind(desk: &mut Desk, who: usize, behind: &str, text: &str) {
+pub fn type_behind<P: RoomPolicy>(desk: &mut Desk<P>, who: usize, behind: &str, text: &str) {
     let at = desk.behind(who, behind);
     desk.act(who, |e, c, now| e.insert_text(c, now, at, text, false));
 }
@@ -193,7 +193,7 @@ fn a_change_of_the_passage_meanwhile_is_a_version_of_its_own() {
 }
 
 #[test]
-fn an_insert_at_one_place_by_both_is_no_conflict() {
+fn an_insert_at_one_place_by_both_opens_both_versions() {
     let place = |text: &'static str| {
         move |desk: &mut Desk, who: usize| {
             let at = desk.behind(who, "due");
@@ -216,7 +216,10 @@ fn an_insert_at_one_place_by_both_is_no_conflict() {
         desk.hub.heal(sid);
         desk.sync();
         desk.check();
-        assert_eq!(seen(&desk, 0), ["Payment is due now soon within 14 days."]);
+        assert_eq!(
+            seen(&desk, 0),
+            ["Payment is due{ now| soon} within 14 days."]
+        );
     }
 }
 
@@ -236,8 +239,8 @@ fn a_rewrite_of_an_old_state_does_not_overwrite_what_came_since() {
     );
     // One that knows the current text replaces it.
     desk.act(0, |e, c, now| {
-        let id = open_id(e, c);
-        e.choose(c, now, id, 0)
+        let open = open_passage(e, c);
+        e.choose(c, now, open.id, open.versions[0].id)
     });
     desk.sync();
     let now = seen(&desk, 1).remove(0);
@@ -249,13 +252,20 @@ fn a_rewrite_of_an_old_state_does_not_overwrite_what_came_since() {
     assert_eq!(seen(&desk, 0), ["Payment is due within ten days."]);
 }
 
+pub fn open_passage(
+    e: &nativeview_editor::Editor,
+    c: &nativeview_sync::SyncClient,
+) -> nativeview_editor::OpenPassage {
+    let structure = e.structure(c.doc());
+    let open = structure.blocks.iter().flat_map(|b| &b.open).next();
+    open.expect("an open passage").clone()
+}
+
 pub fn open_id(
     e: &nativeview_editor::Editor,
     c: &nativeview_sync::SyncClient,
 ) -> nativeview_editor::Id {
-    let structure = e.structure(c.doc());
-    let open = structure.blocks.iter().flat_map(|b| &b.open).next();
-    open.expect("an open passage").id
+    open_passage(e, c).id
 }
 
 /// Every version can be chosen, by anybody, undone, and redone.
@@ -292,7 +302,8 @@ fn choosing_a_version_leaves_exactly_that_one() {
                 assert!(complete);
                 let expected = format!("{}{text}{}", &around[..15], &around[15..]);
                 let before = seen(&desk, 2);
-                desk.act(who, |e, c, now| e.choose(c, now, open.id, version));
+                let version_id = open.versions[version].id;
+                desk.act(who, |e, c, now| e.choose(c, now, open.id, version_id));
                 desk.sync();
                 desk.check();
                 assert_eq!(seen(&desk, 0), ["x", &expected], "{before:?}");
@@ -359,17 +370,17 @@ fn undoing_a_rewrite_does_not_lose_what_somebody_typed_into_it() {
     desk.check();
     assert_eq!(
         seen(&desk, 1),
-        ["Payment is due within { working|14} days."]
+        ["Payment is due within {14|30 working} days."]
     );
     redo(&mut desk, 0);
     desk.sync();
     assert_eq!(seen(&desk, 1), ["Payment is due within 30 working days."]);
     undo(&mut desk, 0);
     desk.sync();
-    for (version, expected) in [(1, SENTENCE), (0, "Payment is due within  working days.")] {
+    for (version, expected) in [(1, SENTENCE), (0, "Payment is due within 30 working days.")] {
         desk.act(1, |e, c, now| {
-            let id = open_id(e, c);
-            e.choose(c, now, id, version)
+            let open = open_passage(e, c);
+            e.choose(c, now, open.id, open.versions[version].id)
         });
         desk.sync();
         desk.check();
@@ -509,7 +520,12 @@ fn an_open_passage_is_not_edited_by_accident() {
     );
     let unknown = desk.try_act(0, |e, c, now| {
         let id = open_id(e, c);
-        e.choose(c, now, id, 9)
+        e.choose(
+            c,
+            now,
+            id,
+            Some(nativeview_editor::Id { peer: 99, seq: 99 }),
+        )
     });
     assert_eq!(unknown, Err(EditorError::UnknownPassage));
     let other = desk.act(0, |e, c, now| {

@@ -29,23 +29,28 @@ impl Units {
     }
 
     /// Adds a unit. One that overlaps another of the same author stays out: the first one stands.
-    pub(crate) fn insert(&mut self, unit: Unit) {
+    /// Returns `true` when the unit was newly added.
+    pub(crate) fn insert(&mut self, unit: Unit) -> bool {
         if !self.overlaps(unit.ids) {
             self.0.insert((unit.ids.id.peer.0, unit.ids.id.seq), unit);
+            true
+        } else {
+            false
         }
     }
 
-    /// Drops the units that were refused.
-    pub(crate) fn remove(&mut self, ids: IdSpan) {
+    /// Drops the units that were refused, returning them.
+    pub(crate) fn remove(&mut self, ids: IdSpan) -> Vec<Unit> {
         let end = (ids.id.peer.0, ids.last().seq);
         let refused: Vec<_> = self
             .0
             .range((ids.id.peer.0, ids.id.seq)..=end)
             .map(|(&key, _)| key)
             .collect();
-        for key in refused {
-            self.0.remove(&key);
-        }
+        refused
+            .into_iter()
+            .filter_map(|key| self.0.remove(&key))
+            .collect()
     }
 
     pub(crate) fn clear(&mut self) {
@@ -161,5 +166,21 @@ impl SyncDoc {
     #[inline]
     pub fn unit_of(&self, id: OpId) -> Option<Unit> {
         self.units.of(id)
+    }
+
+    /// Registers `unit` on this document, updating `says` when it is proposed.
+    pub(crate) fn add_unit(&mut self, unit: Unit) {
+        if self.units.insert(unit) && unit.proposed {
+            self.says.propose(unit.ids);
+        }
+    }
+
+    /// Removes units overlapping `ids`, clearing any proposed marks they installed.
+    pub(crate) fn remove_units(&mut self, ids: IdSpan) {
+        for unit in self.units.remove(ids) {
+            if unit.proposed {
+                self.says.unpropose(unit.ids);
+            }
+        }
     }
 }

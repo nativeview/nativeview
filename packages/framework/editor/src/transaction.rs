@@ -4,7 +4,7 @@ use nativeview_crdt::says::About;
 use nativeview_crdt::text::IdSpan;
 use nativeview_sync::{CborSync, StateKey, Step, SyncClient, SyncError, TextCommand};
 
-use crate::log::{Change, Entry, Id, Ids, SegmentId, Suggested, text_of_entry};
+use crate::log::{Change, Entry, Id, Ids, SegmentId, text_of_entry};
 use crate::structure::Structure;
 
 pub(crate) struct Transaction<'a> {
@@ -53,7 +53,7 @@ impl<'a> Transaction<'a> {
         }))
     }
 
-    /// Adds an entry.
+    /// Adds a normal (non-proposed) log entry.
     pub(crate) fn push(&mut self, change: Change) -> Result<Id, SyncError> {
         let slot_of = match &change {
             Change::New { .. } => Some(None),
@@ -72,58 +72,43 @@ impl<'a> Transaction<'a> {
         Ok(id)
     }
 
-    /// Adds an entry that has no effect until somebody accepts it. Undo declines it.
-    pub(crate) fn suggest(&mut self, change: Change, as_part: Suggested) -> Result<Id, SyncError> {
-        self.append(change, Some(as_part))
+    /// Adds an entry belonging to a proposed suggestion unit (`group` links parts of one suggestion).
+    pub(crate) fn push_grouped(
+        &mut self,
+        change: Change,
+        group: Option<Id>,
+    ) -> Result<Id, SyncError> {
+        self.append(change, group)
     }
 
-    fn append(&mut self, change: Change, suggested: Option<Suggested>) -> Result<Id, SyncError> {
-        let entry = CborSync(Entry { change, suggested });
+    fn append(&mut self, change: Change, group: Option<Id>) -> Result<Id, SyncError> {
+        let entry = CborSync(Entry { change, group });
         let id = self.client.rga_push(self.key, &entry)?;
         let slot = self.client.doc().slot_name(self.key);
         self.step.add_entries(slot, IdSpan::new(id, 1));
         Ok(id.into())
     }
 
-    /// Says that entries of the log are not in effect.
-    pub(crate) fn turn_off(&mut self, entries: &[Id]) -> Result<(), SyncError> {
-        self.turn_off_with(entries, Vec::new())
-    }
-
-    /// Says that entries of the log and operations of texts are not in effect, as one statement.
-    pub(crate) fn turn_off_with(
-        &mut self,
-        entries: &[Id],
-        mut about: Vec<About>,
-    ) -> Result<(), SyncError> {
-        about.push(About {
-            slot: self.client.doc().slot_name(self.key),
-            ops: entries
-                .iter()
-                .map(|&id| IdSpan::new(id.into(), 1))
-                .collect(),
-            chars: Vec::new(),
-        });
-        let said = self.client.say(false, about, self.now_ms)?;
+    /// Emits a `Say` statement answering all currently known statements about `about`.
+    pub(crate) fn say(&mut self, on: bool, about: Vec<About>) -> Result<(), SyncError> {
+        if about.is_empty() {
+            return Ok(());
+        }
+        let said = self.client.say(on, about, self.now_ms)?;
         self.step.add(&said);
         Ok(())
     }
 
-    /// Every delete there is now on the passage of `replacement`.
-    pub(crate) fn deletes_on_passage(&self, replacement: Id) -> Vec<Ids> {
-        let mut deletes: Vec<Ids> = Vec::new();
-        let own = self.structure.replacements.iter();
-        for stretch in own
-            .filter(|r| r.id == replacement)
-            .flat_map(|r| &r.stretches)
-        {
-            if let Some(text) = self.client.doc().read_text(StateKey(stretch.text)) {
-                let on = text.deletes_on(&stretch.chars());
-                deletes.extend(on.into_iter().map(|d| Ids::from(d.ops)));
-            }
+    /// Emits a `Say` statement answering only statements by `self.client.peer_id()`.
+    pub(crate) fn say_own(&mut self, on: bool, about: Vec<About>) -> Result<(), SyncError> {
+        if about.is_empty() {
+            return Ok(());
         }
-        deletes.dedup();
-        deletes
+        let own = Some(self.client.peer_id());
+        let answers = self.client.doc().says().counting(&about, own);
+        let said = self.client.say_answering(on, about, answers, self.now_ms)?;
+        self.step.add(&said);
+        Ok(())
     }
 
     /// Reads the blocks again after edits (incrementally when possible).

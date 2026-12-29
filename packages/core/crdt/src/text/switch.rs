@@ -233,7 +233,51 @@ impl TextSeq {
     #[doc(hidden)]
     pub fn deleted_by(&self, ops: IdSpan) -> Vec<IdSpan> {
         let entries = self.deletes_in(ops);
-        entries.flat_map(|(_, skip, take, entry)| entry.chars_of(skip, take)).collect()
+        entries
+            .flat_map(|(_, skip, take, entry)| entry.chars_of(skip, take))
+            .collect()
+    }
+
+    /// Delete operation ids and deleted character spans present in `ops` in one tree scan.
+    #[doc(hidden)]
+    pub fn delete_ops_and_chars_in(&self, ops: IdSpan) -> (Vec<IdSpan>, Vec<IdSpan>) {
+        let mut op_spans = Vec::new();
+        let mut char_spans = Vec::new();
+        for (first, skip, take, entry) in self.deletes_in(ops) {
+            let len = take.min(entry.ops().saturating_sub(skip));
+            if len > 0 {
+                push_span(&mut op_spans, IdSpan::new(id_add(first, skip), len));
+            }
+            for span in entry.chars_of(skip, take) {
+                char_spans.push(span);
+            }
+        }
+        (op_spans, char_spans)
+    }
+
+    /// Delete operation ids present in `ops` (whether or not in effect).
+    #[doc(hidden)]
+    pub fn delete_ops_in(&self, ops: IdSpan) -> Vec<IdSpan> {
+        let mut out = Vec::new();
+        for (first, skip, take, entry) in self.deletes_in(ops) {
+            let len = take.min(entry.ops().saturating_sub(skip));
+            if len > 0 {
+                push_span(&mut out, IdSpan::new(id_add(first, skip), len));
+            }
+        }
+        out
+    }
+
+    /// Mark operation ids present in `ops` (whether or not in effect).
+    #[doc(hidden)]
+    pub fn mark_ops_in(&self, ops: IdSpan) -> Vec<IdSpan> {
+        let (peer, start) = key(ops.id);
+        let end = start + u64::from(ops.len);
+        let mut out = Vec::new();
+        for (&(_, seq), _) in self.marks.range((peer, start)..(peer, end)) {
+            push_span(&mut out, IdSpan::new(OpId::new(ops.id.peer, seq), 1));
+        }
+        out
     }
 
     /// Whether everything in `about` is exactly as somebody wants it who says `on`, and nobody
@@ -327,6 +371,26 @@ impl TextSeq {
         out
     }
 
+    /// Fast zero-allocation check for whether any delete entry in this text has an operation
+    /// outside `ignored_ops`. When `false`, every delete on any character belongs to `ignored_ops`.
+    #[doc(hidden)]
+    pub fn has_delete_outside(&self, ignored_ops: &[IdSpan]) -> bool {
+        'entries: for (&(peer, seq), entry) in &self.deletes {
+            let len = entry.ops();
+            let end = seq + u64::from(len);
+            for span in ignored_ops {
+                if span.id.peer.0 == peer
+                    && span.id.seq <= seq
+                    && span.id.seq + u64::from(span.len) >= end
+                {
+                    continue 'entries;
+                }
+            }
+            return true;
+        }
+        false
+    }
+
     /// The deletes in effect on `chars`, also on characters whose text is unknown here.
     pub fn deletes_on(&self, chars: &[IdSpan]) -> Vec<TextDeletion> {
         let scope: IdSet = chars.iter().collect();
@@ -393,6 +457,18 @@ impl TextSeq {
         op: OpId,
         changes: &mut Vec<TextChange>,
     ) -> Result<Option<TextOp>, TextError> {
+        self.delete_chars_in(spans, op, Effects::default(), changes)
+    }
+
+    /// [`Self::delete_chars`] respecting statements/proposed units in `effects`.
+    #[doc(hidden)]
+    pub fn delete_chars_in(
+        &mut self,
+        spans: &[IdSpan],
+        op: OpId,
+        effects: Effects<'_>,
+        changes: &mut Vec<TextChange>,
+    ) -> Result<Option<TextOp>, TextError> {
         let mut known = Vec::new();
         for span in spans {
             self.for_each_piece(*span, |piece| {
@@ -404,7 +480,7 @@ impl TextSeq {
         if known.is_empty() {
             return Ok(None);
         }
-        self.delete_spans(known, op, changes).map(Some)
+        self.delete_spans_in(known, op, effects, changes).map(Some)
     }
 
     /// Forgets everything, to receive it again. Withheld text stays: nobody else has it.

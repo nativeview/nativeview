@@ -120,6 +120,19 @@ impl TextSeq {
         self.delete_spans(self.spans_in(range), op, &mut Vec::new())
     }
 
+    /// Deletes the bytes in `range` with operation id `op`, respecting `effects`.
+    #[doc(hidden)]
+    pub fn delete_in(
+        &mut self,
+        range: Range<usize>,
+        op: OpId,
+        effects: Effects<'_>,
+        changes: &mut Vec<TextChange>,
+    ) -> Result<TextOp, TextError> {
+        self.check_range(&range)?;
+        self.delete_spans_in(self.spans_in(range), op, effects, changes)
+    }
+
     /// Deletes visible characters by id.
     pub(super) fn delete_spans(
         &mut self,
@@ -127,10 +140,21 @@ impl TextSeq {
         op: OpId,
         changes: &mut Vec<TextChange>,
     ) -> Result<TextOp, TextError> {
+        self.delete_spans_in(spans, op, Effects::default(), changes)
+    }
+
+    /// Deletes visible characters by id in a document with statements/proposed units.
+    pub(super) fn delete_spans_in(
+        &mut self,
+        spans: Vec<IdSpan>,
+        op: OpId,
+        effects: Effects<'_>,
+        changes: &mut Vec<TextChange>,
+    ) -> Result<TextOp, TextError> {
         IdSpan::new(op, 1).validate()?;
         self.typed_end = None;
         let entry = DeleteEntry::new(DeleteSteps::Once, spans.clone());
-        if self.apply_delete(op, &entry, Effects::default(), changes) == TextApply::Known {
+        if self.apply_delete(op, &entry, effects, changes) == TextApply::Known {
             return Err(TextError::InvalidOp("id of a local delete is in use"));
         }
         Ok(TextOp::Delete {
@@ -183,12 +207,27 @@ impl TextSeq {
         op: OpId,
         timestamp: HlcTimestamp,
     ) -> Result<TextOp, TextError> {
+        self.mark_in(range, kind, value, op, timestamp, Effects::default())
+    }
+
+    /// Sets `kind` to `value` in a byte range, respecting statements/proposed units in `effects`.
+    #[doc(hidden)]
+    pub fn mark_in(
+        &mut self,
+        range: Range<usize>,
+        kind: MarkKind,
+        value: Option<CrdtValue>,
+        op: OpId,
+        timestamp: HlcTimestamp,
+        effects: Effects<'_>,
+    ) -> Result<TextOp, TextError> {
         self.check_range(&range)?;
         IdSpan::new(op, 1).validate()?;
         if self.marks.contains_key(&key(op)) {
             return Err(TextError::InvalidOp("id of a local mark is in use"));
         }
         let (start, end) = self.mark_anchors(range, kind.expand);
+        let active = effects.is_on(op);
         self.add_mark(
             TextMark {
                 op,
@@ -198,7 +237,7 @@ impl TextSeq {
                 start,
                 end,
             },
-            true,
+            active,
         );
         Ok(TextOp::Mark {
             op,

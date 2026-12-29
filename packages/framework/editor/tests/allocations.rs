@@ -87,3 +87,53 @@ fn pasting_allocates_in_proportion_to_the_pasted_blocks() {
     let (some, more) = (count(50), count(200));
     assert!(more < some * 5, "{some} for 50 blocks, {more} for 200");
 }
+
+#[test]
+fn warm_keystroke_in_large_document_with_rewrites_allocates_bounded_constant() {
+    let measure = |total_blocks: usize, rewrites: usize| -> (usize, usize) {
+        let (mut client, mut editor) = document(total_blocks).expect("document");
+        let blocks = editor.structure(client.doc()).blocks;
+        for b in blocks.iter().take(rewrites) {
+            let p = editor
+                .passage(client.doc(), Position::new(b.id, 0), Position::new(b.id, 4))
+                .expect("passage");
+            editor.rewrite(&mut client, 0, &p, "many").expect("rewrite");
+        }
+        let plain_id = blocks[rewrites + 5].id;
+        let rewritten_id = blocks[rewrites / 2].id;
+        let mut results = [0usize; 2];
+        for (slot, target) in [plain_id, rewritten_id].into_iter().enumerate() {
+            let mut pos = Position::new(target, 5);
+            for _ in 0..8 {
+                pos = editor
+                    .insert_text(&mut client, 0, pos, "a", true)
+                    .expect("warm type");
+            }
+            let before_full = editor.with_structure(client.doc(), |s| s.full_rebuilds());
+            let (next_pos, allocs) =
+                count_allocs(|| editor.insert_text(&mut client, 0, pos, "b", true));
+            next_pos.expect("typed");
+            let after_full = editor.with_structure(client.doc(), |s| s.full_rebuilds());
+            assert_eq!(
+                before_full, after_full,
+                "keystroke must never trigger a full structure rebuild"
+            );
+            assert!(
+                allocs <= 5,
+                "warm keystroke allocated {allocs} times (expected <= 5 constant allocs, zero structure rebuilds)"
+            );
+            results[slot] = allocs;
+        }
+        (results[0], results[1])
+    };
+    let (small_plain, small_rewritten) = measure(50, 10);
+    let (large_plain, large_rewritten) = measure(500, 100);
+    assert_eq!(
+        small_plain, large_plain,
+        "plain keystroke allocs must be O(1) independent of document size"
+    );
+    assert_eq!(
+        small_rewritten, large_rewritten,
+        "rewritten-block keystroke allocs must be O(1) independent of document size"
+    );
+}

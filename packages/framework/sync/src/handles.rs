@@ -134,6 +134,12 @@ impl StateKey {
         Self(xxh64(name.as_bytes(), STATE_KEY_SEED))
     }
 
+    /// Computes a deterministic `StateKey` from raw bytes (`xxh64`) without UTF-8 validation.
+    #[inline]
+    pub const fn of_bytes(bytes: &[u8]) -> Self {
+        Self(xxh64(bytes, STATE_KEY_SEED))
+    }
+
     /// Maps a CRDT wire triple `(namespace, entity_id, field_id)` to a canonical [`StateKey`].
     ///
     /// When `namespace == 0 && field_id == 0`, returns `StateKey(entity_id)` directly so
@@ -485,6 +491,16 @@ impl Hasher for SeededKeyHasher {
     }
 
     #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.state = mix64(self.state ^ u64::from(i));
+    }
+
+    #[inline]
+    fn write_u16(&mut self, i: u16) {
+        self.state = mix64(self.state ^ u64::from(i));
+    }
+
+    #[inline]
     fn write_u32(&mut self, i: u32) {
         self.state = mix64(self.state ^ u64::from(i));
     }
@@ -492,6 +508,11 @@ impl Hasher for SeededKeyHasher {
     #[inline]
     fn write_u64(&mut self, i: u64) {
         self.state = mix64(self.state ^ i);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.state = mix64(self.state ^ (i as u64));
     }
 }
 

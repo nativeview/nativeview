@@ -77,23 +77,42 @@ pub fn survivors(log: &[CrdtRecord]) -> BTreeMap<OpId, char> {
     alive
 }
 
+/// Character id, value, and local winning mark values for every tracked mark kind.
+pub type CharMarks = (OpId, char, Vec<Option<Option<CrdtValue>>>);
+
 /// Everything there is to see between two anchors, character by character: id, text, and the
-/// winning value of every kind of formatting.
-pub fn seen(text: &TextSeq, passage: &TextPassage) -> Vec<(OpId, char, Vec<Option<CrdtValue>>)> {
+/// local (non-crossing) winning value of every kind of formatting.
+pub fn seen(text: &TextSeq, passage: &TextPassage) -> Vec<CharMarks> {
     let range = text
         .resolve_range(&passage.start, &passage.end)
         .expect("arrived");
+    let ps = text.anchor_position(&passage.start).expect("arrived");
+    let pe = text.anchor_position(&passage.end).expect("arrived");
     let chars = text.visible_spans().flat_map(ids);
     let place = |anchor| text.resolve(anchor).expect("arrived").offset;
+    let crosses_both = |m: &nativeview_crdt::text::TextMark| {
+        let (Some(ms), Some(me)) = (text.anchor_position(&m.start), text.anchor_position(&m.end))
+        else {
+            return false;
+        };
+        ms < ps && me > pe
+    };
     chars
         .zip(text.as_str().char_indices())
         .filter(|(_, (at, _))| range.contains(at))
         .map(|(id, (at, c))| {
             let value = |kind: MarkKind| {
-                text.marks()
+                let has_crossing_some = text
+                    .marks()
+                    .any(|m| m.kind == kind.id && m.value.is_some() && crosses_both(m));
+                let winner = text
+                    .marks()
                     .filter(|m| m.kind == kind.id && place(&m.start) <= at && at < place(&m.end))
-                    .max_by_key(|m| (m.timestamp, m.op))
-                    .and_then(|m| m.value.clone())
+                    .max_by_key(|m| (m.timestamp, m.op))?;
+                if crosses_both(winner) || (winner.value.is_none() && !has_crossing_some) {
+                    return None;
+                }
+                Some(winner.value.clone())
             };
             (id, c, [BOLD, LINK, COLOR].map(value).to_vec())
         })

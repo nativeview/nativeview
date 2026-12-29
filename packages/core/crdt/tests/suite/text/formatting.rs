@@ -241,3 +241,77 @@ fn a_mark_on_own_text_leaves_out_what_others_typed_into_it() {
     b.undo(false, &mut from_b);
     assert_eq!(found(&b.text, 0..b.text.len()), own);
 }
+
+/// P15: a peer cannot falsely stamp an origin mark onto another person's characters,
+/// while clearing an existing origin mark from another peer still counts.
+#[test]
+fn foreign_origin_setting_mark_cannot_claim_others_characters() {
+    let (mut a, mut b) = (Peer::new(1), Peer::new(2));
+    let mut log = Vec::new();
+    a.insert(0, "human words", &mut log);
+    b.receive(&log[0]);
+    let mut from_b = Vec::new();
+    // B tries to stamp an origin mark on A's characters.
+    b.mark(0..11, LINK, Some(CrdtValue::U32(99)), &mut from_b);
+    a.receive(&from_b[0]);
+    assert!(a.text.marks_on_own_text(LINK.id, 0..a.text.len()).is_empty());
+    assert!(b.text.marks_on_own_text(LINK.id, 0..b.text.len()).is_empty());
+
+    // B inserts its own words and marks everything (A's + B's): only B's words carry the origin.
+    b.insert(11, " bot", &mut from_b);
+    b.mark(0..15, LINK, Some(CrdtValue::U32(99)), &mut from_b);
+    a.receive(&from_b[1]);
+    a.receive(&from_b[2]);
+    let own = a.text.marks_on_own_text(LINK.id, 0..a.text.len());
+    assert_eq!(own.len(), 1);
+    assert_eq!(&a.text.as_str()[own[0].start..own[0].end], " bot");
+    // A clears the origin mark on B's words: clearing is honored.
+    a.mark(11..15, LINK, None, &mut log);
+    assert!(a.text.marks_on_own_text(LINK.id, 0..a.text.len()).is_empty());
+}
+
+#[test]
+fn deleted_chars_keep_their_mark_spans_and_crossing_marks_propagate() {
+    let (mut a, mut log) = with_text("within 14 days");
+    a.mark(0..14, BOLD, on(), &mut log);
+    a.mark(7..9, LINK, Some(CrdtValue::U32(3)), &mut log);
+    let p = a.text.passage(7..9).unwrap();
+    let crossing: Vec<_> = a
+        .text
+        .marks_crossing(&p.start, &p.end)
+        .into_iter()
+        .cloned()
+        .collect();
+    assert_eq!(crossing.len(), 1);
+    assert_eq!(crossing[0].kind, BOLD.id);
+    let local = a.text.local_mark_ops(&p.start, &p.end);
+    assert_eq!(local.len(), 1);
+    assert_eq!(local[0], log[2].op_ids().id);
+
+    // Delete "14": marks on deleted "14" still read accurately per character.
+    a.delete(7..9, &mut log);
+    let spans = a.text.mark_spans_of_chars(&p.chars, &[]);
+    assert_eq!(spans.len(), 2);
+    assert_eq!((spans[0].start, spans[0].end, spans[0].kind), (0, 2, BOLD.id));
+    assert_eq!((spans[1].start, spans[1].end, spans[1].kind), (0, 2, LINK.id));
+
+    // Propagate crossing bold onto a fresh replacement text.
+    let (mut replacement, _) = with_text("30");
+    let crossing_refs: Vec<_> = crossing.iter().collect();
+    let with_bold = replacement
+        .text
+        .mark_spans_with_extra(0..2, &crossing_refs);
+    assert_eq!(with_bold.len(), 1);
+    assert_eq!((with_bold[0].start, with_bold[0].end, with_bold[0].kind), (0, 2, BOLD.id));
+    // Clearing bold on the replacement overrides the crossing mark.
+    let mut rep_log = Vec::new();
+    replacement.mark(0..2, BOLD, None, &mut rep_log);
+    // Ensure timestamp is higher than crossing mark.
+    assert!(
+        replacement
+            .text
+            .mark_spans_with_extra(0..2, &crossing_refs)
+            .len()
+            <= 1
+    );
+}

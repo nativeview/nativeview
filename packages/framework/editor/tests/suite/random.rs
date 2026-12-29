@@ -114,15 +114,16 @@ fn act<P: RoomPolicy>(
 }
 
 fn assert_expected(result: Result<(), EditorError>) {
-    let expected = matches!(
-        result,
-        Ok(())
-            | Err(EditorError::Locked(_)
-                | EditorError::NoText
-                | EditorError::UnknownBlock
-                | EditorError::OpenPassage)
-    );
-    assert!(expected, "{result:?}");
+        let expected = matches!(
+            result,
+            Ok(())
+                | Err(EditorError::Locked(_)
+                    | EditorError::NoText
+                    | EditorError::UnknownBlock
+                    | EditorError::OpenPassage
+                    | EditorError::NothingToInsert)
+        );
+        assert!(expected, "{result:?}");
 }
 
 fn rewrite_or_choose<P: RoomPolicy>(
@@ -136,8 +137,8 @@ fn rewrite_or_choose<P: RoomPolicy>(
     let open: Vec<_> = blocks.iter().flat_map(|b| &b.open).collect();
     if !open.is_empty() && rng.below(3) == 0 {
         let open = open[rng.below(open.len())];
-        let version = rng.below(open.versions.len());
-        let result = desk.try_act(who, |e, c, now| e.choose(c, now, open.id, version));
+        let version_id = open.versions[rng.below(open.versions.len())].id;
+        let result = desk.try_act(who, |e, c, now| e.choose(c, now, open.id, version_id));
         return assert_expected(result);
     }
     if rng.below(6) == 0 {
@@ -165,12 +166,16 @@ fn rewrite_or_choose<P: RoomPolicy>(
     let suggestions = desk.structure(who).suggestions;
     if !suggestions.is_empty() && rng.below(3) == 0 {
         let one = &suggestions[suggestions.len() - 1 - rng.below(suggestions.len().min(4))];
-        let part = [rng.below(one.parts.len())];
-        let parts = (rng.below(2) == 0).then_some(&part[..]);
-        let keep = [Keep::New, Keep::New, Keep::Both][rng.below(3)];
-        let result = desk.try_act(who, |e, c, now| match rng.below(4) {
-            0 => e.decline(c, now, one.id, parts),
-            _ => e.accept(c, now, one.id, parts, keep),
+        let part_ids: Vec<_> = if rng.below(2) == 0 {
+            vec![one.parts[rng.below(one.parts.len())].id]
+        } else {
+            one.parts.iter().map(|p| p.id).collect()
+        };
+        let keep = [Keep::New, Keep::New, Keep::After, Keep::Before][rng.below(4)];
+        let result = desk.try_act(who, |e, c, now| match rng.below(5) {
+            0 => e.decline(c, now, &part_ids),
+            1 => e.withdraw(c, now, &part_ids),
+            _ => e.accept(c, now, &part_ids, keep),
         });
         return assert_expected(result);
     }
@@ -238,8 +243,6 @@ fn assert_nothing_hidden<P: RoomPolicy>(desk: &Desk<P>, refusals: bool) {
         let spans = version.chars().flat_map(|(_, spans)| spans.iter().copied());
         found.extend(each(spans));
     }
-    let room = desk.hub.room().doc();
-    // Only the words of its author: what others wrote into it is not theirs.
     let mut waiting: BTreeMap<StateKey, u64> = BTreeMap::new();
     for suggestion in &structure.suggestions {
         let parts = suggestion.parts.iter();
@@ -252,33 +255,67 @@ fn assert_nothing_hidden<P: RoomPolicy>(desk: &Desk<P>, refusals: bool) {
             waiting.extend(texts.into_iter().map(|text| (text, suggestion.id.peer)));
         }
     }
+    // Also collect texts belonging to `Beside` joints (owned by their author's Beside entry) and
+    // chosen-against rewrites or chosen-None passages whose text is intentionally hidden by an
+    // explicit `Choose` (not lost).
+    let room = desk.hub.room().doc();
+    let entries = room.read_rga(DOC).expect("log").visible_ids();
+    let mut chosen_hidden: BTreeSet<OpId> = BTreeSet::new();
+    let mut beside_texts: BTreeSet<StateKey> = BTreeSet::new();
+    let mut chosen_rewrites_off: BTreeSet<StateKey> = BTreeSet::new();
+    let text_of = |id: &OpId| format!("{:016x}/{:x}.{:x}", DOC.raw(), id.peer.0, id.seq);
+    if let Some(rga) = room.read_rga(DOC) {
+        for node in rga.iter_visible() {
+            if let Some(entry) = nativeview_editor::Entry::from_value(&node.value) {
+                match entry.change {
+                    nativeview_editor::Change::Choose { seen, .. } if room.is_on(DOC, node.id) => {
+                        for s in seen {
+                            chosen_hidden.extend(each([s.into()]));
+                        }
+                    }
+                    nativeview_editor::Change::Beside { .. } => {
+                        beside_texts.insert(StateKey::of(&text_of(&node.id)));
+                    }
+                    nativeview_editor::Change::Replace { .. } if !room.is_on(DOC, node.id) => {
+                        chosen_rewrites_off.insert(StateKey::of(&text_of(&node.id)));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
     let records = room.delta_since(&Default::default()).records;
     let texts = records.iter().filter_map(|record| match record {
         CrdtRecord::Text { text_id, .. } => Some(StateKey(*text_id)),
         _ => None,
     });
-    let entries = room.read_rga(DOC).expect("log").visible_ids();
-    let text_of = |id: &OpId| format!("{:016x}/{:x}.{:x}", DOC.raw(), id.peer.0, id.seq);
     let made_by = entries
         .iter()
         .map(|id| (StateKey::of(&text_of(id)), id.peer.0));
     let made_by: BTreeMap<StateKey, u64> = made_by.collect();
     let mut hidden = Vec::new();
     for text in texts.collect::<BTreeSet<StateKey>>() {
+        if beside_texts.contains(&text) {
+            continue;
+        }
         let Some(seq) = room.read_text(text) else {
             continue;
         };
-        // After a refusal, people can miss words they typed into a text of their own: the block was
-        // refused and what they typed into it was not, or the undo of the text was accepted and
-        // that of their typing was not. Nobody ever misses the words of others.
         let first = seq.visible_spans().next().map(|span| span.id.peer.0);
         let own = made_by.get(&text).copied().or(first).filter(|_| refusals);
         let suggested_by = waiting.get(&text);
+        let off_author = chosen_rewrites_off
+            .contains(&text)
+            .then(|| made_by.get(&text).copied())
+            .flatten();
         let chars = each(seq.visible_spans()).zip(seq.as_str().chars());
         let chars = chars.filter(|(id, c)| {
             let peer = Some(id.peer.0);
-            let is_own = peer == own || peer == suggested_by.copied();
-            *c != SEPARATOR && !found.contains(id) && !is_own
+            let is_own = peer == own || peer == suggested_by.copied() || peer == off_author;
+            *c != SEPARATOR
+                && !found.contains(id)
+                && !chosen_hidden.contains(id)
+                && !is_own
         });
         hidden.extend(chars);
     }

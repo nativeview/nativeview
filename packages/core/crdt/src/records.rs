@@ -311,9 +311,30 @@ impl CrdtRecord {
 pub struct Unit {
     /// All its ids.
     pub ids: IdSpan,
+    /// When `true`, operations in this unit (deletes, formatting, list entries) have no effect
+    /// until a statement says `On`.
+    pub proposed: bool,
 }
 
 impl Unit {
+    /// Creates a normal unit whose operations take effect immediately.
+    #[inline]
+    pub const fn new(ids: IdSpan) -> Self {
+        Self {
+            ids,
+            proposed: false,
+        }
+    }
+
+    /// Creates a proposed unit whose operations have no effect until a statement says `On`.
+    #[inline]
+    pub const fn proposed(ids: IdSpan) -> Self {
+        Self {
+            ids,
+            proposed: true,
+        }
+    }
+
     /// Whether this unit comes before `other` in a list of them.
     pub(crate) fn is_before(&self, other: &Self) -> bool {
         let (last, first) = (self.ids.last(), other.ids.id);

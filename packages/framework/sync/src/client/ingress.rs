@@ -293,7 +293,10 @@ impl SyncClient {
                 }
             }
             SyncBody::AccessChanged { role } => self.role = role,
-            SyncBody::JoinRoom { .. } | SyncBody::LeaveRoom { .. } | SyncBody::Offer(_) => {}
+            SyncBody::JoinRoom { .. }
+            | SyncBody::LeaveRoom { .. }
+            | SyncBody::Offer(_)
+            | SyncBody::RequestText { .. } => {}
         }
         Ok(())
     }

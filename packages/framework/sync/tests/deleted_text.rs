@@ -383,3 +383,171 @@ fn deleted_text_that_waits_for_a_lost_frame_stays_in_the_room() {
         assert_eq!(words(&desk, late, span(1, 3, 6)), "");
     }
 }
+
+struct AllowHiddenSpan(IdSpan);
+
+impl RoomPolicy for AllowHiddenSpan {
+    fn may_read_hidden(
+        &self,
+        _principal: &PeerPrincipal,
+        _doc: &nativeview_sync::SyncDoc,
+        key: nativeview_sync::StateKey,
+        spans: &[IdSpan],
+    ) -> bool {
+        key == BODY
+            && spans.iter().all(|s| {
+                s.id.peer == self.0.id.peer
+                    && s.id.seq >= self.0.id.seq
+                    && s.last().seq <= self.0.last().seq
+            })
+    }
+}
+
+#[test]
+fn request_text_denied_by_default_and_delivered_only_to_requester_when_allowed() {
+    // Default RoomPolicy refuses hidden text requests without kicking the client.
+    let (mut desk, _, _, chars) = deleted("confidential");
+    let late = desk.join(7);
+    assert_eq!(words(&desk, late, chars), "");
+    desk.client(late).request_text(BODY, vec![chars]);
+    desk.pump();
+    assert_eq!(words(&desk, late, chars), "");
+    assert_eq!(
+        desk.client(late).rejections().last().map(|r| r.reason),
+        Some(SyncRejectReason::Unauthorized)
+    );
+    assert_eq!(
+        desk.client(late).status(),
+        nativeview_sync::RoomStatus::Connected
+    );
+
+    // Custom RoomPolicy allowing only a sub-span delivers it solely to the requester,
+    // keeping deleted text invisible and unshared with other late joiners.
+    let allowed = span(1, 5, 4); // "14 d" -> "fide" in "confidential"
+    let mut desk = Desk::with_policy(AllowHiddenSpan(allowed), 1);
+    let a = desk.join(1);
+    desk.insert(a, 0, "confidential");
+    desk.pump();
+    desk.edit(a, &TextCommand::Delete(0..12));
+    desk.pump();
+    let late1 = desk.join(7);
+    let late2 = desk.join(8);
+    assert_eq!(words(&desk, late1, allowed), "");
+    assert_eq!(words(&desk, late2, allowed), "");
+
+    // Requesting outside the allowed span is denied.
+    desk.client(late1).request_text(BODY, vec![span(1, 1, 4)]);
+    desk.pump();
+    assert_eq!(words(&desk, late1, span(1, 1, 4)), "");
+    assert_eq!(
+        desk.client(late1).rejections().last().map(|r| r.reason),
+        Some(SyncRejectReason::Unauthorized)
+    );
+
+    // Requesting the allowed span delivers its text to late1 only, still deleted (invisible).
+    desk.client(late1).request_text(BODY, vec![allowed]);
+    desk.pump();
+    assert_eq!(desk.text(late1), "");
+    assert_eq!(words(&desk, late1, allowed), "iden");
+    assert_eq!(words(&desk, late2, allowed), "");
+    assert_eq!(
+        desk.client(late1)
+            .doc()
+            .read_text(BODY)
+            .expect("text")
+            .missing_text_in(&[allowed]),
+        Vec::new()
+    );
+    assert!(
+        !desk
+            .client(late2)
+            .doc()
+            .read_text(BODY)
+            .expect("text")
+            .missing_text_in(&[allowed])
+            .is_empty()
+    );
+}
+
+#[test]
+fn request_text_deduplicates_dos_and_enforces_budget_as_rate_limited() {
+    // 1. Repeating one valid span 4,096 times is coalesced to 1 span without amplifying response.
+    let payload = "A".repeat(4_096);
+    let allowed = span(1, 1, 4_096);
+    let mut desk = Desk::with_policy(AllowHiddenSpan(allowed), 1);
+    let a = desk.join(1);
+    desk.insert(a, 0, &payload);
+    desk.pump();
+    desk.edit(a, &TextCommand::Delete(0..4_096));
+    desk.pump();
+    let late = desk.join(7);
+    let dup_frame = nativeview_sync::SyncFrame::new(
+        ROOM,
+        nativeview_sync::SyncBody::RequestText {
+            key: BODY,
+            spans: vec![allowed; nativeview_sync::wire::frame::MAX_REQUEST_TEXT_SPANS],
+        },
+    );
+    desk.hub
+        .room_mut()
+        .handle_sync_frame(late, dup_frame, desk.now)
+        .expect("coalesced duplicate spans must not error or OOM");
+    desk.pump();
+    assert_eq!(words(&desk, late, allowed), payload);
+
+    // 2. Exceeding `max_frame_work_units` converts cleanly into `SyncRejectReason::RateLimited`.
+    let cfg = nativeview_sync::RoomConfig::new(ROOM).with_max_frame_work_units(8);
+    let mut bounded = Desk::with_config(cfg, AllowHiddenSpan(allowed), 1);
+    let a2 = bounded.join(1);
+    bounded.insert(a2, 0, "abcdefghij");
+    bounded.pump();
+    bounded.edit(a2, &TextCommand::Delete(0..10));
+    bounded.pump();
+    let late2 = bounded.join(7);
+    let over_budget = nativeview_sync::SyncFrame::new(
+        ROOM,
+        nativeview_sync::SyncBody::RequestText {
+            key: BODY,
+            spans: (1..=20).map(|s| span(1, s, 1)).collect(),
+        },
+    );
+    bounded
+        .hub
+        .room_mut()
+        .handle_sync_frame(late2, over_budget, bounded.now)
+        .expect("over-budget request must return Ok with RateLimited reject");
+    bounded.pump();
+    assert_eq!(
+        bounded.client(late2).rejections().last().map(|r| r.reason),
+        Some(SyncRejectReason::RateLimited)
+    );
+}
+
+#[test]
+fn request_text_chunks_over_max_spans_into_valid_frames() {
+    let mut desk = desk();
+    let a = desk.join(1);
+    // 5,000 non-adjacent valid spans plus an invalid zero-length span.
+    let mut spans: Vec<IdSpan> = (0..5_000u64).map(|i| span(2, i * 2 + 1, 1)).collect();
+    spans.push(IdSpan::new(OpId::new(PeerId::new(2), 1), 0));
+    desk.client(a).request_text(BODY, spans);
+
+    let mut frames = Vec::new();
+    while let Some(frame) = desk.client(a).pop_sync_outbound() {
+        let encoded = frame.encode().expect("chunked frame must encode within wire limit");
+        let decoded = nativeview_sync::SyncFrame::decode(&encoded, 16 << 20).expect("decode");
+        frames.push(decoded);
+    }
+    assert_eq!(frames.len(), 2, "5,000 disjoint spans must chunk into 2 frames");
+    let total: usize = frames
+        .iter()
+        .map(|f| match &f.body {
+            nativeview_sync::SyncBody::RequestText { spans, .. } => {
+                assert!(spans.len() <= nativeview_sync::wire::frame::MAX_REQUEST_TEXT_SPANS);
+                spans.len()
+            }
+            other => panic!("unexpected frame body: {other:?}"),
+        })
+        .sum();
+    assert_eq!(total, 5_000);
+}

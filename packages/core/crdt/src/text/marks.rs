@@ -162,34 +162,230 @@ impl TextSeq {
 
     /// Where the formatting `kind` covers characters its author had written before, inside a byte
     /// range. For a kind that says where text comes from: what somebody else typed into the middle
-    /// of it is not their text, although it is formatted like it.
+    /// of it is not their text, and a mark of an origin kind set on foreign characters has no
+    /// effect while clearing it (`None`) does.
     pub fn marks_on_own_text(&self, kind: u16, within: Range<usize>) -> Vec<TextMarkSpan> {
-        let marks = self.marks().filter(|mark| mark.kind == kind);
-        let covered = self.winners(within, marks);
+        let placed: Vec<(Range<usize>, &TextMark)> = self
+            .marks()
+            .filter(|mark| mark.kind == kind)
+            .filter_map(|mark| {
+                let r = self.resolve_range(&mark.start, &mark.end)?;
+                let clamped = r.start.max(within.start)..r.end.min(within.end);
+                (clamped.start < clamped.end).then_some((clamped, mark))
+            })
+            .collect();
+        if placed.is_empty() {
+            return Vec::new();
+        }
         let mut out: Vec<TextMarkSpan> = Vec::new();
-        let mut runs = self.authored_ranges().peekable();
-        for (range, mark) in covered {
-            let Some(value) = &mark.value else {
+        for (run_range, ids) in self.authored_ranges() {
+            if run_range.end <= within.start {
                 continue;
-            };
-            while let Some((run, ids)) = runs.peek() {
-                let (start, end) = (run.start.max(range.start), run.end.min(range.end));
-                let own = ids.id.peer == mark.op.peer && ids.id.seq < mark.op.seq;
-                if start < end && own {
-                    match out.last_mut() {
-                        Some(last) if last.end == start && last.value == *value => last.end = end,
-                        _ => out.push(TextMarkSpan {
-                            start,
-                            end,
-                            kind,
-                            value: value.clone(),
-                        }),
+            }
+            if run_range.start >= within.end {
+                break;
+            }
+            let slice = run_range.start.max(within.start)..run_range.end.min(within.end);
+            let eligible: Placed<'_> = placed
+                .iter()
+                .filter(|(mr, mark)| {
+                    mr.start < slice.end
+                        && mr.end > slice.start
+                        && (mark.value.is_none()
+                            || (mark.op.peer == ids.id.peer && ids.last().seq < mark.op.seq))
+                })
+                .map(|(mr, mark)| (mr.start.max(slice.start)..mr.end.min(slice.end), *mark))
+                .collect();
+            for (range, mark) in sweep(eligible) {
+                let Some(value) = &mark.value else {
+                    continue;
+                };
+                match out.last_mut() {
+                    Some(last) if last.end == range.start && last.value == *value => {
+                        last.end = range.end;
+                    }
+                    _ => out.push(TextMarkSpan {
+                        start: range.start,
+                        end: range.end,
+                        kind,
+                        value: value.clone(),
+                    }),
+                }
+            }
+        }
+        out
+    }
+
+    /// Active marks that strictly reach beyond `[start, end]` on both sides (crossing the place).
+    pub fn marks_crossing(&self, start: &TextAnchor, end: &TextAnchor) -> Vec<&TextMark> {
+        let (Some(ps), Some(pe)) = (self.anchor_position(start), self.anchor_position(end)) else {
+            return Vec::new();
+        };
+        self.marks()
+            .filter(|mark| {
+                let (Some(ms), Some(me)) = (
+                    self.anchor_position(&mark.start),
+                    self.anchor_position(&mark.end),
+                ) else {
+                    return false;
+                };
+                ms < ps && me > pe
+            })
+            .collect()
+    }
+
+    /// Active mark operation ids that begin or end inside/at `[start, end]` (touching the place
+    /// without reaching strictly beyond both sides), sorted in ascending order.
+    pub fn local_mark_ops(&self, start: &TextAnchor, end: &TextAnchor) -> Vec<OpId> {
+        let (Some(ps), Some(pe)) = (self.anchor_position(start), self.anchor_position(end)) else {
+            return Vec::new();
+        };
+        let mut out: Vec<OpId> = self
+            .marks()
+            .filter(|mark| {
+                let (Some(ms), Some(me)) = (
+                    self.anchor_position(&mark.start),
+                    self.anchor_position(&mark.end),
+                ) else {
+                    return false;
+                };
+                if ms >= me || me <= ps || ms >= pe {
+                    return false;
+                }
+                !(ms < ps && me > pe)
+            })
+            .map(|mark| mark.op)
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// Effective formatting inside `within`, combining this text's marks with `extra` enclosing
+    /// marks (treated as spanning all of `within` with their original `(timestamp, op)` priority).
+    pub fn mark_spans_with_extra(
+        &self,
+        within: Range<usize>,
+        extra: &[&TextMark],
+    ) -> Vec<TextMarkSpan> {
+        if extra.is_empty() {
+            return self.mark_spans_in(within);
+        }
+        let mut kinds: BTreeMap<u16, Vec<(Range<usize>, &TextMark)>> = BTreeMap::new();
+        for mark in self.marks() {
+            if let Some(r) = self.resolve_range(&mark.start, &mark.end) {
+                let clamped = r.start.max(within.start)..r.end.min(within.end);
+                if clamped.start < clamped.end {
+                    kinds.entry(mark.kind).or_default().push((clamped, mark));
+                }
+            }
+        }
+        if within.start < within.end {
+            for &mark in extra {
+                kinds
+                    .entry(mark.kind)
+                    .or_default()
+                    .push((within.clone(), mark));
+            }
+        }
+        collect_swept_spans(kinds)
+    }
+
+    /// Effective formatting over `chars` (visible or deleted), in byte offsets of `text_of(chars)`,
+    /// combined with any `extra` enclosing marks.
+    pub fn mark_spans_of_chars(
+        &self,
+        chars: &[super::IdSpan],
+        extra: &[&TextMark],
+    ) -> Vec<TextMarkSpan> {
+        let mut units: Vec<(super::TextPosition, Range<usize>)> = Vec::new();
+        let mut byte_at = 0usize;
+        for &span in chars {
+            self.for_each_piece(span, |piece| {
+                let text = self.text_of(&[piece.span]);
+                if text.is_empty() {
+                    return;
+                }
+                for (char_ix, (local_byte, ch)) in text.char_indices().enumerate() {
+                    let id = super::id_add(piece.span.id, char_ix as u32);
+                    if let Some(pos) = self.position(id) {
+                        let start = byte_at + local_byte;
+                        units.push((pos, start..start + ch.len_utf8()));
                     }
                 }
-                if run.end > range.end {
-                    break;
+                byte_at += text.len();
+            });
+        }
+        if byte_at == 0 {
+            return Vec::new();
+        }
+        let mut kinds: BTreeMap<u16, Vec<(Range<usize>, &TextMark)>> = BTreeMap::new();
+        for mark in self.marks() {
+            let (Some(ms), Some(me)) = (
+                self.anchor_position(&mark.start),
+                self.anchor_position(&mark.end),
+            ) else {
+                continue;
+            };
+            if ms >= me {
+                continue;
+            }
+            let mut active: Option<Range<usize>> = None;
+            for (pos, bytes) in &units {
+                if ms <= *pos && *pos < me {
+                    match &mut active {
+                        Some(r) if r.end == bytes.start => r.end = bytes.end,
+                        Some(r) => {
+                            kinds.entry(mark.kind).or_default().push((r.clone(), mark));
+                            active = Some(bytes.clone());
+                        }
+                        None => active = Some(bytes.clone()),
+                    }
+                } else if let Some(r) = active.take() {
+                    kinds.entry(mark.kind).or_default().push((r, mark));
                 }
-                runs.next();
+            }
+            if let Some(r) = active {
+                kinds.entry(mark.kind).or_default().push((r, mark));
+            }
+        }
+        for &mark in extra {
+            kinds.entry(mark.kind).or_default().push((0..byte_at, mark));
+        }
+        collect_swept_spans(kinds)
+    }
+
+    /// Compares visible text, formatting, and non-expanding (origin) mark authorship so two
+    /// rewrites count as identical only when their words, formatting, and origin match.
+    pub fn same_appearance(&self, other: &Self) -> bool {
+        if self.as_str() != other.as_str() {
+            return false;
+        }
+        let profile = |seq: &Self| {
+            let spans = seq.mark_spans_with_expand(0..seq.len());
+            let mut out = Vec::with_capacity(spans.len());
+            for (span, expand) in spans {
+                let own_ranges = if expand == MarkExpand::None {
+                    seq.marks_on_own_text(span.kind, span.start..span.end)
+                } else {
+                    Vec::new()
+                };
+                out.push((span, own_ranges));
+            }
+            out
+        };
+        profile(self) == profile(other)
+    }
+
+    /// Winning marks of every kind inside `within`, ordered by kind and start.
+    pub(super) fn all_winners(&self, within: Range<usize>) -> Vec<(u16, Range<usize>, &TextMark)> {
+        let mut kinds: BTreeMap<u16, Vec<&TextMark>> = BTreeMap::new();
+        for mark in self.marks() {
+            kinds.entry(mark.kind).or_default().push(mark);
+        }
+        let mut out = Vec::new();
+        for (kind, marks) in kinds {
+            for (range, mark) in self.winners(within.clone(), marks.into_iter()) {
+                out.push((kind, range, mark));
             }
         }
         out
@@ -215,6 +411,31 @@ impl TextSeq {
 
 /// Marks of one kind with the ranges they cover.
 type Placed<'a> = Vec<(Range<usize>, &'a TextMark)>;
+
+fn collect_swept_spans(kinds: BTreeMap<u16, Placed<'_>>) -> Vec<TextMarkSpan> {
+    let mut out: Vec<TextMarkSpan> = Vec::new();
+    for (kind, placed) in kinds {
+        let first = out.len();
+        for (range, mark) in sweep(placed) {
+            let Some(value) = &mark.value else {
+                continue;
+            };
+            match out[first..].last_mut() {
+                Some(last) if last.end == range.start && last.value == *value => {
+                    last.end = range.end;
+                }
+                _ => out.push(TextMarkSpan {
+                    start: range.start,
+                    end: range.end,
+                    kind,
+                    value: value.clone(),
+                }),
+            }
+        }
+    }
+    out.sort_by_key(|span| (span.start, span.kind));
+    out
+}
 
 /// Resolves overlapping marks of one kind: maximal pieces with the mark that wins there.
 fn sweep(mut placed: Placed<'_>) -> Placed<'_> {

@@ -570,3 +570,50 @@ fn random_statements_agree_with_the_rule_applied_character_by_character() {
         world.assert_converged();
     });
 }
+
+#[test]
+fn proposed_unit_stays_inactive_until_said_on_and_roundtrips_on_wire() {
+    let (mut a, mut b) = pair("Keep 14 days.");
+    let del_id = id(2, 1);
+    let del_span = IdSpan::new(del_id, 1);
+    let proposed_unit = nativeview_crdt::Unit::proposed(del_span);
+    assert!(proposed_unit.proposed);
+    let delta = nativeview_crdt::NvCrdtDelta::new(
+        PeerId(2),
+        VersionVector::new(),
+        vec![],
+    )
+    .with_units(vec![nativeview_crdt::Unit::new(span(1, 1, 2)), proposed_unit]);
+    let bytes = delta.encode().expect("encode v5");
+    let decoded = nativeview_crdt::NvCrdtDelta::decode(&bytes).expect("decode v5");
+    assert_eq!(decoded.units, delta.units);
+
+    // Mark delete as proposed before applying: text stays unchanged until Say On.
+    for p in [&mut a, &mut b] {
+        p.says.propose(del_span);
+    }
+    let del = record(TextOp::Delete {
+        op: del_id,
+        steps: DeleteSteps::Once,
+        spans: vec![span(1, 6, 2)],
+    });
+    a.receive(&del);
+    b.receive(&del);
+    assert_eq!(a.text.as_str(), "Keep 14 days.");
+    assert!(!a.says.is_on(TEXT, del_id));
+
+    // Say On activates it.
+    let on = CrdtRecord::Say(say(id(1, 50), true, vec![del_span], vec![], vec![]));
+    a.receive(&on);
+    b.receive(&on);
+    assert_eq!(a.text.as_str(), "Keep  days.");
+    assert_eq!(a.text, b.text);
+    assert!(a.says.is_on(TEXT, del_id));
+
+    // Concurrent Say Off makes it Contested -> inactive (text returns).
+    let off = CrdtRecord::Say(say(id(2, 50), false, vec![del_span], vec![], vec![]));
+    a.receive(&off);
+    b.receive(&off);
+    assert_eq!(a.text.as_str(), "Keep 14 days.");
+    assert_eq!(a.text, b.text);
+}

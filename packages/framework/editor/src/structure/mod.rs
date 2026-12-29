@@ -4,176 +4,27 @@
 //! not depend on well-behaved entries: whatever refers to something unknown, or to itself in a
 //! circle, gives way, and what cannot be reached from the start of the document comes at its end.
 
+mod block;
 mod incremental;
 mod ops;
 mod ops_complex;
+mod text_update;
 
-use core::ops::Range;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
-use nativeview_crdt::text::{PassageState, TextMarkSpan};
-use nativeview_crdt::{CrdtValue, TextSeq};
+use nativeview_crdt::TextSeq;
 use nativeview_sync::{StateKey, SyncDoc};
 
 use crate::build::Builder;
-use crate::log::{self, Change, Id, Latest, Logged, Order, SegmentId, Voices};
-use crate::parts::{Part, Parts, Source};
-use crate::replace::{self, OpenPassage, Replacement};
-use crate::suggest::{SuggestedEdit, SuggestedPart, Suggestion, SuggestionStatus};
+use crate::log::{self, Id, Latest, Order, SegmentId};
+use crate::parts::{Parts, Source};
+use crate::replace::{ChoiceIndex, OpenPassage, Rewrite, open_new_blocks, read_rewrites};
+use crate::suggest::{Suggestion, read_suggestions};
+use crate::{FastMap, FastSet, OneOrMore, fast_map_with_capacity, fast_set_with_capacity};
 
+pub use self::block::{Block, Segment};
+use self::block::{build_open_new_passage, kind_of, segment};
 use self::incremental::{IncrementalState, RANK_STEP};
-
-/// Visible part of a text that belongs to a block.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Segment {
-    /// Identity.
-    pub id: SegmentId,
-    /// Its bytes in the text.
-    pub range: Range<usize>,
-    /// Text typed at its start belongs to it, not to what stands before.
-    pub(crate) replaces: bool,
-    /// The segment behind it in its own text.
-    pub(crate) next: Option<SegmentId>,
-}
-
-impl Segment {
-    fn text<'a>(&self, doc: &'a SyncDoc) -> &'a str {
-        let text = doc.read_text(self.id.text_key());
-        text.map_or("", |t| &t.as_str()[self.range.clone()])
-    }
-}
-
-/// One block of a document.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Block {
-    /// Identity: the segment it begins with. Splitting leaves it with the front part.
-    pub id: SegmentId,
-    /// Application-defined kind.
-    pub kind: String,
-    /// Application-defined attributes.
-    pub attributes: BTreeMap<u16, String>,
-    /// Its text, in order. More than one after blocks were joined.
-    pub segments: Vec<Segment>,
-    /// The block this one was split off, wherever that is now.
-    pub split_from: Option<SegmentId>,
-    /// Places where several versions of a passage stand side by side. Their text is not part of the
-    /// text of the block.
-    pub open: Vec<OpenPassage>,
-}
-
-impl Block {
-    /// Length of its text in bytes.
-    pub fn len(&self) -> usize {
-        self.segments.iter().map(|s| s.range.len()).sum()
-    }
-
-    /// Returns `true` when it has no visible text.
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// Its text. Passages that are open ([`Self::open`]) are missing in it: offsets in a block count
-    /// only what is settled. To show or export the block, use [`Self::text_with_versions`].
-    pub fn text(&self, doc: &SyncDoc) -> String {
-        self.segments.iter().map(|s| s.text(doc)).collect()
-    }
-
-    /// Its text with all versions of every open passage, `within {30|7 working} days`, and whether
-    /// that is all of it ([`crate::Version::text`]).
-    pub fn text_with_versions(&self, doc: &SyncDoc) -> (String, bool) {
-        let (mut out, mut complete) = (String::new(), true);
-        for ix in 0..=self.segments.len() {
-            for open in self.open.iter().filter(|open| open.at == ix) {
-                let texts = open.versions.iter().map(|v| v.text(doc));
-                let (versions, known): (Vec<String>, Vec<bool>) = texts.unzip();
-                complete &= !known.contains(&false);
-                out.push('{');
-                out.push_str(&versions.join("|"));
-                out.push('}');
-            }
-            if let Some(segment) = self.segments.get(ix) {
-                out.push_str(segment.text(doc));
-            }
-        }
-        (out, complete)
-    }
-
-    /// Where the formatting `kind` covers characters its author wrote, in offsets of the block.
-    /// Meant for kinds that say where text comes from ([`crate::Schema::with_origin`]).
-    pub fn marked(&self, doc: &SyncDoc, kind: u16) -> Vec<(Range<usize>, CrdtValue)> {
-        let whole = |text: &TextSeq, range| text.marks_on_own_text(kind, range);
-        self.marks_in(doc, 0..self.len(), whole)
-    }
-
-    /// Marks that `find` returns for the segments in a range, in offsets from its start.
-    pub(crate) fn marks_in(
-        &self,
-        doc: &SyncDoc,
-        range: Range<usize>,
-        find: impl Fn(&TextSeq, Range<usize>) -> Vec<TextMarkSpan>,
-    ) -> Vec<(Range<usize>, CrdtValue)> {
-        let mut out: Vec<(Range<usize>, CrdtValue)> = Vec::new();
-        let mut before = 0;
-        for (segment, bytes) in self.cut(range) {
-            if let Some(text) = doc.read_text(segment.text_key()) {
-                for mark in find(text, bytes.clone()) {
-                    let at = |offset: usize| before + offset - bytes.start;
-                    let (start, end) = (at(mark.start), at(mark.end));
-                    match out.last_mut() {
-                        Some((last, value)) if last.end == start && *value == mark.value => {
-                            last.end = end;
-                        }
-                        _ => out.push((start..end, mark.value)),
-                    }
-                }
-            }
-            before += bytes.len();
-        }
-        out
-    }
-
-    /// Offsets of the open passages.
-    pub(crate) fn open_at(&self) -> impl Iterator<Item = usize> + '_ {
-        let start = |ix: usize| self.segments[..ix].iter().map(|s| s.range.len()).sum();
-        self.open.iter().map(move |open| start(open.at))
-    }
-
-    /// The segment and the offset in its text for text typed at `offset`. Between two segments that
-    /// is the end of the first one, so typing on stays with what it continues. Text that replaces a
-    /// passage takes what is typed at both its ends: next to it, the old passage still has its
-    /// place.
-    pub(crate) fn locate(&self, offset: usize) -> Option<(usize, usize)> {
-        let mut before = 0;
-        let mut found = None;
-        for (ix, segment) in self.segments.iter().enumerate() {
-            if offset <= before + segment.range.len() && (found.is_none() || segment.replaces) {
-                found = Some((ix, segment.range.start + offset - before));
-            }
-            before += segment.range.len();
-            if before > offset {
-                break;
-            }
-        }
-        found
-    }
-
-    /// The parts of its segments that `range` covers: `(segment, bytes in its text)`.
-    pub(crate) fn cut(&self, range: Range<usize>) -> Vec<(SegmentId, Range<usize>)> {
-        let mut out = Vec::new();
-        let mut before = 0;
-        for segment in &self.segments {
-            let len = segment.range.len();
-            let from = range.start.clamp(before, before + len) - before;
-            let to = range.end.clamp(before, before + len) - before;
-            if from < to {
-                let start = segment.range.start;
-                out.push((segment.id, start + from..start + to));
-            }
-            before += len;
-        }
-        out
-    }
-}
 
 /// All blocks of a document at one moment.
 #[derive(Debug, Clone, Default)]
@@ -189,48 +40,77 @@ pub struct Structure {
     /// Entries a newer version wrote and this one cannot read. They stay in the document.
     pub unknown_entries: usize,
     /// Where each segment stands: an entry of the log.
-    pub(crate) slots: HashMap<SegmentId, Id>,
-    pub(crate) replacements: Vec<Replacement>,
-    /// Segments of replaced passages, with the replacements that cover them.
+    pub(crate) slots: FastMap<SegmentId, Id>,
+    pub(crate) rewrites: Vec<Rewrite>,
+    /// Segments of replaced passages, with the rewrites that cover them.
     pub(crate) covered: Vec<(Segment, Vec<Id>)>,
+    /// Indices into [`Self::covered`] grouped by text key for O(segments_of_text) keystrokes.
+    pub(crate) covered_by_text: FastMap<u64, OneOrMore<usize>>,
     /// Block of every segment that is in one.
-    pub(crate) homes: HashMap<SegmentId, usize>,
-    /// Text keys that participate in any replacement or suggestion.
-    pub(crate) replacement_texts: HashSet<u64>,
+    pub(crate) homes: FastMap<SegmentId, usize>,
+    /// Text keys that participate in any active rewrite cut or replacement text.
+    pub(crate) replacement_texts: FastSet<u64>,
+    /// Text keys involved in any `Beside` (`Keep::Before`/`After`) rewrite or joint.
+    pub(crate) beside_texts: FastSet<u64>,
+    /// Text keys referenced by any suggestion (so typing refreshes suggestion states).
+    pub(crate) suggested_texts: FastSet<u64>,
+    /// `(suggestion_ix, part_ix)` pairs touching each text key for O(1) suggestion refresh.
+    pub(crate) suggestions_by_text: FastMap<u64, OneOrMore<(usize, usize)>>,
     /// Segments marked hidden (`gone[s]`) that currently remain visible only because they still
-    /// contain text; if any such text becomes empty, removal runs.
-    pub(crate) hidden_segments: HashSet<SegmentId>,
+    /// contain text.
+    pub(crate) hidden_segments: FastSet<SegmentId>,
     /// Incremental watermark and structural indexes maintained across [`Self::update`] calls.
-    pub(crate) inc: Option<IncrementalState>,
+    pub(crate) inc: Option<Arc<IncrementalState>>,
 }
 
 impl Structure {
     /// Reads the blocks of the document `key`.
     pub fn read(doc: &SyncDoc, key: StateKey) -> Self {
         let (logged, unknown_entries) = log::read(doc, key);
-        let voices = log::voices(&logged);
-        let effects = log::effects(doc, key, &logged, &voices);
+        let choices = ChoiceIndex::read(&logged);
+        let open_new = open_new_blocks(doc, key, &logged, &choices);
+        let effects = log::effects(doc, key, &logged, &open_new);
         let own = |order: &Order| SegmentId::start(log::text_of_entry(key, order.1));
         let latest = Latest::read(key, &effects);
-        let replacements = replace::read(doc, key, &logged, &voices);
+        let rewrites = read_rewrites(doc, key, &logged, &choices);
         let source = Source {
             doc,
             key,
-            replacements: &replacements,
+            rewrites: &rewrites,
             empty: TextSeq::new(),
         };
         let parts = Parts::read(&source, &effects, |id| latest.is_joined(id));
+        let mut replacement_texts = parts.cut_texts.clone();
+        let mut beside_texts = FastSet::default();
+        let mut suggested_texts = fast_set_with_capacity(rewrites.len());
+        for rw in &rewrites {
+            replacement_texts.insert(rw.own_text);
+            for st in &rw.stretches {
+                replacement_texts.insert(st.text);
+            }
+            for b in &rw.besides {
+                let b_text = log::text_of_entry(key, b.id);
+                replacement_texts.insert(b_text);
+                beside_texts.insert(b_text);
+            }
+            if !rw.besides.is_empty() {
+                beside_texts.insert(rw.own_text);
+                for st in &rw.stretches {
+                    beside_texts.insert(st.text);
+                }
+            }
+            if rw.proposed {
+                suggested_texts.insert(rw.own_text);
+                for st in &rw.stretches {
+                    suggested_texts.insert(st.text);
+                }
+            }
+        }
         let builder = Builder::new(doc, parts, &effects, &latest, own);
         let order = builder.walk();
         let gone = builder.hidden(&latest);
-        let mut replacement_texts = HashSet::new();
-        for r in &replacements {
-            replacement_texts.insert(log::text_of_entry(key, r.id));
-            for stretch in &r.stretches {
-                replacement_texts.insert(stretch.text);
-            }
-        }
         let slots = builder.standing();
+
         let mut inc = IncrementalState::from_full_read(
             doc,
             key,
@@ -239,45 +119,69 @@ impl Structure {
             &builder.parts,
             &slots,
         );
+        let est = order.len();
         let mut out = Self {
+            blocks: Vec::with_capacity(est),
+            removed: Vec::new(),
+            replaced: Vec::new(),
+            suggestions: Vec::new(),
             unknown_entries,
             slots,
+            rewrites,
+            covered: Vec::new(),
+            covered_by_text: FastMap::default(),
+            homes: fast_map_with_capacity(est),
             replacement_texts,
-            ..Self::default()
+            beside_texts,
+            suggested_texts,
+            suggestions_by_text: FastMap::default(),
+            hidden_segments: FastSet::default(),
+            inc: None,
         };
-        out.replacements.clone_from(&replacements);
-        out.fill(&builder, &latest, &order, &gone, &mut inc);
-        out.read_suggestions(&source, &builder.parts, &latest, &logged, &voices);
-        out.inc = Some(inc);
+        out.fill(
+            doc, key, &builder, &latest, &order, &gone, &open_new, &choices, &mut inc,
+        );
+        let (suggestions, suggestions_by_text) = read_suggestions(
+            doc,
+            key,
+            &logged,
+            &out.rewrites,
+            &out.blocks,
+            &out.homes,
+            &inc.slot_owner,
+        );
+        out.suggestions = suggestions;
+        out.suggestions_by_text = suggestions_by_text;
+        out.inc = Some(Arc::new(inc));
         out
     }
 
+    #[inline]
+    pub(super) fn inc_ref(&self) -> Option<&IncrementalState> {
+        self.inc.as_deref()
+    }
+
+    #[inline]
+    pub(super) fn inc_mut(&mut self) -> Option<&mut IncrementalState> {
+        self.inc.as_mut().map(Arc::make_mut)
+    }
+
     /// Updates `self` to reflect the current state of `doc` under `key`.
-    ///
-    /// Applies text edits and structural log appends (`insert_block`, `split`, `join`,
-    /// `move_block`, `remove_block`, `set_kind`, `set_attribute`, single-block `rewrite`, and
-    /// non-conflicting concurrent remote ops) incrementally in O(delta) without replaying the
-    /// full op log, falling back cleanly to a full [`Self::read`] only when a causal predecessor,
-    /// `says` toggle, or history compaction requires re-sync.
-    ///
-    /// Returns `true` when satisfied incrementally (including zero-work unchanged hits) and
-    /// `false` when a full rebuild ran.
     pub fn update(&mut self, doc: &SyncDoc, key: StateKey) -> bool {
         if self.is_up_to_date(doc, key) {
             return true;
         }
         if self.try_update_incremental(doc, key) {
-            if let Some(inc) = self.inc.as_mut() {
+            if let Some(inc) = self.inc_mut() {
                 inc.incremental_updates = inc.incremental_updates.saturating_add(1);
             }
             return true;
         }
         let (prev_inc, prev_full) = self
-            .inc
-            .as_ref()
+            .inc_ref()
             .map_or((0, 0), |inc| (inc.incremental_updates, inc.full_rebuilds));
         *self = Self::read(doc, key);
-        if let Some(inc) = self.inc.as_mut() {
+        if let Some(inc) = self.inc_mut() {
             inc.incremental_updates = prev_inc;
             inc.full_rebuilds = prev_full.saturating_add(1);
         }
@@ -286,38 +190,102 @@ impl Structure {
 
     /// Returns `true` when `self` already matches `doc` at `key` with zero pending work.
     pub(crate) fn is_up_to_date(&self, doc: &SyncDoc, key: StateKey) -> bool {
-        self.inc.as_ref().is_some_and(|inc| inc.matches_exact(doc, key))
+        self.inc_ref()
+            .is_some_and(|inc| inc.matches_exact(doc, key))
     }
 
     /// Number of incremental updates applied to this [`Structure`] without a full log replay.
     #[inline]
     pub fn incremental_updates(&self) -> u64 {
-        self.inc.as_ref().map_or(0, |inc| inc.incremental_updates)
+        self.inc_ref().map_or(0, |inc| inc.incremental_updates)
     }
 
     /// Number of full log replays performed to materialize or re-sync this [`Structure`].
     #[inline]
     pub fn full_rebuilds(&self) -> u64 {
-        self.inc.as_ref().map_or(0, |inc| inc.full_rebuilds)
+        self.inc_ref().map_or(0, |inc| inc.full_rebuilds)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn fill(
         &mut self,
+        doc: &SyncDoc,
+        key: StateKey,
         builder: &Builder<'_>,
         latest: &Latest<'_>,
         order: &[usize],
         gone: &[bool],
+        open_new: &FastMap<Id, bool>,
+        choices: &ChoiceIndex,
         inc: &mut IncrementalState,
     ) {
         let parts = &builder.parts.all;
         let children = builder.children();
-        let mut open_by_behind: HashMap<usize, Vec<OpenPassage>> = HashMap::new();
+        let mut open_by_behind: FastMap<usize, Vec<OpenPassage>> = FastMap::default();
         for (behind, open) in &builder.parts.open {
             open_by_behind.entry(*behind).or_default().push(open.clone());
         }
+        let log_slot = doc.slot_name(key);
+        let mut seen_text_block: FastMap<u64, usize> = fast_map_with_capacity(order.len());
         let mut next_rank = RANK_STEP;
+        let mut segments: Vec<usize> = Vec::with_capacity(4);
+        let mut stack: Vec<usize> = Vec::new();
         for &head in order {
-            let segments = builder.content(head, &children);
+            builder.content_into(head, &children, &mut segments, &mut stack);
+            let id = parts[head].id;
+
+            // P4 row 2: proposed `Change::New` block whose acceptance was contested or undone
+            // while others' words remain renders as an open passage `{text | }` at its slot; once
+            // explicitly chosen `None` with no unseen words (`Some(&false)`), the block is removed.
+            if !open_new.is_empty()
+                && id.separator.is_none()
+                && id.cut == 0
+                && let Some(birth_id) = builder.birth_entry(head)
+                && let Some(&is_open_new) = open_new.get(&birth_id)
+            {
+                if !is_open_new {
+                    for &s in &segments {
+                        self.removed.push(parts[s].id);
+                        inc.removed_ranks.push(next_rank);
+                    }
+                    next_rank = next_rank.saturating_add(RANK_STEP);
+                    continue;
+                }
+                let open_passage = build_open_new_passage(
+                    doc,
+                    log_slot,
+                    birth_id,
+                    &segments,
+                    parts,
+                    choices,
+                );
+                for &s in &segments {
+                    self.homes.insert(parts[s].id, self.blocks.len());
+                }
+                let attributes = latest.attributes.get(&id).into_iter().flatten();
+                self.blocks.push(Block {
+                    id,
+                    kind: kind_of(latest, parts, head).to_owned(),
+                    attributes: attributes
+                        .map(|(&name, &value)| (name, value.to_owned()))
+                        .collect(),
+                    segments: vec![Segment {
+                        id,
+                        range: 0..0,
+                        replaces: false,
+                        next: None,
+                        inherited_marks: Vec::new(),
+                    }],
+                    split_from: parts[head].before.map(|b| parts[b].id),
+                    open: vec![open_passage],
+                });
+                inc.block_ranks.push(next_rank);
+                inc.block_new_order
+                    .push(inc.text_info.get(&id.text).map_or(0, |&(_, o)| o));
+                next_rank = next_rank.saturating_add(RANK_STEP);
+                continue;
+            }
+
             let mut open: Vec<OpenPassage> = Vec::new();
             if !open_by_behind.is_empty() {
                 for (pos, seg_ix) in segments.iter().enumerate() {
@@ -341,12 +309,18 @@ impl Structure {
                 continue;
             }
             for &s in &segments {
-                self.homes.insert(parts[s].id, self.blocks.len());
+                let seg_id = parts[s].id;
+                let bix = self.blocks.len();
+                self.homes.insert(seg_id, bix);
+                if let Some(prev_bix) = seen_text_block.insert(seg_id.text, bix)
+                    && prev_bix != bix
+                {
+                    inc.multi_block_texts.insert(seg_id.text);
+                }
                 if gone[s] {
-                    self.hidden_segments.insert(parts[s].id);
+                    self.hidden_segments.insert(seg_id);
                 }
             }
-            let id = parts[head].id;
             let attributes = latest.attributes.get(&id).into_iter().flatten();
             self.blocks.push(Block {
                 id,
@@ -360,153 +334,27 @@ impl Structure {
             });
             inc.block_ranks.push(next_rank);
             inc.block_new_order
-                .push(inc.text_new_order.get(&id.text).copied().unwrap_or(0));
+                .push(inc.text_info.get(&id.text).map_or(0, |&(_, o)| o));
             next_rank = next_rank.saturating_add(RANK_STEP);
         }
         for (ix, part) in parts.iter().enumerate().filter(|(_, p)| p.dropped) {
             self.replaced.push(part.id);
-            let covers = part.covers.iter().map(|&r| self.replacements[r].id);
+            let covers = part.covers.iter().map(|&r| self.rewrites[r].id);
+            let cov_ix = self.covered.len();
             self.covered.push((segment(part), covers.collect()));
-            inc.replaced_orders
-                .push(inc.text_new_order.get(&part.id.text).copied().unwrap_or(0));
-            // What named the old passage leads to what stands there now.
+            self.covered_by_text
+                .entry(part.id.text)
+                .and_modify(|list| list.push(cov_ix))
+                .or_insert_with(|| OneOrMore::new(cov_ix));
+            inc.replaced_orders.push(part.root_order);
             if let Some(&home) = self.homes.get(&parts[builder.parts.shown(ix)].id) {
                 self.homes.insert(part.id, home);
             }
         }
     }
 
-    /// The segments of the passage that `replacement` replaces.
-    pub(crate) fn inside(&self, replacement: Id) -> Vec<Segment> {
-        let covered = self.covered.iter();
-        let own = covered.filter(|(_, covers)| covers.contains(&replacement));
-        own.map(|(segment, _)| segment.clone()).collect()
-    }
-
-    fn read_suggestions(
-        &mut self,
-        source: &Source<'_>,
-        parts: &Parts,
-        latest: &Latest<'_>,
-        logged: &[Logged],
-        voices: &Voices<'_>,
-    ) {
-        let mut at: HashMap<Id, usize> = HashMap::new();
-        let mut at_part: HashMap<Id, u32> = HashMap::new();
-        let replacement_by_id: HashMap<Id, usize> = source
-            .replacements
-            .iter()
-            .enumerate()
-            .map(|(ix, r)| (r.id, ix))
-            .collect();
-        for Logged {
-            order: (_, id),
-            entry,
-            is_on,
-        } in logged
-        {
-            let Some(suggested) = entry.suggested else {
-                continue;
-            };
-            let first = suggested.first.unwrap_or(*id);
-            let ix = *at.entry(first).or_insert_with(|| {
-                self.suggestions.push(Suggestion {
-                    id: first,
-                    parts: Vec::new(),
-                });
-                self.suggestions.len() - 1
-            });
-            let text = StateKey(log::text_of_entry(source.key, *id));
-            // The entries of a part follow each other. An earlier part can be missing.
-            let part = self.suggestions[ix].parts.last_mut();
-            if let Some(part) = part.filter(|_| at_part.get(&first) == Some(&suggested.part)) {
-                part.entries.push(*id);
-                match (&mut part.edit, &entry.change) {
-                    (SuggestedEdit::Insert { blocks }, Change::New { kind, .. }) => {
-                        blocks.push((kind.clone(), text));
-                    }
-                    (edit, Change::Hide { segment, .. }) => {
-                        *edit = SuggestedEdit::Remove { block: *segment };
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-            let mut passage = PassageState::Same;
-            let edit = match &entry.change {
-                Change::New { kind, .. } => SuggestedEdit::Insert {
-                    blocks: vec![(kind.clone(), text)],
-                },
-                Change::Kind { segment, kind } => SuggestedEdit::SetKind {
-                    block: *segment,
-                    kind: kind.clone(),
-                },
-                Change::Replace { .. } => {
-                    let own = replacement_by_id.get(id).copied();
-                    let is_joined = |id| latest.is_joined(id);
-                    passage =
-                        own.map_or(PassageState::Changed, |r| parts.state(source, r, is_joined));
-                    let place = own.and_then(|r| parts.place_of(source, r));
-                    let place = place.and_then(|p| self.block_of(parts.all[p].id));
-                    SuggestedEdit::Rewrite {
-                        block: place.map(|ix| self.blocks[ix].id),
-                        text,
-                    }
-                }
-                _ => continue,
-            };
-            at_part.insert(first, suggested.part);
-            let status = if voices.contains_key(id) {
-                SuggestionStatus::Accepted
-            } else if *is_on {
-                SuggestionStatus::Open
-            } else {
-                SuggestionStatus::Declined
-            };
-            self.suggestions[ix].parts.push(SuggestedPart {
-                edit,
-                status,
-                passage,
-                entries: vec![*id],
-            });
-        }
-    }
-
     /// Index of the block that has the segment `id`, wherever that is now.
-    ///
-    /// This is how a reference to a block survives: after a join, the id of the rear block leads to
-    /// the block that has its text.
     pub fn block_of(&self, id: SegmentId) -> Option<usize> {
         self.homes.get(&id).copied()
-    }
-}
-
-pub(super) fn segment(part: &Part) -> Segment {
-    Segment {
-        id: part.id,
-        range: part.range.clone(),
-        replaces: part.replaces,
-        next: part.next,
-    }
-}
-
-/// Kind of the block that begins with `head`. One that was split off and got none has the kind of the
-/// text before it.
-pub(super) fn kind_of<'a>(latest: &Latest<'a>, parts: &[Part], mut head: usize) -> &'a str {
-    loop {
-        let id = parts[head].id;
-        if let Some(kind) = latest.kinds.get(&id) {
-            return kind;
-        }
-        match parts[head].before {
-            Some(before) => head = before,
-            None => {
-                return latest
-                    .first_kinds
-                    .get(&id.text)
-                    .copied()
-                    .unwrap_or_default();
-            }
-        }
     }
 }

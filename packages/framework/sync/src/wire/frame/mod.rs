@@ -1,8 +1,8 @@
 //! `SyncFrame` binary protocol codec (`NvWireChannel::StateSync`, `NvWireKind::CrdtDelta`).
 //!
 //! Layout (little-endian, strictly bounded, verified with `ByteReader::finish()`):
-//! - offset 0 (1B): `version: u8` (`= 8`)
-//! - offset 1 (1B): `op: SyncOp` (`1..=11`)
+//! - offset 0 (1B): `version: u8` (`= 9`)
+//! - offset 1 (1B): `op: SyncOp` (`1..=12`)
 //! - offset 2 (2B): `flags: u16` (`FULL_SNAPSHOT = 1<<0`, `AUTHORITATIVE_OVERRIDE = 1<<1`)
 //! - offset 4 (8B): `room_id: RoomId` (`XXH64`)
 //! - offset 12..  : op-specific body
@@ -21,12 +21,12 @@ use nativeview_crdt::{NvCrdtDelta, PeerId, VersionVector};
 
 use super::reason::SyncRejectReason;
 use crate::error::SyncError;
-use crate::handles::RoomId;
+use crate::handles::{RoomId, StateKey};
 use crate::people::PeopleUpdate;
 use crate::room::OpProof;
 
 /// Current `SyncFrame` wire protocol version.
-pub const SYNC_FRAME_VERSION: u8 = 8;
+pub const SYNC_FRAME_VERSION: u8 = 9;
 
 /// Fixed 12-byte little-endian `SyncFrame` header length.
 pub const SYNC_FRAME_HEADER_LEN: usize = 12;
@@ -67,6 +67,9 @@ pub const SNAPSHOT_CHUNK_HEADER_OVERHEAD: usize = 64;
 /// Maximum UTF-8 byte length of a `SyncReject` detail message.
 pub const MAX_REJECT_DETAIL_BYTES: usize = 256;
 
+/// Maximum number of character [`IdSpan`]s requested in a single [`SyncBody::RequestText`] frame.
+pub const MAX_REQUEST_TEXT_SPANS: usize = 4_096;
+
 /// `SyncFrame` operation discriminator.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
@@ -93,6 +96,8 @@ pub enum SyncOp {
     Offer = 10,
     /// Framed chunk of a large catch-up snapshot (`> snapshot_chunk_bytes`).
     SnapshotChunk = 11,
+    /// Client request for hidden text of deleted characters (e.g. an open passage).
+    RequestText = 12,
 }
 
 /// What a peer may do: asked for in `JoinRoom`, granted by the room.
@@ -226,6 +231,13 @@ pub enum SyncBody {
         total_bytes: u32,
         /// Raw slice of the encoded inner `SyncFrame`.
         payload: Vec<u8>,
+    },
+    /// Client request for hidden text of deleted character spans in one text slot.
+    RequestText {
+        /// Text slot key.
+        key: StateKey,
+        /// Character spans whose deleted text is requested.
+        spans: Vec<IdSpan>,
     },
 }
 

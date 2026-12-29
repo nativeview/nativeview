@@ -204,11 +204,13 @@ impl SyncDoc {
         now_ms: u64,
     ) -> Result<CrdtRecord, SyncError> {
         let slot = self.ensure_slot(key, SyncSlotKind::Text, 0, key.raw(), 0)?;
+        let slot_name = self.slot_name(key);
         let first = OpId::new(self.local_peer, self.next_seq);
         let timestamp = match command {
             TextCommand::Mark { .. } => self.hlc.tick(now_ms),
             _ => self.hlc.last_timestamp(),
         };
+        let effects = Effects::new(&self.says, slot_name);
         let SyncSlotData::Text(text) = &mut self.payloads[slot.index()].data else {
             return Err(SyncError::SlotKindMismatch {
                 key,
@@ -227,22 +229,24 @@ impl SyncDoc {
                 insert.into_op(*piece)
             }
             TextCommand::Delete(range) => {
-                let op = text.seq.delete(range.clone(), first)?;
-                text.scratch.push(TextChange::Splice {
-                    at: range.start,
-                    removed: range.len(),
-                    inserted: 0,
-                });
-                op
+                text.seq
+                    .delete_in(range.clone(), first, effects, &mut text.scratch)?
             }
             TextCommand::Mark { range, kind, value } => {
-                let op = text
-                    .seq
-                    .mark(range.clone(), *kind, value.clone(), first, timestamp)?;
-                text.scratch.push(TextChange::Format {
-                    start: range.start,
-                    end: range.end,
-                });
+                let op = text.seq.mark_in(
+                    range.clone(),
+                    *kind,
+                    value.clone(),
+                    first,
+                    timestamp,
+                    effects,
+                )?;
+                if self.says.is_on(slot_name, first) {
+                    text.scratch.push(TextChange::Format {
+                        start: range.start,
+                        end: range.end,
+                    });
+                }
                 op
             }
         };
@@ -267,10 +271,17 @@ impl SyncDoc {
         chars: &[IdSpan],
     ) -> Result<Option<CrdtRecord>, SyncError> {
         let first = OpId::new(self.local_peer, self.next_seq);
-        let Some((slot, text)) = self.text_slot_mut(key) else {
+        let slot_name = self.slot_name(key);
+        let Some(slot) = self.slot_for_key(key) else {
             return Ok(None);
         };
-        let op = text.seq.delete_chars(chars, first, &mut text.scratch)?;
+        let effects = Effects::new(&self.says, slot_name);
+        let SyncSlotData::Text(text) = &mut self.payloads[slot.index()].data else {
+            return Ok(None);
+        };
+        let op = text
+            .seq
+            .delete_chars_in(chars, first, effects, &mut text.scratch)?;
         text.publish(true);
         Ok(op.map(|op| self.finish_text_op(key, slot, op)))
     }

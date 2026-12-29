@@ -235,6 +235,97 @@ impl<P: RoomPolicy> Room<P> {
         Ok(())
     }
 
+    pub(crate) fn handle_request_text(
+        &mut self,
+        session_id: SessionId,
+        key: StateKey,
+        spans: Vec<IdSpan>,
+    ) -> Result<(), SyncError> {
+        let Some(principal) = self.peers.get(&session_id).map(|s| s.principal.clone()) else {
+            return Err(SyncError::SessionNotFound(session_id));
+        };
+        if spans.is_empty() || spans.iter().any(|s| s.validate().is_err()) {
+            self.enqueue_reject_to_session(
+                session_id,
+                IdSpan::new(OpId::new(principal.peer_id, 0), 1),
+                SyncRejectReason::InvalidSchema,
+                "invalid hidden text request spans",
+            )?;
+            return Ok(());
+        }
+        if (spans.len() as u64) > self.config.max_frame_work_units {
+            self.enqueue_reject_to_session(
+                session_id,
+                IdSpan::new(OpId::new(principal.peer_id, 0), 1),
+                SyncRejectReason::RateLimited,
+                "hidden text request exceeds frame work budget",
+            )?;
+            return Ok(());
+        }
+        let mut unique = nativeview_crdt::IdSet::default();
+        for span in spans {
+            unique.insert(span);
+        }
+        let spans: Vec<IdSpan> = unique.iter().collect();
+        if !self.policy.may_read_hidden(&principal, &self.doc, key, &spans) {
+            self.enqueue_reject_to_session(
+                session_id,
+                IdSpan::new(OpId::new(principal.peer_id, 0), 1),
+                SyncRejectReason::Unauthorized,
+                "hidden text request denied",
+            )?;
+            return Ok(());
+        }
+        let records = match self
+            .doc
+            .hidden_text(key, &spans, nativeview_crdt::MAX_WIRE_BYTES)
+        {
+            Ok(records) => records,
+            Err(SyncError::PayloadTooLarge { .. }) => {
+                self.enqueue_reject_to_session(
+                    session_id,
+                    IdSpan::new(OpId::new(principal.peer_id, 0), 1),
+                    SyncRejectReason::RateLimited,
+                    "hidden text response exceeds frame limit",
+                )?;
+                return Ok(());
+            }
+            Err(err) => return Err(err),
+        };
+        if !records.is_empty() {
+            if (records.len() as u64) > self.config.max_frame_work_units {
+                self.enqueue_reject_to_session(
+                    session_id,
+                    IdSpan::new(OpId::new(principal.peer_id, 0), 1),
+                    SyncRejectReason::RateLimited,
+                    "hidden text response exceeds frame work budget",
+                )?;
+                return Ok(());
+            }
+            let frame = match self.supplement(records) {
+                Ok(frame) => frame,
+                Err(
+                    SyncError::PayloadTooLarge { .. }
+                    | SyncError::CrdtWire(nativeview_crdt::CrdtWireError::LimitExceeded { .. }),
+                ) => {
+                    self.enqueue_reject_to_session(
+                        session_id,
+                        IdSpan::new(OpId::new(principal.peer_id, 0), 1),
+                        SyncRejectReason::RateLimited,
+                        "hidden text response exceeds frame limit",
+                    )?;
+                    return Ok(());
+                }
+                Err(err) => return Err(err),
+            };
+            let cap = self.config.per_peer_outbox_cap;
+            if let Some(session) = self.peers.get_mut(&session_id) {
+                session.push_reliable_delta(frame, cap);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn build_compensating_record(
         &mut self,
         rejected: &CrdtRecord,

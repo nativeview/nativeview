@@ -18,144 +18,18 @@
 //! Saying the opposite instead would not do that: if two people disagreed before, no single value
 //! brings their disagreement back.
 
+mod effects;
+mod types;
+
 use std::collections::BTreeMap;
 
 use crate::hlc::{OpId, PeerId, VersionVector};
 use crate::ranges::IdSet;
 use crate::text::order::{IdKey, key};
-use crate::text::{IdSpan, TextError, push_span, validate_spans};
+use crate::text::{IdSpan, push_span};
 
-/// A slot of a document: one text or one list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Slot {
-    /// Logical namespace ID.
-    pub namespace: u16,
-    /// Text or list identifier.
-    pub entity: u64,
-}
-
-/// Operations in one slot.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct About {
-    /// The slot.
-    pub slot: Slot,
-    /// Deletes and formatting of a text, or entries of a list.
-    pub ops: Vec<IdSpan>,
-    /// Limits this to some of the characters the deletes name. Empty = all of them.
-    pub chars: Vec<IdSpan>,
-}
-
-/// Says whether operations are in effect. See the [module docs](self).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Say {
-    /// Operation id. Its peer is who says it.
-    pub op: OpId,
-    /// In effect or not.
-    pub on: bool,
-    /// What it is about. Every slot once.
-    pub about: Vec<About>,
-    /// Statements about the same operations that this one replaces.
-    pub answers: Vec<IdSpan>,
-}
-
-/// Takes an own [`Say`] back, or lets it count again. The latest one about a statement counts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Unsay {
-    /// Operation id.
-    pub op: OpId,
-    /// The statement, by the same author.
-    pub say: OpId,
-    /// `false` lets it count again.
-    pub taken: bool,
-}
-
-impl Say {
-    /// Checks everything that does not depend on the state of a replica.
-    pub fn validate(&self) -> Result<(), TextError> {
-        let own = IdSpan::new(self.op, 1);
-        own.validate()?;
-        validate_spans(own, &self.answers)?;
-        let later = |s: &IdSpan| s.id.peer == self.op.peer && s.last().seq > self.op.seq;
-        if self.answers.iter().any(later) {
-            return Err(TextError::InvalidOp("a statement answers a later one"));
-        }
-        if self.about.is_empty() || self.about.iter().any(|a| a.ops.is_empty()) {
-            return Err(TextError::InvalidOp("a statement about nothing"));
-        }
-        if !self.about.is_sorted_by(|a, b| a.slot < b.slot) {
-            return Err(TextError::InvalidOp("a statement lists a slot twice"));
-        }
-        for about in &self.about {
-            validate_spans(own, &about.ops)?;
-            validate_spans(own, &about.chars)?;
-            if about.ops.iter().any(later) {
-                return Err(TextError::InvalidOp("a statement about a later operation"));
-            }
-        }
-        Ok(())
-    }
-
-    /// Bytes held by its lists.
-    pub fn heap_bytes(&self) -> usize {
-        let spans = |spans: &[IdSpan]| core::mem::size_of_val(spans);
-        let about = self.about.iter();
-        let about = about.map(|a| size_of::<About>() + spans(&a.ops) + spans(&a.chars));
-        spans(&self.answers) + about.sum::<usize>()
-    }
-
-    /// Whether it is about the operation `op` in `slot`, for the characters around `char` if given.
-    fn covers(&self, slot: Slot, char: Option<OpId>) -> bool {
-        let Some(char) = char else {
-            return true;
-        };
-        let about = self.about.iter().find(|a| a.slot == slot);
-        about.is_some_and(|a| a.chars.is_empty() || a.chars.iter().any(|c| c.contains(char)))
-    }
-}
-
-impl Unsay {
-    /// Checks everything that does not depend on the state of a replica.
-    pub fn validate(&self) -> Result<(), TextError> {
-        IdSpan::new(self.op, 1).validate()?;
-        IdSpan::new(self.say, 1).validate()?;
-        if self.say.peer != self.op.peer || self.say.seq >= self.op.seq {
-            return Err(TextError::InvalidOp("only an own statement can be taken back"));
-        }
-        Ok(())
-    }
-}
-
-/// What holds for an operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Stand {
-    /// Nobody has said anything.
-    #[default]
-    Unsaid,
-    /// Everybody whose statement stands says that it is in effect.
-    On,
-    /// Everybody whose statement stands says that it is not.
-    Off,
-    /// They disagree.
-    Contested,
-}
-
-impl Stand {
-    /// Whether the operation has an effect.
-    #[inline]
-    pub const fn is_on(self) -> bool {
-        matches!(self, Self::Unsaid | Self::On)
-    }
-
-    /// Whether this is exactly what somebody wants who says `on`.
-    #[inline]
-    const fn is(self, on: bool) -> bool {
-        match self {
-            Self::Unsaid | Self::On => on,
-            Self::Off => !on,
-            Self::Contested => false,
-        }
-    }
-}
+pub use effects::Effects;
+pub use types::{About, Say, Slot, Stand, Unsay};
 
 /// Neighboring operations with the statements about them.
 #[derive(Debug, Clone)]
@@ -173,6 +47,10 @@ pub struct Says {
     taken: BTreeMap<IdKey, Vec<(u64, bool)>>,
     /// Statements by what they are about. Parts of one slot never overlap.
     parts: BTreeMap<(Slot, IdKey), Part>,
+    /// Operation ids belonging to proposed units (inactive until a statement says `On`).
+    proposed: IdSet,
+    /// Open local proposed unit `(peer, first_seq)` while it is being written.
+    open_proposed: Option<(PeerId, u64)>,
     /// Monotonic counter incremented on every mutation for O(1) cache invalidation.
     revision: u64,
 }
@@ -193,10 +71,47 @@ impl Says {
         self.revision
     }
 
-    /// Whether nobody has said anything.
+    /// Whether nobody has said anything and no unit is proposed.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.said.is_empty()
+        self.said.is_empty() && self.proposed.is_empty() && self.open_proposed.is_none()
+    }
+
+    /// Whether any [`Say`] statement has been recorded (O(1) fast path for `stand`/`standing`).
+    #[inline]
+    pub fn has_says(&self) -> bool {
+        !self.said.is_empty()
+    }
+
+    /// Marks `ids` as belonging to a proposed unit (no effect until a statement says `On`).
+    pub fn propose(&mut self, ids: IdSpan) {
+        self.proposed.insert(ids);
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Removes `ids` from the set of proposed operations (e.g. after a refusal).
+    pub fn unpropose(&mut self, ids: IdSpan) {
+        self.proposed.remove(ids);
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Sets or clears an open local proposed unit `(peer, first_seq)`.
+    pub fn set_open_proposed(&mut self, open: Option<(PeerId, u64)>) {
+        self.open_proposed = open;
+    }
+
+    /// Whether `op` belongs to a proposed unit.
+    #[inline]
+    pub fn is_proposed(&self, op: OpId) -> bool {
+        self.open_proposed
+            .is_some_and(|(peer, seq)| peer == op.peer && op.seq >= seq)
+            || self.proposed.within(IdSpan::new(op, 1)).next().is_some()
+    }
+
+    /// Whether an entry of a list or a formatting of a text is currently in effect.
+    #[inline]
+    pub fn is_on(&self, slot: Slot, op: OpId) -> bool {
+        self.stand(slot, op).is_on_when(self.is_proposed(op))
     }
 
     /// A statement by its id, whether or not it stands.
@@ -363,7 +278,7 @@ impl Says {
         all
     }
 
-    fn stand_of(&self, slot: Slot, says: &[IdKey], char: Option<OpId>) -> Stand {
+    pub(super) fn stand_of(&self, slot: Slot, says: &[IdKey], char: Option<OpId>) -> Stand {
         let mut out = Stand::Unsaid;
         for say in self.standing_of(slot, says, char) {
             out = match (out, say.on) {
@@ -377,6 +292,9 @@ impl Says {
 
     /// What holds for an entry of a list or a formatting of a text.
     pub fn stand(&self, slot: Slot, op: OpId) -> Stand {
+        if self.said.is_empty() {
+            return Stand::Unsaid;
+        }
         let part = self.parts_in(slot, IdSpan::new(op, 1)).next();
         part.map_or(Stand::Unsaid, |(_, says)| self.stand_of(slot, says, None))
     }
@@ -388,7 +306,7 @@ impl Says {
     }
 
     /// What holds for every part of `chars`, which one operation with the statements `says` deletes.
-    fn stands_on(&self, slot: Slot, says: &[IdKey], chars: IdSpan) -> Vec<(IdSpan, Stand)> {
+    pub(super) fn stands_on(&self, slot: Slot, says: &[IdKey], chars: IdSpan) -> Vec<(IdSpan, Stand)> {
         let end = chars.id.seq + u64::from(chars.len);
         let limits = says.iter().filter_map(|at| self.said.get(at));
         let limits = limits.flat_map(|say| say.about.iter().filter(|a| a.slot == slot));
@@ -404,6 +322,52 @@ impl Says {
             let part = IdSpan::new(at, (cut - at.seq) as u32);
             out.push((part, self.stand_of(slot, says, Some(at))));
             at.seq = cut;
+        }
+        out
+    }
+
+    /// Splits `ops` into consecutive sub-spans uniform in `(is_proposed, says_list)`.
+    pub(super) fn segments_of(
+        &self,
+        slot: Slot,
+        ops: IdSpan,
+    ) -> Vec<(IdSpan, bool, &[IdKey])> {
+        let peer = ops.id.peer;
+        let start = ops.id.seq;
+        let end = start + u64::from(ops.len);
+        let mut cuts: Vec<u64> = vec![start, end];
+        let parts: Vec<(IdSpan, &[IdKey])> = self.parts_in(slot, ops).collect();
+        for (p, _) in &parts {
+            cuts.push(p.id.seq);
+            cuts.push(p.id.seq + u64::from(p.len));
+        }
+        for p in self.proposed.within(ops) {
+            cuts.push(p.id.seq);
+            cuts.push(p.id.seq + u64::from(p.len));
+        }
+        if let Some((op_peer, op_seq)) = self.open_proposed
+            && op_peer == peer
+            && op_seq > start
+            && op_seq < end
+        {
+            cuts.push(op_seq);
+        }
+        cuts.sort_unstable();
+        cuts.dedup();
+        let mut out = Vec::with_capacity(cuts.len().saturating_sub(1));
+        for w in cuts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if a >= b {
+                continue;
+            }
+            let first = OpId::new(peer, a);
+            let span = IdSpan::new(first, (b - a) as u32);
+            let proposed = self.is_proposed(first);
+            let list = parts
+                .iter()
+                .find(|(p, _)| p.id.seq <= a && a < p.id.seq + u64::from(p.len))
+                .map_or(&[][..], |(_, list)| *list);
+            out.push((span, proposed, list));
         }
         out
     }
@@ -437,71 +401,5 @@ impl Says {
         });
         let taken = taken.filter(|unsay| !version.contains(unsay.op));
         (said.collect(), taken.collect())
-    }
-}
-
-/// What holds for the operations of one text. A text looks there whenever it applies a delete or a
-/// formatting, so a statement counts also when it arrived first.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Effects<'a>(Option<(&'a Says, Slot)>);
-
-impl<'a> Effects<'a> {
-    /// The statements about the text in `slot`.
-    #[inline]
-    pub const fn new(says: &'a Says, slot: Slot) -> Self {
-        Self(Some((says, slot)))
-    }
-
-    /// Whether a formatting is in effect.
-    pub(crate) fn is_on(self, op: OpId) -> bool {
-        self.0.is_none_or(|(says, slot)| says.stand(slot, op).is_on())
-    }
-
-    /// Calls `each` with every part of `ops` somebody has said something about, and with a function
-    /// that lists the characters for which a delete in it has no effect.
-    pub(crate) fn each_part(
-        self,
-        ops: IdSpan,
-        mut each: impl FnMut(IdSpan, &dyn Fn(IdSpan) -> Vec<IdSpan>),
-    ) {
-        let Some((says, slot)) = self.0 else {
-            return;
-        };
-        for (part, about) in says.parts_in(slot, ops) {
-            each(part, &|chars| {
-                let stands = says.stands_on(slot, about, chars).into_iter();
-                let off = stands.filter(|(_, stand)| !stand.is_on());
-                off.map(|(chars, _)| chars).collect()
-            });
-        }
-    }
-
-    /// Whether everything `about` in this text is exactly as somebody wants it who says `on`.
-    /// `deleted` lists the characters some of the deletes name.
-    pub(crate) fn holds(
-        self,
-        about: &About,
-        on: bool,
-        deleted: impl Fn(IdSpan) -> Vec<IdSpan>,
-    ) -> bool {
-        let Some((says, slot)) = self.0 else {
-            return on;
-        };
-        let scope: IdSet = about.chars.iter().collect();
-        about.ops.iter().all(|&ops| {
-            let mut said = 0;
-            let holds = says.parts_in(slot, ops).all(|(part, list)| {
-                said += part.len;
-                let chars = deleted(part);
-                if chars.is_empty() {
-                    return says.stand_of(slot, list, None).is(on);
-                }
-                let stands = chars.iter().flat_map(|&c| says.stands_on(slot, list, c));
-                let mut stands =
-                    stands.filter(|(c, _)| about.chars.is_empty() || scope.within(*c).next().is_some());
-                stands.all(|(_, stand)| stand.is(on))
-            });
-            holds && (on || said == ops.len)
-        })
     }
 }

@@ -1,30 +1,20 @@
 //! Commands: the only way to change a document.
 
-use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use nativeview_crdt::text::MarkKind;
-use nativeview_crdt::{CrdtValue, History, OpId, VersionVector};
-use nativeview_sync::{DocCompactionStats, StateKey, SyncClient, SyncDoc, TextCommand};
+use nativeview_crdt::{CrdtValue, History, Step};
+use nativeview_sync::{StateKey, SyncClient, SyncDoc, TextCommand};
 
 use crate::error::EditorError;
-use crate::log::{self, Change, SegmentId};
+use crate::log::{Change, SegmentId};
 use crate::schema::Schema;
 use crate::steps::{
-    check_text, checked, clean, delete_cuts, delete_text, editable, end_of_block, find, hiding,
-    join, new_block, place_behind, remove, settled, slot_of, split, write_text,
+    check_text, checked, clean, delete_cuts, delete_text, end_of_block, find, hiding, join,
+    new_block, place_behind, remove, settled, slot_of, split,
 };
 use crate::structure::Structure;
 use crate::transaction::Transaction;
-
-/// Space reclaimed by [`Editor::compact`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct EditorCompactionStats {
-    /// Underlying text and RGA tombstone compaction stats from [`SyncDoc::compact`].
-    pub doc: DocCompactionStats,
-    /// Superseded or permanently disabled structure log entries pruned from the log.
-    pub pruned_log_entries: usize,
-}
 
 /// A place in a block: a byte offset in its text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -78,6 +68,11 @@ impl Editor {
         }
     }
 
+    #[inline]
+    pub(crate) const fn key(&self) -> StateKey {
+        self.key
+    }
+
     pub(crate) fn schema(&self) -> &Schema {
         &self.schema
     }
@@ -86,7 +81,7 @@ impl Editor {
         &self,
         slot: &'a mut Option<Arc<Structure>>,
         doc: &SyncDoc,
-    ) -> &'a Arc<Structure> {
+    ) -> &'a mut Arc<Structure> {
         let cached = slot.get_or_insert_with(|| Arc::new(Structure::read(doc, self.key)));
         if !cached.is_up_to_date(doc, self.key) {
             Arc::make_mut(cached).update(doc, self.key);
@@ -94,13 +89,24 @@ impl Editor {
         cached
     }
 
-    fn take_structure(&self, doc: &SyncDoc) -> Structure {
+    pub(crate) fn take_structure(&self, doc: &SyncDoc) -> Structure {
         let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         let _ = self.refresh_cache_locked(&mut guard, doc);
         match guard.take() {
             Some(cached) => Arc::try_unwrap(cached).unwrap_or_else(|arc| (*arc).clone()),
             None => Structure::read(doc, self.key),
         }
+    }
+
+    pub(crate) fn restore_cache(&self, doc: &SyncDoc, structure: Structure) {
+        if structure.is_up_to_date(doc, self.key) {
+            let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Some(Arc::new(structure));
+        }
+    }
+
+    pub(crate) fn record_history_step(&mut self, step: Step, join: bool) {
+        self.history.record(step, join);
     }
 
     /// Borrows the current materialized [`Structure`] without cloning it and without holding any
@@ -118,109 +124,19 @@ impl Editor {
         self.with_structure(doc, Structure::clone)
     }
 
+    pub(crate) fn has_history(&self) -> bool {
+        self.history.can_undo() || self.history.can_redo()
+    }
+
+    pub(crate) fn clear_cache(&self) {
+        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = None;
+    }
+
     /// Clears this editor's local undo/redo history so subsequent [`Self::compact`] calls can
     /// reclaim tombstones and superseded log entries from past edits.
     pub fn clear_history(&mut self) {
         self.history = History::new();
-    }
-
-    /// Compacts causally stable superseded structure log entries together with all underlying
-    /// text and RGA tombstones once every known peer has observed `stable` and the local undo
-    /// barrier has cleared (when `self.history` still holds local undo/redo steps, compaction is
-    /// skipped for safety until [`Self::clear_history`] is called).
-    pub fn compact(
-        &mut self,
-        doc: &mut SyncDoc,
-        stable: &VersionVector,
-    ) -> EditorCompactionStats {
-        if self.history.can_undo() || self.history.can_redo() {
-            return EditorCompactionStats::default();
-        }
-        let (logged, _) = log::read(doc, self.key);
-        let voices = log::voices(&logged);
-        let mut latest_kind: HashMap<SegmentId, OpId> = HashMap::new();
-        let mut latest_attr: HashMap<(SegmentId, u16), OpId> = HashMap::new();
-        let mut latest_join_part: HashMap<SegmentId, OpId> = HashMap::new();
-        let mut latest_hide: HashMap<SegmentId, OpId> = HashMap::new();
-        let mut referenced: HashSet<OpId> = HashSet::new();
-
-        for item in &logged {
-            if let Change::Accept { entry, .. } = item.entry.change {
-                referenced.insert(entry.into());
-            }
-            if let Some(s) = item.entry.suggested
-                && let Some(first) = s.first
-            {
-                referenced.insert(first.into());
-            }
-        }
-
-        let mut prune: Vec<OpId> = Vec::new();
-        for item in &logged {
-            let op_id: OpId = item.order.1.into();
-            if item.entry.suggested.is_some()
-                || referenced.contains(&op_id)
-                || voices.contains_key(&item.order.1)
-            {
-                continue;
-            }
-            if !item.is_on {
-                // Non-slot entries that were undone/turned off inside `stable` have zero effect
-                // ONLY when both the entry and every standing disabling statement are inside `stable`.
-                let standing = doc.standing_says(self.key, op_id);
-                if !matches!(
-                    item.entry.change,
-                    Change::New { .. } | Change::Put { .. } | Change::Replace { .. }
-                ) && stable.contains(op_id)
-                    && !standing.is_empty()
-                    && standing.iter().all(|&s| stable.contains(s))
-                {
-                    prune.push(op_id);
-                }
-                continue;
-            }
-            if !stable.contains(op_id) {
-                continue;
-            }
-            match &item.entry.change {
-                Change::Kind { segment, .. } => {
-                    if let Some(prev) = latest_kind.insert(*segment, op_id) {
-                        prune.push(prev);
-                    }
-                }
-                Change::Attribute { segment, name, .. } => {
-                    if let Some(prev) = latest_attr.insert((*segment, *name), op_id) {
-                        prune.push(prev);
-                    }
-                }
-                Change::Join { segment, .. } | Change::Part { segment } => {
-                    if let Some(prev) = latest_join_part.insert(*segment, op_id) {
-                        prune.push(prev);
-                    }
-                }
-                Change::Hide { segment, .. } => {
-                    if let Some(prev) = latest_hide.insert(*segment, op_id) {
-                        prune.push(prev);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        let pruned_log_entries = if prune.is_empty() {
-            0
-        } else {
-            doc.compact_rga_entries(self.key, &prune, stable)
-        };
-        let doc_stats = doc.compact(stable);
-        if pruned_log_entries > 0 {
-            let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            *guard = None;
-        }
-        EditorCompactionStats {
-            doc: doc_stats,
-            pruned_log_entries,
-        }
     }
 
     /// Runs a command. All it does is one unit: the room accepts all of it or nothing, and a command
@@ -251,22 +167,16 @@ impl Editor {
         let (out, step, mut structure) = match res {
             Ok(v) => v,
             Err(err) => {
-                if let Some(s) = on_err_structure
-                    && s.is_up_to_date(client.doc(), self.key)
-                {
-                    let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-                    *guard = Some(Arc::new(s));
+                if let Some(s) = on_err_structure {
+                    self.restore_cache(client.doc(), s);
                 }
                 return Err(err);
             }
         };
         self.history.record(step, join);
 
-        // Incrementally update `structure` for both text and structural changes and return it to
-        // the cache so the next command or read avoids replaying the full log.
         structure.update(client.doc(), self.key);
-        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = Some(Arc::new(structure));
+        self.restore_cache(client.doc(), structure);
         Ok(out)
     }
 
@@ -288,8 +198,8 @@ impl Editor {
     /// Inserts `text` and returns the place behind it. With `typing`, it is undone together with the
     /// step before.
     ///
-    /// Between two joined parts of a block the text goes to the front one, and stays there if the
-    /// block is split at that place again.
+    /// Typing stays a plain text operation (no unit, no log entry, no say) and updates only the
+    /// segments of the touched text in O(segments_of_text).
     pub fn insert_text(
         &mut self,
         client: &mut SyncClient,
@@ -298,13 +208,52 @@ impl Editor {
         text: &str,
         typing: bool,
     ) -> Result<Position, EditorError> {
-        self.run(client, now_ms, typing, |schema, tx| {
-            let block = editable(schema, tx, at.block)?;
-            let offset = checked(tx.client.doc(), &block, at.offset)?;
-            let text = clean(text);
-            write_text(tx, &block, offset, &text)?;
-            Ok(Position::new(block.id, offset + text.len()))
-        })
+        self.forget_refused(client);
+        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let cached = self.refresh_cache_locked(&mut guard, client.doc());
+        let structure = Arc::make_mut(cached);
+
+        let block_ix = structure
+            .block_of(at.block)
+            .ok_or(EditorError::UnknownBlock)?;
+        let (block_id, offset, seg_ix, text_key, text_at) = {
+            let block = &structure.blocks[block_ix];
+            check_text(&self.schema, block)?;
+            let offset = checked(client.doc(), block, at.offset)?;
+            if block.open_at().any(|o| o == offset) {
+                return Err(EditorError::OpenPassage);
+            }
+            let (seg_ix, text_at) = block.locate(offset).ok_or(EditorError::UnknownBlock)?;
+            (
+                block.id,
+                offset,
+                seg_ix,
+                block.segments[seg_ix].id.text_key(),
+                text_at,
+            )
+        };
+        let cleaned = clean(text);
+        if !cleaned.is_empty() {
+            let record = client.edit_text(
+                text_key,
+                &TextCommand::Insert {
+                    at: text_at,
+                    text: &cleaned,
+                },
+                now_ms,
+            )?;
+            self.history.record_op(&record, typing);
+            structure.apply_local_insert(
+                client.doc(),
+                self.key,
+                block_ix,
+                seg_ix,
+                text_key,
+                text_at,
+                cleaned.len(),
+            );
+        }
+        Ok(Position::new(block_id, offset + cleaned.len()))
     }
 
     /// Deletes a range that may reach over several blocks. What is left of the last one continues the
@@ -321,7 +270,6 @@ impl Editor {
             let first = find(tx, from.block)?;
             let last = find(tx, to.block)?;
             let blocks = tx.structure.blocks.get(first..=last);
-            // From behind to: there is nothing in between.
             let blocks = blocks.filter(|b| !b.is_empty());
             let blocks = blocks.ok_or(EditorError::UnknownBlock)?.to_vec();
             for block in [&blocks[0], &blocks[blocks.len() - 1]] {
@@ -358,10 +306,6 @@ impl Editor {
     }
 
     /// Splits a block and returns the place where typing goes on: the start of the rear part.
-    ///
-    /// The front part keeps the identity of the block, the rear one is a new block of the kind
-    /// `kind` (`None` = the same one). At the very start, an empty block is inserted in front
-    /// instead, so that the text keeps its identity.
     pub fn split(
         &mut self,
         client: &mut SyncClient,
@@ -374,9 +318,7 @@ impl Editor {
         })
     }
 
-    /// Joins a block with the one before it and returns the place where they meet. The front block
-    /// keeps its identity and kind; the id of the rear one leads to it from now on
-    /// ([`Structure::block_of`]).
+    /// Joins a block with the one before it and returns the place where they meet.
     pub fn join_with_previous(
         &mut self,
         client: &mut SyncClient,
@@ -415,7 +357,6 @@ impl Editor {
             }
             let place = after.map(|id| place_behind(tx, id)).transpose()?;
             let through = end_of_block(tx.client.doc(), &block);
-            // A slot to come back to.
             slot_of(tx, block.id)?;
             tx.push(Change::Put {
                 segment: block.id,
@@ -460,6 +401,7 @@ impl Editor {
                 tx.push(Change::Kind {
                     segment,
                     kind: kind.to_owned(),
+                    was: None,
                 })?;
             }
             Ok(())
@@ -507,7 +449,6 @@ impl Editor {
         self.run(client, now_ms, false, |schema, tx| {
             let (first, last) = (find(tx, from.block)?, find(tx, to.block)?);
             let blocks = tx.structure.blocks.get(first..=last);
-            // From behind to: there is nothing in between.
             let blocks = blocks.filter(|b| !b.is_empty());
             let blocks = blocks.ok_or(EditorError::UnknownBlock)?.to_vec();
             if let Some(locked) = blocks.iter().find(|b| schema.content(&b.kind).is_none()) {
@@ -541,9 +482,7 @@ impl Editor {
         (self.history.can_undo(), self.history.can_redo())
     }
 
-    /// Reverts the last action of this editor, text and structure. What others did since stays: text
-    /// they typed keeps its place, and a block they moved again stays where they put it. Returns
-    /// `false` when there is nothing to undo.
+    /// Reverts the last action of this editor, text and structure.
     pub fn undo(&mut self, client: &mut SyncClient, now_ms: u64) -> Result<bool, EditorError> {
         self.shift(client, now_ms, false)
     }
@@ -566,14 +505,13 @@ impl Editor {
             client.undo(&mut self.history, now_ms)
         };
         if acted.is_err() {
-            // What it had taken back counts again.
             self.forget_refused(client);
         }
         Ok(acted?)
     }
 
     /// Edits the room refused are no steps any more, and an undo it refused did not happen.
-    fn forget_refused(&mut self, client: &mut SyncClient) {
+    pub(crate) fn forget_refused(&mut self, client: &mut SyncClient) {
         for ids in client.take_refused() {
             self.history.forget(ids);
         }

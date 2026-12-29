@@ -4,10 +4,11 @@
 use std::collections::VecDeque;
 
 use bytes::Bytes;
+use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{CrdtRecord, MAX_WIRE_BYTES, PeerId, VersionVector};
 
 use crate::doc::{DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS, SyncDoc};
-use crate::handles::{RoomId, SessionId};
+use crate::handles::{RoomId, SessionId, StateKey};
 use crate::people::{People, Person};
 use crate::presence::{DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_TTL_MS};
 use crate::wire::{AuthorityMode, MAX_PRESENCE_PAYLOAD_BYTES, PeerRole, SyncRejectReason};
@@ -361,6 +362,21 @@ pub trait RoomPolicy {
         _people: &People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         Ok(())
+    }
+
+    /// Decides whether `principal` may read the hidden text of deleted characters `spans` in `key`
+    /// (requested via [`crate::SyncClient::request_text`]).
+    ///
+    /// Refuses by default so deleted text never leaks to late joiners unless the application
+    /// explicitly allows it (for example, for characters in an open passage).
+    fn may_read_hidden(
+        &self,
+        _principal: &PeerPrincipal,
+        _doc: &SyncDoc,
+        _key: StateKey,
+        _spans: &[IdSpan],
+    ) -> bool {
+        false
     }
 }
 

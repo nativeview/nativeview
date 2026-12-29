@@ -167,6 +167,50 @@ impl TextSeq {
         }
     }
 
+    /// Appends inserts of the known characters in `span` with their text, even when deleted
+    /// (for authorized hidden-text requests on open passages).
+    #[doc(hidden)]
+    pub fn hidden_text(&self, span: IdSpan, out: &mut Vec<TextOp>) {
+        self.push_span(span, Deleted::WithText, out);
+    }
+
+    /// Bounded variant of [`Self::hidden_text`] that stops before exceeding `max_bytes` of
+    /// estimated wire payload, returning `false` on overflow without allocating unbounded buffers.
+    #[doc(hidden)]
+    pub fn hidden_text_bounded(
+        &self,
+        span: IdSpan,
+        max_bytes: usize,
+        used_bytes: &mut usize,
+        out: &mut Vec<TextOp>,
+    ) -> bool {
+        let mut parts = Vec::new();
+        self.for_each_piece(span, |piece| parts.push(piece.span));
+        for part in parts {
+            if let Some((ix, at)) = self.store.find(part.id)
+                && !self.push_part_bounded(ix, at, part.len, max_bytes, used_bytes, out)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Sub-spans of `spans` whose characters exist here without their text (withheld).
+    pub fn missing_text_in(&self, spans: &[IdSpan]) -> Vec<IdSpan> {
+        let mut out = Vec::new();
+        for &span in spans {
+            self.for_each_piece(span, |piece| {
+                if piece.state.body == RunBody::Withheld
+                    && self.hidden.parts(piece.span).next().is_none()
+                {
+                    push_span(&mut out, piece.span);
+                }
+            });
+        }
+        out
+    }
+
     fn visible_among(&self, spans: &[IdSpan]) -> Vec<IdSpan> {
         let mut visible = Vec::new();
         for span in spans {
@@ -263,6 +307,88 @@ impl TextSeq {
                 }
             }
         }
+    }
+
+    /// Bounded variant of [`Self::push_part`] for `Deleted::WithText` that checks `max_bytes`
+    /// before materializing or cloning text slices.
+    fn push_part_bounded(
+        &self,
+        ix: RunIx,
+        off: u32,
+        len: u32,
+        max_bytes: usize,
+        used_bytes: &mut usize,
+        out: &mut Vec<TextOp>,
+    ) -> bool {
+        const OP_OVERHEAD: usize = 40;
+        let run: &Run = self.store.run(ix);
+        let charge = |used: &mut usize, extra: usize| -> bool {
+            let next = used.saturating_add(extra);
+            if next > max_bytes {
+                *used = next;
+                false
+            } else {
+                *used = next;
+                true
+            }
+        };
+        let mut push = |off: u32, body: TextBody| {
+            let (parent, side) = if off == 0 {
+                ((run.parent != OpId::ZERO).then_some(run.parent), run.side)
+            } else {
+                (Some(id_add(run.id, off - 1)), TextSide::Right)
+            };
+            out.push(TextOp::Insert {
+                id: id_add(run.id, off),
+                parent,
+                side,
+                body,
+            });
+        };
+        match run.state.body {
+            RunBody::Refused => {
+                if !charge(used_bytes, OP_OVERHEAD) {
+                    return false;
+                }
+                push(off, TextBody::Refused(len));
+            }
+            RunBody::Withheld => {
+                if !charge(used_bytes, OP_OVERHEAD) {
+                    return false;
+                }
+                push(off, TextBody::Withheld(len));
+            }
+            RunBody::Text => {
+                // Every UTF-8 character occupies at least 1 byte; reject before materializing
+                // huge slices if the lower bound already exceeds `max_bytes`.
+                if used_bytes
+                    .saturating_add(OP_OVERHEAD)
+                    .saturating_add(len as usize)
+                    > max_bytes
+                {
+                    *used_bytes = used_bytes
+                        .saturating_add(OP_OVERHEAD)
+                        .saturating_add(len as usize);
+                    return false;
+                }
+                let text = self.text_of(&[IdSpan::new(id_add(run.id, off), len)]);
+                let (mut off, mut rest) = (off, text.as_str());
+                while !rest.is_empty() {
+                    let mut cut = rest.len().min(MAX_DELTA_TEXT_BYTES);
+                    while !rest.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    if !charge(used_bytes, OP_OVERHEAD + cut) {
+                        return false;
+                    }
+                    let (piece, tail) = rest.split_at(cut);
+                    push(off, TextBody::Text(piece.to_owned()));
+                    off += piece.chars().count() as u32;
+                    rest = tail;
+                }
+            }
+        }
+        true
     }
 
     /// Ids of all characters whose insert was refused but whose place is kept.

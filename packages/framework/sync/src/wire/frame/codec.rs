@@ -7,12 +7,12 @@ use nativeview_wire_core::{NvWireChannel, NvWireFrame, NvWireFrameRef, NvWireKin
 
 use super::super::{SyncRejectReason, decode_people};
 use super::{
-    AuthorityMode, MAX_FRAME_PROOFS, MAX_REJECT_DETAIL_BYTES, MAX_SNAPSHOT_CHUNKS, PeerRole,
-    SYNC_FLAG_FULL_SNAPSHOT, SYNC_FLAG_HAS_PROOFS, SYNC_FRAME_HEADER_LEN, SYNC_FRAME_VERSION,
-    SyncBody, SyncFrame, SyncFrameHeader, SyncOp,
+    AuthorityMode, MAX_FRAME_PROOFS, MAX_REJECT_DETAIL_BYTES, MAX_REQUEST_TEXT_SPANS,
+    MAX_SNAPSHOT_CHUNKS, PeerRole, SYNC_FLAG_FULL_SNAPSHOT, SYNC_FLAG_HAS_PROOFS,
+    SYNC_FRAME_HEADER_LEN, SYNC_FRAME_VERSION, SyncBody, SyncFrame, SyncFrameHeader, SyncOp,
 };
 use crate::error::SyncError;
-use crate::handles::RoomId;
+use crate::handles::{RoomId, StateKey};
 use crate::room::OpProof;
 
 /// Shared bounded reassembly buffer for multi-chunk [`SyncBody::SnapshotChunk`] transfers,
@@ -287,6 +287,17 @@ impl SyncFrame {
             SyncOp::AccessChanged => SyncBody::AccessChanged {
                 role: decode_role(&mut r)?,
             },
+            SyncOp::RequestText => {
+                let key = StateKey::decode(&mut r)?;
+                let count = r.read_len(MAX_REQUEST_TEXT_SPANS, 20)?;
+                let mut spans = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let span = IdSpan::new(OpId::decode(&mut r)?, r.read_u32()?);
+                    span.validate()?;
+                    spans.push(span);
+                }
+                SyncBody::RequestText { key, spans }
+            }
         };
 
         r.finish()?;

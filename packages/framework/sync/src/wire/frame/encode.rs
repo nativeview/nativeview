@@ -5,9 +5,9 @@ use nativeview_codec::{ByteWriter, NvEncode};
 use nativeview_crdt::{MAX_VV_ENTRIES, MAX_WIRE_BYTES, VersionVector};
 
 use super::{
-    MAX_FRAME_PROOFS, MAX_REJECT_DETAIL_BYTES, MAX_SNAPSHOT_CHUNKS, SNAPSHOT_CHUNK_HEADER_OVERHEAD,
-    SYNC_FLAG_FULL_SNAPSHOT, SYNC_FLAG_HAS_PROOFS, SYNC_FLAGS_KNOWN_MASK, SYNC_FRAME_HEADER_LEN,
-    SYNC_FRAME_VERSION, SyncBody, SyncFrame, SyncOp,
+    MAX_FRAME_PROOFS, MAX_REJECT_DETAIL_BYTES, MAX_REQUEST_TEXT_SPANS, MAX_SNAPSHOT_CHUNKS,
+    SNAPSHOT_CHUNK_HEADER_OVERHEAD, SYNC_FLAG_FULL_SNAPSHOT, SYNC_FLAG_HAS_PROOFS,
+    SYNC_FLAGS_KNOWN_MASK, SYNC_FRAME_HEADER_LEN, SYNC_FRAME_VERSION, SyncBody, SyncFrame, SyncOp,
 };
 use crate::error::SyncError;
 use crate::handles::RoomId;
@@ -275,6 +275,15 @@ impl SyncFrame {
                     w.write_u32(*total_bytes);
                     w.write_bytes_max(payload, MAX_WIRE_BYTES)?;
                     SyncOp::SnapshotChunk as u8
+                }
+                SyncBody::RequestText { key, spans } => {
+                    key.encode(w)?;
+                    w.write_len_max(spans.len(), MAX_REQUEST_TEXT_SPANS)?;
+                    for span in spans {
+                        span.id.encode(w)?;
+                        w.write_u32(span.len);
+                    }
+                    SyncOp::RequestText as u8
                 }
             };
             w.as_mut_slice()[1] = op_byte;

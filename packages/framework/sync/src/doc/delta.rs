@@ -278,7 +278,7 @@ impl SyncDoc {
                         h.update_u64(node.id.peer.as_u64());
                         h.update_u64(node.id.seq);
                         hash_crdt_value(&mut h, &node.value);
-                        if !self.stand(key, node.id).is_on() {
+                        if !self.is_on(key, node.id) {
                             h.update(&[0xFF]);
                         }
                     }
@@ -371,8 +371,8 @@ impl SyncDoc {
         self.returned_text.clear();
         let causal_cover = is_causal_catchup.then_some(&delta.version_vector);
         if delta.records.is_empty() {
-            for unit in &delta.units {
-                self.units.insert(*unit);
+            for &unit in &delta.units {
+                self.add_unit(unit);
             }
             if let Some(cover) = causal_cover {
                 self.merge_causal_frontier(cover);
@@ -385,16 +385,19 @@ impl SyncDoc {
         if let [rec] = delta.records.as_slice() {
             let op = [rec.op_ids()];
             self.validate_gap_budget(&op, causal_cover)?;
-            let changed = self.apply_record_data(rec, now_ms)?;
-            for unit in &delta.units {
-                self.units.insert(*unit);
+            for &unit in &delta.units {
+                self.add_unit(unit);
             }
+            let changed = self.apply_record_data(rec, now_ms)?;
             self.observe_ops_batch(&op, causal_cover);
             return Ok(usize::from(changed));
         }
 
         let ops: Vec<IdSpan> = delta.records.iter().map(CrdtRecord::op_ids).collect();
         self.validate_gap_budget(&ops, causal_cover)?;
+        for &unit in &delta.units {
+            self.add_unit(unit);
+        }
 
         let rga_count = delta
             .records
@@ -441,9 +444,6 @@ impl SyncDoc {
             }
         }
 
-        for unit in &delta.units {
-            self.units.insert(*unit);
-        }
         self.observe_ops_batch(&ops, causal_cover);
         Ok(applied)
     }

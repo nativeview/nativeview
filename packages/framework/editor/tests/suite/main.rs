@@ -9,6 +9,8 @@ mod html;
 mod incremental;
 mod random;
 mod refusals;
+mod review_regressions;
 mod rewrites;
+mod statements;
 mod suggestions;
 mod together;

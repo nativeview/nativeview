@@ -48,7 +48,8 @@ impl IdSpan {
             && id.seq - self.id.seq < self.len as u64
     }
 
-    pub(crate) fn validate(&self) -> Result<(), TextError> {
+    /// Validates that this span is non-empty, has `seq > 0`, and does not overflow.
+    pub fn validate(&self) -> Result<(), TextError> {
         if self.id.seq == 0
             || self.len == 0
             || self.id.seq.checked_add(u64::from(self.len)).is_none()

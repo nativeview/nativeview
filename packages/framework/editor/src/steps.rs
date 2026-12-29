@@ -72,11 +72,45 @@ pub(crate) fn checked(doc: &SyncDoc, block: &Block, offset: usize) -> Result<usi
     if offset > len {
         return Err(EditorError::OutOfRange { offset, len });
     }
-    Ok(if offset == 0 || offset == len {
-        offset
-    } else {
-        snap(&block.text(doc), offset)
-    })
+    if offset == 0 || offset == len {
+        return Ok(offset);
+    }
+    // Zero-allocation O(segments) ASCII grapheme-boundary fast path for single and multi-segment blocks.
+    let mut before = 0usize;
+    let mut prev_byte: Option<u8> = None;
+    for seg in &block.segments {
+        let seg_len = seg.range.len();
+        if seg_len == 0 {
+            continue;
+        }
+        let slice = doc
+            .read_text(seg.id.text_key())
+            .map_or("", |t| &t.as_str()[seg.range.clone()]);
+        let bytes = slice.as_bytes();
+        if offset > before && offset < before + seg_len {
+            let local = offset - before;
+            let (prev, next) = (bytes[local - 1], bytes[local]);
+            if prev.is_ascii() && next.is_ascii() && !(prev == b'\r' && next == b'\n') {
+                return Ok(offset);
+            }
+            if block.segments.len() == 1 {
+                return Ok(snap(slice, local));
+            }
+            break;
+        }
+        if offset == before {
+            if let Some(prev) = prev_byte {
+                let next = bytes[0];
+                if prev.is_ascii() && next.is_ascii() && !(prev == b'\r' && next == b'\n') {
+                    return Ok(offset);
+                }
+            }
+            break;
+        }
+        prev_byte = bytes.last().copied();
+        before += seg_len;
+    }
+    Ok(snap(&block.text(doc), offset))
 }
 
 /// Refuses a range with an open passage in it: deleting it would decide for one of the versions.
@@ -156,19 +190,6 @@ pub(crate) fn insert_raw(
         tx.text(key, &TextCommand::Insert { at, text })?;
     }
     Ok(())
-}
-
-pub(crate) fn write_text(
-    tx: &mut Transaction<'_>,
-    block: &Block,
-    offset: usize,
-    text: &str,
-) -> Result<(), EditorError> {
-    if block.open_at().any(|at| at == offset) {
-        return Err(EditorError::OpenPassage);
-    }
-    let (segment, at) = block.locate(offset).ok_or(EditorError::UnknownBlock)?;
-    insert_raw(tx, block.segments[segment].id.text_key(), at, text)
 }
 
 pub(crate) fn delete_text(
@@ -333,6 +354,7 @@ pub(crate) fn split(
             tx.push(Change::Kind {
                 segment: rear,
                 kind: kind.clone(),
+                was: None,
             })?;
         }
         rear

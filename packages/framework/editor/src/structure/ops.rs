@@ -1,10 +1,11 @@
 //! Incremental handlers for block-level structural entries (`New`, `Kind`, `Attribute`, `Hide`,
 //! `Join`, `Put` move) on [`Structure`].
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use nativeview_sync::{StateKey, SyncDoc};
 
+use crate::FastSet;
 use crate::log::{self, Behind, Change, Entry, Id, Place, SegmentId};
 
 use super::{Block, Segment, Structure};
@@ -19,13 +20,13 @@ impl Structure {
         id: Id,
         entry: Entry,
         is_tail: bool,
-        handled_deferred: &mut HashSet<u64>,
+        handled_deferred: &mut FastSet<u64>,
     ) -> bool {
         match entry.change {
             Change::New { place, kind } => {
                 self.apply_new(doc, key, rga_pos, id, place, kind, is_tail, handled_deferred)
             }
-            Change::Kind { segment, kind } => self.apply_kind(rga_pos, segment, kind, is_tail),
+            Change::Kind { segment, kind, .. } => self.apply_kind(rga_pos, segment, kind, is_tail),
             Change::Attribute {
                 segment,
                 name,
@@ -45,13 +46,19 @@ impl Structure {
                 place,
                 through: Some(through),
             } if is_tail => self.apply_move_put(doc, id, segment, place, through),
-            Change::Replace { stretches, deletes } if is_tail => self.apply_replace(
+            Change::Replace {
+                stretches,
+                seen_marks,
+            } if is_tail => self.apply_replace(
                 doc,
                 key,
                 id,
                 Entry {
-                    change: Change::Replace { stretches, deletes },
-                    suggested: None,
+                    change: Change::Replace {
+                        stretches,
+                        seen_marks,
+                    },
+                    group: None,
                 },
                 handled_deferred,
             ),
@@ -69,7 +76,7 @@ impl Structure {
         place: Option<Place>,
         kind: String,
         is_tail: bool,
-        handled_deferred: &mut HashSet<u64>,
+        handled_deferred: &mut FastSet<u64>,
     ) -> bool {
         let text_raw = log::text_of_entry(key, id);
         let text_str = doc.read_text(StateKey(text_raw)).map_or("", |t| t.as_str());
@@ -109,6 +116,7 @@ impl Structure {
                 range: 0..text_str.len(),
                 replaces: false,
                 next: None,
+                inherited_marks: Vec::new(),
             }],
             split_from: None,
             open: Vec::new(),
@@ -117,14 +125,13 @@ impl Structure {
         self.homes.insert(seg_id, insert_idx);
         self.shift_homes_from(insert_idx + 1, 1);
         self.slots.insert(seg_id, id);
-        if let Some(inc) = self.inc.as_mut() {
+        if let Some(inc) = self.inc_mut() {
             inc.block_ranks.insert(insert_idx, rank);
             inc.block_new_order.insert(insert_idx, rga_pos);
             inc.active_slot_of.insert(seg_id, id);
             inc.slot_owner.insert(id, seg_id);
             *inc.slot_follower_count.entry(place_slot).or_insert(0) += 1;
-            inc.text_birth_entry.insert(text_raw, id);
-            inc.text_new_order.insert(text_raw, rga_pos);
+            inc.text_info.insert(text_raw, (id, rga_pos));
         }
         handled_deferred.insert(text_raw);
         true
@@ -137,6 +144,15 @@ impl Structure {
         kind: String,
         is_tail: bool,
     ) -> bool {
+        if !self.suggestions.is_empty()
+            && self.suggestions.iter().any(|s| {
+                s.parts.iter().any(|p| {
+                    matches!(p.edit, crate::suggest::SuggestedEdit::SetKind { block, .. } if block == segment)
+                })
+            })
+        {
+            return false;
+        }
         if !is_tail
             && self
                 .inc
@@ -146,7 +162,7 @@ impl Structure {
         {
             return true;
         }
-        if let Some(inc) = self.inc.as_ref()
+        if let Some(inc) = self.inc_ref()
             && let Some(segs) = inc.split_texts.get(&segment.text)
             && let Some(pos) = segs.iter().position(|&s| s == segment)
             && segs[pos + 1..]
@@ -165,7 +181,7 @@ impl Structure {
             return false;
         }
         block.kind = kind;
-        if let Some(inc) = self.inc.as_mut() {
+        if let Some(inc) = self.inc_mut() {
             inc.explicit_kinds.insert(segment, rga_pos);
         }
         true
@@ -205,7 +221,7 @@ impl Structure {
                 block.attributes.remove(&name);
             }
         }
-        if let Some(inc) = self.inc.as_mut() {
+        if let Some(inc) = self.inc_mut() {
             inc.attr_orders.insert((segment, name), rga_pos);
         }
         true
@@ -216,7 +232,7 @@ impl Structure {
         doc: &SyncDoc,
         segment: SegmentId,
         through: Behind,
-        handled_deferred: &mut HashSet<u64>,
+        handled_deferred: &mut FastSet<u64>,
     ) -> bool {
         if through.segment != segment
             || self.replacement_texts.contains(&segment.text)
@@ -236,6 +252,9 @@ impl Structure {
             let Some(block) = self.blocks.get_mut(bix) else {
                 return false;
             };
+            if !block.open.is_empty() {
+                return false;
+            }
             for s in &mut block.segments {
                 if self.replacement_texts.contains(&s.id.text)
                     || self
@@ -265,10 +284,12 @@ impl Structure {
                     .all(|s| s.range.is_empty() && self.hidden_segments.contains(&s.id))
         };
         if should_remove {
+            if !self.suggestions.is_empty() {
+                return false;
+            }
             let block = self.blocks.remove(bix);
             let rank = self
-                .inc
-                .as_mut()
+                .inc_mut()
                 .map(|inc| {
                     inc.block_new_order.remove(bix);
                     inc.block_ranks.remove(bix)
@@ -280,7 +301,8 @@ impl Structure {
                 handled_deferred.insert(s.id.text);
             }
             self.shift_homes_from(bix, -1);
-            if let Some(inc) = self.inc.as_mut() {
+            if let Some(inc_arc) = self.inc.as_mut() {
+                let inc = std::sync::Arc::make_mut(inc_arc);
                 let pos = inc.removed_ranks.partition_point(|&r| r <= rank);
                 for (offset, s) in block.segments.iter().enumerate() {
                     self.removed.insert(pos + offset, s.id);
@@ -292,6 +314,9 @@ impl Structure {
     }
 
     fn apply_join(&mut self, doc: &SyncDoc, segment: SegmentId, onto: Option<Behind>) -> bool {
+        if !self.suggestions.is_empty() {
+            return false;
+        }
         let Some(behind) = onto else {
             return false;
         };
@@ -323,14 +348,14 @@ impl Structure {
         if !front_ok || !rear_ok {
             return false;
         }
-        if let Some(inc) = self.inc.as_ref()
+        if let Some(inc) = self.inc_ref()
             && let Some(rear_slot) = inc.active_slot_of.get(&segment)
             && inc.slot_has_through.contains(rear_slot)
         {
             return false;
         }
         let rear = self.blocks.remove(rear_idx);
-        if let Some(inc) = self.inc.as_mut() {
+        if let Some(inc) = self.inc_mut() {
             inc.block_ranks.remove(rear_idx);
             inc.block_new_order.remove(rear_idx);
         }
@@ -381,7 +406,7 @@ impl Structure {
         };
         if place.is_some() && raw_dst == src_idx + 1 {
             self.slots.insert(segment, entry_id);
-            if let Some(inc) = self.inc.as_mut() {
+            if let Some(inc) = self.inc_mut() {
                 inc.active_slot_of.insert(segment, entry_id);
                 inc.slot_owner.insert(entry_id, segment);
                 inc.slot_has_through.insert(entry_id);
@@ -393,8 +418,7 @@ impl Structure {
         }
         let block = self.blocks.remove(src_idx);
         let old_new_order = self
-            .inc
-            .as_mut()
+            .inc_mut()
             .map(|inc| {
                 inc.block_ranks.remove(src_idx);
                 inc.block_new_order.remove(src_idx)
@@ -409,7 +433,7 @@ impl Structure {
             return false;
         };
         self.blocks.insert(dst_idx, block);
-        if let Some(inc) = self.inc.as_mut() {
+        if let Some(inc) = self.inc_mut() {
             inc.block_ranks.insert(dst_idx, rank);
             inc.block_new_order.insert(dst_idx, old_new_order);
             inc.active_slot_of.insert(segment, entry_id);

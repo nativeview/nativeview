@@ -29,9 +29,35 @@ impl SyncClient {
         now_ms: u64,
         act: impl FnOnce(&mut Self) -> Result<R, E>,
     ) -> Result<R, E> {
-        if !self.begin_unit() {
+        self.run_unit(now_ms, false, act)
+    }
+
+    /// Runs `act` and makes everything it writes one **proposed** unit: its deletes, formatting,
+    /// and list entries have no effect until somebody says `On` about them.
+    ///
+    /// If `act` fails, or wrote more than [`MAX_UNIT_BYTES`], what it wrote is taken back and nobody
+    /// ever sees it.
+    pub fn proposed_unit<R, E: From<SyncError>>(
+        &mut self,
+        now_ms: u64,
+        act: impl FnOnce(&mut Self) -> Result<R, E>,
+    ) -> Result<R, E> {
+        self.run_unit(now_ms, true, act)
+    }
+
+    fn run_unit<R, E: From<SyncError>>(
+        &mut self,
+        now_ms: u64,
+        proposed: bool,
+        act: impl FnOnce(&mut Self) -> Result<R, E>,
+    ) -> Result<R, E> {
+        if let Some((_, open_proposed)) = self.open_unit {
+            if open_proposed != proposed {
+                return Err(SyncError::InvalidValue("cannot nest mismatched unit kinds").into());
+            }
             return act(self);
         }
+        let _ = self.begin_unit_kind(proposed);
         match act(self) {
             Ok(out) => {
                 self.end_unit(now_ms)?;
@@ -44,18 +70,26 @@ impl SyncClient {
         }
     }
 
-    /// Begins a unit. `false` inside another one.
+    /// Begins a normal unit. `false` inside another one.
     pub(crate) fn begin_unit(&mut self) -> bool {
+        self.begin_unit_kind(false)
+    }
+
+    fn begin_unit_kind(&mut self, proposed: bool) -> bool {
         if self.open_unit.is_some() {
             return false;
         }
-        self.open_unit = Some(self.doc.last_local_seq() + 1);
+        let first = self.doc.last_local_seq() + 1;
+        self.open_unit = Some((first, proposed));
+        if proposed {
+            self.doc.says.set_open_proposed(Some((self.peer_id, first)));
+        }
         true
     }
 
     /// Closes the open unit.
     pub(crate) fn end_unit(&mut self, now_ms: u64) -> Result<(), SyncError> {
-        let Some(first) = self.open_unit else {
+        let Some((first, proposed)) = self.open_unit else {
             return Ok(());
         };
         let made = self.unacked_records.iter().rev();
@@ -70,21 +104,23 @@ impl SyncClient {
             });
         }
         self.open_unit = None;
-        // A single record is a whole by itself.
-        if count > 1
+        self.doc.says.set_open_proposed(None);
+        // A single normal record is a whole by itself; a proposed unit always records its flag.
+        if (count > 1 || (proposed && count >= 1))
             && let Some(ids) = self.own_ids_from(first)
         {
-            self.doc.units.insert(Unit { ids });
+            self.doc.add_unit(Unit { ids, proposed });
         }
         Ok(())
     }
 
     /// Takes back everything the open unit wrote.
     pub(crate) fn abort_unit(&mut self, now_ms: u64) {
+        self.doc.says.set_open_proposed(None);
         let Some(ids) = self
             .open_unit
             .take()
-            .and_then(|from| self.own_ids_from(from))
+            .and_then(|(from, _)| self.own_ids_from(from))
         else {
             return;
         };
@@ -104,6 +140,6 @@ impl SyncClient {
     /// Whether a record that begins with `next` can join the one that ends with `last`: neither goes
     /// over the border of a unit.
     pub(super) fn can_join(&self, last: OpId, next: OpId) -> bool {
-        self.open_unit != Some(next.seq) && self.doc.unit_of(last).is_none()
+        self.open_unit.map(|(first, _)| first) != Some(next.seq) && self.doc.unit_of(last).is_none()
     }
 }

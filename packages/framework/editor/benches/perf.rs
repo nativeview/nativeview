@@ -49,10 +49,14 @@ mod native_bench {
         for (count, rewrites) in DOCUMENTS {
             let (mut client, mut editor) = document(count, rewrites).expect("document");
             let name = format!("editor_{count}_blocks_{rewrites}_rewrites");
+            c.bench_function(&format!("{name}_cold_read"), |b| {
+                b.iter(|| black_box(nativeview_editor::Structure::read(client.doc(), StateKey::of("bench.doc"))));
+            });
             c.bench_function(&format!("{name}_read"), |b| {
                 b.iter(|| black_box(editor.structure(client.doc())));
             });
-            let block = editor.structure(client.doc()).blocks[count / 2].id;
+            let blocks = editor.structure(client.doc()).blocks;
+            let block = blocks[count / 2].id;
             c.bench_function(&format!("{name}_type"), |b| {
                 b.iter(|| {
                     let at = Position::new(block, 5);
@@ -60,6 +64,16 @@ mod native_bench {
                     typed.expect("typed")
                 });
             });
+            if rewrites > 0 {
+                let rewritten_block = blocks[0].id;
+                c.bench_function(&format!("{name}_type_rewritten"), |b| {
+                    b.iter(|| {
+                        let at = Position::new(rewritten_block, 10);
+                        let typed = editor.insert_text(&mut client, 0, at, "x", true);
+                        typed.expect("typed")
+                    });
+                });
+            }
         }
     }
 

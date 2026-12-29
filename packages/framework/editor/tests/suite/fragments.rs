@@ -139,9 +139,14 @@ fn an_accepted_suggestion_is_still_unchecked() {
             blocks: vec![(TEXT.into(), draft("Thanks"))],
         },
     ];
-    let id = desk.act(0, |e, c, now| e.suggest(c, now, &edits));
+    let _id = desk.act(0, |e, c, now| e.suggest(c, now, &edits));
     desk.sync();
-    desk.act(1, |e, c, now| e.accept(c, now, id, None, Keep::New));
+    let parts: Vec<_> = desk.structure(1).suggestions[0]
+        .parts
+        .iter()
+        .map(|p| p.id)
+        .collect();
+    desk.act(1, |e, c, now| e.accept(c, now, &parts, Keep::New));
     desk.sync();
     desk.check();
     assert_eq!(drafts(&desk, 0), ["Dear [both]", "[Thanks]"]);

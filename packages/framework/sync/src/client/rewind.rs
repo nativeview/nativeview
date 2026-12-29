@@ -236,6 +236,9 @@ impl SyncClient {
         self.doc.apply_delta_with_frontier(state, now_ms, true)?;
         let adopted_vv = self.doc.version_vector().clone();
         self.unacked_records.clear();
+        for unit in units {
+            self.doc.add_unit(unit);
+        }
         for home in homes {
             let record = match home {
                 Home::Here(record) => record,
@@ -252,9 +255,6 @@ impl SyncClient {
             }
             self.doc.apply_record(&record, now_ms)?;
             self.unacked_records.push(record);
-        }
-        for unit in units {
-            self.doc.units.insert(unit);
         }
         self.doc.close_own_gaps();
         self.state_epoch = self.room_epoch;

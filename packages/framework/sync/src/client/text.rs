@@ -66,16 +66,63 @@ impl SyncClient {
         about: Vec<About>,
         now_ms: u64,
     ) -> Result<CrdtRecord, SyncError> {
+        let known = self.doc.says.counting(&about, None);
+        self.say_answering(on, about, known, now_ms)
+    }
+
+    /// Says that operations are in effect, or that they are not, answering the specific earlier
+    /// statements in `answers`.
+    pub fn say_answering(
+        &mut self,
+        on: bool,
+        about: Vec<About>,
+        answers: Vec<IdSpan>,
+        now_ms: u64,
+    ) -> Result<CrdtRecord, SyncError> {
         self.unit(now_ms, |client| {
-            let known = client.doc.says.counting(&about, None);
             let mut made = Vec::new();
-            let said = client.doc.say(on, about, known, &mut made);
+            let said = client.doc.say(on, about, answers, &mut made);
             let record = made.first().cloned();
             made.into_iter()
                 .for_each(|rec| client.queue_local_record(rec));
             said?;
             record.ok_or(SyncError::InvalidValue("a statement about nothing"))
         })
+    }
+
+    /// Asks the room for the hidden text of deleted characters `spans` in `key`.
+    ///
+    /// Invalid spans are ignored, duplicates/overlaps are coalesced, and large requests are
+    /// chunked into [`crate::wire::frame::MAX_REQUEST_TEXT_SPANS`]-sized frames.
+    /// The room decides via [`crate::RoomPolicy::may_read_hidden`] (refused by default).
+    pub fn request_text(&mut self, key: StateKey, spans: Vec<IdSpan>) {
+        if spans.is_empty()
+            || !matches!(
+                self.status,
+                super::RoomStatus::Connected | super::RoomStatus::Syncing
+            )
+        {
+            return;
+        }
+        let mut unique = nativeview_crdt::IdSet::default();
+        for span in spans {
+            if span.validate().is_ok() {
+                unique.insert(span);
+            }
+        }
+        let coalesced: Vec<IdSpan> = unique.iter().collect();
+        if coalesced.is_empty() {
+            return;
+        }
+        for chunk in coalesced.chunks(crate::wire::frame::MAX_REQUEST_TEXT_SPANS) {
+            self.sync_outbox.push_back(crate::wire::SyncFrame::new(
+                self.room_id,
+                crate::wire::SyncBody::RequestText {
+                    key,
+                    spans: chunk.to_vec(),
+                },
+            ));
+        }
     }
 
     /// Undoes the latest step of `history`. Returns `false` when there is none.

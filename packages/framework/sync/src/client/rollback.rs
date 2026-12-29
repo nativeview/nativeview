@@ -239,7 +239,7 @@ impl SyncClient {
             let ids = rec.op_ids();
             open.remove(ids.id.seq, ids.last().seq + 1);
         }
-        self.doc.units.remove(ids);
+        self.doc.remove_units(ids);
         if !open.is_empty() && !is_unsent {
             return (self.keys_of(&taken), false);
         }
@@ -277,6 +277,9 @@ impl SyncClient {
         let units = self.doc.units.among(&self.unacked_records);
         self.doc.reset_all_slots_keep_clock();
         self.optimistic_backups.clear();
+        for unit in units {
+            self.doc.add_unit(unit);
+        }
         for rec in core::mem::take(&mut self.unacked_records) {
             if let Some(key) = record_state_key(&rec)
                 && !is_retractable(&rec)
@@ -285,9 +288,6 @@ impl SyncClient {
             }
             let _ = self.doc.apply_record(&rec, now_ms);
             self.unacked_records.push(rec);
-        }
-        for unit in units {
-            self.doc.units.insert(unit);
         }
         self.enqueue_digest();
     }

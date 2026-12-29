@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use nativeview_editor::{BlockContent, Editor, Position, Schema, Structure};
+use nativeview_editor::{BlockContent, Edit, Editor, Keep, Position, RichText, Schema, Structure};
 use nativeview_sync::{NetworkFaults, PeerId, RoomId, SyncClient, SyncDoc};
 
 use crate::harness::{DOC, Desk, TEXT};
@@ -379,7 +379,7 @@ fn randomized_interleaved_local_and_remote_ops_match_full_read_every_step() {
                 let blk = &blocks[ix];
                 let off = rng.next(blk.len() + 1);
                 let other = (rng.next(3) > 0).then(|| blocks[rng.next(blocks.len())].id);
-                let _ = desk.try_act(who, |e, c, now| match rng.next(11) {
+                let _ = desk.try_act(who, |e, c, now| match rng.next(16) {
                     0 | 1 => e
                         .insert_text(c, now, Position::new(blk.id, off), "xy", false)
                         .map(drop),
@@ -411,6 +411,70 @@ fn randomized_interleaved_local_and_remote_ops_match_full_read_every_step() {
                             Position::new(blk.id, end),
                         )?;
                         e.rewrite(c, now, &p, "rewritten").map(drop)
+                    }
+                    10 => {
+                        let edit = match rng.next(4) {
+                            0 => {
+                                let end = off + rng.next(blk.len() - off + 1);
+                                let p = e.passage(
+                                    c.doc(),
+                                    Position::new(blk.id, off),
+                                    Position::new(blk.id, end),
+                                )?;
+                                Edit::Rewrite {
+                                    passage: p,
+                                    text: RichText::new("sug"),
+                                }
+                            }
+                            1 => Edit::Insert {
+                                after: other,
+                                blocks: vec![(TEXT.to_owned(), RichText::new("ins"))],
+                            },
+                            2 => Edit::Remove { block: blk.id },
+                            _ => Edit::SetKind {
+                                block: blk.id,
+                                kind: ["heading", TEXT][rng.next(2)].to_owned(),
+                            },
+                        };
+                        e.suggest(c, now, &[edit]).map(drop)
+                    }
+                    11 => {
+                        let s = e.structure(c.doc());
+                        let parts: Vec<_> = s.suggestions.iter().flat_map(|sg| &sg.parts).collect();
+                        if let Some(part) = parts.get(rng.next(parts.len().max(1))) {
+                            let keep = [Keep::New, Keep::Before, Keep::After][rng.next(3)];
+                            e.accept(c, now, &[part.id], keep)
+                        } else {
+                            Ok(())
+                        }
+                    }
+                    12 => {
+                        let s = e.structure(c.doc());
+                        let parts: Vec<_> = s.suggestions.iter().flat_map(|sg| &sg.parts).collect();
+                        if let Some(part) = parts.get(rng.next(parts.len().max(1))) {
+                            e.decline(c, now, &[part.id])
+                        } else {
+                            Ok(())
+                        }
+                    }
+                    13 => {
+                        let s = e.structure(c.doc());
+                        let parts: Vec<_> = s.suggestions.iter().flat_map(|sg| &sg.parts).collect();
+                        if let Some(part) = parts.get(rng.next(parts.len().max(1))) {
+                            e.withdraw(c, now, &[part.id])
+                        } else {
+                            Ok(())
+                        }
+                    }
+                    14 => {
+                        let s = e.structure(c.doc());
+                        let opens: Vec<_> = s.blocks.iter().flat_map(|b| &b.open).collect();
+                        if let Some(open) = opens.get(rng.next(opens.len().max(1))) {
+                            let ver = open.versions[rng.next(open.versions.len())].id;
+                            e.choose(c, now, open.id, ver)
+                        } else {
+                            Ok(())
+                        }
                     }
                     _ => e.undo(c, now).map(drop),
                 });

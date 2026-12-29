@@ -303,14 +303,14 @@ impl<P: RoomPolicy> Room<P> {
                     }
                 }
                 match group.unit {
-                    Some(unit) => out.judged_ops.push(unit.ids),
+                    Some(unit) => {
+                        out.judged_ops.push(unit.ids);
+                        self.doc.add_unit(unit);
+                        out.units.push(unit);
+                    }
                     None => out.judged_ops.extend(records.iter().map(CrdtRecord::op_ids)),
                 }
                 self.merge(records, now_ms, out)?;
-                if let Some(unit) = group.unit {
-                    self.doc.units.insert(unit);
-                    out.units.push(unit);
-                }
                 return Ok(None);
             }
             Err(refused) => refused,

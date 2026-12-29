@@ -418,16 +418,16 @@ fn a_unit_cannot_be_judged_in_two_halves() {
         desk.hub.room_mut().handle_sync_frame(ann, frame, 1_000)
     };
     send(vec![push(1, None)], vec![]).expect("alone");
-    let unit = Unit { ids: ids(1, 3) };
+    let unit = Unit::new(ids(1, 3));
     send(
         vec![push(1, None), push(2, Some(1)), push(3, Some(2))],
         vec![unit],
     )
     .expect("handled");
-    let overlapping = vec![Unit { ids: ids(4, 2) }, Unit { ids: ids(5, 2) }];
+    let overlapping = vec![Unit::new(ids(4, 2)), Unit::new(ids(5, 2))];
     assert!(send(vec![push(4, None)], overlapping).is_err());
     let foreign = nativeview_sync::text::IdSpan::new(OpId::new(PeerId::new(2), 1), 2);
-    assert!(send(vec![push(4, None)], vec![Unit { ids: foreign }]).is_err());
+    assert!(send(vec![push(4, None)], vec![Unit::new(foreign)]).is_err());
     desk.pump();
     assert_eq!(items(desk.client(bob).doc(), TODO), [1]);
 }
@@ -604,4 +604,98 @@ fn random_units_are_there_as_a_whole_or_not_at_all() {
 fn items_ids_or_none(doc: &SyncDoc, rng: &mut Rng) -> Option<OpId> {
     let ids = doc.read_rga_visible_ids(TODO).unwrap_or_default();
     ids.get(rng.below(ids.len() as u64 + 1) as usize).copied()
+}
+
+#[test]
+fn proposed_unit_stays_inactive_across_peers_until_said_on_and_contests_on_disagreement() {
+    let mut desk = Desk::with_policy(AllowAllPolicy, 1);
+    let (ann, bob) = (desk.join(1), desk.join(2));
+    desk.insert(ann, 0, "within 14 days");
+    desk.pump();
+
+    let (del_id, entry_id) = desk
+        .client(ann)
+        .proposed_unit(10, |c| -> Result<(OpId, OpId), SyncError> {
+            let del = c.edit_text(BODY, &TextCommand::Delete(7..9), 10)?;
+            let entry = c.rga_push(TODO, &42u64)?;
+            Ok((del.op_ids().id, entry))
+        })
+        .expect("proposed unit");
+
+    // Proposed delete and list entry have no effect until Say On, both locally and after sync.
+    assert_eq!(desk.text(ann), "within 14 days");
+    assert!(!desk.client(ann).doc().is_on(TODO, entry_id));
+    assert!(desk.client(ann).doc().is_proposed(entry_id));
+    settle(&mut desk);
+    let late = desk.join(3);
+    for sid in [ann, bob, late] {
+        assert_eq!(desk.text(sid), "within 14 days");
+        assert!(!desk.client(sid).doc().is_on(TODO, entry_id));
+    }
+    same(&desk, &[ann, bob, late]);
+
+    // Bob says On (accepts) while Ann concurrently says Off (declines).
+    let about_del = nativeview_sync::says::About {
+        slot: desk.client(bob).doc().slot_name(BODY),
+        ops: vec![nativeview_sync::text::IdSpan::new(del_id, 1)],
+        chars: Vec::new(),
+    };
+    let about_list = nativeview_sync::says::About {
+        slot: desk.client(bob).doc().slot_name(TODO),
+        ops: vec![nativeview_sync::text::IdSpan::new(entry_id, 1)],
+        chars: Vec::new(),
+    };
+    desk.client(bob)
+        .say(true, vec![about_del.clone(), about_list.clone()], 20)
+        .expect("accept");
+    assert_eq!(desk.text(bob), "within  days");
+    assert!(desk.client(bob).doc().is_on(TODO, entry_id));
+
+    desk.client(ann)
+        .say(false, vec![about_del.clone(), about_list.clone()], 20)
+        .expect("decline");
+    settle(&mut desk);
+
+    // Contested proposed unit stays inactive so "14" returns for everyone.
+    for sid in [ann, bob, late] {
+        assert_eq!(desk.text(sid), "within 14 days");
+        assert_eq!(
+            desk.client(sid).doc().stand(TODO, entry_id),
+            nativeview_sync::says::Stand::Contested
+        );
+        assert!(!desk.client(sid).doc().is_on(TODO, entry_id));
+    }
+    same(&desk, &[ann, bob, late]);
+
+    // Late decides On answering both -> "14" disappears cleanly for everyone.
+    desk.client(late)
+        .say(true, vec![about_del, about_list], 30)
+        .expect("decide");
+    settle(&mut desk);
+    for sid in [ann, bob, late] {
+        assert_eq!(desk.text(sid), "within  days");
+        assert!(desk.client(sid).doc().is_on(TODO, entry_id));
+    }
+    same(&desk, &[ann, bob, late]);
+}
+
+#[test]
+fn nested_mismatched_unit_kinds_are_rejected() {
+    let mut desk = Desk::with_policy(AllowAllPolicy, 1);
+    let ann = desk.join(1);
+
+    let err_prop_in_normal: Result<(), SyncError> = desk.client(ann).unit(10, |client| {
+        client.rga_push(TODO, &1u64)?;
+        client.proposed_unit(10, |client| client.rga_push(TODO, &2u64).map(drop))
+    });
+    assert!(matches!(err_prop_in_normal, Err(SyncError::InvalidValue(_))));
+    assert_eq!(items(desk.client(ann).doc(), TODO), []);
+
+    let err_normal_in_prop: Result<(), SyncError> =
+        desk.client(ann).proposed_unit(20, |client| {
+            client.rga_push(TODO, &3u64)?;
+            client.unit(20, |client| client.rga_push(TODO, &4u64).map(drop))
+        });
+    assert!(matches!(err_normal_in_prop, Err(SyncError::InvalidValue(_))));
+    assert_eq!(items(desk.client(ann).doc(), TODO), []);
 }

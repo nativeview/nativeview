@@ -1,15 +1,18 @@
 //! Incremental handlers for block splits (`Put` with separator) and localized single-block
 //! replacements (`Change::Replace`) on [`Structure`].
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
+use nativeview_crdt::says::Stand;
+use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::TextSeq;
 use nativeview_sync::{StateKey, SyncDoc};
 
 use crate::build::Builder;
 use crate::log::{self, Change, Entry, Id, Latest, Logged, Order, Place, SegmentId};
 use crate::parts::{Parts, Source};
-use crate::replace;
+use crate::replace::{ChoiceIndex, read_rewrites};
+use crate::{FastMap, FastSet, OneOrMore};
 
 use super::{Block, Segment, Structure, kind_of, segment};
 
@@ -20,7 +23,7 @@ impl Structure {
         entry_id: Id,
         rear: SegmentId,
         place: Option<Place>,
-        handled_deferred: &mut HashSet<u64>,
+        handled_deferred: &mut FastSet<u64>,
     ) -> bool {
         let Some(sep_id) = rear.separator else {
             return false;
@@ -28,6 +31,7 @@ impl Structure {
         if rear.cut != 0
             || self.homes.contains_key(&rear)
             || self.replacement_texts.contains(&rear.text)
+            || !self.suggestions.is_empty()
         {
             return false;
         }
@@ -67,7 +71,7 @@ impl Structure {
         if front_block_id != front_seg_id {
             return false;
         }
-        let place_valid = self.inc.as_ref().is_some_and(|inc| {
+        let place_valid = self.inc_ref().is_some_and(|inc| {
             inc.active_slot_of.get(&front_block_id) == Some(&place.slot)
                 && !inc.slot_has_through.contains(&place.slot)
         });
@@ -147,6 +151,7 @@ impl Structure {
                 range: rear_start..rear_end,
                 replaces: false,
                 next: old_next,
+                inherited_marks: Vec::new(),
             }],
             split_from: Some(front_seg_id),
             open: Vec::new(),
@@ -154,14 +159,14 @@ impl Structure {
         let text_order = self
             .inc
             .as_ref()
-            .and_then(|inc| inc.text_new_order.get(&rear.text))
-            .copied()
+            .and_then(|inc| inc.text_info.get(&rear.text))
+            .map(|&(_, o)| o)
             .unwrap_or(0);
         self.blocks.insert(insert_idx, rear_block);
         self.homes.insert(rear, insert_idx);
         self.shift_homes_from(insert_idx + 1, 1);
         self.slots.insert(rear, entry_id);
-        if let Some(inc) = self.inc.as_mut() {
+        if let Some(inc) = self.inc_mut() {
             inc.block_ranks.insert(insert_idx, rank);
             inc.block_new_order.insert(insert_idx, text_order);
             inc.active_slot_of.insert(rear, entry_id);
@@ -170,6 +175,7 @@ impl Structure {
                 .entry(Some(place.slot))
                 .or_insert(0) += 1;
             inc.split_texts.insert(rear.text, next_segs);
+            inc.multi_block_texts.insert(rear.text);
         }
         handled_deferred.insert(rear.text);
         true
@@ -181,17 +187,17 @@ impl Structure {
         key: StateKey,
         rep_id: Id,
         rep_entry: Entry,
-        handled_deferred: &mut HashSet<u64>,
+        handled_deferred: &mut FastSet<u64>,
     ) -> bool {
         let Change::Replace { ref stretches, .. } = rep_entry.change else {
             return false;
         };
-        if stretches.is_empty() {
+        if stretches.len() != 1 {
             return false;
         }
         let target_text = stretches[0].text;
-        if stretches.iter().any(|s| s.text != target_text)
-            || self.replacement_texts.contains(&target_text)
+        if self.replacement_texts.contains(&target_text)
+            || self.suggested_texts.contains(&target_text)
         {
             return false;
         }
@@ -199,12 +205,12 @@ impl Structure {
         let Some(&bix) = self.homes.get(&root_seg) else {
             return false;
         };
-        let (birth_entry, block_new_order) = match self.inc.as_ref() {
+        let (birth_entry, block_new_order) = match self.inc_ref() {
             Some(inc) => {
                 if inc.split_texts.contains_key(&target_text) {
                     return false;
                 }
-                let Some(&birth) = inc.text_birth_entry.get(&target_text) else {
+                let Some(&(birth, _)) = inc.text_info.get(&target_text) else {
                     return false;
                 };
                 (birth, inc.block_new_order[bix])
@@ -219,6 +225,10 @@ impl Structure {
             return false;
         }
 
+        let rep_unit = doc
+            .unit_of(rep_id.into())
+            .map_or_else(|| IdSpan::new(rep_id.into(), 1), |u| u.ids);
+        let rep_text = log::text_of_entry(key, rep_id);
         let local_logged = vec![
             Logged {
                 order: (1, birth_entry),
@@ -227,27 +237,34 @@ impl Structure {
                         place: None,
                         kind: self.blocks[bix].kind.clone(),
                     },
-                    suggested: None,
+                    group: None,
                 },
-                is_on: true,
+                stand: Stand::Unsaid,
+                proposed: false,
+                unit_ids: IdSpan::new(birth_entry.into(), 1),
+                text_raw: target_text,
             },
             Logged {
                 order: (2, rep_id),
                 entry: rep_entry,
-                is_on: true,
+                stand: doc.stand(key, rep_id.into()),
+                proposed: doc.is_proposed(rep_id.into()),
+                unit_ids: rep_unit,
+                text_raw: rep_text,
             },
         ];
-        let voices = log::voices(&local_logged);
-        let effects = log::effects(doc, key, &local_logged, &voices);
+        let choices = ChoiceIndex::default();
+        let open_new = FastMap::default();
+        let effects = log::effects(doc, key, &local_logged, &open_new);
         let latest = Latest::read(key, &effects);
-        let local_reps = replace::read(doc, key, &local_logged, &voices);
+        let local_reps = read_rewrites(doc, key, &local_logged, &choices);
         if local_reps.len() != 1 {
             return false;
         }
         let source = Source {
             doc,
             key,
-            replacements: &local_reps,
+            rewrites: &local_reps,
             empty: TextSeq::new(),
         };
         let parts = Parts::read(&source, &effects, |id| latest.is_joined(id));
@@ -264,7 +281,9 @@ impl Structure {
             return false;
         }
         let children = builder.children();
-        let segments = builder.content(head, &children);
+        let mut segments = Vec::with_capacity(4);
+        let mut stack = Vec::new();
+        builder.content_into(head, &children, &mut segments, &mut stack);
         let mut open = Vec::new();
         for (pos, seg_ix) in segments.iter().enumerate() {
             for (behind, p) in &builder.parts.open {
@@ -297,9 +316,9 @@ impl Structure {
         let rep_text = log::text_of_entry(key, rep_id);
         self.replacement_texts.insert(target_text);
         self.replacement_texts.insert(rep_text);
-        self.replacements.push(local_reps[0].clone());
+        self.rewrites.push(local_reps[0].clone());
 
-        let insert_at = self.inc.as_ref().map_or(self.replaced.len(), |inc| {
+        let insert_at = self.inc_ref().map_or(self.replaced.len(), |inc| {
             inc.replaced_orders
                 .partition_point(|&o| o <= block_new_order)
         });
@@ -311,9 +330,13 @@ impl Structure {
         {
             self.replaced.insert(insert_at + offset, part.id);
             let covers: Vec<Id> = part.covers.iter().map(|&r| local_reps[r].id).collect();
-            self.covered
-                .insert(insert_at + offset, (segment(part), covers));
-            if let Some(inc) = self.inc.as_mut() {
+            let cov_ix = self.covered.len();
+            self.covered.push((segment(part), covers));
+            self.covered_by_text
+                .entry(part.id.text)
+                .and_modify(|list| list.push(cov_ix))
+                .or_insert_with(|| OneOrMore::new(cov_ix));
+            if let Some(inc) = self.inc_mut() {
                 inc.replaced_orders
                     .insert(insert_at + offset, block_new_order);
             }

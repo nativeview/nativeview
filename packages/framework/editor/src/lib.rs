@@ -25,9 +25,9 @@
 //! ([`Editor::passage`]). If somebody changed it in the meantime, the block has an
 //! [`OpenPassage`] with all versions, and a person chooses ([`Editor::choose`]).
 //!
-//! A [`Suggestion`] is a change that everybody sees and that waits for a decision
-//! ([`Editor::suggest`], [`Editor::accept`]). [`Schema::with_origin`] keeps track of text that a
-//! program wrote and nobody has checked yet.
+//! A [`Suggestion`] is made of proposed units that everybody sees and that wait for a decision
+//! ([`Editor::suggest`], [`Editor::accept`], [`Editor::decline`], [`Editor::withdraw`]).
+//! [`Schema::with_origin`] keeps track of text that a program wrote and nobody has checked yet.
 //!
 //! # Example
 //!
@@ -56,15 +56,15 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 mod build;
+mod compact;
 mod editor;
 mod error;
 mod fragment;
 mod html;
 mod log;
 mod parts;
-mod parts_cut;
+mod policy;
 mod replace;
-mod rewrite;
 mod rich;
 mod schema;
 mod steps;
@@ -72,13 +72,14 @@ mod structure;
 mod suggest;
 mod transaction;
 
-pub use editor::{Editor, EditorCompactionStats, Position};
+pub use compact::EditorCompactionStats;
+pub use editor::{Editor, Position};
 pub use error::EditorError;
 pub use fragment::{Fragment, FragmentBlock};
 pub use html::{HtmlBlock, HtmlMark, HtmlRules, Pasted};
-pub use log::{Behind, Change, Edge, Entry, Id, Ids, Place, SegmentId, Stretch, Suggested};
-pub use replace::{OpenPassage, Version};
-pub use rewrite::Passage;
+pub use log::{BesideOrder, Behind, Change, Edge, Entry, Id, Ids, Place, SegmentId, Stretch};
+pub use policy::{is_in_open_passage, names_its_origin};
+pub use replace::{OpenPassage, Passage, Version};
 pub use rich::RichText;
 pub use schema::{BlockContent, Schema};
 pub use structure::{Block, Segment, Structure};
@@ -87,3 +88,59 @@ pub use suggest::{Edit, Keep, SuggestedEdit, SuggestedPart, Suggestion, Suggesti
 /// Separates two segments of a text (U+2029, paragraph separator).
 pub const SEPARATOR: char = '\u{2029}';
 const SEPARATOR_STR: &str = "\u{2029}";
+
+/// Fast single-byte SIMD pre-check before UTF-8 matching for U+2029 (`0xE2 0x80 0xA9`).
+#[inline]
+pub(crate) fn has_separator(text: &str) -> bool {
+    text.as_bytes().contains(&0xE2) && text.contains(SEPARATOR)
+}
+
+/// Inline-first collection storing 1 element without heap allocation; spills to `Vec` only at 2+.
+#[derive(Debug, Clone)]
+pub(crate) struct OneOrMore<T> {
+    first: T,
+    rest: Vec<T>,
+}
+
+impl<T: Copy + PartialEq> OneOrMore<T> {
+    #[inline]
+    pub(crate) const fn new(first: T) -> Self {
+        Self {
+            first,
+            rest: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, value: T) {
+        self.rest.push(value);
+    }
+
+    #[inline]
+    pub(crate) fn push_dedup(&mut self, value: T) {
+        let last = self.rest.last().copied().unwrap_or(self.first);
+        if last != value {
+            self.rest.push(value);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = T> + '_ {
+        core::iter::once(self.first).chain(self.rest.iter().copied())
+    }
+}
+
+pub(crate) type FastMap<K, V> =
+    std::collections::HashMap<K, V, nativeview_sync::SeededKeyBuildHasher>;
+pub(crate) type FastSet<K> =
+    std::collections::HashSet<K, nativeview_sync::SeededKeyBuildHasher>;
+
+#[inline]
+pub(crate) fn fast_map_with_capacity<K, V>(cap: usize) -> FastMap<K, V> {
+    FastMap::with_capacity_and_hasher(cap, nativeview_sync::SeededKeyBuildHasher::new_random())
+}
+
+#[inline]
+pub(crate) fn fast_set_with_capacity<K>(cap: usize) -> FastSet<K> {
+    FastSet::with_capacity_and_hasher(cap, nativeview_sync::SeededKeyBuildHasher::new_random())
+}
