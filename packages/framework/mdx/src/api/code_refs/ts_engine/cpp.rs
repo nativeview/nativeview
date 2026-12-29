@@ -8,7 +8,7 @@ use crate::api::code_refs::ts_engine::signatures::primary_type_in_node;
 pub(super) fn eval<'a, 's>(
     ctx: &mut SemanticContext<'a, 's>,
     node: Node<'_>,
-    expected_ty: Option<usize>,
+    _expected_ty: Option<usize>,
     callback_params: &[Option<usize>],
 ) -> Option<usize> {
     match node.kind() {
@@ -44,13 +44,13 @@ pub(super) fn eval<'a, 's>(
                             .child_by_field_name("value")
                             .and_then(|v| eval(ctx, v, ann_ty, &[]));
                         if let Some(decl) = child.child_by_field_name("declarator")
-                            && let Some(name) = extract_cpp_declarator_name(ctx, decl)
+                            && let Some(name) = ctx.first_descendant_text(decl, "identifier")
                         {
                             ctx.bindings.bind(name, ann_ty.or(init_ty));
                         }
                     }
                     "identifier" | "reference_declarator" | "pointer_declarator" => {
-                        if let Some(name) = extract_cpp_declarator_name(ctx, child) {
+                        if let Some(name) = ctx.first_descendant_text(child, "identifier") {
                             ctx.bindings.bind(name, ann_ty);
                         }
                     }
@@ -72,7 +72,7 @@ pub(super) fn eval<'a, 's>(
                 .child_by_field_name("right")
                 .and_then(|r| eval(ctx, r, None, &[]));
             if let Some(decl) = node.child_by_field_name("declarator")
-                && let Some(name) = extract_cpp_declarator_name(ctx, decl)
+                && let Some(name) = ctx.first_descendant_text(decl, "identifier")
             {
                 ctx.bindings.bind(name, ann_ty.or(range_ty));
             }
@@ -137,7 +137,7 @@ pub(super) fn eval<'a, 's>(
                 .child_by_field_name("type")
                 .and_then(|t| eval_cpp_type(ctx, t));
             if let Some(decl) = node.child_by_field_name("declarator")
-                && let Some(name) = extract_cpp_declarator_name(ctx, decl)
+                && let Some(name) = ctx.first_descendant_text(decl, "identifier")
             {
                 ctx.bindings.bind_param(name, ty);
             }
@@ -159,7 +159,7 @@ pub(super) fn eval<'a, 's>(
                             .and_then(|t| eval_cpp_type(ctx, t));
                         let expected = callback_params.get(idx).copied().flatten();
                         if let Some(d) = p.child_by_field_name("declarator")
-                            && let Some(name) = extract_cpp_declarator_name(ctx, d)
+                            && let Some(name) = ctx.first_descendant_text(d, "identifier")
                         {
                             ctx.bindings.bind(name, ann.or(expected));
                         }
@@ -217,7 +217,7 @@ pub(super) fn eval<'a, 's>(
         "parenthesized_expression" | "pointer_expression" | "unary_expression" => {
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                if let Some(ty) = eval(ctx, child, expected_ty, callback_params) {
+                if let Some(ty) = eval(ctx, child, _expected_ty, callback_params) {
                     return Some(ty);
                 }
             }
@@ -286,12 +286,10 @@ fn eval_call<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) -> Optio
     };
 
     if let Some(args_node) = args {
-        let mut idx = 0usize;
         let mut cursor = args_node.walk();
-        for arg in args_node.named_children(&mut cursor) {
+        for (idx, arg) in args_node.named_children(&mut cursor).enumerate() {
             let expected = res.sig.param_types.get(idx).copied().flatten();
             eval(ctx, arg, expected, &res.sig.callback_params);
-            idx += 1;
         }
     }
     res.ty
@@ -387,20 +385,4 @@ fn walk_cpp_template_args<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<
             walk_cpp_template_args(ctx, child);
         }
     }
-}
-
-fn extract_cpp_declarator_name<'s>(
-    ctx: &SemanticContext<'_, 's>,
-    node: Node<'_>,
-) -> Option<&'s str> {
-    if node.kind() == "identifier" {
-        return Some(ctx.text(node));
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if let Some(name) = extract_cpp_declarator_name(ctx, child) {
-            return Some(name);
-        }
-    }
-    None
 }

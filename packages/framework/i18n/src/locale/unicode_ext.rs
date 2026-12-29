@@ -33,10 +33,8 @@ impl<const N: usize> InlineSubtag<N> {
         }
     }
 
-    /// Copies `s` lowercased into an inline ASCII buffer, returning `None` if it
-    /// exceeds `N` bytes or contains non-ASCII bytes.
     #[inline]
-    pub(crate) fn from_ascii_lower(s: &str) -> Option<Self> {
+    fn from_ascii_mapped(s: &str, mut map: impl FnMut(usize, u8) -> u8) -> Option<Self> {
         const { assert!(N <= u8::MAX as usize) };
         let bytes = s.as_bytes();
         if bytes.len() > N {
@@ -47,57 +45,36 @@ impl<const N: usize> InlineSubtag<N> {
             if !b.is_ascii() {
                 return None;
             }
-            buf[idx] = b.to_ascii_lowercase();
+            buf[idx] = map(idx, b);
         }
         Some(Self {
             buf,
             len: bytes.len() as u8,
         })
+    }
+
+    /// Copies `s` lowercased into an inline ASCII buffer, returning `None` if it
+    /// exceeds `N` bytes or contains non-ASCII bytes.
+    #[inline]
+    pub(crate) fn from_ascii_lower(s: &str) -> Option<Self> {
+        Self::from_ascii_mapped(s, |_, b| b.to_ascii_lowercase())
     }
 
     /// Copies `s` uppercased into an inline ASCII buffer.
     #[inline]
     pub(crate) fn from_ascii_upper(s: &str) -> Option<Self> {
-        const { assert!(N <= u8::MAX as usize) };
-        let bytes = s.as_bytes();
-        if bytes.len() > N {
-            return None;
-        }
-        let mut buf = [0u8; N];
-        for (idx, &b) in bytes.iter().enumerate() {
-            if !b.is_ascii() {
-                return None;
-            }
-            buf[idx] = b.to_ascii_uppercase();
-        }
-        Some(Self {
-            buf,
-            len: bytes.len() as u8,
-        })
+        Self::from_ascii_mapped(s, |_, b| b.to_ascii_uppercase())
     }
 
     /// Copies `s` in TitleCase (`First` uppercase, remainder lowercase).
     #[inline]
     pub(crate) fn from_ascii_title(s: &str) -> Option<Self> {
-        const { assert!(N <= u8::MAX as usize) };
-        let bytes = s.as_bytes();
-        if bytes.len() > N {
-            return None;
-        }
-        let mut buf = [0u8; N];
-        for (idx, &b) in bytes.iter().enumerate() {
-            if !b.is_ascii() {
-                return None;
-            }
-            buf[idx] = if idx == 0 {
+        Self::from_ascii_mapped(s, |idx, b| {
+            if idx == 0 {
                 b.to_ascii_uppercase()
             } else {
                 b.to_ascii_lowercase()
-            };
-        }
-        Some(Self {
-            buf,
-            len: bytes.len() as u8,
+            }
         })
     }
 

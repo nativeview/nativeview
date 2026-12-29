@@ -342,6 +342,28 @@ pub(crate) fn plural_category(
         .and_then(|idx| PLURAL_CATEGORIES.get(idx).copied())
 }
 
+#[inline]
+fn call_locale_utf8_into<F: Copy>(
+    locale: &LocaleId,
+    out: &mut String,
+    select: impl FnOnce(&AndroidIcuOps) -> Option<F>,
+    mut invoke: impl FnMut(F, *mut c_void, *const u8, usize, *mut u8, usize) -> isize,
+) -> bool {
+    let Some(ops) = active_ops() else {
+        return false;
+    };
+    let Some(func) = select(&ops) else {
+        return false;
+    };
+    let Some(key) = canonical_tag_key(locale) else {
+        return false;
+    };
+    let tag = key.as_bytes();
+    call_utf8_into(out, |ptr, cap| {
+        invoke(func, ops.ctx, tag.as_ptr(), tag.len(), ptr, cap)
+    })
+}
+
 /// Formats `value` into `out` via Android `android.icu.text.NumberFormat`.
 pub(crate) fn format_number_into(
     locale: &LocaleId,
@@ -349,54 +371,44 @@ pub(crate) fn format_number_into(
     opts: NumberFormatOptions,
     out: &mut String,
 ) -> bool {
-    let Some(ops) = active_ops() else {
-        return false;
-    };
-    let Some(func) = ops.format_number else {
-        return false;
-    };
     let (min_frac, max_frac) = clamp_fraction_digits(opts);
     let normalized = if value == 0.0 { 0.0 } else { value };
-    let Some(key) = canonical_tag_key(locale) else {
-        return false;
-    };
-    let tag = key.as_bytes();
-    call_utf8_into(out, |ptr, cap| {
-        // SAFETY: `tag` and `ptr[..cap]` are valid for the duration of the call.
-        unsafe {
-            func(
-                ops.ctx,
-                tag.as_ptr(),
-                tag.len(),
-                normalized,
-                opts.style as u8,
-                opts.rounding_mode as u8,
-                u8::from(opts.use_grouping),
-                min_frac,
-                max_frac,
-                ptr,
-                cap,
-            )
-        }
-    })
+    call_locale_utf8_into(
+        locale,
+        out,
+        |ops| ops.format_number,
+        |func, ctx, tag, tag_len, ptr, cap| {
+            // SAFETY: `tag[..tag_len]` and `ptr[..cap]` are valid for the duration of the call.
+            unsafe {
+                func(
+                    ctx,
+                    tag,
+                    tag_len,
+                    normalized,
+                    opts.style as u8,
+                    opts.rounding_mode as u8,
+                    u8::from(opts.use_grouping),
+                    min_frac,
+                    max_frac,
+                    ptr,
+                    cap,
+                )
+            }
+        },
+    )
 }
 
 /// Formats a 64-bit signed integer with full precision via Android `NumberFormat`.
 pub(crate) fn format_integer_into(locale: &LocaleId, value: i64, out: &mut String) -> bool {
-    let Some(ops) = active_ops() else {
-        return false;
-    };
-    let Some(func) = ops.format_integer else {
-        return false;
-    };
-    let Some(key) = canonical_tag_key(locale) else {
-        return false;
-    };
-    let tag = key.as_bytes();
-    call_utf8_into(out, |ptr, cap| {
-        // SAFETY: `tag` and `ptr[..cap]` are valid for the duration of the call.
-        unsafe { func(ops.ctx, tag.as_ptr(), tag.len(), value, ptr, cap) }
-    })
+    call_locale_utf8_into(
+        locale,
+        out,
+        |ops| ops.format_integer,
+        |func, ctx, tag, tag_len, ptr, cap| {
+            // SAFETY: `tag[..tag_len]` and `ptr[..cap]` are valid for the duration of the call.
+            unsafe { func(ctx, tag, tag_len, value, ptr, cap) }
+        },
+    )
 }
 
 /// Formats a monetary amount via Android `NumberFormat.getCurrencyInstance`.
@@ -409,33 +421,17 @@ pub(crate) fn format_currency_into(
     if currency.len() != 3 || !currency.bytes().all(|b| b.is_ascii_alphabetic()) {
         return false;
     }
-    let Some(ops) = active_ops() else {
-        return false;
-    };
-    let Some(func) = ops.format_currency else {
-        return false;
-    };
     let normalized = if amount == 0.0 { 0.0 } else { amount };
-    let Some(key) = canonical_tag_key(locale) else {
-        return false;
-    };
-    let tag = key.as_bytes();
     let cur = currency.as_bytes();
-    call_utf8_into(out, |ptr, cap| {
-        // SAFETY: `tag`, `cur`, and `ptr[..cap]` are valid for the duration of the call.
-        unsafe {
-            func(
-                ops.ctx,
-                tag.as_ptr(),
-                tag.len(),
-                normalized,
-                cur.as_ptr(),
-                cur.len(),
-                ptr,
-                cap,
-            )
-        }
-    })
+    call_locale_utf8_into(
+        locale,
+        out,
+        |ops| ops.format_currency,
+        |func, ctx, tag, tag_len, ptr, cap| {
+            // SAFETY: `tag`, `cur`, and `ptr[..cap]` are valid for the duration of the call.
+            unsafe { func(ctx, tag, tag_len, normalized, cur.as_ptr(), cur.len(), ptr, cap) }
+        },
+    )
 }
 
 /// Formats `date` in UTC via Android `DateFormat`.
@@ -445,23 +441,18 @@ pub(crate) fn format_date_into(
     style: DateStyle,
     out: &mut String,
 ) -> bool {
-    let Some(ops) = active_ops() else {
-        return false;
-    };
-    let Some(func) = ops.format_date else {
-        return false;
-    };
     let Some(epoch_ms) = date.days_since_unix_epoch().checked_mul(MILLIS_PER_DAY) else {
         return false;
     };
-    let Some(key) = canonical_tag_key(locale) else {
-        return false;
-    };
-    let tag = key.as_bytes();
-    call_utf8_into(out, |ptr, cap| {
-        // SAFETY: `tag` and `ptr[..cap]` are valid for the duration of the call.
-        unsafe { func(ops.ctx, tag.as_ptr(), tag.len(), epoch_ms, style as u8, ptr, cap) }
-    })
+    call_locale_utf8_into(
+        locale,
+        out,
+        |ops| ops.format_date,
+        |func, ctx, tag, tag_len, ptr, cap| {
+            // SAFETY: `tag[..tag_len]` and `ptr[..cap]` are valid for the duration of the call.
+            unsafe { func(ctx, tag, tag_len, epoch_ms, style as u8, ptr, cap) }
+        },
+    )
 }
 
 /// Formats wall-clock `time` in UTC via Android `DateFormat` / `DateTimePatternGenerator`.
@@ -471,21 +462,17 @@ pub(crate) fn format_time_into(
     style: TimeStyle,
     out: &mut String,
 ) -> bool {
-    let Some(ops) = active_ops() else {
-        return false;
-    };
-    let Some(func) = ops.format_time else {
-        return false;
-    };
-    let sec_of_day = i32::from(time.hour) * 3600 + i32::from(time.minute) * 60 + i32::from(time.second);
-    let Some(key) = canonical_tag_key(locale) else {
-        return false;
-    };
-    let tag = key.as_bytes();
-    call_utf8_into(out, |ptr, cap| {
-        // SAFETY: `tag` and `ptr[..cap]` are valid for the duration of the call.
-        unsafe { func(ops.ctx, tag.as_ptr(), tag.len(), sec_of_day, style as u8, ptr, cap) }
-    })
+    let sec_of_day =
+        i32::from(time.hour) * 3600 + i32::from(time.minute) * 60 + i32::from(time.second);
+    call_locale_utf8_into(
+        locale,
+        out,
+        |ops| ops.format_time,
+        |func, ctx, tag, tag_len, ptr, cap| {
+            // SAFETY: `tag[..tag_len]` and `ptr[..cap]` are valid for the duration of the call.
+            unsafe { func(ctx, tag, tag_len, sec_of_day, style as u8, ptr, cap) }
+        },
+    )
 }
 
 /// Formats a numeric relative time offset via Android `RelativeDateTimeFormatter`.
@@ -495,20 +482,15 @@ pub(crate) fn format_relative_time_into(
     unit: RelativeUnit,
     out: &mut String,
 ) -> bool {
-    let Some(ops) = active_ops() else {
-        return false;
-    };
-    let Some(func) = ops.format_relative_time else {
-        return false;
-    };
-    let Some(key) = canonical_tag_key(locale) else {
-        return false;
-    };
-    let tag = key.as_bytes();
-    call_utf8_into(out, |ptr, cap| {
-        // SAFETY: `tag` and `ptr[..cap]` are valid for the duration of the call.
-        unsafe { func(ops.ctx, tag.as_ptr(), tag.len(), value, unit as u8, ptr, cap) }
-    })
+    call_locale_utf8_into(
+        locale,
+        out,
+        |ops| ops.format_relative_time,
+        |func, ctx, tag, tag_len, ptr, cap| {
+            // SAFETY: `tag[..tag_len]` and `ptr[..cap]` are valid for the duration of the call.
+            unsafe { func(ctx, tag, tag_len, value, unit as u8, ptr, cap) }
+        },
+    )
 }
 
 /// Queries the locale's conventional first day of the week via Android `Calendar`.

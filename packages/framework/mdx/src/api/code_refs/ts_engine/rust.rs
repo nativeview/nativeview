@@ -13,7 +13,7 @@ use crate::api::ApiItemKind;
 pub(super) fn eval<'a, 's>(
     ctx: &mut SemanticContext<'a, 's>,
     node: Node<'_>,
-    expected_ty: Option<usize>,
+    _expected_ty: Option<usize>,
     callback_params: &[Option<usize>],
 ) -> Option<usize> {
     match node.kind() {
@@ -145,9 +145,8 @@ pub(super) fn eval<'a, 's>(
                 ctx.bindings.open();
             }
             if let Some(params) = node.child_by_field_name("parameters") {
-                let mut idx = 0usize;
                 let mut cursor = params.walk();
-                for p in params.named_children(&mut cursor) {
+                for (idx, p) in params.named_children(&mut cursor).enumerate() {
                     let expected = callback_params.get(idx).copied().flatten();
                     match p.kind() {
                         "parameter" => {
@@ -163,7 +162,6 @@ pub(super) fn eval<'a, 's>(
                             bind_pattern(ctx, p, expected, is_block);
                         }
                     }
-                    idx += 1;
                 }
             }
             if let Some(ret) = node.child_by_field_name("return_type") {
@@ -240,7 +238,7 @@ pub(super) fn eval<'a, 's>(
             if let Some(ta) = node.child_by_field_name("type_arguments") {
                 walk_type(ctx, ta);
             }
-            node.child_by_field_name("function").and_then(|f| eval(ctx, f, expected_ty, callback_params))
+            node.child_by_field_name("function").and_then(|f| eval(ctx, f, _expected_ty, callback_params))
         }
         "generic_type" => {
             let ty = node.child_by_field_name("type").and_then(|t| eval_path_or_type(ctx, t));
@@ -256,7 +254,7 @@ pub(super) fn eval<'a, 's>(
         | "unary_expression" => {
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                if let Some(ty) = eval(ctx, child, expected_ty, callback_params) {
+                if let Some(ty) = eval(ctx, child, _expected_ty, callback_params) {
                     return Some(ty);
                 }
             }
@@ -360,12 +358,10 @@ fn eval_call<'a, 's>(
     };
 
     if let Some(args_node) = args {
-        let mut idx = 0usize;
         let mut cursor = args_node.walk();
-        for arg in args_node.named_children(&mut cursor) {
+        for (idx, arg) in args_node.named_children(&mut cursor).enumerate() {
             let expected = res.sig.param_types.get(idx).copied().flatten();
             eval(ctx, arg, expected, &res.sig.callback_params);
-            idx += 1;
         }
     }
     res.ty

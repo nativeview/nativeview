@@ -169,7 +169,10 @@ fn walk_blocks_for_unwrapped_rust(blocks: &[Block], out: &mut Vec<UnwrappedRustC
         match block {
             Block::CodeBlock(cb) => {
                 if let Some(lang) = unwrapped_rust_fence_token(cb) {
-                    out.push(UnwrappedRustCodeBlock { line: cb.line, lang });
+                    out.push(UnwrappedRustCodeBlock {
+                        line: cb.line,
+                        lang: lang.to_owned(),
+                    });
                 }
             }
             Block::Component(comp) => {
@@ -447,19 +450,19 @@ fn walk_page_lang_blocks(
     }
 }
 
-fn unwrapped_rust_fence_token(cb: &CodeBlock) -> Option<String> {
+fn unwrapped_rust_fence_token(cb: &CodeBlock) -> Option<&'static str> {
     let raw_lang = cb.lang.as_deref()?;
-    let token = raw_lang
-        .split(',')
-        .next()
-        .unwrap_or(raw_lang)
-        .trim()
-        .to_ascii_lowercase();
-    if matches!(token.as_str(), "rust" | "rs" | "toml") && !is_cross_language_manifest(&token, cb) {
-        Some(token)
+    let token = raw_lang.split(',').next().unwrap_or(raw_lang).trim();
+    let canonical = if token.eq_ignore_ascii_case("rust") {
+        "rust"
+    } else if token.eq_ignore_ascii_case("rs") {
+        "rs"
+    } else if token.eq_ignore_ascii_case("toml") {
+        "toml"
     } else {
-        None
-    }
+        return None;
+    };
+    (!is_cross_language_manifest(canonical, cb)).then_some(canonical)
 }
 
 fn validate_lang_tabs_component(

@@ -213,9 +213,43 @@ fn message_format_into_and_warm_cached_formatting_are_zero_alloc() {
         "NativeI18nBackend message Int format_into, format_integer_into, and first_day_of_week must perform 0 Rust heap allocs on all platforms, did {uncond_allocs}"
     );
 
+    // Builtin `format_number_into` (Decimal with rounding/grouping, Percent, Scientific) -> 0 heap allocs on ALL platforms.
+    let dec_opts = NumberFormatOptions {
+        use_grouping: true,
+        min_fraction_digits: Some(2),
+        max_fraction_digits: Some(2),
+        ..NumberFormatOptions::default()
+    };
+    let pct_opts = NumberFormatOptions {
+        style: nativeview_i18n::NumberStyle::Percent,
+        min_fraction_digits: Some(1),
+        max_fraction_digits: Some(1),
+        ..NumberFormatOptions::default()
+    };
+    let sci_opts = NumberFormatOptions {
+        style: nativeview_i18n::NumberStyle::Scientific,
+        min_fraction_digits: Some(2),
+        max_fraction_digits: Some(2),
+        ..NumberFormatOptions::default()
+    };
+    let ((), builtin_num_allocs) = count_allocs(|| {
+        out.clear();
+        BuiltinI18nBackend.format_number_into(black_box(&en), 123_456.789, dec_opts, &mut out);
+        assert_eq!(out, "123,456.79");
+        out.clear();
+        BuiltinI18nBackend.format_number_into(black_box(&de), 0.125, pct_opts, &mut out);
+        assert_eq!(out, "12,5\u{00A0}%");
+        out.clear();
+        BuiltinI18nBackend.format_number_into(black_box(&en), 9.999, sci_opts, &mut out);
+        assert_eq!(out, "1.00E1");
+    });
+    assert_eq!(
+        builtin_num_allocs, 0,
+        "BuiltinI18nBackend::format_number_into (decimal/percent/scientific) must perform 0 heap allocs, did {builtin_num_allocs}"
+    );
+
     // Apple-only zero-Rust-heap-alloc checks for warm cached `CFNumberFormatter` /
-    // `CFDateFormatter` formatting paths (non-Apple builtin fallback currently formats
-    // via intermediate Rust `String`s).
+    // `CFDateFormatter` formatting paths.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         let ((), apple_allocs) = count_allocs(|| {

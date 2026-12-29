@@ -20,21 +20,29 @@ pub(super) fn normalize_fence_lang(token: &str) -> &str {
 /// Strip rustdoc hidden setup lines (`#` or `# `) and unescape `##` -> `#` in Rust code blocks,
 /// while preserving Rust attributes (`#[...]`, `#![...]`).
 pub(super) fn strip_rustdoc_hidden_lines(lines: &[Cow<'_, str>]) -> String {
-    let mut out: Vec<Cow<'_, str>> = Vec::with_capacity(lines.len());
+    let cap: usize = lines.iter().map(|l| l.len()).sum::<usize>() + lines.len();
+    let mut out = String::with_capacity(cap);
+    let mut first = true;
     for line in lines {
         let s = line.as_ref();
         let trimmed = s.trim_start();
         if trimmed == "#" || (trimmed.starts_with("# ") && !trimmed.starts_with("##")) {
             continue;
         }
+        if !first {
+            out.push('\n');
+        }
+        first = false;
         if let Some(rest) = trimmed.strip_prefix("##") {
             let ws_len = s.len() - trimmed.len();
-            out.push(Cow::Owned(format!("{}#{rest}", &s[..ws_len])));
+            out.push_str(&s[..ws_len]);
+            out.push('#');
+            out.push_str(rest);
         } else {
-            out.push(Cow::Borrowed(s));
+            out.push_str(s);
         }
     }
-    out.join("\n")
+    out
 }
 
 #[cfg(test)]

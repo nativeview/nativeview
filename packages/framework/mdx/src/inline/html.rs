@@ -315,11 +315,18 @@ fn has_dangerous_attribute(attrs: &[(String, String)]) -> bool {
         {
             return true;
         }
-        let lower = decoded.to_ascii_lowercase();
-        lower.contains("javascript:")
-            || lower.contains("vbscript:")
-            || lower.contains("expression(")
+        contains_ascii_ci(&decoded, b"javascript:")
+            || contains_ascii_ci(&decoded, b"vbscript:")
+            || contains_ascii_ci(&decoded, b"expression(")
     })
+}
+
+fn contains_ascii_ci(haystack: &str, needle_lower: &[u8]) -> bool {
+    let hay = haystack.as_bytes();
+    hay.len() >= needle_lower.len()
+        && hay
+            .windows(needle_lower.len())
+            .any(|w| w.eq_ignore_ascii_case(needle_lower))
 }
 
 /// Parses an HTML open or self-closing tag starting at byte 0 (`<tag ...>` or `<tag .../>`).
@@ -342,6 +349,10 @@ fn parse_html_open_tag(input: &str) -> Option<OpenTag<'_>> {
     if !matches!(next, b' ' | b'\t' | b'\n' | b'\r' | b'/' | b'>') {
         return None;
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "stores canonical lowercase HTML tag name in OpenTag"
+    )]
     let name_lower = raw_name.to_ascii_lowercase();
     let attrs_start = i;
     let mut attrs = Vec::new();
@@ -386,6 +397,10 @@ fn parse_html_open_tag(input: &str) -> Option<OpenTag<'_>> {
             // Unexpected quote or junk inside tag: bail out rather than misparsing.
             return None;
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "stores canonical lowercase HTML attribute name in OpenTag"
+        )]
         let attr_name = input[attr_start..i].to_ascii_lowercase();
 
         while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
@@ -443,6 +458,10 @@ pub(crate) fn parse_close_tag(input: &str) -> Option<(String, usize)> {
     while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-') {
         i += 1;
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "returns owned canonical lowercase HTML closing tag name"
+    )]
     let name = input[2..i].to_ascii_lowercase();
     while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
         i += 1;

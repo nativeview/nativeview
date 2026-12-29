@@ -398,16 +398,15 @@ fn count_code_per_sentence(
 }
 
 fn is_abbrev_before(text: &str, dot_idx: usize) -> bool {
-    let prefix = &text[..dot_idx];
-    let lower = prefix.to_ascii_lowercase();
+    let prefix = &text.as_bytes()[..dot_idx];
     ["e.g", "i.e", "etc", "vs", "fig", "no"]
         .iter()
         .any(|abbr| {
-            lower.ends_with(abbr)
-                && lower
-                    .as_bytes()
-                    .get(lower.len().saturating_sub(abbr.len() + 1))
-                    .is_none_or(|b| !b.is_ascii_alphanumeric())
+            let a = abbr.as_bytes();
+            prefix.len() >= a.len()
+                && prefix[prefix.len() - a.len()..].eq_ignore_ascii_case(a)
+                && (prefix.len() == a.len()
+                    || !prefix[prefix.len() - a.len() - 1].is_ascii_alphanumeric())
         })
 }
 
@@ -418,6 +417,10 @@ pub(super) fn check_forbidden_terms(
     severity: DiagnosticSeverity,
     out: &mut Vec<Diagnostic>,
 ) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "cold docs linter lowercases text block once for multi-pattern phrase scans"
+    )]
     let lower = text.to_ascii_lowercase();
 
     for term in FORBIDDEN_INTERNAL_TERMS {
@@ -546,24 +549,21 @@ pub(super) fn check_selling_point_count(
     severity: DiagnosticSeverity,
     out: &mut Vec<Diagnostic>,
 ) {
-    let tokens: Vec<String> = text
+    let tokens: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || c == '-')
-        .map(|t| {
-            t.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '+' && c != ',')
-                .to_ascii_lowercase()
-        })
+        .map(|t| t.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '+' && c != ','))
         .filter(|t| !t.is_empty())
         .collect();
 
     for i in 0..tokens.len() {
-        if !is_count_token(&tokens[i]) {
+        if !is_count_token(tokens[i]) {
             continue;
         }
         // Look ahead up to 3 words (`All 11 Native OS Controls`, `30+ components`, `100,000-Row`).
         let window_end = (i + 4).min(tokens.len());
-        if let Some(noun) = tokens[i + 1..window_end]
+        if let Some(&noun) = tokens[i + 1..window_end]
             .iter()
-            .find(|t| SELLING_POINT_NOUNS.contains(&t.as_str()))
+            .find(|t| SELLING_POINT_NOUNS.iter().any(|n| t.eq_ignore_ascii_case(n)))
         {
             push(
                 out,
@@ -583,7 +583,16 @@ pub(super) fn check_selling_point_count(
 
 fn is_count_token(tok: &str) -> bool {
     let core = tok.trim_end_matches('+');
-    let core = core.strip_suffix('k').unwrap_or(core);
-    let digits_only: String = core.chars().filter(|&c| c != ',').collect();
-    !digits_only.is_empty() && digits_only.bytes().all(|b| b.is_ascii_digit())
+    let core = core.strip_suffix(['k', 'K']).unwrap_or(core);
+    let mut saw_digit = false;
+    for b in core.bytes() {
+        if b == b',' {
+            continue;
+        }
+        if !b.is_ascii_digit() {
+            return false;
+        }
+        saw_digit = true;
+    }
+    saw_digit
 }

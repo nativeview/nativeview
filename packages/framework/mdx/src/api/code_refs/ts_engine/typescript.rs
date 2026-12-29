@@ -55,7 +55,7 @@ pub(super) fn eval<'a, 's>(
                 .child_by_field_name("right")
                 .and_then(|r| eval(ctx, r, None, &[]));
             if let Some(left) = node.child_by_field_name("left")
-                && let Some(name) = extract_ts_binding_name(ctx, left)
+                && let Some(name) = ctx.first_descendant_text(left, "identifier")
             {
                 ctx.bindings.bind(name, right_ty);
             }
@@ -291,12 +291,10 @@ fn eval_ts_args<'a, 's>(
     args: Node<'_>,
     res: &CallResolution,
 ) {
-    let mut idx = 0usize;
     let mut cursor = args.walk();
-    for arg in args.named_children(&mut cursor) {
+    for (idx, arg) in args.named_children(&mut cursor).enumerate() {
         let expected = res.sig.param_types.get(idx).copied().flatten();
         eval(ctx, arg, expected, &res.sig.callback_params);
-        idx += 1;
     }
 }
 
@@ -315,17 +313,4 @@ fn walk_type<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) {
             }
         }
     }
-}
-
-fn extract_ts_binding_name<'s>(ctx: &SemanticContext<'_, 's>, node: Node<'_>) -> Option<&'s str> {
-    if node.kind() == "identifier" {
-        return Some(ctx.text(node));
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if let Some(n) = extract_ts_binding_name(ctx, child) {
-            return Some(n);
-        }
-    }
-    None
 }

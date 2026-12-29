@@ -4,6 +4,11 @@
 use std::fmt::Write as _;
 
 #[cfg(feature = "builtin-fallback")]
+use super::decimal::{
+    StackAsciiBuf, ascii_str, format_scientific_into, round_decimal_digits,
+    write_decimal_parts_into,
+};
+#[cfg(feature = "builtin-fallback")]
 use crate::format::number_types::{numbering_system_digits, push_digits_mapped};
 pub use crate::format::number_types::{
     Currency, LocaleMetadata, MeasurementSystem, NumberFormatOptions, NumberStyle, RoundingMode,
@@ -167,22 +172,6 @@ fn normalize_fraction_bounds(opts: NumberFormatOptions) -> (usize, Option<usize>
 }
 
 #[cfg(feature = "builtin-fallback")]
-fn finalize_fraction(frac: Option<String>, min_f: usize) -> Option<String> {
-    match frac {
-        Some(mut f) => {
-            while f.len() > min_f && f.ends_with('0') {
-                f.pop();
-            }
-            while f.len() < min_f {
-                f.push('0');
-            }
-            if f.is_empty() { None } else { Some(f) }
-        }
-        None => (min_f > 0).then(|| "0".repeat(min_f)),
-    }
-}
-
-#[cfg(feature = "builtin-fallback")]
 pub(crate) fn builtin_format_number_into(
     locale: &LocaleId,
     value: f64,
@@ -211,7 +200,16 @@ pub(crate) fn builtin_format_number_into(
 
     match opts.style {
         NumberStyle::Scientific => {
-            format_scientific_into(normalized, syms, digits_map, opts, out);
+            let (min_f, eff_max) = normalize_fraction_bounds(opts);
+            format_scientific_into(
+                normalized,
+                syms,
+                digits_map,
+                min_f,
+                eff_max,
+                opts.rounding_mode,
+                out,
+            );
             return;
         }
         NumberStyle::Percent => {
@@ -263,195 +261,68 @@ fn format_decimal_into(
 ) {
     let negative = normalized.is_sign_negative();
     let abs = normalized.abs();
-    let (int_digits, frac_digits) = format_abs_decimal_parts(abs, negative, opts);
-    let is_zero = int_digits.bytes().all(|b| b == b'0')
-        && frac_digits
-            .as_deref()
-            .is_none_or(|f| f.bytes().all(|b| b == b'0'));
-
-    if negative && !is_zero {
-        out.push('-');
-    }
-    if opts.use_grouping {
-        write_grouped_digits_into(&int_digits, syms, digits_map, out);
-    } else {
-        push_digits_mapped(&int_digits, digits_map, out);
-    }
-    if let Some(frac) = frac_digits
-        && !frac.is_empty()
-    {
-        out.push_str(syms.decimal_sep);
-        push_digits_mapped(&frac, digits_map, out);
-    }
-}
-
-#[cfg(feature = "builtin-fallback")]
-fn format_scientific_into(
-    normalized: f64,
-    syms: NumberSymbols,
-    digits_map: Option<[char; 10]>,
-    opts: NumberFormatOptions,
-    out: &mut String,
-) {
-    let negative = normalized.is_sign_negative();
-    let abs = normalized.abs();
+    debug_assert!(
+        abs.is_finite(),
+        "non-finite f64 must be handled before decimal formatting"
+    );
     let (min_f, eff_max) = normalize_fraction_bounds(opts);
 
-    // Rust's shortest round-trip `{abs:e}` formatting handles subnormals down to `5e-324`
-    // and huge floats up to `f64::MAX` without `log10` or `10_f64.powi(exp)` underflow.
-    let sci = format!("{abs:e}");
-    let (mant_str, exp_str) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let mut exp: i32 = exp_str.parse().unwrap_or(0);
-    let (int_raw, frac_raw) = mant_str.split_once('.').unwrap_or((mant_str, ""));
-
-    let (mut int_digits, mut frac_opt) = match eff_max {
-        Some(prec) => round_decimal_str(int_raw, frac_raw, negative, prec, opts.rounding_mode),
-        None => (
-            int_raw.to_owned(),
-            (!frac_raw.is_empty()).then(|| frac_raw.to_owned()),
-        ),
-    };
-
-    // Decade carry: rounding `9.999` at 2 fraction digits produces `10.00`; re-normalize
-    // to a single leading digit (`1.00`) and increment the exponent (`E1`).
-    if int_digits.len() > 1 {
-        let shift = int_digits.len() - 1;
-        exp = exp.saturating_add(shift as i32);
-        let mut shifted_frac = String::with_capacity(eff_max.unwrap_or(shift));
-        shifted_frac.push_str(&int_digits[1..]);
-        if let Some(f) = &frac_opt {
-            shifted_frac.push_str(f);
-        }
-        if let Some(prec) = eff_max {
-            shifted_frac.truncate(prec);
-        }
-        int_digits.truncate(1);
-        frac_opt = (!shifted_frac.is_empty()).then_some(shifted_frac);
-    }
-
-    let frac_final = finalize_fraction(frac_opt, min_f);
-    let is_zero = int_digits.bytes().all(|b| b == b'0')
-        && frac_final
-            .as_deref()
-            .is_none_or(|f| f.bytes().all(|b| b == b'0'));
-
-    if negative && !is_zero {
-        out.push('-');
-    }
-    push_digits_mapped(&int_digits, digits_map, out);
-    if let Some(frac) = frac_final
-        && !frac.is_empty()
-    {
-        out.push_str(syms.decimal_sep);
-        push_digits_mapped(&frac, digits_map, out);
-    }
-    out.push('E');
-    if exp < 0 {
-        out.push('-');
-    }
-    let mut buf = [0u8; 20];
-    let exp_digits = write_u64_ascii(exp.unsigned_abs() as u64, &mut buf);
-    push_digits_mapped(exp_digits, digits_map, out);
-}
-
-#[cfg(feature = "builtin-fallback")]
-fn format_abs_decimal_parts(
-    abs: f64,
-    negative: bool,
-    opts: NumberFormatOptions,
-) -> (String, Option<String>) {
-    debug_assert!(abs.is_finite(), "non-finite f64 must be handled before decimal formatting");
-    let (min_f, eff_max) = normalize_fraction_bounds(opts);
-    let (int_part, frac_opt) = match eff_max {
+    let mut stack = StackAsciiBuf::<96>::new();
+    let mut heap = String::new();
+    let raw: &str = match eff_max {
         Some(prec) => {
             let work_prec = prec + 4;
-            let expanded = format!("{abs:.work_prec$}");
-            let (int_str, frac_str) = expanded.split_once('.').unwrap_or((&expanded, ""));
-            round_decimal_str(int_str, frac_str, negative, prec, opts.rounding_mode)
+            if write!(&mut stack, "{abs:.work_prec$}").is_ok() {
+                stack.as_str()
+            } else {
+                let _ = write!(&mut heap, "{abs:.work_prec$}");
+                heap.as_str()
+            }
         }
         None => {
-            let s = format!("{abs}");
-            match s.split_once('.') {
-                Some((i, f)) => (i.to_owned(), Some(f.to_owned())),
-                None => (s, None),
-            }
-        }
-    };
-
-    (int_part, finalize_fraction(frac_opt, min_f))
-}
-
-/// Rounds a non-negative ASCII decimal (`int_str`, `frac_str`) to `prec` fractional
-/// digits using `mode` with exact decimal carry propagation (e.g. `999.995` -> `1000.00`).
-#[cfg(feature = "builtin-fallback")]
-fn round_decimal_str(
-    int_str: &str,
-    frac_str: &str,
-    negative: bool,
-    prec: usize,
-    mode: RoundingMode,
-) -> (String, Option<String>) {
-    let mut digits: Vec<u8> = Vec::with_capacity(int_str.len() + prec + 1);
-    digits.extend(int_str.bytes().map(|b| b - b'0'));
-    let keep_frac = frac_str.len().min(prec);
-    digits.extend(frac_str.as_bytes()[..keep_frac].iter().map(|b| b - b'0'));
-    if keep_frac < prec {
-        digits.resize(digits.len() + (prec - keep_frac), 0);
-    }
-
-    let rem = frac_str.as_bytes().get(prec..).unwrap_or(&[]);
-    let first_rem = rem.first().copied().unwrap_or(b'0');
-    let any_rem_nonzero = rem.iter().any(|&b| b != b'0');
-    let tail_after_first = rem.get(1..).is_some_and(|s| s.iter().any(|&b| b != b'0'));
-    let last_kept_odd = digits.last().is_some_and(|&d| d % 2 == 1);
-
-    let round_up = match mode {
-        RoundingMode::HalfAwayFromZero => first_rem >= b'5',
-        RoundingMode::HalfEven => {
-            first_rem > b'5' || (first_rem == b'5' && (tail_after_first || last_kept_odd))
-        }
-        RoundingMode::Floor => negative && any_rem_nonzero,
-        RoundingMode::Ceiling => !negative && any_rem_nonzero,
-        RoundingMode::Truncate => false,
-    };
-
-    if round_up {
-        let mut carry = 1u8;
-        for d in digits.iter_mut().rev() {
-            let sum = *d + carry;
-            if sum >= 10 {
-                *d = sum - 10;
-                carry = 1;
+            if write!(&mut stack, "{abs}").is_ok() {
+                stack.as_str()
             } else {
-                *d = sum;
-                carry = 0;
-                break;
+                let _ = write!(&mut heap, "{abs}");
+                heap.as_str()
             }
         }
-        if carry > 0 {
-            digits.insert(0, carry);
-        }
-    }
-
-    let split_at = digits.len().saturating_sub(prec);
-    let mut int_out = String::with_capacity(split_at);
-    for &d in &digits[..split_at] {
-        int_out.push((b'0' + d) as char);
-    }
-    let frac_out = if prec > 0 {
-        let mut f = String::with_capacity(prec);
-        for &d in &digits[split_at..] {
-            f.push((b'0' + d) as char);
-        }
-        Some(f)
-    } else {
-        None
     };
-    (int_out, frac_out)
+    let (int_str, frac_str) = raw.split_once('.').unwrap_or((raw, ""));
+
+    match eff_max {
+        Some(prec) => {
+            let digits = round_decimal_digits(int_str, frac_str, negative, prec, opts.rounding_mode);
+            let bytes = digits.as_bytes();
+            let split_at = bytes.len().saturating_sub(prec);
+            write_decimal_parts_into(
+                &bytes[..split_at],
+                &bytes[split_at..],
+                min_f,
+                negative,
+                opts.use_grouping,
+                syms,
+                digits_map,
+                out,
+            );
+        }
+        None => {
+            write_decimal_parts_into(
+                int_str.as_bytes(),
+                frac_str.as_bytes(),
+                min_f,
+                negative,
+                opts.use_grouping,
+                syms,
+                digits_map,
+                out,
+            );
+        }
+    }
 }
 
 #[cfg(feature = "builtin-fallback")]
-fn write_u64_ascii(mut v: u64, buf: &mut [u8; 20]) -> &str {
+pub(super) fn write_u64_ascii(mut v: u64, buf: &mut [u8; 20]) -> &str {
     if v == 0 {
         buf[19] = b'0';
         return std::str::from_utf8(&buf[19..]).unwrap_or("0");
@@ -466,7 +337,7 @@ fn write_u64_ascii(mut v: u64, buf: &mut [u8; 20]) -> &str {
 }
 
 #[cfg(feature = "builtin-fallback")]
-fn write_grouped_digits_into(
+pub(super) fn write_grouped_digits_into(
     digits: &str,
     syms: NumberSymbols,
     digits_map: Option<[char; 10]>,
@@ -571,25 +442,44 @@ pub(crate) fn builtin_format_currency_minor_code(
     let negative = minor_amount < 0;
     let abs = minor_amount.unsigned_abs();
 
-    let mut mag_str = String::with_capacity(28);
+    let mut out = String::with_capacity(32);
+    let placement = currency_placement(locale, symbol);
+    if negative {
+        out.push('-');
+    }
+    match placement {
+        CurrencyPlacement::PrefixAdjacent => out.push_str(symbol),
+        CurrencyPlacement::PrefixWithSpace => {
+            out.push_str(symbol);
+            out.push('\u{00A0}');
+        }
+        CurrencyPlacement::SuffixWithSpace => {}
+    }
     let mut buf = [0u8; 20];
     if minor_units == 0 {
         let d = write_u64_ascii(abs, &mut buf);
-        write_grouped_digits_into(d, syms, digits_map, &mut mag_str);
+        write_grouped_digits_into(d, syms, digits_map, &mut out);
     } else {
         let scale = 10_u64.pow(minor_units);
         let whole = abs / scale;
         let frac = abs % scale;
         let d = write_u64_ascii(whole, &mut buf);
-        write_grouped_digits_into(d, syms, digits_map, &mut mag_str);
-        mag_str.push_str(syms.decimal_sep);
-        let width = minor_units as usize;
-        let mut frac_buf = String::with_capacity(width);
-        let _ = write!(&mut frac_buf, "{frac:0width$}");
-        push_digits_mapped(&frac_buf, digits_map, &mut mag_str);
+        write_grouped_digits_into(d, syms, digits_map, &mut out);
+        out.push_str(syms.decimal_sep);
+        let width = (minor_units as usize).min(20);
+        let mut frac_buf = [b'0'; 20];
+        let mut rem = frac;
+        for slot in frac_buf[20 - width..].iter_mut().rev() {
+            *slot = b'0' + (rem % 10) as u8;
+            rem /= 10;
+        }
+        push_digits_mapped(ascii_str(&frac_buf[20 - width..]), digits_map, &mut out);
     }
-
-    assemble_currency(locale, negative, &mag_str, symbol)
+    if matches!(placement, CurrencyPlacement::SuffixWithSpace) {
+        out.push('\u{00A0}');
+        out.push_str(symbol);
+    }
+    out
 }
 
 /// Formats an exact integer amount in currency minor units (e.g. cents for USD,

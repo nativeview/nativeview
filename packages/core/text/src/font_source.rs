@@ -224,7 +224,15 @@ impl CosmicTextEngine {
                 self.sync_loaded_font_count(&font_system);
             }
             let epoch = self.font_epoch();
-            let buffer = shape_styled_buffer(&mut font_system, text, style, &[], fs, lh, wrap_w, wrap);
+            let buffer = shape_styled_buffer(
+                &mut font_system,
+                text,
+                style,
+                &[],
+                Metrics::new(fs, lh),
+                wrap_w,
+                wrap,
+            );
             let (mut max_w, mut total_h, mut first_b, mut last_b, mut lines) =
                 (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0u32);
             for run in buffer.layout_runs() {
@@ -354,14 +362,13 @@ pub(crate) fn shape_styled_buffer(
     text: &str,
     style: &TextStyle<&str>,
     ranges: &[StyledRange],
-    fs: f32,
-    lh: f32,
+    metrics: Metrics,
     wrap_w: Option<f32>,
     wrap: Wrap,
 ) -> Buffer {
-    let mut buffer = Buffer::new_empty(Metrics::new(fs, lh));
+    let mut buffer = Buffer::new_empty(metrics);
     buffer.set_wrap(wrap);
-    buffer.set_size(wrap_w, max_lines_shape_height(style.max_lines, lh));
+    buffer.set_size(wrap_w, max_lines_shape_height(style.max_lines, metrics.line_height));
     let transformed = style.text_transform.apply_cow(text);
     let visible_text = prefix_at_max_explicit_lines(transformed.as_ref(), style.max_lines);
     let font_style = match style.font_style {
@@ -372,6 +379,7 @@ pub(crate) fn shape_styled_buffer(
     {
         let family = font_system.resolve_css_family(style.font_family);
         let mut attrs = font_system.attrs(family, style.font_weight, font_style);
+        let fs = metrics.font_size;
         if style.letter_spacing.is_finite() && style.letter_spacing != 0.0 && fs > 0.0 {
             attrs = attrs.letter_spacing(style.letter_spacing / fs);
         }

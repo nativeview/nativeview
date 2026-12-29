@@ -221,18 +221,18 @@ impl<'a> ParseCtx<'a> {
         start: usize,
         base_line: usize,
         depth: usize,
+        first: super::blocks::ListMarker<'_>,
     ) -> (Block, usize) {
-        let first = parse_list_marker(lines[start])
-            .expect("parse_list is only called when lines[start] has a list marker");
         let ordered = first.ordered;
         let delimiter = first.delimiter;
         let start_num = first.number.unwrap_or(1);
         let base_indent = first.indent;
         let mut items = Vec::new();
         let mut idx = start;
+        let mut first_marker = Some(first);
 
         while idx < lines.len() {
-            let Some(marker) = parse_list_marker(lines[idx]) else {
+            let Some(marker) = first_marker.take().or_else(|| parse_list_marker(lines[idx])) else {
                 break;
             };
             if marker.ordered != ordered

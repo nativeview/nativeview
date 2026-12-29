@@ -10,6 +10,8 @@ pub(crate) mod calendar;
 pub(crate) mod calendar_data;
 pub(crate) mod compact;
 pub(crate) mod currencies;
+#[cfg(feature = "builtin-fallback")]
+mod decimal;
 pub(crate) mod duration;
 pub(crate) mod number;
 pub(crate) mod number_types;

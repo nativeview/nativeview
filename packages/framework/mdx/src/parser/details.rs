@@ -454,6 +454,10 @@ fn parse_dangerous_block_tag_name(trimmed: &str) -> Option<(String, bool)> {
     if !matches!(after, b' ' | b'\t' | b'/' | b'>') {
         return None;
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "returns owned lowercase tag name for closing tag search"
+    )]
     let name = trimmed[1..i].to_ascii_lowercase();
     if !(is_dangerous_paired_tag(&name) || is_dangerous_void_tag(&name)) {
         return None;
@@ -464,10 +468,17 @@ fn parse_dangerous_block_tag_name(trimmed: &str) -> Option<(String, bool)> {
 }
 
 fn contains_close_tag_ci(line: &str, needle_lower: &str) -> bool {
-    let lower = line.to_ascii_lowercase();
-    let Some(pos) = lower.find(needle_lower) else {
+    let hay = line.as_bytes();
+    let ndl = needle_lower.as_bytes();
+    if ndl.is_empty() || hay.len() < ndl.len() {
         return false;
-    };
-    let rest = &lower[pos + needle_lower.len()..];
-    rest.trim_start().starts_with('>')
+    }
+    for start in 0..=hay.len() - ndl.len() {
+        if hay[start..start + ndl.len()].eq_ignore_ascii_case(ndl)
+            && line[start + ndl.len()..].trim_start().starts_with('>')
+        {
+            return true;
+        }
+    }
+    false
 }

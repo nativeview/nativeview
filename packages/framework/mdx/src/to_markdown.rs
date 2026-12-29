@@ -25,13 +25,14 @@ pub trait RenderContext {
     fn bento(&self, id: &str) -> String;
 }
 
-/// Escapes plain text (frontmatter, component props, text runs) so `Vec<T>` or `<Executable>`
-/// stays text instead of parsing as an HTML tag (without double-escaping `\<Tag>`).
-pub fn escape_text(text: &str) -> String {
+fn escape_unescaped_char(text: &str, target: char) -> String {
+    if !text.contains(target) {
+        return text.to_owned();
+    }
     let mut out = String::with_capacity(text.len());
     let mut backslashes = 0usize;
     for c in text.chars() {
-        if c == '<' && backslashes % 2 == 0 {
+        if c == target && backslashes % 2 == 0 {
             out.push('\\');
         }
         out.push(c);
@@ -40,18 +41,15 @@ pub fn escape_text(text: &str) -> String {
     out
 }
 
+/// Escapes plain text (frontmatter, component props, text runs) so `Vec<T>` or `<Executable>`
+/// stays text instead of parsing as an HTML tag (without double-escaping `\<Tag>`).
+pub fn escape_text(text: &str) -> String {
+    escape_unescaped_char(text, '<')
+}
+
 /// Escapes `]` in a Markdown link/image label so brackets never prematurely close `[...]`.
 pub fn escape_link_label(label: &str) -> String {
-    let mut out = String::with_capacity(label.len());
-    let mut backslashes = 0usize;
-    for c in label.chars() {
-        if c == ']' && backslashes % 2 == 0 {
-            out.push('\\');
-        }
-        out.push(c);
-        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
-    }
-    out
+    escape_unescaped_char(label, ']')
 }
 
 fn format_link_dest(url: &str) -> String {
@@ -265,16 +263,7 @@ fn render_table(
 pub fn table_cell(cell: &[Inline], ctx: &dyn RenderContext) -> String {
     let text = render_inlines(cell, ctx).replace("\\\n", " ").replace('\n', " ");
     // Pipes inside code spans are escaped too: GFM splits cells before parsing inlines.
-    let mut out = String::with_capacity(text.len());
-    let mut backslashes = 0usize;
-    for c in text.chars() {
-        if c == '|' && backslashes % 2 == 0 {
-            out.push('\\');
-        }
-        out.push(c);
-        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
-    }
-    out
+    escape_unescaped_char(&text, '|')
 }
 
 fn callout_label(kind: CalloutKind) -> &'static str {

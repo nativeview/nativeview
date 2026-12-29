@@ -38,7 +38,7 @@ pub(super) fn eval<'a, 's>(
             for child in node.named_children(&mut cursor) {
                 match child.kind() {
                     "pattern" => {
-                        pat_name = extract_swift_pattern_name(ctx, child);
+                        pat_name = ctx.first_descendant_text(child, "simple_identifier");
                     }
                     "type_annotation" => {
                         walk_type(ctx, child);
@@ -87,7 +87,7 @@ pub(super) fn eval<'a, 's>(
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
                 match child.kind() {
-                    "pattern" => pat_name = extract_swift_pattern_name(ctx, child),
+                    "pattern" => pat_name = ctx.first_descendant_text(child, "simple_identifier"),
                     "type_annotation" => {
                         walk_type(ctx, child);
                         init_ty = primary_type_in_node(ctx.index, ctx.scope, ctx.src, child);
@@ -114,7 +114,7 @@ pub(super) fn eval<'a, 's>(
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
                 match child.kind() {
-                    "pattern" => pat_name = extract_swift_pattern_name(ctx, child),
+                    "pattern" => pat_name = ctx.first_descendant_text(child, "simple_identifier"),
                     "statements" => {
                         if let Some(name) = pat_name.take() {
                             ctx.bindings.bind(name, iter_ty);
@@ -209,7 +209,7 @@ pub(super) fn eval<'a, 's>(
                     "lambda_function_type" | "lambda_function_type_parameters" => {
                         let mut pc = child.walk();
                         for p in child.named_children(&mut pc) {
-                            if let Some(name) = extract_swift_pattern_name(ctx, p) {
+                            if let Some(name) = ctx.first_descendant_text(p, "simple_identifier") {
                                 let expected = callback_params.get(param_idx).copied().flatten();
                                 ctx.bindings.bind(name, expected);
                                 param_idx += 1;
@@ -395,16 +395,3 @@ fn eval_param<'a, 's>(ctx: &mut SemanticContext<'a, 's>, param: Node<'_>) {
 }
 
 use super::walk_type_identifiers as walk_type;
-
-fn extract_swift_pattern_name<'s>(ctx: &SemanticContext<'_, 's>, node: Node<'_>) -> Option<&'s str> {
-    if node.kind() == "simple_identifier" {
-        return Some(ctx.text(node));
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if let Some(n) = extract_swift_pattern_name(ctx, child) {
-            return Some(n);
-        }
-    }
-    None
-}

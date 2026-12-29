@@ -55,7 +55,15 @@ impl CosmicTextEngine {
             self.sync_loaded_font_count(&font_system);
         }
         let buffer =
-            shape_styled_buffer(&mut font_system, text, style, ranges, fs, lh, wrap_w, wrap);
+            shape_styled_buffer(
+                &mut font_system,
+                text,
+                style,
+                ranges,
+                cosmic_text::Metrics::new(fs, lh),
+                wrap_w,
+                wrap,
+            );
         read(&buffer)
     }
 

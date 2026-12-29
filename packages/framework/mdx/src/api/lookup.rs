@@ -99,7 +99,7 @@ impl ApiIndex {
             .map_or(&[], Vec::as_slice)
     }
 
-    fn canonical_crate_segment<'a>(content_route: &'a str) -> Option<&'a str> {
+    fn canonical_crate_segment(content_route: &str) -> Option<&str> {
         let trimmed = content_route.trim().trim_end_matches('/');
         let rest = trimmed.strip_prefix("/api/")?;
         Some(rest.split_once('/').map_or(rest, |(c, _)| c))

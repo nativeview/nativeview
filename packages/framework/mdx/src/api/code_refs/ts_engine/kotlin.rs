@@ -8,7 +8,7 @@ use crate::api::code_refs::ts_engine::signatures::primary_type_in_node;
 pub(super) fn eval<'a, 's>(
     ctx: &mut SemanticContext<'a, 's>,
     node: Node<'_>,
-    expected_ty: Option<usize>,
+    _expected_ty: Option<usize>,
     callback_params: &[Option<usize>],
 ) -> Option<usize> {
     match node.kind() {
@@ -163,9 +163,8 @@ pub(super) fn eval<'a, 's>(
                 match child.kind() {
                     "lambda_parameters" => {
                         has_explicit_params = true;
-                        let mut idx = 0usize;
                         let mut pc = child.walk();
-                        for p in child.named_children(&mut pc) {
+                        for (idx, p) in child.named_children(&mut pc).enumerate() {
                             let expected = callback_params.get(idx).copied().flatten();
                             let name = if p.kind() == "variable_declaration" {
                                 p.named_child(0).map(|n| ctx.text(n))
@@ -177,7 +176,6 @@ pub(super) fn eval<'a, 's>(
                             if let Some(n) = name {
                                 ctx.bindings.bind(n, expected);
                             }
-                            idx += 1;
                         }
                     }
                     _ => {
@@ -205,7 +203,7 @@ pub(super) fn eval<'a, 's>(
         "parenthesized_expression" | "postfix_expression" => {
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                if let Some(ty) = eval(ctx, child, expected_ty, callback_params) {
+                if let Some(ty) = eval(ctx, child, _expected_ty, callback_params) {
                     return Some(ty);
                 }
             }

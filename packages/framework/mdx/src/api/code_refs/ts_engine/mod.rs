@@ -57,7 +57,7 @@ pub(super) fn parse_cst(lang: ApiLanguage, source: &str) -> Option<Tree> {
 
 /// Result of resolving a callable or member access.
 #[derive(Debug, Default)]
-pub(self) struct CallResolution {
+struct CallResolution {
     pub ty: Option<usize>,
     pub sig: SignatureInfo,
 }
@@ -100,6 +100,21 @@ impl<'a, 's> SemanticContext<'a, 's> {
     #[inline]
     pub fn text(&self, node: Node<'_>) -> &'s str {
         &self.src[node.byte_range()]
+    }
+
+    /// Returns the source text of `node` or its first named descendant whose Tree-sitter node
+    /// kind matches `kind`.
+    pub(super) fn first_descendant_text(&self, node: Node<'_>, kind: &str) -> Option<&'s str> {
+        if node.kind() == kind {
+            return Some(self.text(node));
+        }
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if let Some(name) = self.first_descendant_text(child, kind) {
+                return Some(name);
+            }
+        }
+        None
     }
 
     pub fn preferred_crate(&self) -> Option<usize> {

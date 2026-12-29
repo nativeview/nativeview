@@ -435,7 +435,7 @@ mod text_wrap_and_placeholder_tests {
             }
         }
         assert!(glued_lines >= 2, "glued group 'BCDEFGH' must span >= 2 lines, got {glued_lines}");
-        assert!(e1.inline_flow_cache.lock().expect("lock").len() >= 1);
+        assert!(!e1.inline_flow_cache.lock().expect("lock").is_empty());
         assert_eq!(e2.inline_flow_cache.lock().expect("lock").len(), 0, "cache must be isolated per engine");
         let outcome = e1.trim_memory(nativeview_resources::MemoryPressureLevel::Critical);
         assert!(outcome.entries_evicted >= 1 && outcome.bytes_freed > 0);

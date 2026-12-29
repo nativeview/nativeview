@@ -32,11 +32,11 @@ pub(super) fn extract_callable_info(
     let owner = link.member.map(|_| (link.item_idx, link.item.name.as_str()));
     match scope.language {
         ApiLanguage::Rust => extract_rust_callable(index, scope, sig, owner),
-        ApiLanguage::Swift => extract_swift_callable(index, scope, sig, owner),
-        ApiLanguage::Kotlin => extract_kotlin_callable(index, scope, sig, owner),
+        ApiLanguage::Swift => extract_colon_callable(index, scope, sig, owner, "->", "->"),
+        ApiLanguage::Kotlin => extract_colon_callable(index, scope, sig, owner, ":", "->"),
         ApiLanguage::Dart => extract_dart_callable(index, scope, sig, owner),
         ApiLanguage::Cpp => extract_cpp_callable(index, scope, sig, owner),
-        ApiLanguage::TypeScript => extract_ts_callable(index, scope, sig, owner),
+        ApiLanguage::TypeScript => extract_colon_callable(index, scope, sig, owner, ":", "=>"),
     }
 }
 
@@ -281,62 +281,24 @@ fn extract_rust_fn_trait_params(
     Vec::new()
 }
 
-fn extract_swift_callable(
+/// Extracts return, parameter, and arrow-callback types for colon-typed callable signatures
+/// (Swift `->` / `->`, Kotlin `:` / `->`, TypeScript `:` / `=>`).
+fn extract_colon_callable(
     index: &ApiIndex,
     scope: &ApiScope,
     sig: &str,
     owner: Option<(usize, &str)>,
+    ret_delim: &str,
+    callback_arrow: &str,
 ) -> SignatureInfo {
     let Some((_, params, after)) = split_param_list(sig) else {
         return SignatureInfo::default();
     };
     let ret_ty = after
-        .split_once("->")
+        .split_once(ret_delim)
         .and_then(|(_, r)| primary_type_in_fragment(index, scope, r, owner));
     let param_types = extract_colon_param_types(index, scope, params, false);
-    let callback_params = extract_arrow_callback_params(index, scope, params, "->");
-    SignatureInfo {
-        ret_ty,
-        param_types,
-        callback_params,
-    }
-}
-
-fn extract_kotlin_callable(
-    index: &ApiIndex,
-    scope: &ApiScope,
-    sig: &str,
-    owner: Option<(usize, &str)>,
-) -> SignatureInfo {
-    let Some((_, params, after)) = split_param_list(sig) else {
-        return SignatureInfo::default();
-    };
-    let ret_ty = after
-        .split_once(':')
-        .and_then(|(_, r)| primary_type_in_fragment(index, scope, r, owner));
-    let param_types = extract_colon_param_types(index, scope, params, false);
-    let callback_params = extract_arrow_callback_params(index, scope, params, "->");
-    SignatureInfo {
-        ret_ty,
-        param_types,
-        callback_params,
-    }
-}
-
-fn extract_ts_callable(
-    index: &ApiIndex,
-    scope: &ApiScope,
-    sig: &str,
-    owner: Option<(usize, &str)>,
-) -> SignatureInfo {
-    let Some((_, params, after)) = split_param_list(sig) else {
-        return SignatureInfo::default();
-    };
-    let ret_ty = after
-        .split_once(':')
-        .and_then(|(_, r)| primary_type_in_fragment(index, scope, r, owner));
-    let param_types = extract_colon_param_types(index, scope, params, false);
-    let callback_params = extract_arrow_callback_params(index, scope, params, "=>");
+    let callback_params = extract_arrow_callback_params(index, scope, params, callback_arrow);
     SignatureInfo {
         ret_ty,
         param_types,
