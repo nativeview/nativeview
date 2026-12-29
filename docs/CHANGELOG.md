@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 9A — Block Editor Slice 4b (§3.4 Statements, `RequestText` Wire v9 & Sub-Millisecond Incremental Cache)
+
+- **CRDT passages, statements & bounded `RequestText` (`packages/core/crdt`, `packages/framework/sync`)**: unified `TextSeq::passage` / `passage_state` to outer-edge anchors (`PassageState::{Same, Changed}`, rejecting inverted ranges, deleting `EdgeChanged`/`neighbors`), added crossing/local/foreign-origin mark queries, `Says::counting`, and `TextSeq::hidden_text_bounded` (`<= MAX_WIRE_BYTES`), plus wire v9 `RequestText` (`SyncOp 1..=12`) with `IdSet` span coalescing, work-unit DoS accounting (`RateLimited`), outgoing `MAX_REQUEST_TEXT_SPANS` chunking, and nested unit-kind mismatch rejection.
+- **Statement-based `Replace`/`Choose`/`Suggest` & cached incremental reads (`packages/framework/editor`)**: migrated `Replace`, `Choose`, and `Suggestion` onto `Say`/`Says` proposed units, hardened `names_its_origin` (exact Fugue char-run coverage, no clearing-mark/`Say(false)`/`Fill`-extension bypasses, checked `u64` math), preserved `Beside`/`Edit::Insert` across concurrent accept/decline/withdraw/late-joiner flows, and hardened incremental `Structure` caching (`last_old_pos`, `Builder::resolved_followers`, split-text/joined-block/multi-segment guards, `multi_block_texts`/`beside_texts`, monotonic `Part::root_order`) verified against cold `Structure::read` across 21 review regressions and a 25-seed randomized fuzzer (`494/494` + `159/159` `nextest`, Criterion `2000_blocks_500_rewrites` **603 µs** cached read / **22.8–24.5 µs** keystrokes, 0 clippy warnings, `wasm32`, 4-pass `# READY`).
+
+---
+
 ## Wave 10D — Reusable iOS Release Workflow Monorepo/Git-Locked SDK Support & Notifications v2 Web Push Service Worker
 
 - **Reusable iOS release workflow (`.github/workflows/ios-release.yml`, `.github/tests/test_ios_release.py`)**: added optional `workspace-dir` and `sdk-ref` inputs with precedence explicit `sdk-ref` -> existing submodule/checkout -> `Cargo.lock` NativeView git pin, hardened path/symlink-loop/ref/lockfile validation and repo-root + workspace `rust-toolchain` cache keys with zero `${{ ... }}` shell interpolation (`actionlint`, ShellCheck, `bash -n`, and `13/13` workflow regression tests including the full 8-combination build/upload/submit matrix).
