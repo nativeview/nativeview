@@ -21,6 +21,7 @@ pub mod remote;
 pub mod skia_dock;
 mod source;
 pub mod state;
+pub mod story;
 pub mod structure;
 mod tables_view;
 mod timeline_pane;
@@ -54,6 +55,11 @@ pub use source::loader::async_source_callback;
 pub use state::{
     DevToolsCallbacks, DevToolsState, DevToolsTab, FieldEditDraft, FnTransport, OVERLAY_BOX_MODEL,
     OVERLAY_PAINT_FLASHES, OVERLAY_PICKER, OVERLAY_STACKING, OVERLAY_WARNINGS, SharedTransport,
+};
+pub use story::{
+    BreakReport, BreakRuler, BreakRulerConfig, FindingKind, FindingSeverity, StoryContext,
+    StoryDirection, StoryFinding, StoryId, StoryPlatform, StoryPointer, StoryPolarity,
+    StoryRegistry, StorySpec, WidthRange,
 };
 
 pub(crate) const MONO_FONT: &str =

@@ -124,6 +124,9 @@ fn innermost<R>(
     }
 }
 
+/// Callback signature for one dynamic template slot mounted during [`mount_template`].
+pub type TemplateSlotFn<'a> = dyn FnMut(&mut MountCx<'_>, &mut ChildTarget<'_>) + 'a;
+
 /// Executes a compile-time [`StaticTemplate`] directly into `NodeStore` with zero intermediate
 /// `Node` / `TextView` / `AnyView` allocations and a single non-generic interpreter function.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -131,7 +134,7 @@ pub fn mount_template(
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
     tpl: &'static StaticTemplate,
-    slots: &mut [&mut dyn FnMut(&mut MountCx<'_>, &mut ChildTarget<'_>)],
+    slots: &mut [&mut TemplateSlotFn<'_>],
 ) {
     let mut stack: SmallVec<[OpenNode; 8]> = SmallVec::new();
     #[cfg(feature = "origins")]

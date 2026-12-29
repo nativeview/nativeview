@@ -207,13 +207,11 @@ fn control_flow_match_with_guards_empty_arm_cfg_and_reuse() {
 
         view! {
             Node {
-                match {
-                    match state.get() {
-                        0 | 1 => Mode::Hidden,
-                        2 => Mode::Small(3),
-                        3 => Mode::Small(50),
-                        _ => Mode::Named(String::from("done")),
-                    }
+                match match state.get() {
+                    0 | 1 => Mode::Hidden,
+                    2 => Mode::Small(3),
+                    3 => Mode::Small(50),
+                    _ => Mode::Named(String::from("done")),
                 } {
                     #[cfg(test)]
                     Mode::Hidden => {

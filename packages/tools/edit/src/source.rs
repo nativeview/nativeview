@@ -451,6 +451,7 @@ impl<'a> Source<'a> {
         };
         let own_comma = comma(end);
         let past_comma = own_comma.as_ref().map_or(end, |comma| comma.end);
+        let one = |range: Range<usize>| -> Vec<Range<usize>> { std::iter::once(range).collect() };
         if args.len() == 1
             && element.children.is_some()
             && is_blank(list.start + 1..start)
@@ -458,7 +459,7 @@ impl<'a> Source<'a> {
             && is_blank(end..own_comma.as_ref().map_or(end, |comma| comma.start))
         {
             // `Card(title: "A") { .. }` is `Card { .. }` again.
-            return vec![list.start..list.end];
+            return one(list.start..list.end);
         }
         let line = crate::structure::line_start(src, start);
         let line_end = src[past_comma..]
@@ -469,7 +470,7 @@ impl<'a> Source<'a> {
             && is_blank(line..start)
             && (behind.is_empty() || behind.starts_with("//"))
         {
-            return vec![line..line_end];
+            return one(line..line_end);
         }
         let Some(before) = index
             .checked_sub(1)
@@ -478,15 +479,17 @@ impl<'a> Source<'a> {
             let next = args.get(1).map_or(past_comma, arg_start);
             return match own_comma {
                 Some(comma) if comma.start > end => vec![start..end, comma],
-                Some(_) if is_blank(past_comma..next) => vec![start..next],
-                _ => vec![start..past_comma],
+                Some(_) if is_blank(past_comma..next) => one(start..next),
+                _ => one(start..past_comma),
             };
         };
         match comma(before) {
-            Some(comma) if is_blank(comma.end..start) && comma.start == before => vec![before..end],
+            Some(comma) if is_blank(comma.end..start) && comma.start == before => {
+                one(before..end)
+            }
             // The comma goes, and the comment that stands behind it stays.
             Some(comma) => vec![comma, start..end],
-            None => vec![start..end],
+            None => one(start..end),
         }
     }
 }

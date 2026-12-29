@@ -136,10 +136,10 @@ pub(crate) fn plan_call_site_and_imports(
                 {
                     out.entry(path.clone()).or_default().push(change);
                     updated_reexports.insert(path.clone());
-                    if let Some(m) = cur_mod {
-                        if exporting_modules.insert(m) {
-                            progressed = true;
-                        }
+                    if let Some(m) = cur_mod
+                        && exporting_modules.insert(m)
+                    {
+                        progressed = true;
                     }
                 } else if file_reexports_from_module(&re_lex, comp_name, &filter)
                     && let Some(m) = cur_mod
@@ -217,10 +217,7 @@ fn matches_exporting_module(
     }
     // Also check if `use_prefix` starts from crate root (Rust 2018 edition absolute path or
     // crate-name path like `my_crate::metrics::card`).
-    if use_prefix.len() >= 2 && exporting.contains(&use_prefix[1..].to_vec()) {
-        return true;
-    }
-    false
+    use_prefix.len() >= 2 && exporting.contains(&use_prefix[1..].to_vec())
 }
 
 fn resolve_use_prefix(cur: &[String], prefix: &[String]) -> Option<Vec<String>> {
@@ -403,7 +400,7 @@ fn find_leaf_in_use_tree(
     while i < end {
         if lex.is_punct(i, b'{') {
             let mut combined = prefix_stack.last().cloned().unwrap_or_default();
-            combined.extend(cur_segs.drain(..));
+            combined.append(&mut cur_segs);
             prefix_stack.push(combined);
             in_group_depth += 1;
             i += 1;

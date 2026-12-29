@@ -109,14 +109,16 @@ impl<V: View + 'static, F: Fn() -> V + 'static, FB> Show<V, F, FB> {
     }
 }
 
+type MountFn = Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)>;
+
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn mount_show_erased(
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
     when: Prop<bool>,
     place: &'static Location<'static>,
-    view_fn: Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)>,
-    fb_fn: Option<Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)>>,
+    view_fn: MountFn,
+    fb_fn: Option<MountFn>,
 ) {
     let palette = target.token_palette();
     let group = target.push_group(cx);
@@ -181,11 +183,9 @@ where
                     reactive_when,
                     self.place,
                     Box::new(move |cx, sub| (view_fn)().mount(cx, sub)),
-                    fb_fn.map(
-                        |fb| -> Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)> {
-                            Box::new(move |cx, sub| fb().mount(cx, sub))
-                        },
-                    ),
+                    fb_fn.map(|fb| -> MountFn {
+                        Box::new(move |cx, sub| fb().mount(cx, sub))
+                    }),
                 );
             }
         }
@@ -449,7 +449,7 @@ fn mount_suspense_erased(
     target: &mut ChildTarget<'_>,
     place: &'static Location<'static>,
     mount_content: &mut dyn FnMut(&mut MountCx<'_>, &mut ChildTarget<'_>),
-    fallback_fn: Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)>,
+    fallback_fn: MountFn,
     on_suspend_fn: Option<OnSuspendFn>,
 ) {
     let palette = target.token_palette();

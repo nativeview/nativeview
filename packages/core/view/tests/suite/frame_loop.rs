@@ -22,7 +22,8 @@ struct Run {
 /// Mounts a view whose loop goes on while `goes_on(step number, handle)`.
 fn run(start_on_mount: bool, goes_on: impl Fn(usize, &FrameLoop) -> bool + 'static) -> Run {
     let steps: Rc<RefCell<Vec<f32>>> = Rc::default();
-    let out: Rc<RefCell<Option<(Signal<bool>, FrameLoop)>>> = Rc::default();
+    type OutSlot = Rc<RefCell<Option<(Signal<bool>, FrameLoop)>>>;
+    let out: OutSlot = Rc::default();
     let goes_on = Rc::new(goes_on);
     let (log, cap) = (Rc::clone(&steps), Rc::clone(&out));
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {

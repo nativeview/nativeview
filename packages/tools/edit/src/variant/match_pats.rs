@@ -179,7 +179,10 @@ fn unwrap_pat_wrappers(mut pat: &Pat) -> &Pat {
         match pat {
             Pat::Paren(p) => pat = &p.pat,
             Pat::Reference(r) => pat = &r.pat,
-            Pat::Ident(pi) if pi.subpat.is_some() => pat = &pi.subpat.as_ref().unwrap().1,
+            Pat::Ident(pi) => match &pi.subpat {
+                Some((_, sub)) => pat = sub,
+                None => return pat,
+            },
             _ => return pat,
         }
     }
@@ -253,20 +256,20 @@ fn pat_covers_new_variant(
         (Pat::Reference(c), Pat::Reference(t)) => {
             pat_covers_new_variant(&c.pat, &t.pat, enum_names, variants, unqualified_variants)
         }
-        (Pat::Ident(ci), t) if ci.subpat.is_some() => pat_covers_new_variant(
-            &ci.subpat.as_ref().unwrap().1,
-            t,
-            enum_names,
-            variants,
-            unqualified_variants,
-        ),
-        (c, Pat::Ident(ti)) if ti.subpat.is_some() => pat_covers_new_variant(
-            c,
-            &ti.subpat.as_ref().unwrap().1,
-            enum_names,
-            variants,
-            unqualified_variants,
-        ),
+        (Pat::Ident(ci), t) if ci.subpat.is_some() => {
+            if let Some((_, sub)) = &ci.subpat {
+                pat_covers_new_variant(sub, t, enum_names, variants, unqualified_variants)
+            } else {
+                false
+            }
+        }
+        (c, Pat::Ident(ti)) if ti.subpat.is_some() => {
+            if let Some((_, sub)) = &ti.subpat {
+                pat_covers_new_variant(c, sub, enum_names, variants, unqualified_variants)
+            } else {
+                false
+            }
+        }
         (Pat::Or(co), t) => co
             .cases
             .iter()

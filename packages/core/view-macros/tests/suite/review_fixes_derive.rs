@@ -195,6 +195,7 @@ fn finding13_flat_state_const_generics_enum_view_clone_copy_and_trailing_where_c
     let mut words = Vec::new();
     sample.encode_words(&mut words);
     let (v1, _) = ConstPayloadEnum::<1>::view_from_words(&words);
+    #[allow(clippy::clone_on_copy)]
     fn assert_copy_clone<T: Copy + Clone>(v: T) -> (T, T) {
         (v, Clone::clone(&v))
     }

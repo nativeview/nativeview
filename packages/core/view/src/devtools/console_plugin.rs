@@ -74,15 +74,22 @@ impl ConsoleLogLevel {
     /// Accepts every [`Self::as_str`] name plus the aliases `all`, `dbg`, `warning(s)` and
     /// `err(ors)`.
     pub fn parse(raw: &str) -> Option<Self> {
-        let raw = raw.trim().to_ascii_lowercase();
-        let name = match raw.as_str() {
-            "all" => "trace",
-            "dbg" => "debug",
-            "warning" | "warnings" => "warn",
-            "err" | "errors" => "error",
-            other => other,
-        };
-        Self::ALL.into_iter().find(|level| level.as_str() == name)
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("all") {
+            return Some(Self::Trace);
+        }
+        if trimmed.eq_ignore_ascii_case("dbg") {
+            return Some(Self::Debug);
+        }
+        if trimmed.eq_ignore_ascii_case("warning") || trimmed.eq_ignore_ascii_case("warnings") {
+            return Some(Self::Warn);
+        }
+        if trimmed.eq_ignore_ascii_case("err") || trimmed.eq_ignore_ascii_case("errors") {
+            return Some(Self::Error);
+        }
+        Self::ALL
+            .into_iter()
+            .find(|level| level.as_str().eq_ignore_ascii_case(trimmed))
     }
 }
 

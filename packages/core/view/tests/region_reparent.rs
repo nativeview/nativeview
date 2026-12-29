@@ -2,6 +2,7 @@
 //! dynamic `ChildTarget::region` parent resolution across live control flow (`Show`, `MatchSwitch`,
 //! `For`, `ForKeyedRange`, `KeepAliveSwitch`, `ErrorBoundary`), `ensure_root_from_store`, atomic
 //! `try_commit_dirty_parents`, and zero-allocation steady-state reparenting (`CountingAlloc`).
+#![allow(clippy::drop_non_drop)]
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -229,7 +230,8 @@ fn reparenting_live_for_and_retained_rows_routes_updates_to_new_parent() {
 
 #[test]
 fn reparenting_live_for_keyed_range_routes_window_slides_to_new_parent() {
-    let range_sig: Rc<Cell<Option<Signal<(u32, u32)>>>> = Rc::new(Cell::new(None));
+    type RangeSignalSlot = Rc<Cell<Option<Signal<(u32, u32)>>>>;
+    let range_sig: RangeSignalSlot = Rc::new(Cell::new(None));
     let range_out = Rc::clone(&range_sig);
     let (mut surface, reparent) = mount_reparent_harness(move || {
         let range = Signal::new((0u32, 2u32));

@@ -346,7 +346,12 @@ fn extend_existing_axis(
     let arm_indent = line_indent(src, source_arm.full_span.start);
     let body_slice = source_arm.styles_brace_span.slice(src);
 
-    let last_arm = axis.arms.last().unwrap();
+    let Some(last_arm) = axis.arms.last() else {
+        return Err(EditError::Variant(format!(
+            "recipe axis `{}` on `{}` has no arms to extend",
+            axis.name, comp.name
+        )));
+    };
     let insert_after = last_arm.full_span.end;
     let after_last_tok = recipe_lex.tokens.partition_point(|t| t.start < insert_after);
     let has_comma = recipe_lex.is_punct(after_last_tok, b',');

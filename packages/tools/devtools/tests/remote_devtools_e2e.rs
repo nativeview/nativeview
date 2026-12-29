@@ -302,10 +302,11 @@ impl MockDebugWsServer {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
                         let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                         if server_handshake(&mut stream).is_err() {
                             continue;
                         }
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
                         if let Ok(banner) = (HotPatchMsg::DevStatus {
                             message: "Hot reload: connected".to_owned(),
                             latency_ms: 0,

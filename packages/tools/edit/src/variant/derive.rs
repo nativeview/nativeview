@@ -502,15 +502,15 @@ fn node_class_hint(raw_class_lit: &str) -> &'static str {
     let tokens: Vec<&str> = raw_class_lit.trim_matches('"').split_whitespace().collect();
     if tokens.iter().any(|t| *t == "bg-card" || *t == "bg-popover") {
         "card"
-    } else if tokens.iter().any(|t| *t == "rounded-full") {
+    } else if tokens.contains(&"rounded-full") {
         "pill"
     } else if tokens.iter().any(|t| *t == "border-b" || *t == "border-t") {
         "bar"
     } else if tokens.iter().any(|t| *t == "grid" || t.starts_with("grid-cols-")) {
         "grid"
-    } else if tokens.iter().any(|t| *t == "flex-row") {
+    } else if tokens.contains(&"flex-row") {
         "row"
-    } else if tokens.iter().any(|t| *t == "flex-col") {
+    } else if tokens.contains(&"flex-col") {
         "stack"
     } else {
         "panel"

@@ -207,10 +207,11 @@ impl Project {
         let mut target_moves_at_cur = target.moves.clone();
         let mut target_restored_at_cur = target.restored.clone();
         let mut new_fwd_steps: Vec<Vec<StepOp>> = Vec::with_capacity(fwd_steps.len());
-        let mut rebased_after_meta: Vec<(
+        type RebasedMeta = (
             HashMap<PathBuf, Vec<MovedRange>>,
             HashMap<PathBuf, Vec<(ByteSpan, ElementId)>>,
-        )> = Vec::with_capacity(fwd_steps.len());
+        );
+        let mut rebased_after_meta: Vec<RebasedMeta> = Vec::with_capacity(fwd_steps.len());
         for (k, step_fwds) in fwd_steps.into_iter().enumerate() {
             let mut rebased_fwds = Vec::with_capacity(step_fwds.len());
             let mut step_moves: HashMap<PathBuf, Vec<MovedRange>> = HashMap::new();

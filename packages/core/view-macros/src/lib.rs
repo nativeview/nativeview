@@ -65,6 +65,7 @@ mod component;
 mod crate_root;
 mod flat_state;
 mod reactive_store;
+mod story;
 mod view_macro;
 
 use proc_macro::TokenStream;
@@ -184,6 +185,19 @@ pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn component_with_origins(attr: TokenStream, item: TokenStream) -> TokenStream {
     component::expand_component(attr.into(), item.into(), true).into()
+}
+
+/// Marks a zero-argument `fn() -> impl View` function as a discoverable component story
+/// (`docs/design/studio.md` §6).
+///
+/// Supports optional metadata arguments:
+/// `#[story(name = "...", group = "...", widths = [320, 390, 768, 1280], contexts = [...])]`.
+///
+/// Emits a companion `<fn_name>_story() -> StorySpec` descriptor and lazily self-registers in
+/// dev/test builds with zero linker sections and zero overhead in release builds.
+#[proc_macro_attribute]
+pub fn story(attr: TokenStream, item: TokenStream) -> TokenStream {
+    story::expand_story(attr.into(), item.into()).into()
 }
 
 /// Derives `nativeview_reactive::FlatState` (and `FlatStateOwned`) for structs and enums stored
@@ -345,6 +359,70 @@ mod tests {
                     "expected compile_error containing `{expected_substr}`, got: {out}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn story_rejects_invalid_signatures_and_arguments() {
+        let cases = [
+            (
+                quote! {},
+                quote! { fn bad_arg(x: i32) -> impl View { () } },
+                "zero arguments",
+            ),
+            (
+                quote! {},
+                quote! { async fn bad_async() -> impl View { () } },
+                "cannot be `async`",
+            ),
+            (
+                quote! {},
+                quote! { fn bad_generic<T>() -> impl View { () } },
+                "generic parameters",
+            ),
+            (
+                quote! {},
+                quote! { fn bad_return() {} },
+                "must return a view",
+            ),
+            (
+                quote! { unknown = "x" },
+                quote! { fn bad_key() -> impl View { () } },
+                "unknown `#[story]` argument",
+            ),
+            (
+                quote! { name = "a", name = "b" },
+                quote! { fn bad_dup() -> impl View { () } },
+                "duplicate `#[story]` argument `name`",
+            ),
+            (
+                quote! { name = "" },
+                quote! { fn bad_empty() -> impl View { () } },
+                "cannot be empty",
+            ),
+            (
+                quote! { widths = [0] },
+                quote! { fn bad_zero_width() -> impl View { () } },
+                "1..=16384",
+            ),
+            (
+                quote! { widths = "320" },
+                quote! { fn bad_widths_type() -> impl View { () } },
+                "array of positive pixel widths",
+            ),
+            (
+                quote! {},
+                quote! { struct NotAFn; },
+                "expected `fn`",
+            ),
+        ];
+
+        for (attr, item, expected_substr) in cases {
+            let out = crate::story::expand_story(attr, item).to_string();
+            assert!(
+                out.contains("compile_error") && out.contains(expected_substr),
+                "expected compile_error containing `{expected_substr}`, got: {out}"
+            );
         }
     }
 

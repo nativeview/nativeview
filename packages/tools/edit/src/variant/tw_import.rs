@@ -252,24 +252,25 @@ fn child_mod_uses_super_tw(
 ) -> bool {
     let mut i = scope_start;
     while i < scope_end {
-        if lex.is_ident(i, "mod") && i + 2 < scope_end {
-            if let Some(mod_name) = lex.ident(i + 1) {
-                if lex.is_punct(i + 2, b'{') {
-                    let open = i + 2;
-                    let close = lex.close(open);
-                    if scope_imports_super_tw(lex, open + 1, close) {
-                        return true;
-                    }
-                    i = close + 1;
-                    continue;
+        if lex.is_ident(i, "mod")
+            && i + 2 < scope_end
+            && let Some(mod_name) = lex.ident(i + 1)
+        {
+            if lex.is_punct(i + 2, b'{') {
+                let open = i + 2;
+                let close = lex.close(open);
+                if scope_imports_super_tw(lex, open + 1, close) {
+                    return true;
                 }
-                if is_file_root && lex.is_punct(i + 2, b';') {
-                    if external_child_mod_uses_super_tw(project, def_path, mod_name) {
-                        return true;
-                    }
-                    i += 3;
-                    continue;
+                i = close + 1;
+                continue;
+            }
+            if is_file_root && lex.is_punct(i + 2, b';') {
+                if external_child_mod_uses_super_tw(project, def_path, mod_name) {
+                    return true;
                 }
+                i += 3;
+                continue;
             }
         }
         if matches!(lex.punct_byte(i), Some(b'(' | b'[' | b'{')) {

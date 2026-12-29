@@ -98,8 +98,9 @@ pub(crate) fn resolve_project_enum(
         //    inline `mod` blocks), carrying the origin `(crate_name, mods)` in each queue entry.
         let mut best_rank: u8 = 0;
         let mut best_indices: Vec<usize> = Vec::new();
+        type ImportQueueEntry = (Option<String>, Vec<String>, Vec<String>, u8);
         let mut visited: HashSet<(Option<String>, Vec<String>, Vec<String>)> = HashSet::new();
-        let mut queue: VecDeque<(Option<String>, Vec<String>, Vec<String>, u8)> = VecDeque::new();
+        let mut queue: VecDeque<ImportQueueEntry> = VecDeque::new();
         let mut saw_untracked_in_project = false;
         let mut untracked_crates: HashSet<String> = HashSet::new();
 
@@ -251,9 +252,10 @@ fn is_owned_tracked_item(
     if segs.len() < 2 {
         return false;
     }
-    let mut visited: HashSet<(Option<String>, Vec<String>, Vec<String>, String)> = HashSet::new();
-    let mut queue: VecDeque<(Option<String>, Vec<String>, Vec<String>, String, u8)> =
-        VecDeque::new();
+    type OwnedItemKey = (Option<String>, Vec<String>, Vec<String>, String);
+    type OwnedItemEntry = (Option<String>, Vec<String>, Vec<String>, String, u8);
+    let mut visited: HashSet<OwnedItemKey> = HashSet::new();
+    let mut queue: VecDeque<OwnedItemEntry> = VecDeque::new();
     let init_parent = segs[..segs.len() - 1].to_vec();
     let init_item = segs[segs.len() - 1].clone();
     let init_key = (

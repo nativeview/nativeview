@@ -7,43 +7,107 @@
 use std::collections::BTreeMap;
 
 use crate::semantics::resolve_semantic_role;
-use nativeview_abi::NodeId;
+use nativeview_abi::{InteractionEvent, NodeId};
 use nativeview_store::{MAX_TREE_DEPTH, NodeStore, NvTable, Rgba};
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, AriaTriState, DebugId, HitOutset, Interaction, TextContent,
-    Typography, Visual,
+    Accessibility, AriaRole, AriaTriState, DebugId, Display, HitOutset, Interaction,
+    Layout as NvLayout, PointerEvents, TextContent, Typography, Visual, is_closed_overlay,
 };
 
 use super::agent::DevToolsContext;
 use super::diagnostics::{A11yAuditSnapshot, A11yIssueWire, A11yNodeWire, A11ySeverity};
 
 /// Minimum WCAG 2.2 AA touch/pointer target extent in logical points (2.5.8 Target Size Minimum).
-const MIN_TARGET_EXTENT_PT: f32 = 24.0;
+pub const MIN_TARGET_EXTENT_PT: f32 = 24.0;
 const MIN_CONTRAST_NORMAL: f32 = 4.5;
 const MIN_CONTRAST_LARGE: f32 = 3.0;
 
-/// The `SMALL_TOUCH_TARGET` message for a `w x h` box grown by `outset`, or `None` when the
-/// effective hit area meets the minimum. Suggests the smallest uniform `hit_outset` that does.
-fn small_target_message(w: f32, h: f32, outset: HitOutset) -> Option<String> {
-    let hit_w = w + f32::from(outset.left) + f32::from(outset.right);
-    let hit_h = h + f32::from(outset.top) + f32::from(outset.bottom);
-    if hit_w >= MIN_TARGET_EXTENT_PT && hit_h >= MIN_TARGET_EXTENT_PT {
+/// Resolves the effective semantic [`AriaRole`] of `id` from explicit `Accessibility::role`,
+/// primary table metadata (`semantic_role`), or inferred semantic role.
+pub fn effective_semantic_role(store: &NodeStore, id: NodeId) -> Option<AriaRole> {
+    if let Some(role) = store.try_row::<Accessibility>(id).and_then(|a| a.role()) {
+        return Some(role);
+    }
+    if let Some(role) = store
+        .get(id)
+        .and_then(|node| store.table_desc(node.primary_slot()))
+        .and_then(|desc| desc.semantic_role)
+        .and_then(AriaRole::try_from_word)
+    {
+        return Some(role);
+    }
+    resolve_semantic_role(store, id)
+}
+
+/// Returns `true` when `id` is an interactive control (focusable, listens for `Press`, or carries
+/// an interactive semantic role) shared by both `GetA11yAudit` and `BreakRuler`.
+pub fn is_interactive_target(store: &NodeStore, id: NodeId) -> bool {
+    if crate::is_focusable_self(store, id) {
+        return true;
+    }
+    if store
+        .try_row::<Interaction>(id)
+        .is_some_and(|i| i.listeners().contains(InteractionEvent::Press))
+    {
+        return true;
+    }
+    effective_semantic_role(store, id).is_some_and(is_interactive_role)
+}
+
+/// WCAG 2.2 SC 2.5.8 inline exception: a link constrained by the line-height of non-target text
+/// inside a block/sentence container is exempt from the minimum target box size.
+pub fn is_inline_prose_link(store: &NodeStore, id: NodeId, role: Option<AriaRole>) -> bool {
+    if role != Some(AriaRole::Link) {
+        return false;
+    }
+    let Some(parent) = store.parent(id).filter(|p| !p.is_null()) else {
+        return false;
+    };
+    let is_inline = store
+        .try_row::<NvLayout>(id)
+        .is_some_and(|l| matches!(l.display(), Display::Inline));
+    let has_sibling_text = store.children(parent).iter().any(|&sib| {
+        sib != id
+            && store
+                .try_row::<TextContent>(sib)
+                .is_some_and(|t| !t.text().trim().is_empty())
+    });
+    is_inline && has_sibling_text
+}
+
+/// The `SMALL_TOUCH_TARGET` message for a `w x h` box grown by `outset` against `min_pt`, or
+/// `None` when the effective hit area meets `min_pt`. Uses strict `< min_pt` comparison.
+pub fn small_target_message_for(
+    w: f32,
+    h: f32,
+    outset: HitOutset,
+    min_pt: f32,
+) -> Option<String> {
+    if !min_pt.is_finite() || min_pt <= 0.0 {
         return None;
     }
-    let min = MIN_TARGET_EXTENT_PT as u32;
-    let short = (MIN_TARGET_EXTENT_PT - w.min(h)).max(0.0);
+    let hit_w = w + f32::from(outset.left) + f32::from(outset.right);
+    let hit_h = h + f32::from(outset.top) + f32::from(outset.bottom);
+    if hit_w >= min_pt && hit_h >= min_pt {
+        return None;
+    }
+    let min = min_pt.round() as u32;
+    let short = (min_pt - w.min(h)).max(0.0);
     let need = (short / 2.0).ceil() as u32;
     let size = if outset.is_zero() {
         format!("{w:.0}×{h:.0}pt")
     } else {
         format!("{w:.0}×{h:.0}pt with a {hit_w:.0}×{hit_h:.0}pt hit area")
     };
-    // The utility class scale is 4px per step: round up to the next class that covers `need`.
     let class = need.div_ceil(4);
     Some(format!(
         "interactive target is {size} (minimum {min}×{min}pt); grow its hit area without \
          changing layout with `.hit_outset({need}.0)` or `hit-outset-{class}`"
     ))
+}
+
+fn small_target_message(w: f32, h: f32, outset: HitOutset) -> Option<String> {
+    small_target_message_for(w, h, outset, MIN_TARGET_EXTENT_PT)
 }
 
 /// Builds a semantic Accessibility tree projection and runs automated WCAG checks against `store`.
@@ -62,6 +126,10 @@ pub(crate) fn compute_a11y_audit(
             ctx,
             NodeId::ROOT,
             0,
+            false,
+            false,
+            false,
+            false,
             false,
             Rgba::WHITE,
             &mut nodes,
@@ -111,13 +179,23 @@ fn walk_a11y(
     id: NodeId,
     depth: u16,
     ancestor_hidden: bool,
+    ancestor_inert: bool,
+    ancestor_vis_hidden: bool,
+    ancestor_zero_opacity: bool,
+    ancestor_pe_none: bool,
     inherited_bg: Rgba,
     nodes: &mut Vec<A11yNodeWire>,
     issues: &mut Vec<A11yIssueWire>,
     last_heading_level: &mut Option<u8>,
     seen_test_ids: &mut BTreeMap<String, Vec<NodeId>>,
 ) {
-    if usize::from(depth) > MAX_TREE_DEPTH || !store.is_live(id) {
+    if usize::from(depth) > MAX_TREE_DEPTH || !store.is_live(id) || is_closed_overlay(store, id) {
+        return;
+    }
+    if store
+        .try_row::<NvLayout>(id)
+        .is_some_and(|l| l.display() == Display::None)
+    {
         return;
     }
 
@@ -127,6 +205,13 @@ fn walk_a11y(
             seen_test_ids.entry(tid.to_owned()).or_default().push(id);
         }
     }
+
+    let vis_row = store.try_row::<Visual>(id);
+    let vis_hidden = vis_row
+        .as_ref()
+        .map_or(ancestor_vis_hidden, |v| v.visibility().resolve(ancestor_vis_hidden));
+    let zero_opacity = ancestor_zero_opacity
+        || vis_row.as_ref().is_some_and(|v| v.opacity() <= 0.0);
 
     let background = (ctx.background_of)(store, id).unwrap_or_else(|| {
         Visual::BACKGROUND.get(
@@ -139,6 +224,11 @@ fn walk_a11y(
     let a11y = store.try_row::<Accessibility>(id);
     let inter = store.try_row::<Interaction>(id);
     let explicit_hidden = a11y.as_ref().is_some_and(|a| a.hidden());
+    let inert = ancestor_inert || inter.as_ref().is_some_and(|i| i.inert());
+    let pe_none = inter
+        .as_ref()
+        .and_then(|i| i.pointer_events())
+        .map_or(ancestor_pe_none, |pe| pe == PointerEvents::None);
     let hidden = ancestor_hidden || explicit_hidden;
 
     let primary_desc = store
@@ -156,14 +246,10 @@ fn walk_a11y(
     );
     let focusable = crate::is_focusable_self(store, id);
     let disabled = inter.as_ref().is_some_and(|i| i.disabled());
-    let role_opt = a11y
-        .as_ref()
-        .and_then(|a| a.role())
-        .or_else(|| AriaRole::try_from_word(primary_desc?.semantic_role?))
-        .or_else(|| resolve_semantic_role(store, id));
+    let role_opt = effective_semantic_role(store, id);
 
-    // Check 1: Focusable inside aria-hidden subtree.
-    if hidden && focusable && !disabled {
+    // Check 1: Focusable inside aria-hidden subtree (skip inert / non-rendered subtrees).
+    if hidden && !inert && !vis_hidden && focusable && !disabled {
         issues.push(A11yIssueWire {
             node_id: id,
             severity: A11ySeverity::Error,
@@ -172,7 +258,8 @@ fn walk_a11y(
         });
     }
 
-    let next_depth = if !hidden {
+    let painted_active = !hidden && !inert && !vis_hidden && !zero_opacity;
+    let next_depth = if painted_active {
         let rect = (ctx.layout_of)(id);
         let explicit_label = a11y
             .as_ref()
@@ -182,7 +269,7 @@ fn walk_a11y(
             .clone()
             .unwrap_or_else(|| collect_subtree_text(store, id, 0));
 
-        let interactive = focusable || role_opt.is_some_and(is_interactive_role);
+        let interactive = is_interactive_target(store, id);
         let requires_name = interactive
             || matches!(
                 role_opt,
@@ -201,9 +288,11 @@ fn walk_a11y(
         }
 
         // Check 3: Small pointer target (< 24x24 pt) on interactive controls, counting the hit
-        // area a `hit_outset` adds around the box.
+        // area a `hit_outset` adds around the box (exempting inline prose links per WCAG 2.5.8).
         if interactive
             && !disabled
+            && !pe_none
+            && !is_inline_prose_link(store, id, role_opt)
             && let Some(r) = rect
             && r.width > 0.0
             && r.height > 0.0
@@ -345,6 +434,10 @@ fn walk_a11y(
             child,
             next_depth,
             hidden,
+            inert,
+            vis_hidden,
+            zero_opacity,
+            pe_none,
             bg,
             nodes,
             issues,
@@ -449,202 +542,4 @@ fn truncate_name(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{LayoutRect, Viewport};
-
-    #[test]
-    fn audit_uses_component_role_until_explicitly_overridden() {
-        #[derive(nativeview_store::NvTable)]
-        #[nv_table(name = "test.graphic", priority = 1, semantic_role = AriaRole::Image)]
-        struct Graphic {
-            #[effect(semantics)]
-            value: bool,
-        }
-
-        nativeview_tables::tables::register_core_tables();
-        let mut store = NodeStore::new();
-        let (implicit, explicit) = {
-            let mut tx = store.tx();
-            let implicit = tx.create();
-            let explicit = tx.create();
-            for id in [implicit, explicit] {
-                tx.append_child(NodeId::ROOT, id);
-                tx.edit::<Graphic>(id).value(true);
-            }
-            tx.edit::<Accessibility>(explicit)
-                .role(Some(AriaRole::Presentation));
-            tx.commit_into(&mut nativeview_store::ChangeSet::default());
-            (implicit, explicit)
-        };
-        let audit = compute_a11y_audit(&store, &DevToolsContext::noop(Viewport::default()));
-        assert!(
-            audit
-                .nodes
-                .iter()
-                .any(|node| node.node_id == implicit && node.role == "img")
-        );
-        assert_eq!(
-            audit
-                .issues
-                .iter()
-                .filter(|issue| issue.code == "MISSING_NAME")
-                .map(|issue| issue.node_id)
-                .collect::<Vec<_>>(),
-            vec![implicit],
-        );
-        assert!(
-            !audit
-                .nodes
-                .iter()
-                .any(|node| node.node_id == explicit && node.role == "img")
-        );
-    }
-
-    #[test]
-    fn wcag_contrast_black_on_white_is_21() {
-        let ratio = wcag_contrast_ratio(Rgba::BLACK, Rgba::WHITE);
-        assert!((ratio - 21.0).abs() < 0.05, "expected ~21.0, got {ratio}");
-        let low = wcag_contrast_ratio(Rgba::new(170, 170, 170, 255), Rgba::WHITE);
-        assert!(low < 4.5, "expected < 4.5, got {low}");
-    }
-
-    #[test]
-    fn audit_flags_missing_name_low_contrast_small_target_and_heading_skip() {
-        nativeview_tables::tables::register_core_tables();
-        let mut store = NodeStore::new();
-        let mut changes = nativeview_store::ChangeSet::default();
-        let btn_id;
-        let h3_id;
-        let txt_id;
-        {
-            let mut tx = store.tx();
-            tx.edit::<Visual>(NodeId::ROOT).background(Rgba::WHITE);
-
-            // Unlabeled small button
-            btn_id = tx.create();
-            tx.append_child(NodeId::ROOT, btn_id);
-            tx.edit::<Accessibility>(btn_id)
-                .role(Some(AriaRole::Button));
-            tx.edit::<Interaction>(btn_id).focusable(true);
-
-            // Heading h1 -> h3 skip
-            let h1 = tx.create();
-            tx.append_child(NodeId::ROOT, h1);
-            tx.edit::<Accessibility>(h1)
-                .role(Some(AriaRole::Heading))
-                .level(Some(1))
-                .label("Title");
-
-            h3_id = tx.create();
-            tx.append_child(NodeId::ROOT, h3_id);
-            tx.edit::<Accessibility>(h3_id)
-                .role(Some(AriaRole::Heading))
-                .level(Some(3))
-                .label("Sub");
-
-            // Low-contrast text (#bbb on #fff)
-            txt_id = tx.create();
-            tx.append_child(NodeId::ROOT, txt_id);
-            tx.edit::<TextContent>(txt_id).text("Faint copy");
-            tx.edit::<Typography>(txt_id)
-                .color(Rgba::new(187, 187, 187, 255));
-            tx.commit_into(&mut changes);
-        }
-
-        let ctx = DevToolsContext {
-            layout_of: &move |id| {
-                if id == btn_id {
-                    Some(LayoutRect {
-                        x: 0.0,
-                        y: 0.0,
-                        width: 16.0,
-                        height: 16.0,
-                    })
-                } else {
-                    None
-                }
-            },
-            ..DevToolsContext::noop(Viewport::default())
-        };
-
-        let audit = compute_a11y_audit(&store, &ctx);
-        assert!(
-            audit
-                .issues
-                .iter()
-                .any(|i| i.node_id == btn_id && i.code == "MISSING_NAME")
-        );
-        let small = audit
-            .issues
-            .iter()
-            .find(|i| i.node_id == btn_id && i.code == "SMALL_TOUCH_TARGET")
-            .expect("16x16 button is too small");
-        assert!(small.message.contains("16×16pt"), "{}", small.message);
-        assert!(
-            small
-                .message
-                .contains("`.hit_outset(4.0)` or `hit-outset-1`"),
-            "{}",
-            small.message
-        );
-        assert!(
-            audit
-                .issues
-                .iter()
-                .any(|i| i.node_id == h3_id && i.code == "HEADING_SKIP")
-        );
-        assert!(
-            audit
-                .issues
-                .iter()
-                .any(|i| i.node_id == txt_id && i.code == "LOW_CONTRAST")
-        );
-        assert!(audit.error_count >= 2);
-        assert!(audit.warning_count >= 2);
-        assert!(
-            audit
-                .nodes
-                .iter()
-                .any(|n| n.node_id == h3_id && n.role == "heading")
-        );
-
-        let dark_background = DevToolsContext {
-            background_of: &|_, id| (id == NodeId::ROOT).then_some(Rgba::rgb(0, 0, 0)),
-            ..ctx
-        };
-        let audit = compute_a11y_audit(&store, &dark_background);
-        assert!(
-            !audit
-                .issues
-                .iter()
-                .any(|i| i.node_id == txt_id && i.code == "LOW_CONTRAST")
-        );
-    }
-
-    #[test]
-    fn small_target_counts_the_hit_outset_and_suggests_one() {
-        assert_eq!(small_target_message(24.0, 24.0, HitOutset::ZERO), None);
-        assert_eq!(small_target_message(16.0, 16.0, HitOutset::all(4.0)), None);
-        assert_eq!(
-            small_target_message(16.0, 40.0, HitOutset::xy(4.0, 0.0)),
-            None
-        );
-        let partial = small_target_message(16.0, 16.0, HitOutset::all(2.0)).expect("still small");
-        assert!(
-            partial.contains("16×16pt with a 20×20pt hit area"),
-            "{partial}"
-        );
-        assert!(
-            partial.contains("`.hit_outset(4.0)` or `hit-outset-1`"),
-            "{partial}"
-        );
-        let tiny = small_target_message(10.0, 30.0, HitOutset::ZERO).expect("narrow");
-        assert!(
-            tiny.contains("`.hit_outset(7.0)` or `hit-outset-2`"),
-            "{tiny}"
-        );
-        // A one-sided outset that leaves the other axis short still reports.
-        assert!(small_target_message(16.0, 16.0, HitOutset::xy(4.0, 0.0)).is_some());
-    }
-}
+mod tests;

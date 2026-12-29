@@ -400,6 +400,7 @@ impl FrameJob for Panics {
     fn share(&self) -> FrameShare {
         SHARE
     }
+    #[allow(clippy::panic)]
     fn step(&self, _cx: &mut MountCx<'_>) -> FrameStep {
         panic!("row renderer failed")
     }

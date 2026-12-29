@@ -376,7 +376,7 @@ pub fn Badge(tone: Tone) -> impl View {
 
     // Without an import or qualifier, two compatible `Tone` enums must produce an ambiguity refusal.
     let mut ambig = Project::new();
-    ambig.insert(&p("src/alt_tag.rs"), tag_src);
+    ambig.insert(p("src/alt_tag.rs"), tag_src);
     ambig.insert(&tag, tag_src);
     let badge_no_use = badge_src.replace("use crate::tag::Tone;\n", "");
     ambig.insert(&badge, badge_no_use.as_str());

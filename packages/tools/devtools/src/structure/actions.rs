@@ -14,6 +14,7 @@ use crate::state::DevToolsState;
 
 /// Shared keyboard-accessible guarded chip button used by the toolbar Undo/Redo controls and the
 /// Elements structural action strip.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn guarded_chip<P: Fn() -> DevToolsPalette + Copy + 'static>(
     test_id: &'static str,
     label: &'static str,

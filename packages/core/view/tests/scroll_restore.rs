@@ -6,15 +6,17 @@ use nativeview_view::{Node, ReactiveSurface, ScrollProps};
 fn find_scroll_node(surface: &ReactiveSurface) -> NodeId {
     let store = surface.store();
     let mut stack = vec![NodeId::ROOT];
+    let mut found = None;
     while let Some(id) = stack.pop() {
         if id != NodeId::ROOT && store.has::<Scroll>(id) {
-            return id;
+            found = Some(id);
+            break;
         }
         for &child in store.children(id).iter().rev() {
             stack.push(child);
         }
     }
-    panic!("no Scroll node found");
+    found.expect("no Scroll node found")
 }
 
 fn dispatch_scroll(surface: &mut ReactiveSurface, sid: SurfaceId, node: NodeId, x: f32, y: f32) {

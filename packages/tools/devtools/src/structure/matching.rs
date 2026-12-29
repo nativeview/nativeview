@@ -324,12 +324,14 @@ pub fn filter_catalog_entries(
             if needle.is_empty() {
                 return Some((0u8, entry.clone()));
             }
-            let lower_name = entry.name.to_ascii_lowercase();
-            let lower_needle = needle.to_ascii_lowercase();
-            if lower_name.starts_with(&lower_needle) {
+            if entry
+                .name
+                .get(..needle.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(needle))
+            {
                 return Some((0u8, entry.clone()));
             }
-            if lower_name.contains(&lower_needle) {
+            if nativeview_abi::contains_ignore_ascii_case(&entry.name, needle) {
                 return Some((1u8, entry.clone()));
             }
             let prop_hit = entry

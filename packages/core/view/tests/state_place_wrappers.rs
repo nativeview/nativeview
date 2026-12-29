@@ -251,7 +251,8 @@ fn for_keyed_range_and_keep_alive_switch_preserve_keyed_state_across_sibling_ins
 
     let r1: KeptMap = Rc::default();
     let sw1: KeptMap = Rc::default();
-    let range_sig_slot: Rc<RefCell<Option<Signal<(u32, u32)>>>> = Rc::default();
+    type RangeSlot = Rc<RefCell<Option<Signal<(u32, u32)>>>>;
+    let range_sig_slot: RangeSlot = Rc::default();
     let tab_sig_slot: Rc<RefCell<Option<Signal<u32>>>> = Rc::default();
 
     #[inline(never)]

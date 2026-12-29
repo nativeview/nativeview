@@ -15,10 +15,12 @@ use crate::context::{ChildTarget, MountCx, with_mount_cx};
 use crate::events::EventListener;
 use crate::view::View;
 
+type SharedMirrorSlot = Rc<RefCell<Option<(NodeId, Rc<RefCell<SubtreeMirror>>)>>>;
+
 /// Read-only shared handle to a mounted [`PluginSurfaceView`]'s `remote <-> local` [`NodeId`] map.
 #[derive(Clone, Default)]
 pub struct PluginSurfaceMirrorHandle {
-    inner: Rc<RefCell<Option<(NodeId, Rc<RefCell<SubtreeMirror>>)>>>,
+    inner: SharedMirrorSlot,
 }
 
 impl PluginSurfaceMirrorHandle {
@@ -350,7 +352,7 @@ impl PluginTestHost {
                     .try_row::<nativeview_tables::tables::DebugId>(n)
                     .is_some_and(|d| d.test_id() == test_id)
             })
-            .unwrap_or_else(|| panic!("mirrored node with test_id `{test_id}` not found"));
+            .expect("mirrored node with requested test_id not found");
         let mut batch = nativeview_abi::EventBatchBuf::new();
         batch.push_press(
             nativeview_abi::SurfaceId::from_raw_or_null(1),

@@ -26,13 +26,15 @@ pub(super) fn catalog(n: u32) -> Vec<Item> {
     (0..n).map(|id| Item { id, rank: id }).collect()
 }
 
+pub(super) type RowStateLog = Rc<RefCell<Vec<(u32, Signal<i32>)>>>;
+
 /// Per-row lifecycle probes shared between the view tree and the test body.
 #[derive(Default, Clone)]
 pub(super) struct Probes {
     pub(super) mounts: Rc<Cell<u32>>,
     pub(super) disposes: Rc<Cell<u32>>,
     /// Row-local `Signal<i32>` per id, created inside each row scope.
-    pub(super) state: Rc<RefCell<Vec<(u32, Signal<i32>)>>>,
+    pub(super) state: RowStateLog,
 }
 
 impl Probes {

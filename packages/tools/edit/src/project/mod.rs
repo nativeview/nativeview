@@ -49,10 +49,14 @@ impl Project {
     pub fn insert(&mut self, path: impl Into<PathBuf>, text: impl Into<Arc<str>>) {
         let path = path.into();
         let text: Arc<str> = text.into();
-        if self.files.contains_key(&path) {
-            self.external_save(&path, &text);
-        } else {
-            self.files.insert(path, Document::new(text));
+        match self.files.entry(path) {
+            std::collections::btree_map::Entry::Occupied(occ) => {
+                let key = occ.key().clone();
+                self.external_save(&key, &text);
+            }
+            std::collections::btree_map::Entry::Vacant(vac) => {
+                vac.insert(Document::new(text));
+            }
         }
     }
 

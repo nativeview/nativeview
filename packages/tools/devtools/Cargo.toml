@@ -35,6 +35,7 @@ nativeview-app = { workspace = true }
 nativeview-backend-skia = { workspace = true, optional = true }
 nativeview-backend-skia-desktop = { version = "=0.2.0", path = "../../backends/skia-desktop", features = ["devtools"], optional = true }
 nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false, features = ["devtools"] }
+nativeview-layout = { version = "=0.2.0", path = "../../core/layout", features = ["devtools"] }
 nativeview-primitives = { version = "=0.2.0", path = "../../framework/primitives", default-features = false }
 nativeview-reactive = { workspace = true }
 nativeview-store = { version = "=0.2.0", path = "../../core/store", features = ["devtools"] }
@@ -48,10 +49,12 @@ nativeview-view = { workspace = true, features = ["macros", "devtools"] }
 nativeview-backend-headless = { workspace = true }
 nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
 nativeview-interop = { workspace = true, features = ["reactive"] }
-nativeview-layout = { version = "=0.2.0", path = "../../core/layout", features = ["devtools"] }
 nativeview-motion = { version = "=0.2.0", path = "../../modules/motion", features = ["devtools", "compositor"] }
 nativeview-test-support = { workspace = true, features = ["text"] }
 nativeview-text-input = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-layout = { version = "=0.2.0", path = "../../core/layout", features = ["devtools", "taffy"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-workspace-hack = { workspace = true }

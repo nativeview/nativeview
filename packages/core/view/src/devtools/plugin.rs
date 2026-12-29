@@ -466,13 +466,17 @@ pub fn plugin_arg_str<'a>(
         .ok_or_else(|| format!("missing required string parameter `{name}`"))
 }
 
+/// Callback signature for handling headless DevTools recorder plugin actions.
+pub type RecorderActionHandler<R> =
+    fn(&R, &str, &[(String, PluginValue)]) -> Result<PluginValue, String>;
+
 /// Wires a recorder-backed [`ViewDevToolsPlugin`] with UI, snapshot, and action callbacks.
 pub fn dt_build_recorder_plugin<R: Clone + 'static>(
     meta: DevToolsPluginMeta,
     recorder: R,
     build_ui: fn(PluginUiContext, R) -> AnyView,
     build_snapshot: fn(&R) -> PluginValue,
-    handle_action: fn(&R, &str, &[(String, PluginValue)]) -> Result<PluginValue, String>,
+    handle_action: RecorderActionHandler<R>,
 ) -> ViewDevToolsPlugin {
     let ui_rec = recorder.clone();
     let snap_rec = recorder.clone();

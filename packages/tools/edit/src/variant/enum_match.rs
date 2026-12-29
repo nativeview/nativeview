@@ -83,23 +83,24 @@ fn collect_enum_names(lex: &Lex<'_>, enum_name: &str) -> BTreeSet<String> {
                 i = semi + 1;
                 continue;
             }
-            if lex.is_ident(i, "type") && i + 3 < lex.len() {
-                if let Some(alias) = lex.ident(i + 1) {
-                    let mut eq = i + 2;
-                    while eq < lex.len() && !lex.is_punct(eq, b'=') && !lex.is_punct(eq, b';') {
-                        eq = lex.step_over(eq);
+            if lex.is_ident(i, "type")
+                && i + 3 < lex.len()
+                && let Some(alias) = lex.ident(i + 1)
+            {
+                let mut eq = i + 2;
+                while eq < lex.len() && !lex.is_punct(eq, b'=') && !lex.is_punct(eq, b';') {
+                    eq = lex.step_over(eq);
+                }
+                if eq < lex.len() && lex.is_punct(eq, b'=') {
+                    let mut semi = eq + 1;
+                    while semi < lex.len() && !lex.is_punct(semi, b';') {
+                        semi = lex.step_over(semi);
                     }
-                    if eq < lex.len() && lex.is_punct(eq, b'=') {
-                        let mut semi = eq + 1;
-                        while semi < lex.len() && !lex.is_punct(semi, b';') {
-                            semi = lex.step_over(semi);
-                        }
-                        if rhs_is_enum_path(lex, eq + 1, semi, &names) {
-                            names.insert(alias.to_owned());
-                        }
-                        i = semi + 1;
-                        continue;
+                    if rhs_is_enum_path(lex, eq + 1, semi, &names) {
+                        names.insert(alias.to_owned());
                     }
+                    i = semi + 1;
+                    continue;
                 }
             }
             i += 1;

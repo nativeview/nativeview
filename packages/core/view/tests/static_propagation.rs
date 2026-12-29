@@ -1,5 +1,6 @@
 //! Compile-time automatic staticity propagation (`View::IS_STATIC`) tests for `nativeview-view`,
 //! `view!`, and `#[component]`.
+#![allow(clippy::assertions_on_constants)]
 
 use std::borrow::Cow;
 use std::mem::size_of;

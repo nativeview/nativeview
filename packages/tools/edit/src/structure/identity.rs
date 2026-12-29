@@ -292,7 +292,7 @@ impl MatchState<'_> {
         }
         for &(span, eid) in restored {
             // Never duplicate an ID already carried onto a surviving node.
-            if self.assigned.iter().any(|a| *a == Some(eid)) {
+            if self.assigned.contains(&Some(eid)) {
                 continue;
             }
             if let Some(ni) = self

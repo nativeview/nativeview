@@ -108,6 +108,7 @@ pub use origins::{SurroundingsOverride, provide_surroundings_wrapper};
 pub mod prop;
 pub mod region;
 pub mod safe_area;
+pub mod story;
 pub mod surface;
 pub mod theme;
 pub mod traits;
@@ -179,6 +180,11 @@ pub use safe_area::{
     use_safe_area_insets, use_window_display_corner_radii, use_window_display_cutout,
     use_window_safe_area_insets,
 };
+pub use story::{
+    STORY_STAGE_TEST_ID, StoryContext, StoryDirection, StoryId, StoryPlatform, StoryPointer,
+    StoryPolarity, StoryRegistry, StorySpec, list_stories, lookup_story, lookup_story_by_id,
+    register_story, stories_in_group,
+};
 pub use surface::{
     MemoryPressureBridge, ReactiveSurface, on_memory_pressure, on_memory_pressure_in_scope,
     set_surface_warning_sink,
@@ -197,7 +203,7 @@ pub use view::{
 /// under that name could not take the macro from the prelude.
 #[cfg(feature = "macros")]
 mod macros {
-    pub use nativeview_view_macros::{FlatState, ReactiveStore};
+    pub use nativeview_view_macros::{FlatState, ReactiveStore, story};
     #[cfg(not(feature = "origins"))]
     pub use nativeview_view_macros::{component, view};
     #[cfg(feature = "origins")]
@@ -206,7 +212,7 @@ mod macros {
     };
 }
 #[cfg(feature = "macros")]
-pub use macros::{FlatState, ReactiveStore, component, view};
+pub use macros::{FlatState, ReactiveStore, component, story, view};
 
 #[doc(hidden)]
 pub mod __macro_support {
@@ -287,7 +293,7 @@ pub mod prelude {
         use_node_ref,
     };
     #[cfg(feature = "macros")]
-    pub use crate::macros::{FlatState, ReactiveStore, component, view};
+    pub use crate::macros::{FlatState, ReactiveStore, component, story, view};
     pub use crate::modifier::{
         AnyModifier, AriaProps, DragProps, Modifier, ModifierFn, ModifierList, ScrollProps,
         WhenModifier, WhenTableModifier, merge_aria_ids, table_cleanup, table_effect, table_fn,
@@ -308,6 +314,10 @@ pub mod prelude {
         use_browser_viewport_alignment, use_display_corner_radii, use_display_cutout,
         use_safe_area_insets, use_window_display_corner_radii, use_window_display_cutout,
         use_window_safe_area_insets,
+    };
+    pub use crate::story::{
+        StoryContext, StoryDirection, StoryId, StoryPlatform, StoryPointer, StoryPolarity,
+        StoryRegistry, StorySpec,
     };
     pub use crate::surface::{
         MemoryPressureBridge, ReactiveSurface, on_memory_pressure, on_memory_pressure_in_scope,

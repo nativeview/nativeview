@@ -68,13 +68,13 @@ impl DevToolsState {
     /// Reports a background verification or rollback status from `nv dev` (`HotPatchMsg::DevStatus`).
     pub fn report_dev_status(&self, message: &str, is_error: bool) {
         let trimmed = message.trim();
-        let lower = trimmed.to_ascii_lowercase();
-        let is_rollback = lower.contains("rolled back") || lower.contains("rollback");
+        let has = |needle: &str| nativeview_abi::contains_ignore_ascii_case(trimmed, needle);
+        let is_rollback = has("rolled back") || has("rollback");
         let detected_error = is_error
             || is_rollback
-            || lower.contains("check failed")
-            || lower.contains("build failed")
-            || lower.contains("failed:");
+            || has("check failed")
+            || has("build failed")
+            || has("failed:");
         if detected_error {
             self.source.structure.verifying.set(false);
             self.status_note.set(None);
@@ -89,26 +89,26 @@ impl DevToolsState {
             return;
         }
         if trimmed.is_empty()
-            || lower.contains("passed")
-            || lower.contains("verified")
-            || lower.contains("ready")
-            || lower == "ok"
+            || has("passed")
+            || has("verified")
+            || has("ready")
+            || trimmed.eq_ignore_ascii_case("ok")
         {
             self.source.structure.verifying.set(false);
-            if lower.contains("passed") || lower.contains("verified") || lower == "ok" {
+            if has("passed") || has("verified") || trimmed.eq_ignore_ascii_case("ok") {
                 self.source.structure.rollback_banner.set(None);
                 self.status_note.set(None);
             }
-        } else if lower.contains("verif") || lower.contains("check") || lower.contains("build") {
+        } else if has("verif") || has("check") || has("build") {
             self.source.structure.verifying.set(true);
             // The action strip already renders the calm `"Verifying…"` pill, so do not
             // duplicate transient verification messages into the Inspector's green status banner.
             return;
         }
         if !trimmed.is_empty()
-            && !lower.contains("passed")
-            && !lower.contains("verified")
-            && lower != "ok"
+            && !has("passed")
+            && !has("verified")
+            && !trimmed.eq_ignore_ascii_case("ok")
         {
             self.status_note.set(Some(trimmed.to_owned()));
         }

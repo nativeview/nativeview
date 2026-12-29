@@ -128,13 +128,15 @@ type UseImports = (Vec<NamedImport>, Vec<Vec<String>>);
 
 /// Returns named import `(module_prefix, original_ident)` pairs and glob import module prefixes
 /// directly inside `[start..end)` matching `item_name`.
+pub(crate) type ImportedModulePaths = (Vec<(Vec<String>, String)>, Vec<Vec<String>>);
+
 pub(crate) fn find_imported_module_paths(
     lex: &Lex<'_>,
     start: usize,
     end: usize,
     item_name: &str,
     pub_only: bool,
-) -> (Vec<(Vec<String>, String)>, Vec<Vec<String>>) {
+) -> ImportedModulePaths {
     let (all_named, globs) = collect_use_imports_in(lex, start, end, pub_only, Some(item_name));
     let named = all_named
         .into_iter()

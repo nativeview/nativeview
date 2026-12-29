@@ -27,9 +27,13 @@ fn on_paste_delivers_text_sanitized_html_files_and_prevent_default() {
     register_core_tables();
     let parent_ref_slot: Rc<RefCell<Option<NodeRef>>> = Rc::new(RefCell::new(None));
     let child_ref_slot: Rc<RefCell<Option<NodeRef>>> = Rc::new(RefCell::new(None));
-    let captured: Rc<
-        RefCell<Vec<(String, Option<String>, Option<String>, Vec<(String, String, Vec<u8>)>)>>,
-    > = Rc::new(RefCell::new(Vec::new()));
+    type CapturedPaste = (
+        String,
+        Option<String>,
+        Option<String>,
+        Vec<(String, String, Vec<u8>)>,
+    );
+    let captured: Rc<RefCell<Vec<CapturedPaste>>> = Rc::new(RefCell::new(Vec::new()));
     let parent_seen = Rc::new(Cell::new(0u32));
 
     let cap_c = Rc::clone(&captured);

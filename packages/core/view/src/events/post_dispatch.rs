@@ -39,11 +39,14 @@ struct PostDispatchHook {
     handler: Rc<dyn Fn()>,
 }
 
+type ReconcileHandler = Rc<dyn Fn(&mut Transaction<'_>, NodeId)>;
+type LiveReconcileHooks = SmallVec<[(ScopeId, NodeId, ReconcileHandler); 4]>;
+
 struct ReconcileHook {
     id: ReconcileHookId,
     scope: ScopeId,
     node: NodeId,
-    handler: Rc<dyn Fn(&mut Transaction<'_>, NodeId)>,
+    handler: ReconcileHandler,
 }
 
 /// Reusable zero-alloc queue of scope-owned post-dispatch batch flush and post-reconcile hooks.
@@ -129,7 +132,7 @@ impl PostDispatchQueue {
         &mut self,
         scope: ScopeId,
         node: NodeId,
-        handler: Rc<dyn Fn(&mut Transaction<'_>, NodeId)>,
+        handler: ReconcileHandler,
     ) -> ReconcileHookId {
         self.next_id = self.next_id.wrapping_add(1).max(1);
         let id = ReconcileHookId(self.next_id);
@@ -155,8 +158,7 @@ impl PostDispatchQueue {
         if self.reconcile_hooks.is_empty() {
             return false;
         }
-        let mut live: SmallVec<[(ScopeId, NodeId, Rc<dyn Fn(&mut Transaction<'_>, NodeId)>); 4]> =
-            SmallVec::new();
+        let mut live: LiveReconcileHooks = SmallVec::new();
         let mut i = 0;
         while i < self.reconcile_hooks.len() {
             if !is_scope_alive(self.reconcile_hooks[i].scope) {
@@ -193,7 +195,7 @@ impl PostDispatchQueue {
 
 /// [`Modifier`] registering a scope-owned post-reconcile store observer on a mounted node.
 pub struct ReconcileEndModifier {
-    handler: Rc<dyn Fn(&mut Transaction<'_>, NodeId)>,
+    handler: ReconcileHandler,
 }
 
 /// Creates a [`ReconcileEndModifier`] invoking `handler(&mut tx, node)` at the end of every

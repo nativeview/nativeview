@@ -215,10 +215,11 @@ fn mount_themed_effect(
     let mut prev_overrides: Option<StyleOverrideMask> = None;
     create_effect_with_payload_in_scope(scope, move |payload| {
         #[cfg(feature = "origins")]
-        let edited = crate::origins::edited_now(&spec, theme_scope.as_ref()).map(PackedStyle::new_arc);
+        let next = crate::origins::edited_now(&spec, theme_scope.as_ref())
+            .map(PackedStyle::new_arc)
+            .unwrap_or_else(|| resolve_themed_spec_packed(&spec, theme_scope.as_ref()));
         #[cfg(not(feature = "origins"))]
-        let edited: Option<Arc<PackedStyle>> = None;
-        let next = edited.unwrap_or_else(|| resolve_themed_spec_packed(&spec, theme_scope.as_ref()));
+        let next = resolve_themed_spec_packed(&spec, theme_scope.as_ref());
         apply_packed_effect(payload, node, next, &mut prev, &mut prev_overrides);
     });
 }

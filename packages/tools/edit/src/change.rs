@@ -432,8 +432,8 @@ fn unique_in_order(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
         .iter()
         .filter(|(line, _)| line.contains(|c: char| c.is_alphanumeric()))
         .filter_map(|(_, s)| {
-            Some((*s.in_a.first()?, *s.in_b.first()?))
-                .filter(|_| s.in_a.len() == 1 && s.in_b.len() == 1)
+            (s.in_a.len() == 1 && s.in_b.len() == 1)
+                .then_some((*s.in_a.first()?, *s.in_b.first()?))
         })
         .collect();
     once.sort_unstable();

@@ -168,9 +168,15 @@ pub use nativeview_tables as tables;
 #[cfg(feature = "core")]
 pub use nativeview_view as view;
 
-/// Everyday view macros (`#[component]`, `view!`, `#[derive(FlatState)]`, `#[derive(ReactiveStore)]`).
+/// Everyday view macros (`#[component]`, `#[story]`, `view!`, `#[derive(FlatState)]`, `#[derive(ReactiveStore)]`).
 #[cfg(feature = "core")]
-pub use nativeview_view::prelude::{component, view, FlatState, ReactiveStore};
+pub use nativeview_view::prelude::{component, story, view, FlatState, ReactiveStore};
+/// Story descriptors, contexts, and zero-linker registry (`StorySpec`, `StoryContext`, `StoryRegistry`).
+#[cfg(feature = "core")]
+pub use nativeview_view::{
+    StoryContext, StoryDirection, StoryId, StoryPlatform, StoryPointer, StoryPolarity,
+    StoryRegistry, StorySpec,
+};
 
 /// Private macro expansion support root used by `view!`, `#[component]`, `#[derive(FlatState)]`,
 /// `#[derive(ReactiveStore)]`, and `nativeview-style` macros when invoked through `nativeview`.
@@ -358,8 +364,9 @@ pub mod prelude {
     };
     #[cfg(feature = "core")]
     pub use nativeview_view::{
-        use_length_token, use_style_env, use_theme_scope, use_theme_values, use_token,
-        ScopedTheme, ThemeScope,
+        story, use_length_token, use_style_env, use_theme_scope, use_theme_values, use_token,
+        ScopedTheme, StoryContext, StoryDirection, StoryId, StoryPlatform, StoryPointer,
+        StoryPolarity, StoryRegistry, StorySpec, ThemeScope,
     };
     #[cfg(feature = "core")]
     pub use nativeview_tables::tables::{FlexWrap, Overflow, TextAlign};
