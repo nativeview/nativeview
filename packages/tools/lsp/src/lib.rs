@@ -14,15 +14,28 @@
 //! - **Neovim** — [`editors/neovim`](https://github.com/nativeview/nativeview/tree/main/packages/tools/lsp/editors/neovim):
 //!   Neovim 0.11+ `lsp/nativeview.lua` spec with dynamic per-root command resolution,
 //!   `require("nativeview").setup()` with 0.10 fallback, and `:NativeViewLspInfo` / `:NativeViewLspRestart` commands.
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
+
 mod source;
 pub use source::*;
 
+#[cfg(feature = "server")]
+mod classes;
+#[cfg(feature = "server")]
+mod index;
 #[cfg(feature = "server")]
 mod preview;
 #[cfg(feature = "server")]
 mod server;
 #[cfg(feature = "server")]
 mod stdio;
+#[cfg(feature = "server")]
+mod text;
+#[cfg(feature = "server")]
+mod uri;
 
 #[cfg(feature = "server")]
 pub use stdio::{read_frame, run_stdio, serve_stream, write_frame};

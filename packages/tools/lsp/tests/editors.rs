@@ -102,9 +102,7 @@ fn vscode_manifests_grammar_and_client_are_valid_and_consistent() {
         assert!(props.contains_key(required), "missing config `{required}`");
     }
 
-    let commands = pkg["contributes"]["commands"]
-        .as_array()
-        .expect("commands");
+    let commands = pkg["contributes"]["commands"].as_array().expect("commands");
     assert!(
         commands
             .iter()
@@ -116,9 +114,7 @@ fn vscode_manifests_grammar_and_client_are_valid_and_consistent() {
             .any(|c| c["command"] == "nativeview.lsp.status")
     );
 
-    let grammars = pkg["contributes"]["grammars"]
-        .as_array()
-        .expect("grammars");
+    let grammars = pkg["contributes"]["grammars"].as_array().expect("grammars");
     assert_eq!(grammars.len(), 1);
     assert_eq!(grammars[0]["path"], "./syntaxes/injection.tmLanguage.json");
     assert_eq!(grammars[0]["injectTo"], json!(["source.rust"]));
@@ -128,9 +124,10 @@ fn vscode_manifests_grammar_and_client_are_valid_and_consistent() {
     assert_eq!(tsconfig["compilerOptions"]["outDir"], "out");
     assert_eq!(tsconfig["compilerOptions"]["rootDir"], "src");
 
-    let grammar: Value =
-        serde_json::from_str(&read_editor_file("vscode/syntaxes/injection.tmLanguage.json"))
-            .expect("valid injection.tmLanguage.json");
+    let grammar: Value = serde_json::from_str(&read_editor_file(
+        "vscode/syntaxes/injection.tmLanguage.json",
+    ))
+    .expect("valid injection.tmLanguage.json");
     assert_eq!(grammar["scopeName"], "source.rust.nativeview.injection");
     let repo = grammar["repository"].as_object().expect("repository");
     for key in [
@@ -182,13 +179,13 @@ fn zed_extension_manifest_and_source_match_nativeview_lsp() {
     let ls = ext
         .get("language_servers.nativeview-lsp")
         .expect("language_servers.nativeview-lsp section");
-    assert_eq!(
-        ls.get("languages").map(String::as_str),
-        Some("[\"Rust\"]")
-    );
+    assert_eq!(ls.get("languages").map(String::as_str), Some("[\"Rust\"]"));
 
     let cargo = parse_simple_toml(&read_editor_file("zed/Cargo.toml"));
-    assert!(cargo.contains_key("workspace"), "zed crate must stay standalone");
+    assert!(
+        cargo.contains_key("workspace"),
+        "zed crate must stay standalone"
+    );
     assert_eq!(
         cargo
             .get("lib")
@@ -351,7 +348,7 @@ fn stdio_lsp_initialize_initialized_shutdown_exit_handshake() {
     assert_eq!(responses.len(), 2, "unexpected responses: {responses:?}");
     let caps = &responses[0]["result"]["capabilities"];
     assert_eq!(caps["positionEncoding"], "utf-16");
-    assert_eq!(caps["textDocumentSync"], 1);
+    assert_eq!(caps["textDocumentSync"], 2);
     assert_eq!(caps["hoverProvider"], true);
     assert_eq!(caps["colorProvider"], true);
     assert_eq!(caps["codeActionProvider"], true);

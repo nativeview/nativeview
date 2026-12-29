@@ -8,58 +8,78 @@ use serde_json::{Value, json};
 use crate::server::Server;
 
 const MAX_HEADER_BYTES: usize = 8 * 1024;
-const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Reads one `Content-Length` framed JSON-RPC payload, returning `Ok(None)` on clean EOF.
 ///
 /// Distinguishes truncated headers/bodies (`UnexpectedEof`) from malformed or oversized headers
 /// (`InvalidData`).
 pub fn read_frame(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
-    let mut header_bytes = 0usize;
-    let mut content_length: Option<usize> = None;
-
+    let invalid = |message| io::Error::new(io::ErrorKind::InvalidData, message);
+    let mut header = input.by_ref().take(MAX_HEADER_BYTES as u64);
+    let mut length = None;
+    let mut line = String::new();
     loop {
-        let mut line = String::new();
-        let remaining = MAX_HEADER_BYTES.saturating_sub(header_bytes) as u64;
-        let n = input.by_ref().take(remaining).read_line(&mut line)?;
-        if n == 0 {
-            if header_bytes == 0 {
-                return Ok(None);
+        line.clear();
+        let n = header.read_line(&mut line)?;
+        if n == 0 && header.limit() == MAX_HEADER_BYTES as u64 {
+            return Ok(None);
+        }
+        if !line.ends_with('\n') {
+            if header.limit() == 0 {
+                return Err(invalid("LSP header exceeded 8 KiB limit"));
             }
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
-                "truncated LSP header before body",
+                "truncated LSP header",
             ));
         }
-        if !line.ends_with('\n') {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "LSP header exceeded 8 KiB limit or lacked newline",
-            ));
-        }
-        header_bytes += n;
-
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed.is_empty() {
+        let line = line
+            .strip_suffix("\r\n")
+            .ok_or_else(|| invalid("missing CRLF"))?;
+        if line.is_empty() {
             break;
         }
-        if let Some((key, value)) = trimmed.split_once(':')
-            && key.trim().eq_ignore_ascii_case("Content-Length")
+        let (key, value) = line
+            .split_once(':')
+            .ok_or_else(|| invalid("malformed LSP header"))?;
+        if key.is_empty()
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+            || !value
+                .bytes()
+                .all(|b| b.is_ascii_graphic() || matches!(b, b' ' | b'\t'))
         {
-            if content_length.is_some() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "duplicate Content-Length header",
-                ));
+            return Err(invalid("invalid LSP header characters"));
+        }
+        let value = value.trim();
+        if key.eq_ignore_ascii_case("Content-Length") {
+            if length.is_some() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(invalid("duplicate or invalid Content-Length"));
             }
-            let parsed = value.trim().parse::<usize>().map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, "invalid Content-Length value")
-            })?;
-            content_length = Some(parsed);
+            length = Some(
+                value
+                    .parse::<usize>()
+                    .map_err(|_| invalid("invalid Content-Length"))?,
+            );
+        } else if key.eq_ignore_ascii_case("Content-Type") {
+            for attr in value.split(';').skip(1) {
+                if let Some((key, value)) = attr.split_once('=')
+                    && key.trim().eq_ignore_ascii_case("charset")
+                {
+                    let charset = value.trim().trim_matches('"');
+                    if !charset.eq_ignore_ascii_case("utf-8")
+                        && !charset.eq_ignore_ascii_case("utf8")
+                    {
+                        return Err(invalid("only UTF-8 payloads are supported"));
+                    }
+                }
+            }
         }
     }
 
-    let size = content_length.ok_or_else(|| {
+    let size = length.ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidData, "missing Content-Length header")
     })?;
     if size > MAX_MESSAGE_BYTES {
@@ -84,17 +104,17 @@ pub fn write_frame(out: &mut impl Write, body: &str) -> io::Result<()> {
 pub fn serve_stream(input: &mut impl BufRead, out: &mut impl Write) -> io::Result<i32> {
     let mut server = Server::default();
     while let Some(bytes) = read_frame(input)? {
-        let response = match serde_json::from_slice::<Value>(&bytes) {
-            Ok(m) if m["method"] == "exit" => {
-                return Ok(if server.shutdown { 0 } else { 1 });
-            }
-            Ok(m) => server.receive(m),
-            Err(_) => Some(json!({
+        let responses = match serde_json::from_slice::<Value>(&bytes) {
+            Ok(m) => server.receive(&m),
+            Err(_) => vec![json!({
                 "id": null,
                 "error": {"code": -32700, "message": "Parse error"},
-            })),
+            })],
         };
-        if let Some(mut response) = response {
+        if let Some(code) = server.exit_code {
+            return Ok(code);
+        }
+        for mut response in responses {
             response["jsonrpc"] = json!("2.0");
             write_frame(out, &response.to_string())?;
         }
@@ -156,7 +176,10 @@ mod tests {
         ]);
 
         let mut out = Vec::new();
-        assert_eq!(serve_stream(&mut Cursor::new(input), &mut out).expect("serve"), 0);
+        assert_eq!(
+            serve_stream(&mut Cursor::new(input), &mut out).expect("serve"),
+            0
+        );
         let frames = unframe(&out);
         assert_eq!(frames.len(), 4, "frames={frames:?}");
         assert_eq!(frames[0]["result"]["serverInfo"]["name"], "nativeview-lsp");

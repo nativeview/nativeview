@@ -12,7 +12,7 @@ pub struct Class {
     pub parsed: Result<ParsedClass, StyleSyntaxError>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Diagnostic {
     pub range: Range<usize>,
     pub message: String,
@@ -20,6 +20,17 @@ pub struct Diagnostic {
 }
 
 impl Class {
+    /// Translate a decoded subrange back to absolute source bytes, including Rust escapes.
+    pub(crate) fn spelling(&self, raw: &str, relative: Range<usize>) -> Option<Range<usize>> {
+        let mapped = if self.decoded.is_some() {
+            nativeview_edit::literal_word_range(raw, relative)?
+        } else {
+            relative
+        };
+        raw.get(mapped.clone())?;
+        Some(self.range.start + mapped.start..self.range.start + mapped.end)
+    }
+
     /// Only offer a repair if the entire resulting class parses, including its variants.
     pub fn diagnostic(&self, source: &str) -> Option<Diagnostic> {
         let error = self.parsed.as_ref().err()?;
@@ -29,12 +40,7 @@ impl Class {
             span.start.checked_sub(self.range.start)?..span.end.checked_sub(self.range.start)?;
         let word = self.decoded.as_deref().unwrap_or(raw);
         word.get(relative.clone())?;
-        let range = if self.decoded.is_some() {
-            let mapped = nativeview_edit::literal_word_range(raw, relative.clone())?;
-            self.range.start + mapped.start..self.range.start + mapped.end
-        } else {
-            span.start..span.end
-        };
+        let range = self.spelling(raw, relative.clone())?;
         let replacement = error
             .replacement()
             .filter(|s| !s.chars().any(|c| c.is_control() || matches!(c, '"' | '\\')))
@@ -71,41 +77,56 @@ pub fn analyze(source: &str, mut visit: impl FnMut(&Lex<'_>, usize)) -> Analysis
             };
         }
     };
-    let lex = tables.lex(source);
+    scan(&tables.lex(source), &mut visit)
+}
+
+pub(crate) fn scan(lex: &Lex<'_>, mut visit: impl FnMut(&Lex<'_>, usize)) -> Analysis {
+    let source = lex.src;
+    let mut view_end = 0;
+    let mut groups = Vec::new();
+    let mut recipe_end = 0;
+    let mut style_end = 0;
     let mut result = Analysis::default();
     let mut i = 0;
-    let mut recipes = Vec::<(usize, usize)>::new();
     while i < lex.len() {
-        if let Some(after) = is_macro_rules_at(&lex, i, lex.len()) {
+        if let Some(after) = is_macro_rules_at(lex, i, lex.len()) {
             i = after;
             continue;
         }
-        visit(&lex, i);
-        recipes.retain(|&(_, end)| end > i);
-        if lex.is_ident(i, "recipe")
-            && lex.is_punct(i + 1, b'!')
-            && matches!(lex.punct_byte(i + 2), Some(b'{' | b'(' | b'['))
-        {
-            let limit = lex.close(i + 2);
-            let mut j = i + 3;
-            while j < limit {
-                if matches!(
-                    lex.ident(j),
-                    Some("base" | "variants" | "compound_variants" | "compound_slots")
-                ) && lex.is_punct(j + 1, b':')
-                    && matches!(lex.punct_byte(j + 2), Some(b'{' | b'['))
-                {
-                    recipes.push((j + 2, lex.close(j + 2)));
-                    j = lex.close(j + 2);
-                }
-                j += 1;
+        visit(lex, i);
+        if lex.is_punct(i + 1, b'!') && matches!(lex.punct_byte(i + 2), Some(b'{' | b'(' | b'[')) {
+            let close = lex.close(i + 2);
+            match lex.ident(i) {
+                Some("view") => view_end = view_end.max(close),
+                Some("recipe") => recipe_end = recipe_end.max(close),
+                _ => {}
             }
+        }
+        if i < view_end {
+            while groups.last().is_some_and(|&open| lex.close(open) <= i) {
+                groups.pop();
+            }
+            if matches!(lex.punct_byte(i), Some(b'(' | b'[' | b'{')) {
+                groups.push(i);
+            }
+        }
+        if i < recipe_end
+            && matches!(
+                lex.ident(i),
+                Some("base" | "variants" | "compound_variants" | "compound_slots")
+            )
+            && lex.is_punct(i + 1, b':')
+            && matches!(lex.punct_byte(i + 2), Some(b'{' | b'['))
+        {
+            style_end = style_end.max(lex.close(i + 2));
         }
         if lex.is_string_lit(i)
             && (i >= 2
                 && lex.is_punct(i - 1, b':')
-                && (lex.is_ident(i - 2, "class")
-                    || recipes.iter().any(|&(start, end)| start < i && i < end))
+                && ((i < view_end
+                    && lex.is_ident(i - 2, "class")
+                    && groups.last().is_some_and(|&open| lex.is_punct(open, b'(')))
+                    || i < style_end)
                 || i >= 3
                     && lex.is_ident(i - 3, "tw")
                     && lex.is_punct(i - 2, b'!')
@@ -123,12 +144,24 @@ pub fn analyze(source: &str, mut visit: impl FnMut(&Lex<'_>, usize)) -> Analysis
                 let end = lex.span(i).start + last;
                 result.literals.push(start..end);
                 if raw.starts_with('"') && raw.contains('\\') {
-                    if let Some(words) = nativeview_edit::literal_words(raw) {
+                    if let Err(error) = nativeview_view_syntax::unescape_rust_string(raw, false) {
+                        result.classes.push(Class {
+                            range: start..end,
+                            decoded: None,
+                            parsed: Err(StyleSyntaxError::new(
+                                nativeview_style_syntax::ByteSpan::new(start, end),
+                                error.message,
+                            )),
+                        });
+                    } else if let Some(words) = nativeview_edit::literal_words(raw) {
                         for (range, word) in words {
                             let base = lex.span(i).start;
                             let range = base + range.start..base + range.end;
+                            let Some(spelling) = source.get(range.clone()) else {
+                                continue;
+                            };
                             let parsed = parse_class_token(&word, range.start);
-                            let decoded = (source[range.clone()] != word).then_some(word);
+                            let decoded = (spelling != word).then_some(word);
                             result.classes.push(Class {
                                 range,
                                 parsed,

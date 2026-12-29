@@ -68,7 +68,7 @@ fn editor_roundtrip_has_utf16_ranges_and_only_repairs_the_variant() {
     assert_eq!(responses.len(), 9);
     assert_eq!(
         responses[0]["result"]["capabilities"]["textDocumentSync"],
-        1
+        2
     );
     assert_eq!(responses[1]["params"]["diagnostics"][0]["range"], range);
     let actions = responses[2]["result"].as_array().unwrap();
@@ -142,18 +142,25 @@ fn variant_completion_keeps_the_utility_and_actions_clamp_eol() {
 
 #[test]
 fn protocol_lifecycle_and_recovery() {
-    assert!(exchange(vec![json!({"method":"exit"}).to_string()], 1).is_empty());
+    assert!(
+        exchange(
+            vec![json!({"jsonrpc":"2.0","method":"exit"}).to_string()],
+            1
+        )
+        .is_empty()
+    );
     let out = exchange(
         vec![
             "{".into(),
             json!({"id":8}).to_string(),
-            json!({"method":"shutdown","id":9}).to_string(),
-            json!({"method":"initialize","id":10}).to_string(),
-            json!({"method":"exit"}).to_string(),
+            json!({"jsonrpc":"2.0","method":"initialize","id":7}).to_string(),
+            json!({"jsonrpc":"2.0","method":"shutdown","id":9}).to_string(),
+            json!({"jsonrpc":"2.0","method":"initialize","id":10}).to_string(),
+            json!({"jsonrpc":"2.0","method":"exit"}).to_string(),
         ],
         0,
     );
     assert_eq!(out[0]["error"]["code"], -32700);
     assert_eq!(out[1]["error"]["code"], -32600);
-    assert_eq!(out[3]["error"]["code"], -32600);
+    assert_eq!(out[4]["error"]["code"], -32600);
 }

@@ -5,8 +5,8 @@ use nativeview_style_syntax::{
     Axis2D, ColorSchemeVariant, ParsedClass, SpacingEdge, UtilityDecl as U, Variant,
 };
 
-fn resolve(source: &str, p: &ParsedClass) -> Option<TypedStyle> {
-    let program = nativeview_style_live::class_program(p.utility_span.slice(source)).ok()?;
+fn resolve(utility: &str, p: &ParsedClass) -> Option<TypedStyle> {
+    let program = nativeview_style_live::class_program(utility).ok()?;
     let dark = p
         .variants
         .iter()
@@ -21,7 +21,7 @@ fn resolve(source: &str, p: &ParsedClass) -> Option<TypedStyle> {
         .ok()
 }
 
-pub fn color(source: &str, p: &ParsedClass) -> Option<(&'static str, ColorRgba)> {
+pub fn color(utility: &str, p: &ParsedClass) -> Option<(&'static str, ColorRgba)> {
     let (prop, spec) = match &p.utility {
         U::BgColor(c) => ("background-color", c),
         U::TextColor(c) => ("color", c),
@@ -36,7 +36,7 @@ pub fn color(source: &str, p: &ParsedClass) -> Option<(&'static str, ColorRgba)>
     ) {
         return None;
     }
-    let style = resolve(source, p)?;
+    let style = resolve(utility, p)?;
     let v = style.style();
     let value = match &p.utility {
         U::BgColor(_) => v.background,
@@ -47,16 +47,11 @@ pub fn color(source: &str, p: &ParsedClass) -> Option<(&'static str, ColorRgba)>
     Some((prop, value))
 }
 
-pub fn describe(source: &str, p: &ParsedClass) -> String {
-    if let Some((property, color)) = color(source, p) {
-        let alpha = if color.a == 255 {
-            String::new()
-        } else {
-            format!("{:02x}", color.a)
-        };
-        return format!("{property}: {}{alpha};\nDefault theme", color.hex_rgb());
+pub fn describe(utility: &str, p: &ParsedClass) -> String {
+    if let Some((property, color)) = color(utility, p) {
+        return format!("{property}: {};\nDefault theme", color.hex_css());
     }
-    if let Some(style) = resolve(source, p) {
+    if let Some(style) = resolve(utility, p) {
         let l = style.layout();
         let v = style.style();
         match &p.utility {
@@ -78,17 +73,11 @@ pub fn describe(source: &str, p: &ParsedClass) -> String {
             U::FlexDirection(_) => {
                 return format!(
                     "flex-direction: {};",
-                    p.utility_span
-                        .slice(source)
-                        .trim_start_matches("flex-")
-                        .replace("col", "column")
+                    utility.trim_start_matches("flex-").replace("col", "column")
                 );
             }
             U::AlignItems(_) => {
-                return format!(
-                    "align-items: {};",
-                    p.utility_span.slice(source).trim_start_matches("items-")
-                );
+                return format!("align-items: {};", utility.trim_start_matches("items-"));
             }
             _ => {}
         }

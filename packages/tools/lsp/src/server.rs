@@ -1,222 +1,313 @@
-use crate::preview;
-use crate::{Analysis, Diagnostic, analyze};
-use nativeview_style_syntax::{KNOWN_UTILITIES, KNOWN_VARIANTS};
+use crate::{
+    Analysis, Diagnostic,
+    index::{Index, Issue},
+    text::Text,
+    uri,
+};
 use serde_json::{Value, json};
-use std::{collections::HashMap, ops::Range};
+use std::collections::BTreeMap;
 
-struct Document {
-    text: String,
-    lines: Vec<usize>,
-    analysis: Analysis,
-    errors: Vec<Diagnostic>,
+pub(crate) struct Document {
+    pub uri: String,
+    version: Option<i32>,
+    pub text: Text,
+    pub analysis: Analysis,
+    pub index: Index,
+    linked: Vec<Issue>,
 }
+
 impl Document {
-    fn new(text: String) -> Self {
-        let analysis = analyze(&text, |_, _| {});
-        let errors = analysis
-            .classes
-            .iter()
-            .filter_map(|c| c.diagnostic(&text))
-            .collect();
+    fn new(uri: String, key: &str, version: Option<i32>, text: Text) -> Self {
+        let (analysis, mut index) = Index::build(key, &text.source);
+        index.issues.extend(
+            analysis
+                .classes
+                .iter()
+                .filter_map(|class| class.diagnostic(&text.source))
+                .map(|error| Issue::new("invalid-class", error)),
+        );
         Self {
-            lines: std::iter::once(0)
-                .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-                .collect(),
+            uri,
+            version,
             text,
             analysis,
-            errors,
+            index,
+            linked: Vec::new(),
         }
     }
-    fn offset(&self, pos: &Value) -> Option<usize> {
-        let row = usize::try_from(pos["line"].as_u64()?).ok()?;
-        let mut units = usize::try_from(pos["character"].as_u64()?).ok()?;
-        let start = *self.lines.get(row)?;
-        let end = self.lines.get(row + 1).copied().unwrap_or(self.text.len());
-        let line = self.text[start..end].trim_end_matches(['\n', '\r']);
-        for (byte, c) in line.char_indices() {
-            if units == 0 {
-                return Some(start + byte);
-            }
-            units = units.checked_sub(c.len_utf16())?;
+
+    fn issues(&self) -> impl Iterator<Item = &Issue> {
+        self.index.issues.iter().chain(&self.linked)
+    }
+
+    fn publish(&self) -> Value {
+        let diagnostics = self
+            .issues()
+            .map(|issue| {
+                let d = &issue.error;
+                json!({
+                    "range": self.text.range(&d.range),
+                    "severity": 1,
+                    "source": "nativeview",
+                    "code": issue.code,
+                    "message": d.message,
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut params = json!({"uri":self.uri});
+        params["diagnostics"] = Value::Array(diagnostics);
+        if let Some(version) = self.version {
+            params["version"] = json!(version);
         }
-        Some(start + line.len())
+        let mut message = json!({"method":"textDocument/publishDiagnostics"});
+        message["params"] = params;
+        message
     }
-    fn position(&self, byte: usize) -> Value {
-        let clamped = byte.min(self.text.len());
-        let line = self
-            .lines
-            .partition_point(|start| *start <= clamped)
-            .saturating_sub(1);
-        let col_start = self.lines.get(line).copied().unwrap_or(0);
-        let character = self
-            .text
-            .get(col_start..clamped)
-            .map_or(0, |slice| slice.encode_utf16().count());
-        json!({"line": line, "character": character})
-    }
-    fn range(&self, span: &Range<usize>) -> Value {
-        json!({"start":self.position(span.start),"end":self.position(span.end)})
-    }
-    fn diagnostics(&self) -> Vec<Value> {
-        self.errors.iter().map(|d|json!({"range":self.range(&d.range),"severity":1,"source":"nativeview","code":"invalid-class","message":d.message})).collect()
-    }
-    fn actions(&self, uri: &str, r: &Value) -> Value {
-        let (Some(a), Some(b)) = (self.offset(&r["start"]), self.offset(&r["end"])) else {
+
+    fn actions(&self, params: &Value) -> Value {
+        let Some(span) = self.text.offsets(&params["range"]) else {
             return json!([]);
         };
-        let mut actions = vec![];
-        for d in &self.errors {
-            if let Some(candidate) = &d.replacement
-                && (if a == b {
-                    d.range.start <= a && a <= d.range.end
+        if let Some(kinds) = params["context"]["only"].as_array()
+            && !kinds.iter().any(|k| k == "quickfix")
+        {
+            return json!([]);
+        }
+        let mut actions = Vec::new();
+        for issue in self.issues() {
+            let Diagnostic {
+                range, replacement, ..
+            } = &issue.error;
+            if let Some(candidate) = replacement
+                && (if span.is_empty() {
+                    range.start <= span.start && span.start <= range.end
                 } else {
-                    a < d.range.end && b > d.range.start
+                    span.start < range.end && range.start < span.end
                 })
             {
-                actions.push(json!({"title":format!("Replace with {candidate}"),"kind":"quickfix",
-                    "edit":{"changes":{(uri):[{"range":self.range(&d.range),"newText":candidate}]}}}));
+                actions.push(json!({
+                    "title":format!("Replace with {candidate}"),
+                    "kind":"quickfix",
+                    "edit":{"changes":{(&self.uri):[{
+                        "range":self.text.range(range),
+                        "newText":candidate,
+                    }]}}
+                }));
             }
         }
-        json!(actions)
-    }
-    fn complete(&self, pos: &Value) -> Value {
-        let Some(at) = self.offset(pos) else {
-            return json!([]);
-        };
-        if !self
-            .analysis
-            .literals
-            .iter()
-            .any(|r| r.start <= at && at <= r.end)
-        {
-            return json!([]);
-        }
-        let token = self
-            .analysis
-            .classes
-            .iter()
-            .find(|c| c.range.start <= at && at <= c.range.end);
-        let (prefix, end) =
-            token.map_or(("", at), |c| (&self.text[c.range.start..at], c.range.end));
-        let segment = prefix.rsplit(':').next().unwrap_or("");
-        let start = at.saturating_sub(segment.len());
-        let next_colon = self.text.get(at..end).and_then(|s| s.find(':')).map(|i| at + i);
-        let range = self.range(&(start..next_colon.map_or(end, |colon| colon + 1)));
-        let mut items = Vec::new();
-        for label in KNOWN_UTILITIES
-            .iter()
-            .map(|s| s.to_string())
-            .chain(KNOWN_VARIANTS.iter().map(|s| format!("{s}:")))
-            .filter(|s| s.starts_with(segment) && (next_colon.is_none() || s.ends_with(':')))
-        {
-            items.push(json!({"label":label,"kind":12,"textEdit":{"range":range,"newText":label}}));
-        }
-        json!(items)
-    }
-    fn hover(&self, pos: &Value) -> Option<Value> {
-        let byte = self.offset(pos)?;
-        let class = self
-            .analysis
-            .classes
-            .iter()
-            .find(|c| c.range.contains(&byte))?;
-        let parsed = class.parsed.as_ref().ok()?;
-        let label = &self.text[class.range.clone()];
-        let body = if class.decoded.is_some() {
-            format!("{:?}", parsed.utility)
-        } else {
-            preview::describe(&self.text, parsed)
-        };
-        Some(
-            json!({"contents":{"kind":"plaintext","value":format!("{label}\n{body}")},"range":self.range(&class.range)}),
-        )
-    }
-    fn colors(&self) -> Value {
-        let entries=self.analysis.classes.iter().filter_map(|class|{
-            if class.decoded.is_some(){return None}
-            let p=class.parsed.as_ref().ok()?;
-            let (_,c)=preview::color(&self.text,p)?;
-            let unit=|v:u8|f64::from(v)/255.0;
-            Some(json!({"range":self.range(&(p.utility_span.start..p.utility_span.end)),"color":{"red":unit(c.r),"green":unit(c.g),"blue":unit(c.b),"alpha":unit(c.a)}}))
-        }).collect::<Vec<_>>();
-        json!(entries)
+        Value::Array(actions)
     }
 }
 
 #[derive(Default)]
-pub struct Server {
-    docs: HashMap<String, Document>,
-    pub shutdown: bool,
+enum State {
+    #[default]
+    New,
+    Running,
+    Shutdown,
 }
+
+#[derive(Default)]
+pub(crate) struct Server {
+    pub docs: BTreeMap<String, Document>,
+    state: State,
+    pub exit_code: Option<i32>,
+}
+
+fn error(id: &Value, code: i32, message: &str) -> Vec<Value> {
+    vec![json!({"id":id,"error":{"code":code,"message":message}})]
+}
+
+fn result(id: &Value, value: Value) -> Vec<Value> {
+    let mut reply = json!({"id":id});
+    reply["result"] = value;
+    vec![reply]
+}
+
 impl Server {
-    pub fn receive(&mut self, m: Value) -> Option<Value> {
-        let Some(method) = m["method"].as_str() else {
-            return Some(
-                json!({"id":m.get("id")?,"error":{"code":-32600,"message":"Missing method"}}),
-            );
-        };
-        let p = &m["params"];
-        let file = &p["textDocument"];
-        let uri = file["uri"].as_str().unwrap_or_default();
+    pub fn receive(&mut self, m: &Value) -> Vec<Value> {
         let id = m.get("id");
-        if self.shutdown {
-            return Some(json!({"id":id?,"error":{"code":-32600,"message":"Server shut down"}}));
+        let p = &m["params"];
+        let method = m["method"].as_str();
+        let valid_id = id
+            .is_none_or(|i| i.is_string() || i.as_i64().is_some_and(|n| i32::try_from(n).is_ok()));
+        if !valid_id || method.is_none() || m["jsonrpc"] != "2.0" {
+            // Replies to server requests never require another reply.
+            if method.is_none()
+                && id.is_some()
+                && (m.get("result").is_some() || m.get("error").is_some())
+            {
+                return vec![];
+            }
+            return error(&Value::Null, -32600, "Invalid request");
         }
-        let doc = self.docs.get(uri);
-        let result = match method {
-            "initialize" => {
-                json!({
-                    "serverInfo": {
-                        "name": "nativeview-lsp",
-                        "version": env!("CARGO_PKG_VERSION"),
-                    },
-                    "capabilities": {
-                        "positionEncoding": "utf-16",
-                        "textDocumentSync": 1,
-                        "hoverProvider": true,
-                        "completionProvider": {"triggerCharacters": ["\"", " ", ":", "-"]},
-                        "colorProvider": true,
-                        "codeActionProvider": true,
-                    },
+        let method = method.unwrap_or_default();
+        let Some(id) = id else {
+            if method == "exit" && p.is_null() {
+                self.exit_code = Some(i32::from(!matches!(self.state, State::Shutdown)));
+            } else if matches!(self.state, State::Running) {
+                // Requests run synchronously. A cancellation processed here is late or unknown,
+                // and must never suppress a future request reusing the same id.
+                return self.notify(method, p).unwrap_or_default();
+            }
+            return vec![];
+        };
+        match (&self.state, method) {
+            (State::New, "initialize") => {
+                if !p.is_null() && !p.is_object() {
+                    return error(id, -32602, "Invalid initialization parameters");
+                }
+                self.state = State::Running;
+                result(
+                    id,
+                    json!({
+                        "serverInfo":{"name":"nativeview-lsp","version":env!("CARGO_PKG_VERSION")},
+                        "capabilities":{
+                            "positionEncoding":"utf-16",
+                            "textDocumentSync":2,
+                            "hoverProvider":true,
+                            "definitionProvider":true,
+                            "completionProvider":{"triggerCharacters":["\""," ",":","-","(",",","{"]},
+                            "colorProvider":true,
+                            "codeActionProvider":true
+                        }
+                    }),
+                )
+            }
+            (State::New, _) => error(id, -32002, "Server not initialized"),
+            (State::Shutdown, _)
+            | (
+                _,
+                "initialize"
+                | "exit"
+                | "initialized"
+                | "textDocument/didOpen"
+                | "textDocument/didChange"
+                | "textDocument/didClose",
+            ) => error(id, -32600, "Invalid request"),
+            (_, "shutdown") => {
+                if !p.is_null() {
+                    return error(id, -32602, "Invalid shutdown parameters");
+                }
+                self.state = State::Shutdown;
+                self.docs.clear();
+                result(id, Value::Null)
+            }
+            (
+                _,
+                "textDocument/hover"
+                | "textDocument/definition"
+                | "textDocument/completion"
+                | "textDocument/documentColor"
+                | "textDocument/colorPresentation"
+                | "textDocument/codeAction",
+            ) => match self.query(method, p) {
+                Some(value) => result(id, value),
+                None => error(id, -32602, "Invalid document parameters"),
+            },
+            _ => error(id, -32601, "Method not found"),
+        }
+    }
+
+    fn query(&self, method: &str, p: &Value) -> Option<Value> {
+        let key = uri::key(p["textDocument"]["uri"].as_str()?)?;
+        let doc = self.docs.get(key.as_ref());
+        let position = &p["position"];
+        let valid = |pos: &Value| pos["line"].is_u64() && pos["character"].is_u64();
+        match method {
+            "textDocument/codeAction" => {
+                if !valid(&p["range"]["start"]) || !valid(&p["range"]["end"]) {
+                    return None;
+                }
+                Some(doc.map_or(json!([]), |d| d.actions(p)))
+            }
+            "textDocument/documentColor" => Some(doc.map_or(json!([]), Document::colors)),
+            "textDocument/colorPresentation" => {
+                doc.map_or(Some(json!([])), |doc| doc.presentation(p))
+            }
+            _ if !valid(position) => None,
+            _ => {
+                let Some((doc, at)) = doc.and_then(|d| Some((d, d.text.offset(position)?))) else {
+                    return Some(if method == "textDocument/completion" {
+                        json!([])
+                    } else {
+                        Value::Null
+                    });
+                };
+                Some(match method {
+                    "textDocument/completion" => doc
+                        .class_completion(at)
+                        .unwrap_or_else(|| self.complete(doc, at)),
+                    "textDocument/hover" => doc
+                        .class_hover(at)
+                        .or_else(|| self.hover(doc, at))
+                        .unwrap_or_default(),
+                    _ => self.definition(doc, at).unwrap_or_default(),
                 })
             }
-            "shutdown" => {
-                self.shutdown = true;
-                Value::Null
-            }
-            "initialized" | "$/cancelRequest" | "$/setTrace" => return None,
-            "textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose" => {
-                let diagnostics = if method.ends_with("didClose") {
-                    self.docs.remove(uri);
-                    vec![]
-                } else {
-                    let text = if method.ends_with("didOpen") {
-                        file["text"].as_str()?
-                    } else {
-                        p["contentChanges"].as_array()?.last()?["text"].as_str()?
-                    };
-                    let doc = Document::new(text.to_owned());
-                    let errors = doc.diagnostics();
-                    self.docs.insert(uri.to_owned(), doc);
-                    errors
-                };
-                return Some(
-                    json!({"method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":diagnostics}}),
-                );
-            }
-            "textDocument/hover" => doc
-                .and_then(|d| d.hover(&p["position"]))
-                .unwrap_or_default(),
-            "textDocument/completion" => doc.map_or(json!([]), |d| d.complete(&p["position"])),
-            "textDocument/documentColor" => doc.map_or(json!([]), Document::colors),
-            "textDocument/colorPresentation" => json!([]),
-            "textDocument/codeAction" => doc.map_or(json!([]), |d| d.actions(uri, &p["range"])),
-            _ => {
-                return Some(
-                    json!({"id":id?,"error":{"code":-32601,"message":"Method not found"}}),
-                );
-            }
+        }
+    }
+
+    fn notify(&mut self, method: &str, p: &Value) -> Option<Vec<Value>> {
+        let file = &p["textDocument"];
+        let uri = file["uri"].as_str()?;
+        let key = uri::key(uri)?;
+        let version = match file.get("version") {
+            Some(v) => Some(i32::try_from(v.as_i64()?).ok()?),
+            None => None,
         };
-        Some(json!({"id":id?,"result":result}))
+        let mut out = Vec::new();
+        let doc = self.docs.get(key.as_ref());
+        let previous = doc.is_some_and(|d| !d.index.declarations.is_empty());
+        let text = match method {
+            "textDocument/didClose" => {
+                let closed = self.docs.remove(key.as_ref())?;
+                out.push(json!({"method":"textDocument/publishDiagnostics","params":{"uri":closed.uri,"diagnostics":[]}}));
+                None
+            }
+            "textDocument/didOpen" if doc.is_none() => {
+                Some((uri.to_owned(), Text::new(file["text"].as_str()?.to_owned())))
+            }
+            "textDocument/didChange" => {
+                let doc = doc?;
+                if version < doc.version || (version.is_some() && version == doc.version) {
+                    return None;
+                }
+                Some((
+                    doc.uri.clone(),
+                    doc.text.changed(p["contentChanges"].as_array()?)?,
+                ))
+            }
+            _ => return None,
+        };
+        if let Some((uri, text)) = text {
+            self.docs
+                .insert(key.to_string(), Document::new(uri, &key, version, text));
+        }
+        // A definition can appear, disappear or become ambiguous while a caller is unchanged.
+        let relink = previous
+            || self
+                .docs
+                .get(key.as_ref())
+                .is_some_and(|d| !d.index.declarations.is_empty());
+        let changed = self
+            .docs
+            .iter()
+            .filter_map(|(k, doc)| {
+                let current = k == key.as_ref();
+                if !current && (!relink || doc.index.calls.is_empty()) {
+                    return None;
+                }
+                let issues = self.prop_issues(doc);
+                (current || issues != doc.linked).then(|| (k.clone(), issues))
+            })
+            .collect::<Vec<_>>();
+        for (k, issues) in changed {
+            if let Some(doc) = self.docs.get_mut(&k) {
+                doc.linked = issues;
+                out.push(doc.publish());
+            }
+        }
+        Some(out)
     }
 }
