@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 
+use nativeview_backend_web::events::AppAnswer;
 use nativeview_backend_web::WebTableSystem;
 use nativeview_engine::VsyncPacer;
 use nativeview_resources::{MemoryTrimOutcome, MemoryTrimParticipant};
@@ -236,8 +237,8 @@ impl WebSessionApp for ClockWebApp {
         self.job = Some(None);
         false
     }
-    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
-        nativeview_abi::KeyOutcome::Consumed
+    fn take_answer(&mut self) -> AppAnswer {
+        AppAnswer::default()
     }
     fn tick(&mut self, now_ms: u64) -> bool {
         self.ticks.fetch_add(1, Ordering::AcqRel);
@@ -327,7 +328,7 @@ fn seed_reduced_motion_updates_app_first_then_live_and_late_tick_hooks() {
         fn store_mut(&mut self) -> Option<&mut NodeStore> { WebSessionApp::store_mut(&mut self.inner) }
         fn poll_work(&mut self, w: &core::task::Waker) -> bool { WebSessionApp::poll_work(&mut self.inner, w) }
         fn dispatch_events(&mut self, e: nativeview_abi::ValidatedEvents<'_>) -> bool { WebSessionApp::dispatch_events(&mut self.inner, e) }
-        fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { WebSessionApp::take_key_outcome(&mut self.inner) }
+        fn take_answer(&mut self) -> AppAnswer { WebSessionApp::take_answer(&mut self.inner) }
         fn set_reduced_motion(&mut self, reduced: bool) -> bool {
             self.log.lock().unwrap().push(if reduced { "app:true" } else { "app:false" });
             self.inner.set_reduced_motion(reduced)

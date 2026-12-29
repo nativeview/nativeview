@@ -578,10 +578,7 @@ pub(crate) fn attach_wheel_on_element(
             we.alt_key(),
             false,
         );
-        sinks.state.borrow_mut().app_default_prevented = false;
-        sinks.emit(|q, sid, ts| q.push_wheel(sid, leaf, ts, dx, dy, flags));
-        let prevented = core::mem::take(&mut sinks.state.borrow_mut().app_default_prevented);
-        if prevented {
+        if sinks.emit_preventable(|q, sid, ts| q.push_wheel(sid, leaf, ts, dx, dy, flags)) {
             ev.prevent_default();
         }
     });

@@ -231,16 +231,6 @@ pub fn normalize_dom_wheel_delta(
     (sx as f32, sy as f32)
 }
 
-impl crate::WebBackend {
-    /// Reports whether any app listener called `EventCx::prevent_default()` during the synchronous
-    /// dispatch triggered by the currently unwinding DOM callback (e.g. `wheel`), allowing the
-    /// active DOM listener to call `ev.prevent_default()` synchronously.
-    #[inline]
-    pub fn report_default_prevented(&self, prevented: bool) {
-        self.event_state.borrow_mut().app_default_prevented = prevented;
-    }
-}
-
 #[cfg(test)]
 mod wheel_tests {
     use super::*;
@@ -310,15 +300,5 @@ mod wheel_tests {
         assert_eq!(normalize_dom_wheel_delta(0.0, 3.0, 1, 400.0, 300.0), (0.0, 3.0 * line));
         assert_eq!(normalize_dom_wheel_delta(0.5, 1.0, 2, 400.0, 300.0), (200.0, 300.0));
         assert_eq!(normalize_dom_wheel_delta(f64::NAN, f64::INFINITY, 0, 400.0, 300.0), (0.0, 0.0));
-    }
-
-    #[test]
-    fn report_default_prevented_updates_web_backend_event_state() {
-        let backend = crate::WebBackend::new();
-        assert!(!backend.event_state.borrow().app_default_prevented);
-        backend.report_default_prevented(true);
-        assert!(backend.event_state.borrow().app_default_prevented);
-        backend.report_default_prevented(false);
-        assert!(!backend.event_state.borrow().app_default_prevented);
     }
 }

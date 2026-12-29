@@ -6,7 +6,7 @@
 //! - Parent-authored `divide-*` emitting `> :where(:not([hidden])... ~ ...)` child combinators
 
 use nativeview_abi::{ColorRgba, SemanticColor};
-use nativeview_backend_web::WebBackend;
+use nativeview_backend_web::{WebBackend, NV_BASE_RESET_CSS};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{
     ChangeSet, NodeId, NodeStore, Rgba, RowPatch, SemanticColorBindings, SemanticColorSlot,
@@ -310,4 +310,58 @@ fn a_focus_ring_replaces_the_outline_of_the_browser() {
     assert!(!gone(&own), "an outline of the node itself stays: {own}");
     let both = css_with_ring(InteractionState::FOCUS_VISIBLE, 2.0, 0.0, Some(3.0));
     assert!(!gone(&both), "an outline in the same state stays: {both}");
+}
+
+/// A border nobody gave a color draws nothing on any host. CSS would take the color of the text,
+/// so the reset sets the color for every node, and no later reset rule may take it back (the
+/// `border` shorthand does).
+#[test]
+fn a_border_without_a_color_is_invisible_not_text_colored() {
+    let (_, base) = NV_BASE_RESET_CSS.split_once("@layer nv-base{").expect("base layer");
+    assert!(base.contains(":where(.nv:not(input,select,hr)){border-color:transparent}"), "{base}");
+    for rule in base.split('}') {
+        let Some((selector, decls)) = rule.split_once('{') else { continue };
+        assert!(!decls.split(';').any(|d| d.starts_with("border:")), "{selector} resets the border color: {decls}");
+    }
+}
+
+/// The CSS of a node of border color `color` whose border only `state` widens.
+fn css_with_border_in(state: InteractionState, color: Option<Rgba>, uniform: bool) -> String {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let id = tx.create();
+    tx.set_children(NodeId::ROOT, &[id]);
+    if let Some(color) = color {
+        tx.edit::<Visual>(id).border_color(color);
+    }
+    let mut bottom = BoxBorders::EMPTY;
+    bottom.set_side_width(2, 3.0);
+    tx.with_temp_resources(|scope| {
+        let mut patch = RowPatch::new();
+        if uniform {
+            patch.set(Visual::BORDER_WIDTH, 3.0);
+            patch.set(Visual::BORDER_STYLE, BorderStyle::Solid);
+        } else {
+            patch = patch.box_borders_id(scope.intern(&bottom));
+        }
+        let rules = StyleRules::new(vec![StyleRule::state(state, patch)]);
+        scope.tx().edit::<Responsive>(id).style_rules(Some(&rules));
+    });
+    tx.commit_into(&mut changes);
+    let mut web = WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    web.render_ssr(&store).style_css
+}
+
+#[test]
+fn a_border_that_only_a_state_widens_has_the_color_of_the_node() {
+    for uniform in [false, true] {
+        let css = css_with_border_in(InteractionState::HOVER, Some(Rgba::new(1, 2, 3, 255)), uniform);
+        assert!(css.contains("border-color:#010203;"), "uniform {uniform}: {css}");
+        assert!(css.contains("width:3px;"), "uniform {uniform}: {css}");
+        let plain = css_with_border_in(InteractionState::HOVER, None, uniform);
+        assert!(!plain.contains("border-color:"), "the reset already says transparent: {plain}");
+    }
 }

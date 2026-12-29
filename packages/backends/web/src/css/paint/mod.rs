@@ -342,23 +342,24 @@ pub(super) fn write_visual_and_typography_css(
             && b_style != BorderStyle::None
             && !use_svg_border
             && !concentric_chrome;
-        if nativeview_tables::usage::box_borders_used() && let Some(ref borders) = bb {
-            if borders.has_sides() && !border_shorthand_emitted {
-                if use_svg_border {
+        if !border_shorthand_emitted {
+            // Also without a width: a side or a state rule may bring one.
+            let colored = v.border_color() != Rgba::TRANSPARENT || sem.is_some_and(|b| b.border_color.is_some());
+            if use_svg_border {
+                if bb.as_ref().is_some_and(|b| b.has_sides()) {
                     out.push_str("border-color:transparent;");
-                } else if concentric_chrome
-                    && (sem.is_some_and(|b| b.border_color.is_some())
-                        || v.border_color() != Rgba::TRANSPARENT)
-                {
-                    out.push_str("border-color:var(--nv-bs-bc);");
-                } else if sem.is_some_and(|b| b.border_color.is_some())
-                    || v.border_color() != Rgba::TRANSPARENT
-                {
-                    out.push_str("border-color:");
-                    write_border_color(store, id, v, out);
-                    out.push(';');
                 }
+            } else if colored {
+                out.push_str("border-color:");
+                if concentric_chrome {
+                    out.push_str("var(--nv-bs-bc)");
+                } else {
+                    write_border_color(store, id, v, out);
+                }
+                out.push(';');
             }
+        }
+        if nativeview_tables::usage::box_borders_used() && let Some(ref borders) = bb {
             write_box_borders_sides_css(
                 borders,
                 b_style,

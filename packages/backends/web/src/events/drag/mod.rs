@@ -2,6 +2,8 @@
 //! shared [`DragDomState`], and target-chain helpers (drop target listeners live in
 //! `drag_dom_targets.rs`).
 
+pub(crate) mod targets;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

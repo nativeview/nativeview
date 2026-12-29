@@ -17,6 +17,7 @@ use nativeview_abi::{
     EventBatchBuf, EventSet, InteractionEvent, LayoutEvent, NodeId, VisibilityChange,
     VisibilityOptions,
 };
+use nativeview_backend_web::events::AppAnswer;
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::{write_visibility_options, StoreBackend};
 use nativeview_store::{ChangeSet, Length, NodeStore};
@@ -493,9 +494,7 @@ async fn web_paste_sync_cancel_image_bytes_and_unmount_guard() {
                     prevent = sp.get();
                 }
             }
-            if prevent {
-                guard.report_default_prevented(true);
-            }
+            guard.report_answer(AppAnswer { default_prevented: prevent, ..AppAnswer::default() });
         });
     }
 

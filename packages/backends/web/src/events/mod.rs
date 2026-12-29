@@ -2,7 +2,6 @@
 
 #[cfg(target_arch = "wasm32")] pub(crate) mod dom;
 #[cfg(target_arch = "wasm32")] pub(crate) mod drag;
-#[cfg(target_arch = "wasm32")] pub(crate) mod drag_targets;
 #[cfg(target_arch = "wasm32")] pub(crate) mod hooks;
 mod arrow_owner;
 pub mod keys;
@@ -16,12 +15,16 @@ pub use keys::IME_PROCESS_KEY_CODE;
 #[cfg(target_arch = "wasm32")] pub(crate) mod pointer;
 pub mod replay;
 mod scroll_snap;
+mod sinks;
 mod state;
 #[cfg(target_arch = "wasm32")] pub(crate) mod wasm_helpers;
 pub use scroll_snap::{
     compute_scroll_prepare_rect, normalize_dom_wheel_delta, resolve_wheel_dispatch,
     ProgrammaticScrollGuard, ScrollMetrics, ScrollSnapFallbackTracker,
 };
+pub use sinks::AppAnswer;
+pub(crate) use sinks::EventSinks;
+#[cfg(target_arch = "wasm32")] pub(crate) use sinks::notify_event;
 pub use state::*;
 mod menu_input;
 pub use menu_input::MenuInput;

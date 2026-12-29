@@ -1,0 +1,147 @@
+//! What a DOM listener does with an event: queues it, lets the host dispatch it and reads the
+//! app's answer.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use nativeview_abi::{EventBatchBuf, EventFlags, KeyEventInput, KeyOutcome, NodeId, SurfaceId, TimestampUs};
+
+use super::WebEventState;
+use crate::RenderCallback;
+
+/// How the app answered one dispatched batch of events.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AppAnswer {
+    /// The outcome of the batch's key down.
+    pub key: KeyOutcome,
+    /// Whether a listener called `EventCx::prevent_default()`.
+    pub default_prevented: bool,
+}
+
+/// Shared event-queue handles a live DOM listener (or a synthetic key down) pushes into.
+#[derive(Clone)]
+pub(crate) struct EventSinks {
+    pub(crate) surface_id: Rc<Cell<SurfaceId>>,
+    pub(crate) events: Rc<RefCell<EventBatchBuf>>,
+    pub(crate) state: Rc<RefCell<WebEventState>>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) interaction: Rc<RefCell<nativeview_engine::InteractionTracker>>,
+    pub(crate) on_event: Rc<RefCell<Option<RenderCallback>>>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) native_sweeps: Rc<RefCell<crate::native_events::NativeEventSweeps>>,
+}
+
+impl EventSinks {
+    /// Queues events through `push(queue, surface)` and notifies the host, which dispatches them
+    /// synchronously and reports back ([`crate::WebBackend::report_answer`]): the app's answer to
+    /// them, `None` when the host dispatched nothing.
+    pub(crate) fn ask(&self, push: impl FnOnce(&mut EventBatchBuf, SurfaceId)) -> Option<AppAnswer> {
+        self.state.borrow_mut().app_answer = None;
+        push(&mut self.events.borrow_mut(), self.surface_id.get());
+        notify_event(&self.on_event);
+        self.state.borrow_mut().app_answer.take()
+    }
+
+    /// Asks the app about one key down.
+    pub(crate) fn dispatch_key_down(&self, ts: TimestampUs, target: NodeId, key: &str, code: &str, flags: EventFlags, key_code: u32) -> Option<KeyOutcome> {
+        let answer = self.ask(|q, surface| {
+            q.push_key_down(KeyEventInput { surface, node: target, timestamp: ts, key, code, flags, key_code });
+        });
+        answer.map(|a| a.key)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl EventSinks {
+    /// Pushes events through `push(queue, surface, now)`, then notifies the host. The queue
+    /// borrow ends before the (possibly re-entrant, commit-pumping) host callback runs.
+    pub(crate) fn emit(&self, push: impl FnOnce(&mut EventBatchBuf, SurfaceId, TimestampUs)) {
+        self.queue(push);
+        notify_event(&self.on_event);
+    }
+
+    /// Emits like [`Self::emit`]; `true` when the app prevented the browser's default action.
+    pub(crate) fn emit_preventable(&self, push: impl FnOnce(&mut EventBatchBuf, SurfaceId, TimestampUs)) -> bool {
+        self.ask(|q, surface| push(q, surface, super::now_us())).is_some_and(|a| a.default_prevented)
+    }
+
+    /// Pushes events like [`Self::emit`] for the next host dispatch to deliver.
+    pub(crate) fn queue(&self, push: impl FnOnce(&mut EventBatchBuf, SurfaceId, TimestampUs)) {
+        push(&mut self.events.borrow_mut(), self.surface_id.get(), super::now_us());
+    }
+
+    /// Wakes the host event pump when live DOM interaction state changed on a surface with active
+    /// `LayoutEvent::Visibility` subscribers so style-driven visibility transitions re-evaluate even
+    /// when no app `Interaction` event was queued.
+    #[inline]
+    pub(crate) fn notify_interaction_refresh(&self) {
+        if self.state.borrow().want_visibility_observer() {
+            notify_event(&self.on_event);
+        }
+    }
+}
+
+impl crate::WebBackend {
+    /// Reports how the app answered the batch the host just dispatched, for the DOM listener that
+    /// waits for it. A listener's own events are in the first batch after it asked. Batches after
+    /// that one carry what the commit caused (a field that took the focus) and answer nothing.
+    pub fn report_answer(&self, answer: AppAnswer) {
+        self.event_state.borrow_mut().app_answer.get_or_insert(answer);
+    }
+}
+
+pub(crate) fn notify_event(on_event: &Rc<RefCell<Option<RenderCallback>>>) {
+    let cb = on_event.borrow().clone();
+    if let Some(cb) = cb {
+        cb();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::WebBackend;
+
+    /// A backend whose host answers every notification with `answers`, one per batch.
+    fn host(answers: &'static [AppAnswer]) -> Rc<RefCell<WebBackend>> {
+        let backend = Rc::new(RefCell::new(WebBackend::new()));
+        let weak = Rc::downgrade(&backend);
+        backend.borrow_mut().set_on_event(move || {
+            let backend = weak.upgrade().expect("backend");
+            backend.borrow_mut().with_pending_events(|batch| batch.clear());
+            for &answer in answers {
+                backend.borrow().report_answer(answer);
+            }
+        });
+        backend
+    }
+
+    fn ask(backend: &Rc<RefCell<WebBackend>>) -> Option<AppAnswer> {
+        let sinks = backend.borrow().event_sinks();
+        sinks.ask(|q, surface| q.push_focus(surface, NodeId::ROOT, TimestampUs(1)))
+    }
+
+    const PREVENTED: AppAnswer = AppAnswer { key: KeyOutcome::DefaultPrevented, default_prevented: true };
+    const UNCONSUMED: AppAnswer = AppAnswer { key: KeyOutcome::Unconsumed, default_prevented: false };
+    const NOTHING: AppAnswer = AppAnswer { key: KeyOutcome::Consumed, default_prevented: false };
+
+    #[test]
+    fn the_first_batch_answers_and_later_ones_do_not() {
+        assert_eq!(ask(&host(&[PREVENTED, NOTHING])), Some(PREVENTED));
+        assert_eq!(ask(&host(&[UNCONSUMED, NOTHING, NOTHING])), Some(UNCONSUMED));
+        assert_eq!(ask(&host(&[NOTHING, PREVENTED])), Some(NOTHING));
+    }
+
+    #[test]
+    fn a_host_that_dispatched_nothing_gives_no_answer() {
+        assert_eq!(ask(&host(&[])), None);
+    }
+
+    #[test]
+    fn an_answer_nobody_asked_for_is_not_the_next_ones() {
+        let backend = host(&[NOTHING]);
+        backend.borrow().report_answer(PREVENTED);
+        assert_eq!(ask(&backend), Some(NOTHING));
+        assert_eq!(backend.borrow().event_state.borrow().app_answer, None, "reading takes it");
+    }
+}

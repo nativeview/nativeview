@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use nativeview_abi::{FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, SurfaceId, ValidatedEvents};
 use nativeview_app::ReactiveRuntimeApp;
+use nativeview_backend_web::events::AppAnswer;
 use nativeview_backend_web::{WebBackend, WebTableRegistry};
 use nativeview_engine::tracker::PointerCaptureRequest;
 use nativeview_engine::{BackendApplyStats, BackendError, RuntimeApp, StoreBackend, TickDemand, Viewport};
@@ -88,14 +89,10 @@ pub trait WebSessionApp: 'static {
         TickDemand::Idle
     }
 
-    /// Takes and clears the flag indicating whether the last key event went unconsumed by the app.
-    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome;
-
-    /// Takes and clears whether any listener called `EventCx::prevent_default()` during the last
-    /// dispatch.
-    fn take_default_prevented(&mut self) -> bool {
-        false
-    }
+    /// Takes how the app answered the last [`Self::dispatch_events`]: the outcome of its key down, and
+    /// whether a listener called `EventCx::prevent_default()`. A wrapper has to pass it on, or the
+    /// browser does what the app took over itself.
+    fn take_answer(&mut self) -> AppAnswer;
 
     /// Drains the app's W3C pointer capture requests of the last dispatch into `sink`.
     fn drain_pointer_capture_requests(&mut self, _sink: &mut dyn FnMut(PointerCaptureRequest)) {}
@@ -292,8 +289,10 @@ impl WebSessionApp for ReactiveWebApp {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { self.app.dispatch_events(events) }
     fn tick(&mut self, now_ms: u64) -> bool { self.app.tick(now_ms) }
     fn tick_demand(&self, now_ms: u64) -> TickDemand { self.app.tick_demand(now_ms) }
-    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { self.app.surface_mut().take_key_outcome() }
-    fn take_default_prevented(&mut self) -> bool { self.app.surface_mut().take_default_prevented() }
+    fn take_answer(&mut self) -> AppAnswer {
+        let surface = self.app.surface_mut();
+        AppAnswer { key: surface.take_key_outcome(), default_prevented: surface.take_default_prevented() }
+    }
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) { self.app.surface_mut().drain_pointer_capture_requests(sink) }
     fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) -> bool { self.app.bind_host(callbacks); false }
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool { self.app.dispatch_host_events(batch) }

@@ -1,16 +1,12 @@
 //! Direct typed keyboard/pointer/input event routing, CJK IME composition guards, and
 //! refcounted lazy single-root `wasm32` DOM event delegation backed by [`SurfaceEventTracker`].
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
-
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::{DragPayload, EventBatchBuf, EventFlags, EventId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
+use nativeview_abi::{DragPayload, EventFlags, EventId, InteractionEvent, NodeId};
 use nativeview_tables::tables::{Accessibility, DragDrop, Interaction, KeyboardDismissMode, Layout, PointerCaptureMode, Scroll};
 use nativeview_store::{ChangeSet, HasEvents, NodeStore, SurfaceEventTracker, TableSlot};
 
 use nativeview_engine::drag::{build_internal_drag_payload, DragNodeMeta, DragPayloadRegistry};
-use crate::RenderCallback;
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) use crate::events_dom::RootEventDelegator;
@@ -20,42 +16,6 @@ pub use super::wasm_helpers::{
     node_element_target, now_us, owned_child_index, owned_target, project_active, root_active_element,
     target_to_element, DomListenerGuard,
 };
-
-/// Shared event-queue handles a live DOM listener (or a synthetic key down) pushes into.
-#[derive(Clone)]
-pub(crate) struct EventSinks {
-    pub(crate) surface_id: Rc<Cell<SurfaceId>>,
-    pub(crate) events: Rc<RefCell<EventBatchBuf>>,
-    pub(crate) state: Rc<RefCell<WebEventState>>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) interaction: Rc<RefCell<nativeview_engine::InteractionTracker>>,
-    pub(crate) on_event: Rc<RefCell<Option<RenderCallback>>>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) native_sweeps: Rc<RefCell<crate::native_events::NativeEventSweeps>>,
-}
-
-impl EventSinks {
-    /// Queues one key down for the app and notifies the host, which dispatches it synchronously
-    /// and reports back ([`crate::WebBackend::report_key_outcome`]): the app's
-    /// [`nativeview_abi::KeyOutcome`], `None` when the host reported nothing.
-    pub(crate) fn dispatch_key_down(&self, ts: TimestampUs, target: NodeId, key: &str, code: &str, flags: EventFlags, key_code: u32) -> Option<nativeview_abi::KeyOutcome> {
-        self.state.borrow_mut().app_key_outcome = None;
-        self.events.borrow_mut().push_key_down(nativeview_abi::KeyEventInput { surface: self.surface_id.get(), node: target, timestamp: ts, key, code, flags, key_code });
-        notify_event(&self.on_event);
-        self.state.borrow_mut().app_key_outcome.take()
-    }
-
-    /// Wakes the host event pump when live DOM interaction state changed on a surface with active
-    /// `LayoutEvent::Visibility` subscribers so style-driven visibility transitions re-evaluate even
-    /// when no app `Interaction` event was queued.
-    #[cfg(target_arch = "wasm32")]
-    #[inline]
-    pub(crate) fn notify_interaction_refresh(&self) {
-        if self.state.borrow().want_visibility_observer() {
-            notify_event(&self.on_event);
-        }
-    }
-}
 
 /// Dense node-kind flag: node carries a registered [`crate::WebTableCaps::VALUE_CONTROL`] table.
 pub const NODE_KIND_VALUE_CONTROL: u8 = 1 << 0;
@@ -101,12 +61,8 @@ pub struct WebEventState {
     pub draggable_count: u32,
     /// Number of live drop-target nodes.
     pub drop_target_count: u32,
-    /// The app's outcome for the keydown being delivered, reported by the host right
-    /// after its synchronous dispatch ([`crate::WebBackend::report_key_outcome`]) and read
-    /// back inside the same DOM `keydown` callback (`None`: not dispatched).
-    pub app_key_outcome: Option<nativeview_abi::KeyOutcome>,
-    /// Whether the app called `EventCx::prevent_default()` during synchronous dispatch.
-    pub app_default_prevented: bool,
+    /// The app's answer to the DOM event being delivered (`EventSinks::ask`).
+    pub app_answer: Option<super::AppAnswer>,
     /// Live nodes subscribing to `InteractionEvent::Wheel` (for per-element non-passive wheel).
     pub wheel_nodes: Vec<NodeId>,
 }
@@ -130,8 +86,8 @@ impl WebEventState {
             drag_payloads: HashMap::default(), contributed_drag_payloads: HashMap::default(),
             value_control_count: 0, capture_count: 0, global_key_target_count: 0,
             keep_focus_count: 0, keyboard_dismiss_scroll_count: 0, until_found_count: 0,
-            draggable_count: 0, drop_target_count: 0, app_key_outcome: None,
-            app_default_prevented: false, wheel_nodes: Vec::new(),
+            draggable_count: 0, drop_target_count: 0, app_answer: None,
+            wheel_nodes: Vec::new(),
         }
     }
 
@@ -377,7 +333,7 @@ impl WebEventState {
         self.contributed_drag_payloads.clear();
         self.value_control_count = 0; self.capture_count = 0; self.global_key_target_count = 0;
         self.keep_focus_count = 0; self.keyboard_dismiss_scroll_count = 0; self.until_found_count = 0;
-        self.draggable_count = 0; self.drop_target_count = 0; self.app_default_prevented = false;
+        self.draggable_count = 0; self.drop_target_count = 0; self.app_answer = None;
         self.wheel_nodes.clear();
     }
 }
@@ -623,12 +579,5 @@ pub fn resolve_anchor_click(
         AnchorClickDisposition::InterceptAndPress
     } else {
         AnchorClickDisposition::BrowserAndPress
-    }
-}
-
-pub(crate) fn notify_event(on_event: &Rc<RefCell<Option<RenderCallback>>>) {
-    let cb = on_event.borrow().clone();
-    if let Some(cb) = cb {
-        cb();
     }
 }

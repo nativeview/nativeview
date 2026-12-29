@@ -582,12 +582,6 @@ mod wasm {
 }
 
 impl crate::WebBackend {
-    /// Reports the app's [`KeyOutcome`] for the just-dispatched keydown so the DOM listener
-    /// decides `preventDefault()` and default actions.
-    pub fn report_key_outcome(&self, outcome: KeyOutcome) {
-        self.event_state.borrow_mut().app_key_outcome = Some(outcome);
-    }
-
     /// Registers a `keydown` interceptor (runs in registration order before the app's `KeyDown`).
     pub fn add_key_interceptor(
         &mut self,

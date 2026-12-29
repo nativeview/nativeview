@@ -359,6 +359,10 @@ impl NvApp for KitchenSinkModule {
         self.app.surface_mut().take_key_outcome()
     }
 
+    fn take_default_prevented(&mut self) -> bool {
+        self.app.surface_mut().take_default_prevented()
+    }
+
     fn drain_pointer_capture_requests(
         &mut self,
         sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),

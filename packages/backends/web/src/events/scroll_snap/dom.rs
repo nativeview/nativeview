@@ -184,7 +184,7 @@ impl PrepareQueue {
         let (fired, on_event) = (Rc::clone(&frame), Rc::clone(&sinks.on_event));
         let flush = Closure::new(move |_| {
             fired.set(None);
-            crate::events::state::notify_event(&on_event);
+            crate::events::notify_event(&on_event);
         });
         Rc::new(Self { sinks: sinks.clone(), frame, flush })
     }

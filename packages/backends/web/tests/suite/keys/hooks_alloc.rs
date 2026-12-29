@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use nativeview_abi::{KeyOutcome, ValidatedEvent};
+use nativeview_backend_web::events::AppAnswer;
 use nativeview_backend_web::{WebBackend, WebKeyContext, WebKeyDown};
 use nativeview_engine::ext::input::{DefaultAction, Disposition, InputInterceptor};
 use nativeview_test_support::count_allocs;
@@ -37,7 +38,7 @@ fn warm_key_downs_allocate_nothing_on_every_path() {
     backend.borrow_mut().set_on_event(move || {
         let backend = weak.upgrade().expect("backend");
         backend.borrow_mut().with_pending_events(|batch| batch.clear());
-        backend.borrow().report_key_outcome(report.get());
+        backend.borrow().report_answer(AppAnswer { key: report.get(), default_prevented: false });
     });
     let dispatcher = backend.borrow().key_dispatcher();
     let keys = [WebKeyDown::new("ArrowDown", "ArrowDown", 40), WebKeyDown::new("XF86Back", "", 0)];

@@ -85,6 +85,10 @@ impl NvApp for StudioWorkspaceModule {
         RuntimeApp::take_key_outcome(&mut self.app)
     }
 
+    fn take_default_prevented(&mut self) -> bool {
+        RuntimeApp::take_default_prevented(&mut self.app)
+    }
+
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         let clamp_axis = |min_in: f32, max_in: f32, lo: f32, hi: f32, default: f32| {
             let min_v = min_in.clamp(lo, hi);

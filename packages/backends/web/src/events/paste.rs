@@ -278,8 +278,7 @@ pub(crate) fn attach_paste(root: &web_sys::Element, sinks: EventSinks) -> DomLis
                 <= MAX_PASTE_PAYLOAD_BYTES;
             let text_opt = text.as_deref().filter(|_| text_fits);
             let html_opt = html.as_deref().filter(|_| base_overhead <= MAX_PASTE_PAYLOAD_BYTES);
-            sinks.state.borrow_mut().app_default_prevented = false;
-            sinks.emit(|q, sid, ts| {
+            let prevented = sinks.emit_preventable(|q, sid, ts| {
                 let _ = q.push_paste(PasteEventInput {
                     surface: sid,
                     node: target_id,
@@ -291,7 +290,7 @@ pub(crate) fn attach_paste(root: &web_sys::Element, sinks: EventSinks) -> DomLis
                     flags,
                 });
             });
-            if core::mem::take(&mut sinks.state.borrow_mut().app_default_prevented) {
+            if prevented {
                 ev.prevent_default();
             }
             return;
@@ -372,8 +371,7 @@ pub(crate) fn attach_paste(root: &web_sys::Element, sinks: EventSinks) -> DomLis
                 .saturating_add(pending.text.as_ref().map_or(0, String::len))
                 .saturating_add(pending.html.as_ref().map_or(0, String::len))
                 <= MAX_PASTE_PAYLOAD_BYTES;
-            sinks_ok.state.borrow_mut().app_default_prevented = false;
-            sinks_ok.emit(|q, sid, ts| {
+            let prevented = sinks_ok.emit_preventable(|q, sid, ts| {
                 let _ = q.try_push_paste_in_place(
                     sid,
                     target_id,
@@ -388,7 +386,6 @@ pub(crate) fn attach_paste(root: &web_sys::Element, sinks: EventSinks) -> DomLis
                     },
                 );
             });
-            let prevented = core::mem::take(&mut sinks_ok.state.borrow_mut().app_default_prevented);
             if !prevented && text_fits && in_text_input && let Some(ref plain) = pending.text {
                 apply_permitted_default_paste_text(&edit_ok, plain);
             }
@@ -417,8 +414,7 @@ pub(crate) fn attach_paste(root: &web_sys::Element, sinks: EventSinks) -> DomLis
                 .saturating_add(t_len)
                 .saturating_add(h_len)
                 <= MAX_PASTE_PAYLOAD_BYTES;
-            sinks_err.state.borrow_mut().app_default_prevented = false;
-            sinks_err.emit(|q, sid, ts| {
+            let prevented = sinks_err.emit_preventable(|q, sid, ts| {
                 let _ = q.push_paste(PasteEventInput {
                     surface: sid,
                     node: target_id,
@@ -430,7 +426,6 @@ pub(crate) fn attach_paste(root: &web_sys::Element, sinks: EventSinks) -> DomLis
                     flags,
                 });
             });
-            let prevented = core::mem::take(&mut sinks_err.state.borrow_mut().app_default_prevented);
             if !prevented && text_fits && in_text_input && let Some(ref plain) = pending.text {
                 apply_permitted_default_paste_text(&edit_err, plain);
             }

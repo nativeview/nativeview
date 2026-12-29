@@ -104,7 +104,7 @@ pub use events::{keys as key_events, replay as event_replay, MenuInput};
 #[cfg(target_arch = "wasm32")]
 pub use events::native as native_events;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use events::{dom as events_dom, drag as drag_dom, drag_targets as drag_dom_targets, pointer as pointer_dom};
+pub(crate) use events::{dom as events_dom, drag as drag_dom, drag::targets as drag_dom_targets, pointer as pointer_dom};
 #[cfg(target_arch = "wasm32")]
 pub use events::pointer::{hold as menu_request, pointer_ext as pointer_event_ext, scrub as menu_scrub};
 #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]

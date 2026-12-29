@@ -47,7 +47,10 @@ macro_rules! impl_module_web_app {
             fn dispatch_events(&mut self, e: nativeview_abi::ValidatedEvents<'_>) -> bool { self.0.dispatch_events(e) }
             fn tick(&mut self, now_ms: u64) -> bool { nativeview_engine::NvApp::tick(&mut self.0, now_ms) }
             fn tick_demand(&self, now_ms: u64) -> nativeview_engine::ext::frame::TickDemand { nativeview_engine::NvApp::tick_demand(&self.0, now_ms) }
-            fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { self.0.surface_mut().take_key_outcome() }
+            fn take_answer(&mut self) -> nativeview_backend_web::events::AppAnswer {
+                let surface = self.0.surface_mut();
+                nativeview_backend_web::events::AppAnswer { key: surface.take_key_outcome(), default_prevented: surface.take_default_prevented() }
+            }
             fn drain_pointer_capture_requests(&mut self, s: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest)) { self.0.surface_mut().drain_pointer_capture_requests(s) }
             fn bind_host(&mut self, $cbs: Option<nativeview_abi::NvHostCallbacks>) -> bool { let $s_bh = self; $bh }
             fn dispatch_host_events(&mut self, b: &[u8]) -> bool { self.0.dispatch_host_events(b) }

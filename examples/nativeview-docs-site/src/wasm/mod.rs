@@ -38,6 +38,7 @@ use std::task::Waker;
 
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
+use nativeview_backend_web::events::AppAnswer;
 use nativeview_backend_web::{HydrationReport, WebBackend};
 use nativeview_docs::{DocsLanguage, DocsRoute, DocsViewport, SearchIndexSource};
 use nativeview_engine::{RuntimeApp, StoreBackend, Viewport};
@@ -347,7 +348,10 @@ impl DocsWebSession {
             return Ok(());
         }
         let changed = self.app.dispatch_events(drained.as_validated());
-        self.backend.report_key_outcome(self.app.take_key_outcome());
+        self.backend.report_answer(AppAnswer {
+            key: self.app.take_key_outcome(),
+            default_prevented: self.app.take_default_prevented(),
+        });
         let async_ready = self.pump_async_work();
         if changed || async_ready {
             self.render_next_frame()?;

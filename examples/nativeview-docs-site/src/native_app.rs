@@ -138,6 +138,10 @@ impl NvApp for DocsSiteModule {
         self.app.take_key_outcome()
     }
 
+    fn take_default_prevented(&mut self) -> bool {
+        self.app.take_default_prevented()
+    }
+
     fn drain_pointer_capture_requests(
         &mut self,
         sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),
