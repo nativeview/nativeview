@@ -81,7 +81,7 @@ pub(crate) fn build_verify_specs(
         },
         std::env::consts::DLL_SUFFIX,
     );
-    let mut native_args = native.cargo_args();
+    let mut native_args = native.cargo_args_with_extra_packages(&app.dev_feature_packages);
     if let Some(first) = native_args.first_mut() {
         *first = "check".to_owned();
     }
@@ -98,7 +98,12 @@ pub(crate) fn build_verify_specs(
     match web_topology {
         DevWebTopology::Disabled => {}
         DevWebTopology::StandaloneApp { .. } => {
-            let wasm = app_wasm_spec(app, BuildProfile::Debug, &app.dev_features);
+            let wasm_features: &[String] = if app.dev_feature_packages.is_empty() {
+                &app.dev_features
+            } else {
+                &[]
+            };
+            let wasm = app_wasm_spec(app, BuildProfile::Debug, wasm_features);
             let mut wasm_args = wasm.cargo_args();
             if let Some(first) = wasm_args.first_mut() {
                 *first = "check".to_owned();
@@ -302,7 +307,7 @@ pub(crate) fn run_interruptible_command(
 
 /// Terminates the entire subprocess tree (`cargo` plus any `rustc` / proc-macro grandchildren)
 /// so pipe write ends close immediately and reader threads + `BgVerifier::drop` never hang.
-fn kill_process_tree(child: &mut std::process::Child) {
+pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
     let pid = child.id();
     #[cfg(unix)]
     {

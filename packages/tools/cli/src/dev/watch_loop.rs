@@ -62,6 +62,7 @@ pub(crate) struct BuildOutcome {
 }
 
 impl BuildOutcome {
+    #[cfg(test)]
     pub(crate) fn ok(native_ok: bool, web_hash: Option<String>) -> Self {
         Self {
             native_ok,

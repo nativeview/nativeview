@@ -23,6 +23,8 @@ use crate::dev::ws::{DevWsHub, WebDylibReload};
 use crate::pair::{self, PairControlMsg, PairDaemonEvent};
 use crate::web_shell::WebShellToolchain;
 
+pub(crate) type HeadlessTuiSnapshotFn = Arc<dyn Fn(&std::path::Path) + Send + Sync>;
+
 /// Shared state captured by the `nv dev` Tier-2 `build_once` callback.
 pub(crate) struct DevBuildRunner {
     pub app: AppContext,
@@ -38,7 +40,7 @@ pub(crate) struct DevBuildRunner {
     pub web_lock: Arc<RwLock<()>>,
     pub coord: Arc<DevCoordinator>,
     pub dev_log: Arc<DevLogSink>,
-    pub headless_tui_snapshot: Option<Arc<dyn Fn(&std::path::Path) + Send + Sync>>,
+    pub headless_tui_snapshot: Option<HeadlessTuiSnapshotFn>,
 }
 
 impl DevBuildRunner {

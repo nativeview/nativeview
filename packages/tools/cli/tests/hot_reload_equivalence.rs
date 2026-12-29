@@ -133,7 +133,8 @@ fn check_equivalent<VB: View + 'static, VA: View + 'static>(
     assert_ne!(before_scene, keyframe(&fresh), "case `{case}`: edit must change the scene");
 
     let ids = node_ids(&patched);
-    patched.set_source_edits(&edits).unwrap_or_else(|why| panic!("case `{case}`: {why}"));
+    let edit_res = patched.set_source_edits(&edits);
+    assert!(edit_res.is_ok(), "case `{case}`: {:?}", edit_res.err());
     patched.reconcile(FrameId(2));
     assert_eq!(node_ids(&patched), ids, "case `{case}`: the edits remounted nodes");
     assert_same_scene(&patched, &fresh, case);

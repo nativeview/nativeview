@@ -22,6 +22,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 8B — `nv test` CLI, Canonical `nv lsp` Subcommand, `nv dev` Wrapper-`cdylib` `origins` Discovery & 0-Alloc `crc32_ieee_update`
+
+- **Canonical `nativeview-lsp` stdio server & `nv lsp` (`packages/tools/lsp`, `packages/tools/cli`)**: moved `server`, `preview`, and `stdio::{read_frame, write_frame, serve_stream, run_stdio}` into `nativeview-lsp` (`#[cfg(feature = "server")]`) with `serverInfo`, `BorderRadius` hover preview, `initialized`/`$/cancelRequest`/`$/setTrace`, clamped UTF-16 byte offsets, and `UnexpectedEof` vs `InvalidData` framing diagnostics; reduced both `nativeview-lsp` binary (`8L`) and `nv lsp` (`36L`) to thin wrappers over `nativeview_lsp::run_stdio()`.
+- **`nv test` CLI & loopback `nativeview-test-driver` protocol (`packages/tools/test-driver`, `packages/tools/cli`)**: added `DriverConfig`/`SuiteSummary`/`TestDriver::from_env` (`var_os` UTF-8 validation), declarative `DriverSpec` + `DriverSession` (`check_rect_bounds`, `format_a11y_issues`, non-panicking `DoubleTap`), and loopback-only bounded-frame (`4 MiB`) timeout-guarded TCP `DriverServer`/`DriverClient` with `catch_unwind` test isolation; wired `nv test` (`--filter` rejecting leading `-`, `-p/--package`, `--driver <headless|live|socket:...>`, `--viewport`, `--polarity`, `--timeout`, `--spec`, `--runner`, `--list`, `--json`, `test result: ` parser preserving `result::*` modules, 8 MiB capture cap, single live session discovery with shared suite deadline).
+- **`nv dev` wrapper-`cdylib` `origins` discovery & CLI lint cleanup (`packages/tools/cli`)**: added cycle-safe `DevOriginsPlan` / `resolve_dev_origins` (`cargo_env/origins.rs`) preserving `optional: bool` on `CargoNormalDep`, guarding shadowed aliases across both transitive branches, and ranking wrapper affinity + `nativeview`/`nativeview-app`/`nativeview-view` ahead of unrelated workspace libs; cleaned 45 pre-existing CLI clippy warnings (`33/33` `lsp`/`test-driver` + `34/34` `cli` nextest, 0 clippy warnings, `--locked` green, 2-pass `# READY`).
+- **Zero-alloc streaming `crc32_ieee_update` (`packages/core/codec`, `6ee2d65e09`)**: eliminated temporary `Vec<u8>` allocation in `crc32_png_chunk` (`CountingAlloc == 0` verified up to 64 KiB).
+
+---
+
 ## Wave 7I — Default `gesture_engine` in Runtime, Motion Pillars 2–4, Compositor IME Preedit Growth & Skia GPU Deduplication
 
 - **Default `DefaultGestureEngine` in `RuntimeBuilder` (`packages/core/runtime`)**: installed zero-alloc `DefaultGestureEngine` (`input/gesture.rs`, `CountingAlloc == 0` verified with active `nv.gesture` rows) by default in `RuntimeBuilder` with `down_target` arbitration matching core `arena_move`, stale/detached contact pruning, non-finite/exact-slop guards, chorded mouse handling, and explicit opt-out/override hooks (`register_default_gesture_engine`, `clear_default_gesture_engine`).

@@ -209,7 +209,7 @@ fn a_file_is_new_until_it_was_looked_at() {
 
     let roots = [app.dir.join("app/src")];
     app.write("page.rs", "fn broken(");
-    let snapshot = Live::snapshot(&roots, &[], &[], &[page.clone()]);
+    let snapshot = Live::snapshot(&roots, &[], &[], std::slice::from_ref(&page));
     app.write("page.rs", "fn fixed() {}");
     app.live.record_failed(snapshot);
     assert!(
@@ -222,7 +222,7 @@ fn a_file_is_new_until_it_was_looked_at() {
     std::fs::write(&icon, "<svg/>").unwrap();
     assert!(app.live.is_new(&icon));
     app.live
-        .record_failed(Live::snapshot(&roots, &[], &[], &[icon.clone()]));
+        .record_failed(Live::snapshot(&roots, &[], &[], std::slice::from_ref(&icon)));
     assert!(!app.live.is_new(&icon));
     std::fs::remove_file(&icon).unwrap();
     assert!(app.live.is_new(&icon));

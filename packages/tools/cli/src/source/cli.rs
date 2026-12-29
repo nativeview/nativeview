@@ -241,18 +241,29 @@ impl ChangeArgs {
 /// or a 0-based integer child index) into a [`SourcePlacement`].
 fn parse_placement(raw: &str) -> Result<SourcePlacement, String> {
     let trimmed = raw.trim();
-    match trimmed.to_ascii_lowercase().as_str() {
-        "before" => Ok(SourcePlacement::Before),
-        "after" => Ok(SourcePlacement::After),
-        "first" | "inside_first" | "inside-first" => Ok(SourcePlacement::InsideFirst),
-        "last" | "inside_last" | "inside-last" => Ok(SourcePlacement::InsideLast),
-        other if !other.is_empty() && other.bytes().all(|b| b.is_ascii_digit()) => other
+    if trimmed.eq_ignore_ascii_case("before") {
+        Ok(SourcePlacement::Before)
+    } else if trimmed.eq_ignore_ascii_case("after") {
+        Ok(SourcePlacement::After)
+    } else if trimmed.eq_ignore_ascii_case("first")
+        || trimmed.eq_ignore_ascii_case("inside_first")
+        || trimmed.eq_ignore_ascii_case("inside-first")
+    {
+        Ok(SourcePlacement::InsideFirst)
+    } else if trimmed.eq_ignore_ascii_case("last")
+        || trimmed.eq_ignore_ascii_case("inside_last")
+        || trimmed.eq_ignore_ascii_case("inside-last")
+    {
+        Ok(SourcePlacement::InsideLast)
+    } else if !trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        trimmed
             .parse::<u32>()
             .map(SourcePlacement::InsideAt)
-            .map_err(|_| format!("placement index `{raw}` exceeds u32 range")),
-        _ => Err(format!(
+            .map_err(|_| format!("placement index `{raw}` exceeds u32 range"))
+    } else {
+        Err(format!(
             "expected placement `before`, `after`, `first`, `last`, or 0-based index, got `{raw}`"
-        )),
+        ))
     }
 }
 

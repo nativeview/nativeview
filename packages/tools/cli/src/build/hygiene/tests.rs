@@ -472,7 +472,7 @@ fn r8_keepclassmembers_alone_does_not_satisfy_findclass_and_archive_16kb_checks_
         needs_all_members: true,
     };
     let members_only = parse_keep_rules("-keepclassmembers class io.github.nativeview.host.ParagraphView { *; }\n");
-    assert!(verify_keep_rules_cover(&members_only, &[req.clone()], "members-only").is_err());
+    assert!(verify_keep_rules_cover(&members_only, std::slice::from_ref(&req), "members-only").is_err());
 
     let paired = parse_keep_rules(
         "-keep class io.github.nativeview.host.ParagraphView\n\

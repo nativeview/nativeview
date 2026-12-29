@@ -24,6 +24,22 @@ pub struct CargoMetadata {
     pub resolve_deps: HashMap<String, Vec<String>>,
 }
 
+/// Normal Cargo dependency edge (`kind = null`, including optional dependencies so graph
+/// traversal, default-feature propagation, and feature-shadow checks stay accurate).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CargoNormalDep {
+    /// Cargo package name of the dependency.
+    pub name: String,
+    /// Crate alias used in `[dependencies]` (`rename` when set, otherwise `name`).
+    pub used_as: String,
+    /// Optional local filesystem path for path dependencies.
+    pub path: Option<PathBuf>,
+    /// Whether `default-features` is enabled on this dependency edge (`true` unless explicitly `false`).
+    pub uses_default_features: bool,
+    /// Whether the dependency is declared `optional = true`.
+    pub optional: bool,
+}
+
 /// Package metadata relevant to `nv` (`cdylib` / `bin` targets, features, `[package.metadata.nativeview]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CargoPackageInfo {
@@ -44,11 +60,14 @@ pub struct CargoPackageInfo {
     pub bin_names: Vec<String>,
     /// Names of Cargo features declared under `[features]`.
     pub features: Vec<String>,
+    /// Whether `[features] default = [...]` is non-empty.
+    pub default_features_non_empty: bool,
+    /// Feature targets listed under `[features] origins = [...]` when declared.
+    pub origins_targets: Vec<String>,
     /// Local filesystem paths of non-dev path dependencies.
     pub path_deps: Vec<PathBuf>,
-    /// Dependencies that the package always links (no dev, build, or optional ones): the name of the
-    /// package, and the name it is used under.
-    pub deps: Vec<(String, String)>,
+    /// Normal dependencies (`kind = null`, including `optional = true` entries).
+    pub deps: Vec<CargoNormalDep>,
     /// Optional `[package.metadata.nativeview].host_module` (or optional component-plugin) token.
     pub host_module: Option<String>,
     /// Optional `[package.metadata.nativeview].spec` relative path (e.g. `"src/spec.rs"`).
@@ -56,6 +75,15 @@ pub struct CargoPackageInfo {
     /// `[package.metadata.nativeview.permissions]`: `[permissions]` keys every app linking this
     /// package needs, lowered with default reasons unless the app overrides them.
     pub permissions: Vec<ModulePermission>,
+}
+
+impl CargoMetadata {
+    /// Resolves `nv dev` `origins` features and optional extra workspace packages across the
+    /// dependency graph (handling direct `origins`, core NativeView deps, and wrapper `cdylib`
+    /// crates over local/workspace app crates).
+    pub fn resolve_dev_origins(&self, pkg: &CargoPackageInfo) -> super::origins::DevOriginsPlan {
+        super::origins::resolve_dev_origins(self, pkg)
+    }
 }
 
 impl CargoPackageInfo {
@@ -69,15 +97,14 @@ impl CargoPackageInfo {
         self.features.iter().any(|f| f == feature)
     }
 
-    /// Features `nv dev` adds, so DevTools work and lead to the source without any setup.
+    /// Single-package `nv dev` features (for full wrapper-`cdylib` graph discovery use
+    /// [`CargoMetadata::resolve_dev_origins`]).
     pub fn dev_features(&self) -> Vec<String> {
         if self.has_feature("origins") {
             return vec!["origins".to_owned()];
         }
-        ["nativeview", "nativeview-app", "nativeview-view"]
-            .into_iter()
-            .find_map(|package| self.deps.iter().find(|(name, _)| name == package))
-            .map(|(_, used_as)| format!("{used_as}/origins"))
+        super::origins::find_direct_core_nv_dep(self)
+            .map(|dep| format!("{}/origins", dep.used_as))
             .into_iter()
             .collect()
     }
@@ -121,12 +148,20 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
                 .and_then(serde_json::Value::as_str)
                 .map(PathBuf::from)
                 .unwrap_or_default();
-            let mut features: Vec<String> = pkg
-                .get("features")
-                .and_then(serde_json::Value::as_object)
+            let features_obj = pkg.get("features").and_then(serde_json::Value::as_object);
+            let mut features: Vec<String> = features_obj
                 .map(|obj| obj.keys().cloned().collect())
                 .unwrap_or_default();
             features.sort();
+            let default_features_non_empty = features_obj
+                .and_then(|obj| obj.get("default"))
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|arr| !arr.is_empty());
+            let origins_targets: Vec<String> = features_obj
+                .and_then(|obj| obj.get("origins"))
+                .and_then(serde_json::Value::as_array)
+                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default();
             let path_deps: Vec<PathBuf> = pkg
                 .get("dependencies")
                 .and_then(serde_json::Value::as_array)
@@ -135,19 +170,31 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
                 .filter(|d| d.get("kind").and_then(serde_json::Value::as_str) != Some("dev"))
                 .filter_map(|d| d.get("path").and_then(serde_json::Value::as_str).map(PathBuf::from))
                 .collect();
-            let deps: Vec<(String, String)> = pkg
+            let deps: Vec<CargoNormalDep> = pkg
                 .get("dependencies")
                 .and_then(serde_json::Value::as_array)
                 .into_iter()
                 .flatten()
-                .filter(|d| {
-                    d.get("kind").is_none_or(serde_json::Value::is_null)
-                        && d.get("optional").and_then(serde_json::Value::as_bool) != Some(true)
-                })
+                .filter(|d| d.get("kind").is_none_or(serde_json::Value::is_null))
                 .filter_map(|d| {
                     let name = d.get("name").and_then(serde_json::Value::as_str)?;
                     let used_as = d.get("rename").and_then(serde_json::Value::as_str).unwrap_or(name);
-                    Some((name.to_owned(), used_as.to_owned()))
+                    let path = d.get("path").and_then(serde_json::Value::as_str).map(PathBuf::from);
+                    let uses_default_features = d
+                        .get("uses_default_features")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(true);
+                    let optional = d
+                        .get("optional")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false);
+                    Some(CargoNormalDep {
+                        name: name.to_owned(),
+                        used_as: used_as.to_owned(),
+                        path,
+                        uses_default_features,
+                        optional,
+                    })
                 })
                 .collect();
             let host_module = extract_host_module(pkg, &manifest_path);
@@ -187,6 +234,8 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
                 has_rlib,
                 bin_names,
                 features,
+                default_features_non_empty,
+                origins_targets,
                 path_deps,
                 deps,
                 host_module,

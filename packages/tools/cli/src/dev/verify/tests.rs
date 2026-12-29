@@ -944,6 +944,7 @@ fn build_verify_specs_includes_wasm32_for_web_topologies() {
         has_web_feature: true,
         has_wasm_guest_feature: false,
         dev_features: vec!["origins".into()],
+        dev_feature_packages: Vec::new(),
         has_lockfile: true,
         host_modules: Vec::new(),
         module_permissions: Vec::new(),
@@ -1303,7 +1304,14 @@ fn stale_tier2_failure_does_not_falsely_roll_back_later_fsevents_tier1_edit() {
         |m| matches!(m, HotPatchMsg::DevStatus { message, .. } if message.contains("Background check passed")),
     );
     assert!(
-        !msgs.iter().any(|m| matches!(m, HotPatchMsg::DevStatus { message, .. } if message.to_ascii_lowercase().contains("rolled back"))),
+        !msgs.iter().any(|m| matches!(
+            m,
+            HotPatchMsg::DevStatus { message, .. }
+                if message
+                    .as_bytes()
+                    .windows(b"rolled back".len())
+                    .any(|w| w.eq_ignore_ascii_case(b"rolled back"))
+        )),
         "stale Tier-2 failure must never roll back valid Tier-1 edit: {msgs:?}"
     );
     assert!(

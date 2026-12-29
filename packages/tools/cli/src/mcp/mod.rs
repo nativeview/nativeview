@@ -193,7 +193,7 @@ fn handle_jsonrpc_line(line: &str, backend: &mut dyn McpBackend) -> Option<Value
                     }
                 }
                 Ok(DecodedToolCall::Debug { host, request }) => {
-                    match backend.send_debug(host.as_deref(), request) {
+                    match backend.send_debug(host.as_deref(), *request) {
                         Ok(resp) => {
                             let is_err = matches!(resp, DevToolsResponse::Error { .. });
                             (

@@ -524,13 +524,10 @@ fn places_are_read_on_their_own() {
     );
 }
 
+type ShownLogReceiver = Receiver<(Option<String>, Vec<PathBuf>)>;
+
 /// The watch loop for tests: answers `reply` and passes on what it was told to show.
-fn watch_loop(
-    reply: Option<&str>,
-) -> (
-    Sender<WatchTrigger>,
-    Receiver<(Option<String>, Vec<PathBuf>)>,
-) {
+fn watch_loop(reply: Option<&str>) -> (Sender<WatchTrigger>, ShownLogReceiver) {
     let (triggers, incoming) = unbounded();
     let (shown_tx, shown) = unbounded();
     let answer = reply.map(str::to_owned);

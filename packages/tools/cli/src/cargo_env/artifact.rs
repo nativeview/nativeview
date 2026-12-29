@@ -190,12 +190,18 @@ pub struct BuildArtifactSpec {
 impl BuildArtifactSpec {
     /// Builds the `cargo` argument list (excluding `cargo` itself and `--message-format=...`).
     pub fn cargo_args(&self) -> Vec<String> {
-        self.cargo_base_args(false)
+        self.cargo_base_args(false, &[])
+    }
+
+    /// Builds the `cargo` argument list with optional additional workspace `-p <pkg>` selectors
+    /// (used by `nv dev` when activating `origins` on a transitive workspace member).
+    pub fn cargo_args_with_extra_packages(&self, extra_packages: &[String]) -> Vec<String> {
+        self.cargo_base_args(false, extra_packages)
     }
 
     /// Builds the full `cargo rustc ... -- <rustc_args>` argument list for display or dry-run plans.
     pub fn cargo_args_with_rustc(&self, rustc_args: &[String]) -> Vec<String> {
-        let mut args = self.cargo_base_args(!rustc_args.is_empty());
+        let mut args = self.cargo_base_args(!rustc_args.is_empty(), &[]);
         if !rustc_args.is_empty() {
             args.push("--".to_owned());
             args.extend(rustc_args.iter().cloned());
@@ -219,7 +225,7 @@ impl BuildArtifactSpec {
         self.output_dir_profile_name()
     }
 
-    fn cargo_base_args(&self, force_rustc: bool) -> Vec<String> {
+    fn cargo_base_args(&self, force_rustc: bool, extra_packages: &[String]) -> Vec<String> {
         let use_rustc = force_rustc || self.crate_type_override.is_some();
         let mut args = vec![if use_rustc { "rustc" } else { "build" }.to_owned()];
         if let Some(mp) = &self.manifest_path {
@@ -259,6 +265,14 @@ impl BuildArtifactSpec {
         }
         args.push("-p".to_owned());
         args.push(self.package.clone());
+        if !use_rustc {
+            for pkg in extra_packages {
+                if pkg != &self.package {
+                    args.push("-p".to_owned());
+                    args.push(pkg.clone());
+                }
+            }
+        }
         match self.kind {
             ArtifactKind::Cdylib | ArtifactKind::Staticlib => {
                 args.push("--lib".to_owned());
@@ -363,7 +377,7 @@ fn run_build_artifact(
     }
     apply_default_public_cache_env(&mut cmd, &spec.working_dir);
     cmd.envs(&spec.env);
-    let base_args = spec.cargo_base_args(!rustc_args.is_empty());
+    let base_args = spec.cargo_base_args(!rustc_args.is_empty(), &[]);
     cmd.args(&base_args);
     cmd.args(extra_cargo_args);
     cmd.arg("--message-format=json-render-diagnostics");

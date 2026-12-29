@@ -154,12 +154,11 @@ fn extract_existing_tdfs(pkg_obj: &Map<String, Value>) -> Option<BTreeSet<CiName
     for item in arr {
         let name_str = if let Some(s) = item.as_str() {
             s
-        } else if let Some(obj) = item.as_object() {
+        } else {
+            let obj = item.as_object()?;
             obj.get("name")
                 .or_else(|| obj.get("Name"))
                 .and_then(Value::as_str)?
-        } else {
-            return None;
         };
         let parsed = parse_partner_center_tdf(name_str)?;
         set.insert(parsed);

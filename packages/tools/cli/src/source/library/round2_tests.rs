@@ -62,7 +62,7 @@ pub fn App() -> impl View {
 
     let sources = SharedSources::with_library_roots_and_app(
         &[dir.path().join("src")],
-        &[ui_root.clone()],
+        std::slice::from_ref(&ui_root),
         Some(dir.path().to_path_buf()),
     );
     sources
@@ -259,7 +259,7 @@ pub fn WebShell() -> impl View {
     // Production `nv dev` sets `app_root = Some(apps/web)`!
     let sources = SharedSources::with_library_roots_and_app(
         &[common_dir.join("src"), web_dir.join("src")],
-        &[ui_root.clone()],
+        std::slice::from_ref(&ui_root),
         Some(web_dir.clone()),
     );
     sources.lock().adopt_build([
@@ -631,7 +631,7 @@ pub fn App() -> impl View {
 
     let prelude_canon = canonicalize_preserving_missing(&prelude_rs);
     let lib_canon = canonicalize_preserving_missing(&lib_rs);
-    let sources = SharedSources::with_library_roots(&[dir.path().join("src")], &[ui_root.clone()]);
+    let sources = SharedSources::with_library_roots(&[dir.path().join("src")], std::slice::from_ref(&ui_root));
     sources.lock().adopt_build([
         (&prelude_canon, &prelude_src.to_owned()),
         (&lib_canon, &lib_src.to_owned()),

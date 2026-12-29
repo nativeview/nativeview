@@ -64,7 +64,7 @@ fn resolve_test_target_dir(ws_root: &Path) -> PathBuf {
 
 fn dep_line_for_crate(ws_root: &Path, crate_name: &str, ui_features: &[String]) -> String {
     let suffix = crate_name.strip_prefix("nativeview-").unwrap_or(crate_name);
-    let path = [
+    let found = [
         ws_root.join("packages/core").join(suffix),
         ws_root.join("packages/framework").join(suffix),
         ws_root.join("packages/modules").join(suffix),
@@ -72,10 +72,15 @@ fn dep_line_for_crate(ws_root: &Path, crate_name: &str, ui_features: &[String]) 
         ws_root.join("packages/tools").join(suffix),
     ]
     .into_iter()
-    .find(|p| p.join("Cargo.toml").is_file())
-    .unwrap_or_else(|| panic!("unexpected crate dependency reported by nv add: {crate_name}"))
-    .display()
-    .to_string();
+    .find(|p| p.join("Cargo.toml").is_file());
+    assert!(
+        found.is_some(),
+        "unexpected crate dependency reported by nv add: {crate_name}"
+    );
+    let path = found
+        .expect("verified crate dependency path")
+        .display()
+        .to_string();
     if crate_name == "nativeview-ui" && !ui_features.is_empty() {
         let feats = ui_features
             .iter()

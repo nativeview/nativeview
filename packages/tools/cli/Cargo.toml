@@ -50,7 +50,7 @@ nativeview-ui = { workspace = true, default-features = false, features = ["sourc
 nativeview-cargo = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-edit = { workspace = true }
-nativeview-lsp = { workspace = true }
+nativeview-lsp = { workspace = true, features = ["server"] }
 nativeview-test-driver = { workspace = true }
 nativeview-hash = { workspace = true, features = ["sha256"] }
 nativeview-resources = { workspace = true }

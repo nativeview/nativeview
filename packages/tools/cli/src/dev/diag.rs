@@ -186,7 +186,7 @@ pub(crate) fn build_package_cdylib_detailed(
     }
     cargo_env::apply_default_public_cache_env(&mut cmd, &spec.working_dir);
     cmd.envs(&spec.env);
-    let args = spec.cargo_args();
+    let args = spec.cargo_args_with_extra_packages(&app.dev_feature_packages);
     cmd.args(&args);
     let desc = format!("cargo {}", args.join(" "));
     let out =

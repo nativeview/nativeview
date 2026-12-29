@@ -39,6 +39,8 @@
 //! | `nv theme import <file.css>` | Import Tailwind v4 / shadcn / Uniwind CSS themes into Rust with WCAG contrast checks |
 //! | `nv shader` | Validate and compile portable WGSL/WESL fragment shaders across 6 targets and `.nvshader` bundles |
 //! | `nv cache` | Inspect, configure, and pull from the remote OCI (`ghcr.io/nativeview/kache-cache`) or S3/R2 `kache` cache |
+//! | `nv test` | Run UI and `nativeview-test-driver` suites across headless, socket, and live hosts |
+//! | `nv lsp` | Run the NativeView stdio Language Server Protocol server |
 //! | `nv doctor` | Diagnose local toolchains and platform host prerequisites |
 //!
 //! ## Library API

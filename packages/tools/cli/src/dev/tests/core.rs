@@ -208,6 +208,7 @@ fn synthetic_app(
         has_web_feature,
         has_wasm_guest_feature: false,
         dev_features: Vec::new(),
+        dev_feature_packages: Vec::new(),
         has_lockfile: false,
         host_modules: Vec::new(),
         module_permissions: Vec::new(),

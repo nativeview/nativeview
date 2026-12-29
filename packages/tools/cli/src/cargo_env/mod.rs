@@ -3,6 +3,7 @@
 pub mod app_context;
 pub mod artifact;
 pub mod metadata;
+pub mod origins;
 pub mod public_cache;
 pub mod sdk;
 
@@ -14,12 +15,14 @@ use std::sync::OnceLock;
 pub use metadata::{
     load_cargo_metadata, load_cargo_metadata_in, load_full_cargo_metadata_in,
     load_full_cargo_metadata_with_features_in, parse_cargo_metadata, parse_cargo_target_dir,
-    CargoMetadata, CargoMetadataFeatures, CargoPackageInfo,
+    CargoMetadata, CargoMetadataFeatures, CargoNormalDep, CargoPackageInfo,
 };
+pub use origins::{resolve_dev_origins, DevOriginsPlan};
 
 pub use app_context::{
     is_nv_sdk_root, resolve_app_and_optional_sdk, resolve_app_and_optional_sdk_with_features,
-    resolve_app_and_sdk, resolve_sdk_root, AppContext, AppMetadataFeatures, AppSelector, NvSdkRoot,
+    resolve_app_and_sdk, resolve_manifest_path_from_app_path, resolve_sdk_root, AppContext,
+    AppMetadataFeatures, AppSelector, NvSdkRoot,
 };
 pub use artifact::{
     build_artifact, build_artifact_with_cargo_args_logged, build_artifact_with_log_sink,

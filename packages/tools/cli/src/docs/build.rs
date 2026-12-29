@@ -210,6 +210,8 @@ mod tests {
             has_rlib: false,
             bin_names: bins.iter().map(|s| (*s).to_owned()).collect(),
             features: features.iter().map(|s| (*s).to_owned()).collect(),
+            default_features_non_empty: false,
+            origins_targets: Vec::new(),
             path_deps: Vec::new(),
             deps: Vec::new(),
             host_module: None,

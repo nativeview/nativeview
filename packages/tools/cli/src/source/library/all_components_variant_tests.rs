@@ -103,7 +103,7 @@ nativeview-view = {{ path = "{view}" }}
     let lib_canon = canonicalize_preserving_missing(&lib_rs);
 
     let ui_root = ws.join("packages/framework/ui");
-    let sources = SharedSources::with_library_roots(&[dir.path().join("src")], &[ui_root.clone()]);
+    let sources = SharedSources::with_library_roots(&[dir.path().join("src")], std::slice::from_ref(&ui_root));
     sources.lock().adopt_build([(&lib_canon, &lib_src)]);
     let watch = mock_watch_loop();
 

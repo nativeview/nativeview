@@ -277,10 +277,21 @@ fn render_scratch_to_pixmap(root: &mut Pixmap, scratch: &LottieEvalScratch, ts: 
         };
         match cmd.paint {
             DrawPaint::Fill { color, rule } => {
-                let mut paint = Paint::default();
-                paint.anti_alias = true;
+                let mut paint = Paint {
+                    anti_alias: true,
+                    ..Default::default()
+                };
                 paint.set_color(to_color(color));
-                pix.fill_path(&path, &paint, match rule { LottieFillRule::NonZero => FillRule::Winding, LottieFillRule::EvenOdd => FillRule::EvenOdd }, ts, None);
+                pix.fill_path(
+                    &path,
+                    &paint,
+                    match rule {
+                        LottieFillRule::NonZero => FillRule::Winding,
+                        LottieFillRule::EvenOdd => FillRule::EvenOdd,
+                    },
+                    ts,
+                    None,
+                );
             }
             DrawPaint::Stroke {
                 color,
@@ -292,8 +303,10 @@ fn render_scratch_to_pixmap(root: &mut Pixmap, scratch: &LottieEvalScratch, ts: 
                 dash_end,
                 dash_offset,
             } => {
-                let mut paint = Paint::default();
-                paint.anti_alias = true;
+                let mut paint = Paint {
+                    anti_alias: true,
+                    ..Default::default()
+                };
                 paint.set_color(to_color(color));
                 let stroke = to_stroke(
                     width,

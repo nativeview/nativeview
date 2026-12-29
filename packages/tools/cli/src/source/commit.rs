@@ -75,7 +75,7 @@ pub(crate) fn commit_disk_ops(
         ops,
         prune_dirs,
         |from, to| fs::rename(from, to),
-        |from, to| create_link_no_clobber(from, to),
+        create_link_no_clobber,
         |path| fs::remove_file(path),
     )
 }

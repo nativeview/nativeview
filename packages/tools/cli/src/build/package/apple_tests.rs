@@ -108,7 +108,7 @@ fn macos_lipo_arch_detection_and_installer_identity_resolution() {
     assert_eq!(macos_arch_label(Some(&thin)), std::env::consts::ARCH);
     assert_eq!(macos_arch_label(None), std::env::consts::ARCH);
 
-    assert!(build_lipo_create_command(&[thin.clone()], &fat).is_err());
+    assert!(build_lipo_create_command(std::slice::from_ref(&thin), &fat).is_err());
     let lipo = build_lipo_create_command(&[thin.clone(), fat.clone()], Path::new("/out/app")).unwrap();
     assert!(lipo.format_redacted().starts_with("lipo -create "));
 

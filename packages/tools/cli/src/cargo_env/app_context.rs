@@ -79,8 +79,11 @@ pub struct AppContext {
     pub has_web_feature: bool,
     /// Whether the app package declares a `wasm-guest` Cargo feature.
     pub has_wasm_guest_feature: bool,
-    /// Features `nv dev` builds the app with, besides its own ([`CargoPackageInfo::dev_features`]).
+    /// Features `nv dev` builds the app with, besides its own ([`CargoMetadata::resolve_dev_origins`]).
     pub dev_features: Vec<String>,
+    /// Optional additional workspace package(s) selected alongside the app during `nv dev`
+    /// when `origins` must be activated on a transitive workspace dependency.
+    pub dev_feature_packages: Vec<String>,
     /// Whether the workspace root contains a `Cargo.lock`.
     pub has_lockfile: bool,
     /// Transitive `[package.metadata.nativeview].host_module` names required by this app.
@@ -366,7 +369,12 @@ pub fn resolve_app_target_directory(
     meta_target_dir.to_path_buf()
 }
 
-fn resolve_manifest_path_from_app_path(app_path: &Path, cwd: &Path) -> Result<PathBuf, String> {
+/// Resolves a CLI app path (directory containing `Cargo.toml` or explicit manifest file) to an
+/// absolute `Cargo.toml` path.
+pub fn resolve_manifest_path_from_app_path(
+    app_path: &Path,
+    cwd: &Path,
+) -> Result<PathBuf, String> {
     let abs = absolutize_path_from(app_path, cwd);
     if abs.is_dir() {
         let manifest = abs.join("Cargo.toml");
@@ -520,6 +528,7 @@ pub fn resolve_app_and_optional_sdk_with_features(
     let module_permissions = collect_module_permissions(&meta, &pkg.id);
     let path_deps = collect_transitive_path_deps(&meta, &manifest_dir);
     let library_roots = collect_ui_library_roots(&meta);
+    let dev_origins = meta.resolve_dev_origins(&pkg);
     let has_lockfile = had_lockfile;
 
     let ctx = AppContext {
@@ -534,7 +543,8 @@ pub fn resolve_app_and_optional_sdk_with_features(
         has_rlib: pkg.has_rlib,
         has_web_feature: pkg.has_feature("web"),
         has_wasm_guest_feature: pkg.has_feature("wasm-guest"),
-        dev_features: pkg.dev_features(),
+        dev_features: dev_origins.features,
+        dev_feature_packages: dev_origins.extra_packages,
         has_lockfile,
         host_modules,
         module_permissions,

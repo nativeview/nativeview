@@ -589,10 +589,9 @@ mod tests {
             has_rlib: false,
             has_web_feature: true,
             has_wasm_guest_feature: false,
-            dev_features: Vec::new(),
+            dev_features: Vec::new(), dev_feature_packages: Vec::new(),
             has_lockfile: true,
-            host_modules: Vec::new(),
-            module_permissions: Vec::new(),
+            host_modules: Vec::new(), module_permissions: Vec::new(),
             path_deps: Vec::new(), library_roots: Vec::new(),
         }
     }

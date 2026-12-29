@@ -286,7 +286,7 @@ fn r8_rejects_weakening_allowobfuscation_and_allowshrinking_modifiers() {
     ] {
         let rules = parse_keep_rules(weak);
         assert!(
-            verify_keep_rules_cover(&rules, &[req.clone()], "weak").is_err(),
+            verify_keep_rules_cover(&rules, std::slice::from_ref(&req), "weak").is_err(),
             "weakening rule must not satisfy JNI keep: {weak}"
         );
     }

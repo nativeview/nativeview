@@ -188,6 +188,7 @@ fn web_bundle_errors_without_web_feature_or_missing_assets() {
         has_web_feature: false,
         has_wasm_guest_feature: false,
         dev_features: Vec::new(),
+        dev_feature_packages: Vec::new(),
         has_lockfile: false,
         host_modules: Vec::new(),
         module_permissions: Vec::new(),

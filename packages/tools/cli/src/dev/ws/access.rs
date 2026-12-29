@@ -44,7 +44,6 @@ impl Access {
     }
 
     /// Answers the request for a connection.
-    #[expect(clippy::result_large_err, reason = "the type of the callback")]
     pub(super) fn answer(
         &self,
         request: &Request,
@@ -101,10 +100,13 @@ fn address(host: &str) -> Option<IpAddr> {
 }
 
 fn is_this_computer(host: &str) -> bool {
-    let host = host.to_ascii_lowercase();
-    host == "localhost"
-        || host.ends_with(".localhost")
-        || address(&host).is_some_and(|a| a.to_canonical().is_loopback())
+    let ends_with_localhost = host.len() > ".localhost".len()
+        && host
+            .get(host.len() - ".localhost".len()..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(".localhost"));
+    host.eq_ignore_ascii_case("localhost")
+        || ends_with_localhost
+        || address(host).is_some_and(|a| a.to_canonical().is_loopback())
 }
 
 /// Whether the other end of `stream` is a program on this computer.

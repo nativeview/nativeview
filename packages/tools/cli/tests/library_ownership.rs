@@ -36,8 +36,8 @@ fn resolve_test_target_dir(ws_root: &Path) -> PathBuf {
             } else {
                 let from_cwd = std::env::current_dir().ok().map(|c| c.join(&path));
                 let from_ws = ws_root.join(&path);
-                if from_cwd.as_ref().is_some_and(|p| p.exists()) {
-                    from_cwd.unwrap()
+                if let Some(p) = from_cwd.as_ref().filter(|p| p.exists()) {
+                    p.clone()
                 } else if from_ws.exists() {
                     from_ws
                 } else {

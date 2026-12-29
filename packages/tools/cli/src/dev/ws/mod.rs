@@ -416,7 +416,6 @@ fn run_ws_peer(
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
 
     let is_local = access::is_local(&stream);
-    #[expect(clippy::result_large_err, reason = "the type of the callback")]
     let accepted = tungstenite::accept_hdr(stream, |request: &_, response| access.answer(request, response));
     let Ok(mut ws) = accepted else {
         return;

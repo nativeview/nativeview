@@ -19,6 +19,10 @@
 //! - `nv theme`     — imports Tailwind v4 / shadcn / Uniwind CSS themes into Rust with WCAG contrast checks.
 //! - `nv shader`    — validates and compiles portable WGSL/WESL fragment shaders to 6 targets and `.nvshader` bundles.
 //! - `nv cache`     — inspects, configures, and pulls from the remote OCI (`ghcr.io/nativeview/kache-cache`) or S3/R2 `kache` cache.
+//! - `nv check`     — checks utility spelling, accessibility, and platform compatibility in Rust sources.
+//! - `nv verify`    — runs app-owned `nv_verify` route matrices across viewports, themes, and text scales.
+//! - `nv test`      — runs UI and `nativeview-test-driver` suites across headless, socket, and live hosts.
+//! - `nv lsp`       — runs the NativeView stdio Language Server Protocol endpoint.
 //! - `nv doctor`    — verifies Rust targets, CMake/Ninja, Xcode/Android/Flutter/Swift SDKs, and caches.
 
 mod args;
@@ -26,6 +30,8 @@ mod args_release;
 mod build;
 mod cache;
 mod cmd_check;
+mod cmd_lsp;
+mod cmd_test;
 mod cmd_verify;
 mod cmd_deploy;
 mod cmd_package;
@@ -80,6 +86,10 @@ pub(crate) enum Commands {
     Check(cmd_check::Args),
     /// Run the app's nv_verify example across viewport, theme and text-size combinations.
     Verify(cmd_verify::Args),
+    /// Run UI and `nativeview-test-driver` tests across Cargo targets, headless specs, driver sockets, or live `nv dev` hosts.
+    Test(cmd_test::Args),
+    /// Run the NativeView stdio Language Server Protocol server for editors.
+    Lsp(cmd_lsp::Args),
     /// Check local toolchain, mobile SDKs, compilation caches, and React Native sources.
     Doctor,
     /// Serve a directory over local HTTP (e.g. a prebuilt `hosts/web-shell` bundle).
@@ -173,6 +183,13 @@ fn main() {
     match cli.command {
         Commands::Check(args) => finish_check(cmd_check::run(args)),
         Commands::Verify(args) => finish_check(cmd_verify::run(args)),
+        Commands::Test(args) => finish_check(cmd_test::run(args)),
+        Commands::Lsp(args) => {
+            let code = cmd_lsp::run(args);
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
         Commands::Doctor => doctor::cmd_doctor(),
         Commands::Serve(ServeArgs { dir, port, bind, release }) => {
             static_http::cmd_serve(dir, &bind, port, release)

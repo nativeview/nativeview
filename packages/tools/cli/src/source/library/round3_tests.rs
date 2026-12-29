@@ -166,7 +166,7 @@ pub fn WebShell() -> impl View {
     let web_canon = canonicalize_preserving_missing(&web_lib);
     let sources = SharedSources::with_library_roots_and_app(
         &[common_dir.join("src"), web_dir.join("src")],
-        &[ui_root.clone()],
+        std::slice::from_ref(&ui_root),
         Some(web_dir.clone()),
     );
     sources.lock().adopt_build([
@@ -240,7 +240,7 @@ pub fn App() -> impl View {
     fs::write(&lib1_rs, lib1_src).unwrap();
     let lib1_canon = canonicalize_preserving_missing(&lib1_rs);
     let sources1 =
-        SharedSources::with_library_roots(&[dir1.path().join("src")], &[ui_root.clone()]);
+        SharedSources::with_library_roots(&[dir1.path().join("src")], std::slice::from_ref(&ui_root));
     sources1
         .lock()
         .adopt_build([(&lib1_canon, &lib1_src.to_owned())]);
@@ -418,7 +418,7 @@ pub fn App() -> impl View {
     fs::write(&lib1_rs, lib1_src).unwrap();
     let lib1_canon = canonicalize_preserving_missing(&lib1_rs);
     let sources1 =
-        SharedSources::with_library_roots(&[dir1.path().join("src")], &[ui_root.clone()]);
+        SharedSources::with_library_roots(&[dir1.path().join("src")], std::slice::from_ref(&ui_root));
     sources1
         .lock()
         .adopt_build([(&lib1_canon, &lib1_src.to_owned())]);

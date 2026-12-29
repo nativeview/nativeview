@@ -102,34 +102,46 @@ fn split(value: &str, is_program: impl Fn(&Path) -> bool) -> Vec<String> {
 /// editor that runs in a terminal, which a window cannot open.
 fn command(editor: &[String], path: &Path, line: u32, col: u32) -> Option<(String, Vec<String>)> {
     let (program, args) = editor.split_first()?;
-    let name = program.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+    let raw_name = program.rsplit(['/', '\\']).next()?;
     let name = [".exe", ".cmd", ".bat"]
         .iter()
-        .find_map(|ext| name.strip_suffix(ext))
-        .unwrap_or(&name);
+        .find_map(|ext| {
+            let cut = raw_name.len().checked_sub(ext.len())?;
+            raw_name
+                .get(cut..)
+                .filter(|tail| tail.eq_ignore_ascii_case(ext))
+                .map(|_| &raw_name[..cut])
+        })
+        .unwrap_or(raw_name);
+    let eq_any = |choices: &[&str]| choices.iter().any(|c| name.eq_ignore_ascii_case(c));
     let path = path.display();
     let mut out = args.to_vec();
-    match name {
-        "code" | "code-insiders" | "codium" | "vscodium" | "cursor" | "windsurf" | "positron" => {
-            out.extend(["--goto".to_owned(), format!("{path}:{line}:{col}")]);
-        }
-        "zed" | "zeditor" | "subl" | "sublime_text" => out.push(format!("{path}:{line}:{col}")),
-        "idea" | "rustrover" | "clion" | "webstorm" | "studio" => out.extend([
+    if eq_any(&["code", "code-insiders", "codium", "vscodium", "cursor", "windsurf", "positron"]) {
+        out.extend(["--goto".to_owned(), format!("{path}:{line}:{col}")]);
+    } else if eq_any(&["zed", "zeditor", "subl", "sublime_text"]) {
+        out.push(format!("{path}:{line}:{col}"));
+    } else if eq_any(&["idea", "rustrover", "clion", "webstorm", "studio"]) {
+        out.extend([
             "--line".to_owned(),
             line.to_string(),
             "--column".to_owned(),
             col.to_string(),
             path.to_string(),
-        ]),
-        "xed" => out.extend(["--line".to_owned(), line.to_string(), path.to_string()]),
-        "mate" => out.extend([
+        ]);
+    } else if name.eq_ignore_ascii_case("xed") {
+        out.extend(["--line".to_owned(), line.to_string(), path.to_string()]);
+    } else if name.eq_ignore_ascii_case("mate") {
+        out.extend([
             "--line".to_owned(),
             format!("{line}:{col}"),
             path.to_string(),
-        ]),
-        "emacsclient" => out.extend([format!("+{line}:{col}"), path.to_string()]),
-        "gvim" | "mvim" => out.extend([format!("+call cursor({line},{col})"), path.to_string()]),
-        _ => return None,
+        ]);
+    } else if name.eq_ignore_ascii_case("emacsclient") {
+        out.extend([format!("+{line}:{col}"), path.to_string()]);
+    } else if eq_any(&["gvim", "mvim"]) {
+        out.extend([format!("+call cursor({line},{col})"), path.to_string()]);
+    } else {
+        return None;
     }
     Some((program.clone(), out))
 }

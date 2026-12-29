@@ -246,7 +246,7 @@ pub(crate) enum DecodedToolCall {
     },
     Debug {
         host: Option<String>,
-        request: DevToolsRequest,
+        request: Box<DevToolsRequest>,
     },
 }
 
@@ -267,7 +267,7 @@ pub(crate) fn decode_tool_call(name: &str, args: &Value) -> Result<DecodedToolCa
     if let Some(res) = super::structure::decode_structural_tool_call(name, args) {
         return Ok(DecodedToolCall::Debug {
             host: None,
-            request: res?,
+            request: Box::new(res?),
         });
     }
 
@@ -375,7 +375,10 @@ pub(crate) fn decode_tool_call(name: &str, args: &Value) -> Result<DecodedToolCa
         other => return Err(format!("unknown MCP tool `{other}`")),
     };
 
-    Ok(DecodedToolCall::Debug { host, request })
+    Ok(DecodedToolCall::Debug {
+        host,
+        request: Box::new(request),
+    })
 }
 
 /// The one kind of change that `args` name.
@@ -464,10 +467,10 @@ mod tests {
 
     fn decode(name: &str, args: Value) -> Result<SourceRequest, String> {
         match decode_tool_call(name, &args)? {
-            DecodedToolCall::Debug {
-                request: DevToolsRequest::Source(request),
-                ..
-            } => Ok(request),
+            DecodedToolCall::Debug { request, .. } => match *request {
+                DevToolsRequest::Source(req) => Ok(req),
+                other => panic!("{other:?}"),
+            },
             other => panic!("{other:?}"),
         }
     }

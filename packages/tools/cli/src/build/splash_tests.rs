@@ -323,6 +323,7 @@ background = "#1E40FF"
         has_web_feature: true,
         has_wasm_guest_feature: false,
         dev_features: Vec::new(),
+        dev_feature_packages: Vec::new(),
         has_lockfile: true,
         host_modules: vec!["webview".into(), "camera".into()],
         module_permissions: Vec::new(),

@@ -21,7 +21,7 @@ mod skia;
 mod tier1;
 mod tty;
 mod tui;
-mod verify;
+pub(crate) mod verify;
 pub(crate) mod wait;
 mod watch;
 mod watch_loop;
@@ -47,12 +47,11 @@ use std::time::{Duration, Instant};
 use tty::DevLogSink;
 use tui::{PreviewModeConfig, prepare_tui_dev_runtime, run_preview_or_tui_mode};
 use wait::DevControlServer;
-pub(crate) use watch::{
-    dylib_path_for_package_in, make_dylib_reload_msg, resolve_watch_roots, ws_bind_addr,
-};
+pub(crate) use watch::{dylib_path_for_package_in, resolve_watch_roots, ws_bind_addr};
 #[cfg(test)]
 use watch::{
-    is_relevant_source_path, is_relevant_source_path_in, should_trigger_rebuild, web_dev_redirect,
+    is_relevant_source_path, is_relevant_source_path_in, make_dylib_reload_msg,
+    should_trigger_rebuild, web_dev_redirect,
 };
 use watch_loop::{BuildOutcome, BuildRemap, WatchLoopState, run_watch_loop_with_verifier};
 #[cfg(test)]

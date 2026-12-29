@@ -83,12 +83,21 @@ fn extract_tgz_entries_with_limits(
             .map_err(|e| format!("invalid tar entry path: {e}"))?
             .to_string_lossy()
             .replace('\\', "/");
-        let lower = path_str.to_ascii_lowercase();
-        if !(lower.ends_with(".json") || lower.ends_with(".tgs") || lower.ends_with(".lottie")) {
+        let is_anim = |ext: &str| {
+            path_str
+                .len()
+                .checked_sub(ext.len())
+                .and_then(|start| path_str.get(start..))
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(ext))
+        };
+        if !(is_anim(".json") || is_anim(".tgs") || is_anim(".lottie")) {
             continue;
         }
-        let fname = lower.rsplit('/').next().unwrap_or("");
-        if matches!(fname, "package.json" | "tsconfig.json" | "manifest.json") {
+        let fname = path_str.rsplit('/').next().unwrap_or("");
+        if fname.eq_ignore_ascii_case("package.json")
+            || fname.eq_ignore_ascii_case("tsconfig.json")
+            || fname.eq_ignore_ascii_case("manifest.json")
+        {
             continue;
         }
         let mut buf = Vec::new();
@@ -147,9 +156,26 @@ pub fn extract_dotlottie_json(zip_bytes: &[u8], motion: MotionProfile) -> Result
         }
     }
 
+    let contains_ci = |haystack: &str, needle: &str| -> bool {
+        let nb = needle.as_bytes();
+        nb.is_empty()
+            || haystack
+                .as_bytes()
+                .windows(nb.len())
+                .any(|w| w.eq_ignore_ascii_case(nb))
+    };
+    let ends_ci = |s: &str, suffix: &str| -> bool {
+        s.len() >= suffix.len()
+            && s.as_bytes()[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
+    };
+    let starts_ci = |s: &str, prefix: &str| -> bool {
+        s.len() >= prefix.len()
+            && s.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+    };
+
     let preferred_id = manifest_ids
         .iter()
-        .find(|id| id.to_ascii_lowercase().contains(motion.tag()))
+        .find(|id| contains_ci(id, motion.tag()))
         .or_else(|| manifest_ids.first())
         .cloned();
 
@@ -168,22 +194,19 @@ pub fn extract_dotlottie_json(zip_bytes: &[u8], motion: MotionProfile) -> Result
     let fallback = entries
         .iter()
         .find(|(n, _)| {
-            let l = n.to_ascii_lowercase();
-            (l.starts_with("a/") || l.starts_with("animations/"))
-                && l.ends_with(".json")
-                && l.contains(motion.tag())
+            (starts_ci(n, "a/") || starts_ci(n, "animations/"))
+                && ends_ci(n, ".json")
+                && contains_ci(n, motion.tag())
         })
         .or_else(|| {
             entries.iter().find(|(n, _)| {
-                let l = n.to_ascii_lowercase();
-                (l.starts_with("a/") || l.starts_with("animations/")) && l.ends_with(".json")
+                (starts_ci(n, "a/") || starts_ci(n, "animations/")) && ends_ci(n, ".json")
             })
         })
         .or_else(|| {
-            entries.iter().find(|(n, _)| {
-                let l = n.to_ascii_lowercase();
-                l.ends_with(".json") && l != "manifest.json"
-            })
+            entries
+                .iter()
+                .find(|(n, _)| ends_ci(n, ".json") && !n.eq_ignore_ascii_case("manifest.json"))
         });
 
     fallback

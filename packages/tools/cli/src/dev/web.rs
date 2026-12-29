@@ -343,13 +343,18 @@ pub(crate) fn rebuild_dev_web(
             let toolchain = get_or_prepare_toolchain(web_toolchain_slot, || {
                 web_bundle::prepare_web_app_toolchain_logged(app, sdk_root, Some(&sink))
             })?;
+            let wasm_features: &[String] = if app.dev_feature_packages.is_empty() {
+                &app.dev_features
+            } else {
+                &[]
+            };
             let staged = web_bundle::stage_web_app_with_toolchain_logged(
                 app,
                 manifest,
                 out_dir,
                 crate::cargo_env::BuildProfile::Debug,
                 nativeview_cli::manifest::WebEngine::Wasm,
-                &app.dev_features,
+                wasm_features,
                 &toolchain,
                 Some(&sink),
             )?;

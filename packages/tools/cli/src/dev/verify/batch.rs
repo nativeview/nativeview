@@ -73,7 +73,7 @@ pub(crate) fn queue_tier1_verified(
         }
         bg_steps.push((step_id, label));
     }
-    let attach: Vec<(StepId, String)> = batch.attach_if_pending.drain(..).collect();
+    let attach: Vec<(StepId, String)> = std::mem::take(&mut batch.attach_if_pending);
     if bg_steps.is_empty() {
         bg_verifier.on_non_structural_save(&coord.sources(), attach);
         return;
@@ -171,14 +171,14 @@ pub(crate) fn handle_already_seen_saved(
                 }
             }
             if !bg_steps.is_empty() {
-                bg_steps.extend(batch.attach_if_pending.drain(..));
+                bg_steps.append(&mut batch.attach_if_pending);
                 bg_verifier.enqueue_steps(bg_steps, cur_fp);
             }
         }
     }
 
     if !batch.attach_if_pending.is_empty() {
-        let attach: Vec<(StepId, String)> = batch.attach_if_pending.drain(..).collect();
+        let attach: Vec<(StepId, String)> = std::mem::take(&mut batch.attach_if_pending);
         bg_verifier.on_non_structural_save(&coord.sources(), attach);
     }
 

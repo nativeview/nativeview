@@ -305,9 +305,12 @@ pub fn compile_animated_input(
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("animated");
-        let lower = name.to_ascii_lowercase();
         let bytes = std::fs::read(input).map_err(|e| format!("{}: {e}", input.display()))?;
-        if lower.ends_with(".tgz") || lower.ends_with(".tar.gz") {
+        let ends_ci = |ext: &str| {
+            name.len() >= ext.len()
+                && name.as_bytes()[name.len() - ext.len()..].eq_ignore_ascii_case(ext.as_bytes())
+        };
+        if ends_ci(".tgz") || ends_ci(".tar.gz") {
             compile_tgz_bytes(&bytes, opts)
         } else {
             let stem = input
@@ -352,6 +355,10 @@ fn compile_entries(
     let mut skipped: Vec<(String, String)> = Vec::new();
 
     for (rel_path, bytes) in raw_entries {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "cold CLI icon pack compiler normalizes archive paths once per entry"
+        )]
         let lower_path = rel_path.to_ascii_lowercase();
         let file_name = Path::new(&lower_path)
             .file_name()

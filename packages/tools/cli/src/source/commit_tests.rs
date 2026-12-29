@@ -60,7 +60,7 @@ fn created_file_made_during_build_retains_undo_history_after_adopt_build() {
     let page_path = app.path("page.rs");
     let extra_path = app.dir.path().join("src/created_mid_build.rs");
 
-    let build_files = vec![
+    let build_files = [
         (card_path.clone(), CARD.to_owned()),
         (page_path.clone(), PAGE.to_owned()),
     ];
@@ -408,7 +408,7 @@ mod disk_commit_unit_tests {
             ],
             &HashMap::new(),
             |_, _| Err(std::io::Error::new(ErrorKind::PermissionDenied, "boom")),
-            |from, to| create_link_no_clobber(from, to),
+            create_link_no_clobber,
             |p| fs::remove_file(p),
         )
         .unwrap_err();
@@ -481,11 +481,11 @@ mod disk_commit_unit_tests {
                     // Replace `b` with a directory so rolling back `b` fails and gets reported.
                     let _ = fs::remove_file(&b);
                     let _ = fs::create_dir(&b);
-                    return Err(std::io::Error::new(ErrorKind::Other, "fail c"));
+                    return Err(std::io::Error::other("fail c"));
                 }
                 fs::rename(from, to)
             },
-            |from, to| create_link_no_clobber(from, to),
+            create_link_no_clobber,
             |p| fs::remove_file(p),
         )
         .unwrap_err();

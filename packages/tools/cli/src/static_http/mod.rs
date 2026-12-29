@@ -357,17 +357,16 @@ pub(crate) fn resolve_static_file(root: &Path, req_path: &str) -> (&'static str,
 }
 
 fn is_static_asset_path(req_path: &str) -> bool {
+    const EXTENSIONS: [&str; 32] = [
+        "js", "mjs", "cjs", "css", "wasm", "json", "map", "png", "jpg", "jpeg", "gif", "svg",
+        "webp", "avif", "ico", "woff", "woff2", "ttf", "otf", "txt", "xml", "md", "pdf", "mp4",
+        "webm", "mp3", "wav", "br", "gz", "nv-idx", "nv-api", "nv-page",
+    ];
     let last_seg = req_path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
     let Some((_, ext)) = last_seg.rsplit_once('.') else {
         return false;
     };
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "js" | "mjs" | "cjs" | "css" | "wasm" | "json" | "map" | "png" | "jpg" | "jpeg"
-            | "gif" | "svg" | "webp" | "avif" | "ico" | "woff" | "woff2" | "ttf" | "otf"
-            | "txt" | "xml" | "md" | "pdf" | "mp4" | "webm" | "mp3" | "wav" | "br" | "gz"
-            | "nv-idx" | "nv-api" | "nv-page"
-    )
+    EXTENSIONS.iter().any(|known| ext.eq_ignore_ascii_case(known))
 }
 
 /// Computes the root-relative URL directory (e.g. `"/"` or `"/app/"`) for an SPA entry HTML file

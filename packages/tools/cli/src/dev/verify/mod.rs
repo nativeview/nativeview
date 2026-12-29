@@ -8,7 +8,7 @@
 //! commuting rollback and immediately re-broadcast the restored Tier-1 state.
 
 mod batch;
-mod cargo;
+pub(crate) mod cargo;
 #[cfg(test)]
 mod tests;
 

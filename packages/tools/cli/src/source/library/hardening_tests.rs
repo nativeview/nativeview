@@ -48,7 +48,7 @@ pub fn App() -> impl View {
     let lib_canon = canonicalize_preserving_missing(&lib_rs);
 
     let ui_root = ws.join("packages/framework/ui");
-    let sources = SharedSources::with_library_roots(&[dir.path().join("src")], &[ui_root.clone()]);
+    let sources = SharedSources::with_library_roots(&[dir.path().join("src")], std::slice::from_ref(&ui_root));
     sources
         .lock()
         .adopt_build([(&lib_canon, &lib_src.to_owned())]);
@@ -155,7 +155,7 @@ pub fn Footer() -> impl View {
     let lib_canon = canonicalize_preserving_missing(&lib_rs);
 
     let ui_root = ws.join("packages/framework/ui");
-    let sources = SharedSources::with_library_roots(&[dir.path().join("src")], &[ui_root.clone()]);
+    let sources = SharedSources::with_library_roots(&[dir.path().join("src")], std::slice::from_ref(&ui_root));
     sources
         .lock()
         .adopt_build([(&lib_canon, &lib_src.to_owned())]);
@@ -366,7 +366,7 @@ pub fn WebApp() -> impl View {
     let ui_root = ws.join("packages/framework/ui");
     let sources = SharedSources::with_library_roots(
         &[common_dir.join("src"), web_dir.join("src")],
-        &[ui_root.clone()],
+        std::slice::from_ref(&ui_root),
     );
     sources.lock().adopt_build([
         (&common_canon, &common_lib.to_owned()),

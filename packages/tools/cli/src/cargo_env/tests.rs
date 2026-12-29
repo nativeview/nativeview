@@ -363,6 +363,8 @@ fn sdk_root_precedence_and_external_app_target_directory_preservation() {
             has_rlib: false,
             bin_names: Vec::new(),
             features: Vec::new(),
+            default_features_non_empty: false,
+            origins_targets: Vec::new(),
             path_deps: Vec::new(),
             deps: Vec::new(),
             host_module: None,

@@ -494,7 +494,7 @@ pub(crate) fn parse_pseudo_mask(raw: &str) -> Result<u8, String> {
     Ok(mask)
 }
 
-fn format_warnings(bits: u8) -> String {
+pub(crate) fn format_warnings(bits: u8) -> String {
     let mut parts = Vec::new();
     if bits & (1 << 0) != 0 { parts.push("ZERO_SIZE"); }
     if bits & (1 << 1) != 0 { parts.push("OVERFLOW_CLIP"); }

@@ -188,6 +188,7 @@ fn validate_app_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn scaffold_external_app_with_options(
     dest_dir: &Path,
     name: &str,
