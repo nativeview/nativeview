@@ -29,6 +29,17 @@ pub(super) struct CrateGraph {
     pub(super) file_to_mod: BTreeMap<String, Vec<String>>,
 }
 
+enum ChildModSource<'a> {
+    Inline(&'a [syn::Item]),
+    File(String),
+}
+
+struct PendingChildMod<'a> {
+    path: Vec<String>,
+    is_pub: bool,
+    source: ChildModSource<'a>,
+}
+
 impl CrateGraph {
     pub(super) fn build(files: &BTreeMap<String, (String, syn::File)>) -> Self {
         let mut g = Self::default();
@@ -76,8 +87,7 @@ impl CrateGraph {
         let info = self.mods.entry(mod_path.to_vec()).or_default();
         info.is_pub |= is_pub;
 
-        let mut child_mods: Vec<(Vec<String>, bool, Option<String>, Option<&[syn::Item]>)> =
-            Vec::new();
+        let mut child_mods: Vec<PendingChildMod<'_>> = Vec::new();
         for item in items {
             if is_cfg_test_attr(item_attrs(item).unwrap_or(&[])) {
                 continue;
@@ -95,7 +105,11 @@ impl CrateGraph {
                         entry.private_items.insert(name.clone());
                     }
                     if let Some((_, content)) = &m.content {
-                        child_mods.push((sub_path, sub_pub, None, Some(content.as_slice())));
+                        child_mods.push(PendingChildMod {
+                            path: sub_path,
+                            is_pub: sub_pub,
+                            source: ChildModSource::Inline(content.as_slice()),
+                        });
                     } else {
                         let explicit = m
                             .attrs
@@ -119,7 +133,11 @@ impl CrateGraph {
                                 format!("{child_dir}/{name}/mod.rs")
                             }
                         });
-                        child_mods.push((sub_path, sub_pub, Some(candidate), None));
+                        child_mods.push(PendingChildMod {
+                            path: sub_path,
+                            is_pub: sub_pub,
+                            source: ChildModSource::File(candidate),
+                        });
                     }
                 }
                 syn::Item::Use(u) => {
@@ -208,15 +226,18 @@ impl CrateGraph {
             }
         }
 
-        for (sub_path, sub_pub, sub_file, inline) in child_mods {
-            if let Some(content) = inline {
-                let sub_dir = format!(
-                    "{child_dir}/{}",
-                    sub_path.last().map(String::as_str).unwrap_or("")
-                );
-                self.walk_items(content, &sub_path, sub_pub, dir, &sub_dir, files);
-            } else if let Some(path) = sub_file {
-                self.walk_file(&path, sub_path, sub_pub, files);
+        for child in child_mods {
+            match child.source {
+                ChildModSource::Inline(content) => {
+                    let sub_dir = format!(
+                        "{child_dir}/{}",
+                        child.path.last().map(String::as_str).unwrap_or("")
+                    );
+                    self.walk_items(content, &child.path, child.is_pub, dir, &sub_dir, files);
+                }
+                ChildModSource::File(path) => {
+                    self.walk_file(&path, child.path, child.is_pub, files);
+                }
             }
         }
     }

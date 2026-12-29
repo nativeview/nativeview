@@ -15,16 +15,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use guppy::graph::cargo::{CargoOptions, CargoSet, InitialsPlatform};
 use guppy::graph::feature::{FeatureFilter, FeatureLabel, StandardFeatures};
 use guppy::graph::{DependencyDirection, PackageGraph};
 use guppy::PackageId;
 
 use crate::Violation;
 
-use crate::dag::wasm_guest::shortest_chain_in_set;
-use super::no_taffy::named_features_filter;
-use crate::dag::{platform_spec, rel_manifest, workspace_rel_dir};
+use crate::dag::wasm_profile::{
+    named_features_filter, require_crate, require_named_features, resolve_wasm32_cargo_set,
+    shortest_chain_in_set, workspace_by_name,
+};
+use crate::dag::workspace_rel_dir;
 
 /// Crates whose normal `wasm32-unknown-unknown` graph must contain neither `base64` nor
 /// `nativeview-backend-web/ssr` / `nativeview-backend-web-runtime/ssr` (`[INV:web-client-no-ssr]`).
@@ -173,127 +174,6 @@ pub const MARKDOWN_DEFAULT_BANNED_DEPS: &[&str] = &[
 pub const ALLOWED_SSR_WEB_MODULE_LEAVES: &[&str] = &["nativeview-widgets-web"];
 
 const SSR_CRATES: &[&str] = &["nativeview-backend-web", "nativeview-backend-web-runtime"];
-
-fn workspace_by_name(graph: &PackageGraph) -> BTreeMap<&str, &PackageId> {
-    graph.workspace().iter().map(|pkg| (pkg.name(), pkg.id())).collect()
-}
-
-fn require_crate<'g>(
-    by_name: &BTreeMap<&str, &'g PackageId>,
-    crate_name: &str,
-    inv_tag: &str,
-    violations: &mut Vec<Violation>,
-) -> Option<&'g PackageId> {
-    if let Some(&pkg_id) = by_name.get(crate_name) {
-        Some(pkg_id)
-    } else {
-        violations.push(Violation::new(
-            "Cargo.toml",
-            1,
-            crate_name,
-            format!("expected workspace crate `{crate_name}` for {inv_tag}"),
-        ));
-        None
-    }
-}
-
-fn require_named_features(
-    graph: &PackageGraph,
-    pkg_id: &PackageId,
-    feature_names: &[&str],
-    inv_tag: &str,
-    violations: &mut Vec<Violation>,
-) -> bool {
-    let pkg = match graph.metadata(pkg_id) {
-        Ok(pkg) => pkg,
-        Err(err) => {
-            violations.push(Violation::new(
-                "Cargo.toml",
-                1,
-                pkg_id.repr(),
-                format!("failed to read package metadata for `{}` in {inv_tag}: {err}", pkg_id.repr()),
-            ));
-            return false;
-        }
-    };
-    let manifest = rel_manifest(&pkg);
-    let known: BTreeSet<&str> = pkg.named_features().collect();
-    let mut all_present = true;
-    for &feat in feature_names {
-        if !known.contains(feat) {
-            all_present = false;
-            violations.push(Violation::new(
-                manifest.clone(),
-                1,
-                feat,
-                format!(
-                    "expected named feature `{feat}` on `{}` in {inv_tag}; update the guard if the feature was renamed or removed",
-                    pkg.name()
-                ),
-            ));
-        }
-    }
-    all_present
-}
-
-fn resolve_wasm32_cargo_set<'g>(
-    graph: &'g PackageGraph,
-    pkg_id: &'g PackageId,
-    profile_label: &str,
-    inv_tag: &str,
-    filter: impl FeatureFilter<'g>,
-    violations: &mut Vec<Violation>,
-) -> Option<(String, String, CargoSet<'g>)> {
-    let fg = graph.feature_graph();
-    let pkg = match graph.metadata(pkg_id) {
-        Ok(pkg) => pkg,
-        Err(err) => {
-            violations.push(Violation::new(
-                "Cargo.toml",
-                1,
-                pkg_id.repr(),
-                format!("failed to read package metadata for `{}` ({profile_label}) in {inv_tag}: {err}", pkg_id.repr()),
-            ));
-            return None;
-        }
-    };
-    let manifest = rel_manifest(&pkg);
-    let root_set = match graph.resolve_ids([pkg_id]) {
-        Ok(set) => set,
-        Err(err) => {
-            violations.push(Violation::new(
-                manifest,
-                1,
-                pkg.name(),
-                format!("failed to resolve root package `{}` ({profile_label}) in {inv_tag}: {err}", pkg.name()),
-            ));
-            return None;
-        }
-    };
-    let initials = root_set.to_feature_set(filter);
-    let features_only = fg.resolve_none();
-    let mut opts = CargoOptions::new();
-    opts.set_include_dev(false)
-        .set_initials_platform(InitialsPlatform::ProcMacrosOnTarget)
-        .set_target_platform(platform_spec("wasm32-unknown-unknown"))
-        .set_host_platform(platform_spec("x86_64-unknown-linux-gnu"));
-
-    match CargoSet::new(initials, features_only, &opts) {
-        Ok(set) => Some((pkg.name().to_string(), manifest, set)),
-        Err(err) => {
-            violations.push(Violation::new(
-                manifest,
-                1,
-                pkg.name(),
-                format!(
-                    "CargoSet resolution failed for `{}` ({profile_label}) on `wasm32-unknown-unknown` in {inv_tag}: {err}",
-                    pkg.name()
-                ),
-            ));
-            None
-        }
-    }
-}
 
 #[allow(clippy::too_many_arguments)]
 fn check_no_banned_deps<'g>(
@@ -514,11 +394,8 @@ pub fn check_core_view_minimal_deps(graph: &PackageGraph) -> Vec<Violation> {
         };
         check_no_banned_deps(graph, pkg_id, "default features", inv, CORE_VIEW_BANNED_DEPS, false, StandardFeatures::Default, &mut violations);
         check_no_banned_deps(graph, pkg_id, "--no-default-features", inv, CORE_VIEW_BANNED_DEPS, false, StandardFeatures::None, &mut violations);
-        match crate_name {
-            "nativeview-interop" => {
-                check_named_features_banned(graph, pkg_id, &["reactive"], inv, CORE_VIEW_BANNED_DEPS, false, &mut violations);
-            }
-            _ => {}
+        if crate_name == "nativeview-interop" {
+            check_named_features_banned(graph, pkg_id, &["reactive"], inv, CORE_VIEW_BANNED_DEPS, false, &mut violations);
         }
     }
 

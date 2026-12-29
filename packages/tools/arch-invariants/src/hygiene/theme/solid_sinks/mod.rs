@@ -346,21 +346,9 @@ impl SolidVisitor {
     }
 
     fn visit_token_groups(&mut self, tokens: TokenStream) {
-        let parser = Punctuated::<Expr, Token![,]>::parse_terminated;
-        if let Ok(exprs) = syn::parse::Parser::parse2(parser, tokens.clone()) {
-            for e in &exprs {
-                self.visit_expr(e);
-            }
-            return;
-        }
-        if let Ok(stmts) = syn::parse::Parser::parse2(syn::Block::parse_within, tokens.clone()) {
-            for stmt in &stmts {
-                self.visit_stmt(stmt);
-            }
-            return;
-        }
-        let tts: Vec<TokenTree> = tokens.into_iter().collect();
-        self.visit_fallback_tokens(&tts, false);
+        super::visit_macro_tokens_or_fallback(self, tokens, |this, tts| {
+            this.visit_fallback_tokens(tts, false);
+        });
     }
 
     fn visit_fallback_tokens(&mut self, tts: &[TokenTree], in_view: bool) {

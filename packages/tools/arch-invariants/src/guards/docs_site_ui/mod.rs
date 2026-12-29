@@ -11,24 +11,22 @@
 //!    `concat!`) across `landing/`, `site.rs`, `playgrounds/mod.rs`, `playgrounds/modules/mod.rs`,
 //!    and `benchmarks/explorer.rs`.
 
+mod rules;
 #[cfg(test)]
 mod tests;
 
 use std::sync::LazyLock;
 
-use nativeview_mdx::validate::{
-    EXTRA_HYPE_ADJECTIVES, FORBIDDEN_INTERNAL_TERMS, FORBIDDEN_INTERNAL_TYPES,
-    FORBIDDEN_PROMO_WORDS, contains_internal_type, contains_layer_number, contains_word_phrase,
-};
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::TokenTree;
 use regex::Regex;
-use syn::parse::Parser;
-use syn::punctuated::Punctuated;
+use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 
+use crate::guards::dynamic_type::{literal_f64, unwrap_expr};
 use crate::source::lexer::{Strip, strip_path};
 use crate::source_files::{line_in_ranges, rust_cfg_test_ranges};
 use crate::{RepoIndex, Violation, is_cfg_test_attr};
+use rules::{check_copy_text, check_tw_classes};
 
 const DOCS_SITE_SRC: &str = "examples/nativeview-docs-site/src/";
 const DOCS_SITE_LANDING: &str = "examples/nativeview-docs-site/src/landing/";
@@ -42,15 +40,6 @@ const EXTRA_COPY_FILES: &[&str] = &[
 
 static PILL_BADGE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\bPillBadge\b").expect("PillBadge regex"));
-
-/// Docs-site specific marketing-jargon / stale-brand phrases beyond the canonical `nativeview-mdx`
-/// forbidden internal terms and types.
-static BANNED_SITE_PHRASES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)(\bNvCrdtDelta\b|\bNV_DRAW1\b|\bFenwick\b|\bPortal Bar\b|\bAether Workspace\b|\bNV Kitchen Sink\b|\bL0[–-]L4\b|\bTracked Packages\b|\bLive Embedded Playgrounds\b)",
-    )
-    .expect("banned site phrases regex")
-});
 
 /// Enforces `[INV:docs-site-visual-guidelines]`.
 pub fn check_docs_site_visual_guidelines(idx: &RepoIndex) -> Vec<Violation> {
@@ -133,103 +122,60 @@ fn scan_no_pill_badge(
     }
 }
 
-fn unwrap_expr(mut expr: &syn::Expr) -> &syn::Expr {
-    loop {
-        match expr {
-            syn::Expr::Group(g) => expr = &g.expr,
-            syn::Expr::Paren(p) => expr = &p.expr,
-            _ => return expr,
-        }
+fn collect_branch_lits<T>(
+    expr: &syn::Expr,
+    parse: fn(&syn::Expr) -> Option<(T, usize)>,
+    out: &mut Vec<(T, usize)>,
+) {
+    let inner = unwrap_expr(expr);
+    if let Some(val) = parse(inner) {
+        out.push(val);
+        return;
     }
-}
-
-fn parse_f64_lit(expr: &syn::Expr) -> Option<f64> {
-    match unwrap_expr(expr) {
-        syn::Expr::Lit(syn::ExprLit {
-            lit: syn::Lit::Float(f),
-            ..
-        }) => f.base10_parse::<f64>().ok(),
-        syn::Expr::Lit(syn::ExprLit {
-            lit: syn::Lit::Int(i),
-            ..
-        }) => i.base10_parse::<u64>().ok().map(|v| v as f64),
-        _ => None,
-    }
-}
-
-fn collect_u32_lits(expr: &syn::Expr, out: &mut Vec<(u32, usize)>) {
-    match unwrap_expr(expr) {
-        syn::Expr::Lit(syn::ExprLit {
-            lit: syn::Lit::Int(i),
-            ..
-        }) => {
-            if let Ok(v) = i.base10_parse::<u32>() {
-                out.push((v, i.span().start().line));
-            }
-        }
+    match inner {
         syn::Expr::Block(b) => {
             if let Some(syn::Stmt::Expr(e, None)) = b.block.stmts.last() {
-                collect_u32_lits(e, out);
+                collect_branch_lits(e, parse, out);
             }
         }
         syn::Expr::If(i) => {
             if let Some(syn::Stmt::Expr(e, None)) = i.then_branch.stmts.last() {
-                collect_u32_lits(e, out);
+                collect_branch_lits(e, parse, out);
             }
             if let Some((_, else_expr)) = &i.else_branch {
-                collect_u32_lits(else_expr, out);
+                collect_branch_lits(else_expr, parse, out);
             }
         }
         syn::Expr::Match(m) => {
             for arm in &m.arms {
-                collect_u32_lits(&arm.body, out);
+                collect_branch_lits(&arm.body, parse, out);
             }
         }
         _ => {}
     }
 }
 
-fn collect_f64_lits(expr: &syn::Expr, out: &mut Vec<(f64, usize)>) {
-    match unwrap_expr(expr) {
-        syn::Expr::Lit(syn::ExprLit {
-            lit: syn::Lit::Float(f),
-            ..
-        }) => {
-            if let Ok(v) = f.base10_parse::<f64>() {
-                out.push((v, f.span().start().line));
-            }
-        }
-        syn::Expr::Lit(syn::ExprLit {
-            lit: syn::Lit::Int(i),
-            ..
-        }) => {
-            if let Ok(v) = i.base10_parse::<u64>() {
-                out.push((v as f64, i.span().start().line));
-            }
-        }
-        syn::Expr::Block(b) => {
-            if let Some(syn::Stmt::Expr(e, None)) = b.block.stmts.last() {
-                collect_f64_lits(e, out);
-            }
-        }
-        syn::Expr::If(i) => {
-            if let Some(syn::Stmt::Expr(e, None)) = i.then_branch.stmts.last() {
-                collect_f64_lits(e, out);
-            }
-            if let Some((_, else_expr)) = &i.else_branch {
-                collect_f64_lits(else_expr, out);
-            }
-        }
-        syn::Expr::Match(m) => {
-            for arm in &m.arms {
-                collect_f64_lits(&arm.body, out);
-            }
-        }
-        _ => {}
-    }
+fn parse_u32_lit_with_line(expr: &syn::Expr) -> Option<(u32, usize)> {
+    let syn::Expr::Lit(syn::ExprLit {
+        lit: syn::Lit::Int(i),
+        ..
+    }) = expr
+    else {
+        return None;
+    };
+    i.base10_parse::<u32>()
+        .ok()
+        .map(|v| (v, i.span().start().line))
 }
 
-fn collect_string_literals(tokens: TokenStream, out: &mut Vec<(String, usize)>) {
+fn parse_f64_lit_with_line(expr: &syn::Expr) -> Option<(f64, usize)> {
+    literal_f64(expr).map(|v| (v, expr.span().start().line))
+}
+
+fn collect_string_literals(
+    tokens: impl IntoIterator<Item = TokenTree>,
+    out: &mut Vec<(String, usize)>,
+) {
     for tt in tokens {
         match tt {
             TokenTree::Group(g) => collect_string_literals(g.stream(), out),
@@ -243,48 +189,6 @@ fn collect_string_literals(tokens: TokenStream, out: &mut Vec<(String, usize)>) 
     }
 }
 
-fn is_fixed_tw_size(sz: &str) -> bool {
-    !sz.is_empty() && !matches!(sz, "auto" | "full" | "screen" | "min" | "max" | "fit")
-}
-
-fn has_tw_square_circle(tokens: &[&str]) -> bool {
-    let mut w: Option<&str> = None;
-    let mut h: Option<&str> = None;
-    for &tok in tokens {
-        if tok.contains(':') {
-            continue;
-        }
-        if let Some(sz) = tok.strip_prefix("size-")
-            && is_fixed_tw_size(sz)
-        {
-            w = Some(sz);
-            h = Some(sz);
-        } else if let Some(sz) = tok.strip_prefix("w-") {
-            w = is_fixed_tw_size(sz).then_some(sz);
-        } else if let Some(sz) = tok.strip_prefix("h-") {
-            h = is_fixed_tw_size(sz).then_some(sz);
-        }
-    }
-    matches!((w, h), (Some(a), Some(b)) if a == b)
-}
-
-fn tw_oversized_radius_suffix(util: &str) -> Option<&str> {
-    let rest = util.strip_prefix("rounded-")?;
-    let suffix = match rest.split_once('-') {
-        Some((dir, sz))
-            if matches!(
-                dir,
-                "t" | "r" | "b" | "l" | "s" | "e" | "tl" | "tr" | "br" | "bl" | "ss" | "se" | "ee" | "es"
-            ) =>
-        {
-            sz
-        }
-        None => rest,
-        _ => return None,
-    };
-    matches!(suffix, "xl" | "2xl" | "3xl" | "full").then_some(suffix)
-}
-
 struct DocsSiteAstVisitor<'a> {
     rel: &'a str,
     raw: &'a str,
@@ -296,84 +200,7 @@ struct DocsSiteAstVisitor<'a> {
 
 impl DocsSiteAstVisitor<'_> {
     fn check_text(&mut self, text: &str, line_no: usize) {
-        if line_in_ranges(line_no, self.tests) {
-            return;
-        }
-        let trimmed = text.trim();
-        if trimmed.is_empty()
-            || trimmed.starts_with('/')
-            || trimmed.starts_with("http://")
-            || trimmed.starts_with("https://")
-            || trimmed.starts_with("nv://")
-            || trimmed.starts_with("data-")
-        {
-            return;
-        }
-
-        let lower = trimmed.to_ascii_lowercase();
-
-        for &word in FORBIDDEN_PROMO_WORDS
-            .iter()
-            .chain(EXTRA_HYPE_ADJECTIVES.iter())
-        {
-            if contains_word_phrase(&lower, word) {
-                self.out.push(Violation::at(
-                    self.rel,
-                    self.raw,
-                    line_no,
-                    format!(
-                        "promotional adjective `{word}` in docs-site user-facing copy ([INV:docs-site-visual-guidelines])"
-                    ),
-                ));
-            }
-        }
-
-        for &term in FORBIDDEN_INTERNAL_TERMS {
-            if contains_word_phrase(&lower, term) {
-                self.out.push(Violation::at(
-                    self.rel,
-                    self.raw,
-                    line_no,
-                    format!(
-                        "banned internal term `{term}` in docs-site user-facing copy ([INV:docs-site-visual-guidelines])"
-                    ),
-                ));
-            }
-        }
-
-        for &ty in FORBIDDEN_INTERNAL_TYPES {
-            if contains_internal_type(&lower, ty) {
-                self.out.push(Violation::at(
-                    self.rel,
-                    self.raw,
-                    line_no,
-                    format!(
-                        "banned internal type `{ty}` in docs-site user-facing copy ([INV:docs-site-visual-guidelines])"
-                    ),
-                ));
-            }
-        }
-
-        if contains_layer_number(&lower) {
-            self.out.push(Violation::at(
-                self.rel,
-                self.raw,
-                line_no,
-                "banned internal `layer N` reference in docs-site user-facing copy ([INV:docs-site-visual-guidelines])",
-            ));
-        }
-
-        for m in BANNED_SITE_PHRASES.find_iter(trimmed) {
-            self.out.push(Violation::at(
-                self.rel,
-                self.raw,
-                line_no,
-                format!(
-                    "banned internal-plumbing or marketing-jargon phrase `{}` in docs-site user-facing copy ([INV:docs-site-visual-guidelines])",
-                    m.as_str()
-                ),
-            ));
-        }
+        check_copy_text(self.rel, self.raw, self.tests, text, line_no, self.out);
     }
 
     fn check_lit(&mut self, lit: &syn::LitStr) {
@@ -381,49 +208,7 @@ impl DocsSiteAstVisitor<'_> {
     }
 
     fn check_tw_classes(&mut self, classes: &str, line_no: usize) {
-        if line_in_ranges(line_no, self.tests) {
-            return;
-        }
-        let tokens: Vec<&str> = classes.split_whitespace().collect();
-        let is_square_circle = has_tw_square_circle(&tokens);
-        for tok in tokens {
-            let util = tok.rsplit(':').next().unwrap_or(tok);
-            let heavy_weight = matches!(util, "font-bold" | "font-extrabold" | "font-black")
-                || util
-                    .strip_prefix("font-[")
-                    .and_then(|s| s.strip_suffix(']'))
-                    .and_then(|n| n.parse::<u32>().ok())
-                    .is_some_and(|w| w > 600);
-            if heavy_weight {
-                self.out.push(Violation::at(
-                    self.rel,
-                    self.raw,
-                    line_no,
-                    format!(
-                        "tw! class `{tok}` exceeds font_weight 600 ([INV:docs-site-visual-guidelines]); use font-normal, font-medium, or font-semibold"
-                    ),
-                ));
-            } else if let Some(suffix) = tw_oversized_radius_suffix(util)
-                && (suffix != "full" || !is_square_circle)
-            {
-                self.out.push(Violation::at(
-                    self.rel,
-                    self.raw,
-                    line_no,
-                    format!(
-                        "tw! class `{tok}` exceeds 8px radius ([INV:docs-site-visual-guidelines]); use rounded-md / rounded-lg or a square circular primitive"
-                    ),
-                ));
-            }
-        }
-    }
-
-    fn scan_tokens_for_copy(&mut self, tokens: TokenStream) {
-        let mut lits = Vec::new();
-        collect_string_literals(tokens, &mut lits);
-        for (val, line_no) in lits {
-            self.check_text(&val, line_no);
-        }
+        check_tw_classes(self.rel, self.raw, self.tests, classes, line_no, self.out);
     }
 
     fn check_method_chain<'ast>(&mut self, outer: &'ast syn::ExprMethodCall) {
@@ -444,9 +229,9 @@ impl DocsSiteAstVisitor<'_> {
             for call in calls.iter().rev() {
                 let name = call.method.to_string();
                 if name == "width_px" {
-                    width_px = call.args.first().and_then(parse_f64_lit);
+                    width_px = call.args.first().and_then(literal_f64);
                 } else if name == "height_px" {
-                    height_px = call.args.first().and_then(parse_f64_lit);
+                    height_px = call.args.first().and_then(literal_f64);
                 }
             }
             let circle_diameter = match (width_px, height_px) {
@@ -466,7 +251,7 @@ impl DocsSiteAstVisitor<'_> {
                     && let Some(arg) = call.args.first()
                 {
                     u32_lits.clear();
-                    collect_u32_lits(arg, &mut u32_lits);
+                    collect_branch_lits(arg, parse_u32_lit_with_line, &mut u32_lits);
                     for &(weight, lit_line) in &u32_lits {
                         if weight > 600 && !line_in_ranges(lit_line, self.tests) {
                             self.out.push(Violation::at(
@@ -483,7 +268,7 @@ impl DocsSiteAstVisitor<'_> {
                     && let Some(arg) = call.args.first()
                 {
                     f64_lits.clear();
-                    collect_f64_lits(arg, &mut f64_lits);
+                    collect_branch_lits(arg, parse_f64_lit_with_line, &mut f64_lits);
                     for &(radius, lit_line) in &f64_lits {
                         if radius > 8.0 && !line_in_ranges(lit_line, self.tests) {
                             let is_genuine_circle =
@@ -591,22 +376,14 @@ impl<'ast> Visit<'ast> for DocsSiteAstVisitor<'_> {
             }
             return;
         }
-        if let Ok(exprs) =
-            Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated.parse2(mac.tokens.clone())
-        {
-            for expr in &exprs {
-                self.visit_expr(expr);
+        crate::hygiene::theme::visit_macro_tokens_or_fallback(self, mac.tokens.clone(), |v, tts| {
+            if v.check_copy {
+                let mut lits = Vec::new();
+                collect_string_literals(tts.iter().cloned(), &mut lits);
+                for (val, line_no) in lits {
+                    v.check_text(&val, line_no);
+                }
             }
-            return;
-        }
-        if let Ok(stmts) = syn::Block::parse_within.parse2(mac.tokens.clone()) {
-            for stmt in &stmts {
-                self.visit_stmt(stmt);
-            }
-            return;
-        }
-        if self.check_copy {
-            self.scan_tokens_for_copy(mac.tokens.clone());
-        }
+        });
     }
 }

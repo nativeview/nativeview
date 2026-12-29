@@ -4,6 +4,22 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave Q9 — Swift Universal Factorization (`220/221` Swift Baselines Pruned, `-1,058` Net LOC)
+
+- **Shared `host-swift` & 22 Direct module loaders (`e9eaf0f763`)**: introduced `NvDirectModuleHandle` (`ModuleHandle.swift` with cached `sharedLinked` + Darwin `RTLD_DEFAULT` fallback and embedded-NUL path guard), `OverlayMeta.swift` (`NvControlFallbackMetrics` under `#if canImport(CoreGraphics)`), factored `TableReader` primitive accessors, unified `DirectError.formatStatusMessage(_:)` via `ModStatus::displayTitle`, and migrated all 22 `*Direct/Module.swift` targets (`i18n`, `math`, `mdx`, `query`, `router`, `sync`, `vault`, `assets`, `charts`, `document-extract`, `gestures`, `graph-layout`, `http`, `icons`, `lottie`, `media-fit`, `motion`, `shortcuts`, `storage`, `svg`, `tv`, `updater`).
+- **watchOS control overlays & scene slimming (`e5fe525689`, `-15` `watchos/Sources` LOC)**: collapsed `NvControlOverlayComponent` onto one 4-arg `decodeControl(tables:table:rowIndex:resolveResource:)` requirement, aligned `paintFallback` to `effectiveIsRtl(idx)` and `NvToggleOverlayComponent::paintFallback` to `isSubtreeDisabled` (with regression test), factored `Nodes`/`NodeAccessibility`/`ShapeFilters`/`ShapePaint`/`ApplePlatformModifiers` helpers (`< 550L` max), and migrated all 9 watchOS control leaves.
+- **Apple Swift leaves & baseline pruning (`76aac480ed`)**: deduplicated Apple Swift host leaves (`clipboard`, `secure-store`, `context-menu`, `notifications`, `filesystem`, `stepper`, `time-picker`, `video`, `webview`, `widgets`) and macOS showcases, and atomically pruned **220/221** eliminated rows from `NEAR_DUP_SWIFT_ALLOWLIST` (all SwiftPM suites green, 2-pass `# READY`).
+
+---
+
+## Wave Q7 — Codegen, Hybrid-Spec, Xtask & Arch-Invariants Universal Factorization (`11` Baselines Pruned, `44` Splits)
+
+- **Shared filename component root (`packages/core/abi`, `packages/tools/xtask`, `packages/tools/cli`)**: added zero-alloc cross-platform `nativeview_abi::text::is_single_filename_component` (rejecting empty, `.`, `..`, `/`, `\`, `\0`, and Windows drive prefixes while preserving `"foo:bar"` diagnostics) and delegated both `xtask/src/docs_site/well_known/config.rs::validate_filename_component` and `cli/src/build/wasm_guest/mod.rs::validate_lib_name` to it.
+- **Codegen & Hybrid-Spec factorization (`packages/core/codegen`, `packages/core/hybrid-spec`)**: introduced structured `SwiftMethodHeader` in `targets/swift/hybrid/codec_emitter.rs` eliminating raw signature string splitting across all 4 Swift emitters, unified `variant`/`swift_ident`, `validate_java_package`, `validate_swift_target`, Dart/Kotlin string escaping, and sync/async wire method emission, and split cliff files across `codegen` and `hybrid-spec` (`< 570L` max, `903/903` ABI + spec files verified byte-identical via `--with-specs --check`).
+- **Xtask & Arch-Invariants factorization (`packages/tools/xtask`, `packages/tools/arch-invariants`)**: promoted `visit_macro_tokens_or_fallback` in `hygiene/theme` for reuse in `docs_site_ui`, unified `wasm_profile` checks, `parse_f64_lit`/`literal_f64`, `box_shape` token matching, and `bench/profile` sampling, split cliff files across `xtask` and `arch-invariants/{dag,guards,hygiene,native}`, and atomically pruned all **11** eliminated `NEAR_DUP_RUST_ALLOWLIST` entries (`459/459` `abi`+`codegen` + `9/9` `xtask` + `16/16` `arch-invariants` tests, 0 clippy warnings, 2-pass `# READY`).
+
+---
+
 ## Virtual Lists: Items That Change Places, and Cells That Stay Mounted
 
 - **`nativeview-virtual-list`**:

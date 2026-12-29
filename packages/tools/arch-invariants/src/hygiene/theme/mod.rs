@@ -102,6 +102,33 @@ fn is_hex_int_expr(expr: &Expr) -> bool {
     false
 }
 
+/// Parses `tokens` as comma-separated expressions or block statements and visits them; falls back
+/// to raw `TokenTree` scanning when a custom macro DSL (e.g. `view!`) does not parse as standard
+/// Rust expressions or statements.
+pub(crate) fn visit_macro_tokens_or_fallback<V>(
+    visitor: &mut V,
+    tokens: TokenStream,
+    fallback: impl FnOnce(&mut V, &[TokenTree]),
+) where
+    for<'ast> V: Visit<'ast>,
+{
+    let parser = Punctuated::<Expr, Token![,]>::parse_terminated;
+    if let Ok(exprs) = syn::parse::Parser::parse2(parser, tokens.clone()) {
+        for expr in &exprs {
+            visitor.visit_expr(expr);
+        }
+        return;
+    }
+    if let Ok(stmts) = syn::parse::Parser::parse2(syn::Block::parse_within, tokens.clone()) {
+        for stmt in &stmts {
+            visitor.visit_stmt(stmt);
+        }
+        return;
+    }
+    let tts: Vec<TokenTree> = tokens.into_iter().collect();
+    fallback(visitor, &tts);
+}
+
 #[derive(Default)]
 struct TokenHygieneVisitor {
     hits: Vec<(usize, &'static str)>,
@@ -109,21 +136,7 @@ struct TokenHygieneVisitor {
 
 impl TokenHygieneVisitor {
     fn visit_macro_tokens(&mut self, tokens: TokenStream) {
-        let parser = Punctuated::<Expr, Token![,]>::parse_terminated;
-        if let Ok(exprs) = syn::parse::Parser::parse2(parser, tokens.clone()) {
-            for expr in &exprs {
-                self.visit_expr(expr);
-            }
-            return;
-        }
-        if let Ok(stmts) = syn::parse::Parser::parse2(syn::Block::parse_within, tokens.clone()) {
-            for stmt in &stmts {
-                self.visit_stmt(stmt);
-            }
-            return;
-        }
-        let tts: Vec<TokenTree> = tokens.into_iter().collect();
-        self.visit_fallback_tokens(&tts);
+        visit_macro_tokens_or_fallback(self, tokens, Self::visit_fallback_tokens);
     }
 
     fn visit_fallback_tokens(&mut self, tts: &[TokenTree]) {
@@ -396,33 +409,21 @@ struct TreeScrapeVisitor {
 
 impl TreeScrapeVisitor {
     fn visit_macro_tokens(&mut self, tokens: TokenStream) {
-        let parser = Punctuated::<Expr, Token![,]>::parse_terminated;
-        if let Ok(exprs) = syn::parse::Parser::parse2(parser, tokens.clone()) {
-            for expr in &exprs {
-                self.visit_expr(expr);
+        visit_macro_tokens_or_fallback(self, tokens, |this, tts| {
+            for i in 0..tts.len() {
+                if let TokenTree::Ident(id) = &tts[i]
+                    && id.to_string().eq_ignore_ascii_case("data_attr_of")
+                    && let Some(TokenTree::Group(g)) = tts.get(i + 1)
+                    && g.delimiter() == Delimiter::Parenthesis
+                    && tokens_mention_theme(g.stream())
+                {
+                    this.lines.push(id.span().start().line);
+                }
+                if let TokenTree::Group(g) = &tts[i] {
+                    this.visit_macro_tokens(g.stream());
+                }
             }
-            return;
-        }
-        if let Ok(stmts) = syn::parse::Parser::parse2(syn::Block::parse_within, tokens.clone()) {
-            for stmt in &stmts {
-                self.visit_stmt(stmt);
-            }
-            return;
-        }
-        let tts: Vec<TokenTree> = tokens.into_iter().collect();
-        for i in 0..tts.len() {
-            if let TokenTree::Ident(id) = &tts[i]
-                && id.to_string().eq_ignore_ascii_case("data_attr_of")
-                && let Some(TokenTree::Group(g)) = tts.get(i + 1)
-                && g.delimiter() == Delimiter::Parenthesis
-                && tokens_mention_theme(g.stream())
-            {
-                self.lines.push(id.span().start().line);
-            }
-            if let TokenTree::Group(g) = &tts[i] {
-                self.visit_macro_tokens(g.stream());
-            }
-        }
+        });
     }
 }
 

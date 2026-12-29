@@ -13,13 +13,19 @@
 //! 5. `nativeview-cli` has zero direct or transitive non-dev dependency on `skia-safe`.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::{Component, Path};
+use std::path::Path;
 
 use guppy::graph::{BuildTargetId, PackageGraph, PackageMetadata};
-use syn::visit::{self, Visit};
 
+mod escapes;
 mod readme;
+#[cfg(test)]
+mod tests;
 
+pub use escapes::{
+    relative_path_escapes_crate, scan_build_rs_escapes, scan_rust_include_and_path_escapes,
+};
+use escapes::scan_rust_escapes_memoized;
 use crate::ast_layout::file_contains_ident;
 use crate::dag::{self, TARGET_TRIPLES_ALL};
 use crate::{RepoIndex, Violation};
@@ -390,223 +396,5 @@ fn check_cli_zero_skia(
                 ));
             }
         }
-    }
-}
-
-/// Returns `true` when joining `literal_path` onto `file_rel_in_crate`'s parent escapes the crate root.
-pub fn relative_path_escapes_crate(file_rel_in_crate: &str, literal_path: &str) -> bool {
-    let lit = Path::new(literal_path);
-    if lit.is_absolute() {
-        return true;
-    }
-    let parent = Path::new(file_rel_in_crate).parent().unwrap_or(Path::new(""));
-    let mut depth: isize = 0;
-    for comp in parent.components().chain(lit.components()) {
-        match comp {
-            Component::Normal(_) => depth += 1,
-            Component::CurDir => {}
-            Component::ParentDir => {
-                depth -= 1;
-                if depth < 0 {
-                    return true;
-                }
-            }
-            Component::RootDir | Component::Prefix(_) => return true,
-        }
-    }
-    false
-}
-
-/// Scans `build.rs` string literals for `..` parent-directory traversal outside the crate root.
-pub fn scan_build_rs_escapes(rel: &str, src: &str, violations: &mut Vec<Violation>) {
-    if !src.contains("..") {
-        return;
-    }
-    let Ok(ast) = syn::parse_file(src) else {
-        return;
-    };
-    struct BuildEscapeScan<'a> {
-        rel: &'a str,
-        violations: &'a mut Vec<Violation>,
-    }
-    impl<'ast> Visit<'ast> for BuildEscapeScan<'_> {
-        fn visit_lit_str(&mut self, node: &'ast syn::LitStr) {
-            let val = node.value();
-            let has_parent_segment = Path::new(&val)
-                .components()
-                .any(|c| matches!(c, Component::ParentDir));
-            if has_parent_segment {
-                self.violations.push(Violation::new(
-                    self.rel,
-                    node.span().start().line,
-                    val,
-                    "Publishable crate `build.rs` must not reference parent (`..`) paths outside its crate root",
-                ));
-            }
-        }
-    }
-    let mut scan = BuildEscapeScan { rel, violations };
-    scan.visit_file(&ast);
-}
-
-/// Memoized wrapper around [`scan_rust_include_and_path_escapes`] keyed by `(rel, rel_in_crate, src)`.
-fn scan_rust_escapes_memoized(rel: &str, rel_in_crate: &str, src: &str) -> std::sync::Arc<[Violation]> {
-    crate::source::memo::memo_file_scan_ctx(
-        "publish_closure_escapes",
-        rel,
-        rel_in_crate,
-        src,
-        |r, s| {
-            let mut local = Vec::new();
-            scan_rust_include_and_path_escapes(r, rel_in_crate, s, &mut local);
-            local
-        },
-    )
-}
-
-/// Scans a Rust file for `include_str!(...)`, `include_bytes!(...)`, or `#[path = "..."]`
-/// literals that resolve outside the crate directory.
-pub fn scan_rust_include_and_path_escapes(
-    rel: &str,
-    rel_in_crate: &str,
-    src: &str,
-    violations: &mut Vec<Violation>,
-) {
-    if !src.contains("include_str") && !src.contains("include_bytes") && !src.contains("path") {
-        return;
-    }
-    let Ok(ast) = syn::parse_file(src) else {
-        return;
-    };
-    struct EscapeScan<'a> {
-        rel: &'a str,
-        rel_in_crate: &'a str,
-        violations: &'a mut Vec<Violation>,
-    }
-    impl<'ast> Visit<'ast> for EscapeScan<'_> {
-        fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
-            if attr.path().is_ident("path")
-                && let syn::Meta::NameValue(nv) = &attr.meta
-                && let syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Str(s),
-                    ..
-                }) = &nv.value
-                && relative_path_escapes_crate(self.rel_in_crate, &s.value())
-            {
-                self.violations.push(Violation::new(
-                    self.rel,
-                    s.span().start().line,
-                    format!("#[path = \"{}\"]", s.value()),
-                    "Publishable crate `#[path = ...]` attribute escapes crate directory",
-                ));
-            }
-            visit::visit_attribute(self, attr);
-        }
-
-        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-            let is_include = mac
-                .path
-                .segments
-                .last()
-                .is_some_and(|s| s.ident == "include_str" || s.ident == "include_bytes");
-            if is_include
-                && let Ok(lit) = syn::parse2::<syn::LitStr>(mac.tokens.clone())
-                && relative_path_escapes_crate(self.rel_in_crate, &lit.value())
-            {
-                let name = mac
-                    .path
-                    .segments
-                    .last()
-                    .map(|s| s.ident.to_string())
-                    .unwrap_or_default();
-                self.violations.push(Violation::new(
-                    self.rel,
-                    lit.span().start().line,
-                    format!("{name}!(\"{}\")", lit.value()),
-                    "Publishable crate `include_str!`/`include_bytes!` escapes crate directory (breaks `cargo package`)",
-                ));
-            }
-            visit::visit_macro(self, mac);
-        }
-    }
-    let mut scan = EscapeScan {
-        rel,
-        rel_in_crate,
-        violations,
-    };
-    scan.visit_file(&ast);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn relative_path_escape_allows_in_crate_readme_and_rejects_parent_escape() {
-        assert!(!relative_path_escapes_crate("src/lib.rs", "../README.md"));
-        assert!(!relative_path_escapes_crate(
-            "src/frontend/stack.rs",
-            "../../tests/fixtures/realistic_hybrid.rs"
-        ));
-        assert!(relative_path_escapes_crate(
-            "src/lib.rs",
-            "../../modules/clipboard/src/spec.rs"
-        ));
-        assert!(relative_path_escapes_crate(
-            "tests/e2e.rs",
-            "../../../other/fixture.rs"
-        ));
-        assert!(relative_path_escapes_crate("src/lib.rs", "/etc/passwd"));
-    }
-
-    #[test]
-    fn detects_root_workspace_version_on_non_publishable_dep() {
-        let toml = r#"
-[workspace.dependencies]
-nativeview-abi = { version = "0.1.0", path = "packages/core/abi" }
-nativeview-test-support = { version = "0.1.0", path = "packages/tools/test-support" }
-"#;
-        let non_pub = BTreeSet::from(["nativeview-test-support".to_owned()]);
-        let mut violations = Vec::new();
-        check_root_workspace_dep_versions(toml, &non_pub, &mut violations);
-        assert_eq!(violations.len(), 1);
-        assert!(violations[0].snippet.contains("nativeview-test-support"));
-    }
-
-    #[test]
-    fn detects_build_rs_and_include_str_escapes() {
-        let mut v_build = Vec::new();
-        scan_build_rs_escapes(
-            "packages/tools/cli/build.rs",
-            r#"fn main() { let _ = std::path::Path::new("../../modules"); }"#,
-            &mut v_build,
-        );
-        assert_eq!(v_build.len(), 1);
-
-        let mut v_inc = Vec::new();
-        scan_rust_include_and_path_escapes(
-            "packages/core/codegen/tests/t.rs",
-            "tests/t.rs",
-            r#"
-const OK: &str = include_str!("fixtures/spec.rs");
-const BAD: &str = include_str!("../../../modules/clipboard/src/spec.rs");
-#[path = "../../outside.rs"]
-mod outside;
-"#,
-            &mut v_inc,
-        );
-        assert_eq!(v_inc.len(), 2);
-    }
-
-    #[test]
-    fn publish_closure_memo_partitions_by_rel_in_crate() {
-        let src = r#"const F: &str = include_str!("../data.txt");"#;
-        // Same `rel` and identical `src`, but different `rel_in_crate` depths:
-        // depth 1 (`src/lib.rs` -> `../data.txt` stays at crate root) vs
-        // depth 0 (`lib.rs` -> `../data.txt` escapes crate root).
-        let ok = scan_rust_escapes_memoized("packages/demo/src/lib.rs", "src/lib.rs", src);
-        assert!(ok.is_empty(), "expected in-crate relative include to pass, got {ok:?}");
-        let escaped = scan_rust_escapes_memoized("packages/demo/src/lib.rs", "lib.rs", src);
-        assert_eq!(escaped.len(), 1, "memo must not collide across distinct rel_in_crate values");
     }
 }

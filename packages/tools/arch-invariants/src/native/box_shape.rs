@@ -195,7 +195,7 @@ pub fn scan_file(rel: &str, text: &str) -> Vec<Violation> {
     ];
     let mut out = Vec::new();
     for (line_no, line) in text.lines().enumerate() {
-        if let Some(word) = LEGACY_WORDS.iter().find(|w| contains_word(line, w)) {
+        if let Some(word) = LEGACY_WORDS.iter().find(|w| contains_bounded(line, w, is_ident_char)) {
             out.push(Violation::new(rel, line_no + 1, line, format!("deleted legacy clip-path type `{word}`: use `BoxShapeRes` (`nv.res.box_shape`)")));
         }
         if let Some(sub) = LEGACY_SUBSTRINGS.iter().find(|s| line.contains(**s)) {
@@ -206,7 +206,7 @@ pub fn scan_file(rel: &str, text: &str) -> Vec<Violation> {
         }
         #[expect(clippy::disallowed_methods, reason = "cold repo-scan guard, not a runtime path")]
         let norm: String = line.to_ascii_lowercase().chars().filter(|c| *c != '_' && *c != '\'').collect();
-        if let Some((_, what)) = hex.iter().find(|(h, _)| contains_hex(&norm, h)) {
+        if let Some((_, what)) = hex.iter().find(|(h, _)| contains_bounded(&norm, h, |c| c.is_ascii_hexdigit())) {
             out.push(Violation::new(
                 rel,
                 line_no + 1,
@@ -218,20 +218,11 @@ pub fn scan_file(rel: &str, text: &str) -> Vec<Violation> {
     out
 }
 
-/// `word` occurs in `line` with no identifier character on either side.
-fn contains_word(line: &str, word: &str) -> bool {
-    line.match_indices(word).any(|(at, _)| {
+/// `needle` occurs in `line` with no identifier char before it and no `continues_after` char after.
+fn contains_bounded(line: &str, needle: &str, continues_after: fn(char) -> bool) -> bool {
+    line.match_indices(needle).any(|(at, _)| {
         let before = line[..at].chars().next_back().is_none_or(|c| !is_ident_char(c));
-        let after = line[at + word.len()..].chars().next().is_none_or(|c| !is_ident_char(c));
-        before && after
-    })
-}
-
-/// `hex` (`0x…`, lowercase) occurs in `line` and is not the prefix of a longer hex literal.
-fn contains_hex(line: &str, hex: &str) -> bool {
-    line.match_indices(hex).any(|(at, _)| {
-        let before = line[..at].chars().next_back().is_none_or(|c| !is_ident_char(c));
-        let after = line[at + hex.len()..].chars().next().is_none_or(|c| !c.is_ascii_hexdigit());
+        let after = line[at + needle.len()..].chars().next().is_none_or(|c| !continues_after(c));
         before && after
     })
 }
