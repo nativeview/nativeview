@@ -211,9 +211,9 @@ Remaining unshipped craft patterns from the 2,245-post audit (shipped craft prim
   - Keep Loom strictly as an external host renderer (`[INV:single-scene-abi]`, `[INV:core-zero-native-cxx]`): Model A island export (`nv codegen export`) isolating GPUI from workspace `Cargo.lock` and painting `NvSceneView` slabs directly with GPUI primitives; desktop TurboModule import (`nv codegen import-rn`) via pure-Rust `rn-gpui-module`; keep standalone GPUI backend demand-gated due to upstream alpha churn.
 - [ ] **GPU Renderer Evolution — Skia PSO Warmup & Pure-Rust `wgpu` / Vello Evaluation**:
   - Startup Skia shader/PSO warmup + persistent pipeline caching; long-term pure-Rust `wgpu` / Vello evaluation.
-- [ ] **Web WASM Phase 4 (Stage-3 `nv_dom.js` Raw `NV02` Boundary) & Route-Level Code Splitting**:
+- [ ] **Web WASM Phase 4 (Stage-3 `nv_dom.js` Raw `NV02` Boundary) & Incremental Route-Level Dev Builds**:
   - Stage-3 raw `NV02` boundary (`nv_dom.js`, 0-import / 5-export WASM pinned to `WebDomMirror`, [docs/research/wasm-size/boundary.md](./research/wasm-size/boundary.md)).
-  - Extend `packages/tools/web-pack/src/wasm_split/` (per-chunk `.data`/`.rodata` partitioning + `nativeview-docs-site` 13-chunk SSG split shipped in Track 3A) to extract shared multi-route chunks, add incremental per-route `nv dev --web` builds, and verify on real 100+ route apps.
+  - Add incremental per-route `nv dev --web` builds on top of `packages/tools/web-pack/src/wasm_split/` (per-chunk `.data`/`.rodata` partitioning shipped in Track 3A; Tarjan SCC shared multi-route WASM chunk extraction, DAG-preserving agglomerative merging, parallel `Promise.all` runtime loading, and 120-route scale + Node.js parity verification shipped in Wave 8F).
 - [ ] **Reusable iOS Release Workflow — Monorepo & Git-Locked SDK Support (`.github/workflows/ios-release.yml`)**:
   - Add optional `workspace-dir` and `sdk-ref` inputs (alongside the existing root `vendor/nativeview` submodule mode) so repositories whose Cargo workspace lives in a subdirectory and pins NativeView via `Cargo.lock` git revisions can invoke the reusable workflow directly.
 - [ ] **Apple & Android Runtime Hosts — Automatic `ColorScheme` Trait Propagation (`use_system_appearance()`)**:

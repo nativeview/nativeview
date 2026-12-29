@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 8F — `nativeview-web-pack` Shared Multi-Route WASM Chunk Extraction, 120-Route Scale Parity & `js_codegen` Universal Factorization
+
+- **Shared multi-route WASM chunk extraction (`packages/tools/web-pack/src/wasm_split/`)**: added iterative Tarjan SCC condensation + topological `u64`-word `BitSet` reachability (`bitset.rs`), DAG-preserving agglomerative shared-chunk clustering (`cluster.rs`) with unowned `DataObject -> slot` DAG edge tracking and `SplitOptions { min_shared_routes, min_shared_bytes, max_shared_chunks }`, deterministic Kahn-ordered `__shared_<8hex>` emission (`shared_emit.rs`, `emit.rs`), and parallel `Promise.all` runtime chunk loading (`runtime_js.rs`), cutting 120-route boot core size by `-86.8%` with live Node.js execution parity.
+- **Cross-platform atomic replace & `js_codegen` / cliff-split cleanup (`packages/tools/web-pack/src/`, `packages/tools/cli/src/web_shell/mod.rs`)**: hardened `fs_util::atomic_replace_file_io` against same-file aliases, Windows `NotFound`/`EXDEV` data loss, and cross-device moves (reused directly by `cli/src/web_shell/mod.rs`), unified all 4 `js_codegen` near-dup pairs and split `dictionary`/`hosting`/`html`/`pwa_sw`/`wasm_opt` under 650 lines (`<= 562L`), pruning 5 rows from `NEAR_DUP_RUST_ALLOWLIST` (`97/97` `web-pack` nextest, `3/3` `web_shell`, 0 clippy warnings, 2-pass `# READY`).
+
+---
+
 ## Wave 9C — Mobile Privacy Veil / `FLAG_SECURE`, Apple iCloud Backup Exclusion, Android Relaunch Safe-Area Insets & CLI Build Dedup
 
 - **Apple iCloud backup exclusion (`packages/modules/storage`)**: added `#[cfg(target_vendor = "apple")]` `NSURLIsExcludedFromBackupKey` enforcement in Rust (`backup.rs`, `NativeStorage`/`KvStore`/`DurableObjectStore`, pre-rename `KvStore::compact`) and Swift `AppleFileStorageHost` (`writeAtomically(_:to:)` across `put`/`commitBatch`/`deleteUnlocked`/`rollbackChains`), inheriting `NvStorageExcludeFromBackup` from `Info.plist` while allowing explicit overrides (`19/19` Rust nextest, `9/9` SwiftPM).
