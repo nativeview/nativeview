@@ -351,7 +351,11 @@ fn many_records_go_a_level_down_or_up_at_once() {
             let shown = before.split(' ').map(|line| line.trim_start_matches('-').to_owned());
             let chosen: Vec<String> = shown.filter(|_| random.one_in(2)).collect();
             let down = random.one_in(2);
-            let records: Vec<Moved> = chosen.iter().flat_map(|id| moved([id])).collect();
+            let mut records: Vec<Moved> = chosen.iter().flat_map(|id| moved([id])).collect();
+            // The order in which people chose them means nothing.
+            for at in (1..records.len()).rev() {
+                records.swap(at, random.below(at + 1));
+            }
             let changes = if down { collection.indent(view, &records) } else { collection.outdent(view, &records) };
             let changes = changes.unwrap();
             let context = format!("seed {seed}: {chosen:?} {} in {before}\n{changes:?}", if down { "down" } else { "up" });
@@ -382,6 +386,42 @@ fn records_of_two_groups_cannot_go_below_each_other() {
     let changes = collection.indent(view, &[from("b", "hot"), from("b", "big")]).unwrap();
     write(&mut table, &mut collection, &changes);
     assert_eq!(drawn(&collection, view), "[hot 2] a -b [big 2] a -b");
+}
+
+/// People can choose a record in one group and another one in the next, and both are in both.
+#[test]
+fn records_of_several_groups_go_in_and_out_together() {
+    let tags = |tags: &[&str]| EntityValue::List(tags.iter().map(|tag| text(tag)).collect());
+    let from = |id: &str, tag: &str| Moved { record: id.into(), from: vec![text(tag)] };
+    let open = |records: &[(&str, &str, &[&str], &str)]| {
+        let mut table = table(&records.iter().map(|(id, above, ..)| (*id, *above)).collect::<Vec<_>>());
+        for (id, _, own, place) in records {
+            put(&mut table, id, "tags", tags(own));
+            put(&mut table, id, "place", text(place));
+        }
+        let mut collection = collection(&table, Environment::default());
+        let groups = vec![Group { hide_empty: true, ..Group::new("tags") }];
+        let view = collection.open(ViewSpec { groups, sort: Vec::new(), ..nested() }, &table).unwrap();
+        (table, collection, view)
+    };
+    let ranks = ranks_between(None, None, 4).unwrap();
+
+    // `a` moves too, so it is not what `b` goes below.
+    let both: &[&str] = &["hot", "big"];
+    let (mut table, mut collection, view) =
+        open(&[("x", "", &["big"], &ranks[0]), ("a", "", both, &ranks[1]), ("b", "", both, &ranks[2])]);
+    assert_eq!(drawn(&collection, view), "[hot 2] a b [big 3] x a b");
+    let changes = collection.indent(view, &[from("b", "hot"), from("a", "big")]).unwrap();
+    write(&mut table, &mut collection, &changes);
+    assert_eq!(drawn(&collection, view), "[hot 1] b [big 3] x -a b");
+
+    // What is below the same record goes to the group it was chosen in.
+    let (mut table, mut collection, view) =
+        open(&[("a", "", both, &ranks[0]), ("b", "a", &[], &ranks[1]), ("e", "a", &[], &ranks[2])]);
+    assert_eq!(drawn(&collection, view), "[hot 3] a -b -e [big 3] a -b -e");
+    let changes = collection.outdent(view, &[from("e", "big"), from("b", "hot")]).unwrap();
+    write(&mut table, &mut collection, &changes);
+    assert_eq!(drawn(&collection, view), "[hot 2] a b [big 2] a e");
 }
 
 #[test]

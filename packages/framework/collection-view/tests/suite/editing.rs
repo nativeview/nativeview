@@ -329,6 +329,58 @@ fn more_rows_than_records_make_new_ones() {
     assert_eq!(sheet.lines(), "X won 1 | Y - 2");
 }
 
+/// They come to the first group there is, and people see them there.
+#[test]
+fn rows_can_be_pasted_where_no_record_is_shown() {
+    let sheet = Sheet::new(by_stage());
+    for stage in ["lead", "won"] {
+        sheet.act(|table| table.set_open(&[text(stage)], false));
+    }
+    assert_eq!(sheet.lines(), "lead (3) | won (2)");
+    sheet.paste(&[&["F", "6"], &["G"]]);
+    assert_eq!(sheet.problem(), None);
+    assert_eq!(sheet.lines(), "lead (5) | A 10 | B 20 | E 50 | F 6 | G - | won (2)");
+
+    // Without a record, and also if there is no group for one yet.
+    let sheet = Sheet::new(by_stage());
+    sheet.act(|_| sheet.surface.store.clear());
+    sheet.paste(&[&["F", "6"]]);
+    assert_eq!((sheet.problem(), sheet.lines().as_str()), (None, "lead (1) | F 6 | won (0)"));
+    let sheet = Sheet::new(ViewSpec { groups: vec![Group::new("owner")], ..by_stage() });
+    sheet.act(|_| sheet.surface.store.clear());
+    sheet.paste(&[&["F", "6"]]);
+    assert_eq!(sheet.problem(), None);
+    assert!(sheet.lines().ends_with(" (1) | F 6"), "{}", sheet.lines());
+}
+
+/// Who ends an edit goes somewhere else. Who loses it stays, and needs the focus back.
+#[test]
+fn an_edit_that_people_did_not_end_is_an_interruption() {
+    let sheet = Sheet::plain();
+    let count = || sheet.act(UseTable::interruptions);
+    sheet.click(1, 0);
+    let ends: [fn(UseTable); 3] = [UseTable::leave, UseTable::cancel, |table| assert!(table.commit(false, false))];
+    for end in ends {
+        sheet.press("Enter");
+        assert!(sheet.editor().is_some());
+        sheet.act(end);
+        assert_eq!((sheet.editor(), count()), (None, 0));
+        sheet.click(1, 0);
+    }
+    // Others delete or change records without an edit in them.
+    sheet.press("Enter");
+    sheet.surface.store.delete_raw("deals", "a");
+    sheet.surface.frame();
+    assert_eq!((sheet.editor().is_some(), count()), (true, 0));
+    sheet.surface.store.delete_raw("deals", "b");
+    sheet.surface.frame();
+    assert_eq!((sheet.editor(), count()), (None, 1));
+    sheet.press("Enter");
+    let never = [("title".to_owned(), EditOn::NEVER)].into();
+    sheet.act(|_| sheet.rules.with_mut(|rules| rules.fields = never));
+    assert_eq!((sheet.editor(), count()), (None, 2));
+}
+
 #[test]
 fn a_new_record_gets_what_is_pasted_and_not_what_the_view_asks_for() {
     // The view shows what is done, and the last record is in the group `lead`. Pasted cells know better.

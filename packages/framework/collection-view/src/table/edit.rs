@@ -373,7 +373,7 @@ impl UseTable {
     /// Puts cells from the clipboard in, from the first selected cell on.
     ///
     /// If there are more rows than records below it, they become new records, as long as the [`Rules`](super::Rules)
-    /// allow that. Everything is one step.
+    /// allow that. Their group opens. Everything is one step.
     pub fn paste(self, rows: Vec<Vec<String>>) {
         self.leave();
         let copied = self.state.with(|state| state.copied.clone().filter(|block| block.has_text(&rows)));
@@ -388,7 +388,7 @@ impl UseTable {
             // New records belong where the last one is, beside it.
             let end = shown.outline.records().checked_sub(1);
             let line = end.and_then(|last| shown.outline.line_of(last));
-            let group = line.map(|line| shown.outline.path(shown.view, line)).unwrap_or_default();
+            let group = self.group_near(shown, line);
             let below = end.and_then(|last| shown.view.above(shown.outline.record(shown.view, last)?)).cloned();
             let lost = rows * (columns - fields.len());
             (first, rows, records, fields, (group, below), lost, state.rules.add)
@@ -435,6 +435,9 @@ impl UseTable {
             Err(error) => Some(error.into()),
             Ok(()) => Some(refused + lost).filter(|lost| *lost > 0).map(Problem::Refused),
         });
+        if missing > 0 {
+            self.open_down(&group);
+        }
 
         // What was pasted is selected, if it is in one place.
         self.go(Reveal::Cursor, |selection, shown| {
@@ -498,21 +501,30 @@ impl UseTable {
         if self.kind(field) == Some(FieldType::Checkbox) { EntityValue::Bool(false) } else { EntityValue::Null }
     }
 
+    /// The group that a new record comes to: the one around a line, or without one the first there is.
+    fn group_near(self, Shown { view, outline, .. }: Shown<'_>, line: Option<usize>) -> Vec<EntityValue> {
+        let mut path = line.map(|line| outline.path(view, line)).unwrap_or_default();
+        let mut group = view.group(&path);
+        // Around the heading of a group that has others in it, people mean the first of those.
+        for Group { field, .. } in view.spec().groups.iter().skip(path.len()) {
+            group = group.and_then(|group| group.groups().next());
+            // If there is none at all, the record makes the one for those without a value.
+            path.push(group.map_or_else(|| self.nothing(field), |group| group.value()));
+        }
+        path
+    }
+
+    /// Opens a group and those it is in.
+    fn open_down(self, group: &[EntityValue]) {
+        for depth in 1..=group.len() {
+            self.set_open(&group[..depth], true);
+        }
+    }
+
     /// Adds a record where people are: to the group around a line, or without one to the first group there is. Starts to
     /// edit its first cell.
     pub fn add_near(self, line: Option<usize>) -> Option<EntityId> {
-        let path = self.now(|_, Shown { view, outline, .. }| {
-            let mut path = line.map(|line| outline.path(view, line)).unwrap_or_default();
-            let mut group = view.group(&path);
-            // Around the heading of a group that has others in it, people mean the first of those.
-            for Group { field, .. } in view.spec().groups.iter().skip(path.len()) {
-                group = group.and_then(|group| group.groups().next());
-                // If there is none at all, the record makes the one for those without a value.
-                path.push(group.map_or_else(|| self.nothing(field), |group| group.value()));
-            }
-            path
-        });
-        self.add_record(&path?)
+        self.add_record(&self.now(|_, shown| self.group_near(shown, line))?)
     }
 
     /// Adds a record to a group, or to the whole table with an empty path, and starts to edit its first cell.
@@ -541,9 +553,7 @@ impl UseTable {
             return None;
         }
         self.report(None);
-        for depth in 1..=to.group.len() {
-            self.set_open(&to.group[..depth], true);
-        }
+        self.open_down(to.group);
         to.below.into_iter().for_each(|above| self.open_down_to(above));
         let is_there = self.go(Reveal::Cursor, |selection, shown| {
             // If what it is below is in several groups, people mean the one they are in.

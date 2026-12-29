@@ -26,23 +26,30 @@ impl Collection {
     /// If a record is not there, if the view shows no records below others, or if two records that are in several
     /// groups would go below each other.
     pub fn indent(&self, view: ViewId, moved: &[Moved]) -> Result<Changes, PlaceError> {
+        let moving = self.rows_of(moved);
         self.shift(view, moved, |shown, _, (above, group), rows| {
-            let moving: HashMap<u32, &Moved> = rows.into_iter().collect();
+            let own: HashMap<u32, &Moved> = rows.into_iter().collect();
             let beside = self.beside(shown, group, above);
-            // Those that stay and those that move take turns.
-            let turns = beside.chunk_by(|a, b| moving.contains_key(a) == moving.contains_key(b));
+            // Those that stay and those that move take turns. In a view with groups, some of these move elsewhere.
+            let turns = beside.chunk_by(|a, b| moving.contains(a) == moving.contains(b));
             let mut front = None;
             let mut steps = Vec::new();
             for turn in turns {
-                let rows: Rows<'_> = turn.iter().filter_map(|row| Some((*row, *moving.get(row)?))).collect();
-                if rows.is_empty() {
+                if !moving.contains(&turn[0]) {
                     front = turn.last();
-                } else if let Some(front) = front {
+                    continue;
+                }
+                let rows: Rows<'_> = turn.iter().filter_map(|row| Some((*row, *own.get(row)?))).collect();
+                if let Some(front) = front.filter(|_| !rows.is_empty()) {
                     steps.push((rows, Place { below: Some(id_of(&self.ids, *front)), ..Place::default() }));
                 }
             }
             steps
         })
+    }
+
+    fn rows_of(&self, moved: &[Moved]) -> HashSet<u32> {
+        moved.iter().filter_map(|moved| self.rows.get(&moved.record).copied()).collect()
     }
 
     /// What to write so that `moved` stand beside the record they are below, right after it.
@@ -54,22 +61,33 @@ impl Collection {
     ///
     /// If a record is not there, or the view shows no records below others.
     pub fn outdent(&self, view: ViewId, moved: &[Moved]) -> Result<Changes, PlaceError> {
-        let moving: HashSet<u32> = moved.iter().filter_map(|moved| self.rows.get(&moved.record).copied()).collect();
-        self.shift(view, moved, |shown, nest, (above, group), rows| {
+        let moving = self.rows_of(moved);
+        self.shift(view, moved, |shown, nest, (above, group), mut rows| {
             let Some(above) = above else {
                 return Vec::new();
             };
+            // They stay in the order in which people see them, whatever the caller's is.
+            let places: HashMap<u32, usize> = self.beside(shown, group, Some(above)).into_iter().zip(0..).collect();
+            rows.sort_by_key(|(row, _)| places.get(row).copied());
             let next = nest.above(above);
-            let beside = self.beside(shown, group, next);
-            // What goes out too is no neighbor any more. Only at the top, everything stays.
-            let stays = |row: &&u32| next.is_none() || !moving.contains(row);
-            let after = beside.iter().skip_while(|row| **row != above).skip(1).find(stays);
-            let to = Place {
-                group,
-                below: next.map(|row| id_of(&self.ids, row)),
-                before: after.map(|row| id_of(&self.ids, *row)),
-            };
-            vec![(rows, to)]
+            // Only at the top there are groups, and what they are below can be in several.
+            let mut lists: Vec<(Rows<'_>, &[EntityValue])> = Vec::new();
+            for (row, moved) in rows {
+                let group = if next.is_none() { &*moved.from } else { &[] };
+                match lists.iter_mut().find(|(_, known)| *known == group) {
+                    Some((rows, _)) => rows.push((row, moved)),
+                    None => lists.push((vec![(row, moved)], group)),
+                }
+            }
+            let steps = lists.into_iter().map(|(rows, group)| {
+                let beside = self.beside(shown, group, next);
+                // What goes out too is no neighbor any more. Only at the top, everything stays.
+                let stays = |row: &&u32| next.is_none() || !moving.contains(row);
+                let after = beside.iter().skip_while(|row| **row != above).skip(1).find(stays);
+                let below = next.map(|row| id_of(&self.ids, row));
+                (rows, Place { group, below, before: after.map(|row| id_of(&self.ids, *row)) })
+            });
+            steps.collect()
         })
     }
 

@@ -68,6 +68,8 @@ struct State {
     editing: Option<Editing>,
     /// How many edits there were.
     edits: u64,
+    /// How many of them were not ended by people.
+    interruptions: u64,
     /// What was copied last, with the values that a text can say less about.
     copied: Option<Block>,
     problem: Option<Problem>,
@@ -135,6 +137,7 @@ impl State {
         let is_there = |editing: &Editing| self.selection.current() == Some((&editing.record, &*editing.field));
         if self.editing.as_ref().is_some_and(|editing| !is_there(editing)) {
             self.editing = None;
+            self.interruptions += 1;
             told.push(self.told.editing);
         }
         told
@@ -156,6 +159,7 @@ impl UseCollection {
             selection: Selection::default(),
             editing: None,
             edits: 0,
+            interruptions: 0,
             copied: None,
             problem: None,
             reveal: Reveal::Nothing,
@@ -179,6 +183,10 @@ impl UseCollection {
             let is_locked = |state: &State| state.editing.as_ref().is_some_and(|edit| !state.can_change(&edit.field));
             if state.with(is_locked) {
                 untrack(|| table.leave());
+                table.change(|state| {
+                    state.interruptions += 1;
+                    vec![state.told.editing]
+                });
             }
         });
         // After the effect of the view, so that both have the same columns and records.
@@ -280,6 +288,16 @@ impl UseTable {
         self.state.with(|state| {
             state.told.editing.track();
             state.editing.clone()
+        })
+    }
+
+    /// How many edits ended because their cell went away or was locked, and not because people were done. A layout gives
+    /// the focus back to the collection then. The caller runs again when that changes, or the edit does.
+    #[must_use]
+    pub fn interruptions(self) -> u64 {
+        self.state.with(|state| {
+            state.told.editing.track();
+            state.interruptions
         })
     }
 

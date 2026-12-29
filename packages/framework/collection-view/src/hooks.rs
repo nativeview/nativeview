@@ -219,7 +219,9 @@ impl UseCollection {
         self.look(|state| state.named(record))
     }
 
-    pub(crate) fn known_as(self, record: &EntityId) -> EntityId {
+    /// The id a record has now. A new one gets another once the server knows it.
+    #[must_use]
+    pub fn known_as(self, record: &EntityId) -> EntityId {
         self.named(record).unwrap_or_else(|| record.clone())
     }
 
