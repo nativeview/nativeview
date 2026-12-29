@@ -5,7 +5,7 @@
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{tw, TypedStyle};
 use nativeview_ui::{use_theme, Button, ButtonSize, ButtonVariant};
-use nativeview_view::{component, view, Node, Prop, Text, View};
+use nativeview_view::{component, view, Prop, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::animation_card::row;

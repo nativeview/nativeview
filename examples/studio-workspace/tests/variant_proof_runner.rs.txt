@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
@@ -7,12 +7,57 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::{ColorRgba, FrameId, NodeId, SurfaceId};
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
-use nativeview_store::inspect::read_node_tables;
-use nativeview_store::{NodeStore, NvTable};
+use nativeview_store::inspect::{InspectValue, read_node_tables};
+use nativeview_store::{NodeStore, NvTable, ResourceId, ResourceStore};
+use nativeview_tables::StyleRules;
+
+/// Resource slots are local to a store. Number references in traversal order, recording
+/// the complete value on first use and an alias on later uses, so sharing is checked too.
+fn dump_resource(out: &mut String, store: &ResourceStore, ids: &mut BTreeMap<ResourceId, usize>, id: ResourceId) {
+    if id.is_none() {
+        out.push_str("Resource(None)");
+        return;
+    }
+    if let Some(index) = ids.get(&id) {
+        let _ = write!(out, "Resource#{index}");
+        return;
+    }
+    let index = ids.len();
+    ids.insert(id, index);
+    let kind = store.kind(id).expect("live resource kind");
+    let payload = store.payload_bytes(id).expect("live resource payload");
+    let _ = write!(out, "Resource#{index}({kind:?} ");
+    if let Some(rules) = store.get::<StyleRules>(id) {
+        // Only typed resource operations contain IDs. Scalar words can happen to
+        // equal a slot number and must remain byte-exact.
+        let _ = write!(out, "{:?}", rules.summary_mask());
+        for rule in rules.iter() {
+            let _ = write!(out, " rule={:?}", rule.predicate);
+            for table in rule.patch.tables() {
+                let _ = write!(out, " table={:?}", table.key());
+                for op in table.ops() {
+                    if op.is_resource() {
+                        let _ = write!(out, " word={} ", op.word());
+                        dump_resource(out, store, ids, ResourceId(op.set_bits()));
+                    } else {
+                        let _ = write!(out, " {op:?}");
+                    }
+                }
+            }
+        }
+    } else {
+        let _ = write!(out, "{payload:?}");
+        for &child in store.children_of(id) {
+            dump_resource(out, store, ids, child);
+        }
+    }
+    out.push(')');
+}
 
 fn dump_store(store: &NodeStore) -> (usize, Vec<NodeId>, String) {
     let mut out = String::new();
     let mut ids = Vec::new();
+    let mut resources = BTreeMap::new();
     let mut nodes = 0usize;
     let mut stack = vec![NodeId::ROOT];
     while let Some(id) = stack.pop() {
@@ -23,11 +68,13 @@ fn dump_store(store: &NodeStore) -> (usize, Vec<NodeId>, String) {
         for t in tables {
             let _ = writeln!(out, "  table key={:?} name={} fields={}", t.key, t.name, t.fields.len());
             for f in t.fields {
-                let _ = writeln!(
-                    out,
-                    "    field {} default={} explicit={} val={:?}",
-                    f.name, f.is_default, f.is_explicit, f.value
-                );
+                let _ = write!(out, "    field {} default={} explicit={} val=", f.name, f.is_default, f.is_explicit);
+                if let InspectValue::Resource(id) = f.value {
+                    dump_resource(&mut out, store.resources(), &mut resources, id);
+                } else {
+                    let _ = write!(out, "{:?}", f.value);
+                }
+                out.push('\n');
             }
         }
         nodes += 1;

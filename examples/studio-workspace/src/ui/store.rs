@@ -23,7 +23,7 @@ use crate::state::{
     ActiveView, BoardFilter, ChatMessage, DocBlockKind, Shared, Stream100kState, StudioConfig,
     SyncTelemetryState, TaskItem, WorkbenchState, WorkspaceDoc, WorkspaceState,
 };
-use crate::traits::{StudioCompactModeTrait, sync_reactive_trait_store};
+use crate::traits::{StudioCompactModeTrait, ThemeSync, sync_reactive_trait_store};
 
 /// The authoritative workspace state shared with `StudioWorkspaceModule`.
 pub type SharedWorkspace = Arc<Mutex<WorkspaceState>>;
@@ -311,7 +311,12 @@ impl StudioStore {
             let mut guard = backing.lock().unwrap_or_else(|e| e.into_inner());
             guard.sync_system_env(direct_host.as_ref(), &services);
             if let Some(root_traits) = use_trait_store() {
-                let _ = sync_reactive_trait_store(&root_traits, &guard.current, &guard.system_env);
+                let theme = if direct_host.as_ref().is_some_and(|host| host.is_bound()) {
+                    ThemeSync::Bound
+                } else {
+                    ThemeSync::Fallback
+                };
+                let _ = sync_reactive_trait_store(&root_traits, &guard.current, &guard.system_env, theme);
                 root_traits.set::<StudioCompactModeTrait>(false);
                 (root_traits, false)
             } else {
@@ -339,9 +344,10 @@ impl StudioStore {
     pub fn update_masked<R>(&self, f: impl FnOnce(&mut WorkspaceState) -> R) -> (R, DomainMask) {
         let backing = self.backing.with(Arc::clone);
         let mut guard = backing.lock().unwrap_or_else(|e| e.into_inner());
+        let theme = ThemeSync::Update(guard.system_env.theme);
         let out = f(&mut guard);
         self.traits.with(|tr| {
-            let _ = sync_reactive_trait_store(tr, &guard.current, &guard.system_env);
+            let _ = sync_reactive_trait_store(tr, &guard.current, &guard.system_env, theme);
         });
         let mask = self.publish(&guard);
         (out, mask)

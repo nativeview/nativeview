@@ -67,17 +67,20 @@ pub(super) fn labelled_text_sample(
     id: &'static str,
     font_size: Option<f32>,
 ) -> AnyView {
-    let theme = use_theme();
-    let size = font_size.unwrap_or(theme.typography.ui.size);
     AnyView::new(
         Node::new()
             .style(TypedStyle::new().flex_col().gap(2.0))
-            .child(Text(label).style(TypedStyle::new().font_size(11.0).color(theme.text.tertiary)))
+            .child(Text(label).style(|| TypedStyle::new().font_size(11.0).color(use_theme().text.tertiary)))
             .child(
                 Text(move || copy(text, pseudo.get()))
                     .test_id(id)
                     .class(class)
-                    .style(TypedStyle::new().font_size(size).color(theme.text.primary)),
+                    .style(move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(font_size.unwrap_or(theme.typography.ui.size))
+                            .color(theme.text.primary)
+                    }),
             ),
     )
 }

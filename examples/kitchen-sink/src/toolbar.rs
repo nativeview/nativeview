@@ -117,11 +117,12 @@ pub(crate) fn KitchenSinkToolbar(
                 }
 
                 // App mark + title
-                Node(class: "flex-row items-center gap-2 shrink-0") {
+                Node(class: "flex-row items-center gap-2 min-w-0 shrink") {
                     Node(
                         style: move || {
                             let theme = use_theme();
                             TypedStyle::new()
+                                .flex_shrink(0.0)
                                 .height_px(22.0)
                                 .min_width_px(22.0)
                                 .padding_xy(5.0, 0.0)
@@ -145,6 +146,7 @@ pub(crate) fn KitchenSinkToolbar(
                     Text(
                         move || copy("NV Kitchen Sink", pseudo_memo.get()),
                         test_id: "ks-brand-title",
+                        class: "min-w-0 shrink truncate",
                         style: move || {
                             let theme = use_theme();
                             TypedStyle::new()
@@ -237,9 +239,14 @@ pub(crate) fn KitchenSinkToolbar(
                 }
             }
 
-            // Right cluster: compact search filter + single quiet Workbench popover
-            Node(class: "flex-row items-center gap-2 shrink-0") {
+            // Give the filter the remaining space up to its preferred width. Reserve
+            // two fifths for the controls when a larger text scale forces the title to elide.
+            Node(
+                class: "flex-row items-center justify-end gap-2 flex-1",
+                style: TypedStyle::new().min_width_pct(40.0),
+            ) {
                 Node(
+                    class: "flex-1 min-w-0",
                     style: move || {
                         let theme = use_theme();
                         let w = if theme.text_scale >= 1.5 {
@@ -248,9 +255,8 @@ pub(crate) fn KitchenSinkToolbar(
                             176.0
                         };
                         TypedStyle::new()
-                            .width_px(w)
-                            .min_width_px(0.0)
-                            .at(MediaQuery::max_width(639), RowPatch::new().width_px(124.0))
+                            .max_width_px(w)
+                            .at(MediaQuery::max_width(639), RowPatch::new().max_width_px(124.0))
                     },
                 ) {
                     Input(

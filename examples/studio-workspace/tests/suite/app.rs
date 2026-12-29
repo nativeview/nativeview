@@ -448,12 +448,12 @@ fn studio_replica(vp: Viewport) -> StoreWireReplica<HeadlessBackend> {
 }
 
 fn press_hot_id(host: &mut StoreWireReplica<HeadlessBackend>, inst: &mut HotAppInstance, tid: &str, fid: u64) {
-    let nid = host.store().find_by_test_id(tid).unwrap_or_else(|| panic!("missing testID='{tid}'"));
-    let rect = host.backend().layout_of(nid).unwrap();
+    let nid = host.store().get_by_test_id(tid).expect("unique press target in hot app");
+    let rect = host.backend().layout_of(nid).expect("press target has layout");
     let mut ev = EventBatchBuf::new();
     ev.push_press(SurfaceId::ROOT, nid, TimestampUs(fid * 16_000), rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
     assert!(inst.dispatch_events(ev.as_validated()));
-    host.submit_nv02_frame(inst.render(FrameId(fid))).unwrap();
+    host.submit_nv02_frame(inst.render(FrameId(fid))).expect("submit press frame");
 }
 
 #[test]

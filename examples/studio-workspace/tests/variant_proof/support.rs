@@ -42,7 +42,7 @@ pub(crate) fn rewrite_app_manifest(
 /// Generates the temporary `[workspace]` root `Cargo.toml` reusing `repo_root/Cargo.toml`'s
 /// `[workspace.package]`, `[workspace.lints]`, `[workspace.dependencies]`, and `[profile.*]`.
 pub(crate) fn build_temp_workspace_toml(repo_root: &Path) -> String {
-    let root_toml = fs::read_to_string(repo_root.join("Cargo.toml")).unwrap();
+    let root_toml = fs::read_to_string(repo_root.join("Cargo.toml")).expect("read root workspace manifest");
     let ws_pkg_idx = root_toml
         .find("[workspace.package]")
         .expect("[workspace.package] in root Cargo.toml");

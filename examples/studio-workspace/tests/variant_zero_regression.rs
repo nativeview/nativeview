@@ -14,6 +14,7 @@
 //!    - **100% `NodeStore` table-field identity** on every live node across `studio-workspace`
 //!      views (`Board`, `Metrics`, `ChannelEngineering`, `ChannelDesign`, `Docs`, `Workbench`,
 //!      `Islands`) at desktop + mobile viewports, and across `kitchen-sink` `GallerySection::ALL`.
+//!      Resource fields compare their kind, payload and aliasing across independently allocated stores.
 //!    - **100% bit-for-bit Skia RGBA pixel identity** (`SkiaBackend::rasterize` into
 //!      `PixelBuffer`, zero differing pixels, non-blank frames) between original and derived apps.
 
@@ -37,8 +38,8 @@ struct DerivedApp {
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display()))
-        .map(|e| e.unwrap().path())
+        .expect("read app source directory")
+        .map(|e| e.expect("read app source entry").path())
         .collect();
     entries.sort();
     for path in entries {
@@ -148,10 +149,9 @@ fn find_call_sites_in_text(text: &str, comp_name: &str) -> Vec<usize> {
             let is_call = rest.starts_with('(') || rest.starts_with("::new(");
             if prev_ok && is_call {
                 let before = text[..i].trim_end();
-                let is_def = before.ends_with("fn")
-                    && before
-                        .strip_suffix("fn")
-                        .is_none_or(|b| b.is_empty() || !b.bytes().last().unwrap().is_ascii_alphanumeric());
+                let is_def = before.strip_suffix("fn").is_some_and(|prefix| {
+                    prefix.as_bytes().last().is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_')
+                });
                 if !is_def {
                     out.push(i);
                 }
@@ -175,9 +175,9 @@ fn derive_all_eligible_components(app_src_dir: &Path) -> DerivedApp {
     let mut targets: Vec<(PathBuf, String)> = Vec::new();
 
     for abs_path in &rs_files {
-        let rel = abs_path.strip_prefix(app_src_dir).unwrap().to_path_buf();
-        let src_key = PathBuf::from("src").join(&rel);
-        let text = fs::read_to_string(abs_path).unwrap();
+        let rel = abs_path.strip_prefix(app_src_dir).expect("file inside app source tree");
+        let src_key = PathBuf::from("src").join(rel);
+        let text = fs::read_to_string(abs_path).expect("read app source");
         for comp_name in discover_components(&text) {
             targets.push((src_key.clone(), comp_name));
         }
@@ -191,7 +191,7 @@ fn derive_all_eligible_components(app_src_dir: &Path) -> DerivedApp {
 
     for (def_path, comp_name) in &targets {
         let def_off = {
-            let doc = project.document(def_path).unwrap();
+            let doc = project.document(def_path).expect("component definition in project");
             let Some(off) = component(doc.text(), comp_name) else {
                 refused.push((comp_name.clone(), "could not locate #[component]".into()));
                 continue;
@@ -228,13 +228,13 @@ fn derive_all_eligible_components(app_src_dir: &Path) -> DerivedApp {
                 // Primary/Accent/Success/Destructive), only the selected call site was switched.
                 if added.created_recipe {
                     let same_file_calls = find_call_sites_in_text(
-                        project.document(def_path).unwrap().text(),
+                        project.document(def_path).expect("component definition in project").text(),
                         comp_name,
                     );
                     let mut switched_in_def = 0usize;
                     for idx in 0..same_file_calls.len() {
                         let cur_calls = find_call_sites_in_text(
-                            project.document(def_path).unwrap().text(),
+                            project.document(def_path).expect("component definition in project").text(),
                             comp_name,
                         );
                         let Some(&off) = cur_calls.get(idx) else { break };
@@ -276,7 +276,7 @@ fn derive_all_eligible_components(app_src_dir: &Path) -> DerivedApp {
     assert!(undo_steps >= derived.len());
     for (p, orig) in &orig_files {
         assert_eq!(
-            project.document(p).unwrap().text(),
+            project.document(p).expect("edited document in project").text(),
             orig,
             "undo failed to restore {} byte-for-byte",
             p.display()
@@ -287,7 +287,7 @@ fn derive_all_eligible_components(app_src_dir: &Path) -> DerivedApp {
     }
     for (p, expected) in &derived_files {
         assert_eq!(
-            project.document(p).unwrap().text(),
+            project.document(p).expect("edited document in project").text(),
             expected,
             "redo failed to replay {} byte-for-byte",
             p.display()
@@ -298,15 +298,15 @@ fn derive_all_eligible_components(app_src_dir: &Path) -> DerivedApp {
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) {
-    fs::create_dir_all(dst).unwrap();
-    for entry in fs::read_dir(src).unwrap() {
-        let entry = entry.unwrap();
-        let ty = entry.file_type().unwrap();
+    fs::create_dir_all(dst).expect("create fixture directory");
+    for entry in fs::read_dir(src).expect("read fixture directory") {
+        let entry = entry.expect("read fixture entry");
+        let ty = entry.file_type().expect("read fixture file type");
         let to = dst.join(entry.file_name());
         if ty.is_dir() {
             copy_dir_recursive(&entry.path(), &to);
         } else {
-            fs::copy(entry.path(), &to).unwrap();
+            fs::copy(entry.path(), &to).expect("copy fixture file");
         }
     }
 }
@@ -544,8 +544,8 @@ fn real_two_app_nodestore_and_skia_pixel_zero_regression_proof() {
                 panic!("{name} NodeStore table mismatch: {diff}");
             } else {
                 let diff_px = a
-                    .chunks_exact(4)
-                    .zip(b.chunks_exact(4))
+                    .as_chunks::<4>().0.iter()
+                    .zip(b.as_chunks::<4>().0)
                     .filter(|(pa, pb)| pa != pb)
                     .count();
                 let _ = fs::remove_dir_all(&tmp);

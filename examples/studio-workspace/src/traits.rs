@@ -152,19 +152,48 @@ pub fn build_studio_trait_store(
     store
 }
 
-/// Synchronizes a [`ReactiveTraitStore`] without firing triggers for unchanged breakpoints.
-pub fn sync_reactive_trait_store(
+/// A live host may already have seeded the root before mount. Only use fallback
+/// preferences for untouched slots. Once mounted, edits to unrelated workspace
+/// state must leave the browser's more recent preferences alone.
+pub(crate) enum ThemeSync {
+    Fallback,
+    Bound,
+    Update(ThemeSnapshot),
+}
+
+impl ThemeSync {
+    fn sync<K: TraitKey>(
+        &self,
+        store: &ReactiveTraitStore,
+        next: &ThemeSnapshot,
+        read: impl Fn(&ThemeSnapshot) -> K::Value,
+    ) {
+        let value = read(next);
+        let write = match self {
+            Self::Fallback => store.revision::<K>() == 0,
+            Self::Bound => true,
+            Self::Update(previous) => read(previous) != value,
+        };
+        if write {
+            store.set::<K>(value);
+        }
+    }
+}
+
+/// Synchronizes workspace traits and changed host preferences.
+pub(crate) fn sync_reactive_trait_store(
     reactive: &ReactiveTraitStore,
     snapshot: &WorkspaceSnapshot,
     system_env: &StudioSystemEnv,
+    theme: ThemeSync,
 ) -> ViewportChangeMask {
     let mask = reactive.update_viewport(
         snapshot.viewport_width as f32,
         snapshot.viewport_height as f32,
     );
-    reactive.set::<ColorScheme>(sdk_color_scheme_to_trait(system_env.theme.color_scheme));
-    reactive.set::<HighContrast>(system_env.theme.contrast == ContrastLevel::High);
-    reactive.set::<ReducedMotion>(system_env.theme.reduced_motion);
+    theme.sync::<ColorScheme>(reactive, &system_env.theme, |t| sdk_color_scheme_to_trait(t.color_scheme));
+    theme.sync::<HighContrast>(reactive, &system_env.theme, |t| t.contrast == ContrastLevel::High);
+    theme.sync::<ReducedMotion>(reactive, &system_env.theme, |t| t.reduced_motion);
     reactive.set::<ScaleFactor>(system_env.theme.scale_factor().max(0.5));
     reactive.set::<TextScale>(TextScale::sanitize(system_env.theme.font_scale()));
     reactive.set::<Locale>(sdk_locale_to_trait(&system_env.locale));
