@@ -5,46 +5,11 @@
  * `Input.dispatchKeyEvent`, Chrome `Accessibility.getPartialAXTree`, and `Page.captureScreenshot`).
  */
 
-import zlib from "node:zlib";
 import { HostConformance } from "../../../packages/core/host-ts/test/host_conformance.generated.mjs";
 import { PackConformance } from "../../../packages/core/host-ts/test/pack_conformance.generated.mjs";
+import { capturePixels } from "./pixels.mjs";
 
 const MOUNT_ID = "nv-conformance-root";
-
-/** Decodes a 1x1 (or small) 8-bit RGB/RGBA PNG buffer to `0xRRGGBBAA` at pixel `(0, 0)`. */
-function decodeFirstPixelRgba(pngBuf) {
-  if (pngBuf.length < 33 || pngBuf.readUInt32BE(0) !== 0x89504e47) {
-    throw new Error("conformance: invalid PNG screenshot header");
-  }
-  let colorType = -1;
-  let bitDepth = -1;
-  const idatParts = [];
-  let offset = 8;
-  while (offset + 8 <= pngBuf.length) {
-    const len = pngBuf.readUInt32BE(offset);
-    const type = pngBuf.toString("ascii", offset + 4, offset + 8);
-    const dataStart = offset + 8;
-    const dataEnd = dataStart + len;
-    if (type === "IHDR") {
-      bitDepth = pngBuf[dataStart + 8];
-      colorType = pngBuf[dataStart + 9];
-    } else if (type === "IDAT") {
-      idatParts.push(pngBuf.subarray(dataStart, dataEnd));
-    } else if (type === "IEND") {
-      break;
-    }
-    offset = dataEnd + 4;
-  }
-  if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) {
-    throw new Error(`conformance: unsupported PNG format (bitDepth=${bitDepth}, colorType=${colorType})`);
-  }
-  const raw = zlib.inflateSync(Buffer.concat(idatParts));
-  const r = raw[1];
-  const g = raw[2];
-  const b = raw[3];
-  const a = colorType === 6 ? raw[4] : 255;
-  return (((r << 24) | (g << 16) | (b << 8) | a) >>> 0);
-}
 
 /** Maps a W3C key name used by conformance checks to CDP `Input.dispatchKeyEvent` parameters. */
 function cdpKeyParams(key) {
@@ -90,6 +55,9 @@ async function createWebProbe({ cdp, evalJs, c, pack }) {
     deviceScaleFactor: 1,
     mobile: false,
   });
+  // Chrome keeps the last pointer position across mounts and viewport changes. Start
+  // each case outside the scene so only its own input steps can trigger :hover.
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: -1, y: -1 });
   const ctorExpr = pack
     ? `window.__nvWasmMod.NvWebConformanceProbe.new_pack(${JSON.stringify(MOUNT_ID)}, ${c.width}, ${c.height})`
     : `new window.__nvWasmMod.NvWebConformanceProbe(${JSON.stringify(MOUNT_ID)}, ${c.width}, ${c.height})`;
@@ -261,11 +229,10 @@ async function createWebProbe({ cdp, evalJs, c, pack }) {
 
     async pixel(x, y) {
       await waitPaint(cdp, evalJs);
-      const { data } = await cdp.send("Page.captureScreenshot", {
-        format: "png",
-        clip: { x: Math.floor(x), y: Math.floor(y), width: 1, height: 1, scale: 1 },
+      const { rgba } = await capturePixels(cdp, {
+        x: Math.floor(x), y: Math.floor(y), width: 1, height: 1, scale: 1,
       });
-      return decodeFirstPixelRgba(Buffer.from(data, "base64"));
+      return new DataView(rgba.buffer, rgba.byteOffset).getUint32(0);
     },
 
     async focus(node) {

@@ -9,30 +9,8 @@
  * forced-dark modes.
  */
 
-import fs from "node:fs";
 import path from "node:path";
-import { decodePngBuffer } from "../golden_png.mjs";
-
-function relLuminance(r, g, b) {
-  const lin = (c) => {
-    const s = c / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-}
-
-function contrastRatio(a, b) {
-  const l1 = relLuminance(a[0], a[1], a[2]);
-  const l2 = relLuminance(b[0], b[1], b[2]);
-  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-}
-
-function pixelAt(img, x, y) {
-  const ix = Math.max(0, Math.min(img.width - 1, Math.round(x)));
-  const iy = Math.max(0, Math.min(img.height - 1, Math.round(y)));
-  const off = (iy * img.width + ix) * 4;
-  return [img.rgba[off], img.rgba[off + 1], img.rgba[off + 2]];
-}
+import { capturePixels, contrastRatio, pixelAt } from "../pixels.mjs";
 
 /**
  * Samples along a radial ray from `center` at `angleDeg` (0° = 3 o'clock, clockwise) across
@@ -79,12 +57,7 @@ async function captureElementPng(cdp, evalJs, selector, savePath) {
   }
   await evalJs(cdp, `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
   const clip = { x: Math.max(0, box.x), y: Math.max(0, box.y), width: box.width, height: box.height, scale: 1 };
-  const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip });
-  const buf = Buffer.from(data, "base64");
-  if (savePath) {
-    fs.writeFileSync(savePath, buf);
-  }
-  const img = decodePngBuffer(buf, selector);
+  const img = await capturePixels(cdp, clip, savePath);
   return { img, box, scale: img.width / box.width };
 }
 

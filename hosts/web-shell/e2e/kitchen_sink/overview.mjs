@@ -1,4 +1,63 @@
+import { capturePixels, contrastRatio, pixelAt } from "../pixels.mjs";
 import { capturePng, findByTestId } from "./helpers.mjs";
+
+// The web ring can be a pair of solid shadows or an outline. Sample the painted 2px band
+// beyond its 2px gap so a transparent, clipped, or low-contrast decoration cannot pass.
+async function checkTabRing({ cdp, evalJs, pressKey, qaDir }, forced) {
+  const button = `${findByTestId("ks-btn-primary")}.nextElementSibling`;
+  const clip = await evalJs(
+    cdp,
+    `(async () => {
+      // Allow the forced-colors media change and the app's contrast update to settle.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const primary = ${findByTestId("ks-btn-primary")};
+      if (document.activeElement !== primary) throw new Error("Tab must start on Primary");
+      const r = primary.nextElementSibling.getBoundingClientRect();
+      const x = Math.round(r.left) - 4, y = Math.round(r.top) - 4;
+      return { x, y, width: Math.round(r.right) + 4 - x, height: Math.round(r.bottom) + 4 - y, scale: 1 };
+    })()`
+  );
+  const before = await capturePixels(cdp, clip);
+  await pressKey(cdp, { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  const focus = await evalJs(
+    cdp,
+    `(() => {
+      const el = ${button};
+      const cs = getComputedStyle(el);
+      return {
+        visible: document.activeElement === el && el.matches("button:enabled:focus-visible"),
+        forced: matchMedia("(forced-colors: active)").matches,
+        solid: cs.outlineStyle === "solid" && parseFloat(cs.outlineWidth) >= 2 && parseFloat(cs.outlineOffset) >= 2,
+        outline: cs.outline, offset: cs.outlineOffset, shadow: cs.boxShadow,
+      };
+    })()`
+  );
+  if (!focus.visible || focus.forced !== forced || (!focus.solid && (forced || focus.shadow === "none"))) {
+    throw new Error(`Expected keyboard focus ring on Secondary (forced colors ${forced}), got ${JSON.stringify(focus)}`);
+  }
+
+  const after = await capturePixels(cdp, clip);
+  const { width, height } = after;
+  const cx = Math.floor(width / 2), cy = Math.floor(height / 2);
+  // Desktop Overview runs at DPR 1. Compare both rows of ink to their unfocused pixels
+  // and to the adjacent gap on every straight edge, away from antialiased corners.
+  const edges = [
+    (i) => [cx, i], (i) => [cx, height - 1 - i],
+    (i) => [i, cy], (i) => [width - 1 - i, cy],
+  ];
+  for (const edge of edges) {
+    const gap = pixelAt(after, ...edge(2));
+    for (const depth of [0, 1]) {
+      const [x, y] = edge(depth);
+      const ink = pixelAt(after, x, y);
+      const ratio = Math.min(contrastRatio(ink, gap), contrastRatio(ink, pixelAt(before, x, y)));
+      if (ratio < 3) {
+        throw new Error(`Secondary ring contrast ${ratio.toFixed(2)}:1 at (${x},${y}), expected >= 3:1. ${JSON.stringify(focus)}`);
+      }
+    }
+  }
+  await capturePng(cdp, qaDir, forced ? "overview-tab-forced" : "overview-tab");
+}
 
 /**
  * Section 1 & 1b: Overview `:hover` / `:active` / `:focus-visible` / CursorKind,
@@ -62,30 +121,15 @@ export async function runOverviewSection({
     throw new Error("Mouse click on button must NOT trigger :focus-visible");
   }
 
-  // Keyboard Tab -> next focusable control MUST match :focus-visible with 2px solid focus outline!
-  await pressKey(cdp, { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-  await new Promise((r) => setTimeout(r, 80));
-  const tabFocusInfo = await evalJs(
-    cdp,
-    `(() => {
-      const ae = document.activeElement;
-      if (!ae) return null;
-      const cs = getComputedStyle(ae);
-      return {
-        tag: ae.tagName,
-        focusVisible: ae.matches(':focus-visible'),
-        outlineWidth: cs.outlineWidth,
-        outlineStyle: cs.outlineStyle,
-      };
-    })()`
-  );
-  if (
-    !tabFocusInfo ||
-    !tabFocusInfo.focusVisible ||
-    tabFocusInfo.outlineWidth !== "2px" ||
-    tabFocusInfo.outlineStyle !== "solid"
-  ) {
-    throw new Error(`Expected Tab key to activate :focus-visible with 2px solid outline, got ${JSON.stringify(tabFocusInfo)}`);
+  // Test actual Tab order and rendered contrast both with and without forced colors.
+  const focusCtx = { cdp, evalJs, pressKey, qaDir };
+  await checkTabRing(focusCtx, false);
+  await pressKey(cdp, { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 });
+  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+  try {
+    await checkTabRing(focusCtx, true);
+  } finally {
+    await cdp.send("Emulation.setEmulatedMedia", { features: [] });
   }
 
   // =========================================================================
