@@ -63,6 +63,39 @@ pub fn insert_text_at(
     (out, idx + inserted.len())
 }
 
+fn delete_grapheme<const BACKWARD: bool>(
+    current: &str,
+    caret: usize,
+    selection: Option<(usize, usize)>,
+) -> Option<(String, usize)> {
+    let (start, end) = match selection {
+        Some((raw_s, raw_e)) => {
+            let s = clamp_grapheme_boundary(current, raw_s);
+            let e = clamp_grapheme_boundary(current, raw_e.max(raw_s));
+            if s < e {
+                (s, e)
+            } else {
+                single_grapheme_span::<BACKWARD>(current, caret)?
+            }
+        }
+        None => single_grapheme_span::<BACKWARD>(current, caret)?,
+    };
+    let mut out = String::with_capacity(current.len() - (end - start));
+    out.push_str(&current[..start]);
+    out.push_str(&current[end..]);
+    Some((out, start))
+}
+
+#[inline]
+fn single_grapheme_span<const BACKWARD: bool>(current: &str, caret: usize) -> Option<(usize, usize)> {
+    let idx = clamp_grapheme_boundary(current, caret);
+    if BACKWARD {
+        (idx > 0).then(|| (prev_grapheme_boundary(current, idx), idx))
+    } else {
+        (idx < current.len()).then(|| (idx, next_grapheme_boundary(current, idx)))
+    }
+}
+
 /// Deletes the active selection or the single UAX #29 extended grapheme cluster immediately
 /// before `caret`.
 pub fn delete_backward(
@@ -70,25 +103,7 @@ pub fn delete_backward(
     caret: usize,
     selection: Option<(usize, usize)>,
 ) -> Option<(String, usize)> {
-    if let Some((raw_s, raw_e)) = selection {
-        let s = clamp_grapheme_boundary(current, raw_s);
-        let e = clamp_grapheme_boundary(current, raw_e.max(raw_s));
-        if s < e {
-            let mut out = String::with_capacity(current.len() - (e - s));
-            out.push_str(&current[..s]);
-            out.push_str(&current[e..]);
-            return Some((out, s));
-        }
-    }
-    let idx = clamp_grapheme_boundary(current, caret);
-    if idx == 0 {
-        return None;
-    }
-    let prev = prev_grapheme_boundary(current, idx);
-    let mut out = String::with_capacity(current.len() - (idx - prev));
-    out.push_str(&current[..prev]);
-    out.push_str(&current[idx..]);
-    Some((out, prev))
+    delete_grapheme::<true>(current, caret, selection)
 }
 
 /// Deletes the active selection or the single UAX #29 extended grapheme cluster immediately
@@ -98,25 +113,7 @@ pub fn delete_forward(
     caret: usize,
     selection: Option<(usize, usize)>,
 ) -> Option<(String, usize)> {
-    if let Some((raw_s, raw_e)) = selection {
-        let s = clamp_grapheme_boundary(current, raw_s);
-        let e = clamp_grapheme_boundary(current, raw_e.max(raw_s));
-        if s < e {
-            let mut out = String::with_capacity(current.len() - (e - s));
-            out.push_str(&current[..s]);
-            out.push_str(&current[e..]);
-            return Some((out, s));
-        }
-    }
-    let idx = clamp_grapheme_boundary(current, caret);
-    if idx >= current.len() {
-        return None;
-    }
-    let next = next_grapheme_boundary(current, idx);
-    let mut out = String::with_capacity(current.len() - (next - idx));
-    out.push_str(&current[..idx]);
-    out.push_str(&current[next..]);
-    Some((out, idx))
+    delete_grapheme::<false>(current, caret, selection)
 }
 
 /// Returns `true` if `s` is non-empty and contains no Unicode control characters.
@@ -422,4 +419,70 @@ pub(crate) fn cursor_index_at_point_inner(
     let focus = (state.focus.focused_node == Some(node)).then_some(&state.focus);
     let field = FieldText::new(store, measurer, node, visual_rect, value, focus);
     Some(field.hit(logical_x, logical_y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delete_backward_and_forward_handle_graphemes_selections_and_bounds() {
+        // Empty string & start/end boundaries are no-ops and allocate zero times.
+        let (no_ops, allocs) = nativeview_test_support::count_allocs(|| {
+            let a = delete_backward("", 0, None);
+            let b = delete_forward("", 0, None);
+            let c = delete_backward("abc", 0, None);
+            let d = delete_forward("abc", 3, None);
+            let e = delete_forward("abc", 99, None);
+            let f = delete_backward("abc", 0, Some((2, 2)));
+            let g = delete_forward("abc", 3, Some((2, 1)));
+            (a, b, c, d, e, f, g)
+        });
+        assert_eq!(no_ops, (None, None, None, None, None, None, None));
+        assert_eq!(allocs, 0, "no-op boundary deletions must allocate 0 times");
+
+        // Multi-byte UTF-8: combining diacritic + ZWJ emoji family + regional flag + CRLF.
+        let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦";
+        let s = format!("e\u{0301}{family}🇺🇸\r\nx");
+        let after_e = "e\u{0301}".len();
+        let after_family = after_e + family.len();
+        let after_flag = after_family + "🇺🇸".len();
+        let after_crlf = after_flag + 2;
+
+        // Forward deletes entire combining grapheme, ZWJ family, flag, and CRLF atomically.
+        let (out, c) = delete_forward(&s, 0, None).unwrap();
+        assert_eq!(c, 0);
+        assert_eq!(out, format!("{family}🇺🇸\r\nx"));
+
+        // Mid-cluster byte offset clamps to cluster start before deleting forward.
+        let (out, c) = delete_forward(&s, after_e + 2, None).unwrap();
+        assert_eq!(c, after_e);
+        assert_eq!(out, "e\u{0301}🇺🇸\r\nx");
+
+        let (out, c) = delete_forward(&s, after_flag, None).unwrap();
+        assert_eq!(c, after_flag);
+        assert_eq!(out, format!("e\u{0301}{family}🇺🇸x"));
+
+        // Backward deletes entire CRLF, flag, ZWJ family, and combining grapheme atomically.
+        let (out, c) = delete_backward(&s, after_crlf, None).unwrap();
+        assert_eq!(c, after_flag);
+        assert_eq!(out, format!("e\u{0301}{family}🇺🇸x"));
+
+        let (out, c) = delete_backward(&s, after_family, None).unwrap();
+        assert_eq!(c, after_e);
+        assert_eq!(out, "e\u{0301}🇺🇸\r\nx");
+
+        // Active non-empty selection deletes the clamped range regardless of direction.
+        let (sel_b, cb) = delete_backward(&s, after_crlf, Some((after_e + 1, after_flag))).unwrap();
+        let (sel_f, cf) = delete_forward(&s, 0, Some((after_e + 1, after_flag))).unwrap();
+        assert_eq!((sel_b.as_str(), cb), (sel_f.as_str(), cf));
+        assert_eq!(cb, after_e);
+        assert_eq!(sel_b, "e\u{0301}\r\nx");
+
+        // Collapsed/reversed selection falls back to directional single-grapheme deletion.
+        let (fb_b, cfb) = delete_backward("abc", 2, Some((2, 1))).unwrap();
+        assert_eq!((fb_b.as_str(), cfb), ("ac", 1));
+        let (fb_f, cff) = delete_forward("abc", 1, Some((2, 1))).unwrap();
+        assert_eq!((fb_f.as_str(), cff), ("ac", 1));
+    }
 }

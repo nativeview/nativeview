@@ -6,6 +6,7 @@ use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length};
 use nativeview_tables::tables::{ColorSchemeHint, Direction, Display, Layout, TextContent};
 use nativeview_time_picker::{TIME_NONE, TimePickerValue, pack_time, time_picker_event_value};
+use skia_safe::Color;
 
 use super::*;
 
@@ -91,7 +92,9 @@ fn time_picker_skia_paints_ltr_rtl_disabled_dark_zero_alloc_and_defers_on_childr
     assert!(!drew_child);
     assert_eq!(allocs, 0);
 
-    // Display::None child still paints (0 alloc).
+    // Display::None child still paints (0 alloc in steady state: the first paint initializes the
+    // process-wide table slots / shared text engine `PluginCanvas` measures with).
+    let _ = TimePickerSkiaSystem.paint(&store, with_hidden, &target);
     let (drew_hid, allocs) = nativeview_test_support::count_allocs(|| {
         TimePickerSkiaSystem.paint(&store, with_hidden, &target)
     });

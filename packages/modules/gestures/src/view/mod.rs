@@ -33,6 +33,7 @@
 //! ```
 
 mod angular;
+mod attached;
 mod gesture;
 mod handlers;
 mod surface;
@@ -254,15 +255,7 @@ pub trait NodeGestureExt: Sized {
 
     /// [`Self::on_pan`] with `config` (`PanConfig::horizontal()` inside a vertical scroll view).
     fn on_pan_with(self, config: PanConfig, f: impl Fn(&PanEvent) + 'static) -> Self {
-        let f = Rc::new(f);
-        let (a, b) = (Rc::clone(&f), Rc::clone(&f));
-        self.gesture(
-            Gesture::pan()
-                .config(|_| config)
-                .on_start(move |e| a(e))
-                .on_update(move |e| b(e))
-                .on_end(move |e| f(e)),
-        )
+        self.gesture(Gesture::pan().config(|_| config).on_lifecycle(f))
     }
 
     /// `f` runs when a swipe in one of `directions` is recognized.
@@ -274,27 +267,13 @@ pub trait NodeGestureExt: Sized {
     /// `simultaneous_gesture`, so it runs together with `on_rotate` and the node's other
     /// gestures.
     fn on_pinch(self, f: impl Fn(&PinchEvent) + 'static) -> Self {
-        let f = Rc::new(f);
-        let (a, b) = (Rc::clone(&f), Rc::clone(&f));
-        self.simultaneous_gesture(
-            Gesture::pinch()
-                .on_start(move |e| a(e))
-                .on_update(move |e| b(e))
-                .on_end(move |e| f(e)),
-        )
+        self.simultaneous_gesture(Gesture::pinch().on_lifecycle(f))
     }
 
     /// `f` runs when a rotation activates, on every change, and when it ends (a
     /// `simultaneous_gesture`, like [`Self::on_pinch`]).
     fn on_rotate(self, f: impl Fn(&RotateEvent) + 'static) -> Self {
-        let f = Rc::new(f);
-        let (a, b) = (Rc::clone(&f), Rc::clone(&f));
-        self.simultaneous_gesture(
-            Gesture::rotate()
-                .on_start(move |e| a(e))
-                .on_update(move |e| b(e))
-                .on_end(move |e| f(e)),
-        )
+        self.simultaneous_gesture(Gesture::rotate().on_lifecycle(f))
     }
 }
 

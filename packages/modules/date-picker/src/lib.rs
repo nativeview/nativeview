@@ -68,8 +68,8 @@ use nativeview_store::{NvTable, Rgba, Str};
 pub use layout_hooks::DatePickerMeasureHook;
 pub use types::{
     DATE_NONE, DatePickerEvent, MAX_YEAR, MIN_YEAR, add_days_packed, add_months_packed, clamp_date,
-    days_in_month, decode_date_payload, encode_date_payload, format_iso_date, is_leap_year,
-    normalize_date_bounds, pack_date, parse_iso_date, unpack_date,
+    days_from_civil, days_in_month, decode_date_payload, encode_date_payload, format_iso_date,
+    is_leap_year, iso_weekday, normalize_date_bounds, pack_date, parse_iso_date, unpack_date,
 };
 
 /// Semantic native date picker node table (`nv.date_picker`).

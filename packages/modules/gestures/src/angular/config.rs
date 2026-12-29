@@ -245,10 +245,14 @@ impl AngularBounds {
     }
 }
 
-/// Applies [`RubberBandSpec::forward`] in radian space with asymptote `range_rad`.
 #[inline]
-pub(super) fn angular_rubber_forward(spec: RubberBandSpec, raw_overscroll: f32, range_rad: f32) -> f32 {
-    if !raw_overscroll.is_finite() || raw_overscroll == 0.0 {
+fn angular_rubber_map(
+    spec: RubberBandSpec,
+    overscroll: f32,
+    range_rad: f32,
+    op: impl FnOnce(RubberBandSpec, f32, f32) -> f32,
+) -> f32 {
+    if !overscroll.is_finite() || overscroll == 0.0 {
         return 0.0;
     }
     let d_ref = if spec.min_viewport.is_finite() && spec.min_viewport > 1.0 {
@@ -257,22 +261,19 @@ pub(super) fn angular_rubber_forward(spec: RubberBandSpec, raw_overscroll: f32, 
         200.0
     };
     let scale = d_ref / range_rad;
-    spec.forward(raw_overscroll * scale, d_ref) / scale
+    op(spec, overscroll * scale, d_ref) / scale
+}
+
+/// Applies [`RubberBandSpec::forward`] in radian space with asymptote `range_rad`.
+#[inline]
+pub(super) fn angular_rubber_forward(spec: RubberBandSpec, raw_overscroll: f32, range_rad: f32) -> f32 {
+    angular_rubber_map(spec, raw_overscroll, range_rad, RubberBandSpec::forward)
 }
 
 /// Exact inverse of [`angular_rubber_forward`] for smooth drag pickup mid-spring.
 #[inline]
 pub(super) fn angular_rubber_inverse(spec: RubberBandSpec, visual_overscroll: f32, range_rad: f32) -> f32 {
-    if !visual_overscroll.is_finite() || visual_overscroll == 0.0 {
-        return 0.0;
-    }
-    let d_ref = if spec.min_viewport.is_finite() && spec.min_viewport > 1.0 {
-        spec.min_viewport
-    } else {
-        200.0
-    };
-    let scale = d_ref / range_rad;
-    spec.inverse(visual_overscroll * scale, d_ref) / scale
+    angular_rubber_map(spec, visual_overscroll, range_rad, RubberBandSpec::inverse)
 }
 
 /// Uniform angular detent grid for tactile ticks and release snapping.

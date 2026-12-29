@@ -12,6 +12,7 @@ mod key;
 mod measure;
 pub mod ops;
 mod region;
+mod sync;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 

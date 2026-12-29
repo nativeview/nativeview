@@ -1,225 +1,18 @@
-//! Single-pass flat-word immutable vector draw list (`DrawList`, backed directly by `Arc<[u32]>`)
-//! and fluent [`DrawListRecorder`] backed by [`GuardedPainter`].
-//!
-//! `DrawListSink` writes canonical 4-byte-aligned `nv.res.draw_list` words (`[op_count,
-//! (opcode, args...)*]`) directly with zero intermediate `Vec<CanvasOp>` or per-polyline heap
-//! allocations, so [`nativeview_store::FlatResource::write_words`] is a single `memcpy` and
-//! [`DrawList::record_into_words`] writes straight into `ResourceStore`'s reused scratch buffer.
+//! Flat-word [`DrawListSink`] and fluent [`DrawListRecorder`] backed by [`GuardedPainter`].
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
-use nativeview_store::FlatResource;
 
 use crate::desc::{
     OP_CLEAR, OP_CLIP_RECT, OP_FILL_CIRCLE, OP_FILL_RECT, OP_FILL_ROUNDED_RECT, OP_RESTORE_CLIP,
     OP_STROKE_LINE, OP_STROKE_POLYLINE,
 };
-use crate::flat::{encode_ops_into, CanvasOpRef, DrawListOpsIter, DrawListView};
 use crate::painter::{CanvasPainter, CanvasSink, GuardedPainter};
 use crate::polyline::{PolylineBacking, PolylinePoints};
 use crate::types::{paint_sparkline, CanvasOp, MAX_DRAW_OPS};
 
-/// Average flat `u32` words per draw op used to pre-size `DrawListRecorder` word buffers.
-const WORDS_PER_OP_ESTIMATE: usize = 6;
-
-/// Shared zero-allocation backing slice for [`DrawList::empty`].
-static EMPTY_DRAW_LIST_WORDS: OnceLock<Arc<[u32]>> = OnceLock::new();
-
-/// Immutable, `O(1)`-clonable flat 4-byte-aligned vector draw list (`Arc<[u32]>`).
-///
-/// Every non-empty `words` slice is sealed-valid canonical `nv.res.draw_list` wire format
-/// (`[op_count, (opcode, args...)*]`); an empty 0-word slice represents an invalid raw
-/// [`Self::from_ops`] payload rejected by [`FlatResource::write_words`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DrawList {
-    words: Arc<[u32]>,
-}
-
-impl Default for DrawList {
-    #[inline]
-    fn default() -> Self {
-        Self::empty()
-    }
-}
-
-impl From<Vec<CanvasOp>> for DrawList {
-    #[inline]
-    fn from(ops: Vec<CanvasOp>) -> Self {
-        Self::from_ops(ops)
-    }
-}
-
-impl DrawList {
-    #[inline]
-    pub fn empty() -> Self {
-        Self {
-            words: Arc::clone(EMPTY_DRAW_LIST_WORDS.get_or_init(|| Arc::from([0u32]))),
-        }
-    }
-
-    #[inline]
-    pub fn builder() -> DrawListRecorder {
-        DrawListRecorder::new()
-    }
-
-    #[inline]
-    pub fn with_capacity(op_capacity: usize) -> DrawListRecorder {
-        DrawListRecorder::with_capacity(op_capacity)
-    }
-
-    /// Records a [`DrawList`] directly into flat `u32` words with canonical sanitization and
-    /// automatic clip unwinding (zero intermediate `Vec<CanvasOp>`).
-    #[inline]
-    pub fn record(f: impl FnOnce(&mut DrawListRecorder)) -> Self {
-        let mut rec = DrawListRecorder::new();
-        f(&mut rec);
-        rec.finish()
-    }
-
-    /// Like [`Self::record`] with a pre-sized flat word buffer.
-    #[inline]
-    pub fn record_with_capacity(op_capacity: usize, f: impl FnOnce(&mut DrawListRecorder)) -> Self {
-        let mut rec = DrawListRecorder::with_capacity(op_capacity);
-        f(&mut rec);
-        rec.finish()
-    }
-
-    /// Records flat `nv.res.draw_list` `u32` words directly into `out`, reusing `out`'s existing
-    /// capacity with zero `Arc` or intermediate `DrawList` allocation.
-    ///
-    /// Designed for `tx.edit::<Canvas>(node).draw_list_ephemeral_with(|out| { ...; true })`.
-    #[inline]
-    pub fn record_into_words(out: &mut Vec<u32>, f: impl FnOnce(&mut DrawListRecorder)) {
-        struct RestoreGuard<'a> {
-            out: &'a mut Vec<u32>,
-            base: usize,
-            rec: Option<DrawListRecorder>,
-        }
-        impl Drop for RestoreGuard<'_> {
-            fn drop(&mut self) {
-                if let Some(mut rec) = self.rec.take() {
-                    rec.inner.unwind_clips();
-                    let mut words = std::mem::take(&mut rec.inner.sink_mut().words);
-                    words.truncate(self.base);
-                    *self.out = words;
-                }
-            }
-        }
-
-        let base = out.len();
-        let buf = std::mem::take(out);
-        let mut guard = RestoreGuard {
-            out,
-            base,
-            rec: Some(DrawListRecorder::from_word_buf(buf, base)),
-        };
-        if let Some(rec) = guard.rec.as_mut() {
-            f(rec);
-        }
-        if let Some(rec) = guard.rec.take() {
-            *guard.out = rec.finish_words_vec();
-        }
-    }
-
-    /// Encodes a raw vector of typed [`CanvasOp`]s directly into flat `u32` words.
-    ///
-    /// Invalid raw ops (e.g. non-finite floats or negative radius/width) produce an empty 0-word
-    /// sentinel that [`FlatResource::write_words`] rejects cleanly without modifying its output.
-    pub fn from_ops(ops: Vec<CanvasOp>) -> Self {
-        let mut words = Vec::with_capacity(1 + ops.len().min(MAX_DRAW_OPS) * WORDS_PER_OP_ESTIMATE);
-        if encode_ops_into(&ops, &mut words) {
-            Self {
-                words: Arc::from(words),
-            }
-        } else {
-            Self {
-                words: Arc::from([] as [u32; 0]),
-            }
-        }
-    }
-
-    /// Validates a flat `nv.res.draw_list` word slice and copies it into an immutable [`DrawList`].
-    pub fn try_from_words(words: &[u32]) -> Option<Self> {
-        <Self as FlatResource>::validate(words).then(|| Self::from_validated_words(words))
-    }
-
-    #[inline]
-    pub(crate) fn from_validated_words(words: &[u32]) -> Self {
-        Self {
-            words: Arc::from(words),
-        }
-    }
-
-    /// Underlying flat `u32` word slice (`[op_count, (opcode, args...)*]`).
-    #[inline]
-    pub fn words(&self) -> &[u32] {
-        &self.words
-    }
-
-    /// Byte length of the encoded flat binary IR stream (`words().len() * 4`).
-    #[inline]
-    pub fn byte_len(&self) -> usize {
-        self.words.len() * 4
-    }
-
-    /// Zero-copy borrowed [`DrawListView`] over this draw list's flat `u32` words.
-    #[inline]
-    pub fn as_view(&self) -> DrawListView<'_> {
-        DrawListView::from_validated_slice(&self.words)
-    }
-
-    /// Zero-allocation iterator yielding borrowed [`CanvasOpRef`] operations.
-    #[inline]
-    pub fn ops(&self) -> DrawListOpsIter<'_> {
-        self.as_view().ops()
-    }
-
-    /// Materializes owned [`CanvasOp`]s (for diagnostics and tests).
-    pub fn to_ops(&self) -> Vec<CanvasOp> {
-        self.ops().map(CanvasOpRef::to_owned).collect()
-    }
-
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.as_view().len()
-    }
-
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    #[inline]
-    pub fn op_count(&self) -> u32 {
-        self.words.first().copied().unwrap_or(0)
-    }
-
-    /// `O(1)` pointer identity check for fast change-detection between frames.
-    #[inline]
-    pub fn ptr_eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.words, &other.words)
-    }
-
-    /// Replays every operation in this draw list into `painter` with zero allocations.
-    #[inline]
-    pub fn replay(&self, painter: &mut (impl CanvasPainter + ?Sized)) {
-        self.as_view().replay(painter);
-    }
-
-    /// Builds a telemetry sparkline directly into a flat-word [`DrawList`].
-    pub fn sparkline(
-        samples: &[f32],
-        width: f32,
-        height: f32,
-        stroke_color: ColorRgba,
-        background_color: ColorRgba,
-    ) -> Self {
-        Self::record_with_capacity(12, |rec| {
-            paint_sparkline(rec, samples, width, height, stroke_color, background_color);
-        })
-    }
-}
+use super::{DrawList, WORDS_PER_OP_ESTIMATE};
 
 #[derive(Debug, Clone)]
 struct DrawListSink {
@@ -245,25 +38,13 @@ impl DrawListSink {
             .saturating_mul(WORDS_PER_OP_ESTIMATE);
         let mut words = Vec::with_capacity(cap);
         words.push(0); // reserve slot 0 for `op_count`
-        Self {
-            words,
-            base: 0,
-            op_count: 0,
-            open_clips: 0,
-            skipped_clips: 0,
-        }
+        Self { words, base: 0, op_count: 0, open_clips: 0, skipped_clips: 0 }
     }
 
     #[inline]
     fn from_word_buf(mut words: Vec<u32>, base: usize) -> Self {
         words.push(0); // reserve slot `base` for `op_count`
-        Self {
-            words,
-            base,
-            op_count: 0,
-            open_clips: 0,
-            skipped_clips: 0,
-        }
+        Self { words, base, op_count: 0, open_clips: 0, skipped_clips: 0 }
     }
 
     #[inline(always)]
@@ -272,30 +53,32 @@ impl DrawListSink {
         // one op slot per currently-open clip so unwind `RestoreClip`s never exceed `MAX_DRAW_OPS`.
         self.skipped_clips == 0 && self.op_count + self.open_clips < MAX_DRAW_OPS
     }
+
+    #[inline(always)]
+    fn push_op_words<const N: usize>(&mut self, words: [u32; N]) {
+        if self.can_push_draw() {
+            self.words.extend_from_slice(&words);
+            self.op_count += 1;
+        }
+    }
 }
 
 impl CanvasSink for DrawListSink {
     #[inline]
     fn clear(&mut self, color: ColorRgba) {
-        if self.can_push_draw() {
-            self.words.extend_from_slice(&[OP_CLEAR, color.to_u32()]);
-            self.op_count += 1;
-        }
+        self.push_op_words([OP_CLEAR, color.to_u32()]);
     }
 
     #[inline]
     fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: ColorRgba) {
-        if self.can_push_draw() {
-            self.words.extend_from_slice(&[
-                OP_FILL_RECT,
-                x.to_bits(),
-                y.to_bits(),
-                w.to_bits(),
-                h.to_bits(),
-                color.to_u32(),
-            ]);
-            self.op_count += 1;
-        }
+        self.push_op_words([
+            OP_FILL_RECT,
+            x.to_bits(),
+            y.to_bits(),
+            w.to_bits(),
+            h.to_bits(),
+            color.to_u32(),
+        ]);
     }
 
     #[inline]
@@ -308,48 +91,39 @@ impl CanvasSink for DrawListSink {
         radius: f32,
         color: ColorRgba,
     ) {
-        if self.can_push_draw() {
-            self.words.extend_from_slice(&[
-                OP_FILL_ROUNDED_RECT,
-                x.to_bits(),
-                y.to_bits(),
-                w.to_bits(),
-                h.to_bits(),
-                radius.to_bits(),
-                color.to_u32(),
-            ]);
-            self.op_count += 1;
-        }
+        self.push_op_words([
+            OP_FILL_ROUNDED_RECT,
+            x.to_bits(),
+            y.to_bits(),
+            w.to_bits(),
+            h.to_bits(),
+            radius.to_bits(),
+            color.to_u32(),
+        ]);
     }
 
     #[inline]
     fn fill_circle(&mut self, cx: f32, cy: f32, radius: f32, color: ColorRgba) {
-        if self.can_push_draw() {
-            self.words.extend_from_slice(&[
-                OP_FILL_CIRCLE,
-                cx.to_bits(),
-                cy.to_bits(),
-                radius.to_bits(),
-                color.to_u32(),
-            ]);
-            self.op_count += 1;
-        }
+        self.push_op_words([
+            OP_FILL_CIRCLE,
+            cx.to_bits(),
+            cy.to_bits(),
+            radius.to_bits(),
+            color.to_u32(),
+        ]);
     }
 
     #[inline]
     fn stroke_line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: ColorRgba) {
-        if self.can_push_draw() {
-            self.words.extend_from_slice(&[
-                OP_STROKE_LINE,
-                x0.to_bits(),
-                y0.to_bits(),
-                x1.to_bits(),
-                y1.to_bits(),
-                width.to_bits(),
-                color.to_u32(),
-            ]);
-            self.op_count += 1;
-        }
+        self.push_op_words([
+            OP_STROKE_LINE,
+            x0.to_bits(),
+            y0.to_bits(),
+            x1.to_bits(),
+            y1.to_bits(),
+            width.to_bits(),
+            color.to_u32(),
+        ]);
     }
 
     #[inline]
@@ -432,10 +206,18 @@ impl DrawListRecorder {
     }
 
     #[inline]
-    fn from_word_buf(buf: Vec<u32>, base: usize) -> Self {
+    pub(super) fn from_word_buf(buf: Vec<u32>, base: usize) -> Self {
         Self {
             inner: GuardedPainter::new(DrawListSink::from_word_buf(buf, base)),
         }
+    }
+
+    #[inline]
+    pub(super) fn restore_into_on_drop(&mut self, out: &mut Vec<u32>, base: usize) {
+        self.inner.unwind_clips();
+        let mut words = std::mem::take(&mut self.inner.sink_mut().words);
+        words.truncate(base);
+        *out = words;
     }
 
     #[inline]
@@ -543,7 +325,7 @@ impl DrawListRecorder {
     }
 
     #[inline]
-    fn finish_words_vec(mut self) -> Vec<u32> {
+    pub(super) fn finish_words_vec(mut self) -> Vec<u32> {
         self.inner.unwind_clips();
         let sink = self.inner.sink_mut();
         let base = sink.base;
@@ -566,9 +348,7 @@ impl DrawListRecorder {
     /// recorder into an immutable flat-word [`DrawList`].
     #[inline]
     pub fn finish(self) -> DrawList {
-        DrawList {
-            words: Arc::from(self.finish_words_vec()),
-        }
+        DrawList { words: Arc::from(self.finish_words_vec()) }
     }
 }
 

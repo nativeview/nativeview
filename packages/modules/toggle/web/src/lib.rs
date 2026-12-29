@@ -19,16 +19,13 @@
 
 #![warn(missing_docs)]
 
-use std::sync::{Arc, Mutex};
-
 use nativeview_abi::ColorRgba;
-use nativeview_abi::hash::HashMap;
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{
     ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
 };
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, SharedNodeSlotTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Accessibility, Interaction, has_visual_children};
 use nativeview_toggle::Toggle;
 
@@ -86,7 +83,7 @@ fn sync_input_idl_props(el: &web_sys::Element, checked: bool, disabled: bool) {
 /// [`WebTableSystem`] plugin for [`Toggle`] (`nv.toggle`).
 #[derive(Debug, Default, Clone)]
 pub struct ToggleWebSystem {
-    committed_checked: Arc<Mutex<HashMap<NodeId, bool>>>,
+    committed_checked: SharedNodeSlotTable<bool>,
 }
 
 impl ToggleWebSystem {
@@ -100,16 +97,13 @@ impl ToggleWebSystem {
     /// lazy `wasm32` root controlled-snapback listener attachment.
     #[inline]
     pub fn active_input_count(&self) -> usize {
-        self.committed_checked
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        self.committed_checked.len()
     }
 
     #[cfg(target_arch = "wasm32")]
     #[inline]
     fn microtask_owner_key(&self) -> usize {
-        Arc::as_ptr(&self.committed_checked) as usize
+        self.committed_checked.owner_key()
     }
 }
 
@@ -233,14 +227,11 @@ impl WebTableSystem for ToggleWebSystem {
         let disabled = row.disabled();
         let checked_str = if checked { "true" } else { "false" };
         let (is_new_input, was_input) = {
-            let mut active = self
-                .committed_checked
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut active = self.committed_checked.lock();
             if is_input {
                 (active.insert(node, checked).is_none(), false)
             } else {
-                (false, active.remove(&node).is_some())
+                (false, active.remove(node).is_some())
             }
         };
         let watched_only = dirty_words == 0 && !ctx.is_retagged();
@@ -314,28 +305,16 @@ impl WebTableSystem for ToggleWebSystem {
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        self.committed_checked
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&node);
+        self.committed_checked.remove(node);
     }
 
     fn reset(&self) {
-        self.committed_checked
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
-        #[cfg(target_arch = "wasm32")]
-        nativeview_backend_web::microtask::cancel_owner_microtasks(self.microtask_owner_key());
+        nativeview_backend_web::reset_committed_states(&self.committed_checked);
     }
 
     #[cfg(target_arch = "wasm32")]
     fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
-        let has_active = !self
-            .committed_checked
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty();
+        let has_active = !self.committed_checked.is_empty();
         if !has_active {
             nativeview_backend_web::microtask::cancel_owner_microtasks(self.microtask_owner_key());
             ctx.detach();
@@ -350,13 +329,10 @@ impl WebTableSystem for ToggleWebSystem {
         // On `click`, defer snapback to a microtask so every click listener on `root` (including
         // `attach_click`, regardless of registration order) runs first; on `change` (which fires
         // strictly after `click`), snap synchronously before paint.
-        let snap_now = |committed: &Arc<Mutex<HashMap<NodeId, bool>>>,
+        let snap_now = |committed: &SharedNodeSlotTable<bool>,
                         target_id: NodeId,
                         inp: &web_sys::HtmlInputElement| {
-            if let Some(&expected) = committed
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&target_id)
+            if let Some(&expected) = committed.lock().get(target_id)
                 && inp.checked() != expected
             {
                 inp.set_checked(expected);
@@ -366,7 +342,7 @@ impl WebTableSystem for ToggleWebSystem {
                            dom_event: &'static str,
                            defer_microtask: bool| {
             let r = ctx.root.clone();
-            let committed = Arc::clone(&self.committed_checked);
+            let committed = self.committed_checked.clone();
             let owner_key = self.microtask_owner_key();
             ctx.on_root(dom_event, false, move |ev| {
                 let Some((inp, chain)) =
@@ -375,11 +351,11 @@ impl WebTableSystem for ToggleWebSystem {
                     return;
                 };
                 let target_id = chain[0].0;
-                if !committed.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&target_id) {
+                if committed.lock().get(target_id).is_none() {
                     return;
                 }
                 if defer_microtask {
-                    let committed = Arc::clone(&committed);
+                    let committed = committed.clone();
                     let inp = inp.clone();
                     nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
                         if inp.is_connected() {
@@ -399,15 +375,9 @@ impl WebTableSystem for ToggleWebSystem {
     fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, el: &web_sys::Element) {
         if let Some(row) = store.try_row::<Toggle>(node) {
             if tag.eq_ignore_ascii_case("input") && !has_visual_children(store, node) {
-                self.committed_checked
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(node, row.checked());
+                self.committed_checked.lock().insert(node, row.checked());
             } else {
-                self.committed_checked
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&node);
+                self.committed_checked.remove(node);
             }
             let disabled = row.disabled() || CoreToggleAttrs::resolve(store, node).disabled;
             sync_input_idl_props(el, row.checked(), disabled);

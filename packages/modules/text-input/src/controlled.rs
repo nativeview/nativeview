@@ -135,52 +135,12 @@ impl ControlledText {
         true
     }
 
-    /// Decides whether the host must write `value` into the widget while it currently displays
-    /// `shown`.
-    ///
-    /// When `value_gen` changes after the initial sync, the app explicitly requested a controlled
-    /// reset: in-flight echoes are discarded without matching, `dispatched` and `app_value` reset
-    /// to `value`, and `true` is returned whenever `value != shown`. When `value_gen` is unchanged,
-    /// in-flight echoes are absorbed so delayed echoes never clobber newer user typing.
-    pub fn app_published(&mut self, value: &str, shown: &str, value_gen: u32) -> bool {
+    fn app_published_inner(&mut self, value: &str, shown: Option<&str>, value_gen: u32) -> bool {
+        let differs_from_shown = |dispatched: &str| shown.unwrap_or(dispatched) != value;
         self.clear_pending_publish();
         if self.synced && value_gen != self.last_value_gen {
             self.last_value_gen = value_gen;
-            self.dispatched.clear();
-            self.dispatched.push_str(value);
-            self.in_flight.clear();
-            self.app_value.clear();
-            self.app_value.push_str(value);
-            return value != shown;
-        }
-        self.last_value_gen = value_gen;
-
-        if self.synced && value == self.app_value {
-            return false;
-        }
-
-        let mut write = false;
-        if let Some(idx) = self.in_flight.iter().position(|e| e == value) {
-            self.in_flight.drain(..=idx);
-        } else if !self.synced || value != shown {
-            self.dispatched.clear();
-            self.dispatched.push_str(value);
-            self.in_flight.clear();
-            write = true;
-        }
-        self.app_value.clear();
-        self.app_value.push_str(value);
-        self.synced = true;
-        write
-    }
-
-    /// Variant of [`Self::app_published`] for callers without a separate live widget text read
-    /// (treating [`Self::dispatched`] as the currently displayed string without allocating).
-    pub fn app_published_assuming_dispatched(&mut self, value: &str, value_gen: u32) -> bool {
-        self.clear_pending_publish();
-        if self.synced && value_gen != self.last_value_gen {
-            self.last_value_gen = value_gen;
-            let write = value != self.dispatched;
+            let write = differs_from_shown(&self.dispatched);
             self.dispatched.clear();
             self.dispatched.push_str(value);
             self.in_flight.clear();
@@ -197,7 +157,7 @@ impl ControlledText {
         let mut write = false;
         if let Some(idx) = self.in_flight.iter().position(|e| e == value) {
             self.in_flight.drain(..=idx);
-        } else if !self.synced || value != self.dispatched {
+        } else if !self.synced || differs_from_shown(&self.dispatched) {
             self.dispatched.clear();
             self.dispatched.push_str(value);
             self.in_flight.clear();
@@ -207,6 +167,25 @@ impl ControlledText {
         self.app_value.push_str(value);
         self.synced = true;
         write
+    }
+
+    /// Decides whether the host must write `value` into the widget while it currently displays
+    /// `shown`.
+    ///
+    /// When `value_gen` changes after the initial sync, the app explicitly requested a controlled
+    /// reset: in-flight echoes are discarded without matching, `dispatched` and `app_value` reset
+    /// to `value`, and `true` is returned whenever `value != shown`. When `value_gen` is unchanged,
+    /// in-flight echoes are absorbed so delayed echoes never clobber newer user typing.
+    #[inline]
+    pub fn app_published(&mut self, value: &str, shown: &str, value_gen: u32) -> bool {
+        self.app_published_inner(value, Some(shown), value_gen)
+    }
+
+    /// Variant of [`Self::app_published`] for callers without a separate live widget text read
+    /// (treating [`Self::dispatched`] as the currently displayed string without allocating).
+    #[inline]
+    pub fn app_published_assuming_dispatched(&mut self, value: &str, value_gen: u32) -> bool {
+        self.app_published_inner(value, None, value_gen)
     }
 
     /// Replays a publish deferred during active IME composition once composition ends without
@@ -376,5 +355,50 @@ mod tests {
         );
         assert_eq!(fifo_gen.app_value(), "e1");
         assert_eq!(fifo_gen.dispatched(), "e1");
+    }
+
+    #[test]
+    fn app_published_assuming_dispatched_matches_explicit_shown_and_zero_alloc_steady_state() {
+        let mut a = ControlledText::new();
+        let mut b = ControlledText::new();
+
+        // Initial sync writes on both variants.
+        assert_eq!(a.app_published("hello", "", 0), b.app_published_assuming_dispatched("hello", 0));
+        assert!(b.is_synced());
+        assert_eq!(a.app_value(), b.app_value());
+        assert_eq!(a.dispatched(), b.dispatched());
+
+        // Same-gen user edit + delayed echo absorption matches across both variants.
+        assert!(a.user_edited("hello!"));
+        assert!(b.user_edited("hello!"));
+        assert!(a.user_edited("hello!!"));
+        assert!(b.user_edited("hello!!"));
+        assert!(!a.app_published("hello!", "hello!!", 0));
+        assert!(!b.app_published_assuming_dispatched("hello!", 0));
+        assert!(!a.app_published("hello!!", "hello!!", 0));
+        assert!(!b.app_published_assuming_dispatched("hello!!", 0));
+
+        // Explicit value_gen bump resets even when value matches an in-flight edit or wraps u32::MAX -> 0.
+        assert!(a.user_edited("draft"));
+        assert!(b.user_edited("draft"));
+        assert!(a.app_published("hello!!", "draft", u32::MAX));
+        assert!(b.app_published_assuming_dispatched("hello!!", u32::MAX));
+        assert!(!b.app_published_assuming_dispatched("hello!!", 0));
+        assert_eq!(b.last_value_gen(), 0);
+        assert!(b.user_edited("typed"));
+        assert!(b.app_published_assuming_dispatched("hello!!", 1));
+        assert_eq!(b.dispatched(), "hello!!");
+
+        // Steady-state unchanged same-gen publish allocates nothing.
+        let (wrote, allocs) = nativeview_test_support::count_allocs(|| {
+            let mut changed = false;
+            for _ in 0..64 {
+                changed |= b.app_published_assuming_dispatched("hello!!", 1);
+                changed |= a.app_published("hello!!", "hello!!", u32::MAX);
+            }
+            changed
+        });
+        assert!(!wrote);
+        assert_eq!(allocs, 0, "steady-state unchanged app_published must allocate 0 times");
     }
 }

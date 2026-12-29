@@ -33,18 +33,18 @@ fn call_wire<T: NvDecode>(engine: &mut DirectGesturesEngine, method: u32, req: &
     let mut out = None;
     dispatch_gestures_wire(engine, method, req, |reply| {
         let mut r = ByteReader::new(reply);
-        out = Some(T::decode(&mut r).unwrap());
-        r.finish().unwrap();
+        out = Some(T::decode(&mut r).expect("decode reply"));
+        r.finish().expect("reply fully consumed");
     })
-    .unwrap();
-    out.unwrap()
+    .expect("wire call");
+    out.expect("reply payload")
 }
 
 fn call_wire_void(engine: &mut DirectGesturesEngine, method: u32, req: &[u8]) {
     dispatch_gestures_wire(engine, method, req, |reply| {
         assert!(reply.is_empty());
     })
-    .unwrap();
+    .expect("void wire call");
 }
 
 #[test]

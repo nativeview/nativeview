@@ -315,6 +315,60 @@ pub fn widget_press_action<Op: 'static>(call: WidgetActionCall<Op>) -> WidgetAct
     WidgetActionModifier::table_only_spec(spec, payload)
 }
 
+type DispatchFn<T, E> = fn(&[u8], Option<bool>) -> Result<T, E>;
+
+fn decode_and_call<T: 'static, E: 'static>(
+    dispatch: DispatchFn<T, E>,
+    on_val: impl Fn(T) + 'static,
+) -> impl Fn(&[u8], Option<bool>) + 'static {
+    move |bytes, checked| {
+        if let Ok(val) = dispatch(bytes, checked) {
+            on_val(val);
+        }
+    }
+}
+
+fn domain_dispatch_runner<D: WidgetDomain, E: 'static>(
+    dispatch: DispatchFn<D::Op, E>,
+) -> impl Fn(&[u8], Option<bool>) + 'static {
+    let captured = try_use_context::<WidgetDomainDispatcher<D>>();
+    move |bytes, checked| {
+        let Some(dispatcher) = captured
+            .clone()
+            .or_else(try_use_context::<WidgetDomainDispatcher<D>>)
+        else {
+            return;
+        };
+        if let Ok(op) = dispatch(bytes, checked) {
+            dispatcher.dispatch(&op);
+        }
+    }
+}
+
+fn action_modifier_with<F>(
+    spec: WidgetActionSpec,
+    payload: Vec<u8>,
+    is_toggle: bool,
+    make_runner: impl FnOnce() -> F + 'static,
+) -> WidgetActionModifier
+where
+    F: Fn(&[u8], Option<bool>) + 'static,
+{
+    let shared: Rc<[u8]> = Rc::from(payload);
+    let for_cb = Rc::clone(&shared);
+    if is_toggle {
+        WidgetActionModifier::with_toggle_factory(spec, shared, move || {
+            let run = make_runner();
+            Rc::new(move |checked| run(&for_cb, Some(checked)))
+        })
+    } else {
+        WidgetActionModifier::with_press_factory(spec, shared, move || {
+            let run = make_runner();
+            Rc::new(move |_ev| run(&for_cb, None))
+        })
+    }
+}
+
 /// Converts a local `#[widget_action]` press handle into a [`WidgetActionModifier`] with an
 /// app-mode `on_op` callback (resolved lazily at mount time; table-only inside widget batches).
 #[inline]
@@ -323,15 +377,7 @@ pub fn widget_press_action_with<Op: 'static>(
     on_op: impl Fn(Op) + 'static,
 ) -> WidgetActionModifier {
     let (spec, payload, dispatch) = call.into_parts();
-    let shared: Rc<[u8]> = Rc::from(payload);
-    let for_cb = Rc::clone(&shared);
-    WidgetActionModifier::with_press_factory(spec, shared, move || {
-        Rc::new(move |_ev| {
-            if let Ok(op) = dispatch(&for_cb, None) {
-                on_op(op);
-            }
-        })
-    })
+    action_modifier_with(spec, payload, false, move || decode_and_call(dispatch, on_op))
 }
 
 /// Converts a local `#[widget_action]` press handle into a [`WidgetActionModifier`] dispatching
@@ -342,21 +388,8 @@ pub fn widget_press_action_for_domain<D: WidgetDomain>(
     call: WidgetActionCall<D::Op>,
 ) -> WidgetActionModifier {
     let (spec, payload, dispatch) = call.into_parts();
-    let shared: Rc<[u8]> = Rc::from(payload);
-    let for_cb = Rc::clone(&shared);
-    WidgetActionModifier::with_press_factory(spec, shared, move || {
-        let captured = try_use_context::<WidgetDomainDispatcher<D>>();
-        Rc::new(move |_ev| {
-            let Some(dispatcher) = captured
-                .clone()
-                .or_else(try_use_context::<WidgetDomainDispatcher<D>>)
-            else {
-                return;
-            };
-            if let Ok(op) = dispatch(&for_cb, None) {
-                dispatcher.dispatch(&op);
-            }
-        })
+    action_modifier_with(spec, payload, false, move || {
+        domain_dispatch_runner::<D, _>(dispatch)
     })
 }
 
@@ -375,15 +408,7 @@ pub fn widget_toggle_action_with<Op: 'static>(
     on_op: impl Fn(Op) + 'static,
 ) -> WidgetActionModifier {
     let (spec, payload, dispatch) = call.into_parts();
-    let shared: Rc<[u8]> = Rc::from(payload);
-    let for_cb = Rc::clone(&shared);
-    WidgetActionModifier::with_toggle_factory(spec, shared, move || {
-        Rc::new(move |checked| {
-            if let Ok(op) = dispatch(&for_cb, Some(checked)) {
-                on_op(op);
-            }
-        })
-    })
+    action_modifier_with(spec, payload, true, move || decode_and_call(dispatch, on_op))
 }
 
 /// Converts a local `#[widget_action]` toggle handle into a [`WidgetActionModifier`] dispatching
@@ -394,21 +419,8 @@ pub fn widget_toggle_action_for_domain<D: WidgetDomain>(
     call: WidgetToggleActionCall<D::Op>,
 ) -> WidgetActionModifier {
     let (spec, payload, dispatch) = call.into_parts();
-    let shared: Rc<[u8]> = Rc::from(payload);
-    let for_cb = Rc::clone(&shared);
-    WidgetActionModifier::with_toggle_factory(spec, shared, move || {
-        let captured = try_use_context::<WidgetDomainDispatcher<D>>();
-        Rc::new(move |checked| {
-            let Some(dispatcher) = captured
-                .clone()
-                .or_else(try_use_context::<WidgetDomainDispatcher<D>>)
-            else {
-                return;
-            };
-            if let Ok(op) = dispatch(&for_cb, Some(checked)) {
-                dispatcher.dispatch(&op);
-            }
-        })
+    action_modifier_with(spec, payload, true, move || {
+        domain_dispatch_runner::<D, _>(dispatch)
     })
 }
 
@@ -427,14 +439,8 @@ pub fn widget_rpc_press_action_with<I: IntoRpcIntent>(
     on_intent: impl Fn(RpcWidgetIntent<I::Proc, I::Op>) + 'static,
 ) -> WidgetActionModifier {
     let (spec, payload, dispatch) = call.into_parts();
-    let shared: Rc<[u8]> = Rc::from(payload);
-    let for_cb = Rc::clone(&shared);
-    WidgetActionModifier::with_press_factory(spec, shared, move || {
-        Rc::new(move |_ev| {
-            if let Ok(intent) = dispatch(&for_cb, None) {
-                on_intent(intent.into_rpc_intent());
-            }
-        })
+    action_modifier_with(spec, payload, false, move || {
+        decode_and_call(dispatch, move |intent: I| on_intent(intent.into_rpc_intent()))
     })
 }
 
@@ -455,13 +461,7 @@ pub fn widget_rpc_toggle_action_with<I: IntoRpcIntent>(
     on_intent: impl Fn(RpcWidgetIntent<I::Proc, I::Op>) + 'static,
 ) -> WidgetActionModifier {
     let (spec, payload, dispatch) = call.into_parts();
-    let shared: Rc<[u8]> = Rc::from(payload);
-    let for_cb = Rc::clone(&shared);
-    WidgetActionModifier::with_toggle_factory(spec, shared, move || {
-        Rc::new(move |checked| {
-            if let Ok(intent) = dispatch(&for_cb, Some(checked)) {
-                on_intent(intent.into_rpc_intent());
-            }
-        })
+    action_modifier_with(spec, payload, true, move || {
+        decode_and_call(dispatch, move |intent: I| on_intent(intent.into_rpc_intent()))
     })
 }

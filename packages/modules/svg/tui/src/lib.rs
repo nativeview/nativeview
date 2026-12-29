@@ -24,9 +24,10 @@ mod record;
 #[cfg(test)]
 mod tests;
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use nativeview_abi::ColorRgba;
+use nativeview_backend_tui::table_system::TuiRasterCache;
 use nativeview_backend_tui::{
     rgba_to_color, CellMetrics, PixelBuffer, RasterProtocol, TuiBackend, TuiPainter,
     TuiTableRegistry, TuiTableSystem,
@@ -35,7 +36,6 @@ use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_layout::{
     replaced_intrinsic_size, LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine,
 };
-use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_svg::{Svg, SvgPicture, SvgPictureView};
 use nativeview_tables::tables::paint_watched_slots;
@@ -87,36 +87,17 @@ struct CachedSvgSurface {
     has_current_color: bool,
 }
 
-struct SvgTuiCacheInner {
-    lru: SlabLru<SvgTuiCacheKey, CachedSvgSurface, FastBuildHasher>,
-    hits: u64,
-    misses: u64,
-}
-
 /// Thread-safe byte-budgeted `SlabLru` cache of rendered RGBA8 [`SvgPicture`] surfaces for TUI
 /// presentation.
 pub struct SvgTuiCache {
-    inner: Mutex<SvgTuiCacheInner>,
+    cache: TuiRasterCache<SvgTuiCacheKey, CachedSvgSurface>,
 }
 
 impl SvgTuiCache {
     /// Creates an [`SvgTuiCache`] bounded by `max_entries` and `max_bytes`.
     #[must_use]
     pub fn new(max_entries: usize, max_bytes: usize) -> Self {
-        let cap = max_entries.max(1);
-        let bytes = max_bytes.max(4096);
-        Self {
-            inner: Mutex::new(SvgTuiCacheInner {
-                lru: SlabLru::with_initial_capacity_and_hasher(
-                    cap,
-                    bytes,
-                    cap.min(32),
-                    FastBuildHasher,
-                ),
-                hits: 0,
-                misses: 0,
-            }),
-        }
+        Self { cache: TuiRasterCache::new(max_entries, max_bytes) }
     }
 
     /// Returns the process-wide shared [`SvgTuiCache`].
@@ -130,34 +111,29 @@ impl SvgTuiCache {
         }))
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, SvgTuiCacheInner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
     /// Number of currently cached surfaces.
     pub fn len(&self) -> usize {
-        self.lock().lru.len()
+        self.cache.len()
     }
 
     /// Returns `true` when the cache holds no entries.
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.cache.is_empty()
     }
 
     /// Total cached byte footprint.
     pub fn total_bytes(&self) -> usize {
-        self.lock().lru.live_bytes()
+        self.cache.live_bytes()
     }
 
     /// Returns cumulative `(hits, misses)` counters.
     pub fn stats(&self) -> (u64, u64) {
-        let g = self.lock();
-        (g.hits, g.misses)
+        self.cache.stats()
     }
 
     /// Drops all cached surfaces.
     pub fn clear(&self) {
-        self.lock().lru.clear();
+        self.cache.clear();
     }
 
     /// Looks up or renders `picture` at `(px_w, px_h)` and passes the straight-alpha RGBA8 slice
@@ -180,7 +156,7 @@ impl SvgTuiCache {
         let untinted_key = SvgTuiCacheKey::new(hash, None, mirror_rtl, px_w, px_h);
 
         let hit_rgba = {
-            let mut g = self.lock();
+            let mut g = self.cache.lock();
             if let Some(entry) = g.lru.get_mut(&tinted_key)
                 && entry.words.as_ref() == words
             {
@@ -219,7 +195,7 @@ impl SvgTuiCache {
             words: Arc::from(words),
             has_current_color: rendered.has_current_color,
         };
-        self.lock().lru.insert(store_key, entry, byte_cost);
+        self.cache.insert(store_key, entry, byte_cost);
         Some(out)
     }
 }

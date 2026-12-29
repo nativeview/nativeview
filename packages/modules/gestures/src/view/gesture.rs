@@ -143,6 +143,15 @@ impl<E: GestureEventType> Gesture<E> {
         self.hook(Hook::End, f)
     }
 
+    /// Attaches one callback across `on_start`, `on_update`, and `on_end` of a continuous gesture.
+    pub(super) fn on_lifecycle(self, f: impl Fn(&E) + 'static) -> Self {
+        let f = Rc::new(f);
+        let (a, b) = (Rc::clone(&f), Rc::clone(&f));
+        self.on_start(move |e| a(e))
+            .on_update(move |e| b(e))
+            .on_end(move |e| f(e))
+    }
+
     /// The gesture was interrupted (`Cancelled`: another gesture won, a scroll took the
     /// contacts, the OS cancelled them).
     pub fn on_cancel(self, f: impl Fn(&E) + 'static) -> Self {

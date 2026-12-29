@@ -1,6 +1,8 @@
 use super::*;
 use nativeview_abi::schema::NvEnumSchema;
-use nativeview_abi::{EventId, EventSet, ValidatedEvents};
+use nativeview_abi::{
+    EventBatchBuf, EventEnum, EventId, EventSet, SurfaceId, TimestampUs, ValidatedEvents,
+};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceId};
 use nativeview_test_support::count_allocs;
 

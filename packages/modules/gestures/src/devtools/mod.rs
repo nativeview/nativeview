@@ -68,15 +68,23 @@ impl GestureLogState {
 
     /// Parses a case-insensitive state name (accepting both UI and `GestureState` aliases).
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "possible" | "undetermined" => Some(Self::Possible),
-            "began" | "begin" => Some(Self::Began),
-            "changed" | "update" => Some(Self::Changed),
-            "recognized" | "active" => Some(Self::Recognized),
-            "ended" | "end" => Some(Self::Ended),
-            "cancelled" | "canceled" => Some(Self::Cancelled),
-            "failed" | "fail" => Some(Self::Failed),
-            _ => None,
+        let s = raw.trim();
+        if s.eq_ignore_ascii_case("possible") || s.eq_ignore_ascii_case("undetermined") {
+            Some(Self::Possible)
+        } else if s.eq_ignore_ascii_case("began") || s.eq_ignore_ascii_case("begin") {
+            Some(Self::Began)
+        } else if s.eq_ignore_ascii_case("changed") || s.eq_ignore_ascii_case("update") {
+            Some(Self::Changed)
+        } else if s.eq_ignore_ascii_case("recognized") || s.eq_ignore_ascii_case("active") {
+            Some(Self::Recognized)
+        } else if s.eq_ignore_ascii_case("ended") || s.eq_ignore_ascii_case("end") {
+            Some(Self::Ended)
+        } else if s.eq_ignore_ascii_case("cancelled") || s.eq_ignore_ascii_case("canceled") {
+            Some(Self::Cancelled)
+        } else if s.eq_ignore_ascii_case("failed") || s.eq_ignore_ascii_case("fail") {
+            Some(Self::Failed)
+        } else {
+            None
         }
     }
 }

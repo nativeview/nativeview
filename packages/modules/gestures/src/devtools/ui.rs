@@ -248,11 +248,12 @@ pub(super) fn build_gesture_node_section(
     ctx: PluginUiContext,
 ) -> AnyView {
     let pal = move || ctx.palette();
-    let mut rows: Vec<AnyView> = Vec::new();
-    rows.push(dt_kv("touch-action", snap.touch_action, pal));
-    rows.push(dt_kv("leaves", snap.leaves.len().to_string(), pal));
-    rows.push(dt_kv("groups", snap.groups.len().to_string(), pal));
-    rows.push(dt_kv("relations", snap.relations.len().to_string(), pal));
+    let mut rows: Vec<AnyView> = vec![
+        dt_kv("touch-action", snap.touch_action, pal),
+        dt_kv("leaves", snap.leaves.len().to_string(), pal),
+        dt_kv("groups", snap.groups.len().to_string(), pal),
+        dt_kv("relations", snap.relations.len().to_string(), pal),
+    ];
 
     for leaf in &snap.leaves {
         let mut val = format!("{} ({}) [{}]", leaf.kind, leaf.summary, leaf.priority);

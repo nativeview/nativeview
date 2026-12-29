@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave Q5 — Tooling (`rustc-codegen-js`, `golden`), SVG/TUI & UI Module Factorization (`17` Baselines Pruned)
+
+- **`rustc-codegen-js`, `golden`, and `progress-schema`**: promoted non-allocating `sourcemap::write_json_string` (`write!(out, "\\u{:04x}", ...)`) for reuse in `link/chunks/dynamic.rs`, unified CFG/body emitter dispatch & `if_`, rename walkers, and premultiplied BGRA/RGBA strided capture, eliminated unnecessary clones/dead branches, and split cliff files cleanly (`jsast/{build,fold}.rs`, `intrinsics/transmute/`, `link/{const_fold/eval,inline,lazy}/`, `lower/{cast,mem,place,transmute}/`, `place/`, `ptr/cast/`, `structurizer/src/emit/`, `progress-schema/src/model/` — all `<= 566L`, 0 gitignored `.rs` files).
+- **SVG & TUI backends (`packages/backends/{svg,tui}`)**: added generic thread-safe `TuiRasterCache<K, V>` in `backends/tui/src/table_system/cache.rs` (backing both `GaugeTuiCache` and `SvgTuiCache`), unified `with_compositor` and ASCII integer wire formatters (`push_u16_ascii`/`push_u64_ascii`), and split SVG/TUI cliff files cleanly under `570L`.
+- **UI & interaction modules (`canvas`, `date-picker`, `time-picker`, `gauge/tui`, `svg/tui`, `gestures`, `text-input`, `toggle/web`, `widgets/view`)**: unified `DrawListSink` ops, `days_from_civil`/`iso_weekday`, `angular_rubber_{forward,inverse}`, `on_pinch`/`on_rotate`, `ControlledText` publish paths, `delete_{backward,forward}`, `SharedNodeSlotTable<bool>` in `toggle/web`, and `widgets/view` action dispatchers (skipping payload decode when no dispatcher is registered), added zero-alloc guards, and atomically pruned all **17** eliminated `NEAR_DUP_RUST_ALLOWLIST` entries (`469/469` nextest, 0 clippy warnings, `wasm32` green, 2-pass `# READY`).
+
+---
+
 ## Wave Q9 — Swift Universal Factorization (`220/221` Swift Baselines Pruned, `-1,058` Net LOC)
 
 - **Shared `host-swift` & 22 Direct module loaders (`e9eaf0f763`)**: introduced `NvDirectModuleHandle` (`ModuleHandle.swift` with cached `sharedLinked` + Darwin `RTLD_DEFAULT` fallback and embedded-NUL path guard), `OverlayMeta.swift` (`NvControlFallbackMetrics` under `#if canImport(CoreGraphics)`), factored `TableReader` primitive accessors, unified `DirectError.formatStatusMessage(_:)` via `ModStatus::displayTitle`, and migrated all 22 `*Direct/Module.swift` targets (`i18n`, `math`, `mdx`, `query`, `router`, `sync`, `vault`, `assets`, `charts`, `document-extract`, `gestures`, `graph-layout`, `http`, `icons`, `lottie`, `media-fit`, `motion`, `shortcuts`, `storage`, `svg`, `tv`, `updater`).

@@ -258,3 +258,44 @@ fn every_cycle_recognizes_what_it_should() {
     cycle(&mut f, strip, 0, true);
     cycle(&mut f, strip, 10_000, true);
 }
+
+#[test]
+fn angular_drag_rubber_band_overscroll_and_settle_allocate_nothing() {
+    use nativeview_gestures::{AngularBounds, AngularDrag, AngularDragConfig, AngularDragPhase};
+
+    let cfg = AngularDragConfig::new()
+        .bounds(AngularBounds::bounded_apple(-1.0, 1.0))
+        .inertia(true);
+    let mut drag = AngularDrag::new(cfg);
+
+    let (settled_angle, allocs) = count_allocs(|| {
+        // Drag past upper bound (+1.0 rad) into rubber-band overscroll, then release to spring back.
+        let mut s = drag.pointer_down(180.0, 100.0, 200.0, 200.0, 0);
+        for i in 1..=20u64 {
+            let theta = i as f32 * 0.12;
+            let x = 100.0 + 80.0 * theta.cos();
+            let y = 100.0 + 80.0 * theta.sin();
+            s = drag.pointer_move(x, y, 200.0, 200.0, i * 16);
+        }
+        assert!(s.overscroll_rad > 0.0, "expected rubber-band overscroll: {s:?}");
+        // Mid-flight release + pickup tests both angular_rubber_forward and angular_rubber_inverse.
+        s = drag.pointer_up(340);
+        assert_eq!(s.phase, AngularDragPhase::Settling);
+        s = drag.step(0.016);
+        assert!(s.animating);
+        s = drag.pointer_down(100.0, 180.0, 200.0, 200.0, 360);
+        assert_eq!(s.phase, AngularDragPhase::Dragging);
+        s = drag.pointer_up(376);
+        assert_eq!(s.phase, AngularDragPhase::Settling);
+        for _ in 0..180 {
+            s = drag.step(0.016);
+            if !s.animating {
+                break;
+            }
+        }
+        std::hint::black_box(s.angle_rad)
+    });
+    assert_counts_only_this_thread();
+    assert_eq!(allocs, 0, "AngularDrag rubber-band drag/pickup/settle must allocate 0 times");
+    assert!((settled_angle - 1.0).abs() < 0.02, "expected settle near +1.0, got {settled_angle}");
+}

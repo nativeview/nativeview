@@ -111,7 +111,7 @@ pub const fn clamp_date(val: i32, min: i32, max: i32) -> i32 {
 
 /// Converts a Gregorian civil date `(year, month, day)` to signed days since `1970-01-01`.
 #[inline]
-pub(crate) const fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
+pub const fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
     let y = year as i64 - if month <= 2 { 1 } else { 0 };
     let era = y.div_euclid(400);
     let yoe = y.rem_euclid(400) as u64;
@@ -120,6 +120,13 @@ pub(crate) const fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + (doe as i64) - 719_468
+}
+
+/// Returns ISO weekday (`0 = Monday ..= 6 = Sunday`) for a valid Gregorian civil date.
+#[inline]
+pub const fn iso_weekday(year: i32, month: u8, day: u8) -> u8 {
+    // 1970-01-01 was Thursday (ISO weekday index 3 in 0=Mon..6=Sun).
+    (days_from_civil(year, month, day) + 3).rem_euclid(7) as u8
 }
 
 /// Converts signed days since `1970-01-01` to Gregorian `(year, month, day)`.

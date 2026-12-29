@@ -445,7 +445,9 @@ impl GestureEngineState {
                 }) else {
                     continue;
                 };
-                let node = self.nodes[n].expect("attached");
+                let Some(node) = self.nodes[n] else {
+                    break;
+                };
                 if node.ancestors(x.parent, x.position).any(|a| a == (g, next)) && self.can_begin(j)
                 {
                     self.begin_on_contacts(cx, j, inst.ts, inst.modifiers);
