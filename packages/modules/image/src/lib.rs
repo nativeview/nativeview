@@ -88,6 +88,8 @@ pub mod devtools;
 /// Bounded, atomic, off-UI disk cache for encoded image bytes (`DiskImageCache`, `CachingAssetSource`).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod disk_cache;
+/// Dominant-color extraction and WCAG AA contrast-safe cover wash palettes (`CoverWashPalette`).
+pub mod dominant_color;
 /// Drag-and-drop payload contributor for [`Image`] (`nv.image`) nodes.
 pub mod drag;
 /// Synchronous off-UI `http://`/`https://` [`nativeview_resources::AssetSource`] (`HttpImageAssetSource`).
@@ -163,6 +165,12 @@ pub use table::{
 pub use capture::{
     encode_captured_rgba, CaptureBackend, CaptureError, CaptureOptions, CaptureResult,
     CaptureTarget, SubtreeCapture, ViewportSnapshot,
+};
+pub use dominant_color::{
+    cover_wash_from_color, extract_cover_wash_from_image, extract_cover_wash_palette,
+    extract_dominant_color, extract_dominant_color_from_image, try_extract_dominant_color,
+    CoverWashPalette, PixelFormat, PolarityWash, ALPHA_THRESHOLD, DEFAULT_NEUTRAL_DOMINANT,
+    WCAG_AA_MIN_CONTRAST,
 };
 pub use raster::{
     apply_exif_orientation, crop_image, encode_image_bounded, encode_rgba, encode_rgba_jpeg,
