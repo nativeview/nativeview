@@ -104,6 +104,22 @@ struct WireSyncTransportInner<R: TransportRoomHandle> {
 }
 
 impl<R: TransportRoomHandle> WireSyncTransportInner<R> {
+    fn open_with<E: Into<SyncServerError>>(
+        room: R,
+        wake: Option<WireWakeCallback>,
+        connect: impl FnOnce(Option<WireWakeCallback>) -> Result<ReconnectingWireClient, E>,
+    ) -> Result<Self, SyncServerError> {
+        let outbound_cb_token = room.install_outbound_wake(wake.clone());
+        let client = match connect(wake) {
+            Ok(c) => c,
+            Err(e) => {
+                room.clear_outbound_callback(outbound_cb_token);
+                return Err(e.into());
+            }
+        };
+        Ok(Self::from_parts(room, Some(client), outbound_cb_token))
+    }
+
     fn connect_sync(
         room: R,
         uri: NvWireUri,
@@ -111,16 +127,9 @@ impl<R: TransportRoomHandle> WireSyncTransportInner<R> {
         reconnect_cfg: ReconnectConfig,
         wake: Option<WireWakeCallback>,
     ) -> Result<Self, SyncServerError> {
-        let outbound_cb_token = room.install_outbound_wake(wake.clone());
-        let client =
-            match ReconnectingWireClient::connect_sync(uri, client_cfg, reconnect_cfg, wake) {
-                Ok(c) => c,
-                Err(e) => {
-                    room.clear_outbound_callback(outbound_cb_token);
-                    return Err(e.into());
-                }
-            };
-        Ok(Self::from_parts(room, Some(client), outbound_cb_token))
+        Self::open_with(room, wake, |w| {
+            ReconnectingWireClient::connect_sync(uri, client_cfg, reconnect_cfg, w)
+        })
     }
 
     fn spawn(
@@ -130,15 +139,9 @@ impl<R: TransportRoomHandle> WireSyncTransportInner<R> {
         reconnect_cfg: ReconnectConfig,
         wake: Option<WireWakeCallback>,
     ) -> Result<Self, SyncServerError> {
-        let outbound_cb_token = room.install_outbound_wake(wake.clone());
-        let client = match ReconnectingWireClient::spawn(uri, client_cfg, reconnect_cfg, wake) {
-            Ok(c) => c,
-            Err(e) => {
-                room.clear_outbound_callback(outbound_cb_token);
-                return Err(e.into());
-            }
-        };
-        Ok(Self::from_parts(room, Some(client), outbound_cb_token))
+        Self::open_with(room, wake, |w| {
+            ReconnectingWireClient::spawn(uri, client_cfg, reconnect_cfg, w)
+        })
     }
 
     fn from_parts(room: R, client: Option<ReconnectingWireClient>, outbound_cb_token: u64) -> Self {

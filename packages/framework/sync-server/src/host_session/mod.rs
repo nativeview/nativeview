@@ -4,16 +4,13 @@
 
 mod runner;
 
-use core::future::Future;
-use core::pin::Pin;
-use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use nativeview_http_hyper::{LocalPoolError, LocalPoolJob, LocalSetPool};
 use nativeview_sync::{OutboundPacket, RoomPolicy, SessionId};
-use tokio::sync::mpsc::error::TrySendError;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::SyncServerError;
 use crate::projection::{ProjectionOutput, UiProjection};
@@ -116,36 +113,28 @@ impl UiHostSessionHandle {
     }
 }
 
-type LocalBoxFuture = Pin<Box<dyn Future<Output = ()> + 'static>>;
-type UiHostJob = Box<dyn FnOnce(OwnedSemaphorePermit) -> LocalBoxFuture + Send + 'static>;
-
-struct Worker {
-    jobs: mpsc::Sender<(UiHostJob, OwnedSemaphorePermit)>,
-    session_slots: Arc<Semaphore>,
-}
-
-struct UiHostPoolInner {
-    workers: Vec<Worker>,
-    next_worker: AtomicUsize,
-    max_sessions_per_worker: usize,
+#[inline]
+fn map_pool_err(err: LocalPoolError) -> SyncServerError {
+    match err {
+        LocalPoolError::Init(msg) => SyncServerError::PoolInit(msg),
+        LocalPoolError::Overloaded => SyncServerError::PoolOverloaded,
+        LocalPoolError::Closed => SyncServerError::PoolClosed,
+    }
 }
 
 /// Cloneable handle to a fixed pool of dedicated OS threads running single-threaded Tokio
 /// `LocalSet` runtimes for `!Send` UI host sessions (`NvWireProjection` and `HtmlDsdProjection`
-/// alike).
+/// alike), backed by [`LocalSetPool`].
 #[derive(Clone)]
 pub struct UiHostPool {
-    inner: Arc<UiHostPoolInner>,
+    pool: LocalSetPool,
 }
 
 impl core::fmt::Debug for UiHostPool {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("UiHostPool")
-            .field("worker_count", &self.inner.workers.len())
-            .field(
-                "max_sessions_per_worker",
-                &self.inner.max_sessions_per_worker,
-            )
+            .field("worker_count", &self.pool.worker_count())
+            .field("max_sessions_per_worker", &self.pool.slots_per_worker())
             .finish()
     }
 }
@@ -158,98 +147,26 @@ impl UiHostPool {
 
     /// Spawns a [`UiHostPool`] with explicit worker thread and per-worker session caps.
     pub fn with_config(config: UiHostPoolConfig) -> Result<Self, SyncServerError> {
-        let worker_count = config.worker_count.max(1);
-        let max_sessions = config.max_sessions_per_worker.max(1);
-        let mut workers = Vec::with_capacity(worker_count);
-
-        for idx in 0..worker_count {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| SyncServerError::PoolInit(format!("worker {idx} runtime: {e}")))?;
-            let (tx, mut rx) = mpsc::channel::<(UiHostJob, OwnedSemaphorePermit)>(max_sessions);
-
-            std::thread::Builder::new()
-                .name(format!("nv-ui-host-{idx}"))
-                .spawn(move || {
-                    let local = tokio::task::LocalSet::new();
-                    rt.block_on(async move {
-                        local
-                            .run_until(async move {
-                                while let Some((job, permit)) = rx.recv().await {
-                                    tokio::task::spawn_local(job(permit));
-                                }
-                            })
-                            .await;
-                        local.await;
-                    });
-                })
-                .map_err(|e| SyncServerError::PoolInit(format!("worker {idx} thread: {e}")))?;
-
-            workers.push(Worker {
-                jobs: tx,
-                session_slots: Arc::new(Semaphore::new(max_sessions)),
-            });
-        }
-
-        Ok(Self {
-            inner: Arc::new(UiHostPoolInner {
-                workers,
-                next_worker: AtomicUsize::new(0),
-                max_sessions_per_worker: max_sessions,
-            }),
-        })
+        let pool = LocalSetPool::new(
+            "nv-ui-host",
+            config.worker_count,
+            config.max_sessions_per_worker,
+        )
+        .map_err(map_pool_err)?;
+        Ok(Self { pool })
     }
 
     /// Returns the number of dedicated `LocalSet` worker threads in this pool.
     #[inline]
     pub fn worker_count(&self) -> usize {
-        self.inner.workers.len()
+        self.pool.worker_count()
     }
 
     /// Total free session slots across all `LocalSet` workers (equals `worker_count *
     /// max_sessions_per_worker` when all sessions have exited cleanly).
     #[inline]
     pub fn available_permits(&self) -> usize {
-        self.inner
-            .workers
-            .iter()
-            .map(|w| w.session_slots.available_permits())
-            .sum()
-    }
-
-    fn dispatch(&self, mut job: UiHostJob) -> Result<&Worker, SyncServerError> {
-        let workers = &self.inner.workers;
-        let len = workers.len();
-        let start = self.inner.next_worker.fetch_add(1, Ordering::Relaxed) % len;
-        let mut saw_full = false;
-
-        for offset in 0..len {
-            let worker = &workers[(start + offset) % len];
-            if worker.jobs.is_closed() {
-                continue;
-            }
-            let Ok(permit) = Arc::clone(&worker.session_slots).try_acquire_owned() else {
-                saw_full = true;
-                continue;
-            };
-            match worker.jobs.try_send((job, permit)) {
-                Ok(()) => return Ok(worker),
-                Err(TrySendError::Full((returned, _permit))) => {
-                    saw_full = true;
-                    job = returned;
-                }
-                Err(TrySendError::Closed((returned, _permit))) => {
-                    job = returned;
-                }
-            }
-        }
-
-        if saw_full {
-            Err(SyncServerError::PoolOverloaded)
-        } else {
-            Err(SyncServerError::PoolClosed)
-        }
+        self.pool.available_permits()
     }
 
     /// Spawns one live server-side `ReactiveSurface` `UiHostSession` on a dedicated `LocalSet`
@@ -280,7 +197,7 @@ impl UiHostPool {
             oneshot::channel::<Result<Option<ProjectionOutput>, SyncServerError>>();
 
         let access = sub.access.clone();
-        let job: UiHostJob = Box::new(move |permit| {
+        let job: LocalPoolJob = Box::new(move |permit| {
             Box::pin(async move {
                 let surface = factory(sub.room_handle.clone());
                 run_ui_host_session_core(
@@ -299,9 +216,9 @@ impl UiHostPool {
             })
         });
 
-        let worker = self.dispatch(job)?;
+        let worker = self.pool.dispatch(job).map_err(map_pool_err)?;
         let initial = init_rx.await.map_err(|_| {
-            if worker.jobs.is_closed() {
+            if worker.is_closed() {
                 SyncServerError::PoolClosed
             } else {
                 SyncServerError::Render(

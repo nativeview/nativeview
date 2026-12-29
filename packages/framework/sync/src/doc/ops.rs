@@ -414,21 +414,29 @@ impl SyncDoc {
         Ok(record)
     }
 
+    fn orset_add(
+        &mut self,
+        namespace: u16,
+        make_record: impl FnOnce(OpId) -> CrdtRecord,
+    ) -> Result<(OpId, CrdtRecord), SyncError> {
+        self.validate_slot_access(StateKey::orset(namespace), SyncSlotKind::OrSet)?;
+        let op_id = self.next_op_id();
+        let record = make_record(op_id);
+        let _ = self.apply_record(&record, 0)?;
+        Ok((op_id, record))
+    }
+
     /// Adds a `u64` element to the `OrSet` at `namespace`.
     pub fn orset_add_u64(
         &mut self,
         namespace: u16,
         elem: u64,
     ) -> Result<(OpId, CrdtRecord), SyncError> {
-        self.validate_slot_access(StateKey::orset(namespace), SyncSlotKind::OrSet)?;
-        let op_id = self.next_op_id();
-        let record = CrdtRecord::OrSetAddU64 {
+        self.orset_add(namespace, |op_id| CrdtRecord::OrSetAddU64 {
             namespace,
             key: elem,
             op_id,
-        };
-        let _ = self.apply_record(&record, 0)?;
-        Ok((op_id, record))
+        })
     }
 
     /// Removes all observed tags for `elem` in the `u64` `OrSet` at `namespace`.
@@ -451,15 +459,11 @@ impl SyncDoc {
         namespace: u16,
         elem: String,
     ) -> Result<(OpId, CrdtRecord), SyncError> {
-        self.validate_slot_access(StateKey::orset(namespace), SyncSlotKind::OrSet)?;
-        let op_id = self.next_op_id();
-        let record = CrdtRecord::OrSetAddString {
+        self.orset_add(namespace, |op_id| CrdtRecord::OrSetAddString {
             namespace,
             key: elem,
             op_id,
-        };
-        let _ = self.apply_record(&record, 0)?;
-        Ok((op_id, record))
+        })
     }
 
     /// Removes all observed tags for `elem` in the `String` `OrSet` at `namespace`.

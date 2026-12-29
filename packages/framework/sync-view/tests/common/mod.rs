@@ -1,5 +1,7 @@
 //! Moves frames between [`RoomHandle`]s and an in-memory room.
 
+#![allow(dead_code)]
+
 use core::task::Waker;
 
 use nativeview_sync::{

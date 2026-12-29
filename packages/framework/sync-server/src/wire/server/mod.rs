@@ -2,32 +2,27 @@
 //! [`UiHostPool`] for CRDT peers, thin `NV02` native clients, 20–30 Hz zero-alloc presence ticks,
 //! abrupt disconnect eviction, and O(1)-memory backpressure recovery.
 
+mod driver;
+
 use std::any::Any;
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use bytes::Bytes;
 use nativeview_crdt::{CrdtRecord, PeerId, VersionVector};
 use nativeview_sync::{
     AllowAllPolicy, DocCompactionStats, OutboundPacket, Person, PersonId, RoomId, RoomPolicy,
     SaveMark, SessionId, SyncDoc, SyncError,
 };
-use nativeview_wire::{NvWireServer, NvWireServerEvent, NvWireTransportKind};
-use nativeview_wire_core::NvWireKind;
-use tokio::sync::{mpsc, watch};
+use nativeview_wire::{NvWireServer, NvWireTransportKind};
+use tokio::sync::watch;
 
 use super::dispatch::WireDispatchCtx;
-use super::thin_client::attach_thin_client_session;
-use super::thin_client::{ThinSessionsState, retry_thin_client_keyframes};
 use crate::SyncServerError;
 use crate::broker::{RoomBroker, RoomBrokerBridgeGuard};
-use crate::host_session::UiHostAppFactory;
-use crate::host_session::{DEFAULT_UI_HOST_CHANNEL_CAP, UiHostControl, UiHostPool};
-use crate::registry::{
-    RoomRegistry, SyncPresenceTickScratch, WireOutboundHookGuard, current_epoch_ms,
-};
+use crate::host_session::{DEFAULT_UI_HOST_CHANNEL_CAP, UiHostAppFactory, UiHostPool};
+use crate::registry::{RoomRegistry, WireOutboundHookGuard, current_epoch_ms};
 use crate::ws_policy::UpgradePrincipal;
+use driver::run_sync_wire_loop;
 
 /// Default presence broadcast tick interval (`33 ms` ≈ 30 Hz).
 pub const DEFAULT_PRESENCE_TICK_MS: u64 = 33;
@@ -74,7 +69,7 @@ pub type ThinClientSelector =
 pub struct SyncWireServerConfig {
     /// Interval between multi-room presence broadcast ticks (`>= 10 ms`).
     pub presence_tick_interval: Duration,
-    /// Pre-allocated peer capacity for [`SyncPresenceTickScratch`].
+    /// Pre-allocated peer capacity for [`crate::SyncPresenceTickScratch`].
     pub presence_scratch_peers: usize,
     /// Bounded output queue depth per thin-client `UiHostSession`.
     pub ui_session_output_cap: usize,
@@ -151,11 +146,14 @@ impl SyncWireServerConfig {
         self
     }
 
-    fn select_thin_client(&self, info: &PeerConnectInfo) -> Option<(RoomId, UiHostAppFactory)> {
+    pub(super) fn select_thin_client(
+        &self,
+        info: &PeerConnectInfo,
+    ) -> Option<(RoomId, UiHostAppFactory)> {
         self.thin_client_selector.as_ref().and_then(|sel| sel(info))
     }
 
-    fn has_any_thin_selector(&self) -> bool {
+    pub(super) fn has_any_thin_selector(&self) -> bool {
         self.thin_client_selector.is_some()
     }
 }
@@ -299,7 +297,12 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
     /// Permanently retires a departed `peer` in `room_id` and flushes outbound packets.
     pub fn retire_room_peer(&self, room_id: RoomId, peer: PeerId) -> Result<usize, SyncServerError> {
         let mut outbound = Vec::new();
-        let closed = self.ctx.registry.retire_room_peer(room_id, peer, current_epoch_ms(), &mut outbound)?;
+        let closed = self.ctx.registry.retire_room_peer(
+            room_id,
+            peer,
+            current_epoch_ms(),
+            &mut outbound,
+        )?;
         if !outbound.is_empty() {
             self.ctx.flush_outbound(&mut outbound);
         }
@@ -307,7 +310,11 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
     }
 
     /// Compacts causally stable tombstones and delete logs inside `room_id`.
-    pub fn compact_room(&self, room_id: RoomId, undo_safe_frontier: &VersionVector) -> Result<DocCompactionStats, SyncServerError> {
+    pub fn compact_room(
+        &self,
+        room_id: RoomId,
+        undo_safe_frontier: &VersionVector,
+    ) -> Result<DocCompactionStats, SyncServerError> {
         self.ctx.registry.compact_room(room_id, undo_safe_frontier)
     }
 
@@ -358,282 +365,5 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
 impl<P: RoomPolicy + Send + 'static> Drop for SyncWireServer<P> {
     fn drop(&mut self) {
         self.shutdown();
-    }
-}
-
-async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
-    ctx: WireDispatchCtx<P>,
-    ui_pool: Option<UiHostPool>,
-    config: SyncWireServerConfig,
-    mut events_rx: mpsc::Receiver<NvWireServerEvent>,
-    mut shutdown_rx: watch::Receiver<bool>,
-) {
-    let thin_state = Arc::new(Mutex::new(ThinSessionsState::default()));
-    let mut outbound: Vec<(SessionId, OutboundPacket)> = Vec::with_capacity(64);
-    let mut tick_scratch = SyncPresenceTickScratch::with_capacity(config.presence_scratch_peers);
-
-    let mut tick_iv = tokio::time::interval(config.presence_tick_interval);
-    tick_iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-    loop {
-        tokio::select! {
-            biased;
-            _ = shutdown_rx.changed() => break,
-            ev = events_rx.recv() => {
-                let Some(ev) = ev else { break };
-                match ev {
-                    NvWireServerEvent::PeerConnected {
-                        session_id,
-                        transport,
-                        bearer_token,
-                        client_capabilities,
-                        upgrade_context,
-                    } => {
-                        thin_state
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .connected
-                            .insert(session_id);
-                        let info = PeerConnectInfo {
-                            session_id,
-                            transport,
-                            bearer_token,
-                            client_capabilities,
-                            upgrade_context,
-                        };
-                        let resolver = config.person_resolver.as_ref();
-                        let person = resolver
-                            .and_then(|resolve| resolve(&info))
-                            .unwrap_or_else(Person::anonymous);
-                        if let Some(sync_sid) = SessionId::new(session_id) {
-                            ctx.registry
-                                .connect(sync_sid, person.clone(), current_epoch_ms());
-                        }
-                        if config.has_any_thin_selector()
-                            && let Some(pool) = &ui_pool
-                            && let Some((room_id, factory)) = config.select_thin_client(&info)
-                        {
-                            let spawn_ctx = ctx.clone();
-                            let spawn_pool = pool.clone();
-                            let spawn_thin = Arc::clone(&thin_state);
-                            let output_cap = config.ui_session_output_cap;
-                            ctx.wire.runtime_handle().spawn(async move {
-                                attach_thin_client_session(
-                                    spawn_ctx,
-                                    spawn_pool,
-                                    session_id,
-                                    room_id,
-                                    person,
-                                    factory,
-                                    output_cap,
-                                    spawn_thin,
-                                )
-                                .await;
-                            });
-                        }
-                    }
-                    NvWireServerEvent::Frame { session_id, frame, .. } => {
-                        let now_ms = current_epoch_ms();
-                        match frame.kind {
-                            NvWireKind::CrdtDelta => {
-                                if let Some(sync_sid) = SessionId::new(session_id) {
-                                    outbound.clear();
-                                    let _ = ctx.registry.handle_sync_frame_bytes(
-                                        sync_sid,
-                                        &frame.payload,
-                                        now_ms,
-                                        &mut outbound,
-                                    );
-                                    if !outbound.is_empty() {
-                                        ctx.flush_outbound(&mut outbound);
-                                    }
-                                }
-                            }
-                            NvWireKind::Presence => {
-                                if let Some(sync_sid) = SessionId::new(session_id) {
-                                    outbound.clear();
-                                    let _ = ctx.registry.handle_presence_bytes(
-                                        sync_sid,
-                                        &frame.payload,
-                                        now_ms,
-                                        &mut outbound,
-                                    );
-                                    if !outbound.is_empty() {
-                                        ctx.flush_outbound(&mut outbound);
-                                    }
-                                }
-                            }
-                            NvWireKind::EventBatch => {
-                                let ctrl = thin_state
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .sessions
-                                    .get(&session_id)
-                                    .map(|e| e.control_tx.clone());
-                                if let Some(ctrl_tx) = ctrl {
-                                    let _ = ctrl_tx.try_send(UiHostControl::EventBatch(
-                                        Bytes::from(frame.payload),
-                                    ));
-                                }
-                            }
-                            NvWireKind::KeyframeRequest => {
-                                let target = thin_state
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .sessions
-                                    .get(&session_id)
-                                    .map(|e| {
-                                        (e.control_tx.clone(), Arc::clone(&e.needs_keyframe_retry))
-                                    });
-                                if let Some((ctrl_tx, retry_flag)) = target {
-                                    if ctx.wire.peer_has_reliable_capacity(session_id) {
-                                        retry_flag.store(false, Ordering::Release);
-                                        if matches!(
-                                            ctrl_tx.try_send(UiHostControl::KeyframeRequest),
-                                            Err(mpsc::error::TrySendError::Full(_))
-                                        ) {
-                                            retry_flag.store(true, Ordering::Release);
-                                        }
-                                    } else {
-                                        retry_flag.store(true, Ordering::Release);
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    NvWireServerEvent::PeerDisconnected { session_id } => {
-                        let removed = {
-                            let mut st = thin_state.lock().unwrap_or_else(|e| e.into_inner());
-                            st.connected.remove(&session_id);
-                            st.sessions.remove(&session_id)
-                        };
-                        if let Some(entry) = removed {
-                            let _ = entry.shutdown_tx.send(true);
-                        }
-                        ctx.pending
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .remove_peer(session_id);
-                        if let Some(sync_sid) = SessionId::new(session_id) {
-                            outbound.clear();
-                            let _ = ctx.registry.on_peer_disconnected(
-                                sync_sid,
-                                current_epoch_ms(),
-                                &mut outbound,
-                            );
-                            if !outbound.is_empty() {
-                                ctx.flush_outbound(&mut outbound);
-                            }
-                        }
-                    }
-                }
-            }
-            _ = tick_iv.tick() => {
-                ctx.wire.evict_stalled_peers_if_expired();
-                ctx.retry_pending_recovery();
-                retry_thin_client_keyframes(&ctx.wire, &thin_state);
-                let now_ms = current_epoch_ms();
-                if let Ok((_, any_expired)) = ctx.registry.tick_presence_into(
-                    now_ms,
-                    &mut tick_scratch,
-                    |_room_id, sessions, raw_wire_frame| {
-                        if sessions.is_empty() {
-                            return;
-                        }
-                        let shared = Bytes::copy_from_slice(raw_wire_frame);
-                        for &sid in sessions {
-                            let _ = ctx.wire.send_raw_datagram_to_peer(sid.raw(), shared.clone());
-                        }
-                    },
-                ) && (any_expired || ctx.registry.has_any_pending_outbound())
-                {
-                    outbound.clear();
-                    ctx.registry.drain_all_rooms_outbound(&mut outbound);
-                    if !outbound.is_empty() {
-                        ctx.flush_outbound(&mut outbound);
-                    }
-                }
-            }
-        }
-    }
-
-    let mut st = thin_state.lock().unwrap_or_else(|e| e.into_inner());
-    st.connected.clear();
-    for (_, entry) in st.sessions.drain() {
-        let _ = entry.shutdown_tx.send(true);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::thin_client::ThinSessionEntry;
-    use super::*;
-    use nativeview_wire::{NvWireClient, NvWireClientConfig, NvWireServerConfig};
-    use std::sync::atomic::AtomicBool;
-
-    #[tokio::test]
-    async fn retry_thin_client_keyframes_preserves_flag_when_control_tx_is_full() {
-        let server = NvWireServer::bind_async(NvWireServerConfig::new(
-            "127.0.0.1:0".parse().expect("quic"),
-            "127.0.0.1:0".parse().expect("wss"),
-            "retry-tok",
-        ))
-        .await
-        .expect("bind");
-        let mut events_rx = server.take_server_events().expect("events");
-        let ws_url = format!("ws://{}/nativeview-wire", server.wss_addr());
-        let _client = NvWireClient::connect_ws(
-            &ws_url,
-            &NvWireClientConfig::new("retry-tok", "retry-client"),
-        )
-        .await
-        .expect("connect ws");
-        let sid = match tokio::time::timeout(Duration::from_secs(2), events_rx.recv())
-            .await
-            .expect("connected timeout")
-            .expect("connected")
-        {
-            NvWireServerEvent::PeerConnected { session_id, .. } => session_id,
-            other => unreachable!("expected PeerConnected, got {other:?}"),
-        };
-        assert!(server.peer_has_reliable_capacity(sid));
-
-        let (ctrl_tx, mut ctrl_rx) = mpsc::channel(1);
-        let (shutdown_tx, _shutdown_rx) = watch::channel(false);
-        let retry_flag = Arc::new(AtomicBool::new(true));
-        ctrl_tx
-            .try_send(UiHostControl::KeyframeRequest)
-            .expect("fill control_tx");
-
-        let thin_state = Mutex::new(ThinSessionsState::default());
-        thin_state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .sessions
-            .insert(
-                sid,
-                ThinSessionEntry {
-                    control_tx: ctrl_tx,
-                    shutdown_tx,
-                    needs_keyframe_retry: Arc::clone(&retry_flag),
-                },
-            );
-
-        retry_thin_client_keyframes(&server, &thin_state);
-        assert!(
-            retry_flag.load(Ordering::Acquire),
-            "needs_keyframe_retry must stay true when control_tx is Full"
-        );
-
-        let _ = ctrl_rx.try_recv().expect("drain prefill");
-        retry_thin_client_keyframes(&server, &thin_state);
-        assert!(!retry_flag.load(Ordering::Acquire));
-        assert!(matches!(
-            ctrl_rx.try_recv(),
-            Ok(UiHostControl::KeyframeRequest)
-        ));
-
-        server.shutdown();
     }
 }

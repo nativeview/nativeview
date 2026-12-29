@@ -2,7 +2,6 @@
 //! `nativeview-codec` and carried inside `NvWireFrame` v2 (`StateSync` & `Presence` channels).
 
 pub mod frame;
-mod frame_codec;
 mod people;
 pub mod presence_frame;
 mod reason;
@@ -11,9 +10,8 @@ pub use frame::{
     AuthorityMode, MAX_REJECT_DETAIL_BYTES, PeerRole, SYNC_FLAG_AUTHORITATIVE_OVERRIDE,
     SYNC_FLAG_FULL_SNAPSHOT, SYNC_FLAG_HAS_PROOFS, SYNC_FLAG_PEER_RETIRED,
     SYNC_FLAG_TAKEOVER_ADOPTED, SYNC_FLAGS_KNOWN_MASK, SYNC_FRAME_HEADER_LEN, SYNC_FRAME_VERSION,
-    SyncBody, SyncFrame, SyncFrameHeader, SyncOp,
+    SnapshotReassembler, SyncBody, SyncFrame, SyncFrameHeader, SyncOp,
 };
-pub use frame_codec::SnapshotReassembler;
 pub use people::{MAX_PEOPLE, MAX_PEOPLE_PEERS};
 pub(crate) use people::{decode_people, encode_people};
 pub use presence_frame::{

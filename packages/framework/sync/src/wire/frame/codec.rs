@@ -1,16 +1,16 @@
-//! Decoding and `NvWireFrame` bridge methods split out of [`super::frame`].
+//! Decoding and `NvWireFrame` bridge methods split out of [`super`].
 
 use nativeview_codec::{ByteReader, NvDecode};
 use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{MAX_VV_ENTRIES, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId, VersionVector};
 use nativeview_wire_core::{NvWireChannel, NvWireFrame, NvWireFrameRef, NvWireKind};
 
-use super::frame::{
+use super::super::{SyncRejectReason, decode_people};
+use super::{
     AuthorityMode, MAX_FRAME_PROOFS, MAX_REJECT_DETAIL_BYTES, MAX_SNAPSHOT_CHUNKS, PeerRole,
     SYNC_FLAG_FULL_SNAPSHOT, SYNC_FLAG_HAS_PROOFS, SYNC_FRAME_HEADER_LEN, SYNC_FRAME_VERSION,
     SyncBody, SyncFrame, SyncFrameHeader, SyncOp,
 };
-use super::{SyncRejectReason, decode_people};
 use crate::error::SyncError;
 use crate::handles::RoomId;
 use crate::room::OpProof;

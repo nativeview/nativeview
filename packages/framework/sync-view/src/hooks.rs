@@ -82,6 +82,28 @@ impl SlotBinding {
     }
 }
 
+fn rebind_slot_value<S: 'static>(
+    state: StoredValue<S>,
+    kind: SyncSlotKind,
+    new_key: StateKey,
+    same_key: impl FnOnce(&S) -> bool,
+    binding_mut: impl FnOnce(&mut S) -> &mut SlotBinding,
+    commit: impl FnOnce(&mut S),
+) {
+    if state.with(same_key) {
+        return;
+    }
+    let (bridge, old_slot, rebind_trig) = state.with_mut(|st| {
+        let binding = binding_mut(st);
+        let (bridge, old_slot) = binding.rebind(new_key, kind);
+        let rebind_trig = binding.rebind_trigger;
+        commit(st);
+        (bridge, old_slot, rebind_trig)
+    });
+    SlotBinding::release_slot(&bridge, old_slot);
+    rebind_trig.notify();
+}
+
 // ============================================================================
 // use_synced_state / use_synced_value
 // ============================================================================
@@ -181,21 +203,23 @@ where
     /// Rebinds this handle to a new [`SyncKey<T>`], recycling the previous slot's detached
     /// [`Trigger`] immediately and notifying active observers.
     pub fn rebind(&self, key: SyncKey<T>, default: impl FnOnce() -> T) {
-        let old_key = self.state.with(|st| st.key);
-        if old_key == key {
+        if self.state.with(|st| st.key == key) {
             return;
         }
         // Evaluate `default()` before mutating slots so a panic never leaks `new_trig` or
         // double-releases `old_slot` on scope cleanup.
         let fallback = Shared::new(default());
-        let (bridge, old_slot, rebind_trig) = self.state.with_mut(|st| {
-            let (bridge, old_slot) = st.binding.rebind(key.state_key(), SyncSlotKind::Lww);
-            st.key = key;
-            st.default_value = fallback;
-            (bridge, old_slot, st.binding.rebind_trigger)
-        });
-        SlotBinding::release_slot(&bridge, old_slot);
-        rebind_trig.notify();
+        rebind_slot_value(
+            self.state,
+            SyncSlotKind::Lww,
+            key.state_key(),
+            |_| false,
+            |st| &mut st.binding,
+            |st| {
+                st.key = key;
+                st.default_value = fallback;
+            },
+        );
     }
 
     /// Returns `true` while an optimistic local write on this key awaits server `SyncAck`.
@@ -346,17 +370,14 @@ where
 
     /// Rebinds this handle to a new [`SyncListKey<T>`], recycling the previous slot trigger.
     pub fn rebind(&self, key: SyncListKey<T>) {
-        let old_key = self.state.with(|st| st.key);
-        if old_key == key {
-            return;
-        }
-        let (bridge, old_slot, rebind_trig) = self.state.with_mut(|st| {
-            let (bridge, old_slot) = st.binding.rebind(key.state_key(), SyncSlotKind::RgaList);
-            st.key = key;
-            (bridge, old_slot, st.binding.rebind_trigger)
-        });
-        SlotBinding::release_slot(&bridge, old_slot);
-        rebind_trig.notify();
+        rebind_slot_value(
+            self.state,
+            SyncSlotKind::RgaList,
+            key.state_key(),
+            |st| st.key == key,
+            |st| &mut st.binding,
+            |st| st.key = key,
+        );
     }
 
     /// Returns `true` while an optimistic local mutation on this list awaits server `SyncAck`.
@@ -441,17 +462,14 @@ impl UseSyncedCounter {
 
     /// Rebinds this handle to a new [`SyncCounterKey`], recycling the previous slot trigger.
     pub fn rebind(&self, key: SyncCounterKey) {
-        let old_key = self.state.with(|st| st.key);
-        if old_key == key {
-            return;
-        }
-        let (bridge, old_slot, rebind_trig) = self.state.with_mut(|st| {
-            let (bridge, old_slot) = st.binding.rebind(key.state_key(), SyncSlotKind::PnCounter);
-            st.key = key;
-            (bridge, old_slot, st.binding.rebind_trigger)
-        });
-        SlotBinding::release_slot(&bridge, old_slot);
-        rebind_trig.notify();
+        rebind_slot_value(
+            self.state,
+            SyncSlotKind::PnCounter,
+            key.state_key(),
+            |st| st.key == key,
+            |st| &mut st.binding,
+            |st| st.key = key,
+        );
     }
 
     /// Returns `true` while an optimistic counter update awaits server `SyncAck`.

@@ -343,3 +343,63 @@ fn presence_table_256_peers_full_256b_meta_and_sync_doc_cached_shared_and_remote
         "warm read_lww_typed::<T> Shared<T> cache hit + in-order remote apply_record must do 0 allocs (saw {doc_allocs})"
     );
 }
+
+#[test]
+fn cbor_validator_and_presence_lookups_zero_alloc() {
+    // 1. Validate nested definite + indefinite CBOR arrays, maps, tags, and text with 0 allocs.
+    //    {0: [1, 2, [_ "hi", 3]], 1: {_ "k": tag(0, "v")}}
+    let nested_cbor: &[u8] = &[
+        0xa2, // map(2)
+        0x00, 0x83, 0x01, 0x02, 0x9f, 0x62, b'h', b'i', 0x03, 0xff, // 0: [1, 2, [_ "hi", 3]]
+        0x01, 0xbf, 0x61, b'k', 0xc0, 0x61, b'v', 0xff, // 1: {_ "k": tag(0, "v")}
+    ];
+    let (res, cbor_allocs) = count_allocs(|| {
+        for _ in 0..200 {
+            nativeview_sync::value::validate_cbor_slice(
+                black_box(nested_cbor),
+                nativeview_sync::value::MAX_SYNC_CBOR_BYTES,
+            )
+            .expect("valid nested CBOR");
+        }
+    });
+    black_box(res);
+    assert_eq!(
+        cbor_allocs, 0,
+        "validate_cbor_slice on nested definite/indefinite CBOR must do 0 allocs (saw {cbor_allocs})"
+    );
+
+    // 2. PresenceTable::get and get_by_session lookups (hits & misses) must perform 0 allocs.
+    let mut table = PresenceTable::new(64, 15_000);
+    for i in 1..=32u32 {
+        let sid = SessionId::new(i).expect("sid");
+        let entry = PresenceEntryRef::new(
+            PeerId::new(u64::from(i)),
+            1,
+            Some((i as f32, i as f32)),
+            false,
+            b"meta",
+        )
+        .expect("entry");
+        let _ = table.ingest_update(Some(sid), entry, 1_000).expect("join");
+    }
+
+    let (hits, lookup_allocs) = count_allocs(|| {
+        let mut count = 0usize;
+        for i in 1..=40u32 {
+            if let Some((slot, _)) = table.get(black_box(PeerId::new(u64::from(i)))) {
+                count += usize::from(slot.seq > 0);
+            }
+            if let Some(sid) = SessionId::new(i)
+                && let Some((_, meta)) = table.get_by_session(black_box(sid))
+            {
+                count += meta.len();
+            }
+        }
+        count
+    });
+    assert_eq!(hits, 32 * (1 + 4));
+    assert_eq!(
+        lookup_allocs, 0,
+        "PresenceTable::get and get_by_session must perform 0 allocs (saw {lookup_allocs})"
+    );
+}

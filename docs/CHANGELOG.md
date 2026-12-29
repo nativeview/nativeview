@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave Q3 — Framework Universal Roots (`HandleTable`, Zero-Alloc CBOR, `RingRecorder`, `LocalSetPool`), Security & `23` Baselines Pruned
+
+- **Universal core & framework roots (`packages/core/{abi,codec,view}`, `packages/framework/http-hyper`)**: promoted `HandleTable<T>`, `RingRecorder<E, F>`, `RingRecorderState`, and `valid_http_status` into `nativeview-abi::num::sync` (backing `vault`, `assets`, `icons`, `rpc`, and `http` devtools), shipped `#![forbid(unsafe_code)]` zero-alloc iterative RFC 8949 `validate_cbor` in `nativeview-codec::cbor` (`rpc/src/cbor.rs` `450L -> 111L`, `sync/src/value/cbor.rs` `374L -> 35L`), added `DtPillSpec` / `dt_summary_bar` / zero-clone `dt_recorder_snapshot` in `nativeview-view::devtools::kit`, and extracted shared `LocalSetPool` in `nativeview-http-hyper` (backing `ssr/src/pool.rs` and `sync-server/src/host_session/mod.rs`).
+- **`vault`, `assets/direct`, `icons/direct`, `rpc`, `rpc-wire`, `http/devtools`**: replaced HashDoS-vulnerable `SeededTagBuildHasher` with SipHash-1-3 `RandomState` in `rpc-wire/src/hub/index.rs`, rejected oversized `hdr_count > MAX_RPC_CALL_HEADERS` before allocation, guarded `BrokerSubscribers` overflow spill & reentrant self-unsubscribe/subscribe, split `rpc-wire` cliff files under `< 570L`, and guarded zero-alloc hot paths.
+- **`sync`, `sync-server`, `sync-view`, `ssr/src/pool.rs` & baseline pruning**: made `sync-view` `rebind_slot_value` panic-safe (`binding.rebind` before state commit), split 19 production cliff files cleanly (`<= 568L` max across all 65 touched files), and atomically pruned all **23/23** eliminated Wave Q3 entries from `NEAR_DUP_RUST_ALLOWLIST` (`837/837` + `13/13` devtools nextest, 0 clippy warnings, `wasm32` green, 2-pass `# READY`).
+
+---
+
 ## Wave Q5 — Tooling (`rustc-codegen-js`, `golden`), SVG/TUI & UI Module Factorization (`17` Baselines Pruned)
 
 - **`rustc-codegen-js`, `golden`, and `progress-schema`**: promoted non-allocating `sourcemap::write_json_string` (`write!(out, "\\u{:04x}", ...)`) for reuse in `link/chunks/dynamic.rs`, unified CFG/body emitter dispatch & `if_`, rename walkers, and premultiplied BGRA/RGBA strided capture, eliminated unnecessary clones/dead branches, and split cliff files cleanly (`jsast/{build,fold}.rs`, `intrinsics/transmute/`, `link/{const_fold/eval,inline,lazy}/`, `lower/{cast,mem,place,transmute}/`, `place/`, `ptr/cast/`, `structurizer/src/emit/`, `progress-schema/src/model/` — all `<= 566L`, 0 gitignored `.rs` files).
