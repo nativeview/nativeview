@@ -17,6 +17,8 @@ pub mod pair;
 #[cfg(all(target_arch = "wasm32", feature = "multi-window"))]
 pub mod popup;
 #[cfg(target_arch = "wasm32")]
+pub(crate) mod pwa;
+#[cfg(target_arch = "wasm32")]
 pub(crate) mod registry;
 #[cfg(target_arch = "wasm32")]
 pub mod snapshot;

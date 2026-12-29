@@ -63,6 +63,7 @@
 pub mod direct_host;
 pub mod host_bridge;
 pub mod multi_surface;
+pub mod pwa;
 pub mod runtime_app;
 pub mod state_file;
 pub mod surface;
@@ -81,6 +82,13 @@ pub use host_bridge::{
 pub use multi_surface::{
     create_multi_surface, MultiSurface, ReactiveMultiSurfaceApp, ReactiveMultiSurfaceNvApp,
     SurfaceMountCtx, INITIAL_PROPS_PROP, SURFACE_KEY_PROP,
+};
+pub use pwa::{
+    can_prompt_install, install_pwa_prompt_listener, install_sw_controller_change_listener,
+    notify_install_state_change, notify_sw_controller_changed, prompt_install, pwa_install_state,
+    register_pwa_host_bridge, register_service_worker, request_sw_skip_waiting,
+    validate_pwa_sw_path, InstallPromptOutcome, PwaHostBridge, PwaInstallGuard, PwaInstallState,
+    PwaUrlError, SwControllerChangeGuard,
 };
 pub use runtime_app::ReactiveRuntimeApp;
 #[cfg(not(target_arch = "wasm32"))]

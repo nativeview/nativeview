@@ -155,6 +155,21 @@ pub use crash::{
     crash_report_from_panic_info, install_panic_reporter, record_crash, report_wasm_trap,
     CrashKind, CrashReport, CrashReporterGuard,
 };
+pub use nativeview_app::pwa;
+pub use nativeview_app::pwa::{
+    can_prompt_install, pwa_install_state, validate_pwa_sw_path, InstallPromptOutcome,
+    PwaInstallGuard, PwaInstallState, PwaUrlError, SwControllerChangeGuard,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use nativeview_app::pwa::{
+    install_pwa_prompt_listener, install_sw_controller_change_listener, prompt_install,
+    register_service_worker, request_sw_skip_waiting,
+};
+#[cfg(target_arch = "wasm32")]
+pub use wasm::pwa::{
+    ensure_browser_pwa_bridge, install_pwa_prompt_listener, install_sw_controller_change_listener,
+    prompt_install, register_service_worker, request_sw_skip_waiting,
+};
 #[cfg(target_arch = "wasm32")]
 pub use wasm::crash::{install_crash_reporter, BrowserCrashReporterGuard};
 #[cfg(target_arch = "wasm32")]
