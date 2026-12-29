@@ -45,6 +45,7 @@ pub(crate) use visit::*;
 const PREC_SEQ: u8 = 1;
 const PREC_ASSIGN: u8 = 2;
 const PREC_COND: u8 = 3;
+const PREC_NULLISH: u8 = 4;
 const PREC_OR: u8 = 5;
 const PREC_AND: u8 = 6;
 const PREC_BIT_OR: u8 = 7;
@@ -103,6 +104,7 @@ pub enum BinOp {
     Ge,
     And,
     Or,
+    Nullish,
     BitAnd,
     BitOr,
     BitXor,
@@ -128,6 +130,7 @@ impl BinOp {
             BinOp::Ge => ">=",
             BinOp::And => "&&",
             BinOp::Or => "||",
+            BinOp::Nullish => "??",
             BinOp::BitAnd => "&",
             BinOp::BitOr => "|",
             BinOp::BitXor => "^",
@@ -150,6 +153,7 @@ impl BinOp {
             BinOp::BitOr => PREC_BIT_OR,
             BinOp::And => PREC_AND,
             BinOp::Or => PREC_OR,
+            BinOp::Nullish => PREC_NULLISH,
         }
     }
 }

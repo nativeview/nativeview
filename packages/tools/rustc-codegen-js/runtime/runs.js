@@ -60,7 +60,7 @@ globalThis.__rt._run = (p, count, op) => {
     off /= p.sc;
     n /= p.sc;
   }
-  if (Array.isArray(p.buf) && off + n > p.buf.length) {
+  if ((Array.isArray(p.buf) || p.buf instanceof Uint8Array) && off + n > p.buf.length) {
     throw new Error(
       "rustc_codegen_js: `" + op + "` over " + n + " elements at " + off +
         " reaches past the end of a buffer of " + p.buf.length,
@@ -346,7 +346,7 @@ globalThis.__rt.write_bytes = (dst, byte, count, zero) => {
   const d = globalThis.__rt._run(dst, count, "write_bytes");
   const blk = globalThis.__rt._heap_block(d.buf);
   if (blk !== undefined) blk.fresh = false;
-  if (Array.isArray(d.buf)) {
+  if (Array.isArray(d.buf) || d.buf instanceof Uint8Array) {
     d.buf.fill(value, d.off, d.off + d.n);
     return;
   }
@@ -423,7 +423,7 @@ globalThis.__rt.array_ref = (p, n) => {
   }
   if (p.w === undefined) {
     const held = p.buf === undefined ? undefined : p.buf[p.off];
-    if (held === undefined || (Array.isArray(held) && held.length === n)) {
+    if (held === undefined || ((Array.isArray(held) || held instanceof Uint8Array) && held.length === n)) {
       return held;
     }
   }
@@ -443,7 +443,7 @@ globalThis.__rt._element_view = (buf, off, n) => {
   }
   // The buffer already is that array, which is the common case: a window over the
   // whole of what it was cast from.
-  if (Array.isArray(buf) && off === 0 && buf.length === n) return buf;
+  if ((Array.isArray(buf) || buf instanceof Uint8Array) && off === 0 && buf.length === n) return buf;
 
   let views = globalThis.__rt._views.get(buf);
   if (views === undefined) {

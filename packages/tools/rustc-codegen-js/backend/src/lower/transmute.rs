@@ -293,40 +293,48 @@ fn elide_dyn_fat_pair_transmute(
     if is_dyn(to_inner)
         && let Some((keys, _)) = word_pair(from_inner)
     {
-        let p = jsast::id("$p");
-        let r0 = match &keys {
-            Some(k) => jsast::member(p.clone(), k[0].clone()),
-            None => jsast::index(p.clone(), jsast::num(0)),
-        };
-        let r1 = match &keys {
-            Some(k) => jsast::member(p, k[1].clone()),
-            None => jsast::index(p, jsast::num(1)),
-        };
-        let body = jsast::object_of(vec![
-            ("ptr", jsast::rt_call("from_handle", vec![r0])),
-            ("meta", jsast::rt_call("from_handle", vec![r1])),
-        ]);
-        return Some(jsast::call(jsast::arrow(vec!["$p".to_owned()], body), vec![val.clone()]));
+        return Some(bind_val(cx, val.clone(), |p| {
+            let r0 = match &keys {
+                Some(k) => jsast::member(p.clone(), k[0].clone()),
+                None => jsast::index(p.clone(), jsast::num(0)),
+            };
+            let r1 = match &keys {
+                Some(k) => jsast::member(p, k[1].clone()),
+                None => jsast::index(p, jsast::num(1)),
+            };
+            jsast::object_of(vec![
+                ("ptr", jsast::rt_call("from_handle", vec![r0])),
+                ("meta", jsast::rt_call("from_handle", vec![r1])),
+            ])
+        }));
     }
     if is_dyn(from_inner)
         && let Some((keys, scalars)) = word_pair(to_inner)
     {
-        let p = jsast::id("$p");
-        let w0 = mask_scalar(
-            scalars[0],
-            jsast::rt_call("handle_of", vec![jsast::member(p.clone(), "ptr")]),
-        );
-        let w1 = mask_scalar(
-            scalars[1],
-            jsast::rt_call("handle_of", vec![jsast::member(p, "meta")]),
-        );
-        let body = match keys {
-            Some([k0, k1]) => jsast::object(vec![(k0, w0), (k1, w1)]),
-            None => jsast::array(vec![w0, w1]),
-        };
-        return Some(jsast::call(jsast::arrow(vec!["$p".to_owned()], body), vec![val.clone()]));
+        return Some(bind_val(cx, val.clone(), |p| {
+            let w0 = mask_scalar(
+                scalars[0],
+                jsast::rt_call("handle_of", vec![jsast::member(p.clone(), "ptr")]),
+            );
+            let w1 = mask_scalar(
+                scalars[1],
+                jsast::rt_call("handle_of", vec![jsast::member(p, "meta")]),
+            );
+            match keys {
+                Some([k0, k1]) => jsast::object(vec![(k0, w0), (k1, w1)]),
+                None => jsast::array(vec![w0, w1]),
+            }
+        }));
     }
     None
+}
+
+fn bind_val(cx: &LowerCx<'_>, value: Expr, build: impl FnOnce(Expr) -> Expr) -> Expr {
+    if matches!(value, Expr::Ident(_) | Expr::Num(_) | Expr::BigInt(_) | Expr::Bool(_)) {
+        return build(value);
+    }
+    let tmp = jsast::id(cx.fresh_temp_name());
+    jsast::seq(vec![jsast::assign(tmp.clone(), value), build(tmp)])
 }
 
 /// Elides `transmute::<uN, Option<NonZero<uN>>>(v)` (and similar single-niche scalar-to-enum
@@ -377,7 +385,6 @@ fn elide_niche_enum_transmute(
     if peel_scalar_kind(cx.types, sole_field.ty)? != peel_scalar_kind(cx.types, from_inner)? {
         return None;
     }
-    let bound = jsast::id("$n");
     let niche_lit = super::mem::int_lit(bits, *niche_value_start);
     let int_tags = crate::value::use_int_tags();
     let tk = crate::value::tag_key();
@@ -396,12 +403,14 @@ fn elide_niche_enum_transmute(
     } else {
         jsast::object_of(vec![(tk, empty_tag)])
     };
-    let filled_expr = jsast::object(vec![
-        (tk.to_owned(), payload_tag),
-        (sole_field.name.clone(), bound.clone()),
-    ]);
-    let decoded = jsast::cond(jsast::binary(BinOp::StrictEq, bound, niche_lit), empty_expr, filled_expr);
-    Some(jsast::call(jsast::arrow(vec!["$n".to_owned()], decoded), vec![val.clone()]))
+    let field_name = sole_field.name.clone();
+    Some(bind_val(cx, val.clone(), |bound| {
+        let filled_expr = jsast::object(vec![
+            (tk.to_owned(), payload_tag),
+            (field_name, bound.clone()),
+        ]);
+        jsast::cond(jsast::binary(BinOp::StrictEq, bound, niche_lit), empty_expr, filled_expr)
+    }))
 }
 
 fn elide_scalar_or_ptr_int_transmute(
@@ -467,6 +476,18 @@ fn elide_scalar_or_ptr_int_transmute(
         }
         (ScalarKind::Int { bits: 8, .. }, ScalarKind::Bool) => {
             Some(jsast::binary(BinOp::StrictNe, val.clone(), jsast::num(0)))
+        }
+        (ScalarKind::Float { bits: 32 }, ScalarKind::Int { bits: 32, signed }) => {
+            Some(jsast::rt_call(if signed { "f32_i32" } else { "f32_u32" }, vec![val.clone()]))
+        }
+        (ScalarKind::Int { bits: 32, .. }, ScalarKind::Float { bits: 32 }) => {
+            Some(jsast::rt_call("u32_f32", vec![val.clone()]))
+        }
+        (ScalarKind::Float { bits: 64 }, ScalarKind::Int { bits: 64, signed }) => {
+            Some(jsast::rt_call(if signed { "f64_i64" } else { "f64_u64" }, vec![val.clone()]))
+        }
+        (ScalarKind::Int { bits: 64, .. }, ScalarKind::Float { bits: 64 }) => {
+            Some(jsast::rt_call("u64_f64", vec![val.clone()]))
         }
         _ => None,
     }

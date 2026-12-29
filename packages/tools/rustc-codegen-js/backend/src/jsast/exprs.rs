@@ -85,10 +85,25 @@ impl Printer {
             }
             Expr::Binary(op, lhs, rhs) => {
                 let prec = op.prec();
-                self.expr(lhs, prec);
+                // JS forbids mixing `??` directly with `&&` or `||` without parentheses.
+                let lhs_min = if *op == BinOp::Nullish
+                    && matches!(&**lhs, Expr::Binary(BinOp::And | BinOp::Or, _, _))
+                {
+                    PREC_BIT_OR
+                } else {
+                    prec
+                };
+                let rhs_min = if *op == BinOp::Nullish
+                    && matches!(&**rhs, Expr::Binary(BinOp::And | BinOp::Or, _, _))
+                {
+                    PREC_BIT_OR
+                } else {
+                    prec + 1
+                };
+                self.expr(lhs, lhs_min);
                 self.spaced_around(op.symbol());
                 let start = self.out.len();
-                self.expr(rhs, prec + 1);
+                self.expr(rhs, rhs_min);
                 self.glue(start);
             }
             Expr::Assign(target, value) => {

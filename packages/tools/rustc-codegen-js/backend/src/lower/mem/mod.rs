@@ -136,7 +136,8 @@ pub(in crate::lower) fn load_linear_pooled(
         }
         TypeKind::Array { elem, len } if !byte_set.contains(ty) => {
             let stride = types.get(*elem).map_or(0, |i| i.size);
-            let a = jsast::id("$a");
+            let atomic = matches!(addr, Expr::Ident(_) | Expr::Num(_));
+            let a = if atomic { addr.clone() } else { jsast::id("$a") };
             let elems = (0..*len)
                 .map(|i| {
                     load_linear_pooled(
@@ -148,10 +149,12 @@ pub(in crate::lower) fn load_linear_pooled(
                     )
                 })
                 .collect();
-            jsast::call(jsast::arrow(vec!["$a".to_owned()], jsast::array(elems)), vec![addr])
+            let built = jsast::array(elems);
+            if atomic { built } else { jsast::call(jsast::arrow(vec!["$a".to_owned()], built), vec![addr]) }
         }
         TypeKind::Struct { fields, transparent_field: None, .. } if !byte_set.contains(ty) => {
-            let a = jsast::id("$a");
+            let atomic = matches!(addr, Expr::Ident(_) | Expr::Num(_));
+            let a = if atomic { addr.clone() } else { jsast::id("$a") };
             let entries = fields
                 .iter()
                 .filter(|f| !types.get(f.ty).is_some_and(|i| i.is_zst))
@@ -168,12 +171,14 @@ pub(in crate::lower) fn load_linear_pooled(
                     )
                 })
                 .collect();
-            jsast::call(jsast::arrow(vec!["$a".to_owned()], jsast::object(entries)), vec![addr])
+            let built = jsast::object(entries);
+            if atomic { built } else { jsast::call(jsast::arrow(vec!["$a".to_owned()], built), vec![addr]) }
         }
         TypeKind::Tuple { fields } | TypeKind::Closure { upvars: fields }
             if !byte_set.contains(ty) =>
         {
-            let a = jsast::id("$a");
+            let atomic = matches!(addr, Expr::Ident(_) | Expr::Num(_));
+            let a = if atomic { addr.clone() } else { jsast::id("$a") };
             let elems = fields
                 .iter()
                 .map(|f| {
@@ -186,7 +191,8 @@ pub(in crate::lower) fn load_linear_pooled(
                     )
                 })
                 .collect();
-            jsast::call(jsast::arrow(vec!["$a".to_owned()], jsast::array(elems)), vec![addr])
+            let built = jsast::array(elems);
+            if atomic { built } else { jsast::call(jsast::arrow(vec!["$a".to_owned()], built), vec![addr]) }
         }
         TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Tag { .. }, .. }
             if !byte_set.contains(ty) =>
@@ -477,18 +483,45 @@ pub(in crate::lower) fn store_scalar(scalar: ScalarKind, addr: Expr, value: Expr
         ScalarKind::Int { bits: 16, signed: true } => dv_set("setInt16", addr, value),
         ScalarKind::Int { bits: 32, signed: false } => dv_set("setUint32", addr, value),
         ScalarKind::Int { bits: 32, signed: true } => dv_set("setInt32", addr, value),
-        ScalarKind::Int { bits: 64, signed: false } => dv_set("setBigUint64", addr, value),
-        ScalarKind::Int { bits: 64, signed: true } => dv_set("setBigInt64", addr, value),
+        ScalarKind::Int { bits: 64, signed: false } => {
+            dv_set("setBigUint64", addr, bigint_or_zero(value))
+        }
+        ScalarKind::Int { bits: 64, signed: true } => {
+            dv_set("setBigInt64", addr, bigint_or_zero(value))
+        }
         ScalarKind::Int { bits: 128, .. } => {
+            let v = bigint_or_zero(value);
             let mask64 = jsast::bigint(u64::MAX);
-            let lo = jsast::binary(BinOp::BitAnd, value.clone(), mask64);
-            let hi = jsast::binary(BinOp::Shr, value, jsast::bigint(64u32));
-            jsast::expr_stmt(jsast::seq(vec![
-                dv_set_expr("setBigUint64", addr.clone(), lo),
-                dv_set_expr("setBigUint64", addr_offset(addr, 8), hi),
-            ]))
+            if matches!(v, Expr::Ident(_) | Expr::BigInt(_)) {
+                let lo = jsast::binary(BinOp::BitAnd, v.clone(), mask64);
+                let hi = jsast::binary(BinOp::Shr, v, jsast::bigint(64u32));
+                jsast::expr_stmt(jsast::seq(vec![
+                    dv_set_expr("setBigUint64", addr.clone(), lo),
+                    dv_set_expr("setBigUint64", addr_offset(addr, 8), hi),
+                ]))
+            } else {
+                let b = jsast::id("$b128");
+                let lo = jsast::binary(BinOp::BitAnd, b.clone(), mask64);
+                let hi = jsast::binary(BinOp::Shr, b, jsast::bigint(64u32));
+                Stmt::Block(vec![
+                    Stmt::Const("$b128".to_owned(), v),
+                    dv_set("setBigUint64", addr.clone(), lo),
+                    dv_set("setBigUint64", addr_offset(addr, 8), hi),
+                ])
+            }
         }
         ScalarKind::Int { .. } => dv_set("setUint32", addr, value),
+    }
+}
+
+/// Coerces an uninitialized `MaybeUninit<u64/i64/u128/i128>` (`undefined`) to `0n` before
+/// passing it to `DataView.setBig*64` or BigInt shifts, which otherwise throw a `TypeError`.
+fn bigint_or_zero(value: Expr) -> Expr {
+    match &value {
+        Expr::BigInt(_) => value,
+        Expr::Unary(jsast::UnOp::Neg, inner) if matches!(&**inner, Expr::BigInt(_)) => value,
+        Expr::Undefined => jsast::bigint(0u32),
+        _ => jsast::binary(BinOp::Nullish, value, jsast::bigint(0u32)),
     }
 }
 
@@ -571,4 +604,41 @@ fn slice_load_args(
         }
     }
     vec![addr, jsast::string("u8")]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render_stmt(stmt: Stmt) -> String {
+        jsast::program_to_string_styled(&[stmt], jsast::Style::Compact).trim().to_owned()
+    }
+
+    #[test]
+    fn bigint_store_uses_nullish_skips_neg_literals_and_binds_compound_128bit_once() {
+        let neg_lit = jsast::unary(jsast::UnOp::Neg, jsast::bigint(5u32));
+        let s_neg = render_stmt(store_scalar(
+            ScalarKind::Int { bits: 64, signed: true },
+            jsast::id("p"),
+            neg_lit,
+        ));
+        assert_eq!(s_neg, "__rt.DV.setBigInt64(p,-5n,!0);");
+
+        let or_expr = jsast::binary(BinOp::Or, jsast::id("a"), jsast::id("b"));
+        let s_or = render_stmt(store_scalar(
+            ScalarKind::Int { bits: 64, signed: false },
+            jsast::id("p"),
+            or_expr,
+        ));
+        assert_eq!(s_or, "__rt.DV.setBigUint64(p,(a||b)??0n,!0);");
+
+        let call_expr = jsast::call(jsast::id("f"), vec![]);
+        let s_128 = render_stmt(store_scalar(
+            ScalarKind::Int { bits: 128, signed: false },
+            jsast::id("p"),
+            call_expr,
+        ));
+        assert_eq!(s_128.matches("f()").count(), 1, "compound 128-bit evaluated twice: {s_128}");
+        assert!(s_128.contains("const $b128=f()??0n;"), "got: {s_128}");
+    }
 }

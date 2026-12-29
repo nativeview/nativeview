@@ -7,11 +7,10 @@ globalThis.__rt._decoder = new TextDecoder();
 // str_bytes(s): the UTF-8 bytes of a JavaScript string as `{ buf, off, len }`,
 // which is `str::as_bytes` and `str::as_ptr`.
 //
-// `buf` is a plain JavaScript array, not the `Uint8Array` the encoder returns,
-// because that is what every other `[u8]` in the emitted program is: a slice
-// built from a Rust array literal is a plain array, and the two have to be the
-// same kind of thing for `__rt.copy`, `__rt.overwrite` and a bare `p.buf[p.off]`
-// write to work on both.
+// `buf` is a `Uint8Array` directly from `TextEncoder.encode`, avoiding a
+// per-byte JS Array copy under `--jitless`. Every runtime helper (`copy`,
+// `overwrite`, `bytes_str`, `unwindow`, `to_linear`, etc.) accepts both plain
+// Arrays and `Uint8Array` byte buffers uniformly.
 //
 // A four entry memo ring keyed by the string returns the *same* record for a
 // repeated call, so `s.as_bytes().as_ptr() == s.as_bytes().as_ptr()` holds in
@@ -20,7 +19,7 @@ globalThis.__rt._decoder = new TextDecoder();
 // entries, so a fifth distinct string evicts the first, and two records over
 // equal bytes are as good as one everywhere but pointer identity — which
 // CONTRACT.md documents as not guaranteed across independent calls.
-globalThis.__rt.utf8 = (s) => Array.from(globalThis.__rt._encoder.encode(s));
+globalThis.__rt.utf8 = (s) => globalThis.__rt._encoder.encode(s);
 globalThis.__rt._strBytes = [];
 globalThis.__rt._strBytesNext = 0;
 globalThis.__rt.str_bytes = (s) => {
@@ -86,7 +85,9 @@ globalThis.__rt.bytes_str = (buf, off, len) => {
     if (ascii) {
       return String.fromCharCode.apply(
         null,
-        Array.prototype.slice.call(buf, off, off + len),
+        buf instanceof Uint8Array
+          ? buf.subarray(off, off + len)
+          : Array.prototype.slice.call(buf, off, off + len),
       );
     }
   }

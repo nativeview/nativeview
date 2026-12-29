@@ -208,7 +208,7 @@ globalThis.__rt.offset_from = (a, b, size = 1) => {
   }
   if (a.buf === b.buf) return a.off - b.off;
   const home = (p, other) => {
-    if (!globalThis.__rt._boxed.has(p.buf) || !Array.isArray(other.buf)) return -1;
+    if (!globalThis.__rt._boxed.has(p.buf) || !(Array.isArray(other.buf) || other.buf instanceof Uint8Array)) return -1;
     return other.buf.indexOf(p.buf[p.off]);
   };
   const inb = home(a, b);
@@ -311,7 +311,7 @@ globalThis.__rt.slice_slot = (s, idx, stride, kind) => {
 globalThis.__rt.read_u64 = (p) => {
   if (typeof p === "number") return globalThis.__rt.DV.getBigUint64(p >>> 0, true);
   if (p.buf === globalThis.__rt.U8) return globalThis.__rt.DV.getBigUint64(p.off >>> 0, true);
-  if (Array.isArray(p.buf)) {
+  if (globalThis.__rt._isBuf(p.buf)) {
     const blk = globalThis.__rt._heap_block(p.buf);
     if (blk !== undefined && blk.linear !== undefined) {
       return globalThis.__rt.DV.getBigUint64((blk.linear + p.off) >>> 0, true);
@@ -430,7 +430,7 @@ globalThis.__rt.lin_array_view = (p, count, kind, align) => {
         kind === "u16" || kind === "i16" ? 2 :
         kind === "u32" || kind === "i32" || kind === "f32" ? 4 :
         kind === "u64" || kind === "i64" || kind === "f64" ? 8 : 1;
-      if (Array.isArray(p.buf)) {
+      if (rt._isBuf(p.buf)) {
         const blk = rt._heap_block(p.buf);
         if (blk !== undefined && blk.linear !== undefined) {
           const es = blk.es > 1 ? blk.es : 1;
@@ -474,7 +474,7 @@ globalThis.__rt.tail_slice = (p, key, meta) => {
   const isSlot = p !== null && typeof p === "object" && p.buf !== undefined && p.off !== undefined;
   const rec = isSlot ? p.buf[p.off] : p;
   const field = rec[key];
-  if (Array.isArray(field)) return { buf: field, off: 0, len: meta };
+  if (Array.isArray(field) || field instanceof Uint8Array) return { buf: field, off: 0, len: meta };
   if (isSlot) return { buf: p.buf, off: (p.off | 0) + 1, len: meta };
   return { buf: field, off: 0, len: meta };
 };

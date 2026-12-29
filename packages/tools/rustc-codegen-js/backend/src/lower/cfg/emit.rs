@@ -129,6 +129,12 @@ impl IrEmitter<'_, '_> {
         then_: IrFlow,
         else_: IrFlow,
     ) -> Vec<Stmt> {
+        if let Scrut::Payload(ref s) = scrut
+            && let Expr::Bool(b) = s.value
+            && matches!(test, Test::IsTrue)
+        {
+            return if b { self.region(then_) } else { self.region(else_) };
+        }
         let then_ = self.region(then_);
         let else_ = self.region(else_);
         let inline = matches!(scrut, Scrut::Payload(_));

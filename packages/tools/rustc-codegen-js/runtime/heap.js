@@ -264,14 +264,15 @@ globalThis.__rt.dealloc = (p, size, align) => {
   if (block !== undefined) {
     globalThis.__rt._blocks.delete(buf);
     globalThis.__rt._freed.add(buf);
-    buf.length = 0;
+    if (Array.isArray(buf)) buf.length = 0;
     if (block.linear !== undefined) {
       globalThis.__rt.lin_dealloc(block.linear, size, align);
     }
     return;
   }
+  if (buf !== null && buf !== undefined && buf._strMemo) return;
   if (Array.isArray(buf) && !globalThis.__rt._freed.has(buf)) {
-    if (globalThis.__rt._dangling_of.has(buf) || buf._strMemo) return;
+    if (globalThis.__rt._dangling_of.has(buf)) return;
     globalThis.__rt._freed.add(buf);
     buf.length = 0;
     return;
@@ -323,7 +324,7 @@ globalThis.__rt.realloc = (p, size, align, new_size) => {
   }
   if (block.linear !== undefined) {
     globalThis.__rt._blocks.delete(buf);
-    buf.length = 0;
+    if (Array.isArray(buf)) buf.length = 0;
     return globalThis.__rt.lin_realloc(block.linear, size, align, new_size);
   }
   if (new_size % block.es !== 0) {
@@ -390,7 +391,7 @@ globalThis.__rt.vec_realloc = (p, old_cap, new_cap, elem_size, align) => {
   if (blk !== undefined) {
     if (blk.linear !== undefined) {
       globalThis.__rt._blocks.delete(p.buf);
-      p.buf.length = 0;
+      if (Array.isArray(p.buf)) p.buf.length = 0;
       return globalThis.__rt.lin_realloc(blk.linear, old_cap * elem_size, align, new_cap * elem_size);
     }
     blk.bytes = new_cap * elem_size;

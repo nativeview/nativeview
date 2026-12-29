@@ -77,6 +77,45 @@ pub(super) fn defer_heavy_bindings(
         return 0;
     }
 
+    // Transitively promote pure internal `Const`/`Static` wrappers (e.g. a `static` slice
+    // `{ buf: bytes$h0, off: 0, len: ... }` referencing a heavy decoded byte buffer) so the outer
+    // wrapper becomes lazy too instead of forcing its heavy dependency to run eagerly at load.
+    loop {
+        let mut promoted = Vec::new();
+        for name in reachable {
+            if candidates.contains_key(name) {
+                continue;
+            }
+            let Some(item) = table.get(name) else { continue };
+            if !matches!(item.kind, ItemKind::Const | ItemKind::Static)
+                || item.linkage.fixed_name.is_some()
+                || item.linkage.root
+                || item.linkage.exported
+                || properties.contains(name.as_str())
+                || assigned.contains(name.as_str())
+            {
+                continue;
+            }
+            if !item.refs.iter().any(|r| candidates.contains_key(r)) {
+                continue;
+            }
+            let Some(rhs) = extract_binding_rhs(item) else { continue };
+            if is_pure_non_nullish_wrapper(rhs) {
+                promoted.push((name.clone(), rhs.to_owned()));
+            }
+        }
+        if promoted.is_empty() {
+            break;
+        }
+        for (name, rhs) in promoted {
+            candidates.insert(name, rhs);
+        }
+    }
+
+    // Reject any candidates participating in a reference cycle so mutually recursive statics
+    // never turn into mutually recursive getters that overflow the call stack on first access.
+    prune_cyclic_candidates(table, &mut candidates);
+
     // Never defer a binding referenced directly by an eager (non-deferred) module-level binding
     // (`Const`, `Static`, or `Vtable`), because eager evaluation would run the getter immediately
     // at module load anyway. Iterate to fixpoint in case dropping one exposes another.
@@ -137,6 +176,56 @@ pub(super) fn defer_heavy_bindings(
     deferred_count
 }
 
+fn prune_cyclic_candidates(
+    table: &BTreeMap<JsName, LinkItem>,
+    candidates: &mut BTreeMap<JsName, String>,
+) {
+    // 0 = unvisited, 1 = visiting (on stack), 2 = acyclic.
+    let mut state: HashMap<JsName, u8> = HashMap::with_capacity(candidates.len());
+    let mut cyclic: HashSet<JsName> = HashSet::new();
+    let keys: Vec<JsName> = candidates.keys().cloned().collect();
+
+    fn dfs(
+        node: &JsName,
+        table: &BTreeMap<JsName, LinkItem>,
+        candidates: &BTreeMap<JsName, String>,
+        state: &mut HashMap<JsName, u8>,
+        cyclic: &mut HashSet<JsName>,
+    ) -> bool {
+        match state.get(node).copied().unwrap_or(0) {
+            1 => {
+                cyclic.insert(node.clone());
+                return true;
+            }
+            2 => return cyclic.contains(node),
+            _ => {}
+        }
+        state.insert(node.clone(), 1);
+        let mut reaches_cycle = false;
+        if let Some(item) = table.get(node) {
+            for r in &item.refs {
+                if candidates.contains_key(r) && dfs(r, table, candidates, state, cyclic) {
+                    reaches_cycle = true;
+                }
+            }
+        }
+        state.insert(node.clone(), 2);
+        if reaches_cycle {
+            cyclic.insert(node.clone());
+        }
+        reaches_cycle
+    }
+
+    for k in &keys {
+        if state.get(k).copied().unwrap_or(0) == 0 {
+            dfs(k, table, candidates, &mut state, &mut cyclic);
+        }
+    }
+    for c in cyclic {
+        candidates.remove(&c);
+    }
+}
+
 fn extract_binding_rhs(item: &LinkItem) -> Option<&str> {
     let code = item.code().trim();
     let rest = code
@@ -148,8 +237,8 @@ fn extract_binding_rhs(item: &LinkItem) -> Option<&str> {
     (!rhs.is_empty()).then_some(rhs)
 }
 
-fn is_heavy_pure_initializer(rhs: &str, uses: usize) -> bool {
-    let guaranteed_non_nullish = rhs.starts_with('[')
+fn is_guaranteed_non_nullish(rhs: &str) -> bool {
+    rhs.starts_with('[')
         || rhs.starts_with('{')
         || rhs.starts_with("Array(")
         || rhs.starts_with("new Uint8Array(")
@@ -157,15 +246,38 @@ fn is_heavy_pure_initializer(rhs: &str, uses: usize) -> bool {
         || rhs.starts_with("__rt.b64a(")
         || rhs.starts_with("__rt.b64(")
         || rhs.starts_with("__rt.slice(")
-        || rhs.starts_with("__rt.lin_static(");
-    if !guaranteed_non_nullish {
+        || rhs.starts_with("__rt.lin_static(")
+}
+
+fn is_pure_non_nullish_wrapper(rhs: &str) -> bool {
+    is_guaranteed_non_nullish(rhs) && !has_impure_call_or_assign(rhs)
+}
+
+fn has_large_typed_array_alloc(rhs: &str) -> bool {
+    let mut rest = rhs;
+    while let Some(pos) = rest.find("new Uint8Array(") {
+        let after = &rest[pos + "new Uint8Array(".len()..];
+        let digits_len = after.bytes().take_while(u8::is_ascii_digit).count();
+        if digits_len > 0
+            && after[..digits_len].parse::<usize>().is_ok_and(|n| n >= MIN_LITERAL_DEFER_BYTES)
+        {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
+fn is_heavy_pure_initializer(rhs: &str, uses: usize) -> bool {
+    if !is_guaranteed_non_nullish(rhs) {
         return false;
     }
 
     let has_heavy_decode = rhs.contains("__rt.utf8(")
         || rhs.contains("__rt.b64a(")
         || rhs.contains("__rt.b64(")
-        || rhs.contains(".fill(");
+        || rhs.contains(".fill(")
+        || has_large_typed_array_alloc(rhs);
     let is_large_literal =
         (rhs.starts_with('[') || rhs.starts_with('{'))
             && rhs.len() >= MIN_LITERAL_DEFER_BYTES
@@ -352,17 +464,61 @@ mod tests {
 
         let reachable: Vec<JsName> = table.keys().cloned().collect();
         let deferred = defer_heavy_bindings(&mut table, &reachable);
-        assert_eq!(deferred, 3);
+        // `EAGER_HOLDER$h5` is itself a pure internal wrapper around `EAGER_DEP$h4`, so both
+        // are transitively promoted to lazy getters instead of eagerly decoding `EAGER_DEP$h4`.
+        assert_eq!(deferred, 5);
         assert_eq!(table[&JsName::new("HELP$h0".into())].kind, ItemKind::Fn);
         assert!(table[&JsName::new("HELP$h0".into())].js.starts_with("function HELP$h0(){return HELP$h0._??="));
         assert!(table[&JsName::new("PAD$h1".into())].js.starts_with("function PAD$h1(){return PAD$h1._??="));
         assert!(table[&JsName::new("BIG$h2".into())].js.starts_with("function BIG$h2(){return BIG$h2._??="));
         assert_eq!(table[&JsName::new("SMALL$h3".into())].kind, ItemKind::Static);
-        assert_eq!(table[&JsName::new("EAGER_DEP$h4".into())].kind, ItemKind::Const);
+        assert_eq!(table[&JsName::new("EAGER_DEP$h4".into())].kind, ItemKind::Fn);
+        assert_eq!(table[&JsName::new("EAGER_HOLDER$h5".into())].kind, ItemKind::Fn);
         assert_eq!(
             table[&JsName::new("entry".into())].js,
-            "function entry(){return HELP$h0()[0].len+PAD$h1()[0]+BIG$h2()[1]+SMALL$h3[0]+EAGER_HOLDER$h5[0][0]}\n"
+            "function entry(){return HELP$h0()[0].len+PAD$h1()[0]+BIG$h2()[1]+SMALL$h3[0]+EAGER_HOLDER$h5()[0][0]}\n"
         );
+    }
+
+    #[test]
+    fn keeps_heavy_binding_eager_when_referenced_by_exported_static_or_vtable() {
+        let mut table = BTreeMap::new();
+        for item in [
+            make_item(
+                "BUF$h0",
+                ItemKind::Const,
+                "const BUF$h0=new Uint8Array(4096);\n",
+                &[],
+                Linkage::internal(),
+            ),
+            make_item(
+                "PUB_WRAP",
+                ItemKind::Static,
+                "let PUB_WRAP=[BUF$h0];\n",
+                &["BUF$h0"],
+                Linkage::exported("PUB_WRAP".into()),
+            ),
+            make_item(
+                "LAZY_U8$h1",
+                ItemKind::Static,
+                "let LAZY_U8$h1=new Uint8Array(65536);\n",
+                &[],
+                Linkage::internal(),
+            ),
+            make_item(
+                "entry",
+                ItemKind::Fn,
+                "function entry(){return PUB_WRAP[0][0]+LAZY_U8$h1[0]}\n",
+                &["PUB_WRAP", "LAZY_U8$h1"],
+                Linkage::exported("entry".into()),
+            ),
+        ] {
+            table.insert(item.name.clone(), item);
+        }
+        let reachable: Vec<JsName> = table.keys().cloned().collect();
+        assert_eq!(defer_heavy_bindings(&mut table, &reachable), 1);
+        assert_eq!(table[&JsName::new("BUF$h0".into())].kind, ItemKind::Const);
+        assert_eq!(table[&JsName::new("LAZY_U8$h1".into())].kind, ItemKind::Fn);
     }
 
     #[test]
@@ -427,5 +583,39 @@ mod tests {
         }
         let reachable: Vec<JsName> = table.keys().cloned().collect();
         assert_eq!(defer_heavy_bindings(&mut table, &reachable), 0);
+    }
+
+    #[test]
+    fn skips_mutually_cyclic_heavy_bindings() {
+        let mut table = BTreeMap::new();
+        for item in [
+            make_item(
+                "CYC_A$h0",
+                ItemKind::Static,
+                "let CYC_A$h0=[CYC_B$h1,new Uint8Array(512)];\n",
+                &["CYC_B$h1"],
+                Linkage::internal(),
+            ),
+            make_item(
+                "CYC_B$h1",
+                ItemKind::Static,
+                "let CYC_B$h1=[CYC_A$h0];\n",
+                &["CYC_A$h0"],
+                Linkage::internal(),
+            ),
+            make_item(
+                "entry",
+                ItemKind::Fn,
+                "function entry(){return CYC_A$h0[1][0]+CYC_B$h1[0][1][0]}\n",
+                &["CYC_A$h0", "CYC_B$h1"],
+                Linkage::exported("entry".into()),
+            ),
+        ] {
+            table.insert(item.name.clone(), item);
+        }
+        let reachable: Vec<JsName> = table.keys().cloned().collect();
+        assert_eq!(defer_heavy_bindings(&mut table, &reachable), 0);
+        assert_eq!(table[&JsName::new("CYC_A$h0".into())].kind, ItemKind::Static);
+        assert_eq!(table[&JsName::new("CYC_B$h1".into())].kind, ItemKind::Static);
     }
 }

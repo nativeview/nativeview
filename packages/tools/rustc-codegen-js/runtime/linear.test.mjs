@@ -248,11 +248,63 @@ test("subslice, lin_obj_get/set across lin_copy, lin_compare_bytes on slots, fro
   rt.lin_dealloc(p, 16, 4);
   rt.lin_dealloc(q, 16, 4);
 
-  // b64, b64a, bitreverse, copysign helpers.
+  // b64, b64a, bitreverse, copysign, float bit_cast, and Uint8Array helpers.
   assert.deepEqual([...rt.b64("SGVsbG8=")], [72, 101, 108, 108, 111]);
   const arrB64 = rt.b64a("SGVsbG8=");
   assert.ok(Array.isArray(arrB64));
   assert.deepEqual(arrB64, [72, 101, 108, 108, 111]);
+  const u8Utf8 = rt.utf8("hello");
+  assert.ok(u8Utf8 instanceof Uint8Array);
+  assert.deepEqual([...u8Utf8], [104, 101, 108, 108, 111]);
+  const u8Copy = rt.shallow_copy(u8Utf8);
+  assert.ok(u8Copy instanceof Uint8Array && u8Copy !== u8Utf8);
+  rt.overwrite(u8Copy, new Uint8Array([1, 2, 3, 4, 5]));
+  assert.deepEqual([...u8Copy], [1, 2, 3, 4, 5]);
+  assert.deepEqual([...u8Utf8], [104, 101, 108, 108, 111]);
+  assert.equal(rt.f32_u32(1.0), 0x3f800000);
+  assert.equal(rt.f32_i32(-0.0), -0x80000000);
+  assert.ok(Object.is(rt.u32_f32(0x80000000), -0.0));
+  assert.equal(rt.f64_u64(1.0), 0x3ff0000000000000n);
+  assert.equal(rt.f64_i64(-0.0), -0x8000000000000000n);
+  assert.ok(Object.is(rt.u64_f64(0x8000000000000000n), -0.0));
+  assert.ok(Number.isNaN(rt.u64_f64(-1n)));
+  assert.equal(rt.u64_f64(undefined), 0);
+
+  // P0 #1: Promoted Uint8Array buffers must reflect linear mutations across linCopy,
+  // fromHandle, read_u64, and lin_array_view.
+  const u8Src = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+  const u8Slot = { buf: u8Src, off: 0 };
+  const hBefore = rt.handle_of(u8Slot);
+  const linAddr = rt.to_linear(u8Slot, 8);
+  rt.DV.setBigUint64(linAddr, 0x0807060504030201n, true);
+  assert.equal(rt.from_handle(hBefore), linAddr);
+  assert.equal(rt.read_u64(u8Slot), 0x0807060504030201n);
+  assert.equal(rt.lin_array_view(u8Slot, 8, "u8", 8), linAddr);
+  const copyDst = rt.lin_alloc(8, 8);
+  rt.lin_copy(copyDst, u8Slot, 8);
+  assert.equal(rt.DV.getBigUint64(copyDst, true), 0x0807060504030201n);
+  rt.lin_dealloc(copyDst, 8, 8);
+
+  // P1 #3: unscale must not misclassify a boxed Uint8Array as a struct object.
+  const boxedU8 = { buf: [new Uint8Array(8)], off: 0, sc: 8 };
+  assert.throws(() => rt.unscale(boxedU8, 4, null), /byte view of 8-byte elements/);
+  const fieldU8 = { buf: new Uint8Array(8), off: "0", sc: 4, bo: 0 };
+  assert.throws(() => rt.unscale(fieldU8, 8, null), /byte view of 4-byte elements/);
+
+  // P1 #4: Reloading core.js in the same plain-script global scope must not throw SyntaxError.
+  const reloadCtx = {
+    console, TextEncoder, TextDecoder, ArrayBuffer, DataView,
+    Uint8Array, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array,
+    Float32Array, Float64Array, BigInt64Array, BigUint64Array,
+    Map, Set, WeakMap, WeakSet, Proxy, Reflect, BigInt, Number, Math, Object, Array, String, Error,
+    atob,
+  };
+  reloadCtx.globalThis = reloadCtx;
+  vm.createContext(reloadCtx);
+  const coreSrc = fs.readFileSync(path.join(dir, "core.js"), "utf8");
+  vm.runInContext(coreSrc, reloadCtx);
+  vm.runInContext(coreSrc, reloadCtx);
+  assert.equal(reloadCtx.__rt.f32_u32(1.0), 0x3f800000);
   assert.equal(rt.bitreverse(0b10110000, 8), 0b00001101);
   assert.equal(rt.bitreverse(0x80000001, 32), 0x80000001);
   assert.equal(rt.bitreverse(1n, 64), 1n << 63n);

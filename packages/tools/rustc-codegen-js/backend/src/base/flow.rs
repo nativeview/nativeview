@@ -227,6 +227,12 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     .find(|(value, _)| *value == wanted)
                     .map_or(targets.otherwise(), |(_, target)| target)
             };
+            if let Expr::Bool(b) = on.value {
+                return match blocks.id(target_for(u128::from(b))) {
+                    Some(target) => Term::Goto(target),
+                    None => Term::Throw,
+                };
+            }
             return match (blocks.id(target_for(1)), blocks.id(target_for(0))) {
                 (Some(then_), Some(else_)) => Term::Cond { on, then_, else_ },
                 _ => Term::Throw,

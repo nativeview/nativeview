@@ -127,7 +127,7 @@ fn closure_once_wrapper_preserves_ident_refs_and_compact_parens() {
 }
 
 #[test]
-fn decode_const_bytes_uses_b64a_for_large_u8_arrays() {
+fn decode_const_bytes_uses_b64_for_large_u8_arrays() {
     let mut types = TypeTable::default();
     let u8_ty = TypeId(1);
     let big_arr = TypeId(2);
@@ -169,7 +169,7 @@ fn decode_const_bytes_uses_b64a_for_large_u8_arrays() {
     let data: Vec<u8> = (0u8..70).collect();
     let big = decode_const_bytes(&types, big_arr, &data, &[], 0).expect("big");
     let big_js = render(&[jsast::expr_stmt(big)]);
-    assert!(big_js.starts_with("__rt.b64a(\""), "got: {big_js}");
+    assert!(big_js.starts_with("__rt.b64(\""), "got: {big_js}");
 
     let small = decode_const_bytes(&types, small_arr, &data, &[], 0).expect("small");
     assert_eq!(render(&[jsast::expr_stmt(small)]), "[0,1,2,3];");

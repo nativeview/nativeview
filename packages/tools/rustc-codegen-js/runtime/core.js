@@ -31,6 +31,8 @@ globalThis.__rt = {
   u: () => {
     throw new Error("unreachable");
   },
+  // Shared check for plain JS arrays and static/UTF-8 `Uint8Array` byte buffers.
+  _isBuf: (v) => Array.isArray(v) || v instanceof Uint8Array,
 };
 
 // ---------------------------------------------------------------------------
@@ -99,6 +101,9 @@ globalThis.__rt.overwrite = (target, value) => {
   }
   if (Array.isArray(target)) {
     target.length = 0;
+  } else if (ArrayBuffer.isView(target)) {
+    target.set(value);
+    return target;
   } else {
     for (const key of Object.keys(target)) delete target[key];
   }
@@ -108,7 +113,7 @@ globalThis.__rt.overwrite = (target, value) => {
 // Shallow-copies a JS aggregate read by value through a reference so a
 // subsequent `__rt.overwrite` on the referent does not clobber the read value.
 globalThis.__rt.shallow_copy = (v) => {
-  if (Array.isArray(v)) return v.slice();
+  if (Array.isArray(v) || ArrayBuffer.isView(v)) return v.slice();
   if (v !== null && typeof v === "object") return Object.assign({}, v);
   return v;
 };
@@ -178,6 +183,17 @@ globalThis.__rt.copysign = (x, y) => {
   return y < 0 || Object.is(y, -0) ? -a : a;
 };
 
+(() => {
+  const dv = new DataView(new ArrayBuffer(8));
+  const rt = globalThis.__rt;
+  rt.f32_u32 = (x) => (dv.setFloat32(0, x, true), dv.getUint32(0, true));
+  rt.f32_i32 = (x) => (dv.setFloat32(0, x, true), dv.getInt32(0, true));
+  rt.u32_f32 = (x) => (dv.setUint32(0, x, true), dv.getFloat32(0, true));
+  rt.f64_u64 = (x) => (dv.setFloat64(0, x, true), dv.getBigUint64(0, true));
+  rt.f64_i64 = (x) => (dv.setFloat64(0, x, true), dv.getBigInt64(0, true));
+  rt.u64_f64 = (x) => (dv.setBigUint64(0, x === undefined ? 0n : x, true), dv.getFloat64(0, true));
+})();
+
 globalThis.__rt.b64 = (s) => {
   if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(s);
   const bin = atob(s);
@@ -186,7 +202,13 @@ globalThis.__rt.b64 = (s) => {
   return out;
 };
 
-globalThis.__rt.b64a = (s) => Array.from(globalThis.__rt.b64(s));
+globalThis.__rt.b64a = (s) => {
+  const u = globalThis.__rt.b64(s);
+  const n = u.length;
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) out[i] = u[i];
+  return out;
+};
 
 // Standard C libm externs (`std::f32` / `std::f64` transcendental methods).
 (() => {

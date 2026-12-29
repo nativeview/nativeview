@@ -96,10 +96,10 @@ pub(super) fn transmute_scalar<'tcx>(
         (ReprClass::Char, ReprClass::Int(to)) => mask(to.repr, to.signed, to.bits, value),
         (ReprClass::Int(_), ReprClass::Char) => value,
         (ReprClass::Float(from_bits), ReprClass::Int(to)) if from_bits == to.bits => {
-            bit_cast(float_array(from_bits), int_array(to), value)
+            bit_cast_float_to_int(from_bits, to.signed, value)
         }
         (ReprClass::Int(from), ReprClass::Float(to_bits)) if from.bits == to_bits => {
-            bit_cast(int_array(from), float_array(to_bits), value)
+            bit_cast_int_to_float(to_bits, value)
         }
         // Two pointers: the same question `CastKind::PtrToPtr` asks, and the same answer, so it
         // is the same function — `ptr::cast_pointer` owns the whole matrix. A fn pointer has no
@@ -138,13 +138,13 @@ pub(super) fn transmute_scalar<'tcx>(
             if matches!(to.bits, 16 | 32 | 64 | 128)
                 && byte_array_len(tcx, inner_from) == Some(u64::from(to.bits / 8)) =>
         {
-            bytes_to_int(to, value)
+            bytes_to_int(fx, to, value)
         }
         (ReprClass::Int(from), ReprClass::Other)
             if matches!(from.bits, 16 | 32 | 64 | 128)
                 && byte_array_len(tcx, inner_to) == Some(u64::from(from.bits / 8)) =>
         {
-            int_to_bytes(from, value)
+            int_to_bytes(fx, from, value)
         }
         // `[u8; 4]` <-> `f32` and `[u8; 8]` <-> `f64`, little endian (`f32::from_le_bytes`,
         // `f32::to_le_bytes`, etc.).
@@ -157,7 +157,7 @@ pub(super) fn transmute_scalar<'tcx>(
                 signed: false,
                 bits,
             };
-            bit_cast(int_array(int), float_array(bits), bytes_to_int(int, value))
+            bit_cast_int_to_float(bits, bytes_to_int(fx, int, value))
         }
         (ReprClass::Float(bits), ReprClass::Other)
             if matches!(bits, 32 | 64)
@@ -168,7 +168,7 @@ pub(super) fn transmute_scalar<'tcx>(
                 signed: false,
                 bits,
             };
-            int_to_bytes(int, bit_cast(float_array(bits), int_array(int), value))
+            int_to_bytes(fx, int, bit_cast_float_to_int(bits, false, value))
         }
         // `core::any::TypeId` <-> `u128`/`i128`: `TypeId` wraps `data: [*const (); 4]` (four
         // little-endian `u32` words on `wasm32`), which `unwrap_wrappers` / `target_wrappers`
@@ -176,12 +176,12 @@ pub(super) fn transmute_scalar<'tcx>(
         (ReprClass::Other, ReprClass::Int(to))
             if to.bits == 128 && is_type_id(tcx, value::peel_transparent(tcx, from_ty)) =>
         {
-            type_id_words_to_u128(to, value)
+            type_id_words_to_u128(fx, to, value)
         }
         (ReprClass::Int(from), ReprClass::Other)
             if from.bits == 128 && is_type_id(tcx, value::peel_transparent(tcx, to_ty)) =>
         {
-            u128_to_type_id_words(value)
+            u128_to_type_id_words(fx, value)
         }
         // A **fieldless enum with an integer `repr`** and the integer of its own width. Such a
         // value *is* its discriminant, in this model as on a real machine (`value::EnumRepr`), so
@@ -258,47 +258,58 @@ pub(crate) fn is_type_id<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
     )
 }
 
-/// Packs a `TypeId`'s 4 little-endian 32-bit words (`[*const (); 4]`) into a 128-bit `BigInt`.
-fn type_id_words_to_u128(to: Int, value: Expr) -> Expr {
-    let words = jsast::id(BYTES_PARAM);
-    let word = |index: u32| {
-        let w = jsast::binary(
-            JsBinOp::UShr,
-            jsast::index(words.clone(), jsast::num(index)),
-            jsast::num(0),
-        );
-        jsast::call(jsast::id("BigInt"), vec![w])
-    };
-    let mut combined = word(0);
-    for index in 1..4 {
-        let shifted = jsast::binary(JsBinOp::Shl, word(index), jsast::bigint(index * 32));
-        combined = jsast::binary(JsBinOp::BitOr, combined, shifted);
+/// Binds `value` once without allocating a closure: reuses cheap atomic expressions directly
+/// and hoists compound expressions into a function temporary comma sequence.
+fn bind_once<'tcx>(fx: &FnCx<'_, 'tcx>, value: Expr, build: impl FnOnce(Expr) -> Expr) -> Expr {
+    if matches!(value, Expr::Ident(_) | Expr::Num(_) | Expr::BigInt(_) | Expr::Bool(_)) {
+        return build(value);
     }
-    let combined = mask(to.repr, to.signed, to.bits, combined);
-    jsast::call(jsast::arrow(vec![BYTES_PARAM.to_string()], combined), vec![value])
+    let tmp = jsast::id(fx.temp_name());
+    jsast::seq(vec![jsast::assign(tmp.clone(), value), build(tmp)])
+}
+
+/// Packs a `TypeId`'s 4 little-endian 32-bit words (`[*const (); 4]`) into a 128-bit `BigInt`.
+fn type_id_words_to_u128<'tcx>(fx: &FnCx<'_, 'tcx>, to: Int, value: Expr) -> Expr {
+    bind_once(fx, value, |words| {
+        let word = |index: u32| {
+            let w = jsast::binary(
+                JsBinOp::UShr,
+                jsast::index(words.clone(), jsast::num(index)),
+                jsast::num(0),
+            );
+            jsast::call(jsast::id("BigInt"), vec![w])
+        };
+        let mut combined = word(0);
+        for index in 1..4 {
+            let shifted = jsast::binary(JsBinOp::Shl, word(index), jsast::bigint(index * 32));
+            combined = jsast::binary(JsBinOp::BitOr, combined, shifted);
+        }
+        mask(to.repr, to.signed, to.bits, combined)
+    })
 }
 
 /// Unpacks a 128-bit `BigInt` into a `TypeId`'s 4 little-endian 32-bit words (`[*const (); 4]`).
-fn u128_to_type_id_words(value: Expr) -> Expr {
-    let bound = jsast::id(BYTES_PARAM);
-    let mask32 = jsast::bigint(0xffff_ffffu32);
-    let words = (0..4u32)
-        .map(|index| {
-            let shifted = if index == 0 {
-                bound.clone()
-            } else {
-                jsast::binary(JsBinOp::Shr, bound.clone(), jsast::bigint(index * 32))
-            };
-            jsast::call(
-                jsast::id("Number"),
-                vec![jsast::binary(JsBinOp::BitAnd, shifted, mask32.clone())],
-            )
-        })
-        .collect();
-    jsast::call(jsast::arrow(vec![BYTES_PARAM.to_string()], jsast::array(words)), vec![value])
+fn u128_to_type_id_words<'tcx>(fx: &FnCx<'_, 'tcx>, value: Expr) -> Expr {
+    bind_once(fx, value, |bound| {
+        let mask32 = jsast::bigint(0xffff_ffffu32);
+        let words = (0..4u32)
+            .map(|index| {
+                let shifted = if index == 0 {
+                    bound.clone()
+                } else {
+                    jsast::binary(JsBinOp::Shr, bound.clone(), jsast::bigint(index * 32))
+                };
+                jsast::call(
+                    jsast::id("Number"),
+                    vec![jsast::binary(JsBinOp::BitAnd, shifted, mask32.clone())],
+                )
+            })
+            .collect();
+        jsast::array(words)
+    })
 }
 
-/// The parameter the byte conversions bind their operand to, so that it is evaluated once.
+/// The parameter name used by `transmute_fat` helpers.
 pub(super) const BYTES_PARAM: &str = "$b";
 
 /// The length of `ty` if it is an array of bytes, and `None` otherwise.
@@ -321,21 +332,21 @@ pub(super) fn byte_array_len<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<u6
 /// throw the top four bytes away, so each byte is widened first and the shifts are `BigInt` ones.
 /// That is what `str::parse::<f64>()` reaches: `dec2flt` reads its digits eight at a time through
 /// `ByteSlice::read_u64`, which is exactly this transmute.
-pub(super) fn bytes_to_int(int: Int, value: Expr) -> Expr {
-    let bytes = jsast::id(BYTES_PARAM);
-    let big = int.repr == crate::value::IntRepr::BigInt;
-    let byte = |index: u32| {
-        let read = jsast::index(bytes.clone(), jsast::num(index));
-        if big { jsast::call(jsast::id("BigInt"), vec![read]) } else { read }
-    };
-    let shift = |amount: u32| if big { jsast::bigint(amount) } else { jsast::num(amount) };
-    let mut combined = byte(0);
-    for index in 1..int.bits / 8 {
-        let shifted = jsast::binary(JsBinOp::Shl, byte(index), shift(index * 8));
-        combined = jsast::binary(JsBinOp::BitOr, combined, shifted);
-    }
-    let combined = mask(int.repr, int.signed, int.bits, combined);
-    jsast::call(jsast::arrow(vec![BYTES_PARAM.to_string()], combined), vec![value])
+pub(super) fn bytes_to_int<'tcx>(fx: &FnCx<'_, 'tcx>, int: Int, value: Expr) -> Expr {
+    bind_once(fx, value, |bytes| {
+        let big = int.repr == crate::value::IntRepr::BigInt;
+        let byte = |index: u32| {
+            let read = jsast::index(bytes.clone(), jsast::num(index));
+            if big { jsast::call(jsast::id("BigInt"), vec![read]) } else { read }
+        };
+        let shift = |amount: u32| if big { jsast::bigint(amount) } else { jsast::num(amount) };
+        let mut combined = byte(0);
+        for index in 1..int.bits / 8 {
+            let shifted = jsast::binary(JsBinOp::Shl, byte(index), shift(index * 8));
+            combined = jsast::binary(JsBinOp::BitOr, combined, shifted);
+        }
+        mask(int.repr, int.signed, int.bits, combined)
+    })
 }
 
 /// The other direction: the `N` bytes of an integer, least significant first.
@@ -347,28 +358,26 @@ pub(super) fn bytes_to_int(int: Int, value: Expr) -> Expr {
 /// is the same answer, because a `BigInt` behaves as an infinitely sign extended two's complement
 /// number and `& 255n` reads the byte out of it either way. Each byte then comes back through
 /// `Number`, because the elements of a `[u8; N]` are JavaScript numbers.
-pub(super) fn int_to_bytes(int: Int, value: Expr) -> Expr {
-    let bound = jsast::id(BYTES_PARAM);
-    let big = int.repr == crate::value::IntRepr::BigInt;
-    let bytes = (0..int.bits / 8)
-        .map(|index| {
-            let shifted = if index == 0 {
-                bound.clone()
-            } else if big {
-                jsast::binary(JsBinOp::Shr, bound.clone(), jsast::bigint(index * 8))
-            } else {
-                jsast::binary(JsBinOp::UShr, bound.clone(), jsast::num(index * 8))
-            };
-            let mask = if big { jsast::bigint(255u32) } else { jsast::num(255) };
-            let byte = jsast::binary(JsBinOp::BitAnd, shifted, mask);
-            if big { jsast::call(jsast::id("Number"), vec![byte]) } else { byte }
-        })
-        .collect();
-    jsast::call(jsast::arrow(vec![BYTES_PARAM.to_string()], jsast::array(bytes)), vec![value])
+pub(super) fn int_to_bytes<'tcx>(fx: &FnCx<'_, 'tcx>, int: Int, value: Expr) -> Expr {
+    bind_once(fx, value, |bound| {
+        let big = int.repr == crate::value::IntRepr::BigInt;
+        let bytes = (0..int.bits / 8)
+            .map(|index| {
+                let shifted = if index == 0 {
+                    bound.clone()
+                } else if big {
+                    jsast::binary(JsBinOp::Shr, bound.clone(), jsast::bigint(index * 8))
+                } else {
+                    jsast::binary(JsBinOp::UShr, bound.clone(), jsast::num(index * 8))
+                };
+                let mask = if big { jsast::bigint(255u32) } else { jsast::num(255) };
+                let byte = jsast::binary(JsBinOp::BitAnd, shifted, mask);
+                if big { jsast::call(jsast::id("Number"), vec![byte]) } else { byte }
+            })
+            .collect();
+        jsast::array(bytes)
+    })
 }
-
-/// The parameter the niche decode binds the incoming scalar to.
-pub(super) const NICHE_PARAM: &str = "$n";
 
 /// A `transmute` from an integer into a niche encoded two variant enum, decoded at run time.
 ///
@@ -438,21 +447,29 @@ pub(super) fn niche_from_scalar<'tcx>(
     // The niche is the one value that is not a payload. With a single niche variant the tag *is*
     // `niche_start`, so the test is an equality rather than the range check the general encoding
     // would need.
-    let bound = jsast::id(NICHE_PARAM);
     let niche = int.literal(i128::try_from(*niche_start).ok()?);
     let empty_value = value::enum_value(tcx, to_ty, empty_index, Vec::new())?;
-    let filled = value::enum_value(
-        tcx,
-        to_ty,
-        *untagged_variant,
-        vec![(
-            Namer::field_name(payload, field_index),
-            codegen_transmute(fx, from_ty, field_ty, bound.clone()),
-        )],
-    )?;
-    let decoded =
-        jsast::cond(jsast::binary(JsBinOp::StrictEq, bound, niche), empty_value, filled);
-    Some(jsast::call(jsast::arrow(vec![NICHE_PARAM.to_string()], decoded), vec![value]))
+    let field_name = Namer::field_name(payload, field_index);
+    let build_filled = |bound: Expr| {
+        value::enum_value(
+            tcx,
+            to_ty,
+            *untagged_variant,
+            vec![(field_name.clone(), codegen_transmute(fx, from_ty, field_ty, bound))],
+        )
+    };
+    if matches!(value, Expr::Ident(_) | Expr::Num(_) | Expr::BigInt(_) | Expr::Bool(_)) {
+        let filled = build_filled(value.clone())?;
+        return Some(jsast::cond(
+            jsast::binary(JsBinOp::StrictEq, value, niche),
+            empty_value,
+            filled,
+        ));
+    }
+    let tmp = jsast::id(fx.temp_name());
+    let filled = build_filled(tmp.clone())?;
+    let decoded = jsast::cond(jsast::binary(JsBinOp::StrictEq, tmp.clone(), niche), empty_value, filled);
+    Some(jsast::seq(vec![jsast::assign(tmp, value), decoded]))
 }
 
 /// How a value is represented, at the granularity a transmute cares about.
@@ -496,31 +513,23 @@ impl ReprClass {
     }
 }
 
-/// The typed array constructor holding a float of this width.
-pub(super) fn float_array(bits: u32) -> &'static str {
-    if bits == 32 { "Float32Array" } else { "Float64Array" }
+/// Reinterprets a float's IEEE-754 bit pattern as a same-width integer via the runtime's
+/// shared scratch `DataView` (zero per-call typed-array/buffer allocation).
+pub(super) fn bit_cast_float_to_int(bits: u32, signed: bool, value: Expr) -> Expr {
+    let helper = match (bits, signed) {
+        (32, false) => "f32_u32",
+        (32, true) => "f32_i32",
+        (_, false) => "f64_u64",
+        (_, true) => "f64_i64",
+    };
+    jsast::rt_call(helper, vec![value])
 }
 
-/// The typed array constructor holding an integer of this width and signedness.
-pub(super) fn int_array(int: Int) -> &'static str {
-    match (int.signed, int.bits) {
-        (true, 32) => "Int32Array",
-        (false, 32) => "Uint32Array",
-        (true, _) => "BigInt64Array",
-        (false, _) => "BigUint64Array",
-    }
-}
-
-/// `new To(new From([value]).buffer)[0]`: the bits of `value`, read back as another type.
-///
-/// One scratch buffer per call is wasteful, and deliberately so for now — a shared buffer would
-/// have to live in `runtime/shim.js`, which several workstreams append to at once. The obvious
-/// follow up is a pair of `__rt.f32_bits`/`__rt.bits_f32` helpers over one module level
-/// `DataView`.
-pub(super) fn bit_cast(from: &str, to: &str, value: Expr) -> Expr {
-    let source = jsast::new(jsast::id(from), vec![jsast::array(vec![value])]);
-    let view = jsast::new(jsast::id(to), vec![jsast::member(source, "buffer")]);
-    jsast::index(view, jsast::num(0))
+/// Reinterprets a 32/64-bit integer's bit pattern as an IEEE-754 float via the runtime's
+/// shared scratch `DataView` (zero per-call typed-array/buffer allocation).
+pub(super) fn bit_cast_int_to_float(bits: u32, value: Expr) -> Expr {
+    let helper = if bits == 32 { "u32_f32" } else { "u64_f64" };
+    jsast::rt_call(helper, vec![value])
 }
 
 /// Strips every single-non-ZST-field wrapper off a value.

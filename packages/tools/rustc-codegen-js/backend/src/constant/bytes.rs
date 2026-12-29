@@ -1,6 +1,6 @@
 //! Compact byte constants for both the original object lowering and hybrid relowering.
-//! Every expression produces a fresh, writable, ordinary Array. Sharing a memoized
-//! str_bytes buffer here would alias otherwise independent mutable statics.
+//! Every expression produces a fresh, writable `Uint8Array` so static initialization avoids
+//! per-element JS Array copies under `--jitless` and never aliases across independent statics.
 
 use base64::Engine as _;
 use rustc_abi::Size;
@@ -38,12 +38,11 @@ pub(crate) fn encode(bytes: &[u8], literal: impl FnOnce(String) -> Expr) -> Expr
     if let Some(&first) = bytes.first()
         && bytes.iter().all(|&b| b == first)
     {
-        let size = jsast::num(bytes.len() as f64);
-        let array = jsast::call(jsast::id("Array"), vec![size]);
-        return jsast::call(
-            jsast::member(array, "fill"),
-            vec![jsast::num(f64::from(first))],
-        );
+        let buf = jsast::new(jsast::id("Uint8Array"), vec![jsast::num(bytes.len() as f64)]);
+        if first == 0 {
+            return buf;
+        }
+        return jsast::call(jsast::member(buf, "fill"), vec![jsast::num(f64::from(first))]);
     }
     // Compare the escaped JS literal, not the input length. A block of control bytes
     // can be valid UTF-8 but would cost up to four source bytes per byte.
@@ -55,7 +54,7 @@ pub(crate) fn encode(bytes: &[u8], literal: impl FnOnce(String) -> Expr) -> Expr
         }
     }
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    jsast::rt_call("b64a", vec![literal(encoded)])
+    jsast::rt_call("b64", vec![literal(encoded)])
 }
 
 #[cfg(test)]
@@ -67,16 +66,16 @@ mod tests {
     }
 
     #[test]
-    fn repeated_bytes_allocate_a_dense_array_instead_of_decoding_a_blob() {
-        assert_eq!(render(&[0; 65536]), "Array(65536).fill(0)");
-        assert_eq!(render(&[255; 257]), "Array(257).fill(255)");
+    fn repeated_bytes_allocate_a_typed_buffer_instead_of_decoding_a_blob() {
+        assert_eq!(render(&[0; 65536]), "new Uint8Array(65536)");
+        assert_eq!(render(&[255; 257]), "new Uint8Array(257).fill(255)");
     }
 
     #[test]
     fn choose_text_only_for_exact_utf8_that_saves_source_bytes_after_escaping() {
         assert!(render("a🦀b".repeat(32).as_bytes()).starts_with("__rt.utf8("));
-        assert!(render(&[0xff, 0].repeat(64)).starts_with("__rt.b64a("));
-        assert!(render(&b"\\\"".repeat(64)).starts_with("__rt.b64a("));
-        assert!(render(&[0, 1, 2, 3].repeat(64)).starts_with("__rt.b64a("));
+        assert!(render(&[0xff, 0].repeat(64)).starts_with("__rt.b64("));
+        assert!(render(&b"\\\"".repeat(64)).starts_with("__rt.b64("));
+        assert!(render(&[0, 1, 2, 3].repeat(64)).starts_with("__rt.b64("));
     }
 }

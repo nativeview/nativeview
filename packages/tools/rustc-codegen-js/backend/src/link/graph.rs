@@ -247,9 +247,7 @@ pub(super) fn resolve(
         if opts.minify && inline::inline_tiny_functions(&mut table, &mut reachable) > 0 {
             icf::fold_identical_functions(&mut table, &mut reachable);
         }
-        if opts.minify {
-            lazy::defer_heavy_bindings(&mut table, &reachable);
-        }
+        lazy::defer_heavy_bindings(&mut table, &reachable);
     }
 
     if let Some(primary) =

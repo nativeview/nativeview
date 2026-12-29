@@ -122,8 +122,13 @@ pub(crate) fn emit_flow_region<C, O: FlowEmitOps<C>>(
         Flow::Seq(regions) => ops.emit_seq(regions),
         Flow::Block(stmts) => stmts,
         Flow::Labeled { label, body } => {
+            let name = label_name(label);
             let body = emit_flow_region(ops, *body);
-            vec![jsast::labeled(label_name(label), Stmt::Block(body))]
+            if stmts_use_label(&body, &name) {
+                vec![jsast::labeled(name, Stmt::Block(body))]
+            } else {
+                body
+            }
         }
         Flow::Loop { label, body } => vec![ops.emit_loop(label, *body)],
         Flow::LetTmp { tmp, value } => ops.emit_let_tmp(tmp, value),
@@ -210,6 +215,11 @@ impl<'tcx> Emitter<'_, '_, 'tcx> {
         then_: JsFlow<'tcx>,
         else_: JsFlow<'tcx>,
     ) -> Vec<Stmt> {
+        if let Scrut::Payload(ref s) = scrut
+            && let Some(const_cond) = eval_const_test(self.fx.tcx, &s.value, s.ty, test)
+        {
+            return if const_cond { self.region(then_) } else { self.region(else_) };
+        }
         let then_ = self.region(then_);
         let else_ = self.region(else_);
         let inline = matches!(scrut, Scrut::Payload(_));
@@ -455,6 +465,64 @@ impl<'tcx> Emitter<'_, '_, 'tcx> {
                 }
             },
         }
+    }
+}
+
+/// Evaluates a constant scrutinee against `test` at emit time so dead branches (such as
+/// `if (false) { precondition_check(...); }` from `ub_checks()`) are dropped before `refs`
+/// collection and never reach the emitted JS.
+fn eval_const_test<'tcx>(
+    tcx: ty::TyCtxt<'tcx>,
+    value: &Expr,
+    scrut: ScrutTy<'tcx>,
+    test: Test,
+) -> Option<bool> {
+    if let Expr::Bool(b) = *value {
+        return match test {
+            Test::IsTrue => Some(b),
+            Test::Eq(v) => Some(b == (cfg::decode(tcx, scrut.ty, v) != 0)),
+            _ => None,
+        };
+    }
+    if scrut.tag_enum.is_none()
+        && let Expr::Num(n) = *value
+        && n.is_finite()
+        && n.fract() == 0.0
+        && value::int_repr(scrut.ty) == IntRepr::Number
+    {
+        let x = n as i128;
+        return Some(match test {
+            Test::IsTrue => x != 0,
+            Test::Eq(v) => x == cfg::case_value(tcx, scrut.ty, v),
+            Test::Lt(v) => x > cfg::case_value(tcx, scrut.ty, v),
+            Test::Le(v) => x >= cfg::case_value(tcx, scrut.ty, v),
+            Test::InRange { lo, len } => {
+                let low = cfg::case_value(tcx, scrut.ty, lo);
+                let high = cfg::case_value(tcx, scrut.ty, lo + len - 1);
+                x >= low && x <= high
+            }
+        });
+    }
+    None
+}
+
+fn stmts_use_label(stmts: &[Stmt], label: &str) -> bool {
+    stmts.iter().any(|s| stmt_uses_label(s, label))
+}
+
+fn stmt_uses_label(stmt: &Stmt, label: &str) -> bool {
+    match stmt {
+        Stmt::Break(Some(l)) | Stmt::Continue(Some(l)) => l == label,
+        Stmt::Block(body) | Stmt::While(_, body) | Stmt::LoopForever(_, body) => {
+            stmts_use_label(body, label)
+        }
+        Stmt::Labeled(_, inner) => stmt_uses_label(inner, label),
+        Stmt::If(_, then_, else_) => {
+            stmts_use_label(then_, label)
+                || else_.as_ref().is_some_and(|e| stmts_use_label(e, label))
+        }
+        Stmt::Switch(_, cases) => cases.iter().any(|c| stmts_use_label(&c.body, label)),
+        _ => false,
     }
 }
 

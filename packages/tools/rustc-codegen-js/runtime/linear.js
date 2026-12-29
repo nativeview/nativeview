@@ -272,9 +272,9 @@
       sVal !== null &&
       typeof sVal === "object" &&
       sVal.buf !== globalThis.__rt.U8 &&
-      (Array.isArray(sVal.buf) || sVal.buf instanceof Uint8Array)
+      globalThis.__rt._isBuf(sVal.buf)
     ) {
-      const blk = Array.isArray(sVal.buf) ? globalThis.__rt._heap_block(sVal.buf) : undefined;
+      const blk = globalThis.__rt._heap_block(sVal.buf);
       if (blk === undefined || blk.linear === undefined) {
         const u8 = globalThis.__rt.U8;
         const b = sVal.buf;
@@ -335,7 +335,7 @@
         globalThis.__rt.U8.fill(b, off, off + n);
         return;
       }
-      if (Array.isArray(dst.buf)) {
+      if (Array.isArray(dst.buf) || dst.buf instanceof Uint8Array) {
         const off = dst.off >>> 0;
         const blk = globalThis.__rt._heap_block(dst.buf);
         if (blk !== undefined && blk.linear !== undefined) {
@@ -464,7 +464,7 @@
       return u;
     }
     const v = handles[idx];
-    if (v !== null && typeof v === "object" && Array.isArray(v.buf)) {
+    if (v !== null && typeof v === "object" && globalThis.__rt._isBuf(v.buf)) {
       const blk = globalThis.__rt._heap_block(v.buf);
       if (blk !== undefined && blk.linear !== undefined) {
         return (blk.linear + (v.off | 0)) >>> 0;
@@ -524,17 +524,21 @@
         block.fresh = false;
         return (addr + (p.off | 0)) >>> 0;
       }
-    } else if (Array.isArray(p.buf) && !globalThis.__rt._dangling_of.has(p.buf)) {
-      // JS-native `Vec<u8>` buffer promoted on demand when cast to a byte-backed pointer.
+    } else if ((Array.isArray(p.buf) || p.buf instanceof Uint8Array) && !globalThis.__rt._dangling_of.has(p.buf)) {
+      // JS-native `Vec<u8>` or static `Uint8Array` buffer promoted on demand when cast to a byte-backed pointer.
       const len = p.buf.length;
       const addr = linAlloc(len, align);
       const bytes = globalThis.__rt.U8;
-      for (let i = 0; i < len; i++) {
-        const v = p.buf[i];
-        if (typeof v === "number") {
-          bytes[addr + i] = v & 0xff;
-        } else if (v !== undefined) {
-          linObjs.set((addr + i) >>> 0, v);
+      if (p.buf instanceof Uint8Array) {
+        bytes.set(p.buf, addr);
+      } else {
+        for (let i = 0; i < len; i++) {
+          const v = p.buf[i];
+          if (typeof v === "number") {
+            bytes[addr + i] = v & 0xff;
+          } else if (v !== undefined) {
+            linObjs.set((addr + i) >>> 0, v);
+          }
         }
       }
       globalThis.__rt._blocks.set(p.buf, { bytes: len, es: 1, fresh: false, zeroed: false, linear: addr });

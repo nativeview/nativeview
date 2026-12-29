@@ -52,14 +52,13 @@ pub(super) fn inline_tiny_functions(
         let mut candidates: HashMap<String, InlineKind> = HashMap::new();
         for name in reachable.iter() {
             let Some(item) = table.get(name) else { continue };
-            if !is_inlinable_item(item, &properties) {
-                continue;
-            }
             let uses = ref_counts.get(name.as_str()).copied().unwrap_or(0);
-            if uses == 0 {
+            if uses == 0 || item.kind != ItemKind::Fn || properties.contains(item.name.as_str()) {
                 continue;
             }
-            if let Some(kind) = classify_fn(item, uses) {
+            let Some(kind) = classify_fn(item, uses) else { continue };
+            // Allow dropping void calls to fixed-name empty no-ops (e.g. `___rust_no_alloc_shim_is_unstable_v2`).
+            if is_inlinable_item(item, &properties) || matches!(kind, InlineKind::EmptyNoop) {
                 candidates.insert(name.as_str().to_owned(), kind);
             }
         }
@@ -104,7 +103,12 @@ pub(super) fn inline_tiny_functions(
         }
         let dead: HashSet<String> = candidates
             .keys()
-            .filter(|cand_name| !live_refs.contains(cand_name.as_str()))
+            .filter(|name| {
+                !live_refs.contains(name.as_str())
+                    && table
+                        .get(&JsName::new((*name).clone()))
+                        .is_some_and(|it| !it.linkage.root && !it.linkage.exported)
+            })
             .cloned()
             .collect();
         if dead.is_empty() {
@@ -424,15 +428,10 @@ fn find_matching_paren(text: &str, open: usize) -> Option<usize> {
     while i < bytes.len() {
         match bytes[i] {
             b'"' => i = skip_string(bytes, i),
-            b'(' => {
-                depth += 1;
-                i += 1;
-            }
+            b'(' => { depth += 1; i += 1; }
             b')' => {
                 depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
+                if depth == 0 { return Some(i); }
                 i += 1;
             }
             _ => i += 1,

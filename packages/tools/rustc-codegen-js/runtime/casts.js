@@ -109,7 +109,7 @@ globalThis.__rt.chunk_slice = (p, len, width) => {
   if (p === null || typeof p !== "object" || p.buf === undefined) {
     throw new Error("rustc_codegen_js: `as_chunks` through a pointer that names no buffer");
   }
-  if (p.w === undefined && (len === 0 || Array.isArray(p.buf[p.off]))) {
+  if (p.w === undefined && (len === 0 || Array.isArray(p.buf[p.off]) || p.buf[p.off] instanceof Uint8Array)) {
     return { buf: p.buf, off: p.off, len };
   }
   if (width > 0) {
@@ -211,14 +211,14 @@ globalThis.__rt.unscale = (p, size, mk) => {
       if (p.sc === size || size < p.sc) {
         return { buf: p.buf, off: p.off };
       }
-      if (p.buf !== null && typeof p.buf === "object" && !Array.isArray(p.buf)) {
+      if (p.buf !== null && typeof p.buf === "object" && !Array.isArray(p.buf) && !ArrayBuffer.isView(p.buf)) {
         return globalThis.__rt.box(p.buf);
       }
     }
     if (p.sc !== size) {
       if (
         p.off === 0 && size < p.sc && p.buf !== undefined &&
-        p.buf[0] !== null && typeof p.buf[0] === "object" && !Array.isArray(p.buf[0])
+        p.buf[0] !== null && typeof p.buf[0] === "object" && !Array.isArray(p.buf[0]) && !ArrayBuffer.isView(p.buf[0])
       ) {
         return { buf: p.buf, off: 0 };
       }
@@ -257,7 +257,7 @@ globalThis.__rt.unscale = (p, size, mk) => {
   }
   // Reading 8 bytes of a static/stack byte array as a `u64` (e.g. `hashbrown`'s `EMPTY_GROUP`).
   if (
-    Array.isArray(p.buf) && size === 8 &&
+    (Array.isArray(p.buf) || p.buf instanceof Uint8Array) && size === 8 &&
     typeof mk === "function" && typeof mk() === "bigint" &&
     p.off >= 0 && p.off + 8 <= p.buf.length && typeof p.buf[p.off] === "number"
   ) {
@@ -386,7 +386,7 @@ globalThis.__rt.unwindow = (p) => {
   // A bare array is the *reference* form of `&[E; N]` being reinterpreted as a thin
   // pointer (`Arguments::new`'s `&[u8; N] -> NonNull<u8>` transmute): the pointer to
   // its first element is the array itself with index zero.
-  if (Array.isArray(p)) return { buf: p, off: 0 };
+  if (Array.isArray(p) || p instanceof Uint8Array) return { buf: p, off: 0 };
   if (p.buf === globalThis.__rt.U8) return { buf: p.buf, off: p.off };
   const cmeta = globalThis.__rt._chunk_meta && globalThis.__rt._chunk_meta.get(p.buf);
   if (cmeta !== undefined) {
@@ -394,7 +394,7 @@ globalThis.__rt.unwindow = (p) => {
   }
   if (p.w === undefined) {
     const inner = p.buf[p.off];
-    if (p.off === 0 && Array.isArray(inner) && globalThis.__rt._blocks.has(p.buf)) {
+    if (p.off === 0 && (Array.isArray(inner) || inner instanceof Uint8Array) && globalThis.__rt._blocks.has(p.buf)) {
       const blk = globalThis.__rt._blocks.get(p.buf);
       if (!globalThis.__rt._blocks.has(inner)) {
         globalThis.__rt._blocks.delete(p.buf);
