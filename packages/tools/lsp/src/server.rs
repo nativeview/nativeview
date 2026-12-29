@@ -1,5 +1,5 @@
 use crate::preview;
-use nativeview_lsp::{Analysis, Diagnostic, analyze};
+use crate::{Analysis, Diagnostic, analyze};
 use nativeview_style_syntax::{KNOWN_UTILITIES, KNOWN_VARIANTS};
 use serde_json::{Value, json};
 use std::{collections::HashMap, ops::Range};
@@ -42,8 +42,17 @@ impl Document {
         Some(start + line.len())
     }
     fn position(&self, byte: usize) -> Value {
-        let line = self.lines.partition_point(|start| *start <= byte) - 1;
-        json!({"line":line,"character":self.text[self.lines[line]..byte].encode_utf16().count()})
+        let clamped = byte.min(self.text.len());
+        let line = self
+            .lines
+            .partition_point(|start| *start <= clamped)
+            .saturating_sub(1);
+        let col_start = self.lines.get(line).copied().unwrap_or(0);
+        let character = self
+            .text
+            .get(col_start..clamped)
+            .map_or(0, |slice| slice.encode_utf16().count());
+        json!({"line": line, "character": character})
     }
     fn range(&self, span: &Range<usize>) -> Value {
         json!({"start":self.position(span.start),"end":self.position(span.end)})
@@ -90,8 +99,8 @@ impl Document {
         let (prefix, end) =
             token.map_or(("", at), |c| (&self.text[c.range.start..at], c.range.end));
         let segment = prefix.rsplit(':').next().unwrap_or("");
-        let start = at - segment.len();
-        let next_colon = self.text[at..end].find(':').map(|i| at + i);
+        let start = at.saturating_sub(segment.len());
+        let next_colon = self.text.get(at..end).and_then(|s| s.find(':')).map(|i| at + i);
         let range = self.range(&(start..next_colon.map_or(end, |colon| colon + 1)));
         let mut items = Vec::new();
         for label in KNOWN_UTILITIES
@@ -156,13 +165,26 @@ impl Server {
         let doc = self.docs.get(uri);
         let result = match method {
             "initialize" => {
-                json!({"capabilities":{"positionEncoding":"utf-16","textDocumentSync":1,"hoverProvider":true,
-                "completionProvider":{"triggerCharacters":["\""," ",":","-"]},"colorProvider":true,"codeActionProvider":true}})
+                json!({
+                    "serverInfo": {
+                        "name": "nativeview-lsp",
+                        "version": env!("CARGO_PKG_VERSION"),
+                    },
+                    "capabilities": {
+                        "positionEncoding": "utf-16",
+                        "textDocumentSync": 1,
+                        "hoverProvider": true,
+                        "completionProvider": {"triggerCharacters": ["\"", " ", ":", "-"]},
+                        "colorProvider": true,
+                        "codeActionProvider": true,
+                    },
+                })
             }
             "shutdown" => {
                 self.shutdown = true;
                 Value::Null
             }
+            "initialized" | "$/cancelRequest" | "$/setTrace" => return None,
             "textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose" => {
                 let diagnostics = if method.ends_with("didClose") {
                     self.docs.remove(uri);

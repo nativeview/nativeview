@@ -16,3 +16,13 @@
 //!   `require("nativeview").setup()` with 0.10 fallback, and `:NativeViewLspInfo` / `:NativeViewLspRestart` commands.
 mod source;
 pub use source::*;
+
+#[cfg(feature = "server")]
+mod preview;
+#[cfg(feature = "server")]
+mod server;
+#[cfg(feature = "server")]
+mod stdio;
+
+#[cfg(feature = "server")]
+pub use stdio::{read_frame, run_stdio, serve_stream, write_frame};

@@ -74,6 +74,7 @@ pub fn describe(source: &str, p: &ParsedClass) -> String {
             U::FontSize { .. } => return format!("font-size: {}px;", v.font_size),
             U::FontWeight(w) => return format!("font-weight: {w};"),
             U::Opacity(_) => return format!("opacity: {};", v.opacity),
+            U::BorderRadius(_) => return format!("border-radius: {}px;", v.border_radius),
             U::FlexDirection(_) => {
                 return format!(
                     "flex-direction: {};",
