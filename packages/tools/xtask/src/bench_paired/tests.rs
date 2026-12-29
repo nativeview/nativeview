@@ -69,7 +69,7 @@ fn schedule_enforces_exact_abba_ordering_and_deterministic_randomization() {
 
     let mut saw_abba = false;
     let mut saw_baab = false;
-    for chunk in rand1.chunks_exact(4) {
+    for chunk in rand1.as_chunks::<4>().0 {
         let seq: Vec<Variant> = chunk.iter().map(|t| t.variant).collect();
         match chunk[0].orientation {
             BlockOrientation::Abba => {
@@ -189,7 +189,7 @@ fn synthetic_shifted_distributions_detect_improved_and_regressed_deterministical
     assert!(reg.hodges_lehmann_diff > 1_300.0);
     assert!(reg.bonferroni_diff_ci.low > 0.0);
 
-    assert_eq!(overall_verdict(&[imp1.clone()]), Verdict::Improved);
+    assert_eq!(overall_verdict(std::slice::from_ref(&imp1)), Verdict::Improved);
     assert_eq!(overall_verdict(&[imp1, reg]), Verdict::Regressed);
 }
 
