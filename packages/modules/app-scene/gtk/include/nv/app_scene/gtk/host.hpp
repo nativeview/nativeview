@@ -55,6 +55,11 @@ class GtkAppSceneHost final : public AppSceneHostBase {
   static bool update_flyout_position(GtkWindow* window, const nv::hybrid::ScreenRect& rect,
                                      nv::hybrid::FlyoutEdge edge) noexcept;
 
+  /// Applies one morph frame (bounds, corner radius, vibrancy alpha) to a live GTK4 flyout.
+  static bool apply_flyout_morph(GtkWindow* window, const nv::hybrid::ScreenRect& rect,
+                                 nv::hybrid::FlyoutEdge edge, float corner_radius,
+                                 float vibrancy_alpha) noexcept;
+
   nv::hybrid::AppSceneCapabilities capabilities(NvSurfaceToken surface) override;
   void setAppBadge(NvSurfaceToken surface, const std::optional<std::string>& label) override;
   std::vector<nv::hybrid::DisplayInfo> listDisplays(NvSurfaceToken surface) override;

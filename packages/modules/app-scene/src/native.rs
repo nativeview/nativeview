@@ -101,39 +101,15 @@ mod platform {
         fn nv_as_apple_rs_core_create(callbacks: RawCallbacks) -> *mut c_void;
         fn nv_as_apple_rs_core_set_callbacks(core: *mut c_void, callbacks: RawCallbacks);
         fn nv_as_apple_rs_core_destroy(core: *mut c_void);
-        fn nv_as_apple_rs_set_presence(
-            core: *mut c_void,
-            presence: u8,
-            has_promoting_window: u8,
-        ) -> i32;
+        fn nv_as_apple_rs_set_presence(core: *mut c_void, presence: u8, has_promoting_window: u8) -> i32;
         fn nv_as_apple_rs_activation_policy() -> u8;
-        fn nv_as_apple_rs_set_progress(
-            core: *mut c_void, visible: u8, busy: u8, failed: u8, paused: u8, percent: u8,
-        );
-        fn nv_as_apple_rs_set_badge(
-            core: *mut c_void,
-            has_label: u8,
-            label: *const u8,
-            label_len: usize,
-        ) -> i32;
-        fn nv_as_apple_rs_get_badge(
-            cb: Option<unsafe extern "C" fn(*mut c_void, *const u8, usize)>,
-            ctx: *mut c_void,
-        ) -> u8;
+        fn nv_as_apple_rs_set_progress(core: *mut c_void, visible: u8, busy: u8, failed: u8, paused: u8, percent: u8);
+        fn nv_as_apple_rs_set_badge(core: *mut c_void, has_label: u8, label: *const u8, label_len: usize) -> i32;
+        fn nv_as_apple_rs_get_badge(cb: Option<unsafe extern "C" fn(*mut c_void, *const u8, usize)>, ctx: *mut c_void) -> u8;
         fn nv_as_apple_rs_list_displays(out_buf: *mut RawDisplayInfo, cap: usize) -> usize;
-        fn nv_as_apple_rs_configure_nswindow_for_flyout(
-            ns_window: *mut c_void,
-            material: u8,
-            follow_active_space: u8,
-            is_floating_panel: u8,
-        );
-        fn nv_as_apple_rs_set_nswindow_position_top_left(
-            ns_window: *mut c_void,
-            x: f32,
-            y: f32,
-            width: f32,
-            height: f32,
-        );
+        fn nv_as_apple_rs_configure_nswindow_for_flyout(ns_window: *mut c_void, material: u8, follow_active_space: u8, is_floating_panel: u8);
+        fn nv_as_apple_rs_set_nswindow_position_top_left(ns_window: *mut c_void, x: f32, y: f32, width: f32, height: f32);
+        fn nv_as_apple_rs_apply_nswindow_morph(ns_window: *mut c_void, x: f32, y: f32, width: f32, height: f32, corner_radius: f32, vibrancy_alpha: f32);
         fn nv_as_apple_rs_nswindow_from_nsview(ns_view: *mut c_void) -> *mut c_void;
     }
 
@@ -336,6 +312,17 @@ mod platform {
             }
         }
 
+        /// Applies one morph frame (bounds, continuous corner radius, vibrancy alpha) to an `NSWindow*`.
+        ///
+        /// # Safety
+        /// `ns_window` must be null or a live Objective-C `NSWindow*` pointer.
+        pub unsafe fn apply_flyout_morph(&self, ns_window: *mut c_void, frame: crate::MorphFrame) {
+            if !ns_window.is_null() {
+                // SAFETY: Caller guarantees `ns_window` is a valid `NSWindow*`.
+                unsafe { nv_as_apple_rs_apply_nswindow_morph(ns_window, frame.bounds.x, frame.bounds.y, frame.bounds.width, frame.bounds.height, frame.corner_radius, frame.vibrancy_alpha); }
+            }
+        }
+
         /// Moves and resizes a live `NSWindow*` using NV top-left logical screen coordinates.
         ///
         /// # Safety
@@ -375,6 +362,9 @@ mod platform {
         fn nv_as_win_rs_set_progress(
             core: *mut c_void, visible: u8, busy: u8, failed: u8, paused: u8, percent: u8,
         );
+        fn nv_as_win_rs_apply_flyout_morph(
+            hwnd: *mut c_void, lx: f32, ly: f32, lw: f32, lh: f32, corner_radius: f32, vibrancy_alpha: f32,
+        ) -> i32;
     }
 
     #[cfg(nv_linux_gio)]
@@ -461,6 +451,17 @@ mod platform {
         /// # Safety
         /// No-op on non-Apple targets.
         pub unsafe fn configure_nswindow_for_flyout(&self, _: *mut c_void, _: SurfaceMaterial, _: bool, _: bool) {}
+        /// # Safety
+        /// `window_handle` must be null or a live native `HWND` on Windows.
+        pub unsafe fn apply_flyout_morph(&self, window_handle: *mut c_void, frame: crate::MorphFrame) {
+            #[cfg(target_os = "windows")]
+            if !window_handle.is_null() {
+                // SAFETY: Caller guarantees `window_handle` is a valid `HWND`.
+                unsafe { let _ = nv_as_win_rs_apply_flyout_morph(window_handle, frame.bounds.x, frame.bounds.y, frame.bounds.width, frame.bounds.height, frame.corner_radius, frame.vibrancy_alpha); }
+            }
+            #[cfg(not(target_os = "windows"))]
+            let _ = (window_handle, frame);
+        }
         /// # Safety
         /// No-op on non-Apple targets.
         pub unsafe fn set_nswindow_position_top_left(&self, _: *mut c_void, _: f32, _: f32, _: f32, _: f32) {}

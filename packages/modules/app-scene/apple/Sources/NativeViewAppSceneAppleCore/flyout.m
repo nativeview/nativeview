@@ -267,12 +267,9 @@ void nv_as_apple_flyout_set_ignored_window(
   });
 }
 
-void nv_as_apple_flyout_set_frame(
-    NvAsAppleFlyout* flyout,
-    float x,
-    float y,
-    float width,
-    float height) {
+void nv_as_apple_flyout_apply_morph(
+    NvAsAppleFlyout* flyout, float x, float y, float width, float height,
+    float corner_radius, float vibrancy_alpha) {
   if (flyout == NULL || width <= 0.0f || height <= 0.0f) return;
   NvAsAppleFlyoutState* st = (__bridge NvAsAppleFlyoutState*)flyout;
   (void)nv_as_run_on_main_sync(^{
@@ -283,11 +280,18 @@ void nv_as_apple_flyout_set_frame(
     if (st.panel == nil) return;
     const double ph = nv_as_primary_height_main();
     double cx = (double)x, cy = (double)y, cw = (double)width, ch = (double)height;
-    if (ph > 0.0) {
-      nv_as_apple_top_left_to_cocoa_rect(x, y, width, height, ph, &cx, &cy, &cw, &ch);
-    }
+    if (ph > 0.0) nv_as_apple_top_left_to_cocoa_rect(x, y, width, height, ph, &cx, &cy, &cw, &ch);
     [st.panel setFrame:NSMakeRect(cx, cy, cw, ch) display:st.visible];
+    if (corner_radius >= 0.0f) {
+      CALayer* layer = st.visualEffectView.layer ?: st.panel.contentView.layer;
+      if (layer != nil) { layer.cornerRadius = (CGFloat)corner_radius; layer.cornerCurve = kCACornerCurveContinuous; }
+    }
+    if (vibrancy_alpha >= 0.0f) st.panel.alphaValue = (CGFloat)(vibrancy_alpha > 1.0f ? 1.0f : vibrancy_alpha);
   });
+}
+
+void nv_as_apple_flyout_set_frame(NvAsAppleFlyout* flyout, float x, float y, float width, float height) {
+  nv_as_apple_flyout_apply_morph(flyout, x, y, width, height, -1.0f, -1.0f);
 }
 
 int32_t nv_as_apple_flyout_show(
@@ -488,21 +492,28 @@ void nv_as_apple_configure_nswindow_for_flyout(
   });
 }
 
-void nv_as_apple_set_nswindow_position_top_left(
-    void* ns_window,
-    float x,
-    float y,
-    float width,
-    float height) {
+void nv_as_apple_apply_nswindow_morph(
+    void* ns_window, float x, float y, float width, float height,
+    float corner_radius, float vibrancy_alpha) {
   if (ns_window == NULL || width <= 0.0f || height <= 0.0f) return;
   (void)nv_as_run_on_main_sync(^{
     NSWindow* win = (__bridge NSWindow*)ns_window;
     const double ph = nv_as_primary_height_main();
-    if (ph <= 0.0) return;
-    double cx = 0.0, cy = 0.0, cw = 0.0, ch = 0.0;
-    nv_as_apple_top_left_to_cocoa_rect(x, y, width, height, ph, &cx, &cy, &cw, &ch);
-    [win setFrame:NSMakeRect(cx, cy, cw, ch) display:YES];
+    if (ph > 0.0) {
+      double cx = 0.0, cy = 0.0, cw = 0.0, ch = 0.0;
+      nv_as_apple_top_left_to_cocoa_rect(x, y, width, height, ph, &cx, &cy, &cw, &ch);
+      [win setFrame:NSMakeRect(cx, cy, cw, ch) display:YES];
+    }
+    if (corner_radius >= 0.0f && win.contentView.layer != nil) {
+      win.contentView.layer.cornerRadius = (CGFloat)corner_radius;
+      win.contentView.layer.cornerCurve = kCACornerCurveContinuous;
+    }
+    if (vibrancy_alpha >= 0.0f) win.alphaValue = (CGFloat)(vibrancy_alpha > 1.0f ? 1.0f : vibrancy_alpha);
   });
+}
+
+void nv_as_apple_set_nswindow_position_top_left(void* ns_window, float x, float y, float width, float height) {
+  nv_as_apple_apply_nswindow_morph(ns_window, x, y, width, height, -1.0f, -1.0f);
 }
 
 void* nv_as_apple_nswindow_from_nsview(void* ns_view) {
@@ -521,41 +532,22 @@ void* nv_as_apple_nswindow_from_nsview(void* ns_view) {
 
 struct NvAsAppleFlyout { uint8_t dummy; };
 
-NvAsAppleFlyout* nv_as_apple_flyout_create(
-    NativeViewAsAppleCore* c, uint32_t s, const NvAsAppleFlyoutConfig* cfg, void* v, void* w) {
-  (void)c; (void)s; (void)cfg; (void)v; (void)w;
-  return NULL;
-}
+NvAsAppleFlyout* nv_as_apple_flyout_create(NativeViewAsAppleCore* c, uint32_t s, const NvAsAppleFlyoutConfig* cfg, void* v, void* w) { (void)c; (void)s; (void)cfg; (void)v; (void)w; return NULL; }
 void nv_as_apple_flyout_set_ignored_window(NvAsAppleFlyout* f, void* w) { (void)f; (void)w; }
-void nv_as_apple_flyout_set_frame(NvAsAppleFlyout* f, float x, float y, float w, float h) {
-  (void)f; (void)x; (void)y; (void)w; (void)h;
-}
-int32_t nv_as_apple_flyout_show(
-    NvAsAppleFlyout* f, void* v, float x, float y, float w, float h, uint8_t e) {
-  (void)f; (void)v; (void)x; (void)y; (void)w; (void)h; (void)e;
-  return NV_AS_APPLE_UNSUPPORTED;
-}
+void nv_as_apple_flyout_apply_morph(NvAsAppleFlyout* f, float x, float y, float w, float h, float r, float a) { (void)f; (void)x; (void)y; (void)w; (void)h; (void)r; (void)a; }
+void nv_as_apple_flyout_set_frame(NvAsAppleFlyout* f, float x, float y, float w, float h) { (void)f; (void)x; (void)y; (void)w; (void)h; }
+int32_t nv_as_apple_flyout_show(NvAsAppleFlyout* f, void* v, float x, float y, float w, float h, uint8_t e) { (void)f; (void)v; (void)x; (void)y; (void)w; (void)h; (void)e; return NV_AS_APPLE_UNSUPPORTED; }
 void nv_as_apple_flyout_hide(NvAsAppleFlyout* f) { (void)f; }
 void nv_as_apple_flyout_destroy(NvAsAppleFlyout* f) { free(f); }
 void* nv_as_apple_flyout_nswindow(const NvAsAppleFlyout* f) { (void)f; return NULL; }
 void* nv_as_apple_flyout_visual_effect_view(const NvAsAppleFlyout* f) { (void)f; return NULL; }
 void* nv_as_apple_flyout_nspopover(const NvAsAppleFlyout* f) { (void)f; return NULL; }
 uint8_t nv_as_apple_flyout_is_visible(const NvAsAppleFlyout* f) { (void)f; return 0u; }
-uint8_t nv_as_apple_flyout_simulate_outside_click_for_test(
-    NvAsAppleFlyout* f, float x, float y, void* w) {
-  (void)f; (void)x; (void)y; (void)w;
-  return 0u;
-}
-uint8_t nv_as_apple_flyout_simulate_resign_key_for_test(NvAsAppleFlyout* f) {
-  (void)f;
-  return 0u;
-}
-void nv_as_apple_configure_nswindow_for_flyout(void* w, uint8_t m, uint8_t f, uint8_t p) {
-  (void)w; (void)m; (void)f; (void)p;
-}
-void nv_as_apple_set_nswindow_position_top_left(void* w, float x, float y, float ww, float hh) {
-  (void)w; (void)x; (void)y; (void)ww; (void)hh;
-}
+uint8_t nv_as_apple_flyout_simulate_outside_click_for_test(NvAsAppleFlyout* f, float x, float y, void* w) { (void)f; (void)x; (void)y; (void)w; return 0u; }
+uint8_t nv_as_apple_flyout_simulate_resign_key_for_test(NvAsAppleFlyout* f) { (void)f; return 0u; }
+void nv_as_apple_configure_nswindow_for_flyout(void* w, uint8_t m, uint8_t f, uint8_t p) { (void)w; (void)m; (void)f; (void)p; }
+void nv_as_apple_apply_nswindow_morph(void* w, float x, float y, float ww, float hh, float r, float a) { (void)w; (void)x; (void)y; (void)ww; (void)hh; (void)r; (void)a; }
+void nv_as_apple_set_nswindow_position_top_left(void* w, float x, float y, float ww, float hh) { (void)w; (void)x; (void)y; (void)ww; (void)hh; }
 void* nv_as_apple_nswindow_from_nsview(void* v) { (void)v; return NULL; }
 
 #endif

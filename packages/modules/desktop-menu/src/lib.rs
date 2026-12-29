@@ -61,6 +61,7 @@ pub mod c_abi;
 pub mod spec;
 
 pub mod accelerator;
+pub mod anchor;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 mod memory;
@@ -72,6 +73,7 @@ pub mod validate;
 use std::mem::size_of;
 
 pub use accelerator::{Accelerator, AcceleratorKey, AcceleratorPlatform, Modifiers};
+pub use anchor::{resolve_screen_anchor, ScreenAnchorRect};
 pub use spec::{
     box_desktop_menu_host_ops, decode_desktop_menu_context_menu_closed,
     decode_desktop_menu_menu_action, decode_desktop_menu_tray_activated,

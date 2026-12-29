@@ -14,8 +14,14 @@
 #ifndef DWMWA_WINDOW_CORNER_PREFERENCE
 #define DWMWA_WINDOW_CORNER_PREFERENCE 33
 #endif
+#ifndef DWMWCP_DONOTROUND
+#define DWMWCP_DONOTROUND 1
+#endif
 #ifndef DWMWCP_ROUND
 #define DWMWCP_ROUND 2
+#endif
+#ifndef DWMWCP_ROUNDSMALL
+#define DWMWCP_ROUNDSMALL 3
 #endif
 #ifndef DWMWA_SYSTEMBACKDROP_TYPE
 #define DWMWA_SYSTEMBACKDROP_TYPE 38
@@ -443,37 +449,23 @@ uint8_t nv_as_win_post_wake(NvAsWinCore* core) {
 static void nv_as_win_logical_to_display(const NvWinLogicalMonitor* m, NvAsWinDisplayInfo* out) {
   memset(out, 0, sizeof(*out));
   out->display_id = m->raw.display_id != 0u ? m->raw.display_id : 1u;
-  out->bounds_x = m->bounds_x;
-  out->bounds_y = m->bounds_y;
-  out->bounds_width = m->bounds_width;
-  out->bounds_height = m->bounds_height;
-  out->work_x = m->work_x;
-  out->work_y = m->work_y;
-  out->work_width = m->work_width;
-  out->work_height = m->work_height;
-  out->scale_factor = m->scale_factor;
-  out->is_primary = m->raw.is_primary != 0u ? 1u : 0u;
+  out->bounds_x = m->bounds_x; out->bounds_y = m->bounds_y;
+  out->bounds_width = m->bounds_width; out->bounds_height = m->bounds_height;
+  out->work_x = m->work_x; out->work_y = m->work_y;
+  out->work_width = m->work_width; out->work_height = m->work_height;
+  out->scale_factor = m->scale_factor; out->is_primary = m->raw.is_primary != 0u ? 1u : 0u;
 }
 
 void nv_as_win_convert_monitor_rect(
     int32_t mon_left, int32_t mon_top, int32_t mon_right, int32_t mon_bottom,
     int32_t work_left, int32_t work_top, int32_t work_right, int32_t work_bottom,
     uint32_t dpi, uint8_t is_primary, uint32_t display_id, NvAsWinDisplayInfo* out) {
-  NvWinRawMonitor raw;
-  NvWinLogicalMonitor logical;
+  NvWinRawMonitor raw; NvWinLogicalMonitor logical;
   if (out == NULL) return;
   memset(&raw, 0, sizeof(raw));
-  raw.mon_left = mon_left;
-  raw.mon_top = mon_top;
-  raw.mon_right = mon_right;
-  raw.mon_bottom = mon_bottom;
-  raw.work_left = work_left;
-  raw.work_top = work_top;
-  raw.work_right = work_right;
-  raw.work_bottom = work_bottom;
-  raw.dpi = dpi;
-  raw.display_id = display_id != 0u ? display_id : 1u;
-  raw.is_primary = is_primary != 0u ? 1u : 0u;
+  raw.mon_left = mon_left; raw.mon_top = mon_top; raw.mon_right = mon_right; raw.mon_bottom = mon_bottom;
+  raw.work_left = work_left; raw.work_top = work_top; raw.work_right = work_right; raw.work_bottom = work_bottom;
+  raw.dpi = dpi; raw.display_id = display_id != 0u ? display_id : 1u; raw.is_primary = is_primary != 0u ? 1u : 0u;
   nv_win_layout_monitors(&raw, 1u, &logical);
   nv_as_win_logical_to_display(&logical, out);
 }
@@ -510,49 +502,54 @@ void nv_as_win_logical_rect_to_physical(
   size_t count = nv_as_win_collect_logical_monitors(logical, NV_WIN_LAYOUT_MAX_MONITORS);
   nv_win_logical_rect_to_phys(logical, count, lx, ly, lw, lh, out_x, out_y, out_w, out_h, out_dpi);
 #else
-  NvWinRawMonitor raw;
-  NvWinLogicalMonitor logical;
+  NvWinRawMonitor raw; NvWinLogicalMonitor logical;
   memset(&raw, 0, sizeof(raw));
-  raw.mon_right = 1920;
-  raw.mon_bottom = 1080;
-  raw.work_right = 1920;
-  raw.work_bottom = 1040;
-  raw.dpi = 96u;
-  raw.display_id = 1u;
-  raw.is_primary = 1u;
+  raw.mon_right = 1920; raw.mon_bottom = 1080; raw.work_right = 1920; raw.work_bottom = 1040;
+  raw.dpi = 96u; raw.display_id = 1u; raw.is_primary = 1u;
   nv_win_layout_monitors(&raw, 1u, &logical);
   nv_win_logical_rect_to_phys(&logical, 1u, lx, ly, lw, lh, out_x, out_y, out_w, out_h, out_dpi);
 #endif
 }
 
-int32_t nv_as_win_apply_flyout_style(
-    void* hwnd_ptr, uint8_t material, uint8_t always_on_top, uint8_t rounded) {
+int32_t nv_as_win_apply_flyout_style(void* hwnd_ptr, uint8_t material, uint8_t always_on_top, uint8_t rounded) {
 #ifdef _WIN32
   HWND hwnd = (HWND)hwnd_ptr;
-  LONG_PTR style;
-  DWORD backdrop = (DWORD)DWMSBT_NONE;
+  LONG_PTR style; DWORD backdrop = (DWORD)DWMSBT_NONE;
   if (hwnd == NULL || !IsWindow(hwnd)) return NV_AS_WIN_INVALID_ARG;
-  style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-  style &= ~(LONG_PTR)(WS_OVERLAPPEDWINDOW);
-  style |= (LONG_PTR)(WS_POPUP | WS_CLIPCHILDREN);
+  style = (GetWindowLongPtrW(hwnd, GWL_STYLE) & ~(LONG_PTR)(WS_OVERLAPPEDWINDOW)) | (LONG_PTR)(WS_POPUP | WS_CLIPCHILDREN);
   SetWindowLongPtrW(hwnd, GWL_STYLE, style);
   nv_as_win_apply_ex_tool_topmost(hwnd, always_on_top);
-  if (rounded != 0u) {
-    DWORD pref = (DWORD)DWMWCP_ROUND;
-    (void)DwmSetWindowAttribute(hwnd, (DWORD)DWMWA_WINDOW_CORNER_PREFERENCE, &pref, (DWORD)sizeof(pref));
-  }
-  if (material == NV_AS_WIN_MATERIAL_POPOVER_VIBRANCY) {
-    backdrop = (DWORD)DWMSBT_TRANSIENTWINDOW;
-  } else if (material == NV_AS_WIN_MATERIAL_WINDOW_BACKDROP) {
-    backdrop = (DWORD)DWMSBT_MAINWINDOW;
-  }
+  if (rounded != 0u) { DWORD pref = (DWORD)DWMWCP_ROUND; (void)DwmSetWindowAttribute(hwnd, (DWORD)DWMWA_WINDOW_CORNER_PREFERENCE, &pref, (DWORD)sizeof(pref)); }
+  if (material == NV_AS_WIN_MATERIAL_POPOVER_VIBRANCY) backdrop = (DWORD)DWMSBT_TRANSIENTWINDOW;
+  else if (material == NV_AS_WIN_MATERIAL_WINDOW_BACKDROP) backdrop = (DWORD)DWMSBT_MAINWINDOW;
   (void)DwmSetWindowAttribute(hwnd, (DWORD)DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, (DWORD)sizeof(backdrop));
   return NV_AS_WIN_OK;
 #else
-  (void)hwnd_ptr;
-  (void)material;
-  (void)always_on_top;
-  (void)rounded;
+  (void)hwnd_ptr; (void)material; (void)always_on_top; (void)rounded; return NV_AS_WIN_UNSUPPORTED;
+#endif
+}
+
+int32_t nv_as_win_apply_flyout_morph(
+    void* hwnd_ptr, float lx, float ly, float lw, float lh, float corner_radius, float vibrancy_alpha) {
+#ifdef _WIN32
+  HWND hwnd = (HWND)hwnd_ptr;
+  int32_t px = 0, py = 0, pw = 0, ph = 0;
+  uint32_t dpi = 96u;
+  if (hwnd == NULL || !IsWindow(hwnd) || lw <= 0.0f || lh <= 0.0f) return NV_AS_WIN_INVALID_ARG;
+  nv_as_win_logical_rect_to_physical(lx, ly, lw, lh, &px, &py, &pw, &ph, &dpi);
+  SetWindowPos(hwnd, NULL, px, py, pw > 0 ? pw : 1, ph > 0 ? ph : 1, SWP_NOZORDER | SWP_NOACTIVATE);
+  if (corner_radius >= 0.0f) {
+    DWORD pref = corner_radius < 1.0f ? (DWORD)DWMWCP_DONOTROUND
+                 : (corner_radius <= 6.0f ? (DWORD)DWMWCP_ROUNDSMALL : (DWORD)DWMWCP_ROUND);
+    (void)DwmSetWindowAttribute(hwnd, (DWORD)DWMWA_WINDOW_CORNER_PREFERENCE, &pref, (DWORD)sizeof(pref));
+  }
+  if (vibrancy_alpha >= 0.0f && (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED) != 0) {
+    float a = vibrancy_alpha > 1.0f ? 1.0f : vibrancy_alpha;
+    (void)SetLayeredWindowAttributes(hwnd, 0, (BYTE)(a * 255.0f + 0.5f), LWA_ALPHA);
+  }
+  return NV_AS_WIN_OK;
+#else
+  (void)hwnd_ptr; (void)lx; (void)ly; (void)lw; (void)lh; (void)corner_radius; (void)vibrancy_alpha;
   return NV_AS_WIN_UNSUPPORTED;
 #endif
 }

@@ -70,6 +70,7 @@ extern "C" {
 #define nv_as_apple_flyout_create nv_as_apple_rs_flyout_create
 #define nv_as_apple_flyout_set_ignored_window nv_as_apple_rs_flyout_set_ignored_window
 #define nv_as_apple_flyout_set_frame nv_as_apple_rs_flyout_set_frame
+#define nv_as_apple_flyout_apply_morph nv_as_apple_rs_flyout_apply_morph
 #define nv_as_apple_flyout_show nv_as_apple_rs_flyout_show
 #define nv_as_apple_flyout_hide nv_as_apple_rs_flyout_hide
 #define nv_as_apple_flyout_destroy nv_as_apple_rs_flyout_destroy
@@ -83,6 +84,7 @@ extern "C" {
   nv_as_apple_rs_flyout_simulate_resign_key_for_test
 #define nv_as_apple_configure_nswindow_for_flyout nv_as_apple_rs_configure_nswindow_for_flyout
 #define nv_as_apple_set_nswindow_position_top_left nv_as_apple_rs_set_nswindow_position_top_left
+#define nv_as_apple_apply_nswindow_morph nv_as_apple_rs_apply_nswindow_morph
 #define nv_as_apple_nswindow_from_nsview nv_as_apple_rs_nswindow_from_nsview
 #endif
 
@@ -220,12 +222,8 @@ void nv_as_apple_flyout_set_ignored_window(
     NvAsAppleFlyout* flyout,
     void* ignored_status_window);
 
-void nv_as_apple_flyout_set_frame(
-    NvAsAppleFlyout* flyout,
-    float x,
-    float y,
-    float width,
-    float height);
+void nv_as_apple_flyout_set_frame(NvAsAppleFlyout* flyout, float x, float y, float width, float height);
+void nv_as_apple_flyout_apply_morph(NvAsAppleFlyout* flyout, float x, float y, float width, float height, float corner_radius, float vibrancy_alpha);
 
 int32_t nv_as_apple_flyout_show(
     NvAsAppleFlyout* flyout,
@@ -261,12 +259,8 @@ void nv_as_apple_configure_nswindow_for_flyout(
     uint8_t follow_active_space,
     uint8_t is_floating_panel);
 
-void nv_as_apple_set_nswindow_position_top_left(
-    void* ns_window,
-    float x,
-    float y,
-    float width,
-    float height);
+void nv_as_apple_set_nswindow_position_top_left(void* ns_window, float x, float y, float width, float height);
+void nv_as_apple_apply_nswindow_morph(void* ns_window, float x, float y, float width, float height, float corner_radius, float vibrancy_alpha);
 
 /* Resolves the owning `NSWindow*` (borrowed, non-owning) for an `NSView*` (e.g. `AppKitWindowHandle`). */
 void* nv_as_apple_nswindow_from_nsview(void* ns_view);

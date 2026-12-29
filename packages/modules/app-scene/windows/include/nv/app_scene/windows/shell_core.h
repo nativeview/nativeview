@@ -62,6 +62,7 @@ extern "C" {
 #define nv_as_win_list_displays nv_as_win_rs_list_displays
 #define nv_as_win_logical_rect_to_physical nv_as_win_rs_logical_rect_to_physical
 #define nv_as_win_apply_flyout_style nv_as_win_rs_apply_flyout_style
+#define nv_as_win_apply_flyout_morph nv_as_win_rs_apply_flyout_morph
 #define nv_as_win_apply_tool_window_style nv_as_win_rs_apply_tool_window_style
 #endif
 
@@ -169,13 +170,8 @@ void nv_as_win_logical_rect_to_physical(
 
 /* Configures `hwnd` as a borderless `WS_POPUP` + `WS_EX_TOOLWINDOW` (omitting `WS_EX_APPWINDOW`)
  * flyout with optional `WS_EX_TOPMOST` and Win11 rounded corners (`DWMWCP_ROUND`). */
-int32_t nv_as_win_apply_flyout_style(
-    void* hwnd,
-    uint8_t material,
-    uint8_t always_on_top,
-    uint8_t rounded);
-
-/* Configures `hwnd` with `WS_EX_TOOLWINDOW` (omitting `WS_EX_APPWINDOW`) for floating panels/PiP. */
+int32_t nv_as_win_apply_flyout_style(void* hwnd, uint8_t material, uint8_t always_on_top, uint8_t rounded);
+int32_t nv_as_win_apply_flyout_morph(void* hwnd, float lx, float ly, float lw, float lh, float corner_radius, float vibrancy_alpha);
 int32_t nv_as_win_apply_tool_window_style(void* hwnd, uint8_t always_on_top);
 
 #ifdef __cplusplus

@@ -6,7 +6,8 @@ use std::sync::Arc;
 use nativeview_abi::SurfaceId;
 use nativeview_interop::{BarEdge, SurfacePresentation};
 
-use crate::spec::{AppPresence, SceneState, ScreenRect, SurfaceOpenSpec};
+use crate::morph::{MorphFrame, ScreenAnchorRect};
+use crate::spec::{AppPresence, DisplayInfo, SceneState, ScreenRect, SurfaceOpenSpec};
 
 /// Typed OS display identifier for [`ResolvedStatusAnchor`].
 #[repr(transparent)]
@@ -19,6 +20,34 @@ pub struct ResolvedStatusAnchor {
     pub rect: ScreenRect,
     pub bar_edge: BarEdge,
     pub display_id: DisplayId,
+}
+
+impl ResolvedStatusAnchor {
+    /// Enriches this status-item anchor with its hosting display's work area and scale factor.
+    #[must_use]
+    pub fn to_screen_anchor(self, displays: &[DisplayInfo], is_rtl: bool) -> ScreenAnchorRect {
+        let matched = displays
+            .iter()
+            .find(|d| self.display_id.0 != 0 && d.display_id == self.display_id.0);
+        match matched {
+            Some(d) => ScreenAnchorRect::from_raw(
+                self.rect,
+                ScreenRect::new(d.work_x, d.work_y, d.work_width, d.work_height),
+                d.scale_factor,
+                d.display_id,
+                self.bar_edge,
+                true,
+                is_rtl,
+            ),
+            None => ScreenAnchorRect::resolve_from_displays(
+                self.rect,
+                displays,
+                self.bar_edge,
+                true,
+                is_rtl,
+            ),
+        }
+    }
 }
 
 /// Callback resolving a `desktop-menu` `tray_id` to its live screen-space anchor rectangle.
@@ -64,6 +93,10 @@ pub enum AppSceneCommand {
     SetBounds {
         surface_id: SurfaceId,
         bounds: ScreenRect,
+    },
+    ApplyMorphFrame {
+        surface_id: SurfaceId,
+        frame: MorphFrame,
     },
     SetSceneState {
         surface_id: SurfaceId,

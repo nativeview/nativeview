@@ -6,7 +6,10 @@
 #include <dlfcn.h>
 
 #include <algorithm>
+#include <cinttypes>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <utility>
 
 #include <nv/app_scene/linux/badge.hpp>
@@ -56,13 +59,8 @@ const LayerShellApi& layer_shell_api_on_main() noexcept {
                     out.set_margin != nullptr && out.is_supported() != FALSE;
     if (!out.available) {
       dlclose(lib);
-      out.is_supported = nullptr;
-      out.init_for_window = nullptr;
-      out.set_layer = nullptr;
-      out.set_monitor = nullptr;
-      out.set_anchor = nullptr;
-      out.set_margin = nullptr;
-      out.set_keyboard_mode = nullptr;
+      out.is_supported = nullptr; out.init_for_window = nullptr; out.set_layer = nullptr;
+      out.set_monitor = nullptr; out.set_anchor = nullptr; out.set_margin = nullptr; out.set_keyboard_mode = nullptr;
     }
     return out;
   }();
@@ -72,12 +70,10 @@ const LayerShellApi& layer_shell_api_on_main() noexcept {
 GdkMonitor* find_target_monitor(const nv::hybrid::ScreenRect& rect, GdkRectangle& out_geom) noexcept {
   out_geom = GdkRectangle{0, 0, 1920, 1080};
   GdkDisplay* display = gdk_display_get_default();
-  if (display == nullptr) return nullptr;
-  GListModel* monitors = gdk_display_get_monitors(display);
+  GListModel* monitors = display != nullptr ? gdk_display_get_monitors(display) : nullptr;
   if (monitors == nullptr) return nullptr;
   const guint count = g_list_model_get_n_items(monitors);
-  const float cx = rect.x + rect.width * 0.5f;
-  const float cy = rect.y + rect.height * 0.5f;
+  const float cx = rect.x + rect.width * 0.5f, cy = rect.y + rect.height * 0.5f;
   GdkMonitor* best = nullptr;
   for (guint i = 0u; i < count; ++i) {
     auto* mon = static_cast<GdkMonitor*>(g_list_model_get_item(monitors, i));
@@ -87,38 +83,43 @@ GdkMonitor* find_target_monitor(const nv::hybrid::ScreenRect& rect, GdkRectangle
     if (cx >= static_cast<float>(geom.x) && cx <= static_cast<float>(geom.x + geom.width) &&
         cy >= static_cast<float>(geom.y) && cy <= static_cast<float>(geom.y + geom.height)) {
       if (best != nullptr) g_object_unref(best);
-      best = mon;
-      out_geom = geom;
-      break;
+      best = mon; out_geom = geom; break;
     }
-    if (best == nullptr) {
-      best = mon;
-      out_geom = geom;
-    } else {
-      g_object_unref(mon);
-    }
+    if (best == nullptr) { best = mon; out_geom = geom; } else { g_object_unref(mon); }
   }
   return best;
 }
 
 bool apply_layer_shell_position(GtkWindow* window, const LayerShellApi& ls,
-                                const nv::hybrid::ScreenRect& rect,
-                                nv::hybrid::FlyoutEdge edge) noexcept {
+                                const nv::hybrid::ScreenRect& rect, nv::hybrid::FlyoutEdge edge) noexcept {
   GdkRectangle geom{};
   GdkMonitor* mon = find_target_monitor(rect, geom);
-  if (ls.set_monitor != nullptr && mon != nullptr) {
-    ls.set_monitor(window, mon);
-  }
-  const LayerShellMargins m = GtkAppSceneHost::compute_layer_shell_margins(
-      rect, geom.x, geom.y, geom.width, geom.height, edge);
-  const int other_v = (m.vertical_edge == 3) ? 2 : 3;
-  ls.set_anchor(window, other_v, FALSE);
+  if (ls.set_monitor != nullptr && mon != nullptr) ls.set_monitor(window, mon);
+  const LayerShellMargins m =
+      GtkAppSceneHost::compute_layer_shell_margins(rect, geom.x, geom.y, geom.width, geom.height, edge);
+  ls.set_anchor(window, (m.vertical_edge == 3) ? 2 : 3, FALSE);
   ls.set_anchor(window, m.vertical_edge, TRUE);
   ls.set_anchor(window, 0, TRUE);
   ls.set_margin(window, 0, m.left);
   ls.set_margin(window, m.vertical_edge, m.vertical_margin);
   if (mon != nullptr) g_object_unref(mon);
   return true;
+}
+
+struct MorphCssState {
+  GdkDisplay* display;
+  GtkCssProvider* provider;
+};
+
+void destroy_morph_css_state(gpointer raw) noexcept {
+  auto* st = static_cast<MorphCssState*>(raw);
+  if (st == nullptr) return;
+  if (st->display != nullptr && st->provider != nullptr) {
+    gtk_style_context_remove_provider_for_display(st->display, GTK_STYLE_PROVIDER(st->provider));
+  }
+  if (st->provider != nullptr) g_object_unref(st->provider);
+  if (st->display != nullptr) g_object_unref(st->display);
+  delete st;
 }
 
 }  // namespace
@@ -173,31 +174,19 @@ void GtkAppSceneHost::set_desktop_app_uri(std::string app_uri) {
 
 void GtkAppSceneHost::update_app_hold_on_main(bool want_hold) noexcept {
   if (app_ == nullptr || app_held_ == want_hold) return;
-  if (want_hold) {
-    g_application_hold(G_APPLICATION(app_));
-    app_held_ = true;
-  } else {
-    g_application_release(G_APPLICATION(app_));
-    app_held_ = false;
-  }
+  if (want_hold) g_application_hold(G_APPLICATION(app_)); else g_application_release(G_APPLICATION(app_));
+  app_held_ = want_hold;
 }
 
 bool GtkAppSceneHost::query_layer_shell_supported() noexcept {
   const int cached = layer_shell_cached_.load(std::memory_order_acquire);
   if (cached >= 0) return cached != 0;
-  if (nv_as_linux_is_wayland() == 0u) {
-    layer_shell_cached_.store(0, std::memory_order_release);
-    return false;
-  }
+  if (nv_as_linux_is_wayland() == 0u) { layer_shell_cached_.store(0, std::memory_order_release); return false; }
   try {
-    const bool avail = nv::os_modules::run_sync_on_gtk_main(gate_, []() -> bool {
-      return layer_shell_api_on_main().available;
-    });
+    const bool avail = nv::os_modules::run_sync_on_gtk_main(gate_, []() { return layer_shell_api_on_main().available; });
     layer_shell_cached_.store(avail ? 1 : 0, std::memory_order_release);
     return avail;
-  } catch (...) {
-    return false;
-  }
+  } catch (...) { return false; }
 }
 
 bool GtkAppSceneHost::configure_flyout_window(GtkWindow* window, const nv::hybrid::ScreenRect& rect,
@@ -219,24 +208,48 @@ bool GtkAppSceneHost::update_flyout_position(GtkWindow* window, const nv::hybrid
                                              nv::hybrid::FlyoutEdge edge) noexcept {
   if (window == nullptr) return false;
   const LayerShellApi& ls = layer_shell_api_on_main();
-  if (!ls.available) return false;
-  return apply_layer_shell_position(window, ls, rect, edge);
+  return ls.available && apply_layer_shell_position(window, ls, rect, edge);
+}
+
+bool GtkAppSceneHost::apply_flyout_morph(GtkWindow* window, const nv::hybrid::ScreenRect& rect,
+                                         nv::hybrid::FlyoutEdge edge, float corner_radius,
+                                         float vibrancy_alpha) noexcept {
+  if (window == nullptr) return false;
+  gtk_window_set_default_size(window, std::max(1, static_cast<int>(std::lround(rect.width))),
+                              std::max(1, static_cast<int>(std::lround(rect.height))));
+  if (std::isfinite(vibrancy_alpha) && vibrancy_alpha >= 0.0f) {
+    gtk_widget_set_opacity(GTK_WIDGET(window), std::clamp(static_cast<double>(vibrancy_alpha), 0.0, 1.0));
+  }
+  if (std::isfinite(corner_radius) && corner_radius >= 0.0f) {
+    GdkDisplay* display = gtk_widget_get_display(GTK_WIDGET(window));
+    if (display != nullptr) {
+      char cls[32], css[96];
+      std::snprintf(cls, sizeof(cls), "nv-morph-%" PRIxPTR, reinterpret_cast<uintptr_t>(window));
+      gtk_widget_add_css_class(GTK_WIDGET(window), cls);
+      auto* st = static_cast<MorphCssState*>(g_object_get_data(G_OBJECT(window), "nv-morph-css"));
+      if (st == nullptr || st->display != display) {
+        auto* next = new MorphCssState{GDK_DISPLAY(g_object_ref(display)), gtk_css_provider_new()};
+        gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(next->provider),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_set_data_full(G_OBJECT(window), "nv-morph-css", next, destroy_morph_css_state);
+        st = next;
+      }
+      std::snprintf(css, sizeof(css), "window.%s { border-radius: %dpx; }", cls,
+                    std::max(0, static_cast<int>(std::lround(corner_radius))));
+      gtk_css_provider_load_from_string(st->provider, css);
+    }
+  }
+  return update_flyout_position(window, rect, edge);
 }
 
 nv::hybrid::AppSceneCapabilities GtkAppSceneHost::capabilities(NvSurfaceToken) {
   const bool wayland = nv_as_linux_is_wayland() != 0u;
   const bool has_layer_shell = wayland && query_layer_shell_supported();
   return nv::hybrid::AppSceneCapabilities{
-      .supportsMultiSurface = true,
-      .supportsAccessoryMode = true,
-      .supportsAnchoredFlyout = true,
-      .supportsStatusItemAnchor = true,
-      .supportsGlobalPositioning = !wayland || has_layer_shell,
-      .supportsSheet = true,
-      .supportsPip = false,
-      .supportsBackdropMaterial = false,
-      .supportsAppBadge = nv_as_linux_supports_app_badge() != 0u,
-      .reserved0 = 0u, .reserved1 = 0u, .reserved2 = 0u,
+      .supportsMultiSurface = true, .supportsAccessoryMode = true, .supportsAnchoredFlyout = true,
+      .supportsStatusItemAnchor = true, .supportsGlobalPositioning = !wayland || has_layer_shell,
+      .supportsSheet = true, .supportsPip = false, .supportsBackdropMaterial = false,
+      .supportsAppBadge = nv_as_linux_supports_app_badge() != 0u, .reserved0 = 0u, .reserved1 = 0u, .reserved2 = 0u,
   };
 }
 
@@ -261,53 +274,32 @@ std::vector<nv::hybrid::DisplayInfo> GtkAppSceneHost::listDisplays(NvSurfaceToke
         const float scale = scale_i > 0 ? static_cast<float>(scale_i) : 1.0f;
         out.push_back(nv::hybrid::DisplayInfo{
             .displayId = static_cast<uint32_t>(i + 1u),
-            .boundsX = static_cast<float>(geom.x),
-            .boundsY = static_cast<float>(geom.y),
-            .boundsWidth = static_cast<float>(std::max(1, geom.width)),
-            .boundsHeight = static_cast<float>(std::max(1, geom.height)),
-            .workX = static_cast<float>(geom.x),
-            .workY = static_cast<float>(geom.y),
-            .workWidth = static_cast<float>(std::max(1, geom.width)),
-            .workHeight = static_cast<float>(std::max(1, geom.height)),
-            .scaleFactor = scale,
-            .isPrimary = (i == 0u),
-            .reserved0 = 0u,
-            .reserved1 = 0u,
-            .reserved2 = 0u,
+            .boundsX = static_cast<float>(geom.x), .boundsY = static_cast<float>(geom.y),
+            .boundsWidth = static_cast<float>(std::max(1, geom.width)), .boundsHeight = static_cast<float>(std::max(1, geom.height)),
+            .workX = static_cast<float>(geom.x), .workY = static_cast<float>(geom.y),
+            .workWidth = static_cast<float>(std::max(1, geom.width)), .workHeight = static_cast<float>(std::max(1, geom.height)),
+            .scaleFactor = scale, .isPrimary = (i == 0u), .reserved0 = 0u, .reserved1 = 0u, .reserved2 = 0u,
         });
         g_object_unref(mon);
       }
     }
-    if (out.empty()) {
-      out.push_back(detail::default_fallback_display());
-    }
+    if (out.empty()) out.push_back(detail::default_fallback_display());
     return out;
   });
 }
 
 int32_t GtkAppSceneHost::apply_os_presence(nv::hybrid::AppPresence presence) noexcept {
-  const bool resident = (presence == nv::hybrid::AppPresence::Accessory ||
-                         presence == nv::hybrid::AppPresence::Adaptive);
+  const bool resident =
+      (presence == nv::hybrid::AppPresence::Accessory || presence == nv::hybrid::AppPresence::Adaptive);
   try {
-    nv::os_modules::run_sync_on_gtk_main(gate_, [this, resident]() -> int {
-      want_hold_ = resident;
-      update_app_hold_on_main(resident);
-      return 0;
-    });
+    nv::os_modules::run_sync_on_gtk_main(gate_, [this, resident]() { want_hold_ = resident; update_app_hold_on_main(resident); return 0; });
     return NV_MOD_OK;
-  } catch (const nv::host::DirectError& e) {
-    return e.code();
-  } catch (...) {
-    return NV_MOD_INTERNAL_ERROR;
-  }
+  } catch (const nv::host::DirectError& e) { return e.code(); } catch (...) { return NV_MOD_INTERNAL_ERROR; }
 }
 
 void GtkAppSceneHost::dispatch_ui_sync(std::function<void()> fn) {
   if (!fn) return;
-  (void)nv::os_modules::run_sync_on_gtk_main(gate_, [fn = std::move(fn)]() -> int {
-    fn();
-    return 0;
-  });
+  (void)nv::os_modules::run_sync_on_gtk_main(gate_, [fn = std::move(fn)]() { fn(); return 0; });
 }
 
 namespace {

@@ -3,13 +3,17 @@
 use std::sync::PoisonError;
 
 use nativeview_abi::SurfaceId;
+use nativeview_host_services::ServiceError;
 use nativeview_interop::{compute_flyout_rect, snap_rect_to_scale, BarEdge, WindowRect};
 
-use crate::convert::{edge_to_interop, rect_to_interop};
-use crate::spec::{DisplayInfo, FlyoutAnchorKind, ScreenRect, SurfaceOpenSpec, SurfaceRole};
+use crate::convert::{edge_to_interop, map_wm_error, rect_to_interop};
+use crate::morph::{MorphFrame, ScreenAnchorRect};
+use crate::spec::{
+    DisplayInfo, FlyoutAnchorKind, ScreenRect, SurfaceBoundsUpdate, SurfaceOpenSpec, SurfaceRole,
+};
 use crate::policy::{FLYOUT_ANCHOR_GAP_PX, FLYOUT_SCREEN_MARGIN_PX};
 
-use super::HostAppScene;
+use super::{AppSceneCommand, HostAppScene};
 
 #[inline]
 pub(super) fn rect_contains_point(r: ScreenRect, x: f32, y: f32) -> bool {
@@ -46,6 +50,71 @@ pub(super) fn pick_display_for_anchor(
 }
 
 impl HostAppScene {
+    /// Resolves a `desktop-menu` `tray_id` into a work-area-aware [`ScreenAnchorRect`] for
+    /// cross-surface flyout and multi-detent morph positioning across Apple, Windows, and Linux.
+    pub fn resolve_screen_anchor_for_tray(
+        &self,
+        tray_id: u32,
+        is_rtl: bool,
+    ) -> Option<ScreenAnchorRect> {
+        let resolved = self.resolve_status_anchor(tray_id)?;
+        let displays = self.platform.list_displays().unwrap_or_default();
+        Some(resolved.to_screen_anchor(&displays, is_rtl))
+    }
+
+    /// Applies one [`MorphFrame`] produced by [`crate::DetentMorphEngine`] to a live flyout
+    /// surface, updating `WindowManager`, dispatching `AppSceneCommand::ApplyMorphFrame`, and
+    /// emitting `SurfaceBoundsUpdate`.
+    pub fn apply_morph_frame(
+        &self,
+        surface_id: SurfaceId,
+        frame: MorphFrame,
+    ) -> Result<(), ServiceError> {
+        let (actual, scale_factor) = {
+            let mut st = self.lock();
+            if !st.surfaces.contains_key(&surface_id) {
+                return Err(ServiceError::InvalidArg(format!(
+                    "surface {} not found",
+                    surface_id.raw()
+                )));
+            }
+            let sf = st
+                .surfaces
+                .get(&surface_id)
+                .map(|e| e.scale_factor)
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .unwrap_or(1.0);
+            st.wm
+                .set_bounds_with_scale(surface_id, rect_to_interop(frame.bounds), sf)
+                .map_err(map_wm_error)?;
+            st.drain_wm_events();
+            let actual = st
+                .wm
+                .get(surface_id)
+                .map(|w| {
+                    let b = w.descriptor.bounds;
+                    ScreenRect::new(b.x, b.y, b.width, b.height)
+                })
+                .unwrap_or(frame.bounds);
+            (actual, sf)
+        };
+        let mut applied = frame;
+        applied.bounds = actual;
+        self.dispatch_command(AppSceneCommand::ApplyMorphFrame {
+            surface_id,
+            frame: applied,
+        });
+        self.emit_bounds(SurfaceBoundsUpdate {
+            surface_id: surface_id.raw(),
+            x: actual.x,
+            y: actual.y,
+            width: actual.width,
+            height: actual.height,
+            scale_factor,
+        });
+        Ok(())
+    }
+
     /// Computes clamped flyout bounds for `surface_id` given an intrinsic/requested content size,
     /// respecting `[min_size, max_size]`, live status-item anchor, display work area, and scale.
     pub fn compute_flyout_bounds_for_size(

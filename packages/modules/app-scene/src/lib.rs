@@ -69,6 +69,7 @@ pub mod convert;
 #[cfg(feature = "native")]
 pub mod coordinator;
 mod memory;
+pub mod morph;
 #[cfg(feature = "native")]
 pub mod native;
 pub mod policy;
@@ -95,6 +96,11 @@ pub use coordinator::{
     StatusItemAnchorResolver,
 };
 pub use memory::MemoryAppScene;
+pub use morph::{
+    project_detent, ColorPolarity, DetentKind, DetentMorphConfig, DetentMorphEngine, DetentSpec,
+    LiftConfig, LiftController, LiftPhase, LiftSnapshot, MorphFrame, MorphSpringSpec,
+    MorphSpringState, ScreenAnchorRect, MAX_MORPH_DETENTS,
+};
 #[cfg(feature = "native")]
 pub use native::{input_pane_occluded_to_insets, NativeAppScenePlatform, WinInputPaneObserver};
 pub use policy::{

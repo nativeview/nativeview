@@ -306,21 +306,13 @@ class WebAppSceneHost {
 
   /** @returns {AppSceneCapabilities} */
   capabilities() {
-    const env = this.env;
-    const extension = env?.extension ?? false;
+    const env = this.env, extension = env?.extension ?? false;
     return {
-      supportsMultiSurface: env !== null,
-      supportsAccessoryMode: false,
-      supportsAnchoredFlyout: env !== null && (extension || env.popover),
-      supportsStatusItemAnchor: extension,
-      supportsGlobalPositioning: false,
-      supportsSheet: false,
-      supportsPip: env?.pip != null,
-      supportsBackdropMaterial: env?.backdrop ?? false,
-      supportsAppBadge: env !== null && (extension || env.navigatorBadge),
-      reserved0: 0,
-      reserved1: 0,
-      reserved2: 0,
+      supportsMultiSurface: env !== null, supportsAccessoryMode: false,
+      supportsAnchoredFlyout: env !== null && (extension || env.popover), supportsStatusItemAnchor: extension,
+      supportsGlobalPositioning: false, supportsSheet: false, supportsPip: env?.pip != null,
+      supportsBackdropMaterial: env?.backdrop ?? false, supportsAppBadge: env !== null && (extension || env.navigatorBadge),
+      reserved0: 0, reserved1: 0, reserved2: 0,
     };
   }
 
@@ -438,20 +430,9 @@ class WebAppSceneHost {
     else if (num(s.availWidth) > 0 && num(s.availHeight) > 0) work = [num(s.availLeft), num(s.availTop), num(s.availWidth), num(s.availHeight)];
     const dpr = num(window.devicePixelRatio);
     return [{
-      displayId: 1,
-      boundsX: 0,
-      boundsY: 0,
-      boundsWidth: width,
-      boundsHeight: height,
-      workX: work[0],
-      workY: work[1],
-      workWidth: work[2],
-      workHeight: work[3],
-      scaleFactor: dpr > 0 ? dpr : 1,
-      isPrimary: true,
-      reserved0: 0,
-      reserved1: 0,
-      reserved2: 0,
+      displayId: 1, boundsX: 0, boundsY: 0, boundsWidth: width, boundsHeight: height,
+      workX: work[0], workY: work[1], workWidth: work[2], workHeight: work[3],
+      scaleFactor: dpr > 0 ? dpr : 1, isPrimary: true, reserved0: 0, reserved1: 0, reserved2: 0,
     }];
   }
 }

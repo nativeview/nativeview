@@ -485,3 +485,32 @@ fn direct_ffi_host_ops_roundtrip_and_dismiss_policy() {
     bad.surface_key.clear();
     assert_eq!(client.open_surface(bad), Err(NvModStatus::InvalidArg));
 }
+
+#[test]
+fn web_app_scene_resolves_screen_anchor_and_applies_morph_frame() {
+    let browser = MockBrowser::new(Env { pip: false, ..EXTENSION });
+    let scene = browser.scene();
+    let spec = SurfaceOpenSpec::status_flyout("morph-pop", 1, None, Size2f::new(320.0, 180.0));
+    let raw_id = scene.open_surface(spec).expect("open popover");
+    let sid = SurfaceId::from_raw(raw_id).expect("valid surface id");
+
+    let anchor = scene.resolve_screen_anchor(
+        ScreenRect::new(1120.0, 4.0, 28.0, 24.0),
+        nativeview_interop::BarEdge::Top,
+        false,
+    );
+    assert!(anchor.work_area.width > 0.0 && anchor.work_area.height > 0.0);
+    assert_eq!(anchor.bar_edge, nativeview_interop::BarEdge::Top);
+
+    let mut engine = nativeview_app_scene::DetentMorphEngine::menu_bar_defaults(
+        anchor,
+        nativeview_app_scene::DetentMorphConfig::default(),
+    );
+    engine.select_detent(1);
+    let frame = engine.tick(1.0 / 60.0, true);
+    scene.apply_morph_frame(sid, frame).expect("apply morph frame");
+    let stored = scene.surface_morph(sid).expect("stored morph frame");
+    assert_eq!(stored.corner_radius, frame.corner_radius);
+    assert_eq!(stored.bounds, frame.bounds);
+    assert_eq!(scene.surface_bounds(sid), Some(frame.bounds));
+}

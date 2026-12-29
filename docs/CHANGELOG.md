@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 7G — Apple CoreText `CALayer` Fast Path, Sync Sheet Measurement & Cross-Surface Portal `Lift` / Menu-Bar Morph
+
+- **Apple CoreText `CALayer` fast path, lazy TextKit teardown & synchronous first-frame sheet measurement (`packages/backends/apple`, `hosts/macos-shell`)**: upgraded macOS `NvAppleStaticTextView` onto `NvAppleFastTextLayer` (`makeBackingLayer` / `wantsUpdateLayer` / `updateLayer` with Retina scale, Aqua/DarkAqua `performAsCurrentDrawingAppearance:`, unflipped `CGContext` flip fix, and 16-byte-aligned 2-channel monochrome rasters); added cancellable 650 ms debounced passive TextKit teardown with `gr.numberOfTouches > 0` + `accessibilityElementsHidden` forwarding on `NvIosSelectableTextView`; and wired synchronous first-frame intrinsic sheet measurement (`present:NO` → attach → measure/size → present with cramped-safe-area & `max_height` clamping in `sheet_anim.m`, `DockedSheet.mm`, `WindowManager.mm`, `Host+TopLayer.mm`; `10/10` Swift, macOS/iOS `-Werror`, `nv_macos_shell` green).
+- **Cross-surface Portal `Lift` & scrubbable multi-detent menu-bar morph (`packages/modules/app-scene`, `packages/modules/desktop-menu`)**: added canonical 44-byte `ScreenAnchorRect` handoff between `desktop-menu` tray/status-bar anchors and `app-scene` `AnchoredFlyout`, composable `LiftController` + velocity-preserving `DetentMorphEngine` (`morph/{anchor,detent,lift,spring}.rs` with clamped `omega0`), and native `ApplyMorphFrame` leaves across Apple (`flyout.m`), Windows (`shell_core.c`), GTK4 (per-window `window.nv-morph-<ptr>` scoped CSS with ref-counted `GdkDisplay` teardown, `366 <= 376` prod LOC), and Web (`35/35` Rust, `clippy -D warnings`, `wasm32`, GTK4 `-Werror`, 3-pass `# READY`).
+
+---
+
 ## Wave 6E — Web-Shell E2E & Overlay Observer Fixes, `soft_nav.js` Race Hardening & Android Views TextInput Polish
 
 - **Web `soft_nav.js` race & script-tracking hardening (`packages/backends/web/js/soft_nav.js`)**: replaced per-nav script sets with persistent `ran` tracking across reuse stubs, evicted aborted fetches from `cache` on `"abort"` and rejected aborted hits, bumped `navSeq`/aborted `activeAc`/restored `histIdx` on `popstate` same-page reversals, normalized MIME parameters + `importmap`/`nomodule`/relative `src` resolution in `needsLoad`, scoped persistent regions to `[data-nv-persist]:not(script)`, restored bfcache `pageshow` scroll ownership, and guarded malformed hash decoding (`20/20` Chrome `soft_nav.test.mjs`, `5/5` Rust `soft_nav`, 2-pass `# READY`).

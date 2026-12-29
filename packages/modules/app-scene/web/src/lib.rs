@@ -24,11 +24,11 @@ use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, OwnedHostOps
 use nativeview_app_scene::convert::{record_flyout_dismissal_in, surface_bounds_in};
 use nativeview_app_scene::spec::AppSceneBackend as Browser;
 use nativeview_app_scene::{
-    box_app_scene_host_ops, validate_size2f, AppSceneEvent, NvModAppSceneHostOps, ScreenRect,
-    Size2f, SurfaceLifecycleKind,
+    box_app_scene_host_ops, validate_size2f, AppSceneEvent, MorphFrame, NvModAppSceneHostOps,
+    ScreenAnchorRect, ScreenRect, Size2f, SurfaceLifecycleKind,
 };
 use nativeview_host_services::ServiceError;
-use nativeview_interop::WindowRect;
+use nativeview_interop::{BarEdge, WindowRect};
 
 pub use headless::HeadlessBrowser;
 pub use popup::{clamp_extension_popup_size, EXTENSION_POPUP_MAX_HEIGHT_PX, EXTENSION_POPUP_MAX_WIDTH_PX};
@@ -163,6 +163,59 @@ impl WebAppScene {
         };
         self.inner.emit_bounds(sink, surface_id, rect);
         Ok(applied)
+    }
+
+    /// Resolves a browser-coordinate anchor rectangle against the active display work area into a
+    /// [`ScreenAnchorRect`] ready to drive [`nativeview_app_scene::DetentMorphEngine`] on Web.
+    #[must_use]
+    pub fn resolve_screen_anchor(
+        &self,
+        anchor: ScreenRect,
+        bar_edge: BarEdge,
+        is_rtl: bool,
+    ) -> ScreenAnchorRect {
+        let displays = self.inner.browser.list_displays().unwrap_or_default();
+        ScreenAnchorRect::resolve_from_displays(anchor, &displays, bar_edge, true, is_rtl)
+    }
+
+    /// Applies one [`MorphFrame`] produced by [`nativeview_app_scene::DetentMorphEngine`] to a
+    /// live Web flyout/popover surface, forwarding bounds, corner radius, and vibrancy alpha to
+    /// the browser host and keeping `WindowManager` + tracked morph state in sync.
+    pub fn apply_morph_frame(
+        &self,
+        surface_id: SurfaceId,
+        frame: MorphFrame,
+    ) -> Result<(), ServiceError> {
+        {
+            let st = self.inner.lock();
+            let _ = st.entry(surface_id)?;
+        }
+        self.inner.browser.set_surface_bounds(surface_id.raw(), frame.bounds)?;
+        let sink = {
+            let mut st = self.inner.lock();
+            let _ = st.wm.set_bounds(
+                surface_id,
+                WindowRect::new(
+                    frame.bounds.x,
+                    frame.bounds.y,
+                    frame.bounds.width,
+                    frame.bounds.height,
+                ),
+            );
+            let _ = st.wm.drain_events();
+            if let Some(entry) = st.surfaces.get_mut(&surface_id) {
+                entry.last_morph = Some(frame);
+            }
+            st.event_sink
+        };
+        self.inner.emit_bounds(sink, surface_id, frame.bounds);
+        Ok(())
+    }
+
+    /// Returns the last [`MorphFrame`] applied to `surface_id` (bounds, corner radius, vibrancy, detent).
+    #[must_use]
+    pub fn surface_morph(&self, surface_id: SurfaceId) -> Option<MorphFrame> {
+        self.inner.lock().surfaces.get(&surface_id).and_then(|e| e.last_morph)
     }
 
     /// Returns the currently tracked logical bounds of `surface_id`, if open.

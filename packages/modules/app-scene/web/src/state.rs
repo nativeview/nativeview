@@ -12,9 +12,9 @@ use nativeview_app_scene::convert::{
 use nativeview_app_scene::spec::AppSceneBackend as Browser;
 use nativeview_app_scene::{
     emit_app_scene_surface_bounds_changed, emit_app_scene_surface_lifecycle,
-    emit_app_scene_surface_state_changed, validate_surface_open_spec, FlyoutAnchorKind, SceneState,
-    ScreenRect, Size2f, SurfaceBoundsUpdate, SurfaceLifecycleKind, SurfaceOpenSpec, SurfaceRole,
-    TRAY_TOGGLE_DEBOUNCE_MS,
+    emit_app_scene_surface_state_changed, validate_surface_open_spec, FlyoutAnchorKind, MorphFrame,
+    SceneState, ScreenRect, Size2f, SurfaceBoundsUpdate, SurfaceLifecycleKind, SurfaceOpenSpec,
+    SurfaceRole, TRAY_TOGGLE_DEBOUNCE_MS,
 };
 use nativeview_host_services::ServiceError;
 use nativeview_interop::{
@@ -36,6 +36,7 @@ pub(crate) struct WebSurfaceEntry {
     pub(crate) min_size: Option<Size2f>,
     pub(crate) max_size: Option<Size2f>,
     pub(crate) is_extension_popup_surface: bool,
+    pub(crate) last_morph: Option<MorphFrame>,
 }
 
 pub(crate) struct WebSceneState {
@@ -260,6 +261,7 @@ impl WebSceneInner {
             min_size: spec.min_size,
             max_size: spec.max_size,
             is_extension_popup_surface: is_ext_popup,
+            last_morph: None,
         };
 
         // The browser realizes the surface and names it; the window manager then tracks that id.
