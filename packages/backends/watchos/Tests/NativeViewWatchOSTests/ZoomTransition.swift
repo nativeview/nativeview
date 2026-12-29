@@ -72,10 +72,90 @@ final class NvZoomTransitionTests: XCTestCase {
         if NvZoomTransitionSupport.isAvailable {
             XCTAssertEqual(layered.zoomDestination?.id, dest)
             XCTAssertEqual(layered.zoomDestination?.tag, "photo-1")
+            XCTAssertEqual(layered.zoomDestination?.preventDismiss, false)
             XCTAssertEqual(layered.zoomDestinationIds, [dest])
         } else {
             XCTAssertNil(layered.zoomDestination)
             XCTAssertTrue(layered.zoomDestinationIds.isEmpty)
         }
+    }
+
+    func testZoomDismissCoordinatorBlocksRestoresAndIgnoresProgrammaticReplacement() {
+        let destId = NodeId(raw: 42)
+        let otherId = NodeId(raw: 99)
+        let unguarded = NvZoomDestinationItem(
+            id: destId, tag: "photo-1", frame: CGRect(x: 0, y: 0, width: 390, height: 844),
+            preventDismiss: false, overlays: [], selectableTexts: [], accessibilityLayer: []
+        )
+        let guarded = NvZoomDestinationItem(
+            id: destId, tag: "photo-1", frame: CGRect(x: 0, y: 0, width: 390, height: 844),
+            preventDismiss: true, overlays: [], selectableTexts: [], accessibilityLayer: []
+        )
+        let other = NvZoomDestinationItem(
+            id: otherId, tag: "photo-2", frame: CGRect(x: 0, y: 0, width: 390, height: 844),
+            preventDismiss: false, overlays: [], selectableTexts: [], accessibilityLayer: []
+        )
+
+        var coord = NvZoomDismissCoordinator()
+        coord.sync(unguarded)
+        XCTAssertEqual(coord.presented?.item, unguarded)
+
+        // Leave guard turns on dynamically: presented item updates in place with same generation.
+        let initialGen = coord.presented?.generation
+        coord.sync(guarded)
+        XCTAssertEqual(coord.presented?.item.preventDismiss, true)
+        XCTAssertEqual(coord.presented?.generation, initialGen)
+
+        // Raced OS dismiss while guard holds: SwiftUI clears `$presented` before calling onDismiss.
+        coord.presented = nil
+        let dismissedId = coord.beginOsDismiss()
+        XCTAssertEqual(dismissedId, destId)
+        let restored = coord.finishOsDismiss(dismissedId: destId, liveDestination: guarded, isPaired: true)
+        XCTAssertEqual(restored, guarded)
+        XCTAssertNil(coord.dismissedByOsId)
+        XCTAssertNil(coord.presented)
+        coord.sync(guarded)
+        XCTAssertEqual(coord.presented?.item, guarded)
+
+        // Leave guard clears: interactive dismiss succeeds even in paired async mode where live
+        // destination hasn't unmounted yet (unguarded live node must latch dismissedByOsId).
+        coord.sync(unguarded)
+        coord.presented = nil
+        XCTAssertEqual(coord.beginOsDismiss(), destId)
+        let afterClear = coord.finishOsDismiss(dismissedId: destId, liveDestination: unguarded, isPaired: true)
+        XCTAssertNil(afterClear)
+        XCTAssertEqual(coord.dismissedByOsId, destId)
+        XCTAssertNil(coord.presented)
+
+        // Duplicate sync for same unguarded id stays dismissed until route unmounts.
+        coord.sync(unguarded)
+        XCTAssertNil(coord.presented)
+
+        // If guard turns back on while node is still live, coordinator clears latch and re-presents.
+        coord.sync(guarded)
+        XCTAssertEqual(coord.presented?.item, guarded)
+        XCTAssertNil(coord.dismissedByOsId)
+
+        // Programmatic replacement (destA -> destB) suppresses spurious onDismiss for destA while destB is presented.
+        coord.sync(other)
+        XCTAssertEqual(coord.presented?.item, other)
+        XCTAssertNil(coord.beginOsDismiss())
+
+        // Rust-driven unmount suppresses spurious onDismiss for destB.
+        coord.sync(nil)
+        XCTAssertNil(coord.presented)
+        XCTAssertNil(coord.beginOsDismiss())
+        XCTAssertNil(coord.dismissedByOsId)
+
+        // Programmatic dismiss of destA -> immediate reopen of destA before stale onDismiss ->
+        // subsequent genuine user swipe-to-dismiss on the reopened destA MUST fire GoBack!
+        coord.sync(unguarded)
+        let firstGen = coord.presented?.generation
+        coord.sync(nil)
+        coord.sync(unguarded)
+        XCTAssertNotEqual(coord.presented?.generation, firstGen)
+        XCTAssertNil(coord.beginOsDismiss(), "stale onDismiss while reopened cover is active must be ignored")
+        coord.presented = nil
+        XCTAssertEqual(coord.beginOsDismiss(), destId, "genuine user swipe on reopened destA must fire GoBack")
     }
 }

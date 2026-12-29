@@ -32,6 +32,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// below `nvActiveSubviewStart` (the overlays under the topmost modal) are inert like the content.
 @interface NvAppleOverlayContainerView : NvPlatformView
 @property (nonatomic, assign) NSUInteger nvActiveSubviewStart;
+/// Optional external superview (e.g. a presented UIKit zoom transition VC view) hosting this
+/// overlay container so `TopLayerHost::ensure` keeps it hoisted without thrashing back to `root`.
+@property (nonatomic, weak, nullable) NvPlatformView *nvExternalHost;
 /// `view` is (inside) a subview at or above `nvActiveSubviewStart`.
 - (BOOL)nvIsInActiveLayer:(NvPlatformView *)view;
 /// Runs after the layer (with its root) joins a window: native popovers requested while the

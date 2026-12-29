@@ -33,6 +33,19 @@ struct LiveContact {
   uint8_t type;
   CGPoint last;
 };
+
+static BOOL is_in_overlay_container(UIView *view) {
+  for (UIView *v = view; v != nil; v = v.superview) {
+    if ([v isKindOfClass:[NvAppleOverlayContainerView class]]) return YES;
+  }
+  return NO;
+}
+
+static CGPoint touch_surface_point(UITouch *touch, UIView *root, CGPoint originOffset) {
+  const CGPoint local = [touch locationInView:root];
+  if (is_in_overlay_container(touch.view)) return local;
+  return CGPointMake(local.x + originOffset.x, local.y + originOffset.y);
+}
 }  // namespace
 
 /// Forwards UIKit touch samples (`touchesBegan/Moved/Ended/Cancelled`) as untargeted `RAW_POINTER`
@@ -69,8 +82,7 @@ struct LiveContact {
       const uint8_t type = touch.type == UITouchTypePencil ? NV_POINTER_TYPE_PEN : NV_POINTER_TYPE_TOUCH;
       it = _contacts.insert(_contacts.end(), LiveContact{key, lastContactId, type, CGPointZero});
     }
-    const CGPoint local = [touch locationInView:root];
-    it->last = CGPointMake(local.x + self.nvOriginOffset.x, local.y + self.nvOriginOffset.y);
+    it->last = touch_surface_point(touch, root, self.nvOriginOffset);
     const LiveContact contact = *it;
     if (remove) _contacts.erase(it);
     const float pressure =
@@ -95,8 +107,7 @@ struct LiveContact {
     NSMutableSet<UITouch *> *keep = nil;
     for (UITouch *touch in touches) {
       if (nv::apple::owns_native_pointer(touch.view)) {
-        const CGPoint local = [touch locationInView:self.view];
-        const CGPoint pt = CGPointMake(local.x + self.nvOriginOffset.x, local.y + self.nvOriginOffset.y);
+        const CGPoint pt = touch_surface_point(touch, self.view, self.nvOriginOffset);
         const BOOL blocked = host.hasOpenTopLayerOverlay && [host pressTopLayerAtPoint:pt hitView:touch.view];
         if (!blocked) { [self ignoreTouch:touch forEvent:event]; continue; }
       }

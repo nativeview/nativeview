@@ -181,15 +181,16 @@ void TopLayerHost::ensure(NvPlatformView *root) {
     std::weak_ptr<NativePopoverManager> popovers = native_popovers_;
     overlay.nvOnWindowAttach = ^{ present_pending_after_window_attach(popovers, kPresentPendingAttempts); };
   }
+  NvPlatformView *overlayHost = overlay.nvExternalHost ?: root;
   fill_root(content, root);
-  fill_root(overlay, root);
+  fill_root(overlay, overlayHost);
   if (content.superview != root) [root addSubview:content];
-  if (overlay.superview != root || root.subviews.lastObject != overlay) {
+  if (overlay.superview != overlayHost || overlayHost.subviews.lastObject != overlay) {
 #if TARGET_OS_OSX
-    [root addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
+    [overlayHost addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
 #else
-    [root addSubview:overlay];
-    [root bringSubviewToFront:overlay];
+    [overlayHost addSubview:overlay];
+    [overlayHost bringSubviewToFront:overlay];
 #endif
   }
 }
@@ -266,6 +267,7 @@ void TopLayerHost::set(const TopLayerPolicy &policy, std::span<NvPlatformView *c
 void TopLayerHost::clear() {
   if (native_popovers_) native_popovers_->clear();
   if (overlay != nil) {
+    overlay.nvExternalHost = nil;
     NSArray<NvPlatformView *> *mounted = overlay.subviews;
     for (NSUInteger j = mounted.count; j-- > 0u;) detach_view(mounted[j]);
     overlay.nvActiveSubviewStart = 0u;
