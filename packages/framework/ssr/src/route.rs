@@ -187,6 +187,7 @@ impl SsrPageOptions {
     }
 
     pub(crate) fn shell(&self) -> Result<Option<Bytes>, SsrError> {
+        self.validate_resources()?;
         match self.delivery.render {
             RenderMode::Ssr => Ok(None),
             RenderMode::Ssg => self

@@ -1,8 +1,8 @@
 //! Inert `application/x-nv-state` `StateSlab` hydration snapshot tag encoding and HTML-aware
 //! extraction.
 
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use nativeview_backend_web::push_script_data_escaped;
 use nativeview_reactive::SNAPSHOT_HEADER_BYTES;
 
@@ -52,104 +52,134 @@ fn scan_to_tag_end(bytes: &[u8], mut i: usize) -> usize {
     bytes.len()
 }
 
-fn match_raw_text_tag(bytes: &[u8], start: usize) -> Option<(&'static [u8], usize)> {
-    const RAW_TAGS: &[&[u8]] = &[b"script", b"style", b"textarea", b"title"];
-    let rest = &bytes[start..];
-    for &tag in RAW_TAGS {
-        if rest.len() > tag.len()
-            && rest[..tag.len()].eq_ignore_ascii_case(tag)
-            && matches!(
-                rest[tag.len()],
-                b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c'
-            )
-        {
-            return Some((tag, start + tag.len()));
+fn starts_tag(rest: &[u8], name: &[u8]) -> bool {
+    matches!(
+        rest.get(name.len()),
+        Some(b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')
+    ) && rest[..name.len()].eq_ignore_ascii_case(name)
+}
+
+fn raw_text_tag(rest: &[u8]) -> Option<&'static [u8]> {
+    // The hydration client always parses with scripting enabled.
+    const RAW_TAGS: &[&[u8]] = &[
+        b"script",
+        b"style",
+        b"textarea",
+        b"title",
+        b"iframe",
+        b"xmp",
+        b"noembed",
+        b"noframes",
+        b"noscript",
+    ];
+    RAW_TAGS.iter().copied().find(|tag| starts_tag(rest, tag))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScriptState {
+    Data,
+    Escaped,
+    DoubleEscaped,
+}
+
+/// Return the position of the appropriate closing tag. In double-escaped
+/// script data, the first closing script only leaves the double-escaped state.
+fn raw_text_end(bytes: &[u8], mut i: usize, tag: &[u8]) -> Option<usize> {
+    let mut state = ScriptState::Data;
+    while i < bytes.len() {
+        let rest = &bytes[i..];
+        if rest.starts_with(b"</") && starts_tag(&rest[2..], tag) {
+            if state != ScriptState::DoubleEscaped {
+                return Some(i);
+            }
+            state = ScriptState::Escaped;
+            i += 2 + tag.len();
+        } else if tag == b"script" && state == ScriptState::Data && rest.starts_with(b"<!--") {
+            state = ScriptState::Escaped;
+            i += 2; // The two hyphens can also start the closing sequence.
+        } else if state != ScriptState::Data && rest.starts_with(b"-->") {
+            state = ScriptState::Data;
+            i += 3;
+        } else if state == ScriptState::Escaped && rest[0] == b'<' && starts_tag(&rest[1..], tag) {
+            state = ScriptState::DoubleEscaped;
+            i += 1 + tag.len();
+        } else {
+            i += 1;
         }
     }
     None
 }
 
-fn skip_raw_text_body(bytes: &[u8], mut i: usize, tag: &[u8]) -> usize {
-    while i + 2 + tag.len() <= bytes.len() {
-        if bytes[i] == b'<' && bytes[i + 1] == b'/' {
-            let after_slash = &bytes[i + 2..];
-            if after_slash.len() >= tag.len()
-                && after_slash[..tag.len()].eq_ignore_ascii_case(tag)
-            {
-                let after_tag = i + 2 + tag.len();
-                if after_tag == bytes.len()
-                    || matches!(
-                        bytes[after_tag],
-                        b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c'
-                    )
-                {
-                    let mut j = after_tag;
-                    while j < bytes.len() && bytes[j] != b'>' {
-                        j += 1;
-                    }
-                    return (j + 1).min(bytes.len());
-                }
-            }
-        }
-        i += 1;
-    }
-    bytes.len()
-}
-
 /// Extracts and Base64-decodes the latest complete `StateSlab` hydration snapshot tag embedded in
 /// SSR HTML (`Ok(None)` when no snapshot tag is present).
 ///
-/// Skips HTML comments (`<!-- ... -->`), non-snapshot raw-text/RCDATA elements (`<script>`,
-/// `<style>`, `<textarea>`, `<title>`), and quoted tag attributes so fake tags in comments or
-/// inline scripts cannot spoof a hydration snapshot.
+/// Only paired script and acknowledgment tags in the live document count.
+/// Ignore template contents, raw text, quoted attributes, and comments.
 pub fn extract_state_snapshot(html: &str) -> Result<Option<Vec<u8>>, SsrError> {
     let bytes = html.as_bytes();
     let mut i = 0usize;
-    let mut latest_b64: Option<&str> = None;
+    let mut template_depth = 0usize;
+    let mut latest_b64 = None;
 
-    while i < bytes.len() {
-        let Some(rel_lt) = html[i..].find('<') else {
-            break;
-        };
+    while let Some(rel_lt) = html[i..].find('<') {
         i += rel_lt;
         let rest = &html[i..];
-
-        if let Some(after_open) = rest.strip_prefix(STATE_SNAPSHOT_OPEN) {
-            let Some(close_pos) = after_open.find(STATE_SNAPSHOT_CLOSE) else {
-                return Err(SsrError::Render(
-                    "unterminated application/x-nv-state snapshot tag".into(),
-                ));
-            };
-            latest_b64 = Some(&after_open[..close_pos]);
-            i += STATE_SNAPSHOT_OPEN.len() + close_pos + STATE_SNAPSHOT_CLOSE.len();
-            continue;
-        }
-
-        if let Some(after_comment) = rest.strip_prefix("<!--") {
-            if after_comment.starts_with('>') {
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            if comment.starts_with('>') {
                 i += 5;
-            } else if after_comment.starts_with("->") {
+            } else if comment.starts_with("->") {
                 i += 6;
-            } else if let Some(end_pos) = after_comment.find("-->") {
-                i += 4 + end_pos + 3;
+            } else if let Some(end) = comment.as_bytes().iter().enumerate().find_map(|(j, &b)| {
+                (b == b'>'
+                    && (comment.as_bytes()[..j].ends_with(b"--")
+                        || comment.as_bytes()[..j].ends_with(b"--!")))
+                .then_some(j)
+            }) {
+                i += 4 + end + 1;
             } else {
                 break;
             }
             continue;
         }
 
-        if let Some((tag, after_name)) = match_raw_text_tag(bytes, i + 1) {
-            let body_start = scan_to_tag_end(bytes, after_name);
-            i = skip_raw_text_body(bytes, body_start, tag);
+        let name = &bytes[i + 1..];
+        if starts_tag(name, b"plaintext") {
+            break;
+        }
+        if starts_tag(name, b"template") {
+            template_depth += 1;
+        } else if starts_tag(name, b"/template") {
+            template_depth = template_depth.saturating_sub(1);
+        } else if let Some(tag) = raw_text_tag(name) {
+            let start = scan_to_tag_end(bytes, i + 1 + tag.len());
+            let snapshot = template_depth == 0 && rest.starts_with(STATE_SNAPSHOT_OPEN);
+            let Some(end) = raw_text_end(bytes, start, tag) else {
+                if snapshot {
+                    return Err(SsrError::Render(
+                        "unterminated application/x-nv-state snapshot tag".into(),
+                    ));
+                }
+                break;
+            };
+            if snapshot && html[end..].starts_with(STATE_SNAPSHOT_CLOSE) {
+                latest_b64 = Some(&html[start..end]);
+                i = end + STATE_SNAPSHOT_CLOSE.len();
+            } else {
+                i = scan_to_tag_end(bytes, end + 2 + tag.len());
+            }
             continue;
         }
 
-        if i + 1 < bytes.len() && (bytes[i + 1].is_ascii_alphabetic() || bytes[i + 1] == b'/') {
+        if name
+            .first()
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'/')
+        {
             i = scan_to_tag_end(bytes, i + 1);
-            continue;
+        } else if matches!(name.first(), Some(b'!' | b'?')) {
+            i += rest.find('>').map_or(rest.len(), |end| end + 1);
+        } else {
+            i += 1;
         }
-
-        i += 1;
     }
 
     let Some(b64) = latest_b64 else {

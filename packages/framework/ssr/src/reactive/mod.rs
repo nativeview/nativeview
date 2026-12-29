@@ -56,8 +56,10 @@ pub(crate) struct ReactiveSsrBoundaryTracker {
 }
 
 impl ReactiveSsrBoundaryTracker {
-    pub(crate) fn new() -> Self {
-        Self::default()
+    fn install(surface: &ReactiveSurface) -> Self {
+        let tracker = Self::default();
+        surface.in_root_scope(|| provide_context_in_scope(nativeview_reactive::ScopeId::ROOT, tracker.clone()));
+        tracker
     }
 
     fn record_error(&self, err: StreamingError) {
@@ -229,10 +231,14 @@ impl ReactiveSsr {
         }
         register_web_html_tables();
         let mut surface = ReactiveSurface::new(SurfaceId::ROOT, root);
+        let tracker = ReactiveSsrBoundaryTracker::install(&surface);
         let control = page.install_response(&surface);
         let mut backend = (page.web_backend)();
         let mut frame_id = 1u64;
         flush_reactive_until_quiescent(&mut surface, &mut backend, &mut frame_id)?;
+        if let Some(err) = tracker.take_error() {
+            return Err(SsrError::Streaming(err));
+        }
 
         let response = page.commit_response(&control, false)?;
         let state_snapshot = surface.dump_all_state();

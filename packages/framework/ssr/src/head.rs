@@ -1,13 +1,84 @@
 //! Typed `<head>` metadata, `<html>` root attribute, and CSP-safe no-FOUC theme hydration
 //! builders on [`SsrPageOptions`], backed directly by [`DocumentHead`].
 
-use crate::{DocumentHead, SsrPageOptions};
+use crate::{DocumentHead, SsrError, SsrPageOptions};
+use nativeview_backend_web::is_safe_web_url;
+
+// Resource URLs are a subset of navigable URLs. Only image links accept the
+// raster data URLs checked by the web backend.
+fn resource_url(raw: &str, image: bool) -> bool {
+    let url = raw.trim();
+    if raw.chars().any(char::is_control) || url.contains('\\') || !is_safe_web_url(url) {
+        return false;
+    }
+    let first = url.split(['/', '?', '#']).next().unwrap_or_default();
+    let Some((scheme, _)) = first.split_once(':') else {
+        return true;
+    };
+    if image && scheme.eq_ignore_ascii_case("data") {
+        return true;
+    }
+    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+        return false;
+    }
+    url.split_once("://").is_some_and(|(_, rest)| {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        !authority.is_empty() && !authority.chars().any(char::is_whitespace)
+    })
+}
+
+// CSP3 base64-value permits the standard and URL-safe alphabets and up to two
+// trailing padding characters. Entropy is supplied by generate_csp_nonce.
+fn valid_nonce(value: &str) -> bool {
+    let raw = value.trim_end_matches('=');
+    !raw.is_empty()
+        && value.len() - raw.len() <= 2
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'-' | b'_'))
+}
 
 /// Typed `<head>` metadata and root `<html>` attribute builder shared by [`SsrPageOptions`] and
 /// [`crate::StreamingDocumentOptions`].
 pub type HeadMeta = DocumentHead;
 
 impl SsrPageOptions {
+    // All document paths enter shell() before mounting or emitting bytes. Validate
+    // here so public field edits and manifest-derived fields follow the same rules.
+    pub(crate) fn validate_resources(&self) -> Result<(), SsrError> {
+        if self.style_nonce.as_deref().is_some_and(|s| !valid_nonce(s)) {
+            return Err(SsrError::Render("invalid CSP nonce".into()));
+        }
+        let urls = self
+            .stylesheet_links
+            .iter()
+            .chain(&self.modulepreload_src)
+            .chain(&self.extra_modulepreload_srcs)
+            .chain(&self.wasm_preload_src)
+            .chain(&self.async_boot_src)
+            .chain(self.font_preloads.iter().map(|font| &font.href))
+            .chain(
+                self.boot_plan
+                    .iter()
+                    .filter(|plan| !plan.islands.is_empty())
+                    .map(|plan| &plan.base_path),
+            );
+        if urls
+            .filter(|url| !url.trim().is_empty())
+            .any(|url| !resource_url(url, false))
+        {
+            return Err(SsrError::Render("invalid document resource URL".into()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn favicon_href(&self) -> Option<String> {
+        self.favicon
+            .as_ref()
+            .filter(|url| resource_url(url, true))
+            .cloned()
+    }
+
     /// Sets `<link rel="canonical" href="...">` (invalidates any cached SSG bytes).
     pub fn with_canonical(mut self, url: impl Into<String>) -> Self {
         self.generated = None;

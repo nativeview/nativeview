@@ -7,6 +7,9 @@ mod support;
 
 mod alloc_guard;
 #[cfg(feature = "hyper")]
+mod assets;
+mod serialization;
+#[cfg(feature = "hyper")]
 mod pool;
 #[cfg(feature = "hyper")]
 mod query_stream_race;

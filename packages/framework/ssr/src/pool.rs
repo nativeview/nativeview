@@ -50,6 +50,9 @@ impl SsrLocalPool {
 
     /// Creates an [`SsrLocalPool`] with explicit worker count and per-worker bounded queue depth.
     pub fn with_config(config: SsrLocalPoolConfig) -> Result<Self, SsrError> {
+        if config.queue_capacity_per_worker > tokio::sync::Semaphore::MAX_PERMITS {
+            return Err(SsrError::PoolInit("SSR pool capacity is out of range".into()));
+        }
         let pool = LocalSetPool::new(
             "nv-ssr",
             config.worker_count,
@@ -87,7 +90,7 @@ impl SsrLocalPool {
             + Send
             + 'static,
     {
-        self.run_render(move |headers_tx, permit| {
+        self.run_render(plan, move |headers_tx, permit| {
             crate::reactive::execute_reactive_query_render_streaming(
                 page,
                 plan,
@@ -119,7 +122,7 @@ impl SsrLocalPool {
     where
         F: FnOnce() -> nativeview_view::ReactiveSurface + Send + 'static,
     {
-        self.run_render(move |headers_tx, permit| {
+        self.run_render(plan, move |headers_tx, permit| {
             crate::reactive::execute_reactive_render_streaming(
                 page,
                 plan,
@@ -134,11 +137,19 @@ impl SsrLocalPool {
     /// Dispatches one render job and awaits its pre-headers response.
     async fn run_render<Fut>(
         &self,
+        plan: StreamPlan,
         render: impl FnOnce(HeadersTx, OwnedSemaphorePermit) -> Fut + Send + 'static,
     ) -> Result<Response<HttpBody>, SsrError>
     where
         Fut: Future<Output = ()> + 'static,
     {
+        let now = tokio::time::Instant::now();
+        if plan.channel_capacity > tokio::sync::Semaphore::MAX_PERMITS
+            || now.checked_add(plan.total_deadline).is_none()
+            || now.checked_add(plan.keepalive_interval).is_none()
+        {
+            return Err(SsrError::Render("SSR stream budget is out of range".into()));
+        }
         let (headers_tx, headers_rx) = oneshot::channel();
         let job: LocalPoolJob = Box::new(move |permit| Box::pin(render(headers_tx, permit)));
         let worker = self.pool.dispatch(job).map_err(map_pool_err)?;

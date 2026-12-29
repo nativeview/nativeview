@@ -571,3 +571,73 @@ fn handle_that_suspends_on_pass_1_and_settles_on_pass_2_is_unmarked_in_seq0() {
     assert!(!cli.read::<RaceItem>(h1).is_stream_pending);
     assert!(cli.read::<RaceItem>(h2).is_stream_pending);
 }
+
+#[tokio::test]
+async fn query_stream_validates_reactive_slots_before_headers() {
+    use nativeview_backend_web::StreamingError;
+    use nativeview_ssr::{SsrError, StreamingSuspense};
+    let pool =
+        SsrLocalPool::with_config(SsrLocalPoolConfig::default().with_worker_count(1)).unwrap();
+    let client = erased_ssr_query_client(ControlledTransport {
+        calls: Arc::new(AtomicUsize::new(0)),
+        slow_gate: Arc::new(Notify::new()),
+        settle_on_first_call: true,
+    });
+    let result = render_reactive_query_stream(
+        &pool,
+        SsrPageOptions::new("Invalid", web_backend),
+        StreamPlan::default(),
+        client,
+        |_| {
+            ReactiveSurface::new(SurfaceId::ROOT, || {
+                StreamingSuspense::new("!!!", Text("content"), || Text("loading"))
+            })
+        },
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(SsrError::Streaming(StreamingError::InvalidSlotId(_)))
+    ));
+}
+
+#[tokio::test]
+async fn query_stream_rejects_plain_suspense_without_a_projectable_slot() {
+    use nativeview_backend_web::StreamingError;
+    use nativeview_reactive::{SuspenseContext, spawn, try_use_context};
+    use nativeview_ssr::SsrError;
+    use nativeview_view::{LazyChildren, SuspenseBoundary};
+    let pool =
+        SsrLocalPool::with_config(SsrLocalPoolConfig::default().with_worker_count(1)).unwrap();
+    let client = erased_ssr_query_client(ControlledTransport {
+        calls: Arc::new(AtomicUsize::new(0)),
+        slow_gate: Arc::new(Notify::new()),
+        settle_on_first_call: true,
+    });
+    let result = render_reactive_query_stream(
+        &pool,
+        SsrPageOptions::new("Plain suspense", web_backend),
+        StreamPlan::default(),
+        client,
+        |_| {
+            ReactiveSurface::new(SurfaceId::ROOT, || {
+                SuspenseBoundary::new(
+                    LazyChildren::new(|| {
+                        let guard = try_use_context::<SuspenseContext>().unwrap().suspend();
+                        spawn(async move {
+                            let _pending = guard;
+                            core::future::pending::<()>().await;
+                        });
+                        Text("resolved")
+                    }),
+                    || Text("loading"),
+                )
+            })
+        },
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(SsrError::Streaming(StreamingError::InvalidSlotPlacement(_)))
+    ));
+}

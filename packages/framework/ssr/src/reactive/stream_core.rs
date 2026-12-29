@@ -172,7 +172,7 @@ pub(crate) fn render_fast_path_html(
         head: page.head.clone(),
         title: page.title.clone(),
         description: page.description.clone(),
-        favicon: page.favicon.clone(),
+        favicon: page.favicon_href(),
         lang: page.lang.clone(),
         stylesheet_links: page.stylesheet_links.clone(),
         head_extra: (!head_extra.is_empty()).then_some(head_extra),
@@ -202,7 +202,7 @@ fn prepare_streaming_session(
     doc_opts.head = page.head.clone();
     doc_opts.lang = page.lang.clone();
     doc_opts.description = page.description.clone();
-    doc_opts.favicon = page.favicon.clone();
+    doc_opts.favicon = page.favicon_href();
     doc_opts.stylesheet_links = page.stylesheet_links.clone();
     doc_opts.head_extra = page.head_extra.clone();
     doc_opts.body_scripts = page.body_scripts.clone();
@@ -288,141 +288,12 @@ pub(crate) struct SsrStreamState {
     query: Option<QueryStreamContext>,
 }
 
-impl PreparedSsr {
-    /// Runs Frame 1, validates DSD slot hygiene, and returns either the buffered Light-DOM fast
-    /// path or a streaming [`SsrStreamState`].
-    pub(crate) fn prepare_reactive<F>(
-        page: &SsrPageOptions,
-        build_surface: F,
-    ) -> Result<Self, SsrError>
-    where
-        F: FnOnce() -> ReactiveSurface,
-    {
-        if let Some(body) = page.shell()? {
-            let control = crate::ResponseControl::new(page.response.clone());
-            let response = page.commit_response(&control, false)?;
-            let body = if crate::response::bodyless(response.status()) { Bytes::new() } else { body };
-            return Ok(Self::FastPath { response, body });
-        }
-        register_web_html_tables();
-        let mut surface = build_surface();
-        let suspense_registry = SuspenseRegistry::new();
-        let boundary_tracker = ReactiveSsrBoundaryTracker::new();
-        surface.in_root_scope(|| {
-            provide_context_in_scope(ScopeId::ROOT, suspense_registry.clone());
-            provide_context_in_scope(ScopeId::ROOT, boundary_tracker.clone());
-        });
-
-        let control = page.install_response(&surface);
-        let mut backend = (page.web_backend)();
-        let mut frame_id: u64 = 1;
-        flush_reactive_until_quiescent(&mut surface, &mut backend, &mut frame_id)?;
-
-        if let Some(err) = boundary_tracker.take_error() {
-            return Err(SsrError::Streaming(err));
-        }
-
-        let mut shell_out = backend.render_ssr_streaming_shell(surface.store())?;
-        let has_unresolved_boundary = surface.run_in_runtime(|| suspense_registry.has_pending());
-        let response = page.commit_response(&control, !shell_out.pending_slots.is_empty())?;
-        if crate::response::bodyless(response.status()) {
-            return Ok(Self::FastPath { response, body: Bytes::new() });
-        }
-        if shell_out.pending_slots.is_empty() {
-            if has_unresolved_boundary {
-                return Err(SsrError::Streaming(StreamingError::InvalidSlotPlacement(
-                    "suspended SuspenseBoundary without an enclosing StreamingSuspense cannot stream"
-                        .into(),
-                )));
-            }
-            let state_snapshot = surface.dump_all_state();
-            let html =
-                render_fast_path_html(page, &backend, surface.store(), None, &state_snapshot);
-            return Ok(Self::FastPath {
-                response,
-                body: Bytes::from(html),
-            });
-        }
-
-        let initial_snapshot = surface.dump_all_state();
-        let (session, initial_bytes) =
-            prepare_streaming_session(page, &shell_out, None, &initial_snapshot)?;
-        let pending_slots = core::mem::take(&mut shell_out.pending_slots);
-
-        Ok(Self::Streaming(Box::new(SsrStreamState {
-            response,
-            surface,
-            backend,
-            frame_id,
-            shell_out,
-            session,
-            pending_slots,
-            scan_cursor: 0,
-            last_emitted_snapshot: initial_snapshot,
-            initial_bytes: Some(initial_bytes),
-            query: None,
-        })))
-    }
-
-    /// Runs Frame 1 with a bound [`ErasedQueryClient`] + [`SsrBoundaryRegistry`], dehydrating
-    /// either the Light-DOM fast path or the streaming `seq=0` `NV0Q` v2 shell.
-    pub(crate) fn prepare_reactive_query<F>(
-        page: &SsrPageOptions,
-        client: ErasedQueryClient,
-        build_surface: F,
-    ) -> Result<Self, SsrError>
-    where
-        F: FnOnce(ErasedQueryClient) -> ReactiveSurface,
-    {
-        if let Some(body) = page.shell()? {
-            let control = crate::ResponseControl::new(page.response.clone());
-            let response = page.commit_response(&control, false)?;
-            let body = if crate::response::bodyless(response.status()) { Bytes::new() } else { body };
-            return Ok(Self::FastPath { response, body });
-        }
-        register_web_html_tables();
-        let registry = SsrBoundaryRegistry::new();
-        let mut surface = build_surface(client.clone());
-        surface.in_root_scope(|| {
-            provide_context_in_scope(ScopeId::ROOT, registry.clone());
-        });
-
-        let control = page.install_response(&surface);
-        let mut backend = (page.web_backend)();
-        let mut frame_id: u64 = 1;
-        flush_reactive_until_quiescent(&mut surface, &mut backend, &mut frame_id)?;
-
-        let mut shell_out = backend.render_ssr_streaming_shell(surface.store())?;
-        let has_unresolved_boundary = registry.boundaries().iter().any(|e| e.is_pending());
-        let streaming = !shell_out.pending_slots.is_empty() || has_unresolved_boundary;
-        let response = page.commit_response(&control, streaming)?;
-        if crate::response::bodyless(response.status()) {
-            return Ok(Self::FastPath { response, body: Bytes::new() });
-        }
-        if !streaming {
-            let dehydrated = client.dehydrate_bytes()?;
-            let state_snapshot = surface.dump_all_state();
-            let html = render_fast_path_html(
-                page,
-                &backend,
-                surface.store(),
-                Some(&dehydrated),
-                &state_snapshot,
-            );
-            return Ok(Self::FastPath {
-                response,
-                body: Bytes::from(html),
-            });
-        }
-
-        let pending_slot_ids: Vec<&str> = shell_out
-            .pending_slots
-            .iter()
-            .map(|s| s.slot_id.as_str())
-            .collect();
-        let mut pending_handles = registry.begin_streaming_for_slots(&pending_slot_ids);
-        for slot in &shell_out.pending_slots {
-            if let Some(entry) = registry.entry(&slot.slot_id) {
+impl QueryStreamContext {
+    fn initial_payload(&mut self, slots: &[PendingStreamSlot]) -> Result<String, SsrError> {
+        let pending_slot_ids: Vec<&str> = slots.iter().map(|s| s.slot_id.as_str()).collect();
+        let mut pending_handles = self.registry.begin_streaming_for_slots(&pending_slot_ids);
+        for slot in slots {
+            if let Some(entry) = self.registry.entry(&slot.slot_id) {
                 for handle in entry.suspended_query_handles() {
                     if !pending_handles.contains(&handle) {
                         pending_handles.push(handle);
@@ -431,14 +302,110 @@ impl PreparedSsr {
             }
         }
 
-        let initial_snapshot = surface.dump_all_state();
-        let mut cursor = DehydrateCursor::new();
-        let seq0 = client.dehydrate_initial_stream_chunk(&pending_handles, &mut cursor)?;
-        let seq0_b64 = BASE64_STANDARD.encode(&seq0);
-        let (session, initial_bytes) =
-            prepare_streaming_session(page, &shell_out, Some(&seq0_b64), &initial_snapshot)?;
-        let pending_slots = core::mem::take(&mut shell_out.pending_slots);
+        let seq0 = self
+            .client
+            .dehydrate_initial_stream_chunk(&pending_handles, &mut self.cursor)?;
+        Ok(BASE64_STANDARD.encode(seq0))
+    }
+}
 
+impl PreparedSsr {
+    pub(crate) fn prepare_reactive(
+        page: &SsrPageOptions,
+        build_surface: impl FnOnce() -> ReactiveSurface,
+    ) -> Result<Self, SsrError> {
+        Self::prepare(page, None, build_surface)
+    }
+
+    pub(crate) fn prepare_reactive_query(
+        page: &SsrPageOptions,
+        client: ErasedQueryClient,
+        build_surface: impl FnOnce(ErasedQueryClient) -> ReactiveSurface,
+    ) -> Result<Self, SsrError> {
+        Self::prepare(page, Some(client.clone()), || build_surface(client))
+    }
+
+    // Both streaming entry points must validate the same mounted tree before sending headers.
+    fn prepare(
+        page: &SsrPageOptions,
+        client: Option<ErasedQueryClient>,
+        build_surface: impl FnOnce() -> ReactiveSurface,
+    ) -> Result<Self, SsrError> {
+        if let Some(body) = page.shell()? {
+            let control = crate::ResponseControl::new(page.response.clone());
+            let response = page.commit_response(&control, false)?;
+            let body = if crate::response::bodyless(response.status()) {
+                Bytes::new()
+            } else {
+                body
+            };
+            return Ok(Self::FastPath { response, body });
+        }
+        register_web_html_tables();
+        let mut surface = build_surface();
+        let suspense = SuspenseRegistry::new();
+        let tracker = ReactiveSsrBoundaryTracker::install(&surface);
+        let mut query = client.map(|client| QueryStreamContext {
+            client,
+            registry: SsrBoundaryRegistry::new(),
+            cursor: DehydrateCursor::new(),
+            next_seq: 1,
+        });
+        surface.in_root_scope(|| {
+            provide_context_in_scope(ScopeId::ROOT, suspense.clone());
+            if let Some(q) = &query {
+                provide_context_in_scope(ScopeId::ROOT, q.registry.clone());
+            }
+        });
+
+        let control = page.install_response(&surface);
+        let mut backend = (page.web_backend)();
+        let mut frame_id = 1;
+        flush_reactive_until_quiescent(&mut surface, &mut backend, &mut frame_id)?;
+        if let Some(err) = tracker.take_error() {
+            return Err(SsrError::Streaming(err));
+        }
+
+        let mut shell_out = backend.render_ssr_streaming_shell(surface.store())?;
+        let streaming = !shell_out.pending_slots.is_empty();
+        let response = page.commit_response(&control, streaming)?;
+        if crate::response::bodyless(response.status()) {
+            return Ok(Self::FastPath {
+                response,
+                body: Bytes::new(),
+            });
+        }
+        let initial_snapshot = surface.dump_all_state();
+        if !streaming {
+            if surface.run_in_runtime(|| suspense.has_pending()) {
+                return Err(SsrError::Streaming(StreamingError::InvalidSlotPlacement(
+                    "suspended SuspenseBoundary without an enclosing streaming slot".into(),
+                )));
+            }
+            let dehydrated = query
+                .as_ref()
+                .map(|q| q.client.dehydrate_bytes())
+                .transpose()?;
+            let html = render_fast_path_html(
+                page,
+                &backend,
+                surface.store(),
+                dehydrated.as_deref(),
+                &initial_snapshot,
+            );
+            return Ok(Self::FastPath {
+                response,
+                body: Bytes::from(html),
+            });
+        }
+
+        let seq0 = query
+            .as_mut()
+            .map(|q| q.initial_payload(&shell_out.pending_slots))
+            .transpose()?;
+        let (session, initial_bytes) =
+            prepare_streaming_session(page, &shell_out, seq0.as_deref(), &initial_snapshot)?;
+        let pending_slots = core::mem::take(&mut shell_out.pending_slots);
         Ok(Self::Streaming(Box::new(SsrStreamState {
             response,
             surface,
@@ -450,12 +417,7 @@ impl PreparedSsr {
             scan_cursor: 0,
             last_emitted_snapshot: initial_snapshot,
             initial_bytes: Some(initial_bytes),
-            query: Some(QueryStreamContext {
-                client,
-                registry,
-                cursor,
-                next_seq: 1,
-            }),
+            query,
         })))
     }
 }
