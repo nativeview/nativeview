@@ -15,6 +15,10 @@ pub struct PageSwipe {
     origin: f32,
 }
 
+fn settling_spring() -> SpringSpec {
+    SpringSpec::from_duration_bounce(0.32, 0.)
+}
+
 impl PageSwipe {
     /// Start settled at the selected index. Zero or one page disables tracking.
     pub fn new(count: usize, active: usize, config: EdgeSwipeConfig) -> Self {
@@ -60,6 +64,12 @@ impl PageSwipe {
 
     /// Arm one pointer. A second finger cannot take over an active or pending gesture.
     pub fn begin(&mut self, id: u32, x: f32, y: f32, width: f32, us: u64) -> bool {
+        if id == nativeview_abi::NV_POINTER_ID_ALL {
+            return false;
+        }
+        if self.owns(id) {
+            self.drag.reset();
+        }
         let outcome = self
             .drag
             .down(DragAxis::Horizontal, id, x, y, width, us, self.last > 0);
@@ -74,6 +84,15 @@ impl PageSwipe {
 
     fn direction(&self) -> f32 {
         if self.config.rtl { 1. } else { -1. }
+    }
+
+    /// Bounded panels yield an outward pull before horizontal capture. During a
+    /// flight both directions are valid until the panel reaches a stop.
+    pub(crate) fn outward(&self, x: f32) -> bool {
+        let delta = (x - self.drag.start_x) * self.direction();
+        delta.abs() >= self.config.drag_slop
+            && ((self.origin <= 0. && delta < 0.)
+                || (self.origin >= self.last as f32 && delta > 0.))
     }
 
     /// Update the position. Returns true only for captured horizontal motion.
@@ -113,24 +132,43 @@ impl PageSwipe {
         let velocity = (self.direction() * self.drag.velocity_dp_s)
             .clamp(-spec.max_velocity, spec.max_velocity);
         let target = self.spring.target;
-        let distance = self.progress() - target;
+        let origin = self.origin.clamp(0., self.last as f32);
+        let position = self.progress();
+        let delta = position - origin;
         let projected = if self.config.commit_velocity > 0. {
-            distance + spec.projected_distance(velocity) / width
+            position + spec.projected_distance(velocity) / width
         } else {
-            distance
+            position
         };
-        let threshold = self.config.commit_progress.clamp(0., 1.);
         let flick = self.config.commit_velocity > 0.
             && velocity.abs() >= self.config.commit_velocity
-            && velocity * distance > 0.;
-        // Reversing toward the starting tab may cancel a switch. Never land on the
-        // opposite neighbor until the finger has actually crossed the starting point.
-        let step = if flick || (distance * projected > 0. && projected.abs() >= threshold) {
-            distance.signum()
+            && velocity * delta > 0.;
+        let distance = position - target;
+        let next = if origin != target && (origin - target) * distance > 0. {
+            // Between stops, a flick chooses the stop in the direction of the new
+            // gesture. Otherwise let the projected midpoint decide.
+            let toward_other = (origin - target).signum();
+            let go_back = if flick {
+                toward_other * velocity > 0.
+            } else {
+                (projected - target) * toward_other >= 0.5
+            };
+            if go_back {
+                target + toward_other
+            } else {
+                target
+            }
+        } else if distance != 0.
+            && distance * delta > 0.
+            && (flick
+                || (projected - target) * distance.signum()
+                    >= self.config.commit_progress.clamp(0., 1.))
+        {
+            target + distance.signum()
         } else {
-            0.
+            target
         };
-        let next = (target + step).clamp(0., self.last as f32) as usize;
+        let next = next.clamp(0., self.last as f32) as usize;
         self.spring.velocity = if velocity * (next as f32 - self.position()) > 0. {
             velocity / width
         } else {
@@ -142,7 +180,7 @@ impl PageSwipe {
 
     /// Give up the current drag and return to the last committed page.
     pub fn cancel(&mut self, id: u32) -> bool {
-        if !self.owns(id) {
+        if !self.drag.is_armed() || (id != nativeview_abi::NV_POINTER_ID_ALL && !self.owns(id)) {
             return false;
         }
         self.settle_to(self.target());
@@ -153,6 +191,11 @@ impl PageSwipe {
     pub fn settle_to(&mut self, index: usize) {
         self.drag.reset();
         self.spring.retarget(index.min(self.last) as f32);
+        // At critical damping the fastest approach without overshoot is ω times
+        // the remaining distance. Preserve slower finger velocities exactly.
+        let distance = self.spring.target - self.spring.value;
+        let max_speed = settling_spring().angular_frequency() * distance.abs();
+        self.spring.velocity = self.spring.velocity.clamp(-max_speed, max_speed);
         if self.config.reduced_motion {
             self.spring.snap_to_target();
         }
@@ -163,13 +206,6 @@ impl PageSwipe {
         if self.drag.is_armed() {
             return false;
         }
-        let before = self.position() - self.spring.target;
-        if self.spring.step(&SpringSpec::snappy(), seconds)
-            || before * (self.position() - self.spring.target) <= 0.
-        {
-            self.spring.snap_to_target();
-            return false;
-        }
-        true
+        !self.spring.step(&settling_spring(), seconds)
     }
 }

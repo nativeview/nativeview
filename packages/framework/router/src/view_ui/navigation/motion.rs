@@ -1,9 +1,9 @@
 //! Pointer capture, geometry changes and frame scheduling for continuous page motion.
 
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{InteractionEvent, NV_POINTER_ID_ALL, ValidatedEvent};
 use nativeview_interop::traits::{Locale, ReducedMotion, use_trait};
-use nativeview_reactive::{LocalSignal, Memo, create_effect};
-use nativeview_view::{FrameLoop, Node, use_frame_loop};
+use nativeview_reactive::{LocalSignal, Memo, create_effect, untrack};
+use nativeview_view::{EventCx, FrameLoop, Node, use_frame_loop};
 
 use crate::{EdgeSwipeConfig, PageSwipe};
 
@@ -15,9 +15,35 @@ pub(super) struct Motion {
     count: usize,
 }
 
+type Pointer<'a, 'e> = EventCx<'a, ValidatedEvent<'e>>;
+
+fn captured_elsewhere(cx: &Pointer<'_, '_>) -> bool {
+    let owner = cx.current_target();
+    if cx.has_pointer_capture(owner) {
+        return false;
+    }
+    let mut node = cx.target();
+    if node != owner && cx.event().is_capture() {
+        return true;
+    }
+    // A descendant can ask for capture earlier in the very same bubbling dispatch.
+    while node != owner {
+        if cx.has_pointer_capture(node) {
+            return true;
+        }
+        let Some(parent) = cx.store().parent(node) else {
+            break;
+        };
+        if parent == node {
+            break;
+        }
+        node = parent;
+    }
+    false
+}
+
 impl Motion {
-    /// Let the OS keep vertical scrolling and pinch zoom. Horizontal pans must reach the
-    /// recognizer through PointerUp instead of becoming a browser pan and PointerCancel.
+    /// Let the OS keep vertical scrolling and pinch zoom.
     pub fn touch_action(enabled: bool) -> nativeview_tables::TouchAction {
         use nativeview_tables::TouchAction;
         if enabled {
@@ -44,24 +70,30 @@ impl Motion {
             count,
         };
         create_effect(move || {
-            let config = config.get();
-            let current = state.peek();
-            if current.config() != config {
-                motion.reset(current.target());
+            if let Ok(config) = config.try_read()
+                && let Some(s) = motion.read()
+                && s.config() != config
+            {
+                motion.reset(s.target());
             }
         });
         motion
     }
 
+    fn read(self) -> Option<PageSwipe> {
+        self.state.try_with_untracked(|&s| s).ok()
+    }
+
     pub fn reset(self, index: usize) {
+        let Some(config) = self.options() else { return };
         let _ = self.clock.try_with_untracked(FrameLoop::stop);
         let _ = self
             .state
-            .try_set(PageSwipe::new(self.count, index, self.config.peek()));
+            .try_set(PageSwipe::new(self.count, index, config));
     }
 
-    pub fn options(self) -> EdgeSwipeConfig {
-        self.config.peek()
+    pub fn options(self) -> Option<EdgeSwipeConfig> {
+        untrack(|| self.config.try_read()).ok()
     }
 
     pub fn rtl(self) -> bool {
@@ -83,11 +115,22 @@ impl Motion {
     }
 
     fn resume(self) {
-        if let Ok(true) = self
-            .state
-            .try_with_untracked(|s| s.position() != s.target() as f32)
+        if let Some(s) = self.read()
+            && s.position() != s.target() as f32
         {
             let _ = self.clock.try_with_untracked(FrameLoop::start);
+        }
+    }
+
+    fn cancel(self, cx: &mut Pointer<'_, '_>) {
+        let Some(mut s) = self.read() else { return };
+        let captured = s.dragging();
+        if s.cancel(cx.event().pointer_id()) {
+            if captured && cx.event().interaction() != Some(InteractionEvent::LostPointerCapture) {
+                cx.release_pointer_capture(cx.current_target());
+            }
+            let _ = self.state.try_set(s);
+            self.resume();
         }
     }
 
@@ -96,43 +139,70 @@ impl Motion {
         node: Node,
         span: impl Fn(f32) -> Option<f32> + 'static,
         select: impl Fn(usize) -> usize + 'static,
+        bounded: bool,
     ) -> Node {
+        let buttons = std::rc::Rc::new(std::cell::Cell::new(false));
+        let pressed = buttons.clone();
         let state = self.state;
         node.on_pointer(InteractionEvent::PointerDown, move |cx| {
-            let e = cx.event();
+            let e = *cx.event();
+            if e.pointer_button() != 0 || e.pointer_id() == NV_POINTER_ID_ALL {
+                return;
+            }
+            let Some(mut s) = self.read() else { return };
+            if s.owns(e.pointer_id()) {
+                self.cancel(cx);
+                let Some(fresh) = self.read() else { return };
+                s = fresh;
+            }
+            if captured_elsewhere(cx) {
+                return;
+            }
             let Some(width) = span(e.x()) else { return };
-            let mut s = state.peek();
             if s.begin(e.pointer_id(), e.x(), e.y(), width, e.timestamp().0) {
-                // Only one container arms for this sequence. Otherwise a child capturing
-                // PointerUp would leave an ancestor permanently waiting on the old finger.
-                cx.stop_propagation();
-                self.clock.with_untracked(FrameLoop::stop);
-                state.set(s);
+                pressed.set(e.pointer_buttons() != 0);
+                if !bounded {
+                    cx.stop_propagation();
+                }
+                let _ = self.clock.try_with_untracked(FrameLoop::stop);
+                let _ = state.try_set(s);
             }
         })
         .on_pointer(InteractionEvent::PointerMove, move |cx| {
-            let e = cx.event();
-            let mut s = state.peek();
-            if !s.owns(e.pointer_id()) {
+            let e = *cx.event();
+            let Some(mut s) = self.read().filter(|s| s.owns(e.pointer_id())) else {
+                return;
+            };
+            let captured = s.dragging();
+            if (buttons.get() && e.pointer_buttons() == 0)
+                || captured_elsewhere(cx)
+                || (bounded && !captured && s.outward(e.x()))
+            {
+                self.cancel(cx);
                 return;
             }
-            let captured = s.dragging();
             if s.drag(e.pointer_id(), e.x(), e.y(), e.timestamp().0) {
                 if !captured {
                     cx.set_pointer_capture(cx.current_target());
                 }
                 cx.stop_propagation();
                 cx.prevent_default();
-                state.set(s);
+                let _ = state.try_set(s);
             } else if !s.owns(e.pointer_id()) {
-                state.set(s);
+                let _ = state.try_set(s);
                 self.resume();
             }
         })
         .on_pointer(InteractionEvent::PointerUp, move |cx| {
-            let e = cx.event();
-            let mut s = state.peek();
-            if !s.owns(e.pointer_id()) {
+            let e = *cx.event();
+            if e.pointer_button() != 0 {
+                return;
+            }
+            let Some(mut s) = self.read().filter(|s| s.owns(e.pointer_id())) else {
+                return;
+            };
+            if captured_elsewhere(cx) {
+                self.cancel(cx);
                 return;
             }
             let captured = s.dragging();
@@ -151,15 +221,12 @@ impl Motion {
             let _ = state.try_set(s);
             self.resume();
         })
-        .on_pointer(InteractionEvent::PointerCancel, move |cx| {
-            let mut s = state.peek();
-            let captured = s.dragging();
-            if s.cancel(cx.event().pointer_id()) {
-                if captured {
-                    cx.release_pointer_capture(cx.current_target());
-                }
-                state.set(s);
-                self.resume();
+        .on_pointer(InteractionEvent::PointerCancel, move |cx| self.cancel(cx))
+        .on_pointer(InteractionEvent::LostPointerCapture, move |cx| {
+            // The previous owner's loss bubbles during a transfer from an
+            // implicitly captured touch. Only our own loss ends this drag.
+            if cx.target() == cx.current_target() || cx.event().pointer_id() == NV_POINTER_ID_ALL {
+                self.cancel(cx);
             }
         })
     }

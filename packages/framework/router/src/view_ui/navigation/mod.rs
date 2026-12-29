@@ -1,7 +1,9 @@
 //! Navigation chrome and interactive containers.
 
+mod back;
 mod bar;
 mod drawer;
+mod focus;
 mod geometry;
 mod motion;
 mod pager;
@@ -12,20 +14,13 @@ pub use drawer::{DrawerController, DrawerNavigator, try_use_drawer};
 pub use geometry::{DrawerConfig, DrawerEdge, DrawerGeometry, DrawerType};
 use motion::Motion;
 
-use nativeview_tables::tables::{FocusRequestToken, Interaction};
-use nativeview_view::{Modifier, table_effect};
+pub(crate) use back::DrawerBack;
+use focus::{DrawerContent, focus_when, request_focus};
 
-fn focus_when(active: impl Fn() -> bool + 'static) -> impl Modifier {
-    table_effect(active, |tx, node, &requested| {
-        if requested {
-            let previous = tx
-                .store()
-                .try_row::<Interaction>(node)
-                .map_or(FocusRequestToken::None, |i| i.focus_request());
-            tx.edit::<Interaction>(node)
-                .focusable(true)
-                .tab_index(Some(-1))
-                .focus_request(previous.next());
-        }
-    })
+/// Event delivery can race scope disposal. A late layout must never reset a new gesture.
+fn measure<T: PartialEq + 'static>(signal: nativeview_reactive::LocalSignal<T>, value: T) -> bool {
+    signal
+        .try_with_untracked(|old| *old != value)
+        .unwrap_or(false)
+        && signal.try_set(value).is_ok()
 }

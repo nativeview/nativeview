@@ -116,3 +116,57 @@ fn invalid_samples_cannot_poison_a_following_sequence_or_select_an_absent_page()
     assert!(swipe.cancel(3));
     assert!(!swipe.cancel(3));
 }
+
+#[test]
+fn grabbing_a_forward_spring_cannot_reverse_a_forward_flick() {
+    for rtl in [false, true] {
+        let start = if rtl { 0. } else { 400. };
+        let sign = if rtl { 1. } else { -1. };
+        for flick in [false, true] {
+            let mut s = PageSwipe::new(3, 0, EdgeSwipeConfig::new().rtl(rtl));
+            s.settle_to(1);
+            s.advance(0.018);
+            assert!(s.progress() > 0. && s.progress() < 0.2);
+            assert!(s.begin(2, start, 10., 400., 0));
+            let (dx, time) = if flick {
+                (25., 30_000)
+            } else {
+                (215., 380_000)
+            };
+            assert!(s.drag(2, start + dx * sign, 10., time));
+            assert_eq!(s.release(2, start + dx * sign, 10., time + 1_000), Some(1));
+        }
+    }
+}
+
+#[test]
+fn release_preserves_precise_velocity_until_the_pause_timeout() {
+    for (us, pause, threshold, page) in [
+        (20_000, 1_000, 500., 1),
+        (20_000, 100_001, 500., 0),
+        (600, 10, 2000., 1),
+        (20_990, 0, 590., 0),
+    ] {
+        let mut s = PageSwipe::new(2, 0, EdgeSwipeConfig::new().commit_velocity(threshold));
+        assert!(s.begin(5, 100., 0., 2000., 0));
+        assert!(s.drag(5, 88., 0., us));
+        assert_eq!(
+            s.release(5, 88., 0., us + pause),
+            Some(page),
+            "us={us}, pause={pause}"
+        );
+    }
+}
+
+#[test]
+fn critically_damped_settling_follows_the_analytic_trajectory() {
+    let mut s = PageSwipe::new(3, 0, EdgeSwipeConfig::new());
+    s.settle_to(1);
+    let mut reference = nativeview_physics::SpringState::with_velocity(0., 0., 1.);
+    let spec = nativeview_physics::SpringSpec::from_duration_bounce(0.32, 0.);
+    for _ in 0..50 {
+        let finished = reference.step(&spec, 0.016);
+        assert_eq!(s.advance(0.016), !finished);
+        assert!((s.position() - reference.value).abs() < 0.00001);
+    }
+}

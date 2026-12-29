@@ -61,20 +61,37 @@ impl TabBarController {
     /// Scroll events are target-only. Track each container's offset independently.
     pub fn scroll_source(self) -> impl Modifier {
         let focused = crate::try_use_is_focused();
-        let last = std::cell::Cell::new(0.);
-        TypedEventModifier::<Scroll> {
+        let last = std::cell::Cell::new(None::<f32>);
+        let height = Rc::new(std::cell::Cell::new(0.));
+        let measured = height.clone();
+        let layout = TypedEventModifier::<nativeview_tables::tables::Layout> {
+            event: nativeview_abi::LayoutEvent::Layout,
+            listener: Rc::new(move |cx| {
+                let h = cx.event().height();
+                measured.set(if h.is_finite() { h.max(0.) } else { 0. });
+            }),
+        };
+        let scroll = TypedEventModifier::<Scroll> {
             event: nativeview_abi::ScrollEvent::Scroll,
             listener: Rc::new(move |cx| {
-                let y = cx.event().y();
-                if y.is_finite() {
-                    let y = y.max(0.);
-                    let delta = y - last.replace(y);
-                    if focused.is_none_or(|f| f.try_read().unwrap_or(false)) {
-                        self.scroll_by(delta);
-                    }
+                let e = cx.event();
+                let viewport = height.get();
+                let max = e.height() - viewport;
+                if !max.is_finite() || max <= 0. || viewport <= 0. || !e.y().is_finite() {
+                    last.set(None);
+                    return;
+                }
+                let y = e.y().clamp(0., max);
+                // Seed restored offsets without treating them as a user scroll.
+                // Clamp both samples to the new range when the bar changes height.
+                if let Some(previous) = last.replace(Some(y))
+                    && focused.is_none_or(|f| f.try_read().unwrap_or(false))
+                {
+                    self.scroll_by(y - previous.min(max));
                 }
             }),
-        }
+        };
+        (layout, scroll)
     }
 
     pub(crate) fn tracks_scroll(self) -> bool {
@@ -110,11 +127,17 @@ impl TabBarController {
     }
 
     pub(crate) fn translation(self, neighbor: bool) -> f32 {
-        let index = self.active.get() as f32;
-        let delta = self.motion.position() - index;
+        let (Ok(false), Ok(index), Ok(width)) = (
+            self.sidebar.try_read(),
+            self.active.try_read(),
+            self.width.try_with(|&w| w),
+        ) else {
+            return 0.;
+        };
+        let delta = self.motion.position() - index as f32;
         let offset = if neighbor { delta.signum() } else { 0. };
         let direction = if self.motion.rtl() { -1. } else { 1. };
-        (offset - delta) * self.width.get() * direction
+        (offset - delta) * width * direction
     }
 }
 
@@ -143,9 +166,12 @@ impl<R: Routable> Pager<R> {
             return;
         };
         let adjacent = Memo::new(move || {
-            let index = bar.active.get() as usize;
+            if bar.sidebar.try_read().ok()? {
+                return None;
+            }
+            let index = bar.active.try_read().ok()? as usize;
             let position = bar.progress();
-            if position > index as f32 {
+            if position > index as f32 && index < bar.count.saturating_sub(1) {
                 Some(index + 1)
             } else if position < index as f32 {
                 index.checked_sub(1)
@@ -173,6 +199,7 @@ impl<R: Routable> Pager<R> {
 /// `Tabs` provides the labels and badge data through [`crate::TabSpec`].
 pub struct TopTabNavigator<T, R> {
     options: EdgeSwipeConfig,
+    labels: bar::Labels,
     adaptation: TabBarAdaptation,
     bottom: bool,
     accessory: Option<AnyView>,
@@ -188,6 +215,7 @@ impl<T, R> Default for TopTabNavigator<T, R> {
     fn default() -> Self {
         Self {
             options: EdgeSwipeConfig::default(),
+            labels: bar::Labels::default(),
             adaptation: TabBarAdaptation::default(),
             bottom: false,
             accessory: None,
@@ -202,6 +230,18 @@ impl<T, R> TopTabNavigator<T, R> {
     /// Show horizontal tabs above the outlet.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Accessible name of the tab list.
+    pub fn aria_label(mut self, text: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.labels.sections = text.into();
+        self
+    }
+
+    /// Localized description for all dot badges in this strip.
+    pub fn activity_label(mut self, text: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.labels.activity = text.into();
+        self
     }
 
     /// Place the strip below the outlet on compact windows.
@@ -252,8 +292,13 @@ impl<T: Copy + Ord + 'static, R: Routable> View for TopTabNavigator<T, R> {
         };
         in_scope(scope, || {
             let active = tabs.active_tab_index_signal();
-            let count = tabs.state.with_untracked(|s| s.borrow().tab_count());
-            let motion = Motion::new(count, active.peek() as usize, self.options, false);
+            let (Ok(count), Ok(initial)) = (
+                tabs.state.try_with_untracked(|s| s.borrow().tab_count()),
+                active.try_peek(),
+            ) else {
+                return;
+            };
+            let motion = Motion::new(count, initial as usize, self.options, false);
             let viewport = LocalSignal::new(0.);
             let width = LocalSignal::new(0.);
             let sidebar = Memo::new(move || self.adaptation.is_sidebar(viewport.get()));
@@ -265,10 +310,10 @@ impl<T: Copy + Ord + 'static, R: Routable> View for TopTabNavigator<T, R> {
                 let (hide, behavior) =
                     chrome.with(|c| (c.tab_bar_hide_on_keyboard, c.tab_bar_minimize_behavior));
                 let keyboard = use_trait::<KeyboardInsets>();
-                let hidden = !sidebar.get()
-                    && (hide || self.hide_on_keyboard)
-                    && (keyboard.visible()
-                        || (keyboard.height.is_finite() && keyboard.height > 0.));
+                let hidden = sidebar.get()
+                    || (hide || self.hide_on_keyboard)
+                        && (keyboard.visible()
+                            || (keyboard.height.is_finite() && keyboard.height > 0.));
                 let behavior = if behavior == TabBarMinimizeBehavior::Automatic {
                     self.behavior
                 } else {
@@ -297,17 +342,45 @@ impl<T: Copy + Ord + 'static, R: Routable> View for TopTabNavigator<T, R> {
             };
             provide_context(bar);
             Pager::install(tabs, bar);
-            let previous = std::cell::Cell::new(active.peek());
+            let can_swipe = Memo::new(move || {
+                if count < 2 || sidebar.get() {
+                    return false;
+                }
+                let _ = tabs.nav.rev.get();
+                let w = width.get();
+                tabs.state
+                    .try_with_untracked(|state| {
+                        state.try_borrow().is_ok_and(|s| {
+                            !s.has_modal()
+                                && match s.current_route().presentation() {
+                                    crate::RoutePresentation::Sheet
+                                    | crate::RoutePresentation::Drawer => false,
+                                    crate::RoutePresentation::Split => {
+                                        w < crate::view_ui::retention::SPLIT_BREAKPOINT_PX
+                                    }
+                                    crate::RoutePresentation::Push => true,
+                                }
+                        })
+                    })
+                    .unwrap_or(false)
+            });
+            let previous = std::cell::Cell::new(initial);
             create_effect(move || {
                 let next = active.get();
                 let last = previous.replace(next);
-                if next != last {
-                    if next.abs_diff(last) == 1 {
+                if !can_swipe.get() {
+                    motion.reset(next as usize);
+                } else if next != last {
+                    if (nativeview_reactive::untrack(|| motion.position()) - next as f32).abs()
+                        <= 1.
+                    {
                         motion.settle(next as usize);
                     } else {
                         motion.reset(next as usize);
                     }
-                    scroll.set(TabBarScroll::default());
+                }
+                if next != last {
+                    let _ = scroll.try_set(TabBarScroll::default());
                 }
             });
             let panel = Node::new()
@@ -329,15 +402,17 @@ impl<T: Copy + Ord + 'static, R: Routable> View for TopTabNavigator<T, R> {
                 .test_id("nv-tab-pager")
                 .style(move || {
                     TypedStyle::new()
-                        .touch_action(Motion::touch_action(!sidebar.get() && count > 1))
+                        .touch_action(Motion::touch_action(can_swipe.get()))
                         .width_pct(100.)
                         .height_pct(100.)
                         .overflow(Overflow::Hidden)
                 })
                 .on_layout(move |cx| {
                     let w = cx.event().width();
-                    if width.set_if_changed(if w.is_finite() { w.max(0.) } else { 0. }) {
-                        motion.reset(active.peek() as usize);
+                    if let Ok(index) = active.try_peek()
+                        && super::measure(width, if w.is_finite() { w.max(0.) } else { 0. })
+                    {
+                        motion.reset(index as usize);
                     }
                 })
                 .child(Outlet::new());
@@ -346,16 +421,26 @@ impl<T: Copy + Ord + 'static, R: Routable> View for TopTabNavigator<T, R> {
                 pager,
                 move |x| {
                     let reserved = drawer.and_then(|d| d.activation_span(x)).is_some();
-                    (!reserved && !tabs.has_modal() && !sidebar.peek()).then(|| width.peek())
+                    if reserved || !can_swipe.try_read().unwrap_or(false) {
+                        return None;
+                    }
+                    width.try_with_untracked(|&w| w).ok()
                 },
                 move |index| {
-                    if index != active.peek() as usize {
+                    let Ok(before) = active.try_peek() else {
+                        return index;
+                    };
+                    if index != before as usize
+                        && can_swipe.try_read().unwrap_or(false)
+                        && tabs.state.is_alive()
+                    {
                         let _ = tabs.switch_tab_by_index(index);
                     }
-                    active.try_peek().unwrap_or_default() as usize
+                    active.try_peek().unwrap_or(before) as usize
                 },
+                false,
             );
-            let strip = bar::strip(tabs, bar, self.accessory);
+            let strip = bar::strip(tabs, bar, self.accessory, self.labels);
             let root = Node::new()
                 .test_id("nv-tabs")
                 .style(move || {
@@ -377,7 +462,7 @@ impl<T: Copy + Ord + 'static, R: Routable> View for TopTabNavigator<T, R> {
                 })
                 .on_layout(move |cx| {
                     let w = cx.event().width();
-                    viewport.set_if_changed(if w.is_finite() { w.max(0.) } else { 0. });
+                    super::measure(viewport, if w.is_finite() { w.max(0.) } else { 0. });
                 })
                 .child(strip)
                 .child(panel.child(pager));

@@ -9,6 +9,9 @@ pub use crate::deeplink::{InvalidSlugId, SlugId, slugify};
 pub fn canonical_path(parts: impl IntoIterator<Item = impl AsRef<str>>) -> Option<String> {
     let mut path = String::new();
     for part in parts {
+        if part.as_ref().bytes().any(|b| b.is_ascii_control()) {
+            return None;
+        }
         append_segment(&mut path, part.as_ref())?;
     }
     if path.is_empty() {
@@ -30,6 +33,11 @@ fn append_segment(path: &mut String, text: &str) -> Option<()> {
 /// data. Sort query pairs by decoded key then value, retaining repetitions and the fragment.
 /// Use only for routes where the order of repeated parameters does not convey meaning.
 pub fn canonical_uri(uri: &str) -> Result<String, DeepLinkError> {
+    if uri.bytes().any(|b| b.is_ascii_control()) || uri.contains("%00") {
+        return Err(DeepLinkError::InvalidUri(
+            "control byte or NUL in canonical URI",
+        ));
+    }
     let parts = split_uri(uri);
     let invalid =
         DeepLinkError::InvalidUri("expected an absolute path without empty or dot segments");

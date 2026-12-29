@@ -18,7 +18,14 @@ const SID: SurfaceId = SurfaceId::new(84, 0);
 #[test]
 fn badges_keep_the_exact_count_for_accessibility() {
     assert_eq!(TabBadge::None.label(), None);
-    assert_eq!(TabBadge::Count(0).label().as_deref(), Some("0"));
+    for badge in [
+        TabBadge::Count(0),
+        TabBadge::Text("".into()),
+        TabBadge::Text("  ".into()),
+    ] {
+        assert_eq!(badge.label(), None);
+        assert_eq!(badge.description(), None);
+    }
     assert_eq!(TabBadge::Count(99).label().as_deref(), Some("99"));
     assert_eq!(TabBadge::Count(100).label().as_deref(), Some("99+"));
     assert_eq!(
@@ -442,16 +449,19 @@ fn bottom_accessory_reacts_to_ime_scroll_and_screen_overrides_without_remounting
     let player = surface.store().find_by_test_id("player").unwrap();
     let state = |s: &mut ReactiveSurface| s.run_in_runtime(|| bar.accessory());
     assert_eq!(state(&mut surface), TabBarAccessory::Expanded);
+    layout(&mut surface, "/feed", 200.);
     let mut batch = EventBatchBuf::new();
-    batch.push_scroll(nativeview_abi::ScrollEventInput {
-        surface: SID,
-        node: surface.store().find_by_test_id("/feed").unwrap(),
-        timestamp: TimestampUs(15),
-        x: 0.,
-        y: 60.,
-        content_width: 200.,
-        content_height: 1200.,
-    });
+    for y in [250., 310.] {
+        batch.push_scroll(nativeview_abi::ScrollEventInput {
+            surface: SID,
+            node: surface.store().find_by_test_id("/feed").unwrap(),
+            timestamp: TimestampUs(15),
+            x: 0.,
+            y,
+            content_width: 200.,
+            content_height: 1200.,
+        });
+    }
     surface.dispatch_events(batch.as_validated());
     surface.reconcile(FrameId(2));
     assert_eq!(state(&mut surface), TabBarAccessory::Minimized);
@@ -539,4 +549,48 @@ fn trailing_drawer_only_opens_at_its_edge_and_back_dismisses_without_popping_a_r
     );
     surface.reconcile(FrameId(6));
     assert!(!surface.run_in_runtime(|| drawer.is_open()));
+}
+
+mod interactions;
+
+#[test]
+fn localized_navigation_announces_badges_and_omits_empty_statuses() {
+    let mut surface = ReactiveSurface::new(SID, || {
+        DrawerNavigator::new(
+            Text("Leseliste"),
+            Tabs::new(
+                vec![
+                    TabSpec::new(0, "feed", Page::Feed).badge(TabBadge::Dot),
+                    TabSpec::new(1, "inbox", Page::Inbox).badge(0u32),
+                    TabSpec::new(2, "detail", Page::Detail).badge(TabBadge::Text(" ".into())),
+                ],
+                0,
+                |_| Text("Inhalt"),
+            )
+            .child(
+                TopTabNavigator::<i32, Page>::new()
+                    .aria_label("Bereiche")
+                    .activity_label("Neuigkeiten"),
+            ),
+        )
+        .aria_label("Navigation öffnen")
+    });
+    surface.reconcile(FrameId(1));
+    for (name, expected) in [
+        ("nv-tab-list", "Bereiche"),
+        ("nv-drawer-panel", "Navigation öffnen"),
+        ("nv-tab-0", "Feed, Neuigkeiten"),
+        ("nv-tab-1", "Inbox"),
+        ("nv-tab-2", "Detail"),
+    ] {
+        let node = mounted_node(&surface, name);
+        assert_eq!(
+            surface
+                .store()
+                .try_row::<Accessibility>(node)
+                .unwrap()
+                .label(),
+            expected
+        );
+    }
 }

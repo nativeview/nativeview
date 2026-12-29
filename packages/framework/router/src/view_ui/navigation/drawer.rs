@@ -1,6 +1,5 @@
 //! A docked or interactive navigation panel with one guarded dismissal path.
 
-use nativeview_abi::{InteractionEvent, is_close_request_key};
 use nativeview_reactive::{
     LocalSignal, Memo, Signal, create_child_scope, create_effect, current_scope_id, in_scope,
     provide_context, try_use_context,
@@ -11,6 +10,7 @@ use nativeview_tables::transform::Transform2D;
 use nativeview_view::{
     AnyView, AriaProps, ChildTarget, MountCx, Node, SafeArea, View, use_theme_values,
 };
+use std::borrow::Cow;
 
 use super::{DrawerConfig, DrawerEdge, DrawerGeometry, DrawerType, Motion, focus_when};
 use crate::view_ui::nav::{BubbleOutcome, LeaveGuards, NavigatorKind, NavigatorNode};
@@ -128,6 +128,7 @@ pub fn try_use_drawer() -> Option<DrawerController> {
 pub struct DrawerNavigator {
     config: DrawerConfig,
     panel: AnyView,
+    label: Cow<'static, str>,
     content: AnyView,
 }
 
@@ -137,8 +138,15 @@ impl DrawerNavigator {
         Self {
             config: DrawerConfig::default(),
             panel: AnyView::new(panel),
+            label: Cow::Borrowed("Navigation"),
             content: AnyView::new(content),
         }
+    }
+
+    /// Localized name for the drawer dialog or sidebar landmark.
+    pub fn aria_label(mut self, label: impl Into<Cow<'static, str>>) -> Self {
+        self.label = label.into();
+        self
     }
 
     /// Supply the complete layout and gesture policy.
@@ -263,27 +271,11 @@ impl View for DrawerNavigator {
                     } else {
                         (0., 0.)
                     };
-                    if bounds.set_if_changed(rect) {
+                    if super::measure(bounds, rect) {
                         motion.reset(usize::from(drawer.is_open()));
                     }
-                })
-                .global_key_target(overlay)
-                .on_key(InteractionEvent::KeyDown, move |cx| {
-                    let e = cx.event();
-                    if overlay()
-                        && is_close_request_key(e.key())
-                        && !e.is_composing()
-                        && !e.repeat()
-                        && !e.alt()
-                        && !e.ctrl()
-                        && !e.meta()
-                        && !crate::view_ui::back::store_has_close_owning_overlay(cx.store())
-                    {
-                        cx.stop_propagation();
-                        cx.prevent_default();
-                        drawer.close();
-                    }
                 });
+            let close_keys = super::DrawerBack::for_surface(cx).listener(drawer);
             let root = motion.bind(
                 root,
                 move |x| drawer.activation_span(x),
@@ -295,6 +287,7 @@ impl View for DrawerNavigator {
                     }
                     usize::from(drawer.is_open())
                 },
+                true,
             );
             let main = Node::new()
                 .test_id("nv-drawer-content")
@@ -302,17 +295,20 @@ impl View for DrawerNavigator {
                 .aria(AriaProps::new().hidden(overlay))
                 .style(move || {
                     let g = geometry.get();
-                    let style = TypedStyle::new()
-                        .z_index(1)
-                        .height_pct(100.)
-                        .transform(Transform2D::translate(g.content_x, 0.));
+                    let style = TypedStyle::new().z_index(1).height_pct(100.);
                     if docked.get() {
-                        style.width_px(g.content_width)
+                        style.width_px(g.content_width).margin_left(g.content_x)
                     } else {
-                        style.width_pct(100.)
+                        style
+                            .width_pct(100.)
+                            .transform(Transform2D::translate(g.content_x, 0.))
                     }
-                })
-                .child(self.content);
+                });
+            let main = super::DrawerContent {
+                shell: main,
+                content: self.content,
+                drawer,
+            };
             let panel = Node::new()
                 .test_id("nv-drawer-panel")
                 .aria(
@@ -324,7 +320,7 @@ impl View for DrawerNavigator {
                                 AriaRole::Dialog
                             }
                         })
-                        .label("Navigation")
+                        .label(self.label.into_owned())
                         .modal(overlay)
                         .hidden(move || !drawer.is_open()),
                 )
@@ -364,7 +360,11 @@ impl View for DrawerNavigator {
                 .on_press(move |_| {
                     drawer.close();
                 });
-            root.child(main).child(scrim).child(panel).mount(cx, target);
+            root.child(main)
+                .child(scrim)
+                .child(panel)
+                .child(close_keys)
+                .mount(cx, target);
         });
     }
 }

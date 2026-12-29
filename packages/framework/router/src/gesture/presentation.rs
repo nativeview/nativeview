@@ -1,6 +1,6 @@
 //! Zero-allocation drag recognizer for `RoutePresentation::Sheet` and `RoutePresentation::Drawer`.
 
-use super::{clamp_unit, EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipeVisual};
+use super::{EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipeVisual, clamp_unit};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DragAxis {
@@ -47,7 +47,8 @@ impl PresentationDrag {
         ts_us: u64,
         allowed: bool,
     ) -> EdgeSwipeOutcome {
-        if self.axis.is_some()
+        if (self.is_armed() && self.pointer_id != pointer_id)
+            || pointer_id == nativeview_abi::NV_POINTER_ID_ALL
             || !allowed
             || !x.is_finite()
             || !y.is_finite()
@@ -99,12 +100,21 @@ impl PresentationDrag {
             return;
         }
         let elapsed = ts_us - self.last_ts_us;
-        if elapsed > 0 {
-            let mut tracker = nativeview_physics::VelocityTracker::with_velocity(
-                nativeview_physics::VelocityTrackerConfig::DRAG, self.velocity_dp_s,
-            );
-            tracker.record_dt(sign * (pos - self.last_pos), elapsed / 1_000);
-            self.velocity_dp_s = tracker.velocity();
+        let config = nativeview_physics::VelocityTrackerConfig::DRAG;
+        if elapsed > config.pause_reset_ms.as_u64() * 1_000 {
+            self.velocity_dp_s = 0.;
+        } else if pos == self.last_pos || elapsed == 0 {
+            // A stationary up is the end of the last movement, not a velocity
+            // sample. Keep the time of that movement for the pause cutoff.
+            return;
+        } else {
+            let instantaneous = ((pos - self.last_pos) * sign * 1_000_000. / elapsed as f32)
+                .clamp(-config.max_velocity, config.max_velocity);
+            self.velocity_dp_s = if self.velocity_dp_s == 0. {
+                instantaneous
+            } else {
+                config.alpha * instantaneous + (1. - config.alpha) * self.velocity_dp_s
+            };
         }
         self.last_pos = pos;
         self.last_ts_us = ts_us;
@@ -131,7 +141,11 @@ impl PresentationDrag {
             x
         };
         if !self.dragging {
-            let primary = if axis == DragAxis::Horizontal { primary.abs() } else { primary };
+            let primary = if axis == DragAxis::Horizontal {
+                primary.abs()
+            } else {
+                primary
+            };
             if primary <= -cfg.drag_slop || (cross > cfg.drag_slop && cross > primary.abs()) {
                 self.reset();
                 return EdgeSwipeOutcome::Ignored;
@@ -140,15 +154,8 @@ impl PresentationDrag {
                 return EdgeSwipeOutcome::Pending;
             }
             self.dragging = true;
-            if axis == DragAxis::Horizontal {
-                self.step_velocity(pos, ts_us);
-            } else {
-                self.last_pos = pos;
-                self.last_ts_us = ts_us;
-            }
-        } else {
-            self.step_velocity(pos, ts_us);
         }
+        self.step_velocity(pos, ts_us);
         let p = clamp_unit(primary / self.span);
         EdgeSwipeOutcome::Updated(EdgeSwipeVisual {
             progress: p,
@@ -185,7 +192,9 @@ impl PresentationDrag {
             let delta = match axis {
                 DragAxis::SheetDown => self.last_pos - self.start_y,
                 DragAxis::DrawerLeading { rtl: false } => self.start_x - self.last_pos,
-                DragAxis::Horizontal | DragAxis::DrawerLeading { rtl: true } => self.last_pos - self.start_x,
+                DragAxis::Horizontal | DragAxis::DrawerLeading { rtl: true } => {
+                    self.last_pos - self.start_x
+                }
             };
             clamp_unit(delta / self.span)
         };
@@ -206,7 +215,9 @@ impl PresentationDrag {
     }
 
     pub(crate) fn cancel(&mut self, pointer_id: u32) -> EdgeSwipeOutcome {
-        if self.axis.is_none() || self.pointer_id != pointer_id {
+        if self.axis.is_none()
+            || (pointer_id != nativeview_abi::NV_POINTER_ID_ALL && self.pointer_id != pointer_id)
+        {
             return EdgeSwipeOutcome::Ignored;
         }
         let was_dragging = self.dragging;

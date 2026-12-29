@@ -518,3 +518,38 @@ fn outlet_edge_swipe_renders_underlay_with_offset_origin_and_commits_pop() {
         "pop must return to Home and unmount Detail, got {final_texts:?}"
     );
 }
+
+#[test]
+fn drawer_owns_the_host_back_fact_only_for_a_transient_open_panel() {
+    for permanent in [false, true] {
+        let handle = Rc::new(Cell::new(NodeId::NULL));
+        let out = handle.clone();
+        let surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            DrawerNavigator::new(Text("Panel"), nativeview_view::LazyChildren::new(move || {
+                let drawer = try_use_drawer().expect("drawer content");
+                Node::new().with(table_fn(move |_, node| out.set(node)))
+                    .on_press(move |_| { drawer.open(); })
+            })).drawer_type(if permanent { DrawerType::Permanent } else { DrawerType::Front })
+                .reduced_motion(true)
+        });
+        let mut rt = RuntimeBuilder::new()
+            .viewport(Viewport { width: 390., height: 844., scale_factor: 1. })
+            .app(Box::new(ReactiveRuntimeApp::new(surface))).build();
+        rt.tick(0.).unwrap();
+        assert_eq!(read_back_handler(&rt), 0);
+        let mut press = EventBatchBuf::new();
+        press.push_press(SurfaceId::ROOT, handle.get(), TimestampUs(5), 1., 1.);
+        rt.dispatch_events(press.as_validated()).unwrap();
+        rt.tick(0.).unwrap();
+        assert_eq!(read_back_handler(&rt), u32::from(!permanent));
+        if !permanent {
+            let mut back = EventBatchBuf::new();
+            back.push_key_down(nativeview_abi::KeyEventInput::new(
+                SurfaceId::ROOT, AbiNodeId::ROOT, TimestampUs(10), CLOSE_KEY_GO_BACK,
+            ));
+            rt.dispatch_events(back.as_validated()).unwrap();
+            rt.tick(0.).unwrap();
+            assert_eq!(read_back_handler(&rt), 0);
+        }
+    }
+}

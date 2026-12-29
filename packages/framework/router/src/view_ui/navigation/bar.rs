@@ -7,7 +7,7 @@ use nativeview_reactive::{LocalSignal, create_effect};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{
-    AriaOrientation, AriaRole, AriaTriState, Display, FocusRequestToken, Interaction, Overflow,
+    AriaOrientation, AriaRole, AriaTriState, Display, Interaction, Overflow,
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_view::{
@@ -22,17 +22,18 @@ const TARGET_HEIGHT: f32 = 44.;
 
 fn destination(key: &str, from: usize, bar: TabBarController) -> Option<usize> {
     let vertical = bar.is_sidebar();
+    let count = bar.count.max(1);
     let forward = match key {
         HOME => return Some(0),
-        END => return Some(bar.count - 1),
+        END => return Some(count.saturating_sub(1)),
         ARROW_LEFT | ARROW_RIGHT if !vertical => (key == ARROW_RIGHT) ^ bar.motion.rtl(),
         ARROW_UP | ARROW_DOWN if vertical => key == ARROW_DOWN,
         _ => return None,
     };
     Some(if forward {
-        (from + 1) % bar.count
+        (from + 1) % count
     } else {
-        (from + bar.count - 1) % bar.count
+        (from + count - 1) % count
     })
 }
 
@@ -71,14 +72,15 @@ fn trigger<T: Copy + Ord + 'static, R: Routable>(
     tabs: TabNavigator<T, R>,
     bar: TabBarController,
     index: usize,
-    label: &str,
-    badge: &TabBadge,
+    item: (&str, &TabBadge),
+    activity: &str,
     request: LocalSignal<Option<usize>>,
     compact: Motion,
 ) -> Node {
-    let selected = move || bar.active.get() as usize == index;
+    let (label, badge) = item;
+    let selected = move || bar.active.try_read().ok() == Some(index as u32);
     let accessible = badge
-        .description()
+        .description_with(activity)
         .map_or_else(|| label.to_owned(), |d| format!("{label}, {d}"));
     let panel = bar.panel_id();
     Node::new()
@@ -98,29 +100,37 @@ fn trigger<T: Copy + Ord + 'static, R: Routable>(
                 }),
         )
         .with(table_effect(
-            move || (selected(), request.get() == Some(index)),
-            |tx, node, &(active, focus)| {
-                let previous = tx
-                    .store()
-                    .try_row::<Interaction>(node)
-                    .map_or(FocusRequestToken::None, |i| i.focus_request());
-                let mut item = tx
-                    .edit::<Interaction>(node)
+            move || {
+                (
+                    selected(),
+                    request.try_with(|v| *v == Some(index)).unwrap_or(false),
+                )
+            },
+            move |tx, node, &(active, focus)| {
+                tx.edit::<Interaction>(node)
                     .focusable(true)
                     .tab_index(Some(if active { 0 } else { -1 }));
                 if active && focus {
-                    item = item.focus_request(previous.next());
+                    let _ = request.try_set(None);
+                    super::request_focus(tx, node);
                 }
-                let _ = item;
             },
         ))
         .on_press(move |_| {
-            request.set(None);
-            let _ = tabs.switch_tab_by_index(index);
+            if request.try_set(None).is_ok() && tabs.state.is_alive() {
+                let _ = tabs.switch_tab_by_index(index);
+            }
         })
         .on_key(InteractionEvent::KeyDown, move |cx| {
             let e = cx.event();
-            if e.is_composing() || e.ctrl() || e.alt() || e.meta() {
+            if e.is_composing()
+                || e.ctrl()
+                || e.alt()
+                || e.meta()
+                || e.shift()
+                || !request.is_alive()
+                || !tabs.state.is_alive()
+            {
                 return;
             }
             let activate = matches!(e.key(), ENTER | SPACE);
@@ -137,9 +147,8 @@ fn trigger<T: Copy + Ord + 'static, R: Routable>(
             if (activate && repeat) || (!activate && next == index) {
                 return;
             }
-            request.set(Some(next));
-            if tabs.switch_tab_by_index(next).is_err() {
-                let _ = request.try_set(None);
+            if tabs.switch_tab_by_index(next).is_ok() {
+                let _ = request.try_set(Some(next));
             }
         })
         .style(move || {
@@ -185,25 +194,53 @@ fn trigger<T: Copy + Ord + 'static, R: Routable>(
         .child(badge_view(badge))
 }
 
+pub(super) struct Labels {
+    pub sections: std::borrow::Cow<'static, str>,
+    pub activity: std::borrow::Cow<'static, str>,
+}
+
+impl Default for Labels {
+    fn default() -> Self {
+        Self {
+            sections: "Sections".into(),
+            activity: "New activity".into(),
+        }
+    }
+}
+
 pub(super) fn strip<T: Copy + Ord + 'static, R: Routable>(
     tabs: TabNavigator<T, R>,
     bar: TabBarController,
     accessory: Option<AnyView>,
+    labels: Labels,
 ) -> SafeArea {
     let request = LocalSignal::new(None);
     let list_width = LocalSignal::new(0.);
-    let compact = Motion::new(2, 0, bar.motion.options(), false);
+    let compact = Motion::new(2, 0, bar.motion.options().unwrap_or_default(), false);
     create_effect(move || {
         compact.settle(usize::from(bar.accessory() == TabBarAccessory::Minimized))
     });
-    let items = tabs.state.with_untracked(|state| {
-        state
-            .borrow()
-            .bar_items()
-            .enumerate()
-            .map(|(i, (label, badge))| trigger(tabs, bar, i, label, badge, request, compact))
-            .collect::<Vec<_>>()
-    });
+    let items = tabs
+        .state
+        .try_with_untracked(|state| {
+            state
+                .borrow()
+                .bar_items()
+                .enumerate()
+                .map(|(i, (label, badge))| {
+                    trigger(
+                        tabs,
+                        bar,
+                        i,
+                        (label, badge),
+                        &labels.activity,
+                        request,
+                        compact,
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     let indicator = Node::new()
         .test_id("nv-tab-indicator")
         .aria(AriaProps::new().hidden(true))
@@ -212,9 +249,9 @@ pub(super) fn strip<T: Copy + Ord + 'static, R: Routable>(
                 return TypedStyle::new().display(Display::None);
             }
             let t = use_theme_values();
-            let track = list_width.get() / bar.count as f32;
+            let track = list_width.get() / bar.count.max(1) as f32;
             let position = if bar.motion.rtl() {
-                (bar.count - 1) as f32 - bar.progress()
+                bar.count.saturating_sub(1) as f32 - bar.progress()
             } else {
                 bar.progress()
             };
@@ -238,7 +275,7 @@ pub(super) fn strip<T: Copy + Ord + 'static, R: Routable>(
         .aria(
             AriaProps::new()
                 .role(AriaRole::TabList)
-                .label("Sections")
+                .label(labels.sections.into_owned())
                 .orientation(move || {
                     if bar.is_sidebar() {
                         AriaOrientation::Vertical
@@ -250,7 +287,7 @@ pub(super) fn strip<T: Copy + Ord + 'static, R: Routable>(
         .on_layout(move |cx| {
             let w = cx.event().width();
             if w.is_finite() {
-                list_width.set_if_changed(w.max(0.));
+                super::measure(list_width, w.max(0.));
             }
         })
         .style(move || {
@@ -298,7 +335,7 @@ pub(super) fn strip<T: Copy + Ord + 'static, R: Routable>(
             }
         })
         .nv_style(move || {
-            if bar.accessory() == TabBarAccessory::Hidden {
+            if !bar.is_sidebar() && bar.accessory() == TabBarAccessory::Hidden {
                 return TypedStyle::new().display(Display::None);
             }
             let t = use_theme_values();

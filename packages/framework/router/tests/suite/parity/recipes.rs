@@ -80,3 +80,46 @@ fn query_delimiters_are_removed_once_and_escaped_data_survives_round_trips() {
     assert_eq!(canonical_uri("/#").as_deref(), Ok("/#"));
     assert_eq!(canonical_uri("/%2E%2e/foo").ok(), None);
 }
+
+#[test]
+fn slug_marks_stay_attached_and_route_identity_ignores_decimal_padding() {
+    use std::collections::{BTreeSet, HashSet};
+    for word in ["re\u{301}sume\u{301}", "हिन्दी", "a\u{20dd}b", "কি", "بِسْمِ"]
+    {
+        assert_eq!(slugify(word), word);
+        assert_eq!(slugify(&format!("...{word} !")), word);
+    }
+    for slug in ["--42", "foo--42", "   -42", "a--b-2", "-a-2", "-42"] {
+        assert!(slug.parse::<SlugId>().is_err(), "{slug}");
+    }
+    let old = "café-0042".parse::<SlugId>().unwrap();
+    let canonical = SlugId::new("Café", 42);
+    assert_eq!(old.redirect("Café"), Some(canonical.clone()));
+    assert_eq!(HashSet::from([old.clone(), canonical.clone()]).len(), 1);
+    assert_eq!(BTreeSet::from([old.clone(), canonical]).len(), 1);
+    let route = Article::Post { article: old };
+    assert_eq!(Article::parse_uri(&route.to_path()), Some(route));
+}
+
+#[test]
+fn canonical_recipes_reject_controls_and_encoded_nul_in_every_component() {
+    for b in (0u8..=31).chain([127]) {
+        let c = char::from(b);
+        assert!(canonical_path([format!("x{c}z")]).is_none());
+        for uri in [format!("/a{c}"), format!("/?x={c}"), format!("/#{c}")] {
+            assert!(canonical_uri(&uri).is_err());
+        }
+    }
+    for uri in ["/%00", "/?a=%00", "/?%00=1", "/#%00"] {
+        assert!(canonical_uri(uri).is_err(), "{uri}");
+    }
+    assert_eq!(canonical_uri("/%2500").as_deref(), Ok("/%2500"));
+}
+
+#[test]
+fn decimal_spelling_is_reported_separately_from_route_identity() {
+    assert!(!"resume-00042".parse::<SlugId>().unwrap().is_canonical());
+    assert!("resume-42".parse::<SlugId>().unwrap().is_canonical());
+    assert!(!"Title-42".parse::<SlugId>().unwrap().is_canonical());
+    assert!(matches!(slugify(&" ".repeat(8192)), Cow::Owned(s) if s.capacity() <= 256));
+}

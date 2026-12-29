@@ -22,7 +22,8 @@ impl TabBadge {
     /// Compact visual text.
     pub fn label(&self) -> Option<Cow<'_, str>> {
         match self {
-            Self::None => None,
+            Self::None | Self::Count(0) => None,
+            Self::Text(text) if text.trim().is_empty() => None,
             Self::Dot => Some("•".into()),
             Self::Count(n) if *n > 99 => Some("99+".into()),
             Self::Count(n) => Some(n.to_string().into()),
@@ -32,9 +33,14 @@ impl TabBadge {
 
     /// The uncapped status available to assistive technology.
     pub fn description(&self) -> Option<Cow<'_, str>> {
+        self.description_with("New activity")
+    }
+
+    /// Use a localized description for a dot. Other badges retain their own text.
+    pub fn description_with<'a>(&'a self, activity: &'a str) -> Option<Cow<'a, str>> {
         match self {
-            Self::Count(n) => Some(n.to_string().into()),
-            Self::Dot => Some("New activity".into()),
+            Self::Count(n) if *n > 99 => Some(n.to_string().into()),
+            Self::Dot => Some(Cow::Borrowed(activity)),
             _ => self.label(),
         }
     }

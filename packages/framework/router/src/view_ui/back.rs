@@ -350,7 +350,9 @@ impl<R: Routable> View for SystemBackBridge<R> {
         let nav = self.nav;
         let gesture = self.gesture;
         let host = use_direct_host();
+        let drawers = super::navigation::DrawerBack::for_surface(cx);
         Show::new(self.can_pop, move || {
+            let drawers = drawers.clone();
             let host = host.clone();
             Node::new()
                 .style(TypedStyle::new().display(Display::None))
@@ -363,10 +365,11 @@ impl<R: Routable> View for SystemBackBridge<R> {
                         || ev.meta()
                         || ev.ctrl()
                         || ev.alt()
+                        || ev.shift()
                     {
                         return;
                     }
-                    if store_has_close_owning_overlay(ev_cx.store()) {
+                    if store_has_close_owning_overlay(ev_cx.store()) || drawers.top().is_some() || !nav.rev.is_alive() {
                         return;
                     }
                     gesture.cancel();
