@@ -1,42 +1,81 @@
 //! Surface-scoped ordering for transient drawer close targets.
 
 use nativeview_abi::{InteractionEvent, is_close_request_key};
-use nativeview_reactive::{Memo, ScopeId, current_scope_id, is_scope_active, on_cleanup};
+use nativeview_reactive::{Memo, ScopeId, Signal, current_scope_id, is_scope_active, on_cleanup};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Display;
-use nativeview_view::{MountCx, Node, Show, View};
+use nativeview_view::{Modifier, MountCx, Node, Show, View};
 use std::{cell::RefCell, rc::Rc};
 
 use super::DrawerController;
 use crate::view_ui::back::store_has_close_owning_overlay;
 
-/// Non-modal global handlers otherwise run in registration order. A drawer takes
-/// precedence only for the lifetime of its visible overlay, newest first.
-#[derive(Clone, Default)]
-pub(crate) struct DrawerBack(Rc<RefCell<Vec<(ScopeId, DrawerController)>>>);
+/// Global keys normally dispatch in registration order. A displayed router
+/// modal owns Back before an overlay drawer, then the active stack handles it.
+#[derive(Clone, Copy)]
+enum Layer {
+    Modal(Signal<u64>),
+    Drawer(DrawerController),
+}
 
-impl DrawerBack {
+#[derive(Clone, Default)]
+pub(crate) struct BackLayers(Rc<RefCell<Vec<(ScopeId, Layer)>>>);
+
+/// Register the actual modal view, including modals opened after a drawer.
+pub(crate) struct ModalBack(pub Signal<u64>);
+
+impl Modifier for ModalBack {
+    fn apply(self, cx: &mut MountCx<'_>, _: nativeview_store::NodeId) {
+        BackLayers::for_surface(cx).register(Layer::Modal(self.0));
+    }
+}
+
+impl BackLayers {
     pub fn for_surface(cx: &mut MountCx<'_>) -> Self {
-        const KEY: u64 = nativeview_hash::xxh64(b"nativeview.router.open-drawers", 0);
+        const KEY: u64 = nativeview_hash::xxh64(b"nativeview.router.back-layers", 0);
         cx.surface_state(KEY, Self::default)
             .as_deref()
             .cloned()
             .unwrap_or_default()
     }
 
-    pub fn top(&self) -> Option<ScopeId> {
-        self.0.borrow().iter().rev().find_map(|&(id, drawer)| {
-            (drawer.can_handle_back() && is_scope_active(id)).then_some(id)
-        })
+    fn register(&self, layer: Layer) -> ScopeId {
+        let id = current_scope_id();
+        self.0.borrow_mut().push((id, layer));
+        let layers = self.clone();
+        on_cleanup(move || layers.0.borrow_mut().retain(|&(scope, _)| scope != id));
+        id
+    }
+
+    fn top(&self) -> Option<(ScopeId, Layer)> {
+        let mut overlay = None;
+        for &(id, layer) in self.0.borrow().iter().rev() {
+            if !is_scope_active(id) {
+                continue;
+            }
+            match layer {
+                Layer::Modal(rev) if rev.is_alive() => return Some((id, layer)),
+                Layer::Drawer(d) if overlay.is_none() && d.can_handle_back() => {
+                    overlay = Some((id, layer))
+                }
+                _ => {}
+            }
+        }
+        overlay
+    }
+
+    pub fn precedes_stack(&self, owner: Signal<u64>) -> bool {
+        match self.top() {
+            Some((_, Layer::Modal(router))) => router != owner,
+            Some((_, Layer::Drawer(_))) => true,
+            None => false,
+        }
     }
 
     pub fn listener(self, drawer: DrawerController) -> impl View {
         let open = Memo::new(move || drawer.can_handle_back());
         Show::new(open, move || {
-            let id = current_scope_id();
-            self.0.borrow_mut().push((id, drawer));
-            let registered = self.clone();
-            on_cleanup(move || registered.0.borrow_mut().retain(|&(scope, _)| scope != id));
+            let id = self.register(Layer::Drawer(drawer));
             let order = self.clone();
             Node::new()
                 .style(TypedStyle::new().display(Display::None))
@@ -50,7 +89,7 @@ impl DrawerBack {
                         || e.ctrl()
                         || e.meta()
                         || e.shift()
-                        || order.top() != Some(id)
+                        || order.top().map(|(scope, _)| scope) != Some(id)
                         || store_has_close_owning_overlay(cx.store())
                     {
                         return;

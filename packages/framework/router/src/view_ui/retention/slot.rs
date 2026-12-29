@@ -122,11 +122,7 @@ impl<R: Routable> ScreenBuilder<R> {
         let mount = || {
             let screen = move || wrap(&shown, renderer.render(&shown));
             let render = self.boundaries.wrap(screen);
-            if let Some(bar) = crate::try_use_tab_bar().filter(|b| b.tracks_scroll()) {
-                bar.observe_screen(cx, |cx| render.mount(cx, target));
-            } else {
-                render.mount(cx, target);
-            }
+            crate::view_ui::navigation::observe_screen(cx, |cx| render.mount(cx, target));
         };
         match snapshot {
             Some(bytes) => {

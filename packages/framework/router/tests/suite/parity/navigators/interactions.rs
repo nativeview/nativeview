@@ -37,6 +37,9 @@ fn drawer_view() -> (ReactiveSurface, DrawerController) {
                 out.set(try_use_drawer());
                 Node::new()
                     .test_id("control")
+                    .with(nativeview_view::table_fn(|tx, id| {
+                        tx.edit::<Interaction>(id).focusable(true);
+                    }))
                     .on_pointer(PointerDown, |cx| {
                         cx.set_pointer_capture(cx.current_target());
                     })
@@ -134,6 +137,12 @@ fn only_an_open_drawer_contributes_a_close_key_listener() {
         })
     };
     assert!(!listening(&s));
+    let main = mounted_node(&s, "nv-drawer-content");
+    assert!(
+        !s.store()
+            .try_row::<Interaction>(main)
+            .is_some_and(|row| row.listeners().contains(Focus))
+    );
     s.run_in_runtime(|| d.open());
     s.reconcile(FrameId(3));
     assert!(listening(&s));
@@ -472,4 +481,122 @@ fn transfer_from_implicit_touch_capture_does_not_cancel_the_new_owner() {
     assert_eq!(surface.run_in_runtime(|| drawer.progress()), 0.5);
     sample_touch(&mut surface, DRAWER, PointerUp, 130.);
     assert!(surface.run_in_runtime(|| drawer.is_open()));
+}
+
+#[test]
+fn a_routed_opener_mounted_after_drawer_creation_gets_focus_back() {
+    let handle = Rc::new(Cell::new(None));
+    let out = handle.clone();
+    let mut s = ReactiveSurface::new(SID, move || {
+        DrawerNavigator::new(
+            Text("Sidebar"),
+            RouterProvider::new(Page::Feed, move |page| {
+                let drawer = try_use_drawer().expect("drawer");
+                out.set(Some((use_router::<Page>(), drawer)));
+                Node::new()
+                    .test_id(page.to_path())
+                    .with(nativeview_view::table_fn(|tx, node| {
+                        tx.edit::<Interaction>(node)
+                            .focusable(true)
+                            .tab_index(Some(0));
+                    }))
+                    .on_press(move |_| {
+                        drawer.open();
+                    })
+            }),
+        )
+        .reduced_motion(true)
+    });
+    s.reconcile(FrameId(1));
+    let (nav, d) = handle.get().unwrap();
+    s.run_in_runtime(|| nav.push(Page::Detail).unwrap());
+    s.reconcile(FrameId(2));
+    let opener = mounted_node(&s, "/detail");
+    let mut batch = EventBatchBuf::new();
+    batch.push_focus(SID, opener, TimestampUs(10));
+    batch.push_press(SID, opener, TimestampUs(11), 5., 5.);
+    s.dispatch_events(batch.as_validated());
+    s.reconcile(FrameId(3));
+    assert!(s.run_in_runtime(|| d.is_open()));
+    assert!(s.run_in_runtime(|| d.close()));
+    s.reconcile(FrameId(4));
+    assert_ne!(
+        s.store()
+            .try_row::<Interaction>(opener)
+            .unwrap()
+            .focus_request(),
+        nativeview_tables::tables::FocusRequestToken::None
+    );
+}
+
+#[test]
+fn global_back_dismisses_router_modal_before_open_drawer_in_either_mount_order() {
+    for modal_first in [true, false] {
+        let slots = Rc::new(Cell::new(None));
+        let out = slots.clone();
+        let mut s = ReactiveSurface::new(SID, move || {
+            RouterProvider::new(Page::Feed, |_| Text("Home"))
+                .with_modal(|_| Text("Confirm"))
+                .child((
+                    DrawerNavigator::new(
+                        Text("Panel"),
+                        LazyChildren::new(move || {
+                            out.set(Some((use_router::<Page>(), try_use_drawer().unwrap())));
+                            Outlet::new()
+                        }),
+                    )
+                    .reduced_motion(true),
+                    ModalHost::new(),
+                ))
+        });
+        s.reconcile(FrameId(1));
+        let (nav, d) = slots.get().unwrap();
+        for (frame, modal) in [(2, modal_first), (3, !modal_first)] {
+            s.run_in_runtime(|| {
+                if modal {
+                    nav.open_modal(Page::Detail).unwrap();
+                } else {
+                    assert!(d.open());
+                }
+            });
+            s.reconcile(FrameId(frame));
+        }
+        let mut b = EventBatchBuf::new();
+        b.push_key_down(KeyEventInput::new(
+            SID,
+            nativeview_abi::NodeId::ROOT,
+            TimestampUs(20),
+            nativeview_abi::CLOSE_KEY_GO_BACK,
+        ));
+        s.dispatch_events(b.as_validated());
+        s.reconcile(FrameId(4));
+        assert!(!s.run_in_runtime(|| nav.has_modal()));
+        assert!(s.run_in_runtime(|| d.is_open()));
+        s.dispatch_events(b.as_validated());
+        s.reconcile(FrameId(5));
+        assert!(!s.run_in_runtime(|| d.is_open()));
+    }
+}
+
+#[test]
+fn permanent_trailing_and_rtl_leading_panels_use_layout_position() {
+    for (edge, rtl) in [(DrawerEdge::Trailing, false), (DrawerEdge::Leading, true)] {
+        let mut s = ReactiveSurface::new(SID, move || {
+            DrawerNavigator::new(Text("Panel"), Text("Page"))
+                .edge(edge)
+                .rtl(rtl)
+                .drawer_type(DrawerType::Permanent)
+                .drawer_width_px(260.)
+        });
+        s.reconcile(FrameId(1));
+        layout(&mut s, DRAWER, 920.);
+        s.reconcile(FrameId(2));
+        let panel = mounted_node(&s, "nv-drawer-panel");
+        assert_eq!(
+            s.store()
+                .try_row::<Transform>(panel)
+                .map_or(0., |t| t.translate_x()),
+            0.
+        );
+    }
 }

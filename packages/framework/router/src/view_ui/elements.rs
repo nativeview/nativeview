@@ -180,6 +180,7 @@ fn top_modal<R: Routable>(nav: Navigator<R>, renderer: RouteRenderer<R>) -> AnyV
         let zoom_slot = ZoomSlotContext::new_in_scope(scope);
         zoom_slot.provide_in_scope(scope);
         let dialog = Node::new()
+            .with(super::navigation::ModalBack(nav.rev))
             .aria(AriaProps::new().role(AriaRole::Dialog).modal(true))
             .with(ReactiveSharedTransition(move || {
                 zoom_slot.tag().map(|tag| {

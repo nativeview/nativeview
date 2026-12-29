@@ -1,8 +1,12 @@
 //! Focus handoff between a drawer and its originating controls.
 
 use nativeview_abi::InteractionEvent;
-use nativeview_store::{NodeId, NodeStore, NvTable, Transaction};
-use nativeview_tables::tables::{FocusRequestToken, Interaction};
+use nativeview_reactive::{
+    ScopeId, create_child_scope, current_scope_id, in_scope, is_scope_active, provide_context,
+    try_use_context,
+};
+use nativeview_store::{NodeId, NodeStore, Transaction};
+use nativeview_tables::tables::{Accessibility, AriaRole, FocusRequestToken, Interaction, Scroll};
 use nativeview_view::{
     AnyView, ChildTarget, Modifier, MountCx, Node, TypedEventModifier, View, table_effect,
 };
@@ -29,6 +33,77 @@ pub(super) fn focus_when(active: impl Fn() -> bool + 'static) -> impl Modifier {
     })
 }
 
+/// The app store has no current-focus column and Focus does not bubble.
+/// Share the last observed focus target across the shell and every route
+/// mounted below it. The owning scope invalidates suspended or removed openers.
+#[derive(Clone, Default)]
+struct FocusOrigin(Rc<Cell<Option<(ScopeId, NodeId)>>>);
+
+fn can_focus(store: &NodeStore, node: NodeId) -> bool {
+    store.try_row::<Interaction>(node).is_some_and(|i| {
+        i.focusable()
+            || i.tab_index().is_some()
+            || i.captures_text_keys()
+            || i.listeners().contains(InteractionEvent::Focus)
+            || i.listeners().contains(InteractionEvent::Blur)
+    }) || store
+        .try_row::<Accessibility>(node)
+        .is_some_and(|a| a.role() == Some(AriaRole::Button))
+}
+
+impl FocusOrigin {
+    fn observe(&self, cx: &mut MountCx<'_>, mount: impl FnOnce(&mut MountCx<'_>)) {
+        let last = self.0.clone();
+        let scope = current_scope_id();
+        let listener: nativeview_view::EventListener =
+            Rc::new(move |cx| last.set(Some((scope, cx.target()))));
+        super::observe_mount::<Interaction>(cx, mount, |cx, node| {
+            if can_focus(cx.store(), node) {
+                TypedEventModifier::<Interaction> {
+                    event: InteractionEvent::Focus,
+                    listener: listener.clone(),
+                }
+                .apply(cx, node);
+            }
+        });
+    }
+
+    fn target(&self, store: &NodeStore) -> Option<NodeId> {
+        let (scope, node) = self.0.get()?;
+        (is_scope_active(scope)
+            && store.is_live(node)
+            && store.is_connected(node)
+            && store
+                .try_row::<Interaction>(node)
+                .is_some_and(|r| !r.disabled() && !r.inert()))
+        .then_some(node)
+    }
+}
+
+pub(crate) fn observe_screen(cx: &mut MountCx<'_>, mount: impl FnOnce(&mut MountCx<'_>)) {
+    let scroll = crate::try_use_tab_bar().filter(|bar| bar.bottom);
+    let render = |cx: &mut MountCx<'_>| {
+        if let Some(bar) = scroll {
+            super::observe_mount::<Scroll>(cx, mount, |cx, node| {
+                if cx
+                    .store()
+                    .try_row::<Scroll>(node)
+                    .is_some_and(|s| s.axes().allow().1)
+                {
+                    bar.scroll_source().apply(cx, node);
+                }
+            });
+        } else {
+            mount(cx);
+        }
+    };
+    if let Some(origin) = try_use_context::<FocusOrigin>() {
+        origin.observe(cx, render);
+    } else {
+        render(cx);
+    }
+}
+
 pub(super) struct DrawerContent {
     pub shell: Node,
     pub content: AnyView,
@@ -37,51 +112,34 @@ pub(super) struct DrawerContent {
 
 impl View for DrawerContent {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        fn controls(store: &NodeStore) -> &[NodeId] {
-            store
-                .table_storage(Interaction::slot())
-                .map_or(&[], |s| s.owners)
-        }
-        let last = Rc::new(Cell::new(None));
-        let restore = last.clone();
-        let was_open = Cell::new(false);
-        let drawer = self.drawer;
-        let start = controls(cx.store()).len();
-        self.shell
-            .with(table_effect(
-                move || drawer.can_handle_back(),
-                move |tx, main, &open| {
-                    if was_open.replace(open) && !open {
-                        if let Some(node) = restore.get().filter(|&n| {
-                            tx.store().is_live(n)
-                                && tx.store().is_connected(n)
-                                && tx
-                                    .store()
-                                    .try_row::<Interaction>(n)
-                                    .is_some_and(|r| !r.disabled() && !r.inert())
-                        }) {
-                            request_focus(tx, node);
-                        } else {
-                            tx.edit::<Interaction>(main)
-                                .focusable(true)
-                                .tab_index(Some(-1));
-                            request_focus(tx, main);
+        let Some(scope) = create_child_scope(current_scope_id()) else {
+            return;
+        };
+        in_scope(scope, || {
+            let origin = FocusOrigin::default();
+            provide_context(origin.clone());
+            let restore = origin.clone();
+            let was_open = Cell::new(false);
+            let drawer = self.drawer;
+            let main = self
+                .shell
+                .with(table_effect(
+                    move || drawer.can_handle_back(),
+                    move |tx, main, &open| {
+                        if was_open.replace(open) && !open {
+                            if let Some(node) = restore.target(tx.store()) {
+                                request_focus(tx, node);
+                            } else {
+                                tx.edit::<Interaction>(main)
+                                    .focusable(true)
+                                    .tab_index(Some(-1));
+                                request_focus(tx, main);
+                            }
                         }
-                    }
-                },
-            ))
-            .child(self.content)
-            .mount(cx, target);
-        // Focus does not bubble. Listen on originating controls, never the panel.
-        let listener: nativeview_view::EventListener =
-            Rc::new(move |cx| last.set(Some(cx.target())));
-        for i in start..controls(cx.store()).len() {
-            let node = controls(cx.store())[i];
-            TypedEventModifier::<Interaction> {
-                event: InteractionEvent::Focus,
-                listener: listener.clone(),
-            }
-            .apply(cx, node);
-        }
+                    },
+                ))
+                .child(self.content);
+            origin.observe(cx, |cx| main.mount(cx, target));
+        });
     }
 }

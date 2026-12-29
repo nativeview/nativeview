@@ -275,7 +275,7 @@ impl View for DrawerNavigator {
                         motion.reset(usize::from(drawer.is_open()));
                     }
                 });
-            let close_keys = super::DrawerBack::for_surface(cx).listener(drawer);
+            let close_keys = super::BackLayers::for_surface(cx).listener(drawer);
             let root = motion.bind(
                 root,
                 move |x| drawer.activation_span(x),
@@ -331,15 +331,24 @@ impl View for DrawerNavigator {
                         return TypedStyle::new().display(Display::None);
                     }
                     let g = geometry.get();
-                    TypedStyle::new()
+                    let style = TypedStyle::new()
                         .position_absolute()
                         .inset_top_px(0.)
                         .inset_bottom_px(0.)
-                        .inset_left_px(0.)
                         .width_px(g.width)
                         .background(use_theme_values().color(nativeview_abi::SemanticColor::Card))
-                        .transform(Transform2D::translate(g.panel_x, 0.))
-                        .z_index(if g.kind == DrawerType::Back { 0 } else { 3 })
+                        .z_index(if g.kind == DrawerType::Back { 0 } else { 3 });
+                    if docked.get() {
+                        if g.right {
+                            style.inset_right_px(0.)
+                        } else {
+                            style.inset_left_px(0.)
+                        }
+                    } else {
+                        style
+                            .inset_left_px(0.)
+                            .transform(Transform2D::translate(g.panel_x, 0.))
+                    }
                 })
                 .child(Panel {
                     guards,

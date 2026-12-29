@@ -7,7 +7,6 @@ use nativeview_reactive::{
     LocalSignal, Memo, Signal, create_child_scope, create_effect, current_scope_id, in_scope,
     provide_context, try_use_context,
 };
-use nativeview_store::{NodeStore, NvTable};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Scroll;
 use nativeview_tables::tables::{AriaRole, Display, Overflow};
@@ -92,30 +91,6 @@ impl TabBarController {
             }),
         };
         (layout, scroll)
-    }
-
-    pub(crate) fn tracks_scroll(self) -> bool {
-        self.bottom
-    }
-
-    pub(crate) fn observe_screen(self, cx: &mut MountCx<'_>, mount: impl FnOnce(&mut MountCx<'_>)) {
-        fn containers(store: &NodeStore) -> &[nativeview_store::NodeId] {
-            store
-                .table_storage(Scroll::slot())
-                .map_or(&[], |s| s.owners)
-        }
-        let start = containers(cx.store()).len();
-        mount(cx);
-        for i in start..containers(cx.store()).len() {
-            let node = containers(cx.store())[i];
-            if cx
-                .store()
-                .try_row::<Scroll>(node)
-                .is_some_and(|s| s.axes().allow().1)
-            {
-                self.scroll_source().apply(cx, node);
-            }
-        }
     }
 
     pub(super) fn tab_id(self, index: usize) -> String {
