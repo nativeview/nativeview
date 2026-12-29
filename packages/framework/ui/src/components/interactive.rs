@@ -4,7 +4,6 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_codec::ByteReader;
-use nativeview_reactive::LocalSignal;
 use nativeview_store::{NodeId, Transaction, ValidatedEvent};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
@@ -109,21 +108,8 @@ pub fn with_input_states(
         .on_disabled_with(|p| p.opacity(0.55).cursor(CursorKind::NotAllowed))
 }
 
-/// Makes a node take the focus whenever `times` counts up.
-pub(crate) fn focus_with(times: LocalSignal<u32>) -> impl Modifier {
-    table_effect(
-        move || times.get(),
-        |tx, node, times: &u32| {
-            if *times > 0 {
-                let tokens = [FocusRequestToken::A, FocusRequestToken::B, FocusRequestToken::C];
-                tx.edit::<Interaction>(node).focus_request(tokens[*times as usize % 3]);
-            }
-        },
-    )
-}
-
 /// Reusable typed modifier writing `Interaction` word-table fields (`disabled`, `focusable`,
-/// `tab_index`, `autofocus`, `keep_focus_on_press`, `captures_text_keys`, `roving_focus_group`,
+/// `tab_index`, `autofocus`, `focus_request`, `keep_focus_on_press`, `captures_text_keys`, `roving_focus_group`,
 /// `capture_mode`) statically or reactively with zero per-component boilerplate.
 #[derive(Default)]
 pub struct InteractionProps {
@@ -132,6 +118,7 @@ pub struct InteractionProps {
     focusable: Option<Prop<bool>>,
     tab_index: Option<OptProp<i16>>,
     autofocus: Option<Prop<bool>>,
+    focus_times: Option<Prop<u32>>,
     keep_focus_on_press: Option<Prop<bool>>,
     captures_text_keys: Option<Prop<bool>>,
     roving_focus_group: Option<Prop<bool>>,
@@ -177,6 +164,13 @@ impl InteractionProps {
     #[inline]
     pub fn autofocus<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.autofocus = Some(v.into_prop());
+        self
+    }
+
+    /// Takes the focus each time `times` counts up. At 0 nothing happens.
+    #[inline]
+    pub fn focus_times<M>(mut self, times: impl IntoProp<u32, M>) -> Self {
+        self.focus_times = Some(times.into_prop());
         self
     }
 
@@ -253,6 +247,20 @@ impl Modifier for InteractionProps {
         if let Some(p) = self.autofocus {
             table_effect(p, |tx, n, &v| {
                 tx.edit::<Interaction>(n).autofocus(v);
+            })
+            .apply(cx, node);
+        }
+        if let Some(p) = self.focus_times {
+            table_effect(p, |tx, n, &times: &u32| {
+                if times > 0 {
+                    let tokens = [
+                        FocusRequestToken::A,
+                        FocusRequestToken::B,
+                        FocusRequestToken::C,
+                    ];
+                    tx.edit::<Interaction>(n)
+                        .focus_request(tokens[times as usize % 3]);
+                }
             })
             .apply(cx, node);
         }
