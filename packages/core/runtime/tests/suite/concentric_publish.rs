@@ -66,8 +66,10 @@ fn read_published_rect_shape(g: &SceneReadGuard<'_>, id: NodeId) -> Option<RectS
     }
     let (_kind, bytes) = g.resource_payload(ResourceId(rid.0))?;
     let words: Vec<u32> = bytes
-        .chunks_exact(4)
-        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&c| u32::from_le_bytes(c))
         .collect();
     let validated = ValidatedWords::<BoxShapeRes>::try_new(&words)?;
     let shape = BoxShapeRes::view(validated).to_owned();

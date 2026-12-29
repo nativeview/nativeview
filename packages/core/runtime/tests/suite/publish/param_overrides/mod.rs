@@ -14,8 +14,10 @@ use nativeview_tables::tables::{Layout, Visual};
 use nativeview_test_support::count_allocs;
 use nv_runtime::RuntimeBuilder;
 
+type ParamHookState = (Vec<NvParamOverride>, Vec<NodeId>, bool);
+
 struct ScriptedParamHook {
-    state: Arc<Mutex<(Vec<NvParamOverride>, Vec<NodeId>, bool)>>,
+    state: Arc<Mutex<ParamHookState>>,
 }
 
 impl FrameTickHook for ScriptedParamHook {
@@ -28,21 +30,21 @@ impl FrameTickHook for ScriptedParamHook {
     }
 
     fn has_publish_overrides(&self) -> bool {
-        let g = self.state.lock().unwrap();
+        let g = self.state.lock().expect("lock param state");
         !g.0.is_empty() || !g.1.is_empty() || g.2
     }
 
     fn take_publish_dirty(&mut self) -> bool {
-        let mut g = self.state.lock().unwrap();
+        let mut g = self.state.lock().expect("lock param state");
         std::mem::replace(&mut g.2, false)
     }
 
     fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
-        let mut g = self.state.lock().unwrap();
+        let mut g = self.state.lock().expect("lock param state");
         for &ov in &g.0 {
             out.push_param_override(ov);
         }
-        out.settled_params.extend(g.1.drain(..));
+        out.settled_params.append(&mut g.1);
     }
 }
 
@@ -129,6 +131,7 @@ fn param_only_publish_populates_scene_view_marks_dirty_skips_shadow_and_is_zero_
         // Verify Visual/Transform shadow buffers were NOT allocated on param-only frames.
         assert_eq!(view.rows, base_rows_ptr, "param-only publish must keep raw NodeStore rows");
         assert_eq!(view.rects, base_rects_ptr, "param-only publish must keep raw rects");
+        // SAFETY: `tables` is valid for `table_count` entries for the guard lifetime.
         let tables = unsafe { core::slice::from_raw_parts(view.tables, view.table_count as usize) };
         let vis_ptr = tables
             .iter()

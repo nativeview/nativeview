@@ -114,8 +114,9 @@ pub use direct::{
 pub use hooks::IntrinsicSizeCallback;
 pub use host_router::RuntimeHostRouter;
 pub use input::{
-    disposition_to_abi, InputDispatchOutcome, RuntimeDefaultAction, RuntimeInputCtx,
-    RuntimeInputInterceptor,
+    clear_default_gesture_engine, disposition_to_abi, register_default_gesture_engine,
+    DefaultGestureEngine, DefaultGestureEngineFactory, InputDispatchOutcome, RuntimeDefaultAction,
+    RuntimeInputCtx, RuntimeInputInterceptor,
 };
 pub use nativeview_engine::ext::frame::{
     FrameWaker, SlotWaker, TickDemand, TickHookId, TickPriority,

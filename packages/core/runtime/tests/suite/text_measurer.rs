@@ -406,6 +406,7 @@ fn c_abi_placeholder_measurer_drives_wrapped_rtl_boxes_and_zero_width_placeholde
     let ctx = (&raw const calls).cast_mut().cast::<c_void>();
     // SAFETY: Live handle; `calls` outlives the registration (cleared below).
     assert_eq!(unsafe { (s.api.set_paragraph_measurer)(s.h, Some(measure_ph), None, ctx) }, OK);
+    // SAFETY: Live handle; `layout_ph` is a static C callback pointer.
     assert_eq!(unsafe { (s.api.set_paragraph_placeholder_measurer)(s.h, Some(layout_ph), std::ptr::null_mut()) }, OK);
 
     // 1. Wrapped LTR paragraph with 2 inline widgets (including a 0-width placeholder!).
@@ -510,6 +511,7 @@ fn host_placeholder_measurer_unsupported_sentinel_falls_back_to_heuristic() {
     // SAFETY: Live handle; callbacks are static function pointers cleared before drop.
     assert_eq!(unsafe { (s.api.set_paragraph_measurer)(s.h, Some(measure_stub), None, std::ptr::null_mut()) }, OK);
     assert_eq!(
+        // SAFETY: Live handle; `layout_ph_unsupported` is a static C callback pointer.
         unsafe { (s.api.set_paragraph_placeholder_measurer)(s.h, Some(layout_ph_unsupported), std::ptr::null_mut()) },
         OK
     );
@@ -538,6 +540,7 @@ fn host_placeholder_measurer_unsupported_sentinel_falls_back_to_heuristic() {
     let v = s.acquire();
     // SAFETY: Scene lock held until `release()`.
     let pr = unsafe { *v.rects.add(para.index()) };
+    // SAFETY: Scene lock held until `release()`; `w0` is a live node in bounds.
     let wr = unsafe { *v.rects.add(w0.index()) };
     s.release();
     assert!(pr.height >= 20.0, "unsupported sentinel must fall back to heuristic instead of collapsing height (got {pr:?})");

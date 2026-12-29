@@ -1,3 +1,4 @@
+mod default_gesture_engine;
 mod focus_traverse;
 mod focusable_fact;
 mod gesture_arena;

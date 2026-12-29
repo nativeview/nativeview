@@ -131,6 +131,7 @@ fn c_abi_v8_direct_slots_null_guards_cross_thread_and_lifecycle() {
         _reserved: 0,
     };
     // SAFETY: Valid config on owner thread.
+    // SAFETY: `api.create` is a valid C ABI function pointer and `cfg` is initialized.
     let h = unsafe { (api.create)(&cfg) };
     assert!(!h.is_null());
 
@@ -194,6 +195,7 @@ fn invoke_host_service_reports_schema_mismatch_with_service_name_and_hashes() {
         flags: 0,
         _reserved: 0,
     };
+    // SAFETY: `api.create` is a valid C ABI function pointer and `cfg` is initialized.
     let h = unsafe { (api.create)(&cfg) };
     assert!(!h.is_null());
 
@@ -223,6 +225,7 @@ fn invoke_host_service_reports_schema_mismatch_with_service_name_and_hashes() {
     stale_req.extend_from_slice(&stale_hash.to_le_bytes());
     stale_req.extend_from_slice(svc_name.as_bytes());
 
+    // SAFETY: `h` and `ops` are valid live pointers for this C ABI integration test.
     unsafe {
         assert_eq!(
             (api.register_host_ops)(canonical_id, runtime_hash, ops.cast(), ops_size),

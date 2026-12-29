@@ -21,9 +21,15 @@
 
 mod app_clock;
 mod dispatch;
+mod gesture;
 mod pointer;
 
 pub(crate) use app_clock::{AppClock, HostClock};
+pub(crate) use gesture::create_default_gesture_engine;
+pub use gesture::{
+    clear_default_gesture_engine, register_default_gesture_engine, DefaultGestureEngine,
+    DefaultGestureEngineFactory,
+};
 
 use nativeview_abi::{
     EventBatchBuf, EventFlags, InteractionEvent, KeyOutcome, NodeId, SurfaceId, TimestampUs,

@@ -10,9 +10,11 @@ use nativeview_abi::{
 };
 use nv_runtime::{DirectEventHub, RuntimeBuilder, SurfaceRuntime};
 
+type EventLogEntry = (u32, u32, u32, Vec<u8>);
+
 #[derive(Default)]
 struct EventLog {
-    entries: Mutex<Vec<(u32, u32, u32, Vec<u8>)>>,
+    entries: Mutex<Vec<EventLogEntry>>,
 }
 
 unsafe extern "C" fn log_event(
@@ -22,8 +24,11 @@ unsafe extern "C" fn log_event(
     flags: u32,
     payload: NvOwnedBuf,
 ) {
+    // SAFETY: `ctx` points to a live `EventLog` registered for this test.
     let log = unsafe { &*(ctx as *const EventLog) };
+    // SAFETY: `payload` is a valid `NvOwnedBuf` delivered to the observer callback.
     let bytes = unsafe { payload.try_as_slice() }.unwrap_or(&[]).to_vec();
+    // SAFETY: Observer owns `payload` and releases it after reading.
     unsafe { payload.release_now() };
     log.entries
         .lock()
@@ -61,12 +66,15 @@ fn host_event_observer_reentrant_clear_during_retained_replay_does_not_deadlock(
         _flags: u32,
         payload: NvOwnedBuf,
     ) {
+        // SAFETY: Observer owns `payload` and releases it immediately.
         unsafe { payload.release_now() };
         if service_id.0 != SVC_REENTRANT {
             return;
         }
+        // SAFETY: `ctx` points to a live `ReentrantCtx` for this test.
         let c = unsafe { &*(ctx as *const ReentrantCtx) };
         c.seen.fetch_add(1, Ordering::SeqCst);
+        // SAFETY: `c.rt` points to the live `SurfaceRuntime` in this test.
         let rt = unsafe { &*c.rt };
         rt.set_host_event_callback(None, std::ptr::null_mut())
             .expect("re-entrant clear during retained replay");
@@ -170,8 +178,10 @@ fn host_event_observer_concurrent_set_clear_and_emit_stress() {
         _flags: u32,
         payload: NvOwnedBuf,
     ) {
+        // SAFETY: Observer owns `payload` and releases it immediately.
         unsafe { payload.release_now() };
         if service_id.0 == SVC_STRESS {
+            // SAFETY: `ctx` points to a live `AtomicUsize` owned by `hits`.
             let counter = unsafe { &*(ctx as *const AtomicUsize) };
             counter.fetch_add(1, Ordering::Relaxed);
         }
@@ -249,10 +259,12 @@ fn host_event_observer_reentrant_emit_during_delivery_does_not_deadlock() {
         _flags: u32,
         payload: NvOwnedBuf,
     ) {
+        // SAFETY: Observer owns `payload` and releases it immediately.
         unsafe { payload.release_now() };
         if service_id.0 != SVC_REENT_EMIT {
             return;
         }
+        // SAFETY: `ctx` points to a live `ReemitCtx` for this test.
         let c = unsafe { &*(ctx as *const ReemitCtx) };
         c.seen.fetch_add(1, Ordering::SeqCst);
         if event_id == 1 {

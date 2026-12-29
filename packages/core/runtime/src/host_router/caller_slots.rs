@@ -156,6 +156,8 @@ pub(super) enum CommitOutcome {
     CancelledBeforePending(CallerEntry),
 }
 
+// Kept unboxed on the zero-alloc stack return path for inline host-caller completions.
+#[allow(clippy::large_enum_variant)]
 pub(super) enum DirectFinish {
     Sync(i32),
     Failed,
@@ -272,6 +274,7 @@ impl HostCallerSlots {
                 // SAFETY: Holding `self.inner` mutex guarantees `HostCallerGuard` has not yet
                 // exited the caller's stack frame.
                 let sync = unsafe { &mut *sync_ptr };
+                // SAFETY: `payload` is a valid `NvOwnedBuf` passed to `complete_owned`.
                 let slice = unsafe { payload.try_as_slice() }.unwrap_or(&[]);
                 // When an async caller (`entry.target.is_some()`) gets an inline `DirectWireBridge`
                 // reply larger than `out_cap`, defer delivery to `on_complete` instead of returning
@@ -279,12 +282,12 @@ impl HostCallerSlots {
                 if entry.target.is_some()
                     && status == NvHostStatus::Ok
                     && slice.len() > sync.out_cap
+                    && let EntryState::InInvoke { deferred, .. } = &mut entry.state
                 {
-                    if let EntryState::InInvoke { deferred, .. } = &mut entry.state {
-                        let owned = unsafe { payload.into_owned() };
-                        *deferred = Some((status, OwnedBufGuard::new(owned)));
-                        return None;
-                    }
+                    // SAFETY: `payload` is valid and ownership moves into `OwnedBufGuard`.
+                    let owned = unsafe { payload.into_owned() };
+                    *deferred = Some((status, OwnedBufGuard::new(owned)));
+                    return None;
                 }
                 sync.status = write_reply_to_out_buf(
                     status,
@@ -303,6 +306,7 @@ impl HostCallerSlots {
             if let EntryState::InInvoke { deferred, .. } = &mut entry.state {
                 if deferred.is_none() {
                     // Promote only if borrowed; already-owned buffers move with 0 alloc & 0 copy.
+                    // SAFETY: `payload` is valid and ownership moves into `OwnedBufGuard`.
                     let owned = unsafe { payload.into_owned() };
                     *deferred = Some((status, OwnedBufGuard::new(owned)));
                     return None;

@@ -173,7 +173,7 @@ fn build_oracle(
         .collect();
 
     let ora_hook = Arc::new(Mutex::new(HookState::default()));
-    ora_hook.lock().unwrap().set_overrides(active_overrides.to_vec());
+    ora_hook.lock().expect("lock hook").set_overrides(active_overrides.to_vec());
     let (ora_app, _) = ScriptedApp::new(store, changes);
     let mut ora_rt = RuntimeBuilder::new()
         .surface_id(SurfaceId::ROOT)

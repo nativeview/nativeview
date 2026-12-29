@@ -55,8 +55,11 @@ unsafe extern "C" fn log_completion(
     status: i32,
     payload: NvOwnedBuf,
 ) {
+    // SAFETY: `ctx` points to a live `CompletionLog` for this test.
     let log = unsafe { &*(ctx.cast::<CompletionLog>()) };
+    // SAFETY: `payload` is a valid `NvOwnedBuf` passed to the completion callback.
     let bytes = unsafe { payload.try_as_slice() }.unwrap_or(&[]).to_vec();
+    // SAFETY: Completion callback owns `payload` and releases it after reading.
     unsafe { payload.release_now() };
     log.entries
         .lock()
@@ -64,9 +67,11 @@ unsafe extern "C" fn log_completion(
         .push((req_id.raw(), status, bytes));
 }
 
+type HostEventEntry = (u32, u32, u32, Vec<u8>);
+
 #[derive(Default)]
 struct EventLog {
-    entries: Mutex<Vec<(u32, u32, u32, Vec<u8>)>>,
+    entries: Mutex<Vec<HostEventEntry>>,
 }
 
 unsafe extern "C" fn log_event(
@@ -76,8 +81,11 @@ unsafe extern "C" fn log_event(
     flags: u32,
     payload: NvOwnedBuf,
 ) {
+    // SAFETY: `ctx` points to a live `EventLog` for this test.
     let log = unsafe { &*(ctx.cast::<EventLog>()) };
+    // SAFETY: `payload` is a valid `NvOwnedBuf` passed to the event callback.
     let bytes = unsafe { payload.try_as_slice() }.unwrap_or(&[]).to_vec();
+    // SAFETY: Event callback owns `payload` and releases it after reading.
     unsafe { payload.release_now() };
     log.entries
         .lock()
@@ -104,6 +112,7 @@ fn host_invoke_sync_buffer_too_small_async_cancel_and_owner_isolation() {
     let mut out = [0u8; 64];
     let mut out_len = 0usize;
     let mut req_id = HostRequestId(0);
+    // SAFETY: Stack buffers and out pointers remain valid for this synchronous call.
     let rc = unsafe {
         rt.invoke_host_service(
             10,
@@ -125,6 +134,7 @@ fn host_invoke_sync_buffer_too_small_async_cancel_and_owner_isolation() {
 
     // 2. BufferTooSmall returns required length, then succeeds with larger buffer
     let mut tiny = [0u8; 8];
+    // SAFETY: Stack buffers and out pointers remain valid for this synchronous call.
     let rc = unsafe {
         rt.invoke_host_service(
             10,
@@ -142,6 +152,7 @@ fn host_invoke_sync_buffer_too_small_async_cancel_and_owner_isolation() {
     assert_eq!(rc, NvHostStatus::BufferTooSmall.as_i32());
     assert_eq!(out_len, 512);
     let mut big = vec![0u8; out_len];
+    // SAFETY: Heap buffer `big` and `out_len` remain valid for this synchronous call.
     let rc = unsafe {
         rt.invoke_host_service(
             10,
@@ -161,6 +172,7 @@ fn host_invoke_sync_buffer_too_small_async_cancel_and_owner_isolation() {
     assert!(big.iter().all(|&b| b == 0xAB));
 
     // 3. Error propagation (`PermissionDenied`)
+    // SAFETY: Stack buffers and out pointers remain valid for this synchronous call.
     let rc = unsafe {
         rt.invoke_host_service(
             10,
@@ -189,6 +201,7 @@ fn host_invoke_sync_buffer_too_small_async_cancel_and_owner_isolation() {
         (100u64, &mut id_owner1_b),
         (200u64, &mut id_owner2),
     ] {
+        // SAFETY: `log_ptr` and stack buffers outlive all completions/cancellations below.
         let rc = unsafe {
             rt.invoke_host_service(
                 owner,
@@ -241,9 +254,11 @@ fn host_invoke_sync_buffer_too_small_async_cancel_and_owner_isolation() {
     assert!(entries[1..].iter().all(|(_, st, p)| *st == NvHostStatus::Cancelled.as_i32() && p.is_empty()));
 
     // 5. C ABI entry points null-handle safety + shutdown cancels in-flight
+    // SAFETY: `cfg` is a valid initialized `NvRuntimeConfig`.
     let h = unsafe { (api.create)(&cfg) };
     assert!(!h.is_null());
     assert_eq!(
+        // SAFETY: Testing C ABI null-handle validation with valid `out_len`.
         unsafe {
             (api.invoke_host_service)(
                 std::ptr::null_mut(),
@@ -261,7 +276,9 @@ fn host_invoke_sync_buffer_too_small_async_cancel_and_owner_isolation() {
         },
         NvHostStatus::InvalidArg.as_i32()
     );
+    // SAFETY: Testing C ABI null-handle validation on `cancel_host_request`.
     assert_eq!(unsafe { (api.cancel_host_request)(std::ptr::null_mut(), 1, HostRequestId(1)) }, 0);
+    // SAFETY: `h` was returned by `(api.create)` and is destroyed once here.
     unsafe { (api.destroy)(h) };
 }
 
@@ -291,6 +308,7 @@ fn host_invoke_direct_wire_bridge_fallback_sync_async_and_cancel() {
         let req = if req_len == 0 {
             &[][..]
         } else {
+            // SAFETY: Caller provides a valid `req_ptr` for `req_len` bytes.
             unsafe { std::slice::from_raw_parts(req_ptr, req_len) }
         };
         match method_id {
@@ -303,6 +321,7 @@ fn host_invoke_direct_wire_bridge_fallback_sync_async_and_cancel() {
             }
             1 => {
                 // Synchronous inline reply
+                // SAFETY: `on_done` and `done_ctx` are valid for this synchronous reply.
                 unsafe {
                     on_done(
                         done_ctx,
@@ -324,6 +343,7 @@ fn host_invoke_direct_wire_bridge_fallback_sync_async_and_cancel() {
     }
 
     let iface = InterfaceId(SVC_DIRECT);
+    // SAFETY: `OPS` is a `'static` valid `DirectOpsHeader` unregistered before return.
     unsafe {
         assert_eq!(
             DirectHostRegistry::global().register(
@@ -342,6 +362,7 @@ fn host_invoke_direct_wire_bridge_fallback_sync_async_and_cancel() {
     let mut out_len = 0usize;
 
     // Sync call falls back to DirectWireBridgeRegistry when router has no backend
+    // SAFETY: Stack buffers and out pointers remain valid for this synchronous bridge call.
     let rc = unsafe {
         rt.invoke_host_service(
             5,
@@ -363,6 +384,7 @@ fn host_invoke_direct_wire_bridge_fallback_sync_async_and_cancel() {
     let log = Box::new(CompletionLog::default());
     let log_ptr = (&*log as *const CompletionLog).cast_mut().cast::<c_void>();
     let mut req_id = HostRequestId(0);
+    // SAFETY: `log_ptr` and stack buffers outlive the async bridge completion below.
     let rc = unsafe {
         rt.invoke_host_service(
             5,
@@ -380,6 +402,7 @@ fn host_invoke_direct_wire_bridge_fallback_sync_async_and_cancel() {
     assert_eq!(rc, NvHostStatus::Pending.as_i32());
     let (bridged_id, done_fn, done_ctx) = PENDING_DONE.lock().unwrap().take().expect("pending");
     assert_eq!(bridged_id, req_id.raw());
+    // SAFETY: `done_fn` and `done_ctx` were stashed by the live pending bridge invocation.
     unsafe {
         let reply = b"direct-async-ok";
         done_fn(
@@ -396,6 +419,7 @@ fn host_invoke_direct_wire_bridge_fallback_sync_async_and_cancel() {
     // Async call + cancel invokes bridge cancel sentinel (method_id == 0)
     CANCELLED_IDS.lock().unwrap().clear();
     let mut req_id2 = HostRequestId(0);
+    // SAFETY: `log_ptr` and stack buffers outlive cancellation below.
     let rc = unsafe {
         rt.invoke_host_service(
             5,
@@ -524,6 +548,7 @@ fn provider_async_completion_via_handler_sink_reaches_host_caller() {
     let mut req_id = HostRequestId(0);
 
     // 1. Background-thread completion via `done.complete_ok(...)` reaches host caller.
+    // SAFETY: `log_ptr` and stack buffers outlive the background completion awaited below.
     let rc = unsafe {
         rt.invoke_host_service(
             1,
@@ -553,6 +578,7 @@ fn provider_async_completion_via_handler_sink_reaches_host_caller() {
 
     // 2. Inline completion inside `handle` before returning `Pending` still delivers once.
     let mut req_id2 = HostRequestId(0);
+    // SAFETY: `log_ptr` and stack buffers outlive the inline completion below.
     let rc2 = unsafe {
         rt.invoke_host_service(
             1,
@@ -593,19 +619,23 @@ fn cancel_during_sync_never_fires_callback_and_bridge_panic_releases_keep_alive(
         out_len: *mut usize,
     ) -> i32 {
         std::thread::yield_now();
+        // SAFETY: `req` is a valid `NvBufferSlice` passed by the host router.
         let bytes = unsafe { req.try_as_slice().unwrap_or(&[]) };
         if !out_len.is_null() {
+            // SAFETY: Caller supplied a non-null writable `out_len` pointer.
             unsafe { *out_len = bytes.len() };
         }
         if bytes.len() > out_cap {
             return NvHostStatus::BufferTooSmall.as_i32();
         }
         if !bytes.is_empty() {
+            // SAFETY: `out_buf` has capacity `out_cap >= bytes.len()`.
             unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len()) };
         }
         NvHostStatus::Ok.as_i32()
     }
     unsafe extern "C" fn must_not_fire(_: *mut c_void, _: HostRequestId, _: i32, payload: NvOwnedBuf) {
+        // SAFETY: Completion callback owns `payload` and releases it immediately.
         unsafe { payload.release_now() };
         CALLBACK_FIRED.fetch_add(1, Ordering::SeqCst);
     }
@@ -632,6 +662,7 @@ fn cancel_during_sync_never_fires_callback_and_bridge_panic_releases_keep_alive(
     let mut out_len = 0usize;
     let mut req_id = HostRequestId(0);
     for _ in 0..400 {
+        // SAFETY: Stack buffers and out pointers remain valid for this synchronous call.
         let rc = unsafe {
             rt.invoke_host_service(
                 77,
@@ -655,7 +686,9 @@ fn cancel_during_sync_never_fires_callback_and_bridge_panic_releases_keep_alive(
 
     // 2. Misaligned out_len / out_request_id rejected cleanly.
     let unaligned_buf = [0u8; 32];
+    // SAFETY: Advancing by 1 byte inside a 32-byte array is in-bounds and intentionally unaligned.
     let bad_len = unsafe { unaligned_buf.as_ptr().add(1).cast_mut().cast::<usize>() };
+    // SAFETY: Testing alignment check on `bad_len`; runtime rejects before dereferencing.
     let rc_bad = unsafe {
         rt.invoke_host_service(
             77,
@@ -697,19 +730,22 @@ fn cancel_during_sync_never_fires_callback_and_bridge_panic_releases_keep_alive(
     reg_panic.register(PanickingHandler);
     let mut rt_p = RuntimeBuilder::new().surface_id(SurfaceId::from_raw_or_null(23)).build();
     rt_p.set_host_provider(Some(reg_panic)).expect("set provider");
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-        rt_p.invoke_host_service(
-            88,
-            HostServiceId(SVC_PANIC_H),
-            1,
-            NvBufferSlice::EMPTY,
-            out.as_mut_ptr(),
-            out.len(),
-            &mut out_len,
-            std::ptr::null_mut(),
-            None,
-            std::ptr::null_mut(),
-        )
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: Stack buffers and out pointers remain valid while catching unwind.
+        unsafe {
+            rt_p.invoke_host_service(
+                88,
+                HostServiceId(SVC_PANIC_H),
+                1,
+                NvBufferSlice::EMPTY,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut out_len,
+                std::ptr::null_mut(),
+                None,
+                std::ptr::null_mut(),
+            )
+        }
     }));
     assert!(caught.is_err());
 
@@ -735,6 +771,7 @@ fn cancel_during_sync_never_fires_callback_and_bridge_panic_releases_keep_alive(
         NvModStatus::InvalidArg.as_i32()
     }
     let iface = InterfaceId(SVC_FAIL_BRIDGE);
+    // SAFETY: `FAIL_OPS` is a `'static` valid `DirectOpsHeader` unregistered below.
     unsafe {
         assert_eq!(
             DirectHostRegistry::global().register(
@@ -748,6 +785,7 @@ fn cancel_during_sync_never_fires_callback_and_bridge_panic_releases_keep_alive(
         DirectWireBridgeRegistry::global().register_wire_bridge(iface, SCHEMA_FAIL, failing_bridge);
     }
     let rt_fail = RuntimeBuilder::new().surface_id(SurfaceId::from_raw_or_null(24)).build();
+    // SAFETY: Stack buffers and out pointers remain valid for this failing bridge call.
     let rc_fail = unsafe {
         rt_fail.invoke_host_service(
             88,
@@ -802,10 +840,12 @@ fn owned_buf_transfer_preserves_pointer_identity_without_copying() {
         _status: i32,
         payload: NvOwnedBuf,
     ) {
+        // SAFETY: `ctx` points to a live `CapturePtr` boxed for this test.
         let cap = unsafe { &*(ctx.cast::<CapturePtr>()) };
         cap.ptr.store(payload.ptr as usize, Ordering::SeqCst);
         cap.len.store(payload.len, Ordering::SeqCst);
         cap.owned.store(usize::from(payload.is_owned()), Ordering::SeqCst);
+        // SAFETY: Completion callback owns `payload` and releases it after capturing.
         unsafe { payload.release_now() };
     }
     unsafe extern "C" fn capture_event(
@@ -816,13 +856,16 @@ fn owned_buf_transfer_preserves_pointer_identity_without_copying() {
         payload: NvOwnedBuf,
     ) {
         if svc.0 != SVC_OWNED {
+            // SAFETY: Event callback owns `payload` and releases unmatched events.
             unsafe { payload.release_now() };
             return;
         }
+        // SAFETY: `ctx` points to a live `CapturePtr` boxed for this test.
         let cap = unsafe { &*(ctx.cast::<CapturePtr>()) };
         cap.ptr.store(payload.ptr as usize, Ordering::SeqCst);
         cap.len.store(payload.len, Ordering::SeqCst);
         cap.owned.store(usize::from(payload.is_owned()), Ordering::SeqCst);
+        // SAFETY: Event callback owns `payload` and releases it after capturing.
         unsafe { payload.release_now() };
     }
 
@@ -853,6 +896,7 @@ fn owned_buf_transfer_preserves_pointer_identity_without_copying() {
     let mut out = [0u8; 16];
     let mut out_len = 0usize;
     let mut req_id = HostRequestId(0);
+    // SAFETY: `cap_done` and stack buffers outlive the async completion below.
     let rc = unsafe {
         rt.invoke_host_service(
             1,
@@ -924,6 +968,7 @@ fn set_provider_none_cancels_in_flight_host_caller_and_direct_bridge_large_inlin
     let mut out = [0u8; 32];
     let mut out_len = 0usize;
     let mut req_id = HostRequestId(0);
+    // SAFETY: `log_ptr` and stack buffers outlive provider clear/cancellation below.
     let rc = unsafe {
         rt.invoke_host_service(
             1,
@@ -973,6 +1018,7 @@ fn set_provider_none_cancels_in_flight_host_caller_and_direct_bridge_large_inlin
     ) -> i32 {
         EXEC_COUNT.fetch_add(1, Ordering::SeqCst);
         let big = [0x7Eu8; 5000];
+        // SAFETY: `on_done` and `done_ctx` are valid for this inline bridge reply.
         unsafe {
             on_done(
                 done_ctx,
@@ -985,6 +1031,7 @@ fn set_provider_none_cancels_in_flight_host_caller_and_direct_bridge_large_inlin
         NvModStatus::Ok.as_i32()
     }
     let iface = InterfaceId(SVC_BIG_INLINE);
+    // SAFETY: `BIG_OPS` is a `'static` valid `DirectOpsHeader` unregistered below.
     unsafe {
         assert_eq!(
             DirectHostRegistry::global().register(
@@ -999,6 +1046,7 @@ fn set_provider_none_cancels_in_flight_host_caller_and_direct_bridge_large_inlin
     }
     log.entries.lock().unwrap().clear();
     let mut big_req_id = HostRequestId(0);
+    // SAFETY: `log_ptr` and stack buffers outlive the deferred inline completion below.
     let rc_big = unsafe {
         rt.invoke_host_service(
             2,

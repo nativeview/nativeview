@@ -137,14 +137,14 @@ impl RuntimeApp for ScriptedApp {
     fn direct_store_mut(&mut self) -> Option<&mut NodeStore> { Some(&mut self.store) }
     fn dispatch_events(&mut self, _: ValidatedEvents<'_>) -> bool { false }
     fn poll_async_work(&mut self) -> bool {
-        self.initial_pending || self.pending.lock().unwrap().is_some()
+        self.initial_pending || self.pending.lock().expect("lock pending").is_some()
     }
     fn render_frame(&mut self, _: FrameId) -> AppFrame<'_> {
         if self.initial_pending {
             self.initial_pending = false;
             return AppFrame::Direct { changes: &self.changes };
         }
-        if let Some(f) = self.pending.lock().unwrap().take() {
+        if let Some(f) = self.pending.lock().expect("lock pending").take() {
             let mut tx = self.store.tx();
             f(&mut tx);
             tx.commit_into(&mut self.changes);
@@ -154,6 +154,8 @@ impl RuntimeApp for ScriptedApp {
     }
 }
 
+type PendingTickTx = Box<dyn FnOnce(&mut Transaction<'_>) + Send>;
+
 #[derive(Default)]
 pub(super) struct HookState {
     pub(super) containers: Vec<NvScrollContainer>,
@@ -162,7 +164,7 @@ pub(super) struct HookState {
     pub(super) settled_visual: Vec<NodeId>,
     pub(super) settled_transform: Vec<NodeId>,
     pub(super) settled_typography: Vec<NodeId>,
-    pub(super) pending_tick_tx: Option<Box<dyn FnOnce(&mut Transaction<'_>) + Send>>,
+    pub(super) pending_tick_tx: Option<PendingTickTx>,
     pub(super) dirty: bool,
     pub(super) waker: Option<SlotWaker>,
 }
@@ -212,7 +214,7 @@ pub(super) struct TestHook {
 
 impl FrameTickHook for TestHook {
     fn demand(&self) -> TickDemand {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock().expect("lock state");
         if st.dirty || st.pending_tick_tx.is_some() {
             TickDemand::NextFrame
         } else {
@@ -220,17 +222,17 @@ impl FrameTickHook for TestHook {
         }
     }
     fn bind_waker(&mut self, waker: SlotWaker) {
-        self.state.lock().unwrap().waker = Some(waker);
+        self.state.lock().expect("lock state").waker = Some(waker);
     }
     fn has_publish_overrides(&self) -> bool {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock().expect("lock state");
         !st.overrides.is_empty()
             || !st.settled_visual.is_empty()
             || !st.settled_transform.is_empty()
             || !st.settled_typography.is_empty()
     }
     fn take_publish_dirty(&mut self) -> bool {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().expect("lock state");
         let was = st.dirty;
         st.dirty = false;
         was
@@ -242,7 +244,7 @@ impl FrameTickHook for TestHook {
         box_kinds: &[u8],
         _: u32,
     ) -> TickDemand {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().expect("lock state");
         st.layout_box_kinds.clear();
         st.layout_box_kinds.extend_from_slice(box_kinds);
         TickDemand::Idle
@@ -254,26 +256,26 @@ impl FrameTickHook for TestHook {
         containers: &[NvScrollContainer],
     ) -> TickDemand {
         if self.capture_containers {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock().expect("lock state");
             st.containers.clear();
             st.containers.extend_from_slice(containers);
         }
         TickDemand::Idle
     }
     fn tick(&mut self, tx: &mut Transaction<'_>, _: f32, _: u64) -> TickDemand {
-        if let Some(f) = self.state.lock().unwrap().pending_tick_tx.take() {
+        if let Some(f) = self.state.lock().expect("lock state").pending_tick_tx.take() {
             f(tx);
         }
         TickDemand::Idle
     }
     fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().expect("lock state");
         for entry in &st.overrides {
             out.entries.push(*entry);
         }
-        out.settled_visual.extend(st.settled_visual.drain(..));
-        out.settled_transform.extend(st.settled_transform.drain(..));
-        out.settled_typography.extend(st.settled_typography.drain(..));
+        out.settled_visual.append(&mut st.settled_visual);
+        out.settled_transform.append(&mut st.settled_transform);
+        out.settled_typography.append(&mut st.settled_typography);
     }
 }
 
@@ -282,6 +284,6 @@ pub(super) fn step(
     pending: &PendingTx,
     f: impl FnOnce(&mut Transaction<'_>) + Send + 'static,
 ) {
-    *pending.lock().unwrap() = Some(Box::new(f));
+    *pending.lock().expect("lock pending") = Some(Box::new(f));
     assert!(rt.tick(0.016).expect("tick"));
 }

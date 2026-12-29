@@ -317,21 +317,26 @@ pub unsafe extern "C" fn nv_runtime_owned_complete_trampoline(
 ) {
     let ctx_ptr = raw_ctx.cast::<NvOwnedCompleteCtx>();
     if ctx_ptr.is_null() || !ctx_ptr.is_aligned() {
+        // SAFETY: Context is invalid so release the caller-owned payload buffer before returning.
         unsafe { payload.release_now() };
         return;
     }
     // SAFETY: Caller passes a valid aligned `NvOwnedCompleteCtx*`.
     let ctx = unsafe { &*ctx_ptr };
     let Some(cb) = ctx.inner_cb else {
+        // SAFETY: No inner callback is installed; release the owned payload buffer immediately.
         unsafe { payload.release_now() };
         return;
     };
     let inner_ctx = ctx.inner_ctx;
     // Zero-copy identity when `payload.release.is_some()` or empty!
+    // SAFETY: `payload` is a valid `NvOwnedBuf` passed by the C ABI completion producer.
     let Some(owned) = (unsafe { payload.try_into_owned() }) else {
+        // SAFETY: `cb` and `inner_ctx` are valid for this completion per `NvOwnedCompleteCtx` contract.
         unsafe { cb(inner_ctx, request_id, NvHostStatus::InternalError.as_i32(), NvOwnedBuf::EMPTY) };
         return;
     };
+    // SAFETY: `cb` and `inner_ctx` are valid and take ownership of `owned`.
     unsafe { cb(inner_ctx, request_id, status, owned) };
 }
 
@@ -352,19 +357,23 @@ pub unsafe extern "C" fn nv_runtime_owned_event_trampoline(
 ) {
     let ctx_ptr = raw_ctx.cast::<NvOwnedEventCtx>();
     if ctx_ptr.is_null() || !ctx_ptr.is_aligned() {
+        // SAFETY: Context is invalid so release the caller-owned payload buffer before returning.
         unsafe { payload.release_now() };
         return;
     }
     // SAFETY: Caller passes a valid aligned `NvOwnedEventCtx*`.
     let ctx = unsafe { &*ctx_ptr };
     let Some(cb) = ctx.inner_cb else {
+        // SAFETY: No inner callback is installed; release the owned payload buffer immediately.
         unsafe { payload.release_now() };
         return;
     };
     let inner_ctx = ctx.inner_ctx;
     // Zero-copy identity when `payload.release.is_some()` or empty!
+    // SAFETY: `payload` is a valid `NvOwnedBuf` passed by the C ABI event producer.
     let Some(owned) = (unsafe { payload.try_into_owned() }) else {
         return;
     };
+    // SAFETY: `cb` and `inner_ctx` are valid and take ownership of `owned`.
     unsafe { cb(inner_ctx, service_id, event_id, flags, owned) };
 }

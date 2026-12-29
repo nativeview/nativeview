@@ -94,6 +94,8 @@ fn runtime() -> (SurfaceRuntime, Log) {
         .app(Box::new(app))
         .build();
     let _ = rt.tick(0.0).expect("layout tick");
+    // Drain the initial scroll-snapshot event emitted when LIST subscribes to ScrollEvent::Scroll.
+    log.lock().expect("log").clear();
     (rt, log)
 }
 

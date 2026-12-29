@@ -122,6 +122,12 @@ impl fmt::Display for RuntimeError {
 
 impl std::error::Error for RuntimeError {}
 
+enum GestureEngineOption {
+    Default,
+    Custom(Box<dyn GestureEngine>),
+    Disabled,
+}
+
 /// Builder for configuring a [`SurfaceRuntime`] with a custom layout engine, text measurer,
 /// realization order, frame-tick hooks, and initial app.
 pub struct RuntimeBuilder {
@@ -136,7 +142,7 @@ pub struct RuntimeBuilder {
     tick_hooks: Vec<(TickPriority, Box<dyn FrameTickHook>)>,
     focus_traversal_policy: Option<Box<dyn FocusTraversalPolicy>>,
     scroll_physics: Option<Box<dyn ScrollPhysicsEngine>>,
-    gesture_engine: Option<Box<dyn GestureEngine>>,
+    gesture_engine: GestureEngineOption,
     input_interceptors: RuntimeInterceptorChain,
     default_actions: RuntimeDefaultActionChain,
     memory_pressure_hub: Option<Arc<MemoryPressureHub>>,
@@ -167,7 +173,7 @@ impl RuntimeBuilder {
             tick_hooks: Vec::new(),
             focus_traversal_policy: None,
             scroll_physics: None,
-            gesture_engine: None,
+            gesture_engine: GestureEngineOption::Default,
             input_interceptors: RuntimeInterceptorChain::new(),
             default_actions: RuntimeDefaultActionChain::new(),
             memory_pressure_hub: None,
@@ -258,9 +264,18 @@ impl RuntimeBuilder {
     }
 
     /// Installs a [`GestureEngine`] fed every raw pointer and trackpad sample (ignored by headless
-    /// runtimes, which have no scene).
+    /// runtimes, which have no scene). By default, non-headless runtimes install
+    /// [`crate::DefaultGestureEngine`] (or the factory registered via
+    /// [`crate::register_default_gesture_engine`]).
     pub fn gesture_engine(mut self, engine: Box<dyn GestureEngine>) -> Self {
-        self.gesture_engine = Some(engine);
+        self.gesture_engine = GestureEngineOption::Custom(engine);
+        self
+    }
+
+    /// Opts out of installing the default [`GestureEngine`] on this runtime (useful for low-level
+    /// pointer/scroll tests that explicitly want no Stage 2 gesture engine).
+    pub fn without_gesture_engine(mut self) -> Self {
+        self.gesture_engine = GestureEngineOption::Disabled;
         self
     }
 
@@ -377,8 +392,14 @@ impl RuntimeBuilder {
             if let Some(physics) = self.scroll_physics {
                 s.set_scroll_physics(physics);
             }
-            if let Some(engine) = self.gesture_engine {
-                s.set_gesture_engine(engine);
+            match self.gesture_engine {
+                GestureEngineOption::Default => {
+                    s.set_gesture_engine(crate::input::create_default_gesture_engine());
+                }
+                GestureEngineOption::Custom(engine) => {
+                    s.set_gesture_engine(engine);
+                }
+                GestureEngineOption::Disabled => {}
             }
             for (slot, hook) in self.measure_hooks {
                 s.register_measure_hook(slot, hook);

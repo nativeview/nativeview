@@ -39,11 +39,12 @@ fn keyboard(height: f32) -> Vec<u8> {
 fn bind(token: &str, wss: SocketAddr) -> NvWireServer {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
-        match NvWireServer::bind_sync(NvWireServerConfig::new("127.0.0.1:0".parse().unwrap(), wss, token)) {
-            Ok(server) => return server,
-            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            Err(e) => panic!("bind {wss}: {e}"),
+        let addr = "127.0.0.1:0".parse().expect("loopback socket addr");
+        let res = NvWireServer::bind_sync(NvWireServerConfig::new(addr, wss, token));
+        if res.is_ok() || Instant::now() >= deadline {
+            return res.expect("bind wire server");
         }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
