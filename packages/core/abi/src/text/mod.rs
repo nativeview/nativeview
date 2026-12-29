@@ -31,6 +31,22 @@ pub fn has_visible_text(s: &str, reject_zero_width: bool) -> bool {
     })
 }
 
+/// Returns `true` when `name` is a single safe, non-traversal filename component across
+/// Unix, Windows, and WASM targets: non-empty, not `.`, containing no `..` sequence, no path
+/// separators or NUL bytes (`/`, `\`, `\0`), and no Windows drive prefix (`C:` / `C:foo`).
+#[must_use]
+#[inline]
+pub fn is_single_filename_component(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let has_drive_prefix =
+        bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    !name.is_empty()
+        && name != "."
+        && !has_drive_prefix
+        && !name.contains("..")
+        && !name.contains(['/', '\\', '\0'])
+}
+
 /// Formats `bytes` as a bounded human-readable preview, returning `(preview, is_utf8)`.
 ///
 /// - Empty slices return `("", true)`.
@@ -109,5 +125,33 @@ mod tests {
             format_bytes_preview(&[1, 2, 3, 4, 5, 6, 7, 8, 9], 8),
             ("0x0102030405060708...".to_owned(), false)
         );
+    }
+
+    #[test]
+    fn is_single_filename_component_enforces_cross_platform_safety() {
+        for valid in ["demo_guest", "app.wasm", "app.wasm.br", ".hidden", "a-b_1.2", "foo:bar"] {
+            assert!(is_single_filename_component(valid), "expected valid: {valid:?}");
+        }
+        for invalid in [
+            "",
+            ".",
+            "..",
+            "../escape",
+            "a/b",
+            "a\\b",
+            "/abs",
+            "\\abs",
+            "foo..bar",
+            "..hidden",
+            "trail..",
+            "bad\0name",
+            "C:",
+            "C:foo",
+            "z:bar.wasm",
+            "C:\\windows",
+            "\\\\?\\C:\\foo",
+        ] {
+            assert!(!is_single_filename_component(invalid), "expected invalid: {invalid:?}");
+        }
     }
 }

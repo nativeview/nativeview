@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -162,17 +162,7 @@ pub(crate) struct BuiltWasmGuest {
 
 /// Validates that `lib_name` is a single safe filename component (no path separators or `..`).
 pub(crate) fn validate_lib_name(lib_name: &str) -> Result<(), String> {
-    let invalid = lib_name.is_empty()
-        || lib_name == "."
-        || lib_name.contains("..")
-        || lib_name.contains('/')
-        || lib_name.contains('\\')
-        || lib_name.contains('\0')
-        || {
-            let mut comps = Path::new(lib_name).components();
-            !matches!((comps.next(), comps.next()), (Some(Component::Normal(_)), None))
-        };
-    if invalid {
+    if !nativeview_abi::text::is_single_filename_component(lib_name) {
         return Err(format!(
             "invalid guest lib_name '{lib_name}': must be a single filename without path separators or '..'"
         ));
