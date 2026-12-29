@@ -13,7 +13,7 @@ pub mod drawer;
 pub mod dropdown;
 pub mod helpers;
 pub mod hover_card;
-pub mod menu_row;
+pub mod menu;
 pub mod sheet;
 
 use std::borrow::Cow;

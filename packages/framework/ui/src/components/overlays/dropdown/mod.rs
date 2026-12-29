@@ -3,9 +3,6 @@
 //! separators, and section headings, custom triggers & anchors, rich [`MenuItem`] entries,
 //! origin-aware enter/exit motion, and `Escape` dismissal.
 
-pub(crate) mod panel;
-pub(crate) mod sub;
-
 use std::borrow::Cow;
 use std::rc::Rc;
 

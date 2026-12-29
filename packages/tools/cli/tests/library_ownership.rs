@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use nativeview_cli::add::update::{update_copied_item_with_upstream, UpstreamFile};
-use nativeview_cli::add::{run_add_in, AddArgs};
+use nativeview_cli::add::{run_add_in, AddArgs, AddReport};
 use nativeview_cli::manifest::NvManifest;
 use nativeview_ui::source::COMPONENT_SOURCES;
 use tempfile::TempDir;
@@ -49,30 +49,53 @@ fn resolve_test_target_dir(ws_root: &Path) -> PathBuf {
     }
 }
 
-#[test]
-fn all_copyable_components_four_skins_nodestore_parity() {
-    let ws_root = workspace_root();
-    let copyable: Vec<String> = COMPONENT_SOURCES
+/// `nv add` of every component that can be copied, into an app in `dir`.
+fn copy_all_components(dir: &Path) -> AddReport {
+    let components: Vec<String> = COMPONENT_SOURCES
         .iter()
         .filter(|c| c.non_copyable_reason.is_none())
         .map(|c| c.name.to_owned())
         .collect();
     assert!(
-        copyable.len() >= 22,
-        "expected at least 22 Studio-copyable components from COMPONENT_SOURCES, got: {copyable:?}"
+        components.len() >= 22,
+        "expected at least 22 Studio-copyable components from COMPONENT_SOURCES, got: {components:?}"
     );
+    fs::write(dir.join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    let args = AddArgs {
+        components,
+        ..AddArgs::default()
+    };
+    run_add_in(&args, dir).expect("nv add all copyable components succeeds")
+}
 
+/// A copied file compiles only with the files that it declares with `mod`, except for its tests.
+#[test]
+fn a_component_is_copied_with_every_file_that_it_declares() {
     let tmp = TempDir::new().expect("tempdir");
-    fs::write(tmp.path().join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    let mut missing = Vec::new();
+    for file in copy_all_components(tmp.path()).component_files {
+        let source = fs::read_to_string(&file).expect("copied file");
+        let dir = if file.ends_with("mod.rs") { file.with_file_name("") } else { file.with_extension("") };
+        for item in syn::parse_file(&source).expect("copied file parses").items {
+            let syn::Item::Mod(module) = item else { continue };
+            let is_test = module.attrs.iter().any(|attr| {
+                matches!(&attr.meta, syn::Meta::List(cfg) if cfg.tokens.to_string().contains("test"))
+            });
+            let name = module.ident.to_string();
+            let exists = dir.join(format!("{name}.rs")).is_file() || dir.join(&name).join("mod.rs").is_file();
+            if module.content.is_none() && !is_test && !exists {
+                missing.push(format!("{}: mod {name}", file.display()));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:#?}");
+}
 
-    let report = run_add_in(
-        &AddArgs {
-            components: copyable.clone(),
-            ..AddArgs::default()
-        },
-        tmp.path(),
-    )
-    .expect("nv add all copyable components succeeds");
+#[test]
+fn all_copyable_components_four_skins_nodestore_parity() {
+    let ws_root = workspace_root();
+    let tmp = TempDir::new().expect("tempdir");
+    let report = copy_all_components(tmp.path());
     let expected_files: usize = COMPONENT_SOURCES
         .iter()
         .filter(|c| c.non_copyable_reason.is_none())
@@ -94,6 +117,7 @@ nativeview-abi = {{ path = "{abi}" }}
 nativeview-backend-headless = {{ path = "{headless}" }}
 nativeview-interop = {{ path = "{interop}" }}
 nativeview-motion = {{ path = "{motion}" }}
+nativeview-physics = {{ path = "{physics}" }}
 nativeview-primitives = {{ path = "{primitives}" }}
 nativeview-reactive = {{ path = "{reactive}" }}
 nativeview-store = {{ path = "{store}", features = ["devtools"] }}
@@ -106,6 +130,7 @@ nativeview-view = {{ path = "{view}" }}
         headless = dep("packages/backends/headless"),
         interop = dep("packages/core/interop"),
         motion = dep("packages/modules/motion"),
+        physics = dep("packages/core/physics"),
         primitives = dep("packages/framework/primitives"),
         reactive = dep("packages/core/reactive"),
         store = dep("packages/core/store"),
