@@ -48,6 +48,7 @@ class AndroidLinkingHost(
                 val entry = iter.next()
                 if (entry.targetSurfaceId == 0 || entry.targetSurfaceId == sid) {
                     iter.remove()
+                    ActivityLinking.onUrlConsumed(sid, entry.url)
                     return entry.url
                 }
             }
@@ -58,26 +59,18 @@ class AndroidLinkingHost(
     override fun isAppClip(surfaceToken: Long): Boolean = false
 
     override fun presentAppClipOverlay(surfaceToken: Long, position: AppClipOverlayPosition) {
-        throw DirectException(
-            WireCodec.ModStatus.UNSUPPORTED.code,
-            "App Clip overlay is only supported on iOS",
-        )
+        throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "App Clip overlay is only supported on iOS")
     }
 
     override fun dismissAppClipOverlay(surfaceToken: Long) {
-        throw DirectException(
-            WireCodec.ModStatus.UNSUPPORTED.code,
-            "App Clip overlay is only supported on iOS",
-        )
+        throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "App Clip overlay is only supported on iOS")
     }
 
     /** Enqueues an inbound deep link for [targetSurfaceId] (`0` = broadcast) and invokes [onUrlReceived]. */
     fun handleIncomingUrl(raw: String, targetSurfaceId: Int = 0): Boolean {
         val validated = UrlValidator.validateContractUrl(raw) ?: return false
         synchronized(lock) {
-            if (queue.size >= UrlValidator.maxPendingUrls()) {
-                queue.removeFirst()
-            }
+            if (queue.size >= UrlValidator.maxPendingUrls()) queue.removeFirst()
             queue.addLast(Entry(targetSurfaceId, validated))
         }
         onUrlReceived?.invoke()
@@ -88,11 +81,8 @@ class AndroidLinkingHost(
     fun deliverLaunchUrl(raw: String, targetSurfaceId: Int = 0): Boolean {
         val validated = UrlValidator.validateContractUrl(raw) ?: return false
         synchronized(lock) {
-            val duplicate = queue.any { it.targetSurfaceId == targetSurfaceId && it.url == validated }
-            if (!duplicate) {
-                if (queue.size >= UrlValidator.maxPendingUrls()) {
-                    queue.removeFirst()
-                }
+            if (queue.none { it.targetSurfaceId == targetSurfaceId && it.url == validated }) {
+                if (queue.size >= UrlValidator.maxPendingUrls()) queue.removeFirst()
                 queue.addLast(Entry(targetSurfaceId, validated))
             }
         }
@@ -102,9 +92,6 @@ class AndroidLinkingHost(
 
     /** Drops every queued deep link targeted at [surfaceId] while retaining broadcast entries. */
     fun discardSurface(surfaceId: Int) {
-        if (surfaceId == 0) return
-        synchronized(lock) {
-            queue.removeIf { it.targetSurfaceId == surfaceId }
-        }
+        if (surfaceId != 0) synchronized(lock) { queue.removeIf { it.targetSurfaceId == surfaceId } }
     }
 }

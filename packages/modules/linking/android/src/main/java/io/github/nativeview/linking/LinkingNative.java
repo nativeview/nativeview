@@ -93,6 +93,10 @@ public final class LinkingNative {
         return o == null ? 0 : o.canOpen(new String(url, StandardCharsets.UTF_8));
     }
 
+    static void onUrlConsumedFromNative(int surfaceId, byte[] url) {
+        ActivityLinking.onUrlConsumed(surfaceId, url == null ? null : new String(url, StandardCharsets.UTF_8));
+    }
+
     private static native int nativeRegister();
 
     private static native void nativeUnregister();

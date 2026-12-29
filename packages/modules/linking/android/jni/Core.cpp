@@ -27,7 +27,8 @@ class JavaBridge {
     if (env->GetJavaVM(&vm_) != JNI_OK) return false;
     open_ = env->GetStaticMethodID(cls, "openUrlFromNative", "([B)I");
     can_open_ = env->GetStaticMethodID(cls, "canOpenUrlFromNative", "([B)I");
-    if (open_ == nullptr || can_open_ == nullptr) {
+    consumed_ = env->GetStaticMethodID(cls, "onUrlConsumedFromNative", "(I[B)V");
+    if (open_ == nullptr || can_open_ == nullptr || consumed_ == nullptr) {
       env->ExceptionClear();
       return false;
     }
@@ -62,12 +63,27 @@ class JavaBridge {
     return rc;
   }
 
+  void notifyConsumed(uint32_t surface_id, std::string_view url) noexcept {
+    JavaVM* vm = nullptr; jclass cls = nullptr; jmethodID mid = nullptr;
+    { std::lock_guard<std::mutex> lock(mu_); vm = vm_; cls = cls_; mid = consumed_; }
+    if (vm == nullptr || cls == nullptr || mid == nullptr) return;
+    JNIEnv* env = nv::host::jni::thread_env(vm);
+    if (env == nullptr) return;
+    if (jbyteArray bytes = env->NewByteArray(static_cast<jsize>(url.size())); bytes != nullptr) {
+      env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(url.size()), reinterpret_cast<const jbyte*>(url.data()));
+      env->CallStaticVoidMethod(cls, mid, static_cast<jint>(surface_id), bytes);
+      env->DeleteLocalRef(bytes);
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  }
+
  private:
   std::mutex mu_;
   JavaVM* vm_ = nullptr;
   jclass cls_ = nullptr;
   jmethodID open_ = nullptr;
   jmethodID can_open_ = nullptr;
+  jmethodID consumed_ = nullptr;
 };
 
 class AndroidLinkingHost final : public nv::hybrid::LinkingProvider {
@@ -83,7 +99,11 @@ class AndroidLinkingHost final : public nv::hybrid::LinkingProvider {
     return rc == 1;
   }
 
-  std::optional<std::string> takePendingUrl(NvSurfaceToken surface) override { return incoming.take(surface); }
+  std::optional<std::string> takePendingUrl(NvSurfaceToken surface) override {
+    auto url = incoming.take(surface);
+    if (url.has_value()) java.notifyConsumed(surface.surface_id, *url);
+    return url;
+  }
 
   bool isAppClip(NvSurfaceToken /*surface*/) override { return false; }
 

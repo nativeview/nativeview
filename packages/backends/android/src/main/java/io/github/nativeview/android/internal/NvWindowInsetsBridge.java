@@ -52,6 +52,8 @@ public final class NvWindowInsetsBridge {
     private boolean imeAnimating;
     private int activeImeDurationMs;
     private float lastKeyboardHeightDp;
+    private float cachedSafeTopDp, cachedSafeRightDp, cachedSafeBottomDp, cachedSafeLeftDp;
+    private boolean hasCachedSafeArea;
     private ViewTreeObserver.OnGlobalLayoutListener legacyListener;
     private boolean attached;
 
@@ -71,13 +73,17 @@ public final class NvWindowInsetsBridge {
         this.publisher = new WindowEvents.InsetsPublisher(sink);
     }
 
-    /** Updates live display density, clearing inset dedup caches and re-requesting insets. */
+    /** Updates live display density, clearing inset dedup and safe-area caches and re-requesting insets. */
     public void setDensity(float nextDensity) {
         if (!Float.isFinite(nextDensity) || nextDensity <= 0f || Math.abs(nextDensity - density) <= 1e-4f) return;
         density = nextDensity;
+        hasCachedSafeArea = false;
         publisher.reset();
-        if (attached) target.requestApplyInsets();
+        if (attached) requestApplyInsetsHierarchy();
     }
+
+    /** Clears cached safe-area insets (e.g. after orientation changes where nav bar edge shifts). */
+    public void invalidateSafeAreaCache() { hasCachedSafeArea = false; }
 
     /** Returns {@code true} when the host window uses legacy {@code SOFT_INPUT_ADJUST_RESIZE}. */
     @SuppressWarnings("deprecation")
@@ -118,13 +124,88 @@ public final class NvWindowInsetsBridge {
         imeAnimating = false;
         activeImeDurationMs = 0;
         lastKeyboardHeightDp = 0f;
+        publisher.reset();
         effectiveOsAdjustsResize();
         if (Build.VERSION.SDK_INT >= 30) attachApi30();
         else attachLegacy();
         observedTree = target.getViewTreeObserver();
         observedTree.addOnPreDrawListener(followPosition);
         observedTree.addOnGlobalFocusChangeListener(followFocus);
+        if (!insideSafeAreaHost()) {
+            final WindowInsets root = target.getRootWindowInsets();
+            if (root != null && hasNonZeroSafeArea(root)) dispatchRootInsetsNow(root);
+        }
+        requestApplyInsetsHierarchy();
+    }
+
+    /**
+     * Re-propagates fresh or cached system-bar/cutout safe-area insets on relaunch, resume,
+     * window-focus return, or configuration (including night-mode) changes and re-requests insets.
+     */
+    public void repropagate() {
+        if (!attached) return;
+        publisher.reset();
+        if (target.getParent() instanceof NvSystemBars.SafeAreaHostLayout) {
+            ((NvSystemBars.SafeAreaHostLayout) target.getParent()).reapplyRootInsets();
+            requestApplyInsetsHierarchy();
+            return;
+        }
+        final WindowInsets root = target.getRootWindowInsets();
+        if (root != null) {
+            final boolean nonZero = hasNonZeroSafeArea(root);
+            final boolean laidOut = target.isLaidOut() && target.getWidth() > 0 && target.getHeight() > 0;
+            if (nonZero || laidOut || !hasCachedSafeArea) {
+                if (!nonZero && laidOut) hasCachedSafeArea = false;
+                dispatchRootInsetsNow(root);
+            } else {
+                publisher.safeArea(cachedSafeTopDp, cachedSafeRightDp, cachedSafeBottomDp, cachedSafeLeftDp);
+            }
+        } else if (hasCachedSafeArea) {
+            publisher.safeArea(cachedSafeTopDp, cachedSafeRightDp, cachedSafeBottomDp, cachedSafeLeftDp);
+        }
+        requestApplyInsetsHierarchy();
+    }
+
+    private boolean insideSafeAreaHost() { return target.getParent() instanceof NvSystemBars.SafeAreaHostLayout; }
+
+    private void requestApplyInsetsHierarchy() {
+        final View root = target.getRootView();
+        if (root != null && root != target) root.requestApplyInsets();
         target.requestApplyInsets();
+    }
+
+    private void dispatchRootInsetsNow(WindowInsets root) {
+        if (Build.VERSION.SDK_INT >= 30) applyInsetsApi30(target, root, 0);
+        else applySafeAreaLegacy(root);
+    }
+
+    private void publishSafeArea(float top, float right, float bottom, float left) {
+        if (top > 0f || right > 0f || bottom > 0f || left > 0f) {
+            cachedSafeTopDp = top;
+            cachedSafeRightDp = right;
+            cachedSafeBottomDp = bottom;
+            cachedSafeLeftDp = left;
+            hasCachedSafeArea = true;
+        }
+        publisher.safeArea(top, right, bottom, left);
+    }
+
+    @SuppressWarnings("deprecation")
+    static boolean hasNonZeroSafeArea(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            final Insets s = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            return s.top > 0 || s.right > 0 || s.bottom > 0 || s.left > 0;
+        }
+        if (insets.getSystemWindowInsetTop() > 0 || insets.getSystemWindowInsetRight() > 0
+                || insets.getSystemWindowInsetBottom() > 0 || insets.getSystemWindowInsetLeft() > 0) {
+            return true;
+        }
+        if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+            final DisplayCutout c = insets.getDisplayCutout();
+            return c.getSafeInsetTop() > 0 || c.getSafeInsetRight() > 0
+                    || c.getSafeInsetBottom() > 0 || c.getSafeInsetLeft() > 0;
+        }
+        return false;
     }
 
     private boolean onPreDraw() { cutoutReader.follow(target, density, publisher); return true; }
@@ -215,7 +296,7 @@ public final class NvWindowInsetsBridge {
     public void applyInsetsApi30(View v, WindowInsets insets, int durationMs) {
         if (Build.VERSION.SDK_INT < 30 || insets == null) return;
         final Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-        publisher.safeArea(safe.top / density, safe.right / density, safe.bottom / density, safe.left / density);
+        publishSafeArea(safe.top / density, safe.right / density, safe.bottom / density, safe.left / density);
         cutoutReader.publishInsets(v, insets, density, publisher);
         if (!imeAnimating) applyImeApi30(v, insets, durationMs);
     }
@@ -257,7 +338,7 @@ public final class NvWindowInsetsBridge {
                 left = Math.max(left, cutout.getSafeInsetLeft());
             }
         }
-        publisher.safeArea(top / density, right / density, bottom / density, left / density);
+        publishSafeArea(top / density, right / density, bottom / density, left / density);
         cutoutReader.publishInsets(target, insets, density, publisher);
     }
 

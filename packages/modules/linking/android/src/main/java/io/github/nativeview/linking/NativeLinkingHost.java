@@ -24,17 +24,12 @@ public final class NativeLinkingHost {
     }
 
     /** Creates an {@code Intent.ACTION_VIEW} / {@code PackageManager} {@link LinkingNative.Opener}. */
-    public static LinkingNative.Opener createIntentOpener(Context context) {
-        return new IntentOpener(context);
-    }
+    public static LinkingNative.Opener createIntentOpener(Context context) { return new IntentOpener(context); }
 
     /** {@code Intent.ACTION_VIEW} opener over an application (or Activity) {@link Context}. */
     static final class IntentOpener implements LinkingNative.Opener {
         private final Context context;
-
-        IntentOpener(Context context) {
-            this.context = context;
-        }
+        IntentOpener(Context context) { this.context = context; }
 
         private Intent viewIntent(String url) {
             final Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
@@ -43,20 +38,13 @@ public final class NativeLinkingHost {
             return intent;
         }
 
-        @Override
-        public int open(String url) {
-            try {
-                context.startActivity(viewIntent(url));
-                return WireCodec.ModStatus.OK.code;
-            } catch (ActivityNotFoundException e) {
-                return WireCodec.ModStatus.UNSUPPORTED.code;
-            } catch (SecurityException e) {
-                return WireCodec.ModStatus.PERMISSION_DENIED.code;
-            }
+        @Override public int open(String url) {
+            try { context.startActivity(viewIntent(url)); return WireCodec.ModStatus.OK.code; }
+            catch (ActivityNotFoundException e) { return WireCodec.ModStatus.UNSUPPORTED.code; }
+            catch (SecurityException e) { return WireCodec.ModStatus.PERMISSION_DENIED.code; }
         }
 
-        @Override
-        @SuppressWarnings("deprecation")
+        @Override @SuppressWarnings("deprecation")
         public int canOpen(String url) {
             final PackageManager pm = context.getPackageManager();
             if (pm == null) return 0;

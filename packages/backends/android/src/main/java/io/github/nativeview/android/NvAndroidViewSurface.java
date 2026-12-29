@@ -86,6 +86,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     private float density;
     private float lastDensity;
     private float fontScale;
+    private int lastOrientation;
     private int lastWidthPx;
     private int lastHeightPx;
     private boolean destroyed;
@@ -111,6 +112,8 @@ public final class NvAndroidViewSurface extends FrameLayout {
         this.backend = backend;
         this.density = RuntimeSurfaceBackend.readDensity(context);
         this.fontScale = RuntimeSurfaceBackend.readFontScale(context);
+        this.lastOrientation = (context != null && context.getResources() != null && context.getResources().getConfiguration() != null)
+                ? context.getResources().getConfiguration().orientation : Configuration.ORIENTATION_UNDEFINED;
         this.renderer = new NvSceneRenderer(context, this, density, components);
         this.textMeasurer.setDensity(density);
         this.textMeasurer.setFontScale(fontScale);
@@ -150,14 +153,16 @@ public final class NvAndroidViewSurface extends FrameLayout {
         backend.attachFrameRateTarget(this);
     }
 
+    /** Enables or disables {@code FLAG_SECURE} on the hosting Activity window. */
+    public void setPrivacyScreenEnabled(boolean enabled) { NvPrivacyScreen.setPrivacyScreenEnabled(NvViewStyle.findActivity(getContext()), enabled); }
+    /** Re-propagates fresh or cached system-bar safe-area insets to the runtime surface. */
+    public void repropagateWindowInsets() { if (!destroyed) insetsBridge.repropagate(); }
     public int getSurfaceId() { return surfaceId; }
     public boolean isDestroyed() { return destroyed; }
     /** Registers a pluggable {@link NvAndroidComponent} on this surface's renderer. */
     public void registerComponent(NvAndroidComponent component) {
         renderer.registerComponent(component);
-        if (!destroyed) {
-            NvComponentSync.bindLeafMeasurer(component, backend, getContext(), renderer, textMeasurer, leafMeasureScratch);
-        }
+        if (!destroyed) NvComponentSync.bindLeafMeasurer(component, backend, getContext(), renderer, textMeasurer, leafMeasureScratch);
     }
     /** Returns the underlying {@link RuntimeSurface}, or {@code null} when destroyed or test-backed. */
     public RuntimeSurface runtimeSurface() { return destroyed ? null : backend.runtimeSurface(); }
@@ -186,10 +191,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     public int detachApp() {
         if (destroyed) return NvRuntimeAbi.STATUS_INVALID_ARG;
         final int status = backend.detachApp();
-        if (status == NvRuntimeAbi.STATUS_OK) {
-            renderer.clear();
-            back.close();
-        }
+        if (status == NvRuntimeAbi.STATUS_OK) { renderer.clear(); back.close(); }
         return status;
     }
 
@@ -205,10 +207,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     public int unpair() {
         if (destroyed) return NvRuntimeAbi.STATUS_INVALID_ARG;
         final int status = backend.unpair();
-        if (status == NvRuntimeAbi.STATUS_OK) {
-            renderer.clear();
-            back.close();
-        }
+        if (status == NvRuntimeAbi.STATUS_OK) { renderer.clear(); back.close(); }
         return status;
     }
 
@@ -240,9 +239,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     }
 
     /** Resumes idle view preallocation after backgrounding or memory pressure has cleared. */
-    public void resumePreallocAfterMemoryPressure() {
-        if (!destroyed) renderer.prealloc().resumeAfterMemoryPressure();
-    }
+    public void resumePreallocAfterMemoryPressure() { if (!destroyed) renderer.prealloc().resumeAfterMemoryPressure(); }
 
     /** Flushes stale text caches and triggers live re-measure/re-render after an OS font-scale change. */
     public void onFontScaleChanged(float nextFontScale) {
@@ -460,8 +457,13 @@ public final class NvAndroidViewSurface extends FrameLayout {
             }
             requestLayout();
         }
+        if (newConfig != null && newConfig.orientation != lastOrientation) {
+            lastOrientation = newConfig.orientation;
+            insetsBridge.invalidateSafeAreaCache();
+        }
         renderer.prealloc().onConfigChanged(this, getContext());
         renderer.reapplySystemBars();
+        insetsBridge.repropagate();
         final float nextFontScale = (newConfig != null && Float.isFinite(newConfig.fontScale) && newConfig.fontScale > 0f)
                 ? newConfig.fontScale : RuntimeSurfaceBackend.readFontScale(getContext());
         if (Math.abs(nextFontScale - fontScale) > 1e-4f) onFontScaleChanged(nextFontScale);
@@ -471,7 +473,16 @@ public final class NvAndroidViewSurface extends FrameLayout {
     @Override
     protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        if (!destroyed) renderer.prealloc().onWindowVisibilityChanged(visibility);
+        if (!destroyed) {
+            renderer.prealloc().onWindowVisibilityChanged(visibility);
+            if (visibility == View.VISIBLE) insetsBridge.repropagate();
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        if (hasWindowFocus && !destroyed) insetsBridge.repropagate();
     }
 
     @Override
@@ -565,19 +576,12 @@ public final class NvAndroidViewSurface extends FrameLayout {
         }
     }
 
-    private void scheduleIntrinsicLayout() {
-        if (destroyed) return;
-        if (intrinsicLayoutPosted.compareAndSet(false, true)) {
-            main.post(intrinsicLayoutTask);
-        }
-    }
-
+    private void scheduleIntrinsicLayout() { if (!destroyed && intrinsicLayoutPosted.compareAndSet(false, true)) main.post(intrinsicLayoutTask); }
     private void runIntrinsicLayoutInvalidation() {
         intrinsicLayoutPosted.set(false);
         if (destroyed) return;
         requestLayout();
-        final Runnable listener = onIntrinsicSizeInvalidated;
-        if (listener != null) listener.run();
+        if (onIntrinsicSizeInvalidated != null) onIntrinsicSizeInvalidated.run();
     }
 
     private boolean finishRawTouch(int raw, MotionEvent ev, boolean childHandled) {

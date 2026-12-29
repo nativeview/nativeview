@@ -19,6 +19,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import io.github.nativeview.android.internal.NvKeyboardReveal
+import io.github.nativeview.android.internal.NvPrivacyScreen
 import io.github.nativeview.haptics.compose.BindComposeHaptics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
@@ -34,11 +35,13 @@ open class NvHostActivity : ComponentActivity() {
     private var directHosts: NvAndroidDirectHosts.ActivityLease? = null
     private var linking: ActivityLinking? = null
     private var splash: ActivitySplash? = null
+    private var privacyScreenOverride: Boolean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val kbMode = NvKeyboardReveal.applyFromActivity(this)
+        privacyScreenOverride = NvPrivacyScreen.restoreFromSavedState(this, savedInstanceState)
         val resizesForIme = kbMode == NvKeyboardReveal.MODE_RESIZE ||
             (kbMode == NvKeyboardReveal.MODE_AUTO && android.os.Build.VERSION.SDK_INT < 30)
         val metrics = resources.displayMetrics
@@ -55,12 +58,10 @@ open class NvHostActivity : ComponentActivity() {
         val host = NativeRuntimeHost(l.surfaceId(), metrics.widthPixels / density, metrics.heightPixels / density, density, Executor { main.post(it) })
         val c = NvSurfaceController(host, services.hosts.composeRegistry())
         controller = c
-        val initialProps = if (initialPair == null) intent?.let(::encodeLaunchProps) else null
+        val initialProps = if (initialPair == null && !l.isLaunchConsumed()) intent?.let(::encodeLaunchProps) else null
         c.start(
             initialPair ?: sourceOf(
-                appPath = intent?.getStringExtra(EXTRA_APP_PATH),
-                pairUri = null,
-                pairToken = null,
+                appPath = intent?.getStringExtra(EXTRA_APP_PATH), pairUri = null, pairToken = null,
                 bundledApp = applicationInfo.nativeLibraryDir + "/libnv_app.so",
             ),
             initialProps = initialProps,
@@ -74,13 +75,13 @@ open class NvHostActivity : ComponentActivity() {
                 }
             }
         }
-        window.decorView.post {
-            if (c.error != null) {
-                splash?.forceHide()
-            } else {
-                splash?.notifyFirstFrame()
-            }
-        }
+        window.decorView.post { if (c.error != null) splash?.forceHide() else splash?.notifyFirstFrame() }
+    }
+
+    /** Programmatically enables or clears `WindowManager.LayoutParams.FLAG_SECURE` (persisted across recreation). */
+    open fun setPrivacyScreenEnabled(enabled: Boolean) {
+        privacyScreenOverride = enabled
+        NvPrivacyScreen.setPrivacyScreenEnabled(this, enabled)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -111,14 +112,8 @@ open class NvHostActivity : ComponentActivity() {
         if (count == 0) return null
         val w = io.github.nativeview.host.BinWriter(64)
         val mark = w.beginMap(count)
-        if (route != null) {
-            w.writeMapKey(EXTRA_ROUTE)
-            w.writeStr(route)
-        }
-        if (cleanKey != null) {
-            w.writeMapKey("surface_key")
-            w.writeStr(cleanKey)
-        }
+        if (route != null) { w.writeMapKey(EXTRA_ROUTE); w.writeStr(route) }
+        if (cleanKey != null) { w.writeMapKey("surface_key"); w.writeStr(cleanKey) }
         w.end(mark)
         return w.toByteArray()
     }
@@ -138,6 +133,7 @@ open class NvHostActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         linking?.onSaveInstanceState(outState)
+        NvPrivacyScreen.saveToInstanceState(outState, privacyScreenOverride)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

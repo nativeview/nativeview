@@ -17,61 +17,32 @@ import java.util.Set;
  */
 public final class UrlValidator {
     private static final Set<String> DENIED_SCHEMES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "file",
-            "javascript",
-            "vbscript",
-            "data",
-            "cmd",
-            "shell",
-            "ms-msdt",
-            "search",
-            "search-ms",
-            "ms-cxh",
-            "ms-officecmd",
-            "ms-appinstaller",
-            "ms-word",
-            "ms-excel",
-            "ms-powerpoint",
-            "ms-access",
-            "ms-visio",
-            "ms-project",
-            "mhtml",
-            "jscript",
-            "wsh",
-            "powershell"
-    )));
+            "file", "javascript", "vbscript", "data", "cmd", "shell", "ms-msdt", "search", "search-ms",
+            "ms-cxh", "ms-officecmd", "ms-appinstaller", "ms-word", "ms-excel", "ms-powerpoint",
+            "ms-access", "ms-visio", "ms-project", "mhtml", "jscript", "wsh", "powershell")));
+
+    private static DirectException invalidArg(String message) {
+        return new DirectException(WireCodec.ModStatus.INVALID_ARG.code, message);
+    }
 
     private UrlValidator() {}
 
     /** Maximum number of queued deep links per single-source {@link NvDeepLinkPolicy}. */
-    public static int maxPendingUrls() {
-        return NvDeepLinkPolicy.MAX_PENDING_URLS;
-    }
+    public static int maxPendingUrls() { return NvDeepLinkPolicy.MAX_PENDING_URLS; }
 
     /** Maximum UTF-8 URL length in bytes per single-source {@link NvDeepLinkPolicy}. */
-    public static int maxUrlBytes() {
-        return NvDeepLinkPolicy.MAX_URL_BYTES;
-    }
+    public static int maxUrlBytes() { return NvDeepLinkPolicy.MAX_URL_BYTES; }
 
-    private static boolean isTrimByte(int b) {
-        return b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0C || b == 0x0D;
-    }
-
-    private static boolean isAsciiAlpha(int b) {
-        return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z');
-    }
+    private static boolean isTrimByte(int b) { return b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0C || b == 0x0D; }
+    private static boolean isAsciiAlpha(int b) { return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z'); }
 
     private static boolean hasLoneSurrogate(String s) {
         for (int i = 0; i < s.length(); i++) {
             final char c = s.charAt(i);
             if (Character.isHighSurrogate(c)) {
-                if (i + 1 >= s.length() || !Character.isLowSurrogate(s.charAt(i + 1))) {
-                    return true;
-                }
+                if (i + 1 >= s.length() || !Character.isLowSurrogate(s.charAt(i + 1))) return true;
                 i++;
-            } else if (Character.isLowSurrogate(c)) {
-                return true;
-            }
+            } else if (Character.isLowSurrogate(c)) return true;
         }
         return false;
     }
@@ -117,41 +88,22 @@ public final class UrlValidator {
         return value <= 65535;
     }
 
-    private static boolean isHexDigit(char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-    }
-
-    private static boolean isUnreserved(char c) {
-        return (c >= 'A' && c <= 'Z')
-                || (c >= 'a' && c <= 'z')
-                || (c >= '0' && c <= '9')
-                || c == '-' || c == '.' || c == '_' || c == '~';
-    }
-
-    private static boolean isSubDelim(char c) {
-        return c == '!' || c == '$' || c == '&' || c == '\'' || c == '(' || c == ')'
-                || c == '*' || c == '+' || c == ',' || c == ';' || c == '=';
-    }
+    private static boolean isHexDigit(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+    private static boolean isUnreserved(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~'; }
+    private static boolean isSubDelim(char c) { return c == '!' || c == '$' || c == '&' || c == '\'' || c == '(' || c == ')' || c == '*' || c == '+' || c == ',' || c == ';' || c == '='; }
 
     private static boolean isValidIpv4(String s, int start, int end) {
         int i = start;
         for (int octet = 0; octet < 4; octet++) {
-            if (octet > 0) {
-                if (i >= end || s.charAt(i) != '.') return false;
-                i++;
-            }
+            if (octet > 0 && (i >= end || s.charAt(i++) != '.')) return false;
             if (i >= end) return false;
             final char first = s.charAt(i);
             if (first < '0' || first > '9') return false;
-            int val = 0;
-            int digits = 0;
+            int val = 0, digits = 0;
             while (i < end) {
                 final char c = s.charAt(i);
                 if (c < '0' || c > '9') break;
-                if (digits == 1 && first == '0') return false;
-                val = val * 10 + (c - '0');
-                digits++;
-                if (digits > 3 || val > 255) return false;
+                if ((digits == 1 && first == '0') || ++digits > 3 || (val = val * 10 + (c - '0')) > 255) return false;
                 i++;
             }
             if (digits == 0) return false;
@@ -223,15 +175,10 @@ public final class UrlValidator {
                 while (z < end) {
                     final char c = s.charAt(z);
                     if (c == '%') {
-                        if (z + 2 >= end || !isHexDigit(s.charAt(z + 1)) || !isHexDigit(s.charAt(z + 2))) {
-                            return false;
-                        }
+                        if (z + 2 >= end || !isHexDigit(s.charAt(z + 1)) || !isHexDigit(s.charAt(z + 2))) return false;
                         z += 3;
-                    } else if (isUnreserved(c)) {
-                        z++;
-                    } else {
-                        return false;
-                    }
+                    } else if (isUnreserved(c)) z++;
+                    else return false;
                 }
                 addrEnd = i;
                 break;
@@ -241,11 +188,8 @@ public final class UrlValidator {
     }
 
     private static void validateHttpAuthority(String url, int colon, String schemeLower) {
-        if (colon + 3 >= url.length()
-                || url.charAt(colon + 1) != '/'
-                || url.charAt(colon + 2) != '/') {
-            throw new DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL requires an authority host");
+        if (colon + 3 >= url.length() || url.charAt(colon + 1) != '/' || url.charAt(colon + 2) != '/') {
+            throw invalidArg(schemeLower + " URL requires an authority host");
         }
         final int authStart = colon + 3;
         int authEnd = authStart;
@@ -255,43 +199,29 @@ public final class UrlValidator {
             authEnd++;
         }
         final String authority = url.substring(authStart, authEnd);
-        if (authority.isEmpty()) {
-            throw new DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL requires an authority host");
-        }
+        if (authority.isEmpty()) throw invalidArg(schemeLower + " URL requires an authority host");
         final int at = authority.lastIndexOf('@');
         final String hostPort = at >= 0 ? authority.substring(at + 1) : authority;
-        if (hostPort.isEmpty()) {
-            throw new DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL requires an authority host");
-        }
+        if (hostPort.isEmpty()) throw invalidArg(schemeLower + " URL requires an authority host");
         if (hostPort.charAt(0) == '[') {
             final int closeBracket = hostPort.indexOf(']');
             if (closeBracket <= 1 || !isValidIpLiteral(hostPort, 1, closeBracket)) {
-                throw new DirectException(
-                        WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid IP-literal host");
+                throw invalidArg(schemeLower + " URL has invalid IP-literal host");
             }
-            if (closeBracket + 1 < hostPort.length()) {
-                if (hostPort.charAt(closeBracket + 1) != ':' || !isValidPort(hostPort, closeBracket + 2)) {
-                    throw new DirectException(
-                            WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid authority port");
-                }
+            if (closeBracket + 1 < hostPort.length()
+                    && (hostPort.charAt(closeBracket + 1) != ':' || !isValidPort(hostPort, closeBracket + 2))) {
+                throw invalidArg(schemeLower + " URL has invalid authority port");
             }
             return;
         }
         if (hostPort.indexOf('[') >= 0 || hostPort.indexOf(']') >= 0) {
-            throw new DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid host brackets");
+            throw invalidArg(schemeLower + " URL has invalid host brackets");
         }
         final int portColon = hostPort.indexOf(':');
         final String host = portColon >= 0 ? hostPort.substring(0, portColon) : hostPort;
-        if (host.isEmpty()) {
-            throw new DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL requires an authority host");
-        }
+        if (host.isEmpty()) throw invalidArg(schemeLower + " URL requires an authority host");
         if (portColon >= 0 && !isValidPort(hostPort, portColon + 1)) {
-            throw new DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code, schemeLower + " URL has invalid authority port");
+            throw invalidArg(schemeLower + " URL has invalid authority port");
         }
     }
 
@@ -303,10 +233,7 @@ public final class UrlValidator {
      */
     public static String validateOutgoingUrl(String raw, boolean denyDangerousSchemes) {
         final String url = validateContractUrl(raw);
-        if (url == null) {
-            throw new DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code, "URL violates the linking contract");
-        }
+        if (url == null) throw invalidArg("URL violates the linking contract");
         final int colon = url.indexOf(':');
         final String schemeLower = url.substring(0, colon).toLowerCase(Locale.ROOT);
         if ("http".equals(schemeLower) || "https".equals(schemeLower)) {
@@ -314,12 +241,10 @@ public final class UrlValidator {
         }
         if (denyDangerousSchemes) {
             if (schemeLower.length() < 2 || DENIED_SCHEMES.contains(schemeLower)) {
-                throw new DirectException(
-                        WireCodec.ModStatus.INVALID_ARG.code, "disallowed URL scheme: " + schemeLower);
+                throw invalidArg("disallowed URL scheme: " + schemeLower);
             }
             if (hasBackslashBeforeQueryOrFragment(url, colon)) {
-                throw new DirectException(
-                        WireCodec.ModStatus.INVALID_ARG.code, "URL path/authority must not contain backslashes");
+                throw invalidArg("URL path/authority must not contain backslashes");
             }
         }
         return url;
@@ -333,25 +258,15 @@ public final class UrlValidator {
         final int colon = validatedUrl.indexOf(':');
         if (colon <= 0) return true;
         final String schemeLower = validatedUrl.substring(0, colon).toLowerCase(Locale.ROOT);
-        return schemeLower.length() < 2
-                || DENIED_SCHEMES.contains(schemeLower)
+        return schemeLower.length() < 2 || DENIED_SCHEMES.contains(schemeLower)
                 || hasBackslashBeforeQueryOrFragment(validatedUrl, colon);
     }
 
     /** Returns {@code true} if {@code url} has a {@code '\\'} between {@code ':'} and {@code '?'} / {@code '#'}. */
     public static boolean hasBackslashBeforeQueryOrFragment(String url, int colon) {
         final String rest = url.substring(colon + 1);
-        final int q = rest.indexOf('?');
-        final int f = rest.indexOf('#');
-        final int cut;
-        if (q < 0) {
-            cut = f;
-        } else if (f < 0) {
-            cut = q;
-        } else {
-            cut = Math.min(q, f);
-        }
-        final String before = cut < 0 ? rest : rest.substring(0, cut);
-        return before.indexOf('\\') >= 0;
+        final int q = rest.indexOf('?'), f = rest.indexOf('#');
+        final int cut = q < 0 ? f : (f < 0 ? q : Math.min(q, f));
+        return (cut < 0 ? rest : rest.substring(0, cut)).indexOf('\\') >= 0;
     }
 }

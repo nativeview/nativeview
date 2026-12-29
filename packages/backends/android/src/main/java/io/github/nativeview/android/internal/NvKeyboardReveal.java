@@ -1,11 +1,7 @@
 package io.github.nativeview.android.internal;
 
 import android.app.Activity;
-import android.content.pm.ActivityInfo;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageManager;
 import android.os.Build;
-import android.os.Bundle;
 import android.view.View;
 import android.view.ViewParent;
 import android.view.Window;
@@ -44,45 +40,14 @@ public final class NvKeyboardReveal {
     }
 
     /** Reads {@link #META_KEYBOARD_MODE} from {@code activity}'s manifest metadata (or application metadata). */
-    @SuppressWarnings("deprecation")
     public static int readActivityMode(Activity activity) {
-        if (activity == null) return MODE_AUTO;
-        final PackageManager pm = activity.getPackageManager();
-        if (pm == null) return MODE_AUTO;
-        try {
-            if (activity.getComponentName() != null) {
-                final ActivityInfo info = Build.VERSION.SDK_INT >= 33
-                        ? pm.getActivityInfo(activity.getComponentName(),
-                                PackageManager.ComponentInfoFlags.of(PackageManager.GET_META_DATA))
-                        : pm.getActivityInfo(activity.getComponentName(), PackageManager.GET_META_DATA);
-                final String actVal = readMetaString(info != null ? info.metaData : null);
-                if (actVal != null) return parseMode(actVal);
-            }
-        } catch (Throwable ignored) {
-            // Fall through to application-level metadata.
-        }
-        try {
-            final ApplicationInfo appInfo = Build.VERSION.SDK_INT >= 33
-                    ? pm.getApplicationInfo(activity.getPackageName(),
-                            PackageManager.ApplicationInfoFlags.of(PackageManager.GET_META_DATA))
-                    : pm.getApplicationInfo(activity.getPackageName(), PackageManager.GET_META_DATA);
-            final String appVal = readMetaString(appInfo != null ? appInfo.metaData : null);
-            if (appVal != null) return parseMode(appVal);
-        } catch (Throwable ignored) {
-            // Robolectric / synthetic Contexts without PackageManager metadata default cleanly to Auto.
+        final Object raw = NvPrivacyScreen.readMetaValue(activity, META_KEYBOARD_MODE);
+        if (raw instanceof String) return parseMode((String) raw);
+        if (raw instanceof Number) {
+            final int num = ((Number) raw).intValue();
+            if (num == MODE_OVERLAY || num == MODE_RESIZE) return num;
         }
         return MODE_AUTO;
-    }
-
-    private static String readMetaString(Bundle meta) {
-        if (meta == null || !meta.containsKey(META_KEYBOARD_MODE)) return null;
-        final String str = meta.getString(META_KEYBOARD_MODE);
-        if (str != null) return str;
-        final int num = meta.getInt(META_KEYBOARD_MODE, -1);
-        if (num == MODE_OVERLAY) return "overlay";
-        if (num == MODE_RESIZE) return "resize";
-        if (num == MODE_AUTO) return "auto";
-        return null;
     }
 
     /**
@@ -105,10 +70,13 @@ public final class NvKeyboardReveal {
         if (window != null) window.setSoftInputMode(resolveSoftInputMode(mode, Build.VERSION.SDK_INT));
     }
 
-    /** Reads {@code activity}'s configured {@code KeyboardMode} and configures its window's {@code softInputMode}. */
+    /** Reads {@code activity}'s configured {@code KeyboardMode} and configures its window's {@code softInputMode} and privacy flag. */
     public static int applyFromActivity(Activity activity) {
         final int mode = readActivityMode(activity);
-        if (activity != null) applySoftInputMode(activity.getWindow(), mode);
+        if (activity != null) {
+            applySoftInputMode(activity.getWindow(), mode);
+            NvPrivacyScreen.applyFromActivity(activity);
+        }
         return mode;
     }
 

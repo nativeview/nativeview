@@ -6,6 +6,7 @@
     native <methods>;
     static int openUrlFromNative(byte[]);
     static int canOpenUrlFromNative(byte[]);
+    static void onUrlConsumedFromNative(int, byte[]);
 }
 
 # Keep Direct-FFI bridge & registration intact under R8/ProGuard.

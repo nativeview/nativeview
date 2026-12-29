@@ -59,6 +59,15 @@ public final class NvSystemBars {
             for (int i = 0, n = getChildCount(); i < n; i++) getChildAt(i).dispatchApplyWindowInsets(childInsets);
             return Build.VERSION.SDK_INT >= 30 ? WindowInsets.CONSUMED : childInsets;
         }
+
+        void reapplyRootInsets() {
+            final WindowInsets root = getRootWindowInsets();
+            if (root != null && (NvWindowInsetsBridge.hasNonZeroSafeArea(root)
+                    || (isLaidOut() && getWidth() > 0 && getHeight() > 0))) {
+                dispatchApplyWindowInsets(root);
+            }
+            requestApplyInsets();
+        }
     }
 
     /** Dark translucent nav scrim for API 24-25 where light-nav-bar dark icons are unavailable. */

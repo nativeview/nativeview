@@ -18,18 +18,11 @@ class LinkingInitializer : Initializer<Unit> {
         val sharedHost = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
             AndroidLinkingHost(appCtx) {
                 if (sharedHub.isInitialized()) {
-                    sharedHub.value.emit(
-                        LinkingDirectConstants.SERVICE_ID,
-                        LinkingDirectConstants.EVENT_URL_RECEIVED,
-                        0,
-                        ByteArray(0),
-                    )
+                    sharedHub.value.emit(LinkingDirectConstants.SERVICE_ID, LinkingDirectConstants.EVENT_URL_RECEIVED, 0, ByteArray(0))
                 }
             }
         }
-        NvServiceRegistry.registerDefaultProviderFactory(LinkingDirectConstants.SERVICE_ID) {
-            sharedHost.value
-        }
+        NvServiceRegistry.registerDefaultProviderFactory(LinkingDirectConstants.SERVICE_ID) { sharedHost.value }
         NvServiceRegistry.registerDefaultEventTransportFactory(LinkingDirectConstants.SERVICE_ID) {
             sharedHost.value
             sharedHub.value

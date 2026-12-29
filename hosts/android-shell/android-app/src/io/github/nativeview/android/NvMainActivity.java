@@ -17,6 +17,7 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import io.github.nativeview.android.internal.NvKeyboardReveal;
+import io.github.nativeview.android.internal.NvPrivacyScreen;
 import io.github.nativeview.android.internal.NvSystemBars;
 import io.github.nativeview.host.BinWriter;
 import io.github.nativeview.host.generated.NvAbi;
@@ -50,11 +51,13 @@ public final class NvMainActivity extends Activity {
     private ActivityLinking linking;
     private ActivitySplash splash;
     private ActivityWebAuth webAuth;
+    private Boolean privacyScreenOverride;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         configureEdgeToEdge();
+        privacyScreenOverride = NvPrivacyScreen.restoreFromSavedState(this, savedInstanceState);
 
         // Load native JNI shell before Direct-FFI module hosts register (Linking, Share, WebAuth).
         try {
@@ -96,12 +99,8 @@ public final class NvMainActivity extends Activity {
             Log.e(TAG, "Failed to start " + what + ": " + err);
             showError("Failed to start NV:\n" + what + "\n" + err);
         } else {
-            if (pair == null) {
-                applyLaunchProps(launchIntent);
-            }
-            if (splash != null) {
-                splash.notifyFirstFrame();
-            }
+            if (pair == null && !linking.isLaunchConsumed()) applyLaunchProps(launchIntent);
+            if (splash != null) splash.notifyFirstFrame();
         }
     }
 
@@ -134,22 +133,10 @@ public final class NvMainActivity extends Activity {
         if (count == 0) return null;
         final BinWriter w = new BinWriter(64);
         final long mark = w.beginMap(count);
-        if (demo != null) {
-            w.writeMapKey(EXTRA_DEMO);
-            w.writeStr(demo);
-        }
-        if (theme != null) {
-            w.writeMapKey(EXTRA_THEME);
-            w.writeStr(theme);
-        }
-        if (chrome != null) {
-            w.writeMapKey(EXTRA_CHROME);
-            w.writeStr(chrome);
-        }
-        if (route != null) {
-            w.writeMapKey(EXTRA_ROUTE);
-            w.writeStr(route);
-        }
+        if (demo != null) { w.writeMapKey(EXTRA_DEMO); w.writeStr(demo); }
+        if (theme != null) { w.writeMapKey(EXTRA_THEME); w.writeStr(theme); }
+        if (chrome != null) { w.writeMapKey(EXTRA_CHROME); w.writeStr(chrome); }
+        if (route != null) { w.writeMapKey(EXTRA_ROUTE); w.writeStr(route); }
         w.end(mark);
         return w.toByteArray();
     }
@@ -247,24 +234,25 @@ public final class NvMainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
     }
 
+    /** Enables or disables {@link WindowManager.LayoutParams#FLAG_SECURE} on this Activity window. */
+    public void setPrivacyScreenEnabled(boolean enabled) {
+        privacyScreenOverride = enabled;
+        NvPrivacyScreen.setPrivacyScreenEnabled(this, enabled);
+    }
+
     @Override
     protected void onPause() {
-        if (webAuth != null) {
-            webAuth.onPause();
-        } else {
-            NativeWebAuthHost.onHostPauseIfActive();
-        }
+        if (webAuth != null) webAuth.onPause();
+        else NativeWebAuthHost.onHostPauseIfActive();
         super.onPause();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (webAuth != null) {
-            webAuth.onResume();
-        } else {
-            NativeWebAuthHost.onHostResumeIfActive();
-        }
+        if (surfaceView != null) surfaceView.repropagateWindowInsets();
+        if (webAuth != null) webAuth.onResume();
+        else NativeWebAuthHost.onHostResumeIfActive();
     }
 
     @Override
@@ -293,6 +281,7 @@ public final class NvMainActivity extends Activity {
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         if (linking != null) linking.onSaveInstanceState(outState);
+        NvPrivacyScreen.saveToInstanceState(outState, privacyScreenOverride);
     }
 
     @Override

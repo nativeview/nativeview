@@ -150,6 +150,7 @@ internal fun NvWindowInsetsObserver(
     val revealAncLoc = remember { IntArray(2) }
     val revealScratch = remember { ComposeRevealScratch() }
     val lastImeDp = remember { FloatArray(1) }
+    val cachedSafeAreaDp = remember { FloatArray(5) }
 
     // Single long-lived reveal worker consuming conflated signals (zero per-frame coroutine launches).
     LaunchedEffect(revealScratch) {
@@ -234,11 +235,20 @@ internal fun NvWindowInsetsObserver(
                 imeBottomDp = reportedImeDp(ime.getBottom(density)),
             )
         }.collect { sample ->
+            if (sample.topDp > 0f || sample.rightDp > 0f || sample.bottomDp > 0f || sample.leftDp > 0f) {
+                cachedSafeAreaDp[0] = sample.topDp
+                cachedSafeAreaDp[1] = sample.rightDp
+                cachedSafeAreaDp[2] = sample.bottomDp
+                cachedSafeAreaDp[3] = sample.leftDp
+                cachedSafeAreaDp[4] = 1f
+            }
             publisher.safeArea(sample.topDp, sample.rightDp, sample.bottomDp, sample.leftDp)
             publisher.keyboard(sample.imeBottomDp, sample.imeBottomDp > 0.5f, 0, osAdjustsResize)
             onImeHeightChanged(sample.imeBottomDp)
         }
     }
+
+    NvSafeAreaRepropagator(controller, view, pxScale, publisher, cachedSafeAreaDp)
 
     // Track view + rootView layout and attach transitions without clobbering any existing
     // `OnApplyWindowInsetsListener`, so initial 0x0 -> non-zero layout and Split Screen / Freeform

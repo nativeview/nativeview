@@ -2,6 +2,7 @@ package io.github.nativeview.android
 
 import io.github.nativeview.android.internal.*
 import android.app.Activity
+import android.content.res.Configuration
 import android.graphics.Insets as AndroidInsets
 import android.graphics.Rect
 import android.view.DisplayCutout
@@ -373,5 +374,168 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
         val reader = NvWindowInsetsBridge.CutoutReader()
         reader.publishInsets(nullRootView, 0, 0, 200, 400, WindowInsets.Builder().build(), 2f, publisher)
         assertEquals("null rootView must skip publishing without throwing NPE", 0, pushes.size)
+    }
+
+    private fun decodeSafeAreaBottomDp(bytes: ByteArray): Float =
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getFloat(8)
+
+    @Test
+    fun coldRelaunchResumeAndTransientZeroRepropagateBottomSafeAreaAndRequestApplyInsets() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        var currentRootInsets: WindowInsets? = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.statusBars(), AndroidInsets.of(0, 96, 0, 0))
+            .setInsets(WindowInsets.Type.navigationBars(), AndroidInsets.of(0, 0, 0, 68))
+            .build()
+        var targetApplyRequests = 0
+        var rootApplyRequests = 0
+        val container = object : FrameLayout(activity) {
+            override fun requestApplyInsets() {
+                rootApplyRequests++
+                super.requestApplyInsets()
+            }
+        }
+        val surface = object : View(activity) {
+            override fun getRootWindowInsets(): WindowInsets? = currentRootInsets
+            override fun getRootView(): View = container
+            override fun requestApplyInsets() {
+                targetApplyRequests++
+                super.requestApplyInsets()
+            }
+        }
+        container.addView(surface)
+        activity.setContentView(container)
+
+        val safeBottoms = ArrayList<Float>()
+        val bridge = NvWindowInsetsBridge(surface, 2f, false) { svc, event, bytes ->
+            if (svc == NvAbi.SERVICE_WINDOW && event == NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS) {
+                safeBottoms.add(decodeSafeAreaBottomDp(bytes))
+            }
+        }
+
+        // Cold attach with populated rootWindowInsets immediately delivers bottom inset on frame 1.
+        bridge.attach()
+        assertEquals(listOf(34f), safeBottoms)
+        assertTrue("attach requests insets on root and target", targetApplyRequests >= 1 && rootApplyRequests >= 1)
+
+        // Resume / relaunch repropagate() resets dedup and re-emits the 34dp bottom safe-area inset.
+        val prevTargetReqs = targetApplyRequests
+        val prevRootReqs = rootApplyRequests
+        bridge.repropagate()
+        assertEquals(listOf(34f, 34f), safeBottoms)
+        assertTrue(targetApplyRequests > prevTargetReqs && rootApplyRequests > prevRootReqs)
+
+        // Transient zero rootWindowInsets during night-mode/config transition preserves cached 34dp!
+        currentRootInsets = WindowInsets.Builder().build()
+        bridge.repropagate()
+        assertEquals(listOf(34f, 34f, 34f), safeBottoms)
+
+        // Null rootWindowInsets also falls back to cached 34dp instead of collapsing nav bar behind gesture pill.
+        currentRootInsets = null
+        bridge.repropagate()
+        assertEquals(listOf(34f, 34f, 34f, 34f), safeBottoms)
+
+        // Updated system bar height (e.g. switch to 3-button nav bar = 96px -> 48dp) replaces cache.
+        currentRootInsets = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.navigationBars(), AndroidInsets.of(0, 0, 0, 96))
+            .build()
+        bridge.repropagate()
+        assertEquals(listOf(34f, 34f, 34f, 34f, 48f), safeBottoms)
+
+        bridge.detach()
+    }
+
+    @Test
+    fun surfaceNightModeConfigurationChangeRepropagatesBottomSafeAreaInsets() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val backend = FakeSurfaceBackend()
+        val surface = NvAndroidViewSurface(activity, 1, backend)
+        activity.setContentView(surface)
+
+        val navInsets = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.statusBars(), AndroidInsets.of(0, 60, 0, 0))
+            .setInsets(WindowInsets.Type.navigationBars(), AndroidInsets.of(0, 0, 0, 48))
+            .build()
+        surface.dispatchApplyWindowInsets(navInsets)
+
+        val initialSafeEvents = backend.hostEvents.filter {
+            it.first == NvAbi.SERVICE_WINDOW && it.second == NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS
+        }
+        assertTrue("initial safe-area event pushed", initialSafeEvents.isNotEmpty())
+        val initialBottom = decodeSafeAreaBottomDp(initialSafeEvents.last().third!!)
+        assertTrue("non-zero bottom inset pushed ($initialBottom)", initialBottom > 0f)
+
+        val beforeCount = initialSafeEvents.size
+        // Night-mode uiMode flip with identical densityDpi MUST still re-propagate bottom safe-area inset!
+        val nightConfig = Configuration(activity.resources.configuration).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+        }
+        surface.dispatchConfigurationChanged(nightConfig)
+
+        val afterSafeEvents = backend.hostEvents.filter {
+            it.first == NvAbi.SERVICE_WINDOW && it.second == NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS
+        }
+        assertTrue("night-mode config change must re-propagate safe-area insets", afterSafeEvents.size > beforeCount)
+        assertEquals(initialBottom, decodeSafeAreaBottomDp(afterSafeEvents.last().third!!), 0.01f)
+
+        // Window focus return (notification shade / split-screen / nav-mode switch) also re-propagates.
+        val beforeFocus = afterSafeEvents.size
+        surface.onWindowFocusChanged(true)
+        val afterFocusEvents = backend.hostEvents.filter {
+            it.first == NvAbi.SERVICE_WINDOW && it.second == NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS
+        }
+        assertTrue("onWindowFocusChanged(true) must re-propagate safe-area insets", afterFocusEvents.size > beforeFocus)
+
+        // Orientation change invalidates cached safe-area insets so stale portrait padding never bleeds.
+        val landConfig = Configuration(nightConfig).apply {
+            orientation = if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                Configuration.ORIENTATION_PORTRAIT
+            } else {
+                Configuration.ORIENTATION_LANDSCAPE
+            }
+        }
+        surface.dispatchConfigurationChanged(landConfig)
+
+        surface.destroy()
+    }
+
+    @Test
+    fun authoritativeZeroInLaidOutImmersiveWindowIsNotOverwrittenByCacheAndDensityClearsCache() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        var currentRootInsets: WindowInsets? = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.navigationBars(), AndroidInsets.of(0, 0, 0, 68))
+            .build()
+        val surface = object : View(activity) {
+            override fun getRootWindowInsets(): WindowInsets? = currentRootInsets
+        }
+        activity.setContentView(surface)
+        surface.layout(0, 0, 400, 800)
+
+        val bottoms = ArrayList<Float>()
+        val bridge = NvWindowInsetsBridge(surface, 2f, false) { svc, event, bytes ->
+            if (svc == NvAbi.SERVICE_WINDOW && event == NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS) {
+                bottoms.add(decodeSafeAreaBottomDp(bytes))
+            }
+        }
+        bridge.attach()
+        assertEquals(listOf(34f), bottoms)
+
+        // Laid-out view entering immersive fullscreen / Freeform receives authoritative 0f (not stale 34f).
+        currentRootInsets = WindowInsets.Builder().build()
+        bridge.repropagate()
+        assertEquals(listOf(34f, 0f), bottoms)
+
+        // Re-seed 34dp, then density change invalidates cache so null rootInsets does not emit stale 34dp.
+        currentRootInsets = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.navigationBars(), AndroidInsets.of(0, 0, 0, 68))
+            .build()
+        bridge.repropagate()
+        assertEquals(listOf(34f, 0f, 34f), bottoms)
+        bridge.setDensity(3f)
+        currentRootInsets = null
+        val beforeNull = bottoms.size
+        bridge.repropagate()
+        assertEquals("density change cleared stale safe-area cache", beforeNull, bottoms.size)
+
+        bridge.detach()
     }
 }
