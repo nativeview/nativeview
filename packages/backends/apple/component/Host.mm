@@ -618,6 +618,7 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
   }
 #endif
 #endif
+  [_reconciler syncNativePopoverAppearance];
 }
 
 /// Payload of resource `id` matching `expectedKind` (copied: it borrows the scene guard).

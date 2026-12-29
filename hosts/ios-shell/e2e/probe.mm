@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <string>
@@ -78,6 +79,50 @@ void set_box(nv::host::Nv02Writer &w, uint32_t node, float left, float top, floa
   w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, nv::host::length_points(height));
 }
 #endif
+
+// An embedded surface has no shell controller to report traits. Its own style may already
+// be pinned by the scene's ThemeProvider and must not mask changes above it.
+std::string check_embedded_appearance(UIWindow *window) {
+  UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  [window addSubview:container];
+  NvUiKitSurfaceView *surface = [[NvUiKitSurfaceView alloc] initWithFrame:container.bounds];
+  struct State { uint32_t scheme = NV_COLOR_SCHEME_NONE; unsigned contrast = 0; } state;
+  const auto receive = [](void *ctx, NvHostServiceId service, uint32_t event, uint32_t, NvOwnedBuf payload) {
+    auto &observed = *static_cast<State *>(ctx);
+    if (service == NV_SERVICE_WINDOW && payload.len == sizeof(uint32_t)) {
+      if (event == NV_EVENT_WINDOW_COLOR_SCHEME) {
+        uint32_t word;
+        std::memcpy(&word, payload.ptr, sizeof(word));
+        observed.scheme = CFSwapInt32LittleToHost(word);
+      }
+      if (event == NV_EVENT_WINDOW_HIGH_CONTRAST) ++observed.contrast;
+    }
+    if (payload.release) payload.release(payload.release_ctx);
+  };
+  std::string errors;
+  const auto *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+  if (!api || api->set_host_event_callback(surface.nvHost.runtimeHandle, receive, &state) != NV_RUNTIME_OK) {
+    errors = "appearance event observer unavailable";
+  } else {
+    surface.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+    [container addSubview:surface];
+    for (const auto style : {UIUserInterfaceStyleLight, UIUserInterfaceStyleDark, UIUserInterfaceStyleLight}) {
+      container.overrideUserInterfaceStyle = style;
+      [container layoutIfNeeded];
+      pump_main_runloop(0.03);
+      if (state.scheme != (style == UIUserInterfaceStyleDark ? NV_COLOR_SCHEME_DARK : NV_COLOR_SCHEME_LIGHT))
+        errors += "embedded style change missed. ";
+      if (surface.traitCollection.userInterfaceStyle != UIUserInterfaceStyleLight)
+        errors += "app override lost. ";
+    }
+    const unsigned before = state.contrast;
+    [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityDarkerSystemColorsStatusDidChangeNotification object:nil];
+    if (state.contrast == before) errors += "contrast notification missed. ";
+  }
+  [surface teardownNvSession];
+  [container removeFromSuperview];
+  return errors;
+}
 
 void write_marker_and_exit(bool passed,
                            const std::string &detail,
@@ -202,6 +247,10 @@ void run_probe(RCTNvComponentView *componentView,
       return;
     }
 
+    if (auto errors = check_embedded_appearance(componentView.window); !errors.empty()) {
+      fail(errors);
+      return;
+    }
     componentView.onNvEvent = ^(NSString *eventName, NSDictionary<NSString *, id> *payload) {
       (void)payload;
       if ([eventName isEqualToString:@"countChanged"]) {

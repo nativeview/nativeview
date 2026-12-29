@@ -47,6 +47,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)onDisplayLink:(id)sender;
 @end
 
+#if !TARGET_OS_OSX
+@class NvAppleAmbientTraitView;
+#endif
+
 @interface NvAppleComponentHost () {
  @package
   __weak id<NvAppleComponentViewAdapter> _adapter;
@@ -112,9 +116,13 @@ NS_ASSUME_NONNULL_BEGIN
   uint32_t _virtualFocusedNodeId;
   NSArray<id<NSObject>> *_systemObservers;
 #if TARGET_OS_OSX
-  __weak NSObject<NSAppearanceCustomization> *_Nullable _appearanceSource;
+  // Never retains the owning ancestor. The view unbinds before either owner moves or
+  // deallocates, including while weak references to a closing window are already nil.
+  __unsafe_unretained NSObject<NSAppearanceCustomization> *_Nullable _appearanceSource;
 #else
-  __weak UIWindow *_Nullable _appearanceWindow;
+  __weak UIView *_Nullable _appearanceSource;
+  NvAppleAmbientTraitView *_Nullable _ambientTraitView;
+  BOOL _highContrast;
   id<UITraitChangeRegistration> _Nullable _appearanceRegistration API_AVAILABLE(ios(17.0), tvos(17.0), visionos(1.0));
 #endif
   CFRunLoopObserverRef _Nullable _idlePreallocObserver;
@@ -189,6 +197,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// OS memory pressure notifies registered component plugins (`+MemoryPressure`).
 @interface NvAppleComponentHost (MemoryPressureInternal)
+- (void)_unbindWindowAppearance;
 - (void)_bindWindowAppearance;
 - (void)_installMemoryPressureObservers;
 - (void)_removeMemoryPressureObservers;

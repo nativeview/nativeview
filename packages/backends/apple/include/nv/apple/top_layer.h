@@ -233,6 +233,7 @@ class TopLayerHost {
   /// Detaches every overlay, scrim, and native popover portal and lifts inertness.
   void clear();
 
+  void sync_popover_appearance();
   [[nodiscard]] bool has_native_popovers() const noexcept;
 #if TARGET_OS_OSX
   [[nodiscard]] std::optional<NativePopoverHit> find_popover_for_window(NSWindow *_Nullable window) const noexcept;

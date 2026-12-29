@@ -278,6 +278,10 @@ void TopLayerHost::clear() {
   if (content != nil) content.nvInert = NO;
 }
 
+void TopLayerHost::sync_popover_appearance() {
+  if (native_popovers_) native_popovers_->sync_appearance();
+}
+
 bool TopLayerHost::has_native_popovers() const noexcept {
   return native_popovers_ && !native_popovers_->empty();
 }

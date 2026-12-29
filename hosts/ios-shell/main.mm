@@ -210,17 +210,6 @@ bool NvShouldUseCompanionForLaunch(void) {
   }
 }
 
-#if __IPHONE_OS_VERSION_MIN_REQUIRED < 170000
-// Before iOS 17 the component may have a pinned interface style, so its controller also
-// forwards inherited changes while the view cannot see them.
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
-  [super traitCollectionDidChange:previousTraitCollection];
-  if (@available(iOS 17.0, *)) return;
-  if (self.componentView.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified)
-    [self.componentView.nvHost syncWindowTraits:[self _windowTraits]];
-}
-#endif
-
 - (void)viewSafeAreaInsetsDidChange {
   [super viewSafeAreaInsetsDidChange];
   [self.componentView setNeedsLayout];

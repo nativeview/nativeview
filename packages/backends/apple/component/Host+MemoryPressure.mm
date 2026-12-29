@@ -211,6 +211,22 @@ bool is_text_stack_prewarmed() noexcept {
 
 @end
 
+#if !TARGET_OS_OSX
+// A sibling inherits the embedding environment even when the surface has an explicit style.
+@interface NvAppleAmbientTraitView : UIView
+@property (nonatomic, weak) NvAppleComponentHost *host;
+@end
+
+@implementation NvAppleAmbientTraitView
+- (void)traitCollectionDidChange:(UITraitCollection *)previous API_DEPRECATED("Use trait registration", ios(8.0, 17.0), tvos(9.0, 17.0)) {
+  [super traitCollectionDidChange:previous];
+  UITraitCollection *traits = self.traitCollection;
+  if (previous.userInterfaceStyle != traits.userInterfaceStyle || previous.accessibilityContrast != traits.accessibilityContrast)
+    [self.host syncWindowTraits:traits];
+}
+@end
+#endif
+
 @implementation NvAppleComponentHost (Appearance)
 
 // Use the runtime's window latch for deduplication, wake coalescing and replay on reload.
@@ -229,15 +245,23 @@ bool is_text_stack_prewarmed() noexcept {
 
 static char appearanceContext;
 
-- (void)_bindWindowAppearance {
+- (void)_unbindWindowAppearance {
   [_appearanceSource removeObserver:self forKeyPath:@"effectiveAppearance" context:&appearanceContext];
   _appearanceSource = nil;
+}
+
+- (void)_bindWindowAppearance {
   if (_tornDown) return;
+  NSView *root = [_adapter nvHostRootView];
+  NSObject<NSAppearanceCustomization> *source = root.superview;
+  if (!source) source = root.window;
+  if (!source) source = NSApp;
+  if (_appearanceSource == source) return;
+  [self _unbindWindowAppearance];
   [self _syncContrast];
-  _appearanceSource = [_adapter nvHostRootView].window;
-  if (!_appearanceSource) _appearanceSource = NSApp;
-  [_appearanceSource addObserver:self forKeyPath:@"effectiveAppearance" options:NSKeyValueObservingOptionInitial
-                          context:&appearanceContext];
+  _appearanceSource = source;
+  [source addObserver:self forKeyPath:@"effectiveAppearance" options:NSKeyValueObservingOptionInitial
+              context:&appearanceContext];
 }
 
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object
@@ -255,7 +279,7 @@ static char appearanceContext;
 }
 
 - (void)_syncWindowAppearance {
-  if (_tornDown) return;
+  if (_tornDown || !_appearanceSource) return;
   NSAppearance *appearance = _appearanceSource.effectiveAppearance;
   [self _pushWindowTrait:NV_EVENT_WINDOW_COLOR_SCHEME
                    value:[NvAppleComponentHost isDarkAppearance:appearance] ? NV_COLOR_SCHEME_DARK : NV_COLOR_SCHEME_LIGHT];
@@ -272,23 +296,55 @@ static char appearanceContext;
     [self _pushWindowTrait:NV_EVENT_WINDOW_COLOR_SCHEME
                      value:traits.userInterfaceStyle == UIUserInterfaceStyleDark ? NV_COLOR_SCHEME_DARK : NV_COLOR_SCHEME_LIGHT];
   }
-  [self _pushWindowTrait:NV_EVENT_WINDOW_HIGH_CONTRAST
-                   value:traits.accessibilityContrast == UIAccessibilityContrastHigh || UIAccessibilityDarkerSystemColorsEnabled()];
+  _highContrast = traits.accessibilityContrast == UIAccessibilityContrastHigh;
+  [self _syncContrast];
+}
+
+- (void)_syncContrast {
+  [self _pushWindowTrait:NV_EVENT_WINDOW_HIGH_CONTRAST value:_highContrast || UIAccessibilityDarkerSystemColorsEnabled()];
+}
+
+- (void)_unbindWindowAppearance {
+  if (@available(iOS 17.0, tvOS 17.0, visionOS 1.0, *)) {
+    if (_appearanceRegistration) [_appearanceSource unregisterForTraitChanges:_appearanceRegistration];
+    _appearanceRegistration = nil;
+  } else {
+    _ambientTraitView.host = nil;
+    [_ambientTraitView removeFromSuperview];
+    _ambientTraitView = nil;
+  }
+  _appearanceSource = nil;
 }
 
 - (void)_bindWindowAppearance {
+  if (_tornDown) return;
   UIView *root = [_adapter nvHostRootView];
-  UIWindow *window = _tornDown ? nil : root.window;
-  if (@available(iOS 17.0, tvOS 17.0, visionOS 1.0, *)) {
-    if (_appearanceRegistration) [_appearanceWindow unregisterForTraitChanges:_appearanceRegistration];
-    _appearanceWindow = window;
-    __weak NvAppleComponentHost *weakSelf = self;
-    _appearanceRegistration = [window registerForTraitChanges:@[UITraitUserInterfaceStyle.class, UITraitAccessibilityContrast.class]
-        withHandler:^(__kindof id<UITraitEnvironment> source, UITraitCollection *) {
-          [weakSelf syncWindowTraits:source.traitCollection];
-        }];
+  UIView *source = root.superview ?: root.window;
+  if (!source) {
+    [self syncWindowTraits:root.traitCollection];
+    return;
   }
-  if (window || (!_appAttached && !_tornDown)) [self syncWindowTraits:window.traitCollection ?: root.traitCollection];
+  if (_appearanceSource == source) {
+    // The parent may have joined a scene since the surface was embedded.
+    [self syncWindowTraits:source.traitCollection];
+    return;
+  }
+  [self _unbindWindowAppearance];
+  _appearanceSource = source;
+  if (@available(iOS 17.0, tvOS 17.0, visionOS 1.0, *)) {
+    __weak NvAppleComponentHost *weakSelf = self;
+    _appearanceRegistration = [source registerForTraitChanges:@[UITraitUserInterfaceStyle.class, UITraitAccessibilityContrast.class]
+        withHandler:^(__kindof id<UITraitEnvironment> environment, UITraitCollection *) {
+          [weakSelf syncWindowTraits:environment.traitCollection];
+        }];
+  } else {
+    _ambientTraitView = [[NvAppleAmbientTraitView alloc] initWithFrame:CGRectZero];
+    _ambientTraitView.hidden = YES;
+    _ambientTraitView.userInteractionEnabled = NO;
+    [source addSubview:_ambientTraitView];
+    _ambientTraitView.host = self;
+  }
+  [self syncWindowTraits:source.traitCollection];
 }
 #endif
 
@@ -348,6 +404,7 @@ static char appearanceContext;
       [host _syncReducedMotion];
     }),
 #else
+    observe(UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, ^(NvAppleComponentHost *host) { [host _syncContrast]; }),
     observe(UIAccessibilityReduceMotionStatusDidChangeNotification, ^(NvAppleComponentHost *host) { [host _syncReducedMotion]; }),
     observe(UIApplicationDidReceiveMemoryWarningNotification, ^(NvAppleComponentHost *host) { [host notifyMemoryPressure:NV_MEMORY_PRESSURE_CRITICAL]; }),
     observe(UIApplicationDidEnterBackgroundNotification, ^(NvAppleComponentHost *host) { [host notifyMemoryPressure:NV_MEMORY_PRESSURE_BACKGROUND]; }),
@@ -365,7 +422,7 @@ static char appearanceContext;
     _memoryPressureSource = nil;
   }
 #endif
-  [self _bindWindowAppearance];
+  [self _unbindWindowAppearance];
   NSNotificationCenter *center = [self _systemNotificationCenter];
   for (id token in _systemObservers) [center removeObserver:token];
   _systemObservers = nil;

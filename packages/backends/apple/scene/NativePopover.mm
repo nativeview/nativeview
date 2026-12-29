@@ -162,12 +162,24 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
 }
 #endif
 
+// Copy only the explicit override. Inherited style must remain live while geometry is stable.
+- (void)syncAppearance {
+#if TARGET_OS_OSX
+  NSAppearance *appearance = _root.appearance;
+  if (_popover.appearance != appearance) _popover.appearance = appearance;
+#else
+  const auto style = _root.overrideUserInterfaceStyle;
+  if (_viewController.overrideUserInterfaceStyle != style) _viewController.overrideUserInterfaceStyle = style;
+#endif
+}
+
 - (void)openOrUpdateWithOverlay:(const NvOverlayItem &)ov
                            view:(NvPlatformView *)view
                            root:(nullable NvPlatformView *)root
                      anchorView:(nullable NvPlatformView *)anchorView {
   _item = ov;
   _root = root;
+  [self syncAppearance];
   _anchorNodeId = ov.anchor_node_id;
   _viewportOrigin = CGPointMake(ov.x, ov.y);
   _lightDismiss = (ov.flags & NV_OVERLAY_FLAG_LIGHT_DISMISS) != 0u ? YES : NO;
@@ -185,11 +197,6 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
   if (!CGSizeEqualToSize(_popover.contentSize, contentSize)) {
     _popover.contentSize = contentSize;
   }
-  // The host root inherits the window unless the app declares an explicit color scheme.
-  NSAppearance *appearance = root.effectiveAppearance;
-  if (appearance != nil && _popover.appearance != appearance) {
-    _popover.appearance = appearance;
-  }
   if (!_popover.shown && !_dismissedByOs) {
     NSView *posView = (anchorView != nil && anchorView.window != nil) ? anchorView : root;
     // Without a visible window there is nothing to attach to: stays pending until the root joins
@@ -200,6 +207,8 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
       const NSRectEdge edge = nv::apple::popover_edge_for_placement(ov.placement, posView.isFlipped);
       _presented = YES;
       [_popover showRelativeToRect:posRect ofView:posView preferredEdge:edge];
+      // The portal has a separate window. Inherit from the embedding tree instead of NSApp.
+      _contentView.window.appearanceSource = root;
     }
   }
 #else
@@ -208,9 +217,6 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
   view.userInteractionEnabled = YES;
   if (!CGSizeEqualToSize(_viewController.preferredContentSize, contentSize)) {
     _viewController.preferredContentSize = contentSize;
-  }
-  if (root != nil) {
-    _viewController.overrideUserInterfaceStyle = root.traitCollection.userInterfaceStyle;
   }
   UIPopoverPresentationController *ppc = _viewController.popoverPresentationController;
   if (ppc != nil) {
@@ -408,6 +414,10 @@ void NativePopoverManager::open_or_update(const NvOverlayItem &ov,
   NvPlatformView *anchorView =
       (ov.anchor_node_id != 0u && callbacks_.resolve_anchor) ? callbacks_.resolve_anchor(ov.anchor_node_id) : nil;
   [portal openOrUpdateWithOverlay:ov view:view root:root anchorView:anchorView];
+}
+
+void NativePopoverManager::sync_appearance() {
+  for (const Entry &entry : portals_) [entry.portal syncAppearance];
 }
 
 bool NativePopoverManager::present_pending() {

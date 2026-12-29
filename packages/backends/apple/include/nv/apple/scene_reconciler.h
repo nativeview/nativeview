@@ -137,6 +137,8 @@ NS_ASSUME_NONNULL_BEGIN
                                 scene:(const nv::host::SceneReader &)scene;
 /// The shared top-layer policy over the open overlays of the last sync.
 - (nv::host::TopLayerPolicy)topLayer;
+/// Refreshes open portals even when the overlay list did not change.
+- (void)syncNativePopoverAppearance;
 /// Installs host callbacks for native OS popover portals.
 - (void)setNativePopoverCallbacks:(nv::apple::NativePopoverCallbacks)callbacks;
 /// Installs host callbacks for iOS 18+ UIKit native zoom transitions.

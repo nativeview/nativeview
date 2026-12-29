@@ -60,6 +60,7 @@ using host::SceneTables;
 - (nullable NvAppleOverlayContainerView *)overlayContainerView { return _adapter.top_layer.overlay; }
 - (nv::host::TopLayerPolicy)topLayer { return _tree.top_layer(); }
 
+- (void)syncNativePopoverAppearance { _adapter.top_layer.sync_popover_appearance(); }
 - (void)setNativePopoverCallbacks:(nv::apple::NativePopoverCallbacks)callbacks {
   _adapter.top_layer.set_native_popover_callbacks(std::move(callbacks));
 }

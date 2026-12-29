@@ -233,7 +233,7 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
 #if TARGET_OS_OSX
     self.wantsLayer = YES;
 #else
-    if (@available(iOS 17.0, *)) {
+    if (@available(iOS 17.0, tvOS 17.0, visionOS 1.0, *)) {
       [self registerForTraitChanges:@[ [UITraitDisplayScale class] ]
                          withAction:@selector(_nvDisplayScaleDidChange)];
       [self registerForTraitChanges:@[ [UITraitPreferredContentSizeCategory class] ]
@@ -312,10 +312,25 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
   [self propagateBoundsToNvHost];
 }
 
+- (void)viewWillMoveToWindow:(NSWindow *)window {
+  [_nvHost _unbindWindowAppearance];
+  [super viewWillMoveToWindow:window];
+}
+
+- (void)viewWillMoveToSuperview:(NSView *)parent {
+  [_nvHost _unbindWindowAppearance];
+  [super viewWillMoveToSuperview:parent];
+}
+
+- (void)viewDidMoveToSuperview {
+  [super viewDidMoveToSuperview];
+  if (self.superview) [_nvHost _bindWindowAppearance];
+}
+
 - (void)viewDidMoveToWindow {
   [super viewDidMoveToWindow];
-  [_nvHost _bindWindowAppearance];
   if (self.window != nil) {
+    [_nvHost _bindWindowAppearance];
     const CGFloat scale = [self nvCurrentDisplayScale];
     if (self.layer != nil) self.layer.contentsScale = scale;
     [self propagateBoundsToNvHost];
@@ -337,12 +352,7 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 - (void)traitCollectionDidChange:(nullable UITraitCollection *)previousTraitCollection {
   [super traitCollectionDidChange:previousTraitCollection];
-  if (@available(iOS 17.0, *)) return;
-  UITraitCollection *traits = self.window.traitCollection;
-  if (traits && (previousTraitCollection.userInterfaceStyle != traits.userInterfaceStyle ||
-                 previousTraitCollection.accessibilityContrast != traits.accessibilityContrast)) {
-    [_nvHost syncWindowTraits:traits];
-  }
+  if (@available(iOS 17.0, tvOS 17.0, visionOS 1.0, *)) return;
   if (previousTraitCollection == nil) return;
   if (previousTraitCollection.displayScale != self.traitCollection.displayScale) [self _nvDisplayScaleDidChange];
   if (![previousTraitCollection.preferredContentSizeCategory
@@ -352,10 +362,21 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
 }
 #pragma clang diagnostic pop
 
+- (void)willMoveToSuperview:(UIView *)parent {
+  [_nvHost _unbindWindowAppearance];
+  [super willMoveToSuperview:parent];
+}
+
+- (void)didMoveToSuperview {
+  [super didMoveToSuperview];
+  if (self.superview) [_nvHost _bindWindowAppearance];
+}
+
 - (void)didMoveToWindow {
   [super didMoveToWindow];
-  [_nvHost _bindWindowAppearance];
-  if (self.window != nil) {
+  if (self.window == nil) [_nvHost _unbindWindowAppearance];
+  else {
+    [_nvHost _bindWindowAppearance];
     [self _nvDisplayScaleDidChange];
     [_nvHost settleFocusInWindow];
   }

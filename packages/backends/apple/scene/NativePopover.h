@@ -92,6 +92,7 @@ class NativePopoverManager {
   /// iOS, while its presenter was still transitioning in). Returns `true` while one still waits
   /// with a windowed root.
   bool present_pending();
+  void sync_appearance();
   /// Closes and removes every portal whose `node_id` is not in `active_ids`.
   void prune(std::span<const uint32_t> active_ids);
   /// Closes all active portals (`closingFromRust = YES`) and clears bounce state.

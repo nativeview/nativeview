@@ -170,6 +170,106 @@ void explicit_scheme() {
   [window close];
 }
 
+void natural_window_teardown() {
+  // Neither the window nor the embedder explicitly tears down the surface.
+  NSAppearance *original = NSApp.appearance;
+  for (int i = 0; i != 8; ++i) {
+    Traits traits;
+    __weak NSWindow *closed;
+    __weak NvAppleComponentHost *host;
+    __weak NSView *surface;
+    @autoreleasepool {
+      RCTNvMacComponentView *view = make_view();
+      traits.observe(view.nvHost);
+      host = view.nvHost;
+      surface = view;
+      @autoreleasepool {
+        NSWindow *window = make_window(NSAppearanceNameDarkAqua);
+        closed = window;
+        window.contentView = view;
+        if (i % 2) [window close];
+      }
+      CHECK(closed == nil);
+      const unsigned before = traits.changes;
+      NSApp.appearance = [NSAppearance appearanceNamed:i % 2 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+      CHECK(traits.changes == before);
+    }
+    CHECK(surface == nil && host == nil);
+  }
+  NSApp.appearance = original;
+}
+
+void embedded_appearance() {
+  NSWindow *window = make_window(NSAppearanceNameAqua);
+  NSView *sidebar = [[NSView alloc] initWithFrame:window.contentView.bounds];
+  NSView *other = [[NSView alloc] initWithFrame:window.contentView.bounds];
+  [window.contentView addSubview:other];
+  sidebar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  RCTNvMacComponentView *view = make_view();
+  Traits traits;
+  traits.observe(view.nvHost);
+  // An embedder may render its first frame before the parent joins a window.
+  [sidebar addSubview:view];
+  CHECK(traits.scheme == NV_COLOR_SCHEME_DARK);
+  [window.contentView addSubview:sidebar];
+  CHECK(traits.scheme == NV_COLOR_SCHEME_DARK);
+  view.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+  sidebar.appearance = nil;
+  CHECK(traits.scheme == NV_COLOR_SCHEME_LIGHT);
+  sidebar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  CHECK(traits.scheme == NV_COLOR_SCHEME_DARK);
+  [other addSubview:view];
+  CHECK(traits.scheme == NV_COLOR_SCHEME_LIGHT);
+  const unsigned before = traits.changes;
+  sidebar.appearance = nil;
+  CHECK(traits.changes == before);
+  [view teardownNvSession];
+  [window close];
+}
+
+void open_popover_appearance() {
+  NSWindow *window = make_window(NSAppearanceNameAqua);
+  [window setFrameOrigin:NSMakePoint(-10000, -10000)];
+  RCTNvMacComponentView *view = make_view();
+  window.contentView = view;
+  [window orderFront:nil];
+  nv::host::Nv02Writer w;
+  for (uint32_t node : {1u, 2u, 3u}) w.create(node);
+  w.set_children(1u, std::array{2u});
+  w.set_children(2u, std::array{3u});
+  CHECK(w.set(3u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, nv::host::length_points(160)));
+  CHECK(w.set(3u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, nv::host::length_points(80)));
+  CHECK(w.set(3u, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_OPTIONS, NV_OVERLAY_FLAGS_OPEN));
+  CHECK(w.set(3u, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_LAYER, NV_OVERLAY_LAYER_POPOVER));
+  CHECK(w.set(3u, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_PRESENTATION, NV_OVERLAY_PRESENTATION_NATIVE));
+  auto publish = [&](uint32_t rev, uint32_t hint) {
+    CHECK(w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_COLOR_SCHEME, hint));
+    const auto frame = w.finish(rev);
+    CHECK([view.nvHost submitNv02Frame:[NSData dataWithBytes:frame.data() length:frame.size()]]);
+  };
+  publish(1, NV_COLOR_SCHEME_HINT_AUTO);
+  NSView *content = [view nativeViewForNodeId:3u];
+  CHECK(content != nil);
+  if (content && run_loop_until([&] { return content.window && content.window != window; })) {
+    NSWindow *portal = content.window;
+    CHECK(![NvAppleComponentHost isDarkAppearance:content.effectiveAppearance]);
+    window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    CHECK([NvAppleComponentHost isDarkAppearance:content.effectiveAppearance]);
+    publish(2, NV_COLOR_SCHEME_HINT_LIGHT);
+    CHECK(![NvAppleComponentHost isDarkAppearance:content.effectiveAppearance]);
+    window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    publish(3, NV_COLOR_SCHEME_HINT_DARK);
+    CHECK([NvAppleComponentHost isDarkAppearance:content.effectiveAppearance]);
+    publish(4, NV_COLOR_SCHEME_HINT_AUTO);
+    CHECK(![NvAppleComponentHost isDarkAppearance:content.effectiveAppearance]);
+    CHECK(content.window == portal && portal.visible);
+  } else {
+    CHECK(false && "native popover did not open");
+  }
+  [view teardownNvSession];
+  [window close];
+}
+
 void teardown() {
   NSWindow *window = make_window(NSAppearanceNameAqua);
   __weak NvAppleComponentHost *weakHost;
@@ -200,6 +300,9 @@ int main() {
     live_window_changes();
     inherited_appearance();
     explicit_scheme();
+    embedded_appearance();
+    open_popover_appearance();
+    natural_window_teardown();
     teardown();
   }
   std::printf("macos_appearance_test: %d failure(s)\n", g_failures);
