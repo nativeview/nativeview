@@ -63,7 +63,7 @@ pub(crate) use ssr::effective_tab_index;
 pub(crate) use ssr::write_plugin_and_core_ssr_attrs;
 pub use overlay::{DomOverlayCommitCtx, DomOverlayLayer};
 pub(crate) use overlay::OverlaySlot;
-pub use caps::WebTableCaps;
+pub use caps::{has_registered_backdrop_probes, node_has_backdrop_filter, WebTableCaps};
 pub use registry::{WebTableRegistry, WebTableSystem, DECORATION_ATTR};
 pub use crate::sanitize::{is_safe_custom_tag, is_safe_web_attr, is_safe_web_url};
 
@@ -117,6 +117,8 @@ pub struct WebStoreRenderer {
     connected_visited: nativeview_abi::hash::HashSet<NodeId>,
     #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
     pub(crate) deferred_controls: nativeview_abi::hash::HashSet<NodeId>,
+    #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
+    pub(crate) hydrating_nodes: nativeview_abi::hash::HashSet<NodeId>,
     /// What the live DOM sync last wrote onto each owned element ([INV:web-no-dom-readback]).
     #[cfg(target_arch = "wasm32")]
     pub(crate) dom_shadow: shadow::DomShadow,
@@ -368,6 +370,8 @@ impl WebStoreRenderer {
             live_element,
             #[cfg(target_arch = "wasm32")]
             dom_shadow: &mut self.dom_shadow,
+            #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
+            hydrating_nodes: &self.hydrating_nodes,
             is_retagged,
             hydration_deferred,
             #[cfg(not(target_arch = "wasm32"))]
@@ -629,6 +633,10 @@ impl StoreBackend for WebStoreRenderer {
         self.connected_stack.clear();
         #[cfg(any(target_arch = "wasm32", test))]
         self.connected_visited.clear();
+        #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+        self.deferred_controls.clear();
+        #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
+        self.hydrating_nodes.clear();
         self.events.clear();
     }
 }

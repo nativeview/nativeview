@@ -230,6 +230,11 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Systems overriding this MUST include [`WebTableCaps::OWN_TABINDEX`] in [`Self::capabilities`].
     fn owns_tabindex(&self, _store: &NodeStore, _node: NodeId) -> bool { false }
 
+    /// Optional pure predicate reporting whether a node carrying this plugin's table paints a
+    /// CSS `backdrop-filter` surface (so ancestor opacity fades route onto the surface instead
+    /// of establishing a Backdrop Root on the ancestor).
+    fn backdrop_filter_probe(&self) -> Option<fn(&NodeStore, NodeId) -> bool> { None }
+
     /// Native DOM events bridged into the NV event queue as `Custom` events.
     #[cfg(target_arch = "wasm32")]
     fn native_event_bridges(&self) -> &'static [crate::native_events::NativeEventBridge] { &[] }
@@ -314,6 +319,9 @@ impl WebTableRegistry {
         }
         if caps.contains(WebTableCaps::STYLE) || caps.contains(WebTableCaps::STRUCTURAL_CSS) {
             nativeview_tables::usage::STYLE_PROVIDER_SYSTEM.mark();
+        }
+        if let Some(probe) = system.backdrop_filter_probe() {
+            super::caps::register_backdrop_probe(slot, probe);
         }
         let owns_children = system.owns_children();
         let tracked_events = system.tracked_events_word().is_some();

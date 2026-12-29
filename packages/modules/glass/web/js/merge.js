@@ -237,6 +237,7 @@ function newGroup(root, key, groups) {
   const layer = document.createElement('div');
   layers.add(layer);
   layer.setAttribute('data-nv-decoration', '');
+  layer.setAttribute('data-nv-glass-layer', '');
   layer.setAttribute('aria-hidden', 'true');
   layer.style.cssText = 'position:absolute;z-index:-1;pointer-events:none;mask-size:100% 100%;mask-repeat:no-repeat;';
   const rim = document.createElement('div');

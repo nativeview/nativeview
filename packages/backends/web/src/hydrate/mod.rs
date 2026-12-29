@@ -415,6 +415,10 @@ impl WebBackend {
                 self.renderer.dom_shadow.clear_ssr_attrs();
             }
         }
+        #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
+        if pass.is_some() {
+            self.renderer.hydrating_nodes.clear();
+        }
     }
 
     /// Seeds additional SSR structural class hashes (comma-separated, e.g. from a late mid-stream

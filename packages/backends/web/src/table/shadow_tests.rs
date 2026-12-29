@@ -355,13 +355,17 @@ fn thirty_second_aria_attribute_mask_does_not_overflow_or_panic() {
 }
 
 #[test]
-fn hydration_identity_survives_plugin_attribute_consumption_until_commit_end() {
+fn hydration_identity_survives_plugin_attribute_and_inner_claim_until_commit_end() {
     let mut s = shadow();
-    s.adopted_seeded(A, s.tag_key(None, "DIV"), None);
+    s.adopted_seeded(A, s.tag_key(None, "DIV"), Some(0x1234));
     assert!(s.is_hydrating(A));
     assert!(!s.is_hydrating(A_NEXT_GEN));
     s.seed_adopted_attr(A, "title", "sample", false);
     assert!(s.take_matching_ssr_attr(A, "title", "sample"));
+    assert!(s.is_hydrating(A));
+    // Claiming SSR inner HTML clears `ssr_attrs`/`ssr_inner` but MUST preserve `is_hydrating(A)`
+    // so subsequent plugins in the same hydration commit still skip entry animations.
+    s.claim_ssr_inner(A);
     assert!(s.is_hydrating(A));
     s.clear_ssr_attrs();
     assert!(!s.is_hydrating(A));

@@ -161,7 +161,7 @@ pub(crate) fn write_text_overflow_css(overflow: TextOverflow, token: &str, out: 
 
 /// Emits `font-family:<list>;` (or `font-family:initial;` when empty), rejecting unsafe CSS.
 #[inline]
-pub(crate) fn write_font_family_css(raw: &str, out: &mut String) {
+pub fn write_font_family_css(raw: &str, out: &mut String) {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         out.push_str("font-family:initial;");

@@ -189,11 +189,11 @@ mod tests {
         let nums: Vec<f32> = d
             .split_whitespace()
             .filter(|t| *t != "Z")
-            .map(|t| t.trim_start_matches(|c: char| matches!(c, 'M' | 'L' | 'C')))
+            .map(|t| t.trim_start_matches(['M', 'L', 'C']))
             .map(|n| n.parse::<f32>().expect("number"))
             .collect();
         let (mut x0, mut x1, mut y0, mut y1) = (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY);
-        for c in nums.chunks_exact(2) {
+        for c in nums.as_chunks::<2>().0 {
             x0 = x0.min(c[0]);
             x1 = x1.max(c[0]);
             y0 = y0.min(c[1]);

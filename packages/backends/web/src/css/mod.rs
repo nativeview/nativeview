@@ -41,9 +41,11 @@ pub use paint::{
     write_interaction_css, write_transform_css,
 };
 pub use text::{
-    write_font_settings, write_font_style_css, write_text_decoration_css,
-    write_text_decoration_style_css, write_text_wrap_css, write_user_select_css, FontSettingCss,
+    write_font_family_css, write_font_settings, write_font_style_css, write_text_decoration_css,
+    write_text_decoration_style_css, write_text_transform_css, write_text_wrap_css,
+    write_user_select_css, FontSettingCss,
 };
+pub use tokens::write_semantic_color_var;
 
 pub use values::{
     write_background_decl, write_box_shadows, write_calc_expr, write_calc_px, write_grid_tracks,

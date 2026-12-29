@@ -156,6 +156,7 @@ impl WebBackend {
         let dom = self.native_dom.as_mut()?;
         for (node, idx) in pairing.adopted {
             if let Some(el) = tree.arena.get(idx) {
+                self.renderer.hydrating_nodes.insert(node);
                 dom.nodes.insert(
                     node,
                     NativeDomNode {

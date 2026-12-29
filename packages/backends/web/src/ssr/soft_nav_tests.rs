@@ -16,14 +16,17 @@ fn soft_nav_policy_defaults_on_for_static_and_islands_only_off_for_full() {
 
 #[test]
 fn scripts_and_css_have_no_breakouts_or_vendor_prefixes_and_honor_nonce() {
+    let contains_ascii_ci = |haystack: &str, needle: &str| {
+        haystack.as_bytes().windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
+    };
     for payload in [SOFT_NAV_SCRIPT_FN, READER_ENHANCE_SCRIPT_FN, NV_READER_ENHANCE_CSS] {
         assert!(!payload.is_empty());
         assert!(
-            !payload.to_ascii_lowercase().contains("</script"),
+            !contains_ascii_ci(payload, "</script"),
             "must not contain </script breakout"
         );
         assert!(
-            !payload.to_ascii_lowercase().contains("</style"),
+            !contains_ascii_ci(payload, "</style"),
             "must not contain </style breakout"
         );
         assert!(

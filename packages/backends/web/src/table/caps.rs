@@ -1,9 +1,54 @@
 //! [`WebTableCaps`]: the hooks a [`WebTableSystem`] implements.
 
 use std::ops::BitOr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+use nativeview_store::{NodeId, NodeStore, TableSlot};
+use nativeview_tables::tables::Visual;
 
 #[cfg(doc)]
 use super::{WebSystemCommitCtx, WebTableRegistry, WebTableSystem};
+
+pub(crate) type BackdropProbeFn = fn(&NodeStore, NodeId) -> bool;
+static BACKDROP_PROBE_LO: AtomicU64 = AtomicU64::new(0);
+static BACKDROP_PROBE_HI: AtomicU64 = AtomicU64::new(0);
+static BACKDROP_PROBES: Mutex<Vec<(TableSlot, BackdropProbeFn)>> = Mutex::new(Vec::new());
+
+pub(crate) fn register_backdrop_probe(slot: TableSlot, probe: BackdropProbeFn) {
+    let mut probes = BACKDROP_PROBES.lock().unwrap_or_else(|e| e.into_inner());
+    match probes.iter_mut().find(|(s, _)| *s == slot) {
+        Some(entry) => entry.1 = probe,
+        None => probes.push((slot, probe)),
+    }
+    let bit = slot.bit();
+    BACKDROP_PROBE_LO.fetch_or(bit as u64, Ordering::Release);
+    BACKDROP_PROBE_HI.fetch_or((bit >> 64) as u64, Ordering::Release);
+}
+
+/// Returns `true` when any [`WebTableSystem`] has registered a backdrop-filter probe.
+#[inline]
+pub fn has_registered_backdrop_probes() -> bool {
+    (BACKDROP_PROBE_LO.load(Ordering::Acquire) | BACKDROP_PROBE_HI.load(Ordering::Acquire)) != 0
+}
+
+/// Returns `true` when `node` paints a CSS `backdrop-filter` via core `Visual::backdrop_filter`
+/// or any registered [`WebTableSystem::backdrop_filter_probe`] plugin (zero locks on fast path).
+pub fn node_has_backdrop_filter(store: &NodeStore, node: NodeId) -> bool {
+    if nativeview_tables::usage::filter_used()
+        && store.try_row::<Visual>(node).is_some_and(|v| !v.backdrop_filter().is_none())
+    {
+        return true;
+    }
+    let mask = u128::from(BACKDROP_PROBE_LO.load(Ordering::Acquire))
+        | (u128::from(BACKDROP_PROBE_HI.load(Ordering::Acquire)) << 64);
+    let active = store.node_tables(node).raw() & mask;
+    if active == 0 {
+        return false;
+    }
+    let probes = BACKDROP_PROBES.lock().unwrap_or_else(|e| e.into_inner());
+    probes.iter().any(|&(slot, probe)| (active & slot.bit()) != 0 && probe(store, node))
+}
 
 /// Capability flags declared by a [`WebTableSystem`] so [`WebTableRegistry`] precomputes `u128`
 /// dispatch masks and skips hooks a plugin does not implement.

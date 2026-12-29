@@ -187,6 +187,9 @@ pub(crate) struct DomShadow {
     /// the first hydrated commit so plugins skip redundant `setAttribute` writes).
     #[cfg(any(feature = "hydrate", test))]
     ssr_attrs: HashMap<NodeId, Vec<(String, u64)>>,
+    /// Adopted SSR nodes still in their first hydration commit (separate from `ssr_attrs`).
+    #[cfg(any(feature = "hydrate", test))]
+    hydrating_nodes: std::collections::HashSet<NodeId>,
     /// The class list last written onto custom elements (their own code adds tokens of its own,
     /// so the core applies token diffs there instead of replacing the attribute).
     class_text: HashMap<NodeId, String>,
@@ -290,7 +293,7 @@ impl DomShadow {
         self.created(id, tag);
         self.row(id).text = text;
         #[cfg(any(feature = "hydrate", test))]
-        self.ssr_attrs.remove(&id);
+        { self.ssr_attrs.remove(&id); self.hydrating_nodes.remove(&id); }
     }
 
     /// `id` adopted an SSR element (`tag`): values are unknown; `ssr_inner_hash` marks plugin
@@ -308,16 +311,13 @@ impl DomShadow {
         };
     }
 
-    /// `id` adopted an SSR element (`tag`) whose live attributes are seeded via
-    /// [`Self::seed_adopted_attr`] immediately after: core and ARIA attributes start `ABSENT`
-    /// (only attributes actually present on the SSR element are seeded), avoiding redundant
-    /// `setAttribute` / `removeAttribute` mutations on the first hydrated commit. Own text stays
-    /// `UNKNOWN` so `canonicalize_own_text` still binds the adopted text node once.
+    /// `id` adopted an SSR element (`tag`) whose live attributes are seeded immediately after;
+    /// own text stays `UNKNOWN` so `canonicalize_own_text` still binds the adopted text node once.
     #[cfg(any(all(target_arch = "wasm32", feature = "hydrate"), test))]
     pub(crate) fn adopted_seeded(&mut self, id: NodeId, tag: TagKey, ssr_inner_hash: Option<u64>) {
         self.created(id, tag);
         self.row(id).text = UNKNOWN;
-        // Presence of the key also identifies adopted nodes with no plugin attributes.
+        self.hydrating_nodes.insert(id);
         self.ssr_attrs.insert(id, Vec::new());
         match ssr_inner_hash {
             Some(h) => self.ssr_inner.insert(id, h),
@@ -326,9 +326,6 @@ impl DomShadow {
     }
 
     /// Seeds one attribute read from an adopted SSR element during `pair_pending_hydration`.
-    /// Core and ARIA attributes populate `DomShadow` directly; all non-internal, non-`class`,
-    /// non-`open` attributes are also recorded in `ssr_attrs` so plugin `set_attr` calls skip
-    /// no-op DOM writes on the first hydrated commit.
     #[cfg(any(all(target_arch = "wasm32", feature = "hydrate"), test))]
     pub(crate) fn seed_adopted_attr(&mut self, id: NodeId, name: &str, value: &str, skip_class: bool) {
         if name.eq_ignore_ascii_case("data-nv-id")
@@ -391,13 +388,14 @@ impl DomShadow {
 
     #[cfg(any(all(target_arch = "wasm32", feature = "hydrate"), test))]
     pub(crate) fn is_hydrating(&self, node: NodeId) -> bool {
-        self.ssr_attrs.contains_key(&node)
+        self.hydrating_nodes.contains(&node)
     }
 
-    /// Frees all remaining adopted SSR attribute records once the first hydrated commit finishes.
+    /// Frees all remaining adopted SSR records once the first hydrated commit finishes.
     #[cfg(any(all(target_arch = "wasm32", feature = "hydrate"), test))]
     pub(crate) fn clear_ssr_attrs(&mut self) {
         self.ssr_attrs.clear();
+        self.hydrating_nodes.clear();
     }
 
     /// Owned tokens on a custom element. An unknown baseline needs a first write.
@@ -421,7 +419,7 @@ impl DomShadow {
         }
         self.ssr_inner.remove(&id);
         #[cfg(any(feature = "hydrate", test))]
-        self.ssr_attrs.remove(&id);
+        { self.ssr_attrs.remove(&id); self.hydrating_nodes.remove(&id); }
     }
 
     /// Sets every ARIA key of `id` to `key` (allocating keys only for unknown state).
@@ -628,6 +626,7 @@ impl DomShadow {
     }
 
     /// A plugin claimed (wrote or cleared) `id`'s inner HTML; the SSR hash attribute is gone.
+    /// `hydrating_nodes` stays set until `clear_ssr_attrs()` so sibling plugins still see `is_hydrating(id)`.
     pub(crate) fn claim_ssr_inner(&mut self, id: NodeId) {
         self.ssr_inner.remove(&id);
         #[cfg(any(feature = "hydrate", test))]

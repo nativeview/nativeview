@@ -180,7 +180,7 @@ pub(crate) fn push_favicon_link_tag(favicon: Option<&str>, out: &mut String) -> 
     };
     out.push_str("<link rel=\"icon\"");
     if let Some(mime) =
-        nativeview_codec::media_type::for_url(&href).filter(|m| m.starts_with("image/"))
+        nativeview_codec::media_type::for_url(href).filter(|m| m.starts_with("image/"))
     {
         out.push_str(" type=\"");
         out.push_str(mime);

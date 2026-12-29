@@ -169,7 +169,7 @@ fn push_css_string_body(raw: &str, out: &mut String) {
 /// Writes `var(--nv-<role>)` (or `color-mix(in srgb,var(--nv-<role>) <pct>%,transparent)` when an
 /// alpha multiplier is encoded) into `out`. Returns `false` when `slot` is unbound.
 #[inline]
-pub(crate) fn write_semantic_color_var(slot: SemanticColorSlot, out: &mut String) -> bool {
+pub fn write_semantic_color_var(slot: SemanticColorSlot, out: &mut String) -> bool {
     let Some(idx) = slot.role_index() else {
         return false;
     };

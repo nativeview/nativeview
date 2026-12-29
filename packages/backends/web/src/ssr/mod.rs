@@ -473,6 +473,7 @@ impl WebBackend {
 
     /// Emits `id`'s element subtree. With `stream`, every `data-nv-stream-slot` root is wrapped in
     /// `<slot name="nv-slot-{id}">` after Declarative Shadow DOM placement validation.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn emit_ssr_node<'s>(
         &self,
         store: &'s NodeStore,

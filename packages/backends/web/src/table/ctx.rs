@@ -148,6 +148,8 @@ pub struct WebSystemCommitCtx<'a> {
     /// The core sync's record of `live_element`; plugin writes invalidate what they overwrite.
     #[cfg(target_arch = "wasm32")]
     pub(crate) dom_shadow: &'a mut super::shadow::DomShadow,
+    #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
+    pub(crate) hydrating_nodes: &'a nativeview_abi::hash::HashSet<NodeId>,
     pub(crate) is_retagged: bool,
     pub(crate) hydration_deferred: bool,
     #[cfg(not(target_arch = "wasm32"))]
@@ -178,7 +180,12 @@ impl<'a> WebSystemCommitCtx<'a> {
     pub fn is_hydrating(&self, _node: NodeId) -> bool {
         #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
         { !self.is_retagged && self.dom_shadow.is_hydrating(_node) }
-        #[cfg(not(all(target_arch = "wasm32", feature = "hydrate")))]
+        #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
+        { !self.is_retagged && self.hydrating_nodes.contains(&_node) }
+        #[cfg(not(any(
+            all(target_arch = "wasm32", feature = "hydrate"),
+            all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr")
+        )))]
         { false }
     }
 
