@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 6E — Web-Shell E2E & Overlay Observer Fixes, `soft_nav.js` Race Hardening & Android Views TextInput Polish
+
+- **Web `soft_nav.js` race & script-tracking hardening (`packages/backends/web/js/soft_nav.js`)**: replaced per-nav script sets with persistent `ran` tracking across reuse stubs, evicted aborted fetches from `cache` on `"abort"` and rejected aborted hits, bumped `navSeq`/aborted `activeAc`/restored `histIdx` on `popstate` same-page reversals, normalized MIME parameters + `importmap`/`nomodule`/relative `src` resolution in `needsLoad`, scoped persistent regions to `[data-nv-persist]:not(script)`, restored bfcache `pageshow` scroll ownership, and guarded malformed hash decoding (`20/20` Chrome `soft_nav.test.mjs`, `5/5` Rust `soft_nav`, 2-pass `# READY`).
+- **Overlay `ResizeObserver` gating & Web-shell E2E green (`packages/framework/ui`, `hosts/web-shell/e2e`)**: gated `Dialog`, `Popover`, and `DropdownMenu` `use_node_rect_when` on open/mounted motion state (`motion` hoisted in `DropdownMenu` so `trigger_rect` stays latched through exit animations and rapid reopens, `dropdown_tests.rs`), eliminated `ResizeObserver loop` warnings on `DataGrid` scroll, and fixed all 6 Chrome CDP `web-shell` suites (`overlays`, `native-controls`, `container-queries`, `virtualization`, `layout-observer`, `data-grid-scroll` — 0 console errors).
+- **Android Views light-theme placeholder contrast & compact input centering (`packages/modules/text-input/android`, `packages/backends/android`)**: fixed light-theme placeholder contrast with cycle-guarded ancestor surface resolution (`NvPlaceholderContrast.java`), cached authored pixel insets + `effMulti` on `NodeState` with zero-alloc `applyClampedPadding` on both row updates and layout-only height changes (`OnLayoutChangeListener`), and synchronized Android surface/component updates (`52/52` Android text-input tests, `NvSceneRendererTest` & `SurfaceFocusAndSystemTest` passing, 2-pass `# READY`).
+
+---
+
 ## Wave 7H — `rustc_codegen_js` Word-Storage Erasure Diagnostics & `--jitless` Size/Startup Optimization
 
 - **JS bundle size & `--jitless` startup cuts (`packages/tools/rustc-codegen-js`)**: added cycle-safe lazy heavy-binding emission (`prune_cyclic_candidates`), `Uint8Array` static/UTF-8 buffers with promoted linear visibility (`__rt._isBuf` across `linCopy`/`fromHandle`/`read_u64`/`lin_array_view`, `!ArrayBuffer.isView` in `unscale`, `Array.isArray` guards in `heap.js`, zero-copy `subarray` in `text.js`), IIFE-scoped float bit-cast `DataView` with `u64_f64(undefined) -> 0n`, `BinOp::Nullish` (`?? 0n`) with `&&`/`||` parenthesization, and single-eval `$b128` 128-bit stores.

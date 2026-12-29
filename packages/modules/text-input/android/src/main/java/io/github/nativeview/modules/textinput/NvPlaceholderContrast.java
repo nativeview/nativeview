@@ -81,7 +81,8 @@ final class NvPlaceholderContrast {
         if (tables.visual == null) return fallback;
         double outR = 0.0, outG = 0.0, outB = 0.0, remain = 1.0;
         int cur = nodeIndex;
-        for (int depth = 0; depth < 16 && cur > 0 && remain > 1e-3; depth++) {
+        final int maxDepth = Math.min(64, Math.max(16, scene.nodeCapacity()));
+        for (int depth = 0; depth < maxDepth && cur > 0 && remain > 1e-3; depth++) {
             final int vr = scene.rowOf(tables.visual, cur);
             if (vr >= 0) {
                 final int argb = nodeBackgroundArgb(tables, host, vr);
@@ -94,16 +95,15 @@ final class NvPlaceholderContrast {
                     remain *= (1.0 - af);
                 }
             }
-            cur = SceneSemantics.boxParentIndex(scene, cur);
+            final int next = SceneSemantics.boxParentIndex(scene, cur);
+            if (next == cur) break; else cur = next;
         }
         if (remain > 1e-3) {
             outR += remain * (((fallback >>> 16) & 0xFF) / 255.0);
             outG += remain * (((fallback >>> 8) & 0xFF) / 255.0);
             outB += remain * ((fallback & 0xFF) / 255.0);
         }
-        final int r = Math.max(0, Math.min(255, (int) Math.round(outR * 255.0)));
-        final int g = Math.max(0, Math.min(255, (int) Math.round(outG * 255.0)));
-        final int b = Math.max(0, Math.min(255, (int) Math.round(outB * 255.0)));
+        final int r = Math.max(0, Math.min(255, (int) Math.round(outR * 255.0))), g = Math.max(0, Math.min(255, (int) Math.round(outG * 255.0))), b = Math.max(0, Math.min(255, (int) Math.round(outB * 255.0)));
         return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
 

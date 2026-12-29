@@ -68,6 +68,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     private boolean reconciling;
     private long lastFrameId;
     private int lastEpoch;
+    private int lastColorScheme = NvRuntimeAbi.COLOR_SCHEME_NONE;
 
     public NvSceneRenderer(Context context, FrameLayout root, float density) {
         this(context, root, density, new NvAndroidComponentRegistry());
@@ -226,6 +227,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             zoomTransition.sync(s, tables.sharedTransition, this::viewOf, density);
             lastFrameId = s.frameId();
             lastEpoch = s.sceneEpoch();
+            lastColorScheme = s.facts().colorScheme();
         } finally {
             scrollSync.clearPendingFrameQueues();
             components.notifyReconcile(false);
@@ -274,7 +276,9 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             relink(s, i);
         }
         if (prealloc.isClosed()) return;
-        if (components.hasActiveComponents()) NvComponentSync.syncDirtyTableComponents(this, s, surface);
+        if (components.hasActiveComponents()) {
+            NvComponentSync.syncDirtyTableComponents(this, s, surface, s.facts().colorScheme() != lastColorScheme);
+        }
         if (prealloc.isClosed()) return;
         components.preparePaintBatches(s, surface, density, false, invalidateNode);
         for (int k = 0; k < relinkCount; k++) reconcileChildren(s, relink[k]);

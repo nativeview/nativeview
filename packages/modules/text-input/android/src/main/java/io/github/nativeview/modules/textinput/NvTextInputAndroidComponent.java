@@ -65,7 +65,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             FrameHost host,
             float density) {
         final NvEditText edit = new NvEditText(context);
-        edit.setIncludeFontPadding(false);
+        edit.setIncludeFontPadding(false); edit.setMinHeight(0); edit.setMinimumHeight(0);
         edit.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         final NodeState state = new NodeState(edit, host);
         states.put(nodeId, state);
@@ -113,6 +113,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         });
         edit.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or_, ob) -> {
             if (states.get(nodeId) != state) return;
+            if ((b - t) != (ob - ot)) applyClampedPadding(edit, state, b - t);
             if (state.selectionRect.hasPendingQuery(state.rectQueryGen)) {
                 emitSelectionRect(nodeId, state, state.rectQueryStart, state.rectQueryEnd, state.rectQueryGen);
             }
@@ -212,12 +213,8 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         }
         st.listeners = nextListeners;
         st.density = density;
-        final int qStart = table.u32(row, TextInput.RECT_QUERY_START);
-        final int qEnd = table.u32(row, TextInput.RECT_QUERY_END);
-        final int qGen = table.u32(row, TextInput.RECT_QUERY_GEN);
-        st.rectQueryStart = qStart;
-        st.rectQueryEnd = qEnd;
-        st.rectQueryGen = qGen;
+        final int qStart = table.u32(row, TextInput.RECT_QUERY_START), qEnd = table.u32(row, TextInput.RECT_QUERY_END), qGen = table.u32(row, TextInput.RECT_QUERY_GEN);
+        st.rectQueryStart = qStart; st.rectQueryEnd = qEnd; st.rectQueryGen = qGen;
         final boolean runQuery = st.selectionRect.hasPendingQuery(qGen);
         final boolean runLive = (nextListeners & TextInput.Listeners.SELECTION_RECT) != 0 && edit.hasFocus();
         if (runQuery || runLive) {
@@ -253,10 +250,11 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             st.maxLength = maxLen;
         }
 
+        final boolean effMulti = NvTextInputHints.effectiveMultiline(multiline, secure, kind);
         final SceneSemantics.TextStyle resolvedStyle = textStyle.resolve(scene, tables, nodeIndex);
         NvSceneRenderer.applyTextStyle(edit, resolvedStyle, scene.facts().layoutDirectionAt(nodeIndex));
         // Single-line centers text/hint/caret vertically (matching Compose/iOS/web); multiline stays top-aligned.
-        edit.setGravity((NvTextInputHints.effectiveMultiline(multiline, secure, kind) ? Gravity.TOP : Gravity.CENTER_VERTICAL)
+        edit.setGravity((effMulti ? Gravity.TOP : Gravity.CENTER_VERTICAL)
                 | (edit.getGravity() & Gravity.HORIZONTAL_GRAVITY_MASK));
         // Derive WCAG AA (>= 4.5:1) muted placeholder tint against the effective background when
         // PLACEHOLDER_COLOR is absent so theme toggles and mid-gray text stay legible.
@@ -265,19 +263,16 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
                 ? Rgba.toArgb(table.u32(row, TextInput.PLACEHOLDER_COLOR))
                 : NvPlaceholderContrast.resolve(scene, tables, host, nodeIndex, textArgb);
         if (!st.hintColorSet || st.hintColorArgb != hintArgb) {
-            edit.setHintTextColor(hintArgb);
-            st.hintColorArgb = hintArgb;
-            st.hintColorSet = true;
+            edit.setHintTextColor(hintArgb); st.hintColorArgb = hintArgb; st.hintColorSet = true;
         }
         // The text sits in the node's content box (border + app padding, e.g. room for a leading
-        // search icon), not at the platform background's default inset.
+        // search icon); on compact single-line fields, cap vertical padding so TextView never clips
+        // glyphs or defeats Gravity.CENTER_VERTICAL (re-evaluated on layout-only resizes too).
         SceneSemantics.contentInsets(scene, tables, nodeIndex, insets);
-        final int padL = Math.round(insets[0] * density), padT = Math.round(insets[1] * density);
-        final int padR = Math.round(insets[2] * density), padB = Math.round(insets[3] * density);
-        if (edit.getPaddingLeft() != padL || edit.getPaddingTop() != padT
-                || edit.getPaddingRight() != padR || edit.getPaddingBottom() != padB) {
-            edit.setPadding(padL, padT, padR, padB);
-        }
+        st.effMulti = effMulti;
+        st.padL = Math.round(insets[0] * density); st.padT = Math.round(insets[1] * density);
+        st.padR = Math.round(insets[2] * density); st.padB = Math.round(insets[3] * density);
+        applyClampedPadding(edit, st, Math.round(Math.max(0f, SceneSemantics.finite(scene.height(nodeIndex), 0f)) * density));
 
         final String value = scene.text(table, row, TextInput.VALUE);
         final int valueGen = table.u32(row, TextInput.VALUE_GEN);
@@ -290,9 +285,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             recordWidgetSelection(st);
         }
 
-        final int selectionStart = table.u32(row, TextInput.SELECTION_START);
-        final int selectionEnd = table.u32(row, TextInput.SELECTION_END);
-        final int selectionGen = table.u32(row, TextInput.SELECTION_GEN);
+        final int selectionStart = table.u32(row, TextInput.SELECTION_START), selectionEnd = table.u32(row, TextInput.SELECTION_END), selectionGen = table.u32(row, TextInput.SELECTION_GEN);
         if (composing || st.awaitingVerdict) {
             // A synchronous edit verdict is still being dispatched: the displayed text is the user's
             // pre-verdict edit, so the requested selection is clamped against the final text in
@@ -311,19 +304,27 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         final int spansResId = effectiveSecure ? 0 : table.u32(row, TextInput.SPANS);
         final int convResId = effectiveSecure ? 0 : table.u32(row, TextInput.CONVERSATION_CONTEXT);
         if (st.effectiveSecure != effectiveSecure) {
-            st.effectiveSecure = effectiveSecure;
-            st.spansDirty = true;
-            st.conversationContextDirty = true;
+            st.effectiveSecure = effectiveSecure; st.spansDirty = true; st.conversationContextDirty = true;
         }
-        if (spansResId != st.spansResId || (spansResId != 0 && (full || scene.isResourceDirty(spansResId)))) {
-            st.spansDirty = true;
-        }
-        if (convResId != st.conversationContextResId
-                || (convResId != 0 && (full || scene.isResourceDirty(convResId)))) {
-            st.conversationContextDirty = true;
-        }
+        if (spansResId != st.spansResId || (spansResId != 0 && (full || scene.isResourceDirty(spansResId)))) st.spansDirty = true;
+        if (convResId != st.conversationContextResId || (convResId != 0 && (full || scene.isResourceDirty(convResId)))) st.conversationContextDirty = true;
         syncSpans(st, spansResId, host);
         syncConversationContext(st, convResId, host);
+    }
+
+    private static void applyClampedPadding(NvEditText edit, NodeState st, int nodeH) {
+        int padT = st.padT, padB = st.padB;
+        if (!st.effMulti && padT + padB > 0 && nodeH > 0) {
+            final int lineH = Math.max(1, edit.getPaint().getFontMetricsInt(null));
+            if (padT + padB + lineH > nodeH) {
+                final int maxV = Math.max(0, nodeH - lineH), sum = padT + padB;
+                padT = (int) ((long) padT * maxV / sum); padB = maxV - padT;
+            }
+        }
+        if (edit.getPaddingLeft() != st.padL || edit.getPaddingTop() != padT
+                || edit.getPaddingRight() != st.padR || edit.getPaddingBottom() != padB) {
+            edit.setPadding(st.padL, padT, st.padR, padB);
+        }
     }
 
     /** Returns the latest decoded {@link NvConversationContext} for {@code nodeId} (or {@code null} when absent/secure). */
@@ -334,14 +335,11 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
 
     private void syncConversationContext(NodeState st, int convResId, FrameHost host) {
         if (st.effectiveSecure || convResId == 0) {
-            st.conversationContextResId = 0;
-            st.conversationContext = null;
-            st.conversationContextDirty = false;
+            st.conversationContextResId = 0; st.conversationContext = null; st.conversationContextDirty = false;
             return;
         }
         if (st.conversationContextDirty || st.conversationContextResId != convResId) {
-            st.conversationContextResId = convResId;
-            st.conversationContext = decodeConversationContextResource(host, convResId);
+            st.conversationContextResId = convResId; st.conversationContext = decodeConversationContextResource(host, convResId);
             st.conversationContextDirty = false;
         }
     }
@@ -355,16 +353,12 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
 
     private void syncSpans(NodeState st, int spansResId, FrameHost host) {
         if (st.effectiveSecure || spansResId == 0) {
-            st.spansResId = 0;
-            st.spans = null;
-            st.spansDirty = false;
+            st.spansResId = 0; st.spans = null; st.spansDirty = false;
             quietly(() -> st.spanApplier.apply(st.edit.getText(), null, 0, st.edit.editGeneration()));
             return;
         }
         if (st.spansDirty || st.spansResId != spansResId) {
-            st.spansResId = spansResId;
-            st.spans = decodeSpansResource(host, spansResId);
-            st.spansDirty = false;
+            st.spansResId = spansResId; st.spans = decodeSpansResource(host, spansResId); st.spansDirty = false;
         }
         quietly(() -> st.spanApplier.apply(st.edit.getText(), st.spans, st.spansResId, st.edit.editGeneration()));
     }
@@ -579,8 +573,8 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         int imeOptions = -1;
         int autofillHint = Integer.MIN_VALUE;
         int maxLength = -1;
-        int hintColorArgb;
-        boolean hintColorSet;
+        int hintColorArgb, padL, padT, padR, padB;
+        boolean hintColorSet, effMulti;
         boolean readOnly;
         boolean awaitingVerdict;
         boolean effectiveSecure;

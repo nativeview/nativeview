@@ -77,8 +77,8 @@ final class NvComponentSync {
         return false;
     }
 
-    /** Re-syncs active component nodes whose table, watched typography, or background surface changed. */
-    static void syncDirtyTableComponents(NvSceneRenderer r, SceneReader s, FrameHost surface) {
+    /** Re-syncs active component nodes whose table, watched typography, background, or colorScheme changed. */
+    static void syncDirtyTableComponents(NvSceneRenderer r, SceneReader s, FrameHost surface, boolean colorSchemeChanged) {
         final NvAndroidComponentRegistry components = r.components();
         final int pass = r.pass();
         if (components.hasNativeChildWatcher()) {
@@ -91,8 +91,8 @@ final class NvComponentSync {
             }
         }
         final boolean typoOrBgChanged = components.hasNativeTypoWatcher()
-                && (tableChanged(s, r.tables().typography) || tableChanged(s, r.tables().visual)
-                || s.dirtyResourceCount() > 0);
+                && (colorSchemeChanged || tableChanged(s, r.tables().typography)
+                || tableChanged(s, r.tables().visual) || s.dirtyResourceCount() > 0);
         for (int k = 0; k < components.activeCount(); k++) {
             final int slot = components.activeSlot(k);
             final NvAndroidComponent comp = components.componentAtSlot(slot);
