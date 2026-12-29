@@ -27,7 +27,7 @@ use nativeview_view::{IntoAnyView, Node, ReactiveSurface, Text, View};
 use nativeview_virtual_list::{
     AnchorConfig, AriaConfig, Axis, InlineDirection, InitialAnchor, ItemKey, ItemLoadState,
     OverscanConfig, PositioningMode, PrefetchConfig, Px16, RowContent,
-    RecycledSlot, RevealPhase, ScrollAlign, StickToEndConfig, StickyHeaderPlacement, StickyMode,
+    RecycledSlot, RevealPhase, ScrollAlign, StickToEndConfig, StickyHeaderPlacement, StickyMode, StickySpec,
     UserScrollState, VirtualList, VirtualListController, VirtualListControllerConfig,
     sticky_specs_from_indices, use_recycling_state,
 };

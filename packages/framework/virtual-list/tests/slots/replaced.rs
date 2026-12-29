@@ -126,6 +126,8 @@ fn pinned_headers_do_not_cover_what_people_go_to() {
         (StickyMode::Push, &flat, 5, 4.0),
         (StickyMode::Push, &flat, 0, 0.0),
         (StickyMode::Push, &[], 45, 45.0),
+        (deep, &flat, 45, 44.0),
+        (deep, &flat, 30, 30.0),
         (deep, &nested, 45, 42.0),
         (deep, &nested, 55, 53.0),
         (deep, &nested, 50, 49.0),

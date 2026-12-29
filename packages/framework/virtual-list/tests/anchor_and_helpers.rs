@@ -512,10 +512,10 @@ fn render_stack_two_pass_preservation_typed_isolation_and_zero_pool() {
 }
 
 #[test]
-fn sticky_headers_push_stack_and_max_level_edge_case() {
+fn sticky_headers_stack_by_level_and_push_out_their_siblings() {
     let sizes = SizeModel::new(40, Px16::from_px_u32(40));
     let catalog = IndexCatalog::new(40);
-    let headers = [0usize, 10, 20];
+    let headers = [0usize, 10, 20].map(|index| StickySpec { index, level: 0 });
     let mut out: Vec<StickyHeaderPlacement> = Vec::new();
 
     // Push mode: header 0 pinned at scroll=100px, then pushed out as header 10 (at 400px) enters [360..400].
@@ -534,7 +534,7 @@ fn sticky_headers_push_stack_and_max_level_edge_case() {
     assert_eq!(out[0].pushed_by_px16, Px16::from_px_u32(20));
     assert_eq!(out[0].pinned_offset_px16, Px16Sum::from_px_u64(360));
 
-    // Stack mode: scrolled past header 0 and header 10 -> both stacked cumulatively.
+    // Stack mode: headers of one level take turns, however many levels may be pinned.
     let stack_engine = StickyHeaderEngine::new(StickyMode::Stack { max_depth: 3 });
     stack_engine.compute(
         &headers,
@@ -545,11 +545,10 @@ fn sticky_headers_push_stack_and_max_level_edge_case() {
         Px16Sum::from_px_u64(500),
         &mut out,
     );
-    assert_eq!(out.len(), 2);
-    assert_eq!(out[0].index, 0);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].index, 10);
     assert_eq!(out[0].pinned_offset_px16, Px16Sum::from_px_u64(500));
-    assert_eq!(out[1].index, 10);
-    assert_eq!(out[1].pinned_offset_px16, Px16Sum::from_px_u64(540));
+    assert_eq!(out[0].pushed_by_px16, Px16::ZERO);
 
     // Leveled stack: level 0 (0) + level 1 (5) stacked; approaching level 1 (10) pushes level 1 only.
     let specs = [
@@ -558,7 +557,7 @@ fn sticky_headers_push_stack_and_max_level_edge_case() {
         StickySpec { index: 10, level: 1 },
         StickySpec { index: 20, level: 0 },
     ];
-    stack_engine.compute_leveled(
+    stack_engine.compute(
         &specs,
         &sizes,
         &catalog,
@@ -578,7 +577,7 @@ fn sticky_headers_push_stack_and_max_level_edge_case() {
         StickySpec { index: 0, level: u16::MAX },
         StickySpec { index: 5, level: u16::MAX },
     ];
-    stack_engine.compute_leveled(
+    stack_engine.compute(
         &max_level_specs,
         &sizes,
         &catalog,

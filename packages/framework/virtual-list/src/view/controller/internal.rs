@@ -390,7 +390,7 @@ impl VirtualListController {
                 let current = eng.anchor.session().scroll_clamped();
                 let covered = eng
                     .sticky_engine
-                    .covering(&eng.sticky_specs, eng.sticky_has_levels, &eng.sizes, index)
+                    .covering(&eng.sticky_specs, &eng.sizes, index)
                     .min(vp);
                 let target = eng.layout.scroll_target_for_index(
                     index,

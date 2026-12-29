@@ -1,20 +1,22 @@
-//! O(log S) zero-allocation sticky header engine supporting iOS push-out collision
-//! ([`StickyMode::Push`]) and multi-level stacking ([`StickyMode::Stack`]) on either axis.
+//! O(log S) zero-allocation sticky header engine on either axis. A header is pushed out by the next
+//! one of its level or of an outer level ([`StickySpec::level`]). [`StickyMode`] says how many levels
+//! are pinned at once.
 
 use crate::estimator::ItemKey;
 use crate::layout::ItemCatalog;
 use crate::px::{Px16, Px16Sum};
 use crate::size_model::SizeModel;
 
-/// Sticky header collision / stacking mode.
+/// How many levels of headers are pinned at once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum StickyMode {
-    /// Single active sticky header pushed out smoothly when the next sticky header arrives.
+    /// Only the outermost header.
     #[default]
     Push,
-    /// Multi-level stacked sticky headers pinned cumulatively up to `max_depth`.
+    /// Every header inside another one is pinned below it, and headers of the same level take turns. The parts of a
+    /// page (slivers) are pinned below each other if all of them have the same level.
     Stack {
-        /// Maximum number of simultaneously stacked sticky headers (minimum `1`).
+        /// How many levels at most, from the outermost on (minimum `1`).
         max_depth: u16,
     },
 }
@@ -22,7 +24,7 @@ pub enum StickyMode {
 /// How many levels of headers can be pinned at once.
 const MAX_LEVELS: usize = 16;
 
-/// Optional nesting-level metadata for hierarchical sticky headers (e.g. year = `0`, month = `1`).
+/// One sticky header and its nesting level (e.g. year = `0`, month = `1`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StickySpec {
     /// Item index in `0..len` (slices must be sorted ascending by `index`).
@@ -78,148 +80,17 @@ impl StickyHeaderEngine {
         self.mode = mode;
     }
 
-    /// Computes pinned sticky header placements from a sorted slice of sticky item indices
-    /// (`sticky_indices`), writing results into `out` with zero heap allocations.
-    #[allow(clippy::too_many_arguments)]
-    pub fn compute(
-        &self,
-        sticky_indices: &[usize],
-        sizes: &SizeModel,
-        catalog: &dyn ItemCatalog,
-        gap_px16: Px16,
-        padding_start_px16: Px16,
-        scroll_offset_px16: Px16Sum,
-        out: &mut Vec<StickyHeaderPlacement>,
-    ) {
-        out.clear();
-        let len = sizes.len().min(catalog.len());
-        if sticky_indices.is_empty() || len == 0 {
-            return;
-        }
-
-        match self.mode {
-            StickyMode::Push => {
-                let Some(pos) = last_at_or_before(
-                    sticky_indices,
-                    |&i| i,
-                    len,
-                    sizes,
-                    gap_px16,
-                    padding_start_px16,
-                    scroll_offset_px16,
-                ) else {
-                    return;
-                };
-                let idx = sticky_indices[pos];
-                let natural = item_offset(idx, sizes, gap_px16, padding_start_px16);
-                let size = sizes.size_of(idx);
-                let desired_end = scroll_offset_px16.saturating_add_px16(size);
-
-                let mut push = Px16::ZERO;
-                if let Some(&next_idx) = sticky_indices.get(pos + 1)
-                    && next_idx < len
-                {
-                    let next_natural = item_offset(next_idx, sizes, gap_px16, padding_start_px16);
-                    if next_natural < desired_end {
-                        push = desired_end
-                            .saturating_sub(next_natural)
-                            .min(Px16Sum::from_px16(size))
-                            .saturating_to_px16();
-                    }
-                }
-
-                out.push(StickyHeaderPlacement {
-                    index: idx,
-                    key: catalog.key(idx),
-                    main_offset_px16: natural,
-                    pinned_offset_px16: scroll_offset_px16.saturating_sub_px16(push),
-                    main_size_px16: size,
-                    pushed_by_px16: push,
-                    is_pinned: true,
-                    stack_depth: 0,
-                });
-            }
-            StickyMode::Stack { max_depth } => {
-                let cap = max_depth.max(1) as usize;
-                let Some(mut last_pos) = last_at_or_before(
-                    sticky_indices,
-                    |&i| i,
-                    len,
-                    sizes,
-                    gap_px16,
-                    padding_start_px16,
-                    scroll_offset_px16,
-                ) else {
-                    return;
-                };
-
-                // Include subsequent headers that have already docked against the bottom of the
-                // cumulative stack.
-                let first_pos = last_pos.saturating_sub(cap - 1);
-                let mut stack_cursor = scroll_offset_px16;
-                for &idx in &sticky_indices[first_pos..=last_pos] {
-                    if idx < len {
-                        stack_cursor = stack_cursor.saturating_add_px16(sizes.size_of(idx));
-                    }
-                }
-                while last_pos + 1 < sticky_indices.len() && (last_pos - first_pos + 1) < cap {
-                    let next_idx = sticky_indices[last_pos + 1];
-                    if next_idx >= len {
-                        break;
-                    }
-                    let next_nat = item_offset(next_idx, sizes, gap_px16, padding_start_px16);
-                    if next_nat <= stack_cursor {
-                        last_pos += 1;
-                        stack_cursor = stack_cursor.saturating_add_px16(sizes.size_of(next_idx));
-                    } else {
-                        break;
-                    }
-                }
-
-                let first_pos = last_pos.saturating_sub(cap - 1);
-                let mut cursor = scroll_offset_px16;
-
-                for (depth, &idx) in sticky_indices[first_pos..=last_pos].iter().enumerate() {
-                    if idx >= len {
-                        continue;
-                    }
-                    let natural = item_offset(idx, sizes, gap_px16, padding_start_px16);
-                    let size = sizes.size_of(idx);
-                    if natural <= cursor {
-                        out.push(StickyHeaderPlacement {
-                            index: idx,
-                            key: catalog.key(idx),
-                            main_offset_px16: natural,
-                            pinned_offset_px16: cursor,
-                            main_size_px16: size,
-                            pushed_by_px16: Px16::ZERO,
-                            is_pinned: true,
-                            stack_depth: depth as u16,
-                        });
-                        cursor = cursor.saturating_add_px16(size);
-                    }
-                }
-            }
-        }
-    }
-
     /// How much the headers cover that are pinned above the item at `index` when it is at the start of the viewport.
-    pub(crate) fn covering(&self, specs: &[StickySpec], has_levels: bool, sizes: &SizeModel, index: usize) -> Px16 {
+    pub(crate) fn covering(&self, specs: &[StickySpec], sizes: &SizeModel, index: usize) -> Px16 {
         let max_depth = match self.mode {
             StickyMode::Push => 1,
             StickyMode::Stack { max_depth } => usize::from(max_depth.max(1)),
         };
         let before = specs.partition_point(|spec| spec.index < index);
         let own = specs.get(before).filter(|spec| spec.index == index);
-        let above = specs[..before].iter().rev();
-        if !has_levels {
-            // Headers of one level push each other out, or stand below each other up to the depth.
-            let count = if own.is_some() { max_depth - 1 } else { max_depth };
-            return above.take(count).fold(Px16::ZERO, |sum, spec| sum.saturating_add(sizes.size_of(spec.index)));
-        }
         let mut level = own.map_or(u16::MAX, |spec| spec.level);
         let (mut chain, mut len) = ([Px16::ZERO; MAX_LEVELS], 0);
-        for spec in above {
+        for spec in specs[..before].iter().rev() {
             if spec.level < level && len < MAX_LEVELS {
                 chain[len] = sizes.size_of(spec.index);
                 len += 1;
@@ -233,11 +104,11 @@ impl StickyHeaderEngine {
         chain[len - len.min(max_depth)..len].iter().fold(Px16::ZERO, |sum, size| sum.saturating_add(*size))
     }
 
-    /// Computes multi-level nested sticky headers from sorted [`StickySpec`] entries (e.g.
+    /// Computes the pinned headers from sorted [`StickySpec`] entries into `out`, with zero heap allocations (e.g.
     /// level `0` section header with level `1` subsection header stacked underneath, with
     /// smooth push-out when an equal-or-shallower header approaches).
     #[allow(clippy::too_many_arguments)]
-    pub fn compute_leveled(
+    pub fn compute(
         &self,
         specs: &[StickySpec],
         sizes: &SizeModel,
@@ -263,7 +134,6 @@ impl StickyHeaderEngine {
         // already reached their stacked slot below parent headers.
         let Some(mut anchor_pos) = last_at_or_before(
             specs,
-            |s| s.index,
             len,
             sizes,
             gap_px16,
@@ -379,9 +249,8 @@ fn item_offset(index: usize, sizes: &SizeModel, gap_px16: Px16, padding_start_px
         .saturating_add(Px16Sum(gap_sum))
 }
 
-fn last_at_or_before<T>(
-    entries: &[T],
-    index_of: impl Fn(&T) -> usize,
+fn last_at_or_before(
+    specs: &[StickySpec],
     len: usize,
     sizes: &SizeModel,
     gap_px16: Px16,
@@ -389,10 +258,10 @@ fn last_at_or_before<T>(
     scroll_offset_px16: Px16Sum,
 ) -> Option<usize> {
     let mut lo = 0usize;
-    let mut hi = entries.len();
+    let mut hi = specs.len();
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        let idx = index_of(&entries[mid]);
+        let idx = specs[mid].index;
         if idx >= len {
             hi = mid;
             continue;

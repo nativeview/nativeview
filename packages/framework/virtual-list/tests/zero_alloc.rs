@@ -187,12 +187,11 @@ fn hot_paths_perform_zero_heap_allocations_at_100k() {
         "RenderStack steady-state sync allocated: {stats_recycle:?}"
     );
 
-    // 5. StickyHeaderEngine compute & compute_leveled.
-    let sticky_indices: Vec<usize> = (0..N).step_by(100).collect();
-    let sticky_specs: Vec<StickySpec> = sticky_indices
-        .iter()
+    // 5. StickyHeaderEngine compute with one and with several levels pinned.
+    let sticky_specs: Vec<StickySpec> = (0..N)
+        .step_by(100)
         .enumerate()
-        .map(|(i, &index)| StickySpec {
+        .map(|(i, index)| StickySpec {
             index,
             level: (i % 2) as u16,
         })
@@ -205,7 +204,7 @@ fn hot_paths_perform_zero_heap_allocations_at_100k() {
         for step in 0..200u64 {
             let scroll = Px16Sum::from_px_u64(50_000 + step * 240);
             push_engine.compute(
-                &sticky_indices,
+                &sticky_specs,
                 &sizes,
                 &catalog,
                 Px16::from_px_u32(8),
@@ -213,7 +212,7 @@ fn hot_paths_perform_zero_heap_allocations_at_100k() {
                 scroll,
                 &mut sticky_out,
             );
-            stack_engine.compute_leveled(
+            stack_engine.compute(
                 &sticky_specs,
                 &sizes,
                 &catalog,

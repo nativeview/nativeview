@@ -16,8 +16,8 @@ mod native {
         MasonryLayoutConfig, MasonryPlacement, OverscanConfig, PlacedCell, PlacedItem, Px16,
         Px16Sum, ReconcileTrigger, RecyclePoolConfig, RenderStack, SizeModel,
         SliverCoordinator, SliverCoordinatorConfig, SliverKind, SliverSliceBuffers,
-        StickyHeaderEngine, StickyHeaderPlacement, StickyMode, UserScrollState, VelocityTracker,
-        Viewport2D, ViewportGeometry, VirtualLayout,
+        StickyHeaderEngine, StickyHeaderPlacement, StickyMode, StickySpec, UserScrollState,
+        VelocityTracker, Viewport2D, ViewportGeometry, VirtualLayout,
     };
 
     pub fn bench_virtual_list(c: &mut Criterion) {
@@ -92,7 +92,8 @@ mod native {
             );
             stack.register_item_type(ItemType::DEFAULT);
             let sticky = StickyHeaderEngine::new(StickyMode::Push);
-            let sticky_indices: Vec<usize> = (0..n).step_by(50).collect();
+            let sticky_specs: Vec<StickySpec> =
+                (0..n).step_by(50).map(|index| StickySpec { index, level: 0 }).collect();
             let mut visible: Vec<PlacedItem> = Vec::with_capacity(128);
             let mut sticky_out: Vec<StickyHeaderPlacement> = Vec::with_capacity(4);
 
@@ -122,7 +123,7 @@ mod native {
                     let win = layout.compute_visible(&sizes, &catalog, &vp, &mut visible);
                     let slots = stack.sync(&visible);
                     sticky.compute(
-                        &sticky_indices,
+                        &sticky_specs,
                         &sizes,
                         &catalog,
                         Px16::from_px_u32(8),

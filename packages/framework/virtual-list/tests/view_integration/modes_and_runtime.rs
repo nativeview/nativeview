@@ -343,8 +343,8 @@ fn sticky_push_stack_headless_aria_set_semantics_and_web_coord_compression() {
         tr.translate_y()
     );
 
-    // 2. StickyMode::Stack { max_depth: 2 }: both header 0 and header 5 pinned simultaneously!
-    let specs_stack = sticky_specs_from_indices(&[0, 5, 10]);
+    // 2. StickyMode::Stack { max_depth: 2 }: header 0 and header 5 inside it are both pinned.
+    let specs_stack: Arc<[StickySpec]> = Arc::from([(0, 0), (5, 1), (10, 0)].map(|(index, level)| StickySpec { index, level }));
     let mut h_stack = Harness::new(400.0, 240.0, move || {
         VirtualList::builder()
             .item_count(30usize)

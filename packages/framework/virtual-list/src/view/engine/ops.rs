@@ -42,8 +42,6 @@ pub(crate) struct ControllerEngine {
     pub viewability: ViewabilityTracker,
     pub sticky_engine: StickyHeaderEngine,
     pub sticky_specs: Vec<StickySpec>,
-    pub sticky_flat: Vec<usize>,
-    pub sticky_has_levels: bool,
     pub viewport_main_px16: Px16,
     pub viewport_cross_px16: Px16,
     pub fixed_item_size_px16: Option<Px16>,
@@ -110,8 +108,6 @@ impl ControllerEngine {
             velocity,
             coord_mapper,
             sticky_specs: Vec::new(),
-            sticky_flat: Vec::new(),
-            sticky_has_levels: false,
             viewport_main_px16: Px16::ZERO,
             viewport_cross_px16: Px16::ZERO,
             fixed_item_size_px16: fixed_px16,
@@ -204,14 +200,6 @@ impl ControllerEngine {
     pub(crate) fn set_sticky_specs(&mut self, specs: &[StickySpec]) {
         self.sticky_specs.clear();
         self.sticky_specs.extend_from_slice(specs);
-        self.sticky_flat.clear();
-        self.sticky_has_levels = false;
-        for s in specs {
-            self.sticky_flat.push(s.index);
-            if s.level > 0 {
-                self.sticky_has_levels = true;
-            }
-        }
     }
 
     pub(crate) fn update_viewport(&mut self, main_px: f32, cross_px: f32) -> (bool, bool) {
@@ -380,7 +368,7 @@ impl ControllerEngine {
         });
         let catalog = self.catalog();
         if let Some(index) = self.anchor.scroll_to_target() {
-            let covered = self.sticky_engine.covering(&self.sticky_specs, self.sticky_has_levels, &self.sizes, index);
+            let covered = self.sticky_engine.covering(&self.sticky_specs, &self.sizes, index);
             self.anchor.set_scroll_to_covered(covered);
         }
         let mut action = if self.viewport_main_px16.raw() > 0 {
@@ -555,27 +543,15 @@ impl ControllerEngine {
         }
         let gap_px16 = Px16::from_f32(self.config.gap);
         let pad_start_px16 = Px16::from_f32(self.config.padding_start);
-        if self.sticky_has_levels {
-            self.sticky_engine.compute_leveled(
-                &self.sticky_specs,
-                &self.sizes,
-                catalog,
-                gap_px16,
-                pad_start_px16,
-                logical_scroll,
-                &mut self.sticky_buf,
-            );
-        } else {
-            self.sticky_engine.compute(
-                &self.sticky_flat,
-                &self.sizes,
-                catalog,
-                gap_px16,
-                pad_start_px16,
-                logical_scroll,
-                &mut self.sticky_buf,
-            );
-        }
+        self.sticky_engine.compute(
+            &self.sticky_specs,
+            &self.sizes,
+            catalog,
+            gap_px16,
+            pad_start_px16,
+            logical_scroll,
+            &mut self.sticky_buf,
+        );
     }
 
     fn collect_deferred_callbacks(
