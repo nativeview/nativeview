@@ -1,0 +1,189 @@
+//! What keys mean in a list. They are those of the table, but people go from line to line, also to headings.
+
+use std::rc::Rc;
+
+use nativeview_abi::InteractionEvent;
+use nativeview_collection_view::prelude::{CellAt, Command, Line, Outcome, CursorStep};
+use nativeview_reactive::{Memo, untrack};
+use nativeview_tables::tables::Interaction;
+use nativeview_view::{Modifier, TypedEventModifier};
+
+use super::{List, Stop};
+use crate::components::collection::act::commands;
+use crate::shortcuts::use_is_apple_platform;
+
+/// | Keys | What they do |
+/// | --- | --- |
+/// | ↑ ↓, Page ↑ ↓, Home, End | Go to another line. With Shift, select the records in between |
+/// | ← → | Close and open a group or a record, or go to what it is in |
+/// | Enter, Space | Open the record, or open and close the group |
+/// | ⌫, Delete | Delete the selected records |
+/// | ⌘ Enter, Ctrl Enter | Add a record next to the line |
+pub(super) fn keys(list: List) -> impl Modifier {
+    let is_apple = Memo::new(use_is_apple_platform);
+    let add = TypedEventModifier::<Interaction> {
+        event: InteractionEvent::KeyDown,
+        listener: Rc::new(move |cx| {
+            let ev = cx.event();
+            let primary = if untrack(|| is_apple.get()) { ev.meta() } else { ev.ctrl() };
+            let is_free = !ev.is_composing() && !ev.in_text_input() && untrack(|| list.frame.table.editing()).is_none();
+            if is_free && primary && ev.key() == "Enter" {
+                cx.prevent_default();
+                cx.stop_propagation();
+                list.add_here();
+            }
+        }),
+    };
+    (commands(list.frame, move |command| untrack(|| list.run(command))), add)
+}
+
+impl List {
+    fn run(self, command: Command<'_>) -> Outcome {
+        let table = self.frame.table;
+        let is_record = self.stop.with(Option::is_none);
+        let outcome = match command {
+            Command::Go { step: CursorStep::Before, .. } => self.outwards(),
+            Command::Go { step: CursorStep::After, .. } => self.inwards(),
+            Command::Go { step, extend: true } if is_record => {
+                let step = match step {
+                    CursorStep::First => CursorStep::Top,
+                    CursorStep::Last => CursorStep::Bottom,
+                    step => step,
+                };
+                table.run(Command::Go { step, extend: true })
+            }
+            Command::Go { step, .. } => self.step(step),
+            Command::Edit | Command::Press => self.open(),
+            // On a heading, nobody thinks of the record that is still selected.
+            Command::Clear if is_record && table.delete() => Outcome::Done,
+            Command::Copy if is_record => table.copy_records().map_or(Outcome::Ignored, Outcome::Copied),
+            Command::SelectAll | Command::Collapse | Command::Undo | Command::Redo => table.run(command),
+            _ => Outcome::Ignored,
+        };
+        if outcome != Outcome::Ignored {
+            self.has_ring.set(true);
+        }
+        outcome
+    }
+
+    fn step(self, step: CursorStep) -> Outcome {
+        let lines = self.frame.table.lines() + usize::from(self.end.get().line.is_some());
+        let Some(last) = lines.checked_sub(1) else {
+            return Outcome::Ignored;
+        };
+        self.go_to(match (step, self.cursor.get()) {
+            (CursorStep::Bottom | CursorStep::Last, _) => last,
+            (CursorStep::Up(by), Some(line)) => line.saturating_sub(by),
+            (CursorStep::Down(by), Some(line)) => line.saturating_add(by).min(last),
+            _ => 0,
+        });
+        Outcome::Done
+    }
+
+    /// Goes to a line, whatever is in it.
+    pub(super) fn go_to(self, line: usize) {
+        let table = self.frame.table;
+        let found = table.line(line, |shown, found| match found {
+            Line::Heading { .. } => Err(shown.outline.path(shown.view, line)),
+            Line::Record { at, .. } => Ok(at),
+        });
+        match found {
+            Some(Ok(at)) => {
+                table.select(CellAt { record: at, field: self.fields.with(|fields| fields.title_at) });
+            }
+            Some(Err(path)) => self.stop.set(Some(Stop::Heading(path.into()))),
+            None => self.stop.set(self.end.get().line.map(|_| Stop::New)),
+        }
+        self.reveal(line);
+    }
+
+    /// Enter and Space.
+    fn open(self) -> Outcome {
+        let table = self.frame.table;
+        match self.stop.get() {
+            Some(Stop::New) => self.add(&[]),
+            Some(Stop::Heading(path)) => {
+                let is_open = table.read(|shown| shown.outline.is_open(&path));
+                self.set_open(&path, is_open == Some(false));
+            }
+            None => {
+                let record = table.selection(|selection| selection.current().map(|(record, _)| record.clone()));
+                return record.map_or(Outcome::Ignored, Outcome::Open);
+            }
+        }
+        Outcome::Done
+    }
+
+    /// Closes what is open in the line, or goes to what the line is in.
+    fn outwards(self) -> Outcome {
+        let Some(line) = self.cursor.get() else {
+            return Outcome::Ignored;
+        };
+        if self.fold(line, false) {
+            return Outcome::Done;
+        }
+        let Some(around) = self.around(line) else {
+            return Outcome::Ignored;
+        };
+        self.go_to(around);
+        Outcome::Done
+    }
+
+    /// Opens what is closed in the line, or goes into it.
+    fn inwards(self) -> Outcome {
+        let Some(line) = self.cursor.get() else {
+            return Outcome::Ignored;
+        };
+        if self.fold(line, true) {
+            return Outcome::Done;
+        }
+        if self.around(line + 1) != Some(line) {
+            return Outcome::Ignored;
+        }
+        self.go_to(line + 1);
+        Outcome::Done
+    }
+
+    /// Opens or closes what is in a line, and says whether that is something new.
+    fn fold(self, line: usize, open: bool) -> bool {
+        let table = self.frame.table;
+        let found = table.line(line, |shown, found| match found {
+            Line::Heading { is_open, .. } => (is_open != open).then(|| Err(shown.outline.path(shown.view, line))),
+            Line::Record { id, children, is_open, .. } => (children > 0 && is_open != open).then(|| Ok(id.clone())),
+        });
+        match found.flatten() {
+            Some(Err(path)) => self.set_open(&path.into(), open),
+            Some(Ok(record)) => table.set_record_open(&record, open),
+            None => return false,
+        }
+        true
+    }
+
+    /// The line of the heading or the record that a line is right below, as people see it.
+    fn around(self, line: usize) -> Option<usize> {
+        let around = self.frame.table.read(|shown| {
+            // A heading is in one with a smaller depth. A record is below one with a smaller depth, or in a group.
+            let depth_of = |line| match shown.outline.line(shown.view, line)? {
+                Line::Heading { depth, .. } => Some((true, depth)),
+                Line::Record { depth, .. } => Some((false, depth)),
+            };
+            let (is_heading, depth) = depth_of(line)?;
+            if is_heading || depth == 0 {
+                let mut above = self.headings.with(|headings| {
+                    headings.iter().map(|heading| (heading.line, heading.depth)).filter(|(at, _)| *at < line).collect::<Vec<_>>()
+                });
+                above.retain(|(_, other)| !is_heading || *other < depth);
+                return above.last().map(|(line, _)| *line);
+            }
+            (0..line).rev().find(|line| depth_of(*line).is_some_and(|(is_heading, other)| !is_heading && other < depth))
+        });
+        around.flatten()
+    }
+
+    /// Adds a record to the group people are in.
+    fn add_here(self) {
+        let table = self.frame.table;
+        let path = self.cursor.get().and_then(|line| table.read(|shown| shown.outline.path(shown.view, line)));
+        self.add(&path.unwrap_or_default());
+    }
+}

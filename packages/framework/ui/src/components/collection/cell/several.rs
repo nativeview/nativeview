@@ -1,0 +1,209 @@
+//! Several options or records in one line: as many as there is room for, and how many more there are.
+
+use std::hash::{Hash, Hasher};
+
+use nativeview_abi::FlexAlign;
+use nativeview_collection_view::prelude::Field;
+use nativeview_query::EntityValue;
+use nativeview_reactive::{LocalSignal, Memo, untrack};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::FlexWrap;
+use nativeview_view::{AriaProps, ForKeyed, IntoAnyView, KeyedRemount, Node, Show, Text, View};
+
+use super::text::{id_of, ids};
+use super::value::{entry, one, read};
+use crate::components::collection::{CellContext, CollectionFrame};
+use crate::theme::{Theme, use_theme};
+
+/// Room between two of them.
+const GAP: f32 = 4.0;
+/// Layouts round to pixels.
+const ROUNDING: f32 = 1.0;
+
+/// The id of an option or of a record.
+#[derive(Clone, PartialEq)]
+struct Key(EntityValue);
+
+impl Eq for Key {}
+
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        id_of(&self.0).hash(state);
+    }
+}
+
+/// How wide the line is, and what is in it.
+#[derive(Clone, Default)]
+struct Room {
+    line: f32,
+    widths: Vec<(Key, f32)>,
+}
+
+impl Room {
+    fn width(&self, key: &Key) -> Option<f32> {
+        self.widths.iter().find(|(known, _)| known == key).map(|(_, width)| *width)
+    }
+
+    /// Notes how wide one of them is.
+    fn measure(&mut self, key: &Key, width: f32) {
+        match self.widths.iter_mut().find(|(known, _)| known == key) {
+            Some((_, known)) => *known = width,
+            None => self.widths.push((key.clone(), width)),
+        }
+    }
+}
+
+/// How many of these widths fit into a line, if there has to be room for a number whenever some do not. At least one is
+/// shown. While the layout has not said how wide everything is, it is none.
+fn fitting(line: f32, widths: impl Iterator<Item = Option<f32>>, number: f32) -> Option<usize> {
+    let line = Some(line).filter(|line| *line > 0.0)? + ROUNDING;
+    let (mut end, mut all, mut before) = (0.0, 0, 1);
+    for width in widths {
+        end += width? + if all > 0 { GAP } else { 0.0 };
+        all += 1;
+        if end + GAP + number <= line {
+            before = all;
+        }
+    }
+    Some(if end <= line { all } else { before })
+}
+
+/// About how much room `+12` needs.
+fn number_width(theme: &Theme, most: usize) -> f32 {
+    let digits = most.checked_ilog10().unwrap_or(0) + 1;
+    theme.typography.caption.size * 0.65 * (digits + 1) as f32
+}
+
+/// All options or records of a cell. Most cells have one or none, and those measure nothing.
+pub(super) fn several(frame: CollectionFrame, cell: CellContext) -> impl View {
+    let keys = Memo::new({
+        let cell = cell.clone();
+        move || {
+            read(&cell, |value| {
+                let mut all: Vec<Key> = Vec::new();
+                for id in ids(value) {
+                    // One that is in the list twice counts once, as everywhere.
+                    if !all.iter().any(|Key(known)| known == id) {
+                        all.push(Key(id.clone()));
+                    }
+                }
+                all
+            })
+        }
+    });
+    let is_line = Memo::new(move || keys.with(|keys| keys.len() > 1));
+    KeyedRemount::new(move || is_line.get(), move |is_line: &bool| {
+        if *is_line {
+            line(frame, (*cell.field).clone(), keys).into_any_view()
+        } else {
+            one(frame, cell.clone()).into_any_view()
+        }
+    })
+}
+
+/// They stand in a line that wraps, and only the first row of it can be seen. So no layout ever cuts one in the middle.
+fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View {
+    let room = LocalSignal::new(Room::default());
+    let shown = Memo::new(move || {
+        let number = number_width(&use_theme(), keys.with(Vec::len));
+        keys.with(|keys| room.with(|room| fitting(room.line, keys.iter().map(|key| room.width(key)), number)))
+    });
+    let height = move || {
+        let theme = use_theme();
+        theme.scaled_control_px(20.0).max((frame.text_size(&theme) * 1.5).ceil())
+    };
+    Node::new()
+        .style(move || {
+            TypedStyle::new()
+                .flex_row()
+                .flex_wrap(FlexWrap::Wrap)
+                .align_items(FlexAlign::Center)
+                .gap(GAP)
+                .flex_grow(1.0)
+                .min_width_px(0.0)
+                .height_px(height())
+                .overflow_clip()
+        })
+        .on_resize(move |cx| {
+            let width = cx.event().width();
+            if untrack(|| room.with(|room| room.line)) != width {
+                room.with_mut(|room| room.line = width);
+            }
+        })
+        .child(ForKeyed::new(move || keys.get(), move |key| {
+            let at = Memo::new({
+                let key = key.clone();
+                move || keys.with(|keys| keys.iter().position(|known| *known == key)).unwrap_or(0)
+            });
+            // How many come after this one that cannot be seen, if it is the last one that can.
+            let more = Memo::new(move || {
+                let hidden = keys.with(Vec::len) - shown.get()?;
+                (hidden > 0 && Some(at.get() + 1) == shown.get()).then_some(hidden)
+            });
+            let is_hidden = Memo::new(move || shown.get().is_some_and(|shown| at.get() >= shown));
+            let view = entry(frame, &field, &key.0);
+            Node::new()
+                .style(move || {
+                    TypedStyle::new()
+                        .flex_row()
+                        .align_items(FlexAlign::Center)
+                        .gap(GAP)
+                        .height_px(height())
+                        .min_width_px(0.0)
+                        .max_width_pct(100.0)
+                        .opacity(if is_hidden.get() { 0.0 } else { 1.0 })
+                })
+                .child(
+                    Node::new()
+                        .style(|| TypedStyle::new().flex_row().align_items(FlexAlign::Center).min_width_px(0.0))
+                        .on_resize(move |cx| {
+                            let width = cx.event().width();
+                            let known = untrack(|| room.with(|room| room.width(&key)));
+                            // The number can take room from the only one that is shown. How wide that one would like to be
+                            // stays known, or the number would come and go.
+                            let is_squeezed = untrack(|| more.get()).is_some() && known.is_some_and(|known| width < known);
+                            if known != Some(width) && !is_squeezed {
+                                room.with_mut(|room| room.measure(&key, width));
+                            }
+                        })
+                        .child(view),
+                )
+                .child(Show::new(move || more.get().is_some(), move || {
+                    Text(move || format!("+{}", more.get().unwrap_or(0)))
+                        // Screen readers read the ones that cannot be seen.
+                        .aria(AriaProps::new().hidden(true))
+                        .style(|| {
+                            let theme = use_theme();
+                            let style = TypedStyle::new().flex_shrink(0.0).max_lines(1).tabular_nums();
+                            style.color(theme.text.secondary).font_size(theme.typography.caption.size).font_weight(500)
+                        })
+                }))
+        }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn as_many_are_shown_as_there_is_room_for() {
+        let shown = |line: f32, widths: &[f32]| fitting(line, widths.iter().copied().map(Some), 14.0);
+        assert_eq!(shown(200.0, &[60.0, 60.0, 60.0]), Some(3));
+        assert_eq!(shown(188.0, &[60.0, 60.0, 60.0]), Some(3), "exactly");
+        // With a third one hidden, the number has to fit as well.
+        assert_eq!(shown(180.0, &[60.0, 60.0, 60.0]), Some(2));
+        assert_eq!(shown(142.0, &[60.0, 60.0, 60.0]), Some(2));
+        assert_eq!(shown(139.0, &[60.0, 60.0, 60.0]), Some(1));
+        // One is always there, however little room it has.
+        assert_eq!(shown(30.0, &[60.0, 60.0, 60.0]), Some(1));
+        assert_eq!(shown(30.0, &[60.0]), Some(1));
+        // A small one after a large one does not jump the queue.
+        assert_eq!(shown(100.0, &[60.0, 90.0, 5.0]), Some(1));
+    }
+
+    #[test]
+    fn nothing_is_hidden_before_everything_is_measured() {
+        assert_eq!(fitting(0.0, [Some(60.0)].into_iter(), 14.0), None);
+        assert_eq!(fitting(100.0, [Some(60.0), None].into_iter(), 14.0), None);
+    }
+}

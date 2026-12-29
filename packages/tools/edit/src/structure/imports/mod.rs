@@ -42,7 +42,6 @@ pub(super) const KNOWN_UI_COMPONENTS: &[&str] = &[
     "Combobox",
     "CommandPalette",
     "ContextMenu",
-    "DataGrid",
     "DatePicker",
     "Dialog",
     "Disclosure",

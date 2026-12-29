@@ -7,7 +7,7 @@
 //! `pub(crate)` modules/items/associated methods/`pub(crate) use` aliases and globs into private
 //! modules, and fails on unresolved crate-internal paths.
 //!
-//! Complex multi-file engines (`Sheet`, `Slider`, `DataGrid`, `Table`, `TreeView`, etc.) stay
+//! Complex multi-file engines (`Sheet`, `Slider`, `Table`, `TreeView`, etc.) stay
 //! listed explicitly in the shrink-only [`UI_COMPONENTS_PRIVATE_IMPORT_ALLOWLIST`].
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -30,7 +30,6 @@ pub const NEAR_DUP_RUST_ALLOWLIST: &[super::Pair] = &[
     ("packages/framework/primitives/src/widgets/menu/sub.rs::MenuLevel::arm_from_leave", "packages/framework/primitives/src/widgets/overlays/context_menu/corridor.rs::MenuLevelContext::arm_corridor_from_leave"),
     ("packages/framework/primitives/src/widgets/overlays/context_menu/view.rs::data_attrs_modifier", "packages/framework/ui/src/components/html_tables.rs::html_data_attrs_mod"),
     ("packages/framework/ui/src/components/code_editor/state.rs::CodeEditorState::redo", "packages/framework/ui/src/components/code_editor/state.rs::CodeEditorState::undo"),
-    ("packages/framework/ui/src/components/data_grid/handle.rs::DataGridHandle::record_measured_row_height", "packages/framework/ui/src/components/data_grid/handle.rs::DataGridHandle::resize_row"),
     ("packages/framework/ui/src/components/inputs/native/checkbox.rs::NativeCheckbox", "packages/framework/ui/src/components/inputs/native/switch.rs::NativeSwitch"),
     ("packages/framework/ui/src/components/layout/dock/mod.rs::DockHandle::close_panel", "packages/framework/ui/src/components/layout/dock/mod.rs::DockHandle::move_panel"),
     ("packages/framework/ui/src/components/layout/mod.rs::Col", "packages/framework/ui/src/components/layout/mod.rs::Stack"),

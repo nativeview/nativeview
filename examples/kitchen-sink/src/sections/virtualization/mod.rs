@@ -4,9 +4,11 @@
 //! - Interactive demo switcher for Auto-Measured Feed, Horizontal Carousel, Masonry Waterfall,
 //!   Slivers + Sticky Headers, Un-Inverted Streaming Chat, and Recycled 100k List.
 
-mod data_grid_demo;
+mod collection_demo;
 mod data_table_demo;
 mod demos;
+mod grid_demo;
+mod sheet_demo;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::{untrack, LocalSignal};
@@ -21,12 +23,14 @@ use nativeview_view::{component, view, AnyView, Match, Prop, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::{ui_muted_style, DemoStage};
-use data_grid_demo::DataGridDemo;
+use collection_demo::CollectionDemo;
 use data_table_demo::DataTableDemo;
 use demos::{
     AutoMeasuredFeedDemo, HorizontalCarouselDemo, MasonryWaterfallDemo, Recycled100kDemo,
     SliverStickyDemo, StreamingChatDemo,
 };
+use grid_demo::GridDemo;
+use sheet_demo::SheetDemo;
 
 const VIRTUAL_ROW_COUNT: usize = 1_000;
 const JUMP_INDICES: [usize; 4] = [0, 250, 500, 999];
@@ -39,20 +43,24 @@ enum DemoTab {
     Slivers,
     StreamingChat,
     Recycled100k,
-    DataGrid,
+    Grid,
     DataTable,
+    Deals,
+    Sheet,
 }
 
 impl DemoTab {
-    const ALL: [(Self, &'static str, &'static str); 8] = [
+    const ALL: [(Self, &'static str, &'static str); 10] = [
         (Self::AutoMeasured, "auto", "Auto-Measured"),
         (Self::Carousel, "carousel", "Carousel"),
         (Self::Masonry, "masonry", "Masonry"),
         (Self::Slivers, "slivers", "Slivers + Sticky"),
         (Self::StreamingChat, "chat", "Streaming Chat"),
         (Self::Recycled100k, "recycled", "Recycled 100k"),
-        (Self::DataGrid, "datagrid", "DataGrid 10k×50"),
+        (Self::Grid, "grid", "Grid 10k×50"),
         (Self::DataTable, "datatable", "DataTable"),
+        (Self::Deals, "deals", "Deals"),
+        (Self::Sheet, "sheet", "Sheet 10k×50"),
     ];
 }
 
@@ -105,8 +113,10 @@ pub fn VirtualizationShowcase(pseudo: Prop<bool>) -> impl View {
             DemoTab::Slivers => AnyView::new(SliverStickyDemo::new()),
             DemoTab::StreamingChat => AnyView::new(StreamingChatDemo::new()),
             DemoTab::Recycled100k => AnyView::new(Recycled100kDemo::new()),
-            DemoTab::DataGrid => AnyView::new(DataGridDemo::new()),
+            DemoTab::Grid => AnyView::new(GridDemo::new()),
             DemoTab::DataTable => AnyView::new(DataTableDemo::new()),
+            DemoTab::Deals => AnyView::new(CollectionDemo::new()),
+            DemoTab::Sheet => AnyView::new(SheetDemo::new()),
         },
     );
 
@@ -319,7 +329,7 @@ pub fn VirtualizationShowcase(pseudo: Prop<bool>) -> impl View {
                             }
                         }
                     }
-                    Badge(label: "7 Engine Modes", variant: BadgeVariant::Accent)
+                    Badge(label: format!("{} modes", DemoTab::ALL.len()), variant: BadgeVariant::Accent)
                 }
                 {demo_panel}
             }

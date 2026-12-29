@@ -109,7 +109,8 @@ All optional widget crates are strictly opt-in behind individual features (e.g. 
 | `pickers` | No | Native date, time, live date-text, and color pickers: `date-picker`, `date-text`, `time-picker`, `color-picker` |
 | `data-viz` | No | Data visualization & vector graphics: `charts`, `gauge`, `dial`, `svg` |
 | `media` | No | Images, adaptive OS paint colors, and declarative haptics: `image`, `adaptive-paint`, `haptics` |
-| `virtual-list` | No | Re-exports `nativeview-virtual-list` (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, `FenwickSizeTree`) and enables virtualized `DataGrid`, `TreeView`, `CodeEditor`, and (with `overlays` + `text-input`) `CommandPalette` |
+| `collections` | No | Enables `CollectionView`: the records of a `nativeview-collection` as a table or a list |
+| `virtual-list` | No | Re-exports `nativeview-virtual-list` (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, `FenwickSizeTree`) and enables virtualized `TreeView`, `CodeEditor`, and (with `overlays` + `text-input`) `CommandPalette` |
 | `overlays` | No | Top-layer dialogs, sheets, popovers, dropdowns, context menus, tooltips, toasts, select, date pickers, and (with `text-input`) `Combobox` |
 | `motion` | No | Spring-driven disclosure and accordion components |
 | `all-widgets` | No | Enables all widget groups (`core-controls`, `forms`, `pickers`, `data-viz`, `media`) plus `virtual-list`, `overlays`, `motion`, and `web-html` |

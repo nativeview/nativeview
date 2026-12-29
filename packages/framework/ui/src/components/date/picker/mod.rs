@@ -22,7 +22,7 @@ use nativeview_view::{
 };
 
 use crate::components::date_picker_calendar::{
-    CalendarCallbacks, DEFAULT_FALLBACK_DATE, dp_label_view, dp_pos, render_calendar_dialog,
+    CalendarCallbacks, CalendarLabels, DEFAULT_FALLBACK_DATE, dp_label_view, dp_pos, render_calendar_dialog,
     resolve_dp,
 };
 pub use crate::components::date_picker_state::{
@@ -270,6 +270,7 @@ pub fn DatePicker(
                     weekday_width_copy,
                     pos_fn,
                     disabled_copy,
+                    CalendarLabels::default(),
                     cbs,
                 )
             },

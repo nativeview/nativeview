@@ -1,9 +1,7 @@
 #[cfg(feature = "virtual-list")]
 mod code_editor;
-#[cfg(feature = "virtual-list")]
-mod data_grid;
-#[cfg(feature = "virtual-list")]
-mod data_grid_extras;
+#[cfg(feature = "collections")]
+mod collection_view;
 #[cfg(feature = "virtual-list")]
 mod data_table;
 mod diff_view;

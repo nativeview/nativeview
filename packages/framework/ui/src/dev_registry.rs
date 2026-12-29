@@ -231,6 +231,5 @@ pub fn register_dev_components() {
     #[cfg(feature = "virtual-list")]
     {
         crate::CodeEditor::__nv_register_dev_component();
-        crate::DataGrid::__nv_register_dev_component();
     }
 }

@@ -432,8 +432,8 @@ pub const COMPONENT_SOURCES: &[ComponentSource] = &[
         non_copyable_reason: None,
         files: &[SourceFile {
             rel_path: "dropdown_menu.rs",
-            origin_path: "components/overlays/dropdown.rs",
-            content: include_str!("components/overlays/dropdown.rs"),
+            origin_path: "components/overlays/dropdown/mod.rs",
+            content: include_str!("components/overlays/dropdown/mod.rs"),
         }],
     },
     ComponentSource {

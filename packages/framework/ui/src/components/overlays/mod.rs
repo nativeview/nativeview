@@ -11,7 +11,6 @@ pub mod context_menu;
 pub mod dialog;
 pub mod drawer;
 pub mod dropdown;
-pub(crate) mod dropdown_sub;
 pub mod helpers;
 pub mod hover_card;
 pub mod menu_row;

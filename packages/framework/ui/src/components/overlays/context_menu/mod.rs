@@ -75,7 +75,7 @@ where
                 MenuItemKind::Heading => {
                     return AnyView::new(render_menu_heading(
                         format!("{base_id}-heading-{kid_id}"),
-                        snapshot.label,
+                        row,
                     ));
                 }
                 _ => {}
@@ -346,7 +346,7 @@ pub fn ContextMenu(
                         MenuItemKind::Heading => {
                             return AnyView::new(render_menu_heading(
                                 format!("{b_id}-heading-{item_id}"),
-                                snapshot.label,
+                                row,
                             ));
                         }
                         _ => {}

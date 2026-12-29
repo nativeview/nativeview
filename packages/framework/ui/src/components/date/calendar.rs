@@ -12,7 +12,7 @@ use nativeview_tables::tables::{
     AriaLive, AriaRole, AriaTriState, Interaction, Overflow, OverflowWrap, OverlayLayer, TextAlign,
 };
 use nativeview_view::{
-    AriaProps, EventListener, Node, OptTextProp, Text, TypedEventModifier, View,
+    AriaProps, EventListener, Node, OptTextProp, Text, TextProp, TypedEventModifier, View,
 };
 
 use crate::components::date_picker_grid::CalendarMonthGrid;
@@ -30,6 +30,9 @@ pub const DEFAULT_FALLBACK_DATE: CalendarDate = CalendarDate {
     month: 1,
     day: 1,
 };
+
+/// How far the focus ring reaches out of a day.
+const RING: f32 = 4.0;
 
 #[inline]
 fn iso_date(d: CalendarDate) -> String {
@@ -56,6 +59,23 @@ pub struct CalendarCallbacks {
     pub on_close: Callback<()>,
 }
 
+/// What screen readers call the buttons of the calendar.
+pub struct CalendarLabels {
+    /// The one that goes to the month before.
+    pub previous: TextProp,
+    /// The one that goes to the month after.
+    pub next: TextProp,
+}
+
+impl Default for CalendarLabels {
+    fn default() -> Self {
+        Self {
+            previous: TextProp::Static("Previous month".into()),
+            next: TextProp::Static("Next month".into()),
+        }
+    }
+}
+
 /// Shared accessible calendar dialog renderer (`role="dialog"`, localized header, prev/next
 /// controls, localized weekday headers ordered by `first_day_of_week`, 6×7 `role="grid"` /
 /// `role="gridcell"`, top-layer `popover="auto"` + `OverlayLayer::Popover` anchoring).
@@ -69,6 +89,7 @@ pub fn render_calendar_dialog(
     weekday_width: CopyProp<NameWidth>,
     pos_fn: impl Fn() -> (PositionOptions, Option<ComputedPosition>) + Clone + 'static,
     disabled: CopyProp<bool>,
+    labels: CalendarLabels,
     cb: CalendarCallbacks,
 ) -> impl View {
     let trigger_id = format!("{base_id}-trigger");
@@ -402,8 +423,13 @@ pub fn render_calendar_dialog(
         .with(InteractionProps::new().focusable(true).tab_index(0i16))
         .style(move || {
             let theme = use_theme();
+            // What scrolls also cuts off, so the ring around a day at the edge needs room inside.
             TypedStyle::new()
-                .width_pct(100.0)
+                .padding(RING)
+                .margin_top(-RING)
+                .margin_right(-RING)
+                .margin_bottom(-RING)
+                .margin_left(-RING)
                 .min_width_px(0.0)
                 .flex_shrink(0.0)
                 .overflow_x(Overflow::Auto)
@@ -488,7 +514,7 @@ pub fn render_calendar_dialog(
                         .aria(
                             AriaProps::new()
                                 .role(AriaRole::Button)
-                                .label("Previous month"),
+                                .label(labels.previous),
                         )
                         .with(
                             InteractionProps::new()
@@ -529,7 +555,7 @@ pub fn render_calendar_dialog(
                 .child(
                     Node::new()
                         .test_id(next_tid)
-                        .aria(AriaProps::new().role(AriaRole::Button).label("Next month"))
+                        .aria(AriaProps::new().role(AriaRole::Button).label(labels.next))
                         .with(
                             InteractionProps::new()
                                 .disabled(disabled)

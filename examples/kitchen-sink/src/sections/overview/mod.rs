@@ -19,6 +19,7 @@ pub mod theme_studio_card;
 use crate::i18n_copy::copy;
 use crate::sections::focus_shortcuts_card::FocusAndShortcutsCard;
 use crate::sections::lists_card::ListsCard;
+use crate::sections::swipe_card::SwipeCard;
 use crate::sections::truncation_card::TruncationCard;
 use crate::sections::typography_card::TypographyCard;
 use crate::sections::{
@@ -164,6 +165,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
 
             // Engine-numbered lists: nested, start, reversed, templates, marker colors
             ListsCard(pseudo: pseudo)
+            SwipeCard(pseudo: pseudo)
 
             // Line clamps and their text-overflow mark: ellipsis, clip, custom tokens
             TruncationCard(pseudo: pseudo)

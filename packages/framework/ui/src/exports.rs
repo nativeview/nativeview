@@ -267,13 +267,10 @@ pub use crate::components::{
     DEFAULT_MIN_ZOOM, DEFAULT_WHEEL_ZOOM_SENSITIVITY, HasCanvasBounds, InfiniteCanvas,
     InfiniteCanvasHandle, InfiniteCanvasState, use_infinite_canvas,
 };
-#[cfg(feature = "virtual-list")]
+#[cfg(feature = "collections")]
 pub use crate::components::{
-    CellCoord, CellRange, DEFAULT_DATA_GRID_COL_WIDTH, DEFAULT_DATA_GRID_ROW_HEIGHT, DataGrid,
-    DataGridAction, DataGridCellRenderer, DataGridColumn, DataGridHandle, DataGridSort,
-    DataGridState, DataGridViewportSlice, MAX_DATA_GRID_COL_WIDTH, MIN_DATA_GRID_COL_WIDTH,
-    encode_range_csv, encode_range_delimited, encode_range_tsv, export_range_csv_safe,
-    parse_csv_grid, parse_delimited_grid, parse_tsv_grid, use_data_grid,
+    CellContext, CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, CollectionView, Column,
+    GridLines, Phrase, Phrases, RowSize, ValueFormat,
 };
 #[cfg(feature = "charts")]
 pub use crate::components::{ChartSelection, ChartView};
@@ -494,15 +491,19 @@ pub use nativeview_style::{ThemeOverride, TypedStyle};
 #[cfg(feature = "svg")]
 pub use nativeview_svg;
 pub use nativeview_view::{AnyModifier, AnyView, ChildrenFn, Modifier, ModifierList};
+#[cfg(feature = "collections")]
+pub use nativeview_collection_view;
+#[cfg(feature = "collections")]
+pub use nativeview_query;
 #[cfg(feature = "virtual-list")]
 pub use nativeview_virtual_list;
 #[cfg(feature = "virtual-list")]
 pub use nativeview_virtual_list::{
-    AnchorConfig, AriaConfig, Axis, EdgeLatchConfig, EdgeThreshold, FenwickSizeTree, Grid2DConfig,
+    AnchorConfig, AriaConfig, Axis, CellCoord, CellPin, EdgeLatchConfig, EdgeThreshold, FenwickSizeTree, Grid2DConfig,
     Grid2DControllerConfig, Grid2DLayout, GridColumns, GridLayout, GridLayoutConfig, InitialAnchor,
     InlineDirection, ItemKey, ItemLoadState, ItemType, LinearLayout, LinearLayoutConfig,
     MasonryLayout, MasonryLayoutConfig, MasonryPlacement, MvcpConfig, NavDirection, OverscanConfig,
-    PositioningMode, PrefetchConfig, Px16, Px16Sum, RecyclePoolConfig, RecycledSlot, RevealPhase,
+    PositioningMode, PrefetchConfig, Px16, Px16Sum, RecyclePoolConfig, RecycledCell, RecycledSlot, RevealPhase,
     RowContent, ScrollAlign, ScrollEdge, SizeModel, SizeModelConfig, Sliver, SliverController,
     SliverControllerConfig, SliverCoordinator, SliverScrollView, StickToEndConfig,
     StickyHeaderEngine, StickyHeaderPlacement, StickyMode, StickySpec, UserScrollState,

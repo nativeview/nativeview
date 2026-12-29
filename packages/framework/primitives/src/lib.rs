@@ -207,6 +207,7 @@ pub use widgets::slider::{
     slider_axis_norm, slider_detent_index, slider_invert_axis, slider_touch_action, use_slider,
     use_slider_ratio,
 };
+pub use widgets::swipe_reveal::{SwipeReveal, SwipeRevealState, use_swipe_reveal};
 #[cfg(feature = "button")]
 pub use widgets::{
     accordion, collapsible, dialog, menu, popover, radio_group, select, sheet, switch, tabs,

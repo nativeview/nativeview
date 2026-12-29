@@ -1,0 +1,200 @@
+/**
+ * The kitchen-sink deals in a `CollectionView`, in real Chrome: selecting, editing, undoing, copying and pasting with
+ * the pointer and the keyboard, sorting from a header, a list on a phone with a swipe, and 10,000 x 50 cells that show
+ * the right record while the wheel turns.
+ */
+
+import { capturePng, findByTestId, setViewport } from "./helpers.mjs";
+import { pressKey } from "../helpers.mjs";
+
+const MOD = process.platform === "darwin" ? 4 : 2;
+const SHIFT = 8;
+
+const key = (cdp, name, modifiers = 0) => {
+  const isLetter = /^[a-z]$/.test(name);
+  return pressKey(cdp, {
+    key: name,
+    code: isLetter ? `Key${name.toUpperCase()}` : name,
+    windowsVirtualKeyCode: isLetter ? name.toUpperCase().charCodeAt(0) : { Enter: 13, Escape: 27, Tab: 9, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[name] || 0,
+    modifiers,
+    text: name === "Enter" ? "\r" : "",
+  });
+};
+
+const textOf = (evalJs, cdp, id) => evalJs(cdp, `document.querySelector('[data-testid="${id}"]')?.textContent ?? null`);
+
+function expect(is, what, detail) {
+  if (!is) throw new Error(`Collection: ${what}: ${JSON.stringify(detail)}`);
+}
+
+export async function runCollectionSuite(ctx) {
+  const { cdp, evalJs, waitForCondition, clickElement } = ctx;
+  // The clipboard of a headless browser belongs to nobody, so this page has its own.
+  await evalJs(cdp, `(() => {
+    let held = '';
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (text) => { held = text; window.__copied = text; },
+      readText: async () => held,
+    } });
+  })()`);
+  await waitForCondition(cdp, "The demos of the lists", () => Boolean(document.querySelector('[data-testid="ks-vl-demo-deals"]')));
+  await clickElement(cdp, findByTestId("ks-vl-demo-deals"), "Switch to the deals");
+  await editInTable(ctx);
+  await sortFromHeader(ctx);
+  await listOnPhone(ctx);
+  await setViewport(cdp, 1280, 840, false);
+  await clickElement(cdp, findByTestId("ks-vl-demo-sheet"), "Switch to the sheet");
+  await scrollSheet({ cdp, evalJs, waitForCondition, clickElement });
+}
+
+async function editInTable({ cdp, evalJs, waitForCondition, clickElement, qaDir }) {
+  await waitForCondition(cdp, "The deals as a table", () => Boolean(document.querySelector('[data-testid="ks-deals-cell-1-0"]')));
+  await capturePng(cdp, qaDir, "collection-1-table");
+  const edges = await evalJs(cdp, `[...document.querySelectorAll('[data-testid^="ks-deals-edge-"]')].map((el) => getComputedStyle(el).borderInlineEndColor)`);
+  expect(edges.length >= 6 && edges.every((color) => color === "rgba(0, 0, 0, 0)"), "nothing stands between the headings until the pointer is there", edges);
+  const before = await textOf(evalJs, cdp, "ks-deals-cell-1-0");
+  await clickElement(cdp, findByTestId("ks-deals-cell-1-0"), "Select a cell");
+  await key(cdp, "Enter");
+  await waitForCondition(cdp, "An editor with the focus", () => document.activeElement?.tagName === "INPUT");
+  const editor = await evalJs(cdp, `(() => { const e = document.activeElement; return { value: e.value, from: e.selectionStart, to: e.selectionEnd }; })()`);
+  expect(editor.value === before && editor.from === 0 && editor.to === before.length, "the editor has the text, all of it selected", { editor, before });
+  await cdp.send("Input.insertText", { text: "Harbour bridge" });
+  await key(cdp, "Enter");
+  await waitForCondition(cdp, "The new name in the cell", () => document.querySelector('[data-testid="ks-deals-cell-1-0"]')?.textContent === "Harbour bridge");
+  await waitForCondition(cdp, "No editor, and the focus still in the table", () =>
+    document.activeElement?.tagName !== "INPUT" && Boolean(document.activeElement?.closest('[data-testid="ks-deals-root"]')));
+  await key(cdp, "z", MOD);
+  await waitForCondition(cdp, "The old name again", `() => document.querySelector('[data-testid="ks-deals-cell-1-0"]')?.textContent === ${JSON.stringify(before)}`);
+
+  // Escape leaves everything as it was.
+  await clickElement(cdp, findByTestId("ks-deals-cell-1-0"), "Select it again");
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Q", code: "KeyQ", text: "Q", unmodifiedText: "Q", windowsVirtualKeyCode: 81 });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Q", code: "KeyQ", windowsVirtualKeyCode: 81 });
+  await waitForCondition(cdp, "Typing starts an edit with that letter, once", () => document.activeElement?.value === "Q");
+  await key(cdp, "Escape");
+  await waitForCondition(cdp, "Escape ends it", () => document.activeElement?.tagName !== "INPUT");
+  expect((await textOf(evalJs, cdp, "ks-deals-cell-1-0")) === before, "Escape changes nothing", before);
+
+  // Two cells down and one to the right are copied, and pasted over three others.
+  await key(cdp, "ArrowDown", SHIFT);
+  await key(cdp, "c", MOD);
+  await waitForCondition(cdp, "Two copied names", () => window.__copied?.split("\n").length === 2);
+  const copied = await evalJs(cdp, "window.__copied");
+  const shown = [before, await textOf(evalJs, cdp, "ks-deals-cell-2-0")];
+  expect(copied === shown.join("\n"), "the clipboard has the names", { copied, shown });
+  await clickElement(cdp, findByTestId("ks-deals-cell-3-0"), "Select another cell");
+  // Chrome only pastes for keys of a person, so the paste that follows them is sent from here.
+  await evalJs(cdp, `window.addEventListener('keydown', (e) => { if (e.key === 'v') window.__pasteKeyTaken = e.defaultPrevented; }, { once: true })`);
+  await key(cdp, "v", MOD);
+  const paste = await evalJs(cdp, `(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', window.__copied);
+    const goesOn = document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    return { keyTaken: window.__pasteKeyTaken, goesOn };
+  })()`);
+  expect(paste.keyTaken === false && paste.goesOn === false, "the key is left to the browser, and the table takes the paste", paste);
+  await waitForCondition(cdp, "The names in the other cells", `() => document.querySelector('[data-testid="ks-deals-cell-4-0"]')?.textContent === ${JSON.stringify(shown[1])}`);
+  await key(cdp, "z", MOD);
+  await waitForCondition(cdp, "One undo takes the paste back", `() => document.querySelector('[data-testid="ks-deals-cell-4-0"]')?.textContent !== ${JSON.stringify(shown[1])}`);
+  console.log("    PASS Collection table: edit, undo, Escape, copy and paste with the keyboard");
+}
+
+async function sortFromHeader({ cdp, evalJs, waitForCondition, clickElement }) {
+  await clickElement(cdp, findByTestId("ks-deals-grouped"), "No groups");
+  await clickElement(cdp, findByTestId("ks-deals-head-0"), "Sort by name");
+  await waitForCondition(cdp, "Names from A to Z", () => {
+    const names = [...document.querySelectorAll('[data-testid^="ks-deals-cell-"][data-testid$="-0"]')]
+      .map((el) => [Number(el.dataset.testid.split("-").at(-2)), el.textContent]).sort((a, b) => a[0] - b[0]).map(([, name]) => name);
+    return names.length > 5 && names.every((name, i) => i === 0 || names[i - 1].localeCompare(name, "en") <= 0);
+  });
+  const sorted = await evalJs(cdp, `document.querySelector('[data-testid="ks-deals-head-0"]')?.closest('[aria-sort]')?.getAttribute('aria-sort')`);
+  expect(sorted === "ascending", "screen readers hear the order", sorted);
+  await clickElement(cdp, findByTestId("ks-deals-grouped"), "Groups again");
+  console.log("    PASS Collection table: a click on a header sorts");
+}
+
+async function listOnPhone({ cdp, evalJs, waitForCondition, clickElement, qaDir }) {
+  await setViewport(cdp, 390, 844, true);
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  try {
+    await waitForCondition(cdp, "The deals as a list", () => Boolean(document.querySelector('[data-testid^="ks-deals-line-"]')) && !document.querySelector('[data-testid^="ks-deals-cell-"]'));
+    // It opens where the cursor was in the table, which may be far down.
+    await waitForCondition(cdp, "The first deal", () => {
+      for (const el of document.querySelectorAll('[data-testid="ks-deals-root"] *')) if (el.scrollTop > 0) el.scrollTop = 0;
+      return Boolean(document.querySelector('[data-testid="ks-deals-line-1"]'));
+    });
+    const at = await evalJs(cdp, `(() => {
+      const line = document.querySelector('[data-testid="ks-deals-line-1"]');
+      line.scrollIntoView({ block: 'center' });
+      const r = line.getBoundingClientRect();
+      return { left: r.left, right: r.right, y: r.top + r.height / 2, height: r.height, overflow: document.scrollingElement.scrollWidth - innerWidth };
+    })()`);
+    expect(at.height >= 44, "a line is high enough for a finger", at);
+    await capturePng(cdp, qaDir, "collection-2-list");
+    const touch = (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: at.y, id: 1 }] });
+    await touch("touchStart", at.right - 40);
+    for (let moved = 10; moved <= 110; moved += 10) {
+      await touch("touchMove", at.right - 40 - moved);
+      await new Promise((r) => setTimeout(r, 16));
+    }
+    await touch("touchEnd");
+    await waitForCondition(cdp, "Delete is uncovered", () => {
+      const button = document.querySelector('[data-testid="ks-deals-delete-1"]')?.getBoundingClientRect();
+      const front = document.querySelector('[data-testid="ks-deals-line-1-front"]')?.getBoundingClientRect();
+      return button && front && button.width >= 80 && Math.abs(front.right - button.left) < 2;
+    });
+    await capturePng(cdp, qaDir, "collection-3-swiped");
+    expect((await textOf(evalJs, cdp, "ks-deals-opened")).startsWith("Press"), "the end of a swipe opens nothing", null);
+    const deals = await textOf(evalJs, cdp, "ks-deals-line-1-front");
+    await clickElement(cdp, findByTestId("ks-deals-delete-1"), "Delete the deal");
+    await waitForCondition(cdp, "It is gone", `() => document.querySelector('[data-testid="ks-deals-line-1-front"]')?.textContent !== ${JSON.stringify(deals)}`);
+    console.log("    PASS Collection list: a phone gets the list, and a swipe deletes");
+  } finally {
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+}
+
+/** Every cell of the sheet shows its own record, also right after the wheel has stopped. */
+async function scrollSheet({ cdp, evalJs, waitForCondition, clickElement }) {
+  await waitForCondition(cdp, "The sheet", () => Boolean(document.querySelector('[data-testid="ks-sheet-cell-3-1"]')));
+  const at = await evalJs(cdp, `(() => {
+    const body = document.querySelector('[data-testid="ks-sheet-body"]');
+    body.scrollIntoView({ block: 'center' });
+    window.__sheet = () => {
+      const r = body.getBoundingClientRect();
+      const cells = [...document.querySelectorAll('[data-testid^="ks-sheet-cell-"]')].filter((el) => {
+        const c = el.getBoundingClientRect();
+        return c.width > 0 && c.right > r.left && c.left < r.right && c.bottom > r.top && c.top < r.bottom;
+      }).map((el) => { const [line, column] = el.dataset.testid.split('-').slice(-2).map(Number); return { line, column, text: el.textContent }; });
+      const wrong = cells.filter(({ line, column, text }) => {
+        const own = column === 0 ? 'ACC-' + String(line).padStart(5, '0') : column === 1 ? ['EMEA', 'APAC', 'AMER', 'LATAM', 'DACH'][line % 5] : column > 2 ? String((line * column) % 1000) : null;
+        return own !== null && text !== own;
+      });
+      return { cells: cells.length, first: Math.min(...cells.map((c) => c.line)), last: Math.max(...cells.map((c) => c.line)), wrong: wrong.slice(0, 5), nodes: document.querySelectorAll('[data-testid="ks-sheet-root"] *').length };
+    };
+    // Lines that waited for a frame are gone: those on the screen follow each other, and each cell has its own text.
+    window.__isSettled = () => { const s = __sheet(); return s.cells > 50 && s.wrong.length === 0 && s.last - s.first < 30; };
+    const r = body.getBoundingClientRect();
+    return { x: r.left + r.width * 0.6, y: r.top + r.height * 0.5 };
+  })()`);
+  const before = await evalJs(cdp, "__sheet()");
+  for (const [name, dx, dy, steps] of [["down", 0, 600, 40], ["right", 400, 0, 10], ["diagonal", 100, 600, 20], ["up", 0, -600, 20]]) {
+    const from = await evalJs(cdp, "__sheet()");
+    const sent = [];
+    for (let i = 0; i < steps; i++) {
+      sent.push(cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: dx, deltaY: dy }));
+      await new Promise((r) => setTimeout(r, 16));
+    }
+    await Promise.all(sent);
+    await waitForCondition(cdp, `Every cell shows its own record after scrolling ${name}`, () => window.__isSettled());
+    await waitForCondition(cdp, `Cells that are not needed are gone after scrolling ${name}`, `() => window.__sheet().nodes < ${before.nodes * 2}`);
+    const after = await evalJs(cdp, "__sheet()");
+    expect(dy === 0 || Math.abs(after.first - from.first) > 100, `the sheet scrolls ${name}`, { from, after });
+  }
+  await clickElement(cdp, findByTestId("ks-sheet-go-end"), "Go to the end");
+  await waitForCondition(cdp, "The last record", () => {
+    document.querySelector('[data-testid="ks-sheet-body"]').scrollIntoView({ block: 'center' });
+    return window.__isSettled() && window.__sheet().last === 9999;
+  });
+  console.log(`    PASS Collection sheet: 10,000 x 50 cells with ${before.nodes} nodes, each cell shows its own record`);
+}

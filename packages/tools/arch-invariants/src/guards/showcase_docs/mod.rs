@@ -216,10 +216,10 @@ fn collect_rust_code_idents(sources: &[(String, String)]) -> BTreeSet<String> {
 }
 
 /// Returns `true` when `idents` references widget `<snake>` (either directly by module name,
-/// exact `PascalCase` type/component name, or CamelCase `nativeview-ui` wrapper such as
-/// `TabsRoot`, `DropdownMenu`, `ToastProvider`, `BottomSheet`).
+/// exact `PascalCase` type/component name, its `use_<snake>` hook, or CamelCase `nativeview-ui`
+/// wrapper such as `TabsRoot`, `DropdownMenu`, `ToastProvider`, `BottomSheet`).
 pub fn has_widget_identifier(idents: &BTreeSet<String>, snake: &str, pascal: &str) -> bool {
-    if idents.contains(snake) || idents.contains(pascal) {
+    if idents.contains(snake) || idents.contains(pascal) || idents.contains(&format!("use_{snake}")) {
         return true;
     }
     idents.iter().any(|ident| {

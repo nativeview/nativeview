@@ -11,7 +11,6 @@ pub const UI_PUBLIC_IMPORTS_BASELINE_FILE: &str =
 /// `nativeview_primitives`, etc.) outside its own file.
 pub const UI_COMPONENTS_PRIVATE_IMPORT_ALLOWLIST: &[&str] = &[
     "packages/framework/ui/src/components/command_palette/mod.rs",
-    "packages/framework/ui/src/components/data_grid/view.rs",
     "packages/framework/ui/src/components/feedback/toast/mod.rs",
     "packages/framework/ui/src/components/inputs/native/slider.rs",
     "packages/framework/ui/src/components/overlays/sheet/mod.rs",

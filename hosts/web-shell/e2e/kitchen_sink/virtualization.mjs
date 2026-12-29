@@ -1,4 +1,4 @@
-import { runDataGridScrollSuite } from "./data_grid_scroll.mjs";
+import { runGridScrollSuite } from "./grid_scroll.mjs";
 import { capturePng, findByTestId } from "./helpers.mjs";
 
 async function scrollGesture(cdp, x, y, { xDistance = 0, yDistance = 0 }) {
@@ -450,20 +450,20 @@ export async function runVirtualizationModesSuite({
   }
   console.log(`    PASS Recycled 100k List (slots init=${recycledInit.slotCount} / #50k=${recycled50k.slotCount} / #99,999=${recycledEnd.slotCount}, maxEpoch=${recycled50k.maxEpoch}, 0 DOM leak)`);
 
-  // 7. Spreadsheet DataGrid 10k×50 (VirtualGrid2D unification: frozen row+col, auto-measure, resize, sort, range select)
-  await clickElement(cdp, findByTestId("ks-vl-demo-datagrid"), "Switch to DataGrid 10k×50 demo");
+  // 7. Grid 10k×50 (VirtualGrid2D: frozen rows and column, measured lines, a wider column, a press on a header)
+  await clickElement(cdp, findByTestId("ks-vl-demo-grid"), "Switch to Grid 10k×50 demo");
   await waitForCondition(
     cdp,
-    "DataGrid 10k×50 mounted with sticky header, frozen summary row, and auto-measured row 3",
+    "Grid 10k×50 mounted with sticky header, frozen summary row, and auto-measured row 3",
     () => {
-      const hdr0 = document.querySelector('[data-testid="ks-datagrid-hdr-0"]');
-      const sum0 = document.querySelector('[data-testid="ks-datagrid-cell-0-0"]');
-      const r1 = document.querySelector('[data-testid="ks-datagrid-cell-1-1"]');
-      const r3 = document.querySelector('[data-testid="ks-datagrid-cell-3-1"]');
+      const hdr0 = document.querySelector('[data-testid="ks-grid-cell-0-0"]');
+      const sum0 = document.querySelector('[data-testid="ks-grid-cell-1-0"]');
+      const r1 = document.querySelector('[data-testid="ks-grid-cell-2-1"]');
+      const r3 = document.querySelector('[data-testid="ks-grid-cell-4-1"]');
       return Boolean(
         hdr0 &&
           sum0 &&
-          (sum0.textContent || "").includes("SUMMARY") &&
+          (sum0.textContent || "").includes("TOTAL") &&
           r1 &&
           r3 &&
           r3.getBoundingClientRect().height > r1.getBoundingClientRect().height + 6
@@ -476,15 +476,15 @@ export async function runVirtualizationModesSuite({
   const dgInit = await evalJs(
     cdp,
     `(() => {
-      const cells = document.querySelectorAll('[data-testid^="ks-datagrid-cell-"]').length;
-      const hdr0 = document.querySelector('[data-testid="ks-datagrid-hdr-0"]').getBoundingClientRect();
-      const hdr1 = document.querySelector('[data-testid="ks-datagrid-hdr-1"]').getBoundingClientRect();
-      const hdr2 = document.querySelector('[data-testid="ks-datagrid-hdr-2"]').getBoundingClientRect();
-      const sum0 = document.querySelector('[data-testid="ks-datagrid-cell-0-0"]').getBoundingClientRect();
-      const r1c1 = document.querySelector('[data-testid="ks-datagrid-cell-1-1"]').getBoundingClientRect();
-      const r3c0 = document.querySelector('[data-testid="ks-datagrid-cell-3-0"]').getBoundingClientRect();
-      const r3c1 = document.querySelector('[data-testid="ks-datagrid-cell-3-1"]').getBoundingClientRect();
-      const r4c1 = document.querySelector('[data-testid="ks-datagrid-cell-4-1"]').getBoundingClientRect();
+      const cells = document.querySelectorAll('[data-testid^="ks-grid-cell-"]').length;
+      const hdr0 = document.querySelector('[data-testid="ks-grid-cell-0-0"]').getBoundingClientRect();
+      const hdr1 = document.querySelector('[data-testid="ks-grid-cell-0-1"]').getBoundingClientRect();
+      const hdr2 = document.querySelector('[data-testid="ks-grid-cell-0-2"]').getBoundingClientRect();
+      const sum0 = document.querySelector('[data-testid="ks-grid-cell-1-0"]').getBoundingClientRect();
+      const r1c1 = document.querySelector('[data-testid="ks-grid-cell-2-1"]').getBoundingClientRect();
+      const r3c0 = document.querySelector('[data-testid="ks-grid-cell-4-0"]').getBoundingClientRect();
+      const r3c1 = document.querySelector('[data-testid="ks-grid-cell-4-1"]').getBoundingClientRect();
+      const r4c1 = document.querySelector('[data-testid="ks-grid-cell-5-1"]').getBoundingClientRect();
       return {
         cells,
         hdr0H: hdr0.height,
@@ -506,34 +506,34 @@ export async function runVirtualizationModesSuite({
     Math.abs(dgInit.r3c0H - dgInit.r3c1H) > 2 ||
     dgInit.r4BelowR3 < -1.5
   ) {
-    throw new Error(`DataGrid 10k×50 initial geometry invalid: ${JSON.stringify(dgInit)}`);
+    throw new Error(`Grid 10k×50 initial geometry invalid: ${JSON.stringify(dgInit)}`);
   }
-  await capturePng(cdp, qaDir, "desktop-05j-vl-datagrid-initial");
+  await capturePng(cdp, qaDir, "desktop-05j-vl-grid-initial");
 
   // Jump deep X+Y (R500, C20): frozen corner, frozen summary row, frozen col, and scrolled body cell all stay aligned.
-  await clickElement(cdp, findByTestId("ks-dg-jump-mid"), "DataGrid Jump R500, C20");
+  await clickElement(cdp, findByTestId("ks-grid-middle"), "Grid Jump R500, C20");
   await waitForCondition(
     cdp,
-    "DataGrid scrolled to R500, C20 with frozen corner/row/col intact",
+    "Grid scrolled to R500, C20 with frozen corner/row/col intact",
     () =>
       Boolean(
-        document.querySelector('[data-testid="ks-datagrid-hdr-0"]') &&
-          document.querySelector('[data-testid="ks-datagrid-cell-0-0"]') &&
-          document.querySelector('[data-testid="ks-datagrid-cell-0-20"]') &&
-          document.querySelector('[data-testid="ks-datagrid-cell-500-0"]') &&
-          document.querySelector('[data-testid="ks-datagrid-cell-500-20"]')
+        document.querySelector('[data-testid="ks-grid-cell-0-0"]') &&
+          document.querySelector('[data-testid="ks-grid-cell-1-0"]') &&
+          document.querySelector('[data-testid="ks-grid-cell-1-20"]') &&
+          document.querySelector('[data-testid="ks-grid-cell-501-0"]') &&
+          document.querySelector('[data-testid="ks-grid-cell-501-20"]')
       )
   );
   await new Promise((r) => setTimeout(r, 120));
   const dgMid = await evalJs(
     cdp,
     `(() => {
-      const body = document.querySelector('[data-testid="ks-datagrid-body"]');
-      const hdr0 = document.querySelector('[data-testid="ks-datagrid-hdr-0"]').getBoundingClientRect();
-      const hdr20 = document.querySelector('[data-testid="ks-datagrid-hdr-20"]').getBoundingClientRect();
-      const sum20 = document.querySelector('[data-testid="ks-datagrid-cell-0-20"]').getBoundingClientRect();
-      const r500c0 = document.querySelector('[data-testid="ks-datagrid-cell-500-0"]').getBoundingClientRect();
-      const r500c20 = document.querySelector('[data-testid="ks-datagrid-cell-500-20"]').getBoundingClientRect();
+      const body = document.querySelector('[data-testid="ks-grid"]');
+      const hdr0 = document.querySelector('[data-testid="ks-grid-cell-0-0"]').getBoundingClientRect();
+      const hdr20 = document.querySelector('[data-testid="ks-grid-cell-0-20"]').getBoundingClientRect();
+      const sum20 = document.querySelector('[data-testid="ks-grid-cell-1-20"]').getBoundingClientRect();
+      const r500c0 = document.querySelector('[data-testid="ks-grid-cell-501-0"]').getBoundingClientRect();
+      const r500c20 = document.querySelector('[data-testid="ks-grid-cell-501-20"]').getBoundingClientRect();
       return {
         scrollLeft: body.scrollLeft,
         scrollTop: body.scrollTop,
@@ -553,45 +553,40 @@ export async function runVirtualizationModesSuite({
     !dgMid.clearFrozenCol ||
     !dgMid.clearFrozenRows
   ) {
-    throw new Error(`DataGrid scrolled X+Y alignment failed: ${JSON.stringify(dgMid)}`);
+    throw new Error(`Grid scrolled X+Y alignment failed: ${JSON.stringify(dgMid)}`);
   }
-  await capturePng(cdp, qaDir, "desktop-05k-vl-datagrid-scrolled");
+  await capturePng(cdp, qaDir, "desktop-05k-vl-grid-scrolled");
 
   // Return to Top-Left, resize col 1 (+40px), sort col 3 Desc, and select 3×3 range.
-  await clickElement(cdp, findByTestId("ks-dg-jump-top"), "DataGrid Top-Left");
-  await waitForCondition(cdp, "DataGrid back at top-left", () =>
-    Boolean(document.querySelector('[data-testid="ks-datagrid-hdr-1"]') && document.querySelector('[data-testid="ks-datagrid-cell-1-1"]'))
+  await clickElement(cdp, findByTestId("ks-grid-top"), "Grid Top-Left");
+  await waitForCondition(cdp, "Grid back at top-left", () =>
+    Boolean(document.querySelector('[data-testid="ks-grid-cell-0-1"]') && document.querySelector('[data-testid="ks-grid-cell-2-1"]'))
   );
-  await clickElement(cdp, findByTestId("ks-dg-widen-col1"), "DataGrid Widen Notes +40px");
+  await clickElement(cdp, findByTestId("ks-grid-widen"), "Grid Widen Notes +40px");
   await waitForCondition(
     cdp,
-    "DataGrid Notes column widened by +40px",
+    "Grid Notes column widened by +40px",
     `() => {
-      const h1 = document.querySelector('[data-testid="ks-datagrid-hdr-1"]');
-      const c1 = document.querySelector('[data-testid="ks-datagrid-cell-1-1"]');
+      const h1 = document.querySelector('[data-testid="ks-grid-cell-0-1"]');
+      const c1 = document.querySelector('[data-testid="ks-grid-cell-2-1"]');
       return h1 && c1 && h1.getBoundingClientRect().width >= ${dgInit.hdr1W + 36} && Math.abs(h1.getBoundingClientRect().width - c1.getBoundingClientRect().width) <= 2;
     }`
   );
-  await capturePng(cdp, qaDir, "desktop-05l-vl-datagrid-resized");
+  await capturePng(cdp, qaDir, "desktop-05l-vl-grid-resized");
 
-  await clickElement(cdp, findByTestId("ks-datagrid-hdr-3"), "DataGrid Sort Revenue Asc");
-  await clickElement(cdp, findByTestId("ks-datagrid-hdr-3"), "DataGrid Sort Revenue Desc");
-  await waitForCondition(
-    cdp,
-    "DataGrid sorted Revenue Descending (ACC-09999 at row 1, SUMMARY pinned at row 0)",
-    () =>
-      (document.querySelector('[data-testid="ks-datagrid-hdr-3"]')?.textContent || "").includes("▼") &&
-      (document.querySelector('[data-testid="ks-datagrid-cell-1-0"]')?.textContent || "").includes("ACC-09999") &&
-      (document.querySelector('[data-testid="ks-datagrid-cell-0-0"]')?.textContent || "").includes("SUMMARY")
+  // A press on a header cell gives it the focus, which must not scroll the band it is in.
+  await clickElement(cdp, findByTestId("ks-grid-cell-0-3"), "Grid: press a header cell");
+  await waitForCondition(cdp, "Grid: the pressed cell is selected", () =>
+    (document.querySelector('[data-testid="ks-grid-status"]')?.textContent || "").includes("line 0, column 3")
   );
-  const dgSortedAlign = await evalJs(
+  const dgPressed = await evalJs(
     cdp,
     `(() => {
-      const fr = document.querySelector('[data-testid="ks-datagrid-body-frozen-rows"]');
-      const h1 = document.querySelector('[data-testid="ks-datagrid-hdr-1"]').getBoundingClientRect();
-      const c1 = document.querySelector('[data-testid="ks-datagrid-cell-1-1"]').getBoundingClientRect();
-      const h3 = document.querySelector('[data-testid="ks-datagrid-hdr-3"]').getBoundingClientRect();
-      const c3 = document.querySelector('[data-testid="ks-datagrid-cell-1-3"]').getBoundingClientRect();
+      const fr = document.querySelector('[data-testid="ks-grid-frozen-rows"]');
+      const h1 = document.querySelector('[data-testid="ks-grid-cell-0-1"]').getBoundingClientRect();
+      const c1 = document.querySelector('[data-testid="ks-grid-cell-2-1"]').getBoundingClientRect();
+      const h3 = document.querySelector('[data-testid="ks-grid-cell-0-3"]').getBoundingClientRect();
+      const c3 = document.querySelector('[data-testid="ks-grid-cell-2-3"]').getBoundingClientRect();
       return {
         frScrollLeft: fr ? fr.scrollLeft : -1,
         col1Diff: Math.abs(h1.left - c1.left),
@@ -599,21 +594,11 @@ export async function runVirtualizationModesSuite({
       };
     })()`
   );
-  if (dgSortedAlign.frScrollLeft !== 0 || dgSortedAlign.col1Diff > 1.5 || dgSortedAlign.col3Diff > 1.5) {
-    throw new Error(`DataGrid header misaligned after sort click (focus-scroll bug): ${JSON.stringify(dgSortedAlign)}`);
+  if (dgPressed.frScrollLeft !== 0 || dgPressed.col1Diff > 1.5 || dgPressed.col3Diff > 1.5) {
+    throw new Error(`Grid header misaligned after a press on it: ${JSON.stringify(dgPressed)}`);
   }
-  await capturePng(cdp, qaDir, "desktop-05m-vl-datagrid-sorted");
-
-  await clickElement(cdp, findByTestId("ks-dg-select-range"), "DataGrid Select 3×3 range");
-  await waitForCondition(
-    cdp,
-    "DataGrid 3×3 range selected",
-    () =>
-      (document.querySelector('[data-testid="ks-dg-status"]')?.textContent || "").includes("(9)") &&
-      document.querySelector('[data-testid="ks-datagrid-cell-2-2"]')?.getAttribute("aria-selected") === "true"
-  );
-  await capturePng(cdp, qaDir, "desktop-05n-vl-datagrid-selected");
-  console.log(`    PASS DataGrid 10k×50 (cells=${dgInit.cells}, auto-row3=${dgInit.r3c1H.toFixed(1)}px vs row1=${dgInit.r1H.toFixed(1)}px, X+Y frozen bands aligned, resize +40px, sort Desc, 3×3 selection)`);
+  await capturePng(cdp, qaDir, "desktop-05m-vl-grid-pressed");
+  console.log(`    PASS Grid 10k×50 (cells=${dgInit.cells}, line of two=${dgInit.r3c1H.toFixed(1)}px vs one=${dgInit.r1H.toFixed(1)}px, X+Y frozen bands aligned, resize +40px, a pressed header stays in place)`);
 
   const roWarnings = await evalJs(cdp, `window.__nvRoLoopWarnings || []`);
   if (roWarnings.length > 0) {
@@ -621,5 +606,5 @@ export async function runVirtualizationModesSuite({
   }
 
   // After the check above: scrolling auto-measured rows in raises the warning (docs/BACKLOG.md).
-  await runDataGridScrollSuite({ cdp, evalJs, waitForCondition, clickElement });
+  await runGridScrollSuite({ cdp, evalJs, waitForCondition, clickElement });
 }

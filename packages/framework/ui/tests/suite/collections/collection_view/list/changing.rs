@@ -1,0 +1,216 @@
+//! How people change records, and what comes in between.
+
+use super::*;
+
+#[test]
+fn a_box_is_checked_without_opening_the_record() {
+    let mut phone = Phone::new(seeing(&["done", "title", "amount"]));
+    let html = phone.html();
+    assert_eq!(html.matches("role=\"checkbox\"").count(), 5);
+    phone.tap("deals-line-1-check");
+    assert_eq!(phone.act(|table| table.value(&"b".into(), "done")), EntityValue::Bool(true));
+    assert_eq!((phone.opened(), phone.selected()), (String::new(), Vec::new()));
+}
+
+#[test]
+fn a_new_record_gets_its_name_in_the_list() {
+    let mut phone = Phone::new(deep());
+    phone.tap("deals-add-4");
+    assert_eq!(phone.lines(), "Lead A B E Won C D Untitled");
+    assert!(phone.has("deals-title-editor-input"));
+    phone.type_text("Fjord");
+    phone.key("deals-title-editor-input", "Enter");
+    assert_eq!((phone.lines().as_str(), phone.selected()), ("Lead A B E Won C D Fjord", vec![7]));
+    assert!(!phone.has("deals-title-editor"));
+    assert_eq!(phone.opened(), "");
+
+    // The editor of a closed group opens it.
+    phone.tap("deals-line-0");
+    phone.tap("deals-add-0");
+    assert_eq!(phone.lines(), "Lead A B E Untitled Won C D Fjord");
+    phone.key("deals-title-editor-input", "Escape");
+    assert_eq!(phone.lines(), "Lead A B E Untitled Won C D Fjord");
+
+    // With the keyboard, next to where people are.
+    phone.keys("End Meta+Enter");
+    assert!(phone.has("deals-title-editor-input"));
+    phone.type_text("Glade");
+    // A click elsewhere keeps what was typed.
+    phone.tap("deals-line-1");
+    assert_eq!((phone.lines().as_str(), phone.opened().as_str()), ("Lead A B E Untitled Won C D Fjord Glade", "a"));
+
+    // Without groups, there is a line below the others.
+    phone.act(|table| table.spec().with_mut(|spec| spec.groups.clear()));
+    phone.keys("End");
+    assert_eq!(phone.cursor(), "deals-add");
+    phone.keys("Enter");
+    assert!(phone.has("deals-title-editor-input"));
+    phone.key("deals-title-editor-input", "Escape");
+    phone.tap("deals-add");
+    assert!(phone.has("deals-title-editor-input"));
+    phone.key("deals-title-editor-input", "Escape");
+    rules(&mut phone, |rules| rules.add = false);
+    assert!(!phone.has("deals-add"));
+    phone.keys("Meta+Enter");
+    assert!(!phone.has("deals-title-editor-input"));
+}
+
+#[test]
+fn a_new_record_is_named_even_if_its_first_field_is_another() {
+    let mut phone = Phone::new(seeing(&["done", "amount", "title"]));
+    phone.tap("deals-add");
+    // A number names nothing here, but it is what the view shows first.
+    assert_eq!(phone.act(|table| table.editing().map(|edit| edit.field)).as_deref(), Some("amount"));
+    phone.key("deals-title-editor-input", "Escape");
+    // A field that the list cannot edit in its place is not left open.
+    phone.act(|table| {
+        table.select(CellAt { record: 0, field: 2 });
+        table.edit(None);
+    });
+    assert_eq!(phone.act(|table| table.editing()), None);
+}
+
+#[test]
+fn a_swipe_shows_delete() {
+    let mut phone = Phone::new(seeing(&["title", "amount"]));
+    // The row stays under the finger.
+    phone.hold(1, TOUCH, -40.0);
+    assert!((phone.pulled(1) + 40.0).abs() < 12.0, "{}", phone.pulled(1));
+    phone.touch("deals-line-1-front", InteractionEvent::PointerUp, TOUCH, 160.0);
+    phone.settle();
+    assert_eq!(phone.pulled(1), 0.0, "not far enough");
+    phone.pull(1, TOUCH, -90.0);
+    assert!(phone.pulled(1) < -70.0, "{}", phone.pulled(1));
+    // The press that ends a swipe is none. The next one closes the row.
+    phone.tap("deals-line-1");
+    assert_eq!(phone.opened(), "");
+    phone.settle();
+    phone.tap("deals-line-1");
+    phone.settle();
+    assert_eq!((phone.pulled(1), phone.opened().as_str()), (0.0, ""));
+    phone.tap("deals-line-1");
+    assert_eq!(phone.opened(), "b");
+
+    phone.pull(2, TOUCH, -90.0);
+    phone.tap("deals-delete-2");
+    assert_eq!(phone.lines(), "A B D E");
+    // What was selected still is.
+    assert_eq!((phone.selected(), phone.opened().as_str()), (vec![1], ""));
+    phone.keys("Meta+z");
+    assert_eq!(phone.lines(), "A B C D E");
+    assert_eq!(phone.pulled(2), 0.0);
+}
+
+#[test]
+fn only_one_line_is_pulled_aside() {
+    let mut phone = Phone::new(seeing(&["title", "amount"]));
+    phone.pull(1, TOUCH, -90.0);
+    phone.pull(3, TOUCH, -90.0);
+    assert_eq!(phone.pulled(1), 0.0);
+    assert!(phone.pulled(3) < -70.0);
+    // A tap elsewhere closes it and does nothing else.
+    phone.tap("deals-line-0");
+    phone.settle();
+    assert_eq!((phone.pulled(3), phone.opened().as_str(), phone.selected()), (0.0, "", vec![]));
+    // A mouse selects text or drags elsewhere, and has other ways to delete.
+    phone.pull(3, MOUSE, -90.0);
+    assert_eq!(phone.pulled(3), 0.0);
+    // Nothing is on the other side.
+    phone.pull(3, TOUCH, 90.0);
+    assert_eq!(phone.pulled(3), 0.0);
+    rules(&mut phone, |rules| rules.delete = false);
+    assert!(!phone.has("deals-delete-3"));
+    phone.pull(3, TOUCH, -90.0);
+    assert_eq!(phone.pulled(3), 0.0);
+}
+
+#[test]
+fn scrolling_closes_what_was_pulled_aside() {
+    let mut phone = long(200);
+    phone.pull(3, TOUCH, -90.0);
+    assert!(phone.pulled(3) < -70.0);
+    phone.scroll(40.0);
+    phone.settle();
+    assert_eq!(phone.pulled(3), 0.0);
+}
+
+#[test]
+fn screen_readers_can_delete_without_a_swipe() {
+    let mut phone = Phone::new(seeing(&["title", "amount"]));
+    let delete = phone.tag("deals-delete-0");
+    assert_eq!((attribute(&delete, "role"), attribute(&delete, "aria-label")), ("button".into(), "Delete A".into()));
+    phone.tap("deals-delete-0");
+    assert_eq!(phone.lines(), "B C D E");
+}
+
+#[test]
+fn a_record_can_go_at_any_time() {
+    let mut phone = Phone::new(deep());
+    // While a finger is on it.
+    phone.touch("deals-line-1", InteractionEvent::PointerDown, TOUCH, 200.0);
+    phone.store.delete_raw("deals", "a");
+    phone.frame();
+    assert_eq!((phone.lines().as_str(), phone.opened().as_str()), ("Lead B E Won C D", ""));
+    // While it is pulled aside.
+    phone.hold(1, TOUCH, -60.0);
+    phone.store.delete_raw("deals", "b");
+    phone.settle();
+    assert_eq!((phone.lines().as_str(), phone.pulled(1)), ("Lead E Won C D", 0.0));
+    // While it is edited.
+    phone.act(|table| {
+        table.select(CellAt { record: 0, field: 0 });
+        table.edit(None);
+    });
+    phone.type_text("Elm");
+    assert!(phone.has("deals-title-editor-input"));
+    phone.store.delete_raw("deals", "e");
+    phone.frame();
+    assert!(!phone.has("deals-title-editor-input"));
+    assert_eq!(phone.lines(), "Lead Won C D");
+    phone.keys("ArrowDown");
+    assert_ne!(phone.cursor(), "");
+}
+
+#[test]
+fn a_group_can_close_around_an_edit() {
+    let mut phone = Phone::new(deep());
+    phone.act(|table| {
+        table.select(CellAt { record: 1, field: 0 });
+        table.edit(None);
+    });
+    phone.type_text("Birch");
+    phone.tap("deals-line-0");
+    assert!(!phone.has("deals-title-editor-input"));
+    assert_eq!(phone.act(|table| table.editing()), None);
+    phone.tap("deals-line-0");
+    assert_eq!(phone.lines(), "Lead A Birch E Won C D");
+}
+
+#[test]
+fn an_edit_ends_when_people_scroll_it_away() {
+    let mut phone = long(200);
+    phone.act(|table| {
+        table.select(CellAt { record: 0, field: 0 });
+        table.edit(None);
+    });
+    phone.type_text("First");
+    phone.scroll(4_000.0);
+    phone.frame();
+    assert_eq!(phone.act(|table| table.editing()), None);
+    assert_eq!(phone.act(|table| table.value(&"r00000".into(), "title")), text("First"));
+}
+
+#[test]
+fn nothing_glides_if_people_do_not_want_that() {
+    let traits = TraitOverrides::new().with::<ReducedMotion>(true);
+    let mut phone = Phone::with(seeing(&["title", "amount"]), traits, CollectionLook::default());
+    phone.hold(1, TOUCH, -60.0);
+    assert!(phone.pulled(1) < -40.0, "a finger still moves it");
+    phone.touch("deals-line-1-front", InteractionEvent::PointerUp, TOUCH, 140.0);
+    for _ in 0..2 {
+        phone.now_us += 16_000;
+        phone.sheet.surface.tick(phone.sheet.now_us / 1_000);
+        phone.frame();
+    }
+    assert_eq!(phone.pulled(1), -88.0);
+}

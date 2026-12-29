@@ -3,12 +3,12 @@
 pub mod canvas_viewport;
 pub mod cell_paint_grid;
 pub mod code_editor;
+#[cfg(feature = "collections")]
+pub mod collection;
 pub mod color_area_picker;
 pub mod command_palette;
 pub(crate) mod control_chrome;
 pub mod craft;
-#[cfg(feature = "virtual-list")]
-pub mod data_grid;
 #[cfg(feature = "virtual-list")]
 pub mod data_table;
 pub mod date;
@@ -228,13 +228,10 @@ pub use craft::{
     use_paste_with_intent, use_pull_to_refresh, use_scroll_landmark, use_submit_flight_guard,
     write_error_announcement, write_middle_truncated_into,
 };
-#[cfg(feature = "virtual-list")]
-pub use data_grid::{
-    CellCoord, CellRange, DEFAULT_DATA_GRID_COL_WIDTH, DEFAULT_DATA_GRID_ROW_HEIGHT, DataGrid,
-    DataGridAction, DataGridCellRenderer, DataGridColumn, DataGridHandle, DataGridSort,
-    DataGridState, DataGridViewportSlice, MAX_DATA_GRID_COL_WIDTH, MIN_DATA_GRID_COL_WIDTH,
-    encode_range_csv, encode_range_delimited, encode_range_tsv, export_range_csv_safe,
-    parse_csv_grid, parse_delimited_grid, parse_tsv_grid, use_data_grid,
+#[cfg(feature = "collections")]
+pub use collection::{
+    CellContext, CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, CollectionView, Column,
+    GridLines, Phrase, Phrases, RowSize, ValueFormat,
 };
 #[cfg(feature = "virtual-list")]
 pub use data_table::{

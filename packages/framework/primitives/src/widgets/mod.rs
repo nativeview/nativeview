@@ -29,6 +29,7 @@ pub mod selection_area;
 pub mod sheet;
 pub mod sidebar;
 pub mod slider;
+pub mod swipe_reveal;
 #[cfg(feature = "button")]
 pub mod switch;
 #[cfg(feature = "button")]

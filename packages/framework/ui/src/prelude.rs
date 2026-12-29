@@ -213,13 +213,10 @@ pub use crate::components::{
     DEFAULT_MIN_ZOOM, DEFAULT_WHEEL_ZOOM_SENSITIVITY, HasCanvasBounds, InfiniteCanvas,
     InfiniteCanvasHandle, InfiniteCanvasState, use_infinite_canvas,
 };
-#[cfg(feature = "virtual-list")]
+#[cfg(feature = "collections")]
 pub use crate::components::{
-    CellCoord, CellRange, DEFAULT_DATA_GRID_COL_WIDTH, DEFAULT_DATA_GRID_ROW_HEIGHT, DataGrid,
-    DataGridAction, DataGridCellRenderer, DataGridColumn, DataGridHandle, DataGridSort,
-    DataGridState, DataGridViewportSlice, MAX_DATA_GRID_COL_WIDTH, MIN_DATA_GRID_COL_WIDTH,
-    encode_range_csv, encode_range_delimited, encode_range_tsv, export_range_csv_safe,
-    parse_csv_grid, parse_delimited_grid, parse_tsv_grid, use_data_grid,
+    CellContext, CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, CollectionView, Column,
+    GridLines, Phrase, Phrases, RowSize, ValueFormat,
 };
 #[cfg(feature = "charts")]
 pub use crate::components::{

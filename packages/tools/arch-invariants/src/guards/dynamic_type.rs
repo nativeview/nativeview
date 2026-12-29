@@ -37,6 +37,8 @@ pub const GEOMETRY: &[(&str, &str, &str)] = &[
     ("packages/framework/ui/src/components/layout/disclosure.rs", "Disclosure", "transient ClipUncover animation from measured intrinsic height"),
     ("packages/framework/ui/src/components/overlays/sheet/parts.rs", "resolve_sheet_root_style", "sheet detent and viewport extent geometry"),
     ("packages/framework/ui/src/components/overlays/sheet/dock/morph.rs", "apply_morph_style", "transient sheet-to-dock morph frame"),
+    ("packages/framework/ui/src/components/collection/cell/options.rs", "list", "viewport of a virtual list, as high as its scaled rows"),
+    ("packages/framework/ui/src/components/collection/cell/several.rs", "line", "one line of wrapped chips, as high as the scaled text"),
 ];
 
 fn is_geometry(rel: &str, func: &str) -> bool {
@@ -176,6 +178,17 @@ pub fn scan_dynamic_type_fixed_height(
             let prev_fn = self.current_fn.replace(f.sig.ident.to_string());
             let prev_binding = self.current_binding.take();
             visit::visit_item_fn(self, f);
+            self.current_fn = prev_fn;
+            self.current_binding = prev_binding;
+        }
+
+        fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+            if is_cfg_test_attr(&f.attrs) {
+                return;
+            }
+            let prev_fn = self.current_fn.replace(f.sig.ident.to_string());
+            let prev_binding = self.current_binding.take();
+            visit::visit_impl_item_fn(self, f);
             self.current_fn = prev_fn;
             self.current_binding = prev_binding;
         }

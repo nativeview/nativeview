@@ -1,0 +1,68 @@
+//! What stands below the records: a line that adds one, and the totals.
+
+use nativeview_reactive::Memo;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaRole, CursorKind};
+use nativeview_view::{AriaProps, Node, Text, View};
+use nativeview_virtual_list::RecycledCell;
+
+use super::boxes::cell_box;
+use super::{Sheet, counted, heading};
+use crate::components::collection::Phrase;
+use crate::components::collection::parts as shared;
+use crate::theme::use_theme;
+
+/// The line that adds a record. All of it can be pressed.
+pub(super) fn adds(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl View {
+    let id = move || is_first.then(|| sheet.frame.id(format_args!("add")));
+    Node::new()
+        .debug_id(id)
+        .test_id(id)
+        .aria(AriaProps::new().role(if is_first { AriaRole::Button } else { AriaRole::GridCell }))
+        .with(counted(slot))
+        .with(super::pointer::hovers(sheet, slot))
+        .style(move || {
+            let theme = use_theme();
+            let is_hovered =
+                sheet.hovered.get().is_some() && sheet.hovered.get() == slot.cell.get().map(|cell| cell.row);
+            cell_box(sheet, &theme, is_first, false)
+                .bg(shared::shaded(&theme, if is_hovered { 7 } else { 0 }))
+                .color(if is_hovered { theme.text.primary } else { theme.text.secondary })
+                .cursor(CursorKind::Pointer)
+        })
+        .on_press(move |_| {
+            sheet.frame.table.add_record(&[]);
+        })
+        .child(is_first.then(|| {
+            (
+                shared::line_icon(shared::PLUS, 14.0),
+                Text(move || sheet.frame.say(Phrase::New)).style(|| TypedStyle::new().min_width_px(0.0).max_lines(1)),
+            )
+        }))
+}
+
+/// What all records add up to.
+pub(super) fn totals(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl View {
+    let (frame, table) = (sheet.frame, sheet.frame.table);
+    let text = move || {
+        let column = slot.cell.get().map_or(0, |cell| cell.col);
+        let totals = table.view().read(|view| heading::totals(sheet, column, &view.root()));
+        heading::written(sheet, column, &totals.unwrap_or_default())
+    };
+    let count = Memo::new(move || table.view().read(|view| view.root().len()).unwrap_or(0));
+    let id = move || slot.in_use().map(|cell| frame.id(format_args!("total-{}", cell.col)));
+    Node::new()
+        .debug_id(id)
+        .test_id(id)
+        .aria(AriaProps::new().role(if is_first { AriaRole::RowHeader } else { AriaRole::GridCell }))
+        .with(counted(slot))
+        .style(move || {
+            let theme = use_theme();
+            cell_box(sheet, &theme, is_first, !is_first).font_weight(550)
+        })
+        .child(is_first.then(|| {
+            let records = move || shared::records(frame, count.get());
+            shared::fact(None, records, |theme| TypedStyle::new().font_size(theme.typography.ui.size).min_width_px(0.0))
+        }))
+        .child(heading::total(text))
+}

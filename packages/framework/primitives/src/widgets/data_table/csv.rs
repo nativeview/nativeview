@@ -381,7 +381,7 @@ pub fn export_csv<S: AsRef<str>>(
 }
 
 /// Encodes a rectangular grid (`rows × cols`) delimited by `delimiter` using RFC 4180 quoting and
-/// `'\n'` row terminators (shared clipboard encoder for `DataGrid` and `DataTable`).
+/// `'\n'` row terminators (clipboard encoder of `DataTable`).
 pub fn encode_delimited_cells(
     rows: usize,
     cols: usize,

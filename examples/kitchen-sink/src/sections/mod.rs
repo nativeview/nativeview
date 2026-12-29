@@ -20,6 +20,7 @@ pub mod overlays;
 pub mod portal_clip_card;
 pub mod selection;
 pub mod style_v2;
+pub mod swipe_card;
 pub mod truncation_card;
 pub mod typography_card;
 pub mod vector;

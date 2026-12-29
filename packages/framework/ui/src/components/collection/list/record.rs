@@ -1,0 +1,376 @@
+//! The line of a record, and the one that adds a record.
+
+use std::rc::Rc;
+
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_collection_view::prelude::{Field, FieldType};
+use nativeview_primitives::use_swipe_reveal;
+use nativeview_query::{EntityId, EntityValue};
+use nativeview_reactive::{Memo, untrack};
+use nativeview_style::TypedStyle;
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
+use nativeview_view::{AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, View};
+
+use super::lines::HEIGHT;
+use super::{List, SIDE, Stop, counted, fields, roomy};
+use crate::components::collection::{CellContext, Phrase, cell, parts};
+use crate::components::interactive::{InteractionProps, active_bg, hover_bg};
+use crate::theme::{Theme, use_theme};
+
+/// How wide the button behind a record is, before the scale of the text.
+const DELETE: f32 = 88.0;
+/// How high a line without a second one is.
+const LOW: f32 = 48.0;
+
+/// The line of a record. A tap selects and opens it. A finger pulls it aside to show a button that deletes it.
+pub(super) fn record(list: List, record: EntityId, line: Memo<usize>) -> impl View {
+    let (frame, table) = (list.frame, list.frame.table);
+    let found = Memo::new(move || list.found(line.get()).unwrap_or_default());
+    let can_delete = Memo::new(move || table.rules(|rules| rules.delete));
+    let swipe = use_swipe_reveal(untrack(use_theme).scaled_control_px(DELETE));
+    let is_selected = Memo::new(move || {
+        let at = found.get().at;
+        table.selection(|selection| {
+            selection.range().is_some_and(|(first, last)| (first.record..=last.record).contains(&at))
+        })
+    });
+    let has_ring = Memo::new(move || list.has_ring.get() && list.cursor.get() == Some(line.get()));
+    let nests = Memo::new(move || table.spec().with(|spec| spec.nest.is_some()));
+    let label = {
+        let record = record.clone();
+        move || list.fields.with(|fields| fields.label(frame, &record))
+    };
+    let id = move || list.id(line.get());
+    let press = {
+        let record = record.clone();
+        move |extend: bool| {
+            // The end of a swipe is no press, and a press closes what a swipe has opened.
+            if !swipe.takes_press() && !list.put_back() {
+                list.press(&record, untrack(|| found.get()).at, extend);
+            }
+        }
+    };
+    let pulls = {
+        let record = record.clone();
+        move || {
+            let other = list.pulled.with_mut(|pulled| pulled.replace((record.clone(), swipe)));
+            if let Some((_, other)) = other.filter(|(other, _)| *other != record) {
+                other.set_open(false);
+            }
+        }
+    };
+    let front = Node::new()
+        .test_id(move || frame.id(format_args!("line-{}-front", line.get())))
+        .with(swipe.movement(move || list.is_rtl.get()))
+        .when(move || can_delete.get(), move || swipe.gesture(move || list.is_rtl.get(), pulls.clone()))
+        .style(move || {
+            let theme = use_theme();
+            let (edges, found) = (list.edges.get(), found.get());
+            let has_more = list.fields.with(|fields| !fields.more.is_empty());
+            let height = theme.scaled_control_px(if has_more { HEIGHT } else { LOW }).max(LOW);
+            let base = if is_selected.get() { parts::tinted(&theme) } else { theme.surface.base };
+            let (hover, active) = (hover_bg(&theme, base), active_bg(&theme, base));
+            let style = TypedStyle::new()
+                .position_relative()
+                .flex_row()
+                .align_items(FlexAlign::Center)
+                .gap(12.0)
+                .width_pct(100.0)
+                .min_height_px(height)
+                .padding_top(10.0)
+                .padding_bottom(10.0)
+                .padding_left(SIDE + edges.left)
+                .padding_right(SIDE + edges.right)
+                .border_bottom_width(1.0)
+                .border_bottom_color(theme.border.subtle)
+                .bg(base)
+                .color(if found.is_match { theme.text.primary } else { theme.text.tertiary })
+                .font_size(frame.text_size(&theme))
+                .cursor(CursorKind::Pointer)
+                .on_hover_with(|style| style.bg(hover))
+                .on_active_with(|style| style.bg(active));
+            if has_ring.get() { style.outline(2.0, theme.border.focus).outline_offset(-2.0) } else { style }
+        })
+        .child(Show::new(move || nests.get(), {
+            let record = record.clone();
+            move || nested(list, record.clone(), line)
+        }))
+        .child(KeyedRemount::new(move || list.fields.get(), {
+            let record = record.clone();
+            move |fields: &fields::Fields| content(list, &record, fields, line)
+        }));
+    Node::new()
+        .debug_id(id)
+        .test_id(id)
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::TreeItem)
+                .label(label)
+                .level(move || {
+                    let groups = table.spec().with(|spec| spec.groups.len());
+                    u8::try_from(groups + found.get().depth + 1).ok()
+                })
+                .selected(move || Some(if is_selected.get() { AriaTriState::True } else { AriaTriState::False }))
+                .expanded(move || {
+                    let found = found.get();
+                    found.has_children.then_some(if found.is_open { AriaTriState::True } else { AriaTriState::False })
+                }),
+        )
+        .with(counted(list, line))
+        .style(|| TypedStyle::new().position_relative().width_pct(100.0).overflow_clip())
+        .on_pointer(InteractionEvent::PointerDown, move |cx| list.has_shift.set(cx.event().shift()))
+        .on_press(move |cx| {
+            // Not every host says with the press which keys are held.
+            let has_shift = list.has_shift.with_mut(std::mem::take);
+            press(has_shift || cx.event().shift());
+        })
+        .child(Show::new(move || can_delete.get(), move || {
+            let (name, record) = (record.clone(), record.clone());
+            let name = move || frame.say(Phrase::DeleteRecord(&list.fields.with(|fields| fields.name(frame, &name))));
+            Node::new()
+                .test_id(move || frame.id(format_args!("delete-{}", line.get())))
+                .aria(AriaProps::new().role(AriaRole::Button).label(name))
+                .with(InteractionProps::new().tab_index(-1_i16).keep_focus_on_press(true))
+                .style(move || {
+                    let theme = use_theme();
+                    let pulled = swipe.pulled();
+                    let style = TypedStyle::new()
+                        .position_absolute()
+                        .inset_top_px(0.0)
+                        .inset_bottom_px(0.0)
+                        // It grows with a line that is pulled further.
+                        .width_px(theme.scaled_control_px(DELETE).max(pulled))
+                        .flex_row()
+                        .align_items(FlexAlign::Center)
+                        .justify_content(FlexJustify::Center)
+                        .cursor(CursorKind::Pointer)
+                        .font_size(frame.text_size(&theme))
+                        .font_weight(500);
+                    let style = if list.is_rtl.get() { style.inset_left_px(0.0) } else { style.inset_right_px(0.0) };
+                    // Nothing of it shines through at the edge of a line that is closed.
+                    if pulled > 0.0 {
+                        style.bg(theme.status.danger.solid).color(theme.status.danger.on_solid)
+                    } else {
+                        style.color(ColorRgba::TRANSPARENT)
+                    }
+                })
+                .on_press(move |cx| {
+                    cx.stop_propagation();
+                    table.delete_record(&record);
+                })
+                .child(Text(move || frame.say(Phrase::Delete)).style(|| TypedStyle::new().max_lines(1)))
+        }))
+        .child(front)
+}
+
+/// What stands in front of a record in a view with records below others.
+fn nested(list: List, record: EntityId, line: Memo<usize>) -> impl View {
+    let found = Memo::new(move || list.found(line.get()).unwrap_or_default());
+    let depth = Memo::new(move || found.get().depth);
+    let has_children = Memo::new(move || found.get().has_children);
+    let toggle = move || list.frame.table.set_record_open(&record, !untrack(|| found.get()).is_open);
+    let id = move || Some(list.frame.id(format_args!("toggle-{}", line.get())));
+    // Records without others below them are in line with those that have some.
+    let chevron = Node::new().style(|| TypedStyle::new().width_px(use_theme().scaled_control_px(22.0)).flex_shrink(0.0));
+    let chevron = chevron.child(Show::new(move || has_children.get(), move || {
+        let icon = parts::chevron(move || list.is_rtl.get(), move || found.get().is_open);
+        let button = parts::button(id, move || list.frame.say(Phrase::Below), icon, toggle.clone());
+        roomy(11.0, toggle.clone(), button)
+    }));
+    // Together they are one item of the line, so that the first level has no gap more than the others.
+    Node::new()
+        .style(|| TypedStyle::new().flex_row().align_items(FlexAlign::Center).flex_shrink(0.0))
+        .child(KeyedRemount::new(move || depth.get(), |depth: &usize| parts::indent(*depth)))
+        .child(chevron)
+}
+
+fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<usize>) -> impl View + use<> {
+    let (frame, table) = (list.frame, list.frame.table);
+    let cell = |field: &Rc<Field>| CellContext { table, record: record.clone(), field: Rc::clone(field) };
+    let check = fields.check.as_ref().map(|field| {
+        let cell = cell(field);
+        let small = cell::content(frame, cell.clone());
+        let check = move || {
+            if untrack(|| table.rules(|rules| rules.of(&cell.field.id).is_possible())) {
+                cell.set(&EntityValue::Bool(untrack(|| cell.value()).as_bool() != Some(true)));
+            }
+        };
+        roomy(14.0, check, small).test_id(move || frame.id(format_args!("line-{}-check", line.get())))
+    });
+    let title = match &fields.title {
+        Some(field) => title(list, cell(field), line).into_any_view(),
+        None => {
+            let record = record.clone();
+            Text(move || list.fields.with(|fields| fields.name(frame, &record))).style(one_line).into_any_view()
+        }
+    };
+    let more: Vec<_> = fields.more.iter().map(cell).collect();
+    let has_more = Memo::new({
+        let more = more.clone();
+        move || more.iter().any(|cell| !fields::is_empty(frame, cell))
+    });
+    let first = Node::new()
+        .style(|| TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(10.0).min_width_px(0.0))
+        .child(Node::new().style(|| TypedStyle::new().flex_grow(1.0).flex_basis_px(0.0).min_width_px(0.0).font_weight(550)).child(title))
+        .child(fields.end.as_ref().map(|field| value(list, cell(field), |style| style.max_width_pct(50.0))));
+    let second = Show::new(move || has_more.get(), move || {
+        let mut more = more.clone();
+        // Of several, the last has its place at the end, also where the others are empty.
+        let last = if more.len() > 1 { more.pop() } else { None };
+        Node::new()
+            .style(|| {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .flex_row()
+                    .align_items(FlexAlign::Center)
+                    .gap(12.0)
+                    .min_width_px(0.0)
+                    .color(theme.text.secondary)
+                    .font_size(theme.typography.ui.size)
+            })
+            .child(
+                Node::new()
+                    .style(|| {
+                        TypedStyle::new()
+                            .flex_row()
+                            .align_items(FlexAlign::Center)
+                            .gap(12.0)
+                            .flex_grow(1.0)
+                            .flex_basis_px(0.0)
+                            .min_width_px(0.0)
+                    })
+                    .children(more.into_iter().map(|cell| {
+                        // Names can end in dots. A single option is short, and unreadable if it is cut.
+                        let is_option = matches!(cell.field.kind, FieldType::Choice { many: false, .. });
+                        let style = move |style: TypedStyle| {
+                            if is_option { style.flex_shrink(0.0).max_width_pct(50.0) } else { style }
+                        };
+                        value(list, cell, style).into_any_view()
+                    }).collect::<Vec<_>>()),
+            )
+            .child(last.map(|cell| value(list, cell, |style| style.max_width_pct(60.0))))
+    });
+    (
+        check,
+        Node::new()
+            .style(|| TypedStyle::new().flex_col().flex_grow(1.0).flex_basis_px(0.0).min_width_px(0.0).gap(3.0))
+            .child(first)
+            .child(second),
+    )
+}
+
+/// A value, or nothing if there is none, so that it leaves no gap.
+fn value(list: List, cell: CellContext, style: impl Fn(TypedStyle) -> TypedStyle + Copy + 'static) -> impl View {
+    let frame = list.frame;
+    let is_there = Memo::new({
+        let cell = cell.clone();
+        move || !fields::is_empty(frame, &cell)
+    });
+    Show::new(move || is_there.get(), move || {
+        Node::new()
+            .style(move || style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).min_width_px(0.0)))
+            .child(cell::content(frame, cell.clone()))
+    })
+}
+
+/// What the record is called, and the editor for that.
+fn title(list: List, cell: CellContext, line: Memo<usize>) -> impl View {
+    let (frame, table) = (list.frame, list.frame.table);
+    let is_edited = Memo::new({
+        let cell = cell.clone();
+        move || {
+            let is_this = table.editing().is_some_and(|edit| edit.record == cell.record && edit.field == cell.field.id);
+            // A record can be in several groups. The one that people chose is edited.
+            is_this && list.cursor.get() == Some(line.get())
+        }
+    });
+    let is_missing = Memo::new({
+        let cell = cell.clone();
+        move || fields::is_empty(frame, &cell)
+    });
+    let edited = cell.clone();
+    Node::new()
+        .style(|| TypedStyle::new().position_relative().flex_row().align_items(FlexAlign::Center).min_width_px(0.0))
+        .child(KeyedRemount::new(move || is_missing.get(), move |is_missing: &bool| {
+            if *is_missing {
+                let says = Text(move || frame.say(Phrase::Untitled));
+                says.style(|| one_line().color(use_theme().text.tertiary)).into_any_view()
+            } else {
+                cell::content(frame, cell.clone())
+            }
+        }))
+        .child(Show::new(move || is_edited.get(), move || {
+            let anchor = frame.id(format_args!("title"));
+            Node::new()
+                .debug_id(anchor.clone())
+                .test_id(anchor.clone())
+                // The editor is larger than the text by its padding, so that the text stays where it is.
+                .style(|| {
+                    TypedStyle::new()
+                        .position_absolute()
+                        .inset_top_px(-7.0)
+                        .inset_bottom_px(-7.0)
+                        .inset_left_px(-cell::CELL_PADDING)
+                        .inset_right_px(-cell::CELL_PADDING)
+                        .z_index(1)
+                })
+                .child(cell::editor(frame, edited.clone(), &anchor))
+        }))
+}
+
+/// The line below the records: it adds one, and leaves room for what the system covers.
+pub(super) fn end(list: List) -> impl View {
+    let frame = list.frame;
+    let has_line = Memo::new(move || list.end.get().line.is_some());
+    let has_ring = Memo::new(move || list.has_ring.get() && list.stop.with(|stop| matches!(stop, Some(Stop::New))));
+    let id = frame.id(format_args!("add"));
+    (
+        Show::new(move || has_line.get(), move || {
+            Node::new()
+                .debug_id(id.clone())
+                .test_id(id.clone())
+                .aria(AriaProps::new().role(AriaRole::TreeItem).label(move || frame.say(Phrase::NewRecord)))
+                .style(move || {
+                    let theme = use_theme();
+                    let edges = list.edges.get();
+                    let style = TypedStyle::new()
+                        .flex_row()
+                        .align_items(FlexAlign::Center)
+                        .gap(8.0)
+                        .width_pct(100.0)
+                        .min_height_px(theme.scaled_control_px(LOW).max(LOW))
+                        .padding_left(SIDE + edges.left)
+                        .padding_right(SIDE + edges.right)
+                        .color(theme.text.secondary)
+                        .font_size(frame.text_size(&theme))
+                        .cursor(CursorKind::Pointer);
+                    let style = hovered(style, &theme);
+                    if has_ring.get() { style.outline(2.0, theme.border.focus).outline_offset(-2.0) } else { style }
+                })
+                .on_press(move |cx| {
+                    cx.stop_propagation();
+                    list.has_ring.set(false);
+                    if !list.put_back() {
+                        list.add(&[]);
+                    }
+                })
+                .child(parts::line_icon(parts::PLUS, 16.0))
+                .child(Text(move || frame.say(Phrase::New)).style(one_line))
+        }),
+        Show::new(move || list.end.get().room > 0.0, move || {
+            Node::new()
+                .test_id(frame.id(format_args!("room")))
+                .style(move || TypedStyle::new().min_height_px(list.end.get().room))
+        }),
+    )
+}
+
+fn hovered(style: TypedStyle, theme: &Theme) -> TypedStyle {
+    let (hover, active) = (hover_bg(theme, theme.surface.base), active_bg(theme, theme.surface.base));
+    style.on_hover_with(|style| style.bg(hover)).on_active_with(|style| style.bg(active))
+}
+
+fn one_line() -> TypedStyle {
+    TypedStyle::new().min_width_px(0.0).max_lines(1)
+}

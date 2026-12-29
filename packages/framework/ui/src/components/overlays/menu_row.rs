@@ -78,8 +78,8 @@ pub fn render_menu_separator(test_id: String) -> Node {
         })
 }
 
-/// Renders a non-interactive section heading row (`data-slot="menu-heading"`).
-pub fn render_menu_heading(test_id: String, label: String) -> Node {
+/// Renders a non-interactive section heading row (`data-slot="menu-heading"`). It follows the label of its item.
+pub fn render_menu_heading(test_id: String, row: ReadSignal<(usize, MenuItem)>) -> Node {
     Node::new()
         .test_id(test_id)
         .data_slot("menu-heading")
@@ -91,7 +91,7 @@ pub fn render_menu_heading(test_id: String, label: String) -> Node {
                 .padding_x(theme.spacing.sm)
                 .padding_y(theme.spacing.xs)
         })
-        .child(Text(label).data_slot("menu-heading-label").style(move || {
+        .child(Text(move || row.with(|(_, item)| item.label.clone())).data_slot("menu-heading-label").style(move || {
             let theme = use_theme();
             TypedStyle::new()
                 .font_size(theme.typography.caption.size)

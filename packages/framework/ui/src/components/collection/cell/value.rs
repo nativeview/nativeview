@@ -1,0 +1,218 @@
+//! What is in a cell while nobody edits it.
+
+use std::rc::Rc;
+
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_collection_view::prelude::{Field, FieldType};
+use nativeview_query::EntityValue;
+use nativeview_reactive::{Memo, untrack};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
+use nativeview_view::{AnyView, AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, View};
+
+use super::color::{color, tint, wash};
+use super::several::several;
+use super::text::{group_name, group_text, ids, name, text};
+use crate::components::collection::{CellContext, CollectionFrame, Phrase};
+use crate::components::primitives::avatar::Avatar;
+use crate::components::primitives::icon::{Icon, IconSource};
+use crate::components::roles::checkbox_colors;
+use crate::theme::use_theme;
+use crate::IconSize;
+
+/// Reads the value of a cell without copying it. The caller runs again when it changes.
+pub(super) fn read<R>(cell: &CellContext, read: impl FnOnce(&EntityValue) -> R) -> R {
+    cell.table.collection().with_record(&cell.record, |fields| {
+        read(fields.and_then(|fields| fields.get(&cell.field.id)).unwrap_or(&EntityValue::Null))
+    })
+}
+
+/// What is in a cell, in one line. It follows its value.
+pub(crate) fn content(frame: CollectionFrame, cell: CellContext) -> AnyView {
+    if let Some(render) = frame.column(&cell.field.id, |column| column.render) {
+        return render.render(cell);
+    }
+    let is_formatted = frame.column(&cell.field.id, |column| column.format.as_ref().map(|_| ())).is_some();
+    match cell.field.kind {
+        FieldType::Checkbox if !is_formatted => checkbox(frame, cell).into_any_view(),
+        FieldType::Choice { many: false, .. } | FieldType::Reference { many: false, .. } if !is_formatted => {
+            one(frame, cell).into_any_view()
+        }
+        FieldType::Choice { .. } | FieldType::Reference { .. } if !is_formatted => {
+            several(frame, cell).into_any_view()
+        }
+        FieldType::Text => title(frame, cell).into_any_view(),
+        _ => Text(move || read(&cell, |value| text(frame, &cell.field, value)))
+            .style(|| one_line().tabular_nums())
+            .into_any_view(),
+    }
+}
+
+/// The value that the records of a group have in common.
+pub(crate) fn heading(frame: CollectionFrame, field: &Rc<Field>, value: &EntityValue) -> AnyView {
+    let is_missing = Memo::new({
+        let (field, value) = (Rc::clone(field), value.clone());
+        move || group_text(frame, &field, &value).is_none()
+    });
+    if matches!(field.kind, FieldType::Choice { .. } | FieldType::Reference { .. }) && !untrack(|| is_missing.get()) {
+        return entry(frame, field, value);
+    }
+    let (field, value) = (Rc::clone(field), value.clone());
+    title_or_quiet(move || group_name(frame, &field, &value), is_missing).into_any_view()
+}
+
+/// An option or a record, as it looks in cells, in headings and in the menu to pick from.
+pub(super) fn entry(frame: CollectionFrame, field: &Field, id: &EntityValue) -> AnyView {
+    match &field.kind {
+        FieldType::Reference { .. } => person(frame, field.clone(), id.clone()).into_any_view(),
+        kind => {
+            let name = name(frame, field, id).unwrap_or_default().into_owned();
+            chip(name, tint(kind, id), matches!(kind, FieldType::Choice { many: true, .. })).into_any_view()
+        }
+    }
+}
+
+pub(super) fn one(frame: CollectionFrame, cell: CellContext) -> impl View {
+    let id = Memo::new({
+        let cell = cell.clone();
+        move || read(&cell, |value| ids(value).next().cloned())
+    });
+    // Another value is another chip. Moving through a table does not come here, only a change does.
+    KeyedRemount::new(
+        move || id.get(),
+        move |id: &Option<EntityValue>| match id {
+            Some(id) => entry(frame, &cell.field, id),
+            None => ().into_any_view(),
+        },
+    )
+}
+
+/// A text. The one that names the record says so if it is missing.
+fn title(frame: CollectionFrame, cell: CellContext) -> impl View {
+    let is_missing = Memo::new({
+        let cell = cell.clone();
+        move || {
+            read(&cell, |value| value.as_str().is_none_or(str::is_empty))
+                && frame.table.read(|shown| shown.fields.first() == Some(&cell.field.id)) == Some(true)
+        }
+    });
+    let says = move || {
+        if is_missing.get() { frame.say(Phrase::Untitled) } else { read(&cell, |value| text(frame, &cell.field, value)) }
+    };
+    title_or_quiet(says, is_missing)
+}
+
+/// A text that steps back where it stands for something that is missing.
+fn title_or_quiet(text: impl Fn() -> String + 'static, is_missing: Memo<bool>) -> impl View {
+    Text(text).style(move || if is_missing.get() { one_line().color(use_theme().text.tertiary) } else { one_line() })
+}
+
+fn one_line() -> TypedStyle {
+    TypedStyle::new().min_width_px(0.0).max_lines(1)
+}
+
+/// A single option is round and has a dot. One of several is a box, so that many of them stay calm.
+fn chip(name: String, hue: Option<f32>, is_tag: bool) -> impl View {
+    let dot = (!is_tag).then(|| {
+        Node::new().style(move || {
+            let theme = use_theme();
+            let size = theme.scaled_control_px(6.0);
+            TypedStyle::new().width_px(size).min_height_px(size).flex_shrink(0.0).radius(size / 2.0).bg(color(&theme, hue))
+        })
+    });
+    Node::new()
+        .style(move || {
+            let theme = use_theme();
+            let (height, color) = (theme.scaled_control_px(20.0), color(&theme, hue));
+            let style = TypedStyle::new()
+                .flex_row()
+                .align_items(FlexAlign::Center)
+                .gap(6.0)
+                .min_height_px(height)
+                .min_width_px(0.0)
+                .padding_xy(if is_tag { 6.0 } else { 8.0 }, 0.0)
+                .radius(if is_tag { theme.radius.sm.min(5.0) } else { height / 2.0 })
+                .bg(wash(&theme, color));
+            if theme.is_high_contrast() { style.border(1.0, color) } else { style }
+        })
+        .child(dot)
+        .child(Text(name).style(|| {
+            let theme = use_theme();
+            one_line().color(theme.text.primary).font_size(theme.typography.caption.size).font_weight(500)
+        }))
+}
+
+/// A face and a name.
+fn person(frame: CollectionFrame, field: Field, id: EntityValue) -> impl View {
+    let hue = tint(&field.kind, &id);
+    let name = Memo::new(move || name(frame, &field, &id).unwrap_or_default().into_owned());
+    Node::new()
+        .style(|| TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0).min_width_px(0.0))
+        .child(
+            Avatar::builder()
+                .name(move || name.get())
+                .size(move || use_theme().scaled_control_px(18.0))
+                .decorative(true)
+                .bg(move || {
+                    let theme = use_theme();
+                    Some(wash(&theme, color(&theme, hue)))
+                })
+                .nv_style(move || Some(TypedStyle::new().color(use_theme().text.primary)))
+                .build(),
+        )
+        .child(Text(move || name.get()).style(one_line))
+}
+
+/// A box that a press checks or unchecks.
+fn checkbox(frame: CollectionFrame, cell: CellContext) -> impl View {
+    let name = frame.title(&cell.field);
+    let is_checked = Memo::new({
+        let cell = cell.clone();
+        move || read(&cell, |value| value.as_bool() == Some(true))
+    });
+    let can_change = {
+        let cell = cell.clone();
+        move || cell.table.rules(|rules| rules.of(&cell.field.id).is_possible())
+    };
+    let is_disabled = Memo::new(move || !can_change());
+    Node::new()
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Checkbox)
+                .label(name)
+                .checked(move || Some(if is_checked.get() { AriaTriState::True } else { AriaTriState::False }))
+                .read_only(move || is_disabled.get()),
+        )
+        .style(move || {
+            let theme = use_theme();
+            let (size, colors) = (theme.scaled_control_px(16.0), checkbox_colors(&theme, is_checked.get(), false));
+            TypedStyle::new()
+                .flex_row()
+                .align_items(FlexAlign::Center)
+                .justify_content(FlexJustify::Center)
+                .width_px(size)
+                .min_height_px(size)
+                .flex_shrink(0.0)
+                .hit_outset(8.0)
+                .radius(theme.radius.sm.min(4.0))
+                .bg(colors.bg)
+                .border(colors.border_width, colors.border)
+                .color(colors.fg)
+                .cursor(if is_disabled.get() { CursorKind::Default } else { CursorKind::Pointer })
+        })
+        .on_press(move |cx| {
+            cx.stop_propagation();
+            if !untrack(|| is_disabled.get()) {
+                cell.set(&EntityValue::Bool(!untrack(|| is_checked.get())));
+            }
+        })
+        .child(Show::new(move || is_checked.get(), check_mark))
+}
+
+/// The tick of a checked box, and of what is picked in a menu.
+pub(super) fn check_mark() -> impl View {
+    Icon::builder()
+        .icon(IconSource::from_stroked_paths(16.0, 16.0, 2.0, &["M3.6 8.4l3 3 5.8-6.6"]))
+        .size(IconSize::Px(12.0))
+        .build()
+}

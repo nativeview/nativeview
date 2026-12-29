@@ -23,7 +23,7 @@ use crate::{is_cfg_test_attr, line_at, RepoIndex, Violation};
 const AUDITED_DIR: &str = "packages/framework/ui/src";
 
 /// Widget-internal key policies that consume a close key themselves (never overlays).
-pub const WIDGET_KEY_POLICY_FILES: [&str; 7] = [
+pub const WIDGET_KEY_POLICY_FILES: [&str; 8] = [
     // Collapsible listbox: `Escape` collapses the popup and keeps focus in the input.
     "packages/framework/ui/src/components/selection/combobox_state.rs",
     // Select listbox: `Escape` collapses the popup and keeps focus on the trigger.
@@ -38,6 +38,8 @@ pub const WIDGET_KEY_POLICY_FILES: [&str; 7] = [
     "packages/framework/ui/src/components/inputs/actions/hold_to_confirm.rs",
     // Schedule drag-to-move/resize state machine (overflow popover closes via Overlay `close`).
     "packages/framework/ui/src/components/schedule/state.rs",
+    // Editor in a cell and drags in the table (no overlays): the close keys give them up, and the focus stays.
+    "packages/framework/ui/src/components/collection/act.rs",
 ];
 
 /// Reports every close-key string literal outside test code in `rel`.

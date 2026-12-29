@@ -145,7 +145,6 @@ const NON_COPYABLE_UI_COMPONENTS: &[(&str, Option<&str>)] = &[
     ("Table", Some("TableRecipe")),
     ("DatePicker", Some("DatePickerRecipe")),
     ("DateRangePicker", Some("DatePickerRecipe")),
-    ("DataGrid", None),
     ("CommandPalette", None),
     ("TreeView", None),
     ("RotaryDial", None),

@@ -89,7 +89,9 @@ pub use crate::components::overlays::close::{
     ModalCloseLatch, use_modal_close_latch_when, use_modal_close_latch_with,
 };
 #[cfg(feature = "overlays")]
-pub use crate::components::overlays::dropdown_sub::render_dropdown_sub_items;
+pub use crate::components::overlays::dropdown::panel::{MenuPanelConfig, build_menu_panel, dispatch_menu_key};
+#[cfg(feature = "overlays")]
+pub use crate::components::overlays::dropdown::sub::render_dropdown_sub_items;
 #[cfg(feature = "overlays")]
 pub use crate::components::overlays::menu_row::{
     menu_item_aria_checked, menu_item_aria_role, menu_item_kind_attr, menu_item_kind_mod,

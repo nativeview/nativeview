@@ -8,12 +8,11 @@
 
 use std::rc::Rc;
 
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{InteractionEvent, NV_POINTER_TYPE_TOUCH};
 use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
 use nativeview_reactive::StoredValue;
 use nativeview_tables::tables::Interaction;
 use nativeview_view::{LeafNode, Modifier, Node, TypedEventModifier};
-
 
 /// Lifecycle phase of a primary-pointer pan gesture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +67,8 @@ pub struct PanEvent {
 #[derive(Clone, Copy)]
 struct PanState {
     active: bool,
+    /// The handler knows of the pan.
+    has_begun: bool,
     pointer_id: u32,
     start_x: f32,
     start_y: f32,
@@ -83,6 +84,7 @@ impl Default for PanState {
     fn default() -> Self {
         Self {
             active: false,
+            has_begun: false,
             pointer_id: 0,
             start_x: 0.0,
             start_y: 0.0,
@@ -113,12 +115,34 @@ pub trait PanNodeExt {
     /// Pair with `.capture_on_primary_down()` in the node's style when the drag should stay
     /// captured past the node's bounds.
     fn on_pan(self, handler: impl Fn(PanEvent) + 'static) -> Self;
+
+    /// Like [`Self::on_pan`], for a node with content that scrolls and that people click.
+    ///
+    /// `starts` runs when a pointer goes down, with whether it is a finger, and says if a pan can start there. For a
+    /// finger that needs `TouchAction::NONE` where it is, or the content scrolls. The pan starts once the pointer has
+    /// moved [`PAN_SLOP_PX`]. From then on the node keeps it, also outside of its bounds. Until then a click stays a
+    /// click on what is under the pointer.
+    fn on_pan_in_scroller(
+        self,
+        starts: impl Fn(bool) -> bool + 'static,
+        handler: impl Fn(PanEvent) + 'static,
+    ) -> Self;
 }
 
 /// Builds a composable [`Modifier`] attaching the unified primary-pointer pan gesture listeners
 /// (`PointerDown` / `PointerMove` / `PointerUp` / `PointerCancel` / `LostPointerCapture`), usable
 /// inside conditional [`Node::when`] / [`LeafNode::when`] blocks.
 pub fn pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
+    pan_with(None, handler)
+}
+
+/// How far a pointer moves before [`PanNodeExt::on_pan_in_scroller`] takes it as a pan and not as a click.
+pub const PAN_SLOP_PX: f32 = 4.0;
+
+/// Says whether a pan can start where a pointer went down, which is a finger or not.
+type Starts = Box<dyn Fn(bool) -> bool>;
+
+fn pan_with(in_scroller: Option<Starts>, handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
     let state = StoredValue::new(PanState::default());
     let cb: Rc<dyn Fn(PanEvent)> = Rc::new(handler);
     let cb_move = Rc::clone(&cb);
@@ -133,6 +157,9 @@ pub fn pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
             if ev.pointer_button() != 0 || state.get().active {
                 return;
             }
+            if in_scroller.as_ref().is_some_and(|starts| !starts(ev.pointer_type() == NV_POINTER_TYPE_TOUCH)) {
+                return;
+            }
             let (x, y) = (ev.x(), ev.y());
             let now_ms = sample_ms(ev.timestamp().0);
             let mut vx = VelocityTracker::new(VelocityTrackerConfig::DRAG);
@@ -140,8 +167,10 @@ pub fn pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
             vx.start(now_ms);
             vy.start(now_ms);
             let pid = ev.pointer_id();
+            let has_begun = in_scroller.is_none();
             state.set(PanState {
                 active: true,
+                has_begun,
                 pointer_id: pid,
                 start_x: x,
                 start_y: y,
@@ -152,6 +181,9 @@ pub fn pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
                 vx,
                 vy,
             });
+            if !has_begun {
+                return;
+            }
             cb(PanEvent {
                 phase: PanPhase::Start,
                 x,
@@ -185,6 +217,9 @@ pub fn pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
             }
             if !ev.is_capture() && (ev.pointer_buttons() & 1) == 0 {
                 state.set(PanState::default());
+                if !cur.has_begun {
+                    return;
+                }
                 cb_move(PanEvent {
                     phase: PanPhase::Cancel,
                     x: cur.last_x,
@@ -212,6 +247,33 @@ pub fn pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
             let total_dy = y - cur.start_y;
             let max_abs_dx = cur.max_abs_dx.max(total_dx.abs());
             let max_abs_dy = cur.max_abs_dy.max(total_dy.abs());
+            if !cur.has_begun {
+                if max_abs_dx.max(max_abs_dy) < PAN_SLOP_PX {
+                    return;
+                }
+                let _is_new = cx.set_pointer_capture(cx.current_target());
+                cb_move(PanEvent {
+                    phase: PanPhase::Start,
+                    x: cur.start_x,
+                    y: cur.start_y,
+                    start_x: cur.start_x,
+                    start_y: cur.start_y,
+                    dx: 0.0,
+                    dy: 0.0,
+                    total_dx: 0.0,
+                    total_dy: 0.0,
+                    max_abs_dx: 0.0,
+                    max_abs_dy: 0.0,
+                    vx: 0.0,
+                    vy: 0.0,
+                    norm_x: None,
+                    norm_y: None,
+                    pointer_id: cur.pointer_id,
+                });
+            }
+            let ev = cx.event();
+            // Until the node has the pointer, the event tells the place within what is under it.
+            let is_on_node = cur.has_begun || ev.is_capture();
             let now_ms = sample_ms(ev.timestamp().0);
             let mut vx = cur.vx;
             let mut vy = cur.vy;
@@ -225,6 +287,7 @@ pub fn pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
             let vel_y = vy.velocity_at(now_ms);
             state.set(PanState {
                 active: true,
+                has_begun: true,
                 pointer_id: cur.pointer_id,
                 start_x: cur.start_x,
                 start_y: cur.start_y,
@@ -249,8 +312,8 @@ pub fn pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
                 max_abs_dy,
                 vx: vel_x,
                 vy: vel_y,
-                norm_x: ev.target_norm_x(),
-                norm_y: ev.target_norm_y(),
+                norm_x: ev.target_norm_x().filter(|_| is_on_node),
+                norm_y: ev.target_norm_y().filter(|_| is_on_node),
                 pointer_id: cur.pointer_id,
             });
         }),
@@ -267,6 +330,9 @@ pub fn pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
                 return;
             }
             state.set(PanState::default());
+            if !cur.has_begun {
+                return;
+            }
             let now_ms = sample_ms(ev.timestamp().0);
             let (x, y) = (ev.x(), ev.y());
             let total_dx = x - cur.start_x;
@@ -299,6 +365,9 @@ pub fn pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
                 return;
             }
             state.set(PanState::default());
+            if !cur.has_begun {
+                return;
+            }
             cb_cancel(PanEvent {
                 phase: PanPhase::Cancel,
                 x: cur.last_x,
@@ -327,6 +396,9 @@ pub fn pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
                 return;
             }
             state.set(PanState::default());
+            if !cur.has_begun {
+                return;
+            }
             cb_lost(PanEvent {
                 phase: PanPhase::Cancel,
                 x: cur.last_x,
@@ -356,6 +428,15 @@ impl PanNodeExt for Node {
     fn on_pan(self, handler: impl Fn(PanEvent) + 'static) -> Self {
         self.with(pan_modifier(handler))
     }
+
+    #[inline]
+    fn on_pan_in_scroller(
+        self,
+        starts: impl Fn(bool) -> bool + 'static,
+        handler: impl Fn(PanEvent) + 'static,
+    ) -> Self {
+        self.with(pan_with(Some(Box::new(starts)), handler))
+    }
 }
 
 #[nativeview_view::origins(callers)]
@@ -363,5 +444,14 @@ impl PanNodeExt for LeafNode {
     #[inline]
     fn on_pan(self, handler: impl Fn(PanEvent) + 'static) -> Self {
         self.with(pan_modifier(handler))
+    }
+
+    #[inline]
+    fn on_pan_in_scroller(
+        self,
+        starts: impl Fn(bool) -> bool + 'static,
+        handler: impl Fn(PanEvent) + 'static,
+    ) -> Self {
+        self.with(pan_with(Some(Box::new(starts)), handler))
     }
 }

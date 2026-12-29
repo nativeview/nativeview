@@ -78,6 +78,70 @@ fn on_pan_tracks_deltas_excursion_event_clock_velocity_and_pointer_isolation() {
     assert_eq!((events[1].vx, events[1].vy), (0.0, 0.0));
 }
 
+/// Content that people click and scroll: a pan begins once the pointer moved, and only where it may.
+#[test]
+fn on_pan_in_scroller_leaves_clicks_and_scrolling_alone() {
+    let log: Rc<RefCell<Vec<PanEvent>>> = Rc::default();
+    let asked: Rc<RefCell<Vec<bool>>> = Rc::default();
+    let (panned, starts) = (Rc::clone(&log), Rc::clone(&asked));
+    let mut h = UiHarness::new(move || {
+        let (panned, starts) = (Rc::clone(&panned), Rc::clone(&starts));
+        let may_start = move |is_finger: bool| {
+            starts.borrow_mut().push(is_finger);
+            !is_finger
+        };
+        Node::new()
+            .test_id("pad")
+            .on_pan_in_scroller(may_start, move |pan| panned.borrow_mut().push(pan))
+            .child(Node::new().test_id("item"))
+    });
+    let (pad, item) = (h.find("pad"), h.find("item"));
+    let mut time = 10_000;
+    let mut send = |node, event, (x, y): (f32, f32), pointer_type, flags, norm| {
+        time += 10_000;
+        let mut batch = EventBatchBuf::new();
+        let buttons = u16::from(event != InteractionEvent::PointerUp);
+        let input = nativeview_abi::PointerEventInput::at(SurfaceId::ROOT, node, TimestampUs(time), event, x, y);
+        batch.push_pointer(nativeview_abi::PointerEventInput { pointer_id: 1, buttons, pointer_type, flags, norm, ..input });
+        h.dispatch(&batch);
+    };
+    let phases = || log.borrow_mut().drain(..).map(|pan| pan.phase).collect::<Vec<_>>();
+    use InteractionEvent::{PointerCancel, PointerDown, PointerMove, PointerUp};
+    let (free, held) = (EventFlags::EMPTY, EventFlags::CAPTURE);
+
+    // A click with an unsteady hand.
+    send(item, PointerDown, (10.0, 10.0), 0, free, None);
+    send(item, PointerMove, (12.0, 11.0), 0, free, None);
+    send(item, PointerUp, (12.0, 11.0), 0, free, None);
+    assert_eq!(phases(), []);
+
+    // A pan starts where the pointer went down. The place within the item is none within the node.
+    send(item, PointerDown, (10.0, 10.0), 0, free, None);
+    send(item, PointerMove, (16.0, 10.0), 0, free, Some((0.9, 0.9)));
+    {
+        let events = log.borrow();
+        assert_eq!((events[0].phase, events[0].x), (PanPhase::Start, 10.0));
+        assert_eq!((events[1].phase, events[1].x, events[1].total_dx), (PanPhase::Move, 16.0, 6.0));
+        assert_eq!(events[1].norm_x, None);
+    }
+    send(pad, PointerMove, (40.0, 10.0), 0, held, Some((0.4, 0.1)));
+    assert_eq!(log.borrow().last().and_then(|pan| pan.norm_x), Some(0.4));
+    send(pad, PointerUp, (40.0, 10.0), 0, held, None);
+    assert_eq!(phases(), [PanPhase::Start, PanPhase::Move, PanPhase::Move, PanPhase::End]);
+
+    // Lost before it began, nobody hears of it, and the next one begins from its own place.
+    send(item, PointerDown, (10.0, 10.0), 0, free, None);
+    send(item, PointerCancel, (10.0, 10.0), 0, free, None);
+    send(item, PointerMove, (90.0, 90.0), 0, free, None);
+    assert_eq!(phases(), []);
+
+    // A finger scrolls.
+    send(item, PointerDown, (10.0, 10.0), nativeview_abi::NV_POINTER_TYPE_TOUCH, free, None);
+    send(item, PointerMove, (10.0, 90.0), nativeview_abi::NV_POINTER_TYPE_TOUCH, free, None);
+    assert_eq!(phases(), []);
+    assert_eq!(*asked.borrow(), [false, false, false, true]);
+}
+
 #[test]
 fn context_menu_uses_nv_context_menu_table_in_native_mode_and_delivers_action_and_lifecycle_events() {
     let selected_log: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
