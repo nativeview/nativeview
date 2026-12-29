@@ -304,6 +304,7 @@ impl<A: NvApp> WasmGuestApp<A> {
             self.app.take_close_request(),
             self.app.take_key_outcome(),
         )
+        .with_default_prevented(self.app.take_default_prevented())
         .bits()
     }
 

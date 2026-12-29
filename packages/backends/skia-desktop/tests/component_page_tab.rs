@@ -70,6 +70,10 @@ impl DesktopApp for SurfaceApp {
         self.surface.take_key_outcome()
     }
 
+    fn take_default_prevented(&mut self) -> bool {
+        self.surface.take_default_prevented()
+    }
+
     fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
         false
     }

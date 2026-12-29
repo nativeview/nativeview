@@ -220,7 +220,7 @@ fn dispatch_outcome_roundtrip_validation_and_session_ingest() {
     };
     use nativeview_abi::{DispatchResult, KeyOutcome};
 
-    let all_flags = DispatchResult::from_parts(true, true, KeyOutcome::DefaultPrevented);
+    let all_flags = DispatchResult::from_parts(true, true, KeyOutcome::DefaultPrevented).with_default_prevented(true);
     let payload = encode_dispatch_outcome_payload(42, all_flags);
     assert_eq!(payload.len(), DISPATCH_OUTCOME_PAYLOAD_LEN);
     assert_eq!(
@@ -254,7 +254,7 @@ fn dispatch_outcome_roundtrip_validation_and_session_ingest() {
         Err(NvWireError::InvalidPayload(_))
     ));
     let mut bad_bits = [0u8; DISPATCH_OUTCOME_PAYLOAD_LEN];
-    bad_bits[4..8].copy_from_slice(&(1u32 << 4).to_le_bytes());
+    bad_bits[4..8].copy_from_slice(&(1u32 << 5).to_le_bytes());
     assert!(matches!(
         decode_dispatch_outcome_payload(&bad_bits),
         Err(NvWireError::InvalidPayload(_))

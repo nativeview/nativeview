@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
-    ColorRgba, ColorScheme, EventBatchBuf, FrameId, HostServiceId, KeyOutcome, NodeId,
+    ColorRgba, ColorScheme, EventBatchBuf, FrameId, HostServiceId, InteractionEvent, KeyOutcome, NodeId,
     NvDirectHostEnv, NvHostCallbacks, NvHostEventBatchRef, NvHostEventKind, NvLayoutRect,
     NvPropsRef, SurfaceId, TimestampUs, ValidatedEvents, WasmHostSyscalls,
     NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_SETTLED_TRANSFORM,
@@ -135,6 +135,7 @@ pub(super) struct FullGuestTestApp {
     pub(super) count_prop: Option<i64>,
     close_req: bool,
     key_outcome: KeyOutcome,
+    default_prevented: bool,
     captures: Vec<PointerCaptureRequest>,
     emitted: EventBatchBuf,
     snapshot_bytes: Vec<u8>,
@@ -165,6 +166,7 @@ impl NvApp for FullGuestTestApp {
             count_prop: None,
             close_req: false,
             key_outcome: KeyOutcome::Consumed,
+            default_prevented: false,
             captures: Vec::new(),
             emitted: EventBatchBuf::new(),
             snapshot_bytes: b"SNAP-V1".to_vec(),
@@ -200,6 +202,8 @@ impl NvApp for FullGuestTestApp {
                 self.close_req = true;
                 self.key_outcome = KeyOutcome::Unconsumed;
                 dirty = true;
+            } else if ev.interaction() == Some(InteractionEvent::Paste) {
+                self.default_prevented = true;
             } else if ev.node() == NodeId::new(5, 1) {
                 self.captures.push(PointerCaptureRequest {
                     key: PointerKey::new(PointerType::Touch, 2),
@@ -225,6 +229,10 @@ impl NvApp for FullGuestTestApp {
 
     fn take_key_outcome(&mut self) -> KeyOutcome {
         core::mem::replace(&mut self.key_outcome, KeyOutcome::Consumed)
+    }
+
+    fn take_default_prevented(&mut self) -> bool {
+        core::mem::take(&mut self.default_prevented)
     }
 
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {

@@ -5,7 +5,7 @@ use std::sync::mpsc::SyncSender;
 use std::sync::Arc;
 
 use nativeview_abi::{
-    FrameId, KeyOutcome, NV_GUEST_PROPS_BIN_MAP, NV_GUEST_PROPS_COLOR_SCHEME,
+    DispatchResult, FrameId, NV_GUEST_PROPS_BIN_MAP, NV_GUEST_PROPS_COLOR_SCHEME,
     NV_GUEST_PROPS_RESTORE_STATE, NV_GUEST_TICK_PHASE_FRAME,
 };
 use nativeview_engine::tracker::PointerCaptureRequest;
@@ -18,7 +18,7 @@ use super::super::calls::GuestVm;
 use super::super::hooks::CachedTickDemand;
 use super::super::ops::GuestStep;
 use super::super::queues::GuestAsyncQueues;
-use super::mailbox::{DispatchReply, DispatchReplyTx, WorkerCmd, WorkerShared};
+use super::mailbox::{DispatchReplyTx, WorkerCmd, WorkerShared};
 use super::WorkerInitParams;
 
 enum NextWork {
@@ -194,11 +194,7 @@ impl Worker {
     fn dispatch(&mut self, wire_bytes: &[u8], has_user_activation: bool, reply: Option<DispatchReplyTx>) {
         if self.vm.is_trapped() {
             if let Some((tx, _)) = reply {
-                let _ = tx.send(DispatchReply {
-                    dirty: false,
-                    close_request: false,
-                    key_outcome: KeyOutcome::Unconsumed,
-                });
+                let _ = tx.send(DispatchResult::UNCONSUMED_KEY);
             }
             return;
         }
@@ -210,10 +206,9 @@ impl Worker {
             self.proxy.set_user_gesture(false);
         }
         let (dirty, close_request) = (res.is_dirty(), res.is_close_request());
-        // Send synchronous KeyDown reply BEFORE rendering so a slow render never stalls AppKit.
+        // Send a synchronous reply BEFORE rendering so a slow render never stalls AppKit.
         let reply_delivered = reply.is_some_and(|(tx, timed_out)| {
-            !timed_out.load(Ordering::Acquire)
-                && tx.send(DispatchReply { dirty, close_request, key_outcome: res.key_outcome() }).is_ok()
+            !timed_out.load(Ordering::Acquire) && tx.send(res).is_ok()
         });
         self.finish_mutation(dirty, close_request && !reply_delivered);
     }

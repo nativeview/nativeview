@@ -50,6 +50,10 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert!(core
         .consts
         .iter()
+        .any(|c| c.name == "NV_DISPATCH_RESULT_DEFAULT_PREVENTED" && c.value == 1 << 4));
+    assert!(core
+        .consts
+        .iter()
         .any(|c| c.name == "NV_LENGTH_TAG_EXT" && c.value == 0x02));
     assert!(core
         .consts

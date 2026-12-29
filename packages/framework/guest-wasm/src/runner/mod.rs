@@ -319,6 +319,13 @@ impl RuntimeApp for WasmGuestApp {
         }
     }
 
+    fn take_default_prevented(&mut self) -> bool {
+        match &mut self.inner {
+            GuestRunnerInner::Dedicated(worker) => worker.take_default_prevented(),
+            GuestRunnerInner::Inline(r) => r.take_default_prevented(),
+        }
+    }
+
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {
         match &mut self.inner {
             GuestRunnerInner::Dedicated(worker) => worker.drain_pointer_capture_requests(sink),

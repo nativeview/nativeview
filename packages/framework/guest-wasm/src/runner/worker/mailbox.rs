@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Condvar, Mutex};
 
-use nativeview_abi::{ColorScheme, HostServiceId, KeyOutcome, NodeId};
+use nativeview_abi::{ColorScheme, DispatchResult, HostServiceId, NodeId};
 use nativeview_engine::tracker::PointerCaptureRequest;
 use nativeview_engine::WakeBridge;
 
@@ -21,14 +21,8 @@ pub(super) enum CoalesceKind {
     Scroll(NodeId),
 }
 
-pub(super) struct DispatchReply {
-    pub(super) dirty: bool,
-    pub(super) close_request: bool,
-    pub(super) key_outcome: KeyOutcome,
-}
-
 /// Where a synchronous dispatch reply goes, and whether its caller stopped waiting.
-pub(super) type DispatchReplyTx = (SyncSender<DispatchReply>, Arc<AtomicBool>);
+pub(super) type DispatchReplyTx = (SyncSender<DispatchResult>, Arc<AtomicBool>);
 
 pub(super) enum WorkerCmd {
     PrimeInitialFrame {

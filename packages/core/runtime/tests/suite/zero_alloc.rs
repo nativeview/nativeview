@@ -491,6 +491,9 @@ fn v6_warm_measure_surface_and_idle_host_router_are_zero_alloc() {
         fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
             self.inner.take_key_outcome()
         }
+        fn take_default_prevented(&mut self) -> bool {
+            self.inner.take_default_prevented()
+        }
         fn drain_pointer_capture_requests(
             &mut self,
             sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),

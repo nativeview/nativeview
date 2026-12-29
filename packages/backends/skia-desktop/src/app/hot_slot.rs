@@ -107,6 +107,7 @@ impl DesktopApp for HotAppSlot {
     fn tick_demand(&self, now_ms: u64) -> TickDemand { self.inner.tick_demand(now_ms) }
     fn bind_tick_hooks(&mut self, hooks: Option<SharedTickHooks>) -> bool { self.inner.bind_tick_hooks(hooks) }
     fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { self.inner.take_key_outcome() }
+    fn take_default_prevented(&mut self) -> bool { self.inner.take_default_prevented() }
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {
         self.inner.drain_pointer_capture_requests(sink);
     }

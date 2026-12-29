@@ -10,11 +10,13 @@ fn flags_app_wrappers_that_drop_close_requests() {
                 fn dispatch_events(&mut self, e: ValidatedEvents<'_>) -> bool { self.app.dispatch_events(e) }
                 fn take_close_request(&mut self) -> bool { self.app.take_close_request() }
                 fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { self.app.take_key_outcome() }
+                fn take_default_prevented(&mut self) -> bool { self.app.take_default_prevented() }
                 fn drain_pointer_capture_requests(&mut self, s: &mut dyn FnMut(PointerCaptureRequest)) { self.app.drain_pointer_capture_requests(s) }
             }
             impl NvApp for DroppingUnconsumedKey {
                 fn dispatch_events(&mut self, e: ValidatedEvents<'_>) -> bool { self.surface.dispatch_events(e) }
                 fn take_close_request(&mut self) -> bool { self.surface.take_close_request() }
+                fn take_default_prevented(&mut self) -> bool { self.surface.take_default_prevented() }
                 fn drain_pointer_capture_requests(&mut self, s: &mut dyn FnMut(PointerCaptureRequest)) { self.surface.drain_pointer_capture_requests(s) }
             }
             impl DesktopApp for Leaf {
@@ -27,7 +29,8 @@ fn flags_app_wrappers_that_drop_close_requests() {
     let ast = syn::parse_file(src).expect("parse");
     let mut out = Vec::new();
     scan_close_request_forwarding("fake.rs", src, &ast, &mut out);
-    assert_eq!(out.len(), 4, "{out:?}");
+    assert_eq!(out.len(), 5, "{out:?}");
+    assert!(out.iter().any(|v| v.snippet.contains("Dropping") && v.reason.contains("take_default_prevented")), "{out:?}");
     assert!(out.iter().any(|v| v.snippet.contains("Dropping") && v.reason.contains("drain_pointer_capture_requests")), "{out:?}");
     assert!(out.iter().any(|v| v.snippet.contains("Dropping") && v.reason.contains("take_close_request")), "{out:?}");
     assert!(out.iter().any(|v| v.snippet.contains("Dropping") && v.reason.contains("take_key_outcome")), "{out:?}");

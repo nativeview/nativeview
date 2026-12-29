@@ -43,6 +43,9 @@ nativeview_abi_macros::abi_consts! {
     /// `prevent_default()` on the batch's last key down; the host suppresses the key's platform
     /// default action (browser focus move / text edit / shortcut, engine focus traversal).
     pub const NV_DISPATCH_RESULT_KEY_DEFAULT_PREVENTED: u32 = 1 << 3;
+    /// `NvSurfaceApi::dispatch_events` result bit: an app listener called `prevent_default()` on
+    /// another event of the batch, a paste or the wheel; the host does not paste or scroll.
+    pub const NV_DISPATCH_RESULT_DEFAULT_PREVENTED: u32 = 1 << 4;
 }
 
 crate::define_bitflags! {
@@ -57,6 +60,8 @@ crate::define_bitflags! {
         const UNCONSUMED_KEY = NV_DISPATCH_RESULT_UNCONSUMED_KEY;
         /// An app `KeyDown` listener called `prevent_default()`.
         const KEY_DEFAULT_PREVENTED = NV_DISPATCH_RESULT_KEY_DEFAULT_PREVENTED;
+        /// An app listener called `prevent_default()` on a paste or the wheel.
+        const DEFAULT_PREVENTED = NV_DISPATCH_RESULT_DEFAULT_PREVENTED;
     }
 }
 
@@ -118,6 +123,13 @@ impl DispatchResult {
         )
     }
 
+    /// Adds whether an app listener called `prevent_default()` on a paste or the wheel.
+    #[inline]
+    #[must_use]
+    pub const fn with_default_prevented(self, is_prevented: bool) -> Self {
+        Self(self.0 | ((is_prevented as u32) * NV_DISPATCH_RESULT_DEFAULT_PREVENTED))
+    }
+
     /// Returns `true` when [`Self::DIRTY`] is set.
     #[inline]
     pub const fn is_dirty(self) -> bool {
@@ -140,6 +152,32 @@ impl DispatchResult {
         } else {
             KeyOutcome::Consumed
         }
+    }
+
+    /// Clears `bits` and returns those that were set: whoever latches a result answers once.
+    #[inline]
+    fn take(&mut self, bits: Self) -> Self {
+        let taken = Self(self.0 & bits.0);
+        self.0 &= !bits.0;
+        taken
+    }
+
+    /// Takes [`Self::CLOSE_REQUEST`].
+    #[inline]
+    pub fn take_close_request(&mut self) -> bool {
+        self.take(Self::CLOSE_REQUEST).is_close_request()
+    }
+
+    /// Takes the [`KeyOutcome`], which leaves [`KeyOutcome::Consumed`].
+    #[inline]
+    pub fn take_key_outcome(&mut self) -> KeyOutcome {
+        self.take(Self::UNCONSUMED_KEY | Self::KEY_DEFAULT_PREVENTED).key_outcome()
+    }
+
+    /// Takes [`Self::DEFAULT_PREVENTED`].
+    #[inline]
+    pub fn take_default_prevented(&mut self) -> bool {
+        !self.take(Self::DEFAULT_PREVENTED).is_empty()
     }
 }
 

@@ -83,6 +83,10 @@ impl RuntimeApp for TestRuntimeApp {
         self.inner.take_key_outcome()
     }
 
+    fn take_default_prevented(&mut self) -> bool {
+        self.inner.take_default_prevented()
+    }
+
     fn drain_pointer_capture_requests(
         &mut self,
         sink: &mut dyn FnMut(PointerCaptureRequest),

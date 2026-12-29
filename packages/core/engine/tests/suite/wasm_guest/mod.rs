@@ -21,7 +21,7 @@ use nativeview_abi::{
     NV_GUEST_ABI_VERSION, NV_GUEST_DIRECT_MSG_COMPLETION, NV_GUEST_DIRECT_MSG_EVENT,
     NV_GUEST_DIRECT_MSG_HOST_BATCH, NV_GUEST_PROPS_BIN_MAP, NV_GUEST_PROPS_COLOR_SCHEME,
     NV_GUEST_PROPS_RESTORE_STATE, NV_GUEST_TICK_PHASE_FRAME, NV_GUEST_TICK_PHASE_POLL_ASYNC,
-    NV_KEYBOARD_INSET_FLAG_VISIBLE, NV_OVERRIDE_OPACITY, NV_OVERRIDE_TRANSLATE_X,
+    PasteEventInput, NV_KEYBOARD_INSET_FLAG_VISIBLE, NV_OVERRIDE_OPACITY, NV_OVERRIDE_TRANSLATE_X,
     NV_SETTLED_TRANSFORM, NV_SETTLED_VISUAL, RUNTIME_ENV_UNSET, SERVICE_WINDOW,
     WASM_HOST_REQ_ID_BIT,
 };
@@ -192,7 +192,11 @@ fn guest_end_to_end_env_render_dispatch_captures_props_tick_overrides_and_nvhb()
     assert!(res.is_dirty());
     assert!(res.is_close_request());
     assert_eq!(res.key_outcome(), KeyOutcome::Unconsumed);
+    assert!(!res.contains(DispatchResult::DEFAULT_PREVENTED));
     assert_eq!(guest.dispatch(b"BAD!"), 0);
+    let mut paste = EventBatchBuf::new();
+    assert!(paste.push_paste(PasteEventInput::text(surface_id, NodeId::new(5, 1), TimestampUs(102), "text")));
+    assert_eq!(guest.dispatch(&paste.to_wire_bytes()), DispatchResult::DEFAULT_PREVENTED.bits());
 
     let cap_bytes = guest.drain_captures().to_vec();
     let decoded_caps = decode_guest_captures(&cap_bytes).expect("decode captures");

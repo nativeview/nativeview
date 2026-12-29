@@ -130,10 +130,8 @@ pub struct CAbiAppInstance {
     surface_id: SurfaceId,
     bound_host: Option<NvHostCallbacks>,
     bound_direct_host: Option<NvDirectHostEnv>,
-    /// `NV_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
-    close_request: bool,
-    /// [`DispatchResult::key_outcome`] of the last `dispatch_events`, until taken.
-    key_outcome: KeyOutcome,
+    /// What the app answered to the last `dispatch_events`, until taken.
+    answer: DispatchResult,
     /// Tracks whether a non-null wake callback is currently installed via `set_wake_callback`.
     has_wake_callback: bool,
     /// Shared module handle (`Arc<StagedDylib>` or static `NvGetInterfaceFn`) backing every
@@ -165,8 +163,7 @@ impl CAbiAppInstance {
             surface_id,
             bound_host: None,
             bound_direct_host: None,
-            close_request: false,
-            key_outcome: KeyOutcome::Consumed,
+            answer: DispatchResult::empty(),
             has_wake_callback: false,
             module: None,
         })
@@ -268,27 +265,31 @@ impl CAbiAppInstance {
     }
 
     /// Forwards a validated zero-copy event batch directly across FFI; returns
-    /// `NV_DISPATCH_RESULT_DIRTY` and latches `close_request` and `key_outcome`.
+    /// `NV_DISPATCH_RESULT_DIRTY` and latches the other answers.
     #[inline]
     pub fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         // SAFETY: `self.handle` is live and `events` stays valid for this synchronous FFI call.
         let raw = unsafe { (self.tables.surface.dispatch_events)(self.handle, events.as_raw_batch()) };
-        let result = DispatchResult::from_bits_truncate(raw);
-        self.close_request = result.is_close_request();
-        self.key_outcome = result.key_outcome();
-        result.is_dirty()
+        self.answer = DispatchResult::from_bits_truncate(raw);
+        self.answer.is_dirty()
     }
 
     /// Takes the close request latched by the last [`Self::dispatch_events`].
     #[inline]
     pub fn take_close_request(&mut self) -> bool {
-        core::mem::take(&mut self.close_request)
+        self.answer.take_close_request()
     }
 
     /// Takes the [`KeyOutcome`] latched by the last [`Self::dispatch_events`].
     #[inline]
     pub fn take_key_outcome(&mut self) -> KeyOutcome {
-        core::mem::take(&mut self.key_outcome)
+        self.answer.take_key_outcome()
+    }
+
+    /// Takes whether the app prevented a paste or the wheel in the last [`Self::dispatch_events`].
+    #[inline]
+    pub fn take_default_prevented(&mut self) -> bool {
+        self.answer.take_default_prevented()
     }
 
     /// Polls pending async work via optional `NvSurfaceApi::poll_work`. Returns `true` when work

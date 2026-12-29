@@ -5,6 +5,7 @@ mod gesture_arena;
 mod input_pipeline;
 mod key_outcome;
 mod layout_events;
+mod loaded_app;
 mod pointer_norm;
 mod raw_pointer;
 mod v6_router;

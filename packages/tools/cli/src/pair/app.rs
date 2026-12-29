@@ -58,6 +58,7 @@ impl PairedApp for PairedHotApp {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult {
         let dirty = self.0.dispatch_events(events);
         DispatchResult::from_parts(dirty, self.0.take_close_request(), self.0.take_key_outcome())
+            .with_default_prevented(self.0.take_default_prevented())
     }
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
         self.0.dispatch_host_batch(batch)

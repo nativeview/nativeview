@@ -281,6 +281,15 @@ impl ManagedHotApp {
             .map_or(KeyOutcome::Consumed, HotAppInstance::take_key_outcome)
     }
 
+    /// Takes whether the app prevented a paste or the wheel in the most recent
+    /// [`Self::dispatch_events`].
+    #[inline]
+    pub fn take_default_prevented(&mut self) -> bool {
+        self.instance
+            .as_mut()
+            .is_some_and(HotAppInstance::take_default_prevented)
+    }
+
     /// Drains W3C pointer capture requests from the most recent [`Self::dispatch_events`].
     #[inline]
     pub fn drain_pointer_capture_requests(

@@ -255,6 +255,10 @@ impl RuntimeApp for CAbiAppAdapter {
         self.app.take_key_outcome()
     }
 
+    fn take_default_prevented(&mut self) -> bool {
+        self.app.take_default_prevented()
+    }
+
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {
         self.app.drain_pointer_capture_requests(sink);
     }

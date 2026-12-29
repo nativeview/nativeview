@@ -366,6 +366,7 @@ fn c_abi_app_instance_hot_paths_allocate_zero_bytes() {
             assert!(inst.dispatch_events(ValidatedEvents::EMPTY));
             assert!(!inst.take_close_request());
             assert_eq!(inst.take_key_outcome(), nativeview_abi::KeyOutcome::Consumed);
+            assert!(!inst.take_default_prevented());
             assert!(!inst.poll_work());
             assert!(!inst.tick(i));
             assert_eq!(inst.tick_demand(i), TickDemand::Idle);
@@ -375,4 +376,81 @@ fn c_abi_app_instance_hot_paths_allocate_zero_bytes() {
         }
     });
     assert_eq!(allocs, 0, "CAbiAppInstance steady-state FFI calls must allocate 0 bytes");
+}
+
+/// What a listener prevented crosses the C ABI, separately for a key and for a paste.
+#[test]
+fn a_loaded_app_tells_the_host_what_it_prevented() {
+    use nativeview_abi::{
+        EventBatchBuf, EventFlags, InteractionEvent, InterfaceId, KeyEventInput, KeyOutcome, NodeId, PasteEventInput,
+        TimestampUs, ValidatedEvents,
+    };
+    use nativeview_engine::{CAbiAppInstance, NvApp, NvAppModule};
+
+    #[derive(Default)]
+    struct PreventsAll {
+        key: KeyOutcome,
+        paste: bool,
+    }
+    impl NvApp for PreventsAll {
+        fn create(_: SurfaceId) -> Self {
+            Self::default()
+        }
+        fn render(&mut self, _: FrameId) -> &[u8] {
+            b""
+        }
+        fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+            for event in events.iter() {
+                match event.interaction() {
+                    Some(InteractionEvent::KeyDown) => self.key = KeyOutcome::DefaultPrevented,
+                    Some(InteractionEvent::Paste) => self.paste = true,
+                    _ => {}
+                }
+            }
+            false
+        }
+        fn take_key_outcome(&mut self) -> KeyOutcome {
+            core::mem::take(&mut self.key)
+        }
+        fn take_default_prevented(&mut self) -> bool {
+            core::mem::take(&mut self.paste)
+        }
+    }
+
+    nativeview_engine::export_nv_app!(PreventsAll, symbol = nv_test_prevents_all_iface);
+    unsafe extern "C" {
+        fn nv_test_prevents_all_iface(id: InterfaceId) -> *const c_void;
+    }
+
+    let mut app = CAbiAppInstance::from_module(
+        NvAppModule::from_get_interface(nv_test_prevents_all_iface),
+        SurfaceId::ROOT,
+    )
+    .expect("instantiate CAbiAppInstance");
+    let mut paste = EventBatchBuf::new();
+    assert!(paste.push_paste(PasteEventInput::text(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), "text")));
+    let mut key = EventBatchBuf::new();
+    key.push_key_down(KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: NodeId::ROOT,
+        timestamp: TimestampUs(2),
+        key: "a",
+        code: "KeyA",
+        flags: EventFlags::EMPTY,
+        key_code: 65,
+    });
+
+    app.dispatch_events(paste.as_validated());
+    assert_eq!(app.take_key_outcome(), KeyOutcome::Consumed, "a paste is no key");
+    assert!(app.take_default_prevented());
+    assert!(!app.take_default_prevented(), "it answers once");
+
+    app.dispatch_events(key.as_validated());
+    assert!(!app.take_default_prevented(), "a key is no paste");
+    assert_eq!(app.take_key_outcome(), KeyOutcome::DefaultPrevented);
+
+    // An answer nobody took is not the answer to the next batch.
+    app.dispatch_events(paste.as_validated());
+    app.dispatch_events(ValidatedEvents::EMPTY);
+    assert!(!app.take_default_prevented());
 }

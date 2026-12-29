@@ -182,7 +182,7 @@ fn dispatch_outcome_encode_decode_is_zero_alloc() {
             nativeview_wire_core::decode_dispatch_outcome_payload(frame.payload).expect("payload");
         let bad_len = nativeview_wire_core::decode_dispatch_outcome_payload(&[1, 2, 3, 4]).is_err();
         let bad_flags = nativeview_wire_core::decode_dispatch_outcome_payload(&[
-            1, 0, 0, 0, 0x10, 0, 0, 0,
+            1, 0, 0, 0, 0x20, 0, 0, 0,
         ])
         .is_err();
         (ev_seq, outcome, bad_len, bad_flags)

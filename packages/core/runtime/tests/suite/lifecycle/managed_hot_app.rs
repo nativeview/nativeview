@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use nativeview_abi::SurfaceId;
+use nativeview_abi::{SurfaceId, ValidatedEvents};
 use nativeview_engine::{NvAppModule, SharedTickHooks};
 use nativeview_test_support::loader_common::{compile_test_cdylib, TempDirGuard, SHARED_ABI_DEFS};
 use nv_runtime::{CoreHostServices, ManagedHotApp};
@@ -53,7 +53,8 @@ unsafe extern "C" fn render(_h: *mut c_void, _f: u64) -> NvBufferSlice {{
     NvBufferSlice {{ ptr: std::ptr::null(), len: 0 }}
 }}
 
-unsafe extern "C" fn dispatch_events(_h: *mut c_void, _b: NvEventBatch) -> u32 {{ 0 }}
+// 1 << 4: `NV_DISPATCH_RESULT_DEFAULT_PREVENTED`.
+unsafe extern "C" fn dispatch_events(_h: *mut c_void, _b: NvEventBatch) -> u32 {{ 1 << 4 }}
 
 unsafe extern "C" fn set_wake_callback(
     _h: *mut c_void,
@@ -257,6 +258,9 @@ fn a_reload_restores_the_live_apps_state_and_nothing_older() {
     app.reload(&empty, SurfaceId::ROOT, 0, 1, &[]).expect("reload into the app without state");
     assert!(app.reload(&dir.path().join("missing.dylib"), SurfaceId::ROOT, 0, 2, &[]).is_err());
     app.reload(&last, SurfaceId::ROOT, 0, 2, &[]).expect("reload from the app without state");
+    // The answers of the app arrive after a reload too.
+    assert!(!app.dispatch_events(ValidatedEvents::EMPTY) && app.take_default_prevented());
+    assert!(!app.take_default_prevented(), "it answers once");
     drop(app);
     let log = std::fs::read_to_string(&log_path).expect("read lifecycle log");
     assert!(log.contains("empty:restore:7"), "{log}");

@@ -1,7 +1,8 @@
 //! `DispatchResult` ↔ `KeyOutcome` bit encoding (`NV_DISPATCH_RESULT_*`).
 
 use nativeview_abi::{
-    DispatchResult, KeyOutcome, NV_DISPATCH_RESULT_CLOSE_REQUEST, NV_DISPATCH_RESULT_DIRTY,
+    DispatchResult, KeyOutcome, NV_DISPATCH_RESULT_CLOSE_REQUEST, NV_DISPATCH_RESULT_DEFAULT_PREVENTED,
+    NV_DISPATCH_RESULT_DIRTY,
     NV_DISPATCH_RESULT_KEY_DEFAULT_PREVENTED, NV_DISPATCH_RESULT_UNCONSUMED_KEY,
 };
 
@@ -42,6 +43,35 @@ fn key_outcome_bits_are_exclusive_and_match_the_c_constants() {
     // A foreign host setting both key bits decodes as `DefaultPrevented` (prevention wins).
     let both = DispatchResult::from_bits_retain(NV_DISPATCH_RESULT_UNCONSUMED_KEY | NV_DISPATCH_RESULT_KEY_DEFAULT_PREVENTED);
     assert_eq!(both.key_outcome(), KeyOutcome::DefaultPrevented);
+}
+
+/// A prevented paste says nothing about a key, and the other way round.
+#[test]
+fn a_prevented_paste_and_a_prevented_key_are_different_answers() {
+    for key in OUTCOMES {
+        for is_prevented in [false, true] {
+            let result = DispatchResult::from_parts(true, false, key).with_default_prevented(is_prevented);
+            assert_eq!(result.contains(DispatchResult::DEFAULT_PREVENTED), is_prevented);
+            assert_eq!(result.key_outcome(), key);
+            assert!(result.is_dirty() && !result.is_close_request());
+        }
+    }
+    assert_eq!(
+        DispatchResult::empty().with_default_prevented(true).bits(),
+        NV_DISPATCH_RESULT_DEFAULT_PREVENTED
+    );
+}
+
+#[test]
+fn each_answer_is_taken_once_and_leaves_the_others() {
+    for key in OUTCOMES {
+        let mut result = DispatchResult::from_parts(true, true, key).with_default_prevented(true);
+        assert_eq!(result.take_key_outcome(), key);
+        assert_eq!(result.take_key_outcome(), KeyOutcome::Consumed, "taken already");
+        assert!(result.take_close_request() && !result.take_close_request());
+        assert!(result.take_default_prevented() && !result.take_default_prevented());
+        assert_eq!(result, DispatchResult::DIRTY, "the state still changed");
+    }
 }
 
 #[test]

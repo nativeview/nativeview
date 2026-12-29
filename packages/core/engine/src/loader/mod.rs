@@ -122,6 +122,12 @@ impl HotAppInstance {
         self.app.take_key_outcome()
     }
 
+    /// Takes whether the app prevented a paste or the wheel in the last [`Self::dispatch_events`].
+    #[inline]
+    pub fn take_default_prevented(&mut self) -> bool {
+        self.app.take_default_prevented()
+    }
+
     /// Polls pending async work via optional `NvSurfaceApi::poll_work`. Returns `true` when work
     /// became ready and a render must follow (`false` when the module omits `poll_work`).
     #[inline]

@@ -2,7 +2,7 @@
 //! is selected (e.g. deterministic unit tests).
 
 use nativeview_abi::{
-    encode_bin_value, BinWriter, ColorScheme, EventBatchBuf, FrameId, HostServiceId,
+    encode_bin_value, BinWriter, ColorScheme, DispatchResult, EventBatchBuf, FrameId, HostServiceId,
     InteractionEvent, KeyOutcome, NvHostCallbacks, NvPropsRef, ValidatedEvents,
     NV_GUEST_PROPS_BIN_MAP, NV_GUEST_PROPS_COLOR_SCHEME, NV_GUEST_PROPS_RESTORE_STATE,
     NV_GUEST_TICK_PHASE_FRAME,
@@ -24,8 +24,8 @@ pub(crate) struct InlineGuestRunner {
     primed_followup_dirty: bool,
     cached_demand: CachedTickDemand,
     last_now_ms: Option<u64>,
-    close_request: bool,
-    key_outcome: KeyOutcome,
+    /// What the guest answered to the last batch, until taken.
+    answer: DispatchResult,
     needs_poll_async: bool,
     emitted_dirty: bool,
     demand_initialized: bool,
@@ -39,8 +39,7 @@ impl InlineGuestRunner {
             primed_followup_dirty: false,
             cached_demand: CachedTickDemand::Idle,
             last_now_ms: None,
-            close_request: false,
-            key_outcome: KeyOutcome::Consumed,
+            answer: DispatchResult::empty(),
             needs_poll_async: true,
             emitted_dirty: has_drain_emitted,
             demand_initialized: false,
@@ -137,8 +136,7 @@ impl InlineGuestRunner {
         has_drain_emitted: bool,
     ) -> bool {
         if events.is_empty() {
-            self.close_request = false;
-            self.key_outcome = KeyOutcome::Unconsumed;
+            self.answer = DispatchResult::UNCONSUMED_KEY;
             return false;
         }
         if self.vm.is_trapped() {
@@ -157,23 +155,26 @@ impl InlineGuestRunner {
         if has_user_activation {
             proxy.set_user_gesture(true);
         }
-        let res = self.vm.dispatch_events(events);
+        self.answer = self.vm.dispatch_events(events);
         if has_user_activation {
             proxy.set_user_gesture(false);
         }
-        self.close_request = res.is_close_request();
-        self.key_outcome = res.key_outcome();
-        self.finish_mutation(res.is_dirty(), has_drain_emitted)
+        self.finish_mutation(self.answer.is_dirty(), has_drain_emitted)
     }
 
     #[inline]
     pub(crate) fn take_close_request(&mut self) -> bool {
-        core::mem::take(&mut self.close_request)
+        self.answer.take_close_request()
     }
 
     #[inline]
     pub(crate) fn take_key_outcome(&mut self) -> KeyOutcome {
-        core::mem::take(&mut self.key_outcome)
+        self.answer.take_key_outcome()
+    }
+
+    #[inline]
+    pub(crate) fn take_default_prevented(&mut self) -> bool {
+        self.answer.take_default_prevented()
     }
 
     pub(crate) fn drain_pointer_capture_requests(

@@ -251,6 +251,7 @@ macro_rules! export_nv_app {
                         app.take_close_request(),
                         app.take_key_outcome(),
                     )
+                    .with_default_prevented(app.take_default_prevented())
                     .bits()
                 })
             }

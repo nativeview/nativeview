@@ -7,13 +7,13 @@ mod mailbox;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, TryLockError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use nativeview_abi::{
-    encode_bin_value, BinWriter, ColorScheme, EventBatchBuf, HostServiceId, InteractionEvent,
+    encode_bin_value, BinWriter, ColorScheme, DispatchResult, EventBatchBuf, HostServiceId, InteractionEvent,
     KeyOutcome, NvBufferSlice, NvHostCallbacks, NvPropsRef, ValidatedEvents,
     METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW,
 };
@@ -32,7 +32,8 @@ use super::telemetry::GuestTelemetryState;
 use super::WasmGuestLimits;
 use mailbox::{CoalesceKind, WorkerCmd, WorkerShared};
 
-const KEYDOWN_SYNC_WAIT: Duration = Duration::from_millis(3);
+/// How long the host waits for the answer to a key or a paste.
+const ANSWER_WAIT: Duration = Duration::from_millis(3);
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub(crate) struct WorkerInitParams {
@@ -61,8 +62,8 @@ pub(crate) struct DedicatedGuestWorker {
     handle: Option<JoinHandle<()>>,
     host_callbacks: Option<NvHostCallbacks>,
     initial_render_requested: bool,
-    close_request: bool,
-    key_outcome: KeyOutcome,
+    /// What the guest answered to the last batch, until taken.
+    answer: DispatchResult,
     ev_wire_scratch: Vec<u8>,
     ev_batch_scratch: EventBatchBuf,
 }
@@ -108,8 +109,7 @@ impl DedicatedGuestWorker {
                     handle: Some(handle),
                     host_callbacks: None,
                     initial_render_requested: false,
-                    close_request: false,
-                    key_outcome: KeyOutcome::Consumed,
+                    answer: DispatchResult::empty(),
                     ev_wire_scratch: Vec::new(),
                     ev_batch_scratch: EventBatchBuf::new(),
                 },
@@ -163,13 +163,12 @@ impl DedicatedGuestWorker {
     }
 
     pub(crate) fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+        self.answer = DispatchResult::UNCONSUMED_KEY;
         if events.is_empty() {
-            self.close_request = false;
-            self.key_outcome = KeyOutcome::Unconsumed;
             return false;
         }
         let mut has_user_activation = false;
-        let mut has_key_down = false;
+        let mut needs_answer = false;
         let mut all_pointer_move = true;
         let mut scroll_target: Option<nativeview_abi::NodeId> = None;
         let mut all_scroll = true;
@@ -183,9 +182,12 @@ impl DedicatedGuestWorker {
                     has_user_activation = true;
                     all_pointer_move = false;
                     all_scroll = false;
-                    if matches!(ev.interaction(), Some(InteractionEvent::KeyDown)) {
-                        has_key_down = true;
-                    }
+                    needs_answer |= matches!(ev.interaction(), Some(InteractionEvent::KeyDown));
+                }
+                Some(InteractionEvent::Paste) => {
+                    needs_answer = true;
+                    all_pointer_move = false;
+                    all_scroll = false;
                 }
                 Some(InteractionEvent::PointerMove) => all_scroll = false,
                 _ if matches!(ev.scroll_event(), Some(nativeview_abi::ScrollEvent::Scroll)) => {
@@ -203,7 +205,7 @@ impl DedicatedGuestWorker {
                 }
             }
         }
-        let coalesce_kind = if has_key_down {
+        let coalesce_kind = if needs_answer {
             CoalesceKind::None
         } else if all_pointer_move {
             CoalesceKind::PointerMove
@@ -221,13 +223,11 @@ impl DedicatedGuestWorker {
             .try_encode_wire(&mut self.ev_wire_scratch)
             .is_err()
         {
-            self.close_request = false;
-            self.key_outcome = KeyOutcome::Unconsumed;
             return false;
         }
         let wire_bytes = self.ev_wire_scratch.clone();
 
-        if has_key_down {
+        if needs_answer {
             let (tx, rx) = mpsc::sync_channel(1);
             let timed_out = Arc::new(AtomicBool::new(false));
             self.shared.enqueue(WorkerCmd::Dispatch {
@@ -236,27 +236,13 @@ impl DedicatedGuestWorker {
                 coalesce_kind: CoalesceKind::None,
                 reply: Some((tx, Arc::clone(&timed_out))),
             });
-            match rx.recv_timeout(KEYDOWN_SYNC_WAIT) {
-                Ok(reply) => {
-                    self.close_request = reply.close_request;
-                    self.key_outcome = reply.key_outcome;
-                    reply.dirty || self.shared.has_ready_output.load(Ordering::Acquire)
-                }
-                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
-                    timed_out.store(true, Ordering::Release);
-                    if let Ok(reply) = rx.try_recv() {
-                        self.close_request = reply.close_request;
-                        self.key_outcome = reply.key_outcome;
-                        return reply.dirty || self.shared.has_ready_output.load(Ordering::Acquire);
-                    }
-                    self.close_request = false;
-                    self.key_outcome = KeyOutcome::Unconsumed;
-                    self.shared.has_ready_output.load(Ordering::Acquire)
-                }
-            }
+            let answer = rx.recv_timeout(ANSWER_WAIT).or_else(|_| {
+                timed_out.store(true, Ordering::Release);
+                rx.try_recv()
+            });
+            self.answer = answer.unwrap_or(DispatchResult::UNCONSUMED_KEY);
+            self.answer.is_dirty() || self.shared.has_ready_output.load(Ordering::Acquire)
         } else {
-            self.close_request = false;
-            self.key_outcome = KeyOutcome::Unconsumed;
             self.shared.enqueue(WorkerCmd::Dispatch {
                 wire_bytes,
                 has_user_activation,
@@ -268,7 +254,7 @@ impl DedicatedGuestWorker {
     }
 
     pub(crate) fn take_close_request(&mut self) -> bool {
-        let local = core::mem::take(&mut self.close_request);
+        let local = self.answer.take_close_request();
         let mut out = self.shared.output.lock().unwrap_or_else(|e| e.into_inner());
         let async_req = core::mem::take(&mut out.pending_close_request);
         self.shared
@@ -278,7 +264,11 @@ impl DedicatedGuestWorker {
     }
 
     pub(crate) fn take_key_outcome(&mut self) -> KeyOutcome {
-        core::mem::take(&mut self.key_outcome)
+        self.answer.take_key_outcome()
+    }
+
+    pub(crate) fn take_default_prevented(&mut self) -> bool {
+        self.answer.take_default_prevented()
     }
 
     pub(crate) fn drain_pointer_capture_requests(

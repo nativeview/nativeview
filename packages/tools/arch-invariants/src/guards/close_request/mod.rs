@@ -152,6 +152,7 @@ pub fn scan_close_request_forwarding(rel: &str, raw: &str, ast: &syn::File, out:
                     }
                     for (name, dropped) in [
                         ("take_key_outcome", "app key outcomes (unconsumed / `prevent_default()`)"),
+                        ("take_default_prevented", "`prevent_default()` on a paste or the wheel"),
                         ("drain_pointer_capture_requests", "app pointer-capture requests"),
                     ] {
                         if !fns().any(|f| f.sig.ident == name) {
