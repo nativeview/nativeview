@@ -71,7 +71,10 @@ impl core::fmt::Debug for HttpRpcConfig {
             .field("max_response_bytes", &self.max_response_bytes)
             .field("use_get_for_queries", &self.use_get_for_queries)
             .field("max_get_query_bytes", &self.max_get_query_bytes)
-            .field("auth_header", &self.auth_header.as_ref().map(|_| "<redacted>"))
+            .field(
+                "auth_header",
+                &self.auth_header.as_ref().map(|_| "<redacted>"),
+            )
             .field("extra_headers", &RedactedHeaders(&self.extra_headers))
             .finish()
     }
@@ -249,7 +252,7 @@ fn map_http_response_to_rpc(
             body,
             ..
         }) => {
-            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            if crate::policy::is_redirect(status) {
                 return Err(TransportError::redirect(format!(
                     "unexpected HTTP {status} redirect during RPC call",
                 )));
@@ -382,9 +385,18 @@ mod tests {
             value: "sid=secret_cookie_999".to_owned(),
         });
         let dbg = format!("{cfg:?}");
-        assert!(!dbg.contains("tok_secret_value_123456"), "bearer leaked: {dbg}");
+        assert!(
+            !dbg.contains("tok_secret_value_123456"),
+            "bearer leaked: {dbg}"
+        );
         assert!(!dbg.contains("secret_cookie_999"), "cookie leaked: {dbg}");
-        assert!(dbg.contains("<redacted>"), "expected redaction marker: {dbg}");
-        assert!(dbg.contains("trace-42"), "non-sensitive header missing: {dbg}");
+        assert!(
+            dbg.contains("<redacted>"),
+            "expected redaction marker: {dbg}"
+        );
+        assert!(
+            dbg.contains("trace-42"),
+            "non-sensitive header missing: {dbg}"
+        );
     }
 }

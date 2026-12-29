@@ -266,12 +266,8 @@ pub(crate) fn validate_h2_field(name: &str, value: &str) -> Result<(), HttpError
         )));
     }
     let bytes = value.as_bytes();
-    if bytes
-        .first()
-        .is_some_and(|&b| b == b' ' || b == b'\t')
-        || bytes
-            .last()
-            .is_some_and(|&b| b == b' ' || b == b'\t')
+    if bytes.first().is_some_and(|&b| b == b' ' || b == b'\t')
+        || bytes.last().is_some_and(|&b| b == b' ' || b == b'\t')
     {
         return Err(HttpError::MalformedResponse(format!(
             "HTTP/2 header value for '{name}' has leading or trailing whitespace"
@@ -309,7 +305,6 @@ pub(crate) fn parse_h2_response_head(
     let mut saw_regular = false;
     let mut headers = Vec::with_capacity(decoded.len());
     let mut content_length: Option<u64> = None;
-    let mut location: Option<String> = None;
     let mut content_encodings = Vec::new();
 
     for (name, value) in decoded {
@@ -353,8 +348,6 @@ pub(crate) fn parse_h2_response_head(
                 ));
             }
             content_length = Some(parsed_len);
-        } else if name == "location" {
-            location = Some(value.clone());
         } else if name == "content-encoding" {
             content_encodings.push(value.clone());
         }
@@ -368,7 +361,6 @@ pub(crate) fn parse_h2_response_head(
         status,
         protocol: HttpProtocol::Http2,
         headers,
-        location,
         content_length,
         chunked: false,
         // H2 connections stay multiplexed in H2Pool rather than being recycled into the H1 pool.

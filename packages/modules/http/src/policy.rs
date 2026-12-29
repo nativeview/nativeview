@@ -51,6 +51,11 @@ pub const DEFAULT_WORKER_THREADS: usize = 4;
 /// Default queued/in-flight request ceiling for [`crate::DirectHttpEngine`].
 pub const DEFAULT_MAX_INFLIGHT: usize = 64;
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "rpc"))]
+pub(crate) const fn is_redirect(status: u16) -> bool {
+    matches!(status, 301 | 302 | 303 | 307 | 308)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

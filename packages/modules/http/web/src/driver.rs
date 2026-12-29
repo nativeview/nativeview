@@ -7,55 +7,48 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::NvModStatus;
 use nativeview_http::{
     HttpAsyncBackend, HttpBodySource, HttpDoneFn, HttpRequest, HttpResponse, MAX_RESPONSE_BYTES,
-    MAX_URL_BYTES, parse_url, validate_header_name, validate_header_value,
+    MAX_URL_BYTES, SchemePolicy, parse_url, validate_header_name, validate_header_value,
+    validate_scheme_for_host,
 };
 
 /// Low-level driver bridging [`BrowserHttpBackend`] to `globalThis.fetch` on `wasm32` or a
 /// deterministic mock driver on native targets.
 pub trait FetchDriver: Send + Sync {
     /// Initiates a validated browser HTTP request and invokes `on_done` once upon completion.
-    fn start(&self, req: HttpRequest, on_done: HttpDoneFn) -> Option<u64>;
+    fn start(
+        &self,
+        req: HttpRequest,
+        scheme_policy: SchemePolicy,
+        on_done: HttpDoneFn,
+    ) -> Option<u64>;
 
     /// Cancels a previously started request handle, if still in flight.
     fn cancel(&self, _request_id: u64) {}
 }
 
-fn is_valid_http_token(s: &str) -> bool {
-    !s.is_empty()
-        && s.bytes().all(|b| {
-            b.is_ascii_alphanumeric()
-                || matches!(
-                    b,
-                    b'!' | b'#'
-                        | b'$'
-                        | b'%'
-                        | b'&'
-                        | b'\''
-                        | b'*'
-                        | b'+'
-                        | b'-'
-                        | b'.'
-                        | b'^'
-                        | b'_'
-                        | b'`'
-                        | b'|'
-                        | b'~'
-                )
-        })
-}
-
 /// Validates and normalizes `req` against single-sourced `nativeview-http` rules before passing
 /// it to the browser `fetch()` bridge.
 pub fn validate_browser_request(req: &HttpRequest) -> Result<HttpRequest, NvModStatus> {
+    normalize_request(req.clone(), SchemePolicy::HttpAndHttps)
+}
+
+fn normalize_request(
+    mut req: HttpRequest,
+    policy: SchemePolicy,
+) -> Result<HttpRequest, NvModStatus> {
     let parsed = parse_url(&req.url, MAX_URL_BYTES as usize)
         .map_err(|e| nativeview_http::http_error_to_status(&e))?;
+    validate_scheme_for_host(parsed.is_https, &parsed.host, policy)
+        .map_err(|e| nativeview_http::http_error_to_status(&e))?;
+    if req.body_source.is_some() && !req.body.is_empty() {
+        return Err(NvModStatus::InvalidArg);
+    }
     if let Some(ref custom) = req.custom_method {
         let trimmed = custom.trim();
-        if !is_valid_http_token(trimmed)
-            || matches!(
-                trimmed.to_ascii_uppercase().as_str(),
-                "CONNECT" | "TRACE" | "TRACK"
-            )
+        if validate_header_name(trimmed).is_err()
+            || ["CONNECT", "TRACE", "TRACK"]
+                .iter()
+                .any(|name| trimmed.eq_ignore_ascii_case(name))
         {
             return Err(NvModStatus::InvalidArg);
         }
@@ -72,26 +65,36 @@ pub fn validate_browser_request(req: &HttpRequest) -> Result<HttpRequest, NvModS
         validate_header_name(&h.name).map_err(|e| nativeview_http::http_error_to_status(&e))?;
         validate_header_value(&h.value).map_err(|e| nativeview_http::http_error_to_status(&e))?;
     }
-    let mut normalized = req.clone();
-    normalized.url = parsed.to_url_string();
-    normalized.max_response_bytes = if req.max_response_bytes == 0 {
+    req.url = parsed.to_url_string();
+    req.max_response_bytes = if req.max_response_bytes == 0 {
         MAX_RESPONSE_BYTES
     } else {
         req.max_response_bytes.min(MAX_RESPONSE_BYTES)
     };
-    Ok(normalized)
+    Ok(req)
 }
 
 /// Generic browser HTTP backend wrapping any [`FetchDriver`].
 pub struct BrowserHttpBackend<D: FetchDriver> {
     driver: D,
+    scheme_policy: SchemePolicy,
 }
 
 impl<D: FetchDriver> BrowserHttpBackend<D> {
     /// Wraps `driver` in a validated [`BrowserHttpBackend`].
     #[must_use]
     pub const fn with_driver(driver: D) -> Self {
-        Self { driver }
+        Self {
+            driver,
+            scheme_policy: SchemePolicy::HttpAndHttps,
+        }
+    }
+
+    /// Require the driver to enforce the given policy on each hop.
+    #[must_use]
+    pub const fn with_scheme_policy(mut self, scheme_policy: SchemePolicy) -> Self {
+        self.scheme_policy = scheme_policy;
+        self
     }
 
     /// Returns a reference to the underlying driver.
@@ -103,14 +106,14 @@ impl<D: FetchDriver> BrowserHttpBackend<D> {
 
 impl<D: FetchDriver> HttpAsyncBackend for BrowserHttpBackend<D> {
     fn send(&self, req: HttpRequest, on_done: HttpDoneFn) -> Option<u64> {
-        let normalized = match validate_browser_request(&req) {
+        let normalized = match normalize_request(req, self.scheme_policy) {
             Ok(v) => v,
             Err(status) => {
                 on_done(Err(status));
                 return None;
             }
         };
-        self.driver.start(normalized, on_done)
+        self.driver.start(normalized, self.scheme_policy, on_done)
     }
 
     fn cancel(&self, request_id: u64) {
@@ -173,7 +176,12 @@ impl MockFetchDriver {
 }
 
 impl FetchDriver for MockFetchDriver {
-    fn start(&self, req: HttpRequest, on_done: HttpDoneFn) -> Option<u64> {
+    fn start(
+        &self,
+        req: HttpRequest,
+        _scheme_policy: SchemePolicy,
+        on_done: HttpDoneFn,
+    ) -> Option<u64> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         self.recorded
             .lock()

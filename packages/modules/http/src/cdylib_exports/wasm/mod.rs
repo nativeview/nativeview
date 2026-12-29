@@ -4,13 +4,20 @@ mod callbacks;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use nativeview_abi::NvModStatus;
 use nativeview_abi::codec::{ByteWriter, NvEncode};
 
 use crate::error::http_error_to_status;
 use crate::policy::MAX_URL_BYTES;
-use crate::spec::{AuthChallengeDecision, DownloadRequest, HttpBodySource, HttpCapabilities, HttpCookie, HttpCookieMode, HttpEngine, HttpHeader, HttpHybrid, HttpNetworkConstraints, HttpProxyConfig, HttpRequest, HttpResponse, HttpSessionConfig, HttpSsrfPolicy, HttpTlsVersion, HttpTracePropagation, HttpTransferMode, ResumeTransferRequest, TransferInfo, UploadRequest, WebCredentialsMode, WebFetchMode, WebFetchOptions, WebFetchPriority};
+use crate::spec::{
+    AuthChallengeDecision, DownloadRequest, HttpBodySource, HttpCapabilities, HttpCookie,
+    HttpCookieMode, HttpEngine, HttpHeader, HttpHybrid, HttpNetworkConstraints, HttpProxyConfig,
+    HttpRequest, HttpResponse, HttpSessionConfig, HttpSsrfPolicy, HttpTlsVersion,
+    HttpTracePropagation, HttpTransferMode, ResumeTransferRequest, TransferInfo, UploadRequest,
+    WebCredentialsMode, WebFetchMode, WebFetchOptions, WebFetchPriority,
+};
 use crate::ssrf::validate_scheme_for_host;
 use crate::url::{parse_url, validate_header_name, validate_header_value};
 
@@ -22,7 +29,7 @@ thread_local! {
     static INFLIGHT: RefCell<HashMap<u64, SendDoneCb>> = RefCell::new(HashMap::new());
     static INFLIGHT_WRITE: RefCell<HashMap<u64, UnitDoneCb>> = RefCell::new(HashMap::new());
     static INFLIGHT_PAUSE: RefCell<HashMap<u64, PauseDoneCb>> = RefCell::new(HashMap::new());
-    static SESSIONS: RefCell<HashMap<u64, HttpSessionConfig>> = RefCell::new(HashMap::new());
+    static SESSIONS: RefCell<HashMap<u64, Rc<HttpSessionConfig>>> = RefCell::new(HashMap::new());
     static NEXT_ID: RefCell<u64> = const { RefCell::new(1) };
     static NEXT_STREAM_ID: Cell<u64> = const { Cell::new(1) };
     static RESUME_URL: RefCell<String> = const { RefCell::new(String::new()) };
@@ -62,6 +69,9 @@ unsafe extern "C" {
     fn open_session(
         session_id: u64,
         omit_credentials: u32,
+        scheme_policy: u32,
+        policy_ptr: *const u8,
+        policy_len: usize,
         id_ptr: *const u8,
         id_len: usize,
     ) -> i32;
@@ -129,13 +139,13 @@ fn admit(
     session_id: u64,
     url: &str,
     headers: &mut Vec<HttpHeader>,
-) -> Result<Option<HttpSessionConfig>, NvModStatus> {
+) -> Result<Option<Rc<HttpSessionConfig>>, NvModStatus> {
     ensure_session(session_id)?;
-    let url = parse_url(url, MAX_URL_BYTES as usize).map_err(|_| NvModStatus::InvalidArg)?;
+    let url = parse_url(url, MAX_URL_BYTES as usize).map_err(|err| http_error_to_status(&err))?;
     validate_headers(headers)?;
     let config = SESSIONS.with(|s| s.borrow().get(&session_id).cloned());
     if let Some(config) = &config {
-        validate_scheme_for_host(url.is_https, &url.host, config.scheme_policy.into())
+        validate_scheme_for_host(url.is_https, &url.host, config.scheme_policy)
             .map_err(|err| http_error_to_status(&err))?;
         for header in &config.default_headers {
             let same = |other: &HttpHeader| other.name.eq_ignore_ascii_case(&header.name);
@@ -194,9 +204,12 @@ fn prepare_request(session_id: u64, mut req: HttpRequest) -> Result<HttpRequest,
     if matches!(req.body_source, Some(HttpBodySource::File { .. })) {
         return Err(NvModStatus::Unsupported);
     }
+    if !req.body.is_empty() && req.body_source.is_some() {
+        return Err(NvModStatus::InvalidArg);
+    }
     if let Some(cfg) = config {
-        if req.redirect_policy_override.is_none() {
-            req.redirect_policy_override = Some(cfg.redirect_policy);
+        if req.follow_redirects && req.redirect_policy_override.is_none() {
+            req.redirect_policy_override = Some(cfg.redirect_policy.clone());
         }
         if req.cache_policy_override.is_none() {
             req.cache_policy_override = Some(cfg.cache.policy);
@@ -247,7 +260,9 @@ impl HttpHybrid for WasmFetchHttpService {
 
     fn send_cancel(&mut self, request_id: u64) {
         // SAFETY: Imported JS `nv_http_fetch.cancel_fetch` aborts any in-flight `AbortController`.
-        nativeview_abi::cancel_local_inflight(&INFLIGHT, request_id, |id| unsafe { cancel_fetch(id) });
+        nativeview_abi::cancel_local_inflight(&INFLIGHT, request_id, |id| unsafe {
+            cancel_fetch(id)
+        });
     }
 
     fn capabilities(&mut self) -> Result<HttpCapabilities, NvModStatus> {
@@ -299,18 +314,23 @@ impl HttpHybrid for WasmFetchHttpService {
         validate_headers(&config.default_headers)?;
         let id = next_id();
         let omits_credentials = config.cookies.mode == HttpCookieMode::Disabled;
-        let background_id = config.background_session_id.clone().unwrap_or_default();
+        let policy = encode_wire(&config.redirect_policy)?;
+        let policy = policy.as_slice();
+        let background_id = config.background_session_id.as_deref().unwrap_or_default();
         let bytes = background_id.as_bytes();
         // SAFETY: Host synchronously reads `ptr..len`.
         rc_unit(unsafe {
             open_session(
                 id,
                 u32::from(omits_credentials),
+                config.scheme_policy as u32,
+                slice_ptr(policy),
+                policy.len(),
                 slice_ptr(bytes),
                 bytes.len(),
             )
         })?;
-        SESSIONS.with(|s| s.borrow_mut().insert(id, config));
+        SESSIONS.with(|s| s.borrow_mut().insert(id, Rc::new(config)));
         Ok(id)
     }
 

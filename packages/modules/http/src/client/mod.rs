@@ -349,21 +349,14 @@ impl HttpClient {
     }
 
     pub(super) fn resolve_redirect_policy(&self, req: &HttpRequest) -> (bool, u32) {
-        match req.redirect_policy_override {
-            Some(HttpRedirectPolicy::Manual) => (false, 0),
-            Some(HttpRedirectPolicy::Follow { max_hops }) => (true, max_hops),
-            None => match self.config.default_redirect_policy {
-                HttpRedirectPolicy::Manual => (false, 0),
-                HttpRedirectPolicy::Follow { max_hops } => {
-                    let limit = if self.config.max_redirects != MAX_REDIRECTS {
-                        self.config.max_redirects
-                    } else {
-                        max_hops
-                    };
-                    (req.follow_redirects, limit)
-                }
-            },
+        let mut limit = req.redirect_limit(&self.config.default_redirect_policy);
+        if limit.is_some()
+            && req.redirect_policy_override.is_none()
+            && self.config.max_redirects != MAX_REDIRECTS
+        {
+            limit = Some(self.config.max_redirects);
         }
+        (limit.is_some(), limit.unwrap_or_default())
     }
 
     pub(super) fn resolve_method(&self, req: &HttpRequest) -> Result<String, HttpError> {
@@ -379,8 +372,10 @@ impl HttpClient {
     pub(super) fn prepare_request_headers(
         &self,
         req: &HttpRequest,
-        _parsed: &ParsedUrl,
+        parsed: &ParsedUrl,
     ) -> Result<Vec<HttpHeader>, HttpError> {
+        // This precedes cache lookup too, including a cache shared between sessions.
+        crate::validate_scheme_for_host(parsed.is_https, &parsed.host, self.config.scheme_policy)?;
         let mut headers = merge_session_headers(&req.headers, &self.config.default_headers);
         for h in &headers {
             validate_header_name(&h.name)?;

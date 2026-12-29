@@ -26,6 +26,9 @@ export {
 /**
  * @typedef {import('./request.js').HttpHeader} HttpHeader
  * @typedef {import('./request.js').BrowserBodySource} BrowserBodySource
+ * @typedef {import('./transport.js').SchemePolicy} SchemePolicy
+ * @typedef {import('./request.js').BrowserRedirectPolicy} BrowserRedirectPolicy
+ * @typedef {{ omitCredentials: boolean, backgroundId: string | null, schemePolicy?: SchemePolicy, redirectPolicy?: BrowserRedirectPolicy }} Session
  * @typedef {import('./metrics.js').BrowserHttpMetrics} BrowserHttpMetrics
  * @typedef {import('./metrics.js').PerformanceLike} PerformanceLike
  * @typedef {{
@@ -127,28 +130,32 @@ export class BrowserTransferManager {
     /** @type {Map<string, { chunks: Uint8Array[], bytesWritten: number }>} */
     this.partials = new Map();
     this._bgFetchAvailable = false;
-    /** Background session of each session that has one. @type {Map<bigint, string>} */
-    this.backgroundSessions = new Map();
-    /** Sessions that send no cookies. @type {Set<bigint>} */
-    this.anonymousSessions = new Set();
+    /** @type {Map<bigint, Session>} */
+    this.sessions = new Map();
   }
 
   /**
    * Applies the settings of a session to its transfers, and brings back those of its background
    * session.
    * @param {bigint} sessionId
-   * @param {{ omitCredentials: boolean, backgroundId: string | null }} settings
+   * @param {Session} settings
    */
-  openSession(sessionId, { omitCredentials, backgroundId }) {
-    if (omitCredentials) this.anonymousSessions.add(sessionId);
-    if (backgroundId === null) return;
-    for (const [other, id] of this.backgroundSessions) {
-      if (id === backgroundId && other !== sessionId) {
-        throw httpStatusError(HttpStatus.InvalidArg, `background session '${backgroundId}' is already open`);
+  openSession(sessionId, settings) {
+    const { backgroundId } = settings;
+    if (backgroundId !== null) {
+      for (const [other, { backgroundId: id }] of this.sessions) {
+        if (id === backgroundId && other !== sessionId) {
+          throw httpStatusError(HttpStatus.InvalidArg, "background session is already open");
+        }
       }
     }
-    this.backgroundSessions.set(sessionId, backgroundId);
-    void this.syncBackgroundTransfers(sessionId);
+    this.sessions.set(sessionId, settings);
+    if (backgroundId !== null) void this.syncBackgroundTransfers(sessionId);
+  }
+
+  /** @param {bigint} sessionId */
+  schemePolicy(sessionId) {
+    return this.sessions.get(sessionId)?.schemePolicy ?? 'HttpAndHttps';
   }
 
   /**
@@ -156,7 +163,7 @@ export class BrowserTransferManager {
    * @param {string} backgroundId
    */
   ackBackgroundSession(backgroundId) {
-    const owner = [...this.backgroundSessions].find(([, id]) => id === backgroundId)?.[0];
+    const owner = [...this.sessions].find(([, settings]) => settings.backgroundId === backgroundId)?.[0];
     if (owner === undefined) {
       throw httpStatusError(HttpStatus.NotFound, `unknown background session '${backgroundId}'`);
     }
@@ -205,7 +212,7 @@ export class BrowserTransferManager {
    * @returns {{ credentials: 'omit' } | null}
    */
   _webOptions(sessionId) {
-    return this.anonymousSessions.has(sessionId) ? { credentials: 'omit' } : null;
+    return this.sessions.get(sessionId)?.omitCredentials ? { credentials: 'omit' } : null;
   }
 
   /**
@@ -213,7 +220,7 @@ export class BrowserTransferManager {
    * @param {string} transferId
    */
   _fetchId(sessionId, transferId) {
-    return (this.backgroundSessions.get(sessionId) ?? '') + ID_SEPARATOR + transferId;
+    return (this.sessions.get(sessionId)?.backgroundId ?? '') + ID_SEPARATOR + transferId;
   }
 
   hasBackgroundFetch() {
@@ -226,9 +233,9 @@ export class BrowserTransferManager {
    * @returns {Promise<BrowserTransferInfo[]>}
    */
   async syncBackgroundTransfers(sessionId) {
-    const backgroundId = this.backgroundSessions.get(sessionId);
+    const backgroundId = this.sessions.get(sessionId)?.backgroundId;
     const bg = await this.resolveBackgroundFetch();
-    if (!bg || backgroundId === undefined) return this.listTransfers(sessionId);
+    if (!bg || backgroundId == null) return this.listTransfers(sessionId);
     const prefix = backgroundId + ID_SEPARATOR;
     try {
       for (const fetchId of await bg.getIds()) {
@@ -332,7 +339,7 @@ export class BrowserTransferManager {
     if (req.expectedSha256 && req.expectedSha256.byteLength !== 32) {
       throw httpStatusError(HttpStatus.InvalidArg, 'expectedSha256 must be 32 bytes');
     }
-    const targetUrl = validateBrowserUrl(req.url);
+    const targetUrl = validateBrowserUrl(req.url, this.schemePolicy(sessionId));
     const transferId = this._allocId(req.transferId, 'dl');
     return this._launchDownload(sessionId, req.mode ?? { tag: 'Foreground' }, {
       transferId,
@@ -341,6 +348,8 @@ export class BrowserTransferManager {
       headers: req.headers ?? [],
       destPath: req.destPath,
       expectedSha256: req.expectedSha256 ?? null,
+      schemePolicy: this.schemePolicy(sessionId),
+      redirectPolicyOverride: this.sessions.get(sessionId)?.redirectPolicy ?? null,
       webOptions: this._webOptions(sessionId),
       timeoutMs: req.timeoutMs ?? 0,
       resumeFrom: 0,
@@ -362,7 +371,7 @@ export class BrowserTransferManager {
     if (req.expectedSha256 && req.expectedSha256.byteLength !== 32) {
       throw httpStatusError(HttpStatus.InvalidArg, 'expectedSha256 must be 32 bytes');
     }
-    const targetUrl = validateBrowserUrl(token.url);
+    const targetUrl = validateBrowserUrl(token.url, this.schemePolicy(sessionId));
     const destPath = req.destPath && req.destPath.trim().length > 0 ? req.destPath : token.destPath;
     const transferId = this._allocId(req.transferId, 'dl', true);
     // `If-Range` never matches a weak tag, and without a validator another version could follow.
@@ -378,6 +387,8 @@ export class BrowserTransferManager {
       headers: req.headers ?? [],
       destPath,
       expectedSha256: req.expectedSha256 ?? null,
+      schemePolicy: this.schemePolicy(sessionId),
+      redirectPolicyOverride: this.sessions.get(sessionId)?.redirectPolicy ?? null,
       webOptions: this._webOptions(sessionId),
       timeoutMs: req.timeoutMs ?? 0,
       resumeFrom: saved ? saved.bytesWritten : 0,
@@ -429,14 +440,13 @@ export class BrowserTransferManager {
         const bg = await this.resolveBackgroundFetch();
         if (bg && !entry.cancelled && !entry.pausing) {
           try {
-            const bgReq =
-              typeof Request === 'function'
-                ? new Request(plan.url, {
-                    method: plan.method,
-                    headers: plan.headers.map((h) => [h.name, h.value]),
-                    ...plan.webOptions,
-                  })
-                : plan.url;
+            // Background Fetch has no per-hop callback. Forbid automatic redirects entirely.
+            const bgReq = new Request(plan.url, {
+              method: plan.method,
+              headers: plan.headers.map((h) => [h.name, h.value]),
+              redirect: 'error',
+              ...plan.webOptions,
+            });
             const bgReg = await bg.fetch(this._fetchId(sessionId, plan.transferId), [bgReq], {
               title: mode.value?.notificationTitle || plan.transferId,
             });
@@ -471,11 +481,12 @@ export class BrowserTransferManager {
     if (req.body.tag === 'Stream') {
       throw httpStatusError(HttpStatus.InvalidArg, 'startUpload does not accept Stream body source');
     }
-    const targetUrl = validateBrowserUrl(req.url);
+    const targetUrl = validateBrowserUrl(req.url, this.schemePolicy(sessionId));
     const transferId = this._allocId(req.transferId, 'ul');
     const ac = new AbortController();
     const built = buildRequestInit(
-      { method: req.method ?? 'POST', url: targetUrl, headers: req.headers ?? [], bodySource: req.body, followRedirects: false, webOptions: this._webOptions(sessionId) },
+      { method: req.method ?? 'POST', url: targetUrl, headers: req.headers ?? [], bodySource: req.body,
+        followRedirects: false, schemePolicy: this.schemePolicy(sessionId), webOptions: this._webOptions(sessionId) },
       ac.signal,
     );
 
@@ -511,7 +522,7 @@ export class BrowserTransferManager {
         const bg = await this.resolveBackgroundFetch();
         if (bg && !entry.cancelled) {
           try {
-            const bgReq = typeof Request === 'function' ? new Request(built.targetUrl, built.init) : built.targetUrl;
+            const bgReq = new Request(built.targetUrl, { ...built.init, redirect: 'error' });
             const bgReg = await bg.fetch(this._fetchId(sessionId, transferId), [bgReq], {
               title: req.mode.value?.notificationTitle || transferId,
             });
@@ -527,9 +538,7 @@ export class BrowserTransferManager {
         entry,
         {
           transferId,
-          targetUrl: built.targetUrl,
-          init: built.init,
-          requestWireBytes: built.requestWireBytes,
+          ...built,
           timeoutMs: req.timeoutMs ?? 0,
         },
         ac,
@@ -577,8 +586,7 @@ export class BrowserTransferManager {
 
   /** @param {bigint} sessionId */
   cancelSession(sessionId) {
-    this.backgroundSessions.delete(sessionId);
-    this.anonymousSessions.delete(sessionId);
+    this.sessions.delete(sessionId);
     for (const [id, entry] of this.transfers) {
       if (entry.info.sessionId === sessionId) {
         try { this.cancelTransfer(id); } catch { /* ignore */ }

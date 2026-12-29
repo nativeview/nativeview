@@ -105,6 +105,17 @@ const HARNESS_HTML = `<!doctype html>
         try { client.createSession(baseSession({ engine: HttpEngine.HardenedRust, ssrfPolicy: HttpSsrfPolicy.BlockNonGlobal })); }
         catch (e) { hardenedCode = e.code ?? -1; }
 
+        // Fetch filters manual redirects even on the page's own origin. Never retry with follow.
+        const redir = baseReq({
+          method: HttpMethod.Get, url: origin + '/api/redirect', headers: [], body: new Uint8Array(0),
+          timeoutMs: 5000, maxResponseBytes: 512, followRedirects: true,
+        });
+        const redirectCode = await client.send(redir).then(() => null, (e) => e.code);
+        const manualStatus = (await client.send({ ...redir, followRedirects: false })).status;
+        const secure = client.createSession(baseSession({ schemePolicy: HttpSchemePolicy.HttpsOnly }));
+        const schemeCode = await client.sendWithSession(secure, redir).then(() => null, (e) => e.code);
+        client.closeSession(secure);
+
         // 2. Buffered POST echo
         const postResp = await client.send(baseReq({
           method: HttpMethod.Post, url: origin + '/api/echo',
@@ -237,6 +248,9 @@ const HARNESS_HTML = `<!doctype html>
           getMetricsPresent: getResp.metrics !== null,
           getDecodedBytes: Number(getResp.metrics?.responseDecodedBytes ?? 0n),
           hardenedCode,
+          redirectCode, manualStatus, schemeCode,
+          expectedDenied: nv.ModStatus.PermissionDenied,
+          expectedIoError: nv.ModStatus.IoError,
           postStatus: postResp.status,
           postBody,
           mpJson,
@@ -276,11 +290,21 @@ function startBrowserHarnessServer() {
     for (let i = 0; i < rangePayload.length; i += 1) rangePayload[i] = (i * 31 + 7) & 0xff;
     const rangeSha256Hex = crypto.createHash('sha256').update(rangePayload).digest('hex');
     const rangeEtag = '"chrome-range-v1"';
-    const rangeStats = { fullHits: 0, partialHits: 0 };
+    const rangeStats = { fullHits: 0, partialHits: 0, redirects: 0, targets: 0 };
 
     const server = http.createServer((req, res) => {
       const url = new URL(req.url || '/', 'http://127.0.0.1');
 
+      if (url.pathname === '/api/redirect') {
+        rangeStats.redirects++;
+        res.writeHead(302, { Location: '/api/target', 'Cache-Control': 'no-store' }).end();
+        return;
+      }
+      if (url.pathname === '/api/target') {
+        rangeStats.targets++;
+        res.end();
+        return;
+      }
       if (url.pathname === '/api/hello') {
         res.writeHead(200, {
           'Content-Type': 'text/plain',
@@ -496,6 +520,11 @@ test('HttpClient v2 executes live Rust wasm32 streaming, backpressure, multipart
     assert.equal(result.getDecodedBytes, 'hello-from-chrome-http-server'.length);
     assert.equal(result.hardenedCode, result.expectedUnsupported);
 
+    assert.equal(result.redirectCode, result.expectedIoError);
+    assert.equal(result.manualStatus, 302);
+    assert.equal(result.schemeCode, result.expectedDenied);
+    assert.equal(rangeStats.redirects, 2);
+    assert.equal(rangeStats.targets, 0);
     assert.equal(result.postStatus, 200);
     assert.equal(result.postBody, 'echo:chrome-payload');
 

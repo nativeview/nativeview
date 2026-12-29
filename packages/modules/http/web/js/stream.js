@@ -17,7 +17,7 @@ import {
   isHttpStatusError,
 } from './fetch.js';
 import { extractResourceTimingMetrics } from './metrics.js';
-import { idleTimer, startTimer } from './request.js';
+import { cancelQuiet, fetchWithRedirects, idleTimer, startTimer } from './transport.js';
 
 /**
  * @typedef {import('./fetch.js').BrowserHttpRequest} BrowserHttpRequest
@@ -338,13 +338,9 @@ export function openBrowserStream(req, callbacks, options = {}) {
 
   const run = async () => {
     try {
-      const res = await fetchImpl(built.targetUrl, built.init);
+      const { res, finalUrl: resolved } = await fetchWithRedirects(built, fetchImpl, idle.reset);
       if (closed || cancelled) {
-        try {
-          await res.body?.cancel();
-        } catch {
-          // ignore
-        }
+        cancelQuiet(res.body);
         return;
       }
 
@@ -353,7 +349,7 @@ export function openBrowserStream(req, callbacks, options = {}) {
       if (!limitsBody) clearTimer();
       idle.stop();
 
-      finalUrl = res.url || built.targetUrl;
+      finalUrl = resolved;
       /** @type {HttpHeader[]} */
       const respHeaders = [];
       if (res.headers && typeof res.headers.forEach === 'function') {
@@ -372,39 +368,27 @@ export function openBrowserStream(req, callbacks, options = {}) {
         perf,
       });
 
-      const isOpaqueRedirect = built.maxRedirects === 0 && res.type === 'opaqueredirect';
-      const status = isOpaqueRedirect ? res.status || 302 : res.status;
-
       headReady = true;
       callbacks.onHead({
-        status,
-        headers: isOpaqueRedirect ? [] : respHeaders,
+        status: res.status,
+        headers: respHeaders,
         finalUrl,
         protocol: initialMetrics.protocol,
       });
 
       if (closed || cancelled) {
-        try {
-          await res.body?.cancel();
-        } catch {
-          // ignore
-        }
+        cancelQuiet(res.body);
         return;
       }
 
       if (
-        isOpaqueRedirect ||
         built.method === 'HEAD' ||
         res.status === 204 ||
         res.status === 304 ||
         !res.body ||
         typeof res.body.getReader !== 'function'
       ) {
-        try {
-          await res.body?.cancel();
-        } catch {
-          // ignore
-        }
+        cancelQuiet(res.body);
         noBody = true;
       } else {
         reader = res.body.getReader();

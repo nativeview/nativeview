@@ -1,6 +1,6 @@
 // Conversions between the types of the generated client and those of the browser code.
 import * as _nv from '@nativeview/host';
-import { HttpMethod, type HttpProtocol, type HttpRequest } from '../web/ts/http_hybrid.generated.ts';
+import { HttpMethod, HttpSchemePolicy, type HttpProtocol, type HttpRequest } from '../web/ts/http_hybrid.generated.ts';
 import { isHttpStatusError, type BrowserHttpRequest } from '../web/js/fetch.js';
 import type { BrowserHttpMetrics } from '../web/js/metrics.js';
 
@@ -24,8 +24,15 @@ export function statusCodeFromError(err: unknown): number {
   return _nv.ModStatus.IoError;
 }
 
-export function toBrowserRequest(req: HttpRequest): BrowserHttpRequest {
+export const SCHEME_NAMES = {
+  [HttpSchemePolicy.HttpAndHttps]: 'HttpAndHttps',
+  [HttpSchemePolicy.HttpsOnly]: 'HttpsOnly',
+  [HttpSchemePolicy.HttpsOrLoopbackHttp]: 'HttpsOrLoopbackHttp',
+} as const satisfies Record<HttpSchemePolicy, BrowserHttpRequest['schemePolicy']>;
+
+export function toBrowserRequest(req: HttpRequest, schemePolicy: NonNullable<BrowserHttpRequest['schemePolicy']>): BrowserHttpRequest {
   return {
+    schemePolicy,
     method: HTTP_METHOD_NAMES[req.method] ?? 'GET',
     customMethod: req.customMethod,
     url: req.url,

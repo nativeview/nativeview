@@ -57,7 +57,8 @@ impl HttpClient {
         let mut injected_if_none_match = false;
         let mut injected_if_modified_since = false;
         if let Some(ref cache) = self.cache {
-            match cache.lookup_with_headers(req, &cache_req_headers, cache_policy) {
+            let cached = cache.lookup_with_headers(req, &cache_req_headers, cache_policy);
+            match terminal_cache_entry(cached, follow_redirects) {
                 CacheLookup::Hit(mut cached) => {
                     let dec_len = cached.body.len() as u64;
                     cached.metrics = Some(metrics.finish(0, dec_len, true));
@@ -114,7 +115,6 @@ impl HttpClient {
             if cancel.load(Ordering::Acquire) {
                 return Err(HttpError::Cancelled);
             }
-            validate_scheme_for_host(current.is_https, &current.host, self.config.scheme_policy)?;
             #[cfg(not(feature = "https"))]
             if current.is_https && self.platform.is_none() {
                 return Err(HttpError::UnsupportedHttps);
@@ -152,20 +152,8 @@ impl HttpClient {
                 jar.store_response_headers(&current, &raw.headers);
             }
 
-            if follow_redirects && matches!(raw.status, 301 | 302 | 303 | 307 | 308) {
-                if hop == max_redirects {
-                    return Err(HttpError::TooManyRedirects {
-                        limit: max_redirects,
-                    });
-                }
-                let Some(loc) = raw.location.as_deref() else {
-                    return Err(HttpError::MalformedResponse(format!(
-                        "HTTP {} redirect missing Location header",
-                        raw.status
-                    )));
-                };
-                let next = resolve_redirect(&current, loc, self.config.max_url_bytes)?;
-                validate_scheme_for_host(next.is_https, &next.host, self.config.scheme_policy)?;
+            if follow_redirects && crate::policy::is_redirect(raw.status) {
+                let next = self.redirect_target(&current, &raw.headers, hop, max_redirects)?;
                 if revalidation_stale.take().is_some() {
                     if injected_if_none_match {
                         headers.retain(|h| !h.name.eq_ignore_ascii_case("if-none-match"));
@@ -248,6 +236,32 @@ impl HttpClient {
         })
     }
 
+    fn redirect_target(
+        &self,
+        current: &ParsedUrl,
+        headers: &[HttpHeader],
+        hop: u32,
+        limit: u32,
+    ) -> Result<ParsedUrl, HttpError> {
+        if hop >= limit {
+            return Err(HttpError::TooManyRedirects { limit });
+        }
+        let mut locations = headers
+            .iter()
+            .filter(|h| h.name.eq_ignore_ascii_case("location"));
+        let location = locations.next().ok_or_else(|| {
+            HttpError::MalformedResponse("HTTP redirect missing Location header".into())
+        })?;
+        if locations.next().is_some() {
+            return Err(HttpError::MalformedResponse(
+                "multiple redirect Location headers".into(),
+            ));
+        }
+        let next = resolve_redirect(current, &location.value, self.config.max_url_bytes)?;
+        validate_scheme_for_host(next.is_https, &next.host, self.config.scheme_policy)?;
+        Ok(next)
+    }
+
     /// The headers that decide which stored response fits the request (`Vary`).
     fn cache_request_headers(&self, headers: &[HttpHeader], url: &ParsedUrl) -> Vec<HttpHeader> {
         let mut out = headers.to_vec();
@@ -274,10 +288,13 @@ impl HttpClient {
         req: &HttpRequest,
         headers: &[HttpHeader],
         url: &ParsedUrl,
+        follow_redirects: bool,
     ) -> Result<Option<HttpResponse>, HttpError> {
         let policy = self.effective_cache_policy(req);
         let found = self.cache.as_ref().map(|cache| {
-            cache.lookup_with_headers(req, &self.cache_request_headers(headers, url), policy)
+            let cached =
+                cache.lookup_with_headers(req, &self.cache_request_headers(headers, url), policy);
+            terminal_cache_entry(cached, follow_redirects)
         });
         match found {
             Some(CacheLookup::Hit(stored)) => Ok(Some(stored)),
@@ -320,7 +337,7 @@ impl HttpClient {
             max_output_bytes,
         };
         if kind == ExchangeKind::Stream
-            && let Some(stored) = self.stored_stream(req, &headers, &current)?
+            && let Some(stored) = self.stored_stream(req, &headers, &current, follow_redirects)?
         {
             return Ok(HttpResponseStream::from_cache(stored, limits, metrics));
         }
@@ -332,7 +349,6 @@ impl HttpClient {
             if cancel.load(Ordering::Acquire) {
                 return Err(HttpError::Cancelled);
             }
-            validate_scheme_for_host(current.is_https, &current.host, self.config.scheme_policy)?;
             #[cfg(not(feature = "https"))]
             if current.is_https && self.platform.is_none() {
                 return Err(HttpError::UnsupportedHttps);
@@ -366,12 +382,9 @@ impl HttpClient {
                 jar.store_response_headers(&current, &parsed_head.headers);
             }
 
-            if follow_redirects && matches!(parsed_head.status, 301 | 302 | 303 | 307 | 308) {
-                if hop == max_redirects {
-                    return Err(HttpError::TooManyRedirects {
-                        limit: max_redirects,
-                    });
-                }
+            if follow_redirects && crate::policy::is_redirect(parsed_head.status) {
+                let next =
+                    self.redirect_target(&current, &parsed_head.headers, hop, max_redirects)?;
                 if parsed_head.keep_alive
                     && keep_alive_enabled
                     && !parsed_head.chunked
@@ -379,14 +392,6 @@ impl HttpClient {
                 {
                     carrier.recycle();
                 }
-                let Some(loc) = parsed_head.location.as_deref() else {
-                    return Err(HttpError::MalformedResponse(format!(
-                        "HTTP {} redirect missing Location header",
-                        parsed_head.status
-                    )));
-                };
-                let next = resolve_redirect(&current, loc, self.config.max_url_bytes)?;
-                validate_scheme_for_host(next.is_https, &next.host, self.config.scheme_policy)?;
                 apply_redirect_mutation(
                     parsed_head.status,
                     is_head,
@@ -430,6 +435,19 @@ impl HttpClient {
     }
 }
 
+// Manual requests can cache 301s. Neither fresh nor revalidated entries may bypass a
+// subsequent request's hop limit and scheme checks. Re-enter the normal redirect loop.
+fn terminal_cache_entry(cached: CacheLookup, follow: bool) -> CacheLookup {
+    match &cached {
+        CacheLookup::Hit(res) | CacheLookup::Revalidate { stale: res, .. }
+            if follow && crate::policy::is_redirect(res.status) =>
+        {
+            CacheLookup::Miss
+        }
+        _ => cached,
+    }
+}
+
 fn apply_redirect_mutation(
     status: u16,
     is_head: bool,
@@ -460,6 +478,7 @@ fn apply_redirect_mutation(
                 && !h.name.eq_ignore_ascii_case("content-length")
                 && !h.name.eq_ignore_ascii_case("content-encoding")
                 && !h.name.eq_ignore_ascii_case("content-language")
+                && !h.name.eq_ignore_ascii_case("content-location")
         });
     } else if prepared_body.is_chunked() {
         return Err(HttpError::InvalidRequest(format!(

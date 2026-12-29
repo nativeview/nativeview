@@ -74,7 +74,6 @@ pub(crate) fn read_response_head<R: BufRead>(
         let mut headers = Vec::new();
         let mut content_length: Option<u64> = None;
         let mut chunked = false;
-        let mut location: Option<String> = None;
         let mut content_encodings: Vec<String> = Vec::new();
         let mut conn_close = false;
         let mut conn_keep_alive = false;
@@ -166,8 +165,6 @@ pub(crate) fn read_response_head<R: BufRead>(
                         conn_keep_alive = true;
                     }
                 }
-            } else if name.eq_ignore_ascii_case("location") {
-                location = Some(val.to_owned());
             } else if name.eq_ignore_ascii_case("content-encoding") {
                 content_encodings.push(val.to_owned());
             }
@@ -210,7 +207,6 @@ pub(crate) fn read_response_head<R: BufRead>(
             status,
             protocol,
             headers,
-            location,
             content_length,
             chunked,
             keep_alive,
@@ -259,8 +255,7 @@ pub(crate) fn read_body<R: WireRead>(
     params: &ExchangeParams<'_>,
     metrics: &mut MetricsTracker,
 ) -> Result<RawResponse, HttpError> {
-    let will_follow_redirect =
-        params.follow_redirects && matches!(head.status, 301 | 302 | 303 | 307 | 308);
+    let will_follow_redirect = params.follow_redirects && crate::policy::is_redirect(head.status);
 
     // For a 3xx redirect that we are about to follow, only keep the socket alive if the
     // server sent Content-Length: 0; otherwise close to avoid leaving unread redirect body bytes.
@@ -319,7 +314,6 @@ pub(crate) fn read_body<R: WireRead>(
         status: head.status,
         protocol: head.protocol,
         headers: head.headers,
-        location: head.location,
         body,
         keep_alive,
         response_wire_bytes: wire_bytes,

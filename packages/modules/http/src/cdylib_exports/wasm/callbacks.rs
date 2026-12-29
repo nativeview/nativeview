@@ -1,19 +1,8 @@
 //! Exports through which the host page answers calls.
 
-use nativeview_abi::NvModStatus;
-use nativeview_abi::codec::{ByteReader, NvDecode};
-
-use crate::spec::{HttpResponse, TransferInfo};
+use nativeview_abi::{NvModStatus, direct_opt_bytes_arg, direct_str_arg, direct_wire_arg};
 
 use super::{INFLIGHT, INFLIGHT_PAUSE, INFLIGHT_WRITE, LAST_TRANSFERS, RESUME_URL};
-
-unsafe fn raw_slice<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
-    if len == 0 || ptr.is_null() {
-        &[]
-    } else {
-        unsafe { core::slice::from_raw_parts(ptr, len) }
-    }
-}
 
 /// Completes an in-flight WASM `nv_http_fetch` request (`status == 0` + wire `HttpResponse` or `< 0`).
 /// # Safety
@@ -31,10 +20,9 @@ pub unsafe extern "C" fn nv_http_wasm_complete(
     if status < 0 {
         return done(Err(NvModStatus::from_i32(status)));
     }
-    done(
-        HttpResponse::decode_exact(unsafe { raw_slice(resp_ptr, resp_len) })
-            .map_err(|_| NvModStatus::Codec),
-    );
+    // SAFETY: The host keeps the response frame immutable until this callback returns.
+    let response = unsafe { direct_wire_arg(resp_ptr, resp_len) };
+    done(response.map_err(|_| NvModStatus::Codec));
 }
 
 /// Completes an in-flight `write_stream_chunk` call.
@@ -66,9 +54,12 @@ pub unsafe extern "C" fn nv_http_wasm_pause_complete(
     if status < 0 {
         return done(Err(NvModStatus::from_i32(status)));
     }
-    done(Ok((has_token != 0).then(|| {
-        unsafe { raw_slice(token_ptr, token_len) }.to_vec()
-    })));
+    let Ok(present) = u8::try_from(has_token) else {
+        return done(Err(NvModStatus::Codec));
+    };
+    // SAFETY: The borrowed token stays valid until the host releases the callback frame.
+    let token = unsafe { direct_opt_bytes_arg(present, token_ptr, token_len) };
+    done(token.map_err(|_| NvModStatus::Codec));
 }
 
 /// Supplies the URL of a resume token during synchronous `resume_url`.
@@ -76,8 +67,8 @@ pub unsafe extern "C" fn nv_http_wasm_pause_complete(
 /// When `len > 0`, `ptr` must point to valid linear-memory bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_http_wasm_set_resume_url(ptr: *const u8, len: usize) -> i32 {
-    // SAFETY: Guaranteed by the caller.
-    let Ok(url) = std::str::from_utf8(unsafe { raw_slice(ptr, len) }) else {
+    // SAFETY: The host lends the UTF-8 bytes for the duration of this synchronous call.
+    let Ok(url) = (unsafe { direct_str_arg(ptr, len) }) else {
         return NvModStatus::Codec.as_i32();
     };
     RESUME_URL.with(|slot| *slot.borrow_mut() = url.to_owned());
@@ -89,13 +80,8 @@ pub unsafe extern "C" fn nv_http_wasm_set_resume_url(ptr: *const u8, len: usize)
 /// When `len > 0`, `ptr` must point to valid linear-memory bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_http_wasm_set_transfer_list(ptr: *const u8, len: usize) -> i32 {
-    let mut r = ByteReader::new(unsafe { raw_slice(ptr, len) });
-    let parsed = Vec::<TransferInfo>::decode(&mut r)
-        .and_then(|v| {
-            r.finish()?;
-            Ok(v)
-        })
-        .map_err(|_| NvModStatus::Codec);
+    // SAFETY: The host lends the encoded list until this synchronous decode returns.
+    let parsed = unsafe { direct_wire_arg(ptr, len) }.map_err(|_| NvModStatus::Codec);
     let ok = parsed.is_ok();
     LAST_TRANSFERS.with(|slot| *slot.borrow_mut() = Some(parsed));
     if ok {

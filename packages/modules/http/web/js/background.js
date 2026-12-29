@@ -2,6 +2,8 @@
 /** Transfers that the browser carries on its own (Background Fetch). */
 
 import { checksumProblem } from './foreground.js';
+import { cancelQuiet, checkedUrl } from './transport.js';
+import { NvHttpPolicy } from './nv_http_policy.generated.js';
 import { TransferStateCode } from './resume.js';
 
 /** Separates the background session from the transfer in the ID of a background fetch. */
@@ -84,6 +86,17 @@ export function attachBackgroundFetch(manager, sessionId, transferId, url, isUpl
       const [record] = (await bgReg.matchAll?.()) ?? [];
       const response = await record?.responseReady;
       if (!response) throw new Error('the browser no longer has the response');
+      try {
+        const policy = manager.schemePolicy(sessionId);
+        if (response.url) checkedUrl(response.url, NvHttpPolicy.maxUrlBytes, policy);
+        if (response.redirected || response.type === 'opaqueredirect' ||
+            (url && response.url && response.url !== url)) {
+          throw new Error('unobservable background redirect');
+        }
+      } catch (error) {
+        cancelQuiet(response.body);
+        throw error;
+      }
       const bytes = new Uint8Array(await response.arrayBuffer());
       const problem = response.ok
         ? await checksumProblem(manager.cryptoImpl, bytes, expectedSha256)

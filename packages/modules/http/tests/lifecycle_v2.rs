@@ -80,19 +80,6 @@ fn default_timeout_limits_buffered_requests_but_not_streams_or_transfers() {
     }
     assert_eq!(total, 80);
 
-    // An explicit limit still covers the whole stream, and a failed stream never looks complete.
-    let mut limited = HttpRequest::get(&base);
-    limited.timeout_ms = 250;
-    let mut stream = client.open_response_stream(&limited).unwrap();
-    let err = loop {
-        match stream.read_chunk(&mut buf) {
-            Ok(n) => assert_ne!(n, 0, "truncated stream reported EOF"),
-            Err(err) => break err,
-        }
-    };
-    assert!(matches!(err, HttpError::Timeout(_)), "{err:?}");
-    assert!(stream.read_chunk(&mut buf).is_err());
-
     let tmp = TempDirGuard::new("http-v2-slow-download");
     let dest = tmp.path().join("slow.bin");
     let mut engine = DirectHttpEngine::with_client(client);

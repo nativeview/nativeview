@@ -383,3 +383,35 @@ test('calls through the shared router behave like calls to the module', { skip: 
     server.close();
   }
 });
+
+test('WASM fetch uses session scheme and redirect settings with request overrides', { skip: !existsSync(wasmPath) }, async () => {
+  const calls: string[] = [];
+  const loaded = await loadHttpWasm(readFileSync(wasmPath), null, async (url, init) => {
+    calls.push(String(url));
+    assert.equal(init?.redirect, 'manual');
+    if (String(url).endsWith('/done')) return new Response('ok');
+    return new Response(null, {
+      status: 307, headers: { Location: String(url).endsWith('/down') ? 'http://b.test/' : '/done' },
+    });
+  });
+  const http = loaded.client;
+  try {
+    const strict = http.createSession({ ...accountSession, schemePolicy: HttpSchemePolicy.HttpsOnly });
+    const manual = http.createSession({ ...accountSession, redirectPolicy: { tag: 'Manual' } });
+    const limited = http.createSession({ ...accountSession, redirectPolicy: { tag: 'Follow', maxHops: 0 } });
+    const url = 'https://a.test/start';
+    await assert.rejects(() => http.sendWithSession(strict, request('https://a.test/down')),
+      (e: unknown) => e instanceof host.DirectError && e.code === host.ModStatus.PermissionDenied);
+    assert.deepEqual(calls, ['https://a.test/down']);
+    assert.equal((await http.sendWithSession(strict, request(url, { followRedirects: false }))).status, 307);
+    assert.equal((await http.sendWithSession(manual, request(url))).status, 307);
+    assert.equal((await http.sendWithSession(manual, request(url, {
+      followRedirects: false, redirectPolicyOverride: { tag: 'Follow', maxHops: 1 },
+    }))).finalUrl, 'https://a.test/done');
+    await assert.rejects(() => http.sendWithSession(limited, request(url)),
+      (e: unknown) => e instanceof host.DirectError && e.code === host.ModStatus.IoError);
+    assert.equal(calls.length, 6);
+  } finally {
+    loaded.dispose();
+  }
+});

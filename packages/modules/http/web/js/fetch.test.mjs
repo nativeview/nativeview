@@ -66,8 +66,8 @@ test('resolveRequestBounds clamps to single-sourced NvHttpPolicy ceilings and su
     followRedirects: false,
     redirectPolicyOverride: { tag: 'Follow', maxHops: 99 },
   });
-  assert.equal(followOverride.maxRedirects, NvHttpPolicy.maxRedirects);
-  assert.deepEqual([def.redirect, clamped.redirect, manualOverride.redirect], ['follow', 'manual', 'manual']);
+  assert.equal(followOverride.maxRedirects, 99);
+  assert.deepEqual([def.redirect, clamped.redirect, manualOverride.redirect], ['manual', 'manual', 'manual']);
   // Following none makes a redirect an error instead of a response.
   const none = resolveRequestBounds({ redirectPolicyOverride: { tag: 'Follow', maxHops: 0 } });
   assert.equal(none.redirect, 'error');

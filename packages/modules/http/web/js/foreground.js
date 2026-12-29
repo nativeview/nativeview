@@ -5,7 +5,8 @@
  * Worker Background Fetch is unavailable.
  */
 
-import { buildRequestInit, isHttpStatusError, startTimer } from './request.js';
+import { buildRequestInit, startTimer } from './request.js';
+import { fetchWithRedirects } from './transport.js';
 import { extractResourceTimingMetrics } from './metrics.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
 import {
@@ -27,6 +28,8 @@ import {
  *   headers: HttpHeader[],
  *   destPath: string,
  *   expectedSha256: Uint8Array | null,
+ *   schemePolicy: import('./transport.js').SchemePolicy,
+ *   redirectPolicyOverride: import('./request.js').BrowserRedirectPolicy | null,
  *   webOptions: { credentials: 'omit' } | null,
  *   timeoutMs: number,
  *   resumeFrom: number,
@@ -137,14 +140,14 @@ export async function runForegroundDownload(host, entry, plan, ac) {
       if (plan.ifRange) reqHeaders.push({ name: 'If-Range', value: plan.ifRange });
     }
     const built = buildRequestInit(
-      { method: plan.method, url: plan.url, headers: reqHeaders, followRedirects: true, webOptions: plan.webOptions },
+      { ...plan, headers: reqHeaders, followRedirects: true },
       ac.signal,
     );
 
     progressed();
-    const res = await host.fetchImpl(built.targetUrl, built.init);
+    const { res, finalUrl: resolved } = await fetchWithRedirects(built, host.fetchImpl, progressed);
     statusCode = res.status;
-    finalUrl = res.url || plan.url;
+    finalUrl = resolved;
 
     if (res.status === 206) {
       const range = parseContentRange(res.headers?.get('content-range'));
@@ -263,13 +266,7 @@ export async function runForegroundDownload(host, entry, plan, ac) {
  * Executes a foreground upload (`Bytes` or `Multipart`) with progress and metrics reporting.
  * @param {ForegroundRunnerHost} host
  * @param {TransferEntryState} entry
- * @param {{
- *   transferId: string,
- *   targetUrl: string,
- *   init: RequestInit,
- *   requestWireBytes: number,
- *   timeoutMs: number,
- * }} plan
+ * @param {ReturnType<typeof buildRequestInit> & { transferId: string }} plan
  * @param {AbortController} ac
  */
 export async function runForegroundUpload(host, entry, plan, ac) {
@@ -294,7 +291,7 @@ export async function runForegroundUpload(host, entry, plan, ac) {
   }, plan.timeoutMs);
 
   try {
-    const res = await host.fetchImpl(plan.targetUrl, plan.init);
+    const { res, finalUrl } = await fetchWithRedirects(plan, host.fetchImpl);
     const respBuf = await res.arrayBuffer();
     if (entry.cancelled) {
       host.setState(plan.transferId, TransferStateCode.Cancelled, res.status);
@@ -303,7 +300,7 @@ export async function runForegroundUpload(host, entry, plan, ac) {
     host.recordProgress(plan.transferId, plan.requestWireBytes, plan.requestWireBytes, true);
     const metrics = extractResourceTimingMetrics({
       requestUrl: plan.targetUrl,
-      finalUrl: res.url || plan.targetUrl,
+      finalUrl,
       startMs,
       endMs: nowPerf(),
       decodedBytes: respBuf.byteLength,

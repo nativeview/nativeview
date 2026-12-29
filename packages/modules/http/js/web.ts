@@ -4,6 +4,8 @@ import {
   HttpEvents,
   decodeDownloadRequestWire,
   decodeHttpRequestWire,
+  decodeHttpRedirectPolicyWire,
+  decodeHttpSchemePolicyRaw,
   decodeResumeTransferRequestWire,
   decodeUploadRequestWire,
   encodeHttpHeaderWire,
@@ -17,7 +19,7 @@ import {
   type HttpRequest,
   type HttpTransferState,
 } from '../web/ts/http_hybrid.generated.ts';
-import { HTTP_METHOD_NAMES, statusCodeFromError, toBrowserRequest, toWireMetrics } from './convert.ts';
+import { HTTP_METHOD_NAMES, SCHEME_NAMES, statusCodeFromError, toBrowserRequest, toWireMetrics } from './convert.ts';
 import { createHttpRouterHandler } from './router.ts';
 import {
   HttpStatus,
@@ -147,7 +149,7 @@ export async function loadHttpWasm(
         } catch {
           return _nv.ModStatus.Codec;
         }
-        const call = sendBrowserHttp(toBrowserRequest(req), fetchImpl, options.perfImpl, true);
+        const call = sendBrowserHttp(toBrowserRequest(req, transfers.schemePolicy(req.sessionId)), fetchImpl, options.perfImpl, true);
         activeFetches.set(requestId, { sessionId: req.sessionId, cancel: call.cancel });
         void call.promise.then(
           (resp) => {
@@ -226,7 +228,7 @@ export async function loadHttpWasm(
         }
         try {
           const controller = openBrowserStream(
-            toBrowserRequest(req),
+            toBrowserRequest(req, transfers.schemePolicy(req.sessionId)),
             {
               onHead(head) {
                 if (disposed || !host.hasEventListeners(HttpClient.SERVICE_ID)) return;
@@ -327,7 +329,7 @@ export async function loadHttpWasm(
           return _nv.ModStatus.Codec;
         }
         try {
-          const ok = sendBrowserBeacon(toBrowserRequest(req), {
+          const ok = sendBrowserBeacon(toBrowserRequest(req, transfers.schemePolicy(req.sessionId)), {
             fetchImpl,
             beaconImpl: options.beaconImpl,
             preferNavigatorBeacon: options.preferNavigatorBeacon,
@@ -454,9 +456,17 @@ export async function loadHttpWasm(
         transfers.cancelSession(sessionId);
       },
 
-      open_session(sessionId: bigint, omitCredentials: number, idPtr: number, idLen: number): number {
+      open_session(
+        sessionId: bigint, omitCredentials: number, scheme: number, policyPtr: number, policyLen: number,
+        idPtr: number, idLen: number,
+      ): number {
         try {
+          const reader = host.readAt(policyPtr >>> 0, policyLen >>> 0);
+          const redirectPolicy = decodeHttpRedirectPolicyWire(reader);
+          reader.requireEnd();
           transfers.openSession(sessionId, {
+            schemePolicy: SCHEME_NAMES[decodeHttpSchemePolicyRaw(scheme)],
+            redirectPolicy,
             omitCredentials: omitCredentials !== 0,
             backgroundId: idLen > 0 ? host.readStr(idPtr >>> 0, idLen >>> 0) : null,
           });

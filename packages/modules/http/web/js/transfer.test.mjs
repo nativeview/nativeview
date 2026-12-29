@@ -100,6 +100,7 @@ test('BrowserTransferManager delegates Background mode to Service Worker Backgro
   await mgr.waitForTransfer(id);
   assert.equal(bgFetchCalls.length, 1);
   assert.equal(bgFetchCalls[0].options.title, 'Archive Download');
+  assert.equal(bgFetchCalls[0].requests[0].redirect, 'error');
 
   const reg = regs.get(fetchId('bg-dl-2'));
   // First progress fires immediately
@@ -497,6 +498,6 @@ test('transfer IDs are unique, uploads cannot be paused, and sessions can be ano
   assert.throws(() => mgr.startDownload(3n, download), (err) => err.code === HttpStatus.InvalidArg);
   const upload = mgr.startUpload(3n, { url: 'https://a.test/', body: { tag: 'Bytes', value: ENC.encode('x') } });
   await assert.rejects(mgr.pauseTransfer(upload), (err) => err.code === HttpStatus.Unsupported);
-  assert.deepEqual(inits.map((i) => [i.credentials, i.redirect]), [['omit', 'follow'], ['omit', 'manual']]);
+  assert.deepEqual(inits.map((i) => [i.credentials, i.redirect]), [['omit', 'manual'], ['omit', 'manual']]);
   mgr.cancelAll();
 });

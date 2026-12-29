@@ -49,7 +49,7 @@ pub(crate) fn lowercase_key(text: &str) -> String {
 
 /// Parses and validates an `http://` or `https://` URL within `max_url_bytes`.
 pub fn parse_url(raw: &str, max_url_bytes: usize) -> Result<ParsedUrl, HttpError> {
-    let url = raw.trim();
+    let url = raw.trim_matches(' ');
     if url.is_empty() {
         return Err(HttpError::InvalidUrl("URL must not be empty".into()));
     }
@@ -157,6 +157,11 @@ pub fn parse_url(raw: &str, max_url_bytes: usize) -> Result<ParsedUrl, HttpError
         (authority, default_port)
     };
 
+    if host.contains(['%', '<', '>', '^', '|']) {
+        return Err(HttpError::InvalidUrl(
+            "invalid character in URL host".into(),
+        ));
+    }
     if host.is_empty() {
         return Err(HttpError::InvalidUrl("URL host is empty".into()));
     }
@@ -183,6 +188,9 @@ pub fn parse_url(raw: &str, max_url_bytes: usize) -> Result<ParsedUrl, HttpError
 }
 
 fn parse_port(raw: &str) -> Result<u16, HttpError> {
+    if !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(HttpError::InvalidUrl(format!("invalid TCP port '{raw}'")));
+    }
     let port = raw
         .parse::<u16>()
         .map_err(|_| HttpError::InvalidUrl(format!("invalid TCP port '{raw}'")))?;
@@ -201,51 +209,83 @@ pub fn resolve_redirect(
     location: &str,
     max_url_bytes: usize,
 ) -> Result<ParsedUrl, HttpError> {
-    let loc = location.trim();
+    let loc = location.trim_matches([' ', '\t']);
     if loc.is_empty() {
         return Err(HttpError::MalformedResponse(
             "HTTP redirect Location header is empty".into(),
         ));
     }
-    if starts_with_ignore_ascii_case(loc, "http://")
-        || starts_with_ignore_ascii_case(loc, "https://")
-    {
-        return parse_url(loc, max_url_bytes);
+    if loc.len() > max_url_bytes || loc.bytes().any(|b| b <= b' ' || b == 0x7f || b == b'\\') {
+        return Err(HttpError::InvalidUrl("invalid redirect Location".into()));
     }
     let scheme = if base.is_https { "https" } else { "http" };
-    if let Some(rest) = loc.strip_prefix("//") {
-        return parse_url(&format!("{scheme}://{rest}"), max_url_bytes);
-    }
-    if loc.starts_with('/') {
-        return parse_url(
-            &format!("{scheme}://{}{loc}", base.host_header),
-            max_url_bytes,
-        );
-    }
-    if loc.starts_with('?') {
-        let base_path = base.path_and_query.split('?').next().unwrap_or("/");
-        return parse_url(
-            &format!("{scheme}://{}{base_path}{loc}", base.host_header),
-            max_url_bytes,
-        );
-    }
-    if loc.starts_with('#') {
-        return parse_url(&format!("{}{loc}", base.to_url_string()), max_url_bytes);
-    }
-    // Check for any other URI scheme (e.g. `file:`, `data:`, `nv:`, `ftp:`) before treating as relative path.
-    if let Some((before_colon, _)) = loc.split_once(':')
-        && !before_colon.is_empty()
-        && !before_colon.contains('/')
-        && !before_colon.contains('?')
+    let path = base.path_and_query.split('?').next().unwrap_or("/");
+    let mut next = if starts_with_ignore_ascii_case(loc, "http://")
+        || starts_with_ignore_ascii_case(loc, "https://")
     {
-        return Err(HttpError::SchemeBlocked(format!(
-            "redirect to non-HTTP scheme '{before_colon}'"
-        )));
+        parse_url(loc, max_url_bytes)?
+    } else if loc.starts_with("//") {
+        parse_url(&format!("{scheme}:{loc}"), max_url_bytes)?
+    } else {
+        let prefix = if loc.starts_with('/') {
+            ""
+        } else if loc.starts_with('?') {
+            path
+        } else if loc.starts_with('#') {
+            &base.path_and_query
+        } else {
+            // A colon in the first path segment denotes a scheme, never a relative path.
+            if let Some((other, _)) = loc.split_once(':')
+                && !other.contains(['/', '?', '#'])
+            {
+                return Err(HttpError::SchemeBlocked(format!(
+                    "redirect to non-HTTP scheme '{other}'"
+                )));
+            }
+            path.rfind('/').map_or("/", |i| &path[..=i])
+        };
+        parse_url(
+            &format!("{scheme}://{}{prefix}{loc}", base.host_header),
+            max_url_bytes,
+        )?
+    };
+    normalize_redirect_path(&mut next.path_and_query);
+    Ok(next)
+}
+
+/// Resolve dot segments as in a browser URL, including escaped dots. Keep empty segments,
+/// the final slash of a directory and the entire query. Never reinterpret a path as a host.
+fn normalize_redirect_path(target: &mut String) {
+    let (path, query) = target.split_at(target.find('?').unwrap_or(target.len()));
+    let mut normalized = None;
+    let mut start = 0;
+    for segment in path[1..].split('/') {
+        let end = start + 1 + segment.len();
+        let parent = ["..", ".%2e", "%2e.", "%2e%2e"]
+            .iter()
+            .any(|token| segment.eq_ignore_ascii_case(token));
+        if parent || segment == "." || segment.eq_ignore_ascii_case("%2e") {
+            let out = normalized.get_or_insert_with(|| {
+                let mut out = String::with_capacity(target.len());
+                out.push_str(&path[..start]);
+                out
+            });
+            if parent {
+                out.truncate(out.rfind('/').unwrap_or(0));
+            }
+            if end == path.len() {
+                out.push('/');
+            }
+        } else if let Some(out) = &mut normalized {
+            out.push('/');
+            out.push_str(segment);
+        }
+        start = end;
     }
-    let base_path = base.path_and_query.split('?').next().unwrap_or("/");
-    let base_dir = base_path.rsplit_once('/').map_or("", |(d, _)| d);
-    let candidate = format!("{scheme}://{}{base_dir}/{loc}", base.host_header);
-    parse_url(&candidate, max_url_bytes)
+    if let Some(mut out) = normalized {
+        out.push_str(query);
+        *target = out;
+    }
 }
 
 /// Validates an RFC 7230 HTTP header name token (non-empty ASCII tchar, zero CR/LF/NUL/whitespace).

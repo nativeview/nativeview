@@ -1,4 +1,4 @@
-//! Zero-`web-sys` `wasm_bindgen(inline_js)` bridge to browser `globalThis.fetch` with
+//! Zero-`web-sys` `wasm_bindgen` bridge to browser `globalThis.fetch` with
 //! `AbortController` timeouts, cooperative cancellation, and streaming `ReadableStream` byte caps.
 
 use std::cell::{Cell, RefCell};
@@ -9,123 +9,15 @@ use js_sys::{Array, Function, Reflect, Uint8Array};
 use nativeview_abi::NvModStatus;
 use nativeview_http::{
     DEFAULT_TIMEOUT_MS, HttpBodySource, HttpCachePolicy, HttpDoneFn, HttpHeader,
-    HttpRedirectPolicy, HttpRequest, HttpResponse, MAX_RESPONSE_BYTES, WebCredentialsMode,
-    WebFetchMode, WebFetchPriority,
+    HttpRedirectPolicy, HttpRequest, HttpResponse, MAX_REDIRECTS, MAX_RESPONSE_BYTES,
+    MAX_URL_BYTES, SchemePolicy, WebCredentialsMode, WebFetchMode, WebFetchPriority,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 use crate::driver::FetchDriver;
 
-#[wasm_bindgen(inline_js = r#"
-export function nvHttpBrowserFetch(
-  method, url, headerNames, headerValues, body, timeoutMs, maxBytes, followRedirects,
-  credentials, mode, cache, referrerPolicy, integrity, priority, keepalive, onDone
-) {
-  if (typeof globalThis.fetch !== "function") {
-    onDone(false, { code: -2, message: "globalThis.fetch is unavailable" });
-    return () => {};
-  }
-  const ac = new AbortController();
-  let timedOut = false;
-  const timer = timeoutMs > 0
-    ? setTimeout(() => { timedOut = true; try { ac.abort("timeout"); } catch (_) {} }, timeoutMs)
-    : 0;
-  let headers;
-  try {
-    headers = new Headers();
-    for (let i = 0; i < headerNames.length; i += 1) {
-      headers.append(headerNames[i], headerValues[i]);
-    }
-  } catch (e) {
-    if (timer) clearTimeout(timer);
-    onDone(false, { code: -4, message: (e && e.message) ? String(e.message) : "invalid HTTP header" });
-    return () => {};
-  }
-  const canSendBody = method !== "GET" && method !== "HEAD";
-  const reqBody = canSendBody && body && body.byteLength > 0 ? body.slice() : undefined;
-
-  (async () => {
-    try {
-      const init = {
-        method,
-        headers,
-        redirect: followRedirects ? "follow" : "manual",
-        signal: ac.signal,
-      };
-      if (reqBody !== undefined) init.body = reqBody;
-      if (credentials) init.credentials = credentials;
-      if (mode) init.mode = mode;
-      if (cache) init.cache = cache;
-      if (referrerPolicy) init.referrerPolicy = referrerPolicy;
-      if (integrity) init.integrity = integrity;
-      if (priority) init.priority = priority;
-      if (keepalive) init.keepalive = true;
-      const res = await globalThis.fetch(url, init);
-      if (!followRedirects && res.type === "opaqueredirect") {
-        try { await res.body?.cancel(); } catch (_) {}
-        return [res.status || 302, [], [], [], 0, res.url || url];
-      }
-      const chunks = [];
-      let total = 0;
-      if (method === "HEAD" || res.status === 204 || res.status === 304) {
-        try { await res.body?.cancel(); } catch (_) {}
-      } else {
-        const cl = res.headers?.get("content-length");
-        if (cl !== null && cl !== undefined) {
-          const declared = Number(cl);
-          if (Number.isFinite(declared) && declared > maxBytes) {
-            try { await res.body?.cancel(); } catch (_) {}
-            throw { code: -7, message: "response Content-Length exceeded cap" };
-          }
-        }
-        if (res.body && typeof res.body.getReader === "function") {
-          const reader = res.body.getReader();
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (!value || value.byteLength === 0) continue;
-            total += value.byteLength;
-            if (total > maxBytes) {
-              try { await reader.cancel(); } catch (_) {}
-              throw { code: -7, message: "response body exceeded max_response_bytes" };
-            }
-            chunks.push(value);
-          }
-        } else {
-          const ab = await res.arrayBuffer();
-          if (ab.byteLength > maxBytes) {
-            throw { code: -7, message: "response body exceeded max_response_bytes" };
-          }
-          total = ab.byteLength;
-          if (total > 0) chunks.push(new Uint8Array(ab));
-        }
-      }
-      const outNames = [];
-      const outVals = [];
-      if (res.headers && typeof res.headers.forEach === "function") {
-        res.headers.forEach((v, k) => { outNames.push(k); outVals.push(v); });
-      }
-      return [res.status, outNames, outVals, chunks, total, res.url || url];
-    } catch (e) {
-      if (e && typeof e === "object" && typeof e.code === "number") throw e;
-      if (timedOut) throw { code: -7, message: "browser fetch timed out" };
-      if (ac.signal.aborted) throw { code: -6, message: "browser fetch cancelled" };
-      throw { code: -7, message: (e && e.message) ? String(e.message) : String(e) };
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  })().then(
-    (v) => onDone(true, v),
-    (e) => onDone(false, e)
-  );
-
-  return () => {
-    if (timer) clearTimeout(timer);
-    try { ac.abort("cancelled"); } catch (_) {}
-  };
-}
-"#)]
+#[wasm_bindgen(module = "/js/transport.js")]
 extern "C" {
     #[wasm_bindgen(js_name = nvHttpBrowserFetch)]
     #[allow(clippy::too_many_arguments)]
@@ -134,9 +26,15 @@ extern "C" {
         url: &str,
         header_names: &Array,
         header_values: &Array,
-        body: &[u8],
+        memory: &JsValue,
+        body_ptr: *const u8,
+        body_len: usize,
         timeout_ms: u32,
-        max_bytes: f64,
+        read_timeout_ms: u32,
+        max_bytes: u32,
+        max_url_bytes: u32,
+        scheme_policy: &str,
+        max_redirects: u32,
         follow_redirects: bool,
         credentials: &str,
         mode: &str,
@@ -159,7 +57,12 @@ thread_local! {
 pub struct BrowserFetchDriver;
 
 impl FetchDriver for BrowserFetchDriver {
-    fn start(&self, req: HttpRequest, on_done: HttpDoneFn) -> Option<u64> {
+    fn start(
+        &self,
+        req: HttpRequest,
+        scheme_policy: SchemePolicy,
+        on_done: HttpDoneFn,
+    ) -> Option<u64> {
         let req_id = NEXT_REQ_ID.with(|c| {
             let mut n = c.borrow_mut();
             let id = *n;
@@ -190,16 +93,23 @@ impl FetchDriver for BrowserFetchDriver {
             .map(str::trim)
             .filter(|m| !m.is_empty())
             .unwrap_or_else(|| req.method.as_str());
-        let req_body: &[u8] = match req.body_source.as_ref() {
-            Some(HttpBodySource::Bytes(b)) => b.as_slice(),
-            Some(HttpBodySource::Empty) => &[],
-            _ => req.body.as_slice(),
+        let limit = req.redirect_limit(&HttpRedirectPolicy::Follow {
+            max_hops: MAX_REDIRECTS,
+        });
+        let scheme = match scheme_policy {
+            SchemePolicy::HttpsOnly => "HttpsOnly",
+            SchemePolicy::HttpAndHttps => "HttpAndHttps",
+            SchemePolicy::HttpsOrLoopbackHttp => "HttpsOrLoopbackHttp",
         };
-        let follow_redirects = match req.redirect_policy_override {
-            Some(HttpRedirectPolicy::Manual) => false,
-            Some(HttpRedirectPolicy::Follow { max_hops }) => max_hops > 0,
-            None => req.follow_redirects,
+        // The completion closure owns the allocation until the last dispatch. A fresh view of
+        // linear memory on each replay survives memory.grow without a JS-side body snapshot.
+        let body = match req.body_source {
+            Some(HttpBodySource::Bytes(bytes)) => bytes,
+            Some(HttpBodySource::Empty) => Vec::new(),
+            _ => req.body,
         };
+        let ptr = body.as_ptr();
+        let len = body.len();
         let cache = match req.cache_policy_override {
             Some(HttpCachePolicy::UseProtocol) => "default",
             Some(HttpCachePolicy::ReloadIgnoringCache) => "reload",
@@ -237,6 +147,7 @@ impl FetchDriver for BrowserFetchDriver {
         let done = Rc::new(Cell::new(false));
         let done_cb = Rc::clone(&done);
         let cb = Closure::once_into_js(move |ok: bool, val: JsValue| {
+            drop(body);
             done_cb.set(true);
             ABORTS.with(|m| {
                 m.borrow_mut().remove(&req_id);
@@ -253,10 +164,16 @@ impl FetchDriver for BrowserFetchDriver {
             &req.url,
             &header_names,
             &header_values,
-            req_body,
+            &wasm_bindgen::memory(),
+            ptr,
+            len,
             timeout_ms,
-            f64::from(max_bytes),
-            follow_redirects,
+            req.read_timeout_ms,
+            max_bytes,
+            MAX_URL_BYTES,
+            scheme,
+            limit.unwrap_or_default(),
+            limit.is_some(),
             credentials,
             mode,
             cache,

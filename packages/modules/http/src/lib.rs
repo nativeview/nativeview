@@ -81,10 +81,10 @@ pub mod url;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use cache::{CacheLookup, CookieJar, HttpCacheStore, parse_http_date_ms};
-#[cfg(all(feature = "https", not(target_arch = "wasm32")))]
-pub use client::{tls_config_from_spec, tls_config_with_roots};
 #[cfg(not(target_arch = "wasm32"))]
 pub use client::{AuthResponse, HttpClient, HttpClientConfig};
+#[cfg(all(feature = "https", not(target_arch = "wasm32")))]
+pub use client::{tls_config_from_spec, tls_config_with_roots};
 #[cfg(feature = "devtools")]
 pub use devtools::{
     DevToolsHttpClient, HttpDevToolsRecorder, HttpFaultConfig, HttpTraceEntry, HttpTraceInput,
@@ -179,6 +179,20 @@ impl HttpMethod {
 }
 
 impl HttpRequest {
+    /// A request override wins even when the caller disabled following by default.
+    /// `None` hands the response to the caller. `Some(0)` refuses the first redirect.
+    #[must_use]
+    pub fn redirect_limit(&self, default: &HttpRedirectPolicy) -> Option<u32> {
+        match self
+            .redirect_policy_override
+            .as_ref()
+            .or_else(|| self.follow_redirects.then_some(default))
+        {
+            Some(HttpRedirectPolicy::Follow { max_hops }) => Some(*max_hops),
+            _ => None,
+        }
+    }
+
     /// Constructs a `GET` request with default timeout, default byte ceiling, and redirects enabled.
     #[must_use]
     pub fn get(url: impl Into<String>) -> Self {
@@ -292,7 +306,10 @@ impl HttpHeader {
     #[inline]
     #[must_use]
     pub fn new(name: impl Into<String>, value: impl Into<String>) -> Self {
-        Self { name: name.into(), value: value.into() }
+        Self {
+            name: name.into(),
+            value: value.into(),
+        }
     }
 }
 

@@ -386,27 +386,24 @@ fn p1_9_and_p1_10_session_fail_closed_manual_redirect_and_close_session_isolatio
     );
 
     // Manual redirect session returns 302 cleanly (never TooManyRedirects { limit: 0 }).
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let server = thread::spawn(move || {
-        // 1. 302 for Manual redirect check.
-        let (mut s1, _) = listener.accept().unwrap();
-        let _ = read_http_req_head(&mut s1);
-        let _ = s1.write_all(
-            b"HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        );
-
-        // 2. Slow response for close_session(0) check + close_session(sess) inflight cancel check.
-        for _ in 0..2 {
-            if let Ok((mut s, _)) = listener.accept() {
-                let _ = read_http_req_head(&mut s);
-                thread::sleep(Duration::from_millis(600));
-                let _ = s.write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
-                );
-            }
+    let (arrive, arrived) = std::sync::mpsc::channel();
+    let base = crate::support::serve(move |head, socket| {
+        if head.starts_with("GET /redir ") {
+            socket.write_all(
+                b"HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            ).unwrap();
+            return;
+        }
+        // Hold both replies until the test has actually closed the sessions. A timer here
+        // raced the worker pool and could leave accept() waiting for a cancelled connection.
+        let (release, wait) = std::sync::mpsc::channel();
+        arrive.send(release).unwrap();
+        if wait.recv_timeout(Duration::from_secs(10)).is_ok() {
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
         }
     });
+    let started = || arrived.recv_timeout(Duration::from_secs(5)).unwrap();
 
     let mut c_man = default_session_config();
     c_man.ssrf_policy = HttpSsrfPolicy::AllowLoopback;
@@ -417,7 +414,7 @@ fn p1_9_and_p1_10_session_fail_closed_manual_redirect_and_close_session_isolatio
     engine.send_with_session(
         1,
         sess,
-        HttpRequest::get(format!("http://{addr}/redir")),
+        HttpRequest::get(format!("{base}/redir")),
         move |r| {
             let _ = tx.send(r);
         },
@@ -430,14 +427,10 @@ fn p1_9_and_p1_10_session_fail_closed_manual_redirect_and_close_session_isolatio
     let mut engine2 =
         DirectHttpEngine::with_client(HttpClient::with_ssrf_policy(SsrfPolicy::AllowLoopback));
     let (tx0, rx0) = std::sync::mpsc::channel();
-    engine2.send_with_session(
-        10,
-        0,
-        HttpRequest::get(format!("http://{addr}/slow0")),
-        move |r| {
-            let _ = tx0.send(r);
-        },
-    );
+    engine2.send_with_session(10, 0, HttpRequest::get(format!("{base}/slow0")), move |r| {
+        let _ = tx0.send(r);
+    });
+    let release_default = started();
     assert_eq!(engine2.close_session(0), Err(NvModStatus::InvalidArg));
 
     // Closing a real session cancels its buffered in-flight request promptly.
@@ -445,18 +438,20 @@ fn p1_9_and_p1_10_session_fail_closed_manual_redirect_and_close_session_isolatio
     engine.send_with_session(
         20,
         sess,
-        HttpRequest::get(format!("http://{addr}/slows")),
+        HttpRequest::get(format!("{base}/slows")),
         move |r| {
             let _ = txs.send(r);
         },
     );
-    thread::sleep(Duration::from_millis(40));
+    let release_session = started();
     engine.close_session(sess).unwrap();
     assert_eq!(
         rxs.recv_timeout(Duration::from_secs(2)).unwrap(),
         Err(NvModStatus::Cancelled)
     );
 
+    drop(release_session);
+    release_default.send(()).unwrap();
     // Session 0's request completed unaffected by close_session(0).
     assert_eq!(
         rx0.recv_timeout(Duration::from_secs(3))
@@ -465,5 +460,4 @@ fn p1_9_and_p1_10_session_fail_closed_manual_redirect_and_close_session_isolatio
             .body,
         b"ok"
     );
-    let _ = server.join();
 }

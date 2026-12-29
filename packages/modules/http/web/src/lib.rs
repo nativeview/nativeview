@@ -1,5 +1,5 @@
 //! Browser `wasm32` leaf for `nativeview-http` implementing [`nativeview_http::HttpAsyncBackend`]
-//! over `globalThis.fetch` via a zero-`web-sys` `wasm_bindgen(inline_js)` bridge.
+//! over `globalThis.fetch` via a zero-`web-sys` `wasm_bindgen` bridge.
 
 pub mod driver;
 #[cfg(target_arch = "wasm32")]
@@ -9,7 +9,7 @@ pub use driver::{BrowserHttpBackend, FetchDriver, MockFetchDriver, validate_brow
 #[cfg(target_arch = "wasm32")]
 pub use js::BrowserFetchDriver;
 
-use nativeview_http::{HttpAsyncBackend, HttpDoneFn, HttpRequest};
+use nativeview_http::{HttpAsyncBackend, HttpDoneFn, HttpRequest, SchemePolicy};
 
 /// Browser HTTP backend: uses `globalThis.fetch` on `wasm32` and an in-memory
 /// [`MockFetchDriver`] on native targets so host tests exercise the exact validation path.
@@ -35,11 +35,19 @@ impl BrowserHttpClient {
     /// Creates a new [`BrowserHttpClient`].
     #[must_use]
     pub fn new() -> Self {
+        Self::with_scheme_policy(SchemePolicy::HttpAndHttps)
+    }
+
+    /// Enforce this scheme policy before dispatch and on all redirect targets.
+    #[must_use]
+    pub fn with_scheme_policy(scheme_policy: SchemePolicy) -> Self {
         #[cfg(target_arch = "wasm32")]
         let inner = BrowserHttpBackend::with_driver(BrowserFetchDriver);
         #[cfg(not(target_arch = "wasm32"))]
         let inner = BrowserHttpBackend::with_driver(MockFetchDriver::new());
-        Self { inner }
+        Self {
+            inner: inner.with_scheme_policy(scheme_policy),
+        }
     }
 
     /// Returns a reference to the native test mock driver (non-`wasm32` only).

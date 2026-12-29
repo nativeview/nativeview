@@ -16,14 +16,6 @@
     "router.ts",
     "web.ts",
     "../web/ts/http_hybrid.generated.ts",
-    "../web/js/background.js",
-    "../web/js/fetch.js",
-    "../web/js/foreground.js",
-    "../web/js/metrics.js",
-    "../web/js/request.js",
-    "../web/js/resume.js",
-    "../web/js/stream.js",
-    "../web/js/transfer.js",
-    "../web/js/nv_http_policy.generated.js"
+    "../web/js/*.js"
   ]
 }

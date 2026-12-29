@@ -1,5 +1,7 @@
 //! Host integration tests for `nativeview-http-browser`.
 
+#![cfg(not(target_arch = "wasm32"))]
+
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::NvModStatus;
@@ -122,4 +124,15 @@ fn browser_http_client_forwards_cancel_and_defaults_zero_max_response_bytes() {
     let recorded = client.mock_driver().recorded_requests();
     assert_eq!(recorded.len(), 1);
     assert_eq!(recorded[0].max_response_bytes, MAX_RESPONSE_BYTES);
+}
+
+#[test]
+fn https_only_rejects_plaintext_before_dispatch() {
+    let client = BrowserHttpClient::with_scheme_policy(nativeview_http::SchemePolicy::HttpsOnly);
+    let id = client.send(
+        HttpRequest::get("http://localhost/"),
+        Box::new(|result| assert_eq!(result, Err(NvModStatus::PermissionDenied))),
+    );
+    assert!(id.is_none());
+    assert!(client.mock_driver().recorded_requests().is_empty());
 }

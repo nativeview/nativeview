@@ -4,6 +4,8 @@
  * mapping, and zero-buffering `FormData`/`Blob`/`File` multipart body assembly.
  */
 
+import { HttpStatus, checkedUrl, httpStatusError, redirectMode } from './transport.js';
+export { HttpStatus, httpStatusError, isHttpStatusError, idleTimer, startTimer } from './transport.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
 
 /**
@@ -43,6 +45,7 @@ import { NvHttpPolicy } from './nv_http_policy.generated.js';
  *   timeoutMs?: number,
  *   readTimeoutMs?: number,
  *   maxResponseBytes?: number,
+ *   schemePolicy?: import('./transport.js').SchemePolicy,
  *   followRedirects?: boolean,
  *   redirectPolicyOverride?: BrowserRedirectPolicy | null,
  *   cachePolicyOverride?: number | RequestCache | null,
@@ -53,7 +56,6 @@ import { NvHttpPolicy } from './nv_http_policy.generated.js';
 const TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const FORBIDDEN_METHODS = new Set(['CONNECT', 'TRACE', 'TRACK']);
 const FORBIDDEN_HEADER_RE = /[\r\n\0]/;
-const NV_HTTP_ERR = Symbol('nvHttpStatus');
 
 /** @type {Record<number | string, RequestCredentials>} */
 const CREDENTIALS_MAP = Object.freeze({
@@ -100,67 +102,12 @@ const PRIORITY_MAP = Object.freeze({
   low: 'low',
 });
 
-export const HttpStatus = Object.freeze({
-  Ok: 0,
-  Unsupported: -2,
-  PermissionDenied: -3,
-  InvalidArg: -4,
-  NotFound: -5,
-  Cancelled: -6,
-  IoError: -7,
-  Codec: -8,
-});
-
 /**
- * Creates a typed error carrying a Direct-FFI `NvModStatus` code.
- * @param {number} code
- * @param {string} message
- */
-export function httpStatusError(code, message) {
-  return Object.assign(new Error(message), { code, [NV_HTTP_ERR]: true });
-}
-
-/**
- * @param {unknown} err
- * @returns {boolean}
- */
-export function isHttpStatusError(err) {
-  return Boolean(err && typeof err === 'object' && NV_HTTP_ERR in err);
-}
-
-/**
- * Validates URL length, control chars, and scheme (`http:` / `https:`) against `NvHttpPolicy`.
  * @param {string} rawUrl
- * @returns {string}
+ * @param {import('./transport.js').SchemePolicy} [policy]
  */
-export function validateBrowserUrl(rawUrl) {
-  const url = String(rawUrl ?? '').trim();
-  if (!url) throw httpStatusError(HttpStatus.InvalidArg, 'HTTP URL must not be empty');
-  const utf8Bytes = new TextEncoder().encode(url).byteLength;
-  if (utf8Bytes > NvHttpPolicy.maxUrlBytes) {
-    throw httpStatusError(
-      HttpStatus.InvalidArg,
-      `HTTP URL length (${utf8Bytes}) exceeds limit (${NvHttpPolicy.maxUrlBytes})`,
-    );
-  }
-  if (/[\x00-\x1f\x7f]/.test(url)) {
-    throw httpStatusError(HttpStatus.InvalidArg, 'HTTP URL contains control characters');
-  }
-  let parsed;
-  try {
-    const base =
-      typeof globalThis.location?.href === 'string' ? globalThis.location.href : undefined;
-    parsed = new URL(url, base);
-  } catch {
-    throw httpStatusError(HttpStatus.InvalidArg, `malformed HTTP URL: ${url}`);
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw httpStatusError(HttpStatus.PermissionDenied, `blocked non-HTTP scheme '${parsed.protocol}'`);
-  }
-  if (parsed.username || parsed.password) {
-    throw httpStatusError(HttpStatus.InvalidArg, 'URL userinfo credentials are not permitted');
-  }
-  return parsed.href;
+export function validateBrowserUrl(rawUrl, policy) {
+  return checkedUrl(rawUrl, NvHttpPolicy.maxUrlBytes, policy).href;
 }
 
 /**
@@ -183,37 +130,6 @@ export function resolveMethod(req) {
   return upper;
 }
 
-/** Longest delay `setTimeout` accepts; anything above fires immediately. */
-const MAX_TIMER_MS = 2 ** 31 - 1;
-
-/**
- * Runs `fn` after `ms`. Limits beyond what a timer can express (24 days) are not enforced.
- * @param {() => void} fn
- * @param {number} ms
- * @returns {ReturnType<typeof setTimeout> | null}
- */
-export function startTimer(fn, ms) {
-  return ms > 0 && ms <= MAX_TIMER_MS ? setTimeout(fn, ms) : null;
-}
-
-/**
- * Runs `fn` when `reset` was not called for `ms`; `stop` ends that.
- * @param {() => void} fn
- * @param {number} ms
- */
-export function idleTimer(fn, ms) {
-  let timer = /** @type {ReturnType<typeof setTimeout> | null} */ (null);
-  const stop = () => {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
-  };
-  const reset = () => {
-    stop();
-    timer = startTimer(fn, ms);
-  };
-  return { reset, stop };
-}
-
 /**
  * Resolves effective request bounds clamped to `NvHttpPolicy`.
  * @param {BrowserHttpRequest} req
@@ -229,21 +145,15 @@ export function resolveRequestBounds(req) {
       : NvHttpPolicy.maxResponseBytes;
   const readTimeoutMs = req.readTimeoutMs ?? 0;
   const maxResponseBytes = Math.min(requestedCap, NvHttpPolicy.maxResponseBytes);
-  let maxRedirects = req.followRedirects === false ? 0 : NvHttpPolicy.maxRedirects;
-  if (req.redirectPolicyOverride) {
-    if (req.redirectPolicyOverride.tag === 'Manual') {
-      maxRedirects = 0;
-    } else if (req.redirectPolicyOverride.tag === 'Follow') {
-      maxRedirects = Math.min(
-        Math.max(0, Number(req.redirectPolicyOverride.maxHops ?? 0)),
-        NvHttpPolicy.maxRedirects,
-      );
-    }
+  const policy = req.redirectPolicyOverride;
+  const followRedirects = policy ? policy.tag === 'Follow' : req.followRedirects !== false;
+  const maxRedirects = policy?.tag === 'Follow' ? policy.maxHops : followRedirects ? NvHttpPolicy.maxRedirects : 0;
+  if (!Number.isInteger(maxRedirects) || maxRedirects < 0 || maxRedirects > 0xffff_ffff) {
+    throw httpStatusError(HttpStatus.InvalidArg, 'invalid redirect limit');
   }
-  // `Follow` without any hop makes a redirect an error; `Manual` hands it to the caller.
-  const followsNone = req.redirectPolicyOverride?.tag === 'Follow' && maxRedirects === 0;
-  const redirect = maxRedirects > 0 ? 'follow' : followsNone ? 'error' : 'manual';
-  return { timeoutMs, readTimeoutMs, maxResponseBytes, maxRedirects, redirect };
+  // Manual has a response. Follow(0) rejects even the first redirect.
+  const redirect = redirectMode(followRedirects, maxRedirects);
+  return { timeoutMs, readTimeoutMs, maxResponseBytes, maxRedirects, redirect, followRedirects };
 }
 
 /**
@@ -354,8 +264,8 @@ export function buildMultipartBody(parts, boundary) {
  */
 export function buildRequestInit(req, signal) {
   const method = resolveMethod(req);
-  const targetUrl = validateBrowserUrl(req.url);
-  const { timeoutMs, readTimeoutMs, maxResponseBytes, maxRedirects, redirect } = resolveRequestBounds(req);
+  const targetUrl = validateBrowserUrl(req.url, req.schemePolicy);
+  const bounds = resolveRequestBounds(req);
 
   const headers = new Headers();
   if (Array.isArray(req.headers)) {
@@ -371,6 +281,9 @@ export function buildRequestInit(req, signal) {
     }
   }
 
+  if (req.bodySource && req.body && (!(req.body instanceof Uint8Array) || req.body.byteLength > 0)) {
+    throw httpStatusError(HttpStatus.InvalidArg, 'request cannot have both body and bodySource');
+  }
   const canSendBody = method !== 'GET' && method !== 'HEAD';
   /** @type {BodyInit | undefined} */
   let body;
@@ -424,7 +337,7 @@ export function buildRequestInit(req, signal) {
   }
 
   /** @type {RequestInit & { priority?: 'auto' | 'high' | 'low' }} */
-  const init = { method, headers, redirect: /** @type {RequestRedirect} */ (redirect) };
+  const init = { method, headers, redirect: bounds.redirect };
   if (signal) init.signal = signal;
   if (body !== undefined) init.body = body;
 
@@ -465,5 +378,10 @@ export function buildRequestInit(req, signal) {
     init.cache = cache;
   }
 
-  return { targetUrl, method, init, timeoutMs, readTimeoutMs, maxResponseBytes, maxRedirects, requestWireBytes };
+  return {
+    targetUrl, method, init, ...bounds, requestWireBytes,
+    schemePolicy: req.schemePolicy ?? /** @type {const} */ ('HttpAndHttps'),
+    maxUrlBytes: NvHttpPolicy.maxUrlBytes,
+    streamingUpload: req.bodySource?.tag === 'Stream',
+  };
 }
