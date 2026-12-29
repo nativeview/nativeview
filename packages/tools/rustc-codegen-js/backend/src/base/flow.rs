@@ -38,7 +38,18 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     pub(super) fn codegen_body(&self) -> Vec<Stmt> {
         // The body is lowered first: it is what decides how many temporaries get hoisted, and —
         // once the expression queue has run — which locals are left to declare at all.
-        let (body, structure_temps) = self.codegen_control_flow();
+        let (mut body, structure_temps) = self.codegen_control_flow();
+        let preserve_locs = crate::opts::get().source_map;
+        let mut local_names: std::collections::HashSet<String> = self
+            .mir
+            .local_decls
+            .indices()
+            .filter(|local| !(local.as_usize() >= 1 && local.as_usize() <= self.mir.arg_count))
+            .map(|local| self.local_name(local))
+            .collect();
+        local_names.extend(self.temps.borrow().iter().cloned());
+        local_names.extend(structure_temps.iter().cloned());
+        jsast::simplify_body(&mut body, &local_names, preserve_locs);
         let mentioned = mentioned_names(&body);
 
         // Every local is declared once, up front: the cases of a dispatch's `switch` share a
@@ -105,6 +116,10 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         if crate::opts::get().queue {
             let scoped = declared_names(&body);
             declarations.retain(|(name, _)| mentioned.contains(name) && !scoped.contains(name));
+        }
+
+        if prelude.is_empty() {
+            jsast::fold_leading_let_inits(&mut declarations, &mut body, preserve_locs);
         }
 
         let mut out = Vec::new();

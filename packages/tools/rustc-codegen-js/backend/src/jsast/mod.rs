@@ -28,6 +28,7 @@ mod fold;
 mod ident;
 mod printer;
 mod render;
+mod simplify;
 mod stmts;
 mod visit;
 #[cfg(test)]
@@ -37,6 +38,7 @@ pub(crate) use build::*;
 pub(crate) use ident::*;
 use printer::*;
 pub(crate) use render::*;
+pub(crate) use simplify::*;
 pub(crate) use visit::*;
 
 /// Precedence levels, from loosest to tightest binding.

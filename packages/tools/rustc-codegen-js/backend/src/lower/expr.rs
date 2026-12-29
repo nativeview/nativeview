@@ -156,7 +156,7 @@ pub(super) fn lower_rvalue(cx: &LowerCx<'_>, rv: &IrRvalue) -> (Vec<Stmt>, Expr)
             } else {
                 let (pre, val) = lower_operand(cx, operand);
                 let expr = jsast::method_call(
-                    jsast::new(jsast::id("Array"), vec![jsast::num(*count as f64)]),
+                    jsast::call(jsast::id("Array"), vec![jsast::num(*count as f64)]),
                     "fill",
                     vec![val],
                 );

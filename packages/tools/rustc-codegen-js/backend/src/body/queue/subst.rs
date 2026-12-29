@@ -111,10 +111,11 @@ impl Subst<'_> {
                 self.saw(purity);
             }
             Expr::Unary(_, operand) => self.expr(operand),
-            // `&&`, `||`, and `??` only evaluate their right operand conditionally.
+            // `&&`, `||`, and `??` only evaluate their right operand conditionally: only pure,
+            // non-throwing `Purity::Const` temporaries may move into the conditional arm.
             Expr::Binary(BinOp::And | BinOp::Or | BinOp::Nullish, lhs, rhs) => {
                 self.expr(lhs);
-                self.opaque(rhs);
+                self.expr_conditional(rhs);
             }
             Expr::Binary(_, lhs, rhs) => {
                 self.expr(lhs);
@@ -127,8 +128,8 @@ impl Subst<'_> {
             }
             Expr::Cond(test, consequent, alternate) => {
                 self.expr(test);
-                self.opaque(consequent);
-                self.opaque(alternate);
+                self.expr_conditional(consequent);
+                self.expr_conditional(alternate);
             }
             Expr::Object(entries) => {
                 for (_, value) in entries {
@@ -187,6 +188,100 @@ impl Subst<'_> {
         Some(entry.value)
     }
 
+    /// Accounts for a conditionally evaluated subexpression while still forwarding strictly
+    /// pure, non-throwing `Purity::Const` single-use temporaries into it.
+    pub(super) fn expr_conditional(&mut self, expr: &mut Expr) {
+        self.subst_const_only(expr);
+        self.opaque(expr);
+    }
+
+    fn subst_const_only(&mut self, expr: &mut Expr) {
+        match expr {
+            Expr::Ident(name) => {
+                if self.once.contains(name)
+                    && let Some(index) = self.queue.iter().position(|e| {
+                        e.name == *name
+                            && e.purity == Purity::Const
+                            && cannot_throw(&e.value)
+                    })
+                {
+                    let entry = self.queue.remove(index);
+                    *expr = entry.value;
+                }
+            }
+            Expr::Member(obj, name) if !pure_global(obj) => {
+                self.subst_const_only(obj);
+                if matches!(&**obj, Expr::Object(_)) {
+                    let name = name.clone();
+                    let object = std::mem::replace(&mut **obj, Expr::Undefined);
+                    *expr = jsast::member(object, name);
+                }
+            }
+            // Mirror `Subst::expr`: `p.buf[p.off]` is counted as one read of `p`, so both halves
+            // must fold together (when `p` is foldable, `Purity::Const`, and non-throwing) or
+            // neither half may substitute.
+            Expr::Index(obj, idx) if slot_deref_name(obj, idx).is_some() => {
+                let name = slot_deref_name(obj, idx).unwrap_or_default().to_string();
+                if self.once.contains(&name)
+                    && self.foldable(&name)
+                    && let Some(index) = self.queue.iter().position(|e| {
+                        e.name == name
+                            && e.purity == Purity::Const
+                            && cannot_throw(&e.value)
+                    })
+                {
+                    let pointer = self.queue.remove(index).value;
+                    *expr = jsast::index(
+                        jsast::member(pointer.clone(), crate::ptr::BUF),
+                        jsast::member(pointer, crate::ptr::OFF),
+                    );
+                }
+            }
+            Expr::Index(obj, idx) => {
+                self.subst_const_only(obj);
+                self.subst_const_only(idx);
+                if matches!(&**obj, Expr::Array(_) | Expr::Seq(_))
+                    || matches!(&**idx, Expr::Str(_))
+                {
+                    let object = std::mem::replace(&mut **obj, Expr::Undefined);
+                    let index = std::mem::replace(&mut **idx, Expr::Undefined);
+                    *expr = jsast::index(object, index);
+                }
+            }
+            Expr::Call(callee, args) | Expr::New(callee, args) => {
+                if let Expr::Member(obj, _) = &mut **callee
+                    && !pure_global(obj)
+                {
+                    self.subst_const_only(obj);
+                }
+                for arg in args {
+                    self.subst_const_only(arg);
+                }
+            }
+            Expr::Unary(_, op) => self.subst_const_only(op),
+            Expr::Binary(_, lhs, rhs) => {
+                self.subst_const_only(lhs);
+                self.subst_const_only(rhs);
+            }
+            Expr::Cond(c, t, e) => {
+                self.subst_const_only(c);
+                self.subst_const_only(t);
+                self.subst_const_only(e);
+            }
+            Expr::Object(entries) => {
+                for (_, v) in entries {
+                    self.subst_const_only(v);
+                }
+            }
+            Expr::Array(items) | Expr::Seq(items) => {
+                for item in items {
+                    self.subst_const_only(item);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Accounts for a subexpression without substituting into it.
     pub(super) fn opaque(&mut self, expr: &Expr) {
         self.saw(self.queuer.purity(expr));
@@ -194,6 +289,34 @@ impl Subst<'_> {
 
     pub(super) fn saw(&mut self, purity: Purity) {
         self.seen = self.seen.max(purity);
+    }
+}
+
+/// Whether evaluating `expr` is guaranteed never to throw an exception (safe to skip or delay
+/// into a short-circuiting conditional branch).
+fn cannot_throw(expr: &Expr) -> bool {
+    match expr {
+        Expr::Num(_)
+        | Expr::BigInt(_)
+        | Expr::Str(_)
+        | Expr::Bool(_)
+        | Expr::Undefined
+        | Expr::Null
+        | Expr::Ident(_)
+        | Expr::Arrow(..) => true,
+        Expr::Unary(_, op) => cannot_throw(op),
+        Expr::Binary(op, a, b) => {
+            !matches!(op, BinOp::Div | BinOp::Rem) && cannot_throw(a) && cannot_throw(b)
+        }
+        Expr::Cond(c, t, e) => cannot_throw(c) && cannot_throw(t) && cannot_throw(e),
+        Expr::Object(entries) => entries.iter().all(|(_, v)| cannot_throw(v)),
+        Expr::Array(items) | Expr::Seq(items) => items.iter().all(cannot_throw),
+        Expr::Member(obj, _) => pure_global(obj),
+        Expr::Call(callee, args) => {
+            matches!(&**callee, Expr::Member(obj, _) if matches!(&**obj, Expr::Ident(n) if n == "Math"))
+                && args.iter().all(cannot_throw)
+        }
+        Expr::Index(..) | Expr::New(..) | Expr::Assign(..) => false,
     }
 }
 

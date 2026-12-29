@@ -157,34 +157,58 @@ pub(super) fn lower_cast(
             }
         }
         IrCastKind::IntToInt => {
-            let from_big = is_big_int(cx.types, from_ty);
-            let to_big = is_big_int(cx.types, to_ty);
-            let from_bool = matches!(
-                cx.types.get(from_ty).map(|i| &i.kind),
-                Some(TypeKind::Scalar(ScalarKind::Bool))
-            );
-            let conv = if from_bool && to_big {
-                jsast::cond(val, jsast::bigint(1u32), jsast::bigint(0u32))
-            } else if from_bool {
-                jsast::cond(val, jsast::num(1), jsast::num(0))
-            } else if !from_big && to_big {
+            let from_scalar = super::operand::peel_scalar_kind(cx.types, from_ty);
+            let to_scalar = super::operand::peel_scalar_kind(cx.types, to_ty);
+            if matches!(to_scalar, Some(ScalarKind::Char)) {
+                return (Vec::new(), val);
+            }
+            let from_big = matches!(from_scalar, Some(ScalarKind::Int { bits, .. }) if bits > 32)
+                || (from_scalar.is_none() && is_big_int(cx.types, from_ty));
+            let to_big = matches!(to_scalar, Some(ScalarKind::Int { bits, .. }) if bits > 32)
+                || (to_scalar.is_none() && is_big_int(cx.types, to_ty));
+            if matches!(from_scalar, Some(ScalarKind::Bool)) {
+                let expr = if to_big {
+                    jsast::cond(val, jsast::bigint(1u32), jsast::bigint(0u32))
+                } else {
+                    jsast::cond(val, jsast::num(1), jsast::num(0))
+                };
+                return (Vec::new(), expr);
+            }
+            let noop_mask = match (from_scalar, to_scalar) {
+                (Some(ScalarKind::Char), Some(ScalarKind::Int { bits, .. })) => bits >= 32,
+                (
+                    Some(ScalarKind::Int { bits: fb, signed: fs }),
+                    Some(ScalarKind::Int { bits: tb, signed: ts }),
+                ) => crate::value::int_cast_is_noop(fs, u32::from(fb), ts, u32::from(tb)),
+                _ => false,
+            };
+            if from_big && !to_big {
+                let (bits, signed) = match to_scalar {
+                    Some(ScalarKind::Int { bits, signed }) => (u32::from(bits), signed),
+                    _ => (32, false),
+                };
+                let expr = jsast::to_number(jsast::bigint_mask(signed, bits, val));
+                return (Vec::new(), expr);
+            }
+            let conv = if !from_big && to_big {
                 jsast::call(jsast::id("BigInt"), vec![val])
-            } else if from_big && !to_big {
-                jsast::call(
-                    jsast::id("Number"),
-                    vec![jsast::method_call(
-                        jsast::id("BigInt"),
-                        "asUintN",
-                        vec![jsast::num(32), val],
-                    )],
-                )
             } else {
                 val
             };
-            (Vec::new(), mask_int(cx.types, to_ty, conv))
+            let out = if noop_mask {
+                conv
+            } else if let Some(ts) = to_scalar {
+                super::operand::mask_scalar(ts, conv)
+            } else {
+                mask_int(cx.types, to_ty, conv)
+            };
+            (Vec::new(), out)
         }
         IrCastKind::IntToFloat => {
-            if is_big_int(cx.types, from_ty) {
+            let from_scalar = super::operand::peel_scalar_kind(cx.types, from_ty);
+            let from_big = matches!(from_scalar, Some(ScalarKind::Int { bits, .. }) if bits > 32)
+                || (from_scalar.is_none() && is_big_int(cx.types, from_ty));
+            if from_big {
                 (Vec::new(), jsast::call(jsast::id("Number"), vec![val]))
             } else {
                 (Vec::new(), val)

@@ -212,7 +212,7 @@ pub(crate) fn emit_flow_region<C, O: FlowEmitOps<C>>(
         Flow::Labeled { label, body } => {
             let name = label_name(label);
             let body = emit_flow_region(ops, *body);
-            if stmts_use_label(&body, &name) {
+            if jsast::stmts_use_label(&body, &name) {
                 vec![jsast::labeled(name, Stmt::Block(body))]
             } else {
                 body
@@ -478,26 +478,6 @@ fn eval_const_test<'tcx>(
         });
     }
     None
-}
-
-fn stmts_use_label(stmts: &[Stmt], label: &str) -> bool {
-    stmts.iter().any(|s| stmt_uses_label(s, label))
-}
-
-fn stmt_uses_label(stmt: &Stmt, label: &str) -> bool {
-    match stmt {
-        Stmt::Break(Some(l)) | Stmt::Continue(Some(l)) => l == label,
-        Stmt::Block(body) | Stmt::While(_, body) | Stmt::LoopForever(_, body) => {
-            stmts_use_label(body, label)
-        }
-        Stmt::Labeled(_, inner) => stmt_uses_label(inner, label),
-        Stmt::If(_, then_, else_) => {
-            stmts_use_label(then_, label)
-                || else_.as_ref().is_some_and(|e| stmts_use_label(e, label))
-        }
-        Stmt::Switch(_, cases) => cases.iter().any(|c| stmts_use_label(&c.body, label)),
-        _ => false,
-    }
 }
 
 /// The test and body of a `for (;;)` that is really a `while`.

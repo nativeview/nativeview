@@ -226,13 +226,13 @@ impl<'tcx> FnCx<'_, 'tcx> {
             MirBinOp::Sub | MirBinOp::SubUnchecked => mask(jsast::binary(JsBinOp::Sub, lhs, rhs)),
             MirBinOp::Mul | MirBinOp::MulUnchecked => {
                 // A 32 bit product does not fit a double exactly; anything narrower does, and a
-                // `BigInt` product is exact by construction.
-                let product = if repr == IntRepr::Number && bits == 32 {
-                    jsast::imul(lhs, rhs)
+                // `BigInt` product is exact by construction. `Math.imul` already returns `i32`.
+                if repr == IntRepr::Number && bits == 32 {
+                    let product = jsast::imul(lhs, rhs);
+                    if signed { product } else { mask(product) }
                 } else {
-                    jsast::binary(JsBinOp::Mul, lhs, rhs)
-                };
-                mask(product)
+                    mask(jsast::binary(JsBinOp::Mul, lhs, rhs))
+                }
             }
             MirBinOp::Div => {
                 // `BigInt` division truncates toward zero already; a number division does not, but
@@ -240,21 +240,36 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 mask(jsast::binary(JsBinOp::Div, lhs, rhs))
             }
             MirBinOp::Rem => mask(jsast::binary(JsBinOp::Rem, lhs, rhs)),
-            MirBinOp::BitAnd => mask(jsast::binary(JsBinOp::BitAnd, lhs, rhs)),
-            MirBinOp::BitOr => mask(jsast::binary(JsBinOp::BitOr, lhs, rhs)),
-            MirBinOp::BitXor => mask(jsast::binary(JsBinOp::BitXor, lhs, rhs)),
+            MirBinOp::BitAnd | MirBinOp::BitOr | MirBinOp::BitXor => {
+                let js_op = match op {
+                    MirBinOp::BitAnd => JsBinOp::BitAnd,
+                    MirBinOp::BitOr => JsBinOp::BitOr,
+                    _ => JsBinOp::BitXor,
+                };
+                let raw = jsast::binary(js_op, lhs, rhs);
+                // Bitwise ops on two in-range integers preserve sign/zero extension for `BigInt`,
+                // signed `i8/i16/i32`, and unsigned `u8/u16`; only `u32` needs `>>> 0` because
+                // JS bitwise ops return signed 32-bit numbers.
+                if repr == IntRepr::BigInt || signed || bits < 32 {
+                    raw
+                } else {
+                    mask(raw)
+                }
+            }
             MirBinOp::Shl | MirBinOp::ShlUnchecked => {
-                mask(jsast::binary(JsBinOp::Shl, lhs, shift_amount(rhs)))
+                let raw = jsast::binary(JsBinOp::Shl, lhs, shift_amount(rhs));
+                if repr == IntRepr::Number && signed && bits == 32 { raw } else { mask(raw) }
             }
             MirBinOp::Shr | MirBinOp::ShrUnchecked => {
                 // `BigInt` has no `>>>`, and needs none: an unsigned value is a non-negative
                 // `BigInt`, for which the arithmetic shift is the logical one.
+                // Right shift on an already in-range integer always stays in range.
                 let js_op = if signed || repr == IntRepr::BigInt {
                     JsBinOp::Shr
                 } else {
                     JsBinOp::UShr
                 };
-                mask(jsast::binary(js_op, lhs, shift_amount(rhs)))
+                jsast::binary(js_op, lhs, shift_amount(rhs))
             }
             _ => self.zombie(format!("`{op:?}` is not supported by rustc_codegen_js (on `{ty}`)")),
         }
@@ -264,7 +279,15 @@ impl<'tcx> FnCx<'_, 'tcx> {
         match op {
             MirUnOp::Not => match ty.kind() {
                 ty::Bool => jsast::not(value),
-                _ => mask_ty(self.tcx, ty, jsast::bit_not(value)),
+                _ => {
+                    let raw = jsast::bit_not(value);
+                    // `~x` on `i32` / signed `BigInt` already yields an in-range signed result.
+                    if let Some((true, 32 | 64 | 128)) = int_info(self.tcx, ty) {
+                        raw
+                    } else {
+                        mask_ty(self.tcx, ty, raw)
+                    }
+                }
             },
             MirUnOp::Neg => match ty.kind() {
                 ty::Float(_) => jsast::neg(value),

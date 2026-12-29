@@ -200,12 +200,27 @@ impl<'tcx> FnCx<'_, 'tcx> {
             };
         }
 
+        let noop_mask = if matches!(from_ty.kind(), ty::Char) {
+            // A Rust `char` is a 21-bit unsigned scalar (`0..=0x10FFFF`), which fits directly
+            // into any `>= 32`-bit signed or unsigned integer without truncation.
+            bits >= 32
+        } else if let Some((from_signed, from_bits)) = int_info(self.tcx, from_ty) {
+            value::int_cast_is_noop(from_signed, from_bits, signed, bits)
+        } else {
+            false
+        };
+
         match (int_repr(from_ty), to_repr) {
-            (IntRepr::Number, IntRepr::Number) => mask_ty(self.tcx, to_ty, value),
-            (IntRepr::Number, IntRepr::BigInt) => {
-                jsast::bigint_mask(signed, bits, jsast::to_bigint(value))
+            (IntRepr::Number, IntRepr::Number) => {
+                if noop_mask { value } else { mask_ty(self.tcx, to_ty, value) }
             }
-            (IntRepr::BigInt, IntRepr::BigInt) => jsast::bigint_mask(signed, bits, value),
+            (IntRepr::Number, IntRepr::BigInt) => {
+                let wide = jsast::to_bigint(value);
+                if noop_mask { wide } else { jsast::bigint_mask(signed, bits, wide) }
+            }
+            (IntRepr::BigInt, IntRepr::BigInt) => {
+                if noop_mask { value } else { jsast::bigint_mask(signed, bits, value) }
+            }
             (IntRepr::BigInt, IntRepr::Number) => {
                 jsast::to_number(jsast::bigint_mask(signed, bits, value))
             }

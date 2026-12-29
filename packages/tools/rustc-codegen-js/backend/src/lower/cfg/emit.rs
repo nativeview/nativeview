@@ -283,7 +283,7 @@ mod tests {
         let js = render_fn(&ir_fn, &types, &bs);
         assert!(!js.contains("switch"), "expected structured if/else, got: {js}");
         assert!(!js.contains("sp_restore") && !js.contains("__rt.sp"), "unexpected $sp frame: {js}");
-        assert_eq!(js, "function f$h0(a){let b;if(a){b=10}else b=20;return b}");
+        assert_eq!(js, "function f$h0(a){return a?10:20}");
     }
 
     #[test]

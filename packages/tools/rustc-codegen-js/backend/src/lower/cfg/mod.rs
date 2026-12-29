@@ -75,6 +75,16 @@ pub(super) fn lower_body(cx: &LowerCx<'_>) -> (Vec<Stmt>, Vec<String>, bool) {
     }
 
     let (mut body, struct_temps) = emit::emit_flow(cx, has_sp_frame, region);
+    let mut local_names: HashSet<String> = cx
+        .ir_fn
+        .locals
+        .iter()
+        .filter(|l| !l.is_param)
+        .map(|l| l.name.clone())
+        .collect();
+    local_names.extend(cx.temps.borrow().iter().cloned());
+    local_names.extend(struct_temps.iter().cloned());
+    jsast::simplify_body(&mut body, &local_names, opts.source_map);
     if let Some(last) = body.iter().rposition(|stmt| !matches!(stmt, Stmt::Loc(_)))
         && matches!(body[last], Stmt::Return(None))
     {

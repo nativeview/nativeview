@@ -261,7 +261,7 @@ fn lower_fn(
         params.push("$caller".to_owned());
     }
 
-    let (body_stmts, structure_temps, has_sp_frame) = cfg::lower_body(&cx);
+    let (mut body_stmts, structure_temps, has_sp_frame) = cfg::lower_body(&cx);
     let mentioned = mentioned_names(&body_stmts);
 
     let proj_written = collect_proj_written_locals(ir_fn);
@@ -405,6 +405,10 @@ fn lower_fn(
         if mentioned.contains(&temp) && declared_set.insert(temp.clone()) {
             decls.push((temp, None));
         }
+    }
+
+    if prelude_stmts.is_empty() {
+        jsast::fold_leading_let_inits(&mut decls, &mut body_stmts, crate::opts::get().source_map);
     }
 
     let mut stmts = Vec::with_capacity(1 + prelude_stmts.len() + body_stmts.len());

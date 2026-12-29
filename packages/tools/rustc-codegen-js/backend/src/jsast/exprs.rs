@@ -17,10 +17,20 @@ impl Printer {
 
     pub(super) fn expr_bare(&mut self, expr: &Expr) {
         match expr {
-            Expr::Num(n) => write_number(&mut self.out, *n),
+            Expr::Num(n) => {
+                if self.compact() {
+                    write_number_compact(&mut self.out, *n);
+                } else {
+                    write_number(&mut self.out, *n);
+                }
+            }
             Expr::BigInt(digits) => {
-                self.out.push_str(digits);
-                self.out.push('n');
+                if self.compact() {
+                    write_bigint_compact(&mut self.out, digits);
+                } else {
+                    self.out.push_str(digits);
+                    self.out.push('n');
+                }
             }
             Expr::Str(s) => write_js_string(&mut self.out, s),
             // `!0`/`!1` are the shortest spellings of the booleans, and `void 0` of `undefined`,
@@ -145,6 +155,12 @@ impl Printer {
                 self.out.push('}');
             }
             Expr::Array(items) => {
+                if self.compact()
+                    && let Some(fill_expr) = compact_array_fill(items)
+                {
+                    self.out.push_str(&fill_expr);
+                    return;
+                }
                 self.out.push('[');
                 for (i, item) in items.iter().enumerate() {
                     if i > 0 {
@@ -225,4 +241,36 @@ impl Printer {
         }
         self.out.push(')');
     }
+}
+
+/// Formats a repeated immutable-primitive array literal as `Array(N).fill(...)` when strictly
+/// shorter than `[v,v,...]`. Never runs on objects/arrays/expressions to preserve aliasing.
+pub(super) fn compact_array_fill(items: &[Expr]) -> Option<String> {
+    if items.len() < 3 {
+        return None;
+    }
+    let first = &items[0];
+    let is_immutable_prim = match first {
+        Expr::Undefined | Expr::Null | Expr::Bool(_) | Expr::BigInt(_) => true,
+        Expr::Num(n) => !n.is_nan(),
+        _ => false,
+    };
+    if !is_immutable_prim {
+        return None;
+    }
+    let all_equal = items[1..].iter().all(|item| match (first, item) {
+        (Expr::Num(a), Expr::Num(b)) => a.to_bits() == b.to_bits(),
+        _ => item == first,
+    });
+    if !all_equal {
+        return None;
+    }
+    let elem = expr_to_string_styled(first, Style::Compact);
+    let inline_len = 1 + items.len() * (elem.len() + 1);
+    let candidate = if matches!(first, Expr::Undefined) {
+        format!("Array({}).fill()", items.len())
+    } else {
+        format!("Array({}).fill({elem})", items.len())
+    };
+    (candidate.len() < inline_len).then_some(candidate)
 }

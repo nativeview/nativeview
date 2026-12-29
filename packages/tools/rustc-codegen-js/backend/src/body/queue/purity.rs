@@ -212,6 +212,7 @@ impl Queuer {
                 _ => Purity::Effect,
             },
             Expr::Ident(name) if name == "BigInt" || name == "Number" => Purity::Const,
+            Expr::Ident(name) if name == "Array" => Purity::Read,
             _ => Purity::Effect,
         }
     }

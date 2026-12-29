@@ -628,3 +628,86 @@ fn constant_index_on_object_slice_indexes_buf_off_and_unsize_uses_unwindow_slice
     assert!(js.contains("__rt.slice_slot(__rt.unwindow_slice(a,1),0,4,\"u32\")"), "got: {js}");
     assert!(js.contains("$t0.buf[$t0.off]=99"), "got: {js}");
 }
+
+#[test]
+fn repr_u64_enum_and_transparent_int_casts_use_peeled_scalar_width_and_mask() {
+    use crate::ir::body::*;
+    use crate::ir::types::{EnumByteLayout, EnumJsRepr, FieldLayout};
+
+    let mut types = TypeTable::default();
+    let u32_ty = TypeId(0);
+    let u8_ty = TypeId(1);
+    let big_enum = TypeId(2);
+    let wrap_u8 = TypeId(3);
+    types.insert(u32_ty, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 32, signed: false }) });
+    types.insert(u8_ty, TypeInfo { size: 1, align: 1, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 8, signed: false }) });
+    types.insert(big_enum, TypeInfo {
+        size: 8,
+        align: 8,
+        is_sized: true,
+        is_zst: false,
+        is_indirect_js: false,
+        kind: TypeKind::Enum {
+            js_repr: EnumJsRepr::Number,
+            byte_layout: EnumByteLayout::Direct {
+                tag_offset: 0,
+                tag_size: 8,
+                tag_signed: false,
+                discriminants: vec![(0, 1), (1, 0x1_0000_0001)],
+            },
+            variants: vec![],
+        },
+    });
+    types.insert(wrap_u8, TypeInfo {
+        size: 1,
+        align: 1,
+        is_sized: true,
+        is_zst: false,
+        is_indirect_js: false,
+        kind: TypeKind::Struct {
+            fields: vec![FieldLayout { name: "_0".into(), ty: u8_ty, offset: 0 }],
+            transparent_field: Some(0),
+            unsized_tail: None,
+        },
+    });
+    let bs = ByteSet::default();
+
+    let ir_fn = IrFn {
+        arg_count: 1,
+        tracks_caller: false,
+        locals: vec![
+            IrLocal { name: "_0".into(), ty: wrap_u8, is_param: false, bare_borrowed: false, spread_arity: None },
+            IrLocal { name: "e".into(), ty: big_enum, is_param: true, bare_borrowed: false, spread_arity: None },
+            IrLocal { name: "mid".into(), ty: u32_ty, is_param: false, bare_borrowed: false, spread_arity: None },
+        ],
+        blocks: vec![IrBlock {
+            stmts: vec![
+                IrStmt::Assign {
+                    place: IrPlace { local: 2, projections: vec![] },
+                    rvalue: IrRvalue::Cast {
+                        kind: IrCastKind::IntToInt,
+                        operand: IrOperand::Copy(IrPlace { local: 1, projections: vec![] }),
+                        from_ty: big_enum,
+                        to_ty: u32_ty,
+                    },
+                },
+                IrStmt::Assign {
+                    place: IrPlace { local: 0, projections: vec![] },
+                    rvalue: IrRvalue::Cast {
+                        kind: IrCastKind::IntToInt,
+                        operand: IrOperand::Copy(IrPlace { local: 2, projections: vec![] }),
+                        from_ty: u32_ty,
+                        to_ty: wrap_u8,
+                    },
+                },
+            ],
+            term: IrTerm::Return,
+        }],
+    };
+    let mut pool = super::LinStaticPool::default();
+    let mut zombies = Vec::new();
+    let stmt = super::lower_fn("test_big_enum_cast", &ir_fn, &types, &bs, &mut pool, &mut zombies);
+    let js = render(&[stmt]);
+    assert!(js.contains("Number(BigInt.asUintN(32,e))"), "expected BigInt->u32 narrowing: {js}");
+    assert!(js.contains("&255"), "expected transparent u8 mask: {js}");
+}

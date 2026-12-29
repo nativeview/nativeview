@@ -57,7 +57,9 @@ pub(super) fn resolve_offsets(out: &str, raw: Vec<(usize, Loc, Option<String>)>)
         while cursor < offset {
             // The text is UTF-8 and every offset the printer records is a character boundary, so
             // stepping by character is safe and the width in UTF-16 units is the character's.
-            let ch = out[cursor..].chars().next().expect("offset is a character boundary");
+            let Some(ch) = out[cursor..].chars().next() else {
+                break;
+            };
             cursor += ch.len_utf8();
             if ch == '\n' {
                 line += 1;
@@ -84,6 +86,71 @@ pub(super) fn write_number(out: &mut String, n: f64) {
         // uses exponent notation, so it is always a valid JavaScript literal.
         out.push_str(&n.to_string());
     }
+}
+
+/// Writes a number in compact mode using scientific notation (`1e6`, `25e4`, `1e-4`) whenever it
+/// is strictly shorter and bit-for-bit identical upon IEEE-754 `f64` parsing.
+pub(super) fn write_number_compact(out: &mut String, n: f64) {
+    if !n.is_finite() || n == 0.0 {
+        write_number(out, n);
+        return;
+    }
+    let default = n.to_string();
+    let (sign, mag) = match default.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", default.as_str()),
+    };
+    let mut best = default.clone();
+    if let Some((whole, frac)) = mag.split_once('.') {
+        if whole == "0" {
+            let zeros = frac.bytes().take_while(|&b| b == b'0').count();
+            if zeros >= 2 {
+                let coeff = frac[zeros..].trim_end_matches('0');
+                if !coeff.is_empty() {
+                    let exp = zeros + coeff.len();
+                    let cand = format!("{sign}{coeff}e-{exp}");
+                    if cand.len() < best.len()
+                        && cand.parse::<f64>().ok().is_some_and(|v| v.to_bits() == n.to_bits())
+                    {
+                        best = cand;
+                    }
+                }
+            }
+        }
+    } else {
+        let trailing = mag.bytes().rev().take_while(|&b| b == b'0').count();
+        if trailing >= 3 {
+            let coeff = &mag[..mag.len() - trailing];
+            let cand = format!("{sign}{coeff}e{trailing}");
+            if cand.len() < best.len()
+                && cand.parse::<f64>().ok().is_some_and(|v| v.to_bits() == n.to_bits())
+            {
+                best = cand;
+            }
+        }
+    }
+    out.push_str(&best);
+}
+
+/// Writes a BigInt literal in compact mode using lowercase hexadecimal (`0x...n`) whenever it is
+/// strictly shorter than the decimal spelling.
+pub(super) fn write_bigint_compact(out: &mut String, digits: &str) {
+    let (neg, body) = match digits.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, digits),
+    };
+    if body.len() >= 10
+        && let Ok(mag) = body.parse::<u128>()
+    {
+        let hex = if neg { format!("-0x{mag:x}") } else { format!("0x{mag:x}") };
+        if hex.len() < digits.len() {
+            out.push_str(&hex);
+            out.push('n');
+            return;
+        }
+    }
+    out.push_str(digits);
+    out.push('n');
 }
 
 /// Writes a string as a double quoted JavaScript literal.
@@ -163,8 +230,12 @@ impl Printer {
         if start == 0 || start >= self.out.len() {
             return;
         }
-        let before = self.out[..start].chars().next_back().expect("start is past a character");
-        let after = self.out[start..].chars().next().expect("start is a character boundary");
+        let Some(before) = self.out[..start].chars().next_back() else {
+            return;
+        };
+        let Some(after) = self.out[start..].chars().next() else {
+            return;
+        };
         if need_space(before, after) {
             self.out.insert(start, ' ');
         }
@@ -198,8 +269,15 @@ impl Printer {
     /// the parentheses it did not need. Nothing in this backend writes that, and the printer is
     /// still the wrong place to be lucky.
     pub(super) fn prec_of(&self, expr: &Expr) -> u8 {
-        if self.compact() && matches!(expr, Expr::Bool(_) | Expr::Undefined) {
-            return PREC_UNARY;
+        if self.compact() {
+            if matches!(expr, Expr::Bool(_) | Expr::Undefined) {
+                return PREC_UNARY;
+            }
+            if let Expr::Array(items) = expr
+                && super::exprs::compact_array_fill(items).is_some()
+            {
+                return PREC_CALL;
+            }
         }
         expr.prec()
     }

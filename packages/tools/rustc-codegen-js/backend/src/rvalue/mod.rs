@@ -111,7 +111,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 if !value::needs_clone(self.tcx, element_ty) {
                     let value = self.codegen_operand(operand);
                     return jsast::method_call(
-                        jsast::new(jsast::id("Array"), vec![jsast::num(count as f64)]),
+                        jsast::call(jsast::id("Array"), vec![jsast::num(count as f64)]),
                         "fill",
                         vec![value],
                     );
@@ -349,7 +349,7 @@ pub(crate) fn uninit<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Expr {
     let peeled = value::peel_pattern(value::peel_transparent(tcx, ty));
     match peeled.kind() {
         ty::Array(_, count) => match count.try_to_target_usize(tcx) {
-            Some(len) => jsast::new(jsast::id("Array"), vec![jsast::num(len as f64)]),
+            Some(len) => jsast::call(jsast::id("Array"), vec![jsast::num(len as f64)]),
             None => jsast::undefined(),
         },
         _ => jsast::undefined(),

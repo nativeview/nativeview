@@ -15,6 +15,11 @@ pub fn visit_idents(stmt: &Stmt, f: &mut impl FnMut(&str)) {
     Visitor { f }.stmt(stmt);
 }
 
+/// Calls `f` with every identifier an expression mentions, in source order.
+pub fn visit_expr_idents(expr: &Expr, f: &mut impl FnMut(&str)) {
+    Visitor { f }.expr(expr);
+}
+
 pub(super) struct Visitor<'a, F> {
     f: &'a mut F,
 }

@@ -67,6 +67,23 @@ pub(crate) fn mask(repr: IntRepr, signed: bool, bits: u32, value: Expr) -> Expr 
     }
 }
 
+/// Whether an integer cast from `(from_signed, from_bits)` to `(to_signed, to_bits)` is strictly
+/// value-preserving and therefore needs no width/sign truncation mask in JavaScript.
+///
+/// - Same signedness and same or wider destination (`u8 -> u32`, `u32 -> usize`, `i8 -> i32`,
+///   `i32 -> i64`, `u64 -> u128`, etc.): every source value already lies in the destination range.
+/// - Unsigned to strictly wider signed (`u8 -> i16/i32/i64`, `u16 -> i32/i64`, `u32 -> i64/i128`,
+///   `u64 -> i128`): `[0, 2^N - 1] ⊂ [-2^(M-1), 2^(M-1) - 1]` for `N < M`.
+pub(crate) fn int_cast_is_noop(
+    from_signed: bool,
+    from_bits: u32,
+    to_signed: bool,
+    to_bits: u32,
+) -> bool {
+    (from_signed == to_signed && from_bits <= to_bits)
+        || (!from_signed && to_signed && from_bits < to_bits)
+}
+
 /// Truncates a value of type `ty` if `ty` is an integer, and leaves it alone otherwise.
 pub(crate) fn mask_ty<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, value: Expr) -> Expr {
     match int_info(tcx, ty) {
