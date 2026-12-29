@@ -1,4 +1,5 @@
 #import "ViewBaseInternal.h"
+#import "HostInternal.h"
 #if TARGET_OS_OSX
 #import <nv/apple/mac_label_field.h>
 #endif
