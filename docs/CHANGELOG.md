@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 8C — Web Motion `PopLayout` Pinning, Lifted Placeholders, WAAPI Spring Followers & `backdrop-filter` Fade Survival
+
+- **Pillar 2A (`Presence`, `PopLayout` & SSR entry skip — `motion`, `motion/web`, `backends/web`)**: added transform-free pre-exit border-box capture & WAAPI pinning (`presence/pop_pin.rs`) supporting non-positioned parents, cross-realm iframes, positioned `<body>` with intermediate scroll accounting, and unified `establishes_containing_block`; added channel-layering / carry folding (`presence/plan.rs`), `(u64, NodeId)` multi-island isolation, and separate `hydrating_nodes` tracking in `backends/web` so SSR-hydrated nodes skip `.entering(...)` even after `claim_ssr_inner`.
+- **Pillar 2B (Lifted placeholders & ShadowRoot reparenting — `motion/web/src/projection/{lift,dom,placeholder}.rs`)**: preserved per-side `%`/`cq*` padding via shared `nearest_container_ancestor`, inherited typography & semantic `var(--nv-*)` text colors, ShadowRoot reparenting with `@layer` `SHEET_CSS`, and orphan-free `Lifted::unlift`.
+- **Pillar 3 (WAAPI spring followers & merged compositor transforms — `motion/src/value/advance.rs`, `motion/web/src/waapi_value/{dom/*,follower,merge}.rs`)**: added bounded integer substepping (`MAX_SUBSTEPS = 1200`) & `fast_advance_sources`, bounded spring follower compilation tracking animated & chained spring sources, and merged compositor `translate`/`scale` time-grid unrolling with left-hand-limit sawtooth repeats and dropped-root cleanup.
+- **Pillar 4 (`backdrop-filter` fade survival — `motion/web/src/backdrop/{mod,compose,registry,dom}.rs`, `glass/web`)**: routed opacity fades of ancestors wrapping `backdrop-filter` glass leaves directly onto `TargetSlot::{Frontier, WrapperColor, GlassLayer}` via multiplicative `TARGET_REGISTRY` composition (`ComposedFill`, multi-track `OpacityCurve::from_waapi_plan`, seeder-scoped passive cleanup, declarative fade-in survival, and `time_scale_changed` rescaling); `947/947` + `471/471` host nextest, `38/38` live headless-Chrome WASM tests, `glass/web` CDP, `wasm32` clippy, `arch-invariants`, and 3-pass `# READY` review green.
+
+---
+
 ## Wave 8E — `nativeview-router` Direction-Aware Transitions, Complete Stack Actions, Lifecycle/Reselect, 3-Column Split View & Tab History Parity
 
 - **Direction-aware per-route transitions & presentation gestures (`packages/framework/router/src/{route,gesture/,view_ui/{back,retention/}}`)**: added `RouteTransition` (`Default`, `Fade`, `SlideFromBottom`, `SlideFromRight`, `Flip`, `None`, `Spring`), direction-aware forward/backward slide with interruptible edge-swipe and `full_screen_gesture_enabled`, and multi-touch/non-finite-safe `PresentationDrag` detents, `largest_undimmed_detent`, `preferred_corner_radius`, and `interactive_dismiss_disabled`.
