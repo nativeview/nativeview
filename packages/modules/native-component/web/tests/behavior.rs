@@ -55,7 +55,10 @@ fn registered_names_realize_as_their_custom_element_and_others_as_placeholders()
     let mut inner = String::new();
     assert!(system.write_ssr_inner(&store, nodes[1], None, &mut inner));
     assert_eq!(inner, "Unregistered native component: Missing&lt;b&gt;", "label is escaped");
-    assert!(placeholder_css().contains("rgba(217,70,239,0.149)") && placeholder_css().contains("dashed rgba(162,28,175,1.000)"));
+    let css = placeholder_css();
+    assert!(css.contains("rgba(217,70,239,0.149)") && css.contains("dashed rgba(162,28,175,1.000)"));
+    assert!(css.contains("align-items:center;justify-content:center;text-align:center;"));
+    assert!(css.contains("color:light-dark(#86198f,#f0abfc);"));
 }
 
 #[test]

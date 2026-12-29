@@ -1,15 +1,21 @@
 //! Playgrounds of the modules between an app and its platform (`assets`, `document-extract`,
-//! `storage`, `system-env`, `web-element`, `web-html`, `websocket`, `webview`), in the
-//! `pg_platform` chunk.
+//! `http`, `native-component`, `storage`, `system-env`, `web-element`, `web-html`, `websocket`,
+//! `webview`, `widgets`), in the `pg_platform` chunk.
 
 mod assets;
 mod document_extract;
+mod http;
+mod native_component;
 mod socket;
 mod storage;
 mod system_env;
 mod web_element;
 mod web_html;
 mod webview;
+mod widgets;
+
+#[cfg(feature = "web")]
+pub(crate) use native_component::{RATING_CARD_NAME, RATING_CARD_TAG};
 
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 use nativeview_view::{AnyView, define_split_view};
@@ -22,6 +28,9 @@ const WEBVIEW: u8 = 4;
 const WEBSOCKET: u8 = 5;
 const WEB_ELEMENT: u8 = 6;
 const ASSETS: u8 = 7;
+const HTTP: u8 = 8;
+const NATIVE_COMPONENT: u8 = 9;
+const WIDGETS: u8 = 10;
 
 define_split_view!(
     pg_platform_split,
@@ -35,6 +44,9 @@ define_split_view!(
         WEBVIEW => AnyView::new(webview::ModuleWebviewDemo::new()),
         WEB_ELEMENT => AnyView::new(web_element::ModuleWebElementDemo::new()),
         ASSETS => AnyView::new(assets::ModuleAssetsDemo::new()),
+        HTTP => AnyView::new(http::ModuleHttpDemo::new()),
+        NATIVE_COMPONENT => AnyView::new(native_component::ModuleNativeComponentDemo::new()),
+        WIDGETS => AnyView::new(widgets::ModuleWidgetsDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -42,6 +54,12 @@ define_split_view!(
         nativeview_backend_web::register_lazy_web_systems(cx, "web:pg_platform", |reg| {
             nativeview_checkbox_web::register(reg);
             nativeview_webview_web::register_webview_web_tables(reg);
+            nativeview_native_component_web::register(
+                reg,
+                nativeview_native_component_web::NativeComponentWebSystem::new()
+                    .with_element(RATING_CARD_NAME, RATING_CARD_TAG),
+            );
+            nativeview_widgets_web::WidgetWebSystem::register_in(reg);
             reg.register(nativeview_web_element_web::WebElementWebSystem);
         });
         #[cfg(all(target_arch = "wasm32", feature = "web"))]
@@ -109,5 +127,23 @@ pub(super) fn register(reg: &mut PlaygroundRegistry) {
             .with_description("Resolve bundled asset:// URIs, inspect space encoding, and see path traversal blocked before any network request.")
             .with_default_height(320),
         || pg_platform_split(ASSETS),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-http", "HTTP", http::source())
+            .with_description("Send real browser GET, HEAD, byte-capped, and 404 requests against the docs origin.")
+            .with_default_height(300),
+        || pg_platform_split(HTTP),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-native-component", "Native Component", native_component::source())
+            .with_description("Mount a host-registered Custom Element with binary NvBinValue props and bubbling events, or switch to an unregistered name to inspect the fallback.")
+            .with_default_height(240),
+        || pg_platform_split(NATIVE_COMPONENT),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-widgets", "Widgets", widgets::source())
+            .with_description("Interact with a WidgetDomain hydration card across Home Screen and Lock Screen sizes with privacy redaction and tinted accents.")
+            .with_default_height(310),
+        || pg_platform_split(WIDGETS),
     );
 }

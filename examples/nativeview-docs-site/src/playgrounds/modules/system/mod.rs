@@ -1,5 +1,6 @@
 //! Playgrounds of the modules that reach out of the page into the system (`filesystem`, `haptics`,
-//! `linking`, `media-picker`, `notifications`, `share`), in the `pg_system` chunk.
+//! `linking`, `media-picker`, `notifications`, `share`, `splash`, `web-auth`), in the `pg_system`
+//! chunk.
 
 mod access;
 mod filesystem;
@@ -8,6 +9,8 @@ mod linking;
 mod media_picker;
 mod notifications;
 mod share;
+mod splash;
+mod web_auth;
 
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 use nativeview_view::{AnyView, define_split_view};
@@ -22,6 +25,8 @@ const NOTIFICATIONS: u8 = 5;
 const BIOMETRICS: u8 = 6;
 const NETWORK: u8 = 7;
 const PERMISSIONS: u8 = 8;
+const SPLASH: u8 = 9;
+const WEB_AUTH: u8 = 10;
 define_split_view!(
     pg_system_split,
     "pg_system",
@@ -34,6 +39,8 @@ define_split_view!(
         BIOMETRICS => access::biometrics(),
         NETWORK => access::network(),
         PERMISSIONS => access::permissions(),
+        SPLASH => AnyView::new(splash::ModuleSplashDemo::new()),
+        WEB_AUTH => AnyView::new(web_auth::ModuleWebAuthDemo::new()),
         NOTIFICATIONS => {
             #[cfg(all(target_arch = "wasm32", feature = "web"))]
             {
@@ -63,6 +70,7 @@ define_split_view!(
             use nativeview_media_picker_web::{web_media_picker, web_media_picker_host_ops};
             use nativeview_notifications_web::{web_notifications, web_notifications_host_ops};
             use nativeview_share_web::{web_share, web_share_host_ops};
+            use nativeview_web_auth_web::{web_web_auth, web_web_auth_host_ops};
 
             static ON: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             crate::playgrounds::provide_host_service(&ON, |state| {
@@ -80,6 +88,7 @@ define_split_view!(
                     std::sync::Arc::new(nativeview_permissions_web::WebPermissions::default()),
                 )));
                 state.register_op(Box::new(web_notifications_host_ops(web_notifications())));
+                state.register_op(Box::new(web_web_auth_host_ops(web_web_auth())));
                 state.register_op(Box::new(nativeview_haptics::box_haptics_host_ops(
                     std::sync::Arc::new(WebHaptics::default()),
                 )));
@@ -143,5 +152,17 @@ pub(super) fn register(reg: &mut PlaygroundRegistry) {
         PlaygroundMeta::new("module-permissions", "Permissions", access::source("permissions"))
             .with_default_height(260),
         || pg_system_split(PERMISSIONS),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-splash", "Splash Screen", splash::source())
+            .with_description("Hold a launch screen across cold start, inspect icon metrics, and replay Fade, Scale + fade, or Instant handoffs.")
+            .with_default_height(290),
+        || pg_system_split(SPLASH),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-web-auth", "Web Auth", web_auth::source())
+            .with_description("Sign in through a real same-origin browser popup, validate authorization URLs before launch, and inspect the callback code and state.")
+            .with_default_height(240),
+        || pg_system_split(WEB_AUTH),
     );
 }

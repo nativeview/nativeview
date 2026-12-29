@@ -9,7 +9,7 @@ mod effects;
 pub mod indicators;
 mod interaction;
 pub(crate) mod media;
-mod platform;
+pub(crate) mod platform;
 mod system;
 pub mod visuals;
 
@@ -48,7 +48,7 @@ use crate::playgrounds::motion_stage::{MODULE_MOTION_SOURCE, MotionStageDemo};
 use crate::playgrounds::native_controls::NativeControlsDemo;
 
 /// All interactive module playground IDs registered in [`PlaygroundRegistry`].
-pub const MODULE_PLAYGROUND_IDS: [&str; 59] = [
+pub const MODULE_PLAYGROUND_IDS: [&str; 64] = [
     "module-button",
     "module-checkbox",
     "module-toggle",
@@ -108,6 +108,11 @@ pub const MODULE_PLAYGROUND_IDS: [&str; 59] = [
     "module-assets",
     "module-tv",
     "module-scroll-physics",
+    "module-http",
+    "module-native-component",
+    "module-splash",
+    "module-widgets",
+    "module-web-auth",
 ];
 
 pub(crate) const PG_CTRL_NATIVE_CONTROLS: u8 = 0;

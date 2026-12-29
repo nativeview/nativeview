@@ -61,17 +61,12 @@ const MODULES_WITHOUT_A_DEMO: &[&str] = &[
     "desktop-menu",
     "drag-out",
     "fonts",
-    "http",
     "layout-yoga",
     "location",
-    "native-component",
     "print",
     "secure-store",
     "sensors",
-    "splash",
     "updater",
-    "web-auth",
-    "widgets",
 ];
 
 #[test]
@@ -331,4 +326,89 @@ fn scroll_physics_strip_compares_rubber_band_and_hard_clamp_presets() {
     assert!(h.text_of("scroll-status").contains("Chapter 3 of 3"));
     h.press("scroll-pull-edge");
     assert!(h.text_of("scroll-status").contains("Chapter 3 of 3 · rubber-band stretched"));
+}
+
+#[test]
+fn http_demo_fetches_menu_handles_head_byte_cap_and_404() {
+    let html = ssr("/docs/modules/http");
+    assert!(html.contains("pg-mod-http-root"));
+    let mut h = InteractiveHarness::mount("/docs/modules/http");
+    assert!(h.text_of("http-status").contains("Ready"));
+    h.press("http-send");
+    assert!(h.text_of("http-status").contains("HTTP 200"));
+    assert!(h.text_of("http-lots").contains("Ethiopia Worka"));
+    h.press("pg-mod-http-preset-option-head");
+    h.press("http-send");
+    assert!(h.text_of("http-status").contains("HTTP 200 · 0 B"));
+    h.press("pg-mod-http-preset-option-cap");
+    h.press("http-send");
+    assert!(h.text_of("http-status").contains("64 B cap"));
+    h.press("pg-mod-http-preset-option-404");
+    h.press("http-send");
+    assert!(h.text_of("http-status").contains("HTTP 404"));
+}
+
+#[test]
+fn native_component_demo_renders_registered_custom_element_and_unregistered_fallback() {
+    let html = ssr("/docs/modules/native-component");
+    assert!(html.contains("<nv-demo-rating-card"), "registered SSR emits Custom Element tag");
+    assert!(html.contains("data-nv-component=\"RatingCard\""));
+    let mut h = InteractiveHarness::mount("/docs/modules/native-component");
+    assert!(h.text_of("native-comp-status").contains("4 / 5 stars"));
+    h.press("pg-mod-native-component-kind-option-unregistered");
+    assert!(h.text_of("native-comp-status").contains("fallback shown"));
+    assert!(h.maybe_find("native-comp-unregistered").is_some());
+}
+
+#[test]
+fn splash_demo_holds_dismisses_and_replays_exits() {
+    let html = ssr("/docs/modules/splash");
+    assert!(html.contains("splash-overlay"));
+    let mut h = InteractiveHarness::mount("/docs/modules/splash");
+    assert_eq!(h.text_of("splash-state"), "State: Visible (held)");
+    h.press("pg-mod-splash-exit-option-scale-fade");
+    assert!(h.text_of("splash-metrics-label").contains("Scale + fade · 320 ms"));
+    h.press("splash-ready");
+    assert_eq!(h.text_of("splash-state"), "State: Hiding");
+    assert_eq!(h.text_of("splash-exit-summary"), "Scale + fade · 320 ms · 1.18×");
+    // Mid-flight replay cancels Hiding cleanly back to Visible.
+    h.press("splash-replay");
+    assert_eq!(h.text_of("splash-state"), "State: Visible (held)");
+    // Instant exit settles straight to Hidden on frame 0.
+    h.press("pg-mod-splash-exit-option-instant");
+    h.press("splash-ready");
+    assert_eq!(h.text_of("splash-state"), "State: Hidden");
+    assert_eq!(h.text_of("splash-exit-summary"), "Instant · 0 ms");
+}
+
+#[test]
+fn widgets_demo_emits_widget_attrs_and_applies_domain_actions() {
+    let html = ssr("/docs/modules/widgets");
+    assert!(html.contains("data-nv-widget-container-shape"));
+    assert!(html.contains("data-nv-widget-privacy-sensitive"));
+    let mut h = InteractiveHarness::mount("/docs/modules/widgets");
+    assert_eq!(h.text_of("widget-count"), "5 / 8");
+    assert_eq!(h.text_of("widget-family"), "Small");
+    h.press("widget-add");
+    assert_eq!(h.text_of("widget-count"), "6 / 8");
+    h.press("widget-privacy");
+    assert_eq!(h.text_of("widget-count"), "•• / ••");
+    h.press("widget-privacy");
+    assert_eq!(h.text_of("widget-count"), "6 / 8");
+    h.press("pg-mod-widgets-family-option-medium");
+    assert_eq!(h.text_of("widget-family"), "Medium");
+    h.press("widget-reset");
+    assert_eq!(h.text_of("widget-count"), "0 / 8");
+}
+
+#[test]
+fn web_auth_demo_blocks_invalid_urls_and_handles_missing_host_client() {
+    let html = ssr("/docs/modules/web-auth");
+    assert!(html.contains("pg-mod-web-auth-root"));
+    let mut h = InteractiveHarness::mount("/docs/modules/web-auth");
+    assert!(h.text_of("web-auth-status").contains("Signed out"));
+    h.press("web-auth-invalid");
+    assert!(h.text_of("web-auth-status").contains("Blocked javascript: URL"));
+    h.press("web-auth-start");
+    assert!(h.text_of("web-auth-status").contains("unavailable on this host"));
 }

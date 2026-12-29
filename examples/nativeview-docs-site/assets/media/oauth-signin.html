@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Demo ID — Sign in</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px;
+    font: 15px/1.45 system-ui, -apple-system, sans-serif;
+    background: #f5f5f7; color: #1c1c1f;
+  }
+  .card {
+    width: 100%; max-width: 340px; padding: 22px; border-radius: 16px;
+    background: #fff; border: 1px solid #00000018; box-sizing: border-box;
+  }
+  h1 { margin: 0 0 6px; font-size: 18px; }
+  .muted { margin: 0 0 18px; font-size: 13px; color: #52525b; }
+  .actions { display: flex; gap: 10px; }
+  button {
+    flex: 1; padding: 10px 14px; border-radius: 10px;
+    font-family: inherit; font-size: 14px; font-weight: 600;
+    cursor: pointer; border: 1px solid transparent;
+  }
+  button:focus-visible { outline: 2px solid #3b6cf6; outline-offset: 2px; }
+  button:disabled { opacity: 0.55; cursor: default; }
+  .primary { background: #3b6cf6; color: #fff; }
+  .secondary { background: #f4f4f6; color: #1c1c1f; border-color: #00000018; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #141418; color: #f2f2f5; }
+    .card { background: #1e1e24; border-color: #ffffff1f; }
+    .muted { color: #a1a1aa; }
+    .secondary { background: #2a2a33; color: #f2f2f5; border-color: #ffffff24; }
+  }
+</style>
+<div class="card">
+  <h1>Sign in to Harbor Notes</h1>
+  <p class="muted" id="scope">Demo identity provider on this origin. No account or password is sent.</p>
+  <div class="actions">
+    <button type="button" class="primary" id="approve">Approve</button>
+    <button type="button" class="secondary" id="cancel">Cancel</button>
+  </div>
+</div>
+<script>
+  const params = new URLSearchParams(location.search);
+  const state = params.get("state") || "demo";
+  const scopeEl = document.getElementById("scope");
+  const approveBtn = document.getElementById("approve");
+  const cancelBtn = document.getElementById("cancel");
+  const settle = (msg) => {
+    approveBtn.disabled = true;
+    cancelBtn.disabled = true;
+    scopeEl.textContent = msg;
+    window.close();
+  };
+  approveBtn.onclick = () => {
+    const origin = location.origin && location.origin !== "null" ? location.origin : null;
+    if (!origin) {
+      settle("Sign-in unavailable from an opaque origin. You can close this window.");
+      return;
+    }
+    const callbackUrl = `${origin}/callback?code=nv_live_9f4a&state=${encodeURIComponent(state)}`;
+    const payload = { type: "nv_web_auth_callback", callbackUrl };
+    if (window.opener) {
+      try { window.opener.postMessage(payload, origin); } catch (_) {}
+    }
+    if (typeof BroadcastChannel === "function") {
+      try {
+        const ch = new BroadcastChannel("nv_web_auth_callback");
+        ch.postMessage(payload);
+        ch.close();
+      } catch (_) {}
+    }
+    settle("Sign-in approved. You can close this window.");
+  };
+  cancelBtn.onclick = () => settle("Sign-in cancelled. You can close this window.");
+</script>
+</html>

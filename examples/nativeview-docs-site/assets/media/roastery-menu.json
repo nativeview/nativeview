@@ -1,0 +1,9 @@
+{
+  "roastery": "Harbor Roasters",
+  "updated": "2026-12-28",
+  "lots": [
+    { "name": "Ethiopia Worka", "notes": "Bergamot, jasmine, peach", "price_eur": 16 },
+    { "name": "Colombia Huila", "notes": "Caramel, red plum, cocoa", "price_eur": 14 },
+    { "name": "Kenya Nyeri", "notes": "Blackcurrant, hibiscus, lime", "price_eur": 17 }
+  ]
+}

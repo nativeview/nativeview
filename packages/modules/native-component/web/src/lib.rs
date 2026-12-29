@@ -142,9 +142,8 @@ fn css_rgba(word: u32) -> String {
 /// ```
 pub fn placeholder_css() -> String {
     format!(
-        "background:{};border:1px dashed {};color:{};font:12px system-ui,sans-serif;padding:4px;box-sizing:border-box;overflow:hidden;",
+        "display:flex;align-items:center;justify-content:center;text-align:center;background:{};border:1px dashed {};color:light-dark(#86198f,#f0abfc);font:12px system-ui,sans-serif;padding:10px 12px;box-sizing:border-box;overflow:hidden;",
         css_rgba(NATIVE_COMPONENT_PLACEHOLDER_FILL_RGBA as u32),
-        css_rgba(NATIVE_COMPONENT_PLACEHOLDER_STROKE_RGBA as u32),
         css_rgba(NATIVE_COMPONENT_PLACEHOLDER_STROKE_RGBA as u32),
     )
 }

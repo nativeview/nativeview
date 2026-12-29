@@ -28,6 +28,9 @@ pub const LAZY_REALIZED_TABLE_KEYS: &[u64] = &[
     Key64::of("nv.date_text").0,
     Key64::of("nv.web_view").0,
     Key64::of("nv.web_element").0,
+    Key64::of("nv.native_component").0,
+    Key64::of("nv.widget.style").0,
+    Key64::of("nv.widget.action").0,
     Key64::of("nv.haptic").0,
 ];
 
@@ -85,6 +88,14 @@ pub fn register_web_systems_with_island(
     nativeview_color_picker_web::register(registry);
     nativeview_context_menu_web::register(registry);
     nativeview_video_web::register_video_web_tables(registry);
+    nativeview_native_component_web::register(
+        registry,
+        nativeview_native_component_web::NativeComponentWebSystem::new().with_element(
+            crate::playgrounds::modules::platform::RATING_CARD_NAME,
+            crate::playgrounds::modules::platform::RATING_CARD_TAG,
+        ),
+    );
+    nativeview_widgets_web::WidgetWebSystem::register_in(registry);
     registry
         .register(nativeview_camera_web::CameraWebSystem::new())
         .register(nativeview_canvas_web::CanvasWebSystem::new())

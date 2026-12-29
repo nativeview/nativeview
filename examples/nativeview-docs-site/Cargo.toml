@@ -59,6 +59,7 @@ web = [
     "dep:nativeview-gestures-web",
     "dep:nativeview-glass-web",
     "dep:nativeview-haptics-web",
+    "dep:nativeview-http-browser",
     "dep:nativeview-image-web",
     "dep:nativeview-adaptive-paint-web",
     "dep:nativeview-paint-effects-web",
@@ -68,6 +69,7 @@ web = [
     "dep:nativeview-linking-web",
     "dep:nativeview-lottie-web",
     "dep:nativeview-motion-web",
+    "dep:nativeview-native-component-web",
     "dep:nativeview-progress-web",
     "dep:nativeview-segmented-control-web",
     "dep:nativeview-shader-web",
@@ -82,9 +84,11 @@ web = [
     "dep:nativeview-time-picker-web",
     "dep:nativeview-toggle-web",
     "dep:nativeview-video-web",
+    "dep:nativeview-web-auth-web",
     "dep:nativeview-web-element-web",
     "dep:nativeview-web-html-web",
     "dep:nativeview-webview-web",
+    "dep:nativeview-widgets-web",
     "dep:nativeview-filesystem-web",
     "dep:nativeview-media-picker-web",
     "dep:nativeview-share-web",
@@ -134,6 +138,8 @@ nativeview-gestures-web = { workspace = true, optional = true }
 nativeview-glass-web = { workspace = true, optional = true }
 nativeview-haptics = { workspace = true, features = ["view"] }
 nativeview-haptics-web = { workspace = true, optional = true }
+nativeview-http = { workspace = true }
+nativeview-http-browser = { version = "=0.2.0", path = "../../packages/modules/http/web", optional = true }
 nativeview-demos = { workspace = true }
 nativeview-timer = { workspace = true, default-features = false }
 nativeview-gpu-canvas = { version = "=0.2.0", path = "../../packages/modules/gpu-canvas", default-features = false }
@@ -152,6 +158,8 @@ nativeview-lottie = { workspace = true, features = ["view"] }
 nativeview-lottie-web = { workspace = true, optional = true }
 nativeview-motion = { workspace = true, features = ["view", "style", "gestures"] }
 nativeview-motion-web = { workspace = true, optional = true }
+nativeview-native-component = { workspace = true, features = ["view"] }
+nativeview-native-component-web = { workspace = true, optional = true }
 nativeview-progress-web = { workspace = true, optional = true }
 nativeview-scroll-physics = { workspace = true }
 nativeview-segmented-control-web = { workspace = true, optional = true }
@@ -159,6 +167,7 @@ nativeview-shader = { workspace = true, features = ["view"] }
 nativeview-shader-web = { workspace = true, optional = true }
 nativeview-select-web = { workspace = true, optional = true }
 nativeview-shortcuts-web = { workspace = true, optional = true }
+nativeview-splash = { workspace = true, features = ["view"] }
 nativeview-storage = { workspace = true }
 nativeview-storage-web = { workspace = true, optional = true }
 nativeview-slider-web = { workspace = true, optional = true }
@@ -177,11 +186,16 @@ nativeview-reactive = { workspace = true }
 nativeview-resources = { workspace = true }
 nativeview-style = { workspace = true, features = ["physics"] }
 nativeview-view = { version = "=0.2.0", path = "../../packages/core/view", features = ["macros"] }
+nativeview-web-auth = { workspace = true }
+nativeview-web-auth-web = { workspace = true, optional = true }
 nativeview-web-element = { workspace = true }
 nativeview-web-element-web = { workspace = true, optional = true }
 nativeview-web-html = { version = "=0.2.0", path = "../../packages/modules/web-html", features = ["view"] }
 nativeview-websocket = { workspace = true }
 nativeview-webview = { workspace = true }
+nativeview-widgets = { workspace = true }
+nativeview-widgets-view = { version = "=0.2.0", path = "../../packages/modules/widgets/view" }
+nativeview-widgets-web = { version = "=0.2.0", path = "../../packages/modules/widgets/web", optional = true }
 nativeview-filesystem = { workspace = true }
 nativeview-filesystem-web = { workspace = true, optional = true }
 nativeview-media-picker = { workspace = true }

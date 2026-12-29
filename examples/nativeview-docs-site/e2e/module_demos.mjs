@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   assert,
+  CdpSession,
   createPageCdp,
   findChromeBinary,
   launchHeadlessChrome,
@@ -714,6 +715,223 @@ const demos = {
       await closeWorkbench();
     }
   },
+  http: async (cdp, shot) => {
+    await waitText(cdp, "http-status", "Ready");
+    assert(await cdp.eval(`!${byId("http-lots")}`), "http-lots hidden while idle");
+    await click(cdp, "http-send");
+    await waitText(cdp, "http-status", "HTTP 200");
+    await waitText(cdp, "http-lots", "Ethiopia Worka");
+    await waitText(cdp, "http-lots", "Kenya Nyeri");
+    await shot("loaded");
+    await click(cdp, "pg-mod-http-preset-option-head");
+    await click(cdp, "http-send");
+    await waitText(cdp, "http-status", "HTTP 200 · 0 B");
+    assert(await cdp.eval(`!${byId("http-lots")}`), "http-lots hidden on HEAD");
+    // Exercise mid-flight cancellation with an abortable pending fetch.
+    await cdp.eval(`(() => {
+      window.__nvOrigFetch = window.fetch;
+      window.fetch = (_url, init) => new Promise((_res, rej) => {
+        init?.signal?.addEventListener("abort", () => rej(new DOMException("Aborted", "AbortError")));
+      });
+    })()`);
+    try {
+      await click(cdp, "http-send");
+      await waitText(cdp, "http-status", "Waiting for server response");
+      assert(await cdp.eval(`!${byId("http-cancel")}.disabled`), "cancel enabled while loading");
+      await click(cdp, "http-cancel");
+      await waitText(cdp, "http-status", "Request cancelled.");
+    } finally {
+      await cdp.eval(`if (window.__nvOrigFetch) { window.fetch = window.__nvOrigFetch; delete window.__nvOrigFetch; }`);
+    }
+    await click(cdp, "pg-mod-http-preset-option-cap");
+    await click(cdp, "http-send");
+    await waitText(cdp, "http-status", "exceeded the 64 B cap");
+    await shot("capped");
+    await click(cdp, "pg-mod-http-preset-option-404");
+    await click(cdp, "http-send");
+    await waitText(cdp, "http-status", "HTTP 404");
+  },
+  "native-component": async (cdp, shot) => {
+    const el = byId("native-comp-registered");
+    await cdp.waitFor(
+      `(() => { const n = ${el}; return n && n.tagName.toLowerCase() === "nv-demo-rating-card" && !!n.shadowRoot; })()`,
+      5000,
+      "RatingCard custom element upgraded",
+    );
+    await waitText(cdp, "native-comp-status", "4 / 5 stars");
+    assert(await cdp.eval(`${byId("native-comp-reset")}.disabled`), "reset disabled at default 4 stars");
+    const initMeta = await cdp.eval(`(() => {
+      const sr = ${el}.shadowRoot;
+      const grp = sr.querySelector('[role="radiogroup"]');
+      const checked = sr.querySelector('[role="radio"][aria-checked="true"]');
+      const bg = sr.querySelector(".card")?.style.getPropertyValue("--rc-bg") || "";
+      return { hasGroup: !!grp, checkedStar: checked?.dataset.star || "", bg };
+    })()`);
+    assert(initMeta.hasGroup && initMeta.checkedStar === "4", `Shadow DOM radiogroup/checked: ${JSON.stringify(initMeta)}`);
+    const expectBg = cdp.scheme === "dark" ? "#1c1c22" : "#ffffff";
+    assert(initMeta.bg === expectBg, `Shadow DOM theme synced (${cdp.scheme}): got ${initMeta.bg}`);
+    // Real keyboard navigation inside Shadow DOM must preserve focus across Rust nvProps updates.
+    await cdp.eval(`${el}.shadowRoot.querySelector('button[data-star="4"]').focus()`);
+    for (let i = 0; i < 2; i++) {
+      await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 });
+      await sleep(60);
+    }
+    await waitText(cdp, "native-comp-status", "2 / 5 stars");
+    await cdp.waitFor(`(${el}.shadowRoot.textContent || "").includes("2/5")`, 2000, "shadow DOM reflects 2/5");
+    const focusedStar = await cdp.eval(`${el}.shadowRoot.activeElement?.dataset?.star || ""`);
+    assert(focusedStar === "2", `focus retained on star 2 after nvProps commit: got ${focusedStar}`);
+    await shot("rated");
+    await click(cdp, "native-comp-reset");
+    await waitText(cdp, "native-comp-status", "4 / 5 stars");
+    await click(cdp, "pg-mod-native-component-kind-option-unregistered");
+    await waitText(cdp, "native-comp-status", "fallback shown");
+    assert(await cdp.eval(`!${byId("native-comp-reset")}`), "reset hidden in unregistered fallback mode");
+    await cdp.waitFor(
+      `${byId("native-comp-unregistered")}?.hasAttribute("data-nv-unregistered") && (${byId("native-comp-unregistered")}?.textContent || "").includes("LegacyMapView")`,
+      3000,
+      "unregistered fallback placeholder rendered",
+    );
+    await shot("unregistered");
+  },
+  splash: async (cdp, shot) => {
+    await waitText(cdp, "splash-state", "State: Visible (held)");
+    assert(await cdp.eval(`!!${byId("splash-overlay")}`), "splash overlay initially held");
+    await click(cdp, "pg-mod-splash-exit-option-scale-fade");
+    await waitText(cdp, "splash-metrics-label", "Scale + fade · 320 ms · 1.18×");
+    await click(cdp, "splash-ready");
+    await waitText(cdp, "splash-state", "State: Hidden");
+    await cdp.waitFor(`!${byId("splash-overlay")}`, 3000, "splash overlay dismissed after animation");
+    await waitText(cdp, "splash-exit-summary", "Scale + fade · 320 ms · 1.18×");
+    await shot("ready");
+    await click(cdp, "splash-replay");
+    await waitText(cdp, "splash-state", "State: Visible (held)");
+    await cdp.waitFor(`!!${byId("splash-overlay")}`, 3000, "splash overlay replayed");
+    // Reduced motion must downgrade Scale + fade to an immediate Instant handoff.
+    await cdp.send("Emulation.setEmulatedMedia", {
+      features: [
+        { name: "prefers-color-scheme", value: cdp.scheme },
+        { name: "prefers-reduced-motion", value: "reduce" },
+      ],
+    });
+    try {
+      await waitText(cdp, "splash-metrics-label", "Instant · 0 ms");
+      await click(cdp, "splash-ready");
+      await sleep(32);
+      assert(await cdp.eval(`(${byId("splash-state")}.textContent || "").includes("State: Hidden")`), "reduced motion snaps straight to Hidden");
+      await waitText(cdp, "splash-exit-summary", "Instant · 0 ms");
+    } finally {
+      await cdp.send("Emulation.setEmulatedMedia", {
+        features: [
+          { name: "prefers-color-scheme", value: cdp.scheme },
+          { name: "prefers-reduced-motion", value: "no-preference" },
+        ],
+      });
+    }
+  },
+  widgets: async (cdp, shot) => {
+    await waitText(cdp, "widget-count", "5 / 8");
+    await waitText(cdp, "widget-family", "Small");
+    assert(await cdp.eval(`${byId("widget-frame")}?.hasAttribute("data-nv-widget-container-shape")`), "WidgetWebSystem container shape attr");
+    assert(await cdp.eval(`${byId("widget-count")}?.hasAttribute("data-nv-widget-privacy-sensitive")`), "WidgetWebSystem privacy attr");
+    const addActionId = await cdp.eval(`${byId("widget-add")}?.getAttribute("data-nv-widget-action-id")`);
+    const resetActionId = await cdp.eval(`${byId("widget-reset")}?.getAttribute("data-nv-widget-action-id")`);
+    assert(/^[0-9a-f]{16}$/.test(addActionId || ""), `widget-add action id hex: ${addActionId}`);
+    assert(/^[0-9a-f]{16}$/.test(resetActionId || ""), `widget-reset action id hex: ${resetActionId}`);
+    assert(addActionId !== resetActionId, "distinct widget action ids for add vs reset");
+    await click(cdp, "widget-add");
+    await waitText(cdp, "widget-count", "6 / 8");
+    await click(cdp, "widget-privacy");
+    await waitText(cdp, "widget-count", "•• / ••");
+    assert((await cdp.eval(`${byId("widget-privacy")}.getAttribute("aria-pressed")`)) === "true", "privacy pressed");
+    assert((await cdp.eval(`(${byId("widget-privacy")}.textContent || "").trim()`)) === "Lock Screen privacy", "stable privacy label");
+    await shot("small-redacted");
+    await click(cdp, "widget-privacy");
+    await waitText(cdp, "widget-count", "6 / 8");
+    assert((await cdp.eval(`${byId("widget-privacy")}.getAttribute("aria-pressed")`)) === "false", "privacy released");
+    await click(cdp, "widget-tint");
+    assert((await cdp.eval(`${byId("widget-tint")}.getAttribute("aria-pressed")`)) === "true", "tint pressed");
+    await click(cdp, "pg-mod-widgets-family-option-medium");
+    await waitText(cdp, "widget-family", "Medium");
+    await shot("medium-tinted");
+    await click(cdp, "pg-mod-widgets-family-option-lock-screen");
+    await waitText(cdp, "widget-family", "Lock Screen");
+    await shot("lock-screen");
+    await click(cdp, "widget-reset");
+    await waitText(cdp, "widget-count", "0 / 8");
+    assert(await cdp.eval(`${byId("widget-reset")}.disabled`), "reset disabled at 0 cups");
+  },
+  "web-auth": async (cdp, shot) => {
+    await waitText(cdp, "web-auth-status", "Signed out");
+    await click(cdp, "web-auth-invalid");
+    await waitText(cdp, "web-auth-status", "Blocked javascript: URL before launch");
+    const seenPopupIds = new Set();
+    const waitPopupGone = async (targetId) => {
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline) {
+        const res = await fetch(`http://127.0.0.1:${cdp.debugPort}/json/list`);
+        const targets = await res.json();
+        if (!targets.some((t) => t.id === targetId)) return;
+        await sleep(50);
+      }
+    };
+    const openPopup = async () => {
+      await click(cdp, "web-auth-start");
+      await waitText(cdp, "web-auth-status", "Approve or close the popup");
+      assert(await cdp.eval(`${byId("web-auth-invalid")}.disabled`), "invalid URL button disabled while waiting");
+      assert(await cdp.eval(`!${byId("web-auth-cancel")}.disabled`), "cancel button enabled while waiting");
+      let popupTarget = null;
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline && !popupTarget) {
+        const res = await fetch(`http://127.0.0.1:${cdp.debugPort}/json/list`);
+        const targets = await res.json();
+        popupTarget = targets.find(
+          (t) => t.type === "page" && t.url.includes("oauth-signin.html") && !seenPopupIds.has(t.id),
+        );
+        if (!popupTarget) await sleep(60);
+      }
+      assert(popupTarget?.webSocketDebuggerUrl, "same-origin oauth-signin.html popup opened");
+      seenPopupIds.add(popupTarget.id);
+      return popupTarget;
+    };
+    const clickPopup = async (popupTarget, btnId) => {
+      const popup = new CdpSession(popupTarget.webSocketDebuggerUrl);
+      await popup.connect();
+      try {
+        await popup.send("Emulation.setEmulatedMedia", {
+          features: [{ name: "prefers-color-scheme", value: cdp.scheme }],
+        });
+        await popup.waitFor(`!!document.getElementById(${JSON.stringify(btnId)})`, 3000, `popup #${btnId} ready`);
+        const expectedBg = cdp.scheme === "dark" ? "rgb(30, 30, 36)" : "rgb(255, 255, 255)";
+        const cardBg = await popup.eval(`getComputedStyle(document.querySelector(".card")).backgroundColor`);
+        assert(cardBg === expectedBg, `oauth popup .card ${cdp.scheme} background (${cardBg} !== ${expectedBg})`);
+        await popup.eval(`setTimeout(() => document.getElementById(${JSON.stringify(btnId)}).click(), 0)`);
+      } finally {
+        popup.close();
+      }
+      await waitPopupGone(popupTarget.id);
+    };
+    // 1. In-page Cancel aborts the open popup cleanly and allows a fresh sign-in afterwards.
+    const cancelledPopup = await openPopup();
+    await click(cdp, "web-auth-cancel");
+    await waitText(cdp, "web-auth-status", "Sign-in cancelled.");
+    await waitPopupGone(cancelledPopup.id);
+    // 2. First approved sign-in succeeds with a per-attempt CSRF state nonce.
+    await clickPopup(await openPopup(), "approve");
+    await waitText(cdp, "web-auth-status", "Signed in · code nv_live_9f4a · state nv-");
+    const firstStatus = await cdp.eval(`${byId("web-auth-status")}.textContent`);
+    await shot("signed-in");
+    // 3. Second approved sign-in produces a distinct per-attempt state nonce.
+    await clickPopup(await openPopup(), "approve");
+    await cdp.waitFor(
+      `(() => { const t = ${byId("web-auth-status")}.textContent || ""; return t.includes("Signed in · code nv_live_9f4a · state nv-") && t !== ${JSON.stringify(firstStatus)}; })()`,
+      3000,
+      "second sign-in uses fresh per-attempt CSRF state nonce",
+    );
+    // 4. Popup Cancel button settles as cancelled.
+    await clickPopup(await openPopup(), "cancel");
+    await waitText(cdp, "web-auth-status", "Sign-in cancelled.");
+  },
   "document-extract": async (cdp, shot) => {
     const field = `${byId("pg-mod-document-extract-root")}.querySelector("input")`;
     const search = async (text) => {
@@ -1149,7 +1367,12 @@ const views = [
 async function checkDemo({ browsers, origin, shotsDir }, slug, view) {
   const { cdp } = await createPageCdp(browsers.get(view.size[3]).debugPort);
   try {
-    Object.assign(cdp, { scheme: view.scheme, origin, touch: view.size[2] });
+    Object.assign(cdp, {
+      scheme: view.scheme,
+      origin,
+      touch: view.size[2],
+      debugPort: browsers.get(view.size[3]).debugPort,
+    });
     await cdp.setViewport(...view.size);
     await media(cdp, view.scheme);
     await cdp.navigate(`${origin}/docs/modules/${slug}/`);
