@@ -13,7 +13,7 @@ use nativeview_backend_web::WebBackend;
 use nativeview_tables::tables::Interaction;
 use nativeview_engine::{FrameTiming, HotPatchMsg, Viewport};
 use nativeview_web_shell::{
-    HotReloadAction, KitchenSinkWebAppSessionExt, StudioWebAppSessionExt, WebAppSession,
+    KitchenSinkWebAppSessionExt, StudioWebAppSessionExt, WebAppSession,
 };
 
 fn press_test_id(session: &mut WebAppSession, test_id: &str, timestamp_us: u64) -> FrameTiming {

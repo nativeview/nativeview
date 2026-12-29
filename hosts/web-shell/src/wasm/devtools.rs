@@ -6,7 +6,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use nativeview_abi::SurfaceId;
-use nativeview_backend_web::WebBackend;
 use nativeview_backend_web_runtime::wasm_hotreload::{ask_nv_dev, set_dev_status_listener};
 use nativeview_backend_web_runtime::{
     MountMode, ReactiveWebApp, SurfaceRuntimeHooks, WebAppSession, WebSurfaceController,
@@ -16,7 +15,6 @@ use nativeview_devtools::{
     DevToolsCallbacks, DevToolsDockMode, DevToolsState, FnTransport, SharedTransport, SourceFn,
     build_devtools_app,
 };
-use nativeview_engine::Viewport;
 use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse};
 use nativeview_inspector_web::InspectorFlags;
 use wasm_bindgen::prelude::*;
@@ -77,18 +75,10 @@ impl WebDevToolsController {
 
 /// Runs `f` in the reactive runtime of the panel, and draws what it changed.
 fn run_in_panel<R>(panel: &WebSurfaceController, f: impl FnOnce() -> R) -> R {
-    let mut f = Some(f);
-    let res = panel
-        .session()
-        .borrow()
-        .app()
-        .as_any()
-        .downcast_ref::<ReactiveWebApp>()
-        .and_then(|rw| {
-            let func = f.take()?;
-            Some(rw.app().surface().run_in_runtime(func))
-        });
-    let out = res.unwrap_or_else(|| (f.expect("fallback closure"))());
+    let out = match panel.session().borrow().app().reactive_runtime() {
+        Some(app) => app.surface().run_in_runtime(f),
+        None => f(),
+    };
     let _ = panel.pump_async_work();
     out
 }

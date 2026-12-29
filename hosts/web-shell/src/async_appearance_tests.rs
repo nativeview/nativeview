@@ -149,9 +149,18 @@ fn host_appearance_events_reach_both_apps_and_rerender_only_on_change() {
             WebAppSession::new_kitchen_sink(SurfaceId::ROOT, WebBackend::new(), viewport),
         ),
     ];
+    let sample_colors = |session: &WebAppSession| {
+        use nativeview_tables::{TestIdExt, tables::Typography};
+        let store = session.store();
+        ["ks-type-oldstyle", "ks-type-smcp", "ks-clamp-ellipsis"].map(|id| {
+            let node = store.get_by_test_id(id).expect("mounted text sample");
+            store.row::<Typography>(node).color()
+        })
+    };
     for (app, session) in &mut sessions {
         session.render_initial().expect("frame 0");
         let dark_html = session.render_html();
+        let dark_samples = (*app == "kitchen-sink").then(|| sample_colors(session));
         assert!(
             session
                 .dispatch_host_events(&light)
@@ -176,6 +185,11 @@ fn host_appearance_events_reach_both_apps_and_rerender_only_on_change() {
             dark_html,
             "{app}: light appearance must re-theme the DOM"
         );
+        if let Some(dark) = dark_samples {
+            for (before, after) in dark.into_iter().zip(sample_colors(session)) {
+                assert_ne!(before, after, "a text sample retained its dark-theme color");
+            }
+        }
     }
     // Kitchen Sink skips unchanged environments entirely.
     let (_, ks) = &mut sessions[1];

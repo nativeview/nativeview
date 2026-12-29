@@ -14,18 +14,15 @@ mod suite {
         NvHostStatus, NvModStatus, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
     };
     use nativeview_backend_web::WebBackend;
-    use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
     use nativeview_clipboard::DirectClipboardClient;
     use nativeview_clipboard_web::WebClipboard;
     use nativeview_engine::{NvApp, Viewport};
     use nativeview_example_kitchen_sink_app::KitchenSinkModule;
-    use nativeview_haptics::spec::HapticsBackend as DirectHapticsOps;
     use nativeview_haptics::DirectHapticsClient;
     use nativeview_host_services::{
         FfiHostServices, HostCallbackBridge, HostEvent, HostPushEvent, HostServiceProvider,
         InvokeResult, MemoryHostServices, ServiceError,
     };
-    use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
     use nativeview_linking::DirectLinkingClient;
     use nativeview_studio_workspace_app::StudioWorkspaceModule;
     use nativeview_system_env::{
@@ -204,7 +201,6 @@ mod suite {
         assert_eq!(haptics.selection(), Ok(()));
 
         // Desktop menu resolves over Direct-FFI and honestly reports all-false Web capabilities.
-        use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
         use nativeview_desktop_menu::{DesktopMenuCapabilities, DirectDesktopMenuClient};
         // SAFETY: `web_host` stays alive for the duration of these client calls.
         let desktop_menu = unsafe {

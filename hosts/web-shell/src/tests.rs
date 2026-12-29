@@ -229,7 +229,7 @@ fn handles_hot_patch_frames_for_tier1_tier2_and_status() {
     let set_req = HotPatchMsg::DebugRequest {
         req_id: 10,
         payload: DevToolsRequest::SetFieldOverride {
-            node_id: btn.node_id,
+            node_id: btn.node_id.raw(),
             table: "nv.visual".into(),
             field: "background".into(),
             value: WireValue::None,
@@ -250,9 +250,8 @@ fn handles_hot_patch_frames_for_tier1_tier2_and_status() {
         matches!(set_resp, DevToolsResponse::Ack { ok: true, .. }),
         "expected Ack, got {set_resp:?}"
     );
-    let btn_nid = nativeview_abi::NodeId::from_raw(btn.node_id).unwrap();
     assert_eq!(
-        session.store().row::<nativeview_tables::tables::Visual>(btn_nid).background(),
+        session.store().row::<nativeview_tables::tables::Visual>(btn.node_id).background(),
         nativeview_store::Rgba::rgb(0x00, 0xcc, 0x88)
     );
 }

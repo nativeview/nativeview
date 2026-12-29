@@ -192,8 +192,6 @@ impl WebHostServices {
     pub fn direct_env(&self) -> NvDirectHostEnv { self.direct.direct_env() }
     pub fn direct_event_sink(&self) -> NvDirectEventSink { self.direct.event_sink() }
     pub fn service_slots(&self) -> &ServiceSlots { &self.slots }
-    #[cfg(any(target_arch = "wasm32", test))]
-    pub(crate) fn direct_state(&self) -> &Arc<WebDirectState> { &self.direct }
     pub(crate) fn drain_direct_into(&self, comps: &mut Vec<WebDirectCompletion>, evs: &mut Vec<WebDirectEvent>) -> usize {
         self.direct.drain_into(comps, evs)
     }
@@ -324,16 +322,16 @@ pub(crate) mod wasm_drain {
                 self.delivered_theme.record(events);
                 let _ = session.dispatch_direct_items(completions, events);
             }
-            self.services.completion_sink().queued_count() > 0 || self.services.direct_state().has_queued()
+            self.services.completion_sink().queued_count() > 0 || self.services.direct.has_queued()
         }
         fn install_wakes(&self, schedule: Arc<dyn Fn() + Send + Sync>) {
-            self.services.direct_state().set_on_ready(Some(Arc::clone(&schedule)));
+            self.services.direct.set_on_ready(Some(Arc::clone(&schedule)));
             self.services.completion_sink().set_on_ready(Some(Arc::clone(&schedule)));
             #[cfg(feature = "inspector")]
             self.services.set_inspector_wake(Some(schedule));
         }
         fn clear_wakes_and_cancel(&self) {
-            self.services.direct_state().set_on_ready(None);
+            self.services.direct.set_on_ready(None);
             self.services.completion_sink().set_on_ready(None);
             #[cfg(feature = "inspector")]
             self.services.set_inspector_wake(None);

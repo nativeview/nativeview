@@ -1,32 +1,34 @@
 //! Optional Studio Workspace demo app plugin (`feature = "app-studio"`).
 
-use std::sync::Arc;
-
 use nativeview_abi::SurfaceId;
 use nativeview_backend_web::WebBackend;
-use nativeview_backend_web_runtime::{WebAppSession, WebSessionApp};
+use nativeview_backend_web_runtime::WebAppSession;
 use nativeview_engine::{NvApp, Viewport};
-use nativeview_studio_workspace_app::{StudioHostServices, StudioWorkspaceModule, STUDIO_SNAPSHOT_SCHEMA_VERSION};
+use nativeview_studio_workspace_app::{sdk_color_scheme_to_trait, StudioWorkspaceModule, STUDIO_SNAPSHOT_SCHEMA_VERSION};
 
-use crate::apps::impl_module_web_app;
+use super::module::{self, ModuleHooks, WebModule};
 use crate::registry::WebAppDescriptor;
 
-struct StudioWebApp(StudioWorkspaceModule);
+impl WebModule for StudioWorkspaceModule {
+    const WEB: ModuleHooks<Self> = ModuleHooks {
+        runtime: Self::runtime_app,
+        runtime_mut: Self::runtime_app_mut,
+        commit: Self::commit_to_timed,
+        bind_direct: Self::bind_direct_host_sync,
+        restore: Self::try_restore_state,
+        register: nativeview_studio_workspace_app::register_web_systems,
+    };
 
-impl_module_web_app!(
-    StudioWebApp, "studio", STUDIO_SNAPSHOT_SCHEMA_VERSION, nativeview_studio_workspace_app::register_web_systems,
-    bind_host = |this, cbs| this.0.bind_host_sync(cbs),
-    canonical = |sid, _vp, bytes| {
-        let mut m = StudioWorkspaceModule::with_services(sid, Arc::new(StudioHostServices::new()));
-        if !m.try_restore_state(bytes) { return None; }
-        Some(Box::new(StudioWebApp(m)) as Box<dyn WebSessionApp>)
+    fn create_web(surface: SurfaceId) -> Self {
+        let app = Self::create(surface);
+        // Use Studio's initial appearance before the browser seeds Light, the runtime default.
+        app.runtime_app().set_color_scheme(sdk_color_scheme_to_trait(None));
+        app
     }
-);
+}
 
 pub fn new_session_with_state(sid: SurfaceId, backend: WebBackend, vp: Viewport, state: Option<&[u8]>) -> (WebAppSession, bool) {
-    let mut m = StudioWorkspaceModule::with_services(sid, Arc::new(StudioHostServices::new()));
-    let restored = state.is_some_and(|b| m.try_restore_state(b));
-    (WebAppSession::with_app(sid, Box::new(StudioWebApp(m)), backend, vp), restored)
+    module::session::<StudioWorkspaceModule>(descriptor(), sid, backend, vp, state)
 }
 
 /// Optional Studio demo extension methods on [`WebAppSession`] (`feature = "app-studio"`).

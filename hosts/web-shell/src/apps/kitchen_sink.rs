@@ -2,30 +2,30 @@
 
 use nativeview_abi::SurfaceId;
 use nativeview_backend_web::WebBackend;
-use nativeview_backend_web_runtime::{WebAppSession, WebSessionApp};
-use nativeview_engine::{NvApp, Viewport};
+use nativeview_backend_web_runtime::WebAppSession;
+use nativeview_engine::Viewport;
 use nativeview_example_kitchen_sink_app::{KitchenSinkModule, KITCHEN_SINK_STATE_VERSION};
 
-use crate::apps::impl_module_web_app;
+use super::module::{self, ModuleHooks, WebModule};
 use crate::registry::WebAppDescriptor;
 
-pub(crate) struct KitchenSinkWebApp(pub(crate) KitchenSinkModule);
-
-impl_module_web_app!(
-    KitchenSinkWebApp, "kitchen-sink", KITCHEN_SINK_STATE_VERSION, nativeview_example_kitchen_sink_app::register_web_systems,
-    bind_host = |this, cbs| { this.0.bind_host(cbs); false },
-    canonical = |sid, _vp, bytes| {
-        let mut m = KitchenSinkModule::create(sid);
-        if !m.try_restore_state(bytes) { return None; }
-        Some(Box::new(KitchenSinkWebApp(m)) as Box<dyn WebSessionApp>)
-    }
-);
+impl WebModule for KitchenSinkModule {
+    const WEB: ModuleHooks<Self> = ModuleHooks {
+        runtime: Self::runtime_app,
+        runtime_mut: Self::runtime_app_mut,
+        commit: Self::commit_to_timed,
+        bind_direct: Self::bind_direct_host_sync,
+        restore: Self::try_restore_state,
+        register: nativeview_example_kitchen_sink_app::register_web_systems,
+    };
+}
 
 pub fn new_session_with_state(sid: SurfaceId, backend: WebBackend, vp: Viewport, state: Option<&[u8]>) -> (WebAppSession, bool) {
-    let mut m = KitchenSinkModule::create(sid);
-    let restored = state.is_some_and(|b| m.try_restore_state(b));
-    (WebAppSession::with_app(sid, Box::new(KitchenSinkWebApp(m)), backend, vp), restored)
+    module::session::<KitchenSinkModule>(descriptor(), sid, backend, vp, state)
 }
+
+#[cfg(any(test, target_arch = "wasm32"))]
+type KitchenSinkWebApp = nativeview_backend_web_runtime::ReactiveWebApp<module::Module<KitchenSinkModule>>;
 
 /// Optional Kitchen Sink demo extension methods on [`WebAppSession`] (`feature = "app-kitchen-sink"`).
 pub trait KitchenSinkWebAppSessionExt: Sized {
@@ -43,13 +43,13 @@ impl KitchenSinkWebAppSessionExt for WebAppSession {
     #[cfg(target_arch = "wasm32")]
     fn update_kitchen_sink_state(&mut self, f: impl FnOnce(&mut nativeview_example_kitchen_sink_app::KitchenSinkState) -> bool) -> Result<bool, nativeview_engine::BackendError> {
         let Some(ks) = self.app_mut().as_any_mut().downcast_mut::<KitchenSinkWebApp>() else { return Ok(false); };
-        if !ks.0.update_state(f) { return Ok(false); }
+        if !ks.app_mut().0.update_state(f) { return Ok(false); }
         self.render_and_submit()?; Ok(true)
     }
     #[cfg(test)]
     #[expect(clippy::disallowed_methods, reason = "test-only downcast to inspect KitchenSink FfiHostServices")]
     fn kitchen_sink_host_services(&self) -> Option<&nativeview_host_services::FfiHostServices> {
-        self.app().as_any().downcast_ref::<KitchenSinkWebApp>().map(|ks| ks.0.host_services())
+        self.app().as_any().downcast_ref::<KitchenSinkWebApp>().map(|ks| ks.app().0.host_services())
     }
 }
 

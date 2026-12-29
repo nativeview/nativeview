@@ -1,16 +1,14 @@
 //! Direct-FFI teardown, cancellation, surface token isolation, and capability slot tests for
 //! `WebHostServices`.
 
-#[cfg(all(feature = "app-studio", feature = "app-kitchen-sink"))]
+#[cfg(feature = "host-clipboard")]
 mod suite {
     use std::sync::Arc;
 
     use nativeview_abi::{LocalAsyncTable, NvHostEventBatchBuilder, NvModStatus};
     use nativeview_clipboard_web::WebClipboard;
-    use nativeview_host_services::{HostServiceProvider, ServiceError};
-    #[cfg(feature = "inspector")]
-    use nativeview_host_services::InvokeResult;
-    use nativeview_system_env::{LocaleSnapshot, ThemeSnapshot, NV_MOD_SYSTEM_ENV_SERVICE_ID};
+    use nativeview_host_services::HostServiceProvider;
+    use nativeview_system_env::{LocaleSnapshot, ThemeSnapshot};
     use nativeview_system_env_web::WebSystemEnv;
 
     use crate::host_services::WebHostServices;
@@ -53,10 +51,9 @@ mod suite {
 
     #[test]
     fn direct_async_completion_supports_synchronous_reentrant_teardown_without_deadlock() {
-        use std::sync::{Arc, Mutex};
+        use std::sync::Mutex;
 
-        use nativeview_abi::{LocalAsyncTable, NvModStatus};
-        use nativeview_clipboard::{ClipboardAsyncBackend, DirectClipboardClient};
+        use nativeview_clipboard::DirectClipboardClient;
 
         let clip = Arc::new(WebClipboard::default());
         clip.set_text(Some("reentrant-payload".to_owned()));
@@ -73,13 +70,13 @@ mod suite {
 
         // Arm `on_ready` to cancel pending requests and drop the host synchronously while
         // `web_direct_async_done` is still on the stack (mirrors Suite 8g re-entrant unmount).
-        web_host.direct_state().set_on_ready(Some(Arc::new(move || {
+        web_host.direct.set_on_ready(Some(Arc::new(move || {
             let owned = holder_for_wake.lock().unwrap().take();
             if let Some(svc) = owned {
-                assert!(svc.direct_state().has_queued());
-                svc.direct_state().set_on_ready(None);
+                assert!(svc.direct.has_queued());
+                svc.direct.set_on_ready(None);
                 let _ = svc.cancel_pending();
-                assert_eq!(svc.direct_state().in_flight_count(), 0);
+                assert_eq!(svc.direct.in_flight_count(), 0);
                 drop(svc);
             }
             teardown_ran_wake.store(true, std::sync::atomic::Ordering::Release);
@@ -112,7 +109,7 @@ mod suite {
         use core::ffi::c_void;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
+        use nativeview_abi::{SurfaceId, SurfaceToken};
 
         unsafe extern "C" fn count_cancel(
             ctx: *mut c_void,
@@ -184,10 +181,14 @@ mod suite {
         assert_eq!(drop_cancels.load(Ordering::Relaxed), 1);
     }
 
+    #[cfg(feature = "host-camera")]
     #[test]
     fn web_host_services_resolves_direct_camera_and_validates_window_inspector() {
         use nativeview_abi::{METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
         use nativeview_camera::DirectCameraClient;
+        use nativeview_host_services::ServiceError;
+        #[cfg(feature = "inspector")]
+        use nativeview_host_services::InvokeResult;
 
         let services = WebHostServices::new();
         let direct_env = services.direct_env();
@@ -227,10 +228,12 @@ mod suite {
         }
     }
 
+    #[cfg(feature = "host-camera")]
     #[test]
     fn web_host_services_stamps_real_surface_token_filters_events_and_runs_generic_teardown() {
         use nativeview_abi::{SurfaceId, SurfaceToken};
         use nativeview_camera::{CameraSessionConfig, DirectCameraClient};
+        use nativeview_system_env::NV_MOD_SYSTEM_ENV_SERVICE_ID;
 
         let surf_a = SurfaceToken::new(SurfaceId::from_raw_or_null(10), 7);
         let surf_b = SurfaceToken::new(SurfaceId::from_raw_or_null(20), 8);
@@ -293,9 +296,10 @@ mod suite {
         assert_eq!(nativeview_camera::spec::CameraBackend::set_active(&cam_client, surf_b, sid_b, false), Ok(()));
     }
 
+    #[cfg(feature = "host-app-scene")]
     #[test]
     fn web_host_services_wires_app_scene_slot_and_direct_ops() {
-        use nativeview_app_scene::{AppPresence, AppSceneBackend, AppSceneService, DirectAppSceneClient};
+        use nativeview_app_scene::{AppPresence, AppSceneService, DirectAppSceneClient};
 
         let services = WebHostServices::new();
         let slot_backend = services

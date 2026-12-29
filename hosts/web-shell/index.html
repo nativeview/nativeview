@@ -12,28 +12,18 @@
 		<title>Native View Engine · Web WASM</title>
 		<style>
 			:root {
-				color-scheme: dark;
-				--bg: #0b1120;
-				--surface: #111827;
-				--topbar-bg: rgba(17, 24, 39, 0.96);
-				--border: #1e293b;
-				--text: #e2e8f0;
-				--muted: #94a3b8;
-				--accent: #38bdf8;
-				--ok: #22c55e;
-				--warn: #f59e0b;
+				color-scheme: light dark;
+				--bg: light-dark(#f8fafc, #0b1120);
+				--surface: light-dark(#fff, #111827);
+				--topbar-bg: light-dark(rgb(255 255 255 / 96%), rgb(17 24 39 / 96%));
+				--border: light-dark(#cbd5e1, #1e293b);
+				--text: light-dark(#0f172a, #e2e8f0);
+				--muted: light-dark(#475569, #94a3b8);
+				--accent: light-dark(#075985, #38bdf8);
 			}
 
-			:root[data-theme="light"] {
-				color-scheme: light;
-				--bg: #f8fafc;
-				--surface: #ffffff;
-				--topbar-bg: rgba(255, 255, 255, 0.96);
-				--border: #e2e8f0;
-				--text: #0f172a;
-				--muted: #475569;
-				--accent: #0284c7;
-			}
+			:root[data-theme="light"] { color-scheme: light; }
+			:root[data-theme="dark"] { color-scheme: dark; }
 
 			* {
 				box-sizing: border-box;
@@ -76,7 +66,7 @@
 				flex-shrink: 0;
 				width: 100%;
 				max-width: 100%;
-				padding: 8px 12px;
+				padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
 				background: var(--topbar-bg);
 				border-bottom: 1px solid var(--border);
 				font-size: 13px;
@@ -107,8 +97,10 @@
 
 			.topbar-right {
 				display: flex;
+				flex-wrap: wrap;
 				align-items: center;
-				gap: 10px;
+				max-width: 100%;
+				gap: clamp(4px, 1vw, 10px);
 			}
 
 			.app-switcher {
@@ -126,7 +118,8 @@
 			}
 
 			.app-tab {
-				padding: 3px 10px;
+				padding: 3px clamp(6px, 1.5vw, 10px);
+				white-space: nowrap;
 				border-radius: 999px;
 				color: var(--muted);
 				text-decoration: none;
@@ -146,7 +139,15 @@
 				color: var(--accent);
 			}
 
+			@media (prefers-reduced-motion: reduce) {
+				.app-tab { transition: none; }
+			}
+
+			.status-pill[data-state="disabled"] { display: none; }
+
 			.status-pill {
+				max-width: 100%;
+				overflow-wrap: anywhere;
 				padding: 4px 10px;
 				border-radius: 999px;
 				border: 1px solid var(--border);
@@ -158,18 +159,18 @@
 
 			.status-pill[data-state="connected"],
 			.status-pill[data-state="patched"] {
-				color: #86efac;
+				color: light-dark(#166534, #86efac);
 				border-color: rgba(34, 197, 94, 0.45);
 			}
 
 			.status-pill[data-state="reloading"],
 			.status-pill[data-state="connecting"] {
-				color: #fde68a;
+				color: light-dark(#854d0e, #fde68a);
 				border-color: rgba(245, 158, 11, 0.45);
 			}
 
 			.status-pill[data-state="offline"] {
-				color: #fca5a5;
+				color: light-dark(#991b1b, #fca5a5);
 				border-color: rgba(239, 68, 68, 0.45);
 			}
 
