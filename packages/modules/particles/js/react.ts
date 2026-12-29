@@ -28,6 +28,56 @@ export interface ReactLikeRuntime {
 }
 
 /**
+ * Imperatively synchronizes `props` (merging `burstSeq` when present) onto a mounted
+ * `<nv-particles>` custom element. Shared by `createReactNvParticles()` and custom adapters.
+ */
+export function applyNvParticlesProps(
+  el: NvParticlesElement,
+  props: Pick<NvParticlesReactProps, 'props' | 'burstSeq'>,
+): void {
+  if (props.props) {
+    el.props =
+      props.burstSeq !== undefined ? { ...props.props, burstSeq: props.burstSeq } : props.props;
+  }
+}
+
+/**
+ * Imperatively synchronizes props and the `nv-burst-complete` listener onto a mounted
+ * `<nv-particles>` element, returning a cleanup disposer.
+ */
+export function syncNvParticlesElement(
+  el: NvParticlesElement,
+  props: Pick<NvParticlesReactProps, 'props' | 'burstSeq' | 'onBurstComplete'>,
+): () => void {
+  applyNvParticlesProps(el, props);
+  const cb = props.onBurstComplete;
+  if (!cb) return () => {};
+  const listener = () => cb();
+  el.addEventListener('nv-burst-complete', listener);
+  return () => el.removeEventListener('nv-burst-complete', listener);
+}
+
+/** Builds the typed Light-DOM `<nv-particles>` attribute/prop map for `props`. */
+export function nvParticlesDomProps(
+  p: NvParticlesReactProps,
+  ref?: { current: NvParticlesElement | null },
+): Record<string, unknown> {
+  return {
+    ...(ref ? { ref } : {}),
+    className: p.className,
+    style: p.style,
+    preset: p.preset ?? 'confetti',
+    'burst-seq': p.burstSeq !== undefined ? String(p.burstSeq) : '0',
+    mode: p.mode ?? 'burst',
+    count: p.count !== undefined ? String(p.count) : undefined,
+    'lifetime-ms': p.lifetimeMs !== undefined ? String(p.lifetimeMs) : undefined,
+    'reduced-motion': p.reducedMotion ? '' : undefined,
+    paused: p.paused ? '' : undefined,
+    'clip-to-bounds': p.clipToBounds ? '' : undefined,
+  };
+}
+
+/**
  * Creates a typed React `<NvParticles />` component wrapping the Light-DOM `<nv-particles>`
  * custom element with zero runtime React bundling overhead.
  *
@@ -41,44 +91,15 @@ export interface ReactLikeRuntime {
 export function createReactNvParticles(
   react: ReactLikeRuntime,
 ): (props: NvParticlesReactProps) => unknown {
-  return function NvParticles(p: NvParticlesReactProps): unknown {
+  defineNvParticlesElement(NV_PARTICLES_TAG);
+  const NvParticles = (p: NvParticlesReactProps): unknown => {
     const ref = react.useRef<NvParticlesElement | null>(null);
-
     react.useEffect(() => {
       defineNvParticlesElement(NV_PARTICLES_TAG);
-    }, []);
-
-    react.useEffect(() => {
-      const el = ref.current;
-      if (!el) return;
-      if (p.props) {
-        el.props = p.burstSeq !== undefined ? { ...p.props, burstSeq: p.burstSeq } : p.props;
-      }
-    }, [p.props, p.burstSeq]);
-
-    react.useEffect(() => {
-      const el = ref.current;
-      const cb = p.onBurstComplete;
-      if (!el || !cb) return;
-      const listener = () => cb();
-      el.addEventListener('nv-burst-complete', listener);
-      return () => el.removeEventListener('nv-burst-complete', listener);
-    }, [p.onBurstComplete]);
-
-    const domProps: Record<string, unknown> = {
-      ref,
-      className: p.className,
-      style: p.style,
-      preset: p.preset ?? 'confetti',
-      'burst-seq': p.burstSeq !== undefined ? String(p.burstSeq) : '0',
-      mode: p.mode ?? 'burst',
-      count: p.count !== undefined ? String(p.count) : undefined,
-      'lifetime-ms': p.lifetimeMs !== undefined ? String(p.lifetimeMs) : undefined,
-      'reduced-motion': p.reducedMotion ? '' : undefined,
-      paused: p.paused ? '' : undefined,
-      'clip-to-bounds': p.clipToBounds ? '' : undefined,
-    };
-
-    return react.createElement(NV_PARTICLES_TAG, domProps, p.children);
+      return ref.current ? syncNvParticlesElement(ref.current, p) : undefined;
+    }, [p.props, p.burstSeq, p.onBurstComplete]);
+    return react.createElement(NV_PARTICLES_TAG, nvParticlesDomProps(p, ref), p.children);
   };
+  Object.defineProperty(NvParticles, 'name', { value: 'NvParticles', configurable: true });
+  return NvParticles;
 }

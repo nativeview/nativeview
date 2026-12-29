@@ -38,7 +38,10 @@ export {
   defineNvParticlesElement,
 } from './element.ts';
 export {
+  applyNvParticlesProps,
   createReactNvParticles,
+  nvParticlesDomProps,
+  syncNvParticlesElement,
   type NvParticlesReactProps,
   type ReactLikeRuntime,
 } from './react.ts';

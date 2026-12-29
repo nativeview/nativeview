@@ -156,7 +156,7 @@ export function sanitizeParticlesProps(input: ParticlesPropsInput = {}): Particl
 function fromPresetTuple(
   shape: ParticleShapeValue,
   emitterShape: EmitterShapeValue,
-  tuple: readonly number[],
+  tuple: readonly [number, number, number, number, number, number, number, number, number, number],
   palette: readonly number[],
   overrides: ParticlesPropsInput,
 ): ParticlesProps {

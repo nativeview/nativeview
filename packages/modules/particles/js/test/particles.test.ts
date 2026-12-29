@@ -8,11 +8,15 @@ import {
   NvParticlesPolicy,
   ParticlePool,
   ParticlesPlayer,
+  applyNvParticlesProps,
   coinBurstProps,
   confettiProps,
   createReactNvParticles,
+  nvParticlesDomProps,
   presetProps,
   sparklesProps,
+  syncNvParticlesElement,
+  type NvParticlesElement,
 } from '../index.ts';
 
 test('generated policy constants and preset factories match single-source bounds', () => {
@@ -106,24 +110,91 @@ test('ParticlesPlayer fires onBurstComplete and reaches 0 Hz idle', () => {
   player.dispose();
 });
 
-test('createReactNvParticles produces Light-DOM <nv-particles> element with typed attributes', () => {
+test('createReactNvParticles and imperative sync helpers drive <nv-particles> props and events', () => {
   const captured: { tag: string; props: Record<string, unknown> | null } = { tag: '', props: null };
+  const listeners = new Map<string, Set<() => void>>();
+  let assignedProps: unknown = null;
+  const fakeEl = {
+    set props(v: unknown) {
+      assignedProps = v;
+    },
+    addEventListener(type: string, fn: () => void) {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(fn);
+    },
+    removeEventListener(type: string, fn: () => void) {
+      listeners.get(type)?.delete(fn);
+    },
+  } as unknown as NvParticlesElement;
+
+  const cleanups: Array<() => void> = [];
   const NvParticles = createReactNvParticles({
     createElement(type, props) {
       captured.tag = type;
       captured.props = props;
       return { type, props };
     },
-    useEffect() {},
-    useRef<T>(initial: T) {
-      return { current: initial };
+    useEffect(effect) {
+      const cleanup = effect();
+      if (typeof cleanup === 'function') cleanups.push(cleanup);
+    },
+    useRef<T>() {
+      return { current: fakeEl as unknown as T };
     },
   });
 
-  NvParticles({ preset: 'coinBurst', burstSeq: 4, reducedMotion: true, clipToBounds: true });
+  assert.equal(NvParticles.name, 'NvParticles');
+
+  let bursts = 0;
+  const custom = confettiProps({ count: 12 });
+  NvParticles({
+    preset: 'coinBurst',
+    props: custom,
+    burstSeq: 4,
+    reducedMotion: true,
+    clipToBounds: true,
+    onBurstComplete: () => {
+      bursts += 1;
+    },
+  });
+
   assert.equal(captured.tag, NV_PARTICLES_TAG);
   assert.equal(captured.props?.preset, 'coinBurst');
   assert.equal(captured.props?.['burst-seq'], '4');
   assert.equal(captured.props?.['reduced-motion'], '');
   assert.equal(captured.props?.['clip-to-bounds'], '');
+  assert.deepEqual(assignedProps, { ...custom, burstSeq: 4 });
+
+  for (const fn of listeners.get('nv-burst-complete') ?? []) fn();
+  assert.equal(bursts, 1);
+
+  for (const dispose of cleanups) dispose();
+  assert.equal(listeners.get('nv-burst-complete')?.size ?? 0, 0);
+
+  // Direct imperative API checks.
+  assignedProps = null;
+  applyNvParticlesProps(fakeEl, { props: custom });
+  assert.equal(assignedProps, custom);
+
+  const dispose = syncNvParticlesElement(fakeEl, {
+    props: custom,
+    burstSeq: 9,
+    onBurstComplete: () => {
+      bursts += 1;
+    },
+  });
+  assert.deepEqual(assignedProps, { ...custom, burstSeq: 9 });
+  for (const fn of listeners.get('nv-burst-complete') ?? []) fn();
+  assert.equal(bursts, 2);
+  dispose();
+  assert.equal(listeners.get('nv-burst-complete')?.size ?? 0, 0);
+
+  const dom = nvParticlesDomProps({ mode: 'stream', count: 16, paused: true });
+  assert.equal(dom['mode'], 'stream');
+  assert.equal(dom['count'], '16');
+  assert.equal(dom['paused'], '');
 });
