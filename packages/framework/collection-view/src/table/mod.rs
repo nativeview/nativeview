@@ -7,11 +7,11 @@ mod rules;
 pub use rules::{Editing, Outcome, Problem, Rules};
 
 use nativeview_collection::{
-    Block, CellAt, CellTotals, Cells, Line, Order, Outline, Schema, Selection, Shown, Step, ViewId, ViewRef, ViewSpec,
+    Block, CellAt, CellTotals, Cells, Line, Order, Outline, Schema, Selection, Shown, CursorStep, ViewId, ViewRef, ViewSpec,
 };
 use nativeview_query::{EntityId, EntityValue, FieldMap};
 use nativeview_reactive::{
-    LocalSignal, StoredValue, Trigger, create_effect, notify_triggers, untrack,
+    LocalSignal, StoredValue, Trigger, batch, create_effect, notify_triggers, untrack,
 };
 
 use crate::hooks::{UseCollection, UseView};
@@ -97,12 +97,14 @@ impl State {
     /// Takes in what is new in the view and in the columns.
     fn refresh(&mut self, table: UseTable, force: bool) -> Vec<Trigger> {
         let version = table.view.version();
-        let fields = table.collection().examine(|collection, _| {
-            table.spec.with_untracked(|spec| spec.shown_fields(collection.schema()))
-        });
-        if !force && version == self.version && fields == self.fields {
+        let fields = table.collection().examine(|collection, _| table.spec.with_untracked(|spec| {
+            let fields = || spec.shown_fields(collection.schema());
+            let is_new = force || version != self.version || !fields().eq(&self.fields);
+            is_new.then(|| fields().cloned().collect())
+        }));
+        let Some(fields) = fields else {
             return Vec::new();
-        }
+        };
         (self.version, self.fields) = (version, fields);
         // A new record has another id once the server knows it. Who is in it stays there.
         let named = |record: &EntityId| table.collection().named(record);
@@ -318,19 +320,19 @@ impl UseTable {
     /// Changes the selection.
     fn go<R>(self, reveal: Reveal, go: impl FnOnce(&mut Selection, Shown<'_>) -> R) -> Option<R> {
         self.refresh();
-        let mut result = None;
-        self.change(|state| {
-            let before = state.selection.clone();
-            result = self.look(|view| {
+        // The records and columns stay the same here, so the places say all.
+        let places = |selection: &Selection| (selection.cursor(), selection.range(), selection.end());
+        let (result, told) = self.state.with_mut(|state| {
+            let before = places(&state.selection);
+            let result = self.look(|view| {
                 go(&mut state.selection, Shown { view, outline: &state.outline, fields: &state.fields })
             });
             state.reveal = reveal;
-            let told = [
-                (reveal != Reveal::Nothing).then_some(state.told.reveal),
-                (state.selection != before).then_some(state.told.selection),
-            ];
-            told.into_iter().flatten().collect()
+            let is_new = places(&state.selection) != before;
+            let is_shown = reveal != Reveal::Nothing;
+            (result, [is_shown.then_some(state.told.reveal), is_new.then_some(state.told.selection)])
         });
+        batch(|| told.into_iter().flatten().for_each(Trigger::notify));
         result
     }
 
@@ -408,7 +410,7 @@ impl UseTable {
     }
 
     /// Goes to another cell, or selects everything on the way there too.
-    fn step(self, step: Step, extend: bool) -> Outcome {
+    fn step(self, step: CursorStep, extend: bool) -> Outcome {
         let is_somewhere = self.go(if extend { Reveal::End } else { Reveal::Cursor }, |selection, shown| {
             selection.go(shown, step, extend);
             selection.cursor().is_some()

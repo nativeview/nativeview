@@ -1,7 +1,7 @@
 //! Going around in a table, selecting cells, and finding them again after changes.
 
 use nativeview_collection::{
-    CellAt, Collection, Command, EditOn, Environment, Group, Key, Outline, Selection, Shown, Sort, Step, ViewId,
+    CellAt, Collection, Command, EditOn, Environment, Group, Key, Outline, Selection, Shown, Sort, CursorStep, ViewId,
     ViewSpec,
 };
 use nativeview_query::{EntityId, EntityValue};
@@ -55,7 +55,7 @@ impl Sheet {
         self.act(|selection, shown| selection.extend(shown, CellAt { record, field }));
     }
 
-    fn go(&mut self, step: Step, extend: bool) {
+    fn go(&mut self, step: CursorStep, extend: bool) {
         self.act(|selection, shown| selection.go(shown, step, extend));
     }
 
@@ -113,21 +113,21 @@ fn a_cell_is_selected_and_left() {
     assert_eq!(sheet.shown(), "nothing");
     assert!(!sheet.next(false, false));
     // The first key goes to the first cell.
-    sheet.go(Step::Down(1), false);
+    sheet.go(CursorStep::Down(1), false);
     assert_eq!(sheet.shown(), "a.title");
     for (step, to) in [
-        (Step::Down(2), "c.title"),
-        (Step::After, "c.stage"),
-        (Step::Last, "c.amount"),
-        (Step::After, "c.amount"),
-        (Step::Bottom, "e.amount"),
-        (Step::Down(1), "e.amount"),
-        (Step::Up(2), "c.amount"),
-        (Step::Before, "c.stage"),
-        (Step::Top, "a.stage"),
-        (Step::Up(9), "a.stage"),
-        (Step::First, "a.title"),
-        (Step::Before, "a.title"),
+        (CursorStep::Down(2), "c.title"),
+        (CursorStep::After, "c.stage"),
+        (CursorStep::Last, "c.amount"),
+        (CursorStep::After, "c.amount"),
+        (CursorStep::Bottom, "e.amount"),
+        (CursorStep::Down(1), "e.amount"),
+        (CursorStep::Up(2), "c.amount"),
+        (CursorStep::Before, "c.stage"),
+        (CursorStep::Top, "a.stage"),
+        (CursorStep::Up(9), "a.stage"),
+        (CursorStep::First, "a.title"),
+        (CursorStep::Before, "a.title"),
     ] {
         sheet.go(step, false);
         assert_eq!(sheet.shown(), to, "{step:?}");
@@ -143,20 +143,20 @@ fn a_cell_is_selected_and_left() {
 fn cells_are_selected_from_the_cursor_on() {
     let mut sheet = Sheet::new();
     sheet.select(2, 1);
-    sheet.go(Step::Down(1), true);
+    sheet.go(CursorStep::Down(1), true);
     assert_eq!(sheet.shown(), "c.stage [c d] [stage]");
-    sheet.go(Step::After, true);
+    sheet.go(CursorStep::After, true);
     assert_eq!(sheet.shown(), "c.stage [c d] [stage amount]");
     // Back over the cursor to the other side.
-    sheet.go(Step::Up(1), true);
-    sheet.go(Step::Up(1), true);
+    sheet.go(CursorStep::Up(1), true);
+    sheet.go(CursorStep::Up(1), true);
     assert_eq!(sheet.shown(), "c.stage [b c] [stage amount]");
-    sheet.go(Step::First, true);
+    sheet.go(CursorStep::First, true);
     assert_eq!(sheet.shown(), "c.stage [b c] [title stage]");
     sheet.extend(4, 1);
     assert_eq!(sheet.shown(), "c.stage [c d e] [stage]");
     // A key without Shift goes on from the cursor.
-    sheet.go(Step::Up(1), false);
+    sheet.go(CursorStep::Up(1), false);
     assert_eq!(sheet.shown(), "b.stage");
 
     assert!(!sheet.act(|selection, _| selection.collapse()));
@@ -223,7 +223,7 @@ fn the_cursor_stays_with_its_record() {
     assert_eq!(sheet.shown(), "e.title");
     sheet.change(&[("a", None), ("d", None), ("e", None)]);
     assert_eq!(sheet.shown(), "nothing");
-    sheet.go(Step::Down(1), false);
+    sheet.go(CursorStep::Down(1), false);
     sheet.act(Selection::select_all);
     assert_eq!(sheet.shown(), "nothing");
 }
@@ -287,14 +287,14 @@ fn closing_a_group_moves_the_cursor_to_what_is_left() {
     assert_eq!(sheet.shown(), "e.title");
     sheet.outline.open_all();
     sheet.refresh();
-    sheet.go(Step::Down(1), false);
+    sheet.go(CursorStep::Down(1), false);
     assert_eq!(sheet.shown(), "b.title", "headings are no place for the cursor");
 }
 
 #[test]
 fn whatever_happens_the_selection_is_what_is_shown() {
     let mut random = Random::new(5);
-    let steps = [Step::Up(1), Step::Down(1), Step::Down(3), Step::Before, Step::After, Step::Top, Step::Bottom, Step::First, Step::Last];
+    let steps = [CursorStep::Up(1), CursorStep::Down(1), CursorStep::Down(3), CursorStep::Before, CursorStep::After, CursorStep::Top, CursorStep::Bottom, CursorStep::First, CursorStep::Last];
     for _ in 0..200 {
         let mut sheet = Sheet::new();
         for _ in 0..30 {
@@ -331,14 +331,14 @@ fn keys_mean_the_same_everywhere() {
     let go = |step, extend| Some(Command::Go { step, extend });
     let read = |key: Key<'static>| key.command(12, false);
     for (key, command) in [
-        (key("ArrowUp"), go(Step::Up(1), false)),
-        (Key { shift: true, ..key("ArrowDown") }, go(Step::Down(1), true)),
-        (Key { primary: true, ..key("ArrowDown") }, go(Step::Bottom, false)),
-        (Key { primary: true, shift: true, ..key("ArrowRight") }, go(Step::Last, true)),
-        (key("PageDown"), go(Step::Down(12), false)),
-        (key("PageUp"), go(Step::Up(12), false)),
-        (key("Home"), go(Step::First, false)),
-        (Key { primary: true, ..key("End") }, go(Step::Bottom, false)),
+        (key("ArrowUp"), go(CursorStep::Up(1), false)),
+        (Key { shift: true, ..key("ArrowDown") }, go(CursorStep::Down(1), true)),
+        (Key { primary: true, ..key("ArrowDown") }, go(CursorStep::Bottom, false)),
+        (Key { primary: true, shift: true, ..key("ArrowRight") }, go(CursorStep::Last, true)),
+        (key("PageDown"), go(CursorStep::Down(12), false)),
+        (key("PageUp"), go(CursorStep::Up(12), false)),
+        (key("Home"), go(CursorStep::First, false)),
+        (Key { primary: true, ..key("End") }, go(CursorStep::Bottom, false)),
         (key("Tab"), Some(Command::Next { back: false })),
         (Key { shift: true, ..key("Tab") }, Some(Command::Next { back: true })),
         (key("Enter"), Some(Command::Edit)),
@@ -385,17 +385,17 @@ fn keys_mean_the_same_everywhere() {
         assert_eq!(read(key), command, "{key:?}");
     }
     // Pages have at least one record.
-    assert_eq!(key("PageDown").command(0, false), go(Step::Down(1), false));
+    assert_eq!(key("PageDown").command(0, false), go(CursorStep::Down(1), false));
 }
 
 #[test]
 fn left_is_where_the_next_column_is_in_arabic() {
     let go = |step| Some(Command::Go { step, extend: false });
-    assert_eq!(key("ArrowLeft").command(1, false), go(Step::Before));
-    assert_eq!(key("ArrowLeft").command(1, true), go(Step::After));
-    assert_eq!(key("ArrowRight").command(1, true), go(Step::Before));
-    assert_eq!(Key { primary: true, ..key("ArrowLeft") }.command(1, true), go(Step::Last));
-    assert_eq!(key("Home").command(1, true), go(Step::First));
+    assert_eq!(key("ArrowLeft").command(1, false), go(CursorStep::Before));
+    assert_eq!(key("ArrowLeft").command(1, true), go(CursorStep::After));
+    assert_eq!(key("ArrowRight").command(1, true), go(CursorStep::Before));
+    assert_eq!(Key { primary: true, ..key("ArrowLeft") }.command(1, true), go(CursorStep::Last));
+    assert_eq!(key("Home").command(1, true), go(CursorStep::First));
     assert_eq!(Key { other: true, ..key("ArrowLeft") }.command(1, true), Some(Command::SetOpen(true)));
     assert_eq!(Key { other: true, shift: true, ..key("ArrowRight") }.command(1, true), Some(Command::Outdent));
 }

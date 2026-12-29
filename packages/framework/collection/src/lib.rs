@@ -52,5 +52,5 @@ pub use place::{Changes, Moved, Place, PlaceError};
 pub use rank::{rank_between, ranks_between};
 pub use read::{GroupRef, ViewRef};
 pub use schema::{ChoiceOption, Field, FieldType, Schema, SchemaError, Tint};
-pub use selection::{CellAt, Selection, Shown, Step};
+pub use selection::{CellAt, Selection, Shown, CursorStep};
 pub use view::{Aggregate, Group, GroupBy, Layout, Order, Sort, Total, View, ViewSpec};

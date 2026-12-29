@@ -11,26 +11,18 @@ impl ViewSpec {
     /// The fields people see, in order: those the view names, or all if it names none.
     ///
     /// Fields that are gone from the schema are left out, and so is the order people set by hand.
-    #[must_use]
-    pub fn shown_fields(&self, schema: &Schema) -> Vec<String> {
+    pub fn shown_fields<'a>(&'a self, schema: &'a Schema) -> impl Iterator<Item = &'a String> {
         let is_seen = |id: &String| schema.field(id).is_some_and(|field| field.kind != FieldType::Rank);
-        let named = |ids: &mut dyn Iterator<Item = &String>| {
-            let mut shown: Vec<String> = Vec::new();
-            for id in ids.filter(|id| is_seen(id)) {
-                if !shown.contains(id) {
-                    shown.push(id.clone());
-                }
-            }
-            shown
-        };
-        let shown = named(&mut self.fields.iter());
-        if shown.is_empty() { named(&mut schema.fields().iter().map(|field| &field.id)) } else { shown }
+        let all = if self.fields.iter().any(is_seen) { &[] } else { schema.fields() };
+        let is_first = |at: usize, id: &String| !self.fields[..at].contains(id);
+        let named = self.fields.iter().enumerate().filter(move |(at, id)| is_first(*at, id)).map(|(_, id)| id);
+        named.chain(all.iter().map(|field| &field.id)).filter(move |id| is_seen(id))
     }
 
     /// Hides a field, and says whether that is something new. The last one stays, because nobody could get the others
     /// back from a table without columns.
     pub fn hide(&mut self, schema: &Schema, field: &str) -> bool {
-        let mut shown = self.shown_fields(schema);
+        let mut shown: Vec<String> = self.shown_fields(schema).cloned().collect();
         let Some(at) = shown.iter().position(|id| id == field).filter(|_| shown.len() > 1) else {
             return false;
         };
@@ -43,14 +35,13 @@ impl ViewSpec {
     ///
     /// A field people see already is moved there. `to` is its place among the others.
     pub fn show(&mut self, schema: &Schema, field: &str, to: usize) -> bool {
-        let before = self.shown_fields(schema);
-        let mut shown: Vec<String> = before.iter().filter(|id| *id != field).cloned().collect();
-        shown.insert(to.min(shown.len()), field.to_owned());
-        let names = Self { fields: shown, ..Self::default() }.shown_fields(schema);
-        if names == before {
+        let mut fields: Vec<String> = self.shown_fields(schema).filter(|id| *id != field).cloned().collect();
+        fields.insert(to.min(fields.len()), field.to_owned());
+        let after = Self { fields, ..Self::default() };
+        if after.shown_fields(schema).eq(self.shown_fields(schema)) {
             return false;
         }
-        self.fields = names;
+        self.fields = after.shown_fields(schema).cloned().collect();
         true
     }
 

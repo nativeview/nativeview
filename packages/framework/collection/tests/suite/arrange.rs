@@ -20,11 +20,12 @@ fn seeing(fields: &[&str]) -> ViewSpec {
 #[test]
 fn a_view_shows_the_fields_it_names_or_all() {
     let schema = schema();
-    assert_eq!(seeing(&[]).shown_fields(&schema), ["title", "amount", "due"]);
-    assert_eq!(seeing(&["due", "title"]).shown_fields(&schema), ["due", "title"]);
+    let shown = |fields: &[&str]| seeing(fields).shown_fields(&schema).cloned().collect::<Vec<_>>();
+    assert_eq!(shown(&[]), ["title", "amount", "due"]);
+    assert_eq!(shown(&["due", "title"]), ["due", "title"]);
     // What is gone, what is there twice, and what people do not read.
-    assert_eq!(seeing(&["due", "gone", "place", "due", "title"]).shown_fields(&schema), ["due", "title"]);
-    assert_eq!(seeing(&["gone"]).shown_fields(&schema), ["title", "amount", "due"]);
+    assert_eq!(shown(&["due", "gone", "place", "due", "title"]), ["due", "title"]);
+    assert_eq!(shown(&["gone"]), ["title", "amount", "due"]);
 }
 
 #[test]

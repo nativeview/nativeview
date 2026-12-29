@@ -27,7 +27,7 @@ pub struct CellAt {
 
 /// A way to go in a table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
+pub enum CursorStep {
     /// So many records up.
     Up(usize),
     /// So many records down.
@@ -61,6 +61,7 @@ struct Selected {
     to: Spot,
 }
 
+/// A cell to remember.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Spot {
     at: CellAt,
@@ -68,7 +69,40 @@ struct Spot {
     field: String,
 }
 
-impl Shown<'_> {
+/// A cell that is there, read from where it is.
+#[derive(Clone, Copy)]
+struct Found<'a> {
+    at: CellAt,
+    record: &'a EntityId,
+    field: &'a str,
+}
+
+impl Spot {
+    fn found(&self) -> Found<'_> {
+        Found { at: self.at, record: &self.record, field: &self.field }
+    }
+
+    /// Remembers another cell, in the memory it has: people hold an arrow key down.
+    fn put(&mut self, found: Found<'_>) {
+        self.at = found.at;
+        self.record.0.clone_from(&found.record.0);
+        found.field.clone_into(&mut self.field);
+    }
+}
+
+impl From<Found<'_>> for Spot {
+    fn from(found: Found<'_>) -> Self {
+        Self { at: found.at, record: found.record.clone(), field: found.field.to_owned() }
+    }
+}
+
+impl Selected {
+    fn only(found: Found<'_>) -> Self {
+        Self { cursor: found.into(), from: found.into(), to: found.into() }
+    }
+}
+
+impl<'a> Shown<'a> {
     /// The cell, or the closest one there is. `None` if there are no cells.
     fn clamp(&self, at: CellAt) -> Option<CellAt> {
         Some(CellAt {
@@ -77,28 +111,24 @@ impl Shown<'_> {
         })
     }
 
-    fn spot(&self, at: CellAt) -> Option<Spot> {
+    fn find(&self, at: CellAt) -> Option<Found<'a>> {
         let at = self.clamp(at)?;
-        Some(Spot {
-            at,
-            record: self.outline.record(self.view, at.record)?.clone(),
-            field: self.fields[at.field].clone(),
-        })
+        Some(Found { at, record: self.outline.record(self.view, at.record)?, field: &self.fields[at.field] })
     }
 }
 
 impl CellAt {
-    fn go(self, step: Step) -> Self {
+    fn go(self, step: CursorStep) -> Self {
         let Self { record, field } = self;
         match step {
-            Step::Up(count) => Self { record: record.saturating_sub(count), field },
-            Step::Down(count) => Self { record: record.saturating_add(count), field },
-            Step::Before => Self { record, field: field.saturating_sub(1) },
-            Step::After => Self { record, field: field + 1 },
-            Step::Top => Self { record: 0, field },
-            Step::Bottom => Self { record: usize::MAX, field },
-            Step::First => Self { record, field: 0 },
-            Step::Last => Self { record, field: usize::MAX },
+            CursorStep::Up(count) => Self { record: record.saturating_sub(count), field },
+            CursorStep::Down(count) => Self { record: record.saturating_add(count), field },
+            CursorStep::Before => Self { record, field: field.saturating_sub(1) },
+            CursorStep::After => Self { record, field: field + 1 },
+            CursorStep::Top => Self { record: 0, field },
+            CursorStep::Bottom => Self { record: usize::MAX, field },
+            CursorStep::First => Self { record, field: 0 },
+            CursorStep::Last => Self { record, field: usize::MAX },
         }
     }
 }
@@ -162,19 +192,20 @@ impl Selection {
 
     /// Selects a cell, or the closest one there is.
     pub fn select(&mut self, shown: Shown<'_>, cell: CellAt) {
-        self.0 = shown.spot(cell).map(|spot| Selected {
-            cursor: spot.clone(),
-            from: spot.clone(),
-            to: spot,
-        });
+        match (&mut self.0, shown.find(cell)) {
+            (Some(Selected { cursor, from, to }), Some(found)) => {
+                [cursor, from, to].into_iter().for_each(|spot| spot.put(found));
+            }
+            (_, found) => self.0 = found.map(Selected::only),
+        }
     }
 
     /// Selects everything from the cursor to a cell, as a drag does, or a click with Shift.
     pub fn extend(&mut self, shown: Shown<'_>, cell: CellAt) {
-        match (&mut self.0, shown.spot(cell)) {
-            (Some(selected), Some(to)) => {
-                selected.from = selected.cursor.clone();
-                selected.to = to;
+        match (&mut self.0, shown.find(cell)) {
+            (Some(Selected { cursor, from, to }), Some(found)) => {
+                from.put(cursor.found());
+                to.put(found);
             }
             _ => self.select(shown, cell),
         }
@@ -183,18 +214,17 @@ impl Selection {
     /// Selects all cells. The cursor stays where it is.
     pub fn select_all(&mut self, shown: Shown<'_>) {
         let last = CellAt { record: usize::MAX, field: usize::MAX };
-        if let (Some(from), Some(to)) = (shown.spot(CellAt::default()), shown.spot(last)) {
-            let cursor = self.0.take().map_or_else(|| from.clone(), |selected| selected.cursor);
-            self.0 = Some(Selected { cursor, from, to });
+        if let (Some(from), Some(to)) = (shown.find(CellAt::default()), shown.find(last)) {
+            let cursor = self.0.take().map_or_else(|| from.into(), |selected| selected.cursor);
+            self.0 = Some(Selected { cursor, from: from.into(), to: to.into() });
         }
     }
 
     /// Selects only the cursor. Says whether more was selected.
     pub fn collapse(&mut self) -> bool {
         let was_range = self.is_range();
-        if let Some(selected) = &mut self.0 {
-            selected.from = selected.cursor.clone();
-            selected.to = selected.cursor.clone();
+        if let Some(Selected { cursor, from, to }) = &mut self.0 {
+            [from, to].into_iter().for_each(|spot| spot.put(cursor.found()));
         }
         was_range
     }
@@ -206,7 +236,7 @@ impl Selection {
 
     /// Goes to another cell, or with `extend`, selects everything on the way there too. Without a cursor, it goes to
     /// the first cell.
-    pub fn go(&mut self, shown: Shown<'_>, step: Step, extend: bool) {
+    pub fn go(&mut self, shown: Shown<'_>, step: CursorStep, extend: bool) {
         let Some(selected) = &self.0 else {
             return self.select(shown, CellAt::default());
         };
@@ -227,10 +257,10 @@ impl Selection {
         };
         if !self.is_range() {
             let step = match (down, back) {
-                (true, true) => Step::Up(1),
-                (true, false) => Step::Down(1),
-                (false, true) => Step::Before,
-                (false, false) => Step::After,
+                (true, true) => CursorStep::Up(1),
+                (true, false) => CursorStep::Down(1),
+                (false, true) => CursorStep::Before,
+                (false, false) => CursorStep::After,
             };
             self.select(shown, at.go(step));
             return self.cursor() != Some(at);
@@ -244,8 +274,8 @@ impl Selection {
         let place = if back { (place + len - 1) % len } else { (place + 1) % len };
         let (row, column) = if down { (place % rows, place / rows) } else { (place / columns, place % columns) };
         let cell = CellAt { record: first.record + row, field: first.field + column };
-        if let (Some(selected), Some(spot)) = (&mut self.0, shown.spot(cell)) {
-            selected.cursor = spot;
+        if let (Some(selected), Some(found)) = (&mut self.0, shown.find(cell)) {
+            selected.cursor.put(found);
         }
         true
     }
@@ -277,13 +307,13 @@ impl Selection {
             let is_found = record.is_some_and(|(_, is_shown)| is_shown) && field.is_some();
             let record = record.map_or(spot.at.record, |(at, _)| at);
             let at = CellAt { record, field: field.unwrap_or(spot.at.field) };
-            Some((shown.spot(at)?, is_found))
+            Some((shown.find(at)?, is_found))
         };
         let Some((cursor, _)) = find(&selected.cursor) else {
             return;
         };
         let corners = find(&selected.from).zip(find(&selected.to));
-        let same_shape = |from: &Spot, to: &Spot| {
+        let same_shape = |from: Found<'_>, to: Found<'_>| {
             let moved = |new: usize, old: usize| new as isize - old as isize;
             let (from, to) = (from.at, to.at);
             let (old_from, old_to) = (selected.from.at, selected.to.at);
@@ -291,8 +321,10 @@ impl Selection {
                 && moved(from.field, old_from.field) == moved(to.field, old_to.field)
         };
         self.0 = Some(match corners {
-            Some(((from, true), (to, true))) if same_shape(&from, &to) => Selected { cursor, from, to },
-            _ => Selected { from: cursor.clone(), to: cursor.clone(), cursor },
+            Some(((from, true), (to, true))) if same_shape(from, to) => {
+                Selected { cursor: cursor.into(), from: from.into(), to: to.into() }
+            }
+            _ => Selected::only(cursor),
         });
         // A cursor whose record is gone, or has left the others, is not between the corners.
         if self.cursor().is_some_and(|cursor| !self.contains(cursor)) {

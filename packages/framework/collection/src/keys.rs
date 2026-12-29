@@ -1,6 +1,6 @@
 //! What keys and clicks mean in a table: [`Command`] and [`EditOn`].
 
-use crate::selection::Step;
+use crate::selection::CursorStep;
 
 /// A key that is pressed, with the keys held meanwhile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -21,7 +21,7 @@ pub enum Command<'a> {
     /// Go to another cell, or select everything on the way there too.
     Go {
         /// Where to.
-        step: Step,
+        step: CursorStep,
         /// Whether to select what is on the way.
         extend: bool,
     },
@@ -85,22 +85,22 @@ impl<'a> Key<'a> {
         }
         let go = |step| Some(Command::Go { step, extend: self.shift });
         let sideways = |to_left: bool| match (to_left != is_rtl, self.primary) {
-            (true, false) => go(Step::Before),
-            (false, false) => go(Step::After),
-            (true, true) => go(Step::First),
-            (false, true) => go(Step::Last),
+            (true, false) => go(CursorStep::Before),
+            (false, false) => go(CursorStep::After),
+            (true, true) => go(CursorStep::First),
+            (false, true) => go(CursorStep::Last),
         };
         match (self.name, self.primary, self.shift) {
-            ("ArrowUp", false, _) => go(Step::Up(1)),
-            ("ArrowDown", false, _) => go(Step::Down(1)),
-            ("ArrowUp" | "Home", true, _) => go(Step::Top),
-            ("ArrowDown" | "End", true, _) => go(Step::Bottom),
+            ("ArrowUp", false, _) => go(CursorStep::Up(1)),
+            ("ArrowDown", false, _) => go(CursorStep::Down(1)),
+            ("ArrowUp" | "Home", true, _) => go(CursorStep::Top),
+            ("ArrowDown" | "End", true, _) => go(CursorStep::Bottom),
             ("ArrowLeft", ..) => sideways(true),
             ("ArrowRight", ..) => sideways(false),
-            ("PageUp", false, _) => go(Step::Up(page.max(1))),
-            ("PageDown", false, _) => go(Step::Down(page.max(1))),
-            ("Home", false, _) => go(Step::First),
-            ("End", false, _) => go(Step::Last),
+            ("PageUp", false, _) => go(CursorStep::Up(page.max(1))),
+            ("PageDown", false, _) => go(CursorStep::Down(page.max(1))),
+            ("Home", false, _) => go(CursorStep::First),
+            ("End", false, _) => go(CursorStep::Last),
             ("Tab", false, back) => Some(Command::Next { back }),
             ("Enter" | "F2", false, false) => Some(Command::Edit),
             ("Escape", false, false) => Some(Command::Collapse),

@@ -239,16 +239,7 @@ impl Collection {
 
     /// Puts the same value into some cells.
     pub fn set(&self, cells: Cells<'_>, value: &EntityValue, records: &impl Records) -> Edit {
-        let mut edits = Edits::new(self, records);
-        for record in cells.records {
-            for id in cells.fields {
-                match edits.field(id) {
-                    Some(field) => edits.set(record, field, Some(value.clone())),
-                    None => edits.edit.refused += 1,
-                }
-            }
-        }
-        edits.done()
+        self.fill(cells, records, |_| value.clone())
     }
 
     /// What the numbers in some cells add up to. Dates are none.
@@ -271,11 +262,15 @@ impl Collection {
 
     /// Takes the values out of some cells.
     pub fn clear(&self, cells: Cells<'_>, records: &impl Records) -> Edit {
+        self.fill(cells, records, |field| field.kind.empty())
+    }
+
+    fn fill(&self, cells: Cells<'_>, records: &impl Records, value: impl Fn(&Field) -> EntityValue) -> Edit {
         let mut edits = Edits::new(self, records);
         for record in cells.records {
             for id in cells.fields {
                 match edits.field(id) {
-                    Some(field) => edits.set(record, field, Some(field.kind.empty())),
+                    Some(field) => edits.set(record, field, Some(value(field))),
                     None => edits.edit.refused += 1,
                 }
             }
