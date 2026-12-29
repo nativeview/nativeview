@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave Q11 — Workspace Rust Universal Factorization (38 Files, 20 Near-Dup Rows Pruned) & Zero-Copy Snapshot / RFC 2083 PNG Hardening
+
+- **Core, backend, module & tooling roots (`packages/core/codec`, `backends/{skia-desktop,web-runtime}`, `framework/web-delivery`, `modules/{audio,filesystem,sensors,text-input/web,widgets/chrono-archive}`, `tools/{devtools,rustc-codegen-js}`)**: unified JPEG YCbCr/DCT helpers, `skia-desktop` headless runner and zero-clone `with_screenshot_pixels` Frame-0 snapshot capture, `web-runtime` `drain.rs` and `mount_direct_reactive_app`, `audio` PCM waveform chunk reads, `filesystem`/`sensors`/`text-input/web`/`devtools`/`rustc-codegen-js` near-duplicates, and single-source borrowed `encode_png_rgba` + RFC 2083 `checked_png_rgba_len` (`i32::try_from(raw_len)` bounds shared by `codec` and `chrono-archive`).
+- **Examples & module showcases (`examples/{demos,kitchen-sink,studio-workspace}`, `packages/modules/*/example/`)**: delegated repeated web mount shims, native showcase `main.rs` runners, `video`/`webview` action builders, and `studio-workspace` direct-host dispatch to shared roots (`mount_direct_reactive_app`, `run_native_showcase`, shared `actions` helpers), eliminating **20** rows from `NEAR_DUP_RUST_ALLOWLIST` (`51 -> 31`) and **7/7** unbaselined Type-3 near-duplicate pairs (`344/344` + `92/92` + `251/251` + `6/6` tests green, 0 clippy warnings, `wasm32`, 3-pass `# READY`).
+
+---
+
 ## Wave 10B — Motion Visit-Count Decay, Size/Distance Adaptive Durations, Physics Spring Retiming & 4-Pair Dedup
 
 - **Visit-count decay (`packages/modules/motion/src/adaptive/{visit,store,context}.rs`, `presence/{state,view}.rs`)**: added configurable `VisitDecayPolicy` full-visit/drop thresholds (reduced-motion instant snap, saturated counters, natural spring settle fallback for `duration_ms == 0`), zero-dependency `VisitCounterStore`/`MemoryVisitStore`/closure adapter with `nv.motion.visits.` keys, liveness- and re-entrancy-safe `VisitDecayContext`/`provide_visit_decay`/`use_visit_decay`, and `Presence::{visit_decay,visit_decay_by}` preserving explicit instant `has_enter` entries.
