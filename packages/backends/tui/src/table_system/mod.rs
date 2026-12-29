@@ -5,7 +5,9 @@
 //! implement [`TuiTableSystem`] and register onto [`TuiTableRegistry`] (backed by
 //! [`nativeview_compositor::RetainedTableRegistry`]).
 
+mod cache;
 mod control;
+mod draw;
 mod edit;
 mod painter;
 #[cfg(test)]
@@ -68,6 +70,7 @@ pub use nativeview_tables::tables::is_node_rtl;
 /// Paint phase within a node's local op sequence where a [`TuiTableSystem`] draws.
 pub use nativeview_compositor::PluginPaintPhase as TuiPaintPhase;
 
+pub use self::cache::{TuiRasterCache, TuiRasterCacheState};
 pub use self::control::{
     paint_dropdown_trigger_chrome, paint_trigger_label, DropdownTriggerStyle, TriggerTextSlot,
 };

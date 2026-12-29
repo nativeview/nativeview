@@ -81,7 +81,7 @@ use std::sync::Arc;
 use nativeview_abi::{ColorRgba, ColorScheme, NodeId};
 use nativeview_compositor::{
     next_plugin_epoch, replay_scene_into, CompositorFrameHook, CompositorFrameHookList,
-    CompositorScene, RetainedTableRegistry, SceneDirtyKind, SceneSyncEnv,
+    CompositorScene, SceneDirtyKind,
 };
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{
@@ -317,27 +317,6 @@ impl<L: StoreLayoutEngine> SvgBackend<L> {
     /// [`CompositorFrameHook`] transform or rect overrides.
     pub fn visual_rect_of(&self, store: &NodeStore, node_id: NodeId) -> Option<LayoutRect> {
         self.frame_hooks.visual_rect(&self.layout_scene, store, node_id)
-    }
-
-    #[inline]
-    pub(crate) fn with_compositor<R>(
-        &mut self,
-        store: &NodeStore,
-        f: impl FnOnce(
-            &mut CompositorScene,
-            &SceneSyncEnv<'_, L, CompositorFrameHookList, RetainedTableRegistry<Arc<dyn SvgTableSystem>>>,
-        ) -> R,
-    ) -> R {
-        let env = SceneSyncEnv {
-            store,
-            layout_scene: &self.layout_scene,
-            focused_node: None,
-            frame_hooks: &self.frame_hooks,
-            plugins: &*self.table_registry,
-            plugin_epochs: &self.plugin_epochs,
-            base_plugin_epoch: self.base_plugin_epoch,
-        };
-        f(&mut self.compositor, &env)
     }
 
     /// Exports the committed scene into `out` using `options`, reusing internal buffers so warm

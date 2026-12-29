@@ -5,6 +5,7 @@
 //! deltas downgraded to [`ColorDepth`], OSC 8 URI state transitions, DEC mode 2026 synchronized
 //! output framing, and hardware cursor positioning (`DECSCUSR` blink + `OSC 12` / `OSC 112` color).
 
+mod backend;
 pub mod chrome;
 pub mod cursor;
 pub mod inline;
@@ -21,12 +22,10 @@ mod inline_tests;
 mod tests;
 
 use nativeview_abi::ColorRgba;
-use nativeview_layout::StoreLayoutEngine;
 
 use crate::cell::{CellAttrs, CellBuffer};
 use crate::color::{ColorDepth, TermColor};
 use crate::raster::PixelPresenter;
-use crate::TuiBackend;
 
 pub use chrome::{
     Osc94Indicator, ProgramResume, ProgramStatus, ProgramStatusKind, ProgramStatusState,
@@ -543,19 +542,5 @@ impl AnsiFlusher {
         }
 
         dirty_count
-    }
-}
-
-impl<L: StoreLayoutEngine> TuiBackend<L> {
-    /// Returns the last painted caret color (`OSC 12`), if any.
-    #[inline]
-    pub const fn last_caret_color(&self) -> Option<ColorRgba> {
-        self.last_caret_color
-    }
-
-    /// Configures Background Color Erase (`bce`) support on this backend's [`AnsiFlusher`].
-    #[inline]
-    pub fn set_bce_supported(&mut self, supported: bool) {
-        self.flusher.set_bce_supported(supported);
     }
 }

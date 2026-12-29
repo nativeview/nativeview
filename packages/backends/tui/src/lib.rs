@@ -84,8 +84,8 @@ use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, ColorScheme, NodeId};
 use nativeview_compositor::{
-    next_plugin_epoch, replay_scene_into, CompositorFrameHook, CompositorFrameHookList,
-    CompositorScene, SceneDirtyKind, SceneSyncEnv,
+    next_plugin_epoch, CompositorFrameHook, CompositorFrameHookList, CompositorScene,
+    SceneDirtyKind, SceneSyncEnv,
 };
 use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, LeafMeasureHook, StoreLayoutEngine, TaffyStoreLayout};
@@ -129,8 +129,8 @@ pub use raster::{
 pub use table_system::{
     block_on, default_control_watched_slots, interactive_watched_slots, is_node_rtl,
     node_content_rect, paint_dropdown_trigger_chrome, paint_trigger_label, DropdownTriggerStyle,
-    TriggerTextSlot, TuiMaskedSystemsIter, TuiPaintPhase, TuiPainter, TuiTableRegistry,
-    TuiTableSystem, TuiTableSystemsIter,
+    TriggerTextSlot, TuiMaskedSystemsIter, TuiPaintPhase, TuiPainter, TuiRasterCache,
+    TuiRasterCacheState, TuiTableRegistry, TuiTableSystem, TuiTableSystemsIter,
 };
 pub use text::{
     for_each_cell_line, grapheme_width, measure_cell_metrics, measure_single_line_cols,
@@ -158,7 +158,7 @@ pub struct TuiBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) presenter: PixelPresenter,
     pub(crate) metrics: CellMetrics,
     pub(crate) has_explicit_cell_pixels: bool,
-    mode_2027: bool,
+    pub(crate) mode_2027: bool,
     pub(crate) cols: u16,
     pub(crate) rows: u16,
     pub(crate) term_rows: u16,
@@ -518,129 +518,5 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     #[inline]
     pub const fn last_caret(&self) -> Option<(u16, u16)> {
         self.last_caret
-    }
-
-    /// Computes the desired [`HardwareCursor`] for the current frame from the last painted text
-    /// caret (`FillSnappedRect`), returning `None` when no caret is active so non-text focus rings
-    /// stay unobstructed.
-    pub fn hardware_cursor(&self) -> Option<HardwareCursor> {
-        if let Some((col, row)) = self.last_caret {
-            return Some(HardwareCursor {
-                col: col.min(self.cols.saturating_sub(1)),
-                row: row.min(self.rows.saturating_sub(1)),
-                visible: true,
-                shape: CursorShape::Bar,
-                blink: false,
-                color: self.last_caret_color,
-            });
-        }
-        None
-    }
-
-    /// Replays the retained [`CompositorScene`] into `buffer.curr` without plugin dispatch.
-    pub fn paint(&mut self) {
-        self.buffer.curr_mut().clear();
-        let mut sink = CellReplaySink::new(self.buffer.curr_mut(), self.metrics, self.mode_2027);
-        replay_scene_into(&self.compositor, &mut sink);
-        self.last_caret = sink.last_caret();
-        self.last_caret_color = sink.last_caret_color();
-        self.curr_painted = true;
-    }
-
-    /// Replays the retained [`CompositorScene`] into `buffer.curr` with [`TuiTableSystem`] plugin
-    /// dispatch over `store` (zero heap allocations once warm).
-    pub fn paint_with_store(&mut self, store: &NodeStore) {
-        self.buffer.curr_mut().clear();
-        self.presenter.begin_frame();
-        let mut sink = CellReplaySink::with_plugins_and_presenter(
-            self.buffer.curr_mut(),
-            self.metrics,
-            self.mode_2027,
-            store,
-            &self.table_registry,
-            self.focused_node,
-            self.layout_scene.interaction_tracker(),
-            Some(&mut self.presenter),
-        );
-        replay_scene_into(&self.compositor, &mut sink);
-        self.last_caret = sink.last_caret();
-        self.last_caret_color = sink.last_caret_color();
-        self.curr_painted = true;
-    }
-
-    /// Paints into `buffer.curr` via [`Self::paint_with_store`] only when `buffer.curr` has not
-    /// already been painted since the last [`Self::flush`], avoiding double painting per frame.
-    #[inline]
-    pub fn ensure_painted_with_store(&mut self, store: &NodeStore) {
-        if !self.curr_painted {
-            self.paint_with_store(store);
-        }
-    }
-
-    /// Flushes the cell diff and optional hardware cursor into `out`, then swaps and clears the
-    /// double buffer in place (zero heap allocations once warm).
-    pub fn flush(&mut self, cursor: Option<HardwareCursor>, out: &mut Vec<u8>) -> usize {
-        let dirty = self
-            .flusher
-            .flush_with_rasters(&mut self.buffer, cursor, Some(&mut self.presenter), out);
-        self.buffer.finish_frame();
-        self.curr_painted = false;
-        dirty
-    }
-
-    /// Flushes the cell diff into `out` while retaining `self.grid()` readable for inspection.
-    pub fn flush_retaining_grid(
-        &mut self,
-        cursor: Option<HardwareCursor>,
-        out: &mut Vec<u8>,
-    ) -> usize {
-        let dirty = self
-            .flusher
-            .flush_with_rasters(&mut self.buffer, cursor, Some(&mut self.presenter), out);
-        self.buffer.commit_present();
-        dirty
-    }
-
-    /// Renders the currently painted cell grid as plain UTF-8 text (for `--screenshot` and text
-    /// goldens).
-    pub fn snapshot_text(&self) -> String {
-        self.buffer.curr().to_plain_text()
-    }
-
-    /// Renders the currently painted cell grid as a self-contained truecolor SVG snapshot.
-    pub fn snapshot_svg(&self) -> String {
-        self.buffer.curr().to_svg(self.media_env().dark_mode)
-    }
-
-    /// Hit-tests terminal cell `(col, row)` at its logical-point center.
-    pub fn hit_test_cell(&self, store: &NodeStore, col: u16, row: u16) -> Option<NodeId> {
-        let (x, y) = self.metrics.cell_center_points(col, row);
-        self.layout_scene.hit_test(store, x, y)
-    }
-
-    /// Scrolls `scroll_id` by `(dx, dy)` logical points, reconciles open top-layer overlays,
-    /// syncs the compositor scroll offset, and repaints the cell grid when the offset moved.
-    pub fn scroll_by(&mut self, store: &NodeStore, scroll_id: NodeId, dx: f32, dy: f32) -> bool {
-        let (clamped_x, clamped_y, changed) =
-            self.layout_scene.apply_scroll_delta(store, scroll_id, dx, dy);
-        if !changed {
-            return false;
-        }
-        if !self.layout_scene.open_overlays().is_empty() {
-            let hooks = &self.frame_hooks;
-            self.layout_scene
-                .reconcile_overlays_with_transform(store, |id, base| {
-                    hooks.resolve_transform(id, base)
-                });
-        }
-        self.with_compositor(store, |compositor, env| {
-            let _ = compositor.update_scroll(env, scroll_id, clamped_x, clamped_y);
-        });
-        if self.auto_paint {
-            self.paint_with_store(store);
-        } else {
-            self.curr_painted = false;
-        }
-        true
     }
 }

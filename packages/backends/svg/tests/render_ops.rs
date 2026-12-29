@@ -29,8 +29,9 @@ fn assert_svg_valid_and_github_safe(svg: &str) {
     assert!(!svg.contains("https://"), "SVG must have zero external URLs");
     assert!(!svg.contains("<text"), "SVG must emit vector paths, never <text> elements");
     // Validate XML + SVG structure via `usvg`.
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default())
-        .unwrap_or_else(|e| panic!("usvg failed to parse SVG: {e}\n{svg}"));
+    let parsed = usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default());
+    assert!(parsed.is_ok(), "usvg failed to parse SVG: {:?}\n{svg}", parsed.err());
+    let tree = parsed.expect("usvg parsed SVG");
     assert!(tree.size().width() > 0.0 && tree.size().height() > 0.0);
 }
 
@@ -55,12 +56,14 @@ fn check_svg_golden(name: &str, actual: &str) {
         );
         return;
     }
-    let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
-        panic!(
-            "missing golden {} ({e}); run with NV_UPDATE_GOLDENS=1 to bless",
-            path.display()
-        )
-    });
+    let read = std::fs::read_to_string(&path);
+    assert!(
+        read.is_ok(),
+        "missing golden {} ({:?}); run with NV_UPDATE_GOLDENS=1 to bless",
+        path.display(),
+        read.err()
+    );
+    let expected = read.expect("golden file readable");
     assert_eq!(actual, expected, "golden mismatch for {name}.svg");
 }
 

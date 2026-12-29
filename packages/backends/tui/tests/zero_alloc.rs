@@ -634,3 +634,49 @@ fn steady_state_terminal_chrome_flush_is_zero_alloc() {
         "steady-state TerminalChrome + OSC 0/9;4/7501/7577 emission must allocate 0 times: {allocs:?}"
     );
 }
+
+#[test]
+fn ascii_integer_formatting_edge_values_are_exact_and_zero_alloc() {
+    use nativeview_backend_tui::flush::chrome::{
+        write_osc7577_clear, write_osc94_indicator,
+    };
+    use nativeview_backend_tui::Osc94Indicator;
+
+    let mut out = Vec::with_capacity(4096);
+    let (_, allocs) = measure_allocs(|| {
+        for pct in [0u8, 1, 9, 10, 99, 100] {
+            out.clear();
+            write_osc94_indicator(&mut out, Some(Osc94Indicator::Normal(pct)));
+            let expected = match pct {
+                0 => b"\x1b]9;4;1;0\x1b\\".as_slice(),
+                1 => b"\x1b]9;4;1;1\x1b\\",
+                9 => b"\x1b]9;4;1;9\x1b\\",
+                10 => b"\x1b]9;4;1;10\x1b\\",
+                99 => b"\x1b]9;4;1;99\x1b\\",
+                _ => b"\x1b]9;4;1;100\x1b\\",
+            };
+            assert_eq!(out.as_slice(), expected);
+        }
+
+        for &(pid, ts, prefix) in &[
+            (1u32, 1u64, b"\x1b]7577;pid=1:time=1:clear=1:mac=".as_slice()),
+            (9, 10, b"\x1b]7577;pid=9:time=10:clear=1:mac="),
+            (65_535, 999_999, b"\x1b]7577;pid=65535:time=999999:clear=1:mac="),
+            (
+                u32::MAX,
+                u64::MAX,
+                b"\x1b]7577;pid=4294967295:time=18446744073709551615:clear=1:mac=",
+            ),
+        ] {
+            out.clear();
+            assert!(write_osc7577_clear(&mut out, "tok", pid, ts));
+            assert!(out.starts_with(prefix));
+            assert_eq!(out.last(), Some(&0x07));
+        }
+        black_box(out.len())
+    });
+    assert_eq!(
+        allocs.allocs, 0,
+        "OSC 9;4 and OSC 7577 integer ASCII formatting must allocate 0 times: {allocs:?}"
+    );
+}

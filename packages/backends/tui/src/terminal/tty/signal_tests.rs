@@ -237,6 +237,8 @@ fn suspend_process_via_sigtstp_unblocks_sigmask_stops_and_restores_action_and_ma
         let _ = child.kill();
         let _ = child.wait();
         panic!("suspend mask child timed out after {stops} stops");
+    } else {
+        let _ = child.wait();
     }
     assert_eq!(stops, 2, "expected child to stop twice (handler + SIG_DFL)");
 }

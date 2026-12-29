@@ -121,13 +121,6 @@ impl DefRegistry {
         &self.id_prefix
     }
 
-    /// Returns `true` when no `<defs>` markup has been emitted.
-    #[cfg(test)]
-    #[inline]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.buf.is_empty()
-    }
-
     /// Borrowed inner `<defs>` XML markup (without outer `<defs>` / `</defs>` tags).
     #[inline]
     pub(crate) fn as_str(&self) -> &str {

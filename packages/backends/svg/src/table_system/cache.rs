@@ -3,9 +3,11 @@ use nativeview_store::lru::SlabLru;
 use std::hash::Hash;
 use std::sync::{Arc, Mutex};
 
+type CachedFragment<M> = Option<Arc<(String, M)>>;
+
 /// Caches encoded content and its optional placement metadata across exports.
 /// The key must include every input to the fragment. Never cache scoped IDs.
-pub struct FragmentCache<K, M = ()>(Mutex<SlabLru<K, Option<Arc<(String, M)>>>>);
+pub struct FragmentCache<K, M = ()>(Mutex<SlabLru<K, CachedFragment<M>>>);
 
 impl<K: Eq + Hash + Clone, M> Default for FragmentCache<K, M> {
     fn default() -> Self {

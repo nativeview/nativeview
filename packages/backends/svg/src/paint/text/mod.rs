@@ -1,178 +1,28 @@
 //! Vector glyph-outline text and rich paragraph emission over `nativeview-text`.
-//!
-//! Every rendered glyph is interned once per unique `(font_id, glyph_id, font_weight, variations)`
-//! as `<path id="pN" d="..."/>` in `<defs>` and instanced via `<use href="#pN" x="..." y="..."/>`
-//! inside color/scale-grouped `<g transform="translate(rx ry) scale(s -s)">` wrappers. Exported
-//! documents contain zero `<text>` elements and never depend on viewer-installed fonts.
+
+mod cache;
+mod decor;
+
+pub(crate) use cache::TextShapingCache;
 
 use nativeview_abi::{ColorRgba, NvFontSetting};
 use nativeview_compositor::SceneParagraph;
 use nativeview_engine::LayoutRect;
-use nativeview_hash::xxh64;
 use nativeview_tables::tables::{CornerCurve, TextAlign};
 use nativeview_text::{
-    canonical_f32, effective_paragraph_align, for_each_bitmap_cell_in_glyph,
-    for_each_bitmap_glyph_pass, sanitize_font_size, sanitize_font_weight, wrap_width_from_rect,
-    CosmicTextEngine, OutlineCommand, ShapedParagraph, ShapedRuns, TextLayoutParams,
+    effective_paragraph_align, for_each_bitmap_cell_in_glyph, for_each_bitmap_glyph_pass,
+    sanitize_font_size, sanitize_font_weight, CosmicTextEngine, OutlineCommand, ShapedParagraph,
+    ShapedRuns,
 };
-use rustc_hash::FxHashMap;
 
 use super::defs::{DefKind, DefRegistry};
 use super::primitives::paint_border_rrect;
-use super::text_decor::{emit_decor_stroke, emit_offset_rect};
 use super::writer::{
     write_fill_attrs, write_font_coord, write_num, write_rrect_element_open, write_scale,
 };
+use decor::{emit_decor_stroke, emit_offset_rect};
 
-const MAX_SHAPED_CACHE_ENTRIES: usize = 512;
 const FOCUS_RING_COLOR: ColorRgba = ColorRgba::rgba(59, 130, 246, 220);
-
-struct CachedPlainRuns {
-    text: String,
-    font_size_bits: u32,
-    font_weight: u16,
-    text_align: TextAlign,
-    width_bits: u32,
-    runs: ShapedRuns,
-}
-
-struct CachedParagraphRuns {
-    paint_hash: u64,
-    width_bits: u32,
-    shaped: ShapedParagraph,
-}
-
-/// Reusable shaped-text cache retained across warm exports on [`super::SvgDocumentBuffers`] so
-/// repeated exports of unchanged scenes perform zero HarfBuzz reshapes and zero heap allocations.
-#[derive(Default)]
-pub(crate) struct TextShapingCache {
-    font_epoch: u64,
-    plain: FxHashMap<u64, CachedPlainRuns>,
-    paragraphs: FxHashMap<u64, CachedParagraphRuns>,
-}
-
-impl TextShapingCache {
-    /// Drops all cached shaped runs (used when switching [`CosmicTextEngine`] instances).
-    pub(crate) fn clear(&mut self) {
-        self.font_epoch = 0;
-        self.plain.clear();
-        self.paragraphs.clear();
-    }
-
-    #[inline]
-    fn sync_epoch(&mut self, epoch: u64) {
-        if self.font_epoch != epoch {
-            self.font_epoch = epoch;
-            self.plain.clear();
-            self.paragraphs.clear();
-        }
-    }
-
-    fn get_or_shape_plain(
-        &mut self,
-        engine: &CosmicTextEngine,
-        text: &str,
-        font_size: f32,
-        font_weight: u16,
-        text_align: TextAlign,
-        box_width: f32,
-    ) -> &ShapedRuns {
-        self.sync_epoch(engine.font_epoch());
-        let wrap_width = wrap_width_from_rect(box_width);
-        let params = TextLayoutParams::new(font_size, font_weight, text_align, wrap_width, box_width);
-        let width_bits = canonical_f32((box_width * 4.0).round() * 0.25).to_bits();
-        let fs_bits = params.font_size_bits();
-        let key = plain_cache_key(text, fs_bits, params.font_weight, params.text_align, width_bits);
-
-        let hit = self.plain.get(&key).is_some_and(|e| {
-            e.font_size_bits == fs_bits
-                && e.font_weight == params.font_weight
-                && e.text_align == params.text_align
-                && e.width_bits == width_bits
-                && e.text == text
-        });
-        if !hit {
-            if self.plain.len() >= MAX_SHAPED_CACHE_ENTRIES && !self.plain.contains_key(&key) {
-                self.plain.clear();
-            }
-            let mut runs = ShapedRuns::default();
-            let _ = engine.shape_runs_params(text, params, &mut runs);
-            self.plain.insert(
-                key,
-                CachedPlainRuns {
-                    text: text.to_owned(),
-                    font_size_bits: fs_bits,
-                    font_weight: params.font_weight,
-                    text_align: params.text_align,
-                    width_bits,
-                    runs,
-                },
-            );
-        }
-        &self.plain[&key].runs
-    }
-
-    fn get_or_shape_paragraph(
-        &mut self,
-        engine: &CosmicTextEngine,
-        para: &SceneParagraph,
-        box_width: f32,
-    ) -> Option<&ShapedParagraph> {
-        self.sync_epoch(engine.font_epoch());
-        let width_bits = canonical_f32((box_width * 4.0).round() * 0.25).to_bits();
-        let key = paragraph_cache_key(para.paint_hash, width_bits);
-
-        let hit = self
-            .paragraphs
-            .get(&key)
-            .is_some_and(|e| e.paint_hash == para.paint_hash && e.width_bits == width_bits);
-        if !hit {
-            if self.paragraphs.len() >= MAX_SHAPED_CACHE_ENTRIES
-                && !self.paragraphs.contains_key(&key)
-            {
-                self.paragraphs.clear();
-            }
-            let mut shaped = ShapedParagraph::default();
-            if !engine.shape_paragraph(para, box_width, &mut shaped) {
-                return None;
-            }
-            self.paragraphs.insert(
-                key,
-                CachedParagraphRuns {
-                    paint_hash: para.paint_hash,
-                    width_bits,
-                    shaped,
-                },
-            );
-        }
-        self.paragraphs.get(&key).map(|e| &e.shaped)
-    }
-}
-
-#[inline]
-fn plain_cache_key(
-    text: &str,
-    font_size_bits: u32,
-    font_weight: u16,
-    text_align: TextAlign,
-    width_bits: u32,
-) -> u64 {
-    let mut meta = [0u8; 11];
-    meta[0..4].copy_from_slice(&font_size_bits.to_le_bytes());
-    meta[4..8].copy_from_slice(&width_bits.to_le_bytes());
-    meta[8..10].copy_from_slice(&font_weight.to_le_bytes());
-    meta[10] = text_align as u8;
-    let seed = xxh64(&meta, 0x5458_544B);
-    xxh64(text.as_bytes(), seed)
-}
-
-#[inline]
-fn paragraph_cache_key(paint_hash: u64, width_bits: u32) -> u64 {
-    let mut buf = [0u8; 12];
-    buf[0..8].copy_from_slice(&paint_hash.to_le_bytes());
-    buf[8..12].copy_from_slice(&width_bits.to_le_bytes());
-    xxh64(&buf, 0x5041_524B)
-}
 
 /// Emits a plain single-run string at `rect` as deduplicated vector glyph outlines.
 #[allow(clippy::too_many_arguments)]
@@ -191,14 +41,10 @@ pub(crate) fn paint_plain_text(
     if text.is_empty() || !rect.is_finite_non_empty() || color.a == 0 {
         return;
     }
-    let Some(engine) = engine else {
+    let Some(engine) = engine.filter(|e| e.has_system_fonts()) else {
         paint_bitmap_fallback(defs, body, rect, text, font_size, font_weight, text_align, color);
         return;
     };
-    if !engine.has_system_fonts() {
-        paint_bitmap_fallback(defs, body, rect, text, font_size, font_weight, text_align, color);
-        return;
-    }
     let weight = sanitize_font_weight(font_weight);
     let runs = cache.get_or_shape_plain(engine, text, font_size, weight, text_align, rect.width);
     if runs.glyphs.is_empty() {
@@ -265,14 +111,10 @@ pub(crate) fn paint_paragraph(
     if para.text.is_empty() || para.runs.is_empty() || !rect.is_finite_non_empty() {
         return;
     }
-    let Some(engine) = engine else {
+    let Some(engine) = engine.filter(|e| e.has_system_fonts()) else {
         paint_paragraph_bitmap_fallback(defs, body, rect, para);
         return;
     };
-    if !engine.has_system_fonts() {
-        paint_paragraph_bitmap_fallback(defs, body, rect, para);
-        return;
-    }
     let Some(shaped) = cache.get_or_shape_paragraph(engine, para, rect.width) else {
         paint_paragraph_bitmap_fallback(defs, body, rect, para);
         return;
@@ -347,12 +189,7 @@ pub(crate) fn paint_paragraph(
     }
 
     for &r in &shaped.focus_rects {
-        let dst = LayoutRect {
-            x: rect.x + r.x,
-            y: rect.y + r.y,
-            width: r.width,
-            height: r.height,
-        };
+        let dst = LayoutRect { x: rect.x + r.x, y: rect.y + r.y, width: r.width, height: r.height };
         paint_border_rrect(body, dst, 2.0, 1.5, FOCUS_RING_COLOR, CornerCurve::Circular);
     }
 
@@ -406,12 +243,10 @@ fn paragraph_needs_clip(rect: LayoutRect, para: &SceneParagraph, shaped: &Shaped
             return true;
         }
     }
-    for g in &shaped.glyphs {
-        if glyph_may_overflow_rect(rect, g.x, g.y, g.font_size) {
-            return true;
-        }
-    }
-    false
+    shaped
+        .glyphs
+        .iter()
+        .any(|g| glyph_may_overflow_rect(rect, g.x, g.y, g.font_size))
 }
 
 fn open_rect_clip(defs: &mut DefRegistry, body: &mut String, rect: LayoutRect) {
@@ -477,14 +312,7 @@ fn write_outline_commands(out: &mut String, commands: &[OutlineCommand]) {
                 out.push(' ');
                 write_font_coord(out, y);
             }
-            OutlineCommand::CurveTo {
-                cx0,
-                cy0,
-                cx1,
-                cy1,
-                x,
-                y,
-            } => {
+            OutlineCommand::CurveTo { cx0, cy0, cx1, cy1, x, y } => {
                 out.push('C');
                 write_font_coord(out, cx0);
                 out.push(' ');
@@ -498,9 +326,7 @@ fn write_outline_commands(out: &mut String, commands: &[OutlineCommand]) {
                 out.push(' ');
                 write_font_coord(out, y);
             }
-            OutlineCommand::Close => {
-                out.push('Z');
-            }
+            OutlineCommand::Close => out.push('Z'),
         }
     }
 }

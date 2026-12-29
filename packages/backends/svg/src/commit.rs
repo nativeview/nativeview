@@ -2,7 +2,7 @@
 
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId};
 use nativeview_compositor::{
-    next_plugin_epoch, FrameCommitHooks, SceneDirtyKind, SyncCommitParams,
+    next_plugin_epoch, FrameCommitHooks, SceneDirtyKind, SceneSyncEnv, SyncCommitParams,
 };
 use nativeview_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
 use nativeview_layout::StoreLayoutEngine;
@@ -53,9 +53,16 @@ impl<L: StoreLayoutEngine> StoreBackend for SvgBackend<L> {
             plugin_dirty_nodes: &plugin_dirty,
             plugin_base_epoch_changed: base_changed,
         };
-        let dirty = self.with_compositor(store, |compositor, env| {
-            compositor.sync_commit(env, params, None)
-        });
+        let env = SceneSyncEnv {
+            store,
+            layout_scene: &self.layout_scene,
+            focused_node: None,
+            frame_hooks: &self.frame_hooks,
+            plugins: &*self.table_registry,
+            plugin_epochs: &self.plugin_epochs,
+            base_plugin_epoch: self.base_plugin_epoch,
+        };
+        let dirty = self.compositor.sync_commit(&env, params, None);
         self.plugin_dirty_scratch = plugin_dirty;
         self.viewport_dirty = false;
         self.last_dirty_kind = dirty;

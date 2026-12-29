@@ -15,7 +15,7 @@ use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
 use super::chrome::{Osc94Indicator, ProgramResume, ProgramStatus, ProgramStatusState};
-use super::cursor::push_u8_ascii;
+use super::cursor::{push_u64_ascii, push_u8_ascii};
 use crate::cell::CellAttrs;
 use crate::color::TermColor;
 
@@ -376,24 +376,6 @@ const fn ascii_digits_u64(mut n: u64) -> usize {
         count += 1;
     }
     count
-}
-
-#[inline]
-fn push_u64_ascii(out: &mut Vec<u8>, mut n: u64) {
-    let mut tmp = [0u8; 20];
-    let mut len = 0usize;
-    loop {
-        tmp[len] = b'0' + (n % 10) as u8;
-        len += 1;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    while len > 0 {
-        len -= 1;
-        out.push(tmp[len]);
-    }
 }
 
 #[inline]

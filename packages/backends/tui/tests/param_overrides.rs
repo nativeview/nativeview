@@ -40,7 +40,7 @@ impl TuiTableSystem for TuiProbePlugin {
             .param_overrides()
             .first()
             .map_or(authored, |ov| ov.values[0]);
-        self.0.lock().unwrap().push(val);
+        self.0.lock().expect("lock").push(val);
         let label = if val >= 5.0 { "HI" } else if val >= 2.0 { "MD" } else { "LO" };
         painter.draw_text(0, 0, label, ColorRgba::WHITE, CellAttrs::NONE);
         true
@@ -58,22 +58,22 @@ impl CompositorFrameHook for TuiParamHook {
     fn sync_nodes(&mut self, _: &NodeStore, _: &[NodeId], _: TargetsOf<'_>) {}
     fn advance(&mut self, _: f32) -> bool { false }
     fn advance_collecting(&mut self, _: f32, _: &mut Vec<NodeId>, _: &mut Vec<NodeId>) -> bool {
-        !self.dirty.lock().unwrap().is_empty()
+        !self.dirty.lock().expect("lock").is_empty()
     }
     fn needs_next_frame(&self) -> bool { false }
     fn set_reduce_animations(&mut self, _: bool) -> bool { false }
     fn has_param_overrides(&self) -> bool {
-        !self.overrides.lock().unwrap().is_empty()
+        !self.overrides.lock().expect("lock").is_empty()
     }
     fn collect_all_param_overrides(&self, out: &mut Vec<NvParamOverride>) {
-        out.extend_from_slice(&self.overrides.lock().unwrap());
+        out.extend_from_slice(&self.overrides.lock().expect("lock"));
     }
     fn take_param_dirty(&mut self, out: &mut Vec<NodeId>) {
-        out.extend(self.dirty.lock().unwrap().drain(..));
+        out.extend(self.dirty.lock().expect("lock").drain(..));
     }
     fn reset(&mut self) {
-        self.overrides.lock().unwrap().clear();
-        self.dirty.lock().unwrap().clear();
+        self.overrides.lock().expect("lock").clear();
+        self.dirty.lock().expect("lock").clear();
     }
 }
 

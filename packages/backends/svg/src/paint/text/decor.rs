@@ -5,7 +5,7 @@ use nativeview_engine::LayoutRect;
 use nativeview_tables::tables::{CornerCurve, TextDecorationStyle};
 use nativeview_text::TextDecorStroke;
 
-use super::writer::{write_fill_attrs, write_num, write_rrect_element_open, write_stroke_attrs};
+use super::super::writer::{write_fill_attrs, write_num, write_rrect_element_open, write_stroke_attrs};
 
 pub(super) fn emit_offset_rect(
     body: &mut String,

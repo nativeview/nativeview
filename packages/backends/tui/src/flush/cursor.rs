@@ -180,21 +180,14 @@ pub struct HardwareCursor {
 }
 
 #[inline]
-pub(super) fn push_u16_ascii(out: &mut Vec<u8>, mut n: u16) {
-    let mut tmp = [0u8; 5];
-    let mut len = 0usize;
-    loop {
-        tmp[len] = b'0' + (n % 10) as u8;
-        len += 1;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    while len > 0 {
-        len -= 1;
-        out.push(tmp[len]);
-    }
+pub(super) fn push_u64_ascii(out: &mut Vec<u8>, n: u64) {
+    let mut tmp = [0u8; 24];
+    out.extend_from_slice(nativeview_abi::num::format_u64(&mut tmp, n).as_bytes());
+}
+
+#[inline]
+pub(super) fn push_u16_ascii(out: &mut Vec<u8>, n: u16) {
+    push_u64_ascii(out, u64::from(n));
 }
 
 #[inline]

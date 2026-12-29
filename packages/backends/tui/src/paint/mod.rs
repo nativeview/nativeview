@@ -5,6 +5,7 @@ mod compact;
 mod enclosing;
 mod helpers;
 mod mask;
+mod replay;
 mod sink;
 mod text;
 #[cfg(test)]

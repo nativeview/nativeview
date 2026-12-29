@@ -1,13 +1,15 @@
 //! Double-buffered terminal cell grid, grapheme/URI arenas, and zero-alloc wide-char diffing.
 
 pub mod arena;
+pub mod buffer;
 pub mod diff;
 pub mod grid;
 pub mod svg;
 
 pub use arena::{GlyphRef, GraphemeArena, UriTable, INLINE_GLYPH_MAX_BYTES};
+pub use buffer::CellBuffer;
 pub use diff::{CellDiffIter, CellUpdate};
-pub use grid::{Cell, CellAttrs, CellBuffer, CellFlags, CellGrid};
+pub use grid::{Cell, CellAttrs, CellFlags, CellGrid};
 
 #[cfg(test)]
 mod tests {

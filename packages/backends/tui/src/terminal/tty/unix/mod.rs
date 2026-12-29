@@ -67,7 +67,9 @@ pub(super) fn immortal_wake_pipe() -> io::Result<&'static ImmortalWakePipe> {
     }
     let (rx, tx) = create_wake_pipe()?;
     let _ = IMMORTAL_WAKE_PIPE.set(ImmortalWakePipe { rx, tx });
-    Ok(IMMORTAL_WAKE_PIPE.get().expect("immortal wake pipe initialized"))
+    IMMORTAL_WAKE_PIPE
+        .get()
+        .ok_or_else(|| io::Error::other("immortal wake pipe uninitialized"))
 }
 
 fn drain_wake_pipe(wake_rx: BorrowedFd<'_>) {
