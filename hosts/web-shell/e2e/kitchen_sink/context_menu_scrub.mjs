@@ -28,7 +28,10 @@ const MODES = {
  */
 export async function runContextMenuScrubSuite(ctx) {
   const { cdp, evalJs, waitForCondition, clickElement } = ctx;
-  await clickElement(cdp, findByTestId("ks-nav-overlays"), "Navigate to Overlays");
+  const alreadyMounted = await evalJs(cdp, `Boolean(document.querySelector('[data-testid="ks-cm-trigger"]'))`);
+  if (!alreadyMounted) {
+    await clickElement(cdp, findByTestId("ks-nav-overlays"), "Navigate to Overlays");
+  }
   await waitForCondition(cdp, "context menu card mounted", () => Boolean(document.querySelector('[data-testid="ks-cm-trigger"]')));
   await evalJs(cdp, `(() => {
     window.__scrubCancels = 0; window.__scrubScrolls = 0; window.__scrubVibrations = [];
@@ -92,13 +95,13 @@ async function runMode({ cdp, evalJs, waitForCondition, clickElement, qaDir }, n
 
   /** A finger resting on the trigger with the menu it opened fully presented. */
   const hold = async () => {
-    const at = await js(`(() => {
+    const at = await js(`(async () => {
       const el = ${findByTestId("ks-cm-trigger")};
       el.scrollIntoView({ block: 'center' });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const r = el.getBoundingClientRect();
       return [r.left + r.width / 2, r.top + r.height / 2];
     })()`);
-    await sleep(50);
     await js("window.__scrubCancels = 0; window.__scrubScrolls = 0; window.__scrubVibrations = []; 1");
     await touch("touchStart", at);
     await sleep(HOLD_MS);
@@ -119,6 +122,8 @@ async function runMode({ cdp, evalJs, waitForCondition, clickElement, qaDir }, n
   };
 
   await setViewport(cdp, 390, 844, true);
+  await waitForCondition(cdp, "mobile viewport settled to 390px", () => window.innerWidth === 390);
+  await js(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
   await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   try {
     // A still finger opens the menu and activates nothing, not even through the trailing click.
@@ -247,9 +252,11 @@ async function runMode({ cdp, evalJs, waitForCondition, clickElement, qaDir }, n
   }
 
   // Mouse: a held primary button is no long press; a held secondary button scrubs.
-  const at = await js(`(() => {
+  await waitForCondition(cdp, "desktop viewport settled to 1280px", () => window.innerWidth === 1280);
+  const at = await js(`(async () => {
     const el = ${findByTestId("ks-cm-trigger")};
     el.scrollIntoView({ block: 'center' });
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const r = el.getBoundingClientRect();
     return [r.left + r.width / 2, r.top + r.height / 2];
   })()`);

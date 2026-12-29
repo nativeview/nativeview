@@ -136,6 +136,17 @@ export async function runDataGridScrollSuite({ cdp, evalJs, waitForCondition, cl
       if (at.holes || !at.moved) throw new Error(`DataGrid Hold: jump to ${x},${y} left the viewport uncovered: ${JSON.stringify(at)}`);
       await waitForCondition(cdp, "cells after a jump", () => { const s = window.__grid.settled(); return s.rows && s.cols && s.holes === 0; });
     }
+    // Let Blink's deferred `scrollend` fire so `Grid2D` exits `scrolling` mode and trims
+    // speculative overscan observers cleanly before any following layout-observer check runs.
+    await evalJs(
+      cdp,
+      `new Promise((resolve) => {
+        let done = false;
+        const finish = () => { if (!done) { done = true; requestAnimationFrame(() => requestAnimationFrame(resolve)); } };
+        __grid.scroller.addEventListener('scrollend', finish, { once: true });
+        setTimeout(finish, 350);
+      })`
+    );
     const pageRoErrors = await evalJs(cdp, `window.__nvRoErrors || []`);
     const allRo = [...roWarnings, ...pageRoErrors];
     if (allRo.length > 0) {

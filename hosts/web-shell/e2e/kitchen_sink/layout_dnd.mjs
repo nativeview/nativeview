@@ -529,13 +529,16 @@ export async function runLayoutObserverCheck({ cdp, evalJs, waitForCondition, cl
   );
   await new Promise((r) => setTimeout(r, 60));
   const unmounted = await evalJs(cdp, parseReadout);
-  const expectedAfterUnmount = Math.max(0, initial.observerCount - 1);
+  if (grown.observerCount < 1) {
+    throw new Error(`Expected >= 1 active ResizeObserver before unmount, got ${JSON.stringify(grown)}`);
+  }
+  const expectedAfterUnmount = grown.observerCount - 1;
   if (
     unmounted.observerCount !== expectedAfterUnmount ||
     unmounted.hasObserver !== (expectedAfterUnmount > 0)
   ) {
     throw new Error(
-      `Expected lazy ResizeObserver count to drop by 1 (${initial.observerCount} -> ${expectedAfterUnmount}) on unmount, got ${JSON.stringify(unmounted)}`
+      `Expected lazy ResizeObserver count to drop by 1 (${grown.observerCount} -> ${expectedAfterUnmount}) on unmount, got ${JSON.stringify(unmounted)}`
     );
   }
   const eventsAfterUnmount = unmounted.events;

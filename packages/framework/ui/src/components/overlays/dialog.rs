@@ -21,7 +21,7 @@ use nativeview_tables::tables::{AriaRole, Display, Side};
 use nativeview_tables::{LayoutDirection, PositionMode};
 use nativeview_view::{
     AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    View, component, use_node_rect, use_node_ref, use_safe_area_insets,
+    View, component, use_node_rect_when, use_node_ref, use_safe_area_insets,
 };
 
 use crate::components::interactive::{InteractionProps, use_instance_id};
@@ -194,7 +194,7 @@ pub fn Dialog(
         let sd = slot_description.clone();
         let sc = slot_close.clone();
         let panel_ref = use_node_ref();
-        let panel_rect = use_node_rect(panel_ref);
+        let panel_rect = use_node_rect_when(panel_ref, move || open_copy.get());
         let inner_scroll = StoredValue::new(0.0f32);
         let compact_sheet = LocalSignal::new(untrack(|| {
             let cs = use_trait::<ContainerSize>();

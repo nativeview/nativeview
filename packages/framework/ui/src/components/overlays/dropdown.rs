@@ -6,18 +6,17 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_abi::{InteractionEvent, LayoutEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{ContainerSize, use_trait};
-use nativeview_reactive::{
-    Callback, CopyProp, LocalSignal, ReadSignal, create_effect, on_cleanup, untrack,
-};
+use nativeview_reactive::{Callback, CopyProp, ReadSignal, create_effect, on_cleanup, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
-    AriaHasPopup, AriaRole, AriaTriState, Interaction, Layout, OverlayLayer,
+    AriaHasPopup, AriaRole, AriaTriState, Interaction, OverlayLayer,
 };
 use nativeview_view::{
     AnyView, AriaProps, ChildrenFn, EventCx, For, ModifierList, Node, OptProp, OptTextProp, Prop,
-    Show, Text, TypedEventModifier, View, WhenModifier, component, use_node_rect, use_node_ref,
+    Show, Text, TypedEventModifier, View, WhenModifier, component, use_node_rect_when,
+    use_node_ref,
 };
 
 use crate::components::actions::{PressActivationKeys, Pressable};
@@ -27,10 +26,10 @@ use crate::components::overlays::{
     resolve_anchored_position,
 };
 use crate::parts::{
-    CloseLatch, OverlayMotionConfig, OverlaySpec, ValidatedEvent, menu_item_aria_checked,
-    menu_item_aria_role, menu_item_kind_mod, render_dropdown_sub_items, render_menu_heading,
-    render_menu_item_body_reactive, render_menu_separator, use_close_latch_with, use_is_rtl,
-    use_overlay_motion,
+    CloseLatch, LayoutRect, OverlayMotionConfig, OverlayMotionHandle, OverlaySpec, ValidatedEvent,
+    menu_item_aria_checked, menu_item_aria_role, menu_item_kind_mod, render_dropdown_sub_items,
+    render_menu_heading, render_menu_item_body_reactive, render_menu_separator,
+    use_close_latch_with, use_is_rtl, use_overlay_motion,
 };
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{
@@ -62,11 +61,12 @@ pub(crate) struct MenuPanelConfig {
     pub items: CopyProp<Vec<MenuItem>>,
     pub menu_level: nativeview_primitives::menu::MenuLevelHandle,
     pub latch: CloseLatch,
+    pub motion: OverlayMotionHandle,
     pub on_select: Option<Callback<String>>,
     pub on_open_change: Option<Callback<bool>>,
     pub keep_mounted: bool,
     pub anchor_rect: CopyProp<Option<Rect>>,
-    pub trigger_rect: ReadSignal<Option<Rect>>,
+    pub trigger_rect: ReadSignal<Option<LayoutRect>>,
     pub overlay_size: CopyProp<Option<Size>>,
     pub viewport: CopyProp<Option<Viewport>>,
     pub position_options: CopyProp<Option<PositionOptions>>,
@@ -85,6 +85,7 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
         items: items_copy,
         menu_level,
         latch,
+        motion,
         on_select,
         on_open_change,
         keep_mounted,
@@ -101,10 +102,10 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
         item_slot,
         item_label_slot,
     } = cfg;
-    let content_ref = use_node_ref();
-    let content_rect = use_node_rect(content_ref);
     let recipe_theme = try_use_recipe_theme();
-    let motion = use_overlay_motion(open_copy, || false, OverlayMotionConfig::STANDARD);
+    let content_ref = use_node_ref();
+    let content_rect =
+        use_node_rect_when(content_ref, move || open_copy.get() || motion.is_mounted());
     let resolve_panel_slots = move |active: bool, destructive: bool, disabled: bool| {
         let props = DropdownMenuRecipeProps {
             open: open_copy.get(),
@@ -164,6 +165,7 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                             trigger_rect
                                 .get()
                                 .filter(|r| r.width > 0.0 || r.height > 0.0)
+                                .map(|r| Rect::new(r.x, r.y, r.width, r.height))
                         })
                 });
                 let live_size = overlay_size.get().or_else(|| {
@@ -472,7 +474,10 @@ pub fn DropdownMenu(
         viewport.into_copy(),
         position_options.into_copy(),
     );
-    let trigger_rect_sig = LocalSignal::new(None::<Rect>);
+    let motion = use_overlay_motion(open_copy, || false, OverlayMotionConfig::STANDARD);
+    let trigger_ref = use_node_ref();
+    let trigger_rect =
+        use_node_rect_when(trigger_ref, move || open_copy.get() || motion.is_mounted());
     let (class_copy, nv_style) = (class.into_copy(), nv_style.into_copy());
     let recipe_theme = try_use_recipe_theme();
     let DropdownMenuSlots {
@@ -517,11 +522,12 @@ pub fn DropdownMenu(
         items: items_copy,
         menu_level: menu_level.clone(),
         latch,
+        motion,
         on_select,
         on_open_change,
         keep_mounted,
         anchor_rect,
-        trigger_rect: trigger_rect_sig.read_only(),
+        trigger_rect,
         overlay_size,
         viewport,
         position_options,
@@ -535,14 +541,7 @@ pub fn DropdownMenu(
     });
 
     let mut trigger_key_mods = ModifierList::new();
-    trigger_key_mods.push(TypedEventModifier::<Layout> {
-        event: LayoutEvent::Layout,
-        listener: Rc::new(move |cx| {
-            let ev = cx.event();
-            let _ =
-                trigger_rect_sig.try_set(Some(Rect::new(ev.x(), ev.y(), ev.width(), ev.height())));
-        }),
-    });
+    trigger_key_mods.push(trigger_ref);
     let level_for_trigger = menu_level;
     trigger_key_mods.push(TypedEventModifier::<Interaction> {
         event: InteractionEvent::KeyDown,
@@ -626,3 +625,7 @@ pub fn DropdownMenu(
         .child(trigger_builder.build())
         .child(menu_view)
 }
+
+#[cfg(test)]
+#[path = "dropdown_tests.rs"]
+mod tests;

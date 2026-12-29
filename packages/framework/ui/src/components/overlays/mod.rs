@@ -26,7 +26,7 @@ use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState, OverlayLayer};
 use nativeview_view::{
     AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    View, component, use_node_rect, use_node_ref,
+    View, component, use_node_rect_when, use_node_ref,
 };
 
 #[cfg(feature = "button")]
@@ -119,9 +119,11 @@ pub fn Popover(
     let latch = use_close_latch(open_copy);
     let motion = use_overlay_motion(open_copy, || false, OverlayMotionConfig::STANDARD);
     let trigger_ref = use_node_ref();
-    let trigger_rect = use_node_rect(trigger_ref);
+    let trigger_rect =
+        use_node_rect_when(trigger_ref, move || open_copy.get() || motion.is_mounted());
     let content_ref = use_node_ref();
-    let content_rect = use_node_rect(content_ref);
+    let content_rect =
+        use_node_rect_when(content_ref, move || open_copy.get() || motion.is_mounted());
     let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
     let base_id = use_instance_id("nv-popover", tid_init.as_deref());
     let trigger_id = format!("{base_id}-trigger");
