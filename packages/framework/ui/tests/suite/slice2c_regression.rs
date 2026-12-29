@@ -631,6 +631,8 @@ fn virtual_list_scroll_seq_resets_when_zero_so_one_zero_one_retriggers_jump() {
     // 1. Trigger programmatic scroll to y=800 (Item 20 visible).
     h.press("vl-seq-1");
     assert!(h.maybe_find("reset-vl-item-20").is_some());
+    // Hosts report the position they jumped to. Until then, a report of the old one is taken as sent before the jump.
+    h.scroll("reset-vl", 800.0);
     // 2. Simulate user scrolling back to 0.
     h.scroll("reset-vl", 0.0);
     assert!(h.maybe_find("reset-vl-item-0").is_some());
