@@ -54,15 +54,7 @@ class DrawListEncoder {
   }
 
   DrawListEncoder& fill_rect(float x, float y, float w, float h, DrawColorRgba color) {
-    if (!can_push()) return *this;
-    host::append_u32_le(buf_, static_cast<uint32_t>(DrawOpcode::FillRect));
-    detail::write_le_f32(buf_, x);
-    detail::write_le_f32(buf_, y);
-    detail::write_le_f32(buf_, w);
-    detail::write_le_f32(buf_, h);
-    host::append_u32_le(buf_, color.to_u32());
-    ++op_count_;
-    return *this;
+    return emit_quad_color_op(DrawOpcode::FillRect, x, y, w, h, nullptr, color);
   }
 
   DrawListEncoder& fill_rounded_rect(
@@ -72,16 +64,7 @@ class DrawListEncoder {
       float h,
       float radius,
       DrawColorRgba color) {
-    if (!can_push()) return *this;
-    host::append_u32_le(buf_, static_cast<uint32_t>(DrawOpcode::FillRoundedRect));
-    detail::write_le_f32(buf_, x);
-    detail::write_le_f32(buf_, y);
-    detail::write_le_f32(buf_, w);
-    detail::write_le_f32(buf_, h);
-    detail::write_le_non_negative_f32(buf_, radius);
-    host::append_u32_le(buf_, color.to_u32());
-    ++op_count_;
-    return *this;
+    return emit_quad_color_op(DrawOpcode::FillRoundedRect, x, y, w, h, &radius, color);
   }
 
   DrawListEncoder& fill_circle(float cx, float cy, float radius, DrawColorRgba color) {
@@ -102,16 +85,7 @@ class DrawListEncoder {
       float y1,
       float width,
       DrawColorRgba color) {
-    if (!can_push()) return *this;
-    host::append_u32_le(buf_, static_cast<uint32_t>(DrawOpcode::StrokeLine));
-    detail::write_le_f32(buf_, x0);
-    detail::write_le_f32(buf_, y0);
-    detail::write_le_f32(buf_, x1);
-    detail::write_le_f32(buf_, y1);
-    detail::write_le_non_negative_f32(buf_, width);
-    host::append_u32_le(buf_, color.to_u32());
-    ++op_count_;
-    return *this;
+    return emit_quad_color_op(DrawOpcode::StrokeLine, x0, y0, x1, y1, &width, color);
   }
 
   DrawListEncoder& stroke_polyline(
@@ -241,6 +215,20 @@ class DrawListEncoder {
   }
 
  private:
+  DrawListEncoder& emit_quad_color_op(DrawOpcode op, float a, float b, float c, float d,
+                                      const float* extra_non_neg, DrawColorRgba color) {
+    if (!can_push()) return *this;
+    host::append_u32_le(buf_, static_cast<uint32_t>(op));
+    detail::write_le_f32(buf_, a);
+    detail::write_le_f32(buf_, b);
+    detail::write_le_f32(buf_, c);
+    detail::write_le_f32(buf_, d);
+    if (extra_non_neg != nullptr) detail::write_le_non_negative_f32(buf_, *extra_non_neg);
+    host::append_u32_le(buf_, color.to_u32());
+    ++op_count_;
+    return *this;
+  }
+
   bool can_push() const noexcept { return static_cast<size_t>(op_count_) < kMaxDrawOps; }
 
   std::vector<uint8_t> buf_;

@@ -202,67 +202,6 @@ void teardown_widget_entry(const std::shared_ptr<ContextMenuEntry>& e) noexcept 
   }
 }
 
-void populate_qmenu(const std::shared_ptr<ContextMenuEntry>& entry, QMenu* menu, const std::vector<MenuItem>& items,
-                    bool emit_deferred, size_t depth, std::unordered_set<uint32_t>& visited) {
-  if (!entry || depth > nv::context_menu::kMaxDepth) return;
-  const std::weak_ptr<ContextMenuEntry> weak = entry;
-  for (const auto& it : items) {
-    if (it.kind == nv::context_menu::kElementSeparator) {
-      menu->addSeparator();
-    } else if (it.kind == nv::context_menu::kElementDeferred) {
-      if (visited.contains(it.id)) continue;
-      const auto* resolved = entry->state.deferred.find(it.id);
-      if (resolved != nullptr) {
-        visited.insert(it.id);
-        populate_qmenu(entry, menu, *resolved, false, depth + 1u, visited);
-        visited.erase(it.id);
-      } else {
-        QAction* loading = menu->addAction(QStringLiteral("Loading\u2026"));
-        loading->setEnabled(false);
-        if (emit_deferred) dispatch_menu_event(*entry, NV_CONTEXT_MENU_EVENT_DEFERRED_REQUEST, it.id);
-      }
-    } else if (it.kind == nv::context_menu::kElementAction) {
-      if (it.is_hidden()) continue;
-      QString title = nv::qt::scene_string(it.title);
-      if (it.state == MenuItemState::Mixed) title = QStringLiteral("\u2212 ") + title;
-      QAction* act = menu->addAction(title);
-      act->setEnabled(!it.is_disabled());
-      if (it.state == MenuItemState::On) {
-        act->setCheckable(true);
-        act->setChecked(true);
-      }
-      if (!it.subtitle.empty()) act->setToolTip(nv::qt::scene_string(it.subtitle));
-      if (!it.icon.empty()) {
-        const QIcon ic = resolve_tinted_menu_icon(it.icon, it.icon_color, it.is_destructive());
-        if (!ic.isNull()) act->setIcon(ic);
-      }
-      if (it.is_destructive()) act->setProperty("nvDestructive", true);
-      const uint32_t item_id = it.id;
-      QObject::connect(act, &QAction::triggered, menu, [weak, item_id]() {
-        if (const auto locked = weak.lock()) {
-          if (!locked->state.effective_disabled()) {
-            dispatch_menu_event(*locked, NV_CONTEXT_MENU_EVENT_ACTION, item_id);
-          }
-        }
-      });
-    } else if (it.kind == nv::context_menu::kElementSubmenu) {
-      if (it.is_display_inline()) {
-        if (!it.title.empty()) menu->addSection(nv::qt::scene_string(it.title));
-        else menu->addSeparator();
-        populate_qmenu(entry, menu, it.children, emit_deferred, depth + 1u, visited);
-        menu->addSeparator();
-      } else {
-        QMenu* sub = menu->addMenu(nv::qt::scene_string(it.title));
-        if (!it.icon.empty()) {
-          const QIcon ic = resolve_tinted_menu_icon(it.icon, it.icon_color, it.is_destructive());
-          if (!ic.isNull()) sub->setIcon(ic);
-        }
-        populate_qmenu(entry, sub, it.children, emit_deferred, depth + 1u, visited);
-      }
-    }
-  }
-}
-
 class QtWidgetContextMenuComponent final : public QtWidgetNativeViewComponent {
  public:
   ~QtWidgetContextMenuComponent() override { clear(); }
@@ -306,7 +245,7 @@ class QtWidgetContextMenuComponent final : public QtWidgetNativeViewComponent {
             std::unordered_set<uint32_t> visited;
             // A copy: the app may answer a deferred request synchronously, replacing the spec being read.
             const std::vector<MenuItem> items = ep->state.spec.items;
-            populate_qmenu(ep, menu, items, true, 0u, visited);
+            populate_context_qmenu(ep, menu, items, true, 0u, visited, true);
             ep->active_menu = menu;
             QObject::connect(menu, &QMenu::aboutToHide, safe_widget.data(), [weak]() {
               if (const auto locked = weak.lock()) {
@@ -361,7 +300,7 @@ class QtWidgetContextMenuComponent final : public QtWidgetNativeViewComponent {
             entry->active_menu->addSection(nv::qt::scene_string(entry->state.spec.title));
           }
           std::unordered_set<uint32_t> visited;
-          populate_qmenu(entry, entry->active_menu.data(), entry->state.spec.items, false, 0u, visited);
+          populate_context_qmenu(entry, entry->active_menu.data(), entry->state.spec.items, false, 0u, visited, true);
         }
       }
     }

@@ -155,6 +155,18 @@ jbyteArray copy_owned_slice_and_free(JNIEnv* env, NvBufferSlice slice, int32_t r
   }
 }
 
+jbyteArray invoke_widget_bytes_op(JNIEnv* env, jbyteArray in_bytes, jintArray out_status,
+                                  int32_t (*op)(const uint8_t*, uint32_t, NvBufferSlice*)) noexcept {
+  std::vector<uint8_t> buf;
+  if (!read_bytes(env, in_bytes, buf) || buf.size() > std::numeric_limits<uint32_t>::max()) {
+    write_status(env, out_status, NV_RUNTIME_INVALID_ARG);
+    return nullptr;
+  }
+  NvBufferSlice out{nullptr, 0u};
+  const int32_t rc = op(buf.empty() ? nullptr : buf.data(), static_cast<uint32_t>(buf.size()), &out);
+  return copy_owned_slice_and_free(env, out, rc, out_status);
+}
+
 }  // namespace
 
 extern "C" {
@@ -192,28 +204,12 @@ JNIEXPORT jbyteArray JNICALL Java_io_github_nativeview_modules_widgets_NvWidgets
 
 JNIEXPORT jbyteArray JNICALL Java_io_github_nativeview_modules_widgets_NvWidgetsNativeBridge_nativeDispatchAction(
     JNIEnv* env, jclass, jbyteArray req_bytes, jintArray out_status) {
-  std::vector<uint8_t> req;
-  if (!read_bytes(env, req_bytes, req) || req.size() > std::numeric_limits<uint32_t>::max()) {
-    write_status(env, out_status, NV_RUNTIME_INVALID_ARG);
-    return nullptr;
-  }
-  NvBufferSlice out{nullptr, 0u};
-  const int32_t rc = nv_widget_dispatch_action(
-      req.empty() ? nullptr : req.data(), static_cast<uint32_t>(req.size()), &out);
-  return copy_owned_slice_and_free(env, out, rc, out_status);
+  return invoke_widget_bytes_op(env, req_bytes, out_status, &nv_widget_dispatch_action);
 }
 
 JNIEXPORT jbyteArray JNICALL Java_io_github_nativeview_modules_widgets_NvWidgetsNativeBridge_nativeCompleteHttpAction(
     JNIEnv* env, jclass, jbyteArray resp_bytes, jintArray out_status) {
-  std::vector<uint8_t> resp;
-  if (!read_bytes(env, resp_bytes, resp) || resp.size() > std::numeric_limits<uint32_t>::max()) {
-    write_status(env, out_status, NV_RUNTIME_INVALID_ARG);
-    return nullptr;
-  }
-  NvBufferSlice out{nullptr, 0u};
-  const int32_t rc = nv_widget_complete_http_action(
-      resp.empty() ? nullptr : resp.data(), static_cast<uint32_t>(resp.size()), &out);
-  return copy_owned_slice_and_free(env, out, rc, out_status);
+  return invoke_widget_bytes_op(env, resp_bytes, out_status, &nv_widget_complete_http_action);
 }
 
 JNIEXPORT jbyteArray JNICALL Java_io_github_nativeview_modules_widgets_NvWidgetsNativeBridge_nativeListConfigOptions(

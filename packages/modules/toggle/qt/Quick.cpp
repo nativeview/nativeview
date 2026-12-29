@@ -104,28 +104,13 @@ class QtQuickToggleComponent final : public QtQuickNativeViewComponent {
   void sync_batch(QtQuickSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
                   const host::TableReader& table, std::span<const host::SyncItem<QQuickItem*>> items,
                   std::span<const uint32_t> detached_owners) override {
-    for (const uint32_t id : detached_owners) items_.erase(id);
-
     ToggleResolvedState next;
-    for (const auto& it : items) {
-      const auto iit = items_.find(it.id);
-      if (iit == items_.end() || iit->second.isNull()) continue;
-      if (!nv::toggle::resolve_toggle_state(scene, tables, table, it.index, next)) continue;
-      iit->second->sync_state(next);
-
-      if (ctx.host != nullptr) {
-        const auto a11y = nv::qt_util::read_explicit_a11y(scene, tables, it.index);
-        const QString label = nv::qt::scene_string(next.label);
-        ctx.host->update_native_semantics(it.id, [&](NodeSemantics& s) {
-          if (!a11y.has_role) s.role = QAccessible::CheckBox;
-          if (!a11y.has_label) s.label = label;
-          s.checked = static_cast<uint8_t>(next.checked ? NV_ARIA_TRI_STATE_TRUE : NV_ARIA_TRI_STATE_FALSE);
-          s.focusable = !next.effective_disabled();
-          s.activatable = !next.effective_disabled();
-          s.disabled = next.effective_disabled();
+    nv::qt_util::sync_quick_control_batch(
+        ctx, scene, tables, table, items, detached_owners, items_, next, nv::toggle::resolve_toggle_state,
+        [](nv::qt::QtHost* host, uint32_t id, nv::qt_util::ExplicitA11y a11y, const ToggleResolvedState& st) {
+          const auto checked = static_cast<uint8_t>(st.checked ? NV_ARIA_TRI_STATE_TRUE : NV_ARIA_TRI_STATE_FALSE);
+          nv::qt_util::push_check_semantics(host, id, a11y, st.label, checked, st.effective_disabled());
         });
-      }
-    }
   }
 
   void unmount_batch(QtQuickSyncContext&, std::span<host::UnmountItem<QQuickItem*>> items) override {

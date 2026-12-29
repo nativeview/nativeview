@@ -172,35 +172,14 @@ class QtQuickSegmentedControlComponent final : public QtQuickNativeViewComponent
   void sync_batch(QtQuickSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
                   const host::TableReader& table, std::span<const host::SyncItem<QQuickItem*>> items,
                   std::span<const uint32_t> detached_owners) override {
-    for (const uint32_t id : detached_owners) {
-      options_cache_.erase(id);
-      items_.erase(id);
-    }
-
     SegmentedControlResolvedState next;
-    for (const auto& it : items) {
-      const auto iit = items_.find(it.id);
-      if (iit == items_.end() || iit->second.isNull()) continue;
-      if (!nv::segmented_control::resolve_segmented_control_state(scene, tables, table, it.index,
-                                                                  options_cache_.find(it.id), next)) {
-        continue;
-      }
-      iit->second->sync_state(next);
-
-      if (ctx.host != nullptr) {
-        const auto a11y = nv::qt_util::read_explicit_a11y(scene, tables, it.index);
-        const QString label = nv::qt::scene_string(next.label);
-        const QString val_text = nv::qt::scene_string(next.selected_label());
-        const bool enabled = !next.effective_disabled();
-        ctx.host->update_native_semantics(it.id, [&](NodeSemantics& s) {
-          if (!a11y.has_role) s.role = QAccessible::Grouping;
-          if (!a11y.has_label) s.label = label;
-          s.value_text = val_text;
-          s.focusable = enabled;
-          s.disabled = !enabled;
+    nv::qt_util::sync_quick_options_control_batch(
+        ctx, scene, tables, table, items, detached_owners, options_cache_, items_, next,
+        nv::segmented_control::resolve_segmented_control_state,
+        [](nv::qt::QtHost* host, uint32_t id, nv::qt_util::ExplicitA11y a11y, const SegmentedControlResolvedState& st) {
+          nv::qt_util::push_value_control_semantics(host, id, a11y, QAccessible::Grouping, st.label,
+                                                    st.selected_label(), std::nullopt, st.effective_disabled());
         });
-      }
-    }
   }
 
   void unmount_batch(QtQuickSyncContext&, std::span<host::UnmountItem<QQuickItem*>> items) override {

@@ -35,14 +35,6 @@ using nv::qt::QtWidgetSyncContext;
 using nv::select::SelectOption;
 using nv::select::SelectResolvedState;
 
-QString select_style_sheet(const SelectResolvedState& s) {
-  // Do NOT apply `Visual.opacity` in QSS: host `QGraphicsOpacityEffect` already applies it.
-  const QString props = nv::qt_util::visual_qss_props(s.style.visual_background, s.style.text_color,
-                                                      s.style.has_visual_border(), s.style.visual_border_width,
-                                                      s.style.visual_border_color, s.style.visual_border_radius);
-  return props.isEmpty() ? QString() : (QStringLiteral("QComboBox {") + props + QStringLiteral(" }"));
-}
-
 class NvSelectWidget;
 struct SelectWidgetEntry;
 using NvSelectContainer = nv::qt_util::NvFocusableDeferredContainer<SelectWidgetEntry>;
@@ -134,25 +126,8 @@ class QtWidgetSelectComponent final : public QtWidgetNativeViewComponent {
 
   void mount_batch(QtWidgetSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<QWidget*>> items, host::ResourceLookup) override {
-    for (auto& it : items) {
-      auto entry = std::make_unique<SelectWidgetEntry>();
-      entry->host = ctx.host;
-      entry->id = it.id;
-      entry->has_visual_children = (host::tag_subtag(it.tag) & 1u) != 0u;
-      if (entry->has_visual_children) {
-        auto* container = new NvSelectContainer(entry.get(), nullptr);
-        entry->container = container;
-        entry->widget = container;
-      } else {
-        auto* cb = new NvSelectWidget(entry.get(), nullptr);
-        entry->default_font = cb->font();
-        entry->default_palette = cb->palette();
-        entry->combo = cb;
-        entry->widget = cb;
-      }
-      *it.handle = entry->widget.data();
-      entries_[it.id] = std::move(entry);
-    }
+    nv::qt_util::mount_dual_widget_batch<&SelectWidgetEntry::combo, &SelectWidgetEntry::container>(
+        ctx, items, entries_);
   }
 
   void sync_batch(QtWidgetSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
@@ -218,7 +193,7 @@ class QtWidgetSelectComponent final : public QtWidgetNativeViewComponent {
           nv::qt_util::apply_control_font(cb, e.default_font, e.state.style.font_family, e.state.style.font_size,
                                           e.state.style.font_weight);
           nv::qt_util::apply_accent_palette(cb, e.default_palette, e.state.tint);
-          const QString css = select_style_sheet(e.state);
+          const QString css = nv::qt_util::control_style_sheet(u"QComboBox", e.state.style);
           if (cb.styleSheet() != css) cb.setStyleSheet(css);
         }
       } else if (e.widget->isEnabled() != enabled) {

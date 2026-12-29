@@ -70,17 +70,7 @@ struct GuiState {
 
 template <class Fn>
 void run_gui_action(GuiState* st, const char* op_name, Fn&& fn) noexcept {
-  if (st == nullptr || st->host == nullptr) return;
-  try {
-    fn(*st);
-  } catch (const nv::host::DirectError& err) {
-    st->append_log(std::string(op_name) + " -> status=" + std::to_string(err.code()) + " (" +
-                   err.what() + ")");
-  } catch (const std::exception& err) {
-    st->append_log(std::string(op_name) + " -> " + err.what());
-  } catch (...) {
-    st->append_log(std::string(op_name) + " -> unknown error");
-  }
+  nv::host::testing::run_direct_gui_action(st, op_name, std::forward<Fn>(fn));
 }
 
 void on_check_perm(GtkButton*, gpointer data) noexcept {

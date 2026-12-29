@@ -110,16 +110,11 @@ class GaugeStageWidget final : public QWidget {
 };
 
 std::vector<uint8_t> rasterize_qt_gauge(const nv::gauge::GaugeEntry& entry, int width, int height) {
-  if (width <= 0 || height <= 0) return {};
-  QImage img(width, height, QImage::Format_RGBA8888);
-  img.fill(QColor(sc::kPanelBgRgb[0], sc::kPanelBgRgb[1], sc::kPanelBgRgb[2]));
-  {
-    QPainter painter(&img);
-    const bool ok = nv::gauge_qt::paint_gauge(
-        painter, QRectF(0.0, 0.0, static_cast<qreal>(width), static_cast<qreal>(height)), entry);
-    if (!ok) return {};
-  }
-  return test::qimage_to_tight_rgba(img);
+  return test::rasterize_qt_panel(
+      width, height, sc::kPanelBgRgb[0], sc::kPanelBgRgb[1], sc::kPanelBgRgb[2], [&](QPainter& painter) {
+        return nv::gauge_qt::paint_gauge(
+            painter, QRectF(0.0, 0.0, static_cast<qreal>(width), static_cast<qreal>(height)), entry);
+      });
 }
 
 int run_self_test_impl(int& argc, char** argv) {

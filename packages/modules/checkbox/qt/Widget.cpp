@@ -34,16 +34,6 @@ using nv::qt::QtWidgetSyncContext;
   }
 }
 
-QString checkbox_style_sheet(const CheckboxResolvedState& s) {
-  // Do NOT apply `Visual.opacity` in QSS: host `QGraphicsOpacityEffect` already applies it.
-  // Do NOT override `QCheckBox::indicator:checked` background-only (erases native checkmark);
-  // `tint` is applied via `QPalette::Accent` on Qt 6.6+.
-  const QString props = nv::qt_util::visual_qss_props(s.style.visual_background, s.style.text_color,
-                                                      s.style.has_visual_border(), s.style.visual_border_width,
-                                                      s.style.visual_border_color, s.style.visual_border_radius);
-  return props.isEmpty() ? QString() : (QStringLiteral("QCheckBox {") + props + QStringLiteral(" }"));
-}
-
 class NvCheckboxWidget;
 struct CheckboxWidgetEntry;
 using NvCheckboxContainer = nv::qt_util::NvFocusableDeferredContainer<CheckboxWidgetEntry>;
@@ -71,15 +61,7 @@ class NvCheckboxWidget final : public nv::qt_util::NvForwardingWidget<QCheckBox,
  protected:
   // Controlled tri-state: forward user activation to Rust (`simulate_press`) without calling
   // `QCheckBox::nextCheckState()` so `sync_batch` remains the single writer of `setCheckState(...)`.
-  void nextCheckState() override {
-    const QPointer<NvCheckboxWidget> self(this);
-    if (entry_ == nullptr || entry_->host == nullptr || entry_->state.effective_disabled()) return;
-    if (entry_->host->consume_raw_pointer_release()) return;
-    QtHost* const host = entry_->host;
-    const uint32_t id = entry_->id;
-    (void)host->simulate_press(id);
-    (void)self;
-  }
+  void nextCheckState() override { nv::qt_util::forward_controlled_check_press(entry_); }
 };
 
 class QtWidgetCheckboxComponent final : public QtWidgetNativeViewComponent {
@@ -103,25 +85,8 @@ class QtWidgetCheckboxComponent final : public QtWidgetNativeViewComponent {
 
   void mount_batch(QtWidgetSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<QWidget*>> items, host::ResourceLookup) override {
-    for (auto& it : items) {
-      auto entry = std::make_unique<CheckboxWidgetEntry>();
-      entry->host = ctx.host;
-      entry->id = it.id;
-      entry->has_visual_children = (host::tag_subtag(it.tag) & 1u) != 0u;
-      if (entry->has_visual_children) {
-        auto* container = new NvCheckboxContainer(entry.get(), nullptr);
-        entry->container = container;
-        entry->widget = container;
-      } else {
-        auto* cb = new NvCheckboxWidget(entry.get(), nullptr);
-        entry->default_font = cb->font();
-        entry->default_palette = cb->palette();
-        entry->checkbox = cb;
-        entry->widget = cb;
-      }
-      *it.handle = entry->widget.data();
-      entries_[it.id] = std::move(entry);
-    }
+    nv::qt_util::mount_dual_widget_batch<&CheckboxWidgetEntry::checkbox, &CheckboxWidgetEntry::container>(
+        ctx, items, entries_);
   }
 
   void sync_batch(QtWidgetSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
@@ -160,7 +125,7 @@ class QtWidgetCheckboxComponent final : public QtWidgetNativeViewComponent {
           nv::qt_util::apply_control_font(cb, e.default_font, e.state.style.font_family, e.state.style.font_size,
                                           e.state.style.font_weight);
           nv::qt_util::apply_accent_palette(cb, e.default_palette, e.state.tint);
-          const QString css = checkbox_style_sheet(e.state);
+          const QString css = nv::qt_util::control_style_sheet(u"QCheckBox", e.state.style);
           if (cb.styleSheet() != css) cb.setStyleSheet(css);
         }
       } else if (e.widget->isEnabled() != enabled) {

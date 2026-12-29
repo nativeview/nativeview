@@ -91,6 +91,7 @@ void test_a11y_inputs_images_and_styles() {
   w.create(kCheck);
   a11y(w, kCheck, NV_ARIA_ROLE_CHECKBOX, "Agree");
   (void)w.set_str(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_HINT, "Accept the terms");
+  (void)w.set_str(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_KEY_SHORTCUTS, "Control+Alt+A");
   w.set(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_CHECKED, NV_ARIA_TRI_STATE_TRUE);
   w.set_events(kCheck, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD, NV_INTERACTION_EVENT_SET_PRESS);
   w.set(kCheck, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_CURSOR, NV_CURSOR_KIND_POINTER);
@@ -161,6 +162,7 @@ void test_a11y_inputs_images_and_styles() {
   NV_CHECK(role_of(check) == GTK_ACCESSIBLE_ROLE_CHECKBOX);
   sem = host.accessibility_info_for_node_id(kCheck);
   NV_CHECK(sem && sem->label == "Agree" && sem->hint == "Accept the terms" &&
+            sem->key_shortcuts == "Control+Alt+A" &&
             sem->checked == uint8_t{NV_ARIA_TRI_STATE_TRUE});
   NV_CHECK(gtk_widget_get_sensitive(check) && !gtk_widget_get_sensitive(host.widget_for_node_id(kDisabled)));
   NV_CHECK(host.accessibility_info_for_node_id(kDisabled)->disabled);
@@ -351,10 +353,12 @@ void test_a11y_inputs_images_and_styles() {
   g_object_add_weak_pointer(G_OBJECT(sw), reinterpret_cast<gpointer*>(&sw));
   app.w.set_f32(kCheck, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, 1.0f);
   app.w.set(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_ROLE, NV_ARIA_ROLE_CHECKBOX);
+  (void)app.w.set_str(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_KEY_SHORTCUTS, "");
   flush(host);
   GtkWidget* restored = host.widget_for_node_id(kCheck);
   NV_CHECK(sw == nullptr);
   NV_CHECK(role_of(restored) == GTK_ACCESSIBLE_ROLE_CHECKBOX);
+  NV_CHECK(host.accessibility_info_for_node_id(kCheck)->key_shortcuts.empty());
   NV_CHECK(gtk_widget_get_parent(restored) == column && gtk_widget_get_prev_sibling(restored) == heading);
 
   // --- Removal drops the widget and its CSS rule.

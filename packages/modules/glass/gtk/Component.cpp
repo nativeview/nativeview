@@ -2,6 +2,7 @@
 // linear-gradient specular rim highlight behind an unblurred `GtkFixed` child container.
 #include <nv/glass/gtk/component.hpp>
 
+#include <nv/gtk_component_helpers.hpp>
 #include <nv/host/core_resources.hpp>
 
 #include <algorithm>
@@ -13,14 +14,7 @@ namespace nv::glass_gtk {
 
 namespace {
 
-[[nodiscard]] GdkRGBA to_gdk_rgba(host::Rgba c) noexcept {
-  return GdkRGBA{
-      static_cast<float>(c.r()) / 255.0f,
-      static_cast<float>(c.g()) / 255.0f,
-      static_cast<float>(c.b()) / 255.0f,
-      static_cast<float>(c.a()) / 255.0f,
-  };
-}
+using nv::gtk_util::to_gdk_rgba;
 
 struct PodGlassState {
   uint8_t variant;

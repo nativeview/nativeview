@@ -56,4 +56,43 @@ inline void on_auth_done(void* ctx, int32_t status, uint8_t outcome_raw, const u
   }
 }
 
+/// Shared C11-core `authenticate` launcher (cancellation registration, request validation,
+/// `AuthCallbackState` ownership handoff, and error-path completion) for Linux and Windows hosts.
+template <typename RawHost, typename StartFn>
+inline void dispatch_c_authenticate(
+    RawHost* raw,
+    StartFn start_fn,
+    const std::shared_ptr<nv::host::CancelTracker>& cancel_tracker,
+    uint64_t request_id,
+    const nv::hybrid::WebAuthRequest& request,
+    std::function<void(int32_t, nv::hybrid::WebAuthResult)> on_done) {
+  auto flag = cancel_tracker->register_or_suppress(request_id);
+  if (!flag) return;
+  if (!validate_request(request)) {
+    if (!cancel_tracker->finish_and_check_suppressed(request_id, flag) && on_done) {
+      on_done(NV_MOD_INVALID_ARG, nv::hybrid::WebAuthResult{});
+    }
+    return;
+  }
+  auto state = std::make_unique<AuthCallbackState>();
+  state->request_id = request_id;
+  state->tracker = cancel_tracker;
+  state->cancelled = flag;
+  state->on_done = on_done;
+  const int32_t rc = start_fn(
+      raw,
+      nv::host::bytes_or_null(request.url),
+      request.url.size(),
+      nv::host::bytes_or_null(request.callbackScheme),
+      request.callbackScheme.size(),
+      request.ephemeralSession ? uint8_t{1u} : uint8_t{0u},
+      &on_auth_done,
+      state.get());
+  if (rc == NV_MOD_OK) {
+    (void)state.release();
+  } else if (!cancel_tracker->finish_and_check_suppressed(request_id, flag) && on_done) {
+    on_done(rc, nv::hybrid::WebAuthResult{});
+  }
+}
+
 }  // namespace nv::web_auth_detail

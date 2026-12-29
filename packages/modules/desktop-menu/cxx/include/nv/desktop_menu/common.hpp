@@ -68,6 +68,63 @@ inline std::vector<NvDmCTrayFrameView> pack_frame_views(const std::vector<nv::hy
   return out;
 }
 
+/// Packs a `MenuItemPatch` into a borrowed platform C patch struct (`NvDmApplePatch` / `NvDmWinPatch`).
+template <class PatchT>
+[[nodiscard]] inline PatchT pack_item_patch(const nv::hybrid::MenuItemPatch& patch) noexcept {
+  return PatchT{
+      .item_id = patch.itemId,
+      .has_label = static_cast<uint8_t>(patch.label.has_value() ? 1u : 0u),
+      .has_enabled = static_cast<uint8_t>(patch.enabled.has_value() ? 1u : 0u),
+      .has_checked = static_cast<uint8_t>(patch.checked.has_value() ? 1u : 0u),
+      .enabled = static_cast<uint8_t>((patch.enabled.has_value() && *patch.enabled) ? 1u : 0u),
+      .checked = static_cast<uint8_t>((patch.checked.has_value() && *patch.checked) ? 1u : 0u),
+      .label = patch.label.has_value() ? reinterpret_cast<const uint8_t*>(patch.label->data())
+                                       : nullptr,
+      .label_len = patch.label.has_value() ? patch.label->size() : 0u,
+  };
+}
+
+/// Packs a `TrayIconSpec` + borrowed views into a platform C tray spec (`NvDmAppleTraySpec` / `NvDmWinTraySpec`).
+template <class TraySpecT>
+[[nodiscard]] inline TraySpecT pack_tray_spec(
+    const nv::hybrid::TrayIconSpec& spec, const std::vector<NvDmCItemView>& packed_items,
+    const std::vector<NvDmCTrayFrameView>& packed_frames) noexcept {
+  return TraySpecT{
+      .tray_id = spec.trayId,
+      .title = reinterpret_cast<const uint8_t*>(spec.title.data()),
+      .title_len = spec.title.size(),
+      .tooltip = reinterpret_cast<const uint8_t*>(spec.tooltip.data()),
+      .tooltip_len = spec.tooltip.size(),
+      .accessible_label = reinterpret_cast<const uint8_t*>(spec.accessibleLabel.data()),
+      .accessible_label_len = spec.accessibleLabel.size(),
+      .frames = packed_frames.data(),
+      .frame_count = packed_frames.size(),
+      .is_template = static_cast<uint8_t>(spec.isTemplate ? 1u : 0u),
+      .visible = static_cast<uint8_t>(spec.visible ? 1u : 0u),
+      .menu_on_left_click = static_cast<uint8_t>(spec.menuOnLeftClick ? 1u : 0u),
+      .menu_items = packed_items.data(),
+      .menu_item_count = packed_items.size(),
+  };
+}
+
+/// Packs a `TrayIconPatch` into a borrowed `NvDmCTrayPatchView`.
+[[nodiscard]] inline NvDmCTrayPatchView pack_tray_patch(const nv::hybrid::TrayIconPatch& patch) noexcept {
+  return NvDmCTrayPatchView{
+      .tray_id = patch.trayId,
+      .has_title = static_cast<uint8_t>(patch.title.has_value() ? 1u : 0u),
+      .has_tooltip = static_cast<uint8_t>(patch.tooltip.has_value() ? 1u : 0u),
+      .has_visible = static_cast<uint8_t>(patch.visible.has_value() ? 1u : 0u),
+      .visible = static_cast<uint8_t>((patch.visible.has_value() && *patch.visible) ? 1u : 0u),
+      .title = patch.title.has_value() ? reinterpret_cast<const uint8_t*>(patch.title->data())
+                                       : nullptr,
+      .title_len = patch.title.has_value() ? patch.title->size() : 0u,
+      .tooltip = patch.tooltip.has_value()
+                     ? reinterpret_cast<const uint8_t*>(patch.tooltip->data())
+                     : nullptr,
+      .tooltip_len = patch.tooltip.has_value() ? patch.tooltip->size() : 0u,
+  };
+}
+
 inline nv::hybrid::TrayAnchorRect tray_anchor_from_c(const NvDmCTrayAnchorRect& raw) noexcept {
   nv::hybrid::TrayAnchorRect out{};
   out.x = raw.x;

@@ -589,4 +589,15 @@ struct ModelViewCollector {
   return std::move(collector.out);
 }
 
+/// Decodes `spec_bytes` and invokes `fn(const ChartSpecModelView&)`, swallowing exceptions to `false`.
+template <class Fn>
+[[nodiscard]] inline bool with_decoded_spec(std::span<const uint8_t> spec_bytes, Fn&& fn) noexcept {
+  try {
+    const std::optional<ChartSpecModelView> spec = decode_spec_view(spec_bytes);
+    return spec.has_value() && fn(*spec);
+  } catch (...) {
+    return false;
+  }
+}
+
 }  // namespace nv::charts

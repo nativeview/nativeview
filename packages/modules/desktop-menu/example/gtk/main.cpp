@@ -213,11 +213,7 @@ struct GuiState {
   uint64_t next_ctx_id = 1u;
 
   void append_log(const std::string& line) {
-    if (collector.log_buffer == nullptr) return;
-    GtkTextIter end{};
-    gtk_text_buffer_get_end_iter(collector.log_buffer, &end);
-    const std::string text = line + "\n";
-    gtk_text_buffer_insert(collector.log_buffer, &end, text.c_str(), static_cast<int>(text.size()));
+    nv::host::testing::append_text_line(collector.log_buffer, line);
   }
 };
 

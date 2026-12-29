@@ -49,20 +49,29 @@ struct OsModulesHandle {
   }
 };
 
-void finalize_module_handle(napi_env, void* data, void*) noexcept {
-  auto* h = static_cast<ModuleHandle*>(data);
+template <class Handle>
+void finalize_disposable_handle(napi_env, void* data, void*) noexcept {
+  auto* h = static_cast<Handle*>(data);
   if (h != nullptr) {
     h->dispose();
     delete h;
   }
 }
 
-void finalize_os_modules_handle(napi_env, void* data, void*) noexcept {
-  auto* h = static_cast<OsModulesHandle*>(data);
-  if (h != nullptr) {
-    h->dispose();
-    delete h;
+template <class Handle>
+napi_value dispose_external_handle(napi_env env, napi_callback_info info) {
+  size_t argc = 1u;
+  napi_value argv[1];
+  if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 1u) {
+    return nullptr;
   }
+  void* raw = nullptr;
+  if (napi_get_value_external(env, argv[0], &raw) == napi_ok && raw != nullptr) {
+    static_cast<Handle*>(raw)->dispose();
+  }
+  napi_value undef = nullptr;
+  (void)napi_get_undefined(env, &undef);
+  return undef;
 }
 
 }  // namespace
@@ -269,7 +278,7 @@ napi_value js_load_module(napi_env env, napi_callback_info info) {
   }
 
   napi_value ext = nullptr;
-  if (napi_create_external(env, h, &finalize_module_handle, nullptr, &ext) != napi_ok) {
+  if (napi_create_external(env, h, &finalize_disposable_handle<ModuleHandle>, nullptr, &ext) != napi_ok) {
     h->dispose();
     delete h;
     return nullptr;
@@ -278,18 +287,7 @@ napi_value js_load_module(napi_env env, napi_callback_info info) {
 }
 
 napi_value js_unload_module(napi_env env, napi_callback_info info) {
-  size_t argc = 1u;
-  napi_value argv[1];
-  if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 1u) {
-    return nullptr;
-  }
-  void* raw = nullptr;
-  if (napi_get_value_external(env, argv[0], &raw) == napi_ok && raw != nullptr) {
-    static_cast<ModuleHandle*>(raw)->dispose();
-  }
-  napi_value undef = nullptr;
-  (void)napi_get_undefined(env, &undef);
-  return undef;
+  return dispose_external_handle<ModuleHandle>(env, info);
 }
 
 napi_value js_attach_os_modules(napi_env env, napi_callback_info info) {
@@ -347,7 +345,7 @@ napi_value js_attach_os_modules(napi_env env, napi_callback_info info) {
   }
   auto* h = new OsModulesHandle{lib, attachment, detach_fn, false};
   napi_value ext = nullptr;
-  if (napi_create_external(env, h, &finalize_os_modules_handle, nullptr, &ext) != napi_ok) {
+  if (napi_create_external(env, h, &finalize_disposable_handle<OsModulesHandle>, nullptr, &ext) != napi_ok) {
     h->dispose();
     delete h;
     return nullptr;
@@ -356,18 +354,7 @@ napi_value js_attach_os_modules(napi_env env, napi_callback_info info) {
 }
 
 napi_value js_detach_os_modules(napi_env env, napi_callback_info info) {
-  size_t argc = 1u;
-  napi_value argv[1];
-  if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 1u) {
-    return nullptr;
-  }
-  void* raw = nullptr;
-  if (napi_get_value_external(env, argv[0], &raw) == napi_ok && raw != nullptr) {
-    static_cast<OsModulesHandle*>(raw)->dispose();
-  }
-  napi_value undef = nullptr;
-  (void)napi_get_undefined(env, &undef);
-  return undef;
+  return dispose_external_handle<OsModulesHandle>(env, info);
 }
 
 napi_value js_get_stats(napi_env env, napi_callback_info) {

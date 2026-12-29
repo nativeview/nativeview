@@ -166,46 +166,30 @@ size_t NvQtImageCache::size() const noexcept {
   return nv_image_cache_stats(cache_, &entries, nullptr) != 0u ? entries : 0u;
 }
 
+namespace {
+struct QtImageCacheTraits {
+  static QImage from_handle(uintptr_t h) { return *reinterpret_cast<const QImage*>(h); }
+  static nv::image::DecodedImage<QImage> decode(const nv::image::ImageSource& src) {
+    QImage img = decode_image(src);
+    if (img.isNull()) return {};
+    const auto cost = static_cast<size_t>(std::max<qsizetype>(1, img.sizeInBytes()));
+    const auto w = static_cast<uint32_t>(img.width());
+    const auto h = static_cast<uint32_t>(img.height());
+    return {img, reinterpret_cast<uintptr_t>(new QImage(img)), w, h, cost, true};
+  }
+  static QImage on_reject(uintptr_t h, QImage img) {
+    delete reinterpret_cast<QImage*>(h);
+    return img;
+  }
+};
+}  // namespace
+
 QImage NvQtImageCache::get(const nv::image::ImageSource& src) {
-  if (src.url.empty() && src.encoded.empty()) return {};
-  if (src.is_url()) return get(src, src.url);
-  const std::string key = nv::image::image_cache_key(src);
-  return get(src, key);
+  return nv::image::lookup_or_decode_source<QtImageCacheTraits>(cache_, src, hits_, misses_);
 }
 
 QImage NvQtImageCache::get(const nv::image::ImageSource& src, std::string_view cache_key) {
-  if (cache_ == nullptr || cache_key.empty() || (src.url.empty() && src.encoded.empty())) {
-    return {};
-  }
-  const auto* key_ptr = reinterpret_cast<const uint8_t*>(cache_key.data());
-  const uint64_t now_ms = host::steady_now_ms();
-  NvImageLookupResult out{};
-  const uint8_t status =
-      nv_image_cache_lookup(cache_, key_ptr, cache_key.size(), 0.0f, 0.0f, now_ms, &out);
-  if (status == NV_IMAGE_LOOKUP_HIT && out.user_handle != 0u) {
-    ++hits_;
-    return *reinterpret_cast<const QImage*>(out.user_handle);
-  }
-  if (status != NV_IMAGE_LOOKUP_MISS) return {};
-
-  ++misses_;
-  nv::image::InFlightCancelGuard cancel_guard(cache_, key_ptr, cache_key.size(), out.bucket,
-                                               out.generation);
-  QImage decoded = decode_image(src);
-  if (decoded.isNull()) {
-    cancel_guard.disarm();
-    nv_image_cache_fail(cache_, key_ptr, cache_key.size(), out.bucket, out.generation, now_ms);
-    return {};
-  }
-  auto* heap = new QImage(decoded);
-  const size_t byte_cost = static_cast<size_t>(std::max<qsizetype>(1, decoded.sizeInBytes()));
-  const uint8_t ok = nv_image_cache_deliver(
-      cache_, key_ptr, cache_key.size(), out.bucket, out.generation,
-      static_cast<uint32_t>(decoded.width()), static_cast<uint32_t>(decoded.height()), byte_cost,
-      reinterpret_cast<uintptr_t>(heap), now_ms);
-  cancel_guard.disarm();
-  if (ok == 0u) delete heap;
-  return decoded;
+  return nv::image::lookup_or_decode_cached<QtImageCacheTraits>(cache_, src, cache_key, hits_, misses_);
 }
 
 void NvQtImageCache::clear() {

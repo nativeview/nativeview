@@ -135,16 +135,11 @@ class StageWidget final : public QWidget {
 
 std::vector<uint8_t> rasterize_qt_date_text(const nv::date_text::DateTextEntry& entry, int64_t now_epoch_s, int width,
                                             int height) {
-  if (width <= 0 || height <= 0) return {};
-  QImage img(width, height, QImage::Format_RGBA8888);
-  img.fill(QColor(sc::kPanelBgRgb[0], sc::kPanelBgRgb[1], sc::kPanelBgRgb[2]));
-  {
-    QPainter painter(&img);
-    const bool ok = nv::date_text_qt::paint_date_text(
-        painter, QRectF(0.0, 0.0, static_cast<qreal>(width), static_cast<qreal>(height)), entry, now_epoch_s);
-    if (!ok) return {};
-  }
-  return test::qimage_to_tight_rgba(img);
+  return test::rasterize_qt_panel(
+      width, height, sc::kPanelBgRgb[0], sc::kPanelBgRgb[1], sc::kPanelBgRgb[2], [&](QPainter& painter) {
+        return nv::date_text_qt::paint_date_text(
+            painter, QRectF(0.0, 0.0, static_cast<qreal>(width), static_cast<qreal>(height)), entry, now_epoch_s);
+      });
 }
 
 int run_self_test_impl(int& argc, char** argv) {

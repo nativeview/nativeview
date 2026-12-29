@@ -239,6 +239,7 @@ void test_typography_and_accessibility() {
   text_node(w, kButton, "Go");
   w.set(kButton, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_ROLE, NV_ARIA_ROLE_BUTTON);
   (void)w.set_str(kButton, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_HINT, "Starts it");
+  (void)w.set_str(kButton, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_KEY_SHORTCUTS, "Control+G Alt+G");
   subscribe(w, kButton, {NV_INTERACTION_EVENT_PRESS});
   w.create(kCheck);
   size_node(w, kCheck, 20.0f, 20.0f);
@@ -298,6 +299,9 @@ void test_typography_and_accessibility() {
   NV_CHECK(heading->rect() == QRectF(item.mapToGlobal(head.topLeft()), head.size()).toAlignedRect());
   QAccessibleInterface* button = root->child(1);
   NV_CHECK(button->role() == QAccessible::Button && button->text(QAccessible::Description) == "Starts it");
+  NV_CHECK(button->text(QAccessible::Accelerator) == "Control+G Alt+G");
+  NV_CHECK(button->actionInterface()->keyBindingsForAction(QAccessibleActionInterface::pressAction()) ==
+           (QStringList{QStringLiteral("Control+G"), QStringLiteral("Alt+G")}));
   NV_CHECK(button->actionInterface()->actionNames() == QStringList{QAccessibleActionInterface::pressAction()});
   button->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
   NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kButton) == 1u);
@@ -335,11 +339,14 @@ void test_typography_and_accessibility() {
 
   // Semantics changes post events; removal invalidates the interface and posts ObjectDestroyed.
   (void)w.set_str(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_LABEL, "Agreed");
+  (void)w.set_str(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_KEY_SHORTCUTS, "Alt+C");
   w.set(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_CHECKED, NV_ARIA_TRI_STATE_FALSE);
   flush(item.host());
   NV_CHECK(A11yRecorder::count(QAccessible::NameChanged, QStringLiteral("Agreed")) == 1u);
+  NV_CHECK(A11yRecorder::count(QAccessible::AcceleratorChanged, QStringLiteral("Agreed")) == 1u);
   NV_CHECK(A11yRecorder::count(QAccessible::StateChanged, QStringLiteral("Agreed")) == 1u);
-  NV_CHECK(check->text(QAccessible::Name) == "Agreed" && !check->state().checked);
+  NV_CHECK(check->text(QAccessible::Name) == "Agreed" && check->text(QAccessible::Accelerator) == "Alt+C" &&
+           !check->state().checked);
   const QAccessible::Id check_id = QAccessible::uniqueId(check);
   w.remove(kCheck);
   const uint32_t rest[] = {kHeading, kButton, kSlider, kHidden, kDisabled, kGroup, kSecret};

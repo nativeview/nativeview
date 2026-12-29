@@ -271,25 +271,8 @@ class QtWidgetStepperComponent final : public QtWidgetNativeViewComponent {
 
   void mount_batch(QtWidgetSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<QWidget*>> items, host::ResourceLookup) override {
-    for (auto& it : items) {
-      auto entry = std::make_unique<StepperWidgetEntry>();
-      entry->host = ctx.host;
-      entry->id = it.id;
-      entry->has_visual_children = (host::tag_subtag(it.tag) & 1u) != 0u;
-      if (entry->has_visual_children) {
-        auto* container = new NvStepperContainer(entry.get(), nullptr);
-        entry->container = container;
-        entry->widget = container;
-      } else {
-        auto* ctrl = new NvStepperWidget(entry.get(), nullptr);
-        entry->default_font = ctrl->font();
-        entry->default_palette = ctrl->palette();
-        entry->control = ctrl;
-        entry->widget = ctrl;
-      }
-      *it.handle = entry->widget.data();
-      entries_[it.id] = std::move(entry);
-    }
+    nv::qt_util::mount_dual_widget_batch<&StepperWidgetEntry::control, &StepperWidgetEntry::container>(
+        ctx, items, entries_);
   }
 
   void sync_batch(QtWidgetSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,

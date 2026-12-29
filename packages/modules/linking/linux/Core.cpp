@@ -1,5 +1,6 @@
 #include <nv/linking/linux/host.hpp>
 #include <nv/linking/linux/core.h>
+#include <nv/os_modules/auto_register.hpp>
 
 namespace nv::linking_linux {
 
@@ -22,31 +23,11 @@ bool LinuxLinkingHost::canOpenUrl(NvSurfaceToken /*surface*/, std::string_view u
 }
 
 namespace {
-struct LinkingLinuxAutoRegister {
-  LinkingLinuxAutoRegister() {
-    auto shared_host = std::make_shared<std::shared_ptr<LinuxLinkingHost>>();
-    auto shared_mu = std::make_shared<std::mutex>();
-    auto ensure_host = [shared_host, shared_mu]() -> std::shared_ptr<LinuxLinkingHost> {
-      std::lock_guard<std::mutex> lock(*shared_mu);
-      if (!*shared_host) *shared_host = std::make_shared<LinuxLinkingHost>();
-      return *shared_host;
-    };
-    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::LinkingProvider>(
-        nv::hybrid::LinkingClient::kServiceId,
-        [ensure_host]() -> std::shared_ptr<nv::hybrid::LinkingProvider> {
-          return ensure_host();
-        });
-    nv::host::ServiceRegistry::register_default_event_transport_factory(
-        nv::hybrid::LinkingClient::kServiceId,
-        [ensure_host]() -> std::shared_ptr<nv::host::ServiceTransport> {
-          auto host = ensure_host();
-          auto hub = std::make_shared<nv::host::LocalEventHub>();
-          host->set_event_sink(hub->direct_event_sink());
-          return hub;
-        });
-  }
-};
-const LinkingLinuxAutoRegister g_linking_linux_autoregister{};
+const nv::os_modules::AutoRegisterOsModule<
+    nv::hybrid::LinkingProvider, LinuxLinkingHost, nv::hybrid::LinkingClient::kServiceId,
+    nv::os_modules::AutoRegisterEventMode::BindSinkAfterCreate>
+    g_linking_linux_autoregister{
+        [](LinuxLinkingHost& h, NvDirectEventSink s) { h.set_event_sink(s); }};
 }  // namespace
 
 }  // namespace nv::linking_linux

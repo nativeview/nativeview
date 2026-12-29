@@ -1,5 +1,5 @@
 #include <nv/app_scene/qt/host.hpp>
-#include <nv/host/service_registry.hpp>
+#include <nv/os_modules/auto_register.hpp>
 
 #include <nv/os_modules/ui_dispatch_qt.hpp>
 
@@ -115,37 +115,10 @@ void QtAppSceneHost::dispatch_ui_sync(std::function<void()> fn) {
 }
 
 namespace {
-struct AppSceneQtDefaultState {
-  std::mutex mu;
-  std::shared_ptr<nv::host::LocalEventHub> hub;
-  std::shared_ptr<QtAppSceneHost> host;
-};
-AppSceneQtDefaultState& default_qt_state() {
-  static auto* s = new AppSceneQtDefaultState();
-  return *s;
-}
-struct AppSceneQtAutoRegister {
-  AppSceneQtAutoRegister() {
-    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::AppSceneProvider>(
-        nv::hybrid::AppSceneClient::kServiceId,
-        []() -> std::shared_ptr<nv::hybrid::AppSceneProvider> {
-          auto& st = default_qt_state();
-          std::lock_guard<std::mutex> lock(st.mu);
-          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
-          if (!st.host) st.host = std::make_shared<QtAppSceneHost>(st.hub->direct_event_sink());
-          return st.host;
-        });
-    nv::host::ServiceRegistry::register_default_event_transport_factory(
-        nv::hybrid::AppSceneClient::kServiceId,
-        []() -> std::shared_ptr<nv::host::ServiceTransport> {
-          auto& st = default_qt_state();
-          std::lock_guard<std::mutex> lock(st.mu);
-          if (!st.hub) st.hub = std::make_shared<nv::host::LocalEventHub>();
-          return st.hub;
-        });
-  }
-};
-const AppSceneQtAutoRegister g_app_scene_qt_autoregister{};
+const nv::os_modules::AutoRegisterOsModule<
+    nv::hybrid::AppSceneProvider, QtAppSceneHost, nv::hybrid::AppSceneClient::kServiceId,
+    nv::os_modules::AutoRegisterEventMode::SharedHubCtor>
+    g_app_scene_qt_autoregister{};
 }  // namespace
 
 }  // namespace nv::app_scene

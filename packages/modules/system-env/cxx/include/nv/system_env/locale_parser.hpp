@@ -187,6 +187,30 @@ inline void locale_snapshot_from_raw_cb(
       uses_24h != 0u);
 }
 
+/// Deduplicates and pushes a retained snapshot (`theme_changed` / `locale_changed`) outside `mu`.
+template <typename Snapshot, typename EqFn, typename PushFn>
+inline int32_t push_snapshot_if_changed(
+    std::mutex& mu,
+    std::optional<Snapshot>& cached,
+    const NvDirectEventSink& stored_sink,
+    const NvSurfaceToken& stored_target,
+    const Snapshot& next,
+    bool force,
+    EqFn&& equal_fn,
+    PushFn&& push_fn) {
+  NvDirectEventSink sink{nullptr, nullptr};
+  NvSurfaceToken target{0u, 0u};
+  {
+    std::lock_guard<std::mutex> lock(mu);
+    if (!force && cached.has_value() && equal_fn(*cached, next)) return NV_MOD_OK;
+    cached = next;
+    sink = stored_sink;
+    target = stored_target;
+  }
+  if (sink.emit_fn == nullptr) return NV_MOD_OK;
+  return push_fn(sink, target, next);
+}
+
 /// Deduplicates and pushes a retained `theme_changed` snapshot outside `mu`.
 inline int32_t push_theme_if_changed(
     std::mutex& mu,
@@ -195,19 +219,9 @@ inline int32_t push_theme_if_changed(
     const NvSurfaceToken& stored_target,
     const nv::hybrid::RawThemeSnapshot& snap,
     bool force) {
-  NvDirectEventSink sink{nullptr, nullptr};
-  NvSurfaceToken target{0u, 0u};
-  {
-    std::lock_guard<std::mutex> lock(mu);
-    if (!force && cached.has_value() && theme_snapshots_equal(*cached, snap)) {
-      return NV_MOD_OK;
-    }
-    cached = snap;
-    sink = stored_sink;
-    target = stored_target;
-  }
-  if (sink.emit_fn == nullptr) return NV_MOD_OK;
-  return nv::hybrid::SystemEnvHostRegistration::pushThemeChanged(sink, target, snap);
+  return push_snapshot_if_changed(
+      mu, cached, stored_sink, stored_target, snap, force, theme_snapshots_equal,
+      nv::hybrid::SystemEnvHostRegistration::pushThemeChanged);
 }
 
 /// Deduplicates and pushes a retained `locale_changed` snapshot outside `mu`.
@@ -218,19 +232,9 @@ inline int32_t push_locale_if_changed(
     const NvSurfaceToken& stored_target,
     const nv::hybrid::LocaleSnapshot& loc,
     bool force) {
-  NvDirectEventSink sink{nullptr, nullptr};
-  NvSurfaceToken target{0u, 0u};
-  {
-    std::lock_guard<std::mutex> lock(mu);
-    if (!force && cached.has_value() && locale_snapshots_equal(*cached, loc)) {
-      return NV_MOD_OK;
-    }
-    cached = loc;
-    sink = stored_sink;
-    target = stored_target;
-  }
-  if (sink.emit_fn == nullptr) return NV_MOD_OK;
-  return nv::hybrid::SystemEnvHostRegistration::pushLocaleChanged(sink, target, loc);
+  return push_snapshot_if_changed(
+      mu, cached, stored_sink, stored_target, loc, force, locale_snapshots_equal,
+      nv::hybrid::SystemEnvHostRegistration::pushLocaleChanged);
 }
 
 /// Updates a validated positive finite `state.scale_factor` under `state.mu`; returns true if updated.

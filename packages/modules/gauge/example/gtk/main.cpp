@@ -25,18 +25,10 @@ namespace sc = nv::gauge::showcase;
 namespace test = nv::host::testing;
 
 std::vector<uint8_t> rasterize_cairo_gauge(const nv::gauge::GaugeEntry& entry, int width, int height) {
-  if (width <= 0 || height <= 0) return {};
-  test::CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
-  if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return {};
-  test::CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
-  cairo_set_source_rgb(cr.get(), sc::kPanelBgRgb[0] / 255.0, sc::kPanelBgRgb[1] / 255.0, sc::kPanelBgRgb[2] / 255.0);
-  cairo_paint(cr.get());
-
-  const bool drawn = nv::gauge_gtk::render_gauge_to_cairo(
-      cr.get(), static_cast<double>(width), static_cast<double>(height), entry);
-  cr.reset();
-  if (!drawn) return {};
-  return test::extract_cairo_surface_rgba(surface.get(), width, height);
+  return test::rasterize_cairo_panel(
+      width, height, sc::kPanelBgRgb[0], sc::kPanelBgRgb[1], sc::kPanelBgRgb[2], [&](cairo_t* cr) {
+        return nv::gauge_gtk::render_gauge_to_cairo(cr, static_cast<double>(width), static_cast<double>(height), entry);
+      });
 }
 
 void draw_centered_caption(cairo_t* cr, double cx, double y, const std::string& text, double px, PangoWeight weight,
@@ -255,10 +247,7 @@ void on_step_toggled(GtkToggleButton* btn, gpointer user_data) {
 }
 
 void on_tint_toggled(GtkToggleButton* btn, gpointer user_data) {
-  auto* st = static_cast<GuiState*>(user_data);
-  if (st == nullptr || !st->active || !gtk_toggle_button_get_active(btn)) return;
-  st->params.tint = static_cast<sc::GaugeTint>(GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(btn), "nv-tint")));
-  st->queue_redraw();
+  test::apply_enum_toggle<GuiState, &sc::GaugeParams::tint>(btn, user_data, "nv-tint");
 }
 
 void on_range_clicked(GtkButton*, gpointer user_data) {

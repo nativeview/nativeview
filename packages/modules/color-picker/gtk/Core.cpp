@@ -26,14 +26,10 @@ using nv::gtk_util::css_rgba;
 using nv::gtk_util::deferred_container_css;
 using nv::gtk_util::has_explicit_a11y_label;
 using nv::gtk_util::resolve_role;
+using nv::gtk_util::to_gdk_rgba;
 using nv::gtk_util::visual_box_css_props;
 
 std::atomic<uint32_t> g_next_instance_id{1u};
-
-[[nodiscard]] GdkRGBA to_gdk_rgba(host::Rgba c) noexcept {
-  return GdkRGBA{static_cast<float>(c.r()) / 255.0f, static_cast<float>(c.g()) / 255.0f,
-                 static_cast<float>(c.b()) / 255.0f, static_cast<float>(c.a()) / 255.0f};
-}
 
 [[nodiscard]] host::Rgba from_gdk_rgba(const GdkRGBA& g) noexcept {
   const auto to_u8 = [](float v) noexcept {

@@ -132,50 +132,31 @@ size_t GtkTextureLruCache::size() const noexcept {
              : 0u;
 }
 
+namespace {
+struct GtkImageCacheTraits {
+  static GdkTexture* from_handle(uintptr_t h) noexcept { return reinterpret_cast<GdkTexture*>(h); }
+  static nv::image::DecodedImage<GdkTexture*> decode(const nv::image::ImageSource& src) {
+    GdkTexture* tex = src.is_url() ? decode_url(src.url) : decode_bytes(src.encoded);
+    if (tex == nullptr) return {};
+    const auto w = static_cast<uint32_t>(std::max(0, gdk_texture_get_width(tex)));
+    const auto h = static_cast<uint32_t>(std::max(0, gdk_texture_get_height(tex)));
+    return {tex, reinterpret_cast<uintptr_t>(tex), w, h, static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, true};
+  }
+  static GdkTexture* on_reject(uintptr_t h, GdkTexture*) noexcept {
+    if (h != 0u) g_object_unref(reinterpret_cast<GdkTexture*>(h));
+    return nullptr;
+  }
+};
+}  // namespace
+
 GdkTexture* GtkTextureLruCache::get(const nv::image::ImageSource& src) {
-  if (src.url.empty() && src.encoded.empty()) return nullptr;
-  if (src.is_url()) return get(src, src.url);
-  const std::string key = nv::image::image_cache_key(src);
-  return get(src, key);
+  return nv::image::lookup_or_decode_source<GtkImageCacheTraits>(
+      static_cast<NvImageCache*>(cache_), src, hits_, misses_);
 }
 
 GdkTexture* GtkTextureLruCache::get(const nv::image::ImageSource& src, std::string_view cache_key) {
-  if (cache_ == nullptr || cache_key.empty() || (src.url.empty() && src.encoded.empty())) {
-    return nullptr;
-  }
-  const auto* key_ptr = reinterpret_cast<const uint8_t*>(cache_key.data());
-  const uint64_t now_ms = host::steady_now_ms();
-  auto* c = static_cast<NvImageCache*>(cache_);
-
-  NvImageLookupResult res{};
-  const uint8_t status =
-      nv_image_cache_lookup(c, key_ptr, cache_key.size(), 0.0f, 0.0f, now_ms, &res);
-  if (status == NV_IMAGE_LOOKUP_HIT && res.user_handle != 0u) {
-    ++hits_;
-    return reinterpret_cast<GdkTexture*>(res.user_handle);
-  }
-  if (status != NV_IMAGE_LOOKUP_MISS) return nullptr;
-
-  ++misses_;
-  nv::image::InFlightCancelGuard cancel_guard(c, key_ptr, cache_key.size(), res.bucket,
-                                               res.generation);
-  GdkTexture* decoded = src.is_url() ? decode_url(src.url) : decode_bytes(src.encoded);
-  if (decoded == nullptr) {
-    cancel_guard.disarm();
-    nv_image_cache_fail(c, key_ptr, cache_key.size(), res.bucket, res.generation, now_ms);
-    return nullptr;
-  }
-
-  const uint32_t w = static_cast<uint32_t>(std::max(0, gdk_texture_get_width(decoded)));
-  const uint32_t h = static_cast<uint32_t>(std::max(0, gdk_texture_get_height(decoded)));
-  const size_t bytes = std::max<size_t>(1u, static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
-  const uint8_t inserted = nv_image_cache_deliver(
-      c, key_ptr, cache_key.size(), res.bucket, res.generation, w, h, bytes,
-      reinterpret_cast<uintptr_t>(decoded), now_ms);
-  cancel_guard.disarm();
-  if (inserted != 0u) return decoded;
-  g_object_unref(decoded);
-  return nullptr;
+  return nv::image::lookup_or_decode_cached<GtkImageCacheTraits>(
+      static_cast<NvImageCache*>(cache_), src, cache_key, hits_, misses_);
 }
 
 void GtkTextureLruCache::clear() {

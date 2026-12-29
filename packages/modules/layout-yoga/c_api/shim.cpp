@@ -223,8 +223,10 @@ static inline void apply_dim_auto(
     set_pt(node, val);
   } else if (tag == 2 && std::isfinite(val) && val >= 0.0f) {
     set_pct(node, val);
-  } else {
+  } else if (set_auto != nullptr) {
     set_auto(node);
+  } else {
+    set_pt(node, YGUndefined);
   }
 }
 
@@ -234,13 +236,7 @@ static inline void apply_dim_opt(
     float val,
     void (*set_pt)(YGNodeRef, float),
     void (*set_pct)(YGNodeRef, float)) noexcept {
-  if (tag == 1 && std::isfinite(val) && val >= 0.0f) {
-    set_pt(node, val);
-  } else if (tag == 2 && std::isfinite(val) && val >= 0.0f) {
-    set_pct(node, val);
-  } else {
-    set_pt(node, YGUndefined);
-  }
+  apply_dim_auto(node, tag, val, set_pt, set_pct, nullptr);
 }
 
 void nv_yg_node_apply_layout(YGNodeRef node, const NvYogaLayoutProps* props) noexcept {

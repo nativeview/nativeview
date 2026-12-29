@@ -284,6 +284,27 @@ int32_t on_host_channel_publish(void* host_ctx, uint32_t channel_id, uint32_t fl
   return rc;
 }
 
+// Any thread: must not touch owner-thread fields (`scene`, `last_error`).
+template <class MemberFn, class... Args>
+jint dispatch_surface_direct_span(JNIEnv* env, jlong handle, jobject payload, jint len, MemberFn fn,
+                                  Args... args) noexcept {
+  const AndroidSurface* s = surface_of(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  std::span<const uint8_t> bytes;
+  if (!direct_buffer_span(env, payload, len, &bytes)) return NV_RUNTIME_INVALID_ARG;
+  return static_cast<jint>((s->session.*fn)(args..., bytes));
+}
+
+template <class MemberFn, class... Args>
+jint dispatch_surface_byte_array(JNIEnv* env, jlong handle, jbyteArray payload, MemberFn fn,
+                                 Args... args) noexcept {
+  const AndroidSurface* s = surface_of(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  return with_byte_array_span(env, payload, [&](std::span<const uint8_t> bytes) {
+    return (s->session.*fn)(args..., bytes);
+  });
+}
+
 }  // namespace
 
 extern "C" {
@@ -441,69 +462,38 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setHostCallb
 
 JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_completeHostRequest__JJILjava_nio_ByteBuffer_2I(
     JNIEnv* env, jclass, jlong handle, jlong request_id, jint host_status, jobject payload, jint len) {
-  // Any thread: must not touch owner-thread fields (`scene`, `last_error`).
-  const AndroidSurface* s = surface_of(handle);
-  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
-  std::span<const uint8_t> bytes;
-  if (!direct_buffer_span(env, payload, len, &bytes)) return NV_RUNTIME_INVALID_ARG;
-  return static_cast<jint>(
-      s->session.complete_host_request(static_cast<uint64_t>(request_id), static_cast<int32_t>(host_status), bytes));
+  return dispatch_surface_direct_span(env, handle, payload, len, &nv::host::RuntimeSession::complete_host_request,
+                                      static_cast<uint64_t>(request_id), static_cast<int32_t>(host_status));
 }
 
-JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_completeHostRequest__JJI_3B(JNIEnv* env, jclass, jlong handle,
-                                                                                   jlong request_id, jint host_status,
-                                                                                   jbyteArray payload) {
-  // Any thread: must not touch owner-thread fields (`scene`, `last_error`).
-  const AndroidSurface* s = surface_of(handle);
-  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
-  return with_byte_array_span(env, payload, [&](std::span<const uint8_t> bytes) {
-    return s->session.complete_host_request(static_cast<uint64_t>(request_id), static_cast<int32_t>(host_status),
-                                            bytes);
-  });
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_completeHostRequest__JJI_3B(
+    JNIEnv* env, jclass, jlong handle, jlong request_id, jint host_status, jbyteArray payload) {
+  return dispatch_surface_byte_array(env, handle, payload, &nv::host::RuntimeSession::complete_host_request,
+                                     static_cast<uint64_t>(request_id), static_cast<int32_t>(host_status));
 }
 
 JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_pushHostEvent__JIILjava_nio_ByteBuffer_2I(
     JNIEnv* env, jclass, jlong handle, jint service_id, jint event_id, jobject payload, jint len) {
-  // Any thread: must not touch owner-thread fields (`scene`, `last_error`).
-  const AndroidSurface* s = surface_of(handle);
-  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
-  std::span<const uint8_t> bytes;
-  if (!direct_buffer_span(env, payload, len, &bytes)) return NV_RUNTIME_INVALID_ARG;
-  return static_cast<jint>(
-      s->session.push_host_event(static_cast<uint32_t>(service_id), static_cast<uint32_t>(event_id), bytes));
+  return dispatch_surface_direct_span(env, handle, payload, len, &nv::host::RuntimeSession::push_host_event,
+                                      static_cast<uint32_t>(service_id), static_cast<uint32_t>(event_id));
 }
 
-JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_pushHostEvent__JII_3B(JNIEnv* env, jclass, jlong handle,
-                                                                           jint service_id, jint event_id,
-                                                                           jbyteArray payload) {
-  // Any thread: must not touch owner-thread fields (`scene`, `last_error`).
-  const AndroidSurface* s = surface_of(handle);
-  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
-  return with_byte_array_span(env, payload, [&](std::span<const uint8_t> bytes) {
-    return s->session.push_host_event(static_cast<uint32_t>(service_id), static_cast<uint32_t>(event_id), bytes);
-  });
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_pushHostEvent__JII_3B(
+    JNIEnv* env, jclass, jlong handle, jint service_id, jint event_id, jbyteArray payload) {
+  return dispatch_surface_byte_array(env, handle, payload, &nv::host::RuntimeSession::push_host_event,
+                                     static_cast<uint32_t>(service_id), static_cast<uint32_t>(event_id));
 }
 
 JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_publishHostChannel__JIILjava_nio_ByteBuffer_2I(
     JNIEnv* env, jclass, jlong handle, jint channel_id, jint flags, jobject payload, jint len) {
-  // Any thread: must not touch owner-thread fields (`scene`, `last_error`).
-  const AndroidSurface* s = surface_of(handle);
-  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
-  std::span<const uint8_t> bytes;
-  if (!direct_buffer_span(env, payload, len, &bytes)) return NV_RUNTIME_INVALID_ARG;
-  return static_cast<jint>(
-      s->session.publish_host_channel(static_cast<uint32_t>(channel_id), static_cast<uint32_t>(flags), bytes));
+  return dispatch_surface_direct_span(env, handle, payload, len, &nv::host::RuntimeSession::publish_host_channel,
+                                      static_cast<uint32_t>(channel_id), static_cast<uint32_t>(flags));
 }
 
-JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_publishHostChannel__JII_3B(JNIEnv* env, jclass, jlong handle,
-                                                                                jint channel_id, jint flags,
-                                                                                jbyteArray payload) {
-  // Any thread: must not touch owner-thread fields (`scene`, `last_error`).
-  const AndroidSurface* s = surface_of(handle);
-  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
-  return with_byte_array_span(env, payload, [&](std::span<const uint8_t> bytes) {
-    return s->session.publish_host_channel(static_cast<uint32_t>(channel_id), static_cast<uint32_t>(flags), bytes);
-  });
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_publishHostChannel__JII_3B(
+    JNIEnv* env, jclass, jlong handle, jint channel_id, jint flags, jbyteArray payload) {
+  return dispatch_surface_byte_array(env, handle, payload, &nv::host::RuntimeSession::publish_host_channel,
+                                     static_cast<uint32_t>(channel_id), static_cast<uint32_t>(flags));
 }
 
 }  // extern "C"

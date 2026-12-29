@@ -1,9 +1,9 @@
 // Host-side JNI invoke, cancellation, and event-observer bridge over `NvRuntimeApi` v8.
 #include "Surface.hpp"
 
+#include <nv/host/direct_hybrid.hpp>
+
 #include <limits>
-#include <mutex>
-#include <unordered_map>
 
 namespace nv::android {
 
@@ -38,44 +38,7 @@ jmethodID cached_interface_mid(JNIEnv* env, std::atomic<jmethodID>& cache, const
 std::atomic<jmethodID> g_complete_mid{nullptr};
 std::atomic<jmethodID> g_event_mid{nullptr};
 
-/// Process-wide mutex-guarded integer-token table for in-flight JNI async calls.
-/// Passing opaque monotonic `uintptr_t` handles (never raw heap pointers) eliminates double-free
-/// and UAF races between `on_jni_host_invoke_complete`, sync returns, and error paths.
-class JniAsyncTable final {
- public:
-  static JniAsyncTable& global() noexcept {
-    static auto* const kInstance = new JniAsyncTable();
-    return *kInstance;
-  }
-
-  void* insert(JniAsyncEntry entry) {
-    std::lock_guard<std::mutex> lock(mu_);
-    uintptr_t id = next_id_++;
-    if (id == 0u) id = next_id_++;
-    while (entries_.find(id) != entries_.end()) {
-      id = next_id_++;
-      if (id == 0u) id = next_id_++;
-    }
-    entries_.emplace(id, entry);
-    return reinterpret_cast<void*>(id);
-  }
-
-  bool take(void* raw_token, JniAsyncEntry& out) noexcept {
-    if (raw_token == nullptr) return false;
-    const uintptr_t id = reinterpret_cast<uintptr_t>(raw_token);
-    std::lock_guard<std::mutex> lock(mu_);
-    auto it = entries_.find(id);
-    if (it == entries_.end()) return false;
-    out = it->second;
-    entries_.erase(it);
-    return true;
-  }
-
- private:
-  std::mutex mu_;
-  uintptr_t next_id_ = 1u;
-  std::unordered_map<uintptr_t, JniAsyncEntry> entries_;
-};
+using JniAsyncTable = nv::host::detail::OpaqueHandleTable<JniAsyncEntry>;
 
 /// Releases a pre-registered `JniAsyncTable` entry and its `GlobalRef` unless the call stays
 /// pending.

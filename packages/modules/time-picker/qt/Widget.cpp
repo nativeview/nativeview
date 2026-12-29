@@ -263,25 +263,8 @@ class QtWidgetTimePickerComponent final : public QtWidgetNativeViewComponent {
 
   void mount_batch(QtWidgetSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<QWidget*>> items, host::ResourceLookup) override {
-    for (auto& it : items) {
-      auto entry = std::make_unique<TimePickerWidgetEntry>();
-      entry->host = ctx.host;
-      entry->id = it.id;
-      entry->has_visual_children = (host::tag_subtag(it.tag) & 1u) != 0u;
-      if (entry->has_visual_children) {
-        auto* container = new NvTimePickerContainer(entry.get(), nullptr);
-        entry->container = container;
-        entry->widget = container;
-      } else {
-        auto* ed = new NvTimePickerWidget(entry.get(), nullptr);
-        entry->default_font = ed->font();
-        entry->default_palette = ed->palette();
-        entry->editor = ed;
-        entry->widget = ed;
-      }
-      *it.handle = entry->widget.data();
-      entries_[it.id] = std::move(entry);
-    }
+    nv::qt_util::mount_dual_widget_batch<&TimePickerWidgetEntry::editor, &TimePickerWidgetEntry::container>(
+        ctx, items, entries_);
   }
 
   void sync_batch(QtWidgetSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,

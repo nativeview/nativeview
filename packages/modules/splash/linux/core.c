@@ -201,14 +201,15 @@ int32_t nv_splash_linux_set_geometry(
   return rc;
 }
 
-uint8_t nv_splash_linux_on_first_frame(NvSplashLinuxHost* host) {
+static uint8_t nv_splash_linux_run_hide_transition(
+    NvSplashLinuxHost* host, uint8_t (*transition)(NvSplashStateMachine*)) {
   if (host == NULL) return 0u;
   NvSplashPresenter presenter;
   int pinned = 0;
 
   pthread_mutex_lock(&host->mu);
-  const uint8_t hid = nv_splash_sm_on_first_frame(&host->sm);
-  if (hid != 0u) {
+  const uint8_t changed = transition(&host->sm);
+  if (changed != 0u) {
     pinned = nv_splash_presenter_acquire_locked(&host->slot, &presenter);
   }
   pthread_mutex_unlock(&host->mu);
@@ -216,7 +217,11 @@ uint8_t nv_splash_linux_on_first_frame(NvSplashLinuxHost* host) {
   if (pinned) {
     nv_splash_linux_invoke_hide_complete(host, &presenter);
   }
-  return hid;
+  return changed;
+}
+
+uint8_t nv_splash_linux_on_first_frame(NvSplashLinuxHost* host) {
+  return nv_splash_linux_run_hide_transition(host, &nv_splash_sm_on_first_frame);
 }
 
 int32_t nv_splash_linux_prevent_auto_hide(NvSplashLinuxHost* host) {
@@ -286,22 +291,7 @@ int32_t nv_splash_linux_tick(NvSplashLinuxHost* host, NvSplashExitSample* out_sa
 }
 
 uint8_t nv_splash_linux_complete_hide(NvSplashLinuxHost* host) {
-  if (host == NULL) return 0u;
-
-  NvSplashPresenter presenter;
-  int pinned = 0;
-
-  pthread_mutex_lock(&host->mu);
-  const uint8_t completed = nv_splash_sm_complete_hide(&host->sm);
-  if (completed != 0u) {
-    pinned = nv_splash_presenter_acquire_locked(&host->slot, &presenter);
-  }
-  pthread_mutex_unlock(&host->mu);
-
-  if (pinned) {
-    nv_splash_linux_invoke_hide_complete(host, &presenter);
-  }
-  return completed;
+  return nv_splash_linux_run_hide_transition(host, &nv_splash_sm_complete_hide);
 }
 
 int32_t nv_splash_linux_state(NvSplashLinuxHost* host, uint8_t* out_state) {

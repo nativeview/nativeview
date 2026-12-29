@@ -1,5 +1,6 @@
 #include <nv/system_env/linux/host.hpp>
 #include <nv/system_env/linux/core.h>
+#include <nv/os_modules/auto_register.hpp>
 
 #include <nv/system_env/locale_parser.hpp>
 
@@ -132,31 +133,11 @@ void LinuxSystemEnvHost::notify_locale_changed(bool force) {
 }
 
 namespace {
-struct SystemEnvLinuxAutoRegister {
-  SystemEnvLinuxAutoRegister() {
-    auto shared_host = std::make_shared<std::shared_ptr<LinuxSystemEnvHost>>();
-    auto shared_mu = std::make_shared<std::mutex>();
-    auto ensure_host = [shared_host, shared_mu]() -> std::shared_ptr<LinuxSystemEnvHost> {
-      std::lock_guard<std::mutex> lock(*shared_mu);
-      if (!*shared_host) *shared_host = std::make_shared<LinuxSystemEnvHost>();
-      return *shared_host;
-    };
-    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::SystemEnvProvider>(
-        nv::hybrid::SystemEnvClient::kServiceId,
-        [ensure_host]() -> std::shared_ptr<nv::hybrid::SystemEnvProvider> {
-          return ensure_host();
-        });
-    nv::host::ServiceRegistry::register_default_event_transport_factory(
-        nv::hybrid::SystemEnvClient::kServiceId,
-        [ensure_host]() -> std::shared_ptr<nv::host::ServiceTransport> {
-          auto host = ensure_host();
-          auto hub = std::make_shared<nv::host::LocalEventHub>();
-          host->start_watching(hub->direct_event_sink());
-          return hub;
-        });
-  }
-};
-const SystemEnvLinuxAutoRegister g_system_env_linux_autoregister{};
+const nv::os_modules::AutoRegisterOsModule<
+    nv::hybrid::SystemEnvProvider, LinuxSystemEnvHost, nv::hybrid::SystemEnvClient::kServiceId,
+    nv::os_modules::AutoRegisterEventMode::BindSinkAfterCreate>
+    g_system_env_linux_autoregister{
+        [](LinuxSystemEnvHost& h, NvDirectEventSink s) { h.start_watching(s); }};
 }  // namespace
 
 }  // namespace nv::system_env_linux

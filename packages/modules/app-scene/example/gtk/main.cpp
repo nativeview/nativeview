@@ -13,6 +13,8 @@
 #include <gtk/gtk.h>
 
 #include <nv/app_scene/gtk/host.hpp>
+#include <nv/host/testing/direct_probe.hpp>
+#include <nv/host/testing/showcase_gtk.hpp>
 #include "../presets.hpp"
 
 namespace {
@@ -265,15 +267,7 @@ struct GuiState {
   bool reanchor_alt = false;
 
   void append_log(const std::string& line) noexcept {
-    try {
-      if (collector.log_buffer == nullptr) return;
-      GtkTextIter end{};
-      gtk_text_buffer_get_end_iter(collector.log_buffer, &end);
-      const std::string text = line + "\n";
-      gtk_text_buffer_insert(collector.log_buffer, &end, text.c_str(),
-                             static_cast<int>(text.size()));
-    } catch (...) {
-    }
+    nv::host::testing::append_log_line(collector.log_buffer, line);
   }
 
   void refresh_status() noexcept {
@@ -313,18 +307,10 @@ struct GuiState {
 
 template <class Fn>
 void run_gui_action(GuiState* st, const char* op_name, Fn&& fn) noexcept {
-  if (st == nullptr || st->host == nullptr) return;
-  try {
-    fn(*st);
-    st->refresh_status();
-  } catch (const nv::host::DirectError& err) {
-    st->append_log(std::string(op_name) + " -> status=" + std::to_string(err.code()) + " (" +
-                   err.what() + ")");
-  } catch (const std::exception& err) {
-    st->append_log(std::string(op_name) + " -> " + err.what());
-  } catch (...) {
-    st->append_log(std::string(op_name) + " -> unknown error");
-  }
+  nv::host::testing::run_direct_gui_action(st, op_name, [&](GuiState& s) {
+    fn(s);
+    s.refresh_status();
+  });
 }
 
 void on_open_settings(GtkButton*, gpointer data) noexcept {

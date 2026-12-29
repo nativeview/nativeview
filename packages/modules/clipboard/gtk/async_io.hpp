@@ -103,19 +103,30 @@ inline bool formats_have_format(
 }
 
 inline void validate_rich_no_nul(const nv::hybrid::RichClipboardPayload& payload) {
-  if (!payload.plainText.has_value() && !payload.html.has_value() && !payload.rtf.has_value()) {
-    throw nv::host::DirectError(
-        NV_MOD_INVALID_ARG, "GTK4 rich clipboard payload must have at least one representation");
-  }
-  auto check = [](const std::optional<std::string>& opt) {
-    if (opt.has_value() && opt->find('\0') != std::string::npos) {
-      throw nv::host::DirectError(
-          NV_MOD_INVALID_ARG, "GTK4 clipboard text must not contain NUL bytes");
+  nv::clipboard_detail::validate_rich_payload_no_nul(
+      payload, "GTK4 rich clipboard payload must have at least one representation",
+      "GTK4 clipboard text must not contain NUL bytes");
+}
+
+template <class WriteFn>
+inline void run_sync_gtk_write_async(const std::shared_ptr<GtkClipboardHost::State>& state,
+                                     uint64_t request_id, WriteFn&& write_fn,
+                                     const std::function<void(int32_t)>& on_done) {
+  {
+    std::lock_guard<std::mutex> lock(state->mu);
+    if (state->tombstones.consume_unlocked(request_id)) {
+      if (on_done) on_done(NV_MOD_CANCELLED);
+      return;
     }
-  };
-  check(payload.plainText);
-  check(payload.html);
-  check(payload.rtf);
+  }
+  try {
+    write_fn();
+    if (on_done) on_done(NV_MOD_OK);
+  } catch (const nv::host::DirectError& e) {
+    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
+  } catch (...) {
+    if (on_done) on_done(NV_MOD_INTERNAL_ERROR);
+  }
 }
 
 inline void set_gdk_rich_content(

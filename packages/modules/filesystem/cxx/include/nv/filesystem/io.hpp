@@ -4,6 +4,7 @@
 
 #include <nv/filesystem/FilesystemHybridSpec.generated.hpp>
 #include <nv/host/api.h>
+#include <nv/host/ascii.hpp>
 #include <nv/host/utf8.h>
 
 #include <cerrno>
@@ -26,17 +27,7 @@ namespace nv::filesystem_cxx {
 
 namespace detail {
 
-[[nodiscard]] inline bool ascii_ieq(std::string_view a, std::string_view b) noexcept {
-  if (a.size() != b.size()) return false;
-  for (size_t i = 0u; i < a.size(); ++i) {
-    unsigned char ca = static_cast<unsigned char>(a[i]);
-    unsigned char cb = static_cast<unsigned char>(b[i]);
-    if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
-    if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
-    if (ca != cb) return false;
-  }
-  return true;
-}
+using nv::host::ascii_iequals;
 
 [[nodiscard]] inline bool is_rfc3986_scheme(std::string_view scheme) noexcept {
   if (scheme.empty()) return false;
@@ -100,7 +91,7 @@ namespace detail {
   const size_t sep = uri.find("://");
   if (sep != std::string_view::npos && detail::is_rfc3986_scheme(uri.substr(0u, sep))) {
     const std::string_view scheme = uri.substr(0u, sep);
-    if (!detail::ascii_ieq(scheme, "file")) return NV_MOD_UNSUPPORTED;
+    if (!detail::ascii_iequals(scheme, "file")) return NV_MOD_UNSUPPORTED;
     const std::string_view rest = uri.substr(sep + 3u);
     std::string_view authority;
     std::string_view path_part;
@@ -112,7 +103,7 @@ namespace detail {
       authority = rest.substr(0u, slash);
       path_part = rest.substr(slash);
     }
-    if (!authority.empty() && !detail::ascii_ieq(authority, "localhost")) {
+    if (!authority.empty() && !detail::ascii_iequals(authority, "localhost")) {
 #ifdef _WIN32
       std::string dec_host;
       std::string dec_path;

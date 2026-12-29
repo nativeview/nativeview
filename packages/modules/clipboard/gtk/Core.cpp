@@ -357,21 +357,7 @@ void GtkClipboardHost::writeRichAsync(
     uint64_t request_id,
     const nv::hybrid::RichClipboardPayload& payload,
     std::function<void(int32_t)> on_done) {
-  {
-    std::lock_guard<std::mutex> lock(state_->mu);
-    if (state_->tombstones.consume_unlocked(request_id)) {
-      if (on_done) on_done(NV_MOD_CANCELLED);
-      return;
-    }
-  }
-  try {
-    writeRich(surface, payload);
-    if (on_done) on_done(NV_MOD_OK);
-  } catch (const nv::host::DirectError& e) {
-    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
-  } catch (...) {
-    if (on_done) on_done(NV_MOD_INTERNAL_ERROR);
-  }
+  detail::run_sync_gtk_write_async(state_, request_id, [&]() { writeRich(surface, payload); }, on_done);
 }
 
 void GtkClipboardHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
@@ -465,21 +451,7 @@ void GtkClipboardHost::writeImagePngAsync(
     uint64_t request_id,
     nv::host::ByteView png,
     std::function<void(int32_t)> on_done) {
-  {
-    std::lock_guard<std::mutex> lock(state_->mu);
-    if (state_->tombstones.consume_unlocked(request_id)) {
-      if (on_done) on_done(NV_MOD_CANCELLED);
-      return;
-    }
-  }
-  try {
-    writeImagePng(surface, png);
-    if (on_done) on_done(NV_MOD_OK);
-  } catch (const nv::host::DirectError& e) {
-    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
-  } catch (...) {
-    if (on_done) on_done(NV_MOD_INTERNAL_ERROR);
-  }
+  detail::run_sync_gtk_write_async(state_, request_id, [&]() { writeImagePng(surface, png); }, on_done);
 }
 
 std::optional<std::vector<std::string>> GtkClipboardHost::readFiles(NvSurfaceToken /*surface*/) {
@@ -557,21 +529,7 @@ void GtkClipboardHost::writeFilesAsync(
     uint64_t request_id,
     const std::vector<std::string>& paths,
     std::function<void(int32_t)> on_done) {
-  {
-    std::lock_guard<std::mutex> lock(state_->mu);
-    if (state_->tombstones.consume_unlocked(request_id)) {
-      if (on_done) on_done(NV_MOD_CANCELLED);
-      return;
-    }
-  }
-  try {
-    writeFiles(surface, paths);
-    if (on_done) on_done(NV_MOD_OK);
-  } catch (const nv::host::DirectError& e) {
-    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
-  } catch (...) {
-    if (on_done) on_done(NV_MOD_INTERNAL_ERROR);
-  }
+  detail::run_sync_gtk_write_async(state_, request_id, [&]() { writeFiles(surface, paths); }, on_done);
 }
 
 namespace {

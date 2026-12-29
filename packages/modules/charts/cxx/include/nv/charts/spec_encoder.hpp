@@ -97,14 +97,7 @@ class ChartSpecEncoder {
 
   ChartSpecEncoder& reference_line(uint32_t axis, float value, ColorSlot slot = ColorSlot::Threshold,
                                    uint32_t flags = 0u, std::string_view label = {}) {
-    ops_.push_back(static_cast<uint32_t>(spec_codec::Opcode::ReferenceLine));
-    ops_.push_back(axis);
-    ops_.push_back(std::bit_cast<uint32_t>(value));
-    ops_.push_back(static_cast<uint32_t>(slot));
-    ops_.push_back(flags);
-    push_str(label);
-    ++op_count_;
-    return *this;
+    return push_keyed_float_op(spec_codec::Opcode::ReferenceLine, axis, value, slot, flags, label, nullptr);
   }
 
   ChartSpecEncoder& treemap_group(uint32_t group_idx, ColorSlot slot, std::string_view label) {
@@ -119,15 +112,7 @@ class ChartSpecEncoder {
 
   ChartSpecEncoder& treemap_tile(uint32_t group_idx, float weight, ColorSlot slot, std::string_view label,
                                  std::string_view detail = {}, uint32_t flags = 0u) {
-    ops_.push_back(static_cast<uint32_t>(spec_codec::Opcode::TreemapTile));
-    ops_.push_back(group_idx);
-    ops_.push_back(std::bit_cast<uint32_t>(weight));
-    ops_.push_back(static_cast<uint32_t>(slot));
-    ops_.push_back(flags);
-    push_str(label);
-    push_str(detail);
-    ++op_count_;
-    return *this;
+    return push_keyed_float_op(spec_codec::Opcode::TreemapTile, group_idx, weight, slot, flags, label, &detail);
   }
 
   ChartSpecEncoder& heatmap_cell(uint32_t row, uint32_t col, float value, ColorSlot slot, std::string_view label = {}) {
@@ -171,6 +156,19 @@ class ChartSpecEncoder {
   }
 
  private:
+  ChartSpecEncoder& push_keyed_float_op(spec_codec::Opcode op, uint32_t key, float value, ColorSlot slot,
+                                        uint32_t flags, std::string_view label, const std::string_view* detail) {
+    ops_.push_back(static_cast<uint32_t>(op));
+    ops_.push_back(key);
+    ops_.push_back(std::bit_cast<uint32_t>(value));
+    ops_.push_back(static_cast<uint32_t>(slot));
+    ops_.push_back(flags);
+    push_str(label);
+    if (detail != nullptr) push_str(*detail);
+    ++op_count_;
+    return *this;
+  }
+
   void push_str(std::string_view s) {
     ops_.push_back(static_cast<uint32_t>(s.size()));
     const size_t padded = (s.size() + 3u) & ~size_t{3u};

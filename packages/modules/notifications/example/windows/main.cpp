@@ -15,6 +15,7 @@
 #endif
 #include <windows.h>
 
+#include <nv/host/utf16.hpp>
 #include <nv/notifications/nv_notifications_policy.generated.h>
 #include <nv/notifications/windows/host.h>
 
@@ -301,18 +302,10 @@ struct App {
 
 App* g_app = nullptr;
 
-std::wstring widen(std::string_view s) {
-  if (s.empty()) return {};
-  const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-  std::wstring out(static_cast<size_t>(n), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
-  return out;
-}
-
 void log_line(const std::string& line) {
   std::printf("%s\n", line.c_str());
   if (g_app == nullptr || g_app->log == nullptr) return;
-  const std::wstring text = widen(line) + L"\r\n";
+  const std::wstring text = nv::host::utf8_to_wstring_lossy(line) + L"\r\n";
   const LRESULT end = SendMessageW(g_app->log, WM_GETTEXTLENGTH, 0, 0);
   SendMessageW(g_app->log, EM_SETSEL, static_cast<WPARAM>(end), end);
   SendMessageW(g_app->log, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(text.c_str()));

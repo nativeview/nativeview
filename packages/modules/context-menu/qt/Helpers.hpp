@@ -2,14 +2,19 @@
 // tinting via `QPainter` and `AccessoryTransition` entrance animations + stretched sizing.
 #pragma once
 
+#include "Events.hpp"
+
 #include <nv/context_menu/accessory_layout.hpp>
 #include <nv/context_menu/state.hpp>
+#include <nv/qt/paint.hpp>
 #include <nv/qt/text.hpp>
 
 #include <QAbstractAnimation>
+#include <QAction>
 #include <QColor>
 #include <QEasingCurve>
 #include <QIcon>
+#include <QMenu>
 #include <QPainter>
 #include <QParallelAnimationGroup>
 #include <QPixmap>
@@ -21,11 +26,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <nv/qt/paint.hpp>
-
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
+#include <unordered_set>
+#include <vector>
 
 namespace nv::context_menu_qt {
 
@@ -141,6 +147,73 @@ inline void show_accessory_popup_animated(QWidget* popup, const nv::context_menu
     });
   } else {
     group->start(QAbstractAnimation::DeleteWhenStopped);
+  }
+}
+
+/// Recursively populates `menu` from `items` for both Qt Widgets and Qt Quick context menu leaves.
+template <class Entry>
+inline void populate_context_qmenu(const std::shared_ptr<Entry>& entry, QMenu* menu,
+                                   const std::vector<nv::context_menu::MenuItem>& items, bool emit_deferred,
+                                   size_t depth, std::unordered_set<uint32_t>& visited,
+                                   bool wrap_inline_separators) {
+  if (!entry || depth > nv::context_menu::kMaxDepth) return;
+  const std::weak_ptr<Entry> weak = entry;
+  for (const auto& it : items) {
+    if (it.kind == nv::context_menu::kElementSeparator) {
+      menu->addSeparator();
+    } else if (it.kind == nv::context_menu::kElementDeferred) {
+      if (visited.contains(it.id)) continue;
+      if (const auto* resolved = entry->state.deferred.find(it.id)) {
+        visited.insert(it.id);
+        populate_context_qmenu(entry, menu, *resolved, false, depth + 1u, visited, wrap_inline_separators);
+        visited.erase(it.id);
+      } else {
+        QAction* loading = menu->addAction(QStringLiteral("Loading\u2026"));
+        loading->setEnabled(false);
+        if (emit_deferred) dispatch_menu_event(*entry, NV_CONTEXT_MENU_EVENT_DEFERRED_REQUEST, it.id);
+      }
+    } else if (it.kind == nv::context_menu::kElementAction) {
+      if (it.is_hidden()) continue;
+      QString title = nv::qt::scene_string(it.title);
+      if (it.state == nv::context_menu::MenuItemState::Mixed) title = QStringLiteral("\u2212 ") + title;
+      QAction* act = menu->addAction(title);
+      act->setEnabled(!it.is_disabled());
+      if (it.state == nv::context_menu::MenuItemState::On) {
+        act->setCheckable(true);
+        act->setChecked(true);
+      }
+      if (!it.subtitle.empty()) act->setToolTip(nv::qt::scene_string(it.subtitle));
+      if (!it.icon.empty()) {
+        const QIcon ic = resolve_tinted_menu_icon(it.icon, it.icon_color, it.is_destructive());
+        if (!ic.isNull()) act->setIcon(ic);
+      }
+      if (it.is_destructive()) act->setProperty("nvDestructive", true);
+      const uint32_t item_id = it.id;
+      QObject::connect(act, &QAction::triggered, menu, [weak, item_id]() {
+        if (const auto locked = weak.lock()) {
+          if (!locked->state.effective_disabled()) {
+            dispatch_menu_event(*locked, NV_CONTEXT_MENU_EVENT_ACTION, item_id);
+          }
+        }
+      });
+    } else if (it.kind == nv::context_menu::kElementSubmenu) {
+      if (it.is_display_inline()) {
+        if (!it.title.empty()) {
+          menu->addSection(nv::qt::scene_string(it.title));
+        } else if (wrap_inline_separators) {
+          menu->addSeparator();
+        }
+        populate_context_qmenu(entry, menu, it.children, emit_deferred, depth + 1u, visited, wrap_inline_separators);
+        if (wrap_inline_separators) menu->addSeparator();
+      } else {
+        QMenu* sub = menu->addMenu(nv::qt::scene_string(it.title));
+        if (!it.icon.empty()) {
+          const QIcon ic = resolve_tinted_menu_icon(it.icon, it.icon_color, it.is_destructive());
+          if (!ic.isNull()) sub->setIcon(ic);
+        }
+        populate_context_qmenu(entry, sub, it.children, emit_deferred, depth + 1u, visited, wrap_inline_separators);
+      }
+    }
   }
 }
 

@@ -180,10 +180,10 @@ static inline void nv_dm_c_cb_tracker_destroy(NvDmCCbTracker* t) {
 
 static inline void nv_dm_c_cb_enter(NvDmCCbTracker* t, uint64_t tid) {
   t->in_flight += 1u;
-  NvDmCCbThreadSlot* slots = nv_dm_c_cb_slots_mut(t);
+  NvDmCCbThreadSlot* cb_slots = nv_dm_c_cb_slots_mut(t);
   for (uint32_t i = 0u; i < t->slot_count; ++i) {
-    if (slots[i].tid == tid) {
-      slots[i].depth += 1u;
+    if (cb_slots[i].tid == tid) {
+      cb_slots[i].depth += 1u;
       return;
     }
   }
@@ -204,30 +204,30 @@ static inline void nv_dm_c_cb_enter(NvDmCCbTracker* t, uint64_t tid) {
       if (next != NULL) {
         t->heap_slots = next;
         t->heap_cap = next_cap;
-        slots = next;
+        cb_slots = next;
         cap = next_cap;
       }
     }
   }
   if (t->slot_count < cap) {
-    slots[t->slot_count].tid = tid;
-    slots[t->slot_count].depth = 1u;
+    cb_slots[t->slot_count].tid = tid;
+    cb_slots[t->slot_count].depth = 1u;
     t->slot_count += 1u;
   }
 }
 
 static inline void nv_dm_c_cb_leave(NvDmCCbTracker* t, uint64_t tid) {
   if (t->in_flight > 0u) t->in_flight -= 1u;
-  NvDmCCbThreadSlot* slots = nv_dm_c_cb_slots_mut(t);
+  NvDmCCbThreadSlot* cb_slots = nv_dm_c_cb_slots_mut(t);
   for (uint32_t i = 0u; i < t->slot_count; ++i) {
-    if (slots[i].tid == tid) {
-      if (slots[i].depth > 1u) {
-        slots[i].depth -= 1u;
+    if (cb_slots[i].tid == tid) {
+      if (cb_slots[i].depth > 1u) {
+        cb_slots[i].depth -= 1u;
       } else {
         t->slot_count -= 1u;
-        slots[i] = slots[t->slot_count];
-        slots[t->slot_count].tid = 0u;
-        slots[t->slot_count].depth = 0u;
+        cb_slots[i] = cb_slots[t->slot_count];
+        cb_slots[t->slot_count].tid = 0u;
+        cb_slots[t->slot_count].depth = 0u;
       }
       return;
     }
@@ -235,9 +235,9 @@ static inline void nv_dm_c_cb_leave(NvDmCCbTracker* t, uint64_t tid) {
 }
 
 static inline uint32_t nv_dm_c_cb_self_depth(const NvDmCCbTracker* t, uint64_t tid) {
-  const NvDmCCbThreadSlot* slots = nv_dm_c_cb_slots_const(t);
+  const NvDmCCbThreadSlot* cb_slots = nv_dm_c_cb_slots_const(t);
   for (uint32_t i = 0u; i < t->slot_count; ++i) {
-    if (slots[i].tid == tid) return slots[i].depth;
+    if (cb_slots[i].tid == tid) return cb_slots[i].depth;
   }
   return 0u;
 }

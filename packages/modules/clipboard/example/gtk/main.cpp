@@ -100,19 +100,7 @@ int run_self_test_impl() {
 }
 
 int run_self_test() noexcept {
-  try {
-    return run_self_test_impl();
-  } catch (const nv::host::DirectError& err) {
-    std::cerr << "FAIL: unexpected DirectError status=" << err.code() << " (" << err.what()
-              << ")\n";
-    return 1;
-  } catch (const std::exception& err) {
-    std::cerr << "FAIL: unexpected exception: " << err.what() << "\n";
-    return 1;
-  } catch (...) {
-    std::cerr << "FAIL: unexpected unknown exception\n";
-    return 1;
-  }
+  return test::run_caught_direct_self_test(run_self_test_impl);
 }
 
 struct GuiState {

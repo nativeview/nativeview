@@ -2,6 +2,7 @@
 // bounded cancel-tombstone tracking, UTF-8 callback collector, and DirectError mapping.
 #pragma once
 
+#include <nv/host/ascii.hpp>
 #include <nv/host/direct_hybrid.hpp>
 #include "nv_clipboard_policy.generated.h"
 
@@ -52,11 +53,26 @@ inline void validate_file_list(const std::vector<std::string>& paths) {
         NV_MOD_INVALID_ARG, "clipboard file list must contain 1..=4096 non-empty paths");
   }
   for (const auto& p : paths) {
-    if (p.empty() || p.find('\0') != std::string::npos) {
+    if (p.empty() || nv::host::ascii_has_nul(p)) {
       throw nv::host::DirectError(
           NV_MOD_INVALID_ARG, "clipboard file path must be non-empty and contain no NUL bytes");
     }
   }
+}
+
+template <typename Payload>
+inline void validate_rich_payload_no_nul(const Payload& payload, const char* empty_msg, const char* nul_msg) {
+  if (!payload.plainText.has_value() && !payload.html.has_value() && !payload.rtf.has_value()) {
+    throw nv::host::DirectError(NV_MOD_INVALID_ARG, empty_msg);
+  }
+  const auto check = [nul_msg](const std::optional<std::string>& opt) {
+    if (opt.has_value() && nv::host::ascii_has_nul(*opt)) {
+      throw nv::host::DirectError(NV_MOD_INVALID_ARG, nul_msg);
+    }
+  };
+  check(payload.plainText);
+  check(payload.html);
+  check(payload.rtf);
 }
 
 inline std::vector<uint8_t> encode_nul_paths(const std::vector<std::string>& paths) {
@@ -129,15 +145,7 @@ inline bool is_valid_utf8(std::string_view s) noexcept {
 }
 
 inline bool starts_with_icase(std::string_view s, std::string_view prefix) noexcept {
-  if (s.size() < prefix.size()) return false;
-  for (size_t i = 0u; i < prefix.size(); ++i) {
-    unsigned char a = static_cast<unsigned char>(s[i]);
-    unsigned char b = static_cast<unsigned char>(prefix[i]);
-    if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char>(a - 'A' + 'a');
-    if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char>(b - 'A' + 'a');
-    if (a != b) return false;
-  }
-  return true;
+  return nv::host::ascii_starts_with_ci(s, prefix);
 }
 
 inline std::optional<std::string_view> strip_local_file_uri_prefix(std::string_view uri) noexcept {
@@ -307,78 +315,6 @@ inline void complete_pending_cancelled(Entry& entry) {
   }
 }
 
-template <typename Host>
-inline void run_sync_read_async(
-    Host& host,
-    CancelTombstones& tombstones,
-    NvSurfaceToken surface,
-    uint64_t request_id,
-    const std::function<void(int32_t, std::optional<std::string>)>& on_done) {
-  if (tombstones.consume(request_id)) return;
-  try {
-    on_done(NV_MOD_OK, host.readText(surface));
-  } catch (const nv::host::DirectError& e) {
-    on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR, std::nullopt);
-  } catch (...) {
-    on_done(NV_MOD_INTERNAL_ERROR, std::nullopt);
-  }
-}
-
-template <typename Host>
-inline void run_sync_write_async(
-    Host& host,
-    CancelTombstones& tombstones,
-    NvSurfaceToken surface,
-    uint64_t request_id,
-    std::string_view text,
-    const std::function<void(int32_t)>& on_done) {
-  if (tombstones.consume(request_id)) return;
-  try {
-    host.writeText(surface, text);
-    on_done(NV_MOD_OK);
-  } catch (const nv::host::DirectError& e) {
-    on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
-  } catch (...) {
-    on_done(NV_MOD_INTERNAL_ERROR);
-  }
-}
-
-template <typename Host, typename Payload>
-inline void run_sync_read_rich_async(
-    Host& host,
-    CancelTombstones& tombstones,
-    NvSurfaceToken surface,
-    uint64_t request_id,
-    const std::function<void(int32_t, std::optional<Payload>)>& on_done) {
-  if (tombstones.consume(request_id)) return;
-  try {
-    on_done(NV_MOD_OK, host.readRich(surface));
-  } catch (const nv::host::DirectError& e) {
-    on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR, std::nullopt);
-  } catch (...) {
-    on_done(NV_MOD_INTERNAL_ERROR, std::nullopt);
-  }
-}
-
-template <typename Host, typename Payload>
-inline void run_sync_write_rich_async(
-    Host& host,
-    CancelTombstones& tombstones,
-    NvSurfaceToken surface,
-    uint64_t request_id,
-    const Payload& payload,
-    const std::function<void(int32_t)>& on_done) {
-  if (tombstones.consume(request_id)) return;
-  try {
-    host.writeRich(surface, payload);
-    on_done(NV_MOD_OK);
-  } catch (const nv::host::DirectError& e) {
-    on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
-  } catch (...) {
-    on_done(NV_MOD_INTERNAL_ERROR);
-  }
-}
-
 template <typename Result, typename Fn>
 inline void run_sync_opt_async(
     CancelTombstones& tombstones,
@@ -410,6 +346,48 @@ inline void run_sync_void_async(
   } catch (...) {
     on_done(NV_MOD_INTERNAL_ERROR);
   }
+}
+
+template <typename Host>
+inline void run_sync_read_async(
+    Host& host,
+    CancelTombstones& tombstones,
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    const std::function<void(int32_t, std::optional<std::string>)>& on_done) {
+  run_sync_opt_async<std::string>(tombstones, request_id, [&]() { return host.readText(surface); }, on_done);
+}
+
+template <typename Host>
+inline void run_sync_write_async(
+    Host& host,
+    CancelTombstones& tombstones,
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    std::string_view text,
+    const std::function<void(int32_t)>& on_done) {
+  run_sync_void_async(tombstones, request_id, [&]() { host.writeText(surface, text); }, on_done);
+}
+
+template <typename Host, typename Payload>
+inline void run_sync_read_rich_async(
+    Host& host,
+    CancelTombstones& tombstones,
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    const std::function<void(int32_t, std::optional<Payload>)>& on_done) {
+  run_sync_opt_async<Payload>(tombstones, request_id, [&]() { return host.readRich(surface); }, on_done);
+}
+
+template <typename Host, typename Payload>
+inline void run_sync_write_rich_async(
+    Host& host,
+    CancelTombstones& tombstones,
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    const Payload& payload,
+    const std::function<void(int32_t)>& on_done) {
+  run_sync_void_async(tombstones, request_id, [&]() { host.writeRich(surface, payload); }, on_done);
 }
 
 template <typename Host>

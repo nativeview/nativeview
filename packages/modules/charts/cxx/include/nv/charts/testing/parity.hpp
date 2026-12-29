@@ -4,6 +4,7 @@
 #pragma once
 
 #include <nv/charts/spec_encoder.hpp>
+#include <nv/host/scene_nodes.hpp>
 
 #include <algorithm>
 #include <array>
@@ -63,12 +64,8 @@ struct Rgba8 {
 }
 
 [[nodiscard]] inline Rgba8 unpack_rgba(uint32_t packed) noexcept {
-  return {
-      static_cast<uint8_t>(packed & 0xFFu),
-      static_cast<uint8_t>((packed >> 8u) & 0xFFu),
-      static_cast<uint8_t>((packed >> 16u) & 0xFFu),
-      static_cast<uint8_t>((packed >> 24u) & 0xFFu),
-  };
+  const nv::host::Rgba c{packed};
+  return {c.r(), c.g(), c.b(), c.a()};
 }
 
 [[nodiscard]] inline Rgba8 blend_over(uint32_t dst_packed, uint32_t src_packed, float alpha) noexcept {

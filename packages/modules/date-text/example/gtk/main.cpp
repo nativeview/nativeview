@@ -30,18 +30,11 @@ namespace test = nv::host::testing;
 
 std::vector<uint8_t> rasterize_cairo_date_text(const nv::date_text::DateTextEntry& entry, int64_t now_epoch_s,
                                                int width, int height) {
-  if (width <= 0 || height <= 0) return {};
-  test::CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
-  if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return {};
-  test::CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
-  cairo_set_source_rgb(cr.get(), sc::kPanelBgRgb[0] / 255.0, sc::kPanelBgRgb[1] / 255.0, sc::kPanelBgRgb[2] / 255.0);
-  cairo_paint(cr.get());
-
-  const bool drawn = nv::date_text_gtk::render_date_text_to_cairo(
-      cr.get(), static_cast<double>(width), static_cast<double>(height), entry, now_epoch_s);
-  cr.reset();
-  if (!drawn) return {};
-  return test::extract_cairo_surface_rgba(surface.get(), width, height);
+  return test::rasterize_cairo_panel(
+      width, height, sc::kPanelBgRgb[0], sc::kPanelBgRgb[1], sc::kPanelBgRgb[2], [&](cairo_t* cr) {
+        return nv::date_text_gtk::render_date_text_to_cairo(cr, static_cast<double>(width),
+                                                            static_cast<double>(height), entry, now_epoch_s);
+      });
 }
 
 struct GuiState {

@@ -83,19 +83,9 @@ void write_mime_rich(QClipboard* cb, const nv::hybrid::RichClipboardPayload& pay
 }
 
 void validate_qt_rich(const nv::hybrid::RichClipboardPayload& payload) {
-  if (!payload.plainText.has_value() && !payload.html.has_value() && !payload.rtf.has_value()) {
-    throw nv::host::DirectError(
-        NV_MOD_INVALID_ARG, "Qt rich clipboard payload must have at least one representation");
-  }
-  auto check = [](const std::optional<std::string>& opt) {
-    if (opt.has_value() && opt->find('\0') != std::string::npos) {
-      throw nv::host::DirectError(
-          NV_MOD_INVALID_ARG, "Qt clipboard text must not contain NUL bytes");
-    }
-  };
-  check(payload.plainText);
-  check(payload.html);
-  check(payload.rtf);
+  nv::clipboard_detail::validate_rich_payload_no_nul(
+      payload, "Qt rich clipboard payload must have at least one representation",
+      "Qt clipboard text must not contain NUL bytes");
 }
 
 std::optional<std::vector<uint8_t>> read_mime_png(QClipboard* cb) {

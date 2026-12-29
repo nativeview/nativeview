@@ -35,22 +35,7 @@ std::atomic<uint32_t> g_next_instance_id{1u};
 
 std::string build_select_css_rule(const std::string& selector, const SelectResolvedState& s,
                                   bool has_visual_children) {
-  if (has_visual_children) return deferred_container_css(selector);
-
-  std::string out;
-  // Do NOT emit CSS `opacity:` here: `NvGtkHost::apply_chrome` already calls `gtk_widget_set_opacity`.
-  const std::string base =
-      visual_box_css_props(s.style.visual_background, s.style.has_visual_border(), s.style.visual_border_width,
-                           s.style.visual_border_color, s.style.visual_border_radius) +
-      typography_css_props(s.style.text_color, s.style.font_size, s.style.font_weight, s.style.font_family);
-  if (!base.empty()) {
-    out += "dropdown." + selector + " > button {\n" + base + "}\n";
-  }
-  if (s.tint.has_value()) {
-    const std::string color = css_rgba(*s.tint);
-    out += "dropdown." + selector + " > button {\n  border-color: " + color + ";\n}\n";
-  }
-  return out;
+  return nv::gtk_util::build_trigger_button_css_rule("dropdown", selector, s.style, s.tint, has_visual_children);
 }
 
 class GtkSelectComponent final : public GtkNativeViewComponent {
@@ -163,55 +148,10 @@ class GtkSelectComponent final : public GtkNativeViewComponent {
   void sync_batch(GtkNativeSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
                   const host::TableReader& table, std::span<const host::SyncItem<GtkWidget*>> items,
                   std::span<const uint32_t> detached_owners) override {
-    css_.ensure_provider();
-    for (const uint32_t id : detached_owners) {
-      options_cache_.erase(id);
-      entries_.teardown(id, css_, disconnect_entry);
-    }
-
-    SelectResolvedState next;
-    for (const auto& it : items) {
-      Entry* ep = entries_.find(it.id);
-      if (ep == nullptr || ep->widget == nullptr) continue;
-      Entry& e = *ep;
-      e.host = ctx.host;
-      if (!nv::select::resolve_select_state(scene, tables, table, it.index, options_cache_.find(it.id), next)) {
-        continue;
-      }
-
-      const bool changed = !e.synced || !(e.state == next);
-      e.state = std::move(next);
-      e.synced = true;
-
-      reconcile_select_state(e);
-
-      // Always enforce sensitivity outside `if (changed)` so accessibility-only updates cannot clear it.
-      const gboolean sensitive = e.state.effective_disabled() ? FALSE : TRUE;
-      if (gtk_widget_get_sensitive(e.widget) != sensitive) {
-        gtk_widget_set_sensitive(e.widget, sensitive);
-      }
-      const GtkTextDirection want_dir = e.state.rtl ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR;
-      if (gtk_widget_get_direction(e.widget) != want_dir) {
-        gtk_widget_set_direction(e.widget, want_dir);
-      }
-      if (changed) {
-        css_.set_rule(it.id, build_select_css_rule(e.css_class, e.state, e.has_visual_children));
-      }
-
-      if (ctx.host != nullptr) {
-        const GtkAccessibleRole role = resolve_role(scene, tables, it.index, GTK_ACCESSIBLE_ROLE_COMBO_BOX);
-        const bool explicit_label = has_explicit_a11y_label(scene, tables, it.index);
-        const std::string val_text(e.state.selected_label());
-        ctx.host->update_native_semantics(it.id, [&](GtkNodeSemantics& s) {
-          s.role = role;
-          if (!explicit_label) s.label = e.state.label;
-          s.value_text = val_text;
-          s.placeholder = e.state.placeholder;
-          s.disabled = e.state.effective_disabled();
-        });
-      }
-    }
-    css_.flush();
+    nv::gtk_util::sync_options_control_batch(
+        ctx, scene, tables, table, items, detached_owners, options_cache_, css_, entries_, disconnect_entry,
+        nv::select::resolve_select_state, reconcile_select_state, build_select_css_rule, GTK_ACCESSIBLE_ROLE_COMBO_BOX,
+        [](GtkNodeSemantics& s, const SelectResolvedState& st) { s.placeholder = st.placeholder; });
   }
 
   void unmount_batch(GtkNativeSyncContext&, std::span<host::UnmountItem<GtkWidget*>> items) override {

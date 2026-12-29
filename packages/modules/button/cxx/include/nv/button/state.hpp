@@ -109,9 +109,7 @@ namespace nv::button {
 
 /// Multiplies `c`'s alpha channel by `factor` clamped to `[0, 1]`.
 [[nodiscard]] inline host::Rgba scale_alpha(host::Rgba c, float factor) noexcept {
-  const float clamped = std::isfinite(factor) ? std::clamp(factor, 0.0f, 1.0f) : 1.0f;
-  const auto a = static_cast<uint8_t>(std::lround(static_cast<float>(c.a()) * clamped));
-  return host::rgba_color(c.r(), c.g(), c.b(), a);
+  return host::scale_rgba_alpha(c, factor);
 }
 
 /// Re-exported shared visual-child predicate (`nv/paint_helpers.hpp`).

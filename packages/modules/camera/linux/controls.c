@@ -430,8 +430,9 @@ int32_t nv_cam_linux_op_start_recording(
   return NV_MOD_OK;
 }
 
-int32_t nv_cam_linux_op_pause_recording(
-    void* host_ctx, NvSurfaceToken surface, uint32_t session_id) {
+static int32_t nv_cam_linux_op_recorder_state(
+    void* host_ctx, NvSurfaceToken surface, uint32_t session_id,
+    int32_t (*op)(NvCamLinuxRecorder*)) {
   NvCamLinuxSession* s =
       nv_cam_linux_core_find_session((NvCameraLinuxCore*)host_ctx, surface, session_id);
   if (s == NULL) return NV_MOD_NOT_FOUND;
@@ -439,25 +440,20 @@ int32_t nv_cam_linux_op_pause_recording(
   NvCamLinuxRecorder* rec = s->recorder;
   if (rec != NULL) nv_cam_linux_recorder_retain(rec);
   pthread_mutex_unlock(&s->state_lock);
-  const int32_t rc = rec != NULL ? nv_cam_linux_recorder_pause(rec) : NV_MOD_NOT_FOUND;
+  const int32_t rc = rec != NULL ? op(rec) : NV_MOD_NOT_FOUND;
   if (rec != NULL) nv_cam_linux_recorder_release(rec);
   nv_cam_linux_session_release(s);
   return rc;
 }
 
+int32_t nv_cam_linux_op_pause_recording(
+    void* host_ctx, NvSurfaceToken surface, uint32_t session_id) {
+  return nv_cam_linux_op_recorder_state(host_ctx, surface, session_id, &nv_cam_linux_recorder_pause);
+}
+
 int32_t nv_cam_linux_op_resume_recording(
     void* host_ctx, NvSurfaceToken surface, uint32_t session_id) {
-  NvCamLinuxSession* s =
-      nv_cam_linux_core_find_session((NvCameraLinuxCore*)host_ctx, surface, session_id);
-  if (s == NULL) return NV_MOD_NOT_FOUND;
-  pthread_mutex_lock(&s->state_lock);
-  NvCamLinuxRecorder* rec = s->recorder;
-  if (rec != NULL) nv_cam_linux_recorder_retain(rec);
-  pthread_mutex_unlock(&s->state_lock);
-  const int32_t rc = rec != NULL ? nv_cam_linux_recorder_resume(rec) : NV_MOD_NOT_FOUND;
-  if (rec != NULL) nv_cam_linux_recorder_release(rec);
-  nv_cam_linux_session_release(s);
-  return rc;
+  return nv_cam_linux_op_recorder_state(host_ctx, surface, session_id, &nv_cam_linux_recorder_resume);
 }
 
 int32_t nv_cam_linux_op_stop_recording(

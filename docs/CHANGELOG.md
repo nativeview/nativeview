@@ -4,6 +4,36 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Collections: The Table and the List
+
+- **`nativeview-ui`** (feature `collections`, in `all-widgets`): `CollectionView` shows a `UseTable` as a table or a list. The layout follows the width unless the view names one, so a phone gets the list, and both exist on every platform.
+  - **Table**: groups with totals, records below others, a frozen first column, and a header that sorts, moves, resizes and hides columns. A click selects, a drag selects a range, and the corner of the selection fills. Enter, a double-click or typing edits. Copy, cut, paste, fill and undo work on the selection, and the footer adds it up.
+  - **List**: a title, a number and a quiet line per record, headings that stay at the top, and a swipe that uncovers Delete.
+  - **Cells**: a cell and an editor for each `FieldType`: text, numbers, dates, checkboxes, options with colors, references with a search. What a cell cannot hold stays in the editor with the reason below it.
+  - **For apps**: `CollectionLook` (lines, row height, footer), `Column` (label, width, format, own cell, own editor), `empty`, `on_open`, and `Phrases` for texts in other languages. A `CollectionLayout` is a layout of the app: it gets the same `CollectionFrame` as the table and the list, and can take the place of either.
+  - Mirrored from right to left, with large text, with more contrast, with reduced motion, and as a `treegrid` for screen readers.
+- **`nativeview-primitives`**: `use_swipe_reveal` pulls a row aside to show what is behind its end.
+- **`nativeview-collection-view`** has a benchmark: with 100,000 records, a table opens in 83 ms, a write that moves its record takes 0.2 ms, and going to the next cell 1 µs.
+- **`DataGrid` is gone.** `CollectionView` takes its place, and `VirtualGrid2D` for cells that are no records. `DataTable` follows when filters, facets and the export have moved (slice 4).
+
+---
+
+## Web: Prevented Keys Stay Prevented, and Borders Without a Color Stay Invisible
+
+- **`nativeview-backend-web`, `nativeview-backend-web-runtime`**: `EventCx::prevent_default()` on a key, a paste or the wheel also holds when the listener changes what is on screen. A commit that moves the focus sends more events in the same turn, and their answer replaced the one the browser was waiting for, so a letter that opened an editor was typed into it a second time. Hosts now report one `AppAnswer` per batch (`WebBackend::report_answer`, which replaces `report_key_outcome` and `report_default_prevented`), and only the first batch answers.
+- **`nativeview-docs-site`**: a listener can prevent a paste and the wheel, not only a key.
+- **`nativeview-backend-web`**: a border without a color is invisible, as on native hosts. CSS gave it the color of the text for `border_end_width` and the other sides, and for a width that only a state rule sets. That state rule now also finds the border color of the node.
+
+---
+
+## Wave Q10 — C/C++/ObjC/ObjC++ Universal Factorization (`180/180` Baselines Pruned, `-1,560` Net Prod LOC) & Qt `QPointer` Hardening
+
+- **Qt lifetime hardening (`packages/backends/qt`)**: replaced raw `QScrollArea*` in `active_areas` with `QPointer<QScrollArea>` (`.isNull()` checks before dereference) and extracted `restore_keyboard_scroll` in `WidgetPicking.cpp` (`-1` net backend LOC).
+- **Shared OS-module auto-registration, lifecycle & service-registry roots (`cxx/include/nv/os_modules/`, `packages/core/host-cxx`)**: introduced `nv::os_modules::AutoRegisterOsModule` (4 event-wiring modes with `AttachState` condvar serialization, throw-safety retry, and lock-free `attach` / null-sink construction preventing deadlocks and dangling `LocalEventHub*` UAF), `teardown_cancelable_host` / `update_registry_event_sink`, `OpaqueHandleTable<Entry>`, `nv::host::utf8_to_wstring_lossy`, and null-factory cache-poisoning guards in `ServiceRegistry::{provider,event_transport}`, eliminating all 28 `*AutoRegister` pairs plus Apple lifecycle and Windows UTF-16 duplicates.
+- **Cross-platform Win32/D2D, Apple ObjC/ObjC++, GTK4, Qt 6, JNI & Node-API roots (`cxx/include/nv/`, `packages/core/host-{java,ts}`, `packages/modules/**`)**: extended `win_child_hwnd.hpp` (using `dispatch_key_ex` + `host::key_default_prevented` so ancestor `KEY_DOWN` listeners never break Win32 `button`/`toggle` Enter/Space), `win_d2d_helpers.hpp` (`D2DControlPaintComponentBase`, `with_temp_dwrite`), `apple_component_helpers.hpp` (tvOS-safe `!TARGET_OS_TV` guards + `checkbox/apple` `@available(iOS 17.0, tvOS 17.0, *)`), `apple_ct_line.hpp` (`CachedCoreTextLine` with `NaN`-safe sizing), `gtk_component_helpers.hpp`, `paint_helpers.hpp`, `qt_component_helpers.hpp`, `image/cache_guard.hpp`, `media-picker/desktop_bridge.hpp`, and `desktop-menu` C/C++ helpers; atomically pruned **180/180 (100%)** entries from `NEAR_DUP_C_FAMILY_ALLOWLIST` (`197/197` multi-toolchain `-Wall -Wextra -Werror` checks across macOS/iOS/tvOS/GTK4/Qt 6/MinGW-w64/JNI/Node-API/Linux, `host-cxx` CTest + ASan/UBSan green, 3-pass adversarial review).
+
+---
+
 ## Wave Q3 — Framework Universal Roots (`HandleTable`, Zero-Alloc CBOR, `RingRecorder`, `LocalSetPool`), Security & `23` Baselines Pruned
 
 - **Universal core & framework roots (`packages/core/{abi,codec,view}`, `packages/framework/http-hyper`)**: promoted `HandleTable<T>`, `RingRecorder<E, F>`, `RingRecorderState`, and `valid_http_status` into `nativeview-abi::num::sync` (backing `vault`, `assets`, `icons`, `rpc`, and `http` devtools), shipped `#![forbid(unsafe_code)]` zero-alloc iterative RFC 8949 `validate_cbor` in `nativeview-codec::cbor` (`rpc/src/cbor.rs` `450L -> 111L`, `sync/src/value/cbor.rs` `374L -> 35L`), added `DtPillSpec` / `dt_summary_bar` / zero-clone `dt_recorder_snapshot` in `nativeview-view::devtools::kit`, and extracted shared `LocalSetPool` in `nativeview-http-hyper` (backing `ssr/src/pool.rs` and `sync-server/src/host_session/mod.rs`).

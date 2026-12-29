@@ -42,14 +42,6 @@ using nv::qt::QtWidgetSyncContext;
   return qd.isValid() ? qd : fallback;
 }
 
-QString date_picker_style_sheet(const DatePickerResolvedState& s) {
-  // Do NOT apply `Visual.opacity` in QSS: host `QGraphicsOpacityEffect` already applies it.
-  const QString props = nv::qt_util::visual_qss_props(s.style.visual_background, s.style.text_color,
-                                                      s.style.has_visual_border(), s.style.visual_border_width,
-                                                      s.style.visual_border_color, s.style.visual_border_radius);
-  return props.isEmpty() ? QString() : (QStringLiteral("QDateEdit {") + props + QStringLiteral(" }"));
-}
-
 class NvDatePickerWidget;
 struct DatePickerWidgetEntry;
 using NvDatePickerContainer = nv::qt_util::NvFocusableDeferredContainer<DatePickerWidgetEntry>;
@@ -194,25 +186,8 @@ class QtWidgetDatePickerComponent final : public QtWidgetNativeViewComponent {
 
   void mount_batch(QtWidgetSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<QWidget*>> items, host::ResourceLookup) override {
-    for (auto& it : items) {
-      auto entry = std::make_unique<DatePickerWidgetEntry>();
-      entry->host = ctx.host;
-      entry->id = it.id;
-      entry->has_visual_children = (host::tag_subtag(it.tag) & 1u) != 0u;
-      if (entry->has_visual_children) {
-        auto* container = new NvDatePickerContainer(entry.get(), nullptr);
-        entry->container = container;
-        entry->widget = container;
-      } else {
-        auto* ed = new NvDatePickerWidget(entry.get(), nullptr);
-        entry->default_font = ed->font();
-        entry->default_palette = ed->palette();
-        entry->editor = ed;
-        entry->widget = ed;
-      }
-      *it.handle = entry->widget.data();
-      entries_[it.id] = std::move(entry);
-    }
+    nv::qt_util::mount_dual_widget_batch<&DatePickerWidgetEntry::editor, &DatePickerWidgetEntry::container>(
+        ctx, items, entries_);
   }
 
   void sync_batch(QtWidgetSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
@@ -245,7 +220,7 @@ class QtWidgetDatePickerComponent final : public QtWidgetNativeViewComponent {
           nv::qt_util::apply_control_font(ed, e.default_font, e.state.style.font_family, e.state.style.font_size,
                                           e.state.style.font_weight);
           nv::qt_util::apply_accent_palette(ed, e.default_palette, e.state.tint);
-          const QString css = date_picker_style_sheet(e.state);
+          const QString css = nv::qt_util::control_style_sheet(u"QDateEdit", e.state.style);
           if (ed.styleSheet() != css) ed.setStyleSheet(css);
         }
       } else if (e.widget->isEnabled() != enabled) {

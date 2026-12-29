@@ -31,22 +31,7 @@ std::atomic<uint32_t> g_next_instance_id{1u};
 
 std::string build_date_picker_css_rule(const std::string& selector, const DatePickerResolvedState& s,
                                        bool has_visual_children) {
-  if (has_visual_children) return deferred_container_css(selector);
-
-  std::string out;
-  // Do NOT emit CSS `opacity:` here: `NvGtkHost::apply_chrome` already calls `gtk_widget_set_opacity`.
-  const std::string base =
-      visual_box_css_props(s.style.visual_background, s.style.has_visual_border(), s.style.visual_border_width,
-                           s.style.visual_border_color, s.style.visual_border_radius) +
-      typography_css_props(s.style.text_color, s.style.font_size, s.style.font_weight, s.style.font_family);
-  if (!base.empty()) {
-    out += "menubutton." + selector + " > button {\n" + base + "}\n";
-  }
-  if (s.tint.has_value()) {
-    const std::string color = css_rgba(*s.tint);
-    out += "menubutton." + selector + " > button {\n  border-color: " + color + ";\n}\n";
-  }
-  return out;
+  return nv::gtk_util::build_trigger_button_css_rule("menubutton", selector, s.style, s.tint, has_visual_children);
 }
 
 void set_calendar_date(GtkCalendar* cal, GDateTime* dt) noexcept {

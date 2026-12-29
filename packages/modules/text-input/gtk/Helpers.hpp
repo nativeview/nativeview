@@ -1,6 +1,7 @@
 // Internal GTK4 widget helpers (text, selection, IM context, input hints) for `nv.text_input`.
 #pragma once
 
+#include <nv/gtk_component_helpers.hpp>
 #include <nv/text_input/gtk/component.hpp>
 
 #include <nv/text_input/controlled.hpp>
@@ -19,14 +20,8 @@ namespace nv::text_input_gtk {
 
 inline GtkAccessibleRole resolve_role(const host::SceneReader& scene, const host::SceneTables& tables,
                                       uint32_t index, bool is_search) noexcept {
-  if (const NvNodeRow* row = scene.row(index)) {
-    if (const host::RowRef a = tables.accessibility.at(index, *row); a.present()) {
-      if (const auto r = a.opt_bits(NV_TABLE_ACCESSIBILITY_ROLE)) {
-        return nv::gtk::aria_role_to_gtk(static_cast<uint8_t>(*r));
-      }
-    }
-  }
-  return is_search ? GTK_ACCESSIBLE_ROLE_SEARCH_BOX : GTK_ACCESSIBLE_ROLE_TEXT_BOX;
+  return nv::gtk_util::resolve_role(scene, tables, index,
+                                    is_search ? GTK_ACCESSIBLE_ROLE_SEARCH_BOX : GTK_ACCESSIBLE_ROLE_TEXT_BOX);
 }
 
 inline GtkInputPurpose resolve_input_purpose(const nv::text_input::TextInputSnapshot& snap) noexcept {

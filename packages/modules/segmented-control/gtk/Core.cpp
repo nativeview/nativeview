@@ -176,55 +176,10 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
   void sync_batch(GtkNativeSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
                   const host::TableReader& table, std::span<const host::SyncItem<GtkWidget*>> items,
                   std::span<const uint32_t> detached_owners) override {
-    css_.ensure_provider();
-    for (const uint32_t id : detached_owners) {
-      options_cache_.erase(id);
-      entries_.teardown(id, css_, disconnect_entry);
-    }
-
-    SegmentedControlResolvedState next;
-    for (const auto& it : items) {
-      Entry* ep = entries_.find(it.id);
-      if (ep == nullptr || ep->widget == nullptr) continue;
-      Entry& e = *ep;
-      e.host = ctx.host;
-      if (!nv::segmented_control::resolve_segmented_control_state(scene, tables, table, it.index,
-                                                                  options_cache_.find(it.id), next)) {
-        continue;
-      }
-
-      const bool changed = !e.synced || !(e.state == next);
-      e.state = std::move(next);
-      e.synced = true;
-
-      reconcile_segments(e);
-
-      // Always enforce sensitivity outside `if (changed)` so accessibility-only updates cannot clear it.
-      const gboolean sensitive = e.state.effective_disabled() ? FALSE : TRUE;
-      if (gtk_widget_get_sensitive(e.widget) != sensitive) {
-        gtk_widget_set_sensitive(e.widget, sensitive);
-      }
-      const GtkTextDirection want_dir = e.state.rtl ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR;
-      if (gtk_widget_get_direction(e.widget) != want_dir) {
-        gtk_widget_set_direction(e.widget, want_dir);
-      }
-      if (changed) {
-        css_.set_rule(it.id, build_segmented_css_rule(e.css_class, e.state, e.has_visual_children));
-      }
-
-      if (ctx.host != nullptr) {
-        const GtkAccessibleRole role = resolve_role(scene, tables, it.index, GTK_ACCESSIBLE_ROLE_RADIO_GROUP);
-        const bool explicit_label = has_explicit_a11y_label(scene, tables, it.index);
-        const std::string val_text(e.state.selected_label());
-        ctx.host->update_native_semantics(it.id, [&](GtkNodeSemantics& s) {
-          s.role = role;
-          if (!explicit_label) s.label = e.state.label;
-          s.value_text = val_text;
-          s.disabled = e.state.effective_disabled();
-        });
-      }
-    }
-    css_.flush();
+    nv::gtk_util::sync_options_control_batch(
+        ctx, scene, tables, table, items, detached_owners, options_cache_, css_, entries_, disconnect_entry,
+        nv::segmented_control::resolve_segmented_control_state, reconcile_segments, build_segmented_css_rule,
+        GTK_ACCESSIBLE_ROLE_RADIO_GROUP, [](GtkNodeSemantics&, const SegmentedControlResolvedState&) {});
   }
 
   void unmount_batch(GtkNativeSyncContext&, std::span<host::UnmountItem<GtkWidget*>> items) override {

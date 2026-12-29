@@ -239,10 +239,7 @@ void on_scene_toggled(GtkToggleButton* btn, gpointer user_data) {
 }
 
 void on_tint_toggled(GtkToggleButton* btn, gpointer user_data) {
-  auto* st = static_cast<GuiState*>(user_data);
-  if (st == nullptr || !st->active || !gtk_toggle_button_get_active(btn)) return;
-  st->params.tint = static_cast<sc::ShowcaseTint>(GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(btn), "nv-tint")));
-  st->queue_redraw();
+  test::apply_enum_toggle<GuiState, &sc::SceneParams::tint>(btn, user_data, "nv-tint");
 }
 
 void on_rtl_toggled(GtkToggleButton* btn, gpointer user_data) {

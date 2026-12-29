@@ -568,24 +568,25 @@ int32_t nv_cam_linux_recorder_append_frame(
   return rc;
 }
 
-int32_t nv_cam_linux_recorder_pause(NvCamLinuxRecorder* rec) {
+static int32_t nv_cam_linux_recorder_set_paused(NvCamLinuxRecorder* rec, bool pause) {
   if (rec == NULL) return NV_MOD_INVALID_ARG;
   pthread_mutex_lock(&rec->lock);
   const int32_t rc = (!rec->active || rec->finalized || rec->cancelled)
                          ? NV_MOD_INVALID_ARG
-                         : (nv_cam_linux_pts_pause(&rec->pts) ? NV_MOD_OK : NV_MOD_INVALID_ARG);
+                         : ((pause ? nv_cam_linux_pts_pause(&rec->pts)
+                                   : nv_cam_linux_pts_resume(&rec->pts))
+                                ? NV_MOD_OK
+                                : NV_MOD_INVALID_ARG);
   pthread_mutex_unlock(&rec->lock);
   return rc;
 }
 
+int32_t nv_cam_linux_recorder_pause(NvCamLinuxRecorder* rec) {
+  return nv_cam_linux_recorder_set_paused(rec, true);
+}
+
 int32_t nv_cam_linux_recorder_resume(NvCamLinuxRecorder* rec) {
-  if (rec == NULL) return NV_MOD_INVALID_ARG;
-  pthread_mutex_lock(&rec->lock);
-  const int32_t rc = (!rec->active || rec->finalized || rec->cancelled)
-                         ? NV_MOD_INVALID_ARG
-                         : (nv_cam_linux_pts_resume(&rec->pts) ? NV_MOD_OK : NV_MOD_INVALID_ARG);
-  pthread_mutex_unlock(&rec->lock);
-  return rc;
+  return nv_cam_linux_recorder_set_paused(rec, false);
 }
 
 int32_t nv_cam_linux_recorder_stop(

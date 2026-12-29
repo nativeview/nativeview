@@ -236,13 +236,9 @@ bool render_chart_to_cairo(cairo_t* cr, double width, double height, const chart
 bool render_chart_to_cairo(cairo_t* cr, double width, double height, std::span<const uint8_t> spec_bytes,
                            const charts::ChartPalette& palette,
                            std::optional<charts::ChartSelection> selected) noexcept {
-  try {
-    const std::optional<charts::ChartSpecModelView> spec = charts::decode_spec_view(spec_bytes);
-    if (!spec) return false;
-    return render_chart_to_cairo(cr, width, height, *spec, palette, nullptr, 0u, selected);
-  } catch (...) {
-    return false;
-  }
+  return charts::with_decoded_spec(spec_bytes, [&](const charts::ChartSpecModelView& spec) {
+    return render_chart_to_cairo(cr, width, height, spec, palette, nullptr, 0u, selected);
+  });
 }
 
 std::unique_ptr<nv::gtk::GtkPaintComponent> make_charts_paint_component() {

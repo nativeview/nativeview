@@ -359,50 +359,7 @@ class SelectOptionsCache : public host::OptionListCache<SelectOptions> {
 }
 
 /// Resource-aware per-node snapshot cache for `nv.select` fallback `PaintComponent` adapters (Windows D2D).
-class SelectPaintState {
- public:
-  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
-                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
-                     std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
-                     host::ResourceLookup resources, host::PaintInvalidator invalidator, bool full) {
-    options_.prepare_batch(scene, table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources, full);
-    const auto drop_owner = [&](uint32_t nid) {
-      if (entries_.erase(nid) > 0u) invalidator.invalidate(nid);
-    };
-    host::prune_detached_owners(scene, table, entries_, detached_owners, full, drop_owner);
-
-    SelectResolvedState resolved;
-    const auto sync_owner = [&](uint32_t nid, bool) {
-      const uint32_t idx = host::node_index(nid);
-      if (!scene.is_live(idx) || scene.node_id(idx) != nid ||
-          !resolve_select_state(scene, tables, table, idx, options_.find(nid), resolved)) {
-        drop_owner(nid);
-        return;
-      }
-      SelectEntry next = resolved.to_paint_entry();
-      auto [it, inserted] = entries_.try_emplace(nid);
-      if (inserted || !(it->second == next)) {
-        it->second = std::move(next);
-        invalidator.invalidate(nid);
-      }
-    };
-    host::for_each_unique_owner(dirty_owners, resource_dirty_owners, full, sync_owner);
-  }
-
-  [[nodiscard]] const SelectEntry* find(uint32_t node_id) const noexcept {
-    const auto it = entries_.find(node_id);
-    return it == entries_.end() ? nullptr : &it->second;
-  }
-
-  [[nodiscard]] size_t size() const noexcept { return entries_.size(); }
-  void clear() noexcept {
-    options_.clear();
-    entries_.clear();
-  }
-
- private:
-  SelectOptionsCache options_;
-  std::unordered_map<uint32_t, SelectEntry> entries_;
-};
+using SelectPaintState =
+    host::ResolvedOptionsPaintState<SelectResolvedState, SelectEntry, SelectOptionsCache, resolve_select_state>;
 
 }  // namespace nv::select

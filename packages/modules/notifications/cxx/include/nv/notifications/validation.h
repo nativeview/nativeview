@@ -278,8 +278,13 @@ static inline int nv_notif_validate_attachment_uri(const uint8_t* ptr, size_t le
   return nv_notif_has_visible_content(ptr + start, len - start);
 }
 
-static inline int nv_notif_validate_mime_type(const uint8_t* ptr, size_t len) {
-  if (ptr == NULL || len == 0u || len > (size_t)NV_MAX_NOTIFICATION_MIME_TYPE_BYTES) return 0;
+/* Non-empty UTF-8 token bounded by `max_bytes`, free of control/Bidi/invisible code points, with
+ * at least one visible character (shared by MIME type and VAPID push-key validation). */
+static inline int nv_notif_validate_visible_token(
+    const uint8_t* ptr,
+    size_t len,
+    size_t max_bytes) {
+  if (ptr == NULL || len == 0u || len > max_bytes) return 0;
   size_t pos = 0u;
   while (pos < len) {
     uint32_t cp = 0u;
@@ -289,17 +294,14 @@ static inline int nv_notif_validate_mime_type(const uint8_t* ptr, size_t len) {
   return nv_notif_has_visible_content(ptr, len);
 }
 
+static inline int nv_notif_validate_mime_type(const uint8_t* ptr, size_t len) {
+  return nv_notif_validate_visible_token(ptr, len, (size_t)NV_MAX_NOTIFICATION_MIME_TYPE_BYTES);
+}
+
 /* Mirrors Rust `validate_push_register_config`'s VAPID rule: 1..=`NV_MAX_NOTIFICATION_PUSH_TOKEN_BYTES`
  * strict UTF-8 with no control/Bidi/invisible characters and at least one visible character. */
 static inline int nv_notif_validate_push_key(const uint8_t* ptr, size_t len) {
-  if (ptr == NULL || len == 0u || len > (size_t)NV_MAX_NOTIFICATION_PUSH_TOKEN_BYTES) return 0;
-  size_t pos = 0u;
-  while (pos < len) {
-    uint32_t cp = 0u;
-    if (!nv_notif_decode_utf8_next(ptr, len, &pos, &cp)) return 0;
-    if (nv_notif_is_uri_disallowed(cp)) return 0;
-  }
-  return nv_notif_has_visible_content(ptr, len);
+  return nv_notif_validate_visible_token(ptr, len, (size_t)NV_MAX_NOTIFICATION_PUSH_TOKEN_BYTES);
 }
 
 /* `NotificationTriggerKind` wire values (single-sourced in `src/spec.rs`). */

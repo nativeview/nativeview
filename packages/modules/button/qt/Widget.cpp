@@ -78,9 +78,10 @@ struct ButtonEntry {
   ButtonResolvedState state;
 };
 
-class NvPushButton final : public QPushButton {
+class NvPushButton final : public nv::qt_util::NvForwardingWidget<QPushButton, ButtonEntry> {
  public:
-  explicit NvPushButton(ButtonEntry* entry, QWidget* parent = nullptr) : QPushButton(parent), entry_(entry) {
+  explicit NvPushButton(ButtonEntry* entry, QWidget* parent = nullptr)
+      : NvForwardingWidget<QPushButton, ButtonEntry>(entry, parent) {
     connect(this, &QPushButton::clicked, this, [this] {
       if (entry_ == nullptr || entry_->host == nullptr || entry_->state.effective_disabled()) return;
       QtHost* const host = entry_->host;
@@ -88,8 +89,6 @@ class NvPushButton final : public QPushButton {
       (void)host->simulate_press(id);
     });
   }
-
-  void detach() noexcept { entry_ = nullptr; }
 
  protected:
   void keyPressEvent(QKeyEvent* event) override {
@@ -100,50 +99,6 @@ class NvPushButton final : public QPushButton {
     if (self.isNull()) return;
     QPushButton::keyPressEvent(event);
   }
-
-  void keyReleaseEvent(QKeyEvent* event) override {
-    const QPointer<NvPushButton> self(this);
-    if (entry_ != nullptr && entry_->host != nullptr) {
-      entry_->host->forward_native_key(entry_->id, NV_INTERACTION_EVENT_KEY_UP, *event, false);
-    }
-    if (self.isNull()) return;
-    QPushButton::keyReleaseEvent(event);
-  }
-
-  void focusInEvent(QFocusEvent* event) override {
-    const QPointer<NvPushButton> self(this);
-    QPushButton::focusInEvent(event);
-    if (self.isNull() || entry_ == nullptr) return;
-    if (entry_->host != nullptr) entry_->host->forward_native_focus(entry_->id, true);
-  }
-
-  void focusOutEvent(QFocusEvent* event) override {
-    const QPointer<NvPushButton> self(this);
-    QPushButton::focusOutEvent(event);
-    if (self.isNull() || entry_ == nullptr) return;
-    if (entry_->host != nullptr) entry_->host->forward_native_focus(entry_->id, false);
-  }
-
-  void enterEvent(QEnterEvent* event) override {
-    const QPointer<NvPushButton> self(this);
-    if (entry_ != nullptr && entry_->host != nullptr) {
-      entry_->host->forward_native_hover(entry_->id, NV_INTERACTION_EVENT_POINTER_ENTER, event->position());
-    }
-    if (self.isNull()) return;
-    QPushButton::enterEvent(event);
-  }
-
-  void leaveEvent(QEvent* event) override {
-    const QPointer<NvPushButton> self(this);
-    if (entry_ != nullptr && entry_->host != nullptr) {
-      entry_->host->forward_native_hover(entry_->id, NV_INTERACTION_EVENT_POINTER_LEAVE, QPointF());
-    }
-    if (self.isNull()) return;
-    QPushButton::leaveEvent(event);
-  }
-
- private:
-  ButtonEntry* entry_;
 };
 
 class QtWidgetButtonComponent final : public QtWidgetNativeViewComponent {

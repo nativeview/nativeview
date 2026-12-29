@@ -90,11 +90,11 @@ struct SegmentedWidgetEntry {
   SegmentedControlResolvedState state;
 };
 
-class NvSegmentButton final : public QPushButton {
+class NvSegmentButton final : public nv::qt_util::NvKeyFocusWidget<QPushButton, SegmentedWidgetEntry> {
  public:
   NvSegmentButton(SegmentedWidgetEntry* entry, NvSegmentedControlWidget* owner, size_t seg_idx,
                   QWidget* parent = nullptr)
-      : QPushButton(parent), entry_(entry), owner_(owner), seg_idx_(seg_idx) {
+      : NvKeyFocusWidget<QPushButton, SegmentedWidgetEntry>(entry, parent), owner_(owner), seg_idx_(seg_idx) {
     setCheckable(true);
     setFlat(true);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -102,30 +102,14 @@ class NvSegmentButton final : public QPushButton {
   }
 
   void detach() noexcept {
-    entry_ = nullptr;
+    NvKeyFocusWidget::detach();
     owner_ = nullptr;
   }
 
  protected:
   void keyPressEvent(QKeyEvent* event) override;
-  void keyReleaseEvent(QKeyEvent* event) override;
-  void focusInEvent(QFocusEvent* event) override {
-    const QPointer<NvSegmentButton> self(this);
-    QPushButton::focusInEvent(event);
-    if (!self.isNull() && entry_ != nullptr && entry_->host != nullptr) {
-      entry_->host->forward_native_focus(entry_->id, true);
-    }
-  }
-  void focusOutEvent(QFocusEvent* event) override {
-    const QPointer<NvSegmentButton> self(this);
-    QPushButton::focusOutEvent(event);
-    if (!self.isNull() && entry_ != nullptr && entry_->host != nullptr) {
-      entry_->host->forward_native_focus(entry_->id, false);
-    }
-  }
 
  private:
-  SegmentedWidgetEntry* entry_ = nullptr;
   NvSegmentedControlWidget* owner_ = nullptr;
   size_t seg_idx_ = 0u;
 };
@@ -310,15 +294,6 @@ void NvSegmentButton::keyPressEvent(QKeyEvent* event) {
   QPushButton::keyPressEvent(event);
 }
 
-void NvSegmentButton::keyReleaseEvent(QKeyEvent* event) {
-  const QPointer<NvSegmentButton> self(this);
-  if (entry_ != nullptr && entry_->host != nullptr) {
-    entry_->host->forward_native_key(entry_->id, NV_INTERACTION_EVENT_KEY_UP, *event, false);
-  }
-  if (self.isNull()) return;
-  QPushButton::keyReleaseEvent(event);
-}
-
 class QtWidgetSegmentedControlComponent final : public QtWidgetNativeViewComponent {
  public:
   ~QtWidgetSegmentedControlComponent() override { clear(); }
@@ -352,25 +327,8 @@ class QtWidgetSegmentedControlComponent final : public QtWidgetNativeViewCompone
 
   void mount_batch(QtWidgetSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<QWidget*>> items, host::ResourceLookup) override {
-    for (auto& it : items) {
-      auto entry = std::make_unique<SegmentedWidgetEntry>();
-      entry->host = ctx.host;
-      entry->id = it.id;
-      entry->has_visual_children = (host::tag_subtag(it.tag) & 1u) != 0u;
-      if (entry->has_visual_children) {
-        auto* container = new NvSegmentedContainer(entry.get(), nullptr);
-        entry->container = container;
-        entry->widget = container;
-      } else {
-        auto* ctrl = new NvSegmentedControlWidget(entry.get(), nullptr);
-        entry->default_font = ctrl->font();
-        entry->default_palette = ctrl->palette();
-        entry->control = ctrl;
-        entry->widget = ctrl;
-      }
-      *it.handle = entry->widget.data();
-      entries_[it.id] = std::move(entry);
-    }
+    nv::qt_util::mount_dual_widget_batch<&SegmentedWidgetEntry::control, &SegmentedWidgetEntry::container>(
+        ctx, items, entries_);
   }
 
   void sync_batch(QtWidgetSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,

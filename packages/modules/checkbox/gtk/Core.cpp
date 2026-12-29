@@ -98,32 +98,9 @@ class GtkCheckboxComponent final : public GtkNativeViewComponent {
 
   void mount_batch(GtkNativeSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<GtkWidget*>> items, host::ResourceLookup) override {
-    css_.ensure_provider();
-    for (auto& it : items) {
-      const bool visual_kids = (host::tag_subtag(it.tag) & 1u) != 0u;
-      const auto role = static_cast<GtkAccessibleRole>((host::tag_subtag(it.tag) >> 8u) & 0xFFu);
-      GtkWidget* widget =
-          visual_kids ? GTK_WIDGET(g_object_new(GTK_TYPE_FIXED, "accessible-role", role, nullptr))
-                      : GTK_WIDGET(g_object_new(GTK_TYPE_CHECK_BUTTON, "accessible-role", role, nullptr));
-
-      auto entry = std::make_unique<Entry>();
-      entry->owner = this;
-      entry->alive = alive_;
-      entry->host = ctx.host;
-      entry->id = it.id;
-      entry->widget = widget;
-      entry->has_visual_children = visual_kids;
-      entry->css_class = "nv-cb-" + std::to_string(instance_id_) + "-node-" + std::to_string(it.id);
-      gtk_widget_add_css_class(widget, entry->css_class.c_str());
-
-      g_object_add_weak_pointer(G_OBJECT(widget), reinterpret_cast<gpointer*>(&entry->widget));
-      if (!visual_kids) {
-        entry->toggled_handler =
-            g_signal_connect(widget, "toggled", host::to_gcallback(&on_toggled), entry.get());
-      }
-      entries_.insert(it.id, widget, std::move(entry));
-      *it.handle = widget;
-    }
+    nv::gtk_util::mount_signal_control_batch(this, alive_, instance_id_, "nv-cb-", css_, entries_, ctx, items,
+                                             GTK_TYPE_CHECK_BUTTON, "toggled", host::to_gcallback(&on_toggled),
+                                             &Entry::toggled_handler);
   }
 
   void sync_batch(GtkNativeSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,

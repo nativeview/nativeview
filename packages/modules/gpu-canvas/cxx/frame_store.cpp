@@ -159,32 +159,29 @@ GpuSurfaceCapabilities FrameStore::capabilities() const noexcept {
   return caps;
 }
 
-int32_t FrameStore::publish_gpu_frame(NvSurfaceToken owner,
-                                      const nv::hybrid::GpuFrameDescriptor& desc) {
-  const GpuBackingMask required = mask_for_backing_kind(desc.backingKind);
-  if (required == GpuBackingMask::None || required == GpuBackingMask::Cpu ||
-      !has_backing(supported_backings(), required)) {
-    return NV_MOD_UNSUPPORTED;
-  }
+namespace {
 
+template <class ImplT, class CreateFn, class NotifyFn>
+int32_t publish_frame_common(ImplT& impl, NvSurfaceToken owner, uint32_t surface_id,
+                             CreateFn&& create_fn, NotifyFn&& notify_fn) {
   const NvSurfaceToken canon = nv::host::canonicalize_surface_token(owner);
   {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (const auto it = impl_->frames.find(desc.surfaceId);
-        it != impl_->frames.end() && !owner_can_mutate(it->second->owner_surface(), canon)) {
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    if (const auto it = impl.frames.find(surface_id);
+        it != impl.frames.end() && !owner_can_mutate(it->second->owner_surface(), canon)) {
       return NV_MOD_PERMISSION_DENIED;
     }
   }
 
   std::shared_ptr<const OwnedFrame> frame;
-  const int32_t st = OwnedFrame::create_gpu(canon, desc, frame);
+  const int32_t st = create_fn(canon, frame);
   if (st != NV_MOD_OK) return st;
 
   bool denied = false;
   std::shared_ptr<const OwnedFrame> dropped;
   {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (const auto it = impl_->frames.find(desc.surfaceId); it != impl_->frames.end()) {
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    if (const auto it = impl.frames.find(surface_id); it != impl.frames.end()) {
       if (!owner_can_mutate(it->second->owner_surface(), canon)) {
         dropped = std::move(frame);
         denied = true;
@@ -193,13 +190,30 @@ int32_t FrameStore::publish_gpu_frame(NvSurfaceToken owner,
         it->second = std::move(frame);
       }
     } else {
-      impl_->frames.emplace(desc.surfaceId, std::move(frame));
+      impl.frames.emplace(surface_id, std::move(frame));
     }
   }
   dropped.reset();
   if (denied) return NV_MOD_PERMISSION_DENIED;
-  notify_observers(desc.surfaceId);
+  notify_fn(surface_id);
   return NV_MOD_OK;
+}
+
+}  // namespace
+
+int32_t FrameStore::publish_gpu_frame(NvSurfaceToken owner,
+                                      const nv::hybrid::GpuFrameDescriptor& desc) {
+  const GpuBackingMask required = mask_for_backing_kind(desc.backingKind);
+  if (required == GpuBackingMask::None || required == GpuBackingMask::Cpu ||
+      !has_backing(supported_backings(), required)) {
+    return NV_MOD_UNSUPPORTED;
+  }
+  return publish_frame_common(
+      *impl_, owner, desc.surfaceId,
+      [&](NvSurfaceToken canon, std::shared_ptr<const OwnedFrame>& out) {
+        return OwnedFrame::create_gpu(canon, desc, out);
+      },
+      [this](uint32_t sid) { notify_observers(sid); });
 }
 
 int32_t FrameStore::publish_cpu_frame(NvSurfaceToken owner,
@@ -208,40 +222,12 @@ int32_t FrameStore::publish_cpu_frame(NvSurfaceToken owner,
   if (!has_backing(supported_backings(), GpuBackingMask::Cpu)) {
     return NV_MOD_UNSUPPORTED;
   }
-
-  const NvSurfaceToken canon = nv::host::canonicalize_surface_token(owner);
-  {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (const auto it = impl_->frames.find(desc.surfaceId);
-        it != impl_->frames.end() && !owner_can_mutate(it->second->owner_surface(), canon)) {
-      return NV_MOD_PERMISSION_DENIED;
-    }
-  }
-
-  std::shared_ptr<const OwnedFrame> frame;
-  const int32_t st = OwnedFrame::create_cpu(canon, desc, pixels, frame);
-  if (st != NV_MOD_OK) return st;
-
-  bool denied = false;
-  std::shared_ptr<const OwnedFrame> dropped;
-  {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (const auto it = impl_->frames.find(desc.surfaceId); it != impl_->frames.end()) {
-      if (!owner_can_mutate(it->second->owner_surface(), canon)) {
-        dropped = std::move(frame);
-        denied = true;
-      } else {
-        dropped = std::move(it->second);
-        it->second = std::move(frame);
-      }
-    } else {
-      impl_->frames.emplace(desc.surfaceId, std::move(frame));
-    }
-  }
-  dropped.reset();
-  if (denied) return NV_MOD_PERMISSION_DENIED;
-  notify_observers(desc.surfaceId);
-  return NV_MOD_OK;
+  return publish_frame_common(
+      *impl_, owner, desc.surfaceId,
+      [&](NvSurfaceToken canon, std::shared_ptr<const OwnedFrame>& out) {
+        return OwnedFrame::create_cpu(canon, desc, pixels, out);
+      },
+      [this](uint32_t sid) { notify_observers(sid); });
 }
 
 std::shared_ptr<const OwnedFrame> FrameStore::latest(uint32_t surface_id) const {

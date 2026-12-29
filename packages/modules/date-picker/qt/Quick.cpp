@@ -121,31 +121,14 @@ class QtQuickDatePickerComponent final : public QtQuickNativeViewComponent {
   void sync_batch(QtQuickSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
                   const host::TableReader& table, std::span<const host::SyncItem<QQuickItem*>> items,
                   std::span<const uint32_t> detached_owners) override {
-    for (const uint32_t id : detached_owners) items_.erase(id);
-
     DatePickerResolvedState next;
-    for (const auto& it : items) {
-      const auto iit = items_.find(it.id);
-      if (iit == items_.end() || iit->second.isNull()) continue;
-      if (!nv::date_picker::resolve_date_picker_state(scene, tables, table, it.index, next)) continue;
-      iit->second->sync_state(next);
-
-      if (ctx.host != nullptr) {
-        const auto a11y = nv::qt_util::read_explicit_a11y(scene, tables, it.index);
-        const QString label = nv::qt::scene_string(next.label);
-        const QString val_text = nv::qt::scene_string(nv::date_picker::format_iso_date_string(next.clamped_value()));
-        const QString ph = nv::qt::scene_string(next.placeholder);
-        const bool enabled = !next.effective_disabled();
-        ctx.host->update_native_semantics(it.id, [&](NodeSemantics& s) {
-          if (!a11y.has_role) s.role = QAccessible::EditableText;
-          if (!a11y.has_label) s.label = label;
-          s.value_text = val_text;
-          s.placeholder = ph;
-          s.focusable = enabled;
-          s.disabled = !enabled;
+    nv::qt_util::sync_quick_control_batch(
+        ctx, scene, tables, table, items, detached_owners, items_, next, nv::date_picker::resolve_date_picker_state,
+        [](nv::qt::QtHost* host, uint32_t id, nv::qt_util::ExplicitA11y a11y, const DatePickerResolvedState& st) {
+          nv::qt_util::push_value_control_semantics(
+              host, id, a11y, QAccessible::EditableText, st.label,
+              nv::date_picker::format_iso_date_string(st.clamped_value()), st.placeholder, st.effective_disabled());
         });
-      }
-    }
   }
 
   void unmount_batch(QtQuickSyncContext&, std::span<host::UnmountItem<QQuickItem*>> items) override {

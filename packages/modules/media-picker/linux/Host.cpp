@@ -1,22 +1,13 @@
 #include <nv/media_picker/linux/host.hpp>
-#include <nv/host/service_registry.hpp>
-
-#include <thread>
+#include <nv/media_picker/desktop_bridge.hpp>
+#include <nv/os_modules/auto_register.hpp>
 
 #include "nv/media_picker/linux/core.h"
 
 namespace nv::media_picker_linux {
 
 nv::hybrid::MediaPickerCapabilities LinuxMediaPickerHost::capabilities(NvSurfaceToken /*surface*/) {
-  const auto c = nv_media_picker_linux_capabilities();
-  nv::hybrid::MediaPickerCapabilities out{};
-  out.supportsPhotoPicker = c.supports_photo_picker != 0u;
-  out.supportsEmbeddedPicker = c.supports_embedded_picker != 0u;
-  out.supportsSystemCamera = c.supports_system_camera != 0u;
-  out.supportsVideo = c.supports_video != 0u;
-  out.supportsMultiSelect = c.supports_multi_select != 0u;
-  out.supportsOrderedSelection = c.supports_ordered_selection != 0u;
-  return out;
+  return nv::media_picker_desktop::capabilities_from_c(nv_media_picker_linux_capabilities());
 }
 
 void LinuxMediaPickerHost::pickMedia(
@@ -24,27 +15,7 @@ void LinuxMediaPickerHost::pickMedia(
     uint64_t /*request_id*/,
     const nv::hybrid::MediaPickerOptions& opts,
     std::function<void(int32_t, std::vector<nv::hybrid::PickedMedia>)> on_done) {
-  const uint8_t filter = static_cast<uint8_t>(opts.filter);
-  const uint32_t max_sel = opts.maxSelection;
-  std::thread([filter, max_sel, cb = std::move(on_done)]() {
-    NvMediaPickerCoreResult res{};
-    const int32_t st = nv_media_picker_linux_pick_media(filter, max_sel, &res);
-    std::vector<nv::hybrid::PickedMedia> out;
-    if (st == 0) {
-      out.reserve(res.count);
-      for (size_t i = 0; i < res.count; ++i) {
-        nv::hybrid::PickedMedia item{};
-        item.assetId = res.items[i].asset_id ? res.items[i].asset_id : "";
-        item.uriOrPath = res.items[i].uri_or_path ? res.items[i].uri_or_path : "";
-        item.mimeType = res.items[i].mime_type ? res.items[i].mime_type : "image/jpeg";
-        item.kind = static_cast<nv::hybrid::MediaKind>(res.items[i].kind);
-        item.fileSizeBytes = res.items[i].file_size_bytes;
-        out.push_back(std::move(item));
-      }
-    }
-    nv_media_picker_core_free_result(&res);
-    cb(st, std::move(out));
-  }).detach();
+  nv::media_picker_desktop::pick_media_async(&nv_media_picker_linux_pick_media, opts, std::move(on_done));
 }
 
 void LinuxMediaPickerHost::captureMedia(
@@ -80,21 +51,10 @@ void LinuxMediaPickerHost::closeEmbedded(NvSurfaceToken /*surface*/, uint32_t /*
 }
 
 namespace {
-struct MediaPickerLinuxAutoRegister {
-  MediaPickerLinuxAutoRegister() {
-    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::MediaPickerProvider>(
-        nv::hybrid::MediaPickerClient::kServiceId,
-        []() -> std::shared_ptr<nv::hybrid::MediaPickerProvider> {
-          return std::make_shared<LinuxMediaPickerHost>();
-        });
-    nv::host::ServiceRegistry::register_default_event_transport_factory(
-        nv::hybrid::MediaPickerClient::kServiceId,
-        []() -> std::shared_ptr<nv::host::ServiceTransport> {
-          return std::make_shared<nv::host::LocalEventHub>();
-        });
-  }
-};
-const MediaPickerLinuxAutoRegister g_media_picker_linux_autoregister{};
+const nv::os_modules::AutoRegisterOsModule<
+    nv::hybrid::MediaPickerProvider, LinuxMediaPickerHost, nv::hybrid::MediaPickerClient::kServiceId,
+    nv::os_modules::AutoRegisterEventMode::StatelessWithHub>
+    g_media_picker_linux_autoregister{};
 }  // namespace
 
 }  // namespace nv::media_picker_linux
