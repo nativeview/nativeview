@@ -4,8 +4,8 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::hash::BuildHasher;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread::{JoinHandle, LocalKey};
 
 /// Acquires `mutex`, recovering inner state if a prior holder panicked.
@@ -163,10 +163,20 @@ pub fn cancel_local_inflight<T, F, S>(
     cell.with(|slot| cancel_inflight_map(&mut slot.borrow_mut(), request_id, abort));
 }
 
+/// Returns `status` if it is a valid HTTP status code (`100..=599`), otherwise `None`.
+#[must_use]
+#[inline]
+pub const fn valid_http_status(status: Option<u16>) -> Option<u16> {
+    match status {
+        Some(code) if code >= 100 && code <= 599 => Some(code),
+        _ => None,
+    }
+}
+
 /// Updates an optional forced HTTP status code (`100..=599`) and bumps `rev`.
 #[inline]
 pub fn set_forced_http_status(slot: &mut Option<u16>, rev: &mut u64, status: Option<u16>) {
-    *slot = status.filter(|&c| (100..=599).contains(&c));
+    *slot = valid_http_status(status);
     *rev = rev.wrapping_add(1);
 }
 
@@ -310,4 +320,224 @@ pub fn normalize_finite_bounds(min: f32, max: f32) -> (f32, f32) {
         return (0.0, 0.0);
     }
     (norm_zero_f32(min.min(max)), norm_zero_f32(min.max(max)))
+}
+
+/// Thread-safe handle table mapping opaque non-zero `u64` IDs to shared `Arc<T>` instances.
+///
+/// ID `0` is reserved as the null handle and rejected lock-free before touching the `RwLock`.
+/// Wrap-around skips `0`, and `remove` drops the write guard before returning the removed `Arc<T>`.
+pub struct HandleTable<T> {
+    next_id: AtomicU64,
+    entries: RwLock<HashMap<u64, Arc<T>>>,
+}
+
+impl<T> Default for HandleTable<T> {
+    #[inline]
+    fn default() -> Self { Self::new() }
+}
+
+impl<T> HandleTable<T> {
+    /// Creates an empty [`HandleTable`] starting handle IDs at `1`.
+    #[must_use]
+    #[inline]
+    pub fn new() -> Self {
+        Self { next_id: AtomicU64::new(1), entries: RwLock::new(HashMap::new()) }
+    }
+
+    /// Returns the number of live handles currently stored in the table.
+    #[must_use]
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.entries.read().unwrap_or_else(PoisonError::into_inner).len()
+    }
+
+    /// Returns `true` when no live handles are stored.
+    #[must_use]
+    #[inline]
+    pub fn is_empty(&self) -> bool { self.len() == 0 }
+
+    /// Allocates the next non-zero handle ID (skipping `0` on `u64` wrap-around).
+    #[must_use]
+    #[inline]
+    pub fn alloc_id(&self) -> u64 {
+        loop {
+            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+            if id != 0 { return id; }
+        }
+    }
+
+    /// Inserts `value` under a freshly allocated non-zero handle ID and returns that ID.
+    #[inline]
+    pub fn insert(&self, value: T) -> u64 {
+        let id = self.alloc_id();
+        self.entries.write().unwrap_or_else(PoisonError::into_inner).insert(id, Arc::new(value));
+        id
+    }
+
+    /// Looks up `raw`, returning [`crate::NvModStatus::NullHandle`] lock-free when `raw == 0`
+    /// or when no live entry exists for `raw`.
+    #[inline]
+    pub fn get(&self, raw: u64) -> Result<Arc<T>, crate::NvModStatus> {
+        if raw == 0 { return Err(crate::NvModStatus::NullHandle); }
+        self.entries
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&raw)
+            .cloned()
+            .ok_or(crate::NvModStatus::NullHandle)
+    }
+
+    /// Removes `raw` from the table and returns its owned `Arc<T>` after releasing the write lock,
+    /// or [`crate::NvModStatus::NullHandle`] lock-free when `raw == 0` or absent.
+    #[inline]
+    pub fn remove(&self, raw: u64) -> Result<Arc<T>, crate::NvModStatus> {
+        if raw == 0 { return Err(crate::NvModStatus::NullHandle); }
+        let removed = self.entries.write().unwrap_or_else(PoisonError::into_inner).remove(&raw);
+        removed.ok_or(crate::NvModStatus::NullHandle)
+    }
+}
+
+/// Inner mutex-guarded state for [`RingRecorder`].
+#[derive(Default)]
+pub struct RingRecorderState<E, F> {
+    /// Maximum number of retained entries before evicting the oldest.
+    pub capacity: usize,
+    next_id: u64,
+    revision: u64,
+    /// Chronological (oldest-first) bounded ring of recorded entries.
+    pub entries: VecDeque<E>,
+    /// Associated recorder fault-injection / filter configuration.
+    pub fault: F,
+}
+
+/// Thread-safe, poison-recovering bounded ring-buffer recorder shared across DevTools plugins.
+pub struct RingRecorder<E, F> {
+    state: Mutex<RingRecorderState<E, F>>,
+}
+
+impl<E, F: Default> RingRecorder<E, F> {
+    /// Creates a recorder retaining at most `capacity.max(1)` entries with initial deque capacity
+    /// clamped to `prealloc_cap`.
+    #[must_use]
+    pub fn with_capacity(capacity: usize, prealloc_cap: usize) -> Self {
+        let cap = capacity.max(1);
+        Self {
+            state: Mutex::new(RingRecorderState {
+                capacity: cap,
+                next_id: 0,
+                revision: 0,
+                entries: VecDeque::with_capacity(cap.min(prealloc_cap)),
+                fault: F::default(),
+            }),
+        }
+    }
+}
+
+impl<E, F> RingRecorder<E, F> {
+    /// Formats a standard `Debug` representation (`capacity`, `len`, `fault`) under `type_name`.
+    pub fn debug_fmt(&self, type_name: &str, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+    where
+        F: core::fmt::Debug,
+    {
+        let st = lock_unpoison(&self.state);
+        f.debug_struct(type_name)
+            .field("capacity", &st.capacity)
+            .field("len", &st.entries.len())
+            .field("fault", &st.fault)
+            .finish()
+    }
+
+    /// Returns the maximum number of entries retained by the ring buffer.
+    #[must_use]
+    #[inline]
+    pub fn capacity(&self) -> usize { lock_unpoison(&self.state).capacity }
+
+    /// Returns the current number of stored trace entries.
+    #[must_use]
+    #[inline]
+    pub fn len(&self) -> usize { lock_unpoison(&self.state).entries.len() }
+
+    /// Returns `true` when no trace entries are stored.
+    #[must_use]
+    #[inline]
+    pub fn is_empty(&self) -> bool { self.len() == 0 }
+
+    /// Returns a monotonic revision bumped on every push, clear, or fault mutation.
+    #[must_use]
+    #[inline]
+    pub fn revision(&self) -> u64 { lock_unpoison(&self.state).revision }
+
+    /// Borrows recorder state under the internal lock without allocating or cloning entries.
+    #[inline]
+    pub fn with_state<R>(&self, f: impl FnOnce(&RingRecorderState<E, F>) -> R) -> R {
+        f(&lock_unpoison(&self.state))
+    }
+
+    /// Allocates the next monotonic 1-based entry ID, evicts the oldest entry if full, appends
+    /// `build(id)`, bumps the revision, and returns `id`.
+    pub fn record_with(&self, build: impl FnOnce(u64) -> E) -> u64 {
+        let mut st = lock_unpoison(&self.state);
+        st.next_id = st.next_id.wrapping_add(1).max(1);
+        let id = st.next_id;
+        if st.entries.len() >= st.capacity { st.entries.pop_front(); }
+        st.entries.push_back(build(id));
+        st.revision = st.revision.wrapping_add(1);
+        id
+    }
+
+    /// Clones all retained entries into an owned `Vec` in chronological (oldest-first) order.
+    #[must_use]
+    pub fn entries(&self) -> Vec<E>
+    where
+        E: Clone,
+    {
+        clone_deque_entries(&lock_unpoison(&self.state).entries)
+    }
+
+    /// Clears all retained entries and increments the revision counter.
+    #[inline]
+    pub fn clear(&self) {
+        let mut st = lock_unpoison(&self.state);
+        st.entries.clear();
+        st.revision = st.revision.wrapping_add(1);
+    }
+
+    /// Computes `(total, ok_count, error_count)` across retained entries with zero allocations.
+    #[must_use]
+    #[inline]
+    pub fn counts(&self, is_error: impl Fn(&E) -> bool) -> (usize, usize, usize) {
+        self.with_state(|st| {
+            let total = st.entries.len();
+            let errs = st.entries.iter().filter(|e| is_error(e)).count();
+            (total, total.saturating_sub(errs), errs)
+        })
+    }
+
+    /// Returns a copy of the active fault / configuration struct.
+    #[must_use]
+    #[inline]
+    pub fn fault(&self) -> F
+    where
+        F: Copy,
+    {
+        lock_unpoison(&self.state).fault
+    }
+
+    /// Mutates the fault / configuration state and bumps the revision counter.
+    #[inline]
+    pub fn update_fault<R>(&self, f: impl FnOnce(&mut F) -> R) -> R {
+        let mut st = lock_unpoison(&self.state);
+        let out = f(&mut st.fault);
+        st.revision = st.revision.wrapping_add(1);
+        out
+    }
+
+    /// Mutates the fault / configuration state and bumps the revision only when `changed` is `true`.
+    #[inline]
+    pub fn update_fault_if<R>(&self, f: impl FnOnce(&mut F) -> (bool, R)) -> R {
+        let mut st = lock_unpoison(&self.state);
+        let (changed, out) = f(&mut st.fault);
+        if changed { st.revision = st.revision.wrapping_add(1); }
+        out
+    }
 }

@@ -448,3 +448,63 @@ pub fn dt_label(
         .child(Text(text))
         .into_any_view()
 }
+
+/// `(label_fn, colors_fn)` pair describing one reactive summary pill in [`dt_summary_bar`].
+pub type DtPillSpec<S> = (fn(&S) -> String, fn(DtPalette) -> (ColorRgba, ColorRgba));
+
+/// Builds a reactive DevTools summary toolbar from a fixed stack array of `(label, colors)` pill
+/// specs sharing one `Arc<S>` state handle and a revision trigger `rev`.
+pub fn dt_summary_bar<S: 'static, const N: usize>(
+    state: std::sync::Arc<S>,
+    rev: impl Fn() -> u64 + Copy + 'static,
+    pal: impl Fn() -> DtPalette + Copy + 'static,
+    pills: [DtPillSpec<S>; N],
+) -> AnyView {
+    let children = pills
+        .into_iter()
+        .map(|(fmt_label, pick_colors)| {
+            let st = std::sync::Arc::clone(&state);
+            dt_badge_reactive(
+                move || {
+                    let _ = rev();
+                    fmt_label(&st)
+                },
+                move || pick_colors(pal()),
+            )
+        })
+        .collect();
+    dt_toolbar(pal, children).into_any_view()
+}
+
+/// Builds a standard DevTools recorder snapshot [`nativeview_engine::devtools::PluginValue::Map`]
+/// directly from plugin-specific stack fields plus common fault, count, capacity, and entry fields
+/// without intermediate `Vec` allocations or cloning stored entries.
+pub fn dt_recorder_snapshot<E, const N: usize>(
+    extra_fields: [(&'static str, nativeview_engine::devtools::PluginValue); N],
+    offline: bool,
+    force_status: Option<u16>,
+    capacity: usize,
+    entries: &std::collections::VecDeque<E>,
+    is_error: impl Fn(&E) -> bool,
+    to_value: impl Fn(&E) -> nativeview_engine::devtools::PluginValue,
+) -> nativeview_engine::devtools::PluginValue {
+    use nativeview_engine::devtools::PluginValue;
+    let total = entries.len();
+    let error_count = entries.iter().filter(|e| is_error(e)).count();
+    let common = [
+        ("offline", PluginValue::Bool(offline)),
+        (
+            "force_status",
+            force_status.map_or(PluginValue::Null, |c| PluginValue::Int(i64::from(c))),
+        ),
+        ("total", PluginValue::Int(total as i64)),
+        (
+            "ok_count",
+            PluginValue::Int(total.saturating_sub(error_count) as i64),
+        ),
+        ("error_count", PluginValue::Int(error_count as i64)),
+        ("capacity", PluginValue::Int(capacity as i64)),
+        ("entries", PluginValue::list(entries.iter().map(to_value))),
+    ];
+    PluginValue::map(extra_fields.into_iter().chain(common))
+}

@@ -79,6 +79,7 @@ pub const DEFAULT_HTTP2_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(10);
 pub mod body;
 #[cfg(feature = "client")]
 pub mod client;
+pub mod local_pool;
 #[cfg(feature = "server")]
 pub mod server;
 #[cfg(feature = "client-tls")]
@@ -87,6 +88,7 @@ mod tls;
 pub use body::{
     collect_body_limited, collect_body_limited_timeout, BodyReadError, ChannelBody, HttpBody,
 };
+pub use local_pool::{LocalBoxFuture, LocalPoolError, LocalPoolJob, LocalSetPool, LocalWorkerHandle};
 #[cfg(feature = "client")]
 pub use client::{
     validate_base_url_scheme, HttpProtocol, HyperTransport, DEFAULT_CONNECT_TIMEOUT,

@@ -181,9 +181,9 @@ pub use num::{
     now_epoch_ms, now_epoch_secs, percent_decode_lossy, push_bounded, push_unique,
     sanitize_finite_f32, saturating_u32, set_force_status_mutex, set_forced_http_status,
     set_offline_flag, set_offline_mutex, shutdown_writer_thread, signal_cancel_flag,
-    starts_with_ignore_ascii_case, strip_prefix_ignore_ascii_case, with_locked_option,
-    with_weak_ffi_ctx, write_hex_rgb, HandleTable, NetFaultState, RevDequeState, RingRecorder,
-    RingRecorderState,
+    starts_with_ignore_ascii_case, strip_prefix_ignore_ascii_case, valid_http_status,
+    with_locked_option, with_weak_ffi_ctx, write_hex_rgb, HandleTable, NetFaultState,
+    RevDequeState, RingRecorder, RingRecorderState,
 };
 pub use nativeview_codec as codec;
 pub use nativeview_codec::hex_nibble;

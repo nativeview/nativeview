@@ -54,6 +54,8 @@
 //! - [`FlatRecordDesc`] — Schema descriptor of flat `u32` records that are read by field,
 //!   [`FlatRecordRules`], its validator resolved at compile time, and [`resource_uri_allowed`], the
 //!   rule for URI strings in them.
+//! - [`cbor`] — Iterative, zero-allocation RFC 8949 CBOR byte-slice ingress validator
+//!   ([`cbor::validate_cbor`], [`cbor::CborLimits`], [`cbor::CborValidationError`]).
 //! - [`json`] — Strict, bounded RFC 8259 JSON pull scanner ([`json::JsonScanner`]) and string
 //!   escaper ([`json::push_string`]) for the small JSON text formats the engine reads and writes
 //!   (Connect error bodies, manifests).
@@ -67,6 +69,7 @@
 
 mod flat;
 pub mod base64;
+pub mod cbor;
 pub mod html_entity;
 pub mod json;
 pub mod media_type;
