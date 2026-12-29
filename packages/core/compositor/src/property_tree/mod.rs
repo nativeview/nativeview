@@ -293,6 +293,20 @@ pub struct EffectNode {
     pub mix_blend_mode: BlendMode,
 }
 
+impl EffectNode {
+    /// Fully transparent scopes are skipped in both replay and overlay ordering.
+    pub(crate) fn transparent(&self) -> bool {
+        self.opacity <= 0.001
+    }
+
+    /// Returns whether this edit changes the set of items that can paint.
+    pub(crate) fn update_opacity(&mut self, opacity: f32) -> bool {
+        let was_transparent = self.transparent();
+        self.opacity = opacity;
+        was_transparent != self.transparent()
+    }
+}
+
 impl Default for EffectNode {
     fn default() -> Self {
         Self {

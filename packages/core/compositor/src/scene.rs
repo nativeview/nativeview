@@ -365,6 +365,7 @@ impl CompositorScene {
         self.props.clear();
         self.arenas.clear();
         self.stacking.clear();
+        self.scrollbar_order.clear();
         self.promoted.clear();
         self.stacking_store_key = (0, 0);
         self.last_responsive_epoch = 0;

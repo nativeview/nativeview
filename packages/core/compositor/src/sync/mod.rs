@@ -106,6 +106,7 @@ impl CompositorScene {
         self.begin_resort_scopes();
         let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
         let mut needs_stacking_rebuild = false;
+        let mut opacity_changed = false;
         for &id in nodes {
             let Some(cidx) = self.live_chunk_idx(id) else {
                 continue;
@@ -114,7 +115,7 @@ impl CompositorScene {
             let mut style = env.layout_scene.effective_visual(env.store, id);
             env.frame_hooks.apply_visual(id, &mut style);
             let eff_mut = &mut self.props.effects[cidx.index()];
-            eff_mut.opacity = style.opacity;
+            opacity_changed |= eff_mut.update_opacity(style.opacity);
             eff_mut.mix_blend_mode = style.mix_blend_mode;
 
             let tf = &mut self.props.transforms[cidx.index()];
@@ -146,7 +147,7 @@ impl CompositorScene {
         if needs_stacking_rebuild {
             self.rebuild_stacking_plan(env);
         } else {
-            self.flush_resort_scopes();
+            self.flush_resort_scopes(opacity_changed);
         }
     }
 

@@ -270,3 +270,46 @@ fn overlay_thumb_nested_scrollers_unwind_to_their_own_clip() {
     assert!(both[0] < one[0] && one[0] < 240, "both {both:?}, outer {one:?}");
     assert_eq!(pixel_at(&pixels, 194, 21), [0; 3]);
 }
+
+#[test]
+fn overlay_thumb_ignores_escaping_and_unpainted_descendants() {
+    use nativeview_compositor::{SdfBatchSink, replay_scene_into};
+
+    let (mut store, mut backend, scroll, row) = build_scroll_fixture(Scrollbars::Auto);
+    let mut changes = ChangeSet::default();
+    let mut pixels = PixelBuffer::new(200, 100);
+    let mut sink = SdfBatchSink::with_capacity(8);
+    let mut tx = store.tx();
+    let header = tx.create();
+    tx.edit::<Layout>(scroll).position(Position::Static);
+    tx.edit::<Layout>(header).position(Position::Absolute)
+        .inset_top(Length::points(0.0)).inset_left(Length::points(0.0))
+        .width(Length::points(200.0)).height(Length::points(16.0));
+    tx.edit::<Visual>(header).z_index(Some(50)).background(Rgba::rgb(10, 20, 30));
+    tx.edit::<Layout>(row).width(Length::points(20.0));
+    tx.edit::<Visual>(row).z_index(Some(100));
+    tx.set_children(NodeId::ROOT, &[scroll, header]);
+    tx.commit_into(&mut changes);
+    backend.commit(&store, &changes).unwrap();
+    for (position, opacity, above) in [
+        (Position::Fixed, 1.0, false),
+        (Position::Absolute, 1.0, false),
+        (Position::Relative, 0.0, false),
+        (Position::Relative, 0.5, true),
+        (Position::Relative, 0.0, false),
+    ] {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(row).position(position);
+        tx.edit::<Visual>(row).opacity(opacity);
+        tx.commit_into(&mut changes);
+        backend.commit(&store, &changes).unwrap();
+        backend.rasterize(&mut pixels, ColorRgba::WHITE);
+        assert_eq!(pixel_at(&pixels, 194, 12) != [10, 20, 30], above, "{position:?} opacity {opacity}");
+        sink.clear();
+        replay_scene_into(backend.scene(), &mut sink);
+        let quads = sink.instances();
+        let bar = quads.iter().position(|q| q.bounds[2] == 6.0).unwrap();
+        let header = quads.iter().position(|q| q.bounds[3] == 16.0).unwrap();
+        assert_eq!(bar > header, above, "{position:?} opacity {opacity}: {quads:?}");
+    }
+}

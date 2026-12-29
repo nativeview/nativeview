@@ -275,9 +275,8 @@ impl CompositorScene {
         damage: &mut DamageRegion,
     ) {
         let is_layout = layout_delta.is_some();
-        if !is_layout {
-            self.begin_resort_scopes();
-        }
+        self.begin_resort_scopes();
+        let mut opacity_changed = false;
         let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
         let mut needs_stacking_rebuild = false;
         let mut cursor = 0usize;
@@ -553,7 +552,7 @@ impl CompositorScene {
                 sc.fading_edge_length = env.layout_scene.effective_fading_edge_length(env.store, id);
             }
             let eff = &mut self.props.effects[ci];
-            eff.opacity = style.opacity;
+            opacity_changed |= eff.update_opacity(style.opacity);
             eff.mix_blend_mode = style.mix_blend_mode;
             let ring_outset = ring_outset_px_of(env.store, env.layout_scene, id);
             eff.paint_outset_px = outline_outset_px_of(&style).max(ring_outset).saturating_add(next_filters.outset_px());
@@ -633,12 +632,10 @@ impl CompositorScene {
             }
         }
 
-        if !is_layout {
-            if needs_stacking_rebuild {
-                self.rebuild_stacking_plan(env);
-            } else {
-                self.flush_resort_scopes();
-            }
+        if needs_stacking_rebuild {
+            self.rebuild_stacking_plan(env);
+        } else {
+            self.flush_resort_scopes(opacity_changed);
         }
         self.arenas.maybe_compact(&mut self.chunks);
     }

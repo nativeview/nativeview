@@ -84,12 +84,12 @@ impl CompositorScene {
     }
 
     #[inline]
-    pub(super) fn flush_resort_scopes(&mut self) {
+    pub(super) fn flush_resort_scopes(&mut self, opacity_changed: bool) {
         for i in 0..self.resort_scopes_scratch.len() {
             let scope = self.resort_scopes_scratch[i];
             self.stacking.resort_scope_in_place(scope);
         }
-        if !self.resort_scopes_scratch.is_empty() {
+        if opacity_changed || !self.resort_scopes_scratch.is_empty() {
             self.order_scrollbars();
         }
     }

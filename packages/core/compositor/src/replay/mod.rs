@@ -286,7 +286,7 @@ fn replay_scope_tree<S: ReplaySink>(
                 && let Some(cidx) = scene.live_chunk_idx(item.node_id)
             {
                 let eff = scene.props.effects[cidx.index()];
-                if eff.opacity <= 0.001 || eff.effective_hidden {
+                if eff.transparent() || eff.effective_hidden {
                     continue;
                 }
                 active_clips.transition_to(scene, item.clip_scroll, any_tf, sink);
@@ -366,7 +366,7 @@ fn enter_scope<S: ReplaySink>(
     };
     let ci = cidx.index();
     let eff = scene.props.effects[ci];
-    if eff.opacity <= 0.001 {
+    if eff.transparent() {
         return;
     }
 
@@ -564,7 +564,7 @@ fn enter_scope<S: ReplaySink>(
 
     let mut cursor = scope.items_start;
     let mut items_end = scope.items_start + scope.items_len.get();
-    let next_scrollbar = if scope.kind == ScopeKind::RealStackingContext {
+    let mut next_scrollbar = if scope.kind == ScopeKind::RealStackingContext {
         scene.scrollbar_order.first_in(cursor, items_end)
     } else {
         usize::MAX
@@ -606,6 +606,7 @@ fn enter_scope<S: ReplaySink>(
         } else if scope.all_descendants_clipped_by_self() {
             // Scope clips all descendants to `world_rect`, which is disjoint from `clip_rect`.
             cursor = items_end;
+            next_scrollbar = usize::MAX;
         }
     }
 
