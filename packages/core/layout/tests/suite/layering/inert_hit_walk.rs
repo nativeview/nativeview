@@ -102,8 +102,8 @@ fn pointer_click_target(
         pointer_type: NV_POINTER_TYPE_MOUSE,
         flags: EventFlags::EMPTY,
     });
-    let ev = raw.as_validated().get(0).unwrap();
-    let res_down = scene.resolve_pointer(store, &ev, &mut out).unwrap();
+    let ev = raw.as_validated().get(0).expect("pointer down event");
+    let res_down = scene.resolve_pointer(store, &ev, &mut out).expect("pointer down resolution");
     assert_eq!(res_down.outcome, PointerOutcomeFlags::TARGETED);
     let events: Vec<_> = out
         .as_validated()
@@ -124,8 +124,8 @@ fn pointer_click_target(
         pointer_type: NV_POINTER_TYPE_MOUSE,
         flags: EventFlags::EMPTY,
     });
-    let ev_up = raw.as_validated().get(0).unwrap();
-    let res_up = scene.resolve_pointer(store, &ev_up, &mut out).unwrap();
+    let ev_up = raw.as_validated().get(0).expect("pointer up event");
+    let res_up = scene.resolve_pointer(store, &ev_up, &mut out).expect("pointer up resolution");
     (res_up.clicked, events)
 }
 

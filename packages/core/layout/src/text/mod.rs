@@ -8,6 +8,8 @@ use nativeview_engine::editing::{
     grapheme_prefix,
 };
 
+pub mod cjk_break;
+pub(crate) mod cjk_tables;
 pub(crate) mod inherit;
 pub(crate) mod metrics;
 
@@ -418,6 +420,12 @@ fn walk_heuristic_lines(
     let wrap_mw = max_width
         .filter(|mw| style.wraps() && mw.is_finite() && *mw > 0.0)
         .map(|mw| (mw, (mw * 1e-5).max(1e-5)));
+    if let Some((mw, _)) = wrap_mw
+        && char_w > 0.0
+        && cjk_break::contains_cjk(text)
+    {
+        return cjk_break::walk_heuristic_lines_cjk(text, style, mw, char_w, line_h, out);
+    }
     let max_line_idx = (style.max_lines > 0).then(|| style.max_lines - 1);
     let (mut line_idx, mut line_count, mut col_x, mut max_line_w) = (0u32, 0u32, 0.0f32, 0.0f32);
     let (mut open, mut ended_with_break, mut soft_wrapped, mut at_word_start) =

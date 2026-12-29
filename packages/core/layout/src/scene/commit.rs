@@ -53,7 +53,7 @@ fn push_dedup(list: &mut Vec<NodeId>, marks: &mut Vec<u32>, epoch: &mut u32, ids
 }
 
 #[inline]
-fn clear_dedup(list: &mut Vec<NodeId>, marks: &mut Vec<u32>, epoch: &mut u32) {
+fn clear_dedup(list: &mut Vec<NodeId>, marks: &mut [u32], epoch: &mut u32) {
     list.clear();
     *epoch = epoch.wrapping_add(1).max(1);
     if *epoch == 1 {

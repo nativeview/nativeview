@@ -45,7 +45,11 @@ impl Para {
     }
 
     fn view(&self) -> NvTextParagraphView {
-        self.scene.paragraphs().unwrap().paragraph_view(&self.store, self.root).unwrap()
+        self.scene
+            .paragraphs()
+            .expect("paragraphs")
+            .paragraph_view(&self.store, self.root)
+            .expect("paragraph view")
     }
 
     fn edit(&mut self, f: impl FnOnce(&mut Transaction<'_>)) {
@@ -68,7 +72,7 @@ fn features(tx: &mut Transaction<'_>, node: NodeId, list: &[FontFeature]) {
 fn tags(view: &NvTextParagraphView, run: &NvTextRun) -> Vec<(String, f32)> {
     paragraph_run_features(view, run)
         .iter()
-        .map(|s| (FontTag::from_be_u32(s.tag).unwrap().as_str().to_owned(), s.value))
+        .map(|s| (FontTag::from_be_u32(s.tag).expect("font tag").as_str().to_owned(), s.value))
         .collect()
 }
 

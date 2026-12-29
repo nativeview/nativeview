@@ -222,7 +222,7 @@ fn rtl_overlay_thumbs_drag_and_fading_edges_map_negative_offsets_accurately() {
 
     // Dragging left from start (sx = 0) yields a negative offset in [-400, 0].
     let dragged = scrollbar_thumb_drag_offset_rtl(vp, (600.0, 100.0), false, 0.0, -30.0, true);
-    assert!(dragged < 0.0 && dragged >= -400.0, "RTL drag offset={dragged}");
+    assert!((-400.0..0.0).contains(&dragged), "RTL drag offset={dragged}");
 
     // Fading edges under RTL: at sx=0 (right start), right fade is 0 and left fade is active.
     assert_eq!(compute_fading_edge_extents_rtl(0.0, 600.0, 200.0, 24.0, true), (24.0, 0.0));

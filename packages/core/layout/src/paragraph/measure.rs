@@ -256,6 +256,9 @@ pub fn heuristic_measure_paragraph(
     }
     if (view.flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) != 0
         || runs.iter().any(|r| r.run_flags.contains(TextRunFlags::PLACEHOLDER))
+        || (runs.len() > 1
+            && crate::text_layout::cjk_break::contains_cjk(text)
+            && max_width.is_none_or(|mw| mw.is_finite() && mw > 0.0))
     {
         return super::overflow::heuristic_measure_paragraph_placeholders(view, max_width);
     }

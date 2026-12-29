@@ -18,6 +18,7 @@ mod cascade_consumers;
 mod changed_rects_parity;
 mod concentric_and_cutout;
 mod container;
+mod flexbox;
 mod focus_traversal;
 mod gesture;
 mod grid_dynamic;

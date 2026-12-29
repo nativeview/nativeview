@@ -306,7 +306,7 @@ impl<'a> CalcContext<'a> {
     /// sizing keywords, and `%`-folded / handle-backed `calc()`).
     #[inline]
     pub(crate) fn to_dimension(
-        &self,
+        self,
         l: Length,
         cq_basis: (f32, f32),
         lookup_calc: impl FnOnce(u16) -> Option<(ResourceId, CalcExprView<'a>)>,
@@ -340,7 +340,7 @@ impl<'a> CalcContext<'a> {
     /// Converts a [`Length`] into a Taffy [`LengthPercentageAuto`].
     #[inline]
     pub(crate) fn to_lpa(
-        &self,
+        self,
         l: Length,
         cq_basis: (f32, f32),
         lookup_calc: impl FnOnce(u16) -> Option<(ResourceId, CalcExprView<'a>)>,
@@ -365,7 +365,7 @@ impl<'a> CalcContext<'a> {
     /// Converts a [`Length`] into a Taffy [`LengthPercentage`].
     #[inline]
     pub(crate) fn to_lp(
-        &self,
+        self,
         l: Length,
         cq_basis: (f32, f32),
         lookup_calc: impl FnOnce(u16) -> Option<(ResourceId, CalcExprView<'a>)>,

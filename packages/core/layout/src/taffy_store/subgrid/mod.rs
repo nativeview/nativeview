@@ -363,16 +363,16 @@ pub(in crate::taffy_store) fn compute_subgrid_grid_layout(
         }
         rerun_cols = intr_col_changed;
     } else {
-        for idx in inline_base..inline_end {
-            tree.subgrid_scratch.items[idx].clear_intrinsic_caches(AbstractAxis::Inline);
+        for item in &mut tree.subgrid_scratch.items[inline_base..inline_end] {
+            item.clear_intrinsic_caches(AbstractAxis::Inline);
         }
     }
 
     let mut rerun_rows = c.outer_node_size.height.is_none() && has_pct_row;
     let mut intr_row_changed = false;
     if rerun_rows {
-        for idx in block_base..block_end {
-            tree.subgrid_scratch.items[idx].clear_intrinsic_caches(AbstractAxis::Block);
+        for item in &mut tree.subgrid_scratch.items[block_base..block_end] {
+            item.clear_intrinsic_caches(AbstractAxis::Block);
         }
     }
     if rerun_cols {

@@ -165,14 +165,14 @@ impl TaffyStoreLayout {
     /// Whether per-node container scope buffers are currently allocated.
     #[inline]
     pub fn has_container_scopes(&self) -> bool {
-        self.container_records.len() > 0
+        !self.container_records.is_empty()
     }
 
     /// Whether per-node relayout-boundary buffers are currently allocated (0 B without
     /// `ContainerType::Size` nodes).
     #[inline]
     pub fn has_boundary_records(&self) -> bool {
-        self.boundary_records.len() > 0
+        !self.boundary_records.is_empty()
     }
 
     /// The top-layer index this engine hoists overlays from.

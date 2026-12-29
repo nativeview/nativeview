@@ -115,7 +115,82 @@ mod native {
         group.finish();
     }
 
-    criterion_group!(benches, bench_flex_mount, bench_flex_layout);
+    fn bench_navigation_layout(c: &mut Criterion) {
+        use nativeview_store::{ChangeSet, NodeStore};
+        use nativeview_tables::tables::{
+            AlignItems, Display, FlexDirection, Overflow, TextContent, Visual,
+            core_realization_order,
+        };
+
+        let mut store = NodeStore::new();
+        store.set_realization_order(core_realization_order());
+        let mut changes = ChangeSet::default();
+        let (sidebar, inspector) = {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT).flex_direction(FlexDirection::Column);
+            let topbar = tx.create();
+            tx.edit::<Layout>(topbar).height(Length::points(52.0)).flex_shrink(0.0);
+            let body = tx.create();
+            tx.edit::<Layout>(body).flex_direction(FlexDirection::Row).flex_grow(1.0);
+            let sidebar = tx.create();
+            tx.edit::<Layout>(sidebar)
+                .flex_direction(FlexDirection::Column)
+                .width(Length::points(240.0))
+                .flex_shrink(0.0);
+            let nav_kids: Vec<NodeId> = (0..32)
+                .map(|i| {
+                    let r = tx.create();
+                    tx.edit::<Layout>(r).height(Length::points(34.0)).align_items(AlignItems::Center);
+                    tx.edit::<TextContent>(r).text(&format!("Route {i}"));
+                    r
+                })
+                .collect();
+            tx.set_children(sidebar, &nav_kids);
+            let main = tx.create();
+            tx.edit::<Layout>(main).flex_direction(FlexDirection::Column).flex_grow(1.0).min_width(Length::points(0.0));
+            tx.edit::<Visual>(main).overflow_y(Overflow::Scroll);
+            let rows: Vec<NodeId> = (0..64)
+                .map(|i| {
+                    let r = tx.create();
+                    tx.edit::<Layout>(r).height(Length::points(48.0)).flex_shrink(0.0);
+                    tx.edit::<TextContent>(r).text(&format!("Card {i}"));
+                    r
+                })
+                .collect();
+            tx.set_children(main, &rows);
+            let inspector = tx.create();
+            tx.edit::<Layout>(inspector).width(Length::points(280.0)).flex_shrink(0.0);
+            tx.set_children(body, &[sidebar, main, inspector]);
+            tx.set_children(NodeId::ROOT, &[topbar, body]);
+            tx.commit_into(&mut changes);
+            (sidebar, inspector)
+        };
+        let mut layout = TaffyStoreLayout::new();
+        layout.sync_changes(&store, &changes);
+        assert!(layout.compute_layout(&store, NodeId::ROOT, VP));
+
+        let mut step = 0usize;
+        let mut group = c.benchmark_group("navigation_layout");
+        group.bench_function("sidebar_and_inspector_toggle", |b| {
+            b.iter(|| {
+                step += 1;
+                {
+                    let mut tx = store.tx();
+                    tx.edit::<Layout>(sidebar)
+                        .width(Length::points(if step % 2 == 0 { 64.0 } else { 240.0 }));
+                    tx.edit::<Layout>(inspector)
+                        .display(if step % 4 == 0 { Display::None } else { Display::Flex });
+                    tx.commit_into(&mut changes);
+                }
+                layout.sync_changes(&store, &changes);
+                assert!(layout.compute_layout(&store, NodeId::ROOT, VP));
+                black_box(layout.changed_rects().map_or(0, <[NodeId]>::len));
+            })
+        });
+        group.finish();
+    }
+
+    criterion_group!(benches, bench_flex_mount, bench_flex_layout, bench_navigation_layout);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

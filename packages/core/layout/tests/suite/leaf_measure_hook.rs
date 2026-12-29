@@ -110,7 +110,7 @@ fn custom_table_measures_via_leaf_hook_relayouts_on_mutation_detach_and_dry_run(
     let leaf = tx.create();
     tx.edit::<Layout>(root)
         .flex_direction(FlexDirection::Column)
-        .align_items(FlexAlign::FlexStart.into());
+        .align_items(FlexAlign::FlexStart);
     tx.edit::<CustomMeasuredLeaf>(leaf)
         .intrinsic_w(120.0)
         .intrinsic_h(44.0);
@@ -188,7 +188,7 @@ fn leaf_measure_hook_clamps_non_finite_and_negative_sizes() {
     let n_inf = tx.create();
     tx.edit::<Layout>(root)
         .flex_direction(FlexDirection::Column)
-        .align_items(FlexAlign::FlexStart.into());
+        .align_items(FlexAlign::FlexStart);
     tx.edit::<CustomMeasuredLeaf>(n_nan_neg)
         .intrinsic_w(f32::NAN)
         .intrinsic_h(-18.0);
@@ -219,7 +219,7 @@ fn multi_hook_registration_order_fallthrough_and_aspect_ratio_interaction() {
     let ratio_leaf = tx.create();
     tx.edit::<Layout>(root)
         .flex_direction(FlexDirection::Row)
-        .align_items(FlexAlign::FlexStart.into());
+        .align_items(FlexAlign::FlexStart);
     tx.edit::<Typography>(root).font_size(20.0);
     // `dual` carries both hooked tables; registration order selects CustomLeafHook first.
     tx.edit::<CustomMeasuredLeaf>(dual)
@@ -284,7 +284,7 @@ fn empty_paragraph_leaf_invokes_measure_hook_and_invalidates_on_mutation() {
     let leaf = tx.create();
     tx.edit::<Layout>(root)
         .flex_direction(FlexDirection::Column)
-        .align_items(FlexAlign::FlexStart.into());
+        .align_items(FlexAlign::FlexStart);
     // Empty `TextContent` makes `leaf` an empty paragraph (`paragraph_view` is `Some` with len 0).
     tx.edit::<TextContent>(leaf).text("");
     tx.edit::<CustomMeasuredLeaf>(leaf)
@@ -323,12 +323,12 @@ fn container_boundary_relayout_honors_leaf_measure_hook() {
     let leaf = tx.create();
     tx.edit::<Layout>(root)
         .flex_direction(FlexDirection::Column)
-        .align_items(FlexAlign::FlexStart.into());
+        .align_items(FlexAlign::FlexStart);
     tx.edit::<Layout>(boundary)
         .width(Length::points(260.0))
         .height(Length::points(120.0))
         .flex_direction(FlexDirection::Column)
-        .align_items(FlexAlign::FlexStart.into())
+        .align_items(FlexAlign::FlexStart)
         .container_type(ContainerType::Size);
     tx.edit::<Layout>(sibling)
         .width(Length::points(100.0))

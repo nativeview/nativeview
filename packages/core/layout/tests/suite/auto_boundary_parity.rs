@@ -61,7 +61,7 @@ fn assert_full_parity(
 ) {
     let got_slice = layout
         .changed_rects()
-        .unwrap_or_else(|| panic!("{label}: expected Some(changed_rects)"));
+        .expect(label);
     let mut fresh = TaffyStoreLayout::new();
     fresh.set_text_measurer(Arc::clone(layout.text_measurer()));
     fresh.invalidate_all(store);

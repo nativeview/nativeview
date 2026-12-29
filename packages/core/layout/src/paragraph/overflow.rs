@@ -465,6 +465,7 @@ fn heuristic_layout_paragraph_placeholders_opt(
         let mut sc = cell.borrow_mut();
         sc.tokens.clear();
         let (mut fallback_text_h, mut fallback_any_h) = (0.0f32, 0.0f32);
+        let mut prev_ch = None::<char>;
         for run in runs {
             if run.run_flags.contains(TextRunFlags::PLACEHOLDER) {
                 let w = if run.font_size.is_finite() && run.font_size > 0.0 { run.font_size } else { 0.0 };
@@ -473,26 +474,35 @@ fn heuristic_layout_paragraph_placeholders_opt(
                 sc.tokens.push(HeuristicTok::Widget {
                     id: run.node_id, w, h, va: VerticalAlign::from_word(u32::from(run.line_height_unit)),
                 });
+                prev_ch = None;
                 continue;
             }
             let (char_w, lh) = run_metrics(run);
             fallback_text_h = fallback_text_h.max(lh);
             fallback_any_h = fallback_any_h.max(lh);
             let nowrap = run.run_flags.contains(TextRunFlags::NOWRAP);
-            let mut word_w = 0.0f32;
+            let (mut word_w, mut word_h, mut word_nw) = (0.0f32, lh, nowrap);
             for ch in run_text_slice(text, run).chars() {
                 if ch == '\n' {
-                    if word_w > 0.0 { sc.tokens.push(HeuristicTok::Word { w: word_w, h: lh, nowrap }); word_w = 0.0; }
-                    sc.tokens.push(HeuristicTok::Break { h: lh });
+                    if word_w > 0.0 { sc.tokens.push(HeuristicTok::Word { w: word_w, h: word_h, nowrap: word_nw }); word_w = 0.0; }
+                    sc.tokens.push(HeuristicTok::Break { h: lh }); prev_ch = None;
                 } else if ch.is_whitespace() && !matches!(ch, '\u{00A0}' | '\u{202F}' | '\u{2007}' | '\u{FEFF}') {
-                    if word_w > 0.0 { sc.tokens.push(HeuristicTok::Word { w: word_w, h: lh, nowrap }); word_w = 0.0; }
-                    sc.tokens.push(HeuristicTok::Space { w: char_w, h: lh });
-                } else if matches!(ch as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF) {
-                    if word_w > 0.0 { sc.tokens.push(HeuristicTok::Word { w: word_w, h: lh, nowrap }); word_w = 0.0; }
-                    sc.tokens.push(HeuristicTok::Word { w: char_w, h: lh, nowrap });
-                } else { word_w += char_w; }
+                    if word_w > 0.0 { sc.tokens.push(HeuristicTok::Word { w: word_w, h: word_h, nowrap: word_nw }); word_w = 0.0; }
+                    sc.tokens.push(HeuristicTok::Space { w: char_w, h: lh }); prev_ch = None;
+                } else {
+                    if word_w == 0.0 && prev_ch.is_some_and(|p| !crate::text_layout::cjk_break::can_break_between(p, ch))
+                        && let Some(HeuristicTok::Word { w, h, nowrap: nw }) = sc.tokens.last().copied()
+                    {
+                        sc.tokens.pop(); word_w = w; word_h = h.max(lh); word_nw = nw || nowrap;
+                    } else if word_w > 0.0 && prev_ch.is_some_and(|p| crate::text_layout::cjk_break::can_break_between(p, ch)) {
+                        sc.tokens.push(HeuristicTok::Word { w: word_w, h: word_h, nowrap: word_nw });
+                        (word_w, word_h, word_nw) = (0.0, lh, nowrap);
+                    }
+                    word_w += char_w;
+                    if !crate::text_layout::cjk_tables::is_combining_or_variation_selector(ch) { prev_ch = Some(ch); }
+                }
             }
-            if word_w > 0.0 { sc.tokens.push(HeuristicTok::Word { w: word_w, h: lh, nowrap }); }
+            if word_w > 0.0 { sc.tokens.push(HeuristicTok::Word { w: word_w, h: word_h, nowrap: word_nw }); }
         }
         let fallback_h = if fallback_text_h > 0.0 { fallback_text_h } else { fallback_any_h };
         let para_wraps = paragraph_wraps_with(view.white_space, view.text_wrap);
@@ -604,15 +614,9 @@ fn heuristic_layout_paragraph_placeholders_opt(
                     let cand = (mw * frac).max(1.0);
                     let (_, _, n, pw, lw) = layout_at(Some(cand), false, None);
                     if n < 2 || n > full_lines { break; }
-                    if pw > 0.0 && lw > best_last {
-                        best_last = lw; best_w = cand;
-                        if lw >= pw * 0.35 { break; }
-                    }
+                    if pw > 0.0 && lw > best_last { best_last = lw; best_w = cand; if lw >= pw * 0.35 { break; } }
                 }
-                if best_w < mw {
-                    let (pw, ph, ..) = layout_at(Some(best_w), true, out);
-                    return (pw.min(mw), ph);
-                }
+                if best_w < mw { let (pw, ph, ..) = layout_at(Some(best_w), true, out); return (pw.min(mw), ph); }
             }
         }
         (base_w, base_h)
@@ -627,16 +631,10 @@ mod tests {
     fn gallop_finds_the_last_true_index_from_any_guess() {
         for end in 0..40usize {
             for answer in 0..=end {
-                // `fits(i)` for `i < answer`; `answer == 0` means nothing fits.
                 for guess in 0..end.max(1) {
                     let mut calls = 0;
-                    let got = gallop_last_true(guess, end, &mut |i| {
-                        calls += 1;
-                        assert!(i < end, "probe {i} out of 0..{end}");
-                        i < answer
-                    });
-                    let want = answer.checked_sub(1).filter(|_| end > 0);
-                    assert_eq!(got, want, "end {end} answer {answer} guess {guess}");
+                    let got = gallop_last_true(guess, end, &mut |i| { calls += 1; assert!(i < end); i < answer });
+                    assert_eq!(got, answer.checked_sub(1).filter(|_| end > 0), "end {end} answer {answer} guess {guess}");
                     assert!(calls <= 2 * (usize::BITS - end.leading_zeros()) as usize + 2, "{calls} probes");
                 }
             }

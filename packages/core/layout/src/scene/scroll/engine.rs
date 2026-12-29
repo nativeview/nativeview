@@ -297,6 +297,7 @@ pub trait ScrollPhysicsEngine: Send {
     /// drags into fling momentum (from `end.release_velocity` when the core arena measured one),
     /// snap animations, or boundary return springs. Any immediate clamped offset changes must push
     /// affected node IDs into both `out_visual` and `out_clamped`.
+    #[allow(clippy::too_many_arguments)]
     fn on_gesture_end(
         &mut self,
         _store: &NodeStore,

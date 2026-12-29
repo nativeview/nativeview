@@ -99,10 +99,10 @@ pub(crate) fn on_visibility_listener_mask_changed(
         if !vis_nodes.contains(&id) {
             vis_nodes.push(id);
         }
-    } else if bit_changed {
-        if let Some(pos) = vis_nodes.iter().position(|&n| n == id) {
-            vis_nodes.swap_remove(pos);
-        }
+    } else if bit_changed
+        && let Some(pos) = vis_nodes.iter().position(|&n| n == id)
+    {
+        vis_nodes.swap_remove(pos);
     }
 }
 

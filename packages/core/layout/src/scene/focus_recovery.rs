@@ -123,7 +123,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let current_focused = self.interaction.focused();
         // Prune removed nodes from edge-triggered `Interaction::focus_request` tracking.
         for &removed in &changes.removed {
-            let idx = removed.index() as usize;
+            let idx = removed.index();
             if self.last_focus_request.get(idx).is_some_and(|&(nid, _)| nid == removed) {
                 self.last_focus_request[idx] = (NodeId::NULL, 0);
             }
@@ -150,7 +150,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 .unwrap_or(NodeId::ROOT);
             let mut requested: Option<NodeId> = None;
             for &id in &touched.detached {
-                let idx = id.index() as usize;
+                let idx = id.index();
                 if self.last_focus_request.get(idx).is_some_and(|&(nid, _)| nid == id) {
                     self.last_focus_request[idx] = (NodeId::NULL, 0);
                 }
@@ -163,7 +163,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     .try_row::<Interaction>(id)
                     .map_or(FocusRequestToken::None, |i| i.focus_request());
                 let raw = tok as u8;
-                let idx = id.index() as usize;
+                let idx = id.index();
                 let prev = self
                     .last_focus_request
                     .get(idx)
@@ -263,8 +263,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         box_node,
                         box_rect,
                         target_rect,
-                        &|_, tf| tf,
-                        &|_, r| r,
+                        |_, tf| tf,
+                        |_, r| r,
                         |scene, sid, tx, ty| {
                             let (cx, cy, _) = scene.set_scroll_offset_clamped(store, sid, tx, ty);
                             (cx, cy)

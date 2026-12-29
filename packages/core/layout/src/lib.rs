@@ -120,7 +120,13 @@ pub use measure::{
     TextMeasurer, TextStyle,
 };
 pub use text_inherit::resolve_inherited_text;
-pub use text_layout::{StyledRange, TextCluster, TextLayout, TextLine};
+pub use text_layout::{
+    cjk_break::{
+        CjkLine, break_cjk_lines, can_break_between, cjk_break_penalty, contains_cjk,
+        is_cjk_char, is_inseparable_pair, is_kinsoku_no_end, is_kinsoku_no_start,
+    },
+    StyledRange, TextCluster, TextLayout, TextLine,
+};
 pub use text_metrics::{
     CaretRect, TextHitPosition, TextMetrics, clamp_char_boundary, count_explicit_lines,
     fallback_line_metrics, paragraph_start_byte,
