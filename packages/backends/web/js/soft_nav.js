@@ -28,6 +28,9 @@ export default () => {
     } catch {}
   };
   win.addEventListener("pagehide", () => ownScroll(false));
+  win.addEventListener("pageshow", () => {
+    if (!needsLoad(doc, location.href)) ownScroll(true);
+  });
   // Where each entry was left; its state keeps the place for a time after a reload. `shownIdx` is the entry
   // whose page stands there, which lags behind `histIdx` while the next one loads.
   const places = new Map();
@@ -41,18 +44,44 @@ export default () => {
   // A page that is parsed and swapped in never runs its scripts and gets no declarative shadow roots, so a
   // page change is soft only where neither page needs them. The `LASTING` scripts act on the window or the
   // document: one run serves every page that carries the same one.
+  const PERSIST_REGION = "[data-nv-persist]:not(script)";
   const LASTING =
     "[data-nv-soft-nav],[data-nv-reader-enhance],[data-nv-vt],[data-nv-theme],[data-nv-persist]";
-  const RUNS = /^(?:module|(?:text|application)\/(?:x-)?(?:java|ecma)script)?$/i;
-  const code = (script) => script.src || script.textContent;
-  const needsLoad = (page) => {
-    const running = new Set(Array.from(doc.scripts, code));
+  const RUNS =
+    /^(?:module|importmap|(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:jscript|livescript))?$/i;
+  const scriptRuns = (s) => {
+    if (s.noModule) return false;
+    const t = (s.getAttribute("type") || "").split(";")[0].trim();
+    return RUNS.test(t);
+  };
+  const scriptKey = (s, base) => {
+    const raw = s.getAttribute("src");
+    if (raw != null) {
+      try {
+        return "src:" + new URL(raw, base).href;
+      } catch {
+        return "src:" + raw;
+      }
+    }
+    return "txt:" + s.textContent;
+  };
+  const ran = new Set();
+  let swapped = false;
+  const syncRan = () => {
+    for (const s of doc.scripts) {
+      if (scriptRuns(s)) ran.add(scriptKey(s, location.href));
+    }
+  };
+  syncRan();
+  if (doc.readyState === "loading") {
+    doc.addEventListener("DOMContentLoaded", syncRan, { once: true });
+  }
+  const needsLoad = (page, base = location.href) => {
+    if (!swapped) syncRan();
     return (
       !!page.querySelector("template[shadowrootmode]") ||
       Array.from(page.scripts).some(
-        (s) =>
-          RUNS.test((s.getAttribute("type") || "").trim()) &&
-          !(s.matches(LASTING) && running.has(code(s))),
+        (s) => scriptRuns(s) && !(s.matches(LASTING) && ran.has(scriptKey(s, base))),
       )
     );
   };
@@ -63,7 +92,7 @@ export default () => {
   const persistHeader = () => {
     const out = [];
     const seen = new Set();
-    for (const el of doc.querySelectorAll("[data-nv-persist]")) {
+    for (const el of doc.querySelectorAll(PERSIST_REGION)) {
       const k = (el.getAttribute("data-nv-persist") || "").trim();
       if (k && KEY_RE.test(k) && !seen.has(k)) {
         seen.add(k);
@@ -108,7 +137,7 @@ export default () => {
     const key = fetchUrl + "\0" + pHdr;
     const now = Date.now();
     const hit = cache.get(key);
-    if (hit && now - hit.t <= CACHE_TTL) {
+    if (hit && !hit.ac.signal.aborted && now - hit.t <= CACHE_TTL) {
       cache.delete(key);
       cache.set(key, hit);
       if (forNav) activeAc = hit.ac;
@@ -116,6 +145,13 @@ export default () => {
     }
     if (hit) cache.delete(key);
     const ac = new AbortController();
+    ac.signal.addEventListener(
+      "abort",
+      () => {
+        if (cache.get(key)?.ac === ac) cache.delete(key);
+      },
+      { once: true },
+    );
     if (forNav) activeAc = ac;
     const headers = { Accept: "text/html" };
     if (pHdr) headers["X-NV-Persist"] = pHdr;
@@ -237,13 +273,13 @@ export default () => {
       if (!result?.aborted) load(urlObj);
       return;
     }
+    const finalUrl = new URL(result.finalUrl || urlObj.href, location.href);
+    if (urlObj.hash && !finalUrl.hash) finalUrl.hash = urlObj.hash;
     const nextDoc = new DOMParser().parseFromString(result.html, "text/html");
-    if (!nextDoc?.body || needsLoad(nextDoc)) {
+    if (!nextDoc?.body || needsLoad(nextDoc, finalUrl.href)) {
       load(urlObj);
       return;
     }
-    const finalUrl = new URL(result.finalUrl || urlObj.href, location.href);
-    if (urlObj.hash && !finalUrl.hash) finalUrl.hash = urlObj.hash;
 
     const doSwap = () => {
       if (nextDoc.title) doc.title = nextDoc.title;
@@ -253,7 +289,7 @@ export default () => {
 
       const livePersist = new Map();
       const scrollSnaps = [];
-      for (const el of doc.body.querySelectorAll("[data-nv-persist]")) {
+      for (const el of doc.body.querySelectorAll(PERSIST_REGION)) {
         const k = (el.getAttribute("data-nv-persist") || "").trim();
         if (!k || livePersist.has(k)) continue;
         livePersist.set(k, el);
@@ -287,7 +323,7 @@ export default () => {
       while (nextDoc.body.firstChild) frag.appendChild(doc.adoptNode(nextDoc.body.firstChild));
 
       const persistedKeys = [];
-      for (const incoming of frag.querySelectorAll("[data-nv-persist]")) {
+      for (const incoming of frag.querySelectorAll(PERSIST_REGION)) {
         const k = (incoming.getAttribute("data-nv-persist") || "").trim();
         const liveEl = k ? livePersist.get(k) : null;
         if (!liveEl) continue;
@@ -302,6 +338,7 @@ export default () => {
       }
 
       doc.body.replaceChildren(frag);
+      swapped = true;
       for (const snap of scrollSnaps) {
         for (const [n, sl, st] of snap) {
           n.scrollLeft = sl;
@@ -320,7 +357,11 @@ export default () => {
       if (savedScroll) {
         win.scrollTo(savedScroll.x, savedScroll.y);
       } else if (finalUrl.hash) {
-        const id = decodeURIComponent(finalUrl.hash.slice(1));
+        const rawHash = finalUrl.hash.slice(1);
+        let id = rawHash;
+        try {
+          id = decodeURIComponent(rawHash);
+        } catch {}
         const anchor = doc.getElementById(id);
         if (anchor) anchor.scrollIntoView();
         else win.scrollTo(0, 0);
@@ -337,7 +378,7 @@ export default () => {
         }
       } else {
         const mainTarget = [...doc.querySelectorAll('main,[role="main"],h1')].find(
-          (el) => !el.closest("[data-nv-persist]"),
+          (el) => !el.closest(PERSIST_REGION),
         );
         if (mainTarget instanceof HTMLElement) {
           if (!mainTarget.hasAttribute("tabindex")) mainTarget.setAttribute("tabindex", "-1");
@@ -432,16 +473,24 @@ export default () => {
 
   win.addEventListener("popstate", (ev) => {
     // A page with a program of its own answers for the entries it pushes.
-    if (needsLoad(doc)) return;
+    if (needsLoad(doc, location.href)) return;
     ownScroll(true);
     const nextPS = location.pathname + location.search;
     if (nextPS === curPS) {
+      navSeq += 1;
+      if (activeAc) {
+        try {
+          activeAc.abort();
+        } catch {}
+        activeAc = null;
+      }
+      histIdx = typeof ev.state?.nvIdx === "number" ? ev.state.nvIdx : shownIdx;
       curUrl = location.href;
       return;
     }
     const st = ev.state || {};
     const nextIdx = typeof st.nvIdx === "number" ? st.nvIdx : 0;
-    savePlace();
+    if (shownIdx === histIdx) savePlace();
     const dir = nextIdx < histIdx ? "back" : "forward";
     histIdx = nextIdx;
     const savedScroll =
