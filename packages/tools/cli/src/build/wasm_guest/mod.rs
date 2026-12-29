@@ -317,20 +317,15 @@ fn handle_tool_not_found(tool: &ExternalTool, fallback_note: String) -> Result<O
     }
 }
 
-fn run_optional_wasm_opt(
+fn run_optional_external_tool(
     tool: &ExternalTool,
-    input: &Path,
+    configure_args: impl FnOnce(&mut Command),
     output: &Path,
+    not_found_note: String,
 ) -> Result<OptionalToolOutcome, String> {
-    let safe_in = safe_cli_path(input);
-    let safe_out = safe_cli_path(output);
-    match Command::new(&tool.bin)
-        .args(WASM_OPT_PASSES)
-        .arg(&safe_in)
-        .arg("-o")
-        .arg(&safe_out)
-        .output()
-    {
+    let mut cmd = Command::new(&tool.bin);
+    configure_args(&mut cmd);
+    match cmd.output() {
         Ok(out) if out.status.success() => {
             if !output.is_file() {
                 return Err(format!(
@@ -350,15 +345,29 @@ fn run_optional_wasm_opt(
                 format!("'{}' failed with {}: {detail}", tool.bin, out.status)
             })
         }
-        Err(err) if err.kind() == ErrorKind::NotFound => handle_tool_not_found(
-            tool,
-            format!(
-                "'{}' not found on PATH; skipping WASM post-link optimization (install binaryen for smaller guest bundles)",
-                tool.bin
-            ),
-        ),
+        Err(err) if err.kind() == ErrorKind::NotFound => handle_tool_not_found(tool, not_found_note),
         Err(err) => Err(format!("failed to invoke '{}': {err}", tool.bin)),
     }
+}
+
+fn run_optional_wasm_opt(
+    tool: &ExternalTool,
+    input: &Path,
+    output: &Path,
+) -> Result<OptionalToolOutcome, String> {
+    let safe_in = safe_cli_path(input);
+    let safe_out = safe_cli_path(output);
+    run_optional_external_tool(
+        tool,
+        |cmd| {
+            cmd.args(WASM_OPT_PASSES).arg(&safe_in).arg("-o").arg(&safe_out);
+        },
+        output,
+        format!(
+            "'{}' not found on PATH; skipping WASM post-link optimization (install binaryen for smaller guest bundles)",
+            tool.bin
+        ),
+    )
 }
 
 fn run_optional_brotli(
@@ -368,41 +377,17 @@ fn run_optional_brotli(
 ) -> Result<OptionalToolOutcome, String> {
     let safe_in = safe_cli_path(input);
     let safe_out = safe_cli_path(output);
-    match Command::new(&tool.bin)
-        .args(["-q", BROTLI_QUALITY, "-f", "-k", "-o"])
-        .arg(&safe_out)
-        .arg("--")
-        .arg(&safe_in)
-        .output()
-    {
-        Ok(out) if out.status.success() => {
-            if !output.is_file() {
-                return Err(format!(
-                    "'{}' succeeded but did not emit '{}'",
-                    tool.bin,
-                    output.display()
-                ));
-            }
-            Ok(OptionalToolOutcome::Succeeded)
-        }
-        Ok(out) => {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let detail = stderr.trim();
-            Err(if detail.is_empty() {
-                format!("'{}' failed with {}", tool.bin, out.status)
-            } else {
-                format!("'{}' failed with {}: {detail}", tool.bin, out.status)
-            })
-        }
-        Err(err) if err.kind() == ErrorKind::NotFound => handle_tool_not_found(
-            tool,
-            format!(
-                "'{}' not found on PATH; skipping .wasm.br precompression (install brotli to emit q{BROTLI_QUALITY} sidecars)",
-                tool.bin
-            ),
+    run_optional_external_tool(
+        tool,
+        |cmd| {
+            cmd.args(["-q", BROTLI_QUALITY, "-f", "-k", "-o"]).arg(&safe_out).arg("--").arg(&safe_in);
+        },
+        output,
+        format!(
+            "'{}' not found on PATH; skipping .wasm.br precompression (install brotli to emit q{BROTLI_QUALITY} sidecars)",
+            tool.bin
         ),
-        Err(err) => Err(format!("failed to invoke '{}': {err}", tool.bin)),
-    }
+    )
 }
 
 /// Optimizes (on `--release`), precompresses (when `brotli` is available on `--release`),

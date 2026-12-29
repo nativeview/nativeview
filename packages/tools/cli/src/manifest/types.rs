@@ -143,7 +143,7 @@ pub struct AppShellSection {
 }
 
 /// `[app]` section of `nativeview.toml`.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppSection {
     /// Human-readable application display name.
     pub name: Option<String>,
@@ -171,7 +171,52 @@ pub struct AppSection {
     pub splash: Option<super::SplashSection>,
     /// Soft keyboard presentation mode (`auto`, `overlay`, or `resize`).
     pub keyboard_mode: nativeview_abi::KeyboardMode,
+    /// Enables persisted Frame-0 fast-launch cache (default `true`; `false` emits `NvDisableFrame0Cache`).
+    pub frame0_cache: bool,
+    /// Enables OS app-switcher privacy veil / `FLAG_SECURE` screenshot protection (default `false`).
+    pub privacy_screen: bool,
+    /// Excludes Apple file-backed `NativeStorage` from iCloud/iTunes backups (default `false`).
+    pub exclude_from_backup: bool,
 }
+
+impl Default for AppSection {
+    fn default() -> Self {
+        Self {
+            name: None,
+            id: None,
+            executable: None,
+            presence: AppPresenceConfig::default(),
+            width: None,
+            height: None,
+            multi_scene: false,
+            pip: false,
+            shell: AppShellSection::default(),
+            icon: None,
+            url_schemes: Vec::new(),
+            splash: None,
+            keyboard_mode: nativeview_abi::KeyboardMode::Auto,
+            frame0_cache: true,
+            privacy_screen: false,
+            exclude_from_backup: false,
+        }
+    }
+}
+
+/// `[storage]` section of `nativeview.toml`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct StorageSection {
+    /// Excludes Apple file-backed `NativeStorage` from iCloud/iTunes backups (default `false`).
+    pub exclude_from_backup: bool,
+}
+
+/// `Info.plist` boolean key disabling the Apple Frame-0 snapshot cache (`[app].frame0_cache = false`).
+pub const APPLE_PLIST_KEY_DISABLE_FRAME0_CACHE: &str = "NvDisableFrame0Cache";
+/// `Info.plist` boolean key enabling the iOS app-switcher privacy veil (`[app].privacy_screen = true`).
+pub const APPLE_PLIST_KEY_PRIVACY_SCREEN: &str = "NvPrivacyScreen";
+/// `Info.plist` boolean key excluding Apple `NativeStorage` from iCloud backups (`exclude_from_backup = true`).
+pub const APPLE_PLIST_KEY_STORAGE_EXCLUDE_FROM_BACKUP: &str = "NvStorageExcludeFromBackup";
+/// Android `<meta-data>` key enabling `WindowManager.LayoutParams.FLAG_SECURE` (`[app].privacy_screen = true`).
+pub const ANDROID_META_PRIVACY_SCREEN: &str = "io.github.nativeview.PRIVACY_SCREEN";
 
 /// `Info.plist` boolean key enabling passwordless self-install to `/Applications` when launched from a `.dmg`.
 pub const APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG: &str = "NvAutoInstallFromDMG";
@@ -284,6 +329,9 @@ pub struct AppleSection {
     /// used alongside `uses_non_exempt_encryption = true` to bypass manual compliance prompts
     /// after registering encryption documentation with Apple.
     pub export_compliance_code: Option<String>,
+    /// When `true`, emits `testFlightInternalTestingOnly = true` in `ExportOptions.plist` for
+    /// App Store Connect / TestFlight exports (default `false`).
+    pub testflight_internal_only: bool,
     /// Optional `[apple.dmg]` disk-image packaging configuration.
     pub dmg: Option<AppleDmgSection>,
     /// Optional iOS App Clip target configuration (`[apple.app_clip]`).
@@ -306,6 +354,7 @@ impl Default for AppleSection {
             explicit_entitlements: BTreeSet::new(),
             uses_non_exempt_encryption: false,
             export_compliance_code: None,
+            testflight_internal_only: false,
             dmg: None,
             app_clip: None,
         }
@@ -508,6 +557,8 @@ pub struct AndroidFeature {
 pub struct NvManifest {
     /// Core `[app]` identity, window, and shell configuration.
     pub app: AppSection,
+    /// `[storage]` persistence configuration (e.g. Apple iCloud backup exclusion).
+    pub storage: StorageSection,
     /// `[build]` wire-pairing, link mode, and size-optimization defaults.
     pub build: BuildSection,
     /// `[assets]` delivery mode (`bundle`, `hybrid`, or `remote`), CDN base URL, and glob filters.

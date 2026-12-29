@@ -412,10 +412,10 @@ pub(crate) fn run_package_command(args: PackageArgs, cwd: &Path) -> Result<Strin
         None => BuildTarget::host_default()?,
     };
     if args.universal && target != BuildTarget::Macos {
-        return Err(format!(
-            "--universal is only supported with --target macos (got --target {})",
-            target.as_str()
-        ));
+        return Err(format!("--universal is only supported with --target macos (got --target {})", target.as_str()));
+    }
+    if args.profile_args.internal_only && target != BuildTarget::Ios {
+        return Err(format!("--internal-only is only supported with --target ios (got --target {})", target.as_str()));
     }
 
     if args.companion {
@@ -560,6 +560,15 @@ pub(crate) fn run_package_command(args: PackageArgs, cwd: &Path) -> Result<Strin
         }
         BuildTarget::Ios => {
             let export_method = manifest.package.ios.export_method;
+            if args.profile_args.internal_only {
+                if export_method != nativeview_cli::manifest::IosExportMethod::AppStoreConnect {
+                    return Err(format!(
+                        "--internal-only requires [package.ios].export_method = \"app-store-connect\" (got \"{}\")",
+                        export_method.as_str()
+                    ));
+                }
+                manifest.apple.testflight_internal_only = true;
+            }
             let build_num = args.build_number.as_deref().map(validate_build_number).transpose()?;
             let team = args
                 .team

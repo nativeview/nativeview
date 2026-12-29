@@ -370,31 +370,28 @@ pub(crate) fn locate_cmake_shell_binary(
     candidates.into_iter().find(|p| p.is_file())
 }
 
-pub(crate) fn prebuild_runtime_spec(
-    sdk_root: &Path,
-    target_dir: &Path,
-    profile: BuildProfile,
-    wire_enabled: bool,
-    is_windows_msvc: bool,
+/// Shared Cargo [`BuildArtifactSpec`] for prebuilding `nativeview-runtime` (`nv_runtime`) as a
+/// staticlib for any host or cross-compilation target (desktop, Android, iOS).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn runtime_staticlib_spec(
+    sdk_root: &Path, target_dir: &Path, target_triple: Option<&str>, profile: BuildProfile,
+    wire_enabled: bool, env: BTreeMap<String, String>, expected_suffix: &str,
 ) -> BuildArtifactSpec {
     BuildArtifactSpec {
-        manifest_path: Some(sdk_root.join("Cargo.toml")),
-        working_dir: sdk_root.to_path_buf(),
-        package: "nativeview-runtime".to_owned(),
-        package_id: String::new(),
-        artifact_name: "nv_runtime".to_owned(),
-        kind: ArtifactKind::Staticlib,
-        crate_type_override: Some("staticlib"),
-        target_triple: None,
-        no_default_features: !wire_enabled,
-        features: Vec::new(),
-        profile,
-        custom_profile: None,
-        locked: sdk_root.join("Cargo.lock").is_file(),
-        target_dir: Some(target_dir.to_path_buf()),
-        env: BTreeMap::new(),
-        expected_suffix: staticlib_suffix_for_windows_msvc(is_windows_msvc).to_owned(),
+        manifest_path: Some(sdk_root.join("Cargo.toml")), working_dir: sdk_root.to_path_buf(),
+        package: "nativeview-runtime".to_owned(), package_id: String::new(),
+        artifact_name: "nv_runtime".to_owned(), kind: ArtifactKind::Staticlib,
+        crate_type_override: Some("staticlib"), target_triple: target_triple.map(str::to_owned),
+        no_default_features: !wire_enabled, features: Vec::new(), profile, custom_profile: None,
+        locked: sdk_root.join("Cargo.lock").is_file(), target_dir: Some(target_dir.to_path_buf()),
+        env, expected_suffix: expected_suffix.to_owned(),
     }
+}
+
+pub(crate) fn prebuild_runtime_spec(
+    sdk_root: &Path, target_dir: &Path, profile: BuildProfile, wire_enabled: bool, is_windows_msvc: bool,
+) -> BuildArtifactSpec {
+    runtime_staticlib_spec(sdk_root, target_dir, None, profile, wire_enabled, BTreeMap::new(), staticlib_suffix_for_windows_msvc(is_windows_msvc))
 }
 
 pub(crate) fn prebuild_win_a11y_spec(

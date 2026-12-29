@@ -424,7 +424,7 @@ fn ios_archive_upload_build_number_and_asc_auth_dry_run_plan() {
 
     let export_plan = run_build_command(
         AppBuildOptions {
-            app_path: Some(scene_dir),
+            app_path: Some(scene_dir.clone()),
             target: Some("ios".into()),
             sdk_root: Some(root.clone()),
             team: Some("A1B2C3D4E5".into()),
@@ -445,4 +445,29 @@ fn ios_archive_upload_build_number_and_asc_auth_dry_run_plan() {
         "plan:\n{export_plan}"
     );
     assert!(export_plan.contains("-exportPath"), "plan:\n{export_plan}");
+
+    let internal_plan = run_build_command(
+        AppBuildOptions {
+            app_path: Some(scene_dir),
+            target: Some("ios".into()),
+            sdk_root: Some(root.clone()),
+            team: Some("A1B2C3D4E5".into()),
+            release: true,
+            upload: true,
+            dry_run: true,
+            profile_args: super::options::BuildProfileCliArgs {
+                internal_only: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        &root,
+    )
+    .expect("ios --upload --internal-only dry-run");
+    assert!(
+        internal_plan.contains(
+            "ExportOptions.plist (method=app-store-connect, destination=upload, testFlightInternalTestingOnly=true)"
+        ),
+        "plan:\n{internal_plan}"
+    );
 }

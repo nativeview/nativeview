@@ -230,7 +230,7 @@ pub(crate) fn stage_ios_framework_bundle(src_fw: &Path, dst_fw: &Path) -> Result
         fs::remove_dir_all(dst_fw)
             .map_err(|e| format!("failed to clean '{}': {e}", dst_fw.display()))?;
     }
-    copy_dir_tree(src_fw, dst_fw)
+    crate::build::copy_dir_recursive(src_fw, dst_fw)
 }
 
 /// Reconciles `fw_dir` (`Frameworks/` or `ClipFrameworks/`) against `expected_bundles`: removes
@@ -289,25 +289,6 @@ pub(crate) fn reconcile_ios_framework_dir(
         .into_iter()
         .filter(|n| n != "NvApp.framework")
         .collect())
-}
-
-fn copy_dir_tree(src: &Path, dst: &Path) -> Result<(), String> {
-    fs::create_dir_all(dst).map_err(|e| format!("failed to create '{}': {e}", dst.display()))?;
-    for entry in fs::read_dir(src)
-        .map_err(|e| format!("failed to read '{}': {e}", src.display()))?
-        .flatten()
-    {
-        let src_path = entry.path();
-        let dst_path = dst.join(entry.file_name());
-        if src_path.is_dir() {
-            copy_dir_tree(&src_path, &dst_path)?;
-        } else {
-            fs::copy(&src_path, &dst_path).map_err(|e| {
-                format!("failed to copy '{}' -> '{}': {e}", src_path.display(), dst_path.display())
-            })?;
-        }
-    }
-    Ok(())
 }
 
 /// Validates a single `.framework` bundle directory (`Info.plist`, binary `<Name>`, valid Mach-O,

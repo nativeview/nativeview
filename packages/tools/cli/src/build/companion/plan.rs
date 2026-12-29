@@ -429,8 +429,13 @@ fn format_ios_plan(
         } else {
             "automatic"
         };
+        let internal = if manifest.resolved_testflight_internal_only() {
+            ", internal_only=true"
+        } else {
+            ""
+        };
         out.push_str(&format!(
-            "  signing   team={}, method={}, style={style}\n  cmd       {}\n  cmd       {}\n",
+            "  signing   team={}, method={}, style={style}{internal}\n  cmd       {}\n  cmd       {}\n",
             ios_signing.team_id,
             ios_signing.export_method.as_str(),
             arch.format_redacted(),

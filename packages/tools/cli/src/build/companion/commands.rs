@@ -58,6 +58,7 @@ pub(crate) fn resolve_ios_companion_mode(
         let export_method = if provisioning_profile_specifier.is_some()
             || code_sign_identity.is_some()
             || asc_auth_key.is_some()
+            || manifest.resolved_testflight_internal_only()
         {
             IosExportMethod::AppStoreConnect
         } else {

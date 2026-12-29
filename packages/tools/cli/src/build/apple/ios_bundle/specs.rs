@@ -7,7 +7,7 @@ use std::process::Command;
 use super::super::clip::{merge_app_clip_features, ResolvedAppClipCrate};
 use crate::build::host_cache::{
     cmake_build_type, host_variant_suffix, modules_cache_key, push_apple_clang_pins,
-    push_cmake_dead_strip_args, CmakeDeadStripTarget,
+    push_cmake_dead_strip_args, runtime_staticlib_spec, CmakeDeadStripTarget,
 };
 use crate::build::options::AppFeatureSelection;
 use crate::cargo_env::{AppContext, ArtifactKind, BuildArtifactSpec, BuildProfile};
@@ -55,24 +55,15 @@ pub(crate) fn ios_runtime_staticlib_spec(
     sdkroot: Option<&str>,
     min_ios: &str,
 ) -> BuildArtifactSpec {
-    BuildArtifactSpec {
-        manifest_path: Some(sdk_root.join("Cargo.toml")),
-        working_dir: sdk_root.to_path_buf(),
-        package: "nativeview-runtime".to_owned(),
-        package_id: String::new(),
-        artifact_name: "nv_runtime".to_owned(),
-        kind: ArtifactKind::Staticlib,
-        crate_type_override: Some("staticlib"),
-        target_triple: Some(rust_triple.to_owned()),
-        no_default_features: !wire_enabled,
-        features: Vec::new(),
+    runtime_staticlib_spec(
+        sdk_root,
+        target_dir,
+        Some(rust_triple),
         profile,
-        custom_profile: None,
-        locked: sdk_root.join("Cargo.lock").is_file(),
-        target_dir: Some(target_dir.to_path_buf()),
-        env: ios_cargo_env(sdkroot, min_ios),
-        expected_suffix: ".a".to_owned(),
-    }
+        wire_enabled,
+        ios_cargo_env(sdkroot, min_ios),
+        ".a",
+    )
 }
 
 /// Cargo spec to prebuild `libnv_runtime.a` for `aarch64-apple-ios-sim`.
@@ -89,9 +80,12 @@ pub(crate) fn ios_sim_runtime_spec(
     )
 }
 
-/// Cargo spec to cross-compile the app's `cdylib` for `aarch64-apple-ios-sim`.
-pub(crate) fn ios_sim_app_cdylib_spec(
+/// Shared Cargo spec to cross-compile an iOS app `cdylib` for simulator or physical device.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ios_app_cdylib_spec(
     app: &AppContext,
+    rust_triple: &str,
+    crate_type_override: Option<&'static str>,
     profile: BuildProfile,
     features: AppFeatureSelection<'_>,
     sdkroot: Option<&str>,
@@ -104,8 +98,8 @@ pub(crate) fn ios_sim_app_cdylib_spec(
         package_id: app.package_id.clone(),
         artifact_name: app.lib_name.clone(),
         kind: ArtifactKind::Cdylib,
-        crate_type_override: None,
-        target_triple: Some(IOS_SIM_RUST_TARGET.to_owned()),
+        crate_type_override,
+        target_triple: Some(rust_triple.to_owned()),
         no_default_features: features.no_default_features,
         features: features.features.to_vec(),
         profile,
@@ -117,19 +111,24 @@ pub(crate) fn ios_sim_app_cdylib_spec(
     }
 }
 
-/// Cargo spec to cross-compile an App Clip `cdylib` for `aarch64-apple-ios-sim`.
-pub(crate) fn ios_sim_app_clip_cdylib_spec(
+/// Shared Cargo spec to cross-compile an iOS App Clip `cdylib` for simulator or physical device.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ios_app_clip_cdylib_spec(
     app: &AppContext,
     clip_crate: Option<&ResolvedAppClipCrate>,
     clip: &nativeview_cli::manifest::AppleAppClipSection,
+    rust_triple: &str,
+    crate_type_override: Option<&'static str>,
     profile: BuildProfile,
     cli_features: AppFeatureSelection<'_>,
     sdkroot: Option<&str>,
     min_ios: &str,
 ) -> BuildArtifactSpec {
     let (no_default_features, merged_features) = merge_app_clip_features(clip, cli_features);
-    let mut spec = ios_sim_app_cdylib_spec(
+    let mut spec = ios_app_cdylib_spec(
         app,
+        rust_triple,
+        crate_type_override,
         profile,
         AppFeatureSelection { no_default_features, features: &merged_features },
         sdkroot,
@@ -148,6 +147,32 @@ pub(crate) fn ios_sim_app_clip_cdylib_spec(
     }
     spec.custom_profile = clip.profile.clone();
     spec
+}
+
+/// Cargo spec to cross-compile the app's `cdylib` for `aarch64-apple-ios-sim`.
+pub(crate) fn ios_sim_app_cdylib_spec(
+    app: &AppContext,
+    profile: BuildProfile,
+    features: AppFeatureSelection<'_>,
+    sdkroot: Option<&str>,
+    min_ios: &str,
+) -> BuildArtifactSpec {
+    ios_app_cdylib_spec(app, IOS_SIM_RUST_TARGET, None, profile, features, sdkroot, min_ios)
+}
+
+/// Cargo spec to cross-compile an App Clip `cdylib` for `aarch64-apple-ios-sim`.
+pub(crate) fn ios_sim_app_clip_cdylib_spec(
+    app: &AppContext,
+    clip_crate: Option<&ResolvedAppClipCrate>,
+    clip: &nativeview_cli::manifest::AppleAppClipSection,
+    profile: BuildProfile,
+    cli_features: AppFeatureSelection<'_>,
+    sdkroot: Option<&str>,
+    min_ios: &str,
+) -> BuildArtifactSpec {
+    ios_app_clip_cdylib_spec(
+        app, clip_crate, clip, IOS_SIM_RUST_TARGET, None, profile, cli_features, sdkroot, min_ios,
+    )
 }
 
 /// Extra rustc flags for release App Clip cdylib builds when no custom `[apple.app_clip].profile` is set.

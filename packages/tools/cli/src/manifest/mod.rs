@@ -70,8 +70,10 @@ pub use linux::LinuxSection;
 pub use types::{
     AndroidAppLink, AndroidFeature, AndroidPermission, AndroidSection, AndroidShell,
     AppPresenceConfig, AppSection, AppShellSection, AppleAppClipSection, AppleDmgSection,
-    AppleSection, EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
-    APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG, MAX_ANDROID_VERSION_CODE,
+    AppleSection, EntitlementValue, ManifestAppInfo, ManifestError, NvManifest, StorageSection,
+    ANDROID_META_PRIVACY_SCREEN, APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG,
+    APPLE_PLIST_KEY_DISABLE_FRAME0_CACHE, APPLE_PLIST_KEY_PRIVACY_SCREEN,
+    APPLE_PLIST_KEY_STORAGE_EXCLUDE_FROM_BACKUP, MAX_ANDROID_VERSION_CODE,
 };
 pub use web::{
     infer_pwa_icon_mime, BuildStdMode, WebEngine, WebExtensionSection, WebFontSpec,
@@ -186,6 +188,18 @@ impl NvManifest {
     /// Resolved Android `versionCode` (explicit `[android].version_code` or deterministic SemVer mapping).
     pub fn resolved_android_version_code(&self, info: &ManifestAppInfo) -> Result<u32, ManifestError> {
         self.android.resolved_version_code(info)
+    }
+
+    /// Resolved Apple `NativeStorage` iCloud backup exclusion policy (`[app]` or `[storage]`).
+    #[must_use]
+    pub const fn resolved_storage_exclude_from_backup(&self) -> bool {
+        self.app.exclude_from_backup || self.storage.exclude_from_backup
+    }
+
+    /// Resolved iOS TestFlight internal-testing-only export flag (`[apple]`, `[ios]`, or `[package.ios]`).
+    #[must_use]
+    pub const fn resolved_testflight_internal_only(&self) -> bool {
+        self.apple.testflight_internal_only || self.package.ios.testflight_internal_only
     }
 
     /// Resolved Mach-O / executable name (defaults to `PascalCase(app.name)` or `info.lib_name`).

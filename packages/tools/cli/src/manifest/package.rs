@@ -273,6 +273,8 @@ pub struct IosPackageSection {
     pub formats: Vec<String>,
     /// `xcodebuild -exportArchive` distribution method.
     pub export_method: IosExportMethod,
+    /// When `true`, emits `testFlightInternalTestingOnly = true` in `ExportOptions.plist` (default `false`).
+    pub testflight_internal_only: bool,
 }
 
 /// `[package.web]` packaging configuration.
@@ -318,7 +320,7 @@ pub(super) struct RawPackageSection {
     #[serde(default)]
     android: RawAndroidPackageSection,
     #[serde(default)]
-    ios: RawIosPackageSection,
+    pub(super) ios: RawIosPackageSection,
     #[serde(default)]
     web: RawWebPackageSection,
 }
@@ -373,10 +375,11 @@ struct RawAndroidPackageSection {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawIosPackageSection {
+pub(super) struct RawIosPackageSection {
     #[serde(default)]
     formats: Vec<String>,
     export_method: Option<String>,
+    pub(super) testflight_internal_only: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -565,12 +568,24 @@ pub(super) fn parse_package_section(
         )?,
     };
 
+    let ios_export_method = match raw.ios.export_method.as_deref() {
+        Some(v) => IosExportMethod::parse(v)?,
+        None => IosExportMethod::AppStoreConnect,
+    };
+    let pkg_internal = raw.ios.testflight_internal_only.unwrap_or(false);
+    if pkg_internal && ios_export_method != IosExportMethod::AppStoreConnect {
+        return Err(ManifestError::InvalidField {
+            field: "package.ios.testflight_internal_only",
+            reason: format!(
+                "testflight_internal_only requires export_method = \"app-store-connect\" (got \"{}\")",
+                ios_export_method.as_str()
+            ),
+        });
+    }
     let ios = IosPackageSection {
         formats: validate_format_list("package.ios.formats", raw.ios.formats, IOS_FORMATS)?,
-        export_method: match raw.ios.export_method.as_deref() {
-            Some(v) => IosExportMethod::parse(v)?,
-            None => IosExportMethod::AppStoreConnect,
-        },
+        export_method: ios_export_method,
+        testflight_internal_only: pkg_internal,
     };
 
     let web = WebPackageSection {

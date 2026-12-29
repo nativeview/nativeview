@@ -561,6 +561,7 @@ fn linux_appdir_staging_and_packaging_command_builders() {
         Some("A1B2C3D4E5"),
         Some("org.nativeview.companion"),
         Some("Companion Dist"),
+        false,
     );
     assert!(plist.contains("<string>app-store-connect</string>"));
     assert!(plist.contains("<string>manual</string>"));
@@ -631,4 +632,39 @@ fn linux_appdir_staging_and_packaging_command_builders() {
         build_appimagetool_command(Path::new("/a.AppDir"), Path::new("/a.AppImage")).format_redacted(),
         "appimagetool /a.AppDir /a.AppImage"
     );
+
+    // Automatic team-only signing with testflight_internal_only selects AppStoreConnect.
+    let mut internal_manifest = manifest.clone();
+    internal_manifest.apple.testflight_internal_only = true;
+    let internal_plan = ResolvedBuildPlan {
+        target: BuildTarget::Ios,
+        shell: None,
+        web_engine: nativeview_cli::manifest::WebEngine::Wasm,
+        out_dir: PathBuf::from("/tmp/nv-companion-out/ios"),
+        release: true,
+        profile: BuildProfile::Release,
+        clip_profile: None,
+        wire_enabled: true,
+        link_mode: LinkMode::Auto,
+        static_link: false,
+        no_default_features: false,
+        features: Vec::new(),
+        clip_crate: None,
+        companion: true,
+        dmg: false,
+        signing: SigningCliArgs::default(),
+    };
+    let mode = super::commands::resolve_ios_companion_mode(
+        &internal_manifest,
+        &internal_plan,
+        Some("A1B2C3D4E5"),
+        &MapEnv::default(),
+    )
+    .expect("internal-only companion mode");
+    match mode {
+        super::commands::IosCompanionPackageMode::SignedIpa(sig) => {
+            assert_eq!(sig.export_method, IosExportMethod::AppStoreConnect);
+        }
+        other => panic!("expected SignedIpa(AppStoreConnect), got {other:?}"),
+    }
 }

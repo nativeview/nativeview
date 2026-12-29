@@ -7,6 +7,8 @@ mod web;
 mod export_compliance_tests;
 #[cfg(test)]
 mod keyboard_mode_tests;
+#[cfg(test)]
+mod privacy_tests;
 
 pub(crate) use apple::validate_apple_version;
 

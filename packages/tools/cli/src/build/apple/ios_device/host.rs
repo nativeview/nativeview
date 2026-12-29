@@ -7,8 +7,10 @@ use std::time::UNIX_EPOCH;
 
 use nativeview_abi::xxh64;
 
-use super::super::clip::{merge_app_clip_features, ResolvedAppClipCrate};
-use super::super::ios_bundle::{ios_cargo_env, ios_runtime_staticlib_spec};
+use super::super::clip::ResolvedAppClipCrate;
+use super::super::ios_bundle::{
+    ios_app_cdylib_spec, ios_app_clip_cdylib_spec, ios_runtime_staticlib_spec,
+};
 use super::super::macos_bundle::run_checked;
 use crate::build::export_pkg::native_libs::IOS_DEVICE_RUST_TARGET;
 use crate::build::host_cache::{
@@ -17,9 +19,7 @@ use crate::build::host_cache::{
     reset_stale_cmake_cache, CmakeDeadStripTarget,
 };
 use crate::build::options::AppFeatureSelection;
-use crate::cargo_env::{
-    build_artifact, AppContext, ArtifactKind, BuildArtifactSpec, BuildProfile, NvSdkRoot,
-};
+use crate::cargo_env::{build_artifact, AppContext, BuildArtifactSpec, BuildProfile, NvSdkRoot};
 
 pub(crate) const IOS_STATIC_HOST_CMAKE_TARGET: &str = "nv_ios_shell_archive_inputs";
 pub(crate) const NV_APP_FRAMEWORK_NAME: &str = "NvApp";
@@ -65,24 +65,9 @@ pub(crate) fn ios_device_app_cdylib_spec(
     sdkroot: Option<&str>,
     min_ios: &str,
 ) -> BuildArtifactSpec {
-    BuildArtifactSpec {
-        manifest_path: Some(app.manifest_path.clone()),
-        working_dir: app.manifest_dir.clone(),
-        package: app.package_name.clone(),
-        package_id: app.package_id.clone(),
-        artifact_name: app.lib_name.clone(),
-        kind: ArtifactKind::Cdylib,
-        crate_type_override: Some("cdylib"),
-        target_triple: Some(IOS_DEVICE_RUST_TARGET.to_owned()),
-        no_default_features: features.no_default_features,
-        features: features.features.to_vec(),
-        profile,
-        custom_profile: None,
-        locked: app.has_lockfile,
-        target_dir: Some(app.target_directory.clone()),
-        env: ios_cargo_env(sdkroot, min_ios),
-        expected_suffix: ".dylib".to_owned(),
-    }
+    ios_app_cdylib_spec(
+        app, IOS_DEVICE_RUST_TARGET, Some("cdylib"), profile, features, sdkroot, min_ios,
+    )
 }
 
 /// Cargo spec to cross-compile an App Clip `cdylib` for `aarch64-apple-ios`.
@@ -95,27 +80,10 @@ pub(crate) fn ios_device_app_clip_cdylib_spec(
     sdkroot: Option<&str>,
     min_ios: &str,
 ) -> BuildArtifactSpec {
-    let (no_default_features, merged_features) = merge_app_clip_features(clip, cli_features);
-    let mut spec = ios_device_app_cdylib_spec(
-        app,
-        profile,
-        AppFeatureSelection { no_default_features, features: &merged_features },
-        sdkroot,
-        min_ios,
-    );
-    if let Some(resolved) = clip_crate {
-        spec.manifest_path = Some(resolved.manifest_path.clone());
-        spec.working_dir = resolved.manifest_dir.clone();
-        spec.package = resolved.package_name.clone();
-        spec.package_id = String::new();
-        spec.artifact_name = resolved.lib_name.clone();
-    } else if let Some(pkg) = &clip.package {
-        spec.package = pkg.clone();
-        spec.package_id = String::new();
-        spec.artifact_name = pkg.replace('-', "_");
-    }
-    spec.custom_profile = clip.profile.clone();
-    spec
+    ios_app_clip_cdylib_spec(
+        app, clip_crate, clip, IOS_DEVICE_RUST_TARGET, Some("cdylib"), profile, cli_features,
+        sdkroot, min_ios,
+    )
 }
 
 /// Rustc args for compiling an iOS device App Clip dynamic framework (`NvApp.framework/NvApp`).

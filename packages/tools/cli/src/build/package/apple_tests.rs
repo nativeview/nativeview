@@ -255,10 +255,12 @@ fn ios_mobileprovision_export_options_commands_and_manifest_recording() {
         Some("A1B2C3D4E5"),
         Some("com.acme.app"),
         Some("UUID-9999"),
+        false,
     );
     assert!(manual.contains("<key>signingStyle</key>\n  <string>manual</string>"));
     assert!(manual.contains("<key>com.acme.app</key>\n    <string>UUID-9999</string>"));
     assert!(manual.contains("<key>uploadSymbols</key>\n  <true/>"));
+    assert!(!manual.contains("testFlightInternalTestingOnly"));
 
     let auto_upload = render_ios_export_options_plist(
         IosExportMethod::AppStoreConnect,
@@ -266,9 +268,11 @@ fn ios_mobileprovision_export_options_commands_and_manifest_recording() {
         Some("A1B2C3D4E5"),
         None,
         None,
+        true,
     );
     assert!(auto_upload.contains("<key>destination</key>\n  <string>upload</string>"));
     assert!(auto_upload.contains("<key>signingStyle</key>\n  <string>automatic</string>"));
+    assert!(auto_upload.contains("<key>testFlightInternalTestingOnly</key>\n  <true/>"));
     assert!(!auto_upload.contains("provisioningProfiles"));
 
     let env = MapEnv::from_pairs(&[
@@ -585,6 +589,7 @@ pkg_scripts_dir = \"pkg-scripts\"
             Some("A1B2C3D4E5"),
             Some("com.acme.demo"),
             Some("UUID-1234"),
+            true,
         ),
     )
     .unwrap();

@@ -16,7 +16,8 @@ use super::tools::{
 use super::view::build_android_view_apk;
 use crate::build::host_cache::{
     cmake_build_type, expected_cmake_generator, host_variant_suffix, modules_cache_key,
-    push_cmake_dead_strip_args, reset_stale_cmake_cache, CmakeDeadStripTarget,
+    push_cmake_dead_strip_args, reset_stale_cmake_cache, runtime_staticlib_spec,
+    CmakeDeadStripTarget,
 };
 use crate::build::options::AppFeatureSelection;
 use crate::build::signing::android::{
@@ -133,24 +134,7 @@ pub(crate) fn android_runtime_spec_for_target(
     wire_enabled: bool,
     env: BTreeMap<String, String>,
 ) -> BuildArtifactSpec {
-    BuildArtifactSpec {
-        manifest_path: Some(sdk_root.join("Cargo.toml")),
-        working_dir: sdk_root.to_path_buf(),
-        package: "nativeview-runtime".to_owned(),
-        package_id: String::new(),
-        artifact_name: "nv_runtime".to_owned(),
-        kind: ArtifactKind::Staticlib,
-        crate_type_override: Some("staticlib"),
-        target_triple: Some(target_triple.to_owned()),
-        no_default_features: !wire_enabled,
-        features: Vec::new(),
-        profile,
-        custom_profile: None,
-        locked: sdk_root.join("Cargo.lock").is_file(),
-        target_dir: Some(target_dir.to_path_buf()),
-        env,
-        expected_suffix: ".a".to_owned(),
-    }
+    runtime_staticlib_spec(sdk_root, target_dir, Some(target_triple), profile, wire_enabled, env, ".a")
 }
 
 pub(crate) fn android_runtime_spec(

@@ -77,6 +77,7 @@ fn export_options_plist_covers_all_methods_upload_export_and_plutil_lint() {
         Some("A1B2C3D4E5"),
         None,
         None,
+        false,
     );
     assert!(asc_upload.contains("<key>destination</key>\n  <string>upload</string>"));
     assert!(asc_upload.contains("<key>method</key>\n  <string>app-store-connect</string>"));
@@ -84,6 +85,17 @@ fn export_options_plist_covers_all_methods_upload_export_and_plutil_lint() {
     assert!(asc_upload.contains("<key>teamID</key>\n  <string>A1B2C3D4E5</string>"));
     assert!(asc_upload.contains("<key>manageAppVersionAndBuildNumber</key>\n  <false/>"));
     assert!(asc_upload.contains("<key>uploadSymbols</key>\n  <true/>"));
+    assert!(!asc_upload.contains("testFlightInternalTestingOnly"));
+
+    let asc_internal = render_ios_export_options_plist(
+        IosExportMethod::AppStoreConnect,
+        true,
+        Some("A1B2C3D4E5"),
+        None,
+        None,
+        true,
+    );
+    assert!(asc_internal.contains("<key>testFlightInternalTestingOnly</key>\n  <true/>"));
 
     let asc_export = render_ios_export_options_plist(
         IosExportMethod::AppStoreConnect,
@@ -91,10 +103,12 @@ fn export_options_plist_covers_all_methods_upload_export_and_plutil_lint() {
         Some("A1B2C3D4E5"),
         None,
         None,
+        false,
     );
     assert!(asc_export.contains("<key>destination</key>\n  <string>export</string>"));
     assert!(asc_export.contains("<key>method</key>\n  <string>app-store-connect</string>"));
     assert!(asc_export.contains("<key>uploadSymbols</key>\n  <true/>"));
+    assert!(!asc_export.contains("testFlightInternalTestingOnly"));
 
     let ad_hoc = render_ios_export_options_plist(
         IosExportMethod::AdHoc,
@@ -102,12 +116,14 @@ fn export_options_plist_covers_all_methods_upload_export_and_plutil_lint() {
         Some("A1B2C3D4E5"),
         None,
         None,
+        true,
     );
     assert!(ad_hoc.contains("<key>destination</key>\n  <string>export</string>"));
     assert!(ad_hoc.contains("<key>method</key>\n  <string>ad-hoc</string>"));
     assert!(!ad_hoc.contains("uploadSymbols"));
+    assert!(!ad_hoc.contains("testFlightInternalTestingOnly"));
 
-    let dev = render_ios_export_options_plist(IosExportMethod::Development, false, None, None, None);
+    let dev = render_ios_export_options_plist(IosExportMethod::Development, false, None, None, None, false);
     assert!(dev.contains("<key>destination</key>\n  <string>export</string>"));
     assert!(dev.contains("<key>method</key>\n  <string>development</string>"));
     assert!(!dev.contains("teamID"));
@@ -118,6 +134,7 @@ fn export_options_plist_covers_all_methods_upload_export_and_plutil_lint() {
         Some("TEAM999999"),
         None,
         None,
+        false,
     );
     assert!(ent.contains("<key>method</key>\n  <string>enterprise</string>"));
     assert!(ent.contains("<key>teamID</key>\n  <string>TEAM999999</string>"));
@@ -129,6 +146,7 @@ fn export_options_plist_covers_all_methods_upload_export_and_plutil_lint() {
         fs::create_dir_all(&tmp).unwrap();
         for (name, xml) in [
             ("asc-upload.plist", &asc_upload),
+            ("asc-internal.plist", &asc_internal),
             ("asc-export.plist", &asc_export),
             ("ad-hoc.plist", &ad_hoc),
             ("development.plist", &dev),
@@ -140,6 +158,234 @@ fn export_options_plist_covers_all_methods_upload_export_and_plutil_lint() {
                 .unwrap_or_else(|e| panic!("plutil -lint failed for {name}: {e}"));
         }
         let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
+#[test]
+fn ios_internal_only_flag_validates_target_and_export_method() {
+    use clap::Parser;
+    use crate::build::options::BuildProfileCliArgs;
+    use crate::build::target::{validate_run_target_flags, AppRunOptions};
+    use crate::{Cli, Commands};
+
+    // CLI clap parser wires `--internal-only` on `nv build --target ios`.
+    let parsed = Cli::try_parse_from(["nv", "build", "--target", "ios", "--upload", "--internal-only"])
+        .expect("parse --internal-only");
+    match parsed.command {
+        Commands::Build(args) => assert!(args.profile_args.internal_only),
+        _ => panic!("expected Commands::Build"),
+    }
+
+    let env = MapEnv::default();
+    let ok = validate_build_target_flags_with_env(
+        BuildTarget::Ios,
+        &AppBuildOptions {
+            profile_args: BuildProfileCliArgs { internal_only: true, ..Default::default() },
+            ..Default::default()
+        },
+        &env,
+    )
+    .expect("--internal-only on ios implies archive + app-store-connect");
+    assert!(ok.internal_only);
+    assert!(ok.archive);
+    assert_eq!(ok.export_method, Some(IosExportMethod::AppStoreConnect));
+
+    // Rejects non-AppStore export methods cleanly.
+    for bad_method in ["ad-hoc", "development", "enterprise"] {
+        let err = validate_build_target_flags_with_env(
+            BuildTarget::Ios,
+            &AppBuildOptions {
+                export: Some(bad_method.to_owned()),
+                profile_args: BuildProfileCliArgs { internal_only: true, ..Default::default() },
+                ..Default::default()
+            },
+            &env,
+        )
+        .expect_err("non-AppStore export with --internal-only must fail");
+        assert!(err.contains("--internal-only") && err.contains("app-store-connect"), "{err}");
+    }
+
+    // Rejects non-iOS targets, --xcode-only, and `nv run`.
+    let err_android = validate_build_target_flags_with_env(
+        BuildTarget::Android,
+        &AppBuildOptions {
+            profile_args: BuildProfileCliArgs { internal_only: true, ..Default::default() },
+            ..Default::default()
+        },
+        &env,
+    )
+    .expect_err("--internal-only on android must fail");
+    assert!(err_android.contains("--internal-only"), "{err_android}");
+
+    let err_xcode = validate_build_target_flags_with_env(
+        BuildTarget::Ios,
+        &AppBuildOptions {
+            xcode_only: true,
+            profile_args: BuildProfileCliArgs { internal_only: true, ..Default::default() },
+            ..Default::default()
+        },
+        &env,
+    )
+    .expect_err("--xcode-only + --internal-only must fail");
+    assert!(err_xcode.contains("--xcode-only"), "{err_xcode}");
+
+    let err_run = validate_run_target_flags(
+        BuildTarget::Ios,
+        &AppRunOptions {
+            profile_args: BuildProfileCliArgs { internal_only: true, ..Default::default() },
+            ..Default::default()
+        },
+    )
+    .expect_err("nv run --internal-only must fail");
+    assert!(err_run.contains("--internal-only"), "{err_run}");
+
+    // `--submit` cannot be combined with `--internal-only`.
+    let err_submit = validate_build_target_flags_with_env(
+        BuildTarget::Ios,
+        &AppBuildOptions {
+            submit: true,
+            profile_args: BuildProfileCliArgs { internal_only: true, ..Default::default() },
+            ..Default::default()
+        },
+        &env,
+    )
+    .expect_err("--submit + --internal-only must fail");
+    assert!(err_submit.contains("--submit") && err_submit.contains("--internal-only"), "{err_submit}");
+
+    // `--companion` validates `--internal-only` (rejects non-iOS, --xcode-only, --submit; allows ios).
+    use crate::build::companion::validate_companion_flags;
+    use crate::build::host_cache::HostShell;
+    validate_companion_flags(
+        BuildTarget::Ios,
+        None,
+        &AppBuildOptions {
+            companion: true,
+            profile_args: BuildProfileCliArgs { internal_only: true, ..Default::default() },
+            ..Default::default()
+        },
+    )
+    .expect("companion ios --internal-only is valid");
+    let err_comp_android = validate_companion_flags(
+        BuildTarget::Android,
+        Some(HostShell::Compose),
+        &AppBuildOptions {
+            companion: true,
+            profile_args: BuildProfileCliArgs { internal_only: true, ..Default::default() },
+            ..Default::default()
+        },
+    )
+    .expect_err("companion android --internal-only must fail");
+    assert!(err_comp_android.contains("--internal-only"), "{err_comp_android}");
+    let err_comp_xcode = validate_companion_flags(
+        BuildTarget::Ios,
+        None,
+        &AppBuildOptions {
+            companion: true,
+            xcode_only: true,
+            profile_args: BuildProfileCliArgs { internal_only: true, ..Default::default() },
+            ..Default::default()
+        },
+    )
+    .expect_err("companion --xcode-only + --internal-only must fail");
+    assert!(err_comp_xcode.contains("--xcode-only"), "{err_comp_xcode}");
+
+    // `nv package --target macos --internal-only` rejects non-iOS cleanly, and `format_ios_package_plan`
+    // surfaces `internal_only=true` when enabled.
+    let pkg_parsed = Cli::try_parse_from(["nv", "package", "--target", "macos", "--internal-only"])
+        .expect("parse nv package --internal-only");
+    match pkg_parsed.command {
+        Commands::Package(pkg_args) => {
+            let err_pkg = crate::cmd_package::run_package_command(pkg_args, Path::new("."))
+                .expect_err("nv package --target macos --internal-only must fail");
+            assert!(err_pkg.contains("--internal-only"), "{err_pkg}");
+        }
+        _ => panic!("expected Commands::Package"),
+    }
+    let m_internal = NvManifest::parse_toml("[apple]\ntestflight_internal_only = true\n").unwrap();
+    let info = nativeview_cli::manifest::ManifestAppInfo::new("demo-app", "1.0.0", "demo_app");
+    let sig = crate::build::package::ios::IosArchiveSigningOptions {
+        team_id: "TEAM123456".to_owned(),
+        export_method: IosExportMethod::AppStoreConnect,
+        provisioning_profile_specifier: None,
+        code_sign_identity: None,
+        asc_auth_key: None,
+    };
+    let plan_txt = crate::build::package::ios::format_ios_package_plan(
+        Path::new("/tmp/out"),
+        &m_internal,
+        &info,
+        Some(Path::new("/tmp/out/DemoApp.xcodeproj")),
+        Some(&sig),
+        None,
+    );
+    assert!(plan_txt.contains("internal_only=true"), "{plan_txt}");
+
+    // `--submit` combined with manifest `testflight_internal_only = true` is rejected by `run_build_command`,
+    // and `nv package --target ios --internal-only --dry-run` wires `internal_only=true` (and rejects ad-hoc).
+    let tmp = tempfile::tempdir().expect("tempdir");
+    fs::write(
+        tmp.path().join("Cargo.toml"),
+        "[workspace]\n[package]\nname = \"submit-internal-demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\ncrate-type = [\"cdylib\"]\n",
+    )
+    .unwrap();
+    fs::create_dir_all(tmp.path().join("src")).unwrap();
+    fs::write(tmp.path().join("src/lib.rs"), "").unwrap();
+    fs::write(
+        tmp.path().join("nativeview.toml"),
+        "[app]\nname = \"Demo\"\n[apple]\ntestflight_internal_only = true\n",
+    )
+    .unwrap();
+    let fake_key = tmp.path().join("AuthKey.p8");
+    fs::write(&fake_key, "fake-key").unwrap();
+    let err_manifest_submit = crate::build::pipeline::run_build_command(
+        AppBuildOptions {
+            app_path: Some(tmp.path().to_path_buf()),
+            target: Some("ios".to_owned()),
+            submit: true,
+            dry_run: true,
+            asc_key_path: Some(fake_key),
+            asc_key_id: Some("KEYID12345".to_owned()),
+            asc_issuer_id: Some("00000000-0000-0000-0000-000000000000".to_owned()),
+            ..Default::default()
+        },
+        tmp.path(),
+    )
+    .expect_err("--submit + manifest testflight_internal_only = true must fail");
+    assert!(
+        err_manifest_submit.contains("--submit") && err_manifest_submit.contains("testflight_internal_only"),
+        "{err_manifest_submit}"
+    );
+
+    fs::write(tmp.path().join("nativeview.toml"), "[app]\nname = \"Demo\"\n").unwrap();
+    let pkg_ios = Cli::try_parse_from([
+        "nv", "package", &tmp.path().display().to_string(), "--target", "ios", "--internal-only", "--dry-run",
+    ])
+    .expect("parse nv package --target ios --internal-only --dry-run");
+    match pkg_ios.command {
+        Commands::Package(pkg_args) => {
+            let out = crate::cmd_package::run_package_command(pkg_args, tmp.path())
+                .expect("nv package --target ios --internal-only --dry-run");
+            assert!(out.contains("internal_only=true"), "{out}");
+        }
+        _ => panic!("expected Commands::Package"),
+    }
+
+    fs::write(
+        tmp.path().join("nativeview.toml"),
+        "[app]\nname = \"Demo\"\n[package.ios]\nexport_method = \"ad-hoc\"\n",
+    )
+    .unwrap();
+    let pkg_adhoc = Cli::try_parse_from([
+        "nv", "package", &tmp.path().display().to_string(), "--target", "ios", "--internal-only", "--dry-run",
+    ])
+    .expect("parse nv package ad-hoc");
+    match pkg_adhoc.command {
+        Commands::Package(pkg_args) => {
+            let err = crate::cmd_package::run_package_command(pkg_args, tmp.path())
+                .expect_err("nv package --internal-only with ad-hoc export_method must fail");
+            assert!(err.contains("app-store-connect"), "{err}");
+        }
+        _ => panic!("expected Commands::Package"),
     }
 }
 

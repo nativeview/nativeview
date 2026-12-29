@@ -557,6 +557,9 @@ pub(crate) fn build_ios_device_app(
         let _ = Command::new("open").arg(&xcode_out.xcodeproj_dir).status();
     }
 
+    if opts.submit && manifest.resolved_testflight_internal_only() {
+        return Err("--submit cannot be combined with testflight_internal_only = true (App Store submission conflicts with TestFlight internal-testing-only exports)".to_owned());
+    }
     if opts.xcode_only {
         return Ok(IosDeviceBuildOutput {
             xcodeproj_dir: xcode_out.xcodeproj_dir,
@@ -607,19 +610,10 @@ pub(crate) fn build_ios_device_app(
 
     if effective_archive {
         xcodebuild::run_xcodebuild_archive_and_export(
-            out_dir,
-            &xcode_out.xcodeproj_dir,
-            scheme_name,
-            config,
-            &resolved_team,
-            &parent_bundle_id,
-            &result_bundle_id,
-            clip_exe.as_deref(),
-            &info.package_version,
-            manifest.apple.app_store_id.clone(),
-            framework_dir,
-            team_id,
-            opts,
+            out_dir, &xcode_out.xcodeproj_dir, scheme_name, config, &resolved_team,
+            &parent_bundle_id, &result_bundle_id, clip_exe.as_deref(), &info.package_version,
+            manifest.apple.app_store_id.clone(), manifest.resolved_testflight_internal_only(),
+            framework_dir, team_id, opts,
         )
     } else {
         xcodebuild::run_xcodebuild_device_build(

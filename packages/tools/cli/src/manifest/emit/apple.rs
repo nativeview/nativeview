@@ -9,9 +9,11 @@ use serde_json::{json, Value};
 use crate::manifest::{
     EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
     APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG, APPLE_PLIST_KEY_BACKGROUND,
-    APPLE_PLIST_KEY_DARK_BACKGROUND, APPLE_PLIST_KEY_DARK_IMAGE, APPLE_PLIST_KEY_HOLD,
-    APPLE_PLIST_KEY_IMAGE, APPLE_PLIST_KEY_IMAGE_WIDTH, IOS_SPLASH_COLOR_NAME,
-    IOS_SPLASH_IMAGE_NAME, MACOS_SPLASH_DARK_IMAGE_NAME,
+    APPLE_PLIST_KEY_DARK_BACKGROUND, APPLE_PLIST_KEY_DARK_IMAGE,
+    APPLE_PLIST_KEY_DISABLE_FRAME0_CACHE, APPLE_PLIST_KEY_HOLD, APPLE_PLIST_KEY_IMAGE,
+    APPLE_PLIST_KEY_IMAGE_WIDTH, APPLE_PLIST_KEY_PRIVACY_SCREEN,
+    APPLE_PLIST_KEY_STORAGE_EXCLUDE_FROM_BACKUP, IOS_SPLASH_COLOR_NAME, IOS_SPLASH_IMAGE_NAME,
+    MACOS_SPLASH_DARK_IMAGE_NAME,
 };
 
 fn push_plist_str(out: &mut String, indent: &str, key: &str, val: &str) {
@@ -41,6 +43,18 @@ fn push_export_compliance_keys(out: &mut String, apple: &crate::manifest::AppleS
             apple.export_compliance_code.as_deref().map(str::trim).filter(|s| !s.is_empty())
     {
         push_plist_str(out, "  ", "ITSEncryptionExportComplianceCode", code);
+    }
+}
+
+fn push_app_privacy_and_storage_keys(out: &mut String, manifest: &NvManifest) {
+    if !manifest.app.frame0_cache {
+        push_plist_bool(out, "  ", APPLE_PLIST_KEY_DISABLE_FRAME0_CACHE, true);
+    }
+    if manifest.app.privacy_screen {
+        push_plist_bool(out, "  ", APPLE_PLIST_KEY_PRIVACY_SCREEN, true);
+    }
+    if manifest.resolved_storage_exclude_from_backup() {
+        push_plist_bool(out, "  ", APPLE_PLIST_KEY_STORAGE_EXCLUDE_FROM_BACKUP, true);
     }
 }
 
@@ -99,6 +113,7 @@ pub(super) fn emit_macos_info_plist(
         push_plist_bool(&mut out, "  ", APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG, true);
     }
     push_export_compliance_keys(&mut out, &manifest.apple);
+    push_app_privacy_and_storage_keys(&mut out, manifest);
     if let Some(w) = manifest.app.width {
         push_plist_int(&mut out, "  ", "NvWindowWidth", w);
     }
@@ -182,6 +197,7 @@ pub(super) fn emit_ios_info_plist(
         );
     }
     push_export_compliance_keys(&mut out, &manifest.apple);
+    push_app_privacy_and_storage_keys(&mut out, manifest);
     if let Some(splash) = &manifest.app.splash {
         out.push_str("  <key>UILaunchScreen</key>\n  <dict>\n");
         push_plist_str(&mut out, "    ", "UIColorName", IOS_SPLASH_COLOR_NAME);
@@ -311,6 +327,7 @@ pub(super) fn emit_ios_app_clip_info_plist(
         );
     }
     push_export_compliance_keys(&mut out, &manifest.apple);
+    push_app_privacy_and_storage_keys(&mut out, manifest);
     out.push_str("  <key>NSAppClip</key>\n  <dict>\n");
     push_plist_bool(
         &mut out,

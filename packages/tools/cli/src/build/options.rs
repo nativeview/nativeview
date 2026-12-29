@@ -39,6 +39,9 @@ pub(crate) struct BuildProfileCliArgs {
     /// Force the `nv-size` / `MinSizeRel` size-optimized profile on release builds.
     #[arg(long, default_value_t = false)]
     pub size_opt: bool,
+    /// Mark iOS App Store Connect / TestFlight exports as internal-testing-only (`testFlightInternalTestingOnly = true`; `--target ios`).
+    #[arg(long, default_value_t = false)]
+    pub internal_only: bool,
 }
 
 /// Borrowed Cargo feature selection forwarded into app `cdylib` build specs.
@@ -547,22 +550,9 @@ pub(crate) fn prepare_build_plan(
     let out_dir =
         resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, out_opt, cwd);
     let plan = ResolvedBuildPlan {
-        target,
-        shell,
-        web_engine,
-        out_dir,
-        release,
-        profile,
-        clip_profile,
-        wire_enabled,
-        link_mode: link_policy.mode,
-        static_link: link_policy.static_link,
-        no_default_features,
-        features,
-        clip_crate,
-        companion: false,
-        dmg: false,
-        signing,
+        target, shell, web_engine, out_dir, release, profile, clip_profile, wire_enabled,
+        link_mode: link_policy.mode, static_link: link_policy.static_link,
+        no_default_features, features, clip_crate, companion: false, dmg: false, signing,
     };
     if matches!(target, BuildTarget::Android | BuildTarget::AndroidSim) {
         manifest.resolved_android_id(&app.manifest_app_info()).map_err(|e| e.to_string())?;

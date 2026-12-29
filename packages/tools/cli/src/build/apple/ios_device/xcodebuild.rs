@@ -37,6 +37,7 @@ pub(super) fn run_xcodebuild_archive_and_export(
     clip_exe: Option<&str>,
     package_version: &str,
     app_store_id: Option<String>,
+    testflight_internal_only: bool,
     framework_dir: Option<PathBuf>,
     team_id: Option<String>,
     opts: &IosDeviceBuildOptions,
@@ -67,6 +68,7 @@ pub(super) fn run_xcodebuild_archive_and_export(
         signing: &signing,
         run_export: effective_export_method.is_some(),
         upload: effective_upload,
+        testflight_internal_only,
         export_dir_name: "export",
     })?;
 

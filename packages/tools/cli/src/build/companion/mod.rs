@@ -132,6 +132,20 @@ pub(crate) fn validate_companion_flags(
             target.as_str()
         ));
     }
+    if opts.profile_args.internal_only {
+        if target != BuildTarget::Ios {
+            return Err(format!(
+                "--internal-only is only supported with --target ios (got --target {})",
+                target.as_str()
+            ));
+        }
+        if opts.xcode_only {
+            return Err("--xcode-only cannot be combined with --internal-only".to_owned());
+        }
+        if opts.submit {
+            return Err("--submit cannot be combined with --internal-only".to_owned());
+        }
+    }
     if opts.team.is_some()
         && !matches!(target, BuildTarget::Ios | BuildTarget::Macos | BuildTarget::IosSim)
     {
@@ -446,10 +460,22 @@ pub(crate) fn run_companion_build(opts: AppBuildOptions, cwd: &Path) -> Result<S
         None => BuildTarget::host_default()?,
     };
     let selector = AppSelector { app_path: opts.app_path.clone(), package: opts.package.clone() };
-    let (app, sdk_root, manifest) =
+    let (app, sdk_root, mut manifest) =
         resolve_companion_context(&selector, opts.sdk_root.as_deref(), cwd)?;
     let shell = resolve_companion_shell(target, opts.shell.as_deref(), &manifest)?;
     validate_companion_flags(target, shell, &opts)?;
+    if opts.profile_args.internal_only {
+        if manifest.package.ios.export_method != nativeview_cli::manifest::IosExportMethod::AppStoreConnect {
+            return Err(format!(
+                "--internal-only requires [package.ios].export_method = \"app-store-connect\" (got \"{}\")",
+                manifest.package.ios.export_method.as_str()
+            ));
+        }
+        manifest.apple.testflight_internal_only = true;
+    }
+    if opts.submit && manifest.resolved_testflight_internal_only() {
+        return Err("--submit cannot be combined with testflight_internal_only = true".to_owned());
+    }
 
     if target == BuildTarget::Android {
         manifest.resolved_android_id(&app.manifest_app_info()).map_err(|e| e.to_string())?;

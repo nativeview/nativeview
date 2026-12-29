@@ -372,24 +372,6 @@ pub(crate) fn verify_archive_dsym_uuids(xcarchive_path: &Path) -> Result<(), Str
     ))
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    fs::create_dir_all(dst).map_err(|e| format!("failed to create '{}': {e}", dst.display()))?;
-    for entry in fs::read_dir(src)
-        .map_err(|e| format!("failed to read '{}': {e}", src.display()))?
-        .flatten()
-    {
-        let s = entry.path();
-        let d = dst.join(entry.file_name());
-        if s.is_dir() {
-            copy_dir_recursive(&s, &d)?;
-        } else {
-            fs::copy(&s, &d)
-                .map_err(|e| format!("failed to copy '{}' -> '{}': {e}", s.display(), d.display()))?;
-        }
-    }
-    Ok(())
-}
-
 /// Removes stale pre-generated framework dSYM directories in `out_dir` whenever a build switches
 /// dynamic -> static/pair-only, switches Release -> Debug, or removes a distinct App Clip framework.
 pub(crate) fn reconcile_framework_dsym_dirs(
@@ -494,7 +476,7 @@ pub(crate) fn stage_framework_dsyms_into_xcarchive(
             fs::remove_dir_all(&dst)
                 .map_err(|e| format!("failed to clean '{}': {e}", dst.display()))?;
         }
-        copy_dir_recursive(src, &dst)?;
+        crate::build::copy_dir_recursive(src, &dst)?;
         staged_uuids.extend(src_uuids);
     }
     Ok(())

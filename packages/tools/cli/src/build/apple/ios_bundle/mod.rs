@@ -44,10 +44,10 @@ pub(crate) use size_report::{
     directory_size_bytes, format_app_clip_size_report, report_app_clip_size,
 };
 pub(crate) use specs::{
-    app_clip_size_opt_rustc_args, ios_cargo_env, ios_runtime_staticlib_spec,
-    ios_sim_app_cdylib_spec, ios_sim_app_clip_cdylib_spec, ios_sim_cmake_configure_args,
-    ios_sim_host_cache_dir, ios_sim_runtime_spec, resolve_apple_sdk, IOS_SIM_CMAKE_TARGET,
-    IOS_SIM_RUST_TARGET,
+    app_clip_size_opt_rustc_args, ios_app_cdylib_spec, ios_app_clip_cdylib_spec, ios_cargo_env,
+    ios_runtime_staticlib_spec, ios_sim_app_cdylib_spec, ios_sim_app_clip_cdylib_spec,
+    ios_sim_cmake_configure_args, ios_sim_host_cache_dir, ios_sim_runtime_spec, resolve_apple_sdk,
+    IOS_SIM_CMAKE_TARGET, IOS_SIM_RUST_TARGET,
 };
 
 /// Resolved paths inside a packaged iOS Simulator `.app` bundle.

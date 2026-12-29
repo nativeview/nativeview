@@ -378,19 +378,10 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
     }
 
     let selector = AppSelector { app_path: opts.app_path.clone(), package: opts.package.clone() };
-    let (app, sdk_root, manifest, mut plan) = prepare_build_plan(
-        &selector,
-        opts.target.as_deref(),
-        opts.shell.as_deref(),
-        opts.web_engine.as_deref(),
-        opts.sdk_root.as_deref(),
-        opts.out.as_deref(),
-        opts.release,
-        opts.pair_only,
-        opts.app_clip,
-        &opts.profile_args,
-        opts.signing.clone(),
-        cwd,
+    let (app, sdk_root, mut manifest, mut plan) = prepare_build_plan(
+        &selector, opts.target.as_deref(), opts.shell.as_deref(), opts.web_engine.as_deref(),
+        opts.sdk_root.as_deref(), opts.out.as_deref(), opts.release, opts.pair_only, opts.app_clip,
+        &opts.profile_args, opts.signing.clone(), cwd,
     )?;
     plan.dmg = opts.dmg;
 
@@ -407,6 +398,10 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         return Ok(built.format_summary());
     }
     let validated = validate_build_target_flags(plan.target, &opts)?;
+    if validated.internal_only { manifest.apple.testflight_internal_only = true; }
+    if validated.submit && manifest.resolved_testflight_internal_only() {
+        return Err("--submit cannot be combined with testflight_internal_only = true (App Store submission conflicts with TestFlight internal-testing-only exports)".to_owned());
+    }
     if plan.dmg && plan.shell == Some(HostShell::Tui) {
         return Err("--dmg requires a macOS `.app` bundle and cannot be used with --shell tui".to_owned());
     }

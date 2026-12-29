@@ -40,3 +40,24 @@ pub(crate) use apple::xcframework::{cmd_xcframework, XcframeworkOptions};
 pub(crate) use options::BuildProfileCliArgs;
 pub(crate) use pipeline::{cmd_build, cmd_run, AppBuildOptions, AppRunOptions};
 pub(crate) use signing::SigningCliArgs;
+
+/// Recursively copies a directory tree from `src` to `dst`, creating `dst` and subdirectories.
+pub(crate) fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst)
+        .map_err(|e| format!("failed to create '{}': {e}", dst.display()))?;
+    for entry in std::fs::read_dir(src)
+        .map_err(|e| format!("failed to read '{}': {e}", src.display()))?
+        .flatten()
+    {
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if src_path.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path)?;
+        } else {
+            std::fs::copy(&src_path, &dst_path).map_err(|e| {
+                format!("failed to copy '{}' -> '{}': {e}", src_path.display(), dst_path.display())
+            })?;
+        }
+    }
+    Ok(())
+}

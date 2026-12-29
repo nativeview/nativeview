@@ -143,13 +143,15 @@ pub(crate) fn resolve_ios_asc_auth_key(env: &dyn EnvLookup) -> Option<AscAuthKey
 }
 
 /// Renders an Apple `ExportOptions.plist` for `xcodebuild -exportArchive`, supporting both
-/// Automatic and Manual signing (`provisioningProfiles`) and both `export` and `upload`.
+/// Automatic and Manual signing (`provisioningProfiles`), `export`/`upload`, and TestFlight
+/// internal-testing-only (`testFlightInternalTestingOnly`).
 pub(crate) fn render_ios_export_options_plist(
     method: IosExportMethod,
     upload: bool,
     team_id: Option<&str>,
     bundle_id: Option<&str>,
     provisioning_profile_specifier: Option<&str>,
+    testflight_internal_only: bool,
 ) -> String {
     let destination = if upload { "upload" } else { "export" };
     let manual = provisioning_profile_specifier.is_some();
@@ -193,6 +195,9 @@ pub(crate) fn render_ios_export_options_plist(
              \x20 <key>uploadSymbols</key>\n\
              \x20 <true/>\n",
         );
+        if testflight_internal_only {
+            out.push_str("  <key>testFlightInternalTestingOnly</key>\n  <true/>\n");
+        }
     }
     out.push_str("</dict>\n</plist>\n");
     out
@@ -407,6 +412,8 @@ pub(crate) struct IosArchiveExportSpec<'a> {
     pub run_export: bool,
     /// When `true` (and `run_export` is `true`), sets `destination = upload` in ExportOptions.plist.
     pub upload: bool,
+    /// When `true` on `AppStoreConnect` exports, emits `testFlightInternalTestingOnly = true`.
+    pub testflight_internal_only: bool,
     /// Directory name under `out_dir` where `.ipa` is exported when `upload == false`.
     pub export_dir_name: &'a str,
 }
@@ -497,6 +504,7 @@ pub(crate) fn execute_ios_archive_and_export(
             Some(&spec.signing.team_id),
             Some(spec.bundle_id),
             spec.signing.provisioning_profile_specifier.as_deref(),
+            spec.testflight_internal_only,
         );
         fs::write(&export_plist, plist_xml)
             .map_err(|e| format!("failed to write '{}': {e}", export_plist.display()))?;
@@ -612,8 +620,9 @@ pub(crate) fn format_ios_package_plan(
         let export_dir = out_dir.join("ipa-export");
         let ipa = ios_ipa_path(out_dir, &stem, &info.package_version);
         let style = if sig.provisioning_profile_specifier.is_some() { "manual" } else { "automatic" };
+        let internal = if manifest.resolved_testflight_internal_only() { ", internal_only=true" } else { "" };
         out.push_str(&format!(
-            "  signing   team={}, method={}, style={style}\n  archive   {}\n  ipa       {}\n  cmd       {}\n  cmd       {}\n",
+            "  signing   team={}, method={}, style={style}{internal}\n  archive   {}\n  ipa       {}\n  cmd       {}\n  cmd       {}\n",
             sig.team_id,
             sig.export_method.as_str(),
             archive.display(),

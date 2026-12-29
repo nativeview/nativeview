@@ -528,6 +528,7 @@ fn explicit_metadata_features_prune_host_modules_and_render_dry_run_plan() {
                 wire: None,
                 link: None,
                 size_opt: false,
+                internal_only: false,
             },
             ..Default::default()
         },

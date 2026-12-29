@@ -9,7 +9,7 @@ use crate::manifest::{
     sanitize_android_package_id, AndroidShell, AndroidUpdaterDistribution, ManifestAppInfo,
     ManifestError, NvManifest, ANDROID_DEFAULT_THEME, ANDROID_META_BACKGROUND,
     ANDROID_META_DARK_BACKGROUND, ANDROID_META_HOLD, ANDROID_META_IMAGE_WIDTH,
-    ANDROID_SPLASH_THEME,
+    ANDROID_META_PRIVACY_SCREEN, ANDROID_SPLASH_THEME,
 };
 
 const REQUEST_INSTALL_PACKAGES_PERMISSION: &str = "android.permission.REQUEST_INSTALL_PACKAGES";
@@ -190,6 +190,13 @@ pub(super) fn emit_android_manifest_xml(
              \x20           android:value=\"{}\" />\n",
             nativeview_abi::keyboard::ANDROID_META_KEYBOARD_MODE,
             manifest.app.keyboard_mode.name(),
+        ));
+    }
+    if manifest.app.privacy_screen {
+        out.push_str(&format!(
+            "        <meta-data\n\
+             \x20           android:name=\"{ANDROID_META_PRIVACY_SCREEN}\"\n\
+             \x20           android:value=\"true\" />\n"
         ));
     }
     let soft_input_mode = manifest.app.keyboard_mode.android_soft_input_mode_attr();

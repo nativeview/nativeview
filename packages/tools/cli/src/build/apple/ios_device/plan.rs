@@ -337,9 +337,16 @@ pub(crate) fn format_ios_device_plan(
         ));
         if let Some(method) = effective_export_method {
             let export_plist = plan.out_dir.join("ExportOptions.plist");
+            let internal_tag = if method == IosExportMethod::AppStoreConnect
+                && manifest.resolved_testflight_internal_only()
+            {
+                ", testFlightInternalTestingOnly=true"
+            } else {
+                ""
+            };
             if effective_upload {
                 out.push_str(&format!(
-                    "\n[5/{total_steps}] xcodebuild -exportArchive (upload -> App Store Connect)\n  plist     {} (method={}, destination=upload)\n  cmd  xcodebuild -exportArchive -archivePath {} -exportOptionsPlist {} -allowProvisioningUpdates{asc_flags}\n",
+                    "\n[5/{total_steps}] xcodebuild -exportArchive (upload -> App Store Connect)\n  plist     {} (method={}, destination=upload{internal_tag})\n  cmd  xcodebuild -exportArchive -archivePath {} -exportOptionsPlist {} -allowProvisioningUpdates{asc_flags}\n",
                     export_plist.display(),
                     method.as_str(),
                     archive_path.display(),
@@ -348,7 +355,7 @@ pub(crate) fn format_ios_device_plan(
             } else {
                 let export_dir = plan.out_dir.join("export");
                 out.push_str(&format!(
-                    "\n[5/{total_steps}] xcodebuild -exportArchive (method={})\n  plist     {} (method={}, destination=export)\n  cmd  xcodebuild -exportArchive -archivePath {} -exportOptionsPlist {} -exportPath {} -allowProvisioningUpdates{asc_flags}\n  export    {}\n",
+                    "\n[5/{total_steps}] xcodebuild -exportArchive (method={})\n  plist     {} (method={}, destination=export{internal_tag})\n  cmd  xcodebuild -exportArchive -archivePath {} -exportOptionsPlist {} -exportPath {} -allowProvisioningUpdates{asc_flags}\n  export    {}\n",
                     method.as_str(),
                     export_plist.display(),
                     method.as_str(),

@@ -365,6 +365,7 @@ pub(crate) fn build_ios_companion(
         signing: &ios_signing,
         run_export: true,
         upload: false,
+        testflight_internal_only: manifest.resolved_testflight_internal_only(),
         export_dir_name: "ipa-export",
     })?;
     let exported_ipa = exported.ipa_path.ok_or_else(|| {
