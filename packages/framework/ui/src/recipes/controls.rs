@@ -467,7 +467,7 @@ recipe! {
             description: "min-w-0 break-words text-sm font-normal text-start text-muted-foreground",
             content: "flex flex-col gap-3 min-w-0",
             footer: "flex flex-row items-center justify-end gap-2 min-w-0 pt-2",
-            close: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-center rounded-md bg-surface border border-border text-foreground text-base font-medium cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            close: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-center rounded-concentric-[6px] bg-surface border border-border text-foreground text-base font-medium cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
         },
         variants: {
             compact: bool {
@@ -489,7 +489,7 @@ recipe! {
         base: {
             root: "flex flex-col gap-2 w-full",
             list: "flex flex-row flex-wrap w-full min-w-0 gap-1 p-1 rounded-lg bg-subtle border border-border",
-            trigger: "flex flex-row items-center justify-center min-w-0 min-h-8 px-3 py-2 rounded-md border border-transparent bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            trigger: "flex flex-row items-center justify-center min-w-0 min-h-8 px-3 py-2 rounded-concentric border border-transparent bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             trigger_label: "shrink min-w-0 text-sm font-medium text-center text-muted-foreground",
             panel: "flex flex-col w-full min-w-0 p-3 gap-2 rounded-md bg-surface text-surface-foreground border border-border",
         },

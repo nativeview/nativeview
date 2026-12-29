@@ -7,6 +7,8 @@ use nativeview_interop::ThemeContext;
 #[cfg(feature = "charts")]
 use nativeview_store::Rgba;
 use nativeview_interop::traits::{TextScale, UiDensity};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::BlendMode;
 
 use super::lch::{with_alpha, Oklch};
 use super::platform_look::{ChromeMaterial, NeutralTint, PlatformLook};
@@ -514,5 +516,43 @@ impl Theme {
             border: self.border.strong,
             text: self.text.secondary,
         }
+    }
+
+    /// Resolves the foreground color for chromatic muted secondary labels rendered over tinted,
+    /// glass, or photo surfaces (falling back to opaque [`Text::secondary`] under forced colors
+    /// or high-contrast polarities).
+    #[inline]
+    #[must_use]
+    pub const fn chromatic_muted_text_color(&self, forced_colors: bool) -> ColorRgba {
+        if forced_colors || self.is_high_contrast() {
+            self.text.secondary
+        } else if self.is_dark() {
+            with_alpha(self.text.primary, 0xA6)
+        } else {
+            with_alpha(self.text.secondary, 0xD8)
+        }
+    }
+
+    /// Resolves the blend mode for chromatic muted secondary labels (`BlendMode::PlusLighter` on
+    /// standard polarities so muted labels absorb underlying surface tint without muddy grey
+    /// opacity wash, falling back to `BlendMode::Normal` under forced colors or high contrast).
+    #[inline]
+    #[must_use]
+    pub const fn chromatic_muted_text_blend(&self, forced_colors: bool) -> BlendMode {
+        if forced_colors || self.is_high_contrast() {
+            BlendMode::Normal
+        } else {
+            BlendMode::PlusLighter
+        }
+    }
+
+    /// Builds a [`TypedStyle`] configuring `plus-lighter` chromatic muted secondary text with
+    /// automatic forced-colors / high-contrast opaque fallback.
+    #[inline]
+    #[must_use]
+    pub fn chromatic_muted_text_style(&self, forced_colors: bool) -> TypedStyle {
+        TypedStyle::new()
+            .color(self.chromatic_muted_text_color(forced_colors))
+            .mix_blend_mode(self.chromatic_muted_text_blend(forced_colors))
     }
 }

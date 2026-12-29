@@ -12,7 +12,7 @@ use nativeview_view::{
     WhenModifier, component, table_fn,
 };
 
-use super::resolve_tabs_slots;
+use crate::components::layout::tabs::resolve_tabs_slots;
 use crate::components::actions::{PressActivationKeys, Pressable};
 use crate::focus::Orientation;
 use crate::parts::TabsContext;

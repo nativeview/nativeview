@@ -27,7 +27,7 @@ use crate::focus::{
 use crate::parts::ModalCloseLatch;
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn init_sheet_state(
+pub fn init_sheet_state(
     open_copy: CopyProp<bool>,
     edge_copy: CopyProp<SheetEdge>,
     dir_copy: CopyProp<Option<LayoutDirection>>,
@@ -76,7 +76,7 @@ pub(super) fn init_sheet_state(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn watch_sheet_bounds_sync(
+pub fn watch_sheet_bounds_sync(
     edge_copy: CopyProp<SheetEdge>,
     dir_copy: CopyProp<Option<LayoutDirection>>,
     width_copy: CopyProp<f32>,
@@ -128,7 +128,7 @@ pub(super) fn watch_sheet_bounds_sync(
     });
 }
 
-pub(super) fn use_sheet_focus_trap(
+pub fn use_sheet_focus_trap(
     on_focus_change: Option<Callback<Option<String>>>,
 ) -> (
     LocalSignal<FocusTrap>,
@@ -143,7 +143,7 @@ pub(super) fn use_sheet_focus_trap(
     (LocalSignal::new(FocusTrap::default()), cleanup, focus_scope)
 }
 
-pub(super) fn register_sheet_panel_cleanup(
+pub fn register_sheet_panel_cleanup(
     trap: LocalSignal<FocusTrap>,
     cleanup: Rc<RefCell<TrapCleanupState>>,
     focus_scope: Option<LocalSignal<crate::focus::FocusScope>>,
@@ -151,7 +151,7 @@ pub(super) fn register_sheet_panel_cleanup(
     register_trap_cleanup(trap, cleanup, focus_scope);
 }
 
-pub(super) fn sync_focus_on_open_in_store(
+pub fn sync_focus_on_open_in_store(
     store: &nativeview_store::NodeStore,
     root: nativeview_store::NodeId,
     trap: LocalSignal<FocusTrap>,
@@ -184,7 +184,7 @@ pub(super) fn sync_focus_on_open_in_store(
     }
 }
 
-pub(super) fn sync_previous_focus_target(
+pub fn sync_previous_focus_target(
     trap: LocalSignal<FocusTrap>,
     cleanup: &Rc<RefCell<TrapCleanupState>>,
     prev_focus_copy: CopyProp<Option<Cow<'static, str>>>,
@@ -206,7 +206,7 @@ pub(super) fn sync_previous_focus_target(
     }
 }
 
-pub(super) fn sync_focus_on_close_in_store(
+pub fn sync_focus_on_close_in_store(
     store: &nativeview_store::NodeStore,
     trap: LocalSignal<FocusTrap>,
     cleanup: &Rc<RefCell<TrapCleanupState>>,
@@ -234,7 +234,7 @@ pub(super) fn sync_focus_on_close_in_store(
     }
 }
 
-pub(super) fn handle_sheet_tab_key(
+pub fn handle_sheet_tab_key(
     store: &nativeview_store::NodeStore,
     root: nativeview_store::NodeId,
     current_focused: Option<nativeview_store::NodeId>,
@@ -257,7 +257,7 @@ pub(super) fn handle_sheet_tab_key(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_sheet_outcome_handlers(
+pub fn build_sheet_outcome_handlers(
     open_copy: CopyProp<bool>,
     prev_focus_copy: CopyProp<Option<Cow<'static, str>>>,
     dock: Option<SheetDockHandle>,

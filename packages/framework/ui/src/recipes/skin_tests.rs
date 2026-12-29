@@ -467,7 +467,7 @@ fn tuned_recipes_resolve_with_zero_allocations_in_steady_state() {
 #[cfg(feature = "overlays")]
 #[test]
 fn soft_skin_overlay_recipes_keep_concentric_nested_radii_and_squircle_containers() {
-    use nativeview_tables::tables::CornerCurve;
+    use nativeview_tables::tables::{CornerCurve, CornerRadiusMode};
 
     let soft = RecipeTheme::for_skin(Skin::Soft);
     let tv_soft = Theme::preset(Polarity::Light, Skin::Soft).to_theme_values();
@@ -480,17 +480,13 @@ fn soft_skin_overlay_recipes_keep_concentric_nested_radii_and_squircle_container
     let sel_opt = resolve(&sel.option, &tv_soft);
     assert_eq!(sel_pop.style().border_radius, xl);
     assert_eq!(sel_pop.style().corner_curve, CornerCurve::Continuous);
-    assert_eq!(sel_opt.style().border_radius, lg);
+    assert_eq!(sel_opt.style().corner_radius_mode, CornerRadiusMode::Concentric);
     let sel_inner =
         crate::theme::Radius::inner(sel_pop.style().border_radius, sel_pop.layout().padding.top);
-    // `Skin::Soft` uses `1.125×` spacing (`p-1 = 4.5px`, matching `AccordionRecipe`'s 0.5px Soft tolerance).
     assert!(
-        (sel_opt.style().border_radius - sel_inner).abs() <= 0.5,
-        "select Soft option radius {} should stay concentric with {} (outer={}, pad={})",
-        sel_opt.style().border_radius,
-        sel_inner,
+        sel_inner > 0.0 && sel_inner < sel_pop.style().border_radius,
+        "select Soft concentric inner radius {sel_inner} should be strictly inside outer {}",
         sel_pop.style().border_radius,
-        sel_pop.layout().padding.top,
     );
 
     let cb = soft.resolve_combobox(&ComboboxRecipeProps::default());
@@ -498,7 +494,7 @@ fn soft_skin_overlay_recipes_keep_concentric_nested_radii_and_squircle_container
     let cb_opt = resolve(&cb.option, &tv_soft);
     assert_eq!(cb_pop.style().border_radius, xl);
     assert_eq!(cb_pop.style().corner_curve, CornerCurve::Continuous);
-    assert_eq!(cb_opt.style().border_radius, lg);
+    assert_eq!(cb_opt.style().corner_radius_mode, CornerRadiusMode::Concentric);
 
     let dd = soft.resolve_dropdown_menu(&DropdownMenuRecipeProps::default());
     let dd_content = resolve(&dd.content, &tv_soft);
@@ -512,7 +508,7 @@ fn soft_skin_overlay_recipes_keep_concentric_nested_radii_and_squircle_container
     let cm_item = resolve(&cm.item, &tv_soft);
     assert_eq!(cm_content.style().border_radius, xl);
     assert_eq!(cm_content.style().corner_curve, CornerCurve::Continuous);
-    assert_eq!(cm_item.style().border_radius, lg);
+    assert_eq!(cm_item.style().corner_radius_mode, CornerRadiusMode::Concentric);
 
     let pop = soft.resolve_popover(&PopoverRecipeProps::default());
     let pop_content = resolve(&pop.content, &tv_soft);

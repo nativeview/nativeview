@@ -528,30 +528,7 @@ pub fn html_form_control_name_mod(_name: OptTextProp) -> ModifierList {
     ModifierList::new()
 }
 
-/// Builds reactive HTML5 `data-*` attribute modifiers.
-#[cfg(feature = "web-html")]
-pub fn html_data_attrs_mod(pairs: impl Fn() -> Vec<(String, String)> + 'static) -> ModifierList {
-    ModifierList::new().with(table_effect(
-        Prop::Derived(Box::new(pairs)),
-        |tx, node, pairs: &Vec<(String, String)>| {
-            if pairs.is_empty() {
-                if tx.store().has::<HtmlDataAttrs>(node) {
-                    tx.detach::<HtmlDataAttrs>(node);
-                }
-            } else {
-                let list = DataAttrList::from_pairs(pairs.clone());
-                tx.edit::<HtmlDataAttrs>(node).entries(Some(&list));
-            }
-        },
-    ))
-}
-
-/// No-op `data-*` attribute modifier when `web-html` is disabled.
-#[cfg(not(feature = "web-html"))]
-#[inline]
-pub fn html_data_attrs_mod(_pairs: impl Fn() -> Vec<(String, String)> + 'static) -> ModifierList {
-    ModifierList::new()
-}
+pub use nativeview_primitives::html_data_attrs_mod;
 
 /// `[popover]` overlay modifier: the popover mode derives from `overlay`'s flags
 /// ([`OverlaySpec::html_popover_mode`]), never from a separate prop.

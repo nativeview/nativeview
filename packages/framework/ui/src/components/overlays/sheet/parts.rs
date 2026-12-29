@@ -8,8 +8,11 @@ use crate::parts::Rgba;
 use nativeview_abi::{ColorRgba, EdgeInsets};
 use nativeview_interop::traits::{ContainerSize, HostToolkit, use_trait};
 use nativeview_primitives::sheet::{
-    DragHandoff, PresenterEffectConfig, SheetDetent, SheetEdge, SheetLifecycleState,
-    SheetPresenterContext, SheetSnapOutcome, SheetState,
+    DragHandoff, PresenterEffectConfig, ResolvedSheetMorph, SheetDetent, SheetEdge,
+    SheetLifecycleState, SheetPresenterContext, SheetSnapOutcome, SheetState,
+};
+pub use nativeview_primitives::sheet::{
+    resolve_sheet_detents as resolve_detents, safe_edges_for_side, scrub_sheet_scrim as scrub_scrim,
 };
 use nativeview_reactive::{Callback, CopyProp, LocalSignal, Memo, StoredValue, untrack};
 use nativeview_style::TypedStyle;
@@ -20,7 +23,7 @@ use nativeview_view::{
     use_display_corner_radii, use_window_safe_area_insets,
 };
 
-use super::dock::morph::{ResolvedSheetMorph, apply_morph_style};
+use super::dock::morph::apply_morph_style;
 use super::floating::{
     apply_floating_sheet_style, effective_display_corners, effective_sheet_extent_px,
     floating_available_extent_px, keyboard_lift_for_sheet, resolve_floating_geometry,
@@ -34,7 +37,7 @@ use crate::parts::{OverlaySpec, html_dialog_mod};
 use crate::theme::{Layer, use_theme};
 
 #[inline]
-pub(super) fn resolve_layout_dir(override_dir: Option<LayoutDirection>) -> LayoutDirection {
+pub fn resolve_layout_dir(override_dir: Option<LayoutDirection>) -> LayoutDirection {
     if use_is_rtl(override_dir) {
         LayoutDirection::Rtl
     } else {
@@ -43,7 +46,7 @@ pub(super) fn resolve_layout_dir(override_dir: Option<LayoutDirection>) -> Layou
 }
 
 #[inline]
-pub(super) fn live_viewport_extent(edge: SheetEdge, override_px: Option<f32>) -> f32 {
+pub fn live_viewport_extent(edge: SheetEdge, override_px: Option<f32>) -> f32 {
     if let Some(v) = override_px
         && v.is_finite()
         && v > 1.0
@@ -63,49 +66,8 @@ pub(super) fn live_viewport_extent(edge: SheetEdge, override_px: Option<f32>) ->
     }
 }
 
-#[inline]
-pub(super) fn safe_edges_for_side(mask: SafeAreaEdges, side: Side) -> SafeAreaEdges {
-    match side {
-        Side::Left => mask.without(SafeAreaEdges::RIGHT),
-        Side::Right => mask.without(SafeAreaEdges::LEFT),
-        Side::Bottom => mask.without(SafeAreaEdges::TOP),
-        Side::Top => mask.without(SafeAreaEdges::BOTTOM),
-    }
-}
-
-#[inline]
-pub(super) fn resolve_detents(
-    edge: SheetEdge,
-    detents: &[SheetDetent],
-    width_px: f32,
-) -> Vec<SheetDetent> {
-    if !detents.is_empty() {
-        return detents.to_vec();
-    }
-    if edge.is_horizontal() {
-        vec![SheetDetent::Px(if width_px.is_finite() && width_px > 0.0 {
-            width_px
-        } else {
-            320.0
-        })]
-    } else {
-        vec![SheetDetent::Half]
-    }
-}
-
-#[inline]
-pub(super) fn scrub_scrim(base: ColorRgba, progress: f32, presenter_dim: Option<f32>) -> Rgba {
-    let p = progress.clamp(0.0, 1.0);
-    let max_a = match presenter_dim {
-        Some(a) if a.is_finite() => (a.clamp(0.0, 1.0) * 255.0).round() as u8,
-        _ => base.a,
-    };
-    let scaled_a = (f32::from(max_a) * p).round().clamp(0.0, 255.0) as u8;
-    Rgba::new(base.r, base.g, base.b, scaled_a)
-}
-
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_body_pan(
+pub fn build_body_pan(
     draggable_copy: CopyProp<bool>,
     dir_copy: CopyProp<Option<LayoutDirection>>,
     inner_scroll: StoredValue<f32>,
@@ -168,7 +130,7 @@ pub(super) fn build_body_pan(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_sheet_overlay_mods(
+pub fn build_sheet_overlay_mods(
     open_copy: CopyProp<bool>,
     modal_copy: CopyProp<bool>,
     dismissible_copy: CopyProp<bool>,
@@ -288,7 +250,7 @@ pub(super) fn build_sheet_overlay_mods(
 /// cleanly without duplicate corners/height; Layer 1 applies concentric/edge corners, floating
 /// margins, keyboard lift, Safari under-toolbar geometry, extent, and morph.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn resolve_sheet_root_style(
+pub fn resolve_sheet_root_style(
     edge: SheetEdge,
     dir: LayoutDirection,
     safe_mask: SafeAreaEdges,

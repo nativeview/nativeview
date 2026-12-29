@@ -96,8 +96,8 @@ pub use inputs::pin_input;
 #[cfg(feature = "text-input")]
 pub use inputs::text as text_input;
 pub use inputs::{
-    actions, drag_drop, form_view, forms, range_slider, rotary_dial, slider, slider_state, stepper,
-    suggestions,
+    actions, drag_drop, emoji_picker, form_view, forms, input_mask, range_slider, rotary_dial,
+    slider, slider_state, stepper, suggestions,
 };
 #[cfg(feature = "button")]
 pub use inputs::{attachment_picker, radio};
@@ -191,16 +191,26 @@ pub use command_palette::CommandPalette;
 pub use command_palette::{
     COMMAND_PALETTE_PAGE_STEP, CommandItem, CommandPaletteAction, CommandPaletteState, fuzzy_score,
 };
+#[cfg(feature = "text-input")]
+pub use craft::InlineEdit;
+#[cfg(feature = "image")]
+pub use craft::{
+    CoverWashPalette, DEFAULT_NEUTRAL_DOMINANT, MediaHeader, MediaHeaderWashColors,
+    MediaWashSource, PixelFormat, PolarityWash, cover_wash_from_color,
+    extract_cover_wash_from_image, extract_cover_wash_palette, resolve_media_header_wash,
+};
 pub use craft::{
     BadgeAnchorOffset, BadgeCorner, BadgePlacement, BadgePlacementConfig, BlurEdgeSide, BlurSwap,
     BlurSwapConfig, BlurSwapSample, BlurSwapState, ButtonToInputConfig, ButtonToInputMorph,
     ButtonToInputState, CapTrimText, CivilDate, CivilWeekday, CollapseCard, CollapseCardHandle,
     CollapseCardPhase, CollapseCardState, ComposerEnterAction, ComposerEnterHint,
-    ComposerEnterMode, ControlCursorRole, CursorPolicy, CursorPolicyProvider, DateLocale,
-    ErrorLivePoliteness, ErrorMessage, ErrorPlacement, FSI, FontCapMetrics, GraphemeIter,
-    HexColorChip, HexColorInlineText, HexSegmentIter, HexTextSegment, HexTokenIter, HexTokenSpan,
-    IconShapeKind, LRI, LogoDimensions, LogoOpticalConfig, LogoOpticalItem, LogoOpticalRow,
-    MAX_PROGRESSIVE_BLUR_BANDS, MiddleTruncate, MiddleTruncateConfig, MiddleTruncateParts,
+    ComposerEnterMode, ControlCursorRole, CursorPolicy, CursorPolicyProvider,
+    DEFAULT_MARQUEE_SPEED_PX_PER_SEC, DateLocale, ErrorLivePoliteness, ErrorMessage,
+    ErrorPlacement, FSI, FontCapMetrics, GraphemeIter, HexColorChip, HexColorInlineText,
+    HexSegmentIter, HexTextSegment, HexTokenIter, HexTokenSpan, IconShapeKind, InlineEditAction,
+    InlineEditBlurBehavior, InlineEditHandle, InlineEditState, LRI, LogoDimensions,
+    LogoOpticalConfig, LogoOpticalItem, LogoOpticalRow, MAX_PROGRESSIVE_BLUR_BANDS, Marquee,
+    MarqueeController, MiddleTruncate, MiddleTruncateConfig, MiddleTruncateParts,
     MorphFrame, MorphPhase, NaturalDateKind, NaturalDateMatch, NaturalDatePreviewChip,
     OpticalIconFrame, OpticalOffset, PDI, ParsedHexColor, PasteEntry, PasteIntentController,
     PasteIntentKind, PasteInterceptOutcome, PasteUrlPreviewCard, PasteWithIntentHandle,
@@ -224,8 +234,8 @@ pub use craft::{
     provide_cursor_policy, provide_text_width_measurer, resolve_composer_enter,
     scan_hex_color_tokens, should_allow_pull, should_handle_enter, split_hex_color_segments,
     start_of_week_for, text_box_trim_for_type_style, text_box_trim_style, to_calendar_date,
-    use_collapse_card, use_cursor_policy, use_morph_input_focus, use_morph_input_inert,
-    use_paste_with_intent, use_pull_to_refresh, use_scroll_landmark, use_submit_flight_guard,
+    use_collapse_card, use_cursor_policy, use_inline_edit, use_marquee, use_morph_input_focus,
+    use_morph_input_inert, use_paste_with_intent, use_pull_to_refresh, use_scroll_landmark, use_submit_flight_guard,
     write_error_announcement, write_middle_truncated_into,
 };
 #[cfg(feature = "collections")]
@@ -380,7 +390,23 @@ pub use nativeview_primitives::slider::{
     SliderKeyStep, SliderRange, parse_slider_key, pick_range_thumb,
 };
 pub use navbar::{Navbar, Toolbar, ToolbarGroup, ToolbarVariant};
-pub use navigation::{Breadcrumb, SkipLink};
+#[cfg(feature = "text-input")]
+pub use inputs::emoji_picker::EmojiPicker;
+pub use inputs::emoji_picker::{
+    DEFAULT_EMOJI_COLUMNS, DEFAULT_MAX_RECENT_EMOJIS, EMOJI_CATALOG, EmojiCategory, EmojiEntry,
+    EmojiPickerAction, EmojiPickerHandle, EmojiPickerState, SkinTone, apply_skin_tone,
+    find_emoji_by_glyph, find_emoji_by_shortcode, find_emoji_index_by_shortcode, use_emoji_picker,
+};
+#[cfg(feature = "text-input")]
+pub use inputs::input_mask::InputMask;
+pub use inputs::input_mask::{
+    InputMaskHandle, InputMaskState, MaskEditResult, MaskPattern, MaskSelection, MaskSlotKind,
+    MaskToken, MaskValidationState, byte_to_char, char_to_byte, use_input_mask,
+};
+pub use navigation::{
+    Breadcrumb, SkipLink, StepStatus, ValidationTicket, Wizard, WizardDirection, WizardHandle,
+    WizardMode, WizardOrientation, WizardState, WizardStep, WizardValidationResult, use_wizard,
+};
 #[cfg(all(feature = "overlays", feature = "button"))]
 pub use overlays::AlertDialog;
 #[cfg(feature = "overlays")]
@@ -479,14 +505,15 @@ pub use select::Select;
 pub use select_state::{SELECT_PAGE_STEP, SelectAction, SelectState, enabled_index_of};
 #[cfg(feature = "overlays")]
 pub use sheet::{
-    DragHandoff, HeroTransitionMode, PresenterEffectConfig, PresenterTransform, Sheet,
-    SheetCloseKind, SheetConfig, SheetCornerResolutionInput, SheetDetent, SheetDock,
-    SheetDockHandle, SheetDockMetrics, SheetDockRect, SheetEdge, SheetGeometryStyle, SheetHost,
-    SheetLifecycleState, SheetMorphFrame, SheetPresenter, SheetPresenterContext,
-    SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken, SheetVariant,
-    adjust_safe_area_for_inset, drawer_spring, floating_edge_margins,
+    DragHandoff, HeroTransitionMode, PresenterEffectConfig, PresenterTransform,
+    SHEET_SCROLLBAR_GUTTER_BASE_PX, Sheet, SheetCloseKind, SheetConfig,
+    SheetCornerResolutionInput, SheetDetent, SheetDock, SheetDockHandle, SheetDockMetrics,
+    SheetDockRect, SheetEdge, SheetGeometryStyle, SheetHost, SheetLifecycleState, SheetMorphFrame,
+    SheetPresenter, SheetPresenterContext, SheetPresenterState, SheetSnapOutcome, SheetState,
+    SheetToken, SheetVariant, adjust_safe_area_for_inset, drawer_spring, floating_edge_margins,
     host_supports_native_docked_sheet, resolve_sheet_corners,
-    resolve_strict_concentric_sheet_corners, use_sheet_dock, use_sheet_presenter,
+    resolve_strict_concentric_sheet_corners, sheet_scrollbar_gutter_px, use_sheet_dock,
+    use_sheet_presenter,
 };
 #[cfg(feature = "button")]
 pub use sidebar::{
@@ -528,9 +555,12 @@ pub use theme_studio::ThemeStudio;
 pub use time_picker::TimePicker;
 #[cfg(feature = "overlays")]
 pub use toast::{
+    CORNER_SWIPE_DISMISS_PX, CORNER_SWIPE_REVERSAL_VELOCITY_PX_S,
+    CORNER_SWIPE_RUBBER_BAND_DIM_PX, CORNER_SWIPE_VELOCITY_PX_S, CornerToastSwipePhysics,
     DEFAULT_UNDO_TOAST_DURATION_MS, ToastAction, ToastController, ToastItem, ToastLive, ToastMeta,
     ToastOptions, ToastPresentation, ToastProvider, ToastQueue, ToastSurface, ToastVariant,
-    ToastViewport, UndoToastBridge, UndoToastConfig, UndoToastHandle, UndoToastState, use_toast,
+    ToastViewport, UndoToastBridge, UndoToastConfig, UndoToastHandle, UndoToastState,
+    corner_toast_rubber_band_offset, should_dismiss_corner_swipe, use_toast,
 };
 pub use tooltip::{TooltipTrigger, TooltipTriggerContext, use_tooltip_trigger};
 #[cfg(feature = "virtual-list")]

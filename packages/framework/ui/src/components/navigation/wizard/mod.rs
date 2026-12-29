@@ -1,0 +1,322 @@
+//! Accessible styled multi-step [`Wizard`] composed directly over [`nativeview_primitives::wizard`]:
+//! horizontal/vertical progress stepper with non-color cues (`✓` / number / `!` / `–` +
+//! `aria-current="step"`), responsive compact header on `SizeClass::Compact`, direction-aware step
+//! transition honoring RTL and `ReducedMotion`, validation error banner, and Back/Skip/Next/Submit
+//! footer bar.
+
+#[doc(hidden)]
+pub mod stepper;
+
+pub use nativeview_primitives::wizard::{
+    StepStatus, ValidationTicket, WizardDirection, WizardHandle, WizardMode, WizardState,
+    WizardStep, WizardValidationResult, use_wizard,
+};
+
+use std::borrow::Cow;
+
+use nativeview_abi::{FlexDirection, InteractionEvent};
+use nativeview_interop::traits::{ReducedMotion, use_trait};
+use nativeview_primitives::is_ime_composition_event;
+use nativeview_reactive::{Callback, Memo, create_effect, untrack};
+use nativeview_style::{StyleSpec, TypedStyle, tw};
+use nativeview_tables::LayoutDirection;
+use nativeview_tables::tables::{AriaLive, AriaRole};
+use nativeview_view::{
+    AnyView, AriaProps, KeyedRemount, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
+    TextProp, View, component,
+};
+
+use crate::components::layout::Separator;
+use crate::parts::{InteractionProps, use_instance_id};
+
+/// Stepper layout orientation for [`Wizard`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WizardOrientation {
+    /// Horizontal stepper header above the active step panel (default).
+    #[default]
+    Horizontal,
+    /// Vertical stepper rail beside the active step panel.
+    Vertical,
+}
+
+/// Accessible multi-step [`Wizard`] with horizontal/vertical progress stepper, non-color status
+/// indicators (`✓` / number / `!` / `–`), `aria-current="step"`, responsive compact header,
+/// direction-aware step transition honoring RTL and `ReducedMotion`, validation error alert, and
+/// Back/Skip/Next/Submit footer bar.
+#[component]
+#[allow(clippy::too_many_arguments)]
+pub fn Wizard(
+    /// Step descriptors defining the wizard sequence.
+    steps: Prop<Vec<WizardStep>>,
+    /// Linear (default) or NonLinear jump policy.
+    #[prop(default)]
+    mode: WizardMode,
+    /// Stepper orientation (`Horizontal` or `Vertical`).
+    #[prop(default)]
+    orientation: Prop<WizardOrientation>,
+    /// Optional external [`WizardHandle`] for imperative/async control.
+    #[prop(optional)]
+    handle: Option<WizardHandle>,
+    #[prop(default)] direction: OptProp<LayoutDirection>,
+    #[prop(default = "Back")] back_label: TextProp,
+    #[prop(default = "Next")] next_label: TextProp,
+    #[prop(default = "Finish")] submit_label: TextProp,
+    #[prop(default = "Skip")] skip_label: TextProp,
+    #[prop(default = "Checking...")] validating_label: TextProp,
+    /// Optional synchronous validation guard invoked before advancing (`(step_index, step_id)`).
+    #[prop(optional, strip_option, into)]
+    on_validate: Option<Callback<(usize, String), WizardValidationResult>>,
+    /// Fired whenever the active step changes (`(new_index, direction)`).
+    #[prop(optional, strip_option, into)]
+    on_step_change: Option<Callback<(usize, WizardDirection)>>,
+    /// Fired when the final step passes validation and completes the wizard.
+    #[prop(optional, strip_option, into)]
+    on_complete: Option<Callback<()>>,
+    /// Renders the body content for `(step_index, step)`.
+    #[prop(into)]
+    render_step: Callback<(usize, WizardStep), AnyView>,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default = "Multi-step wizard")] accessibility_label: TextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+) -> impl View {
+    let steps_copy = steps.into_copy();
+    let orient_copy = orientation.into_copy();
+    let dir_copy = direction.into_copy();
+    let back_copy = back_label.into_copy();
+    let next_copy = next_label.into_copy();
+    let submit_copy = submit_label.into_copy();
+    let skip_copy = skip_label.into_copy();
+    let validating_copy = validating_label.into_copy();
+    let a11y_copy = accessibility_label.into_copy();
+    let class_copy = class.into_copy();
+    let nv_style_copy = nv_style.into_copy();
+
+    let wizard = handle.unwrap_or_else(|| {
+        let initial = untrack(|| steps_copy.get());
+        use_wizard(initial, mode)
+    });
+
+    let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
+    let base_id = use_instance_id("nv-wizard", tid_init.as_deref());
+
+    // Notify caller whenever step index or completion transitions.
+    let last_step_seen = Memo::new(move || wizard.current_index());
+    create_effect(move || {
+        let idx = last_step_seen.get();
+        let dir = untrack(|| wizard.direction());
+        if let Some(cb) = on_step_change {
+            let _ = cb.try_call((idx, dir));
+        }
+    });
+
+    let compact_header = stepper::build_compact_header(wizard, &base_id);
+    let stepper_nav = stepper::build_stepper_nav(wizard, &base_id, orient_copy, dir_copy);
+
+    // Direction-aware active step content panel honoring RTL and ReducedMotion
+    let panel_tid = format!("{base_id}-panel");
+    let step_panel = Node::new()
+        .test_id(panel_tid)
+        .data_slot("wizard-panel")
+        .with(crate::parts::html_data_attrs_mod(move || {
+            vec![(
+                String::from("direction"),
+                wizard.direction().as_str().to_owned(),
+            )]
+        }))
+        .style(move || {
+            let reduced = use_trait::<ReducedMotion>();
+            let mut st = TypedStyle::col().flex_1().min_width_px(0.0);
+            if !reduced {
+                st = st.transition_transform().transition_opacity();
+            }
+            st
+        })
+        .child(KeyedRemount::new(
+            move || wizard.current_index(),
+            move |&cur_idx| {
+                let cur_step = untrack(|| wizard.with(|s| s.steps().get(cur_idx).cloned()))
+                    .flatten()
+                    .unwrap_or_else(|| WizardStep::new("", ""));
+                render_step
+                    .try_call((cur_idx, cur_step))
+                    .unwrap_or_else(AnyView::empty)
+            },
+        ));
+
+    // Validation error banner
+    let err_tid = format!("{base_id}-error");
+    let error_banner = Show::new(
+        move || wizard.with(|s| s.error().is_some()).unwrap_or(false),
+        move || {
+            let tid = err_tid.clone();
+            Node::new()
+                .test_id(tid)
+                .data_slot("wizard-error")
+                .aria(
+                    AriaProps::new()
+                        .role(AriaRole::Alert)
+                        .live(AriaLive::Assertive),
+                )
+                .class(tw!("px-3 py-2 rounded-md border border-destructive-text bg-destructive-subtle text-sm font-medium text-destructive-text"))
+                .child(Text(move || {
+                    wizard
+                        .with(|s| s.error().map(ToOwned::to_owned))
+                        .flatten()
+                        .unwrap_or_default()
+                }))
+        },
+    );
+
+    // Footer bar (Back / Skip / Next or Submit)
+    let can_back = Memo::new(move || wizard.with(WizardState::can_go_back).unwrap_or(false));
+    let can_skip = Memo::new(move || {
+        wizard
+            .with(|s| !s.is_validating() && s.current_step().is_some_and(|st| st.optional && !st.disabled))
+            .unwrap_or(false)
+    });
+    let is_last = Memo::new(move || wizard.with(WizardState::is_last).unwrap_or(false));
+    let is_validating = Memo::new(move || wizard.is_validating());
+
+    let back_btn = Node::new()
+        .test_id(format!("{base_id}-back"))
+        .data_slot("wizard-back")
+        .aria(AriaProps::new().role(AriaRole::Button))
+        .with(
+            InteractionProps::new()
+                .disabled(move || !can_back.get())
+                .focusable(move || can_back.get())
+                .tab_index(move || Some(if can_back.get() { 0i16 } else { -1i16 })),
+        )
+        .class(tw!("min-h-9 px-4 py-2 flex flex-row items-center justify-center rounded-md border border-border bg-surface text-sm font-semibold text-foreground cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 disabled:cursor-not-allowed"))
+        .on_press(move |_| {
+            let _ = wizard.back();
+        })
+        .on_key(InteractionEvent::KeyDown, move |cx| {
+            let ev = cx.event();
+            if !is_ime_composition_event(ev) && matches!(ev.key(), "Enter" | " ") {
+                cx.stop_propagation();
+                let _ = wizard.back();
+            }
+        })
+        .child(Text(move || back_copy.get()));
+
+    let skip_tid = format!("{base_id}-skip");
+    let skip_btn = Show::new(
+        move || can_skip.get(),
+        move || {
+            let tid = skip_tid.clone();
+            Node::new()
+                .test_id(tid)
+                .data_slot("wizard-skip")
+                .aria(AriaProps::new().role(AriaRole::Button))
+                .with(InteractionProps::new().focusable(true).tab_index(0i16))
+                .class(tw!("min-h-9 px-3 py-2 flex flex-row items-center justify-center rounded-md border border-transparent bg-transparent text-sm font-medium text-muted-foreground cursor-pointer hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"))
+                .on_press(move |_| {
+                    let was_last = untrack(|| is_last.get());
+                    if wizard.skip_current() && was_last
+                        && let Some(cb) = on_complete
+                    {
+                        let _ = cb.try_call(());
+                    }
+                })
+                .child(Text(move || skip_copy.get()))
+        },
+    );
+
+    let trigger_next = Callback::new(move |()| {
+        let was_last = untrack(|| is_last.get());
+        let outcome = wizard.advance_with(|step, idx| {
+            if let Some(cb) = on_validate {
+                cb.try_call((idx, step.id.clone()))
+                    .unwrap_or(WizardValidationResult::Valid)
+            } else {
+                WizardValidationResult::Valid
+            }
+        });
+        if outcome.is_ok() && was_last && let Some(cb) = on_complete {
+            let _ = cb.try_call(());
+        }
+    });
+
+    let next_btn = Node::new()
+        .test_id(format!("{base_id}-next"))
+        .data_slot("wizard-next")
+        .aria(AriaProps::new().role(AriaRole::Button))
+        .with(
+            InteractionProps::new()
+                .disabled(move || is_validating.get())
+                .focusable(move || !is_validating.get())
+                .tab_index(move || Some(if is_validating.get() { -1i16 } else { 0i16 })),
+        )
+        .class(tw!("min-h-9 px-4 py-2 flex flex-row items-center justify-center rounded-md border border-primary bg-primary text-sm font-semibold text-primary-foreground cursor-pointer hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed"))
+        .on_press(move |_| {
+            let _ = trigger_next.try_call(());
+        })
+        .on_key(InteractionEvent::KeyDown, move |cx| {
+            let ev = cx.event();
+            if !is_ime_composition_event(ev) && matches!(ev.key(), "Enter" | " ") {
+                cx.stop_propagation();
+                let _ = trigger_next.try_call(());
+            }
+        })
+        .child(Text(move || {
+            if is_validating.get() {
+                validating_copy.get()
+            } else if is_last.get() {
+                submit_copy.get()
+            } else {
+                next_copy.get()
+            }
+        }));
+
+    let footer = Node::new()
+        .test_id(format!("{base_id}-footer"))
+        .data_slot("wizard-footer")
+        .class(tw!("flex flex-row items-center justify-between gap-2 pt-2"))
+        .child(back_btn)
+        .child(
+            Node::new()
+                .class(tw!("flex flex-row items-center gap-2"))
+                .child(skip_btn)
+                .child(next_btn),
+        );
+
+    let body_section = Node::new()
+        .class(tw!("flex flex-col flex-1 min-w-0 gap-3"))
+        .child(step_panel)
+        .child(error_banner)
+        .child(Separator::builder().build())
+        .child(footer);
+
+    Node::new()
+        .test_id(base_id)
+        .data_slot("wizard")
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Region)
+                .label(OptTextProp::Derived(Box::new(move || Some(a11y_copy.get())))),
+        )
+        .class(move || {
+            tw!("flex w-full min-w-0 p-4 gap-4 rounded-lg bg-surface text-foreground border hc:border-2 border-border")
+                .merge(class_copy.get())
+        })
+        .style(move || {
+            let vertical =
+                orient_copy.get() == WizardOrientation::Vertical && !stepper::is_compact_size();
+            let mut st = TypedStyle::new().flex_direction(if vertical {
+                FlexDirection::Row
+            } else {
+                FlexDirection::Column
+            });
+            if let Some(d) = dir_copy.get() {
+                st = st.direction(d);
+            }
+            st.merge_opt(nv_style_copy.get().as_ref())
+        })
+        .with(with)
+        .child(compact_header)
+        .child(stepper_nav)
+        .child(body_section)
+}

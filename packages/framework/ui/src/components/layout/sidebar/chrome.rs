@@ -63,6 +63,60 @@ pub fn use_exit_visibility_latch(
     shown
 }
 
+fn render_sidebar_edge(
+    is_header: bool,
+    test_id: OptTextProp,
+    class: Prop<StyleSpec>,
+    nv_style: OptProp<TypedStyle>,
+    with: ModifierList,
+    children: AnyView,
+) -> AnyView {
+    let ctx = use_sidebar();
+    let cfg = use_sidebar_visual_config();
+    let class_copy = class.into_copy();
+    let slot_override = if is_header {
+        cfg.slots.header
+    } else {
+        cfg.slots.footer
+    };
+    let cls = move || {
+        let is_rail = ctx.as_ref().is_some_and(SidebarContext::is_rail);
+        let resolved = resolve_sidebar_slots(&SidebarRecipeProps {
+            indicator: cfg.indicator_style,
+            rail: is_rail,
+            active: false,
+            disabled: false,
+        });
+        let base = if is_header {
+            resolved.header
+        } else {
+            resolved.footer
+        };
+        merge_slot_and_class(base, slot_override.clone(), class_copy.get())
+    };
+    if is_header {
+        AnyView::new(
+            prim_sidebar::Header::builder()
+                .test_id(test_id)
+                .class(cls)
+                .nv_style(nv_style)
+                .with(with)
+                .children(children)
+                .build(),
+        )
+    } else {
+        AnyView::new(
+            prim_sidebar::Footer::builder()
+                .test_id(test_id)
+                .class(cls)
+                .nv_style(nv_style)
+                .with(with)
+                .children(children)
+                .build(),
+        )
+    }
+}
+
 /// Pinned non-scrolling header region at the top of a [`crate::Sidebar`].
 #[component]
 pub fn SidebarHeader(
@@ -72,27 +126,7 @@ pub fn SidebarHeader(
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    let ctx = use_sidebar();
-    let cfg = use_sidebar_visual_config();
-    let class_copy = class.into_copy();
-    let slot_header = cfg.slots.header;
-
-    prim_sidebar::Header::builder()
-        .test_id(test_id)
-        .class(move || {
-            let is_rail = ctx.as_ref().is_some_and(SidebarContext::is_rail);
-            let resolved = resolve_sidebar_slots(&SidebarRecipeProps {
-                indicator: cfg.indicator_style,
-                rail: is_rail,
-                active: false,
-                disabled: false,
-            });
-            merge_slot_and_class(resolved.header, slot_header.clone(), class_copy.get())
-        })
-        .nv_style(nv_style)
-        .with(with)
-        .children(children)
-        .build()
+    render_sidebar_edge(true, test_id, class, nv_style, with, children)
 }
 
 /// Pinned non-scrolling footer region at the bottom of a [`crate::Sidebar`].
@@ -104,27 +138,7 @@ pub fn SidebarFooter(
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    let ctx = use_sidebar();
-    let cfg = use_sidebar_visual_config();
-    let class_copy = class.into_copy();
-    let slot_footer = cfg.slots.footer;
-
-    prim_sidebar::Footer::builder()
-        .test_id(test_id)
-        .class(move || {
-            let is_rail = ctx.as_ref().is_some_and(SidebarContext::is_rail);
-            let resolved = resolve_sidebar_slots(&SidebarRecipeProps {
-                indicator: cfg.indicator_style,
-                rail: is_rail,
-                active: false,
-                disabled: false,
-            });
-            merge_slot_and_class(resolved.footer, slot_footer.clone(), class_copy.get())
-        })
-        .nv_style(nv_style)
-        .with(with)
-        .children(children)
-        .build()
+    render_sidebar_edge(false, test_id, class, nv_style, with, children)
 }
 
 /// Main workspace content landmark adjacent to [`crate::Sidebar`].

@@ -107,7 +107,7 @@ fn document_reader_desktop_mobile_custom_render_links_and_ssr() {
         let handle = use_document_reader(blocks, outline);
         let theme = if dark { Theme::DARK } else { Theme::LIGHT };
         if custom {
-            view! {
+            AnyView::new(view! {
                 ThemeProvider(theme: theme) {
                     DocumentReader(
                         test_id: "reader-root",
@@ -122,9 +122,9 @@ fn document_reader_desktop_mobile_custom_render_links_and_ssr() {
                         on_select_block: move |id: String| picks_cb.lock().unwrap().push(id),
                     )
                 }
-            }
+            })
         } else {
-            view! {
+            AnyView::new(view! {
                 ThemeProvider(theme: theme) {
                     DocumentReader(
                         test_id: "reader-root",
@@ -133,7 +133,7 @@ fn document_reader_desktop_mobile_custom_render_links_and_ssr() {
                         on_select_block: move |id: String| picks_cb.lock().unwrap().push(id),
                     )
                 }
-            }
+            })
         }
     }
 

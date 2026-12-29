@@ -199,6 +199,24 @@ impl ScrollAreaState {
         self.is_rtl
     }
 
+    /// Computes the Dynamic-Type-scaled inline-end scrollbar gutter padding (logical px) reserved
+    /// when a thin overlay vertical scrollbar is active (`max_y() > 0.5`), preventing overlay
+    /// thumbs from occluding trailing text or controls (`0.0` when not vertically scrolling or
+    /// when native/hidden scrollbars are used).
+    #[inline]
+    #[must_use]
+    pub fn inline_end_gutter_px(&self, text_scale: f32) -> f32 {
+        if !self.mode.uses_thin_overlay() || !self.axes.allow().1 || self.max_y() <= 0.5 {
+            return 0.0;
+        }
+        let scale = if text_scale.is_finite() {
+            text_scale.clamp(1.0, 1.5)
+        } else {
+            1.0
+        };
+        (THIN_TRACK_HIT_PX * scale).round()
+    }
+
     /// Computes vertical thin overlay thumb metrics.
     pub fn vertical_thumb(&self) -> ScrollThumbMetrics {
         self.axis_thumb(true)

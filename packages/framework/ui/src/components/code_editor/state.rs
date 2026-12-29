@@ -492,9 +492,18 @@ impl CodeEditorState {
         true
     }
 
-    /// Undoes the last edit step, restoring exact caret/selection state from history.
-    pub fn undo(&mut self) -> bool {
-        if self.config.read_only || !self.buffer.undo() { return false; }
+    fn apply_history(&mut self, forward: bool) -> bool {
+        if self.config.read_only {
+            return false;
+        }
+        let applied = if forward {
+            self.buffer.redo()
+        } else {
+            self.buffer.undo()
+        };
+        if !applied {
+            return false;
+        }
         let sel = self.buffer.current_selection();
         self.anchor_byte = self.buffer.clamp_char_boundary(sel.anchor_byte);
         self.focus_byte = self.buffer.clamp_char_boundary(sel.focus_byte);
@@ -502,14 +511,16 @@ impl CodeEditorState {
         true
     }
 
+    /// Undoes the last edit step, restoring exact caret/selection state from history.
+    #[inline]
+    pub fn undo(&mut self) -> bool {
+        self.apply_history(false)
+    }
+
     /// Redoes the last undone edit step, restoring exact caret/selection state from history.
+    #[inline]
     pub fn redo(&mut self) -> bool {
-        if self.config.read_only || !self.buffer.redo() { return false; }
-        let sel = self.buffer.current_selection();
-        self.anchor_byte = self.buffer.clamp_char_boundary(sel.anchor_byte);
-        self.focus_byte = self.buffer.clamp_char_boundary(sel.focus_byte);
-        self.preferred_col = None;
-        true
+        self.apply_history(true)
     }
 
     /// Returns `true` when `key` with the given modifiers belongs to the editor even at document

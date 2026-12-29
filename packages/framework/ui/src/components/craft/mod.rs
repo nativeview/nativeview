@@ -5,6 +5,10 @@ pub mod blur_morph;
 pub mod collapse_card;
 pub mod error_message;
 pub mod hex_color;
+pub mod inline_edit;
+pub mod marquee;
+#[cfg(feature = "image")]
+pub mod media_header;
 pub mod natural_date;
 pub mod optical;
 pub mod paste_intent;
@@ -21,14 +25,27 @@ pub use blur_morph::{
 pub use collapse_card::CollapseCard;
 pub use error_message::ErrorMessage;
 pub use hex_color::{HexColorChip, HexColorInlineText};
+#[cfg(feature = "text-input")]
+pub use inline_edit::InlineEdit;
+pub use inline_edit::{
+    InlineEditAction, InlineEditBlurBehavior, InlineEditHandle, InlineEditState, use_inline_edit,
+};
+pub use marquee::Marquee;
+#[cfg(feature = "image")]
+pub use media_header::{
+    CoverWashPalette, DEFAULT_NEUTRAL_DOMINANT, MediaHeader, MediaHeaderWashColors,
+    MediaWashSource, PixelFormat, PolarityWash, cover_wash_from_color,
+    extract_cover_wash_from_image, extract_cover_wash_palette, resolve_media_header_wash,
+};
 pub use nativeview_primitives::craft::{
     BadgeAnchorOffset, BadgeCorner, BadgePlacementConfig, BlurEdgeSide, BlurSwapConfig,
     BlurSwapSample, BlurSwapState, ButtonToInputConfig, ButtonToInputState, CivilDate,
     CivilWeekday, CollapseCardHandle, CollapseCardPhase, CollapseCardState, ComposerEnterAction,
-    ComposerEnterMode, ControlCursorRole, CursorPolicy, DateLocale, ErrorLivePoliteness,
-    ErrorPlacement, FSI, FontCapMetrics, GraphemeIter, HexSegmentIter, HexTextSegment,
-    HexTokenIter, HexTokenSpan, IconShapeKind, LRI, LogoDimensions, LogoOpticalConfig,
-    MAX_PROGRESSIVE_BLUR_BANDS, MaxLengthGuard, MaxLengthOutcome, MiddleTruncateConfig,
+    ComposerEnterMode, ControlCursorRole, CursorPolicy, DEFAULT_MARQUEE_SPEED_PX_PER_SEC,
+    DateLocale, ErrorLivePoliteness, ErrorPlacement, FSI, FontCapMetrics, GraphemeIter,
+    HexSegmentIter, HexTextSegment, HexTokenIter, HexTokenSpan, IconShapeKind, LRI,
+    LogoDimensions, LogoOpticalConfig, MAX_PROGRESSIVE_BLUR_BANDS, MarqueeController,
+    MaxLengthGuard, MaxLengthOutcome, MiddleTruncateConfig,
     MiddleTruncateParts, MorphFrame, MorphPhase, NaturalDateKind, NaturalDateMatch, OpticalOffset,
     PDI, ParsedHexColor, PasteEntry, PasteIntentController, PasteIntentKind, PasteInterceptOutcome,
     PasteWithIntentHandle, PlaceholderFieldKind, ProgressiveBlurBand, ProgressiveBlurConfig,
@@ -50,7 +67,8 @@ pub use nativeview_primitives::craft::{
     parse_natural_date_with_week_start, progressive_blur_velocity_scale, provide_cursor_policy,
     resolve_composer_enter, scan_hex_color_tokens, should_allow_pull, should_handle_enter,
     split_hex_color_segments, start_of_week_for, text_box_trim_style, use_collapse_card,
-    use_cursor_policy, use_paste_with_intent, use_pull_to_refresh, use_scroll_landmark,
+    use_cursor_policy, use_marquee, use_paste_with_intent, use_pull_to_refresh,
+    use_scroll_landmark,
     use_submit_flight_guard, write_error_announcement, write_middle_truncated_into,
 };
 pub use natural_date::{

@@ -482,6 +482,51 @@ pub fn SidebarItem(
     item_view
 }
 
+#[cfg(feature = "overlays")]
+fn wrap_rail_tooltip_with(
+    ctx: Option<SidebarContext>,
+    value: &str,
+    label: CopyProp<Cow<'static, str>>,
+    offset_px: f32,
+    full_width: bool,
+    child: AnyView,
+) -> AnyView {
+    let tip_id = match ctx.as_ref() {
+        Some(c) => format!("{}-{value}-tip", c.panel_id()),
+        None => format!("sidebar-{value}-tip"),
+    };
+    let ctx_rail = ctx.clone();
+    let mut b = Tooltip::builder()
+        .test_id(tip_id)
+        .content(OptTextProp::Derived(Box::new(move || Some(label.get()))))
+        .open(OptProp::Derived(Box::new(move || {
+            (!ctx_rail.as_ref().is_some_and(SidebarContext::is_rail)).then_some(false)
+        })))
+        .position_options(OptProp::Derived(Box::new(move || {
+            let rtl = ctx
+                .as_ref()
+                .map_or_else(|| use_style_env().is_rtl, SidebarContext::is_rtl);
+            let placement = if rtl {
+                Placement::Left
+            } else {
+                Placement::Right
+            };
+            Some(PositionOptions::new(placement).with_offset(offset_px))
+        })))
+        .children(child);
+    if full_width {
+        b = b
+            .slots(TooltipSlots {
+                trigger: tw!("w-full"),
+                ..TooltipSlots::default()
+            })
+            .class(tw!("w-full"));
+    } else {
+        b = b.class(tw!("shrink-0"));
+    }
+    AnyView::new(b.build())
+}
+
 /// Wraps a sidebar row in an edge-anchored Rail-mode [`Tooltip`] (closed while expanded) so both
 /// leaf [`SidebarItem`]s and selectable [`super::SidebarSubgroup`] rows reveal their labels cleanly
 /// in compact icon-rail mode.
@@ -492,39 +537,9 @@ pub fn wrap_rail_tooltip(
     label: CopyProp<Cow<'static, str>>,
     child: AnyView,
 ) -> AnyView {
-    let tip_id = match ctx.as_ref() {
-        Some(c) => format!("{}-{value}-tip", c.panel_id()),
-        None => format!("sidebar-{value}-tip"),
-    };
-    let ctx_rail = ctx.clone();
-    AnyView::new(
-        Tooltip::builder()
-            .test_id(tip_id)
-            .content(OptTextProp::Derived(Box::new(move || Some(label.get()))))
-            .open(OptProp::Derived(Box::new(move || {
-                (!ctx_rail.as_ref().is_some_and(SidebarContext::is_rail)).then_some(false)
-            })))
-            .position_options(OptProp::Derived(Box::new(move || {
-                let rtl = ctx
-                    .as_ref()
-                    .map_or_else(|| use_style_env().is_rtl, SidebarContext::is_rtl);
-                let placement = if rtl {
-                    Placement::Left
-                } else {
-                    Placement::Right
-                };
-                // Full-width rail tiles sit 8px inside the rail edge (`px-2`); a 14px offset puts
-                // the tooltip cleanly past the sidebar divider with 6px breathing room.
-                Some(PositionOptions::new(placement).with_offset(14.0))
-            })))
-            .slots(TooltipSlots {
-                trigger: tw!("w-full"),
-                ..TooltipSlots::default()
-            })
-            .class(tw!("w-full"))
-            .children(child)
-            .build(),
-    )
+    // Full-width rail tiles sit 8px inside the rail edge (`px-2`); a 14px offset puts the tooltip
+    // cleanly past the sidebar divider with 6px breathing room.
+    wrap_rail_tooltip_with(ctx, value, label, 14.0, true, child)
 }
 
 /// Passthrough fallback when the `overlays` feature is disabled.
@@ -547,33 +562,7 @@ pub fn wrap_rail_tooltip_inline(
     label: CopyProp<Cow<'static, str>>,
     child: AnyView,
 ) -> AnyView {
-    let tip_id = match ctx.as_ref() {
-        Some(c) => format!("{}-{value}-tip", c.panel_id()),
-        None => format!("sidebar-{value}-tip"),
-    };
-    let ctx_rail = ctx.clone();
-    AnyView::new(
-        Tooltip::builder()
-            .test_id(tip_id)
-            .content(OptTextProp::Derived(Box::new(move || Some(label.get()))))
-            .open(OptProp::Derived(Box::new(move || {
-                (!ctx_rail.as_ref().is_some_and(SidebarContext::is_rail)).then_some(false)
-            })))
-            .position_options(OptProp::Derived(Box::new(move || {
-                let rtl = ctx
-                    .as_ref()
-                    .map_or_else(|| use_style_env().is_rtl, SidebarContext::is_rtl);
-                let placement = if rtl {
-                    Placement::Left
-                } else {
-                    Placement::Right
-                };
-                Some(PositionOptions::new(placement).with_offset(16.0))
-            })))
-            .class(tw!("shrink-0"))
-            .children(child)
-            .build(),
-    )
+    wrap_rail_tooltip_with(ctx, value, label, 16.0, false, child)
 }
 
 /// Passthrough fallback when the `overlays` feature is disabled.

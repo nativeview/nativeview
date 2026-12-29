@@ -13,7 +13,7 @@ mod overlays;
 mod sheets;
 mod theme;
 
-use nativeview_reactive::{LocalSignal, create_effect, provide_context, try_use_context, untrack};
+use nativeview_reactive::{LocalSignal, provide_context, try_use_context};
 use nativeview_style::StyleSpec;
 use nativeview_view::{AnyView, Prop, View, component};
 
@@ -91,16 +91,9 @@ pub use theme::{RecipeResolver, RecipeTheme};
 
 /// Installs a `LocalSignal<T>` in the current reactive scope and keeps it synced when `prop` is
 /// reactive. Shared by [`RecipeThemeProvider`] and downstream recipe theme providers.
+#[inline]
 pub fn provide_reactive_theme_signal<T: Clone + 'static>(prop: Prop<T>) {
-    let reactive = prop.is_reactive();
-    let initial = untrack(|| prop.get());
-    let sig = LocalSignal::new(initial);
-    provide_context(sig);
-    if reactive {
-        create_effect(move || {
-            sig.set(prop.get());
-        });
-    }
+    nativeview_primitives::provide_reactive_signal(prop);
 }
 
 /// Marker installed by explicit [`RecipeThemeProvider`] scopes so an enclosing or nested

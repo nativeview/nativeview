@@ -1,11 +1,12 @@
 //! Corner-stacked [`ToastViewport`] rendering over [`nativeview_primitives::toast::Viewport`]
 //! (`OverlayLayer::Toast`, hoisted above modals) with reactive in-place updates, dual `action` +
-//! `cancel` buttons, `ToastVariant::Loading` status indicator, and RTL-aware corner swipe-to-dismiss.
+//! `cancel` buttons, `ToastVariant::Loading` status indicator, and RTL-aware corner swipe-to-dismiss
+//! with [`nativeview_physics::RubberBandSpec`] reverse-axis resistance and spring-back.
 
 use nativeview_abi::Dimension;
-use nativeview_interop::traits::{ReducedMotion, SizeClass, use_trait};
-use nativeview_primitives::toast as prim_toast;
-use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, on_cleanup, untrack};
+use nativeview_interop::traits::{HostToolkit, ReducedMotion, SizeClass, use_trait};
+use nativeview_primitives::toast::{self as prim_toast, CornerToastSwipePhysics};
+use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, Task, on_cleanup, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::{RowPatch, StylePatchExt};
@@ -16,31 +17,16 @@ use nativeview_view::{
 
 use crate::components::pan::{PanPhase, pan_modifier};
 use crate::components::toast::{ToastItem, ToastVariant, use_toast};
-use crate::parts::use_is_rtl;
+use crate::parts::{now_ms, sleep_ms, use_is_rtl};
 use crate::recipes::{
     ToastRecipe, ToastRecipeProps, ToastSlots, merge_slot_and_class, try_use_recipe_theme,
 };
 use crate::theme::{Layer, use_theme};
 
-const CORNER_SWIPE_DISMISS_PX: f32 = 72.0;
-const CORNER_SWIPE_VELOCITY_PX_S: f32 = 450.0;
-const CORNER_SWIPE_REVERSAL_VELOCITY_PX_S: f32 = 180.0;
-
-#[inline]
-fn should_dismiss_corner_swipe(dx: f32, vx: f32, is_rtl: bool, is_compact: bool) -> bool {
-    if is_compact {
-        return (dx.abs() >= CORNER_SWIPE_DISMISS_PX
-            && (dx.signum() * vx) > -CORNER_SWIPE_REVERSAL_VELOCITY_PX_S)
-            || vx.abs() >= CORNER_SWIPE_VELOCITY_PX_S;
-    }
-    let dir = if is_rtl { -1.0 } else { 1.0 };
-    ((dx * dir) >= CORNER_SWIPE_DISMISS_PX && (vx * dir) > -CORNER_SWIPE_REVERSAL_VELOCITY_PX_S)
-        || (vx * dir) >= CORNER_SWIPE_VELOCITY_PX_S
-}
-
-/// Renders active toasts from the nearest [`super::ToastProvider`] over
+/// Renders active toasts from the nearest [`crate::ToastProvider`] over
 /// [`nativeview_primitives::toast::Viewport`] with live-region semantics, reactive in-place keyed
-/// updates, dual `action` + `cancel` buttons, corner swipe-to-dismiss, and pause-on-hover/focus.
+/// updates, dual `action` + `cancel` buttons, corner swipe-to-dismiss with reverse-axis
+/// rubber-band resistance + spring-back, and pause-on-hover/focus.
 #[component]
 pub fn ToastViewport(
     #[prop(default)] test_id: OptTextProp,
@@ -92,13 +78,51 @@ pub fn ToastViewport(
                     let dismiss_tid = format!("{base_id_items}-dismiss-{id}");
                     let action_tid = format!("{base_id_items}-action-{id}");
                     let cancel_tid = format!("{base_id_items}-cancel-{id}");
-                    let drag_x = LocalSignal::new(0.0f32);
+                    let swipe = LocalSignal::new(CornerToastSwipePhysics::new());
                     let swipe_rev = StoredValue::new(Option::<u64>::None);
+                    let spring_task = StoredValue::new(Option::<Task>::None);
                     on_cleanup(move || {
+                        if let Some(t) = spring_task.try_write(Option::take).ok().flatten() {
+                            t.cancel();
+                        }
                         if let Some(rev) = swipe_rev.try_write(Option::take).ok().flatten() {
                             ctrl.end_drag_pause(id, rev);
                         }
                     });
+
+                    let cancel_spring = move || {
+                        if let Some(t) = spring_task.try_write(Option::take).ok().flatten() {
+                            t.cancel();
+                        }
+                    };
+                    let start_spring_loop = move || {
+                        if untrack(|| use_trait::<HostToolkit>() == HostToolkit::Headless) {
+                            swipe.with_mut(CornerToastSwipePhysics::reset);
+                            return;
+                        }
+                        if !swipe.with_untracked(CornerToastSwipePhysics::is_animating) {
+                            return;
+                        }
+                        cancel_spring();
+                        let task = nativeview_reactive::spawn(async move {
+                            let mut last_ms = now_ms();
+                            loop {
+                                sleep_ms(16).await;
+                                let now = now_ms();
+                                let dt_s = ((now - last_ms) / 1000.0).clamp(0.001, 0.1) as f32;
+                                last_ms = now;
+                                let mut more = false;
+                                if swipe.try_write(|s| more = s.step(dt_s)).is_err() {
+                                    break;
+                                }
+                                if !more {
+                                    break;
+                                }
+                            }
+                            let _ = spring_task.try_write(|slot| slot.take());
+                        });
+                        let _ = spring_task.try_write(|slot| *slot = task);
+                    };
 
                     let si_row = si.clone();
                     let sb_row = sb.clone();
@@ -283,8 +307,11 @@ pub fn ToastViewport(
                         let is_rtl = untrack(|| use_is_rtl(None));
                         let is_compact =
                             untrack(|| matches!(use_trait::<SizeClass>(), SizeClass::Compact));
+                        let is_live = untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
+                        let reduced = untrack(use_trait::<ReducedMotion>);
                         match pan.phase {
                             PanPhase::Start => {
+                                cancel_spring();
                                 let rev = untrack(|| item_sig.with(|it| it.revision));
                                 if let Some(prev) = swipe_rev.try_write(Option::take).ok().flatten()
                                 {
@@ -292,7 +319,7 @@ pub fn ToastViewport(
                                 }
                                 swipe_rev.set(Some(rev));
                                 ctrl.begin_drag_pause(id, rev);
-                                drag_x.set(0.0);
+                                swipe.with_mut(|s| s.begin_drag(is_rtl, is_compact));
                             }
                             PanPhase::Move => {
                                 let cur_rev = untrack(|| item_sig.with(|it| it.revision));
@@ -302,17 +329,13 @@ pub fn ToastViewport(
                                     {
                                         ctrl.end_drag_pause(id, prev);
                                     }
-                                    drag_x.set(0.0);
+                                    swipe.with_mut(|s| s.cancel_drag(is_live, reduced));
+                                    start_spring_loop();
                                     return;
                                 }
-                                let clamped = if is_compact {
-                                    pan.total_dx
-                                } else if is_rtl {
-                                    pan.total_dx.min(18.0)
-                                } else {
-                                    pan.total_dx.max(-18.0)
-                                };
-                                drag_x.set(clamped);
+                                swipe.with_mut(|s| {
+                                    let _ = s.update_drag(pan.total_dx, is_rtl, is_compact);
+                                });
                             }
                             PanPhase::End => {
                                 let started_rev = swipe_rev.try_write(Option::take).ok().flatten();
@@ -320,17 +343,27 @@ pub fn ToastViewport(
                                     ctrl.end_drag_pause(id, rev);
                                 }
                                 let cur_rev = untrack(|| item_sig.with(|it| it.revision));
-                                if started_rev == Some(cur_rev)
-                                    && should_dismiss_corner_swipe(
-                                        pan.total_dx,
-                                        pan.vx,
-                                        is_rtl,
-                                        is_compact,
-                                    )
-                                {
+                                let same_rev = started_rev == Some(cur_rev);
+                                let dismissed = if same_rev {
+                                    swipe.with_mut(|s| {
+                                        s.end_drag(
+                                            pan.total_dx,
+                                            pan.vx,
+                                            is_rtl,
+                                            is_compact,
+                                            is_live,
+                                            reduced,
+                                        )
+                                    })
+                                } else {
+                                    swipe.with_mut(|s| s.cancel_drag(is_live, reduced));
+                                    false
+                                };
+                                if dismissed {
+                                    cancel_spring();
                                     let _ = ctrl.dismiss_if_revision(id, cur_rev);
                                 } else {
-                                    drag_x.set(0.0);
+                                    start_spring_loop();
                                 }
                             }
                             PanPhase::Cancel => {
@@ -338,7 +371,8 @@ pub fn ToastViewport(
                                 {
                                     ctrl.end_drag_pause(id, prev);
                                 }
-                                drag_x.set(0.0);
+                                swipe.with_mut(|s| s.cancel_drag(is_live, reduced));
+                                start_spring_loop();
                             }
                         }
                     }));
@@ -352,14 +386,17 @@ pub fn ToastViewport(
                             resolve_toast(&item_props()).item.merge(si_row.clone())
                         })))
                         .nv_style(OptProp::Derived(Box::new(move || {
-                            let dx = drag_x.get();
-                            if dx.abs() <= 0.5 {
+                            let s = swipe.get();
+                            let dx = s.offset_x();
+                            if dx.abs() <= 0.5 && !s.is_dragging() {
                                 return None;
                             }
+                            let is_rtl = use_is_rtl(None);
+                            let is_compact = matches!(use_trait::<SizeClass>(), SizeClass::Compact);
                             let reduced = use_trait::<ReducedMotion>();
-                            let op = (1.0 - (dx.abs() / 160.0)).clamp(0.25, 1.0);
-                            let s = TypedStyle::new().opacity(op);
-                            Some(if reduced { s } else { s.translate_x(dx) })
+                            let op = s.opacity(is_rtl, is_compact);
+                            let st = TypedStyle::new().opacity(op);
+                            Some(if reduced { st } else { st.translate_x(dx) })
                         })))
                         .with(swipe_mods)
                         .children(AnyView::new((

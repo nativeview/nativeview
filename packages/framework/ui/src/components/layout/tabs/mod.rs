@@ -4,8 +4,10 @@
 //! `aria-labelledby`, and roving `tabIndex` with keyboard arrow/`Home`/`End` navigation
 //! powered by [`RovingFocus`].
 
-mod panel;
-mod trigger;
+#[doc(hidden)]
+pub mod panel;
+#[doc(hidden)]
+pub mod trigger;
 
 use nativeview_primitives::ScrollAffordance;
 use nativeview_primitives::glide::{self as prim_glide, GlideFit, GlideMotion, GlideSource};
@@ -30,7 +32,8 @@ pub use crate::parts::{TabListVariant, TabsContext};
 pub use panel::TabPanel;
 pub use trigger::TabTrigger;
 
-pub(super) fn resolve_tabs_slots(
+#[doc(hidden)]
+pub fn resolve_tabs_slots(
     recipe_theme: Option<nativeview_reactive::LocalSignal<crate::recipes::RecipeTheme>>,
     props: &TabsRecipeProps,
 ) -> TabsSlots {

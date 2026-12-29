@@ -87,6 +87,8 @@ pub fn register_dev_components() {
     crate::TableRow::__nv_register_dev_component();
     crate::VersionTimeline::__nv_register_dev_component();
     crate::TimeTravelInspector::__nv_register_dev_component();
+    crate::Marquee::__nv_register_dev_component();
+    crate::Wizard::__nv_register_dev_component();
     crate::ComponentWorkbench::__nv_register_dev_component();
     crate::UiProvider::__nv_register_dev_component();
     crate::RecipeThemeProvider::__nv_register_dev_component();
@@ -149,7 +151,10 @@ pub fn register_dev_components() {
     crate::Icon::__nv_register_dev_component();
 
     #[cfg(feature = "image")]
-    crate::Image::__nv_register_dev_component();
+    {
+        crate::Image::__nv_register_dev_component();
+        crate::MediaHeader::__nv_register_dev_component();
+    }
 
     #[cfg(feature = "linking")]
     crate::Link::__nv_register_dev_component();
@@ -212,8 +217,11 @@ pub fn register_dev_components() {
     #[cfg(feature = "text-input")]
     {
         crate::AutoResizeTextarea::__nv_register_dev_component();
+        crate::EmojiPicker::__nv_register_dev_component();
         crate::FormField::__nv_register_dev_component();
+        crate::InlineEdit::__nv_register_dev_component();
         crate::Input::__nv_register_dev_component();
+        crate::InputMask::__nv_register_dev_component();
         crate::PinInput::__nv_register_dev_component();
         crate::NativeTextInput::__nv_register_dev_component();
         crate::FormHiddenField::__nv_register_dev_component();

@@ -96,19 +96,11 @@ fn parse_density_token(raw: &str) -> Option<UiDensity> {
 }
 
 #[inline]
-fn parse_ascii_u8(raw: &str, max: u8) -> Option<u8> {
+fn parse_ascii_uint<T: core::str::FromStr + PartialOrd>(raw: &str, max: T) -> Option<T> {
     (!raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| raw.parse::<u8>().ok())
+        .then(|| raw.parse::<T>().ok())
         .flatten()
-        .filter(|&v| v <= max)
-}
-
-#[inline]
-fn parse_ascii_u16(raw: &str, max: u16) -> Option<u16> {
-    (!raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| raw.parse::<u16>().ok())
-        .flatten()
-        .filter(|&v| v <= max)
+        .filter(|v| *v <= max)
 }
 
 /// Errors returned by [`ThemePresetCode::decode`].
@@ -223,7 +215,7 @@ impl ThemePresetCode {
             parse_density_token(density_s).ok_or(PresetCodeError::InvalidField("density"))?;
         let radius_px = radius_s
             .strip_prefix('r')
-            .and_then(|s| parse_ascii_u8(s, 32))
+            .and_then(|s| parse_ascii_uint::<u8>(s, 32))
             .ok_or(PresetCodeError::InvalidField("radius"))?;
 
         let mut high_contrast = false;
@@ -245,11 +237,11 @@ impl ThemePresetCode {
                 else {
                     return Err(PresetCodeError::InvalidField("accent"));
                 };
-                let h =
-                    parse_ascii_u16(h_s, 360).ok_or(PresetCodeError::InvalidField("accent.hue"))?;
-                let c = parse_ascii_u16(c_s, 400)
+                let h = parse_ascii_uint::<u16>(h_s, 360)
+                    .ok_or(PresetCodeError::InvalidField("accent.hue"))?;
+                let c = parse_ascii_uint::<u16>(c_s, 400)
                     .ok_or(PresetCodeError::InvalidField("accent.chroma"))?;
-                let l = parse_ascii_u16(l_s, 100)
+                let l = parse_ascii_uint::<u16>(l_s, 100)
                     .ok_or(PresetCodeError::InvalidField("accent.lightness"))?;
                 accent = Some(Accent::new(f32::from(h), f32::from(c) / 1000.0, f32::from(l) / 100.0));
             } else if let Some(rest) = part.strip_prefix('p') {

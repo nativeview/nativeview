@@ -24,18 +24,15 @@ use nativeview_view::{
     TypedEventModifier, View, component, table_value,
 };
 
-use crate::components::inputs::form_view::use_form_value;
-use crate::components::inputs::slider_fluid::{apply_fluid_stretch_transform, step_by_ticks};
-use crate::components::interactive::{InteractionProps, custom_event_f64};
 use crate::components::pan::{PanPhase, pan_modifier};
-use crate::components::tooltip::{
-    TooltipTriggerContext, apply_tooltip_disabled_pointer_events, merge_aria_describedby,
-    use_tooltip_trigger,
-};
 use crate::focus::Orientation;
-use crate::parts::use_is_rtl;
+use crate::parts::{
+    InteractionProps, TooltipTriggerContext, apply_tooltip_disabled_pointer_events,
+    custom_event_f64, merge_aria_describedby, use_form_value, use_is_rtl, use_tooltip_trigger,
+};
 use nativeview_primitives::slider::{
-    SliderKeyStep, SliderRange, parse_slider_key, slider_invert_axis,
+    SliderKeyStep, SliderRange, apply_fluid_stretch_transform, parse_slider_key,
+    slider_invert_axis, step_by_ticks,
 };
 
 /// Native OS slider primitive emitting a child-free [`LeafNode`] carrying `nv.slider`.

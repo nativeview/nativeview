@@ -13,8 +13,10 @@
 //!   into the full sheet, snapping open past threshold or velocity projection and springing back
 //!   into the dock below threshold.
 
-pub(super) mod metrics;
-pub(super) mod morph;
+#[doc(hidden)]
+pub mod metrics;
+#[doc(hidden)]
+pub mod morph;
 #[cfg(all(test, feature = "web-html"))]
 mod tests;
 
@@ -36,23 +38,23 @@ use nativeview_view::{
     component, table_effect, use_node_rect, use_node_ref, use_window_safe_area_insets,
 };
 
-use crate::components::interactive::InteractionProps;
 use crate::components::pan::PanPhase;
-use crate::parts::{SheetDockMetrics, build_dock_drag_pan};
+use crate::parts::{InteractionProps, SheetDockMetrics, build_dock_drag_pan};
 use crate::recipes::{
     SheetDockRecipe, SheetDockRecipeProps, SheetDockSlots, merge_slot_and_class,
     try_use_recipe_theme,
 };
 use crate::theme::use_theme;
 
-/// Zero-allocation pan event forwarded from [`SheetDock`] to its linked [`super::Sheet`].
+/// Zero-allocation pan event forwarded from [`SheetDock`] to its linked [`crate::Sheet`].
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy)]
-pub(super) struct DockDragEvent {
-    pub(super) phase: PanPhase,
-    pub(super) total_dx: f32,
-    pub(super) total_dy: f32,
-    pub(super) vx: f32,
-    pub(super) vy: f32,
+pub struct DockDragEvent {
+    pub phase: PanPhase,
+    pub total_dx: f32,
+    pub total_dy: f32,
+    pub vx: f32,
+    pub vy: f32,
 }
 
 /// Returns `true` when the active host advertises [`NV_HOST_CAP_NATIVE_DOCKED_SHEET`]
@@ -176,39 +178,45 @@ impl SheetDockHandle {
         mode == HeroTransitionMode::Native && host_supports_native_docked_sheet()
     }
 
+    #[doc(hidden)]
     #[inline]
-    pub(super) fn minimize_nonce(self) -> u32 {
+    pub fn minimize_nonce(self) -> u32 {
         self.minimize_nonce.get()
     }
 
+    #[doc(hidden)]
     #[inline]
-    pub(super) fn set_source_hidden(self, hidden: bool) {
+    pub fn set_source_hidden(self, hidden: bool) {
         if untrack(|| self.hide_source.get()) != hidden {
             self.hide_source.set(hidden);
         }
     }
 
+    #[doc(hidden)]
     #[inline]
-    pub(super) fn set_dragging_up(self, active: bool) {
+    pub fn set_dragging_up(self, active: bool) {
         if untrack(|| self.dragging_up.get()) != active {
             self.dragging_up.set(active);
         }
     }
 
+    #[doc(hidden)]
     #[inline]
-    pub(super) fn set_transition_mode(self, mode: HeroTransitionMode) {
+    pub fn set_transition_mode(self, mode: HeroTransitionMode) {
         if untrack(|| self.transition_mode.get()) != mode {
             self.transition_mode.set(mode);
         }
     }
 
+    #[doc(hidden)]
     #[inline]
-    pub(super) fn transition_mode(self) -> HeroTransitionMode {
+    pub fn transition_mode(self) -> HeroTransitionMode {
         self.transition_mode.get()
     }
 
+    #[doc(hidden)]
     #[inline]
-    pub(super) fn set_edge_and_direction(self, edge: SheetEdge, dir: LayoutDirection) {
+    pub fn set_edge_and_direction(self, edge: SheetEdge, dir: LayoutDirection) {
         if untrack(|| self.edge.get()) != edge {
             self.edge.set(edge);
         }
@@ -217,23 +225,27 @@ impl SheetDockHandle {
         }
     }
 
+    #[doc(hidden)]
     #[inline]
-    pub(super) fn edge_untracked(self) -> SheetEdge {
+    pub fn edge_untracked(self) -> SheetEdge {
         untrack(|| self.edge.get())
     }
 
+    #[doc(hidden)]
     #[inline]
-    pub(super) fn direction_untracked(self) -> LayoutDirection {
+    pub fn direction_untracked(self) -> LayoutDirection {
         untrack(|| self.direction.get())
     }
 
+    #[doc(hidden)]
     #[inline]
-    pub(super) fn set_drag_handler(self, handler: Option<Callback<DockDragEvent>>) {
+    pub fn set_drag_handler(self, handler: Option<Callback<DockDragEvent>>) {
         let _ = self.drag_handler.try_write(|slot| *slot = handler);
     }
 
+    #[doc(hidden)]
     #[inline]
-    pub(super) fn dispatch_drag(self, ev: DockDragEvent) -> bool {
+    pub fn dispatch_drag(self, ev: DockDragEvent) -> bool {
         let cb = self.drag_handler.try_with(|slot| *slot).ok().flatten();
         if let Some(cb) = cb {
             let _ = cb.try_call(ev);

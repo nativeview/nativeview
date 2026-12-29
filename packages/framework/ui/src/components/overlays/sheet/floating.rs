@@ -2,10 +2,15 @@
 //! under-toolbar alignment, and footer slot positioning for [`super::Sheet`].
 
 use nativeview_abi::{
-    BrowserViewportAlignment, Dimension, DisplayCornerRadii, EdgeInsets, FoldableDisplayMode,
-    SafeAreaEdges, SafeAreaInsets,
+    BrowserViewportAlignment, Dimension, DisplayCornerRadii, EdgeInsets, SafeAreaEdges,
+    SafeAreaInsets,
 };
 use nativeview_interop::traits::{ContainerSize, use_trait};
+pub use nativeview_primitives::sheet::{
+    effective_display_corners, effective_extra_toolbar_height, effective_sheet_extent_px,
+    floating_available_extent_px, resolve_floating_geometry, safari_below_icb_px,
+    safari_right_rail_px, safari_under_toolbar_active,
+};
 use nativeview_primitives::sheet::{
     MIN_SHEET_EXTENT_PX, SheetCornerResolutionInput, SheetEdge, SheetGeometryStyle,
     adjust_safe_area_for_inset, floating_edge_margins, resolve_sheet_corners,
@@ -33,7 +38,7 @@ use crate::theme::{Theme, use_theme};
 /// glass modifiers mount normally, and `false` when the host reports its table set without
 /// `nv.glass` or the `glass` feature is disabled).
 #[inline]
-pub(crate) fn host_realizes_glass() -> bool {
+pub fn host_realizes_glass() -> bool {
     #[cfg(feature = "glass")]
     {
         use nativeview_interop::traits::RealizedTables;
@@ -66,39 +71,9 @@ pub fn sheet_safe_area_insets(mask: SafeAreaEdges, side: Side) -> SafeAreaInsets
     .masked(safe_edges_for_side(mask, side))
 }
 
-/// Resolves the active [`SheetGeometryStyle`] from `floating` and optional `inset_px`.
-#[inline]
-pub(super) fn resolve_floating_geometry(
-    floating: bool,
-    inset_opt: Option<f32>,
-) -> SheetGeometryStyle {
-    if !floating {
-        return SheetGeometryStyle::Flush;
-    }
-    match inset_opt {
-        Some(v) => SheetGeometryStyle::floating_with_inset(v),
-        None => SheetGeometryStyle::floating(),
-    }
-}
-
-/// Returns the active display corners, falling back to calibrated Safari viewport alignment
-/// corners when the host has not populated [`DisplayCornerRadii`] directly.
-#[inline]
-pub(super) fn effective_display_corners(
-    display_corners: DisplayCornerRadii,
-    browser_align: BrowserViewportAlignment,
-) -> DisplayCornerRadii {
-    let dc = display_corners.sanitized();
-    if !dc.is_zero() {
-        dc
-    } else {
-        browser_align.display_corners.sanitized()
-    }
-}
-
 /// Returns `(inner_radius_px, fallback_outer_radius_px)` defaults for flush vs floating sheets.
 #[inline]
-pub(super) fn sheet_corner_defaults(theme: &Theme, style: SheetGeometryStyle) -> (f32, f32) {
+pub fn sheet_corner_defaults(theme: &Theme, style: SheetGeometryStyle) -> (f32, f32) {
     if style.is_floating() {
         (
             SheetGeometryStyle::DEFAULT_FLOATING_INNER_RADIUS_PX,
@@ -115,7 +90,7 @@ pub(super) fn sheet_corner_defaults(theme: &Theme, style: SheetGeometryStyle) ->
 /// while reporting `kb.visible()`, detaching corners from the bottom bezel without adding extra
 /// bottom offset).
 #[inline]
-pub(super) fn keyboard_lift_for_sheet(
+pub fn keyboard_lift_for_sheet(
     side: Side,
     style: SheetGeometryStyle,
     kb: KeyboardInsets,
@@ -136,126 +111,13 @@ pub(super) fn keyboard_lift_for_sheet(
     }
 }
 
-/// Returns `true` when iOS 26+ Safari / PWA under-toolbar alignment applies to this sheet.
-#[inline]
-pub(super) fn safari_under_toolbar_active(
-    side: Side,
-    style: SheetGeometryStyle,
-    browser_align: BrowserViewportAlignment,
-    under_toolbar: bool,
-    kb_lifted: bool,
-) -> bool {
-    under_toolbar
-        && style.is_floating()
-        && side == Side::Bottom
-        && browser_align.can_render_under_toolbar
-        && !kb_lifted
-}
-
-/// Extra visual height added beneath Safari's toolbar in portrait non-Duo `Bottom` mode
-/// (`0.0` elsewhere). Shared by root sizing and `SheetState::set_extra_extent_px`.
-#[inline]
-pub(super) fn effective_extra_toolbar_height(
-    side: Side,
-    style: SheetGeometryStyle,
-    safe: SafeAreaInsets,
-    kb_lifted: bool,
-    browser_align: BrowserViewportAlignment,
-    under_toolbar: bool,
-) -> f32 {
-    if safari_under_toolbar_active(side, style, browser_align, under_toolbar, kb_lifted) {
-        browser_align.extra_toolbar_height(safe.bottom)
-    } else {
-        0.0
-    }
-}
-
-/// Distance (logical px) from the visual viewport bottom down to the physical screen bottom when
-/// iOS 26+ Safari under-toolbar alignment is active (`0.0` elsewhere).
-#[inline]
-pub(super) fn safari_below_icb_px(
-    side: Side,
-    style: SheetGeometryStyle,
-    kb_lifted: bool,
-    browser_align: BrowserViewportAlignment,
-    under_toolbar: bool,
-) -> f32 {
-    if !safari_under_toolbar_active(side, style, browser_align, under_toolbar, kb_lifted) {
-        return 0.0;
-    }
-    match (browser_align.screen_bottom(), browser_align.visible_bottom) {
-        (Some(sb), Some(vb)) if sb.is_finite() && vb.is_finite() => (sb - vb).max(0.0),
-        _ => 0.0,
-    }
-}
-
-/// Computes the effective sheet extent along the sheet axis, adding Safari's
-/// `extra_toolbar_height(safe.bottom)` in portrait non-Duo `Bottom` toolbar mode.
-#[inline]
-pub(super) fn effective_sheet_extent_px(
-    side: Side,
-    style: SheetGeometryStyle,
-    ext: f32,
-    safe: SafeAreaInsets,
-    kb_lifted: bool,
-    browser_align: BrowserViewportAlignment,
-    under_toolbar: bool,
-) -> f32 {
-    ext + effective_extra_toolbar_height(side, style, safe, kb_lifted, browser_align, under_toolbar)
-}
-
-/// Computes the maximum safe logical extent along the sheet's axis for a floating sheet so it
-/// never collides with top/bottom/side safe areas (such as the Dynamic Island under keyboard
-/// lift). Returns `None` for flush sheets or unmeasured viewports.
-#[inline]
-pub(super) fn floating_available_extent_px(
-    side: Side,
-    style: SheetGeometryStyle,
-    cs: ContainerSize,
-    win_safe: SafeAreaInsets,
-    kb_lift_px: f32,
-    below_icb: f32,
-) -> Option<f32> {
-    if !style.is_floating() {
-        return None;
-    }
-    let inset = style.edge_inset_px();
-    match side {
-        Side::Bottom | Side::Top => {
-            if cs.height.is_finite() && cs.height > 1.0 {
-                let opp_safe = if side == Side::Bottom {
-                    win_safe.top
-                } else {
-                    win_safe.bottom
-                };
-                Some(
-                    (cs.height + below_icb - kb_lift_px - opp_safe - 2.0 * inset)
-                        .max(MIN_SHEET_EXTENT_PX),
-                )
-            } else {
-                None
-            }
-        }
-        Side::Left | Side::Right => {
-            if cs.width.is_finite() && cs.width > 1.0 {
-                Some(
-                    (cs.width - win_safe.left - win_safe.right - 2.0 * inset)
-                        .max(MIN_SHEET_EXTENT_PX),
-                )
-            } else {
-                None
-            }
-        }
-    }
-}
-
 /// Computes `(extra_extent_px, max_extent_cap_px)` to synchronize into
 /// [`nativeview_primitives::sheet::SheetState`]: suppresses Safari's extra under-toolbar travel
 /// for `FitContent`-only sheets (whose root height is intrinsic) and caps floating resolved
 /// detents to available clearance minus `extra_extent_px` so physics stay aligned with rendered
 /// clamping across iOS keyboard lift, Android `adjustResize`, narrow side drawers, and Safari
 /// under-toolbar mode.
-pub(super) fn resolve_sheet_state_bounds(
+pub fn resolve_sheet_state_bounds(
     side: Side,
     style: SheetGeometryStyle,
     safe: SafeAreaInsets,
@@ -286,7 +148,7 @@ pub(super) fn resolve_sheet_state_bounds(
 /// Wraps a sheet child subtree (`sheet-content` or `sheet-footer`) in consumed [`SafeAreaInsets`]
 /// and [`KeyboardInsets`] scopes so nested `SafeArea` or keyboard-avoiding widgets never
 /// double-consume insets already applied by the sheet root.
-pub(super) fn scope_consumed_sheet_insets(
+pub fn scope_consumed_sheet_insets(
     edge_copy: CopyProp<SheetEdge>,
     dir_copy: CopyProp<Option<LayoutDirection>>,
     safe_area_copy: CopyProp<SafeAreaEdges>,
@@ -314,7 +176,7 @@ pub(super) fn scope_consumed_sheet_insets(
 
 /// Resolves the 4 physical `[TL, TR, BR, BL]` corner specs for a flush or floating sheet.
 #[inline]
-pub(super) fn resolve_sheet_corner_specs(
+pub fn resolve_sheet_corner_specs(
     side: Side,
     style: SheetGeometryStyle,
     display_corners: DisplayCornerRadii,
@@ -349,15 +211,7 @@ fn floating_root_insets(
     if side == Side::Bottom && kb_lifted {
         insets.bottom = 0.0;
     }
-    if safari_under_toolbar_active(side, style, browser_align, under_toolbar, kb_lifted)
-        && matches!(
-            browser_align.foldable_mode,
-            FoldableDisplayMode::CoverPortrait
-        )
-        && browser_align.right_rail > 0.0
-    {
-        insets.right += browser_align.right_rail;
-    }
+    insets.right += safari_right_rail_px(side, style, kb_lifted, browser_align, under_toolbar);
     insets
 }
 
@@ -365,7 +219,7 @@ fn floating_root_insets(
 /// extension and Duo right-rail span), auto cross-axis sizing, keyboard lift, caller `nv_style`
 /// overrides, and adjusted safe-area insets (merged additively after `nv_style`).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn apply_floating_sheet_style(
+pub fn apply_floating_sheet_style(
     base: TypedStyle,
     nv_style: Option<&TypedStyle>,
     side: Side,
@@ -412,19 +266,7 @@ pub(super) fn apply_floating_sheet_style(
     if style.is_floating() {
         let inset = style.edge_inset_px();
         let below_icb = safari_below_icb_px(side, style, kb_lifted, browser_align, under_toolbar);
-        let right_rail =
-            if safari_under_toolbar_active(side, style, browser_align, under_toolbar, kb_lifted)
-                && matches!(
-                    browser_align.foldable_mode,
-                    FoldableDisplayMode::CoverPortrait
-                )
-                && browser_align.right_rail.is_finite()
-                && browser_align.right_rail > 0.0
-            {
-                browser_align.right_rail
-            } else {
-                0.0
-            };
+        let right_rail = safari_right_rail_px(side, style, kb_lifted, browser_align, under_toolbar);
         let (m_top, m_right, m_bottom, m_left) = floating_edge_margins(side, inset);
         s = match m_top {
             Some(v) => s.inset_top_px(v),
@@ -463,7 +305,7 @@ pub(super) fn apply_floating_sheet_style(
 /// automatic iOS 26+ Safari toolbar pill alignment (`footer_bottom_inset` &
 /// `footer_horizontal_insets`) with zero double-padding.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_sheet_footer(
+pub fn build_sheet_footer(
     footer: ChildrenFn,
     edge_copy: CopyProp<SheetEdge>,
     dir_copy: CopyProp<Option<LayoutDirection>>,

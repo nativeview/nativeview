@@ -6,7 +6,10 @@ use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{HostToolkit, use_trait};
-use nativeview_primitives::sheet::{SheetEdge, SheetSnapOutcome, SheetState};
+use nativeview_primitives::sheet::{
+    KeyedSettledRect, ResolvedSheetMorph, SheetEdge, SheetSnapOutcome, SheetState,
+    sheet_scrollbar_gutter_px,
+};
 use nativeview_reactive::{Callback, CopyProp, LocalSignal, Memo, StoredValue, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::LayoutDirection;
@@ -19,7 +22,7 @@ use nativeview_view::{
 };
 
 use super::dock::SheetDockHandle;
-use super::dock::morph::{KeyedSettledRect, ResolvedSheetMorph, eval_sheet_morph};
+use super::dock::morph::eval_sheet_morph;
 use super::floating::{
     build_sheet_footer, effective_display_corners, keyboard_lift_for_sheet,
     resolve_floating_geometry, resolve_sheet_corner_specs, scope_consumed_sheet_insets,
@@ -35,7 +38,7 @@ use crate::recipes::SheetSlots;
 use crate::theme::use_theme;
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_sheet_morph_memo(
+pub fn build_sheet_morph_memo(
     state: LocalSignal<SheetState>,
     dock: Option<SheetDockHandle>,
     edge_copy: CopyProp<SheetEdge>,
@@ -72,7 +75,7 @@ pub(super) fn build_sheet_morph_memo(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_sheet_body_column(
+pub fn build_sheet_body_column(
     header_view: impl View + 'static,
     content_node: Node,
     footer_opt: Option<ChildrenFn>,
@@ -223,7 +226,7 @@ fn build_sheet_handle(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_sheet_header(
+pub fn build_sheet_header(
     title_id_str: String,
     close_tid: String,
     title_copy: CopyProp<Option<Cow<'static, str>>>,
@@ -297,7 +300,7 @@ pub(super) fn build_sheet_header(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_sheet_handles(
+pub fn build_sheet_handles(
     h_id: String,
     edge_copy: CopyProp<SheetEdge>,
     dir_copy: CopyProp<Option<LayoutDirection>>,
@@ -372,7 +375,7 @@ pub(super) fn build_sheet_handles(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_sheet_content_node(
+pub fn build_sheet_content_node(
     sc_id: String,
     edge_copy: CopyProp<SheetEdge>,
     dir_copy: CopyProp<Option<LayoutDirection>>,
@@ -387,6 +390,10 @@ pub(super) fn build_sheet_content_node(
         .data_slot("sheet-content")
         .with(ScrollProps::new().axes(ScrollAxes::Vertical))
         .class(move || resolve_sheet().content.merge(scontent.clone()))
+        .style(move || {
+            let theme = use_theme();
+            TypedStyle::new().padding_inline_end(sheet_scrollbar_gutter_px(true, theme.text_scale))
+        })
         .on_scroll(move |cx| inner_scroll.set(cx.event().y().max(0.0)))
         .child(scope_consumed_sheet_insets(
             edge_copy,

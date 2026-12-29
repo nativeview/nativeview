@@ -193,11 +193,10 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         res
     }
 
-    /// Moves `panel_id` into `target_group` at `zone`, collapsing any emptied source group.
-    pub fn move_panel(&self, panel_id: &K, target_group: DockGroupId, zone: DockZone) -> bool {
+    fn mutate_structure_tracking_max(&self, f: impl FnOnce(&mut DockTreeState<K>) -> bool) -> bool {
         let (changed, max_changed) = self.with_state_mut(|s| {
             let before = s.maximized_group();
-            let c = s.move_panel(panel_id, target_group, zone);
+            let c = f(s);
             (c, s.maximized_group() != before)
         });
         if changed {
@@ -211,22 +210,14 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         changed
     }
 
+    /// Moves `panel_id` into `target_group` at `zone`, collapsing any emptied source group.
+    pub fn move_panel(&self, panel_id: &K, target_group: DockGroupId, zone: DockZone) -> bool {
+        self.mutate_structure_tracking_max(|s| s.move_panel(panel_id, target_group, zone))
+    }
+
     /// Closes a closable panel, collapsing any emptied group and parent split.
     pub fn close_panel(&self, panel_id: &K) -> bool {
-        let (changed, max_changed) = self.with_state_mut(|s| {
-            let before = s.maximized_group();
-            let c = s.close_panel(panel_id);
-            (c, s.maximized_group() != before)
-        });
-        if changed {
-            batch(|| {
-                self.bump_structure();
-                if max_changed {
-                    self.bump_maximize();
-                }
-            });
-        }
-        changed
+        self.mutate_structure_tracking_max(|s| s.close_panel(panel_id))
     }
 
     /// Sets `split_id`'s ratio (clamped), bumping only `ratio_rev` (zero panel remounts).

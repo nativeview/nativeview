@@ -26,3 +26,4 @@ mod scroll_away;
 mod standard;
 #[cfg(feature = "button")]
 mod navigation;
+mod wave8a1;

@@ -1,0 +1,440 @@
+//! Accessible styled [`EmojiPicker`] composed directly over
+//! [`nativeview_primitives::emoji_picker`]: category `tablist`, IME-safe fuzzy search input,
+//! Fitzpatrick skin-tone `radiogroup`, bounded MRU recents strip, 2D roving keyboard ARIA `grid`
+//! with RTL arrow flipping, live hover/focus preview bar, theme tokens, and reduced-motion support.
+
+#[cfg(feature = "text-input")]
+#[doc(hidden)]
+pub mod grid;
+
+pub use nativeview_primitives::emoji_picker::{
+    DEFAULT_EMOJI_COLUMNS, DEFAULT_MAX_RECENT_EMOJIS, EMOJI_CATALOG, EmojiCategory, EmojiEntry,
+    EmojiPickerAction, EmojiPickerHandle, EmojiPickerState, SkinTone, apply_skin_tone,
+    find_emoji_by_glyph, find_emoji_by_shortcode, find_emoji_index_by_shortcode, use_emoji_picker,
+};
+
+#[cfg(feature = "text-input")]
+use std::borrow::Cow;
+#[cfg(feature = "text-input")]
+use std::rc::Rc;
+
+#[cfg(feature = "text-input")]
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
+#[cfg(feature = "text-input")]
+use nativeview_interop::traits::{ReducedMotion, use_trait};
+#[cfg(feature = "text-input")]
+use nativeview_primitives::is_ime_composition_event;
+#[cfg(feature = "text-input")]
+use nativeview_reactive::{Callback, LocalSignal, Memo, ReadSignal, untrack};
+#[cfg(feature = "text-input")]
+use nativeview_style::{StyleSpec, TypedStyle, tw};
+#[cfg(feature = "text-input")]
+use nativeview_tables::LayoutDirection;
+#[cfg(feature = "text-input")]
+use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, TextAlign};
+#[cfg(feature = "text-input")]
+use nativeview_view::{
+    AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp, View,
+    component,
+};
+
+#[cfg(feature = "text-input")]
+use crate::components::inputs::text::NativeTextInput;
+#[cfg(feature = "text-input")]
+use crate::components::layout::Separator;
+#[cfg(feature = "text-input")]
+use crate::parts::{InteractionProps, use_instance_id, use_is_rtl};
+#[cfg(feature = "text-input")]
+use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+#[cfg(feature = "text-input")]
+use crate::theme::use_theme;
+
+/// Accessible styled Emoji Picker with category `tablist`, IME-safe fuzzy search, Fitzpatrick
+/// skin-tone selector, bounded MRU recents strip, 2D roving keyboard ARIA `grid` with RTL arrow
+/// flipping, hover/focus preview bar, and light/dark/high-contrast theme tokens.
+#[cfg(feature = "text-input")]
+#[component]
+#[allow(clippy::too_many_arguments)]
+pub fn EmojiPicker(
+    #[prop(optional)] handle: Option<EmojiPickerHandle>,
+    #[prop(default = DEFAULT_EMOJI_COLUMNS)] columns: usize,
+    #[prop(default = DEFAULT_MAX_RECENT_EMOJIS)] max_recents: usize,
+    #[prop(default)] default_skin_tone: SkinTone,
+    #[prop(default)] initial_recents: Vec<String>,
+    #[prop(default = true)] show_search: bool,
+    #[prop(default = true)] show_recents_strip: bool,
+    #[prop(default = true)] show_skin_tone: bool,
+    #[prop(default = true)] show_preview: bool,
+    #[prop(default = "Search emoji...")] search_placeholder: TextProp,
+    #[prop(default = "No matching emoji")] empty_message: TextProp,
+    #[prop(default)] direction: OptProp<LayoutDirection>,
+    #[prop(optional, strip_option, into)] on_select: Option<Callback<String>>,
+    #[prop(optional, strip_option, into)] on_select_entry: Option<
+        Callback<(&'static EmojiEntry, String)>,
+    >,
+    #[prop(optional, strip_option, into)] on_skin_tone_change: Option<Callback<SkinTone>>,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default = "Emoji picker")] accessibility_label: TextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+) -> impl View {
+    let picker = handle.unwrap_or_else(|| {
+        let refs: Vec<&str> = initial_recents.iter().map(String::as_str).collect();
+        EmojiPickerHandle::new(
+            EmojiPickerState::new()
+                .with_columns(columns)
+                .with_max_recents(max_recents)
+                .with_skin_tone(default_skin_tone)
+                .with_initial_recents(&refs),
+        )
+    });
+
+    let dir_copy = direction.into_copy();
+    let placeholder_copy = search_placeholder.into_copy();
+    let empty_copy = empty_message.into_copy();
+    let a11y_copy = accessibility_label.into_copy();
+    let class_copy = class.into_copy();
+    let nv_style_copy = nv_style.into_copy();
+
+    let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
+    let base_id = use_instance_id("nv-emoji-picker", tid_init.as_deref());
+    let search_id = format!("{base_id}-search");
+    let grid_id = format!("{base_id}-grid");
+    let preview_id = format!("{base_id}-preview");
+
+    let hovered_catalog = LocalSignal::new(Option::<usize>::None);
+    let query_display = LocalSignal::new(String::new());
+
+    let commit_selection = Callback::new(move |catalog_idx: usize| {
+        if let Some((entry, glyph)) = picker.select_catalog(catalog_idx) {
+            let owned = glyph.into_owned();
+            if let Some(cb) = on_select {
+                let _ = cb.try_call(owned.clone());
+            }
+            if let Some(cb) = on_select_entry {
+                let _ = cb.try_call((entry, owned));
+            }
+        }
+    });
+
+    // Category tablist
+    let tab_nodes: Vec<Node> = EmojiCategory::ALL
+        .iter()
+        .copied()
+        .map(|cat| {
+            let tab_tid = format!("{base_id}-tab-{}", cat.id());
+            let is_active = Memo::new(move || {
+                picker
+                    .with(|s| !s.is_searching() && s.category() == cat)
+                    .unwrap_or(false)
+            });
+            Node::new()
+                .test_id(tab_tid)
+                .data_slot("emoji-category-tab")
+                .aria(
+                    AriaProps::new()
+                        .role(AriaRole::Tab)
+                        .label(cat.label())
+                        .selected(move || {
+                            Some(if is_active.get() {
+                                AriaTriState::True
+                            } else {
+                                AriaTriState::False
+                            })
+                        }),
+                )
+                .with(InteractionProps::new().focusable(true).tab_index(move || {
+                    if is_active.get() { 0i16 } else { -1i16 }
+                }))
+                .style(move || {
+                    let theme = use_theme();
+                    let active = is_active.get();
+                    let reduced = use_trait::<ReducedMotion>();
+                    let mut st = TypedStyle::row()
+                        .align_items(FlexAlign::Center)
+                        .justify_content(FlexJustify::Center)
+                        .min_width_px(theme.scaled_control_px(32.0))
+                        .min_height_px(theme.scaled_control_px(32.0))
+                        .padding_xy(theme.spacing.xs, theme.spacing.xs)
+                        .cursor(CursorKind::Pointer)
+                        .surface(TypedSurfaceStyle {
+                            background: if active {
+                                theme.status.accent.subtle
+                            } else {
+                                ColorRgba::TRANSPARENT
+                            },
+                            border_width: 1.0,
+                            border_color: if active {
+                                theme.border.focus
+                            } else {
+                                ColorRgba::TRANSPARENT
+                            },
+                            border_radius: theme.radius.sm,
+                            opacity: 1.0,
+                            box_shadow: None,
+                        });
+                    if !reduced {
+                        st = st.transition_opacity();
+                    }
+                    st
+                })
+                .on_press(move |_| {
+                    hovered_catalog.set(None);
+                    query_display.set(String::new());
+                    picker.set_category(cat);
+                })
+                .on_key(InteractionEvent::KeyDown, move |cx| {
+                    let ev = cx.event();
+                    if is_ime_composition_event(ev) {
+                        return;
+                    }
+                    let rtl = untrack(|| use_is_rtl(dir_copy.get()));
+                    match ev.key() {
+                        "ArrowRight" => {
+                            cx.stop_propagation();
+                            let _ = picker.write(|s| s.step_category(1, rtl));
+                            query_display.set(String::new());
+                        }
+                        "ArrowLeft" => {
+                            cx.stop_propagation();
+                            let _ = picker.write(|s| s.step_category(-1, rtl));
+                            query_display.set(String::new());
+                        }
+                        "Enter" | " " => {
+                            cx.stop_propagation();
+                            picker.set_category(cat);
+                            query_display.set(String::new());
+                        }
+                        _ => {}
+                    }
+                })
+                .child(Text(cat.icon()).style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new().text_style(TypedTextStyle {
+                        color: theme.text.primary,
+                        font_size: theme.typography.ui.size,
+                        font_weight: 500,
+                        text_align: TextAlign::Center,
+                        opacity: 1.0,
+                    })
+                }))
+        })
+        .collect();
+
+    let mut tablist = Node::new()
+        .test_id(format!("{base_id}-tablist"))
+        .data_slot("emoji-tablist")
+        .aria(AriaProps::new().role(AriaRole::TabList).label("Emoji categories"))
+        .class(tw!("flex flex-row items-center gap-1 overflow-x-auto pb-1"));
+    for t in tab_nodes {
+        tablist = tablist.child(t);
+    }
+
+    // Search field (IME-safe)
+    let search_bar = show_search.then(|| {
+        let sid = search_id.clone();
+        NativeTextInput::builder()
+            .id(sid.clone())
+            .test_id(sid)
+            .data_slot("emoji-search")
+            .value(TextProp::Derived(Box::new(move || {
+                Cow::Owned(query_display.get())
+            })))
+            .placeholder(OptTextProp::Derived(Box::new(move || {
+                Some(placeholder_copy.get())
+            })))
+            .accessibility_label("Search emoji")
+            .class(tw!("w-full min-w-0 min-h-9 px-3 py-1.5 rounded-md border hc:border-2 border-input bg-surface text-foreground text-sm focus:ring-2 focus:ring-ring"))
+            .on_composition_start(move |_: String| {
+                let _ = picker.write(|s| s.set_composing(true));
+            })
+            .on_composition_update(move |text: String| {
+                query_display.set(text);
+            })
+            .on_composition_end(move |committed: String| {
+                query_display.set(committed.clone());
+                let _ = picker.write(|s| s.end_composition(&committed));
+            })
+            .on_change(move |next: String| {
+                query_display.set(next.clone());
+                picker.set_query(&next);
+            })
+            .on_key_down(Rc::new(move |cx| {
+                let ev = cx.event();
+                if is_ime_composition_event(ev) {
+                    return;
+                }
+                match ev.key() {
+                    "Escape" if !untrack(|| query_display.get()).is_empty() => {
+                        cx.stop_propagation();
+                        query_display.set(String::new());
+                        picker.clear_query();
+                    }
+                    "Enter" => {
+                        if let Some((entry, glyph)) =
+                            untrack(|| picker.write(EmojiPickerState::select_focused)).flatten()
+                        {
+                            cx.stop_propagation();
+                            let owned = glyph.into_owned();
+                            if let Some(cb) = on_select {
+                                let _ = cb.try_call(owned.clone());
+                            }
+                            if let Some(cb) = on_select_entry {
+                                let _ = cb.try_call((entry, owned));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }))
+            .build()
+    });
+
+    // Optional bounded MRU recents strip when not already viewing Recent or searching
+    let recents_strip = show_recents_strip.then(|| {
+        let strip_tid = format!("{base_id}-recents");
+        Show::new(
+            move || {
+                picker
+                    .with(|s| {
+                        !s.is_searching()
+                            && s.category() != EmojiCategory::Recent
+                            && !s.recents().is_empty()
+                    })
+                    .unwrap_or(false)
+            },
+            move || {
+                let tid = strip_tid.clone();
+                let recent_ids = Prop::Derived(Box::new(move || {
+                    picker
+                        .with(|s| s.recents().iter().take(columns.max(1)).copied().collect::<Vec<_>>())
+                        .unwrap_or_default()
+                }));
+                Node::new()
+                    .test_id(tid)
+                    .data_slot("emoji-recents")
+                    .class(tw!("flex flex-col gap-1"))
+                    .child(Text("Recent").class(tw!("text-xs font-medium text-muted-foreground")))
+                    .child(
+                        Node::new()
+                            .class(tw!("flex flex-row flex-wrap items-center gap-1"))
+                            .child(For::new(
+                                recent_ids,
+                                |&cat_idx| cat_idx,
+                                move |cat_sig: ReadSignal<usize>| {
+                                    let cat_idx = cat_sig.peek();
+                                    let entry = EMOJI_CATALOG.get(cat_idx);
+                                    Node::new()
+                                        .data_slot("emoji-recent-cell")
+                                        .aria(
+                                            AriaProps::new()
+                                                .role(AriaRole::Button)
+                                                .label(entry.map_or("Emoji", |e| e.name)),
+                                        )
+                                        .with(InteractionProps::new().focusable(true).tab_index(0i16))
+                                        .class(tw!("min-w-8 min-h-8 flex items-center justify-center rounded-sm border border-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"))
+                                        .on_pointer(InteractionEvent::PointerEnter, move |_| {
+                                            hovered_catalog.set(Some(cat_idx));
+                                        })
+                                        .on_press(move |_| {
+                                            let _ = commit_selection.try_call(cat_idx);
+                                        })
+                                        .child(Text(move || {
+                                            let tone = picker.skin_tone();
+                                            EMOJI_CATALOG
+                                                .get(cat_idx)
+                                                .map_or(Cow::Borrowed(""), |e| apply_skin_tone(e, tone))
+                                        }))
+                                },
+                            )),
+                    )
+            },
+        )
+    });
+
+    let grid_view = grid::build_emoji_grid(
+        picker,
+        columns,
+        &base_id,
+        grid_id,
+        empty_copy,
+        dir_copy,
+        hovered_catalog,
+        commit_selection,
+    );
+
+    let tone_radiogroup =
+        show_skin_tone.then(|| grid::build_skin_tone_radiogroup(picker, &base_id, on_skin_tone_change));
+
+    let footer = (show_preview || show_skin_tone).then(|| {
+        let preview_info = show_preview.then(|| {
+            let pid = preview_id.clone();
+            let active_entry = move || {
+                hovered_catalog
+                    .get()
+                    .and_then(|idx| EMOJI_CATALOG.get(idx))
+                    .or_else(|| picker.with(EmojiPickerState::focused_entry).flatten())
+            };
+            Node::new()
+                .test_id(pid)
+                .data_slot("emoji-preview")
+                .class(tw!("flex flex-row items-center gap-2 flex-1 min-w-0"))
+                .child(Text(move || {
+                    let tone = picker.skin_tone();
+                    active_entry()
+                        .map_or(Cow::Borrowed(""), |e| apply_skin_tone(e, tone))
+                }))
+                .child(
+                    Node::new()
+                        .class(tw!("flex flex-col min-w-0"))
+                        .child(
+                            Text(move || active_entry().map_or("Pick an emoji", |e| e.name))
+                                .class(tw!("text-xs font-semibold text-foreground truncate")),
+                        )
+                        .child(
+                            Text(move || {
+                                active_entry()
+                                    .map(|e| Cow::Owned(format!(":{}:", e.shortcode)))
+                                    .unwrap_or(Cow::Borrowed(""))
+                            })
+                            .class(tw!("text-xs text-muted-foreground truncate")),
+                        ),
+                )
+        });
+        (
+            Separator::builder().build(),
+            Node::new()
+                .data_slot("emoji-footer")
+                .class(tw!("flex flex-row flex-wrap items-center justify-between gap-2 pt-1"))
+                .child(preview_info)
+                .child(tone_radiogroup),
+        )
+    });
+
+    Node::new()
+        .test_id(base_id)
+        .data_slot("emoji-picker")
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Region)
+                .label(OptTextProp::Derived(Box::new(move || Some(a11y_copy.get())))),
+        )
+        .class(move || {
+            tw!("flex flex-col gap-2 w-full max-w-[340px] min-w-0 p-3 rounded-lg bg-popover text-popover-foreground border hc:border-2 border-border shadow-md")
+                .merge(class_copy.get())
+        })
+        .style(move || {
+            let mut st = TypedStyle::new();
+            if let Some(d) = dir_copy.get() {
+                st = st.direction(d);
+            }
+            st.merge_opt(nv_style_copy.get().as_ref())
+        })
+        .with(with)
+        .child(search_bar)
+        .child(tablist)
+        .child(recents_strip)
+        .child(grid_view)
+        .child(footer)
+}

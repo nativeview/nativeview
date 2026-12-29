@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 #[cfg(feature = "toggle")]
 use nativeview_abi::ColorRgba;
-use nativeview_reactive::{provide_context, try_use_context, untrack, Callback, CopyProp};
+use nativeview_reactive::{Callback, CopyProp, provide_context, try_use_context, untrack};
 #[cfg(feature = "toggle")]
 use nativeview_store::Rgba;
 #[cfg(feature = "checkbox")]

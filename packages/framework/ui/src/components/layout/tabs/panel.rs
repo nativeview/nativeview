@@ -7,7 +7,7 @@ use nativeview_view::{
     AriaProps, ChildrenFn, Node, OptProp, OptTextProp, Prop, Show, View, component, table_effect,
 };
 
-use super::resolve_tabs_slots;
+use crate::components::layout::tabs::resolve_tabs_slots;
 use crate::components::interactive::InteractionProps;
 use crate::focus::Orientation;
 use crate::parts::TabsContext;

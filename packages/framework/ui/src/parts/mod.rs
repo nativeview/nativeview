@@ -9,6 +9,8 @@
 
 pub mod controls;
 pub mod form;
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
+pub mod native_toggle;
 pub mod pin_input;
 pub mod slider;
 pub mod standard;
@@ -16,6 +18,8 @@ pub mod standard;
 pub mod tabs;
 
 pub use self::controls::*;
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
+pub use self::native_toggle::build_native_toggle_leaf;
 pub use self::pin_input::*;
 pub use self::slider::*;
 pub use self::standard::*;

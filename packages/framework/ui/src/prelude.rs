@@ -24,15 +24,25 @@ pub use crate::components::PasswordInput;
 pub use crate::components::ThemeStudio;
 #[cfg(feature = "virtual-list")]
 pub use crate::components::TreeView;
+#[cfg(feature = "text-input")]
+pub use crate::components::craft::InlineEdit;
+#[cfg(feature = "image")]
+pub use crate::components::craft::{
+    CoverWashPalette, DEFAULT_NEUTRAL_DOMINANT, MediaHeader, MediaHeaderWashColors,
+    MediaWashSource, PixelFormat, PolarityWash, cover_wash_from_color,
+    extract_cover_wash_from_image, extract_cover_wash_palette, resolve_media_header_wash,
+};
 pub use crate::components::craft::{
     BadgeAnchorOffset, BadgeCorner, BadgePlacement, BadgePlacementConfig, BlurEdgeSide, BlurSwap,
     BlurSwapConfig, BlurSwapSample, BlurSwapState, ButtonToInputConfig, ButtonToInputMorph,
     ButtonToInputState, CapTrimText, CivilDate, CivilWeekday, CollapseCard, CollapseCardHandle,
     CollapseCardPhase, CollapseCardState, ComposerEnterAction, ComposerEnterHint,
-    ComposerEnterMode, ControlCursorRole, CursorPolicy, CursorPolicyProvider, DateLocale,
-    ErrorLivePoliteness, ErrorMessage, ErrorPlacement, FontCapMetrics, GraphemeIter, HexColorChip,
-    HexColorInlineText, IconShapeKind, LogoDimensions, LogoOpticalConfig, LogoOpticalItem,
-    LogoOpticalRow, MaxLengthGuard, MaxLengthOutcome, MiddleTruncate, MiddleTruncateConfig,
+    ComposerEnterMode, ControlCursorRole, CursorPolicy, CursorPolicyProvider,
+    DEFAULT_MARQUEE_SPEED_PX_PER_SEC, DateLocale, ErrorLivePoliteness, ErrorMessage,
+    ErrorPlacement, FontCapMetrics, GraphemeIter, HexColorChip, HexColorInlineText, IconShapeKind,
+    InlineEditAction, InlineEditBlurBehavior, InlineEditHandle, InlineEditState, LogoDimensions,
+    LogoOpticalConfig, LogoOpticalItem, LogoOpticalRow, Marquee, MarqueeController, MaxLengthGuard,
+    MaxLengthOutcome, MiddleTruncate, MiddleTruncateConfig,
     MorphFrame, MorphPhase, NaturalDateKind, NaturalDateMatch, NaturalDatePreviewChip,
     OpticalIconFrame, OpticalOffset, ParsedHexColor, PasteEntry, PasteIntentController,
     PasteIntentKind, PasteInterceptOutcome, PasteUrlPreviewCard, PasteWithIntentHandle,
@@ -55,8 +65,9 @@ pub use crate::components::craft::{
     parse_natural_date_with_week_start, progressive_blur_velocity_scale, provide_cursor_policy,
     provide_text_width_measurer, resolve_composer_enter, scan_hex_color_tokens, should_allow_pull,
     should_handle_enter, split_hex_color_segments, start_of_week_for, text_box_trim_for_type_style,
-    text_box_trim_style, to_calendar_date, use_collapse_card, use_cursor_policy,
-    use_morph_input_focus, use_morph_input_inert, use_paste_with_intent, use_pull_to_refresh,
+    text_box_trim_style, to_calendar_date, use_collapse_card, use_cursor_policy, use_inline_edit,
+    use_marquee, use_morph_input_focus, use_morph_input_inert, use_paste_with_intent,
+    use_pull_to_refresh,
     use_scroll_landmark, use_submit_flight_guard, write_error_announcement,
     write_middle_truncated_into,
 };
@@ -177,33 +188,47 @@ pub use crate::components::{
 };
 #[cfg(feature = "overlays")]
 pub use crate::components::{
-    BottomSheet, CalendarCell, CalendarMonthGrid, ComboboxAction, ComboboxOption, ComboboxState,
-    ContextMenu, DEFAULT_UNDO_TOAST_DURATION_MS, DateConstraints, DatePicker, DatePickerAction,
-    DatePickerState, DateRange, DateRangeAction, DateRangePicker, DateRangePickerState,
-    DateSegment, DateSegmentInput, DateSegmentOrder, Dialog, DisabledDatePredicate, DragHandoff,
-    Drawer, DropdownMenu, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS, HeroTransitionMode,
+    BottomSheet, CORNER_SWIPE_DISMISS_PX, CORNER_SWIPE_REVERSAL_VELOCITY_PX_S,
+    CORNER_SWIPE_RUBBER_BAND_DIM_PX, CORNER_SWIPE_VELOCITY_PX_S, CalendarCell, CalendarMonthGrid,
+    ComboboxAction, ComboboxOption, ComboboxState, ContextMenu, CornerToastSwipePhysics,
+    DEFAULT_UNDO_TOAST_DURATION_MS, DateConstraints, DatePicker, DatePickerAction, DatePickerState,
+    DateRange, DateRangeAction, DateRangePicker, DateRangePickerState, DateSegment,
+    DateSegmentInput, DateSegmentOrder, Dialog, DisabledDatePredicate, DragHandoff, Drawer,
+    DropdownMenu, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS, HeroTransitionMode,
     HourCycle, HoverCard, HoverCardGroup, IslandToastViewport, MenuItem, MenuItemKind, Modal,
     OverlayArrowSurface, Popover, PopoverAnchor, PopoverArrow, PresenterEffectConfig,
-    PresenterTransform, RangeEndpoint, SegmentKeyOutcome, Select, SelectAction, SelectState, Sheet,
-    SheetCloseKind, SheetConfig, SheetCornerResolutionInput, SheetDetent, SheetDock,
-    SheetDockHandle, SheetDockMetrics, SheetDockRect, SheetEdge, SheetGeometryStyle, SheetHost,
-    SheetLifecycleState, SheetMorphFrame, SheetPresenter, SheetPresenterContext,
-    SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken, SheetVariant, TimeOfDay,
-    ToastAction, ToastController, ToastItem, ToastLive, ToastMeta, ToastOptions, ToastPresentation,
-    ToastProvider, ToastQueue, ToastSurface, ToastVariant, ToastViewport, Tooltip, TooltipArrow,
-    TooltipGroup, UndoToastBridge, UndoToastConfig, UndoToastHandle, UndoToastState, add_days,
-    add_months_clamped, add_years_clamped, adjust_safe_area_for_inset, civil_from_days,
-    days_from_civil, days_in_month, default_combobox_filter, drawer_spring, end_of_week,
-    floating_edge_margins, host_supports_native_docked_sheet, resolve_sheet_corners,
-    resolve_strict_concentric_sheet_corners, start_of_week, use_sheet_dock, use_sheet_presenter,
-    use_toast,
+    PresenterTransform, RangeEndpoint, SHEET_SCROLLBAR_GUTTER_BASE_PX, SegmentKeyOutcome, Select,
+    SelectAction, SelectState, Sheet, SheetCloseKind, SheetConfig, SheetCornerResolutionInput,
+    SheetDetent, SheetDock, SheetDockHandle, SheetDockMetrics, SheetDockRect, SheetEdge,
+    SheetGeometryStyle, SheetHost, SheetLifecycleState, SheetMorphFrame, SheetPresenter,
+    SheetPresenterContext, SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken,
+    SheetVariant, TimeOfDay, ToastAction, ToastController, ToastItem, ToastLive, ToastMeta,
+    ToastOptions, ToastPresentation, ToastProvider, ToastQueue, ToastSurface, ToastVariant,
+    ToastViewport, Tooltip, TooltipArrow, TooltipGroup, UndoToastBridge, UndoToastConfig,
+    UndoToastHandle, UndoToastState, add_days, add_months_clamped, add_years_clamped,
+    adjust_safe_area_for_inset, civil_from_days, corner_toast_rubber_band_offset, days_from_civil,
+    days_in_month, default_combobox_filter, drawer_spring, end_of_week, floating_edge_margins,
+    host_supports_native_docked_sheet, resolve_sheet_corners,
+    resolve_strict_concentric_sheet_corners, sheet_scrollbar_gutter_px,
+    should_dismiss_corner_swipe, start_of_week, use_sheet_dock, use_sheet_presenter, use_toast,
 };
 pub use crate::components::reading::{
     BleedTable, BleedTableOptions, FootnoteEntry, FootnoteList, FootnoteRef, bleed_table_modifier,
     footnote_item_modifier, footnote_ref_modifier, hard_nav, persist_region,
     persist_region_with_active_class,
 };
-pub use crate::components::{Breadcrumb, EmptyState, LinkifiedText, Skeleton, SkipLink, Spinner};
+#[cfg(feature = "text-input")]
+pub use crate::components::{EmojiPicker, InputMask};
+pub use crate::components::{
+    Breadcrumb, DEFAULT_EMOJI_COLUMNS, DEFAULT_MAX_RECENT_EMOJIS, EMOJI_CATALOG, EmojiCategory,
+    EmojiEntry, EmojiPickerAction, EmojiPickerHandle, EmojiPickerState, EmptyState,
+    InputMaskHandle, InputMaskState, LinkifiedText, MaskEditResult, MaskPattern, MaskSelection,
+    MaskSlotKind, MaskToken, MaskValidationState, Skeleton, SkinTone, SkipLink, Spinner,
+    StepStatus, ValidationTicket, Wizard, WizardDirection, WizardHandle, WizardMode,
+    WizardOrientation, WizardState, WizardStep, WizardValidationResult, apply_skin_tone,
+    byte_to_char, char_to_byte, find_emoji_by_glyph, find_emoji_by_shortcode,
+    find_emoji_index_by_shortcode, use_emoji_picker, use_input_mask, use_wizard,
+};
 pub use crate::components::{
     COMMAND_PALETTE_PAGE_STEP, CommandItem, CommandPaletteAction, CommandPaletteState, fuzzy_score,
 };

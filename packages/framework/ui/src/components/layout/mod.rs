@@ -39,19 +39,19 @@ pub use rounded_screen::RoundedScreen;
 pub use separator::Separator;
 pub use toolbar::{Toolbar, ToolbarGroup, ToolbarVariant};
 
-/// Flex stack container supporting horizontal or vertical layout with theme-aware spacing.
-#[component]
-pub fn Stack(
-    #[prop(default)] direction: Prop<Orientation>,
-    #[prop(default)] gap: OptProp<f32>,
-    #[prop(default)] padding: OptProp<f32>,
-    #[prop(default)] align: OptTextProp,
-    #[prop(default)] justify: OptTextProp,
-    #[prop(default)] nv_style: OptProp<TypedStyle>,
-    #[prop(default)] with: ModifierList,
-    #[prop(default)] test_id: OptTextProp,
+#[allow(clippy::too_many_arguments)]
+fn flex_stack_node(
+    direction: Prop<Orientation>,
+    default_align: Option<FlexAlign>,
+    gap: OptProp<f32>,
+    padding: OptProp<f32>,
+    align: OptTextProp,
+    justify: OptTextProp,
+    nv_style: OptProp<TypedStyle>,
+    with: ModifierList,
+    test_id: OptTextProp,
     children: AnyView,
-) -> impl View {
+) -> Node {
     let direction = direction.into_copy();
     let gap = gap.into_copy();
     let padding = padding.into_copy();
@@ -70,12 +70,13 @@ pub fn Stack(
                     Orientation::Vertical => FlexDirection::Column,
                 })
                 .gap(gap.get().unwrap_or(theme.spacing.sm));
-
-            if let Some(p) = padding.get() {
-                sb = sb.padding(p);
-            }
             if let Some(a) = align.get() {
                 sb = sb.align_items_str(a.as_ref());
+            } else if let Some(da) = default_align {
+                sb = sb.align_items(da);
+            }
+            if let Some(p) = padding.get() {
+                sb = sb.padding(p);
             }
             if let Some(j) = justify.get() {
                 sb = sb.justify_content_str(j.as_ref());
@@ -83,6 +84,22 @@ pub fn Stack(
             sb.merge_opt(nv_style.get().as_ref())
         })
         .child(children)
+}
+
+/// Flex stack container supporting horizontal or vertical layout with theme-aware spacing.
+#[component]
+pub fn Stack(
+    #[prop(default)] direction: Prop<Orientation>,
+    #[prop(default)] gap: OptProp<f32>,
+    #[prop(default)] padding: OptProp<f32>,
+    #[prop(default)] align: OptTextProp,
+    #[prop(default)] justify: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    #[prop(default)] test_id: OptTextProp,
+    children: AnyView,
+) -> impl View {
+    flex_stack_node(direction, None, gap, padding, align, justify, nv_style, with, test_id, children)
 }
 
 /// Horizontal flex container (`flex-direction: row`, centered cross-axis by default).
@@ -97,33 +114,18 @@ pub fn Row(
     #[prop(default)] test_id: OptTextProp,
     children: AnyView,
 ) -> impl View {
-    let gap = gap.into_copy();
-    let padding = padding.into_copy();
-    let align = align.into_copy();
-    let justify = justify.into_copy();
-    let nv_style = nv_style.into_copy();
-
-    Node::new()
-        .test_id(test_id)
-        .with(with)
-        .style(move || {
-            let theme = use_theme();
-            let mut sb = TypedStyle::new()
-                .flex_row()
-                .gap(gap.get().unwrap_or(theme.spacing.sm));
-            sb = match align.get() {
-                Some(a) => sb.align_items_str(a.as_ref()),
-                None => sb.align_items(FlexAlign::Center),
-            };
-            if let Some(p) = padding.get() {
-                sb = sb.padding(p);
-            }
-            if let Some(j) = justify.get() {
-                sb = sb.justify_content_str(j.as_ref());
-            }
-            sb.merge_opt(nv_style.get().as_ref())
-        })
-        .child(children)
+    flex_stack_node(
+        Prop::Static(Orientation::Horizontal),
+        Some(FlexAlign::Center),
+        gap,
+        padding,
+        align,
+        justify,
+        nv_style,
+        with,
+        test_id,
+        children,
+    )
 }
 
 /// Adaptive horizontal-to-vertical layout row for label+value and title+action pairs.
@@ -226,32 +228,18 @@ pub fn Col(
     #[prop(default)] test_id: OptTextProp,
     children: AnyView,
 ) -> impl View {
-    let gap = gap.into_copy();
-    let padding = padding.into_copy();
-    let align = align.into_copy();
-    let justify = justify.into_copy();
-    let nv_style = nv_style.into_copy();
-
-    Node::new()
-        .test_id(test_id)
-        .with(with)
-        .style(move || {
-            let theme = use_theme();
-            let mut sb = TypedStyle::new()
-                .flex_col()
-                .gap(gap.get().unwrap_or(theme.spacing.sm));
-            if let Some(p) = padding.get() {
-                sb = sb.padding(p);
-            }
-            if let Some(a) = align.get() {
-                sb = sb.align_items_str(a.as_ref());
-            }
-            if let Some(j) = justify.get() {
-                sb = sb.justify_content_str(j.as_ref());
-            }
-            sb.merge_opt(nv_style.get().as_ref())
-        })
-        .child(children)
+    flex_stack_node(
+        Prop::Static(Orientation::Vertical),
+        None,
+        gap,
+        padding,
+        align,
+        justify,
+        nv_style,
+        with,
+        test_id,
+        children,
+    )
 }
 
 /// Overlapping layout container (`position: relative`) hosting children directly so overlay

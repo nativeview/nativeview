@@ -6,11 +6,13 @@ pub mod attachment_picker;
 #[cfg(feature = "text-input")]
 pub mod auto_resize;
 pub mod drag_drop;
+pub mod emoji_picker;
 pub(crate) mod field_text;
 pub mod form_view;
 pub mod forms;
 #[cfg(feature = "text-input")]
 pub mod input;
+pub mod input_mask;
 #[cfg(all(feature = "text-input", feature = "button"))]
 pub mod password;
 #[cfg(all(feature = "text-input", feature = "button"))]

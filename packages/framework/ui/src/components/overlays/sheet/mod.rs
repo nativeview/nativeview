@@ -3,11 +3,15 @@
 //! inner-scroll handoff, [`SheetPresenter`] scale/corner-rounding/dim/blur scrubbing,
 //! `SheetVariant::Glass` (`nv.glass`), `FocusTrap`, single close-request path, and reduced motion.
 
-mod chrome;
-mod dock;
-mod floating;
-mod lifecycle;
-mod parts;
+#[doc(hidden)]
+pub mod chrome;
+pub mod dock;
+#[doc(hidden)]
+pub mod floating;
+#[doc(hidden)]
+pub mod lifecycle;
+#[doc(hidden)]
+pub mod parts;
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -16,12 +20,13 @@ use crate::theme::SpringSpec;
 use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{HostToolkit, use_trait};
 pub use nativeview_primitives::sheet::{
-    DragHandoff, PresenterEffectConfig, PresenterTransform, SheetCloseKind, SheetConfig,
-    SheetCornerResolutionInput, SheetDetent, SheetDockRect, SheetEdge, SheetGeometryStyle,
-    SheetHost, SheetLifecycleState, SheetMorphFrame, SheetPresenter, SheetPresenterContext,
-    SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken, adjust_safe_area_for_inset,
-    drawer_spring, floating_edge_margins, resolve_sheet_corners,
-    resolve_strict_concentric_sheet_corners, use_sheet_presenter,
+    DragHandoff, KeyedSettledRect, PresenterEffectConfig, PresenterTransform,
+    SHEET_SCROLLBAR_GUTTER_BASE_PX, SheetCloseKind, SheetConfig, SheetCornerResolutionInput,
+    SheetDetent, SheetDockRect, SheetEdge, SheetGeometryStyle, SheetHost, SheetLifecycleState,
+    SheetMorphFrame, SheetPresenter, SheetPresenterContext, SheetPresenterState, SheetSnapOutcome,
+    SheetState, SheetToken, adjust_safe_area_for_inset, drawer_spring, floating_edge_margins,
+    resolve_sheet_corners, resolve_strict_concentric_sheet_corners, sheet_scrollbar_gutter_px,
+    use_sheet_presenter,
 };
 use nativeview_reactive::{
     Callback, LocalSignal, Memo, StoredValue, Task, create_effect, on_cleanup, untrack,
@@ -41,14 +46,14 @@ use self::chrome::{
 };
 pub use self::dock::metrics::{SheetDockMetrics, build_dock_drag_pan};
 use self::dock::morph::{
-    KeyedSettledRect, build_dock_preview_layer, register_dock_drag_handler, sheet_destination_mod,
+    build_dock_preview_layer, register_dock_drag_handler, sheet_destination_mod,
     spawn_sheet_anim_loop, sync_sheet_open_state, sync_sheet_presenter, watch_dock_minimize,
     watch_sheet_config_sync,
 };
 pub use self::dock::{
     SheetDock, SheetDockHandle, host_supports_native_docked_sheet, use_sheet_dock,
 };
-pub(crate) use self::floating::host_realizes_glass;
+pub use self::floating::host_realizes_glass;
 pub use self::floating::sheet_safe_area_insets;
 use self::lifecycle::{
     build_sheet_outcome_handlers, handle_sheet_tab_key, init_sheet_state,
@@ -60,9 +65,9 @@ use nativeview_primitives::LiveFocusTrapSync;
 use self::parts::{
     build_body_pan, build_sheet_overlay_mods, resolve_layout_dir, resolve_sheet_root_style,
 };
-use crate::components::interactive::{InteractionProps, use_instance_id};
 use crate::components::layout::safe_area::SafeAreaEdges;
-use crate::parts::use_modal_close_latch_when;
+use crate::parts::{InteractionProps, use_instance_id, use_modal_close_latch_when};
+pub use crate::recipes::{SheetDockRecipe, SheetDockRecipeProps, SheetDockSlots};
 use crate::recipes::{
     SheetRecipe, SheetRecipeProps, SheetSlots, merge_slot_and_class, try_use_recipe_theme,
 };

@@ -1,24 +1,16 @@
 //! Public [`NativeCheckbox`] primitive emitting a zero-child [`LeafNode`] carrying `nv.checkbox`.
 
 use std::borrow::Cow;
-use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, InteractionEvent};
+use nativeview_abi::ColorRgba;
 pub use nativeview_checkbox::{CheckboxState, CheckboxValue};
-use nativeview_reactive::{Callback, untrack};
+use nativeview_reactive::Callback;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction};
-use nativeview_view::{
-    AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TypedEventModifier, View,
-    component, table_value,
-};
+use nativeview_tables::tables::{AriaRole, AriaTriState};
+use nativeview_view::{ModifierList, OptProp, OptTextProp, Prop, View, component};
 
 use crate::components::actions::{ToggleAction, is_space_key};
-use crate::components::interactive::InteractionProps;
-use crate::components::tooltip::{
-    apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
-};
-use crate::parts::use_form_checked_value;
+use crate::parts::build_native_toggle_leaf;
 
 /// Native OS tri-state checkbox primitive emitting a child-free [`LeafNode`] carrying
 /// `nv.checkbox`.
@@ -46,172 +38,43 @@ pub fn NativeCheckbox(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
-    let tip_ctx = use_tooltip_trigger();
-    let tip_target_id =
-        crate::components::tooltip::TooltipTriggerContext::resolve_target_id(&id, &test_id);
     let checked = checked.into_copy();
     let disabled = disabled.into_copy();
     let label_copy = label.into_copy();
     let tint = tint.into_copy();
-    let focusable = focusable.into_copy();
-    let tab_index = tab_index.into_copy();
-    let value_copy = value.into_copy();
-    let aria_desc = aria_describedby.into_copy();
-    let a11y_copy = accessibility_label.into_copy();
-    let nv_style = nv_style.into_copy();
-
-    let mut mods = ModifierList::new();
     let checkbox_row = Prop::Derived(Box::new(move || CheckboxValue {
         state: checked.get(),
         disabled: disabled.get(),
         label: label_copy.get().map(Cow::into_owned).unwrap_or_default(),
         tint: tint.get().map(nativeview_store::Rgba::from),
     }));
-    mods.push(table_value::<CheckboxValue, _>(checkbox_row));
-
-    let action_invoke = if let Some(act) = action {
-        let (act_mod, invoke) = act.into_parts();
-        mods.push(act_mod);
-        invoke
-    } else {
-        None
-    };
-
-    if let Some(field_name) = name {
-        let is_checked = Prop::Derived(Box::new(move || checked.get().is_checked())).into_copy();
-        use_form_checked_value(
-            field_name.clone(),
-            is_checked,
-            disabled,
-            value_copy,
-            move |restored| {
-                if let Some(handler) = on_change {
-                    let _ = handler.try_call(restored);
-                }
-                if let Some(invoke) = action_invoke {
-                    let _ = invoke.try_call(restored);
-                }
-            },
-        );
-        if let Some(focus) = crate::parts::form_focus_target(Some(&field_name)) {
-            mods.push(focus);
-        }
-        let form_mods = crate::parts::html_invoker_mod(
-            OptTextProp::default(),
-            OptTextProp::Static(Some(Cow::Owned(field_name))),
-            OptTextProp::Derived(Box::new(move || value_copy.get())),
-            OptTextProp::default(),
-            OptTextProp::default(),
-            OptTextProp::default(),
-            OptTextProp::default(),
-        );
-        mods.extend_list(form_mods);
-    }
-
-    let has_toggle_handler = on_change.is_some() || action_invoke.is_some();
-    #[cfg(feature = "haptics")]
-    if has_toggle_handler {
-        mods.push(nativeview_haptics::press_haptic_modifier(Prop::Derived(
-            Box::new(move || {
-                if checked.get().toggled_bool() {
-                    nativeview_haptics::PressHaptic::ToggleOn
-                } else {
-                    nativeview_haptics::PressHaptic::ToggleOff
-                }
-            }),
-        )));
-    }
-    mods.extend_list(with);
-
-    let a11y_label = OptTextProp::Derived(Box::new(move || {
-        a11y_copy.get().or_else(|| label_copy.get())
-    }));
-    let merged_desc = OptTextProp::Derived(Box::new(move || {
-        merge_aria_describedby(aria_desc.get().map(Cow::into_owned), tip_ctx).map(Cow::Owned)
-    }));
-
-    let mut node = LeafNode::new()
-        .debug_id(id)
-        .test_id(test_id)
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::Checkbox)
-                .label(a11y_label)
-                .checked(move || {
-                    Some(match checked.get() {
-                        CheckboxState::Unchecked => AriaTriState::False,
-                        CheckboxState::Checked => AriaTriState::True,
-                        CheckboxState::Indeterminate => AriaTriState::Mixed,
-                    })
-                })
-                .described_by(merged_desc),
-        )
-        .with(
-            InteractionProps::new()
-                .disabled(disabled)
-                .focusable(focusable)
-                .tab_index(move || tab_index.get()),
-        );
-
-    if nv_style.is_reactive() || nv_style.get().is_some() || tip_ctx.is_some() {
-        node = node.style(move || {
-            let base = nv_style.get().unwrap_or_default();
-            apply_tooltip_disabled_pointer_events(base, disabled.get(), tip_ctx)
-        });
-    }
-
-    node = node.with(mods);
-
-    if let Some(tip) = tip_ctx {
-        node = node
-            .on_blur(move |_| {
-                let _ = tip.on_blur.try_call(());
+    let is_checked = Prop::Derived(Box::new(move || checked.get().is_checked())).into_copy();
+    build_native_toggle_leaf(
+        checkbox_row,
+        AriaRole::Checkbox,
+        move || {
+            Some(match checked.get() {
+                CheckboxState::Unchecked => AriaTriState::False,
+                CheckboxState::Checked => AriaTriState::True,
+                CheckboxState::Indeterminate => AriaTriState::Mixed,
             })
-            .when(
-                move || !disabled.get(),
-                move || {
-                    let target = tip_target_id.clone();
-                    TypedEventModifier::<Interaction> {
-                        event: InteractionEvent::Focus,
-                        listener: Rc::new(move |_| {
-                            let _ = tip.on_focus_target.try_call(target.clone());
-                        }),
-                    }
-                },
-            );
-    }
-
-    if has_toggle_handler {
-        let toggle_active = Prop::Derived(Box::new(move || !disabled.get()));
-        node = node.when(toggle_active, move || {
-            let fire = move || {
-                if untrack(|| disabled.get()) {
-                    return;
-                }
-                let next = untrack(|| checked.get()).toggled_bool();
-                if let Some(handler) = on_change {
-                    let _ = handler.try_call(next);
-                }
-                if let Some(act) = action_invoke {
-                    let _ = act.try_call(next);
-                }
-            };
-            let press_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::Press,
-                listener: Rc::new(move |_| fire()),
-            };
-            let key_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::KeyDown,
-                listener: Rc::new(move |cx| {
-                    if is_space_key(cx.event()) {
-                        cx.stop_propagation();
-                        fire();
-                    }
-                }),
-            };
-            (press_mod, key_mod)
-        });
-    }
-
-    node
+        },
+        is_checked,
+        move || checked.get().toggled_bool(),
+        is_space_key,
+        disabled,
+        label_copy,
+        focusable.into_copy(),
+        tab_index.into_copy(),
+        name,
+        value.into_copy(),
+        on_change,
+        action,
+        id,
+        aria_describedby.into_copy(),
+        accessibility_label.into_copy(),
+        test_id,
+        nv_style.into_copy(),
+        with,
+    )
 }

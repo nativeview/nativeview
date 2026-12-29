@@ -229,6 +229,10 @@ pub trait SurfaceStyleExt: Sized {
 
     /// Emits EVERY text visual property explicitly with zero string formatting.
     fn text_style(self, t: TypedTextStyle<ColorRgba>) -> Self;
+
+    /// Applies `plus-lighter` chromatic muted secondary label styling tuned for tinted, glass,
+    /// and photo surfaces, with automatic opaque fallback under forced colors or high contrast.
+    fn chromatic_muted_text(self, theme: &crate::theme::Theme, forced_colors: bool) -> Self;
 }
 
 #[nativeview_style::origins(writes)]
@@ -249,6 +253,12 @@ impl SurfaceStyleExt for TypedStyle {
             .font_weight(t.font_weight)
             .text_align(t.text_align)
             .opacity(t.opacity)
+    }
+
+    #[inline]
+    fn chromatic_muted_text(self, theme: &crate::theme::Theme, forced_colors: bool) -> Self {
+        self.color(theme.chromatic_muted_text_color(forced_colors))
+            .mix_blend_mode(theme.chromatic_muted_text_blend(forced_colors))
     }
 }
 

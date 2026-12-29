@@ -9,11 +9,11 @@ recipe! {
         slots: { root, handle, handle_bar, header, title, close, close_label, content, footer },
         base: {
             root: "fixed flex bg-popover text-popover-foreground border hc:border-2 border-border shadow-lg",
-            handle: "shrink-0 flex items-center justify-center rounded-sm cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            handle: "shrink-0 flex items-center justify-center rounded-concentric-[4px] cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             handle_bar: "rounded-full bg-border-strong opacity-65",
             header: "w-full shrink-0 flex flex-row flex-wrap items-center justify-between gap-1 px-4 py-3",
             title: "shrink min-w-0 break-words text-sm font-bold text-start text-foreground",
-            close: "shrink-0 min-h-[30px] px-2 py-1 flex flex-row items-center justify-center rounded-md bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            close: "shrink-0 min-h-[30px] px-2 py-1 flex flex-row items-center justify-center rounded-concentric-[6px] bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             close_label: "text-xs font-semibold text-center text-muted-foreground",
             content: "flex-1 shrink min-h-0 w-full flex flex-col overflow-y-auto",
             footer: "w-full shrink-0 min-w-0 flex flex-row items-center gap-2",

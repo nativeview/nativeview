@@ -11,16 +11,19 @@ use nativeview_tables::tables::{AriaRole, AriaTriState, OverflowWrap, TextAlign}
 use nativeview_view::{AriaProps, IntoAnyView, ModifierList, Node, Show, Text, TextProp, View};
 use nativeview_virtual_list::{AriaConfig, VirtualList, VirtualListController};
 
-use super::state::{CommandItem, CommandPaletteAction, CommandPaletteState};
+use nativeview_primitives::command_palette::{
+    CommandItem, CommandPaletteAction, CommandPaletteState,
+};
 use crate::components::actions::{Badge, BadgeVariant};
-use crate::components::interactive::{with_pressable_states, InteractionProps};
+use crate::components::interactive::with_pressable_states;
+use crate::parts::InteractionProps;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
 
 /// Builds the non-focusable controlled virtualized listbox (`AriaRole::ListBox`) for
-/// [`super::CommandPalette`].
+/// [`crate::CommandPalette`].
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_palette_listbox(
+pub fn build_palette_listbox(
     lbid: String,
     items_copy: CopyProp<Vec<CommandItem>>,
     state: LocalSignal<CommandPaletteState>,

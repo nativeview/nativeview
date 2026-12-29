@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use nativeview_interop::traits::CanHover;
 use nativeview_primitives::ScrollAffordance;
-use nativeview_reactive::{LocalSignal, StoredValue, create_effect, untrack};
+use nativeview_reactive::{LocalSignal, Memo, StoredValue, create_effect, untrack};
 use nativeview_store::Length;
 use nativeview_style::{StyleSpec, TypedStyle, tw};
 use nativeview_tables::LayoutDirection;
@@ -53,6 +53,7 @@ pub fn ScrollArea(
     #[prop(default = 0.0)] fading_edge_length: Prop<f32>,
     #[prop(default = 0.0)] scroll_padding: Prop<f32>,
     #[prop(default = true)] bounce: Prop<bool>,
+    #[prop(default = true)] reserve_scrollbar_gutter: Prop<bool>,
     #[prop(default = false)] horizontal_affordance: Prop<bool>,
     #[prop(default)] direction: OptProp<LayoutDirection>,
     #[prop(optional, strip_option)] viewport_ref: Option<NodeRef>,
@@ -68,10 +69,11 @@ pub fn ScrollArea(
         overscroll_x.into_copy(),
         overscroll_y.into_copy(),
     );
-    let (fade_copy, pad_copy, bounce_copy, afford_copy) = (
+    let (fade_copy, pad_copy, bounce_copy, reserve_gutter_copy, afford_copy) = (
         fading_edge_length.into_copy(),
         scroll_padding.into_copy(),
         bounce.into_copy(),
+        reserve_scrollbar_gutter.into_copy(),
         horizontal_affordance.into_copy(),
     );
     let (dir_copy, class_copy, nv_style_copy) = (
@@ -206,12 +208,39 @@ pub fn ScrollArea(
         .scroll_padding_left(Prop::Derived(Box::new(move || pad_copy.get())))
         .bounce(Prop::Derived(Box::new(move || bounce_copy.get())));
 
+    let gutter_memo = Memo::new(move || {
+        if !reserve_gutter_copy.get() {
+            return (0.0f32, false);
+        }
+        let ts = use_theme().text_scale;
+        state.with(|s| (s.inline_end_gutter_px(ts), s.is_rtl))
+    });
+    let gutter_mod = table_effect(
+        Prop::Derived(Box::new(move || gutter_memo.get())),
+        |tx, node, &(gutter_px, is_rtl): &(f32, bool)| {
+            let row = tx.edit::<Layout>(node);
+            if gutter_px > 0.0 {
+                if is_rtl {
+                    row.padding_left(Length::points(gutter_px))
+                        .padding_right(Length::points(0.0));
+                } else {
+                    row.padding_right(Length::points(gutter_px))
+                        .padding_left(Length::points(0.0));
+                }
+            } else {
+                row.padding_left(Length::points(0.0))
+                    .padding_right(Length::points(0.0));
+            }
+        },
+    );
+
     let idle_for_scroll = idle_job.clone();
     let mut viewport = Node::new()
         .test_id(viewport_id)
         .node_ref(vp_ref)
         .with(scroll_props)
         .with(seek_mod)
+        .with(gutter_mod)
         .style(move || {
             let mut s = TypedStyle::col()
                 .width_pct(100.0)
