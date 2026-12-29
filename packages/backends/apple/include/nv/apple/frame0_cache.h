@@ -55,8 +55,13 @@ class Frame0Cache {
 };
 
 /// Default cache file of an app: `Library/Caches/<bundle-id>/frame0.nv02`, or `nil` (removing any
-/// stale cache file) when `Info.plist` sets `NvDisableFrame0Cache` to `YES`.
+/// stale cache file and `.snap` sibling) when `Info.plist` sets `NvDisableFrame0Cache` to `YES`.
 NSString *_Nullable default_frame0_path(NSString *_Nullable bundle_id) noexcept;
+
+/// Testable overload resolving `<caches_dir>/<bundle_id>/frame0.nv02` against an explicit plist dict.
+NSString *_Nullable default_frame0_path_in(NSString *_Nullable bundle_id,
+                                           NSString *_Nullable caches_dir,
+                                           NSDictionary *_Nullable info) noexcept;
 
 }  // namespace nv::apple
 

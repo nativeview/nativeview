@@ -112,7 +112,8 @@ void apply_bundle_defaults(nv::host::LaunchOptions &opts, NSDictionary<NSString 
 #endif
       ;
   if (opts.frame0_path.empty() && opts.pair_uri.empty() && opts.screenshot_path.empty() && hasBundledApp) {
-    if (NSString *f0 = nv::apple::default_frame0_path(dict_str(@"CFBundleIdentifier"))) opts.frame0_path = f0.UTF8String ?: "";
+    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    if (NSString *f0 = nv::apple::default_frame0_path_in(dict_str(@"CFBundleIdentifier"), caches, info)) opts.frame0_path = f0.UTF8String ?: "";
   }
 }
 

@@ -1,8 +1,11 @@
 #import <nv/apple/frame0_cache.h>
+#import <nv/apple/privacy_screen.h>
 #import <nv/apple/value_bridge.h>
 
 #include <cmath>
 #include <cstring>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 
 namespace nv::apple {
@@ -76,18 +79,46 @@ std::optional<NvFrame0Key> Frame0Cache::save(NvAppleComponentHost *host, const F
   return k;
 }
 
-NSString *default_frame0_path(NSString *bundle_id) noexcept {
-  if (bundle_id.length == 0u) return nil;
-  NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
-  NSString *path = [[caches stringByAppendingPathComponent:bundle_id] stringByAppendingPathComponent:@"frame0.nv02"];
-  id disabled = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NvDisableFrame0Cache"];
-  if ([disabled isKindOfClass:[NSNumber class]] && [(NSNumber *)disabled boolValue]) {
-    if (path.length > 0u) {
-      [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
-    }
+static bool is_safe_bundle_component(NSString *bundle_id) noexcept {
+  if (bundle_id.length == 0u || [bundle_id isEqualToString:@"."] || [bundle_id isEqualToString:@".."]) return false;
+  for (NSUInteger i = 0u, n = bundle_id.length; i < n; ++i) {
+    const unichar c = [bundle_id characterAtIndex:i];
+    if (c == '/' || c == '\\' || c == 0u) return false;
+  }
+  return true;
+}
+
+static void unlink_regular_file(NSString *path) noexcept {
+  if (path.length == 0u) return;
+  const char *fs = path.fileSystemRepresentation;
+  if (fs == nullptr) return;
+  // POSIX unlink(2) removes regular files/symlinks only (never recurses into directories).
+  (void)::unlink(fs);
+}
+
+NSString *default_frame0_path_in(NSString *bundle_id, NSString *caches_dir, NSDictionary *info) noexcept {
+  if (!is_safe_bundle_component(bundle_id) || caches_dir.length == 0u) return nil;
+  NSString *bundle_dir = [caches_dir stringByAppendingPathComponent:bundle_id];
+  struct stat st{};
+  if (::lstat(bundle_dir.fileSystemRepresentation, &st) == 0 && (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode))) {
+    return nil;
+  }
+  NSString *path = [bundle_dir stringByAppendingPathComponent:@"frame0.nv02"];
+  if (plist_bool_enabled(info, @"NvDisableFrame0Cache")) {
+    unlink_regular_file(path);
+    unlink_regular_file([path stringByAppendingString:@".snap"]);
     return nil;
   }
   return path;
 }
 
+NSString *default_frame0_path(NSString *bundle_id) noexcept {
+  NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+  return default_frame0_path_in(bundle_id, caches, NSBundle.mainBundle.infoDictionary);
+}
+
 }  // namespace nv::apple
+
+extern "C" NSString *nv_apple_resolve_frame0_path(NSString *bundle_id, NSString *caches_dir, NSDictionary *info) {
+  return nv::apple::default_frame0_path_in(bundle_id, caches_dir, info);
+}

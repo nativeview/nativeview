@@ -1,6 +1,7 @@
 #import "SceneDelegate.h"
 
 #import "OsModules.h"
+#import <nv/apple/privacy_screen.h>
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
 #import <nv/companion/apple/bridge.h>
 #endif
@@ -14,41 +15,31 @@
   if (nv_companion_apple_route_url(url.absoluteString, preAttach)) return;
 #endif
   // `nv://pair?...` configures the thin-client pairing session; it is never an app deep link.
-  if (NvIsPairURL(url)) {
-    [rootVC applyPairURL:url];
-    return;
-  }
+  if (NvIsPairURL(url)) { [rootVC applyPairURL:url]; return; }
 #if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
-  const uint32_t targetSurfaceId =
-      (rootVC != nil && rootVC.surfaceId != 0u) ? rootVC.surfaceId : _surfaceId;
+  const uint32_t targetSurfaceId = (rootVC != nil && rootVC.surfaceId != 0u) ? rootVC.surfaceId : _surfaceId;
   nv::ios::notify_incoming_url(url.absoluteString, NvSurfaceToken{targetSurfaceId, 0u});
 #endif
 }
 
-- (void)_handleUserActivity:(nullable NSUserActivity *)activity
-                     rootVC:(nullable NvIosRootViewController *)rootVC {
+- (void)_handleUserActivity:(nullable NSUserActivity *)activity rootVC:(nullable NvIosRootViewController *)rootVC {
   if (activity == nil || ![activity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb]) return;
   [self _handleIncomingURL:activity.webpageURL rootVC:rootVC];
 }
 
 - (nullable NvIosRootViewController *)_currentRootViewController {
   UIViewController *root = self.window.rootViewController;
-  return [root isKindOfClass:[NvIosRootViewController class]]
-             ? (NvIosRootViewController *)root
-             : nil;
+  return [root isKindOfClass:[NvIosRootViewController class]] ? (NvIosRootViewController *)root : nil;
 }
 
-- (void)scene:(UIScene *)scene
-    willConnectToSession:(UISceneSession *)session
-                 options:(UISceneConnectionOptions *)connectionOptions {
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions {
   if (![scene isKindOfClass:[UIWindowScene class]]) return;
+  nv::apple::privacy_screen_install();
 
   id<UIApplicationDelegate> appDelegate = UIApplication.sharedApplication.delegate;
-  if ([appDelegate isKindOfClass:[NvIosAppDelegate class]]) {
-    _surfaceId = [(NvIosAppDelegate *)appDelegate registerSceneDelegate:self forSession:session];
-  } else {
-    _surfaceId = NvAllocateIosSurfaceId();
-  }
+  _surfaceId = [appDelegate isKindOfClass:[NvIosAppDelegate class]]
+                   ? [(NvIosAppDelegate *)appDelegate registerSceneDelegate:self forSession:session]
+                   : NvAllocateIosSurfaceId();
 
   UIWindowScene *windowScene = (UIWindowScene *)scene;
   UIWindow *window = [[UIWindow alloc] initWithWindowScene:windowScene];
@@ -59,20 +50,11 @@
   rootVC.initialDisplayScale = windowScene.screen.scale > 0.0 ? windowScene.screen.scale : 2.0;
   rootVC.initialDarkMode = windowScene.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
   rootVC.initialContentSizeCategory = windowScene.traitCollection.preferredContentSizeCategory;
-  for (UIOpenURLContext *ctx in connectionOptions.URLContexts) {
-    [self _handleIncomingURL:ctx.URL rootVC:rootVC];
-  }
-  for (NSUserActivity *activity in connectionOptions.userActivities) {
-    [self _handleUserActivity:activity rootVC:rootVC];
-  }
+  for (UIOpenURLContext *ctx in connectionOptions.URLContexts) [self _handleIncomingURL:ctx.URL rootVC:rootVC];
+  for (NSUserActivity *activity in connectionOptions.userActivities) [self _handleUserActivity:activity rootVC:rootVC];
   if (connectionOptions.URLContexts.count == 0 && connectionOptions.userActivities.count == 0) {
     NSString *clipUrlEnv = NSProcessInfo.processInfo.environment[@"_XCAppClipURL"];
-    if (clipUrlEnv.length > 0) {
-      NSURL *clipUrl = [NSURL URLWithString:clipUrlEnv];
-      if (clipUrl != nil) {
-        [self _handleIncomingURL:clipUrl rootVC:rootVC];
-      }
-    }
+    if (clipUrlEnv.length > 0) [self _handleIncomingURL:[NSURL URLWithString:clipUrlEnv] rootVC:rootVC];
   }
   window.rootViewController = rootVC;
   self.window = window;
@@ -82,18 +64,23 @@
 #endif
 }
 
+- (void)sceneWillResignActive:(UIScene *)scene {
+  if ([scene isKindOfClass:[UIWindowScene class]]) nv::apple::privacy_screen_show((UIWindowScene *)scene);
+}
+
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+  if ([scene isKindOfClass:[UIWindowScene class]]) nv::apple::privacy_screen_hide((UIWindowScene *)scene);
+}
+
 - (void)sceneDidEnterBackground:(UIScene *)scene {
-  (void)scene;
+  if ([scene isKindOfClass:[UIWindowScene class]]) nv::apple::privacy_screen_show((UIWindowScene *)scene);
   [[self _currentRootViewController] saveFrame0IfNeeded];
 }
 
 - (void)sceneDidDisconnect:(UIScene *)scene {
+  if ([scene isKindOfClass:[UIWindowScene class]]) nv::apple::privacy_screen_disconnect((UIWindowScene *)scene);
   @autoreleasepool {
-    UIViewController *root = self.window.rootViewController;
-    if ([root isKindOfClass:[NvIosRootViewController class]]) {
-      [(NvIosRootViewController *)root saveFrame0IfNeeded];
-      [(NvIosRootViewController *)root teardownSurface];
-    }
+    if (NvIosRootViewController *root = [self _currentRootViewController]) { [root saveFrame0IfNeeded]; [root teardownSurface]; }
     self.window.rootViewController = nil;
     self.window = nil;
   }
@@ -110,9 +97,7 @@
 - (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
   (void)scene;
   NvIosRootViewController *rootVC = [self _currentRootViewController];
-  for (UIOpenURLContext *ctx in URLContexts) {
-    [self _handleIncomingURL:ctx.URL rootVC:rootVC];
-  }
+  for (UIOpenURLContext *ctx in URLContexts) [self _handleIncomingURL:ctx.URL rootVC:rootVC];
 }
 
 - (void)scene:(UIScene *)scene continueUserActivity:(NSUserActivity *)userActivity {
