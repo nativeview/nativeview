@@ -124,6 +124,20 @@ pub enum EntityValue {
     Map(BTreeMap<String, EntityValue>),
 }
 
+impl From<&str> for EntityValue {
+    #[inline]
+    fn from(value: &str) -> Self {
+        Self::Text(value.to_owned())
+    }
+}
+
+impl From<String> for EntityValue {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self::Text(value)
+    }
+}
+
 impl PartialEq for EntityValue {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {

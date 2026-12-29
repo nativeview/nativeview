@@ -45,10 +45,6 @@ impl Clock for SinceStart {
     }
 }
 
-fn text(text: impl Into<String>) -> EntityValue {
-    EntityValue::Text(text.into())
-}
-
 fn deals() -> Schema {
     let stages = STAGES.map(|(id, name, tint)| ChoiceOption::new(id).named(name).tinted(tint));
     Schema::new("deals", vec![
@@ -73,11 +69,11 @@ fn deal(at: usize) -> EntityRow {
         None => format!("{company} {}", 2025 + at % 3),
     };
     let mut fields = FieldMap::from([
-        ("title".to_owned(), text(title)),
-        ("stage".to_owned(), text(STAGES[at * 11 % 23 % STAGES.len()].0)),
+        ("title".to_owned(), title.into()),
+        ("stage".to_owned(), STAGES[at * 11 % 23 % STAGES.len()].0.into()),
         ("amount".to_owned(), EntityValue::Float((at * 137 % 96 + 4) as f64 * 1_250.0)),
         ("closes".to_owned(), EntityValue::Int(NEW_YEAR + (at * 53 % 320) as i64)),
-        ("tags".to_owned(), EntityValue::List((0..at % 3).map(|tag| text(TAGS[(at + tag) % TAGS.len()])).collect())),
+        ("tags".to_owned(), EntityValue::List((0..at % 3).map(|tag| EntityValue::from(TAGS[(at + tag) % TAGS.len()])).collect())),
         ("signed".to_owned(), EntityValue::Bool(at.is_multiple_of(4))),
     ]);
     if !at.is_multiple_of(9) {
@@ -100,7 +96,7 @@ fn person_id(at: usize) -> EntityId {
 fn filled_store() -> EntityStore {
     let store = EntityStore::with_clock(Shared::new(SinceStart));
     let people = PEOPLE.iter().enumerate().map(|(at, name)| {
-        EntityRow::new(person_id(at), FieldMap::from([("name".to_owned(), text(*name))]), 1)
+        EntityRow::new(person_id(at), FieldMap::from([("name".to_owned(), (*name).into())]), 1)
     });
     store.apply_table_snapshot("people", people, SnapshotStamp::new(1, 1), true);
     store.apply_table_snapshot("deals", (0..DEALS).map(deal), SnapshotStamp::new(1, 1), true);

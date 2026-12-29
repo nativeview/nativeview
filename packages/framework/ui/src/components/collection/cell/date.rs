@@ -16,6 +16,9 @@ use crate::components::date_picker_calendar::{
 };
 use crate::components::date_picker_state::{DatePickerAction, DatePickerState};
 
+/// How far a finger moves at most in a tap, in logical pixels.
+const TAP: f32 = nativeview_abi::runtime::TOUCH_SLOP_DP as f32;
+
 /// The day that is meant by the text in the editor.
 fn meant(cell: &CellContext, text: &str) -> Option<CalendarDate> {
     let read = || {
@@ -109,9 +112,23 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
         }
     };
     let has_focus = LocalSignal::new(takes_focus(table));
-    // A press on the field brings the focus. Browsers close the calendar in between.
-    let is_pressed = LocalSignal::new(false);
+    // Where a finger is on the field. It brings the focus when it goes up, and browsers close the calendar before that.
+    let pressed = LocalSignal::new(None::<(f32, f32)>);
     let field = input::field(frame, cell.clone(), &id, has_focus, key, leave.clone());
+    // A finger that has moved is no tap, so it brings no focus.
+    let release = {
+        let leave = leave.clone();
+        move |x: f32, y: f32| {
+            let Some((from_x, from_y)) = untrack(|| pressed.get()) else { return };
+            if (x - from_x).hypot(y - from_y) <= TAP {
+                return;
+            }
+            pressed.set(None);
+            if !untrack(|| has_focus.get() || calendar.with(DatePickerState::is_open)) {
+                leave();
+            }
+        }
+    };
 
     let callbacks = CalendarCallbacks {
         on_prev: Callback::new(move |()| calendar.with_mut(DatePickerState::prev_month)),
@@ -124,7 +141,7 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
         // The edit goes on as long as the field has the focus.
         on_close: Callback::new(move |()| {
             calendar.with_mut(DatePickerState::close);
-            if !untrack(|| has_focus.get() || is_pressed.get()) {
+            if !untrack(|| has_focus.get() || pressed.get().is_some()) {
                 leave();
             }
         }),
@@ -158,8 +175,11 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
         .child(
             Node::new()
                 .debug_id(trigger)
-                .on_pointer(InteractionEvent::PointerDown, move |_| is_pressed.set(true))
-                .on_pointer(InteractionEvent::PointerCancel, move |_| is_pressed.set(false))
+                .on_pointer(InteractionEvent::PointerDown, move |cx| {
+                    pressed.set(Some((cx.event().x(), cx.event().y())));
+                })
+                .on_pointer(InteractionEvent::PointerUp, move |cx| release(cx.event().x(), cx.event().y()))
+                .on_pointer(InteractionEvent::PointerCancel, move |_| pressed.set(None))
                 .style(|| TypedStyle::new().width_pct(100.0).height_pct(100.0).min_width_px(0.0))
                 .child(field),
         )

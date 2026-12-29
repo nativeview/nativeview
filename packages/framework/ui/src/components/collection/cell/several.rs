@@ -51,6 +51,14 @@ impl Room {
         self.sizes.iter().find(|(known, _)| known == key).map(|(_, size)| *size)
     }
 
+    /// How large one of them is without the number, if it is `size` now and must not be wider than `most`.
+    fn whole(&self, key: &Key, size: Size, most: Option<f32>) -> Size {
+        // One that is as wide as it may be wants to be wider. How much, is what was seen before.
+        let is_cut = most.is_some_and(|most| size.width + ROUNDING >= most);
+        let before = self.size(key).filter(|_| is_cut).map_or(0.0, |known| known.width);
+        Size { width: size.width.max(before), ..size }
+    }
+
     /// Notes how large one of them is.
     fn measure(&mut self, key: &Key, size: Size) {
         match self.sizes.iter_mut().find(|(known, _)| known == key) {
@@ -121,10 +129,10 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
             })
         })
     });
-    // The first one leaves room for the number. So a number that comes or goes never changes how wide one is.
+    // If only the first one can be seen, it leaves room for the number. The others are there because there is room.
     let most = Memo::new(move || {
-        let line = room.with(|room| room.line);
-        (line > 0.0).then(|| (line - GAP - number.get()).max(0.0))
+        let is_alone = shown.get() == Some(1) && keys.with(Vec::len) > 1;
+        is_alone.then(|| (room.with(|room| room.line) - GAP - number.get()).max(0.0))
     });
     // As high as one of them alone. For a record, that depends on the font.
     let height = Memo::new(move || {
@@ -178,13 +186,15 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
                     Node::new()
                         .style(move || {
                             let style = TypedStyle::new().flex_row().align_items(FlexAlign::Center).min_width_px(0.0);
-                            match most.get() {
+                            match most.get().filter(|_| at.get() == 0) {
                                 Some(most) => style.flex_shrink(0.0).max_width_px(most),
                                 None => style.max_width_pct(100.0),
                             }
                         })
                         .on_resize(move |cx| {
                             let size = Size { width: cx.event().width(), height: cx.event().height() };
+                            let most = untrack(|| most.get().filter(|_| at.get() == 0));
+                            let size = untrack(|| room.with(|room| room.whole(&key, size, most)));
                             if untrack(|| room.with(|room| room.size(&key))) != Some(size) {
                                 room.with_mut(|room| room.measure(&key, size));
                             }
@@ -222,6 +232,23 @@ mod tests {
         assert_eq!(shown(30.0, &[60.0]), Some(1));
         // A small one after a large one does not jump the queue.
         assert_eq!(shown(100.0, &[60.0, 90.0, 5.0]), Some(1));
+    }
+
+    #[test]
+    fn a_tag_that_is_cut_is_remembered_as_wide_as_it_was() {
+        let (key, size) = (Key(EntityValue::Text("a".into())), |width: f32| Size { width, height: 20.0 });
+        let mut room = Room::default();
+        let mut see = |width: f32, most: Option<f32>| {
+            let size = room.whole(&key, size(width), most);
+            room.measure(&key, size);
+            size.width
+        };
+        assert_eq!(see(190.0, None), 190.0);
+        assert_eq!(see(180.0, Some(180.0)), 190.0, "it is cut");
+        assert_eq!(see(179.5, Some(180.0)), 190.0, "layouts round");
+        assert_eq!(see(120.0, Some(180.0)), 120.0, "it has another name");
+        assert_eq!(see(90.0, None), 90.0);
+        assert_eq!(see(100.0, Some(100.0)), 100.0, "a longer one");
     }
 
     #[test]

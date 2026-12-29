@@ -209,6 +209,20 @@ fn a_tap_on_a_date_goes_on_with_the_keyboard() {
     phone.blur(DAY);
     assert!(!phone.is_editing());
 
+    // Neither does one that leaves the field before it goes up. So nothing keeps the edit.
+    phone.tap(0, 0);
+    press(&mut phone, InteractionEvent::PointerDown);
+    close(&mut phone, DAYS);
+    phone.pointer(DAY, InteractionEvent::PointerUp, 10.0, 60.0, EventFlags::EMPTY);
+    assert!(!phone.is_editing());
+    // While the calendar is open, it does.
+    phone.tap(0, 0);
+    press(&mut phone, InteractionEvent::PointerDown);
+    phone.pointer(DAY, InteractionEvent::PointerUp, 10.0, 60.0, EventFlags::EMPTY);
+    assert!(phone.is_editing() && is_open(&phone, DAYS));
+    close(&mut phone, DAYS);
+    assert!(!phone.is_editing());
+
     // A finger that goes on to scroll brings no focus.
     phone.tap(0, 0);
     press(&mut phone, InteractionEvent::PointerDown);

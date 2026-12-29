@@ -92,6 +92,68 @@ fn several_tags_change_neither_the_height_nor_the_date() {
     }
 }
 
+/// The room for the number of hidden tags belongs to nobody where all are there. The line of the tags is only as wide as they
+/// are, so taking it from the first one would make the line narrower, and then the tag again, until nothing is left of it.
+#[test]
+fn a_very_short_tag_takes_nothing_from_the_one_before_it() {
+    let names = ["Enterprise", "Q4", "A", "Renewal"];
+    let kind = FieldType::choices(names);
+    let schema = Schema::new("deals", vec![Field::new("title", FieldType::Text), Field::new("tags", kind), Field::new("stage", FieldType::Text)]);
+    let schema = schema.unwrap();
+    let tags = |tags: &[&str]| EntityValue::List(tags.iter().map(|tag| text(tag)).collect());
+    for scale in [1.0, 1.5, 2.0] {
+        // The tags are the last field, or one before it.
+        for fields in [["title", "stage", "tags"], ["title", "tags", "stage"]] {
+            let theme = Theme::LIGHT.with_text_scale(scale);
+            let mut phone = drawn(430.0, theme, "en-US", schema.clone(), seeing(&fields));
+            for (id, own) in [("a", &["Enterprise"][..]), ("b", &["Enterprise", "A"]), ("c", &["Renewal", "Q4"])] {
+                set(&mut phone, id, "stage", text("x"));
+                set(&mut phone, id, "tags", tags(own));
+            }
+            phone.catch_up();
+            let width = |line: usize, tag: &str| phone.text_rect(line, tag).width;
+            assert_eq!(width(0, "Enterprise"), width(1, "Enterprise"), "{scale} {fields:?}");
+            assert!(width(0, "Enterprise") > 50.0 && width(2, "Renewal") > 35.0, "{scale} {fields:?}");
+            assert!(width(1, "A") > 5.0 && width(2, "Q4") > 10.0, "{scale} {fields:?}");
+        }
+    }
+}
+
+/// A date is whole, with a time or without, and what stands beside it is not covered.
+#[test]
+fn a_date_with_a_time_is_whole_and_covers_nothing() {
+    let schema = Schema::new("deals", vec![
+        Field::new("title", FieldType::Text),
+        Field::new("stage", FieldType::choice(["Waiting for the lawyers", "won"])),
+        Field::new("call", FieldType::DateTime),
+        Field::new("owner", FieldType::Text),
+    ]);
+    let schema = schema.unwrap();
+    for (scale, locale) in [(1.0, "en-US"), (1.5, "en-US"), (2.0, "en-US"), (1.0, "ar"), (1.5, "ar")] {
+        for fields in [["title", "stage", "call", "owner"], ["title", "stage", "owner", "call"], ["title", "owner", "stage", "call"]] {
+            let on = |width: f32| {
+                let theme = Theme::LIGHT.with_text_scale(scale);
+                let mut phone = drawn(width, theme, locale, schema.clone(), seeing(&fields));
+                set(&mut phone, "a", "stage", text("Waiting for the lawyers"));
+                set(&mut phone, "a", "call", EntityValue::Int(1_798_727_400_000));
+                set(&mut phone, "a", "owner", text("Bartholomew Featherstonehaugh"));
+                phone.catch_up();
+                phone
+            };
+            let (phone, wide) = (on(390.0), on(1200.0));
+            // The digits of the year, in the digits of the language.
+            let call = phone.texts(0).into_iter().find(|text| text.contains("2026") || text.contains("٢٠٢٦")).expect("a date");
+            let (rect, whole) = (phone.text_rect(0, &call), wide.text_rect(0, &call));
+            assert!((rect.width - whole.width).abs() < 1.0, "{scale} {locale} {fields:?}: {} of {}", rect.width, whole.width);
+            for other in ["Waiting for the lawyers", "Bartholomew Featherstonehaugh"] {
+                let other = phone.text_rect(0, other);
+                let is_beside = other.x + other.width <= rect.x + 0.6 || rect.x + rect.width <= other.x + 0.6;
+                assert!(is_beside, "{scale} {locale} {fields:?}: {other:?} {rect:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_long_name_gets_shorter_before_a_number_does() {
     let long = "A name that is much longer than the screen of any phone that people carry around with them";

@@ -3,6 +3,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_backend_skia::PixelBuffer;
 use nativeview_engine::StoreBackend;
+use nativeview_tables::tables::TextContent;
 use nativeview_view::ChildrenFn;
 
 use super::*;
@@ -113,6 +114,43 @@ fn a_long_tag_leaves_room_for_the_number() {
     }
     let cell = sheet.node("deals-cell-0-1");
     assert!(sheet.width_of(cell) <= 140.5, "{}", sheet.width_of(cell));
+}
+
+/// The number takes its room only from where it stands.
+#[test]
+fn a_tag_is_whole_where_all_have_room() {
+    let of = |width: f32| {
+        let schema = schema_of(FieldType::choices(["Enterprise", "Q4"]));
+        let mut sheet = drawn(Theme::LIGHT, schema, vec![Column::new("tags").width(width)], seeing(&["title", "tags", "amount"]));
+        sheet.set("a", "tags", many(&["Enterprise", "Q4"]));
+        sheet
+    };
+    let width = |sheet: &Sheet| {
+        let store = sheet.surface.store();
+        let mut nodes = vec![sheet.node("deals-cell-0-1")];
+        while let Some(node) = nodes.pop() {
+            if store.try_row::<TextContent>(node).is_some_and(|row| row.text() == "Enterprise") {
+                return sheet.width_of(node);
+            }
+            nodes.extend_from_slice(store.children(node));
+        }
+        panic!("the tag is there");
+    };
+    let whole = width(&of(600.0));
+    let mut was_whole = false;
+    for step in 100..240 {
+        let mut sheet = of(step as f32);
+        let first = (number(&sheet), width(&sheet));
+        assert_eq!(first.0.is_none(), first.0.is_none() && first.1 == whole, "{step}: {first:?} of {whole}");
+        // Where one is hidden and where not does not change with the next frames, and more room never hides one.
+        for _ in 0..3 {
+            sheet.frame();
+        }
+        assert_eq!((number(&sheet), width(&sheet)), first, "{step}");
+        assert!(first.0.is_none() || !was_whole, "{step}");
+        was_whole |= first.0.is_none();
+    }
+    assert!(was_whole);
 }
 
 #[test]

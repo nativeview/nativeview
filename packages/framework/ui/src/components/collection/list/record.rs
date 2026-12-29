@@ -22,6 +22,10 @@ use crate::theme::{Theme, use_theme};
 const DELETE: f32 = 88.0;
 /// How high a line without a second one is.
 const LOW: f32 = 48.0;
+/// Room between two fields in the second line.
+const GAP: f32 = 12.0;
+/// How much sooner than an option a name gets shorter.
+const NAME_SHRINK: f32 = 10.0;
 
 /// The line of a record. A tap selects and opens it. A finger pulls it aside to show a button that deletes it.
 pub(super) fn record(list: List, record: EntityId, line: Memo<usize>) -> impl View {
@@ -220,7 +224,7 @@ fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<us
         Some(field) => title(list, cell(field), line).into_any_view(),
         None => {
             let record = record.clone();
-            Text(move || list.fields.with(|fields| fields.name(frame, &record))).style(one_line).into_any_view()
+            Text(move || list.fields.with(|fields| fields.name(frame, &record))).style(cell::one_line).into_any_view()
         }
     };
     let more: Vec<_> = fields.more.iter().map(cell).collect();
@@ -236,46 +240,36 @@ fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<us
         let mut more = more.clone();
         // Of several, the last has its place at the end, also where the others are empty.
         let last = if more.len() > 1 { more.pop() } else { None };
-        Node::new()
+        let row = Node::new()
             .style(|| {
                 let theme = use_theme();
                 TypedStyle::new()
                     .flex_row()
                     .align_items(FlexAlign::Center)
-                    .gap(12.0)
+                    .gap(GAP)
                     .min_width_px(0.0)
+                    .overflow_clip()
                     .color(theme.text.secondary)
                     .font_size(theme.typography.ui.size)
             })
-            .child(
-                Node::new()
-                    .style(|| {
-                        TypedStyle::new()
-                            .flex_row()
-                            .align_items(FlexAlign::Center)
-                            .gap(12.0)
-                            .flex_grow(1.0)
-                            .flex_basis_px(0.0)
-                            .min_width_px(0.0)
-                    })
-                    .children(more.into_iter().map(|cell| {
-                        // Names can end in dots. A single option is short, and a date says nothing if it is cut.
-                        let most = match cell.field.kind {
-                            FieldType::Choice { many: false, .. } => Some(50.0),
-                            FieldType::Date => Some(100.0),
-                            _ => None,
-                        };
-                        let style = move |style: TypedStyle| match most {
-                            Some(most) => style.flex_shrink(0.0).max_width_pct(most),
-                            None => style,
-                        };
-                        value(list, cell, style).into_any_view()
-                    }).collect::<Vec<_>>()),
-            )
-            .child(last.map(|cell| {
-                let most = if cell.field.kind == FieldType::Date { 100.0 } else { 45.0 };
-                value(list, cell, move |style| style.max_width_pct(most))
-            }))
+            .children(more.into_iter().map(|cell| {
+                // Names can end in dots, so they give way first. A single option is short, and a date says nothing if it is
+                // cut.
+                let (shrink, most) = match cell.field.kind {
+                    FieldType::Choice { many: false, .. } => (1.0, 50.0),
+                    FieldType::Date | FieldType::DateTime => (0.0, 100.0),
+                    _ => (NAME_SHRINK, 100.0),
+                };
+                value(list, cell, move |style| style.flex_shrink(shrink).max_width_pct(most)).into_any_view()
+            }).collect::<Vec<_>>());
+        let Some(last) = last else { return row };
+        let (shrink, most) = match last.field.kind {
+            FieldType::Date | FieldType::DateTime => (0.0, 100.0),
+            _ => (NAME_SHRINK, 45.0),
+        };
+        // What is left of the line. It has no gap of its own.
+        row.child(Node::new().style(|| TypedStyle::new().flex_grow(1.0).flex_basis_px(0.0).margin_inline_start(-GAP)))
+            .child(value(list, last, move |style| style.flex_shrink(shrink).max_width_pct(most)))
     });
     (
         check,
@@ -321,7 +315,7 @@ fn title(list: List, cell: CellContext, line: Memo<usize>) -> impl View {
         .child(KeyedRemount::new(move || is_missing.get(), move |is_missing: &bool| {
             if *is_missing {
                 let says = Text(move || frame.say(Phrase::Untitled));
-                says.style(|| one_line().color(use_theme().text.tertiary)).into_any_view()
+                says.style(|| cell::one_line().color(use_theme().text.tertiary)).into_any_view()
             } else {
                 cell::content(frame, cell.clone())
             }
@@ -382,7 +376,7 @@ pub(super) fn end(list: List) -> impl View {
                     }
                 })
                 .child(parts::line_icon(parts::PLUS, 16.0))
-                .child(Text(move || frame.say(Phrase::New)).style(one_line))
+                .child(Text(move || frame.say(Phrase::New)).style(cell::one_line))
         }),
         Show::new(move || list.end.get().room > 0.0, move || {
             Node::new()
@@ -395,8 +389,4 @@ pub(super) fn end(list: List) -> impl View {
 fn hovered(style: TypedStyle, theme: &Theme) -> TypedStyle {
     let (hover, active) = (hover_bg(theme, theme.surface.base), active_bg(theme, theme.surface.base));
     style.on_hover_with(|style| style.bg(hover)).on_active_with(|style| style.bg(active))
-}
-
-fn one_line() -> TypedStyle {
-    TypedStyle::new().min_width_px(0.0).max_lines(1)
 }

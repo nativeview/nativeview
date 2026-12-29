@@ -108,7 +108,7 @@ fn title_or_quiet(text: impl Fn() -> String + 'static, is_missing: Memo<bool>) -
     Text(text).style(move || if is_missing.get() { one_line().color(use_theme().text.tertiary) } else { one_line() })
 }
 
-fn one_line() -> TypedStyle {
+pub(crate) fn one_line() -> TypedStyle {
     TypedStyle::new().min_width_px(0.0).max_lines(1)
 }
 

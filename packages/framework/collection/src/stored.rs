@@ -59,15 +59,11 @@ const GROUPINGS: Names<GroupBy> = &[
 
 fn name_of<T: PartialEq>(names: Names<T>, value: &T) -> EntityValue {
     let name = names.iter().find(|(_, named)| named == value);
-    text(name.map_or("", |(name, _)| name))
+    name.map_or("", |(name, _)| name).into()
 }
 
 fn named<T: Copy>(names: Names<T>, name: &str) -> Option<T> {
     names.iter().find(|(known, _)| *known == name).map(|(_, value)| *value)
-}
-
-fn text(text: impl Into<String>) -> EntityValue {
-    EntityValue::Text(text.into())
 }
 
 fn list(value: &EntityValue) -> Option<&[EntityValue]> {
@@ -112,10 +108,10 @@ impl ViewSpec {
         FieldMap::from([
             ("filter".to_owned(), filter),
             ("sort".to_owned(), many(self.sort.iter().map(Sort::to_value).collect())),
-            ("nest".to_owned(), self.nest.as_ref().map_or(EntityValue::Null, text)),
+            ("nest".to_owned(), self.nest.as_deref().map_or(EntityValue::Null, EntityValue::from)),
             ("groups".to_owned(), many(self.groups.iter().map(Group::to_value).collect())),
             ("totals".to_owned(), many(self.totals.iter().map(Total::to_value).collect())),
-            ("fields".to_owned(), many(self.fields.iter().map(text).collect())),
+            ("fields".to_owned(), many(self.fields.iter().map(|id| EntityValue::from(id.as_str())).collect())),
             ("layout".to_owned(), self.layout.to_value()),
         ])
     }
@@ -150,7 +146,7 @@ impl ViewSpec {
 impl Sort {
     fn to_value(&self) -> EntityValue {
         record([
-            ("field", text(&self.field)),
+            ("field", self.field.as_str().into()),
             ("order", name_of(ORDERS, &self.order)),
         ])
     }
@@ -174,7 +170,7 @@ impl Group {
             by => name_of(GROUPINGS, &by),
         };
         record([
-            ("field", text(&self.field)),
+            ("field", self.field.as_str().into()),
             ("by", by),
             ("order", name_of(ORDERS, &self.order)),
             ("hide_empty", EntityValue::Bool(self.hide_empty)),
@@ -202,7 +198,7 @@ impl Group {
 impl Total {
     fn to_value(&self) -> EntityValue {
         record([
-            ("field", self.field.as_ref().map_or(EntityValue::Null, text)),
+            ("field", self.field.as_deref().map_or(EntityValue::Null, EntityValue::from)),
             ("aggregate", name_of(AGGREGATES, &self.aggregate)),
         ])
     }
@@ -221,9 +217,9 @@ impl Total {
 
 impl Layout {
     fn to_value(&self) -> EntityValue {
-        let roles = self.roles.iter().map(|(role, field)| (role.clone(), text(field)));
+        let roles = self.roles.iter().map(|(role, field)| (role.clone(), field.as_str().into()));
         record([
-            ("kind", text(&self.kind)),
+            ("kind", self.kind.as_str().into()),
             ("roles", EntityValue::Map(roles.collect())),
             ("options", EntityValue::Map(self.options.clone())),
         ])
@@ -245,13 +241,13 @@ impl Formula {
     #[must_use]
     pub fn to_value(&self) -> EntityValue {
         let call = |operator: &str, arguments: &mut dyn Iterator<Item = EntityValue>| {
-            EntityValue::List(std::iter::once(text(operator)).chain(arguments).collect())
+            EntityValue::List(std::iter::once(EntityValue::from(operator)).chain(arguments).collect())
         };
         let mut none = std::iter::empty();
         match self {
             Self::Value(EntityValue::List(items)) => call("list", &mut items.iter().cloned()),
             Self::Value(value) => value.clone(),
-            Self::Field(id) => call("field", &mut std::iter::once(text(id))),
+            Self::Field(id) => call("field", &mut std::iter::once(EntityValue::from(id.as_str()))),
             Self::Now => call("now", &mut none),
             Self::Today => call("today", &mut none),
             Self::Me => call("me", &mut none),
