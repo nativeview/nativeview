@@ -92,6 +92,8 @@ public final class OverlayFocusRestore {
     private int focusMoves;
     private int focusModal;
     private int pendingTrapModal;
+    /** The element outside of the modal that had the focus when the last trap was settled ({@code 0}: none). */
+    private int trapped;
     private boolean settlingFocus;
     private boolean deferredSettlePending;
     private long deferredStep;
@@ -132,6 +134,7 @@ public final class OverlayFocusRestore {
         focusMoves = 0;
         focusModal = 0;
         pendingTrapModal = 0;
+        trapped = 0;
         deferredSettlePending = false;
         deferredStep = 0L;
         deferredModal = 0;
@@ -148,15 +151,18 @@ public final class OverlayFocusRestore {
         final OverlaySlab ov = scene.overlays();
         update(ov, focusedBeforeSync);
         final int nextModal = ov.topmostModal();
-        final boolean isStillWanted = deferredSettlePending && isDeferredStepWanted(scene, nextModal, host.focusedNode());
-        final long step = settle(scene, host.focusedNode());
+        final int focused = host.focusedNode();
+        final boolean isStillWanted = deferredSettlePending && isDeferredStepWanted(scene, nextModal, focused);
+        final long step = settle(scene, focused);
+        if (stepAction(step) == ACTION_TRAP) trapped = focused;
         if (settlingFocus) {
+            if (pendingTrapModal != nextModal) pendingTrapModal = 0;  // The modal that the trap waits for is closed.
+            deferredModal = nextModal;
             // SceneReader is only attached for this callback: capture the settled step now so the
             // outermost loop applies it once focusNode/clearFocus unwinds without stack recursion.
             // A frame that has nothing to say leaves what the one before it wanted, if there still is a reason for that.
             if (stepAction(step) == ACTION_KEEP && isStillWanted) return;
             deferredStep = step;
-            deferredModal = nextModal;
             deferredSettlePending = true;
             return;
         }
@@ -227,6 +233,7 @@ public final class OverlayFocusRestore {
                 // The host refused it: trap into any remaining active modal, else clear focus so it never stays
                 // inside a closed overlay.
                 if (nextModal != 0) {
+                    trapped = host.focusedNode();
                     trapInModal(scene, nextModal, host);
                 } else if (host.focusedNode() != 0) {
                     host.clearFocus();
@@ -245,12 +252,13 @@ public final class OverlayFocusRestore {
 
     /** Returns {@code false} when {@code STATUS_BUSY} re-armed {@link #pendingTrapModal}. */
     private boolean trapInModal(SceneReader scene, int modal, FocusHost host) {
+        // Without a scene, all that is known is which element was outside: another one got the focus since then.
+        if (scene == null && host.focusedNode() != 0 && host.focusedNode() != trapped) return true;
         targetOut[0] = 0;
         flagsOut[0] = 0;
         final int st = host.focusTraverseFirst(targetOut, flagsOut);
         if (st == io.github.nativeview.host.generated.NvRuntimeAbi.STATUS_BUSY) {
             pendingTrapModal = modal;
-            // Without a scene, nobody knows whether the focus is in the modal by now.
             if (scene != null) clearIfInactive(scene, host);
             return false;
         }
@@ -265,7 +273,7 @@ public final class OverlayFocusRestore {
 
     private void clearIfInactive(SceneReader scene, FocusHost host) {
         final int cur = host.focusedNode();
-        if (cur == 0) return;
+        if (cur == 0 || (scene == null && cur != trapped)) return;
         if (scene != null) {
             try {
                 if (scene.overlays().inActiveLayer(cur, sceneTree.bind(scene))) return;

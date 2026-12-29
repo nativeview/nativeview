@@ -205,7 +205,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         tables.bind(s);
         final boolean componentsRebound = components.bind(s);
         components.notifyReconcile(true);
-        overlayLayer.holdFocus(s, focusedBefore);
+        final boolean isGivenUp = overlayLayer.holdFocus(s, focusedBefore, nodes.get(focusedBefore), s.sceneEpoch() != lastEpoch);
         final boolean fullSync = !(relation == SceneReader.FRAME_NEXT && !forceFull && !componentsRebound);
         stackingPromotion.beginFrame(s, fullSync);
         try {
@@ -235,7 +235,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             prealloc.onFrameEnd();
             prealloc.scheduleIfNeeded();
         }
-        overlayLayer.settleFocus(s, surface, focusedBefore, this);  // now, so that the app hears of the focus and blur
+        overlayLayer.settleFocus(s, surface, focusedBefore, isGivenUp, this);  // now, so that the app hears of the focus and blur
     }
 
     /** Every live non-inline node: removes views of dead / inline ids, upserts, links, and places all. */
@@ -413,7 +413,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         }
         NvViewStyle.applyBox(n.view, n.style, tables, s, i, density, false, false, surface, shadowMaskCache);
         final boolean pressable = SceneSemantics.hasPressEvent(s, tables, i);
-        final boolean focusable = s.facts().focusableAt(i) != 0;
+        final boolean focusable = n.takesFocus = s.facts().focusableAt(i) != 0;
         NvViewA11y.apply(n.view, n.style, tables, s, i, id, surface, pressable, focusable, false);
         if (kind == Kind.TEXT) {
             final TextView tv = (TextView) n.view;

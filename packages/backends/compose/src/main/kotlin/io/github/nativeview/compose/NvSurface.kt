@@ -376,7 +376,7 @@ fun NvSurface(
                 val layer = when {
                     i < modalIndex -> inert
                     i == modalIndex -> Modifier.fillMaxSize()
-                        .focusProperties { onExit = { cancelFocusChange() } }
+                        .focusProperties { onExit = { if (!controller.focusHolder.isTaking) cancelFocusChange() } }
                         .focusGroup()
                     else -> Modifier.fillMaxSize()
                 }

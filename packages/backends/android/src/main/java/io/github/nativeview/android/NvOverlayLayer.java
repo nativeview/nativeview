@@ -55,8 +55,6 @@ final class NvOverlayLayer {
     private final OverlayFocusRestore overlayFocus = new OverlayFocusRestore();
     /** Reusable zero-alloc focus host adapter bound for each {@link #reconcile}/{@link #afterFrame}. */
     private final FocusHostAdapter focusHost = new FocusHostAdapter();
-    /** The element that had the focus after the last frame, if the engine knows it as one that can ({@code focusable}). */
-    private int lastFocused;
     private int framesSettled;
     private final Transform2D.BackfaceScratch backfaceScratch = new Transform2D.BackfaceScratch();
 
@@ -268,43 +266,42 @@ final class NvOverlayLayer {
         syncInlineFocusOwners(s, surface);
     }
 
-    /** Takes the native focus from element {@code focused} before frame {@code s} takes its view away or disables it. */
-    void holdFocus(SceneReader s, int focused) {
+    /**
+     * Takes the native focus from element {@code focused} ({@code node}, unless it has no view of its own) before frame
+     * {@code s} takes its view away or disables it. Returns whether the element gives it up.
+     */
+    boolean holdFocus(SceneReader s, int focused, NvViewNode node, boolean isNewScene) {
+        if (focused == 0 || (!isNewScene && OverlayFocusRestore.takesFocus(s, focused))) return false;
         // The engine does not know everything that has a focus (a page in a web view).
-        final boolean isKnown = focused == lastFocused || s.resolve(focused) <= 0;
-        if (focused != 0 && isKnown && !OverlayFocusRestore.takesFocus(s, focused)) focusHolder.take();
+        if (!isNewScene && node != null && !node.takesFocus && s.resolve(focused) > 0) return false;
+        focusHolder.take();
+        return true;
     }
 
-    /** Hands the focus on after a frame: into an opened modal, back to an opener, or where the engine moved it. */
-    void settleFocus(SceneReader s, FrameHost surface, int focusedBefore, NvSceneRenderer renderer) {
+    /**
+     * Hands the focus on after a frame: into an opened modal, back to an opener, or where the engine moved it. An element that
+     * {@code isGivenUp} does not keep it, also if there is no other one for it.
+     */
+    void settleFocus(SceneReader s, FrameHost surface, int focusedBefore, boolean isGivenUp, NvSceneRenderer renderer) {
         final int frame = ++framesSettled;
         focusHost.bind(surface, renderer);
-        try {
-            overlayFocus.settleHost(s, focusedBefore, focusHost);
-        } finally {
-            focusHost.unbind();
-        }
-        if (frame != framesSettled) return;  // A frame inside of this one had the last word.
-        final int focused = renderer.focusedNodeId(root.findFocus());
-        lastFocused = OverlayFocusRestore.takesFocus(s, focused) ? focused : 0;
+        overlayFocus.settleHost(s, focusedBefore, focusHost);
+        // A frame inside of this one had the last word.
+        if (isGivenUp && frame == framesSettled && focusedBefore != 0 && focusHost.focusedNode() == focusedBefore) focusHost.clearFocus();
     }
 
     /** Completes a deferred modal focus trap once {@code RuntimeSurface.inFrame} has cleared. */
     void afterFrame(FrameHost surface, NvSceneRenderer renderer) {
         focusHost.bind(surface, renderer);
-        try {
-            overlayFocus.completePendingTrap(focusHost);
-        } finally {
-            focusHost.unbind();
-        }
+        overlayFocus.completePendingTrap(focusHost);
     }
 
     private final class FocusHostAdapter implements OverlayFocusRestore.FocusHost {
         private FrameHost surface;
         private NvSceneRenderer renderer;
 
+        /** It stays bound: a focus callback can bring another frame, or close the surface, while the outer one still needs this. */
         void bind(FrameHost surface, NvSceneRenderer renderer) { this.surface = surface; this.renderer = renderer; }
-        void unbind() { this.surface = null; this.renderer = null; }
 
         @Override public int focusedNode() { return renderer.focusedNodeId(root.findFocus()); }
         /** What takes the focus from keys only gets none in touch mode: asking for it would end that mode of the window. */
@@ -335,10 +332,8 @@ final class NvOverlayLayer {
         closeTarget = 0;
         hasBackHandler = false;
         virtualFocusedNodeId = 0;
-        lastFocused = 0;
         inlineFocusOwners.clear();
         overlayFocus.clear();
-        focusHost.unbind();
         setInert(contentRoot, false);
     }
 

@@ -130,6 +130,8 @@ final class OverlayFocusRestoreTest {
         nestedFramesKeepTheirMove(c);
         nestedFramesTakeBackWhatIsOver(c);
         aBusyRuntimeTakesNoFocusAway(c);
+        aTrapThatWaitedLooksAgain(c);
+        aRefusedFocusNeverStaysInAClosedPopover(c);
     }
 
     /** Two frames that a focus callback causes: the second one has nothing to say and does not take back the first one's move. */
@@ -234,6 +236,86 @@ final class OverlayFocusRestoreTest {
         m.settleHost(frame(0, 0, C_BTN, 3), id(OPENER), host);
         c.eq(focused[0], id(A_BTN), "the element in the modal keeps the focus");
         c.eq(cleared[0], 0, "nobody lost it in between");
+    }
+
+    /** Between a trap and the end of the frame, the modal can close, and an element in it can get the focus. */
+    private static void aTrapThatWaitedLooksAgain(Check c) {
+        final int[] focused = {0};
+        final int[] cleared = {0};
+        final int[] asked = {0};
+        final int[] status = {NvRuntimeAbi.STATUS_BUSY};
+        final Runnable[] onClear = {null};
+        final OverlayFocusRestore.FocusHost host = new OverlayFocusRestore.FocusHost() {
+            @Override public int focusedNode() { return focused[0]; }
+            @Override public boolean focusNode(int nodeId) { focused[0] = nodeId; return true; }
+            @Override public void clearFocus() {
+                cleared[0]++;
+                focused[0] = 0;
+                if (onClear[0] != null) onClear[0].run();
+            }
+            @Override public int focusTraverseFirst(int[] outTarget, int[] outFlags) {
+                asked[0]++;
+                outTarget[0] = 0;
+                return status[0];
+            }
+        };
+        // Neither a runtime that names no element nor one that cannot say takes the focus from an element in the modal.
+        for (int then : new int[] {NvRuntimeAbi.STATUS_OK, NvRuntimeAbi.STATUS_UNSUPPORTED}) {
+            final OverlayFocusRestore m = new OverlayFocusRestore();
+            status[0] = NvRuntimeAbi.STATUS_BUSY;
+            focused[0] = id(OPENER);
+            m.settleHost(frame(0, 0, 0, 2, MODAL_A), id(OPENER), host);
+            c.eq(focused[0], 0, "the element behind the modal lost the focus");
+            focused[0] = id(A_BTN);
+            cleared[0] = 0;
+            status[0] = then;
+            m.completePendingTrap(host);
+            c.eq(focused[0], id(A_BTN), "the element in the modal keeps the focus");
+            c.eq(cleared[0], 0, "nobody lost it in between");
+        }
+        // The app answers the lost focus with a frame that closes the modal: there is nothing left to trap in.
+        final OverlayFocusRestore closing = new OverlayFocusRestore();
+        status[0] = NvRuntimeAbi.STATUS_BUSY;
+        focused[0] = id(C_BTN);
+        onClear[0] = () -> {
+            onClear[0] = null;
+            closing.settleHost(frame(0, OPENER, 0, 2), 0, host);
+        };
+        closing.settleHost(frame(0, OPENER, 0, 2, MODAL_A), id(C_BTN), host);
+        asked[0] = 0;
+        closing.completePendingTrap(host);
+        c.eq(asked[0], 0, "the modal is closed: nobody looks for an element in it");
+    }
+
+    /** A frame inside of a frame closes the popover with the focus, and its opener in the modal refuses that. */
+    private static void aRefusedFocusNeverStaysInAClosedPopover(Check c) {
+        final OverlayFocusRestore m = new OverlayFocusRestore();
+        final int[] focused = {id(A_BTN)};
+        final boolean[] isOpen = {false};
+        final OverlayFocusRestore.FocusHost host = new OverlayFocusRestore.FocusHost() {
+            @Override public int focusedNode() { return focused[0]; }
+            @Override public boolean focusNode(int nodeId) {
+                if (nodeId == id(A_BTN)) return false;
+                focused[0] = nodeId;
+                if (isOpen[0]) {
+                    isOpen[0] = false;
+                    focused[0] = id(POP_BTN);
+                    m.settleHost(frame(0, 0, 0, 4, MODAL_A), focused[0], this);
+                }
+                return true;
+            }
+            @Override public void clearFocus() { focused[0] = 0; }
+            @Override public int focusTraverseFirst(int[] outTarget, int[] outFlags) {
+                outTarget[0] = id(MODAL_A);
+                return NvRuntimeAbi.STATUS_OK;
+            }
+        };
+        m.settleHost(frame(0, 0, 0, 0, MODAL_A), id(A_BTN), host);
+        m.settleHost(frame(0, 0, 0, 0, MODAL_A, POP), id(A_BTN), host);
+        c.eq(m.opener(), id(A_BTN), "the popover has an opener");
+        isOpen[0] = true;
+        m.settleHost(frame(0, 0, MODAL_A, 3, MODAL_A, POP), id(A_BTN), host);
+        c.eq(focused[0], id(MODAL_A), "the modal around it takes the focus");
     }
 
     private static long restore(int slot) {

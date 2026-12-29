@@ -7,8 +7,10 @@ import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -48,13 +50,16 @@ class NvTextInputComposeFocusTest {
     private lateinit var controller: NvSurfaceController
 
     /**
-     * Root(1) → page(2) → the fields 3 and 4 and button 5, and [modals] with one field each (8 in 6, 9 in 7); the engine gave
-     * [focused] the focus with its move number [moves].
+     * Root(1) → page(2) → the fields 3 and 4 and button 5, and [modals] with one field each (8 in 6, 9 in 7), which are only
+     * popovers unless [isModal]; the engine gave [focused] the focus with its move number [moves].
      */
-    private fun frame(focused: Int, moves: Int, without: Int = 0, disabled: Int = 0, modals: Int = 0): TestScene {
-        val s = TestScene().node(2, 1, 0f, 0f, 300f, 400f)
+    private fun frame(
+        focused: Int, moves: Int, without: Int = 0, disabled: Int = 0, modals: Int = 0, isModal: Boolean = true, epoch: Int = 0,
+    ): TestScene {
+        val s = TestScene(epoch = epoch).node(2, 1, 0f, 0f, 300f, 400f)
         for (modal in 6 until 6 + modals) {
-            s.node(modal, 1, 0f, 200f, 300f, 200f).overlay(modal, 0f, 200f, 300f, 200f, NvRuntimeAbi.OVERLAY_FLAG_MODAL)
+            val flags = if (isModal) NvRuntimeAbi.OVERLAY_FLAG_MODAL else 0
+            s.node(modal, 1, 0f, 200f, 300f, 200f).overlay(modal, 0f, 200f, 300f, 200f, flags).focusable(modal)
         }
         val inp = s.table(TextInput.KEY, TextInput.WORDS)
         val dbg = s.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
@@ -65,7 +70,7 @@ class NvTextInputComposeFocusTest {
             s.set(inp, field, TextInput.VALUE, name).set(dbg, field, NvTables.DebugId.TEST_ID, name)
             if (field == disabled) s.set(inter, field, NvTables.Interaction.DISABLED, 1) else s.focusable(field)
         }
-        if (modals != 0) s.facts(closeTarget = 0, topmostModal = 5 + modals)
+        if (modals != 0 && isModal) s.facts(closeTarget = 0, topmostModal = 5 + modals)
         return s.node(5, 2, 0f, 150f, 200f, 40f).focusable(5).focusMove(focused, moves)
     }
 
@@ -161,5 +166,54 @@ class NvTextInputComposeFocusTest {
             assertEquals(name, 1, events(NvAbi.INTERACTION_EVENT_FOCUS, 7 + modals))
             assertEquals(name, 0, events(NvAbi.INTERACTION_EVENT_BLUR, 7 + modals))
         }
+    }
+
+    /** Tab leaves no modal. Still, the field in it gives the focus up when the engine moves it on, and with it the keys. */
+    @Test
+    fun aFieldInAModalGivesTheFocusUp() {
+        start(frame(8, 3, modals = 1), InputMode.Keyboard)
+        var moves = 3
+        for ((next, disabled) in listOf(6 to 0, 0 to 8)) {
+            val case = "next $next, disabled $disabled"
+            moves += 2
+            show(frame(8, moves, modals = 1))
+            compose.onNodeWithTag("inner").assertIsFocused()
+            moves += 2
+            show(frame(next, moves, disabled = disabled, modals = 1))
+            compose.onNodeWithTag("inner").assert(isFocused().not())  // A disabled one says nothing about its focus.
+            // Nobody finds what is behind a modal, but the app would hear of it.
+            for (field in listOf(3, 4, 8)) assertEquals("$case, $field", 0, events(NvAbi.INTERACTION_EVENT_FOCUS, field))
+            assertEquals(case, if (next == 0) 0 else host.scene.id(next), controller.focusedNodeId)
+            host.rings.clear()
+            compose.onRoot().performKeyInput { pressKey(Key.A) }
+            assertEquals("$case, no key for the field", 0, events(NvAbi.INTERACTION_EVENT_KEY_DOWN, 8))
+        }
+    }
+
+    /** The field is there already and has the focus when the popover around it becomes a modal. */
+    @Test
+    fun aFieldKeepsTheFocusWhenThePopoverAroundItBecomesAModal() {
+        for (mode in listOf(InputMode.Keyboard, InputMode.Touch)) {
+            if (mode == InputMode.Keyboard) start(frame(8, 3, modals = 1, isModal = false), mode)
+            else show(frame(8, 7, modals = 1, isModal = false))
+            compose.onNodeWithTag("inner").assertIsFocused()
+            show(frame(8, if (mode == InputMode.Keyboard) 3 else 7, modals = 1))
+            compose.onNodeWithTag("inner").assertIsFocused()
+            assertEquals("$mode", host.scene.id(8), controller.focusedNodeId)
+            assertEquals("$mode", 0, events(NvAbi.INTERACTION_EVENT_BLUR, 8))
+        }
+    }
+
+    /** The elements of a new scene can have the same numbers. */
+    @Test
+    fun aNewSceneTakesTheFocusFromTheFieldOfTheOldOne() {
+        start(frame(4, 3, epoch = 1), InputMode.Keyboard)
+        compose.onNodeWithTag("second").assertIsFocused()
+        show(frame(0, 0, epoch = 2))
+        for ((field, name) in listOf(3 to "first", 4 to "second")) {
+            compose.onNodeWithTag(name).assertIsNotFocused()
+            assertEquals(name, 0, events(NvAbi.INTERACTION_EVENT_FOCUS, field))
+        }
+        assertEquals(0, controller.focusedNodeId)
     }
 }

@@ -23,7 +23,9 @@ class NvFocusHolder internal constructor() {
     internal var holds by mutableStateOf(false)
         private set
     private var isAround = false
-    private var isTaking = false
+    /** It takes the focus right now, also from a control in a modal, which lets it go nowhere else. */
+    internal var isTaking = false
+        private set
     private var isFocused = false
 
     /** Takes the focus if a control of the surface has it. The keyboard on the screen closes. */
