@@ -241,6 +241,7 @@ using nv::apple::text_is_left_anchored;
   _attributedStringValue = next;
   if (_activeEditor != nil) [self _nvSyncActiveEditor];
   if (emptinessChanged && _nvSelectable && self.window != nil) [self.window invalidateCursorRectsForView:self];
+  [self _nvSyncFastTextLayer];
   [self setNeedsDisplay:YES];
 }
 
@@ -248,6 +249,7 @@ using nv::apple::text_is_left_anchored;
   if (_nvMaxLines == maxLines) return;
   _nvMaxLines = maxLines;
   if (_activeEditor != nil) [self _nvSyncActiveEditor];
+  [self _nvSyncFastTextLayer];
   [self setNeedsDisplay:YES];
 }
 
@@ -274,6 +276,7 @@ using nv::apple::text_is_left_anchored;
   _nvNoWrap = nvNoWrap;
   _layout = nil;
   if (_activeEditor != nil) [self _nvSyncActiveEditor];
+  [self _nvSyncFastTextLayer];
   [self setNeedsDisplay:YES];
 }
 
@@ -323,6 +326,7 @@ using nv::apple::text_is_left_anchored;
   _nvHasContentBox = YES;
   if (_activeEditor != nil) [self _nvSyncActiveEditor];
   if (_nvSelectable && self.window != nil) [self.window invalidateCursorRectsForView:self];
+  [self _nvSyncFastTextLayer];
   [self setNeedsDisplay:YES];
 }
 
@@ -411,6 +415,7 @@ using nv::apple::text_is_left_anchored;
     [self nvEndTextSelection];
     return nil;
   }
+  [self _nvSyncFastTextLayer];
   [self setNeedsDisplay:YES];
   return editor;
 }
@@ -429,6 +434,7 @@ using nv::apple::text_is_left_anchored;
   if (editor.superview == self) [editor removeFromSuperview];
   if (editor.nvHostView == self) editor.nvHostView = nil;
   editor.nvDetaching = NO;
+  [self _nvSyncFastTextLayer];
   [self setNeedsDisplay:YES];
 }
 
@@ -472,15 +478,11 @@ using nv::apple::text_is_left_anchored;
         [editor selectAll:nil];
         if (isCtrlClick) [editor rightMouseDown:event];
       } else if (wasIdle && (event.modifierFlags & NSEventModifierFlagShift) != 0u) {
-        NSEvent *unshifted = [NSEvent mouseEventWithType:event.type
-                                                location:event.locationInWindow
-                                           modifierFlags:(event.modifierFlags & ~NSEventModifierFlagShift)
-                                               timestamp:event.timestamp
-                                            windowNumber:event.windowNumber
-                                                 context:nil
-                                             eventNumber:event.eventNumber
-                                              clickCount:event.clickCount
-                                                pressure:event.pressure];
+        NSEvent *unshifted = [NSEvent
+            mouseEventWithType:event.type location:event.locationInWindow
+                 modifierFlags:(event.modifierFlags & ~NSEventModifierFlagShift) timestamp:event.timestamp
+                  windowNumber:event.windowNumber context:nil eventNumber:event.eventNumber
+                    clickCount:event.clickCount pressure:event.pressure];
         [editor mouseDown:unshifted ?: event];
       } else {
         [editor mouseDown:event];
@@ -491,37 +493,26 @@ using nv::apple::text_is_left_anchored;
   [super mouseDown:event];
 }
 
+- (nullable NSTextView *)_nvEditorForActionSelectingAll:(BOOL)selectAll {
+  if (!_nvSelectable || _nvVisibilityHidden || _nvPointerEventsNone || self.window == nil ||
+      _attributedStringValue.length == 0u) return nil;
+  NSTextView *editor = [self nvBeginTextSelection];
+  if (editor != nil && selectAll && _nvSelectAll) [editor selectAll:nil];
+  return editor;
+}
+
 - (void)rightMouseDown:(NSEvent *)event {
-  if (_nvSelectable && !_nvVisibilityHidden && !_nvPointerEventsNone && self.window != nil &&
-      self.attributedStringValue.length > 0u) {
-    if (NSTextView *editor = [self nvBeginTextSelection]) {
-      if (_nvSelectAll) [editor selectAll:nil];
-      [editor rightMouseDown:event];
-      return;
-    }
-  }
+  if (NSTextView *ed = [self _nvEditorForActionSelectingAll:YES]) { [ed rightMouseDown:event]; return; }
   [super rightMouseDown:event];
 }
 
 - (nullable NSMenu *)menuForEvent:(NSEvent *)event {
-  if (_nvSelectable && !_nvVisibilityHidden && !_nvPointerEventsNone && self.window != nil &&
-      self.attributedStringValue.length > 0u) {
-    if (NSTextView *editor = [self nvBeginTextSelection]) {
-      if (_nvSelectAll) [editor selectAll:nil];
-      return [editor menuForEvent:event];
-    }
-  }
+  if (NSTextView *ed = [self _nvEditorForActionSelectingAll:YES]) return [ed menuForEvent:event];
   return [super menuForEvent:event];
 }
 
 - (void)quickLookWithEvent:(NSEvent *)event {
-  if (_nvSelectable && !_nvVisibilityHidden && !_nvPointerEventsNone && self.window != nil &&
-      self.attributedStringValue.length > 0u) {
-    if (NSTextView *editor = [self nvBeginTextSelection]) {
-      [editor quickLookWithEvent:event];
-      return;
-    }
-  }
+  if (NSTextView *ed = [self _nvEditorForActionSelectingAll:NO]) { [ed quickLookWithEvent:event]; return; }
   [super quickLookWithEvent:event];
 }
 
@@ -542,22 +533,27 @@ using nv::apple::text_is_left_anchored;
   return _layout;
 }
 
-- (void)updateLayer {
+- (nullable NvAppleFastTextLayer *)_nvSyncFastTextLayer {
   NvAppleFastTextLayer *fl = self.nvFastTextLayer;
+  if (fl == nil) return nil;
+  fl.nvMaxLines = _nvMaxLines;
+  fl.nvNoWrap = _nvNoWrap;
+  if (_nvHasContentBox) fl.nvContentBox = _nvContentBox;
+  else fl.nvHasContentBox = NO;
+  fl.nvSuppressPassiveDraw = self.nvActiveSelectionEditor != nil;
+  fl.nvAttributedText = _attributedStringValue;
+  return fl;
+}
+
+- (void)updateLayer {
+  NvAppleFastTextLayer *fl = [self _nvSyncFastTextLayer];
   if (fl == nil) return;
   const CGFloat scale = self.window != nil && self.window.backingScaleFactor > 0.0
                             ? self.window.backingScaleFactor : 1.0;
   BOOL forceDisplay = _needsLayerRefresh;
   _needsLayerRefresh = NO;
   if (fl.contentsScale != scale) { fl.contentsScale = scale; forceDisplay = YES; }
-  fl.nvMaxLines = _nvMaxLines;
-  fl.nvNoWrap = _nvNoWrap;
-  if (_nvHasContentBox) fl.nvContentBox = _nvContentBox;
-  else fl.nvHasContentBox = NO;
-  const BOOL editing = self.nvActiveSelectionEditor != nil;
-  fl.nvSuppressPassiveDraw = editing;
-  fl.nvAttributedText = _attributedStringValue;
-  if (!editing) {
+  if (!fl.nvSuppressPassiveDraw) {
     if (forceDisplay) [fl setNeedsDisplay];
     NSAppearance *app = self.effectiveAppearance;
     if (app != nil) [app performAsCurrentDrawingAppearance:^{ [fl displayIfNeeded]; }];

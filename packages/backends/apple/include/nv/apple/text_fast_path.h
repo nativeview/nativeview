@@ -37,6 +37,15 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) CGFloat baselineOffset;
 @property (nonatomic, readonly) CGFloat flushFactor;
 @property (nonatomic, readonly) BOOL hasColorGlyphs;
+- (instancetype)initWithLine:(CTLineRef)line
+                visibleWidth:(CGFloat)vw
+                      ascent:(CGFloat)asc
+                     descent:(CGFloat)desc
+                     leading:(CGFloat)lead
+                  lineHeight:(CGFloat)lh
+              baselineOffset:(CGFloat)bo
+                 flushFactor:(CGFloat)ff
+              hasColorGlyphs:(BOOL)cg;
 @end
 
 /// Bounded thread-safe LRU cache of color-independent single-line `CTLineRef` entries.

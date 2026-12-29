@@ -1,5 +1,82 @@
 #import <nv/apple/text_fast_path.h>
 
+#include <cmath>
+
+namespace {
+
+constexpr CGFloat kMaxMonochromeRasterDimPx = 4096.0;
+
+CGColorSpaceRef nv_monochrome_gray_space(void) {
+  static CGColorSpaceRef space = NULL;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    space = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
+    if (space == NULL) space = CGColorSpaceCreateDeviceGray();
+  });
+  return space;
+}
+
+}  // namespace
+
+@implementation NvAppleSingleLineEntry { CTLineRef _line; }
+- (instancetype)initWithLine:(CTLineRef)line visibleWidth:(CGFloat)vw ascent:(CGFloat)asc descent:(CGFloat)desc
+                     leading:(CGFloat)lead lineHeight:(CGFloat)lh baselineOffset:(CGFloat)bo
+                 flushFactor:(CGFloat)ff hasColorGlyphs:(BOOL)cg {
+  if ((self = [super init])) {
+    _line = line != nullptr ? (CTLineRef)CFRetain(line) : nullptr;
+    _visibleWidth = vw; _ascent = asc; _descent = desc; _leading = lead;
+    _lineHeight = lh; _baselineOffset = bo; _flushFactor = ff; _hasColorGlyphs = cg;
+  }
+  return self;
+}
+- (void)dealloc { if (_line != nullptr) CFRelease(_line); }
+- (CTLineRef)line { return _line; }
+@end
+
+bool nv_apple_text_is_monochrome_eligible(uint32_t rgba, bool has_color_glyphs) {
+  if (has_color_glyphs) return false;
+  const uint32_t r = rgba & 0xFFu, g = (rgba >> 8u) & 0xFFu, b = (rgba >> 16u) & 0xFFu;
+  return r == g && g == b;
+}
+
+CGImageRef _Nullable nv_apple_rasterize_monochrome_text(NvAppleSingleLineEntry *entry, CGSize size, CGFloat scale,
+                                                        uint32_t rgba, CGFloat draw_x, CGFloat draw_baseline_y) {
+  if (entry == nil || entry.line == nullptr || !nv_apple_text_is_monochrome_eligible(rgba, entry.hasColorGlyphs)) return NULL;
+  if (!std::isfinite(size.width) || !std::isfinite(size.height) || size.width <= 0.0 || size.height <= 0.0) return NULL;
+  const CGFloat s = (std::isfinite(scale) && scale > 0.0) ? scale : 1.0;
+  const CGFloat pxW = std::ceil(size.width * s), pxH = std::ceil(size.height * s);
+  if (pxW <= 0.0 || pxH <= 0.0 || pxW > kMaxMonochromeRasterDimPx || pxH > kMaxMonochromeRasterDimPx) return NULL;
+  const size_t w = static_cast<size_t>(pxW), h = static_cast<size_t>(pxH);
+  const size_t bpr = ((w * 2u) + 15u) & ~static_cast<size_t>(15u);
+  CGColorSpaceRef graySpace = nv_monochrome_gray_space();
+  if (graySpace == NULL) return NULL;
+  CGContextRef ctx = CGBitmapContextCreate(
+      NULL, w, h, 8u, bpr, graySpace,
+      static_cast<uint32_t>(kCGImageAlphaPremultipliedLast) | static_cast<uint32_t>(kCGBitmapByteOrderDefault));
+  if (ctx == NULL) return NULL;
+  CGContextTranslateCTM(ctx, 0.0, static_cast<CGFloat>(h));
+  CGContextScaleCTM(ctx, s, -s);
+  CGContextSetAllowsAntialiasing(ctx, true);
+  CGContextSetShouldAntialias(ctx, true);
+  CGContextSetShouldSmoothFonts(ctx, false);
+  const CGFloat gray = static_cast<CGFloat>(rgba & 0xFFu) / 255.0;
+  const CGFloat alpha = static_cast<CGFloat>((rgba >> 24u) & 0xFFu) / 255.0;
+  CGContextSetGrayFillColor(ctx, gray, alpha);
+  CGContextSetTextMatrix(ctx, CGAffineTransformMakeScale(1.0, -1.0));
+  CGContextSetTextPosition(ctx, draw_x, draw_baseline_y);
+  CTLineDraw(entry.line, ctx);
+  CGImageRef img = CGBitmapContextCreateImage(ctx);
+  CGContextRelease(ctx);
+  return img;
+}
+
+bool nv_apple_selectable_text_should_teardown(bool is_first_responder, size_t selected_length,
+                                              size_t active_touches, bool has_began_or_changed_gesture,
+                                              uint64_t scheduled_generation, uint64_t current_generation) {
+  return scheduled_generation == current_generation && !is_first_responder &&
+         selected_length == 0u && active_touches == 0u && !has_began_or_changed_gesture;
+}
+
 #if !TARGET_OS_OSX && !TARGET_OS_WATCH
 
 #include <algorithm>

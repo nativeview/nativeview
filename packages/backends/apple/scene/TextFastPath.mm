@@ -313,21 +313,6 @@ void draw_resolved_single_line(CGContextRef ctx, NvAppleSingleLineEntry *entry, 
 
 }  // namespace
 
-@implementation NvAppleSingleLineEntry { CTLineRef _line; }
-- (instancetype)initWithLine:(CTLineRef)line visibleWidth:(CGFloat)vw ascent:(CGFloat)asc descent:(CGFloat)desc
-                     leading:(CGFloat)lead lineHeight:(CGFloat)lh baselineOffset:(CGFloat)bo
-                 flushFactor:(CGFloat)ff hasColorGlyphs:(BOOL)cg {
-  if ((self = [super init])) {
-    _line = line != nullptr ? (CTLineRef)CFRetain(line) : nullptr;
-    _visibleWidth = vw; _ascent = asc; _descent = desc; _leading = lead;
-    _lineHeight = lh; _baselineOffset = bo; _flushFactor = ff; _hasColorGlyphs = cg;
-  }
-  return self;
-}
-- (void)dealloc { if (_line != nullptr) CFRelease(_line); }
-- (CTLineRef)line { return _line; }
-@end
-
 @implementation NvAppleSingleLineLineCache
 
 + (nullable NvAppleSingleLineEntry *)cachedEntryForText:(NSAttributedString *)text width:(CGFloat)width
@@ -403,59 +388,39 @@ void draw_resolved_single_line(CGContextRef ctx, NvAppleSingleLineEntry *entry, 
 }
 @end
 
-bool nv_apple_text_is_monochrome_eligible(uint32_t rgba, bool has_color_glyphs) {
-  if (has_color_glyphs) return false;
-  const uint32_t r = rgba & 0xFFu, g = (rgba >> 8u) & 0xFFu, b = (rgba >> 16u) & 0xFFu;
-  return r == g && g == b;
-}
-
-static CGColorSpaceRef nv_monochrome_gray_space(void) {
-  static CGColorSpaceRef space = NULL;
+static CGColorSpaceRef nv_srgb_color_space(void) {
+  static CGColorSpaceRef srgbSpace = NULL;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    space = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
-    if (space == NULL) space = CGColorSpaceCreateDeviceGray();
+    srgbSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (srgbSpace == NULL) srgbSpace = CGColorSpaceCreateDeviceRGB();
   });
-  return space;
+  return srgbSpace;
 }
 
-CGImageRef _Nullable nv_apple_rasterize_monochrome_text(NvAppleSingleLineEntry *entry, CGSize size, CGFloat scale,
-                                                        uint32_t rgba, CGFloat draw_x, CGFloat draw_baseline_y) {
-  if (entry == nil || entry.line == nullptr || !nv_apple_text_is_monochrome_eligible(rgba, entry.hasColorGlyphs)) return NULL;
-  if (!std::isfinite(size.width) || !std::isfinite(size.height) || size.width <= 0.0 || size.height <= 0.0) return NULL;
-  const CGFloat s = (std::isfinite(scale) && scale > 0.0) ? scale : 1.0;
-  const CGFloat pxW = std::ceil(size.width * s), pxH = std::ceil(size.height * s);
-  if (pxW <= 0.0 || pxH <= 0.0 || pxW > kMaxMonochromeRasterDimPx || pxH > kMaxMonochromeRasterDimPx) return NULL;
-  const size_t w = static_cast<size_t>(pxW), h = static_cast<size_t>(pxH);
-  const size_t bpr = ((w * 2u) + 15u) & ~static_cast<size_t>(15u);
-  CGColorSpaceRef graySpace = nv_monochrome_gray_space();
-  if (graySpace == NULL) return NULL;
-  CGContextRef ctx = CGBitmapContextCreate(
-      NULL, w, h, 8u, bpr, graySpace,
-      static_cast<uint32_t>(kCGImageAlphaPremultipliedLast) | static_cast<uint32_t>(kCGBitmapByteOrderDefault));
-  if (ctx == NULL) return NULL;
-  CGContextTranslateCTM(ctx, 0.0, static_cast<CGFloat>(h));
-  CGContextScaleCTM(ctx, s, -s);
-  CGContextSetAllowsAntialiasing(ctx, true);
-  CGContextSetShouldAntialias(ctx, true);
-  CGContextSetShouldSmoothFonts(ctx, false);
-  CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
-  nv_rgba_to_components(rgba, r, g, b, a);
-  CGContextSetGrayFillColor(ctx, r, a);
-  CGContextSetTextMatrix(ctx, CGAffineTransformMakeScale(1.0, -1.0));
-  CGContextSetTextPosition(ctx, draw_x, draw_baseline_y);
-  CTLineDraw(entry.line, ctx);
-  CGImageRef img = CGBitmapContextCreateImage(ctx);
-  CGContextRelease(ctx);
-  return img;
+static void nv_assign_raster_contents(CALayer *layer, CGImageRef img, CGSize boundsSize, CGFloat scale) {
+  const CGFloat imgW = static_cast<CGFloat>(CGImageGetWidth(img));
+  const CGFloat imgH = static_cast<CGFloat>(CGImageGetHeight(img));
+  layer.contentsGravity = kCAGravityTopLeft;
+  if (imgW > 0.0 && imgH > 0.0) {
+    const CGFloat wFrac = std::min<CGFloat>(1.0, (boundsSize.width * scale) / imgW);
+    const CGFloat hFrac = std::min<CGFloat>(1.0, (boundsSize.height * scale) / imgH);
+    layer.contentsRect = CGRectMake(0.0, layer.contentsAreFlipped ? 0.0 : (1.0 - hFrac), wFrac, hFrac);
+  } else {
+    layer.contentsRect = CGRectMake(0.0, 0.0, 1.0, 1.0);
+  }
+  layer.contents = (__bridge id)img;
 }
 
-bool nv_apple_selectable_text_should_teardown(bool is_first_responder, size_t selected_length,
-                                              size_t active_touches, bool has_began_or_changed_gesture,
-                                              uint64_t scheduled_generation, uint64_t current_generation) {
-  return scheduled_generation == current_generation && !is_first_responder &&
-         selected_length == 0u && active_touches == 0u && !has_began_or_changed_gesture;
+#if TARGET_OS_OSX
+static void nv_perform_with_delegate_appearance(id _Nullable delegate, void (^block)(void)) {
+  if ([delegate isKindOfClass:[NSView class]]) {
+    NSAppearance *app = ((NSView *)delegate).effectiveAppearance;
+    if (app != nil) { [app performAsCurrentDrawingAppearance:block]; return; }
+  }
+  block();
 }
+#endif
 
 bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *text, CGRect box,
                                          uint32_t max_lines, bool no_wrap, bool overline, uint32_t overline_rgba) {
@@ -574,35 +539,73 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
   uint32_t rgba = kDefaultOpaqueBlackRgba;
   NvAppleSingleLineEntry *entry =
       [NvAppleSingleLineLineCache cachedEntryForText:text width:lookupW maxLines:_nvMaxLines outColorRgba:&rgba];
+  const CGFloat scale = self.contentsScale > 0.0 ? self.contentsScale : 1.0;
   if (entry != nil && !_nvOverline && nv_apple_text_is_monochrome_eligible(rgba, entry.hasColorGlyphs)) {
     const CGFloat alignWidth = unbounded ? entry.visibleWidth : box.size.width;
     const CGFloat penX = (box.origin.x - bounds.origin.x) +
                          static_cast<CGFloat>(CTLineGetPenOffsetForFlush(entry.line, entry.flushFactor, alignWidth));
     const CGFloat drawBaselineY = (box.origin.y - bounds.origin.y) + entry.baselineOffset;
-    const CGFloat scale = self.contentsScale > 0.0 ? self.contentsScale : 1.0;
     CGImageRef mono = nv_apple_rasterize_monochrome_text(entry, bounds.size, scale, rgba, penX, drawBaselineY);
     if (mono != NULL) {
-      const CGFloat imgW = static_cast<CGFloat>(CGImageGetWidth(mono));
-      const CGFloat imgH = static_cast<CGFloat>(CGImageGetHeight(mono));
       _nvUsedSingleLineFastPath = YES; _nvUsedMonochromeBacking = YES;
-      self.contentsGravity = kCAGravityTopLeft;
-      if (imgW > 0.0 && imgH > 0.0) {
-        const CGFloat wFrac = std::min<CGFloat>(1.0, (bounds.size.width * scale) / imgW);
-        const CGFloat hFrac = std::min<CGFloat>(1.0, (bounds.size.height * scale) / imgH);
-        self.contentsRect = CGRectMake(0.0, self.contentsAreFlipped ? 0.0 : (1.0 - hFrac), wFrac, hFrac);
-      } else {
-        self.contentsRect = CGRectMake(0.0, 0.0, 1.0, 1.0);
+      nv_assign_raster_contents(self, mono, bounds.size, scale);
+      CGImageRelease(mono); return;
+    }
+  }
+  _nvUsedMonochromeBacking = NO; _nvPendingEntry = entry; _nvPendingRgba = rgba;
+  _nvPendingUnbounded = unbounded ? YES : NO; _nvHasPendingLookup = YES;
+  const CGFloat pxW = std::ceil(bounds.size.width * scale), pxH = std::ceil(bounds.size.height * scale);
+  if (pxW > 0.0 && pxH > 0.0 && pxW <= kMaxMonochromeRasterDimPx && pxH <= kMaxMonochromeRasterDimPx) {
+    const size_t w = static_cast<size_t>(pxW), h = static_cast<size_t>(pxH);
+    const size_t bpr = ((w * 4u) + 15u) & ~static_cast<size_t>(15u);
+    CGContextRef ctx = CGBitmapContextCreate(
+        NULL, w, h, 8u, bpr, nv_srgb_color_space(),
+        static_cast<uint32_t>(kCGImageAlphaPremultipliedLast) | static_cast<uint32_t>(kCGBitmapByteOrderDefault));
+    if (ctx != NULL) {
+      if (self.contentsAreFlipped) { CGContextTranslateCTM(ctx, 0.0, static_cast<CGFloat>(h)); CGContextScaleCTM(ctx, scale, -scale); }
+      else { CGContextScaleCTM(ctx, scale, scale); }
+#if TARGET_OS_OSX
+      nv_perform_with_delegate_appearance(self.delegate, ^{ [self drawInContext:ctx]; });
+#else
+      [self drawInContext:ctx];
+#endif
+      CGImageRef img = CGBitmapContextCreateImage(ctx);
+      CGContextRelease(ctx);
+      if (img != NULL) {
+        nv_assign_raster_contents(self, img, bounds.size, scale);
+        CGImageRelease(img);
+        _nvPendingEntry = nil; _nvHasPendingLookup = NO;
+        return;
       }
-      self.contents = (__bridge id)mono; CGImageRelease(mono); return;
     }
   }
   self.contentsGravity = kCAGravityResize;
   self.contentsRect = CGRectMake(0.0, 0.0, 1.0, 1.0);
-  _nvUsedMonochromeBacking = NO; _nvPendingEntry = entry; _nvPendingRgba = rgba;
-  _nvPendingUnbounded = unbounded ? YES : NO; _nvHasPendingLookup = YES;
-  [super display];
+  if (self.delegate == nil || ![self.delegate respondsToSelector:@selector(displayLayer:)]) [super display];
   _nvPendingEntry = nil; _nvHasPendingLookup = NO;
 }
+
+#if TARGET_OS_OSX
+- (void)renderInContext:(CGContextRef)ctx {
+  if (_nvSuppressPassiveDraw || _nvAttributedText == nil || _nvAttributedText.length == 0u ||
+      ![self.delegate isKindOfClass:[NSView class]]) {
+    [super renderInContext:ctx];
+    return;
+  }
+  id savedContents = self.contents;
+  [CATransaction begin]; [CATransaction setDisableActions:YES];
+  _nvSuppressPassiveDraw = YES; self.contents = nil;
+  [CATransaction commit];
+  [super renderInContext:ctx];
+  [CATransaction begin]; [CATransaction setDisableActions:YES];
+  _nvSuppressPassiveDraw = NO; self.contents = savedContents;
+  [CATransaction commit];
+  CGContextSaveGState(ctx);
+  if (self.masksToBounds) CGContextClipToRect(ctx, self.bounds);
+  nv_perform_with_delegate_appearance(self.delegate, ^{ [self drawInContext:ctx]; });
+  CGContextRestoreGState(ctx);
+}
+#endif
 
 - (void)drawInContext:(CGContextRef)ctx {
   if (_nvSuppressPassiveDraw) { _nvUsedSingleLineFastPath = NO; return; }
