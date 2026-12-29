@@ -207,6 +207,26 @@ fn activate_scope_inner(rt: &Rc<crate::runtime::RuntimeInner>, root: ScopeId) {
     });
 }
 
+#[inline]
+fn register_activity_hook(scope: ScopeId, is_activate: bool, f: impl FnMut() + 'static) {
+    let rejected = with_runtime(|rt| {
+        let mut core = rt.core.borrow_mut();
+        if core.scopes.is_alive(scope) {
+            let rec = &mut core.scopes.records[scope.index as usize];
+            let hooks = if is_activate {
+                &mut rec.activate_hooks
+            } else {
+                &mut rec.deactivate_hooks
+            };
+            hooks.push(Rc::new(RefCell::new(f)));
+            None
+        } else {
+            Some(f)
+        }
+    });
+    drop(rejected);
+}
+
 /// Registers a callback invoked top-down whenever the current scope transitions from
 /// [`ScopeActivity::Suspended`] back to [`ScopeActivity::Active`].
 #[inline]
@@ -218,18 +238,7 @@ pub fn on_activate(f: impl FnMut() + 'static) {
 /// Registers an activation callback on an explicit `scope`.
 #[inline]
 pub fn on_activate_in_scope(scope: ScopeId, f: impl FnMut() + 'static) {
-    let rejected = with_runtime(|rt| {
-        let mut core = rt.core.borrow_mut();
-        if core.scopes.is_alive(scope) {
-            core.scopes.records[scope.index as usize]
-                .activate_hooks
-                .push(Rc::new(RefCell::new(f)));
-            None
-        } else {
-            Some(f)
-        }
-    });
-    drop(rejected);
+    register_activity_hook(scope, true, f);
 }
 
 /// Registers a callback invoked bottom-up whenever the current scope transitions from
@@ -243,18 +252,7 @@ pub fn on_deactivate(f: impl FnMut() + 'static) {
 /// Registers a deactivation callback on an explicit `scope`.
 #[inline]
 pub fn on_deactivate_in_scope(scope: ScopeId, f: impl FnMut() + 'static) {
-    let rejected = with_runtime(|rt| {
-        let mut core = rt.core.borrow_mut();
-        if core.scopes.is_alive(scope) {
-            core.scopes.records[scope.index as usize]
-                .deactivate_hooks
-                .push(Rc::new(RefCell::new(f)));
-            None
-        } else {
-            Some(f)
-        }
-    });
-    drop(rejected);
+    register_activity_hook(scope, false, f);
 }
 
 /// Returns a reactive [`ReadSignal<bool>`] tracking whether the current scope is currently active.

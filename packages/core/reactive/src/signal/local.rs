@@ -90,6 +90,31 @@ fn notify_local_signal(runtime_id: RuntimeId, id: LocalId) {
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn lookup_arena_chunk(
+    runtime_id: RuntimeId,
+    index: u32,
+    generation: u32,
+    expected_type: TypeId,
+    stored: bool,
+    track_caller: Option<&'static Location<'static>>,
+) -> Result<(std::rc::Rc<crate::local_slab::ErasedChunk>, usize), ReactiveError> {
+    debug_assert!(
+        !(stored && track_caller.is_some()),
+        "StoredValue reads are non-reactive and must not track callers"
+    );
+    try_with_owned_runtime(runtime_id, |rt| {
+        let pair = rt
+            .core
+            .borrow()
+            .arena_chunk_for(index, generation, expected_type, stored)?;
+        if !stored && let Some(caller) = track_caller {
+            rt.maybe_track_read(DepId::Local(LocalId::new(index, generation)), caller);
+        }
+        Ok(pair)
+    })?
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn try_read_local_raw(
     runtime_id: RuntimeId,
     index: u32,
@@ -97,26 +122,8 @@ pub(crate) fn try_read_local_raw(
     expected_type: TypeId,
     track_caller: Option<&'static Location<'static>>,
 ) -> Result<ReadGuardRaw, ReactiveError> {
-    let (chunk, off) = try_with_owned_runtime(runtime_id, |rt| {
-        let pair = {
-            let core = rt.core.borrow();
-            let entry = core
-                .local_entries
-                .get(index as usize)
-                .filter(|e| e.live && e.generation == generation)
-                .ok_or(ReactiveError::Disposed)?;
-            if entry.type_id != expected_type {
-                return Err(ReactiveError::TypeMismatch);
-            }
-            core.local_arenas
-                .get_chunk(entry.slab_slot)
-                .ok_or(ReactiveError::Disposed)?
-        };
-        if let Some(caller) = track_caller {
-            rt.maybe_track_read(DepId::Local(LocalId::new(index, generation)), caller);
-        }
-        Ok(pair)
-    })??;
+    let (chunk, off) =
+        lookup_arena_chunk(runtime_id, index, generation, expected_type, false, track_caller)?;
     chunk.try_read(off)
 }
 
@@ -127,20 +134,7 @@ fn try_write_local_raw(
     generation: u32,
     expected_type: TypeId,
 ) -> Result<WriteGuardRaw, ReactiveError> {
-    let (chunk, off) = try_with_owned_runtime(runtime_id, |rt| {
-        let core = rt.core.borrow();
-        let entry = core
-            .local_entries
-            .get(index as usize)
-            .filter(|e| e.live && e.generation == generation)
-            .ok_or(ReactiveError::Disposed)?;
-        if entry.type_id != expected_type {
-            return Err(ReactiveError::TypeMismatch);
-        }
-        core.local_arenas
-            .get_chunk(entry.slab_slot)
-            .ok_or(ReactiveError::Disposed)
-    })??;
+    let (chunk, off) = lookup_arena_chunk(runtime_id, index, generation, expected_type, false, None)?;
     chunk.try_write(off)
 }
 

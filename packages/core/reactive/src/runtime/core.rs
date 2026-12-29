@@ -9,9 +9,9 @@ use crate::effect::{EffectSlot, WaveKey};
 use crate::executor::TaskExecutor;
 use crate::ids::{
     next_gen, CallbackId, DepId, DerivedPropId, EffectSlotId, FieldId, InlineSubSet, LocalId,
-    MemoId, ObserverId, RuntimeId, ScopeId, SlotId, StoredId, TriggerId,
+    MemoId, ObserverId, ReactiveError, RuntimeId, ScopeId, SlotId, StoredId, TriggerId,
 };
-use crate::local_slab::{DeferredSlotDrop, LocalArenas};
+use crate::local_slab::{DeferredSlotDrop, ErasedChunk, LocalArenas};
 use crate::memo::{MemoSlot, MemoState};
 use crate::scope::ScopeTree;
 use crate::store::FieldEntry;
@@ -48,6 +48,55 @@ pub(crate) struct TriggerSlot {
     pub(crate) version: u64,
     pub(crate) subs: InlineSubSet,
     pub(crate) owner_scope: ScopeId,
+}
+
+trait DepSlot {
+    fn is_live_gen(&self, generation: u32) -> bool;
+    fn version(&self) -> u64;
+    fn subs(&self) -> &InlineSubSet;
+    fn subs_mut(&mut self) -> &mut InlineSubSet;
+}
+
+macro_rules! impl_dep_slot {
+    ($ty:ty) => {
+        impl DepSlot for $ty {
+            #[inline(always)]
+            fn is_live_gen(&self, generation: u32) -> bool {
+                self.live && self.generation == generation
+            }
+            #[inline(always)]
+            fn version(&self) -> u64 {
+                self.version
+            }
+            #[inline(always)]
+            fn subs(&self) -> &InlineSubSet {
+                &self.subs
+            }
+            #[inline(always)]
+            fn subs_mut(&mut self) -> &mut InlineSubSet {
+                &mut self.subs
+            }
+        }
+    };
+}
+
+impl_dep_slot!(FlatDepSlot);
+impl_dep_slot!(LocalEntry);
+impl_dep_slot!(TriggerSlot);
+impl_dep_slot!(MemoSlot);
+
+#[inline(always)]
+fn live_dep<S: DepSlot>(slots: &[S], index: u32, generation: u32) -> Option<&S> {
+    slots
+        .get(index as usize)
+        .filter(|s| s.is_live_gen(generation))
+}
+
+#[inline(always)]
+fn live_dep_mut<S: DepSlot>(slots: &mut [S], index: u32, generation: u32) -> Option<&mut S> {
+    slots
+        .get_mut(index as usize)
+        .filter(|s| s.is_live_gen(generation))
 }
 
 pub(crate) struct CallbackSlot {
@@ -220,103 +269,68 @@ impl RuntimeCore {
     #[inline]
     pub(crate) fn dep_version(&self, dep: DepId) -> u64 {
         match dep {
-            DepId::Flat(id) => self
-                .flat_deps
-                .get(id.index as usize)
-                .filter(|s| s.live && s.generation == id.generation)
-                .map_or(0, |s| s.version),
-            DepId::Local(id) => self
-                .local_entries
-                .get(id.index as usize)
-                .filter(|e| e.live && e.generation == id.generation)
-                .map_or(0, |e| e.version),
-            DepId::Trigger(id) => self
-                .triggers
-                .get(id.index as usize)
-                .filter(|t| t.live && t.generation == id.generation)
-                .map_or(0, |t| t.version),
-            DepId::Memo(id) => self
-                .memos
-                .get(id.index as usize)
-                .filter(|m| m.live && m.generation == id.generation)
-                .map_or(0, |m| m.version),
+            DepId::Flat(id) => live_dep(&self.flat_deps, id.index, id.generation).map_or(0, DepSlot::version),
+            DepId::Local(id) => live_dep(&self.local_entries, id.index, id.generation).map_or(0, DepSlot::version),
+            DepId::Trigger(id) => live_dep(&self.triggers, id.index, id.generation).map_or(0, DepSlot::version),
+            DepId::Memo(id) => live_dep(&self.memos, id.index, id.generation).map_or(0, DepSlot::version),
+        }
+    }
+
+    #[inline]
+    fn dep_subs_mut(&mut self, dep: DepId) -> Option<&mut InlineSubSet> {
+        match dep {
+            DepId::Flat(id) => live_dep_mut(&mut self.flat_deps, id.index, id.generation).map(DepSlot::subs_mut),
+            DepId::Local(id) => live_dep_mut(&mut self.local_entries, id.index, id.generation).map(DepSlot::subs_mut),
+            DepId::Trigger(id) => live_dep_mut(&mut self.triggers, id.index, id.generation).map(DepSlot::subs_mut),
+            DepId::Memo(id) => live_dep_mut(&mut self.memos, id.index, id.generation).map(DepSlot::subs_mut),
         }
     }
 
     #[inline]
     pub(crate) fn subscribe_dep(&mut self, dep: DepId, obs: ObserverId) {
-        match dep {
-            DepId::Flat(id) => {
-                if let Some(s) = self.flat_deps.get_mut(id.index as usize)
-                    && s.live
-                    && s.generation == id.generation
-                {
-                    s.subs.insert(obs);
-                }
-            }
-            DepId::Local(id) => {
-                if let Some(e) = self.local_entries.get_mut(id.index as usize)
-                    && e.live
-                    && e.generation == id.generation
-                {
-                    e.subs.insert(obs);
-                }
-            }
-            DepId::Trigger(id) => {
-                if let Some(t) = self.triggers.get_mut(id.index as usize)
-                    && t.live
-                    && t.generation == id.generation
-                {
-                    t.subs.insert(obs);
-                }
-            }
-            DepId::Memo(id) => {
-                if let Some(m) = self.memos.get_mut(id.index as usize)
-                    && m.live
-                    && m.generation == id.generation
-                {
-                    m.subs.insert(obs);
-                }
-            }
+        if let Some(subs) = self.dep_subs_mut(dep) {
+            subs.insert(obs);
         }
     }
 
     #[inline]
     pub(crate) fn unsubscribe_dep(&mut self, dep: DepId, obs: ObserverId) {
-        match dep {
-            DepId::Flat(id) => {
-                if let Some(s) = self.flat_deps.get_mut(id.index as usize)
-                    && s.live
-                    && s.generation == id.generation
-                {
-                    s.subs.remove(obs);
-                }
-            }
-            DepId::Local(id) => {
-                if let Some(e) = self.local_entries.get_mut(id.index as usize)
-                    && e.live
-                    && e.generation == id.generation
-                {
-                    e.subs.remove(obs);
-                }
-            }
-            DepId::Trigger(id) => {
-                if let Some(t) = self.triggers.get_mut(id.index as usize)
-                    && t.live
-                    && t.generation == id.generation
-                {
-                    t.subs.remove(obs);
-                }
-            }
-            DepId::Memo(id) => {
-                if let Some(m) = self.memos.get_mut(id.index as usize)
-                    && m.live
-                    && m.generation == id.generation
-                {
-                    m.subs.remove(obs);
-                }
-            }
+        if let Some(subs) = self.dep_subs_mut(dep) {
+            subs.remove(obs);
         }
+    }
+
+    /// Resolves a live `LocalSignal` (`stored == false`) or `StoredValue` (`stored == true`)
+    /// slot to its backing `(ErasedChunk, offset)` after verifying generation and `TypeId`.
+    #[inline]
+    pub(crate) fn arena_chunk_for(
+        &self,
+        index: u32,
+        generation: u32,
+        expected_type: TypeId,
+        stored: bool,
+    ) -> Result<(Rc<ErasedChunk>, usize), ReactiveError> {
+        let (type_id, slab_slot) = if stored {
+            let e = self
+                .stored_entries
+                .get(index as usize)
+                .filter(|e| e.live && e.generation == generation)
+                .ok_or(ReactiveError::Disposed)?;
+            (e.type_id, e.slab_slot)
+        } else {
+            let e = self
+                .local_entries
+                .get(index as usize)
+                .filter(|e| e.live && e.generation == generation)
+                .ok_or(ReactiveError::Disposed)?;
+            (e.type_id, e.slab_slot)
+        };
+        if type_id != expected_type {
+            return Err(ReactiveError::TypeMismatch);
+        }
+        self.local_arenas
+            .get_chunk(slab_slot)
+            .ok_or(ReactiveError::Disposed)
     }
 
     #[inline]
@@ -339,39 +353,14 @@ impl RuntimeCore {
         #[cfg(feature = "devtools")]
         self.devtools.record_cause(dep);
         self.notify_obs_scratch.clear();
-        match dep {
-            DepId::Flat(id) => {
-                if let Some(s) = self.flat_deps.get(id.index as usize)
-                    && s.live
-                    && s.generation == id.generation
-                {
-                    s.subs.copy_into(&mut self.notify_obs_scratch);
-                }
-            }
-            DepId::Local(id) => {
-                if let Some(e) = self.local_entries.get(id.index as usize)
-                    && e.live
-                    && e.generation == id.generation
-                {
-                    e.subs.copy_into(&mut self.notify_obs_scratch);
-                }
-            }
-            DepId::Trigger(id) => {
-                if let Some(t) = self.triggers.get(id.index as usize)
-                    && t.live
-                    && t.generation == id.generation
-                {
-                    t.subs.copy_into(&mut self.notify_obs_scratch);
-                }
-            }
-            DepId::Memo(id) => {
-                if let Some(m) = self.memos.get(id.index as usize)
-                    && m.live
-                    && m.generation == id.generation
-                {
-                    m.subs.copy_into(&mut self.notify_obs_scratch);
-                }
-            }
+        let subs = match dep {
+            DepId::Flat(id) => live_dep(&self.flat_deps, id.index, id.generation).map(DepSlot::subs),
+            DepId::Local(id) => live_dep(&self.local_entries, id.index, id.generation).map(DepSlot::subs),
+            DepId::Trigger(id) => live_dep(&self.triggers, id.index, id.generation).map(DepSlot::subs),
+            DepId::Memo(id) => live_dep(&self.memos, id.index, id.generation).map(DepSlot::subs),
+        };
+        if let Some(subs) = subs {
+            subs.copy_into(&mut self.notify_obs_scratch);
         }
 
         self.push_epoch = self.push_epoch.wrapping_add(1);

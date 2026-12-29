@@ -20,8 +20,8 @@ use crate::store::read_field_erased;
 use super::local::{read_local_erased, LocalSignal};
 use super::stored::{read_stored_erased, StoredValue};
 use super::views::{
-    fmt_display_with, ReadSignal, TaggedSlotIndex, READ_KIND_FIELD, READ_KIND_FLAT,
-    READ_KIND_LOCAL, READ_KIND_MEMO,
+    fmt_display_with, try_with_tagged_erased, ReadSignal, TaggedSlotIndex, READ_KIND_FIELD,
+    READ_KIND_FLAT, READ_KIND_LOCAL, READ_KIND_MEMO,
 };
 use super::{read_flat_erased, Signal};
 
@@ -255,22 +255,17 @@ impl<T: 'static> CopyProp<T> {
     #[track_caller]
     #[inline(always)]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
-        let mut f = Some(f);
-        let mut out: Option<R> = None;
-        read_copy_prop_erased(
-            self.runtime_id,
-            self.tagged_index,
-            self.generation,
-            TypeId::of::<T>(),
-            Location::caller(),
-            &mut |ptr| {
-                if let Some(func) = f.take() {
-                    // SAFETY: `read_copy_prop_erased` verified `TypeId::of::<T>()`.
-                    out = Some(func(unsafe { &*ptr.cast::<T>() }));
-                }
-            },
-        )?;
-        out.ok_or(ReactiveError::Disposed)
+        // SAFETY: `read_copy_prop_erased` verifies `TypeId::of::<T>()` before invoking the callback.
+        unsafe {
+            try_with_tagged_erased(
+                self.runtime_id,
+                self.tagged_index,
+                self.generation,
+                Location::caller(),
+                read_copy_prop_erased,
+                f,
+            )
+        }
     }
 
     /// Reads or evaluates the prop and passes `&T` into `f`, panicking if disposed.

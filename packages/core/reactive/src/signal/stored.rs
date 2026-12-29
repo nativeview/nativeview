@@ -67,20 +67,8 @@ fn try_read_stored_raw(
     generation: u32,
     expected_type: TypeId,
 ) -> Result<ReadGuardRaw, ReactiveError> {
-    let (chunk, off) = try_with_owned_runtime(runtime_id, |rt| {
-        let core = rt.core.borrow();
-        let entry = core
-            .stored_entries
-            .get(index as usize)
-            .filter(|e| e.live && e.generation == generation)
-            .ok_or(ReactiveError::Disposed)?;
-        if entry.type_id != expected_type {
-            return Err(ReactiveError::TypeMismatch);
-        }
-        core.local_arenas
-            .get_chunk(entry.slab_slot)
-            .ok_or(ReactiveError::Disposed)
-    })??;
+    let (chunk, off) =
+        super::local::lookup_arena_chunk(runtime_id, index, generation, expected_type, true, None)?;
     chunk.try_read(off)
 }
 
@@ -91,20 +79,8 @@ fn try_write_stored_raw(
     generation: u32,
     expected_type: TypeId,
 ) -> Result<WriteGuardRaw, ReactiveError> {
-    let (chunk, off) = try_with_owned_runtime(runtime_id, |rt| {
-        let core = rt.core.borrow();
-        let entry = core
-            .stored_entries
-            .get(index as usize)
-            .filter(|e| e.live && e.generation == generation)
-            .ok_or(ReactiveError::Disposed)?;
-        if entry.type_id != expected_type {
-            return Err(ReactiveError::TypeMismatch);
-        }
-        core.local_arenas
-            .get_chunk(entry.slab_slot)
-            .ok_or(ReactiveError::Disposed)
-    })??;
+    let (chunk, off) =
+        super::local::lookup_arena_chunk(runtime_id, index, generation, expected_type, true, None)?;
     chunk.try_write(off)
 }
 

@@ -158,6 +158,47 @@ impl ErasedReadHandle {
     }
 }
 
+pub(crate) type ErasedTaggedReader = fn(
+    RuntimeId,
+    TaggedSlotIndex,
+    u32,
+    TypeId,
+    &'static Location<'static>,
+    &mut dyn FnMut(*const ()),
+) -> Result<(), ReactiveError>;
+
+/// Invokes a tagged erased slot reader delivering `*const T` via callback and forwards `&T` to `f`.
+///
+/// # Safety
+/// `read_fn` must only invoke its callback with a valid, aligned pointer to a live `T`
+/// (verified against `TypeId::of::<T>()`).
+#[inline(always)]
+pub(crate) unsafe fn try_with_tagged_erased<T: 'static, R>(
+    runtime_id: RuntimeId,
+    tagged_index: TaggedSlotIndex,
+    generation: u32,
+    caller: &'static Location<'static>,
+    read_fn: ErasedTaggedReader,
+    f: impl FnOnce(&T) -> R,
+) -> Result<R, ReactiveError> {
+    let mut f = Some(f);
+    let mut out: Option<R> = None;
+    read_fn(
+        runtime_id,
+        tagged_index,
+        generation,
+        TypeId::of::<T>(),
+        caller,
+        &mut |ptr| {
+            if let Some(func) = f.take() {
+                // SAFETY: caller guarantees `ptr` points to a live `T`.
+                out = Some(func(unsafe { &*ptr.cast::<T>() }));
+            }
+        },
+    )?;
+    out.ok_or(ReactiveError::Disposed)
+}
+
 #[inline]
 pub(crate) fn fmt_display_with<T: fmt::Display, E>(
     f: &mut fmt::Formatter<'_>,
@@ -249,22 +290,17 @@ impl<T: 'static> ReadSignal<T> {
     #[track_caller]
     #[inline(always)]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
-        let mut f = Some(f);
-        let mut out: Option<R> = None;
-        read_signal_erased(
-            self.runtime_id,
-            self.tagged_index,
-            self.generation,
-            TypeId::of::<T>(),
-            Location::caller(),
-            &mut |ptr| {
-                if let Some(func) = f.take() {
-                    // SAFETY: `read_signal_erased` verified `TypeId::of::<T>()`.
-                    out = Some(func(unsafe { &*ptr.cast::<T>() }));
-                }
-            },
-        )?;
-        out.ok_or(ReactiveError::Disposed)
+        // SAFETY: `read_signal_erased` verifies `TypeId::of::<T>()` before invoking the callback.
+        unsafe {
+            try_with_tagged_erased(
+                self.runtime_id,
+                self.tagged_index,
+                self.generation,
+                Location::caller(),
+                read_signal_erased,
+                f,
+            )
+        }
     }
 
     /// Tracks the underlying dependency and borrows `&T` inside `f`, panicking if disposed.

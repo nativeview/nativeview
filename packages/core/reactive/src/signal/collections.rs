@@ -1,78 +1,63 @@
 //! Specialized in-place mutation helpers for `Signal<String>` and `Signal<Vec<T>>`.
 
 use crate::runtime::try_with_pinned_owned_runtime;
-use crate::state_slab::{FlatSlice, FlatState, FlatStateOwned};
+use crate::state_slab::{FlatSlice, FlatState, FlatStateOwned, StateSlab};
 
 use super::Signal;
+
+impl<T: FlatState> Signal<T> {
+    #[inline(always)]
+    fn mutate_slab<R>(
+        self,
+        fallback: R,
+        did_change: impl FnOnce(&R) -> bool,
+        mutate: impl FnOnce(&mut StateSlab, u32) -> R,
+    ) -> R {
+        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
+            let id = self.slot_id();
+            let result = {
+                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
+                    return None;
+                };
+                if !slab.is_alive(id) {
+                    return None;
+                }
+                mutate(&mut slab, id.index)
+            };
+            if did_change(&result) {
+                rt.core.borrow_mut().bump_flat_dep_and_push(id);
+                rt.maybe_auto_flush();
+            }
+            Some(result)
+        })
+        .ok()
+        .flatten()
+        .unwrap_or(fallback)
+    }
+
+    #[inline(always)]
+    fn mutate_slab_bool(self, mutate: impl FnOnce(&mut StateSlab, u32) -> bool) -> bool {
+        self.mutate_slab(false, |&changed| changed, mutate)
+    }
+}
 
 impl Signal<String> {
     /// Replaces the stored UTF-8 string in place, returning `true` if the bytes changed.
     #[inline]
     pub fn set_str(self, text: &str) -> bool {
-        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
-            let id = self.slot_id();
-            let changed = {
-                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
-                    return false;
-                };
-                if !slab.is_alive(id) {
-                    return false;
-                }
-                slab.set_str_in_place(id.index, text)
-            };
-            if changed {
-                rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                rt.maybe_auto_flush();
-            }
-            changed
-        })
-        .unwrap_or(false)
+        self.mutate_slab_bool(|slab, idx| slab.set_str_in_place(idx, text))
     }
 
     /// Appends `suffix` to the stored string in place, returning `true` if non-empty.
     #[inline]
     pub fn push_str(self, suffix: &str) -> bool {
-        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
-            let id = self.slot_id();
-            let changed = {
-                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
-                    return false;
-                };
-                if !slab.is_alive(id) {
-                    return false;
-                }
-                slab.push_str_in_place(id.index, suffix)
-            };
-            if changed {
-                rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                rt.maybe_auto_flush();
-            }
-            changed
-        })
-        .unwrap_or(false)
+        self.mutate_slab_bool(|slab, idx| slab.push_str_in_place(idx, suffix))
     }
 
     /// Clears the stored string to empty in place, returning `true` if it was non-empty.
     #[inline]
     pub fn clear(self) -> bool {
-        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
-            let id = self.slot_id();
-            let changed = {
-                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
-                    return false;
-                };
-                if !slab.is_alive(id) {
-                    return false;
-                }
-                slab.clear_str_in_place(id.index)
-            };
-            if changed {
-                rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                rt.maybe_auto_flush();
-            }
-            changed
-        })
-        .unwrap_or(false)
+        self.mutate_slab_bool(|slab, idx| slab.clear_str_in_place(idx))
     }
 }
 
@@ -80,22 +65,7 @@ impl<T: FlatState> Signal<Vec<T>> {
     /// Appends `item` to the flat vector in place and notifies subscribers.
     #[inline]
     pub fn push(self, item: T) {
-        let _ = try_with_pinned_owned_runtime(self.runtime_id, |rt| {
-            let id = self.slot_id();
-            let changed = {
-                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
-                    return;
-                };
-                if !slab.is_alive(id) {
-                    return;
-                }
-                slab.vec_push(id.index, &item)
-            };
-            if changed {
-                rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                rt.maybe_auto_flush();
-            }
-        });
+        let _ = self.mutate_slab_bool(|slab, idx| slab.vec_push(idx, &item));
     }
 
     /// Removes and returns the last element of the flat vector, notifying subscribers if non-empty.
@@ -104,71 +74,19 @@ impl<T: FlatState> Signal<Vec<T>> {
     where
         T: FlatStateOwned,
     {
-        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
-            let id = self.slot_id();
-            let popped = {
-                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
-                    return None;
-                };
-                if !slab.is_alive(id) {
-                    return None;
-                }
-                slab.vec_pop::<T>(id.index)
-            };
-            if popped.is_some() {
-                rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                rt.maybe_auto_flush();
-            }
-            popped
-        })
-        .ok()
-        .flatten()
+        self.mutate_slab(None, Option::is_some, |slab, idx| slab.vec_pop::<T>(idx))
     }
 
     /// Replaces the element at `index`, returning `true` if `index` was in bounds and changed.
     #[inline]
     pub fn set_at(self, index: usize, item: T) -> bool {
-        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
-            let id = self.slot_id();
-            let changed = {
-                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
-                    return false;
-                };
-                if !slab.is_alive(id) {
-                    return false;
-                }
-                slab.vec_set_at(id.index, index, &item)
-            };
-            if changed {
-                rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                rt.maybe_auto_flush();
-            }
-            changed
-        })
-        .unwrap_or(false)
+        self.mutate_slab_bool(|slab, idx| slab.vec_set_at(idx, index, &item))
     }
 
     /// Clears all elements from the flat vector, returning `true` if it was non-empty.
     #[inline]
     pub fn clear(self) -> bool {
-        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
-            let id = self.slot_id();
-            let changed = {
-                let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
-                    return false;
-                };
-                if !slab.is_alive(id) {
-                    return false;
-                }
-                slab.vec_clear(id.index)
-            };
-            if changed {
-                rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                rt.maybe_auto_flush();
-            }
-            changed
-        })
-        .unwrap_or(false)
+        self.mutate_slab_bool(|slab, idx| slab.vec_clear(idx))
     }
 
     /// Tracks this signal and returns the current number of elements in the vector.
