@@ -469,7 +469,7 @@ impl SkiaRendererCaches {
             hits: &mut self.stats.typeface_hits,
             misses: &mut self.stats.typeface_misses,
         };
-        super::text_blob::resolve_typeface_with_variations(&mut ctx, face_id, weight, &[])
+        super::text_blob::resolve_typeface_with_variations(&mut ctx, face_id, nativeview_text::DEFAULT_FONT_SIZE, weight, &[])
             .map(|(tf, _)| tf)
     }
 

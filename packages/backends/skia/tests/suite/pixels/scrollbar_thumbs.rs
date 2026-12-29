@@ -11,7 +11,7 @@ use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_layout::PointerOutcomeFlags;
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use nativeview_tables::tables::{
-    FlexDirection, Interaction, Layout, Scroll, ScrollAxes, Scrollbars, Visual,
+    FlexDirection, Interaction, Layout, Overflow, Position, Scroll, ScrollAxes, Scrollbars, Transform, Visual,
     register_core_tables,
 };
 
@@ -154,4 +154,119 @@ fn skia_thumb_drag_scrolls_and_updates_compositor_pixels_without_child_press() {
     let mut after = PixelBuffer::new(200, 100);
     backend.rasterize(&mut after, ColorRgba::WHITE);
     assert_eq!(pixel_at(&after, 50, 50), [20, 80, 220]);
+}
+
+#[test]
+fn overlay_thumb_follows_promoted_content_before_a_higher_sibling() {
+    use nativeview_compositor::{SdfBatchSink, replay_scene_into};
+    use nativeview_test_support::measure_allocs;
+
+    let (mut store, mut backend, scroll, content) = build_scroll_fixture(Scrollbars::Auto);
+    let mut pixels = PixelBuffer::new(200, 100);
+    backend.rasterize(&mut pixels, ColorRgba::WHITE);
+    let thumb = pixel_at(&pixels, 194, 12);
+    assert_ne!(thumb, [240; 3]);
+
+    let mut changes = ChangeSet::default();
+    let mut sink = SdfBatchSink::with_capacity(8);
+    for stage in 0..5 {
+        let mut tx = store.tx();
+        match stage {
+            0 => { tx.edit::<Layout>(content).position(Position::Relative); }
+            1 => { tx.edit::<Transform>(content).translate_x(2.0); }
+            2 => { tx.edit::<Visual>(content).z_index(Some(10)); }
+            3 => {
+                let overlay = tx.create();
+                tx.edit::<Layout>(overlay)
+                    .position(Position::Absolute)
+                    .inset_top(Length::points(0.0))
+                    .inset_left(Length::points(0.0))
+                    .width(Length::points(200.0))
+                    .height(Length::points(16.0));
+                tx.edit::<Visual>(overlay).z_index(Some(11)).background(Rgba::rgb(10, 20, 30));
+                tx.set_children(NodeId::ROOT, &[scroll, overlay]);
+            }
+            // A composite-only resort moves the row and its thumb past the sibling.
+            _ => { tx.edit::<Visual>(content).z_index(Some(12)); }
+        }
+        tx.commit_into(&mut changes);
+        backend.commit(&store, &changes).unwrap();
+        backend.rasterize(&mut pixels, ColorRgba::WHITE);
+        assert_eq!(pixel_at(&pixels, 194, 12), if stage == 3 { [10, 20, 30] } else { thumb }, "stage {stage}");
+        assert_eq!(pixel_at(&pixels, 194, 18), thumb, "stage {stage}");
+
+        sink.clear();
+        let (_, allocs) = measure_allocs(|| replay_scene_into(backend.scene(), &mut sink));
+        assert_eq!((allocs.allocs, allocs.bytes), (0, 0));
+        let quads = sink.instances();
+        let bar = quads.iter().position(|q| q.bounds[2] < 10.0).unwrap();
+        assert_eq!(bar, if stage == 4 { 3 } else { 2 }, "stage {stage}: {quads:?}");
+        assert_eq!(quads.len(), if stage < 3 { 3 } else { 4 });
+    }
+}
+
+#[test]
+fn overlay_thumb_nested_scrollers_unwind_to_their_own_clip() {
+    use nativeview_compositor::{SdfBatchSink, replay_scene_into};
+
+    let (mut store, mut backend, outer, inner) = build_scroll_fixture(Scrollbars::Auto);
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<Scroll>(inner).axes(ScrollAxes::Vertical);
+    let content = tx.create();
+    tx.edit::<Layout>(content)
+        .width(Length::points(200.0))
+        .height(Length::points(400.0))
+        .flex_shrink(0.0)
+        .position(Position::Relative);
+    tx.edit::<Transform>(content).translate_x(2.0);
+    tx.edit::<Visual>(content).background(Rgba::rgb(240, 240, 240)).z_index(Some(10));
+    tx.set_children(inner, &[content]);
+    let clip = tx.create();
+    tx.edit::<Layout>(clip)
+        .width(Length::points(200.0))
+        .height(Length::points(20.0));
+    tx.edit::<Visual>(clip).overflow_x(Overflow::Hidden).overflow_y(Overflow::Hidden);
+    tx.edit::<Layout>(outer).flex_shrink(0.0);
+    tx.set_children(clip, &[outer]);
+    tx.set_children(NodeId::ROOT, &[clip]);
+    tx.commit_into(&mut changes);
+    backend.commit(&store, &changes).unwrap();
+
+    let mut sink = SdfBatchSink::with_capacity(8);
+    replay_scene_into(backend.scene(), &mut sink);
+    let [_, _, row, inner_bar, outer_bar] = sink.instances() else {
+        panic!("unexpected quads: {:?}", sink.instances());
+    };
+    assert_eq!(row.bounds, [2.0, 0.0, 200.0, 400.0]);
+    assert!(inner_bar.bounds[3] > outer_bar.bounds[3]);
+    assert_eq!(inner_bar.bounds[0], outer_bar.bounds[0]);
+    assert_eq!(inner_bar.clip_rect, [0.0, 0.0, 200.0, 20.0]);
+    assert_eq!(outer_bar.clip_rect, inner_bar.clip_rect);
+    // A subtree capture keeps enclosing clips, but emits only the inner thumb.
+    sink.clear();
+    nativeview_compositor::replay_scene_into_filtered(
+        backend.scene(),
+        nativeview_engine::LayoutRect { x: 0.0, y: 0.0, width: 200.0, height: 100.0 },
+        nativeview_compositor::ReplayFilter::subtree(inner, &[]),
+        &mut sink,
+    );
+    let [_, row, bar] = sink.instances() else {
+        panic!("unexpected capture: {:?}", sink.instances());
+    };
+    assert_eq!(row.bounds[0], 2.0);
+    assert_eq!(bar.clip_rect[3], 20.0);
+    assert!(bar.bounds[2] < 10.0);
+    let mut pixels = PixelBuffer::new(200, 100);
+    backend.rasterize(&mut pixels, ColorRgba::BLACK);
+    let both = pixel_at(&pixels, 194, 12);
+    assert_eq!(pixel_at(&pixels, 194, 21), [0; 3]);
+    let mut tx = store.tx();
+    tx.edit::<Scroll>(inner).scrollbars(Scrollbars::Never);
+    tx.commit_into(&mut changes);
+    backend.commit(&store, &changes).unwrap();
+    backend.rasterize(&mut pixels, ColorRgba::BLACK);
+    let one = pixel_at(&pixels, 194, 12);
+    assert!(both[0] < one[0] && one[0] < 240, "both {both:?}, outer {one:?}");
+    assert_eq!(pixel_at(&pixels, 194, 21), [0; 3]);
 }

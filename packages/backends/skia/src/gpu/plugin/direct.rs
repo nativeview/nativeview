@@ -362,7 +362,7 @@ impl<'a> DirectPaintCtx<'a> {
             hits: &mut self.caches.stats.typeface_hits,
             misses: &mut self.caches.stats.typeface_misses,
         };
-        resolve_typeface_with_variations(&mut ctx, face_id, weight, &[])
+        resolve_typeface_with_variations(&mut ctx, face_id, font_size, weight, &[])
             .map(|(tf, embedded_bitmaps)| configure_skia_font(tf, font_size, embedded_bitmaps))
     }
 

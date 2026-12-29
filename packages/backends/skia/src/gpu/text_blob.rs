@@ -1,5 +1,5 @@
 //! Unified `CosmicTextEngine` -> Skia `TextBlob` assembly and zero-copy mmap base + inline
-//! variable-font `wght` variant typeface caching.
+//! bounded variable-font typeface caching.
 //!
 //! Eliminates `PREFERRED_SANS_FAMILIES` and `canvas.draw_str`: every text op (and HUD banner)
 //! uses the exact `cosmic-text` HarfBuzz glyph IDs and logical `(x, y)` coordinates, materialized
@@ -11,7 +11,8 @@ use std::sync::Arc;
 use nativeview_abi::Xxh64Hasher;
 use skia_safe::font::Edging;
 use nativeview_abi::NvFontSetting;
-use nativeview_tables::font_settings::{FontTag, MAX_FONT_SETTINGS};
+use nativeview_tables::font_settings::MAX_FONT_SETTINGS;
+use nativeview_text::{FontAxes, MAX_VARIANTS_PER_FACE, variation_key};
 use skia_safe::font_arguments::{variation_position::Coordinate, VariationPosition};
 use skia_safe::{
     Data, Font, FontArguments, FontHinting, FontMgr, FourByteTag, Point, TextBlob,
@@ -22,8 +23,6 @@ use nativeview_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
 use crate::text::{CosmicTextEngine, ShapedRuns, TextAlign};
 use crate::text_cache::{FontFaceSource, TextLayoutParams};
 
-/// Maximum number of variable-weight `wght` variants retained inline per base [`Typeface`].
-pub(crate) const MAX_VARIANTS_PER_FACE: usize = 16;
 /// Byte budget charged to `base_typefaces` for a cached negative (failed) typeface entry.
 pub(crate) const FAILED_TYPEFACE_BYTES: usize = 64;
 
@@ -52,11 +51,11 @@ pub enum TypefaceBacking {
     Failed,
 }
 
-/// Base font-face entry cached once per `fontdb::ID` with inline bounded variable-`wght` variants
+/// Base font-face entry cached once per `fontdb::ID` with inline bounded design locations
 /// so evicting a base face drops its variants simultaneously without pinning evicted `SkData`.
 pub(crate) struct BaseTypefaceEntry {
     pub(crate) typeface: Option<Typeface>,
-    pub(crate) wght_range: Option<(f32, f32)>,
+    axes: FontAxes,
     pub(crate) variants: Vec<(u64, Typeface)>,
     pub(crate) backing: TypefaceBacking,
     /// `true` when the face contains bitmap color emoji tables (`CBDT`/`sbix`) requiring
@@ -169,65 +168,12 @@ pub(crate) fn make_text_blob_key(text: &str, params: TextLayoutParams) -> TextBl
     }
 }
 
-fn variations_variant_key(weight: u16, axes: &[NvFontSetting]) -> u64 {
-    let mut h = Xxh64Hasher::new(0x4656_4152);
-    h.update(&weight.to_le_bytes());
-    for ax in axes {
-        h.update_u32(ax.tag);
-        h.update_u32(ax.value.to_bits());
-    }
-    h.digest() | (1u64 << 63)
-}
-
-/// `base_tf` as the shaper measured it: with `axes`, with `weight`, and with the optical size that the font has by
-/// default. CoreText would choose an optical size that suits the font size, and its glyphs are wider or narrower than
-/// the places they were given.
-fn derive_variation_variant(
-    base_tf: &Typeface,
-    weight: u16,
-    wght_range: Option<(f32, f32)>,
-    axes: &[NvFontSetting],
-) -> Typeface {
-    let params = base_tf.variation_design_parameters();
-    let mut coords = [Coordinate { axis: Coordinate::wght, value: 0.0 }; MAX_FONT_SETTINGS + 2];
-    let mut len = 0usize;
-    let mut has_wght = false;
-    for ax in axes.iter().take(MAX_FONT_SETTINGS) {
-        if !ax.value.is_finite() {
-            continue;
-        }
-        let tag = FourByteTag::from(ax.tag);
-        let clamped = params
-            .as_deref()
-            .and_then(|ps| {
-                ps.iter()
-                    .find(|p| p.tag == tag && p.min.is_finite() && p.max.is_finite() && p.min <= p.max)
-            })
-            .map_or(ax.value, |p| ax.value.clamp(p.min, p.max));
-        if ax.tag == FontTag::WGHT.to_be_u32() {
-            has_wght = true;
-        }
-        coords[len] = Coordinate { axis: tag, value: clamped };
+fn derive_variation_variant(base_tf: &Typeface, settings: impl Iterator<Item = NvFontSetting>) -> Typeface {
+    let mut coords = [Coordinate::default(); MAX_FONT_SETTINGS + 2];
+    let mut len = 0;
+    for (slot, setting) in coords.iter_mut().zip(settings) {
+        *slot = Coordinate { axis: FourByteTag::from(setting.tag), value: setting.value };
         len += 1;
-    }
-    if !has_wght
-        && let Some((min_w, max_w)) = wght_range
-    {
-        coords[len] = Coordinate {
-            axis: Coordinate::wght,
-            value: (weight as f32).clamp(min_w, max_w),
-        };
-        len += 1;
-    }
-    let opsz = FourByteTag::from(FontTag::OPSZ.to_be_u32());
-    if let Some(axis) = params.as_deref().and_then(|ps| ps.iter().find(|p| p.tag == opsz))
-        && coords[..len].iter().all(|c| c.axis != opsz)
-    {
-        coords[len] = Coordinate { axis: opsz, value: axis.def };
-        len += 1;
-    }
-    if len == 0 {
-        return base_tf.clone();
     }
     let pos = VariationPosition { coordinates: &coords[..len] };
     let args = FontArguments::new().set_variation_design_position(pos);
@@ -282,99 +228,57 @@ fn decode_typeface_source(
     Some((tf, sfnt_len, false))
 }
 
+impl BaseTypefaceEntry {
+    fn resolve(&mut self, size: f32, weight: u16, axes: &[NvFontSetting]) -> Option<(Typeface, bool)> {
+        let base = self.typeface.as_ref()?;
+        let location = self.axes.resolve(size, weight, axes);
+        let Some(key) = variation_key(location.clone()) else {
+            return Some((base.clone(), true));
+        };
+        if let Some(pos) = self.variants.iter().position(|(k, _)| *k == key) {
+            self.variants[pos..].rotate_left(1);
+            return self.variants.last().map(|(_, tf)| (tf.clone(), true));
+        }
+        let varied = derive_variation_variant(base, location);
+        if self.variants.len() == MAX_VARIANTS_PER_FACE { self.variants.remove(0); }
+        self.variants.push((key, varied.clone()));
+        Some((varied, false))
+    }
+}
+
 pub(crate) fn resolve_typeface_with_variations(
     ctx: &mut TypefaceResolveCtx<'_>,
     face_id: cosmic_text::fontdb::ID,
+    size: f32,
     weight: u16,
     axes: &[NvFontSetting],
 ) -> Option<(Typeface, bool)> {
     if let Some(entry) = ctx.base_typefaces.get_mut(&face_id) {
-        let Some(base_tf) = entry.typeface.as_ref() else {
+        let result = entry.resolve(size, weight, axes);
+        if result.as_ref().is_none_or(|(_, hit)| *hit) {
             *ctx.hits = ctx.hits.saturating_add(1);
-            return None;
-        };
-        let embedded_bitmaps = entry.embedded_bitmaps;
-        if axes.is_empty() {
-            let Some((min_w, max_w)) = entry.wght_range else {
-                *ctx.hits = ctx.hits.saturating_add(1);
-                return Some((base_tf.clone(), embedded_bitmaps));
-            };
-            let clamped = (weight as f32).clamp(min_w, max_w);
-            let key = u64::from(clamped.to_bits());
-            if let Some(pos) = entry.variants.iter().position(|(k, _)| *k == key) {
-                entry.variants[pos..].rotate_left(1);
-                *ctx.hits = ctx.hits.saturating_add(1);
-                return entry.variants.last().map(|(_, tf)| (tf.clone(), embedded_bitmaps));
-            }
+        } else {
             *ctx.misses = ctx.misses.saturating_add(1);
-            let varied = derive_variation_variant(base_tf, weight, entry.wght_range, axes);
-            if entry.variants.len() >= MAX_VARIANTS_PER_FACE { entry.variants.remove(0); }
-            entry.variants.push((key, varied.clone()));
-            return Some((varied, embedded_bitmaps));
         }
-        let key = variations_variant_key(weight, axes);
-        if let Some(pos) = entry.variants.iter().position(|(k, _)| *k == key) {
-            entry.variants[pos..].rotate_left(1);
-            *ctx.hits = ctx.hits.saturating_add(1);
-            return entry.variants.last().map(|(_, tf)| (tf.clone(), embedded_bitmaps));
-        }
-        *ctx.misses = ctx.misses.saturating_add(1);
-        let varied = derive_variation_variant(base_tf, weight, entry.wght_range, axes);
-        if entry.variants.len() >= MAX_VARIANTS_PER_FACE { entry.variants.remove(0); }
-        entry.variants.push((key, varied.clone()));
-        return Some((varied, embedded_bitmaps));
+        return result.map(|(tf, _)| (tf, entry.embedded_bitmaps));
     }
-
     *ctx.misses = ctx.misses.saturating_add(1);
-    let loaded = ctx
-        .text_engine
-        .resolve_face_source(face_id)
+    let loaded = ctx.text_engine.resolve_face_source(face_id)
         .and_then(|src| decode_typeface_source(ctx.font_mgr, ctx.text_engine, face_id, src));
-
-    let Some((base_tf, raw_bytes_len, is_mmap)) = loaded else {
-        let failed_charge = FAILED_TYPEFACE_BYTES.min(ctx.base_typefaces.max_bytes());
-        ctx.base_typefaces.insert(
-            face_id,
-            BaseTypefaceEntry {
-                typeface: None, wght_range: None, variants: Vec::new(),
-                backing: TypefaceBacking::Failed, embedded_bitmaps: false, raw_bytes: FAILED_TYPEFACE_BYTES,
-            },
-            failed_charge,
-        );
-        return None;
+    let (typeface, raw_bytes, backing) = match loaded {
+        Some((tf, len, mmap)) => (Some(tf), len.max(1), if mmap { TypefaceBacking::Mmap } else { TypefaceBacking::Heap }),
+        None => (None, FAILED_TYPEFACE_BYTES, TypefaceBacking::Failed),
     };
-
-    let embedded_bitmaps = has_bitmap_color_tables(&base_tf);
-    let wght_range = base_tf.variation_design_parameters().and_then(|params| {
-        params.iter().find(|p| p.tag == Coordinate::wght)
-            .filter(|p| p.min.is_finite() && p.max.is_finite() && p.min < p.max)
-            .map(|p| (p.min, p.max))
-    });
-    // Without weights to choose from, there is one variant, and that is the base.
-    let base_tf = if wght_range.is_none() { derive_variation_variant(&base_tf, weight, None, &[]) } else { base_tf };
-    let (result_tf, variants) = if !axes.is_empty() {
-        let varied = derive_variation_variant(&base_tf, weight, wght_range, axes);
-        (varied.clone(), vec![(variations_variant_key(weight, axes), varied)])
-    } else if let Some((min_w, max_w)) = wght_range {
-        let clamped = (weight as f32).clamp(min_w, max_w);
-        let varied = derive_variation_variant(&base_tf, weight, wght_range, axes);
-        (varied.clone(), vec![(u64::from(clamped.to_bits()), varied)])
-    } else {
-        (base_tf.clone(), Vec::new())
+    let charge = if backing == TypefaceBacking::Mmap { 0 } else { raw_bytes.min(ctx.base_typefaces.max_bytes()) };
+    let embedded_bitmaps = typeface.as_ref().is_some_and(has_bitmap_color_tables);
+    let params = typeface.as_ref().and_then(Typeface::variation_design_parameters);
+    let mut entry = BaseTypefaceEntry {
+        typeface, backing, raw_bytes, embedded_bitmaps, variants: Vec::new(),
+        axes: FontAxes::from_ranges(params.iter().flatten().map(|a| (*a.tag, a.min, a.max))),
     };
-
-    let raw_bytes = raw_bytes_len.max(1);
-    let (backing, heap_budget_bytes) = if is_mmap {
-        (TypefaceBacking::Mmap, 0)
-    } else {
-        (TypefaceBacking::Heap, raw_bytes.min(ctx.base_typefaces.max_bytes()))
-    };
-    ctx.base_typefaces.insert(
-        face_id,
-        BaseTypefaceEntry { typeface: Some(base_tf), wght_range, variants, backing, embedded_bitmaps, raw_bytes },
-        heap_budget_bytes,
-    );
-    Some((result_tf, embedded_bitmaps))
+    let result = entry.resolve(size, weight, axes);
+    ctx.base_typefaces.insert(face_id, entry, charge);
+    result.map(|(tf, _)| (tf, embedded_bitmaps))
 }
 
 /// Resolves the face, configures Skia font flags (applying any OpenType variable-font `axes`),
@@ -387,7 +291,7 @@ pub(crate) fn append_glyph_run<T>(
     glyph_pos: impl Fn(&T) -> (u16, f32, f32),
 ) -> Option<()> {
     let (tf, embedded_bitmaps) =
-        resolve_typeface_with_variations(ctx, spec.font_id, spec.weight, spec.axes)?;
+        resolve_typeface_with_variations(ctx, spec.font_id, spec.font_size, spec.weight, spec.axes)?;
     let font = configure_skia_font(tf, spec.font_size, embedded_bitmaps);
     let (dst_glyphs, dst_pos) = builder.alloc_run_pos(&font, run_slice.len(), None);
     for (k, g) in run_slice.iter().enumerate() {
@@ -480,6 +384,7 @@ pub(crate) fn get_or_build_text_blob(
 #[cfg(test)]
 mod variable_font_tests {
     use super::*;
+    use nativeview_tables::font_settings::FontTag;
 
     #[test]
     fn derive_variation_variant_applies_multi_axis_coordinates_on_variable_font() {
@@ -505,8 +410,8 @@ mod variable_font_tests {
             NvFontSetting { tag: FontTag::WGHT.to_be_u32(), value: 2.5 },
             NvFontSetting { tag: FontTag::WDTH.to_be_u32(), value: 1.25 },
         ];
-        let tf_narrow = derive_variation_variant(&base, 400, None, &narrow);
-        let tf_wide = derive_variation_variant(&base, 400, None, &wide);
+        let tf_narrow = derive_variation_variant(&base, narrow.into_iter());
+        let tf_wide = derive_variation_variant(&base, wide.into_iter());
         let f_narrow = configure_skia_font(tf_narrow, 32.0, false);
         let f_wide = configure_skia_font(tf_wide, 32.0, false);
         let (w_narrow, _) = f_narrow.measure_str("NativeView", None);
@@ -516,8 +421,8 @@ mod variable_font_tests {
             "variable font 'wdth'/'wght' axes must widen measured glyphs: narrow={w_narrow}, wide={w_wide}"
         );
         assert_ne!(
-            variations_variant_key(400, &narrow),
-            variations_variant_key(400, &wide)
+            variation_key(narrow.into_iter()),
+            variation_key(wide.into_iter())
         );
     }
 
@@ -541,7 +446,7 @@ mod variable_font_tests {
             let params = TextLayoutParams::new(size, weight, TextAlign::Left, None, 0.0);
             assert!(engine.shape_runs_with_family(text, params, "", &mut shaped));
             let glyph = shaped.glyphs[0];
-            let (typeface, _) = resolve_typeface_with_variations(&mut ctx, glyph.font_id, weight, axes).unwrap();
+            let (typeface, _) = resolve_typeface_with_variations(&mut ctx, glyph.font_id, size, weight, axes).unwrap();
             let mut drawn = [0.0];
             configure_skia_font(typeface, size, false).get_widths(&[glyph.glyph_id.raw()], &mut drawn);
             (shaped.glyphs[1].x - glyph.x, drawn[0])
@@ -555,9 +460,79 @@ mod variable_font_tests {
             }
         }
 
-        // Whoever asks for the glyphs of a small size gets them.
-        let small = [NvFontSetting { tag: FontTag::OPSZ.to_be_u32(), value: 17.0 }];
-        let (given, drawn) = widths("\u{2026}\u{2026}", 12.0, 400, &small);
-        assert!(drawn > given + 1.0, "{drawn} in {given}");
+        let display = [NvFontSetting { tag: FontTag::OPSZ.to_be_u32(), value: 48.0 }];
+        let (given, drawn) = widths("……", 12.0, 400, &display);
+        assert!(given > drawn + 1.0, "{drawn} in {given}");
+    }
+
+    #[cfg(target_os = "macos")]
+    fn with_test_face(path: &str, check: impl FnOnce(&mut TypefaceResolveCtx<'_>, cosmic_text::fontdb::ID)) {
+        let mut db = cosmic_text::fontdb::Database::new();
+        db.load_font_file(path).unwrap();
+        let id = db.faces().next().unwrap().id;
+        let engine = CosmicTextEngine::with_locale_and_db("en-US", db);
+        let mut cache = SlabLru::with_initial_capacity_and_hasher(4, 1 << 26, 4, FastBuildHasher);
+        let (mut hits, mut misses) = (0, 0);
+        let mut ctx = TypefaceResolveCtx {
+            font_mgr: &FontMgr::new(), text_engine: &engine, base_typefaces: &mut cache,
+            hits: &mut hits, misses: &mut misses,
+        };
+        check(&mut ctx, id);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn optical_size_matches_explicit_sf_pixels_and_bounds_the_face_cache() {
+        use skia_safe::{Color, Paint, surfaces};
+        let draw = |blob: &TextBlob| {
+            let mut surface = surfaces::raster_n32_premul((320, 80)).unwrap();
+            surface.canvas().clear(Color::WHITE).draw_text_blob(blob, (2.0, 2.0), &Paint::default());
+            let bytes = surface.peek_pixels().unwrap().bytes().unwrap().to_vec();
+            assert!(bytes.iter().any(|&v| v < 200));
+            bytes
+        };
+        with_test_face("/System/Library/Fonts/SFNS.ttf", |ctx, id| {
+            for (size, other) in [(12.0, 48.0), (48.0, 12.0)] {
+                let mut shaped = ShapedRuns::default();
+                let params = TextLayoutParams::new(size, 400, TextAlign::Left, None, 0.0);
+                let auto = assemble_text_blob_with_family(ctx, &mut shaped, "Vino……", params, "").unwrap();
+                let (tf, _) = resolve_typeface_with_variations(ctx, id, size, 400, &[]).unwrap();
+                let axes = tf.variation_design_parameters().unwrap();
+                let axis = axes.iter().find(|a| a.tag == Coordinate::opsz).unwrap();
+                let expected = size.clamp(axis.min, axis.max);
+                let position = tf.variation_design_position().unwrap();
+                let actual = position.iter().find(|v| v.axis == Coordinate::opsz).unwrap().value;
+                assert!((actual - expected).abs() < 0.01, "opsz={actual}, expected {expected}");
+                let mut explicit = |value| {
+                    let setting = [NvFontSetting { tag: FontTag::OPSZ.to_be_u32(), value }];
+                    let mut builder = TextBlobBuilder::new();
+                    append_glyph_run(
+                        &mut builder, ctx,
+                        GlyphRunSpec { font_id: id, font_size: size, weight: 400, axes: &setting },
+                        &shaped.glyphs, |g| (g.glyph_id.raw(), g.x, g.y),
+                    ).unwrap();
+                    draw(&builder.make().unwrap())
+                };
+                let pixels = draw(&auto);
+                assert!(pixels == explicit(expected), "auto and explicit differ at {size}px");
+                assert!(pixels != explicit(other), "override had no pixel effect at {size}px");
+            }
+            for step in 0..128 {
+                resolve_typeface_with_variations(ctx, id, 18.0 + step as f32 / 10.0, 400, &[]).unwrap();
+            }
+            assert_eq!(ctx.base_typefaces.peek(&id).unwrap().variants.len(), MAX_VARIANTS_PER_FACE);
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn optical_size_leaves_static_faces_unvaried_across_sizes() {
+        with_test_face("/System/Library/Fonts/Supplemental/Arial.ttf", |ctx, id| {
+            for size in [12.0, 48.0, 17.125] {
+                resolve_typeface_with_variations(ctx, id, size, 400, &[]).unwrap();
+            }
+            assert!(ctx.base_typefaces.peek(&id).unwrap().variants.is_empty());
+            assert_eq!((*ctx.hits, *ctx.misses), (2, 1));
+        });
     }
 }
