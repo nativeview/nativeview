@@ -49,16 +49,12 @@ impl StageHarness {
     }
 
     fn text_of(&self, test_id: &str) -> String {
-        let node = self
-            .find(test_id)
-            .unwrap_or_else(|| panic!("missing test_id={test_id}"));
+        let node = self.find(test_id).expect("missing test_id");
         subtree_text(self.surface.store(), node, TextScope::All)
     }
 
     fn press(&mut self, test_id: &str) {
-        let node = self
-            .find(test_id)
-            .unwrap_or_else(|| panic!("missing test_id={test_id}"));
+        let node = self.find(test_id).expect("missing test_id");
         let mut batch = EventBatchBuf::new();
         batch.push_press(SurfaceId::ROOT, node, TimestampUs(self.frame * 1000), 4.0, 4.0);
         assert!(self.surface.dispatch_events(batch.as_validated()));

@@ -228,7 +228,7 @@ fn page_scroll(node: Node, state: DocsState) -> Node {
 }
 
 #[component]
-fn DocsGlobalShortcuts() -> impl View {
+fn DocsGlobalShortcuts(#[prop(default = true)] show_sidebar: bool) -> impl View {
     let state = use_docs_state();
     let alt_mod = if use_is_apple_platform() {
         ModFlags::CTRL
@@ -251,23 +251,25 @@ fn DocsGlobalShortcuts() -> impl View {
         ShortcutSpec::physical(alt_mod, PhysicalKeyCode::KeyK).allow_in_text_input(),
         toggle,
     );
-    let toggle_sidebar = move || {
-        if state.current_custom_page().is_none() {
-            state.toggle_sidebar();
-        }
-    };
-    use_shortcut(
-        ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::Backslash),
-        toggle_sidebar,
-    );
-    use_shortcut(
-        ShortcutSpec::physical(alt_mod, PhysicalKeyCode::Backslash),
-        toggle_sidebar,
-    );
+    if show_sidebar {
+        let toggle_sidebar = move || {
+            if state.current_custom_page().is_none() {
+                state.toggle_sidebar();
+            }
+        };
+        use_shortcut(
+            ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::Backslash),
+            toggle_sidebar,
+        );
+        use_shortcut(
+            ShortcutSpec::physical(alt_mod, PhysicalKeyCode::Backslash),
+            toggle_sidebar,
+        );
+    }
 }
 
 #[component]
-fn DocsShellRoot(#[prop(default = true)] show_navbar: bool) -> impl View {
+fn DocsShellRoot(#[prop(default)] options: DocsShellOptions) -> impl View {
     let state = use_docs_state();
     let site_title = state.with_untracked(|s| s.config.site_title.clone());
 
@@ -393,7 +395,8 @@ fn DocsShellRoot(#[prop(default = true)] show_navbar: bool) -> impl View {
             } else {
                 let container_style = article_container_style;
                 let toc_enabled_desktop = move || {
-                    !page_has_stage(state)
+                    options.show_toc
+                        && !page_has_stage(state)
                         && !is_wide_hub_page()
                         && state.current_page().is_none_or(|p| p.frontmatter.toc)
                 };
@@ -413,7 +416,7 @@ fn DocsShellRoot(#[prop(default = true)] show_navbar: bool) -> impl View {
                         // Keep the desktop sidebar mounted and toggle `Display::None` so navigating
                         // into/out of collapsed-sidebar hub pages (e.g. `/docs/modules`) never
                         // tears down and rebuilds 50+ sidebar rows.
-                        .child(DocsSidebar::new(false))
+                        .child(options.show_sidebar.then(|| DocsSidebar::new(false)))
                         .child(
                             Node::new()
                                 .test_id("docs-main-inset")
@@ -508,8 +511,13 @@ fn DocsShellRoot(#[prop(default = true)] show_navbar: bool) -> impl View {
                 .color(theme.text.primary)
         })
         // Sticky top navbar + single hairline separator (omitted when embedded without navbar)
-        .child(show_navbar.then(DocsNavbar::new))
-        .child(show_navbar.then(|| Separator::new().nv_style(TypedStyle::new().flex_shrink(0.0))))
+        .child(options.show_navbar.then(|| {
+            DocsNavbar::new()
+                .show_workbench(options.show_workbench)
+                .inherit_theme(options.inherit_theme)
+                .show_sidebar(options.show_sidebar)
+        }))
+        .child(options.show_navbar.then(|| Separator::new().nv_style(TypedStyle::new().flex_shrink(0.0))))
         // Body row: Full-bleed custom page OR 3-column Fumadocs layout.
         // `DocsNavbar` owns the top safe edge; consume `TOP` for body descendants and pad the
         // body container for remaining bottom + horizontal safe-area edges (home indicator / notch).
@@ -535,7 +543,7 @@ fn DocsShellRoot(#[prop(default = true)] show_navbar: bool) -> impl View {
                 )),
         )
         // Mobile slide-over drawer backed by `nativeview_ui::Sheet` (top-layer `<dialog>`)
-        .child(DocsSidebar::new(true))
+        .child(options.show_sidebar.then(|| DocsSidebar::new(true)))
         // Global ⌘K search dialog
         .child(SearchModal::new())
 }
@@ -600,13 +608,13 @@ pub fn DocsShell(#[prop(default)] options: DocsShellOptions) -> impl View {
             .children(DocsMarkdownHostProvider::new(state).children(
                 if options.provide_root_providers {
                     AnyView::new(ShortcutProvider::new().children((
-                        DocsGlobalShortcuts::new(),
-                        DocsShellRoot::new().show_navbar(options.show_navbar),
+                        DocsGlobalShortcuts::new().show_sidebar(options.show_sidebar),
+                        DocsShellRoot::new().options(options),
                     )))
                 } else {
                     AnyView::new((
-                        DocsGlobalShortcuts::new(),
-                        DocsShellRoot::new().show_navbar(options.show_navbar),
+                        DocsGlobalShortcuts::new().show_sidebar(options.show_sidebar),
+                        DocsShellRoot::new().options(options),
                     ))
                 },
             )),

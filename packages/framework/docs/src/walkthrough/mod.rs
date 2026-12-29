@@ -340,6 +340,7 @@ impl WalkthroughDriver {
     }
 
     /// Advances to the next step; stops cleanly when already on the final step.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> bool {
         if !self.active || self.steps.is_empty() {
             return false;

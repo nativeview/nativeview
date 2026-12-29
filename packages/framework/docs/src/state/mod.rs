@@ -6,7 +6,7 @@ mod history;
 mod language;
 mod nav_helpers;
 mod remote_pages;
-mod search;
+pub(crate) mod search;
 mod stage;
 mod viewport;
 
@@ -82,6 +82,8 @@ pub struct DocsAppState {
     pub(crate) entity_search_rev: u64,
     /// Whether an async search provider query is currently in flight.
     pub(crate) entity_search_loading: bool,
+    /// Optional error message reported by the latest async entity search request.
+    pub(crate) entity_search_error: Option<String>,
     /// The user's color-scheme preference (`ThemeMode::System` follows the OS), shared with the
     /// host across surface rebuilds via [`Self::with_theme_mode`].
     pub theme_mode: ThemeModeCell,
@@ -216,7 +218,7 @@ impl DocsAppState {
             config, playgrounds, custom_pages, host_services,
             active_route: resolved_route.clone(), locale: initial_locale,
             async_entity_hits: Vec::new(), entity_search_gen: 0, entity_search_rev: 0,
-            entity_search_loading: false, theme_mode: ThemeModeCell::default(),
+            entity_search_loading: false, entity_search_error: None, theme_mode: ThemeModeCell::default(),
             language: DocsLanguageCell::default(), appearance, text_scale,
             platform_look: PlatformLook::Auto, reduced_motion, inspector_open: false,
             viewport, viewport_rev: 0, page_rev: 0, mobile_drawer_open: false,

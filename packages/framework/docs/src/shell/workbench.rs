@@ -164,7 +164,13 @@ pub(crate) fn should_emit_companion_deep_link(
 /// (`/download` or GitHub Releases), and an inline non-occluding "Try on phone" QR disclosure.
 fn companion_section(state: DocsState, open: LocalSignal<bool>) -> Option<AnyView> {
     let config = state.config();
+    if !config.branding.show_companion_handoff {
+        return None;
+    }
     config.site_url.as_ref()?;
+    let companion_name = config.branding.companion_display_name().to_owned();
+    let open_label = format!("Open in {companion_name}");
+    let download_label = format!("Download {companion_name} Companion");
     let download_target = config.companion_download_href().map(|href| {
         let internal_route = config
             .companion_download_url
@@ -179,6 +185,7 @@ fn companion_section(state: DocsState, open: LocalSignal<bool>) -> Option<AnyVie
         PlatformKind::runtime(),
     );
 
+    let open_label_row = open_label.clone();
     let open_row = allow_deep_link.then(|| {
         Match::new(
             move || state.active_route(),
@@ -192,7 +199,7 @@ fn companion_section(state: DocsState, open: LocalSignal<bool>) -> Option<AnyVie
                 AnyView::new(
                     Node::new()
                         .test_id("docs-workbench-open-companion")
-                        .aria(AriaProps::new().role(AriaRole::Link).label("Open in Native View"))
+                        .aria(AriaProps::new().role(AriaRole::Link).label(open_label_row.clone()))
                         .with(focusable_mod())
                         .with(link_href_modifier(deep_link))
                         .with(html_hard_nav_mod(true))
@@ -223,7 +230,7 @@ fn companion_section(state: DocsState, open: LocalSignal<bool>) -> Option<AnyVie
                                                 .min_width_px(0.0)
                                                 .flex_shrink(1.0),
                                         )
-                                        .child(Text("Open in Native View").style(move || {
+                                        .child(Text(open_label_row.clone()).style(move || {
                                             let theme = use_theme();
                                             text(theme.typography.label.size, 600, theme.text.primary)
                                         }))
@@ -243,7 +250,7 @@ fn companion_section(state: DocsState, open: LocalSignal<bool>) -> Option<AnyVie
     let download_row = download_target.map(|(href, internal_route)| {
         let mut node = Node::new()
             .test_id("docs-workbench-download-companion")
-            .aria(AriaProps::new().role(AriaRole::Link).label("Download Native View Companion"))
+            .aria(AriaProps::new().role(AriaRole::Link).label(download_label.clone()))
             .with(focusable_mod())
             .with(link_href_modifier(href.clone()))
             .style(move || {

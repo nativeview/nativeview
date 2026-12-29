@@ -934,12 +934,11 @@ fn docs_text_scale_returns_to_100_percent_without_split_brain() {
         .expect("commit 200%");
 
     let font_size_of = |store: &nativeview_store::NodeStore, tid: &str| -> f32 {
-        let id = store.get_by_test_id(tid)
-            .unwrap_or_else(|e| panic!("{e}"));
+        let id = store.get_by_test_id(tid).expect("missing test_id");
         std::iter::once(id)
             .chain(store.children(id).iter().copied())
             .find_map(|n| store.try_row::<TypographyTable>(n))
-            .unwrap_or_else(|| panic!("no typography on test_id={tid} or its children"))
+            .expect("missing typography on test_id or children")
             .font_size()
     };
 

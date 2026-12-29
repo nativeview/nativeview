@@ -271,7 +271,7 @@ impl AsyncSearchProvider for MockAsyncProvider {
     ) -> Pin<Box<dyn Future<Output = Vec<DocsSearchEntity>> + Send>> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         Box::pin(async move {
-            if ctx.query.to_ascii_lowercase().contains("invoice") {
+            if ctx.query.as_bytes().windows(7).any(|w| w.eq_ignore_ascii_case(b"invoice")) {
                 vec![
                     DocsSearchEntity::new("inv-42", "Remote Billing", "Invoice #42")
                         .with_route("/guides/billing")
@@ -310,7 +310,7 @@ impl AsyncSearchProvider for DelayedAsyncProvider {
                     format!("Hit ({})", ctx.locale),
                 )])
             } else {
-                *gate.lock().unwrap() = Some(cx.waker().clone());
+                *gate.lock().unwrap_or_else(|e| e.into_inner()) = Some(cx.waker().clone());
                 std::task::Poll::Pending
             }
         }))

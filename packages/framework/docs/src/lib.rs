@@ -107,7 +107,7 @@ use nativeview_reactive::{create_effect, on_cleanup, provide_context};
 use nativeview_router::view_ui::{use_route, RouterProvider};
 use nativeview_view::{component, ReactiveSurface, View};
 
-pub use config::{normalize_base_path, DocsNavSection, DocsSiteConfig};
+pub use config::{normalize_base_path, DocsBranding, DocsNavSection, DocsShellConfig, DocsSiteConfig};
 pub use hooks::{try_use_docs_state, DocsUiSignals, DocsUiSignalsStore};
 #[cfg(feature = "compile")]
 pub use llms::{
@@ -122,8 +122,9 @@ pub use locale::{
 #[cfg(feature = "compile")]
 pub use registry::default_component_registry;
 pub use registry::{
-    CustomPageRegistry, CustomPageRenderer, DocsComponentContext, DocsComponentRegistry,
-    DocsComponentRenderer, PlaygroundEntry, PlaygroundMeta, PlaygroundRegistry, PlaygroundRenderer,
+    CustomMdxRegistry, CustomPageRegistry, CustomPageRenderer, DocsComponentContext,
+    DocsComponentRegistry, DocsComponentRenderer, PlaygroundEntry, PlaygroundMeta,
+    PlaygroundRegistry, PlaygroundRenderer,
 };
 pub use search_provider::{
     AsyncSearchProvider, DocsSearchContext, DocsSearchEntity, IntentRule, IntentSynonymIndex,
@@ -248,7 +249,8 @@ pub fn EmbeddedDocsView(
     if let Some(highlighter) = initial.config.code_highlighter.clone() {
         render::code_block::provide_ambient_code_highlighter(Some(highlighter), false);
     }
-    let (docs_state, shared_sig) = DocsState::mount_from(initial);
+    let sync_host_traits = !options.inherit_theme && options.provide_root_providers;
+    let (docs_state, shared_sig) = DocsState::mount_from_with_trait_sync(initial, sync_host_traits);
     provide_context(docs_state);
     nativeview_motion::projection::LayoutGroup::provide(ZOOM_LAYOUT_GROUP);
     let zoom_handoff = ZoomHandoff::new();

@@ -184,12 +184,23 @@ fn search_trigger(state: DocsState) -> impl View {
 
 /// Top navigation bar rendered across all viewports.
 #[component]
-pub fn DocsNavbar() -> impl View {
+pub fn DocsNavbar(
+    /// Show the workbench popover button (`false` when embedded inside a host app's theme shell).
+    #[prop(default = true)]
+    show_workbench: bool,
+    /// Hide docs-owned theme toggle when inheriting the surrounding host app's `ThemeProvider`.
+    #[prop(default = false)]
+    inherit_theme: bool,
+    /// Show sidebar toggle buttons (`false` when the shell hides the sidebar).
+    #[prop(default = true)]
+    show_sidebar: bool,
+) -> impl View {
     let state = use_docs_state();
     let config = state.config();
     let site_title = config.site_title.clone();
     let brand_mark = config.brand_mark.clone();
-    let home_href = config.resolve_href("/");
+    let home_route = config.branding.home_route.clone().unwrap_or_else(DocsRoute::root);
+    let home_href = config.resolve_href(home_route.as_str());
     let sections = config.sections.clone();
 
     let menu_toggle = Node::new()
@@ -289,8 +300,8 @@ pub fn DocsNavbar() -> impl View {
         .with(focusable_mod())
         .with(link_href_modifier(home_href))
         .style(move || quiet_row(&use_theme()).gap(8.0).padding_xy(5.0, 3.0).flex_shrink(0.0))
-        .on_press(move |_| navigate_to(state, DocsRoute::root()))
-        .child(
+        .on_press(move |_| navigate_to(state, home_route.clone()))
+        .child((!brand_mark.is_empty()).then(|| {
             Node::new()
                 .style(move || {
                     let theme = use_theme();
@@ -306,8 +317,8 @@ pub fn DocsNavbar() -> impl View {
                 .child(Text(brand_mark).style(move || {
                     let theme = use_theme();
                     text(theme.typography.caption.size, 600, surface::reading(&theme))
-                })),
-        )
+                }))
+        }))
         .child(Text(site_title.clone()).test_id("docs-brand-title").show_on(MediaQuery::min_width(DESKTOP_MIN_PX)).style(move || {
             let theme = use_theme();
             text(14.0 * theme.text_scale, 600, theme.text.primary).letter_spacing(-0.2)
@@ -408,9 +419,9 @@ pub fn DocsNavbar() -> impl View {
         .child(
             Node::new()
                 .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(4.0).min_width_px(0.0))
-                .child(menu_toggle)
+                .child(show_sidebar.then_some(menu_toggle))
                 .child(brand)
-                .child(sidebar_toggle)
+                .child(show_sidebar.then_some(sidebar_toggle))
                 .child((!sections.is_empty()).then(|| {
                     Node::new()
                         .show_on(MediaQuery::min_width(DESKTOP_MIN_PX))
@@ -427,8 +438,8 @@ pub fn DocsNavbar() -> impl View {
                 .child(locale_switcher)
                 .child(LanguageMenu::new())
                 .child(search_trigger(state))
-                .child(mobile_theme_toggle(state))
-                .child(super::DocsWorkbench::new())
+                .child((!inherit_theme).then(|| mobile_theme_toggle(state)))
+                .child(show_workbench.then(super::DocsWorkbench::new))
                 .child(github),
         )
 }

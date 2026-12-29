@@ -312,22 +312,71 @@ fn hit_row(state: DocsState, idx: usize, count: usize, hit: SearchHit, query: &s
     )
 }
 
-fn results_list(state: DocsState, rows: Vec<SearchRow>, query: &str) -> AnyView {
+fn status_placeholder(test_id: &'static str, role: Option<AriaRole>, msg: String) -> AnyView {
+    let mut node = Node::new().test_id(test_id).style(
+        TypedStyle::new()
+            .width_pct(100.0)
+            .flex_col()
+            .align_items(FlexAlign::Center)
+            .gap(4.0)
+            .padding_xy(16.0, 36.0),
+    );
+    if let Some(r) = role {
+        node = node.aria(AriaProps::new().role(r).label(msg.clone()));
+    }
+    AnyView::new(node.child(Text(msg).style(move || {
+        let theme = use_theme();
+        text(theme.typography.ui.size, 500, theme.text.secondary)
+    })))
+}
+
+fn error_banner(message: String) -> AnyView {
+    AnyView::new(
+        Node::new()
+            .test_id("docs-search-error")
+            .aria(AriaProps::new().role(AriaRole::Status).label(message.clone()))
+            .style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .padding_xy(10.0, 8.0)
+                    .margin_bottom(6.0)
+                    .radius(control_radius(&theme))
+                    .bg(theme.status.danger.subtle)
+                    .border(1.0, theme.status.danger.border)
+            })
+            .child(Text(message).style(move || {
+                let theme = use_theme();
+                text(theme.typography.label.size, 500, theme.status.danger.text)
+            })),
+    )
+}
+
+fn results_list(
+    state: DocsState,
+    rows: Vec<SearchRow>,
+    query: &str,
+    loading: bool,
+    error: Option<&str>,
+) -> AnyView {
     let count = rows.len();
     if count == 0 {
-        let prefix = state.ui_strings().search_empty_prefix;
-        let msg = format!("{prefix} \u{201c}{}\u{201d}", query.trim());
-        return AnyView::new(
-            Node::new()
-                .test_id("docs-search-empty")
-                .style(TypedStyle::new().width_pct(100.0).flex_col().align_items(FlexAlign::Center).gap(4.0).padding_xy(16.0, 36.0))
-                .child(Text(msg).style(move || {
-                    let theme = use_theme();
-                    text(theme.typography.ui.size, 500, theme.text.secondary)
-                })),
-        );
+        let mut children = Vec::with_capacity(2);
+        if let Some(err) = error {
+            children.push(error_banner(err.to_owned()));
+        }
+        children.push(if loading {
+            status_placeholder("docs-search-loading", Some(AriaRole::Status), "Searching\u{2026}".into())
+        } else {
+            let prefix = state.ui_strings().search_empty_prefix;
+            status_placeholder("docs-search-empty", None, format!("{prefix} \u{201c}{}\u{201d}", query.trim()))
+        });
+        return AnyView::new(children);
     }
-    let mut views = Vec::with_capacity(count * 2);
+    let mut views = Vec::with_capacity(count * 2 + 1);
+    if let Some(err) = error {
+        views.push(error_banner(err.to_owned()));
+    }
     let mut last_group: Option<String> = None;
     let mut last_route: Option<String> = None;
     for (idx, row) in rows.into_iter().enumerate() {
@@ -410,24 +459,15 @@ pub fn SearchModal() -> impl View {
             let results_body = Match::new(
                 move || {
                     (
-                        state.search_query(),
-                        state.search_index_source(),
-                        state.signals.api_index_rev().get(),
-                        state.signals.entity_search_rev().get(),
-                        state.language(),
-                        state.locale(),
+                        state.search_query(), state.search_index_source(),
+                        state.signals.api_index_rev().get(), state.signals.entity_search_rev().get(),
+                        state.entity_search_loading(), state.entity_search_error(),
+                        state.language(), state.locale(),
                     )
                 },
-                move |(query, _, _, _, _, _): &(
-                    String,
-                    SearchIndexSource,
-                    u64,
-                    u64,
-                    DocsLanguage,
-                    String,
-                )| {
-                    results_list(state, rows_memo.get(), query)
-                },
+                move |(query, _, _, _, loading, error, _, _): &(
+                    String, SearchIndexSource, u64, u64, bool, Option<String>, DocsLanguage, String,
+                )| results_list(state, rows_memo.get(), query, *loading, error.as_deref()),
             );
 
             (
@@ -548,7 +588,12 @@ pub fn SearchModal() -> impl View {
                             )
                             .child(Text(move || {
                                 let n = rows_memo.with(Vec::len);
-                                state.ui_strings().format_result_count(n)
+                                let count_text = state.ui_strings().format_result_count(n);
+                                if state.entity_search_loading() {
+                                    format!("Searching\u{2026} · {count_text}")
+                                } else {
+                                    count_text
+                                }
                             })
                             .style(move || {
                                 let theme = use_theme();

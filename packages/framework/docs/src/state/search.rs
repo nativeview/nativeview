@@ -72,10 +72,11 @@ impl DocsAppState {
         self.search_selected = 0;
     }
 
-    /// Close the `⌘K` search modal.
+    /// Close the `⌘K` search modal and cancel any in-flight async search or debounce timer.
     pub fn close_search(&mut self) {
         self.search_open = false;
         self.search_selected = 0;
+        self.invalidate_async_entity_search();
     }
 
     /// Invalidates any in-flight async entity search requests and clears stale async results
@@ -84,6 +85,7 @@ impl DocsAppState {
         self.entity_search_gen = self.entity_search_gen.wrapping_add(1);
         self.async_entity_hits.clear();
         self.entity_search_loading = false;
+        self.entity_search_error = None;
         self.entity_search_rev = self.entity_search_rev.wrapping_add(1);
     }
 
@@ -129,12 +131,9 @@ impl DocsAppState {
             }
         }
         combined.extend(self.async_entity_hits.iter().cloned());
-        combined.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.title.cmp(&b.title))
-        });
+        // Stable sort by descending sanitized score preserves provider-returned order on ties
+        // and sinks NaN / non-finite scores safely without panic.
+        combined.sort_by(|a, b| cmp_score_desc(a.score, b.score));
         let mut seen = BTreeSet::new();
         combined.retain(|e| seen.insert(e.id.clone()));
         combined.truncate(limit);
@@ -148,13 +147,32 @@ impl DocsAppState {
         generation: u64,
         hits: Vec<DocsSearchEntity>,
     ) -> bool {
+        self.commit_async_entity_result(generation, hits, None)
+    }
+
+    /// Commits asynchronously resolved entity search hits and optional error message if
+    /// `generation` still matches the active query generation.
+    pub fn commit_async_entity_result(
+        &mut self,
+        generation: u64,
+        hits: Vec<DocsSearchEntity>,
+        error: Option<String>,
+    ) -> bool {
         if generation != self.entity_search_gen {
             return false;
         }
         self.async_entity_hits = hits;
         self.entity_search_loading = false;
+        self.entity_search_error = error;
         self.entity_search_rev = self.entity_search_rev.wrapping_add(1);
         true
+    }
+
+    /// Last error reported by an async search provider for the current query, if any.
+    #[inline]
+    #[must_use]
+    pub fn entity_search_error(&self) -> Option<&str> {
+        self.entity_search_error.as_deref()
     }
 
     /// Marks whether an async entity search is in flight for `generation`.
@@ -163,6 +181,9 @@ impl DocsAppState {
             return false;
         }
         self.entity_search_loading = loading;
+        if loading {
+            self.entity_search_error = None;
+        }
         self.entity_search_rev = self.entity_search_rev.wrapping_add(1);
         true
     }
@@ -247,11 +268,7 @@ impl DocsAppState {
                     score: ah.score as f32 / 100.0,
                 });
             }
-            hits.sort_by(|a, b| {
-                b.score
-                    .partial_cmp(&a.score)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
+            hits.sort_by(|a, b| cmp_score_desc(a.score, b.score));
             hits.truncate(limit);
         }
         hits
@@ -275,6 +292,13 @@ impl DocsAppState {
         self.navigate_with_anchor(Some(route.clone()), anchor);
         route
     }
+}
+
+#[inline]
+pub(crate) fn cmp_score_desc(a: f32, b: f32) -> std::cmp::Ordering {
+    let a_clean = if a.is_finite() { a } else { f32::NEG_INFINITY };
+    let b_clean = if b.is_finite() { b } else { f32::NEG_INFINITY };
+    b_clean.total_cmp(&a_clean)
 }
 
 #[inline]

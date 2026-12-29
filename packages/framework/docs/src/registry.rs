@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use nativeview_mdx::{ComponentNode, PropValue, normalize_route};
+use nativeview_mdx::{ComponentNode, ComponentProp, PropValue, normalize_route};
 #[cfg(feature = "compile")]
 use nativeview_mdx::{ComponentRegistry, ComponentSchema, MdxPropType, PropSchema};
 use nativeview_view::{AnyView, View};
@@ -254,6 +254,18 @@ pub struct DocsComponentContext<'a> {
 }
 
 impl DocsComponentContext<'_> {
+    /// Returns the typed [`PropValue`] for `name` when present.
+    #[must_use]
+    pub fn prop(&self, name: &str) -> Option<&PropValue> {
+        self.component.prop(name)
+    }
+
+    /// Returns all parsed props on this MDX component node for forwarding or inspection.
+    #[must_use]
+    pub fn props(&self) -> &[ComponentProp] {
+        &self.component.props
+    }
+
     /// Returns the string value of `name` when present as a string prop.
     #[must_use]
     pub fn prop_str(&self, name: &str) -> Option<&str> {
@@ -278,6 +290,16 @@ impl DocsComponentContext<'_> {
         }
     }
 
+    /// Returns the floating-point value of `name` when present as a float or int prop.
+    #[must_use]
+    pub fn prop_float(&self, name: &str) -> Option<f64> {
+        match self.component.prop(name) {
+            Some(PropValue::Float(v)) => Some(*v),
+            Some(PropValue::Int(i)) => Some(*i as f64),
+            _ => None,
+        }
+    }
+
     /// Renders `self.component.children` through the standard docs Markdown block renderer.
     #[must_use]
     pub fn render_children(&self) -> AnyView {
@@ -295,7 +317,31 @@ impl DocsComponentContext<'_> {
 pub trait DocsComponentRenderer: Send + Sync {
     /// Renders `ctx.component` into a `nativeview-view` [`AnyView`].
     fn render(&self, ctx: &DocsComponentContext<'_>) -> AnyView;
+
+    /// Optionally renders `ctx.component`, returning `None` to fall back to built-in docs
+    /// components or the default component renderer.
+    fn try_render(&self, ctx: &DocsComponentContext<'_>) -> Option<AnyView> {
+        Some(self.render(ctx))
+    }
 }
+
+struct OptionalComponentRenderer<F>(F);
+
+impl<F> DocsComponentRenderer for OptionalComponentRenderer<F>
+where
+    F: Fn(&DocsComponentContext<'_>) -> Option<AnyView> + Send + Sync,
+{
+    fn render(&self, ctx: &DocsComponentContext<'_>) -> AnyView {
+        (self.0)(ctx).unwrap_or_else(AnyView::empty)
+    }
+
+    fn try_render(&self, ctx: &DocsComponentContext<'_>) -> Option<AnyView> {
+        (self.0)(ctx)
+    }
+}
+
+/// Alias for [`DocsComponentRegistry`].
+pub type CustomMdxRegistry = DocsComponentRegistry;
 
 impl<F> DocsComponentRenderer for F
 where
@@ -348,6 +394,26 @@ impl DocsComponentRegistry {
             name.into(),
             Arc::new(move |ctx: &DocsComponentContext<'_>| AnyView::new(render(ctx))),
         );
+        self
+    }
+
+    /// Registers a custom MDX component renderer under `name` (ergonomic alias for [`Self::register_fn`]).
+    pub fn register_component<V, F>(&mut self, name: impl Into<String>, render: F) -> &mut Self
+    where
+        V: View + 'static,
+        F: Fn(&DocsComponentContext<'_>) -> V + Send + Sync + 'static,
+    {
+        self.register_fn(name, render)
+    }
+
+    /// Registers an optional renderer under `name` that may return `None` to fall back cleanly to
+    /// built-in docs components or default rendering.
+    pub fn register_optional<F>(&mut self, name: impl Into<String>, render: F) -> &mut Self
+    where
+        F: Fn(&DocsComponentContext<'_>) -> Option<AnyView> + Send + Sync + 'static,
+    {
+        self.entries
+            .insert(name.into(), Arc::new(OptionalComponentRenderer(render)));
         self
     }
 

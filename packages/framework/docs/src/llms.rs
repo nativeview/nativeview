@@ -59,6 +59,9 @@ pub struct LlmsExtraSection {
     pub links: Vec<LlmsExtraLink>,
 }
 
+/// Callback appending custom Markdown sections to a page's `.md` twin.
+pub type PageAppendixFn<'a> = &'a dyn Fn(&CompiledPage) -> Option<String>;
+
 /// Optional hooks and metadata configuring [`LlmsBundle::generate`].
 pub struct LlmsOptions<'a> {
     /// Deployed site origin + base path without trailing slash (e.g. `"https://docs.example.org"`).
@@ -77,7 +80,7 @@ pub struct LlmsOptions<'a> {
     /// Optional renderer replacing `<ModuleBento id="..." />` embeds.
     pub bento_renderer: Option<&'a dyn Fn(&str) -> String>,
     /// Optional per-page Markdown appendix appended to each page's `.md` twin.
-    pub page_appendix: Option<&'a dyn Fn(&CompiledPage) -> Option<String>>,
+    pub page_appendix: Option<PageAppendixFn<'a>>,
     /// Maximum public API items listed per crate in `llms-full.txt` (default `12`).
     pub api_key_symbols: usize,
 }

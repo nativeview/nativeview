@@ -6,6 +6,7 @@ mod handle;
 mod nav;
 mod selector;
 mod signals;
+mod sync;
 
 pub use nav::{
     navigate_to, navigate_to_target, sync_route_from_router, try_use_docs_state, use_docs_state,
@@ -13,11 +14,9 @@ pub use nav::{
 
 use std::sync::Arc;
 
-use nativeview_interop::traits::reactive::use_trait_store;
-use nativeview_interop::traits::{ReducedMotion, TextScale};
 use nativeview_mdx::{ApiIndex, CompiledPage, PageCodecError, PrevNext, SearchHit};
 use nativeview_reactive::{
-    batch, current_scope_id, untrack, use_shared_signal, FlatStr, LocalSignal, SharedSignal,
+    current_scope_id, use_shared_signal, FlatStr, LocalSignal, ScopeId, SharedSignal,
     SharedSignalHandle, StoredValue,
 };
 use nativeview_ui::{PlatformLook, Theme, ThemeMode};
@@ -43,14 +42,23 @@ use selector::KeyedSelector;
 pub struct DocsState {
     shared: StoredValue<SharedSignal<DocsAppState>>,
     handle: StoredValue<SharedSignalHandle<DocsAppState>>,
-    route_selector: KeyedSelector<DocsRoute>,
-    section_selector: KeyedSelector<Option<String>>,
+    owner_scope: ScopeId,
+    pub(super) sync_host_traits: bool,
+    pub(super) route_selector: KeyedSelector<DocsRoute>,
+    pub(super) section_selector: KeyedSelector<Option<String>>,
     /// Fine-grained reactive field signals synchronized from the backing [`DocsAppState`].
     pub signals: DocsUiSignalsStore,
 }
 
 impl DocsState {
     pub(crate) fn mount_from(initial: DocsAppState) -> (Self, SharedSignal<DocsAppState>) {
+        Self::mount_from_with_trait_sync(initial, true)
+    }
+
+    pub(crate) fn mount_from_with_trait_sync(
+        initial: DocsAppState,
+        sync_host_traits: bool,
+    ) -> (Self, SharedSignal<DocsAppState>) {
         let root_scope = current_scope_id();
         let initial_route = initial.active_route.clone();
         let initial_section = initial
@@ -88,12 +96,15 @@ impl DocsState {
             active_anchor: initial.active_anchor.clone(),
             copied_code_key: initial.copied_code_key.clone(),
             requested_scroll_y,
+            entity_search_error: initial.entity_search_error.clone(),
         });
         let shared = SharedSignal::new(initial);
         let handle = use_shared_signal(&shared);
         let state = Self {
             shared: StoredValue::new(shared.clone()),
             handle: StoredValue::new(handle),
+            owner_scope: root_scope,
+            sync_host_traits,
             route_selector: KeyedSelector::new(root_scope, initial_route),
             section_selector: KeyedSelector::new(root_scope, initial_section),
             signals: initial_signals,
@@ -101,10 +112,23 @@ impl DocsState {
         (state, shared)
     }
 
+    /// Owning reactive scope for spawning scoped async tasks that cancel on unmount.
+    #[inline]
+    pub(crate) fn owner_scope(&self) -> ScopeId {
+        self.owner_scope
+    }
+
     /// Reads the underlying [`DocsAppState`] without subscribing to coarse state mutations.
     #[inline]
     pub fn with_untracked<R>(&self, f: impl FnOnce(&DocsAppState) -> R) -> R {
         self.shared.with(|s| s.with(f))
+    }
+
+    /// Fallible variant of [`Self::with_untracked`] returning `None` if the reactive scope has
+    /// been disposed (safe inside async tasks and timer callbacks).
+    #[inline]
+    pub fn try_with_untracked<R>(&self, f: impl FnOnce(&DocsAppState) -> R) -> Option<R> {
+        self.shared.try_with(|s| s.with(f)).ok()
     }
 
     /// Mutates the underlying [`DocsAppState`] and immediately synchronizes changed fine-grained
@@ -115,108 +139,12 @@ impl DocsState {
         out
     }
 
-    /// Synchronizes all fine-grained [`DocsUiSignalsStore`] fields (and the root `TextScale`
-    /// trait) from the backing [`SharedSignal<DocsAppState>`] inside a single [`batch`].
-    pub fn sync_signals_from_shared(&self) {
-        let (
-            route, locale, search_open, search_query, search_selected, mobile_drawer_open,
-            copied_code_seq, anchor_nav_seq, requested_scroll_seq, theme_mode_u8,
-            text_scale, appearance, active_anchor, copied_code_key, requested_scroll_y,
-            sidebar_rev,
-            (platform_look_u8, reduced_motion, inspector_open, language_u8, sidebar_collapsed),
-            (entity_search_rev, entity_search_loading),
-        ) = self.with_untracked(|s| {
-            let (req_y, req_seq) = s.scroll_spy.requested_scroll();
-            (
-                s.active_route.as_str().to_owned(), s.locale.clone(), s.search_open,
-                s.search_query.clone(), s.search_selected as u32, s.mobile_drawer_open,
-                s.copied_code_seq, s.anchor_nav_seq, req_seq, s.theme_mode().as_u8(),
-                s.text_scale, s.appearance, s.active_anchor.clone(), s.copied_code_key.clone(),
-                req_y, s.sidebar.rev(),
-                (
-                    s.platform_look as u8,
-                    s.reduced_motion,
-                    s.inspector_open,
-                    s.language().as_u8(),
-                    s.sidebar_collapsed,
-                ),
-                (s.entity_search_rev, s.entity_search_loading),
-            )
-        });
-
-        let sigs = self.signals;
-        batch(|| {
-            if untrack(|| sigs.route_signal().with_view(|cur| cur != route.as_str())) {
-                let _ = sigs.route_signal().set_str(&route);
-                let next_route = DocsRoute::new(&route);
-                if self.route_selector.set(next_route.clone()) {
-                    let next_section = self.with_untracked(|s| {
-                        s.config
-                            .active_section_for(next_route.as_str())
-                            .map(|sec| sec.id.clone())
-                    });
-                    self.section_selector.set(next_section);
-                }
-            }
-            if untrack(|| sigs.locale_signal().with_view(|cur| cur != locale.as_str())) {
-                let _ = sigs.locale_signal().set_str(&locale);
-            }
-            sigs.set_entity_search_rev(entity_search_rev);
-            sigs.set_entity_search_loading(entity_search_loading);
-            sigs.set_search_open(search_open);
-            if untrack(|| {
-                sigs.search_query_signal()
-                    .with_view(|cur| cur != search_query.as_str())
-            }) {
-                let _ = sigs.search_query_signal().set_str(&search_query);
-            }
-            sigs.set_search_selected(search_selected);
-            sigs.set_mobile_drawer_open(mobile_drawer_open);
-            sigs.set_sidebar_collapsed(sidebar_collapsed);
-            sigs.set_sidebar_rev(sidebar_rev);
-            sigs.set_copied_code_seq(copied_code_seq);
-            sigs.set_anchor_nav_seq(anchor_nav_seq);
-            if sigs.requested_scroll_seq().peek() != requested_scroll_seq {
-                sigs.set_requested_scroll_y(requested_scroll_y);
-                sigs.set_requested_scroll_seq(requested_scroll_seq);
-            }
-            sigs.set_theme_mode_u8(theme_mode_u8);
-            sigs.set_platform_look_u8(platform_look_u8);
-            sigs.set_language_u8(language_u8);
-            sigs.set_reduced_motion(reduced_motion);
-            sigs.set_inspector_open(inspector_open);
-            if (sigs.text_scale().peek() - text_scale).abs() > f32::EPSILON {
-                sigs.set_text_scale(text_scale);
-            }
-            if sigs.appearance().peek() != appearance {
-                sigs.set_appearance(appearance);
-            }
-            let viewport_rev = self.with_untracked(|s| s.viewport_rev);
-            if sigs.viewport_rev().peek() != viewport_rev {
-                sigs.set_viewport_rev(viewport_rev);
-            }
-            let page_rev = self.with_untracked(|s| s.page_rev);
-            if sigs.page_rev().peek() != page_rev {
-                sigs.set_page_rev(page_rev);
-            }
-            let history_entry_id = self.with_untracked(|s| s.history_entry());
-            if sigs.history_entry_id().peek() != history_entry_id {
-                sigs.set_history_entry_id(history_entry_id);
-            }
-            if sigs.active_anchor().with_untracked(|cur| *cur != active_anchor) {
-                sigs.set_active_anchor(active_anchor);
-            }
-            if sigs
-                .copied_code_key()
-                .with_untracked(|cur| *cur != copied_code_key)
-            {
-                sigs.set_copied_code_key(copied_code_key);
-            }
-            if let Some(store) = use_trait_store() {
-                let _ = store.set::<TextScale>(text_scale);
-                let _ = store.set::<ReducedMotion>(reduced_motion);
-            }
-        });
+    /// Fallible variant of [`Self::update`] returning `None` without panicking if the reactive
+    /// scope has already been disposed.
+    pub fn try_update<R>(&self, f: impl FnOnce(&mut DocsAppState) -> R) -> Option<R> {
+        let out = self.handle.try_with(|h| h.with_mut(f)).ok()?;
+        let _ = self.try_sync_signals_from_shared();
+        Some(out)
     }
 
     #[inline]

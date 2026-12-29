@@ -152,7 +152,7 @@ impl DocsLocaleConfig {
     /// Sets the fallback locale code used when a page is missing in this locale.
     #[must_use]
     pub fn with_fallback(mut self, fallback: impl Into<String>) -> Self {
-        let fb = fallback.into().trim().to_ascii_lowercase();
+        let fb = sanitize_locale_code(&fallback.into());
         self.fallback = (!fb.is_empty()).then_some(fb);
         self
     }
@@ -472,7 +472,7 @@ impl crate::config::DocsSiteConfig {
 }
 
 fn sanitize_locale_code(raw: &str) -> String {
-    let trimmed = raw.trim().to_ascii_lowercase();
+    let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed.starts_with('-')
         || trimmed.ends_with('-')
@@ -480,7 +480,7 @@ fn sanitize_locale_code(raw: &str) -> String {
     {
         return String::new();
     }
-    trimmed
+    trimmed.bytes().map(|b| b.to_ascii_lowercase() as char).collect()
 }
 
 impl crate::state::DocsAppState {

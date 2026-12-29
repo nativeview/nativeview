@@ -238,7 +238,9 @@ impl MarkdownHost for DocsMarkdownHost {
                 component: comp,
                 scope_key,
             };
-            return Some(renderer.render(&ctx));
+            if let Some(view) = renderer.try_render(&ctx) {
+                return Some(view);
+            }
         }
         let prop = |name: &str| match comp.prop(name) {
             Some(PropValue::String(s)) => Some(s.clone()),

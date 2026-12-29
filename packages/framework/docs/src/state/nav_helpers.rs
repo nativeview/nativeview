@@ -99,7 +99,7 @@ mod tests {
         let site = Arc::new(compile_site(&src, &CompileOptions::default()));
 
         let mut custom = CustomPageRegistry::new();
-        custom.register("/examples", || nativeview_view::Node::new());
+        custom.register("/examples", nativeview_view::Node::new);
         let cfg = DocsSiteConfig::new("Docs")
             .with_docs_prefix("/docs")
             .with_locales(

@@ -216,7 +216,7 @@ pub fn demo_range(
                     Slider::builder()
                         .test_id(test_id.into())
                         .accessibility_label(label)
-                        .value(move || get())
+                        .value(get)
                         .min(min)
                         .max(max)
                         .step(step)

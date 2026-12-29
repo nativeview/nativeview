@@ -73,4 +73,7 @@ pub struct DocsUiSignals {
     /// Target vertical scroll offset for the latest scroll request.
     #[ephemeral]
     pub requested_scroll_y: Option<f32>,
+    /// Last error reported by an async search provider for the current query.
+    #[ephemeral]
+    pub entity_search_error: Option<String>,
 }

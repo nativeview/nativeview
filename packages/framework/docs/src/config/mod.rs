@@ -1,58 +1,22 @@
 //! Site configuration and top-bar navigation sections for `nativeview-docs`.
 
+mod options;
+
+pub use options::{DocsBranding, DocsShellConfig, DocsShellOptions};
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
 use nativeview_mdx::{CodeHighlighter, NavNode, normalize_route};
+use nativeview_view::View;
 
 use crate::locale::DocsLocaleConfig;
-use crate::registry::DocsComponentRegistry;
+use crate::registry::{DocsComponentContext, DocsComponentRegistry};
 use crate::route::DocsRoute;
 use crate::scroll_spy::DEFAULT_COPY_RESET_MS;
 use crate::search_provider::AsyncSearchProvider;
 use crate::state::DocsStateHandle;
-
-/// Embedding options controlling which root providers and chrome [`crate::DocsShell`] owns.
-///
-/// Standalone docs apps use [`Self::standalone`] (the default). Host applications embedding docs
-/// inside an existing `ThemeProvider` / `FocusScopeProvider` / `ShortcutProvider` tree use
-/// [`Self::embedded`] so `DocsShell` never overwrites the surrounding app's providers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DocsShellOptions {
-    /// Wrap the shell in `FocusScopeProvider`, `PresentationPolicyProvider`, and `ShortcutProvider`.
-    pub provide_root_providers: bool,
-    /// Inherit the enclosing host app's `ThemeProvider` instead of mounting a docs-owned one.
-    pub inherit_theme: bool,
-    /// Render the sticky top [`crate::DocsNavbar`] and its hairline separator.
-    pub show_navbar: bool,
-}
-
-impl Default for DocsShellOptions {
-    fn default() -> Self { Self::standalone() }
-}
-
-impl DocsShellOptions {
-    /// Full standalone documentation site shell (default).
-    #[must_use]
-    pub const fn standalone() -> Self {
-        Self { provide_root_providers: true, inherit_theme: false, show_navbar: true }
-    }
-    /// Embeddable shell preset inheriting the host app's root providers and theme.
-    #[must_use]
-    pub const fn embedded() -> Self {
-        Self { provide_root_providers: false, inherit_theme: true, show_navbar: true }
-    }
-    /// Controls whether the top navbar is rendered inside the shell.
-    #[must_use]
-    pub const fn with_navbar(mut self, show: bool) -> Self { self.show_navbar = show; self }
-    /// Controls whether the shell inherits the host's `ThemeProvider`.
-    #[must_use]
-    pub const fn with_inherit_theme(mut self, inherit: bool) -> Self { self.inherit_theme = inherit; self }
-    /// Controls whether the shell mounts standalone root focus/presentation/shortcut providers.
-    #[must_use]
-    pub const fn with_root_providers(mut self, provide: bool) -> Self { self.provide_root_providers = provide; self }
-}
 
 /// Top-level documentation section displayed in the sticky navbar tab bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,6 +155,11 @@ pub struct DocsSiteConfig {
     pub prefix_default_locale: bool,
     /// Pluggable async entity search providers queried alongside full-text and API search.
     pub search_providers: Vec<Arc<dyn AsyncSearchProvider>>,
+    /// White-label branding and chrome overrides for embedded and standalone docs.
+    pub branding: DocsBranding,
+    /// Debounce delay in milliseconds before dispatching asynchronous search providers (`0` dispatches
+    /// immediately without timer delay).
+    pub async_search_debounce_ms: u32,
 }
 
 impl fmt::Debug for DocsSiteConfig {
@@ -209,6 +178,8 @@ impl fmt::Debug for DocsSiteConfig {
             .field("locales", &self.locales).field("default_locale", &self.default_locale)
             .field("prefix_default_locale", &self.prefix_default_locale)
             .field("search_providers", &self.search_providers.len())
+            .field("branding", &self.branding)
+            .field("async_search_debounce_ms", &self.async_search_debounce_ms)
             .finish()
     }
 }
@@ -234,6 +205,8 @@ impl PartialEq for DocsSiteConfig {
             && self.prefix_default_locale == other.prefix_default_locale
             && self.search_providers.len() == other.search_providers.len()
             && self.search_providers.iter().zip(&other.search_providers).all(|(a, b)| Arc::ptr_eq(a, b))
+            && self.branding == other.branding
+            && self.async_search_debounce_ms == other.async_search_debounce_ms
             && same_hl
     }
 }
@@ -243,15 +216,16 @@ impl Eq for DocsSiteConfig {}
 impl Default for DocsSiteConfig {
     fn default() -> Self {
         Self {
-            site_title: "Documentation".to_string(), site_tagline: "Built with native-view-engine".to_string(),
-            brand_mark: "NV".to_string(), github_repo_url: None, edit_base_url: None,
+            site_title: "Documentation".to_string(), site_tagline: String::new(),
+            brand_mark: String::new(), github_repo_url: None, edit_base_url: None,
             edit_url_overrides: BTreeMap::new(), base_path: String::new(), docs_prefix: String::new(),
             default_dark: true, copy_reset_ms: DEFAULT_COPY_RESET_MS, state_handle: DocsStateHandle::default(),
             sections: Vec::new(), code_highlighter: None, native_package: None, site_url: None,
             companion_download_url: None, asset_origins: Vec::new(),
             custom_components: Arc::new(DocsComponentRegistry::new()),
             locales: Vec::new(), default_locale: None, prefix_default_locale: false,
-            search_providers: Vec::new(),
+            search_providers: Vec::new(), branding: DocsBranding::standalone(),
+            async_search_debounce_ms: 0,
         }
     }
 }
@@ -419,6 +393,40 @@ impl DocsSiteConfig {
     /// Attaches a custom MDX component renderer registry invoked by [`crate::DocsMarkdownHost`].
     pub fn with_custom_components(mut self, registry: Arc<DocsComponentRegistry>) -> Self {
         self.custom_components = registry;
+        self
+    }
+
+    /// Registers one custom MDX component renderer directly on this configuration.
+    pub fn with_custom_component<V, F>(mut self, name: impl Into<String>, render: F) -> Self
+    where
+        V: View + 'static,
+        F: Fn(&DocsComponentContext<'_>) -> V + Send + Sync + 'static,
+    {
+        Arc::make_mut(&mut self.custom_components).register_fn(name, render);
+        self
+    }
+
+    /// Applies white-label [`DocsBranding`] overrides (home route, companion handoff visibility).
+    pub fn with_branding(mut self, branding: DocsBranding) -> Self {
+        self.branding = branding;
+        self
+    }
+
+    /// Overrides the navbar brand link destination route (defaults to `"/"`).
+    pub fn with_brand_home_route(mut self, route: impl Into<DocsRoute>) -> Self {
+        self.branding.home_route = Some(route.into());
+        self
+    }
+
+    /// Enables or disables the workbench Companion app handoff section.
+    pub const fn with_companion_handoff(mut self, show: bool) -> Self {
+        self.branding.show_companion_handoff = show;
+        self
+    }
+
+    /// Configures debounce delay (in milliseconds) before dispatching async entity search providers.
+    pub const fn with_async_search_debounce_ms(mut self, ms: u32) -> Self {
+        self.async_search_debounce_ms = ms;
         self
     }
 
