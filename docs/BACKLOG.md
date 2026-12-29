@@ -184,7 +184,7 @@ Remaining unshipped craft patterns from the 2,245-post audit (shipped craft prim
     | **Live assistive tech (VoiceOver / TalkBack / Win32 UIA / AT-SPI)** | `accessibility` |
     | **Complete on all supported platforms** | `adaptive-paint`, `assets`, `gpu-canvas`, `graph-layout`, `icons`, `inspector`, `island`, `layout-yoga`, `media-fit`, `scroll-physics`, `shortcuts`, `video`, `web-element`, `web-html`, `webview`, `widgets` |
 
-  - **Notifications v2**: Web Push SW (`message.notification.navigate`, conditional `replace`, origin allowlist, `{ scope: "/" }`); signed APNs sandbox `NvNotificationsServiceExtension.appex`; live Android Emulator taps/replies/scheduling/reboot/FCM; live Windows (`samuel-pc`) MSVC `/W4 /WX` COM activator, scheduled/Action Center/WNS/MSIX QA; live Linux GNOME/KDE/Flatpak portal v2/UnifiedPush QA; live Flutter Android Emulator plugin round-trips.
+  - **Notifications v2**: signed APNs sandbox `NvNotificationsServiceExtension.appex`; live Android Emulator taps/replies/scheduling/reboot/FCM; live Windows (`samuel-pc`) MSVC `/W4 /WX` COM activator, scheduled/Action Center/WNS/MSIX QA; live Linux GNOME/KDE/Flatpak portal v2/UnifiedPush QA; live Flutter Android Emulator plugin round-trips. (Web Push SW `message.notification.navigate`, conditional `replace`, origin allowlist, and `{ scope: "/" }` shipped in Wave 10D.)
   - **Splash Screen (`packages/modules/splash`)**: live Linux GTK4/Qt 6 desktop and physical Windows QA, plus optional Android 12+ `windowSplashScreenBrandingImage`.
   - **Desktop OS Polish**: live Linux Wayland `gtk4-layer-shell` QA, optional Win32 `IDCompositionDevice` premultiplied Acrylic/Mica backdrop in `NvWinHostWindow`, and custom frameless titlebar drag / Windows 11 Snap Layouts.
   - **Deep-Link Delivery**: live off-machine Win32 `WM_COPYDATA`, Linux GIO/desktop `AF_UNIX`, and Android APK runtime QA.
@@ -214,8 +214,6 @@ Remaining unshipped craft patterns from the 2,245-post audit (shipped craft prim
 - [ ] **Web WASM Phase 4 (Stage-3 `nv_dom.js` Raw `NV02` Boundary) & Incremental Route-Level Dev Builds**:
   - Stage-3 raw `NV02` boundary (`nv_dom.js`, 0-import / 5-export WASM pinned to `WebDomMirror`, [docs/research/wasm-size/boundary.md](./research/wasm-size/boundary.md)).
   - Add incremental per-route `nv dev --web` builds on top of `packages/tools/web-pack/src/wasm_split/` (per-chunk `.data`/`.rodata` partitioning shipped in Track 3A; Tarjan SCC shared multi-route WASM chunk extraction, DAG-preserving agglomerative merging, parallel `Promise.all` runtime loading, and 120-route scale + Node.js parity verification shipped in Wave 8F).
-- [ ] **Reusable iOS Release Workflow — Monorepo & Git-Locked SDK Support (`.github/workflows/ios-release.yml`)**:
-  - Add optional `workspace-dir` and `sdk-ref` inputs (alongside the existing root `vendor/nativeview` submodule mode) so repositories whose Cargo workspace lives in a subdirectory and pins NativeView via `Cargo.lock` git revisions can invoke the reusable workflow directly.
 - [ ] **Apple & Android Runtime Hosts — Automatic `ColorScheme` Trait Propagation (`use_system_appearance()`)**:
   - Push initial OS dark/light appearance and live trait changes (`UIUserInterfaceStyle`, Android `UI_MODE_NIGHT_MASK`) from Apple/Android `cdylib` hosts (or bridge `DirectSystemEnvClient` in `ReactiveRuntimeApp`) into `TraitEnv<ColorScheme>` so `use_system_appearance()` and `ThemeProvider` match `skia-desktop` and `web-runtime` without per-app `DirectSystemEnvClient` wiring.
 

@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 10D — Reusable iOS Release Workflow Monorepo/Git-Locked SDK Support & Notifications v2 Web Push Service Worker
+
+- **Reusable iOS release workflow (`.github/workflows/ios-release.yml`, `.github/tests/test_ios_release.py`)**: added optional `workspace-dir` and `sdk-ref` inputs with precedence explicit `sdk-ref` -> existing submodule/checkout -> `Cargo.lock` NativeView git pin, hardened path/symlink-loop/ref/lockfile validation and repo-root + workspace `rust-toolchain` cache keys with zero `${{ ... }}` shell interpolation (`actionlint`, ShellCheck, `bash -n`, and `13/13` workflow regression tests including the full 8-combination build/upload/submit matrix).
+- **Notifications v2 Web Push SW (`packages/modules/notifications/web/`)**: added `{ scope: "/" }` default Service Worker registration (`DEFAULT_SERVICE_WORKER_SCOPE`, `register_notifications_service_worker_with_scope` over `validate_same_origin_web_path`), priority-ordered window client fallback (`focused` -> `visible` -> remaining -> `clients.openWindow()`), `message.notification.navigate` with `null`-state `replaceState`/`pushState` + `popstate` compatibility with `nativeview-router`, deferred `startMessages()` + dual controller/active-worker authentication on uncontrolled tabs, strict same-origin + `nvNavigateOrigin` HTTPS allowlist, and 2,048-byte canonical URL caps (`85/85` Node tests, strict TS, `7/7` Rust + `wasm32` + `clippy`, `13/13` live Chrome + router-state verification, 2-pass cross-model `# READY`).
+
+---
+
 ## Wave 8F — `nativeview-web-pack` Shared Multi-Route WASM Chunk Extraction, 120-Route Scale Parity & `js_codegen` Universal Factorization
 
 - **Shared multi-route WASM chunk extraction (`packages/tools/web-pack/src/wasm_split/`)**: added iterative Tarjan SCC condensation + topological `u64`-word `BitSet` reachability (`bitset.rs`), DAG-preserving agglomerative shared-chunk clustering (`cluster.rs`) with unowned `DataObject -> slot` DAG edge tracking and `SplitOptions { min_shared_routes, min_shared_bytes, max_shared_chunks }`, deterministic Kahn-ordered `__shared_<8hex>` emission (`shared_emit.rs`, `emit.rs`), and parallel `Promise.all` runtime chunk loading (`runtime_js.rs`), cutting 120-route boot core size by `-86.8%` with live Node.js execution parity.
