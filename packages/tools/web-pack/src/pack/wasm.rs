@@ -23,8 +23,8 @@ use crate::wasm_opt::{
     rewrite_source_mapping_url,
 };
 use crate::wasm_split::{
-    SPLIT_CHUNK_FILE_PREFIX, SPLIT_SHARED_FILE_STEM, SplitResult, may_contain_split_exports,
-    shared_file_stem, split_wasm_module_with_options,
+    SPLIT_CHUNK_FILE_PREFIX, SplitResult, may_contain_split_exports, shared_file_stem,
+    split_wasm_module_with_options,
 };
 
 static WORK_WASM_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -252,11 +252,7 @@ fn emit_wasm_unit(
             PackError::Message(format!("failed to write {}: {e}", map_out_path.display()))
         })?;
         let map_integrity = opts.emit_sri.then(|| sri_sha384(&map_bytes));
-        let map_key = if is_chunk && stem.starts_with(SPLIT_SHARED_FILE_STEM) {
-            format!("{SPLIT_CHUNK_FILE_PREFIX}{stem}.wasm.map")
-        } else {
-            format!("{stem}.wasm.map")
-        };
+        let map_key = format!("{stem}.wasm.map");
         source_maps.insert(
             map_key,
             AssetRecord {

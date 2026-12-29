@@ -293,24 +293,7 @@ pub(crate) fn stage_web_shell_dev_bundle(
     stage_web_shell_dev_bundle_logged(repo_root, target_dir, out_dir, toolchain, extra_features, None)
 }
 
-pub(crate) fn atomic_replace_file(src: &Path, dst: &Path) -> Result<(), String> {
-    if let Err(first_err) = fs::rename(src, dst) {
-        #[cfg(windows)]
-        if dst.exists() {
-            let _ = fs::remove_file(dst);
-            if fs::rename(src, dst).is_ok() {
-                return Ok(());
-            }
-        }
-        let _ = fs::remove_file(src);
-        return Err(format!(
-            "failed to replace '{}' with '{}': {first_err}",
-            dst.display(),
-            src.display()
-        ));
-    }
-    Ok(())
-}
+pub(crate) use nativeview_web_pack::atomic_replace_file;
 
 /// Non-destructive atomic publish phase (intended to run under the short HTTP `web_lock.write()`):
 /// 1. Moves `<stage_dir>` into `<out_dir>/<hash>` alongside any existing live bundle.

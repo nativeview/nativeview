@@ -7,16 +7,17 @@ use std::fs;
 use std::process::Command;
 use std::time::Instant;
 
-use nativeview_web_pack::wasm_opt::WasmOptOptions;
+use nativeview_web_pack::wasm_opt::{WasmDebugInfo, WasmOptOptions};
 use nativeview_web_pack::wasm_split::{
     SPLIT_ENV_MODULE, SplitError, SplitOptions, SplitOutput, SplitResult,
-    shared_import_module_name, split_wasm_module, split_wasm_module_with_options,
+    render_chunk_loader_js_with_deps, shared_import_module_name, split_wasm_module,
+    split_wasm_module_with_options,
 };
 use nativeview_web_pack::{BundleInput, PackOptions, pack_web_bundle};
 use wasm_encoder::{
-    CodeSection, ConstExpr, CustomSection, DataSection, ExportKind, ExportSection, Function,
-    FunctionSection, Instruction, MemArg, MemorySection, MemoryType, Module, RefType,
-    TableSection, TableType, TypeSection, ValType,
+    CodeSection, ConstExpr, CustomSection, DataSection, ElementSection, Elements, ExportKind,
+    ExportSection, Function, FunctionSection, ImportSection, Instruction, MemArg, MemorySection,
+    MemoryType, Module, RefType, TableSection, TableType, TypeSection, ValType,
 };
 use wasmparser::{ExternalKind, Parser, Payload, Validator, WasmFeatures};
 
@@ -1406,4 +1407,762 @@ console.log(JSON.stringify({{
         elapsed_default,
         elapsed_budget4,
     );
+}
+
+#[test]
+fn can_partition_data_false_preserves_unowned_data_object_to_shared_slot_dag_edges() {
+    // Module with `linking` + `reloc.DATA` but NO `reloc.CODE` -> `can_partition_data == false`,
+    // so DataObjects remain in Primary's DataSection while `elem[0]` table slots ARE partitioned!
+    // Graph:
+    // - `elem[0]` offset 1:
+    //   - slot 1 -> func 0 (`primary_cb`: x + 10) called by `main`
+    //   - slot 2 -> func 1 (`shared_cb_abc`: x * 5) reached by `c` directly AND by `shared_fn_ab`
+    //     through a 2-hop unowned `.rodata` vtable chain: `vtable_outer` (addr 64) -> `vtable_inner` (addr 80) -> slot 2!
+    // - func 2 (`shared_fn_ab`): loads ptr = mem[64] (= 80), loads slot = mem[ptr] (= 2), calls call_indirect(slot, x) + 1
+    // - func 3 (`main`, exported): call_indirect(1, x)
+    // - func 4 (`__nv_split_a`): shared_fn_ab(x) + 100
+    // - func 5 (`__nv_split_b`): shared_fn_ab(x) + 200
+    // - func 6 (`__nv_split_c`): call_indirect(2, x) + 300
+    let mut m = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function([ValType::I32], [ValType::I32]);
+    m.section(&types);
+
+    let mut funcs = FunctionSection::new();
+    for _ in 0..7 {
+        funcs.function(0);
+    }
+    m.section(&funcs);
+
+    let mut tables = TableSection::new();
+    tables.table(TableType {
+        element_type: RefType::FUNCREF,
+        minimum: 3,
+        maximum: Some(16),
+        table64: false,
+        shared: false,
+    });
+    m.section(&tables);
+
+    let mut mems = MemorySection::new();
+    mems.memory(MemoryType {
+        minimum: 1,
+        maximum: Some(2),
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    m.section(&mems);
+
+    let mut exports = ExportSection::new();
+    exports.export("main", ExportKind::Func, 3);
+    exports.export("__nv_split_a", ExportKind::Func, 4);
+    exports.export("__nv_split_b", ExportKind::Func, 5);
+    exports.export("__nv_split_c", ExportKind::Func, 6);
+    m.section(&exports);
+
+    let mut elems = ElementSection::new();
+    elems.active(
+        Some(0),
+        &ConstExpr::i32_const(1),
+        Elements::Functions(Cow::Borrowed(&[0, 1])),
+    );
+    m.section(&elems);
+
+    let ma = MemArg {
+        offset: 0,
+        align: 2,
+        memory_index: 0,
+    };
+    let mut code = CodeSection::new();
+    // 0: primary_cb(x) = x + 10
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(10));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 1: shared_cb_abc(x) = x * 5
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(5));
+        f.instruction(&Instruction::I32Mul);
+        pad_ops(&mut f, 12, 3);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 2: shared_fn_ab(x) = call_indirect(mem[mem[64]], x) + 1
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(64));
+        f.instruction(&Instruction::I32Load(ma));
+        f.instruction(&Instruction::I32Load(ma));
+        f.instruction(&Instruction::CallIndirect {
+            type_index: 0,
+            table_index: 0,
+        });
+        f.instruction(&Instruction::I32Const(1));
+        f.instruction(&Instruction::I32Add);
+        pad_ops(&mut f, 12, 5);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 3: main(x) = call_indirect(1, x)
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(1));
+        f.instruction(&Instruction::CallIndirect {
+            type_index: 0,
+            table_index: 0,
+        });
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 4: __nv_split_a(x) = shared_fn_ab(x) + 100
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::Call(2));
+        f.instruction(&Instruction::I32Const(100));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 5: __nv_split_b(x) = shared_fn_ab(x) + 200
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::Call(2));
+        f.instruction(&Instruction::I32Const(200));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 6: __nv_split_c(x) = call_indirect(2, x) + 300
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(2));
+        f.instruction(&Instruction::CallIndirect {
+            type_index: 0,
+            table_index: 0,
+        });
+        f.instruction(&Instruction::I32Const(300));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    m.section(&code);
+
+    // Data segment at addr 64, length 20:
+    //   [64..68) vtable_outer = 80u32 (pointer to vtable_inner)
+    //   [80..84) vtable_inner = 2u32 (elem[0] slot 2)
+    let mut seg = [0u8; 20];
+    seg[0..4].copy_from_slice(&80u32.to_le_bytes());
+    seg[16..20].copy_from_slice(&2u32.to_le_bytes());
+    let mut datas = DataSection::new();
+    datas.active(0, &ConstExpr::i32_const(64), seg.iter().copied());
+    m.section(&datas);
+
+    // `linking` v2 with 2 SYMTAB_DATA objects: sym 0 = vtable_outer [64..68), sym 1 = vtable_inner [80..84)
+    let mut symtab = Vec::new();
+    push_uleb(&mut symtab, 2);
+    for (name, off, sz) in [
+        (b"vtable_outer".as_slice(), 0u64, 4u64),
+        (b"vtable_inner".as_slice(), 16u64, 4u64),
+    ] {
+        symtab.push(1);
+        push_uleb(&mut symtab, 0);
+        push_uleb(&mut symtab, name.len() as u64);
+        symtab.extend_from_slice(name);
+        push_uleb(&mut symtab, 0);
+        push_uleb(&mut symtab, off);
+        push_uleb(&mut symtab, sz);
+    }
+    let mut linking = Vec::new();
+    push_uleb(&mut linking, 2);
+    linking.push(8);
+    push_uleb(&mut linking, symtab.len() as u64);
+    linking.extend_from_slice(&symtab);
+    m.section(&CustomSection {
+        name: Cow::Borrowed("linking"),
+        data: Cow::Borrowed(&linking),
+    });
+
+    // Locate DataSection payload offset for `reloc.DATA` (intentionally omitting `reloc.CODE` so
+    // `can_partition_data == false`!).
+    let pre = m.clone().finish();
+    let mut data_off = 0usize;
+    for payload in Parser::new(0).parse_all(&pre) {
+        if let Payload::DataSection(reader) = payload.expect("parse") {
+            let sec_start = reader.range().start;
+            let base_ptr = pre.as_ptr() as usize;
+            for d in reader {
+                let d = d.expect("data");
+                data_off = (d.data.as_ptr() as usize - base_ptr) - sec_start;
+            }
+        }
+    }
+    let mut reloc_data = Vec::new();
+    push_uleb(&mut reloc_data, 11);
+    push_uleb(&mut reloc_data, 2);
+    // Entry 0: vtable_outer[0] -> R_WASM_MEMORY_ADDR_I32 (5) to sym 1 (vtable_inner), addend 0
+    reloc_data.push(5);
+    push_uleb(&mut reloc_data, data_off as u64);
+    push_uleb(&mut reloc_data, 1);
+    reloc_data.push(0);
+    // Entry 1: vtable_inner[0] -> R_WASM_TABLE_INDEX_I32 (2) at data_off + 16
+    reloc_data.push(2);
+    push_uleb(&mut reloc_data, (data_off + 16) as u64);
+    push_uleb(&mut reloc_data, 0);
+    m.section(&CustomSection {
+        name: Cow::Borrowed("reloc.DATA"),
+        data: Cow::Borrowed(&reloc_data),
+    });
+
+    let wasm = m.finish();
+    let SplitResult::Split(out) = split_wasm_module(&wasm).expect("split unowned vtable dag")
+    else {
+        panic!("expected Split");
+    };
+    verify_full_linkage_and_dag(&out);
+
+    assert_eq!(out.shared_chunks.len(), 2, "expected S_abc (slot 2 + cb) and S_ab (shared_fn_ab)");
+    let s_abc_id = &out.shared_order[0];
+    let s_ab_id = &out.shared_order[1];
+    assert_eq!(out.shared_chunks[s_abc_id].shared_table_slots, 1);
+    assert_eq!(out.shared_chunks[s_abc_id].shared_funcs, 1);
+    assert_eq!(out.shared_chunks[s_abc_id].shared_data_bytes, 0);
+    assert_eq!(
+        out.shared_chunks[s_ab_id].shared_deps,
+        vec![s_abc_id.clone()],
+        "unowned 2-hop DataObject -> slot DAG edge must link S_ab -> S_abc"
+    );
+    assert_eq!(out.chunks["c"].shared_deps, vec![s_abc_id.clone()]);
+    assert_eq!(
+        out.chunks["a"].shared_deps,
+        vec![s_abc_id.clone(), s_ab_id.clone()]
+    );
+
+    // Live Node.js check: slot 2 starts null, populates when S_abc loads, and routes execute accurately.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let p_path = tmp.path().join("p.wasm");
+    let s_abc_path = tmp.path().join("s_abc.wasm");
+    let s_ab_path = tmp.path().join("s_ab.wasm");
+    let a_path = tmp.path().join("a.wasm");
+    let c_path = tmp.path().join("c.wasm");
+    fs::write(&p_path, &out.primary).expect("write p");
+    fs::write(&s_abc_path, &out.shared_chunks[s_abc_id].wasm).expect("write s_abc");
+    fs::write(&s_ab_path, &out.shared_chunks[s_ab_id].wasm).expect("write s_ab");
+    fs::write(&a_path, &out.chunks["a"].wasm).expect("write a");
+    fs::write(&c_path, &out.chunks["c"].wasm).expect("write c");
+
+    let s_ab_mod = shared_import_module_name(s_ab_id);
+    let val = run_node_json(&format!(
+        r#"
+import fs from "node:fs";
+const {{ instance: p }} = await WebAssembly.instantiate(fs.readFileSync({p:?}), {{}});
+const tbl = p.exports.__indirect_function_table;
+const slot2Before = tbl.get(2) === null;
+await WebAssembly.instantiate(fs.readFileSync({s_abc:?}), {{ __nv_split_env: p.exports }});
+const slot2After = tbl.get(2) !== null;
+const {{ instance: sab }} = await WebAssembly.instantiate(fs.readFileSync({s_ab:?}), {{ __nv_split_env: p.exports }});
+await WebAssembly.instantiate(fs.readFileSync({a:?}), {{ __nv_split_env: p.exports, [{s_ab_mod:?}]: sab.exports }});
+await WebAssembly.instantiate(fs.readFileSync({c:?}), {{ __nv_split_env: p.exports }});
+console.log(JSON.stringify({{
+  slot2Before,
+  slot2After,
+  mainRes: p.exports.main(4),
+  aRes: p.exports.__nv_split_a(4),
+  cRes: p.exports.__nv_split_c(4),
+}}));
+"#,
+        p = p_path.to_string_lossy(),
+        s_abc = s_abc_path.to_string_lossy(),
+        s_ab = s_ab_path.to_string_lossy(),
+        a = a_path.to_string_lossy(),
+        c = c_path.to_string_lossy(),
+    ));
+    assert_eq!(val["slot2Before"], true);
+    assert_eq!(val["slot2After"], true);
+    assert_eq!(val["mainRes"], 14);
+    assert_eq!(val["aRes"], 121); // 4*5 + 1 + 100
+    assert_eq!(val["cRes"], 320); // 4*5 + 300
+}
+
+#[cfg(unix)]
+#[test]
+fn source_map_manifest_keys_never_collide_for_route_named_shared() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    // Module with a route literally named `"shared"` (`__nv_split_shared`) and `"other"`
+    // (`__nv_split_other`) sharing a common helper -> emits BOTH `"__shared"` (stem `"shared"`)
+    // AND route `"shared"` (stem `"chunk_shared"`).
+    let mut m = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function([ValType::I32], [ValType::I32]);
+    m.section(&types);
+    let mut funcs = FunctionSection::new();
+    for _ in 0..4 {
+        funcs.function(0);
+    }
+    m.section(&funcs);
+    let mut exports = ExportSection::new();
+    exports.export("main", ExportKind::Func, 0);
+    exports.export("__nv_split_shared", ExportKind::Func, 2);
+    exports.export("__nv_split_other", ExportKind::Func, 3);
+    m.section(&exports);
+    let mut code = CodeSection::new();
+    for idx in 0..4u32 {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        if idx >= 2 {
+            f.instruction(&Instruction::Call(1));
+        }
+        f.instruction(&Instruction::I32Const(idx as i32 + 1));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    m.section(&code);
+    let wasm = m.finish();
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let src_dir = tmp.path().join("src");
+    let out_dir = tmp.path().join("dist");
+    fs::create_dir_all(&src_dir).expect("mkdir");
+
+    // Portable stub `wasm-opt` that copies input to `-o` and writes a distinct JSON source map.
+    let fake_opt = tmp.path().join("fake-wasm-opt.sh");
+    fs::write(
+        &fake_opt,
+        r#"#!/bin/sh
+set -eu
+out=""
+map=""
+src=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    --output-source-map) map="$2"; shift 2 ;;
+    --output-source-map-url) shift 2 ;;
+    -*) shift 1 ;;
+    *) src="$1"; shift 1 ;;
+  esac
+done
+cp "$src" "$out"
+if [ -n "$map" ]; then
+  printf '{"version":3,"file":"%s","sources":["%s"],"mappings":""}\n' "$(basename "$out")" "$(basename "$src")" > "$map"
+fi
+"#,
+    )
+    .expect("write fake wasm-opt");
+    let mut perms = fs::metadata(&fake_opt).expect("stat").permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&fake_opt, perms).expect("chmod");
+
+    let wasm_path = src_dir.join("app_bg.wasm");
+    fs::write(&wasm_path, &wasm).expect("write wasm");
+    let entry_js = src_dir.join("app.js");
+    fs::write(
+        &entry_js,
+        r#"export default async function init(){return fetch(new URL("app_bg.wasm", import.meta.url));}"#,
+    )
+    .expect("write entry");
+
+    let mut opts = PackOptions::release(out_dir.clone());
+    opts.precompress = false;
+    opts.wasm_opt = WasmOptOptions {
+        sort_funcs: false,
+        run_wasm_opt: true,
+        strict_tools: true,
+        wasm_opt_bin: Some(fake_opt.to_string_lossy().into_owned()),
+        extra_passes: Vec::new(),
+        debug_info: WasmDebugInfo::SourceMap {
+            source_map_url: None,
+        },
+    };
+    let packed = pack_web_bundle(&BundleInput::single_wasm_bindgen(entry_js, wasm_path), &opts)
+        .expect("pack with source maps");
+
+    for expected_key in [
+        "app.wasm.map",
+        "shared.wasm.map",
+        "chunk_shared.wasm.map",
+        "chunk_other.wasm.map",
+    ] {
+        assert!(
+            packed.manifest.assets.contains_key(expected_key),
+            "missing distinct source map key {expected_key}; keys={:?}",
+            packed.manifest.assets.keys().collect::<Vec<_>>()
+        );
+        let rec = &packed.manifest.assets[expected_key];
+        assert!(out_dir.join(&rec.path).is_file(), "map file missing: {}", rec.path);
+    }
+    assert_ne!(
+        packed.manifest.assets["shared.wasm.map"].path,
+        packed.manifest.assets["chunk_shared.wasm.map"].path,
+        "shared chunk and route named 'shared' must have distinct source-map assets"
+    );
+}
+
+#[test]
+fn over_128_initial_subsets_triggers_fast_pre_reduction_and_preserves_dag() {
+    // 18 routes => C(18, 2) = 153 distinct 2-route shared helpers + 1 global 18-route helper
+    // = 154 distinct initial shared subsets (> EXACT_MERGE_LIMIT = 128).
+    const N_ROUTES: usize = 18;
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    for i in 0..N_ROUTES {
+        for j in (i + 1)..N_ROUTES {
+            pairs.push((i, j));
+        }
+    }
+    assert_eq!(pairs.len(), 153);
+
+    let mut m = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function([ValType::I32], [ValType::I32]);
+    m.section(&types);
+
+    // 0: main, 1: global_util, 2..155: 153 pair helpers, 155..173: 18 route roots.
+    let pair_base = 2u32;
+    let route_base = pair_base + pairs.len() as u32;
+    let total_funcs = route_base + N_ROUTES as u32;
+    let mut funcs = FunctionSection::new();
+    for _ in 0..total_funcs {
+        funcs.function(0);
+    }
+    m.section(&funcs);
+
+    let mut exports = ExportSection::new();
+    exports.export("main", ExportKind::Func, 0);
+    for r in 0..N_ROUTES {
+        exports.export(
+            &format!("__nv_split_r{r:02}"),
+            ExportKind::Func,
+            route_base + r as u32,
+        );
+    }
+    m.section(&exports);
+
+    let mut code = CodeSection::new();
+    // 0: main
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 1: global_util
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(7));
+        f.instruction(&Instruction::I32Add);
+        pad_ops(&mut f, 8, 1);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 2..155: each pair helper calls global_util
+    for idx in 0..pairs.len() {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::Call(1));
+        f.instruction(&Instruction::I32Const(idx as i32 + 1));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 155..173: each route calls every pair helper containing it
+    for r in 0..N_ROUTES {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::I32Const(0));
+        for (pi, &(a, b)) in pairs.iter().enumerate() {
+            if a == r || b == r {
+                f.instruction(&Instruction::LocalGet(0));
+                f.instruction(&Instruction::Call(pair_base + pi as u32));
+                f.instruction(&Instruction::I32Add);
+            }
+        }
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    m.section(&code);
+    let wasm = m.finish();
+
+    let opts = SplitOptions {
+        max_shared_chunks: 8,
+        ..Default::default()
+    };
+    let SplitResult::Split(out1) =
+        split_wasm_module_with_options(&wasm, &opts).expect("split >128 subsets")
+    else {
+        panic!("expected Split");
+    };
+    let SplitResult::Split(out2) =
+        split_wasm_module_with_options(&wasm, &opts).expect("repeat split >128 subsets")
+    else {
+        panic!("expected Split");
+    };
+    assert_eq!(out1, out2, ">128-subset pre-reduction must be deterministic");
+    assert_eq!(out1.shared_chunks.len(), 8);
+    assert_eq!(out1.primary_defined_funcs, 1 + N_ROUTES); // zero shared funcs in boot core!
+    verify_full_linkage_and_dag(&out1);
+}
+
+#[test]
+fn max_shared_chunks_one_and_min_shared_routes_one_clamping() {
+    let diamond = build_diamond_wasm();
+
+    // `max_shared_chunks = 1` emits one `"__shared"` chunk populated in `out.shared`.
+    let SplitResult::Split(single) = split_wasm_module_with_options(
+        &diamond,
+        &SplitOptions {
+            max_shared_chunks: 1,
+            ..Default::default()
+        },
+    )
+    .expect("max_shared_chunks = 1")
+    else {
+        panic!("expected Split");
+    };
+    verify_full_linkage_and_dag(&single);
+    assert_eq!(single.shared_chunks.len(), 1);
+    let sh = single.shared.as_ref().expect("single shared chunk populates out.shared");
+    assert_eq!(sh.chunk_id, "__shared");
+    assert_eq!(sh.shared_funcs, 3);
+    assert_eq!(single.primary_defined_funcs, 4);
+
+    // `min_shared_routes = 1` clamps to `2`, producing identical output to default.
+    let SplitResult::Split(default_out) =
+        split_wasm_module_with_options(&diamond, &SplitOptions::default()).expect("default")
+    else {
+        panic!("expected Split");
+    };
+    let SplitResult::Split(clamped) = split_wasm_module_with_options(
+        &diamond,
+        &SplitOptions {
+            min_shared_routes: 1,
+            ..Default::default()
+        },
+    )
+    .expect("min_shared_routes = 1")
+    else {
+        panic!("expected Split");
+    };
+    assert_eq!(clamped, default_out);
+}
+
+#[test]
+fn runtime_js_hardening_concurrent_error_recovery_cycles_missing_deps_cancel_and_custom_deps() {
+    // Minimal valid WASM modules:
+    // - `vendor`: exports `f` () -> i32 { 42 }
+    // - `consumer`: imports `__nv_split_shared_vendor.f` and exports `g` () -> i32 { call 0 }
+    // - `empty`: minimal 8-byte valid WASM module
+    let vendor_wasm = {
+        let mut m = Module::new();
+        let mut t = TypeSection::new();
+        t.ty().function([], [ValType::I32]);
+        m.section(&t);
+        let mut fs = FunctionSection::new();
+        fs.function(0);
+        m.section(&fs);
+        let mut ex = ExportSection::new();
+        ex.export("f", ExportKind::Func, 0);
+        m.section(&ex);
+        let mut cs = CodeSection::new();
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::I32Const(42));
+        f.instruction(&Instruction::End);
+        cs.function(&f);
+        m.section(&cs);
+        m.finish()
+    };
+    let consumer_wasm = {
+        let mut m = Module::new();
+        let mut t = TypeSection::new();
+        t.ty().function([], [ValType::I32]);
+        m.section(&t);
+        let mut im = ImportSection::new();
+        im.import("__nv_split_shared_vendor", "f", wasm_encoder::EntityType::Function(0));
+        m.section(&im);
+        let mut fs = FunctionSection::new();
+        fs.function(0);
+        m.section(&fs);
+        let mut ex = ExportSection::new();
+        ex.export("g", ExportKind::Func, 1);
+        m.section(&ex);
+        let mut cs = CodeSection::new();
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::Call(0));
+        f.instruction(&Instruction::End);
+        cs.function(&f);
+        m.section(&cs);
+        m.finish()
+    };
+    let empty_wasm: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+
+    let mut chunks = BTreeMap::new();
+    for id in [
+        "__shared_x",
+        "route_a",
+        "route_b",
+        "broken",
+        "cycle_a",
+        "cycle_b",
+        "leaf",
+        "mid",
+        "top",
+        "vendor",
+        "consumer",
+    ] {
+        chunks.insert(id.to_owned(), format!("./{id}.wasm"));
+    }
+    let mut deps = BTreeMap::new();
+    deps.insert("route_a".to_owned(), vec!["__shared_x".to_owned()]);
+    deps.insert("route_b".to_owned(), vec!["__shared_x".to_owned()]);
+    deps.insert("broken".to_owned(), vec!["ghost".to_owned()]);
+    deps.insert("cycle_a".to_owned(), vec!["cycle_b".to_owned()]);
+    deps.insert("cycle_b".to_owned(), vec!["cycle_a".to_owned()]);
+    deps.insert("mid".to_owned(), vec!["leaf".to_owned()]);
+    deps.insert("top".to_owned(), vec!["mid".to_owned()]);
+    deps.insert("consumer".to_owned(), vec!["vendor".to_owned()]);
+
+    let loader_js = render_chunk_loader_js_with_deps(&chunks, &BTreeMap::new(), &deps);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    fs::write(tmp.path().join("package.json"), r#"{"type":"module"}"#).expect("pkg");
+    let entry = tmp.path().join("entry.mjs");
+    fs::write(
+        &entry,
+        format!("{loader_js}\nexport default __nv_wrap_split_init(async () => ({{ __indirect_function_table: {{}} }}));\n"),
+    )
+    .expect("write entry");
+    let entry_url = format!(
+        "file://{}",
+        entry.canonicalize().expect("canon").display()
+    );
+
+    let val = run_node_json(&format!(
+        r#"
+let unhandled = 0;
+process.on("unhandledRejection", () => {{ unhandled += 1; }});
+
+const vendorBytes = new Uint8Array({vendor_wasm:?});
+const consumerBytes = new Uint8Array({consumer_wasm:?});
+const emptyBytes = new Uint8Array({empty_wasm:?});
+
+let failSharedX = true;
+const fetchCounts = {{}};
+const cancelled = [];
+let streamingUsed = 0;
+
+WebAssembly.instantiateStreaming = async (res, imports) => {{
+  streamingUsed += 1;
+  return WebAssembly.instantiate(await res.arrayBuffer(), imports);
+}};
+
+globalThis.fetch = async (url) => {{
+  const name = String(url).split("/").pop().replace(".wasm", "");
+  fetchCounts[name] = (fetchCounts[name] || 0) + 1;
+  if (name === "__shared_x" && failSharedX) {{
+    await new Promise((r) => setTimeout(r, 10));
+    return {{
+      ok: false,
+      status: 503,
+      headers: new Headers(),
+      body: {{ cancel: () => {{ cancelled.push("__shared_x_503"); }} }},
+    }};
+  }}
+  const bytes =
+    name === "vendor" ? vendorBytes :
+    name === "consumer" ? consumerBytes :
+    emptyBytes;
+  return {{
+    ok: true,
+    status: 200,
+    headers: new Headers({{ "content-type": "Application/WASM; charset=binary" }}),
+    body: {{ cancel: () => {{ cancelled.push(name); }} }},
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  }};
+}};
+
+const mod = await import({entry_url:?});
+await mod.default();
+const host = globalThis.__nvHost;
+
+// 1. Concurrent failure recovery + body cancellation on route_a/route_b when __shared_x returns 503.
+const [r1, r2] = await Promise.allSettled([host.loadChunk("route_a"), host.loadChunk("route_b")]);
+const firstBothRejected = r1.status === "rejected" && r2.status === "rejected";
+const routeACancelledOnDepFail = cancelled.includes("route_a") && cancelled.includes("route_b");
+const unloadedAfterFail = !host.isChunkLoaded("route_a") && !host.isChunkLoaded("route_b") && !host.isChunkLoaded("__shared_x");
+
+// Retry after __shared_x recovers: must succeed with exactly 1 additional __shared_x fetch!
+failSharedX = false;
+const sharedBeforeRetry = fetchCounts.__shared_x || 0;
+await Promise.all([host.loadChunk("route_a"), host.loadChunk("route_b")]);
+const loadedAfterRetry = host.isChunkLoaded("route_a") && host.isChunkLoaded("route_b") && host.isChunkLoaded("__shared_x");
+const sharedRetryFetches = (fetchCounts.__shared_x || 0) - sharedBeforeRetry;
+
+// 2. Explicit missing dependency rejection.
+let missingErr = "";
+try {{ await host.loadChunk("broken"); }} catch (e) {{ missingErr = e.message; }}
+
+// 3. Cycle rejection (no stack overflow, no hang) + cycle-safe prefetchChunk.
+let cycleErr = "";
+try {{ await host.loadChunk("cycle_a"); }} catch (e) {{ cycleErr = e.message; }}
+host.prefetchChunk("cycle_a");
+
+// 4. Transitive prefetchChunk (`top -> mid -> leaf`).
+host.prefetchChunk("top");
+const transitivePrefetched = (fetchCounts.leaf || 0) === 1 && (fetchCounts.mid || 0) === 1 && (fetchCounts.top || 0) === 1;
+
+// 5. Custom non-`__shared_` dep ID ("vendor") caches exports and links `__nv_split_shared_vendor`.
+await host.loadChunk("consumer");
+const bundle = [...host._bundles.values()][0];
+const vendorExported = bundle._sharedExportsMap.get("vendor")?.f?.();
+
+await new Promise((r) => setTimeout(r, 20));
+
+console.log(JSON.stringify({{
+  firstBothRejected,
+  routeACancelledOnDepFail,
+  unloadedAfterFail,
+  loadedAfterRetry,
+  sharedRetryFetches,
+  missingErr,
+  cycleErr,
+  transitivePrefetched,
+  vendorExported,
+  streamingUsed,
+  unhandled,
+}}));
+"#
+    ));
+
+    assert_eq!(val["firstBothRejected"], true);
+    assert_eq!(val["routeACancelledOnDepFail"], true);
+    assert_eq!(val["unloadedAfterFail"], true);
+    assert_eq!(val["loadedAfterRetry"], true);
+    assert_eq!(val["sharedRetryFetches"], 1);
+    assert!(
+        val["missingErr"]
+            .as_str()
+            .unwrap_or("")
+            .contains("missing WASM split dependency ghost")
+    );
+    assert!(
+        val["cycleErr"]
+            .as_str()
+            .unwrap_or("")
+            .contains("circular WASM split dependency")
+    );
+    assert_eq!(val["transitivePrefetched"], true);
+    assert_eq!(val["vendorExported"], 42);
+    assert!(val["streamingUsed"].as_u64().unwrap_or(0) >= 4);
+    assert_eq!(val["unhandled"], 0);
 }

@@ -1,6 +1,6 @@
 //! Shared reachability, indirect-table planning, and range-merging helpers for `wasm-split`.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use wasmparser::{ElementItems, ExternalKind, Operator, RefType};
 
@@ -238,6 +238,54 @@ pub(crate) fn merge_sorted_ranges(ranges: &mut Vec<(u32, u32)>) {
         }
     }
     ranges.truncate(write + 1);
+}
+
+/// Resolves every shared group transitively reachable from `start_obj` through `DataObject`
+/// references when `start_obj` itself is not owned by any shared chunk (for example when
+/// `can_partition_data == false` and static vtables remain in Primary's `DataSection` while their
+/// referenced `elem[0]` table slots live in shared chunks).
+pub(crate) fn resolve_obj_shared_deps(
+    memo: &mut BTreeMap<usize, Vec<usize>>,
+    start_obj: usize,
+    analysis: &TableSlotAnalysis,
+    obj_to_shared: &BTreeMap<usize, usize>,
+    slot_to_shared: &BTreeMap<u32, usize>,
+) -> Vec<usize> {
+    if let Some(&dst_g) = obj_to_shared.get(&start_obj) {
+        return vec![dst_g];
+    }
+    if let Some(cached) = memo.get(&start_obj) {
+        return cached.clone();
+    }
+    let mut out = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    visited.insert(start_obj);
+    queue.push_back(start_obj);
+
+    while let Some(oid) = queue.pop_front() {
+        if let Some(&dst_g) = obj_to_shared.get(&oid) {
+            out.insert(dst_g);
+            continue;
+        }
+        let Some(obj) = analysis.data_objects.get(oid) else {
+            continue;
+        };
+        for &slot in &obj.slots {
+            if let Some(&dst_g) = slot_to_shared.get(&slot) {
+                out.insert(dst_g);
+            }
+        }
+        for &next_obj in &obj.refs {
+            if visited.insert(next_obj) {
+                queue.push_back(next_obj);
+            }
+        }
+    }
+
+    let resolved: Vec<usize> = out.into_iter().collect();
+    memo.insert(start_obj, resolved.clone());
+    resolved
 }
 
 pub(crate) fn collect_const_expr_funcs(

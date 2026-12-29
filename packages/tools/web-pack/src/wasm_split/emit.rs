@@ -522,3 +522,31 @@ fn take_encode_error(error: &mut Option<String>) -> Result<(), SplitError> {
         .take()
         .map_or(Ok(()), |err| Err(SplitError::Encode(err)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allocate_shared_chunk_id_falls_back_on_8hex_and_12hex_hash_collisions() {
+        let mut used = BTreeSet::new();
+        assert_eq!(
+            allocate_shared_chunk_id("abcdef012345", &mut used),
+            "__shared_abcdef01"
+        );
+        // 8-hex prefix collision falls back to full 12-hex hash.
+        assert_eq!(
+            allocate_shared_chunk_id("abcdef019999", &mut used),
+            "__shared_abcdef019999"
+        );
+        // Identical 12-hex hash collision appends deterministic numeric suffixes.
+        assert_eq!(
+            allocate_shared_chunk_id("abcdef019999", &mut used),
+            "__shared_abcdef019999_1"
+        );
+        assert_eq!(
+            allocate_shared_chunk_id("abcdef019999", &mut used),
+            "__shared_abcdef019999_2"
+        );
+    }
+}

@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::bitset::ItemReachability;
 use super::cluster::SharedCluster;
-use super::graph_helpers::{IndirectTablePlan, ReachState, merge_sorted_ranges};
+use super::graph_helpers::{
+    IndirectTablePlan, ReachState, merge_sorted_ranges, resolve_obj_shared_deps,
+};
 use super::ops::FuncSummary;
 use super::parse::ParsedModule;
 use super::table_slots::TableSlotAnalysis;
@@ -392,6 +394,7 @@ fn build_shared_plans(
 ) -> Result<Vec<SharedPlan>, SplitError> {
     let num_imp_funcs = module.num_imported_funcs();
     let mut shared_plans: Vec<SharedPlan> = Vec::with_capacity(clusters.len());
+    let mut obj_dep_memo: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
 
     for (g_idx, cluster) in clusters.iter().enumerate() {
         let mut imp_primary_fn = BTreeSet::new();
@@ -412,10 +415,16 @@ fn build_shared_plans(
                     }
                 }
                 for &next_obj in &obj.refs {
-                    if let Some(&dep_g) = obj_to_shared.get(&next_obj)
-                        && dep_g != g_idx
-                    {
-                        dep_groups.insert(dep_g);
+                    for dep_g in resolve_obj_shared_deps(
+                        &mut obj_dep_memo,
+                        next_obj,
+                        analysis,
+                        obj_to_shared,
+                        slot_to_shared,
+                    ) {
+                        if dep_g != g_idx {
+                            dep_groups.insert(dep_g);
+                        }
                     }
                 }
             }
@@ -460,10 +469,16 @@ fn build_shared_plans(
                     }
                 }
                 for &obj_id in &analysis.func_data_refs[def_idx] {
-                    if let Some(&dep_g) = obj_to_shared.get(&obj_id)
-                        && dep_g != g_idx
-                    {
-                        dep_groups.insert(dep_g);
+                    for dep_g in resolve_obj_shared_deps(
+                        &mut obj_dep_memo,
+                        obj_id,
+                        analysis,
+                        obj_to_shared,
+                        slot_to_shared,
+                    ) {
+                        if dep_g != g_idx {
+                            dep_groups.insert(dep_g);
+                        }
                     }
                 }
             }

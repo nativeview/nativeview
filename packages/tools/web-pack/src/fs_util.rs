@@ -2,34 +2,125 @@
 //! downstream tooling (`nativeview-cli`).
 
 use std::fs;
-use std::io;
-use std::path::Path;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(windows)]
-fn retry_replace_existing(src: &Path, dst: &Path) -> bool {
-    dst.exists() && fs::remove_file(dst).is_ok() && fs::rename(src, dst).is_ok()
+static XDEV_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Returns `true` when `src` and `dst` already refer to the exact same existing file (whether
+/// lexically equal, aliases such as `dir/../file`, symlinks to the same file, or Unix hardlinks).
+fn is_same_existing_file(src: &Path, dst: &Path) -> bool {
+    if src == dst {
+        return fs::symlink_metadata(src).is_ok();
+    }
+    if let (Ok(c_src), Ok(c_dst)) = (fs::canonicalize(src), fs::canonicalize(dst))
+        && c_src == c_dst
+    {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if let (Ok(m_src), Ok(m_dst)) = (fs::metadata(src), fs::metadata(dst))
+            && m_src.dev() == m_dst.dev()
+            && m_src.ino() == m_dst.ino()
+        {
+            return true;
+        }
+    }
+    false
 }
 
-/// Atomically moves `src` into `dst` (replacing an existing file on both Unix and Windows).
+/// Windows-only fallback for `fs::rename` failures where `dst` already exists and cannot be
+/// overwritten in place. Strictly verifies `src` is a real file, `dst` is a distinct existing
+/// file, and the error is `PermissionDenied` or `AlreadyExists` — never unlinks `dst` on
+/// `NotFound` or `CrossesDevices`.
+#[cfg(windows)]
+fn retry_replace_existing(src: &Path, dst: &Path, first_err: &io::Error) -> bool {
+    if !matches!(
+        first_err.kind(),
+        ErrorKind::PermissionDenied | ErrorKind::AlreadyExists
+    ) {
+        return false;
+    }
+    if !src.is_file() || !dst.is_file() || is_same_existing_file(src, dst) {
+        return false;
+    }
+    fs::remove_file(dst).is_ok() && fs::rename(src, dst).is_ok()
+}
+
+fn xdev_sibling_temp(dst: &Path) -> Option<PathBuf> {
+    let name = dst.file_name()?.to_string_lossy();
+    let seq = XDEV_SEQ.fetch_add(1, Ordering::Relaxed);
+    Some(dst.with_file_name(format!(".{name}.nv-xdev-{}-{seq}.tmp", std::process::id())))
+}
+
+/// Cross-device (`EXDEV`) fallback: copies `src` into a unique sibling temp file next to `dst`,
+/// atomically renames the sibling into `dst`, and removes `src` only after `dst` is in place.
+fn replace_cross_device(src: &Path, dst: &Path) -> io::Result<()> {
+    let Some(tmp) = xdev_sibling_temp(dst) else {
+        if !is_same_existing_file(src, dst) {
+            let _ = fs::remove_file(src);
+        }
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            format!("destination '{}' has no file name", dst.display()),
+        ));
+    };
+    if let Err(copy_err) = fs::copy(src, &tmp) {
+        let _ = fs::remove_file(&tmp);
+        if !is_same_existing_file(src, dst) {
+            let _ = fs::remove_file(src);
+        }
+        return Err(copy_err);
+    }
+    if let Err(rename_err) = fs::rename(&tmp, dst) {
+        #[cfg(windows)]
+        if retry_replace_existing(&tmp, dst, &rename_err) {
+            let _ = fs::remove_file(src);
+            return Ok(());
+        }
+        let _ = fs::remove_file(&tmp);
+        if !is_same_existing_file(src, dst) {
+            let _ = fs::remove_file(src);
+        }
+        return Err(rename_err);
+    }
+    let _ = fs::remove_file(src);
+    Ok(())
+}
+
+/// Atomically moves `src` into `dst` (replacing an existing file on both Unix and Windows),
+/// falling back to a sibling copy + atomic rename on `ErrorKind::CrossesDevices`.
 ///
-/// On failure, removes `src` (unless `src == dst`) so temporary sibling files never leak on disk.
+/// Guarantees:
+/// - Never unlinks `dst` when `src` is missing or on cross-device errors.
+/// - Preserves the file when `src` and `dst` alias the same underlying file (including non-lexical
+///   paths such as `dir/../file`).
+/// - Cleans up distinct temporary `src` files on failure so scratch files do not leak.
 pub fn atomic_replace_file_io(src: &Path, dst: &Path) -> io::Result<()> {
-    if src == dst {
+    if is_same_existing_file(src, dst) {
         return Ok(());
     }
     let Err(first_err) = fs::rename(src, dst) else {
         return Ok(());
     };
+    if first_err.kind() == ErrorKind::CrossesDevices && src.is_file() {
+        return replace_cross_device(src, dst);
+    }
     #[cfg(windows)]
-    if retry_replace_existing(src, dst) {
+    if retry_replace_existing(src, dst, &first_err) {
         return Ok(());
     }
-    let _ = fs::remove_file(src);
+    if !is_same_existing_file(src, dst) {
+        let _ = fs::remove_file(src);
+    }
     Err(first_err)
 }
 
 /// Atomically moves `src` into `dst` (replacing an existing file on both Unix and Windows),
-/// returning a formatted error message and removing `src` on failure so temporary files never leak.
+/// returning a formatted error message and cleaning up distinct temporary `src` files on failure.
 pub fn atomic_replace_file(src: &Path, dst: &Path) -> Result<(), String> {
     atomic_replace_file_io(src, dst).map_err(|err| {
         format!(
@@ -63,12 +154,48 @@ mod tests {
     }
 
     #[test]
-    fn identical_src_and_dst_is_noop_without_deleting_file() {
+    fn identical_and_non_lexical_same_file_aliases_are_noops_without_deleting_file() {
         let dir = tempfile::tempdir().expect("tempdir");
+        let sub = dir.path().join("sub");
+        fs::create_dir_all(&sub).expect("mkdir sub");
         let path = dir.path().join("same.bin");
         fs::write(&path, b"keep-me").expect("write");
+
         atomic_replace_file(&path, &path).expect("same path noop");
         assert_eq!(fs::read(&path).expect("still intact"), b"keep-me");
+
+        // Non-lexical alias `sub/../same.bin` -> `same.bin` must NOT delete the sole copy!
+        let alias = sub.join("..").join("same.bin");
+        atomic_replace_file(&alias, &path).expect("non-lexical alias noop");
+        assert_eq!(fs::read(&path).expect("still intact after alias"), b"keep-me");
+
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("same-link.bin");
+            std::os::unix::fs::symlink(&path, &link).expect("symlink");
+            atomic_replace_file(&link, &path).expect("symlink alias noop");
+            assert_eq!(fs::read(&path).expect("still intact after symlink"), b"keep-me");
+        }
+    }
+
+    #[test]
+    fn missing_source_preserves_existing_destination() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dst = dir.path().join("good.bin");
+        fs::write(&dst, b"precious-data").expect("write dst");
+        let missing_src = dir.path().join(".does-not-exist.tmp");
+
+        let err = atomic_replace_file_io(&missing_src, &dst)
+            .expect_err("missing src must return an error");
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert_eq!(
+            fs::read(&dst).expect("existing dst must never be destroyed"),
+            b"precious-data"
+        );
+
+        let same_missing_err = atomic_replace_file_io(&missing_src, &missing_src)
+            .expect_err("identical missing paths must still fail with NotFound");
+        assert_eq!(same_missing_err.kind(), ErrorKind::NotFound);
     }
 
     #[test]
@@ -82,5 +209,25 @@ mod tests {
             .expect_err("rename into missing directory must fail");
         assert!(err.contains("failed to replace"), "unexpected error: {err}");
         assert!(!src.exists(), "temp source must be cleaned up on rename error");
+    }
+
+    #[test]
+    fn cross_device_fallback_replaces_dst_and_cleans_up_on_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dst = dir.path().join("target.bin");
+        fs::write(&dst, b"old").expect("write old");
+        let src = dir.path().join("other.tmp");
+        fs::write(&src, b"new-xdev").expect("write src");
+
+        replace_cross_device(&src, &dst).expect("xdev replace");
+        assert!(!src.exists());
+        assert_eq!(fs::read(&dst).expect("read replaced"), b"new-xdev");
+
+        // Error path preserves dst and cleans up temp files.
+        let src_fail = dir.path().join("fail.tmp");
+        fs::write(&src_fail, b"bad").expect("write fail src");
+        let bad_dst = dir.path().join("missing-dir").join("target.bin");
+        assert!(replace_cross_device(&src_fail, &bad_dst).is_err());
+        assert!(!src_fail.exists());
     }
 }

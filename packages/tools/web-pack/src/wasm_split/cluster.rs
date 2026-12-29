@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::bitset::BitSet;
+use super::graph_helpers::resolve_obj_shared_deps;
 use super::ops::FuncSummary;
 use super::table_slots::TableSlotAnalysis;
 use super::{SplitError, SplitOptions};
@@ -154,6 +155,7 @@ pub(crate) fn plan_shared_clusters(
             nodes[dst].in_edges.insert(src);
         }
     };
+    let mut obj_dep_memo: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (&orig_fn, &src_g) in &func_owner {
         let def_idx = (orig_fn - candidates.num_imp_funcs) as usize;
         for &callee in &candidates.summaries[def_idx].called_funcs {
@@ -168,7 +170,9 @@ pub(crate) fn plan_shared_clusters(
                 }
             }
             for &obj_id in &a.func_data_refs[def_idx] {
-                if let Some(&dst_g) = obj_owner.get(&obj_id) {
+                for dst_g in
+                    resolve_obj_shared_deps(&mut obj_dep_memo, obj_id, a, &obj_owner, &slot_owner)
+                {
                     add_edge(&mut nodes, src_g, dst_g);
                 }
             }
@@ -191,7 +195,9 @@ pub(crate) fn plan_shared_clusters(
                 }
             }
             for &next_obj in &obj.refs {
-                if let Some(&dst_g) = obj_owner.get(&next_obj) {
+                for dst_g in
+                    resolve_obj_shared_deps(&mut obj_dep_memo, next_obj, a, &obj_owner, &slot_owner)
+                {
                     add_edge(&mut nodes, src_g, dst_g);
                 }
             }

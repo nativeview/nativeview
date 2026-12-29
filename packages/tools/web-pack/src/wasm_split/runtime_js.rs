@@ -155,7 +155,7 @@ pub fn render_chunk_loader_js_full(
 /// Renders the chunk loader JS with SRI digests, per-bundle isolation, and general multi-shared
 /// chunk dependency resolution (`chunk_deps`: chunk ID -> topologically ordered shared chunk IDs),
 /// fetching all required shared chunks in parallel (`Promise.all`) with idempotent in-flight
-/// deduplication before instantiating each dependent chunk.
+/// deduplication, cycle rejection, and stream cleanup before instantiating each dependent chunk.
 #[must_use]
 pub fn render_chunk_loader_js_with_deps(
     chunk_filenames: &BTreeMap<String, String>,
@@ -177,6 +177,10 @@ pub fn render_chunk_loader_js_with_deps(
   const __nvSharedId = "{SPLIT_SHARED_CHUNK_ID}";
   const __nvSharedPrefix = "{SPLIT_SHARED_CHUNK_PREFIX}";
   const __nvChunkDeps = new Map({deps_entries_json});
+  const __nvDepTargets = new Set();
+  for (const list of __nvChunkDeps.values()) {{
+    for (const depId of list) __nvDepTargets.add(depId);
+  }}
   const __nvLoaded = new Set();
   const __nvInFlight = new Map();
   const __nvPrefetched = new Map();
@@ -185,7 +189,14 @@ pub fn render_chunk_loader_js_with_deps(
   const __nvSharedImportModule = (id) =>
     id === __nvSharedId
       ? "{SPLIT_SHARED_MODULE}"
-      : "{SPLIT_SHARED_MODULE}_" + id.slice(__nvSharedPrefix.length);
+      : id.startsWith(__nvSharedPrefix)
+        ? "{SPLIT_SHARED_MODULE}_" + id.slice(__nvSharedPrefix.length)
+        : "{SPLIT_SHARED_MODULE}_" + id;
+  const __nvCancelBody = (res) => {{
+    if (res && res.body && typeof res.body.cancel === "function") {{
+      Promise.resolve(res.body.cancel()).catch(() => {{}});
+    }}
+  }};
   const __nvFetchChunk = (chunkId) => {{
     const rel = __nvChunks.get(chunkId);
     if (rel === undefined) return null;
@@ -198,7 +209,8 @@ pub fn render_chunk_loader_js_with_deps(
     const req = __nvFetchChunk(chunkId);
     if (!req) return;
     const p = req.then((res) => {{
-      if (!res.ok) {{
+      if (!res || !res.ok) {{
+        __nvCancelBody(res);
         __nvPrefetched.delete(chunkId);
         return null;
       }}
@@ -208,6 +220,100 @@ pub fn render_chunk_loader_js_with_deps(
       return null;
     }});
     __nvPrefetched.set(chunkId, p);
+  }};
+  const __nvLoadChunk = (chunkId, stack) => {{
+    if (typeof WebAssembly !== "object") {{
+      return Promise.reject(new Error(`WebAssembly is unavailable for WASM split chunk: ${{chunkId}}`));
+    }}
+    if (stack.has(chunkId)) {{
+      return Promise.reject(new Error(`circular WASM split dependency involving chunk: ${{chunkId}}`));
+    }}
+    if (__nvLoaded.has(chunkId)) return Promise.resolve();
+    const pending = __nvInFlight.get(chunkId);
+    if (pending) return pending;
+    if (!__nvChunks.has(chunkId)) {{
+      return Promise.reject(new Error(`unknown WASM split chunk: ${{chunkId}}`));
+    }}
+    const primary = __nvBundle._primaryExports;
+    if (!primary) {{
+      return Promise.reject(new Error(`primary WASM module is not instantiated before loading chunk: ${{chunkId}}`));
+    }}
+    const deps = __nvChunkDeps.get(chunkId) || [];
+    for (const depId of deps) {{
+      if (depId === chunkId || stack.has(depId)) {{
+        return Promise.reject(new Error(`circular WASM split dependency: ${{chunkId}} -> ${{depId}}`));
+      }}
+      if (!__nvChunks.has(depId)) {{
+        return Promise.reject(new Error(`missing WASM split dependency ${{depId}} for chunk: ${{chunkId}}`));
+      }}
+    }}
+    let resolveTask;
+    let rejectTask;
+    const task = new Promise((resolve, reject) => {{
+      resolveTask = resolve;
+      rejectTask = reject;
+    }});
+    __nvInFlight.set(chunkId, task);
+    const nextStack = new Set(stack);
+    nextStack.add(chunkId);
+    (async () => {{
+      const depTasks = deps.map((depId) => {{
+        const p = __nvLoadChunk(depId, nextStack);
+        p.catch(() => {{}});
+        return p;
+      }});
+      let res = null;
+      const prefetched = __nvPrefetched.get(chunkId);
+      if (prefetched) {{
+        __nvPrefetched.delete(chunkId);
+        res = await prefetched;
+      }}
+      if (!res) {{
+        res = await __nvFetchChunk(chunkId);
+      }}
+      if (!res || !res.ok) {{
+        __nvCancelBody(res);
+        throw new Error(`failed to fetch WASM chunk ${{chunkId}}: HTTP ${{res ? res.status : "network"}}`);
+      }}
+      if (depTasks.length > 0) {{
+        try {{
+          await Promise.all(depTasks);
+        }} catch (err) {{
+          __nvCancelBody(res);
+          throw err;
+        }}
+      }}
+      const imports = {{ {SPLIT_ENV_MODULE}: primary }};
+      for (const depId of deps) {{
+        const exp = __nvSharedExports.get(depId);
+        if (exp) imports[__nvSharedImportModule(depId)] = exp;
+      }}
+      const ct = (res.headers?.get?.("content-type") || "").toLowerCase();
+      let inst;
+      if (typeof WebAssembly.instantiateStreaming === "function" && ct.includes("application/wasm")) {{
+        ({{ instance: inst }} = await WebAssembly.instantiateStreaming(res, imports));
+      }} else {{
+        const bytes = await res.arrayBuffer();
+        ({{ instance: inst }} = await WebAssembly.instantiate(bytes, imports));
+      }}
+      if (__nvIsSharedId(chunkId) || __nvDepTargets.has(chunkId)) {{
+        __nvSharedExports.set(chunkId, inst.exports);
+        if (chunkId === __nvSharedId) {{
+          __nvBundle._sharedExports = inst.exports;
+        }}
+      }}
+      __nvLoaded.add(chunkId);
+    }})().then(
+      () => {{
+        __nvInFlight.delete(chunkId);
+        resolveTask();
+      }},
+      (err) => {{
+        __nvInFlight.delete(chunkId);
+        rejectTask(err);
+      }},
+    );
+    return task;
   }};
   const __nvBundle = {{
     id: __nvBundleId,
@@ -227,77 +333,19 @@ pub fn render_chunk_loader_js_with_deps(
       return exports;
     }},
     prefetchChunk: (chunkId) => {{
-      const deps = __nvChunkDeps.get(chunkId);
-      if (deps) {{
-        for (const depId of deps) {{
-          if (__nvChunks.has(depId)) __nvPrefetchOne(depId);
+      const visited = new Set();
+      const visit = (id) => {{
+        if (visited.has(id) || !__nvChunks.has(id)) return;
+        visited.add(id);
+        const deps = __nvChunkDeps.get(id);
+        if (deps) {{
+          for (const depId of deps) visit(depId);
         }}
-      }}
-      __nvPrefetchOne(chunkId);
+        __nvPrefetchOne(id);
+      }};
+      visit(chunkId);
     }},
-    loadChunk: (chunkId) => {{
-      if (typeof WebAssembly !== "object") {{
-        return Promise.reject(new Error(`WebAssembly is unavailable for WASM split chunk: ${{chunkId}}`));
-      }}
-      if (__nvLoaded.has(chunkId)) return Promise.resolve();
-      const pending = __nvInFlight.get(chunkId);
-      if (pending) return pending;
-      if (!__nvChunks.has(chunkId)) {{
-        return Promise.reject(new Error(`unknown WASM split chunk: ${{chunkId}}`));
-      }}
-      const primary = __nvBundle._primaryExports;
-      if (!primary) {{
-        return Promise.reject(new Error(`primary WASM module is not instantiated before loading chunk: ${{chunkId}}`));
-      }}
-      const rawDeps = __nvChunkDeps.get(chunkId) || [];
-      const deps = rawDeps.filter((depId) => depId !== chunkId && __nvChunks.has(depId));
-      const task = (async () => {{
-        const depTasks = deps.map((depId) => {{
-          const p = __nvBundle.loadChunk(depId);
-          p.catch(() => {{}});
-          return p;
-        }});
-        let res = null;
-        const prefetched = __nvPrefetched.get(chunkId);
-        if (prefetched) {{
-          __nvPrefetched.delete(chunkId);
-          res = await prefetched;
-        }}
-        if (!res) {{
-          res = await __nvFetchChunk(chunkId);
-        }}
-        if (!res || !res.ok) {{
-          throw new Error(`failed to fetch WASM chunk ${{chunkId}}: HTTP ${{res ? res.status : "network"}}`);
-        }}
-        if (depTasks.length > 0) {{
-          await Promise.all(depTasks);
-        }}
-        const imports = {{ {SPLIT_ENV_MODULE}: primary }};
-        for (const depId of deps) {{
-          const exp = __nvSharedExports.get(depId);
-          if (exp) imports[__nvSharedImportModule(depId)] = exp;
-        }}
-        const ct = res.headers?.get?.("content-type") || "";
-        let inst;
-        if (typeof WebAssembly.instantiateStreaming === "function" && ct.includes("application/wasm")) {{
-          ({{ instance: inst }} = await WebAssembly.instantiateStreaming(res, imports));
-        }} else {{
-          const bytes = await res.arrayBuffer();
-          ({{ instance: inst }} = await WebAssembly.instantiate(bytes, imports));
-        }}
-        if (__nvIsSharedId(chunkId)) {{
-          __nvSharedExports.set(chunkId, inst.exports);
-          if (chunkId === __nvSharedId) {{
-            __nvBundle._sharedExports = inst.exports;
-          }}
-        }}
-        __nvLoaded.add(chunkId);
-      }})().finally(() => {{
-        __nvInFlight.delete(chunkId);
-      }});
-      __nvInFlight.set(chunkId, task);
-      return task;
-    }},
+    loadChunk: (chunkId) => __nvLoadChunk(chunkId, new Set()),
   }};
   __nvBundles.set(__nvBundleId, __nvBundle);
   __nvHost._lastWasmBundle = __nvBundle;
