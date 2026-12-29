@@ -27,7 +27,7 @@ pub const DEFAULT_EPOCH_CALL_MS: u64 = 500;
 pub const MAX_CONFIGURABLE_MEMORY_BYTES: usize = 128 * 1024 * 1024;
 
 /// Default maximum elements per WebAssembly table, including growth.
-pub const DEFAULT_MAX_TABLE_ELEMENTS: usize = 16_384;
+pub const DEFAULT_MAX_TABLE_ELEMENTS: usize = 32_768;
 
 /// Compute and memory resource caps enforced on every [`super::WasmGuestApp`] instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +38,7 @@ pub struct WasmGuestLimits {
     pub call_fuel: u64,
     /// Linear memory byte cap (default 64 MiB, max 128 MiB).
     pub max_memory_bytes: usize,
-    /// Maximum elements per WebAssembly table (default 16,384).
+    /// Maximum elements per WebAssembly table (default 32,768).
     pub max_table_elements: usize,
     /// Injects deterministic WASM fuel-metering instrumentation on the Apple JSC backend
     /// (default `true`). Verified first-party signed bundles may opt out when zero loop

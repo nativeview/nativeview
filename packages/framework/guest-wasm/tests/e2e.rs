@@ -35,8 +35,8 @@ use e2e_fixture::{
 ))]
 #[test]
 fn guest_table_limit_matches_publication_and_runtime() {
-    // The limit must accommodate guests of the published docs site's size.
-    assert!(WasmGuestLimits::default().max_table_elements >= 10_602);
+    // The limit must accommodate guests of the published docs site's size (16,583+ elements).
+    assert!(WasmGuestLimits::default().max_table_elements >= 16_583);
     let cap = u32::try_from(DEFAULT_MAX_TABLE_ELEMENTS).unwrap();
 
     let engines = [
