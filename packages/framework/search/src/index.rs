@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::distance::errors;
+use crate::intent::{IntentEntry, IntentMap, IntentMapBuilder, IntentMatch, IntentScoring};
 use crate::set::DocumentSet;
 use crate::words::{Word, fold, words};
 
@@ -36,6 +37,7 @@ pub struct Index {
     /// All words, ordered, with where the places of each begin in `places`.
     vocabulary: Vec<(String, u32)>,
     places: Vec<Place>,
+    intents: Vec<IntentMap>,
 }
 
 #[derive(Debug)]
@@ -44,6 +46,8 @@ pub struct IndexBuilder {
     aliases: HashMap<String, String>,
     documents: usize,
     words: HashMap<String, Vec<Place>>,
+    intents: Option<IntentMapBuilder>,
+    prebuilt_intents: Option<IntentMap>,
 }
 
 impl IndexBuilder {
@@ -51,6 +55,65 @@ impl IndexBuilder {
     #[must_use]
     pub fn alias(mut self, word: &str, same: &str) -> Self {
         self.aliases.insert(fold(word), fold(same));
+        self
+    }
+
+    fn intents_mut(&mut self) -> &mut IntentMapBuilder {
+        self.intents.get_or_insert_with(IntentMapBuilder::new)
+    }
+
+    /// Registers a natural-language intent phrase for `document` (e.g. `"change my password"`).
+    pub fn intent_phrase(&mut self, document: usize, phrase: impl Into<String>) -> &mut Self {
+        self.intents_mut().add_phrase(document, phrase);
+        self
+    }
+
+    /// Registers multiple natural-language intent phrases for `document`.
+    pub fn intent_phrases<I, S>(&mut self, document: usize, phrases: I) -> &mut Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.intents_mut().add_phrases(document, phrases);
+        self
+    }
+
+    /// Registers a full [`IntentEntry`] for a document.
+    pub fn intent_entry(&mut self, entry: IntentEntry) -> &mut Self {
+        self.intents_mut().add_entry(entry);
+        self
+    }
+
+    /// Registers a directional intent synonym (`from` expands to `to`, single word or phrase).
+    #[must_use]
+    pub fn synonym(mut self, from: &str, to: &str) -> Self {
+        self.intents_mut().add_synonym(from, to);
+        self
+    }
+
+    /// Registers a bidirectional intent synonym group.
+    #[must_use]
+    pub fn synonym_group<I, S>(mut self, members: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        self.intents_mut().add_synonym_group(members);
+        self
+    }
+
+    /// Overrides the [`IntentScoring`] weights used for intent matching.
+    #[must_use]
+    pub fn intent_scoring(mut self, scoring: IntentScoring) -> Self {
+        let builder = self.intents.take().unwrap_or_default().scoring(scoring);
+        self.intents = Some(builder);
+        self
+    }
+
+    /// Attaches a pre-built [`IntentMap`] to this index.
+    #[must_use]
+    pub fn with_intent_map(mut self, intents: IntentMap) -> Self {
+        self.prebuilt_intents = Some(intents);
         self
     }
 
@@ -98,12 +161,20 @@ impl IndexBuilder {
                 (word, from)
             })
             .collect();
+        let mut intents = Vec::new();
+        if let Some(prebuilt) = self.prebuilt_intents {
+            intents.push(prebuilt);
+        }
+        if let Some(builder) = self.intents.filter(|b| !b.is_empty()) {
+            intents.push(builder.build());
+        }
         Index {
             weights: self.weights,
             aliases: self.aliases,
             documents: self.documents,
             vocabulary,
             places,
+            intents,
         }
     }
 }
@@ -208,7 +279,15 @@ impl Index {
             aliases: HashMap::new(),
             documents: 0,
             words: HashMap::new(),
+            intents: None,
+            prebuilt_intents: None,
         }
+    }
+
+    /// Returns the primary attached [`IntentMap`], if any intents were registered on this index.
+    #[must_use]
+    pub fn intents(&self) -> Option<&IntentMap> {
+        self.intents.first()
     }
 
     /// How many documents there are.
@@ -262,13 +341,91 @@ impl Index {
             }
             same
         });
+        let mut hits = self.rank(&asked);
+        if !self.intents.is_empty() {
+            let query_rare = self.query_lexical_rare(&asked, !hits.is_empty());
+            for intents in &self.intents {
+                let intent_hits = intents.query(query);
+                if !intent_hits.is_empty() {
+                    self.merge_intent_hits(
+                        &mut hits,
+                        &intent_hits,
+                        intents.scoring().index_scale,
+                        query_rare,
+                    );
+                }
+            }
+        }
         Results {
-            hits: self.rank(&asked),
+            hits,
             matcher: Matcher {
                 found,
                 aliases: self.aliases.clone(),
             },
         }
+    }
+
+    fn query_lexical_rare(&self, asked: &[Asked], has_lexical_hits: bool) -> f32 {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "document count scale for intent score calibration"
+        )]
+        let fallback_rare = (1.0 + self.documents.max(1) as f32).ln().max(1.0);
+        if !has_lexical_hits {
+            return fallback_rare;
+        }
+        let mut min_rare = f32::INFINITY;
+        for word in asked {
+            for &(term, _) in &word.words {
+                let places_len = self.places_of(term).len().max(1);
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "a rough measure of how rare a word is"
+                )]
+                let rare = (1.0 + self.documents as f32 / places_len as f32).ln();
+                min_rare = min_rare.min(rare);
+            }
+        }
+        if min_rare.is_finite() {
+            min_rare
+        } else {
+            fallback_rare
+        }
+    }
+
+    fn merge_intent_hits(
+        &self,
+        hits: &mut Vec<Hit>,
+        intent_hits: &[IntentMatch],
+        index_scale: f32,
+        ref_rare: f32,
+    ) {
+        let primary_weight = self
+            .weights
+            .iter()
+            .copied()
+            .fold(0.0_f32, f32::max)
+            .max(1.0);
+        let scale = primary_weight * index_scale * ref_rare;
+        for matched in intent_hits {
+            if matched.target >= self.documents {
+                continue;
+            }
+            let score = matched.score * scale;
+            if let Some(existing) = hits.iter_mut().find(|h| h.document == matched.target) {
+                existing.score = existing.score.max(score);
+            } else {
+                hits.push(Hit {
+                    document: matched.target,
+                    score,
+                });
+            }
+        }
+        hits.sort_by(|a, b| {
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| a.document.cmp(&b.document))
+        });
     }
 
     fn places_of(&self, term: usize) -> &[Place] {

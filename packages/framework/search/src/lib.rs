@@ -34,11 +34,16 @@ mod distance;
 mod excerpt;
 mod facets;
 mod index;
+mod intent;
 mod set;
 mod words;
 
 pub use excerpt::{Excerpt, excerpt};
 pub use facets::{Counts, Facets, FacetsBuilder, Selection};
 pub use index::{Hit, Index, IndexBuilder, Matcher, Results};
+pub use intent::{
+    DEFAULT_STOP_WORDS, IntentEntry, IntentMap, IntentMapBuilder, IntentMatch, IntentMatchKind,
+    IntentScoring, IntentScratch,
+};
 pub use set::DocumentSet;
 pub use words::{Word, fold, words};

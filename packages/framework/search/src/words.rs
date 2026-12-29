@@ -42,8 +42,30 @@ pub fn fold(text: &str) -> String {
     out
 }
 
+/// Visits every folded word of `text` reusing caller-owned `buf` (zero heap allocation once warm).
+pub(crate) fn for_each_folded_word(text: &str, buf: &mut String, mut f: impl FnMut(&str, bool)) {
+    let mut chars = text.char_indices().peekable();
+    while let Some((_, first)) = chars.by_ref().find(|(_, c)| c.is_alphanumeric()) {
+        buf.clear();
+        push_folded(first, buf);
+        let mut end = 0;
+        let mut has_end = false;
+        while let Some(&(at, c)) = chars.peek() {
+            if !(c.is_alphanumeric() || is_mark(c)) {
+                break;
+            }
+            push_folded(c, buf);
+            end = at + c.len_utf8();
+            has_end = true;
+            chars.next();
+        }
+        let open = chars.peek().is_none() && (has_end && end == text.len() || !has_end);
+        f(buf.as_str(), open);
+    }
+}
+
 /// An accent written as a character of its own (`e` and U+0301).
-const fn is_mark(c: char) -> bool {
+pub(crate) const fn is_mark(c: char) -> bool {
     matches!(c, '\u{300}'..='\u{36f}')
 }
 

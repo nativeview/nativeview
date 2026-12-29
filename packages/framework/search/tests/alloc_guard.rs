@@ -1,6 +1,6 @@
 //! Allocation guards for `nativeview-search` hot read paths.
 
-use nativeview_search::{DocumentSet, Facets, Index, Selection};
+use nativeview_search::{DocumentSet, Facets, Index, IntentEntry, IntentMap, IntentScratch, Selection};
 
 nativeview_test_support::install_counting_allocator!();
 
@@ -51,4 +51,43 @@ fn search_and_facet_counting_stay_bounded() {
 
     assert_eq!(count, 64);
     assert!(allocs <= 24, "steady-state search + facet count allocated {allocs} times");
+}
+
+#[test]
+fn intent_map_steady_state_query_into_allocates_zero() {
+    let mut builder = IntentMap::builder()
+        .synonym_group(["change", "update", "reset", "modify"])
+        .synonym_group(["password", "passphrase", "credentials"])
+        .synonym("sign out", "logout");
+    builder.add_entry(IntentEntry::new(0).phrases(["change my password", "reset credentials"]));
+    builder.add_entry(IntentEntry::new(1).phrases(["turn on dark mode", "switch theme"]));
+    builder.add_entry(IntentEntry::new(2).phrases(["logout", "end session"]));
+    for i in 3..24 {
+        builder.add_entry(IntentEntry::new(i).phrase("dark mode setting"));
+    }
+    let map = builder.build();
+
+    let mut scratch = IntentScratch::new();
+    let mut out = Vec::with_capacity(32);
+    // Warm up reusable scratch buffers.
+    map.query_into("how do I update my passphrase?", &mut scratch, &mut out);
+    assert_eq!(out.first().map(|m| m.target), Some(0));
+
+    let (hits, allocs) = nativeview_test_support::count_allocs(|| {
+        let mut total = 0usize;
+        for q in [
+            "change my password",
+            "update my credentials",
+            "sign out",
+            "dark mode",
+            "   ",
+        ] {
+            map.query_into(q, &mut scratch, &mut out);
+            total += out.len();
+        }
+        total
+    });
+
+    assert!(hits >= 4);
+    assert_eq!(allocs, 0, "IntentMap::query_into must allocate zero in steady state");
 }
