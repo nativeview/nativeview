@@ -54,6 +54,15 @@ fn everything_can_be_selected_from_anywhere() {
     assert_eq!(phone.act(|table| table.view().read(|view| view.root().len())), Some(0));
     phone.keys("Meta+z");
     assert_eq!(phone.lines(), "Lead A B E Won C D");
+
+    // Where no record is shown, people stay on the heading.
+    for stage in ["lead", "won"] {
+        phone.act(|table| table.set_open(&[text(stage)], false));
+    }
+    phone.keys("End");
+    assert_eq!(phone.cursor(), "deals-line-1");
+    phone.keys("Meta+a");
+    assert_eq!((phone.cursor().as_str(), phone.selected()), ("deals-line-1", vec![]));
 }
 
 #[test]
@@ -97,6 +106,34 @@ fn a_new_record_gets_its_name_in_the_list() {
     assert!(!phone.has("deals-add"));
     phone.keys("Meta+Enter");
     assert!(!phone.has("deals-title-editor-input"));
+}
+
+/// The server gives it another id meanwhile. The field stays the same, with the cursor in it and the keyboard below.
+#[test]
+fn a_new_record_keeps_its_field_when_the_server_names_it() {
+    const FIELD: &str = "deals-title-editor-input";
+    let mut phone = Phone::new(deep());
+    phone.tap("deals-add-0");
+    phone.type_text("Oslo");
+    let field = phone.node(FIELD);
+    phone.confirm("n");
+    assert_eq!(phone.act(|table| table.editing()).map(|edit| edit.record), Some("n".into()));
+    assert_eq!(phone.node(FIELD), field);
+    phone.key(FIELD, "Enter");
+    assert_eq!(phone.act(|table| table.value(&"n".into(), "title")), text("Oslo"));
+    // From now on, it is known by that id.
+    phone.tap("deals-line-4");
+    assert_eq!(phone.opened(), "n");
+}
+
+/// The first one in an empty list with groups, too.
+#[test]
+fn an_empty_list_gets_a_record_with_a_name() {
+    let mut phone = Phone::new(ViewSpec { groups: vec![Group::new("owner")], ..seeing(&["done", "title"]) });
+    phone.act(|table| table.collection().delete(["a", "b", "c", "d", "e"].map(Into::into)).unwrap());
+    phone.tap("deals-add");
+    assert_eq!(phone.act(|table| table.problem()), None);
+    assert!(phone.has("deals-title-editor-input"));
 }
 
 #[test]
@@ -170,6 +207,44 @@ fn only_one_line_is_pulled_aside() {
     assert!(!phone.has("deals-delete-3"));
     phone.pull(3, TOUCH, -90.0);
     assert_eq!(phone.pulled(3), 0.0);
+}
+
+/// Nothing in any line can be pressed while a record is aside. That ends when the record goes.
+#[test]
+fn a_record_that_goes_while_it_is_aside_leaves_the_others_free() {
+    let mut phone = Phone::new(seeing(&["done", "title", "amount"]));
+    let parts = |phone: &Phone| phone.surface.store().children(phone.node("deals-line-0-front")).len();
+    let free = parts(&phone);
+    phone.pull(2, TOUCH, -90.0);
+    assert_eq!(parts(&phone), free + 1);
+    phone.tap("deals-delete-2");
+    assert_eq!((phone.lines().as_str(), parts(&phone)), ("A B D E", free));
+    phone.tap("deals-line-0");
+    assert_eq!(phone.opened(), "a", "there is nothing to close first");
+    // Others can delete it too.
+    phone.pull(1, TOUCH, -90.0);
+    phone.store.delete_raw("deals", "b");
+    phone.frame();
+    assert_eq!((phone.lines().as_str(), parts(&phone)), ("A D E", free));
+}
+
+#[test]
+fn a_press_anywhere_closes_what_is_aside_and_does_nothing_else() {
+    let mut phone = Phone::new(ViewSpec { groups: vec![Group::new("tags")], ..seeing(&["title", "amount"]) });
+    phone.act(|table| table.set(&"a".into(), "tags", &EntityValue::List(vec![text("hot"), text("big")])));
+    assert_eq!(phone.lines(), "hot A B C D E big A");
+    phone.pull(2, TOUCH, -90.0);
+    phone.tap("deals-add-0");
+    phone.settle();
+    assert_eq!((phone.lines().as_str(), phone.pulled(2)), ("hot A B C D E big A", 0.0));
+    phone.tap("deals-add-0");
+    assert_eq!(phone.lines(), "hot A B C D E Untitled big A");
+    phone.key("deals-title-editor-input", "Escape");
+    // A record that is in two groups is in two lines, and one of them is aside.
+    phone.pull(1, TOUCH, -90.0);
+    phone.pull(8, TOUCH, -90.0);
+    assert_eq!(phone.pulled(1), 0.0);
+    assert!(phone.pulled(8) < -70.0);
 }
 
 #[test]
@@ -249,6 +324,23 @@ fn an_edit_ends_when_people_scroll_it_away() {
     phone.frame();
     assert_eq!(phone.act(|table| table.editing()), None);
     assert_eq!(phone.act(|table| table.value(&"r00000".into(), "title")), text("First"));
+}
+
+/// The scroller has some lines more than people see, and headings stay above them.
+#[test]
+fn an_edit_behind_a_heading_ends_too() {
+    let mut phone = long(200);
+    phone.act(|table| table.spec().with_mut(|spec| spec.groups = vec![Group::new("stage")]));
+    phone.act(|table| {
+        table.select(CellAt { record: 0, field: 0 });
+        table.edit(None);
+    });
+    // Below the headings of two empty groups and of its own, each 62 pixels high: from 186 to 248, the middle is at 217.
+    phone.scroll(150.0);
+    assert!(phone.act(|table| table.editing()).is_some(), "the heading ends at 212, more than half is still there");
+    phone.scroll(160.0);
+    assert!(phone.act(|table| table.editing()).is_none(), "the heading ends at 222");
+    assert!(phone.has("deals-line-3"), "the scroller still has it");
 }
 
 #[test]

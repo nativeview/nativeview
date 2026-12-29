@@ -22,6 +22,9 @@ use crate::components::pan::{PanNodeExt, PanPhase};
 use crate::components::primitives::icon::Icon;
 use crate::theme::use_theme;
 
+/// How wide the edge of a column is for a pointer.
+const EDGE: f32 = 9.0;
+
 const UP: &str = "M8 12.4V3.8M4.8 7L8 3.8 11.2 7";
 const DOWN: &str = "M8 3.6v8.6M4.8 9L8 12.2 11.2 9";
 
@@ -197,7 +200,8 @@ fn edge(sheet: Sheet, slot: RecycledCell, field: Rc<Field>) -> impl View {
                 .position_absolute()
                 .inset_top_px(0.0)
                 .inset_bottom_px(0.0)
-                .width_px(9.0)
+                .width_px(EDGE)
+                .hit_outset_x(shared::reach(EDGE, 0.0))
                 .cursor(CursorKind::ColResize)
                 .touch_action(TouchAction::NONE)
                 .capture_on_primary_down()

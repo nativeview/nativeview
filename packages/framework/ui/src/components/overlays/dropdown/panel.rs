@@ -5,8 +5,9 @@ use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{ContainerSize, use_trait};
-use nativeview_reactive::{Callback, CopyProp, LocalSignal, ReadSignal, create_effect, on_cleanup, untrack};
+use nativeview_reactive::{Callback, CopyProp, ReadSignal, create_effect, on_cleanup, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle, tw};
+use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, Interaction, OverlayLayer, OverscrollBehavior, ScrollAxes};
 use nativeview_view::{
     AnyView, AriaProps, ChildrenFn, EventCx, For, ModifierList, Node, OptProp, Prop, ScrollProps, Show,
@@ -15,7 +16,7 @@ use nativeview_view::{
 
 use super::sub::render_dropdown_sub_items;
 use crate::components::actions::{PressActivationKeys, Pressable};
-use crate::components::interactive::{InteractionProps, focus_with};
+use crate::components::interactive::InteractionProps;
 use crate::components::overlays::{
     anchored_position_data, apply_anchored_viewport_bounds, lookup_popover_anchor_rect,
     resolve_anchored_position,
@@ -44,6 +45,8 @@ pub fn dispatch_menu_key(
     }
     let is_rtl = untrack(|| use_is_rtl(None));
     if menu_level.handle_key(ev.key(), ev.repeat(), ev.shift(), is_rtl) {
+        // Space and the arrows would scroll the page.
+        cx.prevent_default();
         cx.stop_propagation();
     }
 }
@@ -66,8 +69,9 @@ pub struct MenuPanelConfig {
     pub on_open_change: Option<Callback<bool>>,
     /// Whether it stays in the tree while it is closed.
     pub keep_mounted: bool,
-    /// Whether it takes the focus when it opens. Without a trigger that has it, nobody would hand it the keys.
-    pub takes_focus: bool,
+    /// Counts how often it was opened, for a menu without a trigger that has the focus: nobody else would hand it the
+    /// keys. It takes the focus and begins with its first item each time, also if it is open and goes somewhere else.
+    pub opened: Option<CopyProp<u32>>,
     /// Where it opens, if that is no node.
     pub anchor_rect: CopyProp<Option<Rect>>,
     /// Where its trigger is.
@@ -105,7 +109,7 @@ pub fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
         on_select,
         on_open_change,
         keep_mounted,
-        takes_focus,
+        opened,
         anchor_rect,
         trigger_rect,
         overlay_size,
@@ -123,12 +127,11 @@ pub fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
     let content_ref = use_node_ref();
     let content_rect =
         use_node_rect_when(content_ref, move || open_copy.get() || motion.is_mounted());
-    // How often it opened. It can open again while it still fades out.
-    let opened = LocalSignal::new(0_u32);
-    if takes_focus {
+    if let Some(opened) = opened {
+        let level = menu_level.clone();
         create_effect(move || {
-            if open_copy.get() {
-                opened.with_mut(|times| *times = times.wrapping_add(1));
+            if opened.get() > 0 {
+                let _is_there = untrack(|| level.focus_first());
             }
         });
     }
@@ -459,22 +462,23 @@ pub fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                 .aria(AriaProps::new().role(AriaRole::Menu).active_descendant(move || {
                     let id = |item: &MenuItem| format!("{b_active}-item-{}", item.id);
                     let mut ids = items_copy.with(|items| items.iter().map(id).collect::<Vec<_>>()).into_iter();
-                    ids.find(|id| takes_focus && level_for_active.is_active_id(id))
+                    ids.find(|id| opened.is_some() && level_for_active.is_active_id(id))
                 }))
-                .with(takes_focus.then(|| focus_with(opened)))
                 .with(
                     InteractionProps::new()
                         .focusable(true)
                         .tab_index(-1i16)
+                        .focus_times(move || opened.map_or(0, |opened| opened.get()))
                         .roving_focus_group(true),
                 )
                 .class(move || panel_spec().0.merge(tw!("overflow-x-hidden overflow-y-hidden")))
                 .style(move || {
                     let (_, computed) = compute_pos();
-                    apply_anchored_viewport_bounds(
-                        TypedStyle::new().z_index(Layer::Popover.z()),
-                        computed,
-                    )
+                    // The item that the keys are at shows where the focus is.
+                    let style = TypedStyle::new()
+                        .z_index(Layer::Popover.z())
+                        .on_focus_visible_with(|style| style.outline(0.0, use_theme().border.focus));
+                    apply_anchored_viewport_bounds(style, computed)
                 })
                 .on_custom("close", move |_| {
                     let _ = latch.close_callback(on_open_change);

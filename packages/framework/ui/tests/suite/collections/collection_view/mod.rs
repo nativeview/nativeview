@@ -18,12 +18,13 @@ use nativeview_collection_view::prelude::*;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_layout::TaffyStoreLayout;
 use nativeview_query::{
-    EntityId, EntityRow, EntityStore, EntityValue, FieldMap, ManualClock, MutationQueue, Shared, SnapshotStamp,
+    CommitOutcome, EntityId, EntityRow, EntityStore, EntityValue, FieldMap, ManualClock, MutationQueue, Shared, SnapshotStamp,
 };
 use nativeview_reactive::LocalSignal;
 use nativeview_store::NodeId;
 use nativeview_svg_skia::SvgSkiaSystem;
 use nativeview_tables::TestIdExt;
+use nativeview_tables::tables::{FocusRequestToken, Interaction};
 use nativeview_text_input_skia::TextInputSkiaSystem;
 use nativeview_ui::prelude::*;
 use nativeview_view::{AnyView, IntoAnyView, ReactiveSurface};
@@ -251,6 +252,22 @@ impl Sheet {
         self.send(|batch, at| batch.push_press_with_detail(SurfaceId::ROOT, node, at, 10.0, 10.0, count));
     }
 
+    /// Changes whenever the table or the list asks for the focus.
+    fn asks(&self) -> FocusRequestToken {
+        self.surface.store().try_row::<Interaction>(self.node("deals-grid")).expect("the grid takes the focus").focus_request()
+    }
+
+    /// The server has the record that was added last, under this id.
+    fn confirm(&mut self, id: &str) {
+        self.store.with_cache_and_outbox(|cache, outbox| {
+            let last = outbox.mutations().last().expect("a new record").id;
+            let token = outbox.begin_dispatch(last, 2_000).expect("it goes to the server");
+            let outcome = CommitOutcome { server_id: Some(id.into()), server_row: None, stamp: None };
+            assert!(outbox.commit_mutation(cache, token, outcome));
+        });
+        self.frame();
+    }
+
     /// The page as HTML, to look for roles, texts and colours.
     fn html(&self) -> String {
         nativeview_backend_web::WebBackend::new().render_html(self.surface.store())
@@ -280,4 +297,18 @@ fn a_view_is_a_table_or_a_list() {
     sheet.resize("deals-root", 900.0, 700.0);
     assert!(sheet.has("deals-table"));
     assert_eq!(sheet.act(|table| table.spec().get().layout.kind), "");
+}
+
+/// Whoever has the focus keeps it when the window gets narrower.
+#[test]
+fn another_layout_does_not_take_the_focus() {
+    let mut sheet = Sheet::show("table", seeing(&["title"]));
+    sheet.act(|table| {
+        table.select(CellAt::default());
+        table.edit(None);
+    });
+    sheet.key("deals-cell-0-0-editor-input", "Escape");
+    assert_ne!(sheet.asks(), FocusRequestToken::None);
+    sheet.act(|table| table.spec().with_mut(|spec| spec.layout.kind = "list".to_owned()));
+    assert_eq!(sheet.asks(), FocusRequestToken::None);
 }

@@ -22,8 +22,8 @@ use nativeview_view::{
 };
 
 use crate::components::date_picker_calendar::{
-    CalendarCallbacks, CalendarLabels, DEFAULT_FALLBACK_DATE, dp_label_view, dp_pos, render_calendar_dialog,
-    resolve_dp,
+    CalendarCallbacks, CalendarLabels, DEFAULT_FALLBACK_DATE, dp_label_view, dp_pos,
+    render_calendar_dialog, resolve_dp,
 };
 pub use crate::components::date_picker_state::{
     CalendarCell, CalendarMonthGrid, DateConstraints, DatePickerAction, DatePickerState, DateRange,
@@ -217,7 +217,7 @@ pub fn DatePicker(
                     }
                 }
             }),
-            on_grid_key: Rc::new(move |cx| {
+            on_grid_key: Some(Rc::new(move |cx| {
                 let ev = cx.event();
                 let key = ev.key().to_owned();
                 let shift = ev.shift();
@@ -241,7 +241,7 @@ pub fn DatePicker(
                     }
                     _ => {}
                 }
-            }),
+            })),
             on_hover_date: None,
             on_leave_grid: None,
             on_close: Callback::new(move |()| {

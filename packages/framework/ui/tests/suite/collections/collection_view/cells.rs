@@ -7,7 +7,7 @@ mod texts;
 
 use nativeview_i18n::{LocaleId, TimeZoneId};
 use nativeview_reactive::untrack;
-use nativeview_tables::tables::{Accessibility, AriaRole, FocusRequestToken, Interaction};
+use nativeview_tables::tables::{Accessibility, AriaRole};
 use nativeview_test_support::text::{TextScope, subtree_text};
 use nativeview_text_input::{TextInput, TextInputEventBufExt};
 use nativeview_view::{Node, Text};
@@ -101,11 +101,6 @@ impl Sheet {
     /// Presses a node that has the pointer on it.
     fn press(&mut self, node: NodeId) {
         self.send(|batch, at| batch.push_press(SurfaceId::ROOT, node, at, 1.0, 1.0));
-    }
-
-    /// Changes whenever the table asks for the focus.
-    fn asks(&self) -> FocusRequestToken {
-        self.surface.store().try_row::<Interaction>(self.node("deals-grid")).expect("the grid takes the focus").focus_request()
     }
 
     /// The text in a field, and which part of it is selected.

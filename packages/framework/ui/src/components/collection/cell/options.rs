@@ -19,6 +19,7 @@ use nativeview_virtual_list::{
 use super::value::{check_mark, content, entry};
 use super::{CELL_PADDING, cancel, commit, cover, is_edited};
 use crate::components::collection::act::gives_up;
+use crate::components::collection::parts::line_height;
 use crate::components::collection::{CellContext, CollectionFrame, Phrase};
 use crate::components::inputs::text::{InputMode, NativeTextInput, TextSelection};
 use crate::components::interactive::InteractionProps;
@@ -221,7 +222,7 @@ impl Menu {
                 Some(
                     TypedStyle::new()
                         .width_pct(100.0)
-                        .min_height_px(theme.scaled_control_px(32.0))
+                        .min_height_px(line_height(ROW_HEIGHT))
                         .flex_shrink(0.0)
                         .padding_xy(theme.spacing.sm, 0.0)
                         .color(theme.text.primary)
@@ -263,7 +264,7 @@ impl Menu {
     }
 
     fn list(self, id: String) -> impl View {
-        let row_height = move || use_theme().scaled_control_px(ROW_HEIGHT);
+        let row_height = || line_height(ROW_HEIGHT);
         let height = {
             let menu = self.clone();
             move || row_height() * menu.len().min(ROWS) as f32

@@ -43,6 +43,8 @@ fn a_long_list_only_has_what_is_on_the_screen() {
     let nodes = |phone: &mut Phone, steps: std::ops::Range<u16>| {
         steps.for_each(|step| phone.scroll(f32::from(step) * 5_000.0));
         assert!(rows(phone) < 60, "{}", rows(phone));
+        // A line can wait for a later frame to get its content, if the machine is slow.
+        phone.settle();
         phone.surface.store().live_count()
     };
     let few = nodes(&mut phone, 1..20);

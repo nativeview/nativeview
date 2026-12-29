@@ -77,8 +77,8 @@ struct List {
     has_ring: LocalSignal<bool>,
     /// Whether people held Shift when they put a finger or the mouse on a line.
     has_shift: StoredValue<bool>,
-    /// The record that was pulled aside last.
-    pulled: LocalSignal<Option<(EntityId, SwipeReveal)>>,
+    /// The line that was pulled aside last.
+    pulled: LocalSignal<Option<SwipeReveal>>,
     /// A record is aside. Until it is back, all others do nothing else than to bring it there.
     is_aside: Memo<bool>,
     edges: Memo<Edges>,
@@ -103,7 +103,7 @@ impl List {
         let (stop, shown) = (LocalSignal::new(None), LocalSignal::new(0));
         let width = LocalSignal::new(0.0_f32);
         let others = lines::others(frame);
-        let pulled = LocalSignal::new(None::<(EntityId, SwipeReveal)>);
+        let pulled = LocalSignal::new(None::<SwipeReveal>);
         let taken = Taken::now(frame, others, end);
         Self {
             frame,
@@ -123,7 +123,7 @@ impl List {
             has_ring: LocalSignal::new(false),
             has_shift: StoredValue::new(false),
             pulled,
-            is_aside: Memo::new(move || pulled.with(|pulled| pulled.as_ref().is_some_and(|(_, swipe)| swipe.pulled() > 0.0))),
+            is_aside: Memo::new(move || pulled.get().is_some_and(|swipe| swipe.pulled() > 0.0)),
             edges,
             is_rtl: Memo::new(|| use_is_rtl(None)),
             width,
@@ -162,7 +162,10 @@ impl List {
                             .overflow_clip()
                     })
                     .child(self.lines())
-                    .child(Show::new(move || is_empty.get(), move || parts::nothing(frame, || 0.0))),
+                    .child(Show::new(move || is_empty.get(), move || {
+                        let add = move || self.name_new(|table| table.add_near(None));
+                        parts::nothing(frame, || 0.0, add)
+                    })),
             )
             .child(footer(frame))
             .child(
@@ -269,13 +272,34 @@ impl List {
     /// A place in the scroller. Its content is made again when another record comes to it.
     fn line(self, slot: RecycledSlot) -> impl View {
         let line = Memo::new(move || slot.index.get());
-        let item = Memo::new(move || if slot.active.get() { self.item(line.get()) } else { None });
+        let last = StoredValue::new(None);
+        let item = Memo::new(move || {
+            let now = if slot.active.get() { self.item(line.get()) } else { None };
+            last.with_mut(|last| {
+                if !self.is_renamed(last.as_ref(), now.as_ref()) {
+                    *last = now;
+                }
+                last.clone()
+            })
+        });
         KeyedRemount::new(move || item.get(), move |item: &Option<Item>| match item {
             Some(Item::Record(record)) => record::record(self, record.clone(), line).into_any_view(),
             Some(Item::Heading(_, path)) => heading::heading(self, path.clone(), Some(line)).into_any_view(),
             Some(Item::End) => record::end(self).into_any_view(),
             None => ().into_any_view(),
         })
+    }
+
+    /// Whether a line has the record it had, under the id that the server gave it, while people type its name. It stays
+    /// as it is until they are done: another field would lose their place, or the keyboard on the screen.
+    fn is_renamed(self, before: Option<&Item>, now: Option<&Item>) -> bool {
+        let (Some(Item::Record(before)), Some(Item::Record(now))) = (before, now) else {
+            return false;
+        };
+        let table = self.frame.table;
+        before != now
+            && table.collection().known_as(before) == *now
+            && table.editing().is_some_and(|editing| editing.record == *now)
     }
 
     /// What a line is called in tests, and for screen readers.
@@ -335,7 +359,7 @@ impl List {
 
     /// Closes the record that is pulled aside, and says whether there is one. A press anywhere else does only this.
     fn put_back(self) -> bool {
-        let pulled = self.pulled.with_untracked(|pulled| pulled.as_ref().map(|(_, swipe)| *swipe));
+        let pulled = self.pulled.peek();
         let is_open = pulled.is_some_and(SwipeReveal::is_open);
         if let Some(swipe) = pulled {
             swipe.set_open(false);

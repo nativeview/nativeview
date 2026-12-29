@@ -1,5 +1,7 @@
 //! Headings, totals, and records below others.
 
+use nativeview_tables::tables::Layout;
+
 use super::*;
 
 fn with_totals() -> ViewSpec {
@@ -38,6 +40,24 @@ fn a_first_column_can_add_up_too() {
     assert_eq!((sheet.text("deals-cell-0-0"), sheet.text("deals-total-0")), ("Lead380".into(), "150".into()));
     sheet.act(|table| table.set(&"a".into(), "amount", &EntityValue::Float(11.0)));
     assert_eq!((sheet.text("deals-cell-0-0"), sheet.text("deals-total-0")), ("Lead381".into(), "151".into()));
+
+    // A sum is right below its numbers, and away from the number of records, with a button between them or without.
+    let store =
+        |sheet: &Grid, id: &str| sheet.surface.store().try_row::<Layout>(sheet.node(id)).unwrap().justify_content();
+    let at_end = |sheet: &Grid| store(sheet, "deals-total-0") == store(sheet, "deals-cell-1-0");
+    let has_room = |sheet: &Grid| {
+        let (store, heading) = (sheet.surface.store(), sheet.node("deals-cell-0-0"));
+        let children = store.children(heading);
+        let grows = |node: &NodeId| store.try_row::<Layout>(*node).is_some_and(|row| row.flex_grow() == 1.0);
+        children.iter().position(grows).is_some_and(|at| at + 1 < children.len())
+    };
+    assert!(at_end(&sheet) && has_room(&sheet));
+    sheet.allow(|rules| rules.add = false);
+    assert!(at_end(&sheet) && has_room(&sheet));
+    // How many texts there are is not below a number.
+    let total = Total { field: Some("title".into()), aggregate: Aggregate::Filled };
+    let sheet = Grid::show(ViewSpec { totals: vec![total], ..by_stage() });
+    assert_eq!(store(&sheet, "deals-total-0"), store(&sheet, "deals-cell-1-0"));
 }
 
 /// Without a footer, the line with the totals says how many there are.
@@ -205,6 +225,17 @@ fn hints_follow_what_people_can_do() {
     assert_eq!(hints(&sheet), [true, true, true]);
     sheet.allow(|rules| *rules = Rules::read_only());
     assert_eq!(hints(&sheet), [false, true, false]);
+    // One field is enough.
+    let one = |on: EditOn| [("amount".to_owned(), on)].into();
+    sheet.allow(|rules| *rules = Rules { fields: one(EditOn::default()), ..Rules::read_only() });
+    assert_eq!(hints(&sheet), [true, true, true]);
+    sheet.allow(|rules| {
+        *rules = Rules { fields: one(EditOn { enter: false, ..EditOn::default() }), ..Rules::read_only() }
+    });
+    assert_eq!(hints(&sheet), [false, true, true]);
+    // Who can only delete can take that back.
+    sheet.allow(|rules| *rules = Rules { delete: true, ..Rules::read_only() });
+    assert_eq!(hints(&sheet), [false, true, true]);
     sheet.allow(|rules| *rules = Rules::default());
     assert_eq!(hints(&sheet), [true, true, true]);
 }

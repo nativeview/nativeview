@@ -12,7 +12,7 @@ use super::Sheet;
 use super::size::{MAX_WIDTH, MIN_WIDTH};
 use crate::components::collection::Phrase;
 use crate::parts::{
-    MenuItem, MenuPanelConfig, OverlayMotionConfig, build_menu_panel, use_close_latch_with, use_overlay_motion,
+    MenuItem, MenuPanelConfig, OverlayMotionConfig, build_menu_panel, use_close_latch, use_overlay_motion,
 };
 use crate::positioning::Rect;
 
@@ -27,6 +27,8 @@ const STEPS: [&str; 5] = ["left", "right", "wider", "narrower", "width"];
 pub(super) struct Opened {
     pub(super) field: String,
     pub(super) is_open: bool,
+    /// Counts how often people opened the menu of a column, so that it takes the focus also if another one was open.
+    times: u32,
 }
 
 impl Sheet {
@@ -37,7 +39,10 @@ impl Sheet {
         self.frame.table.leave();
         // With the keyboard, the column can be out of sight.
         self.grid.scroll_to_cell(0, column, ScrollAlign::Nearest, ScrollAlign::Nearest);
-        self.menu.set(Some(Opened { field: field.to_owned(), is_open: true }));
+        self.menu.with_mut(|menu| {
+            let times = menu.as_ref().map_or(0, |menu| menu.times) + 1;
+            *menu = Some(Opened { field: field.to_owned(), is_open: true, times });
+        });
     }
 
     /// Opens the menu of the column with the cursor, or of the first one.
@@ -93,15 +98,7 @@ pub(super) fn panel(sheet: Sheet) -> impl View {
         }
         rect.or_else(|| last.get())
     };
-    let level = nativeview_primitives::menu::MenuLevelHandle::new();
-    let latch = use_close_latch_with(open, {
-        let level = level.clone();
-        move |is_open| {
-            if is_open {
-                let _is_there = level.focus_first();
-            }
-        }
-    });
+    let opened = move || sheet.menu.with(|menu| menu.as_ref().map_or(0, |menu| menu.times));
     let header = OptTextProp::Derived(Box::new(move || {
         column.get().map(|column| Cow::Owned(frame.id(format_args!("head-{column}"))))
     }));
@@ -109,8 +106,8 @@ pub(super) fn panel(sheet: Sheet) -> impl View {
         open,
         motion: use_overlay_motion(open, || false, OverlayMotionConfig::STANDARD),
         items: Prop::Derived(Box::new(move || items.get())).into_copy(),
-        menu_level: level,
-        latch,
+        menu_level: nativeview_primitives::menu::MenuLevelHandle::new(),
+        latch: use_close_latch(open),
         on_select: Some(Callback::new(move |item: String| {
             // First, so that it does not change any more.
             let is_last = !STEPS.contains(&item.as_str());
@@ -128,7 +125,7 @@ pub(super) fn panel(sheet: Sheet) -> impl View {
             }
         })),
         keep_mounted: false,
-        takes_focus: true,
+        opened: Some(Prop::Derived(Box::new(opened)).into_copy()),
         anchor_rect: OptProp::Derived(Box::new(anchor)).into_copy(),
         trigger_rect: table_rect,
         overlay_size: OptProp::default().into_copy(),

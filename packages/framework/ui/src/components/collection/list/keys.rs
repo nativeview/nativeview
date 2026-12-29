@@ -61,8 +61,10 @@ impl List {
             Command::Clear if is_record && table.delete() => Outcome::Done,
             Command::Copy if is_record => table.copy_records().map_or(Outcome::Ignored, Outcome::Copied),
             Command::SelectAll => {
-                // The records are what people mean now, wherever they were.
-                self.stop.set(None);
+                // The records are what people mean now, wherever they were. If all groups are closed, there are none.
+                if table.read(|shown| shown.outline.records()) > Some(0) {
+                    self.stop.set(None);
+                }
                 table.run(command)
             }
             Command::Collapse | Command::Undo | Command::Redo => table.run(command),

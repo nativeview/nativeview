@@ -321,14 +321,14 @@ fn an_edit_that_people_scroll_away_is_kept_and_ends() {
     // The grid still has the cell, but it is behind the header, and its editor would hang above other records.
     sheet.scroll(0.0, 2.0 * ROW);
     assert_eq!(sheet.edited(), None);
-    assert_eq!(sheet.amount("a"), EntityValue::Float(10.0));
     sheet.scroll(0.0, 0.0);
+    assert_eq!(sheet.text("deals-cell-1-0"), "Kept");
     sheet.click("deals-cell-1-0", 2, NONE);
-    sheet.act(|table| table.type_text("Kept".to_owned()));
+    sheet.act(|table| table.type_text("Kept again".to_owned()));
     sheet.scroll(0.0, 3_000.0);
     assert_eq!(sheet.edited(), None);
     sheet.scroll(0.0, 0.0);
-    assert_eq!(sheet.text("deals-cell-1-0"), "Kept");
+    assert_eq!(sheet.text("deals-cell-1-0"), "Kept again");
 
     // An edit that begins out of sight comes into sight.
     sheet.click("deals-cell-1-0", 1, NONE);
@@ -336,6 +336,17 @@ fn an_edit_that_people_scroll_away_is_kept_and_ends() {
     sheet.key("deals-grid", "x");
     assert_eq!(sheet.edited(), Some(("b".into(), "title".into())));
     assert!(sheet.has("deals-cell-1-0-editor"));
+}
+
+/// Another window beside this one takes room, and nobody means to end an edit with that.
+#[test]
+fn an_edit_goes_on_in_a_narrower_window() {
+    let mut sheet = Grid::show(seeing(&["title", "stage", "owner", "amount", "closes"]));
+    sheet.click("deals-cell-1-3", 2, NONE);
+    sheet.act(|table| table.type_text("7".to_owned()));
+    sheet.resize("deals-body", 500.0, 600.0);
+    assert_eq!(sheet.edited(), Some(("b".into(), "amount".into())));
+    assert!(sheet.has("deals-cell-1-3-editor"));
 }
 
 /// Somebody else sorts the record elsewhere or deletes it while it is edited.
@@ -349,9 +360,17 @@ fn an_edit_follows_its_record() {
     sheet.act(|table| table.set(&"a".into(), "amount", &EntityValue::Float(45.0)));
     assert_eq!(sheet.edited(), Some(("a".into(), "title".into())));
     assert!(sheet.has("deals-cell-3-0-editor") && !sheet.has("deals-cell-0-0-editor"));
+    let asked = sheet.asks();
     sheet.act(|table| table.collection().delete(["a".into()]).unwrap());
     assert_eq!(sheet.edited(), None);
     assert!(!sheet.html().contains("-editor\""));
+    assert_ne!(sheet.asks(), asked, "the editor had the focus");
+    // The same if people may not change the field any more.
+    sheet.click("deals-cell-0-0", 2, NONE);
+    let asked = sheet.asks();
+    sheet.allow(|rules| rules.fields = [("title".to_owned(), EditOn::NEVER)].into());
+    assert_eq!(sheet.edited(), None);
+    assert_ne!(sheet.asks(), asked);
 }
 
 #[test]
@@ -417,6 +436,14 @@ fn an_empty_table_says_so() {
     assert!(sheet.text("deals-empty").starts_with("No records match the filter"));
     sheet.allow(|rules| rules.add = false);
     assert_eq!(sheet.text("deals-empty"), "No records match the filter");
+
+    // With groups, the record gets the first there is, or the one for those without a value.
+    let mut sheet = Grid::show(ViewSpec { groups: vec![Group::new("owner")], ..seeing(&["title"]) });
+    sheet.act(|table| table.collection().delete(["a", "b", "c", "d", "e"].map(Into::into)).unwrap());
+    let node = sheet.node("deals-add");
+    sheet.send(|batch, at| batch.push_press(SurfaceId::ROOT, node, at, 5.0, 5.0));
+    assert_eq!((sheet.count(), sheet.act(|table| table.problem())), (1, None));
+    assert!(sheet.edited().is_some());
 }
 
 #[test]

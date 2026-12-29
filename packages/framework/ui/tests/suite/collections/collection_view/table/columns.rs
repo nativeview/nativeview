@@ -1,6 +1,6 @@
 //! Sorting, moving, resizing and hiding columns.
 
-use nativeview_interop::traits::{HostToolkit, ReducedMotion};
+use nativeview_interop::traits::{HostToolkit, PointerKind, ReducedMotion};
 use nativeview_store::Length;
 use nativeview_tables::tables::Layout;
 
@@ -197,21 +197,16 @@ fn the_menu_does_what_the_pointer_does() {
 fn the_menu_has_the_keys() {
     let asks = |sheet: &Grid, id: &str| {
         let store = sheet.surface.store();
-        store.try_row::<nativeview_tables::tables::Interaction>(sheet.node(id)).expect(id).focus_request()
+        store.try_row::<Interaction>(sheet.node(id)).expect(id).focus_request()
     };
     let mut sheet = Grid::show(seeing(&["title", "stage", "amount"]));
     sheet.click("deals-cell-1-1", 1, NONE);
     let table_before = asks(&sheet, "deals-grid");
     sheet.key("deals-grid", "Alt+ArrowDown");
     assert_ne!(asks(&sheet, "deals-menu"), Default::default(), "it takes the focus");
-    let active = |sheet: &Grid| {
-        let tag = sheet.tag("deals-menu");
-        let id = tag.split_once("aria-activedescendant=\"deals-menu-item-").expect(&tag).1;
-        id.split_once('"').expect(&tag).0.to_owned()
-    };
-    assert_eq!(active(&sheet), "sort-up");
+    assert_eq!(active(&sheet).as_deref(), Some("sort-up"));
     sheet.key("deals-menu", "ArrowDown");
-    assert_eq!(active(&sheet), "sort-down");
+    assert_eq!(active(&sheet).as_deref(), Some("sort-down"));
     // A host can still send some to the table.
     for key in ["ArrowDown", "Enter", "x", "Delete", "Meta+a", "Meta+Enter", "Meta+Backspace"] {
         sheet.key("deals-grid", key);
@@ -254,6 +249,72 @@ fn a_column_is_not_wider_than_it_can_be() {
     menu(&mut sheet, "wider");
     assert_eq!(spec(&mut sheet).layout.width("stage"), Some(1_200.0));
     assert!(is_off(&sheet, "wider") && !is_off(&sheet, "narrower"));
+}
+
+/// The item that the keys are at in the menu.
+fn active(sheet: &Grid) -> Option<String> {
+    let tag = sheet.tag("deals-menu");
+    let (_, id) = tag.split_once("aria-activedescendant=\"deals-menu-item-")?;
+    Some(id.split_once('"')?.0.to_owned())
+}
+
+/// People press Enter until it goes no further. One time too many is nothing else.
+#[test]
+fn a_step_at_its_limit_does_not_become_another_item() {
+    let mut sheet = Grid::show(seeing(&["title", "stage", "amount"]));
+    sheet.click("deals-cell-0-1", 1, NONE);
+    sheet.act(|table| table.resize("stage", Some(1_160.0)));
+    sheet.key("deals-grid", "Alt+ArrowDown");
+    while active(&sheet).as_deref() != Some("wider") {
+        sheet.key("deals-menu", "ArrowDown");
+    }
+    for width in [1_184.0, 1_200.0, 1_200.0, 1_200.0] {
+        sheet.key("deals-menu", "Enter");
+        sheet.wait(30);
+        assert_eq!(spec(&mut sheet).layout.width("stage"), Some(width));
+        assert!(sheet.has("deals-menu-item-hide") && sorts(&mut sheet).is_empty());
+    }
+    assert_eq!(active(&sheet), None);
+    // The arrows go on from there.
+    sheet.key("deals-menu", "ArrowDown");
+    assert_eq!(active(&sheet).as_deref(), Some("narrower"));
+    sheet.key("deals-menu", "Enter");
+    assert_eq!(spec(&mut sheet).layout.width("stage"), Some(1_176.0));
+}
+
+/// The menu of another column starts again, with the focus.
+#[test]
+fn an_open_menu_goes_to_another_column() {
+    let asks = |sheet: &Grid| sheet.surface.store().try_row::<Interaction>(sheet.node("deals-menu")).unwrap().focus_request();
+    let mut sheet = Grid::show(seeing(&["title", "stage", "amount"]));
+    sheet.click("deals-cell-0-1", 1, NONE);
+    sheet.key("deals-grid", "Alt+ArrowDown");
+    sheet.key("deals-menu", "ArrowDown");
+    assert_eq!(active(&sheet).as_deref(), Some("sort-down"));
+    let (asked, head) = (asks(&sheet), sheet.node("deals-head-2"));
+    sheet.send(|batch, at| batch.push_context_menu(SurfaceId::ROOT, head, at, 400.0, 10.0));
+    assert_ne!(asks(&sheet), asked);
+    assert_eq!(active(&sheet).as_deref(), Some("sort-up"));
+    sheet.key("deals-menu", "Enter");
+    assert_eq!(sorts(&mut sheet), [("amount".into(), Order::Ascending)]);
+}
+
+/// A finger needs more room than a mouse, and takes it from nothing else.
+#[test]
+fn small_things_are_large_enough_for_a_finger() {
+    let reaches = |kind: PointerKind| {
+        let mut sheet = Grid::new(ViewSpec { nest: Some("parent".into()), ..seeing(&["title", "done"]) }, move |table| {
+            let touch = TraitOverrides::new().with::<PointerKind>(kind);
+            TraitScope::new(touch, CollectionView::builder().table(table).test_id("deals").build()).into_any_view()
+        });
+        sheet.act(|table| table.set(&"b".into(), "parent", &EntityValue::Ref("a".into())));
+        sheet.click("deals-cell-0-1", 1, NONE);
+        ["deals-open-0", "deals-knob", "deals-edge-1"].map(|id| {
+            sheet.surface.store().try_row::<Interaction>(sheet.node(id)).map_or(0, |row| row.hit_outset_left())
+        })
+    };
+    assert_eq!(reaches(PointerKind::Fine), [6, 8, 0]);
+    assert_eq!(reaches(PointerKind::Coarse), [11, 18, 18]);
 }
 
 /// Only a column that is sorted can be sorted no more. This would move everything below it in a menu that fades out.

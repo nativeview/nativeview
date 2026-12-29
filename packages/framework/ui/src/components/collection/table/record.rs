@@ -339,7 +339,7 @@ fn knob(sheet: Sheet, behind: impl Fn() -> f32 + 'static) -> impl View {
                 .inset_bottom_px(-1.0)
                 .width_px(8.0)
                 .min_height_px(8.0)
-                .hit_outset(8.0)
+                .hit_outset(shared::reach(8.0, 8.0))
                 .bg(theme.border.focus)
                 .border_top_width(1.5)
                 .border_start_width(1.5)

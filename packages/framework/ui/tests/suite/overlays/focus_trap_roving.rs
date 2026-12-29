@@ -142,6 +142,21 @@ fn roving_focus_horizontal_vertical_disabled_and_non_looping() {
     assert_eq!(v.handle_key("ArrowDown"), Some(2));
     assert_eq!(v.handle_key("ArrowDown"), Some(2));
 
+    // What is disabled while it is active keeps its place: nothing is active, and the keys go on from there.
+    let three = |off: &str| ["m0", "m1", "m2"].map(|id| FocusableEntry::disabled(id, id == off)).to_vec();
+    v.set_items(three(""));
+    v.set_active_id("m1");
+    v.set_items(three("m1"));
+    assert_eq!((v.active_id(), v.active_index()), (None, Some(1)));
+    assert_eq!([0, 1, 2].map(|at| v.tab_index_for(at)), [0, -1, -1], "Tab still finds one");
+    v.set_items(three(""));
+    assert_eq!(v.active_id(), Some("m1"), "it is back");
+    v.set_items(three("m1"));
+    assert_eq!(v.handle_key("ArrowDown"), Some(2));
+    v.set_active_id("m1");
+    v.set_items(three("m1"));
+    assert_eq!(v.handle_key("ArrowUp"), Some(0));
+
     // All-disabled roving focus returns None gracefully.
     let mut all_dis = RovingFocus::with_items(
         Orientation::Vertical,

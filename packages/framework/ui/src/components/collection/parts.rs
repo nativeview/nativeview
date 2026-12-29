@@ -24,6 +24,20 @@ const INDENT: f32 = 20.0;
 pub(super) const PLUS: &str = "M8 3.6v8.8M3.6 8h8.8";
 pub(super) const DOWN: &str = "M4.5 6.2L8 9.8l3.5-3.6";
 
+/// How large something has to be for a finger.
+const FINGER: f32 = 44.0;
+
+/// How far around something small a press still means it: this far for a mouse, and as far as a finger needs.
+pub(super) fn reach(size: f32, of_mouse: f32) -> f32 {
+    if use_style_env().coarse_pointer { ((FINGER - size) / 2.0).max(of_mouse) } else { of_mouse }
+}
+
+/// The height of a line that people press, with the scale of the text.
+pub(super) fn line_height(height: f32) -> f32 {
+    let height = use_theme().scaled_control_px(height);
+    if use_style_env().coarse_pointer { height.max(FINGER) } else { height }
+}
+
 /// A surface with a little of the colour of the text in it, out of 255.
 pub(super) fn shaded(theme: &Theme, alpha: u8) -> ColorRgba {
     composite(theme.text.primary.with_alpha(alpha), theme.surface.base)
@@ -81,7 +95,7 @@ pub(super) fn button(
                 .width_px(size)
                 .min_height_px(size)
                 .flex_shrink(0.0)
-                .hit_outset(6.0)
+                .hit_outset(reach(size, 6.0))
                 .radius(theme.radius.sm)
                 .color(theme.text.secondary)
                 .cursor(CursorKind::Pointer)
@@ -146,8 +160,12 @@ pub(super) fn quiet() -> TypedStyle {
     TypedStyle::new().color(use_theme().text.secondary).font_weight(400).min_width_px(0.0).max_lines(1)
 }
 
-/// What a collection without records says, and how to change that. `top` is what stands above it.
-pub(super) fn nothing(frame: CollectionFrame, top: impl Fn() -> f32 + 'static) -> impl View {
+/// What a collection without records says, and how to change that. `top` is what stands above it, and `add` adds one.
+pub(super) fn nothing(
+    frame: CollectionFrame,
+    top: impl Fn() -> f32 + 'static,
+    add: impl Fn() + Copy + 'static,
+) -> impl View {
     let table = frame.table;
     let error = Memo::new(move || table.view().error());
     let is_filtered = Memo::new(move || table.spec().with(|spec| spec.filter.is_some()));
@@ -195,7 +213,7 @@ pub(super) fn nothing(frame: CollectionFrame, top: impl Fn() -> f32 + 'static) -
                                     .flex_row()
                                     .align_items(FlexAlign::Center)
                                     .gap(6.0)
-                                    .min_height_px(theme.scaled_control_px(32.0))
+                                    .min_height_px(line_height(32.0))
                                     .padding_xy(12.0, 0.0)
                                     .radius(theme.radius.md)
                                     .border(1.0, theme.border.default)
@@ -205,7 +223,7 @@ pub(super) fn nothing(frame: CollectionFrame, top: impl Fn() -> f32 + 'static) -
                             })
                             .on_press(move |cx| {
                                 cx.stop_propagation();
-                                table.add_record(&[]);
+                                add();
                             })
                             .child(line_icon(PLUS, 14.0))
                             .child(Text(move || frame.say(Phrase::NewRecord)))

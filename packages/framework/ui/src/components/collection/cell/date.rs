@@ -1,24 +1,19 @@
 //! The editor of dates and times: a field to type in, with a calendar below it.
 
-use std::rc::Rc;
-
-use nativeview_abi::InteractionEvent;
 use nativeview_collection_view::prelude::FieldType;
 use nativeview_i18n::{CalendarDate, NameWidth};
 use nativeview_query::EntityValue;
-use nativeview_reactive::{Callback, CopyProp, LocalSignal, Memo, StoredValue, create_effect, untrack};
+use nativeview_reactive::{Callback, CopyProp, LocalSignal, Memo, create_effect, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_view::{IntoTextProp, ModifierList, Node, Show, View};
+use nativeview_view::{IntoTextProp, Node, Show, View};
 
 use super::text::date;
-use super::{cancel, cover, input, is_edited};
-use crate::components::collection::act::gives_up;
+use super::{cover, input, is_edited};
 use crate::components::collection::{CellContext, CollectionFrame, Phrase};
 use crate::components::date_picker_calendar::{
     CalendarCallbacks, CalendarLabels, DEFAULT_FALLBACK_DATE, dp_pos, render_calendar_dialog,
 };
 use crate::components::date_picker_state::{DatePickerAction, DatePickerState};
-use crate::components::interactive::{InteractionProps, focus_with};
 
 /// The day that is meant by the text in the editor.
 fn meant(cell: &CellContext, text: &str) -> Option<CalendarDate> {
@@ -81,11 +76,6 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
         }
     });
 
-    // Pressing something in the calendar takes the focus out of the field. The edit goes on, and the focus comes back.
-    let in_calendar = StoredValue::new(false);
-    let has_focus = StoredValue::new(false);
-    let back_to_field = LocalSignal::new(0_u32);
-    let refocus = move || back_to_field.with_mut(|times| *times = times.wrapping_add(1));
     let leave = {
         let cell = cell.clone();
         move || cell.table.leave_cell(&cell.record, &cell.field.id)
@@ -100,8 +90,6 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
             if cell.field.kind == FieldType::Date {
                 table.leave();
                 frame.edited(&cell.record);
-            } else {
-                refocus();
             }
         }
     };
@@ -119,54 +107,19 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
             true
         }
     };
-    let on_blur = {
-        let leave = leave.clone();
-        move || {
-            has_focus.set(false);
-            if !in_calendar.get() {
-                leave();
-            }
-        }
-    };
-    let on_focus = move || {
-        has_focus.set(true);
-        in_calendar.set(false);
-    };
-    let mut with = ModifierList::new();
-    with.push(focus_with(back_to_field));
-    let field = input::field(frame, cell.clone(), &id, key, on_blur, on_focus, with);
+    let field = input::field(frame, cell.clone(), &id, key, leave);
 
     let callbacks = CalendarCallbacks {
-        on_prev: Callback::new(move |()| {
-            calendar.with_mut(DatePickerState::prev_month);
-            refocus();
-        }),
-        on_next: Callback::new(move |()| {
-            calendar.with_mut(DatePickerState::next_month);
-            refocus();
-        }),
-        on_select: Callback::new(choose.clone()),
-        on_grid_key: Rc::new({
-            move |cx| {
-                let event = cx.event();
-                let action = calendar.with_mut(|state| state.handle_grid_key(event.key(), event.shift()));
-                if action != DatePickerAction::None {
-                    cx.prevent_default();
-                    cx.stop_propagation();
-                }
-                if let DatePickerAction::Selected(day) = action {
-                    choose(day);
-                }
-            }
-        }),
+        on_prev: Callback::new(move |()| calendar.with_mut(DatePickerState::prev_month)),
+        on_next: Callback::new(move |()| calendar.with_mut(DatePickerState::next_month)),
+        on_select: Callback::new(choose),
+        // The focus stays in the field, and so do the keys.
+        on_grid_key: None,
         on_hover_date: None,
         on_leave_grid: None,
-        // People pressed somewhere else, or only want the calendar out of the way.
+        // The edit goes on as long as the field has the focus.
         on_close: Callback::new(move |()| {
             calendar.with_mut(DatePickerState::close);
-            if !has_focus.get() {
-                leave();
-            }
         }),
     };
     let grid = Memo::new(move || calendar.with(DatePickerState::grid));
@@ -181,30 +134,18 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
                 CopyProp::from_static(None),
             )
         };
-        let cell = cell.clone();
-        Node::new()
-            // The keys go on in the field, whatever people press in the calendar.
-            .with(InteractionProps::new().keep_focus_on_press(true))
-            .on_pointer(InteractionEvent::PointerDown, move |_| in_calendar.set(true))
-            .on_key(InteractionEvent::KeyDown, move |cx| {
-                if gives_up(cx.event().key()) {
-                    cx.prevent_default();
-                    cx.stop_propagation();
-                    cancel(frame, &cell);
-                }
-            })
-            .child(render_calendar_dialog(
-                calendar_id.clone(),
-                grid,
-                CopyProp::from_static(NameWidth::Abbreviated),
-                position,
-                CopyProp::from_static(false),
-                CalendarLabels {
-                    previous: (move || frame.say(Phrase::PreviousMonth)).into_text_prop(),
-                    next: (move || frame.say(Phrase::NextMonth)).into_text_prop(),
-                },
-                callbacks.clone(),
-            ))
+        render_calendar_dialog(
+            calendar_id.clone(),
+            grid,
+            CopyProp::from_static(NameWidth::Abbreviated),
+            position,
+            CopyProp::from_static(false),
+            CalendarLabels {
+                previous: (move || frame.say(Phrase::PreviousMonth)).into_text_prop(),
+                next: (move || frame.say(Phrase::NextMonth)).into_text_prop(),
+            },
+            callbacks.clone(),
+        )
     });
     cover(table, id)
         .child(

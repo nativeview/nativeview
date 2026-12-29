@@ -6,7 +6,7 @@ use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_collection_view::prelude::{Field, FieldType};
 use nativeview_primitives::use_swipe_reveal;
 use nativeview_query::{EntityId, EntityValue};
-use nativeview_reactive::{Memo, untrack};
+use nativeview_reactive::{Memo, on_cleanup, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
@@ -54,19 +54,22 @@ pub(super) fn record(list: List, record: EntityId, line: Memo<usize>) -> impl Vi
             }
         }
     };
-    let pulls = {
-        let record = record.clone();
-        move || {
-            let other = list.pulled.with_mut(|pulled| pulled.replace((record.clone(), swipe)));
-            if let Some((_, other)) = other.filter(|(other, _)| *other != record) {
-                other.set_open(false);
-            }
+    let pulls = move || {
+        let other = list.pulled.with_mut(|pulled| pulled.replace(swipe));
+        if let Some(other) = other.filter(|other| *other != swipe) {
+            other.set_open(false);
         }
     };
+    // It can go while it is aside, as when people delete it. Then no other line has to wait for it.
+    on_cleanup(move || {
+        if list.pulled.try_with_untracked(|pulled| *pulled == Some(swipe)) == Ok(true) {
+            let _is_there = list.pulled.try_set(None);
+        }
+    });
     let front = Node::new()
         .test_id(move || frame.id(format_args!("line-{}-front", line.get())))
         .with(swipe.movement(move || list.is_rtl.get()))
-        .when(move || can_delete.get(), move || swipe.gesture(move || list.is_rtl.get(), pulls.clone()))
+        .when(move || can_delete.get(), move || swipe.gesture(move || list.is_rtl.get(), pulls))
         .style(move || {
             let theme = use_theme();
             let (edges, found) = (list.edges.get(), found.get());

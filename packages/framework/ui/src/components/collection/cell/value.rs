@@ -13,6 +13,7 @@ use nativeview_view::{AnyView, AriaProps, IntoAnyView, KeyedRemount, Node, Show,
 use super::color::{color, tint, wash};
 use super::several::several;
 use super::text::{group_name, group_text, name, text};
+use crate::components::collection::parts::reach;
 use crate::components::collection::{CellContext, CollectionFrame, Phrase};
 use crate::components::primitives::avatar::Avatar;
 use crate::components::primitives::icon::{Icon, IconSource};
@@ -193,7 +194,7 @@ fn checkbox(frame: CollectionFrame, cell: CellContext) -> impl View {
                 .width_px(size)
                 .min_height_px(size)
                 .flex_shrink(0.0)
-                .hit_outset(8.0)
+                .hit_outset(reach(size, 8.0))
                 .radius(theme.radius.sm.min(4.0))
                 .bg(colors.bg)
                 .border(colors.border_width, colors.border)

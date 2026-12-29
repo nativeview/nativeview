@@ -134,7 +134,11 @@ pub(super) fn heading(list: List, path: Path, line: Option<Memo<usize>>) -> impl
         .child(Text(move || facts.with(|facts| count_in(frame, facts.len))).style(|| quiet().flex_shrink(0.0)))
         .child(Show::new(move || can_add.get(), move || {
             let into = into.clone();
-            let add = move || list.add(&into);
+            let add = move || {
+                if !list.put_back() {
+                    list.add(&into);
+                }
+            };
             let icon = parts::line_icon(parts::PLUS, 16.0);
             roomy(11.0, add.clone(), parts::button(add_id, add_label, icon, add))
         }))

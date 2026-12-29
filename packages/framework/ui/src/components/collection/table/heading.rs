@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use nativeview_abi::FlexJustify;
 use nativeview_collection_view::prelude::{Aggregate, Field, GroupBy, GroupRef, Line};
 use nativeview_query::EntityValue;
 use nativeview_reactive::{Memo, untrack};
@@ -135,6 +134,8 @@ fn name(sheet: Sheet, line: Memo<Option<usize>>, is_open: Memo<Option<bool>>, de
             let theme = use_theme();
             TypedStyle::new().color(theme.text.secondary).font_weight(450).tabular_nums().flex_shrink(0.0)
         }),
+        // The button and a total are at the end.
+        Node::new().style(|| TypedStyle::new().flex_grow(1.0)),
         Show::new(
             move || can_add.get(),
             move || {
@@ -149,9 +150,7 @@ fn name(sheet: Sheet, line: Memo<Option<usize>>, is_open: Memo<Option<bool>>, de
                     shared.with(|shared| shared.as_ref().map(name)).unwrap_or_default()
                 };
                 let label = move || frame.say(Phrase::AddTo(&name()));
-                Node::new()
-                    .style(|| TypedStyle::new().flex_row().flex_grow(1.0).justify_content(FlexJustify::FlexEnd))
-                    .child(shared::button(id, label, shared::line_icon(shared::PLUS, 14.0), add))
+                shared::button(id, label, shared::line_icon(shared::PLUS, 14.0), add)
             },
         ),
     )

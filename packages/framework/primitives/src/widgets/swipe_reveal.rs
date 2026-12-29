@@ -116,7 +116,7 @@ impl SwipeRevealState {
 ///
 /// Attach [`gesture`](Self::gesture) to the row and [`movement`](Self::movement) to what moves. The row follows the
 /// finger, keeps its speed when it is let go, and can be taken again on the way. Scrolling up and down goes on as usual.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct SwipeReveal {
     state: StoredValue<SwipeRevealState>,
     pulled: LocalSignal<f32>,
@@ -149,10 +149,10 @@ pub fn use_swipe_reveal<M>(width: impl IntoProp<f32, M>) -> SwipeReveal {
 }
 
 impl SwipeReveal {
-    /// How far the row is pulled aside. The caller runs again when it moves.
+    /// How far the row is pulled aside, or 0 if it is gone. The caller runs again when it moves.
     #[must_use]
     pub fn pulled(self) -> f32 {
-        self.pulled.get()
+        self.pulled.try_with(|pulled| *pulled).unwrap_or(0.0)
     }
 
     /// Whether what is behind the row is shown, or will be once the row has come to rest.

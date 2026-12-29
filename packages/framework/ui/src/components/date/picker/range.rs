@@ -148,7 +148,7 @@ pub fn DateRangePicker(
                 }
             }
         }),
-        on_grid_key: Rc::new(move |cx| {
+        on_grid_key: Some(Rc::new(move |cx| {
             let ev = cx.event();
             let key = ev.key().to_owned();
             let shift = ev.shift();
@@ -172,7 +172,7 @@ pub fn DateRangePicker(
                 }
                 _ => {}
             }
-        }),
+        })),
         on_hover_date: Some(Callback::new(move |d: CalendarDate| {
             let should_update =
                 state.with_untracked(|s| s.anchor().is_some() && s.hovered() != Some(d));

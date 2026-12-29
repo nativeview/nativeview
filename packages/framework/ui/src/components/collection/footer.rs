@@ -1,7 +1,7 @@
 //! The line below a collection: [`footer`].
 
 use nativeview_abi::FlexAlign;
-use nativeview_collection_view::prelude::{Aggregate, CellTotals, Field, FieldType, Selection};
+use nativeview_collection_view::prelude::{Aggregate, CellTotals, EditOn, Field, FieldType, Selection};
 use nativeview_i18n::{format_decimal, format_integer};
 use nativeview_query::EntityValue;
 use nativeview_primitives::craft::truncate::{LRI, PDI};
@@ -170,7 +170,10 @@ fn quiet_text() -> TypedStyle {
 /// The keys that do most of the work.
 fn hints(frame: CollectionFrame) -> impl View {
     let primary = if use_is_apple_platform() { "⌘" } else { "Ctrl " };
-    let can = Memo::new(move || frame.table.rules(|rules| (rules.edit.enter, rules.edit.is_possible())));
+    let can = Memo::new(move || {
+        let has_records = frame.table.rules(|rules| rules.add || rules.delete);
+        (frame.can_edit(|on| on.enter), has_records || frame.can_edit(EditOn::is_possible))
+    });
     let says = move |phrase: Phrase<'static>| move || frame.say(phrase);
     let all = KeyedRemount::new(move || can.get(), move |(enter, change): &(bool, bool)| {
         (

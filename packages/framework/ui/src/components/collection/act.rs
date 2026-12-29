@@ -10,7 +10,7 @@ use nativeview_reactive::{Memo, untrack};
 use nativeview_tables::tables::Interaction;
 use nativeview_view::{EventCx, Modifier, TypedEventModifier};
 
-use super::CollectionFrame;
+use super::{CollectionFrame, cell};
 use crate::components::control_chrome::use_is_rtl;
 use crate::shortcuts::use_is_apple_platform;
 
@@ -25,7 +25,8 @@ pub(crate) fn gives_up(key: &str) -> bool {
 /// Does what the keys mean while the node has the focus, and takes what is pasted there.
 ///
 /// Keys without a meaning go on to whoever is around the collection, as Tab at the end of it. An open editor has its
-/// own keys, and so has what makes the collection `is_busy`, as a menu or a drag.
+/// own keys, and so has what makes the collection `is_busy`, as a menu or a drag. If an editor has no focus, Escape and
+/// Tab still end the edit.
 pub(crate) fn keys(frame: CollectionFrame, is_busy: impl Fn() -> bool + Copy + 'static) -> impl Modifier {
     let paste = TypedEventModifier::<Interaction> {
         event: InteractionEvent::Paste,
@@ -58,7 +59,16 @@ pub(crate) fn commands(
         event: InteractionEvent::KeyDown,
         listener: Rc::new(move |cx| {
             let ev = cx.event();
-            if ev.is_composing() || is_busy() || is_for_an_editor(frame, cx) {
+            if ev.is_composing() || is_busy() || ev.in_text_input() {
+                return;
+            }
+            if let Some(edit) = untrack(|| frame.table.editing()) {
+                // An editor keeps its keys. This one of an app did not take the focus, and people still have to get out.
+                let cell = frame.field(&edit.field).map(|field| frame.context(&edit.record, &field));
+                if cell.is_some_and(|cell| cell::ends(frame, &cell, ev)) {
+                    cx.prevent_default();
+                    cx.stop_propagation();
+                }
                 return;
             }
             let (primary, other) = if untrack(|| is_apple.get()) {

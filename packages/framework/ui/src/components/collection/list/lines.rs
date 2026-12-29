@@ -172,9 +172,9 @@ impl List {
             });
         });
         create_effect(move || {
-            let lines = scroller.visible_range().get();
-            let is_away = |(line, _): (usize, String)| !lines.is_empty() && !lines.contains(&line);
-            if untrack(|| edited.get()).is_some_and(is_away) {
+            let (offset, room) = (scroller.scroll_offset().get(), f64::from(scroller.viewport_main().get()));
+            let is_away = |(line, _): (usize, String)| !self.is_seen(line, offset, room);
+            if room > 0.0 && untrack(|| edited.get().is_some_and(is_away)) {
                 untrack(|| table.leave());
                 frame.focus();
             }
@@ -191,6 +191,28 @@ impl List {
                 frame.page.set(page.max(1.0) as usize);
             }
         });
+    }
+
+    /// Whether people see the title in a line. The scroller also has lines just outside of what they see, and headings
+    /// stay above the lines of their group.
+    fn is_seen(self, line: usize, offset: f64, room: f64) -> bool {
+        let Some(place) = self.scroller.item_frame(line) else {
+            return false;
+        };
+        let pinned = self.headings.with_untracked(|headings| {
+            let above = headings.partition_point(|heading| heading.line < line);
+            let mut inner = usize::from(PINNED);
+            // From the closest one on, each one that is further out than the last.
+            let around = headings[..above].iter().rev().filter(|heading| {
+                let is_around = heading.depth < inner;
+                inner = inner.min(heading.depth);
+                is_around
+            });
+            around.map(|heading| f64::from(self.scroller.item_size(heading.line))).sum::<f64>()
+        });
+        let (start, height) = (place.main_offset_px16.to_f64(), f64::from(place.main_size_px16.to_f32()));
+        let middle = start + height.min(room - pinned) / 2.0;
+        middle > offset + pinned && middle < offset + room
     }
 
     /// Gives the scroller the lines that the table shows now. Those on the screen stay where they are.

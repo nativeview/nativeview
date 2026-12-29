@@ -9,6 +9,7 @@ use nativeview_virtual_list::RecycledCell;
 use super::boxes::cell_box;
 use super::{Sheet, counted, heading};
 use crate::components::collection::Phrase;
+use crate::components::collection::cell::is_end_aligned;
 use crate::components::collection::parts as shared;
 use crate::theme::{Theme, use_theme};
 
@@ -51,6 +52,11 @@ pub(super) fn totals(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl V
     };
     let count = Memo::new(move || table.view().read(|view| view.root().len()).unwrap_or(0));
     let id = move || slot.in_use().map(|cell| frame.id(format_args!("total-{}", cell.col)));
+    let has_own = Memo::new(move || !text().is_empty());
+    // A total stands below the numbers it is made of.
+    let is_at_end = Memo::new(move || {
+        !is_first || (has_own.get() && sheet.column(0).is_some_and(|field| is_end_aligned(frame, &field)))
+    });
     Node::new()
         .debug_id(id)
         .test_id(id)
@@ -58,7 +64,7 @@ pub(super) fn totals(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl V
         .with(counted(slot))
         .style(move || {
             let theme = use_theme();
-            cell_box(sheet, &theme, is_first, !is_first).font_weight(550)
+            cell_box(sheet, &theme, is_first, is_at_end.get()).font_weight(550)
         })
         .child(is_first.then(|| {
             // The footer says how many records there are. Without one, this is the place for it. What the column itself
@@ -70,7 +76,6 @@ pub(super) fn totals(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl V
                     (frame.say(Phrase::Totals), String::new())
                 }
             };
-            let has_own = Memo::new(move || !text().is_empty());
             Show::new(move || !has_own.get(), move || {
                 let style = |theme: &Theme| TypedStyle::new().font_size(theme.typography.ui.size).min_width_px(0.0);
                 shared::fact(None, says, style)

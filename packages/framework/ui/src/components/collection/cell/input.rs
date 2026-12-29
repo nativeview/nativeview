@@ -7,7 +7,7 @@ use nativeview_primitives::is_ime_composition_event;
 use nativeview_reactive::{Memo, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, OverlayLayer, TextAlign};
-use nativeview_view::{AriaProps, EventListener, ModifierList, Node, Show, Text, View};
+use nativeview_view::{AriaProps, EventListener, Node, Show, Text, View};
 
 use super::{CELL_PADDING, cancel, commit, cover, is_end_aligned};
 use crate::components::collection::act::gives_up;
@@ -24,19 +24,17 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
         move || cell.table.leave_cell(&cell.record, &cell.field.id)
     };
     let id = format!("{anchor}-editor");
-    cover(cell.table, id.clone()).child(field(frame, cell, &id, |_| false, leave, || {}, ModifierList::new()))
+    cover(cell.table, id.clone()).child(field(frame, cell, &id, |_| false, leave))
 }
 
 /// A field with the text of the editor. `key` handles keys that mean more here than in a text, and says whether it did.
-pub(super) fn field<Key: Fn(&str) -> bool + 'static, Blur: Fn() + 'static, Focus: Fn() + 'static>(
+pub(super) fn field<Key: Fn(&str) -> bool + 'static, Blur: Fn() + 'static>(
     frame: CollectionFrame,
     cell: CellContext,
     anchor: &str,
     key: Key,
     on_blur: Blur,
-    on_focus: Focus,
-    with: ModifierList,
-) -> impl View + use<Key, Blur, Focus> {
+) -> impl View + use<Key, Blur> {
     let table = cell.table;
     let edit = Memo::new(move || table.editing().map(|edit| (edit.text, edit.is_refused)).unwrap_or_default());
     let is_refused = Memo::new(move || edit.with(|(_, is_refused)| *is_refused));
@@ -88,9 +86,7 @@ pub(super) fn field<Key: Fn(&str) -> bool + 'static, Blur: Fn() + 'static, Focus
         // On a keyboard on the screen, only this tells that people are done.
         .on_submit(move |_: String| commit(frame, &submitted, true, false))
         .on_blur(move |()| on_blur())
-        .on_focus(move |()| on_focus())
         .on_key_down(keys)
-        .with(with)
         .nv_style(move || {
             let theme = use_theme();
             Some(

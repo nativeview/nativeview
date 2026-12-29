@@ -1,5 +1,9 @@
 //! Editing dates and times.
 
+use nativeview_engine::press_focus_target;
+use nativeview_engine::semantics::StaticSemanticOracle;
+use nativeview_tables::tables::Interaction;
+
 use super::*;
 
 const DAY: &str = "deals-cell-0-0-editor-input";
@@ -94,18 +98,9 @@ fn without_a_date_the_keys_begin_today() {
 fn another_day_keeps_the_time() {
     let mut sheet = sheet();
     sheet.open(0, 1, None);
-    let day = format!("{SEEN_DAYS}-cell-2026-12-24");
-    sheet.pointer(&day, InteractionEvent::PointerDown, 1.0, 1.0, EventFlags::EMPTY);
-    sheet.blur(SEEN);
-    assert!(sheet.is_editing(), "the calendar belongs to the editor");
-    let node = sheet.node(&day);
-    sheet.press(node);
+    sheet.click(&format!("{SEEN_DAYS}-cell-2026-12-24"), 1, EventFlags::EMPTY);
     assert_eq!(sheet.input(SEEN).0, "2026-12-24 14:31");
     assert!(sheet.is_editing(), "the time may change as well");
-    let field = sheet.node(SEEN);
-    let asked = sheet.surface.store().try_row::<Interaction>(field).unwrap().focus_request();
-    assert_ne!(asked, FocusRequestToken::None, "the field has the focus again");
-    sheet.focus(SEEN);
     sheet.key(SEEN, "ArrowDown");
     assert_eq!(sheet.input(SEEN).0, "2026-12-31 14:31");
     sheet.key(SEEN, "ArrowUp");
@@ -124,37 +119,31 @@ fn another_day_keeps_the_time() {
 fn going_through_the_months_is_part_of_the_edit() {
     let mut sheet = sheet();
     sheet.open(0, 0, None);
-    let next = format!("{DAYS}-next-month");
-    sheet.pointer(&next, InteractionEvent::PointerDown, 1.0, 1.0, EventFlags::EMPTY);
-    sheet.blur(DAY);
-    let node = sheet.node(&next);
-    sheet.press(node);
+    sheet.click(&format!("{DAYS}-next-month"), 1, EventFlags::EMPTY);
     assert!(sheet.is_editing() && sheet.has(&format!("{DAYS}-cell-2027-01-20")));
     assert_eq!(sheet.input(DAY).0, "2026-12-31", "looking around changes nothing");
-    sheet.focus(DAY);
-    // From here on, it is as if people never were in the calendar.
+    // Without the calendar, the edit goes on.
+    let calendar = sheet.node(&format!("{DAYS}-dialog"));
+    sheet.send(|batch, at| batch.push_custom(SurfaceId::ROOT, calendar, at, "close", &[]));
+    assert!(sheet.is_editing() && !is_open(&sheet, DAYS));
     sheet.type_in(DAY, "2027-01-01");
     sheet.blur(DAY);
     assert_eq!((sheet.value("a", "day"), sheet.is_editing()), (EntityValue::Int(LAST_DAY + 1), false));
 }
 
+/// Whatever people press in the calendar, they can go on typing. A finger, too, keeps the keyboard on the screen.
 #[test]
-fn escape_works_in_the_calendar_too() {
+fn the_calendar_leaves_the_focus_in_the_field() {
     let mut sheet = sheet();
-    sheet.open(0, 0, None);
-    sheet.type_in(DAY, "2027-01-01");
-    let asked = sheet.asks();
-    sheet.key(&format!("{DAYS}-cell-2027-01-01"), "Escape");
-    assert_eq!((sheet.value("a", "day"), sheet.is_editing()), (EntityValue::Int(LAST_DAY), false));
-    assert_ne!(sheet.asks(), asked);
-}
-
-#[test]
-fn keys_in_the_calendar_pick_a_day() {
-    let mut sheet = sheet();
-    sheet.open(0, 0, None);
-    sheet.key(&format!("{DAYS}-cell-2026-12-31"), "ArrowLeft");
-    assert_eq!((sheet.value("a", "day"), sheet.cursor()), (EntityValue::Int(LAST_DAY), (0, 0)));
-    sheet.key(&format!("{DAYS}-cell-2026-12-30"), "Enter");
-    assert_eq!((sheet.value("a", "day"), sheet.is_editing()), (EntityValue::Int(LAST_DAY - 1), false));
+    sheet.open(0, 1, None);
+    let (store, field) = (sheet.surface.store(), sheet.node(SEEN));
+    let mut left = vec![sheet.node(&format!("{SEEN_DAYS}-dialog"))];
+    let mut count = 0;
+    while let Some(node) = left.pop() {
+        assert_eq!(press_focus_target(store, &StaticSemanticOracle, Some(node), Some(field)), Some(field), "{node:?}");
+        assert_eq!(store.try_row::<Interaction>(node).and_then(|row| row.tab_index()), None, "{node:?}");
+        left.extend(store.children(node));
+        count += 1;
+    }
+    assert!(count > 90, "42 days with their texts: {count}");
 }

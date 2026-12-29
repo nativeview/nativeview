@@ -49,8 +49,9 @@ pub struct CalendarCallbacks {
     pub on_next: Callback<()>,
     /// Select a day cell.
     pub on_select: Callback<CalendarDate>,
-    /// Keydown listener on the `role="grid"` body.
-    pub on_grid_key: EventListener,
+    /// Keydown listener on the `role="grid"` body. Without one, nothing in the calendar takes the focus: it stays in the
+    /// field below which the calendar opened, and the keys do too.
+    pub on_grid_key: Option<EventListener>,
     /// Optional hover callback for date-range previewing.
     pub on_hover_date: Option<Callback<CalendarDate>>,
     /// Optional pointer-leave callback clearing range hover preview.
@@ -92,6 +93,12 @@ pub fn render_calendar_dialog(
     labels: CalendarLabels,
     cb: CalendarCallbacks,
 ) -> impl View {
+    let has_keys = cb.on_grid_key.is_some();
+    let focus = move || {
+        InteractionProps::new()
+            .focusable(has_keys)
+            .keep_focus_on_press(!has_keys)
+    };
     let trigger_id = format!("{base_id}-trigger");
     let dialog_id = format!("{base_id}-dialog");
     let month_label_id = format!("{base_id}-month-label");
@@ -265,15 +272,14 @@ pub fn render_calendar_dialog(
                             }),
                     )
                     .with(
-                        InteractionProps::new()
+                        focus()
                             .disabled(move || {
                                 disabled.get() || grid.with(|g| g.cells[flat_idx].is_disabled)
                             })
-                            .focusable(true)
                             .tab_index(move || {
                                 let c = grid.with(|g| g.cells[flat_idx]);
                                 let cell_dis = disabled.get() || c.is_disabled;
-                                Some(if c.is_focused && !cell_dis {
+                                has_keys.then_some(if c.is_focused && !cell_dis {
                                     0i16
                                 } else {
                                     -1i16
@@ -420,7 +426,7 @@ pub fn render_calendar_dialog(
                 .role(AriaRole::Grid)
                 .labelled_by(month_label_id.clone()),
         )
-        .with(InteractionProps::new().focusable(true).tab_index(0i16))
+        .with(focus().tab_index(has_keys.then_some(0i16)))
         .style(move || {
             let theme = use_theme();
             // What scrolls also cuts off, so the ring around a day at the edge needs room inside.
@@ -441,14 +447,16 @@ pub fn render_calendar_dialog(
                 let _ = handler.try_call(());
             }
         })
-        .with(TypedEventModifier::<Interaction> {
-            event: InteractionEvent::KeyDown,
-            listener: Rc::new(move |cx| {
-                if !untrack(|| disabled.get()) {
-                    on_grid_key(cx);
-                }
+        .with(
+            on_grid_key.map(|on_grid_key| TypedEventModifier::<Interaction> {
+                event: InteractionEvent::KeyDown,
+                listener: Rc::new(move |cx| {
+                    if !untrack(|| disabled.get()) {
+                        on_grid_key(cx);
+                    }
+                }),
             }),
-        })
+        )
         .child(
             Node::new()
                 .test_id(weekdays_tid)
@@ -466,7 +474,7 @@ pub fn render_calendar_dialog(
                 .role(AriaRole::Dialog)
                 .labelled_by(month_label_id.clone()),
         )
-        .with(InteractionProps::new().focusable(true).tab_index(-1i16))
+        .with(focus().tab_index(has_keys.then_some(-1i16)))
         .with(cal_mod)
         .style(move || {
             let theme = use_theme();
@@ -516,12 +524,9 @@ pub fn render_calendar_dialog(
                                 .role(AriaRole::Button)
                                 .label(labels.previous),
                         )
-                        .with(
-                            InteractionProps::new()
-                                .disabled(disabled)
-                                .focusable(true)
-                                .tab_index(move || Some(if disabled.get() { -1i16 } else { 0i16 })),
-                        )
+                        .with(focus().disabled(disabled).tab_index(move || {
+                            has_keys.then_some(if disabled.get() { -1i16 } else { 0i16 })
+                        }))
                         .style(nav_btn_style)
                         .on_press(move |_| {
                             if !untrack(|| disabled.get()) {
@@ -556,12 +561,9 @@ pub fn render_calendar_dialog(
                     Node::new()
                         .test_id(next_tid)
                         .aria(AriaProps::new().role(AriaRole::Button).label(labels.next))
-                        .with(
-                            InteractionProps::new()
-                                .disabled(disabled)
-                                .focusable(true)
-                                .tab_index(move || Some(if disabled.get() { -1i16 } else { 0i16 })),
-                        )
+                        .with(focus().disabled(disabled).tab_index(move || {
+                            has_keys.then_some(if disabled.get() { -1i16 } else { 0i16 })
+                        }))
                         .style(nav_btn_style)
                         .on_press(move |_| {
                             if !untrack(|| disabled.get()) {

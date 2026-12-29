@@ -5,13 +5,13 @@ use std::fmt;
 use std::rc::Rc;
 
 use nativeview_app::{DirectHostHandle, use_direct_host};
-use nativeview_collection_view::prelude::{Field, UseTable};
+use nativeview_collection_view::prelude::{EditOn, Field, UseTable};
 use nativeview_query::EntityId;
-use nativeview_reactive::{Callback, CopyProp, LocalSignal, Memo, StoredValue, untrack};
+use nativeview_reactive::{Callback, CopyProp, LocalSignal, Memo, StoredValue, create_effect, untrack};
 use nativeview_view::{AnyView, IntoAnyView, Modifier};
 
 use super::{CellContext, CollectionLook, Column, Phrase, Phrases, cell};
-use crate::components::interactive::focus_with;
+use crate::components::interactive::InteractionProps;
 use crate::theme::Theme;
 
 /// A way of an app to show a collection, besides the table and the list.
@@ -111,7 +111,7 @@ impl CollectionFrame {
     #[must_use]
     pub fn new(table: UseTable, parts: CollectionParts) -> Self {
         let CollectionParts { columns, look, on_open, empty, phrases, label, id } = parts;
-        Self {
+        let frame = Self {
             table,
             look,
             on_open,
@@ -121,7 +121,16 @@ impl CollectionFrame {
             focus: LocalSignal::new(0),
             page: StoredValue::new(10),
             parts: StoredValue::new(Parts { columns, phrases, label, id, host: use_direct_host() }),
-        }
+        };
+        // An edit that others end takes its editor away, and with it the focus.
+        let known = untrack(|| table.interruptions());
+        let interruptions = Memo::new(move || table.interruptions());
+        create_effect(move || {
+            if interruptions.get() != known {
+                frame.focus();
+            }
+        });
+        frame
     }
 
     /// The same with texts as large as a list has them.
@@ -172,7 +181,15 @@ impl CollectionFrame {
 
     /// Makes a node the one that gets the focus back, see [`focus`](Self::focus).
     pub(crate) fn takes_focus(self) -> impl Modifier {
-        focus_with(self.focus)
+        // What was before belonged to another layout, which had the focus or not.
+        let known = self.focus.peek();
+        InteractionProps::new().focus_times(move || self.focus.get().wrapping_sub(known))
+    }
+
+    /// Whether people can edit some of the fields that are shown, in this way. The caller runs again when that changes.
+    pub(crate) fn can_edit(self, how: impl Fn(EditOn) -> bool) -> bool {
+        let fields = self.table.fields();
+        self.table.rules(|rules| fields.iter().any(|field| how(rules.of(field))))
     }
 
     /// An id below the one of the collection, for example `deals-cell-2-1`.

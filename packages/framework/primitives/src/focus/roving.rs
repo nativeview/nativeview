@@ -81,7 +81,7 @@ impl RovingFocus {
         &self.items
     }
 
-    /// Returns the index of the active entry, if any.
+    /// Returns the index of the active entry, if any. It can be disabled by now, see [`Self::set_items`].
     pub fn active_index(&self) -> Option<usize> {
         self.active_index
     }
@@ -94,13 +94,18 @@ impl RovingFocus {
             .map(|e| e.id.as_str())
     }
 
-    /// Replaces the entry list while preserving the active item by ID if still enabled.
+    /// Replaces the entry list while preserving the place of the active item by ID.
+    ///
+    /// An item that is disabled now keeps its place, but nothing is active until the next navigation, which goes on
+    /// from there: whoever repeats a step up to its limit must not trigger another item.
     pub fn set_items(&mut self, items: Vec<FocusableEntry>) {
-        let prev_id = self.active_id().map(str::to_owned);
+        let prev_id = self
+            .active_index
+            .and_then(|at| self.items.get(at))
+            .map(|e| e.id.clone());
         self.items = items;
         self.active_index = prev_id
-            .as_deref()
-            .and_then(|id| self.items.iter().position(|e| !e.disabled && e.id == id))
+            .and_then(|id| self.items.iter().position(|e| e.id == id))
             .or_else(|| self.first_enabled().filter(|_| !self.cleared));
     }
 
@@ -201,7 +206,11 @@ impl RovingFocus {
 
     /// Returns `0` for the active enabled item (or first enabled if unset) and `-1` otherwise.
     pub fn tab_index_for(&self, index: usize) -> i32 {
-        let target = self.active_index.or_else(|| self.first_enabled());
+        let is_enabled = |at: &usize| self.items.get(*at).is_some_and(|e| !e.disabled);
+        let target = self
+            .active_index
+            .filter(is_enabled)
+            .or_else(|| self.first_enabled());
         if target == Some(index) && self.items.get(index).is_some_and(|e| !e.disabled) {
             0
         } else {

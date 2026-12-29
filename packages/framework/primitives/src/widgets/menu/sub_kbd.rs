@@ -500,19 +500,22 @@ impl MenuLevelKbd {
                 if repeat || (k != "Enter" && shift) {
                     return true;
                 }
-                let active_id = self
+                let (active_id, has_place) = self
                     .roving
-                    .try_with(|r| r.active_id().map(str::to_owned))
-                    .ok()
-                    .flatten()
-                    .or_else(|| {
-                        self.items
-                            .borrow()
-                            .iter()
-                            .filter_map(|s| s.as_ref())
-                            .find(|e| !e.disabled)
-                            .map(|e| e.id.clone())
-                    });
+                    .try_with(|r| (r.active_id().map(str::to_owned), r.active_index().is_some()))
+                    .unwrap_or_default();
+                // An item that was disabled just now still has its place. Then no other one is meant.
+                let active_id = active_id.or_else(|| {
+                    if has_place {
+                        return None;
+                    }
+                    self.items
+                        .borrow()
+                        .iter()
+                        .filter_map(|s| s.as_ref())
+                        .find(|e| !e.disabled)
+                        .map(|e| e.id.clone())
+                });
                 let cb = active_id.and_then(|aid| {
                     let idx = *self.id_positions.borrow().get(&aid)?;
                     let items = self.items.borrow();

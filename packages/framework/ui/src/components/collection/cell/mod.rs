@@ -13,7 +13,7 @@ pub(crate) use icon::icon;
 pub(crate) use text::{Words, group_name, text};
 pub(crate) use value::{content, heading};
 
-use nativeview_abi::{FlexAlign, InteractionEvent};
+use nativeview_abi::{FlexAlign, InteractionEvent, ValidatedEvent};
 use nativeview_collection_view::prelude::{Field, FieldType, UseTable};
 use nativeview_primitives::is_ime_composition_event;
 use nativeview_reactive::{Callback, Memo};
@@ -54,17 +54,21 @@ fn own(frame: CollectionFrame, cell: CellContext, editor: Callback<CellContext, 
     cover(cell.table, id)
         .on_key(InteractionEvent::KeyDown, move |cx| {
             let ev = cx.event();
-            if cx.is_default_prevented() || is_ime_composition_event(ev) {
-                return;
+            if !cx.is_default_prevented() && !is_ime_composition_event(ev) && ends(frame, &edited, ev) {
+                cx.prevent_default();
             }
-            match ev.key() {
-                "Tab" => commit(frame, &edited, false, ev.shift()),
-                key if gives_up(key) => cancel(frame, &edited),
-                _ => return,
-            }
-            cx.prevent_default();
         })
         .child(editor.render(cell))
+}
+
+/// Does what the keys mean that end every edit, and says whether this was one of them.
+pub(crate) fn ends(frame: CollectionFrame, cell: &CellContext, key: &ValidatedEvent<'_>) -> bool {
+    match key.key() {
+        "Tab" => commit(frame, cell, false, key.shift()),
+        name if gives_up(name) => cancel(frame, cell),
+        _ => return false,
+    }
+    true
 }
 
 /// Covers a cell while it is edited. What people do in there is not meant for the table around it.

@@ -1,6 +1,5 @@
 //! Editing texts and numbers.
 
-use nativeview_query::CommitOutcome;
 use nativeview_text_input::{InputMode, TextInputEvent};
 
 use super::*;
@@ -245,6 +244,14 @@ fn an_app_can_bring_its_own_editor() {
         sheet.open(1, 0, None);
         sheet.key("own", key);
         assert_eq!((sheet.is_editing(), sheet.cursor()), (false, to), "{key}");
+        // Also if the editor did not take the focus. Nothing else happens then.
+        sheet.open(1, 0, None);
+        for other in ["ArrowDown", "Delete", "x"] {
+            sheet.key("deals-grid", other);
+            assert_eq!((sheet.cursor(), sheet.is_editing()), ((1, 0), true), "{other}");
+        }
+        sheet.key("deals-grid", key);
+        assert_eq!((sheet.is_editing(), sheet.cursor()), (false, to), "{key}");
     }
 }
 
@@ -263,13 +270,7 @@ fn an_editor_that_moves_keeps_what_was_typed() {
     let editor = (0..6).map(|line| format!("deals-cell-{line}-0-editor-input")).find(|id| sheet.has(id)).unwrap();
     sheet.type_in(&editor, "Oslo");
     let node = sheet.node(&editor);
-    sheet.store.with_cache_and_outbox(|cache, outbox| {
-        let id = outbox.mutations().last().unwrap().id;
-        let token = outbox.begin_dispatch(id, 2_000).unwrap();
-        let outcome = CommitOutcome { server_id: Some("n".into()), server_row: None, stamp: None };
-        assert!(outbox.commit_mutation(cache, token, outcome));
-    });
-    sheet.frame();
+    sheet.confirm("n");
     assert_eq!(sheet.act(|table| table.editing()).unwrap().record, EntityId::from("n"));
     assert_eq!((sheet.node(&editor), sheet.input(&editor).0), (node, "Oslo".to_owned()), "it is the same field");
     // It still writes, under the old name.

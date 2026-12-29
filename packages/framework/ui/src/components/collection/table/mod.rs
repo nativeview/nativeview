@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_accessibility::{AriaTableIndex, TableSemantics};
-use nativeview_collection_view::prelude::{CellAt, Field, Line};
+use nativeview_collection_view::prelude::{CellAt, EditOn, Field, Line};
 use nativeview_reactive::{LocalSignal, Memo, StoredValue, create_effect, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
@@ -195,10 +195,7 @@ impl Sheet {
                     .role(AriaRole::Grid)
                     .label(move || frame.label())
                     .multiselectable(true)
-                    .read_only(move || {
-                        let can_change = |field: &Rc<Field>| table.rules(|rules| rules.of(&field.id).is_possible());
-                        !self.columns.with(|columns| columns.0.iter().any(can_change))
-                    })
+                    .read_only(move || !frame.can_edit(EditOn::is_possible))
                     .key_shortcuts(keys::SHORTCUTS)
                     .active_descendant(move || active.get().map(|cell| self.cell_id(cell))),
             )
@@ -253,7 +250,10 @@ impl Sheet {
             )
             .child(pointer::place_of_column(self))
             .child(menu::panel(self))
-            .child(Show::new(move || is_empty.get(), move || nothing(self.frame, move || self.grid.row_height(0))))
+            .child(Show::new(
+                move || is_empty.get(),
+                move || nothing(frame, move || self.grid.row_height(0), move || drop(table.add_near(None))),
+            ))
     }
 
     /// A slot of the grid. It is only built again if a line of another kind comes to it, or the first column: that one
@@ -337,8 +337,9 @@ impl Sheet {
             Some((table.read(|shown| shown.outline.line_of(cursor.record)).flatten()? + HEADER_ROWS, cursor.field))
         });
         create_effect(move || {
-            // A keyboard on the screen takes room, too.
+            // A keyboard on the screen takes room, and so does another window beside this one.
             self.grid.viewport_height().get();
+            self.grid.viewport_width().get();
             if let Some((row, column)) = edited.get() {
                 self.grid.scroll_to_cell(row, column, ScrollAlign::Nearest, ScrollAlign::Nearest);
             }

@@ -14,15 +14,15 @@ use nativeview_reactive::{Callback, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction};
 use nativeview_view::{
-    AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, Text, TypedEventModifier, View, component,
-    use_node_rect_when, use_node_ref,
+    AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, Text, TypedEventModifier, View,
+    component, use_node_rect_when, use_node_ref,
 };
 
 use crate::components::actions::{PressActivationKeys, Pressable};
 use crate::components::interactive::use_instance_id;
 use crate::parts::{
-    MenuPanelConfig, OverlayMotionConfig, build_menu_panel, dispatch_menu_key, use_close_latch_with,
-    use_overlay_motion,
+    MenuPanelConfig, OverlayMotionConfig, build_menu_panel, dispatch_menu_key,
+    use_close_latch_with, use_overlay_motion,
 };
 use crate::positioning::{PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{
@@ -120,7 +120,7 @@ pub fn DropdownMenu(
         on_select,
         on_open_change,
         keep_mounted,
-        takes_focus: false,
+        opened: None,
         anchor_rect,
         trigger_rect,
         overlay_size,
