@@ -87,7 +87,10 @@ fn bench_companion(c: &mut Criterion) {
     // Keep an origin listening without answering so guest I/O cannot complete
     // inside the measured owner-thread operation.
     let origin = TcpListener::bind("127.0.0.1:0").expect("bind stalled origin");
-    let target = format!("http://{}/docs", origin.local_addr().unwrap());
+    let target = format!(
+        "http://{}/docs",
+        origin.local_addr().expect("stalled origin addr")
+    );
     let loading = CompanionController::new(CompanionConfig {
         allow_local_dev: true,
         ..CompanionConfig::default()
@@ -96,8 +99,10 @@ fn bench_companion(c: &mut Criterion) {
         SurfaceId::new(2, 0),
         Viewport { width: 480.0, height: 840.0, scale_factor: 2.0 },
     );
-    loading.attach_primary(surface.weak_ref()).unwrap();
-    surface.tick_ex(1.0 / 60.0, 16).unwrap();
+    loading
+        .attach_primary(surface.weak_ref())
+        .expect("attach loading primary");
+    surface.tick_ex(1.0 / 60.0, 16).expect("loading warmup");
 
     c.bench_function("companion/open_to_loading_frame", |b| {
         let mut now_ms = 48;
@@ -105,10 +110,15 @@ fn bench_companion(c: &mut Criterion) {
             let mut duration = Duration::ZERO;
             for _ in 0..iterations {
                 let started = Instant::now();
-                loading.open_url(black_box(&target)).unwrap();
-                black_box(surface.tick_ex(1.0 / 60.0, now_ms).unwrap().changed);
+                loading.open_url(black_box(&target)).expect("open url");
+                black_box(
+                    surface
+                        .tick_ex(1.0 / 60.0, now_ms)
+                        .expect("loading tick")
+                        .changed,
+                );
                 duration += started.elapsed();
-                loading.go_home().unwrap();
+                loading.go_home().expect("go home");
                 now_ms += 16;
             }
             duration

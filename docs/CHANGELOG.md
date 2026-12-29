@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave Q2 — Protocol, CRDT, Text, i18n, MDX & Companion Quality, Deduplication & Hot-Path Perf
+
+- **Zero-alloc wire framing, reconnect race fix, CRC32 table & CRDT compaction (`wire`, `codec`, `crdt`)**: eliminated double-allocation and payload copy in `read_stream_frame` (0 heap allocs for control frames, 1 in-place shift for payloads, `CountingAlloc` guarded); fixed `ReconnectingWireClient` `delivered_keyframes` overflow ordering race; replaced bit-by-bit `crc32_ieee` with compile-time `CRC32_IEEE_TABLE` and chunked `base64::encode_into` (`as_chunks::<3>()`); switched CRDT compaction to `merge_intervals_in_place`; and split `wire/reconnect/driver.rs`, `crdt/text/compact.rs`, and `codec/tests.rs` under `550L`.
+- **Zero-alloc i18n formatting, MDX/Text splits & universal deduplication (`i18n`, `text`, `mdx`, `companion`, `arch-invariants`)**: eliminated 4–5 heap allocations in `builtin_format_number_into` via stack-first `StackAsciiBuf`/`DigitBuf` (`CountingAlloc == 0`); removed intermediate `Vec`/`String` allocations and `.expect()` calls across `mdx` and `companion` (`CancelOnDrop`); split `i18n/format/number.rs`, `mdx/parser/mod.rs`, and `text/tests.rs` under `550L`; cleared 30+ pre-existing `clippy -D warnings` issues; and eliminated 14 `NEAR_DUP_RUST_ALLOWLIST` duplicate silos (`462/462` tests, `# READY`).
+
+---
+
 ## Wave 7D — Native `KeyboardMode` Scroll Reveal (iOS/GTK4/Qt 6/Flutter) & ContextMenu `TouchScrubber` Leaves (`94dfc61a94`, `fb272dc79e`)
 
 - **Native `KeyboardMode` focused-field scroll reveal (`apple`, `gtk`, `qt`, `flutter`)**: wired canonical `keyboard_reveal_limit` + `reveal_delta` (`8px` margin, full `Overlay` & `OS_ADJUSTS_RESIZE` parity, top-layer boundaries, drag/manual-scroll preservation, and clean dismiss restoration) across iOS UIKit nested `UIScrollView`s, GTK4 `GtkScrolledWindow` (`pump()`-first + `ScopedBoolFlag`), Qt 6 `QScrollArea` & QML `Flickable` (`originY`, `dispatch_scroll`, reset cleanup), and Flutter zero-steady-state-allocation hoisted scratch buffers (`14/14` Flutter tests + live Apple/GTK4/Qt 6 runtime tests).

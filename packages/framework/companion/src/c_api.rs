@@ -59,6 +59,46 @@ unsafe fn borrow_handle<'a>(handle: *const NvCompanionHandle) -> Option<&'a NvCo
     Some(unsafe { &*handle })
 }
 
+#[inline]
+fn with_controller(
+    op: &'static str,
+    companion: *mut NvCompanionHandle,
+    f: impl FnOnce(&Arc<CompanionController>) -> Result<i32, (NvRuntimeStatus, String)>,
+) -> i32 {
+    companion_catch_unwind(op, NvRuntimeStatus::Panic.as_i32(), || {
+        // SAFETY: Validated non-null inside `borrow_handle`.
+        let Some(h) = (unsafe { borrow_handle(companion) }) else {
+            set_last_error("null NvCompanionHandle");
+            return NvRuntimeStatus::InvalidArg.as_i32();
+        };
+        match f(&h.controller) {
+            Ok(code) => code,
+            Err((status, msg)) => {
+                set_last_error(msg);
+                status.as_i32()
+            }
+        }
+    })
+}
+
+#[inline]
+fn map_err(e: CompanionError) -> (NvRuntimeStatus, String) {
+    (map_error_status(&e), e.to_string())
+}
+
+#[inline]
+fn with_controller_unit(
+    op: &'static str,
+    companion: *mut NvCompanionHandle,
+    f: impl FnOnce(&Arc<CompanionController>) -> Result<(), CompanionError>,
+) -> i32 {
+    with_controller(op, companion, |ctrl| {
+        f(ctrl)
+            .map(|()| NvRuntimeStatus::Ok.as_i32())
+            .map_err(map_err)
+    })
+}
+
 /// Creates a new Companion controller handle.
 ///
 /// # Safety
@@ -112,31 +152,18 @@ pub unsafe extern "C" fn nv_companion_attach_primary(
     companion: *mut NvCompanionHandle,
     primary_runtime: NvRuntimeHandle,
 ) -> i32 {
-    companion_catch_unwind(
-        "nv_companion_attach_primary",
-        NvRuntimeStatus::Panic.as_i32(),
-        || {
-            // SAFETY: Validated non-null inside `borrow_handle`.
-            let Some(h) = (unsafe { borrow_handle(companion) }) else {
-                set_last_error("null NvCompanionHandle");
-                return NvRuntimeStatus::InvalidArg.as_i32();
-            };
-            // SAFETY: Caller passes a live `NvRuntimeHandle` (or null, rejected here).
-            let Some(rt_ref) = (unsafe { SurfaceRuntimeRef::from_raw_handle(primary_runtime) })
-            else {
-                set_last_error("null or destroyed primary NvRuntimeHandle");
-                return NvRuntimeStatus::InvalidArg.as_i32();
-            };
-            match h.controller.attach_primary(rt_ref) {
-                Ok(()) => NvRuntimeStatus::Ok.as_i32(),
-                Err(e) => {
-                    let status = map_error_status(&e);
-                    set_last_error(e.to_string());
-                    status.as_i32()
-                }
-            }
-        },
-    )
+    with_controller("nv_companion_attach_primary", companion, |ctrl| {
+        // SAFETY: Caller passes a live `NvRuntimeHandle` (or null, rejected here).
+        let Some(rt_ref) = (unsafe { SurfaceRuntimeRef::from_raw_handle(primary_runtime) }) else {
+            return Err((
+                NvRuntimeStatus::InvalidArg,
+                "null or destroyed primary NvRuntimeHandle".to_owned(),
+            ));
+        };
+        ctrl.attach_primary(rt_ref)
+            .map(|()| NvRuntimeStatus::Ok.as_i32())
+            .map_err(map_err)
+    })
 }
 
 /// Attaches (or detaches when `dev_sheet_runtime` is null) the secondary host-owned Dev Sheet
@@ -150,36 +177,23 @@ pub unsafe extern "C" fn nv_companion_attach_dev_sheet(
     companion: *mut NvCompanionHandle,
     dev_sheet_runtime: NvRuntimeHandle,
 ) -> i32 {
-    companion_catch_unwind(
-        "nv_companion_attach_dev_sheet",
-        NvRuntimeStatus::Panic.as_i32(),
-        || {
-            // SAFETY: Validated non-null inside `borrow_handle`.
-            let Some(h) = (unsafe { borrow_handle(companion) }) else {
-                set_last_error("null NvCompanionHandle");
-                return NvRuntimeStatus::InvalidArg.as_i32();
+    with_controller("nv_companion_attach_dev_sheet", companion, |ctrl| {
+        let rt_ref = if dev_sheet_runtime.is_null() {
+            None
+        } else {
+            // SAFETY: Caller passes a live `NvRuntimeHandle`.
+            let Some(r) = (unsafe { SurfaceRuntimeRef::from_raw_handle(dev_sheet_runtime) }) else {
+                return Err((
+                    NvRuntimeStatus::InvalidArg,
+                    "destroyed dev_sheet NvRuntimeHandle".to_owned(),
+                ));
             };
-            let rt_ref = if dev_sheet_runtime.is_null() {
-                None
-            } else {
-                // SAFETY: Caller passes a live `NvRuntimeHandle`.
-                let Some(r) = (unsafe { SurfaceRuntimeRef::from_raw_handle(dev_sheet_runtime) })
-                else {
-                    set_last_error("destroyed dev_sheet NvRuntimeHandle");
-                    return NvRuntimeStatus::InvalidArg.as_i32();
-                };
-                Some(r)
-            };
-            match h.controller.attach_dev_sheet(rt_ref) {
-                Ok(()) => NvRuntimeStatus::Ok.as_i32(),
-                Err(e) => {
-                    let status = map_error_status(&e);
-                    set_last_error(e.to_string());
-                    status.as_i32()
-                }
-            }
-        },
-    )
+            Some(r)
+        };
+        ctrl.attach_dev_sheet(rt_ref)
+            .map(|()| NvRuntimeStatus::Ok.as_i32())
+            .map_err(map_err)
+    })
 }
 
 /// Routes a canonical Companion URI (`https://...`, `nv://open?url=...`, `nv://pair?...`,
@@ -193,33 +207,18 @@ pub unsafe extern "C" fn nv_companion_open_url(
     companion: *mut NvCompanionHandle,
     url_utf8: NvStrSlice,
 ) -> i32 {
-    companion_catch_unwind(
-        "nv_companion_open_url",
-        NvRuntimeStatus::Panic.as_i32(),
-        || {
-            // SAFETY: Validated non-null inside `borrow_handle`.
-            let Some(h) = (unsafe { borrow_handle(companion) }) else {
-                set_last_error("null NvCompanionHandle");
-                return NvRuntimeStatus::InvalidArg.as_i32();
-            };
-            // SAFETY: Caller guarantees `url_utf8` is readable for `len` bytes.
-            let url = match unsafe { url_utf8.as_str() } {
-                Ok(s) => s,
-                Err(_) => {
-                    set_last_error("url_utf8 is not valid UTF-8");
-                    return NvRuntimeStatus::InvalidArg.as_i32();
-                }
-            };
-            match h.controller.open_url(url) {
-                Ok(()) => NvRuntimeStatus::Ok.as_i32(),
-                Err(e) => {
-                    let status = map_error_status(&e);
-                    set_last_error(e.to_string());
-                    status.as_i32()
-                }
-            }
-        },
-    )
+    with_controller("nv_companion_open_url", companion, |ctrl| {
+        // SAFETY: Caller guarantees `url_utf8` is readable for `len` bytes.
+        let url = unsafe { url_utf8.as_str() }.map_err(|_| {
+            (
+                NvRuntimeStatus::InvalidArg,
+                "url_utf8 is not valid UTF-8".to_owned(),
+            )
+        })?;
+        ctrl.open_url(url)
+            .map(|()| NvRuntimeStatus::Ok.as_i32())
+            .map_err(map_err)
+    })
 }
 
 /// Detaches any active guest or paired session and returns the primary surface to the Launcher.
@@ -228,25 +227,7 @@ pub unsafe extern "C" fn nv_companion_open_url(
 /// `companion` must be a live [`NvCompanionHandle`] on the primary surface's owner thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_companion_go_home(companion: *mut NvCompanionHandle) -> i32 {
-    companion_catch_unwind(
-        "nv_companion_go_home",
-        NvRuntimeStatus::Panic.as_i32(),
-        || {
-            // SAFETY: Validated non-null inside `borrow_handle`.
-            let Some(h) = (unsafe { borrow_handle(companion) }) else {
-                set_last_error("null NvCompanionHandle");
-                return NvRuntimeStatus::InvalidArg.as_i32();
-            };
-            match h.controller.go_home() {
-                Ok(()) => NvRuntimeStatus::Ok.as_i32(),
-                Err(e) => {
-                    let status = map_error_status(&e);
-                    set_last_error(e.to_string());
-                    status.as_i32()
-                }
-            }
-        },
-    )
+    with_controller_unit("nv_companion_go_home", companion, CompanionController::go_home)
 }
 
 /// Reloads the active WASM guest or reconnects the active `nv://pair` session.
@@ -255,25 +236,7 @@ pub unsafe extern "C" fn nv_companion_go_home(companion: *mut NvCompanionHandle)
 /// `companion` must be a live [`NvCompanionHandle`] on the primary surface's owner thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_companion_reload(companion: *mut NvCompanionHandle) -> i32 {
-    companion_catch_unwind(
-        "nv_companion_reload",
-        NvRuntimeStatus::Panic.as_i32(),
-        || {
-            // SAFETY: Validated non-null inside `borrow_handle`.
-            let Some(h) = (unsafe { borrow_handle(companion) }) else {
-                set_last_error("null NvCompanionHandle");
-                return NvRuntimeStatus::InvalidArg.as_i32();
-            };
-            match h.controller.reload() {
-                Ok(()) => NvRuntimeStatus::Ok.as_i32(),
-                Err(e) => {
-                    let status = map_error_status(&e);
-                    set_last_error(e.to_string());
-                    status.as_i32()
-                }
-            }
-        },
-    )
+    with_controller_unit("nv_companion_reload", companion, CompanionController::reload)
 }
 
 /// Returns `1` when a WASM guest or `nv://pair` session is active (`0` on Launcher or null).
@@ -300,26 +263,12 @@ pub unsafe extern "C" fn nv_companion_is_guest_active(
 /// `companion` must be a live [`NvCompanionHandle`] on the primary surface's owner thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_companion_poll(companion: *mut NvCompanionHandle) -> i32 {
-    companion_catch_unwind(
-        "nv_companion_poll",
-        NvRuntimeStatus::Panic.as_i32(),
-        || {
-            // SAFETY: Validated non-null inside `borrow_handle`.
-            let Some(h) = (unsafe { borrow_handle(companion) }) else {
-                set_last_error("null NvCompanionHandle");
-                return NvRuntimeStatus::InvalidArg.as_i32();
-            };
-            let _ = h.controller.sync_trap_state();
-            match h.controller.poll_commands() {
-                Ok(n) => n.min(i32::MAX as usize) as i32,
-                Err(e) => {
-                    let status = map_error_status(&e);
-                    set_last_error(e.to_string());
-                    status.as_i32()
-                }
-            }
-        },
-    )
+    with_controller("nv_companion_poll", companion, |ctrl| {
+        let _ = ctrl.sync_trap_state();
+        ctrl.poll_commands()
+            .map(|n| n.min(i32::MAX as usize) as i32)
+            .map_err(map_err)
+    })
 }
 
 /// Registers (or clears when `callback` is null) a thread-safe host wake callback invoked when
@@ -335,27 +284,34 @@ pub unsafe extern "C" fn nv_companion_set_wake_callback(
     callback: Option<unsafe extern "C" fn(*mut core::ffi::c_void)>,
     user_data: *mut core::ffi::c_void,
 ) -> i32 {
-    companion_catch_unwind(
-        "nv_companion_set_wake_callback",
-        NvRuntimeStatus::Panic.as_i32(),
-        || {
-            // SAFETY: Validated non-null inside `borrow_handle`.
-            let Some(h) = (unsafe { borrow_handle(companion) }) else {
-                set_last_error("null NvCompanionHandle");
-                return NvRuntimeStatus::InvalidArg.as_i32();
-            };
-            let wrapped = callback.map(|cb| {
-                let raw_data = user_data as usize;
-                Arc::new(move || {
-                    // SAFETY: Caller guarantees `cb` and `user_data` are thread-safe and live
-                    // until cleared or destroyed.
-                    unsafe { cb(raw_data as *mut core::ffi::c_void) };
-                }) as Arc<dyn Fn() + Send + Sync>
-            });
-            h.controller.set_wake_callback(wrapped);
-            NvRuntimeStatus::Ok.as_i32()
-        },
-    )
+    with_controller("nv_companion_set_wake_callback", companion, |ctrl| {
+        let wrapped = callback.map(|cb| {
+            let raw_data = user_data as usize;
+            Arc::new(move || {
+                // SAFETY: Caller guarantees `cb` and `user_data` are thread-safe and live
+                // until cleared or destroyed.
+                unsafe { cb(raw_data as *mut core::ffi::c_void) };
+            }) as Arc<dyn Fn() + Send + Sync>
+        });
+        ctrl.set_wake_callback(wrapped);
+        Ok(NvRuntimeStatus::Ok.as_i32())
+    })
+}
+
+/// Copies UTF-8 `msg` (truncated on a char boundary) + NUL into `out_buf` and returns full length.
+///
+/// # Safety
+/// If `out_buf` is non-null and `cap > 0`, `out_buf` must be writable for `cap` bytes.
+unsafe fn write_cstr_truncated(msg: &str, out_buf: *mut u8, cap: usize) -> usize {
+    if !out_buf.is_null() && cap > 0 {
+        let prefix = nativeview_codec::truncate_utf8(msg, cap.saturating_sub(1)).as_bytes();
+        // SAFETY: `out_buf` is writable for `cap` bytes and `prefix.len() < cap`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(prefix.as_ptr(), out_buf, prefix.len());
+            *out_buf.add(prefix.len()) = 0;
+        }
+    }
+    msg.len()
 }
 
 /// Copies the calling thread's last Companion error into `out_buf` (NUL-terminated) and returns
@@ -368,22 +324,9 @@ pub unsafe extern "C" fn nv_companion_last_error(out_buf: *mut u8, cap: usize) -
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         LAST_COMPANION_ERROR
             .try_with(|cell| {
-                let Ok(s) = cell.try_borrow() else {
-                    return 0;
-                };
-                let bytes = s.as_bytes();
-                if !out_buf.is_null() && cap > 0 {
-                    let mut n = bytes.len().min(cap.saturating_sub(1));
-                    while n > 0 && !s.is_char_boundary(n) {
-                        n -= 1;
-                    }
-                    // SAFETY: `out_buf` is writable for `cap` bytes; `n < cap` on UTF-8 boundary.
-                    unsafe {
-                        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, n);
-                        *out_buf.add(n) = 0;
-                    }
-                }
-                bytes.len()
+                cell.try_borrow()
+                    // SAFETY: Caller upholds `out_buf`/`cap` writability contract.
+                    .map_or(0, |s| unsafe { write_cstr_truncated(&s, out_buf, cap) })
             })
             .unwrap_or(0)
     }))

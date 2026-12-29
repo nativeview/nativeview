@@ -22,18 +22,20 @@ use crate::ui::create_loading_app;
 
 type PreparedGuest = Result<(LoadedGuestBundle, WasmGuestApp), CompanionError>;
 
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 struct Pending {
     url: String,
     canonical_origin: String,
     reload_source: ReloadSource,
-    cancelled: Arc<AtomicBool>,
+    cancelled: CancelOnDrop,
     ready: Option<PreparedGuest>,
-}
-
-impl Drop for Pending {
-    fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-    }
 }
 
 enum LoadSource {
@@ -102,7 +104,7 @@ impl NetworkLoads {
                 {
                     let mut state = results.lock().unwrap_or_else(|e| e.into_inner());
                     let Some(pending) = state.pending.as_mut().filter(|pending| {
-                        Arc::ptr_eq(&pending.cancelled, &job.cancelled) && job.primary.is_alive()
+                        Arc::ptr_eq(&pending.cancelled.0, &job.cancelled) && job.primary.is_alive()
                     }) else {
                         return false;
                     };
@@ -133,7 +135,7 @@ impl NetworkLoads {
             url,
             canonical_origin,
             reload_source,
-            cancelled: Arc::clone(&payload.cancelled),
+            cancelled: CancelOnDrop(Arc::clone(&payload.cancelled)),
             ready: None,
         });
         self.worker.enqueue(ResourceWorkerJob {
@@ -151,14 +153,15 @@ impl NetworkLoads {
 
     fn take_ready(&self) -> Option<(String, String, ReloadSource, PreparedGuest)> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let ready = state.pending.as_mut()?.ready.take()?;
-        let pending = state.pending.take().expect("ready load has a pending request");
-        Some((
-            pending.url.clone(),
-            pending.canonical_origin.clone(),
-            pending.reload_source.clone(),
+        state.pending.as_ref()?.ready.as_ref()?;
+        let Pending {
+            url,
+            canonical_origin,
+            reload_source,
             ready,
-        ))
+            ..
+        } = state.pending.take()?;
+        Some((url, canonical_origin, reload_source, ready?))
     }
 }
 

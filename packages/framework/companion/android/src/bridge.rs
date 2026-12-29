@@ -42,6 +42,39 @@ fn encode_handle_ptr<T>(ptr: *mut T) -> JLong {
     ptr as usize as u64 as JLong
 }
 
+#[inline]
+fn with_companion_handle(
+    handle: JLong,
+    f: impl FnOnce(*mut NvCompanionHandle) -> JInt,
+) -> JInt {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(ptr) = companion_ptr(handle) else {
+            set_companion_last_error("invalid NvCompanionHandle: exceeds pointer width");
+            return NvRuntimeStatus::InvalidArg.as_i32();
+        };
+        f(ptr)
+    }))
+    .unwrap_or(NvRuntimeStatus::Panic.as_i32())
+}
+
+#[inline]
+fn with_attach_handles(
+    handle: JLong,
+    runtime_raw: JLong,
+    role: &str,
+    f: impl FnOnce(*mut NvCompanionHandle, NvRuntimeHandle) -> JInt,
+) -> JInt {
+    with_companion_handle(handle, |ptr| {
+        let Ok(rt) = runtime_handle(runtime_raw) else {
+            set_companion_last_error(format!(
+                "invalid {role} NvRuntimeHandle: exceeds pointer width"
+            ));
+            return NvRuntimeStatus::InvalidArg.as_i32();
+        };
+        f(ptr, rt)
+    })
+}
+
 /// `NvCompanionBridge.nativeCreate(String dataRoot, boolean allowLocalDev) -> long`.
 ///
 /// # Safety
@@ -100,19 +133,10 @@ pub unsafe extern "system" fn Java_io_github_nativeview_companion_NvCompanionBri
     handle: JLong,
     primary_runtime: JLong,
 ) -> JInt {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Ok(ptr) = companion_ptr(handle) else {
-            set_companion_last_error("invalid NvCompanionHandle: exceeds pointer width");
-            return NvRuntimeStatus::InvalidArg.as_i32();
-        };
-        let Ok(rt) = runtime_handle(primary_runtime) else {
-            set_companion_last_error("invalid primary NvRuntimeHandle: exceeds pointer width");
-            return NvRuntimeStatus::InvalidArg.as_i32();
-        };
+    with_attach_handles(handle, primary_runtime, "primary", |ptr, rt| {
         // SAFETY: `nv_companion_attach_primary` validates null pointers and handle liveness.
         unsafe { nv_companion_attach_primary(ptr, rt) }
-    }))
-    .unwrap_or(NvRuntimeStatus::Panic.as_i32())
+    })
 }
 
 /// `NvCompanionBridge.nativeAttachDevSheet(long handle, long runtimeHandle) -> int`.
@@ -129,19 +153,10 @@ pub unsafe extern "system" fn Java_io_github_nativeview_companion_NvCompanionBri
     handle: JLong,
     dev_sheet_runtime: JLong,
 ) -> JInt {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Ok(ptr) = companion_ptr(handle) else {
-            set_companion_last_error("invalid NvCompanionHandle: exceeds pointer width");
-            return NvRuntimeStatus::InvalidArg.as_i32();
-        };
-        let Ok(rt) = runtime_handle(dev_sheet_runtime) else {
-            set_companion_last_error("invalid dev_sheet NvRuntimeHandle: exceeds pointer width");
-            return NvRuntimeStatus::InvalidArg.as_i32();
-        };
+    with_attach_handles(handle, dev_sheet_runtime, "dev_sheet", |ptr, rt| {
         // SAFETY: `nv_companion_attach_dev_sheet` accepts null `dev_sheet_runtime` to detach.
         unsafe { nv_companion_attach_dev_sheet(ptr, rt) }
-    }))
-    .unwrap_or(NvRuntimeStatus::Panic.as_i32())
+    })
 }
 
 /// `NvCompanionBridge.nativeOpenUrl(long handle, String url) -> int`.
@@ -155,11 +170,7 @@ pub unsafe extern "system" fn Java_io_github_nativeview_companion_NvCompanionBri
     handle: JLong,
     url: JString,
 ) -> JInt {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Ok(ptr) = companion_ptr(handle) else {
-            set_companion_last_error("invalid NvCompanionHandle: exceeds pointer width");
-            return NvRuntimeStatus::InvalidArg.as_i32();
-        };
+    with_companion_handle(handle, |ptr| {
         // SAFETY: `env` and `url` come from JNI.
         let url_str = match unsafe { read_jstring(env, url) } {
             Ok(Some(s)) => s,
@@ -175,8 +186,7 @@ pub unsafe extern "system" fn Java_io_github_nativeview_companion_NvCompanionBri
         let slice = NvStrSlice::from_str(&url_str);
         // SAFETY: `slice` borrows `url_str` for the synchronous duration of `nv_companion_open_url`.
         unsafe { nv_companion_open_url(ptr, slice) }
-    }))
-    .unwrap_or(NvRuntimeStatus::Panic.as_i32())
+    })
 }
 
 /// `NvCompanionBridge.nativeGoHome(long handle) -> int`.
@@ -189,15 +199,10 @@ pub unsafe extern "system" fn Java_io_github_nativeview_companion_NvCompanionBri
     _cls: JClass,
     handle: JLong,
 ) -> JInt {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Ok(ptr) = companion_ptr(handle) else {
-            set_companion_last_error("invalid NvCompanionHandle: exceeds pointer width");
-            return NvRuntimeStatus::InvalidArg.as_i32();
-        };
+    with_companion_handle(handle, |ptr| {
         // SAFETY: `nv_companion_go_home` validates null pointers.
         unsafe { nv_companion_go_home(ptr) }
-    }))
-    .unwrap_or(NvRuntimeStatus::Panic.as_i32())
+    })
 }
 
 /// `NvCompanionBridge.nativeReload(long handle) -> int`.
@@ -210,15 +215,10 @@ pub unsafe extern "system" fn Java_io_github_nativeview_companion_NvCompanionBri
     _cls: JClass,
     handle: JLong,
 ) -> JInt {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Ok(ptr) = companion_ptr(handle) else {
-            set_companion_last_error("invalid NvCompanionHandle: exceeds pointer width");
-            return NvRuntimeStatus::InvalidArg.as_i32();
-        };
+    with_companion_handle(handle, |ptr| {
         // SAFETY: `nv_companion_reload` validates null pointers.
         unsafe { nv_companion_reload(ptr) }
-    }))
-    .unwrap_or(NvRuntimeStatus::Panic.as_i32())
+    })
 }
 
 /// `NvCompanionBridge.nativeIsGuestActive(long handle) -> boolean`.
@@ -249,15 +249,10 @@ pub unsafe extern "system" fn Java_io_github_nativeview_companion_NvCompanionBri
     _cls: JClass,
     handle: JLong,
 ) -> JInt {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Ok(ptr) = companion_ptr(handle) else {
-            set_companion_last_error("invalid NvCompanionHandle: exceeds pointer width");
-            return NvRuntimeStatus::InvalidArg.as_i32();
-        };
+    with_companion_handle(handle, |ptr| {
         // SAFETY: `nv_companion_poll` validates null pointers.
         unsafe { nv_companion_poll(ptr) }
-    }))
-    .unwrap_or(NvRuntimeStatus::Panic.as_i32())
+    })
 }
 
 /// `NvCompanionBridge.nativeLastError() -> String`.

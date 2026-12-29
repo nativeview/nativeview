@@ -246,7 +246,7 @@ pub(super) fn prepare_guest(
         surface_id: Some(surface_id),
         asset_base: guest_cfg.sanitizer.asset_base.clone(),
         allowed_http_origins: bundle.manifest.permissions.http_origins.clone(),
-        allow_local_dev: allow_local_dev,
+        allow_local_dev,
         ..OriginPolicyConfig::new(bundle.canonical_origin.clone())
     };
 
