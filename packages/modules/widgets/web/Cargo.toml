@@ -12,13 +12,22 @@ description = "Web DOM & SSR Studio preview adapter for nativeview-widgets (Widg
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = []
+# Enable `WidgetPreviewSurface::render_preview_ssr` / `render_preview_html` on `wasm32` targets
+# (always enabled automatically on non-`wasm32` native targets).
+ssr = ["nativeview-backend-web/ssr"]
+
 [dependencies]
-nativeview-backend-web = { workspace = true, features = ["ssr"] }
+nativeview-backend-web = { workspace = true }
 nativeview-engine = { version = "=0.2.0", path = "../../../core/engine", default-features = false }
 nativeview-store = { workspace = true }
 nativeview-style = { version = "=0.2.0", path = "../../../core/style", default-features = false }
 nativeview-tables = { workspace = true }
 nativeview-widgets = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
 
 [dev-dependencies]
 

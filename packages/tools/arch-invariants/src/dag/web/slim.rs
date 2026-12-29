@@ -169,9 +169,9 @@ pub const MARKDOWN_DEFAULT_BANNED_DEPS: &[&str] = &[
     "nativeview-virtual-list",
 ];
 
-/// Web module leaf crates that intentionally render SSR markup (Studio widget preview adapter).
+/// Web module leaf crates that intentionally render SSR markup.
 /// Ratcheted in [`crate::placement::growth::RATCHET_TABLES`] (`Direction::ShrinkOnly`).
-pub const ALLOWED_SSR_WEB_MODULE_LEAVES: &[&str] = &["nativeview-widgets-web"];
+pub const ALLOWED_SSR_WEB_MODULE_LEAVES: &[&str] = &[];
 
 const SSR_CRATES: &[&str] = &["nativeview-backend-web", "nativeview-backend-web-runtime"];
 
@@ -342,7 +342,7 @@ pub fn check_web_client_no_ssr(graph: &PackageGraph) -> Vec<Violation> {
         }
     }
 
-    // Every `packages/modules/*/web` leaf crate (except Studio's SSR preview adapter) keeps
+    // Every `packages/modules/*/web` leaf crate keeps
     // `nativeview-backend-web/ssr` and `nativeview-backend-web-runtime/ssr` off on `wasm32`.
     let mut web_module_leaves: BTreeMap<&str, &PackageId> = BTreeMap::new();
     for pkg in graph.workspace().iter() {

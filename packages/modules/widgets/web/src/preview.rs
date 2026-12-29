@@ -7,6 +7,7 @@
 use core::fmt::Write as _;
 use std::sync::LazyLock;
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "ssr"))]
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{WebBackend, WebTableSystem};
 use nativeview_style::BlurMaterial;
@@ -361,11 +362,13 @@ impl WidgetPreviewSurface {
 
     /// Renders `store` with complete component CSS (`base_css` + `style_css`) and wrapped preview
     /// container HTML using `self.config`.
+    #[cfg(any(not(target_arch = "wasm32"), feature = "ssr"))]
     pub fn render_preview_ssr(&self, store: &NodeStore) -> WidgetPreviewSsr {
         self.render_preview_ssr_for(store, self.config)
     }
 
     /// Renders `store` with complete component CSS and wrapped preview container HTML for `config`.
+    #[cfg(any(not(target_arch = "wasm32"), feature = "ssr"))]
     pub fn render_preview_ssr_for(
         &self,
         store: &NodeStore,
@@ -386,6 +389,7 @@ impl WidgetPreviewSurface {
 
     /// Renders `store` inside a sized, appearance-tagged Studio preview frame HTML element using
     /// `self.config`.
+    #[cfg(any(not(target_arch = "wasm32"), feature = "ssr"))]
     pub fn render_preview_html(&self, store: &NodeStore) -> String {
         let mut out = String::with_capacity(512);
         self.render_preview_html_for_into(store, self.config, &mut out);
@@ -394,6 +398,7 @@ impl WidgetPreviewSurface {
 
     /// Appends the Studio preview frame HTML for `config` into `out` without extra wrapper
     /// `String` allocations.
+    #[cfg(any(not(target_arch = "wasm32"), feature = "ssr"))]
     pub fn render_preview_html_for_into(
         &self,
         store: &NodeStore,
@@ -407,6 +412,7 @@ impl WidgetPreviewSurface {
     }
 
     /// Renders a multi-family / multi-appearance Studio preview matrix for `configs`.
+    #[cfg(any(not(target_arch = "wasm32"), feature = "ssr"))]
     pub fn render_preview_matrix(
         &self,
         store: &NodeStore,
@@ -443,6 +449,7 @@ fn write_preview_inline_style(config: WidgetPreviewConfig, out: &mut String) {
     }
 }
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "ssr"))]
 fn write_preview_open_tag(config: WidgetPreviewConfig, out: &mut String) {
     out.push_str("<div");
     write_attr("data-nv-widget-preview", "true", out);
