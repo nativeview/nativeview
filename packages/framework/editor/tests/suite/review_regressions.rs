@@ -1277,3 +1277,106 @@ fn pass2_p2_2_choose_open_new_deactivates_superseded_choose_entries() {
         open.versions[1].chosen_by()
     );
 }
+
+// =============================================================================
+// Pass 3 Adversarial Review Regression Tests (`slot_followers` + `apply_join`)
+// =============================================================================
+
+#[test]
+fn pass3_trigger1_split_with_reparented_follower_then_join_back_matches_cold_read() {
+    let mut desk = Desk::with(1, &[]);
+    let b0 = desk.act(0, |e, c, now| e.insert_block(c, now, None, TEXT, "AB"));
+    let _b1 = desk.act(0, |e, c, now| e.insert_block(c, now, Some(b0), TEXT, "One"));
+    desk.act(0, |e, c, now| {
+        e.delete(c, now, Position::new(b0, 1), Position::new(b0, 2), false)
+    });
+    let _b2 = desk.act(0, |e, c, now| e.insert_block(c, now, Some(b0), TEXT, "Two"));
+    desk.act(0, |e, c, now| {
+        e.insert_text(c, now, Position::new(b0, 1), "C", false)
+    });
+    let rear_pos = desk.act(0, |e, c, now| e.split(c, now, Position::new(b0, 1), None));
+    assert_eq!(desk.texts(0), vec!["A", "C", "One", "Two"]);
+
+    let mut tracked = Structure::read(desk.client(0).doc(), DOC);
+    desk.act(0, |e, c, now| e.join_with_previous(c, now, rear_pos.block));
+
+    tracked.update(desk.client(0).doc(), DOC);
+    let cold = Structure::read(desk.client(0).doc(), DOC);
+    assert_eq!(tracked.blocks, cold.blocks, "tracked vs cold after join");
+    assert_matches_cold(&desk, 0, "editor vs cold after join of reparented rear");
+    assert_eq!(desk.texts(0), vec!["AC", "Two", "One"]);
+}
+
+#[test]
+fn pass3_trigger2_cold_read_preserves_reparented_followers_across_second_split() {
+    let mut desk = Desk::with(1, &[]);
+    let b0 = desk.act(0, |e, c, now| e.insert_block(c, now, None, TEXT, "ABDE"));
+    let _b1 = desk.act(0, |e, c, now| e.insert_block(c, now, Some(b0), TEXT, "One"));
+    let rear1_pos = desk.act(0, |e, c, now| e.split(c, now, Position::new(b0, 2), None));
+    let rear1 = rear1_pos.block;
+
+    // Materialize a cold `Structure::read` so `from_full_read` must populate `slot_followers`
+    // with `B1("One")` reparented onto `rear1`.
+    let mut tracked = Structure::read(desk.client(0).doc(), DOC);
+
+    desk.act(0, |e, c, now| {
+        e.delete(c, now, Position::new(rear1, 1), Position::new(rear1, 2), false)
+    });
+    let _b2 = desk.act(0, |e, c, now| {
+        e.insert_block(c, now, Some(rear1), TEXT, "Two")
+    });
+    desk.act(0, |e, c, now| {
+        e.insert_text(c, now, Position::new(rear1, 1), "F", false)
+    });
+    tracked.update(desk.client(0).doc(), DOC);
+
+    desk.act(0, |e, c, now| e.split(c, now, Position::new(rear1, 1), None));
+
+    tracked.update(desk.client(0).doc(), DOC);
+    let cold = Structure::read(desk.client(0).doc(), DOC);
+    assert_eq!(tracked.blocks, cold.blocks, "tracked vs cold on split2");
+    assert_matches_cold(&desk, 0, "editor vs cold on split2 after cold read");
+    assert_eq!(desk.texts(0), vec!["AB", "D", "F", "One", "Two"]);
+}
+
+#[test]
+fn pass3_trigger3_transitive_join_breaks_split_off_chain_and_matches_cold_read() {
+    // `b0("AE")` -> `b1("One")` behind `'E'` -> delete `'E'` -> `b2("Two")` behind `'A'` ->
+    // insert `"BD"` at 1 -> split into `b0("A")`, `rear1("BD")` (0 direct followers), `rear2("")`
+    // (holds deleted `'E'`, so `b1` is reparented onto `rear2`). Insert `b_other("Mid")` behind
+    // `b0` (landing directly before `rear1`), then join `rear1` onto `b_other`: `head(rear1)`
+    // becomes `b_other != b0`, breaking `Builder::split_off(b0, rear2)` and un-reparenting `b1`
+    // back onto `b0` (behind `b2`)!
+    let mut desk = Desk::with(1, &[]);
+    let b0 = desk.act(0, |e, c, now| e.insert_block(c, now, None, TEXT, "AE"));
+    let _b1 = desk.act(0, |e, c, now| e.insert_block(c, now, Some(b0), TEXT, "One"));
+    desk.act(0, |e, c, now| {
+        e.delete(c, now, Position::new(b0, 1), Position::new(b0, 2), false)
+    });
+    let _b2 = desk.act(0, |e, c, now| e.insert_block(c, now, Some(b0), TEXT, "Two"));
+    desk.act(0, |e, c, now| {
+        e.insert_text(c, now, Position::new(b0, 1), "BD", false)
+    });
+    let rear1 = desk
+        .act(0, |e, c, now| e.split(c, now, Position::new(b0, 1), None))
+        .block;
+    let _rear2 = desk
+        .act(0, |e, c, now| e.split(c, now, Position::new(rear1, 2), None))
+        .block;
+    let _b_other = desk.act(0, |e, c, now| {
+        e.insert_block(c, now, Some(b0), TEXT, "Mid")
+    });
+    assert_eq!(desk.texts(0), vec!["A", "Mid", "BD", "", "One", "Two"]);
+
+    let mut tracked = Structure::read(desk.client(0).doc(), DOC);
+    desk.act(0, |e, c, now| e.join_with_previous(c, now, rear1));
+
+    tracked.update(desk.client(0).doc(), DOC);
+    let cold_after = Structure::read(desk.client(0).doc(), DOC);
+    assert_eq!(
+        tracked.blocks, cold_after.blocks,
+        "tracked vs cold after transitive split-chain join"
+    );
+    assert_matches_cold(&desk, 0, "editor vs cold after transitive split-chain join");
+    assert_eq!(desk.texts(0), vec!["A", "MidBD", "", "Two", "One"]);
+}

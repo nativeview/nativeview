@@ -3,8 +3,8 @@
 use nativeview_crdt::{OpId, PeerId};
 use nativeview_sync::{StateKey, SyncDoc};
 
+use crate::build::Builder;
 use crate::log::{self, Behind, Change, Effect, Entry, Id, Logged, Place, SegmentId};
-use crate::parts::Parts;
 use crate::{FastMap, FastSet, OneOrMore, fast_map_with_capacity};
 
 use super::Structure;
@@ -59,9 +59,10 @@ impl IncrementalState {
         key: StateKey,
         logged: &[Logged],
         effects: &[Effect<'_>],
-        parts: &Parts,
+        builder: &Builder<'_>,
         standing_slots: &FastMap<SegmentId, Id>,
     ) -> Self {
+        let parts = &builder.parts;
         let (rga_total_nodes, op_ids) = doc
             .read_rga(key)
             .map_or((0, Vec::new()), |rga| {
@@ -70,8 +71,7 @@ impl IncrementalState {
         let est = standing_slots.len();
         let mut slot_owner = fast_map_with_capacity(est);
         let mut slot_has_through = FastSet::default();
-        let mut slot_followers: FastMap<Option<Id>, OneOrMore<Option<Behind>>> =
-            fast_map_with_capacity(est);
+        let slot_followers = builder.resolved_followers();
         let mut text_info = fast_map_with_capacity(est);
         let mut explicit_kinds = FastMap::default();
         let mut attr_orders = FastMap::default();
@@ -80,31 +80,19 @@ impl IncrementalState {
             let rga_pos = effect.order.0 as usize;
             let entry_id = effect.order.1;
             match effect.change {
-                Change::New { place, .. } => {
+                Change::New { .. } => {
                     let text = effect.text_raw;
                     let seg = SegmentId::start(text);
                     slot_owner.insert(entry_id, seg);
                     text_info.insert(text, (entry_id, rga_pos));
-                    let behind = place.map(|p| p.behind);
-                    slot_followers
-                        .entry(place.map(|p| p.slot))
-                        .and_modify(|list| list.push(behind))
-                        .or_insert_with(|| OneOrMore::new(behind));
                 }
                 Change::Put {
-                    segment,
-                    place,
-                    through,
+                    segment, through, ..
                 } => {
                     slot_owner.insert(entry_id, *segment);
                     if through.is_some() {
                         slot_has_through.insert(entry_id);
                     }
-                    let behind = place.map(|p| p.behind);
-                    slot_followers
-                        .entry(place.map(|p| p.slot))
-                        .and_modify(|list| list.push(behind))
-                        .or_insert_with(|| OneOrMore::new(behind));
                 }
                 Change::Kind { segment, .. } if effect.is_on => {
                     explicit_kinds.insert(*segment, rga_pos);

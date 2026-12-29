@@ -116,7 +116,7 @@ impl Structure {
             key,
             &logged,
             &effects,
-            &builder.parts,
+            &builder,
             &slots,
         );
         let est = order.len();

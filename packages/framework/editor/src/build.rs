@@ -4,7 +4,7 @@ use nativeview_sync::SyncDoc;
 
 use crate::log::{Behind, Change, Effect, Id, Latest, Order, Place, SegmentId};
 use crate::parts::Parts;
-use crate::{FastMap, fast_map_with_capacity};
+use crate::{FastMap, OneOrMore, fast_map_with_capacity};
 
 /// Compressed sparse row (CSR) table of child segments per parent segment (2 flat `Vec`s total).
 pub(crate) struct Children {
@@ -452,5 +452,30 @@ impl<'a> Builder<'a> {
     pub(crate) fn birth_entry(&self, segment: usize) -> Option<Id> {
         let entry = self.slots.get(*self.birth.get(segment)?)?.order.1;
         (entry != NO_ENTRY).then_some(entry)
+    }
+
+    /// Effective parent-slot followers resolved by [`Self::parent`] (including followers
+    /// reparented onto split rears), keeping incremental state isomorphic to [`Self::walk`].
+    pub(crate) fn resolved_followers(&self) -> FastMap<Option<Id>, OneOrMore<Option<Behind>>> {
+        let mut out: FastMap<Option<Id>, OneOrMore<Option<Behind>>> =
+            fast_map_with_capacity(self.slots.len());
+        for (ix, slot) in self.slots.iter().enumerate() {
+            let parent_id = match self.parent(ix) {
+                None => None,
+                Some(Some(parent_slot)) => {
+                    let entry = self.slots[parent_slot].order.1;
+                    if entry == NO_ENTRY {
+                        continue;
+                    }
+                    Some(entry)
+                }
+                Some(None) => continue,
+            };
+            let behind = slot.place.map(|p| p.behind);
+            out.entry(parent_id)
+                .and_modify(|list| list.push(behind))
+                .or_insert_with(|| OneOrMore::new(behind));
+        }
+        out
     }
 }

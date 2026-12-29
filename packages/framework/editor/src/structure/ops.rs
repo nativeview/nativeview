@@ -356,13 +356,31 @@ impl Structure {
         if !front_ok || !rear_ok {
             return false;
         }
-        if let Some(inc) = self.inc_ref()
-            && let Some(rear_slot) = inc.active_slot_of.get(&segment)
-            && (inc.slot_has_through.contains(rear_slot)
-                || (inc.split_texts.contains_key(&segment.text)
-                    && inc.slot_followers.contains_key(&Some(*rear_slot))))
-        {
-            return false;
+        if let Some(inc) = self.inc_ref() {
+            if let Some(rear_slot) = inc.active_slot_of.get(&segment)
+                && inc.slot_has_through.contains(rear_slot)
+            {
+                return false;
+            }
+            if let Some(split_segs) = inc.split_texts.get(&segment.text) {
+                let simple_pair_without_followers = holding_seg.text == segment.text
+                    && split_segs.len() == 2
+                    && inc
+                        .active_slot_of
+                        .get(&segment)
+                        .is_some_and(|rear_slot| !inc.slot_followers.contains_key(&Some(*rear_slot)))
+                    && inc
+                        .active_slot_of
+                        .get(&split_segs[0])
+                        .is_some_and(|front_slot| {
+                            inc.slot_followers
+                                .get(&Some(*front_slot))
+                                .is_none_or(|f| f.len() <= 1)
+                        });
+                if !simple_pair_without_followers {
+                    return false;
+                }
+            }
         }
         let rear = self.blocks.remove(rear_idx);
         if let Some(inc) = self.inc_mut() {
