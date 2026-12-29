@@ -74,7 +74,7 @@ public struct NvVideoProps: Equatable, Sendable {
 }
 
 #if !os(watchOS)
-private func nvAppleResizeMode(for fit: NvVideoResizeMode) -> NvAppleVideoResizeMode {
+public func nvAppleResizeMode(for fit: NvVideoResizeMode) -> NvAppleVideoResizeMode {
     switch fit {
     case .contain: return NV_APPLE_VIDEO_FIT_CONTAIN
     case .cover: return NV_APPLE_VIDEO_FIT_COVER

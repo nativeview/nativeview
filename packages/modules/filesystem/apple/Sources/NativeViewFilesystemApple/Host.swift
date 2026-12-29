@@ -304,6 +304,81 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
 
     private static let ioQueue = DispatchQueue.global(qos: .userInitiated)
 
+    private func runAsyncIo<T: Sendable>(
+        requestId: UInt64,
+        completion: @escaping @Sendable (Result<T, DirectError>) -> Void,
+        _ work: @escaping @Sendable () -> Result<T, DirectError>
+    ) {
+        Self.ioQueue.async {
+            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
+                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
+                return
+            }
+            completion(work())
+        }
+    }
+
+    private func runVoidUtf8Op(
+        requestId: UInt64,
+        arg: String,
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void,
+        _ op: @escaping @Sendable (OpaquePointer, UnsafePointer<CChar>?, Int) -> Int32
+    ) {
+        runAsyncIo(requestId: requestId, completion: completion) {
+            let rc = withUtf8CBytes(arg) { ptr, len in op(self.core, ptr, len) }
+            return rc == NV_FS_APPLE_OK ? .success(()) : .failure(.status(rc))
+        }
+    }
+
+    private func runStringUtf8Op(
+        requestId: UInt64,
+        arg: String,
+        completion: @escaping @Sendable (Result<String, DirectError>) -> Void,
+        _ op: @escaping @Sendable (
+            OpaquePointer,
+            UnsafePointer<CChar>?,
+            Int,
+            @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void,
+            UnsafeMutableRawPointer?
+        ) -> Int32
+    ) {
+        runAsyncIo(requestId: requestId, completion: completion) {
+            let collector = StringCollector()
+            let rc = withUtf8CBytes(arg) { ptr, len in
+                op(self.core, ptr, len, collectPathTrampoline, Unmanaged.passUnretained(collector).toOpaque())
+            }
+            if rc == NV_FS_APPLE_OK && !collector.value.isEmpty {
+                return .success(collector.value)
+            }
+            return .failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.ioError.rawValue))
+        }
+    }
+
+    private func runGrantStateOp(
+        requestId: UInt64,
+        uri: String,
+        mode: AccessMode,
+        completion: @escaping @Sendable (Result<GrantState, DirectError>) -> Void,
+        _ op: @escaping @Sendable (
+            OpaquePointer,
+            UnsafePointer<CChar>?,
+            Int,
+            UInt8,
+            UnsafeMutablePointer<UInt8>?
+        ) -> Int32
+    ) {
+        runAsyncIo(requestId: requestId, completion: completion) {
+            var stateRaw: UInt8 = 0
+            let rc = withUtf8CBytes(uri) { uPtr, uLen in
+                op(self.core, uPtr, uLen, mode.rawValue, &stateRaw)
+            }
+            guard rc == NV_FS_APPLE_OK, let state = GrantState(rawValue: stateRaw) else {
+                return .failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.internalError.rawValue))
+            }
+            return .success(state)
+        }
+    }
+
     public func readFile(
         surface: NvSurfaceToken,
         requestId: UInt64,
@@ -311,11 +386,7 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<[UInt8], DirectError>) -> Void
     ) {
         _ = surface
-        Self.ioQueue.async {
-            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
-                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
-                return
-            }
+        runAsyncIo(requestId: requestId, completion: completion) {
             let collector = BytesCollector()
             let rc = withUtf8CBytes(uri) { ptr, len in
                 nv_fs_apple_read_file(
@@ -326,11 +397,7 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
                     Unmanaged.passUnretained(collector).toOpaque()
                 )
             }
-            if rc == NV_FS_APPLE_OK {
-                completion(.success(collector.value))
-            } else {
-                completion(.failure(.status(rc)))
-            }
+            return rc == NV_FS_APPLE_OK ? .success(collector.value) : .failure(.status(rc))
         }
     }
 
@@ -342,21 +409,13 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
     ) {
         _ = surface
-        Self.ioQueue.async {
-            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
-                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
-                return
-            }
+        runAsyncIo(requestId: requestId, completion: completion) {
             let rc = withUtf8CBytes(uri) { uPtr, uLen in
                 data.withUnsafeBufferPointer { dBuf in
                     nv_fs_apple_write_file(self.core, uPtr, uLen, dBuf.baseAddress, dBuf.count)
                 }
             }
-            if rc == NV_FS_APPLE_OK {
-                completion(.success(()))
-            } else {
-                completion(.failure(.status(rc)))
-            }
+            return rc == NV_FS_APPLE_OK ? .success(()) : .failure(.status(rc))
         }
     }
 
@@ -367,19 +426,8 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
     ) {
         _ = surface
-        Self.ioQueue.async {
-            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
-                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
-                return
-            }
-            let rc = withUtf8CBytes(uri) { uPtr, uLen in
-                nv_fs_apple_delete_file(self.core, uPtr, uLen)
-            }
-            if rc == NV_FS_APPLE_OK {
-                completion(.success(()))
-            } else {
-                completion(.failure(.status(rc)))
-            }
+        runVoidUtf8Op(requestId: requestId, arg: uri, completion: completion) {
+            nv_fs_apple_delete_file($0, $1, $2)
         }
     }
 
@@ -391,27 +439,9 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<String, DirectError>) -> Void
     ) {
         _ = surface
-        Self.ioQueue.async {
-            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
-                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
-                return
-            }
-            let collector = StringCollector()
-            let rc = withUtf8CBytes(uri) { uPtr, uLen in
-                nv_fs_apple_persist_grant(
-                    self.core,
-                    uPtr,
-                    uLen,
-                    mode.rawValue,
-                    collectPathTrampoline,
-                    Unmanaged.passUnretained(collector).toOpaque()
-                )
-            }
-            if rc == NV_FS_APPLE_OK && !collector.value.isEmpty {
-                completion(.success(collector.value))
-            } else {
-                completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.ioError.rawValue)))
-            }
+        let rawMode = mode.rawValue
+        runStringUtf8Op(requestId: requestId, arg: uri, completion: completion) {
+            nv_fs_apple_persist_grant($0, $1, $2, rawMode, $3, $4)
         }
     }
 
@@ -422,26 +452,8 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<String, DirectError>) -> Void
     ) {
         _ = surface
-        Self.ioQueue.async {
-            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
-                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
-                return
-            }
-            let collector = StringCollector()
-            let rc = withUtf8CBytes(token) { tPtr, tLen in
-                nv_fs_apple_resolve_grant(
-                    self.core,
-                    tPtr,
-                    tLen,
-                    collectPathTrampoline,
-                    Unmanaged.passUnretained(collector).toOpaque()
-                )
-            }
-            if rc == NV_FS_APPLE_OK && !collector.value.isEmpty {
-                completion(.success(collector.value))
-            } else {
-                completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.ioError.rawValue)))
-            }
+        runStringUtf8Op(requestId: requestId, arg: token, completion: completion) {
+            nv_fs_apple_resolve_grant($0, $1, $2, $3, $4)
         }
     }
 
@@ -453,20 +465,8 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<GrantState, DirectError>) -> Void
     ) {
         _ = surface
-        Self.ioQueue.async {
-            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
-                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
-                return
-            }
-            var stateRaw: UInt8 = 0
-            let rc = withUtf8CBytes(uri) { uPtr, uLen in
-                nv_fs_apple_check_grant(self.core, uPtr, uLen, mode.rawValue, &stateRaw)
-            }
-            guard rc == NV_FS_APPLE_OK, let state = GrantState(rawValue: stateRaw) else {
-                completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.internalError.rawValue)))
-                return
-            }
-            completion(.success(state))
+        runGrantStateOp(requestId: requestId, uri: uri, mode: mode, completion: completion) {
+            nv_fs_apple_check_grant($0, $1, $2, $3, $4)
         }
     }
 
@@ -478,20 +478,8 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<GrantState, DirectError>) -> Void
     ) {
         _ = surface
-        Self.ioQueue.async {
-            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
-                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
-                return
-            }
-            var stateRaw: UInt8 = 0
-            let rc = withUtf8CBytes(uri) { uPtr, uLen in
-                nv_fs_apple_request_grant(self.core, uPtr, uLen, mode.rawValue, &stateRaw)
-            }
-            guard rc == NV_FS_APPLE_OK, let state = GrantState(rawValue: stateRaw) else {
-                completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.internalError.rawValue)))
-                return
-            }
-            completion(.success(state))
+        runGrantStateOp(requestId: requestId, uri: uri, mode: mode, completion: completion) {
+            nv_fs_apple_request_grant($0, $1, $2, $3, $4)
         }
     }
 
@@ -502,19 +490,8 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
     ) {
         _ = surface
-        Self.ioQueue.async {
-            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
-                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
-                return
-            }
-            let rc = withUtf8CBytes(token) { tPtr, tLen in
-                nv_fs_apple_release_grant(self.core, tPtr, tLen)
-            }
-            if rc == NV_FS_APPLE_OK {
-                completion(.success(()))
-            } else {
-                completion(.failure(.status(rc)))
-            }
+        runVoidUtf8Op(requestId: requestId, arg: token, completion: completion) {
+            nv_fs_apple_release_grant($0, $1, $2)
         }
     }
 

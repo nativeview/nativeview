@@ -60,19 +60,28 @@ extension NvWidgetSceneLowerer {
         let verticalAlignment: NvWidgetVerticalAlignment
     }
 
+    private func hasDisplayKind<View: SceneViewABI>(
+        reader: SceneReader<View>,
+        node: Int,
+        layoutTable: TableReader?,
+        boxKind: UInt32,
+        display: NvDisplay
+    ) -> Bool {
+        if UInt32(reader.facts.boxKindsAt(UInt32(node))) == boxKind {
+            return true
+        }
+        guard let layoutTable, let row = reader.tableRow(layoutTable, forNode: node),
+              let raw = layoutTable.enumValue(row, NvTables.Layout.display)
+        else { return false }
+        return NvDisplay(rawValue: raw) == display
+    }
+
     internal func isDisplayNone<View: SceneViewABI>(
         reader: SceneReader<View>,
         node: Int,
         layoutTable: TableReader?
     ) -> Bool {
-        if UInt32(reader.facts.boxKindsAt(UInt32(node))) == nvBoxKindNone {
-            return true
-        }
-        guard let layoutTable, let row = reader.tableRow(layoutTable, forNode: node),
-              let raw = layoutTable.enumValue(row, NvTables.Layout.display),
-              let disp = NvDisplay(rawValue: raw)
-        else { return false }
-        return disp == .none_
+        hasDisplayKind(reader: reader, node: node, layoutTable: layoutTable, boxKind: nvBoxKindNone, display: .none_)
     }
 
     internal func isDisplayContents<View: SceneViewABI>(
@@ -80,14 +89,7 @@ extension NvWidgetSceneLowerer {
         node: Int,
         layoutTable: TableReader?
     ) -> Bool {
-        if UInt32(reader.facts.boxKindsAt(UInt32(node))) == nvBoxKindContents {
-            return true
-        }
-        guard let layoutTable, let row = reader.tableRow(layoutTable, forNode: node),
-              let raw = layoutTable.enumValue(row, NvTables.Layout.display),
-              let disp = NvDisplay(rawValue: raw)
-        else { return false }
-        return disp == .contents
+        hasDisplayKind(reader: reader, node: node, layoutTable: layoutTable, boxKind: nvBoxKindContents, display: .contents)
     }
 
     internal func isAbsolutePositioned<View: SceneViewABI>(

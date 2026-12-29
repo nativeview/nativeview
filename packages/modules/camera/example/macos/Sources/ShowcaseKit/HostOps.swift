@@ -132,35 +132,12 @@ public final class AppleCameraOpsClient: @unchecked Sendable {
             completion(.failure(.status(ModStatus.unsupported.rawValue)))
             return
         }
-        let encoded: [UInt8]
-        do {
-            var writer = WireWriter()
-            try config.encodeWire(into: &writer)
-            encoded = writer.bytes
-        } catch {
-            completion(.failure(.status(ModStatus.codec.rawValue)))
-            return
-        }
-        invokeAsync(
-            call: { doneCtx in
-                encoded.withUnsafeBufferPointer { buf in
-                    fn(
-                        ops.host_ctx,
-                        surface,
-                        requestId,
-                        buf.isEmpty ? nil : buf.baseAddress,
-                        buf.count,
-                        asyncBytesTrampoline,
-                        doneCtx
-                    )
-                }
+        invokeAsyncEncoded(
+            encode: { try config.encodeWire(into: &$0) },
+            call: { ptr, len, doneCtx in
+                fn(ops.host_ctx, surface, requestId, ptr, len, asyncBytesTrampoline, doneCtx)
             },
-            decode: { bytes in
-                var reader = WireReader(bytes)
-                let sid = try reader.readU32()
-                try reader.requireEnd()
-                return sid
-            },
+            decode: { try Self.decodeWireOne($0) { try $0.readU32() } },
             completion: completion
         )
     }
@@ -172,34 +149,12 @@ public final class AppleCameraOpsClient: @unchecked Sendable {
         config: CameraSessionConfig,
         completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
     ) {
-        guard let fn = ops.configure_session else {
-            completion(.failure(.status(ModStatus.unsupported.rawValue)))
-            return
-        }
-        let encoded: [UInt8]
-        do {
-            var writer = WireWriter()
-            try config.encodeWire(into: &writer)
-            encoded = writer.bytes
-        } catch {
-            completion(.failure(.status(ModStatus.codec.rawValue)))
-            return
-        }
-        invokeAsync(
-            call: { doneCtx in
-                encoded.withUnsafeBufferPointer { buf in
-                    fn(
-                        ops.host_ctx,
-                        surface,
-                        requestId,
-                        sessionId,
-                        buf.isEmpty ? nil : buf.baseAddress,
-                        buf.count,
-                        asyncBytesTrampoline,
-                        doneCtx
-                    )
-                }
-            },
+        invokeSessionWireAsync(
+            ops.configure_session,
+            surface: surface,
+            requestId: requestId,
+            sessionId: sessionId,
+            encode: { try config.encodeWire(into: &$0) },
             decode: { _ in () },
             completion: completion
         )
@@ -281,40 +236,13 @@ public final class AppleCameraOpsClient: @unchecked Sendable {
         opts: PhotoCaptureOptions,
         completion: @escaping @Sendable (Result<CapturedPhoto, DirectError>) -> Void
     ) {
-        guard let fn = ops.take_photo else {
-            completion(.failure(.status(ModStatus.unsupported.rawValue)))
-            return
-        }
-        let encoded: [UInt8]
-        do {
-            var writer = WireWriter()
-            try opts.encodeWire(into: &writer)
-            encoded = writer.bytes
-        } catch {
-            completion(.failure(.status(ModStatus.codec.rawValue)))
-            return
-        }
-        invokeAsync(
-            call: { doneCtx in
-                encoded.withUnsafeBufferPointer { buf in
-                    fn(
-                        ops.host_ctx,
-                        surface,
-                        requestId,
-                        sessionId,
-                        buf.isEmpty ? nil : buf.baseAddress,
-                        buf.count,
-                        asyncBytesTrampoline,
-                        doneCtx
-                    )
-                }
-            },
-            decode: { bytes in
-                var reader = WireReader(bytes)
-                let photo = try CapturedPhoto.decodeWire(from: &reader)
-                try reader.requireEnd()
-                return photo
-            },
+        invokeSessionWireAsync(
+            ops.take_photo,
+            surface: surface,
+            requestId: requestId,
+            sessionId: sessionId,
+            encode: { try opts.encodeWire(into: &$0) },
+            decode: { try Self.decodeWireOne($0, CapturedPhoto.decodeWire) },
             completion: completion
         )
     }
@@ -326,40 +254,13 @@ public final class AppleCameraOpsClient: @unchecked Sendable {
         opts: SnapshotOptions,
         completion: @escaping @Sendable (Result<CapturedPhoto, DirectError>) -> Void
     ) {
-        guard let fn = ops.take_snapshot else {
-            completion(.failure(.status(ModStatus.unsupported.rawValue)))
-            return
-        }
-        let encoded: [UInt8]
-        do {
-            var writer = WireWriter()
-            try opts.encodeWire(into: &writer)
-            encoded = writer.bytes
-        } catch {
-            completion(.failure(.status(ModStatus.codec.rawValue)))
-            return
-        }
-        invokeAsync(
-            call: { doneCtx in
-                encoded.withUnsafeBufferPointer { buf in
-                    fn(
-                        ops.host_ctx,
-                        surface,
-                        requestId,
-                        sessionId,
-                        buf.isEmpty ? nil : buf.baseAddress,
-                        buf.count,
-                        asyncBytesTrampoline,
-                        doneCtx
-                    )
-                }
-            },
-            decode: { bytes in
-                var reader = WireReader(bytes)
-                let photo = try CapturedPhoto.decodeWire(from: &reader)
-                try reader.requireEnd()
-                return photo
-            },
+        invokeSessionWireAsync(
+            ops.take_snapshot,
+            surface: surface,
+            requestId: requestId,
+            sessionId: sessionId,
+            encode: { try opts.encodeWire(into: &$0) },
+            decode: { try Self.decodeWireOne($0, CapturedPhoto.decodeWire) },
             completion: completion
         )
     }
@@ -371,34 +272,12 @@ public final class AppleCameraOpsClient: @unchecked Sendable {
         opts: RecordingOptions,
         completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
     ) {
-        guard let fn = ops.start_recording else {
-            completion(.failure(.status(ModStatus.unsupported.rawValue)))
-            return
-        }
-        let encoded: [UInt8]
-        do {
-            var writer = WireWriter()
-            try opts.encodeWire(into: &writer)
-            encoded = writer.bytes
-        } catch {
-            completion(.failure(.status(ModStatus.codec.rawValue)))
-            return
-        }
-        invokeAsync(
-            call: { doneCtx in
-                encoded.withUnsafeBufferPointer { buf in
-                    fn(
-                        ops.host_ctx,
-                        surface,
-                        requestId,
-                        sessionId,
-                        buf.isEmpty ? nil : buf.baseAddress,
-                        buf.count,
-                        asyncBytesTrampoline,
-                        doneCtx
-                    )
-                }
-            },
+        invokeSessionWireAsync(
+            ops.start_recording,
+            surface: surface,
+            requestId: requestId,
+            sessionId: sessionId,
+            encode: { try opts.encodeWire(into: &$0) },
             decode: { _ in () },
             completion: completion
         )
@@ -486,6 +365,76 @@ public final class AppleCameraOpsClient: @unchecked Sendable {
         }
         try reader.requireEnd()
         return items
+    }
+
+    private typealias SessionWireAsyncFn = @convention(c) (
+        UnsafeMutableRawPointer?,
+        NvSurfaceToken,
+        UInt64,
+        UInt32,
+        UnsafePointer<UInt8>?,
+        Int,
+        NvAsyncBytesDone?,
+        UnsafeMutableRawPointer?
+    ) -> Int32
+
+    private static func decodeWireOne<T>(
+        _ bytes: [UInt8],
+        _ decode: (inout WireReader) throws -> T
+    ) throws -> T {
+        var reader = WireReader(bytes)
+        let value = try decode(&reader)
+        try reader.requireEnd()
+        return value
+    }
+
+    private func invokeAsyncEncoded<T: Sendable>(
+        encode: (inout WireWriter) throws -> Void,
+        call: (UnsafePointer<UInt8>?, Int, UnsafeMutableRawPointer) -> Int32,
+        decode: @escaping @Sendable ([UInt8]) throws -> T,
+        completion: @escaping @Sendable (Result<T, DirectError>) -> Void
+    ) {
+        let encoded: [UInt8]
+        do {
+            var writer = WireWriter()
+            try encode(&writer)
+            encoded = writer.bytes
+        } catch {
+            completion(.failure(.status(ModStatus.codec.rawValue)))
+            return
+        }
+        invokeAsync(
+            call: { doneCtx in
+                encoded.withUnsafeBufferPointer { buf in
+                    call(buf.isEmpty ? nil : buf.baseAddress, buf.count, doneCtx)
+                }
+            },
+            decode: decode,
+            completion: completion
+        )
+    }
+
+    private func invokeSessionWireAsync<T: Sendable>(
+        _ fn: SessionWireAsyncFn?,
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        sessionId: UInt32,
+        encode: (inout WireWriter) throws -> Void,
+        decode: @escaping @Sendable ([UInt8]) throws -> T,
+        completion: @escaping @Sendable (Result<T, DirectError>) -> Void
+    ) {
+        guard let fn else {
+            completion(.failure(.status(ModStatus.unsupported.rawValue)))
+            return
+        }
+        invokeAsyncEncoded(
+            encode: encode,
+            call: { ptr, len, doneCtx in
+                fn(ops.host_ctx, surface, requestId, sessionId, ptr, len, asyncBytesTrampoline, doneCtx)
+            },
+            decode: decode,
+            completion: completion
+        )
     }
 
     private func invokeAsync<T: Sendable>(

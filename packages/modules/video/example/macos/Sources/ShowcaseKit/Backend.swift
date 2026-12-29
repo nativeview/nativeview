@@ -42,11 +42,7 @@ public let speedOptions: [Float] = [0.5, 1.0, 1.5, 2.0]
 
 /// Maps single-source `NvVideoTables.Values.VideoResizeMode` to the Apple C-core resize enum.
 public func appleResizeMode(for fit: NvVideoTables.Values.VideoResizeMode) -> NvAppleVideoResizeMode {
-    switch fit {
-    case .contain: return NV_APPLE_VIDEO_FIT_CONTAIN
-    case .cover: return NV_APPLE_VIDEO_FIT_COVER
-    case .fill: return NV_APPLE_VIDEO_FIT_FILL
-    }
+    nvAppleResizeMode(for: fit)
 }
 
 /// Human-readable label for a `VideoResizeMode`.
@@ -55,6 +51,8 @@ public func videoResizeModeLabel(_ fit: NvVideoTables.Values.VideoResizeMode) ->
     case .contain: return "Contain"
     case .cover: return "Cover"
     case .fill: return "Fill"
+    case .none_: return "None"
+    case .scaleDown: return "Scale Down"
     }
 }
 

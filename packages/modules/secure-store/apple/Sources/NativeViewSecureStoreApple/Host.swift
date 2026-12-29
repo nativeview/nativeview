@@ -3,24 +3,6 @@ import Foundation
 import NativeViewHost
 import NativeViewSecureStoreAppleCore
 
-private final class AppleSecretBox {
-    var bytes: [UInt8] = []
-}
-
-private func appleSecureStoreReadCallback(
-    ctx: UnsafeMutableRawPointer?,
-    ptr: UnsafePointer<UInt8>?,
-    len: Int
-) {
-    guard let ctx else { return }
-    let box = Unmanaged<AppleSecretBox>.fromOpaque(ctx).takeUnretainedValue()
-    if len == 0 || ptr == nil {
-        box.bytes = []
-    } else {
-        box.bytes = Array(UnsafeBufferPointer(start: ptr!, count: len))
-    }
-}
-
 /// Shared Apple (`Security.framework` Keychain) Swift 6 Direct-FFI SecureStore host leaf,
 /// delegating all Keychain operations to the canonical `NativeViewSecureStoreAppleCore` C/ObjC core.
 public final class AppleSecureStoreHost: SecureStoreProvider, Sendable {
@@ -37,22 +19,22 @@ public final class AppleSecureStoreHost: SecureStoreProvider, Sendable {
 
     public func get(surface: NvSurfaceToken, service: String, account: String) throws -> [UInt8]? {
         _ = surface
-        let box = AppleSecretBox()
-        let ctx = Unmanaged.passUnretained(box).toOpaque()
         var svc = service
         var acct = account
         var osStatus: Int32 = 0
-        let rc: Int32 = svc.withUTF8 { svcBuf in
-            acct.withUTF8 { acctBuf in
-                nv_secure_store_apple_get(
-                    svcBuf.isEmpty ? nil : svcBuf.baseAddress,
-                    svcBuf.count,
-                    acctBuf.isEmpty ? nil : acctBuf.baseAddress,
-                    acctBuf.count,
-                    appleSecureStoreReadCallback,
-                    ctx,
-                    &osStatus
-                )
+        let (rc, _, bytes) = withDirectOwnedBytes { sink, ctx in
+            svc.withUTF8 { svcBuf in
+                acct.withUTF8 { acctBuf in
+                    nv_secure_store_apple_get(
+                        svcBuf.isEmpty ? nil : svcBuf.baseAddress,
+                        svcBuf.count,
+                        acctBuf.isEmpty ? nil : acctBuf.baseAddress,
+                        acctBuf.count,
+                        sink,
+                        ctx,
+                        &osStatus
+                    )
+                }
             }
         }
         if rc == NV_SECURE_STORE_APPLE_OK_NONE {
@@ -61,7 +43,7 @@ public final class AppleSecureStoreHost: SecureStoreProvider, Sendable {
         if rc != NV_SECURE_STORE_APPLE_OK {
             throw DirectError.status(rc)
         }
-        return box.bytes
+        return bytes
     }
 
     public func set(surface: NvSurfaceToken, service: String, account: String, secret: [UInt8]) throws {

@@ -336,23 +336,20 @@ public struct NvWidgetCBridge: Sendable {
         }
     }
 
-    public func dispatchAction(
-        _ request: NvWidgetActionRequest
+    private func invokeActionWire(
+        encode: (inout WireWriter) throws(WireCodecError) -> Void,
+        call: (UnsafePointer<UInt8>?, UInt32, UnsafeMutablePointer<NvBufferSlice>?) -> Int32
     ) throws(NvWidgetBridgeError) -> NvWidgetActionResult {
         var writer = WireWriter()
         do {
-            try request.encodeWire(into: &writer)
+            try encode(&writer)
         } catch {
             throw .wireCodec(error)
         }
-        guard let reqLen = UInt32(exactly: writer.bytes.count) else { throw .status(.invalidArg) }
+        guard let len = UInt32(exactly: writer.bytes.count) else { throw .status(.invalidArg) }
         var outSlice = NvBufferSlice(ptr: nil, len: 0)
-        let rc: Int32 = writer.bytes.withUnsafeBufferPointer { reqBuf in
-            functions.dispatchAction(
-                reqBuf.isEmpty ? nil : reqBuf.baseAddress,
-                reqLen,
-                &outSlice
-            )
+        let rc: Int32 = writer.bytes.withUnsafeBufferPointer { buf in
+            call(buf.isEmpty ? nil : buf.baseAddress, len, &outSlice)
         }
         defer { functions.freeBuffer(outSlice) }
         let status = NvWidgetRuntimeStatus.fromRaw(rc)
@@ -362,30 +359,22 @@ public struct NvWidgetCBridge: Sendable {
         }
     }
 
+    public func dispatchAction(
+        _ request: NvWidgetActionRequest
+    ) throws(NvWidgetBridgeError) -> NvWidgetActionResult {
+        try invokeActionWire(
+            encode: { writer throws(WireCodecError) in try request.encodeWire(into: &writer) },
+            call: functions.dispatchAction
+        )
+    }
+
     public func completeHttpAction(
         _ completion: NvHttpActionCompletion
     ) throws(NvWidgetBridgeError) -> NvWidgetActionResult {
-        var writer = WireWriter()
-        do {
-            try completion.encodeWire(into: &writer)
-        } catch {
-            throw .wireCodec(error)
-        }
-        guard let respLen = UInt32(exactly: writer.bytes.count) else { throw .status(.invalidArg) }
-        var outSlice = NvBufferSlice(ptr: nil, len: 0)
-        let rc: Int32 = writer.bytes.withUnsafeBufferPointer { respBuf in
-            functions.completeHttpAction(
-                respBuf.isEmpty ? nil : respBuf.baseAddress,
-                respLen,
-                &outSlice
-            )
-        }
-        defer { functions.freeBuffer(outSlice) }
-        let status = NvWidgetRuntimeStatus.fromRaw(rc)
-        guard status == .ok else { throw .status(status) }
-        return try decodeOwnedSlice(outSlice) { r throws(WireCodecError) in
-            try NvWidgetActionResult.decodeWire(from: &r)
-        }
+        try invokeActionWire(
+            encode: { writer throws(WireCodecError) in try completion.encodeWire(into: &writer) },
+            call: functions.completeHttpAction
+        )
     }
 
     public func listConfigOptions(

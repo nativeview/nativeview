@@ -131,12 +131,11 @@ public struct NvAppleTimePickerRepresentable: NSViewRepresentable {
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSDatePicker, context: Context) -> CGSize? {
-        let fit = nsView.fittingSize
-        let naturalW = fit.width > 0 ? ceil(fit.width) : CGFloat(NvTimePickerModel.defaultWidthPx)
-        let naturalH = fit.height > 0 ? ceil(fit.height) : CGFloat(NvTimePickerModel.defaultHeightPx)
-        let w = proposal.width.map { min($0, naturalW) } ?? naturalW
-        let h = proposal.height.map { min($0, naturalH) } ?? naturalH
-        return CGSize(width: max(0, w), height: max(0, h))
+        proposal.clampedNativeControlSize(
+            fitting: nsView.fittingSize,
+            defaultWidth: CGFloat(NvTimePickerModel.defaultWidthPx),
+            defaultHeight: CGFloat(NvTimePickerModel.defaultHeightPx)
+        )
     }
 
     public static func dismantleNSView(_ nsView: NSDatePicker, coordinator: Coordinator) {
@@ -272,11 +271,11 @@ public struct NvAppleTimePickerRepresentable: UIViewRepresentable {
         let fit = (compressed.width.isFinite && compressed.width > 0 && compressed.height.isFinite && compressed.height > 0)
             ? compressed
             : uiView.sizeThatFits(.zero)
-        let naturalW = (fit.width.isFinite && fit.width > 0) ? ceil(fit.width) : CGFloat(NvTimePickerModel.defaultWidthPx)
-        let naturalH = (fit.height.isFinite && fit.height > 0) ? ceil(fit.height) : CGFloat(NvTimePickerModel.defaultHeightPx)
-        let w = proposal.width.map { min($0, naturalW) } ?? naturalW
-        let h = proposal.height.map { min($0, naturalH) } ?? naturalH
-        return CGSize(width: max(0, w), height: max(0, h))
+        return proposal.clampedNativeControlSize(
+            fitting: fit,
+            defaultWidth: CGFloat(NvTimePickerModel.defaultWidthPx),
+            defaultHeight: CGFloat(NvTimePickerModel.defaultHeightPx)
+        )
     }
 
     public static func dismantleUIView(_ uiView: UIDatePicker, coordinator: Coordinator) {

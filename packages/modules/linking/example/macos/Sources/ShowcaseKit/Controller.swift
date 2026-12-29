@@ -5,25 +5,10 @@ import NativeViewLinkingApple
 
 /// Formats `DirectError` and Swift errors into readable status feedback.
 public func formatLinkingError(_ error: Error) -> String {
-    if case let DirectError.status(code) = error {
-        switch code {
-        case ModStatus.invalidArg.rawValue:
-            return "Invalid Argument (status \(code))"
-        case ModStatus.unsupported.rawValue:
-            return "Unsupported (status \(code))"
-        case ModStatus.permissionDenied.rawValue:
-            return "Permission Denied (status \(code))"
-        case ModStatus.ioError.rawValue:
-            return "I/O Error — no registered handler (status \(code))"
-        case ModStatus.codec.rawValue:
-            return "Codec Error (status \(code))"
-        case ModStatus.cancelled.rawValue:
-            return "Cancelled (status \(code))"
-        default:
-            return "Direct Error (status \(code))"
-        }
+    if case let DirectError.status(code) = error, code == ModStatus.ioError.rawValue {
+        return "I/O Error — no registered handler (status \(code))"
     }
-    return error.localizedDescription
+    return DirectError.formatStatusMessage(error)
 }
 
 /// Outcome badge for a live showcase log entry.

@@ -3,12 +3,9 @@ import NativeViewHost
 import SwiftUI
 
 /// Unpacks engine `Rgba` (`r | g << 8 | b << 16 | a << 24`) into a SwiftUI `Color`.
+@inline(__always)
 public func nvContextMenuColor(rgba: UInt32) -> Color {
-    let r = Double(rgba & 0xFF) / 255.0
-    let g = Double((rgba >> 8) & 0xFF) / 255.0
-    let b = Double((rgba >> 16) & 0xFF) / 255.0
-    let a = Double((rgba >> 24) & 0xFF) / 255.0
-    return Color(.sRGB, red: r, green: g, blue: b, opacity: a)
+    Rgba(packed: rgba).swiftUIColor
 }
 
 @ViewBuilder

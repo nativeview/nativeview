@@ -95,27 +95,7 @@ let videoDirectEventSinkTrampoline: NvDirectEventSinkFn = { ctx, target, service
 
 /// Formats `DirectError` and Swift errors into structured user-facing status feedback.
 public func formatVideoError(_ error: Error) -> String {
-    if case let DirectError.status(code) = error {
-        switch code {
-        case ModStatus.invalidArg.rawValue:
-            return "Invalid Argument (status \(code))"
-        case ModStatus.notFound.rawValue:
-            return "Not Found (status \(code))"
-        case ModStatus.unsupported.rawValue:
-            return "Unsupported (status \(code))"
-        case ModStatus.permissionDenied.rawValue:
-            return "Permission Denied (status \(code))"
-        case ModStatus.ioError.rawValue:
-            return "I/O Error (status \(code))"
-        case ModStatus.codec.rawValue:
-            return "Codec Error (status \(code))"
-        case ModStatus.cancelled.rawValue:
-            return "Cancelled (status \(code))"
-        default:
-            return "Direct Error (status \(code))"
-        }
-    }
-    return error.localizedDescription
+    DirectError.formatStatusMessage(error)
 }
 
 /// Formats `VideoPlaybackState` for display.

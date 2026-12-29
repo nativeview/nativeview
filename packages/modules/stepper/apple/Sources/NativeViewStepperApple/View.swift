@@ -111,12 +111,11 @@ public struct NvAppleStepperRepresentable: NSViewRepresentable {
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSStepper, context: Context) -> CGSize? {
-        let fit = nsView.fittingSize
-        let naturalW = fit.width > 0 ? ceil(fit.width) : CGFloat(NvStepperModel.defaultWidthPx)
-        let naturalH = fit.height > 0 ? ceil(fit.height) : CGFloat(NvStepperModel.defaultHeightPx)
-        let w = proposal.width.map { min($0, naturalW) } ?? naturalW
-        let h = proposal.height.map { min($0, naturalH) } ?? naturalH
-        return CGSize(width: max(0, w), height: max(0, h))
+        proposal.clampedNativeControlSize(
+            fitting: nsView.fittingSize,
+            defaultWidth: CGFloat(NvStepperModel.defaultWidthPx),
+            defaultHeight: CGFloat(NvStepperModel.defaultHeightPx)
+        )
     }
 
     public static func dismantleNSView(_ nsView: NSStepper, coordinator: Coordinator) {
@@ -248,11 +247,11 @@ public struct NvAppleStepperRepresentable: UIViewRepresentable {
 
     public func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIStepper, context: Context) -> CGSize? {
         let fit = uiView.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
-        let naturalW = fit.width > 0 ? ceil(fit.width) : CGFloat(NvStepperModel.defaultWidthPx)
-        let naturalH = fit.height > 0 ? ceil(fit.height) : CGFloat(NvStepperModel.defaultHeightPx)
-        let w = proposal.width.map { min($0, naturalW) } ?? naturalW
-        let h = proposal.height.map { min($0, naturalH) } ?? naturalH
-        return CGSize(width: max(0, w), height: max(0, h))
+        return proposal.clampedNativeControlSize(
+            fitting: fit,
+            defaultWidth: CGFloat(NvStepperModel.defaultWidthPx),
+            defaultHeight: CGFloat(NvStepperModel.defaultHeightPx)
+        )
     }
 
     public static func dismantleUIView(_ uiView: UIStepper, coordinator: Coordinator) {

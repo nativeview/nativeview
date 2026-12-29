@@ -110,11 +110,7 @@ public struct NvLiveNotificationAttributes: ActivityAttributes, Sendable {
 @available(iOS 16.1, *)
 private extension Color {
     init(nvRgba: UInt32) {
-        let r = Double((nvRgba >> 24) & 0xFF) / 255.0
-        let g = Double((nvRgba >> 16) & 0xFF) / 255.0
-        let b = Double((nvRgba >> 8) & 0xFF) / 255.0
-        let a = Double(nvRgba & 0xFF) / 255.0
-        self.init(.sRGB, red: r, green: g, blue: b, opacity: a)
+        self = Rgba(bigEndianRgba: nvRgba).swiftUIColor
     }
 }
 

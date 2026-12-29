@@ -7,10 +7,6 @@ private final class AppleReadBox {
     var text: String?
 }
 
-private final class AppleBytesBox {
-    var bytes: [UInt8]?
-}
-
 private func appleClipboardReadCallback(
     ctx: UnsafeMutableRawPointer?,
     ptr: UnsafePointer<UInt8>?,
@@ -22,20 +18,6 @@ private func appleClipboardReadCallback(
         box.text = ""
     } else {
         box.text = String(decoding: UnsafeBufferPointer(start: ptr!, count: len), as: UTF8.self)
-    }
-}
-
-private func appleClipboardBytesCallback(
-    ctx: UnsafeMutableRawPointer?,
-    ptr: UnsafePointer<UInt8>?,
-    len: Int
-) {
-    guard let ctx else { return }
-    let box = Unmanaged<AppleBytesBox>.fromOpaque(ctx).takeUnretainedValue()
-    if len == 0 || ptr == nil {
-        box.bytes = []
-    } else {
-        box.bytes = Array(UnsafeBufferPointer(start: ptr!, count: len))
     }
 }
 
@@ -275,14 +257,14 @@ public final class AppleClipboardHost: NvInlineClipboardHost, Sendable {
 
     public func readImagePng(surface: NvSurfaceToken) throws -> [UInt8]? {
         _ = surface
-        let box = AppleBytesBox()
-        let ctx = Unmanaged.passUnretained(box).toOpaque()
-        let rc = withPasteboardName { ptr, len in
-            nv_clip_apple_read_image_png(ptr, len, appleClipboardBytesCallback, ctx)
+        let (rc, sink, bytes) = withDirectOwnedBytes { sink, ctx in
+            withPasteboardName { ptr, len in
+                nv_clip_apple_read_image_png(ptr, len, sink, ctx)
+            }
         }
         if rc == NV_CLIP_APPLE_OK_NONE { return nil }
         if rc != NV_CLIP_APPLE_OK { throw DirectError.status(rc) }
-        return box.bytes
+        return sink.called ? bytes : nil
     }
 
     public func writeImagePng(surface: NvSurfaceToken, png: [UInt8]) throws {
@@ -302,14 +284,15 @@ public final class AppleClipboardHost: NvInlineClipboardHost, Sendable {
 
     public func readFiles(surface: NvSurfaceToken) throws -> [String]? {
         _ = surface
-        let box = AppleBytesBox()
-        let ctx = Unmanaged.passUnretained(box).toOpaque()
-        let rc = withPasteboardName { ptr, len in
-            nv_clip_apple_read_files(ptr, len, appleClipboardBytesCallback, ctx)
+        let (rc, sink, bytes) = withDirectOwnedBytes { sink, ctx in
+            withPasteboardName { ptr, len in
+                nv_clip_apple_read_files(ptr, len, sink, ctx)
+            }
         }
         if rc == NV_CLIP_APPLE_OK_NONE { return nil }
         if rc != NV_CLIP_APPLE_OK { throw DirectError.status(rc) }
-        guard let raw = box.bytes else { return nil }
+        guard sink.called else { return nil }
+        let raw = bytes
         var out: [String] = []
         var start = 0
         for i in 0..<raw.count where raw[i] == 0 {

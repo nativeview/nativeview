@@ -214,6 +214,8 @@ public func formatResizeMode(_ mode: NvCameraTables.Values.CameraResizeMode) -> 
     case .cover: return "Cover"
     case .contain: return "Contain"
     case .fill: return "Fill"
+    case .none_: return "None"
+    case .scaleDown: return "Scale Down"
     }
 }
 

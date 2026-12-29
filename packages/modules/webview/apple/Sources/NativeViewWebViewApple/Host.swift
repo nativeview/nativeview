@@ -233,15 +233,26 @@ public final class AppleWebViewHost: WebViewProvider, Sendable {
         if st != Int32(NV_WEBVIEW_APPLE_OK) { throw DirectError.status(st) }
     }
 
-    public func navigate(surface: NvSurfaceToken, sessionId: UInt32, url: String) throws {
-        let bytes = Array(url.utf8)
-        let st = bytes.withUnsafeBufferPointer { buf in
-            let ptr = buf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: buf.count) { $0 }
-            return nv_webview_apple_navigate(
-                registry, surface.surface_id, surface.reload_gen, sessionId, ptr, buf.count
-            )
+    private func callSessionUtf8(
+        surface: NvSurfaceToken,
+        sessionId: UInt32,
+        _ text: String,
+        _ op: (OpaquePointer, UInt32, UInt32, UInt32, UnsafePointer<CChar>?, Int) -> Int32
+    ) throws {
+        var copy = text
+        let st = copy.withUTF8 { buf in
+            guard let base = buf.baseAddress, !buf.isEmpty else {
+                return op(registry, surface.surface_id, surface.reload_gen, sessionId, nil, 0)
+            }
+            return base.withMemoryRebound(to: CChar.self, capacity: buf.count) { ptr in
+                op(registry, surface.surface_id, surface.reload_gen, sessionId, ptr, buf.count)
+            }
         }
         if st != Int32(NV_WEBVIEW_APPLE_OK) { throw DirectError.status(st) }
+    }
+
+    public func navigate(surface: NvSurfaceToken, sessionId: UInt32, url: String) throws {
+        try callSessionUtf8(surface: surface, sessionId: sessionId, url, nv_webview_apple_navigate)
     }
 
     public func loadHtml(
@@ -359,14 +370,7 @@ public final class AppleWebViewHost: WebViewProvider, Sendable {
         sessionId: UInt32,
         message: String
     ) throws {
-        let bytes = Array(message.utf8)
-        let st = bytes.withUnsafeBufferPointer { buf in
-            let ptr = buf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: buf.count) { $0 }
-            return nv_webview_apple_post_message(
-                registry, surface.surface_id, surface.reload_gen, sessionId, ptr, buf.count
-            )
-        }
-        if st != Int32(NV_WEBVIEW_APPLE_OK) { throw DirectError.status(st) }
+        try callSessionUtf8(surface: surface, sessionId: sessionId, message, nv_webview_apple_post_message)
     }
 
     public func evaluateScript(
