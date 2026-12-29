@@ -63,7 +63,10 @@
 
 pub mod asset_source;
 mod dropped;
-pub use dropped::DroppedFile;
+pub use dropped::{
+    AsyncDroppedRead, DEFAULT_DROPPED_CHUNK_SIZE, DroppedFile, DroppedFileCancelToken,
+    DroppedFileStream,
+};
 #[cfg(feature = "devtools")]
 pub mod devtools;
 #[cfg(feature = "native")]

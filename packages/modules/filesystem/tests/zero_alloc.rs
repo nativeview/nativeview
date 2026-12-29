@@ -8,7 +8,7 @@ use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_filesystem::spec::wire::{dispatch_filesystem_wire, WireFilesystemClient};
 use nativeview_filesystem::{
-    box_filesystem_host_ops, AccessMode, DirectFilesystemClient, FilePickerOptions,
+    box_filesystem_host_ops, AccessMode, DirectFilesystemClient, DroppedFile, FilePickerOptions,
     FilesystemAsyncBackend, FilesystemBackend, FilesystemCapabilities, FilesystemService,
     GrantState, SaveFileOptions, StandardPathKind,
 };
@@ -200,5 +200,25 @@ fn filesystem_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     assert_eq!(
         allocs, 0,
         "filesystem steady-state ServiceSlots/Direct/Wire dispatch must do 0 heap allocations"
+    );
+}
+
+#[test]
+fn dropped_file_stream_steady_state_chunks_are_zero_alloc() {
+    let data = vec![0xABu8; 4096];
+    let mut stream = DroppedFile::from_bytes(data, 4096).unwrap().into_stream(256);
+
+    let (total_bytes, allocs) = count_allocs(|| {
+        let mut total = 0usize;
+        while let Some(chunk) = stream.next_chunk_sync().unwrap() {
+            total += black_box(chunk).len();
+        }
+        total
+    });
+
+    assert_eq!(total_bytes, 4096);
+    assert_eq!(
+        allocs, 0,
+        "DroppedFileStream::next_chunk_sync must do 0 heap allocations per chunk"
     );
 }

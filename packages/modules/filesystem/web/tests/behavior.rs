@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_filesystem::{
-    AccessMode, DirectFilesystemClient, FilePickerOptions, FilesystemAsyncBackend,
-    FilesystemBackend, GrantState, SaveFileOptions, StandardPathKind,
+    AccessMode, DirectFilesystemClient, FilePickerOptions, FilesystemBackend, GrantState,
+    SaveFileOptions, StandardPathKind,
 };
 use nativeview_filesystem_web::{
     web_filesystem, web_filesystem_host_ops, web_filesystem_service,

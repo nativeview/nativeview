@@ -13,6 +13,14 @@
 mod dropped;
 #[cfg(target_arch = "wasm32")]
 pub use dropped::WebDroppedFile;
+/// Cross-platform dropped-file reader alias on non-wasm targets (backed by
+/// [`nativeview_filesystem::DroppedFile`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub type WebDroppedFile = nativeview_filesystem::DroppedFile;
+
+pub use nativeview_filesystem::{
+    AsyncDroppedRead, DEFAULT_DROPPED_CHUNK_SIZE, DroppedFileCancelToken, DroppedFileStream,
+};
 
 use std::sync::Arc;
 

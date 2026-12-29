@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 7E (Parts 1–3) — `nativeview-search` Intent Search, Embeddable `nativeview-docs` & Cross-Platform Dropped-File Reads
+
+- **Intent & alias search (`packages/framework/search`)**: added `IntentMap` / `IntentMapBuilder` (`intent/{mod,builder}.rs`) with NFD combining-mark normalization, directional & bidirectional synonyms (`synonym_factor` vs verbatim `1.0` via `slot_verbatim`), finite-boost validation, multi-map `Index::intents` merging, and corpus-calibrated `query_lexical_rare` scaling preserving `exact title > prefix > intent > fuzzy` across 100-doc corpora (`CountingAlloc` guarded).
+- **Embeddable `nativeview-docs` & scoped async entity search (`packages/framework/docs`)**: added `EmbeddedDocsView` with white-label neutral defaults (`brand_mark`/`site_tagline`), non-clobbering host `ReactiveTraitStore` (`sync_host_traits`), open custom MDX host component rendering, `IntentSynonymIndex`, `spawn_in_scope(owner_scope)` + fallible `try_with_untracked`/`try_update` disposal safety, `close_search` cancellation, and NaN-safe tie-preserving `cmp_score_desc`.
+- **Cross-platform dropped-file byte/stream API (`packages/modules/filesystem`, `packages/modules/filesystem/web`)**: added safe dropped-file reading & streaming across native (`EINTR` retry loops, early-EOF `Take::limit(0)` parity, cancellation guards, `CountingAlloc` tests) and Web (`file.type_()` MIME fallback, chunked streaming, 2-pass `# READY` across `search`, `docs`, and `filesystem`).
+
+---
+
 ## Wave 7F — List Markers `flex1d`/Baseline & A11y `posinset`/`setsize`, 0-Alloc CJK Line Breaking & Taffy Conformance
 
 - **List markers `flex1d`/baseline & cross-platform `posinset`/`setsize` a11y (`layout`, `accessibility`, `accessibility/windows`, `host-java`, `compose`, `host-swift`, `watchos`)**: added outside-marker `flex1d` support (`flex1d/marker.rs` with `scrollbar_width() == 0.0` guard, translated `oof_candidates`, and differential `flex1d` vs `force_taffy_flexbox` parity tests); guarded incremental `Visual::VISIBILITY`, `UNTIL_FOUND`, and `INERT` changes in `accessibility/dirty.rs` so list siblings renumber without breaking 120 Hz opacity skips; centralized visibility/inert/`nv.set_semantics` list counting in `SceneListSemantics.java` (O(N) parent-hoisted, zero-alloc Compose `IntSetScratch`, 0-based `CollectionItemInfo`, root-level lists) and `ListSemantics.swift` (zero backend table literals, watchOS early `ownInert` pruning and 1-based VoiceOver positions; `625/625` Rust, `176` host-swift, `117` watchos, `11,743` host-java `-Werror`, `120/120` Compose).
