@@ -4,6 +4,7 @@
 
 pub mod ai;
 pub mod controls;
+mod device;
 mod diagrams;
 mod effects;
 pub mod indicators;
@@ -48,7 +49,7 @@ use crate::playgrounds::motion_stage::{MODULE_MOTION_SOURCE, MotionStageDemo};
 use crate::playgrounds::native_controls::NativeControlsDemo;
 
 /// All interactive module playground IDs registered in [`PlaygroundRegistry`].
-pub const MODULE_PLAYGROUND_IDS: [&str; 64] = [
+pub const MODULE_PLAYGROUND_IDS: [&str; 76] = [
     "module-button",
     "module-checkbox",
     "module-toggle",
@@ -113,6 +114,18 @@ pub const MODULE_PLAYGROUND_IDS: [&str; 64] = [
     "module-splash",
     "module-widgets",
     "module-web-auth",
+    "module-app-lifecycle",
+    "module-audio",
+    "module-drag-out",
+    "module-fonts",
+    "module-location",
+    "module-print",
+    "module-sensors",
+    "module-app-scene",
+    "module-desktop-menu",
+    "module-updater",
+    "module-secure-store",
+    "module-layout-yoga",
 ];
 
 pub(crate) const PG_CTRL_NATIVE_CONTROLS: u8 = 0;
@@ -215,6 +228,7 @@ define_split_view!(
 /// Registers every interactive module playground in [`MODULE_PLAYGROUND_IDS`] into `reg`.
 pub fn register_all(reg: &mut PlaygroundRegistry) {
     super::camera_stage::register(reg);
+    device::register(reg);
     diagrams::register(reg);
     effects::register(reg);
     interaction::register(reg);

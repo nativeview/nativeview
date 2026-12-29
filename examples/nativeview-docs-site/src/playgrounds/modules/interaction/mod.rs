@@ -1,6 +1,6 @@
 //! Playgrounds of the modules a reader touches, types, or waits for (`accessibility`, `clipboard`,
-//! `date-text`, `gestures`, `inspector`, `island`, `scroll-physics`, `shortcuts`, `tv`), in the
-//! `pg_interaction` chunk.
+//! `date-text`, `gestures`, `inspector`, `island`, `layout-yoga`, `scroll-physics`, `shortcuts`,
+//! `tv`), in the `pg_interaction` chunk.
 
 mod accessibility;
 mod clipboard;
@@ -8,6 +8,7 @@ mod date_text;
 mod gestures;
 mod inspector;
 mod island;
+mod layout_yoga;
 mod scroll_physics;
 mod shortcuts;
 mod tv;
@@ -24,6 +25,7 @@ const INSPECTOR: u8 = 5;
 const ISLAND: u8 = 6;
 const TV: u8 = 7;
 const SCROLL_PHYSICS: u8 = 8;
+const LAYOUT_YOGA: u8 = 9;
 
 define_split_view!(
     pg_interaction_split,
@@ -38,6 +40,7 @@ define_split_view!(
         ISLAND => AnyView::new(island::ModuleIslandDemo::new()),
         TV => AnyView::new(tv::ModuleTvDemo::new()),
         SCROLL_PHYSICS => AnyView::new(scroll_physics::ModuleScrollPhysicsDemo::new()),
+        LAYOUT_YOGA => AnyView::new(layout_yoga::ModuleLayoutYogaDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -104,5 +107,11 @@ pub(super) fn register(reg: &mut PlaygroundRegistry) {
             .with_description("Drag between chapters or pull past the edge to compare Apple and Android rubber-banding against Windows and Linux hard clamping.")
             .with_default_height(280),
         || pg_interaction_split(SCROLL_PHYSICS),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-layout-yoga", "Yoga Layout Engine", layout_yoga::source())
+            .with_description("Configure a flexbox row, toggle flex_grow and justify_content, and inspect computed layout coordinates.")
+            .with_default_height(260),
+        || pg_interaction_split(LAYOUT_YOGA),
     );
 }

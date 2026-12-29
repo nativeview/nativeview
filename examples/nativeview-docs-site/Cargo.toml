@@ -43,6 +43,8 @@ web = [
     "dep:wasm-bindgen",
     "dep:web-sys",
     "dep:nativeview-accessibility-web",
+    "dep:nativeview-app-lifecycle-web",
+    "dep:nativeview-audio-web",
     "dep:nativeview-backend-web",
     "dep:nativeview-backend-web-runtime",
     "dep:nativeview-button-web",
@@ -55,6 +57,8 @@ web = [
     "dep:nativeview-context-menu-web",
     "dep:nativeview-date-picker-web",
     "dep:nativeview-date-text-web",
+    "dep:nativeview-drag-out-web",
+    "dep:nativeview-fonts-web",
     "dep:nativeview-gauge-web",
     "dep:nativeview-gestures-web",
     "dep:nativeview-glass-web",
@@ -67,11 +71,14 @@ web = [
     "dep:nativeview-inspector-web",
     "dep:nativeview-island-web",
     "dep:nativeview-linking-web",
+    "dep:nativeview-location-web",
     "dep:nativeview-lottie-web",
     "dep:nativeview-motion-web",
     "dep:nativeview-native-component-web",
+    "dep:nativeview-print-web",
     "dep:nativeview-progress-web",
     "dep:nativeview-segmented-control-web",
+    "dep:nativeview-sensors-web",
     "dep:nativeview-shader-web",
     "dep:nativeview-select-web",
     "dep:nativeview-shortcuts-web",
@@ -106,6 +113,25 @@ nativeview-abi = { workspace = true }
 nativeview-accessibility = { workspace = true }
 nativeview-accessibility-web = { workspace = true, optional = true }
 nativeview-app = { workspace = true }
+nativeview-app-lifecycle = { workspace = true }
+nativeview-app-lifecycle-web = { version = "=0.2.0", path = "../../packages/modules/app-lifecycle/web", optional = true }
+nativeview-app-scene = { workspace = true }
+nativeview-audio = { workspace = true }
+nativeview-audio-web = { version = "=0.2.0", path = "../../packages/modules/audio/web", optional = true }
+nativeview-desktop-menu = { workspace = true }
+nativeview-drag-out = { workspace = true }
+nativeview-drag-out-web = { version = "=0.2.0", path = "../../packages/modules/drag-out/web", optional = true }
+nativeview-fonts = { workspace = true }
+nativeview-fonts-web = { version = "=0.2.0", path = "../../packages/modules/fonts/web", optional = true }
+nativeview-layout-yoga = { version = "=0.2.0", path = "../../packages/modules/layout-yoga", default-features = false }
+nativeview-location = { workspace = true }
+nativeview-location-web = { version = "=0.2.0", path = "../../packages/modules/location/web", optional = true }
+nativeview-print = { workspace = true }
+nativeview-print-web = { version = "=0.2.0", path = "../../packages/modules/print/web", optional = true }
+nativeview-secure-store = { workspace = true }
+nativeview-sensors = { workspace = true }
+nativeview-sensors-web = { version = "=0.2.0", path = "../../packages/modules/sensors/web", optional = true }
+nativeview-updater = { version = "=0.2.0", path = "../../packages/modules/updater", default-features = false }
 nativeview-devtools = { version = "=0.2.0", path = "../../packages/tools/devtools", optional = true }
 nativeview-button-web = { workspace = true, optional = true }
 nativeview-canvas = { workspace = true }

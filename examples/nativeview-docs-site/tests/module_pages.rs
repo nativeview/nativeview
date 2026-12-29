@@ -36,11 +36,16 @@ fn stage_pages_render_text_beside_their_live_stage() {
 fn every_module_page_names_its_crate_and_prose_pages_stay_a_reading_column() {
     let updater = ssr("/docs/modules/updater");
     assert!(updater.contains("docs-module-crate") && updater.contains("nativeview-updater"));
-    assert!(!updater.contains("docs-split-stage"), "no stage forced onto a prose page");
+    assert!(updater.contains("docs-split-stage"), "module pages carry their live stage");
+    let i18n = ssr("/docs/modules/i18n");
+    assert!(i18n.contains("docs-module-crate") && i18n.contains("nativeview-i18n"));
+    assert!(!i18n.contains("docs-split-stage"), "colocated framework prose page stays a reading column");
     let overview = ssr("/docs/modules");
     assert!(!overview.contains("docs-module-crate"), "the directory itself is no module page");
+    assert!(!overview.contains("docs-split-stage"), "overview stays a reading column");
     let guide = ssr("/docs/guides/styling");
     assert!(!guide.contains("docs-module-crate") && !guide.contains("docs-api-reference-link"));
+    assert!(!guide.contains("docs-split-stage"), "no stage forced onto a prose guide");
 }
 
 /// `Kbd` takes its keys as a property; `<Kbd>K</Kbd>` would show up as text.
@@ -52,22 +57,8 @@ fn no_page_shows_a_component_tag_as_text() {
     }
 }
 
-/// Modules whose page has no live demo yet. A new module ships with one; delete a line here when
-/// its demo lands.
-const MODULES_WITHOUT_A_DEMO: &[&str] = &[
-    "app-lifecycle",
-    "app-scene",
-    "audio",
-    "desktop-menu",
-    "drag-out",
-    "fonts",
-    "layout-yoga",
-    "location",
-    "print",
-    "secure-store",
-    "sensors",
-    "updater",
-];
+/// Modules whose page has no live demo yet. Every module now ships with one; keep this empty.
+const MODULES_WITHOUT_A_DEMO: &[&str] = &[];
 
 #[test]
 fn every_module_has_a_live_demo() {
@@ -411,4 +402,197 @@ fn web_auth_demo_blocks_invalid_urls_and_handles_missing_host_client() {
     assert!(h.text_of("web-auth-status").contains("Blocked javascript: URL"));
     h.press("web-auth-start");
     assert!(h.text_of("web-auth-status").contains("unavailable on this host"));
+}
+
+#[test]
+fn app_lifecycle_demo_renders_and_handles_missing_host() {
+    let html = ssr("/docs/modules/app-lifecycle");
+    assert!(html.contains("pg-mod-app-lifecycle-root"));
+    let mut h = InteractiveHarness::mount("/docs/modules/app-lifecycle");
+    assert!(h.text_of("lifecycle-status").contains("Draft saved"));
+    h.press("lifecycle-toggle-guard");
+    assert!(h.text_of("lifecycle-status").contains("unavailable"));
+}
+
+#[test]
+fn audio_demo_synthesizes_waveform_and_handles_speed_selection() {
+    let html = ssr("/docs/modules/audio");
+    assert!(html.contains("audio-waveform"));
+    let mut h = InteractiveHarness::mount("/docs/modules/audio");
+    assert!(h.text_of("audio-status").contains("Press Play"));
+    h.press("pg-mod-audio-rate-option-1.5x");
+    h.press("audio-play");
+    assert!(h.text_of("audio-status").contains("unavailable"));
+}
+
+#[test]
+fn drag_out_demo_validates_payloads_and_blocks_traversal() {
+    let html = ssr("/docs/modules/drag-out");
+    assert!(html.contains("drag-out-card"));
+    let mut h = InteractiveHarness::mount("/docs/modules/drag-out");
+    assert_eq!(h.text_of("drag-out-mime"), "application/pdf");
+    assert!(h.text_of("drag-out-validation").contains("Validated · 2 items"));
+    h.press("pg-mod-drag-out-payload-option-uri");
+    assert_eq!(h.text_of("drag-out-mime"), "text/uri-list");
+    h.press("pg-mod-drag-out-payload-option-unsafe");
+    assert_eq!(h.text_of("drag-out-mime"), "rejected");
+    assert!(h.text_of("drag-out-validation").contains("Blocked before OS drag"));
+}
+
+#[test]
+fn fonts_demo_computes_unicode_subset_and_handles_missing_host() {
+    let html = ssr("/docs/modules/fonts");
+    assert!(html.contains("fonts-specimen"));
+    let prefixed = render_nv_docs_ssr("/docs/modules/fonts", "/nv-docs", DocsViewport::desktop_default())
+        .unwrap_or_else(|e| panic!("prefixed SSR: {e}"))
+        .html;
+    assert!(prefixed.contains("fonts-specimen"));
+    assert_eq!(
+        nv_docs_site_config("/nv-docs").resolve_asset_href("assets/fonts/jetbrains-mono-latin.woff2"),
+        "/nv-docs/assets/fonts/jetbrains-mono-latin.woff2"
+    );
+    let mut h = InteractiveHarness::mount("/docs/modules/fonts");
+    assert!(h.text_of("fonts-range").contains("U+"));
+    h.press("fonts-toggle");
+    assert!(h.text_of("fonts-status").contains("unavailable"));
+}
+
+#[test]
+fn location_demo_evaluates_haversine_geofence_across_waypoints() {
+    let html = ssr("/docs/modules/location");
+    assert!(html.contains("location-card"));
+    let mut h = InteractiveHarness::mount("/docs/modules/location");
+    assert_eq!(h.text_of("location-zone"), "Inside 250 m zone");
+    h.press("pg-mod-location-spot-option-station");
+    assert_eq!(h.text_of("location-zone"), "Outside zone");
+    assert!(h.text_of("location-coords").contains("km"));
+    h.press("pg-mod-location-spot-option-airport");
+    assert_eq!(h.text_of("location-label"), "Airport Terminal");
+}
+
+#[test]
+fn print_demo_formats_css_page_rule_and_dimensions() {
+    let html = ssr("/docs/modules/print");
+    assert!(html.contains("print-preview"));
+    let mut h = InteractiveHarness::mount("/docs/modules/print");
+    assert_eq!(h.text_of("print-dims"), "595 × 842 pt");
+    assert!(h.text_of("print-css-rule").contains("@page"));
+    assert!(h.text_of("print-color-rule").contains("exact"));
+    h.press("print-bg");
+    assert!(h.text_of("print-color-rule").contains("economy"));
+    h.press("print-orientation");
+    assert_eq!(h.text_of("print-dims"), "842 × 595 pt");
+    h.press("pg-mod-print-paper-option-letter");
+    assert_eq!(h.text_of("print-dims"), "792 × 612 pt");
+    h.press("print-run");
+    assert!(h.text_of("print-status").contains("unavailable"));
+}
+
+#[test]
+fn sensors_demo_rotates_gravity_and_adjusts_tilt() {
+    let html = ssr("/docs/modules/sensors");
+    assert!(html.contains("sensors-level"));
+    let mut h = InteractiveHarness::mount("/docs/modules/sensors");
+    assert!(h.text_of("sensors-readout").contains("Roll +0.0°"));
+    h.press("pg-mod-sensors-preset-option-right");
+    assert!(h.text_of("sensors-readout").contains("Roll +14.0°"));
+    h.press("sensors-left");
+    assert!(h.text_of("sensors-readout").contains("Roll +9.0°"));
+    h.press("sensors-zero");
+    assert!(h.text_of("sensors-readout").contains("Roll +14.0°"));
+    h.press("pg-mod-sensors-preset-option-steep");
+    for _ in 0..4 {
+        h.press("sensors-right");
+    }
+    assert!(h.text_of("sensors-readout").contains("Roll +45.0°"));
+    h.press("sensors-left");
+    assert!(h.text_of("sensors-readout").contains("Roll +40.0°"));
+}
+
+#[test]
+fn app_scene_demo_toggles_surfaces_presence_and_progress() {
+    let html = ssr("/docs/modules/app-scene");
+    assert!(html.contains("app-scene-card"));
+    let mut h = InteractiveHarness::mount("/docs/modules/app-scene");
+    assert!(h.text_of("app-scene-presence").contains("Accessory"));
+    h.press("app-scene-settings");
+    assert!(h.text_of("app-scene-presence").contains("Standard"));
+    h.press("pg-mod-app-scene-progress-option-normal");
+    assert!(h.text_of("app-scene-summary").contains("72% running"));
+    // Closing the last open surface clears app progress in MemoryAppScene and syncs the UI.
+    h.press("app-scene-settings");
+    assert!(h.text_of("app-scene-presence").contains("Accessory"));
+    assert!(h.text_of("app-scene-summary").contains("Idle"));
+    h.press("app-scene-flyout");
+    assert!(h.text_of("app-scene-summary").contains("Flyout: open"));
+}
+
+#[test]
+fn desktop_menu_demo_patches_items_and_switches_platform_accelerators() {
+    let html = ssr("/docs/modules/desktop-menu");
+    assert!(html.contains("menu-list"));
+    let mut h = InteractiveHarness::mount("/docs/modules/desktop-menu");
+    assert_eq!(h.text_of("menu-accel-10"), "⌘S");
+    h.press("pg-mod-desktop-menu-platform-option-desktop");
+    assert_eq!(h.text_of("menu-accel-10"), "Ctrl+S");
+    assert_eq!(h.text_of("menu-accel-11"), "Ctrl+Shift+E");
+    h.press("menu-cmd-10");
+    assert_eq!(h.text_of("menu-cmd-10"), "Saved");
+    assert!(h.text_of("menu-status").contains("Save Changes"));
+    h.press("menu-toggle-dirty");
+    assert!(h.text_of("menu-cmd-10").contains("Save Changes"));
+    assert!(h.text_of("menu-status").contains("Save Changes enabled"));
+}
+
+#[test]
+fn updater_demo_buckets_installs_and_blocks_insecure_http_feeds() {
+    let html = ssr("/docs/modules/updater");
+    assert!(html.contains("updater-summary-card"));
+    let mut h = InteractiveHarness::mount("/docs/modules/updater");
+    assert!(h.text_of("updater-feed-status").contains("Feed OK · SHA-256"));
+    let initial_buckets = h.text_of("updater-buckets");
+    assert!(initial_buckets.contains("Receives 1.5.0") && initial_buckets.contains("Held on 1.4.2"));
+    h.press("pg-mod-updater-rollout-option-10");
+    assert!(!h.text_of("updater-buckets").contains("Receives 1.5.0"));
+    h.press("pg-mod-updater-rollout-option-100");
+    let full_buckets = h.text_of("updater-buckets");
+    assert!(full_buckets.contains("Receives 1.5.0") && !full_buckets.contains("Held on 1.4.2"));
+    h.press("updater-toggle-feed");
+    assert!(h.text_of("updater-feed-status").contains("Blocked insecure http://"));
+    assert!(h.text_of("updater-buckets").contains("Blocked (HTTP)"));
+}
+
+#[test]
+fn secure_store_demo_stores_rotates_reveals_and_deletes_secrets() {
+    let html = ssr("/docs/modules/secure-store");
+    assert!(html.contains("vault-card"));
+    let mut h = InteractiveHarness::mount("/docs/modules/secure-store");
+    assert_eq!(h.text_of("vault-presence"), "Empty");
+    h.press("vault-invalid");
+    assert!(h.text_of("vault-status").contains("Rejected empty service key"));
+    h.press("vault-store");
+    assert_eq!(h.text_of("vault-presence"), "Present");
+    assert!(h.text_of("vault-secret").contains("••••"));
+    h.press("vault-reveal");
+    assert!(h.text_of("vault-secret").contains("tok_live_v1_9f4a"));
+    h.press("vault-store");
+    assert!(h.text_of("vault-secret").contains("tok_live_v2_9f4a"));
+    h.press("vault-delete");
+    assert_eq!(h.text_of("vault-presence"), "Empty");
+}
+
+#[test]
+fn layout_yoga_demo_computes_flexbox_boxes_and_grows_middle_item() {
+    let html = ssr("/docs/modules/layout-yoga");
+    assert!(html.contains("yoga-canvas"));
+    let mut h = InteractiveHarness::mount("/docs/modules/layout-yoga");
+    assert!(h.text_of("yoga-readout").contains("x=[10, 112, 214]"));
+    assert!(h.text_of("yoga-readout").contains("middle w=56px"));
+    h.press("pg-mod-layout-yoga-justify-option-center");
+    assert!(h.text_of("yoga-readout").contains("x=[48, 112, 176]"));
+    h.press("pg-mod-layout-yoga-justify-option-start");
+    assert!(h.text_of("yoga-readout").contains("x=[10, 74, 138]"));
+    h.press("yoga-grow");
+    assert!(h.text_of("yoga-readout").contains("x=[10, 74, 214]"));
+    assert!(h.text_of("yoga-readout").contains("middle w=132px"));
 }

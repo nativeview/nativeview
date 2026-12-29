@@ -932,6 +932,252 @@ const demos = {
     await clickPopup(await openPopup(), "cancel");
     await waitText(cdp, "web-auth-status", "Sign-in cancelled.");
   },
+  "app-lifecycle": async (cdp, shot) => {
+    await waitText(cdp, "lifecycle-state", "Visible");
+    await waitText(cdp, "lifecycle-guard-count", "0 guards");
+    await waitText(cdp, "lifecycle-toggle-guard", "Mark unsaved");
+    assert(
+      (await cdp.eval(`(() => { const ev = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(ev); return ev.defaultPrevented; })()`)) === false,
+      "beforeunload not prevented before arming guard",
+    );
+    await click(cdp, "lifecycle-toggle-guard");
+    await waitText(cdp, "lifecycle-guard-count", "1 guard");
+    await waitText(cdp, "lifecycle-toggle-guard", "Mark saved");
+    await waitText(cdp, "lifecycle-status", "Unload guard #");
+    assert(
+      (await cdp.eval(`(() => { const ev = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(ev); return ev.defaultPrevented; })()`)) === true,
+      "beforeunload prevented while unload guard is armed",
+    );
+    await shot("armed");
+    await click(cdp, "lifecycle-refresh");
+    await waitText(cdp, "lifecycle-status", "Refreshed lifecycle snapshot");
+    await click(cdp, "lifecycle-toggle-guard");
+    await waitText(cdp, "lifecycle-guard-count", "0 guards");
+    await waitText(cdp, "lifecycle-status", "back/forward cache eligible");
+    assert(
+      (await cdp.eval(`(() => { const ev = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(ev); return ev.defaultPrevented; })()`)) === false,
+      "beforeunload no longer prevented after releasing guard",
+    );
+  },
+  audio: async (cdp, shot) => {
+    assert(await cdp.eval(`!!${byId("audio-bar-0")} && !!${byId("audio-bar-23")}`), "24 RMS waveform bars rendered");
+    await waitText(cdp, "audio-status", "Press Play");
+    await click(cdp, "pg-mod-audio-rate-option-1.5x");
+    await click(cdp, "audio-play");
+    await waitText(cdp, "audio-status", "Playing at 1.5×");
+    // Changing rate while actively playing updates the live WebAudio source rate.
+    await click(cdp, "pg-mod-audio-rate-option-2x");
+    await waitText(cdp, "audio-status", "Playing at 2.0×");
+    await shot("playing");
+    await click(cdp, "audio-play");
+    await waitText(cdp, "audio-status", "Stopped");
+  },
+  "drag-out": async (cdp, shot) => {
+    await waitText(cdp, "drag-out-mime", "application/pdf");
+    await waitText(cdp, "drag-out-validation", "Validated · 2 items");
+    await click(cdp, "drag-out-probe");
+    await waitText(cdp, "drag-out-host", "Host supports: drag-out");
+    await click(cdp, "pg-mod-drag-out-payload-option-uri");
+    await waitText(cdp, "drag-out-mime", "text/uri-list");
+    await click(cdp, "pg-mod-drag-out-payload-option-unsafe");
+    await waitText(cdp, "drag-out-mime", "rejected");
+    await waitText(cdp, "drag-out-validation", "Blocked before OS drag");
+    await shot("blocked");
+  },
+  fonts: async (cdp, shot) => {
+    await waitText(cdp, "fonts-range", "U+");
+    await click(cdp, "fonts-toggle");
+    await waitText(cdp, "fonts-status", "Registered NV Demo Mono");
+    assert(
+      await cdp.eval(`[...document.fonts].some(f => f.family.replace(/^['"]|['"]$/g, "") === "NV Demo Mono" && f.status === "loaded")`),
+      "NV Demo Mono loaded in document.fonts",
+    );
+    assert(
+      (await cdp.eval(`getComputedStyle(${byId("fonts-specimen-text")}).fontFamily`)).includes("NV Demo Mono"),
+      "specimen computed fontFamily uses NV Demo Mono",
+    );
+    await shot("registered");
+    await click(cdp, "fonts-toggle");
+    await waitText(cdp, "fonts-status", "Unregistered font face");
+    assert(
+      !(await cdp.eval(`[...document.fonts].some(f => f.family.replace(/^['"]|['"]$/g, "") === "NV Demo Mono")`)),
+      "NV Demo Mono removed from document.fonts after unregister",
+    );
+  },
+  location: async (cdp, shot) => {
+    await waitText(cdp, "location-zone", "Inside 250 m zone");
+    await click(cdp, "pg-mod-location-spot-option-station");
+    await waitText(cdp, "location-zone", "Outside zone");
+    await waitText(cdp, "location-coords", "km");
+    await shot("outside");
+    // Verify mid-flight cancellation (both Cancel button and switching waypoints while locating).
+    await cdp.eval(`(() => {
+      window.__nvOrigGeo = navigator.geolocation.getCurrentPosition.bind(navigator.geolocation);
+      navigator.geolocation.getCurrentPosition = () => {};
+    })()`);
+    try {
+      await click(cdp, "location-live");
+      await waitText(cdp, "location-note", "Requesting browser position");
+      assert(!(await cdp.eval(`${byId("location-cancel")}.disabled`)), "cancel enabled while locating");
+      await click(cdp, "location-cancel");
+      await waitText(cdp, "location-note", "Location request cancelled.");
+      assert(await cdp.eval(`${byId("location-cancel")}.disabled`), "cancel re-disabled after cancel");
+      await click(cdp, "location-live");
+      await waitText(cdp, "location-note", "Requesting browser position");
+      await click(cdp, "pg-mod-location-spot-option-airport");
+      await waitText(cdp, "location-note", "Showing preset waypoint.");
+      assert(await cdp.eval(`${byId("location-cancel")}.disabled`), "cancel re-disabled on waypoint switch");
+    } finally {
+      await cdp.eval(`if (window.__nvOrigGeo) { navigator.geolocation.getCurrentPosition = window.__nvOrigGeo; delete window.__nvOrigGeo; }`);
+    }
+    await click(cdp, "pg-mod-location-spot-option-station");
+    const origin = await cdp.eval(`location.origin`);
+    try {
+      await cdp.send("Browser.grantPermissions", { origin, permissions: ["geolocation"] });
+      await cdp.send("Emulation.setGeolocationOverride", {
+        latitude: 53.5415,
+        longitude: 9.9843,
+        accuracy: 12,
+      });
+      await click(cdp, "location-live");
+      await waitText(cdp, "location-label", "Device fix");
+      await waitText(cdp, "location-zone", "Inside 250 m zone");
+      await waitText(cdp, "location-note", "Live fix received (±12 m).");
+      await click(cdp, "location-reset");
+      await waitText(cdp, "location-label", "Central Station");
+    } finally {
+      await cdp.send("Emulation.clearGeolocationOverride").catch(() => {});
+    }
+    await click(cdp, "pg-mod-location-spot-option-pier");
+    await waitText(cdp, "location-zone", "Inside 250 m zone");
+  },
+  print: async (cdp, shot) => {
+    await waitText(cdp, "print-dims", "595 × 842 pt");
+    assert(await cdp.eval(`${byId("print-cancel")}.disabled`), "print-cancel starts disabled");
+    await waitText(cdp, "print-css-rule", "@page");
+    await waitText(cdp, "print-color-rule", "exact");
+    await click(cdp, "print-orientation");
+    await waitText(cdp, "print-dims", "842 × 595 pt");
+    assert((await cdp.eval(`${byId("print-orientation")}.getAttribute("aria-pressed")`)) === "true", "landscape toggle pressed");
+    await click(cdp, "pg-mod-print-paper-option-a5");
+    await waitText(cdp, "print-dims", "595 × 420 pt");
+    await click(cdp, "pg-mod-print-paper-option-letter");
+    await waitText(cdp, "print-dims", "792 × 612 pt");
+    await click(cdp, "print-bg");
+    assert((await cdp.eval(`${byId("print-bg")}.getAttribute("aria-pressed")`)) === "false", "print backgrounds untoggled");
+    await waitText(cdp, "print-color-rule", "economy");
+    await shot("letter-landscape");
+  },
+  sensors: async (cdp, shot) => {
+    await waitText(cdp, "sensors-readout", "Roll +0.0°");
+    assert(await cdp.eval(`${byId("sensors-zero")}.disabled`), "zero disabled when offset is 0");
+    await click(cdp, "pg-mod-sensors-preset-option-steep");
+    for (let i = 0; i < 4; i++) await click(cdp, "sensors-right");
+    await waitText(cdp, "sensors-readout", "Roll +45.0°");
+    assert(await cdp.eval(`${byId("sensors-right")}.disabled`), "right nudge disables at +45° clamp");
+    await click(cdp, "pg-mod-sensors-preset-option-right");
+    await waitText(cdp, "sensors-readout", "Roll +14.0°");
+    assert(
+      (await cdp.eval(`getComputedStyle(${byId("sensors-bubble")}).transform`)) !== "none",
+      "bubble translated off-center on tilt",
+    );
+    await click(cdp, "sensors-left");
+    await waitText(cdp, "sensors-readout", "Roll +9.0°");
+    assert(await cdp.eval(`!${byId("sensors-zero")}.disabled`), "zero enabled when offset is non-zero");
+    await click(cdp, "sensors-probe");
+    await waitText(cdp, "sensors-host", "Attitude");
+    await shot("tilted");
+  },
+  "app-scene": async (cdp, shot) => {
+    await waitText(cdp, "app-scene-presence", "Accessory");
+    await click(cdp, "app-scene-settings");
+    await waitText(cdp, "app-scene-presence", "Standard");
+    assert((await cdp.eval(`${byId("app-scene-settings")}.getAttribute("aria-pressed")`)) === "true", "settings pressed");
+    await click(cdp, "pg-mod-app-scene-progress-option-normal");
+    await waitText(cdp, "app-scene-summary", "72% running");
+    // Closing the sole non-hibernating surface clears app progress automatically.
+    await click(cdp, "app-scene-settings");
+    await waitText(cdp, "app-scene-presence", "Accessory");
+    await waitText(cdp, "app-scene-summary", "Idle");
+    // Open both singleton Settings window and hibernating Status flyout with 72% progress.
+    await click(cdp, "app-scene-settings");
+    await click(cdp, "app-scene-flyout");
+    await click(cdp, "pg-mod-app-scene-progress-option-normal");
+    await waitText(cdp, "app-scene-summary", "Settings: open · Flyout: open · 72% running");
+    assert((await cdp.eval(`${byId("app-scene-progress-track")}.getAttribute("aria-valuenow")`)) === "72", "progress bar aria-valuenow is 72");
+    await shot("standard-active");
+    // Toggling the status flyout hibernates it cleanly while Settings stays open.
+    await click(cdp, "app-scene-flyout");
+    await waitText(cdp, "app-scene-summary", "Flyout: closed");
+    assert((await cdp.eval(`${byId("app-scene-flyout")}.getAttribute("aria-pressed")`)) === "false", "flyout unpressed");
+  },
+  "desktop-menu": async (cdp, shot) => {
+    await waitText(cdp, "menu-accel-10", "⌘S");
+    await click(cdp, "pg-mod-desktop-menu-platform-option-desktop");
+    await waitText(cdp, "menu-accel-10", "Ctrl+S");
+    await waitText(cdp, "menu-accel-11", "Ctrl+Shift+E");
+    await click(cdp, "menu-cmd-10");
+    await waitText(cdp, "menu-cmd-10", "Saved");
+    await waitText(cdp, "menu-status", "Save Changes");
+    assert(await cdp.eval(`${byId("menu-cmd-10")}.disabled`), "Save disabled once clean");
+    await shot("saved");
+    await click(cdp, "menu-toggle-dirty");
+    assert(await cdp.eval(`!${byId("menu-cmd-10")}.disabled`), "Save re-enabled when dirty");
+    await waitText(cdp, "menu-status", "Save Changes enabled");
+  },
+  updater: async (cdp, shot) => {
+    await waitText(cdp, "updater-feed-status", "Feed OK · SHA-256");
+    await waitText(cdp, "updater-buckets", "Held on 1.4.2");
+    await click(cdp, "pg-mod-updater-rollout-option-10");
+    await cdp.waitFor(`!${byId("updater-buckets")}.textContent.includes("Receives 1.5.0")`, 3000, "10% rollout holds all 4 sample installs");
+    await click(cdp, "pg-mod-updater-rollout-option-100");
+    await cdp.waitFor(
+      `${byId("updater-buckets")}.textContent.includes("Receives 1.5.0") && !${byId("updater-buckets")}.textContent.includes("Held on 1.4.2")`,
+      3000,
+      "100% rollout serves all 4 sample installs",
+    );
+    await click(cdp, "updater-toggle-feed");
+    await waitText(cdp, "updater-feed-status", "Blocked insecure http://");
+    await waitText(cdp, "updater-buckets", "Blocked (HTTP)");
+    assert((await cdp.eval(`${byId("updater-toggle-feed")}.getAttribute("aria-pressed")`)) === "true", "insecure toggle pressed");
+    await shot("blocked-http");
+  },
+  "secure-store": async (cdp, shot) => {
+    await waitText(cdp, "vault-presence", "Empty");
+    assert(await cdp.eval(`${byId("vault-reveal")}.disabled && ${byId("vault-delete")}.disabled`), "reveal/delete start disabled");
+    await click(cdp, "vault-invalid");
+    await waitText(cdp, "vault-status", "Rejected empty service key");
+    await click(cdp, "vault-store");
+    await waitText(cdp, "vault-presence", "Present");
+    await waitText(cdp, "vault-secret", "••••");
+    await click(cdp, "vault-reveal");
+    await waitText(cdp, "vault-secret", "tok_live_v1_9f4a");
+    assert((await cdp.eval(`${byId("vault-reveal")}.getAttribute("aria-pressed")`)) === "true", "reveal pressed");
+    await click(cdp, "vault-store");
+    await waitText(cdp, "vault-secret", "tok_live_v2_9f4a");
+    await shot("revealed");
+    await click(cdp, "vault-delete");
+    await waitText(cdp, "vault-presence", "Empty");
+    assert(await cdp.eval(`${byId("vault-reveal")}.disabled && ${byId("vault-delete")}.disabled`), "reveal/delete re-disable on delete");
+    assert((await cdp.eval(`${byId("vault-reveal")}.getAttribute("aria-pressed")`)) === "false", "reveal aria-pressed resets on delete");
+  },
+  "layout-yoga": async (cdp, shot) => {
+    await waitText(cdp, "yoga-readout", "x=[10, 112, 214]");
+    await waitText(cdp, "yoga-readout", "middle w=56px");
+    await click(cdp, "pg-mod-layout-yoga-justify-option-center");
+    await waitText(cdp, "yoga-readout", "x=[48, 112, 176]");
+    await click(cdp, "pg-mod-layout-yoga-justify-option-start");
+    await waitText(cdp, "yoga-readout", "x=[10, 74, 138]");
+    const xs = await cdp.eval(`(() => {
+      const c = ${byId("yoga-canvas")}.getBoundingClientRect().left;
+      return [0, 1, 2].map(i => Math.round(document.querySelector('[data-testid="yoga-box-' + i + '"]').getBoundingClientRect().left - c));
+    })()`);
+    assert(Math.abs(xs[0] - 10) <= 2 && Math.abs(xs[1] - 74) <= 2 && Math.abs(xs[2] - 138) <= 2, `yoga Start boxes positioned at [10,74,138], got ${JSON.stringify(xs)}`);
+    await click(cdp, "yoga-grow");
+    await waitText(cdp, "yoga-readout", "middle w=132px");
+    assert((await cdp.eval(`${byId("yoga-grow")}.getAttribute("aria-pressed")`)) === "true", "grow pressed");
+    await shot("grown");
+  },
   "document-extract": async (cdp, shot) => {
     const field = `${byId("pg-mod-document-extract-root")}.querySelector("input")`;
     const search = async (text) => {

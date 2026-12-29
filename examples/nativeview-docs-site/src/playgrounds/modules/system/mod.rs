@@ -1,8 +1,10 @@
-//! Playgrounds of the modules that reach out of the page into the system (`filesystem`, `haptics`,
-//! `linking`, `media-picker`, `notifications`, `share`, `splash`, `web-auth`), in the `pg_system`
-//! chunk.
+//! Playgrounds of the modules that reach out of the page into the system (`app-scene`,
+//! `desktop-menu`, `filesystem`, `haptics`, `linking`, `media-picker`, `notifications`, `share`,
+//! `splash`, `web-auth`), in the `pg_system` chunk.
 
 mod access;
+mod app_scene;
+mod desktop_menu;
 mod filesystem;
 mod haptics;
 mod linking;
@@ -27,6 +29,8 @@ const NETWORK: u8 = 7;
 const PERMISSIONS: u8 = 8;
 const SPLASH: u8 = 9;
 const WEB_AUTH: u8 = 10;
+const APP_SCENE: u8 = 11;
+const DESKTOP_MENU: u8 = 12;
 define_split_view!(
     pg_system_split,
     "pg_system",
@@ -41,6 +45,8 @@ define_split_view!(
         PERMISSIONS => access::permissions(),
         SPLASH => AnyView::new(splash::ModuleSplashDemo::new()),
         WEB_AUTH => AnyView::new(web_auth::ModuleWebAuthDemo::new()),
+        APP_SCENE => AnyView::new(app_scene::ModuleAppSceneDemo::new()),
+        DESKTOP_MENU => AnyView::new(desktop_menu::ModuleDesktopMenuDemo::new()),
         NOTIFICATIONS => {
             #[cfg(all(target_arch = "wasm32", feature = "web"))]
             {
@@ -164,5 +170,17 @@ pub(super) fn register(reg: &mut PlaygroundRegistry) {
             .with_description("Sign in through a real same-origin browser popup, validate authorization URLs before launch, and inspect the callback code and state.")
             .with_default_height(240),
         || pg_system_split(WEB_AUTH),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-app-scene", "App Scene", app_scene::source())
+            .with_description("Open singleton secondary windows and status flyouts to watch Adaptive Dock presence and app-wide progress indicators update.")
+            .with_default_height(240),
+        || pg_system_split(APP_SCENE),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-desktop-menu", "Desktop Menu", desktop_menu::source())
+            .with_description("Build a validated command menu tree, switch between macOS and Windows/Linux accelerator formatting, and patch live enabled state.")
+            .with_default_height(240),
+        || pg_system_split(DESKTOP_MENU),
     );
 }

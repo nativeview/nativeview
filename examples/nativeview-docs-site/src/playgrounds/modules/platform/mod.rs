@@ -1,14 +1,16 @@
 //! Playgrounds of the modules between an app and its platform (`assets`, `document-extract`,
-//! `http`, `native-component`, `storage`, `system-env`, `web-element`, `web-html`, `websocket`,
-//! `webview`, `widgets`), in the `pg_platform` chunk.
+//! `http`, `native-component`, `secure-store`, `storage`, `system-env`, `updater`, `web-element`,
+//! `web-html`, `websocket`, `webview`, `widgets`), in the `pg_platform` chunk.
 
 mod assets;
 mod document_extract;
 mod http;
 mod native_component;
+mod secure_store;
 mod socket;
 mod storage;
 mod system_env;
+mod updater;
 mod web_element;
 mod web_html;
 mod webview;
@@ -31,6 +33,8 @@ const ASSETS: u8 = 7;
 const HTTP: u8 = 8;
 const NATIVE_COMPONENT: u8 = 9;
 const WIDGETS: u8 = 10;
+const UPDATER: u8 = 11;
+const SECURE_STORE: u8 = 12;
 
 define_split_view!(
     pg_platform_split,
@@ -47,6 +51,8 @@ define_split_view!(
         HTTP => AnyView::new(http::ModuleHttpDemo::new()),
         NATIVE_COMPONENT => AnyView::new(native_component::ModuleNativeComponentDemo::new()),
         WIDGETS => AnyView::new(widgets::ModuleWidgetsDemo::new()),
+        UPDATER => AnyView::new(updater::ModuleUpdaterDemo::new()),
+        SECURE_STORE => AnyView::new(secure_store::ModuleSecureStoreDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -145,5 +151,17 @@ pub(super) fn register(reg: &mut PlaygroundRegistry) {
             .with_description("Interact with a WidgetDomain hydration card across Home Screen and Lock Screen sizes with privacy redaction and tinted accents.")
             .with_default_height(310),
         || pg_platform_split(WIDGETS),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-updater", "Updater", updater::source())
+            .with_description("Simulate deterministic phased rollout percentages, SemVer upgrade checks, SHA-256 digests, and HTTPS feed enforcement.")
+            .with_default_height(310),
+        || pg_platform_split(UPDATER),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-secure-store", "Secure Store", secure_store::source())
+            .with_description("Store, rotate, reveal, and delete (service, account) secrets with key validation in an in-memory browser vault preview.")
+            .with_default_height(250),
+        || pg_platform_split(SECURE_STORE),
     );
 }
