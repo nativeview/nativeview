@@ -74,6 +74,10 @@ impl Structure {
         let place_valid = self.inc_ref().is_some_and(|inc| {
             inc.active_slot_of.get(&front_block_id) == Some(&place.slot)
                 && !inc.slot_has_through.contains(&place.slot)
+                && !inc
+                    .slot_followers
+                    .get(&Some(place.slot))
+                    .is_some_and(|f| f.len() > 1)
         });
         if !place_valid
             || !self.blocks[front_idx].open.is_empty()
@@ -171,9 +175,23 @@ impl Structure {
             inc.block_new_order.insert(insert_idx, text_order);
             inc.active_slot_of.insert(rear, entry_id);
             inc.slot_owner.insert(entry_id, rear);
-            *inc.slot_follower_count
-                .entry(Some(place.slot))
-                .or_insert(0) += 1;
+            let reparent = inc
+                .slot_followers
+                .get(&Some(place.slot))
+                .filter(|f| f.len() == 1)
+                .and_then(|f| f.first())
+                .filter(|b| {
+                    b.segment.text == rear.text
+                        && b.char
+                            .and_then(|c| seq.position(c.into()))
+                            .is_some_and(|pos| pos > seps[new_sep_idx].position)
+                });
+            if let Some(moved_behind) = reparent {
+                inc.slot_followers.remove(&Some(place.slot));
+                inc.slot_followers
+                    .insert(Some(entry_id), OneOrMore::new(Some(moved_behind)));
+            }
+            inc.record_follower(Some(place));
             inc.split_texts.insert(rear.text, next_segs);
             inc.multi_block_texts.insert(rear.text);
         }

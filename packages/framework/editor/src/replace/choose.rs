@@ -196,7 +196,24 @@ fn choose_open_new(
     passage: Id,
     version: Option<Id>,
 ) -> Result<(), EditorError> {
+    let prior_choices: Vec<IdSpan> = tx
+        .client
+        .doc()
+        .read_rga(tx.key)
+        .map_or_else(Vec::new, |rga| {
+            rga.iter_visible()
+                .filter(|node| tx.client.doc().is_on(tx.key, node.id))
+                .filter_map(|node| {
+                    let entry = crate::log::Entry::from_value(&node.value)?;
+                    matches!(entry.change, Change::Choose { place, .. } if place == passage)
+                        .then_some(IdSpan::new(node.id, 1))
+                })
+                .collect()
+        });
     let mut seen: Vec<Ids> = vec![Ids::from(IdSpan::new(passage.into(), 1))];
+    for &span in &prior_choices {
+        seen.push(Ids::from(span));
+    }
     for v in &open.versions {
         for (_, spans) in v.chars() {
             for &s in spans {
@@ -225,18 +242,26 @@ fn choose_open_new(
             chars: Vec::new(),
         });
     }
+    let mut off_about = Vec::new();
+    if !prior_choices.is_empty() {
+        off_about.push(About {
+            slot: log_slot,
+            ops: prior_choices,
+            chars: Vec::new(),
+        });
+    }
     if version.is_some() {
         let undo_deletes = author_withdraw_deletes(tx.client.doc(), log_slot, passage, own_key);
         if !undo_deletes.is_empty() {
-            tx.say(
-                false,
-                vec![About {
-                    slot: tx.client.doc().slot_name(own_key),
-                    ops: undo_deletes,
-                    chars: Vec::new(),
-                }],
-            )?;
+            off_about.push(About {
+                slot: tx.client.doc().slot_name(own_key),
+                ops: undo_deletes,
+                chars: Vec::new(),
+            });
         }
+    }
+    if !off_about.is_empty() {
+        tx.say(false, off_about)?;
     }
     tx.say(version.is_some(), about)?;
     Ok(())

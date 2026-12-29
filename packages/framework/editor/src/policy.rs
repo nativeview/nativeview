@@ -24,9 +24,15 @@ pub fn names_its_origin(records: &[CrdtRecord], kind: u16) -> bool {
     struct MonotonicChain {
         slot: (u16, u64),
         peer: PeerId,
-        first: u64,
+        extensible: bool,
         last: u64,
+        runs: Vec<(u64, u64)>,
         non_sep: Vec<u64>,
+    }
+    impl MonotonicChain {
+        fn contains_char(&self, seq: u64) -> bool {
+            self.runs.iter().any(|&(lo, hi)| seq >= lo && seq <= hi)
+        }
     }
 
     let mut marks: Vec<OriginMark> = Vec::new();
@@ -71,22 +77,27 @@ pub fn names_its_origin(records: &[CrdtRecord], kind: u16) -> bool {
                 let mut count = 0u64;
                 let mut non_sep = Vec::new();
                 for (offset, ch) in text.chars().enumerate() {
+                    let Some(seq) = id.seq.checked_add(offset as u64) else {
+                        return false;
+                    };
                     count += 1;
                     if ch != SEPARATOR {
-                        non_sep.push(id.seq + offset as u64);
+                        non_sep.push(seq);
                     }
                 }
                 if count == 0 {
                     continue;
                 }
                 let run_first = id.seq;
-                let run_last = id.seq + count - 1;
+                let Some(run_last) = id.seq.checked_add(count - 1) else {
+                    return false;
+                };
                 // In Fugue, a right-appended chain where each chunk's parent is strictly
                 // the previous chunk's last character is guaranteed monotonic in document
-                // order; any other insert starts a separate chain so `seq` bounds can
-                // never skip out-of-order inserts.
+                // order; keep exact inserted runs so sequence gaps cannot be forged as anchors.
                 let extends = chains.last_mut().filter(|c| {
-                    c.slot == slot
+                    c.extensible
+                        && c.slot == slot
                         && c.peer == id.peer
                         && *side == TextSide::Right
                         && *parent == Some(OpId::new(id.peer, c.last))
@@ -94,13 +105,15 @@ pub fn names_its_origin(records: &[CrdtRecord], kind: u16) -> bool {
                 });
                 if let Some(chain) = extends {
                     chain.last = run_last;
+                    chain.runs.push((run_first, run_last));
                     chain.non_sep.extend(non_sep);
                 } else {
                     chains.push(MonotonicChain {
                         slot,
                         peer: id.peer,
-                        first: run_first,
+                        extensible: true,
                         last: run_last,
+                        runs: vec![(run_first, run_last)],
                         non_sep,
                     });
                 }
@@ -111,13 +124,16 @@ pub fn names_its_origin(records: &[CrdtRecord], kind: u16) -> bool {
                         continue;
                     }
                     let first = part.span.id.seq;
-                    let last = part.span.last().seq;
+                    let Some(last) = first.checked_add(u64::from(part.span.len) - 1) else {
+                        return false;
+                    };
                     let non_sep: Vec<u64> = (first..=last).collect();
                     chains.push(MonotonicChain {
                         slot,
                         peer: part.span.id.peer,
-                        first,
+                        extensible: false,
                         last,
+                        runs: vec![(first, last)],
                         non_sep,
                     });
                 }
@@ -153,16 +169,14 @@ pub fn names_its_origin(records: &[CrdtRecord], kind: u16) -> bool {
             }
             let start_ok = m.start == TextAnchor::START
                 || (m.start.id.peer == chain.peer
-                    && m.start.id.seq >= chain.first
-                    && m.start.id.seq <= chain.last
+                    && chain.contains_char(m.start.id.seq)
                     && match m.start.side {
                         AnchorSide::Before => m.start.id.seq <= seq,
                         AnchorSide::After => m.start.id.seq < seq,
                     });
             let end_ok = m.end == TextAnchor::END
                 || (m.end.id.peer == chain.peer
-                    && m.end.id.seq >= chain.first
-                    && m.end.id.seq <= chain.last
+                    && chain.contains_char(m.end.id.seq)
                     && match m.end.side {
                         AnchorSide::After => m.end.id.seq >= seq,
                         AnchorSide::Before => m.end.id.seq > seq,

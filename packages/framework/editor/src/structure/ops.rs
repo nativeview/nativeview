@@ -91,9 +91,8 @@ impl Structure {
             let existing_followers = self
                 .inc
                 .as_ref()
-                .and_then(|inc| inc.slot_follower_count.get(&place_slot))
-                .copied()
-                .unwrap_or(0);
+                .and_then(|inc| inc.slot_followers.get(&place_slot))
+                .map_or(0, crate::OneOrMore::len);
             let later_neighbor = self
                 .inc
                 .as_ref()
@@ -130,7 +129,7 @@ impl Structure {
             inc.block_new_order.insert(insert_idx, rga_pos);
             inc.active_slot_of.insert(seg_id, id);
             inc.slot_owner.insert(id, seg_id);
-            *inc.slot_follower_count.entry(place_slot).or_insert(0) += 1;
+            inc.record_follower(place);
             inc.text_info.insert(text_raw, (id, rga_pos));
         }
         handled_deferred.insert(text_raw);
@@ -341,8 +340,17 @@ impl Structure {
             let front = &self.blocks[front_idx];
             let rear = &self.blocks[rear_idx];
             let f_ok = front.open.is_empty()
-                && front.segments.last().is_some_and(|s| s.id == holding_seg);
-            let r_ok = rear.open.is_empty() && rear.id == segment;
+                && front.segments.last().is_some_and(|s| s.id == holding_seg)
+                && !front
+                    .segments
+                    .iter()
+                    .any(|s| self.replacement_texts.contains(&s.id.text));
+            let r_ok = rear.open.is_empty()
+                && rear.id == segment
+                && !rear
+                    .segments
+                    .iter()
+                    .any(|s| self.replacement_texts.contains(&s.id.text));
             (f_ok, r_ok)
         };
         if !front_ok || !rear_ok {
@@ -350,7 +358,9 @@ impl Structure {
         }
         if let Some(inc) = self.inc_ref()
             && let Some(rear_slot) = inc.active_slot_of.get(&segment)
-            && inc.slot_has_through.contains(rear_slot)
+            && (inc.slot_has_through.contains(rear_slot)
+                || (inc.split_texts.contains_key(&segment.text)
+                    && inc.slot_followers.contains_key(&Some(*rear_slot))))
         {
             return false;
         }
@@ -380,24 +390,25 @@ impl Structure {
         place: Option<Place>,
         through: Behind,
     ) -> bool {
-        if self.replacement_texts.contains(&segment.text)
-            || self
-                .inc
-                .as_ref()
-                .is_some_and(|inc| inc.split_texts.contains_key(&segment.text))
-        {
-            return false;
-        }
         let Some(&src_idx) = self.homes.get(&segment) else {
             return false;
         };
-        if self.blocks[src_idx].id != segment
+        let src_has_complex_text = self.blocks[src_idx].segments.iter().any(|s| {
+            self.replacement_texts.contains(&s.id.text)
+                || self
+                    .inc
+                    .as_ref()
+                    .is_some_and(|inc| inc.split_texts.contains_key(&s.id.text))
+        });
+        if src_has_complex_text
+            || self.blocks[src_idx].id != segment
             || !self.blocks[src_idx].open.is_empty()
             || self
                 .blocks[src_idx]
                 .segments
                 .last()
                 .is_none_or(|s| s.id != through.segment)
+            || self.resolve_holding_segment(doc, through) != Some(through.segment)
         {
             return false;
         }
@@ -410,9 +421,7 @@ impl Structure {
                 inc.active_slot_of.insert(segment, entry_id);
                 inc.slot_owner.insert(entry_id, segment);
                 inc.slot_has_through.insert(entry_id);
-                *inc.slot_follower_count
-                    .entry(place.map(|p| p.slot))
-                    .or_insert(0) += 1;
+                inc.record_follower(place);
             }
             return true;
         }
@@ -439,9 +448,7 @@ impl Structure {
             inc.active_slot_of.insert(segment, entry_id);
             inc.slot_owner.insert(entry_id, segment);
             inc.slot_has_through.insert(entry_id);
-            *inc.slot_follower_count
-                .entry(place.map(|p| p.slot))
-                .or_insert(0) += 1;
+            inc.record_follower(place);
         }
         self.slots.insert(segment, entry_id);
         let lo = src_idx.min(dst_idx);

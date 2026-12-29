@@ -3,9 +3,9 @@
 use nativeview_crdt::{OpId, PeerId};
 use nativeview_sync::{StateKey, SyncDoc};
 
-use crate::log::{self, Change, Effect, Entry, Id, Logged, SegmentId};
+use crate::log::{self, Behind, Change, Effect, Entry, Id, Logged, Place, SegmentId};
 use crate::parts::Parts;
-use crate::{FastMap, FastSet, fast_map_with_capacity};
+use crate::{FastMap, FastSet, OneOrMore, fast_map_with_capacity};
 
 use super::Structure;
 
@@ -29,8 +29,8 @@ pub(crate) struct IncrementalState {
     pub(crate) slot_owner: FastMap<Id, SegmentId>,
     /// Slots created with `through: Some(...)` (moved blocks that can acquire split companions).
     pub(crate) slot_has_through: FastSet<Id>,
-    /// Number of slots referencing each parent slot (`None` = document start).
-    pub(crate) slot_follower_count: FastMap<Option<Id>, usize>,
+    /// Followers referencing each parent slot (`None` = document start), storing `place.behind`.
+    pub(crate) slot_followers: FastMap<Option<Id>, OneOrMore<Option<Behind>>>,
     /// `(birth_entry_id, rga_pos)` for each text created by `Change::New`.
     pub(crate) text_info: FastMap<u64, (Id, usize)>,
     /// 1-based RGA order of latest explicit `Change::Kind` per segment.
@@ -70,7 +70,8 @@ impl IncrementalState {
         let est = standing_slots.len();
         let mut slot_owner = fast_map_with_capacity(est);
         let mut slot_has_through = FastSet::default();
-        let mut slot_follower_count: FastMap<Option<Id>, usize> = fast_map_with_capacity(est);
+        let mut slot_followers: FastMap<Option<Id>, OneOrMore<Option<Behind>>> =
+            fast_map_with_capacity(est);
         let mut text_info = fast_map_with_capacity(est);
         let mut explicit_kinds = FastMap::default();
         let mut attr_orders = FastMap::default();
@@ -84,9 +85,11 @@ impl IncrementalState {
                     let seg = SegmentId::start(text);
                     slot_owner.insert(entry_id, seg);
                     text_info.insert(text, (entry_id, rga_pos));
-                    *slot_follower_count
+                    let behind = place.map(|p| p.behind);
+                    slot_followers
                         .entry(place.map(|p| p.slot))
-                        .or_insert(0) += 1;
+                        .and_modify(|list| list.push(behind))
+                        .or_insert_with(|| OneOrMore::new(behind));
                 }
                 Change::Put {
                     segment,
@@ -97,9 +100,11 @@ impl IncrementalState {
                     if through.is_some() {
                         slot_has_through.insert(entry_id);
                     }
-                    *slot_follower_count
+                    let behind = place.map(|p| p.behind);
+                    slot_followers
                         .entry(place.map(|p| p.slot))
-                        .or_insert(0) += 1;
+                        .and_modify(|list| list.push(behind))
+                        .or_insert_with(|| OneOrMore::new(behind));
                 }
                 Change::Kind { segment, .. } if effect.is_on => {
                     explicit_kinds.insert(*segment, rga_pos);
@@ -133,7 +138,7 @@ impl IncrementalState {
             active_slot_of: standing_slots.clone(),
             slot_owner,
             slot_has_through,
-            slot_follower_count,
+            slot_followers,
             text_info,
             explicit_kinds,
             attr_orders,
@@ -146,6 +151,15 @@ impl IncrementalState {
             incremental_updates: 0,
             full_rebuilds: 1,
         }
+    }
+
+    #[inline]
+    pub(crate) fn record_follower(&mut self, place: Option<Place>) {
+        let behind = place.map(|p| p.behind);
+        self.slot_followers
+            .entry(place.map(|p| p.slot))
+            .and_modify(|list| list.push(behind))
+            .or_insert_with(|| OneOrMore::new(behind));
     }
 
     #[inline]
@@ -248,12 +262,13 @@ impl Structure {
             || (visible_ids[0] == inc.op_ids[0]
                 && visible_ids[prev_len - 1] == inc.op_ids[prev_len - 1]);
 
-        let new_ops: Vec<(usize, OpId)> = if is_pure_tail {
-            visible_ids[prev_len..]
+        let (new_ops, last_old_pos): (Vec<(usize, OpId)>, usize) = if is_pure_tail {
+            let ops = visible_ids[prev_len..]
                 .iter()
                 .enumerate()
                 .map(|(i, &op)| (prev_len + i + 1, op))
-                .collect()
+                .collect();
+            (ops, prev_len)
         } else {
             let Some(diff) = diff_inserted_ops(&inc.op_ids, visible_ids) else {
                 return false;
@@ -327,7 +342,7 @@ impl Structure {
             match item {
                 DecodedDelta::Unknown => self.unknown_entries += 1,
                 DecodedDelta::Known { rga_pos, id, entry } => {
-                    let is_tail = rga_pos > prev_len;
+                    let is_tail = rga_pos > last_old_pos;
                     if !self.apply_entry(
                         doc,
                         key,
@@ -366,17 +381,18 @@ impl Structure {
     }
 }
 
-fn diff_inserted_ops(prev: &[OpId], cur: &[OpId]) -> Option<Vec<(usize, OpId)>> {
+fn diff_inserted_ops(prev: &[OpId], cur: &[OpId]) -> Option<(Vec<(usize, OpId)>, usize)> {
     let expected = cur.len().checked_sub(prev.len())?;
     let mut inserted = Vec::with_capacity(expected);
-    let (mut i, mut j) = (0usize, 0usize);
+    let (mut i, mut j, mut last_old_pos) = (0usize, 0usize, 0usize);
     while j < cur.len() {
         if i < prev.len() && prev[i] == cur[j] {
             i += 1;
+            last_old_pos = j + 1;
         } else {
             inserted.push((j + 1, cur[j]));
         }
         j += 1;
     }
-    (i == prev.len()).then_some(inserted)
+    (i == prev.len()).then_some((inserted, last_old_pos))
 }

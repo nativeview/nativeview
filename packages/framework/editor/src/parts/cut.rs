@@ -414,35 +414,47 @@ fn p9_clamped_starts(
         return out;
     }
     non_empty.sort_unstable_by_key(|s| (s.first_pos, s.last_pos));
-    let mut max_front_to: Option<(TextPosition, TextPosition, Option<usize>)> = None;
+    let mut by_last: Vec<usize> = (0..non_empty.len()).collect();
+    by_last.sort_unstable_by_key(|&i| non_empty[i].last_pos);
+    let mut cursor = 0usize;
+    let mut best_active_to: Option<TextPosition> = None;
+    let mut ended_settled: Vec<usize> = Vec::new();
     for s in &non_empty {
-        if let Some(ix) = s.ix
-            && let Some((front_last, front_to, settled_rw)) = max_front_to
-            && front_last < s.first_pos
-            && s.from_pos < front_to
-            && s.from_pos < s.first_pos
-        {
-            let should_clamp = match settled_rw {
-                None => true,
-                Some(r_ix) => {
-                    let none_seen = &source.rewrites[r_ix].none_seen;
-                    edge_anchor(&s.from, true).is_some_and(|from_anchor| {
-                        let boundary = seq
-                            .chars_between(&from_anchor, &TextAnchor::before(s.first_char.into()));
-                        boundary
-                            .into_iter()
-                            .any(|ch| none_seen.within(ch).next().is_some())
-                    })
-                }
-            };
-            if should_clamp {
-                out[ix] = Some(s.first_char);
+        while cursor < by_last.len() && non_empty[by_last[cursor]].last_pos < s.first_pos {
+            let p_ix = by_last[cursor];
+            let p = &non_empty[p_ix];
+            if p.none_seen_rw.is_none() {
+                best_active_to = Some(best_active_to.map_or(p.to_pos, |cur| cur.max(p.to_pos)));
+            } else {
+                ended_settled.push(p_ix);
             }
+            cursor += 1;
         }
-        match max_front_to {
-            Some((_, cur_to, None)) if cur_to >= s.to_pos => {}
-            Some((_, cur_to, Some(_))) if cur_to > s.to_pos => {}
-            _ => max_front_to = Some((s.last_pos, s.to_pos, s.none_seen_rw)),
+        let Some(ix) = s.ix else {
+            continue;
+        };
+        if s.from_pos >= s.first_pos {
+            continue;
+        }
+        if best_active_to.is_some_and(|front_to| s.from_pos < front_to) {
+            out[ix] = Some(s.first_char);
+            continue;
+        }
+        let clamped_by_settled = ended_settled.iter().any(|&p_ix| {
+            let p = &non_empty[p_ix];
+            let Some(r_ix) = p.none_seen_rw else {
+                return false;
+            };
+            s.from_pos < p.to_pos
+                && edge_anchor(&s.from, true).is_some_and(|from_anchor| {
+                    let none_seen = &source.rewrites[r_ix].none_seen;
+                    seq.chars_between(&from_anchor, &TextAnchor::before(s.first_char.into()))
+                        .into_iter()
+                        .any(|ch| none_seen.within(ch).next().is_some())
+                })
+        });
+        if clamped_by_settled {
+            out[ix] = Some(s.first_char);
         }
     }
     out

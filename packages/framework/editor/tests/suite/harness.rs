@@ -204,7 +204,9 @@ pub fn check_partition(client: &SyncClient, structure: &Structure) {
     let shown: usize = shown.map(|s| s.range.len()).sum();
     // The versions of an open passage are text as well, but not text of the block.
     assert!(
-        shown == visible || !structure.replaced.is_empty(),
+        shown == visible
+            || !structure.replaced.is_empty()
+            || structure.blocks.iter().any(|b| !b.open.is_empty()),
         "hidden text"
     );
     assert!(shown <= visible);

@@ -125,6 +125,16 @@ impl<T: Copy + PartialEq> OneOrMore<T> {
     }
 
     #[inline]
+    pub(crate) const fn first(&self) -> T {
+        self.first
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        1 + self.rest.len()
+    }
+
+    #[inline]
     pub(crate) fn iter(&self) -> impl Iterator<Item = T> + '_ {
         core::iter::once(self.first).chain(self.rest.iter().copied())
     }
