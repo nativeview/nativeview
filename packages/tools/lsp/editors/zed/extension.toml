@@ -1,0 +1,11 @@
+id = "nativeview"
+name = "NativeView"
+version = "0.2.0"
+schema_version = 1
+authors = ["NativeView Contributors"]
+description = "NativeView utility class completion, diagnostics, hover previews, color swatches, and quick fixes powered by nativeview-lsp."
+repository = "https://github.com/nativeview/nativeview"
+
+[language_servers.nativeview-lsp]
+name = "NativeView LSP"
+languages = ["Rust"]

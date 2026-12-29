@@ -19,29 +19,29 @@ fn exchange(messages: Vec<String>, exit: i32) -> Vec<Value> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
+        .expect("spawn nativeview-lsp");
+    let mut stdin = child.stdin.take().expect("take child stdin");
     for body in messages {
-        write!(stdin, "Content-Length: {}\r\n\r\n{}", body.len(), body).unwrap();
+        write!(stdin, "Content-Length: {}\r\n\r\n{}", body.len(), body).expect("write LSP frame");
     }
     drop(stdin);
-    let output = child.wait_with_output().unwrap();
+    let output = child.wait_with_output().expect("wait nativeview-lsp");
     assert_eq!(output.status.code(), Some(exit));
     let mut data = &output.stdout[..];
     let mut out = vec![];
     while !data.is_empty() {
         let mut line = String::new();
-        data.read_line(&mut line).unwrap();
+        data.read_line(&mut line).expect("read header line");
         let n: usize = line
             .trim()
             .strip_prefix("Content-Length: ")
-            .unwrap()
+            .expect("Content-Length header")
             .parse()
-            .unwrap();
+            .expect("parse Content-Length");
         let mut bytes = vec![0; n + 2];
-        data.read_exact(&mut bytes).unwrap();
+        data.read_exact(&mut bytes).expect("read LSP body");
         assert_eq!(&bytes[..2], b"\r\n");
-        out.push(serde_json::from_slice(&bytes[2..]).unwrap());
+        out.push(serde_json::from_slice(&bytes[2..]).expect("parse LSP JSON"));
     }
     out
 }

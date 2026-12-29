@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 7C — Studio Slice 5 (`#[story]`, `StoryContext`, `BreakRuler`) & Packaged `nativeview-lsp` Editor Extensions
+
+- **Studio Slice 5 (`view-macros`, `view`, `nativeview`, `engine`, `devtools`, `edit`)**: added `#[story]` proc-macro (preserving `#[cfg]`/`#[deprecated]`/`#[doc(hidden)]`/lint attrs), deterministic `StoryId::from_location` (`const fn xxh64`), `StorySpec`/`StoryContext` (4-polarity `Theme` presets, locale, RTL, font scale, pointer mode, `TraitProvider`/`ScopedTheme`/`set_media_env`), portable zero-linker `StoryRegistry`, and pixel-exact `BreakRuler` (`devtools/src/story/{mod,ruler,geometry,audit}.rs` with `set_capture_box_edges`, per-axis scrollable tracking, ellipsis exemption, descending width sweep with `TextBaseline` line-count tracking, $O(N \log N + K)$ sweep-line sibling overlap detection, exact 4-polarity high-contrast `ThemeBypass`, and shared `engine::devtools::a11y` interactive-target + top-down visibility helpers split cleanly into `a11y/{mod,tests}.rs`; `472/472` + `58/58` + `4/4` nextest, `clippy --all-targets -- -D warnings`, `wasm32` green).
+- **Packaged `nativeview-lsp` editor extensions (`packages/tools/lsp/editors/{vscode,zed,neovim}`)**: packaged first-party VS Code (`CLIENT_ID = "nativeview.lsp"`, serialized lifecycle queue, balanced `view!`/`tw!` TextMate grammar injection), Zed (`wasm32-wasip2`-verified `zed_extension_api v0.7.0` WASI extension with zero `std::fs`), and Neovim 0.11 (`nativeview.toml` root marker, dynamic `cmd` RPC, `M.restart()`, `vim.g.loaded_nativeview`) extensions with end-to-end tests (`tests/editors.rs`, 3-pass `# READY`).
+
+---
+
 ## Wave 7A — PWA Manifest/SW Staging & `beforeinstallprompt` + Build-Time/Server Image Resizing & AVIF/WebP Negotiation
 
 - **Universal pure-Rust raster & `web_url` codecs (`core/codec`, `modules/image`, `rpc`, `web-delivery`)**: consolidated `#![forbid(unsafe_code)]` `raster/` (`inflate` with RFC 1951 `MAX_INFLATE_RATIO = 1032` + validated-dimension bounds, `png` reusing `crc32_ieee`, `jpeg` with `u32` 16-bit Huffman masking, `jpeg_dec`, `resize_rgba`) and `web_url` (`contains_header_control_chars`, `validate_same_origin_web_path`, `is_safe_srcset_url`) into `nativeview-codec`, eliminating duplicate codecs across `server`, `web-pack`, `modules/image`, `web-delivery`, and `core/app` with zero new crate dependencies.

@@ -10,7 +10,22 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-lsp) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/tools/lsp)
 
-Source analysis shared by the NativeView language server and `nv check`.
+Source analysis shared by the NativeView language server (`nativeview-lsp`) and `nv check`.
+
+## Editor Extensions
+
+Packaged editor integrations live under `editors/` and launch `nativeview-lsp`
+over stdio for Rust buffers:
+
+- **VS Code** — [`editors/vscode`](https://github.com/nativeview/nativeview/tree/main/packages/tools/lsp/editors/vscode):
+  LSP client (`vscode-languageclient`), settings/workspace/PATH discovery, restart/status
+  commands, and a TextMate injection grammar for `view!`, `tw!`, `recipe!`, `#[component]`,
+  and `#[story]`.
+- **Zed** — [`editors/zed`](https://github.com/nativeview/nativeview/tree/main/packages/tools/lsp/editors/zed):
+  Zed WASI extension (`extension.toml` + `zed_extension_api`) registering `nativeview-lsp` for Rust.
+- **Neovim** — [`editors/neovim`](https://github.com/nativeview/nativeview/tree/main/packages/tools/lsp/editors/neovim):
+  Neovim 0.11+ `lsp/nativeview.lua` spec with dynamic per-root command resolution,
+  `require("nativeview").setup()` with 0.10 fallback, and `:NativeViewLspInfo` / `:NativeViewLspRestart` commands.
 
 ## License
 

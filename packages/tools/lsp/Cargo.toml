@@ -27,6 +27,11 @@ name = "stdio"
 path = "tests/stdio.rs"
 required-features = ["server"]
 
+[[test]]
+name = "editors"
+path = "tests/editors.rs"
+required-features = ["server"]
+
 [dependencies]
 nativeview-abi = { workspace = true, optional = true }
 nativeview-edit = { workspace = true }

@@ -1,0 +1,446 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "NativeView Rust Injection",
+  "scopeName": "source.rust.nativeview.injection",
+  "injectionSelector": "L:source.rust -comment -string",
+  "patterns": [
+    {
+      "include": "#nativeview-attributes"
+    },
+    {
+      "include": "#tw-macro"
+    },
+    {
+      "include": "#view-macro"
+    },
+    {
+      "include": "#recipe-macro"
+    }
+  ],
+  "repository": {
+    "rust-comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.rust",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.rust",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "patterns": [
+            {
+              "include": "#rust-comments"
+            }
+          ]
+        }
+      ]
+    },
+    "balanced-attr-nested": {
+      "patterns": [
+        {
+          "include": "#rust-comments"
+        },
+        {
+          "begin": "\\[",
+          "end": "\\]",
+          "patterns": [
+            {
+              "include": "#balanced-attr-nested"
+            },
+            {
+              "include": "source.rust"
+            }
+          ]
+        },
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "patterns": [
+            {
+              "include": "#balanced-attr-nested"
+            },
+            {
+              "name": "variable.parameter.nativeview.rust",
+              "match": "\\b(name|group|widths|contexts|default|optional|required|into|strip_option)\\b"
+            },
+            {
+              "include": "source.rust"
+            }
+          ]
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#balanced-attr-nested"
+            },
+            {
+              "include": "source.rust"
+            }
+          ]
+        }
+      ]
+    },
+    "balanced-class-value": {
+      "patterns": [
+        {
+          "include": "#rust-comments"
+        },
+        {
+          "include": "#class-string"
+        },
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "patterns": [
+            {
+              "include": "#balanced-class-value"
+            }
+          ]
+        },
+        {
+          "begin": "\\[",
+          "end": "\\]",
+          "patterns": [
+            {
+              "include": "#balanced-class-value"
+            }
+          ]
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#balanced-class-value"
+            }
+          ]
+        },
+        {
+          "include": "source.rust"
+        }
+      ]
+    },
+    "nativeview-attributes": {
+      "patterns": [
+        {
+          "name": "meta.attribute.nativeview.rust",
+          "begin": "(#\\[)\\s*(component|story|prop)\\b",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.brackets.attribute.rust"
+            },
+            "2": {
+              "name": "entity.name.function.macro.nativeview.rust"
+            }
+          },
+          "end": "(\\])",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.brackets.attribute.rust"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#balanced-attr-nested"
+            },
+            {
+              "name": "variable.parameter.nativeview.rust",
+              "match": "\\b(name|group|widths|contexts|default|optional|required|into|strip_option)\\b"
+            },
+            {
+              "include": "source.rust"
+            }
+          ]
+        }
+      ]
+    },
+    "tw-macro": {
+      "patterns": [
+        {
+          "name": "meta.macro.tw.nativeview.rust",
+          "begin": "\\b(tw)(!)\\s*(\\()",
+          "beginCaptures": {
+            "1": {
+              "name": "entity.name.function.macro.nativeview.rust"
+            },
+            "2": {
+              "name": "punctuation.definition.macro.rust"
+            },
+            "3": {
+              "name": "punctuation.brackets.round.rust"
+            }
+          },
+          "end": "(\\))",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.brackets.round.rust"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#rust-comments"
+            },
+            {
+              "include": "#class-string"
+            },
+            {
+              "include": "source.rust"
+            }
+          ]
+        },
+        {
+          "name": "meta.macro.tw.nativeview.rust",
+          "begin": "\\b(tw)(!)\\s*(\\[)",
+          "beginCaptures": {
+            "1": {
+              "name": "entity.name.function.macro.nativeview.rust"
+            },
+            "2": {
+              "name": "punctuation.definition.macro.rust"
+            },
+            "3": {
+              "name": "punctuation.brackets.square.rust"
+            }
+          },
+          "end": "(\\])",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.brackets.square.rust"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#rust-comments"
+            },
+            {
+              "include": "#class-string"
+            },
+            {
+              "include": "source.rust"
+            }
+          ]
+        },
+        {
+          "name": "meta.macro.tw.nativeview.rust",
+          "begin": "\\b(tw)(!)\\s*(\\{)",
+          "beginCaptures": {
+            "1": {
+              "name": "entity.name.function.macro.nativeview.rust"
+            },
+            "2": {
+              "name": "punctuation.definition.macro.rust"
+            },
+            "3": {
+              "name": "punctuation.brackets.curly.rust"
+            }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.brackets.curly.rust"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#rust-comments"
+            },
+            {
+              "include": "#class-string"
+            },
+            {
+              "include": "source.rust"
+            }
+          ]
+        }
+      ]
+    },
+    "view-macro": {
+      "name": "meta.macro.view.nativeview.rust",
+      "begin": "\\b(view)(!)\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.function.macro.nativeview.rust"
+        },
+        "2": {
+          "name": "punctuation.definition.macro.rust"
+        },
+        "3": {
+          "name": "punctuation.brackets.curly.rust"
+        }
+      },
+      "end": "(\\})",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.brackets.curly.rust"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#view-body"
+        }
+      ]
+    },
+    "view-body": {
+      "patterns": [
+        {
+          "include": "#rust-comments"
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#view-body"
+            }
+          ]
+        },
+        {
+          "name": "meta.attribute.class.nativeview.rust",
+          "begin": "\\b(class)\\s*(:)\\s*",
+          "beginCaptures": {
+            "1": {
+              "name": "entity.other.attribute-name.nativeview.rust"
+            },
+            "2": {
+              "name": "punctuation.separator.key-value.rust"
+            }
+          },
+          "end": "(?=[,)}])",
+          "patterns": [
+            {
+              "include": "#balanced-class-value"
+            }
+          ]
+        },
+        {
+          "name": "entity.name.tag.nativeview.rust",
+          "match": "\\b(Node|LeafNode|Text|ScopedTheme|TraitScope|Show|Match|For)\\b"
+        },
+        {
+          "include": "#tw-macro"
+        },
+        {
+          "include": "source.rust"
+        }
+      ]
+    },
+    "recipe-macro": {
+      "name": "meta.macro.recipe.nativeview.rust",
+      "begin": "\\b(recipe)(!)\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.function.macro.nativeview.rust"
+        },
+        "2": {
+          "name": "punctuation.definition.macro.rust"
+        },
+        "3": {
+          "name": "punctuation.brackets.curly.rust"
+        }
+      },
+      "end": "(\\})",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.brackets.curly.rust"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#recipe-body"
+        }
+      ]
+    },
+    "recipe-body": {
+      "patterns": [
+        {
+          "include": "#rust-comments"
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#recipe-body"
+            }
+          ]
+        },
+        {
+          "name": "keyword.other.recipe-section.nativeview.rust",
+          "match": "\\b(slots|base|variants|compound_variants|compound_slots|default_variants)\\b(?=\\s*:)"
+        },
+        {
+          "include": "#class-string"
+        },
+        {
+          "include": "source.rust"
+        }
+      ]
+    },
+    "class-string": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.class.nativeview.rust",
+          "begin": "r(#*)\"",
+          "end": "\"\\1",
+          "patterns": [
+            {
+              "include": "#class-tokens"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.class.nativeview.rust",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.rust",
+              "match": "\\\\."
+            },
+            {
+              "include": "#class-tokens"
+            }
+          ]
+        }
+      ]
+    },
+    "class-tokens": {
+      "patterns": [
+        {
+          "name": "keyword.control.variant.nativeview.rust",
+          "match": "((?:[a-zA-Z0-9@_/-]+(?:\\[[^\\]\\s\"]+\\])?|\\[[^\\]\\s\"]+\\]))(:)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.variant.nativeview.rust"
+            },
+            "2": {
+              "name": "punctuation.separator.variant.nativeview.rust"
+            }
+          }
+        },
+        {
+          "match": "(!?-?[a-zA-Z_][a-zA-Z0-9_-]*-)(\\[[^\\]\\s\"]+\\])(?:/[a-zA-Z0-9_.\\[\\]%-]+)?",
+          "captures": {
+            "1": {
+              "name": "support.type.utility.nativeview.rust"
+            },
+            "2": {
+              "name": "constant.other.arbitrary-value.nativeview.rust"
+            }
+          }
+        },
+        {
+          "name": "constant.other.arbitrary-value.nativeview.rust",
+          "match": "\\[[^\\]\\s\"]+\\]"
+        },
+        {
+          "name": "support.type.utility.nativeview.rust",
+          "match": "!?-?[a-zA-Z_][a-zA-Z0-9_./%-]*"
+        }
+      ]
+    }
+  }
+}

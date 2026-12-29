@@ -1,0 +1,101 @@
+{
+  "name": "nativeview-vscode",
+  "displayName": "NativeView",
+  "description": "Utility class completion, diagnostics, hover previews, color swatches, quick fixes, and syntax highlighting for NativeView (view!, tw!, recipe!, #[component], #[story]) powered by nativeview-lsp.",
+  "version": "0.2.0",
+  "publisher": "nativeview",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nativeview/nativeview"
+  },
+  "homepage": "https://nativeview.org/docs",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Other"
+  ],
+  "keywords": [
+    "nativeview",
+    "rust",
+    "lsp",
+    "ui",
+    "view",
+    "tailwind"
+  ],
+  "activationEvents": [
+    "onLanguage:rust"
+  ],
+  "main": "./out/extension.js",
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "clean": "rm -rf out"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  },
+  "contributes": {
+    "configuration": {
+      "title": "NativeView",
+      "properties": {
+        "nativeview.lsp.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable the NativeView language server (nativeview-lsp) for Rust files."
+        },
+        "nativeview.lsp.path": {
+          "type": "string",
+          "default": "",
+          "description": "Explicit path to the `nativeview-lsp` executable. Leave empty to auto-discover from workspace `target/` or `PATH`."
+        },
+        "nativeview.lsp.args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Additional command-line arguments passed to `nativeview-lsp`."
+        },
+        "nativeview.lsp.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Traces communication between VS Code and `nativeview-lsp`."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "nativeview.lsp.restart",
+        "title": "NativeView: Restart Language Server"
+      },
+      {
+        "command": "nativeview.lsp.status",
+        "title": "NativeView: Show Language Server Status"
+      }
+    ],
+    "grammars": [
+      {
+        "scopeName": "source.rust.nativeview.injection",
+        "path": "./syntaxes/injection.tmLanguage.json",
+        "injectTo": [
+          "source.rust"
+        ]
+      }
+    ]
+  }
+}
