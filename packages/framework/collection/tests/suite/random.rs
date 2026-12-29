@@ -11,8 +11,8 @@ use crate::{reference, text};
 
 pub struct Random(u64);
 
-pub const KINDS: [&str; 11] = [
-    "title", "stage", "tags", "owner", "watchers", "amount", "seats", "done", "due", "made", "place",
+pub const KINDS: [&str; 12] = [
+    "title", "stage", "tags", "owner", "watchers", "amount", "seats", "done", "due", "made", "place", "above",
 ];
 const TITLES: [&str; 14] = [
     "Acme", "acme", "Ärger", "Arger", "item 2", "item 10", "Zebra", "Émile", "emile", "straße", "Öl", "10",
@@ -103,6 +103,7 @@ impl Random {
             "due" => EntityValue::Int(self.day()),
             "made" => EntityValue::Int(self.time()),
             "place" => text(&self.rank()),
+            "above" => EntityValue::Ref(self.id()),
             other => panic!("{other}"),
         }
     }
@@ -235,6 +236,7 @@ impl Random {
                 .collect(),
             groups: (0..self.below(4)).map(|_| self.group()).collect(),
             totals: totals.into(),
+            nest: self.one_in(2).then(|| "above".to_owned()),
             ..ViewSpec::default()
         }
     }

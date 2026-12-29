@@ -44,7 +44,7 @@ fn check(collection: &Collection, view: ViewId, outline: &Outline, closed: &[Vec
                 assert_eq!(outline.path(view, at), *path);
                 assert_eq!(outline.is_open(path), *open);
             }
-            (Line::Record { id, at: place }, Written::Record(path, record)) => {
+            (Line::Record { id, at: place, .. }, Written::Record(path, record)) => {
                 assert_eq!((id, place), (record, records), "{context}");
                 assert_eq!(outline.record(view, records), Some(record));
                 assert_eq!(outline.line_of(records), Some(at));
@@ -56,6 +56,14 @@ fn check(collection: &Collection, view: ViewId, outline: &Outline, closed: &[Vec
         }
     }
     assert_eq!(outline.records(), records);
+    let headings = expected.iter().enumerate().filter_map(|(at, line)| match line {
+        Written::Heading(depth, ..) => Some((at, *depth)),
+        Written::Record(..) => None,
+    });
+    assert!(outline.headings().eq(headings), "{context}");
+    let keys: std::collections::BTreeSet<_> = (0..outline.len()).map(|at| outline.key(view, at)).collect();
+    assert_eq!(keys.len(), outline.len(), "{context}");
+    assert!(outline.key(view, outline.len()).is_empty());
     assert!(outline.line(view, expected.len()).is_none());
     assert_eq!(outline.record(view, records), None);
     assert_eq!(outline.line_of(records), None);
@@ -69,7 +77,7 @@ fn every_line_is_what_stands_there() {
         let mut random = Random::new(seed);
         let mut table: Table = (0..random.below(30)).map(|_| (random.id(), random.record())).collect();
         let mut collection = collection(&table, random.environment());
-        let spec = random.view();
+        let spec = ViewSpec { nest: None, ..random.view() };
         nested += usize::from(spec.groups.len() > 1);
         let view = collection.open(spec.clone(), &table).unwrap();
         let mut outline = Outline::default();
@@ -119,6 +127,35 @@ fn a_record_in_several_groups_is_found_close_to_where_it_was() {
     outline.update(collection.view(view).unwrap());
     assert_eq!(find(&outline, 2), None);
     assert_eq!(outline.find(collection.view(view).unwrap(), &"never".into(), 0), None);
+}
+
+#[test]
+fn a_line_has_the_same_key_wherever_it_is() {
+    let stage = |stage: &str| fields([("stage", text(stage))]);
+    let mut table = Table::from([("b".into(), stage("lead")), ("c".into(), stage("won"))]);
+    let mut collection = collection(&table, Environment::default());
+    let view = collection.open(ViewSpec { groups: vec![Group::new("stage")], ..ViewSpec::default() }, &table).unwrap();
+    let mut outline = Outline::default();
+    let keys = |collection: &Collection, outline: &mut Outline| -> Vec<Vec<u8>> {
+        outline.update(collection.view(view).unwrap());
+        (0..outline.len()).map(|at| outline.key(collection.view(view).unwrap(), at)).collect()
+    };
+    let before = keys(&collection, &mut outline);
+    let new = stage("lead");
+    collection.apply([(&"a".into(), Some(&new))]);
+    table.insert("a".into(), new);
+    let mut after = keys(&collection, &mut outline);
+    after.remove(1);
+    assert_eq!(after, before);
+    // A heading that is closed is still the same.
+    outline.set_open(&[text("lead")], false);
+    let closed = keys(&collection, &mut outline);
+    assert!(closed.iter().all(|key| before.contains(key)) && closed.len() < before.len());
+    // In another group it is another line.
+    let moved = stage("won");
+    collection.apply([(&"b".into(), Some(&moved))]);
+    let moved = keys(&collection, &mut outline);
+    assert!(moved.iter().all(|key| *key != before[1]));
 }
 
 #[test]

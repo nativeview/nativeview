@@ -266,6 +266,18 @@ fn cells_are_copied_and_pasted() {
 }
 
 #[test]
+fn records_are_copied_with_all_that_is_shown() {
+    let sheet = Sheet::plain();
+    assert!(sheet.act(UseTable::copy_records).is_none());
+    sheet.drag((1, 1), (2, 1));
+    let block = sheet.act(UseTable::copy_records).unwrap();
+    assert_eq!(block.size(), (2, 3));
+    assert_eq!([0, 1, 2].map(|column| block.text(1, column)), ["C", "won", "30"]);
+    // The selection is as it was.
+    assert_eq!(sheet.selected(), "B.stage [B C] [stage]");
+}
+
+#[test]
 fn a_pasted_value_is_the_one_that_was_copied() {
     let sheet = Sheet::new(seeing(&["title", "owner"]));
     // Two people with the same name.
@@ -381,6 +393,26 @@ fn records_are_deleted() {
     assert_eq!(sheet.selected(), "D.title");
     sheet.undo();
     assert_eq!(sheet.lines(), "A lead 10 | B lead 20 | C won 30 | D won 40 | E lead 50");
+}
+
+#[test]
+fn a_button_deletes_its_record() {
+    let sheet = Sheet::plain();
+    sheet.click(3, 1);
+    // What people typed elsewhere is kept.
+    sheet.press("Enter");
+    assert!(sheet.act(|table| table.delete_record(&"b".into())));
+    assert_eq!(sheet.lines(), "A lead 10 | C won 30 | D won 40 | E lead 50");
+    assert_eq!((sheet.editor(), sheet.selected().as_str()), (None, "D.stage"));
+    // If it is the selected one, the next one has its place.
+    assert!(sheet.act(|table| table.delete_record(&"d".into())));
+    assert_eq!((sheet.lines().as_str(), sheet.selected().as_str()), ("A lead 10 | C won 30 | E lead 50", "E.stage"));
+    sheet.undo();
+    assert_eq!(sheet.lines(), "A lead 10 | C won 30 | D won 40 | E lead 50");
+    sheet.act(|table| table.edit(None));
+    sheet.act(|_| sheet.rules.set(Rules { delete: false, ..Rules::default() }));
+    assert!(!sheet.act(|table| table.delete_record(&"a".into())));
+    assert_eq!(sheet.lines(), "A lead 10 | C won 30 | D won 40 | E lead 50");
 }
 
 #[test]

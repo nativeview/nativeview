@@ -364,7 +364,12 @@ fn keys_mean_the_same_everywhere() {
         // Some signs need Option on a Mac, or AltGr, which counts as Control and Alt.
         (Key { other: true, ..key("@") }, Some(Command::Type("@"))),
         (Key { other: true, primary: true, ..key("€") }, Some(Command::Type("€"))),
+        (Key { other: true, ..key("ArrowRight") }, Some(Command::SetOpen(true))),
+        (Key { other: true, ..key("ArrowLeft") }, Some(Command::SetOpen(false))),
+        (Key { other: true, shift: true, ..key("ArrowRight") }, Some(Command::Indent)),
+        (Key { other: true, shift: true, ..key("ArrowLeft") }, Some(Command::Outdent)),
         // Everything else is for others.
+        (Key { other: true, primary: true, ..key("ArrowLeft") }, None),
         (Key { other: true, ..key("f") }, None),
         (Key { other: true, ..key("ArrowUp") }, None),
         (Key { primary: true, ..key("s") }, None),
@@ -391,6 +396,8 @@ fn left_is_where_the_next_column_is_in_arabic() {
     assert_eq!(key("ArrowRight").command(1, true), go(Step::Before));
     assert_eq!(Key { primary: true, ..key("ArrowLeft") }.command(1, true), go(Step::Last));
     assert_eq!(key("Home").command(1, true), go(Step::First));
+    assert_eq!(Key { other: true, ..key("ArrowLeft") }.command(1, true), Some(Command::SetOpen(true)));
+    assert_eq!(Key { other: true, shift: true, ..key("ArrowRight") }.command(1, true), Some(Command::Outdent));
 }
 
 #[test]

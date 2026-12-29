@@ -94,6 +94,7 @@ fn a_view_with_settings_nobody_knows_is_not_shown_as_another_one() {
         ("sort", text("title")),
         ("sort", EntityValue::List(vec![text("title")])),
         ("groups", EntityValue::List(vec![EntityValue::Map(FieldMap::new())])),
+        ("nest", EntityValue::List(Vec::new())),
         ("fields", EntityValue::List(vec![EntityValue::Int(1)])),
         ("layout", text("board")),
         ("name", EntityValue::Null),

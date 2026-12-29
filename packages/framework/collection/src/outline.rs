@@ -4,20 +4,27 @@ use std::collections::HashSet;
 
 use nativeview_query::{EntityId, EntityValue};
 
-use crate::read::{GroupRef, ViewRef};
+use crate::read::{GroupRef, ViewRef, id_of};
 
 const NO_PARENT: usize = usize::MAX;
 
-/// The lines of a view: a heading for every group, and below it its records, unless people closed it.
+/// The lines of a view: a heading for every group, and below it its records, unless people closed it. Records that
+/// others stand below can be closed too, see [`ViewSpec::nest`](crate::ViewSpec::nest).
 ///
 /// It knows how many lines there are and what is in each of them without a list of all, so that a table of 100,000
-/// records costs as much as its groups. Call [`update`](Self::update) when the
-/// [`revision`](ViewRef::revision) of the view changes.
+/// records costs as much as its groups. While records are closed, it looks for them among all that are shown. Call
+/// [`update`](Self::update) when the [`revision`](ViewRef::revision) of the view changes.
 #[derive(Debug, Clone, Default)]
 pub struct Outline {
     /// Paths of the groups that people closed.
     closed: HashSet<Box<[u8]>>,
+    /// Records that people closed.
+    closed_records: HashSet<EntityId>,
+    /// One bit for each row of the collection, set if it is one of those. Empty if none is closed.
+    closed_rows: Vec<u64>,
     sections: Vec<Section>,
+    /// Those of one section next to each other, or of the whole view if it has no groups.
+    folds: Vec<Fold>,
     lines: usize,
     records: usize,
 }
@@ -31,11 +38,24 @@ struct Section {
     record: usize,
     /// How many of its records are shown right below the heading.
     len: usize,
+    /// Its first fold, and the one after its last.
+    folds: (usize, usize),
     /// The section it is in, and its place there.
     parent: usize,
     at: usize,
     depth: usize,
     is_open: bool,
+}
+
+/// Records next to each other that are not shown, because the one in front of them is closed.
+#[derive(Debug, Clone, Copy)]
+struct Fold {
+    /// The place of the first of them in the group.
+    from: usize,
+    /// How many records of the group are shown above them.
+    shown: usize,
+    /// How many are not shown up to the last of them.
+    hidden: usize,
 }
 
 /// One line of an [`Outline`].
@@ -56,6 +76,15 @@ pub enum Line<'a> {
         id: &'a EntityId,
         /// How many records stand above it. Headings do not count.
         at: usize,
+        /// How many records it is under.
+        depth: usize,
+        /// How many records the view has right under it.
+        children: usize,
+        /// Whether those are shown.
+        is_open: bool,
+        /// Whether the filter lets it in. If not, it is only here because of what is below it, see
+        /// [`ViewRef::is_match`].
+        is_match: bool,
     },
 }
 
@@ -63,17 +92,78 @@ impl Outline {
     /// Takes in what the view shows now. Costs as much as there are groups.
     pub fn update(&mut self, view: ViewRef<'_>) {
         self.sections.clear();
+        self.folds.clear();
         (self.lines, self.records) = (0, 0);
+        self.closed_rows.clear();
+        if view.nest().is_some() && !self.closed_records.is_empty() {
+            self.closed_rows.resize(view.collection.ids.len().div_ceil(64), 0);
+            for row in self.closed_records.iter().filter_map(|record| view.collection.rows.get(record)) {
+                self.closed_rows[*row as usize / 64] |= 1 << (row % 64);
+            }
+        }
         let root = view.root();
         if root.is_innermost() {
-            self.records = root.len();
+            self.records = self.fold(view, root);
             self.lines = self.records;
         } else {
-            self.add_groups(root, NO_PARENT, 0, &mut Vec::new());
+            self.add_groups(view, root, NO_PARENT, 0, &mut Vec::new());
         }
     }
 
-    fn add_groups(&mut self, group: GroupRef<'_>, parent: usize, depth: usize, path: &mut Vec<u8>) {
+    /// Leaves out what is below closed records of a group, and returns how many records are left.
+    fn fold(&mut self, view: ViewRef<'_>, group: GroupRef<'_>) -> usize {
+        let rows = group.rows();
+        let Some(nest) = view.nest().filter(|_| !self.closed_rows.is_empty()) else {
+            return rows.len();
+        };
+        let is_closed = |row: u32| self.closed_rows[row as usize / 64] & (1 << (row % 64)) != 0;
+        let (mut at, mut hidden) = (0, 0);
+        while let Some(row) = rows.get(at) {
+            at += 1;
+            let below = if is_closed(*row) { nest.below(*row) } else { 0 };
+            if below > 0 {
+                let (from, shown) = (at, at - hidden);
+                hidden += below;
+                self.folds.push(Fold { from, shown, hidden });
+                at += below;
+            }
+        }
+        rows.len() - hidden
+    }
+
+    fn folds_of(&self, section: Option<usize>) -> &[Fold] {
+        section.map_or(&self.folds, |section| {
+            let (from, to) = self.sections[section].folds;
+            &self.folds[from..to]
+        })
+    }
+
+    /// The place in its group of the record that so many others of the group are shown above.
+    fn place_of(&self, section: Option<usize>, shown: usize) -> usize {
+        let folds = self.folds_of(section);
+        let above = folds.partition_point(|fold| fold.shown <= shown).checked_sub(1);
+        shown + above.map_or(0, |fold| folds[fold].hidden)
+    }
+
+    /// How many records of the group are shown above the one at this place, and whether it is shown itself. If not, it
+    /// is the place of the closed one it is below.
+    fn shown_at(&self, section: Option<usize>, place: usize) -> (usize, bool) {
+        let folds = self.folds_of(section);
+        match folds.partition_point(|fold| fold.from <= place).checked_sub(1).map(|fold| folds[fold]) {
+            Some(Fold { shown, hidden, .. }) if place < shown + hidden => (shown - 1, false),
+            Some(Fold { hidden, .. }) => (place - hidden, true),
+            None => (place, true),
+        }
+    }
+
+    fn add_groups(
+        &mut self,
+        view: ViewRef<'_>,
+        group: GroupRef<'_>,
+        parent: usize,
+        depth: usize,
+        path: &mut Vec<u8>,
+    ) {
         for (at, group) in group.groups().enumerate() {
             let above = path.len();
             // Most of the time everything is open, and nobody has to know what the group is called.
@@ -81,11 +171,13 @@ impl Outline {
                 push_value(path, &group.value());
                 !self.closed.contains(path.as_slice())
             };
-            let len = if is_open && group.is_innermost() { group.len() } else { 0 };
+            let folds = self.folds.len();
+            let len = if is_open && group.is_innermost() { self.fold(view, group) } else { 0 };
             self.sections.push(Section {
                 line: self.lines,
                 record: self.records,
                 len,
+                folds: (folds, self.folds.len()),
                 parent,
                 at,
                 depth,
@@ -94,7 +186,7 @@ impl Outline {
             self.lines += 1 + len;
             self.records += len;
             if is_open && !group.is_innermost() {
-                self.add_groups(group, self.sections.len() - 1, depth + 1, path);
+                self.add_groups(view, group, self.sections.len() - 1, depth + 1, path);
             }
             path.truncate(above);
         }
@@ -125,7 +217,7 @@ impl Outline {
             return None;
         }
         let Some(section) = self.section_by(|section| section.line <= line) else {
-            return Some(Line::Record { id: view.root().record(line)?, at: line });
+            return self.record_line(view, None, line);
         };
         let (group, shown) = (self.group(view, section)?, self.sections[section]);
         Some(match line - shown.line {
@@ -134,10 +226,22 @@ impl Outline {
                 depth: shown.depth,
                 is_open: shown.is_open,
             },
-            below => Line::Record {
-                id: group.record(below - 1)?,
-                at: shown.record + below - 1,
-            },
+            below => self.record_line(view, Some(section), below - 1)?,
+        })
+    }
+
+    fn record_line<'a>(&self, view: ViewRef<'a>, section: Option<usize>, shown: usize) -> Option<Line<'a>> {
+        let group = section.map_or(Some(view.root()), |section| self.group(view, section))?;
+        let row = *group.rows().get(self.place_of(section, shown))?;
+        let id = id_of(&view.collection.ids, row);
+        let nest = view.nest();
+        Some(Line::Record {
+            id,
+            at: section.map_or(0, |section| self.sections[section].record) + shown,
+            depth: nest.map_or(0, |nest| nest.way_up(row).count() - 1),
+            children: nest.map_or(0, |nest| nest.children(row)),
+            is_open: self.is_record_open(id),
+            is_match: nest.is_none_or(|nest| nest.is_match(row)),
         })
     }
 
@@ -145,8 +249,11 @@ impl Outline {
     #[must_use]
     pub fn record<'a>(&self, view: ViewRef<'a>, at: usize) -> Option<&'a EntityId> {
         match self.section_of(at)? {
-            None => view.root().record(at),
-            Some(section) => self.group(view, section)?.record(at - self.sections[section].record),
+            None => view.root().record(self.place_of(None, at)),
+            Some(section) => {
+                let place = self.place_of(Some(section), at - self.sections[section].record);
+                self.group(view, section)?.record(place)
+            }
         }
     }
 
@@ -164,16 +271,23 @@ impl Outline {
 
     /// Where a record stands, close to where it was before if it is in several groups.
     ///
-    /// `None` if the view does not show it, or its group is closed.
+    /// `None` if the view does not show it, or its group or a record above it is closed.
     #[must_use]
     pub fn find(&self, view: ViewRef<'_>, id: &EntityId, before: usize) -> Option<usize> {
+        self.stand_in(view, id, before).filter(|(_, is_shown)| *is_shown).map(|(at, _)| at)
+    }
+
+    /// Like [`find`](Self::find), but for a record below a closed one it gives the place of that one, and `false`.
+    pub(crate) fn stand_in(&self, view: ViewRef<'_>, id: &EntityId, before: usize) -> Option<(usize, bool)> {
         if self.sections.is_empty() {
-            return view.root().position(id);
+            return Some(self.shown_at(None, view.root().position(id)?));
         }
         let places = self.sections.iter().enumerate().filter(|(_, section)| section.len > 0);
-        places
-            .filter_map(|(at, section)| Some(section.record + self.group(view, at)?.position(id)?))
-            .min_by_key(|at| at.abs_diff(before))
+        let places = places.filter_map(|(at, section)| {
+            let (shown, is_shown) = self.shown_at(Some(at), self.group(view, at)?.position(id)?);
+            Some((section.record + shown, is_shown))
+        });
+        places.min_by_key(|(at, is_shown)| (!is_shown, at.abs_diff(before)))
     }
 
     /// The values of the group a line belongs to, as [`Collection::place`](crate::Collection::place) needs them.
@@ -187,6 +301,22 @@ impl Outline {
         }
         path.reverse();
         path
+    }
+
+    /// Bytes that name what is in a line: the same record in the same group has the same ones in every line, and
+    /// everything else has others. Lists need them to keep what is on the screen in place. Empty if there is no line.
+    #[must_use]
+    pub fn key(&self, view: ViewRef<'_>, line: usize) -> Vec<u8> {
+        let mut key = key_of(&self.path(view, line));
+        if let Some(Line::Record { id, .. }) = self.line(view, line) {
+            push(&mut key, 6, id.as_str().as_bytes());
+        }
+        key
+    }
+
+    /// The lines that are headings of groups, from top to bottom, and how many groups each of these is in.
+    pub fn headings(&self) -> impl ExactSizeIterator<Item = (usize, usize)> + '_ {
+        self.sections.iter().map(|section| (section.line, section.depth))
     }
 
     /// Whether a group is open.
@@ -203,9 +333,33 @@ impl Outline {
         if open { self.closed.remove(key.as_slice()) } else { self.closed.insert(key.into()) }
     }
 
-    /// Opens all groups.
+    /// Whether what is below a record is shown.
+    #[must_use]
+    pub fn is_record_open(&self, record: &EntityId) -> bool {
+        !self.closed_records.contains(record)
+    }
+
+    /// Shows or hides what is below a record, wherever it stands, and says whether that is something new. Call
+    /// [`update`](Self::update) afterwards.
+    ///
+    /// It stays closed if nothing is below it for a while.
+    pub fn set_record_open(&mut self, record: &EntityId, open: bool) -> bool {
+        if open { self.closed_records.remove(record) } else { self.closed_records.insert(record.clone()) }
+    }
+
+    /// Records have other ids now, as new ones do once the server knows them. `id` gives those that have.
+    pub fn rename(&mut self, id: impl Fn(&EntityId) -> Option<EntityId>) {
+        let new: Vec<_> = self.closed_records.iter().filter_map(|old| Some((old.clone(), id(old)?))).collect();
+        for (old, new) in new {
+            self.closed_records.remove(&old);
+            self.closed_records.insert(new);
+        }
+    }
+
+    /// Opens all groups and records.
     pub fn open_all(&mut self) {
         self.closed.clear();
+        self.closed_records.clear();
     }
 
     /// The last section that is not past something.
@@ -236,11 +390,7 @@ fn key_of(path: &[EntityValue]) -> Vec<u8> {
 
 /// Writes the value of a group so that different paths are different.
 fn push_value(key: &mut Vec<u8>, value: &EntityValue) {
-    let mut push = |kind: u8, bytes: &[u8]| {
-        key.push(kind);
-        key.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-        key.extend_from_slice(bytes);
-    };
+    let mut push = |kind, bytes: &[u8]| push(key, kind, bytes);
     match value {
         EntityValue::Bool(value) => push(1, &[u8::from(*value)]),
         EntityValue::Int(value) => push(2, &value.to_le_bytes()),
@@ -250,4 +400,10 @@ fn push_value(key: &mut Vec<u8>, value: &EntityValue) {
         // Groups have no other values.
         _ => push(0, &[]),
     }
+}
+
+fn push(key: &mut Vec<u8>, kind: u8, bytes: &[u8]) {
+    key.push(kind);
+    key.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    key.extend_from_slice(bytes);
 }

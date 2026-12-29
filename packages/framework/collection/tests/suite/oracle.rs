@@ -1,10 +1,11 @@
 //! What a view has to show, computed from the records in the most obvious way: go through all of them, every time.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use nativeview_collection::{
     Aggregate, Arithmetic, Comparison, Environment, Field, FieldType, Formula, GroupBy, GroupRef, Order,
-    Schema, ViewSpec,
+    Schema, ViewRef, ViewSpec,
 };
 use nativeview_i18n::{CalendarDate, CollationOptions, sort_key};
 use nativeview_query::{EntityId, EntityValue, FieldMap};
@@ -30,7 +31,38 @@ pub struct Expected {
     len: usize,
     totals: Vec<Option<f64>>,
     groups: Vec<Expected>,
-    records: Vec<EntityId>,
+    /// Each with whether the filter lets it in, and the record above it.
+    records: Vec<(EntityId, bool, Option<EntityId>)>,
+}
+
+type Record<'a> = (&'a EntityId, &'a FieldMap);
+
+/// The records of a view, and which of them are below others.
+struct Forest<'a> {
+    /// In the order of the view, as if none was below another.
+    shown: Vec<Record<'a>>,
+    /// For each of them, whether the filter lets it in, and the record above it.
+    known: Vec<(bool, Option<EntityId>)>,
+}
+
+impl<'a> Forest<'a> {
+    fn place(&self, id: &EntityId) -> usize {
+        self.shown.iter().position(|(other, _)| *other == id).unwrap()
+    }
+
+    fn below(&self, above: Option<&EntityId>) -> Vec<Record<'a>> {
+        let records = self.shown.iter().zip(&self.known);
+        records.filter(|(_, (_, over))| over.as_ref() == above).map(|(record, _)| *record).collect()
+    }
+
+    /// The records and what is below them, from top to bottom.
+    fn all(&self, records: &[Record<'a>]) -> Vec<Record<'a>> {
+        let with_below = |record: &Record<'a>| {
+            let below = self.all(&self.below(Some(record.0)));
+            std::iter::once(*record).chain(below).collect::<Vec<_>>()
+        };
+        records.iter().flat_map(with_below).collect()
+    }
 }
 
 pub struct Oracle<'a> {
@@ -216,12 +248,40 @@ impl Oracle<'_> {
         }
     }
 
+    /// The record above another one: the one it refers to, unless that is not there, or the two are in a circle and
+    /// this one has the smallest id in it.
+    pub fn above(&self, field: &str, id: &EntityId) -> Option<EntityId> {
+        let referred = |id: &EntityId| match self.plain(&self.table[id], field) {
+            Plain::Ids(ids, _) => ids.first().map(|id| EntityId(id.clone())).filter(|id| self.table.contains_key(id)),
+            _ => None,
+        };
+        let mut way = vec![id.clone()];
+        while let Some(next) = referred(way.last().unwrap()) {
+            if next == *id && way.iter().min() == Some(id) {
+                return None;
+            }
+            if way.contains(&next) {
+                break;
+            }
+            way.push(next);
+        }
+        way.get(1).cloned()
+    }
+
     pub fn view(&self, spec: &ViewSpec) -> Expected {
-        let mut records: Vec<(&EntityId, &FieldMap)> = self
-            .table
-            .iter()
-            .filter(|(_, record)| spec.filter.as_ref().is_none_or(|filter| self.accepts(filter, record)))
-            .collect();
+        let above = |id: &EntityId| self.above(spec.nest.as_ref()?, id);
+        let is_match =
+            |id: &EntityId| spec.filter.as_ref().is_none_or(|filter| self.accepts(filter, &self.table[id]));
+        // What is above a record that is shown is shown too.
+        let mut ids: BTreeSet<EntityId> = BTreeSet::new();
+        for id in self.table.keys().filter(|id| is_match(id)) {
+            let mut next = Some(id.clone());
+            while let Some(id) = next {
+                next = above(&id);
+                ids.insert(id);
+            }
+        }
+        let mut records: Vec<Record<'_>> = self.table.iter().filter(|(id, _)| ids.contains(*id)).collect();
         records.sort_by(|a, b| {
             let mut keys: Vec<(&str, Order)> =
                 spec.sort.iter().map(|sort| (sort.field.as_str(), sort.order)).collect();
@@ -236,7 +296,9 @@ impl Oracle<'_> {
                 .find(|order| order.is_ne())
                 .unwrap_or_else(|| a.0.cmp(b.0))
         });
-        self.divide(spec, 0, EntityValue::Null, &records)
+        let known = records.iter().map(|(id, _)| (is_match(id), above(id))).collect();
+        let forest = Forest { shown: records, known };
+        self.divide(spec, 0, EntityValue::Null, &forest, &forest.below(None))
     }
 
     fn which_first(&self, field: &str, a: &Plain, b: &Plain, order: Order) -> Ordering {
@@ -275,14 +337,15 @@ impl Oracle<'_> {
         spec: &ViewSpec,
         depth: usize,
         value: EntityValue,
-        records: &[(&EntityId, &FieldMap)],
+        forest: &Forest<'_>,
+        records: &[Record<'_>],
     ) -> Expected {
         let mut groups = Vec::new();
         if let Some(group) = spec.groups.get(depth)
             && (depth == 0 || !records.is_empty())
         {
             let kind = &self.schema.field(&group.field).unwrap().kind;
-            let mut members: Vec<(Plain, Vec<(&EntityId, &FieldMap)>)> = Vec::new();
+            let mut members: Vec<(Plain, Vec<Record<'_>>)> = Vec::new();
             if !group.hide_empty {
                 match kind {
                     FieldType::Checkbox => {
@@ -319,19 +382,24 @@ impl Oracle<'_> {
                 .into_iter()
                 .map(|(key, records)| {
                     let value = stored(kind, group.by, &key);
-                    self.divide(spec, depth + 1, value, &records)
+                    self.divide(spec, depth + 1, value, forest, &records)
                 })
                 .collect();
         }
         let innermost = depth == spec.groups.len();
-        let records_shown = records.iter().filter(|_| innermost).map(|(id, _)| (*id).clone());
+        let all = forest.all(records);
+        let records_shown = all.iter().filter(|_| innermost).map(|(id, _)| {
+            let (is_match, above) = forest.known[forest.place(id)].clone();
+            ((*id).clone(), is_match, above)
+        });
+        let counted: Vec<Record<'_>> = all.iter().filter(|(id, _)| forest.known[forest.place(id)].0).copied().collect();
         Expected {
             value,
-            len: records.len(),
+            len: counted.len(),
             totals: spec
                 .totals
                 .iter()
-                .map(|total| self.total(total.aggregate, total.field.as_deref(), records))
+                .map(|total| self.total(total.aggregate, total.field.as_deref(), &counted))
                 .collect(),
             groups,
             records: records_shown.collect(),
@@ -390,7 +458,7 @@ impl Oracle<'_> {
         &self,
         aggregate: Aggregate,
         field: Option<&str>,
-        records: &[(&EntityId, &FieldMap)],
+        records: &[Record<'_>],
     ) -> Option<f64> {
         let Some(field) = field.filter(|_| aggregate != Aggregate::Count) else {
             return Some(records.len() as f64);
@@ -482,12 +550,13 @@ fn stored(kind: &FieldType, by: GroupBy, key: &Plain) -> EntityValue {
 
 impl Expected {
     /// Compares every group, record and total.
-    pub fn check(&self, shown: GroupRef<'_>, context: &dyn Fn() -> String) {
+    pub fn check(&self, view: ViewRef<'_>, shown: GroupRef<'_>, context: &dyn Fn() -> String) {
         assert_eq!(shown.value(), self.value, "{}", context());
         assert_eq!(shown.len(), self.len, "{}", context());
-        let records: Vec<_> = shown.records().cloned().collect();
+        let known = |id: &EntityId| (id.clone(), view.is_match(id), view.above(id).cloned());
+        let records: Vec<_> = shown.records().map(known).collect();
         assert_eq!(records, self.records, "{}", context());
-        for (at, record) in self.records.iter().enumerate() {
+        for (at, (record, ..)) in self.records.iter().enumerate() {
             assert_eq!(shown.record(at), Some(record));
             assert_eq!(shown.position(record), Some(at), "{}", context());
         }
@@ -500,7 +569,7 @@ impl Expected {
         for (expected, group) in self.groups.iter().zip(shown.groups()) {
             let found = shown.group(&expected.value).map(|group| group.len());
             assert_eq!(found, Some(expected.len), "{}", context());
-            expected.check(group, context);
+            expected.check(view, group, context);
         }
     }
 

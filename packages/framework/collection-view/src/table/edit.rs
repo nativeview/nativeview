@@ -1,7 +1,7 @@
 //! How people change what is in a [`UseTable`].
 
 use nativeview_collection::{
-    Block, CellAt, Cells, Collection, Command, Edit, FieldType, Records, Shown, Towards,
+    Block, CellAt, Cells, Collection, Command, Edit, FieldType, Place, Records, Shown, Towards,
 };
 use nativeview_query::{EntityId, EntityValue, FieldMap, MutationKind, TableWatch, apply_field_patch};
 use nativeview_reactive::untrack;
@@ -20,7 +20,7 @@ impl UseTable {
         self.collection().examine(|collection, _| Some(collection.schema().field(field)?.kind.clone()))
     }
 
-    fn can_change(self, field: &str) -> bool {
+    pub(super) fn can_change(self, field: &str) -> bool {
         self.state.with(|state| state.rules.of(field).is_possible())
     }
 
@@ -33,7 +33,7 @@ impl UseTable {
         cells.unwrap_or_default()
     }
 
-    fn report(self, problem: Option<Problem>) {
+    pub(super) fn report(self, problem: Option<Problem>) {
         self.change(|state| {
             let is_new = state.problem != problem;
             state.problem = problem;
@@ -47,7 +47,7 @@ impl UseTable {
     }
 
     /// Changes cells, except those that cannot be changed here, and says whether that worked.
-    fn write(self, edit: impl FnOnce(&Collection, &TableWatch) -> Edit) -> bool {
+    pub(super) fn write(self, edit: impl FnOnce(&Collection, &TableWatch) -> Edit) -> bool {
         let written = self.collection().edit(|collection, records| {
             edit(collection, records).only(|field| self.can_change(field))
         });
@@ -276,6 +276,9 @@ impl UseTable {
                 done(self.go(Reveal::Nothing, |selection, shown| selection.select_all(shown)).is_some())
             }
             Command::Collapse => done(self.go(Reveal::Nothing, |selection, _| selection.collapse()) == Some(true)),
+            Command::SetOpen(open) => self.fold(open),
+            Command::Indent => self.indent(),
+            Command::Outdent => self.outdent(),
             Command::Undo => self.history(true),
             Command::Redo => self.history(false),
         }
@@ -313,11 +316,21 @@ impl UseTable {
     /// Copies the selected cells. The next [`paste`](Self::paste) of the same text puts in the same values.
     fn copy(self) -> Option<Block> {
         let (records, fields) = self.cells();
+        self.copy_all(&records, &fields)
+    }
+
+    /// Copies everything that is shown of the selected records, for layouts where people see records and not cells.
+    pub fn copy_records(self) -> Option<Block> {
+        let (records, _) = self.cells();
+        self.copy_all(&records, &untrack(|| self.fields()))
+    }
+
+    fn copy_all(self, records: &[EntityId], fields: &[String]) -> Option<Block> {
         if records.is_empty() {
             return None;
         }
         let names = self.state.with(|state| state.rules.names.clone());
-        let cells = Cells { records: &records, fields: &fields };
+        let cells = Cells { records, fields };
         let block = self.collection().examine(|collection, all| collection.copy(cells, all, &*names));
         self.state.with_mut(|state| state.copied = Some(block.clone()));
         Some(block)
@@ -338,13 +351,15 @@ impl UseTable {
             let there = (first.record..shown.outline.records()).take(rows);
             let records = ids_at(shown, there);
             let fields: Vec<String> = shown.fields.iter().skip(first.field).take(columns).cloned().collect();
-            // New records belong where the last one is.
-            let end = shown.outline.records().checked_sub(1).and_then(|last| shown.outline.line_of(last));
-            let group = end.map(|line| shown.outline.path(shown.view, line)).unwrap_or_default();
+            // New records belong where the last one is, beside it.
+            let end = shown.outline.records().checked_sub(1);
+            let line = end.and_then(|last| shown.outline.line_of(last));
+            let group = line.map(|line| shown.outline.path(shown.view, line)).unwrap_or_default();
+            let below = end.and_then(|last| shown.view.above(shown.outline.record(shown.view, last)?)).cloned();
             let lost = rows * (columns - fields.len());
-            (first, rows, records, fields, group, lost, state.rules.add)
+            (first, rows, records, fields, (group, below), lost, state.rules.add)
         });
-        let Some((first, rows, mut records, fields, group, mut lost, can_add)) = target else {
+        let Some((first, rows, mut records, fields, (group, below), mut lost, can_add)) = target else {
             return;
         };
         let known = records.len();
@@ -353,7 +368,8 @@ impl UseTable {
             lost += missing * fields.len();
             missing = 0;
         }
-        let made = if missing > 0 { self.view.fields_at(&group, None, missing) } else { Ok(Default::default()) };
+        let end = Place { group: &group, below: below.as_ref(), before: None };
+        let made = if missing > 0 { self.view.fields_at(end, missing) } else { Ok(Default::default()) };
         let (mut new, others) = match made {
             Ok(made) => made,
             Err(error) => return self.report(Some(error.into())),
@@ -440,11 +456,15 @@ impl UseTable {
 
     /// Adds a record to a group, or to the whole table with an empty path, and starts to edit its first cell.
     pub fn add_record(self, group: &[EntityValue]) -> Option<EntityId> {
+        self.add(Place { group, ..Place::default() })
+    }
+
+    pub(super) fn add(self, to: Place<'_>) -> Option<EntityId> {
         self.leave();
         if !self.state.with(|state| state.rules.add) {
             return None;
         }
-        let (new, others) = match self.view.fields_at(group, None, 1) {
+        let (new, others) = match self.view.fields_at(to, 1) {
             Ok(made) => made,
             Err(error) => {
                 self.report(Some(error.into()));
@@ -460,11 +480,14 @@ impl UseTable {
             return None;
         }
         self.report(None);
-        for depth in 1..=group.len() {
-            self.set_open(&group[..depth], true);
+        for depth in 1..=to.group.len() {
+            self.set_open(&to.group[..depth], true);
         }
+        to.below.into_iter().for_each(|above| self.open_down_to(above));
         let is_there = self.go(Reveal::Cursor, |selection, shown| {
-            let at = shown.outline.find(shown.view, &record, usize::MAX);
+            // If what it is below is in several groups, people mean the one they are in.
+            let near = selection.cursor().filter(|_| to.below.is_some()).map_or(usize::MAX, |cursor| cursor.record);
+            let at = shown.outline.find(shown.view, &record, near);
             selection.select(shown, CellAt { record: at?, field: 0 });
             Some(())
         });
@@ -476,19 +499,35 @@ impl UseTable {
         Some(record)
     }
 
-    /// Deletes the selected records.
+    /// Deletes the selected records and everything below them, also what is closed or what the filter leaves out, see
+    /// [`UseView::with_below`](crate::UseView::with_below). One undo brings all of it back.
     pub fn delete(self) -> bool {
         self.cancel();
-        let (mut records, _) = self.cells();
-        if records.is_empty() || !self.state.with(|state| state.rules.delete) {
+        let (records, _) = self.cells();
+        if records.is_empty() {
             return false;
         }
-        // One that is in several groups can be selected twice.
-        records.sort_unstable();
-        records.dedup();
-        let deleted = self.collection().delete(records);
+        let is_done = self.delete_all(&records);
+        if is_done {
+            self.go(Reveal::Cursor, |selection, _| selection.collapse());
+        }
+        is_done
+    }
+
+    /// Deletes a record and everything below it, whether it is selected or not. This is what a button in its line does.
+    /// The selection stays where it is, unless it is on one of these records.
+    pub fn delete_record(self, record: &EntityId) -> bool {
+        self.leave();
+        self.delete_all(&[self.collection().known_as(record)])
+    }
+
+    fn delete_all(self, records: &[EntityId]) -> bool {
+        if !self.state.with(|state| state.rules.delete) {
+            return false;
+        }
+        let deleted = self.collection().delete(self.view.with_below(records));
         self.report(deleted.as_ref().err().cloned().map(Problem::from));
-        self.go(Reveal::Cursor, |selection, _| selection.collapse());
+        self.refresh();
         deleted.is_ok()
     }
 }

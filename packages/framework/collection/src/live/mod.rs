@@ -2,12 +2,14 @@
 
 pub(crate) mod exact_sum;
 pub(crate) mod level;
+pub(crate) mod nest;
 mod ranges;
 mod totals;
 pub(crate) mod tree;
 
 use std::fmt;
 
+use crate::batch::{Batch, Changed};
 use crate::column::{CHECKED, Column, UNCHECKED};
 use crate::environment::Span;
 use crate::formula::{Compiler, FormulaError, Test, Uses};
@@ -15,9 +17,10 @@ use crate::schema::FieldType;
 use crate::view::{Aggregate, Group, GroupBy, Order, Total, ViewSpec};
 
 use level::{Divide, Key, Level};
+use nest::Nest;
 use ranges::Ranges;
 use totals::TotalOf;
-use tree::{Node, Rows, Shape};
+use tree::{Block, Node, Rows, Shape};
 
 /// Why a view cannot open.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +29,8 @@ pub enum ViewError {
     Filter(FormulaError),
     /// A sort, a group or a total names a field that is not there.
     UnknownField(String),
+    /// This field does not refer to one record of the same table, so it cannot say what is below what.
+    Nest(String),
     /// The values of this field cannot be divided in this way.
     Group(String),
     /// The values of this field cannot be made into this total.
@@ -37,6 +42,7 @@ impl fmt::Display for ViewError {
         match self {
             Self::Filter(error) => write!(f, "in the filter, {error}"),
             Self::UnknownField(id) => write!(f, "there is no field `{id}`"),
+            Self::Nest(id) => write!(f, "`{id}` does not refer to one record of the same table"),
             Self::Group(id) => write!(f, "`{id}` cannot be grouped in this way"),
             Self::Total(Some(id), aggregate) => write!(f, "`{id}` has no {aggregate:?}"),
             Self::Total(None, aggregate) => write!(f, "{aggregate:?} needs a field"),
@@ -63,6 +69,8 @@ pub(crate) struct LiveView {
     pub(crate) revision: u64,
     /// The field that holds the order, if people set it by hand.
     pub(crate) rank: Option<usize>,
+    /// What is below what, if the view asks for that.
+    pub(crate) nest: Option<Box<Nest>>,
     filter: Option<Test>,
 }
 
@@ -82,6 +90,7 @@ impl LiveView {
             compiler.known(&compiler.schema.fields()[rank].id)?;
             sort.push((rank, Order::Ascending));
         }
+        let nest = spec.nest.as_ref().map(|field| nested(field, &mut compiler)).transpose()?;
         let levels = spec.groups.iter().map(|group| level(group, &mut compiler));
         let levels = levels.collect::<Result<Vec<Level>, _>>()?;
         let by_hand = |(field, order): &(usize, Order)| {
@@ -100,33 +109,66 @@ impl LiveView {
             uses: compiler.uses,
             revision: 0,
             rank,
+            nest,
             filter,
             spec,
         })
     }
 
-    /// Whether one of the fields in `changed`, a bit for each, matters to the view.
-    pub(crate) fn uses_any(&self, changed: &[u64]) -> bool {
-        self.uses.fields.iter().any(|field| changed[field / 64] >> (field % 64) & 1 == 1)
-    }
-
-    /// Notes that a row comes or goes, if the filter lets it in.
-    pub(crate) fn note(&mut self, rows: Rows<'_>, row: u32, comes: bool) {
-        let shows = self
-            .filter
-            .as_ref()
-            .is_none_or(|filter| filter.holds(rows.columns, rows.environment, row as usize));
-        if shows {
-            self.shape.note(&mut self.root, 0, rows, row, comes);
+    /// Takes out what changes, while the old values are still there.
+    pub(crate) fn leave(&mut self, rows: Rows<'_>, batch: &Batch) {
+        let matters = |change: &Changed<'_>| change.has_any(self.uses.fields.iter().copied());
+        if let Some(nest) = &mut self.nest {
+            return nest.leave(&self.shape, &mut self.root, rows, batch, matters);
+        }
+        let lets_in = |change: &Changed<'_>| lets_in(self.filter.as_ref(), rows, change.row);
+        for change in batch.changes().filter(|change| change.was_there && matters(change) && lets_in(change)) {
+            let block = Block { root: change.row, rows: &[change.row], is_placed: true };
+            self.shape.note(&mut self.root, 0, rows, None, block, false);
         }
     }
 
-    /// Carries out what was noted.
-    pub(crate) fn settle(&mut self, rows: Rows<'_>) {
-        if self.shape.settle(&mut self.root, 0, rows) {
+    /// Puts it in again where the new values say.
+    pub(crate) fn enter(&mut self, rows: Rows<'_>, batch: &Batch) {
+        let uses = std::mem::take(&mut self.uses.fields);
+        let matters = |change: &Changed<'_>| change.is_there && change.has_any(uses.iter().copied());
+        self.put_in(rows, batch.changes().filter(matters).map(|change| change.row));
+        self.uses.fields = uses;
+    }
+
+    /// Puts in all rows there are.
+    pub(crate) fn fill(&mut self, rows: Rows<'_>) {
+        if let Some(nest) = &mut self.nest {
+            nest.link_all(rows);
+        }
+        self.put_in(rows, rows.all());
+        self.revision += 1;
+    }
+
+    /// Whether the filter lets a row in.
+    pub(crate) fn lets_in(&self, rows: Rows<'_>, row: u32) -> bool {
+        lets_in(self.filter.as_ref(), rows, row)
+    }
+
+    fn put_in(&mut self, rows: Rows<'_>, changed: impl Iterator<Item = u32>) {
+        let lets_in = |row: u32| lets_in(self.filter.as_ref(), rows, row);
+        match &mut self.nest {
+            Some(nest) => nest.enter(&self.shape, &mut self.root, rows, changed, lets_in),
+            None => {
+                for row in changed.filter(|row| lets_in(*row)) {
+                    let block = Block { root: row, rows: &[row], is_placed: true };
+                    self.shape.note(&mut self.root, 0, rows, None, block, true);
+                }
+            }
+        }
+        if self.shape.settle(&mut self.root, 0, rows, self.nest.as_deref()) {
             self.revision += 1;
         }
     }
+}
+
+fn lets_in(filter: Option<&Test>, rows: Rows<'_>, row: u32) -> bool {
+    filter.is_none_or(|filter| filter.holds(rows.columns, rows.environment, row as usize))
 }
 
 impl<'a> Compiler<'a> {
@@ -141,6 +183,16 @@ impl<'a> Compiler<'a> {
             let locale = &self.environment.locale;
             self.columns.require(field, kind, self.rows).sort_in(locale);
         }
+    }
+}
+
+fn nested(id: &str, compiler: &mut Compiler<'_>) -> Result<Box<Nest>, ViewError> {
+    let (field, kind) = compiler.known(id)?;
+    match kind {
+        FieldType::Reference { table, many: false } if table == compiler.schema.table() => {
+            Ok(Box::new(Nest::new(field)))
+        }
+        _ => Err(ViewError::Nest(id.to_owned())),
     }
 }
 

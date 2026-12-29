@@ -22,7 +22,7 @@
 //! // Dropping the card in another column writes the field that puts it there.
 //! let won = [EntityValue::Text("won".to_owned())];
 //! let card = Moved { record: ids[0].clone(), from: lead.to_vec() };
-//! board.place(&[card], &won, None)?;
+//! board.place(&[card], Place { group: &won, ..Place::default() })?;
 //! assert_eq!(board.read(|view| view.group(&won).unwrap().len()), Some(1));
 //!
 //! deals.undo()?;

@@ -250,9 +250,20 @@ impl Selection {
         true
     }
 
+    /// Records have other ids now, as new ones do once the server knows them. `id` gives those that have.
+    pub fn rename(&mut self, id: impl Fn(&EntityId) -> Option<EntityId>) {
+        let spots = self.0.iter_mut().flat_map(|Selected { cursor, from, to }| [cursor, from, to]);
+        for spot in spots {
+            if let Some(id) = id(&spot.record) {
+                spot.record = id;
+            }
+        }
+    }
+
     /// Finds the selected cells again after the view or the columns have changed.
     ///
-    /// The cursor stays with its record. If the record is not shown any more, it goes to the one that has its place.
+    /// The cursor stays with its record. If the record is not shown any more, it goes to the one that has its place, or
+    /// to the closed one it is below.
     /// Several cells stay selected if they still are next to each other: else a change could spread the selection
     /// over records nobody meant, and only the cursor is left.
     pub fn follow(&mut self, shown: Shown<'_>) {
@@ -260,10 +271,12 @@ impl Selection {
             return;
         };
         let find = |spot: &Spot| {
-            let record = shown.outline.find(shown.view, &spot.record, spot.at.record);
+            // Below a record that was closed, it goes to that one.
+            let record = shown.outline.stand_in(shown.view, &spot.record, spot.at.record);
             let field = shown.fields.iter().position(|field| *field == spot.field);
-            let is_found = record.is_some() && field.is_some();
-            let at = CellAt { record: record.unwrap_or(spot.at.record), field: field.unwrap_or(spot.at.field) };
+            let is_found = record.is_some_and(|(_, is_shown)| is_shown) && field.is_some();
+            let record = record.map_or(spot.at.record, |(at, _)| at);
+            let at = CellAt { record, field: field.unwrap_or(spot.at.field) };
             Some((shown.spot(at)?, is_found))
         };
         let Some((cursor, _)) = find(&selected.cursor) else {

@@ -5,6 +5,7 @@
 
 mod editing;
 mod hooks;
+mod nested;
 mod selecting;
 mod titles;
 
@@ -27,6 +28,11 @@ fn text(text: &str) -> EntityValue {
 
 fn deal(title: &str, stage: &str) -> FieldMap {
     FieldMap::from([("title".to_owned(), text(title)), ("stage".to_owned(), text(stage))])
+}
+
+/// A place in a group.
+fn place_at<'a>(group: &'a [EntityValue], before: Option<&'a EntityId>) -> Place<'a> {
+    Place { group, before, ..Place::default() }
 }
 
 fn set(field: &str, value: &str) -> FieldPatch {
@@ -100,11 +106,19 @@ impl Names for People {
 
 impl Sheet {
     fn new(spec: ViewSpec) -> Self {
+        Self::nested(spec, &[])
+    }
+
+    /// Some of the deals are `above` others: `(b, a)` puts `b` below `a`.
+    fn nested(spec: ViewSpec, above: &[(&str, &str)]) -> Self {
         let surface = Surface::new(MutationQueue::with_client_id(1));
         let rows = [("a", "lead", 10), ("b", "lead", 20), ("c", "won", 30), ("d", "won", 40), ("e", "lead", 50)];
         let rows = rows.map(|(id, stage, amount)| {
             let mut fields = deal(&id.to_uppercase(), stage);
             fields.insert("amount".to_owned(), EntityValue::Float(f64::from(amount)));
+            if let Some((_, above)) = above.iter().find(|(below, _)| *below == id) {
+                fields.insert("above".to_owned(), EntityValue::Ref((*above).into()));
+            }
             EntityRow::new(id, fields, 1)
         });
         surface.store.apply_table_snapshot("deals", rows, SnapshotStamp::new(1, 1), true);
@@ -115,6 +129,7 @@ impl Sheet {
             Field::new("done", FieldType::Checkbox),
             Field::new("tags", FieldType::choices(["hot", "big"])),
             Field::new("owner", FieldType::reference("people")),
+            Field::new("above", FieldType::reference("deals")),
         ]);
         let (spec, rules, table) = surface.run(|| {
             let spec = LocalSignal::new(spec);
@@ -151,8 +166,8 @@ impl Sheet {
     /// Presses a key, for example `Shift+Tab` or `Mod+c`.
     fn press(&self, key: &str) -> Outcome {
         let (held, name) = key.rsplit_once('+').filter(|(held, _)| !held.is_empty()).unwrap_or(("", key));
-        let (shift, primary) = (held.contains("Shift"), held.contains("Mod"));
-        let key = Key { name, shift, primary, other: false };
+        let (shift, primary, other) = (held.contains("Shift"), held.contains("Mod"), held.contains("Alt"));
+        let key = Key { name, shift, primary, other };
         self.act(|table| table.run(key.command(3, false).unwrap()))
     }
 

@@ -4,6 +4,8 @@
 //! column, an appointment on another day, or a row between two others changes the fields that define the place, and
 //! the view then shows the record there by itself. No layout needs code of its own for what a drop means.
 
+mod nested;
+
 use std::collections::HashSet;
 use std::fmt;
 
@@ -15,7 +17,7 @@ use crate::environment::Span;
 use crate::formula::{Comparison, Formula};
 use crate::live::level::{Divide, Key, Level};
 use crate::rank::ranks_between;
-use crate::read::ViewRef;
+use crate::read::{ViewRef, id_of};
 use crate::schema::FieldType;
 
 /// A record that is moved, and the group it is taken from.
@@ -26,6 +28,18 @@ pub struct Moved {
     /// Values of the groups it is taken from, one for each division. It only matters where a record can be in
     /// several groups at once: it leaves this one and stays in the others.
     pub from: Vec<EntityValue>,
+}
+
+/// A place in a view.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Place<'a> {
+    /// Values of the groups, one for each division.
+    pub group: &'a [EntityValue],
+    /// The record above, if the view shows records below others, see [`ViewSpec::nest`](crate::ViewSpec::nest). Then
+    /// the groups do not matter: what is below a record is where that is.
+    pub below: Option<&'a EntityId>,
+    /// The record it is in front of. Without one, or if that is not there any more, it is the end.
+    pub before: Option<&'a EntityId>,
 }
 
 /// What to write so that records are in another place.
@@ -42,6 +56,10 @@ pub enum PlaceError {
     NoGroup,
     /// Many values of this field belong to the group, so there is none to write.
     Ambiguous(String),
+    /// The view shows no records below others.
+    Flat,
+    /// The record would stand below itself.
+    Circle(EntityId),
 }
 
 impl fmt::Display for PlaceError {
@@ -53,6 +71,8 @@ impl fmt::Display for PlaceError {
             Self::Ambiguous(field) => {
                 write!(f, "a group stands for many values of `{field}`, so none can be written")
             }
+            Self::Flat => f.write_str("the view shows no records below others"),
+            Self::Circle(id) => write!(f, "`{}` would stand below itself", id.as_str()),
         }
     }
 }
@@ -78,46 +98,44 @@ impl<'a> Unseen<'a> {
 }
 
 impl Collection {
-    /// What to write so that `moved` are next to each other in the group `to`, in front of `before`.
+    /// What to write so that `moved` are next to each other in a place.
     ///
-    /// They go to the end of the group without `before`, or if it is not in the group any more. The order only
-    /// changes if people set it by hand, see [`ViewRef::is_ordered_by_hand`]. Records whose place in that order was
-    /// never set get one if they stand in front of the moved ones, so there can be changes to more than those.
+    /// The order only changes if people set it by hand, see [`ViewRef::is_ordered_by_hand`]. Records whose place in that
+    /// order was never set get one if they stand in front of the moved ones, so there can be changes to more than those.
     ///
-    /// Nothing has to be written if they are dropped where they were. A record that is moved twice is moved once.
+    /// Nothing has to be written if they are dropped where they were. A record that is moved twice is moved once, and
+    /// one below another that is moved goes with it.
     ///
     /// # Errors
     ///
-    /// If a record or the group is not there, or the group stands for many values, as a range of numbers does.
-    pub fn place(
-        &self,
-        view: ViewId,
-        moved: &[Moved],
-        to: &[EntityValue],
-        before: Option<&EntityId>,
-    ) -> Result<Changes, PlaceError> {
+    /// If a record or the group is not there, if the group stands for many values, as a range of numbers does, or if a
+    /// record would stand below itself.
+    pub fn place(&self, view: ViewId, moved: &[Moved], to: Place<'_>) -> Result<Changes, PlaceError> {
         let shown = self.view(view).ok_or(PlaceError::NoView)?;
-        let (path, unseen) = self.path(shown, to)?;
-        let mut rows = Vec::with_capacity(moved.len());
-        let mut moving = HashSet::with_capacity(moved.len());
-        let mut changes = Changes::with_capacity(moved.len());
-        for Moved { record, from } in moved {
-            let row = *self.rows.get(record).ok_or_else(|| PlaceError::NoRecord(record.clone()))?;
-            if !moving.insert(row) {
-                continue;
+        let above = self.above_in(shown, to)?;
+        let (path, unseen) = self.path(shown, to, above)?;
+        let moved = self.moved_rows(shown, moved)?;
+        if let Some((nest, above)) = shown.nest().zip(above) {
+            let circle = nest.way_up(above).find(|row| moved.iter().any(|(moved, _)| moved == row));
+            if let Some(row) = circle {
+                return Err(PlaceError::Circle(id_of(&self.ids, row).clone()));
             }
+        }
+        let mut changes = Changes::with_capacity(moved.len());
+        for (row, Moved { record, from }) in &moved {
             // What does not name a group takes nothing away. The other divisions still do.
             let from = shown.view.shape.levels.iter().zip(from).map(|(level, value)| self.key(level, value));
             let from: Vec<Option<Key>> = from.collect();
             let mut patch = FieldPatch::new();
-            for (field, cell) in self.values_at(shown, &path, &from, Some(row), Vec::new())? {
-                self.write(&mut patch, field, Some(row), &cell, &unseen);
+            for (field, cell) in self.values_at(shown, &path, &from, Some(*row), Vec::new())? {
+                self.write(&mut patch, field, Some(*row), &cell, &unseen);
             }
-            rows.push(row);
+            self.write_above(&mut patch, shown, Some(*row), above)?;
             changes.push((record.clone(), patch));
         }
         if let Some(rank) = shown.view.rank {
-            let (ranks, others) = self.ranks(shown, rank, to, &rows, before);
+            let rows: Vec<u32> = moved.iter().map(|(row, _)| *row).collect();
+            let (ranks, others) = self.ranks(rank, &self.beside(shown, to.group, above), &rows, to.before);
             for (((_, patch), row), new) in changes.iter_mut().zip(&rows).zip(ranks) {
                 self.write_rank(patch, rank, Some(*row), &new);
             }
@@ -127,23 +145,23 @@ impl Collection {
         Ok(changes)
     }
 
-    /// The fields of `count` new records that belong in the group `to`, in front of `before`, and what else to write.
+    /// The fields of `count` new records that belong in a place, and what else to write.
     ///
     /// They also get the values the filter asks for, if there is one they have to have: a record made in a view of
     /// what is assigned to me is assigned to me.
     ///
     /// # Errors
     ///
-    /// If the group is not there, or stands for many values, as a range of numbers does.
+    /// If the group or the record above is not there, or the group stands for many values, as a range of numbers does.
     pub fn fields_at(
         &self,
         view: ViewId,
-        to: &[EntityValue],
-        before: Option<&EntityId>,
+        to: Place<'_>,
         count: usize,
     ) -> Result<(Vec<FieldMap>, Changes), PlaceError> {
         let shown = self.view(view).ok_or(PlaceError::NoView)?;
-        let (path, unseen) = self.path(shown, to)?;
+        let above = self.above_in(shown, to)?;
+        let (path, unseen) = self.path(shown, to, above)?;
         let mut asked = Vec::new();
         if let Some(filter) = &shown.view.spec.filter {
             self.asked_for(filter, &mut asked);
@@ -152,11 +170,15 @@ impl Collection {
         for (field, cell) in self.values_at(shown, &path, &[], None, asked)? {
             self.write(&mut patch, field, None, &cell, &unseen);
         }
+        if above.is_some() {
+            self.write_above(&mut patch, shown, None, above)?;
+        }
         let mut patches = vec![patch; count];
         let mut others = Changes::new();
         if let Some(rank) = shown.view.rank {
             let ranks;
-            (ranks, others) = self.ranks(shown, rank, to, &vec![u32::MAX; count], before);
+            let beside = self.beside(shown, to.group, above);
+            (ranks, others) = self.ranks(rank, &beside, &vec![u32::MAX; count], to.before);
             for (patch, new) in patches.iter_mut().zip(ranks) {
                 self.write_rank(patch, rank, None, &new);
             }
@@ -173,13 +195,17 @@ impl Collection {
         level.key(value, &self.schema.fields()[level.field].kind, self.columns.get(level.field)?)
     }
 
-    /// The keys of a path of group values. The groups need not be there yet.
+    /// The keys of a path of group values. The groups need not be there yet. Below a record, there is none.
     fn path<'a>(
         &self,
         shown: ViewRef<'_>,
-        values: &'a [EntityValue],
+        to: Place<'a>,
+        above: Option<u32>,
     ) -> Result<(Vec<Key>, Unseen<'a>), PlaceError> {
-        let levels = &shown.view.shape.levels;
+        let (levels, values) = (&shown.view.shape.levels, to.group);
+        if above.is_some() {
+            return Ok((Vec::new(), Unseen::default()));
+        }
         if values.len() != levels.len() {
             return Err(PlaceError::NoGroup);
         }
@@ -358,20 +384,19 @@ impl Collection {
         self.write(patch, field, row, &cell, &Unseen::default());
     }
 
-    /// Ranks that put `moved` in front of `before`, and changes to records whose rank is in the way.
+    /// Ranks that put `moved` in front of `before` in the order of `all`, and changes to records whose rank is in the
+    /// way.
     ///
     /// No ranks at all if the order is that already.
     fn ranks(
         &self,
-        shown: ViewRef<'_>,
         field: usize,
-        to: &[EntityValue],
+        all: &[u32],
         moved: &[u32],
         before: Option<&EntityId>,
     ) -> (Vec<String>, Changes) {
-        let group = shown.group(to);
-        let all = group.map_or(&[][..], |group| group.rows());
-        let place = group.and_then(|group| group.position(before?)).unwrap_or(all.len());
+        let before = before.and_then(|before| self.rows.get(before));
+        let place = all.iter().position(|row| Some(row) == before).unwrap_or(all.len());
         let moving: HashSet<u32> = moved.iter().copied().collect();
         let stays = |row: &&u32| !moving.contains(row);
         // Dropping something in front of itself is dropping it in front of what follows.

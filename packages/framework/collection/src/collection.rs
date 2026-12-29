@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use nativeview_query::{EntityId, EntityValue, FieldMap, TableWatch};
 
-use crate::column::{Cell, Columns};
+use crate::batch::Batch;
+use crate::column::Columns;
 use crate::environment::Environment;
 use crate::formula::{Compiler, Uses};
 use crate::live::tree::Rows;
@@ -105,42 +106,6 @@ pub struct Collection {
     batch: Batch,
 }
 
-/// Changes on their way into the columns.
-#[derive(Debug, Default)]
-struct Batch {
-    changes: Vec<Change>,
-    /// New values, those of one change next to each other.
-    cells: Vec<(u32, u32, Cell)>,
-    /// A bit per field and change, set if the value is new.
-    fields: Vec<u64>,
-    /// For every row, one more than the place of its last change.
-    last: Vec<u32>,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct Change {
-    row: u32,
-    was_there: bool,
-    is_there: bool,
-    /// Something later in the batch is about the same record.
-    outdated: bool,
-}
-
-impl Batch {
-    fn is_current(&self, change: u32) -> bool {
-        !self.changes[change as usize].outdated
-    }
-
-    /// Changes that a view has to take out (`comes` is false) or put in, with the bits of their fields.
-    fn relevant(&self, words: usize, comes: bool) -> impl Iterator<Item = (u32, bool, &[u64])> {
-        self.changes.iter().zip(self.fields.chunks_exact(words)).filter_map(move |(change, fields)| {
-            let involved = if comes { change.is_there } else { change.was_there };
-            let everywhere = change.was_there != change.is_there;
-            (involved && !change.outdated).then_some((change.row, everywhere, fields))
-        })
-    }
-}
-
 impl Collection {
     /// A collection without records.
     #[must_use]
@@ -207,7 +172,7 @@ impl Collection {
         };
         self.fill_new_columns(&view.uses.fields, records);
         self.columns.acquire(&view.uses.fields);
-        self.fill(&mut view);
+        view.fill(self.rows());
         let id = self.next_view;
         self.next_view = ViewId(id.0 + 1);
         self.views.insert(id, view);
@@ -252,49 +217,27 @@ impl Collection {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn update(&mut self, tell: impl FnOnce(&mut dyn FnMut(&EntityId, Option<&FieldMap>))) {
-        let words = self.schema.fields().len().div_ceil(64).max(1);
         let mut batch = std::mem::take(&mut self.batch);
-        tell(&mut |id, fields| self.stage(&mut batch, words, id, fields));
+        batch.begin(self.schema.fields().len());
+        tell(&mut |id, fields| self.stage(&mut batch, id, fields));
 
         let mut views = std::mem::take(&mut self.views);
         let rows = self.rows();
-        for view in views.values_mut() {
-            for (row, everywhere, fields) in batch.relevant(words, false) {
-                if everywhere || view.uses_any(fields) {
-                    view.note(rows, row, false);
-                }
-            }
-        }
-        let mut cells = std::mem::take(&mut batch.cells);
-        for (change, field, cell) in cells.drain(..) {
-            if batch.is_current(change) {
-                let row = batch.changes[change as usize].row as usize;
-                let kind = &self.schema.fields()[field as usize].kind;
-                self.columns.require(field as usize, kind, self.ids.len()).set(row, cell);
-            }
-        }
-        batch.cells = cells;
+        views.values_mut().for_each(|view| view.leave(rows, &batch));
+        batch.take_cells(|row, field, cell| {
+            let kind = &self.schema.fields()[field].kind;
+            self.columns.require(field, kind, self.ids.len()).set(row as usize, cell);
+        });
         let rows = self.rows();
-        for view in views.values_mut() {
-            for (row, everywhere, fields) in batch.relevant(words, true) {
-                if everywhere || view.uses_any(fields) {
-                    view.note(rows, row, true);
-                }
-            }
-            view.settle(rows);
-        }
+        views.values_mut().for_each(|view| view.enter(rows, &batch));
         self.views = views;
 
-        for change in batch.changes.drain(..) {
-            batch.last[change.row as usize] = 0;
-            if !change.outdated && !change.is_there {
-                if let Some(id) = self.ids[change.row as usize].take() {
-                    self.rows.remove(&id);
-                }
-                self.free.push(change.row);
+        batch.finish(|row| {
+            if let Some(id) = self.ids[row as usize].take() {
+                self.rows.remove(&id);
             }
-        }
-        batch.fields.clear();
+            self.free.push(row);
+        });
         self.batch = batch;
     }
 
@@ -325,7 +268,7 @@ impl Collection {
                 continue;
             };
             view.revision = self.views[&id].revision;
-            self.fill(&mut view);
+            view.fill(self.rows());
             self.views.insert(id, view);
         }
     }
@@ -335,6 +278,7 @@ impl Collection {
             columns: &self.columns,
             environment: &self.environment,
             ids: &self.ids,
+            by_id: &self.rows,
         }
     }
 
@@ -370,17 +314,6 @@ impl Collection {
         });
     }
 
-    fn fill(&self, view: &mut LiveView) {
-        let rows = self.rows();
-        for (row, id) in self.ids.iter().enumerate() {
-            if id.is_some() {
-                view.note(rows, row as u32, true);
-            }
-        }
-        view.settle(rows);
-        view.revision += 1;
-    }
-
     fn add_row(&mut self, id: &EntityId) -> u32 {
         // What was in a free row was cleared when its record went.
         let row = self.free.pop().unwrap_or_else(|| {
@@ -396,39 +329,18 @@ impl Collection {
     }
 
     /// Reads one change against what the columns hold, without changing them yet.
-    fn stage(&mut self, batch: &mut Batch, words: usize, id: &EntityId, fields: Option<&FieldMap>) {
+    fn stage(&mut self, batch: &mut Batch, id: &EntityId, fields: Option<&FieldMap>) {
         let (row, is_new) = match (self.rows.get(id), fields) {
             (Some(row), _) => (*row, false),
             (None, None) => return,
             (None, Some(_)) => (self.add_row(id), true),
         };
-        if batch.last.len() < self.ids.len() {
-            batch.last.resize(self.ids.len(), 0);
-        }
-        let change = batch.changes.len() as u32;
-        let earlier = std::mem::replace(&mut batch.last[row as usize], change + 1);
-        let was_there = match earlier.checked_sub(1) {
-            Some(earlier) => {
-                let earlier = &mut batch.changes[earlier as usize];
-                earlier.outdated = true;
-                earlier.was_there
-            }
-            None => !is_new,
-        };
-        batch.changes.push(Change {
-            row,
-            was_there,
-            is_there: fields.is_some(),
-            outdated: false,
-        });
-        let bits = batch.fields.len();
-        batch.fields.resize(bits + words, 0);
+        batch.push(row, is_new, fields.is_some());
         for (field, column) in self.columns.iter_mut() {
             let described = &self.schema.fields()[field];
             let value = fields.and_then(|fields| fields.get(&described.id));
             if let Some(cell) = column.change(&described.kind, row as usize, value) {
-                batch.fields[bits + field / 64] |= 1 << (field % 64);
-                batch.cells.push((change, field as u32, cell));
+                batch.set(field, cell);
             }
         }
     }

@@ -1,6 +1,7 @@
 //! A view that people work in cell by cell: [`UseTable`].
 
 mod edit;
+mod nested;
 mod rules;
 
 pub use rules::{Editing, Outcome, Problem, Rules};
@@ -103,6 +104,10 @@ impl State {
             return Vec::new();
         }
         (self.version, self.fields) = (version, fields);
+        // A new record has another id once the server knows it. Who is in it stays there.
+        let named = |record: &EntityId| table.collection().named(record);
+        self.outline.rename(named);
+        self.selection.rename(named);
         let before = self.selection.clone();
         table.look(|view| {
             self.outline.update(view);
@@ -111,6 +116,12 @@ impl State {
         let mut told = vec![self.told.lines];
         if self.selection != before {
             told.push(self.told.selection);
+        }
+        if let Some(editing) = &mut self.editing
+            && let Some(id) = named(&editing.record)
+        {
+            editing.record = id;
+            told.push(self.told.editing);
         }
         // The editor is where the cursor is. If its record has left the view, there is no place for it.
         let is_there = |editing: &Editing| self.selection.current() == Some((&editing.record, &*editing.field));
@@ -302,15 +313,6 @@ impl UseTable {
     pub fn value(self, record: &EntityId, field: &str) -> EntityValue {
         let value = |fields: Option<&FieldMap>| fields?.get(field).cloned();
         self.collection().with_record(record, value).unwrap_or(EntityValue::Null)
-    }
-
-    /// Opens or closes a group. An edit in it ends.
-    pub fn set_open(self, group: &[EntityValue], open: bool) {
-        self.leave();
-        self.change(|state| {
-            let is_new = state.outline.set_open(group, open);
-            if is_new { state.refresh(self, true) } else { Vec::new() }
-        });
     }
 
     /// Changes the selection.

@@ -7,6 +7,7 @@ mod cells;
 mod engine;
 mod environment;
 mod formulas;
+mod nested;
 mod oracle;
 mod outline;
 mod places;
@@ -17,7 +18,7 @@ mod stored;
 
 use std::collections::BTreeMap;
 
-use nativeview_collection::{Collection, Environment, Field, FieldType, Schema};
+use nativeview_collection::{Collection, Environment, Field, FieldType, Place, Schema};
 use nativeview_query::{EntityId, EntityValue, FieldMap};
 
 type Table = BTreeMap<EntityId, FieldMap>;
@@ -32,6 +33,11 @@ fn reference(id: &str) -> EntityValue {
 
 fn fields<const N: usize>(fields: [(&str, EntityValue); N]) -> FieldMap {
     fields.into_iter().map(|(id, value)| (id.to_owned(), value)).collect()
+}
+
+/// A place in a group.
+fn place_at<'a>(group: &'a [EntityValue], before: Option<&'a EntityId>) -> Place<'a> {
+    Place { group, before, ..Place::default() }
 }
 
 /// A field of every kind.
@@ -52,6 +58,7 @@ fn schema() -> Schema {
             Field::new("place", FieldType::Rank),
             Field::new("account", FieldType::reference("companies")),
             Field::new("shelf", FieldType::Rank),
+            Field::new("above", FieldType::reference("deals")),
         ],
     )
     .unwrap()

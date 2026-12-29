@@ -10,7 +10,7 @@ use nativeview_query::{
 };
 use nativeview_reactive::{Signal, create_child_scope, create_effect, dispose_scope, in_scope};
 
-use crate::{Surface, deal, set, taken, text};
+use crate::{Surface, deal, place_at, set, taken, text};
 
 fn schema() -> Schema {
     let stage = FieldType::choice(["lead", "won"]);
@@ -138,10 +138,10 @@ fn cards_are_dropped_in_another_place() {
     app.run(|| {
         let view = app.deals.use_view(by_stage);
         let card = Moved { record: "a".into(), from: vec![text("lead")] };
-        view.place(std::slice::from_ref(&card), &[text("won")], None).unwrap();
+        view.place(std::slice::from_ref(&card), place_at(&[text("won")], None)).unwrap();
         assert_eq!(view.read(board).unwrap(), "lead: b | won: a c");
         app.deals.undo().unwrap();
-        let nowhere = view.place(&[card], &[text("lost")], None);
+        let nowhere = view.place(&[card], place_at(&[text("lost")], None));
         assert_eq!(nowhere, Err(PlaceOrWriteError::Place(PlaceError::NoGroup)));
         assert_eq!(view.read(board).unwrap(), "lead: a b | won: c");
     });
@@ -156,7 +156,7 @@ fn a_change_that_does_not_fit_changes_nothing() {
         assert_eq!(app.deals.insert([deal("d", "lead"), deal("e", "won")]), Err(full.clone()));
         assert_eq!(app.deals.delete(["a".into(), "b".into()]), Err(full.clone()));
         let cards = ["a", "b"].map(|id| Moved { record: id.into(), from: vec![text("lead")] });
-        let error = view.place(&cards, &[text("won")], None).unwrap_err();
+        let error = view.place(&cards, place_at(&[text("won")], None)).unwrap_err();
         assert_eq!(error, PlaceOrWriteError::Write(full));
         assert_eq!(error.to_string(), "more than 1 changes would wait for the server");
         assert_eq!(view.read(board).unwrap(), "lead: a b | won: c");
@@ -235,7 +235,7 @@ fn a_view_that_never_opened_shows_nothing() {
         let view = app.deals.use_view(spec);
         assert_eq!(view.read(|_| ()), None);
         assert!(view.error().is_some());
-        assert_eq!(view.place(&[], &[], None), Err(PlaceOrWriteError::Place(PlaceError::NoView)));
+        assert_eq!(view.place(&[], place_at(&[], None)), Err(PlaceOrWriteError::Place(PlaceError::NoView)));
     });
 }
 

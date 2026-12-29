@@ -8,7 +8,7 @@ use nativeview_query::{EntityId, EntityValue, FieldMap};
 
 use crate::oracle::Oracle;
 use crate::random::{KINDS, Random};
-use crate::{Table, collection, collection_of, fields, schema, text};
+use crate::{Table, collection, collection_of, fields, place_at, schema, text};
 
 fn check(collection: &Collection, table: &Table, view: ViewId, context: &dyn Fn() -> String) {
     let shown = collection.view(view).unwrap();
@@ -17,7 +17,7 @@ fn check(collection: &Collection, table: &Table, view: ViewId, context: &dyn Fn(
         environment: collection.environment(),
         table,
     };
-    oracle.view(shown.spec()).check(shown.root(), context);
+    oracle.view(shown.spec()).check(shown, shown.root(), context);
 }
 
 /// Every fourth seed from `first`. A longer search: `NV_COLLECTION_SEEDS=5000`.
@@ -340,7 +340,7 @@ fn a_schema_can_have_many_fields_and_no_order_by_hand() {
         FieldType::Rank => Field::new(&field.id, FieldType::Text),
         _ => field.clone(),
     }));
-    let wide = Schema::new("wide", wide).unwrap();
+    let wide = Schema::new("deals", wide).unwrap();
     for seed in 0..60 {
         let mut random = Random::new(seed);
         let mut table: Table = (0..20).map(|_| (random.id(), random.record())).collect();
@@ -393,7 +393,7 @@ fn every_number_is_in_the_range_it_is_shown_in() {
                 assert!(last < number && first <= number, "{start} {size}: {number} in {first}");
                 // Dropping it where it is changes nothing.
                 let moved = [Moved { record: id.clone(), from: vec![group.value()] }];
-                let changes = collection.place(view, &moved, &[group.value()], Some(id));
+                let changes = collection.place(view, &moved, place_at(&[group.value()], Some(id)));
                 assert_eq!(changes, Ok(Vec::new()), "{start} {size}: {number} in {first}");
                 seen += 1;
             }

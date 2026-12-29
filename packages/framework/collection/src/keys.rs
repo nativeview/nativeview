@@ -50,6 +50,12 @@ pub enum Command<'a> {
     SelectAll,
     /// Select only one cell again.
     Collapse,
+    /// Show what is below a record or in a group, or hide it.
+    SetOpen(bool),
+    /// Put the selected records below the one in front of them.
+    Indent,
+    /// Put them beside the one they are below.
+    Outdent,
     /// Take back the last step.
     Undo,
     /// Do it again.
@@ -65,6 +71,15 @@ impl<'a> Key<'a> {
         // Names of keys that write nothing have several ASCII letters. One sign can be several `char`s.
         let text = Some(self.name).filter(|name| !name.is_empty() && !is_name(name));
         if self.other {
+            // The arrows alone always go to another cell, also where something can be opened.
+            if let ("ArrowLeft" | "ArrowRight", false) = (self.name, self.primary) {
+                let is_deeper = (self.name == "ArrowRight") != is_rtl;
+                return Some(match (self.shift, is_deeper) {
+                    (false, open) => Command::SetOpen(open),
+                    (true, true) => Command::Indent,
+                    (true, false) => Command::Outdent,
+                });
+            }
             // Many keyboards need Option or AltGr for `@`. With a letter or a digit it is a shortcut.
             return text.filter(|text| !text.is_ascii() || !text.contains(char::is_alphanumeric)).map(Command::Type);
         }

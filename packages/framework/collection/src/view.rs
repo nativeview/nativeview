@@ -18,6 +18,13 @@ pub struct ViewSpec {
     /// The first counts most. Without any, the order people set by hand holds, if the schema has a
     /// [`Rank`](crate::FieldType::Rank) field, and else the order of the ids.
     pub sort: Vec<Sort>,
+    /// Id of a field that refers to a record of the same table, as a task to the one it is part of. Records then stand
+    /// below the one they refer to, and in its group.
+    ///
+    /// A record that refers to none, or to one that is gone, stands at the top. If records refer to each other in a
+    /// circle, the one with the smallest id stands at the top. If the filter leaves out a record but not one below it,
+    /// both are shown: only the one the filter lets in counts, see [`ViewRef::is_match`](crate::ViewRef::is_match).
+    pub nest: Option<String>,
     /// The first divides the records, the next divides each group again.
     pub groups: Vec<Group>,
     /// What every group and the whole view add up to.

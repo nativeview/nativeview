@@ -11,6 +11,8 @@
 //! - [`Collection`] keeps any number of views up to date, edit by edit.
 //! - [`Collection::place`] says what to write so that records are in another place, and [`Collection::fields_at`] what a
 //!   new record needs to be there.
+//! - [`ViewSpec::nest`] shows records below others, as a task and what it is made of. [`Collection::indent`] and
+//!   [`outdent`](Collection::outdent) move them a level down or up.
 //! - [`Collection::copy`], [`paste`](Collection::paste), [`clear`](Collection::clear) and [`extend`](Collection::extend)
 //!   work on [`Cells`] next to each other, as in a spreadsheet.
 //! - [`Outline`] is a view as lines from top to bottom, for everything that scrolls.
@@ -20,6 +22,7 @@
 //! fields a record has now, and go out as the `FieldPatch` that its outbox, its undo and its conflict rules work with.
 
 mod arrange;
+mod batch;
 mod cells;
 mod collection;
 mod column;
@@ -45,7 +48,7 @@ pub use keys::{Command, EditOn, Key};
 pub use live::ViewError;
 pub use named::Named;
 pub use outline::{Line, Outline};
-pub use place::{Changes, Moved, PlaceError};
+pub use place::{Changes, Moved, Place, PlaceError};
 pub use rank::{rank_between, ranks_between};
 pub use read::{GroupRef, ViewRef};
 pub use schema::{ChoiceOption, Field, FieldType, Schema, SchemaError, Tint};

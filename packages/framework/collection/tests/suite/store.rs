@@ -7,7 +7,7 @@ use nativeview_query::{
     EntityDirtyBatch, EntityId, EntityRecord, EntityStore, EntityValue, FieldMap, RealtimeRowPatch,
 };
 
-use crate::{Table, fields, schema, text};
+use crate::{Table, fields, place_at, schema, text};
 
 /// Takes in what changed in the store since the last time.
 fn pull(store: &EntityStore, collection: &mut Collection) {
@@ -58,7 +58,7 @@ fn a_card_dropped_in_another_column_is_there_at_once_and_goes_back_if_refused() 
     assert_eq!(column(&collection, board, "lead"), (vec!["a".into(), "b".into()], Some(30.0)));
 
     let drop = Moved { record: "a".into(), from: vec![text("lead")] };
-    let changes = collection.place(board, &[drop], &[text("won")], None).unwrap();
+    let changes = collection.place(board, &[drop], place_at(&[text("won")], None)).unwrap();
     let dropped = store.apply_optimistic(|tx| {
         for (id, patch) in changes {
             tx.patch_fields("deals", id, patch);

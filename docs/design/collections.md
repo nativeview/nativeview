@@ -78,10 +78,24 @@ The order people set by hand is a field (`FieldType::Rank`) with a fraction writ
 
 A formula per column fits this model. In a spreadsheet every cell can have a formula of its own that points at other cells, which needs a graph of cells. Sheets can share `Formula`, the grid and the totals, but come last.
 
+### 3.7 Records below others are one list
+
+`ViewSpec::nest` names a field that refers to one record of the same table, and every record stands below the one it refers to.
+
+- **One list, not a tree.** Every record is followed by all that is below it. So that is next to each other, moves as one piece, and is found by halving. Selection, copy, paste, fill and virtualized lists work on lines as they did before. An edit costs as much as what it moves.
+- **What is not there is no obstacle.** A record whose reference leads nowhere stands at the top, and goes below the other one when that arrives.
+- **Circles are cut, not repaired.** Two people can put two records below each other at the same moment, and the store takes both edits. The record with the smallest id in the circle stands at the top then. That depends on nothing but the records, so everybody sees the same, and nothing is written that nobody asked for. A move that would close a circle is refused (`PlaceError::Circle`).
+- **A filter keeps the way up.** What is above a match is shown even if the filter leaves it out, because a sub-task says little without its task. It is marked (`ViewRef::is_match`), and counts in no total. What is below a match has to match by itself: who filters for open tasks does not want the closed sub-tasks. [Notion](https://www.notion.com/help/tasks-and-dependencies) calls this "parents and sub-items".
+- **The record at the top decides on the group.** Otherwise a sub-task in another stage would be torn from its task. A group counts all records in it that match, on every level.
+- **Deleting a record deletes what is below it**, also what is closed or filtered out, as in Notion. It is one step, so one undo brings all of it back. Moving the sub-tasks to the top instead would leave them without what they belong to, among the records of everybody else.
+- **A new record below another** gets the reference and what the filter asks for, but not the values of the group, because they do not decide where it stands.
+- **What is closed is not part of the view.** `Outline` knows it, for groups and records alike, so one person closing a task does not close it for others.
+- **Keys:** the arrows alone always go to another cell, as the [ARIA treegrid pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treegrid/) has it for cells with the focus. Alt with left and right closes and opens, for records and groups alike. With Shift too, records go a level up or down, as rows do in Excel when they are grouped.
+
 ## 4. Slices
 
 1. **Engine** (`nativeview-collection`) — built. Schema, filters, sort, groups, totals, saved views, places, new records.
-2. **Grid** — `use_collection` over `EntityStore`, an outline of groups and rows, copy, paste and fill as one undoable step, and `use_table`, which does everything a table does except drawing, are built. Next: a cell and an editor per field kind on `VirtualGrid2D`, and the list. Replaces `DataGrid` and `DataTable`; keeps their selection, column, editing and CSV engines.
+2. **Grid** — `use_collection` over `EntityStore`, an outline of groups and rows, copy, paste and fill as one undoable step, records below others (3.7), and `use_table`, which does everything a table does except drawing, are built. Next: a cell and an editor per field kind on `VirtualGrid2D`, and the list. Replaces `DataGrid` and `DataTable`; keeps their selection, column, editing and CSV engines.
    - The default look is quiet: hairlines between rows, no lines between columns. Lines like in a sheet are an option, as is the height of the rows.
    - Table and list are two layouts of the same view, and both work on every platform. Only the default differs: a list on phones, a table elsewhere.
    - One click selects. A double-click, Enter or typing edits. Apps can change what starts an edit, for the grid or for a field, and turn editing off.

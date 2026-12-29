@@ -5,10 +5,10 @@ use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nativeview_collection::{
-    Changes, Collection, Edit, Environment, Moved, PlaceError, Schema, ViewError, ViewId, ViewRef, ViewSpec,
+    Changes, Collection, Edit, Environment, Moved, Place, PlaceError, Schema, ViewError, ViewId, ViewRef, ViewSpec,
 };
 use nativeview_query::{
-    EntityId, EntityStore, EntityValue, FieldMap, MutationKind, OutboxError, RecordMutation, Shared, TableWatch,
+    EntityId, EntityStore, FieldMap, MutationKind, OutboxError, RecordMutation, Shared, TableWatch,
 };
 use nativeview_reactive::{
     ReactiveError, StoredValue, Trigger, create_effect, current_scope_id, current_surface_waker, notify_triggers, on_cleanup,
@@ -72,6 +72,11 @@ impl State {
         }
         self.views_told(&mut told);
         told
+    }
+
+    /// The id a record has now, if it is another one. It gets one once the server knows it.
+    fn named(&self, record: &EntityId) -> Option<EntityId> {
+        record.is_temp().then(|| self.watch.store().resolve_id(record)).filter(|id| id != record)
     }
 
     fn views_told(&mut self, told: &mut Vec<Trigger>) {
@@ -186,8 +191,7 @@ impl UseCollection {
     /// The store is locked meanwhile: `read` must not use it.
     pub fn with_record<R>(self, record: &EntityId, read: impl FnOnce(Option<&FieldMap>) -> R) -> R {
         self.look(|state| {
-            // A record is known by another id once the server has it.
-            let named = record.is_temp().then(|| state.watch.store().resolve_id(record));
+            let named = state.named(record);
             let record = named.as_ref().unwrap_or(record);
             state.records[slot_of(record)].track();
             state.watch.with_record(record, read)
@@ -197,6 +201,15 @@ impl UseCollection {
     /// Reads the collection and the records without running again.
     pub(crate) fn examine<R>(self, read: impl FnOnce(&Collection, &TableWatch) -> R) -> R {
         self.look(|state| read(&state.collection, &state.watch))
+    }
+
+    /// The id a record has now, if it is another one.
+    pub(crate) fn named(self, record: &EntityId) -> Option<EntityId> {
+        self.look(|state| state.named(record))
+    }
+
+    pub(crate) fn known_as(self, record: &EntityId) -> EntityId {
+        self.named(record).unwrap_or_else(|| record.clone())
     }
 
     /// A number that is different after every change of a record.
@@ -421,13 +434,8 @@ impl UseView {
     /// # Errors
     ///
     /// If no record can be in that place, or the changes do not fit into the outbox.
-    pub fn place(
-        self,
-        moved: &[Moved],
-        to: &[EntityValue],
-        before: Option<&EntityId>,
-    ) -> Result<(), PlaceOrWriteError> {
-        let changes = self.work_out(|collection, view| collection.place(view, moved, to, before))?;
+    pub fn place(self, moved: &[Moved], to: Place<'_>) -> Result<(), PlaceOrWriteError> {
+        let changes = self.work_out(|collection, view| collection.place(view, moved, to))?;
         Ok(self.collection.write(changes)?)
     }
 
@@ -437,16 +445,20 @@ impl UseView {
     /// # Errors
     ///
     /// If no record can be in that place.
-    pub fn fields_at(
-        self,
-        to: &[EntityValue],
-        before: Option<&EntityId>,
-        count: usize,
-    ) -> Result<(Vec<FieldMap>, Changes), PlaceError> {
-        self.work_out(|collection, view| collection.fields_at(view, to, before, count))
+    pub fn fields_at(self, to: Place<'_>, count: usize) -> Result<(Vec<FieldMap>, Changes), PlaceError> {
+        self.work_out(|collection, view| collection.fields_at(view, to, count))
     }
 
-    fn work_out<R>(self, f: impl FnOnce(&Collection, ViewId) -> Result<R, PlaceError>) -> Result<R, PlaceError> {
+    /// Records and all that is below them, see [`Collection::with_below`]: what goes with them if they are deleted.
+    #[must_use]
+    pub fn with_below(self, records: &[EntityId]) -> Vec<EntityId> {
+        self.work_out(|collection, view| Ok(collection.with_below(view, records))).unwrap_or_default()
+    }
+
+    pub(crate) fn work_out<R>(
+        self,
+        f: impl FnOnce(&Collection, ViewId) -> Result<R, PlaceError>,
+    ) -> Result<R, PlaceError> {
         let id = self.state.with(|shown| shown.id).ok_or(PlaceError::NoView)?;
         self.collection.look(|state| f(&state.collection, id))
     }

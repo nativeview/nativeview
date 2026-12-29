@@ -23,6 +23,8 @@ without anything that draws:
 - [`Collection`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection) keeps any number of views up to date, edit by edit.
 - [`Collection::place`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection%3A%3Aplace) says what to write so that records are in another place, and [`Collection::fields_at`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection%3A%3Afields_at) what a
   new record needs to be there.
+- [`ViewSpec::nest`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=ViewSpec%3A%3Anest) shows records below others, as a task and what it is made of. [`Collection::indent`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection%3A%3Aindent) and
+  [`outdent`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection%3A%3Aoutdent) move them a level down or up.
 - [`Collection::copy`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection%3A%3Acopy), [`paste`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection%3A%3Apaste), [`clear`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection%3A%3Aclear) and [`extend`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Collection%3A%3Aextend)
   work on [`Cells`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Cells) next to each other, as in a spreadsheet.
 - [`Outline`](https://docs.rs/nativeview-collection/latest/nativeview_collection/?search=Outline) is a view as lines from top to bottom, for everything that scrolls.

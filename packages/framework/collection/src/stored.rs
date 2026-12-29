@@ -112,6 +112,7 @@ impl ViewSpec {
         FieldMap::from([
             ("filter".to_owned(), filter),
             ("sort".to_owned(), many(self.sort.iter().map(Sort::to_value).collect())),
+            ("nest".to_owned(), self.nest.as_ref().map_or(EntityValue::Null, text)),
             ("groups".to_owned(), many(self.groups.iter().map(Group::to_value).collect())),
             ("totals".to_owned(), many(self.totals.iter().map(Total::to_value).collect())),
             ("fields".to_owned(), many(self.fields.iter().map(text).collect())),
@@ -131,6 +132,10 @@ impl ViewSpec {
                 Some(filter) => Some(Formula::from_value(filter)?),
             },
             sort: all(fields.get("sort"), Sort::from_value)?,
+            nest: match fields.get("nest") {
+                None | Some(EntityValue::Null) => None,
+                Some(field) => Some(field.as_str()?.to_owned()),
+            },
             groups: all(fields.get("groups"), Group::from_value)?,
             totals: all(fields.get("totals"), Total::from_value)?,
             fields: all(fields.get("fields"), |field| field.as_str().map(str::to_owned))?,

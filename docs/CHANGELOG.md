@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Collections: Records Below Others (Slice 2, Before the Grid)
+
+- **`nativeview-collection`**: `ViewSpec::nest` shows records below the one they refer to, in every sort, group and filter. Parents of a match are shown but do not count, and circles are cut at the same place for everybody. `Collection::place` and `fields_at` take a `Place`, which can be below a record; `indent`, `outdent` and `with_below` are new. `Outline` closes records as it does groups.
+- **`nativeview-collection-view`**: `UseTable` adds below a record, indents, outdents, and deletes a record with everything below it as one step to undo. Alt+←/→ closes and opens records and groups, Alt+Shift+←/→ moves records a level. A new record keeps the cursor, its editor and its closed state when the server gives it another id.
+
+---
+
 ## Wave 7E — `nativeview-search` Intent Search, Embeddable `nativeview-docs`, Cross-Platform Dropped-File Reads & `tv/web` Overlay Back Guard
 
 - **`tv/web` unified overlay Back dismissal & Android history guard (`packages/modules/tv/web`)**: split `dom/{mod,overlay}.rs` to query `<dialog open>`, `[popover]:popover-open`, and plain/ARIA overlays in true DOM order with `dom::laid_out` visibility checks and standalone ARIA `Escape` -> `nvcloserequest`; added `BackHistoryGuard` (`back_guard.rs`) for Android browsers without `CloseWatcher`, coordinating with `web-html`'s `__nvCloseGuard` token, coalescing overlay lifecycle via a `disposed`-guarded `MutationObserver` (zero WASM `Closure` UAF), and guarding post-`uninstall` deferred syncs (`35/35` tests, native & `wasm32` `clippy -D warnings`, 3-pass `# READY`).

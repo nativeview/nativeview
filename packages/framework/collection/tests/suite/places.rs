@@ -9,7 +9,7 @@ use nativeview_query::{EntityId, EntityValue, FieldMap, FieldOp, apply_field_pat
 
 use crate::oracle::Oracle;
 use crate::random::Random;
-use crate::{Table, collection, fields, reference, text};
+use crate::{Table, collection, fields, place_at, reference, text};
 
 fn write(table: &mut Table, collection: &mut Collection, changes: &Changes) {
     for (id, patch) in changes {
@@ -44,7 +44,7 @@ fn a_record_is_where_it_was_put() {
             table.insert(random.id(), random.record());
         }
         let mut collection = collection(&table, random.environment());
-        let mut spec = random.view();
+        let mut spec = ViewSpec { nest: None, ..random.view() };
         if random.one_in(2) {
             spec.filter = None;
         }
@@ -80,7 +80,7 @@ fn a_record_is_where_it_was_put() {
                 records.iter().map(|id| Moved { record: id.clone(), from: from.clone() }).collect();
             let context = format!("seed {seed}: {records:?} {from:?} -> {to:?} before {before:?} in {spec:?}");
 
-            let changes = match collection.place(view, &moved, &to, before.as_ref()) {
+            let changes = match collection.place(view, &moved, place_at(&to, before.as_ref())) {
                 Ok(changes) => changes,
                 Err(PlaceError::Ambiguous(id)) => {
                     assert!(spec.groups.iter().any(|group| group.field == id && is_ambiguous(group)));
@@ -129,7 +129,7 @@ fn a_record_is_where_it_was_put() {
             let again: Vec<Moved> =
                 records.iter().map(|id| Moved { record: id.clone(), from: to.clone() }).collect();
             if visible == records && before.as_ref().is_none_or(|before| !records.contains(before)) {
-                let changes = collection.place(view, &again, &to, before.as_ref()).unwrap();
+                let changes = collection.place(view, &again, place_at(&to, before.as_ref())).unwrap();
                 assert_eq!(changes, Vec::new(), "{context}");
             }
         }
@@ -147,7 +147,7 @@ fn a_new_record_is_where_it_was_made() {
             table.insert(random.id(), random.record());
         }
         let mut collection = collection(&table, random.environment());
-        let mut spec = random.view();
+        let mut spec = ViewSpec { nest: None, ..random.view() };
         if random.one_in(2) {
             spec.filter = None;
         }
@@ -160,7 +160,7 @@ fn a_new_record_is_where_it_was_made() {
         };
         let old = shown(&collection, view, &to);
         let before = (!old.is_empty()).then(|| random.pick(&old).clone());
-        match collection.fields_at(view, &to, before.as_ref(), 1) {
+        match collection.fields_at(view, place_at(&to, before.as_ref()), 1) {
             Ok((records, others)) => {
                 let [record] = &records[..] else { panic!("one record") };
                 let record = record.clone();
@@ -218,7 +218,7 @@ fn a_tag_is_replaced_and_the_others_stay_in_their_order() {
     let tagged = fields([("tags", list(&["new", "hot", "odd"]))]);
     let (collection, view) = open(tagged, Environment::default(), grouped(Group::new("tags")));
     let drop = |from: EntityValue, to: EntityValue| {
-        let changes = collection.place(view, &moved("a", vec![from]), &[to], None).unwrap();
+        let changes = collection.place(view, &moved("a", vec![from]), place_at(&[to], None)).unwrap();
         changes.into_iter().map(|(_, patch)| patch).next()
     };
     assert_eq!(drop(text("hot"), text("big")), Some(set("tags", list(&["new", "big", "odd"]))));
@@ -245,7 +245,7 @@ fn a_date_keeps_what_the_group_does_not_say() {
     ] {
         let due = fields([("due", old)]);
         let (collection, view) = open(due, Environment::default(), grouped(Group::by("due", by)));
-        let changes = collection.place(view, &moved("a", vec![]), &[group], None).unwrap();
+        let changes = collection.place(view, &moved("a", vec![]), place_at(&[group], None)).unwrap();
         assert_eq!(changes, [("a".into(), set("due", new))], "{by:?}");
     }
 }
@@ -272,11 +272,11 @@ fn an_appointment_keeps_its_time_of_day_over_a_change_of_the_clocks() {
     ] {
         let made = fields([("made", old.0)]);
         let (collection, view) = open(made, environment(), grouped(Group::by("made", GroupBy::Day)));
-        let changes = collection.place(view, &moved("a", vec![]), &[target.1], None).unwrap();
+        let changes = collection.place(view, &moved("a", vec![]), place_at(&[target.1], None)).unwrap();
         assert_eq!(changes, [("a".into(), set("made", new.0))]);
     }
     let (collection, view) = open(FieldMap::new(), environment(), grouped(Group::by("made", GroupBy::Day)));
-    let changes = collection.place(view, &moved("a", vec![]), &[at(3, 31, 0, 0).1], None).unwrap();
+    let changes = collection.place(view, &moved("a", vec![]), place_at(&[at(3, 31, 0, 0).1], None)).unwrap();
     assert_eq!(changes, [("a".into(), set("made", at(3, 31, 0, 0).0))], "a day begins at midnight there");
 }
 
@@ -302,7 +302,7 @@ fn a_new_record_gets_what_the_filter_asks_for() {
         ..Environment::default()
     };
     let (collection, view) = open(FieldMap::new(), environment, spec);
-    let (records, others) = collection.fields_at(view, &[text("big")], None, 1).unwrap();
+    let (records, others) = collection.fields_at(view, place_at(&[text("big")], None), 1).unwrap();
     let record = records[0].clone();
     let tags = EntityValue::List(vec![text("hot"), text("new"), text("big")]);
     let expected = fields([
@@ -320,7 +320,7 @@ fn places_that_are_not_there_are_refused() {
     let month = Group::by("due", GroupBy::Month);
     let (mut collection, view) = open(owned, Environment::default(), grouped(month));
     let place = |collection: &Collection, record: &str, to: &[EntityValue]| {
-        collection.place(view, &moved(record, vec![]), to, None).unwrap_err()
+        collection.place(view, &moved(record, vec![]), place_at(to, None)).unwrap_err()
     };
     assert_eq!(place(&collection, "b", &[EntityValue::Null]), PlaceError::NoRecord("b".into()));
     assert_eq!(place(&collection, "a", &[]), PlaceError::NoGroup);
@@ -328,12 +328,12 @@ fn places_that_are_not_there_are_refused() {
     assert_eq!(place(&collection, "a", &[EntityValue::Int(5)]), PlaceError::NoGroup, "no first of a month");
     collection.close(view);
     assert_eq!(place(&collection, "a", &[EntityValue::Null]), PlaceError::NoView);
-    assert_eq!(collection.fields_at(view, &[], None, 1).unwrap_err(), PlaceError::NoView);
+    assert_eq!(collection.fields_at(view, place_at(&[], None), 1).unwrap_err(), PlaceError::NoView);
 
     let done = grouped(Group::new("done"));
     let (collection, view) = open(FieldMap::new(), Environment::default(), done);
     let nothing = [EntityValue::Null];
-    let refused = collection.place(view, &moved("a", vec![]), &nothing, None);
+    let refused = collection.place(view, &moved("a", vec![]), place_at(&nothing, None));
     assert_eq!(refused, Err(PlaceError::NoGroup), "a box is checked or not");
 }
 
@@ -343,15 +343,15 @@ fn a_record_can_be_given_to_somebody_who_has_none() {
     let (mut collection, view) = open(owned, Environment::default(), grouped(Group::new("owner")));
     let to_bob = [reference("bob")];
     let expected = [("a".into(), set("owner", reference("bob")))];
-    assert_eq!(collection.place(view, &moved("a", vec![]), &to_bob, None).unwrap(), expected);
+    assert_eq!(collection.place(view, &moved("a", vec![]), place_at(&to_bob, None)).unwrap(), expected);
     let new = fields([("owner", reference("bob"))]);
-    assert_eq!(collection.fields_at(view, &to_bob, None, 1).unwrap(), (vec![new.clone()], Vec::new()));
+    assert_eq!(collection.fields_at(view, place_at(&to_bob, None), 1).unwrap(), (vec![new.clone()], Vec::new()));
     // It is the same if there once was a record.
     let b = EntityId::from("b");
     collection.apply([(&b, Some(&new))]);
     collection.apply([(&b, None)]);
-    assert_eq!(collection.place(view, &moved("a", vec![]), &to_bob, None).unwrap(), expected);
-    let refused = collection.place(view, &moved("a", vec![]), &[reference("")], None);
+    assert_eq!(collection.place(view, &moved("a", vec![]), place_at(&to_bob, None)).unwrap(), expected);
+    let refused = collection.place(view, &moved("a", vec![]), place_at(&[reference("")], None));
     assert_eq!(refused, Err(PlaceError::NoGroup));
 
     let twice = ViewSpec {
@@ -360,7 +360,7 @@ fn a_record_can_be_given_to_somebody_who_has_none() {
     };
     let (collection, view) = open(FieldMap::new(), Environment::default(), twice);
     let people = [reference("eve"), reference("dan")];
-    let (records, _) = collection.fields_at(view, &people, None, 1).unwrap();
+    let (records, _) = collection.fields_at(view, place_at(&people, None), 1).unwrap();
     assert_eq!(records, [fields([("watchers", EntityValue::List(people.into()))])]);
 }
 
@@ -368,7 +368,7 @@ fn a_record_can_be_given_to_somebody_who_has_none() {
 fn an_option_that_is_gone_takes_no_records() {
     let staged = fields([("stage", text("lead"))]);
     let (mut collection, view) = open(staged, Environment::default(), grouped(Group::new("stage")));
-    let place = |collection: &Collection| collection.place(view, &moved("a", vec![]), &[text("gone")], None);
+    let place = |collection: &Collection| collection.place(view, &moved("a", vec![]), place_at(&[text("gone")], None));
     assert_eq!(place(&collection), Err(PlaceError::NoGroup));
     // Somebody still has it, so people see the group.
     let b = EntityId::from("b");
@@ -404,7 +404,7 @@ fn a_place_for_values_a_field_cannot_hold_is_refused() {
     ] {
         let (collection, view) = open(record(), Environment::default(), grouped(group.clone()));
         let to = [to];
-        let refused = collection.place(view, &moved("a", vec![]), &to, None);
+        let refused = collection.place(view, &moved("a", vec![]), place_at(&to, None));
         assert_eq!(refused, Err(PlaceError::NoGroup), "{to:?} in {group:?}");
     }
     // The first day of a span can be before the first day a date can have. The group is there all the same.
@@ -414,7 +414,7 @@ fn a_place_for_values_a_field_cannot_hold_is_refused() {
         let root = collection.view(view).unwrap().root();
         let value = root.groups().next().unwrap().value();
         assert_eq!(root.group(&value).map(|group| group.len()), Some(1), "{by:?} {value:?}");
-        assert_eq!(collection.place(view, &moved("a", vec![]), &[value], None), Ok(Vec::new()));
+        assert_eq!(collection.place(view, &moved("a", vec![]), place_at(&[value], None)), Ok(Vec::new()));
     }
 }
 
@@ -425,7 +425,7 @@ fn a_record_that_is_moved_twice_is_moved_once() {
     let mut collection = collection(&table, Environment::default());
     let view = collection.open(ViewSpec::default(), &table).unwrap();
     let [a] = moved("a", vec![]);
-    let changes = collection.place(view, &[a.clone(), a], &[], None).unwrap();
+    let changes = collection.place(view, &[a.clone(), a], place_at(&[], None)).unwrap();
     assert_eq!(changes, [("a".into(), set("place", text("i3")))]);
 }
 
@@ -438,14 +438,14 @@ fn each_division_a_record_comes_from_counts_by_itself() {
     let (collection, view) =
         open(record(), Environment::default(), spec(vec![Group::new("tags"), Group::new("seats")]));
     for from in [vec![text("hot"), text("what?")], vec![text("hot")]] {
-        let changes = collection.place(view, &moved("a", from), &two, None).unwrap();
+        let changes = collection.place(view, &moved("a", from), place_at(&two, None)).unwrap();
         assert_eq!(changes, [("a".into(), set("tags", list(&["new", "big"])))]);
     }
     // One field divides twice: what one of them takes away and the other puts there stays.
     let (collection, view) =
         open(record(), Environment::default(), spec(vec![Group::new("tags"), Group::new("tags")]));
     let place = |from: [&str; 2], to: [&str; 2]| {
-        let changes = collection.place(view, &moved("a", from.map(text).into()), &to.map(text), None).unwrap();
+        let changes = collection.place(view, &moved("a", from.map(text).into()), place_at(&to.map(text), None)).unwrap();
         changes.into_iter().map(|(_, patch)| patch).next()
     };
     assert_eq!(place(["hot", "big"], ["big", "new"]), Some(set("tags", list(&["big", "new"]))));
@@ -464,7 +464,7 @@ fn a_new_record_gets_what_the_filter_asks_for_from_either_side() {
     let environment = Environment { me: Some("ann".into()), ..Environment::default() };
     let spec = ViewSpec { filter: Some(filter), ..grouped(Group::new("stage")) };
     let (collection, view) = open(FieldMap::new(), environment, spec);
-    let (records, _) = collection.fields_at(view, &[text("won")], None, 1).unwrap();
+    let (records, _) = collection.fields_at(view, place_at(&[text("won")], None), 1).unwrap();
     let record = records[0].clone();
     let expected = fields([
         ("owner", reference("ann")),
@@ -483,7 +483,7 @@ fn a_new_record_only_changes_others_that_have_to_move() {
     let table = Table::from([("a".into(), ranked(&least)), ("b".into(), ranked("i2"))]);
     let mut collection = collection(&table, Environment::default());
     let view = collection.open(ViewSpec::default(), &table).unwrap();
-    let (records, others) = collection.fields_at(view, &[], Some(&"a".into()), 1).unwrap();
+    let (records, others) = collection.fields_at(view, place_at(&[], Some(&"a".into())), 1).unwrap();
     assert_eq!(records, [ranked("i0")]);
     assert_eq!(others, [("a".into(), set("place", text("i1")))]);
 }
@@ -501,7 +501,7 @@ fn an_appointment_stays_on_its_day_if_clocks_skip_the_end_of_it() {
     let environment = Environment { time_zone: nuuk.clone(), ..Environment::default() };
     let (collection, view) = open(made, environment, grouped(Group::by("made", GroupBy::Day)));
     let target = CalendarDate::new(2025, 3, 29).unwrap().days_since_unix_epoch();
-    let changes = collection.place(view, &moved("a", vec![]), &[EntityValue::Int(target)], None).unwrap();
+    let changes = collection.place(view, &moved("a", vec![]), place_at(&[EntityValue::Int(target)], None)).unwrap();
     assert_eq!(changes, [("a".into(), set("made", EntityValue::Int(at(29, 22, 30))))]);
 }
 
@@ -514,7 +514,7 @@ fn any_rank_a_view_sorts_by_is_an_order_people_set() {
     let view = collection.open(spec, &table).unwrap();
     assert!(collection.view(view).unwrap().is_ordered_by_hand());
     assert_eq!(shown(&collection, view, &[]), ["b".into(), "a".into()]);
-    let changes = collection.place(view, &moved("a", vec![]), &[], Some(&"b".into())).unwrap();
+    let changes = collection.place(view, &moved("a", vec![]), place_at(&[], Some(&"b".into()))).unwrap();
     assert_eq!(changes, [("a".into(), set("shelf", text("i3")))]);
     let down = ViewSpec { sort: vec![Sort::descending("shelf")], ..ViewSpec::default() };
     let view = collection.open(down, &table).unwrap();
@@ -531,10 +531,10 @@ fn a_rank_that_divides_the_records_does_not_order_them_too() {
     assert!(!collection.view(view).unwrap().is_ordered_by_hand());
     let expected = vec![("a".into(), set("place", text("i5")))];
     for before in [None, Some("c".into())] {
-        let changes = collection.place(view, &moved("a", vec![text("i1")]), &[text("i5")], before.as_ref());
+        let changes = collection.place(view, &moved("a", vec![text("i1")]), place_at(&[text("i5")], before.as_ref()));
         assert_eq!(changes.as_ref(), Ok(&expected));
     }
-    assert_eq!(collection.fields_at(view, &[text("i7")], None, 1), Ok((vec![ranked("i7")], Vec::new())));
+    assert_eq!(collection.fields_at(view, place_at(&[text("i7")], None), 1), Ok((vec![ranked("i7")], Vec::new())));
 }
 
 #[test]
@@ -557,7 +557,7 @@ fn a_new_record_gets_numbers_the_filter_works_out() {
     ] {
         let spec = ViewSpec { filter: Some(filter.clone()), sort: vec![Sort::ascending("title")], ..ViewSpec::default() };
         let (collection, view) = open(FieldMap::new(), environment(), spec);
-        let made = collection.fields_at(view, &[], None, 1);
+        let made = collection.fields_at(view, place_at(&[], None), 1);
         assert_eq!(made, Ok((vec![expected], Vec::new())), "{:?}", filter.to_value());
     }
 }
@@ -569,12 +569,12 @@ fn several_new_records_stand_below_each_other() {
     let mut collection = collection(&table, Environment::default());
     let view = collection.open(ViewSpec::default(), &table).unwrap();
     for (before, expected) in [(None, ["a", "b", "x", "y", "z"]), (Some("b".into()), ["a", "x", "y", "z", "b"])] {
-        let (records, others) = collection.fields_at(view, &[], before.as_ref(), 3).unwrap();
+        let (records, others) = collection.fields_at(view, place_at(&[], before.as_ref()), 3).unwrap();
         assert_eq!((records.len(), others), (3, Vec::new()));
         let new: Vec<(EntityId, FieldMap)> = ["x".into(), "y".into(), "z".into()].into_iter().zip(records).collect();
         collection.apply(new.iter().map(|(id, fields)| (id, Some(fields))));
         assert_eq!(shown(&collection, view, &[]), expected.map(EntityId::from));
         collection.apply(new.iter().map(|(id, _)| (id, None)));
     }
-    assert_eq!(collection.fields_at(view, &[], None, 0).unwrap(), (Vec::new(), Vec::new()));
+    assert_eq!(collection.fields_at(view, place_at(&[], None), 0).unwrap(), (Vec::new(), Vec::new()));
 }

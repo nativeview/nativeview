@@ -21,8 +21,8 @@ fn record(at: usize, stage: &str, amount: f64) -> FieldMap {
     ])
 }
 
-#[test]
-fn an_edit_and_reading_the_result_allocate_nothing() {
+/// A thousand records.
+fn collection() -> (BTreeMap<EntityId, FieldMap>, Collection) {
     let schema = Schema::new(
         "deals",
         vec![
@@ -30,6 +30,7 @@ fn an_edit_and_reading_the_result_allocate_nothing() {
             Field::new("stage", FieldType::choice(["lead", "won"])),
             Field::new("amount", FieldType::Number),
             Field::new("due", FieldType::Date),
+            Field::new("above", FieldType::reference("deals")),
         ],
     )
     .unwrap();
@@ -38,6 +39,12 @@ fn an_edit_and_reading_the_result_allocate_nothing() {
         .collect();
     let mut collection = Collection::new(schema, Environment::default());
     collection.apply(table.iter().map(|(id, fields)| (id, Some(fields))));
+    (table, collection)
+}
+
+#[test]
+fn an_edit_and_reading_the_result_allocate_nothing() {
+    let (table, mut collection) = collection();
     let board = ViewSpec {
         filter: Some(field("title").contains("rec").and(field("amount").at_least(0))),
         sort: vec![Sort::descending("amount"), Sort::ascending("title")],
@@ -87,4 +94,48 @@ fn an_edit_and_reading_the_result_allocate_nothing() {
     back_and_forth();
     let (max, allocs) = nativeview_test_support::count_allocs(back_and_forth);
     assert_eq!((max, allocs), (Some(2_000.0), 0));
+}
+
+#[test]
+fn records_below_others_need_no_memory_either() {
+    let (mut table, mut collection) = collection();
+    let below = |at: usize, above: usize, amount: f64| {
+        let above = EntityValue::Ref(EntityId(format!("r{above:04}")));
+        let mut record = record(at, "lead", amount);
+        record.insert("above".to_owned(), above);
+        record
+    };
+    // Ten at the top, and a tree of ten below each record that is not in the last level.
+    for at in 10..1_000 {
+        table.insert(EntityId(format!("r{at:04}")), below(at, at / 10, at as f64));
+    }
+    collection.apply(table.iter().map(|(id, fields)| (id, Some(fields))));
+    let spec = ViewSpec {
+        filter: Some(field("amount").at_least(100)),
+        nest: Some("above".to_owned()),
+        sort: vec![Sort::descending("amount")],
+        groups: vec![Group::new("stage")],
+        totals: vec![Total::of(Aggregate::Sum, "amount")],
+        ..ViewSpec::default()
+    };
+    let view = collection.open(spec, &table).unwrap();
+    let mut outline = Outline::default();
+    outline.set_record_open(&"r0007".into(), false);
+
+    let id = EntityId::from("r0050");
+    // It moves with the ten below it, does not count any more, and comes back.
+    let versions = [below(50, 6, 500.0), below(50, 99, 7.0), below(50, 5, 50.0)];
+    let mut around = || {
+        for version in &versions {
+            collection.apply([(&id, Some(version))]);
+        }
+        let view = collection.view(view).unwrap();
+        outline.update(view);
+        let at = outline.find(view, &id, 0).unwrap();
+        assert!(outline.line_of(at).is_some_and(|line| outline.line(view, line).is_some()));
+        view.root().total(0)
+    };
+    let warm = around();
+    let (total, allocs) = nativeview_test_support::count_allocs(around);
+    assert_eq!((total, allocs), (warm, 0));
 }

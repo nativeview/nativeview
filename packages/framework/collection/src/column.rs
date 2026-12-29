@@ -427,6 +427,11 @@ impl Column {
         self.dictionary.codes.get(id).copied()
     }
 
+    /// The last code there is. They start at one.
+    pub(crate) fn last_code(&self) -> u32 {
+        self.dictionary.ids.len() as u32
+    }
+
     /// Whether a code is an option of the schema.
     pub(crate) const fn is_option(&self, code: u32) -> bool {
         code as usize <= self.dictionary.options
