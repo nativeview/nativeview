@@ -75,20 +75,28 @@ pub fn register_notifications_service_worker(path: &str) {
     let _ = register_notifications_service_worker_with_scope(path, DEFAULT_SERVICE_WORKER_SCOPE);
 }
 
-/// Starts registering the worker at `path` with an explicit root-relative scope.
+/// Starts registering the worker at a same-origin path with an explicit root-relative scope.
+/// The script may include a query such as the origin policy described on [`SERVICE_WORKER_JS`].
+/// The scope must be a path without a query or fragment.
 ///
 /// A script below the origin root needs a `Service-Worker-Allowed` response header when
 /// its scope extends above its own directory. A later push registration for the same script
 /// reuses this scope. Invalid URI text or a non-path scope returns [`NvModStatus::InvalidArg`].
-/// Success means registration was requested, not that the asynchronous installation finished.
+/// The browser finishes installation asynchronously after a successful request.
 /// Native targets validate the arguments without starting a browser worker.
 pub fn register_notifications_service_worker_with_scope(
     path: &str,
     scope: &str,
 ) -> Result<(), NvModStatus> {
-    nativeview_notifications::validate_notification_url(path)?;
-    nativeview_notifications::validate_notification_url(scope)?;
-    if !scope.starts_with('/') || scope.starts_with("//") || scope.contains('\\') {
+    for value in [path, scope] {
+        nativeview_notifications::validate_notification_url(value)?;
+        nativeview_abi::codec::web_url::validate_same_origin_web_path(value, false)
+            .map_err(|_| NvModStatus::InvalidArg)?;
+        if value.contains('#') || value.contains(char::is_whitespace) {
+            return Err(NvModStatus::InvalidArg);
+        }
+    }
+    if path.starts_with('?') || !scope.starts_with('/') || scope.contains('?') {
         return Err(NvModStatus::InvalidArg);
     }
     #[cfg(target_arch = "wasm32")]
@@ -348,6 +356,14 @@ mod tests {
             "//evil.com",
             "/\\evil",
             "/app\n",
+            "/app?filter=1",
+            "/app#inbox",
+            "/my app/",
+            "/app\u{00a0}dir/",
+            "/app%2fother/",
+            "/app%2Fother/",
+            "/app%5cother/",
+            "/app%5Cother/",
             "https://evil.com/",
         ] {
             assert_eq!(
@@ -362,6 +378,16 @@ mod tests {
     fn registration_applies_the_shared_uri_policy_to_the_script() {
         for path in [
             "",
+            "https://other.example/sw.js",
+            "http://other.example/sw.js",
+            "blob:https://example.org/sw.js",
+            "//external/sw.js",
+            "/\\external/sw.js",
+            "/app%2fsw.js",
+            "/app%5Csw.js",
+            "/sw.js#fragment",
+            "/app/../sw.js",
+            "?version=1",
             "javascript:void(0)",
             "data:text/javascript,x",
             "/sw.js\n",
@@ -372,11 +398,21 @@ mod tests {
                 Err(super::NvModStatus::InvalidArg)
             );
         }
-        let path = "/sw.js?nvNavigateOrigin=https%3A%2F%2Faccounts.example.org";
-        assert_eq!(
-            super::register_notifications_service_worker_with_scope(path, "/"),
-            Ok(())
-        );
+        for path in [
+            "./worker.js",
+            "/sw.js?nvNavigateOrigin=https%3A%2F%2Faccounts.example.org",
+        ] {
+            assert_eq!(
+                super::register_notifications_service_worker_with_scope(path, "/"),
+                Ok(())
+            );
+        }
+    }
+
+    #[test]
+    fn classic_worker_url_limit_matches_the_notification_contract() {
+        let cap = nativeview_notifications::MAX_NOTIFICATION_URL_BYTES;
+        assert!(super::SERVICE_WORKER_JS.contains(&format!("const MAX_URL_BYTES = {cap};")));
     }
 
     #[test]

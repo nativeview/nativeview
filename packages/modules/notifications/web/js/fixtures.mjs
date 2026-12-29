@@ -224,11 +224,14 @@ export function installServiceWorker({
   setGlobal('location', location);
   const notifications = [];
   /** Delivers `msg` to the page's `navigator.serviceWorker` `message` listeners (async clone). */
-  const toPage = (msg) => {
-    const clone = structuredClone(msg);
-    setImmediate(() => page.dispatchEvent(Object.assign(new Event('message'), {
-      data: clone, origin: location.origin, source: workerHandle,
-    })));
+  const queued = [];
+  const toPage = (msg, source = workerHandle) => {
+    const data = structuredClone(msg);
+    const deliver = () => page.dispatchEvent(Object.assign(new Event('message'), {
+      data, origin: location.origin, source,
+    }));
+    if (container.started) setImmediate(deliver);
+    else queued.push(deliver);
   };
   const pageClient = { id: 'client-1', url: scope, focused: true, visibilityState: 'visible', focusCalls: 0 };
   pageClient.postMessage = toPage;
@@ -286,6 +289,7 @@ export function installServiceWorker({
     started: 0,
     startMessages() {
       container.started += 1;
+      for (const deliver of queued.splice(0)) setImmediate(deliver);
     },
     async getRegistration() {
       return env.hasRegistration === false ? undefined : registration;

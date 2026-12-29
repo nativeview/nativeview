@@ -175,3 +175,22 @@ test('registerNotificationsServiceWorker reuses matching scriptURL, replaces non
   await taskA;
   assert.equal(hostRace.registration, regB, 'stale worker A must not replace newer worker B');
 });
+
+for (const state of ['missing', 'redundant']) {
+  for (const entry of ['startup', 'push']) {
+    test(entry + ' does not reuse a cached registration whose worker is ' + state, async () => {
+      const env = installServiceWorker();
+      const path = '/nv-notifications-sw.js';
+      const original = await registerNotificationsServiceWorker(path);
+      if (state === 'missing') original.active = null;
+      else original.active.state = 'redundant';
+      const replacement = { ...original, active: { ...env.workerHandle, state: 'activated' } };
+      env.container.register = async () => replacement;
+      const next = entry === 'startup'
+        ? await registerNotificationsServiceWorker(path)
+        : await ensureRegistration(env.container, path);
+      assert.equal(next, replacement);
+      assert.equal(next.active.state, 'activated');
+    });
+  }
+}

@@ -49,6 +49,7 @@ function linkOf(raw, worker) {
   if (/^https?:(?!\/\/[^/])|^(?:\/|%2f){2}|%(?:0[\da-f]|1[\da-f]|7f|5c)/i.test(raw)) return null;
   try {
     const url = new URL(raw, globalThis.location.origin);
+    if (url.href.length > NvNotificationsPolicy.maxNotificationUrlBytes) return null;
     if (url.username || url.password || (url.protocol !== 'https:' && url.protocol !== 'http:')) return null;
     if (url.origin === globalThis.location.origin) return raw;
     if (worker && url.protocol === 'https:' && new URL(worker.scriptURL).searchParams.getAll('nvNavigateOrigin').includes(url.origin)) return raw;
@@ -72,9 +73,10 @@ function navigate(msg, worker) {
   const detail = { url, replace: msg.replace };
   if (!window.dispatchEvent(new CustomEvent(NAVIGATE, { detail, cancelable: true }))) return;
   if (target.origin === location.origin && globalThis.history) {
-    if (msg.replace) history.replaceState(history.state, '', url);
+    // A worker navigation has no router entry yet. A stale entry id makes the router ignore this arrival.
+    if (msg.replace) history.replaceState(null, '', url);
     else history.pushState(null, '', url);
-    window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+    window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
   } else if (msg.replace) location.replace(url);
   else location.assign(url);
 }
@@ -173,26 +175,37 @@ export class SwBridge {
     this.registration = null;
     /** @type {Set<string>} */
     this.seen = new Set();
+    this.messagesStarted = false;
+    /** @param {MessageEvent} ev */
+    this.onBroadcast = (ev) => this.receive(ev.data);
     /** @param {MessageEvent} ev */
     this.onMessage = (ev) => {
-      if (ev.data?.type !== NAVIGATE) return this.receive(ev.data);
-      const worker = this.registration?.active ?? container?.controller;
-      if (worker && ev.currentTarget === container && ev.source === worker && ev.origin === globalThis.location?.origin) {
+      // During an update the old controller and new active worker can both post clicks.
+      const active = this.registration?.active;
+      const sender = ev.source === active ? active : container?.controller;
+      if (!sender || ev.source !== sender || ev.origin !== globalThis.location?.origin) return;
+      if (ev.data?.type === NAVIGATE) {
         if (handledNavigations.has(ev)) return;
         handledNavigations.add(ev);
-        this.receive(ev.data, worker);
       }
+      this.receive(ev.data, sender);
     };
     // A Service Worker update (or first `clients.claim()`) swaps the controller: re-attach.
     this.onControllerChange = () => sink.controllerChanged();
     this.channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL) : null;
-    this.channel?.addEventListener('message', this.onMessage);
+    this.channel?.addEventListener('message', this.onBroadcast);
     if (container) {
       container.addEventListener('message', this.onMessage);
       container.addEventListener('controllerchange', this.onControllerChange);
-      // Delivers messages queued before this listener existed (cold-launch clicks).
-      container.startMessages();
+      if (container.controller) this.startMessages();
     }
+  }
+
+  // A first visit has no controller. Keep cold-launch links queued until attach can verify them.
+  startMessages() {
+    if (this.messagesStarted || !this.container) return;
+    this.messagesStarted = true;
+    this.container.startMessages();
   }
 
   /**
@@ -202,6 +215,7 @@ export class SwBridge {
    */
   attach(registration, policy) {
     this.registration = registration;
+    this.startMessages();
     this.sendPolicy(policy);
     this.post({ nv: CHANNEL, type: 'claim' });
   }
@@ -211,11 +225,11 @@ export class SwBridge {
     this.post({ nv: CHANNEL, type: 'policy', policy: { ...policy } });
   }
 
-  /** @param {Record<string, unknown>} msg */
-  post(msg) {
+  /** @param {Record<string, unknown>} msg @param {ServiceWorker} [sender] */
+  post(msg, sender) {
     try {
       // Before `ready` settles on a cold launch the controller still takes acks and claims.
-      (this.registration?.active ?? this.container?.controller)?.postMessage(msg);
+      (sender ?? this.registration?.active ?? this.container?.controller)?.postMessage(msg);
     } catch {
       // A worker turning redundant mid-update rejects messages; the next message reaches its successor.
     }
@@ -230,7 +244,9 @@ export class SwBridge {
     if (msg === null || typeof msg !== 'object' || msg.nv !== CHANNEL) return;
     if (msg.type === NAVIGATE && !sender) return;
     if (msg.type === 'handoff') {
-      if (Array.isArray(msg.items)) for (const item of msg.items) if (item?.type === 'event') this.receive(item);
+      if (Array.isArray(msg.items)) {
+        for (const item of msg.items) if (item?.type === 'event') this.receive(item, sender);
+      }
       return;
     }
     if (typeof msg.boot !== 'string' || !Number.isSafeInteger(msg.seq)) return;
@@ -241,14 +257,14 @@ export class SwBridge {
       const oldest = this.seen.values().next();
       if (!oldest.done) this.seen.delete(oldest.value);
     }
-    const worker = this.registration?.active ?? this.container?.controller;
+    const worker = sender ?? this.registration?.active ?? this.container?.controller;
     if (msg.type === NAVIGATE && sender) {
       navigate(msg, sender);
     } else if (msg.type === 'event') {
       const record = eventRecordOf(msg.record, worker);
       if (!record) return;
       // The worker holds clicks and replies (not dismissals) in its handoff until acknowledged.
-      if (record.kind !== EVENT_DISMISSED) this.post({ nv: CHANNEL, type: 'ack', boot: msg.boot, seq: msg.seq });
+      if (record.kind !== EVENT_DISMISSED) this.post({ nv: CHANNEL, type: 'ack', boot: msg.boot, seq: msg.seq }, sender);
       this.sink.event(record);
     } else if (msg.type === 'push') {
       const message = pushMessageOf(msg.message, worker);
@@ -260,7 +276,7 @@ export class SwBridge {
   }
 
   dispose() {
-    this.channel?.removeEventListener('message', this.onMessage);
+    this.channel?.removeEventListener('message', this.onBroadcast);
     this.channel?.close();
     this.channel = null;
     this.container?.removeEventListener('message', this.onMessage);

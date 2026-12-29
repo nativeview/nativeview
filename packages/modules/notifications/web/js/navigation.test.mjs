@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
 import { action, cleanup, connected, makeHost, pushData, sampleReq, setGlobal, settle, visibleNotifications } from './fixtures.mjs';
+import { NvNotificationsPolicy } from './nv_notifications_policy.generated.js';
 import { CHANNEL } from './sw_bridge.js';
 
 afterEach(cleanup);
@@ -18,10 +19,16 @@ async function page(options) {
   const events = new EventTarget();
   setGlobal('window', events);
   setGlobal('history', {
-    replaceState: (_state, _title, url) => historyCalls.push(['replace', url]),
-    pushState: (_state, _title, url) => historyCalls.push(['push', url]),
+    state: { entry_id: 1 },
+    replaceState: (state, _title, url) => historyCalls.push(['replace', url, state]),
+    pushState: (state, _title, url) => historyCalls.push(['push', url, state]),
   });
-  setGlobal('PopStateEvent', Event);
+  setGlobal('PopStateEvent', class extends Event {
+    constructor(type, init) {
+      super(type);
+      this.state = init.state;
+    }
+  });
   location.replace = (url) => navigations.push(['replace', url]);
   location.assign = (url) => navigations.push(['assign', url]);
   env.container.addEventListener('message', ({ data }) => {
@@ -45,8 +52,8 @@ test('the focused app tab receives one direct navigation and one click, with con
     { id: 'out', url: 'https://other.example.test/', focused: true, postMessage: (msg) => other.push(msg) },
     { id: 'hidden', url: ORIGIN + '/', focused: false, postMessage: (msg) => other.push(msg) },
   );
-  let changes = 0;
-  events.addEventListener('popstate', () => { changes += 1; });
+  const arrivals = [];
+  events.addEventListener('popstate', (event) => arrivals.push(event.state));
   await pushClick(state, { notification: { navigate: '/orders/42?from=push#info' } });
   await pushClick(state, { url: '/chat', replace: false });
   const order = ORIGIN + '/orders/42?from=push#info';
@@ -56,8 +63,8 @@ test('the focused app tab receives one direct navigation and one click, with con
   assert.deepEqual(messages.map(({ nv, url, replace }) => [nv, url, replace]), [
     [CHANNEL, order, true], [CHANNEL, ORIGIN + '/chat', false],
   ]);
-  assert.deepEqual(historyCalls, [['replace', order], ['push', ORIGIN + '/chat']]);
-  assert.equal(changes, 2);
+  assert.deepEqual(historyCalls, [['replace', order, null], ['push', ORIGIN + '/chat', null]]);
+  assert.deepEqual(arrivals, [null, null], 'a notification cannot reuse the previous router entry id');
   assert.deepEqual(host.pollEvents().map((r) => r.url), ['/orders/42?from=push#info', '/chat']);
 });
 
@@ -155,7 +162,7 @@ test('page ignores untrusted sources, handoff replays, broadcasts, invalid desti
   send(valid);
   send(valid);
   await settle();
-  assert.deepEqual(historyCalls, [['replace', url]]);
+  assert.deepEqual(historyCalls, [['replace', url, null]]);
   host.dispose();
   send(message());
   await settle();
@@ -191,17 +198,123 @@ test('background actions never focus or navigate, and same-URL clicks do not dup
   assert.deepEqual(historyCalls, []);
 });
 
+function vanishedTab() {
+  return {
+    url: ORIGIN + '/', id: 'gone', focused: true,
+    focus: async () => { throw new DOMException('Closed', 'InvalidStateError'); },
+    postMessage: () => { throw new DOMException('Closed', 'InvalidStateError'); },
+  };
+}
+
 test('a tab lost between matching and posting falls back to one new window', async () => {
   const state = await page();
   const { env, worker } = state;
   await worker.dispatch('push', { data: pushData({ id: 'vanished', title: 'Update', url: '/inbox' }) });
-  env.windowClients = [{
-    url: ORIGIN + '/', id: 'gone', focused: true,
-    focus: async () => { throw new DOMException('Closed', 'InvalidStateError'); },
-    postMessage: () => { throw new DOMException('Closed', 'InvalidStateError'); },
-  }];
+  env.windowClients = [vanishedTab()];
   await worker.dispatch('notificationclick', { notification: visibleNotifications(env)[0], action: '' });
   assert.deepEqual(env.opened, [ORIGIN + '/inbox']);
   assert.deepEqual(state.messages, []);
   assert.equal(state.host.pollEvents().length, 1);
+});
+
+function sendWorkerLinks(env, source, url, boot) {
+  const post = (seq, fields) => env.pageClient.postMessage({ nv: CHANNEL, boot, seq, ...fields }, source);
+  post(1, { type: 'event', record: { id: boot, kind: 1, url } });
+  post(2, { type: 'push', message: { id: boot, url } });
+  post(3, { type: TYPE, url, replace: false });
+}
+
+test('an uncontrolled first visit releases queued links only after adopting the installed worker', async () => {
+  const { env, host, navigations } = await page({ sw: { active: false, controller: false, scriptURL: trustedScript } });
+  const url = external + '/first';
+  sendWorkerLinks(env, env.workerHandle, url, 'queued');
+  await settle();
+  assert.equal(env.container.started, 0);
+  assert.deepEqual(host.pollEvents(), []);
+  env.activate();
+  await settle();
+  env.container.dispatchEvent(new Event('controllerchange'));
+  await settle();
+  assert.equal(env.container.started, 1);
+  assert.deepEqual(host.pollEvents().map((r) => r.url), [url]);
+  assert.deepEqual(host.pollPushMessages().map((r) => r.url), [url]);
+  assert.deepEqual(navigations, [['assign', url]]);
+});
+
+test('controller and successor each use their own installed origin policy during a worker update', async () => {
+  const { env, host, navigations } = await page({ sw: { scriptURL: trustedScript } });
+  const controller = env.container.controller;
+  const successorOrigin = 'https://login.example.test';
+  const successor = { ...controller, scriptURL: ORIGIN + '/v2.js?nvNavigateOrigin=' + encodeURIComponent(successorOrigin) };
+  env.registration.active = successor;
+  const first = external + '/first';
+  const second = successorOrigin + '/second';
+  sendWorkerLinks(env, controller, first, 'v1');
+  sendWorkerLinks(env, successor, second, 'v2');
+  sendWorkerLinks(env, controller, second, 'wrong-worker');
+  sendWorkerLinks(env, { ...successor }, second, 'unknown-worker');
+  await settle();
+  assert.deepEqual(navigations, [['assign', first], ['assign', second]]);
+  assert.deepEqual(host.pollEvents().map((r) => r.url), [first, second, null]);
+  assert.deepEqual(host.pollPushMessages().map((r) => r.url), [first, second, null]);
+});
+
+for (const foreground of [true, false]) {
+  test('a closed focused tab falls through to the visible tab for ' + (foreground ? 'a click' : 'a background action'), async () => {
+    const { env, host, worker, messages } = await page();
+    const actions = [action('save', 'Save', { foreground })];
+    host.scheduleOrShow(sampleReq('fallback', { url: '/inbox', actions }));
+    await settle();
+    env.pageClient.focused = false;
+    const hidden = [];
+    env.windowClients = [
+      { id: 'hidden', url: ORIGIN + '/', visibilityState: 'hidden', postMessage: (msg) => hidden.push(msg) },
+      env.pageClient, vanishedTab(),
+    ];
+    const held = worker.fire('notificationclick', { notification: visibleNotifications(env)[0], action: 'save' });
+    await settle();
+    assert.deepEqual(env.opened, []);
+    assert.deepEqual(hidden, []);
+    assert.equal(env.pageClient.focusCalls, foreground ? 1 : 0);
+    assert.deepEqual(host.pollEvents().map((e) => [e.id, e.foreground]), [['fallback', foreground]]);
+    assert.equal(messages.length, foreground ? 1 : 0);
+    await Promise.all(held);
+  });
+}
+
+test('internal spaces remain in router links and become percent escapes in navigation targets', async () => {
+  const state = await page();
+  const url = '/search?q=hello world';
+  await pushClick(state, { url });
+  assert.equal(state.host.pollPushMessages()[0].url, url);
+  assert.equal(state.host.pollEvents()[0].url, url);
+  assert.equal(state.messages[0].url, ORIGIN + '/search?q=hello%20world');
+  state.env.windowClients = [];
+  await pushClick(state, { url });
+  assert.deepEqual(state.env.opened, [ORIGIN + '/search?q=hello%20world']);
+});
+
+test('both worker and page enforce the byte cap after resolving against the origin and escaping UTF-8', async () => {
+  const state = await page();
+  const { host, messages, env } = state;
+  const cap = NvNotificationsPolicy.maxNotificationUrlBytes;
+  const exact = '/' + 'x'.repeat(cap - ORIGIN.length - 1);
+  await pushClick(state, { url: exact });
+  assert.equal(messages.pop().url.length, cap);
+  host.pollEvents();
+  host.pollPushMessages();
+  for (const url of [exact + 'x', '/' + 'é'.repeat(400), '/space\u00a0', '/search?q=one\ttwo', '/abc\u202e']) {
+    await pushClick(state, { url });
+    assert.equal(host.pollEvents()[0].url, null);
+    assert.equal(host.pollPushMessages()[0].url, null);
+    assert.equal(messages.length, 0);
+    env.windowClients = [];
+    await pushClick(state, { url });
+    assert.equal(env.opened.pop(), ORIGIN + '/');
+    host.pollEvents();
+    host.pollPushMessages();
+  }
+  env.pageClient.postMessage({ nv: CHANNEL, type: 'event', boot: 'bad', seq: 1, record: { id: 'a', kind: 1, url: exact + 'x' } });
+  await settle();
+  assert.equal(host.pollEvents()[0].url, null);
 });

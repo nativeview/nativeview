@@ -59,13 +59,16 @@
   const HANDOFF_CAPACITY = 16;
   /** How long a claim waits for clicks whose target window is still being focused / opened. */
   const CLAIM_WAIT_MS = 5_000;
-  /** `NvNotificationsPolicy.maxNotificationActions` / `maxNotificationIdBytes` (no imports here). */
+  /** Limits from NvNotificationsPolicy for the standalone classic worker. */
   const MAX_ACTIONS = 4;
   const MAX_ID_BYTES = 128;
+  const MAX_URL_BYTES = 2048;
+  const encoder = new TextEncoder();
   /** Where the foreground policy survives worker restarts (Cache Storage, when available). */
   const POLICY_CACHE = CHANNEL;
   const POLICY_KEY = '/__nv-notifications/foreground-policy';
-  const BAD_ID = /[\s\u0000-\u001F\u007F-\u009F\u061C\u00AD\u034F\u180E\u200B-\u200F\u2028-\u202E\u2060\u2066-\u2069\uFEFF]/u;
+  const EDGE_WS = /^\p{White_Space}|\p{White_Space}$/u;
+  const URI_BAD = /[\u0000-\u001F\u007F-\u009F\u061C\u00AD\u034F\u180E\u200B-\u200F\u2028-\u202E\u2060\u2066-\u2069\uFEFF]/u;
 
   const sw = /** @type {WorkerScope} */ (/** @type {unknown} */ (self));
   const boot = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -129,13 +132,16 @@
   /** @param {number} ms */
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+  /** @param {string} s @param {number} max */
+  const fits = (s, max) => s.length <= max && (!/[^\x00-\x7f]/.test(s) || encoder.encode(s).length <= max);
+
   /**
    * A notification id usable as a tag and accepted by the page contract, else `null`.
    * @param {unknown} v
    */
   const idOf = (v) => {
     const s = str(v);
-    return s && !BAD_ID.test(s) && new TextEncoder().encode(s).length <= MAX_ID_BYTES ? s : null;
+    return s && !URI_BAD.test(s) && !/\s/u.test(s) && fits(s, MAX_ID_BYTES) ? s : null;
   };
 
   // A classic, importScripts-compatible worker has no module imports. Resolve relative links
@@ -143,10 +149,12 @@
   const allowedOrigins = new Set(new URL(sw.location.href).searchParams.getAll('nvNavigateOrigin'));
   /** @param {unknown} raw */
   const destination = (raw) => {
-    if (typeof raw !== 'string' || !raw || BAD_ID.test(raw) || raw.includes('\\')) return null;
+    if (typeof raw !== 'string' || !raw || !fits(raw, MAX_URL_BYTES) || URI_BAD.test(raw) || EDGE_WS.test(raw) || raw.includes('\\')) return null;
     if (/^https?:(?!\/\/[^/])|^(?:\/|%2f){2}|%(?:0[\da-f]|1[\da-f]|7f|5c)/i.test(raw)) return null;
     try {
       const url = new URL(raw, sw.registration.scope);
+      // HTTP(S) hrefs serialize to ASCII. Resolving a relative path and escaping UTF-8 can grow it.
+      if (url.href.length > MAX_URL_BYTES) return null;
       if (url.username || url.password || (url.protocol !== 'https:' && url.protocol !== 'http:')) return null;
       if (url.origin === sw.location.origin || (url.protocol === 'https:' && allowedOrigins.has(url.origin))) return url.href;
     } catch {
@@ -281,6 +289,9 @@
     await sw.registration.showNotification(p.title, options);
   };
 
+  /** @param {Client} client */
+  const priority = (client) => client.focused ? 0 : client.visibilityState === 'visible' ? 1 : 2;
+
   /**
    * Only a pre-existing window needs a navigation message. A new one already opens at the URL.
    * @param {Record<string, unknown>} msg
@@ -290,8 +301,8 @@
    */
   const deliverClick = async (msg, href, foregroundActivation, replace) => {
     const list = await windows().catch(() => []);
-    const target = list.find((c) => c.focused) ?? list.find((c) => c.visibilityState === 'visible') ?? list[0];
-    if (target) {
+    // Keep matchAll's most-recently-focused order within each group.
+    for (const target of list.sort((a, b) => priority(a) - priority(b))) {
       if (foregroundActivation) {
         try {
           await target.focus?.();

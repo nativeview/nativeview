@@ -95,13 +95,16 @@ export function subscriptionWire(sub) {
   };
 }
 
+/** @param {ServiceWorkerRegistration | null} reg */
+const activeWorker = (reg) => reg?.active && reg.active.state !== 'redundant' ? reg.active : null;
+
 /**
  * Resolves once `reg` has an active worker (a fresh registration is still installing).
  * @param {ServiceWorkerRegistration} reg
  * @returns {Promise<ServiceWorkerRegistration>}
  */
 export function whenActive(reg) {
-  if (reg.active) return Promise.resolve(reg);
+  if (activeWorker(reg)) return Promise.resolve(reg);
   const worker = reg.installing ?? reg.waiting;
   if (!worker) return Promise.reject(new DOMException('Service Worker has no installing worker', 'InvalidStateError'));
   return new Promise((resolve, reject) => {
@@ -130,15 +133,23 @@ export function whenActive(reg) {
  */
 export async function ensureRegistration(container, path, scope) {
   if (scope === undefined && current?.container === container && (!path || current.url === resolveWorkerUrl(path))) {
-    const active = await current.task;
-    if (active) return active;
+    const cached = current;
+    const active = await cached.task;
+    if (active && activeWorker(active)) return active;
+    if (active) {
+      // A stale registration must be renewed at the original scope, even on a pathless subscription.
+      scope = cached.scope;
+      path ??= cached.url;
+      if (current === cached) current = null;
+    }
   }
   scope ??= DEFAULT_SERVICE_WORKER_SCOPE;
   const existing = await container.getRegistration?.(path ? scope : undefined);
   if (existing) {
-    const worker = existing.active ?? existing.installing ?? existing.waiting;
+    const worker = activeWorker(existing) ?? existing.installing ?? existing.waiting;
     const base = globalThis.location?.href ?? existing.scope;
-    if (!path || (worker?.scriptURL === resolveWorkerUrl(path, base) && existing.scope === resolveWorkerUrl(scope, base))) {
+    if (worker && worker.state !== 'redundant' &&
+        (!path || (worker.scriptURL === resolveWorkerUrl(path, base) && existing.scope === resolveWorkerUrl(scope, base)))) {
       return whenActive(existing);
     }
   }
@@ -172,7 +183,7 @@ export async function subscribe(reg, applicationServerKey) {
   return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
 }
 
-/** @type {{ container: ServiceWorkerContainer, url: string, scope: string, task: Promise<ServiceWorkerRegistration | null> } | null} */
+/** @type {{ container: ServiceWorkerContainer, url: string, scope: string, registration?: ServiceWorkerRegistration, task: Promise<ServiceWorkerRegistration | null> } | null} */
 let current = null;
 
 /**
@@ -201,10 +212,16 @@ export function registerWorkerOnce(container, path = DEFAULT_SERVICE_WORKER_PATH
   if (!container || typeof container.register !== 'function') return Promise.resolve(null);
   const url = resolveWorkerUrl(path);
   const scopeUrl = resolveWorkerUrl(scope);
-  if (current?.container === container && current.url === url && current.scope === scopeUrl) return current.task;
+  if (current?.container === container && current.url === url && current.scope === scopeUrl) {
+    const pending = pendingWorkerFor(container);
+    if (pending) return pending;
+  }
 
   const task = ensureRegistration(container, path, scope).then((active) => {
-    if (current?.task === task) onActive(active);
+    if (current?.task === task) {
+      current.registration = active;
+      onActive(active);
+    }
     return active;
   }).catch(() => {
     if (current?.task === task) current = null;
@@ -221,7 +238,9 @@ export function registerWorkerOnce(container, path = DEFAULT_SERVICE_WORKER_PATH
  * @returns {Promise<ServiceWorkerRegistration | null> | null}
  */
 export function pendingWorkerFor(container) {
-  return current && current.container === container ? current.task : null;
+  if (!current || current.container !== container) return null;
+  if (current.registration && !activeWorker(current.registration)) return null;
+  return current.task;
 }
 
 /** Marker the generated glue calls so `wasm-bindgen` ships this module beside `host.js`. */
