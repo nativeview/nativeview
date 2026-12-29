@@ -166,13 +166,17 @@ class NvSurfaceController(
             NvSceneCapture.capture(reader, resources, scene, components); sticky.syncScene(reader)
             val frame = ++framesSettled
             overlayFocus.settleHost(reader, focusedBefore, overlayFocusHost)
-            if (focusedNodeId != 0 && frame == framesSettled) {  // else a frame inside of this one had the last word
-                val idx = reader.resolve(focusedNodeId)
-                if (idx < 0 || reader.facts().focusableAt(idx) == 0) setFocusedNode(0)
+            if (frame == framesSettled) {  // else a frame inside of this one had the last word
+                if (!OverlayFocusRestore.takesFocus(reader, focusedNodeId)) setFocusedNode(0)
+                // While the field is there: without it, a window without touch mode gives the focus to its first one.
+                if (activeTextInputNodeId != 0 && !OverlayFocusRestore.takesFocus(reader, activeTextInputNodeId)) focusHolder.take()
             }
         }
         host.setAfterFrameListener { overlayFocus.completePendingTrap(overlayFocusHost); onAfterFrame?.invoke() }
     }
+
+    /** Has the native focus while no control of the surface should have it. */
+    val focusHolder = NvFocusHolder()
 
     private fun resetOverlayFocus() {
         overlayFocus.clear()

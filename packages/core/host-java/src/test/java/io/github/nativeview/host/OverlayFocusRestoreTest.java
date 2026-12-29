@@ -31,7 +31,20 @@ final class OverlayFocusRestoreTest {
         return sceneBuilder(topmostModalSlot, removedSlot, openSlots).attach(new SceneReader());
     }
 
+    /** A scene in which every element takes the focus, except for the one in {@code disabledSlot}. */
+    private static PackedSceneBuilder sceneWithout(int disabledSlot, int topmostModalSlot, int removedSlot, int... openSlots) {
+        final PackedSceneBuilder b = plainScene(topmostModalSlot, removedSlot, openSlots);
+        for (int slot = 1; slot <= C_BTN; slot++) {
+            if (slot != removedSlot && slot != disabledSlot) b.focusable(slot);
+        }
+        return b;
+    }
+
     private static PackedSceneBuilder sceneBuilder(int topmostModalSlot, int removedSlot, int... openSlots) {
+        return sceneWithout(0, topmostModalSlot, removedSlot, openSlots);
+    }
+
+    private static PackedSceneBuilder plainScene(int topmostModalSlot, int removedSlot, int... openSlots) {
         final PackedSceneBuilder b = new PackedSceneBuilder(12, 1L, 1).rect(1, 0, 0, 400, 300);
         if (removedSlot != OPENER) b.node(OPENER, 1, 10, 10, 80, 30);
         b.node(MODAL_A, 1, 40, 40, 280, 200);
@@ -55,9 +68,15 @@ final class OverlayFocusRestoreTest {
     /** One sync in which the engine moved the focus to {@code targetSlot}; {@code moves} is odd when it asked for it. */
     private static long moved(
             OverlayFocusRestore m, int[] openSlots, int beforeSlot, int afterSlot, int removedSlot, int targetSlot, int moves) {
+        return moved(m, openSlots, beforeSlot, afterSlot, removedSlot, 0, targetSlot, moves);
+    }
+
+    private static long moved(OverlayFocusRestore m, int[] openSlots, int beforeSlot, int afterSlot, int removedSlot,
+            int disabledSlot, int targetSlot, int moves) {
         int modal = 0;
         for (int slot : openSlots) if (slot != POP) modal = slot;
-        final SceneReader s = sceneBuilder(modal, removedSlot, openSlots).focusMove(targetSlot, moves).attach(new SceneReader());
+        final SceneReader s = sceneWithout(disabledSlot, modal, removedSlot, openSlots)
+                .focusMove(targetSlot, moves).attach(new SceneReader());
         m.update(s.overlays(), beforeSlot == 0 ? 0 : id(beforeSlot));
         return m.settle(s, afterSlot == 0 ? 0 : id(afterSlot));
     }
@@ -79,6 +98,9 @@ final class OverlayFocusRestoreTest {
                 OverlayFocusRestore.step(OverlayFocusRestore.ACTION_BLUR, 0), "no next one");
         c.eq(moved(m, none, OPENER, OPENER, 0, C_BTN, 16), keep, "a usable focus stays: the engine does not know every one");
         c.eq(moved(m, none, OPENER, OPENER, 0, C_BTN, 19), restore(C_BTN), "unless an element asks");
+        c.eq(moved(m, none, OPENER, OPENER, 0, OPENER, root, 22), restore(root), "the next one after a disabled element");
+        c.eq(moved(m, none, OPENER, OPENER, 0, OPENER, 0, 24), keep, "without a next one, its own control knows what to do");
+        c.eq(moved(m, none, OPENER, OPENER, 0, C_BTN, C_BTN, 27), keep, "one that is disabled gets none, even if it asks");
         // A menu closes: its opener gets the focus back, unless an element asked for it in the same frame.
         final int[] menu = {POP};
         m.clear();
@@ -86,6 +108,11 @@ final class OverlayFocusRestoreTest {
         c.eq(moved(m, none, POP_BTN, POP_BTN, 0, C_BTN, 2), restore(OPENER), "the opener wins over a recovery");
         c.eq(moved(m, menu, OPENER, POP_BTN, 0, C_BTN, 2), keep, "menu opened again");
         c.eq(moved(m, none, POP_BTN, POP_BTN, 0, C_BTN, 5), restore(C_BTN), "an element that asks wins over the opener");
+        c.eq(moved(m, menu, OPENER, POP_BTN, 0, 0, 5), keep, "menu opened a third time");
+        c.eq(moved(m, none, POP_BTN, POP_BTN, 0, OPENER, C_BTN, 8), restore(C_BTN), "the opener is disabled: the next one");
+        c.eq(moved(m, menu, OPENER, POP_BTN, 0, 0, 8), keep, "menu opened a fourth time");
+        c.eq(moved(m, none, POP_BTN, POP_BTN, 0, OPENER, 0, 8),
+                OverlayFocusRestore.step(OverlayFocusRestore.ACTION_BLUR, 0), "nothing keeps the focus without a next one");
         // A modal opens: the engine names its first element. Elements outside of it get nothing.
         final int[] openA = {MODAL_A};
         m.clear();
@@ -101,6 +128,8 @@ final class OverlayFocusRestoreTest {
         m.clear();
         c.eq(moved(m, none, OPENER, OPENER, 0, C_BTN, 3), restore(C_BTN), "a new surface counts again");
         nestedFramesKeepTheirMove(c);
+        nestedFramesTakeBackWhatIsOver(c);
+        aBusyRuntimeTakesNoFocusAway(c);
     }
 
     /** Two frames that a focus callback causes: the second one has nothing to say and does not take back the first one's move. */
@@ -123,6 +152,88 @@ final class OverlayFocusRestoreTest {
         };
         m.settleHost(sceneBuilder(0, 0).focusMove(B_BTN, 3).attach(new SceneReader()), id(OPENER), host);
         c.eq(focused[0], id(C_BTN), "the last move wins");
+    }
+
+    /** A host that has the focus in {@code focused[0]}, and in which the first focus that it gives causes {@code frames}. */
+    private static OverlayFocusRestore.FocusHost hostWith(
+            OverlayFocusRestore m, int[] focused, int refused, SceneReader... frames) {
+        final boolean[] isFirst = {true};
+        return new OverlayFocusRestore.FocusHost() {
+            @Override public int focusedNode() { return focused[0]; }
+            @Override public boolean focusNode(int nodeId) {
+                final boolean takes = nodeId != refused;
+                if (takes) focused[0] = nodeId;
+                if (isFirst[0]) {
+                    isFirst[0] = false;
+                    for (SceneReader frame : frames) m.settleHost(frame, focused[0], this);
+                }
+                return takes;
+            }
+            @Override public void clearFocus() { focused[0] = 0; }
+            @Override public int focusTraverseFirst(int[] outTarget, int[] outFlags) {
+                outTarget[0] = id(A_BTN);
+                return NvRuntimeAbi.STATUS_OK;
+            }
+        };
+    }
+
+    private static SceneReader frame(int disabledSlot, int removedSlot, int targetSlot, int moves, int... openSlots) {
+        int modal = 0;
+        for (int slot : openSlots) if (slot != POP) modal = slot;
+        return sceneWithout(disabledSlot, modal, removedSlot, openSlots).focusMove(targetSlot, moves).attach(new SceneReader());
+    }
+
+    /** What the first of two nested frames wanted is over once the second one takes away what it was about. */
+    private static void nestedFramesTakeBackWhatIsOver(Check c) {
+        final int[] focused = {id(OPENER)};
+        // The element is gone, disabled, or outside of a modal by then.
+        final SceneReader[] then = {frame(0, C_BTN, 0, 6), frame(C_BTN, 0, 0, 6), frame(0, 0, 0, 6, MODAL_A)};
+        for (SceneReader last : then) {
+            final OverlayFocusRestore m = new OverlayFocusRestore();
+            focused[0] = id(OPENER);
+            m.settleHost(frame(0, 0, A_BTN, 3), id(OPENER), hostWith(m, focused, 0, frame(0, 0, C_BTN, 5), last));
+            c.eq(focused[0], id(A_BTN), "the move of the frame in between is over");
+        }
+        // The modal closes before it takes the focus.
+        OverlayFocusRestore m = new OverlayFocusRestore();
+        focused[0] = id(OPENER);
+        m.settleHost(frame(0, 0, C_BTN, 3), id(OPENER), hostWith(m, focused, 0, frame(0, 0, 0, 4, MODAL_A), frame(0, 0, 0, 4)));
+        c.eq(focused[0], id(C_BTN), "the modal is closed: it takes no focus");
+        // What had the focus is there again, so nothing takes it away.
+        m = new OverlayFocusRestore();
+        focused[0] = id(OPENER);
+        m.settleHost(frame(0, 0, C_BTN, 3), id(OPENER), hostWith(m, focused, 0, frame(0, C_BTN, 0, 4), frame(0, 0, 0, 4)));
+        c.eq(focused[0], id(C_BTN), "it is there again");
+        // An element refuses the focus, and a frame in between has another one for it: nothing of the first frame counts.
+        m = new OverlayFocusRestore();
+        focused[0] = id(A_BTN);
+        m.settleHost(frame(0, 0, B_BTN, 3, MODAL_A), id(A_BTN),
+                hostWith(m, focused, id(B_BTN), frame(0, 0, C_BTN, 5)));
+        c.eq(focused[0], id(C_BTN), "the later frame decides");
+    }
+
+    /** A trap that has to wait takes no focus away that it cannot look at. */
+    private static void aBusyRuntimeTakesNoFocusAway(Check c) {
+        final OverlayFocusRestore m = new OverlayFocusRestore();
+        final int[] focused = {id(OPENER)};
+        final int[] cleared = {0};
+        final int[] calls = {0};
+        final OverlayFocusRestore.FocusHost host = new OverlayFocusRestore.FocusHost() {
+            @Override public int focusedNode() { return focused[0]; }
+            @Override public boolean focusNode(int nodeId) {
+                focused[0] = nodeId;
+                if (calls[0]++ == 0) {
+                    m.settleHost(frame(0, 0, 0, 4, MODAL_A), focused[0], this);
+                    focused[0] = id(A_BTN);  // People are faster than the trap.
+                }
+                return true;
+            }
+            @Override public void clearFocus() { cleared[0]++; focused[0] = 0; }
+            @Override public int focusTraverseFirst(int[] outTarget, int[] outFlags) { return NvRuntimeAbi.STATUS_BUSY; }
+        };
+        m.settleHost(frame(0, 0, C_BTN, 3), id(OPENER), host);
+        c.eq(focused[0], id(A_BTN), "the element in the modal keeps the focus");
+        c.eq(cleared[0], 0, "nobody lost it in between");
     }
 
     private static long restore(int slot) {
@@ -199,6 +310,22 @@ final class OverlayFocusRestoreTest {
         m.update(sA.overlays(), id(A_BTN));
         c.eq(m.opener(), id(OPENER), "re-entrant update keeps first focusedBefore");
         c.eq(m.settle(sA, id(A_BTN)), keep, "re-entrant settle keeps A_BTN");
+        // One that closes and opens again before the settle is still the same: its opener is not an element inside of it.
+        for (boolean byId : new boolean[] {false, true}) {
+            m.clear();
+            m.update(sA.overlays(), id(OPENER));
+            c.eq(m.settle(sA, id(A_BTN)), keep, "A opened, A_BTN has the focus");
+            if (byId) {
+                m.updateIds(new int[0], 0, id(A_BTN));
+                m.updateIds(new int[] {id(MODAL_A)}, 1, id(A_BTN));
+            } else {
+                m.update(buildScene(0, 0).overlays(), id(A_BTN));
+                m.update(sA.overlays(), id(A_BTN));
+            }
+            c.eq(m.opener(), id(OPENER), "A closed and opened again keeps its opener");
+            c.eq(m.settle(sA, id(A_BTN)), keep, "and the focus stays in it");
+            c.eq(sync(m, 0, none, A_BTN, A_BTN, 0), restore(OPENER), "until A closes");
+        }
 
         testBusyTrapAndReentrantSettle(c);
         testFailedRestoreFallbacks(c);

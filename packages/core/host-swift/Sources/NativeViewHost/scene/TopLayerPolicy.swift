@@ -86,9 +86,10 @@ public protocol TopLayerTree {
     func isWithin(_ node: NodeId, _ ancestor: NodeId) -> Bool
 }
 
-/// A `TopLayerTree` that also knows which node ids are live (modal focus settling).
+/// A `TopLayerTree` that also knows which node ids are live, and which of them take the focus.
 public protocol TopLayerFocusTree: TopLayerTree {
     func isLive(_ node: NodeId) -> Bool
+    func isFocusable(_ node: NodeId) -> Bool
 }
 
 /// Read-only policy view over open overlays in back-to-front order (see the file docs).
@@ -206,6 +207,8 @@ public struct SceneTopLayerTree<View: SceneViewABI>: TopLayerFocusTree {
 
     public func isLive(_ node: NodeId) -> Bool { !node.isNull && scene.index(of: node) != nil }
 
+    public func isFocusable(_ node: NodeId) -> Bool { scene.isFocusable(node) }
+
     public func isWithin(_ node: NodeId, _ ancestor: NodeId) -> Bool {
         var id = node
         var hops = 0
@@ -286,6 +289,7 @@ public struct OverlayFocusRestore: Sendable {
         open.removeAll(keepingCapacity: true)
         closed.removeAll(keepingCapacity: true)
         focusedBefore = .null
+        epoch = 0
         moves = 0
         modal = .null
         pending = false
@@ -299,18 +303,24 @@ public struct OverlayFocusRestore: Sendable {
             open.remove(at: i)
         }
         for ov in policy.overlays where !open.contains(where: { $0.overlay == ov.nodeId }) {
-            open.append(Entry(overlay: ov.nodeId, opener: focusedBefore))
+            // One that closed and opens again before a `settle` keeps its opener.
+            if let again = closed.firstIndex(where: { $0.overlay == ov.nodeId }) {
+                open.append(closed.remove(at: again))
+            } else {
+                open.append(Entry(overlay: ov.nodeId, opener: focusedBefore))
+            }
         }
     }
 
     /// The first that applies: an element that asked for the focus since the last call, the opener of an overlay that
-    /// closed with the focus inside, and without a usable focus any other focus move of the engine, or the trap of a
-    /// modal. Without any focus, a modal only takes it when it opens.
+    /// closed with the focus inside, and without an element that can have the focus any other focus move of the engine,
+    /// or the trap of a modal. Without any focus, a modal only takes it when it opens.
     public mutating func settle<Item: OverlayItemABI, Tree: TopLayerFocusTree>(
         _ policy: TopLayerPolicy<Item>, focused: NodeId, tree: Tree, move: FocusMove
     ) -> OverlayFocusStep {
-        if epoch != move.epoch {  // no element of the last scene is one of this
-            epoch = move.epoch
+        let last = epoch
+        epoch = move.epoch
+        if last != 0 && last != epoch {  // no element of the last scene is one of this
             moves = 0
             modal = .null
             closed.removeAll(keepingCapacity: true)
@@ -332,30 +342,25 @@ public struct OverlayFocusRestore: Sendable {
         func usable(_ node: NodeId) -> Bool {
             !node.isNull && tree.isLive(node) && closedHolding(node) == nil && policy.inActiveLayer(node, tree: tree)
         }
+        func takes(_ node: NodeId) -> Bool { usable(node) && tree.isFocusable(node) }
         let before = focusedBefore
         let held = closedHolding(before)
         let lost = held != nil || before.isNull || !tree.isLive(before)
         let opener = held.map { resolve($0.opener) } ?? closed.last.map { resolve($0.opener) } ?? .null
-        let moved = moves != move.moves && usable(move.node)
+        let moved = moves != move.moves && takes(move.node)
         moves = move.moves
         let topmostModal = policy.topmostModal ?? .null
         let modalOpened = topmostModal != modal
         modal = topmostModal
-        var step: OverlayFocusStep
+        var step = OverlayFocusStep.keep
         if moved && move.asked {
             step = OverlayFocusStep(action: .restore, node: move.node)
-        } else if !closed.isEmpty && lost && usable(opener) {
+        } else if !closed.isEmpty && lost && takes(opener) {
             step = OverlayFocusStep(action: .restore, node: opener)
-        } else if !usable(focused) {
-            if moved {
-                step = OverlayFocusStep(action: .restore, node: move.node)
-            } else if !topmostModal.isNull {
-                step = modalOpened || !focused.isNull ? .trap : .keep
-            } else {
-                step = focused.isNull ? .keep : .blur
-            }
-        } else {
-            step = .keep
+        } else if moved && !takes(focused) {
+            step = OverlayFocusStep(action: .restore, node: move.node)
+        } else if !usable(focused) && (!focused.isNull || (!topmostModal.isNull && modalOpened)) {
+            step = topmostModal.isNull ? .blur : .trap
         }
         if step.action == .restore && step.node == focused { step = .keep }
         pending = false

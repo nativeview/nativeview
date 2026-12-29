@@ -547,8 +547,6 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
                 .onGloballyPositioned { layoutCoords = it }
                 .followsFocusOf(controller, node.id, enabled) { focused }
                 .onPreviewKeyEvent { ev ->
-                    // Compose gives a key to all key modifiers of the element, also while only its focus holder has the focus.
-                    if (!focused) return@onPreviewKeyEvent false
                     val down = ev.type == KeyEventType.KeyDown
                     if (!down && ev.type != KeyEventType.KeyUp) return@onPreviewKeyEvent false
                     val composing = hasActiveComposition(fieldValue.composition)

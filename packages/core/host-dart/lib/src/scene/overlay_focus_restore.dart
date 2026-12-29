@@ -4,6 +4,7 @@
 /// follows the focus moves of the engine.
 library;
 
+import 'press_focus.dart';
 import 'reader.dart';
 
 /// What a host does with focus after a scene sync ([OverlayFocusRestore.settle]).
@@ -44,6 +45,9 @@ final class OverlayFocusStep {
 /// Tree queries [OverlayFocusRestore.settle] needs (generation-checked in [SceneOverlayFocusTree]).
 abstract interface class OverlayFocusTree {
   bool isLive(int node);
+
+  /// Whether [node] is live and takes the focus (the `focusable` fact).
+  bool isFocusable(int node);
   bool isWithin(int node, int ancestor);
 }
 
@@ -55,6 +59,9 @@ final class SceneOverlayFocusTree implements OverlayFocusTree {
 
   @override
   bool isLive(int node) => node != 0 && scene.indexOf(node) > 0;
+
+  @override
+  bool isFocusable(int node) => scene.isFocusable(node);
 
   @override
   bool isWithin(int node, int ancestor) => scene.overlays.isWithin(node, ancestor);
@@ -90,6 +97,14 @@ final class OverlayFocusRestore {
     _pending = false;
   }
 
+  /// Tracks an open [overlay]. One that closed and opens again before a [settle] keeps its opener.
+  void _track(int overlay) {
+    bool isIt(_TrackedOverlay tracked) => tracked.overlay == overlay;
+    if (_open.any(isIt)) return;
+    final again = _closed.indexWhere(isIt);
+    _open.add(again < 0 ? _TrackedOverlay(overlay, _focusedBefore) : _closed.removeAt(again));
+  }
+
   /// Records overlays opened and closed against [openOverlayIds] (back-to-front open overlays).
   void updateIds(Iterable<int> openOverlayIds, int focusedBefore) {
     if (!_pending) {
@@ -101,16 +116,7 @@ final class OverlayFocusRestore {
       if (openSet.contains(_open[i].overlay)) continue;
       _closed.add(_open.removeAt(i));
     }
-    for (final ov in openSet) {
-      var seen = false;
-      for (final e in _open) {
-        if (e.overlay == ov) {
-          seen = true;
-          break;
-        }
-      }
-      if (!seen) _open.add(_TrackedOverlay(ov, _focusedBefore));
-    }
+    openSet.forEach(_track);
   }
 
   /// Records overlays opened and closed from a published [OverlaySlab].
@@ -125,23 +131,16 @@ final class OverlayFocusRestore {
     }
     final n = overlays.count;
     for (var i = 0; i < n; i++) {
-      final ov = overlays.nodeId(i);
-      var seen = false;
-      for (final e in _open) {
-        if (e.overlay == ov) {
-          seen = true;
-          break;
-        }
-      }
-      if (!seen) _open.add(_TrackedOverlay(ov, _focusedBefore));
+      _track(overlays.nodeId(i));
     }
   }
 
   /// Computes the focus move for [focused] (`0`: none) against [topmostModal] (`0`: none),
   /// [inActiveLayer], and [tree]. [movedTo] / [moves] are the `focus_target` / `focus_moves` facts. The
   /// first that applies: an element that asked for the focus since the last call (odd [moves]), the
-  /// opener of an overlay that closed with the focus inside, and without a usable focus any other focus
-  /// move of the engine, or the trap of a modal. Without any focus, a modal only takes it when it opens.
+  /// opener of an overlay that closed with the focus inside, and without an element that can have the focus
+  /// any other focus move of the engine, or the trap of a modal. Without any focus, a modal only takes it
+  /// when it opens.
   OverlayFocusStep settleRaw({
     required int topmostModal,
     required bool Function(int node) inActiveLayer,
@@ -172,13 +171,14 @@ final class OverlayFocusRestore {
     }
 
     bool usable(int node) => node != 0 && tree.isLive(node) && closedHolding(node) == null && inActiveLayer(node);
+    bool takes(int node) => usable(node) && tree.isFocusable(node);
 
     final before = _focusedBefore;
     final held = closedHolding(before);
     final lost = held != null || before == 0 || !tree.isLive(before);
     final targetOpener = held != null ? resolve(held.opener) : (_closed.isEmpty ? 0 : resolve(_closed.last.opener));
 
-    final moved = moves != _moves && usable(movedTo);
+    final moved = moves != _moves && takes(movedTo);
     _moves = moves;
     final modalOpened = topmostModal != _modal;
     _modal = topmostModal;
@@ -186,16 +186,12 @@ final class OverlayFocusRestore {
     var step = OverlayFocusStep.keep;
     if (moved && moves.isOdd) {
       step = OverlayFocusStep(OverlayFocusAction.restore, movedTo);
-    } else if (_closed.isNotEmpty && lost && usable(targetOpener)) {
+    } else if (_closed.isNotEmpty && lost && takes(targetOpener)) {
       step = OverlayFocusStep(OverlayFocusAction.restore, targetOpener);
-    } else if (!usable(focused)) {
-      if (moved) {
-        step = OverlayFocusStep(OverlayFocusAction.restore, movedTo);
-      } else if (topmostModal != 0) {
-        if (modalOpened || focused != 0) step = OverlayFocusStep.trap;
-      } else if (focused != 0) {
-        step = OverlayFocusStep.blur;
-      }
+    } else if (moved && !takes(focused)) {
+      step = OverlayFocusStep(OverlayFocusAction.restore, movedTo);
+    } else if (!usable(focused) && (focused != 0 || (topmostModal != 0 && modalOpened))) {
+      step = topmostModal != 0 ? OverlayFocusStep.trap : OverlayFocusStep.blur;
     }
     if (step.action == OverlayFocusAction.restore && step.node == focused) step = OverlayFocusStep.keep;
 

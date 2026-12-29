@@ -31,6 +31,11 @@ struct SceneTopLayerTree {
     return row != nullptr && row->generation == node_generation(node);
   }
 
+  /// `node` is live and takes the focus (the `focusable` fact).
+  [[nodiscard]] bool is_focusable(uint32_t node) const noexcept {
+    return is_live(node) && scene.facts().focusable_at(node_index(node)) != 0u;
+  }
+
   /// Live node `node` is `ancestor` or one of its scene descendants (generation-checked; a
   /// malformed parent cycle cannot spin).
   [[nodiscard]] bool is_within(uint32_t node, uint32_t ancestor) const noexcept {

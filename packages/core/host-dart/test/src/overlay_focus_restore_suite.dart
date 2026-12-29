@@ -3,9 +3,10 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'check.dart';
 
 final class _MapFocusTree implements OverlayFocusTree {
-  _MapFocusTree({this.dead = 0});
+  _MapFocusTree({this.dead = 0, this.disabled = 0});
 
   final int dead;
+  final int disabled;
 
   int _parent(int n) => switch (n) {
         11 || 20 || 30 => 10,
@@ -17,6 +18,9 @@ final class _MapFocusTree implements OverlayFocusTree {
 
   @override
   bool isLive(int node) => node != 0 && node != dead;
+
+  @override
+  bool isFocusable(int node) => isLive(node) && node != disabled;
 
   @override
   bool isWithin(int node, int ancestor) {
@@ -36,8 +40,8 @@ void runOverlayFocusRestore(Check c) {
   const modal = 1;
   const light = 0;
 
-  OverlayFocusStep sync(List<(int, int)> ovs, int before, int after, {int dead = 0, (int, int) move = (0, 0)}) {
-    final tree = _MapFocusTree(dead: dead);
+  OverlayFocusStep sync(List<(int, int)> ovs, int before, int after, {int dead = 0, int disabled = 0, (int, int) move = (0, 0)}) {
+    final tree = _MapFocusTree(dead: dead, disabled: disabled);
     final ids = ovs.map((e) => e.$1).toList();
     var topmostModal = 0;
     var modalIdx = ovs.length;
@@ -149,11 +153,29 @@ void runOverlayFocusRestore(Check c) {
   c.eq(sync(const [], 5, 5, dead: 5, move: (0, 14)), OverlayFocusStep.blur, 'no next one');
   c.eq(sync(const [], 5, 5, move: (1, 16)), OverlayFocusStep.keep, 'a usable focus stays: the engine does not know every one');
   c.eq(sync(const [], 5, 5, move: (1, 19)), to(1), 'unless an element asks');
+  c.eq(sync(const [], 5, 5, disabled: 5, move: (1, 22)), to(1), 'the next one after a disabled element');
+  c.eq(sync(const [], 5, 5, disabled: 5, move: (0, 24)), OverlayFocusStep.keep, 'no next one: its own control knows what to do');
+  c.eq(sync(const [], 5, 5, disabled: 1, move: (1, 27)), OverlayFocusStep.keep, 'one that is disabled gets none, even if it asks');
   m.clear();
   c.eq(sync(const [pop], 5, 31), OverlayFocusStep.keep, 'menu opened');
   c.eq(sync(const [], 31, 31, move: (1, 2)), to(5), 'the opener wins over a recovery');
   c.eq(sync(const [pop], 5, 31, move: (1, 2)), OverlayFocusStep.keep, 'menu opened again');
   c.eq(sync(const [], 31, 31, move: (1, 5)), to(1), 'an element that asks wins over the opener');
+  c.eq(sync(const [pop], 5, 31, move: (0, 5)), OverlayFocusStep.keep, 'menu opened a third time');
+  c.eq(sync(const [], 31, 31, disabled: 5, move: (1, 8)), to(1), 'the opener is disabled: the next one');
+  c.eq(sync(const [pop], 5, 31, move: (0, 8)), OverlayFocusStep.keep, 'menu opened a fourth time');
+  c.eq(sync(const [], 31, 31, disabled: 5, move: (0, 8)), OverlayFocusStep.blur, 'nothing keeps the focus without a next one');
+  // One that closes and opens again before the settle is still the same: its opener is not an element inside of it.
+  m.clear();
+  c.eq(sync(const [a], 5, 11), OverlayFocusStep.keep, 'A opened');
+  m.updateIds(const [], 11);
+  c.eq(sync(const [a], 11, 11), OverlayFocusStep.keep, 'A closed and opened again');
+  c.eq(m.opener, 5, 'and keeps its opener');
+  c.eq(sync(const [], 11, 11), to(5), 'which gets the focus back');
+  // The opener in the modal that stays is disabled: that modal takes the focus.
+  c.eq(sync(const [a], 5, 11), OverlayFocusStep.keep, 'A opened again');
+  c.eq(sync(const [a, b], 11, 21), OverlayFocusStep.keep, 'B opened in it');
+  c.eq(sync(const [a], 21, 21, disabled: 11), OverlayFocusStep.trap, 'B closed, its opener is disabled');
   m.clear();
   c.eq(sync(const [a], 5, 5, move: (11, 2)), to(11), 'into the opened modal');
   c.eq(m.opener, 5, 'its opener is remembered');

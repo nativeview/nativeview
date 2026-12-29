@@ -35,13 +35,13 @@ class NvTextInputAndroidFocusTest {
     private val host = FakeFrameHost()
     private val keyboard get() = shadowOf(activity.getSystemService(InputMethodManager::class.java))
 
-    /** Root(1) → page(2) → fields 3 and 4; the engine gave [focused] the focus with its move number [moves]. */
-    private fun frame(id: Long, focused: Int, moves: Int): TestScene {
+    /** Root(1) → page(2) → [fields]; the engine gave [focused] the focus with its move number [moves]. */
+    private fun frame(id: Long, focused: Int, moves: Int, vararg fields: Int = intArrayOf(3, 4)): TestScene {
         val s = TestScene(frameId = id).node(2, 1, 0f, 0f, 300f, 100f)
-        for (field in intArrayOf(3, 4)) s.node(field, 2, 0f, (field - 3) * 40f, 200f, 30f).focusable(field)
+        for (field in fields) s.node(field, 2, 0f, (field - 3) * 40f, 200f, 30f).focusable(field)
         val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
         val text = s.table(TextInput.KEY, TextInput.WORDS)
-        for (field in intArrayOf(3, 4)) {
+        for (field in fields) {
             s.set(inter, field, NvTables.Interaction.FOCUSABLE, 1).set(text, field, TextInput.VALUE, "v")
         }
         return s.focusMove(focused, moves)
@@ -63,7 +63,9 @@ class NvTextInputAndroidFocusTest {
 
     /** How often the app heard that field [index] got ([NvAbi.INTERACTION_EVENT_FOCUS]) or lost the focus. */
     private fun heard(s: TestScene, index: Int, event: Int) =
-        host.rings.count { it.isEvent(NvAbi.TABLE_INTERACTION, event) && it.node(0) == s.id(index) }
+        host.rings.sumOf { ring ->
+            (0 until ring.count()).count { ring.isEvent(NvAbi.TABLE_INTERACTION, event, it) && ring.node(it) == s.id(index) }
+        }
 
     @Test
     fun aFieldThatAsksForTheFocusOpensTheKeyboard() {
@@ -125,6 +127,40 @@ class NvTextInputAndroidFocusTest {
         assertTrue(field(s, 4).isFocused)
         assertEquals(1, heard(s, 4, NvAbi.INTERACTION_EVENT_FOCUS))
         assertFalse(keyboard.isSoftInputVisible)
+    }
+
+    /** A window without touch mode looks for somebody else at once. The app hears only of the one that the engine names. */
+    @Test
+    fun aFieldThatGoesAwayLeavesItsFocusToTheNextOne() {
+        for (next in intArrayOf(5, 0)) {
+            touchMode(false)
+            val s = frame(1, 4, 3 + 10 * next, 3, 4, 5)
+            apply(s)
+            assertTrue(field(s, 4).isFocused)
+            host.rings.clear()
+            apply(frame(2, next, 6 + 10 * next, 3, 5))
+            assertFalse("not the first one", field(s, 3).isFocused)
+            assertEquals(next == 5, field(s, 5).isFocused)
+            assertEquals(0, heard(s, 3, NvAbi.INTERACTION_EVENT_FOCUS))
+            assertEquals(if (next == 5) 1 else 0, heard(s, 5, NvAbi.INTERACTION_EVENT_FOCUS))
+            renderer.clear()
+        }
+    }
+
+    /** A link in a text has no view of its own. The text takes the native focus for it, and the app hears once of each side. */
+    @Test
+    fun aLinkInATextTakesTheFocusFromTheField() {
+        touchMode(false)
+        fun page(id: Long, focused: Int, moves: Int) = frame(id, focused, moves)
+            .node(6, 2, 0f, 80f, 200f, 30f).node(5, 6, 0f, 80f, 50f, 20f).inline(5).focusable(5)
+        val s = page(1, 3, 3)
+        apply(s)
+        assertTrue(field(s, 3).isFocused)
+        host.rings.clear()
+        apply(page(2, 5, 5))
+        assertFalse(field(s, 3).isFocused)
+        assertEquals(1, heard(s, 3, NvAbi.INTERACTION_EVENT_BLUR))
+        assertEquals(1, heard(s, 5, NvAbi.INTERACTION_EVENT_FOCUS))
     }
 
     @Test

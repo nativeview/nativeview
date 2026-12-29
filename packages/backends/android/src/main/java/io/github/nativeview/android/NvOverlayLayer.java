@@ -43,6 +43,7 @@ final class NvOverlayLayer {
     private final FrameLayout root;
     private final FrameLayout contentRoot;
     private final NvOverlayPressLayer overlayRoot;
+    private final NvFocusHolderView focusHolder;
     private final List<View> scrimPool = new ArrayList<>();
     private final List<View> desired = new ArrayList<>();
     private int modal;
@@ -54,6 +55,9 @@ final class NvOverlayLayer {
     private final OverlayFocusRestore overlayFocus = new OverlayFocusRestore();
     /** Reusable zero-alloc focus host adapter bound for each {@link #reconcile}/{@link #afterFrame}. */
     private final FocusHostAdapter focusHost = new FocusHostAdapter();
+    /** The element that had the focus after the last frame, if the engine knows it as one that can ({@code focusable}). */
+    private int lastFocused;
+    private int framesSettled;
     private final Transform2D.BackfaceScratch backfaceScratch = new Transform2D.BackfaceScratch();
 
     NvOverlayLayer(Context context, FrameLayout root) {
@@ -61,6 +65,7 @@ final class NvOverlayLayer {
         this.root = root;
         this.contentRoot = NvBoxViews.newBoxView(context);
         this.overlayRoot = new NvOverlayPressLayer(context);
+        this.focusHolder = new NvFocusHolderView(context);
         ensureMounted();
     }
 
@@ -157,6 +162,11 @@ final class NvOverlayLayer {
         if (contentRoot.getParent() != root) {
             NvViewStyle.detach(contentRoot);
             root.addView(contentRoot, 0, match);
+        }
+        if (focusHolder.getParent() != root) {
+            NvViewStyle.detach(focusHolder);
+            // It has a size, because a view without one takes no focus, and lies where the arrow keys find everything from.
+            root.addView(focusHolder, 1, new FrameLayout.LayoutParams(1, 1));
         }
         if (overlayRoot.getParent() != root) {
             NvViewStyle.detach(overlayRoot);
@@ -258,14 +268,25 @@ final class NvOverlayLayer {
         syncInlineFocusOwners(s, surface);
     }
 
+    /** Takes the native focus from element {@code focused} before frame {@code s} takes its view away or disables it. */
+    void holdFocus(SceneReader s, int focused) {
+        // The engine does not know everything that has a focus (a page in a web view).
+        final boolean isKnown = focused == lastFocused || s.resolve(focused) <= 0;
+        if (focused != 0 && isKnown && !OverlayFocusRestore.takesFocus(s, focused)) focusHolder.take();
+    }
+
     /** Hands the focus on after a frame: into an opened modal, back to an opener, or where the engine moved it. */
     void settleFocus(SceneReader s, FrameHost surface, int focusedBefore, NvSceneRenderer renderer) {
+        final int frame = ++framesSettled;
         focusHost.bind(surface, renderer);
         try {
             overlayFocus.settleHost(s, focusedBefore, focusHost);
         } finally {
             focusHost.unbind();
         }
+        if (frame != framesSettled) return;  // A frame inside of this one had the last word.
+        final int focused = renderer.focusedNodeId(root.findFocus());
+        lastFocused = OverlayFocusRestore.takesFocus(s, focused) ? focused : 0;
     }
 
     /** Completes a deferred modal focus trap once {@code RuntimeSurface.inFrame} has cleared. */
@@ -294,6 +315,7 @@ final class NvOverlayLayer {
         }
         @Override public void clearFocus() {
             clearVirtualFocus(surface);
+            if (focusHolder.take()) return;
             final View focused = root.findFocus();
             if (focused != null) focused.clearFocus();
             contentRoot.clearFocus();
@@ -313,6 +335,7 @@ final class NvOverlayLayer {
         closeTarget = 0;
         hasBackHandler = false;
         virtualFocusedNodeId = 0;
+        lastFocused = 0;
         inlineFocusOwners.clear();
         overlayFocus.clear();
         focusHost.unbind();

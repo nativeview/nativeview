@@ -164,9 +164,10 @@ fun NvSurface(
     val zoomScrubState = remember { NvZoomScrubState() }
     val rawPointerTrace = remember { NvRawPointerTrace() }
     NvPredictiveBackZoomHandler(controller, scene, context, zoomScrubState)
-    val focusHolder = rememberNvFocusHolder()
     LaunchedEffect(scene.topmostModal) {
-        if (scene.topmostModal != 0) focusHolder.take()
+        // A field that the engine gave the focus to can have it by now.
+        val isInField = controller.focusedNodeId != 0 && controller.activeTextInputNodeId == controller.focusedNodeId
+        if (scene.topmostModal != 0 && !isInField) controller.focusHolder.take()
     }
     CompositionLocalProvider(LocalNvShadowMaskCache provides shadowMaskCache) {
     Box(
@@ -328,7 +329,7 @@ fun NvSurface(
                 }
                 controller.forwardCloseKey(code, down, repeat = down && nativeEv.repeatCount > 0)
             }
-            .nvFocusHolder(focusHolder)
+            .nvFocusHolder(controller.focusHolder)
             .nvLayer(root)
             .nvBox(root, densityValue),
     ) {

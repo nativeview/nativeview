@@ -329,9 +329,10 @@ void test_conformance_vectors() {
 }
 
 /// Content root 1 > opener 5; modal A 10 > 11 > (popover 30 > 31, nested modal B 20 > 21);
-/// modal C 40 > 41. `dead` nodes are removed.
+/// modal C 40 > 41. `dead` nodes are removed, `disabled` ones take no focus.
 struct FocusTree {
   uint32_t dead = 0u;
+  uint32_t disabled = 0u;
   [[nodiscard]] static uint32_t parent(uint32_t n) noexcept {
     switch (n) {
       case 5u: case 10u: case 40u: return 1u;
@@ -344,6 +345,7 @@ struct FocusTree {
     }
   }
   [[nodiscard]] bool is_live(uint32_t n) const noexcept { return n != 0u && n != dead; }
+  [[nodiscard]] bool is_focusable(uint32_t n) const noexcept { return is_live(n) && n != disabled; }
   [[nodiscard]] bool is_within(uint32_t node, uint32_t ancestor) const noexcept {
     for (uint32_t n = node; n != 0u && is_live(n); n = parent(n)) {
       if (n == ancestor) return true;
@@ -383,12 +385,21 @@ void test_focus_moves_of_the_engine() {
   // The engine does not know every focus (a field inside a web view): a usable one stays, unless an element asks.
   CHECK(sync(m, {}, 5u, 5u, tree, {1u, 16u}) == keep);
   CHECK(sync(m, {}, 5u, 5u, tree, {1u, 19u}) == (OverlayFocusStep{A::Restore, 1u}));
+  // The same for a focused element that is disabled. Without a next one, its own control knows what to do.
+  CHECK(sync(m, {}, 5u, 5u, FocusTree{0u, 5u}, {1u, 22u}) == (OverlayFocusStep{A::Restore, 1u}));
+  CHECK(sync(m, {}, 5u, 5u, FocusTree{0u, 5u}, {0u, 24u}) == keep);
+  CHECK(sync(m, {}, 5u, 5u, FocusTree{0u, 1u}, {1u, 27u}) == keep);  // One that is disabled gets none, even if it asks.
   // A menu closes: its opener gets the focus back, unless an element asked for it in the same frame.
   m.clear();
   CHECK(sync(m, only_pop, 5u, 31u) == keep);
   CHECK(sync(m, {}, 31u, 31u, tree, {1u, 2u}) == (OverlayFocusStep{A::Restore, 5u}));
   CHECK(sync(m, only_pop, 5u, 31u, tree, {1u, 2u}) == keep);
   CHECK(sync(m, {}, 31u, 31u, tree, {1u, 5u}) == (OverlayFocusStep{A::Restore, 1u}));
+  // Its opener is disabled by now: the engine names the next one. Without one, nothing keeps the focus.
+  CHECK(sync(m, only_pop, 5u, 31u, tree, {0u, 5u}) == keep);
+  CHECK(sync(m, {}, 31u, 31u, FocusTree{0u, 5u}, {1u, 8u}) == (OverlayFocusStep{A::Restore, 1u}));
+  CHECK(sync(m, only_pop, 5u, 31u, tree, {0u, 8u}) == keep);
+  CHECK(sync(m, {}, 31u, 31u, FocusTree{0u, 5u}, {0u, 8u}) == blur);
   // A modal opens: the engine names its first element (`autofocus` included). Elements outside of it get nothing.
   m.clear();
   CHECK(sync(m, open_a, 5u, 5u, tree, {11u, 2u}) == (OverlayFocusStep{A::Restore, 11u}) && m.opener() == 5u);
@@ -401,10 +412,14 @@ void test_focus_moves_of_the_engine() {
   CHECK(sync(m, open_a, 0u, 0u, tree, {0u, 2u}) == keep && sync(m, open_a, 0u, 5u, tree, {0u, 2u}) == trap);
   // A new surface starts to count again, and so does a new scene. Its elements are not those of the last one.
   m.clear();
-  CHECK(sync(m, {}, 5u, 5u, tree, {1u, 3u}) == (OverlayFocusStep{A::Restore, 1u}));
   CHECK(sync(m, {}, 5u, 5u, tree, {1u, 3u, 1u}) == (OverlayFocusStep{A::Restore, 1u}));
-  CHECK(sync(m, open_a, 5u, 11u, tree, {0u, 3u, 1u}) == keep && m.opener() == 5u);
-  CHECK(sync(m, {}, 11u, 11u, tree, {0u, 0u, 2u}) == keep && m.opener() == 0u);
+  CHECK(sync(m, {}, 5u, 5u, tree, {1u, 3u, 1u}) == keep);
+  CHECK(sync(m, {}, 5u, 5u, tree, {1u, 3u, 2u}) == (OverlayFocusStep{A::Restore, 1u}));
+  CHECK(sync(m, open_a, 5u, 11u, tree, {0u, 3u, 2u}) == keep && m.opener() == 5u);
+  CHECK(sync(m, {}, 11u, 11u, tree, {0u, 0u, 3u}) == keep && m.opener() == 0u);
+  // The first scene of a surface is not another one: what opened before it was settled keeps its opener.
+  m.clear();
+  CHECK(sync(m, open_a, 5u, 11u, tree, {0u, 0u, 7u}) == keep && m.opener() == 5u);
 }
 
 /// A focus callback that syncs another frame: the outermost settle takes that one up, a bounded number of times, and
@@ -493,6 +508,14 @@ void test_modal_focus_restore() {
   m.update(policy(open_a), 5u);
   m.update(policy(open_a), 11u);
   CHECK(m.opener() == 5u && m.settle(policy(open_a), 11u, FocusTree{}, {}) == keep);
+  // One that closes and opens again before the settle is still the same: its opener is not an element inside of it.
+  m.update(policy({}), 11u);
+  m.update(policy(open_a), 11u);
+  CHECK(m.opener() == 5u && m.settle(policy(open_a), 11u, FocusTree{}, {}) == keep);
+  CHECK(sync(m, {}, 11u, 11u) == (OverlayFocusStep{A::Restore, 5u}));
+  // The opener in the modal that stays is disabled: that modal takes the focus.
+  CHECK(sync(m, open_a, 5u, 11u) == keep && sync(m, nested, 11u, 21u) == keep);
+  CHECK(sync(m, open_a, 21u, 21u, FocusTree{0u, 11u}) == trap);
   // A removed focused node with no modal is blurred.
   m.clear();
   CHECK(sync(m, {}, 5u, 5u, FocusTree{5u}) == blur);

@@ -534,7 +534,7 @@ class NvViewTransformTest {
         )
         compRoot.layout(0, 0, 320, 240)
         val contentLayer = compRoot.getChildAt(0) as android.view.ViewGroup
-        val overlayLayer = compRoot.getChildAt(1) as android.view.ViewGroup
+        val overlayLayer = compRoot.getChildAt(compRoot.childCount - 1) as android.view.ViewGroup
         assertTrue(
             "ownsNativePointerAt hits painted sheared native control",
             NvComponentSync.ownsNativePointerAt(compRenderer, overlayLayer, contentLayer, 80f, 130f),

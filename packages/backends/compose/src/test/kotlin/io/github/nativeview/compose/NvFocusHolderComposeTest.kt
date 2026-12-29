@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
@@ -28,6 +31,7 @@ import io.github.nativeview.android.TestScene
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -47,6 +51,9 @@ class NvFocusHolderComposeTest {
     private lateinit var focus: FocusManager
     private lateinit var input: InputModeManager
     private val keys = ArrayList<Key>()
+    private val outside = FocusRequester()
+    /** Gives the focus to "outside" when "second" loses it. */
+    private var isRestless = false
 
     @Before
     fun controls() {
@@ -55,9 +62,11 @@ class NvFocusHolderComposeTest {
             input = LocalInputModeManager.current
             Column {
                 Column(Modifier.onPreviewKeyEvent { keys.add(it.key); false }.nvFocusHolder(holder)) {
-                    for (name in listOf("first", "second")) Column(Modifier.size(20.dp).testTag(name).focusable()) {}
+                    Column(Modifier.size(20.dp).testTag("first").focusable()) {}
+                    val restless = Modifier.onFocusChanged { if (isRestless && !it.isFocused) outside.requestFocus() }
+                    Column(restless.size(20.dp).testTag("second").focusable()) {}
                 }
-                Column(Modifier.size(20.dp).testTag("outside").focusable()) {}
+                Column(Modifier.focusRequester(outside).size(20.dp).testTag("outside").focusable()) {}
             }
         }
         compose.runOnIdle { input.requestInputMode(InputMode.Keyboard) }
@@ -97,6 +106,21 @@ class NvFocusHolderComposeTest {
         compose.onNodeWithTag("outside").requestFocus()
         take()
         assertEquals(listOf("outside"), focused())
+    }
+
+    /** The control gives the focus to another one while the holder takes it. */
+    @Test
+    fun aHolderThatDidNotGetTheFocusIsNoStopEither() {
+        compose.onNodeWithTag("second").requestFocus()
+        compose.runOnIdle { isRestless = true }
+        take()
+        assertEquals(listOf("outside"), focused())
+        compose.runOnIdle { isRestless = false }
+        repeat(4) {
+            compose.runOnIdle { focus.moveFocus(FocusDirection.Next) }
+            compose.waitForIdle()
+            assertTrue("a control has it after step $it", focused().isNotEmpty())
+        }
     }
 
     @Test

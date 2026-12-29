@@ -182,7 +182,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 let now = tok as u8 | if autofocus { AUTOFOCUS } else { 0 };
                 let before = exchange_focus_bits(seen, id, !OPEN, now);
                 let is_request = tok.is_some() && tok as u8 != before & !AUTOFOCUS;
+                // An element with `autofocus` wins over the one around it (a field in a dialog).
+                let has_closer = !is_request && autofocused.is_some_and(|auto| is_within_subtree(store, auto, id));
                 if (is_request || (autofocus && before & AUTOFOCUS == 0))
+                    && !has_closer
                     && is_focusable_node(store, &oracle, id)
                     && is_within_subtree(store, id, scope_root)
                 {
@@ -302,9 +305,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     .last_focus_transition
                     .map_or(previous, |(orig_prev, _, _)| orig_prev);
                 self.last_focus_transition = Some((prev, Some(next), focus_visible));
-                let moves = self.last_focus_move.1;
-                self.last_focus_move =
-                    (Some(next), (moves & !1).wrapping_add(2) | u32::from(asked || is_roving_step));
+                self.last_focus_move = (Some(next), next_move(self.last_focus_move.1, asked || is_roving_step));
                 (outcome, layout_rerun)
             }
             FocusRecoveryResult::Cleared { previous } => {
@@ -335,6 +336,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 }
 
+/// The number of the focus move after the one with the number `moves`: odd if an element `asked` for it, and never 0.
+fn next_move(moves: u32, asked: bool) -> u32 {
+    (moves & !1).wrapping_add(2).max(2) | u32::from(asked)
+}
+
 /// Sets the bits `mask` of what is remembered for `id`, and returns what they were.
 fn exchange_focus_bits(seen: &mut Vec<(NodeId, u8)>, id: NodeId, mask: u8, now: u8) -> u8 {
     let idx = id.index();
@@ -356,6 +362,13 @@ mod tests {
     use nativeview_tables::tables::{Display, Interaction, Layout, register_core_tables};
 
     use crate::{LaidOutScene, TaffyStoreLayout};
+
+    #[test]
+    fn the_number_of_a_move_is_always_another_one_and_never_none() {
+        for (moves, plain, asked) in [(0, 2, 3), (2, 4, 5), (3, 4, 5), (u32::MAX - 1, 2, 3), (u32::MAX, 2, 3)] {
+            assert_eq!((super::next_move(moves, false), super::next_move(moves, true)), (plain, asked), "{moves}");
+        }
+    }
 
     #[test]
     fn set_focus_in_store_clears_stale_sticky_focus_transition() {

@@ -205,6 +205,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         tables.bind(s);
         final boolean componentsRebound = components.bind(s);
         components.notifyReconcile(true);
+        overlayLayer.holdFocus(s, focusedBefore);
         final boolean fullSync = !(relation == SceneReader.FRAME_NEXT && !forceFull && !componentsRebound);
         stackingPromotion.beginFrame(s, fullSync);
         try {
@@ -230,8 +231,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             lastColorScheme = s.facts().colorScheme();
         } finally {
             scrollSync.clearPendingFrameQueues();
-            components.notifyReconcile(false);
-            reconciling = false;
+            components.notifyReconcile(reconciling = false);
             prealloc.onFrameEnd();
             prealloc.scheduleIfNeeded();
         }
@@ -358,9 +358,9 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     /** Runs {@code change} as renderer-caused: the listener callbacks it fires are not user input. */
     void quietly(Runnable change) {
-        final boolean was = reconciling;
-        reconciling = true;
-        try { change.run(); } finally { reconciling = was; }
+        if (reconciling) { change.run(); return; }
+        components.notifyReconcile(reconciling = true);
+        try { change.run(); } finally { components.notifyReconcile(reconciling = false); }
     }
 
     public View viewOf(int nodeId) { final NvViewNode n = nodes.get(nodeId); return n == null ? null : n.view; }

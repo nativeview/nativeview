@@ -126,10 +126,11 @@ template <class Tree>
 concept TopLayerTree = requires(const Tree& t, uint32_t a, uint32_t b) {
   { t.is_within(a, b) } -> std::convertible_to<bool>;
 };
-/// A `TopLayerTree` that also knows which node ids are live (modal focus settling).
+/// A `TopLayerTree` that also knows which node ids are live, and which of them take the focus.
 template <class Tree>
 concept TopLayerFocusTree = TopLayerTree<Tree> && requires(const Tree& t, uint32_t a) {
   { t.is_live(a) } -> std::convertible_to<bool>;
+  { t.is_focusable(a) } -> std::convertible_to<bool>;
 };
 
 /// The runtime's top-layer scene facts a policy reads (`SceneFacts` minus the per-node states,
@@ -293,24 +294,27 @@ class OverlayFocusRestore {
       open_.erase(open_.begin() + static_cast<std::ptrdiff_t>(i));
     }
     for (const NvOverlayItem& ov : policy.overlays()) {
-      if (std::none_of(open_.begin(), open_.end(), [&](const Entry& e) { return e.overlay == ov.node_id; })) {
-        open_.push_back(Entry{ov.node_id, focused_before_});
-      }
+      const auto is_it = [&](const Entry& e) { return e.overlay == ov.node_id; };
+      if (std::any_of(open_.begin(), open_.end(), is_it)) continue;
+      const auto again = std::find_if(closed_.begin(), closed_.end(), is_it);  // closed and opened before a `settle`
+      open_.push_back(again != closed_.end() ? *again : Entry{ov.node_id, focused_before_});
+      if (again != closed_.end()) closed_.erase(again);
     }
   }
 
   /// The focus move for the current focus `focused` (0: none) over the synced `policy`, the first that applies:
   /// - an element that asked for the focus since the last call gets it;
   /// - a closed overlay that held focus (or nothing / a removed node held it) hands it back to its
-  ///   live, active opener (an opener inside another closed overlay resolves to that one's);
-  /// - without a usable focus, any other focus move of the engine since the last call is followed (the next
-  ///   element after a removed one, the first one in an opened modal);
+  ///   opener if that takes it (an opener inside another closed overlay resolves to that one's);
+  /// - without an element that can have the focus, any other focus move of the engine since the last call is followed
+  ///   (the next element after a removed or disabled one, the first one in an opened modal);
   /// - focus outside the active layer is trapped into the topmost modal (without any focus, only when that
   ///   modal opened: an unfocused window is left alone then);
   /// - focus left in a closed overlay (its opener removed) is blurred, never kept in hidden views.
   template <TopLayerFocusTree Tree>
   [[nodiscard]] OverlayFocusStep settle(const TopLayerPolicy& policy, uint32_t focused, const Tree& tree, FocusMove move) {
-    if (std::exchange(epoch_, move.epoch) != move.epoch) {  // no element of the last scene is one of this
+    const uint32_t last = std::exchange(epoch_, move.epoch);
+    if (last != 0u && last != move.epoch) {  // no element of the last scene is one of this
       moves_ = modal_ = 0u;
       closed_.clear();
       for (Entry& e : open_) e.opener = 0u;
@@ -334,25 +338,24 @@ class OverlayFocusRestore {
     const auto usable = [&](uint32_t node) {
       return node != 0u && tree.is_live(node) && closed_holding(node) == nullptr && policy.in_active_layer(node, tree);
     };
+    const auto takes = [&](uint32_t node) { return usable(node) && tree.is_focusable(node); };
     const uint32_t before = focused_before_;
     const Entry* held = closed_holding(before);
     const bool lost = held != nullptr || before == 0u || !tree.is_live(before);
     // Focus gone with nothing holding it: the backmost closed overlay's opener.
     const uint32_t opener = held != nullptr ? resolve(held->opener) : closed_.empty() ? 0u : resolve(closed_.back().opener);
-    const bool moved = std::exchange(moves_, move.moves) != move.moves && usable(move.node);
+    const bool moved = std::exchange(moves_, move.moves) != move.moves && takes(move.node);
     const uint32_t modal = policy.topmost_modal();
     const bool modal_opened = std::exchange(modal_, modal) != modal;
     OverlayFocusStep step;
     if (moved && move.asked()) {
       step = {OverlayFocusAction::Restore, move.node};
-    } else if (!closed_.empty() && lost && usable(opener)) {
+    } else if (!closed_.empty() && lost && takes(opener)) {
       step = {OverlayFocusAction::Restore, opener};
-    } else if (!usable(focused)) {
-      if (moved) {
-        step = {OverlayFocusAction::Restore, move.node};
-      } else if (modal != 0u ? modal_opened || focused != 0u : focused != 0u) {
-        step = {modal != 0u ? OverlayFocusAction::Trap : OverlayFocusAction::Blur, 0u};
-      }
+    } else if (moved && !takes(focused)) {
+      step = {OverlayFocusAction::Restore, move.node};
+    } else if (!usable(focused) && (focused != 0u || (modal != 0u && modal_opened))) {
+      step = {modal != 0u ? OverlayFocusAction::Trap : OverlayFocusAction::Blur, 0u};
     }
     if (step.action == OverlayFocusAction::Restore && step.node == focused) step = {};
     pending_ = false;
@@ -384,7 +387,7 @@ class OverlayFocusRestore {
     closed_.clear();
     pending_ = false;
     focused_before_ = 0u;
-    moves_ = modal_ = 0u;
+    epoch_ = moves_ = modal_ = 0u;
   }
 
  private:
@@ -395,7 +398,7 @@ class OverlayFocusRestore {
   std::vector<Entry> open_;    // tracked open overlays, in open order
   std::vector<Entry> closed_;  // closed since the last `settle`, front to back
   uint32_t focused_before_ = 0u;
-  uint32_t epoch_ = 0u;  // `FocusMove::epoch`, `FocusMove::moves` and the topmost modal of the last `settle`
+  uint32_t epoch_ = 0u;  // `FocusMove::epoch` (0: none yet), `FocusMove::moves` and the topmost modal of the last `settle`
   uint32_t moves_ = 0u;
   uint32_t modal_ = 0u;
   bool pending_ = false;

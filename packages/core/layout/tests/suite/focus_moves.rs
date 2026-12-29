@@ -308,6 +308,25 @@ fn a_request_for_a_container_goes_to_the_autofocus_inside() {
     assert_eq!((page.focused(), page.moved(0)), (Some(field), (Some(field), true)));
 }
 
+/// Whichever of the two is written last.
+#[test]
+fn an_autofocus_wins_over_the_one_around_it() {
+    for is_field_first in [true, false] {
+        let (mut page, [a, b, c]) = Page::new();
+        page.press(a);
+        let field = page.commit(|tx| {
+            let (dialog, field) = (tx.create(), button(tx));
+            for id in if is_field_first { [field, dialog] } else { [dialog, field] } {
+                tx.edit::<Interaction>(id).focusable(true).autofocus(true);
+            }
+            tx.set_children(dialog, &[field]);
+            tx.set_children(NodeId::ROOT, &[a, b, c, dialog]);
+            field
+        });
+        assert_eq!((page.focused(), page.moved(0)), (Some(field), (Some(field), true)), "{is_field_first}");
+    }
+}
+
 /// On a touch screen, nothing has the focus when a tap opens a dialog. Closing it must not open a keyboard.
 #[test]
 fn a_dialog_that_closes_gives_nothing_the_focus_that_did_not_have_it() {

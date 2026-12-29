@@ -147,6 +147,7 @@ final class TopLayerPolicyTests: XCTestCase {
     func testOverlayFocusRestoreMatchesCxxReference() {
         struct FocusTree: TopLayerFocusTree {
             var dead: UInt32 = 0
+            var disabled: UInt32 = 0
             func parent(_ n: UInt32) -> UInt32 {
                 switch n {
                 case 11, 20, 30: return 10
@@ -157,6 +158,7 @@ final class TopLayerPolicyTests: XCTestCase {
                 }
             }
             func isLive(_ node: NodeId) -> Bool { !node.isNull && node.raw != dead }
+            func isFocusable(_ node: NodeId) -> Bool { isLive(node) && node.raw != disabled }
             func isWithin(_ node: NodeId, _ ancestor: NodeId) -> Bool {
                 var n = node.raw
                 while n != 0 && n != dead {
@@ -226,11 +228,30 @@ final class TopLayerPolicyTests: XCTestCase {
         XCTAssertEqual(sync(&m, [], before: 5, after: 5, tree: FocusTree(dead: 5), move: (0, 14)), .blur, "no next one")
         XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (1, 16)), .keep, "a usable focus stays")
         XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (1, 19)), to(1), "unless an element asks")
+        let without5 = FocusTree(disabled: 5)
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, tree: without5, move: (1, 22)), to(1), "the next one after a disabled one")
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, tree: without5, move: (0, 24)), .keep, "its own control knows what to do")
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, tree: FocusTree(disabled: 1), move: (1, 27)), .keep, "a disabled one gets none")
         m.clear()
         XCTAssertEqual(sync(&m, [pop], before: 5, after: 31), .keep)
         XCTAssertEqual(sync(&m, [], before: 31, after: 31, move: (1, 2)), to(5), "the opener wins over a recovery")
         XCTAssertEqual(sync(&m, [pop], before: 5, after: 31, move: (1, 2)), .keep)
         XCTAssertEqual(sync(&m, [], before: 31, after: 31, move: (1, 5)), to(1), "an element that asks wins")
+        XCTAssertEqual(sync(&m, [pop], before: 5, after: 31, move: (0, 5)), .keep)
+        XCTAssertEqual(sync(&m, [], before: 31, after: 31, tree: without5, move: (1, 8)), to(1), "the opener is disabled: the next one")
+        XCTAssertEqual(sync(&m, [pop], before: 5, after: 31, move: (0, 8)), .keep)
+        XCTAssertEqual(sync(&m, [], before: 31, after: 31, tree: without5, move: (0, 8)), .blur, "nothing keeps it without a next one")
+        // One that closes and opens again before the settle is still the same: its opener is not an element inside of it.
+        m.clear()
+        XCTAssertEqual(sync(&m, [a], before: 5, after: 11), .keep)
+        with([]) { m.update($0, focusedBefore: id(11)) }
+        XCTAssertEqual(sync(&m, [a], before: 11, after: 11), .keep)
+        XCTAssertEqual(m.opener, id(5))
+        XCTAssertEqual(sync(&m, [], before: 11, after: 11), to(5))
+        // The opener in the modal that stays is disabled: that modal takes the focus.
+        XCTAssertEqual(sync(&m, [a], before: 5, after: 11), .keep)
+        XCTAssertEqual(sync(&m, [a, b], before: 11, after: 21), .keep)
+        XCTAssertEqual(sync(&m, [a], before: 21, after: 21, tree: FocusTree(disabled: 11)), .trap)
         m.clear()
         XCTAssertEqual(sync(&m, [a], before: 5, after: 5, move: (11, 2)), to(11), "into the opened modal")
         XCTAssertEqual(m.opener, id(5))
@@ -240,9 +261,14 @@ final class TopLayerPolicyTests: XCTestCase {
         XCTAssertEqual(sync(&m, [a], before: 0, after: 0, move: (0, 2)), .keep, "once: an unfocused window is left alone then")
         XCTAssertEqual(sync(&m, [a], before: 0, after: 5, move: (0, 2)), .trap, "a focus outside of the modal is not")
         m.clear()
-        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (1, 3)), to(1), "a new surface counts again")
-        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (1, 3), epoch: 1), to(1), "and a new scene")
-        XCTAssertEqual(sync(&m, [a], before: 5, after: 11, move: (0, 3), epoch: 1), .keep)
-        XCTAssertEqual(sync(&m, [], before: 11, after: 11, move: (0, 0), epoch: 2), .keep, "its elements are others")
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (1, 3), epoch: 1), to(1), "a new surface counts again")
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (1, 3), epoch: 1), .keep)
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (1, 3), epoch: 2), to(1), "and a new scene")
+        XCTAssertEqual(sync(&m, [a], before: 5, after: 11, move: (0, 3), epoch: 2), .keep)
+        XCTAssertEqual(sync(&m, [], before: 11, after: 11, move: (0, 0), epoch: 3), .keep, "its elements are others")
+        // The first scene of a surface is not another one: what opened before it was settled keeps its opener.
+        m.clear()
+        XCTAssertEqual(sync(&m, [a], before: 5, after: 11, move: (0, 0), epoch: 7), .keep)
+        XCTAssertEqual(m.opener, id(5))
     }
 }
