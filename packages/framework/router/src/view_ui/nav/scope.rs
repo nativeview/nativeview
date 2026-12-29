@@ -3,7 +3,7 @@
 use std::any::Any;
 use std::rc::Rc;
 
-use nativeview_reactive::{try_use_context, LocalSignal, Memo, ScopeId};
+use nativeview_reactive::{try_use_context, untrack, LocalSignal, Memo, ScopeId};
 
 use crate::route::Routable;
 use crate::stack::{HistoryMode, NavigationError, RouteEntry};
@@ -141,19 +141,32 @@ impl<R: Routable, T: PartialEq + Clone + 'static> UrlState<R, T> {
     }
 
     /// Changes the value in the current history entry: Back leaves the view. For a selection, a
-    /// filter, a sort order.
+    /// filter, a sort order. Zero allocations when `value` already matches the current state.
     ///
     /// Returns whether the address has the value now. It has not when the route lacks this part,
     /// a guard refused, or this view is no longer the one shown (or has ended).
     #[inline]
     pub fn set(self, value: T) -> bool {
+        if self.scope.ops().is_none() {
+            return false;
+        }
+        if untrack(|| self.value.try_with(|cur| cur.as_ref() == Some(&value)).unwrap_or(false)) {
+            return true;
+        }
         self.update(HistoryMode::Replace, |v| *v = value.clone())
     }
 
     /// Changes the value in a new history entry: Back returns to the old one. For switching a tab
     /// or a panel. Changes made before the next update of the view make one entry together.
+    /// Zero allocations when `value` already matches the current state.
     #[inline]
     pub fn push(self, value: T) -> bool {
+        if self.scope.ops().is_none() {
+            return false;
+        }
+        if untrack(|| self.value.try_with(|cur| cur.as_ref() == Some(&value)).unwrap_or(false)) {
+            return true;
+        }
         self.update(HistoryMode::Push, |v| *v = value.clone())
     }
 
@@ -240,6 +253,9 @@ impl<R: Routable> SearchParam<R> {
 
     fn write(&self, mode: HistoryMode, value: Option<&str>) -> bool {
         let Some(ops) = self.scope.ops() else { return false };
+        if untrack(|| self.value.try_with(|cur| cur.as_deref() == value).unwrap_or(false)) {
+            return true;
+        }
         let mut accepted = false;
         let done = ops.edit(mode, &mut |route| {
             let url = route.to_path();
@@ -261,5 +277,174 @@ impl<R: Routable> SearchParam<R> {
             }
         });
         done.is_ok() && accepted
+    }
+}
+
+/// Typed optional query parameter (`Option<T>`) synced to the current route's URL by key.
+///
+/// Built on [`SearchParam<R>`] so unchanged writes perform zero heap allocations and invalid URL
+/// values parse safely to `None` without losing the active page.
+pub struct UrlParam<R: Routable, T: 'static> {
+    param: SearchParam<R>,
+    value: Memo<Option<T>>,
+}
+
+impl<R: Routable, T> Copy for UrlParam<R, T> {}
+impl<R: Routable, T> Clone for UrlParam<R, T> {
+    #[inline]
+    fn clone(&self) -> Self { *self }
+}
+
+/// Binds an optional typed URL query parameter by `key` (`FromStr` / `Display`).
+pub fn use_url_param<R, T>(key: &'static str) -> UrlParam<R, T>
+where
+    R: Routable,
+    T: std::str::FromStr + std::fmt::Display + PartialEq + Clone + 'static,
+{
+    let param = use_search_param::<R>(key);
+    let value = Memo::new(move || param.value.with(|raw| raw.as_deref().and_then(|s| s.parse::<T>().ok())));
+    UrlParam { param, value }
+}
+
+impl<R, T> UrlParam<R, T>
+where
+    R: Routable,
+    T: std::str::FromStr + std::fmt::Display + PartialEq + Clone + 'static,
+{
+    /// Reads and tracks the parsed parameter value (`None` when absent or unparseable).
+    #[inline]
+    pub fn get(&self) -> Option<T> {
+        self.value.get()
+    }
+
+    /// Replaces the parameter in the current history entry (`None` removes it). Zero allocations
+    /// when `value` already equals the current value.
+    pub fn set(&self, value: Option<T>) -> bool {
+        self.write(HistoryMode::Replace, value)
+    }
+
+    /// Pushes a new history entry with `value` so Back restores the prior value. Zero allocations
+    /// when `value` already equals the current value.
+    pub fn push(&self, value: Option<T>) -> bool {
+        self.write(HistoryMode::Push, value)
+    }
+
+    /// Removes the parameter from the current history entry.
+    #[inline]
+    pub fn clear(&self) -> bool {
+        self.set(None)
+    }
+
+    fn write(&self, mode: HistoryMode, value: Option<T>) -> bool {
+        if self.param.scope.ops().is_none() {
+            return false;
+        }
+        let unchanged = untrack(|| {
+            self.value.try_with(|cur| cur == &value).unwrap_or(false)
+                && (value.is_some()
+                    || self.param.value.try_with(Option::is_none).unwrap_or(false))
+        });
+        if unchanged {
+            return true;
+        }
+        match value {
+            Some(v) => {
+                let encoded = v.to_string();
+                self.param.write(mode, Some(encoded.as_str()))
+            }
+            None => self.param.write(mode, None),
+        }
+    }
+}
+
+/// Default-backed typed filter/tab state synced to a URL query parameter by `key`.
+///
+/// Setting the state back to `default` omits the query parameter from the URL so addresses stay
+/// clean, human-readable, and shareable. Setting an unchanged value performs zero allocations.
+pub struct QueryState<R: Routable, T: 'static> {
+    param: SearchParam<R>,
+    default: LocalSignal<T>,
+    value: Memo<T>,
+}
+
+impl<R: Routable, T> Copy for QueryState<R, T> {}
+impl<R: Routable, T> Clone for QueryState<R, T> {
+    #[inline]
+    fn clone(&self) -> Self { *self }
+}
+
+/// Binds default-backed typed filter/tab state to URL query parameter `key`.
+pub fn use_query_state<R, T>(key: &'static str, default: T) -> QueryState<R, T>
+where
+    R: Routable,
+    T: std::str::FromStr + std::fmt::Display + PartialEq + Clone + 'static,
+{
+    let param = use_search_param::<R>(key);
+    let default_sig = LocalSignal::new(default);
+    let value = Memo::new(move || {
+        param
+            .value
+            .with(|raw| raw.as_deref().and_then(|s| s.parse::<T>().ok()))
+            .unwrap_or_else(|| default_sig.with_untracked(Clone::clone))
+    });
+    QueryState {
+        param,
+        default: default_sig,
+        value,
+    }
+}
+
+impl<R, T> QueryState<R, T>
+where
+    R: Routable,
+    T: std::str::FromStr + std::fmt::Display + PartialEq + Clone + 'static,
+{
+    /// Reads and tracks the current typed value (falling back to `default` when absent/invalid).
+    #[inline]
+    pub fn get(&self) -> T {
+        self.value.get()
+    }
+
+    /// Replaces the query parameter in the current history entry (omitting it when equal to
+    /// `default`). Zero allocations when `value` already equals the current value.
+    pub fn set(&self, value: T) -> bool {
+        self.write(HistoryMode::Replace, value)
+    }
+
+    /// Pushes a new history entry with `value` so Back restores the prior tab/filter state.
+    /// Zero allocations when `value` already equals the current value.
+    pub fn push(&self, value: T) -> bool {
+        self.write(HistoryMode::Push, value)
+    }
+
+    /// Resets the state back to its default (removing the query parameter from the URL).
+    #[inline]
+    pub fn reset(&self) -> bool {
+        let Ok(def) = self.default.try_with_untracked(Clone::clone) else {
+            return false;
+        };
+        self.set(def)
+    }
+
+    fn write(&self, mode: HistoryMode, value: T) -> bool {
+        if self.param.scope.ops().is_none() {
+            return false;
+        }
+        let Ok(is_default) = self.default.try_with_untracked(|d| d == &value) else {
+            return false;
+        };
+        let unchanged = untrack(|| {
+            self.value.try_with(|cur| cur == &value).unwrap_or(false)
+                && (!is_default || self.param.value.try_with(Option::is_none).unwrap_or(false))
+        });
+        if unchanged {
+            return true;
+        }
+        if is_default {
+            self.param.write(mode, None)
+        } else {
+            let encoded = value.to_string();
+            self.param.write(mode, Some(encoded.as_str()))
+        }
     }
 }

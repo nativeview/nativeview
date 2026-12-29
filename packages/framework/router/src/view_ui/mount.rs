@@ -33,6 +33,7 @@ pub(crate) struct SubtreeMount<R: Routable> {
     pub(crate) boundaries: ScreenBoundaries,
     pub(crate) system_back: bool,
     pub(crate) edge_swipe: Option<EdgeSwipeConfig>,
+    pub(crate) prefetch: Option<super::prefetch::PrefetchFn<R>>,
     pub(crate) child: Option<AnyView>,
 }
 
@@ -73,6 +74,9 @@ pub(crate) fn mount_router_subtree<R: Routable>(
         });
     }
     provide_context_in_scope(router_scope, hero);
+    let router_prefetch = super::prefetch::RouterPrefetch::new(router_scope, nav.rev, subtree.prefetch);
+    nav.set_prefetch(router_prefetch.clone());
+    provide_context_in_scope(router_scope, router_prefetch);
     provide_context_in_scope(
         router_scope,
         make_outlet_context(

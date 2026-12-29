@@ -29,6 +29,7 @@ use super::mount::{
     apply_history_initial_or_restored, apply_initial_or_restored, mount_router_subtree,
     SubtreeMount,
 };
+use super::prefetch::{prefetch_builders, PrefetchFn};
 use super::retention::{screen_builders, RetentionPolicy, ScreenBoundaries};
 use super::{
     Navigator, RouteRenderer, SharedDriver, SharedTabDriver, TabNavigator, WebHistoryNavDriver,
@@ -71,6 +72,7 @@ pub struct RouterProvider<R: Routable> {
     boundaries: ScreenBoundaries,
     system_back: bool,
     edge_swipe: Option<EdgeSwipeConfig>,
+    prefetch: Option<PrefetchFn<R>>,
     #[cfg(feature = "devtools")]
     devtools_attach: Option<Option<DeepLinkConfig>>,
     child: Option<AnyView>,
@@ -101,6 +103,7 @@ impl<R: Routable> RouterProvider<R> {
             boundaries: ScreenBoundaries::default(),
             system_back: true,
             edge_swipe: None,
+            prefetch: None,
             #[cfg(feature = "devtools")]
             devtools_attach: None,
             child: None,
@@ -153,8 +156,8 @@ impl<R: Routable> RouterProvider<R> {
     }
 
     deep_link_builders!();
-
     screen_builders!();
+    prefetch_builders!();
 
     /// Configures the modal overlay renderer consumed by [`ModalHost`].
     pub fn with_modal<MV: View + 'static>(
@@ -311,6 +314,7 @@ impl<R: Routable> View for RouterProvider<R> {
                     boundaries: self.boundaries,
                     system_back: self.system_back,
                     edge_swipe: self.edge_swipe,
+                    prefetch: self.prefetch,
                     child: self.child,
                 },
                 cx,
@@ -339,6 +343,7 @@ pub struct Tabs<T: Copy + Eq + Ord + Debug + 'static, R: Routable> {
     boundaries: ScreenBoundaries,
     system_back: bool,
     edge_swipe: Option<EdgeSwipeConfig>,
+    prefetch: Option<PrefetchFn<R>>,
     #[cfg(feature = "devtools")]
     devtools_attach: Option<Option<DeepLinkConfig>>,
     child: Option<AnyView>,
@@ -400,6 +405,7 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
             boundaries: ScreenBoundaries::default(),
             system_back: true,
             edge_swipe: None,
+            prefetch: None,
             #[cfg(feature = "devtools")]
             devtools_attach: None,
             child: None,
@@ -423,8 +429,8 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
     }
 
     deep_link_builders!();
-
     screen_builders!();
+    prefetch_builders!();
 
     /// Configures the modal overlay renderer consumed by [`ModalHost`].
     pub fn with_modal<MV: View + 'static>(
@@ -625,6 +631,7 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
                     boundaries: self.boundaries,
                     system_back: self.system_back,
                     edge_swipe: self.edge_swipe,
+                    prefetch: self.prefetch,
                     child: self.child,
                 },
                 cx,

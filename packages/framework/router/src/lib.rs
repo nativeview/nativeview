@@ -151,11 +151,11 @@ pub use view_ui::{
     try_use_hero_registry, try_use_router, try_use_tab_navigator, use_active_modal,
     use_active_tab, use_back_gesture_state, use_can_pop_sync, use_forbidden_route, use_guard,
     use_hero_registry,
-    use_leave_guard, use_leave_guard_while, use_params, use_route, use_router, use_tab_navigator, use_search_param, SearchParam, use_url_state,
-    BackGestureState, Hero, HeroRegistry,
-    LeaveAttempt, Link, ModalHost, NavDriver, Navigator, NestedOutlet, OpenLinkError, Outlet,
-    RetentionPolicy, RoutePart, RouteRenderer, RouterProvider, TabNavigator, Tabs, UrlState,
-    WebHistoryNavDriver, DEFAULT_KEEP_STACK_MAX_ALIVE,
+    use_leave_guard, use_leave_guard_while, use_params, use_query_state, use_route, use_router,
+    use_search_param, use_tab_navigator, use_url_param, use_url_state, BackGestureState, Hero,
+    HeroRegistry, LeaveAttempt, Link, ModalHost, NavDriver, Navigator, NestedOutlet, OpenLinkError,
+    Outlet, QueryState, RetentionPolicy, RoutePart, RouteRenderer, RouterProvider, SearchParam,
+    TabNavigator, Tabs, UrlParam, UrlState, WebHistoryNavDriver, DEFAULT_KEEP_STACK_MAX_ALIVE,
 };
 pub use guard::{
     guard_fn, FnGuard, GuardChain, GuardDecision, GuardId, GuardOutcome, NavigationContext, NavigationGuard,
@@ -165,7 +165,10 @@ pub use query::{
     is_unreserved, percent_decode, percent_encode, percent_encode_into, split_uri,
     PercentDecodeError, QueryParams, RawQueryIter, UriParts,
 };
-pub use route::{normalize_path, Routable, RouteMeta};
+pub use route::{
+    normalize_path, HydrationMode, PrefetchStrategy, RenderMode, Routable, RouteMeta,
+    RoutePresentation,
+};
 pub use segment::{NoSegment, Segment};
 pub use stack::{
     HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouteEntry, RouterState,
@@ -213,15 +216,18 @@ pub mod prelude {
         lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
         try_use_back_gesture_state, try_use_hero_registry, try_use_router, try_use_tab_navigator,
         use_active_modal, use_active_tab, use_back_gesture_state, use_can_pop_sync,
-        use_forbidden_route, use_guard, use_hero_registry, use_leave_guard, use_leave_guard_while, use_params, use_route, use_router,
-        use_tab_navigator, use_search_param, SearchParam, use_url_state, BackGestureState, Hero, HeroRegistry, LeaveAttempt, Link,
-        ModalHost, NavDriver, Navigator, NestedOutlet, OpenLinkError, Outlet, RetentionPolicy,
-        RouteRenderer, RouterProvider, TabNavigator, Tabs, UrlState, WebHistoryNavDriver,
-        DEFAULT_KEEP_STACK_MAX_ALIVE,
+        use_forbidden_route, use_guard, use_hero_registry, use_leave_guard, use_leave_guard_while,
+        use_params, use_query_state, use_route, use_router, use_search_param, use_tab_navigator,
+        use_url_param, use_url_state, BackGestureState, Hero, HeroRegistry, LeaveAttempt, Link,
+        ModalHost, NavDriver, Navigator, NestedOutlet, OpenLinkError, Outlet, QueryState,
+        RetentionPolicy, RouteRenderer, RouterProvider, SearchParam, TabNavigator, Tabs, UrlParam,
+        UrlState, WebHistoryNavDriver, DEFAULT_KEEP_STACK_MAX_ALIVE,
     };
     pub use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
     pub use crate::query::QueryParams;
-    pub use crate::route::{Routable, RouteMeta};
+    pub use crate::route::{
+        HydrationMode, PrefetchStrategy, RenderMode, Routable, RouteMeta, RoutePresentation,
+    };
     pub use crate::segment::Segment;
     pub use crate::stack::{HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouterState};
     pub use crate::tabs::{TabRouterState, TabSpec};

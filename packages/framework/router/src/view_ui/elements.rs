@@ -15,12 +15,13 @@ use nativeview_view::{table_effect, table_fn, AnyView, AriaProps, ChildTarget, I
 #[cfg(feature = "devtools")]
 use crate::devtools::{track_router_node, untrack_router_node, RouterNodeKind};
 use crate::query::QueryParams;
-use crate::route::Routable;
+use crate::route::{PrefetchStrategy, Routable};
 use crate::stack::{HistoryMode, RouteEntry};
 
 use super::back::{wrap_edge_swipe_container, BackGestureState};
 use super::hero_transition::{ReactiveSharedTransition, ZoomSlotContext};
 use super::nav::{try_use_route_scope, CurrentView, Destination, RoutePart};
+use super::prefetch::RouterPrefetch;
 use super::retention::{
     NestedOutlet, OutletSource, RetainedOutlet, RetentionPolicy, ScreenBuilder,
 };
@@ -321,6 +322,7 @@ pub struct Link<R: Routable> {
     replace: bool,
     modal: bool,
     exact: bool,
+    prefetch_strategy: Option<PrefetchStrategy>,
     intent: Option<Box<dyn Fn(nativeview_reactive::ScopeId, R)>>,
     style: Option<Box<dyn FnOnce(Node) -> Node>>,
     test_id: Option<String>,
@@ -337,6 +339,7 @@ impl<R: Routable> Link<R> {
             replace: false,
             modal: false,
             exact: false,
+            prefetch_strategy: None,
             intent: None,
             style: None,
             test_id: None,
@@ -344,6 +347,14 @@ impl<R: Routable> Link<R> {
             accessibility_hint: None,
             child: AnyView::new(child),
         }
+    }
+
+    /// Overrides the [`PrefetchStrategy`] (`None`, `Intent`, `Hover`, `PointerDown`, or
+    /// `Viewport`) for this link. Defaults to [`Routable::prefetch_strategy`] (`Intent`).
+    #[inline]
+    pub fn prefetch_strategy(mut self, strategy: PrefetchStrategy) -> Self {
+        self.prefetch_strategy = Some(strategy);
+        self
     }
 
     /// Warm route data on pointer entry or press, including the first touch.
@@ -446,14 +457,25 @@ impl<R: Routable> View for Link<R> {
                 .then_some(AriaCurrent::Page)
         });
         let chunk = self.to.split_chunk_id();
-        let intent = (chunk.is_some() || self.intent.is_some()).then(|| {
-            let route = self.to.clone();
-            let owner = current_scope_id();
-            Rc::new(move || {
-                if let Some(id) = chunk { nativeview_view::prefetch_split_chunk(id); }
-                if let Some(load) = &self.intent { load(owner, route.clone()); }
-            })
-        });
+        let strategy = self.prefetch_strategy.unwrap_or_else(|| self.to.prefetch_strategy());
+        let router_prefetch = try_use_context::<RouterPrefetch<R>>();
+        let has_router_prefetch = router_prefetch.as_ref().is_some_and(RouterPrefetch::has_handler);
+        let intent = (strategy != PrefetchStrategy::None
+            && (chunk.is_some() || self.intent.is_some() || has_router_prefetch))
+            .then(|| {
+                let route = self.to.clone();
+                let owner = current_scope_id();
+                Rc::new(move || {
+                    if let Some(rp) = &router_prefetch {
+                        rp.prefetch(&route);
+                    } else if let Some(id) = chunk {
+                        nativeview_view::prefetch_split_chunk(id);
+                    }
+                    if let Some(load) = &self.intent {
+                        load(owner, route.clone());
+                    }
+                })
+            });
         let route = self.to;
 
         let mut aria = AriaProps::new().role(AriaRole::Link).current(current);
@@ -477,12 +499,50 @@ impl<R: Routable> View for Link<R> {
             .child(self.child);
 
         if let Some(intent) = intent {
-            let enter = intent.clone();
-            let focus = intent.clone();
-            node = node
-                .on_focus(move |_| focus())
-                .on_pointer(nativeview_abi::InteractionEvent::PointerEnter, move |_| enter())
-                .on_pointer(nativeview_abi::InteractionEvent::PointerDown, move |_| intent());
+            match strategy {
+                PrefetchStrategy::None => {}
+                PrefetchStrategy::Intent => {
+                    let enter = intent.clone();
+                    let focus = intent.clone();
+                    node = node
+                        .on_focus(move |_| focus())
+                        .on_pointer(nativeview_abi::InteractionEvent::PointerEnter, move |_| enter())
+                        .on_pointer(nativeview_abi::InteractionEvent::PointerDown, move |_| intent());
+                }
+                PrefetchStrategy::Hover => {
+                    let focus = intent.clone();
+                    node = node
+                        .on_focus(move |_| focus())
+                        .on_pointer(nativeview_abi::InteractionEvent::PointerEnter, move |_| intent());
+                }
+                PrefetchStrategy::PointerDown => {
+                    node = node.on_pointer(
+                        nativeview_abi::InteractionEvent::PointerDown,
+                        move |_| intent(),
+                    );
+                }
+                PrefetchStrategy::Viewport => {
+                    let fired = std::cell::Cell::new(false);
+                    let gesture = super::back::try_use_back_gesture_state();
+                    node = node.on_layout(move |ev_cx| {
+                        let ev = ev_cx.event();
+                        if fired.get() || ev.width() <= 0.0 || ev.height() <= 0.0 {
+                            return;
+                        }
+                        if let Some(g) = gesture {
+                            let (vx, vy, vw, vh) = g.viewport_rect();
+                            if vw > 0.0 && (ev.x() + ev.width() <= vx || ev.x() >= vx + vw) {
+                                return;
+                            }
+                            if vh > 0.0 && (ev.y() + ev.height() <= vy || ev.y() >= vy + vh) {
+                                return;
+                            }
+                        }
+                        fired.set(true);
+                        intent();
+                    });
+                }
+            }
         }
         if let Some(tid) = self.test_id {
             node = node.test_id(tid);

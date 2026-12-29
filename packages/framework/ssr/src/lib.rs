@@ -84,7 +84,10 @@ pub use nativeview_backend_web::{
 pub use nativeview_server::ResponseControl;
 pub use response::try_use_response_control;
 mod route;
-pub use route::{HydrationStrategy, RenderMode, RouteDelivery};
+pub use route::{
+    replay_page_script_csp, HydrationMode, HydrationStrategy, RenderMode, RouteDelivery,
+    HYDRATE_SCRIPT_CSP,
+};
 mod soft_nav;
 #[cfg(feature = "hyper")]
 mod pool;

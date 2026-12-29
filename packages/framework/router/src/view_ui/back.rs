@@ -12,16 +12,22 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{Display, Overflow, Overlay, OverlayFlags, OverlayLayer};
 use nativeview_view::{AnyView, ChildTarget, MountCx, Node, Show, View};
 
-use crate::gesture::{EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipeVisual, InteractiveBackGesture};
-use crate::route::Routable;
+use crate::gesture::{
+    DragAxis, EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipeVisual, InteractiveBackGesture,
+    PresentationDrag,
+};
+use crate::route::{Routable, RoutePresentation};
 use crate::stack::NavigationError;
 
 use super::closing::quit;
+use super::retention::SPLIT_BREAKPOINT_PX;
 use super::Navigator;
 
 /// Default fallback viewport width (dp) used when an edge-swipe starts before the first
 /// `LayoutEvent::Layout` notification has been delivered.
 const FALLBACK_VIEWPORT_WIDTH_DP: f32 = 390.0;
+
+type ViewportBounds = Rc<Cell<(f32, f32, f32, f32)>>;
 
 /// Copyable reactive handle exposing live interactive back-gesture progress (`0.0..=1.0`) and
 /// visual preview transforms to descendants of [`super::RouterProvider`] / [`super::Tabs`].
@@ -31,12 +37,15 @@ pub struct BackGestureState {
     pub(super) config: LocalSignal<EdgeSwipeConfig>,
     pub(super) release: LocalSignal<(f32, f32)>,
     pub(super) measured: LocalSignal<f32>,
+    pub(super) measured_height: LocalSignal<f32>,
+    pub(super) presentation: LocalSignal<RoutePresentation>,
     pub(super) edge_swipe_enabled: bool,
     active: Signal<bool>,
     progress: Signal<f32>,
     visual: LocalSignal<EdgeSwipeVisual>,
     machine: LocalSignal<Rc<RefCell<InteractiveBackGesture>>>,
-    viewport_bounds: LocalSignal<Rc<Cell<(f32, f32)>>>,
+    pres_drag: LocalSignal<Rc<RefCell<PresentationDrag>>>,
+    viewport_bounds: LocalSignal<ViewportBounds>,
     external: LocalSignal<Rc<Cell<bool>>>,
     parent_external: Option<LocalSignal<BackGestureState>>,
 }
@@ -53,6 +62,8 @@ impl BackGestureState {
             config: LocalSignal::new_in_scope(scope, config),
             release: LocalSignal::new_in_scope(scope, (0.0, 0.0)),
             measured: LocalSignal::new_in_scope(scope, 0.0),
+            measured_height: LocalSignal::new_in_scope(scope, 0.0),
+            presentation: LocalSignal::new_in_scope(scope, RoutePresentation::Push),
             edge_swipe_enabled,
             active: Signal::new_in_scope(scope, false),
             progress: Signal::new_in_scope(scope, 0.0),
@@ -61,9 +72,13 @@ impl BackGestureState {
                 scope,
                 Rc::new(RefCell::new(InteractiveBackGesture::new(config))),
             ),
+            pres_drag: LocalSignal::new_in_scope(
+                scope,
+                Rc::new(RefCell::new(PresentationDrag::default())),
+            ),
             viewport_bounds: LocalSignal::new_in_scope(
                 scope,
-                Rc::new(Cell::new((0.0, FALLBACK_VIEWPORT_WIDTH_DP))),
+                Rc::new(Cell::new((0.0, 0.0, FALLBACK_VIEWPORT_WIDTH_DP, 0.0))),
             ),
             external: LocalSignal::new_in_scope(scope, Rc::new(Cell::new(false))),
             parent_external: None,
@@ -121,8 +136,8 @@ impl BackGestureState {
         if width.is_finite() && width > 0.0 {
             self.measured.set_if_changed(width);
             self.viewport_bounds.with_untracked(|b| {
-                let (origin_x, _) = b.get();
-                b.set((origin_x, width));
+                let (ox, oy, _, h) = b.get();
+                b.set((ox, oy, width, h));
             });
         }
     }
@@ -132,8 +147,48 @@ impl BackGestureState {
     pub fn set_viewport_bounds(&self, origin_x: f32, width: f32) {
         if origin_x.is_finite() && width.is_finite() && width > 0.0 {
             self.measured.set_if_changed(width);
-            self.viewport_bounds.with_untracked(|b| b.set((origin_x, width)));
+            self.viewport_bounds.with_untracked(|b| {
+                let (_, oy, _, h) = b.get();
+                b.set((origin_x, oy, width, h));
+            });
         }
+    }
+
+    /// Updates the measured outlet height used for vertical [`crate::RoutePresentation::Sheet`]
+    /// transitions.
+    #[inline]
+    pub fn set_viewport_height(&self, height: f32) {
+        if height.is_finite() && height > 0.0 {
+            self.measured_height.set_if_changed(height);
+            self.viewport_bounds.with_untracked(|b| {
+                let (ox, oy, w, _) = b.get();
+                b.set((ox, oy, w, height));
+            });
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_viewport_rect(&self, x: f32, y: f32, width: f32, height: f32) {
+        if x.is_finite() && y.is_finite() && width.is_finite() && width > 0.0 {
+            self.measured.set_if_changed(width);
+            let h = if height.is_finite() && height > 0.0 {
+                self.measured_height.set_if_changed(height);
+                height
+            } else {
+                self.viewport_bounds.with_untracked(|b| b.get().3)
+            };
+            self.viewport_bounds.with_untracked(|b| b.set((x, y, width, h)));
+        }
+    }
+
+    #[inline]
+    pub(crate) fn viewport_rect(&self) -> (f32, f32, f32, f32) {
+        self.viewport_bounds.with_untracked(|b| b.get())
+    }
+
+    #[inline]
+    pub(crate) fn set_presentation(&self, pres: RoutePresentation) {
+        self.presentation.set_if_changed(pres);
     }
 
     /// Updates the [`EdgeSwipeConfig`] (e.g. RTL or reduced-motion changes).
@@ -149,7 +204,7 @@ impl BackGestureState {
     /// Applies an external predictive-back progress update (`0.0..=1.0`, e.g. from Android 14+
     /// `OnBackAnimationCallback.onBackProgressed`) and syncs reactive visual signals.
     pub fn apply_external_progress(&self, progress: f32, can_pop: bool) -> EdgeSwipeOutcome {
-        let (_, width) = self.viewport_bounds.with_untracked(|b| b.get());
+        let (_, _, width, _) = self.viewport_rect();
         let outcome = self.machine.with_untracked(|m| {
             m.borrow_mut()
                 .set_external_progress(progress, width, can_pop)
@@ -164,6 +219,7 @@ impl BackGestureState {
     pub fn cancel(&self) {
         let was_ext = self.external.with_untracked(|e| e.replace(false));
         self.machine.with_untracked(|m| m.borrow_mut().reset());
+        self.pres_drag.with_untracked(|d| d.borrow_mut().reset());
         self.clear_visuals();
         if was_ext
             && let Some(parent_sig) = self.parent_external
@@ -177,7 +233,14 @@ impl BackGestureState {
     fn sync_outcome(&self, outcome: EdgeSwipeOutcome) {
         match outcome {
             EdgeSwipeOutcome::Updated(vis) => {
-                let speed = self.machine.with_untracked(|m| m.borrow().velocity_dp_s());
+                let speed = self.pres_drag.with_untracked(|d| {
+                    let g = d.borrow();
+                    if g.dragging {
+                        g.velocity_dp_s
+                    } else {
+                        self.machine.with_untracked(|m| m.borrow().velocity_dp_s())
+                    }
+                });
                 self.release.set((vis.progress, speed));
                 batch(|| {
                     self.active.set(true);
@@ -349,33 +412,81 @@ pub(crate) fn wrap_edge_swipe_container_with(
         )
         .on_layout(move |ev_cx| {
             let ev = ev_cx.event();
-            gesture.set_viewport_bounds(ev.x(), ev.width());
+            gesture.set_viewport_rect(ev.x(), ev.y(), ev.width(), ev.height());
         })
         .on_pointer(InteractionEvent::PointerDown, move |ev_cx| {
             let ev = ev_cx.event();
-            let (origin_x, width) = gesture.viewport_bounds.with_untracked(|b| b.get());
+            let (origin_x, origin_y, width, height) = gesture.viewport_rect();
+            let pres = gesture.presentation.peek();
+            if pres == RoutePresentation::Split && width >= SPLIT_BREAKPOINT_PX {
+                return;
+            }
             let allowed = can_pop();
-            let outcome = gesture.machine.with_untracked(|m| {
-                m.borrow_mut().pointer_down(
-                    ev.pointer_id(),
-                    ev.x() - origin_x,
-                    ev.y(),
-                    width,
-                    ev.timestamp().0,
-                    allowed,
-                )
-            });
+            let outcome = match pres {
+                RoutePresentation::Sheet => {
+                    let span = if height > 0.0 { height } else { width };
+                    gesture.pres_drag.with_untracked(|d| {
+                        d.borrow_mut().down(
+                            DragAxis::SheetDown,
+                            ev.pointer_id(),
+                            ev.x() - origin_x,
+                            ev.y() - origin_y,
+                            span,
+                            ev.timestamp().0,
+                            allowed,
+                        )
+                    })
+                }
+                RoutePresentation::Drawer => {
+                    let rtl = gesture.config.peek().rtl;
+                    gesture.pres_drag.with_untracked(|d| {
+                        d.borrow_mut().down(
+                            DragAxis::DrawerLeading { rtl },
+                            ev.pointer_id(),
+                            ev.x() - origin_x,
+                            ev.y() - origin_y,
+                            width,
+                            ev.timestamp().0,
+                            allowed,
+                        )
+                    })
+                }
+                RoutePresentation::Push | RoutePresentation::Split => {
+                    gesture.pres_drag.with_untracked(|d| d.borrow_mut().reset());
+                    gesture.machine.with_untracked(|m| {
+                        m.borrow_mut().pointer_down(
+                            ev.pointer_id(),
+                            ev.x() - origin_x,
+                            ev.y() - origin_y,
+                            width,
+                            ev.timestamp().0,
+                            allowed,
+                        )
+                    })
+                }
+            };
             gesture.external.with_untracked(|e| e.set(false));
             gesture.sync_outcome(outcome);
         })
         .on_pointer(InteractionEvent::PointerMove, move |ev_cx| {
             let ev = ev_cx.event();
-            let (origin_x, _) = gesture.viewport_bounds.with_untracked(|b| b.get());
-            let (was_dragging, outcome) = gesture.machine.with_untracked(|m| {
-                let mut g = m.borrow_mut();
-                let before = g.is_dragging();
-                let out = g.pointer_move(ev.pointer_id(), ev.x() - origin_x, ev.y(), ev.timestamp().0);
-                (before, out)
+            let (origin_x, origin_y, _, _) = gesture.viewport_rect();
+            let (was_dragging, outcome) = gesture.pres_drag.with_untracked(|d| {
+                let mut pd = d.borrow_mut();
+                if pd.is_armed() {
+                    let before = pd.dragging;
+                    let cfg = gesture.config.peek();
+                    let out = pd.move_ptr(cfg, ev.pointer_id(), ev.x() - origin_x, ev.y() - origin_y, ev.timestamp().0);
+                    (before, out)
+                } else {
+                    drop(pd);
+                    gesture.machine.with_untracked(|m| {
+                        let mut g = m.borrow_mut();
+                        let before = g.is_dragging();
+                        let out = g.pointer_move(ev.pointer_id(), ev.x() - origin_x, ev.y() - origin_y, ev.timestamp().0);
+                        (before, out)
+                    })
+                }
             });
             if !was_dragging && matches!(outcome, EdgeSwipeOutcome::Updated(_)) {
                 ev_cx.set_pointer_capture(ev_cx.current_target());
@@ -390,14 +501,27 @@ pub(crate) fn wrap_edge_swipe_container_with(
         })
         .on_pointer(InteractionEvent::PointerUp, move |ev_cx| {
             let ev = ev_cx.event();
-            let (origin_x, _) = gesture.viewport_bounds.with_untracked(|b| b.get());
-            let outcome = gesture.machine.with_untracked(|m| {
-                let mut machine = m.borrow_mut();
-                let outcome = machine.pointer_up(ev.pointer_id(), ev.x() - origin_x, ev.y(), ev.timestamp().0);
-                if matches!(outcome, EdgeSwipeOutcome::Committed | EdgeSwipeOutcome::Cancelled) {
-                    gesture.release.set(machine.release);
+            let (origin_x, origin_y, _, _) = gesture.viewport_rect();
+            let outcome = gesture.pres_drag.with_untracked(|d| {
+                let mut pd = d.borrow_mut();
+                if pd.is_armed() {
+                    let cfg = gesture.config.peek();
+                    let out = pd.up(cfg, ev.pointer_id(), ev.x() - origin_x, ev.y() - origin_y, ev.timestamp().0);
+                    if matches!(out, EdgeSwipeOutcome::Committed | EdgeSwipeOutcome::Cancelled) {
+                        gesture.release.set(pd.release);
+                    }
+                    out
+                } else {
+                    drop(pd);
+                    gesture.machine.with_untracked(|m| {
+                        let mut machine = m.borrow_mut();
+                        let out = machine.pointer_up(ev.pointer_id(), ev.x() - origin_x, ev.y() - origin_y, ev.timestamp().0);
+                        if matches!(out, EdgeSwipeOutcome::Committed | EdgeSwipeOutcome::Cancelled) {
+                            gesture.release.set(machine.release);
+                        }
+                        out
+                    })
                 }
-                outcome
             });
             if matches!(
                 outcome,
@@ -413,9 +537,17 @@ pub(crate) fn wrap_edge_swipe_container_with(
         })
         .on_pointer(InteractionEvent::PointerCancel, move |ev_cx| {
             let ev = ev_cx.event();
-            let outcome = gesture
-                .machine
-                .with_untracked(|m| m.borrow_mut().pointer_cancel(ev.pointer_id()));
+            let outcome = gesture.pres_drag.with_untracked(|d| {
+                let mut pd = d.borrow_mut();
+                if pd.is_armed() {
+                    pd.cancel(ev.pointer_id())
+                } else {
+                    drop(pd);
+                    gesture
+                        .machine
+                        .with_untracked(|m| m.borrow_mut().pointer_cancel(ev.pointer_id()))
+                }
+            });
             if matches!(outcome, EdgeSwipeOutcome::Cancelled) {
                 ev_cx.release_pointer_capture(ev_cx.current_target());
             }

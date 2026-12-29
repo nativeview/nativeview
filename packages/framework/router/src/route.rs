@@ -120,6 +120,62 @@ impl RouteMeta {
     }
 }
 
+/// Web rendering mode declared by a [`Routable`] variant.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum RenderMode {
+    /// Static Site Generation: pre-rendered ahead of time and served as cached HTML.
+    Ssg,
+    /// Server-Side Rendering: rendered per request (streaming suspense boundaries as they settle).
+    #[default]
+    Ssr,
+    /// Single-Page Application: emits an empty mount shell built entirely in the browser.
+    Spa,
+}
+
+/// Web hydration timing declared by a [`Routable`] variant.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum HydrationMode {
+    /// Hydrate immediately when the boot module finishes loading.
+    #[default]
+    Load,
+    /// Defer hydration until after the browser has painted the SSR shell.
+    Paint,
+    /// Defer hydration until the first user intent (pointer, touch, keyboard, focus, or click),
+    /// queuing early link taps for replay once the router mounts.
+    Intent,
+}
+
+/// Controls when a [`crate::Link`] prefetches split chunks and route data.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum PrefetchStrategy {
+    /// Never prefetch automatically.
+    None,
+    /// Prefetch on hover (`PointerEnter`), press (`PointerDown`), or keyboard focus (`Focus`).
+    #[default]
+    Intent,
+    /// Prefetch on hover (`PointerEnter`) or keyboard focus (`Focus`).
+    Hover,
+    /// Prefetch only when the pointer presses down (`PointerDown`) for lowest bandwidth usage.
+    PointerDown,
+    /// Prefetch once the link lays out visibly in the viewport (`width > 0 && height > 0`).
+    Viewport,
+}
+
+/// Adaptive presentation style for a route inside [`crate::Outlet`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum RoutePresentation {
+    /// Standard horizontal push/pop stack transition (LTR trailing edge, RTL leading edge).
+    #[default]
+    Push,
+    /// Bottom-up sheet sliding vertically from the bottom edge over a dimmed underlay.
+    Sheet,
+    /// Split-pane presentation keeping primary and detail views side-by-side on wide viewports
+    /// and falling back to standard [`Self::Push`] transitions on compact widths.
+    Split,
+    /// Leading-edge drawer (trailing-edge in RTL) sliding in over a dimmed underlay.
+    Drawer,
+}
+
 /// Implemented by route enums to bidirectionally convert between typed Rust variants and URI paths.
 pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
     /// Names of the query parameters each variant uses. [`crate::define_routes!`] refuses a frame
@@ -171,6 +227,33 @@ pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
     /// Returns `None` for routes that stay in the Primary bundle.
     fn split_chunk_id(&self) -> Option<&'static str> {
         None
+    }
+
+    /// Preferred web rendering mode (`Ssg`, `Ssr`, or `Spa`). Zero-cost default: [`RenderMode::Ssr`].
+    #[inline]
+    fn render_mode(&self) -> RenderMode {
+        RenderMode::Ssr
+    }
+
+    /// Preferred web hydration timing (`Load`, `Paint`, or `Intent`). Zero-cost default:
+    /// [`HydrationMode::Load`].
+    #[inline]
+    fn hydration_mode(&self) -> HydrationMode {
+        HydrationMode::Load
+    }
+
+    /// Default [`PrefetchStrategy`] used by [`crate::Link`] when no per-link strategy override is
+    /// set. Zero-cost default: [`PrefetchStrategy::Intent`].
+    #[inline]
+    fn prefetch_strategy(&self) -> PrefetchStrategy {
+        PrefetchStrategy::Intent
+    }
+
+    /// Adaptive presentation style (`Push`, `Sheet`, `Split`, or `Drawer`) used inside
+    /// [`crate::Outlet`]. Zero-cost default: [`RoutePresentation::Push`].
+    #[inline]
+    fn presentation(&self) -> RoutePresentation {
+        RoutePresentation::Push
     }
 
     /// Paths of the views this route shows, outermost first: its own path, preceded by the path of

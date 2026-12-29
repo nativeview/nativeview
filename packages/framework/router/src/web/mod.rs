@@ -499,7 +499,20 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             Edit::Move { .. } | Edit::Insert { .. } => {
                 let Some(position) = position else {
                     // The browser never had the entry (of a stack the app started with).
-                    self.write_current(router);
+                    let entry = router.current().clone();
+                    let url = self.href_for(&entry.route);
+                    let pos = self.position;
+                    self.positions.retain(|&(id, at)| at != pos || id == entry.entry_id);
+                    self.remember(entry.entry_id);
+                    self.backend.replace(&url, &self.state_of(entry.entry_id, &entry.views));
+                    if !(switching && self.restore_window(&entry)) {
+                        if let Some(anchor) = decode_anchor_from_href(&url) {
+                            let _ = self.backend.scroll_to_anchor(&anchor);
+                        } else {
+                            self.backend.scroll_to_top();
+                        }
+                    }
+                    self.views = Some(entry.views);
                     self.sync_effective_head(router.modals(), router.current_route());
                     return transition;
                 };

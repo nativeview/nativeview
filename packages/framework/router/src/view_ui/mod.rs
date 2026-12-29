@@ -19,6 +19,7 @@ mod hero;
 mod hero_transition;
 mod mount;
 mod nav;
+mod prefetch;
 mod retention;
 mod split;
 
@@ -37,9 +38,10 @@ pub use hero::{try_use_hero_registry, use_hero_registry, HeroRegistry};
 pub use hero_transition::Hero;
 pub use nav::{
     try_use_router, try_use_tab_navigator, use_active_modal, use_active_tab, use_can_pop_sync,
-    use_forbidden_route, use_guard, use_leave_guard, use_leave_guard_while, use_params, use_route,
-    use_router, use_tab_navigator, use_search_param, SearchParam, use_url_state, LeaveAttempt,
-    Navigator, OpenLinkError, RoutePart, TabNavigator, UrlState,
+    use_forbidden_route, use_guard, use_leave_guard, use_leave_guard_while, use_params,
+    use_query_state, use_route, use_router, use_search_param, use_tab_navigator, use_url_param,
+    use_url_state, LeaveAttempt, Navigator, OpenLinkError, QueryState, RoutePart, SearchParam,
+    TabNavigator, UrlParam, UrlState,
 };
 pub use retention::NestedOutlet;
 pub use retention::{RetentionPolicy, DEFAULT_KEEP_STACK_MAX_ALIVE};
@@ -81,9 +83,12 @@ pub mod prelude {
         lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
         try_use_back_gesture_state, try_use_hero_registry, try_use_router, try_use_tab_navigator,
         use_active_modal, use_active_tab, use_back_gesture_state, use_can_pop_sync,
-        use_forbidden_route, use_hero_registry, use_guard, use_leave_guard, use_leave_guard_while, use_params, use_route, use_router, use_tab_navigator, use_search_param, SearchParam, use_url_state,
-        BackGestureState, Hero, HeroRegistry, LeaveAttempt, Link, ModalHost, NavDriver, Navigator, NestedOutlet, OpenLinkError, Outlet,
-        RouteRenderer, RouterProvider, TabNavigator, Tabs, UrlState, WebHistoryNavDriver,
+        use_forbidden_route, use_hero_registry, use_guard, use_leave_guard, use_leave_guard_while,
+        use_params, use_query_state, use_route, use_router, use_search_param, use_tab_navigator,
+        use_url_param, use_url_state, BackGestureState, Hero, HeroRegistry, LeaveAttempt, Link,
+        ModalHost, NavDriver, Navigator, NestedOutlet, OpenLinkError, Outlet, QueryState,
+        RouteRenderer, RouterProvider, SearchParam, TabNavigator, Tabs, UrlParam, UrlState,
+        WebHistoryNavDriver,
     };
     pub use crate::define_split_route;
     pub use crate::hero::{FlipTransform, FlipFlight4D, HeroRect, HeroStore, HeroTag, SpringSpec};
@@ -104,7 +109,9 @@ pub mod prelude {
     pub use crate::define_routes;
     pub use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
     pub use crate::query::QueryParams;
-    pub use crate::route::{Routable, RouteMeta};
+    pub use crate::route::{
+        HydrationMode, PrefetchStrategy, RenderMode, Routable, RouteMeta, RoutePresentation,
+    };
     pub use crate::segment::Segment;
     pub use crate::stack::{HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouterState};
     pub use crate::tabs::{TabRouterState, TabSpec};

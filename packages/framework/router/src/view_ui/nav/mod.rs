@@ -31,7 +31,10 @@ pub use ops::{
     try_use_router, use_active_modal, use_can_pop_sync, use_forbidden_route, use_guard, use_router,
 };
 pub(crate) use scope::{try_use_route_scope, Destination, RouteOps, RouteScope};
-pub use scope::{use_params, use_route, use_search_param, SearchParam, use_url_state, RoutePart, UrlState};
+pub use scope::{
+    use_params, use_query_state, use_route, use_search_param, use_url_param, use_url_state,
+    QueryState, RoutePart, SearchParam, UrlParam, UrlState,
+};
 pub(crate) use scroll::ScrollHistory;
 pub use tabs::{try_use_tab_navigator, use_active_tab, use_tab_navigator, TabNavigator};
 
@@ -43,12 +46,13 @@ struct Turn<R> {
 }
 
 /// State of one router beside its history.
-struct Shared<R> {
+struct Shared<R: Routable> {
     leave: LeaveGuards,
     scroll: ScrollHistory,
     turn: RefCell<Option<Turn<R>>>,
     links: Option<DeepLinkConfig>,
     tab_index: Option<Signal<u32>>,
+    prefetch: RefCell<Option<super::prefetch::RouterPrefetch<R>>>,
 }
 
 /// Copyable reactive navigation controller provided by [`super::RouterProvider`] and
@@ -120,6 +124,7 @@ impl<R: Routable> Navigator<R> {
             turn: RefCell::new(None),
             links,
             tab_index,
+            prefetch: RefCell::new(None),
         });
         // The operations of the navigator need the navigator: tie the knot with its handles.
         let ops: LocalSignal<Rc<dyn RouteOps<R>>> = LocalSignal::new_in_scope(scope, Rc::new(NoOps));
@@ -585,6 +590,20 @@ impl<R: Routable> Navigator<R> {
             .with_untracked(Rc::clone)
             .borrow_mut()
             .navigate_external(href)
+    }
+
+    pub(crate) fn set_prefetch(&self, prefetch: super::prefetch::RouterPrefetch<R>) {
+        *self.shared().prefetch.borrow_mut() = Some(prefetch);
+    }
+
+    /// Triggers split-chunk and router-level `on_prefetch` warming for `route` (deduplicated per
+    /// route within the current navigation revision).
+    pub fn prefetch(&self, route: &R) {
+        if let Some(rp) = self.shared().prefetch.borrow().clone() {
+            rp.prefetch(route);
+        } else if let Some(chunk_id) = route.split_chunk_id() {
+            nativeview_view::prefetch_split_chunk(chunk_id);
+        }
     }
 
     /// Follows the browser to where it went by itself (`popstate`).
