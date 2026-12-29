@@ -18,24 +18,24 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::item::{ItemKind, JsName, LinkItem};
 use crate::minify::{IdentKind, for_each_ident_kind};
 
-pub(in crate::link) use syntax::next_non_ws;
+pub(in crate::link) use syntax::{find_matching_delim, next_non_ws, prev_non_ws};
 use syntax::{
     analyze_param_uses, find_matching_paren, is_atomic_pure, is_decl_or_new, is_simple_call_expr,
     is_unsafe_expr, is_void_stmt_pos, needs_outer_parens, split_args, substitute_params,
 };
 
-const MAX_ROUNDS: usize = 3;
+const MAX_ROUNDS: usize = 5;
 const MAX_TINY_RET_BYTES: usize = 64;
 const MAX_TAIL_CALL_BYTES: usize = 96;
-const MAX_SINGLE_USE_BYTES: usize = 120;
+const MAX_SINGLE_USE_BYTES: usize = 256;
 
 enum InlineKind {
     /// `function F(p...){return <expr>}`
     RetExpr { params: Vec<String>, expr: String, in_order_strict: bool },
     /// `function F(p...){<call>}` (no `return`; only inlined in void statement position)
     VoidCall { params: Vec<String>, expr: String, in_order_strict: bool },
-    /// `function F(){}` (zero-param empty no-op; only dropped in void statement position)
-    EmptyNoop,
+    /// `function F(p...){}` (empty no-op; dropped in void statement position when all args are pure)
+    EmptyNoop { arity: usize },
 }
 
 /// Inlines eligible tiny functions and tail-call wrappers across `table` / `reachable`, returning
@@ -67,8 +67,11 @@ pub(super) fn inline_tiny_functions(
                 continue;
             }
             let Some(kind) = classify_fn(item, uses) else { continue };
-            // Allow dropping void calls to fixed-name empty no-ops (e.g. `___rust_no_alloc_shim_is_unstable_v2`).
-            if is_inlinable_item(item, &properties) || matches!(kind, InlineKind::EmptyNoop) {
+            // Allow dropping void calls to fixed-name zero-arg empty no-ops (e.g.
+            // `___rust_no_alloc_shim_is_unstable_v2`), and all internal inlinable functions.
+            if is_inlinable_item(item, &properties)
+                || matches!(kind, InlineKind::EmptyNoop { arity: 0 })
+            {
                 candidates.insert(name.as_str().to_owned(), kind);
             }
         }
@@ -161,7 +164,7 @@ fn classify_fn(item: &LinkItem, uses: usize) -> Option<InlineKind> {
     }
 
     if body.is_empty() {
-        return params.is_empty().then_some(InlineKind::EmptyNoop);
+        return Some(InlineKind::EmptyNoop { arity: params.len() });
     }
 
     if let Some(expr_raw) = body.strip_prefix("return") {
@@ -193,7 +196,8 @@ fn classify_fn(item: &LinkItem, uses: usize) -> Option<InlineKind> {
 
     // Pure void tail-call wrapper: `function F(a){G(a,24,8)}`
     let expr = body.trim_end_matches(';').trim();
-    if expr.len() <= MAX_TAIL_CALL_BYTES
+    let max_void_len = if uses == 1 { MAX_SINGLE_USE_BYTES } else { MAX_TAIL_CALL_BYTES };
+    if expr.len() <= max_void_len
         && is_simple_call_expr(expr)
         && !is_unsafe_expr(expr, item.name.as_str())
     {
@@ -232,8 +236,11 @@ fn rewrite_calls(
         let args = split_args(args_str);
 
         match cand {
-            InlineKind::EmptyNoop => {
-                if args.is_empty() && is_void_stmt_pos(bytes, at, close + 1) {
+            InlineKind::EmptyNoop { arity } => {
+                if args.len() == *arity
+                    && is_void_stmt_pos(bytes, at, close + 1)
+                    && args.iter().all(|a| is_atomic_pure(a))
+                {
                     let end = if bytes.get(close + 1) == Some(&b';') { close + 2 } else { close + 1 };
                     edits.push((at, end, String::new()));
                     blocked_until = end;

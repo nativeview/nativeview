@@ -1,8 +1,11 @@
 // The `str` hybrid. A `&str` is a JavaScript string, and its byte view is
 // produced on demand by the three helpers below: the encoder and the decoder
-// are built once, because constructing one per call is the expensive part.
-globalThis.__rt._encoder = new TextEncoder();
-globalThis.__rt._decoder = new TextDecoder();
+// are built lazily on first use, avoiding eager native ICU setup at startup.
+(() => {
+  let enc, dec;
+  globalThis.__rt._getEncoder = () => enc || (enc = new TextEncoder());
+  globalThis.__rt._getDecoder = () => dec || (dec = new TextDecoder());
+})();
 
 // str_bytes(s): the UTF-8 bytes of a JavaScript string as `{ buf, off, len }`,
 // which is `str::as_bytes` and `str::as_ptr`.
@@ -19,7 +22,7 @@ globalThis.__rt._decoder = new TextDecoder();
 // entries, so a fifth distinct string evicts the first, and two records over
 // equal bytes are as good as one everywhere but pointer identity — which
 // CONTRACT.md documents as not guaranteed across independent calls.
-globalThis.__rt.utf8 = (s) => globalThis.__rt._encoder.encode(s);
+globalThis.__rt.utf8 = (s) => globalThis.__rt._getEncoder().encode(s);
 globalThis.__rt._strBytes = [];
 globalThis.__rt._strBytesNext = 0;
 globalThis.__rt.str_bytes = (s) => {
@@ -46,7 +49,7 @@ globalThis.__rt.str_bytes = (s) => {
 globalThis.__rt.str_len = (s) => {
   if (s !== null && typeof s === "object" && typeof s.len === "number") return s.len;
   for (let i = 0; i < s.length; i++) {
-    if (s.charCodeAt(i) > 0x7f) return globalThis.__rt._encoder.encode(s).length;
+    if (s.charCodeAt(i) > 0x7f) return globalThis.__rt._getEncoder().encode(s).length;
   }
   return s.length;
 };
@@ -94,7 +97,7 @@ globalThis.__rt.bytes_str = (buf, off, len) => {
   const bytes = buf instanceof Uint8Array
     ? buf.subarray(off, off + len)
     : Uint8Array.from(Array.prototype.slice.call(buf, off, off + len));
-  return globalThis.__rt._decoder.decode(bytes);
+  return globalThis.__rt._getDecoder().decode(bytes);
 };
 
 globalThis.__rt.as_str = (v) => {
@@ -140,7 +143,7 @@ globalThis.__rt.str_into_raw = (s, capHint) => {
     for (let i = 0; i < len; i++) arr[i] = str.charCodeAt(i);
     return [{ buf: arr, off: 0 }, len, cap];
   }
-  const encoded = globalThis.__rt._encoder.encode(str);
+  const encoded = globalThis.__rt._getEncoder().encode(str);
   const len = encoded.length;
   const cap = len > capReq ? len : capReq;
   const arr = new Array(cap);

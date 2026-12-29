@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 8G — `rustc-codegen-js` Raw Bundle Size (`-6.7%` Core / `-8.7%` No-Core) & `--jitless` Startup Cuts (Up to `-28.3%`)
+
+- **Unified AST/CFG peephole simplifier, mask elision & compact literals (`packages/tools/rustc-codegen-js/backend/src/{jsast,base,body,lower,rvalue,value}`)**: added `jsast/simplify/{mod,stmt,expr,pred,tests}.rs` wired into both Object-model and hybrid lowerers (redundant 32-bit/BigInt mask elision with `inner_bits <= 128`, `NaN`-safe condition folding, `LoopForever -> while` preserving `switch`-`continue` and lexical scopes, `uncaptured_locals`-guarded dead-write pruning & `ret` folding), atomic `p.buf[p.off]` `Purity::Const` forwarding, peeled `from_scalar`/`to_scalar` 64-bit enum casts, `int_cast_is_noop`, `Array(N)` + immutable-primitive `Array(N).fill(...)`, and compact scientific/hex literal printing.
+- **Hardened link-time inlining, lazy-init, minifier aliasing & runtime `--jitless` deferrals (`backend/src/{link,minify}`, `runtime/`, `scripts/`)**: extended `link/inline` with assignment-`=`/object-literal/`PREC_UNARY` postfix hazard and call-by-value `prefix_is_pure_before` soundness guards, extended `link/lazy` with method-purity and exact-closing non-nullish checks, added byte-ROI bare builtin / ESM `$` aliasing gated past `prelude_insert_offset`, deferred top-level `DataView`/`TextEncoder`/`TextDecoder`/`heap.fill` init in `runtime/{core,text,wbg}.js`, and fixed compact ESM import matching in `scripts/run-chunks.sh`.
+- **Measured results & verification**: cut 7 real `core`+`alloc` bundles by **-153,367 B (-6.7% raw, -3.0% Brotli)**, 19 minified `no-core` fixtures by **-3,060 B (-8.7% raw, -6.2% Brotli)**, and fresh-process `node --jitless` startup+eval by up to **-28.3%** (`36_btree`, `23_format`, `shim.js` `-26.3%`); `158/158` nextest, `20/20` `emit-test.sh`, `19/19` `module-test.sh`, `73/73` `test.sh`, source maps, and `--jitless` split chunks green (0 clippy warnings, 2-pass `# READY`).
+
+---
+
 ## Collections: The Table and the List
 
 - **`nativeview-ui`** (feature `collections`, in `all-widgets`): `CollectionView` shows a `UseTable` as a table or a list. The layout follows the width unless the view names one, so a phone gets the list, and both exist on every platform.
@@ -20,7 +28,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Web: Prevented Keys Stay Prevented, and Borders Without a Color Stay Invisible
 
-- **`nativeview-backend-web`, `nativeview-backend-web-runtime`**: `EventCx::prevent_default()` on a key, a paste or the wheel also holds when the listener changes what is on screen. A commit that moves the focus sends more events in the same turn, and their answer replaced the one the browser was waiting for, so a letter that opened an editor was typed into it a second time. Hosts now report one `AppAnswer` per batch (`WebBackend::report_answer`, which replaces `report_key_outcome` and `report_default_prevented`), and only the first batch answers.
+- **`nativeview-backend-web`, `nativeview-backend-web-runtime`**: `EventCx::prevent_default()` on a key, a paste or the wheel also holds when the listener changes what is on screen. A commit that moves the focus sends more events in the same turn, and their answer replaced the one the browser was waiting for, so a letter that opened an editor was typed into it a second time. Hosts now report one `AppAnswer` per batch (`WebBackend::report_answer`, which replaces `report_key_outcome` and `report_default_prevented`), and only the first batch answers. `WebSessionApp::take_answer` replaces `take_key_outcome` and `take_default_prevented` and has no default, because the wrapper of the example apps in `hosts/web-shell` had forgotten the second one. The same gap is closed in the native wrappers of the example app, the docs site, the studio and hot reload, and [INV:close-request-single-path] checks it.
 - **`nativeview-docs-site`**: a listener can prevent a paste and the wheel, not only a key.
 - **`nativeview-backend-web`**: a border without a color is invisible, as on native hosts. CSS gave it the color of the text for `border_end_width` and the other sides, and for a width that only a state rule sets. That state rule now also finds the border color of the node.
 

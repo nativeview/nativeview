@@ -18,16 +18,11 @@ function x14_pointers$nth$h4(base, index) {
   return base.buf[base.off + index];
 }
 function x14_pointers$sum$h5(start, end) {
-  let at, total, _11;
-  at = start;
-  total = 0;
-  for (;;) {
-    if (end.off - at.off > 0) {
-      total = total + at.buf[at.off] | 0;
-      _11 = at;
-      at = { buf: _11.buf, off: _11.off + 1 };
-    } else {
-      return total;
-    }
+  let at = start, total = 0, _11;
+  while (end.off - at.off > 0) {
+    total = total + at.buf[at.off] | 0;
+    _11 = at;
+    at = { buf: _11.buf, off: _11.off + 1 };
   }
+  return total;
 }

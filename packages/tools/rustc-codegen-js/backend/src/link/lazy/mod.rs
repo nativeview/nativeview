@@ -13,15 +13,19 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::item::{ItemKind, JsName, LinkItem};
 use crate::minify::{IdentKind, for_each_ident_kind};
 
-use super::inline::next_non_ws;
+use super::inline::{find_matching_delim, next_non_ws, prev_non_ws};
 
 #[cfg(test)]
 mod tests;
 
 /// Minimum RHS compact length to defer a pure array/object literal constant/static.
 const MIN_LITERAL_DEFER_BYTES: usize = 256;
-/// Maximum reference sites before inline call `()` overhead outweighs deferring a literal table.
+/// Maximum reference sites before inline call `()` overhead outweighs deferring a large literal table.
 const MAX_LITERAL_DEFER_REFS: usize = 32;
+/// Medium lookup table threshold (e.g. `flt2dec::POW5TO256`, Unicode offset tables) deferred when
+/// referenced at most `MAX_MEDIUM_TABLE_REFS` times.
+const MIN_MEDIUM_TABLE_BYTES: usize = 128;
+const MAX_MEDIUM_TABLE_REFS: usize = 8;
 
 /// Converts eligible heavy internal `const`/`static` bindings in `table` into lazy memoized
 /// getters and rewrites every reference site `name` -> `name()`.
@@ -243,15 +247,43 @@ fn extract_binding_rhs(item: &LinkItem) -> Option<&str> {
 }
 
 fn is_guaranteed_non_nullish(rhs: &str) -> bool {
-    rhs.starts_with('[')
-        || rhs.starts_with('{')
-        || rhs.starts_with("Array(")
-        || rhs.starts_with("new Uint8Array(")
-        || rhs.starts_with("__rt.utf8(")
-        || rhs.starts_with("__rt.b64a(")
-        || rhs.starts_with("__rt.b64(")
-        || rhs.starts_with("__rt.slice(")
-        || rhs.starts_with("__rt.lin_static(")
+    let last = match rhs.len().checked_sub(1) {
+        Some(l) => l,
+        None => return false,
+    };
+    if rhs.starts_with('[') {
+        return find_matching_delim(rhs, 0, b'[', b']') == Some(last);
+    }
+    if rhs.starts_with('{') {
+        return find_matching_delim(rhs, 0, b'{', b'}') == Some(last);
+    }
+    for prefix in ["Array(", "new Array("] {
+        if rhs.starts_with(prefix) {
+            let open = prefix.len() - 1;
+            let Some(close) = find_matching_delim(rhs, open, b'(', b')') else {
+                return false;
+            };
+            if close == last {
+                return true;
+            }
+            let rest = &rhs[close + 1..];
+            return rest.starts_with(".fill(")
+                && find_matching_delim(rest, 5, b'(', b')') == Some(rest.len() - 1);
+        }
+    }
+    for prefix in [
+        "new Uint8Array(",
+        "__rt.utf8(",
+        "__rt.b64a(",
+        "__rt.b64(",
+        "__rt.slice(",
+        "__rt.lin_static(",
+    ] {
+        if rhs.starts_with(prefix) {
+            return find_matching_delim(rhs, prefix.len() - 1, b'(', b')') == Some(last);
+        }
+    }
+    false
 }
 
 fn is_pure_non_nullish_wrapper(rhs: &str) -> bool {
@@ -266,6 +298,9 @@ fn has_large_typed_array_alloc(rhs: &str) -> bool {
         if digits_len > 0
             && after[..digits_len].parse::<usize>().is_ok_and(|n| n >= MIN_LITERAL_DEFER_BYTES)
         {
+            return true;
+        }
+        if after.starts_with('[') && rhs.len() >= MIN_MEDIUM_TABLE_BYTES {
             return true;
         }
         rest = after;
@@ -283,10 +318,9 @@ fn is_heavy_pure_initializer(rhs: &str, uses: usize) -> bool {
         || rhs.contains("__rt.b64(")
         || rhs.contains(".fill(")
         || has_large_typed_array_alloc(rhs);
-    let is_large_literal =
-        (rhs.starts_with('[') || rhs.starts_with('{'))
-            && rhs.len() >= MIN_LITERAL_DEFER_BYTES
-            && uses <= MAX_LITERAL_DEFER_REFS;
+    let is_large_literal = (rhs.starts_with('[') || rhs.starts_with('{'))
+        && ((rhs.len() >= MIN_LITERAL_DEFER_BYTES && uses <= MAX_LITERAL_DEFER_REFS)
+            || (rhs.len() >= MIN_MEDIUM_TABLE_BYTES && uses <= MAX_MEDIUM_TABLE_REFS));
     if !has_heavy_decode && !is_large_literal {
         return false;
     }
@@ -317,16 +351,32 @@ fn has_impure_call_or_assign(rhs: &str) -> bool {
                 }
             }
             b'\'' | b'`' | b'=' => return true,
+            b'(' if matches!(prev_non_ws(bytes, i), Some(b')' | b']')) => return true,
             _ => i += 1,
         }
     }
 
+    let is_part = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
     let mut impure = false;
     for_each_ident_kind(rhs, |at, ident, kind| {
-        if impure || kind != IdentKind::Code {
+        if impure {
             return;
         }
         let next = next_non_ws(bytes, at + ident.len());
+        if kind == IdentKind::Property {
+            if next == Some(b'(') {
+                let is_rt_allowed = matches!(
+                    ident,
+                    "utf8" | "b64" | "b64a" | "slice" | "bytes_str" | "lin_static" | "box"
+                ) && at >= 5
+                    && &rhs[at - 5..at] == "__rt."
+                    && (at == 5 || !is_part(bytes[at - 6]));
+                if ident != "fill" && !is_rt_allowed {
+                    impure = true;
+                }
+            }
+            return;
+        }
         if next == Some(b'(') && !matches!(ident, "Array" | "Uint8Array" | "BigInt") {
             impure = true;
             return;
@@ -334,11 +384,7 @@ fn has_impure_call_or_assign(rhs: &str) -> bool {
         if ident == "__rt" && bytes.get(at + 4) == Some(&b'.') {
             let prop_start = at + 5;
             let mut prop_end = prop_start;
-            while prop_end < bytes.len()
-                && (bytes[prop_end].is_ascii_alphanumeric()
-                    || bytes[prop_end] == b'_'
-                    || bytes[prop_end] == b'$')
-            {
+            while prop_end < bytes.len() && is_part(bytes[prop_end]) {
                 prop_end += 1;
             }
             let prop = &rhs[prop_start..prop_end];

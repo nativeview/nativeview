@@ -15,20 +15,16 @@ function _RNvCs_7___rustc26___rust_alloc_error_handler(layout$size, layout$align
 }
 function _RNvCs_7___rustc35___rust_no_alloc_shim_is_unstable_v2() {}
 function rust_entry() {
-  let layout, block, grown, zeroed;
-  layout = core$alloc$layout$impl_0_new$h1();
-  block = alloc$alloc$alloc$h2(__rt.shallow_copy(layout));
+  let layout = core$alloc$layout$impl_0_new$h1(), block = alloc$alloc$alloc$h2(__rt.shallow_copy(layout)), grown, zeroed;
   if (core$ptr$mut_ptr$impl_0_is_null$h3(block)) {
     alloc$alloc$handle_alloc_error$h4(__rt.shallow_copy(layout));
     throw new Error("rustc_codegen_js: diverging call returned");
-  } else {
-    core$ptr$mut_ptr$impl_0_write$h5(core$ptr$mut_ptr$impl_0_add$h6(block, 3, { filename: "examples/emit/17_alloc_shim.rs", line: 31, col: 15 }), 41, { filename: "examples/emit/17_alloc_shim.rs", line: 31, col: 22 });
-    grown = alloc$alloc$realloc$h7(block, __rt.shallow_copy(layout), 8);
-    x17_alloc_shim$prelude$print_i32$h8(core$convert$num$impl_99_from$h9(core$ptr$mut_ptr$impl_0_read$h10(core$ptr$mut_ptr$impl_0_add$h6(grown, 3, { filename: "examples/emit/17_alloc_shim.rs", line: 33, col: 35 }), { filename: "examples/emit/17_alloc_shim.rs", line: 33, col: 42 })) + 1 | 0);
-    alloc$alloc$dealloc$h11(grown, core$alloc$layout$impl_0_new$h12());
-    zeroed = alloc$alloc$alloc_zeroed$h13(__rt.shallow_copy(layout));
-    x17_alloc_shim$prelude$print_i32$h8(core$convert$num$impl_99_from$h9(core$ptr$mut_ptr$impl_0_read$h10(core$ptr$mut_ptr$impl_0_add$h6(zeroed, 3, { filename: "examples/emit/17_alloc_shim.rs", line: 37, col: 36 }), { filename: "examples/emit/17_alloc_shim.rs", line: 37, col: 43 })));
-    alloc$alloc$dealloc$h11(zeroed, __rt.shallow_copy(layout));
-    return;
   }
+  core$ptr$mut_ptr$impl_0_write$h5(core$ptr$mut_ptr$impl_0_add$h6(block, 3, { filename: "examples/emit/17_alloc_shim.rs", line: 31, col: 15 }), 41, { filename: "examples/emit/17_alloc_shim.rs", line: 31, col: 22 });
+  grown = alloc$alloc$realloc$h7(block, __rt.shallow_copy(layout), 8);
+  x17_alloc_shim$prelude$print_i32$h8(core$convert$num$impl_99_from$h9(core$ptr$mut_ptr$impl_0_read$h10(core$ptr$mut_ptr$impl_0_add$h6(grown, 3, { filename: "examples/emit/17_alloc_shim.rs", line: 33, col: 35 }), { filename: "examples/emit/17_alloc_shim.rs", line: 33, col: 42 })) + 1 | 0);
+  alloc$alloc$dealloc$h11(grown, core$alloc$layout$impl_0_new$h12());
+  zeroed = alloc$alloc$alloc_zeroed$h13(__rt.shallow_copy(layout));
+  x17_alloc_shim$prelude$print_i32$h8(core$convert$num$impl_99_from$h9(core$ptr$mut_ptr$impl_0_read$h10(core$ptr$mut_ptr$impl_0_add$h6(zeroed, 3, { filename: "examples/emit/17_alloc_shim.rs", line: 37, col: 36 }), { filename: "examples/emit/17_alloc_shim.rs", line: 37, col: 43 })));
+  alloc$alloc$dealloc$h11(zeroed, __rt.shallow_copy(layout));
 }

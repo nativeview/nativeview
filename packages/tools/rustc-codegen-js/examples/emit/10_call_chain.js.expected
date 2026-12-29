@@ -2,7 +2,7 @@ function rust_entry() {
   x10_call_chain$mini_core$print_i32$h1(x10_call_chain$pipeline$h2(3));
 }
 function x10_call_chain$double$h3(x) {
-  return Math.imul(x, 2) | 0;
+  return Math.imul(x, 2);
 }
 function x10_call_chain$inc$h4(x) {
   return x + 1 | 0;
@@ -11,5 +11,5 @@ function x10_call_chain$pipeline$h2(x) {
   return x10_call_chain$square$h5(x10_call_chain$inc$h4(x10_call_chain$double$h3(x10_call_chain$inc$h4(x))));
 }
 function x10_call_chain$square$h5(x) {
-  return Math.imul(x, x) | 0;
+  return Math.imul(x, x);
 }

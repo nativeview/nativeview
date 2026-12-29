@@ -1,6 +1,5 @@
 function rust_entry() {
-  let o;
-  o = { left: { a: 1, b: 2 }, right: { a: 3, b: 4 } };
+  let o = { left: { a: 1, b: 2 }, right: { a: 3, b: 4 } };
   x09_struct_fields$mini_core$print_i32$h1(x09_struct_fields$total$h2(o));
   x09_struct_fields$bump$h3(o, 10);
   x09_struct_fields$mini_core$print_i32$h1(x09_struct_fields$total$h2(o));

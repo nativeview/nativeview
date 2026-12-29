@@ -27,9 +27,10 @@
     SEQ_MODE: 37, NULLABLE: 38,
   };
 
-  // Externref heap slab.
+  // Externref heap slab (avoid eager 1024-iteration fill at startup; indices
+  // 0..JSIDX_OFFSET are never written and read as `undefined` either way).
   const FREE = Symbol("wbg_free");
-  const heap = new Array(JSIDX_OFFSET).fill(undefined);
+  const heap = new Array(JSIDX_OFFSET);
   heap.push(undefined, null, true, false);
   const freeList = [];
 
@@ -58,8 +59,10 @@
   };
   const isLikeNone = (x) => x === undefined || x === null;
 
-  const decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: false });
-  const encoder = new TextEncoder();
+  let decoder;
+  const getDecoder = () =>
+    decoder || (decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: false }));
+  const getEncoder = () => globalThis.__rt._getEncoder();
 
   const wbgRt = () => globalThis.__wbg_rt || {};
 
@@ -91,7 +94,7 @@
     return globalThis.__rt.U8.subarray(p, p + n);
   };
 
-  const readString = (ptr, len) => decoder.decode(readBytes(ptr, len));
+  const readString = (ptr, len) => getDecoder().decode(readBytes(ptr, len));
 
   const writeBytes = (bytes) => {
     const n = bytes.length >>> 0;
@@ -101,7 +104,7 @@
     return [ptr, n];
   };
 
-  const writeString = (str) => writeBytes(encoder.encode(String(str)));
+  const writeString = (str) => writeBytes(getEncoder().encode(String(str)));
 
   // -------------------------------------------------------------------------
   // Descriptor stream parser

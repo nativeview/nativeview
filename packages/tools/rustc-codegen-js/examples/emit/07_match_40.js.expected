@@ -6,130 +6,88 @@ function rust_entry() {
   x07_match_40$mini_core$print_i32$h1(x07_match_40$pick$h2(40));
 }
 function x07_match_40$pick$h2(n) {
-  let _0;
   switch (n) {
     case 0:
-      _0 = 1;
-      break;
+      return 1;
     case 1:
-      _0 = 8;
-      break;
+      return 8;
     case 2:
-      _0 = 15;
-      break;
+      return 15;
     case 3:
-      _0 = 22;
-      break;
+      return 22;
     case 4:
-      _0 = 29;
-      break;
+      return 29;
     case 5:
-      _0 = 36;
-      break;
+      return 36;
     case 6:
-      _0 = 43;
-      break;
+      return 43;
     case 7:
-      _0 = 50;
-      break;
+      return 50;
     case 8:
-      _0 = 57;
-      break;
+      return 57;
     case 9:
-      _0 = 64;
-      break;
+      return 64;
     case 10:
-      _0 = 71;
-      break;
+      return 71;
     case 11:
-      _0 = 78;
-      break;
+      return 78;
     case 12:
-      _0 = 85;
-      break;
+      return 85;
     case 13:
-      _0 = 92;
-      break;
+      return 92;
     case 14:
-      _0 = 99;
-      break;
+      return 99;
     case 15:
-      _0 = 106;
-      break;
+      return 106;
     case 16:
-      _0 = 113;
-      break;
+      return 113;
     case 17:
-      _0 = 120;
-      break;
+      return 120;
     case 18:
-      _0 = 127;
-      break;
+      return 127;
     case 19:
-      _0 = 134;
-      break;
+      return 134;
     case 20:
-      _0 = 141;
-      break;
+      return 141;
     case 21:
-      _0 = 148;
-      break;
+      return 148;
     case 22:
-      _0 = 155;
-      break;
+      return 155;
     case 23:
-      _0 = 162;
-      break;
+      return 162;
     case 24:
-      _0 = 169;
-      break;
+      return 169;
     case 25:
-      _0 = 176;
-      break;
+      return 176;
     case 26:
-      _0 = 183;
-      break;
+      return 183;
     case 27:
-      _0 = 190;
-      break;
+      return 190;
     case 28:
-      _0 = 197;
-      break;
+      return 197;
     case 29:
-      _0 = 204;
-      break;
+      return 204;
     case 30:
-      _0 = 211;
-      break;
+      return 211;
     case 31:
-      _0 = 218;
-      break;
+      return 218;
     case 32:
-      _0 = 225;
-      break;
+      return 225;
     case 33:
-      _0 = 232;
-      break;
+      return 232;
     case 34:
-      _0 = 239;
-      break;
+      return 239;
     case 35:
-      _0 = 246;
-      break;
+      return 246;
     case 36:
-      _0 = 253;
-      break;
+      return 253;
     case 37:
-      _0 = 260;
-      break;
+      return 260;
     case 38:
-      _0 = 267;
-      break;
+      return 267;
     case 39:
-      _0 = 274;
-      break;
+      return 274;
     default:
-      _0 = -1;
+      return -1;
   }
-  return _0;
 }

@@ -111,6 +111,7 @@ const GLOBALS: &[&str] = &[
     "Object",
     "String",
     "Symbol",
+    "Uint8Array",
     "arguments",
     "console",
     "eval",

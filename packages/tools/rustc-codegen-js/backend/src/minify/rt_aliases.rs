@@ -158,32 +158,51 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "map_keys",
 ];
 
-/// Static JS builtin methods that never depend on `this` and are frequently emitted in arithmetic
-/// and BigInt masking (`BigInt.asUintN(64, x)`, `Math.imul(a, b)`, `Math.fround(x)`).
+/// Static JS builtin methods that never depend on `this` and are frequently emitted in arithmetic,
+/// BigInt masking, and runtime glue.
 const IMMUTABLE_BUILTIN_METHODS: &[(&str, &str)] = &[
     ("BigInt", "asUintN"),
     ("BigInt", "asIntN"),
     ("Math", "imul"),
     ("Math", "fround"),
+    ("Math", "clz32"),
+    ("Math", "trunc"),
+    ("Number", "isInteger"),
+    ("Object", "assign"),
+    ("Object", "keys"),
+    ("Array", "isArray"),
+    ("ArrayBuffer", "isView"),
 ];
+
+/// Bare JS builtin constructors/converters that are frequently called without a member suffix.
+const IMMUTABLE_BARE_BUILTINS: &[&str] = &["BigInt", "Number", "Uint8Array", "Array"];
 
 #[derive(Clone, Copy)]
 struct RtSite<'a> {
     rt_start: usize,
     prop_end: usize,
-    /// `"__rt"` for runtime shim accesses, or `"BigInt"` / `"Math"` for static builtin methods.
+    /// `"__rt"` for runtime shim accesses, or a JS builtin root (`"BigInt"`, `"Math"`, etc.).
     root: &'a str,
+    /// Empty for bare builtin calls (`BigInt(x)`, `new Uint8Array(n)`), otherwise member name.
     prop: &'a str,
 }
 
 /// Rewrites hot `__rt.*` member accesses in `body` to 2-char `$`-prefixed top-level aliases and
 /// prepends the compact alias prelude right after leading comments / `import` lines.
-///
-/// `excluded` must contain every existing `$`-prefixed identifier and fixed item name that the
-/// allocator must avoid; newly allocated alias names are inserted into `excluded` so callers
-/// handling multiple units (chunks) never collide.
+#[cfg(test)]
 pub(crate) fn shorten_rt_helpers(body: &str, excluded: &mut BTreeSet<String>) -> String {
-    let sites = collect_rt_sites(body);
+    shorten_rt_helpers_with(body, excluded, false)
+}
+
+/// Like [`shorten_rt_helpers`], additionally allowing the single hottest module-scoped alias to
+/// take the 1-char identifier `$` when `allow_bare_dollar` is `true` (ES module output).
+pub(crate) fn shorten_rt_helpers_with(
+    body: &str,
+    excluded: &mut BTreeSet<String>,
+    allow_bare_dollar: bool,
+) -> String {
+    let insert_at = prelude_insert_offset(body);
+    let sites = collect_rt_sites(body, insert_at);
     if sites.is_empty() {
         return body.to_owned();
     }
@@ -193,8 +212,9 @@ pub(crate) fn shorten_rt_helpers(body: &str, excluded: &mut BTreeSet<String>) ->
         *counts.entry((site.root, site.prop)).or_default() += 1;
     }
 
-    // Decide which immutable helpers, static builtins, and live views (`DV`, `U8`) occur
-    // frequently enough to pay for their prelude binding.
+    // Decide which immutable helpers, static builtins, bare builtins, and live views (`DV`, `U8`)
+    // occur frequently enough to strictly save raw bytes (plus `DV`/`U8` lexical bindings to skip
+    // repeated property reads under `--jitless`).
     let dv_count = counts.get(&("__rt", "DV")).copied().unwrap_or(0);
     let u8_count = counts.get(&("__rt", "U8")).copied().unwrap_or(0);
     let use_dv = dv_count >= 2;
@@ -208,17 +228,30 @@ pub(crate) fn shorten_rt_helpers(body: &str, excluded: &mut BTreeSet<String>) ->
         hot.push((("__rt", "U8"), u8_count));
     }
     for &helper in IMMUTABLE_RT_HELPERS {
-        if let Some(&c) = counts.get(&("__rt", helper))
-            && c >= 2
-        {
-            hot.push((("__rt", helper), c));
+        if let Some(&c) = counts.get(&("__rt", helper)) {
+            // `$r.<helper>` (3 + L) -> `$x` (2): saves `(1 + L)`/site vs `,$x=$r.<helper>` (7 + L).
+            let l = helper.len();
+            if c >= 2 && c * (1 + l) > 7 + l {
+                hot.push((("__rt", helper), c));
+            }
         }
     }
     for &(root, method) in IMMUTABLE_BUILTIN_METHODS {
-        if let Some(&c) = counts.get(&(root, method))
-            && c >= 3
-        {
-            hot.push(((root, method), c));
+        if let Some(&c) = counts.get(&(root, method)) {
+            // `root.method` (L) -> `$x` (2): saves `L - 2`/site vs `,$x=root.method` (4 + L).
+            let l = root.len() + 1 + method.len();
+            if c >= 2 && c * (l - 2) > 4 + l {
+                hot.push(((root, method), c));
+            }
+        }
+    }
+    for &builtin in IMMUTABLE_BARE_BUILTINS {
+        if let Some(&c) = counts.get(&(builtin, "")) {
+            // `builtin` (L) -> `$x` (2): saves `L - 2`/site vs `,$x=builtin` (4 + L).
+            let l = builtin.len();
+            if c >= 2 && l > 2 && c * (l - 2) > 4 + l {
+                hot.push(((builtin, ""), c));
+            }
         }
     }
 
@@ -228,7 +261,7 @@ pub(crate) fn shorten_rt_helpers(body: &str, excluded: &mut BTreeSet<String>) ->
         .filter(|s| s.root == "__rt" && !aliased_set.contains(&(s.root, s.prop)))
         .count();
     let has_rt_hot = hot.iter().any(|((root, _), _)| *root == "__rt");
-    let use_rt_alias = has_rt_hot || remaining_rt_count >= 3;
+    let use_rt_alias = has_rt_hot || remaining_rt_count >= 5;
     if !use_rt_alias && hot.is_empty() {
         return body.to_owned();
     }
@@ -245,8 +278,13 @@ pub(crate) fn shorten_rt_helpers(body: &str, excluded: &mut BTreeSet<String>) ->
 
     let mut names = Names::items(excluded);
     let mut alias_of: BTreeMap<(&str, &str), String> = BTreeMap::new();
-    for (key, _) in ranked {
-        alias_of.insert(key, names.take());
+    for (idx, (key, _)) in ranked.into_iter().enumerate() {
+        let alias = if idx == 0 && allow_bare_dollar && !excluded.contains("$") {
+            "$".to_owned()
+        } else {
+            names.take()
+        };
+        alias_of.insert(key, alias);
     }
     for alias in alias_of.values() {
         excluded.insert(alias.clone());
@@ -271,12 +309,14 @@ pub(crate) fn shorten_rt_helpers(body: &str, excluded: &mut BTreeSet<String>) ->
         const_decls.push(format!("{ra}=__rt"));
     }
     for (&(root, prop), alias) in &alias_of {
-        if prop.is_empty() || (root == "__rt" && (prop == "DV" || prop == "U8")) {
+        if root == "__rt" && (prop.is_empty() || prop == "DV" || prop == "U8") {
             continue;
         }
         if root == "__rt" {
             let ra = rt_alias.unwrap_or("__rt");
             const_decls.push(format!("{alias}={ra}.{prop}"));
+        } else if prop.is_empty() {
+            const_decls.push(format!("{alias}={root}"));
         } else {
             const_decls.push(format!("{alias}={root}.{prop}"));
         }
@@ -303,7 +343,6 @@ pub(crate) fn shorten_rt_helpers(body: &str, excluded: &mut BTreeSet<String>) ->
     }
     prelude.push('\n');
 
-    let insert_at = prelude_insert_offset(body);
     let mut out = String::with_capacity(body.len() + prelude.len());
     let mut cursor = 0usize;
     let mut inserted = false;
@@ -339,39 +378,55 @@ pub(crate) fn shorten_rt_helpers(body: &str, excluded: &mut BTreeSet<String>) ->
     out
 }
 
-/// Scans `body` for every `__rt.<prop>` member read/call in code position (never inside strings,
-/// comments, or after another `.`).
-fn collect_rt_sites(body: &str) -> Vec<RtSite<'_>> {
+/// Scans `body` for every `__rt.<prop>` member read/call, static builtin method call, and bare
+/// builtin constructor/converter call in code position (never inside strings, comments, or after
+/// another `.`).
+fn collect_rt_sites(body: &str, min_offset: usize) -> Vec<RtSite<'_>> {
     let bytes = body.as_bytes();
     let is_start = |c: u8| c.is_ascii_alphabetic() || c == b'_' || c == b'$';
     let is_part = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
     let mut sites = Vec::new();
     for_each_ident_kind(body, |at, ident, kind| {
-        if kind != IdentKind::Code || !matches!(ident, "__rt" | "BigInt" | "Math") {
+        if at < min_offset || kind != IdentKind::Code {
+            return;
+        }
+        let is_method_root = matches!(
+            ident,
+            "__rt" | "BigInt" | "Math" | "Number" | "Object" | "Array" | "ArrayBuffer"
+        );
+        let is_bare = IMMUTABLE_BARE_BUILTINS.contains(&ident);
+        if !is_method_root && !is_bare {
             return;
         }
         let dot = at + ident.len();
-        if bytes.get(dot) != Some(&b'.') {
-            return;
+        if bytes.get(dot) == Some(&b'.') {
+            if !is_method_root {
+                return;
+            }
+            let prop_start = dot + 1;
+            if !bytes.get(prop_start).copied().is_some_and(is_start) {
+                return;
+            }
+            let mut prop_end = prop_start + 1;
+            while prop_end < bytes.len() && is_part(bytes[prop_end]) {
+                prop_end += 1;
+            }
+            let prop = &body[prop_start..prop_end];
+            if ident != "__rt" && !IMMUTABLE_BUILTIN_METHODS.contains(&(ident, prop)) {
+                return;
+            }
+            if (ident != "__rt"
+                || prop == "DV"
+                || prop == "U8"
+                || IMMUTABLE_RT_HELPERS.contains(&prop))
+                && is_direct_assign(bytes, prop_end)
+            {
+                return;
+            }
+            sites.push(RtSite { rt_start: at, prop_end, root: ident, prop });
+        } else if is_bare && !is_direct_assign(bytes, dot) {
+            sites.push(RtSite { rt_start: at, prop_end: dot, root: ident, prop: "" });
         }
-        let prop_start = dot + 1;
-        if !bytes.get(prop_start).copied().is_some_and(is_start) {
-            return;
-        }
-        let mut prop_end = prop_start + 1;
-        while prop_end < bytes.len() && is_part(bytes[prop_end]) {
-            prop_end += 1;
-        }
-        let prop = &body[prop_start..prop_end];
-        if ident != "__rt" && !IMMUTABLE_BUILTIN_METHODS.contains(&(ident, prop)) {
-            return;
-        }
-        if (ident != "__rt" || prop == "DV" || prop == "U8" || IMMUTABLE_RT_HELPERS.contains(&prop))
-            && is_direct_assign(bytes, prop_end)
-        {
-            return;
-        }
-        sites.push(RtSite { rt_start: at, prop_end, root: ident, prop });
     });
     sites
 }
@@ -439,5 +494,41 @@ mod tests {
         assert!(out.contains("=Math.imul"), "{out}");
         assert_eq!(out.matches("BigInt.asUintN").count(), 1, "{out}");
         assert_eq!(out.matches("Math.imul").count(), 1, "{out}");
+    }
+
+    #[test]
+    fn skips_unprofitable_short_rt_helpers_and_supports_esm_bare_dollar_and_bare_builtins() {
+        // Two uses of `__rt.u` (len 1): aliasing `,$b=$a.u` costs 8B and saves 2*3=6B -> skip!
+        let small = "function f(a){return __rt.u(a)+__rt.u(a+1)}\n";
+        let mut excl = BTreeSet::new();
+        assert_eq!(shorten_rt_helpers(small, &mut excl), small);
+
+        // Bare `BigInt(...)` repeated 5 times + ESM bare `$` for the #1 hottest helper.
+        let esm = concat!(
+            "import{__rt}from\"./shim.js\";\n",
+            "function f(a,b){return BigInt(a)+BigInt(b)+BigInt(1)+BigInt(2)+BigInt(3)",
+            "+BigInt.asUintN(64,BigInt.asUintN(64,BigInt.asUintN(64,BigInt.asUintN(64,a))))}\n",
+        );
+        let mut excl2 = BTreeSet::new();
+        let out = shorten_rt_helpers_with(esm, &mut excl2, true);
+        assert!(out.contains("const $=BigInt,"), "hottest alias should use bare `$`:\n{out}");
+        assert!(out.contains("=BigInt.asUintN;"), "{out}");
+        assert!(excl2.contains("$"));
+
+        // P1 #4: Imports above `prelude_insert_offset` MUST NEVER be rewritten or counted.
+        let with_imports = concat!(
+            "// rustc_codegen_js — program\n",
+            "import{__rt}from\"./shim.js\";\n",
+            "import{BigInt as HostBigInt}from\"./host.js\";\n",
+            "function f(a){return BigInt(a)+BigInt(1)+BigInt(2)+BigInt(3)+BigInt(4)}\n",
+        );
+        let mut excl3 = BTreeSet::new();
+        let out3 = shorten_rt_helpers_with(with_imports, &mut excl3, true);
+        assert!(
+            out3.starts_with(
+                "// rustc_codegen_js — program\nimport{__rt}from\"./shim.js\";\nimport{BigInt as HostBigInt}from\"./host.js\";\nconst $=BigInt;\n"
+            ),
+            "import header corrupted:\n{out3}"
+        );
     }
 }

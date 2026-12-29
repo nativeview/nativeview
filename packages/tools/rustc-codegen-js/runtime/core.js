@@ -184,14 +184,15 @@ globalThis.__rt.copysign = (x, y) => {
 };
 
 (() => {
-  const dv = new DataView(new ArrayBuffer(8));
+  let dv;
+  const getDv = () => dv || (dv = new DataView(new ArrayBuffer(8)));
   const rt = globalThis.__rt;
-  rt.f32_u32 = (x) => (dv.setFloat32(0, x, true), dv.getUint32(0, true));
-  rt.f32_i32 = (x) => (dv.setFloat32(0, x, true), dv.getInt32(0, true));
-  rt.u32_f32 = (x) => (dv.setUint32(0, x, true), dv.getFloat32(0, true));
-  rt.f64_u64 = (x) => (dv.setFloat64(0, x, true), dv.getBigUint64(0, true));
-  rt.f64_i64 = (x) => (dv.setFloat64(0, x, true), dv.getBigInt64(0, true));
-  rt.u64_f64 = (x) => (dv.setBigUint64(0, x === undefined ? 0n : x, true), dv.getFloat64(0, true));
+  rt.f32_u32 = (x) => { const d = getDv(); d.setFloat32(0, x, true); return d.getUint32(0, true); };
+  rt.f32_i32 = (x) => { const d = getDv(); d.setFloat32(0, x, true); return d.getInt32(0, true); };
+  rt.u32_f32 = (x) => { const d = getDv(); d.setUint32(0, x, true); return d.getFloat32(0, true); };
+  rt.f64_u64 = (x) => { const d = getDv(); d.setFloat64(0, x, true); return d.getBigUint64(0, true); };
+  rt.f64_i64 = (x) => { const d = getDv(); d.setFloat64(0, x, true); return d.getBigInt64(0, true); };
+  rt.u64_f64 = (x) => { const d = getDv(); d.setBigUint64(0, x === undefined ? 0n : x, true); return d.getFloat64(0, true); };
 })();
 
 globalThis.__rt.b64 = (s) => {

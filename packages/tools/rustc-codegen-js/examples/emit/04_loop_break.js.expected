@@ -2,19 +2,17 @@ function rust_entry() {
   x04_loop_break$mini_core$print_i32$h1(x04_loop_break$first_multiple$h2(7, 10));
 }
 function x04_loop_break$first_multiple$h2(of, above) {
-  let candidate, _7, _10;
-  candidate = above;
+  let candidate = above, _7;
   for (;;) {
     candidate = candidate + 1 | 0;
     _7 = candidate;
     if (of === 0) {
       x04_loop_break$mini_core$panic_const$panic_const_rem_by_zero$h3({ file: "examples/emit/04_loop_break.rs", line: 17, column: 12 });
     }
-    _10 = _7 === -2147483648;
-    if (of === -1 && _10) {
+    if (of === -1 && _7 === -2147483648) {
       x04_loop_break$mini_core$panic_const$panic_const_rem_overflow$h4({ file: "examples/emit/04_loop_break.rs", line: 17, column: 12 });
     }
-    if (!((_7 % of | 0) !== 0)) {
+    if ((_7 % of | 0) === 0) {
       return candidate;
     }
   }

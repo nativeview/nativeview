@@ -51,8 +51,9 @@ pub(super) fn print_units(sess: &Session, units: &[Unit<'_>]) -> Vec<String> {
                 }
             });
         }
+        let allow_bare_dollar = opts.modules == Modules::Esm;
         for (body, _) in &mut bodies {
-            *body = crate::minify::shorten_rt_helpers(body, &mut excluded);
+            *body = crate::minify::shorten_rt_helpers_with(body, &mut excluded, allow_bare_dollar);
         }
     }
 

@@ -1,10 +1,10 @@
 function rust_entry() {
   x01_arith$mini_core$print_i32$h1(x01_arith$mix$h2(7, 11));
-  x01_arith$mini_core$print_i32$h1(x01_arith$bytes$h3(200, 100) | 0);
+  x01_arith$mini_core$print_i32$h1(x01_arith$bytes$h3(200, 100));
 }
 function x01_arith$bytes$h3(x, y) {
-  return (x + y & 255) << (3 & 7) & 255;
+  return (x + y & 255) << 3 & 255;
 }
 function x01_arith$mix$h2(a, b) {
-  return ((Math.imul(a + b | 0, 3) | 0) << 2 | 0) ^ a | 0;
+  return Math.imul(a + b, 3) << 2 ^ a;
 }

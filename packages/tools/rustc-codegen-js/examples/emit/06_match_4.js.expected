@@ -5,23 +5,13 @@ function rust_entry() {
   x06_match_4$mini_core$print_i32$h1(x06_match_4$small$h2(9));
 }
 function x06_match_4$small$h2(n) {
-  let _0;
   switch (n) {
     case 0:
-      _0 = 100;
-      break;
+      return 100;
     case 1:
     case 2:
-      _0 = 200;
-      break;
+      return 200;
     default:
-      if (3 <= n) {
-        if (n <= 5) {
-          _0 = 300;
-          break;
-        }
-      }
-      _0 = 400;
+      return 3 <= n && n <= 5 ? 300 : 400;
   }
-  return _0;
 }

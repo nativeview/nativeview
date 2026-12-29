@@ -231,3 +231,115 @@ fn skips_mutually_cyclic_heavy_bindings() {
     assert_eq!(table[&JsName::new("CYC_A$h0".into())].kind, ItemKind::Static);
     assert_eq!(table[&JsName::new("CYC_B$h1".into())].kind, ItemKind::Static);
 }
+
+#[test]
+fn defers_new_array_uint8_literal_and_medium_low_use_tables() {
+    let med_arr = format!("[{}]", (0..64).map(|i| i.to_string()).collect::<Vec<_>>().join(","));
+    let mut table = BTreeMap::new();
+    for item in [
+        make_item(
+            "NEW_ARR$h0",
+            ItemKind::Static,
+            "let NEW_ARR$h0=new Array(256).fill(0);\n",
+            &[],
+            Linkage::internal(),
+        ),
+        make_item(
+            "U8_LIT$h1",
+            ItemKind::Const,
+            &format!("const U8_LIT$h1=new Uint8Array({med_arr});\n"),
+            &[],
+            Linkage::internal(),
+        ),
+        make_item(
+            "TINY_U8$h3",
+            ItemKind::Const,
+            "const TINY_U8$h3=new Uint8Array([1,2,3,4]);\n",
+            &[],
+            Linkage::internal(),
+        ),
+        make_item(
+            "MED_TBL$h2",
+            ItemKind::Const,
+            &format!("const MED_TBL$h2={med_arr};\n"),
+            &[],
+            Linkage::internal(),
+        ),
+        make_item(
+            "entry",
+            ItemKind::Fn,
+            "function entry(){return NEW_ARR$h0[0]+U8_LIT$h1[1]+TINY_U8$h3[0]+MED_TBL$h2[2]}\n",
+            &["NEW_ARR$h0", "U8_LIT$h1", "TINY_U8$h3", "MED_TBL$h2"],
+            Linkage::exported("entry".into()),
+        ),
+    ] {
+        table.insert(item.name.clone(), item);
+    }
+    let reachable: Vec<JsName> = table.keys().cloned().collect();
+    assert_eq!(defer_heavy_bindings(&mut table, &reachable), 3);
+    assert_eq!(table[&JsName::new("NEW_ARR$h0".into())].kind, ItemKind::Fn);
+    assert_eq!(table[&JsName::new("U8_LIT$h1".into())].kind, ItemKind::Fn);
+    assert_eq!(table[&JsName::new("TINY_U8$h3".into())].kind, ItemKind::Const);
+    assert_eq!(table[&JsName::new("MED_TBL$h2".into())].kind, ItemKind::Fn);
+}
+
+#[test]
+fn rejects_impure_property_calls_and_trailing_index_suffixes() {
+    let med_arr = format!("[{}]", (0..64).map(|i| i.to_string()).collect::<Vec<_>>().join(","));
+    let mut table = BTreeMap::new();
+    for item in [
+        make_item(
+            "PROP_CALL$h0",
+            ItemKind::Const,
+            "const PROP_CALL$h0=[foo.bar(),new Uint8Array(512)];\n",
+            &["foo"],
+            Linkage::internal(),
+        ),
+        make_item(
+            "MAP_CALL$h1",
+            ItemKind::Const,
+            "const MAP_CALL$h1=Array(512).fill(0).map(fn);\n",
+            &["fn"],
+            Linkage::internal(),
+        ),
+        make_item(
+            "IND_CALL$h2",
+            ItemKind::Const,
+            "const IND_CALL$h2=[([fn])[0](),new Uint8Array(512)];\n",
+            &["fn"],
+            Linkage::internal(),
+        ),
+        make_item(
+            "IDX_ARR$h3",
+            ItemKind::Const,
+            &format!("const IDX_ARR$h3={med_arr}[0];\n"),
+            &[],
+            Linkage::internal(),
+        ),
+        make_item(
+            "IDX_FILL$h4",
+            ItemKind::Const,
+            "const IDX_FILL$h4=Array(512).fill(0)[0];\n",
+            &[],
+            Linkage::internal(),
+        ),
+        make_item(
+            "IDX_U8$h5",
+            ItemKind::Const,
+            "const IDX_U8$h5=new Uint8Array(512)[0];\n",
+            &[],
+            Linkage::internal(),
+        ),
+        make_item(
+            "entry",
+            ItemKind::Fn,
+            "function entry(){return PROP_CALL$h0[0]+MAP_CALL$h1[0]+IND_CALL$h2[0]+IDX_ARR$h3+IDX_FILL$h4+IDX_U8$h5}\n",
+            &["PROP_CALL$h0", "MAP_CALL$h1", "IND_CALL$h2", "IDX_ARR$h3", "IDX_FILL$h4", "IDX_U8$h5"],
+            Linkage::exported("entry".into()),
+        ),
+    ] {
+        table.insert(item.name.clone(), item);
+    }
+    let reachable: Vec<JsName> = table.keys().cloned().collect();
+    assert_eq!(defer_heavy_bindings(&mut table, &reachable), 0);
+}

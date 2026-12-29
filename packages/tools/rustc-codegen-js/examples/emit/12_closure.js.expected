@@ -14,5 +14,5 @@ function x12_closure$rust_entry$closure_0$h5(_1, x) {
   return x + _1[0].buf[_1[0].off] | 0;
 }
 function x12_closure$rust_entry$closure_1$h4(_1, x) {
-  return Math.imul(x, x) | 0;
+  return Math.imul(x, x);
 }
