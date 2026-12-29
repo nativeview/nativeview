@@ -12,7 +12,7 @@ import io.github.nativeview.host.Transform2D;
  */
 public final class NvTransformMatrix {
     /** Unified near-eye projective divisor cutoff matching {@code packages/core/tables} {@code W_EPS}. */
-    public static final float NEAR_EYE_EPS = 1e-6f;
+    public static final float NEAR_EYE_EPS = Transform2D.NEAR_EYE_EPS;
 
     private final float[] affine = new float[6];
     private final float[] projective = new float[16];
@@ -22,89 +22,15 @@ public final class NvTransformMatrix {
     private final float[] values = new float[9];
     private final Matrix matrix = new Matrix();
 
-    /** True when platform view/layer properties cannot express {@code t} alone. */
-    public static boolean isNeeded(Transform2D t) {
-        return isNeeded(t, 0f, false, 0f, 0f, 0f, 0f);
+    public static boolean isNeeded(Transform2D t) { return t.isCanvasMatrixNeeded(0f, false, 0f, 0f, 0f, 0f); }
+    public static boolean isNeeded(Transform2D t, float effectivePerspectiveDp) { return t.isCanvasMatrixNeeded(effectivePerspectiveDp); }
+    public static boolean isNeeded(Transform2D t, float stagePerspDp, boolean hasStagePersp, float stageOxDp, float stageOyDp, float widthDp, float heightDp) {
+        return t.isCanvasMatrixNeeded(stagePerspDp, hasStagePersp, stageOxDp, stageOyDp, widthDp, heightDp);
     }
-
-    /** {@link #isNeeded(Transform2D)} with resolved perspective distance ({@code dp}) centered at child pivot. */
-    public static boolean isNeeded(Transform2D t, float effectivePerspectiveDp) {
-        final boolean stage = !t.hasPerspective() && Float.isFinite(effectivePerspectiveDp) && effectivePerspectiveDp > NEAR_EYE_EPS;
-        return isNeeded(t, stage ? effectivePerspectiveDp : 0f, stage, 0f, 0f, 0f, 0f);
-    }
-
-    /**
-     * Full stage-aware check: returns {@code true} for skew, non-separable 2D rotate+scale,
-     * {@code translate_z} under own or stage perspective, dual own+stage perspective, or any 3D op
-     * under an off-center enclosing stage perspective origin.
-     */
-    public static boolean isNeeded(
-            Transform2D t,
-            float stagePerspDp,
-            boolean hasStagePersp,
-            float stageOxDp,
-            float stageOyDp,
-            float widthDp,
-            float heightDp) {
-        if (!t.hasTransformOps()) return false;
-        final boolean validStage = hasStagePersp && Float.isFinite(stagePerspDp) && stagePerspDp > NEAR_EYE_EPS;
-        final boolean skewed = Transform2D.safeSkewDeg(t.skewX) != 0f || Transform2D.safeSkewDeg(t.skewY) != 0f;
-        final boolean perspTranslateZ = (t.hasPerspective() || validStage) && Math.abs(t.translateZ) > NEAR_EYE_EPS;
-        final boolean dualPersp = t.hasPerspective() && validStage && t.has3D();
-        final boolean offCenterStage3D = validStage && t.has3D() && (widthDp > 0f || heightDp > 0f)
-                && (Math.abs(stageOxDp - t.originX * widthDp) > 1e-3f
-                || Math.abs(stageOyDp - t.originY * heightDp) > 1e-3f);
-        return skewed || perspTranslateZ || dualPersp || offCenterStage3D || (!t.has3D() && !t.isRotateScaleSeparable());
-    }
-
-    /**
-     * Unified near-eye perspective Z scale factor {@code 1 / (1 - tz / d)}: returns {@code 1f} when
-     * {@code perspectiveDp} or {@code translateZ} is inactive, and {@code 0f} when {@code w <= NEAR_EYE_EPS}.
-     */
-    public static float perspectiveZScale(float translateZ, float perspectiveDp) {
-        if (!Float.isFinite(perspectiveDp) || perspectiveDp <= NEAR_EYE_EPS
-                || !Float.isFinite(translateZ) || Math.abs(translateZ) <= NEAR_EYE_EPS) {
-            return 1f;
-        }
-        final float w = 1f - translateZ / perspectiveDp;
-        return Float.isFinite(w) && w > NEAR_EYE_EPS ? (1f / w) : 0f;
-    }
-
-    /** {@link #purePerspectiveScale(Transform2D, float, boolean)} for an effective perspective distance. */
-    public static float purePerspectiveScale(Transform2D t, float effectivePerspectiveDp) {
-        final boolean stage = !t.hasPerspective() && Float.isFinite(effectivePerspectiveDp) && effectivePerspectiveDp > NEAR_EYE_EPS;
-        return purePerspectiveScale(t, stage ? effectivePerspectiveDp : 0f, stage);
-    }
-
-    /**
-     * When {@code t} needs projection only because of {@code translate_z} under a single active
-     * perspective (no 3D tilt, no skew, separable 2D scale/rotate, not dual own+stage perspective),
-     * returns the exact uniform projection factor {@code 1 / (1 - tz / d)} ({@code 0f} at/behind
-     * the eye; {@code Float.NaN} when a full projective or shear matrix is required).
-     */
-    public static float purePerspectiveScale(Transform2D t, float stagePerspDp, boolean hasStagePersp) {
-        final boolean validStage = hasStagePersp && Float.isFinite(stagePerspDp) && stagePerspDp > NEAR_EYE_EPS;
-        final boolean own = t.hasPerspective();
-        if ((!own && !validStage) || (own && validStage) || Math.abs(t.translateZ) <= NEAR_EYE_EPS) {
-            return Float.NaN;
-        }
-        if (Math.abs(t.rotateX) > NEAR_EYE_EPS || Math.abs(t.rotateY) > NEAR_EYE_EPS
-                || Transform2D.safeSkewDeg(t.skewX) != 0f || Transform2D.safeSkewDeg(t.skewY) != 0f
-                || !t.isRotateScaleSeparable()) {
-            return Float.NaN;
-        }
-        return perspectiveZScale(t.translateZ, validStage ? stagePerspDp : t.perspective);
-    }
-
-    /**
-     * Camera distance in the unit both toolkits multiply by {@code densityDpi}: the platform places
-     * the eye {@code 72 px} per inch away. {@code 0}: keep the platform's default.
-     */
-    public static float cameraDistance(Transform2D t, float perspectiveDp, float density) {
-        if (Float.isFinite(perspectiveDp) && perspectiveDp > NEAR_EYE_EPS) return perspectiveDp * density / 72f;
-        // CSS without `perspective` is orthographic.
-        return Math.abs(t.rotateX) > NEAR_EYE_EPS || Math.abs(t.rotateY) > NEAR_EYE_EPS ? 1e4f : 0f;
-    }
+    public static float perspectiveZScale(float translateZ, float perspectiveDp) { return Transform2D.perspectiveZScale(translateZ, perspectiveDp); }
+    public static float purePerspectiveScale(Transform2D t, float effectivePerspectiveDp) { return t.purePerspectiveScale(effectivePerspectiveDp); }
+    public static float purePerspectiveScale(Transform2D t, float stagePerspDp, boolean hasStagePersp) { return t.purePerspectiveScale(stagePerspDp, hasStagePersp); }
+    public static float cameraDistance(Transform2D t, float perspectiveDp, float density) { return t.cameraDistance(perspectiveDp, density); }
 
     /**
      * Legacy overload resolving {@code t} with {@code perspectiveDp} centered at child's own origin.
@@ -145,38 +71,18 @@ public final class NvTransformMatrix {
                     return matrix;
                 }
                 final float invW = 1f / w0;
-                values[Matrix.MSCALE_X] = m[0] * invW;
-                values[Matrix.MSKEW_X] = m[4] * invW;
-                values[Matrix.MTRANS_X] = m[12] * d * invW;
-                values[Matrix.MSKEW_Y] = m[1] * invW;
-                values[Matrix.MSCALE_Y] = m[5] * invW;
-                values[Matrix.MTRANS_Y] = m[13] * d * invW;
-                values[Matrix.MPERSP_0] = 0f;
-                values[Matrix.MPERSP_1] = 0f;
-                values[Matrix.MPERSP_2] = 1f;
-            } else {
-                values[Matrix.MSCALE_X] = m[0];
-                values[Matrix.MSKEW_X] = m[4];
-                values[Matrix.MTRANS_X] = m[12] * d;
-                values[Matrix.MSKEW_Y] = m[1];
-                values[Matrix.MSCALE_Y] = m[5];
-                values[Matrix.MTRANS_Y] = m[13] * d;
-                values[Matrix.MPERSP_0] = m[3] / d;
-                values[Matrix.MPERSP_1] = m[7] / d;
-                values[Matrix.MPERSP_2] = m[15];
+                return setMatrix(m[0] * invW, m[4] * invW, m[12] * d * invW, m[1] * invW, m[5] * invW, m[13] * d * invW, 0f, 0f, 1f);
             }
-        } else {
-            final float[] m = t.matrix(0f, 0f, wDp, hDp, affine);
-            values[Matrix.MSCALE_X] = m[0];
-            values[Matrix.MSKEW_X] = m[2];
-            values[Matrix.MTRANS_X] = m[4] * d;
-            values[Matrix.MSKEW_Y] = m[1];
-            values[Matrix.MSCALE_Y] = m[3];
-            values[Matrix.MTRANS_Y] = m[5] * d;
-            values[Matrix.MPERSP_0] = 0f;
-            values[Matrix.MPERSP_1] = 0f;
-            values[Matrix.MPERSP_2] = 1f;
+            return setMatrix(m[0], m[4], m[12] * d, m[1], m[5], m[13] * d, m[3] / d, m[7] / d, m[15]);
         }
+        final float[] m = t.matrix(0f, 0f, wDp, hDp, affine);
+        return setMatrix(m[0], m[2], m[4] * d, m[1], m[3], m[5] * d, 0f, 0f, 1f);
+    }
+
+    private Matrix setMatrix(float sx, float kx, float tx, float ky, float sy, float ty, float p0, float p1, float p2) {
+        values[Matrix.MSCALE_X] = sx; values[Matrix.MSKEW_X] = kx; values[Matrix.MTRANS_X] = tx;
+        values[Matrix.MSKEW_Y] = ky; values[Matrix.MSCALE_Y] = sy; values[Matrix.MTRANS_Y] = ty;
+        values[Matrix.MPERSP_0] = p0; values[Matrix.MPERSP_1] = p1; values[Matrix.MPERSP_2] = p2;
         matrix.setValues(values);
         return matrix;
     }

@@ -24,6 +24,7 @@ import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 
+import io.github.nativeview.host.FontSettings;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.ParagraphRuns;
 import io.github.nativeview.host.ParagraphSlabs;
@@ -63,8 +64,8 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
     private int lastLetterSpacingBits;
     private int lastAlign = Integer.MIN_VALUE;
     private int lastBaseDir = Integer.MIN_VALUE;
-    private final NvFontSettings.Applied variations = new NvFontSettings.Applied();
-    private final NvFontSettings.Applied features = new NvFontSettings.Applied();
+    private final FontSettings.Applied variations = new FontSettings.Applied();
+    private final FontSettings.Applied features = new FontSettings.Applied();
     private int[] lastRunSettingsRes;
     private float resolvedFontSizeDp;
     private int lastFontFamilyRes;
@@ -124,7 +125,7 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
         final String family;
         if (!styleInitialized || st.fontFamily != lastFontFamilyRes
                 || (st.fontFamily != 0 && s != null && s.isResourceDirty(st.fontFamily))) {
-            family = NvFontSettings.textRes(surface, st.fontFamily);
+            family = FontSettings.resolveTextRes(surface, st.fontFamily);
             lastFontFamilyRes = st.fontFamily;
         } else {
             family = lastFontFamily;
@@ -504,9 +505,9 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
             if (!hidden && (bg >>> 24) != 0) sb.setSpan(new BackgroundColorSpan(Rgba.toArgb(bg)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             sb.setSpan(new RunMetricSpan(ps.runFontSize(idx), ps.runFontWeight(idx),
                     ps.runFontStyle(idx) != NvTables.Values.FontStyle.NORMAL,
-                    NvFontSettings.textRes(surface, ps.runFontFamily(idx)),
-                    NvFontSettings.settings(surface, ps.runFontVariations(idx), false),
-                    NvFontSettings.settings(surface, ps.runFontFeatures(idx), true),
+                    FontSettings.resolveTextRes(surface, ps.runFontFamily(idx)),
+                    FontSettings.resolveAndroidSettings(surface, ps.runFontVariations(idx), false),
+                    FontSettings.resolveAndroidSettings(surface, ps.runFontFeatures(idx), true),
                     ps.runLetterSpacing(idx), ps.runBaselineShift(idx), density, fontScale),
                     start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             final int deco = ps.runTextDecoration(idx), decoStyle = ps.runTextDecorationStyle(idx);

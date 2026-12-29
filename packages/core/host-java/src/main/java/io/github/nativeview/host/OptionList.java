@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
  * Labeled option list resource codec shared by option-picking controls (e.g.
@@ -59,6 +60,49 @@ public final class OptionList {
         public int hashCode() {
             return Objects.hash(value, label, disabled);
         }
+    }
+
+    /** Resource kind and decoding bounds for an option-list control (e.g. select, segmented control). */
+    public static final class Spec {
+        public final Key64 kind;
+        public final int maxCount;
+        public final int maxStrBytes;
+
+        public Spec(Key64 kind, int maxCount, int maxStrBytes) {
+            this.kind = Objects.requireNonNull(kind, "kind");
+            this.maxCount = maxCount;
+            this.maxStrBytes = maxStrBytes;
+        }
+    }
+
+    /**
+     * Reuses {@code prevOptions} when {@code prevResId == resId && reusable}, else decodes bytes
+     * from {@code fetchBytes} (returning {@code null} when absent or wrong kind), falling back to
+     * an empty list.
+     */
+    public static List<Option> resolveCached(
+            List<Option> prevOptions,
+            int prevResId,
+            int resId,
+            boolean reusable,
+            Spec spec,
+            Supplier<ByteBuffer> fetchBytes) {
+        return resolveCached(prevOptions, prevResId, resId, reusable, spec.maxCount, spec.maxStrBytes, fetchBytes);
+    }
+
+    /** {@link #resolveCached(List, int, int, boolean, Spec, Supplier)} with explicit bounds. */
+    public static List<Option> resolveCached(
+            List<Option> prevOptions,
+            int prevResId,
+            int resId,
+            boolean reusable,
+            int maxCount,
+            int maxStrBytes,
+            Supplier<ByteBuffer> fetchBytes) {
+        if (resId == 0) return Collections.emptyList();
+        if (prevOptions != null && prevResId == resId && reusable) return prevOptions;
+        final List<Option> decoded = decode(fetchBytes.get(), maxCount, maxStrBytes);
+        return decoded != null ? decoded : Collections.emptyList();
     }
 
     /** Decodes the remaining bytes of {@code buf}, or {@code null} when malformed or over the limits. */

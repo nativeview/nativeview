@@ -3,11 +3,8 @@ package io.github.nativeview.modules.color_picker;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
-import android.content.ContextWrapper;
 import android.graphics.Typeface;
-import android.text.TextUtils;
 import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -16,6 +13,7 @@ import android.widget.FrameLayout;
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.android.NvControlViews;
 import io.github.nativeview.android.NvStatefulViewComponent;
+import io.github.nativeview.host.ControlStyle;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -68,55 +66,9 @@ public final class NvColorPickerAndroidComponent extends NvStatefulViewComponent
     public View mount(
             Context context, int nodeId, int subtag, SceneReader scene,
             TableReader table, FrameHost host, float density) {
-        final float d = NvControlViews.sanitizeDensity(density);
-        final View view;
-        final Button button;
-        if (subtag == SUBTAG_CONTAINER) {
-            view = new FrameLayout(context);
-            button = null;
-        } else {
-            button = new Button(context);
-            button.setAllCaps(false);
-            button.setIncludeFontPadding(false);
-            button.setStateListAnimator(null);
-            button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-            button.setMaxLines(1);
-            button.setEllipsize(TextUtils.TruncateAt.END);
-            button.setTypeface(Typeface.MONOSPACE);
-            button.setMinWidth(0);
-            button.setMinimumWidth(0);
-            button.setMinHeight(0);
-            button.setMinimumHeight(0);
-            button.setFocusableInTouchMode(false);
-            view = button;
-        }
-
-        final NodeState state = new NodeState(view, button, subtag, host, d);
-        track(nodeId, state);
-
-        view.setOnFocusChangeListener((v, hasFocus) -> {
-            if (reconcileDepth != 0 || state.host == null) return;
-            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !NvControlViews.isSubtreeDisabled(v)) {
-                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
-            } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
-            }
-        });
-
-        if (button != null) {
-            button.setOnClickListener(v -> {
-                if (reconcileDepth != 0 || state.effectiveDisabled || NvControlViews.isSubtreeDisabled(v)) return;
-                openDialog(state, nodeId);
-            });
-            state.attachListener = new View.OnAttachStateChangeListener() {
-                @Override public void onViewAttachedToWindow(View v) {}
-                @Override public void onViewDetachedFromWindow(View v) { state.dismissDialog(); }
-            };
-            button.addOnAttachStateChangeListener(state.attachListener);
-        }
-
-        applyRow(state, nodeId, scene, table, host, d);
-        return view;
+        return mountDialogTrigger(
+                context, nodeId, subtag, subtag == SUBTAG_CONTAINER, false,
+                scene, table, host, density, NodeState::new, this::openDialog, null);
     }
 
     private void openDialog(NodeState st, int nodeId) {
@@ -263,7 +215,7 @@ public final class NvColorPickerAndroidComponent extends NvStatefulViewComponent
             final int startPadPx = Math.round((insetDp + swDp + 8f) * density);
             final int endPadPx = Math.round((insetDp + 4f) * density);
             btn.setPaddingRelative(startPadPx, 0, endPadPx, 0);
-            btn.setTextColor(Rgba.toArgb(resolveTextRgba(scene, nodeIndex, dark)));
+            btn.setTextColor(ControlStyle.resolveForegroundArgb(scene, tables.typography, nodeIndex, false, ColorPickerModel.textRgba(dark)));
             btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, SceneSemantics.explicitFontSize(scene, tables.typography, nodeIndex, 12f));
             if (!hex.contentEquals(btn.getText())) btn.setText(hex);
         } else {
@@ -275,17 +227,6 @@ public final class NvColorPickerAndroidComponent extends NvStatefulViewComponent
 
         final float alpha = hasExplicitOpacity ? visOpacity : (enabled ? 1f : ColorPickerModel.DISABLED_OPACITY);
         if (btn.getAlpha() != alpha) btn.setAlpha(alpha);
-    }
-
-    private int resolveTextRgba(SceneReader scene, int nodeIndex, boolean dark) {
-        if (tables.typography != null) {
-            final int tr = scene.rowOf(tables.typography, nodeIndex);
-            if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.COLOR)) {
-                final int c = tables.typography.color(tr, NvTables.Typography.COLOR);
-                if (Rgba.a(c) > 0) return c;
-            }
-        }
-        return ColorPickerModel.textRgba(dark);
     }
 
     private static void dispatchColorEvent(NodeState state, int nodeId, int eventId, int rgba) {
@@ -300,8 +241,6 @@ public final class NvColorPickerAndroidComponent extends NvStatefulViewComponent
         final Button button;
         final int subtag;
         final ColorSwatchDrawable swatchDrawable = new ColorSwatchDrawable();
-        View.OnAttachStateChangeListener attachListener;
-        AlertDialog activeDialog;
         int valueRgba = 0xFF000000;
         boolean supportsAlpha;
         String label = "";
@@ -313,25 +252,12 @@ public final class NvColorPickerAndroidComponent extends NvStatefulViewComponent
             super(view, host, density);
             this.button = button;
             this.subtag = subtag;
-        }
-
-        void dismissDialog() {
-            final AlertDialog d = activeDialog;
-            activeDialog = null;
-            if (d != null && d.isShowing()) {
-                try { d.dismiss(); } catch (IllegalArgumentException ignored) {}
-            }
+            if (button != null) button.setTypeface(Typeface.MONOSPACE);
         }
 
         @Override
         public void detach() {
-            dismissDialog();
-            if (button != null && attachListener != null) {
-                button.removeOnAttachStateChangeListener(attachListener);
-                attachListener = null;
-            }
-            view.setOnClickListener(null);
-            view.setOnFocusChangeListener(null);
+            detachControl(button);
         }
     }
 }

@@ -123,16 +123,7 @@ public final class NvImageView extends FramedImageView {
 
     /** Sets an optional Android ARGB ({@code 0xAARRGGBB}) template tint ({@code null} clears tinting). */
     public void setTintArgb(Integer argb) {
-        if (argb == null) {
-            setTintRgba(null);
-            return;
-        }
-        final int c = argb;
-        final int rgba = (c & 0xFF00_0000)
-                | ((c & 0x0000_00FF) << 16)
-                | (c & 0x0000_FF00)
-                | ((c >>> 16) & 0x0000_00FF);
-        setTintRgba(rgba);
+        setTintRgba(argb == null ? null : Rgba.fromArgb(argb));
     }
 
     @Override

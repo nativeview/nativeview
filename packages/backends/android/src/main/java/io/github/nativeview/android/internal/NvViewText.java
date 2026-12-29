@@ -11,6 +11,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import io.github.nativeview.host.FontSettings;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.ParagraphSlabs;
 import io.github.nativeview.host.Rgba;
@@ -153,12 +154,12 @@ public final class NvViewText {
         final float effScale = Float.isFinite(fontScale) && fontScale > 0f ? fontScale : 1f;
         tv.setTextColor(Rgba.toArgb(st.color));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, st.fontSize * effScale);  // sanitized by SceneSemantics
-        tv.setTypeface(NvTextMeasurer.typeface(st.fontWeight, st.italic, NvFontSettings.textRes(surface, st.fontFamily)));
+        tv.setTypeface(NvTextMeasurer.typeface(st.fontWeight, st.italic, FontSettings.resolveTextRes(surface, st.fontFamily)));
         tv.setLetterSpacing(st.letterSpacing != 0f && st.fontSize > 0f ? st.letterSpacing / st.fontSize : 0f);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            tv.setFontVariationSettings(NvFontSettings.settings(surface, st.fontVariations, false));
+            tv.setFontVariationSettings(FontSettings.resolveAndroidSettings(surface, st.fontVariations, false));
         }
-        tv.setFontFeatureSettings(NvFontSettings.settings(surface, st.fontFeatures, true));
+        tv.setFontFeatureSettings(FontSettings.resolveAndroidSettings(surface, st.fontFeatures, true));
         applyParagraphLayoutRaw(tv, st.align, layoutDir == NvRuntimeAbi.LAYOUT_DIR_RTL
                 ? NvRuntimeAbi.BASE_DIR_RTL : NvRuntimeAbi.BASE_DIR_LTR);
     }

@@ -30,24 +30,16 @@ final class NotificationLivePlatform {
     private NotificationLivePlatform() {}
 
     /** Resolved progress segment ready for Android 16 {@link Notification.ProgressStyle.Segment}. */
-    static final class ResolvedSegment {
-        final int length;
-        final Integer argbColor;
-
+    static final class ResolvedSegment extends LiveUpdates.ProgressSegment {
         ResolvedSegment(int length, Integer argbColor) {
-            this.length = length;
-            this.argbColor = argbColor;
+            super(length, argbColor);
         }
     }
 
     /** Resolved milestone point ready for Android 16 {@link Notification.ProgressStyle.Point}. */
-    static final class ResolvedPoint {
-        final int position;
-        final Integer argbColor;
-
+    static final class ResolvedPoint extends LiveUpdates.ProgressPoint {
         ResolvedPoint(int position, Integer argbColor) {
-            this.position = position;
-            this.argbColor = argbColor;
+            super(position, argbColor);
         }
     }
 
@@ -176,42 +168,9 @@ final class NotificationLivePlatform {
                 Icon trackerIcon,
                 Icon startIcon,
                 Icon endIcon) {
-            if (Build.VERSION.SDK_INT < API_LEVEL_ANDROID_16) return;
-            final Notification.ProgressStyle style = new Notification.ProgressStyle();
-            for (ResolvedSegment seg : segments) {
-                final Notification.ProgressStyle.Segment nativeSeg =
-                        new Notification.ProgressStyle.Segment(seg.length);
-                if (seg.argbColor != null) {
-                    nativeSeg.setColor(seg.argbColor);
-                }
-                style.addProgressSegment(nativeSeg);
-            }
-            for (ResolvedPoint pt : points) {
-                final Notification.ProgressStyle.Point nativePt =
-                        new Notification.ProgressStyle.Point(pt.position);
-                if (pt.argbColor != null) {
-                    nativePt.setColor(pt.argbColor);
-                }
-                style.addProgressPoint(nativePt);
-            }
-            if (styledByProgress != null) {
-                style.setStyledByProgress(styledByProgress);
-            }
-            if (trackerIcon != null) {
-                style.setProgressTrackerIcon(trackerIcon);
-            }
-            if (startIcon != null) {
-                style.setProgressStartIcon(startIcon);
-            }
-            if (endIcon != null) {
-                style.setProgressEndIcon(endIcon);
-            }
-            if (indeterminate || !hasProgress) {
-                style.setProgressIndeterminate(true);
-            } else {
-                style.setProgress(progressValue);
-            }
-            builder.setStyle(style);
+            LiveUpdates.applyApi36ProgressStyle(
+                    builder, segments, points, hasProgress, progressValue, indeterminate,
+                    styledByProgress, trackerIcon, startIcon, endIcon);
         }
 
         @Override

@@ -252,25 +252,19 @@ public final class DatePickerModel {
 
     /** Picks the initial date for Android's local-calendar dialog: valid value, else clamped local today/bounds. */
     public static int initialLocalDialogDate(int value, int min, int max) {
-        if (isValidDate(value)) {
-            return clampDate(value, min, max);
-        }
-        final int today = todayLocalPacked();
-        if (isValidDate(today)) {
-            return clampDate(today, min, max);
-        }
-        final int[] bounds = normalizeBounds(min, max);
-        if (bounds[0] != DATE_NONE) return bounds[0];
-        if (bounds[1] != DATE_NONE) return bounds[1];
-        return 20260101;
+        return resolveInitialDialogDate(value, min, max, false);
     }
 
     /** Picks the initial date to highlight in a picker dialog: valid value, else clamped today/min. */
     public static int initialDialogDate(int value, int min, int max) {
+        return resolveInitialDialogDate(value, min, max, true);
+    }
+
+    private static int resolveInitialDialogDate(int value, int min, int max, boolean utc) {
         if (isValidDate(value)) {
             return clampDate(value, min, max);
         }
-        final int today = todayUtcPacked();
+        final int today = utc ? todayUtcPacked() : todayLocalPacked();
         if (isValidDate(today)) {
             return clampDate(today, min, max);
         }

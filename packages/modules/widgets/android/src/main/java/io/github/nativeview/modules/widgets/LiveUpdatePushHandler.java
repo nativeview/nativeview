@@ -2,7 +2,6 @@ package io.github.nativeview.modules.widgets;
 
 import io.github.nativeview.notifications.live.LiveUpdates;
 import android.content.Context;
-import android.util.Base64;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -68,7 +67,10 @@ public final class LiveUpdatePushHandler {
         if (rev == null) {
             return true; // Reject negative/malformed revision safely without bricking the activity.
         }
-        final byte[] stateBytes = decodeStateB64(data.get(KEY_STATE_B64));
+        final byte[] stateBytes = LiveUpdates.decodeStateB64(
+                data.get(KEY_STATE_B64),
+                MAX_PUSH_STATE_B64_CHARS,
+                WidgetTypes.MAX_LIVE_ACTIVITY_STATE_BYTES);
         if (stateBytes == null) {
             return true;
         }
@@ -194,18 +196,6 @@ public final class LiveUpdatePushHandler {
                 return WidgetTypes.LiveActivityDismissalPolicy.AFTER_DATE;
             default:
                 return WidgetTypes.LiveActivityDismissalPolicy.DEFAULT;
-        }
-    }
-
-    private static byte[] decodeStateB64(String b64) {
-        final String clean = LiveUpdates.trimToNull(b64);
-        if (clean == null) return new byte[0];
-        if (clean.length() > MAX_PUSH_STATE_B64_CHARS) return null;
-        try {
-            final byte[] decoded = Base64.decode(clean, Base64.DEFAULT);
-            return decoded.length > WidgetTypes.MAX_LIVE_ACTIVITY_STATE_BYTES ? null : decoded;
-        } catch (IllegalArgumentException ignored) {
-            return null;
         }
     }
 

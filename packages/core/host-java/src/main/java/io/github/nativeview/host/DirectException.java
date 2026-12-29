@@ -13,4 +13,9 @@ public class DirectException extends RuntimeException {
     public int statusCode() {
         return statusCode;
     }
+
+    /** Canonical {@link WireCodec.ModStatus} for {@link #statusCode()}. */
+    public WireCodec.ModStatus status() {
+        return WireCodec.ModStatus.fromCode(statusCode);
+    }
 }

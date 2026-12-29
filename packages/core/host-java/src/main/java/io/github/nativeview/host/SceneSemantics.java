@@ -182,31 +182,32 @@ public final class SceneSemantics {
         return text;
     }
 
-    /** True when node {@code index} itself sets {@code nv.interaction.disabled}. */
-    public static boolean ownDisabled(SceneReader s, Tables t, int index) {
+    private static boolean ownInteractionBool(SceneReader s, Tables t, int index, FieldSpec field) {
         if (s == null || t == null || t.interaction == null || index <= 0) return false;
         final int r = s.rowOf(t.interaction, index);
-        return r >= 0 && t.interaction.bool(r, NvTables.Interaction.DISABLED);
+        return r >= 0 && t.interaction.bool(r, field);
     }
+
+    /** True when node {@code index} itself sets {@code nv.interaction.disabled}. */
+    public static boolean ownDisabled(SceneReader s, Tables t, int index) { return ownInteractionBool(s, t, index, NvTables.Interaction.DISABLED); }
 
     /** True when {@code index} sets {@code nv.interaction.keep_focus_on_press} (a press never moves focus). */
-    public static boolean keepFocusOnPress(SceneReader s, Tables t, int index) {
-        if (s == null || t == null || t.interaction == null || index <= 0) return false;
-        final int r = s.rowOf(t.interaction, index);
-        return r >= 0 && t.interaction.bool(r, NvTables.Interaction.KEEP_FOCUS_ON_PRESS);
-    }
+    public static boolean keepFocusOnPress(SceneReader s, Tables t, int index) { return ownInteractionBool(s, t, index, NvTables.Interaction.KEEP_FOCUS_ON_PRESS); }
 
-    /** True when {@code index} or any ancestor sets {@code nv.interaction.disabled}. */
-    public static boolean disabled(SceneReader s, Tables t, int index) {
+    /** True when {@code index} or any ancestor sets boolean {@code field} on {@code nv.interaction}. */
+    static boolean inheritedInteractionBool(SceneReader s, Tables t, int index, FieldSpec field) {
         if (s == null || t == null || t.interaction == null || index <= 0) return false;
         for (int i = index, steps = 0; i > 0 && steps < s.nodeCapacity(); steps++) {
             final int r = s.rowOf(t.interaction, i);
-            if (r >= 0 && t.interaction.bool(r, NvTables.Interaction.DISABLED)) return true;
+            if (r >= 0 && t.interaction.bool(r, field)) return true;
             final int parent = s.parent(i);
             i = parent == 0 ? 0 : s.resolve(parent);
         }
         return false;
     }
+
+    /** True when {@code index} or any ancestor sets {@code nv.interaction.disabled}. */
+    public static boolean disabled(SceneReader s, Tables t, int index) { return inheritedInteractionBool(s, t, index, NvTables.Interaction.DISABLED); }
 
     /** True when node {@code index} subscribes to presses ({@code InteractionEventSet.PRESS}). */
     public static boolean hasPressEvent(SceneReader s, Tables t, int index) {
@@ -247,17 +248,17 @@ public final class SceneSemantics {
      * {@code ColorSchemeHint.AUTO} when unset.
      */
     public static int effectiveColorScheme(SceneReader s, Tables t, int index) {
-        if (s == null || t == null || t.visual == null || index <= 0) {
-            return NvTables.Values.ColorSchemeHint.AUTO;
-        }
+        return effectiveColorScheme(s, t != null ? t.visual : null, index);
+    }
+
+    /** Resolves inherited {@code Visual.COLOR_SCHEME} using a pre-resolved {@code nv.visual} table. */
+    public static int effectiveColorScheme(SceneReader s, TableReader visual, int index) {
+        if (s == null || visual == null || index <= 0) return NvTables.Values.ColorSchemeHint.AUTO;
         for (int i = index, steps = 0; i > 0 && steps < s.nodeCapacity(); steps++) {
-            final int r = s.rowOf(t.visual, i);
+            final int r = s.rowOf(visual, i);
             if (r >= 0) {
-                final int cs = t.visual.u32(r, NvTables.Visual.COLOR_SCHEME);
-                if (cs == NvTables.Values.ColorSchemeHint.LIGHT
-                        || cs == NvTables.Values.ColorSchemeHint.DARK) {
-                    return cs;
-                }
+                final int cs = visual.u32(r, NvTables.Visual.COLOR_SCHEME);
+                if (cs == NvTables.Values.ColorSchemeHint.LIGHT || cs == NvTables.Values.ColorSchemeHint.DARK) return cs;
             }
             final int p = s.parent(i);
             i = p == 0 ? 0 : s.resolve(p);
@@ -594,18 +595,10 @@ public final class SceneSemantics {
 
         /** Resolves node {@code index}'s style using a pre-resolved {@code nv.typography} table. */
         public TextStyle resolve(SceneReader s, TableReader ty, int index) {
-            color = DEFAULT_COLOR;
-            fontSize = DEFAULT_FONT_SIZE;
-            hasFontSize = false;
-            letterSpacing = 0f;
-            fontWeight = DEFAULT_FONT_WEIGHT;
-            italic = false;
-            align = NvTables.Values.TextAlign.START;
-            userSelect = NvTables.Values.UserSelect.AUTO;
-            fontFamily = 0;
-            fontVariations = 0;
-            fontFeatures = 0;
-            textDecoration = 0;
+            color = DEFAULT_COLOR; fontSize = DEFAULT_FONT_SIZE; hasFontSize = false; letterSpacing = 0f;
+            fontWeight = DEFAULT_FONT_WEIGHT; italic = false;
+            align = NvTables.Values.TextAlign.START; userSelect = NvTables.Values.UserSelect.AUTO;
+            fontFamily = 0; fontVariations = 0; fontFeatures = 0; textDecoration = 0;
             textDecorationStyle = NvTables.Values.TextDecorationStyle.SOLID;
             if (s == null || index <= 0) return this;
             int pending = STYLE_FIELDS;

@@ -156,49 +156,17 @@ public final class NvToggleAndroidComponent extends NvStatefulViewComponent<NvTo
 
         final NodeState state = new NodeState(view, sw, subtag, host, d);
         track(nodeId, state);
-
-        view.setOnFocusChangeListener((v, hasFocus) -> {
-            if (reconcileDepth != 0 || state.host == null) return;
-            if (hasFocus && v.isEnabled() && !state.effectiveDisabled) {
-                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
-            } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
-            }
-        });
-
+        bindFocus(view, state, nodeId, false);
         if (sw != null) {
-            sw.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                if (state.syncing || reconcileDepth != 0) return;
-                // Keep controlled Switch state strictly synced with Rust until Rust publishes the
-                // next frame. Taps dispatch via NvSceneRenderer.bindPress inside performClick();
-                // thumb swipes bypass performClick() and dispatch a single Press here.
-                if (isChecked != state.checked) {
-                    state.syncing = true;
-                    try {
-                        buttonView.setChecked(state.checked);
-                    } finally {
-                        state.syncing = false;
-                    }
-                    if (!sw.inPerformClick
-                            && !state.effectiveDisabled
-                            && !NvControlViews.isSubtreeDisabled(buttonView)
-                            && state.host != null) {
-                        state.host.send(
-                                r -> r.press(nodeId, NvControlViews.nowUs(), state.widthDp * 0.5f, state.heightDp * 0.5f));
-                    }
-                }
-            });
-            state.layoutListener = (v, left, top, right, bottom, ol, ot, or, ob) -> {
-                final int wPx = right - left;
-                final int hPx = bottom - top;
-                if (wPx == (or - ol) && hPx == (ob - ot)) return;
-                if (wPx > 0 && hPx > 0 && state.density > 0f) {
-                    state.widthDp = wPx / state.density;
-                    state.heightDp = hPx / state.density;
-                    applyGeometryClamp(state);
-                }
-            };
-            sw.addOnLayoutChangeListener(state.layoutListener);
+            // Keep controlled Switch state strictly synced with Rust until Rust publishes the
+            // next frame; thumb swipes bypass performClick() and dispatch a single Press here.
+            bindControlledCheck(
+                    sw,
+                    state,
+                    nodeId,
+                    () -> state.checked,
+                    () -> sw.inPerformClick,
+                    NvToggleAndroidComponent::applyGeometryClamp);
         }
 
         applyRow(state, nodeId, scene, table, host, d);
@@ -379,9 +347,7 @@ public final class NvToggleAndroidComponent extends NvStatefulViewComponent<NvTo
         final NvSwitch toggle;
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
-        View.OnLayoutChangeListener layoutListener;
         boolean checked;
-        boolean syncing;
         boolean tintStyled;
         boolean bgStyled;
         int lastCheckedTrackArgb;
@@ -397,15 +363,8 @@ public final class NvToggleAndroidComponent extends NvStatefulViewComponent<NvTo
 
         @Override
         public void detach() {
-            if (toggle != null) {
-                toggle.setOnCheckedChangeListener(null);
-                if (layoutListener != null) {
-                    toggle.removeOnLayoutChangeListener(layoutListener);
-                    layoutListener = null;
-                }
-            }
-            view.setOnClickListener(null);
-            view.setOnFocusChangeListener(null);
+            if (toggle != null) toggle.setOnCheckedChangeListener(null);
+            detachControl(toggle);
         }
     }
 }

@@ -8,6 +8,7 @@ import android.os.Build;
 import android.service.notification.StatusBarNotification;
 import io.github.nativeview.host.WireCodec;
 import io.github.nativeview.host.DirectException;
+import io.github.nativeview.notifications.live.LiveUpdates;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -144,44 +145,9 @@ final class LiveUpdatePlatform {
                 Icon trackerIcon,
                 Icon startIcon,
                 Icon endIcon) {
-            if (Build.VERSION.SDK_INT < NvLiveUpdateManager.API_LEVEL_ANDROID_16) {
-                return;
-            }
-            final Notification.ProgressStyle style = new Notification.ProgressStyle();
-            for (NvLiveUpdateManager.ResolvedSegment seg : segments) {
-                final Notification.ProgressStyle.Segment nativeSeg =
-                        new Notification.ProgressStyle.Segment(seg.length);
-                if (seg.argbColor != null) {
-                    nativeSeg.setColor(seg.argbColor);
-                }
-                style.addProgressSegment(nativeSeg);
-            }
-            for (NvLiveUpdateManager.ResolvedPoint pt : points) {
-                final Notification.ProgressStyle.Point nativePt =
-                        new Notification.ProgressStyle.Point(pt.position);
-                if (pt.argbColor != null) {
-                    nativePt.setColor(pt.argbColor);
-                }
-                style.addProgressPoint(nativePt);
-            }
-            if (styledByProgress != null) {
-                style.setStyledByProgress(styledByProgress);
-            }
-            if (trackerIcon != null) {
-                style.setProgressTrackerIcon(trackerIcon);
-            }
-            if (startIcon != null) {
-                style.setProgressStartIcon(startIcon);
-            }
-            if (endIcon != null) {
-                style.setProgressEndIcon(endIcon);
-            }
-            if (indeterminate || !hasProgress) {
-                style.setProgressIndeterminate(true);
-            } else {
-                style.setProgress(progressValue);
-            }
-            builder.setStyle(style);
+            LiveUpdates.applyApi36ProgressStyle(
+                    builder, segments, points, hasProgress, progressValue, indeterminate,
+                    styledByProgress, trackerIcon, startIcon, endIcon);
         }
 
         @Override

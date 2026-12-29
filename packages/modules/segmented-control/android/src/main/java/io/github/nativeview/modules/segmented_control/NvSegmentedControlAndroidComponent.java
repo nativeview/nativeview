@@ -15,6 +15,7 @@ import android.widget.RadioButton;
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.android.NvControlViews;
 import io.github.nativeview.android.NvStatefulViewComponent;
+import io.github.nativeview.host.ControlStyle;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -110,17 +111,7 @@ public final class NvSegmentedControlAndroidComponent extends NvStatefulViewComp
                             1, n, false, AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE));
                 }
             });
-            state.layoutListener = (v, left, top, right, bottom, ol, ot, or, ob) -> {
-                final int wPx = right - left;
-                final int hPx = bottom - top;
-                if (wPx == (or - ol) && hPx == (ob - ot)) return;
-                if (wPx > 0 && hPx > 0 && state.density > 0f) {
-                    state.widthDp = wPx / state.density;
-                    state.heightDp = hPx / state.density;
-                    applyGeometryClamp(state);
-                }
-            };
-            row.addOnLayoutChangeListener(state.layoutListener);
+            bindLayoutClamp(row, state, NvSegmentedControlAndroidComponent::applyGeometryClamp);
         }
 
         view.setOnFocusChangeListener((v, hasFocus) -> onFocusWithinChanged(state, nodeId, hasFocus));
@@ -244,7 +235,8 @@ public final class NvSegmentedControlAndroidComponent extends NvStatefulViewComp
                 ? model.tintRgba()
                 : SegmentedControlModel.pillRgba(dark);
         final int pillArgb = Rgba.toArgb(pillRgba);
-        final int textRgba = resolveTextRgba(scene, nodeIndex, Rgba.a(visBg) > 0, dark);
+        final int textRgba = ControlStyle.resolveForegroundRgba(
+                scene, tables.typography, nodeIndex, Rgba.a(visBg) > 0, SegmentedControlModel.textRgba(dark));
         final int unselectedTextArgb = Rgba.toArgb(textRgba);
         final int selectedTextArgb = model.hasTint()
                 ? Rgba.toArgb(SegmentedControlModel.contrastingTextRgba(model.tintRgba(), trackRgba))
@@ -371,21 +363,6 @@ public final class NvSegmentedControlAndroidComponent extends NvStatefulViewComp
         }
     }
 
-    private int resolveTextRgba(SceneReader scene, int nodeIndex, boolean hasExplicitBg, boolean dark) {
-        if (tables.typography != null) {
-            final int tr = scene.rowOf(tables.typography, nodeIndex);
-            if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.COLOR)) {
-                final int c = tables.typography.color(tr, NvTables.Typography.COLOR);
-                if (Rgba.a(c) > 0) return c;
-            }
-            if (hasExplicitBg) {
-                final int inherited = SceneSemantics.resolveInheritedColor(scene, tables.typography, nodeIndex);
-                if (inherited != SceneSemantics.DEFAULT_COLOR && Rgba.a(inherited) > 0) return inherited;
-            }
-        }
-        return SegmentedControlModel.textRgba(dark);
-    }
-
     private static void dispatchChange(NodeState state, int nodeId, int segIndex) {
         if (state.host == null) return;
         final int encoded = SegmentedControlModel.encodeSegmentIndex(segIndex);
@@ -414,7 +391,6 @@ public final class NvSegmentedControlAndroidComponent extends NvStatefulViewComp
         final GradientDrawable trackBackground = new GradientDrawable();
         final List<Button> buttons = new ArrayList<>();
         final List<GradientDrawable> pillDrawables = new ArrayList<>();
-        View.OnLayoutChangeListener layoutListener;
         float resolvedOuterRadiusDp;
         float resolvedPillRadiusDp;
         List<OptionList.Option> options = Collections.emptyList();

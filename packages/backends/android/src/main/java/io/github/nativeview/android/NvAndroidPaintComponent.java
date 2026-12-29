@@ -11,6 +11,7 @@ import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.generated.NvTables;
 
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
@@ -53,10 +54,17 @@ public interface NvAndroidPaintComponent extends NvAndroidComponent {
         return p;
     }
 
-    /** Coalesced 1 Hz main-looper repaint driver shared by live time-varying paint components. */
+    /** Coalesced 1 Hz main-looper repaint driver shared by live time-varying components. */
     final class LiveSecondTicker {
+        /** Per-node 1 Hz tick handler; returning {@code false} removes the node from the live set. */
+        @FunctionalInterface
+        public interface NodeTickHandler {
+            boolean onSecondTick(int nodeId, long nowEpochSeconds);
+        }
+
         private final LongSupplier nowEpochMillis;
         private final boolean liveClock;
+        private final NodeTickHandler onNodeTick;
         private final HashSet<Integer> liveNodes = new HashSet<>();
         private final Runnable tickRunnable = this::onTick;
         private IntConsumer lastInvalidate;
@@ -64,8 +72,13 @@ public interface NvAndroidPaintComponent extends NvAndroidComponent {
         private boolean tickScheduled;
 
         public LiveSecondTicker(LongSupplier nowEpochMillis, boolean liveClock) {
+            this(nowEpochMillis, liveClock, null);
+        }
+
+        public LiveSecondTicker(LongSupplier nowEpochMillis, boolean liveClock, NodeTickHandler onNodeTick) {
             this.nowEpochMillis = Objects.requireNonNull(nowEpochMillis, "nowEpochMillis");
             this.liveClock = liveClock;
+            this.onNodeTick = onNodeTick;
         }
 
         public long nowEpochSeconds() { return Math.floorDiv(nowEpochMillis.getAsLong(), 1000L); }
@@ -75,6 +88,12 @@ public interface NvAndroidPaintComponent extends NvAndroidComponent {
         public void setLive(int nodeId, boolean live) {
             if (!liveClock) return;
             if (live) liveNodes.add(nodeId); else liveNodes.remove(nodeId);
+        }
+
+        /** Updates {@code nodeId}'s live membership and schedules/cancels the 1 Hz tick immediately. */
+        public void setLiveAndSync(int nodeId, boolean live) {
+            if (live && liveClock) { liveNodes.add(nodeId); ensureTickScheduled(); }
+            else { liveNodes.remove(nodeId); if (liveNodes.isEmpty()) cancelTick(); }
         }
 
         public void remove(int nodeId) { liveNodes.remove(nodeId); }
@@ -103,7 +122,7 @@ public interface NvAndroidPaintComponent extends NvAndroidComponent {
         }
 
         private void ensureTickScheduled() {
-            if (tickScheduled || !liveClock || liveNodes.isEmpty() || lastInvalidate == null) return;
+            if (tickScheduled || !liveClock || liveNodes.isEmpty() || (onNodeTick == null && lastInvalidate == null)) return;
             if (mainHandler == null) {
                 final Looper main = Looper.getMainLooper();
                 if (main == null) return;
@@ -117,8 +136,16 @@ public interface NvAndroidPaintComponent extends NvAndroidComponent {
 
         private void onTick() {
             tickScheduled = false;
+            if (!liveClock || liveNodes.isEmpty()) return;
+            if (onNodeTick != null) {
+                final long nowS = nowEpochSeconds();
+                final Iterator<Integer> it = liveNodes.iterator();
+                while (it.hasNext()) { if (!onNodeTick.onSecondTick(it.next(), nowS)) it.remove(); }
+                if (!liveNodes.isEmpty()) ensureTickScheduled();
+                return;
+            }
             final IntConsumer invalidate = lastInvalidate;
-            if (!liveClock || liveNodes.isEmpty() || invalidate == null) return;
+            if (invalidate == null) return;
             for (Integer nodeId : liveNodes) invalidate.accept(nodeId);
             ensureTickScheduled();
         }

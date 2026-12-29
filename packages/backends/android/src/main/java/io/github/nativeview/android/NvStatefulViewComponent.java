@@ -1,8 +1,14 @@
 package io.github.nativeview.android;
 
+import android.app.Dialog;
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
+import android.widget.Button;
+import android.widget.CompoundButton;
+import android.widget.FrameLayout;
 
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.SceneReader;
@@ -13,6 +19,9 @@ import io.github.nativeview.host.generated.NvTables;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Base of native-view components that keep one {@link NodeState} per mounted node: indexes states
@@ -37,6 +46,10 @@ public abstract class NvStatefulViewComponent<S extends NvStatefulViewComponent.
         public boolean effectiveDisabled;
         public boolean hasFocus;
         public boolean appliedFallbackLabel;
+        public boolean syncing;
+        public View.OnLayoutChangeListener layoutListener;
+        public View.OnAttachStateChangeListener attachListener;
+        public Dialog activeDialog;
         /** Laid-out size in dp (0 before the first layout). */
         public float widthDp;
         public float heightDp;
@@ -75,6 +88,22 @@ public abstract class NvStatefulViewComponent<S extends NvStatefulViewComponent.
 
         /** Releases listeners and transient UI; the state is dropped afterwards. */
         public abstract void detach();
+
+        /** Safely dismisses {@link #activeDialog} if showing (ignoring teardown window races). */
+        public final void dismissDialog() {
+            final Dialog d = activeDialog;
+            activeDialog = null;
+            if (d != null && d.isShowing()) { try { d.dismiss(); } catch (IllegalArgumentException ignored) {} }
+        }
+
+        /** Dismisses any dialog, removes tracked layout/attach listeners from {@code target}, and clears root click/focus listeners. */
+        protected final void detachControl(View target) {
+            dismissDialog();
+            if (target != null && layoutListener != null) { target.removeOnLayoutChangeListener(layoutListener); layoutListener = null; }
+            if (target != null && attachListener != null) { target.removeOnAttachStateChangeListener(attachListener); attachListener = null; }
+            view.setOnClickListener(null);
+            view.setOnFocusChangeListener(null);
+        }
 
         /** Runs {@code check} after pending focus moves settle, replacing an earlier pending check. */
         public final void scheduleBlurCheck(Runnable check) {
@@ -201,6 +230,80 @@ public abstract class NvStatefulViewComponent<S extends NvStatefulViewComponent.
             byView.remove(view);
             detachUntracked(view);
         }
+    }
+
+    /** Factory for dialog-trigger control states constructed by {@link #mountDialogTrigger}. */
+    @FunctionalInterface
+    protected interface TriggerStateFactory<S> {
+        S create(View view, Button button, int subtag, FrameHost host, float density);
+    }
+
+    /** Mounts a dialog-trigger control (or child-hosting {@link FrameLayout} container) with shared focus, click, detach, and layout wiring. */
+    protected final View mountDialogTrigger(
+            Context context, int nodeId, int subtag, boolean isContainer, boolean focusableInTouchMode,
+            SceneReader scene, TableReader table, FrameHost host, float density,
+            TriggerStateFactory<S> factory, BiConsumer<S, Integer> onOpen, Consumer<S> clamp) {
+        final float d = NvControlViews.sanitizeDensity(density);
+        final Button button = isContainer ? null : new Button(context);
+        final View view = button != null ? button : new FrameLayout(context);
+        final S st = factory.create(view, button, subtag, host, d);
+        track(nodeId, st);
+        bindFocus(view, st, nodeId, true);
+        if (button != null) {
+            button.setAllCaps(false); button.setIncludeFontPadding(false); button.setStateListAnimator(null);
+            button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            button.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+            button.setMaxLines(1); button.setEllipsize(TextUtils.TruncateAt.END);
+            button.setMinWidth(0); button.setMinimumWidth(0); button.setMinHeight(0); button.setMinimumHeight(0);
+            if (!focusableInTouchMode) button.setFocusableInTouchMode(false);
+            button.setOnClickListener(v -> { if (reconcileDepth == 0 && !st.effectiveDisabled && !NvControlViews.isSubtreeDisabled(v)) onOpen.accept(st, nodeId); });
+            st.attachListener = new View.OnAttachStateChangeListener() {
+                @Override public void onViewAttachedToWindow(View v) {}
+                @Override public void onViewDetachedFromWindow(View v) { st.dismissDialog(); }
+            };
+            button.addOnAttachStateChangeListener(st.attachListener);
+            if (clamp != null) bindLayoutClamp(button, st, clamp);
+        }
+        applyRow(st, nodeId, scene, table, host, d);
+        return view;
+    }
+
+    /** Wires focus/blur forwarding on {@code view}, gating focus gains on enabled state and reconcile depth. */
+    protected final void bindFocus(View view, S st, int nodeId, boolean checkSubtree) {
+        view.setOnFocusChangeListener((v, hasFocus) -> {
+            if (reconcileDepth != 0 || st.host == null) return;
+            if (hasFocus && v.isEnabled() && !st.effectiveDisabled && (!checkSubtree || !NvControlViews.isSubtreeDisabled(v))) {
+                st.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
+            } else if (!hasFocus) st.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
+        });
+    }
+
+    /** Tracks layout-box size changes in dp on {@code target} and invokes {@code clamp} when size changes. */
+    protected final void bindLayoutClamp(View target, S st, Consumer<S> clamp) {
+        st.layoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
+            final int wPx = r - l, hPx = b - t;
+            if ((wPx == (or - ol) && hPx == (ob - ot)) || wPx <= 0 || hPx <= 0 || st.density <= 0f) return;
+            st.widthDp = wPx / st.density; st.heightDp = hPx / st.density;
+            clamp.accept(st);
+        };
+        target.addOnLayoutChangeListener(st.layoutListener);
+    }
+
+    /** Wires controlled checked-state revert + swipe/keyboard press dispatch and layout clamping on a {@link CompoundButton}. */
+    protected final void bindControlledCheck(
+            CompoundButton btn, S st, int nodeId, BooleanSupplier expected, BooleanSupplier inPerformClick, Consumer<S> clamp) {
+        btn.setOnCheckedChangeListener((bv, isChecked) -> {
+            if (st.syncing || reconcileDepth != 0) return;
+            final boolean want = expected.getAsBoolean();
+            if (isChecked != want) {
+                st.syncing = true;
+                try { bv.setChecked(want); } finally { st.syncing = false; }
+                if (!inPerformClick.getAsBoolean() && !st.effectiveDisabled && !NvControlViews.isSubtreeDisabled(bv) && st.host != null) {
+                    st.host.send(r -> r.press(nodeId, NvControlViews.nowUs(), st.widthDp * 0.5f, st.heightDp * 0.5f));
+                }
+            }
+        });
+        bindLayoutClamp(btn, st, clamp);
     }
 
     /** Returns {@code containerSubtag} when the node has visual children, else {@code controlSubtag}. */

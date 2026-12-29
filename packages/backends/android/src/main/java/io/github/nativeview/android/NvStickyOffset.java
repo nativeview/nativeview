@@ -70,7 +70,7 @@ final class NvStickyOffset {
         if (n == null) return;
         final Binding b = byId.get(n.id);
         if (b == null) return;
-        resetOffset(n, b, density);
+        applyStackingOnly(n, b, density);
         byId.remove(n.id);
         bindings.remove(b);
     }
@@ -97,7 +97,7 @@ final class NvStickyOffset {
             final int idx = s.resolve(b.nodeId);
             if (idx <= 0 || !StickyPosition.isSticky(s, layout, idx)) {
                 final NvViewNode n = r.node(b.nodeId);
-                if (n != null) resetOffset(n, b, density);
+                if (n != null) applyStackingOnly(n, b, density);
                 byId.remove(b.nodeId);
                 bindings.remove(i);
             } else {
@@ -172,7 +172,7 @@ final class NvStickyOffset {
         for (int i = 0; i < bindings.size(); i++) {
             final Binding b = bindings.get(i);
             final NvViewNode n = r.node(b.nodeId);
-            if (n != null) resetOffset(n, b, density);
+            if (n != null) applyStackingOnly(n, b, density);
         }
         bindings.clear();
         byId.clear();
@@ -215,16 +215,6 @@ final class NvStickyOffset {
         final int wantTop = Math.round((baseY + scratchXY[1]) * density);
         final int deltaX = wantLeft - v.getLeft();
         final int deltaY = wantTop - v.getTop();
-        if (deltaX != 0) v.offsetLeftAndRight(deltaX);
-        if (deltaY != 0) v.offsetTopAndBottom(deltaY);
-    }
-
-    private static void resetOffset(NvViewNode node, Binding b, float density) {
-        final View v = node.view;
-        if (v == null) return;
-        final float baseY = node.stackingHostId != 0 ? node.promotedY : node.y;
-        final int deltaX = baseLeftPx(node, v, density) - v.getLeft();
-        final int deltaY = Math.round(baseY * density) - v.getTop();
         if (deltaX != 0) v.offsetLeftAndRight(deltaX);
         if (deltaY != 0) v.offsetTopAndBottom(deltaY);
     }

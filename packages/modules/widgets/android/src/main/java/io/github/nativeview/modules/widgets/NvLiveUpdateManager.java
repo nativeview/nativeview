@@ -73,24 +73,16 @@ public final class NvLiveUpdateManager {
     };
 
     /** Resolved progress segment ready for Android 16 {@link Notification.ProgressStyle.Segment}. */
-    public static final class ResolvedSegment {
-        public final int length;
-        public final Integer argbColor;
-
+    public static final class ResolvedSegment extends LiveUpdates.ProgressSegment {
         public ResolvedSegment(int length, Integer argbColor) {
-            this.length = length;
-            this.argbColor = argbColor;
+            super(length, argbColor);
         }
     }
 
     /** Resolved milestone point ready for Android 16 {@link Notification.ProgressStyle.Point}. */
-    public static final class ResolvedPoint {
-        public final int position;
-        public final Integer argbColor;
-
+    public static final class ResolvedPoint extends LiveUpdates.ProgressPoint {
         public ResolvedPoint(int position, Integer argbColor) {
-            this.position = position;
-            this.argbColor = argbColor;
+            super(position, argbColor);
         }
     }
 

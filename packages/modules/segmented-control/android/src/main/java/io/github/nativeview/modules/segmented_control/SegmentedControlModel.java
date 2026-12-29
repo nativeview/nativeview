@@ -12,6 +12,7 @@ import io.github.nativeview.modules.segmented_control.generated.NvSegmentedContr
 
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Pure Java row decoder, strict {@code nv.res.segmented_options} flat-word codec, and
@@ -21,6 +22,8 @@ import java.util.List;
 public final class SegmentedControlModel {
     public static final int MAX_SEGMENTS = 32;
     public static final int MAX_SEGMENT_STR_BYTES = 1024;
+    public static final OptionList.Spec OPTIONS_SPEC = new OptionList.Spec(
+            NvSegmentedControlTables.SegmentedControl.OPTIONS_RESOURCE_KIND, MAX_SEGMENTS, MAX_SEGMENT_STR_BYTES);
     public static final int SEGMENT_OPTION_FLAG_DISABLED = OptionList.FLAG_DISABLED;
     public static final int SEGMENT_NONE = -1; // 0xFFFF_FFFF unsigned
     public static final float DISABLED_OPACITY =
@@ -232,5 +235,20 @@ public final class SegmentedControlModel {
 
     public int tintRgba() {
         return tintRgba;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof SegmentedControlModel)) return false;
+        final SegmentedControlModel m = (SegmentedControlModel) o;
+        return optionsResourceId == m.optionsResourceId && selectedIndex == m.selectedIndex
+                && disabled == m.disabled && hasTint == m.hasTint && tintRgba == m.tintRgba
+                && label.equals(m.label);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(optionsResourceId, selectedIndex, disabled, label, hasTint, tintRgba);
     }
 }

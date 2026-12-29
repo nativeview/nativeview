@@ -3,12 +3,9 @@ package io.github.nativeview.modules.time_picker;
 import android.app.Activity;
 import android.app.TimePickerDialog;
 import android.content.Context;
-import android.content.ContextWrapper;
 import android.graphics.drawable.GradientDrawable;
-import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.ContextThemeWrapper;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -17,6 +14,7 @@ import android.widget.FrameLayout;
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.android.NvControlViews;
 import io.github.nativeview.android.NvStatefulViewComponent;
+import io.github.nativeview.host.ControlStyle;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -84,66 +82,9 @@ public final class NvTimePickerAndroidComponent extends NvStatefulViewComponent<
     public View mount(
             Context context, int nodeId, int subtag,
             SceneReader scene, TableReader table, FrameHost host, float density) {
-        final float d = NvControlViews.sanitizeDensity(density);
-        final View view;
-        final Button button;
-        if (subtag == SUBTAG_CONTAINER) {
-            view = new FrameLayout(context);
-            button = null;
-        } else {
-            button = new Button(context);
-            button.setAllCaps(false);
-            button.setIncludeFontPadding(false);
-            button.setStateListAnimator(null);
-            button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-            button.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
-            button.setMaxLines(1);
-            button.setEllipsize(TextUtils.TruncateAt.END);
-            button.setMinWidth(0);
-            button.setMinimumWidth(0);
-            button.setMinHeight(0);
-            button.setMinimumHeight(0);
-            button.setFocusableInTouchMode(false);
-            view = button;
-        }
-
-        final NodeState state = new NodeState(view, button, subtag, host, d);
-        track(nodeId, state);
-        
-        view.setOnFocusChangeListener((v, hasFocus) -> {
-            if (reconcileDepth != 0 || state.host == null) return;
-            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !NvControlViews.isSubtreeDisabled(v)) {
-                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
-            } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
-            }
-        });
-
-        if (button != null) {
-            button.setOnClickListener(v -> {
-                if (reconcileDepth != 0 || state.effectiveDisabled || NvControlViews.isSubtreeDisabled(v)) return;
-                openDialog(state, nodeId);
-            });
-            state.attachListener = new View.OnAttachStateChangeListener() {
-                @Override public void onViewAttachedToWindow(View v) {}
-                @Override public void onViewDetachedFromWindow(View v) { state.dismissDialog(); }
-            };
-            button.addOnAttachStateChangeListener(state.attachListener);
-            state.layoutListener = (v, left, top, right, bottom, ol, ot, or, ob) -> {
-                final int wPx = right - left;
-                final int hPx = bottom - top;
-                if (wPx == (or - ol) && hPx == (ob - ot)) return;
-                if (wPx > 0 && hPx > 0 && state.density > 0f) {
-                    state.widthDp = wPx / state.density;
-                    state.heightDp = hPx / state.density;
-                    applyGeometryClamp(state);
-                }
-            };
-            button.addOnLayoutChangeListener(state.layoutListener);
-        }
-
-        applyRow(state, nodeId, scene, table, host, d);
-        return view;
+        return mountDialogTrigger(
+                context, nodeId, subtag, subtag == SUBTAG_CONTAINER, false,
+                scene, table, host, density, NodeState::new, this::openDialog, NvTimePickerAndroidComponent::applyGeometryClamp);
     }
 
     private void openDialog(NodeState st, int nodeId) {
@@ -274,7 +215,8 @@ public final class NvTimePickerAndroidComponent extends NvStatefulViewComponent<
         }
 
         final boolean dark = st.effectiveDark;
-        final int resolvedTextArgb = resolveTextArgb(scene, nodeIndex, Rgba.a(visBg) > 0, dark);
+        final int resolvedTextArgb = ControlStyle.resolveForegroundArgb(
+                scene, tables.typography, nodeIndex, Rgba.a(visBg) > 0, TimePickerModel.textRgba(dark));
         final int textArgb = isPlaceholder
                 ? Rgba.toArgb(TimePickerModel.placeholderRgba(dark))
                 : resolvedTextArgb;
@@ -343,21 +285,6 @@ public final class NvTimePickerAndroidComponent extends NvStatefulViewComponent<
         applyGeometryClamp(st);
     }
 
-    private int resolveTextArgb(SceneReader scene, int nodeIndex, boolean hasExplicitBg, boolean dark) {
-        if (tables.typography != null) {
-            final int tr = scene.rowOf(tables.typography, nodeIndex);
-            if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.COLOR)) {
-                final int c = tables.typography.color(tr, NvTables.Typography.COLOR);
-                if (Rgba.a(c) > 0) return Rgba.toArgb(c);
-            }
-            if (hasExplicitBg) {
-                final int inherited = SceneSemantics.resolveInheritedColor(scene, tables.typography, nodeIndex);
-                if (inherited != SceneSemantics.DEFAULT_COLOR && Rgba.a(inherited) > 0) return Rgba.toArgb(inherited);
-            }
-        }
-        return Rgba.toArgb(TimePickerModel.textRgba(dark));
-    }
-
     private static void dispatchTimeChange(NodeState state, int nodeId, int secs) {
         if (state.host == null) return;
         final int encoded = TimePickerModel.encodeTimePayload(secs);
@@ -377,9 +304,6 @@ public final class NvTimePickerAndroidComponent extends NvStatefulViewComponent<
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
         final ClockGlyphDrawable clockDrawable = new ClockGlyphDrawable();
-        View.OnLayoutChangeListener layoutListener;
-        View.OnAttachStateChangeListener attachListener;
-        TimePickerDialog activeDialog;
         int value = TimePickerModel.TIME_NONE;
         int min = TimePickerModel.TIME_NONE;
         int max = TimePickerModel.TIME_NONE;
@@ -405,35 +329,11 @@ public final class NvTimePickerAndroidComponent extends NvStatefulViewComponent<
             this.subtag = subtag;
         }
 
-        void dismissDialog() {
-            final TimePickerDialog d = activeDialog;
-            activeDialog = null;
-            if (d != null && d.isShowing()) {
-                try {
-                    d.dismiss();
-                } catch (IllegalArgumentException ignored) {
-                    // Window may already be detached during Activity teardown.
-                }
-            }
-        }
-
         @Override
         public void detach() {
             detached = true;
             host = null;
-            dismissDialog();
-            if (button != null) {
-                if (layoutListener != null) {
-                    button.removeOnLayoutChangeListener(layoutListener);
-                    layoutListener = null;
-                }
-                if (attachListener != null) {
-                    button.removeOnAttachStateChangeListener(attachListener);
-                    attachListener = null;
-                }
-            }
-            view.setOnClickListener(null);
-            view.setOnFocusChangeListener(null);
+            detachControl(button);
         }
     }
 }

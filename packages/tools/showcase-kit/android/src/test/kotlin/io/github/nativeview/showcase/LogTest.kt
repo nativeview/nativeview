@@ -1,5 +1,7 @@
 package io.github.nativeview.showcase
 
+import io.github.nativeview.host.DirectException
+import io.github.nativeview.host.WireCodec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,5 +46,39 @@ class LogTest {
         assertEquals("STATUS_-77", statusName(-77))
         assertEquals("boom", formatDirectError(IllegalStateException("boom")))
         assertEquals("IllegalStateException", formatDirectError(IllegalStateException()))
+    }
+
+    @Test
+    fun recordsDirectErrorWithAndWithoutMessageAndScope() {
+        val log = BoundedLog<ResultLogEntry>(4)
+        val withMsg = recordDirectError(
+            "read",
+            DirectException(WireCodec.ModStatus.NOT_FOUND.code, "missing file"),
+            log,
+        )
+        assertEquals(WireCodec.ModStatus.NOT_FOUND.code, withMsg.statusCode)
+        assertEquals("NOT_FOUND", withMsg.statusName)
+        assertEquals("NOT_FOUND (${WireCodec.ModStatus.NOT_FOUND.code}): missing file", withMsg.detail)
+        assertEquals("read failed: NOT_FOUND", withMsg.statusLine)
+        assertEquals("ERR read -> NOT_FOUND (${WireCodec.ModStatus.NOT_FOUND.code})", withMsg.logLine)
+
+        val nullMsg = recordDirectError(
+            "unlock",
+            DirectException(WireCodec.ModStatus.UNSUPPORTED.code, null),
+            log,
+            scope = "KeyStore",
+        )
+        assertEquals("UNSUPPORTED (${WireCodec.ModStatus.UNSUPPORTED.code})", nullMsg.detail)
+        assertEquals("unlock failed: UNSUPPORTED", nullMsg.statusLine)
+        assertEquals("ERR [KeyStore] unlock -> UNSUPPORTED (${WireCodec.ModStatus.UNSUPPORTED.code})", nullMsg.logLine)
+
+        val blankMsg = recordDirectError(
+            "write",
+            DirectException(WireCodec.ModStatus.IO_ERROR.code, "   "),
+            log,
+        )
+        assertEquals("IO_ERROR (${WireCodec.ModStatus.IO_ERROR.code})", blankMsg.detail)
+        assertEquals(3, log.snapshot.size)
+        assertTrue(log.snapshot.all { it.isError })
     }
 }

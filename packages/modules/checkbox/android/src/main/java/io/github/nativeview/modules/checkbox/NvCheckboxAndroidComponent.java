@@ -137,47 +137,15 @@ public final class NvCheckboxAndroidComponent extends NvStatefulViewComponent<Nv
 
         final NodeState state = new NodeState(view, cb, defaultDrawable, subtag, host, d);
         track(nodeId, state);
-
-        view.setOnFocusChangeListener((v, hasFocus) -> {
-            if (reconcileDepth != 0 || state.host == null) return;
-            if (hasFocus && v.isEnabled() && !state.effectiveDisabled) {
-                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
-            } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
-            }
-        });
-
+        bindFocus(view, state, nodeId, false);
         if (cb != null) {
-            cb.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                if (state.syncing || reconcileDepth != 0) return;
-                final boolean expectedChecked = state.checkboxState == CheckboxState.CHECKED;
-                if (isChecked != expectedChecked) {
-                    state.syncing = true;
-                    try {
-                        buttonView.setChecked(expectedChecked);
-                    } finally {
-                        state.syncing = false;
-                    }
-                    if (!cb.inPerformClick
-                            && !state.effectiveDisabled
-                            && !NvControlViews.isSubtreeDisabled(buttonView)
-                            && state.host != null) {
-                        state.host.send(
-                                r -> r.press(nodeId, NvControlViews.nowUs(), state.widthDp * 0.5f, state.heightDp * 0.5f));
-                    }
-                }
-            });
-            state.layoutListener = (v, left, top, right, bottom, ol, ot, or, ob) -> {
-                final int wPx = right - left;
-                final int hPx = bottom - top;
-                if (wPx == (or - ol) && hPx == (ob - ot)) return;
-                if (wPx > 0 && hPx > 0 && state.density > 0f) {
-                    state.widthDp = wPx / state.density;
-                    state.heightDp = hPx / state.density;
-                    applyGeometryClamp(state);
-                }
-            };
-            cb.addOnLayoutChangeListener(state.layoutListener);
+            bindControlledCheck(
+                    cb,
+                    state,
+                    nodeId,
+                    () -> state.checkboxState == CheckboxState.CHECKED,
+                    () -> cb.inPerformClick,
+                    NvCheckboxAndroidComponent::applyGeometryClamp);
         }
 
         applyRow(state, nodeId, scene, table, host, d);
@@ -498,9 +466,7 @@ public final class NvCheckboxAndroidComponent extends NvStatefulViewComponent<Nv
         final IndeterminateDrawable indeterminateDrawable = new IndeterminateDrawable();
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
-        View.OnLayoutChangeListener layoutListener;
         int checkboxState = CheckboxState.UNCHECKED;
-        boolean syncing;
         boolean showingIndeterminate;
         boolean tintStyled;
         boolean bgStyled;
@@ -527,15 +493,8 @@ public final class NvCheckboxAndroidComponent extends NvStatefulViewComponent<Nv
 
         @Override
         public void detach() {
-            if (checkBox != null) {
-                checkBox.setOnCheckedChangeListener(null);
-                if (layoutListener != null) {
-                    checkBox.removeOnLayoutChangeListener(layoutListener);
-                    layoutListener = null;
-                }
-            }
-            view.setOnClickListener(null);
-            view.setOnFocusChangeListener(null);
+            if (checkBox != null) checkBox.setOnCheckedChangeListener(null);
+            detachControl(checkBox);
         }
     }
 }

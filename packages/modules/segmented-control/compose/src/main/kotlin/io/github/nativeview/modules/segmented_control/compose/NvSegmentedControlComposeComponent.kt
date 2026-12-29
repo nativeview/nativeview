@@ -41,6 +41,7 @@ import io.github.nativeview.compose.NvNode
 import io.github.nativeview.compose.NvResourceLookup
 import io.github.nativeview.compose.NvSurfaceController
 import io.github.nativeview.compose.nvLeafMeasurer
+import io.github.nativeview.host.ControlStyle
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.Rgba
@@ -56,21 +57,24 @@ import io.github.nativeview.modules.segmented_control.generated.NvSegmentedContr
 /** Compose-immutable snapshot of an `nv.segmented_control` node captured during `NvSceneCapture`. */
 @Immutable
 data class NvSegmentedControlSnapshot(
+    val model: SegmentedControlModel,
     val options: List<OptionList.Option>,
-    override val resourceId: Int,
-    val selectedIndex: Int = -1,
-    val disabled: Boolean = false,
-    val label: String = "",
-    val hasTint: Boolean = false,
-    val tintRgba: Int = 0,
-    val hasExplicitOpacity: Boolean = false,
-    val hasExplicitZeroRadius: Boolean = false,
-    val hasExplicitTextColor: Boolean = false,
-    val hasExplicitFontSize: Boolean = false,
-    val hasExplicitFontWeight: Boolean = false,
-    val hasVisualChildren: Boolean = false,
-    val colorScheme: Int = NvTables.Values.ColorSchemeHint.AUTO,
-) : NvComponentSnapshot
+    val chrome: ControlStyle = ControlStyle.DEFAULT,
+) : NvComponentSnapshot {
+    override val resourceId: Int get() = model.optionsResourceId()
+    val selectedIndex: Int get() = model.selectedIndex()
+    val disabled: Boolean get() = model.disabled()
+    val label: String get() = model.label()
+    val hasTint: Boolean get() = model.hasTint()
+    val tintRgba: Int get() = model.tintRgba()
+    val hasExplicitOpacity: Boolean get() = chrome.hasExplicitOpacity
+    val hasExplicitZeroRadius: Boolean get() = chrome.hasExplicitZeroRadius
+    val hasExplicitTextColor: Boolean get() = chrome.hasExplicitTextColor
+    val hasExplicitFontSize: Boolean get() = chrome.hasExplicitFontSize
+    val hasExplicitFontWeight: Boolean get() = chrome.hasExplicitFontWeight
+    val hasVisualChildren: Boolean get() = chrome.hasVisualChildren
+    val colorScheme: Int get() = chrome.colorScheme
+}
 
 /**
  * Pluggable Jetpack Compose [NvComposeNativeViewComponent] for `nv.segmented_control`: mounts
@@ -108,66 +112,10 @@ class NvSegmentedControlComposeComponent : NvComposeNativeViewComponent {
     ): NvComponentSnapshot? {
         val model = SegmentedControlModel.decode(scene, table, nodeIndex) ?: return null
         val prevSeg = prev as? NvSegmentedControlSnapshot
-        val resId = model.optionsResourceId()
-        val options = if (prevSeg != null && prevSeg.resourceId == resId && reusable(resId)) {
-            prevSeg.options
-        } else {
-            decodeResourceOptions(resources, resId)
-        }
-        val hasVisual = SceneSemantics.hasVisualChildren(
-            scene,
-            nodeIndex,
-            scene.findTable(NvTables.Layout.KEY),
+        val options = resources.resolveOptions(
+            prevSeg?.options, prevSeg?.resourceId ?: 0, model.optionsResourceId(), reusable, SegmentedControlModel.OPTIONS_SPEC,
         )
-        var hasExplicitOpacity = false
-        var hasExplicitZeroRadius = false
-        val visual = scene.findTable(NvTables.Visual.KEY)
-        if (visual != null) {
-            val vr = scene.rowOf(visual, nodeIndex)
-            if (vr >= 0) {
-                val bg = visual.color(vr, NvTables.Visual.BACKGROUND)
-                val bw = SceneSemantics.finite(visual.f32(vr, NvTables.Visual.BORDER_WIDTH), 0f)
-                val rawOp = SceneSemantics.finite(visual.f32(vr, NvTables.Visual.OPACITY), 1f)
-                hasExplicitOpacity = rawOp.coerceIn(0f, 1f) < 1f
-                hasExplicitZeroRadius = SceneSemantics.isExplicitZeroRadius(
-                    visual,
-                    vr,
-                    Rgba.a(bg) > 0,
-                    bw > 0f,
-                    hasExplicitOpacity,
-                )
-            }
-        }
-        var hasExplicitTextColor = false
-        var hasExplicitFontSize = false
-        var hasExplicitFontWeight = false
-        val typo = scene.findTable(NvTables.Typography.KEY)
-        if (typo != null) {
-            val tr = scene.rowOf(typo, nodeIndex)
-            if (tr >= 0) {
-                hasExplicitTextColor = typo.isExplicit(tr, NvTables.Typography.COLOR)
-                hasExplicitFontSize = typo.isExplicit(tr, NvTables.Typography.FONT_SIZE)
-                hasExplicitFontWeight = typo.isExplicit(tr, NvTables.Typography.FONT_WEIGHT)
-            }
-        }
-        val tables = SceneSemantics.Tables().bind(scene)
-        val colorScheme = SceneSemantics.effectiveColorScheme(scene, tables, nodeIndex)
-        return NvSegmentedControlSnapshot(
-            options = options,
-            resourceId = resId,
-            selectedIndex = model.selectedIndex(),
-            disabled = model.disabled(),
-            label = model.label(),
-            hasTint = model.hasTint(),
-            tintRgba = model.tintRgba(),
-            hasExplicitOpacity = hasExplicitOpacity,
-            hasExplicitZeroRadius = hasExplicitZeroRadius,
-            hasExplicitTextColor = hasExplicitTextColor,
-            hasExplicitFontSize = hasExplicitFontSize,
-            hasExplicitFontWeight = hasExplicitFontWeight,
-            hasVisualChildren = hasVisual,
-            colorScheme = colorScheme,
-        )
+        return NvSegmentedControlSnapshot(model, options, ControlStyle.read(scene, nodeIndex))
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
@@ -353,18 +301,6 @@ class NvSegmentedControlComposeComponent : NvComposeNativeViewComponent {
                     }
                 }
             }
-        }
-    }
-
-    private companion object {
-        fun decodeResourceOptions(
-            resources: NvResourceLookup,
-            resId: Int,
-        ): List<OptionList.Option> {
-            if (resId == 0) return emptyList()
-            val res = resources.resource(resId) ?: return emptyList()
-            if (res.kind != NvSegmentedControlTables.SegmentedControl.OPTIONS_RESOURCE_KIND) return emptyList()
-            return SegmentedControlModel.decodeOptions(res.bytes) ?: emptyList()
         }
     }
 }

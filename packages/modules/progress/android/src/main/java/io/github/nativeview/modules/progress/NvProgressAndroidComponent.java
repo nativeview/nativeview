@@ -4,14 +4,13 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Handler;
-import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
+import io.github.nativeview.android.NvAndroidPaintComponent;
 import io.github.nativeview.android.NvControlViews;
 import io.github.nativeview.android.NvStatefulViewComponent;
 import io.github.nativeview.host.FrameHost;
@@ -25,8 +24,6 @@ import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.progress.generated.NvProgressTables;
 
-import java.util.HashSet;
-import java.util.Iterator;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 
@@ -43,12 +40,7 @@ public final class NvProgressAndroidComponent extends NvStatefulViewComponent<Nv
     static final int SUBTAG_CONTAINER = 1;
     static final int MAX_STEPS = 1000;
 
-    private final LongSupplier nowEpochMillis;
-    private final boolean liveClock;
-    private final HashSet<Integer> liveNodes = new HashSet<>();
-    private final Runnable tickRunnable = this::onTick;
-    private Handler mainHandler;
-    private boolean tickScheduled;
+    private final NvAndroidPaintComponent.LiveSecondTicker ticker;
 
     /** Creates a component reading the system wall clock with a coalesced 1 Hz live update driver. */
     public NvProgressAndroidComponent() {
@@ -61,8 +53,7 @@ public final class NvProgressAndroidComponent extends NvStatefulViewComponent<Nv
     }
 
     private NvProgressAndroidComponent(LongSupplier nowEpochMillis, boolean liveClock) {
-        this.nowEpochMillis = Objects.requireNonNull(nowEpochMillis, "nowEpochMillis");
-        this.liveClock = liveClock;
+        this.ticker = new NvAndroidPaintComponent.LiveSecondTicker(nowEpochMillis, liveClock, this::tickNode);
     }
 
     /** Creates a component pinned to {@code epochSeconds} for deterministic tests and snapshots. */
@@ -81,15 +72,20 @@ public final class NvProgressAndroidComponent extends NvStatefulViewComponent<Nv
     }
 
     boolean isTickScheduledForTest() {
-        return tickScheduled;
+        return ticker.isScheduled();
     }
 
     int liveNodeCountForTest() {
-        return liveNodes.size();
+        return ticker.liveNodeCount();
     }
 
-    private long nowEpochSeconds() {
-        return Math.floorDiv(nowEpochMillis.getAsLong(), 1000L);
+    private boolean tickNode(int nodeId, long nowS) {
+        final NodeState st = states.get(nodeId);
+        if (st == null || st.progressBar == null || st.progressBar.getVisibility() != View.VISIBLE) {
+            return false;
+        }
+        applyProgressValue(st, nowS);
+        return ProgressModel.isTimeVarying(st.indeterminate, st.timerStartS, st.timerEndS) && nowS < st.timerEndS;
     }
 
     @Override
@@ -169,45 +165,23 @@ public final class NvProgressAndroidComponent extends NvStatefulViewComponent<Nv
 
         final NodeState state = new NodeState(view, bar, subtag, host, d);
         track(nodeId, state);
-
-        view.setOnFocusChangeListener((v, hasFocus) -> {
-            if (reconcileDepth != 0 || state.host == null) return;
-            if (hasFocus && v.isEnabled()) {
-                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
-            } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
-            }
-        });
+        bindFocus(view, state, nodeId, false);
 
         if (bar != null) {
-            state.layoutListener = (v, left, top, right, bottom, ol, ot, or, ob) -> {
-                final int wPx = right - left;
-                final int hPx = bottom - top;
-                if (wPx == (or - ol) && hPx == (ob - ot)) return;
-                if (wPx > 0 && hPx > 0 && state.density > 0f) {
-                    state.widthDp = wPx / state.density;
-                    state.heightDp = hPx / state.density;
-                    applyGeometryClamp(state);
-                }
-            };
-            bar.addOnLayoutChangeListener(state.layoutListener);
+            bindLayoutClamp(bar, state, NvProgressAndroidComponent::applyGeometryClamp);
             state.attachListener = new View.OnAttachStateChangeListener() {
                 @Override
                 public void onViewAttachedToWindow(View v) {
-                    if (liveClock
-                            && ProgressModel.isTimeVarying(
+                    final boolean active = ProgressModel.isTimeVarying(
                                     state.indeterminate, state.timerStartS, state.timerEndS)
-                            && nowEpochSeconds() < state.timerEndS
-                            && v.getVisibility() == View.VISIBLE) {
-                        liveNodes.add(nodeId);
-                        ensureTickScheduled();
-                    }
+                            && ticker.nowEpochSeconds() < state.timerEndS
+                            && v.getVisibility() == View.VISIBLE;
+                    if (active) ticker.setLiveAndSync(nodeId, true);
                 }
 
                 @Override
                 public void onViewDetachedFromWindow(View v) {
-                    liveNodes.remove(nodeId);
-                    if (liveNodes.isEmpty()) cancelTick();
+                    ticker.setLiveAndSync(nodeId, false);
                 }
             };
             bar.addOnAttachStateChangeListener(state.attachListener);
@@ -220,15 +194,13 @@ public final class NvProgressAndroidComponent extends NvStatefulViewComponent<Nv
     @Override
     public void unmount(View view, int nodeId) {
         super.unmount(view, nodeId);
-        liveNodes.remove(nodeId);
-        if (liveNodes.isEmpty()) cancelTick();
+        ticker.setLiveAndSync(nodeId, false);
     }
 
     @Override
     public void clear() {
         super.clear();
-        liveNodes.clear();
-        cancelTick();
+        ticker.clear();
     }
 
     @Override
@@ -266,26 +238,18 @@ public final class NvProgressAndroidComponent extends NvStatefulViewComponent<Nv
         NvControlViews.applyFocusable(st.view, enabled && scene.facts().focusableAt(nodeIndex) != 0);
 
         if (st.subtag == SUBTAG_CONTAINER || st.progressBar == null) {
-            liveNodes.remove(nodeId);
-            if (liveNodes.isEmpty()) cancelTick();
+            ticker.setLiveAndSync(nodeId, false);
             return;
         }
 
-        final long nowS = nowEpochSeconds();
+        final long nowS = ticker.nowEpochSeconds();
         final boolean hidden = SceneSemantics.displayNone(scene, nodeIndex)
                 || SceneSemantics.effectiveVisibilityHidden(scene, tables, nodeIndex)
                 || st.progressBar.getVisibility() != View.VISIBLE;
-        final boolean isLive = liveClock
-                && ProgressModel.isTimeVarying(indeterminate, startS, endS)
+        final boolean isLive = ProgressModel.isTimeVarying(indeterminate, startS, endS)
                 && nowS < endS
                 && !hidden;
-        if (isLive) {
-            liveNodes.add(nodeId);
-            ensureTickScheduled();
-        } else {
-            liveNodes.remove(nodeId);
-            if (liveNodes.isEmpty()) cancelTick();
-        }
+        ticker.setLiveAndSync(nodeId, isLive);
 
         int visBg = 0;
         int visBorderColor = 0;
@@ -391,49 +355,6 @@ public final class NvProgressAndroidComponent extends NvStatefulViewComponent<Nv
         }
     }
 
-    private void ensureTickScheduled() {
-        if (tickScheduled || !liveClock || liveNodes.isEmpty()) return;
-        if (mainHandler == null) {
-            final Looper main = Looper.getMainLooper();
-            if (main == null) return;
-            mainHandler = new Handler(main);
-        }
-        long delayMs = 1000L - Math.floorMod(nowEpochMillis.getAsLong(), 1000L);
-        if (delayMs <= 0L || delayMs > 1000L) delayMs = 1000L;
-        tickScheduled = true;
-        mainHandler.postDelayed(tickRunnable, delayMs);
-    }
-
-    private void onTick() {
-        tickScheduled = false;
-        if (!liveClock || liveNodes.isEmpty()) return;
-        final long nowS = nowEpochSeconds();
-        final Iterator<Integer> it = liveNodes.iterator();
-        while (it.hasNext()) {
-            final Integer nodeId = it.next();
-            final NodeState st = states.get(nodeId);
-            if (st == null || st.progressBar == null || st.progressBar.getVisibility() != View.VISIBLE) {
-                it.remove();
-                continue;
-            }
-            applyProgressValue(st, nowS);
-            if (!ProgressModel.isTimeVarying(st.indeterminate, st.timerStartS, st.timerEndS)
-                    || nowS >= st.timerEndS) {
-                it.remove();
-            }
-        }
-        if (!liveNodes.isEmpty()) {
-            ensureTickScheduled();
-        }
-    }
-
-    private void cancelTick() {
-        if (tickScheduled && mainHandler != null) {
-            mainHandler.removeCallbacks(tickRunnable);
-        }
-        tickScheduled = false;
-    }
-
     private static void applyGeometryClamp(NodeState st) {
         if (st.progressBar == null || !st.bgStyled) return;
         st.applyClampedRadius(st.background);
@@ -443,8 +364,6 @@ public final class NvProgressAndroidComponent extends NvStatefulViewComponent<Nv
         final ProgressBar progressBar;
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
-        View.OnLayoutChangeListener layoutListener;
-        View.OnAttachStateChangeListener attachListener;
         float value;
         float total;
         boolean indeterminate;
@@ -466,18 +385,7 @@ public final class NvProgressAndroidComponent extends NvStatefulViewComponent<Nv
 
         @Override
         public void detach() {
-            if (progressBar != null) {
-                if (layoutListener != null) {
-                    progressBar.removeOnLayoutChangeListener(layoutListener);
-                    layoutListener = null;
-                }
-                if (attachListener != null) {
-                    progressBar.removeOnAttachStateChangeListener(attachListener);
-                    attachListener = null;
-                }
-            }
-            view.setOnClickListener(null);
-            view.setOnFocusChangeListener(null);
+            detachControl(progressBar);
         }
     }
 }

@@ -17,6 +17,7 @@ import android.widget.LinearLayout;
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.android.NvControlViews;
 import io.github.nativeview.android.NvStatefulViewComponent;
+import io.github.nativeview.host.ControlStyle;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -127,17 +128,7 @@ public final class NvStepperAndroidComponent extends NvStatefulViewComponent<NvS
             incBtn.setOnClickListener(v -> handleStep(state, nodeId, v, 1));
             decBtn.setOnFocusChangeListener((v, hasFocus) -> onFocusWithinChanged(state, nodeId, hasFocus));
             incBtn.setOnFocusChangeListener((v, hasFocus) -> onFocusWithinChanged(state, nodeId, hasFocus));
-            state.layoutListener = (v, left, top, right, bottom, ol, ot, or, ob) -> {
-                final int wPx = right - left;
-                final int hPx = bottom - top;
-                if (wPx == (or - ol) && hPx == (ob - ot)) return;
-                if (wPx > 0 && hPx > 0 && state.density > 0f) {
-                    state.widthDp = wPx / state.density;
-                    state.heightDp = hPx / state.density;
-                    applyGeometryClamp(state);
-                }
-            };
-            row.addOnLayoutChangeListener(state.layoutListener);
+            bindLayoutClamp(row, state, NvStepperAndroidComponent::applyGeometryClamp);
         }
 
         view.setOnFocusChangeListener((v, hasFocus) -> onFocusWithinChanged(state, nodeId, hasFocus));
@@ -304,7 +295,8 @@ public final class NvStepperAndroidComponent extends NvStatefulViewComponent<NvS
 
         final int baseGlyphArgb = model.hasTint()
                 ? Rgba.toArgb(model.tintRgba())
-                : resolveGlyphArgb(scene, nodeIndex, Rgba.a(visBg) > 0, dark);
+                : ControlStyle.resolveForegroundArgb(
+                        scene, tables.typography, nodeIndex, Rgba.a(visBg) > 0, StepperModel.glyphRgba(dark));
         final int rippleBaseArgb = model.hasTint()
                 ? Rgba.toArgb(model.tintRgba())
                 : Rgba.toArgb(StepperModel.accentRgba(dark));
@@ -350,21 +342,6 @@ public final class NvStepperAndroidComponent extends NvStatefulViewComponent<NvS
         }
     }
 
-    private int resolveGlyphArgb(SceneReader scene, int nodeIndex, boolean hasExplicitBg, boolean dark) {
-        if (tables.typography != null) {
-            final int tr = scene.rowOf(tables.typography, nodeIndex);
-            if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.COLOR)) {
-                final int c = tables.typography.color(tr, NvTables.Typography.COLOR);
-                if (Rgba.a(c) > 0) return Rgba.toArgb(c);
-            }
-            if (hasExplicitBg) {
-                final int inherited = SceneSemantics.resolveInheritedColor(scene, tables.typography, nodeIndex);
-                if (inherited != SceneSemantics.DEFAULT_COLOR && Rgba.a(inherited) > 0) return Rgba.toArgb(inherited);
-            }
-        }
-        return Rgba.toArgb(StepperModel.glyphRgba(dark));
-    }
-
     private static void applyGeometryClamp(NodeState st) {
         if (st.row == null || !st.bgStyled) return;
         if (st.applyClampedRadius(st.pillBackground)) {
@@ -385,7 +362,6 @@ public final class NvStepperAndroidComponent extends NvStatefulViewComponent<NvS
         final GradientDrawable pillBackground = new GradientDrawable();
         final GradientDrawable decMask = new GradientDrawable();
         final GradientDrawable incMask = new GradientDrawable();
-        View.OnLayoutChangeListener layoutListener;
         float value;
         float min;
         float max = 100f;

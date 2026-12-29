@@ -16,7 +16,6 @@ import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.shader.generated.NvShaderTables;
 import io.github.nativeview.modules.shader.generated.NvShaderTables.Values.ShaderPreset;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -300,7 +299,7 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
         final int sourceId = table.u32(row, NvShaderTables.Shader.SOURCE);
         if (sourceId != entry.resourceId() || force || (sourceId != 0 && scene.isResourceDirty(sourceId))) {
             cache.indexResource(entry, nodeId, sourceId);
-            final byte[] nextSrc = copyResource(host, sourceId, NvShaderTables.Shader.SOURCE_RESOURCE_KIND);
+            final byte[] nextSrc = FrameHost.copyResource(host, sourceId, NvShaderTables.Shader.SOURCE_RESOURCE_KIND);
             if (!Arrays.equals(nextSrc, entry.sourceBytes)) {
                 entry.sourceBytes = nextSrc;
                 entry.source = nextSrc == null ? null : ShaderSource.View.tryDecode(nextSrc);
@@ -382,20 +381,11 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
     }
 
     private boolean reloadUniforms(Entry entry, int uniformsId, FrameHost host) {
-        final byte[] nextBytes = copyResource(host, uniformsId, NvShaderTables.Shader.UNIFORMS_RESOURCE_KIND);
+        final byte[] nextBytes = FrameHost.copyResource(host, uniformsId, NvShaderTables.Shader.UNIFORMS_RESOURCE_KIND);
         if (Arrays.equals(nextBytes, entry.uniformsBytes)) return false;
         entry.uniformsBytes = nextBytes;
         entry.uniforms = nextBytes == null ? null : ShaderUniforms.View.tryDecode(nextBytes);
         return true;
-    }
-
-    private static byte[] copyResource(FrameHost host, int resId, Key64 expectedKind) {
-        if (resId == 0 || host == null) return null;
-        final ByteBuffer buf = host.resource(resId);
-        if (buf == null || !expectedKind.equals(host.resourceKind())) return null;
-        final byte[] out = new byte[buf.remaining()];
-        buf.duplicate().get(out);
-        return out;
     }
 
     private void indexUniforms(Entry entry, int nodeId, int nextId) {

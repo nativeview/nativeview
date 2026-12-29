@@ -380,7 +380,6 @@ public final class NvButtonAndroidComponent extends NvStatefulViewComponent<NvBu
         final Button button;
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
-        View.OnLayoutChangeListener layoutListener;
         float resolvedPadXDp;
         float resolvedPadYDp;
         float resolvedFontSizeDp;

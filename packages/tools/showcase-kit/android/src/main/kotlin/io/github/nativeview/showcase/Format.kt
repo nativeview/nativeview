@@ -22,3 +22,35 @@ fun formatDirectError(error: Throwable): String {
     }
     return error.message ?: error.javaClass.simpleName
 }
+
+/** Formatted Direct-FFI failure fields produced by [recordDirectError] for Android showcase models. */
+data class DirectErrorSummary(
+    val statusCode: Int,
+    val statusName: String,
+    val detail: String,
+    val statusLine: String,
+    val logLine: String,
+)
+
+/**
+ * Formats a [DirectException] for [action] (optionally prefixed with [scope], e.g. a driver mode),
+ * calling [WireCodec.ModStatus.fromCode] once and omitting `: null` when [DirectException.message]
+ * is absent or blank. Appends the error line to [log] when provided.
+ */
+fun recordDirectError(
+    action: String,
+    error: DirectException,
+    log: BoundedLog<ResultLogEntry>? = null,
+    scope: String? = null,
+): DirectErrorSummary {
+    val code = error.statusCode()
+    val name = WireCodec.ModStatus.fromCode(code).name
+    val label = "$name ($code)"
+    val msg = error.message?.takeIf { it.isNotBlank() }
+    val detail = if (msg != null) "$label: $msg" else label
+    val statusLine = "$action failed: $name"
+    val prefix = if (!scope.isNullOrBlank()) "ERR [$scope] " else "ERR "
+    val logLine = "$prefix$action -> $label"
+    log?.record(logLine, isError = true)
+    return DirectErrorSummary(code, name, detail, statusLine, logLine)
+}

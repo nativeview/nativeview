@@ -44,14 +44,7 @@ public final class SceneAccName {
 
     /** True when {@code index} or any ancestor sets {@code nv.interaction.inert}. */
     public static boolean inert(SceneReader s, Tables t, int index) {
-        if (s == null || t == null || t.interaction == null || index <= 0) return false;
-        for (int i = index, steps = 0; i > 0 && steps < s.nodeCapacity(); steps++) {
-            final int r = s.rowOf(t.interaction, i);
-            if (r >= 0 && t.interaction.bool(r, NvTables.Interaction.INERT)) return true;
-            final int parent = s.parent(i);
-            i = parent == 0 ? 0 : s.resolve(parent);
-        }
-        return false;
+        return SceneSemantics.inheritedInteractionBool(s, t, index, NvTables.Interaction.INERT);
     }
 
     /** True when {@code role} derives its accessible name from child content (W3C AccName 1.2). */

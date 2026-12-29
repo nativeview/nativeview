@@ -39,6 +39,7 @@ import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvNode
 import io.github.nativeview.compose.NvResourceLookup
 import io.github.nativeview.compose.NvSurfaceController
+import io.github.nativeview.host.ControlStyle
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.SceneReader
@@ -62,13 +63,15 @@ data class NvStepperSnapshot(
     val label: String = "",
     val hasTint: Boolean = false,
     val tintRgba: Int = 0,
-    val hasExplicitOpacity: Boolean = false,
-    val hasExplicitZeroRadius: Boolean = false,
-    val hasExplicitTextColor: Boolean = false,
-    val hasExplicitFontSize: Boolean = false,
-    val hasVisualChildren: Boolean = false,
-    val colorScheme: Int = NvTables.Values.ColorSchemeHint.AUTO,
-) : NvComponentSnapshot
+    val chrome: ControlStyle = ControlStyle.DEFAULT,
+) : NvComponentSnapshot {
+    val hasExplicitOpacity: Boolean get() = chrome.hasExplicitOpacity
+    val hasExplicitZeroRadius: Boolean get() = chrome.hasExplicitZeroRadius
+    val hasExplicitTextColor: Boolean get() = chrome.hasExplicitTextColor
+    val hasExplicitFontSize: Boolean get() = chrome.hasExplicitFontSize
+    val hasVisualChildren: Boolean get() = chrome.hasVisualChildren
+    val colorScheme: Int get() = chrome.colorScheme
+}
 
 /**
  * Pluggable Jetpack Compose [NvComposeNativeViewComponent] for `nv.stepper`: mounts a horizontal
@@ -94,38 +97,6 @@ class NvStepperComposeComponent : NvComposeNativeViewComponent {
         reusable: (Int) -> Boolean,
     ): NvComponentSnapshot? {
         val model = StepperModel.decode(scene, table, nodeIndex) ?: return null
-        val hasVisual = SceneSemantics.hasVisualChildren(
-            scene,
-            nodeIndex,
-            scene.findTable(NvTables.Layout.KEY),
-        )
-        var hasExplicitOpacity = false
-        var hasExplicitZeroRadius = false
-        val visual = scene.findTable(NvTables.Visual.KEY)
-        if (visual != null) {
-            val vr = scene.rowOf(visual, nodeIndex)
-            if (vr >= 0) {
-                val bg = visual.color(vr, NvTables.Visual.BACKGROUND)
-                val bw = SceneSemantics.finite(visual.f32(vr, NvTables.Visual.BORDER_WIDTH), 0f)
-                val rawOp = SceneSemantics.finite(visual.f32(vr, NvTables.Visual.OPACITY), 1f)
-                hasExplicitOpacity = rawOp.coerceIn(0f, 1f) < 1f
-                hasExplicitZeroRadius = SceneSemantics.isExplicitZeroRadius(
-                    visual, vr, Rgba.a(bg) > 0, bw > 0f, hasExplicitOpacity,
-                )
-            }
-        }
-        var hasExplicitTextColor = false
-        var hasExplicitFontSize = false
-        val typo = scene.findTable(NvTables.Typography.KEY)
-        if (typo != null) {
-            val tr = scene.rowOf(typo, nodeIndex)
-            if (tr >= 0) {
-                hasExplicitTextColor = typo.isExplicit(tr, NvTables.Typography.COLOR)
-                hasExplicitFontSize = typo.isExplicit(tr, NvTables.Typography.FONT_SIZE)
-            }
-        }
-        val tables = SceneSemantics.Tables().bind(scene)
-        val colorScheme = SceneSemantics.effectiveColorScheme(scene, tables, nodeIndex)
         return NvStepperSnapshot(
             value = model.value(),
             min = model.min(),
@@ -136,12 +107,7 @@ class NvStepperComposeComponent : NvComposeNativeViewComponent {
             label = model.label(),
             hasTint = model.hasTint(),
             tintRgba = model.tintRgba(),
-            hasExplicitOpacity = hasExplicitOpacity,
-            hasExplicitZeroRadius = hasExplicitZeroRadius,
-            hasExplicitTextColor = hasExplicitTextColor,
-            hasExplicitFontSize = hasExplicitFontSize,
-            hasVisualChildren = hasVisual,
-            colorScheme = colorScheme,
+            chrome = ControlStyle.read(scene, nodeIndex),
         )
     }
 

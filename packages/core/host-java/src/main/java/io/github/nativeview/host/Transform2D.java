@@ -414,6 +414,62 @@ public final class Transform2D {
         m[1] = safeSkewTan(deg);
     }
 
+    /** Unified near-eye projective divisor cutoff matching {@code packages/core/tables} {@code W_EPS}. */
+    public static final float NEAR_EYE_EPS = 1e-6f;
+
+    /** True when platform translation/scale/rotation properties cannot express this transform alone. */
+    public boolean isCanvasMatrixNeeded(float effectivePerspectiveDp) {
+        final boolean stage = !hasPerspective() && Float.isFinite(effectivePerspectiveDp) && effectivePerspectiveDp > NEAR_EYE_EPS;
+        return isCanvasMatrixNeeded(stage ? effectivePerspectiveDp : 0f, stage, 0f, 0f, 0f, 0f);
+    }
+
+    /** Full stage-aware check: true for skew, non-separable 2D rotate+scale, perspective translateZ, dual perspective, or off-center stage 3D. */
+    public boolean isCanvasMatrixNeeded(
+            float stagePerspDp, boolean hasStagePersp, float stageOxDp, float stageOyDp, float widthDp, float heightDp) {
+        if (!hasTransformOps()) return false;
+        final boolean validStage = hasStagePersp && Float.isFinite(stagePerspDp) && stagePerspDp > NEAR_EYE_EPS;
+        final boolean skewed = safeSkewDeg(skewX) != 0f || safeSkewDeg(skewY) != 0f;
+        final boolean perspTranslateZ = (hasPerspective() || validStage) && Math.abs(translateZ) > NEAR_EYE_EPS;
+        final boolean dualPersp = hasPerspective() && validStage && has3D();
+        final boolean offCenterStage3D = validStage && has3D() && (widthDp > 0f || heightDp > 0f)
+                && (Math.abs(stageOxDp - originX * widthDp) > 1e-3f || Math.abs(stageOyDp - originY * heightDp) > 1e-3f);
+        return skewed || perspTranslateZ || dualPersp || offCenterStage3D || (!has3D() && !isRotateScaleSeparable());
+    }
+
+    /** Unified near-eye perspective Z scale factor {@code 1 / (1 - tz / d)} ({@code 1f} inactive, {@code 0f} at/behind eye). */
+    public static float perspectiveZScale(float translateZ, float perspectiveDp) {
+        if (!Float.isFinite(perspectiveDp) || perspectiveDp <= NEAR_EYE_EPS
+                || !Float.isFinite(translateZ) || Math.abs(translateZ) <= NEAR_EYE_EPS) {
+            return 1f;
+        }
+        final float w = 1f - translateZ / perspectiveDp;
+        return Float.isFinite(w) && w > NEAR_EYE_EPS ? (1f / w) : 0f;
+    }
+
+    /** {@link #purePerspectiveScale(float, boolean)} for an effective perspective distance. */
+    public float purePerspectiveScale(float effectivePerspectiveDp) {
+        final boolean stage = !hasPerspective() && Float.isFinite(effectivePerspectiveDp) && effectivePerspectiveDp > NEAR_EYE_EPS;
+        return purePerspectiveScale(stage ? effectivePerspectiveDp : 0f, stage);
+    }
+
+    /** Uniform Z projection factor when projection is needed only for single-perspective {@code translate_z}, else {@code Float.NaN}. */
+    public float purePerspectiveScale(float stagePerspDp, boolean hasStagePersp) {
+        final boolean validStage = hasStagePersp && Float.isFinite(stagePerspDp) && stagePerspDp > NEAR_EYE_EPS;
+        final boolean own = hasPerspective();
+        if ((!own && !validStage) || (own && validStage) || Math.abs(translateZ) <= NEAR_EYE_EPS) return Float.NaN;
+        if (Math.abs(rotateX) > NEAR_EYE_EPS || Math.abs(rotateY) > NEAR_EYE_EPS
+                || safeSkewDeg(skewX) != 0f || safeSkewDeg(skewY) != 0f || !isRotateScaleSeparable()) {
+            return Float.NaN;
+        }
+        return perspectiveZScale(translateZ, validStage ? stagePerspDp : perspective);
+    }
+
+    /** Camera distance in units of {@code densityDpi} (eye {@code 72 px/in}); {@code 0} keeps platform default. */
+    public float cameraDistance(float perspectiveDp, float density) {
+        if (Float.isFinite(perspectiveDp) && perspectiveDp > NEAR_EYE_EPS) return perspectiveDp * density / 72f;
+        return Math.abs(rotateX) > NEAR_EYE_EPS || Math.abs(rotateY) > NEAR_EYE_EPS ? 1e4f : 0f;
+    }
+
     private static float fin(float v, float fallback) { return Float.isFinite(v) ? v : fallback; }
     private static float clamp01(float v) { return Math.max(0f, Math.min(1f, v)); }
 }

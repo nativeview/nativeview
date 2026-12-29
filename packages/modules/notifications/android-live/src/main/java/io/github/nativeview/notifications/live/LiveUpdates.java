@@ -1,14 +1,18 @@
 package io.github.nativeview.notifications.live;
 
+import android.app.Notification;
 import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
+import android.os.Build;
+import android.util.Base64;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.List;
 
 /**
  * Live Update content policy shared by every Android Live Update producer (notifications and
@@ -19,9 +23,100 @@ public final class LiveUpdates {
     private LiveUpdates() {}
 
     private static final int MAX_ICON_PX = 256;
+    public static final int API_LEVEL_ANDROID_16 = 36;
     public static final String SCHEME_RES_DRAWABLE = "res://drawable/";
     private static final String SCHEME_FILE = "file://";
     private static final String SCHEME_ANDROID_RESOURCE = "android.resource://";
+
+    /** Resolved progress segment ready for Android 16 {@link Notification.ProgressStyle.Segment}. */
+    public static class ProgressSegment {
+        public final int length;
+        public final Integer argbColor;
+
+        public ProgressSegment(int length, Integer argbColor) {
+            this.length = length;
+            this.argbColor = argbColor;
+        }
+    }
+
+    /** Resolved milestone point ready for Android 16 {@link Notification.ProgressStyle.Point}. */
+    public static class ProgressPoint {
+        public final int position;
+        public final Integer argbColor;
+
+        public ProgressPoint(int position, Integer argbColor) {
+            this.position = position;
+            this.argbColor = argbColor;
+        }
+    }
+
+    /** Decodes a bounded base64 push state payload, returning empty bytes when absent or {@code null} when invalid/oversized. */
+    public static byte[] decodeStateB64(String b64, int maxChars, int maxBytes) {
+        final String clean = trimToNull(b64);
+        if (clean == null) return new byte[0];
+        if (clean.length() > maxChars) return null;
+        try {
+            final byte[] decoded = Base64.decode(clean, Base64.DEFAULT);
+            return decoded.length > maxBytes ? null : decoded;
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
+    /** Applies Android 16 (API 36+) {@link Notification.ProgressStyle}; lazily isolated so ART on API 24–35 never verifies it. */
+    public static void applyApi36ProgressStyle(
+            Notification.Builder builder,
+            List<? extends ProgressSegment> segments,
+            List<? extends ProgressPoint> points,
+            boolean hasProgress,
+            int progressValue,
+            boolean indeterminate,
+            Boolean styledByProgress,
+            Icon trackerIcon,
+            Icon startIcon,
+            Icon endIcon) {
+        if (Build.VERSION.SDK_INT < API_LEVEL_ANDROID_16) return;
+        Api36ProgressStyle.apply(
+                builder, segments, points, hasProgress, progressValue, indeterminate,
+                styledByProgress, trackerIcon, startIcon, endIcon);
+    }
+
+    private static final class Api36ProgressStyle {
+        private Api36ProgressStyle() {}
+
+        static void apply(
+                Notification.Builder builder,
+                List<? extends ProgressSegment> segments,
+                List<? extends ProgressPoint> points,
+                boolean hasProgress,
+                int progressValue,
+                boolean indeterminate,
+                Boolean styledByProgress,
+                Icon trackerIcon,
+                Icon startIcon,
+                Icon endIcon) {
+            final Notification.ProgressStyle style = new Notification.ProgressStyle();
+            for (ProgressSegment seg : segments) {
+                final Notification.ProgressStyle.Segment nativeSeg =
+                        new Notification.ProgressStyle.Segment(seg.length);
+                if (seg.argbColor != null) nativeSeg.setColor(seg.argbColor);
+                style.addProgressSegment(nativeSeg);
+            }
+            for (ProgressPoint pt : points) {
+                final Notification.ProgressStyle.Point nativePt =
+                        new Notification.ProgressStyle.Point(pt.position);
+                if (pt.argbColor != null) nativePt.setColor(pt.argbColor);
+                style.addProgressPoint(nativePt);
+            }
+            if (styledByProgress != null) style.setStyledByProgress(styledByProgress);
+            if (trackerIcon != null) style.setProgressTrackerIcon(trackerIcon);
+            if (startIcon != null) style.setProgressStartIcon(startIcon);
+            if (endIcon != null) style.setProgressEndIcon(endIcon);
+            if (indeterminate || !hasProgress) style.setProgressIndeterminate(true);
+            else style.setProgress(progressValue);
+            builder.setStyle(style);
+        }
+    }
 
     /**
      * Resolves an optional platform-neutral icon URI to an Android {@link Icon}:

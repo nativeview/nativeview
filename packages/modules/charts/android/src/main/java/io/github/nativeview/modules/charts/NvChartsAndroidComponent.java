@@ -9,7 +9,6 @@ import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.modules.charts.generated.NvChartsTables;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -144,7 +143,7 @@ public final class NvChartsAndroidComponent implements NvAndroidPaintComponent {
         final int specId = table.u32(row, NvChartsTables.Chart.SPEC);
         if (specId != entry.resourceId() || force || scene.isResourceDirty(specId)) {
             cache.indexResource(entry, nodeId, specId);
-            final byte[] nextSpecBytes = copyResource(host, specId, NvChartsTables.Chart.SPEC_RESOURCE_KIND);
+            final byte[] nextSpecBytes = FrameHost.copyResource(host, specId, NvChartsTables.Chart.SPEC_RESOURCE_KIND);
             if (!Arrays.equals(nextSpecBytes, entry.specBytes)) {
                 entry.specBytes = nextSpecBytes;
                 entry.spec = nextSpecBytes == null ? null : ChartModel.Spec.decode(nextSpecBytes);
@@ -184,7 +183,7 @@ public final class NvChartsAndroidComponent implements NvAndroidPaintComponent {
     }
 
     private boolean reloadPalette(Entry entry, int paletteId, FrameHost host) {
-        final byte[] nextPalBytes = copyResource(host, paletteId, NvChartsTables.Chart.PALETTE_RESOURCE_KIND);
+        final byte[] nextPalBytes = FrameHost.copyResource(host, paletteId, NvChartsTables.Chart.PALETTE_RESOURCE_KIND);
         if (Arrays.equals(nextPalBytes, entry.paletteBytes)) return false;
         entry.paletteBytes = nextPalBytes;
         final ChartModel.Palette decoded =
@@ -201,15 +200,6 @@ public final class NvChartsAndroidComponent implements NvAndroidPaintComponent {
             entry.model = new ChartModel(
                     entry.spec, entry.palette, entry.title, entry.ariaLabel, entry.selected);
         }
-    }
-
-    private static byte[] copyResource(FrameHost host, int resId, Key64 expectedKind) {
-        if (resId == 0) return null;
-        final ByteBuffer buf = host.resource(resId);
-        if (buf == null || !expectedKind.equals(host.resourceKind())) return null;
-        final byte[] out = new byte[buf.remaining()];
-        buf.duplicate().get(out);
-        return out;
     }
 
     private void indexPalette(Entry entry, int nodeId, int nextPalId) {

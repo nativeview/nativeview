@@ -13,6 +13,7 @@ import io.github.nativeview.modules.select.generated.NvSelectTables;
 
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Pure Java row decoder, strict {@code nv.res.select_options} flat-word codec, and single-source
@@ -21,6 +22,8 @@ import java.util.List;
 public final class SelectModel {
     public static final int MAX_SELECT_OPTIONS = 2048;
     public static final int MAX_SELECT_STR_BYTES = 1024;
+    public static final OptionList.Spec OPTIONS_SPEC = new OptionList.Spec(
+            NvSelectTables.Select.OPTIONS_RESOURCE_KIND, MAX_SELECT_OPTIONS, MAX_SELECT_STR_BYTES);
     public static final int SELECT_OPTION_FLAG_DISABLED = OptionList.FLAG_DISABLED;
     public static final int SELECT_NONE = -1; // 0xFFFF_FFFF unsigned
     public static final float DISABLED_OPACITY = NvSelectPolicy.SELECT_DISABLED_ALPHA_PCT / 100f;
@@ -306,5 +309,20 @@ public final class SelectModel {
 
     public int tintRgba() {
         return tintRgba;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof SelectModel)) return false;
+        final SelectModel m = (SelectModel) o;
+        return optionsResourceId == m.optionsResourceId && selectedIndex == m.selectedIndex
+                && disabled == m.disabled && hasTint == m.hasTint && tintRgba == m.tintRgba
+                && placeholder.equals(m.placeholder) && label.equals(m.label);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(optionsResourceId, selectedIndex, placeholder, disabled, label, hasTint, tintRgba);
     }
 }

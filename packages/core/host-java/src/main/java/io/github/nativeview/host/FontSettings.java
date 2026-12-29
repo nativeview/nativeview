@@ -6,6 +6,7 @@ import io.github.nativeview.host.generated.NvTables;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
+import java.util.Objects;
 
 /**
  * Shared pure-JVM OpenType settings: variable-font axes ({@code nv.res.font_variations}) and
@@ -343,5 +344,48 @@ public final class FontSettings {
     @Override
     public String toString() {
         return toCssString();
+    }
+
+    /** Resource {@code resId} of {@code nv.res.text} as a String ({@code ""} when unset/invalid). */
+    public static String resolveTextRes(FrameHost surface, int resId) {
+        if (resId == 0 || surface == null) return "";
+        final String decoded = surface.resource(resId, TextRes.KIND, TextRes::decode);
+        return decoded != null ? decoded : "";
+    }
+
+    /** Resource {@code resId} of the given kind as an Android setting string ({@code null} = normal). */
+    public static String resolveAndroidSettings(FrameHost surface, int resId, boolean features) {
+        if (resId == 0 || surface == null) return null;
+        final FontSettings decoded = surface.resource(
+                resId, features ? FEATURES_KIND : VARIATIONS_KIND, raw -> decode(raw, features));
+        return decoded != null ? decoded.toAndroidSettings() : null;
+    }
+
+    /** The setting resource last applied to one view, re-read only when it changes or republishes. */
+    public static final class Applied {
+        public int res;
+        public String settings;
+
+        /** Updates cached settings when {@code resId} differs or republished; returns {@code true} on change. */
+        public boolean update(int resId, boolean features, boolean force, SceneReader s, FrameHost surface) {
+            if (resId == 0) {
+                if (res == 0 && settings == null) return false;
+                res = 0;
+                settings = null;
+                return true;
+            }
+            if (surface == null) return false;
+            if (!force && res == resId && (s == null || !s.isResourceDirty(resId))) return false;
+            final String next = resolveAndroidSettings(surface, resId, features);
+            res = resId;
+            if (Objects.equals(settings, next)) return false;
+            settings = next;
+            return true;
+        }
+
+        public void reset() {
+            res = 0;
+            settings = null;
+        }
     }
 }

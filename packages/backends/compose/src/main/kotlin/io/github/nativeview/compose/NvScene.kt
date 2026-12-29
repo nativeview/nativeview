@@ -14,6 +14,7 @@ import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxBorders
 import io.github.nativeview.host.FontSettings
 import io.github.nativeview.host.Key64
+import io.github.nativeview.host.OptionList
 import io.github.nativeview.host.OverlaySlab
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
@@ -552,15 +553,17 @@ data class NvScrollOffset(val x: Float, val y: Float) {
 fun interface NvResourceLookup {
     fun resource(id: Int): NvResource?
 
+    /** Borrowed byte buffer of live resource [id] when its kind matches [expectedKind], else `null`. */
+    fun bytesOf(id: Int, expectedKind: Key64): ByteBuffer? =
+        if (id == 0) null else resource(id)?.takeIf { it.kind == expectedKind }?.bytes
+
     /** An owned copy of resource [id]'s bytes when it is live and of [expectedKind], else `null`. */
-    fun copyOf(id: Int, expectedKind: Key64): NvImmutableBytes? {
-        if (id == 0) return null
-        val res = resource(id) ?: return null
-        if (res.kind != expectedKind) return null
-        val bytes = ByteArray(res.bytes.remaining())
-        res.bytes.duplicate().get(bytes)
-        return NvImmutableBytes(bytes)
-    }
+    fun copyOf(id: Int, expectedKind: Key64): NvImmutableBytes? =
+        bytesOf(id, expectedKind)?.let { buf -> NvImmutableBytes(ByteArray(buf.remaining()).also { buf.duplicate().get(it) }) }
+
+    /** Reuses [prev] when [prevId] == [resId] and [reusable], else decodes the option-list resource [spec]. */
+    fun resolveOptions(prev: List<OptionList.Option>?, prevId: Int, resId: Int, reusable: (Int) -> Boolean, spec: OptionList.Spec): List<OptionList.Option> =
+        OptionList.resolveCached(prev, prevId, resId, prev != null && prevId == resId && resId != 0 && reusable(resId), spec) { bytesOf(resId, spec.kind) }
 
     companion object {
         val EMPTY = NvResourceLookup { null }

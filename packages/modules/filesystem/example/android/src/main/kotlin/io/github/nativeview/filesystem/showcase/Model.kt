@@ -11,6 +11,7 @@ import io.github.nativeview.hybrid.StandardPathKind
 import io.github.nativeview.showcase.BoundedLog
 import io.github.nativeview.showcase.ResultLogEntry
 import io.github.nativeview.showcase.record
+import io.github.nativeview.showcase.recordDirectError as recordShowcaseDirectError
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -457,11 +458,10 @@ class ShowcaseModel(
     }
 
     private fun recordDirectError(action: String, error: DirectException) {
-        val status = WireCodec.ModStatus.fromCode(error.statusCode())
-        lastErrorStatus = error.statusCode()
-        lastError = "${status.name} (${error.statusCode()}): ${error.message}"
-        statusText = "$action failed: ${status.name}"
-        logEntries.record("ERR $action -> ${status.name} (${error.statusCode()})", isError = true)
+        val summary = recordShowcaseDirectError(action, error, logEntries)
+        lastErrorStatus = summary.statusCode
+        lastError = summary.detail
+        statusText = summary.statusLine
     }
 
     companion object {

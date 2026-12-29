@@ -13,7 +13,6 @@ import android.view.View;
 import io.github.nativeview.android.internal.NvViewStyle;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
-import io.github.nativeview.host.generated.NvTables;
 
 /** View-level policy shared by native control components (focusability, disabled ancestry, color scheme). */
 public final class NvControlViews {
@@ -47,11 +46,9 @@ public final class NvControlViews {
 
     /** The node's effective {@code color_scheme}, falling back to the system night mode for {@code AUTO}. */
     public static boolean isDark(SceneReader scene, SceneSemantics.Tables tables, int nodeIndex, Context ctx) {
-        final int cs = SceneSemantics.effectiveColorScheme(scene, tables, nodeIndex);
-        if (cs == NvTables.Values.ColorSchemeHint.DARK) return true;
-        if (cs == NvTables.Values.ColorSchemeHint.LIGHT) return false;
         final Configuration config = ctx != null && ctx.getResources() != null ? ctx.getResources().getConfiguration() : null;
-        return config != null && (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        final boolean sysDark = config != null && (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        return SceneSemantics.isDark(scene, tables, nodeIndex, sysDark);
     }
 
     /** Unwraps {@link ContextWrapper} chains to find the hosting {@link Activity}, or {@code null}. */

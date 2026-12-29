@@ -86,4 +86,14 @@ public interface FrameHost extends EventSink {
         final ByteBuffer bytes = resource(id);
         return bytes != null && kind.equals(resourceKind()) ? decode.apply(bytes) : null;
     }
+
+    /** Copies bytes of resource {@code id} from {@code host} when its kind matches {@code expectedKind}, else {@code null}. */
+    static byte[] copyResource(FrameHost host, int id, Key64 expectedKind) {
+        if (id == 0 || host == null) return null;
+        final ByteBuffer buf = host.resource(id);
+        if (buf == null || !expectedKind.equals(host.resourceKind())) return null;
+        final byte[] out = new byte[buf.remaining()];
+        buf.duplicate().get(out);
+        return out;
+    }
 }

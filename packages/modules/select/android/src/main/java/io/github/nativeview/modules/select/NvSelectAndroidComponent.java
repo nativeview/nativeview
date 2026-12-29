@@ -14,6 +14,7 @@ import android.widget.Spinner;
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.android.NvControlViews;
 import io.github.nativeview.android.NvStatefulViewComponent;
+import io.github.nativeview.host.ControlStyle;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -134,15 +135,7 @@ public final class NvSelectAndroidComponent extends NvStatefulViewComponent<NvSe
 
         final NodeState state = new NodeState(view, spinner, adapter, subtag, host, d);
         track(nodeId, state);
-
-        view.setOnFocusChangeListener((v, hasFocus) -> {
-            if (reconcileDepth != 0 || state.host == null) return;
-            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !NvControlViews.isSubtreeDisabled(v)) {
-                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
-            } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
-            }
-        });
+        bindFocus(view, state, nodeId, true);
 
         if (spinner != null) {
             spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -172,17 +165,7 @@ public final class NvSelectAndroidComponent extends NvStatefulViewComponent<NvSe
                     // Controlled selection is synced exclusively from Rust scene rows.
                 }
             });
-            state.layoutListener = (v, left, top, right, bottom, ol, ot, or, ob) -> {
-                final int wPx = right - left;
-                final int hPx = bottom - top;
-                if (wPx == (or - ol) && hPx == (ob - ot)) return;
-                if (wPx > 0 && hPx > 0 && state.density > 0f) {
-                    state.widthDp = wPx / state.density;
-                    state.heightDp = hPx / state.density;
-                    applyGeometryClamp(state);
-                }
-            };
-            spinner.addOnLayoutChangeListener(state.layoutListener);
+            bindLayoutClamp(spinner, state, NvSelectAndroidComponent::applyGeometryClamp);
         }
 
         applyRow(state, nodeId, scene, table, host, d);
@@ -296,7 +279,8 @@ public final class NvSelectAndroidComponent extends NvStatefulViewComponent<NvSe
         }
 
         final boolean dark = NvControlViews.isDark(scene, tables, nodeIndex, sp.getContext());
-        final int textRgba = resolveTextRgba(scene, nodeIndex, Rgba.a(visBg) > 0, dark);
+        final int textRgba = ControlStyle.resolveForegroundRgba(
+                scene, tables.typography, nodeIndex, Rgba.a(visBg) > 0, SelectModel.defaultTextRgba(dark));
         final int textArgb = Rgba.toArgb(textRgba);
         final float fontSizeSp = SceneSemantics.explicitFontSize(scene, tables.typography, nodeIndex, SelectModel.defaultFontSizeDp());
         final int placeholderArgb = Rgba.toArgb(SelectModel.defaultPlaceholderRgba(dark));
@@ -393,21 +377,6 @@ public final class NvSelectAndroidComponent extends NvStatefulViewComponent<NvSe
         applyGeometryClamp(st);
     }
 
-    private int resolveTextRgba(SceneReader scene, int nodeIndex, boolean hasExplicitBg, boolean dark) {
-        if (tables.typography != null) {
-            final int tr = scene.rowOf(tables.typography, nodeIndex);
-            if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.COLOR)) {
-                final int c = tables.typography.color(tr, NvTables.Typography.COLOR);
-                if (Rgba.a(c) > 0) return c;
-            }
-            if (hasExplicitBg) {
-                final int inherited = SceneSemantics.resolveInheritedColor(scene, tables.typography, nodeIndex);
-                if (inherited != SceneSemantics.DEFAULT_COLOR && Rgba.a(inherited) > 0) return inherited;
-            }
-        }
-        return SelectModel.defaultTextRgba(dark);
-    }
-
     private static void dispatchSelectChange(NodeState state, int nodeId, int optIndex) {
         if (state.host == null) return;
         final int encoded = SelectModel.encodeSelectIndex(optIndex);
@@ -459,14 +428,12 @@ public final class NvSelectAndroidComponent extends NvStatefulViewComponent<NvSe
         final GradientDrawable popupBackground = new GradientDrawable();
         final ChevronDrawable chevronDrawable = new ChevronDrawable();
         final LayerDrawable layeredBackground = TriggerProbe.newTriggerBackground(background, chevronDrawable);
-        View.OnLayoutChangeListener layoutListener;
         List<OptionList.Option> options = Collections.emptyList();
         int lastOptionsResId;
         boolean optionsLoaded;
         int selectedIndex = -1;
         int lastAdapterPos;
         int syncGeneration;
-        boolean syncing;
         boolean bgStyled;
         boolean popupBgAttached;
         int lastFillArgb;

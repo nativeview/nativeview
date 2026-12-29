@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.util.AttributeSet;
 import android.view.View;
+import io.github.nativeview.host.Rgba;
 import java.util.Objects;
 
 /**
@@ -123,16 +124,7 @@ public final class NvGaugeView extends View {
 
     /** Sets an explicit Android ARGB color ({@code 0xAARRGGBB}) as the fill tint. */
     public void setTintArgb(Integer argb) {
-        if (argb == null) {
-            setTintRgba(null);
-            return;
-        }
-        final int c = argb;
-        final int rgba = ((c & 0xFF00_0000))
-                | ((c & 0x0000_00FF) << 16)
-                | (c & 0x0000_FF00)
-                | ((c >>> 16) & 0x0000_00FF);
-        setTintRgba(rgba);
+        setTintRgba(argb == null ? null : Rgba.fromArgb(argb));
     }
 
     public int getTextColorRgba() {

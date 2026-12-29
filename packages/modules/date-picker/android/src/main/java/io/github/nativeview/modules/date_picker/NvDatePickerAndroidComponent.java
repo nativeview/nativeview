@@ -3,11 +3,8 @@ package io.github.nativeview.modules.date_picker;
 import android.app.Activity;
 import android.app.DatePickerDialog;
 import android.content.Context;
-import android.content.ContextWrapper;
 import android.graphics.drawable.GradientDrawable;
-import android.text.TextUtils;
 import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -16,6 +13,7 @@ import android.widget.FrameLayout;
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.android.NvControlViews;
 import io.github.nativeview.android.NvStatefulViewComponent;
+import io.github.nativeview.host.ControlStyle;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.LeafMeasure;
@@ -93,70 +91,9 @@ public final class NvDatePickerAndroidComponent extends NvStatefulViewComponent<
             TableReader table,
             FrameHost host,
             float density) {
-        final float d = NvControlViews.sanitizeDensity(density);
-        final View view;
-        final Button button;
-        if (subtag == SUBTAG_CONTAINER) {
-            view = new FrameLayout(context);
-            button = null;
-        } else {
-            button = new Button(context);
-            button.setAllCaps(false);
-            button.setIncludeFontPadding(false);
-            button.setStateListAnimator(null);
-            button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-            button.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
-            button.setMaxLines(1);
-            button.setEllipsize(TextUtils.TruncateAt.END);
-            button.setMinWidth(0);
-            button.setMinimumWidth(0);
-            button.setMinHeight(0);
-            button.setMinimumHeight(0);
-            view = button;
-        }
-
-        final NodeState state = new NodeState(view, button, subtag, host, d);
-        track(nodeId, state);
-
-        view.setOnFocusChangeListener((v, hasFocus) -> {
-            if (reconcileDepth != 0 || state.host == null) return;
-            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !NvControlViews.isSubtreeDisabled(v)) {
-                state.host.send(r -> r.focus(nodeId, NvControlViews.nowUs()));
-            } else if (!hasFocus) {
-                state.host.send(r -> r.blur(nodeId, NvControlViews.nowUs()));
-            }
-        });
-
-        if (button != null) {
-            button.setOnClickListener(v -> {
-                if (reconcileDepth != 0 || state.effectiveDisabled || NvControlViews.isSubtreeDisabled(v)) return;
-                openDialog(state, nodeId);
-            });
-            state.attachListener = new View.OnAttachStateChangeListener() {
-                @Override
-                public void onViewAttachedToWindow(View v) {}
-
-                @Override
-                public void onViewDetachedFromWindow(View v) {
-                    state.dismissDialog();
-                }
-            };
-            button.addOnAttachStateChangeListener(state.attachListener);
-            state.layoutListener = (v, left, top, right, bottom, ol, ot, or, ob) -> {
-                final int wPx = right - left;
-                final int hPx = bottom - top;
-                if (wPx == (or - ol) && hPx == (ob - ot)) return;
-                if (wPx > 0 && hPx > 0 && state.density > 0f) {
-                    state.widthDp = wPx / state.density;
-                    state.heightDp = hPx / state.density;
-                    applyGeometryClamp(state);
-                }
-            };
-            button.addOnLayoutChangeListener(state.layoutListener);
-        }
-
-        applyRow(state, nodeId, scene, table, host, d);
-        return view;
+        return mountDialogTrigger(
+                context, nodeId, subtag, subtag == SUBTAG_CONTAINER, true,
+                scene, table, host, density, NodeState::new, this::openDialog, NvDatePickerAndroidComponent::applyGeometryClamp);
     }
 
     private void openDialog(NodeState st, int nodeId) {
@@ -249,8 +186,8 @@ public final class NvDatePickerAndroidComponent extends NvStatefulViewComponent<
 
         if (effectiveDisabled) {
             st.dismissDialog();
-        } else if (st.activeDialog != null && st.activeDialog.isShowing()) {
-            applyDialogBounds(st.activeDialog, st.min, st.max);
+        } else if (st.activeDialog instanceof DatePickerDialog && st.activeDialog.isShowing()) {
+            applyDialogBounds((DatePickerDialog) st.activeDialog, st.min, st.max);
         }
 
         int visBg = 0;
@@ -316,7 +253,8 @@ public final class NvDatePickerAndroidComponent extends NvStatefulViewComponent<
         }
 
         final boolean dark = NvControlViews.isDark(scene, tables, nodeIndex, btn.getContext());
-        final int resolvedTextArgb = resolveTextArgb(scene, nodeIndex, Rgba.a(visBg) > 0, dark);
+        final int resolvedTextArgb = ControlStyle.resolveForegroundArgb(
+                scene, tables.typography, nodeIndex, Rgba.a(visBg) > 0, DatePickerModel.defaultTextRgba(dark));
         final int textArgb = isPlaceholder
                 ? Rgba.toArgb(DatePickerModel.defaultPlaceholderRgba(dark))
                 : resolvedTextArgb;
@@ -394,21 +332,6 @@ public final class NvDatePickerAndroidComponent extends NvStatefulViewComponent<
         applyGeometryClamp(st);
     }
 
-    private int resolveTextArgb(SceneReader scene, int nodeIndex, boolean hasExplicitBg, boolean dark) {
-        if (tables.typography != null) {
-            final int tr = scene.rowOf(tables.typography, nodeIndex);
-            if (tr >= 0 && tables.typography.isExplicit(tr, NvTables.Typography.COLOR)) {
-                final int c = tables.typography.color(tr, NvTables.Typography.COLOR);
-                if (Rgba.a(c) > 0) return Rgba.toArgb(c);
-            }
-            if (hasExplicitBg) {
-                final int inherited = SceneSemantics.resolveInheritedColor(scene, tables.typography, nodeIndex);
-                if (inherited != SceneSemantics.DEFAULT_COLOR && Rgba.a(inherited) > 0) return Rgba.toArgb(inherited);
-            }
-        }
-        return Rgba.toArgb(DatePickerModel.defaultTextRgba(dark));
-    }
-
     private static void dispatchDateChange(NodeState state, int nodeId, int packed) {
         if (state.host == null) return;
         final int encoded = DatePickerModel.encodeDatePayload(packed);
@@ -426,9 +349,6 @@ public final class NvDatePickerAndroidComponent extends NvStatefulViewComponent<
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
         final CalendarGlyphDrawable calendarDrawable = new CalendarGlyphDrawable();
-        View.OnLayoutChangeListener layoutListener;
-        View.OnAttachStateChangeListener attachListener;
-        DatePickerDialog activeDialog;
         int value = DatePickerModel.DATE_NONE;
         int min = DatePickerModel.DATE_NONE;
         int max = DatePickerModel.DATE_NONE;
@@ -456,33 +376,9 @@ public final class NvDatePickerAndroidComponent extends NvStatefulViewComponent<
             this.subtag = subtag;
         }
 
-        void dismissDialog() {
-            final DatePickerDialog d = activeDialog;
-            activeDialog = null;
-            if (d != null && d.isShowing()) {
-                try {
-                    d.dismiss();
-                } catch (IllegalArgumentException ignored) {
-                    // Window may already be detached during Activity teardown.
-                }
-            }
-        }
-
         @Override
         public void detach() {
-            dismissDialog();
-            if (button != null) {
-                if (layoutListener != null) {
-                    button.removeOnLayoutChangeListener(layoutListener);
-                    layoutListener = null;
-                }
-                if (attachListener != null) {
-                    button.removeOnAttachStateChangeListener(attachListener);
-                    attachListener = null;
-                }
-            }
-            view.setOnClickListener(null);
-            view.setOnFocusChangeListener(null);
+            detachControl(button);
         }
     }
 }

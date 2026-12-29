@@ -242,12 +242,16 @@ public final class NvWidgetsHost {
 
     public static native void nativeEmitLiveActivityAction(String activityId, String actionId, String url);
 
-    static int reloadTimelinesFromNative(long surfaceToken, byte[] kindUtf8) {
+    @FunctionalInterface
+    private interface NativeHostCall {
+        void invoke(NvWidgetsHost host);
+    }
+
+    private static int runFromNative(NativeHostCall call) {
         final NvWidgetsHost host = registeredHost;
         if (host == null) return WireCodec.ModStatus.UNSUPPORTED.code;
         try {
-            final String kind = kindUtf8 == null ? null : new String(kindUtf8, StandardCharsets.UTF_8);
-            host.reloadTimelines(surfaceToken, kind);
+            call.invoke(host);
             return WireCodec.ModStatus.OK.code;
         } catch (DirectException e) {
             return e.statusCode();
@@ -256,6 +260,13 @@ public final class NvWidgetsHost {
         } catch (Throwable t) {
             return WireCodec.ModStatus.INTERNAL_ERROR.code;
         }
+    }
+
+    static int reloadTimelinesFromNative(long surfaceToken, byte[] kindUtf8) {
+        return runFromNative(host -> {
+            final String kind = kindUtf8 == null ? null : new String(kindUtf8, StandardCharsets.UTF_8);
+            host.reloadTimelines(surfaceToken, kind);
+        });
     }
 
     /** Flat 4-tuple array {@code [kind, familyStr, instanceId, configIdOrNull, ...]} read by C++ {@code WidgetsHostProvider}. */
@@ -307,33 +318,11 @@ public final class NvWidgetsHost {
     }
 
     static int updateLiveActivityFromNative(long surfaceToken, byte[] requestWireBytes) {
-        final NvWidgetsHost host = registeredHost;
-        if (host == null) return WireCodec.ModStatus.UNSUPPORTED.code;
-        try {
-            host.updateLiveActivity(surfaceToken, requestWireBytes);
-            return WireCodec.ModStatus.OK.code;
-        } catch (DirectException e) {
-            return e.statusCode();
-        } catch (SecurityException e) {
-            return WireCodec.ModStatus.PERMISSION_DENIED.code;
-        } catch (Throwable t) {
-            return WireCodec.ModStatus.INTERNAL_ERROR.code;
-        }
+        return runFromNative(host -> host.updateLiveActivity(surfaceToken, requestWireBytes));
     }
 
     static int endLiveActivityFromNative(long surfaceToken, byte[] requestWireBytes) {
-        final NvWidgetsHost host = registeredHost;
-        if (host == null) return WireCodec.ModStatus.UNSUPPORTED.code;
-        try {
-            host.endLiveActivity(surfaceToken, requestWireBytes);
-            return WireCodec.ModStatus.OK.code;
-        } catch (DirectException e) {
-            return e.statusCode();
-        } catch (SecurityException e) {
-            return WireCodec.ModStatus.PERMISSION_DENIED.code;
-        } catch (Throwable t) {
-            return WireCodec.ModStatus.INTERNAL_ERROR.code;
-        }
+        return runFromNative(host -> host.endLiveActivity(surfaceToken, requestWireBytes));
     }
 
     /** Returns wire-encoded {@code LiveActivityCapabilities} (8 bytes) or {@code null} when unregistered. */

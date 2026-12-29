@@ -2,7 +2,6 @@ package io.github.nativeview.notifications;
 
 import io.github.nativeview.notifications.live.LiveUpdates;
 import android.content.Context;
-import android.util.Base64;
 
 import io.github.nativeview.notifications.generated.NvNotificationsPolicy;
 
@@ -89,7 +88,10 @@ public final class NotificationLivePush {
             return true;
         }
 
-        final byte[] stateBytes = decodeStateB64(data.get(KEY_STATE_B64));
+        final byte[] stateBytes = LiveUpdates.decodeStateB64(
+                data.get(KEY_STATE_B64),
+                MAX_PUSH_STATE_B64_CHARS,
+                NvNotificationsPolicy.MAX_NOTIFICATION_LIVE_STATE_BYTES);
         if (stateBytes == null) {
             return true;
         }
@@ -219,18 +221,6 @@ public final class NotificationLivePush {
             }
         }
         return out;
-    }
-
-    private static byte[] decodeStateB64(String b64) {
-        final String clean = LiveUpdates.trimToNull(b64);
-        if (clean == null) return new byte[0];
-        if (clean.length() > MAX_PUSH_STATE_B64_CHARS) return null;
-        try {
-            final byte[] decoded = Base64.decode(clean, Base64.DEFAULT);
-            return decoded.length > NvNotificationsPolicy.MAX_NOTIFICATION_LIVE_STATE_BYTES ? null : decoded;
-        } catch (IllegalArgumentException ignored) {
-            return null;
-        }
     }
 
     private static Float parseOptUnitFloat(String raw) {

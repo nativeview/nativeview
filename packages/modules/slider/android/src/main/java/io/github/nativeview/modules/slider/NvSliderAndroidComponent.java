@@ -575,7 +575,6 @@ public final class NvSliderAndroidComponent extends NvStatefulViewComponent<NvSl
         final FluidSliderView fluidView;
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
-        View.OnLayoutChangeListener layoutListener;
         float min;
         float max = 100f;
         float step;
@@ -583,7 +582,6 @@ public final class NvSliderAndroidComponent extends NvStatefulViewComponent<NvSl
         boolean snapToTicks;
         boolean degenerateRange;
         boolean trackingTouch;
-        boolean syncing;
         boolean hasUserValue;
         float lastUserValue;
         int lastProgress;
