@@ -1,23 +1,32 @@
 //! RGBA PNG encoding helpers for `VariableBlurStyle` alpha masks and embedded raster image
 //! attachments inside `.chrono-timeline` archives, delegating to `nativeview-codec`.
 
-use nativeview_codec::raster::{RgbaFrame, encode_png};
+use nativeview_codec::raster::encode_png_rgba;
 
-/// Encodes an `RGBA8` (`4 * width * height` bytes) image into a valid PNG byte stream
-/// via [`nativeview_codec::raster::encode_png`], zero-padding short input slices.
+fn checked_rgba_len(width: u32, height: u32) -> Option<usize> {
+    if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 {
+        return None;
+    }
+    usize::try_from(width)
+        .ok()
+        .and_then(|w| usize::try_from(height).ok()?.checked_mul(w))
+        .and_then(|px| px.checked_mul(4))
+}
+
+/// Encodes an `RGBA8` (`4 * width * height` bytes) image into a valid PNG byte stream via
+/// [`nativeview_codec::raster::encode_png_rgba`], borrowing `rgba` without copying when long
+/// enough, zero-padding short input slices, and returning an empty `Vec` on zero or overflowing
+/// dimensions.
 pub fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    let w = width.max(1);
-    let h = height.max(1);
-    let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
-    let mut buf = vec![0u8; expected];
-    let copy_len = rgba.len().min(expected);
-    buf[..copy_len].copy_from_slice(&rgba[..copy_len]);
-    encode_png(&RgbaFrame {
-        width: w,
-        height: h,
-        rgba: buf,
-    })
-    .unwrap_or_default()
+    let Some(expected) = checked_rgba_len(width, height) else {
+        return Vec::new();
+    };
+    if rgba.len() >= expected {
+        return encode_png_rgba(width, height, &rgba[..expected]).unwrap_or_default();
+    }
+    let mut padded = vec![0u8; expected];
+    padded[..rgba.len()].copy_from_slice(rgba);
+    encode_png_rgba(width, height, &padded).unwrap_or_default()
 }
 
 /// Generates a vertical alpha-gradient RGBA PNG mask for `VariableBlurStyle` (Filter tag 18).
@@ -31,7 +40,10 @@ pub fn generate_vertical_alpha_mask_png(
 ) -> Vec<u8> {
     let w = width.max(1);
     let h = height.max(2);
-    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    let Some(len) = checked_rgba_len(w, h) else {
+        return Vec::new();
+    };
+    let mut rgba = Vec::with_capacity(len);
     let denom = (h - 1) as f32;
     for y in 0..h {
         let t = (y as f32) / denom;
@@ -48,6 +60,7 @@ pub fn generate_vertical_alpha_mask_png(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nativeview_codec::raster::{ImageDecodeLimits, decode_png};
 
     #[test]
     fn generates_valid_png_header_and_iend() {
@@ -56,5 +69,53 @@ mod tests {
         assert_eq!(&png[12..16], b"IHDR");
         assert!(png.windows(4).any(|w| w == b"IDAT"));
         assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+    }
+
+    #[test]
+    fn encodes_wide_20k_by_1_png_and_round_trips() {
+        let width = 20_000u32;
+        let mut rgba = vec![0u8; (width as usize) * 4];
+        rgba[..4].copy_from_slice(&[12, 34, 56, 255]);
+        let tail = (width as usize - 1) * 4;
+        rgba[tail..tail + 4].copy_from_slice(&[200, 150, 100, 128]);
+
+        let png = encode_rgba_png(width, 1, &rgba);
+        assert!(!png.is_empty(), "wide (20_000, 1) PNG must encode non-empty");
+        assert_eq!(&png[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+        let decoded = decode_png(
+            &png,
+            ImageDecodeLimits {
+                max_dimension: 32_768,
+                ..ImageDecodeLimits::default()
+            },
+        )
+        .expect("decode wide PNG");
+        assert_eq!((decoded.width, decoded.height), (width, 1));
+        assert_eq!(&decoded.rgba[..4], &[12, 34, 56, 255]);
+        assert_eq!(&decoded.rgba[tail..tail + 4], &[200, 150, 100, 128]);
+    }
+
+    #[test]
+    fn zero_pads_short_rgba_buffer_and_borrows_oversized_slice() {
+        let short_png = encode_rgba_png(2, 2, &[10, 20, 30, 255, 40, 50]);
+        let decoded = decode_png(&short_png, ImageDecodeLimits::default()).expect("decode short");
+        assert_eq!(
+            decoded.rgba,
+            vec![10, 20, 30, 255, 40, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
+
+        let oversized = [1, 2, 3, 255, 9, 9, 9, 9];
+        let sliced_png = encode_rgba_png(1, 1, &oversized);
+        let decoded = decode_png(&sliced_png, ImageDecodeLimits::default()).expect("decode sliced");
+        assert_eq!(decoded.rgba, vec![1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn rejects_zero_and_overflowing_dimensions_without_allocating() {
+        assert!(encode_rgba_png(0, 4, &[]).is_empty());
+        assert!(encode_rgba_png(4, 0, &[]).is_empty());
+        assert!(encode_rgba_png(u32::MAX, u32::MAX, &[]).is_empty());
+        assert!(encode_rgba_png(u32::MAX, 1, &[]).is_empty());
+        assert!(generate_vertical_alpha_mask_png(u32::MAX, u32::MAX, 0.0, 1.0).is_empty());
     }
 }

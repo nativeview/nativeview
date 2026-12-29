@@ -1,5 +1,7 @@
 //! Buttons and links that work with the keyboard too.
 
+use std::borrow::Cow;
+
 use nativeview_abi::InteractionEvent;
 use nativeview_primitives::is_activation_key;
 use nativeview_store::NodeId;
@@ -16,9 +18,15 @@ impl Modifier for Reachable {
 }
 
 /// Makes `node` a `role` that runs `run` on a press, and on Enter or Space.
-pub(crate) fn pressable(node: Node, role: AriaRole, label: impl Into<String>, run: impl Fn() + Clone + 'static) -> Node {
+pub(crate) fn pressable(
+    node: Node,
+    role: AriaRole,
+    label: impl Into<Cow<'static, str>>,
+    run: impl Fn() + Clone + 'static,
+) -> Node {
+    let label: Cow<'static, str> = label.into();
     let by_key = run.clone();
-    node.aria(AriaProps::new().role(role).label(label.into()))
+    node.aria(AriaProps::new().role(role).label(label))
         .with(Reachable)
         .on_press(move |_| run())
         .on_key(InteractionEvent::KeyDown, move |cx| {

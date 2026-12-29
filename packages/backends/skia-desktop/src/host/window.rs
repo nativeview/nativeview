@@ -279,10 +279,11 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             if !environment.opens_as(vp) { return; }
             let meta = environment.meta();
             let res = win.session.save_frame0(&frame0_path, meta);
-            if res.is_ok() && let Some(buf) = win.session.capture_snapshot_buffer() {
-                crate::macos_fast_launch::save_frame0_snapshot(
-                    &frame0_path, meta, &buf, vp, scheme.is_dark(), Some(&win.window),
-                );
+            if res.is_ok() {
+                let _ = win.session.with_screenshot_pixels(|buf| {
+                    crate::macos_fast_launch::save_frame0_snapshot(&frame0_path, meta, buf, vp, scheme.is_dark(), Some(&win.window));
+                    Ok(())
+                });
             }
             Some(res)
         } else {

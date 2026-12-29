@@ -111,17 +111,12 @@ impl<A: DesktopApp> DesktopSession<A> {
         Ok(())
     }
 
-    /// Captures a CPU [`PixelBuffer`] snapshot of the current scene on demand (reusable for
-    /// Frame-0 pixel cache persistence in both hardware and CPU window modes).
-    pub(crate) fn capture_snapshot_buffer(&mut self) -> Option<PixelBuffer> {
+    /// Invokes `f` with a borrowed CPU [`PixelBuffer`] of the current scene, rendering on demand
+    /// onto a temporary CPU surface in live window modes without cloning the framebuffer.
+    pub(crate) fn with_screenshot_pixels<R>(&mut self, f: impl FnOnce(&PixelBuffer) -> Result<R, DesktopHostError>) -> Result<R, DesktopHostError> {
         let (pw, ph) = self.physical_size;
-        if pw == 0 || ph == 0 { return None; }
-        self.with_screenshot_pixels(|buf| Ok(buf.clone())).ok()
-    }
-
-    fn with_screenshot_pixels<R>(&mut self, f: impl FnOnce(&PixelBuffer) -> Result<R, DesktopHostError>) -> Result<R, DesktopHostError> {
+        if pw == 0 || ph == 0 { return Err(DesktopHostError::Surface("empty screenshot viewport".to_owned())); }
         if self.offscreen_mode != OffscreenMode::Lazy {
-            let (pw, ph) = self.physical_size;
             let mut surface = GpuSurface::new_cpu(pw, ph).map_err(surface_error)?;
             let mut tmp = PixelBuffer::new(pw, ph);
             self.render_onto(&mut surface, &mut tmp).map_err(surface_error)?;

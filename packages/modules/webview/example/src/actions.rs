@@ -46,10 +46,16 @@ fn run_session_webview_op(
     ok_label: &str,
     call: impl FnOnce(&DirectWebViewClient, u32) -> Result<(), NvModStatus>,
 ) {
-    let sid = snap.with(|st| st.session_id);
-    run_webview_op(host, snap, op, |c| call(c, sid), |c, ()| {
-        sync_session_telemetry(c, snap, sid, ok_label);
-    });
+    run_webview_op(
+        host,
+        snap,
+        op,
+        |c| {
+            let sid = snap.with(|st| st.session_id);
+            call(c, sid).map(|()| sid)
+        },
+        |c, sid| sync_session_telemetry(c, snap, sid, ok_label),
+    );
 }
 
 fn sync_session_telemetry(
@@ -145,10 +151,17 @@ pub fn navigate_selected_url(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<WebViewShowcaseState>,
 ) {
-    let url = WEBVIEW_URL_PRESETS[snap.with(|st| st.selected_preset)].url;
-    run_session_webview_op(host, snap, "Navigate", "Navigated", |c, sid| {
-        c.navigate(sid, url)
-    });
+    run_webview_op(
+        host,
+        snap,
+        "Navigate",
+        |c| {
+            let (sid, url) =
+                snap.with(|st| (st.session_id, WEBVIEW_URL_PRESETS[st.selected_preset].url));
+            c.navigate(sid, url).map(|()| sid)
+        },
+        |c, sid| sync_session_telemetry(c, snap, sid, "Navigated"),
+    );
 }
 
 /// Loads [`DEMO_INLINE_HTML`] with [`DEMO_HTML_BASE_URL`] into the active session.
@@ -176,27 +189,26 @@ pub fn toggle_back_forward_policy(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<WebViewShowcaseState>,
 ) {
-    let (sid, next) = snap.with(|st| (st.session_id, !st.allows_back_forward));
-    if sid == 0 {
-        with_webview_client(host, snap, "Set Back/Forward", |_| {
+    with_webview_client(host, snap, "Set Back/Forward", |client| {
+        let (sid, next) = snap.with(|st| (st.session_id, !st.allows_back_forward));
+        if sid == 0 {
             snap.with_mut(|st| {
                 st.allows_back_forward = next;
                 st.last_op = "Toggled Back/Forward".to_owned();
                 st.last_error = None;
             });
-        });
-        return;
-    }
-    run_webview_op(
-        host,
-        snap,
-        "Set Back/Forward",
-        |c| c.set_allows_back_forward(sid, next),
-        |client, ()| {
-            snap.with_mut(|st| st.allows_back_forward = next);
-            sync_session_telemetry(client, snap, sid, "Set Back/Forward");
-        },
-    );
+            return;
+        }
+        match client.set_allows_back_forward(sid, next) {
+            Ok(()) => {
+                snap.with_mut(|st| st.allows_back_forward = next);
+                sync_session_telemetry(client, snap, sid, "Set Back/Forward");
+            }
+            Err(status) => {
+                snap.with_mut(|st| st.record_error("Set Back/Forward", format!("{status:?}")));
+            }
+        }
+    });
 }
 
 /// Refreshes `navigation_state` and `current_url` for the active session.
@@ -215,12 +227,11 @@ pub fn send_webview_post_message(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<WebViewShowcaseState>,
 ) {
-    let sid = snap.with(|st| st.session_id);
     run_webview_op(
         host,
         snap,
         "Post Message",
-        |c| c.post_message(sid, DEMO_POST_MESSAGE),
+        |c| c.post_message(snap.with(|st| st.session_id), DEMO_POST_MESSAGE),
         |_, ()| {
             snap.with_mut(|st| {
                 st.posted_messages = st.posted_messages.saturating_add(1);

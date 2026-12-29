@@ -1,5 +1,7 @@
 //! Floating searchable component & primitive Insert picker for the Elements tree pane.
 
+use std::borrow::Cow;
+
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent, key_names};
 use nativeview_engine::devtools::{ComponentCatalogEntry, SourcePlacement};
 use nativeview_reactive::{ReadSignal, untrack};
@@ -114,14 +116,14 @@ impl DevToolsState {
 /// Shared selectable chip/pill toggle button used across DevTools control strips.
 pub(crate) fn toggle_chip<P: Fn() -> DevToolsPalette + Copy + 'static>(
     pal: P,
-    test_id: impl Into<String>,
-    label: impl Into<String>,
+    test_id: impl Into<Cow<'static, str>>,
+    label: impl Into<Cow<'static, str>>,
     muted_inactive: bool,
     active: impl Fn() -> bool + 'static,
     on_press: impl Fn() + Clone + 'static,
 ) -> impl View {
-    let label = label.into();
-    let node = Node::new().test_id(test_id.into()).style(move || {
+    let (test_id, label): (Cow<'static, str>, Cow<'static, str>) = (test_id.into(), label.into());
+    let node = Node::new().test_id(test_id).style(move || {
         let p = pal();
         let on = active();
         TypedStyle::new()

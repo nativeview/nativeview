@@ -530,7 +530,7 @@ impl crate::OwnedHostBridge for DirectSurfaceBridge {
 }
 
 /// Mounts a standalone reactive root [`nativeview_view::View`] wired to Direct-FFI `ops`, an
-/// optional event-subscription guard, and an optional web table registrar.
+/// optional event-subscription guard, and an optional `WebBackend` systems registrar.
 pub fn mount_direct_reactive_app<V: nativeview_view::View + 'static>(
     app_name: &'static str,
     mount_id: &str,

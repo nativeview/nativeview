@@ -11,7 +11,7 @@ mod png;
 pub use inflate::{adler32, deflate_zlib_fixed_lz77, inflate_zlib_bounded};
 pub use jpeg::{encode_jpeg, encode_jpeg_with_bg};
 pub use jpeg_dec::decode_jpeg;
-pub use png::{crc32_png_chunk, decode_png, encode_png, resize_rgba};
+pub use png::{crc32_png_chunk, decode_png, encode_png, encode_png_rgba, resize_rgba};
 
 /// Decoded straight-alpha RGBA8888 pixel frame.
 #[derive(Debug, Clone, PartialEq, Eq)]

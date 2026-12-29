@@ -241,7 +241,7 @@ pub(crate) fn update_plain_metrics(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nativeview_store::{ChangeSet, Length, NodeStore};
+    use nativeview_store::{ChangeSet, Length, NodeStore, TextRes};
     use nativeview_text_input::TextInput;
 
     #[test]
@@ -249,29 +249,44 @@ mod tests {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
         let mut tx = store.tx();
-        let parent = tx.create();
-        let child = tx.create();
-        tx.edit::<Typography>(parent)
-            .font_size(22.0)
-            .font_weight(700)
-            .font_style(FontStyle::Italic)
-            .letter_spacing(1.5)
-            .text_align(TextAlign::Right)
-            .line_height(Length::points(30.0));
-        tx.edit::<TextInput>(child).value("hello");
-        tx.set_children(NodeId::ROOT, &[parent]);
-        tx.set_children(parent, &[child]);
+        let grandparent = tx.create();
+        let parent_unset_family = tx.create();
+        let child_unset_family = tx.create();
+        let parent_blank_family = tx.create();
+        let child_blank_family = tx.create();
+        let inter = TextRes::from("Inter");
+        let blank = TextRes::from("   ");
+        tx.edit::<Typography>(grandparent).font_family(Some(&inter));
+        for p in [parent_unset_family, parent_blank_family] {
+            tx.edit::<Typography>(p)
+                .font_size(22.0)
+                .font_weight(700)
+                .font_style(FontStyle::Italic)
+                .letter_spacing(1.5)
+                .text_align(TextAlign::Right)
+                .line_height(Length::points(30.0));
+        }
+        tx.edit::<Typography>(parent_blank_family).font_family(Some(&blank));
+        tx.edit::<TextInput>(child_unset_family).value("hello");
+        tx.edit::<TextInput>(child_blank_family).value("world");
+        tx.set_children(NodeId::ROOT, &[grandparent]);
+        tx.set_children(grandparent, &[parent_unset_family, parent_blank_family]);
+        tx.set_children(parent_unset_family, &[child_unset_family]);
+        tx.set_children(parent_blank_family, &[child_blank_family]);
         tx.commit_into(&mut changes);
 
-        let ti = store.try_row::<TextInput>(child).expect("child text input");
-        let mut metrics = PlainFieldMetrics::default();
-        assert!(update_plain_metrics(&store, child, ti, &mut metrics));
-        assert_eq!(metrics.font_size, 22.0);
-        assert_eq!(metrics.font_weight, 700);
-        assert_eq!(metrics.font_style, "italic");
-        assert_eq!(metrics.letter_spacing, 1.5);
-        assert_eq!(metrics.text_align, "right");
-        assert_eq!(metrics.line_height_px, 30.0);
-        assert!(!update_plain_metrics(&store, child, ti, &mut metrics));
+        for child in [child_unset_family, child_blank_family] {
+            let ti = store.try_row::<TextInput>(child).expect("child text input");
+            let mut metrics = PlainFieldMetrics::default();
+            assert!(update_plain_metrics(&store, child, ti, &mut metrics));
+            assert_eq!(metrics.font_size, 22.0);
+            assert_eq!(metrics.font_weight, 700);
+            assert_eq!(metrics.font_style, "italic");
+            assert_eq!(metrics.letter_spacing, 1.5);
+            assert_eq!(metrics.text_align, "right");
+            assert_eq!(metrics.line_height_px, 30.0);
+            assert_eq!(metrics.font_family, "Inter");
+            assert!(!update_plain_metrics(&store, child, ti, &mut metrics));
+        }
     }
 }

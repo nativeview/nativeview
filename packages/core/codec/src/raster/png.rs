@@ -345,18 +345,33 @@ pub fn decode_png(bytes: &[u8], limits: ImageDecodeLimits) -> Result<RgbaFrame, 
     Ok(RgbaFrame { width, height, rgba })
 }
 
-/// Encodes straight-alpha RGBA8888 as a genuinely compressed RFC 2083 PNG using PNG `Sub`
-/// scanline filtering and pure-Rust RFC 1951 fixed-Huffman LZ77 deflate compression.
-pub fn encode_png(frame: &RgbaFrame) -> Result<Vec<u8>, String> {
-    let expected = check_dimensions(frame.width, frame.height, ImageDecodeLimits::default())?;
-    if frame.rgba.len() != expected {
+/// Encodes a borrowed straight-alpha RGBA8888 buffer (`4 * width * height` bytes) as a
+/// genuinely compressed RFC 2083 PNG using PNG `Sub` scanline filtering and pure-Rust RFC 1951
+/// fixed-Huffman LZ77 deflate compression.
+pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    if width == 0 || height == 0 {
+        return Err(format!("invalid zero image dimension {width}x{height}"));
+    }
+    if width > i32::MAX as u32 || height > i32::MAX as u32 {
+        return Err(format!("PNG dimensions {width}x{height} exceed RFC 2083 limit"));
+    }
+    let wu = usize::try_from(width).map_err(|_| "PNG width overflow".to_owned())?;
+    let hu = usize::try_from(height).map_err(|_| "PNG height overflow".to_owned())?;
+    let row_bytes = wu.checked_mul(4).ok_or_else(|| "PNG row size overflow".to_owned())?;
+    let expected = row_bytes
+        .checked_mul(hu)
+        .ok_or_else(|| "PNG buffer size overflow".to_owned())?;
+    if rgba.len() != expected {
         return Err("RGBA buffer length mismatch".to_owned());
     }
-    let row_bytes = (frame.width as usize) * 4;
-    let raw_len = (row_bytes + 1) * (frame.height as usize);
+    let raw_len = row_bytes
+        .checked_add(1)
+        .and_then(|stride| stride.checked_mul(hu))
+        .filter(|&len| u32::try_from(len).is_ok())
+        .ok_or_else(|| "PNG scanline buffer overflow".to_owned())?;
     let mut raw = Vec::with_capacity(raw_len);
-    for y in 0..(frame.height as usize) {
-        let row = &frame.rgba[y * row_bytes..(y + 1) * row_bytes];
+    for y in 0..hu {
+        let row = &rgba[y * row_bytes..(y + 1) * row_bytes];
         raw.push(1); // PNG Sub filter (bpp = 4)
         for i in 0..row_bytes {
             let left = if i >= 4 { row[i - 4] } else { 0 };
@@ -368,14 +383,20 @@ pub fn encode_png(frame: &RgbaFrame) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(64 + zlib.len());
     out.extend_from_slice(&PNG_SIG);
     let mut ihdr = [0u8; 13];
-    ihdr[0..4].copy_from_slice(&frame.width.to_be_bytes());
-    ihdr[4..8].copy_from_slice(&frame.height.to_be_bytes());
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
     ihdr[8] = 8;
     ihdr[9] = 6;
     push_png_chunk(&mut out, b"IHDR", &ihdr)?;
     push_png_chunk(&mut out, b"IDAT", &zlib)?;
     push_png_chunk(&mut out, b"IEND", &[])?;
     Ok(out)
+}
+
+/// Encodes straight-alpha RGBA8888 as a genuinely compressed RFC 2083 PNG using PNG `Sub`
+/// scanline filtering and pure-Rust RFC 1951 fixed-Huffman LZ77 deflate compression.
+pub fn encode_png(frame: &RgbaFrame) -> Result<Vec<u8>, String> {
+    encode_png_rgba(frame.width, frame.height, &frame.rgba)
 }
 
 fn push_png_chunk(out: &mut Vec<u8>, ctype: &[u8; 4], payload: &[u8]) -> Result<(), String> {
