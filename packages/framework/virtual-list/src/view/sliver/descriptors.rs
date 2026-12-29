@@ -36,6 +36,20 @@ pub(crate) enum SliverRenderSpec {
     },
 }
 
+/// Shared geometry/sizing blueprint fields for multi-column slivers (`Grid` and `Masonry`).
+pub(crate) struct MultiColumnSliverSpec {
+    pub item_count: usize,
+    pub columns: GridColumns,
+    pub item_size_estimate: f32,
+    pub fixed_item_size: Option<f32>,
+    pub main_gap: f32,
+    pub cross_gap: f32,
+    pub padding_start: f32,
+    pub padding_end: f32,
+    pub cross_padding_start: f32,
+    pub cross_padding_end: f32,
+}
+
 pub(crate) enum SliverBlueprint {
     Box {
         extent_px: f32,
@@ -54,30 +68,9 @@ pub(crate) enum SliverBlueprint {
         padding_start: f32,
         padding_end: f32,
     },
-    Grid {
-        item_count: usize,
-        columns: GridColumns,
-        item_size_estimate: f32,
-        fixed_item_size: Option<f32>,
-        main_gap: f32,
-        cross_gap: f32,
-        padding_start: f32,
-        padding_end: f32,
-        cross_padding_start: f32,
-        cross_padding_end: f32,
-    },
-    Masonry {
-        item_count: usize,
-        columns: GridColumns,
-        placement: MasonryPlacement,
-        item_size_estimate: f32,
-        fixed_item_size: Option<f32>,
-        main_gap: f32,
-        cross_gap: f32,
-        padding_start: f32,
-        padding_end: f32,
-        cross_padding_start: f32,
-        cross_padding_end: f32,
+    MultiColumn {
+        spec: MultiColumnSliverSpec,
+        placement: Option<MasonryPlacement>,
     },
     Custom {
         item_count: usize,
@@ -160,23 +153,7 @@ impl Sliver {
         item_count: usize,
         columns: GridColumns,
     ) -> SliverGridBuilder {
-        SliverGridBuilder {
-            key: key.into(),
-            item_count,
-            columns,
-            item_size_estimate: 120.0,
-            fixed_item_size: None,
-            main_gap: 0.0,
-            cross_gap: 0.0,
-            padding_start: 0.0,
-            padding_end: 0.0,
-            cross_padding_start: 0.0,
-            cross_padding_end: 0.0,
-            get_key: None,
-            render_placeholder: None,
-            get_item_type: None,
-            get_col_span: None,
-        }
+        SliverGridBuilder::new(key.into(), item_count, columns, 120.0)
     }
 
     /// Starts building a virtualized waterfall masonry sliver backed by [`MasonryLayout`].
@@ -185,24 +162,13 @@ impl Sliver {
         item_count: usize,
         columns: GridColumns,
     ) -> SliverMasonryBuilder {
-        SliverMasonryBuilder {
-            key: key.into(),
+        SliverMasonryBuilder::new(
+            key.into(),
             item_count,
             columns,
-            placement: MasonryPlacement::ShortestColumn,
-            item_size_estimate: 140.0,
-            fixed_item_size: None,
-            main_gap: 0.0,
-            cross_gap: 0.0,
-            padding_start: 0.0,
-            padding_end: 0.0,
-            cross_padding_start: 0.0,
-            cross_padding_end: 0.0,
-            get_key: None,
-            render_placeholder: None,
-            get_item_type: None,
-            get_col_span: None,
-        }
+            MasonryPlacement::ShortestColumn,
+            140.0,
+        )
     }
 
     /// Starts building a custom sliver backed by any user [`VirtualLayout`].
@@ -323,84 +289,58 @@ impl Sliver {
                 });
                 (SliverKind::Linear { layout, sizes }, None)
             }
-            SliverBlueprint::Grid {
-                item_count,
-                columns,
-                item_size_estimate,
-                fixed_item_size,
-                main_gap,
-                cross_gap,
-                padding_start,
-                padding_end,
-                cross_padding_start,
-                cross_padding_end,
-            } => {
-                let est = Px16::from_f32_item(fixed_item_size.unwrap_or(item_size_estimate));
+            SliverBlueprint::MultiColumn { spec, placement } => {
+                let est = Px16::from_f32_item(spec.fixed_item_size.unwrap_or(spec.item_size_estimate));
                 let sizes = SizeModel::with_config(
-                    item_count,
+                    spec.item_count,
                     SizeModelConfig {
                         initial_estimate: est,
                         ..SizeModelConfig::default()
                     },
                 );
-                let cfg = GridLayoutConfig {
-                    axis,
-                    direction,
-                    positioning: PositioningMode::PositionedCanvas,
-                    columns,
-                    main_gap_px16: Px16::from_f32(main_gap),
-                    cross_gap_px16: Px16::from_f32(cross_gap),
-                    padding_start_px16: Px16::from_f32(padding_start),
-                    padding_end_px16: Px16::from_f32(padding_end),
-                    cross_padding_start_px16: Px16::from_f32(cross_padding_start),
-                    cross_padding_end_px16: Px16::from_f32(cross_padding_end),
+                let span_provider = col_span_cb
+                    .map(|cb| crate::view::engine::types::CallbackSpanProvider { cb });
+                let kind = match placement {
+                    None => {
+                        let cfg = GridLayoutConfig {
+                            axis,
+                            direction,
+                            positioning: PositioningMode::PositionedCanvas,
+                            columns: spec.columns,
+                            main_gap_px16: Px16::from_f32(spec.main_gap),
+                            cross_gap_px16: Px16::from_f32(spec.cross_gap),
+                            padding_start_px16: Px16::from_f32(spec.padding_start),
+                            padding_end_px16: Px16::from_f32(spec.padding_end),
+                            cross_padding_start_px16: Px16::from_f32(spec.cross_padding_start),
+                            cross_padding_end_px16: Px16::from_f32(spec.cross_padding_end),
+                        };
+                        let mut layout = GridLayout::synced(cfg, &sizes, viewport_cross_px16);
+                        if let Some(p) = span_provider {
+                            layout.set_spans_from_provider(&p, &sizes);
+                        }
+                        SliverKind::Grid { layout, sizes }
+                    }
+                    Some(placement) => {
+                        let cfg = MasonryLayoutConfig {
+                            axis,
+                            direction,
+                            columns: spec.columns,
+                            placement,
+                            main_gap_px16: Px16::from_f32(spec.main_gap),
+                            cross_gap_px16: Px16::from_f32(spec.cross_gap),
+                            padding_start_px16: Px16::from_f32(spec.padding_start),
+                            padding_end_px16: Px16::from_f32(spec.padding_end),
+                            cross_padding_start_px16: Px16::from_f32(spec.cross_padding_start),
+                            cross_padding_end_px16: Px16::from_f32(spec.cross_padding_end),
+                        };
+                        let mut layout = MasonryLayout::synced(cfg, &sizes, viewport_cross_px16);
+                        if let Some(p) = span_provider {
+                            layout.set_spans_from_provider(&p, &sizes);
+                        }
+                        SliverKind::Masonry { layout, sizes }
+                    }
                 };
-                let mut layout = GridLayout::synced(cfg, &sizes, viewport_cross_px16);
-                if let Some(cb) = col_span_cb {
-                    let p = crate::view::engine::types::CallbackSpanProvider { cb };
-                    layout.set_spans_from_provider(&p, &sizes);
-                }
-                (SliverKind::Grid { layout, sizes }, None)
-            }
-            SliverBlueprint::Masonry {
-                item_count,
-                columns,
-                placement,
-                item_size_estimate,
-                fixed_item_size,
-                main_gap,
-                cross_gap,
-                padding_start,
-                padding_end,
-                cross_padding_start,
-                cross_padding_end,
-            } => {
-                let est = Px16::from_f32_item(fixed_item_size.unwrap_or(item_size_estimate));
-                let sizes = SizeModel::with_config(
-                    item_count,
-                    SizeModelConfig {
-                        initial_estimate: est,
-                        ..SizeModelConfig::default()
-                    },
-                );
-                let cfg = MasonryLayoutConfig {
-                    axis,
-                    direction,
-                    columns,
-                    placement,
-                    main_gap_px16: Px16::from_f32(main_gap),
-                    cross_gap_px16: Px16::from_f32(cross_gap),
-                    padding_start_px16: Px16::from_f32(padding_start),
-                    padding_end_px16: Px16::from_f32(padding_end),
-                    cross_padding_start_px16: Px16::from_f32(cross_padding_start),
-                    cross_padding_end_px16: Px16::from_f32(cross_padding_end),
-                };
-                let mut layout = MasonryLayout::synced(cfg, &sizes, viewport_cross_px16);
-                if let Some(cb) = col_span_cb {
-                    let p = crate::view::engine::types::CallbackSpanProvider { cb };
-                    layout.set_spans_from_provider(&p, &sizes);
-                }
-                (SliverKind::Masonry { layout, sizes }, None)
+                (kind, None)
             }
             SliverBlueprint::Custom {
                 item_count,

@@ -82,6 +82,7 @@ impl VirtualListController {
             viewport_cross: LocalSignal::new(0.0),
             active_columns: LocalSignal::new(init_cols),
             item_count: LocalSignal::new(init_count),
+            mutation_epoch: LocalSignal::new(0),
             spacers: LocalSignal::new(SpacerSnapshot {
                 visual_total_px: init_total as f32,
                 ..SpacerSnapshot::default()
@@ -155,10 +156,60 @@ impl VirtualListController {
         self.signals.item_count.read_only()
     }
 
+    /// Monotonic structural-mutation epoch bumped whenever items are inserted, removed, resized in
+    /// count, or replaced via [`Self::replace_items`].
+    #[inline]
+    pub fn mutation_epoch(self) -> ReadSignal<u64> {
+        self.signals.mutation_epoch.read_only()
+    }
+
+    #[inline]
+    fn bump_mutation_epoch(self) {
+        if let Ok(cur) = self.signals.mutation_epoch.try_with_untracked(|&v| v) {
+            let _ = self.signals.mutation_epoch.try_set(cur.wrapping_add(1));
+        }
+    }
+
+    fn jump_to_scroll_with_state(
+        self,
+        user_state: UserScrollState,
+        target_from_max: impl FnOnce(Px16Sum) -> Px16Sum,
+    ) {
+        let Ok(deferred) = self.engine.try_write(|eng| {
+            let now = eng.now_or_step(0);
+            if eng.layout.is_dirty() {
+                let _ = eng.layout.recompute_chunk(&eng.sizes, 0);
+            }
+            let total = eng.layout.total_extent(&eng.sizes);
+            let max_scroll = total.saturating_sub_px16(eng.viewport_main_px16);
+            let target = target_from_max(max_scroll).min(max_scroll);
+            eng.anchor.cancel_scroll_to_index();
+            eng.velocity.reset();
+            eng.velocity.seed_offset(target);
+            eng.prepared_window.clear();
+            eng.pending_prev_visual = Some(eng.host_visual_scroll);
+            eng.anchor.on_user_scroll(
+                user_state,
+                target.raw().min(i64::MAX as u64) as i64,
+            );
+            eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, true)
+        }) else {
+            return;
+        };
+        deferred.flush();
+    }
+
+    /// Jumps to logical scroll offset `px` while keeping [`UserScrollState::Scrubbing`] active so
+    /// variable-height measurements refining under a minimap drag never yank the viewport.
+    pub(crate) fn scrub_to_offset(self, px: f64) {
+        let clamped_px = sanitize_nonneg_f64(px);
+        self.jump_to_scroll_with_state(UserScrollState::Scrubbing, |_| Px16Sum::from_f64(clamped_px));
+    }
+
     /// Programmatically scrolls `index` into view according to `align`, converging cleanly as
     /// variable-height items measure. Pinned sticky headers do not cover it.
     pub fn scroll_to_index(self, index: usize, align: ScrollAlign) {
-        let deferred = self.engine.with_mut(|eng| {
+        let Ok(deferred) = self.engine.try_write(|eng| {
             let now = eng.now_or_step(0);
             if eng.layout.is_dirty() {
                 let _ = eng.layout.recompute_chunk(&eng.sizes, 0);
@@ -169,7 +220,9 @@ impl VirtualListController {
             eng.pending_prev_visual = Some(eng.host_visual_scroll);
             eng.anchor.request_scroll_to_index(index, align);
             eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, false)
-        });
+        }) else {
+            return;
+        };
         deferred.flush();
     }
 
@@ -187,26 +240,7 @@ impl VirtualListController {
     /// Programmatically jumps to logical scroll offset `px`, clamped to `0..=max_scroll`.
     pub fn scroll_to_offset(self, px: f64) {
         let clamped_px = sanitize_nonneg_f64(px);
-        let deferred = self.engine.with_mut(|eng| {
-            let now = eng.now_or_step(0);
-            if eng.layout.is_dirty() {
-                let _ = eng.layout.recompute_chunk(&eng.sizes, 0);
-            }
-            let total = eng.layout.total_extent(&eng.sizes);
-            let max_scroll = total.saturating_sub_px16(eng.viewport_main_px16);
-            let target = Px16Sum::from_f64(clamped_px).min(max_scroll);
-            eng.anchor.cancel_scroll_to_index();
-            eng.velocity.reset();
-            eng.velocity.seed_offset(target);
-            eng.prepared_window.clear();
-            eng.pending_prev_visual = Some(eng.host_visual_scroll);
-            eng.anchor.on_user_scroll(
-                UserScrollState::Idle,
-                target.raw().min(i64::MAX as u64) as i64,
-            );
-            eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, true)
-        });
-        deferred.flush();
+        self.jump_to_scroll_with_state(UserScrollState::Idle, |_| Px16Sum::from_f64(clamped_px));
     }
 
     /// Scrolls to the start of the list (`offset = 0.0`).
@@ -217,25 +251,7 @@ impl VirtualListController {
     /// Scrolls to the end of the list (`offset = max_scroll`) and re-engages `stick_to_end` when
     /// enabled.
     pub fn scroll_to_end(self) {
-        let deferred = self.engine.with_mut(|eng| {
-            let now = eng.now_or_step(0);
-            if eng.layout.is_dirty() {
-                let _ = eng.layout.recompute_chunk(&eng.sizes, 0);
-            }
-            let total = eng.layout.total_extent(&eng.sizes);
-            let max_scroll = total.saturating_sub_px16(eng.viewport_main_px16);
-            eng.anchor.cancel_scroll_to_index();
-            eng.velocity.reset();
-            eng.velocity.seed_offset(max_scroll);
-            eng.prepared_window.clear();
-            eng.pending_prev_visual = Some(eng.host_visual_scroll);
-            eng.anchor.on_user_scroll(
-                UserScrollState::Idle,
-                max_scroll.raw().min(i64::MAX as u64) as i64,
-            );
-            eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, true)
-        });
-        deferred.flush();
+        self.jump_to_scroll_with_state(UserScrollState::Idle, |max_scroll| max_scroll);
     }
 
     /// Prepends `count` items at index `0`, shifting existing measurements and compensating scroll
@@ -261,6 +277,7 @@ impl VirtualListController {
             )
         });
         deferred.flush();
+        self.bump_mutation_epoch();
     }
 
     /// Appends `count` items at the end of the list (triggering `stick_to_end` when engaged).
@@ -280,6 +297,7 @@ impl VirtualListController {
             eng.reconcile_and_sync(self.signals, ReconcileTrigger::Append { count }, now, false)
         });
         deferred.flush();
+        self.bump_mutation_epoch();
     }
 
     /// Inserts `count` items at `index`, preserving visible content via key-based MVCP.
@@ -309,6 +327,7 @@ impl VirtualListController {
             eng.reconcile_and_sync(self.signals, trigger, now, false)
         });
         deferred.flush();
+        self.bump_mutation_epoch();
     }
 
     /// Removes `count` items starting at `index`, preserving visible content via key-based MVCP.
@@ -327,14 +346,15 @@ impl VirtualListController {
             eng.reconcile_and_sync(self.signals, ReconcileTrigger::Mutation, now, false)
         });
         deferred.flush();
+        self.bump_mutation_epoch();
     }
 
     /// Updates total logical item count to `new_count` incrementally.
     pub fn set_count(self, new_count: usize) {
-        let deferred = self.engine.with_mut(|eng| {
+        let (changed, deferred) = self.engine.with_mut(|eng| {
             let old_count = eng.sizes.len();
             if new_count == old_count {
-                return Default::default();
+                return (false, Default::default());
             }
             let now = eng.now_or_step(0);
             eng.prepared_window.clear();
@@ -351,9 +371,12 @@ impl VirtualListController {
             if eng.callbacks.get_col_span.is_some() {
                 eng.apply_col_spans();
             }
-            eng.reconcile_and_sync(self.signals, trigger, now, false)
+            (true, eng.reconcile_and_sync(self.signals, trigger, now, false))
         });
         deferred.flush();
+        if changed {
+            self.bump_mutation_epoch();
+        }
     }
 
     /// Takes in that the items are others than before: some came, went, or moved.
@@ -376,6 +399,7 @@ impl VirtualListController {
             eng.reconcile_and_sync(self.signals, ReconcileTrigger::Mutation, now, false)
         });
         deferred.flush();
+        self.bump_mutation_epoch();
     }
 
     /// Clears all measured sizes and cached entries so visible items re-measure cleanly.
@@ -420,7 +444,7 @@ impl VirtualListController {
 
     /// Sets the active [`UserScrollState`]. Transitioning back to `Idle` reconciles deferred work.
     pub fn set_user_scroll_state(self, state: UserScrollState) {
-        let deferred = self.engine.with_mut(|eng| {
+        let Ok(deferred) = self.engine.try_write(|eng| {
             let prev = eng.anchor.session().user_state;
             eng.anchor.set_user_state(state);
             if state == UserScrollState::Idle
@@ -433,13 +457,17 @@ impl VirtualListController {
             } else {
                 Default::default()
             }
-        });
+        }) else {
+            return;
+        };
         deferred.flush();
     }
 
-    /// Returns the current [`UserScrollState`].
+    /// Returns the current [`UserScrollState`] (or [`UserScrollState::Idle`] if disposed).
     pub fn user_scroll_state(self) -> UserScrollState {
-        self.engine.with(|eng| eng.anchor.session().user_state)
+        self.engine
+            .try_with(|eng| eng.anchor.session().user_state)
+            .unwrap_or(UserScrollState::Idle)
     }
 
     /// Advances settling, Web anchor lock TTL, fling idle timeout, and viewability dwell timers.

@@ -336,6 +336,10 @@ pub(crate) struct ControllerSignals {
     pub viewport_cross: LocalSignal<f32>,
     pub active_columns: LocalSignal<usize>,
     pub item_count: LocalSignal<usize>,
+    /// Monotonic counter incremented on structural dataset mutations (`prepend`, `append`,
+    /// `insert_at`, `remove_at`, `set_count`, `replace_items`). Never written on steady-state
+    /// scroll/resize/measurement ticks.
+    pub mutation_epoch: LocalSignal<u64>,
     pub spacers: LocalSignal<SpacerSnapshot>,
     /// What the hold layer covers, for a view that has one.
     pub placed: Option<LocalSignal<PlacedSpan>>,

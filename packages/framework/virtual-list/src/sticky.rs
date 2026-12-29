@@ -99,8 +99,9 @@ impl StickyHeaderEngine {
 
         match self.mode {
             StickyMode::Push => {
-                let Some(pos) = last_header_at_or_before(
+                let Some(pos) = last_at_or_before(
                     sticky_indices,
+                    |&i| i,
                     len,
                     sizes,
                     gap_px16,
@@ -140,8 +141,9 @@ impl StickyHeaderEngine {
             }
             StickyMode::Stack { max_depth } => {
                 let cap = max_depth.max(1) as usize;
-                let Some(mut last_pos) = last_header_at_or_before(
+                let Some(mut last_pos) = last_at_or_before(
                     sticky_indices,
+                    |&i| i,
                     len,
                     sizes,
                     gap_px16,
@@ -259,8 +261,9 @@ impl StickyHeaderEngine {
         // Binary search last spec whose natural offset <= scroll_offset_px16 + accumulated stack.
         // Start from last spec <= scroll_offset_px16, then expand forward if nested children have
         // already reached their stacked slot below parent headers.
-        let Some(mut anchor_pos) = last_spec_at_or_before(
+        let Some(mut anchor_pos) = last_at_or_before(
             specs,
+            |s| s.index,
             len,
             sizes,
             gap_px16,
@@ -376,8 +379,9 @@ fn item_offset(index: usize, sizes: &SizeModel, gap_px16: Px16, padding_start_px
         .saturating_add(Px16Sum(gap_sum))
 }
 
-fn last_header_at_or_before(
-    sticky_indices: &[usize],
+fn last_at_or_before<T>(
+    entries: &[T],
+    index_of: impl Fn(&T) -> usize,
     len: usize,
     sizes: &SizeModel,
     gap_px16: Px16,
@@ -385,37 +389,10 @@ fn last_header_at_or_before(
     scroll_offset_px16: Px16Sum,
 ) -> Option<usize> {
     let mut lo = 0usize;
-    let mut hi = sticky_indices.len();
+    let mut hi = entries.len();
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        let idx = sticky_indices[mid];
-        if idx >= len {
-            hi = mid;
-            continue;
-        }
-        let off = item_offset(idx, sizes, gap_px16, padding_start_px16);
-        if off <= scroll_offset_px16 {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    lo.checked_sub(1)
-}
-
-fn last_spec_at_or_before(
-    specs: &[StickySpec],
-    len: usize,
-    sizes: &SizeModel,
-    gap_px16: Px16,
-    padding_start_px16: Px16,
-    scroll_offset_px16: Px16Sum,
-) -> Option<usize> {
-    let mut lo = 0usize;
-    let mut hi = specs.len();
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let idx = specs[mid].index;
+        let idx = index_of(&entries[mid]);
         if idx >= len {
             hi = mid;
             continue;

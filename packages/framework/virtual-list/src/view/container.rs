@@ -237,8 +237,11 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
     }
 
     let scrolled = on_scroll_settled(move || {
-        // A finger resting on the content has not let go.
-        if ctrl.user_scroll_state() != UserScrollState::Dragging {
+        // A finger resting on the content or dragging a minimap rail has not let go.
+        if !matches!(
+            ctrl.user_scroll_state(),
+            UserScrollState::Dragging | UserScrollState::Scrubbing
+        ) {
             ctrl.set_user_scroll_state(UserScrollState::Idle);
         }
     });
@@ -359,7 +362,9 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         })
         .on_scroll_snap(move |cx| {
             let now_ms = cx.event().timestamp().0 / 1_000;
-            ctrl.set_user_scroll_state(UserScrollState::Idle);
+            if ctrl.user_scroll_state() != UserScrollState::Scrubbing {
+                ctrl.set_user_scroll_state(UserScrollState::Idle);
+            }
             ctrl.tick(now_ms);
         })
         .on_scroll_prepare(move |cx| {

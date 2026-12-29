@@ -16,35 +16,57 @@ enum ClockOrigin {
     Host,
 }
 
-/// Suppresses both the host echo of the latest programmatic [`super::types::ScrollCommand`] and
-/// any stale pre-commit scroll snapshot delivered in the same event batch (e.g. a resize-coupled
-/// `ScrollEvent::Scroll` carrying the pre-resize offset right after `LayoutEvent::Resize`).
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct EmittedScrollGuard {
-    target: Option<(Px16Sum, u64, bool)>,
-    stale_pre_emit: Option<(Px16Sum, u64, ClockOrigin)>,
+trait ScrollPoint: Copy {
+    fn within_tol(self, other: Self, tol_raw: u64) -> bool;
 }
 
-impl EmittedScrollGuard {
+impl ScrollPoint for Px16Sum {
     #[inline]
-    pub(crate) fn record(
-        &mut self,
-        prev: Px16Sum,
-        target: Px16Sum,
-        raw_now_ms: u64,
-        clock_ms: u64,
-    ) {
+    fn within_tol(self, other: Self, tol_raw: u64) -> bool {
+        self.abs_diff(other).raw() <= tol_raw
+    }
+}
+
+impl ScrollPoint for (Px16Sum, Px16Sum) {
+    #[inline]
+    fn within_tol(self, other: Self, tol_raw: u64) -> bool {
+        self.0.abs_diff(other.0).raw() <= tol_raw && self.1.abs_diff(other.1).raw() <= tol_raw
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ScrollEchoGuard<P: ScrollPoint> {
+    target: Option<(P, u64, bool)>,
+    stale_pre_emit: Option<(P, u64, ClockOrigin)>,
+}
+
+impl<P: ScrollPoint> Default for ScrollEchoGuard<P> {
+    fn default() -> Self {
+        Self {
+            target: None,
+            stale_pre_emit: None,
+        }
+    }
+}
+
+impl<P: ScrollPoint> ScrollEchoGuard<P> {
+    #[inline]
+    fn record(&mut self, prev: P, target: P, raw_now_ms: u64, clock_ms: u64) {
         let tol = u64::from(Px16::from_px_u32(1).raw());
         let anchored = raw_now_ms > 0;
         let ts = if anchored { raw_now_ms } else { clock_ms };
-        let origin = if anchored { ClockOrigin::Host } else { ClockOrigin::Unanchored };
+        let origin = if anchored {
+            ClockOrigin::Host
+        } else {
+            ClockOrigin::Unanchored
+        };
         self.target = Some((target, ts, anchored));
         let keep_existing = self
             .stale_pre_emit
             .is_some_and(|(_, existing_ts, existing_origin)| {
                 existing_ts == ts && existing_origin == origin
             });
-        if prev.abs_diff(target).raw() > tol {
+        if !prev.within_tol(target, tol) {
             if !keep_existing {
                 self.stale_pre_emit = Some((prev, ts, origin));
             }
@@ -53,10 +75,8 @@ impl EmittedScrollGuard {
         }
     }
 
-    /// Anchors any pending unanchored programmatic record to a real host timestamp (`raw_now_ms > 0`)
-    /// so its TTL and same-frame stale-snapshot window run in the host clock domain.
     #[inline]
-    pub(crate) fn anchor_host_clock(&mut self, raw_now_ms: u64) {
+    fn anchor_host_clock(&mut self, raw_now_ms: u64) {
         if raw_now_ms == 0 {
             return;
         }
@@ -69,27 +89,23 @@ impl EmittedScrollGuard {
     }
 
     #[inline]
-    pub(crate) fn clear(&mut self) {
+    fn clear(&mut self) {
         self.target = None;
         self.stale_pre_emit = None;
     }
 
-    /// Returns `Some(true)` on a matching non-expired target echo, `Some(false)` on a stale
-    /// same-batch pre-emit snapshot (keeping `target` armed), or `None` on a real user scroll.
     #[inline]
-    pub(crate) fn check_host_scroll(
-        &mut self,
-        signed_px: f64,
-        raw_now_ms: u64,
-        synthetic_ms: u64,
-    ) -> Option<bool> {
-        if signed_px < -1.0 {
+    fn check(&mut self, cur: Option<P>, raw_now_ms: u64, synthetic_ms: u64) -> Option<bool> {
+        let Some(cur) = cur else {
             self.clear();
             return None;
-        }
-        let cur = Px16Sum::from_f64(signed_px.max(0.0));
+        };
         let tol = u64::from(Px16::from_px_u32(1).raw());
-        let check_ts = if raw_now_ms > 0 { raw_now_ms } else { synthetic_ms };
+        let check_ts = if raw_now_ms > 0 {
+            raw_now_ms
+        } else {
+            synthetic_ms
+        };
         if let Some((stale, emitted_ms, origin)) = self.stale_pre_emit {
             let anchored = origin != ClockOrigin::Unanchored;
             let same_clock_match = if anchored || raw_now_ms == 0 {
@@ -97,9 +113,12 @@ impl EmittedScrollGuard {
             } else {
                 true
             };
-            if same_clock_match && cur.abs_diff(stale).raw() <= tol {
+            if same_clock_match && cur.within_tol(stale, tol) {
                 self.stale_pre_emit = None;
-                if !anchored && raw_now_ms > 0 && let Some((t, _, _)) = self.target {
+                if !anchored
+                    && raw_now_ms > 0
+                    && let Some((t, _, _)) = self.target
+                {
                     self.target = Some((t, raw_now_ms, true));
                 }
                 return Some(false);
@@ -111,7 +130,7 @@ impl EmittedScrollGuard {
             } else {
                 false
             };
-            if !expired && cur.abs_diff(target).raw() <= tol {
+            if !expired && cur.within_tol(target, tol) {
                 self.clear();
                 return Some(true);
             }
@@ -121,12 +140,53 @@ impl EmittedScrollGuard {
     }
 }
 
+/// Suppresses both the host echo of the latest programmatic [`super::types::ScrollCommand`] and
+/// any stale pre-commit scroll snapshot delivered in the same event batch (e.g. a resize-coupled
+/// `ScrollEvent::Scroll` carrying the pre-resize offset right after `LayoutEvent::Resize`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct EmittedScrollGuard(ScrollEchoGuard<Px16Sum>);
+
+impl EmittedScrollGuard {
+    #[inline]
+    pub(crate) fn record(
+        &mut self,
+        prev: Px16Sum,
+        target: Px16Sum,
+        raw_now_ms: u64,
+        clock_ms: u64,
+    ) {
+        self.0.record(prev, target, raw_now_ms, clock_ms);
+    }
+
+    /// Anchors any pending unanchored programmatic record to a real host timestamp (`raw_now_ms > 0`)
+    /// so its TTL and same-frame stale-snapshot window run in the host clock domain.
+    #[inline]
+    pub(crate) fn anchor_host_clock(&mut self, raw_now_ms: u64) {
+        self.0.anchor_host_clock(raw_now_ms);
+    }
+
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// Returns `Some(true)` on a matching non-expired target echo, `Some(false)` on a stale
+    /// same-batch pre-emit snapshot (keeping `target` armed), or `None` on a real user scroll.
+    #[inline]
+    pub(crate) fn check_host_scroll(
+        &mut self,
+        signed_px: f64,
+        raw_now_ms: u64,
+        synthetic_ms: u64,
+    ) -> Option<bool> {
+        let cur = (signed_px >= -1.0).then(|| Px16Sum::from_f64(signed_px.max(0.0)));
+        self.0.check(cur, raw_now_ms, synthetic_ms)
+    }
+}
+
 /// Dual-axis [`EmittedScrollGuard`] for [`crate::VirtualGrid2D`].
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct EmittedScrollGuard2D {
-    target: Option<(Px16Sum, Px16Sum, u64, bool)>,
-    stale_pre_emit: Option<(Px16Sum, Px16Sum, u64, ClockOrigin)>,
-}
+pub(crate) struct EmittedScrollGuard2D(ScrollEchoGuard<(Px16Sum, Px16Sum)>);
 
 impl EmittedScrollGuard2D {
     #[inline]
@@ -137,43 +197,17 @@ impl EmittedScrollGuard2D {
         raw_now_ms: u64,
         clock_ms: u64,
     ) {
-        let tol = u64::from(Px16::from_px_u32(1).raw());
-        let anchored = raw_now_ms > 0;
-        let ts = if anchored { raw_now_ms } else { clock_ms };
-        let origin = if anchored { ClockOrigin::Host } else { ClockOrigin::Unanchored };
-        self.target = Some((target.0, target.1, ts, anchored));
-        let keep_existing = self
-            .stale_pre_emit
-            .is_some_and(|(_, _, existing_ts, existing_origin)| {
-                existing_ts == ts && existing_origin == origin
-            });
-        let moved = prev.0.abs_diff(target.0).raw() > tol || prev.1.abs_diff(target.1).raw() > tol;
-        if moved {
-            if !keep_existing {
-                self.stale_pre_emit = Some((prev.0, prev.1, ts, origin));
-            }
-        } else if !keep_existing {
-            self.stale_pre_emit = None;
-        }
+        self.0.record(prev, target, raw_now_ms, clock_ms);
     }
 
     #[inline]
     pub(crate) fn anchor_host_clock(&mut self, raw_now_ms: u64) {
-        if raw_now_ms == 0 {
-            return;
-        }
-        if let Some((tx, ty, _, false)) = self.target {
-            self.target = Some((tx, ty, raw_now_ms, true));
-        }
-        if let Some((sx, sy, _, ClockOrigin::Unanchored)) = self.stale_pre_emit {
-            self.stale_pre_emit = Some((sx, sy, raw_now_ms, ClockOrigin::AnchoredFromPrior));
-        }
+        self.0.anchor_host_clock(raw_now_ms);
     }
 
     #[inline]
     pub(crate) fn clear(&mut self) {
-        self.target = None;
-        self.stale_pre_emit = None;
+        self.0.clear();
     }
 
     #[inline]
@@ -184,42 +218,9 @@ impl EmittedScrollGuard2D {
         raw_now_ms: u64,
         synthetic_ms: u64,
     ) -> Option<bool> {
-        if signed_x < -1.0 || signed_y < -1.0 {
-            self.clear();
-            return None;
-        }
-        let cx = Px16Sum::from_f64(signed_x.max(0.0));
-        let cy = Px16Sum::from_f64(signed_y.max(0.0));
-        let tol = u64::from(Px16::from_px_u32(1).raw());
-        let check_ts = if raw_now_ms > 0 { raw_now_ms } else { synthetic_ms };
-        if let Some((sx, sy, emitted_ms, origin)) = self.stale_pre_emit {
-            let anchored = origin != ClockOrigin::Unanchored;
-            let same_clock_match = if anchored || raw_now_ms == 0 {
-                check_ts == emitted_ms
-            } else {
-                true
-            };
-            if same_clock_match && cx.abs_diff(sx).raw() <= tol && cy.abs_diff(sy).raw() <= tol {
-                self.stale_pre_emit = None;
-                if !anchored && raw_now_ms > 0 && let Some((tx, ty, _, _)) = self.target {
-                    self.target = Some((tx, ty, raw_now_ms, true));
-                }
-                return Some(false);
-            }
-        }
-        if let Some((tx, ty, emitted_ms, anchored)) = self.target {
-            let expired = if anchored || raw_now_ms == 0 {
-                check_ts.saturating_sub(emitted_ms) >= EMITTED_SCROLL_TTL_MS
-            } else {
-                false
-            };
-            if !expired && cx.abs_diff(tx).raw() <= tol && cy.abs_diff(ty).raw() <= tol {
-                self.clear();
-                return Some(true);
-            }
-        }
-        self.clear();
-        None
+        let cur = (signed_x >= -1.0 && signed_y >= -1.0)
+            .then(|| (Px16Sum::from_f64(signed_x.max(0.0)), Px16Sum::from_f64(signed_y.max(0.0))));
+        self.0.check(cur, raw_now_ms, synthetic_ms)
     }
 }
 

@@ -10,10 +10,13 @@ pub mod config;
 pub(crate) mod container;
 pub mod controller;
 pub(crate) mod engine;
+pub mod find;
 pub mod grid;
 pub mod grid2d;
 pub mod list;
 pub mod masonry;
+pub mod minimap;
+pub(crate) mod multi_column;
 pub mod recycled;
 pub mod rendering;
 pub(crate) mod rows;
@@ -26,8 +29,13 @@ pub mod sticky;
 pub use aria::AriaConfig;
 pub use config::VirtualListControllerConfig;
 pub use controller::VirtualListController;
+pub use find::{
+    VirtualFindController, VirtualFindInputFocusModifier, VirtualFindKeyModifier,
+    handle_find_key_event, use_recycled_find_highlights, use_virtual_find_highlights,
+};
 pub use grid::{VirtualGrid, VirtualGridController};
 pub use grid2d::{Grid2DControllerConfig, VirtualGrid2D, VirtualGrid2DController};
+pub use minimap::{MinimapPreviewCallback, ScrollMinimap};
 pub use recycled::{RecycledCell, RecycledSlot, use_recycling_state};
 pub use rendering::{RowContent, ScrollEdge};
 pub use list::VirtualList;

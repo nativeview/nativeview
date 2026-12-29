@@ -4,7 +4,7 @@ use nativeview_view::PostDispatchHookId;
 
 use crate::anchor::{ReconcileTrigger, RevealPhase, UserScrollState};
 use crate::estimator::{ItemKey, ItemType};
-use crate::layout::{Axis, InlineDirection, ItemCatalog};
+use crate::layout::{Axis, InlineDirection, ItemCatalog, ScrollAlign};
 use crate::px::{Px16, Px16Sum};
 use crate::recycle::SlotId;
 use crate::size_model::ItemLoadState;
@@ -144,7 +144,10 @@ impl VirtualListController {
             } else {
                 raw_px
             };
-            if eng.anchor.session().user_state == UserScrollState::Idle {
+            if matches!(
+                eng.anchor.session().user_state,
+                UserScrollState::Idle | UserScrollState::Scrubbing
+            ) {
                 if let Some(matched_target) = eng
                     .emitted_scroll
                     .check_host_scroll(signed_px, now_ms, eng.synthetic_ms)
@@ -161,6 +164,11 @@ impl VirtualListController {
                             false,
                         );
                     }
+                    return Default::default();
+                }
+                // While a pointer-captured minimap scrub is active, suppress lagged/unrequested
+                // host scroll snapshots so scrubbing never rewinds or fights the pointer.
+                if eng.anchor.session().user_state == UserScrollState::Scrubbing {
                     return Default::default();
                 }
             } else {
@@ -364,5 +372,68 @@ impl VirtualListController {
 
     pub(crate) fn unregister_slot(self, slot_id: SlotId) {
         let _ = self.engine.try_write(|eng| eng.slots.unmounted(slot_id));
+    }
+
+    /// Computes the exact pinned-header-cleared scroll target in logical pixels for `index` and
+    /// `align` without mutating scroll state (`None` if disposed or out of bounds).
+    pub(crate) fn scroll_target_for_index_with_clearance(
+        self,
+        index: usize,
+        align: ScrollAlign,
+    ) -> Option<f64> {
+        self.engine
+            .try_write(|eng| {
+                if eng.layout.is_dirty() {
+                    let _ = eng.layout.recompute_chunk(&eng.sizes, 0);
+                }
+                let vp = eng.viewport_main_px16;
+                let current = eng.anchor.session().scroll_clamped();
+                let covered = eng
+                    .sticky_engine
+                    .covering(&eng.sticky_specs, eng.sticky_has_levels, &eng.sizes, index)
+                    .min(vp);
+                let target = eng.layout.scroll_target_for_index(
+                    index,
+                    align,
+                    &eng.sizes,
+                    vp.saturating_sub(covered),
+                    current.saturating_add_px16(covered),
+                )?;
+                let total = eng.layout.total_extent(&eng.sizes);
+                let max_scroll = total.saturating_sub_px16(vp);
+                Some(target.saturating_sub_px16(covered).min(max_scroll).to_f64())
+            })
+            .ok()
+            .flatten()
+    }
+
+    /// Returns the normalized `[0.0, 1.0]` start position of `index` within `total_extent`
+    /// (`None` if disposed or out of bounds), flushing dirty layout chunks first.
+    pub(crate) fn item_offset_fraction(self, index: usize) -> Option<f32> {
+        self.engine
+            .try_write(|eng| {
+                if eng.layout.is_dirty() {
+                    let _ = eng.layout.recompute_chunk(&eng.sizes, 0);
+                }
+                let len = eng.sizes.len();
+                if index >= len || len == 0 {
+                    return None;
+                }
+                let total = eng.layout.total_extent(&eng.sizes).to_f64();
+                if total > 0.0 && total.is_finite() {
+                    let catalog = eng.catalog();
+                    if let Some(frame) =
+                        eng.layout
+                            .item_frame(index, &eng.sizes, &catalog, eng.viewport_cross_px16)
+                    {
+                        return Some(
+                            (frame.main_offset_px16.to_f64() / total).clamp(0.0, 1.0) as f32,
+                        );
+                    }
+                }
+                Some(((index as f64) / (len as f64)).clamp(0.0, 1.0) as f32)
+            })
+            .ok()
+            .flatten()
     }
 }

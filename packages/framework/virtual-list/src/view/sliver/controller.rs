@@ -180,20 +180,23 @@ impl SliverController {
         self.signals.sticky_placements.read_only()
     }
 
-    /// Programmatically scrolls `sliver_index` into view according to `align`.
-    pub fn scroll_to_sliver(self, sliver_index: usize, align: ScrollAlign) {
+    fn scroll_to_target(
+        self,
+        resolve: impl FnOnce(&SliverCoordinator, Px16, Px16Sum) -> Option<Px16Sum>,
+    ) {
         self.engine.with_mut(|eng| {
             eng.coordinator.flush_dirty_slivers();
-            let Some(target) = eng.coordinator.scroll_to_sliver(
-                sliver_index,
-                align,
-                eng.viewport_main_px16,
-                eng.scroll_px16,
-            ) else {
+            let Some(target) = resolve(&eng.coordinator, eng.viewport_main_px16, eng.scroll_px16)
+            else {
                 return;
             };
             eng.jump_to_scroll(self.signals, target);
         });
+    }
+
+    /// Programmatically scrolls `sliver_index` into view according to `align`.
+    pub fn scroll_to_sliver(self, sliver_index: usize, align: ScrollAlign) {
+        self.scroll_to_target(|c, vp, scroll| c.scroll_to_sliver(sliver_index, align, vp, scroll));
     }
 
     /// Resolves `key` to its sliver index and calls [`Self::scroll_to_sliver`].
@@ -209,28 +212,17 @@ impl SliverController {
 
     /// Programmatically scrolls `item_index` inside `sliver_index` into view according to `align`.
     pub fn scroll_to_sliver_item(self, sliver_index: usize, item_index: usize, align: ScrollAlign) {
-        self.engine.with_mut(|eng| {
-            eng.coordinator.flush_dirty_slivers();
-            let Some(target) = eng.coordinator.scroll_to_sliver_item(
-                sliver_index,
-                item_index,
-                align,
-                eng.viewport_main_px16,
-                eng.scroll_px16,
-            ) else {
-                return;
-            };
-            eng.jump_to_scroll(self.signals, target);
+        self.scroll_to_target(|c, vp, scroll| {
+            c.scroll_to_sliver_item(sliver_index, item_index, align, vp, scroll)
         });
     }
 
     /// Programmatically jumps to logical scroll offset `px`, clamped to `0..=max_scroll`.
     pub fn scroll_to_offset(self, px: f64) {
         let clamped = sanitize_nonneg_f64(px);
-        self.engine.with_mut(|eng| {
-            eng.coordinator.flush_dirty_slivers();
-            let max = eng.coordinator.total_extent().saturating_sub_px16(eng.viewport_main_px16);
-            eng.jump_to_scroll(self.signals, Px16Sum::from_f64(clamped).min(max));
+        self.scroll_to_target(|c, vp, _| {
+            let max = c.total_extent().saturating_sub_px16(vp);
+            Some(Px16Sum::from_f64(clamped).min(max))
         });
     }
 

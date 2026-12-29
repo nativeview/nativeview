@@ -110,7 +110,9 @@
 pub mod anchor;
 pub mod estimator;
 pub mod fenwick;
+pub mod find;
 pub mod layout;
+pub mod minimap;
 pub mod px;
 pub mod recycle;
 pub mod scroll_helpers;
@@ -131,12 +133,22 @@ pub use estimator::{
     LayoutSignature, MAX_AVERAGE_WINDOW, MeasuredSizeCache, MultiTypeAverageWindow,
 };
 pub use fenwick::FenwickSizeTree;
+pub use find::{
+    FnFindSource, ItemFindHighlights, VirtualFindEngine, VirtualFindMatch, VirtualFindMatches,
+    VirtualFindOptions, VirtualFindQuery, VirtualFindSource, VirtualFindStatus, VisitorFindSource,
+};
 pub use layout::{
     Axis, AxisSlice, CellCoord, CellPin, Grid2DConfig, Grid2DLayout, Grid2DWindow, GridColumns,
     GridLayout, GridLayoutConfig, IndexCatalog, InlineDirection, ItemCatalog, ItemSpanProvider,
     LinearLayout, LinearLayoutConfig, MasonryItemRect, MasonryLayout, MasonryLayoutConfig,
     MasonryPlacement, NavDirection, PlacedCell, PlacedItem, PositioningMode, ScrollAlign,
     SliceCatalog, Viewport2D, ViewportGeometry, VirtualLayout, VisibleWindow, VisibleWindow2D,
+};
+pub use minimap::{
+    MinimapAriaState, MinimapConfig, MinimapMarker, MinimapMarkerKind, MinimapPlacement,
+    MinimapPosition, MinimapPreview, MinimapThumbGeometry, ResolvedMinimapMarker, ScrubDragState,
+    ScrubStartOutcome, coalesce_markers, compute_thumb_geometry, keyboard_step_offset,
+    local_pointer_pos, markers_from_find_matches, nearest_marker_at_or_before, sanitize_fraction,
 };
 pub use px::{HYSTERESIS_PX16, MIN_ITEM_PX16, PX16_SCALE, Px16, Px16Sum};
 pub use recycle::{
@@ -157,9 +169,12 @@ pub use sticky::{StickyHeaderEngine, StickyHeaderPlacement, StickyMode, StickySp
 #[cfg(feature = "view")]
 #[cfg_attr(docsrs, doc(cfg(feature = "view")))]
 pub use view::{
-    AriaConfig, Grid2DControllerConfig, RecycledCell, RecycledSlot, RowContent, ScrollEdge, Sliver, SliverController,
-    SliverControllerConfig, SliverCustomBuilder, SliverGridBuilder, SliverListBuilder,
-    SliverMasonryBuilder, SliverScrollView, VirtualGrid, VirtualGrid2D, VirtualGrid2DController,
-    VirtualGridController, VirtualList, VirtualListController, VirtualListControllerConfig,
-    VirtualMasonry, VirtualMasonryController, sticky_specs_from_indices, use_recycling_state,
+    AriaConfig, Grid2DControllerConfig, MinimapPreviewCallback, RecycledCell, RecycledSlot,
+    RowContent, ScrollEdge, ScrollMinimap, Sliver, SliverController, SliverControllerConfig, SliverCustomBuilder,
+    SliverGridBuilder, SliverListBuilder, SliverMasonryBuilder, SliverScrollView,
+    VirtualFindController, VirtualFindInputFocusModifier, VirtualFindKeyModifier, VirtualGrid,
+    VirtualGrid2D, VirtualGrid2DController, VirtualGridController, VirtualList,
+    VirtualListController, VirtualListControllerConfig, VirtualMasonry, VirtualMasonryController,
+    handle_find_key_event, sticky_specs_from_indices, use_recycled_find_highlights,
+    use_recycling_state, use_virtual_find_highlights,
 };
