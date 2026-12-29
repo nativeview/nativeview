@@ -3,10 +3,12 @@
 //! CPU-heavy Argon2id portable operations off the UI thread with cooperative cancellation.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::atomic::AtomicBool;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_abi::{HandleTable, NvModStatus, SurfaceToken};
 use nativeview_secure_store::DirectSecureStoreClient;
 #[cfg(not(target_arch = "wasm32"))]
 use zeroize::Zeroizing;
@@ -41,12 +43,21 @@ const fn preset_to_params(preset: KdfPreset) -> KdfParams {
     }
 }
 
+enum PortableOp<'a> {
+    Seal {
+        preset: KdfPreset,
+        plaintext: &'a [u8],
+    },
+    Open {
+        bundle: &'a [u8],
+    },
+}
+
 /// Thread-safe Direct-FFI engine owning zeroized [`MasterKey`] and [`KeychainVault`] handles and
 /// tracking in-flight off-UI Argon2id operations for cooperative cancellation.
 pub struct DirectVaultEngine {
-    next_id: AtomicU64,
-    keys: RwLock<HashMap<u64, Arc<MasterKey>>>,
-    vaults: RwLock<HashMap<u64, Arc<Mutex<KeychainVault<DirectSecureStoreClient>>>>>,
+    keys: HandleTable<MasterKey>,
+    vaults: HandleTable<Mutex<KeychainVault<DirectSecureStoreClient>>>,
     inflight: Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>,
 }
 
@@ -70,9 +81,8 @@ impl DirectVaultEngine {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            next_id: AtomicU64::new(1),
-            keys: RwLock::new(HashMap::new()),
-            vaults: RwLock::new(HashMap::new()),
+            keys: HandleTable::new(),
+            vaults: HandleTable::new(),
             inflight: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -80,84 +90,35 @@ impl DirectVaultEngine {
     /// Returns the number of live [`MasterKeyHandle`] entries.
     #[must_use]
     pub fn live_key_count(&self) -> usize {
-        self.keys.read().unwrap_or_else(|e| e.into_inner()).len()
+        self.keys.len()
     }
 
     /// Returns the number of live [`VaultHandle`] entries.
     #[must_use]
     pub fn live_vault_count(&self) -> usize {
-        self.vaults.read().unwrap_or_else(|e| e.into_inner()).len()
+        self.vaults.len()
     }
 
-    fn get_key(&self, handle: MasterKeyHandle) -> Result<Arc<MasterKey>, NvModStatus> {
-        let raw = handle.raw();
-        if raw == 0 {
-            return Err(NvModStatus::NullHandle);
-        }
-        self.keys
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&raw)
-            .cloned()
-            .ok_or(NvModStatus::NullHandle)
-    }
-
-    fn get_vault(
-        &self,
-        handle: VaultHandle,
-    ) -> Result<Arc<Mutex<KeychainVault<DirectSecureStoreClient>>>, NvModStatus> {
-        let raw = handle.raw();
-        if raw == 0 {
-            return Err(NvModStatus::NullHandle);
-        }
-        self.vaults
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&raw)
-            .cloned()
-            .ok_or(NvModStatus::NullHandle)
+    fn insert_key(&self, key: Result<MasterKey, VaultError>) -> Result<MasterKeyHandle, NvModStatus> {
+        let key = key.map_err(|e| map_vault_error(&e))?;
+        Ok(MasterKeyHandle(self.keys.insert(key)))
     }
 
     fn generate_key_impl(&self) -> Result<MasterKeyHandle, NvModStatus> {
-        let key = MasterKey::generate().map_err(|e| map_vault_error(&e))?;
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.keys
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, Arc::new(key));
-        Ok(MasterKeyHandle(id))
+        self.insert_key(MasterKey::generate())
     }
 
     fn import_recovery_key_impl(&self, recovery_key: &str) -> Result<MasterKeyHandle, NvModStatus> {
-        let key = MasterKey::from_recovery_key(recovery_key).map_err(|e| map_vault_error(&e))?;
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.keys
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, Arc::new(key));
-        Ok(MasterKeyHandle(id))
+        self.insert_key(MasterKey::from_recovery_key(recovery_key))
     }
 
     fn export_recovery_key_impl(&self, key: MasterKeyHandle) -> Result<String, NvModStatus> {
-        let k = self.get_key(key)?;
+        let k = self.keys.get(key.raw())?;
         Ok(k.to_recovery_key().as_str().to_owned())
     }
 
     fn destroy_key_impl(&self, key: MasterKeyHandle) -> Result<(), NvModStatus> {
-        let raw = key.raw();
-        if raw == 0 {
-            return Err(NvModStatus::NullHandle);
-        }
-        let removed = self
-            .keys
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&raw);
-        if removed.is_some() {
-            Ok(())
-        } else {
-            Err(NvModStatus::NullHandle)
-        }
+        self.keys.remove(key.raw()).map(|_| ())
     }
 
     fn seal_with_key_impl(
@@ -167,7 +128,7 @@ impl DirectVaultEngine {
         aad: &[u8],
         plaintext: &[u8],
     ) -> Result<Vec<u8>, NvModStatus> {
-        let k = self.get_key(key)?;
+        let k = self.keys.get(key.raw())?;
         seal_with_key(&k, domain, aad, plaintext).map_err(|e| map_vault_error(&e))
     }
 
@@ -178,10 +139,110 @@ impl DirectVaultEngine {
         aad: &[u8],
         envelope: &[u8],
     ) -> Result<Vec<u8>, NvModStatus> {
-        let k = self.get_key(key)?;
+        let k = self.keys.get(key.raw())?;
         open_with_key(&k, domain, aad, envelope)
             .map(|mut z| core::mem::take(&mut *z))
             .map_err(|e| map_vault_error(&e))
+    }
+
+    fn run_portable_impl(
+        &self,
+        request_id: u64,
+        passphrase: &str,
+        aad: &[u8],
+        op: PortableOp<'_>,
+        done: impl FnOnce(Result<Vec<u8>, NvModStatus>) + Send + 'static,
+    ) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = request_id;
+            let res = match op {
+                PortableOp::Seal { preset, plaintext } => {
+                    seal_portable(passphrase, aad, plaintext, preset_to_params(preset))
+                }
+                PortableOp::Open { bundle } => {
+                    open_portable(passphrase, aad, bundle).map(|mut z| core::mem::take(&mut *z))
+                }
+            }
+            .map_err(|e| map_vault_error(&e));
+            done(res);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            enum OwnedOp {
+                Seal {
+                    params: KdfParams,
+                    plaintext: Zeroizing<Vec<u8>>,
+                },
+                Open {
+                    bundle: Vec<u8>,
+                },
+            }
+            let owned_op = match op {
+                PortableOp::Seal { preset, plaintext } => OwnedOp::Seal {
+                    params: preset_to_params(preset),
+                    plaintext: Zeroizing::new(plaintext.to_vec()),
+                },
+                PortableOp::Open { bundle } => OwnedOp::Open {
+                    bundle: bundle.to_vec(),
+                },
+            };
+            let passphrase = Zeroizing::new(passphrase.to_owned());
+            let aad = aad.to_vec();
+            let cancel = Arc::new(AtomicBool::new(false));
+            {
+                let mut map = self.inflight.lock().unwrap_or_else(PoisonError::into_inner);
+                map.insert(request_id, Arc::clone(&cancel));
+            }
+            let done_slot = Arc::new(Mutex::new(Some(done)));
+            let done_bg = Arc::clone(&done_slot);
+            let inflight = Arc::clone(&self.inflight);
+            let spawn_res = std::thread::Builder::new()
+                .name("nv-vault-kdf".into())
+                .spawn(move || {
+                    let res = if cancel.load(Ordering::Acquire) {
+                        Err(NvModStatus::Cancelled)
+                    } else {
+                        let out = match owned_op {
+                            OwnedOp::Seal { params, plaintext } => {
+                                seal_portable(&passphrase, &aad, &plaintext, params)
+                            }
+                            OwnedOp::Open { bundle } => open_portable(&passphrase, &aad, &bundle)
+                                .map(|mut z| core::mem::take(&mut *z)),
+                        }
+                        .map_err(|e| map_vault_error(&e));
+                        if cancel.load(Ordering::Acquire) {
+                            Err(NvModStatus::Cancelled)
+                        } else {
+                            out
+                        }
+                    };
+                    inflight
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(&request_id);
+                    if let Some(cb) = done_bg
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .take()
+                    {
+                        cb(res);
+                    }
+                });
+            if spawn_res.is_err() {
+                self.inflight
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&request_id);
+                if let Some(cb) = done_slot
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take()
+                {
+                    cb(Err(NvModStatus::InternalError));
+                }
+            }
+        }
     }
 
     fn seal_portable_impl(
@@ -193,59 +254,13 @@ impl DirectVaultEngine {
         plaintext: &[u8],
         done: impl FnOnce(Result<Vec<u8>, NvModStatus>) + Send + 'static,
     ) {
-        let params = preset_to_params(preset);
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = request_id;
-            let res = seal_portable(passphrase, aad, plaintext, params)
-                .map_err(|e| map_vault_error(&e));
-            done(res);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let passphrase = Zeroizing::new(passphrase.to_owned());
-            let aad = aad.to_vec();
-            let plaintext = Zeroizing::new(plaintext.to_vec());
-            let cancel = Arc::new(AtomicBool::new(false));
-            {
-                let mut map = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
-                map.insert(request_id, Arc::clone(&cancel));
-            }
-            let done_slot = Arc::new(Mutex::new(Some(done)));
-            let done_bg = Arc::clone(&done_slot);
-            let inflight = Arc::clone(&self.inflight);
-            let spawn_res = std::thread::Builder::new()
-                .name("nv-vault-kdf".into())
-                .spawn(move || {
-                    let res = if cancel.load(Ordering::Acquire) {
-                        Err(NvModStatus::Cancelled)
-                    } else {
-                        let out = seal_portable(&passphrase, &aad, &plaintext, params)
-                            .map_err(|e| map_vault_error(&e));
-                        if cancel.load(Ordering::Acquire) {
-                            Err(NvModStatus::Cancelled)
-                        } else {
-                            out
-                        }
-                    };
-                    {
-                        let mut map = inflight.lock().unwrap_or_else(|e| e.into_inner());
-                        map.remove(&request_id);
-                    }
-                    if let Some(cb) = done_bg.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                        cb(res);
-                    }
-                });
-            if spawn_res.is_err() {
-                {
-                    let mut map = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
-                    map.remove(&request_id);
-                }
-                if let Some(cb) = done_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    cb(Err(NvModStatus::InternalError));
-                }
-            }
-        }
+        self.run_portable_impl(
+            request_id,
+            passphrase,
+            aad,
+            PortableOp::Seal { preset, plaintext },
+            done,
+        );
     }
 
     fn open_portable_impl(
@@ -256,60 +271,13 @@ impl DirectVaultEngine {
         bundle: &[u8],
         done: impl FnOnce(Result<Vec<u8>, NvModStatus>) + Send + 'static,
     ) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = request_id;
-            let res = open_portable(passphrase, aad, bundle)
-                .map(|mut z| core::mem::take(&mut *z))
-                .map_err(|e| map_vault_error(&e));
-            done(res);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let passphrase = Zeroizing::new(passphrase.to_owned());
-            let aad = aad.to_vec();
-            let bundle = bundle.to_vec();
-            let cancel = Arc::new(AtomicBool::new(false));
-            {
-                let mut map = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
-                map.insert(request_id, Arc::clone(&cancel));
-            }
-            let done_slot = Arc::new(Mutex::new(Some(done)));
-            let done_bg = Arc::clone(&done_slot);
-            let inflight = Arc::clone(&self.inflight);
-            let spawn_res = std::thread::Builder::new()
-                .name("nv-vault-kdf".into())
-                .spawn(move || {
-                    let res = if cancel.load(Ordering::Acquire) {
-                        Err(NvModStatus::Cancelled)
-                    } else {
-                        let out = open_portable(&passphrase, &aad, &bundle)
-                            .map(|mut z| core::mem::take(&mut *z))
-                            .map_err(|e| map_vault_error(&e));
-                        if cancel.load(Ordering::Acquire) {
-                            Err(NvModStatus::Cancelled)
-                        } else {
-                            out
-                        }
-                    };
-                    {
-                        let mut map = inflight.lock().unwrap_or_else(|e| e.into_inner());
-                        map.remove(&request_id);
-                    }
-                    if let Some(cb) = done_bg.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                        cb(res);
-                    }
-                });
-            if spawn_res.is_err() {
-                {
-                    let mut map = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
-                    map.remove(&request_id);
-                }
-                if let Some(cb) = done_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    cb(Err(NvModStatus::InternalError));
-                }
-            }
-        }
+        self.run_portable_impl(
+            request_id,
+            passphrase,
+            aad,
+            PortableOp::Open { bundle },
+            done,
+        );
     }
 
     fn cancel_request_impl(&self, request_id: u64) {
@@ -336,23 +304,18 @@ impl DirectVaultEngine {
         };
         let vault = KeychainVault::open_or_create(store, service, account)
             .map_err(|e| map_vault_error(&e))?;
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.vaults
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, Arc::new(Mutex::new(vault)));
-        Ok(VaultHandle(id))
+        Ok(VaultHandle(self.vaults.insert(Mutex::new(vault))))
     }
 
     fn vault_recovery_key_impl(&self, vault: VaultHandle) -> Result<String, NvModStatus> {
-        let v = self.get_vault(vault)?;
-        let g = v.lock().unwrap_or_else(|e| e.into_inner());
+        let v = self.vaults.get(vault.raw())?;
+        let g = v.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(g.recovery_key().as_str().to_owned())
     }
 
     fn rotate_keychain_vault_impl(&self, vault: VaultHandle) -> Result<String, NvModStatus> {
-        let v = self.get_vault(vault)?;
-        let mut g = v.lock().unwrap_or_else(|e| e.into_inner());
+        let v = self.vaults.get(vault.raw())?;
+        let mut g = v.lock().unwrap_or_else(PoisonError::into_inner);
         let prev = g.rotate_key().map_err(|e| map_vault_error(&e))?;
         Ok(prev.to_recovery_key().as_str().to_owned())
     }
@@ -364,8 +327,8 @@ impl DirectVaultEngine {
         aad: &[u8],
         plaintext: &[u8],
     ) -> Result<Vec<u8>, NvModStatus> {
-        let v = self.get_vault(vault)?;
-        let g = v.lock().unwrap_or_else(|e| e.into_inner());
+        let v = self.vaults.get(vault.raw())?;
+        let g = v.lock().unwrap_or_else(PoisonError::into_inner);
         g.seal(domain, aad, plaintext).map_err(|e| map_vault_error(&e))
     }
 
@@ -376,28 +339,15 @@ impl DirectVaultEngine {
         aad: &[u8],
         envelope: &[u8],
     ) -> Result<Vec<u8>, NvModStatus> {
-        let v = self.get_vault(vault)?;
-        let g = v.lock().unwrap_or_else(|e| e.into_inner());
+        let v = self.vaults.get(vault.raw())?;
+        let g = v.lock().unwrap_or_else(PoisonError::into_inner);
         g.open(domain, aad, envelope)
             .map(|mut z| core::mem::take(&mut *z))
             .map_err(|e| map_vault_error(&e))
     }
 
     fn close_vault_impl(&self, vault: VaultHandle) -> Result<(), NvModStatus> {
-        let raw = vault.raw();
-        if raw == 0 {
-            return Err(NvModStatus::NullHandle);
-        }
-        let removed = self
-            .vaults
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&raw);
-        if removed.is_some() {
-            Ok(())
-        } else {
-            Err(NvModStatus::NullHandle)
-        }
+        self.vaults.remove(vault.raw()).map(|_| ())
     }
 }
 

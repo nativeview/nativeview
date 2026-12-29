@@ -2,10 +2,12 @@
 //! [`BundleAssetSource`], [`HybridAssetSource`], [`AssetManifest`], and [`asset_web_url_with_base`].
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::atomic::AtomicBool;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
-use nativeview_abi::NvModStatus;
+use nativeview_abi::{HandleTable, NvModStatus};
 use nativeview_resources::{AssetError, DEFAULT_MAX_ASSET_BYTES};
 
 use crate::spec::{
@@ -90,7 +92,7 @@ fn infer_mime_hint(uri: &str) -> &'static str {
 enum SourceEntry {
     #[cfg(not(target_arch = "wasm32"))]
     Hybrid {
-        hybrid: HybridAssetSource,
+        hybrid: Box<HybridAssetSource>,
         default_max_bytes: usize,
     },
     Bundle {
@@ -139,8 +141,7 @@ impl SourceEntry {
 /// Thread-safe Direct-FFI engine owning configured bundled/hybrid asset sources keyed by
 /// [`AssetSourceHandle`] and executing off-UI async loads with cooperative cancellation.
 pub struct DirectAssetsEngine {
-    next_id: AtomicU64,
-    sources: RwLock<HashMap<u64, Arc<SourceEntry>>>,
+    sources: HandleTable<SourceEntry>,
     inflight: Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>,
 }
 
@@ -163,8 +164,7 @@ impl DirectAssetsEngine {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            next_id: AtomicU64::new(1),
-            sources: RwLock::new(HashMap::new()),
+            sources: HandleTable::new(),
             inflight: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -172,20 +172,11 @@ impl DirectAssetsEngine {
     /// Returns the number of live [`AssetSourceHandle`]s.
     #[must_use]
     pub fn live_source_count(&self) -> usize {
-        self.sources.read().unwrap_or_else(|e| e.into_inner()).len()
+        self.sources.len()
     }
 
     fn get_source(&self, handle: AssetSourceHandle) -> Result<Arc<SourceEntry>, NvModStatus> {
-        let raw = handle.raw();
-        if raw == 0 {
-            return Err(NvModStatus::NullHandle);
-        }
-        self.sources
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&raw)
-            .cloned()
-            .ok_or(NvModStatus::NullHandle)
+        self.sources.get(handle.raw())
     }
 
     fn open_source_impl(&self, cfg: AssetSourceConfig) -> Result<AssetSourceHandle, NvModStatus> {
@@ -230,11 +221,11 @@ impl DirectAssetsEngine {
                     .with_max_asset_bytes(max_asset_bytes)
                     .with_allow_loopback(allow_loopback);
                 SourceEntry::Hybrid {
-                    hybrid: HybridAssetSource::new(
+                    hybrid: Box::new(HybridAssetSource::new(
                         BundleAssetSource::from_dir(root).with_max_bytes(max_asset_bytes),
                         manifest,
                         remote_cfg,
-                    ),
+                    )),
                     default_max_bytes: max_asset_bytes,
                 }
             } else {
@@ -246,29 +237,11 @@ impl DirectAssetsEngine {
             }
         };
 
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.sources
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, Arc::new(entry));
-        Ok(AssetSourceHandle(id))
+        Ok(AssetSourceHandle(self.sources.insert(entry)))
     }
 
     fn close_source_impl(&self, source: AssetSourceHandle) -> Result<(), NvModStatus> {
-        let raw = source.raw();
-        if raw == 0 {
-            return Err(NvModStatus::NullHandle);
-        }
-        let removed = self
-            .sources
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&raw);
-        if removed.is_some() {
-            Ok(())
-        } else {
-            Err(NvModStatus::NullHandle)
-        }
+        self.sources.remove(source.raw()).map(|_| ())
     }
 
     fn load_impl(

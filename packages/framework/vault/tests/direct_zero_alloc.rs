@@ -178,19 +178,54 @@ fn vault_wire_dispatch_roundtrips_sync_and_async_and_guards_zero_alloc() {
     let decrypted = rx2.recv().unwrap().expect("open_portable ok");
     assert_eq!(decrypted, b"portable-secret");
 
-    // 4. Destroy key handles and confirm double-destroy rejected.
-    for h in [h1, h2] {
-        req.clear();
-        h.encode(&mut req).unwrap();
-        dispatch_vault_wire(&mut engine, NV_MOD_VAULT_METHOD_DESTROY_KEY, req.as_slice(), |_| {})
-            .unwrap();
+    // 4. Destroy key handles and confirm valid + invalid HandleTable lookups/removals do 0 allocs.
+    let mut handle_buf = [0u8; 16];
+    let h1_len = {
+        let mut w = SliceWriter::new(&mut handle_buf);
+        h1.encode(&mut w).unwrap();
+        w.written().len()
+    };
+    let (_, destroy_allocs) = count_allocs(|| {
+        // Valid handle removal via HandleTable::remove.
+        dispatch_vault_wire(
+            &mut engine,
+            NV_MOD_VAULT_METHOD_DESTROY_KEY,
+            &handle_buf[..h1_len],
+            |_| {},
+        )
+        .unwrap();
+        // Double-destroy (NullHandle) and invalid lookup (NullHandle) also do 0 allocs.
         assert!(dispatch_vault_wire(
             &mut engine,
             NV_MOD_VAULT_METHOD_DESTROY_KEY,
-            req.as_slice(),
-            |_| {}
+            &handle_buf[..h1_len],
+            |_| {},
         )
         .is_err());
-    }
+        assert!(dispatch_vault_wire(
+            &mut engine,
+            NV_MOD_VAULT_METHOD_EXPORT_RECOVERY_KEY,
+            &handle_buf[..h1_len],
+            |_| {},
+        )
+        .is_err());
+        std::hint::black_box(engine.live_key_count() + engine.live_vault_count())
+    });
+    assert_eq!(
+        destroy_allocs, 0,
+        "HandleTable lookup/removal and NullHandle errors must allocate 0 bytes (saw {destroy_allocs})"
+    );
+
+    req.clear();
+    h2.encode(&mut req).unwrap();
+    dispatch_vault_wire(&mut engine, NV_MOD_VAULT_METHOD_DESTROY_KEY, req.as_slice(), |_| {})
+        .unwrap();
+    assert!(dispatch_vault_wire(
+        &mut engine,
+        NV_MOD_VAULT_METHOD_DESTROY_KEY,
+        req.as_slice(),
+        |_| {}
+    )
+    .is_err());
     assert_eq!(engine.live_key_count(), 0);
 }

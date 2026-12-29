@@ -1,11 +1,9 @@
 //! Stateful Direct-First [`IconsHybrid`](crate::spec::IconsHybrid) implementation backed by
 //! [`IconRegistry`], [`IconPack`], and [`IconPackBuilder`].
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
-use nativeview_abi::{ColorRgba, MemoryPressureLevel, NvModStatus};
+use nativeview_abi::{ColorRgba, HandleTable, MemoryPressureLevel, NvModStatus};
 use nativeview_store::FlatResource;
 
 use crate::spec::{
@@ -63,8 +61,7 @@ const fn rgba_from_u32(packed: u32) -> ColorRgba {
 /// Thread-safe Direct-FFI engine owning isolated [`IconRegistry`] instances keyed by
 /// [`IconRegistryHandle`].
 pub struct DirectIconsEngine {
-    next_id: AtomicU64,
-    registries: RwLock<HashMap<u64, Arc<IconRegistry>>>,
+    registries: HandleTable<IconRegistry>,
 }
 
 impl std::fmt::Debug for DirectIconsEngine {
@@ -86,51 +83,26 @@ impl DirectIconsEngine {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            next_id: AtomicU64::new(1),
-            registries: RwLock::new(HashMap::new()),
+            registries: HandleTable::new(),
         }
     }
 
     /// Returns the number of currently live [`IconRegistryHandle`]s.
     #[must_use]
     pub fn live_registry_count(&self) -> usize {
-        self.registries
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        self.registries.len()
     }
 
     fn get_registry(&self, handle: IconRegistryHandle) -> Result<Arc<IconRegistry>, NvModStatus> {
-        let raw = handle.raw();
-        if raw == 0 {
-            return Err(NvModStatus::NullHandle);
-        }
-        self.registries
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&raw)
-            .cloned()
-            .ok_or(NvModStatus::NullHandle)
+        self.registries.get(handle.raw())
     }
 
     fn create_registry_impl(&self) -> IconRegistryHandle {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let mut map = self.registries.write().unwrap_or_else(|e| e.into_inner());
-        map.insert(id, Arc::new(IconRegistry::new()));
-        IconRegistryHandle(id)
+        IconRegistryHandle(self.registries.insert(IconRegistry::new()))
     }
 
     fn destroy_registry_impl(&self, registry: IconRegistryHandle) -> Result<(), NvModStatus> {
-        let raw = registry.raw();
-        if raw == 0 {
-            return Err(NvModStatus::NullHandle);
-        }
-        let mut map = self.registries.write().unwrap_or_else(|e| e.into_inner());
-        if map.remove(&raw).is_some() {
-            Ok(())
-        } else {
-            Err(NvModStatus::NullHandle)
-        }
+        self.registries.remove(registry.raw()).map(|_| ())
     }
 
     fn mount_pack_impl(
@@ -287,184 +259,100 @@ impl DirectIconsEngine {
     }
 }
 
-impl IconsHybrid for DirectIconsEngine {
-    #[inline]
-    fn create_registry(&mut self) -> IconRegistryHandle {
-        self.create_registry_impl()
-    }
+macro_rules! impl_icons_hybrid {
+    ($ty:ty) => {
+        impl IconsHybrid for $ty {
+            #[inline]
+            fn create_registry(&mut self) -> IconRegistryHandle {
+                self.create_registry_impl()
+            }
 
-    #[inline]
-    fn destroy_registry(&mut self, registry: IconRegistryHandle) -> Result<(), NvModStatus> {
-        self.destroy_registry_impl(registry)
-    }
+            #[inline]
+            fn destroy_registry(&mut self, registry: IconRegistryHandle) -> Result<(), NvModStatus> {
+                self.destroy_registry_impl(registry)
+            }
 
-    #[inline]
-    fn mount_pack(
-        &mut self,
-        registry: IconRegistryHandle,
-        bytes: &[u8],
-    ) -> Result<WireIconPackInfo, NvModStatus> {
-        self.mount_pack_impl(registry, bytes)
-    }
+            #[inline]
+            fn mount_pack(
+                &mut self,
+                registry: IconRegistryHandle,
+                bytes: &[u8],
+            ) -> Result<WireIconPackInfo, NvModStatus> {
+                self.mount_pack_impl(registry, bytes)
+            }
 
-    #[inline]
-    fn unmount_pack(
-        &mut self,
-        registry: IconRegistryHandle,
-        prefix: &str,
-    ) -> Result<bool, NvModStatus> {
-        self.unmount_pack_impl(registry, prefix)
-    }
+            #[inline]
+            fn unmount_pack(
+                &mut self,
+                registry: IconRegistryHandle,
+                prefix: &str,
+            ) -> Result<bool, NvModStatus> {
+                self.unmount_pack_impl(registry, prefix)
+            }
 
-    #[inline]
-    fn inspect_pack(&mut self, bytes: &[u8]) -> Result<WireIconPackInfo, NvModStatus> {
-        self.inspect_pack_impl(bytes)
-    }
+            #[inline]
+            fn inspect_pack(&mut self, bytes: &[u8]) -> Result<WireIconPackInfo, NvModStatus> {
+                self.inspect_pack_impl(bytes)
+            }
 
-    #[inline]
-    fn list_pack_names(
-        &mut self,
-        registry: IconRegistryHandle,
-        prefix: &str,
-    ) -> Result<Vec<String>, NvModStatus> {
-        self.list_pack_names_impl(registry, prefix)
-    }
+            #[inline]
+            fn list_pack_names(
+                &mut self,
+                registry: IconRegistryHandle,
+                prefix: &str,
+            ) -> Result<Vec<String>, NvModStatus> {
+                self.list_pack_names_impl(registry, prefix)
+            }
 
-    #[inline]
-    fn resolve(
-        &mut self,
-        registry: IconRegistryHandle,
-        full_id: &str,
-        width: f32,
-        height: f32,
-        tint_rgba: Option<u32>,
-    ) -> Result<Option<ResolvedIconData>, NvModStatus> {
-        self.resolve_impl(registry, full_id, width, height, tint_rgba)
-    }
+            #[inline]
+            fn resolve(
+                &mut self,
+                registry: IconRegistryHandle,
+                full_id: &str,
+                width: f32,
+                height: f32,
+                tint_rgba: Option<u32>,
+            ) -> Result<Option<ResolvedIconData>, NvModStatus> {
+                self.resolve_impl(registry, full_id, width, height, tint_rgba)
+            }
 
-    #[inline]
-    fn suggest(
-        &mut self,
-        registry: IconRegistryHandle,
-        prefix: &str,
-        query: &str,
-        limit: u32,
-    ) -> Result<Vec<String>, NvModStatus> {
-        self.suggest_impl(registry, prefix, query, limit)
-    }
+            #[inline]
+            fn suggest(
+                &mut self,
+                registry: IconRegistryHandle,
+                prefix: &str,
+                query: &str,
+                limit: u32,
+            ) -> Result<Vec<String>, NvModStatus> {
+                self.suggest_impl(registry, prefix, query, limit)
+            }
 
-    #[inline]
-    fn build_pack(&mut self, input: IconPackBuildInput) -> Result<Vec<u8>, NvModStatus> {
-        self.build_pack_impl(input)
-    }
+            #[inline]
+            fn build_pack(&mut self, input: IconPackBuildInput) -> Result<Vec<u8>, NvModStatus> {
+                self.build_pack_impl(input)
+            }
 
-    #[inline]
-    fn is_directional_name(&mut self, name: &str) -> bool {
-        self.is_directional_name_impl(name)
-    }
+            #[inline]
+            fn is_directional_name(&mut self, name: &str) -> bool {
+                self.is_directional_name_impl(name)
+            }
 
-    #[inline]
-    fn split_id(&mut self, full_id: &str) -> Option<IconIdParts> {
-        self.split_id_impl(full_id)
-    }
+            #[inline]
+            fn split_id(&mut self, full_id: &str) -> Option<IconIdParts> {
+                self.split_id_impl(full_id)
+            }
 
-    #[inline]
-    fn trim_memory(
-        &mut self,
-        registry: IconRegistryHandle,
-        level: MemoryPressure,
-    ) -> Result<u32, NvModStatus> {
-        self.trim_memory_impl(registry, level)
-    }
+            #[inline]
+            fn trim_memory(
+                &mut self,
+                registry: IconRegistryHandle,
+                level: MemoryPressure,
+            ) -> Result<u32, NvModStatus> {
+                self.trim_memory_impl(registry, level)
+            }
+        }
+    };
 }
 
-impl IconsHybrid for &DirectIconsEngine {
-    #[inline]
-    fn create_registry(&mut self) -> IconRegistryHandle {
-        self.create_registry_impl()
-    }
-
-    #[inline]
-    fn destroy_registry(&mut self, registry: IconRegistryHandle) -> Result<(), NvModStatus> {
-        self.destroy_registry_impl(registry)
-    }
-
-    #[inline]
-    fn mount_pack(
-        &mut self,
-        registry: IconRegistryHandle,
-        bytes: &[u8],
-    ) -> Result<WireIconPackInfo, NvModStatus> {
-        self.mount_pack_impl(registry, bytes)
-    }
-
-    #[inline]
-    fn unmount_pack(
-        &mut self,
-        registry: IconRegistryHandle,
-        prefix: &str,
-    ) -> Result<bool, NvModStatus> {
-        self.unmount_pack_impl(registry, prefix)
-    }
-
-    #[inline]
-    fn inspect_pack(&mut self, bytes: &[u8]) -> Result<WireIconPackInfo, NvModStatus> {
-        self.inspect_pack_impl(bytes)
-    }
-
-    #[inline]
-    fn list_pack_names(
-        &mut self,
-        registry: IconRegistryHandle,
-        prefix: &str,
-    ) -> Result<Vec<String>, NvModStatus> {
-        self.list_pack_names_impl(registry, prefix)
-    }
-
-    #[inline]
-    fn resolve(
-        &mut self,
-        registry: IconRegistryHandle,
-        full_id: &str,
-        width: f32,
-        height: f32,
-        tint_rgba: Option<u32>,
-    ) -> Result<Option<ResolvedIconData>, NvModStatus> {
-        self.resolve_impl(registry, full_id, width, height, tint_rgba)
-    }
-
-    #[inline]
-    fn suggest(
-        &mut self,
-        registry: IconRegistryHandle,
-        prefix: &str,
-        query: &str,
-        limit: u32,
-    ) -> Result<Vec<String>, NvModStatus> {
-        self.suggest_impl(registry, prefix, query, limit)
-    }
-
-    #[inline]
-    fn build_pack(&mut self, input: IconPackBuildInput) -> Result<Vec<u8>, NvModStatus> {
-        self.build_pack_impl(input)
-    }
-
-    #[inline]
-    fn is_directional_name(&mut self, name: &str) -> bool {
-        self.is_directional_name_impl(name)
-    }
-
-    #[inline]
-    fn split_id(&mut self, full_id: &str) -> Option<IconIdParts> {
-        self.split_id_impl(full_id)
-    }
-
-    #[inline]
-    fn trim_memory(
-        &mut self,
-        registry: IconRegistryHandle,
-        level: MemoryPressure,
-    ) -> Result<u32, NvModStatus> {
-        self.trim_memory_impl(registry, level)
-    }
-}
+impl_icons_hybrid!(DirectIconsEngine);
+impl_icons_hybrid!(&DirectIconsEngine);
