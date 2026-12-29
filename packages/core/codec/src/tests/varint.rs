@@ -97,3 +97,77 @@ fn crc32_ieee_matches_standard_vectors_and_bitwise_oracle() {
         assert_eq!(crc32_ieee(&all_bytes[..len]), bitwise_crc32(&all_bytes[..len]));
     }
 }
+
+#[test]
+fn crc32_ieee_update_matches_one_shot_across_empty_single_multi_and_large_chunks() {
+    // Empty inputs and identity under empty continuation slices.
+    assert_eq!(crc32_ieee_update(0, b""), crc32_ieee(b""));
+    let seed = crc32_ieee(b"123456789");
+    assert_eq!(crc32_ieee_update(seed, b""), seed);
+
+    // Byte-by-byte streaming over standard vector.
+    let byte_by_byte = b"123456789"
+        .iter()
+        .fold(0u32, |acc, &b| crc32_ieee_update(acc, &[b]));
+    assert_eq!(byte_by_byte, 0xCBF4_3926);
+
+    // Every single-byte value individually.
+    for b in 0..=255u8 {
+        assert_eq!(crc32_ieee_update(0, &[b]), crc32_ieee(&[b]));
+    }
+
+    // All 2-way splits of the 256-byte alphabet.
+    let all_bytes: Vec<u8> = (0..=255u8).collect();
+    let expected_all = crc32_ieee(&all_bytes);
+    for split in 0..=all_bytes.len() {
+        let partial = crc32_ieee_update(0, &all_bytes[..split]);
+        let combined = crc32_ieee_update(partial, &all_bytes[split..]);
+        assert_eq!(combined, expected_all, "split at {split}");
+    }
+
+    // Large payload (131_077 bytes, prime-sized non-power-of-two) split across irregular chunks.
+    let large: Vec<u8> = (0..131_077usize)
+        .map(|i| ((i.wrapping_mul(31) ^ (i >> 7)) & 0xFF) as u8)
+        .collect();
+    let expected_large = crc32_ieee(&large);
+    let mut streaming = 0u32;
+    let mut pos = 0usize;
+    let chunk_sizes = [0, 1, 2, 3, 7, 13, 64, 255, 1024, 4093, 16_384];
+    let mut step = 0usize;
+    while pos < large.len() {
+        let take = chunk_sizes[step % chunk_sizes.len()].min(large.len() - pos);
+        streaming = crc32_ieee_update(streaming, &large[pos..pos + take]);
+        pos += take;
+        step += 1;
+    }
+    assert_eq!(streaming, expected_large);
+
+    // PNG chunk CRC helper matches concatenated type + payload for empty and large payloads,
+    // and encode_png -> decode_png round-trips while rejecting corrupted chunk CRCs.
+    for payload in [&[][..], b"x", &all_bytes, &large[..8192]] {
+        let mut concat = Vec::with_capacity(4 + payload.len());
+        concat.extend_from_slice(b"IDAT");
+        concat.extend_from_slice(payload);
+        assert_eq!(
+            raster::crc32_png_chunk(b"IDAT", payload),
+            crc32_ieee(&concat)
+        );
+    }
+
+    let frame = raster::RgbaFrame {
+        width: 4,
+        height: 3,
+        rgba: (0..48u8).collect(),
+    };
+    let mut encoded = raster::encode_png(&frame).expect("encode_png");
+    let decoded = raster::decode_png(&encoded, raster::ImageDecodeLimits::default())
+        .expect("decode_png");
+    assert_eq!(decoded, frame);
+
+    let last = encoded.len() - 1;
+    encoded[last] ^= 0x01;
+    assert!(
+        raster::decode_png(&encoded, raster::ImageDecodeLimits::default()).is_err(),
+        "corrupted PNG chunk CRC must be rejected"
+    );
+}

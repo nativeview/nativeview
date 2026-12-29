@@ -495,15 +495,25 @@ const CRC32_IEEE_TABLE: [u32; 256] = {
     table
 };
 
+/// Extends an IEEE 802.3 CRC-32 (`0xEDB8_8320`) checksum with `bytes` without allocating.
+///
+/// Pass `0` as the initial `crc`: `crc32_ieee_update(0, data)` equals [`crc32_ieee(data)`](crc32_ieee),
+/// and feeding slices sequentially produces the exact same checksum as hashing their concatenation.
+#[must_use]
+#[inline]
+pub fn crc32_ieee_update(crc: u32, bytes: &[u8]) -> u32 {
+    let mut state = !crc;
+    for &byte in bytes {
+        state = CRC32_IEEE_TABLE[((state ^ u32::from(byte)) & 0xFF) as usize] ^ (state >> 8);
+    }
+    !state
+}
+
 /// Standard IEEE 802.3 CRC-32 (`0xEDB8_8320`) used by PNG and ZIP streams.
 #[must_use]
 #[inline]
 pub fn crc32_ieee(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &byte in data {
-        crc = CRC32_IEEE_TABLE[((crc ^ u32::from(byte)) & 0xFF) as usize] ^ (crc >> 8);
-    }
-    !crc
+    crc32_ieee_update(0, data)
 }
 
 /// Returns `true` for Unicode C1 controls (`U+0080..=U+009F`), Bidi overrides/isolates/marks

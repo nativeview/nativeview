@@ -1,7 +1,7 @@
-//! Hardened pure-Rust RFC 2083 PNG decoder/encoder (using [`crate::crc32_ieee`] and bounded
+//! Hardened pure-Rust RFC 2083 PNG decoder/encoder (using [`crate::crc32_ieee_update`] and bounded
 //! [`super::inflate`]) and premultiplied BoxAverage downscaler.
 
-use crate::crc32_ieee;
+use crate::crc32_ieee_update;
 
 use super::inflate::{deflate_zlib_fixed_lz77, inflate_zlib_bounded};
 use super::{ImageDecodeLimits, RgbaFrame, check_dimensions};
@@ -18,11 +18,11 @@ const ADAM7_PASSES: [(usize, usize, usize, usize); 7] = [
     (0, 1, 1, 2),
 ];
 
-fn crc32_png_chunk(chunk_type: &[u8; 4], payload: &[u8]) -> u32 {
-    let mut buf = Vec::with_capacity(4 + payload.len());
-    buf.extend_from_slice(chunk_type);
-    buf.extend_from_slice(payload);
-    crc32_ieee(&buf)
+/// Computes the RFC 2083 IEEE 802.3 CRC-32 over a PNG chunk type and payload without allocating.
+#[must_use]
+#[inline]
+pub fn crc32_png_chunk(chunk_type: &[u8; 4], payload: &[u8]) -> u32 {
+    crc32_ieee_update(crc32_ieee_update(0, chunk_type), payload)
 }
 
 fn paeth(a: u8, b: u8, c: u8) -> u8 {

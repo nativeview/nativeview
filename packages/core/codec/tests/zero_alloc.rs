@@ -387,21 +387,37 @@ fn opt_raw_str_none_and_reused_into_allocate_zero_bytes() {
 #[test]
 fn crc32_and_warm_base64_encode_allocate_zero_bytes() {
     let payload: Vec<u8> = (0..=255u8).cycle().take(512).collect();
+    let large_chunk: Vec<u8> = (0..65_536usize).map(|i| (i.wrapping_mul(17) & 0xFF) as u8).collect();
+    let mut expected_concat = Vec::with_capacity(4 + large_chunk.len());
+    expected_concat.extend_from_slice(b"IDAT");
+    expected_concat.extend_from_slice(&large_chunk);
+    let expected_png_crc = nativeview_codec::crc32_ieee(&expected_concat);
     let mut b64 = String::with_capacity(nativeview_codec::base64::encoded_len(payload.len()));
 
-    let (crc, allocs) = count_allocs(|| {
+    let ((crc, png_crc), allocs) = count_allocs(|| {
         let mut last = 0u32;
+        let mut last_png = 0u32;
         for _ in 0..32 {
             b64.clear();
             nativeview_codec::base64::encode_into(std::hint::black_box(&payload), &mut b64);
             last ^= nativeview_codec::crc32_ieee(std::hint::black_box(&payload));
+            let streamed = nativeview_codec::crc32_ieee_update(
+                nativeview_codec::crc32_ieee_update(0, std::hint::black_box(&payload[..113])),
+                std::hint::black_box(&payload[113..]),
+            );
+            last ^= streamed;
+            last_png = nativeview_codec::raster::crc32_png_chunk(
+                std::hint::black_box(b"IDAT"),
+                std::hint::black_box(&large_chunk),
+            );
         }
-        last
+        (last, last_png)
     });
     assert_eq!(crc, 0);
+    assert_eq!(png_crc, expected_png_crc);
     assert_eq!(b64.len(), nativeview_codec::base64::encoded_len(payload.len()));
     assert_eq!(
         allocs, 0,
-        "crc32_ieee and warm base64::encode_into must allocate 0 bytes (got {allocs})"
+        "crc32_ieee, crc32_ieee_update, crc32_png_chunk, and warm base64::encode_into must allocate 0 bytes (got {allocs})"
     );
 }
