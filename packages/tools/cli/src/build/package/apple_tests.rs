@@ -8,12 +8,11 @@ use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
 use super::archive::read_tar_zst_entries;
 use super::ios::{
     build_ios_archive_command, build_ios_archive_command_for, build_ios_export_archive_command,
-    build_ios_sim_zip_command,
-    find_exported_ipa, format_ios_package_plan, ios_sim_zip_path,
+    build_ios_sim_zip_command, find_exported_ipa, format_ios_package_plan, ios_sim_zip_path,
     package_ios_sim_zip_pure_rust, parse_mobileprovision_specifier, record_ios_package_manifest,
     render_ios_export_options_plist, resolve_ios_asc_auth_key,
-    resolve_provisioning_profile_specifier, validate_archived_app_clip, IosArchiveSigningOptions,
-    IosManifestInputs,
+    resolve_provisioning_profile_specifier, validate_archived_app_clip, xcodebuild_child_env,
+    IosArchiveSigningOptions, IosManifestInputs,
 };
 use super::macos::{
     build_lipo_create_command, build_macos_productsign_commands, format_macos_package_plan,
@@ -606,4 +605,38 @@ pkg_scripts_dir = \"pkg-scripts\"
         .artifacts
         .iter()
         .any(|a| a.format == PackageFormat::TarZst && a.arch == "universal" && a.size_bytes > 0));
+}
+
+#[test]
+fn xcodebuild_child_env_prepends_system_bin_before_homebrew_rsync() {
+    let env = xcodebuild_child_env(Some(":/opt/homebrew/bin::/usr/local/bin:/usr/bin:/bin:/Users/dev/.cargo/bin:"));
+    let parts: Vec<&str> = env.get("PATH").expect("PATH must be set").split(':').collect();
+    assert_eq!(parts[..4], ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
+    assert_eq!(parts[4..], ["/opt/homebrew/bin", "/usr/local/bin", "/Users/dev/.cargo/bin"]);
+    assert_eq!(xcodebuild_child_env(None).get("PATH").map(String::as_str), Some("/usr/bin:/bin:/usr/sbin:/sbin"));
+    assert_eq!(xcodebuild_child_env(Some("")).get("PATH").map(String::as_str), Some("/usr/bin:/bin:/usr/sbin:/sbin"));
+
+    #[cfg(unix)]
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_bin = tmp.path().join("fake-brew-bin");
+        fs::create_dir_all(&fake_bin).unwrap();
+        let (fake_rsync, fake_helper) = (fake_bin.join("rsync"), fake_bin.join("nv_path_probe_tool"));
+        fs::write(&fake_rsync, "#!/bin/sh\nexit 99\n").unwrap();
+        fs::write(&fake_helper, "#!/bin/sh\nexit 0\n").unwrap();
+        set_mode(&fake_rsync, 0o755).unwrap();
+        set_mode(&fake_helper, 0o755).unwrap();
+
+        let child_env = xcodebuild_child_env(Some(&format!("{}:/usr/bin:/bin", fake_bin.display())));
+        let child_path = child_env.get("PATH").unwrap();
+        let which = |name: &str| {
+            let out = std::process::Command::new("sh").args(["-c", &format!("command -v {name}")]).env("PATH", child_path).output().unwrap();
+            assert!(out.status.success(), "{name} lookup failed");
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        if Path::new("/usr/bin/rsync").is_file() {
+            assert_eq!(which("rsync"), "/usr/bin/rsync");
+        }
+        assert_eq!(which("nv_path_probe_tool"), fake_helper.to_string_lossy());
+    }
 }

@@ -114,30 +114,15 @@ pub(crate) fn resolve_provisioning_profile_specifier(
 pub(crate) fn resolve_ios_asc_auth_key(env: &dyn EnvLookup) -> Option<AscAuthKey> {
     let (_, key_path) = resolve_first_env(
         env,
-        &[
-            "NV_ASC_KEY_PATH",
-            "APP_STORE_CONNECT_KEY_PATH",
-            "APPLE_ASC_API_KEY_PATH",
-            "NV_SIGN_APPLE_API_KEY_PATH",
-        ],
+        &["NV_ASC_KEY_PATH", "APP_STORE_CONNECT_KEY_PATH", "APPLE_ASC_API_KEY_PATH", "NV_SIGN_APPLE_API_KEY_PATH"],
     )?;
     let (_, key_id) = resolve_first_env(
         env,
-        &[
-            "NV_ASC_KEY_ID",
-            "APP_STORE_CONNECT_KEY_ID",
-            "APPLE_ASC_API_KEY_ID",
-            "NV_SIGN_APPLE_API_KEY_ID",
-        ],
+        &["NV_ASC_KEY_ID", "APP_STORE_CONNECT_KEY_ID", "APPLE_ASC_API_KEY_ID", "NV_SIGN_APPLE_API_KEY_ID"],
     )?;
     let (_, issuer_id) = resolve_first_env(
         env,
-        &[
-            "NV_ASC_ISSUER_ID",
-            "APP_STORE_CONNECT_ISSUER_ID",
-            "APPLE_ASC_API_ISSUER",
-            "NV_SIGN_APPLE_API_ISSUER",
-        ],
+        &["NV_ASC_ISSUER_ID", "APP_STORE_CONNECT_ISSUER_ID", "APPLE_ASC_API_ISSUER", "NV_SIGN_APPLE_API_ISSUER"],
     )?;
     Some(AscAuthKey { key_path: PathBuf::from(key_path), key_id, issuer_id })
 }
@@ -251,6 +236,23 @@ pub(crate) fn build_ios_archive_command_for(
     if standalone_app_clip { cmd.arg("SKIP_INSTALL=NO"); }
     cmd.args([&format!("DEVELOPMENT_TEAM={}", signing.team_id), "NV_SKIP_CARGO_PHASE=1", "archive"]);
     cmd
+}
+
+/// Builds the child environment for `xcodebuild` invocations with `/usr/bin` (and standard macOS
+/// system directories) first in `PATH`, keeping user/Homebrew directories behind them.
+/// Prevents Xcode's `/usr/bin/rsync -8aPhhE` during `-exportArchive` from spawning a non-system
+/// GNU `rsync` (e.g. Homebrew) as its `--server` process, which rejects `--extended-attributes`
+/// and fails packaging with `IDEDistributionCreateIPAStep: Copy failed`.
+pub(crate) fn xcodebuild_child_env(current_path: Option<&str>) -> BTreeMap<String, String> {
+    let mut dirs: Vec<&str> = vec!["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+    if let Some(raw) = current_path {
+        for entry in raw.split(':').filter(|s| !s.is_empty()) {
+            if !dirs.contains(&entry) {
+                dirs.push(entry);
+            }
+        }
+    }
+    BTreeMap::from([("PATH".to_owned(), dirs.join(":"))])
 }
 
 /// Builds the `xcodebuild -exportArchive` command emitting an `.ipa` (or uploading to ASC).
@@ -447,8 +449,8 @@ pub(crate) fn execute_ios_archive_and_export(
         spec.xcodeproj_dir, spec.scheme_name, spec.configuration, spec.derived_data,
         &archive_path, spec.signing, spec.standalone_app_clip,
     );
-    let empty_env = BTreeMap::new();
-    run_resolved_command(&archive_cmd, &empty_env).map_err(|e| {
+    let xcode_env = xcodebuild_child_env(std::env::var("PATH").ok().as_deref());
+    run_resolved_command(&archive_cmd, &xcode_env).map_err(|e| {
         format!(
             "{e}\nTip: open '{}' in Xcode to inspect signing/provisioning or verify your Apple Team & Bundle ID ('{}').",
             spec.xcodeproj_dir.display(),
@@ -535,7 +537,7 @@ pub(crate) fn execute_ios_archive_and_export(
             export_dir.as_deref(),
             spec.signing,
         );
-        run_resolved_command(&export_cmd, &empty_env)
+        run_resolved_command(&export_cmd, &xcode_env)
             .map_err(|e| format!("{e} (ExportOptions: '{}')", export_plist.display()))?;
         if spec.upload {
             uploaded = true;
