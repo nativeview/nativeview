@@ -87,6 +87,7 @@ pub use routes::{
 };
 mod form_dispatch;
 pub mod image_negotiation;
+pub mod manifest;
 mod origin;
 pub use origin::OriginPredicate;
 pub mod persist;
@@ -107,7 +108,15 @@ pub use csrf::{
 pub use direct::DirectTransport;
 pub use image_negotiation::{
     build_negotiated_image_response, negotiate_image_accept, negotiate_image_accept_str,
-    NegotiatedImageFormat,
+    select_manifest_variant, serve_manifest_image, validate_relative_image_path, DecodedFrame,
+    DefaultImageCodec, ImageManifestIndex, ImageSourceError, ImageTransformCodec,
+    ImageTransformConfig, ImageTransformService, ImageVariantEntry, ImageWidthPolicy,
+    NegotiatedImageFormat, ResponsiveImageEntry,
+};
+pub use manifest::{
+    manifest_response, manifest_response_for_request, serve_dynamic_manifest, validate_host_str,
+    validated_request_host, WebManifest, WebManifestIcon, DEFAULT_MANIFEST_CACHE_CONTROL,
+    WEB_MANIFEST_CONTENT_TYPE,
 };
 pub use nativeview_rpc::QueryCachePolicy;
 pub use persist::{

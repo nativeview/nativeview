@@ -22,6 +22,7 @@ use crate::font::{FontAssetSpec, pack_font_assets};
 use crate::hosting::{
     HostingAdapter, HostingConfigOptions, HostingConfigOutcome, emit_hosting_config,
 };
+use crate::image_pipeline::{ImagePipelineConfig, ImageSourceInput, pack_image_assets};
 use crate::js_bundle::{JsBundleOptions, bundle_esm_entry};
 use crate::wasm_opt::{WasmOptOptions, WasmOptReport};
 use wasm::pack_wasm_asset;
@@ -77,6 +78,8 @@ pub struct BundleInput {
     pub extra_assets: Vec<ExtraAssetInput>,
     /// Optional first-class web font faces (threshold-inlined or content-hashed external).
     pub fonts: Vec<FontAssetSpec>,
+    /// Optional raster image sources to resize into responsive original/WebP/AVIF variants.
+    pub images: Vec<ImageSourceInput>,
 }
 
 impl BundleInput {
@@ -88,6 +91,7 @@ impl BundleInput {
             wasm: Some(wasm),
             extra_assets: Vec::new(),
             fonts: Vec::new(),
+            images: Vec::new(),
         }
     }
 
@@ -99,6 +103,7 @@ impl BundleInput {
             wasm: None,
             extra_assets: Vec::new(),
             fonts: Vec::new(),
+            images: Vec::new(),
         }
     }
 }
@@ -146,6 +151,8 @@ pub struct PackOptions {
     /// `document.__nvHost.onWasmTrap`, and `[data-nv-crash-fallback]` DOM fallbacks (default `true`
     /// when a `.wasm` binary is packed).
     pub wasm_trap_guard: bool,
+    /// Build-time responsive image resizing & WebP/AVIF encoding configuration.
+    pub images: ImagePipelineConfig,
 }
 
 impl PackOptions {
@@ -170,6 +177,7 @@ impl PackOptions {
             hosting_options: HostingConfigOptions::default(),
             inline_font_max_bytes: DEFAULT_INLINE_FONT_MAX_BYTES,
             wasm_trap_guard: true,
+            images: ImagePipelineConfig::default(),
         }
     }
 
@@ -198,6 +206,7 @@ impl PackOptions {
             hosting_options: HostingConfigOptions::default(),
             inline_font_max_bytes: DEFAULT_INLINE_FONT_MAX_BYTES,
             wasm_trap_guard: true,
+            images: ImagePipelineConfig::default(),
         }
     }
 }
@@ -393,6 +402,17 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         &mut cache_stats,
     )?;
 
+    let images = pack_image_assets(
+        &input.images,
+        &opts.out_dir,
+        assets_subdir,
+        &opts.images,
+        None,
+        cache.as_ref(),
+        &mut cache_stats,
+        &mut warnings,
+    )?;
+
     let manifest = AssetManifest {
         schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
         entry: entry_record,
@@ -403,6 +423,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         assets: assets_map,
         dictionaries,
         fonts,
+        images,
     };
 
     // 4. Write canonical `assets.manifest.json`.

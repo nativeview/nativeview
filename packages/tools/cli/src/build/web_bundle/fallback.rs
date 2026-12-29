@@ -280,12 +280,19 @@ fn write_manifest_and_hosting(
         if !routes.contains(&idx_route) {
             routes.push(idx_route);
         }
+        let sw_cfg = web.pwa.as_ref().and_then(|p| p.service_worker.as_ref());
+        let sw_scope = sw_cfg
+            .and_then(|s| s.scope.clone())
+            .or_else(|| web.pwa.as_ref().and_then(|p| p.scope.clone()));
         let hosting_opts = HostingConfigOptions {
             base_path: "/".to_owned(),
             assets_subdir: "assets".to_owned(),
             html_routes: routes,
             enable_dictionaries: web.dictionaries,
             preconnect_origins,
+            sw_path: sw_cfg.map(|_| format!("/{}", nativeview_web_pack::pwa_sw::PWA_SW_FILENAME)),
+            sw_scope,
+            manifest_path: web.pwa.as_ref().map(|_| "/manifest.webmanifest".to_owned()),
         };
         emit_hosting_config(pwa_stage, manifest, web.adapter, &hosting_opts)
             .map_err(|e| format!("failed to emit hosting config: {e}"))?;

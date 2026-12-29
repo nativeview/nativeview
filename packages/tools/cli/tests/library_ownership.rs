@@ -73,7 +73,12 @@ fn all_copyable_components_four_skins_nodestore_parity() {
         tmp.path(),
     )
     .expect("nv add all copyable components succeeds");
-    assert_eq!(report.component_files.len(), copyable.len());
+    let expected_files: usize = COMPONENT_SOURCES
+        .iter()
+        .filter(|c| c.non_copyable_reason.is_none())
+        .map(|c| c.files.len())
+        .sum();
+    assert_eq!(report.component_files.len(), expected_files);
 
     let dep = |rel: &str| ws_root.join(rel).display().to_string();
     let cargo_toml = format!(

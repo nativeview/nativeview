@@ -31,19 +31,25 @@ pub struct CacheStats {
     pub gzip_misses: usize,
     pub dcb_hits: usize,
     pub dcb_misses: usize,
+    pub image_hits: usize,
+    pub image_misses: usize,
 }
 
 impl CacheStats {
     /// Total step cache hits across all stages.
     #[must_use]
     pub const fn total_hits(&self) -> usize {
-        self.wasm_opt_hits + self.brotli_hits + self.gzip_hits + self.dcb_hits
+        self.wasm_opt_hits + self.brotli_hits + self.gzip_hits + self.dcb_hits + self.image_hits
     }
 
     /// Total step cache misses across all stages.
     #[must_use]
     pub const fn total_misses(&self) -> usize {
-        self.wasm_opt_misses + self.brotli_misses + self.gzip_misses + self.dcb_misses
+        self.wasm_opt_misses
+            + self.brotli_misses
+            + self.gzip_misses
+            + self.dcb_misses
+            + self.image_misses
     }
 }
 

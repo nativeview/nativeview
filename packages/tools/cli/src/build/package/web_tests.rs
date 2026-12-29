@@ -73,6 +73,7 @@ fn web_packager_emits_sw_manifest_sw_js_pwa_tar_zst_and_mv3_extension_zip() {
         assets: BTreeMap::new(),
         dictionaries: Vec::new(),
         fonts: Vec::new(),
+        images: BTreeMap::new(),
     };
     fs::write(
         pwa_dir.join(ASSET_MANIFEST_FILENAME),
@@ -266,4 +267,68 @@ sw_cache_prefix = "acme-cache"
     assert_ne!(m_v1a.sw_hash, m_v2.sw_hash, "sw_hash must change when WASM/JS code changes");
     assert_ne!(m_v1a.code_revision, m_v2.code_revision, "code_revision must change when WASM/JS code changes");
     assert_ne!(m_v1a.wasm_hash, m_v2.wasm_hash, "wasm_hash must change when WASM changes");
+}
+
+#[test]
+fn web_packager_preserves_custom_pwa_sw_and_composes_push_hooks_for_generated_sw() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let info = ManifestAppInfo::new("acme-web", "1.0.0", "acme_web");
+
+    // 1. Custom authored [web.pwa].service_worker is NEVER overwritten by `nv package -t web`.
+    let custom_pwa = tmp.path().join("custom-pwa");
+    let custom_out = tmp.path().join("custom-out");
+    fs::create_dir_all(&custom_pwa).unwrap();
+    fs::write(custom_pwa.join("index.html"), "<!doctype html><h1>Custom</h1>").unwrap();
+    let custom_sw = "// user-authored custom push worker\nself.addEventListener('push', () => {});\n";
+    fs::write(custom_pwa.join("sw.js"), custom_sw).unwrap();
+    let custom_manifest = NvManifest::parse_toml(
+        r#"
+[app]
+name = "Acme"
+[web.pwa]
+service_worker = "custom-sw.js"
+"#,
+    )
+    .expect("parse custom manifest");
+    let custom_pkg = package_web_app(&WebPackageSpec {
+        bundle: &BuiltWebBundle { pwa_dir: custom_pwa.clone(), extension_dir: None },
+        out_dir: &custom_out,
+        manifest: &custom_manifest,
+        info: &info,
+        host_modules: &[],
+        formats: &[PackageFormat::SwManifest],
+    })
+    .expect("package custom sw");
+    assert_eq!(fs::read_to_string(&custom_pkg.sw_script_path).unwrap(), custom_sw);
+    assert_eq!(custom_pkg.sw_manifest.sw_hash.as_deref(), Some(sha256_hex(custom_sw.as_bytes()).as_str()));
+
+    // 2. Generated [web.pwa].service_worker = true composes push + notificationclick hooks.
+    let gen_pwa = tmp.path().join("gen-pwa");
+    let gen_out = tmp.path().join("gen-out");
+    fs::create_dir_all(&gen_pwa).unwrap();
+    fs::write(gen_pwa.join("index.html"), "<!doctype html><h1>Gen</h1>").unwrap();
+    let gen_manifest = NvManifest::parse_toml(
+        r#"
+[app]
+name = "Acme"
+[web.pwa]
+service_worker = true
+"#,
+    )
+    .expect("parse gen manifest");
+    let gen_pkg = package_web_app(&WebPackageSpec {
+        bundle: &BuiltWebBundle { pwa_dir: gen_pwa, extension_dir: None },
+        out_dir: &gen_out,
+        manifest: &gen_manifest,
+        info: &info,
+        host_modules: &[],
+        formats: &[PackageFormat::SwManifest],
+    })
+    .expect("package gen sw");
+    let gen_sw = fs::read_to_string(&gen_pkg.sw_script_path).unwrap();
+    assert!(gen_sw.contains("NV_SKIP_WAITING"));
+    assert!(gen_sw.contains("if (!isSameOriginSource(event.source)) return;"));
+    assert!(gen_sw.contains("addEventListener(\"push\""));
+    assert!(gen_sw.contains("addEventListener(\"notificationclick\""));
+    assert!(gen_sw.contains("resolveSameOriginUrlOrNull(n.url)"));
 }

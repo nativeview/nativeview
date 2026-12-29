@@ -35,6 +35,8 @@ pub mod dictionary;
 #[cfg(feature = "bundle")]
 pub mod html;
 #[cfg(feature = "bundle")]
+pub mod image_pipeline;
+#[cfg(feature = "bundle")]
 pub mod image_variants;
 #[cfg(feature = "bundle")]
 pub mod js_bundle;
@@ -43,11 +45,23 @@ pub mod js_codegen;
 #[cfg(feature = "bundle")]
 mod pack;
 #[cfg(feature = "bundle")]
+pub mod pwa_sw;
+#[cfg(feature = "bundle")]
 pub mod wasm_opt;
 #[cfg(feature = "bundle")]
 pub mod wasm_split;
 
 #[cfg(feature = "bundle")]
+pub use image_pipeline::{
+    DEFAULT_IMAGE_QUALITY, DEFAULT_RESPONSIVE_IMAGE_WIDTHS, ImagePipelineConfig, ImageSourceInput,
+    ImageVariantEncoders, pack_image_assets,
+};
+#[cfg(feature = "bundle")]
 pub use image_variants::{PackedImageVariant, ResponsiveImageSet};
 #[cfg(feature = "bundle")]
 pub use pack::{BundleInput, ExtraAssetInput, PackError, PackOptions, PackResult, pack_web_bundle};
+#[cfg(feature = "bundle")]
+pub use pwa_sw::{
+    NV_SKIP_WAITING_MESSAGE, PWA_SW_FILENAME, PwaSwOptions, SW_MUTABLE_CACHE_CONTROL,
+    inject_sw_registration_html, render_pwa_service_worker_js, render_sw_register_script,
+};

@@ -1,9 +1,28 @@
 //! Single-source HTTP `Accept` responsive image format negotiation (AVIF / WebP / PNG / JPEG /
-//! GIF) and cache-safe response headers (`Vary: Accept`, `Content-Type`, `Cache-Control`, `ETag`).
+//! GIF), pre-built `AssetManifest` variant serving, on-demand bounded-cache resizing, and
+//! cache-safe response headers (`Vary: Accept`, `Content-Type`, `Cache-Control`, `ETag`, `304`).
+
+mod cache;
+pub mod codec;
+#[cfg(test)]
+mod tests;
+pub mod transform;
+pub mod variants;
 
 use bytes::Bytes;
 use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, ETAG, VARY};
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
+
+pub use codec::{DecodedFrame, decode_png_strict, encode_png, resize_frame};
+pub use transform::{
+    DEFAULT_IMAGE_TRANSFORM_CACHE_CONTROL, DefaultImageCodec, ImageSourceError,
+    ImageTransformCodec, ImageTransformConfig, ImageTransformService, ImageWidthPolicy,
+    read_contained_image_file, validate_relative_image_path,
+};
+pub use variants::{
+    ImageManifestIndex, ImageVariantEntry, ResponsiveImageEntry, select_manifest_variant,
+    serve_manifest_image,
+};
 
 /// Negotiable raster image formats for HTTP asset delivery.
 #[repr(u8)]
@@ -22,6 +41,27 @@ pub enum NegotiatedImageFormat {
 }
 
 impl NegotiatedImageFormat {
+    /// Parses a MIME type string (case-insensitive) into a [`NegotiatedImageFormat`].
+    #[must_use]
+    pub fn from_mime(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("image/avif") {
+            Some(Self::Avif)
+        } else if trimmed.eq_ignore_ascii_case("image/webp") {
+            Some(Self::Webp)
+        } else if trimmed.eq_ignore_ascii_case("image/jpeg")
+            || trimmed.eq_ignore_ascii_case("image/jpg")
+        {
+            Some(Self::Jpeg)
+        } else if trimmed.eq_ignore_ascii_case("image/png") {
+            Some(Self::Png)
+        } else if trimmed.eq_ignore_ascii_case("image/gif") {
+            Some(Self::Gif)
+        } else {
+            None
+        }
+    }
+
     /// Canonical `Content-Type` header value.
     #[must_use]
     #[inline]
@@ -57,6 +97,19 @@ impl NegotiatedImageFormat {
     const fn tie_rank(self) -> u8 {
         4 - (self as u8)
     }
+
+    /// Universal legacy compatibility preference when a client omits `Accept` completely
+    /// (`Png > Jpeg > Gif > Webp > Avif`) so legacy clients never unexpectedly receive AVIF.
+    #[inline]
+    const fn legacy_fallback_rank(self) -> u8 {
+        match self {
+            Self::Png => 5,
+            Self::Jpeg => 4,
+            Self::Gif => 3,
+            Self::Webp => 2,
+            Self::Avif => 1,
+        }
+    }
 }
 
 /// Selects the best available [`NegotiatedImageFormat`] across ALL `Accept` headers in `headers`.
@@ -65,6 +118,9 @@ impl NegotiatedImageFormat {
 /// (`0..=1000`), exact `q=0` exclusions even when wildcards (`image/*`, `*/*`) are present,
 /// repeated-`q` rejection, specificity tie-breaking (`exact > image/* > */*`), and
 /// compression-efficiency tie-breaking (`Avif > Webp > Jpeg > Png > Gif`).
+///
+/// When `Accept` is absent or empty, falls back to the safest universally-supported format
+/// (`Png > Jpeg > Gif > Webp > Avif`) rather than serving AVIF blindly.
 #[must_use]
 pub fn negotiate_image_accept(
     headers: &HeaderMap,
@@ -93,7 +149,6 @@ pub fn negotiate_image_accept_all<'a>(
     if available.is_empty() {
         return None;
     }
-    // Fixed per-format `(best_q, best_spec)` slots indexed by `NegotiatedImageFormat::slot()`.
     let mut scores: [Option<(u16, u8)>; 5] = [None; 5];
     let mut saw_non_empty = false;
 
@@ -142,7 +197,10 @@ pub fn negotiate_image_accept_all<'a>(
     }
 
     if !saw_non_empty {
-        return available.first().copied();
+        return available
+            .iter()
+            .copied()
+            .max_by_key(|f| f.legacy_fallback_rank());
     }
 
     let mut best: Option<(NegotiatedImageFormat, u16, u8, u8)> = None;
@@ -179,8 +237,6 @@ fn record_score(slot: &mut Option<(u16, u8)>, q: u16, spec: u8) {
     }
 }
 
-/// Parses optional `;q=...` weight parameters on a media-range, rejecting malformed values and
-/// repeated `q` parameters deterministically.
 fn parse_range_quality<'a>(params: impl Iterator<Item = &'a str>) -> Option<u16> {
     let mut q = 1000u16;
     let mut saw_q = false;
@@ -209,19 +265,30 @@ pub fn build_negotiated_image_response(
     etag: Option<&str>,
     immutable: bool,
 ) -> Response<Bytes> {
+    let cc = if immutable {
+        "public, max-age=31536000, immutable"
+    } else {
+        "public, max-age=0, must-revalidate"
+    };
+    build_negotiated_image_response_with_cache_control(format, body, etag, cc)
+}
+
+/// Builds an HTTP 200 image response with an explicit `Cache-Control` header value.
+#[must_use]
+pub fn build_negotiated_image_response_with_cache_control(
+    format: NegotiatedImageFormat,
+    body: Bytes,
+    etag: Option<&str>,
+    cache_control: &str,
+) -> Response<Bytes> {
     let mut resp = Response::new(body);
     *resp.status_mut() = StatusCode::OK;
     let hdrs = resp.headers_mut();
     hdrs.insert(CONTENT_TYPE, HeaderValue::from_static(format.mime()));
     hdrs.insert(VARY, HeaderValue::from_static("Accept"));
-    hdrs.insert(
-        CACHE_CONTROL,
-        HeaderValue::from_static(if immutable {
-            "public, max-age=31536000, immutable"
-        } else {
-            "public, max-age=0, must-revalidate"
-        }),
-    );
+    let cc_val = HeaderValue::from_str(cache_control)
+        .unwrap_or_else(|_| HeaderValue::from_static("public, max-age=0, must-revalidate"));
+    hdrs.insert(CACHE_CONTROL, cc_val);
     if let Some(tag) = etag
         && let Ok(val) = HeaderValue::from_str(tag)
     {
@@ -230,9 +297,7 @@ pub fn build_negotiated_image_response(
     resp
 }
 
-/// Strictly parses RFC 9110 `qvalue` (`0`..=`1` with at most 3 decimal digits) into exact integer
-/// thousandths (`0..=1000`).
-fn parse_rfc9110_qvalue(raw: &str) -> Option<u16> {
+pub(crate) fn parse_rfc9110_qvalue(raw: &str) -> Option<u16> {
     let b = raw.as_bytes();
     match b {
         [b'0'] => Some(0),
@@ -250,64 +315,5 @@ fn parse_rfc9110_qvalue(raw: &str) -> Option<u16> {
             Some(1000)
         }
         _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn negotiates_across_multiple_accept_headers_and_emits_documented_cache_headers() {
-        let variants = [
-            NegotiatedImageFormat::Png,
-            NegotiatedImageFormat::Webp,
-            NegotiatedImageFormat::Avif,
-        ];
-        let mut headers = HeaderMap::new();
-        headers.append(ACCEPT, HeaderValue::from_static("image/png;q=0.7"));
-        headers.append(ACCEPT, HeaderValue::from_static("image/avif,image/webp,*/*;q=0.8"));
-        let chosen = negotiate_image_accept(&headers, &variants).expect("chosen");
-        assert_eq!(chosen, NegotiatedImageFormat::Avif);
-
-        let imm = build_negotiated_image_response(chosen, Bytes::from_static(b"avif"), Some("\"abc\""), true);
-        assert_eq!(imm.status(), StatusCode::OK);
-        assert_eq!(imm.headers().get(CONTENT_TYPE).unwrap(), "image/avif");
-        assert_eq!(imm.headers().get(VARY).unwrap(), "Accept");
-        assert_eq!(imm.headers().get(CACHE_CONTROL).unwrap(), "public, max-age=31536000, immutable");
-        assert_eq!(imm.headers().get(ETAG).unwrap(), "\"abc\"");
-
-        let reval = build_negotiated_image_response(NegotiatedImageFormat::Webp, Bytes::new(), None, false);
-        assert_eq!(reval.headers().get(CACHE_CONTROL).unwrap(), "public, max-age=0, must-revalidate");
-        assert!(reval.headers().get(ETAG).is_none());
-    }
-
-    #[test]
-    fn enforces_specificity_q_zero_repeated_q_rejection_and_strict_qvalue() {
-        let variants = [
-            NegotiatedImageFormat::Jpeg,
-            NegotiatedImageFormat::Webp,
-            NegotiatedImageFormat::Avif,
-        ];
-        assert_eq!(
-            negotiate_image_accept_str("image/avif;q=0, */*;q=0.8", &variants),
-            Some(NegotiatedImageFormat::Webp)
-        );
-        assert_eq!(
-            negotiate_image_accept_str("image/webp, */*", &variants),
-            Some(NegotiatedImageFormat::Webp)
-        );
-        // Repeated `q` parameter invalidates the range deterministically.
-        assert_eq!(
-            negotiate_image_accept_str("image/avif;q=0.9;q=0.1, image/webp;q=0.5", &variants),
-            Some(NegotiatedImageFormat::Webp)
-        );
-        for bad in ["1.001", "1.0000", ".9", "+0.9", "-0.5", "0.1234", "NaN"] {
-            assert_eq!(parse_rfc9110_qvalue(bad), None, "must reject {bad}");
-        }
-        assert_eq!(parse_rfc9110_qvalue("0"), Some(0));
-        assert_eq!(parse_rfc9110_qvalue("0.5"), Some(500));
-        assert_eq!(parse_rfc9110_qvalue("0.075"), Some(75));
-        assert_eq!(parse_rfc9110_qvalue("1.000"), Some(1000));
     }
 }

@@ -152,3 +152,130 @@ fn attach_dual_boot_rewrites_index_and_excludes_fallback_from_preloads() {
     assert!(!html.contains("shim.aaaaaaaaaaaa.js"), "fallback shim must not be preloaded: {html}");
     assert!(!html.contains("fallback.bbbbbbbbbbbb.js"), "fallback app must not be preloaded: {html}");
 }
+
+#[test]
+fn stages_origin_root_pwa_service_worker_generated_and_custom_and_injects_registration() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let web_src = tmp.path().join("web");
+    let stage = tmp.path().join("stage");
+    fs::create_dir_all(&web_src).expect("web_src");
+    fs::create_dir_all(&stage).expect("stage");
+    let index_html = "<!doctype html><html><head><title>PWA</title></head><body><div id=\"app\"></div></body></html>";
+    fs::write(stage.join("index.html"), index_html).expect("write index");
+
+    let info = ManifestAppInfo::new("demo-pwa", "1.2.3", "demo_pwa");
+
+    // 1. Auto-generated push + NV_SKIP_WAITING origin-root sw.js.
+    let gen_manifest = NvManifest::parse_toml(
+        r#"
+[app]
+name = "Demo PWA"
+
+[web.pwa]
+scope = "/app/"
+service_worker = true
+"#,
+    )
+    .expect("valid manifest");
+
+    pwa::stage_web_pwa_service_worker(&stage, &web_src, tmp.path(), "index.html", &gen_manifest, &info)
+        .expect("stage generated sw");
+    let sw_js = fs::read_to_string(stage.join("sw.js")).expect("read staged sw.js");
+    assert!(sw_js.contains("NV_SKIP_WAITING"));
+    assert!(sw_js.contains("self.clients.claim()"));
+    assert!(sw_js.contains("addEventListener(\"push\""));
+    assert!(sw_js.contains("addEventListener(\"notificationclick\""));
+    assert!(sw_js.contains("resolved.origin === scopeOrigin()"));
+
+    let registered_html = fs::read_to_string(stage.join("index.html")).expect("read index");
+    assert!(registered_html.contains("data-nv-sw-register"));
+    assert!(registered_html.contains("navigator.serviceWorker.register(\"/sw.js\",{scope:\"/app/\"})"));
+
+    // Idempotent on re-run.
+    pwa::stage_web_pwa_service_worker(&stage, &web_src, tmp.path(), "index.html", &gen_manifest, &info)
+        .expect("re-stage");
+    assert_eq!(
+        fs::read_to_string(stage.join("index.html")).expect("read index 2"),
+        registered_html
+    );
+
+    // 2. Custom authored sw.js staged to origin root.
+    fs::write(web_src.join("custom-sw.js"), "self.addEventListener('activate', () => {});\n")
+        .expect("write custom sw");
+    let custom_manifest = NvManifest::parse_toml(
+        r#"
+[web]
+service_worker = "custom-sw.js"
+"#,
+    )
+    .expect("valid custom sw manifest");
+    pwa::stage_web_pwa_service_worker(&stage, &web_src, tmp.path(), "index.html", &custom_manifest, &info)
+        .expect("stage custom sw");
+    assert_eq!(
+        fs::read_to_string(stage.join("sw.js")).expect("read custom sw"),
+        "self.addEventListener('activate', () => {});\n"
+    );
+
+    // 3. Nested subpath HTML computes relative `../sw.js` and `../` scope.
+    fs::create_dir_all(stage.join("sub")).expect("mkdir sub");
+    fs::write(stage.join("sub/index.html"), index_html).expect("write nested index");
+    let subpath_manifest = NvManifest::parse_toml(
+        r#"
+[web.pwa]
+service_worker = true
+"#,
+    )
+    .expect("subpath manifest");
+    pwa::stage_web_pwa_service_worker(
+        &stage,
+        &web_src,
+        tmp.path(),
+        "sub/index.html",
+        &subpath_manifest,
+        &info,
+    )
+    .expect("stage subpath sw");
+    let nested_html = fs::read_to_string(stage.join("sub/index.html")).expect("read nested");
+    assert!(
+        nested_html.contains("navigator.serviceWorker.register(\"../sw.js\",{scope:\"../\"})"),
+        "expected relative ../sw.js registration in nested html:\n{nested_html}"
+    );
+}
+
+#[test]
+fn configured_pwa_icons_normalize_dot_slash_and_error_when_missing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let web_src = tmp.path().join("web");
+    let stage = tmp.path().join("stage");
+    fs::create_dir_all(web_src.join("icons")).expect("mkdir icons");
+    fs::create_dir_all(&stage).expect("mkdir stage");
+    fs::write(web_src.join("icons/maskable.png"), b"png-bytes").expect("write icon");
+
+    let ok_manifest = NvManifest::parse_toml(
+        r#"
+[[web.pwa.icons]]
+src = "./icons/maskable.png"
+sizes = "512x512"
+purpose = "maskable"
+"#,
+    )
+    .expect("valid manifest");
+    pwa::stage_web_pwa_configured_icons(&stage, &web_src, tmp.path(), &ok_manifest)
+        .expect("stage ./icons/maskable.png");
+    assert_eq!(
+        fs::read(stage.join("icons/maskable.png")).expect("read staged icon"),
+        b"png-bytes"
+    );
+
+    let missing_manifest = NvManifest::parse_toml(
+        r#"
+[[web.pwa.icons]]
+src = "icons/does-not-exist.png"
+sizes = "192x192"
+"#,
+    )
+    .expect("valid manifest");
+    let err = pwa::stage_web_pwa_configured_icons(&stage, &web_src, tmp.path(), &missing_manifest)
+        .unwrap_err();
+    assert!(err.contains("does-not-exist.png"), "expected clear missing icon error: {err}");
+}

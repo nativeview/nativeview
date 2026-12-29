@@ -73,7 +73,10 @@ pub use types::{
     AppleSection, EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
     APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG, MAX_ANDROID_VERSION_CODE,
 };
-pub use web::{BuildStdMode, WebEngine, WebExtensionSection, WebFontSpec, WebSection};
+pub use web::{
+    infer_pwa_icon_mime, BuildStdMode, WebEngine, WebExtensionSection, WebFontSpec,
+    WebImagesSection, WebPwaDisplay, WebPwaIcon, WebPwaSection, WebPwaServiceWorker, WebSection,
+};
 pub use ui::{
     CopiedItemKind, CopiedItemOrigin, RegistryTarget, UiSection, DEFAULT_UI_DIR,
     DEFAULT_UI_PRESET, DEFAULT_UI_PRIMITIVES,

@@ -4,6 +4,7 @@
 
 mod fallback;
 mod pack;
+mod pwa;
 
 use std::fs;
 use std::io::Write;
@@ -413,9 +414,18 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
     crate::build::package::updater_config::stage_updater_config_if_needed(
         manifest, &info, Some("web"), Some("wasm32"), &app.host_modules, pwa_guard.path(),
     )?;
-    if manifest.app.has_package_artwork() {
+    if manifest.app.has_package_artwork() || manifest.web.pwa.is_some() {
         stage_web_pwa_manifest(pwa_guard.path(), &manifest.web.index, manifest, &info)?;
     }
+    pwa::stage_web_pwa_configured_icons(pwa_guard.path(), &web_src, &app.manifest_dir, manifest)?;
+    pwa::stage_web_pwa_service_worker(
+        pwa_guard.path(),
+        &web_src,
+        &app.manifest_dir,
+        &manifest.web.index,
+        manifest,
+        &info,
+    )?;
     stage_web_associations(pwa_guard.path(), &manifest.web.index, manifest, &info)?;
 
     let state_root = app.workspace_root.join("target");

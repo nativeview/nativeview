@@ -16,6 +16,10 @@ use nativeview_web_delivery::boot_plan::{PreconnectOrigin, WebBootPlan};
 use nativeview_web_delivery::manifest::{
     AssetManifest, contains_header_control_chars, normalize_root_base_path, resolve_root_asset_url,
 };
+use crate::pwa_sw::SW_MUTABLE_CACHE_CONTROL;
+
+/// `Content-Type` header for W3C Web App Manifest files (`manifest.webmanifest`).
+pub const WEB_MANIFEST_CONTENT_TYPE: &str = "application/manifest+json; charset=utf-8";
 
 /// `Cache-Control` header for content-hashed immutable assets under `/assets/*`.
 pub const IMMUTABLE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
@@ -99,6 +103,15 @@ pub struct HostingConfigOptions {
     pub enable_dictionaries: bool,
     /// Third-party / API origins emitted as `rel=preconnect` ahead of preloads in `Link` headers.
     pub preconnect_origins: Vec<PreconnectOrigin>,
+    /// Optional PWA Service Worker route (e.g. `"/sw.js"`) that receives
+    /// `Cache-Control: no-cache, no-store, must-revalidate` (+ `Service-Worker-Allowed` when
+    /// `sw_scope` is set).
+    pub sw_path: Option<String>,
+    /// Optional `Service-Worker-Allowed` scope header emitted on `sw_path`.
+    pub sw_scope: Option<String>,
+    /// Optional Web App Manifest route (e.g. `"/manifest.webmanifest"`) that receives
+    /// `Content-Type: application/manifest+json; charset=utf-8` and `REVALIDATE_CACHE_CONTROL`.
+    pub manifest_path: Option<String>,
 }
 
 impl Default for HostingConfigOptions {
@@ -109,6 +122,9 @@ impl Default for HostingConfigOptions {
             html_routes: vec!["/".to_owned(), "/index.html".to_owned()],
             enable_dictionaries: true,
             preconnect_origins: Vec::new(),
+            sw_path: None,
+            sw_scope: None,
+            manifest_path: None,
         }
     }
 }
@@ -279,6 +295,28 @@ pub fn render_headers_file(manifest: &AssetManifest, opts: &HostingConfigOptions
         push_block(&mut out, &route_path, &hdrs);
     }
 
+    if let Some(ref sw) = opts.sw_path {
+        let sw_route = normalize_route(&opts.base_path, sw);
+        let mut hdrs = vec![("Cache-Control", SW_MUTABLE_CACHE_CONTROL)];
+        if let Some(ref scope) = opts.sw_scope
+            && !scope.trim().is_empty()
+        {
+            hdrs.push(("Service-Worker-Allowed", scope.trim()));
+        }
+        push_block(&mut out, &sw_route, &hdrs);
+    }
+    if let Some(ref mf) = opts.manifest_path {
+        let mf_route = normalize_route(&opts.base_path, mf);
+        push_block(
+            &mut out,
+            &mf_route,
+            &[
+                ("Content-Type", WEB_MANIFEST_CONTENT_TYPE),
+                ("Cache-Control", REVALIDATE_CACHE_CONTROL),
+            ],
+        );
+    }
+
     out
 }
 
@@ -389,6 +427,45 @@ pub fn render_vercel_json(
         }));
     }
 
+    if let Some(ref sw) = opts.sw_path {
+        if contains_header_control_chars(sw) {
+            return Err("hosting config sw_path contains control characters".to_owned());
+        }
+        let sw_route = normalize_route(&opts.base_path, sw);
+        let mut headers = vec![json!({
+            "key": "Cache-Control",
+            "value": SW_MUTABLE_CACHE_CONTROL
+        })];
+        if let Some(ref scope) = opts.sw_scope {
+            if contains_header_control_chars(scope) {
+                return Err("hosting config sw_scope contains control characters".to_owned());
+            }
+            if !scope.trim().is_empty() {
+                headers.push(json!({
+                    "key": "Service-Worker-Allowed",
+                    "value": scope.trim()
+                }));
+            }
+        }
+        rules.push(json!({
+            "source": escape_vercel_source(&sw_route),
+            "headers": headers
+        }));
+    }
+    if let Some(ref mf) = opts.manifest_path {
+        if contains_header_control_chars(mf) {
+            return Err("hosting config manifest_path contains control characters".to_owned());
+        }
+        let mf_route = normalize_route(&opts.base_path, mf);
+        rules.push(json!({
+            "source": escape_vercel_source(&mf_route),
+            "headers": [
+                { "key": "Content-Type", "value": WEB_MANIFEST_CONTENT_TYPE },
+                { "key": "Cache-Control", "value": REVALIDATE_CACHE_CONTROL }
+            ]
+        }));
+    }
+
     let doc = json!({ "headers": rules });
     let mut text = serde_json::to_string_pretty(&doc)
         .map_err(|e| format!("failed to serialize vercel.json: {e}"))?;
@@ -429,6 +506,13 @@ fn manifest_hashed_asset_paths(manifest: &AssetManifest) -> Vec<&str> {
     for dict in &manifest.dictionaries {
         if seen.insert(dict.dcb_path.as_str()) {
             out.push(dict.dcb_path.as_str());
+        }
+    }
+    for img in manifest.images.values() {
+        for v in &img.variants {
+            if seen.insert(v.path.as_str()) {
+                out.push(v.path.as_str());
+            }
         }
     }
     out

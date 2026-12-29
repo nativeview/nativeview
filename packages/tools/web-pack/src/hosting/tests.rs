@@ -122,6 +122,7 @@ fn empty_assets_subdir_emits_per_file_rules_and_normalizes_base_paths_and_escapi
         html_routes: vec!["/".to_owned(), "/index.html".to_owned()],
         enable_dictionaries: true,
         preconnect_origins: Vec::new(),
+        ..HostingConfigOptions::default()
     };
     let hdrs = render_headers_file(&manifest, &opts_empty);
     assert!(!hdrs.contains("/*"), "must not emit wildcard immutable rule:\n{hdrs}");
@@ -150,6 +151,7 @@ fn empty_assets_subdir_emits_per_file_rules_and_normalizes_base_paths_and_escapi
         html_routes: vec!["/".to_owned(), "/a+b(1)?c:d{e}*f\\g.html".to_owned()],
         enable_dictionaries: true,
         preconnect_origins: Vec::new(),
+        ..HostingConfigOptions::default()
     };
     let docs_hdrs = render_headers_file(&docs_manifest, &docs_opts);
     assert!(docs_hdrs.contains("/docs/assets/*\n"));
@@ -175,6 +177,7 @@ fn empty_assets_subdir_emits_per_file_rules_and_normalizes_base_paths_and_escapi
         html_routes: vec!["/\r\nX-Route: 1".to_owned()],
         enable_dictionaries: true,
         preconnect_origins: Vec::new(),
+        ..HostingConfigOptions::default()
     };
     let safe_hdrs = render_headers_file(&docs_manifest, &evil_opts);
     assert!(!safe_hdrs.contains("X-Injected"));
@@ -200,4 +203,31 @@ fn static_adapter_writes_no_files_and_returns_informational_note() {
     let note = outcome.note.expect("informational note");
     assert!(note.contains("immutable"));
     assert!(note.contains(".br"));
+}
+
+#[test]
+fn hosting_emits_mutable_sw_cache_headers_and_manifest_content_type() {
+    let manifest = sample_manifest();
+    let opts = HostingConfigOptions {
+        sw_path: Some("/sw.js".to_owned()),
+        sw_scope: Some("/".to_owned()),
+        manifest_path: Some("/manifest.webmanifest".to_owned()),
+        ..HostingConfigOptions::default()
+    };
+    let headers = render_headers_file(&manifest, &opts);
+    assert!(headers.contains("/sw.js\n  Cache-Control: no-cache, no-store, must-revalidate\n  Service-Worker-Allowed: /"));
+    assert!(headers.contains("/manifest.webmanifest\n  Content-Type: application/manifest+json; charset=utf-8\n  Cache-Control: public, max-age=0, must-revalidate"));
+
+    let vercel: Value =
+        serde_json::from_str(&render_vercel_json(&manifest, &opts).expect("vercel"))
+            .expect("json");
+    let rules = vercel["headers"].as_array().expect("rules");
+    let sw_rule = rules.iter().find(|r| r["source"].as_str() == Some("/sw\\.js")).expect("sw rule");
+    assert_eq!(sw_rule["headers"][0]["value"].as_str(), Some(SW_MUTABLE_CACHE_CONTROL));
+    assert_eq!(sw_rule["headers"][1]["key"].as_str(), Some("Service-Worker-Allowed"));
+    let mf_rule = rules
+        .iter()
+        .find(|r| r["source"].as_str() == Some("/manifest\\.webmanifest"))
+        .expect("manifest rule");
+    assert_eq!(mf_rule["headers"][0]["value"].as_str(), Some(WEB_MANIFEST_CONTENT_TYPE));
 }

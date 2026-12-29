@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 7A — PWA Manifest/SW Staging & `beforeinstallprompt` + Build-Time/Server Image Resizing & AVIF/WebP Negotiation
+
+- **Universal pure-Rust raster & `web_url` codecs (`core/codec`, `modules/image`, `rpc`, `web-delivery`)**: consolidated `#![forbid(unsafe_code)]` `raster/` (`inflate` with RFC 1951 `MAX_INFLATE_RATIO = 1032` + validated-dimension bounds, `png` reusing `crc32_ieee`, `jpeg` with `u32` 16-bit Huffman masking, `jpeg_dec`, `resize_rgba`) and `web_url` (`contains_header_control_chars`, `validate_same_origin_web_path`, `is_safe_srcset_url`) into `nativeview-codec`, eliminating duplicate codecs across `server`, `web-pack`, `modules/image`, `web-delivery`, and `core/app` with zero new crate dependencies.
+- **PWA install prompt & Service Worker runtime hooks (`core/app`, `backends/web-runtime`)**: added `beforeinstallprompt` / `appinstalled` / `controllerchange` lifecycle bindings and `request_sw_skip_waiting()` (`wasm/pwa/mod.rs`) using a single long-lived prompt dispatcher (zero self-dropping WASM closures or re-entrant `RefCell` borrows) with synchronous `window.__nvSwReg` / `getRegistration()` resolution.
+- **PWA manifest/SW staging & build-time/server image resizing (`web-delivery`, `web-pack`, `server`, `cli`)**: extended `[web.pwa]` (`start_url`, `scope`, `id`, `description`, `maskable` icons, origin-root push SW staging with `NV_SW_SAME_ORIGIN_SOURCE_JS` origin verification, dynamic per-host `serve_dynamic_manifest`) and `[web.images]` build-time responsive resizing + `nativeview-server` `ImageTransformService` (AVIF/WebP `Accept` negotiation, bounded LRU cache with `invalidate`/`clear`, `408/408` + `148/148` + `14/14` nextest, 0 clippy warnings, `wasm32` green, 3-pass `# READY`).
+
+---
+
 ## Collections: Records Below Others (Slice 2, Before the Grid)
 
 - **`nativeview-collection`**: `ViewSpec::nest` shows records below the one they refer to, in every sort, group and filter. Parents of a match are shown but do not count, and circles are cut at the same place for everybody. `Collection::place` and `fields_at` take a `Place`, which can be below a record; `indent`, `outdent` and `with_below` are new. `Outline` closes records as it does groups.

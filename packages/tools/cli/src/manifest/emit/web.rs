@@ -74,23 +74,78 @@ pub(super) fn emit_web_pwa_manifest_json(
     manifest: &NvManifest,
     info: &ManifestAppInfo,
 ) -> Result<String, ManifestError> {
-    let name = validate_non_empty_label("app.name", &manifest.resolved_name(info))?;
+    let pwa = manifest.web.pwa.as_ref();
+    let name = match pwa.and_then(|p| p.name.as_deref()) {
+        Some(n) => validate_non_empty_label("web.pwa.name", n)?,
+        None => validate_non_empty_label("app.name", &manifest.resolved_name(info))?,
+    };
+    let short_name = match pwa.and_then(|p| p.short_name.as_deref()) {
+        Some(sn) => validate_non_empty_label("web.pwa.short_name", sn)?,
+        None => name.clone(),
+    };
+    let display = pwa
+        .and_then(|p| p.display)
+        .map_or("standalone", crate::manifest::WebPwaDisplay::as_str);
+    let start_url = pwa
+        .and_then(|p| p.start_url.as_deref())
+        .unwrap_or(".");
+
     let mut obj = serde_json::Map::new();
-    obj.insert("name".to_owned(), Value::String(name.clone()));
-    obj.insert("short_name".to_owned(), Value::String(name));
-    obj.insert("display".to_owned(), Value::String("standalone".to_owned()));
-    obj.insert("start_url".to_owned(), Value::String(".".to_owned()));
-    if manifest.app.icon.is_some() {
-        let icons = WebSection::PWA_ICON_SIZES.map(|side| json!({
-            "src": WebSection::icon_filename(side),
-            "sizes": format!("{side}x{side}"),
-            "type": "image/png",
-        }));
-        obj.insert("icons".to_owned(), Value::Array(icons.into()));
+    if let Some(id) = pwa.and_then(|p| p.id.as_deref()) {
+        obj.insert("id".to_owned(), Value::String(id.to_owned()));
     }
-    if let Some(splash) = &manifest.app.splash {
-        obj.insert("background_color".to_owned(), Value::String(splash.background.clone()));
-        obj.insert("theme_color".to_owned(), Value::String(splash.background.clone()));
+    obj.insert("name".to_owned(), Value::String(name));
+    obj.insert("short_name".to_owned(), Value::String(short_name));
+    if let Some(desc) = pwa.and_then(|p| p.description.as_deref()) {
+        obj.insert("description".to_owned(), Value::String(desc.to_owned()));
+    }
+    obj.insert("display".to_owned(), Value::String(display.to_owned()));
+    obj.insert("start_url".to_owned(), Value::String(start_url.to_owned()));
+    if let Some(scope) = pwa.and_then(|p| p.scope.as_deref()) {
+        obj.insert("scope".to_owned(), Value::String(scope.to_owned()));
+    }
+
+    let mut icons: Vec<Value> = Vec::new();
+    if manifest.app.icon.is_some() {
+        for side in WebSection::PWA_ICON_SIZES {
+            icons.push(json!({
+                "src": WebSection::icon_filename(side),
+                "sizes": format!("{side}x{side}"),
+                "type": "image/png",
+            }));
+        }
+    }
+    if let Some(pwa) = pwa {
+        for icon in &pwa.icons {
+            let mut icon_obj = serde_json::Map::new();
+            icon_obj.insert("src".to_owned(), Value::String(icon.src.clone()));
+            if let Some(ref sizes) = icon.sizes {
+                icon_obj.insert("sizes".to_owned(), Value::String(sizes.clone()));
+            }
+            if let Some(ref mime) = icon.mime_type {
+                icon_obj.insert("type".to_owned(), Value::String(mime.clone()));
+            }
+            if let Some(ref purpose) = icon.purpose {
+                icon_obj.insert("purpose".to_owned(), Value::String(purpose.clone()));
+            }
+            icons.push(Value::Object(icon_obj));
+        }
+    }
+    if !icons.is_empty() {
+        obj.insert("icons".to_owned(), Value::Array(icons));
+    }
+
+    let bg = pwa
+        .and_then(|p| p.background_color.as_deref())
+        .or_else(|| manifest.app.splash.as_ref().map(|s| s.background.as_str()));
+    let theme = pwa
+        .and_then(|p| p.theme_color.as_deref())
+        .or_else(|| manifest.app.splash.as_ref().map(|s| s.background.as_str()));
+    if let Some(bg) = bg {
+        obj.insert("background_color".to_owned(), Value::String(bg.to_owned()));
+    }
+    if let Some(theme) = theme {
+        obj.insert("theme_color".to_owned(), Value::String(theme.to_owned()));
     }
     serde_json::to_string_pretty(&Value::Object(obj))
         .map(|s| s + "\n")

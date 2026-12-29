@@ -1,7 +1,14 @@
 //! Declarative `[web]` and `[web.extension]` sections of `nativeview.toml`.
 
+mod images;
+mod pwa;
 #[cfg(test)]
 mod tests;
+
+pub use images::WebImagesSection;
+pub use pwa::{
+    infer_pwa_icon_mime, WebPwaDisplay, WebPwaIcon, WebPwaSection, WebPwaServiceWorker,
+};
 
 use nativeview_web_delivery::boot_plan::PreconnectOrigin;
 use nativeview_web_pack::dictionary::DEFAULT_DICTIONARY_HISTORY_LIMIT;
@@ -167,6 +174,10 @@ pub struct WebSection {
     pub preconnect: Vec<String>,
     /// Optional browser extension (Manifest V3) configuration.
     pub extension: Option<WebExtensionSection>,
+    /// Optional PWA manifest and origin-root Service Worker configuration (`[web.pwa]`).
+    pub pwa: Option<WebPwaSection>,
+    /// Optional build-time responsive image resizing & WebP/AVIF configuration (`[web.images]`).
+    pub images: Option<WebImagesSection>,
     /// Controls DWARF preservation and optional `.wasm.map` emission during `wasm-opt`
     /// (`"strip"` default, `"dwarf"`, or `"source-map"` with optional `source_map_url`).
     pub wasm_debug: WasmDebugInfo,
@@ -201,6 +212,8 @@ impl Default for WebSection {
             fonts: Vec::new(),
             preconnect: Vec::new(),
             extension: None,
+            pwa: None,
+            images: None,
             wasm_debug: WasmDebugInfo::Strip,
         }
     }
@@ -261,6 +274,9 @@ pub(super) struct RawWebSection {
     #[serde(default)]
     preconnect: Vec<String>,
     extension: Option<RawWebExtensionSection>,
+    pwa: Option<pwa::RawWebPwaSection>,
+    service_worker: Option<pwa::RawWebPwaServiceWorker>,
+    images: Option<images::RawWebImagesSection>,
     wasm_debug: Option<String>,
     source_map_url: Option<String>,
 }
@@ -281,6 +297,9 @@ impl Default for RawWebSection {
             fonts: Vec::new(),
             preconnect: Vec::new(),
             extension: None,
+            pwa: None,
+            service_worker: None,
+            images: None,
             wasm_debug: None,
             source_map_url: None,
         }
@@ -468,6 +487,9 @@ pub(super) fn parse_web_section(raw: RawWebSection) -> Result<WebSection, Manife
         None => WasmDebugInfo::Strip,
     };
 
+    let pwa = pwa::parse_web_pwa_section(raw.pwa, raw.service_worker)?;
+    let images = images::parse_web_images_section(raw.images)?;
+
     Ok(WebSection {
         root,
         index,
@@ -482,6 +504,8 @@ pub(super) fn parse_web_section(raw: RawWebSection) -> Result<WebSection, Manife
         fonts,
         preconnect,
         extension,
+        pwa,
+        images,
         wasm_debug,
     })
 }

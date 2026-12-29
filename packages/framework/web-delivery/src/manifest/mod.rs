@@ -11,6 +11,11 @@ use crate::font::{
     render_font_face_css,
 };
 
+#[path = "images.rs"]
+mod images;
+
+pub use self::images::{ImageVariantRecord, ResponsiveImageRecord};
+
 /// Current schema version of [`AssetManifest`] (`assets.manifest.json`).
 pub const ASSET_MANIFEST_SCHEMA_VERSION: u32 = 1;
 
@@ -118,6 +123,9 @@ pub struct AssetManifest {
     /// First-class web font faces (inlined critical `.woff2` data URIs or content-hashed external files).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fonts: Vec<FontAssetRecord>,
+    /// Build-time responsive image variants keyed by logical source path (e.g. `"images/hero.png"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub images: BTreeMap<String, ResponsiveImageRecord>,
 }
 
 /// Returned when a bundle's brotli-compressed JS + WASM size exceeds a configured budget.
@@ -158,6 +166,7 @@ impl AssetManifest {
             assets: BTreeMap::new(),
             dictionaries: Vec::new(),
             fonts: Vec::new(),
+            images: BTreeMap::new(),
         }
     }
 
@@ -448,11 +457,18 @@ impl AssetManifest {
                 }
             }
         }
+        let mut image_rows: Vec<(String, u64)> = Vec::new();
+        for img in self.images.values() {
+            for v in &img.variants {
+                image_rows.push((v.path.clone(), v.raw_bytes));
+            }
+        }
 
         let name_width = rows
             .iter()
             .map(|(p, _)| p.len())
             .chain(inlined_font_rows.iter().map(|(label, _)| label.len()))
+            .chain(image_rows.iter().map(|(path, _)| path.len()))
             .max()
             .unwrap_or(12)
             .max("Asset".len());
@@ -483,6 +499,17 @@ impl AssetManifest {
                 out,
                 "{:<width$}  {:>10}  {:>10}  {:>10}",
                 label,
+                fmt_bytes(*raw_bytes),
+                "-",
+                "-",
+                width = name_width,
+            );
+        }
+        for (path, raw_bytes) in &image_rows {
+            let _ = writeln!(
+                out,
+                "{:<width$}  {:>10}  {:>10}  {:>10}",
+                path,
                 fmt_bytes(*raw_bytes),
                 "-",
                 "-",
@@ -524,8 +551,8 @@ pub(crate) use self::url_helpers::{
     format_modulepreload_tag, format_wasm_preload, format_wasm_preload_tag,
 };
 pub use self::url_helpers::{
-    contains_header_control_chars, normalize_root_base_path, resolve_asset_url,
-    resolve_root_asset_url,
+    contains_header_control_chars, is_safe_srcset_url, normalize_root_base_path,
+    resolve_asset_url, resolve_root_asset_url, validate_same_origin_web_path,
 };
 
 #[cfg(test)]

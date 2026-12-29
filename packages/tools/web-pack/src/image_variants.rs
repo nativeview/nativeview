@@ -6,6 +6,7 @@
 use std::fmt::Write as _;
 
 use nativeview_web_delivery::boot_plan::{ImagePreloadSpec, WebBootPlan};
+use nativeview_web_delivery::manifest::{ResponsiveImageRecord, is_safe_srcset_url};
 use serde::{Deserialize, Serialize};
 
 use crate::pack::join_rel;
@@ -44,6 +45,34 @@ pub struct ResponsiveImageSet {
 }
 
 impl ResponsiveImageSet {
+    /// Constructs a [`ResponsiveImageSet`] directly from an [`AssetManifest`](nativeview_web_delivery::manifest::AssetManifest)
+    /// [`ResponsiveImageRecord`] produced by [`crate::image_pipeline::pack_image_assets`].
+    #[must_use]
+    pub fn from_manifest_record(
+        logical_name: impl Into<String>,
+        record: &ResponsiveImageRecord,
+    ) -> Self {
+        Self {
+            logical_name: logical_name.into(),
+            intrinsic_width: u16::try_from(record.intrinsic_width).unwrap_or(u16::MAX),
+            intrinsic_height: u16::try_from(record.intrinsic_height).unwrap_or(u16::MAX),
+            fallback_src: record.fallback_path.clone(),
+            placeholder_uri: None,
+            variants: record
+                .variants
+                .iter()
+                .filter_map(|v| {
+                    let width = u16::try_from(v.width).ok()?;
+                    Some(PackedImageVariant {
+                        url: v.path.clone(),
+                        width,
+                        mime: v.mime.clone(),
+                    })
+                })
+                .collect(),
+        }
+    }
+
     /// Formats a validated, deduplicated, size-bounded HTML `srcset` string for `mime`, validating
     /// each raw URL BEFORE prefixing against `base_path`, normalizing path separators, and
     /// validating the resolved URL again.
@@ -171,25 +200,6 @@ fn resolve_variant_url(base_path: &str, raw: &str) -> String {
     } else {
         join_rel(trimmed_base, raw.trim_start_matches('/'))
     }
-}
-
-fn is_safe_srcset_url(url: &str) -> bool {
-    if url.is_empty() || url.len() > 256 * 1024 {
-        return false;
-    }
-    if url.bytes().any(|b| b <= 0x20 || b == 0x7F || b == b',') {
-        return false;
-    }
-    if url.starts_with("//") {
-        return false;
-    }
-    if url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"))
-        || url.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://"))
-    {
-        return true;
-    }
-    let before_slash = url.split(['/', '?', '#']).next().unwrap_or("");
-    !before_slash.contains(':')
 }
 
 #[cfg(test)]
