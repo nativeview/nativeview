@@ -117,13 +117,13 @@ public final class NvServiceRegistry: @unchecked Sendable {
     /// Registers an explicit in-process provider override for `serviceId` (zero FFI hop).
     public func registerProvider(_ provider: any Sendable, for serviceId: UInt32) {
         let prev = state.withLock { $0.providers.updateValue(provider, forKey: serviceId) }
-        _ = prev
+        withExtendedLifetime(prev) {}
     }
 
     /// Removes any explicit in-process provider override for `serviceId` (leaving defaults intact).
     public func unregisterProvider(for serviceId: UInt32) {
         let removed = state.withLock { $0.providers.removeValue(forKey: serviceId) }
-        _ = removed
+        withExtendedLifetime(removed) {}
     }
 
     /// Registers a lazy default provider factory (called at most once on first lookup).
@@ -172,7 +172,7 @@ public final class NvServiceRegistry: @unchecked Sendable {
             s.explicitDefaultTransport = transport
             return old
         }
-        _ = prev
+        withExtendedLifetime(prev) {}
     }
 
     /// Registers a live runtime-session transport on the ordered session stack and returns a token
@@ -203,7 +203,7 @@ public final class NvServiceRegistry: @unchecked Sendable {
             }
             return dropped
         }
-        _ = removed
+        withExtendedLifetime(removed) {}
     }
 
     private static func isSameTransportObject(
@@ -237,7 +237,7 @@ public final class NvServiceRegistry: @unchecked Sendable {
             }
             return (droppedExplicit, droppedSession)
         }
-        _ = removed
+        withExtendedLifetime(removed) {}
     }
 
     /// Returns the active default `NvServiceTransport`: explicit override if set, else the most
@@ -249,13 +249,13 @@ public final class NvServiceRegistry: @unchecked Sendable {
     /// Registers an explicit per-service event transport (used when no default transport is set).
     public func registerEventTransport(_ transport: any NvServiceTransport, for serviceId: UInt32) {
         let prev = state.withLock { $0.eventTransports.updateValue(transport, forKey: serviceId) }
-        _ = prev
+        withExtendedLifetime(prev) {}
     }
 
     /// Removes any explicit per-service event transport override for `serviceId`.
     public func unregisterEventTransport(for serviceId: UInt32) {
         let removed = state.withLock { $0.eventTransports.removeValue(forKey: serviceId) }
-        _ = removed
+        withExtendedLifetime(removed) {}
     }
 
     /// Registers a lazy default per-service event transport factory (called only when subscribed
@@ -317,7 +317,7 @@ public final class NvServiceRegistry: @unchecked Sendable {
             s.defaultsCleared = true
             return (oldProviders, oldDefaultProviders, oldExplicit, oldSessions, oldEvents, oldDefaultEvents)
         }
-        _ = dropped
+        withExtendedLifetime(dropped) {}
     }
 
     /// Re-enables module-registered default factories after `clear()`.
