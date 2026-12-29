@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::jsast;
 use crate::naming::FIELD_MANGLE_PREFIX;
 
-use super::Names;
+use super::{apply_renames_with, Names};
 
 /// Property names that must never be assigned to a mangled Rust struct/enum field, because the
 /// runtime shim or JS object protocol inspects them via duck-typing or prototype lookup.
@@ -73,20 +73,9 @@ pub(crate) fn prop_renames(corpus: &str) -> BTreeMap<String, String> {
 /// Rewrites every `$f$<field>` property identifier and `"$f$<field>"` slot-key string literal in
 /// `text` according to `renames`.
 pub(crate) fn apply_prop_renames(text: &str, renames: &BTreeMap<String, String>) -> String {
-    if renames.is_empty() {
-        return text.to_owned();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut cursor = 0usize;
-    for_each_mangled_field(text, |at, ident| {
-        if let Some(short) = renames.get(ident) {
-            out.push_str(&text[cursor..at]);
-            out.push_str(short);
-            cursor = at + ident.len();
-        }
-    });
-    out.push_str(&text[cursor..]);
-    out
+    apply_renames_with(text, renames, |src, sink| {
+        for_each_mangled_field(src, |at, ident| sink.visit(at, ident));
+    })
 }
 
 /// Visits every `$f$<field>` property read/key and every exact `"$f$<field>"` string literal in

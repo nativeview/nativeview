@@ -88,6 +88,23 @@ pub fn from_bgra8_strided(
     RgbaImage::from_rgba(width, height, out)
 }
 
+fn from_premultiplied_4bpp_strided<const SWAP_RB: bool>(
+    width: u32,
+    height: u32,
+    stride: usize,
+    data: &[u8],
+) -> Result<RgbaImage, GoldenDiffError> {
+    let (view, out_len) = validate_4bpp_capture(width, height, stride, data)?;
+    let mut out = Vec::with_capacity(out_len);
+    for y in 0..height {
+        for &[c0, g, c2, a] in view.row(y).as_chunks::<4>().0 {
+            let (r, b) = if SWAP_RB { (c2, c0) } else { (c0, c2) };
+            out.extend_from_slice(&unpremultiply_pixel(r, g, b, a));
+        }
+    }
+    RgbaImage::from_rgba(width, height, out)
+}
+
 /// Converts a strided premultiplied `BGRA8` host readback (macOS CoreGraphics/Metal
 /// `kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little`, Windows Direct2D/DXGI, GTK4
 /// Cairo `CAIRO_FORMAT_ARGB32`, Qt6 `Format_ARGB32_Premultiplied`, Skia premul `BGRA_8888`) into a
@@ -101,14 +118,7 @@ pub fn from_premultiplied_bgra8_strided(
     stride: usize,
     data: &[u8],
 ) -> Result<RgbaImage, GoldenDiffError> {
-    let (view, out_len) = validate_4bpp_capture(width, height, stride, data)?;
-    let mut out = Vec::with_capacity(out_len);
-    for y in 0..height {
-        for &[b, g, r, a] in view.row(y).as_chunks::<4>().0 {
-            out.extend_from_slice(&unpremultiply_pixel(r, g, b, a));
-        }
-    }
-    RgbaImage::from_rgba(width, height, out)
+    from_premultiplied_4bpp_strided::<true>(width, height, stride, data)
 }
 
 /// Converts a strided premultiplied `RGBA8` host readback (e.g. CoreGraphics
@@ -120,14 +130,7 @@ pub fn from_premultiplied_rgba8_strided(
     stride: usize,
     data: &[u8],
 ) -> Result<RgbaImage, GoldenDiffError> {
-    let (view, out_len) = validate_4bpp_capture(width, height, stride, data)?;
-    let mut out = Vec::with_capacity(out_len);
-    for y in 0..height {
-        for &[r, g, b, a] in view.row(y).as_chunks::<4>().0 {
-            out.extend_from_slice(&unpremultiply_pixel(r, g, b, a));
-        }
-    }
-    RgbaImage::from_rgba(width, height, out)
+    from_premultiplied_4bpp_strided::<false>(width, height, stride, data)
 }
 
 /// Decodes a Chrome DevTools Protocol (`Page.captureScreenshot`) base64 PNG string into a tight

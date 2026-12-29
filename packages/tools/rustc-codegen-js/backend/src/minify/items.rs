@@ -70,20 +70,9 @@ pub(crate) fn item_renames(corpus: &str, items: &[&LinkItem]) -> BTreeMap<String
 /// An empty map leaves the text alone, byte for byte, which is what a program with nothing to
 /// rename gets.
 pub(crate) fn apply_renames(program: &str, renames: &BTreeMap<String, String>) -> String {
-    if renames.is_empty() {
-        return program.to_owned();
-    }
-    let mut out = String::with_capacity(program.len());
-    let mut cursor = 0;
-    for_each_ident(program, |at, ident| {
-        if let Some(short) = renames.get(ident) {
-            out.push_str(&program[cursor..at]);
-            out.push_str(short);
-            cursor = at + ident.len();
-        }
-    });
-    out.push_str(&program[cursor..]);
-    out
+    apply_renames_with(program, renames, |text, sink| {
+        for_each_ident(text, |at, ident| sink.visit(at, ident));
+    })
 }
 
 /// Calls `f` with the byte offset and text of every identifier in *code* position.

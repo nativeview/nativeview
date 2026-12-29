@@ -1,6 +1,12 @@
 //! Converting between pointer forms: casts, references to raw pointers and back, fat pointers.
 
+mod fat;
+mod reproject;
+
+pub(crate) use fat::{build_fat, raw_to_ref, ref_to_raw};
+
 use super::*;
+use reproject::{reproject_to_field, reshape_to_tail};
 
 /// `value as *const to_pointee`, where `value` points at `from_pointee`.
 ///
@@ -170,8 +176,8 @@ pub(super) fn cast_pointer_sized<'tcx>(
     // record carries and unwrapping it to its element would throw that away --
     // `allocate_for_slice` casts the fresh block to `T`, then to `[T]`, then to `*mut RcInner<[T]>`
     // and the `len` on the middle step is the whole of the metadata.
-    if crate::value::unsized_tail(tcx, to).is_some() {
-        return reshape_to_tail(fx, from, to, to_pointee, value);
+    if let Some(tail) = crate::value::unsized_tail(tcx, to) {
+        return reshape_to_tail(fx, from, to, tail, to_pointee, value);
     }
     // The way back, which is how such a block is freed: the fat pointer's `ptr` half is the slot
     // naming the block's start, and that is what `dealloc` reads. The header sits at that slot and
@@ -229,12 +235,15 @@ pub(super) fn cast_pointer_sized<'tcx>(
         let element_size = size_of(tcx, element);
         let keyed = if element == from {
             Some(value.clone())
-        } else if from_size == 1 && !is_indirect(tcx, from) && element_size.is_some() {
+        } else if from_size == 1
+            && !is_indirect(tcx, from)
+            && let Some(elem_sz) = element_size
+        {
             Some(jsast::rt_call(
                 "unscale",
                 vec![
                     value.clone(),
-                    jsast::num(element_size.unwrap_or(1) as f64),
+                    jsast::num(elem_sz as f64),
                     crate::alloc_support::zero_factory(fx.cgu, element),
                 ],
             ))
@@ -261,10 +270,14 @@ pub(super) fn cast_pointer_sized<'tcx>(
     // `alloc_zeroed` holds the number zero in every byte, and that is only the right value if the
     // element's zero is the byte zero: `vec![false; n]` owes `false`. `__rt.retype` fills such a
     // block and is the identity for every other pointer.
-    if from_size == 1 && to_size == 1 && !is_indirect(tcx, from) && !is_indirect(tcx, to)
-        && let Some(zero) = crate::alloc_support::non_byte_zero_factory(fx.cgu, to_pointee) {
-            return jsast::rt_call("retype", vec![value, jsast::num(1), zero]);
-        }
+    if from_size == 1
+        && to_size == 1
+        && !is_indirect(tcx, from)
+        && !is_indirect(tcx, to)
+        && let Some(zero) = crate::alloc_support::non_byte_zero_factory(fx.cgu, to_pointee)
+    {
+        return jsast::rt_call("retype", vec![value, jsast::num(1), zero]);
+    }
     // A wrapper or `#[repr(C)]` prefix-header cast: `*const NonNull<T>` to `*const *const T`,
     // `*const ReprCOpsAndCtx<T>` to `*const T` (field 0 at offset 0), or `*const SubOps` to
     // `*const DirectOpsHeader` (flattened `#[repr(C)]` prefix with identical field names, offsets,
@@ -312,177 +325,6 @@ pub(super) fn cast_pointer_sized<'tcx>(
     unsupported()
 }
 
-/// The row of [`cast_pointer`] that reshapes a heap block into a **header plus an unsized tail**.
-///
-/// `Rc<[T]>` and `Arc<[T]>` are the whole of it: `allocate_for_slice` allocates a byte granular
-/// block, casts it to the element type, rebuilds it as a `*mut [T]` of the tail's length and then
-/// casts *that* to a `*mut RcInner<[T]>`. So the length arrives on the source record and nowhere
-/// else -- a thin source has no metadata at all, and there is nothing to reshape by.
-///
-/// `__rt.retype_rc` does the reshape and returns the `{ ptr, meta }` a pointer to such a struct is;
-/// `runtime/shim.js` documents the block layout and the two arrival states it accepts.
-pub(super) fn reshape_to_tail<'tcx>(
-    fx: &FnCx<'_, 'tcx>,
-    from: Ty<'tcx>,
-    to: Ty<'tcx>,
-    to_pointee: Ty<'tcx>,
-    value: Expr,
-) -> Expr {
-    let tail = crate::value::unsized_tail(fx.tcx, to).expect("the caller matched on the tail");
-    let element_size = match tail.kind() {
-        ty::Slice(element) => size_of(fx.tcx, element),
-        ty::Str => Some(1),
-        _ => {
-            return fx.zombie(format!(
-                "rustc_codegen_js cannot build a pointer to `{to_pointee}`: only a slice or `str` \
-                 tail is supported, and a `{tail}` tail is not"
-            ));
-        }
-    };
-    let Some(element_size) = element_size else {
-        return fx.zombie(format!("the elements of `{tail}` have no size here"));
-    };
-    if !matches!(from.kind(), ty::Slice(_) | ty::Str) {
-        return fx.zombie(format!(
-            "rustc_codegen_js cannot cast a pointer to `{from}` into a pointer to `{to_pointee}`: \
-             the length of the tail is not carried by the source pointer"
-        ));
-    }
-    let (setup, pointer) = reread(fx, value, &[BUF, OFF, LEN]);
-    let reshaped = jsast::rt_call(
-        "retype_rc",
-        vec![
-            pointer.clone(),
-            crate::alloc_support::header_factory(fx.cgu, to),
-            jsast::num(element_size as f64),
-            slot_len(pointer),
-        ],
-    );
-    sequenced(setup, reshaped)
-}
-
-/// The reprojection row of [`cast_pointer`]: a pointer to a wrapper or `#[repr(C)]` struct, cast
-/// to a pointer to its single non-ZST field, its offset-0 prefix field, or a `#[repr(C)]` struct
-/// whose fields form an exact name/offset/type prefix of the source struct.
-///
-/// The chain is walked to see whether `to` is reached before anything is emitted, so a cast whose
-/// target the chain never reaches falls through to the size rows rather than ending up pointing at
-/// a field of the wrong type. Each step is `{ buf: p.buf[p.off], off: "<field>" }`.
-pub(super) fn reproject_to_field<'tcx>(
-    fx: &FnCx<'_, 'tcx>,
-    from: Ty<'tcx>,
-    to: Ty<'tcx>,
-    value: &Expr,
-    depth: u32,
-) -> Option<Expr> {
-    let tcx = fx.tcx;
-    let mut chain = Vec::new();
-    let mut current = from;
-    for _ in depth..CAST_DEPTH {
-        if is_repr_c_prefix_struct(tcx, current, to) {
-            return Some(apply_reproject_chain(value.clone(), chain));
-        }
-        let (field_ty, key) = crate::intrinsics::sole_field(fx, current)
-            .or_else(|| first_repr_c_field(fx, current))?;
-        chain.push(key);
-        current = peel_pattern(peel_transparent(tcx, field_ty));
-        if current == to {
-            return Some(apply_reproject_chain(value.clone(), chain));
-        }
-    }
-    None
-}
-
-fn apply_reproject_chain(mut pointer: Expr, chain: Vec<crate::value::FieldKey>) -> Expr {
-    for key in chain {
-        pointer = match key {
-            crate::value::FieldKey::Name(name) => slot(slot_element(pointer), jsast::string(name)),
-            crate::value::FieldKey::Index(index) => {
-                slot(slot_element(pointer), jsast::num(index as f64))
-            }
-            crate::value::FieldKey::Transparent => pointer,
-        };
-    }
-    pointer
-}
-
-/// First non-ZST field at byte offset 0 of a `#[repr(C)]` struct (for C-style prefix-field casts
-/// such as `*mut ReprCOpsAndCtx<T> -> *mut T` or `*const RustServiceOps -> *const DirectOpsHeader`).
-fn first_repr_c_field<'tcx>(
-    fx: &FnCx<'_, 'tcx>,
-    ty: Ty<'tcx>,
-) -> Option<(Ty<'tcx>, crate::value::FieldKey)> {
-    let tcx = fx.tcx;
-    let ty::Adt(def, args) = ty.kind() else { return None };
-    if !def.is_struct() || !def.repr().c() {
-        return None;
-    }
-    let layout = tcx.layout_of(typing_env().as_query_input(ty)).ok()?;
-    let variant = def.non_enum_variant();
-    for (idx, field) in variant.fields.iter_enumerated() {
-        let field_ty = tcx.normalize_erasing_regions(typing_env(), field.ty(tcx, args));
-        if is_zst(tcx, field_ty) {
-            continue;
-        }
-        if layout.fields.offset(idx.as_usize()) == rustc_abi::Size::ZERO {
-            return Some((
-                field_ty,
-                crate::value::FieldKey::Name(crate::naming::Namer::field_name(variant, idx)),
-            ));
-        }
-        return None;
-    }
-    None
-}
-
-/// Whether `from` and `to` are `#[repr(C)]` structs where every non-ZST field of `to` appears at
-/// the same field index, JS property name, byte offset, and peeled representation type in `from`
-/// (e.g. `*const NvMod<Name>HostOps -> *const DirectOpsHeader`).
-fn is_repr_c_prefix_struct<'tcx>(tcx: TyCtxt<'tcx>, from: Ty<'tcx>, to: Ty<'tcx>) -> bool {
-    let (ty::Adt(from_def, from_args), ty::Adt(to_def, to_args)) = (from.kind(), to.kind()) else {
-        return false;
-    };
-    if !from_def.is_struct() || !to_def.is_struct() || !from_def.repr().c() || !to_def.repr().c() {
-        return false;
-    }
-    let (Ok(from_layout), Ok(to_layout)) = (
-        tcx.layout_of(typing_env().as_query_input(from)),
-        tcx.layout_of(typing_env().as_query_input(to)),
-    ) else {
-        return false;
-    };
-    if !from_layout.is_sized() || !to_layout.is_sized() || from_layout.size < to_layout.size {
-        return false;
-    }
-    let from_variant = from_def.non_enum_variant();
-    let to_variant = to_def.non_enum_variant();
-    if from_variant.fields.len() < to_variant.fields.len() {
-        return false;
-    }
-    for (idx, to_field) in to_variant.fields.iter_enumerated() {
-        let to_ty = tcx.normalize_erasing_regions(typing_env(), to_field.ty(tcx, to_args));
-        if is_zst(tcx, to_ty) {
-            continue;
-        }
-        let Some(from_field) = from_variant.fields.get(idx) else { return false };
-        if crate::naming::Namer::field_name(from_variant, idx)
-            != crate::naming::Namer::field_name(to_variant, idx)
-        {
-            return false;
-        }
-        if from_layout.fields.offset(idx.as_usize()) != to_layout.fields.offset(idx.as_usize()) {
-            return false;
-        }
-        let from_ty = tcx.normalize_erasing_regions(typing_env(), from_field.ty(tcx, from_args));
-        if peel_pattern(peel_transparent(tcx, from_ty))
-            != peel_pattern(peel_transparent(tcx, to_ty))
-        {
-            return false;
-        }
-    }
-    true
-}
-
 /// `value`, preceded by the assignment [`reread`] asked for, if it asked for one.
 pub(super) fn sequenced(setup: Option<Expr>, value: Expr) -> Expr {
     match setup {
@@ -490,149 +332,3 @@ pub(super) fn sequenced(setup: Option<Expr>, value: Expr) -> Expr {
         None => value,
     }
 }
-
-/// `&value as *const T`: the raw pointer a reference to `pointee` becomes.
-///
-/// A reference that is already a slot is one. A reference to an aggregate is a bare object, whose
-/// raw pointer is `__rt.box(x)`: that helper keeps one slot per object in a `WeakMap`, so two raw
-/// pointers taken from one object are the same record and `ptr::eq` on them is true, and its
-/// `buf[0]` *is* the object, so a write through the pointer reaches every alias.
-///
-/// A reference to something that has no slot form at all — a `&str`, an unsized pointee, a zero
-/// sized one — is handed back unchanged.
-///
-/// The box is the *last* resort. When the reference is a read out of a container —
-/// `points[i]`, `pair.first` — the slot naming that place is `{ buf: points, off: i }`, and
-/// building it instead keeps the pointer inside the buffer its element lives in. That is what
-/// makes `ptr::copy` of a run of aggregates work at all: a boxed element is a buffer of one, and
-/// offsetting away from it names nothing. Two raw pointers taken this way from one element are
-/// still equal, because `__rt.ptr_eq` compares the buffer and the key rather than the record.
-pub(crate) fn ref_to_raw<'tcx>(fx: &FnCx<'_, 'tcx>, pointee: Ty<'tcx>, reference: Expr) -> Expr {
-    if !is_slot_pointee(fx.tcx, pointee) {
-        return reference;
-    }
-    if !is_indirect(fx.tcx, pointee) {
-        return reference;
-    }
-    match reference {
-        Expr::Index(base, key) => slot(*base, *key),
-        Expr::Member(base, name) => slot(*base, jsast::string(name)),
-        reference => jsast::rt_call("box", vec![reference]),
-    }
-}
-
-/// `&*raw`: the reference a raw pointer to `pointee` becomes.
-///
-/// The inverse of [`ref_to_raw`]. A reference to an aggregate is the object the slot names,
-/// [`slot_element`]; a reference to anything else is the slot itself.
-pub(crate) fn raw_to_ref<'tcx>(fx: &FnCx<'_, 'tcx>, pointee: Ty<'tcx>, raw: Expr) -> Expr {
-    if !is_slot_pointee(fx.tcx, pointee) {
-        return raw;
-    }
-    if is_indirect(fx.tcx, pointee) { slot_element(raw) } else { raw }
-}
-
-/// A fat pointer built from its two halves: `aggregate_raw_ptr(data, meta)`, and the tail of an
-/// unsizing coercion.
-///
-/// `pointee` is the unsized pointee: `[T]` or `dyn Trait`.
-///
-/// A slice pointer keeps the buffer and offset of the data pointer and takes the length from the
-/// metadata, `{ buf: d.buf, off: d.off, len: m }`, which is what makes `from_raw_parts` on a slot
-/// work.
-///
-/// A **chunk granularity** rebuild — the element type of the result is itself an array, which is
-/// what `as_chunks` asks for — is a question the type cannot answer, so it is asked at run time by
-/// `__rt.chunk_slice`. A pointer into a buffer whose elements really are those arrays rebuilds
-/// into a slice over them; a pointer into a flat buffer (the window slot an `as *const [E; N]`
-/// cast produced, or a buffer of bare elements) has no such elements in it and throws. That is the
-/// same shape as [`__rt.unwindow`](cast_pointer), and it is deliberately *not* a zombie: the
-/// unreachable-at-run-time half of `str::count::do_count_chars` is on the static call graph of
-/// every `Display for str`, so a zombie there would reject `write!` itself. The cast that feeds it
-/// (`*const u8` to `*const usize`) throws first, so nothing silently reads bytes as words.
-///
-/// A `str` is a JavaScript string rather than a buffer, so rebuilding one from a byte pointer is
-/// `__rt.bytes_str` over the data slot and the length — a decode rather than a re-wrapping, which
-/// is the price of the hybrid.
-///
-/// A **sized** pointee is not a rebuild at all: its metadata is `()`, and the result is the data
-/// pointer, keyed back out of whatever erased form it arrived in.
-pub(crate) fn build_fat<'tcx>(
-    fx: &FnCx<'_, 'tcx>,
-    pointee: Ty<'tcx>,
-    data: Expr,
-    meta: Expr,
-) -> Expr {
-    match pointee.kind() {
-        ty::Dynamic(..) => fat_dyn(data, meta),
-        ty::Slice(element) if matches!(element.kind(), ty::Array(..)) => {
-            let width = match element.kind() {
-                ty::Array(_, count) => count.try_to_target_usize(fx.tcx).unwrap_or(0),
-                _ => 0,
-            };
-            jsast::rt_call("chunk_slice", vec![data, meta, jsast::num(width as f64)])
-        }
-        ty::Slice(element) if size_of(fx.tcx, element) == Some(1) => {
-            jsast::rt_call("slice", vec![data, meta])
-        }
-        ty::Slice(_) => fat_slice(slot_buf(data.clone()), slot_off(data), meta),
-        // `str::from_raw_parts(p, n)`: the `n` bytes at `p`, decoded back into the JavaScript
-        // string a `&str` is.
-        ty::Str => {
-            let (setup, data) = reread(fx, data, &[BUF, OFF]);
-            let decoded =
-                jsast::rt_call("bytes_str", vec![slot_buf(data.clone()), slot_off(data), meta]);
-            sequenced(setup, decoded)
-        }
-        // A **sized** pointee has `()` for its metadata, so nothing is being rebuilt: a thin
-        // pointer is its data pointer, and the metadata operand is `undefined`.
-        //
-        // The work is in the erasure the data pointer arrived through. `from_raw_parts` takes a
-        // `*const impl Thin`, and `with_metadata_of` -- which is how `byte_offset`, `byte_add` and
-        // `byte_sub` are all written -- passes `self as *const ()`. For a `*const i32` that value
-        // is the scaled byte slot `cast::<u8>()` produced, and keying it back into `i32`s is the
-        // whole of the round trip; for a `*const u8` it is already the slot. Nothing in the type
-        // says which, so `__rt.thin` asks the record, the same way `__rt.unwindow` does.
-        _ if pointee.is_sized(fx.tcx, typing_env()) => {
-            let size = size_of(fx.tcx, pointee).unwrap_or(0);
-            let peeled = peel_pattern(peel_transparent(fx.tcx, pointee));
-            let mut args = vec![data, jsast::num(size as f64)];
-            if matches!(peeled.kind(), ty::Adt(def, _) if def.is_struct()) {
-                args.push(jsast::num(1.0));
-            }
-            jsast::rt_call("thin", args)
-        }
-        // A struct with an unsized tail, rebuilt from the fresh `*mut u8` its block was allocated
-        // as. `with_metadata_of` is the spelling -- `allocate_for_ptr_in` hands the raw block and
-        // the metadata of the value being copied into it -- and the reshape is the same one the
-        // pointer cast performs, from the other arrival state (`runtime/shim.js`).
-        _ => {
-            let element = crate::value::unsized_tail(fx.tcx, pointee).and_then(|tail| match tail
-                .kind()
-            {
-                ty::Slice(element) => size_of(fx.tcx, element),
-                ty::Str => Some(1),
-                _ => None,
-            });
-            match element {
-                Some(element_size) => jsast::rt_call(
-                    "retype_rc",
-                    vec![
-                        data,
-                        crate::alloc_support::header_factory(fx.cgu, pointee),
-                        jsast::num(element_size as f64),
-                        meta,
-                    ],
-                ),
-                None => fx.zombie(format!(
-                    "a pointer to `{pointee}` cannot be rebuilt from a thin data pointer by \
-                     rustc_codegen_js"
-                )),
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// The `str` hybrid
-// ---------------------------------------------------------------------------------------------

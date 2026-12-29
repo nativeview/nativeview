@@ -65,12 +65,10 @@ mod integer;
 mod layout;
 mod memory;
 mod transmute;
-mod transmute_fat;
 
 pub(crate) use control::*;
 use memory::*;
 pub(crate) use transmute::*;
-pub(crate) use transmute_fat::is_same_size_transmute_copy;
 
 /// The hidden parameter a `#[track_caller]` function takes its caller's location in.
 ///

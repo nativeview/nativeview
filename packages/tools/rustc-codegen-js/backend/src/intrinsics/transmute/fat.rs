@@ -3,11 +3,12 @@
 
 use rustc_hir::def_id::DefId;
 
-use super::*;
+use super::super::*;
+use super::{BYTES_PARAM, pointer_bits};
 
 /// If `def_id` is `core::mem::transmute_copy::<Src, Dst>` with sized `Src` and
 /// `size_of::<Src>() == size_of::<Dst>()`, returns `Some((src_ty, dst_ty))` so callers can lower
-/// it directly through [`codegen_transmute`] without emitting a `PtrCast` `ByteSeed`.
+/// it directly through [`super::codegen_transmute`] without emitting a `PtrCast` `ByteSeed`.
 pub(crate) fn is_same_size_transmute_copy<'tcx>(
     tcx: TyCtxt<'tcx>,
     def_id: DefId,
@@ -38,14 +39,11 @@ pub(super) fn transmute_pair_to_dyn<'tcx>(
     value: Expr,
 ) -> Option<Expr> {
     let pair = two_word_int_aggregate(tcx, from_ty)?;
-    let p = jsast::id(super::transmute::BYTES_PARAM);
+    let p = jsast::id(BYTES_PARAM);
     let data = jsast::rt_call("from_handle", vec![pair.read(p.clone(), 0)]);
     let meta = jsast::rt_call("from_handle", vec![pair.read(p, 1)]);
     Some(jsast::call(
-        jsast::arrow(
-            vec![super::transmute::BYTES_PARAM.to_string()],
-            crate::ptr::fat_dyn(data, meta),
-        ),
+        jsast::arrow(vec![BYTES_PARAM.to_string()], crate::ptr::fat_dyn(data, meta)),
         vec![value],
     ))
 }
@@ -59,7 +57,7 @@ pub(super) fn transmute_dyn_to_pair<'tcx>(
     value: Expr,
 ) -> Option<Expr> {
     let pair = two_word_int_aggregate(tcx, to_ty)?;
-    let p = jsast::id(super::transmute::BYTES_PARAM);
+    let p = jsast::id(BYTES_PARAM);
     let w0 = mask(
         pair.ints[0].repr,
         pair.ints[0].signed,
@@ -72,10 +70,7 @@ pub(super) fn transmute_dyn_to_pair<'tcx>(
         pair.ints[1].bits,
         jsast::rt_call("handle_of", vec![jsast::member(p, crate::ptr::META)]),
     );
-    Some(jsast::call(
-        jsast::arrow(vec![super::transmute::BYTES_PARAM.to_string()], pair.build(w0, w1)),
-        vec![value],
-    ))
+    Some(jsast::call(jsast::arrow(vec![BYTES_PARAM.to_string()], pair.build(w0, w1)), vec![value]))
 }
 
 struct TwoWordPair {
@@ -100,7 +95,7 @@ impl TwoWordPair {
 }
 
 fn two_word_int_aggregate<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<TwoWordPair> {
-    let ptr_bits = super::transmute::pointer_bits(tcx);
+    let ptr_bits = pointer_bits(tcx);
     let word_int = |t: Ty<'tcx>| -> Option<Int> {
         let t = value::peel_pattern(value::peel_transparent(tcx, t));
         let (signed, bits) = int_info(tcx, t)?;

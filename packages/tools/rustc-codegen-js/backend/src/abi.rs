@@ -87,83 +87,54 @@ impl<'tcx> FnCx<'_, 'tcx> {
         let mut tracks_caller = false;
 
         let callee = match func_ty.kind() {
-            // A `nativeview-js-host` collection marker is recognized here for the same reason: it is an
-            // ordinary generic Rust function, which a foreign declaration cannot be. See
-            // `crate::interop::map`.
-            ty::FnDef(def_id, _) if crate::interop::map::map_section(tcx, def_id).is_some() => {
-                let marker = crate::interop::map::map_section(tcx, def_id).expect("just matched");
-                return self.codegen_map_marker(&marker, args, destination);
-            }
-            // A JS-native `Vec`/`RawVec` marker in the patched `alloc` sysroot. See
-            // `crate::interop::vec`.
-            ty::FnDef(def_id, generic_args)
-                if crate::interop::vec::vec_section(tcx, def_id).is_some() =>
-            {
-                let marker = crate::interop::vec::vec_section(tcx, def_id).expect("just matched");
-                return self.codegen_vec_marker(&marker, generic_args, args, destination);
-            }
-            ty::FnDef(def_id, _)
-                if crate::interop::str::str_section(tcx, def_id).is_some() =>
-            {
-                let marker = crate::interop::str::str_section(tcx, def_id).expect("just matched");
-                return self.codegen_str_marker(&marker, args, destination);
-            }
-            ty::FnDef(def_id, generic_args)
-                if crate::interop::alloc_markers::box_section(tcx, def_id).is_some() =>
-            {
-                let marker =
-                    crate::interop::alloc_markers::box_section(tcx, def_id).expect("just matched");
-                return self.codegen_box_marker(&marker, generic_args, args, destination);
-            }
-            ty::FnDef(def_id, generic_args)
-                if crate::interop::alloc_markers::rc_section(tcx, def_id).is_some() =>
-            {
-                let marker =
-                    crate::interop::alloc_markers::rc_section(tcx, def_id).expect("just matched");
-                return self.codegen_rc_marker(&marker, generic_args, args, destination);
-            }
-            ty::FnDef(def_id, _)
-                if crate::interop::hmap::hmap_section(tcx, def_id).is_some() =>
-            {
-                let marker = crate::interop::hmap::hmap_section(tcx, def_id).expect("just matched");
-                return self.codegen_hmap_marker(&marker, args, destination);
-            }
-            ty::FnDef(def_id, generic_args)
-                if !args.is_empty()
-                    && generic_args
-                        .no_bound_vars()
-                        .and_then(|ga| {
-                            crate::intrinsics::is_same_size_transmute_copy(tcx, def_id, ga)
-                        })
-                        .is_some() =>
-            {
-                let (src_ty, dst_ty) = generic_args
-                    .no_bound_vars()
-                    .and_then(|ga| crate::intrinsics::is_same_size_transmute_copy(tcx, def_id, ga))
-                    .expect("just matched");
-                let src_ref = self.codegen_operand(&args[0].node);
-                let val = if crate::value::is_zst(tcx, src_ty) {
-                    jsast::undefined()
-                } else if crate::value::is_indirect(tcx, src_ty) {
-                    src_ref
-                } else if matches!(src_ref, Expr::Ident(_)) {
-                    crate::ptr::slot_element(src_ref)
-                } else {
-                    let s = jsast::id(self.temp_name());
-                    jsast::seq(vec![
-                        jsast::assign(s.clone(), src_ref),
-                        crate::ptr::slot_element(s),
-                    ])
-                };
-                let transmuted = crate::intrinsics::codegen_transmute(self, src_ty, dst_ty, val);
-                let out = if crate::value::needs_clone(tcx, dst_ty) {
-                    crate::value::clone_expr(self.cgu, dst_ty, transmuted)
-                } else {
-                    transmuted
-                };
-                return self.write_place(destination, out);
-            }
+            // Interop markers and same-size `transmute_copy` short-circuit before normal call
+            // lowering (`crate::interop::{map, vec, str, alloc_markers, hmap}`).
             ty::FnDef(def_id, generic_args) => {
+                if let Some(marker) = crate::interop::map::map_section(tcx, def_id) {
+                    return self.codegen_map_marker(&marker, args, destination);
+                }
+                if let Some(marker) = crate::interop::vec::vec_section(tcx, def_id) {
+                    return self.codegen_vec_marker(&marker, generic_args, args, destination);
+                }
+                if let Some(marker) = crate::interop::str::str_section(tcx, def_id) {
+                    return self.codegen_str_marker(&marker, args, destination);
+                }
+                if let Some(marker) = crate::interop::alloc_markers::box_section(tcx, def_id) {
+                    return self.codegen_box_marker(&marker, generic_args, args, destination);
+                }
+                if let Some(marker) = crate::interop::alloc_markers::rc_section(tcx, def_id) {
+                    return self.codegen_rc_marker(&marker, generic_args, args, destination);
+                }
+                if let Some(marker) = crate::interop::hmap::hmap_section(tcx, def_id) {
+                    return self.codegen_hmap_marker(&marker, args, destination);
+                }
+                if let Some(first_arg) = args.first()
+                    && let Some((src_ty, dst_ty)) = generic_args
+                        .no_bound_vars()
+                        .and_then(|ga| crate::intrinsics::is_same_size_transmute_copy(tcx, def_id, ga))
+                {
+                    let src_ref = self.codegen_operand(&first_arg.node);
+                    let val = if crate::value::is_zst(tcx, src_ty) {
+                        jsast::undefined()
+                    } else if crate::value::is_indirect(tcx, src_ty) {
+                        src_ref
+                    } else if matches!(src_ref, Expr::Ident(_)) {
+                        crate::ptr::slot_element(src_ref)
+                    } else {
+                        let s = jsast::id(self.temp_name());
+                        jsast::seq(vec![
+                            jsast::assign(s.clone(), src_ref),
+                            crate::ptr::slot_element(s),
+                        ])
+                    };
+                    let transmuted = crate::intrinsics::codegen_transmute(self, src_ty, dst_ty, val);
+                    let out = if crate::value::needs_clone(tcx, dst_ty) {
+                        crate::value::clone_expr(self.cgu, dst_ty, transmuted)
+                    } else {
+                        transmuted
+                    };
+                    return self.write_place(destination, out);
+                }
                 if tcx.is_foreign_item(def_id) {
                     if fn_sig.abi() == ExternAbi::Rust {
                         let symbol = tcx.symbol_name(Instance::mono(tcx, def_id)).name;

@@ -99,3 +99,12 @@ fn a_copy_stays_ahead_of_a_call() {
     ];
     assert_eq!(run_block(&["c"], stmts), "c = __rt.shallow_copy(q);\nf(q);\ny = c;\n");
 }
+
+#[test]
+fn nullish_coalescing_does_not_substitute_into_rhs() {
+    let stmts = vec![
+        set("t", jsast::call(jsast::id("side"), vec![])),
+        set("y", jsast::binary(jsast::BinOp::Nullish, jsast::id("a"), jsast::id("t"))),
+    ];
+    assert_eq!(run_block(&["t"], stmts), "t = side();\ny = a ?? t;\n");
+}

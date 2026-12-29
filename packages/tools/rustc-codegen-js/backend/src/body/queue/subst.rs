@@ -111,8 +111,8 @@ impl Subst<'_> {
                 self.saw(purity);
             }
             Expr::Unary(_, operand) => self.expr(operand),
-            // `&&` and `||` only evaluate their right operand sometimes.
-            Expr::Binary(BinOp::And | BinOp::Or, lhs, rhs) => {
+            // `&&`, `||`, and `??` only evaluate their right operand conditionally.
+            Expr::Binary(BinOp::And | BinOp::Or | BinOp::Nullish, lhs, rhs) => {
                 self.expr(lhs);
                 self.opaque(rhs);
             }

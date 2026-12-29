@@ -387,34 +387,29 @@ fn format_split_manifest_json(
     shared: Option<&str>,
     chunks: &BTreeMap<String, String>,
 ) -> String {
-    fn esc(s: &str) -> String {
-        let mut out = String::with_capacity(s.len() + 2);
-        out.push('"');
-        for ch in s.chars() {
-            match ch {
-                '\\' => out.push_str("\\\\"),
-                '"' => out.push_str("\\\""),
-                '\n' => out.push_str("\\n"),
-                '\r' => out.push_str("\\r"),
-                '\t' => out.push_str("\\t"),
-                c => out.push(c),
-            }
-        }
-        out.push('"');
-        out
-    }
-    let mut out = String::from("{\n");
-    out.push_str(&format!("  \"primary\": {},\n", esc(primary)));
-    out.push_str(&format!("  \"shim\": {},\n", esc(shim)));
+    use crate::sourcemap::write_json_string;
+    let mut out = String::from("{\n  \"primary\": ");
+    write_json_string(&mut out, primary);
+    out.push_str(",\n  \"shim\": ");
+    write_json_string(&mut out, shim);
+    out.push_str(",\n");
     if let Some(sh) = shared {
-        out.push_str(&format!("  \"shared\": {},\n", esc(sh)));
+        out.push_str("  \"shared\": ");
+        write_json_string(&mut out, sh);
+        out.push_str(",\n");
     }
     out.push_str("  \"chunks\": {");
     if !chunks.is_empty() {
         out.push('\n');
         for (idx, (id, file)) in chunks.iter().enumerate() {
-            let comma = if idx + 1 < chunks.len() { "," } else { "" };
-            out.push_str(&format!("    {}: {}{comma}\n", esc(id), esc(file)));
+            out.push_str("    ");
+            write_json_string(&mut out, id);
+            out.push_str(": ");
+            write_json_string(&mut out, file);
+            if idx + 1 < chunks.len() {
+                out.push(',');
+            }
+            out.push('\n');
         }
         out.push_str("  ");
     }
@@ -523,6 +518,14 @@ mod tests {
 
         let no_shared = format_split_manifest_json("app.js", "./shim.js", None, &chunks);
         assert!(!no_shared.contains("\"shared\""));
+
+        // Escapes quotes, backslashes, whitespace escapes, and control characters per JSON RFC 8259.
+        let mut special = BTreeMap::new();
+        special.insert("k\"\\".to_owned(), "a\nb\rc\td\u{08}e\u{0c}f\u{01}.js".to_owned());
+        let escaped = format_split_manifest_json("p\"1.js", "./s\\h.js", None, &special);
+        assert!(escaped.contains("\"primary\": \"p\\\"1.js\""));
+        assert!(escaped.contains("\"shim\": \"./s\\\\h.js\""));
+        assert!(escaped.contains("\"k\\\"\\\\\": \"a\\nb\\rc\\td\\be\\ff\\u0001.js\""));
     }
 
     #[test]

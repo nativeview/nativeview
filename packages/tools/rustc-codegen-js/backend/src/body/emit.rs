@@ -63,6 +63,8 @@ pub(crate) type SwitchArms<C> = Vec<(Vec<u128>, Flow<Vec<Stmt>, C>)>;
 
 /// Hooks for emitting a structured [`Flow<Vec<Stmt>, C>`] tree into JavaScript statements.
 pub(crate) trait FlowEmitOps<C>: Sized {
+    type ScrutTy: Copy;
+
     fn emit_seq(&mut self, regions: Vec<Flow<Vec<Stmt>, C>>) -> Vec<Stmt> {
         let mut out = Vec::new();
         for r in regions {
@@ -88,27 +90,113 @@ pub(crate) trait FlowEmitOps<C>: Sized {
         }
     }
     fn emit_let_tmp(&mut self, tmp: TmpId, value: C) -> Vec<Stmt>;
+    fn try_eval_const_test(&self, scrut: &C, test: Test) -> Option<bool>;
+    fn resolve_scrut(&mut self, scrut: Scrut<C>) -> (Expr, Self::ScrutTy);
+    fn scrut_ty(&self, scrut: &Scrut<C>) -> Self::ScrutTy;
+    fn emit_test(&self, value: Expr, scrut: Self::ScrutTy, test: Test, negated: bool) -> Expr;
+    fn case_literal(&self, scrut: Self::ScrutTy, encoded: u128) -> Expr;
     fn emit_if(
         &mut self,
         scrut: Scrut<C>,
         test: Test,
         then_: Flow<Vec<Stmt>, C>,
         else_: Flow<Vec<Stmt>, C>,
-    ) -> Vec<Stmt>;
+    ) -> Vec<Stmt> {
+        if let Scrut::Payload(ref s) = scrut
+            && let Some(const_cond) = self.try_eval_const_test(s, test)
+        {
+            return if const_cond {
+                emit_flow_region(self, then_)
+            } else {
+                emit_flow_region(self, else_)
+            };
+        }
+        let then_ = emit_flow_region(self, then_);
+        let else_ = emit_flow_region(self, else_);
+        let inline = matches!(scrut, Scrut::Payload(_));
+        let (value, scrut_ty) = self.resolve_scrut(scrut);
+        match (then_.is_empty(), else_.is_empty()) {
+            (false, true) => vec![jsast::if_(self.emit_test(value, scrut_ty, test, false), then_)],
+            // An empty consequent reads better as the negated test than as `if (c) {}`, and every
+            // test has an exact negation: the scrutinee of a `SwitchInt` is an integer, a `char`
+            // or a boolean, never a float, so nothing here can be NaN.
+            (true, false) => vec![jsast::if_(self.emit_test(value, scrut_ty, test, true), else_)],
+            (false, false) => {
+                vec![jsast::if_else(self.emit_test(value, scrut_ty, test, false), then_, else_)]
+            }
+            // Nothing left to choose between. An inline scrutinee still has to be evaluated for
+            // whatever effects it has; one already bound to a temporary has been.
+            (true, true) if inline => vec![jsast::expr_stmt(value)],
+            (true, true) => Vec::new(),
+        }
+    }
     fn emit_switch(
         &mut self,
         scrut: Scrut<C>,
         arms: SwitchArms<C>,
         default: Flow<Vec<Stmt>, C>,
         label: Option<Label>,
-    ) -> Vec<Stmt>;
+    ) -> Vec<Stmt> {
+        let scrut_ty = self.scrut_ty(&scrut);
+        // The arms run in order and fall through into each other exactly as in JavaScript: an arm
+        // that can reach its end already carries the `break` that stops it.
+        let mut cases: Vec<_> = arms
+            .into_iter()
+            .map(|(values, body)| {
+                let body = emit_flow_region(self, body);
+                let tests = values.into_iter().map(|v| self.case_literal(scrut_ty, v)).collect();
+                jsast::case(tests, body)
+            })
+            .collect();
+        cases.push(jsast::default_case(emit_flow_region(self, default)));
+        let (value, _) = self.resolve_scrut(scrut);
+        let switch = jsast::switch(value, cases);
+        match label {
+            Some(label) => vec![jsast::labeled(label_name(label), switch)],
+            None => vec![switch],
+        }
+    }
     fn emit_dispatch(
         &mut self,
         sel: TmpId,
         label: Option<Label>,
         cases: Vec<(u32, Flow<Vec<Stmt>, C>)>,
         trailing_break: bool,
-    ) -> Stmt;
+    ) -> Stmt {
+        self.record_sel_tmp(sel);
+        let selector = jsast::id(tmp_name(sel));
+        let mut cases: Vec<_> = cases
+            .into_iter()
+            .map(|(value, body)| {
+                let body = emit_flow_region(self, body);
+                jsast::case(vec![jsast::num(value)], body)
+            })
+            .collect();
+        // When `trailing_break` is set, the last case may fall through to exit the dispatch loop
+        // via the break after the `switch`; stop it from falling into the `default` guard below.
+        if trailing_break && let Some(last) = cases.last_mut() {
+            last.body.push(Stmt::Break(None));
+        }
+        // Every jump the backend emits assigns a selector value that names a case, so reaching
+        // this is a backend bug, and it says so rather than returning `undefined`.
+        cases.push(jsast::default_case(vec![if crate::opts::get().minify {
+            jsast::trap("rustc_codegen_js: bad block")
+        } else {
+            jsast::throw(jsast::new(
+                jsast::id("Error"),
+                vec![jsast::binary(
+                    BinOp::Add,
+                    jsast::string("rustc_codegen_js: bad block "),
+                    selector.clone(),
+                )],
+            ))
+        }]));
+        let mut body = vec![jsast::switch(selector, cases)];
+        if trailing_break {
+            body.push(Stmt::Break(None));
+        }
+        Stmt::LoopForever(label.map(label_name), body)
+    }
     fn record_sel_tmp(&mut self, tmp: TmpId);
     fn emit_return(&mut self) -> Vec<Stmt>;
 }
@@ -162,36 +250,29 @@ struct Emitter<'a, 'b, 'tcx> {
 }
 
 impl<'tcx> FlowEmitOps<Scrutinee<'tcx>> for Emitter<'_, '_, 'tcx> {
+    type ScrutTy = ScrutTy<'tcx>;
+
     fn emit_let_tmp(&mut self, tmp: TmpId, value: Scrutinee<'tcx>) -> Vec<Stmt> {
         self.tmps.insert(tmp.0, Some(value.ty));
         vec![jsast::assign_stmt(jsast::id(tmp_name(tmp)), value.value)]
     }
-    fn emit_if(
-        &mut self,
-        scrut: Scrut<Scrutinee<'tcx>>,
-        test: Test,
-        then_: JsFlow<'tcx>,
-        else_: JsFlow<'tcx>,
-    ) -> Vec<Stmt> {
-        self.if_(scrut, test, then_, else_)
+    fn try_eval_const_test(&self, scrut: &Scrutinee<'tcx>, test: Test) -> Option<bool> {
+        eval_const_test(self.fx.tcx, &scrut.value, scrut.ty, test)
     }
-    fn emit_switch(
-        &mut self,
-        scrut: Scrut<Scrutinee<'tcx>>,
-        arms: Vec<(Vec<u128>, JsFlow<'tcx>)>,
-        default: JsFlow<'tcx>,
-        label: Option<Label>,
-    ) -> Vec<Stmt> {
-        self.switch(scrut, arms, default, label)
+    fn resolve_scrut(&mut self, scrut: Scrut<Scrutinee<'tcx>>) -> (Expr, ScrutTy<'tcx>) {
+        self.scrutinee(scrut)
     }
-    fn emit_dispatch(
-        &mut self,
-        sel: TmpId,
-        label: Option<Label>,
-        cases: Vec<(u32, JsFlow<'tcx>)>,
-        trailing_break: bool,
-    ) -> Stmt {
-        self.dispatch(sel, label, cases, trailing_break)
+    fn scrut_ty(&self, scrut: &Scrut<Scrutinee<'tcx>>) -> ScrutTy<'tcx> {
+        match scrut {
+            Scrut::Payload(scrutinee) => scrutinee.ty,
+            Scrut::Tmp(tmp) => self.tmp_ty(*tmp),
+        }
+    }
+    fn emit_test(&self, value: Expr, scrut: ScrutTy<'tcx>, test: Test, negated: bool) -> Expr {
+        self.test(value, scrut, test, negated)
+    }
+    fn case_literal(&self, scrut: ScrutTy<'tcx>, encoded: u128) -> Expr {
+        Emitter::case_literal(self, scrut, encoded)
     }
     fn record_sel_tmp(&mut self, tmp: TmpId) {
         self.tmps.entry(tmp.0).or_insert(None);
@@ -206,113 +287,6 @@ impl<'tcx> FlowEmitOps<Scrutinee<'tcx>> for Emitter<'_, '_, 'tcx> {
 impl<'tcx> Emitter<'_, '_, 'tcx> {
     fn region(&mut self, region: JsFlow<'tcx>) -> Vec<Stmt> {
         emit_flow_region(self, region)
-    }
-
-    fn if_(
-        &mut self,
-        scrut: Scrut<Scrutinee<'tcx>>,
-        test: Test,
-        then_: JsFlow<'tcx>,
-        else_: JsFlow<'tcx>,
-    ) -> Vec<Stmt> {
-        if let Scrut::Payload(ref s) = scrut
-            && let Some(const_cond) = eval_const_test(self.fx.tcx, &s.value, s.ty, test)
-        {
-            return if const_cond { self.region(then_) } else { self.region(else_) };
-        }
-        let then_ = self.region(then_);
-        let else_ = self.region(else_);
-        let inline = matches!(scrut, Scrut::Payload(_));
-        let (value, scrut_ty) = self.scrutinee(scrut);
-        match (then_.is_empty(), else_.is_empty()) {
-            (false, true) => vec![jsast::if_(self.test(value, scrut_ty, test, false), then_)],
-            // An empty consequent reads better as the negated test than as `if (c) {}`, and every
-            // test has an exact negation: the scrutinee of a `SwitchInt` is an integer, a `char`
-            // or a boolean, never a float, so nothing here can be NaN.
-            (true, false) => vec![jsast::if_(self.test(value, scrut_ty, test, true), else_)],
-            (false, false) => {
-                vec![jsast::if_else(self.test(value, scrut_ty, test, false), then_, else_)]
-            }
-            // Nothing left to choose between. An inline scrutinee still has to be evaluated for
-            // whatever effects it has; one already bound to a temporary has been.
-            (true, true) if inline => vec![jsast::expr_stmt(value)],
-            (true, true) => Vec::new(),
-        }
-    }
-
-    fn switch(
-        &mut self,
-        scrut: Scrut<Scrutinee<'tcx>>,
-        arms: Vec<(Vec<u128>, JsFlow<'tcx>)>,
-        default: JsFlow<'tcx>,
-        label: Option<Label>,
-    ) -> Vec<Stmt> {
-        let scrut_ty = match &scrut {
-            Scrut::Payload(scrutinee) => scrutinee.ty,
-            Scrut::Tmp(tmp) => self.tmp_ty(*tmp),
-        };
-        // The arms run in order and fall through into each other exactly as in JavaScript: an arm
-        // that can reach its end already carries the `break` that stops it.
-        let mut cases: Vec<_> = arms
-            .into_iter()
-            .map(|(values, body)| {
-                let body = self.region(body);
-                let tests = values.into_iter().map(|v| self.case_literal(scrut_ty, v)).collect();
-                jsast::case(tests, body)
-            })
-            .collect();
-        let default = self.region(default);
-        cases.push(jsast::default_case(default));
-
-        let (value, _) = self.scrutinee(scrut);
-        let switch = jsast::switch(value, cases);
-        match label {
-            Some(label) => vec![jsast::labeled(label_name(label), switch)],
-            None => vec![switch],
-        }
-    }
-
-    fn dispatch(
-        &mut self,
-        sel: TmpId,
-        label: Option<Label>,
-        cases: Vec<(u32, JsFlow<'tcx>)>,
-        trailing_break: bool,
-    ) -> Stmt {
-        self.tmps.entry(sel.0).or_insert(None);
-        let selector = jsast::id(tmp_name(sel));
-        let mut cases: Vec<_> = cases
-            .into_iter()
-            .map(|(value, body)| {
-                let body = self.region(body);
-                jsast::case(vec![jsast::num(value)], body)
-            })
-            .collect();
-        // When `trailing_break` is set, the last case may fall through to exit the dispatch loop
-        // via the break after the `switch`; stop it from falling into the `default` guard below.
-        if trailing_break && let Some(last) = cases.last_mut() {
-            last.body.push(Stmt::Break(None));
-        }
-        // Every jump the backend emits assigns a selector value that names a case, so reaching
-        // this is a backend bug, and it says so rather than returning `undefined`.
-        cases.push(jsast::default_case(vec![if crate::opts::get().minify {
-            jsast::trap("rustc_codegen_js: bad block")
-        } else {
-            jsast::throw(jsast::new(
-                jsast::id("Error"),
-                vec![jsast::binary(
-                    BinOp::Add,
-                    jsast::string("rustc_codegen_js: bad block "),
-                    selector.clone(),
-                )],
-            ))
-        }]));
-
-        let mut body = vec![jsast::switch(selector, cases)];
-        if trailing_break {
-            body.push(Stmt::Break(None));
-        }
-        Stmt::LoopForever(label.map(label_name), body)
     }
 
     /// The expression a branch tests, and the type that says how to read it.

@@ -195,6 +195,45 @@ impl<'a> Names<'a> {
     }
 }
 
+/// Cursor-based string rewriter shared by item and property rename passes.
+pub(super) struct RewriteSink<'a, 'b> {
+    source: &'a str,
+    renames: &'b BTreeMap<String, String>,
+    out: String,
+    cursor: usize,
+}
+
+impl<'a> RewriteSink<'a, '_> {
+    #[inline]
+    pub(super) fn visit(&mut self, at: usize, ident: &'a str) {
+        if let Some(short) = self.renames.get(ident) {
+            self.out.push_str(&self.source[self.cursor..at]);
+            self.out.push_str(short);
+            self.cursor = at + ident.len();
+        }
+    }
+}
+
+/// Rewrites every span yielded by `scan` whose text appears in `renames`.
+pub(super) fn apply_renames_with<'a>(
+    text: &'a str,
+    renames: &BTreeMap<String, String>,
+    scan: impl FnOnce(&'a str, &mut RewriteSink<'a, '_>),
+) -> String {
+    if renames.is_empty() {
+        return text.to_owned();
+    }
+    let mut sink = RewriteSink {
+        source: text,
+        renames,
+        out: String::with_capacity(text.len()),
+        cursor: 0,
+    };
+    scan(text, &mut sink);
+    sink.out.push_str(&text[sink.cursor..]);
+    sink.out
+}
+
 // -------------------------------------------------------------------------------------------
 // Pass 1: locals, at codegen time
 // -------------------------------------------------------------------------------------------

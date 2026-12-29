@@ -286,7 +286,8 @@ fn line_count(program: &str) -> u32 {
 }
 
 /// Writes a JSON string literal. Everything below a space is escaped, as JSON requires.
-fn write_json_string(out: &mut String, value: &str) {
+pub(crate) fn write_json_string(out: &mut String, value: &str) {
+    use std::fmt::Write as _;
     out.push('"');
     for ch in value.chars() {
         match ch {
@@ -298,7 +299,7 @@ fn write_json_string(out: &mut String, value: &str) {
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
             c if (c as u32) < 0x20 => {
-                out.push_str(&format!("\\u{:04x}", c as u32));
+                let _ = write!(out, "\\u{:04x}", c as u32);
             }
             c => out.push(c),
         }

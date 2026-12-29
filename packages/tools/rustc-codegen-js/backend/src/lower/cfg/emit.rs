@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use nativeview_structurizer::{Label, Scrut, Test, TmpId};
+use nativeview_structurizer::{Scrut, Test, TmpId};
 
-use crate::body::emit::{emit_flow_region, label_name, tmp_name, FlowEmitOps};
+use crate::body::emit::{emit_flow_region, tmp_name, FlowEmitOps};
 use crate::ir::types::ScalarKind;
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
@@ -36,36 +36,38 @@ struct IrEmitter<'a, 'b> {
 }
 
 impl FlowEmitOps<IrScrutinee> for IrEmitter<'_, '_> {
+    type ScrutTy = Option<ScalarKind>;
+
     fn emit_let_tmp(&mut self, tmp: TmpId, value: IrScrutinee) -> Vec<Stmt> {
         self.tmps.insert(tmp.0, Some(value.scalar));
         vec![jsast::assign_stmt(jsast::id(tmp_name(tmp)), value.value)]
     }
-    fn emit_if(
-        &mut self,
-        scrut: Scrut<IrScrutinee>,
+    fn try_eval_const_test(&self, scrut: &IrScrutinee, test: Test) -> Option<bool> {
+        match (&scrut.value, test) {
+            (Expr::Bool(b), Test::IsTrue) => Some(*b),
+            _ => None,
+        }
+    }
+    fn resolve_scrut(&mut self, scrut: Scrut<IrScrutinee>) -> (Expr, Option<ScalarKind>) {
+        self.scrutinee(scrut)
+    }
+    fn scrut_ty(&self, scrut: &Scrut<IrScrutinee>) -> Option<ScalarKind> {
+        match scrut {
+            Scrut::Payload(s) => s.scalar,
+            Scrut::Tmp(t) => self.tmp_scalar(*t),
+        }
+    }
+    fn emit_test(
+        &self,
+        value: Expr,
+        scalar: Option<ScalarKind>,
         test: Test,
-        then_: IrFlow,
-        else_: IrFlow,
-    ) -> Vec<Stmt> {
-        self.if_(scrut, test, then_, else_)
+        negated: bool,
+    ) -> Expr {
+        emit_test(value, scalar, test, negated)
     }
-    fn emit_switch(
-        &mut self,
-        scrut: Scrut<IrScrutinee>,
-        arms: Vec<(Vec<u128>, IrFlow)>,
-        default: IrFlow,
-        label: Option<Label>,
-    ) -> Vec<Stmt> {
-        self.switch(scrut, arms, default, label)
-    }
-    fn emit_dispatch(
-        &mut self,
-        sel: TmpId,
-        label: Option<Label>,
-        cases: Vec<(u32, IrFlow)>,
-        trailing_break: bool,
-    ) -> Stmt {
-        self.dispatch(sel, label, cases, trailing_break)
+    fn case_literal(&self, scalar: Option<ScalarKind>, encoded: u128) -> Expr {
+        case_literal(scalar, encoded)
     }
     fn record_sel_tmp(&mut self, tmp: TmpId) {
         self.tmps.entry(tmp.0).or_insert(None);
@@ -120,97 +122,6 @@ impl IrEmitter<'_, '_> {
             out.push(Stmt::Return(None));
         }
         out
-    }
-
-    fn if_(
-        &mut self,
-        scrut: Scrut<IrScrutinee>,
-        test: Test,
-        then_: IrFlow,
-        else_: IrFlow,
-    ) -> Vec<Stmt> {
-        if let Scrut::Payload(ref s) = scrut
-            && let Expr::Bool(b) = s.value
-            && matches!(test, Test::IsTrue)
-        {
-            return if b { self.region(then_) } else { self.region(else_) };
-        }
-        let then_ = self.region(then_);
-        let else_ = self.region(else_);
-        let inline = matches!(scrut, Scrut::Payload(_));
-        let (value, scalar) = self.scrutinee(scrut);
-        match (then_.is_empty(), else_.is_empty()) {
-            (false, true) => vec![jsast::if_(emit_test(value, scalar, test, false), then_)],
-            (true, false) => vec![jsast::if_(emit_test(value, scalar, test, true), else_)],
-            (false, false) => {
-                vec![jsast::if_else(emit_test(value, scalar, test, false), then_, else_)]
-            }
-            (true, true) if inline => vec![jsast::expr_stmt(value)],
-            (true, true) => Vec::new(),
-        }
-    }
-
-    fn switch(
-        &mut self,
-        scrut: Scrut<IrScrutinee>,
-        arms: Vec<(Vec<u128>, IrFlow)>,
-        default: IrFlow,
-        label: Option<Label>,
-    ) -> Vec<Stmt> {
-        let scalar = match &scrut {
-            Scrut::Payload(s) => s.scalar,
-            Scrut::Tmp(t) => self.tmp_scalar(*t),
-        };
-        let mut cases: Vec<_> = arms
-            .into_iter()
-            .map(|(values, body)| {
-                let body = self.region(body);
-                let tests = values.into_iter().map(|v| case_literal(scalar, v)).collect();
-                jsast::case(tests, body)
-            })
-            .collect();
-        cases.push(jsast::default_case(self.region(default)));
-        let (value, _) = self.scrutinee(scrut);
-        let switch = jsast::switch(value, cases);
-        match label {
-            Some(label) => vec![jsast::labeled(label_name(label), switch)],
-            None => vec![switch],
-        }
-    }
-
-    fn dispatch(
-        &mut self,
-        sel: TmpId,
-        label: Option<Label>,
-        cases: Vec<(u32, IrFlow)>,
-        trailing_break: bool,
-    ) -> Stmt {
-        self.tmps.entry(sel.0).or_insert(None);
-        let selector = jsast::id(tmp_name(sel));
-        let mut cases: Vec<_> = cases
-            .into_iter()
-            .map(|(value, body)| jsast::case(vec![jsast::num(value)], self.region(body)))
-            .collect();
-        if trailing_break && let Some(last) = cases.last_mut() {
-            last.body.push(Stmt::Break(None));
-        }
-        cases.push(jsast::default_case(vec![if crate::opts::get().minify {
-            jsast::trap("rustc_codegen_js: bad block")
-        } else {
-            jsast::throw(jsast::new(
-                jsast::id("Error"),
-                vec![jsast::binary(
-                    BinOp::Add,
-                    jsast::string("rustc_codegen_js: bad block "),
-                    selector.clone(),
-                )],
-            ))
-        }]));
-        let mut body = vec![jsast::switch(selector, cases)];
-        if trailing_break {
-            body.push(Stmt::Break(None));
-        }
-        Stmt::LoopForever(label.map(label_name), body)
     }
 
     fn scrutinee(&self, scrut: Scrut<IrScrutinee>) -> (Expr, Option<ScalarKind>) {

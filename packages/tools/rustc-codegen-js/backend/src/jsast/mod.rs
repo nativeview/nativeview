@@ -24,6 +24,7 @@ use std::fmt;
 
 mod build;
 mod exprs;
+mod fold;
 mod ident;
 mod printer;
 mod render;

@@ -62,16 +62,18 @@ pub(crate) fn coerce_unsized<'tcx>(
         // A wrapper that *is* the pointer inside it, which is every step of `Box<T>` down to the
         // raw pointer: `Box` to `Unique` to `NonNull` to `*const T`. Its value is that pointer's
         // value, so the coercion is the field's coercion and nothing is rebuilt around the result.
-        (ty::Adt(..), ty::Adt(..))
-            if transparent_field(tcx, from_ty).is_some()
-                && transparent_field(tcx, to_ty).is_some() =>
-        {
-            let from_field = transparent_field(tcx, from_ty).expect("checked by the match guard");
-            let to_field = transparent_field(tcx, to_ty).expect("checked by the match guard");
-            coerce_unsized(fx, value, from_field, to_field)
-        }
-        // A wrapper around a pointer, coerced by coercing the one field that is not a 1-ZST.
-        (ty::Adt(def_a, args_a), ty::Adt(def_b, args_b)) if def_a == def_b => {
+        (ty::Adt(def_a, args_a), ty::Adt(def_b, args_b)) => {
+            if let (Some(from_field), Some(to_field)) =
+                (transparent_field(tcx, from_ty), transparent_field(tcx, to_ty))
+            {
+                return coerce_unsized(fx, value, from_field, to_field);
+            }
+            if def_a != def_b {
+                return fx.zombie(format!(
+                    "unsizing coercions are not supported by rustc_codegen_js (`{from_ty}` to `{to_ty}`)"
+                ));
+            }
+            // A wrapper around a pointer, coerced by coercing the one field that is not a 1-ZST.
             let variant = def_a.non_enum_variant();
             let mut entries = Vec::with_capacity(variant.fields.len());
             let mut coerced = false;
