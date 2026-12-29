@@ -1,40 +1,68 @@
-//! Internal state, immutable submission snapshots, and stable row-ID resolution for
-//! [`super::UseActionForm`] and [`super::ActionForm`].
+//! Scalar fields and array cells have exactly the same state. Paths are projections of the
+//! current order. An id identifies one registration, even when its old path is reused.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_reactive::Task;
 
 pub(super) type FieldValidatorFn = Rc<dyn Fn(&str) -> Result<(), String>>;
 
-#[derive(Clone, Default)]
-pub(super) struct ArrayRowState {
+#[derive(Default)]
+pub(super) struct Field {
     pub id: u64,
-    pub fields: BTreeMap<String, (String, String)>,
-    pub revisions: BTreeMap<String, u64>,
-    pub touched: BTreeMap<String, bool>,
-    pub errors: BTreeMap<String, String>,
-    pub async_errors: BTreeMap<String, (u64, String)>,
+    pub name: String,
+    pub value: Option<(String, String)>,
+    pub revision: u64,
+    pub touched: bool,
+    pub error: Option<String>,
+    pub async_error: Option<String>,
+    pub validators: Vec<FieldValidatorFn>,
+    pub validation: Option<(u64, Option<Task>)>,
+    pub owner: Option<u64>,
+    pub hidden: bool,
+    pub control: Option<(u64, nativeview_store::NodeId)>,
+    pub detached: bool,
 }
 
-/// Immutable snapshot captured at submit time (with per-field value revisions, registration
-/// generations, controlled provenance flag, and array row-ID maps) so validation, RPC settlement,
-/// and server-error mapping never race newer user edits, unmounts, or row reorderings.
-#[derive(Clone)]
-pub(super) struct SubmittedSnapshot {
-    pub pairs: Vec<(String, String)>,
-    pub is_controlled: bool,
-    pub field_revs: BTreeMap<String, u64>,
-    pub reg_gens: BTreeMap<String, u64>,
-    pub array_rows: BTreeMap<String, Vec<u64>>,
-    pub array_revs: BTreeMap<(String, u64, String), u64>,
+impl Field {
+    pub fn current(&self) -> &str {
+        self.value.as_ref().map_or("", |(_, current)| current)
+    }
+
+    pub fn message(&self) -> Option<&str> {
+        self.error.as_deref().or(self.async_error.as_deref())
+    }
+
+    pub fn cancel(&mut self) -> Option<Task> {
+        self.validation.take()?.1
+    }
+
+    pub fn edit(&mut self, value: String) -> Option<Task> {
+        self.value.get_or_insert_with(Default::default).1 = value;
+        self.revision = self.revision.wrapping_add(1);
+        self.error = None;
+        self.async_error = None;
+        self.cancel()
+    }
+
+    pub fn focusable(&self) -> bool {
+        !self.hidden && !self.detached && (self.value.is_some() || self.control.is_some())
+    }
 }
 
-/// Tracks which input path is authoritative for empty-payload submits (`Enter` or empty HTML
-/// submit) independently of dirty state, so pristine registered/reset controlled values still
-/// submit cleanly while explicit DOM-serialized submits never resurrect stale controlled state.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Row {
+    pub id: u64,
+    pub fields: Vec<Field>,
+}
+
+#[derive(Default)]
+pub(super) struct Array {
+    pub name: String,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Default, PartialEq, Eq)]
 pub(super) enum InputSource {
     #[default]
     Unset,
@@ -42,408 +70,248 @@ pub(super) enum InputSource {
     Dom,
 }
 
-/// Result of validating an immutable [`SubmittedSnapshot`], keeping synchronous validator errors
-/// strictly separated from revision-matched async errors so async errors are never copied into
-/// synchronous `field_errors` / `row.errors`.
-pub(super) struct ValidationOutcome {
-    pub sync_errors: Vec<(String, String)>,
-    pub all_errors: Vec<(String, String)>,
-}
-
 #[derive(Default)]
 pub(super) struct ActionFormState {
-    pub values: Vec<(String, String)>,
-    pub initials: BTreeMap<String, String>,
-    pub field_revs: BTreeMap<String, u64>,
-    /// Monotonic registration generation per flat field (never erased on unregister so an
-    /// in-flight server error can never resurrect onto an unregistered or re-registered field).
-    pub reg_gens: BTreeMap<String, u64>,
-    pub touched: BTreeMap<String, bool>,
+    pub fields: Vec<Field>,
+    pub arrays: Vec<Array>,
+    pub serial: u64,
     pub input_source: InputSource,
-    pub controlled_dirty: bool,
-    pub field_errors: Vec<(String, String)>,
-    /// Completed async errors pinned to `(field_name, value_rev)` so stale results never block
-    /// edited values while current async errors DO block submission.
-    pub async_errors: BTreeMap<String, (u64, String)>,
-    /// Sync validators keyed by stable key (`field` OR `array#row:<id>.<sub>` OR positional).
-    pub validators: BTreeMap<String, Vec<FieldValidatorFn>>,
-    pub async_gen: BTreeMap<String, u64>,
-    pub async_tasks: BTreeMap<String, Task>,
-    pub arrays: BTreeMap<String, Vec<ArrayRowState>>,
-    pub next_row_id: u64,
     pub form_error: Option<String>,
     pub submit_count: u32,
     pub reject_seq: u32,
-    pub focus_error_target: Option<(String, u32)>,
+    pub focus_error_target: Option<(u64, u32)>,
+    pub submitting: std::cell::Cell<bool>,
+    pub label_focus: Option<(u64, u64)>,
+}
+
+fn parse_array_path(name: &str) -> Option<(&str, usize, &str)> {
+    let (array, cell) = name.split_once('[')?;
+    let (digits, suffix) = cell.split_once(']')?;
+    if array.is_empty()
+        || !digits.bytes().all(|b| b.is_ascii_digit())
+        || (digits.len() > 1 && digits.starts_with('0'))
+    {
+        return None;
+    }
+    let sub = if suffix.is_empty() {
+        ""
+    } else {
+        suffix.strip_prefix('.')?
+    };
+    if !suffix.is_empty() && (sub.is_empty() || sub.starts_with('.')) {
+        return None;
+    }
+    Some((array, digits.parse().ok()?, sub))
+}
+
+pub(super) fn path(array: &str, index: usize, sub: &str) -> String {
+    if sub.is_empty() {
+        format!("{array}[{index}]")
+    } else {
+        format!("{array}[{index}].{sub}")
+    }
 }
 
 impl ActionFormState {
-    pub(super) fn parse_array_path(name: &str) -> Option<(&str, usize, &str)> {
-        let lb = name.find('[')?;
-        let rb = name[lb + 1..].find(']')? + lb + 1;
-        let idx = name[lb + 1..rb].parse::<usize>().ok()?;
-        let arr = &name[..lb];
-        let rest = name[rb + 1..].strip_prefix('.').unwrap_or(&name[rb + 1..]);
-        (!arr.is_empty() && !rest.is_empty()).then_some((arr, idx, rest))
+    pub fn token(&mut self) -> u64 {
+        self.serial = self.serial.wrapping_add(1).max(1);
+        self.serial
     }
 
-    pub(super) fn stable_key_for(&self, name: &str) -> String {
-        Self::parse_array_path(name)
-            .and_then(|(a, i, s)| {
-                self.arrays
-                    .get(a)?
-                    .get(i)
-                    .map(|r| format!("{a}#row:{}.{s}", r.id))
-            })
-            .unwrap_or_else(|| name.to_owned())
+    pub fn array(&self, name: &str) -> Option<&Array> {
+        self.arrays.iter().find(|a| a.name == name)
     }
 
-    pub(super) fn resolve_array_target(&self, name: &str) -> Option<(String, u64, String)> {
-        let (arr, idx, sub) = Self::parse_array_path(name)?;
-        let row = self.arrays.get(arr)?.get(idx)?;
-        Some((arr.to_owned(), row.id, sub.to_owned()))
+    pub fn array_mut(&mut self, name: &str) -> Option<&mut Array> {
+        self.arrays.iter_mut().find(|a| a.name == name)
     }
 
-    pub(super) fn find_row_by_id_mut(
-        &mut self,
-        arr: &str,
-        row_id: u64,
-    ) -> Option<&mut ArrayRowState> {
-        self.arrays
-            .get_mut(arr)?
-            .iter_mut()
-            .find(|r| r.id == row_id)
+    pub fn iter(&self) -> impl Iterator<Item = &Field> {
+        self.fields.iter().chain(
+            self.arrays
+                .iter()
+                .flat_map(|a| &a.rows)
+                .flat_map(|row| &row.fields),
+        )
     }
 
-    pub(super) fn array_row<'a>(&'a self, name: &'a str) -> Option<(&'a ArrayRowState, &'a str)> {
-        let (arr, idx, sub) = Self::parse_array_path(name)?;
-        Some((self.arrays.get(arr)?.get(idx)?, sub))
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Field> {
+        self.fields.iter_mut().chain(
+            self.arrays
+                .iter_mut()
+                .flat_map(|a| &mut a.rows)
+                .flat_map(|row| &mut row.fields),
+        )
     }
 
-    pub(super) fn array_row_mut<'a>(
-        &'a mut self,
-        name: &'a str,
-    ) -> Option<(&'a mut ArrayRowState, &'a str)> {
-        let (arr, idx, sub) = Self::parse_array_path(name)?;
-        Some((self.arrays.get_mut(arr)?.get_mut(idx)?, sub))
-    }
-
-    pub(super) fn bump_field_rev(&mut self, name: &str) -> u64 {
-        let rev = self.field_revs.entry(name.to_owned()).or_insert(0);
-        *rev = rev.wrapping_add(1).max(1);
-        *rev
-    }
-
-    pub(super) fn bump_reg_gen(&mut self, name: &str) -> u64 {
-        let reg = self.reg_gens.entry(name.to_owned()).or_insert(0);
-        *reg = reg.wrapping_add(1).max(1);
-        *reg
-    }
-
-    pub(super) fn record_rejection(&mut self) {
-        self.reject_seq = self.reject_seq.wrapping_add(1).max(1);
-        self.focus_error_target = self
-            .first_error_field_inner()
-            .map(|f| (f, self.reject_seq));
-    }
-
-    pub(super) fn first_error_field_inner(&self) -> Option<String> {
-        if let Some((f, _)) = self.field_errors.first() {
-            return Some(f.clone());
-        }
-        for (name, (rev, _)) in &self.async_errors {
-            if self.field_revs.get(name).copied().unwrap_or(0) == *rev {
-                return Some(name.clone());
-            }
-        }
-        self.arrays.iter().find_map(|(arr, rows)| {
-            rows.iter().enumerate().find_map(|(i, r)| {
-                r.errors
-                    .keys()
-                    .next()
-                    .or_else(|| r.async_errors.keys().next())
-                    .map(|s| format!("{arr}[{i}].{s}"))
-            })
-        })
-    }
-
-    pub(super) fn snapshot_current(&self) -> SubmittedSnapshot {
-        let mut pairs = self.values.clone();
-        let mut array_rows = BTreeMap::new();
-        let mut array_revs = BTreeMap::new();
-        for (arr, rows) in &self.arrays {
-            array_rows.insert(arr.clone(), rows.iter().map(|r| r.id).collect());
-            for (i, row) in rows.iter().enumerate() {
-                for (sub, (_, val)) in &row.fields {
-                    let key = format!("{arr}[{i}].{sub}");
-                    let rev = row.revisions.get(sub).copied().unwrap_or(0);
-                    array_revs.insert((arr.clone(), row.id, sub.clone()), rev);
-                    if let Some((_, cur)) = pairs.iter_mut().find(|(k, _)| *k == key) {
-                        *cur = val.clone();
-                    } else {
-                        pairs.push((key, val.clone()));
-                    }
-                }
-            }
-        }
-        SubmittedSnapshot {
-            pairs,
-            is_controlled: true,
-            field_revs: self.field_revs.clone(),
-            reg_gens: self.reg_gens.clone(),
-            array_rows,
-            array_revs,
-        }
-    }
-
-    /// Captures an external/DOM submission snapshot without inheriting stale controller revisions
-    /// or registration generations.
-    pub(super) fn snapshot_from_pairs(&self, pairs: Vec<(String, String)>) -> SubmittedSnapshot {
-        let mut array_rows = BTreeMap::new();
-        let mut array_revs = BTreeMap::new();
-        for (arr, rows) in &self.arrays {
-            array_rows.insert(arr.clone(), rows.iter().map(|r| r.id).collect());
-            for row in rows {
-                for (sub, &rev) in &row.revisions {
-                    array_revs.insert((arr.clone(), row.id, sub.clone()), rev);
-                }
-            }
-        }
-        SubmittedSnapshot {
-            pairs,
-            is_controlled: false,
-            field_revs: BTreeMap::new(),
-            reg_gens: BTreeMap::new(),
-            array_rows,
-            array_revs,
-        }
-    }
-
-    /// Validates strictly against the immutable `snap`, keeping sync errors separated from
-    /// revision-matched async errors so async errors are never copied into synchronous state.
-    pub(super) fn validate_snapshot(&self, snap: &SubmittedSnapshot) -> ValidationOutcome {
-        let mut sync_errors = Vec::new();
-        let mut all_errors = Vec::new();
-        let mut seen = BTreeSet::new();
-        for (name, val) in &snap.pairs {
-            seen.insert(name.as_str());
-            let stable_key = Self::parse_array_path(name)
-                .and_then(|(a, i, s)| {
-                    snap.array_rows
-                        .get(a)?
-                        .get(i)
-                        .map(|rid| format!("{a}#row:{rid}.{s}"))
+    pub fn named(&self) -> impl Iterator<Item = (Cow<'_, str>, &Field)> {
+        self.fields
+            .iter()
+            .map(|f| (Cow::Borrowed(f.name.as_str()), f))
+            .chain(self.arrays.iter().flat_map(|a| {
+                a.rows.iter().enumerate().flat_map(move |(i, row)| {
+                    row.fields
+                        .iter()
+                        .map(move |f| (Cow::Owned(path(&a.name, i, &f.name)), f))
                 })
-                .unwrap_or_else(|| name.clone());
-
-            let sync_err = self
-                .validators
-                .get(&stable_key)
-                .and_then(|l| l.iter().find_map(|v| v(val).err()))
-                .or_else(|| {
-                    (stable_key != *name)
-                        .then(|| self.validators.get(name))
-                        .flatten()
-                        .and_then(|l| l.iter().find_map(|v| v(val).err()))
-                });
-            if let Some(msg) = sync_err {
-                sync_errors.push((name.clone(), msg.clone()));
-                all_errors.push((name.clone(), msg));
-                continue;
-            }
-            if snap.is_controlled {
-                if let Some((arr, idx, sub)) = Self::parse_array_path(name)
-                    && let Some(&rid) = snap.array_rows.get(arr).and_then(|ids| ids.get(idx))
-                    && let Some(row) = self
-                        .arrays
-                        .get(arr)
-                        .and_then(|rs| rs.iter().find(|r| r.id == rid))
-                    && let Some((err_rev, msg)) = row.async_errors.get(sub)
-                    && snap
-                        .array_revs
-                        .get(&(arr.to_owned(), rid, sub.to_owned()))
-                        .copied()
-                        .unwrap_or(0)
-                        == *err_rev
-                {
-                    all_errors.push((name.clone(), msg.clone()));
-                } else if let Some((err_rev, msg)) = self.async_errors.get(name)
-                    && snap.field_revs.get(name).copied().unwrap_or(0) == *err_rev
-                {
-                    all_errors.push((name.clone(), msg.clone()));
-                }
-            }
-        }
-        for (key, list) in &self.validators {
-            if key.contains("#row:") || seen.contains(key.as_str()) {
-                continue;
-            }
-            if let Some(msg) = list.iter().find_map(|v| v("").err()) {
-                sync_errors.push((key.clone(), msg.clone()));
-                all_errors.push((key.clone(), msg));
-            }
-        }
-        ValidationOutcome {
-            sync_errors,
-            all_errors,
-        }
+            }))
     }
 
-    /// Stores synchronous / `FormDecode` validation errors once by stable identity (routing
-    /// array paths to their stable [`ArrayRowState::errors`] instead of duplicating them into
-    /// positional `field_errors`).
-    pub(super) fn apply_validation_errors(
-        &mut self,
-        errors: &[(String, String)],
-        snap: &SubmittedSnapshot,
-    ) {
-        self.field_errors.clear();
-        for rows in self.arrays.values_mut() {
-            for r in rows {
-                r.errors.clear();
-            }
-        }
-        for (field, msg) in errors {
-            if let Some((arr, idx, sub)) = Self::parse_array_path(field)
-                && let Some(rid) = snap.array_rows.get(arr).and_then(|ids| ids.get(idx)).copied()
-                && let Some(row) = self.find_row_by_id_mut(arr, rid)
-            {
-                row.errors.insert(sub.to_owned(), msg.clone());
-                continue;
-            }
-            self.field_errors.push((field.clone(), msg.clone()));
-        }
+    pub fn by_id(&self, id: u64) -> Option<&Field> {
+        self.iter().find(|f| f.id == id)
     }
 
-    pub(super) fn apply_server_field_errors(
-        &mut self,
-        errors: &[(String, String)],
-        snap: &SubmittedSnapshot,
-    ) {
-        self.field_errors.clear();
-        for rows in self.arrays.values_mut() {
-            for r in rows {
-                r.errors.clear();
+    pub fn by_id_mut(&mut self, id: u64) -> Option<&mut Field> {
+        self.iter_mut().find(|f| f.id == id)
+    }
+
+    pub fn name(&self, id: u64) -> Option<String> {
+        self.named()
+            .find(|(_, f)| f.id == id)
+            .map(|(name, _)| name.into_owned())
+    }
+
+    pub fn field(&self, name: &str) -> Option<&Field> {
+        let (fields, key) = if let Some((arr, idx, sub)) = parse_array_path(name)
+            && let Some(array) = self.array(arr)
+        {
+            (&array.rows.get(idx)?.fields, sub)
+        } else {
+            (&self.fields, name)
+        };
+        fields.iter().find(|f| f.name == key)
+    }
+
+    /// Once an array owns a path, stale indices can never fall back to scalar storage.
+    pub fn ensure(&mut self, name: &str) -> Option<&mut Field> {
+        let id = self.token();
+        let (fields, key) = if let Some((arr, idx, sub)) = parse_array_path(name)
+            && let Some(array) = self.arrays.iter_mut().find(|a| a.name == arr)
+        {
+            (&mut array.rows.get_mut(idx)?.fields, sub)
+        } else {
+            (&mut self.fields, name)
+        };
+        if let Some(i) = fields.iter().position(|f| f.name == key) {
+            return fields.get_mut(i);
+        }
+        fields.push(Field {
+            id,
+            name: key.to_owned(),
+            ..Field::default()
+        });
+        fields.last_mut()
+    }
+
+    pub fn remove(&mut self, id: u64) -> Option<Field> {
+        self.token();
+        self.clear_focus(id);
+        let fields = std::iter::once(&mut self.fields).chain(
+            self.arrays
+                .iter_mut()
+                .flat_map(|a| &mut a.rows)
+                .map(|r| &mut r.fields),
+        );
+        for group in fields {
+            if let Some(pos) = group.iter().position(|f| f.id == id) {
+                let field = group.remove(pos);
+                return Some(field);
             }
         }
-        let mut unknown = Vec::new();
-        for (field, msg) in errors {
-            if field.is_empty() {
-                unknown.push(msg.clone());
-                continue;
-            }
-            if let Some((arr, idx, sub)) = Self::parse_array_path(field)
-                && let Some(rid) = snap.array_rows.get(arr).and_then(|ids| ids.get(idx)).copied()
-            {
-                let submitted_rev = snap
-                    .array_revs
-                    .get(&(arr.to_owned(), rid, sub.to_owned()))
-                    .copied()
-                    .unwrap_or(0);
-                if let Some(row) = self.find_row_by_id_mut(arr, rid) {
-                    let cur_rev = row.revisions.get(sub).copied().unwrap_or(0);
-                    if cur_rev == submitted_rev {
-                        row.errors.insert(sub.to_owned(), msg.clone());
+        None
+    }
+
+    pub fn insert(
+        &mut self,
+        name: &str,
+        index: usize,
+        values: Vec<(String, String)>,
+    ) -> (u64, Vec<Task>) {
+        let id = self.token();
+        let mut row = Row {
+            id,
+            fields: Vec::new(),
+        };
+        let mut cancelled = Vec::new();
+        if self.array(name).is_none() {
+            // Adopt paths registered before the first row. Stale indices must not keep
+            // validators or controlled values that can shadow future rows.
+            let mut retained = Vec::with_capacity(self.fields.len());
+            for mut f in core::mem::take(&mut self.fields) {
+                if let Some((arr, idx, sub)) = parse_array_path(&f.name)
+                    && arr == name
+                {
+                    if idx == 0 {
+                        f.name = sub.to_owned();
+                        row.fields.push(f);
+                    } else {
+                        cancelled.extend(f.cancel());
+                        self.clear_focus(f.id);
                     }
+                } else {
+                    retained.push(f);
                 }
-                continue;
             }
-            let in_values = self.values.iter().any(|(k, _)| k == field);
-            let in_snap = snap.pairs.iter().any(|(k, _)| k == field);
-            if snap.is_controlled {
-                let submitted_rev = snap.field_revs.get(field).copied().unwrap_or(0);
-                let cur_rev = self.field_revs.get(field).copied().unwrap_or(0);
-                let submitted_reg = snap.reg_gens.get(field).copied().unwrap_or(0);
-                let cur_reg = self.reg_gens.get(field).copied().unwrap_or(0);
-                if in_values {
-                    if cur_rev == submitted_rev && cur_reg == submitted_reg {
-                        self.field_errors.push((field.clone(), msg.clone()));
-                    }
-                } else if !in_snap {
-                    unknown.push(format!("{field}: {msg}"));
-                }
-            } else if in_snap {
-                if !self.controlled_dirty || !in_values {
-                    self.field_errors.push((field.clone(), msg.clone()));
+            self.fields = retained;
+            self.arrays.push(Array {
+                name: name.into(),
+                ..Array::default()
+            });
+        }
+        for (sub, value) in values {
+            if let Some(f) = row.fields.iter_mut().find(|f| f.name == sub) {
+                if f.value.is_none() {
+                    f.value = Some((value.clone(), value));
+                    cancelled.extend(f.cancel());
+                    f.async_error = None;
                 }
             } else {
-                unknown.push(format!("{field}: {msg}"));
+                row.fields.push(Field {
+                    id: self.token(),
+                    name: sub,
+                    value: Some((value.clone(), value)),
+                    ..Field::default()
+                });
             }
         }
-        self.form_error = (!unknown.is_empty()).then(|| unknown.join("; "));
+        if let Some(a) = self.array_mut(name) {
+            a.rows.insert(index.min(a.rows.len()), row);
+        }
+        self.input_source = InputSource::Controlled;
+        (id, cancelled)
     }
 
-    pub(super) fn commit_pristine_baseline(
-        &mut self,
-        snap: &SubmittedSnapshot,
-        clear_values: bool,
-    ) {
-        if !snap.is_controlled {
-            return;
+    pub fn clear_focus(&mut self, id: u64) {
+        if self
+            .focus_error_target
+            .is_some_and(|(target, _)| target == id)
+        {
+            self.focus_error_target = None;
         }
-        for (name, sval) in &snap.pairs {
-            if let Some((arr, idx, sub)) = Self::parse_array_path(name)
-                && let Some(rid) = snap.array_rows.get(arr).and_then(|ids| ids.get(idx)).copied()
-                && let Some(row) = self.find_row_by_id_mut(arr, rid)
-            {
-                let submitted_rev = snap
-                    .array_revs
-                    .get(&(arr.to_owned(), rid, sub.to_owned()))
-                    .copied()
-                    .unwrap_or(0);
-                let cur_rev = row.revisions.get(sub).copied().unwrap_or(0);
-                if cur_rev == submitted_rev
-                    && let Some((init, cur)) = row.fields.get_mut(sub)
-                {
-                    *init = sval.clone();
-                    if clear_values {
-                        cur.clear();
-                        init.clear();
-                    }
-                    row.touched.remove(sub);
-                    row.errors.remove(sub);
-                    row.async_errors.remove(sub);
-                }
-                continue;
-            }
-            let submitted_rev = snap.field_revs.get(name).copied().unwrap_or(0);
-            let cur_rev = self.field_revs.get(name).copied().unwrap_or(0);
-            let submitted_reg = snap.reg_gens.get(name).copied().unwrap_or(0);
-            let cur_reg = self.reg_gens.get(name).copied().unwrap_or(0);
-            if cur_rev == submitted_rev
-                && cur_reg == submitted_reg
-                && let Some((_, cur)) = self.values.iter_mut().find(|(k, _)| k == name)
-            {
-                if clear_values {
-                    cur.clear();
-                    self.initials.insert(name.clone(), String::new());
-                } else {
-                    self.initials.insert(name.clone(), sval.clone());
-                }
-                self.touched.remove(name);
-                self.async_errors.remove(name);
-            }
-        }
-        if clear_values && self.values.iter().all(|(_, v)| v.is_empty()) {
-            self.controlled_dirty = false;
+        if self.label_focus.is_some_and(|(target, _)| target == id) {
+            self.label_focus = None;
         }
     }
 
-    pub(super) fn cancel_row_async_tasks(&mut self, array: &str, row_id: u64) -> Vec<Task> {
-        let prefix = format!("{array}#row:{row_id}.");
-        let keys: Vec<String> = self
-            .async_tasks
-            .keys()
-            .filter(|k| k.starts_with(&prefix))
-            .cloned()
-            .collect();
-        keys.into_iter()
-            .filter_map(|k| {
-                if let Some(g) = self.async_gen.get_mut(&k) {
-                    *g = g.wrapping_add(1).max(1);
-                }
-                self.async_tasks.remove(&k)
-            })
-            .collect()
+    pub fn first_error(&self) -> Option<u64> {
+        self.iter()
+            .filter(|f| f.focusable() && f.message().is_some())
+            .min_by_key(|f| f.control.map_or(u64::MAX, |c| c.0))
+            .map(|f| f.id)
+    }
+
+    pub fn record_rejection(&mut self) {
+        self.reject_seq = self.reject_seq.wrapping_add(1).max(1);
+        self.label_focus = None;
+        self.focus_error_target = self.first_error().map(|id| (id, self.reject_seq));
+    }
+
+    pub fn clear_errors(&mut self) {
+        for f in self.iter_mut() {
+            f.error = None;
+        }
+        self.form_error = None;
+        self.focus_error_target = None;
+        self.label_focus = None;
     }
 }

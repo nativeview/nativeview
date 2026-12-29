@@ -81,21 +81,21 @@ where
     {
         let key = P::action_key(&args);
         let bridge = self.bridge.with(Clone::clone);
-        let (client, mut pending_guard) = self.begin_pending_guard_for(Some(key));
+        let (client, pending_guard) = self.begin_pending_guard_for(Some(key));
 
         let entities = bridge.entity_store().clone();
         let start_entity_epoch = entities.clear_epoch();
 
         let entity_opt = entities.apply_optimistic(|tx| P::apply_entity_optimistic(&args, tx));
         let entity_touched = entity_opt.touched_count() > 0;
-        let mut entity_guard = EntityOptimisticDropGuard {
+        let entity_guard = EntityOptimisticDropGuard {
             entities: entities.clone(),
             start_clear_epoch: start_entity_epoch,
             handle: entity_touched.then_some(entity_opt),
         };
         let query_opt = client.apply_optimistic(|tx| P::apply_optimistic(&args, tx));
         let query_touched = query_opt.touched_count() > 0;
-        let mut query_guard = OptimisticDropGuard {
+        let query_guard = OptimisticDropGuard {
             client: client.clone(),
             handle: Some(query_opt),
         };
@@ -103,26 +103,16 @@ where
             let _ = bridge.flush_dirty_slots();
         }
 
-        let query_opt = query_guard.handle.take().expect("query optimistic handle");
-        match client.execute_action_with_handle::<P>(&args, query_opt).await {
-            Ok((reply, _refetch)) => {
-                let entity_handle = entity_guard.handle.take();
-                if entities.clear_epoch() == start_entity_epoch {
-                    P::on_settled(&args, &reply.value, &entities);
-                    if let Some(h) = entity_handle {
-                        entities.settle_optimistic(&h);
-                    }
-                }
-                pending_guard.finish_ok(Shared::new(reply.value.clone()));
-                Ok(reply)
-            }
-            Err(err) => {
-                drop(entity_guard);
-                let shared = Shared::new(err);
-                pending_guard.finish_err(Shared::clone(&shared));
-                Err(shared)
-            }
-        }
+        self.call_opt_with_pending_guard(
+            client,
+            entities,
+            args,
+            pending_guard,
+            Some(query_guard),
+            Some(entity_guard),
+            Some(P::on_settled),
+        )
+        .await
     }
 }
 

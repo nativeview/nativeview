@@ -566,8 +566,7 @@ impl QueryBridge {
 }
 
 pub(crate) fn consume_bridge() -> QueryBridge {
-    try_use_context::<QueryBridge>()
-        .expect("nativeview-query-view hooks must be called inside a QueryClientProvider")
+    try_use_context::<QueryBridge>().unwrap_or_else(provider::missing_provider)
 }
 
 /// Returns the ambient [`QueryBridge`] from the nearest [`QueryClientProvider`].

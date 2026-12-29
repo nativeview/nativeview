@@ -54,7 +54,7 @@
 //! }
 //!
 //! let client = erased_query_client(StaticTransport);
-//! client.set_query_data::<Greeting>(&(), "Hello NativeView".into()).unwrap();
+//! let _ = client.set_query_data::<Greeting>(&(), "Hello NativeView".into());
 //! let _root = QueryClientProvider::new(client, || {
 //!     let q = use_query_with::<Greeting>((), QueryOptions::default().stale_time_ms(60_000));
 //!     Text(move || q.data().map(|s| (*s).clone()).unwrap_or_default())
@@ -95,7 +95,7 @@ pub mod sleep {
     pub use nativeview_timer::default_sleep_callback;
 }
 
-pub use action_form::{use_action_form, ActionForm, UseActionForm};
+pub use action_form::{use_action_form, ActionField, ActionForm, FormControllerBridge, FormSettlement, UseActionForm};
 pub use action_hooks::{use_action, use_optimistic_action, UseAction, UseOptimisticAction};
 pub use bridge::{
     erased_query_client_with_clock, use_query_bridge, use_session_reset, DynTransport,
@@ -136,7 +136,7 @@ pub use suspense::{
 /// Convenient glob-import prelude for reactive query, action, entity, outbox, realtime, suspense,
 /// and form APIs.
 pub mod prelude {
-    pub use crate::action_form::{use_action_form, ActionForm, UseActionForm};
+    pub use crate::action_form::{use_action_form, ActionField, ActionForm, FormControllerBridge, FormSettlement, UseActionForm};
     pub use crate::action_hooks::{
         use_action, use_optimistic_action, UseAction, UseOptimisticAction,
     };

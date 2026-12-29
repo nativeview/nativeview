@@ -109,6 +109,7 @@ pub struct ControlledState {
     pub fail_once_ids: Vec<u64>,
     pub fail_protocol_count: usize,
     pub reject_title: Option<String>,
+    pub reject_field: Option<String>,
     pub version: usize,
     pub wakers: Vec<Waker>,
 }
@@ -158,7 +159,7 @@ impl Transport for ControlledTransport {
                 g.calls += 1;
                 if g.reject_title.as_deref() == Some(args.title.as_str()) {
                     let mut fe = FieldErrors::new();
-                    fe.push("title", "Title already taken");
+                    fe.push(g.reject_field.as_deref().unwrap_or("title"), "Title already taken");
                     let mut body = Vec::new();
                     CborCodec::default()
                         .encode_into(&ItemErr::Validation(fe), &mut body)

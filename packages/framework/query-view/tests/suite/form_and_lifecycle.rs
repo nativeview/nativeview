@@ -565,3 +565,5 @@ fn unmounted_query_bridge_acquire_slot_trigger_returns_dead_trigger_without_allo
     );
     bridge.client().unsubscribe(handle);
 }
+
+mod fields;

@@ -7,16 +7,18 @@ use std::rc::Rc;
 use nativeview_query::{
     ActionKey, EntityOptimisticTx, EntityStore, OptimisticDropGuard, OptimisticTx, Shared,
 };
-use nativeview_reactive::Callback;
+use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_rpc::{
-    Action, CborCodec, DomainStatus, FormDecode, FormPairs, Procedure, RpcCodec, RpcError,
-    DEFAULT_MAX_FORM_FIELDS,
+    Action, CborCodec, DEFAULT_MAX_FORM_FIELDS, DomainStatus, FormDecode, FormPairs, Procedure,
+    RpcCodec, RpcError,
 };
 
 use crate::action_hooks::EntityOptimisticDropGuard;
 
-use super::state::{ActionFormState, SubmittedSnapshot};
 use super::UseActionForm;
+use super::controller::{FormControllerBridge, FormSettlement, Prepare, Settle, prepare};
+use super::snapshot::ValidationOutcome;
+use super::state::ActionFormState;
 
 type FormOptimisticFn<A> = Rc<dyn Fn(&A, &mut OptimisticTx<'_, CborCodec>)>;
 type FormOptimisticOnceFn<A> = Box<dyn FnOnce(&A, &mut OptimisticTx<'_, CborCodec>)>;
@@ -51,9 +53,33 @@ impl<P: Procedure<Effect = Action> + 'static> Clone for FormOptimisticMode<P> {
     }
 }
 
-enum OnceOptimistic<P: Procedure<Effect = Action> + 'static> {
+pub(super) enum OnceOptimistic<P: Procedure<Effect = Action> + 'static> {
     FnOnce(FormOptimisticOnceFn<P::Args>),
     Mode(FormOptimisticMode<P>),
+}
+
+pub(super) enum Source<'a> {
+    Controlled,
+    Pairs(FormPairs),
+    Browser(&'a str),
+    Controller(Prepare),
+}
+
+pub(super) struct Submission<P: Procedure<Effect = Action> + 'static> {
+    pub ctrl: UseActionForm<P>,
+    pub reset: bool,
+    pub optimistic: Option<OnceOptimistic<P>>,
+    pub success: Option<Callback<P::Output>>,
+    pub error: Option<Callback<Shared<RpcError<P::Error>>>>,
+    pub rejected: Option<Callback<Vec<(String, String)>>>,
+}
+
+struct Submitting(LocalSignal<ActionFormState>);
+
+impl Drop for Submitting {
+    fn drop(&mut self) {
+        let _ = self.0.try_with_untracked(|st| st.submitting.set(false));
+    }
 }
 
 impl<P> UseActionForm<P>
@@ -64,8 +90,36 @@ where
     P::Error: DomainStatus + core::fmt::Debug,
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
-    /// Submits raw `(name, value)` pairs supplied by an external `FormController`, enforcing
-    /// `DEFAULT_MAX_FORM_FIELDS` and preserving array row-ID mappings.
+    pub(super) fn submission(
+        &self,
+        reset: bool,
+        success: Option<Callback<P::Output>>,
+        error: Option<Callback<Shared<RpcError<P::Error>>>>,
+    ) -> Submission<P> {
+        Submission {
+            ctrl: *self,
+            reset,
+            success,
+            error,
+            optimistic: None,
+            rejected: None,
+        }
+    }
+
+    /// Submits one immutable snapshot from an external typed form, delivering validation and RPC
+    /// settlement to that same controller. Duplicate attempts do not run its validation again.
+    pub fn submit_controller<C: FormControllerBridge>(
+        &self,
+        controller: LocalSignal<C>,
+        reset_on_success: bool,
+        on_success: Option<Callback<P::Output>>,
+        on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
+    ) {
+        self.submission(reset_on_success, on_success, on_error)
+            .run(Source::Controller(Rc::new(move || prepare(controller))));
+    }
+
+    /// Submits external pairs in wire order, preserving repeated names.
     pub fn submit_external_pairs(
         &self,
         pairs: Vec<(String, String)>,
@@ -74,27 +128,12 @@ where
         on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
         on_rejected: Option<Callback<Vec<(String, String)>>>,
     ) {
-        if pairs.len() > DEFAULT_MAX_FORM_FIELDS {
-            self.set_form_error(format!(
-                "form exceeds maximum of {DEFAULT_MAX_FORM_FIELDS} fields"
-            ));
-            return;
-        }
-        let snap = self.state.with(|st| st.snapshot_from_pairs(pairs.clone()));
-        submit_snapshot_inner(
-            *self,
-            FormPairs::from_pairs(pairs),
-            snap,
-            reset_on_success,
-            None,
-            on_success,
-            on_error,
-            on_rejected,
-        );
+        let mut submit = self.submission(reset_on_success, on_success, on_error);
+        submit.rejected = on_rejected;
+        submit.run(Source::Pairs(FormPairs::from_pairs(pairs)));
     }
 
-    /// Validates `pairs` as a single immutable snapshot (enforcing `DEFAULT_MAX_FORM_FIELDS`),
-    /// submits CBOR RPC in provider scope, and settles on success.
+    /// Validates and submits one immutable snapshot.
     pub fn submit_pairs(
         &self,
         pairs: FormPairs,
@@ -102,19 +141,11 @@ where
         on_success: Option<Callback<P::Output>>,
         on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
     ) {
-        submit_dom_pairs(
-            *self,
-            pairs,
-            reset_on_success,
-            None,
-            on_success,
-            on_error,
-            None,
-        );
+        self.submission(reset_on_success, on_success, on_error)
+            .run(Source::Pairs(pairs));
     }
 
-    /// Submits the current form state with an optimistic query patch sharing `UseAction`
-    /// data/error settlement and automatic rollback on error or unmount.
+    /// Submits with an optimistic patch that automatically rolls back on error or cancellation.
     pub fn submit_optimistic<Opt: FnOnce(&mut OptimisticTx<'_, CborCodec>) + 'static>(
         &self,
         reset_on_success: bool,
@@ -124,15 +155,13 @@ where
     ) {
         self.submit_optimistic_with_args(
             reset_on_success,
-            move |_args, tx| optimistic(tx),
+            move |_, tx| optimistic(tx),
             on_success,
             on_error,
         );
     }
 
-    /// Submits the current form state with an optimistic query patch closure that receives the
-    /// decoded, validated `&P::Args` before sending the RPC (rolling back automatically on error
-    /// or cancellation).
+    /// Submits with an optimistic patch that receives the decoded and validated arguments.
     pub fn submit_optimistic_with_args<
         Opt: FnOnce(&P::Args, &mut OptimisticTx<'_, CborCodec>) + 'static,
     >(
@@ -142,295 +171,271 @@ where
         on_success: Option<Callback<P::Output>>,
         on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
     ) {
-        let snap = self.state.with(ActionFormState::snapshot_current);
-        if snap.pairs.len() > DEFAULT_MAX_FORM_FIELDS {
-            self.set_form_error(format!(
-                "form exceeds maximum of {DEFAULT_MAX_FORM_FIELDS} fields"
-            ));
-            return;
-        }
-        submit_snapshot_inner(
-            *self,
-            FormPairs::from_pairs(snap.pairs.clone()),
-            snap,
-            reset_on_success,
-            Some(OnceOptimistic::FnOnce(Box::new(optimistic))),
-            on_success,
-            on_error,
-            None,
-        );
+        let mut submit = self.submission(reset_on_success, on_success, on_error);
+        submit.optimistic = Some(OnceOptimistic::FnOnce(Box::new(optimistic)));
+        submit.run(Source::Controlled);
     }
 
-    /// Submits the controller's currently stored controlled + array field values.
+    /// Submits the controller's current scalar and array values.
     pub fn submit(
         &self,
         reset_on_success: bool,
         on_success: Option<Callback<P::Output>>,
         on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
     ) {
-        submit_controlled(*self, reset_on_success, None, on_success, on_error, None);
+        self.submission(reset_on_success, on_success, on_error)
+            .run(Source::Controlled);
     }
 }
 
-pub(super) fn submit_controlled<P>(
-    ctrl: UseActionForm<P>,
-    reset_on_success: bool,
-    optimistic: Option<FormOptimisticMode<P>>,
-    on_success: Option<Callback<P::Output>>,
-    on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
-    on_rejected: Option<Callback<Vec<(String, String)>>>,
-) where
+impl<P> Submission<P>
+where
     P: Procedure<Effect = Action> + 'static,
     P::Args: FormDecode,
     P::Output: Clone,
     P::Error: DomainStatus + core::fmt::Debug,
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
-    let snap = ctrl.state.with(ActionFormState::snapshot_current);
-    submit_snapshot_inner(
-        ctrl,
-        FormPairs::from_pairs(snap.pairs.clone()),
-        snap,
-        reset_on_success,
-        optimistic.map(OnceOptimistic::Mode),
-        on_success,
-        on_error,
-        on_rejected,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn submit_dom_pairs<P>(
-    ctrl: UseActionForm<P>,
-    pairs: FormPairs,
-    reset_on_success: bool,
-    optimistic: Option<FormOptimisticMode<P>>,
-    on_success: Option<Callback<P::Output>>,
-    on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
-    on_rejected: Option<Callback<Vec<(String, String)>>>,
-) where
-    P: Procedure<Effect = Action> + 'static,
-    P::Args: FormDecode,
-    P::Output: Clone,
-    P::Error: DomainStatus + core::fmt::Debug,
-    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
-{
-    let raw: Vec<(String, String)> = pairs.as_slice().to_vec();
-    if raw.len() > DEFAULT_MAX_FORM_FIELDS {
-        ctrl.set_form_error(format!(
-            "form exceeds maximum of {DEFAULT_MAX_FORM_FIELDS} fields"
-        ));
-        return;
-    }
-    let snap = ctrl.state.with(|st| st.snapshot_from_pairs(raw));
-    submit_snapshot_inner(
-        ctrl,
-        pairs,
-        snap,
-        reset_on_success,
-        optimistic.map(OnceOptimistic::Mode),
-        on_success,
-        on_error,
-        on_rejected,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn submit_snapshot_inner<P>(
-    ctrl: UseActionForm<P>,
-    pairs: FormPairs,
-    snap: SubmittedSnapshot,
-    reset_on_success: bool,
-    optimistic: Option<OnceOptimistic<P>>,
-    on_success: Option<Callback<P::Output>>,
-    on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
-    on_rejected: Option<Callback<Vec<(String, String)>>>,
-) where
-    P: Procedure<Effect = Action> + 'static,
-    P::Args: FormDecode,
-    P::Output: Clone,
-    P::Error: DomainStatus + core::fmt::Debug,
-    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
-{
-    if ctrl.action.is_pending() || ctrl.is_validating() {
-        return;
-    }
-    if snap.pairs.len() > DEFAULT_MAX_FORM_FIELDS {
-        ctrl.set_form_error(format!(
-            "form exceeds maximum of {DEFAULT_MAX_FORM_FIELDS} fields"
-        ));
-        return;
-    }
-    let validation = ctrl
-        .state
-        .try_with(|st| st.validate_snapshot(&snap))
-        .unwrap_or(super::state::ValidationOutcome {
-            sync_errors: Vec::new(),
-            all_errors: Vec::new(),
-        });
-    if !validation.all_errors.is_empty() {
-        let _ = ctrl.state.try_write(|st| {
-            // Write ONLY synchronous errors into field_errors/row.errors; keep async errors
-            // exclusively in `async_errors` so a subsequent passing async check clears cleanly!
-            st.apply_validation_errors(&validation.sync_errors, &snap);
-            st.form_error = None;
+    fn reject(&self, settle: Option<Settle>, outcome: ValidationOutcome, message: Option<String>) {
+        let _ = self.ctrl.state.try_write(|st| {
+            st.apply_validation_errors(&outcome.sync_errors);
+            if let Some(msg) = &message {
+                st.form_error = Some(msg.clone());
+            }
             st.record_rejection();
         });
-        if let Some(cb) = on_rejected {
-            let _ = cb.try_call(validation.all_errors);
+        if let Some(cb) = settle {
+            cb(FormSettlement::Rejected {
+                fields: &outcome.all_errors,
+                message: message.as_deref(),
+            });
         }
-        return;
+        if let Some(cb) = self.rejected {
+            let _ = cb.try_call(outcome.all_errors);
+        }
     }
-    match P::Args::from_form(&pairs) {
-        Err(field_errs) => {
-            let list = field_errs.to_pairs();
-            let _ = ctrl.state.try_write(|st| {
-                st.apply_validation_errors(&list, &snap);
-                st.form_error = None;
-                st.record_rejection();
-            });
-            if let Some(cb) = on_rejected {
-                let _ = cb.try_call(list);
+
+    pub fn run(self, source: Source<'_>) {
+        let ctrl = self.ctrl;
+        let state = ctrl.state;
+        if !state.is_alive()
+            || ctrl.is_pending()
+            || ctrl.is_validating()
+            || !matches!(
+                state.try_with_untracked(|st| st.submitting.replace(true)),
+                Ok(false)
+            )
+        {
+            return;
+        }
+        let _guard = Submitting(state);
+        let mut settle = None;
+        let pairs = match source {
+            Source::Controlled => None,
+            Source::Browser("") if ctrl.has_authoritative_controlled_values() => None,
+            Source::Browser(text) => {
+                ctrl.mark_dom_input_source();
+                match FormPairs::from_urlencoded_limited(text, DEFAULT_MAX_FORM_FIELDS) {
+                    Ok(pairs) => Some(pairs),
+                    Err(msg) => {
+                        self.reject(None, ValidationOutcome::default(), Some(msg.into()));
+                        return;
+                    }
+                }
             }
+            Source::Pairs(pairs) => Some(pairs),
+            Source::Controller(prepare) => {
+                let Some((pairs, finish)) = prepare() else {
+                    return;
+                };
+                settle = Some(finish);
+                Some(pairs)
+            }
+        };
+        let Ok(snap) = state.try_with(|st| match pairs {
+            Some(pairs) => st.snapshot_from_pairs(pairs),
+            None => st.snapshot_current(),
+        }) else {
+            return;
+        };
+        if snap.pairs.as_slice().len() > DEFAULT_MAX_FORM_FIELDS {
+            self.reject(
+                settle,
+                ValidationOutcome::default(),
+                Some(format!(
+                    "form exceeds maximum of {DEFAULT_MAX_FORM_FIELDS} fields"
+                )),
+            );
+            return;
         }
-        Ok(typed_args) => {
-            let key = match &optimistic {
-                Some(OnceOptimistic::Mode(FormOptimisticMode::DefaultOptimistic {
-                    action_key,
-                    ..
-                })) => Some(action_key(&typed_args)),
-                _ => None,
-            };
-            let bridge = ctrl.action.bridge();
-            let entities = bridge.entity_store().clone();
-            let (client, pending_guard) = ctrl.action.begin_pending_guard_for(key);
-            let req_seq = pending_guard.req_seq;
-            let start_clear_epoch = pending_guard.start_clear_epoch;
+        let Ok(checks) = state.try_with(|st| st.validation(&snap)) else {
+            return;
+        };
+        let validation = checks.run();
+        if !state.try_with(|st| st.is_current(&snap)).unwrap_or(false) || ctrl.is_validating() {
+            return;
+        }
+        if !validation.all_errors.is_empty() {
+            self.reject(settle, validation, None);
+            return;
+        }
+        let typed_args = match P::Args::from_form(&snap.pairs) {
+            Ok(args) => args,
+            Err(errors) => {
+                let all_errors = errors.to_pairs();
+                let sync_errors = all_errors.clone();
+                self.reject(
+                    settle,
+                    ValidationOutcome {
+                        all_errors,
+                        sync_errors,
+                    },
+                    None,
+                );
+                return;
+            }
+        };
+        let optimistic = self.optimistic;
+        let reset = self.reset;
+        let on_success = self.success;
+        let on_error = self.error;
+        let on_rejected = self.rejected;
+        let action = ctrl.action;
+        let _ = state.try_write(ActionFormState::clear_errors);
+        let key = match &optimistic {
+            Some(OnceOptimistic::Mode(FormOptimisticMode::DefaultOptimistic {
+                action_key,
+                ..
+            })) => Some(action_key(&typed_args)),
+            _ => None,
+        };
+        let bridge = ctrl.action.bridge();
+        let entities = bridge.entity_store().clone();
+        let (client, pending_guard) = ctrl.action.begin_pending_guard_for(key);
+        let req_seq = pending_guard.req_seq;
+        let start_clear_epoch = pending_guard.start_clear_epoch;
 
-            let (opt_guard, entity_guard, on_settled_fn) = match optimistic {
-                None => (None, None, None),
-                Some(OnceOptimistic::FnOnce(f)) => {
-                    let h = client.apply_optimistic(|tx| f(&typed_args, tx));
-                    if h.touched_count() > 0 {
-                        let _ = bridge.flush_dirty_slots();
-                    }
-                    (
-                        Some(OptimisticDropGuard {
-                            client: client.clone(),
-                            handle: Some(h),
-                        }),
-                        None,
-                        None,
-                    )
+        let custom_guard = |h: nativeview_query::OptimisticHandle| {
+            if h.touched_count() > 0 {
+                let _ = bridge.flush_dirty_slots();
+            }
+            (
+                Some(OptimisticDropGuard {
+                    client: client.clone(),
+                    handle: Some(h),
+                }),
+                None,
+                None,
+            )
+        };
+        let (opt_guard, entity_guard, on_settled_fn) = match optimistic {
+            None => (None, None, None),
+            Some(OnceOptimistic::FnOnce(f)) => {
+                custom_guard(client.apply_optimistic(|tx| f(&typed_args, tx)))
+            }
+            Some(OnceOptimistic::Mode(FormOptimisticMode::Custom(f))) => {
+                custom_guard(client.apply_optimistic(|tx| f(&typed_args, tx)))
+            }
+            Some(OnceOptimistic::Mode(FormOptimisticMode::DefaultOptimistic {
+                apply_query,
+                apply_entity,
+                on_settled,
+                ..
+            })) => {
+                let start_entity_epoch = entities.clear_epoch();
+                let eh = entities.apply_optimistic(|tx| apply_entity(&typed_args, tx));
+                let entity_touched = eh.touched_count() > 0;
+                let entity_guard = EntityOptimisticDropGuard {
+                    entities: entities.clone(),
+                    start_clear_epoch: start_entity_epoch,
+                    handle: entity_touched.then_some(eh),
+                };
+                let qh = client.apply_optimistic(|tx| apply_query(&typed_args, tx));
+                let query_touched = qh.touched_count() > 0;
+                let query_guard = OptimisticDropGuard {
+                    client: client.clone(),
+                    handle: Some(qh),
+                };
+                if entity_touched || query_touched {
+                    let _ = bridge.flush_dirty_slots();
                 }
-                Some(OnceOptimistic::Mode(FormOptimisticMode::Custom(f))) => {
-                    let h = client.apply_optimistic(|tx| f(&typed_args, tx));
-                    if h.touched_count() > 0 {
-                        let _ = bridge.flush_dirty_slots();
-                    }
-                    (
-                        Some(OptimisticDropGuard {
-                            client: client.clone(),
-                            handle: Some(h),
-                        }),
-                        None,
-                        None,
-                    )
-                }
-                Some(OnceOptimistic::Mode(FormOptimisticMode::DefaultOptimistic {
-                    apply_query,
-                    apply_entity,
-                    on_settled,
-                    ..
-                })) => {
-                    let start_entity_epoch = entities.clear_epoch();
-                    let eh = entities.apply_optimistic(|tx| apply_entity(&typed_args, tx));
-                    let entity_touched = eh.touched_count() > 0;
-                    let entity_guard = EntityOptimisticDropGuard {
-                        entities: entities.clone(),
-                        start_clear_epoch: start_entity_epoch,
-                        handle: entity_touched.then_some(eh),
-                    };
-                    let qh = client.apply_optimistic(|tx| apply_query(&typed_args, tx));
-                    let query_touched = qh.touched_count() > 0;
-                    let query_guard = OptimisticDropGuard {
-                        client: client.clone(),
-                        handle: Some(qh),
-                    };
-                    if entity_touched || query_touched {
-                        let _ = bridge.flush_dirty_slots();
-                    }
-                    (Some(query_guard), Some(entity_guard), Some(on_settled))
-                }
-            };
+                (Some(query_guard), Some(entity_guard), Some(on_settled))
+            }
+        };
 
-            let (state, action, mounted_cb) =
-                (ctrl.state, ctrl.action, ctrl.mounted.with(Rc::clone));
-            let _ = state.try_write(|st| {
-                st.field_errors.clear();
-                st.form_error = None;
-                st.focus_error_target = None;
-            });
-            let _ = bridge.spawn_in_provider(async move {
-                let result = action
-                    .call_opt_with_pending_guard(
-                        client,
-                        entities,
-                        typed_args,
-                        pending_guard,
-                        opt_guard,
-                        entity_guard,
-                        on_settled_fn,
-                    )
-                    .await;
-                match result {
-                    Ok(reply) if action.is_latest_seq_in_epoch(req_seq, start_clear_epoch) => {
-                        let _ = state.try_write(|st| {
-                            st.submit_count = st.submit_count.saturating_add(1);
-                            st.field_errors.clear();
-                            st.form_error = None;
-                            st.focus_error_target = None;
-                            st.commit_pristine_baseline(&snap, reset_on_success);
-                        });
-                        if mounted_cb.get()
-                            && let Some(cb) = on_success
-                        {
-                            let _ = cb.try_call(reply.value);
+        let _ = bridge.spawn_in_provider(async move {
+            let result = action
+                .call_opt_with_pending_guard(
+                    client,
+                    entities,
+                    typed_args,
+                    pending_guard,
+                    opt_guard,
+                    entity_guard,
+                    on_settled_fn,
+                )
+                .await;
+            if !action.is_latest_seq_in_epoch(req_seq, start_clear_epoch) {
+                return;
+            }
+            match result {
+                Ok(reply) => {
+                    let Ok(tasks) = state.try_write(|st| {
+                        st.submit_count = st.submit_count.saturating_add(1);
+                        st.commit_pristine_baseline(&snap, reset)
+                    }) else {
+                        return;
+                    };
+                    for task in tasks {
+                        task.cancel();
+                    }
+                    if let Some(cb) = settle {
+                        cb(FormSettlement::Succeeded { reset });
+                    }
+                    if let Some(cb) = on_success {
+                        let _ = cb.try_call(reply.value);
+                    }
+                }
+                Err(err) => {
+                    let errors = match err.as_ref() {
+                        RpcError::Domain { error, .. } => {
+                            error.field_errors().map(|e| e.to_pairs())
                         }
+                        _ => None,
                     }
-                    Err(err) if action.is_latest_seq_in_epoch(req_seq, start_clear_epoch) => {
-                        let mut rejected = Vec::new();
-                        let _ = state.try_write(|st| {
-                            match err.as_ref() {
-                                RpcError::Domain { error, .. }
-                                    if error.field_errors().is_some() =>
-                                {
-                                    if let Some(fe) = error.field_errors() {
-                                        rejected = fe.to_pairs();
-                                        st.apply_server_field_errors(&rejected, &snap);
-                                    }
-                                }
-                                other => {
-                                    st.field_errors.clear();
-                                    st.form_error = Some(other.to_string());
-                                }
-                            }
+                    .filter(|list| !list.is_empty());
+                    let message = errors.is_none().then(|| err.to_string());
+                    let original = settle.as_ref().and_then(|_| errors.clone());
+                    let Ok(rejected) = state.try_write(|st| {
+                        let rejected = if let Some(list) = errors {
+                            st.apply_server_field_errors(list, &snap)
+                        } else {
+                            st.form_error.clone_from(&message);
+                            Vec::new()
+                        };
+                        if message.is_some() || !rejected.is_empty() {
                             st.record_rejection();
-                        });
-                        if mounted_cb.get() {
-                            if !rejected.is_empty()
-                                && let Some(cb) = on_rejected
-                            {
-                                let _ = cb.try_call(rejected);
-                            }
-                            if let Some(cb) = on_error {
-                                let _ = cb.try_call(err);
-                            }
                         }
+                        rejected
+                    }) else {
+                        return;
+                    };
+                    if let Some(cb) = settle {
+                        cb(FormSettlement::Rejected {
+                            fields: original.as_deref().unwrap_or(&rejected),
+                            message: message.as_deref(),
+                        });
                     }
-                    _ => {}
+                    if !rejected.is_empty()
+                        && let Some(cb) = on_rejected
+                    {
+                        let _ = cb.try_call(rejected);
+                    }
+                    if let Some(cb) = on_error {
+                        let _ = cb.try_call(err);
+                    }
                 }
-            });
-        }
+            }
+        });
     }
 }

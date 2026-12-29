@@ -293,3 +293,37 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> View for QueryClientProvider
         });
     }
 }
+
+/// Report configuration errors through the nearest native error boundary. Infallible hooks
+/// still need an inert handle while the faulted subtree unwinds (including abort-only WASM).
+#[cold]
+pub(super) fn missing_provider() -> QueryBridge {
+    use nativeview_query::{ManualClock, QueryClientConfig, erased_query_client_with_clock};
+    use nativeview_rpc::{BoxFuture, RawCall, RawReply, Transport, TransportError};
+
+    const MISSING: &str = "nativeview-query-view hooks must be called inside a QueryClientProvider";
+    struct MissingProvider;
+    impl Transport for MissingProvider {
+        fn call_raw<'a>(&'a self, _:RawCall) -> BoxFuture<'a,Result<RawReply,TransportError>>{
+            Box::pin(std::future::ready(Err(TransportError::new(MISSING))))
+        }
+    }
+
+    nativeview_reactive::throw_ui_error(MISSING);
+    let scope=current_scope_id();
+    let client=erased_query_client_with_clock(
+        MissingProvider,
+        Shared::new(ManualClock::new(0)),
+        QueryClientConfig::default(),
+    );
+    let entities=EntityStore::with_clock(client.clock());
+    let bridge=QueryBridge::new_full(
+        client,entities,scope,current_surface_waker(),SleepHandle(default_sleep_callback()),
+        new_unauth_queue(),Shared::new(AtomicBool::new(false)),Shared::new(AtomicU64::new(0)),
+        None,None,false,
+    );
+    bridge.self_value.set(Some(bridge.clone()));
+    bridge.mark_unmounted();
+    provide_context_in_scope(scope,bridge.clone());
+    bridge
+}
