@@ -108,7 +108,7 @@ internal struct NvSwiftUISegmentedControlView: View {
 /// (`NvSegmentedControlTables.SegmentedControl.key`) nodes with native `SwiftUI.Picker`
 /// (`.pickerStyle(.segmented)`), dispatching `SegmentedControlEvent::Change` with the chosen
 /// segment index in `p0` and deferring whenever visual children exist.
-public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
+public final class NvSegmentedControlOverlayComponent: NvControlOverlayComponent, Sendable {
     public init() {}
 
     public var tableKey: Key64 { NvSegmentedControlTables.SegmentedControl.key }
@@ -168,122 +168,36 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
             })
     }
 
-    public func makeDescriptor(
-        tables: NvRuntimeTables,
-        table: TableReader,
-        rowIndex: Int,
-        nodeIndex: Int,
-        nodeId: NodeId,
-        borderBox: CGRect,
-        visibleClip: CGRect?,
-        opacity: Double
-    ) -> NvAnyOverlayDescriptor? {
-        if tables.hasVisualChildren(nodeIndex) { return nil }
-        let clipped = visibleClip.map { borderBox.intersection($0) } ?? borderBox
-        guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return nil }
-        guard let model = NvSegmentedControlModel.decode(
-            table: table,
-            row: rowIndex,
+    public func decodeControl(
+        tables: NvRuntimeTables, table: TableReader, rowIndex: Int,
+        resolveResource: (UInt32, Key64) -> [UInt8]?
+    ) -> NvSegmentedControlModel? {
+        NvSegmentedControlModel.decode(
+            table: table, row: rowIndex,
             resolveText: { tables.scene.text($0) },
-            resolveResource: { tables.flatResource($0, kind: $1) }
-        ) else { return nil }
-
-        return NvSegmentedControlDescriptor.overlay(
-            tableKey: tableKey,
-            tables: tables,
-            nodeIndex: nodeIndex,
-            nodeId: nodeId,
-            borderBox: borderBox,
-            visibleClip: visibleClip,
-            opacity: opacity,
-            model: model
+            resolveResource: resolveResource
         )
     }
 
-    public func paintFallback(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {
-        let tables = paintContext.tables
-        let idx = paintContext.nodeIndex
-        if tables.hasVisualChildren(idx) { return }
-        guard let decoded = NvSegmentedControlModel.decode(
-            table: paintContext.table,
-            row: paintContext.rowIndex,
-            resolveText: { tables.scene.text($0) },
-            resolveResource: { id, kind in
-                tables.flatResource(id, kind: kind) ?? paintContext.store.flatResource(id, kind: kind, in: tables.scene)
-            }
-        ) else { return }
-
-        let effectiveDisabled = decoded.disabled || tables.isSubtreeDisabled(idx)
-        let isRtl = tables.scene.facts.layoutDirectionAt(UInt32(idx)) == nvLayoutDirRtl
-        let rect = paintContext.rect
-        let bgFillColor = NvSceneRenderer.resolveBackgroundColor(tables, idx, store: paintContext.store)
-        let hasExplicitBg = bgFillColor != nil || tables.backgroundFillResourceId(idx) != 0
-        let borderColor = tables.borderColor(idx)
-        let borderWidth = tables.borderWidth(idx)
-        let borderRadius = tables.borderRadius(idx)
-        let explicitZero = tables.hasExplicitZeroBorderRadius(idx)
-        let nodeOpacity = tables.opacity(idx)
-        let explicitTextColor: NvColor? = tables.typography.flatMap { typo in
-            tables.scene.inheritedRow(typo, forNode: idx, field: NvTables.Typography.color)
-                .flatMap { NvColor(typo.color($0, NvTables.Typography.color)) }
-        }
-        let explicitFontSize: CGFloat = tables.typography.flatMap { typo in
-            tables.scene.inheritedRow(typo, forNode: idx, field: NvTables.Typography.fontSize)
-                .flatMap { typo.f32($0, NvTables.Typography.fontSize) }
-                .flatMap { ($0.isFinite && $0 > 0) ? CGFloat($0) : nil }
-        } ?? 13
-
-        var ctx = context
-        if effectiveDisabled && nodeOpacity >= 1.0 { ctx.opacity *= NvSegmentedControlModel.disabledAlpha }
-
-        let rawRadius: CGFloat = borderRadius > 0
-            ? borderRadius
-            : (explicitZero ? 0 : CGFloat(NvSegmentedControlModel.outerRadiusPx))
-        let radius = NvOverlayGeometry.clampedCornerRadius(rawRadius, in: rect.size)
-        let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
-        if let bg = bgFillColor {
-            ctx.fill(shape, with: .color(bg))
-        }
-
-        Self.draw(
-            decoded,
-            in: rect,
-            cornerRadius: radius,
-            isRtl: isRtl,
-            isDark: NvSystemAppearance.isDark(),
-            hasExplicitBackground: hasExplicitBg,
-            hasExplicitBorder: borderWidth > 0,
-            textColorOverride: explicitTextColor,
-            fontSize: explicitFontSize,
-            into: &ctx
-        )
-
-        if borderWidth > 0, let stroke = NvSceneRenderer.color(borderColor) {
-            let inset = borderWidth * 0.5
-            let sr = rect.width > borderWidth && rect.height > borderWidth ? rect.insetBy(dx: inset, dy: inset) : rect
-            let strokePath = radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset)) : Path(sr)
-            ctx.stroke(strokePath, with: .color(stroke), lineWidth: borderWidth)
-        }
+    public func controlAccessibilityValue(for model: NvSegmentedControlModel) -> String? {
+        model.displayText
     }
 
-    public func accessibilityInfo(
-        tables: NvRuntimeTables,
-        table: TableReader,
-        rowIndex: Int,
-        nodeIndex: Int
-    ) -> NvOverlayAccessibilityInfo? {
-        if tables.hasVisualChildren(nodeIndex) { return nil }
-        guard let model = NvSegmentedControlModel.decode(
-            table: table,
-            row: rowIndex,
-            resolveText: { tables.scene.text($0) },
-            resolveResource: { tables.flatResource($0, kind: $1) }
-        ) else { return nil }
-        return NvOverlayAccessibilityInfo(
-            role: .button,
-            label: model.label,
-            value: model.displayText.isEmpty ? nil : model.displayText
+    public var controlFallbackMetrics: NvControlFallbackMetrics? {
+        NvControlFallbackMetrics(
+            cornerRadius: CGFloat(NvSegmentedControlModel.outerRadiusPx),
+            fontSize: 13,
+            disabledAlpha: NvSegmentedControlModel.disabledAlpha
         )
+    }
+
+    public func drawControlFallback(
+        _ model: NvSegmentedControlModel,
+        in rect: CGRect,
+        style: NvControlFallbackStyle,
+        into context: inout GraphicsContext
+    ) {
+        Self.draw(model, in: rect, fallback: style, into: &context)
     }
 
     @MainActor
@@ -303,8 +217,16 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
         hasExplicitBorder: Bool = false,
         textColorOverride: NvColor? = nil,
         fontSize: CGFloat = 13,
+        fallback: NvControlFallbackStyle? = nil,
         into context: inout GraphicsContext
     ) {
+        let cornerRadius = fallback?.cornerRadius ?? cornerRadius
+        let isRtl = fallback?.isRtl ?? isRtl
+        let isDark = fallback?.isDark ?? isDark
+        let hasExplicitBackground = fallback?.hasExplicitBackground ?? hasExplicitBackground
+        let hasExplicitBorder = fallback?.hasExplicitBorder ?? hasExplicitBorder
+        let textColorOverride = fallback?.textColorOverride ?? textColorOverride
+        let fontSize = fallback?.fontSize ?? fontSize
         let w = rect.width
         let h = rect.height
         guard w.isFinite, h.isFinite, w > 0, h > 0 else { return }

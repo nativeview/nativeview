@@ -273,23 +273,19 @@ public struct BoundComponentSlots: @unchecked Sendable {
     public func hasTimeVaryingNodes(in tables: NvRuntimeTables) -> Bool {
         guard maskLo != 0 || maskHi != 0 || overlayMaskLo != 0 || overlayMaskHi != 0 else { return false }
         let scene = tables.scene
-        for s in 0..<slots.count {
-            guard let entry = slots[s], let table = scene.table(entry.tableIndex), table.rowCount > 0 else { continue }
-            for r in 0..<table.rowCount {
-                let idx = table.isSparse ? (table.owner(r).flatMap { scene.index(of: NodeId(raw: $0)) } ?? -1) : r
-                guard idx >= 0, let row = scene.row(idx), row.primary_slot == UInt8(s), !tables.isDisplayNone(idx) else { continue }
-                if entry.component.isTimeVarying(tables: tables, table: table, rowIndex: r, nodeIndex: idx) { return true }
+        func anyActive<C>(_ list: [(component: C, tableIndex: Int)?], _ check: (C, TableReader, Int, Int) -> Bool) -> Bool {
+            for s in 0..<list.count {
+                guard let entry = list[s], let table = scene.table(entry.tableIndex), table.rowCount > 0 else { continue }
+                for r in 0..<table.rowCount {
+                    let idx = table.isSparse ? (table.owner(r).flatMap { scene.index(of: NodeId(raw: $0)) } ?? -1) : r
+                    guard idx >= 0, let row = scene.row(idx), row.primary_slot == UInt8(s), !tables.isDisplayNone(idx) else { continue }
+                    if check(entry.component, table, r, idx) { return true }
+                }
             }
+            return false
         }
-        for s in 0..<overlaySlots.count {
-            guard let entry = overlaySlots[s], let table = scene.table(entry.tableIndex), table.rowCount > 0 else { continue }
-            for r in 0..<table.rowCount {
-                let idx = table.isSparse ? (table.owner(r).flatMap { scene.index(of: NodeId(raw: $0)) } ?? -1) : r
-                guard idx >= 0, let row = scene.row(idx), row.primary_slot == UInt8(s), !tables.isDisplayNone(idx) else { continue }
-                if entry.component.isTimeVarying(in: tables, nodeIndex: idx) { return true }
-            }
-        }
-        return false
+        return anyActive(slots) { $0.isTimeVarying(tables: tables, table: $1, rowIndex: $2, nodeIndex: $3) }
+            || anyActive(overlaySlots) { c, _, _, idx in c.isTimeVarying(in: tables, nodeIndex: idx) }
     }
 }
 

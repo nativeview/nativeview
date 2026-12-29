@@ -79,6 +79,8 @@ final class MockRuntime: @unchecked Sendable {
     var memoryPressureReport = NvMemoryTrimReport(participants_notified: 1, _pad: 0, bytes_freed: 1024, entries_evicted: 2)
 
     private var pinned: [UnsafeMutableRawPointer] = []
+    /// Keeps published `SceneFactsTable` instances alive across nested `withScene` borrows until `reset()`.
+    private var pinnedFacts: [SceneFactsTable<NvSceneFact>] = []
     private var view = NvSceneView()
     /// Scene facts of `view` (kept alive with it).
     private var facts = SceneFactsTable<NvSceneFact>(nodeCapacity: 0) { NvSceneFact(fact_id: $0, stride: $1, count: $2, data: $3) }
@@ -108,6 +110,7 @@ final class MockRuntime: @unchecked Sendable {
         registeredInterfaces = []; unregisteredInterfaces = []
         memoryPressureCalls = []
         memoryPressureReport = NvMemoryTrimReport(participants_notified: 1, _pad: 0, bytes_freed: 1024, entries_evicted: 2)
+        pinnedFacts = []
     }
 
     fileprivate func pin<T>(_ values: [T]) -> UnsafePointer<T>? {
@@ -132,6 +135,7 @@ final class MockRuntime: @unchecked Sendable {
         // Like the runtime: every scroll container's offset, sorted by node id.
         let scrollOffsets = scroll.keys.sorted().map { NvScrollOffset(node_id: $0, x: scroll[$0]!.0, y: scroll[$0]!.1) }
         facts = SceneFactsTable(nodeCapacity: active.rows.count) { NvSceneFact(fact_id: $0, stride: $1, count: $2, data: $3) }
+        pinnedFacts.append(facts)
         for (slot, state) in active.topLayerStates().enumerated() { facts.topLayerStates[slot] = state }
         for (slot, kind) in active.boxKinds { facts.boxKinds[slot] = kind }
         (facts.topmostModal, facts.closeTarget) = active.topLayerFacts()

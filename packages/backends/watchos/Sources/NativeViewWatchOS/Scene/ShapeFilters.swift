@@ -6,16 +6,21 @@ import SwiftUI
 
 /// `Visual.filter` / `Visual.backdrop_filter` and spread drop-shadow helpers for [`NvShapePaint`].
 extension NvShapePaint {
+    private static func withFilterList<R>(
+        _ resId: UInt32, _ t: NvRuntimeTables, store: NvSceneStore,
+        default fallback: R, _ body: (NvFilterListView) -> R
+    ) -> R {
+        guard resId != 0 else { return fallback }
+        return store.withFlatResource(resId, kind: NvFilterListView.resourceKind, in: t.scene) { raw in
+            NvFilterListView.decode(raw).map(body) ?? fallback
+        } ?? fallback
+    }
+
     /// Applies the decoded stages of filter resource `resId` as `GraphicsContext` filters.
     private static func addFilterResource(
-        _ resId: UInt32,
-        _ t: NvRuntimeTables,
-        store: NvSceneStore,
-        into ctx: inout GraphicsContext
+        _ resId: UInt32, _ t: NvRuntimeTables, store: NvSceneStore, into ctx: inout GraphicsContext
     ) {
-        guard resId != 0 else { return }
-        _ = store.withFlatResource(resId, kind: NvFilterListView.resourceKind, in: t.scene) { raw in
-            guard let list = NvFilterListView.decode(raw) else { return }
+        withFilterList(resId, t, store: store, default: ()) { list in
             for idx in 0..<Int(list.stageCount) {
                 let f = { list.stageF(idx, $0) }
                 switch list.stage(idx).kind {
@@ -34,27 +39,20 @@ extension NvShapePaint {
                     let color = Color(.sRGB, red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255, opacity: Double(c.a) / 255)
                     ctx.addFilter(.shadow(color: color, radius: CGFloat(f(2)), x: CGFloat(f(0)), y: CGFloat(f(1))))
                 default:
-                    // GraphicsContext has no morphology or directional blur filter.
                     continue
                 }
             }
         }
     }
 
-    /// `Visual.filter` as `GraphicsContext` filters: `.blur(radius:)` (the deviation),
-    /// `.colorMatrix` (the Rust-computed 4x5 matrix) and `.shadow`. The context applies them to
-    /// each later drawing operation of the node and its subtree.
+    /// `Visual.filter` as `GraphicsContext` filters: `.blur(radius:)`, `.colorMatrix`, and `.shadow`.
     static func addFilters(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore, into ctx: inout GraphicsContext) {
         addFilterResource(t.filterResourceId(i), t, store: store, into: &ctx)
     }
 
     /// Returns `true` when node `i` has a live `Visual.backdrop_filter` with at least one stage.
     static func hasBackdropFilter(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore) -> Bool {
-        let resId = t.backdropFilterResourceId(i)
-        guard resId != 0 else { return false }
-        return (store.withFlatResource(resId, kind: NvFilterListView.resourceKind, in: t.scene) { raw in
-            (NvFilterListView.decode(raw)?.stageCount ?? 0) > 0
-        } ?? nil) ?? false
+        withFilterList(t.backdropFilterResourceId(i), t, store: store, default: false) { $0.stageCount > 0 }
     }
 
     /// Applies `Visual.backdrop_filter` stages onto `ctx` for backdrop replay compositing.
@@ -64,56 +62,41 @@ extension NvShapePaint {
 
     /// True when node `i` has a drop-shadow stage with non-zero `spread`.
     static func hasFilterSpreadShadow(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore) -> Bool {
-        let resId = t.filterResourceId(i)
-        guard resId != 0 else { return false }
-        return (store.withFlatResource(resId, kind: NvFilterListView.resourceKind, in: t.scene) { raw in
-            guard let list = NvFilterListView.decode(raw) else { return false }
-            for idx in 0..<Int(list.stageCount) where list.stage(idx).kind == nvFilterStageDropShadow {
-                if abs(list.stageF(idx, 3)) > 1e-3, list.stage(idx).color.a > 0 { return true }
+        withFilterList(t.filterResourceId(i), t, store: store, default: false) { list in
+            (0..<Int(list.stageCount)).contains { idx in
+                list.stage(idx).kind == nvFilterStageDropShadow
+                    && abs(list.stageF(idx, 3)) > 1e-3
+                    && list.stage(idx).color.a > 0
             }
-            return false
-        } ?? nil) ?? false
+        }
     }
 
     /// Extra logical pixels a spread drop-shadow can paint outside `rect`.
     static func filterSpreadOutset(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore) -> CGFloat {
-        let resId = t.filterResourceId(i)
-        guard resId != 0 else { return 0 }
-        return (store.withFlatResource(resId, kind: NvFilterListView.resourceKind, in: t.scene) { raw -> CGFloat in
-            guard let list = NvFilterListView.decode(raw) else { return 0 }
+        withFilterList(t.filterResourceId(i), t, store: store, default: 0) { list in
             var acc: CGFloat = 0
             for idx in 0..<Int(list.stageCount) where list.stage(idx).kind == nvFilterStageDropShadow {
                 acc += max(abs(CGFloat(list.stageF(idx, 0))), abs(CGFloat(list.stageF(idx, 1))))
                     + 3 * CGFloat(list.stageF(idx, 2)) + max(0, CGFloat(list.stageF(idx, 3)))
             }
             return acc
-        } ?? nil) ?? 0
+        }
     }
 
     /// Dilate/erode the rendered alpha silhouette, tint, blur, and offset each spread drop-shadow.
     static func drawFilterSpreadShadows(
-        silhouette: CGImage,
-        in dest: CGRect,
-        _ t: NvRuntimeTables,
-        _ i: Int,
-        store: NvSceneStore,
-        scale: CGFloat,
-        into ctx: inout GraphicsContext
+        silhouette: CGImage, in dest: CGRect, _ t: NvRuntimeTables, _ i: Int,
+        store: NvSceneStore, scale: CGFloat, into ctx: inout GraphicsContext
     ) {
-        let resId = t.filterResourceId(i)
-        guard resId != 0 else { return }
-        _ = store.withFlatResource(resId, kind: NvFilterListView.resourceKind, in: t.scene) { raw in
-            guard let list = NvFilterListView.decode(raw) else { return }
+        withFilterList(t.filterResourceId(i), t, store: store, default: ()) { list in
             for idx in 0..<Int(list.stageCount) {
                 let st = list.stage(idx)
-                guard st.kind == nvFilterStageDropShadow else { continue }
                 let spread = CGFloat(list.stageF(idx, 3))
-                guard abs(spread) > 1e-3, st.color.a > 0 else { continue }
-                let dx = CGFloat(list.stageF(idx, 0)), dy = CGFloat(list.stageF(idx, 1))
-                let sigma = CGFloat(list.stageF(idx, 2))
+                guard st.kind == nvFilterStageDropShadow, abs(spread) > 1e-3, st.color.a > 0 else { continue }
                 guard let shadow = spreadShadowImage(
-                    silhouette, spread: spread * scale, sigma: sigma * scale,
-                    dx: dx * scale, dy: dy * scale, color: (st.color.r, st.color.g, st.color.b, st.color.a)
+                    silhouette, spread: spread * scale, sigma: CGFloat(list.stageF(idx, 2)) * scale,
+                    dx: CGFloat(list.stageF(idx, 0)) * scale, dy: CGFloat(list.stageF(idx, 1)) * scale,
+                    color: (st.color.r, st.color.g, st.color.b, st.color.a)
                 ) else { continue }
                 ctx.draw(Image(decorative: shadow, scale: scale), in: dest)
             }

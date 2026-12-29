@@ -42,21 +42,21 @@ public struct NvToggleStyleOverrides: Equatable, Sendable {
 }
 
 /// Mounted overlay descriptor for one standalone visible `nv.toggle` node in surface coordinates.
-public struct NvToggleDescriptor: Identifiable, Equatable, Sendable {
-    public let id: NodeId
-    public let frame: CGRect
-    public let visibleClip: CGRect?
-    public let model: NvToggleModel
-    public let coreDisabled: Bool
-    public let isDisabled: Bool
-    public let style: NvToggleStyleOverrides
-    public let opacity: Double
-    public let accessibilityLabel: String
-    public let accessibilityHint: String?
-    public let accessibilityValue: String?
-    public let accessibilityHidden: Bool
+public typealias NvToggleDescriptor = NvControlDescriptor<NvToggleModel>
 
-    public init(
+extension NvToggleModel: NvControlModel {}
+
+public extension NvControlDescriptor where Model == NvToggleModel {
+    var style: NvToggleStyleOverrides {
+        NvToggleStyleOverrides(
+            background: background,
+            borderColor: borderColor,
+            borderWidth: borderWidth,
+            borderRadius: borderRadius
+        )
+    }
+
+    init(
         id: NodeId,
         frame: CGRect,
         visibleClip: CGRect?,
@@ -69,18 +69,14 @@ public struct NvToggleDescriptor: Identifiable, Equatable, Sendable {
         accessibilityValue: String? = nil,
         accessibilityHidden: Bool = false
     ) {
-        self.id = id
-        self.frame = frame
-        self.visibleClip = visibleClip
-        self.model = model
-        self.coreDisabled = coreDisabled
-        self.isDisabled = model.disabled || coreDisabled
-        self.style = style
-        self.opacity = opacity.isFinite ? min(1.0, max(0.0, opacity)) : 1.0
-        self.accessibilityLabel = accessibilityLabel
-        self.accessibilityHint = accessibilityHint
-        self.accessibilityValue = accessibilityValue
-        self.accessibilityHidden = accessibilityHidden
+        self.init(
+            id: id, frame: frame, visibleClip: visibleClip, model: model, coreDisabled: coreDisabled,
+            background: style.background, borderColor: style.borderColor,
+            borderWidth: style.borderWidth, borderRadius: style.borderRadius,
+            opacity: opacity, accessibilityLabel: accessibilityLabel,
+            accessibilityHint: accessibilityHint, accessibilityValue: accessibilityValue,
+            accessibilityHidden: accessibilityHidden
+        )
     }
 }
 
@@ -219,7 +215,7 @@ internal struct NvSwiftUIToggleView: View {
 /// Opt-in SwiftUI `NvSwiftUIOverlayComponent` realizing standalone `nv.toggle`
 /// (`NvToggleTables.Toggle.key`) nodes with native `SwiftUI.Toggle` on macOS/iOS/visionOS,
 /// dispatching `.press` via `NvSurfaceController` and deferring whenever visual children exist.
-public final class NvToggleOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
+public final class NvToggleOverlayComponent: NvControlOverlayComponent, Sendable {
     public init() {}
 
     public var tableKey: Key64 { NvToggleTables.Toggle.key }
@@ -270,52 +266,15 @@ public final class NvToggleOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         return input.measureFixedBox(width: sz.width, height: sz.height)
     }
 
-    public func makeDescriptor(
-        tables: NvRuntimeTables,
-        table: TableReader,
-        rowIndex: Int,
-        nodeIndex: Int,
-        nodeId: NodeId,
-        borderBox: CGRect,
-        visibleClip: CGRect?,
-        opacity: Double
-    ) -> NvAnyOverlayDescriptor? {
-        if tables.hasVisualChildren(nodeIndex) {
-            return nil
-        }
-        let clipped = visibleClip.map { borderBox.intersection($0) } ?? borderBox
-        guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return nil }
-        guard let model = NvToggleModel.decode(
-            table: table,
-            row: rowIndex,
-            resolveText: { tables.scene.text($0) }
-        ) else { return nil }
+    public func decodeControl(
+        tables: NvRuntimeTables, table: TableReader, rowIndex: Int,
+        resolveResource _: (UInt32, Key64) -> [UInt8]?
+    ) -> NvToggleModel? {
+        NvToggleModel.decode(table: table, row: rowIndex, resolveText: { tables.scene.text($0) })
+    }
 
-        let a11y = tables.accessibility(nodeIndex)
-        let a11yLabel = a11y?.label?.isEmpty == false ? a11y?.label : nil
-        let hint = a11y?.hint?.isEmpty == true ? nil : a11y?.hint
-        let explicitValue = a11y?.value?.isEmpty == false ? a11y?.value : nil
-        let payload = NvToggleDescriptor(
-            id: nodeId,
-            frame: borderBox,
-            visibleClip: visibleClip,
-            model: model,
-            coreDisabled: tables.isDisabled(nodeIndex),
-            style: NvToggleStyleOverrides.decode(tables: tables, nodeIndex: nodeIndex),
-            opacity: opacity,
-            accessibilityLabel: a11yLabel ?? model.label,
-            accessibilityHint: hint,
-            accessibilityValue: explicitValue,
-            accessibilityHidden: a11y?.hidden == true
-        )
-        return NvAnyOverlayDescriptor(
-            id: nodeId,
-            tableKey: tableKey,
-            frame: borderBox,
-            visibleClip: visibleClip,
-            opacity: opacity,
-            payload: payload
-        )
+    public func controlAccessibilityValue(for model: NvToggleModel) -> String? {
+        model.checked ? "1" : "0"
     }
 
     public func paintFallback(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {
@@ -327,7 +286,7 @@ public final class NvToggleOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             row: paintContext.rowIndex,
             resolveText: { paintContext.tables.scene.text($0) }
         ) else { return }
-        let effectiveDisabled = decoded.disabled || paintContext.tables.isDisabled(paintContext.nodeIndex)
+        let effectiveDisabled = decoded.disabled || paintContext.tables.isSubtreeDisabled(paintContext.nodeIndex)
         let model = NvToggleModel(
             checked: decoded.checked,
             disabled: effectiveDisabled,
@@ -361,27 +320,6 @@ public final class NvToggleOverlayComponent: NvSwiftUIOverlayComponent, Sendable
                 : Path(sr)
             context.stroke(strokePath, with: .color(stroke), lineWidth: style.borderWidth)
         }
-    }
-
-    public func accessibilityInfo(
-        tables: NvRuntimeTables,
-        table: TableReader,
-        rowIndex: Int,
-        nodeIndex: Int
-    ) -> NvOverlayAccessibilityInfo? {
-        if tables.hasVisualChildren(nodeIndex) {
-            return nil
-        }
-        guard let model = NvToggleModel.decode(
-            table: table,
-            row: rowIndex,
-            resolveText: { tables.scene.text($0) }
-        ) else { return nil }
-        return NvOverlayAccessibilityInfo(
-            role: .button,
-            label: model.label,
-            value: model.checked ? "1" : "0"
-        )
     }
 
     @MainActor

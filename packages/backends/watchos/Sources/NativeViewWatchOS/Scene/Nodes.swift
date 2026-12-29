@@ -136,18 +136,17 @@ public struct NvRuntimeTables {
     public func background(_ i: Int) -> NvColor? { NvColor(visualField(i) { $0.color($1, NvTables.Visual.background) }) }
     public func borderColor(_ i: Int) -> NvColor? { NvColor(visualField(i) { $0.color($1, NvTables.Visual.borderColor) }) }
     public func borderWidth(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.borderWidth) } ?? 0)) }
-    public func borderStyle(_ i: Int) -> NvBorderStyle { NvBorderStyle(rawValue: visualField(i) { $0.enumValue($1, NvTables.Visual.borderStyle) } ?? 0) ?? .solid }
-    public func outlineStyle(_ i: Int) -> NvBorderStyle { NvBorderStyle(rawValue: visualField(i) { $0.enumValue($1, NvTables.Visual.outlineStyle) } ?? 0) ?? .solid }
-    public func boxBordersId(_ i: Int) -> UInt32 { visualField(i) { $0.u32($1, NvTables.Visual.boxBorders) } ?? 0 }
+    public func borderStyle(_ i: Int) -> NvBorderStyle { enumField(visual, i, NvTables.Visual.borderStyle, default: .solid) }
+    public func outlineStyle(_ i: Int) -> NvBorderStyle { enumField(visual, i, NvTables.Visual.outlineStyle, default: .solid) }
+    public func boxBordersId(_ i: Int) -> UInt32 { visualU32(i, NvTables.Visual.boxBorders) }
     public func isRtl(_ i: Int) -> Bool {
-        var cur = i
-        for _ in 0..<scene.nodeCapacity {
-            if let layout, let lr = self.row(layout, cur), let d = layout.enumValue(lr, NvTables.Layout.direction) {
-                if d == NvDirection.rtl.rawValue { return true }; if d == NvDirection.ltr.rawValue { return false }
-            }
-            guard let p = scene.row(cur)?.parentId, let next = scene.index(of: p), next != cur else { break }; cur = next
-        }
-        return false
+        guard let layout else { return false }
+        return walkAncestors(i) { cur in
+            guard let r = row(layout, cur), let raw = layout.enumValue(r, NvTables.Layout.direction) else { return nil }
+            if raw == NvDirection.rtl.rawValue { return true }
+            if raw == NvDirection.ltr.rawValue { return false }
+            return nil
+        } ?? false
     }
     public func resolvedBoxBorders(_ i: Int) -> NvResolvedBoxBorders {
         let bbId = boxBordersId(i)
@@ -173,31 +172,17 @@ public struct NvRuntimeTables {
             && (visual.enumValue(r, NvTables.Visual.overflowX) ?? 0) == NvOverflow.visible.rawValue
             && (visual.enumValue(r, NvTables.Visual.overflowY) ?? 0) == NvOverflow.visible.rawValue
     }
-    public func mixBlendMode(_ i: Int) -> NvBlendMode {
-        NvBlendMode(rawValue: visualField(i) { $0.enumValue($1, NvTables.Visual.mixBlendMode) } ?? 0) ?? .normal
-    }
-    public func maskImageResourceId(_ i: Int) -> UInt32 { visualField(i) { $0.u32($1, NvTables.Visual.maskImage) } ?? 0 }
+    public func mixBlendMode(_ i: Int) -> NvBlendMode { enumField(visual, i, NvTables.Visual.mixBlendMode, default: .normal) }
+    public func maskImageResourceId(_ i: Int) -> UInt32 { visualU32(i, NvTables.Visual.maskImage) }
     public func cornerCurveContinuous(_ i: Int) -> Bool {
         (visualField(i) { $0.enumValue($1, NvTables.Visual.cornerCurve) } ?? 0) == NvCornerCurve.continuous.rawValue
     }
-    public func clipPathResourceId(_ i: Int) -> UInt32 {
-        visualField(i) { $0.u32($1, NvTables.Visual.clipPath) } ?? 0
-    }
-    public func borderShapeResourceId(_ i: Int) -> UInt32 {
-        visualField(i) { $0.u32($1, NvTables.Visual.borderShape) } ?? 0
-    }
-    public func filterResourceId(_ i: Int) -> UInt32 {
-        visualField(i) { $0.u32($1, NvTables.Visual.filter) } ?? 0
-    }
-    public func backdropFilterResourceId(_ i: Int) -> UInt32 {
-        visualField(i) { $0.u32($1, NvTables.Visual.backdropFilter) } ?? 0
-    }
-    public func boxShadowsResourceId(_ i: Int) -> UInt32 {
-        visualField(i) { $0.u32($1, NvTables.Visual.boxShadows) } ?? 0
-    }
-    public func backgroundFillResourceId(_ i: Int) -> UInt32 {
-        visualField(i) { $0.u32($1, NvTables.Visual.backgroundFill) } ?? 0
-    }
+    public func clipPathResourceId(_ i: Int) -> UInt32 { visualU32(i, NvTables.Visual.clipPath) }
+    public func borderShapeResourceId(_ i: Int) -> UInt32 { visualU32(i, NvTables.Visual.borderShape) }
+    public func filterResourceId(_ i: Int) -> UInt32 { visualU32(i, NvTables.Visual.filter) }
+    public func backdropFilterResourceId(_ i: Int) -> UInt32 { visualU32(i, NvTables.Visual.backdropFilter) }
+    public func boxShadowsResourceId(_ i: Int) -> UInt32 { visualU32(i, NvTables.Visual.boxShadows) }
+    public func backgroundFillResourceId(_ i: Int) -> UInt32 { visualU32(i, NvTables.Visual.backgroundFill) }
     public func outlineColor(_ i: Int) -> NvColor? { NvColor(visualField(i) { $0.color($1, NvTables.Visual.outlineColor) }) }
     public func outlineWidth(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.outlineWidth) } ?? 0)) }
     public func outlineOffset(_ i: Int) -> CGFloat {
@@ -206,10 +191,7 @@ public struct NvRuntimeTables {
     }
     public func opacity(_ i: Int) -> Double { Double(min(1, max(0, visualField(i) { $0.f32($1, NvTables.Visual.opacity) } ?? 1))) }
     /// The node's sealed `nv.transform` (identity without a row).
-    public func transform2D(_ i: Int) -> NvTransform2D {
-        guard let transform, let r = row(transform, i) else { return .identity }
-        return NvTransform2D(transform, row: r)
-    }
+    public func transform2D(_ i: Int) -> NvTransform2D { tableField(transform, i) { NvTransform2D($0, row: $1) } ?? .identity }
     public func zIndex(_ i: Int) -> Int32 { visualField(i) { $0.i32($1, NvTables.Visual.zIndex) } ?? 0 }
     public func isSticky(_ i: Int) -> Bool { nvIsStickyNode(scene, layout: layout, at: i) }
     public func stickyOffset(_ i: Int, store: NvSceneStore) -> CGPoint {
@@ -232,25 +214,11 @@ public struct NvRuntimeTables {
     }
 
     public func effectiveIsRtl(_ i: Int) -> Bool {
-        if i >= 0 && UInt32(scene.facts.layoutDirectionAt(UInt32(i))) == nvLayoutDirRtl {
-            return true
-        }
-        guard let layout else { return false }
-        var cur = i, depth = 0
-        while scene.isLive(cur), depth < scene.nodeCapacity {
-            if let r = row(layout, cur), let raw = layout.enumValue(r, NvTables.Layout.direction) {
-                if raw == NvDirection.rtl.rawValue { return true }
-                if raw == NvDirection.ltr.rawValue { return false }
-            }
-            guard let p = scene.row(cur)?.parentId, let next = scene.index(of: p), next != cur else { break }
-            cur = next; depth += 1
-        }
-        return false
+        (i >= 0 && UInt32(scene.facts.layoutDirectionAt(UInt32(i))) == nvLayoutDirRtl) || isRtl(i)
     }
 
     public func visibility(_ i: Int) -> NvVisibility {
-        if isDisplayNone(i) { return .hidden }
-        return NvVisibility(rawValue: visualField(i) { $0.enumValue($1, NvTables.Visual.visibility) } ?? 0) ?? .inherit
+        isDisplayNone(i) ? .hidden : enumField(visual, i, NvTables.Visual.visibility, default: .inherit)
     }
 
     /// `overflow != visible` on either axis, or a scroll container.
@@ -261,9 +229,47 @@ public struct NvRuntimeTables {
         return x != NvOverflow.visible.rawValue || y != NvOverflow.visible.rawValue
     }
 
+    @inline(__always)
+    private func tableField<T>(_ table: TableReader?, _ i: Int, _ read: (TableReader, Int) -> T?) -> T? {
+        guard let table, let r = row(table, i) else { return nil }
+        return read(table, r)
+    }
+
+    @inline(__always)
     private func visualField<T>(_ i: Int, _ read: (TableReader, Int) -> T?) -> T? {
-        guard let visual, let r = row(visual, i) else { return nil }
-        return read(visual, r)
+        tableField(visual, i, read)
+    }
+
+    @inline(__always)
+    private func visualU32(_ i: Int, _ f: FieldSpec) -> UInt32 {
+        visualField(i) { $0.u32($1, f) } ?? 0
+    }
+
+    @inline(__always)
+    private func enumField<E: RawRepresentable>(
+        _ table: TableReader?, _ i: Int, _ f: FieldSpec, default fallback: E
+    ) -> E where E.RawValue == UInt32 {
+        tableField(table, i) { $0.enumValue($1, f) }.flatMap(E.init(rawValue:)) ?? fallback
+    }
+
+    @inline(__always)
+    private func positiveScrollFloat(_ i: Int, _ f: FieldSpec) -> Float? {
+        guard let v = tableField(scroll, i, { $0.f32($1, f) }), v.isFinite, v > 0 else { return nil }
+        return v
+    }
+
+    /// Walks live ancestors from node `i` upward, stopping at the first non-nil result or cycle bound.
+    @inline(__always)
+    internal func walkAncestors<R>(_ i: Int, _ body: (Int) -> R?) -> R? {
+        var cur = i
+        var depth = 0
+        while scene.isLive(cur), depth < scene.nodeCapacity {
+            if let found = body(cur) { return found }
+            guard let p = scene.row(cur)?.parentId, let next = scene.index(of: p), next != cur else { break }
+            cur = next
+            depth += 1
+        }
+        return nil
     }
 
     // MARK: Content
@@ -277,78 +283,35 @@ public struct NvRuntimeTables {
         return string(text, i, NvTables.Text.text)
     }
     public func isScroll(_ i: Int) -> Bool { row(scroll, i) != nil }
-    public func scrollAxes(_ i: Int) -> NvScrollAxes {
-        guard let scroll, let r = row(scroll, i), let raw = scroll.enumValue(r, NvTables.Scroll.axes) else { return .vertical }
-        return NvScrollAxes(rawValue: raw) ?? .vertical
-    }
-    public func scrollFadingEdgeLength(_ i: Int) -> CGFloat {
-        guard let scroll, let r = row(scroll, i), let v = scroll.f32(r, NvTables.Scroll.fadingEdgeLength), v.isFinite, v > 0 else { return 0 }
-        return CGFloat(v)
-    }
-    public func scrollVirtualTotalWidth(_ i: Int) -> Float? {
-        guard let scroll, let r = row(scroll, i), let v = scroll.f32(r, NvTables.Scroll.virtualTotalWidth), v.isFinite, v > 0 else { return nil }
-        return v
-    }
-    public func scrollVirtualTotalHeight(_ i: Int) -> Float? {
-        guard let scroll, let r = row(scroll, i), let v = scroll.f32(r, NvTables.Scroll.virtualTotalHeight), v.isFinite, v > 0 else { return nil }
-        return v
-    }
-    public func scrollPaging(_ i: Int) -> Bool {
-        guard let scroll, let r = row(scroll, i) else { return false }
-        return scroll.bool(r, NvTables.Scroll.paging) == true
-    }
-    public func scrollSnapAxis(_ i: Int) -> NvScrollSnapAxis {
-        guard let scroll, let r = row(scroll, i),
-              let raw = scroll.enumValue(r, NvTables.Scroll.scrollSnapAxis)
-        else { return .none_ }
-        return NvScrollSnapAxis(rawValue: raw) ?? .none_
-    }
-    public func scrollSnapStrictness(_ i: Int) -> NvScrollSnapStrictness {
-        guard let scroll, let r = row(scroll, i),
-              let raw = scroll.enumValue(r, NvTables.Scroll.scrollSnapStrictness)
-        else { return .proximity }
-        return NvScrollSnapStrictness(rawValue: raw) ?? .proximity
-    }
+    public func scrollAxes(_ i: Int) -> NvScrollAxes { enumField(scroll, i, NvTables.Scroll.axes, default: .vertical) }
+    public func scrollFadingEdgeLength(_ i: Int) -> CGFloat { CGFloat(positiveScrollFloat(i, NvTables.Scroll.fadingEdgeLength) ?? 0) }
+    public func scrollVirtualTotalWidth(_ i: Int) -> Float? { positiveScrollFloat(i, NvTables.Scroll.virtualTotalWidth) }
+    public func scrollVirtualTotalHeight(_ i: Int) -> Float? { positiveScrollFloat(i, NvTables.Scroll.virtualTotalHeight) }
+    public func scrollPaging(_ i: Int) -> Bool { tableField(scroll, i) { $0.bool($1, NvTables.Scroll.paging) } == true }
+    public func scrollSnapAxis(_ i: Int) -> NvScrollSnapAxis { enumField(scroll, i, NvTables.Scroll.scrollSnapAxis, default: .none_) }
+    public func scrollSnapStrictness(_ i: Int) -> NvScrollSnapStrictness { enumField(scroll, i, NvTables.Scroll.scrollSnapStrictness, default: .proximity) }
     public func scrollPadding(_ i: Int) -> (top: Float, right: Float, bottom: Float, left: Float) {
-        guard let scroll, let r = row(scroll, i) else { return (0, 0, 0, 0) }
-        return (
-            Float(scroll.u32(r, NvTables.Scroll.scrollPaddingTop) ?? 0),
-            Float(scroll.u32(r, NvTables.Scroll.scrollPaddingRight) ?? 0),
-            Float(scroll.u32(r, NvTables.Scroll.scrollPaddingBottom) ?? 0),
-            Float(scroll.u32(r, NvTables.Scroll.scrollPaddingLeft) ?? 0)
-        )
+        tableField(scroll, i) { s, r in
+            (
+                Float(s.u32(r, NvTables.Scroll.scrollPaddingTop) ?? 0),
+                Float(s.u32(r, NvTables.Scroll.scrollPaddingRight) ?? 0),
+                Float(s.u32(r, NvTables.Scroll.scrollPaddingBottom) ?? 0),
+                Float(s.u32(r, NvTables.Scroll.scrollPaddingLeft) ?? 0)
+            )
+        } ?? (0, 0, 0, 0)
     }
-    public func scrollSnapAlign(_ i: Int) -> NvScrollSnapAlign {
-        guard let layout, let r = row(layout, i),
-              let raw = layout.enumValue(r, NvTables.Layout.scrollSnapAlign)
-        else { return .none_ }
-        return NvScrollSnapAlign(rawValue: raw) ?? .none_
-    }
-    public func scrollSnapStop(_ i: Int) -> NvScrollSnapStop {
-        guard let layout, let r = row(layout, i),
-              let raw = layout.enumValue(r, NvTables.Layout.scrollSnapStop)
-        else { return .normal }
-        return NvScrollSnapStop(rawValue: raw) ?? .normal
-    }
-    public func hasScrollSnapOrPaging(_ i: Int) -> Bool {
-        scrollPaging(i) || scrollSnapAxis(i) != .none_
-    }
-    public func scrollKeyboardDismissMode(_ i: Int) -> NvKeyboardDismissMode {
-        guard let scroll, let r = row(scroll, i),
-              let raw = scroll.enumValue(r, NvTables.Scroll.keyboardDismissMode)
-        else { return .none_ }
-        return NvKeyboardDismissMode(rawValue: raw) ?? .none_
-    }
-    public func scrollRequestedSeq(_ i: Int) -> UInt32 {
-        guard let scroll, let r = row(scroll, i) else { return 0 }
-        return scroll.u32(r, NvTables.Scroll.requestedScrollSeq) ?? 0
-    }
+    public func scrollSnapAlign(_ i: Int) -> NvScrollSnapAlign { enumField(layout, i, NvTables.Layout.scrollSnapAlign, default: .none_) }
+    public func scrollSnapStop(_ i: Int) -> NvScrollSnapStop { enumField(layout, i, NvTables.Layout.scrollSnapStop, default: .normal) }
+    public func hasScrollSnapOrPaging(_ i: Int) -> Bool { scrollPaging(i) || scrollSnapAxis(i) != .none_ }
+    public func scrollKeyboardDismissMode(_ i: Int) -> NvKeyboardDismissMode { enumField(scroll, i, NvTables.Scroll.keyboardDismissMode, default: .none_) }
+    public func scrollRequestedSeq(_ i: Int) -> UInt32 { tableField(scroll, i) { $0.u32($1, NvTables.Scroll.requestedScrollSeq) } ?? 0 }
     /// Content extent of scroll container `i` (children bounds + optional virtual totals).
     public func scrollContentSize(_ i: Int) -> CGSize {
         let box = rect(i)
         let rtl = effectiveIsRtl(i)
         var minX: CGFloat = 0
-        var cw = box.width, ch = box.height
+        var cw = box.width
+        var ch = box.height
         for c in paintOrderedChildren(i) {
             let cr = rect(c)
             if rtl { minX = min(minX, cr.minX - box.minX) }
@@ -369,19 +332,12 @@ public struct NvRuntimeTables {
     public func isInteractive(_ i: Int) -> Bool { row(interaction, i) != nil }
 
     public func isDisabled(_ i: Int) -> Bool {
-        guard let interaction, let r = row(interaction, i) else { return false }
-        return interaction.bool(r, NvTables.Interaction.disabled) == true
+        tableField(interaction, i) { $0.bool($1, NvTables.Interaction.disabled) } == true
     }
 
     public func isSubtreeDisabled(_ i: Int) -> Bool {
         guard interaction != nil else { return false }
-        var cur = i, depth = 0
-        while scene.isLive(cur), depth < scene.nodeCapacity {
-            if isDisabled(cur) { return true }
-            guard let p = scene.row(cur)?.parentId, let n = scene.index(of: p), n != cur else { break }
-            cur = n; depth += 1
-        }
-        return false
+        return walkAncestors(i) { isDisabled($0) ? true : nil } ?? false
     }
 
     public func interactionEvents(_ i: Int) -> UInt32 {
@@ -394,10 +350,8 @@ public struct NvRuntimeTables {
 
     // MARK: Tree
 
-    /// `true` when node `i` has at least one live non-inline, non-hoisted child that is not
-    /// `display: none` (descending through inline span wrappers to match `paintOrderedChildren`).
-    public func hasVisualChildren(_ i: Int) -> Bool {
-        guard let rootIds = scene.children(of: i) else { return false }
+    private func forEachVisualChild(_ i: Int, _ visit: (Int) -> Bool) {
+        guard let rootIds = scene.children(of: i) else { return }
         var stack: [UnsafeBufferPointer<UInt32>] = [rootIds]
         while !stack.isEmpty {
             let kids = stack.removeLast()
@@ -407,31 +361,39 @@ public struct NvRuntimeTables {
                     if stack.count < 64, let nested = scene.children(of: c) { stack.append(nested) }
                     continue
                 }
-                if !isDisplayNone(c) { return true }
+                if !visit(c) { return }
             }
         }
-        return false
+    }
+
+    /// `true` when node `i` has at least one live non-inline, non-hoisted child that is not
+    /// `display: none` (descending through inline span wrappers to match `paintOrderedChildren`).
+    public func hasVisualChildren(_ i: Int) -> Bool {
+        var found = false
+        forEachVisualChild(i) { c in
+            guard isDisplayNone(c) else {
+                found = true
+                return false
+            }
+            return true
+        }
+        return found
     }
 
     /// Live non-inline child slots of `i` in paint order (stable by `z_index`), descending through
     /// inline span wrappers so inline embedded widget boxes (`Display::InlineBlock | InlineFlex`)
     /// inside paragraph roots paint and hit-test as box children.
     public func paintOrderedChildren(_ i: Int) -> [Int] {
-        guard let rootIds = scene.children(of: i) else { return [] }
-        var out: [Int] = []; out.reserveCapacity(rootIds.count)
-        var needsSort = false; var lastRank: Int64 = .min
-        var stack: [UnsafeBufferPointer<UInt32>] = [rootIds]
-        while !stack.isEmpty {
-            let kids = stack.removeLast()
-            for raw in kids {
-                guard let c = scene.index(of: NodeId(raw: raw)), !isHoisted(c) else { continue }
-                if scene.isInline(c) {
-                    if stack.count < 64, let nested = scene.children(of: c) { stack.append(nested) }
-                    continue
-                }
-                let rank = nvStickyPaintRank(zIndex: zIndex(c), isSticky: isSticky(c))
-                needsSort = needsSort || rank < lastRank; lastRank = max(lastRank, rank); out.append(c)
-            }
+        var out: [Int] = []
+        if let rootIds = scene.children(of: i) { out.reserveCapacity(rootIds.count) }
+        var needsSort = false
+        var lastRank: Int64 = .min
+        forEachVisualChild(i) { c in
+            let rank = nvStickyPaintRank(zIndex: zIndex(c), isSticky: isSticky(c))
+            if rank < lastRank { needsSort = true }
+            lastRank = max(lastRank, rank)
+            out.append(c)
+            return true
         }
         return needsSort ? out.enumerated().sorted {
             (nvStickyPaintRank(zIndex: zIndex($0.element), isSticky: isSticky($0.element)), $0.offset)

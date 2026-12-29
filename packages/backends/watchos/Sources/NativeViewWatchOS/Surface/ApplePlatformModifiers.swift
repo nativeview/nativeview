@@ -42,33 +42,37 @@ public struct NvAppleDeviceProfile: Equatable, Sendable {
 
     public static var current: NvAppleDeviceProfile { forPlatform(.current) }
 
+    internal init(
+        platform: NvApplePlatform, isTenFootUI: Bool = false, isCompactWatch: Bool = false,
+        isSpatial: Bool = false, supportsWebView: Bool = false, supportsPointer: Bool = false,
+        supportsTouch: Bool = false, supportsDigitalCrown: Bool = false, supportsSiriRemote: Bool = false,
+        defaultOverscanRatio: CGFloat = 0.0, recommendedMinimumHitTargetPt: CGFloat
+    ) {
+        self.platform = platform
+        self.isTenFootUI = isTenFootUI
+        self.isCompactWatch = isCompactWatch
+        self.isSpatial = isSpatial
+        self.supportsWebView = supportsWebView
+        self.supportsPointer = supportsPointer
+        self.supportsTouch = supportsTouch
+        self.supportsDigitalCrown = supportsDigitalCrown
+        self.supportsSiriRemote = supportsSiriRemote
+        self.defaultOverscanRatio = defaultOverscanRatio
+        self.recommendedMinimumHitTargetPt = recommendedMinimumHitTargetPt
+    }
+
     public static func forPlatform(_ platform: NvApplePlatform) -> NvAppleDeviceProfile {
         switch platform {
         case .macOS:
-            return Self(platform: .macOS, isTenFootUI: false, isCompactWatch: false, isSpatial: false,
-                        supportsWebView: true, supportsPointer: true, supportsTouch: false,
-                        supportsDigitalCrown: false, supportsSiriRemote: false,
-                        defaultOverscanRatio: 0.0, recommendedMinimumHitTargetPt: 28.0)
+            return Self(platform: .macOS, supportsWebView: true, supportsPointer: true, recommendedMinimumHitTargetPt: 28.0)
         case .iOS:
-            return Self(platform: .iOS, isTenFootUI: false, isCompactWatch: false, isSpatial: false,
-                        supportsWebView: true, supportsPointer: false, supportsTouch: true,
-                        supportsDigitalCrown: false, supportsSiriRemote: false,
-                        defaultOverscanRatio: 0.0, recommendedMinimumHitTargetPt: 44.0)
+            return Self(platform: .iOS, supportsWebView: true, supportsTouch: true, recommendedMinimumHitTargetPt: 44.0)
         case .tvOS:
-            return Self(platform: .tvOS, isTenFootUI: true, isCompactWatch: false, isSpatial: false,
-                        supportsWebView: false, supportsPointer: false, supportsTouch: false,
-                        supportsDigitalCrown: false, supportsSiriRemote: true,
-                        defaultOverscanRatio: NvTvOverscanInsets.defaultRatio, recommendedMinimumHitTargetPt: 66.0)
+            return Self(platform: .tvOS, isTenFootUI: true, supportsSiriRemote: true, defaultOverscanRatio: NvTvOverscanInsets.defaultRatio, recommendedMinimumHitTargetPt: 66.0)
         case .watchOS:
-            return Self(platform: .watchOS, isTenFootUI: false, isCompactWatch: true, isSpatial: false,
-                        supportsWebView: false, supportsPointer: false, supportsTouch: true,
-                        supportsDigitalCrown: true, supportsSiriRemote: false,
-                        defaultOverscanRatio: 0.0, recommendedMinimumHitTargetPt: 38.0)
+            return Self(platform: .watchOS, isCompactWatch: true, supportsTouch: true, supportsDigitalCrown: true, recommendedMinimumHitTargetPt: 38.0)
         case .visionOS:
-            return Self(platform: .visionOS, isTenFootUI: false, isCompactWatch: false, isSpatial: true,
-                        supportsWebView: true, supportsPointer: true, supportsTouch: true,
-                        supportsDigitalCrown: false, supportsSiriRemote: false,
-                        defaultOverscanRatio: 0.0, recommendedMinimumHitTargetPt: 60.0)
+            return Self(platform: .visionOS, isSpatial: true, supportsWebView: true, supportsPointer: true, supportsTouch: true, recommendedMinimumHitTargetPt: 60.0)
         }
     }
 }
@@ -293,15 +297,11 @@ public extension View {
     /// (with `.always` limit behavior when `alwaysStop` is true) and falls back cleanly on older OS.
     @ViewBuilder
     func nvScrollSnapTargetBehavior(enabled: Bool, alwaysStop: Bool = false) -> some View {
-        if enabled {
-            if #available(iOS 17.0, macOS 14.0, tvOS 17.0, watchOS 10.0, visionOS 1.0, *) {
-                if alwaysStop {
-                    self.scrollTargetBehavior(.viewAligned(limitBehavior: .always))
-                } else {
-                    self.scrollTargetBehavior(.viewAligned)
-                }
+        if enabled, #available(iOS 17.0, macOS 14.0, tvOS 17.0, watchOS 10.0, visionOS 1.0, *) {
+            if alwaysStop {
+                self.scrollTargetBehavior(.viewAligned(limitBehavior: .always))
             } else {
-                self
+                self.scrollTargetBehavior(.viewAligned)
             }
         } else {
             self
@@ -311,12 +311,8 @@ public extension View {
     /// Applies native SwiftUI `.scrollTargetLayout()` on iOS 17+/macOS 14+ with clean fallback on older OS.
     @ViewBuilder
     func nvScrollSnapTargetLayout(enabled: Bool = true) -> some View {
-        if enabled {
-            if #available(iOS 17.0, macOS 14.0, tvOS 17.0, watchOS 10.0, visionOS 1.0, *) {
-                self.scrollTargetLayout()
-            } else {
-                self
-            }
+        if enabled, #available(iOS 17.0, macOS 14.0, tvOS 17.0, watchOS 10.0, visionOS 1.0, *) {
+            self.scrollTargetLayout()
         } else {
             self
         }

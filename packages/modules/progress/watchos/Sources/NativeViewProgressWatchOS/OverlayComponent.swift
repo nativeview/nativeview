@@ -43,17 +43,31 @@ public struct NvProgressStyleOverrides: Equatable, Sendable {
 
 /// Mounted overlay descriptor for one standalone visible `nv.progress` node in surface coordinates.
 public struct NvProgressDescriptor: Identifiable, Equatable, Sendable {
-    public let id: NodeId
-    public let frame: CGRect
-    public let visibleClip: CGRect?
+    public let meta: NvOverlayNodeMeta
     public let model: NvProgressModel
     public let fixedNowEpochS: Int64?
     public let style: NvProgressStyleOverrides
-    public let opacity: Double
-    public let accessibilityLabel: String
-    public let accessibilityHint: String?
-    public let accessibilityValue: String?
-    public let accessibilityHidden: Bool
+
+    public var id: NodeId { meta.id }
+    public var frame: CGRect { meta.frame }
+    public var visibleClip: CGRect? { meta.visibleClip }
+    public var opacity: Double { meta.opacity }
+    public var accessibilityLabel: String { meta.accessibilityLabel }
+    public var accessibilityHint: String? { meta.accessibilityHint }
+    public var accessibilityValue: String? { meta.accessibilityValue }
+    public var accessibilityHidden: Bool { meta.accessibilityHidden }
+
+    public init(
+        meta: NvOverlayNodeMeta,
+        model: NvProgressModel,
+        fixedNowEpochS: Int64? = nil,
+        style: NvProgressStyleOverrides = NvProgressStyleOverrides()
+    ) {
+        self.meta = meta
+        self.model = model
+        self.fixedNowEpochS = fixedNowEpochS
+        self.style = style
+    }
 
     public init(
         id: NodeId,
@@ -68,17 +82,14 @@ public struct NvProgressDescriptor: Identifiable, Equatable, Sendable {
         accessibilityValue: String? = nil,
         accessibilityHidden: Bool = false
     ) {
-        self.id = id
-        self.frame = frame
-        self.visibleClip = visibleClip
+        self.meta = NvOverlayNodeMeta(
+            id: id, frame: frame, visibleClip: visibleClip, opacity: opacity,
+            accessibilityLabel: accessibilityLabel, accessibilityHint: accessibilityHint,
+            accessibilityValue: accessibilityValue, accessibilityHidden: accessibilityHidden
+        )
         self.model = model
         self.fixedNowEpochS = fixedNowEpochS
         self.style = style
-        self.opacity = opacity.isFinite ? min(1.0, max(0.0, opacity)) : 1.0
-        self.accessibilityLabel = accessibilityLabel
-        self.accessibilityHint = accessibilityHint
-        self.accessibilityValue = accessibilityValue
-        self.accessibilityHidden = accessibilityHidden
     }
 }
 
@@ -275,38 +286,22 @@ public final class NvProgressOverlayComponent: NvSwiftUIOverlayComponent, Sendab
         visibleClip: CGRect?,
         opacity: Double
     ) -> NvAnyOverlayDescriptor? {
-        if tables.hasVisualChildren(nodeIndex) {
-            return nil
+        standaloneOverlay(
+            tables: tables, nodeIndex: nodeIndex, nodeId: nodeId,
+            borderBox: borderBox, visibleClip: visibleClip, opacity: opacity
+        ) { () -> NvProgressDescriptor? in
+            guard let model = NvProgressModel.decode(table: table, row: rowIndex) else { return nil }
+            let meta = NvOverlayNodeMeta.read(
+                tables: tables, nodeIndex: nodeIndex, nodeId: nodeId,
+                borderBox: borderBox, visibleClip: visibleClip, opacity: opacity
+            )
+            return NvProgressDescriptor(
+                meta: meta,
+                model: model,
+                fixedNowEpochS: fixedNowEpochS,
+                style: NvProgressStyleOverrides.decode(tables: tables, nodeIndex: nodeIndex)
+            )
         }
-        let clipped = visibleClip.map { borderBox.intersection($0) } ?? borderBox
-        guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return nil }
-        guard let model = NvProgressModel.decode(table: table, row: rowIndex) else { return nil }
-
-        let a11y = tables.accessibility(nodeIndex)
-        let label = a11y?.label?.isEmpty == false ? a11y!.label! : ""
-        let hint = a11y?.hint?.isEmpty == true ? nil : a11y?.hint
-        let explicitValue = a11y?.value?.isEmpty == false ? a11y?.value : nil
-        let payload = NvProgressDescriptor(
-            id: nodeId,
-            frame: borderBox,
-            visibleClip: visibleClip,
-            model: model,
-            fixedNowEpochS: fixedNowEpochS,
-            style: NvProgressStyleOverrides.decode(tables: tables, nodeIndex: nodeIndex),
-            opacity: opacity,
-            accessibilityLabel: label,
-            accessibilityHint: hint,
-            accessibilityValue: explicitValue,
-            accessibilityHidden: a11y?.hidden == true
-        )
-        return NvAnyOverlayDescriptor(
-            id: nodeId,
-            tableKey: tableKey,
-            frame: borderBox,
-            visibleClip: visibleClip,
-            opacity: opacity,
-            payload: payload
-        )
     }
 
     public func paintFallback(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {

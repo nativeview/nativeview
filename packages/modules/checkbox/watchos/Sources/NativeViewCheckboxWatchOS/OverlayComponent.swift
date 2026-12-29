@@ -7,56 +7,9 @@ import NativeViewWatchOS
 import SwiftUI
 
 /// Mounted overlay descriptor for one standalone visible `nv.checkbox` node in surface coordinates.
-public struct NvCheckboxDescriptor: Identifiable, Equatable, Sendable {
-    public let id: NodeId
-    public let frame: CGRect
-    public let visibleClip: CGRect?
-    public let model: NvCheckboxModel
-    public let coreDisabled: Bool
-    public let isDisabled: Bool
-    public let background: NvColor?
-    public let borderColor: NvColor?
-    public let borderWidth: CGFloat
-    public let borderRadius: CGFloat
-    public let opacity: Double
-    public let accessibilityLabel: String
-    public let accessibilityHint: String?
-    public let accessibilityValue: String?
-    public let accessibilityHidden: Bool
+public typealias NvCheckboxDescriptor = NvControlDescriptor<NvCheckboxModel>
 
-    public init(
-        id: NodeId,
-        frame: CGRect,
-        visibleClip: CGRect?,
-        model: NvCheckboxModel,
-        coreDisabled: Bool,
-        background: NvColor? = nil,
-        borderColor: NvColor? = nil,
-        borderWidth: CGFloat = 0,
-        borderRadius: CGFloat = 0,
-        opacity: Double = 1.0,
-        accessibilityLabel: String = "",
-        accessibilityHint: String? = nil,
-        accessibilityValue: String? = nil,
-        accessibilityHidden: Bool = false
-    ) {
-        self.id = id
-        self.frame = frame
-        self.visibleClip = visibleClip
-        self.model = model
-        self.coreDisabled = coreDisabled
-        self.isDisabled = model.disabled || coreDisabled
-        self.background = background
-        self.borderColor = borderColor
-        self.borderWidth = borderWidth
-        self.borderRadius = borderRadius
-        self.opacity = opacity.isFinite ? min(1.0, max(0.0, opacity)) : 1.0
-        self.accessibilityLabel = accessibilityLabel
-        self.accessibilityHint = accessibilityHint
-        self.accessibilityValue = accessibilityValue
-        self.accessibilityHidden = accessibilityHidden
-    }
-}
+extension NvCheckboxModel: NvControlModel {}
 
 // MARK: - SwiftUI Native Checkbox View
 
@@ -180,7 +133,7 @@ private struct NvCheckboxA11yMeta: ViewModifier {
 /// (`NvCheckboxTables.Checkbox.key`) nodes with native `SwiftUI.Toggle` (`.checkbox` on macOS,
 /// tri-state mixed sources) or SF-Symbol `SwiftUI.Button` on iOS/visionOS, dispatching `.press`
 /// via `NvSurfaceController` and deferring whenever visual children exist.
-public final class NvCheckboxOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
+public final class NvCheckboxOverlayComponent: NvControlOverlayComponent, Sendable {
     public init() {}
 
     public var tableKey: Key64 { NvCheckboxTables.Checkbox.key }
@@ -208,53 +161,15 @@ public final class NvCheckboxOverlayComponent: NvSwiftUIOverlayComponent, Sendab
         return input.measureFixedBox(width: sz, height: sz)
     }
 
-    public func makeDescriptor(
-        tables: NvRuntimeTables,
-        table: TableReader,
-        rowIndex: Int,
-        nodeIndex: Int,
-        nodeId: NodeId,
-        borderBox: CGRect,
-        visibleClip: CGRect?,
-        opacity: Double
-    ) -> NvAnyOverlayDescriptor? {
-        if tables.hasVisualChildren(nodeIndex) { return nil }
-        let clipped = visibleClip.map { borderBox.intersection($0) } ?? borderBox
-        guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return nil }
-        guard let model = NvCheckboxModel.decode(
-            table: table,
-            row: rowIndex,
-            resolveText: { tables.scene.text($0) }
-        ) else { return nil }
+    public func decodeControl(
+        tables: NvRuntimeTables, table: TableReader, rowIndex: Int,
+        resolveResource _: (UInt32, Key64) -> [UInt8]?
+    ) -> NvCheckboxModel? {
+        NvCheckboxModel.decode(table: table, row: rowIndex, resolveText: { tables.scene.text($0) })
+    }
 
-        let a11y = tables.accessibility(nodeIndex)
-        let a11yLabel = a11y?.label?.isEmpty == false ? a11y?.label : nil
-        let hint = a11y?.hint?.isEmpty == true ? nil : a11y?.hint
-        let explicitValue = a11y?.value?.isEmpty == false ? a11y?.value : nil
-        let payload = NvCheckboxDescriptor(
-            id: nodeId,
-            frame: borderBox,
-            visibleClip: visibleClip,
-            model: model,
-            coreDisabled: tables.isSubtreeDisabled(nodeIndex),
-            background: tables.background(nodeIndex),
-            borderColor: tables.borderColor(nodeIndex),
-            borderWidth: tables.borderWidth(nodeIndex),
-            borderRadius: tables.borderRadius(nodeIndex),
-            opacity: opacity,
-            accessibilityLabel: a11yLabel ?? model.label,
-            accessibilityHint: hint,
-            accessibilityValue: explicitValue,
-            accessibilityHidden: a11y?.hidden == true
-        )
-        return NvAnyOverlayDescriptor(
-            id: nodeId,
-            tableKey: tableKey,
-            frame: borderBox,
-            visibleClip: visibleClip,
-            opacity: opacity,
-            payload: payload
-        )
+    public func controlAccessibilityValue(for model: NvCheckboxModel) -> String? {
+        model.isIndeterminate ? "mixed" : (model.isChecked ? "1" : "0")
     }
 
     public func paintFallback(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {
@@ -290,22 +205,6 @@ public final class NvCheckboxOverlayComponent: NvSwiftUIOverlayComponent, Sendab
             let strokePath = radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset)) : Path(sr)
             ctx.stroke(strokePath, with: .color(stroke), lineWidth: borderWidth)
         }
-    }
-
-    public func accessibilityInfo(
-        tables: NvRuntimeTables,
-        table: TableReader,
-        rowIndex: Int,
-        nodeIndex: Int
-    ) -> NvOverlayAccessibilityInfo? {
-        if tables.hasVisualChildren(nodeIndex) { return nil }
-        guard let model = NvCheckboxModel.decode(
-            table: table,
-            row: rowIndex,
-            resolveText: { tables.scene.text($0) }
-        ) else { return nil }
-        let val = model.isIndeterminate ? "mixed" : (model.isChecked ? "1" : "0")
-        return NvOverlayAccessibilityInfo(role: .button, label: model.label, value: val)
     }
 
     @MainActor

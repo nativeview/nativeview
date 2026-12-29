@@ -119,23 +119,10 @@ public struct NvTextStyle: Equatable, Sendable {
 extension NvRuntimeTables {
     /// Resolves only the inherited `Typography.color` for node `i`, avoiding full `textStyle` resolution.
     public func textColor(_ i: Int) -> NvColor? {
-        let fallback = NvColor(Rgba(packed: NvTables.Typography.color.decodeBits(from: NvTables.Typography.defaults) ?? 0))
-        guard let typography else { return fallback }
-        let mask = NvTables.Typography.color.explicitMask
-        var current = i
-        var depth = 0
-        while scene.isLive(current), depth < scene.nodeCapacity {
-            if let r = scene.tableRow(typography, forNode: current),
-               (typography.explicitMask(r) & mask) != 0 {
-                return NvColor(typography.color(r, NvTables.Typography.color))
-            }
-            guard let parent = scene.row(current)?.parentId, let next = scene.index(of: parent), next != current else {
-                break
-            }
-            current = next
-            depth += 1
+        if let typography, let r = scene.inheritedRow(typography, forNode: i, field: NvTables.Typography.color) {
+            return NvColor(typography.color(r, NvTables.Typography.color))
         }
-        return fallback
+        return NvColor(Rgba(packed: NvTables.Typography.color.decodeBits(from: NvTables.Typography.defaults) ?? 0))
     }
 
     /// Resolves every typography field from the nearest ancestor that sets a valid value explicitly.
@@ -155,91 +142,46 @@ extension NvRuntimeTables {
             if let r = scene.tableRow(typography, forNode: current) {
                 let fresh = typography.explicitMask(r) & ~resolved
                 if fresh != 0 {
-                    func take(_ field: FieldSpec, _ apply: () -> Bool) {
-                        guard fresh & field.explicitMask != 0 else { return }
-                        if apply() { resolved |= field.explicitMask }
+                    func take(_ f: FieldSpec, _ apply: () -> Bool) {
+                        guard fresh & f.explicitMask != 0, apply() else { return }
+                        resolved |= f.explicitMask
                     }
-                    take(NvTables.Typography.color) {
-                        style.color = NvColor(typography.color(r, NvTables.Typography.color))
-                        return true
+                    func set(_ f: FieldSpec, _ apply: () -> Void) {
+                        guard fresh & f.explicitMask != 0 else { return }
+                        apply(); resolved |= f.explicitMask
                     }
+                    func takeEnum<E: RawRepresentable>(_ f: FieldSpec, _ d: E, _ apply: (E) -> Void) where E.RawValue == UInt32 {
+                        set(f) { apply(E(rawValue: typography.enumValue(r, f) ?? 0) ?? d) }
+                    }
+                    set(NvTables.Typography.color) { style.color = NvColor(typography.color(r, NvTables.Typography.color)) }
                     take(NvTables.Typography.fontSize) {
                         guard let s = typography.f32(r, NvTables.Typography.fontSize), s.isFinite, s > 0 else { return false }
-                        style.fontSize = CGFloat(s)
-                        return true
+                        style.fontSize = CGFloat(s); return true
                     }
                     take(NvTables.Typography.lineHeight) {
                         guard let lh = typography.length(r, NvTables.Typography.lineHeight) else { return false }
-                        if lh.unit == .auto {
-                            style.lineHeight = LengthValue(unit: .auto, value: 0)
-                            return true
-                        }
+                        if lh.unit == .auto { style.lineHeight = LengthValue(unit: .auto, value: 0); return true }
                         guard lh.value.isFinite, lh.value >= 0 else { return false }
-                        style.lineHeight = lh
-                        return true
+                        style.lineHeight = lh; return true
                     }
                     take(NvTables.Typography.letterSpacing) {
                         guard let ls = typography.f32(r, NvTables.Typography.letterSpacing), ls.isFinite else { return false }
-                        style.letterSpacing = CGFloat(ls)
-                        return true
+                        style.letterSpacing = CGFloat(ls); return true
                     }
-                    take(NvTables.Typography.fontFamily) {
-                        let id = typography.u32(r, NvTables.Typography.fontFamily) ?? 0
-                        style.fontFamily = textRes(id)
-                        return true
-                    }
-                    take(NvTables.Typography.fontWeight) {
-                        style.fontWeight = UInt16(truncatingIfNeeded: typography.u32(r, NvTables.Typography.fontWeight) ?? 400)
-                        return true
-                    }
-                    take(NvTables.Typography.fontStyle) {
-                        style.italic = (typography.enumValue(r, NvTables.Typography.fontStyle) ?? 0) != NvFontStyle.normal.rawValue
-                        return true
-                    }
-                    take(NvTables.Typography.whiteSpace) {
-                        style.whiteSpace = NvWhiteSpace(rawValue: typography.enumValue(r, NvTables.Typography.whiteSpace) ?? 0) ?? .normal
-                        return true
-                    }
-                    take(NvTables.Typography.wordBreak) {
-                        style.wordBreak = NvWordBreak(rawValue: typography.enumValue(r, NvTables.Typography.wordBreak) ?? 0) ?? .normal
-                        return true
-                    }
-                    take(NvTables.Typography.overflowWrap) {
-                        style.overflowWrap = NvOverflowWrap(rawValue: typography.enumValue(r, NvTables.Typography.overflowWrap) ?? 0) ?? .normal
-                        return true
-                    }
-                    take(NvTables.Typography.textTransform) {
-                        style.textTransform = NvTextTransform(rawValue: typography.enumValue(r, NvTables.Typography.textTransform) ?? 0) ?? .none_
-                        return true
-                    }
-                    take(NvTables.Typography.textAlign) {
-                        style.align = NvTextAlign(rawValue: typography.enumValue(r, NvTables.Typography.textAlign) ?? 0) ?? .start
-                        return true
-                    }
-                    take(NvTables.Typography.maxLines) {
-                        style.maxLines = Int(typography.u32(r, NvTables.Typography.maxLines) ?? 0)
-                        return true
-                    }
-                    take(NvTables.Typography.textDecoration) {
-                        style.decoration = typography.u32(r, NvTables.Typography.textDecoration) ?? 0
-                        return true
-                    }
-                    take(NvTables.Typography.textDecorationStyle) {
-                        style.decorationStyle = NvTextDecorationStyle(rawValue: typography.enumValue(r, NvTables.Typography.textDecorationStyle) ?? 0) ?? .solid
-                        return true
-                    }
-                    take(NvTables.Typography.userSelect) {
-                        style.userSelect = NvUserSelect(rawValue: typography.enumValue(r, NvTables.Typography.userSelect) ?? 0) ?? .auto
-                        return true
-                    }
-                    take(NvTables.Typography.fontVariations) {
-                        style.fontVariations = typography.u32(r, NvTables.Typography.fontVariations) ?? 0
-                        return true
-                    }
-                    take(NvTables.Typography.fontFeatures) {
-                        style.fontFeatures = typography.u32(r, NvTables.Typography.fontFeatures) ?? 0
-                        return true
-                    }
+                    set(NvTables.Typography.fontFamily) { style.fontFamily = textRes(typography.u32(r, NvTables.Typography.fontFamily) ?? 0) }
+                    set(NvTables.Typography.fontWeight) { style.fontWeight = UInt16(truncatingIfNeeded: typography.u32(r, NvTables.Typography.fontWeight) ?? 400) }
+                    set(NvTables.Typography.fontStyle) { style.italic = (typography.enumValue(r, NvTables.Typography.fontStyle) ?? 0) != NvFontStyle.normal.rawValue }
+                    takeEnum(NvTables.Typography.whiteSpace, .normal) { style.whiteSpace = $0 }
+                    takeEnum(NvTables.Typography.wordBreak, .normal) { style.wordBreak = $0 }
+                    takeEnum(NvTables.Typography.overflowWrap, .normal) { style.overflowWrap = $0 }
+                    takeEnum(NvTables.Typography.textTransform, .none_) { style.textTransform = $0 }
+                    takeEnum(NvTables.Typography.textAlign, .start) { style.align = $0 }
+                    set(NvTables.Typography.maxLines) { style.maxLines = Int(typography.u32(r, NvTables.Typography.maxLines) ?? 0) }
+                    set(NvTables.Typography.textDecoration) { style.decoration = typography.u32(r, NvTables.Typography.textDecoration) ?? 0 }
+                    takeEnum(NvTables.Typography.textDecorationStyle, .solid) { style.decorationStyle = $0 }
+                    takeEnum(NvTables.Typography.userSelect, .auto) { style.userSelect = $0 }
+                    set(NvTables.Typography.fontVariations) { style.fontVariations = typography.u32(r, NvTables.Typography.fontVariations) ?? 0 }
+                    set(NvTables.Typography.fontFeatures) { style.fontFeatures = typography.u32(r, NvTables.Typography.fontFeatures) ?? 0 }
                 }
             }
             guard let parent = scene.row(current)?.parentId, let next = scene.index(of: parent), next != current else {

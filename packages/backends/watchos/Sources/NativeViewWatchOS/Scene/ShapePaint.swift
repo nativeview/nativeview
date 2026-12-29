@@ -54,12 +54,18 @@ internal enum NvShapePaint {
         return ok && !path.isEmpty ? path : nil
     }
 
+    private static func gradient(from stops: [NvGradientStop]) -> Gradient {
+        Gradient(stops: stops.map { stop in
+            Gradient.Stop(
+                color: NvSceneRenderer.color(NvColor(stop.color)) ?? .clear,
+                location: CGFloat(min(max(stop.offset, 0), 1))
+            )
+        })
+    }
+
     /// Resolves solid, wide-color, linear gradient, or radial gradient `GraphicsContext.Shading`.
     static func resolveBackgroundShading(
-        _ t: NvRuntimeTables,
-        _ i: Int,
-        in rect: CGRect,
-        store: NvSceneStore? = nil
+        _ t: NvRuntimeTables, _ i: Int, in rect: CGRect, store: NvSceneStore? = nil
     ) -> GraphicsContext.Shading? {
         let fillRes = t.backgroundFillResourceId(i)
         let decodedFill: NvBackgroundFillView? = if fillRes != 0 {
@@ -78,52 +84,27 @@ internal enum NvShapePaint {
                 return NvSceneRenderer.color(NvColor(rgba)).map { .color($0) }
             case let .linear(angleDeg, stops):
                 guard !stops.isEmpty else { break }
-                let gradStops = stops.map { stop in
-                    Gradient.Stop(
-                        color: NvSceneRenderer.color(NvColor(stop.color)) ?? .clear,
-                        location: CGFloat(min(max(stop.offset, 0), 1))
-                    )
-                }
                 let rad = Double(angleDeg) * .pi / 180.0
                 let dx = CGFloat(sin(rad))
                 let dy = CGFloat(-cos(rad))
                 let halfLen = (abs(dx) * rect.width + abs(dy) * rect.height) * 0.5
-                let cx = rect.midX, cy = rect.midY
-                let start = CGPoint(x: cx - dx * halfLen, y: cy - dy * halfLen)
-                let end = CGPoint(x: cx + dx * halfLen, y: cy + dy * halfLen)
-                return .linearGradient(Gradient(stops: gradStops), startPoint: start, endPoint: end)
+                return .linearGradient(
+                    gradient(from: stops),
+                    startPoint: CGPoint(x: rect.midX - dx * halfLen, y: rect.midY - dy * halfLen),
+                    endPoint: CGPoint(x: rect.midX + dx * halfLen, y: rect.midY + dy * halfLen)
+                )
             case let .radial(centerX, centerY, radius, stops):
                 guard !stops.isEmpty else { break }
-                let gradStops = stops.map { stop in
-                    Gradient.Stop(
-                        color: NvSceneRenderer.color(NvColor(stop.color)) ?? .clear,
-                        location: CGFloat(min(max(stop.offset, 0), 1))
-                    )
-                }
-                let center = CGPoint(
-                    x: rect.minX + CGFloat(centerX) * rect.width,
-                    y: rect.minY + CGFloat(centerY) * rect.height
+                let center = CGPoint(x: rect.minX + CGFloat(centerX) * rect.width, y: rect.minY + CGFloat(centerY) * rect.height)
+                return .radialGradient(
+                    gradient(from: stops), center: center, startRadius: 0,
+                    endRadius: max(0, CGFloat(radius) * max(rect.width, rect.height) * 0.5)
                 )
-                let endRadius = max(0, CGFloat(radius) * max(rect.width, rect.height) * 0.5)
-                return .radialGradient(Gradient(stops: gradStops), center: center, startRadius: 0, endRadius: endRadius)
             case let .conic(centerX, centerY, startAngleRad, stops):
                 guard !stops.isEmpty else { break }
-                let gradStops = stops.map { stop in
-                    Gradient.Stop(
-                        color: NvSceneRenderer.color(NvColor(stop.color)) ?? .clear,
-                        location: CGFloat(min(max(stop.offset, 0), 1))
-                    )
-                }
-                let center = CGPoint(
-                    x: rect.minX + CGFloat(centerX) * rect.width,
-                    y: rect.minY + CGFloat(centerY) * rect.height
-                )
+                let center = CGPoint(x: rect.minX + CGFloat(centerX) * rect.width, y: rect.minY + CGFloat(centerY) * rect.height)
                 // SwiftUI conicGradient angle 0° is 3 o'clock clockwise; CSS 0° is 12 o'clock clockwise.
-                return .conicGradient(
-                    Gradient(stops: gradStops),
-                    center: center,
-                    angle: Angle(radians: Double(startAngleRad)) - .degrees(90)
-                )
+                return .conicGradient(gradient(from: stops), center: center, angle: Angle(radians: Double(startAngleRad)) - .degrees(90))
             }
         }
         return NvSceneRenderer.color(t.background(i)).map { .color($0) }
@@ -191,41 +172,23 @@ internal enum NvShapePaint {
     /// Builds a `StrokeStyle` honoring `NvBorderStyle` (`solid`, `dashed`, `dotted`) and optional
     /// custom `NvDashPattern` with perimeter alignment and round/square cap compensation.
     static func strokeStyle(
-        _ style: NvBorderStyle,
-        width: CGFloat,
-        dashWidth: CGFloat? = nil,
-        perimeter: Float = 0,
-        dash: NvDashPattern? = nil,
-        lineJoin: CGLineJoin = .miter
+        _ style: NvBorderStyle, width: CGFloat, dashWidth: CGFloat? = nil,
+        perimeter: Float = 0, dash: NvDashPattern? = nil, lineJoin: CGLineJoin = .miter
     ) -> StrokeStyle {
-        let effW = Float(dashWidth ?? width)
-        if let res = NvResolvedBoxBorders.resolveDashPattern(
-            style: style, strokeWidth: effW, perimeterPx: perimeter, pattern: dash
-        ) {
-            let cap: CGLineCap
-            switch UInt32(res.cap) {
-            case nvStrokeCapRound: cap = .round
-            case nvStrokeCapSquare: cap = .square
-            default: cap = .butt
-            }
-            let on: Float
-            let off: Float
-            if res.on <= 0 && cap != .butt {
-                let eps = min(0.01, res.off * 0.25)
-                on = eps
-                off = max(res.off - eps, eps)
-            } else {
-                on = res.on
-                off = res.off
-            }
-            return StrokeStyle(
-                lineWidth: width,
-                lineCap: cap,
-                lineJoin: lineJoin,
-                dash: [CGFloat(on), CGFloat(off)]
-            )
+        guard let res = NvResolvedBoxBorders.resolveDashPattern(
+            style: style, strokeWidth: Float(dashWidth ?? width), perimeterPx: perimeter, pattern: dash
+        ) else {
+            return StrokeStyle(lineWidth: width, lineJoin: lineJoin)
         }
-        return StrokeStyle(lineWidth: width, lineJoin: lineJoin)
+        let cap: CGLineCap = switch UInt32(res.cap) {
+        case nvStrokeCapRound: .round
+        case nvStrokeCapSquare: .square
+        default: .butt
+        }
+        let eps = min(0.01, res.off * 0.25)
+        let on = (res.on <= 0 && cap != .butt) ? eps : res.on
+        let off = (res.on <= 0 && cap != .butt) ? max(res.off - eps, eps) : res.off
+        return StrokeStyle(lineWidth: width, lineCap: cap, lineJoin: lineJoin, dash: [CGFloat(on), CGFloat(off)])
     }
 
     private static func drawPerSideEdges(_ rb: NvResolvedBoxBorders, rect: CGRect, into ctx: inout GraphicsContext) {

@@ -104,7 +104,7 @@ internal struct NvSwiftUIStepperView: View {
 /// (`NvStepperTables.Stepper.key`) nodes with native `NSStepper`/`UIStepper`, dispatching
 /// `StepperEvent::Change` and `StepperEvent::Commit` with IEEE-754 `f32` bits in `p0` and
 /// deferring whenever visual children exist.
-public final class NvStepperOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
+public final class NvStepperOverlayComponent: NvControlOverlayComponent, Sendable {
     public init() {}
 
     public var tableKey: Key64 { NvStepperTables.Stepper.key }
@@ -193,107 +193,31 @@ public final class NvStepperOverlayComponent: NvSwiftUIOverlayComponent, Sendabl
         return input.measureClampedBox(defaultWidth: sz.width, defaultHeight: sz.height, minWidth: minW)
     }
 
-    public func makeDescriptor(
-        tables: NvRuntimeTables,
-        table: TableReader,
-        rowIndex: Int,
-        nodeIndex: Int,
-        nodeId: NodeId,
-        borderBox: CGRect,
-        visibleClip: CGRect?,
-        opacity: Double
-    ) -> NvAnyOverlayDescriptor? {
-        if tables.hasVisualChildren(nodeIndex) { return nil }
-        let clipped = visibleClip.map { borderBox.intersection($0) } ?? borderBox
-        guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return nil }
-        guard let model = NvStepperModel.decode(
-            table: table,
-            row: rowIndex,
-            resolveText: { tables.scene.text($0) }
-        ) else { return nil }
+    public func decodeControl(
+        tables: NvRuntimeTables, table: TableReader, rowIndex: Int,
+        resolveResource _: (UInt32, Key64) -> [UInt8]?
+    ) -> NvStepperModel? {
+        NvStepperModel.decode(table: table, row: rowIndex, resolveText: { tables.scene.text($0) })
+    }
 
-        return NvStepperDescriptor.overlay(
-            tableKey: tableKey,
-            tables: tables,
-            nodeIndex: nodeIndex,
-            nodeId: nodeId,
-            borderBox: borderBox,
-            visibleClip: visibleClip,
-            opacity: opacity,
-            model: model
+    public func controlAccessibilityValue(for model: NvStepperModel) -> String? {
+        model.formattedValue
+    }
+
+    public var controlFallbackMetrics: NvControlFallbackMetrics? {
+        NvControlFallbackMetrics(
+            cornerRadius: CGFloat(NvStepperModel.cornerRadiusPx),
+            disabledAlpha: NvStepperModel.disabledAlpha
         )
     }
 
-    public func paintFallback(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {
-        let tables = paintContext.tables
-        let idx = paintContext.nodeIndex
-        if tables.hasVisualChildren(idx) { return }
-        guard let decoded = NvStepperModel.decode(
-            table: paintContext.table,
-            row: paintContext.rowIndex,
-            resolveText: { tables.scene.text($0) }
-        ) else { return }
-
-        let effectiveDisabled = decoded.disabled || tables.isSubtreeDisabled(idx)
-        let isRtl = tables.scene.facts.layoutDirectionAt(UInt32(idx)) == nvLayoutDirRtl
-        let rect = paintContext.rect
-        let bgFillColor = NvSceneRenderer.resolveBackgroundColor(tables, idx, store: paintContext.store)
-        let hasExplicitBg = bgFillColor != nil || tables.backgroundFillResourceId(idx) != 0
-        let borderColor = tables.borderColor(idx)
-        let borderWidth = tables.borderWidth(idx)
-        let borderRadius = tables.borderRadius(idx)
-        let explicitZero = tables.hasExplicitZeroBorderRadius(idx)
-        let nodeOpacity = tables.opacity(idx)
-
-        var ctx = context
-        if effectiveDisabled && nodeOpacity >= 1.0 { ctx.opacity *= NvStepperModel.disabledAlpha }
-
-        let rawRadius: CGFloat = borderRadius > 0
-            ? borderRadius
-            : (explicitZero ? 0 : CGFloat(NvStepperModel.cornerRadiusPx))
-        let radius = NvOverlayGeometry.clampedCornerRadius(rawRadius, in: rect.size)
-        let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
-        if let bg = bgFillColor {
-            ctx.fill(shape, with: .color(bg))
-        }
-
-        Self.draw(
-            decoded,
-            in: rect,
-            cornerRadius: radius,
-            isRtl: isRtl,
-            isDark: NvSystemAppearance.isDark(),
-            effectiveDisabled: effectiveDisabled,
-            hasExplicitBackground: hasExplicitBg,
-            hasExplicitBorder: borderWidth > 0,
-            into: &ctx
-        )
-
-        if borderWidth > 0, let stroke = NvSceneRenderer.color(borderColor) {
-            let inset = borderWidth * 0.5
-            let sr = rect.width > borderWidth && rect.height > borderWidth ? rect.insetBy(dx: inset, dy: inset) : rect
-            let strokePath = radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset)) : Path(sr)
-            ctx.stroke(strokePath, with: .color(stroke), lineWidth: borderWidth)
-        }
-    }
-
-    public func accessibilityInfo(
-        tables: NvRuntimeTables,
-        table: TableReader,
-        rowIndex: Int,
-        nodeIndex: Int
-    ) -> NvOverlayAccessibilityInfo? {
-        if tables.hasVisualChildren(nodeIndex) { return nil }
-        guard let model = NvStepperModel.decode(
-            table: table,
-            row: rowIndex,
-            resolveText: { tables.scene.text($0) }
-        ) else { return nil }
-        return NvOverlayAccessibilityInfo(
-            role: .button,
-            label: model.label,
-            value: model.formattedValue
-        )
+    public func drawControlFallback(
+        _ model: NvStepperModel,
+        in rect: CGRect,
+        style: NvControlFallbackStyle,
+        into context: inout GraphicsContext
+    ) {
+        Self.draw(model, in: rect, fallback: style, into: &context)
     }
 
     @MainActor
@@ -312,8 +236,15 @@ public final class NvStepperOverlayComponent: NvSwiftUIOverlayComponent, Sendabl
         effectiveDisabled: Bool = false,
         hasExplicitBackground: Bool = false,
         hasExplicitBorder: Bool = false,
+        fallback: NvControlFallbackStyle? = nil,
         into context: inout GraphicsContext
     ) {
+        let cornerRadius = fallback?.cornerRadius ?? cornerRadius
+        let isRtl = fallback?.isRtl ?? isRtl
+        let isDark = fallback?.isDark ?? isDark
+        let effectiveDisabled = fallback?.effectiveDisabled ?? effectiveDisabled
+        let hasExplicitBackground = fallback?.hasExplicitBackground ?? hasExplicitBackground
+        let hasExplicitBorder = fallback?.hasExplicitBorder ?? hasExplicitBorder
         let w = rect.width
         let h = rect.height
         guard w.isFinite, h.isFinite, w > 0, h > 0 else { return }

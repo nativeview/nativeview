@@ -24,17 +24,13 @@ extension NvRuntimeTables {
     }
 
     private func effectiveVisibilityHidden(_ i: Int) -> Bool {
-        var cur = i
-        for _ in 0..<scene.nodeCapacity {
+        walkAncestors(i) { cur in
             switch visibility(cur) {
             case .hidden: return true
             case .visible: return false
-            case .inherit: break
+            case .inherit: return nil
             }
-            guard let p = scene.row(cur)?.parentId, let next = scene.index(of: p), next != cur else { break }
-            cur = next
-        }
-        return false
+        } ?? false
     }
 
     @inline(__always)
@@ -45,13 +41,7 @@ extension NvRuntimeTables {
 
     internal func isInert(_ i: Int) -> Bool {
         guard interaction != nil else { return false }
-        var cur = i
-        for _ in 0..<scene.nodeCapacity {
-            if ownInert(cur) { return true }
-            guard let p = scene.row(cur)?.parentId, let next = scene.index(of: p), next != cur else { break }
-            cur = next
-        }
-        return false
+        return walkAncestors(i) { ownInert($0) ? true : nil } ?? false
     }
 
     @inline(__always)

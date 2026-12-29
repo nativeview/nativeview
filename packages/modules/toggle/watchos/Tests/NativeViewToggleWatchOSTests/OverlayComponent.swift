@@ -180,4 +180,35 @@ final class NvToggleOverlayComponentTests: XCTestCase {
             XCTAssertGreaterThan(img.height, 0)
         }
     }
+
+    @MainActor
+    func testToggleSubtreeDisabledAttenuatesPassiveFallbackAndDisablesDescriptor() throws {
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 140, height: 40))
+        let disabledGroup = d.addNode(parent: root, rect: CGRect(x: 0, y: 0, width: 140, height: 40))
+        let toggle = d.addNode(parent: disabledGroup, rect: CGRect(x: 4, y: 4, width: 52, height: 32))
+        d.setChildren(root, [disabledGroup])
+        d.setChildren(disabledGroup, [toggle])
+        d.edit(NvTables.Interaction.key, words: NvTables.Interaction.words, sparse: true, defaults: NvTables.Interaction.defaults, disabledGroup) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Interaction.disabled, 1)
+        }
+        d.edit(NvToggleTables.Toggle.key, words: NvToggleTables.Toggle.words, sparse: true, defaults: NvToggleTables.Toggle.defaults, toggle, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvToggleTables.Toggle.checked, 1)
+            NvSwiftUISceneDouble.put(&$0, NvToggleTables.Toggle.tint, Rgba.pack(30, 210, 80))
+        }
+
+        let controller = try d.makeController(
+            surfaceId: 104,
+            components: NvSwiftUIComponentRegistry(overlays: [NvToggleOverlayComponent()])
+        )
+        controller.store.sync()
+
+        let descs = controller.store.toggles()
+        XCTAssertEqual(descs.count, 1)
+        XCTAssertTrue(descs[0].isDisabled, "mounted overlay inherits ancestor Interaction.disabled")
+
+        let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 140, height: 40))
+        let trackPx = nvPixelAt(cg, x: 16, y: 20)
+        XCTAssertGreaterThan(trackPx.3, 80)
+        XCTAssertLessThan(trackPx.3, 160, "passive fallback must attenuate opacity inside a disabled ancestor")
+    }
 }

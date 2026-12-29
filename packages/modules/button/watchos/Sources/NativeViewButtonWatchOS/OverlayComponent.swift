@@ -89,17 +89,31 @@ public struct NvButtonStyleOverrides: Equatable, Sendable {
 
 /// Mounted overlay descriptor for one standalone visible `nv.button` node in surface coordinates.
 public struct NvButtonDescriptor: Identifiable, Equatable, Sendable {
-    public let id: NodeId
-    public let frame: CGRect
-    public let visibleClip: CGRect?
+    public let meta: NvOverlayNodeMeta
     public let model: NvButtonModel
     public let coreDisabled: Bool
     public let style: NvButtonStyleOverrides
-    public let opacity: Double
-    public let accessibilityLabel: String
-    public let accessibilityHint: String?
-    public let accessibilityValue: String?
-    public let accessibilityHidden: Bool
+
+    public var id: NodeId { meta.id }
+    public var frame: CGRect { meta.frame }
+    public var visibleClip: CGRect? { meta.visibleClip }
+    public var opacity: Double { meta.opacity }
+    public var accessibilityLabel: String { meta.accessibilityLabel }
+    public var accessibilityHint: String? { meta.accessibilityHint }
+    public var accessibilityValue: String? { meta.accessibilityValue }
+    public var accessibilityHidden: Bool { meta.accessibilityHidden }
+
+    public init(
+        meta: NvOverlayNodeMeta,
+        model: NvButtonModel,
+        coreDisabled: Bool,
+        style: NvButtonStyleOverrides
+    ) {
+        self.meta = meta
+        self.model = model
+        self.coreDisabled = coreDisabled
+        self.style = style
+    }
 
     public init(
         id: NodeId,
@@ -114,17 +128,14 @@ public struct NvButtonDescriptor: Identifiable, Equatable, Sendable {
         accessibilityValue: String? = nil,
         accessibilityHidden: Bool = false
     ) {
-        self.id = id
-        self.frame = frame
-        self.visibleClip = visibleClip
+        self.meta = NvOverlayNodeMeta(
+            id: id, frame: frame, visibleClip: visibleClip, opacity: opacity,
+            accessibilityLabel: accessibilityLabel, accessibilityHint: accessibilityHint,
+            accessibilityValue: accessibilityValue, accessibilityHidden: accessibilityHidden
+        )
         self.model = model
         self.coreDisabled = coreDisabled
         self.style = style
-        self.opacity = opacity.isFinite ? min(1.0, max(0.0, opacity)) : 1.0
-        self.accessibilityLabel = accessibilityLabel
-        self.accessibilityHint = accessibilityHint
-        self.accessibilityValue = accessibilityValue
-        self.accessibilityHidden = accessibilityHidden
     }
 
     public var isDisabled: Bool { model.isEffectivelyDisabled || coreDisabled }
@@ -422,42 +433,25 @@ public final class NvButtonOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         visibleClip: CGRect?,
         opacity: Double
     ) -> NvAnyOverlayDescriptor? {
-        if tables.hasVisualChildren(nodeIndex) {
-            return nil
+        standaloneOverlay(
+            tables: tables, nodeIndex: nodeIndex, nodeId: nodeId,
+            borderBox: borderBox, visibleClip: visibleClip, opacity: opacity
+        ) { () -> NvButtonDescriptor? in
+            guard let model = NvButtonModel.decode(
+                table: table, row: rowIndex, resolveText: { tables.scene.text($0) }
+            ) else { return nil }
+            let meta = NvOverlayNodeMeta.read(
+                tables: tables, nodeIndex: nodeIndex, nodeId: nodeId,
+                borderBox: borderBox, visibleClip: visibleClip, opacity: opacity,
+                fallbackLabel: model.label, defaultValue: model.loading ? "busy" : nil
+            )
+            return NvButtonDescriptor(
+                meta: meta,
+                model: model,
+                coreDisabled: tables.isDisabled(nodeIndex),
+                style: NvButtonStyleOverrides.decode(tables: tables, nodeIndex: nodeIndex)
+            )
         }
-        let clipped = visibleClip.map { borderBox.intersection($0) } ?? borderBox
-        guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return nil }
-        guard let model = NvButtonModel.decode(
-            table: table,
-            row: rowIndex,
-            resolveText: { tables.scene.text($0) }
-        ) else { return nil }
-
-        let a11y = tables.accessibility(nodeIndex)
-        let a11yLabel = a11y?.label?.isEmpty == false ? a11y?.label : nil
-        let hint = a11y?.hint?.isEmpty == true ? nil : a11y?.hint
-        let explicitValue = a11y?.value?.isEmpty == false ? a11y?.value : nil
-        let payload = NvButtonDescriptor(
-            id: nodeId,
-            frame: borderBox,
-            visibleClip: visibleClip,
-            model: model,
-            coreDisabled: tables.isDisabled(nodeIndex),
-            style: NvButtonStyleOverrides.decode(tables: tables, nodeIndex: nodeIndex),
-            opacity: opacity,
-            accessibilityLabel: a11yLabel ?? model.label,
-            accessibilityHint: hint,
-            accessibilityValue: explicitValue ?? (model.loading ? "busy" : nil),
-            accessibilityHidden: a11y?.hidden == true
-        )
-        return NvAnyOverlayDescriptor(
-            id: nodeId,
-            tableKey: tableKey,
-            frame: borderBox,
-            visibleClip: visibleClip,
-            opacity: opacity,
-            payload: payload
-        )
     }
 
     public func paintFallback(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {
