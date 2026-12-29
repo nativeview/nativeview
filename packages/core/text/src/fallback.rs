@@ -426,6 +426,7 @@ pub(crate) fn make_font_system(locale: String, db: fontdb::Database) -> FontSyst
 /// on-demand font resolution state under the same mutex (zero extra lock acquisitions).
 pub(crate) struct FontSystemSlot {
     pub(crate) fs: FontSystem,
+    pub(crate) variations: crate::variations::Variations,
     pub(crate) generic_overrides: GenericFamilyOverrides,
     pub(crate) face_weights: RefCell<FaceWeights>,
     #[cfg(target_os = "macos")]
@@ -442,6 +443,7 @@ impl FontSystemSlot {
             fs,
             generic_overrides: GenericFamilyOverrides::EMPTY,
             face_weights: RefCell::default(),
+            variations: Default::default(),
             #[cfg(target_os = "macos")]
             demand,
         }

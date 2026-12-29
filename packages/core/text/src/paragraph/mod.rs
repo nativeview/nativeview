@@ -272,7 +272,7 @@ pub(super) fn build_paragraph_buffer(
     font_system: &mut FontSystemSlot,
     view: &NvTextParagraphView,
     wrap_width: Option<f32>,
-) -> Option<Buffer> {
+) -> Option<crate::ShapedText> {
     let full_text = paragraph_text_str(view);
     let runs = paragraph_runs(view);
     if full_text.is_empty() || runs.is_empty() {
@@ -368,7 +368,8 @@ pub(super) fn build_paragraph_buffer(
             buffer.set_rich_text(spans, &default_attrs, Shaping::Advanced, Some(Align::Left));
         }
     }
-    buffer.shape_until_scroll(&mut font_system.fs, false);
+    let mut buffer = crate::ShapedText::new(buffer);
+    buffer.shape(font_system, Some(view));
     if !min_content && wraps {
         wrap::refine_buffer_text_wrap(font_system, &mut buffer, view, effective_w, max_h);
     }
@@ -389,6 +390,7 @@ fn is_fast_single_run_measure(view: &NvTextParagraphView) -> bool {
     };
     run.font_family_len.raw() == 0
         && run.font_var_len == 0
+        && run.font_feat_len == 0
         && FontStyle::from_word(u32::from(run.font_style)) == FontStyle::Normal
         && run.letter_spacing == 0.0
         && run.line_height_unit == NV_LINE_HEIGHT_AUTO
@@ -436,7 +438,6 @@ impl CosmicTextEngine {
         // A min-content probe shapes at the probe width and is never clamped to it.
         let norm_mw = effective_mw.map(canonical_f32);
         let clamp_mw = norm_mw.filter(|_| !is_min_content_probe(effective_mw));
-        let has_variations = runs.iter().any(|r| r.font_var_len > 0);
         let buffer = {
             let mut font_system = self.lock_font_system();
             let buf = build_paragraph_buffer(&mut font_system, view, norm_mw);
@@ -444,13 +445,6 @@ impl CosmicTextEngine {
             buf
         };
         let Some(buffer) = buffer else { return (0.0, 0.0, None); };
-        if has_variations {
-            let (w, h) = self.measure_varied_paragraph_buffer(view, &buffer, clamp_mw);
-            let fb = buffer.layout_runs().next().map(|lr| lr.line_y)
-                .filter(|y| y.is_finite()).map(|y| y.clamp(0.0, h))
-                .or_else(|| fallback_first_baseline(runs, h));
-            return (w, h, fb);
-        }
         let (mut max_line_w, mut total_h, mut first_baseline, mut line_count) = (0.0f32, 0.0f32, None, 0usize);
         for layout_run in buffer.layout_runs() {
             if view.max_lines > 0 && line_count >= view.max_lines as usize { break; }

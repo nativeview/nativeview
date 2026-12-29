@@ -248,7 +248,24 @@ fn styled_ranges_move_everything_behind_them() {
         ..bold
     };
     assert!(end(&[bold]) > end(&[]) + 1.0);
-    assert!((end(&[mono]) - end(&[])).abs() > 1.0);
+    // The wider i's and narrower w's can cancel in the total width at the font's
+    // text optical size. Check the actual monospace advances and the shift of the suffix.
+    let plain = engine.text_layout(text, &style, &[], None);
+    let mixed = engine.text_layout(text, &style, &[mono], None);
+    let mono_style = TextStyle { font_family: "monospace", ..style };
+    let prefix = engine.text_layout(&text[..mono.end], &mono_style, &[], None);
+    assert!((plain.clusters[0].width - plain.clusters[2].width).abs() > 1.0);
+    for (glyph, expected) in mixed.clusters[..mono.end].iter().zip(&prefix.clusters) {
+        assert_eq!(glyph.width, expected.width);
+        assert_eq!(glyph.width, mixed.clusters[0].width);
+    }
+    let shift = prefix.caret(&text[..mono.end], mono.end).x - plain.caret(text, mono.end).x;
+    for at in mono.end..=text.len() {
+        let delta = mixed.caret(text, at).x - plain.caret(text, at).x;
+        assert!((delta - shift).abs() < 0.001, "caret {at} moved {delta} instead of {shift}");
+    }
+    let narrow = StyledRange { start: 7, end: 11, ..mono };
+    assert!(end(&[narrow]) > end(&[]) + 1.0);
     // Ranges that overlap or reach past the text are cut to what is left.
     let far = StyledRange {
         start: 3,

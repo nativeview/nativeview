@@ -51,7 +51,7 @@ impl CosmicTextEngine {
             buffer.set_size(None, None);
             let attrs = font_system.attrs(Family::SansSerif, weight, Style::Normal);
             buffer.set_text(text, &attrs, Shaping::Advanced, None);
-            buffer.shape_until_scroll(&mut font_system, false);
+            let buffer = crate::ShapedText::plain(buffer, &mut font_system);
 
             let Some(run) = buffer.layout_runs().next() else {
                 return shape_single_line_bitmap_fallback(text, fs);

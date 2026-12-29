@@ -45,7 +45,7 @@ impl CosmicTextEngine {
         style: &TextStyle<&str>,
         ranges: &[StyledRange],
         max_width: Option<f32>,
-        read: impl FnOnce(&cosmic_text::Buffer) -> R,
+        read: impl FnOnce(&crate::ShapedText) -> R,
     ) -> R {
         let fs = sanitize_font_size(style.font_size);
         let lh = line_height_of(style);
@@ -64,6 +64,7 @@ impl CosmicTextEngine {
                 wrap_w,
                 wrap,
             );
+        drop(font_system);
         read(&buffer)
     }
 
@@ -103,7 +104,7 @@ fn line_height_of(style: &TextStyle<&str>) -> f32 {
         .unwrap_or_else(|| line_height_for(sanitize_font_size(style.font_size)))
 }
 
-fn read_layout(text: &str, buffer: &cosmic_text::Buffer, max_lines: u32, lh: f32) -> TextLayout {
+fn read_layout(text: &str, buffer: &crate::ShapedText, max_lines: u32, lh: f32) -> TextLayout {
     let mut out = TextLayout::default();
     let mut paragraph = None;
     let mut base = 0;

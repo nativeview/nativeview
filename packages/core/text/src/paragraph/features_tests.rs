@@ -141,3 +141,42 @@ fn baseline_shift_raises_and_lowers_glyphs_without_moving_the_line() {
     assert!((flat[2] - sup[2] - 6.0).abs() < 0.01, "super rises by its shift: {flat:?} {sup:?}");
     assert!((sub[2] - flat[2] - 3.0).abs() < 0.01, "sub drops by its shift: {flat:?} {sub:?}");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn optical_size_override_changes_kerning_wrap_and_hit_geometry_together() {
+    let (engine, family) = sf_engine().unwrap();
+    let paragraph = |size, optical: Option<f32>| {
+        let settings = optical.map(|value| NvFontSetting { tag: FontTag::OPSZ.to_be_u32(), value });
+        let mut r = run("AV……", &family, size, &[]);
+        r.font_var_len = settings.as_slice().len() as u16;
+        para("AV……", &family, vec![r], settings.as_slice())
+    };
+    let small = paragraph(12.0, None);
+    let pinned = paragraph(12.0, Some(48.0));
+    let large = paragraph(48.0, None);
+    let left = |p| engine.paragraph_text_layout(p, 1000.0).clusters;
+    let (small_runs, pinned_runs, large_runs) = (left(&small), left(&pinned), left(&large));
+    assert_eq!(pinned_runs.len(), 4);
+    for (a, b) in pinned_runs.iter().zip(&large_runs) {
+        assert_eq!((a.x * 4.0, a.width * 4.0), (b.x, b.width));
+    }
+    let right = |g: &nativeview_layout::TextCluster| g.x + g.width;
+    let sw = right(small_runs.last().unwrap());
+    let pw = right(pinned_runs.last().unwrap());
+    assert!(sw > pw + 2.0, "automatic {sw}, explicit {pw}");
+    let hit_x = (sw + pw) / 2.0;
+    assert_eq!(engine.hit_test_paragraph_view(&small.as_view(), 1000.0, hit_x, 5.0), Some(NodeId::ROOT));
+    assert_eq!(engine.hit_test_paragraph_view(&pinned.as_view(), 1000.0, hit_x, 5.0), None);
+    assert_eq!(span(&engine, &pinned), span(&engine, &large) / 4.0);
+
+    let width = (sw + pw) * 0.5;
+    let mut wrapped = small;
+    wrapped.span.word_break = nativeview_tables::tables::WordBreak::BreakAll as u8;
+    let mut unwrapped = pinned;
+    unwrapped.span.word_break = wrapped.span.word_break;
+    let height = |p: &SceneParagraph| engine.measure_paragraph_view(&p.as_view(), Some(width)).1;
+    assert!(height(&wrapped) > height(&unwrapped));
+    assert_eq!(engine.paragraph_text_layout(&unwrapped, width).lines.len(), 1);
+    assert_eq!(engine.paragraph_text_layout(&wrapped, width).lines.len(), 2);
+}

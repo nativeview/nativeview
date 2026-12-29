@@ -71,7 +71,7 @@ pub(crate) struct InlineFlowScratch {
     bidi_levels: Vec<u8>,
     para_levels: Vec<u8>,
     grapheme_bounds: Vec<usize>,
-    buf_slot: Option<(f32, f32, Buffer)>,
+    buf_slot: Option<(f32, f32, crate::ShapedText)>,
     break_scratch: BreakScratch,
     items: Vec<FlowLineItem>,
 }
@@ -132,7 +132,7 @@ fn shape_atom_slice(
     slice: &str,
     collect_glyphs: bool,
     collect_clusters: bool,
-    buf_slot: &mut Option<(f32, f32, Buffer)>,
+    buf_slot: &mut Option<(f32, f32, crate::ShapedText)>,
 ) -> (f32, f32, f32, Vec<ShapedAtomGlyph>, Vec<ShapedAtomCluster>) {
     let fs = sanitize_font_size(run.font_size);
     let lh = run_line_height_points(run).unwrap_or_else(|| line_height_for(fs));
@@ -143,14 +143,14 @@ fn shape_atom_slice(
         let mut b = Buffer::new_empty(Metrics::new(fs, lh));
         b.set_wrap(Wrap::None);
         b.set_size(None, None);
-        *buf_slot = Some((fs, lh, b));
+        *buf_slot = Some((fs, lh, crate::ShapedText::new(b)));
     }
     let Some((_, _, buf)) = buf_slot.as_mut() else {
         return (0.0, lh, fs * 0.85, Vec::<ShapedAtomGlyph>::new(), Vec::<ShapedAtomCluster>::new());
     };
     let attrs = run_attrs(font_system, view, run, run_idx);
-    buf.set_rich_text([(slice, attrs.clone())], &attrs, Shaping::Advanced, Some(Align::Left));
-    buf.shape_until_scroll(&mut font_system.fs, false);
+    buf.source.set_rich_text([(slice, attrs.clone())], &attrs, Shaping::Advanced, Some(Align::Left));
+    buf.shape(font_system, Some(view));
     let (mut w, mut h, mut baseline) = (0.0f32, lh, fs * 0.85);
     let mut glyphs = Vec::<ShapedAtomGlyph>::new();
     let mut clusters = Vec::<ShapedAtomCluster>::new();

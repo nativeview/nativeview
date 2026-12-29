@@ -266,3 +266,40 @@ fn an_engine_made_during_the_font_scan_starts_from_every_system_font() {
     assert!(complete);
     assert_eq!(fonts.len(), crate::fallback::load_full_system_font_db().len());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn optical_size_changes_advance_before_line_breaking() {
+    let mut db = cosmic_text::fontdb::Database::new();
+    db.load_font_file("/System/Library/Fonts/SFNS.ttf").unwrap();
+    let engine = CosmicTextEngine::with_locale_and_db("en-US", db);
+    let shape = |size, wrap| {
+        let mut out = ShapedRuns::default();
+        assert!(engine.shape_runs("……", size, 400, TextAlign::Left, wrap, 0.0, &mut out));
+        assert_eq!(out.glyphs.len(), 2);
+        out
+    };
+    let small = shape(12.0, None);
+    let large = shape(48.0, None);
+    let reduced = large.max_line_width / 4.0;
+    assert!(small.max_line_width > reduced + 2.0, "12px {:?}, 48px {:?}", small.max_line_width, large.max_line_width);
+    let limit = (small.max_line_width + reduced) * 0.5;
+    let wrapped = shape(12.0, Some(limit));
+    assert!(wrapped.glyphs[1].y > wrapped.glyphs[0].y);
+    assert_eq!(shape(48.0, Some(limit * 4.0)).total_height, large.total_height);
+    assert_eq!(engine.shape_single_line("……", 12.0, 400).line_width, small.max_line_width);
+}
+
+#[test]
+fn static_face_keeps_the_same_advances_and_clusters_at_every_size() {
+    let mut db = cosmic_text::fontdb::Database::new();
+    db.load_font_data(super::build_minimal_test_ttf("Fixed", 400, false, false));
+    let engine = CosmicTextEngine::with_locale_and_db("en-US", db);
+    for size in [12.0, 48.0, 20.25] {
+        let mut shaped = ShapedRuns::default();
+        assert!(engine.shape_runs("ab", size, 400, TextAlign::Left, None, 0.0, &mut shaped));
+        assert_eq!(shaped.glyphs.len(), 2);
+        assert_eq!(shaped.glyphs[1].x, size * 0.6);
+        assert_eq!(shaped.max_line_width, size * 1.2);
+    }
+}

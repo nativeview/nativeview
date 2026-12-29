@@ -23,6 +23,8 @@ pub mod id;
 pub mod outline;
 pub mod paragraph;
 mod single_line;
+mod variations;
+pub use variations::{FontAxes, ShapedText, MAX_VARIANTS_PER_FACE, variation_key};
 #[cfg(test)]
 mod min_content_tests;
 #[cfg(test)]
@@ -175,6 +177,7 @@ impl CosmicTextEngine {
                         if bg.loaded_font_count.load(Ordering::Acquire) == seeded {
                             let cur_locale = fs.locale().to_owned();
                             fs.fs = fallback::make_font_system(cur_locale, full_db);
+                            fs.variations = Default::default();
                         } else {
                             fallback::merge_system_fonts(fs.fs.db_mut());
                             fallback::apply_default_generic_families(fs.fs.db_mut());
@@ -314,6 +317,7 @@ impl CosmicTextEngine {
         };
         let (_, db) = std::mem::replace(&mut fs.fs, empty).into_locale_and_db();
         fs.fs = fallback::make_font_system(new_locale, db);
+        fs.variations = Default::default();
         guard.armed = false;
         self.font_epoch.fetch_add(1, Ordering::AcqRel);
         drop(guard);
@@ -471,6 +475,9 @@ impl CosmicTextEngine {
 
     /// Clears the cached text-measurement, paragraph hit-test, and glyph-outline LRU tables.
     pub fn clear_caches(&self) {
+        if let Ok(mut system) = self.font_system.try_lock() {
+            system.variations = Default::default();
+        }
         if let Ok(mut guard) = self.measure_cache.lock() {
             guard.clear();
         }
@@ -537,10 +544,13 @@ impl CosmicTextEngine {
         let (b2, e2) = trim_cache(&self.para_hit_cache, MAX_PARA_HIT_CACHE_BYTES, level);
         let (b3, e3) = trim_cache(&self.outline_cache, MAX_OUTLINE_CACHE_BYTES, level);
         let (b4, e4) = trim_cache(&self.inline_flow_cache, MAX_INLINE_FLOW_CACHE_BYTES, level);
-        if level.trim_target_bytes(MAX_INLINE_FLOW_CACHE_BYTES) == 0
-            && let Ok(mut slot) = self.inline_flow_scratch.lock()
-        {
-            *slot = None;
+        if level.trim_target_bytes(MAX_INLINE_FLOW_CACHE_BYTES) == 0 {
+            if let Ok(mut slot) = self.inline_flow_scratch.lock() {
+                *slot = None;
+            }
+            if let Ok(mut system) = self.font_system.try_lock() {
+                system.variations = Default::default();
+            }
         }
         self.trim_epoch.fetch_add(1, Ordering::AcqRel);
         MemoryTrimOutcome {

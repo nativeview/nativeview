@@ -365,7 +365,7 @@ pub(crate) fn shape_styled_buffer(
     metrics: Metrics,
     wrap_w: Option<f32>,
     wrap: Wrap,
-) -> Buffer {
+) -> crate::ShapedText {
     let mut buffer = Buffer::new_empty(metrics);
     buffer.set_wrap(wrap);
     buffer.set_size(wrap_w, max_lines_shape_height(style.max_lines, metrics.line_height));
@@ -404,8 +404,7 @@ pub(crate) fn shape_styled_buffer(
             buffer.set_rich_text(rich, &attrs, Shaping::Advanced, None);
         }
     }
-    buffer.shape_until_scroll(&mut font_system.fs, false);
-    buffer
+    crate::ShapedText::plain(buffer, font_system)
 }
 
 /// Cuts `text` at the edges of `ranges`. Ranges that overlap an earlier one or reach past the text

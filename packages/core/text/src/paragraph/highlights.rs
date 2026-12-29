@@ -11,7 +11,6 @@ use nativeview_layout::{
 pub(super) fn push_aligned_layout_run(
     text: &str,
     run: &cosmic_text::LayoutRun<'_>,
-    adj_slice: Option<&[(f32, f32)]>,
     align_x: f32,
     cur_para_line: &mut Option<usize>,
     para_base: &mut usize,
@@ -24,13 +23,10 @@ pub(super) fn push_aligned_layout_run(
         *para_base = paragraph_start_byte(text, run.line_i);
     }
     let base = *para_base;
-    for (g_idx, g) in run.glyphs.iter().enumerate() {
+    for g in run.glyphs {
         let start = clamp_char_boundary(text, base + g.start);
         let end = clamp_char_boundary(text, base + g.end).max(start);
-        let (raw_x, raw_w) = adj_slice
-            .and_then(|s| s.get(g_idx).copied())
-            .unwrap_or((g.x, g.w));
-        let (x, width) = (align_x + raw_x, raw_w.max(0.0));
+        let (x, width) = (align_x + g.x, g.w.max(0.0));
         match out.clusters[first..].last_mut() {
             Some(c) if c.start == start && c.end == end => {
                 if c.width == 0.0 {
@@ -373,18 +369,12 @@ mod text_wrap_and_placeholder_tests {
                 "glyphs must not overlap backwards: {pair:?}"
             );
         }
-        // Regression guard: when `axes` sets an integer `wght` in Skia.ttf's non-CSS range
-        // (`0.48..=3.2`), `compute_varied_advance_deltas` must match cosmic-text's `Weight(1)`
-        // base location (near-zero delta) rather than clamping `base_weight` to `100..=900`.
-        let face_id = shaped_n.glyphs[0].font_id;
-        let gids: Vec<u16> = shaped_n.glyphs.iter().map(|g| g.glyph_id.raw()).collect();
-        let mut deltas = Vec::new();
+        // A non-CSS weight is preserved across shaping and measurement.
         let wght_one = [NvFontSetting { tag: FontTag::WGHT.to_be_u32(), value: 1.0 }];
-        assert!(engine.compute_varied_advance_deltas(face_id, 32.0, 1, &wght_one, &gids, &mut deltas));
-        assert!(
-            deltas.iter().all(|d| d.abs() < 1e-3),
-            "integer wght=1.0 delta must be ~0 (base_loc matches cosmic-text Weight(1)), got {deltas:?}"
-        );
+        let one = make_para(make_run(3, 1), &wght_one);
+        let width = engine.paragraph_text_layout(&one, 1000.0).clusters.iter()
+            .map(|c| c.x + c.width).fold(0.0, f32::max);
+        assert_eq!(engine.measure_paragraph_view(&one.as_view(), None).0, (width + 1.0).ceil());
     }
 
     #[test]

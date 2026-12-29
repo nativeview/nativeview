@@ -217,7 +217,7 @@ pub(crate) fn layout_text_with_family(
     text: &str,
     params: TextLayoutParams,
     font_family: &str,
-) -> Buffer {
+) -> crate::ShapedText {
     let mut buffer = Buffer::new_empty(Metrics::new(params.font_size, params.line_height()));
     buffer.set_wrap(Wrap::WordOrGlyph);
     buffer.set_size(params.wrap_width, None);
@@ -232,8 +232,7 @@ pub(crate) fn layout_text_with_family(
         let attrs = font_system.attrs(family, params.font_weight, Style::Normal);
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
     }
-    buffer.shape_until_scroll(&mut font_system.fs, false);
-    buffer
+    crate::ShapedText::plain(buffer, font_system)
 }
 
 /// Computes the logical X alignment offset for a laid-out line of width `line_w`.

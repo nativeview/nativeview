@@ -60,13 +60,17 @@ fn glyph_outline_cache_hit_allocates_zero_bytes() {
     );
     assert!(engine.outline_cache_len() >= 1);
 
-    // Warm cache hit must perform zero heap allocations across repeated lookups and font sizes.
+    // Warm each design location. Sizes sharing an optical coordinate reuse an outline.
+    let sizes = [12.0f32, 16.0, 24.0, 36.0, 48.0];
+    let keys = sizes.map(|size| engine.glyph_outline_scaled(
+        glyph.font_id, glyph.glyph_id.raw(), size, 600, &[],
+    ).unwrap().0.key);
     let ((), allocs) = count_allocs(|| {
-        for size in [12.0f32, 16.0, 24.0, 36.0, 48.0] {
+        for (size, key) in sizes.into_iter().zip(keys) {
             let (hit, scale) = engine
                 .glyph_outline_scaled(glyph.font_id, glyph.glyph_id.raw(), size, 600, &[])
                 .expect("cached outline hit");
-            assert_eq!(hit.key, cold.key);
+            assert_eq!(hit.key, key);
             assert_eq!(hit.units_per_em, cold.units_per_em);
             assert!((scale - size / f32::from(cold.units_per_em)).abs() < 1e-6);
             black_box(hit);

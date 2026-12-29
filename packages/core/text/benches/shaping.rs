@@ -32,6 +32,25 @@ fn bench_text_measure(c: &mut Criterion) {
             ))
         });
     });
+
+    #[cfg(target_os = "macos")]
+    {
+        use nativeview_text::{ShapedRuns, TextAlign};
+        let mut db = cosmic_text::fontdb::Database::new();
+        if db.load_font_file("/System/Library/Fonts/SFNS.ttf").is_err() {
+            return;
+        }
+        let engine = CosmicTextEngine::with_locale_and_db("en-US", db);
+        let mut runs = ShapedRuns::default();
+        c.bench_function("text/shape_variable_size_pair", |b| {
+            b.iter(|| {
+                for size in [12.0, 48.0] {
+                    engine.shape_runs(black_box(sample), size, 400, TextAlign::Left, Some(320.0), 0.0, &mut runs);
+                    black_box(&runs);
+                }
+            });
+        });
+    }
 }
 
 criterion_group!(benches, bench_text_measure);
