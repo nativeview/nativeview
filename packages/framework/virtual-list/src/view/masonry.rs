@@ -260,6 +260,7 @@ pub fn VirtualMasonry(
         render_sticky_header: None,
         on_select,
         on_navigate,
+        keyboard_navigation: true,
         aria,
         test_id,
         nv_style,

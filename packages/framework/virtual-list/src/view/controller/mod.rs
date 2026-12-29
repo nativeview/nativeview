@@ -156,7 +156,7 @@ impl VirtualListController {
     }
 
     /// Programmatically scrolls `index` into view according to `align`, converging cleanly as
-    /// variable-height items measure.
+    /// variable-height items measure. Pinned sticky headers do not cover it.
     pub fn scroll_to_index(self, index: usize, align: ScrollAlign) {
         let deferred = self.engine.with_mut(|eng| {
             let now = eng.now_or_step(0);
@@ -352,6 +352,28 @@ impl VirtualListController {
                 eng.apply_col_spans();
             }
             eng.reconcile_and_sync(self.signals, trigger, now, false)
+        });
+        deferred.flush();
+    }
+
+    /// Takes in that the items are others than before: some came, went, or moved.
+    ///
+    /// What is on the screen stays where it is, found by its [`ItemKey`]. Sizes that were measured are kept by key.
+    /// Costs as much as there are items. If you know that items were only added at an end, use [`Self::append`] or
+    /// [`Self::prepend`].
+    pub fn replace_items(self, count: usize) {
+        let deferred = self.engine.with_mut(|eng| {
+            let now = eng.now_or_step(0);
+            if count != eng.sizes.len() {
+                eng.edge_latch.on_dataset_changed(count);
+            }
+            eng.sizes.reset(count);
+            eng.prepared_window.clear();
+            eng.layout.sync_sizes(&eng.sizes);
+            if eng.callbacks.get_col_span.is_some() {
+                eng.apply_col_spans();
+            }
+            eng.reconcile_and_sync(self.signals, ReconcileTrigger::Mutation, now, false)
         });
         deferred.flush();
     }

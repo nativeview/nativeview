@@ -19,6 +19,9 @@ pub enum StickyMode {
     },
 }
 
+/// How many levels of headers can be pinned at once.
+const MAX_LEVELS: usize = 16;
+
 /// Optional nesting-level metadata for hierarchical sticky headers (e.g. year = `0`, month = `1`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StickySpec {
@@ -198,6 +201,36 @@ impl StickyHeaderEngine {
         }
     }
 
+    /// How much the headers cover that are pinned above the item at `index` when it is at the start of the viewport.
+    pub(crate) fn covering(&self, specs: &[StickySpec], has_levels: bool, sizes: &SizeModel, index: usize) -> Px16 {
+        let max_depth = match self.mode {
+            StickyMode::Push => 1,
+            StickyMode::Stack { max_depth } => usize::from(max_depth.max(1)),
+        };
+        let before = specs.partition_point(|spec| spec.index < index);
+        let own = specs.get(before).filter(|spec| spec.index == index);
+        let above = specs[..before].iter().rev();
+        if !has_levels {
+            // Headers of one level push each other out, or stand below each other up to the depth.
+            let count = if own.is_some() { max_depth - 1 } else { max_depth };
+            return above.take(count).fold(Px16::ZERO, |sum, spec| sum.saturating_add(sizes.size_of(spec.index)));
+        }
+        let mut level = own.map_or(u16::MAX, |spec| spec.level);
+        let (mut chain, mut len) = ([Px16::ZERO; MAX_LEVELS], 0);
+        for spec in above {
+            if spec.level < level && len < MAX_LEVELS {
+                chain[len] = sizes.size_of(spec.index);
+                len += 1;
+                level = spec.level;
+            }
+            if level == 0 {
+                break;
+            }
+        }
+        // The deepest ones are left out if there are too many.
+        chain[len - len.min(max_depth)..len].iter().fold(Px16::ZERO, |sum, size| sum.saturating_add(*size))
+    }
+
     /// Computes multi-level nested sticky headers from sorted [`StickySpec`] entries (e.g.
     /// level `0` section header with level `1` subsection header stacked underneath, with
     /// smooth push-out when an equal-or-shallower header approaches).
@@ -239,7 +272,6 @@ impl StickyHeaderEngine {
 
         // Collect active hierarchy chain (strictly increasing level from shallowest to deepest)
         // by scanning backwards from `anchor_pos` into a fixed stack buffer (0 heap allocs!).
-        const MAX_LEVELS: usize = 16;
         let depth_cap = max_depth.min(MAX_LEVELS);
         let mut chain = [0usize; MAX_LEVELS];
         let mut chain_len = 0usize;

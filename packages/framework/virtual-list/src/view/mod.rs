@@ -28,7 +28,7 @@ pub use config::VirtualListControllerConfig;
 pub use controller::VirtualListController;
 pub use grid::{VirtualGrid, VirtualGridController};
 pub use grid2d::{Grid2DControllerConfig, VirtualGrid2D, VirtualGrid2DController};
-pub use recycled::{RecycledSlot, use_recycling_state};
+pub use recycled::{RecycledCell, RecycledSlot, use_recycling_state};
 pub use rendering::{RowContent, ScrollEdge};
 pub use list::VirtualList;
 pub use masonry::{VirtualMasonry, VirtualMasonryController};

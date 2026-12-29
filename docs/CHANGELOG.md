@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Virtual Lists: Items That Change Places, and Cells That Stay Mounted
+
+- **`nativeview-virtual-list`**:
+  - `VirtualListController::replace_items` takes in that items came, went or moved. What is on the screen stays where it is, found by its key.
+  - `VirtualGrid2D` takes `render_recycled_cell`: the content of a slot stays mounted while it goes from cell to cell, so a scroll only changes what differs between two cells.
+  - `scroll_to_index` leaves the item below pinned headers, and is no longer dropped when the list has just become much shorter.
+  - A wheel over frozen rows or columns scrolls the grid.
+  - `VirtualList` can leave the keys to a view around it (`keyboard_navigation`). `RecycledSlot::active` says whether a slot is in use.
+  - Items no longer cover the scrollbar on Skia.
+
+---
+
 ## Skia: Glyphs as Wide as Their Places
 
 - **`backends/skia`**: text in San Francisco is drawn at the optical size it was measured at. CoreText chose one that suits the font size, whose glyphs are wider for small text than the places they were given: letters stood too close, and the "…" of a shortened text lost its last dot.

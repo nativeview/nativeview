@@ -119,16 +119,19 @@ impl AnchorEngine {
         max_scroll: Px16Sum,
     ) -> Option<AnchorAction> {
         let mut st = self.scroll_to?;
+        // Only what the pinned headers leave free counts as the viewport.
+        let covered = st.covered_px16.min(self.session.viewport_main_px16);
         let Some(target) = layout.scroll_target_for_index(
             st.index,
             st.align,
             sizes,
-            self.session.viewport_main_px16,
-            current_scroll,
+            self.session.viewport_main_px16.saturating_sub(covered),
+            current_scroll.saturating_add_px16(covered),
         ) else {
             self.scroll_to = None;
             return None;
         };
+        let target = target.saturating_sub_px16(covered);
 
         let shrunk_past_max =
             prev_scroll_signed > 0 && (prev_scroll_signed as u64) > max_scroll.raw();

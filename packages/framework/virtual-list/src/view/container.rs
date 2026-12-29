@@ -8,7 +8,7 @@ use nativeview_reactive::{Callback, LocalSignal, ReadSignal, create_effect, untr
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{
-    Interaction, Overflow, OverflowAnchor, Position, Scroll, ScrollAxes,
+    Interaction, Isolation, Overflow, OverflowAnchor, Position, Scroll, ScrollAxes,
 };
 use nativeview_view::{
     AnyView, IntoAnyView, ModifierList, Node, OptProp, OptTextProp, ScrollProps,
@@ -48,6 +48,7 @@ pub(crate) struct VirtualScrollMountArgs {
     pub render_sticky_header: Option<Callback<StickyHeaderPlacement, AnyView>>,
     pub on_select: Option<Callback<usize>>,
     pub on_navigate: Option<Callback<(usize, NavDirection)>>,
+    pub keyboard_navigation: bool,
     pub aria: AriaConfig,
     pub test_id: OptTextProp,
     pub nv_style: OptProp<TypedStyle>,
@@ -315,7 +316,9 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
                 base = base.direction(LayoutDirection::Rtl);
             }
             let merged = nv_style.with(|extra| base.merge_opt(extra.as_ref()));
-            let styled = merged.overflow_anchor(OverflowAnchor::None);
+            // Items are moved into place. Without a layer of their own they would be drawn after everything around the
+            // list, and over its scrollbar.
+            let styled = merged.overflow_anchor(OverflowAnchor::None).isolation(Isolation::Isolate);
             if reveal == RevealPhase::Settling && signals.item_count.get() > 0 {
                 styled.opacity(0.0)
             } else {
@@ -372,8 +375,9 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         })
         .on_pointer(InteractionEvent::PointerCancel, move |_| {
             ctrl.on_pointer_up_or_cancel();
-        })
-        .on_key(InteractionEvent::KeyDown, move |cx| {
+        });
+    if args.keyboard_navigation {
+        scroll_node = scroll_node.on_key(InteractionEvent::KeyDown, move |cx| {
             let Some(nav_dir) = key_to_nav_direction(cx.event().key()) else {
                 return;
             };
@@ -392,8 +396,9 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
                     let _ = cb.try_call(next_idx);
                 }
             }
-        })
-        .child((body_view, measure.map(LayoutMark::node)));
+        });
+    }
+    scroll_node = scroll_node.child((body_view, measure.map(LayoutMark::node)));
 
     let Some(render_sticky) = args.render_sticky_header else {
         return scroll_node.into_any_view();

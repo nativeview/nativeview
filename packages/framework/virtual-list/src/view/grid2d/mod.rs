@@ -29,6 +29,7 @@ use crate::view::grid2d::cells::{CellRenderContext, build_cell_band, build_froze
 use crate::view::grid2d::engine::CellBand;
 use crate::view::hold::{FrozenBand, HoldAxis, hold};
 use crate::view::measure::LayoutMark;
+use crate::view::recycled::RecycledCell;
 use crate::view::rendering::{RowContent, ScrollEdge};
 use crate::view::pos_finite;
 use crate::view::rows::key_to_nav_direction;
@@ -55,6 +56,10 @@ pub fn VirtualGrid2D(
     /// Cell renderer invoked with `(CellCoord, CellPin)`.
     #[prop(optional, strip_option, into)]
     render_cell: Option<Callback<(CellCoord, CellPin), AnyView>>,
+    /// Renders content that stays mounted while its slot goes from cell to cell, so that a scroll only changes what
+    /// differs between two cells. Takes the place of `render_cell` and `render_placeholder`.
+    #[prop(optional, strip_option, into)]
+    render_recycled_cell: Option<Callback<RecycledCell, AnyView>>,
     /// Renders the placeholder of a cell for [`RowContent::Placeholder`].
     #[prop(optional, strip_option, into)]
     render_placeholder: Option<Callback<(CellCoord, CellPin), AnyView>>,
@@ -249,6 +254,7 @@ pub fn VirtualGrid2D(
     let ctx = CellRenderContext {
         ctrl,
         render_cell,
+        render_recycled_cell,
         render_placeholder,
         auto_measure_rows,
         auto_measure_from_row: auto_measure_from_row.unwrap_or(0),

@@ -379,6 +379,10 @@ impl ControllerEngine {
             self.coord_mapper.logical_to_visual(self.anchor.session().scroll_clamped())
         });
         let catalog = self.catalog();
+        if let Some(index) = self.anchor.scroll_to_target() {
+            let covered = self.sticky_engine.covering(&self.sticky_specs, self.sticky_has_levels, &self.sizes, index);
+            self.anchor.set_scroll_to_covered(covered);
+        }
         let mut action = if self.viewport_main_px16.raw() > 0 {
             self.anchor.reconcile(
                 self.layout.as_ref(),

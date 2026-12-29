@@ -157,7 +157,7 @@ pub use sticky::{StickyHeaderEngine, StickyHeaderPlacement, StickyMode, StickySp
 #[cfg(feature = "view")]
 #[cfg_attr(docsrs, doc(cfg(feature = "view")))]
 pub use view::{
-    AriaConfig, Grid2DControllerConfig, RecycledSlot, RowContent, ScrollEdge, Sliver, SliverController,
+    AriaConfig, Grid2DControllerConfig, RecycledCell, RecycledSlot, RowContent, ScrollEdge, Sliver, SliverController,
     SliverControllerConfig, SliverCustomBuilder, SliverGridBuilder, SliverListBuilder,
     SliverMasonryBuilder, SliverScrollView, VirtualGrid, VirtualGrid2D, VirtualGrid2DController,
     VirtualGridController, VirtualList, VirtualListController, VirtualListControllerConfig,

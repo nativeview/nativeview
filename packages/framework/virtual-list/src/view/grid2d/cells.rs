@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::FlexAlign;
+use nativeview_abi::{FlexAlign, InteractionEvent};
 use nativeview_reactive::{Callback, LocalSignal, ReadSignal, on_cleanup, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
@@ -18,12 +18,14 @@ use crate::view::aria::AriaConfig;
 use crate::view::grid2d::controller::VirtualGrid2DController;
 use crate::view::grid2d::engine::{CellBand, CellSignals};
 use crate::view::measure::{LayoutMark, measured};
+use crate::view::recycled::RecycledCell;
 use crate::view::slot::{SlotBinding, SlotContent};
 
 #[derive(Clone, Copy)]
 pub(crate) struct CellRenderContext {
     pub ctrl: VirtualGrid2DController,
     pub render_cell: Option<Callback<(CellCoord, CellPin), AnyView>>,
+    pub render_recycled_cell: Option<Callback<RecycledCell, AnyView>>,
     pub render_placeholder: Option<Callback<(CellCoord, CellPin), AnyView>>,
     pub auto_measure_rows: bool,
     pub auto_measure_from_row: usize,
@@ -63,26 +65,38 @@ fn build_cell(
     let measures = move |cell: CellCoord| {
         (ctx.auto_measure_rows && cell.row >= ctx.auto_measure_from_row, ctx.auto_measure_cols)
     };
-    let content = slot.binding.content(SlotContent {
-        mode: ctx.ctrl.row_content(),
-        render: move |cell| match ctx.render_cell {
-            Some(cb) => cb.render((cell, band.pin())),
-            None => Node::new().into_any_view(),
-        },
-        placeholder: move |cell| match ctx.render_placeholder {
-            Some(cb) => cb.render((cell, band.pin())),
-            None => Node::new().into_any_view(),
-        },
-        has_placeholder: move |_| ctx.render_placeholder.is_some(),
-        on_show: move |_, waits: bool| {
-            if !waits {
-                slot.stale.set(false);
-            }
-        },
-    });
+    let on_show = move |_, waits: bool| {
+        if !waits {
+            slot.stale.set(false);
+        }
+    };
+    let content = match ctx.render_recycled_cell {
+        Some(render) => {
+            slot.binding.follow(ctx.ctrl.row_content(), true, |_| false, on_show);
+            render.render(RecycledCell {
+                cell: slot.binding.shown.read_only(),
+                pin: band.pin(),
+                assigned: slot.binding.assigned.read_only(),
+            })
+        }
+        None => slot.binding.content(SlotContent {
+            mode: ctx.ctrl.row_content(),
+            render: move |cell| match ctx.render_cell {
+                Some(cb) => cb.render((cell, band.pin())),
+                None => Node::new().into_any_view(),
+            },
+            placeholder: move |cell| match ctx.render_placeholder {
+                Some(cb) => cb.render((cell, band.pin())),
+                None => Node::new().into_any_view(),
+            },
+            has_placeholder: move |_| ctx.render_placeholder.is_some(),
+            on_show,
+        }),
+    };
 
     let mut node = Node::new();
-    if let Some(base) = base_id.cloned() {
+    // Recycled content names itself: its slot says nothing about which cell it shows.
+    if let Some(base) = base_id.cloned().filter(|_| ctx.render_recycled_cell.is_none()) {
         node = node.test_id(move || {
             slot.binding.presented().map_or_else(
                 || format!("{base}-pooled"),
@@ -156,6 +170,25 @@ fn build_cell(
     node.child(content).into_any_view()
 }
 
+/// Scrolls the grid when a wheel turns over its frozen cells. They lie beside the scroller, so the host does not.
+fn scrolls_by_wheel(band: Node, ctrl: VirtualGrid2DController) -> Node {
+    band.on_pointer(InteractionEvent::Wheel, move |cx| {
+        let ev = cx.event();
+        // With one of these keys, people zoom.
+        if ev.ctrl() || ev.meta() {
+            return;
+        }
+        let dx = if ctrl.direction() == InlineDirection::Rtl { -ev.delta_x() } else { ev.delta_x() };
+        let offset = || untrack(|| (ctrl.scroll_x().get(), ctrl.scroll_y().get()));
+        let before = offset();
+        ctrl.scroll_to_offset(before.0 + f64::from(dx), before.1 + f64::from(ev.delta_y()));
+        // At the end, whatever is around the grid scrolls on.
+        if offset() != before {
+            cx.prevent_default();
+        }
+    })
+}
+
 pub(crate) fn build_frozen_overlays(
     ctx: CellRenderContext,
     aria: &AriaConfig,
@@ -221,7 +254,7 @@ pub(crate) fn build_frozen_overlays(
             },
         ))
         .child(fr_cells);
-    let mut fr_band = Node::new();
+    let mut fr_band = scrolls_by_wheel(Node::new(), ctx.ctrl);
     if let Some(ref base) = base_id {
         fr_band = fr_band.test_id(format!("{base}-frozen-rows"));
     }
@@ -283,7 +316,7 @@ pub(crate) fn build_frozen_overlays(
             },
         ))
         .child(fc_cells);
-    let mut fc_band = Node::new();
+    let mut fc_band = scrolls_by_wheel(Node::new(), ctx.ctrl);
     if let Some(ref base) = base_id {
         fc_band = fc_band.test_id(format!("{base}-frozen-cols"));
     }
@@ -323,7 +356,7 @@ pub(crate) fn build_frozen_overlays(
         .child(fc_inner);
 
     // Frozen corner overlay: pinned on both axes above both bands.
-    let mut corner_band = Node::new();
+    let mut corner_band = scrolls_by_wheel(Node::new(), ctx.ctrl);
     if let Some(ref base) = base_id {
         corner_band = corner_band.test_id(format!("{base}-frozen-corner"));
     }

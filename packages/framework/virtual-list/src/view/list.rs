@@ -140,6 +140,10 @@ pub fn VirtualList(
     /// Fired when an item is selected via press or keyboard navigation.
     #[prop(optional, strip_option, into)]
     on_select: Option<Callback<usize>>,
+    /// Whether arrow keys, Home, End, PageUp and PageDown go from item to item (default `true`). Set it to `false` if
+    /// a view around the list handles keys.
+    #[prop(default = true)]
+    keyboard_navigation: bool,
     /// Fired when keyboard navigation moves focus to `(next_index, direction)`.
     #[prop(optional, strip_option, into)]
     on_navigate: Option<Callback<(usize, NavDirection)>>,
@@ -232,6 +236,7 @@ pub fn VirtualList(
         render_sticky_header,
         on_select,
         on_navigate,
+        keyboard_navigation,
         aria,
         test_id,
         nv_style,

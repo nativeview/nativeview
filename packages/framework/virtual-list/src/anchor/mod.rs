@@ -33,6 +33,7 @@ struct ScrollToState {
     max_steps: u8,
     steps_taken: u8,
     tolerance_px16: Px16,
+    covered_px16: Px16,
 }
 
 /// Pure sans-IO UX-first scroll anchoring state machine.
@@ -268,7 +269,23 @@ impl AnchorEngine {
             max_steps: max_steps.max(1),
             steps_taken: 0,
             tolerance_px16,
+            covered_px16: Px16::ZERO,
         });
+    }
+
+    /// The item that a programmatic `scroll_to_index` goes to.
+    #[inline]
+    #[must_use]
+    pub fn scroll_to_target(&self) -> Option<usize> {
+        self.scroll_to.map(|state| state.index)
+    }
+
+    /// Keeps the item that a programmatic `scroll_to_index` goes to out of this much of the start of the viewport,
+    /// where pinned headers cover it.
+    pub fn set_scroll_to_covered(&mut self, covered_px16: Px16) {
+        if let Some(state) = &mut self.scroll_to {
+            state.covered_px16 = covered_px16;
+        }
     }
 
     /// Cancels any active programmatic `scroll_to_index`.
@@ -306,7 +323,10 @@ impl AnchorEngine {
             || (prev_total.raw() > 0
                 && (prev_scroll_signed as u64) > prev_max_scroll.raw()
                 && (prev_scroll_signed as u64) > max_scroll.raw());
-        if is_bouncing {
+        // Somebody who asks for an item does not want to wait. The content can also have become shorter during a fling,
+        // which looks the same until the host says where it scrolled to.
+        let is_asked = self.scroll_to.is_some() && self.session.user_state == UserScrollState::Idle;
+        if is_bouncing && !is_asked {
             if !matches!(trigger, ReconcileTrigger::Tick) {
                 self.pending_after_bounce = true;
             }

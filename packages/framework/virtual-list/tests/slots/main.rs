@@ -4,7 +4,9 @@
 
 nativeview_test_support::install_counting_allocator!();
 
+mod grid;
 mod hold;
 mod placeholder;
+mod replaced;
 mod stale;
 mod support;

@@ -1,9 +1,10 @@
-//! Reused row slots: the app's handle ([`RecycledSlot`]), its [`use_recycling_state`] reset hook,
-//! and the signals behind them.
+//! Reused slots: the app's handles ([`RecycledSlot`], [`RecycledCell`]), the [`use_recycling_state`]
+//! reset hook, and the signals behind a row.
 
 use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, create_effect, untrack};
 
 use crate::estimator::{ItemKey, ItemType};
+use crate::layout::{CellCoord, CellPin};
 use crate::recycle::SlotId;
 use crate::size_model::ItemLoadState;
 use crate::view::engine::types::MountedItemInit;
@@ -23,8 +24,31 @@ pub struct RecycledSlot {
     pub key: ReadSignal<ItemKey>,
     /// Monotonic reuse counter (`0` on initial mount, incremented on every recycle).
     pub epoch: ReadSignal<u64>,
+    /// Whether the slot holds an item now. Without one it is not shown, and waits with the `index` it had last.
+    pub active: ReadSignal<bool>,
     /// Immutable item archetype assigned to this slot.
     pub item_type: ItemType,
+}
+
+/// Reactive handle passed to `render_recycled_cell` for one reused slot of a [`crate::VirtualGrid2D`].
+///
+/// What is in the slot is mounted once and goes from cell to cell.
+#[derive(Clone, Copy, Debug)]
+pub struct RecycledCell {
+    /// The cell whose content the slot has, or had last: while the slot is not in use, its content stays as it was.
+    pub cell: ReadSignal<Option<CellCoord>>,
+    /// Which part of the grid the slot is in. It never changes.
+    pub pin: CellPin,
+    pub(crate) assigned: ReadSignal<Option<CellCoord>>,
+}
+
+impl RecycledCell {
+    /// The cell, as long as the slot is in use. Ids come from here: another slot can show the last cell of a hidden
+    /// one by now.
+    #[must_use]
+    pub fn in_use(self) -> Option<CellCoord> {
+        self.assigned.get().and_then(|_| self.cell.get())
+    }
 }
 
 /// Allocates slot-local reactive state that automatically resets to `init()` whenever `slot.epoch`
@@ -33,10 +57,7 @@ pub struct RecycledSlot {
 /// On initial mount (`epoch` unchanged), `init()` runs exactly once. When the slot is reassigned
 /// to a different item, `slot.epoch` advances and the signal resets to a fresh `init()` value
 /// without recreating any `NodeStore` nodes.
-pub fn use_recycling_state<T: 'static>(
-    slot: RecycledSlot,
-    init: impl Fn() -> T + 'static,
-) -> LocalSignal<T> {
+pub fn use_recycling_state<T: 'static>(slot: RecycledSlot, init: impl Fn() -> T + 'static) -> LocalSignal<T> {
     let state = LocalSignal::new(init());
     let initial_epoch = untrack(|| slot.epoch.get());
     let last_epoch = StoredValue::new(initial_epoch);
@@ -111,6 +132,7 @@ impl SlotSignals {
             index: self.index.read_only(),
             key: self.key.read_only(),
             epoch: self.epoch.read_only(),
+            active: self.active.read_only(),
             item_type: self.item_type,
         }
     }
