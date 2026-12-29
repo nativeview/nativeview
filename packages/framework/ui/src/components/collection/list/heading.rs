@@ -38,8 +38,8 @@ struct Sum {
 pub(super) fn heading(list: List, path: Path, line: Option<Memo<usize>>) -> impl View {
     let (frame, table) = (list.frame, list.frame.table);
     let depth = path.len().saturating_sub(1);
-    let field = untrack(|| table.spec().with(|spec| spec.groups.get(depth).map(|group| group.field.clone())));
-    let field = field.and_then(|field| frame.field(&field));
+    let group = untrack(|| table.spec().with(|spec| spec.groups.get(depth).cloned()));
+    let shared = group.and_then(|group| Some((frame.field(&group.field)?, group.by, path.last()?.clone())));
     let facts = Memo::new({
         let path = path.clone();
         move || {
@@ -60,8 +60,8 @@ pub(super) fn heading(list: List, path: Path, line: Option<Memo<usize>>) -> impl
         move || list.has_ring.get() && list.stop.with(|stop| matches!(stop, Some(Stop::Heading(at)) if *at == path))
     });
     let name = Memo::new({
-        let shared = field.clone().zip(path.last().cloned());
-        move || shared.as_ref().map(|(field, value)| cell::group_name(frame, field, value)).unwrap_or_default()
+        let shared = shared.clone();
+        move || shared.as_ref().map(|(field, by, value)| cell::group_name(frame, field, *by, value)).unwrap_or_default()
     });
     let add_label = move || frame.say(Phrase::AddTo(&name.get()));
     let label = move || {
@@ -130,7 +130,7 @@ pub(super) fn heading(list: List, path: Path, line: Option<Memo<usize>>) -> impl
                 .child(parts::indent(depth))
                 .child(parts::chevron(move || list.is_rtl.get(), move || is_open.get())),
         )
-        .child(field.as_ref().zip(into.last()).map(|(field, value)| cell::heading(frame, field, value)))
+        .child(shared.as_ref().map(|(field, by, value)| cell::heading(frame, field, *by, value)))
         .child(Text(move || facts.with(|facts| count_in(frame, facts.len))).style(|| quiet().flex_shrink(0.0)))
         .child(Show::new(move || can_add.get(), move || {
             let into = into.clone();

@@ -224,7 +224,7 @@ impl Sheet {
         seconds == 0.0 || untrack(|| (grid.scroll_x().get(), grid.scroll_y().get())) != before
     }
 
-    fn frozen_width(self) -> f32 {
+    pub(super) fn frozen_width(self) -> f32 {
         (0..self.grid.frozen_cols()).map(|column| self.grid.col_width(column)).sum()
     }
 

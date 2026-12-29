@@ -10,7 +10,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_view::{AriaProps, ForKeyed, IntoAnyView, KeyedRemount, Node, Show, Text, View};
 
-use super::text::{id_of, ids};
+use super::text::id_of;
 use super::value::{entry, one, read};
 use crate::components::collection::{CellContext, CollectionFrame};
 use crate::theme::{Theme, use_theme};
@@ -81,7 +81,7 @@ pub(super) fn several(frame: CollectionFrame, cell: CellContext) -> impl View {
         move || {
             read(&cell, |value| {
                 let mut all: Vec<Key> = Vec::new();
-                for id in ids(value) {
+                for id in cell.field.kind.ids(value) {
                     // One that is in the list twice counts once, as everywhere.
                     if !all.iter().any(|Key(known)| known == id) {
                         all.push(Key(id.clone()));
@@ -104,9 +104,15 @@ pub(super) fn several(frame: CollectionFrame, cell: CellContext) -> impl View {
 /// They stand in a line that wraps, and only the first row of it can be seen. So no layout ever cuts one in the middle.
 fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View {
     let room = LocalSignal::new(Room::default());
+    let number = Memo::new(move || number_width(&use_theme(), keys.with(Vec::len)));
     let shown = Memo::new(move || {
-        let number = number_width(&use_theme(), keys.with(Vec::len));
+        let number = number.get();
         keys.with(|keys| room.with(|room| fitting(room.line, keys.iter().map(|key| room.width(key)), number)))
+    });
+    // The first one leaves room for the number. So a number that comes or goes never changes how wide one is.
+    let most = Memo::new(move || {
+        let line = room.with(|room| room.line);
+        (line > 0.0).then(|| (line - GAP - number.get()).max(0.0))
     });
     let height = move || {
         let theme = use_theme();
@@ -155,14 +161,16 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
                 })
                 .child(
                     Node::new()
-                        .style(|| TypedStyle::new().flex_row().align_items(FlexAlign::Center).min_width_px(0.0))
+                        .style(move || {
+                            let style = TypedStyle::new().flex_row().align_items(FlexAlign::Center).min_width_px(0.0);
+                            match most.get() {
+                                Some(most) => style.flex_shrink(0.0).max_width_px(most),
+                                None => style.max_width_pct(100.0),
+                            }
+                        })
                         .on_resize(move |cx| {
                             let width = cx.event().width();
-                            let known = untrack(|| room.with(|room| room.width(&key)));
-                            // The number can take room from the only one that is shown. How wide that one would like to be
-                            // stays known, or the number would come and go.
-                            let is_squeezed = untrack(|| more.get()).is_some() && known.is_some_and(|known| width < known);
-                            if known != Some(width) && !is_squeezed {
+                            if untrack(|| room.with(|room| room.width(&key))) != Some(width) {
                                 room.with_mut(|room| room.measure(&key, width));
                             }
                         })

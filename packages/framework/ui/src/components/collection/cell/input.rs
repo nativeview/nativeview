@@ -43,7 +43,7 @@ pub(super) fn field<Key: Fn(&str) -> bool + 'static, Blur: Fn() + 'static, Focus
     let is_end = is_end_aligned(frame, &cell.field);
     let selected = untrack(|| table.editing()).map_or_else(TextSelection::default, |edit| {
         let end = edit.text.len() as u32;
-        TextSelection::new(if edit.is_typed { end } else { 0 }, end)
+        TextSelection::new(if edit.is_changed { end } else { 0 }, end)
     });
     let (id, problem_id) = (format!("{anchor}-input"), format!("{anchor}-problem"));
     let keys: EventListener = Rc::new({

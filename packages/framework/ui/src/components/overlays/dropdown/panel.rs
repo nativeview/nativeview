@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{ContainerSize, use_trait};
-use nativeview_reactive::{Callback, CopyProp, ReadSignal, create_effect, on_cleanup, untrack};
+use nativeview_reactive::{Callback, CopyProp, LocalSignal, ReadSignal, create_effect, on_cleanup, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle, tw};
 use nativeview_tables::tables::{AriaRole, Interaction, OverlayLayer, OverscrollBehavior, ScrollAxes};
 use nativeview_view::{
@@ -15,7 +15,7 @@ use nativeview_view::{
 
 use super::sub::render_dropdown_sub_items;
 use crate::components::actions::{PressActivationKeys, Pressable};
-use crate::components::interactive::InteractionProps;
+use crate::components::interactive::{InteractionProps, focus_with};
 use crate::components::overlays::{
     anchored_position_data, apply_anchored_viewport_bounds, lookup_popover_anchor_rect,
     resolve_anchored_position,
@@ -66,6 +66,8 @@ pub struct MenuPanelConfig {
     pub on_open_change: Option<Callback<bool>>,
     /// Whether it stays in the tree while it is closed.
     pub keep_mounted: bool,
+    /// Whether it takes the focus when it opens. Without a trigger that has it, nobody would hand it the keys.
+    pub takes_focus: bool,
     /// Where it opens, if that is no node.
     pub anchor_rect: CopyProp<Option<Rect>>,
     /// Where its trigger is.
@@ -103,6 +105,7 @@ pub fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
         on_select,
         on_open_change,
         keep_mounted,
+        takes_focus,
         anchor_rect,
         trigger_rect,
         overlay_size,
@@ -120,6 +123,15 @@ pub fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
     let content_ref = use_node_ref();
     let content_rect =
         use_node_rect_when(content_ref, move || open_copy.get() || motion.is_mounted());
+    // How often it opened. It can open again while it still fades out.
+    let opened = LocalSignal::new(0_u32);
+    if takes_focus {
+        create_effect(move || {
+            if open_copy.get() {
+                opened.with_mut(|times| *times = times.wrapping_add(1));
+            }
+        });
+    }
     let resolve_panel_slots = move |active: bool, destructive: bool, disabled: bool| {
         let props = DropdownMenuRecipeProps {
             open: open_copy.get(),
@@ -148,6 +160,7 @@ pub fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
             let level_for_panel = menu_level.clone();
             let level_for_order = menu_level.clone();
             let b_order = b_id.clone();
+            let (b_active, level_for_active) = (b_id.clone(), menu_level.clone());
             nativeview_primitives::menu::provide_existing_menu_level(menu_level.clone());
             create_effect(move || {
                 let ordered_ids: Vec<String> = items_copy.with(|list| {
@@ -443,7 +456,12 @@ pub fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                     },
                     || use_is_rtl(None),
                 ))
-                .aria(AriaProps::new().role(AriaRole::Menu))
+                .aria(AriaProps::new().role(AriaRole::Menu).active_descendant(move || {
+                    let id = |item: &MenuItem| format!("{b_active}-item-{}", item.id);
+                    let mut ids = items_copy.with(|items| items.iter().map(id).collect::<Vec<_>>()).into_iter();
+                    ids.find(|id| takes_focus && level_for_active.is_active_id(id))
+                }))
+                .with(takes_focus.then(|| focus_with(opened)))
                 .with(
                     InteractionProps::new()
                         .focusable(true)

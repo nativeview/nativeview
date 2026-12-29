@@ -57,17 +57,19 @@ impl fmt::Debug for Rules {
 /// The cell that people edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Editing {
+    /// Which edit it is. It stays the same when the record gets another id, as it does once the server knows it, so an
+    /// editor that is made anew for another number loses nothing.
+    pub id: u64,
     /// Its record.
     pub record: EntityId,
     /// Id of its field.
     pub field: String,
     /// What is in the editor. For options and records, it is what people look for.
     pub text: String,
-    /// The edit began with a letter that replaces the value, so there is nothing to select in the editor.
-    pub is_typed: bool,
+    /// The text is one that people typed, and not the value of the cell: there is nothing to select in the editor.
+    pub is_changed: bool,
     /// The field cannot hold the text.
     pub is_refused: bool,
-    pub(crate) is_changed: bool,
 }
 
 /// What a layout has to do after a key or a click.

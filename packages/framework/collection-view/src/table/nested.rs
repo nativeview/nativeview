@@ -40,13 +40,14 @@ fn fold(selection: &Selection, shown: Shown<'_>, open: bool) -> Option<Fold> {
     let at = selection.cursor().map(|cursor| cursor.record);
     let here = at.and_then(|at| Some((at, record(at)?)));
     let line = at.and_then(|at| outline.line_of(at));
+    let above = || match outline.line(view, outline.above(view, line?)?)? {
+        Line::Record { at, .. } => Some(at),
+        Line::Heading { .. } => None,
+    };
     Some(match here {
         // Its children come right after it.
         Some((at, (_, _, Some(true)))) if open => Fold::Go(at + 1),
-        Some((at, (_, depth, _))) if !open && depth > 0 => {
-            let above = (0..at).rev().find(|at| record(*at).is_some_and(|(_, other, _)| other < depth));
-            above.map_or(Fold::Nothing, Fold::Go)
-        }
+        Some((_, (_, depth, _))) if !open && depth > 0 => above().map_or(Fold::Nothing, Fold::Go),
         _ if !is_grouped => Fold::Nothing,
         _ if open => {
             let is_closed = |line: &usize| {

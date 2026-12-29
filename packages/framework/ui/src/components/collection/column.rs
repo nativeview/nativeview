@@ -8,6 +8,8 @@ use nativeview_query::{EntityId, EntityValue};
 use nativeview_reactive::Callback;
 use nativeview_view::AnyView;
 
+use super::CollectionFrame;
+
 /// Turns a value into the text that people read.
 pub type ValueFormat = Rc<dyn Fn(&EntityValue) -> String>;
 
@@ -90,7 +92,12 @@ impl Column {
         self
     }
 
-    /// Draws the editor of a cell. It writes with [`CellContext::set`] and ends with [`UseTable::cancel`].
+    /// Draws the editor of a cell. It lies in the cell, takes the focus when it appears, and writes with
+    /// [`CellContext::set`].
+    ///
+    /// When people are done in it, it calls [`CellContext::close`]. When it only lost the focus, it calls
+    /// [`UseTable::leave`]: then people are somewhere else already. Escape and Tab end the edit by themselves, unless
+    /// the editor prevents the default of the key.
     #[must_use]
     pub fn editor(mut self, editor: impl Into<Callback<CellContext, AnyView>>) -> Self {
         self.editor = Some(editor.into());
@@ -104,11 +111,12 @@ impl fmt::Debug for Column {
     }
 }
 
-/// A cell that an app draws itself, see [`Column::render`].
-#[derive(Debug, Clone)]
+/// A cell that an app draws itself, see [`Column::render`] and [`Column::editor`].
+#[derive(Clone)]
 pub struct CellContext {
     /// The table the cell is in.
     pub table: UseTable,
+    pub(crate) frame: CollectionFrame,
     /// Id of the record.
     pub record: EntityId,
     /// The field.
@@ -125,5 +133,20 @@ impl CellContext {
     /// Writes a value into the cell. One undo takes it back.
     pub fn set(&self, value: &EntityValue) {
         self.table.set(&self.record, &self.field.id, value);
+    }
+
+    /// Ends the edit of the cell and gives the focus back to the collection. What was typed with
+    /// [`UseTable::type_text`] is written.
+    pub fn close(&self) {
+        if self.table.is_edited(&self.record, &self.field.id) {
+            self.table.leave();
+            self.frame.edited(&self.record);
+        }
+    }
+}
+
+impl fmt::Debug for CellContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CellContext").field("record", &self.record).field("field", &self.field).finish_non_exhaustive()
     }
 }

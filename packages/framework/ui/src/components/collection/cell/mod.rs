@@ -15,10 +15,12 @@ pub(crate) use value::{content, heading};
 
 use nativeview_abi::{FlexAlign, InteractionEvent};
 use nativeview_collection_view::prelude::{Field, FieldType, UseTable};
-use nativeview_reactive::{Memo, untrack};
+use nativeview_primitives::is_ime_composition_event;
+use nativeview_reactive::{Callback, Memo};
 use nativeview_style::TypedStyle;
-use nativeview_view::{AnyView, IntoAnyView, Node};
+use nativeview_view::{AnyView, IntoAnyView, Node, View};
 
+use super::act::gives_up;
 use super::{CellContext, CollectionFrame};
 use crate::theme::use_theme;
 
@@ -37,13 +39,32 @@ pub(crate) fn is_end_aligned(frame: CollectionFrame, field: &Field) -> bool {
 /// When people are done, it gives the focus to the node with [`CollectionFrame::takes_focus`].
 pub(crate) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) -> AnyView {
     if let Some(editor) = frame.column(&cell.field.id, |column| column.editor) {
-        return editor.render(cell);
+        return own(frame, cell, editor, format!("{anchor}-editor")).into_any_view();
     }
     match cell.field.kind {
         FieldType::Choice { .. } | FieldType::Reference { .. } => options::editor(frame, cell, anchor).into_any_view(),
         FieldType::Date | FieldType::DateTime => date::editor(frame, cell, anchor).into_any_view(),
         _ => input::editor(frame, cell, anchor).into_any_view(),
     }
+}
+
+/// The editor of an app. It lies in the cell as all others do, and does not have to know about the table around it.
+fn own(frame: CollectionFrame, cell: CellContext, editor: Callback<CellContext, AnyView>, id: String) -> impl View {
+    let edited = cell.clone();
+    cover(cell.table, id)
+        .on_key(InteractionEvent::KeyDown, move |cx| {
+            let ev = cx.event();
+            if cx.is_default_prevented() || is_ime_composition_event(ev) {
+                return;
+            }
+            match ev.key() {
+                "Tab" => commit(frame, &edited, false, ev.shift()),
+                key if gives_up(key) => cancel(frame, &edited),
+                _ => return,
+            }
+            cx.prevent_default();
+        })
+        .child(editor.render(cell))
 }
 
 /// Covers a cell while it is edited. What people do in there is not meant for the table around it.
@@ -77,7 +98,7 @@ fn cover(table: UseTable, id: String) -> Node {
 /// Whether this cell is still the one that is edited. Hosts can report the end of an edit twice, for example as a key
 /// and as the text that it submits.
 fn is_edited(cell: &CellContext) -> bool {
-    untrack(|| cell.table.editing()).is_some_and(|edit| edit.record == cell.record && edit.field == cell.field.id)
+    cell.table.is_edited(&cell.record, &cell.field.id)
 }
 
 /// Writes what is in the editor and goes to the next cell, as [`UseTable::commit`] does. If the cell cannot hold it,

@@ -259,6 +259,14 @@ fn how_an_edit_starts_can_be_chosen_and_turned_off() {
     assert_eq!(sheet.edited(), None);
     assert!(!sheet.has("deals-knob") && !sheet.has("deals-add"));
     assert!(sheet.tag("deals-grid").contains("aria-readonly=\"true\""));
+    // It is what people can do with the columns that counts, and not how that was said.
+    sheet.allow(|rules| *rules = Rules { fields: [("amount".to_owned(), EditOn::default())].into(), ..Rules::read_only() });
+    assert!(!sheet.tag("deals-grid").contains("aria-readonly=\"true\""));
+    sheet.allow(|rules| {
+        let never = ["title", "amount"].map(|field| (field.to_owned(), EditOn::NEVER));
+        *rules = Rules { fields: never.into(), ..Rules::default() };
+    });
+    assert!(sheet.tag("deals-grid").contains("aria-readonly=\"true\""));
 }
 
 #[test]
@@ -310,6 +318,13 @@ fn an_edit_that_people_scroll_away_is_kept_and_ends() {
     sheet.act(|table| table.type_text("Kept".to_owned()));
     sheet.scroll(0.0, 20.0);
     assert!(sheet.edited().is_some(), "it is still on the screen");
+    // The grid still has the cell, but it is behind the header, and its editor would hang above other records.
+    sheet.scroll(0.0, 2.0 * ROW);
+    assert_eq!(sheet.edited(), None);
+    assert_eq!(sheet.amount("a"), EntityValue::Float(10.0));
+    sheet.scroll(0.0, 0.0);
+    sheet.click("deals-cell-1-0", 2, NONE);
+    sheet.act(|table| table.type_text("Kept".to_owned()));
     sheet.scroll(0.0, 3_000.0);
     assert_eq!(sheet.edited(), None);
     sheet.scroll(0.0, 0.0);
@@ -463,4 +478,62 @@ fn screen_readers_hear_where_they_are() {
     });
     assert!(sheet.tag("deals-cell-0-1").contains("aria-readonly=\"true\""));
     assert!(!sheet.tag("deals-cell-0-0").contains("aria-readonly=\"true\""));
+}
+
+/// Rounded corners, the bar at the bottom and a keyboard on the screen take room from a table too.
+#[test]
+fn nothing_of_the_system_covers_a_table() {
+    use nativeview_interop::traits::{ContainerSize, KeyboardInsetFlags, KeyboardInsets, SafeAreaInsets};
+    use nativeview_store::Length;
+    use nativeview_tables::tables::Layout;
+
+    let height = |keyboard: f32| {
+        let mut sheet = Grid::new(seeing(&["title"]), move |table| {
+            let traits = TraitOverrides::new()
+                .with::<SafeAreaInsets>(SafeAreaInsets::new(0.0, 44.0, 21.0, 30.0))
+                .with::<ContainerSize>(ContainerSize::new(844.0, 390.0))
+                .with::<KeyboardInsets>(KeyboardInsets::new(keyboard, 250, KeyboardInsetFlags::VISIBLE));
+            let view = CollectionView::builder().table(table).test_id("deals").build();
+            TraitScope::new(traits, view).into_any_view()
+        });
+        sheet.frame();
+        let row = |id: &str| sheet.surface.store().row::<Layout>(sheet.node(id));
+        let sides = (row("deals-table").padding_left(), row("deals-table").padding_right());
+        assert_eq!(sides, (Length::points(30.0), Length::points(44.0)));
+        row("deals-below").min_height()
+    };
+    assert_eq!(height(0.0), Length::points(21.0));
+    assert_eq!(height(200.0), Length::points(200.0));
+}
+
+/// The button that opens a record does not lie on its number, and has the colour of the cell.
+#[test]
+fn the_button_of_a_record_stays_beside_its_value() {
+    use nativeview_tables::tables::Layout;
+
+    let mut sheet = Grid::new(seeing(&["amount", "title"]), |table| {
+        CollectionView::builder().table(table).test_id("deals").on_open(|_: EntityId| ()).build().into_any_view()
+    });
+    sheet.click("deals-cell-1-0", 1, NONE);
+    let at_start = |sheet: &Grid| {
+        let store = sheet.surface.store();
+        let node = store.parent(sheet.node("deals-show-1")).unwrap();
+        let row = store.row::<Layout>(node);
+        (!row.inset_left().is_auto(), !row.inset_right().is_auto())
+    };
+    assert_eq!(at_start(&sheet), (true, false), "a number ends at the right");
+    sheet.act(|table| table.spec().with_mut(|spec| spec.fields.reverse()));
+    assert_eq!(at_start(&sheet), (false, true));
+    // Where records are below others, the start belongs to what opens them.
+    sheet.act(|table| table.spec().with_mut(|spec| {
+        spec.fields.reverse();
+        spec.nest = Some("parent".to_owned());
+    }));
+    assert_eq!(at_start(&sheet), (false, true));
+    // What was typed is there when the record opens.
+    sheet.act(|table| assert!(table.edit(None)));
+    sheet.act(|table| table.type_text("21".to_owned()));
+    let node = sheet.node("deals-show-1");
+    sheet.send(|batch, at| batch.push_press(SurfaceId::ROOT, node, at, 0.0, 0.0));
+    assert_eq!((sheet.edited(), sheet.amount("b")), (None, EntityValue::Float(21.0)));
 }

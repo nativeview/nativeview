@@ -11,7 +11,7 @@ use crate::theme::use_theme;
 const HEADER: f32 = 32.0;
 /// A column can be made as narrow as this, and as wide.
 pub(super) const MIN_WIDTH: f32 = 48.0;
-const MAX_WIDTH: f32 = 1200.0;
+pub(super) const MAX_WIDTH: f32 = 1200.0;
 /// The first column stays in sight unless it takes more of the table than this.
 const MAX_FROZEN: f32 = 0.6;
 
@@ -118,6 +118,12 @@ fn usual(field: &Field, at: usize) -> f32 {
 }
 
 impl Sheet {
+    /// The same, but the caller runs again when somebody makes the column wider or narrower.
+    pub(super) fn chosen_width(self, column: usize) -> f32 {
+        let chosen = self.column(column).and_then(|field| self.frame.table.width(&field.id));
+        chosen.map_or_else(|| self.width_of(column), clamp)
+    }
+
     /// How wide a column is now, before the scale of the text.
     pub(super) fn width_of(self, column: usize) -> f32 {
         untrack(|| self.grid.col_width(column) / use_theme().scaled_control_px(1.0))

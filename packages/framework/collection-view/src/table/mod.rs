@@ -66,6 +66,8 @@ struct State {
     fields: Vec<String>,
     selection: Selection,
     editing: Option<Editing>,
+    /// How many edits there were.
+    edits: u64,
     /// What was copied last, with the values that a text can say less about.
     copied: Option<Block>,
     problem: Option<Problem>,
@@ -94,6 +96,10 @@ struct Triggers {
 }
 
 impl State {
+    fn can_change(&self, field: &str) -> bool {
+        self.rules.of(field).is_possible()
+    }
+
     /// Takes in what is new in the view and in the columns.
     fn refresh(&mut self, table: UseTable, force: bool) -> Vec<Trigger> {
         let version = table.view.version();
@@ -149,6 +155,7 @@ impl UseCollection {
             fields: Vec::new(),
             selection: Selection::default(),
             editing: None,
+            edits: 0,
             copied: None,
             problem: None,
             reveal: Reveal::Nothing,
@@ -168,6 +175,11 @@ impl UseCollection {
                 state.rules = rules;
                 vec![state.told.lines]
             });
+            // What was typed cannot be written any more, and people get to know that.
+            let is_locked = |state: &State| state.editing.as_ref().is_some_and(|edit| !state.can_change(&edit.field));
+            if state.with(is_locked) {
+                untrack(|| table.leave());
+            }
         });
         // After the effect of the view, so that both have the same columns and records.
         create_effect(move || {
@@ -297,11 +309,10 @@ impl UseTable {
     /// What the selected cells add up to, or none if it is only one. The caller runs again when that changes.
     #[must_use]
     pub fn totals(self) -> Option<CellTotals> {
-        self.collection().with(|_| ());
-        let is_range = self.selection(Selection::is_range);
-        if !is_range {
+        if !self.selection(Selection::is_range) {
             return None;
         }
+        self.collection().with(|_| ());
         let (records, fields) = self.read(|shown| self.state.with(|state| {
             let (records, fields) = state.selection.cells(shown);
             (records, fields.to_vec())
@@ -353,9 +364,10 @@ impl UseTable {
     /// Selects a record, and says whether the table shows it. The cursor stays in its column.
     pub fn select_record(self, record: &EntityId) -> bool {
         let left = self.take_edit();
+        let record = self.collection().known_as(record);
         let is_there = self.go(Reveal::Cursor, |selection, shown| {
             let before = selection.cursor().unwrap_or_default();
-            let at = shown.outline.find(shown.view, record, before.record)?;
+            let at = shown.outline.find(shown.view, &record, before.record)?;
             selection.select(shown, CellAt { record: at, field: before.field });
             Some(())
         });
@@ -369,10 +381,10 @@ impl UseTable {
         self.spec.with_mut(|spec| spec.sort_next(field, also));
     }
 
-    /// Sorts by a field, or not any more.
+    /// Sorts only by a field, or not by this one any more.
     pub fn sort_by(self, field: &str, order: Option<Order>) {
         self.leave();
-        self.spec.with_mut(|spec| spec.sort_by(field, order, false));
+        self.spec.with_mut(|spec| spec.sort_by(field, order, order.is_none()));
     }
 
     /// Hides the column of a field, unless it is the last one.

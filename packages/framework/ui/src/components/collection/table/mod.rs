@@ -37,6 +37,7 @@ use self::menu::Opened;
 use self::pointer::{Drag, Hand};
 use super::CollectionFrame;
 use super::act;
+use super::edges;
 use super::footer::footer_of_table;
 use super::parts::nothing;
 use crate::components::control_chrome::use_is_rtl;
@@ -50,10 +51,16 @@ const HEADER_ROWS: usize = 1;
 /// Shows a collection as a table. A layout of an app can have it as a part.
 pub fn layout(frame: CollectionFrame) -> impl View {
     let is_rtl = Memo::new(|| use_is_rtl(None));
+    let node = use_node_ref();
+    let edges = edges::follow(frame, node);
     Node::new()
+        .node_ref(node)
         .test_id(frame.id(format_args!("table")))
-        .style(|| {
+        .style(move || {
+            let edges = edges.get();
             TypedStyle::new()
+                .padding_left(edges.left)
+                .padding_right(edges.right)
                 .flex_col()
                 .flex_grow(1.0)
                 .width_pct(100.0)
@@ -64,6 +71,11 @@ pub fn layout(frame: CollectionFrame) -> impl View {
         // A grid keeps the side that it starts on.
         .child(KeyedRemount::new(move || is_rtl.get(), move |is_rtl: &bool| Sheet::new(frame, *is_rtl).view()))
         .child(footer_of_table(frame))
+        .child(
+            Node::new()
+                .test_id(frame.id(format_args!("below")))
+                .style(move || TypedStyle::new().flex_shrink(0.0).min_height_px(edges.get().below + edges.get().room)),
+        )
 }
 
 /// What the parts of a table share.
@@ -130,7 +142,8 @@ impl Sheet {
             Ends {
                 lines,
                 adds: lines > 0 && !is_grouped && table.rules(|rules| rules.add),
-                totals: lines > 0 && table.spec().with(|spec| !spec.totals.is_empty()),
+                totals: table.view().read(|view| !view.root().is_empty()) == Some(true)
+                    && table.spec().with(|spec| !spec.totals.is_empty()),
             }
         });
         let grid = VirtualGrid2DController::new(Grid2DControllerConfig {
@@ -182,7 +195,10 @@ impl Sheet {
                     .role(AriaRole::Grid)
                     .label(move || frame.label())
                     .multiselectable(true)
-                    .read_only(move || table.rules(|rules| !rules.edit.is_possible() && rules.fields.is_empty()))
+                    .read_only(move || {
+                        let can_change = |field: &Rc<Field>| table.rules(|rules| rules.of(&field.id).is_possible());
+                        !self.columns.with(|columns| columns.0.iter().any(can_change))
+                    })
                     .key_shortcuts(keys::SHORTCUTS)
                     .active_descendant(move || active.get().map(|cell| self.cell_id(cell))),
             )
@@ -194,11 +210,12 @@ impl Sheet {
             ))
             .with(InteractionProps::new().focusable(true).tab_index(0_i16))
             .with(frame.takes_focus())
-            .with(act::keys(frame))
+            .with(act::keys(frame, move || self.is_busy()))
             .with(keys::keys(self))
             .on_focus(move |cx| {
                 // Without a cursor, the arrow keys have nowhere to start.
-                if cx.event().flags().focus_visible() && untrack(|| self.selected.get()).is_none() {
+                let is_new = cx.event().flags().focus_visible() && untrack(|| self.selected.get()).is_none();
+                if is_new && !self.has_menu() {
                     table.select(CellAt::default());
                 }
             })
@@ -320,19 +337,38 @@ impl Sheet {
             Some((table.read(|shown| shown.outline.line_of(cursor.record)).flatten()? + HEADER_ROWS, cursor.field))
         });
         create_effect(move || {
+            // A keyboard on the screen takes room, too.
+            self.grid.viewport_height().get();
             if let Some((row, column)) = edited.get() {
                 self.grid.scroll_to_cell(row, column, ScrollAlign::Nearest, ScrollAlign::Nearest);
             }
         });
         create_effect(move || {
-            let (rows, columns) = (self.grid.visible_rows().get(), self.grid.visible_cols().get());
-            let is_there =
-                |(row, column)| rows.contains(&row) && (column < self.grid.frozen_cols() || columns.contains(&column));
-            if !rows.is_empty() && untrack(|| edited.get()).is_some_and(|cell| !is_there(cell)) {
+            let seen = self.seen();
+            let is_away = |(row, column)| seen.is_some_and(|seen| !self.is_in(seen, row, column));
+            if untrack(|| edited.get()).is_some_and(is_away) {
                 untrack(|| table.leave());
                 self.frame.focus();
             }
         });
+    }
+
+    /// The part of the content that people see between the header, the first column and the edges, as start and end
+    /// from left to right and from top to bottom. The caller runs again when it changes. None before the layout.
+    fn seen(self) -> Option<[(f64, f64); 2]> {
+        let grid = self.grid;
+        let (width, height) = (f64::from(grid.viewport_width().get()), f64::from(grid.viewport_height().get()));
+        let (x, y) = (grid.scroll_x().get(), grid.scroll_y().get());
+        let (start, top) = (x + f64::from(self.frozen_width()), y + f64::from(grid.row_height(0)));
+        (height > 0.0).then_some([(start, x + width), (top, y + height)])
+    }
+
+    /// Whether any of a cell is in this part. The grid also has cells just outside of it.
+    fn is_in(self, [across, down]: [(f64, f64); 2], row: usize, column: usize) -> bool {
+        let grid = self.grid;
+        let is_between = |start: f64, size: f32, (from, to): (f64, f64)| start + f64::from(size) > from && start < to;
+        is_between(grid.row_offset(row), grid.row_height(row), down)
+            && (column < grid.frozen_cols() || is_between(grid.col_offset(column), grid.col_width(column), across))
     }
 
     /// What a cell is called in tests, and for screen readers.

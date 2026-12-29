@@ -14,6 +14,7 @@ fn a_cell_is_edited_as_in_a_sheet() {
     assert_eq!(sheet.editor(), None);
     assert_eq!(sheet.press("Enter"), Outcome::Done);
     assert_eq!(sheet.editor().as_deref(), Some("20"));
+    assert!(!sheet.act(UseTable::editing).unwrap().is_changed);
     sheet.enter("25");
     assert!(sheet.act(|table| table.commit(true, false)));
     assert_eq!((sheet.editor(), sheet.selected().as_str()), (None, "C.amount"));
@@ -21,7 +22,7 @@ fn a_cell_is_edited_as_in_a_sheet() {
     // A letter replaces what is there.
     assert_eq!(sheet.press("7"), Outcome::Done);
     let editing = sheet.act(UseTable::editing).unwrap();
-    assert!(editing.is_typed);
+    assert!(editing.is_changed);
     assert_eq!((editing.text.as_str(), editing.record.as_str(), editing.field.as_str()), ("7", "c", "amount"));
     assert!(sheet.act(|table| table.commit(false, true)));
     assert_eq!(sheet.selected(), "C.stage");
@@ -329,6 +330,45 @@ fn more_rows_than_records_make_new_ones() {
 }
 
 #[test]
+fn a_new_record_gets_what_is_pasted_and_not_what_the_view_asks_for() {
+    // The view shows what is done, and the last record is in the group `lead`. Pasted cells know better.
+    let filter = Some(field("done").equals(true));
+    let fields = ["title", "stage", "done"].map(str::to_owned).to_vec();
+    let sheet = Sheet::new(ViewSpec { fields, filter, ..by_stage() });
+    sheet.act(|table| table.set(&"e".into(), "done", &EntityValue::Bool(true)));
+    assert_eq!(sheet.lines(), "lead (1) | E lead true | won (0)");
+    sheet.click(0, 0);
+    sheet.paste(&[&["E", "lead", "TRUE"], &["F", "", "TRUE"], &["G", "won", "FALSE"], &["H"]]);
+    assert_eq!(sheet.lines(), "lead (1) | E lead true | won (0) | none (1) | F - true");
+    // Rows can be shorter than others. What is missing is empty, as it is for records that were there.
+    sheet.act(|_| sheet.spec.with_mut(|spec| spec.filter = None));
+    let lines = sheet.lines();
+    assert!(lines.contains("G won false") && lines.contains("| H - "), "{lines}");
+}
+
+#[test]
+fn an_edit_ends_if_the_field_is_locked() {
+    let sheet = Sheet::plain();
+    sheet.click(1, 0);
+    sheet.press("Enter");
+    let lock = |fields: &[&str]| {
+        let never = fields.iter().map(|field| ((*field).to_owned(), EditOn::NEVER)).collect();
+        sheet.act(|_| sheet.rules.with_mut(|rules| rules.fields = never));
+    };
+    lock(&["amount"]);
+    assert_eq!(sheet.editor().as_deref(), Some("B"), "another field is locked");
+    lock(&["amount", "title"]);
+    assert_eq!((sheet.editor(), sheet.problem()), (None, None));
+    // What was typed is lost, and people get to know that.
+    lock(&[]);
+    sheet.press("Enter");
+    sheet.enter("Berta");
+    lock(&["title"]);
+    assert_eq!((sheet.editor(), sheet.problem()), (None, Some(Problem::Refused(1))));
+    assert_eq!(sheet.lines(), "A lead 10 | B lead 20 | C won 30 | D won 40 | E lead 50");
+}
+
+#[test]
 fn values_are_dragged_further() {
     let sheet = Sheet::plain();
     sheet.drag((0, 2), (1, 2));
@@ -382,6 +422,49 @@ fn records_are_added_where_people_ask() {
     let sheet = Sheet::new(ViewSpec { filter: Some(big), ..seeing(&["title", "amount"]) });
     assert!(sheet.act(|table| table.add_record(&[])).is_some());
     assert_eq!((sheet.editor(), sheet.problem()), (None, Some(Problem::NotShown)));
+}
+
+#[test]
+fn a_record_is_added_where_people_are() {
+    let sheet = Sheet::new(by_stage());
+    let add = |line: Option<usize>| {
+        assert!(sheet.act(|table| table.add_near(line)).is_some(), "{:?}", sheet.problem());
+        sheet.enter("X");
+        sheet.act(UseTable::leave);
+        let lines = sheet.lines();
+        sheet.undo();
+        sheet.undo();
+        lines
+    };
+    assert_eq!(add(Some(6)), "lead (3) | A 10 | B 20 | E 50 | won (3) | C 30 | D 40 | X -");
+    assert_eq!(add(Some(4)), "lead (3) | A 10 | B 20 | E 50 | won (3) | C 30 | D 40 | X -", "on the heading");
+    assert_eq!(add(None), "lead (4) | A 10 | B 20 | E 50 | X - | won (2) | C 30 | D 40", "nobody is anywhere yet");
+    // Everything is closed: the group opens.
+    sheet.act(|table| table.set_open(&[text("lead")], false));
+    sheet.act(|table| table.set_open(&[text("won")], false));
+    assert_eq!(sheet.selected(), "nothing");
+    assert_eq!(add(None), "lead (4) | A 10 | B 20 | E 50 | X - | won (2)");
+
+    // Around the heading of a group with others in it, it is the first of them.
+    let sheet = Sheet::new(ViewSpec { groups: vec![Group::new("stage"), Group::new("done")], ..by_stage() });
+    assert_eq!(sheet.lines(), "lead (3) | none (3) | A 10 | B 20 | E 50 | none (0) | won (2) | none (2) | C 30 | D 40 | none (0)");
+    let new = sheet.act(|table| table.add_near(Some(6))).unwrap();
+    let value = |field: &str| sheet.act(|table| table.value(&new, field));
+    assert_eq!((value("stage"), value("done")), (text("won"), EntityValue::Null));
+
+    // Without any group, it makes the one for records without a value.
+    let groups = ["stage", "done"].map(|field| Group { hide_empty: true, ..Group::new(field) }).to_vec();
+    let sheet = Sheet::new(ViewSpec { groups, ..by_stage() });
+    sheet.act(|_| sheet.surface.store.clear());
+    assert_eq!(sheet.lines(), "");
+    assert!(sheet.act(|table| table.add_near(None)).is_some(), "{:?}", sheet.problem());
+    sheet.enter("X");
+    sheet.act(UseTable::leave);
+    assert_eq!(sheet.lines(), "none (1) | none (1) | X -");
+    // Nor without groups at all.
+    let sheet = Sheet::plain();
+    assert!(sheet.act(|table| table.add_near(Some(2))).is_some());
+    assert_eq!(sheet.selected(), "-.title");
 }
 
 #[test]

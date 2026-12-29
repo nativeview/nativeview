@@ -192,6 +192,70 @@ fn the_menu_does_what_the_pointer_does() {
     assert_eq!(fields(&mut sheet), ["title", "closes", "amount"]);
 }
 
+/// It is the only thing that takes keys while it is open, and the table goes on where it was.
+#[test]
+fn the_menu_has_the_keys() {
+    let asks = |sheet: &Grid, id: &str| {
+        let store = sheet.surface.store();
+        store.try_row::<nativeview_tables::tables::Interaction>(sheet.node(id)).expect(id).focus_request()
+    };
+    let mut sheet = Grid::show(seeing(&["title", "stage", "amount"]));
+    sheet.click("deals-cell-1-1", 1, NONE);
+    let table_before = asks(&sheet, "deals-grid");
+    sheet.key("deals-grid", "Alt+ArrowDown");
+    assert_ne!(asks(&sheet, "deals-menu"), Default::default(), "it takes the focus");
+    let active = |sheet: &Grid| {
+        let tag = sheet.tag("deals-menu");
+        let id = tag.split_once("aria-activedescendant=\"deals-menu-item-").expect(&tag).1;
+        id.split_once('"').expect(&tag).0.to_owned()
+    };
+    assert_eq!(active(&sheet), "sort-up");
+    sheet.key("deals-menu", "ArrowDown");
+    assert_eq!(active(&sheet), "sort-down");
+    // A host can still send some to the table.
+    for key in ["ArrowDown", "Enter", "x", "Delete", "Meta+a", "Meta+Enter", "Meta+Backspace"] {
+        sheet.key("deals-grid", key);
+        assert_eq!((sheet.cursor(), sheet.range(), sheet.edited()), (Some(at(1, 1)), Some((at(1, 1), at(1, 1))), None), "{key}");
+        assert_eq!(sheet.count(), 5, "{key}");
+    }
+    assert!(sheet.has("deals-menu-item-hide"));
+    sheet.key("deals-menu", "Enter");
+    sheet.wait(30);
+    assert_eq!(sorts(&mut sheet), [("stage".into(), Order::Descending)]);
+    assert!(!sheet.has("deals-menu-item-hide"));
+    assert_ne!(asks(&sheet, "deals-grid"), table_before, "the focus goes back");
+    // The record is somewhere else now, and the cursor went with it.
+    let cursor = sheet.cursor();
+    assert_ne!(cursor, Some(at(1, 1)));
+
+    for key in ["Escape", "GoBack", "Tab"] {
+        let before = asks(&sheet, "deals-grid");
+        sheet.key("deals-grid", "Alt+ArrowDown");
+        sheet.key("deals-menu", key);
+        sheet.wait(30);
+        assert!(!sheet.has("deals-menu-item-hide"), "{key}");
+        assert_ne!(asks(&sheet, "deals-grid"), before, "{key}");
+        assert_eq!(sheet.cursor(), cursor, "{key}");
+    }
+}
+
+#[test]
+fn a_column_is_not_wider_than_it_can_be() {
+    let is_off = |sheet: &Grid, item: &str| sheet.tag(&format!("deals-menu-item-{item}")).contains("aria-disabled=\"true\"");
+    let mut sheet = Grid::show(seeing(&["title", "stage", "amount"]));
+    sheet.click("deals-cell-0-1", 1, NONE);
+    sheet.act(|table| table.resize("stage", Some(60.0)));
+    sheet.key("deals-grid", "Alt+ArrowDown");
+    assert!(!is_off(&sheet, "narrower"));
+    menu(&mut sheet, "narrower");
+    assert_eq!(spec(&mut sheet).layout.width("stage"), Some(48.0));
+    assert!(is_off(&sheet, "narrower") && !is_off(&sheet, "wider"));
+    sheet.act(|table| table.resize("stage", Some(1_190.0)));
+    menu(&mut sheet, "wider");
+    assert_eq!(spec(&mut sheet).layout.width("stage"), Some(1_200.0));
+    assert!(is_off(&sheet, "wider") && !is_off(&sheet, "narrower"));
+}
+
 /// Only a column that is sorted can be sorted no more. This would move everything below it in a menu that fades out.
 #[test]
 fn a_menu_stays_as_it_is_while_it_closes() {

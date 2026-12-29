@@ -1,7 +1,9 @@
 //! How people change what is in a [`UseTable`].
 
+use std::collections::HashMap;
+
 use nativeview_collection::{
-    Block, CellAt, Cells, Collection, Command, Edit, FieldType, Place, Records, Shown, Towards,
+    Block, CellAt, Cells, Collection, Command, Edit, FieldType, Group, Place, Records, Shown, Towards,
 };
 use nativeview_query::{EntityId, EntityValue, FieldMap, MutationKind, TableWatch, apply_field_patch};
 use nativeview_reactive::untrack;
@@ -15,13 +17,34 @@ pub(super) struct Left {
     value: Option<EntityValue>,
 }
 
+/// All records, and new ones that nobody has written yet.
+struct WithNew<'a> {
+    all: &'a TableWatch,
+    new: &'a [FieldMap],
+    places: &'a HashMap<&'a EntityId, usize>,
+}
+
+impl Records for WithNew<'_> {
+    fn visit(&self, visit: &mut dyn FnMut(&EntityId, &FieldMap)) {
+        Records::visit(self.all, visit);
+        self.places.iter().for_each(|(record, at)| visit(record, &self.new[*at]));
+    }
+
+    fn value(&self, record: &EntityId, field: &str) -> Option<EntityValue> {
+        match self.places.get(record) {
+            Some(at) => self.new[*at].get(field).cloned(),
+            None => self.all.value(record, field),
+        }
+    }
+}
+
 impl UseTable {
     fn kind(self, field: &str) -> Option<FieldType> {
         self.collection().examine(|collection, _| Some(collection.schema().field(field)?.kind.clone()))
     }
 
     pub(super) fn can_change(self, field: &str) -> bool {
-        self.state.with(|state| state.rules.of(field).is_possible())
+        self.state.with(|state| state.can_change(field))
     }
 
     /// The selected records and fields.
@@ -63,7 +86,13 @@ impl UseTable {
     /// Puts a value into a cell, whether it is selected or not. This is what a checkbox in a cell does, or an editor
     /// of an app.
     pub fn set(self, record: &EntityId, field: &str, value: &EntityValue) -> bool {
-        let (records, fields) = ([record.clone()], [field.to_owned()]);
+        let (records, fields) = ([self.collection().known_as(record)], [field.to_owned()]);
+        self.write(|collection, all| collection.set(Cells { records: &records, fields: &fields }, value, all))
+    }
+
+    /// Puts a value into this field of all selected records, whether the field is selected or not. One undo takes it back.
+    pub fn set_selected(self, field: &str, value: &EntityValue) -> bool {
+        let ((records, _), fields) = (self.cells(), [field.to_owned()]);
         self.write(|collection, all| collection.set(Cells { records: &records, fields: &fields }, value, all))
     }
 
@@ -91,18 +120,13 @@ impl UseTable {
                 kind.write(&value.unwrap_or(EntityValue::Null), collection.environment(), &*names)
             })
         };
-        let editing = Editing {
-            text: text.map_or_else(written, str::to_owned),
-            is_typed: text.is_some(),
-            is_refused: false,
-            is_changed: text.is_some(),
-            record,
-            field,
-        };
+        let (text, is_changed) = (text.map_or_else(written, str::to_owned), text.is_some());
         self.go(Reveal::Cursor, |selection, _| selection.collapse());
         self.report(None);
         self.change(|state| {
-            state.editing = Some(editing);
+            state.edits += 1;
+            let id = state.edits;
+            state.editing = Some(Editing { id, record, field, text, is_changed, is_refused: false });
             vec![state.told.editing]
         });
         true
@@ -155,11 +179,21 @@ impl UseTable {
         self.write_left(left);
     }
 
+    /// Whether this cell is the one that is edited now, also if its record had another id when somebody asked for it.
+    /// The caller does not run again.
+    #[must_use]
+    pub fn is_edited(self, record: &EntityId, field: &str) -> bool {
+        let edited = self.state.with(|state| {
+            state.editing.as_ref().filter(|editing| editing.field == field).map(|editing| editing.record.clone())
+        });
+        let known_as = |record: &EntityId| self.collection().known_as(record);
+        edited.is_some_and(|edited| edited == *record || known_as(&edited) == known_as(record))
+    }
+
     /// Ends the edit of this cell, if it still is the one that is edited: an editor can hear that it lost the focus
     /// after the next one is open.
     pub fn leave_cell(self, record: &EntityId, field: &str) {
-        let is_this = |editing: &Editing| editing.record == *record && editing.field == field;
-        if self.state.with(|state| state.editing.as_ref().is_some_and(is_this)) {
+        if self.is_edited(record, field) {
             self.leave();
         }
     }
@@ -378,13 +412,18 @@ impl UseTable {
         records.extend(new.iter().map(|_| store.new_temp_id()));
         let names = self.state.with(|state| state.rules.names.clone());
         let cells = Cells { records: &records, fields: &fields };
-        let edit = self.collection().examine(|collection, all| collection.paste(&block, cells, all, &*names));
+        let places: HashMap<&EntityId, usize> = records[known..].iter().zip(0..).collect();
+        let edit = self.collection().examine(|collection, all| {
+            // An empty cell takes away what the place of the new record would give it.
+            let all = WithNew { all, new: &new, places: &places };
+            collection.paste(&block, cells, &all, &*names)
+        });
         let Edit { changes, refused } = edit.only(|field| self.can_change(field));
 
         let mut patches = others;
         for (record, patch) in changes {
-            match records[known..].iter().position(|new| *new == record) {
-                Some(at) => apply_field_patch(&mut new[at], &patch),
+            match places.get(&record) {
+                Some(at) => apply_field_patch(&mut new[*at], &patch),
                 None => patches.push((record, patch)),
             }
         }
@@ -452,6 +491,28 @@ impl UseTable {
         let (into, _) = self.cells();
         let cells = Cells { records: &from, fields: &fields };
         self.write(|collection, all| collection.extend(cells, &into, Towards::End, all))
+    }
+
+    /// The value of the group for records without one. A box that nobody checked is not checked.
+    fn nothing(self, field: &str) -> EntityValue {
+        if self.kind(field) == Some(FieldType::Checkbox) { EntityValue::Bool(false) } else { EntityValue::Null }
+    }
+
+    /// Adds a record where people are: to the group around a line, or without one to the first group there is. Starts to
+    /// edit its first cell.
+    pub fn add_near(self, line: Option<usize>) -> Option<EntityId> {
+        let path = self.now(|_, Shown { view, outline, .. }| {
+            let mut path = line.map(|line| outline.path(view, line)).unwrap_or_default();
+            let mut group = view.group(&path);
+            // Around the heading of a group that has others in it, people mean the first of those.
+            for Group { field, .. } in view.spec().groups.iter().skip(path.len()) {
+                group = group.and_then(|group| group.groups().next());
+                // If there is none at all, the record makes the one for those without a value.
+                path.push(group.map_or_else(|| self.nothing(field), |group| group.value()));
+            }
+            path
+        });
+        self.add_record(&path?)
     }
 
     /// Adds a record to a group, or to the whole table with an empty path, and starts to edit its first cell.

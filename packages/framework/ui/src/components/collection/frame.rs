@@ -8,10 +8,10 @@ use nativeview_app::{DirectHostHandle, use_direct_host};
 use nativeview_collection_view::prelude::{Field, UseTable};
 use nativeview_query::EntityId;
 use nativeview_reactive::{Callback, CopyProp, LocalSignal, Memo, StoredValue, untrack};
-use nativeview_tables::tables::{FocusRequestToken, Interaction};
-use nativeview_view::{AnyView, IntoAnyView, Modifier, table_effect};
+use nativeview_view::{AnyView, IntoAnyView, Modifier};
 
 use super::{CellContext, CollectionLook, Column, Phrase, Phrases, cell};
+use crate::components::interactive::focus_with;
 use crate::theme::Theme;
 
 /// A way of an app to show a collection, besides the table and the list.
@@ -106,19 +106,6 @@ struct Parts {
     host: DirectHostHandle,
 }
 
-/// Makes a node take the focus whenever `times` counts up.
-pub(crate) fn focus_with(times: LocalSignal<u32>) -> impl Modifier {
-    table_effect(
-        move || times.get(),
-        |tx, node, times: &u32| {
-            if *times > 0 {
-                let tokens = [FocusRequestToken::A, FocusRequestToken::B, FocusRequestToken::C];
-                tx.edit::<Interaction>(node).focus_request(tokens[*times as usize % 3]);
-            }
-        },
-    )
-}
-
 impl CollectionFrame {
     /// Puts a table and what the app says about it together, for the component that calls this.
     #[must_use]
@@ -142,11 +129,21 @@ impl CollectionFrame {
         Self { is_list: true, ..self }
     }
 
+    /// Whether this is the list.
+    pub(crate) const fn is_list(self) -> bool {
+        self.is_list
+    }
+
+    /// A cell of a record.
+    pub(crate) fn context(self, record: &EntityId, field: &Rc<Field>) -> CellContext {
+        CellContext { table: self.table, frame: self, record: record.clone(), field: Rc::clone(field) }
+    }
+
     /// What is in a cell, as the table and the list show it. It follows its value. Empty if there is no such field.
     #[must_use]
     pub fn cell(self, record: &EntityId, field: &str) -> AnyView {
         let Some(field) = self.field(field) else { return ().into_any_view() };
-        cell::content(self, CellContext { table: self.table, record: record.clone(), field })
+        cell::content(self, self.context(record, &field))
     }
 
     /// Shows a record on its own, and says whether the app has a way to.

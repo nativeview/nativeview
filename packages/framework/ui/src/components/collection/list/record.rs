@@ -28,7 +28,10 @@ pub(super) fn record(list: List, record: EntityId, line: Memo<usize>) -> impl Vi
     let (frame, table) = (list.frame, list.frame.table);
     let found = Memo::new(move || list.found(line.get()).unwrap_or_default());
     let can_delete = Memo::new(move || table.rules(|rules| rules.delete));
-    let swipe = use_swipe_reveal(untrack(use_theme).scaled_control_px(DELETE));
+    // What the system covers at this side is no place for the button.
+    let covered = move || if list.is_rtl.get() { list.edges.get().left } else { list.edges.get().right };
+    let width = Memo::new(move || use_theme().scaled_control_px(DELETE) + covered());
+    let swipe = use_swipe_reveal(move || width.get());
     let is_selected = Memo::new(move || {
         let at = found.get().at;
         table.selection(|selection| {
@@ -73,6 +76,8 @@ pub(super) fn record(list: List, record: EntityId, line: Memo<usize>) -> impl Vi
             let (hover, active) = (hover_bg(&theme, base), active_bg(&theme, base));
             let style = TypedStyle::new()
                 .position_relative()
+                // It covers the button.
+                .z_index(1)
                 .flex_row()
                 .align_items(FlexAlign::Center)
                 .gap(12.0)
@@ -99,6 +104,11 @@ pub(super) fn record(list: List, record: EntityId, line: Memo<usize>) -> impl Vi
         .child(KeyedRemount::new(move || list.fields.get(), {
             let record = record.clone();
             move |fields: &fields::Fields| content(list, &record, fields, line)
+        }))
+        // While a record is aside, its boxes and buttons and those of the others do not take the press.
+        .child(Show::new(move || list.is_aside.get(), || {
+            let style = TypedStyle::new().position_absolute().inset_top_px(0.0).inset_bottom_px(0.0);
+            Node::new().style(move || style.clone().inset_left_px(0.0).inset_right_px(0.0).z_index(1))
         }));
     Node::new()
         .debug_id(id)
@@ -125,6 +135,8 @@ pub(super) fn record(list: List, record: EntityId, line: Memo<usize>) -> impl Vi
             let has_shift = list.has_shift.with_mut(std::mem::take);
             press(has_shift || cx.event().shift());
         })
+        .child(front)
+        // Screen readers have it after the record: there, nobody can swipe.
         .child(Show::new(move || can_delete.get(), move || {
             let (name, record) = (record.clone(), record.clone());
             let name = move || frame.say(Phrase::DeleteRecord(&list.fields.with(|fields| fields.name(frame, &name))));
@@ -140,14 +152,18 @@ pub(super) fn record(list: List, record: EntityId, line: Memo<usize>) -> impl Vi
                         .inset_top_px(0.0)
                         .inset_bottom_px(0.0)
                         // It grows with a line that is pulled further.
-                        .width_px(theme.scaled_control_px(DELETE).max(pulled))
+                        .width_px(width.get().max(pulled))
                         .flex_row()
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::Center)
                         .cursor(CursorKind::Pointer)
                         .font_size(frame.text_size(&theme))
                         .font_weight(500);
-                    let style = if list.is_rtl.get() { style.inset_left_px(0.0) } else { style.inset_right_px(0.0) };
+                    let style = if list.is_rtl.get() {
+                        style.inset_left_px(0.0).padding_left(covered())
+                    } else {
+                        style.inset_right_px(0.0).padding_right(covered())
+                    };
                     // Nothing of it shines through at the edge of a line that is closed.
                     if pulled > 0.0 {
                         style.bg(theme.status.danger.solid).color(theme.status.danger.on_solid)
@@ -161,7 +177,6 @@ pub(super) fn record(list: List, record: EntityId, line: Memo<usize>) -> impl Vi
                 })
                 .child(Text(move || frame.say(Phrase::Delete)).style(|| TypedStyle::new().max_lines(1)))
         }))
-        .child(front)
 }
 
 /// What stands in front of a record in a view with records below others.
@@ -187,7 +202,7 @@ fn nested(list: List, record: EntityId, line: Memo<usize>) -> impl View {
 
 fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<usize>) -> impl View + use<> {
     let (frame, table) = (list.frame, list.frame.table);
-    let cell = |field: &Rc<Field>| CellContext { table, record: record.clone(), field: Rc::clone(field) };
+    let cell = |field: &Rc<Field>| frame.context(record, field);
     let check = fields.check.as_ref().map(|field| {
         let cell = cell(field);
         let small = cell::content(frame, cell.clone());
@@ -249,7 +264,7 @@ fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<us
                         value(list, cell, style).into_any_view()
                     }).collect::<Vec<_>>()),
             )
-            .child(last.map(|cell| value(list, cell, |style| style.max_width_pct(60.0))))
+            .child(last.map(|cell| value(list, cell, |style| style.max_width_pct(45.0))))
     });
     (
         check,
@@ -280,7 +295,7 @@ fn title(list: List, cell: CellContext, line: Memo<usize>) -> impl View {
     let is_edited = Memo::new({
         let cell = cell.clone();
         move || {
-            let is_this = table.editing().is_some_and(|edit| edit.record == cell.record && edit.field == cell.field.id);
+            let is_this = table.editing().is_some() && table.is_edited(&cell.record, &cell.field.id);
             // A record can be in several groups. The one that people chose is edited.
             is_this && list.cursor.get() == Some(line.get())
         }

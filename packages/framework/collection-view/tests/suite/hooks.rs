@@ -8,7 +8,7 @@ use nativeview_collection_view::prelude::*;
 use nativeview_query::{
     CommitOutcome, EntityId, EntityRow, EntityValue, FieldMap, MutationKind, MutationQueue, OutboxError, SnapshotStamp,
 };
-use nativeview_reactive::{Signal, create_child_scope, create_effect, dispose_scope, in_scope};
+use nativeview_reactive::{LocalSignal, Signal, create_child_scope, create_effect, dispose_scope, in_scope};
 
 use crate::{Surface, deal, place_at, set, taken, text};
 
@@ -228,6 +228,51 @@ fn a_view_follows_what_it_is_asked_for() {
 }
 
 #[test]
+fn columns_and_layouts_are_no_reason_to_read_all_records_again() {
+    let app = App::new();
+    let deals = app.deals;
+    let (spec, view) = app.run(|| {
+        let spec = LocalSignal::new(by_stage());
+        (spec, deals.use_view(move || spec.get()))
+    });
+    // A view counts its changes. One that opens again starts from the beginning.
+    for title in ["x", "y", "z"] {
+        app.run(|| deals.write(vec![("a".into(), set("stage", "won")), ("b".into(), set("title", title))])).unwrap();
+        app.run(|| deals.write(vec![("a".into(), set("stage", "lead"))])).unwrap();
+    }
+    let seen = app.watch(move || {
+        view.read(|view| (view.revision(), view.spec().fields.len(), view.spec().layout.kind.clone())).unwrap()
+    });
+    let errors = app.watch(move || view.error().is_some());
+    let count = taken(&seen)[0].0;
+    taken(&errors);
+    assert!(count > 3, "{count}");
+    let ask = |change: &dyn Fn(&mut ViewSpec)| {
+        app.run(|| spec.with_mut(|spec| change(spec)));
+        app.frame();
+    };
+    ask(&|spec| spec.fields = vec!["title".to_owned()]);
+    ask(&|spec| spec.layout.kind = "list".to_owned());
+    let same = |fields, kind: &str| (count, fields, kind.to_owned());
+    assert_eq!(taken(&seen), [same(1, ""), same(1, "list")]);
+    // The error of what was asked for in between goes.
+    ask(&|spec| spec.groups = vec![Group::new("nope")]);
+    ask(&|spec| (spec.groups, spec.fields) = (by_stage().groups, Vec::new()));
+    assert_eq!((taken(&seen), taken(&errors)), (vec![same(0, "list")], vec![true, false]));
+    // Everything else changes what is shown.
+    let others: [&dyn Fn(&mut ViewSpec); 4] = [
+        &|spec| spec.sort = vec![Sort::ascending("title")],
+        &|spec| spec.filter = Some(field("title").equals("a")),
+        &|spec| spec.totals = vec![Total::count()],
+        &|spec| spec.groups.clear(),
+    ];
+    for other in others {
+        ask(other);
+        assert!(taken(&seen).pop().unwrap().0 < count);
+    }
+}
+
+#[test]
 fn a_view_that_never_opened_shows_nothing() {
     let app = App::new();
     app.run(|| {
@@ -261,6 +306,24 @@ fn views_follow_the_environment() {
     app.run(|| day.set(20_001));
     app.frame();
     assert_eq!(taken(&due), [["20001"]]);
+}
+
+#[test]
+fn a_change_of_a_record_is_no_news_for_who_reads_the_environment() {
+    let app = App::new();
+    let (day, deals) = app.run(|| {
+        let day = Signal::new(20_000_i64);
+        let environment = move || Environment { now_ms: day.get() * 86_400_000, ..Environment::default() };
+        (day, use_collection(&app.store, schema(), environment))
+    });
+    let today = app.watch(move || deals.environment(Environment::today));
+    assert_eq!(taken(&today), [20_000]);
+    app.run(|| deals.write(vec![("a".into(), set("title", "Ada"))])).unwrap();
+    app.frame();
+    assert_eq!(taken(&today), []);
+    app.run(|| day.set(20_001));
+    app.frame();
+    assert_eq!(taken(&today), [20_001]);
 }
 
 #[test]

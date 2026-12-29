@@ -56,7 +56,7 @@ impl Sheet {
         }
     }
 
-    fn set(&mut self, record: &str, field: &str, value: EntityValue) {
+    pub(super) fn set(&mut self, record: &str, field: &str, value: EntityValue) {
         self.act(|table| table.set(&record.into(), field, &value));
     }
 
@@ -332,4 +332,49 @@ fn a_heading_shows_what_its_records_have_in_common() {
     has(heading(by("closes", GroupBy::Quarter), &|_| ()), &["Q4 2026"]);
     has(heading(by("closes", GroupBy::Year), &|_| ()), &["2026"]);
     has(heading(by("amount", GroupBy::Range { start: 0.0, size: 25.0 }), &|_| ()), &["0 to 25", "25 to 50", "50 to 75"]);
+}
+
+/// The same field can divide twice, and a day of a time is no time.
+#[test]
+fn every_group_is_named_by_its_own_division() {
+    let fields = vec![Field::new("title", FieldType::Text), Field::new("seen", FieldType::DateTime)];
+    let groups = [GroupBy::Month, GroupBy::Day].map(|by| Group::by("seen", by)).to_vec();
+    let view = |kind: &str| {
+        let mut spec = ViewSpec { groups: groups.clone(), ..seeing(&["title"]) };
+        spec.layout.kind = kind.to_owned();
+        let mut sheet = Sheet::of(Schema::new("deals", fields.clone()).unwrap(), spec, |table| {
+            CollectionView::builder().table(table).test_id("deals").build().into_any_view()
+        });
+        sheet.set("a", "seen", EntityValue::Int(LAST_DAY * DAY_MS + 52_260_000));
+        sheet
+    };
+    let sheet = view("table");
+    let lines: Vec<String> = (0..2).map(|line| sheet.says(&format!("deals-cell-{line}-0"))).collect();
+    assert_eq!(lines, ["December 20261", "Dec 31, 20261"]);
+    let mut sheet = view("list");
+    sheet.resize("deals-grid", 390.0, 600.0);
+    assert!(sheet.says("deals-line-0").starts_with("December 2026"), "{}", sheet.says("deals-line-0"));
+    assert!(sheet.says("deals-line-1").starts_with("Dec 31, 2026"), "{}", sheet.says("deals-line-1"));
+    // Another division of the same field is another heading, also where the group begins at the same time.
+    sheet.act(|table| table.spec().with_mut(|spec| {
+        spec.groups.remove(1);
+        spec.groups[0].by = GroupBy::Quarter;
+    }));
+    sheet.act(|table| table.spec().with_mut(|spec| spec.groups[0].by = GroupBy::Year));
+    assert!(sheet.says("deals-line-0").starts_with("2026"), "{}", sheet.says("deals-line-0"));
+}
+
+/// Another program can have stored something else.
+#[test]
+fn what_is_no_option_and_no_record_is_nothing() {
+    let mut sheet = Sheet::show("table", seeing(&["title", "stage", "owner", "tags"]));
+    let rows = [EntityRow::new("a", FieldMap::from([
+        ("title".to_owned(), text("A")),
+        ("stage".to_owned(), EntityValue::Ref("lead".into())),
+        ("owner".to_owned(), EntityValue::Ref("".into())),
+        ("tags".to_owned(), EntityValue::List(vec![text("hot"), EntityValue::Int(3), text(""), text("big")])),
+    ]), 2)];
+    sheet.store.apply_table_snapshot("deals", rows, SnapshotStamp::new(2, 2), true);
+    sheet.frame();
+    assert_eq!(sheet.line(0, 4), ["A", "", "", "hotbig"]);
 }

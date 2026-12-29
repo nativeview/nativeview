@@ -1,5 +1,6 @@
 //! Editing texts and numbers.
 
+use nativeview_query::CommitOutcome;
 use nativeview_text_input::{InputMode, TextInputEvent};
 
 use super::*;
@@ -214,14 +215,64 @@ fn an_app_can_bring_its_own_editor() {
             .test_id("own")
             .on_press(move |_| {
                 cell.set(&EntityValue::Text("own".to_owned()));
-                cell.table.cancel();
+                cell.close();
             })
             .into_any_view()
     })];
     let mut sheet = table_with(columns, seeing(&["title", "amount"]));
     sheet.open(1, 0, None);
     assert!(sheet.has("own") && !sheet.has(TITLE));
-    let own = sheet.node("own");
+    // It lies in the cell as all others do, and the table hears nothing of what happens there.
+    assert!(sheet.has("deals-cell-1-0-editor"));
+    sheet.focus("own");
+    for key in ["ArrowDown", "Delete", "x", "Meta+a"] {
+        sheet.key("own", key);
+        assert_eq!((sheet.cursor(), sheet.is_editing()), ((1, 0), true), "{key}");
+    }
+    // When people are done in it, the focus goes back to the table.
+    let (own, asked) = (sheet.node("own"), sheet.asks());
     sheet.press(own);
     assert_eq!((sheet.value("b", "title"), sheet.is_editing(), sheet.has("own")), (text("own"), false, false));
+    assert_ne!(sheet.asks(), asked);
+
+    // If they went elsewhere before, it stays there.
+    sheet.open(1, 0, None);
+    let asked = sheet.asks();
+    sheet.act(|table| table.leave());
+    assert_eq!((sheet.asks(), sheet.has("own")), (asked, false));
+    // These keys end every edit.
+    for (key, to) in [("Escape", (1, 0)), ("Tab", (1, 1))] {
+        sheet.open(1, 0, None);
+        sheet.key("own", key);
+        assert_eq!((sheet.is_editing(), sheet.cursor()), (false, to), "{key}");
+    }
+}
+
+/// A new record gets another id once the server knows it, and others can bring it to another line. Nothing is selected
+/// then that people typed: the next letter would replace it.
+#[test]
+fn an_editor_that_moves_keeps_what_was_typed() {
+    let mut sheet = Sheet::show("table", ViewSpec { sort: vec![Sort::ascending("amount")], ..seeing(&["title", "amount"]) });
+    sheet.open(1, 0, None);
+    sheet.type_in(TITLE, "Bern");
+    sheet.set("b", "amount", EntityValue::Float(45.0));
+    let moved = "deals-cell-3-0-editor-input";
+    assert_eq!(sheet.input(moved), ("Bern".to_owned(), 4, 4));
+
+    let new = sheet.act(|table| table.add_record(&[])).unwrap();
+    let editor = (0..6).map(|line| format!("deals-cell-{line}-0-editor-input")).find(|id| sheet.has(id)).unwrap();
+    sheet.type_in(&editor, "Oslo");
+    let node = sheet.node(&editor);
+    sheet.store.with_cache_and_outbox(|cache, outbox| {
+        let id = outbox.mutations().last().unwrap().id;
+        let token = outbox.begin_dispatch(id, 2_000).unwrap();
+        let outcome = CommitOutcome { server_id: Some("n".into()), server_row: None, stamp: None };
+        assert!(outbox.commit_mutation(cache, token, outcome));
+    });
+    sheet.frame();
+    assert_eq!(sheet.act(|table| table.editing()).unwrap().record, EntityId::from("n"));
+    assert_eq!((sheet.node(&editor), sheet.input(&editor).0), (node, "Oslo".to_owned()), "it is the same field");
+    // It still writes, under the old name.
+    sheet.key(&editor, "Enter");
+    assert_eq!(sheet.value(new.as_str(), "title"), text("Oslo"));
 }

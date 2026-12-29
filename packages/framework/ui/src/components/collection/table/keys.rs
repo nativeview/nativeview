@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
-use nativeview_query::EntityValue;
 use nativeview_reactive::{Memo, untrack};
 use nativeview_tables::tables::Interaction;
 use nativeview_view::{Modifier, TypedEventModifier};
@@ -21,7 +20,7 @@ pub(super) const SHORTCUTS: &str =
 /// | Alt ↓ | Open the menu of the column |
 /// | ⌘ Enter, Ctrl Enter | Add a record to the group around the cursor |
 /// | ⌘ ⌫, Ctrl Delete | Delete the selected records |
-/// | Escape, Back | Let go of what is dragged |
+/// | Escape, Back | Let go of what is dragged, or close the menu |
 pub(super) fn keys(sheet: Sheet) -> impl Modifier {
     let is_apple = Memo::new(use_is_apple_platform);
     let table = sheet.frame.table;
@@ -33,15 +32,28 @@ pub(super) fn keys(sheet: Sheet) -> impl Modifier {
                 return;
             }
             let primary = if untrack(|| is_apple.get()) { ev.meta() } else { ev.ctrl() };
-            let is_done = match (ev.key(), primary, ev.alt(), ev.shift()) {
-                (key, false, false, false) if gives_up(key) && sheet.is_dragged() => {
+            let is_done = if sheet.is_dragged() {
+                // All others wait until people let go.
+                let is_left = gives_up(ev.key());
+                if is_left {
                     sheet.let_go();
-                    true
                 }
-                ("ArrowDown", false, true, false) => sheet.open_menu_at_cursor(),
-                ("Enter", true, false, false) => sheet.add_here(),
-                ("Backspace" | "Delete", true, false, false) => table.delete(),
-                _ => false,
+                is_left
+            } else if sheet.has_menu() {
+                // What means something in the menu never comes here.
+                let is_left = gives_up(ev.key()) || ev.key() == "Tab";
+                if is_left {
+                    sheet.close_menu();
+                    sheet.frame.focus();
+                }
+                is_left
+            } else {
+                match (ev.key(), primary, ev.alt(), ev.shift()) {
+                    ("ArrowDown", false, true, false) => sheet.open_menu_at_cursor(),
+                    ("Enter", true, false, false) => table.add_near(sheet.cursor_line()).is_some(),
+                    ("Backspace" | "Delete", true, false, false) => table.delete(),
+                    _ => false,
+                }
             };
             if is_done {
                 cx.prevent_default();
@@ -60,18 +72,8 @@ impl Sheet {
         })
     }
 
-    /// The path of the closest group around a line that is open.
-    fn group_around(self, line: usize) -> Option<Vec<EntityValue>> {
-        (0..=line).rev().find_map(|line| self.group_at(line)).filter(|(_, is_open)| *is_open).map(|(path, _)| path)
-    }
-
-    /// Adds a record next to the ones around the cursor.
-    fn add_here(self) -> bool {
-        let is_grouped = untrack(|| self.frame.table.spec().with(|spec| !spec.groups.is_empty()));
-        let path = match self.cursor_line().filter(|_| is_grouped) {
-            Some(line) => self.group_around(line).unwrap_or_default(),
-            None => Vec::new(),
-        };
-        self.frame.table.add_record(&path).is_some()
+    /// Whether something else has the keys: a menu, or a drag that has to end first.
+    pub(super) fn is_busy(self) -> bool {
+        self.is_dragged() || self.has_menu()
     }
 }

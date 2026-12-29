@@ -43,6 +43,19 @@ fn a_click_on_a_column_sorts_by_it() {
 }
 
 #[test]
+fn a_field_stops_to_sort_and_the_others_go_on() {
+    let sheet = Sheet::plain();
+    sheet.act(|table| table.sort_next("stage", false));
+    sheet.act(|table| table.sort_next("amount", true));
+    sheet.act(|table| table.sort_by("amount", None));
+    assert_eq!(sheet.act(|table| table.spec().get().sort), [Sort::ascending("stage")]);
+    sheet.act(|table| table.sort_by("title", None));
+    assert_eq!(sheet.act(|table| table.spec().get().sort), [Sort::ascending("stage")]);
+    sheet.act(|table| table.sort_by("title", Some(Order::Descending)));
+    assert_eq!(sheet.act(|table| table.spec().get().sort), [Sort::descending("title")]);
+}
+
+#[test]
 fn columns_are_as_wide_as_people_make_them() {
     let sheet = Sheet::plain();
     let table = sheet.table;
@@ -87,6 +100,21 @@ fn keys_and_clicks_go_around() {
     assert_eq!(sheet.selected(), "B.amount");
     assert!(!sheet.act(|table| table.select_record(&"nobody".into())));
     assert_eq!(sheet.selected(), "B.amount");
+}
+
+#[test]
+fn a_change_is_no_news_for_totals_of_a_single_cell() {
+    let sheet = Sheet::plain();
+    let table = sheet.table;
+    let totals = sheet.surface.watch(move || table.totals().map(|totals| (totals.cells, totals.sum)));
+    sheet.click(0, 2);
+    taken(&totals);
+    sheet.act(|table| table.set(&"b".into(), "amount", &EntityValue::Float(25.0)));
+    assert_eq!(taken(&totals), []);
+    sheet.act(|table| table.extend(CellAt { record: 1, field: 2 }));
+    assert_eq!(taken(&totals), [Some((2, 35.0))]);
+    sheet.act(|table| table.set(&"b".into(), "amount", &EntityValue::Float(20.0)));
+    assert_eq!(taken(&totals), [Some((2, 30.0))]);
 }
 
 #[test]

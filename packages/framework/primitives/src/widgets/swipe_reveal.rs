@@ -4,9 +4,9 @@ use nativeview_gestures::view::{Gesture, GestureModifier};
 use nativeview_gestures::{PointerKinds, TreePriority};
 use nativeview_interop::traits::{ReducedMotion, use_trait};
 use nativeview_physics::{RubberBandSpec, SpringSpec, SpringState};
-use nativeview_reactive::{LocalSignal, Memo, StoredValue, untrack};
+use nativeview_reactive::{LocalSignal, Memo, StoredValue, create_effect, untrack};
 use nativeview_tables::tables::Transform;
-use nativeview_view::{FrameLoop, Modifier, table_effect, use_frame_loop};
+use nativeview_view::{FrameLoop, IntoProp, Modifier, table_effect, use_frame_loop};
 
 /// How long a row goes on with the speed it is let go at, in seconds, to find out where people wanted it.
 const LOOK_AHEAD_S: f32 = 0.15;
@@ -41,6 +41,19 @@ impl SwipeRevealState {
     #[must_use]
     pub const fn new(width: f32) -> Self {
         Self { width, motion: SpringState::settled(0.0), held_at: None }
+    }
+
+    /// What is behind the row has another width now. An open row goes there. Returns whether it has to move.
+    pub fn set_width(&mut self, width: f32) -> bool {
+        if self.width == width {
+            return false;
+        }
+        self.width = width;
+        let is_open = self.is_open();
+        if is_open {
+            self.motion.target = width;
+        }
+        is_open
     }
 
     /// How far the row is pulled aside.
@@ -112,10 +125,11 @@ pub struct SwipeReveal {
     frames: StoredValue<FrameLoop>,
 }
 
-/// Makes a [`SwipeReveal`] in front of something this wide.
+/// Makes a [`SwipeReveal`] in front of something this wide. The width can change, for example with the size of the text.
 #[must_use]
-pub fn use_swipe_reveal(width: f32) -> SwipeReveal {
-    let state = StoredValue::new(SwipeRevealState::new(width));
+pub fn use_swipe_reveal<M>(width: impl IntoProp<f32, M>) -> SwipeReveal {
+    let width = width.into_prop().into_copy();
+    let state = StoredValue::new(SwipeRevealState::new(untrack(|| width.get())));
     let pulled = LocalSignal::new(0.0);
     // A frame knows nothing of the place in the tree that this belongs to.
     let is_instant = Memo::new(use_trait::<ReducedMotion>);
@@ -124,7 +138,14 @@ pub fn use_swipe_reveal(width: f32) -> SwipeReveal {
         pulled.set(state.with(SwipeRevealState::pulled));
         goes_on
     });
-    SwipeReveal { state, pulled, has_pulled: StoredValue::new(false), frames: StoredValue::new(frames) }
+    let row = SwipeReveal { state, pulled, has_pulled: StoredValue::new(false), frames: StoredValue::new(frames) };
+    create_effect(move || {
+        let width = width.get();
+        if state.with_mut(|state| state.set_width(width)) {
+            row.go_on();
+        }
+    });
+    row
 }
 
 impl SwipeReveal {
@@ -214,6 +235,25 @@ mod tests {
             }
         }
         panic!("it never comes to rest: {row:?}");
+    }
+
+    #[test]
+    fn an_open_row_follows_what_is_behind_it() {
+        let mut row = SwipeRevealState::new(80.0);
+        assert!(!row.set_width(80.0) && !row.set_width(100.0), "a closed row stays where it is");
+        row.set_open(true);
+        while row.step(1.0 / 60.0, false) {}
+        assert_eq!(row.pulled(), 100.0);
+        assert!(row.set_width(160.0));
+        while row.step(1.0 / 60.0, false) {}
+        assert_eq!(row.pulled(), 160.0);
+        // Half of it decides now.
+        row.grab();
+        row.drag(-70.0);
+        assert!(row.release(0.0));
+        row.grab();
+        row.drag(-90.0);
+        assert!(!row.release(0.0));
     }
 
     #[test]

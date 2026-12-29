@@ -5,7 +5,6 @@
 //! only has those that are on the screen. The headings of groups stay at the top while their records scroll. Below the
 //! records comes a line that adds one.
 
-mod edges;
 mod fields;
 mod heading;
 mod keys;
@@ -17,7 +16,7 @@ use std::sync::Arc;
 
 use nativeview_abi::{FlexAlign, InteractionEvent};
 use nativeview_accessibility::SetSemantics;
-use nativeview_collection_view::prelude::CellAt;
+use nativeview_collection_view::prelude::{CellAt, UseTable};
 use nativeview_primitives::SwipeReveal;
 use nativeview_query::{EntityId, EntityValue};
 use nativeview_reactive::{LocalSignal, Memo, StoredValue, untrack};
@@ -32,9 +31,9 @@ use nativeview_virtual_list::{
     AriaConfig, ItemType, RecycledSlot, StickyHeaderPlacement, StickySpec, VirtualList, VirtualListController,
 };
 
-use self::edges::Edges;
 use self::fields::Fields;
 use self::lines::{End, Heading, Item, Taken};
+use super::edges::{self, Edges};
 use super::footer::footer;
 use super::{CollectionFrame, LIST_BELOW, parts};
 use crate::components::control_chrome::use_is_rtl;
@@ -79,7 +78,9 @@ struct List {
     /// Whether people held Shift when they put a finger or the mouse on a line.
     has_shift: StoredValue<bool>,
     /// The record that was pulled aside last.
-    pulled: StoredValue<Option<(EntityId, SwipeReveal)>>,
+    pulled: LocalSignal<Option<(EntityId, SwipeReveal)>>,
+    /// A record is aside. Until it is back, all others do nothing else than to bring it there.
+    is_aside: Memo<bool>,
     edges: Memo<Edges>,
     is_rtl: Memo<bool>,
     width: LocalSignal<f32>,
@@ -102,6 +103,7 @@ impl List {
         let (stop, shown) = (LocalSignal::new(None), LocalSignal::new(0));
         let width = LocalSignal::new(0.0_f32);
         let others = lines::others(frame);
+        let pulled = LocalSignal::new(None::<(EntityId, SwipeReveal)>);
         let taken = Taken::now(frame, others, end);
         Self {
             frame,
@@ -120,7 +122,8 @@ impl List {
             }),
             has_ring: LocalSignal::new(false),
             has_shift: StoredValue::new(false),
-            pulled: StoredValue::new(None),
+            pulled,
+            is_aside: Memo::new(move || pulled.with(|pulled| pulled.as_ref().is_some_and(|(_, swipe)| swipe.pulled() > 0.0))),
             edges,
             is_rtl: Memo::new(|| use_is_rtl(None)),
             width,
@@ -235,7 +238,7 @@ impl List {
             .role(AriaRole::Tree)
             .label(move || frame.label())
             .multiselectable(true)
-            .key_shortcuts(move || Some(if use_is_apple_platform() { "Meta+Enter Delete" } else { "Control+Enter Delete" }))
+            .key_shortcuts(move || Some(if use_is_apple_platform() { "Meta+Enter Space Delete" } else { "Control+Enter Space Delete" }))
             .active_descendant(move || {
                 let line = self.cursor.get().filter(|_| frame.table.editing().is_none())?;
                 self.scroller.visible_range().get().contains(&line).then(|| self.id(line))
@@ -306,9 +309,14 @@ impl List {
 
     /// Adds a record to a group, or to a list without groups, and lets people name it.
     fn add(self, path: &[EntityValue]) {
+        self.name_new(|table| table.add_record(path));
+    }
+
+    /// Lets people name the record that `add` makes.
+    fn name_new(self, add: impl FnOnce(UseTable) -> Option<EntityId>) {
         let table = self.frame.table;
         self.put_back();
-        let Some(record) = table.add_record(path) else {
+        let Some(record) = add(table) else {
             return;
         };
         // The table starts with the first field. That can be a box, which has its place in front of the title.
@@ -327,7 +335,7 @@ impl List {
 
     /// Closes the record that is pulled aside, and says whether there is one. A press anywhere else does only this.
     fn put_back(self) -> bool {
-        let pulled = self.pulled.with(|pulled| pulled.as_ref().map(|(_, swipe)| *swipe));
+        let pulled = self.pulled.with_untracked(|pulled| pulled.as_ref().map(|(_, swipe)| *swipe));
         let is_open = pulled.is_some_and(SwipeReveal::is_open);
         if let Some(swipe) = pulled {
             swipe.set_open(false);

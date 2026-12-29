@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_collection_view::prelude::{ChoiceOption, Field, FieldType, Group, GroupBy, Names, UseTable};
+use nativeview_collection_view::prelude::{ChoiceOption, Field, FieldType, GroupBy, Names, UseTable};
 use nativeview_i18n::{
     CalendarDate, DateStyle, LocaleId, NumberFormatOptions, TimeStyle, TimeZoneId, ZonedDateTime,
     format_date, format_date_time_skeleton, format_integer, format_number, format_time,
@@ -46,13 +46,10 @@ impl PartialEq for Known {
 impl Words {
     pub(crate) fn new(table: UseTable) -> Self {
         let language = move || {
-            table.collection().with(|collection| {
-                let environment = collection.environment();
-                Language {
-                    locale: environment.locale.clone(),
-                    time_zone: environment.time_zone.clone(),
-                    year: date(environment.today()).map_or(0, |date| date.year),
-                }
+            table.collection().environment(|environment| Language {
+                locale: environment.locale.clone(),
+                time_zone: environment.time_zone.clone(),
+                year: date(environment.today()).map_or(0, |date| date.year),
             })
         };
         Self { language: Memo::new(language), names: Memo::new(move || Known(table.rules(|rules| rules.names.clone()))) }
@@ -115,24 +112,11 @@ pub(crate) fn text(frame: CollectionFrame, field: &Field, value: &EntityValue) -
         (FieldType::Date, EntityValue::Int(day)) => language(&|language| language.day(*day)),
         (FieldType::DateTime, EntityValue::Int(ms)) => language(&|language| language.time(*ms)),
         (FieldType::Choice { .. } | FieldType::Reference { .. }, value) => {
-            let names: Vec<_> = ids(value).filter_map(|id| name(frame, field, id)).collect();
+            let names: Vec<_> = field.kind.ids(value).filter_map(|id| name(frame, field, id)).collect();
             names.join(", ")
         }
         _ => String::new(),
     }
-}
-
-/// The options or records a value stands for, in its order.
-pub(super) fn ids(value: &EntityValue) -> impl Iterator<Item = &EntityValue> {
-    let values = match value {
-        EntityValue::List(values) => values.as_slice(),
-        value => std::slice::from_ref(value),
-    };
-    values.iter().filter(|value| match value {
-        EntityValue::Text(id) => !id.is_empty(),
-        EntityValue::Ref(_) => true,
-        _ => false,
-    })
 }
 
 /// The id of an option or of a record.
@@ -164,17 +148,13 @@ fn record_name(frame: CollectionFrame, table: &str, id: &EntityId) -> String {
     frame.words.names().name(table, id).unwrap_or_else(|| id.as_str().to_owned())
 }
 
-/// What the records of a group have in common, or none if they have no value.
+/// What the records of a group have in common that is divided `by` this, or none if they have no value.
 ///
-/// Dates can be grouped by more than a day, and numbers by ranges. Then the value is where the span starts.
-pub(super) fn group_text(frame: CollectionFrame, field: &Field, value: &EntityValue) -> Option<String> {
+/// Dates and times can be grouped by days and more, and numbers by ranges. Then the value is where the span starts.
+pub(super) fn group_text(frame: CollectionFrame, field: &Field, by: GroupBy, value: &EntityValue) -> Option<String> {
     if *value == EntityValue::Null {
         return None;
     }
-    let by = frame.table.spec().with(|spec| {
-        let is_this = |group: &&Group| group.field == field.id;
-        spec.groups.iter().find(is_this).map(|group| group.by).unwrap_or_default()
-    });
     let words = frame.words.language;
     let text = match (by, value) {
         (GroupBy::Range { size, .. }, EntityValue::Float(start)) => {
@@ -185,6 +165,8 @@ pub(super) fn group_text(frame: CollectionFrame, field: &Field, value: &EntityVa
             let year = words.with(|language| span(language, GroupBy::Year, *day))?;
             frame.say(Phrase::Quarter { quarter: (date(*day)?.month - 1) / 3 + 1, year: &year })
         }
+        // For a time too, this is a day and no time.
+        (GroupBy::Day, EntityValue::Int(day)) => words.with(|language| language.day(*day))?,
         (GroupBy::Month | GroupBy::Year | GroupBy::Week, EntityValue::Int(day)) => {
             words.with(|language| span(language, by, *day))?
         }
@@ -194,8 +176,8 @@ pub(super) fn group_text(frame: CollectionFrame, field: &Field, value: &EntityVa
 }
 
 /// What stands above the records of a group.
-pub(crate) fn group_name(frame: CollectionFrame, field: &Field, value: &EntityValue) -> String {
-    group_text(frame, field, value).unwrap_or_else(|| frame.say(Phrase::No(&frame.title(field))))
+pub(crate) fn group_name(frame: CollectionFrame, field: &Field, by: GroupBy, value: &EntityValue) -> String {
+    group_text(frame, field, by, value).unwrap_or_else(|| frame.say(Phrase::No(&frame.title(field))))
 }
 
 fn span(language: &Language, by: GroupBy, day: i64) -> Option<String> {

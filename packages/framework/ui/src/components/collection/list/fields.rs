@@ -59,7 +59,7 @@ impl Fields {
     /// Everything in the line as a text for screen readers. The caller runs again when it changes.
     pub(super) fn label(&self, frame: CollectionFrame, record: &EntityId) -> String {
         let mut label = self.name(frame, record);
-        for field in self.end.iter().chain(&self.more) {
+        for field in self.check.iter().chain(&self.end).chain(&self.more) {
             let text = cell::text(frame, field, &frame.table.value(record, &field.id));
             if !text.is_empty() {
                 label.push_str(&format!(", {} {text}", frame.title(field)));
@@ -77,7 +77,6 @@ impl Fields {
         if text.is_empty() { frame.say(Phrase::Untitled) } else { text }
     }
 }
-
 
 /// Whether the field is a box that people check, and not something an app shows in its place.
 fn is_box(frame: CollectionFrame, field: &Field) -> bool {

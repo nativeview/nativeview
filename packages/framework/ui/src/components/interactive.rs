@@ -4,10 +4,11 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_codec::ByteReader;
+use nativeview_reactive::LocalSignal;
 use nativeview_store::{NodeId, Transaction, ValidatedEvent};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::tables::{CursorKind, Interaction, PointerCaptureMode};
+use nativeview_tables::tables::{CursorKind, FocusRequestToken, Interaction, PointerCaptureMode};
 use nativeview_view::{IntoOptProp, IntoProp, Modifier, MountCx, OptProp, Prop, table_effect};
 
 pub use nativeview_primitives::use_instance_id;
@@ -106,6 +107,19 @@ pub fn with_input_states(
         .on_focus_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
         .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
         .on_disabled_with(|p| p.opacity(0.55).cursor(CursorKind::NotAllowed))
+}
+
+/// Makes a node take the focus whenever `times` counts up.
+pub(crate) fn focus_with(times: LocalSignal<u32>) -> impl Modifier {
+    table_effect(
+        move || times.get(),
+        |tx, node, times: &u32| {
+            if *times > 0 {
+                let tokens = [FocusRequestToken::A, FocusRequestToken::B, FocusRequestToken::C];
+                tx.edit::<Interaction>(node).focus_request(tokens[*times as usize % 3]);
+            }
+        },
+    )
 }
 
 /// Reusable typed modifier writing `Interaction` word-table fields (`disabled`, `focusable`,

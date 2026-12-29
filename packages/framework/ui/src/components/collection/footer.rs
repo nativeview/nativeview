@@ -4,14 +4,14 @@ use nativeview_abi::FlexAlign;
 use nativeview_collection_view::prelude::{Aggregate, CellTotals, Field, FieldType, Selection};
 use nativeview_i18n::{format_decimal, format_integer};
 use nativeview_query::EntityValue;
-use nativeview_reactive::{Memo, StoredValue, create_effect, on_cleanup, untrack};
+use nativeview_primitives::craft::truncate::{LRI, PDI};
+use nativeview_reactive::{Memo, StoredValue, create_effect, on_cleanup};
 use nativeview_style::{PlatformKind, TypedStyle};
 use nativeview_tables::FlexWrap;
 use nativeview_tables::tables::{AriaLive, AriaRole};
 use nativeview_view::{AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, View};
 
 use super::{CollectionFrame, Phrase, parts};
-use crate::components::control_chrome::use_is_rtl;
 use crate::shortcuts::use_is_apple_platform;
 use crate::theme::use_theme;
 
@@ -23,8 +23,7 @@ pub(crate) fn footer(frame: CollectionFrame) -> impl View {
     line(frame, false)
 }
 
-/// The same below a table: with the keys that do most of the work while a single cell is selected, and without the
-/// number of records if that stands in the line with the totals.
+/// The same below a table: with the keys that do most of the work while a single cell is selected.
 pub(crate) fn footer_of_table(frame: CollectionFrame) -> impl View {
     line(frame, true)
 }
@@ -60,7 +59,12 @@ fn line(frame: CollectionFrame, is_table: bool) -> impl View {
 }
 
 fn facts(frame: CollectionFrame, is_table: bool) -> impl View {
-    let totals = Memo::new(move || frame.table.totals());
+    let totals = Memo::new(move || if frame.is_list() { None } else { frame.table.totals() });
+    // A list has records and no cells.
+    let picked = Memo::new(move || {
+        let (first, last) = frame.table.selection(Selection::range).filter(|_| frame.is_list())?;
+        (last.record > first.record).then_some(last.record - first.record + 1)
+    });
     let count = Memo::new(move || frame.table.view().read(|view| view.root().len()).unwrap_or(0));
     Node::new()
         .style(|| {
@@ -74,10 +78,17 @@ fn facts(frame: CollectionFrame, is_table: bool) -> impl View {
                 .gap(theme.spacing.md)
         })
         .child(KeyedRemount::new(
-            move || totals.get().is_some(),
-            move |is_range: &bool| {
+            move || (totals.get().is_some(), picked.get().is_some()),
+            move |(is_range, is_picked): &(bool, bool)| {
                 if *is_range {
                     sums(frame, totals).into_any_view()
+                } else if *is_picked {
+                    fact(None, move || {
+                        let count = picked.get().unwrap_or(0);
+                        let number = count_in(frame, count);
+                        (frame.say(Phrase::Selected { count, number: &number }), number)
+                    })
+                    .into_any_view()
                 } else {
                     counted(frame, count, is_table).into_any_view()
                 }
@@ -88,13 +99,8 @@ fn facts(frame: CollectionFrame, is_table: bool) -> impl View {
 fn counted(frame: CollectionFrame, count: Memo<usize>, is_table: bool) -> impl View {
     let has_keys = is_table && !matches!(PlatformKind::runtime(), PlatformKind::Ios | PlatformKind::Android);
     let has_cursor = Memo::new(move || has_keys && frame.table.selection(|selection| selection.cursor().is_some()));
-    let is_said =
-        Memo::new(move || is_table && count.get() > 0 && frame.table.spec().with(|spec| !spec.totals.is_empty()));
     (
-        Show::new(
-            move || !is_said.get(),
-            move || fact(Some(frame.id(format_args!("count"))), move || parts::records(frame, count.get())),
-        ),
+        fact(Some(frame.id(format_args!("count"))), move || parts::records(frame, count.get())),
         Show::new(move || has_cursor.get(), move || hints(frame)),
     )
 }
@@ -130,6 +136,10 @@ fn sums(frame: CollectionFrame, totals: Memo<Option<CellTotals>>) -> impl View {
 /// A number that was made of the values of a field, as the values are written.
 pub(crate) fn number_in(frame: CollectionFrame, field: &Field, number: f64) -> String {
     match frame.column(&field.id, |column| column.format.clone()) {
+        // It gets what a record would have.
+        Some(format) if field.kind == FieldType::Integer && number.fract() == 0.0 => {
+            format(&EntityValue::Int(number as i64))
+        }
         Some(format) => format(&EntityValue::Float(number)),
         None => locale_of(frame, |locale| format_decimal(locale, number)),
     }
@@ -160,18 +170,16 @@ fn quiet_text() -> TypedStyle {
 /// The keys that do most of the work.
 fn hints(frame: CollectionFrame) -> impl View {
     let primary = if use_is_apple_platform() { "⌘" } else { "Ctrl " };
-    let (enter, can_change) = untrack(|| frame.table.rules(|rules| (rules.edit.enter, rules.edit.is_possible())));
-    let arrows = if untrack(|| use_is_rtl(None)) { "⇧ ←→" } else { "⇧ →←" };
-    let says = |phrase: Phrase<'static>| move || frame.say(phrase);
-    let mut all = Vec::new();
-    if enter {
-        all.push(hint("↵".to_owned(), says(Phrase::EditKey)).into_any_view());
-    }
-    all.push(hint(arrows.to_owned(), says(Phrase::SelectKey)).into_any_view());
-    all.push(hint(format!("{primary}C"), says(Phrase::CopyKey)).into_any_view());
-    if can_change {
-        all.push(hint(format!("{primary}Z"), says(Phrase::UndoKey)).into_any_view());
-    }
+    let can = Memo::new(move || frame.table.rules(|rules| (rules.edit.enter, rules.edit.is_possible())));
+    let says = move |phrase: Phrase<'static>| move || frame.say(phrase);
+    let all = KeyedRemount::new(move || can.get(), move |(enter, change): &(bool, bool)| {
+        (
+            enter.then(|| hint("↵", says(Phrase::EditKey))),
+            hint("⇧ ←→", says(Phrase::SelectKey)),
+            hint(&format!("{primary}C"), says(Phrase::CopyKey)),
+            change.then(|| hint(&format!("{primary}Z"), says(Phrase::UndoKey))),
+        )
+    });
     // They say nothing that a screen reader does not know better.
     Node::new()
         .aria(AriaProps::new().hidden(true))
@@ -179,10 +187,12 @@ fn hints(frame: CollectionFrame) -> impl View {
             let theme = use_theme();
             TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(theme.spacing.md)
         })
-        .children(all)
+        .child(all)
 }
 
-fn hint(key: String, does: impl Fn() -> String + 'static) -> impl View {
+fn hint<D: Fn() -> String + 'static>(key: &str, does: D) -> impl View + use<D> {
+    // Keys read from left to right in every language.
+    let key = format!("{LRI}{key}{PDI}");
     let key = Node::new()
         .style(|| {
             let theme = use_theme();

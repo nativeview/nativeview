@@ -39,6 +39,8 @@ struct State {
     revision: u64,
     /// Runs those who read the collection as a whole.
     any: Trigger,
+    /// Runs those who read who is looking, when and where.
+    environment: Trigger,
     records: [Trigger; RECORD_TRIGGERS],
     views: Vec<OpenView>,
 }
@@ -111,6 +113,7 @@ pub fn use_collection(
         is_behind: Shared::clone(&is_behind),
         revision: 0,
         any: Trigger::new(),
+        environment: Trigger::new(),
         records: std::array::from_fn(|_| Trigger::new()),
         views: Vec::new(),
     });
@@ -171,7 +174,7 @@ impl UseCollection {
             let mut told = Vec::new();
             if *state.collection.environment() != environment {
                 state.collection.set_environment(environment);
-                told.push(state.any);
+                told.extend([state.any, state.environment]);
                 state.views_told(&mut told);
             }
             told
@@ -183,6 +186,14 @@ impl UseCollection {
         self.look(|state| {
             state.any.track();
             read(&state.collection)
+        })
+    }
+
+    /// Reads who is looking, when and where. The caller runs again when that changes, and not when a record does.
+    pub fn environment<R>(self, read: impl FnOnce(&Environment) -> R) -> R {
+        self.look(|state| {
+            state.environment.track();
+            read(state.collection.environment())
         })
     }
 
@@ -366,14 +377,20 @@ impl UseView {
         };
         // The view reads values from the store, and has to find there what the other views have been told.
         let mut told = state.catch_up();
-        let opened = state.collection.open(spec.clone(), &state.watch);
+        let opened = match before {
+            // Hiding or resizing a column is no reason to read all records again.
+            Some(before) if state.collection.arrange(before, &spec) => Ok(before),
+            _ => state.collection.open(spec.clone(), &state.watch),
+        };
         if let Ok(id) = opened {
-            // Closed after the new one is open, so that what both need is not read again.
-            if let Some(before) = before {
-                state.close(before);
+            if before != Some(id) {
+                // Closed after the new one is open, so that what both need is not read again.
+                if let Some(before) = before {
+                    state.close(before);
+                }
+                let revision = state.collection.view(id).map_or(0, |view| view.revision());
+                state.views.push(OpenView { id, trigger, revision });
             }
-            let revision = state.collection.view(id).map_or(0, |view| view.revision());
-            state.views.push(OpenView { id, trigger, revision });
             told.push(trigger);
         }
         self.state.with_mut(|shown| {

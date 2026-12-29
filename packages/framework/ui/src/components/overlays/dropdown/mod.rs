@@ -120,6 +120,7 @@ pub fn DropdownMenu(
         on_select,
         on_open_change,
         keep_mounted,
+        takes_focus: false,
         anchor_rect,
         trigger_rect,
         overlay_size,

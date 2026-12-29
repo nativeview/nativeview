@@ -3,6 +3,7 @@
 mod act;
 mod cell;
 mod column;
+mod edges;
 mod footer;
 pub mod frame;
 pub mod list;
@@ -14,7 +15,6 @@ pub mod view;
 
 pub use column::{CellContext, Column, ValueFormat};
 pub use frame::{CollectionFrame, CollectionLayout, CollectionParts};
-pub(crate) use frame::focus_with;
 pub use look::{CollectionLook, GridLines, RowSize};
 pub use phrase::{Phrase, Phrases};
 pub use view::CollectionView;

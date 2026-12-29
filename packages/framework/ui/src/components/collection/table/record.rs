@@ -18,7 +18,7 @@ use super::pointer::{Grip, hovers};
 use super::{HEADER_ROWS, Sheet, counted};
 use crate::components::collection::act::act;
 use crate::components::collection::parts as shared;
-use crate::components::collection::{CellContext, Phrase, cell};
+use crate::components::collection::{Phrase, cell};
 use crate::theme::use_theme;
 
 /// An arrow that leaves a box.
@@ -74,10 +74,12 @@ pub(super) fn cell(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl Vie
     let is_hovered =
         Memo::new(move || sheet.hovered.get().is_some() && sheet.hovered.get() == slot.cell.get().map(|cell| cell.row));
     let is_at_end = Memo::new(move || field.get().is_some_and(|field| cell::is_end_aligned(frame, &field)));
-    // The text of the editor changes with every key, but only this decides whether there is one.
+    // The text of the editor changes with every key, but only this decides whether there is one. The record can get
+    // another id meanwhile, and the editor stays.
     let edited = Memo::new(move || {
         let edit = table.editing()?;
-        held.get().filter(|held| held.record == edit.record && held.field.id == edit.field)
+        held.with(|held| held.as_ref().is_some_and(|held| held.record == edit.record && held.field.id == edit.field))
+            .then_some(edit.id)
     });
     let is_match = Memo::new(move || place.with(|place| place.as_ref().is_none_or(|place| place.is_match)));
     let can_change =
@@ -162,23 +164,22 @@ pub(super) fn cell(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl Vie
             move || held.get(),
             move |held: &Option<Held>| {
                 held.as_ref().map(|held| {
-                    cell::content(
-                        frame,
-                        CellContext { table, record: held.record.clone(), field: Rc::clone(&held.field) },
-                    )
+                    cell::content(frame, frame.context(&held.record, &held.field))
                 })
             },
         ))
-        .child(is_first.then(|| opener(sheet, slot, place, is_hovered)))
+        .child(is_first.then(|| {
+            let is_marked = Memo::new(move || marks().is_tinted || marks().is_filled);
+            opener(sheet, slot, place, Around { is_hovered, is_at_end, is_marked })
+        }))
         // An editor has an outline of its own.
-        .child(outline(sheet, move || if edited.with(Option::is_some) { Marks::default() } else { marks() }, is_first))
+        .child(outline(sheet, move || if edited.get().is_some() { Marks::default() } else { marks() }, is_first))
         .child(KeyedRemount::new(
             move || edited.get(),
-            move |edited: &Option<Held>| {
-                edited.as_ref().map(|held| {
+            move |edited: &Option<u64>| {
+                untrack(|| held.get()).filter(|_| edited.is_some()).map(|held| {
                     let anchor = untrack(|| slot.cell.get()).map(|cell| sheet.cell_id(cell)).unwrap_or_default();
-                    let cell = CellContext { table, record: held.record.clone(), field: Rc::clone(&held.field) };
-                    cell::editor(frame, cell, &anchor)
+                    cell::editor(frame, frame.context(&held.record, &held.field), &anchor)
                 })
             },
         ))
@@ -225,9 +226,22 @@ fn nested(sheet: Sheet, place: Memo<Option<Place>>) -> impl View {
     )
 }
 
+/// What the cell around a button looks like.
+#[derive(Clone, Copy)]
+struct Around {
+    is_hovered: Memo<bool>,
+    /// Its value stands at the end.
+    is_at_end: Memo<bool>,
+    /// It has the colour of the selection.
+    is_marked: Memo<bool>,
+}
+
 /// Shows the record on its own, if the app has something to show. The key for that is Space.
-fn opener(sheet: Sheet, slot: RecycledCell, place: Memo<Option<Place>>, is_hovered: Memo<bool>) -> impl View {
-    let open = sheet.frame.on_open;
+fn opener(sheet: Sheet, slot: RecycledCell, place: Memo<Option<Place>>, around: Around) -> impl View {
+    let Around { is_hovered, is_at_end, is_marked } = around;
+    let (open, table) = (sheet.frame.on_open, sheet.frame.table);
+    // It lies where the value ends, and not on the start of a number or on what opens the record.
+    let is_at_start = Memo::new(move || is_at_end.get() && table.spec().with(|spec| spec.nest.is_none()));
     let has_cursor = move || {
         sheet.selected.get().is_some_and(|selected| {
             place.with(|place| place.as_ref().is_some_and(|place| place.at == selected.cursor.record))
@@ -239,12 +253,15 @@ fn opener(sheet: Sheet, slot: RecycledCell, place: Memo<Option<Place>>, is_hover
         move || {
             let press = move || {
                 if let Some((open, place)) = open.zip(untrack(|| place.get())) {
+                    // What people typed belongs to what they see then.
+                    table.leave();
                     open.call(place.record);
                 }
             };
             let id = move || slot.in_use().map(|cell| sheet.frame.id(format_args!("show-{}", cell.row - HEADER_ROWS)));
             Node::new()
                 .style(move || {
+                    let theme = use_theme();
                     let style = TypedStyle::new()
                         .position_absolute()
                         .inset_top_px(0.0)
@@ -252,8 +269,12 @@ fn opener(sheet: Sheet, slot: RecycledCell, place: Memo<Option<Place>>, is_hover
                         .padding_xy(6.0, 0.0)
                         .flex_row()
                         .align_items(nativeview_abi::FlexAlign::Center)
-                        .bg(shared::shaded(&use_theme(), if is_hovered.get() { 7 } else { 0 }));
-                    if sheet.is_rtl { style.inset_left_px(2.0) } else { style.inset_right_px(2.0) }
+                        .bg(if is_marked.get() {
+                            shared::tinted(&theme)
+                        } else {
+                            shared::shaded(&theme, if is_hovered.get() { 7 } else { 0 })
+                        });
+                    if sheet.is_rtl != is_at_start.get() { style.inset_left_px(2.0) } else { style.inset_right_px(2.0) }
                 })
                 .child(shared::button(id, move || sheet.frame.say(Phrase::Open), shared::line_icon(OPEN, 14.0), press))
         },

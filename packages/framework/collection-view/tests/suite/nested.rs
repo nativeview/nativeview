@@ -278,14 +278,32 @@ fn a_new_record_stays_what_it_was_when_the_server_names_it() {
     let sheet = nested();
     let first = sheet.act(|table| table.add_below(&"b".into())).unwrap();
     sheet.enter("Elm");
+    let edit = sheet.act(UseTable::editing).unwrap();
     name_last(&sheet, "z1");
     // People still type.
     let editing = sheet.act(UseTable::editing).unwrap();
-    assert_eq!((editing.record.as_str(), editing.text.as_str()), ("z1", "Elm"));
+    assert_eq!((editing.record.as_str(), editing.text.as_str(), editing.id), ("z1", "Elm", edit.id));
+    assert!(editing.is_changed, "there is nothing to select");
+    // An editor that was made before that still belongs to this cell.
+    assert!(sheet.act(|table| table.is_edited(&first, "title")));
+    assert!(!sheet.act(|table| table.is_edited(&first, "amount")));
+    sheet.act(|table| table.leave_cell(&first, "amount"));
+    assert_eq!(sheet.editor().as_deref(), Some("Elm"));
+    assert!(sheet.act(|table| table.set(&first, "amount", &EntityValue::Float(5.0))));
     assert!(sheet.act(|table| table.commit(false, false)));
     assert_eq!((tree(&sheet).as_str(), sheet.selected().as_str()), ("A -B --Elm -C --D E", "Elm.amount"));
 
     // Whoever still has the old id means the same record.
+    assert_eq!(sheet.act(|table| table.value(&"z1".into(), "amount")), EntityValue::Float(5.0));
+    sheet.press("Mod+Home");
+    sheet.press("Home");
+    assert_eq!(sheet.selected(), "A.title");
+    assert!(sheet.act(|table| table.select_record(&first)));
+    assert_eq!(sheet.selected(), "Elm.title");
+    sheet.press("Enter");
+    assert_ne!(sheet.act(UseTable::editing).unwrap().id, edit.id, "it is another edit");
+    sheet.act(|table| table.leave_cell(&first, "title"));
+    assert_eq!(sheet.editor(), None);
     let second = sheet.act(|table| table.add_below(&first)).unwrap();
     sheet.enter("Fir");
     sheet.act(UseTable::leave);

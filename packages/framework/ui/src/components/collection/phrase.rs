@@ -55,6 +55,15 @@ pub enum Phrase<'a> {
         /// The same as people write it.
         number: &'a str,
     },
+    /// `3 selected`: how many records of a list are. `number` stands out here too.
+    Selected {
+        /// How many.
+        count: usize,
+        /// The same as people write it.
+        number: &'a str,
+    },
+    /// `Total`: the line below the records that says what they add up to.
+    Totals,
     /// `Average 85`: what values add up to. `value` stands out if this is about the selected cells.
     ///
     /// Below a column, a sum stands without a name.
@@ -168,6 +177,7 @@ impl fmt::Display for Phrase<'_> {
             Self::Cells { count, number } => {
                 return write!(f, "{number} {}", if count == 1 { "cell" } else { "cells" });
             }
+            Self::Selected { count: _, number } => return write!(f, "{number} selected"),
             Self::Total { aggregate, value } => return write!(f, "{} {value}", name_of(aggregate)),
             Self::BadView(error) => return write!(f, "This view cannot be shown: {error}"),
             Self::Problem(problem) => return sentence(f, &problem.to_string()),
@@ -185,6 +195,7 @@ impl fmt::Display for Phrase<'_> {
             Self::Refused(FieldType::DateTime) => "This is not a date and a time",
             Self::Refused(_) => "This does not fit here",
             Self::Collection => "Records",
+            Self::Totals => "Total",
             Self::Empty => "No records yet",
             Self::NoMatch => "No records match the filter",
             Self::Untitled => "Untitled",

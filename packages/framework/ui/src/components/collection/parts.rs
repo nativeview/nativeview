@@ -3,12 +3,12 @@
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_collection_view::prelude::{Aggregate, Field, FieldType};
 use nativeview_query::EntityValue;
-use nativeview_reactive::{Memo, untrack};
+use nativeview_reactive::Memo;
 use nativeview_style::TypedStyle;
 use nativeview_style::color::composite;
 use nativeview_tables::tables::{AriaRole, CursorKind};
 use nativeview_tables::{StylePatchExt, TextAlign};
-use nativeview_view::{AriaProps, IntoAnyView, Node, Show, Text, View, use_style_env};
+use nativeview_view::{AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, View, use_style_env};
 
 use super::footer::{count_in, number_in};
 use super::{CollectionFrame, Phrase, cell};
@@ -159,7 +159,7 @@ pub(super) fn nothing(frame: CollectionFrame, top: impl Fn() -> f32 + 'static) -
             None => frame.say(Phrase::Empty),
         })
     };
-    let own = frame.empty.filter(|_| untrack(|| error.with(Option::is_none)));
+    let is_shown = Memo::new(move || error.with(Option::is_none));
     Node::new()
         .test_id(frame.id(format_args!("empty")))
         .style(move || {
@@ -176,7 +176,8 @@ pub(super) fn nothing(frame: CollectionFrame, top: impl Fn() -> f32 + 'static) -
                 .gap(theme.spacing.md)
                 .padding(theme.spacing.lg)
         })
-        .child(match own {
+        // An app has something to say about no records, but not about a view that cannot be shown.
+        .child(KeyedRemount::new(move || is_shown.get(), move |is_shown: &bool| match frame.empty.filter(|_| *is_shown) {
             Some(empty) => empty.render(()),
             None => (
                 Text(text).style(|| quiet().max_lines(3).text_align(TextAlign::Center)),
@@ -212,5 +213,5 @@ pub(super) fn nothing(frame: CollectionFrame, top: impl Fn() -> f32 + 'static) -
                 ),
             )
                 .into_any_view(),
-        })
+        }))
 }

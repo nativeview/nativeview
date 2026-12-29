@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use nativeview_abi::FlexJustify;
-use nativeview_collection_view::prelude::{Aggregate, Field, GroupRef, Line};
+use nativeview_collection_view::prelude::{Aggregate, Field, GroupBy, GroupRef, Line};
 use nativeview_query::EntityValue;
 use nativeview_reactive::{Memo, untrack};
 use nativeview_style::TypedStyle;
@@ -22,6 +22,7 @@ use crate::theme::use_theme;
 #[derive(Clone, PartialEq)]
 struct Shared {
     field: Rc<Field>,
+    by: GroupBy,
     value: EntityValue,
     depth: usize,
 }
@@ -53,6 +54,18 @@ pub(super) fn cell(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl Vie
             table.set_open(&path, !is_open);
         }
     };
+    let text = move || {
+        let Some((line, column)) = line.get().zip(slot.cell.get().map(|cell| cell.col)) else {
+            return String::new();
+        };
+        // Totals change with the values, and not only when lines do.
+        table.view().read(|_| ());
+        let totals = table.line(line, |_, line| match line {
+            Line::Heading { group, .. } => totals(sheet, column, &group),
+            Line::Record { .. } => Vec::new(),
+        });
+        written(sheet, column, &totals.unwrap_or_default())
+    };
     Node::new()
         .debug_id(move || slot.in_use().map(|cell| sheet.cell_id(cell)))
         .test_id(move || slot.in_use().map(|cell| sheet.cell_id(cell)))
@@ -75,21 +88,13 @@ pub(super) fn cell(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl Vie
             cx.stop_propagation();
             toggle();
         })
+        .child(is_first.then(|| name(sheet, line, is_open, depth)))
         .child(if is_first {
-            name(sheet, line, is_open, depth).into_any_view()
+            // Few tables begin with something that adds up.
+            let has_total = Memo::new(move || !text().is_empty());
+            let style = || TypedStyle::new().color(use_theme().text.secondary).font_weight(500).flex_shrink(0.0);
+            Show::new(move || has_total.get(), move || Node::new().style(style).child(total(text))).into_any_view()
         } else {
-            let text = move || {
-                let Some((line, column)) = line.get().zip(slot.cell.get().map(|cell| cell.col)) else {
-                    return String::new();
-                };
-                // Totals change with the values, and not only when lines do.
-                table.view().read(|_| ());
-                let totals = table.line(line, |_, line| match line {
-                    Line::Heading { group, .. } => totals(sheet, column, &group),
-                    Line::Record { .. } => Vec::new(),
-                });
-                written(sheet, column, &totals.unwrap_or_default())
-            };
             total(text).into_any_view()
         })
 }
@@ -101,8 +106,8 @@ fn name(sheet: Sheet, line: Memo<Option<usize>>, is_open: Memo<Option<bool>>, de
             Line::Heading { group, depth, .. } => Some((group.value(), depth)),
             Line::Record { .. } => None,
         })??;
-        let field = table.spec().with(|spec| spec.groups.get(depth).map(|group| group.field.clone()))?;
-        Some(Shared { field: frame.field(&field)?, value, depth })
+        let (field, by) = table.spec().with(|spec| spec.groups.get(depth).map(|group| (group.field.clone(), group.by)))?;
+        Some(Shared { field: frame.field(&field)?, by, value, depth })
     });
     let count = Memo::new(move || {
         table.view().read(|_| ());
@@ -123,7 +128,7 @@ fn name(sheet: Sheet, line: Memo<Option<usize>>, is_open: Memo<Option<bool>>, de
         KeyedRemount::new(
             move || shared.get(),
             move |shared: &Option<Shared>| {
-                shared.as_ref().map(|shared| cell::heading(frame, &shared.field, &shared.value))
+                shared.as_ref().map(|shared| cell::heading(frame, &shared.field, shared.by, &shared.value))
             },
         ),
         Text(move || count_in(frame, count.get())).style(|| {
@@ -140,7 +145,7 @@ fn name(sheet: Sheet, line: Memo<Option<usize>>, is_open: Memo<Option<bool>>, de
                 };
                 let id = move || line.get().map(|line| frame.id(format_args!("add-{line}")));
                 let name = move || {
-                    let name = |shared: &Shared| cell::group_name(frame, &shared.field, &shared.value);
+                    let name = |shared: &Shared| cell::group_name(frame, &shared.field, shared.by, &shared.value);
                     shared.with(|shared| shared.as_ref().map(name)).unwrap_or_default()
                 };
                 let label = move || frame.say(Phrase::AddTo(&name()));

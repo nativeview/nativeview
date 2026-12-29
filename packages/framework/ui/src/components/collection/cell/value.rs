@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_collection_view::prelude::{Field, FieldType};
+use nativeview_collection_view::prelude::{Field, FieldType, GroupBy};
 use nativeview_query::EntityValue;
 use nativeview_reactive::{Memo, untrack};
 use nativeview_style::TypedStyle;
@@ -12,7 +12,7 @@ use nativeview_view::{AnyView, AriaProps, IntoAnyView, KeyedRemount, Node, Show,
 
 use super::color::{color, tint, wash};
 use super::several::several;
-use super::text::{group_name, group_text, ids, name, text};
+use super::text::{group_name, group_text, name, text};
 use crate::components::collection::{CellContext, CollectionFrame, Phrase};
 use crate::components::primitives::avatar::Avatar;
 use crate::components::primitives::icon::{Icon, IconSource};
@@ -49,16 +49,16 @@ pub(crate) fn content(frame: CollectionFrame, cell: CellContext) -> AnyView {
 }
 
 /// The value that the records of a group have in common.
-pub(crate) fn heading(frame: CollectionFrame, field: &Rc<Field>, value: &EntityValue) -> AnyView {
+pub(crate) fn heading(frame: CollectionFrame, field: &Rc<Field>, by: GroupBy, value: &EntityValue) -> AnyView {
     let is_missing = Memo::new({
         let (field, value) = (Rc::clone(field), value.clone());
-        move || group_text(frame, &field, &value).is_none()
+        move || group_text(frame, &field, by, &value).is_none()
     });
     if matches!(field.kind, FieldType::Choice { .. } | FieldType::Reference { .. }) && !untrack(|| is_missing.get()) {
         return entry(frame, field, value);
     }
     let (field, value) = (Rc::clone(field), value.clone());
-    title_or_quiet(move || group_name(frame, &field, &value), is_missing).into_any_view()
+    title_or_quiet(move || group_name(frame, &field, by, &value), is_missing).into_any_view()
 }
 
 /// An option or a record, as it looks in cells, in headings and in the menu to pick from.
@@ -75,7 +75,7 @@ pub(super) fn entry(frame: CollectionFrame, field: &Field, id: &EntityValue) -> 
 pub(super) fn one(frame: CollectionFrame, cell: CellContext) -> impl View {
     let id = Memo::new({
         let cell = cell.clone();
-        move || read(&cell, |value| ids(value).next().cloned())
+        move || read(&cell, |value| cell.field.kind.ids(value).next().cloned())
     });
     // Another value is another chip. Moving through a table does not come here, only a change does.
     KeyedRemount::new(

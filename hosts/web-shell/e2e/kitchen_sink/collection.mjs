@@ -1,7 +1,7 @@
 /**
  * The kitchen-sink deals in a `CollectionView`, in real Chrome: selecting, editing, undoing, copying and pasting with
- * the pointer and the keyboard, sorting from a header, a list on a phone with a swipe, and 10,000 x 50 cells that show
- * the right record while the wheel turns.
+ * the pointer and the keyboard, sorting from a header, a menu that has the keys, a calendar near the edge of the window,
+ * a list on a phone with a swipe, and 10,000 x 50 cells that show the right record while the wheel turns.
  */
 
 import { capturePng, findByTestId, setViewport } from "./helpers.mjs";
@@ -41,6 +41,8 @@ export async function runCollectionSuite(ctx) {
   await clickElement(cdp, findByTestId("ks-vl-demo-deals"), "Switch to the deals");
   await editInTable(ctx);
   await sortFromHeader(ctx);
+  await menuWithKeys(ctx);
+  await calendarAtTheEdge(ctx);
   await listOnPhone(ctx);
   await setViewport(cdp, 1280, 840, false);
   await clickElement(cdp, findByTestId("ks-vl-demo-sheet"), "Switch to the sheet");
@@ -113,6 +115,59 @@ async function sortFromHeader({ cdp, evalJs, waitForCondition, clickElement }) {
   console.log("    PASS Collection table: a click on a header sorts");
 }
 
+/** The menu of a column takes the focus, and gives it back. */
+async function menuWithKeys({ cdp, evalJs, waitForCondition, clickElement, qaDir }) {
+  const ALT = 1;
+  const inTable = () => document.activeElement?.dataset.testid === "ks-deals-grid";
+  await clickElement(cdp, findByTestId("ks-deals-cell-1-3"), "Select an amount");
+  await key(cdp, "ArrowDown", ALT);
+  await waitForCondition(cdp, "The menu with the focus", () => document.activeElement?.dataset.testid === "ks-deals-menu");
+  const active = () => evalJs(cdp, `document.getElementById(document.activeElement.getAttribute('aria-activedescendant'))?.dataset.testid ?? null`);
+  expect((await active()) === "ks-deals-menu-item-sort-up", "its first item is active", await active());
+  await key(cdp, "ArrowDown");
+  await waitForCondition(cdp, "The next item", () =>
+    document.getElementById(document.activeElement.getAttribute("aria-activedescendant"))?.dataset.testid === "ks-deals-menu-item-sort-down");
+  await capturePng(cdp, qaDir, "collection-4-menu");
+  await key(cdp, "Escape");
+  await waitForCondition(cdp, "The focus is back in the table", inTable);
+  expect(await evalJs(cdp, `!document.querySelector('[data-testid="ks-deals-menu-item-sort-up"]')`), "the menu is closed", null);
+  const cursor = await evalJs(cdp, `document.activeElement.getAttribute('aria-activedescendant')`);
+  expect(cursor === "ks-deals-cell-1-3", "the cursor stays where it was", cursor);
+  console.log("    PASS Collection table: the menu of a column has the keys while it is open");
+}
+
+/** A calendar near the bottom of the window opens upwards. In a window that is too low for it, all of it stays on the screen. */
+async function calendarAtTheEdge({ cdp, evalJs, waitForCondition, clickElement, qaDir }) {
+  const size = await evalJs(cdp, "({ width: innerWidth, height: innerHeight })");
+  for (const [name, height] of [["low", size.height], ["in the middle of a low window", 420]]) {
+    await setViewport(cdp, size.width, height, false);
+    await clickElement(cdp, findByTestId("ks-deals-cell-3-4"), "Select a date");
+    // The window ends right below the cell, or the cell is in the middle of a window that is lower than two calendars.
+    const cell = await evalJs(cdp, `(() => {
+      const cell = document.querySelector('[data-testid="ks-deals-cell-3-4"]');
+      cell.scrollIntoView({ block: ${height === size.height ? "'end'" : "'center'"} });
+      const r = cell.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, room: innerHeight - r.bottom };
+    })()`);
+    await key(cdp, "Enter");
+    await waitForCondition(cdp, `The calendar ${name}`, () => Boolean(document.querySelector('[data-testid="ks-deals-cell-3-4-editor-calendar"]')));
+    await new Promise((r) => setTimeout(r, 400));
+    const calendar = await evalJs(cdp, `(() => {
+      const panel = document.querySelector('[data-testid="ks-deals-cell-3-4-editor-calendar"]');
+      const r = panel.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, height: r.height, content: panel.scrollHeight, window: innerHeight };
+    })()`);
+    await capturePng(cdp, qaDir, `collection-5-calendar-${height}`);
+    expect(calendar.top >= 0 && calendar.bottom <= calendar.window + 0.5, `all of the calendar ${name} is on the screen`, { cell, calendar });
+    expect(calendar.height >= calendar.content - 1 && calendar.height > 250, `the calendar ${name} is not squashed`, { cell, calendar });
+    if (height === size.height) expect(calendar.bottom <= cell.top + 1, "it opens upwards", { cell, calendar });
+    await key(cdp, "Escape");
+    await waitForCondition(cdp, "The calendar is closed", () => !document.querySelector('[data-testid="ks-deals-cell-3-4-editor-calendar"]'));
+  }
+  await setViewport(cdp, size.width, size.height, false);
+  console.log("    PASS Collection table: a calendar opens where there is room for it");
+}
+
 async function listOnPhone({ cdp, evalJs, waitForCondition, clickElement, qaDir }) {
   await setViewport(cdp, 390, 844, true);
   await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
@@ -144,7 +199,7 @@ async function listOnPhone({ cdp, evalJs, waitForCondition, clickElement, qaDir 
       return button && front && button.width >= 80 && Math.abs(front.right - button.left) < 2;
     });
     await capturePng(cdp, qaDir, "collection-3-swiped");
-    expect((await textOf(evalJs, cdp, "ks-deals-opened")).startsWith("Press"), "the end of a swipe opens nothing", null);
+    expect((await textOf(evalJs, cdp, "ks-deals-opened")).startsWith("Open a deal"), "the end of a swipe opens nothing", null);
     const deals = await textOf(evalJs, cdp, "ks-deals-line-1-front");
     await clickElement(cdp, findByTestId("ks-deals-delete-1"), "Delete the deal");
     await waitForCondition(cdp, "It is gone", `() => document.querySelector('[data-testid="ks-deals-line-1-front"]')?.textContent !== ${JSON.stringify(deals)}`);

@@ -62,6 +62,8 @@ fn a_letter_opens_the_menu_and_looks_for_it() {
     assert!(found(&sheet).is_empty());
     assert_eq!(sheet.says(&format!("{EDITOR}-list-empty")), "Nothing found");
     assert!(!sheet.tag_of(SEARCH).contains("aria-activedescendant=\"d"));
+    let tag = sheet.tag_of(SEARCH);
+    assert!(tag.contains("aria-expanded=\"false\"") && !tag.contains("aria-controls=\"d"), "{tag}");
 
     // There is nothing to pick, and the menu waits for another word.
     sheet.key(SEARCH, "ArrowDown");
@@ -127,6 +129,7 @@ fn a_menu_for_several_stays_open() {
     sheet.open(1, 1, None);
     assert_eq!(found(&sheet), ["hot", "big"]);
     assert_eq!((is_picked(&sheet, 0), is_picked(&sheet, 1)), (true, false));
+    assert!(sheet.tag_of(&format!("{EDITOR}-list")).contains("aria-multiselectable=\"true\""));
     sheet.key(SEARCH, "ArrowDown");
     sheet.key(SEARCH, "Enter");
     assert_eq!(sheet.value("b", "tags"), many(&["hot", "big"]));
@@ -240,4 +243,41 @@ fn a_long_list_draws_only_what_is_seen_and_begins_at_the_value() {
     sheet.frame();
     assert_eq!(highlighted(&sheet), 99);
     assert!(drawn(&sheet).contains(&99), "{:?}", drawn(&sheet));
+}
+
+/// The window can be too low for all of them, as with a keyboard on the screen.
+#[test]
+fn a_menu_without_room_scrolls() {
+    let mut sheet = sheet("stage");
+    sheet.open(1, 1, None);
+    let list = format!("{EDITOR}-list");
+    let height = |sheet: &Sheet| {
+        let store = sheet.surface.store();
+        store.try_row::<nativeview_tables::tables::Layout>(sheet.node(&list)).expect("a list").height()
+    };
+    assert_eq!(height(&sheet), nativeview_store::Length::points(64.0));
+    sheet.resize(&format!("{list}-room"), 224.0, 40.0);
+    assert_eq!(height(&sheet), nativeview_store::Length::points(40.0));
+    sheet.resize(&format!("{list}-room"), 224.0, 64.0);
+    assert_eq!(height(&sheet), nativeview_store::Length::points(64.0));
+}
+
+/// Somebody can delete people while others look for them.
+#[test]
+fn what_enter_picks_is_always_there() {
+    let mut sheet = sheet("owner");
+    sheet.open(1, 1, None);
+    sheet.key(SEARCH, "ArrowDown");
+    assert_eq!((found(&sheet).len(), highlighted(&sheet)), (2, 1));
+    struct Alone;
+    impl Names for Alone {
+        fn name(&self, _: &str, _: &EntityId) -> Option<String> { Some("Ann Bell".to_owned()) }
+        fn find(&self, _: &str, _: &str) -> Option<EntityId> { None }
+        fn search(&self, _: &str, _: &str, _: usize) -> Vec<(EntityId, String)> {
+            vec![("ann".into(), "Ann Bell".to_owned())]
+        }
+    }
+    let rules = sheet.rules;
+    sheet.act(|_| rules.set(Rules { names: Rc::new(Alone), ..Rules::default() }));
+    assert_eq!((found(&sheet).len(), highlighted(&sheet)), (1, 0));
 }

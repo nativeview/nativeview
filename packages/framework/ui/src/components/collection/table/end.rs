@@ -3,14 +3,14 @@
 use nativeview_reactive::Memo;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, CursorKind};
-use nativeview_view::{AriaProps, Node, Text, View};
+use nativeview_view::{AriaProps, Node, Show, Text, View};
 use nativeview_virtual_list::RecycledCell;
 
 use super::boxes::cell_box;
 use super::{Sheet, counted, heading};
 use crate::components::collection::Phrase;
 use crate::components::collection::parts as shared;
-use crate::theme::use_theme;
+use crate::theme::{Theme, use_theme};
 
 /// The line that adds a record. All of it can be pressed.
 pub(super) fn adds(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl View {
@@ -61,8 +61,20 @@ pub(super) fn totals(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl V
             cell_box(sheet, &theme, is_first, !is_first).font_weight(550)
         })
         .child(is_first.then(|| {
-            let records = move || shared::records(frame, count.get());
-            shared::fact(None, records, |theme| TypedStyle::new().font_size(theme.typography.ui.size).min_width_px(0.0))
+            // The footer says how many records there are. Without one, this is the place for it. What the column itself
+            // adds up to comes first.
+            let says = move || {
+                if frame.look.get().is_footer_hidden {
+                    shared::records(frame, count.get())
+                } else {
+                    (frame.say(Phrase::Totals), String::new())
+                }
+            };
+            let has_own = Memo::new(move || !text().is_empty());
+            Show::new(move || !has_own.get(), move || {
+                let style = |theme: &Theme| TypedStyle::new().font_size(theme.typography.ui.size).min_width_px(0.0);
+                shared::fact(None, says, style)
+            })
         }))
         .child(heading::total(text))
 }

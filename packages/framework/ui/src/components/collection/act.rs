@@ -25,12 +25,12 @@ pub(crate) fn gives_up(key: &str) -> bool {
 /// Does what the keys mean while the node has the focus, and takes what is pasted there.
 ///
 /// Keys without a meaning go on to whoever is around the collection, as Tab at the end of it. An open editor has its
-/// own keys.
-pub(crate) fn keys(frame: CollectionFrame) -> impl Modifier {
+/// own keys, and so has what makes the collection `is_busy`, as a menu or a drag.
+pub(crate) fn keys(frame: CollectionFrame, is_busy: impl Fn() -> bool + Copy + 'static) -> impl Modifier {
     let paste = TypedEventModifier::<Interaction> {
         event: InteractionEvent::Paste,
         listener: Rc::new(move |cx| {
-            if is_for_an_editor(frame, cx) {
+            if is_busy() || is_for_an_editor(frame, cx) {
                 return;
             }
             let rows = cx.paste_payload().and_then(|payload| Some(parse_delimited_cells(payload.text()?, b'\t')));
@@ -41,20 +41,24 @@ pub(crate) fn keys(frame: CollectionFrame) -> impl Modifier {
             }
         }),
     };
-    (commands(frame, move |command| frame.table.run(command)), paste)
+    (commands(frame, is_busy, move |command| frame.table.run(command)), paste)
 }
 
-/// Hands what the keys mean to `run`, while the node has the focus and no editor is open.
+/// Hands what the keys mean to `run`, while the node has the focus, no editor is open, and nothing else `is_busy`.
 ///
 /// `run` never gets [`Command::Paste`]: the host sends the text in an event of its own, unless the key is taken.
-pub(crate) fn commands(frame: CollectionFrame, run: impl Fn(Command<'_>) -> Outcome + 'static) -> impl Modifier {
+pub(crate) fn commands(
+    frame: CollectionFrame,
+    is_busy: impl Fn() -> bool + 'static,
+    run: impl Fn(Command<'_>) -> Outcome + 'static,
+) -> impl Modifier {
     let is_apple = Memo::new(use_is_apple_platform);
     let is_rtl = Memo::new(|| use_is_rtl(None));
     TypedEventModifier::<Interaction> {
         event: InteractionEvent::KeyDown,
         listener: Rc::new(move |cx| {
             let ev = cx.event();
-            if ev.is_composing() || is_for_an_editor(frame, cx) {
+            if ev.is_composing() || is_busy() || is_for_an_editor(frame, cx) {
                 return;
             }
             let (primary, other) = if untrack(|| is_apple.get()) {

@@ -9,6 +9,7 @@ use nativeview_view::{OptProp, OptTextProp, Prop, View, use_node_rect_when};
 use nativeview_virtual_list::ScrollAlign;
 
 use super::Sheet;
+use super::size::{MAX_WIDTH, MIN_WIDTH};
 use crate::components::collection::Phrase;
 use crate::parts::{
     MenuItem, MenuPanelConfig, OverlayMotionConfig, build_menu_panel, use_close_latch_with, use_overlay_motion,
@@ -49,7 +50,12 @@ impl Sheet {
         true
     }
 
-    fn close_menu(self) {
+    /// Whether the menu of a column is open.
+    pub(super) fn has_menu(self) -> bool {
+        self.menu.with_untracked(|menu| menu.as_ref().is_some_and(|menu| menu.is_open))
+    }
+
+    pub(super) fn close_menu(self) {
         self.menu.with_mut(|menu| menu.iter_mut().for_each(|menu| menu.is_open = false));
     }
 }
@@ -107,10 +113,14 @@ pub(super) fn panel(sheet: Sheet) -> impl View {
         latch,
         on_select: Some(Callback::new(move |item: String| {
             // First, so that it does not change any more.
-            if !STEPS.contains(&item.as_str()) {
+            let is_last = !STEPS.contains(&item.as_str());
+            if is_last {
                 sheet.close_menu();
             }
             choose(sheet, &item);
+            if is_last {
+                frame.focus();
+            }
         })),
         on_open_change: Some(Callback::new(move |is_open: bool| {
             if !is_open {
@@ -118,6 +128,7 @@ pub(super) fn panel(sheet: Sheet) -> impl View {
             }
         })),
         keep_mounted: false,
+        takes_focus: true,
         anchor_rect: OptProp::Derived(Box::new(anchor)).into_copy(),
         trigger_rect: table_rect,
         overlay_size: OptProp::default().into_copy(),
@@ -144,6 +155,8 @@ fn items(sheet: Sheet) -> Vec<MenuItem> {
         MenuItem::radio(id, frame.say(Phrase::Sort { kind: &field.kind, order: by }), "sort", order == Some(by))
     };
     let item = |id: &str, name: Phrase<'_>| MenuItem::new(id, frame.say(name)).keeps_menu_open(STEPS.contains(&id));
+    // Whoever makes it wider step by step is told when that ends.
+    let width = at.map(|at| sheet.chosen_width(at));
     let (is_first, is_last) = (at == Some(0), at.is_some_and(|at| at + 1 == columns));
     // Left is left also where the first column is on the right.
     let (at_left, at_right) = if sheet.is_rtl { (is_last, is_first) } else { (is_first, is_last) };
@@ -158,8 +171,8 @@ fn items(sheet: Sheet) -> Vec<MenuItem> {
         MenuItem::separator_id("places"),
         item("left", Phrase::MoveLeft).disabled(at_left),
         item("right", Phrase::MoveRight).disabled(at_right),
-        item("wider", Phrase::Wider),
-        item("narrower", Phrase::Narrower),
+        item("wider", Phrase::Wider).disabled(width.is_some_and(|width| width >= MAX_WIDTH)),
+        item("narrower", Phrase::Narrower).disabled(width.is_some_and(|width| width <= MIN_WIDTH)),
         item("width", Phrase::UsualWidth).disabled(table.width(&field.id).is_none()),
         MenuItem::separator_id("shown"),
         item("hide", Phrase::Hide).disabled(columns < 2),

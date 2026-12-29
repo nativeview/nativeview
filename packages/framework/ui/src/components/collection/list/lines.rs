@@ -19,8 +19,8 @@ const PINNED: u16 = 2;
 #[derive(Clone, PartialEq)]
 pub(super) enum Item {
     Record(EntityId),
-    /// With the field that the group is made by.
-    Heading(Option<String>, Path),
+    /// With what the group is made by.
+    Heading(Option<Group>, Path),
     End,
 }
 
@@ -232,8 +232,8 @@ impl List {
             let found = table.line(line, |shown, found| match found {
                 Line::Record { id, .. } => Item::Record(id.clone()),
                 Line::Heading { depth, .. } => {
-                    let field = shown.view.spec().groups.get(depth).map(|group| group.field.clone());
-                    Item::Heading(field, shown.outline.path(shown.view, line).into())
+                    let group = shown.view.spec().groups.get(depth).cloned();
+                    Item::Heading(group, shown.outline.path(shown.view, line).into())
                 }
             });
             found.or_else(|| (line == table.lines()).then_some(Item::End))

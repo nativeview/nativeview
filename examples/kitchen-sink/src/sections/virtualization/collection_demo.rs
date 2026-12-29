@@ -150,7 +150,7 @@ pub(super) fn CollectionDemo() -> impl View {
                     options: layouts.map(|(id, name)| ListOption::new(id, name)).to_vec(),
                     value: move || Some(spec.with(|spec| spec.layout.kind.clone())),
                     accessibility_label: "Layout",
-                    nv_style: TypedStyle::new().width_px(264.0),
+                    nv_style: TypedStyle::new().min_width_px(264.0),
                     test_id: "ks-deals-layout",
                     on_change: move |kind: String| spec.with_mut(|spec| spec.layout = Layout { kind, ..spec.layout.clone() }),
                 )
@@ -162,7 +162,7 @@ pub(super) fn CollectionDemo() -> impl View {
                         RowSize::Roomy => "roomy",
                     }.to_owned()),
                     accessibility_label: "Height of the rows",
-                    nv_style: TypedStyle::new().width_px(264.0),
+                    nv_style: TypedStyle::new().min_width_px(264.0),
                     test_id: "ks-deals-rows",
                     on_change: move |rows: String| look.with_mut(|look| look.rows = match rows.as_str() {
                         "compact" => RowSize::Compact,
@@ -219,7 +219,7 @@ pub(super) fn CollectionDemo() -> impl View {
                         EntityValue::Text(title) => title,
                         _ => "a deal without a name".to_owned(),
                     }),
-                    None => "Press the arrow in a line, or Space, to open a deal.".to_owned(),
+                    None => "Open a deal with the arrow in its line, or with a tap in the list.".to_owned(),
                 },
                 test_id: "ks-deals-opened",
                 style: caption_muted_style,

@@ -13,6 +13,50 @@ fn a_box_is_checked_without_opening_the_record() {
 }
 
 #[test]
+fn the_keyboard_checks_boxes_too() {
+    let mut phone = Phone::new(ViewSpec { fields: ["title", "done", "amount"].map(str::to_owned).to_vec(), ..deep() });
+    // One that nobody ever checked has no value.
+    let done = |phone: &mut Phone, id: &str| {
+        phone.act(|table| table.value(&id.into(), "done")) == EntityValue::Bool(true)
+    };
+    assert_eq!(phone.labels()[1], "A, Done Not checked, Amount 10");
+    phone.keys("ArrowDown ArrowDown Space");
+    assert_eq!((done(&mut phone, "a"), phone.opened()), (true, String::new()));
+    assert_eq!(phone.labels()[1], "A, Done Checked, Amount 10");
+    phone.keys("Enter");
+    assert_eq!(phone.opened(), "a");
+    // All that are selected become what the first one becomes, and one undo takes it back.
+    phone.keys("Shift+ArrowDown Shift+ArrowDown Space");
+    assert_eq!(["a", "b", "e"].map(|id| done(&mut phone, id)), [false, false, false]);
+    phone.keys("Space");
+    assert_eq!(["a", "b", "e"].map(|id| done(&mut phone, id)), [true, true, true]);
+    phone.keys("Meta+z");
+    assert_eq!(["a", "b", "e"].map(|id| done(&mut phone, id)), [false, false, false]);
+    // On a heading it still closes the group, and where nobody may check it, it opens the record.
+    phone.keys("Home Space");
+    assert_eq!(phone.lines(), "Lead Won C D");
+    rules(&mut phone, |rules| *rules = Rules::read_only());
+    phone.keys("ArrowDown ArrowDown Space");
+    assert_eq!((phone.opened().as_str(), done(&mut phone, "c")), ("c", false));
+}
+
+#[test]
+fn everything_can_be_selected_from_anywhere() {
+    let mut phone = Phone::new(deep());
+    phone.keys("ArrowDown");
+    assert_eq!(phone.cursor(), "deals-line-0");
+    phone.keys("Meta+a");
+    assert_eq!(phone.selected().len(), 5);
+    let html = phone.html();
+    let footer = &html[html.find(&marker("deals-footer")).unwrap()..];
+    assert!(footer.contains(">5<") && footer.contains("selected") && !footer.contains("cells"), "{footer}");
+    phone.keys("Delete");
+    assert_eq!(phone.act(|table| table.view().read(|view| view.root().len())), Some(0));
+    phone.keys("Meta+z");
+    assert_eq!(phone.lines(), "Lead A B E Won C D");
+}
+
+#[test]
 fn a_new_record_gets_its_name_in_the_list() {
     let mut phone = Phone::new(deep());
     phone.tap("deals-add-4");
@@ -108,10 +152,14 @@ fn only_one_line_is_pulled_aside() {
     phone.pull(3, TOUCH, -90.0);
     assert_eq!(phone.pulled(1), 0.0);
     assert!(phone.pulled(3) < -70.0);
+    // Its boxes and buttons and those of all others are covered until it is back.
+    let style = |phone: &Phone, line: usize| phone.surface.store().children(phone.node(&format!("deals-line-{line}-front"))).len();
+    let covered = [0, 1, 3].map(|line| style(&phone, line));
     // A tap elsewhere closes it and does nothing else.
     phone.tap("deals-line-0");
     phone.settle();
     assert_eq!((phone.pulled(3), phone.opened().as_str(), phone.selected()), (0.0, "", vec![]));
+    assert_eq!([0, 1, 3].map(|line| style(&phone, line) + 1), covered);
     // A mouse selects text or drags elsewhere, and has other ways to delete.
     phone.pull(3, MOUSE, -90.0);
     assert_eq!(phone.pulled(3), 0.0);
@@ -139,6 +187,9 @@ fn screen_readers_can_delete_without_a_swipe() {
     let mut phone = Phone::new(seeing(&["title", "amount"]));
     let delete = phone.tag("deals-delete-0");
     assert_eq!((attribute(&delete, "role"), attribute(&delete, "aria-label")), ("button".into(), "Delete A".into()));
+    let html = phone.html();
+    let place = |id: &str| html.find(&marker(id)).unwrap();
+    assert!(place("deals-line-0-front") < place("deals-delete-0"), "after the record itself");
     phone.tap("deals-delete-0");
     assert_eq!(phone.lines(), "B C D E");
 }
@@ -213,4 +264,16 @@ fn nothing_glides_if_people_do_not_want_that() {
         phone.frame();
     }
     assert_eq!(phone.pulled(1), -88.0);
+}
+
+/// Larger texts need a larger button, and what the system covers is no place for one.
+#[test]
+fn the_button_behind_a_record_is_as_wide_as_it_has_to_be() {
+    let traits = TraitOverrides::new()
+        .with::<ReducedMotion>(true)
+        .with::<SafeAreaInsets>(SafeAreaInsets::new(0.0, 44.0, 21.0, 0.0))
+        .with::<ContainerSize>(ContainerSize::new(390.0, 700.0));
+    let mut phone = Phone::with(seeing(&["title", "amount"]), traits, CollectionLook::default());
+    phone.pull(1, TOUCH, -140.0);
+    assert_eq!(phone.pulled(1), -132.0);
 }

@@ -22,10 +22,33 @@ fn a_heading_says_what_is_below_it() {
     // Totals follow the values.
     sheet.act(|table| table.set(&"a".into(), "amount", &EntityValue::Float(11.0)));
     assert_eq!(sheet.text("deals-cell-0-1"), "81");
-    assert_eq!((sheet.text("deals-total-0"), sheet.text("deals-total-1")), ("5 records".into(), "151".into()));
-    assert!(!sheet.text("deals-footer").contains("records"), "it is not said twice");
+    assert_eq!((sheet.text("deals-total-0"), sheet.text("deals-total-1")), ("Total".into(), "151".into()));
+    assert_eq!(sheet.text("deals-count"), "5 records");
     sheet.act(|table| table.collection().delete(["b".into()]).unwrap());
-    assert_eq!((sheet.text("deals-cell-0-0"), sheet.text("deals-total-0")), ("Lead2".into(), "4 records".into()));
+    assert_eq!((sheet.text("deals-cell-0-0"), sheet.text("deals-count")), ("Lead2".into(), "4 records".into()));
+    // Nothing adds up to nothing.
+    sheet.act(|table| table.collection().delete(["a", "c", "d", "e"].map(Into::into)).unwrap());
+    assert!(!sheet.has("deals-total-0"));
+    assert_eq!((sheet.text("deals-cell-0-0"), sheet.text("deals-count")), ("Lead0".into(), "0 records".into()));
+}
+
+#[test]
+fn a_first_column_can_add_up_too() {
+    let mut sheet = Grid::show(ViewSpec { fields: vec!["amount".into(), "title".into()], ..with_totals() });
+    assert_eq!((sheet.text("deals-cell-0-0"), sheet.text("deals-total-0")), ("Lead380".into(), "150".into()));
+    sheet.act(|table| table.set(&"a".into(), "amount", &EntityValue::Float(11.0)));
+    assert_eq!((sheet.text("deals-cell-0-0"), sheet.text("deals-total-0")), ("Lead381".into(), "151".into()));
+}
+
+/// Without a footer, the line with the totals says how many there are.
+#[test]
+fn the_number_of_records_is_said_somewhere() {
+    let mut sheet = Grid::new(with_totals(), |table| {
+        let look = CollectionLook { is_footer_hidden: true, ..CollectionLook::default() };
+        CollectionView::builder().table(table).test_id("deals").look(look).build().into_any_view()
+    });
+    sheet.frame();
+    assert_eq!(sheet.text("deals-total-0"), "5 records");
 }
 
 /// The first column does not stay in sight if it takes most of the room, but it still has the names of the lines.
@@ -33,7 +56,7 @@ fn a_heading_says_what_is_below_it() {
 fn a_first_column_without_room_for_others_has_the_headings_too() {
     let alone = ViewSpec { fields: vec!["title".into()], ..with_totals() };
     let mut sheet = Grid::show(alone);
-    assert_eq!((sheet.text("deals-cell-0-0"), sheet.text("deals-total-0")), ("Lead3".into(), "5 records".into()));
+    assert_eq!((sheet.text("deals-cell-0-0"), sheet.text("deals-total-0")), ("Lead3".into(), "Total".into()));
     assert!(sheet.tag("deals-cell-0-0").contains("role=\"rowheader\""));
     assert!(sheet.tag("deals-cell-1-0").contains("role=\"rowheader\""));
     assert!(sheet.has("deals-add-4"));
@@ -81,6 +104,17 @@ fn a_record_is_added_to_its_group() {
     sheet.key("deals-grid", "Meta+Enter");
     assert_eq!(sheet.text("deals-cell-0-0"), "Lead4");
 
+    // Also if nobody is anywhere, because everything is closed.
+    sheet.act(|table| table.cancel());
+    sheet.act(|table| table.set_open(&[text("lead")], false));
+    sheet.act(|table| table.set_open(&[text("won")], false));
+    assert_eq!(sheet.cursor(), None);
+    sheet.key("deals-grid", "Meta+Enter");
+    assert_eq!(sheet.act(|table| table.problem()), None);
+    assert_eq!(sheet.text("deals-cell-0-0"), "Lead5");
+    assert!(sheet.edited().is_some());
+
+    sheet.act(|table| table.cancel());
     sheet.allow(|rules| rules.add = false);
     assert!(!sheet.has("deals-add-0"));
 }
@@ -137,4 +171,40 @@ fn records_can_be_below_others() {
     sheet.send(|batch, at| batch.push_press(SurfaceId::ROOT, node, at, 5.0, 5.0));
     assert_eq!(sheet.text("deals-cell-1-0"), "B");
     assert_eq!(sheet.cursor(), None);
+}
+
+/// An app that writes a number in its own way does so for a sum too, and gets the kind of value that the field has.
+#[test]
+fn a_sum_is_written_as_its_field() {
+    let fields = vec![Field::new("title", FieldType::Text), Field::new("seats", FieldType::Integer)];
+    let total = Total { field: Some("seats".to_owned()), aggregate: Aggregate::Sum };
+    let mut spec = ViewSpec { totals: vec![total], ..seeing(&["title", "seats"]) };
+    spec.layout.kind = "table".to_owned();
+    let mut sheet = Grid(Sheet::of(Schema::new("deals", fields).unwrap(), spec, |table| {
+        let seats = Column::new("seats").format(|value| match value {
+            EntityValue::Int(seats) => format!("{seats} seats"),
+            other => format!("{other:?}"),
+        });
+        CollectionView::builder().table(table).columns(vec![seats]).test_id("deals").build().into_any_view()
+    }));
+    for (record, seats) in [("a", 3), ("b", 4)] {
+        sheet.set(record, "seats", EntityValue::Int(seats));
+    }
+    assert_eq!((sheet.text("deals-cell-0-1"), sheet.text("deals-total-1")), ("3 seats".into(), "7 seats".into()));
+}
+
+/// The footer only names keys that do something.
+#[test]
+fn hints_follow_what_people_can_do() {
+    let mut sheet = Grid::show(seeing(&["title", "amount"]));
+    sheet.click("deals-cell-1-1", 1, NONE);
+    let hints = |sheet: &Grid| {
+        let text = subtree_text(sheet.surface.store(), sheet.node("deals-footer"), TextScope::All);
+        ["edit", "copy", "undo"].map(|word| text.contains(word))
+    };
+    assert_eq!(hints(&sheet), [true, true, true]);
+    sheet.allow(|rules| *rules = Rules::read_only());
+    assert_eq!(hints(&sheet), [false, true, false]);
+    sheet.allow(|rules| *rules = Rules::default());
+    assert_eq!(hints(&sheet), [true, true, true]);
 }

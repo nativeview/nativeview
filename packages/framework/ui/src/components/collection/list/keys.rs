@@ -3,7 +3,8 @@
 use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
-use nativeview_collection_view::prelude::{CellAt, Command, Line, Outcome, CursorStep};
+use nativeview_collection_view::prelude::{CellAt, Command, CursorStep, Line, Outcome};
+use nativeview_query::EntityValue;
 use nativeview_reactive::{Memo, untrack};
 use nativeview_tables::tables::Interaction;
 use nativeview_view::{Modifier, TypedEventModifier};
@@ -16,7 +17,8 @@ use crate::shortcuts::use_is_apple_platform;
 /// | --- | --- |
 /// | ↑ ↓, Page ↑ ↓, Home, End | Go to another line. With Shift, select the records in between |
 /// | ← → | Close and open a group or a record, or go to what it is in |
-/// | Enter, Space | Open the record, or open and close the group |
+/// | Enter | Open the record, or open and close the group |
+/// | Space | Check the box of the selected records. Without one, the same as Enter |
 /// | ⌫, Delete | Delete the selected records |
 /// | ⌘ Enter, Ctrl Enter | Add a record next to the line |
 pub(super) fn keys(list: List) -> impl Modifier {
@@ -34,7 +36,7 @@ pub(super) fn keys(list: List) -> impl Modifier {
             }
         }),
     };
-    (commands(list.frame, move |command| untrack(|| list.run(command))), add)
+    (commands(list.frame, || false, move |command| untrack(|| list.run(command))), add)
 }
 
 impl List {
@@ -53,11 +55,17 @@ impl List {
                 table.run(Command::Go { step, extend: true })
             }
             Command::Go { step, .. } => self.step(step),
+            Command::Press if is_record && self.check() => Outcome::Done,
             Command::Edit | Command::Press => self.open(),
             // On a heading, nobody thinks of the record that is still selected.
             Command::Clear if is_record && table.delete() => Outcome::Done,
             Command::Copy if is_record => table.copy_records().map_or(Outcome::Ignored, Outcome::Copied),
-            Command::SelectAll | Command::Collapse | Command::Undo | Command::Redo => table.run(command),
+            Command::SelectAll => {
+                // The records are what people mean now, wherever they were.
+                self.stop.set(None);
+                table.run(command)
+            }
+            Command::Collapse | Command::Undo | Command::Redo => table.run(command),
             _ => Outcome::Ignored,
         };
         if outcome != Outcome::Ignored {
@@ -97,7 +105,22 @@ impl List {
         self.reveal(line);
     }
 
-    /// Enter and Space.
+    /// Checks the box in front of the selected records, or unchecks it, and says whether there is one.
+    fn check(self) -> bool {
+        let table = self.frame.table;
+        let Some(field) = self.fields.with(|fields| fields.check.clone()) else {
+            return false;
+        };
+        let record = table.selection(|selection| selection.current().map(|(record, _)| record.clone()));
+        let Some(record) = record.filter(|_| table.rules(|rules| rules.of(&field.id).is_possible())) else {
+            return false;
+        };
+        let is_checked = table.value(&record, &field.id).as_bool() == Some(true);
+        table.set_selected(&field.id, &EntityValue::Bool(!is_checked));
+        true
+    }
+
+    /// Enter, and Space where there is no box.
     fn open(self) -> Outcome {
         let table = self.frame.table;
         match self.stop.get() {
@@ -161,29 +184,12 @@ impl List {
 
     /// The line of the heading or the record that a line is right below, as people see it.
     fn around(self, line: usize) -> Option<usize> {
-        let around = self.frame.table.read(|shown| {
-            // A heading is in one with a smaller depth. A record is below one with a smaller depth, or in a group.
-            let depth_of = |line| match shown.outline.line(shown.view, line)? {
-                Line::Heading { depth, .. } => Some((true, depth)),
-                Line::Record { depth, .. } => Some((false, depth)),
-            };
-            let (is_heading, depth) = depth_of(line)?;
-            if is_heading || depth == 0 {
-                let mut above = self.headings.with(|headings| {
-                    headings.iter().map(|heading| (heading.line, heading.depth)).filter(|(at, _)| *at < line).collect::<Vec<_>>()
-                });
-                above.retain(|(_, other)| !is_heading || *other < depth);
-                return above.last().map(|(line, _)| *line);
-            }
-            (0..line).rev().find(|line| depth_of(*line).is_some_and(|(is_heading, other)| !is_heading && other < depth))
-        });
-        around.flatten()
+        self.frame.table.read(|shown| shown.outline.above(shown.view, line)).flatten()
     }
 
     /// Adds a record to the group people are in.
     fn add_here(self) {
-        let table = self.frame.table;
-        let path = self.cursor.get().and_then(|line| table.read(|shown| shown.outline.path(shown.view, line)));
-        self.add(&path.unwrap_or_default());
+        let line = untrack(|| self.cursor.get());
+        self.name_new(|table| table.add_near(line));
     }
 }

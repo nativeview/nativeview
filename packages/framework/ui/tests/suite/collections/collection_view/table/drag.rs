@@ -2,6 +2,27 @@
 
 use super::*;
 
+/// While people drag, only the key that gives it up means something. It takes nothing else back.
+#[test]
+fn keys_wait_for_the_end_of_a_drag() {
+    let mut sheet = Grid::show(seeing(&["title", "stage", "amount"]));
+    sheet.act(|table| table.select(at(0, 2)));
+    sheet.act(|table| table.extend(at(1, 2)));
+    let range = Some((at(0, 2), at(1, 2)));
+    sheet.pull("deals-knob", (450.0, y_of(1)), &[(450.0, y_of(2)), (450.0, y_of(3))]);
+    for key in ["ArrowDown", "Delete", "x", "Meta+a", "Meta+z", "Meta+Enter", "Alt+ArrowDown"] {
+        sheet.key("deals-grid", key);
+        assert_eq!((sheet.range(), sheet.edited(), sheet.count()), (range, None, 5), "{key}");
+    }
+    assert!(!sheet.has("deals-menu-item-hide"));
+    sheet.key("deals-grid", "Escape");
+    sheet.release(450.0, y_of(3));
+    assert_eq!((sheet.range(), sheet.amount("c")), (range, EntityValue::Float(30.0)));
+    // Now it means the range.
+    sheet.key("deals-grid", "Escape");
+    assert_eq!(sheet.range(), Some((at(0, 2), at(0, 2))));
+}
+
 /// The columns begin at 0, 216 and 348.
 fn deals() -> Grid {
     Grid::show(seeing(&["title", "stage", "amount"]))

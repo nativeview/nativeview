@@ -13,11 +13,12 @@ use nativeview_view::{IntoTextProp, ModifierList, Node, Show, View};
 use super::text::date;
 use super::{cancel, cover, input, is_edited};
 use crate::components::collection::act::gives_up;
-use crate::components::collection::{CellContext, CollectionFrame, Phrase, focus_with};
+use crate::components::collection::{CellContext, CollectionFrame, Phrase};
 use crate::components::date_picker_calendar::{
     CalendarCallbacks, CalendarLabels, DEFAULT_FALLBACK_DATE, dp_pos, render_calendar_dialog,
 };
 use crate::components::date_picker_state::{DatePickerAction, DatePickerState};
+use crate::components::interactive::{InteractionProps, focus_with};
 
 /// The day that is meant by the text in the editor.
 fn meant(cell: &CellContext, text: &str) -> Option<CalendarDate> {
@@ -58,9 +59,9 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
     let id = format!("{anchor}-editor");
     let table = cell.table;
     let text = Memo::new(move || table.editing().map(|edit| edit.text).unwrap_or_default());
-    let (today, is_typed) = untrack(|| {
-        let today = table.collection().with(|collection| date(collection.environment().today()));
-        (today, table.editing().is_some_and(|edit| edit.is_typed))
+    let (today, is_changed) = untrack(|| {
+        let today = table.collection().environment(|environment| date(environment.today()));
+        (today, table.editing().is_some_and(|edit| edit.is_changed))
     });
     let calendar = LocalSignal::new({
         let selected = untrack(|| text.with(|text| meant(&cell, text)));
@@ -68,7 +69,7 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
         DatePickerState::new(frame.words.locale(), selected.or(today).unwrap_or(DEFAULT_FALLBACK_DATE))
             .with_today(today)
             .with_selected(selected)
-            .with_open(!is_typed)
+            .with_open(!is_changed)
     });
     create_effect({
         let cell = cell.clone();
@@ -182,6 +183,8 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
         };
         let cell = cell.clone();
         Node::new()
+            // The keys go on in the field, whatever people press in the calendar.
+            .with(InteractionProps::new().keep_focus_on_press(true))
             .on_pointer(InteractionEvent::PointerDown, move |_| in_calendar.set(true))
             .on_key(InteractionEvent::KeyDown, move |cx| {
                 if gives_up(cx.event().key()) {

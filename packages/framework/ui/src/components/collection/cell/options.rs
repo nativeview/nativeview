@@ -6,7 +6,7 @@ use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_collection_view::prelude::{FieldType, Named};
 use nativeview_primitives::is_ime_composition_event;
 use nativeview_query::EntityValue;
-use nativeview_reactive::{LocalSignal, Memo, untrack};
+use nativeview_reactive::{LocalSignal, Memo, create_effect, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaAutoComplete, AriaHasPopup, AriaLive, AriaRole, AriaTriState, Overflow};
 use nativeview_view::{
@@ -16,7 +16,6 @@ use nativeview_virtual_list::{
     AnchorConfig, AriaConfig, InitialAnchor, ScrollAlign, VirtualList, VirtualListController, VirtualListControllerConfig,
 };
 
-use super::text::ids;
 use super::value::{check_mark, content, entry};
 use super::{CELL_PADDING, cancel, commit, cover, is_edited};
 use crate::components::collection::act::gives_up;
@@ -90,7 +89,7 @@ impl Menu {
         });
         let picked = Memo::new({
             let cell = cell.clone();
-            move || ids(&cell.value()).cloned().collect::<Vec<_>>()
+            move || cell.field.kind.ids(&cell.value()).cloned().collect::<Vec<_>>()
         });
         // The menu opens where the value is.
         let at = untrack(|| {
@@ -98,12 +97,20 @@ impl Menu {
         });
         let at = at.unwrap_or(0);
         let initial_anchor = if at < ROWS { InitialAnchor::Start } else { InitialAnchor::Index(at, ScrollAlign::Center) };
+        let at = LocalSignal::new(at);
+        // Others can take away what was found.
+        create_effect(move || {
+            let last = found.with(Vec::len).saturating_sub(1);
+            if untrack(|| at.get()) > last {
+                at.set(last);
+            }
+        });
         let list = VirtualListController::new(VirtualListControllerConfig {
             item_count: untrack(|| found.with(Vec::len)),
             anchor: AnchorConfig { initial_anchor, ..AnchorConfig::default() },
             ..VirtualListControllerConfig::default()
         });
-        Self { frame, cell, found, picked, at: LocalSignal::new(at), list, is_many: kind.is_many() }
+        Self { frame, cell, found, picked, at, list, is_many: kind.is_many() }
     }
 
     fn len(&self) -> usize {
@@ -168,6 +175,10 @@ impl Menu {
         let end = untrack(typed).len() as u32;
         let name: Rc<str> = frame.title(&self.cell.field).into();
         let find = move || frame.say(Phrase::Find(&name));
+        let is_empty = Memo::new({
+            let menu = menu.clone();
+            move || menu.len() == 0
+        });
         let search = NativeTextInput::builder()
             .id(format!("{anchor}-input"))
             .test_id(format!("{anchor}-input"))
@@ -181,9 +192,13 @@ impl Menu {
             .accessibility_role(AriaRole::ComboBox)
             .accessibility_label(find)
             .aria_haspopup(AriaHasPopup::Listbox)
-            .aria_expanded(AriaTriState::True)
+            // Without anything to pick, there is no list.
+            .aria_expanded(move || Some(if is_empty.get() { AriaTriState::False } else { AriaTriState::True }))
             .aria_autocomplete(AriaAutoComplete::List)
-            .aria_controls(list_id.clone())
+            .aria_controls({
+                let list_id = list_id.clone();
+                move || (!is_empty.get()).then(|| list_id.clone())
+            })
             .aria_activedescendant({
                 let (menu, list_id) = (menu.clone(), list_id.clone());
                 move || (at.get() < menu.len()).then(|| format!("{list_id}-{}", at.get()))
@@ -214,10 +229,6 @@ impl Menu {
                 )
             })
             .build();
-        let is_empty = Memo::new({
-            let menu = menu.clone();
-            move || menu.len() == 0
-        });
         let results = Show::new(move || !is_empty.get(), {
             let list_id = list_id.clone();
             move || menu.clone().list(list_id.clone())
@@ -259,22 +270,37 @@ impl Menu {
         };
         let mut with = ModifierList::new();
         with.push(InteractionProps::new().keep_focus_on_press(true));
+        with.push(AriaProps::new().multiselectable(self.is_many));
+        // In a low window, there is less room than all of them need. Then they scroll.
+        let room = LocalSignal::new(f32::INFINITY);
         let (list, field) = (self.list, self.frame.title(&self.cell.field));
         let len = self.clone();
-        let list_height = height.clone();
+        let wanted = height.clone();
         let prefix: Rc<str> = id.as_str().into();
-        VirtualList::builder()
+        let rows = VirtualList::builder()
             .controller(list)
             .item_count(move || Some(len.len()))
             .fixed_item_size(move || Some(row_height()))
-            .viewport_override(move || Some(height()))
+            .viewport_override(move || Some(height().min(room.get())))
             .aria(AriaConfig::new().role(AriaRole::ListBox).label(field).set_semantics(false))
-            .test_id(id)
+            .test_id(id.clone())
             .with(with)
-            .nv_style(move || Some(TypedStyle::new().width_pct(100.0).height_px(list_height()).flex_shrink(0.0)))
             .keyboard_navigation(false)
             .render_item(move |at: usize| self.clone().row(&prefix, at))
-            .build()
+            .build();
+        Node::new()
+            .test_id(format!("{id}-room"))
+            .style(move || {
+                let style = TypedStyle::new().flex_col().width_pct(100.0).height_px(wanted());
+                style.min_height_px(0.0).flex_shrink(1.0)
+            })
+            .on_resize(move |cx| {
+                let height = cx.event().height();
+                if height > 0.0 {
+                    room.set_if_changed(height);
+                }
+            })
+            .child(rows)
     }
 
     fn row(self, prefix: &str, at: usize) -> AnyView {
