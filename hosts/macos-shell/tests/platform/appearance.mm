@@ -93,8 +93,11 @@ void live_window_changes() {
   CHECK(first.contrastUpdates == contrastBefore + 1);
   CHECK(first.contrast == workspace.accessibilityDisplayShouldIncreaseContrast);
   CHECK(first.motion == workspace.accessibilityDisplayShouldReduceMotion);
-  [a willChangeValueForKey:@"effectiveAppearance"];
-  [a didChangeValueForKey:@"effectiveAppearance"];
+  const unsigned repeated = first.changes;
+  NSView *source = view.superview;
+  [source willChangeValueForKey:@"effectiveAppearance"];
+  [source didChangeValueForKey:@"effectiveAppearance"];
+  CHECK(first.changes == repeated + 1 && first.scheme == NV_COLOR_SCHEME_DARK);
   run_loop_for(0.05);
   CHECK(ticks == settled);
   // The workspace notification above is system-wide. Window flips below are local.

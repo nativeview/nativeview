@@ -122,7 +122,6 @@ NS_ASSUME_NONNULL_BEGIN
 #else
   __weak UIView *_Nullable _appearanceSource;
   NvAppleAmbientTraitView *_Nullable _ambientTraitView;
-  BOOL _highContrast;
   id<UITraitChangeRegistration> _Nullable _appearanceRegistration API_AVAILABLE(ios(17.0), tvos(17.0), visionos(1.0));
 #endif
   CFRunLoopObserverRef _Nullable _idlePreallocObserver;

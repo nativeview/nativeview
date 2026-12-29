@@ -230,7 +230,7 @@ bool is_text_stack_prewarmed() noexcept {
 @implementation NvAppleComponentHost (Appearance)
 
 // Use the runtime's window latch for deduplication, wake coalescing and replay on reload.
-// The app's scene fact sets the root view's appearance, so only read its owning window.
+// The app styles the root. Read its superview, then its window, then NSApp on macOS.
 - (void)_pushWindowTrait:(uint32_t)event value:(uint32_t)value {
   const uint32_t word = CFSwapInt32HostToLittle(value);
   (void)_session.push_host_event(NV_SERVICE_WINDOW, event, {reinterpret_cast<const uint8_t *>(&word), sizeof(word)});
@@ -296,24 +296,30 @@ static char appearanceContext;
     [self _pushWindowTrait:NV_EVENT_WINDOW_COLOR_SCHEME
                      value:traits.userInterfaceStyle == UIUserInterfaceStyleDark ? NV_COLOR_SCHEME_DARK : NV_COLOR_SCHEME_LIGHT];
   }
-  _highContrast = traits.accessibilityContrast == UIAccessibilityContrastHigh;
-  [self _syncContrast];
+  [self _pushContrastForTraits:traits];
+}
+
+- (void)_pushContrastForTraits:(UITraitCollection *)traits {
+  [self _pushWindowTrait:NV_EVENT_WINDOW_HIGH_CONTRAST
+                   value:traits.accessibilityContrast == UIAccessibilityContrastHigh || UIAccessibilityDarkerSystemColorsEnabled()];
 }
 
 - (void)_syncContrast {
-  [self _pushWindowTrait:NV_EVENT_WINDOW_HIGH_CONTRAST value:_highContrast || UIAccessibilityDarkerSystemColorsEnabled()];
+  [self _pushContrastForTraits:_appearanceSource.traitCollection ?: [_adapter nvHostRootView].traitCollection];
 }
 
 - (void)_unbindWindowAppearance {
+  UIView *source = _appearanceSource;
+  _appearanceSource = nil;
   if (@available(iOS 17.0, tvOS 17.0, visionOS 1.0, *)) {
-    if (_appearanceRegistration) [_appearanceSource unregisterForTraitChanges:_appearanceRegistration];
+    if (_appearanceRegistration) [source unregisterForTraitChanges:_appearanceRegistration];
     _appearanceRegistration = nil;
   } else {
     _ambientTraitView.host = nil;
-    [_ambientTraitView removeFromSuperview];
+    // A deallocating parent clears weak references before it releases its own children.
+    if (source && _ambientTraitView.superview == source) [_ambientTraitView removeFromSuperview];
     _ambientTraitView = nil;
   }
-  _appearanceSource = nil;
 }
 
 - (void)_bindWindowAppearance {
@@ -324,7 +330,7 @@ static char appearanceContext;
     [self syncWindowTraits:root.traitCollection];
     return;
   }
-  if (_appearanceSource == source) {
+  if (_appearanceSource == source && (!_ambientTraitView || _ambientTraitView.superview == source)) {
     // The parent may have joined a scene since the surface was embedded.
     [self syncWindowTraits:source.traitCollection];
     return;
