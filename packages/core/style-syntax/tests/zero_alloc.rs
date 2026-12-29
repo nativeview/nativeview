@@ -6,10 +6,48 @@ nativeview_test_support::install_counting_allocator!();
 
 use nativeview_style_syntax::{
     bounded_edit_distance, classify_static_color, classify_static_variant, closest_match,
-    hash_style_key, iter_whitespace_tokens, line_col_at, ColorValue, InteractiveVariant,
-    PaletteFamily, PaletteShade, SemanticColor, Variant, KNOWN_UTILITIES, KNOWN_VARIANTS,
+    hash_style_key, iter_whitespace_tokens, line_col_at, parse_color_expr, ColorValue,
+    CssColorExpr, InteractiveVariant, PaletteFamily, PaletteShade, SemanticColor, Variant,
+    KNOWN_UTILITIES, KNOWN_VARIANTS,
 };
 use nativeview_test_support::measure_allocs;
+
+#[test]
+fn color_expr_parsing_is_zero_alloc() {
+    let (_, stats) = measure_allocs(|| {
+        for _ in 0..50 {
+            assert!(matches!(parse_color_expr("#336699cc"), Ok(CssColorExpr::Hex(_))));
+            assert!(matches!(
+                parse_color_expr("rgb(255, 128, 0)"),
+                Ok(CssColorExpr::Rgb { alpha: None, .. })
+            ));
+            assert!(matches!(
+                parse_color_expr("rgba(255, 128, 0, 0.5)"),
+                Ok(CssColorExpr::Rgb { alpha: Some(_), .. })
+            ));
+            assert!(matches!(
+                parse_color_expr("rgb(100% 50% 0% / 50%)"),
+                Ok(CssColorExpr::Rgb { alpha: Some(_), .. })
+            ));
+            assert!(matches!(
+                parse_color_expr("hsl(210deg 50% 40% / 0.8)"),
+                Ok(CssColorExpr::Hsl { alpha: Some(_), .. })
+            ));
+            assert!(matches!(
+                parse_color_expr("oklch(0.7 0.15 180 / 50%)"),
+                Ok(CssColorExpr::Oklch { alpha: Some(_), .. })
+            ));
+            assert!(matches!(
+                parse_color_expr("oklab(60% 0.1 -0.1 / 0.9)"),
+                Ok(CssColorExpr::Oklab { alpha: Some(_), .. })
+            ));
+        }
+    });
+    assert_eq!(
+        stats.allocs, 0,
+        "parse_color_expr for hex/rgb/rgba/hsl/oklch/oklab must perform 0 heap allocations, got {stats:?}"
+    );
+}
 
 #[test]
 fn static_classifiers_hashing_and_edit_distance_are_zero_alloc() {

@@ -195,7 +195,7 @@ pub use nativeview_tables::shape::{
     ShapePath, pct, px,
 };
 pub use nativeview_tables::tables::Side;
-pub use material::{sanitize_blur_intensity, BlurMaterial};
+pub use material::{sanitize_blur_intensity, BlurMaterial, InvalidBlurMaterialHint};
 pub use nativeview_tables::filter::{ColorMatrix, Filter, FilterList};
 
 use std::sync::Arc;

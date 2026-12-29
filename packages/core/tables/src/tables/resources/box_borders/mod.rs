@@ -221,9 +221,7 @@ impl BoxBorders {
     pub fn clear_side_colors(&mut self) {
         self.side_color_mask = BorderSideMask::EMPTY;
         self.colors = [Rgba::TRANSPARENT; 4];
-        for i in 0..4 {
-            self.semantic_slots[i] = SemanticColorSlot::NONE;
-        }
+        self.semantic_slots[..4].fill(SemanticColorSlot::NONE);
         if !self.has_sides() {
             self.logical_inline = false;
         }
@@ -474,9 +472,9 @@ impl BoxBorders {
         if has_sides && self.logical_inline {
             flags |= NV_BOX_BORDERS_FLAG_LOGICAL_INLINE;
         }
-        for i in 0..4 {
+        for (i, &style) in self.styles.iter().enumerate() {
             if (ss & (1u8 << i)) != 0 {
-                let s = self.styles[i] as u32;
+                let s = style as u32;
                 flags |= (s & NV_BOX_BORDERS_STYLE_MASK)
                     << (NV_BOX_BORDERS_STYLE_BITS_SHIFT
                         + (i as u32) * NV_BOX_BORDERS_STYLE_BITS_PER_SIDE);
@@ -590,7 +588,7 @@ impl BoxBorders {
         }
         let mut out = [base_w; 4];
         let raw_base = sanitize_non_neg(base_width);
-        for phys in 0..4 {
+        for (phys, dst) in out.iter_mut().enumerate() {
             let slot = if b.logical_inline && is_rtl {
                 match phys {
                     1 => 3,
@@ -606,7 +604,7 @@ impl BoxBorders {
                 base_style
             };
             if style == BorderStyle::None {
-                out[phys] = 0.0;
+                *dst = 0.0;
                 continue;
             }
             let w = if b.side_width_mask.has_side(slot) {
@@ -614,7 +612,7 @@ impl BoxBorders {
             } else {
                 raw_base
             };
-            out[phys] = sanitize_non_neg(w);
+            *dst = sanitize_non_neg(w);
         }
         out
     }

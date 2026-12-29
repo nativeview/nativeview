@@ -312,8 +312,7 @@ fn split_first_top_level_comma(s: &str) -> (&str, Option<&str>) {
     (s, None)
 }
 
-pub(crate) fn split_top_level_whitespace(s: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
+pub(crate) fn for_each_top_level_whitespace<'a>(s: &'a str, mut f: impl FnMut(&'a str)) {
     let mut depth = 0usize;
     let mut quote: Option<u8> = None;
     let mut start: Option<usize> = None;
@@ -352,7 +351,7 @@ pub(crate) fn split_top_level_whitespace(s: &str) -> Vec<&str> {
                 }
                 c if c.is_ascii_whitespace() && depth == 0 => {
                     if let Some(st) = start.take() {
-                        parts.push(&s[st..i]);
+                        f(&s[st..i]);
                     }
                 }
                 _ => {
@@ -365,8 +364,13 @@ pub(crate) fn split_top_level_whitespace(s: &str) -> Vec<&str> {
         i += 1;
     }
     if let Some(st) = start {
-        parts.push(&s[st..]);
+        f(&s[st..]);
     }
+}
+
+pub(crate) fn split_top_level_whitespace(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    for_each_top_level_whitespace(s, |tok| parts.push(tok));
     parts
 }
 

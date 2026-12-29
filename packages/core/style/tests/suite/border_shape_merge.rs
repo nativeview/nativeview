@@ -7,9 +7,10 @@ use nativeview_tables::tables::{CornerCurve, CornerShapeKind};
 
 fn rect_corners(s: &TypedStyle) -> [CornerSpec; 4] {
     match s.border_shape_value() {
-        Some(BoxShape::Rect { corners }) => *corners,
-        other => panic!("expected rect border_shape, got {other:?}"),
+        Some(BoxShape::Rect { corners }) => Some(*corners),
+        _ => None,
     }
+    .expect("expected rect border_shape")
 }
 
 #[test]

@@ -136,3 +136,24 @@ fn masked_apply_with_prev_and_arc_cloned_rules_is_zero_alloc() {
     assert!((vis.opacity() - 0.5).abs() < 1e-6);
     assert_eq!(vis.background(), Rgba::rgb(60, 70, 80));
 }
+
+#[test]
+fn pending_style_patch_clear_box_shadows_and_from_row_patch_are_zero_alloc() {
+    use nativeview_store::RowPatch;
+    use nativeview_style::PendingStylePatch;
+
+    // Prime the shared process-wide empty shadow Arc once.
+    let _ = PendingStylePatch::new().clear_box_shadows();
+
+    let (_, stats) = measure_allocs(|| {
+        for _ in 0..100 {
+            let p = PendingStylePatch::from(RowPatch::new()).clear_box_shadows();
+            assert!(p.has_pending_resources());
+            assert!(p.box_shadows.as_deref().is_some_and(<[BoxShadow]>::is_empty));
+        }
+    });
+    assert_eq!(
+        stats.allocs, 0,
+        "PendingStylePatch::from(RowPatch::new()).clear_box_shadows() must perform 0 heap allocations, got {stats:?}"
+    );
+}

@@ -16,31 +16,7 @@ use super::PendingStylePatch;
 impl From<RowPatch> for PendingStylePatch {
     #[inline]
     fn from(patch: RowPatch) -> Self {
-        Self {
-            patch,
-            background_fill: None,
-            clip_path: None,
-            border_shape: None,
-            box_borders: None,
-            shape_edits: Vec::new(),
-            font_variations: None,
-            font_features: None,
-            grid_template_columns: None,
-            grid_template_rows: None,
-            grid_cols_subgrid: false,
-            grid_rows_subgrid: false,
-            grid_auto_columns: None,
-            grid_auto_rows: None,
-            calc_exprs: None,
-            box_shadows: None,
-            font_family: None,
-            list_marker: None,
-            text_overflow_token: None,
-            filter: None,
-            backdrop_filter: None,
-            mask_image: None,
-            extensions: crate::ext::StyleExtensions::Empty,
-        }
+        Self::from_patch(patch)
     }
 }
 

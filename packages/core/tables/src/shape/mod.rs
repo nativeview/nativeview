@@ -8,9 +8,11 @@ mod ctor;
 mod rect;
 pub mod resource;
 pub mod types;
+mod view;
 
 pub use rect::{RECT_SHAPE_WORDS, RectShape, RectShapeWords};
-pub use resource::{BoxShapeRes, BoxShapeView, PolyVerticesView, ShapeCmdsView};
+pub use resource::BoxShapeRes;
+pub use view::{BoxShapeView, PolyVerticesView, ShapeCmdsView};
 pub use types::{
     BoxShape, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, ShapeFillRule,
     ShapePath, pct, px,

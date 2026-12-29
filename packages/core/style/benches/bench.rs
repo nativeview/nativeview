@@ -152,11 +152,16 @@ fn bench_const_packed_vs_typed_style_apply(c: &mut Criterion) {
     let spec_b = tw!(
         "flex-row justify-between p-[12px] gap-[4px] bg-red-500 text-white rounded-[4px] opacity-80"
     );
-    let StyleSpec::ConstPacked(cp_a) = spec_a else {
-        panic!("expected ConstPacked for spec_a");
-    };
-    let StyleSpec::ConstPacked(cp_b) = spec_b else {
-        panic!("expected ConstPacked for spec_b");
+    assert!(
+        matches!(spec_a, StyleSpec::ConstPacked(_)),
+        "expected ConstPacked for spec_a"
+    );
+    assert!(
+        matches!(spec_b, StyleSpec::ConstPacked(_)),
+        "expected ConstPacked for spec_b"
+    );
+    let (&StyleSpec::ConstPacked(cp_a), &StyleSpec::ConstPacked(cp_b)) = (&spec_a, &spec_b) else {
+        return;
     };
     let typed_a = spec_a.resolve(&light, &env);
     let typed_b = spec_b.resolve(&light, &env);

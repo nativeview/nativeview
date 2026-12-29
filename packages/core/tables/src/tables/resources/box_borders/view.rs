@@ -44,7 +44,7 @@ impl BoxBorders {
             return ResolvedBoxBorders { sides, ring: None, dash: None };
         };
         if b.has_sides() {
-            for phys in 0..4 {
+            for (phys, dst) in sides.iter_mut().enumerate() {
                 let slot = if b.logical_inline && is_rtl {
                     match phys {
                         1 => 3,
@@ -73,7 +73,7 @@ impl BoxBorders {
                 } else {
                     base_color
                 };
-                sides[phys] = ResolvedSideBorder { width, color, style };
+                *dst = ResolvedSideBorder { width, color, style };
             }
         }
         let ring = if b.ring_flags.intersects_bits(NV_BOX_BORDERS_FLAG_RING_WIDTH)
@@ -463,16 +463,12 @@ impl FlatResource for BoxBorders {
             }
             cursor += NV_BOX_BORDERS_SEMANTIC_WORDS as usize;
         }
-        if has_dash
-            && !DashPattern::validate_words(&[
+        !has_dash
+            || DashPattern::validate_words(&[
                 words[cursor],
                 words[cursor + 1],
                 words[cursor + 2],
             ])
-        {
-            return false;
-        }
-        true
     }
 
     #[inline(always)]

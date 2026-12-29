@@ -50,6 +50,31 @@ fn upsert_style_data_attr(
     }
 }
 
+fn set_named_selector_role(
+    style: &mut TypedStyle,
+    name: std::sync::Arc<str>,
+    is_group: bool,
+) {
+    let extra = style.extra_mut();
+    if is_group {
+        extra.is_group = Some(true);
+    } else {
+        extra.is_peer = Some(true);
+    }
+    if nativeview_tables::rules::is_valid_selector_ident(&name) {
+        nativeview_tables::usage::SELECTOR_META.mark();
+        let meta = extra
+            .selector_meta
+            .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
+        let target = std::sync::Arc::make_mut(meta);
+        if is_group {
+            target.group_name = Some(name);
+        } else {
+            target.peer_name = Some(name);
+        }
+    }
+}
+
 #[origins(writes)]
 impl TypedStyle {
     /// Marks this node as a `group` ancestor for descendant `group-*` state rules (`.group`).
@@ -78,31 +103,13 @@ impl TypedStyle {
 
     /// Marks this node as a named group ancestor (`group/<name>`) alongside `.group`.
     pub fn group_named(mut self, name: impl Into<std::sync::Arc<str>>) -> Self {
-        let name: std::sync::Arc<str> = name.into();
-        let extra = self.extra_mut();
-        extra.is_group = Some(true);
-        if nativeview_tables::rules::is_valid_selector_ident(&name) {
-            nativeview_tables::usage::SELECTOR_META.mark();
-            let meta = extra
-                .selector_meta
-                .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
-            std::sync::Arc::make_mut(meta).group_name = Some(name);
-        }
+        set_named_selector_role(&mut self, name.into(), true);
         self
     }
 
     /// Marks this node as a named peer sibling (`peer/<name>`) alongside `.peer`.
     pub fn peer_named(mut self, name: impl Into<std::sync::Arc<str>>) -> Self {
-        let name: std::sync::Arc<str> = name.into();
-        let extra = self.extra_mut();
-        extra.is_peer = Some(true);
-        if nativeview_tables::rules::is_valid_selector_ident(&name) {
-            nativeview_tables::usage::SELECTOR_META.mark();
-            let meta = extra
-                .selector_meta
-                .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
-            std::sync::Arc::make_mut(meta).peer_name = Some(name);
-        }
+        set_named_selector_role(&mut self, name.into(), false);
         self
     }
 

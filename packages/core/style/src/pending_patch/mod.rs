@@ -3,6 +3,7 @@
 
 mod borders;
 mod commit;
+mod paint;
 mod rule;
 mod shape;
 
@@ -19,15 +20,9 @@ use shape::ShapeEdit;
 use nativeview_store::RowPatch;
 use nativeview_tables::font_settings::{FontFeatures, FontTag, FontVariations};
 use nativeview_tables::layout_ext::{GridSingleTrack, GridTrack};
-use nativeview_tables::paint::{
-    BackgroundFill, ConicGradient, GradientStop, LinearGradient, RadialGradient,
-};
-use nativeview_engine::shape::{Callout, Cutout, EdgeNotch};
-use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
-use nativeview_tables::tables::{
-    BoxBorders, BoxShadow, CalcTable, CornerShapeKind, GridAutoFlow, MaskImage, Side,
-};
-use nativeview_tables::wide_color::WideColor;
+use nativeview_tables::paint::BackgroundFill;
+use nativeview_tables::shape::BoxShape;
+use nativeview_tables::tables::{BoxBorders, BoxShadow, CalcTable, GridAutoFlow, MaskImage};
 
 use crate::filter::FilterRule;
 
@@ -88,11 +83,11 @@ pub struct PendingStylePatch {
 }
 
 impl PendingStylePatch {
-    /// Creates an empty [`PendingStylePatch`].
+    /// Creates a [`PendingStylePatch`] wrapping `patch` with no staged resources.
     #[inline]
-    pub const fn new() -> Self {
+    pub const fn from_patch(patch: RowPatch) -> Self {
         Self {
-            patch: RowPatch::new(),
+            patch,
             background_fill: None,
             clip_path: None,
             border_shape: None,
@@ -116,6 +111,12 @@ impl PendingStylePatch {
             mask_image: None,
             extensions: crate::ext::StyleExtensions::Empty,
         }
+    }
+
+    /// Creates an empty [`PendingStylePatch`].
+    #[inline]
+    pub const fn new() -> Self {
+        Self::from_patch(RowPatch::new())
     }
 
     /// Borrows the attached [`crate::StyleExtension`] of concrete type `T`, if present on this patch.
@@ -162,216 +163,6 @@ impl PendingStylePatch {
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.patch.is_empty() && !self.has_pending_resources()
-    }
-
-    /// Stages a [`BackgroundFill`] override on this patch.
-    #[inline]
-    pub fn background_fill(mut self, fill: BackgroundFill) -> Self {
-        nativeview_tables::usage::BACKGROUND_FILL.mark();
-        self.background_fill = Some(fill);
-        self
-    }
-
-    /// Stages a wide-gamut or HDR solid background fill override.
-    #[inline]
-    pub fn background_wide(mut self, color: WideColor) -> Self {
-        self.background_fill = Some(BackgroundFill::wide_solid(color));
-        nativeview_tables::usage::BACKGROUND_FILL.mark();
-        self
-    }
-
-    /// Stages a Display P3 solid background fill override.
-    #[inline]
-    pub fn background_display_p3(self, r: f32, g: f32, b: f32, a: f32) -> Self {
-        self.background_wide(WideColor::display_p3_alpha(r, g, b, a))
-    }
-
-    /// Stages a linear gradient [`BackgroundFill`] override at `angle_deg`.
-    #[inline]
-    pub fn linear_gradient(
-        mut self,
-        angle_deg: f32,
-        stops: impl Into<Vec<GradientStop>>,
-    ) -> Self {
-        nativeview_tables::usage::BACKGROUND_FILL.mark();
-        self.background_fill = Some(BackgroundFill::Linear(LinearGradient::new(
-            angle_deg, stops,
-        )));
-        self
-    }
-
-    /// Stages a radial gradient [`BackgroundFill`] override.
-    #[inline]
-    pub fn radial_gradient(
-        mut self,
-        center_x: f32,
-        center_y: f32,
-        radius: f32,
-        stops: impl Into<Vec<GradientStop>>,
-    ) -> Self {
-        nativeview_tables::usage::BACKGROUND_FILL.mark();
-        self.background_fill = Some(BackgroundFill::Radial(RadialGradient::new(
-            center_x, center_y, radius, stops,
-        )));
-        self
-    }
-
-    /// Stages a conic (sweep) gradient [`BackgroundFill`] override (`start_angle_rad` clockwise
-    /// from 12 o'clock).
-    #[inline]
-    pub fn conic_gradient(
-        mut self,
-        center_x: f32,
-        center_y: f32,
-        start_angle_rad: f32,
-        stops: impl Into<Vec<GradientStop>>,
-    ) -> Self {
-        nativeview_tables::usage::BACKGROUND_FILL.mark();
-        self.background_fill = Some(BackgroundFill::Conic(ConicGradient::new(
-            center_x,
-            center_y,
-            start_angle_rad,
-            stops,
-        )));
-        self
-    }
-
-    /// Alias for [`Self::conic_gradient`].
-    #[inline]
-    pub fn bg_conic(
-        self,
-        center_x: f32,
-        center_y: f32,
-        start_angle_rad: f32,
-        stops: impl Into<Vec<GradientStop>>,
-    ) -> Self {
-        self.conic_gradient(center_x, center_y, start_angle_rad, stops)
-    }
-
-    /// Stages a [`BoxShape`] `clip-path` override on this patch.
-    #[inline]
-    pub fn clip_path(mut self, shape: BoxShape) -> Self {
-        nativeview_tables::usage::BOX_SHAPE.mark();
-        self.clip_path = Some(shape);
-        self
-    }
-
-    /// Stages a CSS `clip-path: path('<svg_d>')` override on this patch.
-    #[inline]
-    pub fn clip_path_svg(self, d: impl AsRef<str>) -> Self {
-        self.clip_path(BoxShape::from_svg_path(d.as_ref()))
-    }
-
-    /// Stages uniform `Visual::border_radius`, updating any staged [`BoxShape::Rect`] corners and
-    /// resetting `Visual::corner_radius_mode` to `Explicit`.
-    #[inline]
-    pub fn radius(mut self, r: f32) -> Self {
-        let clean = crate::TypedStyle::sanitize(r).max(0.0);
-        self.patch.set(nativeview_tables::tables::Visual::BORDER_RADIUS, clean);
-        self.patch.set(
-            nativeview_tables::tables::Visual::CORNER_RADIUS_MODE,
-            nativeview_tables::tables::CornerRadiusMode::Explicit,
-        );
-        if let Some(BoxShape::Rect { ref mut corners }) = self.border_shape {
-            for c in corners.iter_mut() { c.radius = DimCoord::px(clean); }
-        }
-        self
-    }
-
-    /// Stages `Visual::corner_curve`, also updating any staged [`BoxShape::Rect`] corner kinds.
-    #[inline]
-    pub fn corner_curve(mut self, curve: nativeview_tables::tables::CornerCurve) -> Self {
-        if curve != nativeview_tables::tables::CornerCurve::Circular {
-            nativeview_tables::usage::BOX_SHAPE.mark();
-        }
-        self.patch.set(nativeview_tables::tables::Visual::CORNER_CURVE, curve);
-        self.patch.set(nativeview_tables::tables::Visual::CORNER_SHAPE, CornerShapeKind::Round);
-        if let Some(BoxShape::Rect { ref mut corners }) = self.border_shape {
-            let kind = crate::paint::corner_kind_for_curve(curve);
-            for c in corners.iter_mut() { c.kind = kind; }
-        }
-        self
-    }
-
-    /// Shorthand for [`Self::corner_curve`] with `CornerCurve::Continuous`.
-    #[inline]
-    pub fn squircle(self) -> Self {
-        self.corner_curve(nativeview_tables::tables::CornerCurve::Continuous)
-    }
-
-    /// Stages a unified [`BoxShape`] override on this patch (resetting `corner_radius_mode` to
-    /// `Explicit`).
-    #[inline]
-    pub fn border_shape(mut self, shape: BoxShape) -> Self {
-        nativeview_tables::usage::BOX_SHAPE.mark();
-        self.patch.set(
-            nativeview_tables::tables::Visual::CORNER_RADIUS_MODE,
-            nativeview_tables::tables::CornerRadiusMode::Explicit,
-        );
-        self.border_shape = Some(shape);
-        self.shape_edits.clear();
-        self
-    }
-
-    /// Stages uniform [`CornerKind`]: keyword shapes write directly to `Visual::CORNER_SHAPE`
-    /// so independent rules compose dynamically; parameterized shapes promote `border_shape`.
-    #[inline]
-    pub fn corner_shape(mut self, kind: CornerKind) -> Self {
-        if let Some(ref s) = self.border_shape
-            && !s.is_none()
-            && !matches!(s, BoxShape::Rect { .. } | BoxShape::Inset { .. })
-        {
-            nativeview_tables::usage::BOX_SHAPE.mark();
-            self.border_shape = Some(s.clone().corner_shape(kind));
-            return self;
-        }
-        if let Some(csk) = CornerShapeKind::from_corner_kind(kind) {
-            return self.corner_shape_kind(csk);
-        }
-        self.patch.set(nativeview_tables::tables::Visual::CORNER_SHAPE, CornerShapeKind::Round);
-        self.edit_shape(ShapeEdit::CornerShape(kind))
-    }
-    /// Stages explicit per-corner specs `[TL, TR, BR, BL]` on `border_shape`.
-    #[inline]
-    pub fn corners(mut self, tl: CornerSpec, tr: CornerSpec, br: CornerSpec, bl: CornerSpec) -> Self {
-        self.patch.set(nativeview_tables::tables::Visual::CORNER_SHAPE, CornerShapeKind::Round);
-        self.patch.set(nativeview_tables::tables::Visual::CORNERS_LOGICAL, false);
-        self.patch.set(
-            nativeview_tables::tables::Visual::CORNER_RADIUS_MODE,
-            nativeview_tables::tables::CornerRadiusMode::Explicit,
-        );
-        self.border_shape(BoxShape::corners(tl, tr, br, bl))
-    }
-    /// Stages a single corner's radius (logical px) on `border_shape`.
-    #[inline]
-    pub fn corner_radius(mut self, corner: Corner, radius: f32) -> Self {
-        self.patch.set(nativeview_tables::tables::Visual::CORNERS_LOGICAL, false);
-        self.patch.set(
-            nativeview_tables::tables::Visual::CORNER_RADIUS_MODE,
-            nativeview_tables::tables::CornerRadiusMode::Explicit,
-        );
-        self.edit_shape(ShapeEdit::CornerRadius(corner, radius))
-    }
-    /// Stages a single corner's [`CornerKind`] on `border_shape`.
-    #[inline]
-    pub fn corner_kind(mut self, corner: Corner, kind: CornerKind) -> Self {
-        self.patch.set(nativeview_tables::tables::Visual::CORNER_SHAPE, CornerShapeKind::Round);
-        self.edit_shape(ShapeEdit::CornerKind(corner, kind))
-    }
-    /// Stages a corner [`Cutout`] on `border_shape`.
-    #[inline]
-    pub fn cutout(self, corner: Corner, cutout: Cutout) -> Self {
-        self.edit_shape(ShapeEdit::Cutout(corner, cutout))
-    }
-    /// Stages an [`EdgeNotch`] on `border_shape`.
-    #[inline]
-    pub fn edge_notch(self, side: Side, notch: EdgeNotch) -> Self {
-        self.edit_shape(ShapeEdit::EdgeNotch(side, notch))
-    }
-    /// Stages a [`Callout`] on `border_shape`.
-    #[inline]
-    pub fn callout(self, side: Side, callout: Callout) -> Self {
-        self.edit_shape(ShapeEdit::Callout(side, callout))
     }
 
     /// Stages OpenType variable-font axis settings (`font-variation-settings`) on this patch.
@@ -460,38 +251,6 @@ impl PendingStylePatch {
         self
     }
 
-    /// Stages a single `box-shadow` override on this patch (e.g. hover elevation).
-    #[inline]
-    pub fn box_shadow(mut self, shadow: BoxShadow) -> Self {
-        nativeview_tables::usage::BOX_SHADOWS.mark();
-        self.box_shadows = Some(Arc::from([shadow]));
-        self
-    }
-
-    /// Stages multiple `box-shadow` layers on this patch (`empty` clears shadows to `none`).
-    #[inline]
-    pub fn box_shadows(mut self, shadows: impl Into<Vec<BoxShadow>>) -> Self {
-        nativeview_tables::usage::BOX_SHADOWS.mark();
-        self.box_shadows = Some(Arc::from(shadows.into()));
-        self
-    }
-
-    /// Stages pre-shared `Arc<[BoxShadow]>` layers on this patch without cloning the slice.
-    #[inline]
-    pub fn box_shadows_arc(mut self, shadows: Arc<[BoxShadow]>) -> Self {
-        nativeview_tables::usage::BOX_SHADOWS.mark();
-        self.box_shadows = Some(shadows);
-        self
-    }
-
-    /// Explicitly clears `box-shadow` to `none` when this patch is active.
-    #[inline]
-    pub fn clear_box_shadows(mut self) -> Self {
-        nativeview_tables::usage::BOX_SHADOWS.mark();
-        self.box_shadows = Some(Arc::from([]));
-        self
-    }
-
     /// Stages a `Typography::font_family` stack (`Res<TextRes>`) on this patch (`""` resets to
     /// the host default font).
     #[inline]
@@ -519,77 +278,6 @@ impl PendingStylePatch {
         );
         self.text_overflow_token = Some(token.into());
         self
-    }
-
-    /// Stages `Visual::mask_image` on this patch.
-    #[inline]
-    pub fn mask_image(mut self, mask: MaskImage) -> Self {
-        nativeview_tables::usage::MASK_IMAGE.mark();
-        self.mask_image = Some(Some(mask));
-        self
-    }
-
-    /// Explicitly clears `Visual::mask_image` (`mask-none`) when this patch is active.
-    #[inline]
-    pub fn mask_none(mut self) -> Self {
-        nativeview_tables::usage::MASK_IMAGE.mark();
-        self.mask_image = Some(None);
-        self
-    }
-
-    /// Stages a linear gradient `mask-image` on this patch.
-    #[inline]
-    pub fn mask_linear(self, angle_deg: f32, stops: impl Into<Arc<[GradientStop]>>) -> Self {
-        self.mask_image(MaskImage::linear(angle_deg, stops))
-    }
-
-    /// Stages a radial gradient `mask-image` on this patch.
-    #[inline]
-    pub fn mask_radial(
-        self,
-        cx: f32,
-        cy: f32,
-        rx: f32,
-        ry: f32,
-        stops: impl Into<Arc<[GradientStop]>>,
-    ) -> Self {
-        self.mask_image(MaskImage::radial(cx, cy, rx, ry, stops))
-    }
-
-    /// Stages a conic gradient `mask-image` on this patch.
-    #[inline]
-    pub fn mask_conic(
-        self,
-        cx: f32,
-        cy: f32,
-        start_angle_rad: f32,
-        stops: impl Into<Arc<[GradientStop]>>,
-    ) -> Self {
-        self.mask_image(MaskImage::conic(cx, cy, start_angle_rad, stops))
-    }
-
-    /// Stages a validated URI `mask-image` on this patch.
-    #[inline]
-    pub fn mask_url(self, uri: impl Into<Arc<str>>) -> Self {
-        self.mask_image(MaskImage::image(uri))
-    }
-
-    /// Stages a cutout `mask-image` punching transparent holes (`clip_to_box: false`).
-    #[inline]
-    pub fn mask_cutout(self, shapes: impl Into<Arc<[BoxShape]>>) -> Self {
-        self.mask_image(MaskImage::cutout(shapes))
-    }
-
-    /// Stages a clipped cutout `mask-image` punching transparent holes (`clip_to_box: true`).
-    #[inline]
-    pub fn mask_cutout_clipped(self, shapes: impl Into<Arc<[BoxShape]>>) -> Self {
-        self.mask_image(MaskImage::cutout_clipped(shapes))
-    }
-
-    /// Stages a single-shape cutout `mask-image` on this patch.
-    #[inline]
-    pub fn mask_cutout_one(self, shape: BoxShape) -> Self {
-        self.mask_image(MaskImage::cutout_one(shape))
     }
 
     pub(crate) fn lower_into(

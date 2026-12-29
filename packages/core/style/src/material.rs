@@ -132,17 +132,35 @@ impl BlurMaterial {
             Some(Self::SystemMaterial) => NV_BLUR_MATERIAL_SYSTEM_MATERIAL,
         }
     }
+}
 
+/// Error returned by [`BlurMaterial::from_hint_word`] for out-of-range raw hint words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidBlurMaterialHint(pub u32);
+
+impl core::fmt::Display for InvalidBlurMaterialHint {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "invalid blur material hint word {} (expected 0..={NV_BLUR_MATERIAL_MAX})",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for InvalidBlurMaterialHint {}
+
+impl BlurMaterial {
     /// Decodes a validated `NV_BLUR_MATERIAL_*` header word (`0` -> `None`, `1..=6` -> `Some`).
-    /// Returns `Err(())` for out-of-range values (`> NV_BLUR_MATERIAL_MAX`).
+    /// Returns [`InvalidBlurMaterialHint`] for out-of-range values (`> NV_BLUR_MATERIAL_MAX`).
     #[inline]
-    pub const fn from_hint_word(word: u32) -> Result<Option<Self>, ()> {
+    pub const fn from_hint_word(word: u32) -> Result<Option<Self>, InvalidBlurMaterialHint> {
         if word == NV_BLUR_MATERIAL_NONE {
             return Ok(None);
         }
         match Self::try_from_word(word - 1) {
             Some(mat) => Ok(Some(mat)),
-            None => Err(()),
+            None => Err(InvalidBlurMaterialHint(word)),
         }
     }
 

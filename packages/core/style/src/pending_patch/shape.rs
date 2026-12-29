@@ -31,9 +31,9 @@ impl ShapeEdit {
                 if let BoxShape::Rect { ref mut corners } | BoxShape::Inset { ref mut corners, .. } =
                     shape
                 {
-                    for i in 0..4 {
+                    for (i, corner) in corners.iter_mut().enumerate() {
                         if (mask & (1u8 << i)) != 0 {
-                            corners[i].radius = DimCoord::px(r.max(0.0));
+                            corner.radius = DimCoord::px(r.max(0.0));
                         }
                     }
                 }
@@ -83,10 +83,152 @@ impl RuleBase<'_> {
 }
 
 impl PendingStylePatch {
+    /// Stages a [`BoxShape`] `clip-path` override on this patch.
+    #[inline]
+    pub fn clip_path(mut self, shape: BoxShape) -> Self {
+        nativeview_tables::usage::BOX_SHAPE.mark();
+        self.clip_path = Some(shape);
+        self
+    }
+
+    /// Stages a CSS `clip-path: path('<svg_d>')` override on this patch.
+    #[inline]
+    pub fn clip_path_svg(self, d: impl AsRef<str>) -> Self {
+        self.clip_path(BoxShape::from_svg_path(d.as_ref()))
+    }
+
     /// Explicitly clears CSS `clip-path` to `none` (`BoxShape::None`) on this patch.
     #[inline]
     pub fn clip_path_none(self) -> Self {
         self.clip_path(BoxShape::None)
+    }
+
+    /// Stages uniform `Visual::border_radius`, updating any staged [`BoxShape::Rect`] corners and
+    /// resetting `Visual::corner_radius_mode` to `Explicit`.
+    #[inline]
+    pub fn radius(mut self, r: f32) -> Self {
+        let clean = crate::TypedStyle::sanitize(r).max(0.0);
+        self.patch.set(Visual::BORDER_RADIUS, clean);
+        self.patch.set(
+            Visual::CORNER_RADIUS_MODE,
+            nativeview_tables::tables::CornerRadiusMode::Explicit,
+        );
+        if let Some(BoxShape::Rect { ref mut corners }) = self.border_shape {
+            for c in corners.iter_mut() {
+                c.radius = DimCoord::px(clean);
+            }
+        }
+        self
+    }
+
+    /// Stages `Visual::corner_curve`, also updating any staged [`BoxShape::Rect`] corner kinds.
+    #[inline]
+    pub fn corner_curve(mut self, curve: CornerCurve) -> Self {
+        if curve != CornerCurve::Circular {
+            nativeview_tables::usage::BOX_SHAPE.mark();
+        }
+        self.patch.set(Visual::CORNER_CURVE, curve);
+        self.patch.set(Visual::CORNER_SHAPE, CornerShapeKind::Round);
+        if let Some(BoxShape::Rect { ref mut corners }) = self.border_shape {
+            let kind = corner_kind_for_curve(curve);
+            for c in corners.iter_mut() {
+                c.kind = kind;
+            }
+        }
+        self
+    }
+
+    /// Shorthand for [`Self::corner_curve`] with `CornerCurve::Continuous`.
+    #[inline]
+    pub fn squircle(self) -> Self {
+        self.corner_curve(CornerCurve::Continuous)
+    }
+
+    /// Stages a unified [`BoxShape`] override on this patch (resetting `corner_radius_mode` to
+    /// `Explicit`).
+    #[inline]
+    pub fn border_shape(mut self, shape: BoxShape) -> Self {
+        nativeview_tables::usage::BOX_SHAPE.mark();
+        self.patch.set(
+            Visual::CORNER_RADIUS_MODE,
+            nativeview_tables::tables::CornerRadiusMode::Explicit,
+        );
+        self.border_shape = Some(shape);
+        self.shape_edits.clear();
+        self
+    }
+
+    /// Stages uniform [`CornerKind`]: keyword shapes write directly to `Visual::CORNER_SHAPE`
+    /// so independent rules compose dynamically; parameterized shapes promote `border_shape`.
+    #[inline]
+    pub fn corner_shape(mut self, kind: CornerKind) -> Self {
+        if let Some(ref s) = self.border_shape
+            && !s.is_none()
+            && !matches!(s, BoxShape::Rect { .. } | BoxShape::Inset { .. })
+        {
+            nativeview_tables::usage::BOX_SHAPE.mark();
+            self.border_shape = Some(s.clone().corner_shape(kind));
+            return self;
+        }
+        if let Some(csk) = CornerShapeKind::from_corner_kind(kind) {
+            return self.corner_shape_kind(csk);
+        }
+        self.patch.set(Visual::CORNER_SHAPE, CornerShapeKind::Round);
+        self.edit_shape(ShapeEdit::CornerShape(kind))
+    }
+
+    /// Stages explicit per-corner specs `[TL, TR, BR, BL]` on `border_shape`.
+    #[inline]
+    pub fn corners(
+        mut self,
+        tl: CornerSpec,
+        tr: CornerSpec,
+        br: CornerSpec,
+        bl: CornerSpec,
+    ) -> Self {
+        self.patch.set(Visual::CORNER_SHAPE, CornerShapeKind::Round);
+        self.patch.set(Visual::CORNERS_LOGICAL, false);
+        self.patch.set(
+            Visual::CORNER_RADIUS_MODE,
+            nativeview_tables::tables::CornerRadiusMode::Explicit,
+        );
+        self.border_shape(BoxShape::corners(tl, tr, br, bl))
+    }
+
+    /// Stages a single corner's radius (logical px) on `border_shape`.
+    #[inline]
+    pub fn corner_radius(mut self, corner: Corner, radius: f32) -> Self {
+        self.patch.set(Visual::CORNERS_LOGICAL, false);
+        self.patch.set(
+            Visual::CORNER_RADIUS_MODE,
+            nativeview_tables::tables::CornerRadiusMode::Explicit,
+        );
+        self.edit_shape(ShapeEdit::CornerRadius(corner, radius))
+    }
+
+    /// Stages a single corner's [`CornerKind`] on `border_shape`.
+    #[inline]
+    pub fn corner_kind(mut self, corner: Corner, kind: CornerKind) -> Self {
+        self.patch.set(Visual::CORNER_SHAPE, CornerShapeKind::Round);
+        self.edit_shape(ShapeEdit::CornerKind(corner, kind))
+    }
+
+    /// Stages a corner [`Cutout`] on `border_shape`.
+    #[inline]
+    pub fn cutout(self, corner: Corner, cutout: Cutout) -> Self {
+        self.edit_shape(ShapeEdit::Cutout(corner, cutout))
+    }
+
+    /// Stages an [`EdgeNotch`] on `border_shape`.
+    #[inline]
+    pub fn edge_notch(self, side: Side, notch: EdgeNotch) -> Self {
+        self.edit_shape(ShapeEdit::EdgeNotch(side, notch))
+    }
+
+    /// Stages a [`Callout`] on `border_shape`.
+    #[inline]
+    pub fn callout(self, side: Side, callout: Callout) -> Self {
+        self.edit_shape(ShapeEdit::Callout(side, callout))
     }
 
     /// Applies `edit` to the explicitly staged shape, or queues it onto the node's base shape.

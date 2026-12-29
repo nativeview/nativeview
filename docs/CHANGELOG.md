@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave Q1 — Core Quality, Deduplication, File Splits & Zero-Alloc Perf (`reactive`, `store`, `style`, `style-syntax`, `resources`, `tables`)
+
+- **Core reactive & store universal deduplication (`nativeview-reactive`, `nativeview-store`)**: eliminated 20 `NEAR_DUP_RUST_ALLOWLIST` pairs via minimal shared roots (`try_with_tagged_erased`, `lookup_arena_chunk` with `!stored` guard, unified `Signal` collection mutations, `RuntimeCore` dep subscription, `TxCore`/`NodeMut` resource setters, `RowWriter` explicit-bit toggles, `ResolvedRow::resolve`), added sorted early-exit in `RowPatchView::table_ops`, and fixed `clippy --all-targets -- -D warnings`.
+- **Zero-alloc CSS color parsing, style/tables/resources cliff splits & 25-row near-dup prune (`nativeview-style-syntax`, `nativeview-style`, `nativeview-resources`, `nativeview-tables`, `arch-invariants`)**: eliminated heap allocations in `parse_color_expr` (`hex`/`rgb`/`hsl`/`oklch`/`oklab`, byte-safe UTF-8 prefix check, subnormal negative chroma guard, `CountingAlloc == 0`), `PendingStylePatch::{clear_box_shadows, from}` (`CountingAlloc == 0`), and `word_pack` lookup/decode (32-bit checked arithmetic + bounded top-`k` `suggest_pack_names`); split 4 cliff files under `550L` (`tables/src/shape/view.rs`, `style/src/pending_patch/paint.rs`, `style/src/builders/scroll.rs`, `resources/src/word_pack/names.rs`); and pruned all 25 eliminated `NEAR_DUP_RUST_ALLOWLIST` rows (`288/288` tests, 2-pass `# READY`).
+
+---
+
 ## Wave Q2 — Protocol, CRDT, Text, i18n, MDX & Companion Quality, Deduplication & Hot-Path Perf
 
 - **Zero-alloc wire framing, reconnect race fix, CRC32 table & CRDT compaction (`wire`, `codec`, `crdt`)**: eliminated double-allocation and payload copy in `read_stream_frame` (0 heap allocs for control frames, 1 in-place shift for payloads, `CountingAlloc` guarded); fixed `ReconnectingWireClient` `delivered_keyframes` overflow ordering race; replaced bit-by-bit `crc32_ieee` with compile-time `CRC32_IEEE_TABLE` and chunked `base64::encode_into` (`as_chunks::<3>()`); switched CRDT compaction to `merge_intervals_in_place`; and split `wire/reconnect/driver.rs`, `crdt/text/compact.rs`, and `codec/tests.rs` under `550L`.

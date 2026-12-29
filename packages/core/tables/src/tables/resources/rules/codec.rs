@@ -142,14 +142,14 @@ impl<'a> StyleRulesIter<'a> {
         }
         let ccount = ((hdr & HDR_CONTAINER_MASK) >> HDR_CONTAINER_SHIFT) as usize;
         pred.container_count = ccount as u8;
-        for ci in 0..ccount {
+        for slot in pred.containers.iter_mut().take(ccount) {
             let cq = unpack_cq(*self.words.get(self.pos)?, *self.words.get(self.pos + 1)?, *self.words.get(self.pos + 2)?);
             self.pos += 3;
             let (name_key, name) = if cq.has_name() {
                 let (k, s) = read_keyed_str(self.words, &mut self.pos)?;
                 (k, Some(s))
             } else { (Key64(0), None) };
-            pred.containers[ci] = Some(ContainerAtomView { name_key, name, query: cq });
+            *slot = Some(ContainerAtomView { name_key, name, query: cq });
         }
         if (hdr & HDR_HAS_SELF_STATE) != 0 { pred.self_mask = InteractionState::from_bits_truncate(*self.words.get(self.pos)?); self.pos += 1; }
         if (hdr & HDR_HAS_GROUP) != 0 {
@@ -166,7 +166,7 @@ impl<'a> StyleRulesIter<'a> {
         }
         let acount = ((hdr & HDR_ATTR_MASK) >> HDR_ATTR_SHIFT) as usize;
         pred.attr_count = acount as u8;
-        for ai in 0..acount { pred.attrs[ai] = Some(read_attr_match(self.words, &mut self.pos)?); }
+        for slot in pred.attrs.iter_mut().take(acount) { *slot = Some(read_attr_match(self.words, &mut self.pos)?); }
         if (hdr & HDR_HAS_CHILD_HAS) != 0 {
             let bits = *self.words.get(self.pos)?;
             self.pos += 1;

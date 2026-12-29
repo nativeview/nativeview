@@ -3,8 +3,8 @@
 
 use crate::css::relative_color::{parse_relative_oklch, split_top_level_slash};
 use crate::css::value::{
-    has_balanced_outer_parens, make_err, parse_var_inner, split_top_level_commas,
-    split_top_level_whitespace, strip_call_ci,
+    for_each_top_level_whitespace, has_balanced_outer_parens, make_err, parse_var_inner,
+    split_top_level_commas, split_top_level_whitespace, strip_call_ci,
 };
 use crate::css::{
     ColorMixStop, CssColorExpr, CssColorMixSpace, HueInterpolation, MAX_CSS_NESTING_DEPTH, Rgba8,
@@ -133,12 +133,12 @@ use nativeview_abi::hex_nibble;
 use nativeview_abi::num::parse_hex_byte as hex_byte;
 
 fn parse_rgb(full_src: &str, inner: &str, span: ByteSpan) -> Result<CssColorExpr, CssParseError> {
-    let (channels, alpha_raw) = split_channels_and_alpha(inner, full_src, span)?;
-    if channels.len() != 3 {
+    let (channels, count, alpha_raw) = split_3_channels_and_alpha(inner, full_src, span)?;
+    if count != 3 {
         return Err(make_err(
             full_src,
             span,
-            format!("`rgb()` expects 3 color channels, found {}", channels.len()),
+            format!("`rgb()` expects 3 color channels, found {count}"),
         ));
     }
     let r = parse_rgb_channel(channels[0]).ok_or_else(|| {
@@ -161,12 +161,12 @@ fn parse_rgb(full_src: &str, inner: &str, span: ByteSpan) -> Result<CssColorExpr
 }
 
 fn parse_hsl(full_src: &str, inner: &str, span: ByteSpan) -> Result<CssColorExpr, CssParseError> {
-    let (channels, alpha_raw) = split_channels_and_alpha(inner, full_src, span)?;
-    if channels.len() != 3 {
+    let (channels, count, alpha_raw) = split_3_channels_and_alpha(inner, full_src, span)?;
+    if count != 3 {
         return Err(make_err(
             full_src,
             span,
-            format!("`hsl()` expects 3 channels, found {}", channels.len()),
+            format!("`hsl()` expects 3 channels, found {count}"),
         ));
     }
     let h = parse_angle_deg(channels[0])
@@ -193,18 +193,27 @@ fn parse_oklch(
     span: ByteSpan,
     depth: usize,
 ) -> Result<CssColorExpr, CssParseError> {
-    let (channels, alpha_raw) = split_space_channels_and_alpha(inner, full_src, span)?;
-    if channels
-        .first()
-        .is_some_and(|tok| tok.eq_ignore_ascii_case("from"))
+    let trimmed = inner.trim_start();
+    let bytes = trimmed.as_bytes();
+    if bytes.get(..4).is_some_and(|p| p.eq_ignore_ascii_case(b"from"))
+        && bytes
+            .get(4)
+            .is_none_or(|b| b.is_ascii_whitespace() || *b == b'/')
     {
-        return parse_relative_oklch(full_src, &channels, alpha_raw, span, depth);
+        let (channels, alpha_raw) = split_space_channels_and_alpha(inner, full_src, span)?;
+        if channels
+            .first()
+            .is_some_and(|tok| tok.eq_ignore_ascii_case("from"))
+        {
+            return parse_relative_oklch(full_src, &channels, alpha_raw, span, depth);
+        }
     }
-    if channels.len() != 3 {
+    let (channels, count, alpha_raw) = split_3_space_channels_and_alpha(inner, full_src, span)?;
+    if count != 3 {
         return Err(make_err(
             full_src,
             span,
-            format!("`oklch()` expects 3 channels (L C H), found {}", channels.len()),
+            format!("`oklch()` expects 3 channels (L C H), found {count}"),
         ));
     }
     let l = parse_unit_interval(channels[0]).ok_or_else(|| {
@@ -226,12 +235,12 @@ fn parse_oklch(
 }
 
 fn parse_oklab(full_src: &str, inner: &str, span: ByteSpan) -> Result<CssColorExpr, CssParseError> {
-    let (channels, alpha_raw) = split_space_channels_and_alpha(inner, full_src, span)?;
-    if channels.len() != 3 {
+    let (channels, count, alpha_raw) = split_3_space_channels_and_alpha(inner, full_src, span)?;
+    if count != 3 {
         return Err(make_err(
             full_src,
             span,
-            format!("`oklab()` expects 3 channels (L a b), found {}", channels.len()),
+            format!("`oklab()` expects 3 channels (L a b), found {count}"),
         ));
     }
     let l = parse_unit_interval(channels[0]).ok_or_else(|| {
@@ -308,49 +317,56 @@ fn parse_color_mix_space(
     raw: &str,
     span: ByteSpan,
 ) -> Result<(CssColorMixSpace, Option<HueInterpolation>), CssParseError> {
-    let parts: Vec<&str> = raw.split_whitespace().collect();
-    if parts.len() < 2 || !parts[0].eq_ignore_ascii_case("in") {
+    let mut parts = raw.split_whitespace();
+    let (Some(first), Some(space_tok)) = (parts.next(), parts.next()) else {
+        return Err(make_err(
+            full_src,
+            span,
+            format!("`color-mix()` first argument must begin with `in <colorspace>`, got `{raw}`"),
+        ));
+    };
+    if !first.eq_ignore_ascii_case("in") {
         return Err(make_err(
             full_src,
             span,
             format!("`color-mix()` first argument must begin with `in <colorspace>`, got `{raw}`"),
         ));
     }
-    let space = if parts[1].eq_ignore_ascii_case("oklch") {
+    let space = if space_tok.eq_ignore_ascii_case("oklch") {
         CssColorMixSpace::Oklch
-    } else if parts[1].eq_ignore_ascii_case("oklab") {
+    } else if space_tok.eq_ignore_ascii_case("oklab") {
         CssColorMixSpace::Oklab
-    } else if parts[1].eq_ignore_ascii_case("srgb") {
+    } else if space_tok.eq_ignore_ascii_case("srgb") {
         CssColorMixSpace::Srgb
-    } else if parts[1].eq_ignore_ascii_case("srgb-linear") {
+    } else if space_tok.eq_ignore_ascii_case("srgb-linear") {
         CssColorMixSpace::SrgbLinear
-    } else if parts[1].eq_ignore_ascii_case("display-p3") {
+    } else if space_tok.eq_ignore_ascii_case("display-p3") {
         CssColorMixSpace::DisplayP3
-    } else if parts[1].eq_ignore_ascii_case("hsl") {
+    } else if space_tok.eq_ignore_ascii_case("hsl") {
         CssColorMixSpace::Hsl
     } else {
         return Err(make_err(
             full_src,
             span,
-            format!("unsupported `color-mix()` color space `{}`", parts[1]),
+            format!("unsupported `color-mix()` color space `{space_tok}`"),
         ));
     };
-    let hue = match parts.len() {
-        2 => None,
-        4 if parts[3].eq_ignore_ascii_case("hue") => {
-            if parts[2].eq_ignore_ascii_case("shorter") {
+    let hue = match (parts.next(), parts.next(), parts.next()) {
+        (None, _, _) => None,
+        (Some(dir), Some(hue_kw), None) if hue_kw.eq_ignore_ascii_case("hue") => {
+            if dir.eq_ignore_ascii_case("shorter") {
                 Some(HueInterpolation::Shorter)
-            } else if parts[2].eq_ignore_ascii_case("longer") {
+            } else if dir.eq_ignore_ascii_case("longer") {
                 Some(HueInterpolation::Longer)
-            } else if parts[2].eq_ignore_ascii_case("increasing") {
+            } else if dir.eq_ignore_ascii_case("increasing") {
                 Some(HueInterpolation::Increasing)
-            } else if parts[2].eq_ignore_ascii_case("decreasing") {
+            } else if dir.eq_ignore_ascii_case("decreasing") {
                 Some(HueInterpolation::Decreasing)
             } else {
                 return Err(make_err(
                     full_src,
                     span,
-                    format!("invalid hue interpolation method `{}`", parts[2]),
+                    format!("invalid hue interpolation method `{dir}`"),
                 ));
             }
         }
@@ -410,35 +426,45 @@ fn parse_color_mix_stop(
     }
 }
 
-fn split_channels_and_alpha<'a>(
+/// Zero-alloc channel splitter for comma or space+slash syntax returning up to 3 channels,
+/// total channel count, and optional alpha token.
+fn split_3_channels_and_alpha<'a>(
     inner: &'a str,
     full_src: &str,
     span: ByteSpan,
-) -> Result<(Vec<&'a str>, Option<&'a str>), CssParseError> {
+) -> Result<([&'a str; 3], usize, Option<&'a str>), CssParseError> {
     if inner.contains(',') {
-        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
-        if parts.iter().any(|s| s.is_empty()) {
-            return Err(make_err(
-                full_src,
-                span,
-                format!("empty comma-separated channel in `{inner}`"),
-            ));
+        let mut slots = [""; 4];
+        let mut count = 0usize;
+        for raw in inner.split(',') {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(make_err(
+                    full_src,
+                    span,
+                    format!("empty comma-separated channel in `{inner}`"),
+                ));
+            }
+            if count < 4 {
+                slots[count] = trimmed;
+            }
+            count += 1;
         }
-        if parts.len() == 4 {
-            return Ok((parts[..3].to_vec(), Some(parts[3])));
+        if count == 4 {
+            return Ok(([slots[0], slots[1], slots[2]], 3, Some(slots[3])));
         }
-        return Ok((parts, None));
+        return Ok(([slots[0], slots[1], slots[2]], count, None));
     }
-    split_space_channels_and_alpha(inner, full_src, span)
+    split_3_space_channels_and_alpha(inner, full_src, span)
 }
 
-fn split_space_channels_and_alpha<'a>(
+/// Splits an optional top-level `/ <alpha>` suffix from a color function's inner text.
+fn split_optional_alpha<'a>(
     inner: &'a str,
     full_src: &str,
     span: ByteSpan,
-) -> Result<(Vec<&'a str>, Option<&'a str>), CssParseError> {
+) -> Result<(&'a str, Option<&'a str>), CssParseError> {
     if let Some((left, right)) = split_top_level_slash(inner, full_src, span)? {
-        let channels = split_top_level_whitespace(left);
         let alpha = right.trim();
         if alpha.is_empty() {
             return Err(make_err(
@@ -447,22 +473,56 @@ fn split_space_channels_and_alpha<'a>(
                 format!("malformed alpha separator in `{inner}`"),
             ));
         }
-        Ok((channels, Some(alpha)))
+        Ok((left, Some(alpha)))
     } else {
-        Ok((split_top_level_whitespace(inner), None))
+        Ok((inner, None))
     }
 }
 
-fn parse_rgb_channel(tok: &str) -> Option<f32> {
+/// Zero-alloc space-separated channel + optional `/ alpha` splitter (handles nested parens/quotes
+/// without heap allocation).
+fn split_3_space_channels_and_alpha<'a>(
+    inner: &'a str,
+    full_src: &str,
+    span: ByteSpan,
+) -> Result<([&'a str; 3], usize, Option<&'a str>), CssParseError> {
+    let (left, alpha) = split_optional_alpha(inner, full_src, span)?;
+    let mut slots = [""; 3];
+    let mut count = 0usize;
+    for_each_top_level_whitespace(left, |tok| {
+        if count < 3 {
+            slots[count] = tok;
+        }
+        count += 1;
+    });
+    Ok((slots, count, alpha))
+}
+
+fn split_space_channels_and_alpha<'a>(
+    inner: &'a str,
+    full_src: &str,
+    span: ByteSpan,
+) -> Result<(Vec<&'a str>, Option<&'a str>), CssParseError> {
+    let (left, alpha) = split_optional_alpha(inner, full_src, span)?;
+    Ok((split_top_level_whitespace(left), alpha))
+}
+
+#[inline]
+fn parse_channel_scaled(tok: &str, pct_scale: f32, non_negative: bool) -> Option<f32> {
     if tok.eq_ignore_ascii_case("none") {
         return Some(0.0);
     }
     if let Some(pct) = tok.strip_suffix('%') {
         let v: f32 = pct.parse().ok()?;
-        return v.is_finite().then_some((v / 100.0) * 255.0);
+        return (v.is_finite() && (!non_negative || v >= 0.0)).then_some((v / 100.0) * pct_scale);
     }
     let v: f32 = tok.parse().ok()?;
-    v.is_finite().then_some(v)
+    (v.is_finite() && (!non_negative || v >= 0.0)).then_some(v)
+}
+
+#[inline]
+fn parse_rgb_channel(tok: &str) -> Option<f32> {
+    parse_channel_scaled(tok, 255.0, false)
 }
 
 fn parse_percent_or_number(tok: &str) -> Option<f32> {
@@ -480,40 +540,19 @@ fn parse_percent_strict(tok: &str) -> Option<f32> {
     (v.is_finite() && (0.0..=100.0).contains(&v)).then_some(v)
 }
 
+#[inline]
 pub(crate) fn parse_unit_interval(tok: &str) -> Option<f32> {
-    if tok.eq_ignore_ascii_case("none") {
-        return Some(0.0);
-    }
-    if let Some(pct) = tok.strip_suffix('%') {
-        let v: f32 = pct.parse().ok()?;
-        return v.is_finite().then_some(v / 100.0);
-    }
-    let v: f32 = tok.parse().ok()?;
-    v.is_finite().then_some(v)
+    parse_channel_scaled(tok, 1.0, false)
 }
 
+#[inline]
 pub(crate) fn parse_oklch_chroma(tok: &str) -> Option<f32> {
-    if tok.eq_ignore_ascii_case("none") {
-        return Some(0.0);
-    }
-    if let Some(pct) = tok.strip_suffix('%') {
-        let v: f32 = pct.parse().ok()?;
-        return (v.is_finite() && v >= 0.0).then_some((v / 100.0) * 0.4);
-    }
-    let v: f32 = tok.parse().ok()?;
-    (v.is_finite() && v >= 0.0).then_some(v)
+    parse_channel_scaled(tok, 0.4, true)
 }
 
+#[inline]
 fn parse_oklab_axis(tok: &str) -> Option<f32> {
-    if tok.eq_ignore_ascii_case("none") {
-        return Some(0.0);
-    }
-    if let Some(pct) = tok.strip_suffix('%') {
-        let v: f32 = pct.parse().ok()?;
-        return v.is_finite().then_some((v / 100.0) * 0.4);
-    }
-    let v: f32 = tok.parse().ok()?;
-    v.is_finite().then_some(v)
+    parse_channel_scaled(tok, 0.4, false)
 }
 
 pub(crate) fn strip_suffix_ci<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {

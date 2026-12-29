@@ -376,6 +376,13 @@ fn utf8_char_boundaries_and_deep_nesting_never_panic_or_overflow_stack() {
         }
     );
 
+    // Multi-byte UTF-8 spanning byte index 4 inside `oklch()` must return Err, never panic.
+    assert!(parse_color_expr("oklch(ab€)").is_err());
+    assert!(parse_color_expr("oklch(a🔥)").is_err());
+    assert!(parse_color_expr("oklch(from/0.5)").is_err());
+    // Negative subnormal percentage chroma must be rejected before `(v / 100.0) * 0.4` underflows.
+    assert!(parse_color_expr("oklch(0.5 -1e-44% 120)").is_err());
+
     // Deeply nested brackets/parens in class token: bounded error, no stack overflow.
     let deep_class = format!("bg-{}#fff{}", "[".repeat(200), "]".repeat(200));
     assert!(parse_classes(&deep_class).is_err());
