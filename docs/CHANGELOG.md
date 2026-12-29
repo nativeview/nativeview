@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Skia: Glyphs as Wide as Their Places
+
+- **`backends/skia`**: text in San Francisco is drawn at the optical size it was measured at. CoreText chose one that suits the font size, whose glyphs are wider for small text than the places they were given: letters stood too close, and the "…" of a shortened text lost its last dot.
+
+---
+
 ## Wave Q4 — `nativeview-image` 0-Alloc WCAG AA Dominant-Color Wash, 6 Shared-Root Factorizations & 14-Module Quality/Dedup Pass
 
 - **`nativeview-image` dominant-color extraction & `CoverWashPalette` (`packages/modules/image`)**: added `#![forbid(unsafe_code)]` fixed-size stack histogram extraction (`PixelFormat`, `PolarityWash`, `CoverWashPalette`, `try_extract_dominant_color`, `extract_cover_wash_palette`, `cover_wash_from_color`) with uniform 10° `.div_euclid` hue wedges, 4% chromatic coverage threshold so framed cover art beats white/black borders, checked 32/64-bit stride arithmetic, 16-step OKLCH lightness bisection guaranteeing WCAG AA `>= 4.5:1` across `wash_start`, `wash_end`, midpoint, and flattened `scrim` in both polarities, and `CountingAlloc == 0` zero-alloc guards up to 4K (`3840×2160`).

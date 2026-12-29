@@ -169,21 +169,6 @@ pub(crate) fn make_text_blob_key(text: &str, params: TextLayoutParams) -> TextBl
     }
 }
 
-#[inline]
-fn derive_wght_variant(base_tf: &Typeface, clamped_wght: f32) -> Typeface {
-    let coords = [Coordinate {
-        axis: Coordinate::wght,
-        value: clamped_wght,
-    }];
-    let pos = VariationPosition {
-        coordinates: &coords,
-    };
-    let args = FontArguments::new().set_variation_design_position(pos);
-    base_tf
-        .clone_with_arguments(&args)
-        .unwrap_or_else(|| base_tf.clone())
-}
-
 fn variations_variant_key(weight: u16, axes: &[NvFontSetting]) -> u64 {
     let mut h = Xxh64Hasher::new(0x4656_4152);
     h.update(&weight.to_le_bytes());
@@ -194,6 +179,9 @@ fn variations_variant_key(weight: u16, axes: &[NvFontSetting]) -> u64 {
     h.digest() | (1u64 << 63)
 }
 
+/// `base_tf` as the shaper measured it: with `axes`, with `weight`, and with the optical size that the font has by
+/// default. CoreText would choose an optical size that suits the font size, and its glyphs are wider or narrower than
+/// the places they were given.
 fn derive_variation_variant(
     base_tf: &Typeface,
     weight: u16,
@@ -201,7 +189,7 @@ fn derive_variation_variant(
     axes: &[NvFontSetting],
 ) -> Typeface {
     let params = base_tf.variation_design_parameters();
-    let mut coords = [Coordinate { axis: Coordinate::wght, value: 0.0 }; MAX_FONT_SETTINGS + 1];
+    let mut coords = [Coordinate { axis: Coordinate::wght, value: 0.0 }; MAX_FONT_SETTINGS + 2];
     let mut len = 0usize;
     let mut has_wght = false;
     for ax in axes.iter().take(MAX_FONT_SETTINGS) {
@@ -229,6 +217,13 @@ fn derive_variation_variant(
             axis: Coordinate::wght,
             value: (weight as f32).clamp(min_w, max_w),
         };
+        len += 1;
+    }
+    let opsz = FourByteTag::from(FontTag::OPSZ.to_be_u32());
+    if let Some(axis) = params.as_deref().and_then(|ps| ps.iter().find(|p| p.tag == opsz))
+        && coords[..len].iter().all(|c| c.axis != opsz)
+    {
+        coords[len] = Coordinate { axis: opsz, value: axis.def };
         len += 1;
     }
     if len == 0 {
@@ -312,7 +307,7 @@ pub(crate) fn resolve_typeface_with_variations(
                 return entry.variants.last().map(|(_, tf)| (tf.clone(), embedded_bitmaps));
             }
             *ctx.misses = ctx.misses.saturating_add(1);
-            let varied = derive_wght_variant(base_tf, clamped);
+            let varied = derive_variation_variant(base_tf, weight, entry.wght_range, axes);
             if entry.variants.len() >= MAX_VARIANTS_PER_FACE { entry.variants.remove(0); }
             entry.variants.push((key, varied.clone()));
             return Some((varied, embedded_bitmaps));
@@ -355,12 +350,14 @@ pub(crate) fn resolve_typeface_with_variations(
             .filter(|p| p.min.is_finite() && p.max.is_finite() && p.min < p.max)
             .map(|p| (p.min, p.max))
     });
+    // Without weights to choose from, there is one variant, and that is the base.
+    let base_tf = if wght_range.is_none() { derive_variation_variant(&base_tf, weight, None, &[]) } else { base_tf };
     let (result_tf, variants) = if !axes.is_empty() {
         let varied = derive_variation_variant(&base_tf, weight, wght_range, axes);
         (varied.clone(), vec![(variations_variant_key(weight, axes), varied)])
     } else if let Some((min_w, max_w)) = wght_range {
         let clamped = (weight as f32).clamp(min_w, max_w);
-        let varied = derive_wght_variant(&base_tf, clamped);
+        let varied = derive_variation_variant(&base_tf, weight, wght_range, axes);
         (varied.clone(), vec![(u64::from(clamped.to_bits()), varied)])
     } else {
         (base_tf.clone(), Vec::new())
@@ -522,5 +519,45 @@ mod variable_font_tests {
             variations_variant_key(400, &narrow),
             variations_variant_key(400, &wide)
         );
+    }
+
+    /// San Francisco has other glyphs for small and for large sizes, and 28 is what it has by default.
+    #[test]
+    fn a_glyph_is_as_wide_as_the_place_it_was_given() {
+        let Ok(bytes) = std::fs::read("/System/Library/Fonts/SFNS.ttf") else {
+            return;
+        };
+        let mut db = cosmic_text::fontdb::Database::new();
+        db.load_font_data(bytes);
+        let engine = CosmicTextEngine::with_locale_and_db("en-US", db);
+        let font_mgr = FontMgr::new();
+        let mut base_typefaces = SlabLru::with_initial_capacity_and_hasher(4, 1 << 26, 4, FastBuildHasher);
+        let (mut hits, mut misses) = (0, 0);
+        let mut ctx = TypefaceResolveCtx {
+            font_mgr: &font_mgr, text_engine: &engine, base_typefaces: &mut base_typefaces, hits: &mut hits, misses: &mut misses,
+        };
+        let mut widths = |text: &str, size: f32, weight: u16, axes: &[NvFontSetting]| {
+            let mut shaped = ShapedRuns::default();
+            let params = TextLayoutParams::new(size, weight, TextAlign::Left, None, 0.0);
+            assert!(engine.shape_runs_with_family(text, params, "", &mut shaped));
+            let glyph = shaped.glyphs[0];
+            let (typeface, _) = resolve_typeface_with_variations(&mut ctx, glyph.font_id, weight, axes).unwrap();
+            let mut drawn = [0.0];
+            configure_skia_font(typeface, size, false).get_widths(&[glyph.glyph_id.raw()], &mut drawn);
+            (shaped.glyphs[1].x - glyph.x, drawn[0])
+        };
+        for size in [11.0, 12.0, 13.0, 20.0, 48.0] {
+            for weight in [400, 500, 700] {
+                for text in ["\u{2026}\u{2026}", "nn", "oo"] {
+                    let (given, drawn) = widths(text, size, weight, &[]);
+                    assert!((given - drawn).abs() < size * 0.01, "{text} at {size} in {weight}: {drawn} in {given}");
+                }
+            }
+        }
+
+        // Whoever asks for the glyphs of a small size gets them.
+        let small = [NvFontSetting { tag: FontTag::OPSZ.to_be_u32(), value: 17.0 }];
+        let (given, drawn) = widths("\u{2026}\u{2026}", 12.0, 400, &small);
+        assert!(drawn > given + 1.0, "{drawn} in {given}");
     }
 }
