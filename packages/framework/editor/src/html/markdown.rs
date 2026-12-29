@@ -1,4 +1,9 @@
-//! From a fragment to Markdown.
+//! Markdown import and export for the registered clipboard schema.
+
+mod blocks;
+mod inline;
+
+pub(super) use blocks::read;
 
 use std::fmt::Write as _;
 
@@ -19,36 +24,42 @@ fn signs(mark: HtmlMark) -> Option<&'static str> {
 
 /// Writes text so that no letter of it is a sign of Markdown. `before` is what the line has already.
 fn escape(text: &str, out: &mut String) {
+    let mut at_start = out.is_empty() || out.ends_with('\n');
+    let mut digits = at_start;
     let mut letters = text.chars().peekable();
     while let Some(c) = letters.next() {
-        let line = &out[out.rfind('\n').map_or(0, |at| at + 1)..];
         let next = letters.peek().copied();
-        let at_start = line.trim_start().is_empty();
         let is_sign = match c {
             '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '~' | '|' => true,
             '&' => next.is_some_and(|n| n.is_ascii_alphanumeric() || n == '#'),
             '>' | '+' | '-' | '=' => at_start,
             // Also at the end of a heading, where it would be a sign.
-            '#' => line.is_empty() || line.ends_with(' '),
+            '#' => at_start || out.ends_with([' ', '\t']),
             // In front of a link it would make a picture of it.
             '!' => next.is_none(),
             // "1." and "1)" at the start of a line begin a list.
-            '.' | ')' => {
-                let digits = line.trim_start();
-                !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-            }
+            '.' | ')' => digits && !at_start,
             _ => false,
         };
         match c {
+            '\n' if next.is_none() => out.push_str("<br>"),
             '\n' => out.push_str("\\\n"),
             // Spaces at the start of a line would be lost, or make it code.
-            ' ' | '\t' if at_start => out.push_str("&nbsp;"),
+            ' ' if at_start => out.push_str("&#32;"),
+            '\t' if at_start => out.push_str("&#9;"),
             _ => {
                 if is_sign {
                     out.push('\\');
                 }
                 out.push(c);
             }
+        }
+        if c == '\n' {
+            at_start = true;
+            digits = true;
+        } else {
+            at_start = false;
+            digits &= c.is_ascii_digit();
         }
     }
 }
@@ -128,15 +139,33 @@ fn is_simple_code(step: Option<&Step>) -> bool {
     matches!(step, Some(Step::Text(text)) if !text.contains(['`', '\n']) && !text.starts_with(is_edge) && !text.ends_with(is_edge))
 }
 
-fn write_text(rules: &HtmlRules, text: &RichText, out: &mut String) {
-    let text = trimmed(rules, text);
-    let steps = nest(rules, &text);
+/// Normalize a destination the same way when importing or exporting.
+fn address(to: &str) -> String {
+    let mut out = String::with_capacity(to.len());
+    for c in to.chars() {
+        match c {
+            '<' => out.push_str("%3C"),
+            '>' => out.push_str("%3E"),
+            '\\' => out.push_str("%5C"),
+            c if c.is_whitespace() || c.is_control() => out.push_str("%20"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn write_text(rules: &HtmlRules, text: &RichText, out: &mut String, clipboard: bool) {
+    let trimmed = clipboard.then(|| trimmed(rules, text));
+    let steps = nest(rules, trimmed.as_ref().unwrap_or(text));
     let with_signs = with_signs(&steps);
-    let mut address = "";
+    let mut link = "";
     let mut is_raw = false;
     for (ix, (step, with_signs)) in steps.iter().zip(with_signs).enumerate() {
         match *step {
-            Step::Open(HtmlMark::Code, _) if is_simple_code(steps.get(ix + 1)) => {
+            Step::Open(HtmlMark::Code, _)
+                if is_simple_code(steps.get(ix + 1))
+                    && matches!(steps.get(ix + 2), Some(Step::Close(HtmlMark::Code))) =>
+            {
                 is_raw = true;
                 out.push('`');
             }
@@ -146,20 +175,12 @@ fn write_text(rules: &HtmlRules, text: &RichText, out: &mut String) {
             }
             Step::Text(part) if is_raw => out.push_str(part),
             Step::Open(HtmlMark::Link, to) => {
-                address = to;
+                link = to;
                 out.push('[');
             }
             Step::Close(HtmlMark::Link) => {
                 out.push_str("](<");
-                for c in address.chars() {
-                    match c {
-                        '<' => out.push_str("%3C"),
-                        '>' => out.push_str("%3E"),
-                        '\\' => out.push_str("%5C"),
-                        c if c.is_whitespace() || c.is_control() => out.push_str("%20"),
-                        c => out.push(c),
-                    }
-                }
+                out.push_str(&address(link).replace('&', "&amp;"));
                 out.push_str(">)");
             }
             Step::Open(mark, _) | Step::Close(mark) if with_signs => {
@@ -177,17 +198,19 @@ fn write_text(rules: &HtmlRules, text: &RichText, out: &mut String) {
 }
 
 /// A block of code, with a fence that is in no line of it.
-fn write_code(text: &str, out: &mut String) {
+fn write_code(text: &str, info: &str, out: &mut String) {
+    let info = info.lines().next().unwrap_or_default().trim();
+    let delimiter = if info.contains('`') { '~' } else { '`' };
     let longest = text
-        .split(|c| c != '`')
+        .split(|c| c != delimiter)
         .map(str::len)
         .max()
         .unwrap_or_default();
-    let fence = "`".repeat(longest.max(2) + 1);
-    let _ = write!(out, "{fence}\n{text}\n{fence}");
+    let fence = delimiter.to_string().repeat(longest.max(2) + 1);
+    let _ = write!(out, "{fence}{info}\n{text}\n{fence}");
 }
 
-pub(super) fn write(rules: &HtmlRules, fragment: &Fragment) -> String {
+pub(super) fn write(rules: &HtmlRules, fragment: &Fragment, clipboard: bool) -> String {
     let mut out = String::new();
     let mut count = Count::default();
     // Where the text of the items around begins, for each level.
@@ -202,7 +225,7 @@ pub(super) fn write(rules: &HtmlRules, fragment: &Fragment) -> String {
         if let HtmlBlock::ListItem { numbered } = of {
             let (level, marker) = rules.item(block);
             let own = marker.as_deref().filter(|_| numbered);
-            write_text(rules, &block.text, &mut text);
+            write_text(rules, &block.text, &mut text, clipboard);
             if let Some(own) = own.filter(|own| number(own).is_none()) {
                 // Markdown does not count like this.
                 count.next(level, Some(own));
@@ -212,6 +235,13 @@ pub(super) fn write(rules: &HtmlRules, fragment: &Fragment) -> String {
                 push(&mut out, last.is_some(), &format!("{line} {text}"));
                 last = Some(HtmlBlock::Paragraph);
                 continue;
+            }
+            if let Some(checked) = rules
+                .checked
+                .and_then(|k| block.attributes.get(&k))
+                .and_then(|v| v.parse::<bool>().ok())
+            {
+                text.insert_str(0, if checked { "[x] " } else { "[ ] " });
             }
             if text.is_empty() {
                 // Behind a line of text, a marker alone would be read as part of it.
@@ -248,13 +278,19 @@ pub(super) fn write(rules: &HtmlRules, fragment: &Fragment) -> String {
         indents.clear();
         match of {
             HtmlBlock::Divider => text.push_str("---"),
-            HtmlBlock::Code => write_code(block.text.as_str(), &mut text),
-            _ => write_text(rules, &block.text, &mut text),
+            HtmlBlock::Code => {
+                let info = rules
+                    .language
+                    .and_then(|k| block.attributes.get(&k))
+                    .map_or("", String::as_str);
+                write_code(block.text.as_str(), info, &mut text);
+            }
+            _ => write_text(rules, &block.text, &mut text, clipboard),
         }
         let front = match of {
             HtmlBlock::Heading(level) => {
                 // A heading is one line.
-                text = text.replace("\\\n", " ");
+                text = text.replace("\\\n", if clipboard { " " } else { "<br>" });
                 format!("{} ", "#".repeat(level.clamp(1, 6).into()))
             }
             HtmlBlock::Quote => {
@@ -265,8 +301,11 @@ pub(super) fn write(rules: &HtmlRules, fragment: &Fragment) -> String {
         };
         // Markdown has no empty blocks. A list behind one is a new list all the same.
         if text.is_empty() && of == HtmlBlock::Paragraph {
-            is_gap = true;
-            continue;
+            if clipboard {
+                is_gap = true;
+                continue;
+            }
+            text.push_str("<p></p>");
         }
         push(&mut out, last.is_some(), &format!("{front}{text}"));
         last = Some(of);

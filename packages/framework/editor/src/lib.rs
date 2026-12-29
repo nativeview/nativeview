@@ -60,6 +60,7 @@ mod compact;
 mod editor;
 mod error;
 mod fragment;
+mod history;
 mod html;
 mod log;
 mod parts;
@@ -76,6 +77,9 @@ pub use compact::EditorCompactionStats;
 pub use editor::{Editor, Position};
 pub use error::EditorError;
 pub use fragment::{Fragment, FragmentBlock};
+pub use history::{
+    BlockDiff, HistoryDiff, HistorySnapshot, Revision, Scrubber, SpanDiff, VersionHistory,
+};
 pub use html::{HtmlBlock, HtmlMark, HtmlRules, Pasted};
 pub use log::{BesideOrder, Behind, Change, Edge, Entry, Id, Ids, Place, SegmentId, Stretch};
 pub use policy::{is_in_open_passage, names_its_origin};

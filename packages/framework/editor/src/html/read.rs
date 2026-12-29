@@ -142,52 +142,28 @@ impl Reader<'_> {
     /// What the block at hand is, and the marker it needs. One that the application cannot show goes
     /// into the text.
     fn place(&mut self) -> BlockPlace {
-        let Kind { mut block, level } = self.kind;
+        let Kind { block, level } = self.kind;
         let marker = std::mem::take(&mut self.marker);
-        let plain = |block| BlockPlace {
-            block,
-            level: 0,
-            marker: None,
-        };
-        let HtmlBlock::ListItem { numbered } = &mut block else {
+        let HtmlBlock::ListItem { numbered } = block else {
             self.count.end();
-            return plain(block);
+            return BlockPlace::plain(block);
         };
         if !std::mem::take(&mut self.is_new_item) {
             self.count.end();
-            return plain(HtmlBlock::Paragraph);
+            return BlockPlace::plain(HtmlBlock::Paragraph);
         }
-        if !marker.is_empty() {
-            *numbered = is_number(&marker);
+        let numbered = if marker.is_empty() {
+            numbered
+        } else {
+            is_number(&marker)
+        };
+        let (place, prefix) = self
+            .rules
+            .list_place(&mut self.count, level, numbered, Some(marker));
+        if let Some(prefix) = prefix {
+            self.prefix(&prefix);
         }
-        let is_numbered = *numbered;
-        let known = self.rules.names(block);
-        if !is_numbered {
-            if known {
-                self.count.bullet(level);
-                return BlockPlace {
-                    block,
-                    level,
-                    marker: None,
-                };
-            }
-            self.count.end();
-            self.prefix("• ");
-            return plain(HtmlBlock::Paragraph);
-        }
-        let expected = format!("{}.", self.count.expected(level));
-        let own = Some(marker).filter(|own| !own.is_empty() && *own != expected);
-        if known && (own.is_none() || self.rules.marker.is_some()) {
-            self.count.next(level, own.as_deref());
-            return BlockPlace {
-                block,
-                level,
-                marker: own,
-            };
-        }
-        self.prefix(&format!("{} ", own.unwrap_or(expected)));
-        self.count.end();
-        plain(HtmlBlock::Paragraph)
+        place
     }
 
     fn begin(&mut self, kind: Kind) {

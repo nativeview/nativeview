@@ -14,3 +14,4 @@ mod rewrites;
 mod statements;
 mod suggestions;
 mod together;
+mod history;

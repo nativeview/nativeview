@@ -1,6 +1,6 @@
 //! The formatting of a text as elements inside of each other.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use nativeview_crdt::CrdtValue;
@@ -9,7 +9,7 @@ use super::{HtmlMark, HtmlRules, is_safe};
 use crate::rich::RichText;
 
 /// The order in which formatting is nested, from the outside.
-const ORDER: [HtmlMark; 8] = [
+pub(super) const ORDER: [HtmlMark; 8] = [
     HtmlMark::Link,
     HtmlMark::Bold,
     HtmlMark::Italic,
@@ -61,23 +61,36 @@ pub(super) fn nest<'t>(rules: &HtmlRules, text: &'t RichText) -> Vec<Step<'t>> {
             }
         })
         .collect();
-    let mut cuts: BTreeSet<usize> = [0, all.len()].into();
-    cuts.extend(
-        known
-            .iter()
-            .flat_map(|(_, range, _)| [range.start, range.end]),
-    );
-    let cuts: Vec<usize> = cuts.into_iter().collect();
+    // A clipboard can hold thousands of short runs. At a boundary, update only
+    // the runs starting or ending there. The first covering mark of a kind wins.
+    let mut cuts = BTreeMap::<usize, Vec<usize>>::new();
+    cuts.entry(0).or_default();
+    cuts.entry(all.len()).or_default();
+    for (i, (_, range, _)) in known.iter().enumerate() {
+        cuts.entry(range.start).or_default().push(i);
+        cuts.entry(range.end).or_default().push(i);
+    }
+    let mut active: [BTreeMap<usize, &str>; ORDER.len()] = std::array::from_fn(|_| BTreeMap::new());
     let mut open: Vec<(usize, &str)> = Vec::new();
     let mut out = Vec::new();
-    for pair in cuts.windows(2) {
-        let (start, end) = (pair[0], pair[1]);
-        let covers = known
+    let mut cuts = cuts.into_iter().peekable();
+    while let Some((start, events)) = cuts.next() {
+        let Some(&(end, _)) = cuts.peek() else {
+            break;
+        };
+        for i in events {
+            let (place, range, value) = known[i];
+            if start == range.start {
+                active[place].insert(i, value);
+            } else {
+                active[place].remove(&i);
+            }
+        }
+        let wanted: Vec<_> = active
             .iter()
-            .filter(|(_, range, _)| range.start <= start && end <= range.end);
-        let mut wanted: Vec<_> = covers.map(|&(place, _, value)| (place, value)).collect();
-        wanted.sort_by_key(|(place, _)| *place);
-        wanted.dedup_by_key(|(place, _)| *place);
+            .enumerate()
+            .filter_map(|(place, runs)| runs.first_key_value().map(|(_, value)| (place, *value)))
+            .collect();
         let same = open.iter().zip(&wanted).take_while(|(a, b)| a == b).count();
         let ended = open.drain(same..).rev();
         out.extend(ended.map(|(place, _)| Step::Close(ORDER[place])));

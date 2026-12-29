@@ -85,6 +85,8 @@ pub struct HtmlRules {
     marks: Vec<(HtmlMark, MarkKind)>,
     level: Option<u16>,
     marker: Option<u16>,
+    checked: Option<u16>,
+    language: Option<u16>,
 }
 
 /// What [`HtmlRules::read`] found.
@@ -108,6 +110,8 @@ impl HtmlRules {
             marks: Vec::new(),
             level: None,
             marker: None,
+            checked: None,
+            language: None,
         }
     }
 
@@ -144,6 +148,38 @@ impl HtmlRules {
         self
     }
 
+    /// Attribute for a task list item's "true" or "false" check state.
+    /// Without it the checkbox remains literal text.
+    #[must_use]
+    pub fn with_checked(mut self, attribute: u16) -> Self {
+        self.checked = Some(attribute);
+        self
+    }
+
+    /// Attribute for the info string of a fenced code block, including its language tag.
+    #[must_use]
+    pub fn with_language(mut self, attribute: u16) -> Self {
+        self.language = Some(attribute);
+        self
+    }
+
+    /// Imports Markdown as registered blocks and marks. Tables become tab-separated rows.
+    /// Unrecognized HTML stays inert text. Unsafe link targets are discarded.
+    pub fn from_markdown(&self, source: &str) -> Fragment {
+        markdown::read(self, source)
+    }
+
+    /// Imports UTF-16 from a native clipboard, replacing unmatched surrogates with U+FFFD.
+    pub fn from_markdown_utf16(&self, source: &[u16]) -> Fragment {
+        self.from_markdown(&String::from_utf16_lossy(source))
+    }
+
+    /// Exports a fragment as Markdown, retaining empty paragraphs, heading breaks and
+    /// formatted whitespace with inline HTML when Markdown alone cannot express them.
+    pub fn to_markdown(&self, fragment: &Fragment) -> String {
+        markdown::write(self, fragment, false)
+    }
+
     /// Reads what a clipboard has as `text/html`. It never fails, and runs nothing.
     pub fn read(&self, html: &str) -> Pasted {
         read::read(self, html)
@@ -152,7 +188,7 @@ impl HtmlRules {
     /// Writes a fragment as Markdown (CommonMark with `~~`). Formatting that Markdown has no signs for
     /// becomes HTML in it.
     pub fn write_markdown(&self, fragment: &Fragment) -> String {
-        markdown::write(self, fragment)
+        markdown::write(self, fragment, true)
     }
 
     /// Writes a fragment as text without formatting: a line for each block, with the numbers and
@@ -200,6 +236,41 @@ impl HtmlRules {
         (level.unwrap_or(0).min(MAX_LEVEL), marker.cloned())
     }
 
+    /// Keep a list's own number, even when the schema needs it as literal text.
+    fn list_place(
+        &self,
+        count: &mut Count,
+        level: usize,
+        numbered: bool,
+        marker: Option<String>,
+    ) -> (BlockPlace, Option<String>) {
+        let block = HtmlBlock::ListItem { numbered };
+        let expected = format!("{}.", count.expected(level));
+        let own = marker.filter(|m| numbered && !m.is_empty() && *m != expected);
+        if self.names(block) && (own.is_none() || self.marker.is_some()) {
+            if numbered {
+                count.next(level, own.as_deref());
+            } else {
+                count.bullet(level);
+            }
+            return (
+                BlockPlace {
+                    block,
+                    level,
+                    marker: own,
+                },
+                None,
+            );
+        }
+        let prefix = if numbered {
+            format!("{} ", own.unwrap_or(expected))
+        } else {
+            "• ".to_owned()
+        };
+        count.end();
+        (BlockPlace::plain(HtmlBlock::Paragraph), Some(prefix))
+    }
+
     fn fragment_block(&self, place: BlockPlace, text: RichText) -> FragmentBlock {
         let mut attributes = BTreeMap::new();
         if let HtmlBlock::ListItem { .. } = place.block {
@@ -225,6 +296,16 @@ struct BlockPlace {
     block: HtmlBlock,
     level: usize,
     marker: Option<String>,
+}
+
+impl BlockPlace {
+    fn plain(block: HtmlBlock) -> Self {
+        Self {
+            block,
+            level: 0,
+            marker: None,
+        }
+    }
 }
 
 /// The number of the last item, for every level of the lists around.
