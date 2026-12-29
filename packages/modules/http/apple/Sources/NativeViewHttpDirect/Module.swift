@@ -2,12 +2,6 @@ import Foundation
 import NativeViewHost
 import NativeViewHostAbi
 
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
-
 /// Dynamic loader and runtime-configuration handle for the standalone `libnativeview_http`
 /// module library (`NvHttp.xcframework` on iOS/macOS, `libnativeview_http.{dylib,so}` on desktop).
 ///
@@ -15,32 +9,28 @@ import Glibc
 /// `libnv_runtime` router via its load-time constructor (`__DATA,__mod_init_func` / `.init_array`).
 public final class HttpModule: @unchecked Sendable {
     private typealias SetAllowLoopbackFn = @convention(c) (UInt8) -> Int32
-    private typealias UnregisterFn = @convention(c) () -> Void
 
-    private let handle: UnsafeMutableRawPointer?
+    private let handle: NvDirectModuleHandle
 
-    private init(handle: UnsafeMutableRawPointer?) {
+    private init(handle: NvDirectModuleHandle) {
         self.handle = handle
     }
 
     /// Loads `libnativeview_http` from `path` (which dynamically links `@rpath/libnv_runtime.dylib`
     /// and auto-registers on load).
     public static func load(path: String) throws -> HttpModule {
-        guard let h = dlopen(path, RTLD_NOW | RTLD_LOCAL) else {
-            throw failure(.ioError)
-        }
-        return HttpModule(handle: h)
+        HttpModule(handle: try NvDirectModuleHandle.load(path: path))
     }
 
     /// References a `libnativeview_http` / `NvHttp.framework` already linked into the process
     /// (for apps embedding `NvHttp.xcframework` + `NvRuntime.xcframework`).
     public static func linked() -> HttpModule {
-        HttpModule(handle: dlopen(nil, RTLD_NOW | RTLD_LOCAL))
+        HttpModule(handle: .linked())
     }
 
     /// Toggles loopback `http://` support for local dev/test servers and re-registers the engine.
     public func setAllowLoopback(_ allow: Bool) throws {
-        guard let sym = dlsym(handle, "nv_mod_http_set_allow_loopback") else {
+        guard let sym = handle.symbol("nv_mod_http_set_allow_loopback") else {
             throw failure(.unsupported)
         }
         let fn = unsafeBitCast(sym, to: SetAllowLoopbackFn.self)
@@ -52,9 +42,7 @@ public final class HttpModule: @unchecked Sendable {
 
     /// Unregisters the HTTP service from `libnv_runtime` and drains active leases.
     public func unregister() {
-        guard let sym = dlsym(handle, "nv_mod_http_unregister_runtime") else { return }
-        let fn = unsafeBitCast(sym, to: UnregisterFn.self)
-        fn()
+        handle.unregister(symbol: "nv_mod_http_unregister_runtime")
     }
 }
 

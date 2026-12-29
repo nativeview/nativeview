@@ -259,6 +259,12 @@ public struct Rgba: Hashable, Sendable {
         self.packed = Self.pack(r, g, b, a)
     }
 
+    /// Unpacks a big-endian `0xRRGGBBAA` word into engine little-endian `RGBA8888`.
+    @inline(__always)
+    public init(bigEndianRgba: UInt32) {
+        self.packed = bigEndianRgba.byteSwapped
+    }
+
     public static func pack(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8 = 255) -> UInt32 {
         UInt32(r) | (UInt32(g) << 8) | (UInt32(b) << 16) | (UInt32(a) << 24)
     }
@@ -411,11 +417,17 @@ public struct TableReader {
         return bits(r, f) != nil
     }
 
-    /// Decoded field payload bits of row `r` (respecting `f.opt`); `nil` when absent or out of range.
-    public func bits(_ r: Int, _ f: FieldSpec) -> UInt32? {
+    @inline(__always)
+    private func fieldWords(_ r: Int, _ f: FieldSpec) -> (word: UInt32, valWord: UInt32)? {
         guard f.fits(words: words), let w = word(r, Int(f.word)) else { return nil }
         let vw = f.opt == .wideBit ? (word(r, Int(f.valWord)) ?? 0) : 0
-        return f.decodeBits(word: w, valWord: vw)
+        return (w, vw)
+    }
+
+    /// Decoded field payload bits of row `r` (respecting `f.opt`); `nil` when absent or out of range.
+    @inline(__always)
+    public func bits(_ r: Int, _ f: FieldSpec) -> UInt32? {
+        fieldWords(r, f).flatMap { f.decodeBits(word: $0.word, valWord: $0.valWord) }
     }
 
     public func u32(_ r: Int, _ f: FieldSpec) -> UInt32? { bits(r, f) }
@@ -423,18 +435,16 @@ public struct TableReader {
     public func resource(_ r: Int, _ f: FieldSpec) -> UInt32? { bits(r, f) }
     public func node(_ r: Int, _ f: FieldSpec) -> UInt32? { bits(r, f) }
 
+    @inline(__always)
     public func i32(_ r: Int, _ f: FieldSpec) -> Int32? {
-        guard f.fits(words: words), let w = word(r, Int(f.word)) else { return nil }
-        let vw = f.opt == .wideBit ? (word(r, Int(f.valWord)) ?? 0) : 0
-        return f.decodeSigned(word: w, valWord: vw)
+        fieldWords(r, f).flatMap { f.decodeSigned(word: $0.word, valWord: $0.valWord) }
     }
 
     public func f32(_ r: Int, _ f: FieldSpec) -> Float? { bits(r, f).map(Float.init(bitPattern:)) }
 
+    @inline(__always)
     public func bool(_ r: Int, _ f: FieldSpec) -> Bool? {
-        guard f.fits(words: words), let w = word(r, Int(f.word)) else { return nil }
-        let vw = f.opt == .wideBit ? (word(r, Int(f.valWord)) ?? 0) : 0
-        return f.decodeBool(word: w, valWord: vw)
+        fieldWords(r, f).flatMap { f.decodeBool(word: $0.word, valWord: $0.valWord) }
     }
 
     public func color(_ r: Int, _ f: FieldSpec) -> Rgba? { bits(r, f).map(Rgba.init(packed:)) }

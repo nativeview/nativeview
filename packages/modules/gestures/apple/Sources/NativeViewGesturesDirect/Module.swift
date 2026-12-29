@@ -2,49 +2,28 @@ import Foundation
 import NativeViewHost
 import NativeViewHostAbi
 
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
-
 /// Dynamic loader for the standalone `libnativeview_gestures` module library.
 public final class GesturesModule: @unchecked Sendable {
-    private typealias ReregisterFn = @convention(c) () -> Int32
-    private typealias UnregisterFn = @convention(c) () -> Void
+    private let handle: NvDirectModuleHandle
 
-    private let handle: UnsafeMutableRawPointer?
-
-    private init(handle: UnsafeMutableRawPointer?) {
+    private init(handle: NvDirectModuleHandle) {
         self.handle = handle
     }
 
     public static func load(path: String) throws -> GesturesModule {
-        guard let h = dlopen(path, RTLD_NOW | RTLD_LOCAL) else {
-            throw DirectError.status(ModStatus.ioError.rawValue)
-        }
-        return GesturesModule(handle: h)
+        GesturesModule(handle: try NvDirectModuleHandle.load(path: path))
     }
 
     public static func linked() -> GesturesModule {
-        GesturesModule(handle: dlopen(nil, RTLD_NOW | RTLD_LOCAL))
+        GesturesModule(handle: NvDirectModuleHandle.linked())
     }
 
     public func reregister() throws {
-        guard let sym = dlsym(handle, "nv_mod_gestures_reregister_runtime") else {
-            throw DirectError.status(ModStatus.unsupported.rawValue)
-        }
-        let fn = unsafeBitCast(sym, to: ReregisterFn.self)
-        let rc = fn()
-        if rc != ModStatus.ok.rawValue {
-            throw DirectError.status(rc)
-        }
+        try handle.reregister(symbol: "nv_mod_gestures_reregister_runtime")
     }
 
     public func unregister() {
-        guard let sym = dlsym(handle, "nv_mod_gestures_unregister_runtime") else { return }
-        let fn = unsafeBitCast(sym, to: UnregisterFn.self)
-        fn()
+        handle.unregister(symbol: "nv_mod_gestures_unregister_runtime")
     }
 }
 

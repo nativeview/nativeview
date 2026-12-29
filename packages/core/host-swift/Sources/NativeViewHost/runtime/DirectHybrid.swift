@@ -29,6 +29,25 @@ public enum ModStatus: Int32, Hashable, Sendable {
         }
         return value
     }
+
+    /// Human-readable status label for diagnostics and UI feedback.
+    public var displayTitle: String {
+        switch self {
+        case .ok: return "OK"
+        case .okNone: return "None"
+        case .errMessage: return "Error"
+        case .unsupported: return "Unsupported"
+        case .permissionDenied: return "Permission Denied"
+        case .invalidArg: return "Invalid Argument"
+        case .notFound: return "Not Found"
+        case .cancelled: return "Cancelled"
+        case .ioError: return "I/O Error"
+        case .internalError: return "Internal Error"
+        case .schemaMismatch: return "Schema Mismatch"
+        case .nullHandle: return "Null Handle"
+        case .codec: return "Codec Error"
+        }
+    }
 }
 
 /// Errors surfaced by generated Swift Direct-First clients and host bridges.
@@ -38,6 +57,16 @@ public enum DirectError: Error, Equatable, Sendable, LocalizedError, CustomStrin
     case remote(String)
     case codec(String)
     case invalidEnum(String, Int64)
+
+    /// Formats `DirectError.status` codes into readable status strings and falls back to
+    /// `error.localizedDescription` for all other errors.
+    public static func formatStatusMessage(_ error: Error) -> String {
+        guard case let DirectError.status(code) = error else {
+            return error.localizedDescription
+        }
+        let title = ModStatus(rawValue: code)?.displayTitle ?? "Direct Error"
+        return "\(title) (status \(code))"
+    }
 
     public var statusCode: Int32 {
         switch self {
