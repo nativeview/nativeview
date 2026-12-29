@@ -1,5 +1,6 @@
 """Exercise the actual reusable workflow with a disposable caller and no network."""
 
+import itertools
 import os
 from pathlib import Path
 import shutil
@@ -47,6 +48,8 @@ class Release(unittest.TestCase):
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         if not ok:
             self.assertEqual(self.output.read_text(), "")
+            self.assertTrue(result.stderr.startswith("::error::"), result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
         return dict(line.split("=", 1) for line in self.output.read_text().splitlines())
 
     def test_workspace_uses_resolved_lock_revision(self):
@@ -120,6 +123,22 @@ class Release(unittest.TestCase):
                 (self.repo / "Cargo.lock").write_text(contents)
                 self.resolve(ok=False)
 
+    def test_malformed_lockfile_packages_report_workflow_errors(self):
+        for contents in ("package = 1", "[package]\nname = 'nativeview'", "package = [42]",
+                         "[[package]]", "[[package]]\nname = 1",
+                         "[[package]]\nname = 'nativeview'\nsource = []",
+                         "[[package]]\nname = 'other'\nsource = 7"):
+            with self.subTest(contents=contents):
+                (self.repo / "Cargo.lock").write_text(contents)
+                self.resolve(ok=False)
+
+    def test_symlink_loops_fail_at_target_and_ancestor(self):
+        (self.repo / "loop").symlink_to("loop")
+        for path in ["loop", "loop/child"]:
+            for key in ["INPUT_WORKSPACE_DIR", "INPUT_APP_DIR", "INPUT_SDK_ROOT"]:
+                with self.subTest(path=path, key=key):
+                    self.resolve(ok=False, INPUT_SDK_REF=SHA, **{key: path})
+
     def test_reject_unsafe_paths_and_refs(self):
         (self.repo / "escape").symlink_to(self.root, target_is_directory=True)
         bad = ["../", "a/../b", "/tmp", "a\\b", "foo:bar", "a\nsdk-root=x", "$(id)", "a;id", "-x", "a*"]
@@ -147,15 +166,45 @@ class Release(unittest.TestCase):
         resolved = self.resolve(INPUT_WORKSPACE_DIR=work.name, INPUT_APP_DIR=app)
         self.assertEqual(build["working-directory"], "${{ steps.resolve.outputs.workspace }}")
         self.assertEqual(build["env"]["SDK_ABS"], "${{ steps.setup.outputs.sdk-root }}")
-        env = dict(self.env, INPUT_APP_DIR=app, INPUT_PACKAGE="test", INPUT_TEAM_ID="TEAM",
-                   SDK_ABS=str(sdk), DEFAULT_BUILD_NUM="8", INPUT_BUILD_NUMBER="", INPUT_UPLOAD="false",
-                   INPUT_SUBMIT="false", INPUT_EXTRA_ARGS="--features app", CREDS_AVAILABLE="false")
         command = 'nv() { printf "%s\\n" "$PWD" "$@" > "$GITHUB_OUTPUT"; }\n' + build["run"]
-        subprocess.run(["bash", "-c", command], cwd=self.repo / resolved["workspace"], env=env, check=True)
-        self.assertEqual(self.output.read_text().splitlines(),
-                         [str(work), "build", app, "-p", "test", "--target", "ios", "--release",
-                          "--team", "TEAM", "--build-number", "8", "--sdk-root", str(sdk),
-                          "--xcode-only", "--features", "app"])
+        base = [str(work), "build", app, "-p", "test", "--target", "ios", "--release",
+                "--team", "TEAM", "--build-number", "8", "--sdk-root", str(sdk)]
+        for creds, upload, submit in itertools.product(("false", "true"), repeat=3):
+            with self.subTest(creds=creds, upload=upload, submit=submit):
+                env = dict(self.env, INPUT_APP_DIR=app, INPUT_PACKAGE="test", INPUT_TEAM_ID="TEAM",
+                           SDK_ABS=str(sdk), DEFAULT_BUILD_NUM="8", INPUT_BUILD_NUMBER="",
+                           INPUT_UPLOAD=upload, INPUT_SUBMIT=submit, INPUT_EXTRA_ARGS="--features app",
+                           CREDS_AVAILABLE=creds)
+                self.output.write_text("")
+                subprocess.run(["bash", "-c", command], cwd=self.repo / resolved["workspace"],
+                               env=env, check=True, stdout=subprocess.DEVNULL)
+                if creds == "false":
+                    flags = ["--xcode-only"]
+                elif submit == "true":
+                    flags = ["--archive", "--submit"]
+                elif upload == "true":
+                    flags = ["--archive", "--upload"]
+                else:
+                    flags = ["--archive", "--export", "app-store-connect"]
+                self.assertEqual(self.output.read_text().splitlines(), base + flags + ["--features", "app"])
+
+    def test_toolchain_selection_uses_only_the_first_line_and_fails_closed(self):
+        selection = next(s for s in STEPS if "rustup show active-toolchain" in s.get("run", ""))
+        command = 'rustup() { printf "%s" "$REPLY"; return "$STATUS"; }\n' + selection["run"]
+        for reply, status, expected in [
+            ("stable-aarch64-apple-darwin (default)\n", 0, "stable-aarch64-apple-darwin"),
+            ("nightly\nUNRELATED=1\n", 0, "nightly"),
+            ("", 0, None), ("\nnightly", 0, None), ("partial", 1, None),
+        ]:
+            with self.subTest(reply=reply, status=status):
+                self.output.write_text("")
+                result = subprocess.run(
+                    ["bash", "-c", command], cwd=self.repo,
+                    env=dict(self.env, GITHUB_ENV=str(self.output), REPLY=reply, STATUS=str(status)),
+                    text=True, capture_output=True,
+                )
+                self.assertEqual(result.returncode == 0, expected is not None, result.stdout + result.stderr)
+                self.assertEqual(self.output.read_text(), f"RUSTUP_TOOLCHAIN={expected}\n" if expected else "")
 
     def test_cache_restore_and_save_use_the_workspace(self):
         restore = step("restore-app-cache")["with"]
@@ -165,7 +214,12 @@ class Release(unittest.TestCase):
             if "target/" in path:
                 self.assertTrue(path.startswith("${{ steps.resolve.outputs.workspace }}/target/"))
         self.assertIn("steps.resolve.outputs.workspace", restore["key"])
-        self.assertIn("Cargo.lock", restore["key"])
+        for name in ("key", "restore-keys"):
+            for pattern in ("'rust-toolchain.toml'", "'rust-toolchain'",
+                            "format('{0}/rust-toolchain', steps.resolve.outputs.workspace)",
+                            "format('{0}/rust-toolchain.toml', steps.resolve.outputs.workspace)",
+                            "format('{0}/Cargo.lock', steps.resolve.outputs.workspace)"):
+                self.assertIn(pattern, restore[name])
         self.assertIn("restore-app-cache.outputs.cache-primary-key", save["key"])
 
     def test_pinned_checkout_routes_only_resolved_values_into_setup(self):

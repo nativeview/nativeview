@@ -142,27 +142,38 @@ jobs:
               path = Path(raw)
               if (not re.fullmatch(r"[a-zA-Z0-9_./ -]+", raw)
                       or path.is_absolute() or str(path).startswith("-")
-                      or any(p != p.strip() or p.lower() in ("..", ".git") for p in path.parts)
-                      or (base / path).resolve() != Path.cwd() / base / path):
-                  fail(f"{name} must be a safe checkout-relative path without symlinks or traversal")
+                      or any(p != p.strip() or p.lower() in ("..", ".git") for p in path.parts)):
+                  fail(f"{name} must be a safe checkout-relative path without traversal")
+              # Check each component before descending. resolve() can leave loops unresolved.
+              for part in path.parts:
+                  base = base / part
+                  if base.is_symlink():
+                      fail(f"{name} must not contain symlinks")
               return path
 
           def locked_ref(workspace):
               lock = workspace / "Cargo.lock"
-              if not lock.is_file() or lock.is_symlink():
+              if lock.is_symlink() or not lock.is_file():
                   fail("No NativeView SDK checkout or workspace Cargo.lock found. Set sdk-ref.")
               try:
                   with lock.open("rb") as f:
                       packages = tomllib.load(f).get("package", [])
-              except tomllib.TOMLDecodeError:
+              except (UnicodeDecodeError, tomllib.TOMLDecodeError):
                   fail("Workspace Cargo.lock is not valid TOML")
               # Cargo records the *resolved* commit after '#', even for ?rev= or ?branch=.
               source = re.compile(
                   r"git\+(?:https://|ssh://git@)github\.com/nativeview/nativeview(?:\.git)?/?"
                   r"(?:\?[^#]*)?#([0-9a-f]{40})", re.I)
-              refs = {m[1].lower() for p in packages
-                      if re.fullmatch(r"nativeview(?:-.*)?", p["name"])
-                      and (m := source.fullmatch(p.get("source", "")))}
+              if not isinstance(packages, list):
+                  fail("Workspace Cargo.lock package must be an array of tables")
+              refs = set()
+              for package in packages:
+                  if (not isinstance(package, dict) or not isinstance(package.get("name"), str)
+                          or not isinstance(package.get("source", ""), str)):
+                      fail("Invalid package name or source in workspace Cargo.lock")
+                  if re.fullmatch(r"nativeview(?:-.*)?", package["name"]):
+                      if match := source.fullmatch(package.get("source", "")):
+                          refs.add(match[1].lower())
               if len(refs) != 1:
                   fail("Expected one nativeview/nativeview commit in workspace Cargo.lock. Set sdk-ref.")
               return refs.pop()
@@ -215,8 +226,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          toolchain="$(rustup show active-toolchain)"
-          echo "RUSTUP_TOOLCHAIN=${toolchain%% *}" >> "$GITHUB_ENV"
+          active="$(rustup show active-toolchain)"
+          read -r toolchain _ <<< "$active"
+          [ -n "$toolchain" ] || { echo "::error::rustup reported no active toolchain"; exit 1; }
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
 
       - name: Set up NativeView CLI and iOS toolchain
         id: setup
@@ -238,9 +251,9 @@ jobs:
             ${{ steps.resolve.outputs.workspace }}/target/aarch64-apple-ios
             ${{ steps.resolve.outputs.workspace }}/target/debug
             ${{ steps.resolve.outputs.workspace }}/target/release
-          key: nv-ios-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.workspace }}-${{ hashFiles(format('{0}/Cargo.lock', steps.resolve.outputs.workspace), format('{0}/rust-toolchain.toml', steps.resolve.outputs.workspace)) }}-${{ github.sha }}
+          key: nv-ios-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.workspace }}-${{ hashFiles('rust-toolchain.toml', 'rust-toolchain', format('{0}/Cargo.lock', steps.resolve.outputs.workspace), format('{0}/rust-toolchain.toml', steps.resolve.outputs.workspace), format('{0}/rust-toolchain', steps.resolve.outputs.workspace)) }}-${{ github.sha }}
           restore-keys: |
-            nv-ios-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.workspace }}-${{ hashFiles(format('{0}/Cargo.lock', steps.resolve.outputs.workspace), format('{0}/rust-toolchain.toml', steps.resolve.outputs.workspace)) }}-
+            nv-ios-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.workspace }}-${{ hashFiles('rust-toolchain.toml', 'rust-toolchain', format('{0}/Cargo.lock', steps.resolve.outputs.workspace), format('{0}/rust-toolchain.toml', steps.resolve.outputs.workspace), format('{0}/rust-toolchain', steps.resolve.outputs.workspace)) }}-
             nv-ios-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.workspace }}-
 
       - name: Check App Store Connect credentials
