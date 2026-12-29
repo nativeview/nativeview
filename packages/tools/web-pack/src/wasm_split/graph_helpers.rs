@@ -1,6 +1,6 @@
 //! Shared reachability, indirect-table planning, and range-merging helpers for `wasm-split`.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 
 use wasmparser::{ElementItems, ExternalKind, Operator, RefType};
 
@@ -49,33 +49,6 @@ impl IndirectTablePlan {
             } => (*new_min, *new_max),
             Self::CreateNew { min, max, .. } => (*min, *max),
         }
-    }
-}
-
-/// Ownership classification of a non-Primary item across lazy split chunks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ChunkOwnership {
-    /// Unreached by any lazy chunk.
-    None,
-    /// Reachable from exactly one lazy chunk.
-    Exclusive(usize),
-    /// Reachable from two or more lazy chunks (candidate for lazy `shared.wasm`).
-    Shared,
-}
-
-pub(crate) fn chunk_ownership_in<T>(items: &[T], pred: impl Fn(&T) -> bool) -> ChunkOwnership {
-    let mut owner: Option<usize> = None;
-    for (idx, item) in items.iter().enumerate() {
-        if pred(item) {
-            if owner.is_some() {
-                return ChunkOwnership::Shared;
-            }
-            owner = Some(idx);
-        }
-    }
-    match owner {
-        Some(idx) => ChunkOwnership::Exclusive(idx),
-        None => ChunkOwnership::None,
     }
 }
 
@@ -135,9 +108,9 @@ pub(crate) fn plan_indirect_table(module: &ParsedModule<'_>, num_chunks: u32) ->
 
 #[derive(Default)]
 pub(crate) struct ReachState {
-    pub funcs: HashSet<u32>,
-    pub objs: HashSet<usize>,
-    pub slots: HashSet<u32>,
+    pub funcs: BTreeSet<u32>,
+    pub objs: BTreeSet<usize>,
+    pub slots: BTreeSet<u32>,
 }
 
 #[allow(clippy::too_many_arguments)]

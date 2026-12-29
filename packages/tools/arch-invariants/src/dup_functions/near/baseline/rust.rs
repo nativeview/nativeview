@@ -61,9 +61,4 @@ pub const NEAR_DUP_RUST_ALLOWLIST: &[super::Pair] = &[
     ("packages/modules/video/example/src/web_mount.rs::mount_video_showcase", "packages/modules/webview/example/src/web_mount.rs::mount_webview_showcase"),
     ("packages/tools/bench-schema/src/history.rs::parse_history_jsonl", "packages/tools/progress-schema/src/rollup.rs::parse_history_jsonl"),
     ("packages/tools/cli/src/debug/mod.rs::format_warnings", "packages/tools/devtools/src/warnings_pane.rs::format_warning_flags"),
-    ("packages/tools/cli/src/web_shell/mod.rs::atomic_replace_file", "packages/tools/web-pack/src/wasm_opt.rs::replace_file"),
-    ("packages/tools/web-pack/src/js_codegen/mod.rs::assemble_shim_js", "packages/tools/web-pack/src/js_codegen/split.rs::assemble_esm_shim_js"),
-    ("packages/tools/web-pack/src/js_codegen/mod.rs::minify_classic_script", "packages/tools/web-pack/src/js_codegen/split.rs::minify_esm_shim"),
-    ("packages/tools/web-pack/src/js_codegen/mod.rs::pack_js_fallback", "packages/tools/web-pack/src/js_codegen/mod.rs::pack_js_fallback_split"),
-    ("packages/tools/web-pack/src/js_codegen/split.rs::minify_esm_module", "packages/tools/web-pack/src/js_codegen/split.rs::minify_esm_shim"),
 ];

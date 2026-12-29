@@ -3,13 +3,15 @@
 //!
 //! Multiple independent split bundles booted on the same page register isolated bundle records in
 //! `document.__nvHost._bundles` (keyed by each bundle's `import.meta.url` / monotonic bundle ID).
-//! Each bundle owns its own `Map`-backed `_wasmChunks`, `_wasmChunkSri`, `_loadedChunks`,
-//! `_primaryExports`, `_sharedExports`, `"__shared"` entry, and URL resolution base so sibling
-//! bundles never cross-link chunks or overwrite each other's shared exports.
+//! Each bundle owns its own `Map`-backed `_wasmChunks`, `_wasmChunkSri`, `_chunkDeps`,
+//! `_loadedChunks`, `_primaryExports`, `_sharedExportsMap`, `_sharedExports`, and URL resolution
+//! base so sibling bundles never cross-link chunks or overwrite each other's shared exports.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{SPLIT_ENV_MODULE, SPLIT_SHARED_CHUNK_ID, SPLIT_SHARED_MODULE};
+use super::{
+    SPLIT_ENV_MODULE, SPLIT_SHARED_CHUNK_ID, SPLIT_SHARED_CHUNK_PREFIX, SPLIT_SHARED_MODULE,
+};
 
 /// Serializes a string map as a JS `[key, value]` entry array literal safe for `new Map(...)`
 /// (immune to `"__proto__"` setter side effects and safe inside inline `<script>` blocks).
@@ -18,9 +20,20 @@ pub(crate) fn encode_js_map_entries(map: &BTreeMap<String, String>) -> String {
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
-    serde_json::to_string(&entries)
-        .unwrap_or_else(|_| "[]".to_owned())
-        .replace('<', "\\u003c")
+    escape_js_json(serde_json::to_string(&entries).unwrap_or_else(|_| "[]".to_owned()))
+}
+
+fn encode_js_dep_map_entries(map: &BTreeMap<String, Vec<String>>) -> String {
+    let entries: Vec<(&str, &[String])> = map
+        .iter()
+        .filter(|(_, deps)| !deps.is_empty())
+        .map(|(k, v)| (k.as_str(), v.as_slice()))
+        .collect();
+    escape_js_json(serde_json::to_string(&entries).unwrap_or_else(|_| "[]".to_owned()))
+}
+
+fn escape_js_json(raw: String) -> String {
+    raw.replace('<', "\\u003c")
         .replace('>', "\\u003e")
         .replace('\u{2028}', "\\u2028")
         .replace('\u{2029}', "\\u2029")
@@ -108,7 +121,7 @@ pub(crate) const HOST_SPLIT_DISPATCHER_JS: &str = r#"  const __nvEnsureHostDispa
 /// environments such as Node.js/Workers), with no Subresource Integrity map.
 #[must_use]
 pub fn render_chunk_loader_js(chunk_filenames: &BTreeMap<String, String>) -> String {
-    render_chunk_loader_js_full(chunk_filenames, &BTreeMap::new(), &BTreeSet::new())
+    render_chunk_loader_js_with_deps(chunk_filenames, &BTreeMap::new(), &BTreeMap::new())
 }
 
 /// Renders the self-contained ES module snippet that installs `document.__nvHost.loadChunk`,
@@ -120,7 +133,7 @@ pub fn render_chunk_loader_js_with_sri(
     chunk_filenames: &BTreeMap<String, String>,
     chunk_sri: &BTreeMap<String, String>,
 ) -> String {
-    render_chunk_loader_js_full(chunk_filenames, chunk_sri, &BTreeSet::new())
+    render_chunk_loader_js_with_deps(chunk_filenames, chunk_sri, &BTreeMap::new())
 }
 
 /// Renders the chunk loader JS with SRI digests, per-bundle isolation in
@@ -132,11 +145,26 @@ pub fn render_chunk_loader_js_full(
     chunk_sri: &BTreeMap<String, String>,
     shared_deps: &BTreeSet<String>,
 ) -> String {
+    let chunk_deps: BTreeMap<String, Vec<String>> = shared_deps
+        .iter()
+        .map(|id| (id.clone(), vec![SPLIT_SHARED_CHUNK_ID.to_owned()]))
+        .collect();
+    render_chunk_loader_js_with_deps(chunk_filenames, chunk_sri, &chunk_deps)
+}
+
+/// Renders the chunk loader JS with SRI digests, per-bundle isolation, and general multi-shared
+/// chunk dependency resolution (`chunk_deps`: chunk ID -> topologically ordered shared chunk IDs),
+/// fetching all required shared chunks in parallel (`Promise.all`) with idempotent in-flight
+/// deduplication before instantiating each dependent chunk.
+#[must_use]
+pub fn render_chunk_loader_js_with_deps(
+    chunk_filenames: &BTreeMap<String, String>,
+    chunk_sri: &BTreeMap<String, String>,
+    chunk_deps: &BTreeMap<String, Vec<String>>,
+) -> String {
     let chunks_entries_json = encode_js_map_entries(chunk_filenames);
     let sri_entries_json = encode_js_map_entries(chunk_sri);
-    let shared_deps_vec: Vec<&String> = shared_deps.iter().collect();
-    let shared_deps_json =
-        serde_json::to_string(&shared_deps_vec).unwrap_or_else(|_| "[]".to_owned());
+    let deps_entries_json = encode_js_dep_map_entries(chunk_deps);
     let preamble = HOST_SPLIT_PREAMBLE_JS;
     let dispatcher = HOST_SPLIT_DISPATCHER_JS;
     format!(
@@ -147,10 +175,17 @@ pub fn render_chunk_loader_js_full(
   const __nvChunks = new Map({chunks_entries_json});
   const __nvSri = new Map({sri_entries_json});
   const __nvSharedId = "{SPLIT_SHARED_CHUNK_ID}";
-  const __nvSharedDeps = new Set({shared_deps_json});
+  const __nvSharedPrefix = "{SPLIT_SHARED_CHUNK_PREFIX}";
+  const __nvChunkDeps = new Map({deps_entries_json});
   const __nvLoaded = new Set();
   const __nvInFlight = new Map();
   const __nvPrefetched = new Map();
+  const __nvSharedExports = new Map();
+  const __nvIsSharedId = (id) => id === __nvSharedId || id.startsWith(__nvSharedPrefix);
+  const __nvSharedImportModule = (id) =>
+    id === __nvSharedId
+      ? "{SPLIT_SHARED_MODULE}"
+      : "{SPLIT_SHARED_MODULE}_" + id.slice(__nvSharedPrefix.length);
   const __nvFetchChunk = (chunkId) => {{
     const rel = __nvChunks.get(chunkId);
     if (rel === undefined) return null;
@@ -180,9 +215,11 @@ pub fn render_chunk_loader_js_full(
     baseUrl: __nvBaseUrl,
     _wasmChunks: __nvChunks,
     _wasmChunkSri: __nvSri,
+    _chunkDeps: __nvChunkDeps,
     _loadedChunks: __nvLoaded,
     _primaryExports: null,
     _sharedExports: null,
+    _sharedExportsMap: __nvSharedExports,
     hasChunk: (chunkId) => __nvChunks.has(chunkId),
     isChunkLoaded: (chunkId) => __nvLoaded.has(chunkId),
     setPrimaryExports: (exports) => {{
@@ -190,8 +227,11 @@ pub fn render_chunk_loader_js_full(
       return exports;
     }},
     prefetchChunk: (chunkId) => {{
-      if (__nvSharedDeps.has(chunkId) && __nvChunks.has(__nvSharedId)) {{
-        __nvPrefetchOne(__nvSharedId);
+      const deps = __nvChunkDeps.get(chunkId);
+      if (deps) {{
+        for (const depId of deps) {{
+          if (__nvChunks.has(depId)) __nvPrefetchOne(depId);
+        }}
       }}
       __nvPrefetchOne(chunkId);
     }},
@@ -209,10 +249,14 @@ pub fn render_chunk_loader_js_full(
       if (!primary) {{
         return Promise.reject(new Error(`primary WASM module is not instantiated before loading chunk: ${{chunkId}}`));
       }}
-      const needsShared = chunkId !== __nvSharedId && __nvSharedDeps.has(chunkId) && __nvChunks.has(__nvSharedId);
+      const rawDeps = __nvChunkDeps.get(chunkId) || [];
+      const deps = rawDeps.filter((depId) => depId !== chunkId && __nvChunks.has(depId));
       const task = (async () => {{
-        const sharedTask = needsShared ? __nvBundle.loadChunk(__nvSharedId) : null;
-        if (sharedTask) sharedTask.catch(() => {{}});
+        const depTasks = deps.map((depId) => {{
+          const p = __nvBundle.loadChunk(depId);
+          p.catch(() => {{}});
+          return p;
+        }});
         let res = null;
         const prefetched = __nvPrefetched.get(chunkId);
         if (prefetched) {{
@@ -225,12 +269,14 @@ pub fn render_chunk_loader_js_full(
         if (!res || !res.ok) {{
           throw new Error(`failed to fetch WASM chunk ${{chunkId}}: HTTP ${{res ? res.status : "network"}}`);
         }}
-        if (sharedTask) {{
-          await sharedTask;
+        if (depTasks.length > 0) {{
+          await Promise.all(depTasks);
         }}
-        const imports = needsShared
-          ? {{ {SPLIT_ENV_MODULE}: primary, {SPLIT_SHARED_MODULE}: __nvBundle._sharedExports }}
-          : {{ {SPLIT_ENV_MODULE}: primary }};
+        const imports = {{ {SPLIT_ENV_MODULE}: primary }};
+        for (const depId of deps) {{
+          const exp = __nvSharedExports.get(depId);
+          if (exp) imports[__nvSharedImportModule(depId)] = exp;
+        }}
         const ct = res.headers?.get?.("content-type") || "";
         let inst;
         if (typeof WebAssembly.instantiateStreaming === "function" && ct.includes("application/wasm")) {{
@@ -239,8 +285,11 @@ pub fn render_chunk_loader_js_full(
           const bytes = await res.arrayBuffer();
           ({{ instance: inst }} = await WebAssembly.instantiate(bytes, imports));
         }}
-        if (chunkId === __nvSharedId) {{
-          __nvBundle._sharedExports = inst.exports;
+        if (__nvIsSharedId(chunkId)) {{
+          __nvSharedExports.set(chunkId, inst.exports);
+          if (chunkId === __nvSharedId) {{
+            __nvBundle._sharedExports = inst.exports;
+          }}
         }}
         __nvLoaded.add(chunkId);
       }})().finally(() => {{

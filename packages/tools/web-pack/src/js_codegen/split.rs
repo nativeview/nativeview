@@ -6,17 +6,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nativeview_web_delivery::manifest::{AssetRecord, JsFallbackAssets};
-use oxc::allocator::Allocator;
-use oxc::minifier::{CompressOptions, MangleOptions, Minifier, MinifierOptions};
-use oxc::parser::Parser;
 use oxc::span::SourceType;
-use oxc_codegen::{Codegen, CodegenOptions};
 use serde::Deserialize;
 
 use crate::PackError;
 use crate::cache::{BuildCache, CacheStats};
 
-use super::{RUNTIME_SHIM_PARTS, pack_js_fallback_from_compiled, write_hashed_js_asset};
+use super::{
+    assemble_shim_with_format, minify_js, pack_js_fallback_from_compiled, write_hashed_js_asset,
+};
 
 /// Manifest emitted beside the primary output by `rustc-codegen-js` when
 /// `-Cllvm-args=js-split-prefix=<prefix>` partitions one or more lazy chunks.
@@ -106,83 +104,13 @@ pub fn find_split_manifest(compiled_primary_path: &Path) -> Option<(PathBuf, JsS
 /// Concatenates the ordered `runtime/*.js` fragments into an ES module shim exporting the live
 /// mutable runtime object (`export const __rt = globalThis.__rt;`) and optionally minifies it.
 pub fn assemble_esm_shim_js(runtime_dir: &Path, minify: bool) -> Result<String, PackError> {
-    let mut combined = String::with_capacity(200_000);
-    for part in RUNTIME_SHIM_PARTS {
-        let path = runtime_dir.join(format!("{part}.js"));
-        let src = fs::read_to_string(&path).map_err(|e| {
-            PackError::Message(format!(
-                "failed to read rustc-codegen-js runtime fragment {}: {e}",
-                path.display()
-            ))
-        })?;
-        combined.push_str(&src);
-        if !combined.ends_with('\n') {
-            combined.push('\n');
-        }
-    }
-    combined.push_str("export const __rt = globalThis.__rt;\n");
-    if minify {
-        minify_esm_shim(&combined).map_err(PackError::Message)
-    } else {
-        Ok(combined)
-    }
-}
-
-/// Minifies an ES module runtime shim via `oxc_minifier` (mangle + compress).
-fn minify_esm_shim(source: &str) -> Result<String, String> {
-    let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, source, SourceType::mjs()).parse();
-    if !parsed.diagnostics.is_empty() {
-        let details = parsed
-            .diagnostics
-            .iter()
-            .take(5)
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(format!("oxc failed to parse ESM runtime shim: {details}"));
-    }
-    let mut program = parsed.program;
-    let min_opts = MinifierOptions {
-        mangle: Some(MangleOptions::default()),
-        compress: Some(CompressOptions::smallest()),
-        ..MinifierOptions::default()
-    };
-    let min_ret = Minifier::new(min_opts).minify(&allocator, &mut program);
-    Ok(Codegen::new()
-        .with_options(CodegenOptions::minify())
-        .with_scoping(min_ret.scoping)
-        .build(&program)
-        .code)
+    assemble_shim_with_format(runtime_dir, minify, true)
 }
 
 /// Compresses a compiled ES module (primary, shared, or lazy chunk) via `oxc_minifier` without
 /// re-mangling identifiers that `rustc-codegen-js` already synchronized across all units.
 pub fn minify_esm_module(source: &str) -> Result<String, String> {
-    let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, source, SourceType::mjs()).parse();
-    if !parsed.diagnostics.is_empty() {
-        let details = parsed
-            .diagnostics
-            .iter()
-            .take(5)
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(format!("oxc failed to parse compiled ESM module: {details}"));
-    }
-    let mut program = parsed.program;
-    let min_opts = MinifierOptions {
-        mangle: None,
-        compress: Some(CompressOptions::smallest()),
-        ..MinifierOptions::default()
-    };
-    let min_ret = Minifier::new(min_opts).minify(&allocator, &mut program);
-    Ok(Codegen::new()
-        .with_options(CodegenOptions::minify())
-        .with_scoping(min_ret.scoping)
-        .build(&program)
-        .code)
+    minify_js(source, SourceType::mjs(), false, "compiled ESM module")
 }
 
 /// Packs a dynamically split `rustc-codegen-js` ESM output directory (`<stem>.split-manifest.json`,
@@ -260,17 +188,13 @@ pub fn pack_js_fallback_from_split_dir(
     let primary_str = std::str::from_utf8(&primary_bytes).map_err(|e| {
         PackError::Message(format!("compiled primary ESM is not valid UTF-8: {e}"))
     })?;
-    let primary_rewritten = rewrite_esm_specifier(primary_str, &manifest.shim, &shim_hashed_spec);
-    let primary_final = if release {
-        minify_esm_module(&primary_rewritten).map_err(PackError::Message)?
-    } else {
-        primary_rewritten
-    };
-    let app = write_hashed_js_asset(
+    let app = write_rewritten_esm_unit(
         &format!("{lib_stem}.fallback"),
-        primary_final.as_bytes(),
+        primary_str,
+        &[(&manifest.shim, &shim_hashed_spec)],
         out_dir,
         assets_subdir,
+        release,
         precompress,
         emit_sri,
         cache.as_ref(),
@@ -286,18 +210,16 @@ pub fn pack_js_fallback_from_split_dir(
         let raw = fs::read_to_string(&src_path).map_err(|e| {
             PackError::Message(format!("failed to read shared JS chunk {}: {e}", src_path.display()))
         })?;
-        let mut rewritten = rewrite_esm_specifier(&raw, &manifest.shim, &shim_hashed_spec);
-        rewritten = rewrite_esm_specifier(&rewritten, &primary_old_spec, &primary_hashed_spec);
-        let final_src = if release {
-            minify_esm_module(&rewritten).map_err(PackError::Message)?
-        } else {
-            rewritten
-        };
-        let rec = write_hashed_js_asset(
+        let rec = write_rewritten_esm_unit(
             "shared",
-            final_src.as_bytes(),
+            &raw,
+            &[
+                (&manifest.shim, &shim_hashed_spec),
+                (&primary_old_spec, &primary_hashed_spec),
+            ],
             out_dir,
             assets_subdir,
+            release,
             precompress,
             emit_sri,
             cache.as_ref(),
@@ -319,21 +241,20 @@ pub fn pack_js_fallback_from_split_dir(
                 src_path.display()
             ))
         })?;
-        let mut rewritten = rewrite_esm_specifier(&raw, &manifest.shim, &shim_hashed_spec);
-        rewritten = rewrite_esm_specifier(&rewritten, &primary_old_spec, &primary_hashed_spec);
+        let mut rewrites: Vec<(&str, &str)> = vec![
+            (&manifest.shim, &shim_hashed_spec),
+            (&primary_old_spec, &primary_hashed_spec),
+        ];
         if let (Some(old_s), Some(new_s)) = (&shared_old_spec, &shared_hashed_spec) {
-            rewritten = rewrite_esm_specifier(&rewritten, old_s, new_s);
+            rewrites.push((old_s.as_str(), new_s.as_str()));
         }
-        let final_src = if release {
-            minify_esm_module(&rewritten).map_err(PackError::Message)?
-        } else {
-            rewritten
-        };
-        let rec = write_hashed_js_asset(
+        let rec = write_rewritten_esm_unit(
             &format!("chunk_{chunk_id}"),
-            final_src.as_bytes(),
+            &raw,
+            &rewrites,
             out_dir,
             assets_subdir,
+            release,
             precompress,
             emit_sri,
             cache.as_ref(),
@@ -420,6 +341,40 @@ pub fn render_js_chunk_loader_js(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+fn write_rewritten_esm_unit(
+    stem: &str,
+    raw: &str,
+    rewrites: &[(&str, &str)],
+    out_dir: &Path,
+    assets_subdir: &str,
+    release: bool,
+    precompress: bool,
+    emit_sri: bool,
+    cache: Option<&BuildCache>,
+    stats: &mut CacheStats,
+) -> Result<AssetRecord, PackError> {
+    let mut rewritten = raw.to_owned();
+    for &(old_spec, new_spec) in rewrites {
+        rewritten = rewrite_esm_specifier(&rewritten, old_spec, new_spec);
+    }
+    let final_src = if release {
+        minify_esm_module(&rewritten).map_err(PackError::Message)?
+    } else {
+        rewritten
+    };
+    write_hashed_js_asset(
+        stem,
+        final_src.as_bytes(),
+        out_dir,
+        assets_subdir,
+        precompress,
+        emit_sri,
+        cache,
+        stats,
+    )
+}
+
 fn rewrite_esm_specifier(source: &str, old_spec: &str, new_spec: &str) -> String {
     let mut out = source.to_owned();
     for (q, space) in [('"', ""), ('"', " "), ('\'', ""), ('\'', " ")] {
@@ -433,179 +388,3 @@ fn rewrite_esm_specifier(source: &str, old_spec: &str, new_spec: &str) -> String
 }
 
 use crate::html::asset_filename;
-
-#[cfg(test)]
-mod tests {
-    use std::process::Command;
-
-    use super::*;
-    use crate::html::emit_js_fallback_boot_module;
-    use crate::js_codegen::resolve_toolchain_paths;
-
-    #[test]
-    fn pack_js_fallback_from_split_dir_executes_lazy_esm_chunks_in_node() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let src_dir = dir.path().join("compiled");
-        let out_dir = dir.path().join("dist");
-        fs::create_dir_all(&src_dir).expect("mkdir src");
-        fs::create_dir_all(&out_dir).expect("mkdir out");
-
-        // Primary ESM module: imports `__rt`, exports shared minified helper `$h`,
-        // exposes stub `__nv_split_lazy` + `__nv_split_extra` forwarding through `__rt.__nv_split_table`,
-        // and registers a primary wbg export `run_primary` + `call_lazy`.
-        let primary_js = r#"import { __rt } from "./shim.js";
-function $h(v){return (v.a + v.b) | 0;}
-function __nv_split_lazy(...a){return __rt.__nv_split_table.lazy(...a);}
-function __nv_split_extra(...a){return __rt.__nv_split_table.extra(...a);}
-function run_primary(){return $h({a:10,b:32});}
-function call_lazy(x){return __nv_split_lazy({a:x,b:5});}
-function call_extra(x){return __nv_split_extra(x);}
-export { $h, __nv_split_lazy, __nv_split_extra, run_primary, call_lazy, call_extra };
-globalThis.__wbg_programs=[{inline_js:[],imports:[],exports:[
-  {name:"run_primary",fn:()=>({prim1:run_primary()}),desc:()=>{for(const t of [15,0,0,4,4])__rt.__wbindgen_describe(t);}},
-  {name:"call_lazy",fn:(x)=>({prim1:call_lazy(x|0)}),desc:()=>{for(const t of [15,0,1,4,4,4])__rt.__wbindgen_describe(t);}},
-  {name:"call_extra",fn:(x)=>({prim1:call_extra(x|0)}),desc:()=>{for(const t of [15,0,1,4,4,4])__rt.__wbindgen_describe(t);}}
-]}];
-"#;
-        let shared_js = r#"import { __rt } from "./shim.js";
-import { $h } from "./demo.js";
-function $sh(obj){return ($h(obj) * 2) | 0;}
-export { $sh };
-"#;
-        // Lazy chunk `lazy` binds its own wbg import via `__rt.bindWbgChunk` and registers on `__nv_split_table`.
-        let chunk_lazy_js = r#"import { __rt } from "./shim.js";
-import { $sh } from "./shared.js";
-function __nv_split_lazy(obj){
-  const bonus = __rt.__wbg_lazy_bonus_1234().prim1 | 0;
-  return ($sh(obj) + bonus) | 0;
-}
-__rt.bindWbgChunk([{
-  inline_js:["export function lazyBonus(){return 7;}"],
-  imports:[{
-    module:{inline:0},kind:"fn",shim:"__wbg_lazy_bonus_1234",name:"lazyBonus",
-    desc:()=>{for(const t of [15,0,0,4,4])__rt.__wbindgen_describe(t);}
-  }],
-  exports:[]
-}],null,null);
-__rt.__nv_split_table.lazy=__nv_split_lazy;
-"#;
-        let chunk_extra_js = r#"import { __rt } from "./shim.js";
-import { $sh } from "./shared.js";
-function __nv_split_extra(x){return $sh({a:x,b:1});}
-__rt.__nv_split_table.extra=__nv_split_extra;
-"#;
-        let manifest_json = r#"{
-  "primary": "demo.js",
-  "shim": "./shim.js",
-  "shared": "shared.js",
-  "chunks": {
-    "lazy": "chunk_lazy.js",
-    "extra": "chunk_extra.js"
-  }
-}"#;
-        let primary_path = src_dir.join("demo.js");
-        fs::write(&primary_path, primary_js).expect("write primary");
-        fs::write(src_dir.join("shared.js"), shared_js).expect("write shared");
-        fs::write(src_dir.join("chunk_lazy.js"), chunk_lazy_js).expect("write chunk_lazy");
-        fs::write(src_dir.join("chunk_extra.js"), chunk_extra_js).expect("write chunk_extra");
-        fs::write(src_dir.join("demo.split-manifest.json"), manifest_json).expect("write manifest");
-
-        let paths = resolve_toolchain_paths(Path::new(env!("CARGO_MANIFEST_DIR")))
-            .expect("resolve toolchain paths");
-        let fb = pack_js_fallback_from_split_dir(
-            &primary_path,
-            &paths.runtime_dir,
-            "demo",
-            &out_dir,
-            "assets",
-            true,
-            true,
-            true,
-            None,
-        )
-        .expect("pack split dir");
-
-        assert!(fb.shared.is_some(), "shared chunk should be emitted");
-        assert_eq!(fb.chunks.len(), 2);
-        assert!(fb.chunks["lazy"].integrity.as_deref().unwrap_or("").starts_with("sha384-"));
-        assert!(fb.chunks["lazy"].br_bytes.is_some());
-        assert!(fb.chunks["lazy"].gz_bytes.is_some());
-        assert!(out_dir.join(format!("{}.br", fb.chunks["lazy"].path)).is_file());
-
-        // Emit ESM boot wrapper and run live under Node.js ESM.
-        let boot = emit_js_fallback_boot_module(&out_dir, "assets", "demo", None, &fb, false, true)
-            .expect("emit boot module");
-        fs::write(out_dir.join("package.json"), r#"{"type":"module"}"#).expect("pkg json");
-        let runner = format!(
-            r#"import assert from "node:assert/strict";
-import init from "./{}";
-const exp = await init();
-assert.equal(exp.run_primary(), 42);
-assert.equal(globalThis.__nvHost.isChunkLoaded("lazy"), false);
-assert.equal(globalThis.__nvHost.isChunkLoaded("extra"), false);
-// Concurrent loadChunk deduplication
-await Promise.all([
-  globalThis.__nvHost.loadChunk("lazy"),
-  globalThis.__nvHost.loadChunk("lazy"),
-]);
-assert.equal(globalThis.__nvHost.isChunkLoaded("lazy"), true);
-assert.equal(exp.call_lazy(10), (10 + 5) * 2 + 7);
-await globalThis.__nvHost.loadChunk("extra");
-assert.equal(globalThis.__nvHost.isChunkLoaded("extra"), true);
-assert.equal(exp.call_extra(20), (20 + 1) * 2);
-console.log("SPLIT_ESM_OK");
-"#,
-            boot.path
-        );
-        let runner_path = out_dir.join("run.mjs");
-        fs::write(&runner_path, runner).expect("write runner");
-
-        let out = Command::new("node")
-            .arg(&runner_path)
-            .output()
-            .expect("run node");
-        assert!(
-            out.status.success(),
-            "node ESM split test failed:\nstdout={}\nstderr={}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr),
-        );
-        assert!(String::from_utf8_lossy(&out.stdout).contains("SPLIT_ESM_OK"));
-
-        // Every `init()` loads the chunks declared in `_initialChunks`: concurrent calls all wait
-        // for them, a retry after a failed chunk loads it, and later calls see new declarations.
-        let runner = format!(
-            r#"import assert from "node:assert/strict";
-import init from "./{}";
-const host = (globalThis.__nvHost = {{ _initialChunks: ["lazy", "unknown_chunk"] }});
-const loadedAfterInit = async () => {{
-  const exp = await init();
-  return [exp, host.isChunkLoaded("lazy")];
-}};
-const [[exp, first], [again, second]] = await Promise.all([loadedAfterInit(), loadedAfterInit()]);
-assert.equal(exp, again);
-assert.deepEqual([first, second, host.isChunkLoaded("extra")], [true, true, false]);
-assert.equal(exp.call_lazy(10), (10 + 5) * 2 + 7);
-
-const {{ loadChunk }} = host;
-host._initialChunks = ["extra"];
-host.loadChunk = () => Promise.reject(new Error("offline"));
-await assert.rejects(init(), /offline/);
-host.loadChunk = loadChunk;
-await init();
-assert.equal(host.isChunkLoaded("extra"), true);
-"#,
-            boot.path
-        );
-        fs::write(&runner_path, runner).expect("write initial-chunks runner");
-        let out = Command::new("node")
-            .arg(&runner_path)
-            .output()
-            .expect("run node");
-        assert!(
-            out.status.success(),
-            "init() must load declared initial chunks:\n{}",
-            String::from_utf8_lossy(&out.stderr),
-        );
-    }
-}

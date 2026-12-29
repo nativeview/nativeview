@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod tests;
+mod vercel;
 
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
@@ -10,13 +11,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use nativeview_web_delivery::boot_plan::{PreconnectOrigin, WebBootPlan};
 use nativeview_web_delivery::manifest::{
     AssetManifest, contains_header_control_chars, normalize_root_base_path, resolve_root_asset_url,
 };
 use crate::pwa_sw::SW_MUTABLE_CACHE_CONTROL;
+
+pub use vercel::render_vercel_json;
 
 /// `Content-Type` header for W3C Web App Manifest files (`manifest.webmanifest`).
 pub const WEB_MANIFEST_CONTENT_TYPE: &str = "application/manifest+json; charset=utf-8";
@@ -191,7 +193,10 @@ pub fn emit_hosting_config(
     }
 }
 
-fn boot_plan_for_hosting(manifest: &AssetManifest, opts: &HostingConfigOptions) -> WebBootPlan {
+pub(super) fn boot_plan_for_hosting(
+    manifest: &AssetManifest,
+    opts: &HostingConfigOptions,
+) -> WebBootPlan {
     let mut plan = WebBootPlan::from_manifest(manifest, &opts.base_path);
     for origin in &opts.preconnect_origins {
         plan.add_preconnect_origin(origin.clone());
@@ -320,160 +325,7 @@ pub fn render_headers_file(manifest: &AssetManifest, opts: &HostingConfigOptions
     out
 }
 
-/// Renders a Vercel `vercel.json` configuration document with equivalent `headers` rules.
-pub fn render_vercel_json(
-    manifest: &AssetManifest,
-    opts: &HostingConfigOptions,
-) -> Result<String, String> {
-    if contains_header_control_chars(&opts.base_path)
-        || contains_header_control_chars(&opts.assets_subdir)
-    {
-        return Err("hosting config base_path/assets_subdir contains control characters".to_owned());
-    }
-    if opts
-        .preconnect_origins
-        .iter()
-        .any(|o| contains_header_control_chars(&o.origin))
-    {
-        return Err("hosting config preconnect_origins contains control characters".to_owned());
-    }
-
-    let subdir = opts.assets_subdir.trim_matches('/');
-    let mut rules: Vec<Value> = Vec::new();
-    let wasm_url = manifest
-        .wasm
-        .as_ref()
-        .map(|w| resolve_root_asset_url(&opts.base_path, &w.path));
-    let use_as_dict = opts
-        .enable_dictionaries
-        .then(|| manifest.use_as_dictionary_header(&opts.base_path))
-        .flatten();
-
-    if subdir.is_empty() {
-        for rel in manifest_hashed_asset_paths(manifest) {
-            if contains_header_control_chars(rel) {
-                return Err(format!("asset path '{rel}' contains control characters"));
-            }
-            let url = resolve_root_asset_url(&opts.base_path, rel);
-            let source = escape_vercel_source(&url);
-            let mut headers = vec![json!({
-                "key": "Cache-Control",
-                "value": IMMUTABLE_CACHE_CONTROL
-            })];
-            if wasm_url.as_deref() == Some(url.as_str()) {
-                if let Some(ref uad) = use_as_dict {
-                    headers.push(json!({ "key": "Use-As-Dictionary", "value": uad }));
-                }
-                headers.push(json!({ "key": "Vary", "value": vary_header(opts) }));
-            } else {
-                headers.push(json!({ "key": "Vary", "value": VARY_ENCODING_ONLY }));
-            }
-            rules.push(json!({ "source": source, "headers": headers }));
-        }
-    } else {
-        let vary = vary_header(opts);
-        let assets_prefix = resolve_root_asset_url(&opts.base_path, subdir);
-        let assets_source = format!("{}/(.*)", escape_vercel_source(&assets_prefix));
-        rules.push(json!({
-            "source": assets_source,
-            "headers": [
-                { "key": "Cache-Control", "value": IMMUTABLE_CACHE_CONTROL },
-                { "key": "Vary", "value": vary }
-            ]
-        }));
-
-        if let (Some(url), Some(uad)) = (wasm_url.as_deref(), use_as_dict.as_deref()) {
-            if contains_header_control_chars(url) {
-                return Err("wasm asset path contains control characters".to_owned());
-            }
-            let wasm_under_subdir = manifest
-                .wasm
-                .as_ref()
-                .is_some_and(|w| is_under_subdir(&w.path, subdir));
-            let mut headers = Vec::new();
-            if !wasm_under_subdir {
-                headers.push(json!({ "key": "Cache-Control", "value": IMMUTABLE_CACHE_CONTROL }));
-            }
-            headers.push(json!({ "key": "Use-As-Dictionary", "value": uad }));
-            if !wasm_under_subdir {
-                headers.push(json!({ "key": "Vary", "value": VARY_ENCODING_AND_DICTIONARY }));
-            }
-            rules.push(json!({
-                "source": escape_vercel_source(url),
-                "headers": headers
-            }));
-        }
-    }
-
-    let early_hints = boot_plan_for_hosting(manifest, opts).early_hints_link_header();
-    for route in effective_html_routes(&opts.html_routes) {
-        if contains_header_control_chars(&route) {
-            return Err("hosting config html_route contains control characters".to_owned());
-        }
-        let route_path = normalize_route(&opts.base_path, &route);
-        let mut headers = vec![json!({
-            "key": "Cache-Control",
-            "value": REVALIDATE_CACHE_CONTROL
-        })];
-        if !early_hints.is_empty() {
-            headers.push(json!({
-                "key": "Link",
-                "value": early_hints
-            }));
-        }
-        rules.push(json!({
-            "source": escape_vercel_source(&route_path),
-            "headers": headers
-        }));
-    }
-
-    if let Some(ref sw) = opts.sw_path {
-        if contains_header_control_chars(sw) {
-            return Err("hosting config sw_path contains control characters".to_owned());
-        }
-        let sw_route = normalize_route(&opts.base_path, sw);
-        let mut headers = vec![json!({
-            "key": "Cache-Control",
-            "value": SW_MUTABLE_CACHE_CONTROL
-        })];
-        if let Some(ref scope) = opts.sw_scope {
-            if contains_header_control_chars(scope) {
-                return Err("hosting config sw_scope contains control characters".to_owned());
-            }
-            if !scope.trim().is_empty() {
-                headers.push(json!({
-                    "key": "Service-Worker-Allowed",
-                    "value": scope.trim()
-                }));
-            }
-        }
-        rules.push(json!({
-            "source": escape_vercel_source(&sw_route),
-            "headers": headers
-        }));
-    }
-    if let Some(ref mf) = opts.manifest_path {
-        if contains_header_control_chars(mf) {
-            return Err("hosting config manifest_path contains control characters".to_owned());
-        }
-        let mf_route = normalize_route(&opts.base_path, mf);
-        rules.push(json!({
-            "source": escape_vercel_source(&mf_route),
-            "headers": [
-                { "key": "Content-Type", "value": WEB_MANIFEST_CONTENT_TYPE },
-                { "key": "Cache-Control", "value": REVALIDATE_CACHE_CONTROL }
-            ]
-        }));
-    }
-
-    let doc = json!({ "headers": rules });
-    let mut text = serde_json::to_string_pretty(&doc)
-        .map_err(|e| format!("failed to serialize vercel.json: {e}"))?;
-    text.push('\n');
-    Ok(text)
-}
-
-fn manifest_hashed_asset_paths(manifest: &AssetManifest) -> Vec<&str> {
+pub(super) fn manifest_hashed_asset_paths(manifest: &AssetManifest) -> Vec<&str> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for (_, rec) in manifest.code_records() {
@@ -518,25 +370,14 @@ fn manifest_hashed_asset_paths(manifest: &AssetManifest) -> Vec<&str> {
     out
 }
 
-fn is_under_subdir(rel_path: &str, subdir: &str) -> bool {
+pub(super) fn is_under_subdir(rel_path: &str, subdir: &str) -> bool {
     let clean = rel_path.trim_start_matches('/');
     clean
         .strip_prefix(subdir)
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
-fn escape_vercel_source(literal_path: &str) -> String {
-    let mut out = String::with_capacity(literal_path.len() + 4);
-    for ch in literal_path.chars() {
-        if matches!(ch, '.' | '(' | ')' | '+' | '?' | ':' | '{' | '}' | '*' | '\\') {
-            out.push('\\');
-        }
-        out.push(ch);
-    }
-    out
-}
-
-fn vary_header(opts: &HostingConfigOptions) -> &'static str {
+pub(super) fn vary_header(opts: &HostingConfigOptions) -> &'static str {
     if opts.enable_dictionaries {
         VARY_ENCODING_AND_DICTIONARY
     } else {
@@ -554,7 +395,7 @@ fn assets_glob_pattern(base_path: &str, assets_subdir: &str, wildcard: &str) -> 
     resolve_root_asset_url(base_path, &rel)
 }
 
-fn effective_html_routes(routes: &[String]) -> Vec<String> {
+pub(super) fn effective_html_routes(routes: &[String]) -> Vec<String> {
     if routes.is_empty() {
         vec!["/".to_owned(), "/index.html".to_owned()]
     } else {
@@ -562,7 +403,7 @@ fn effective_html_routes(routes: &[String]) -> Vec<String> {
     }
 }
 
-fn normalize_route(base_path: &str, route: &str) -> String {
+pub(super) fn normalize_route(base_path: &str, route: &str) -> String {
     let base = normalize_root_base_path(base_path);
     let clean_route = route.trim();
     if base.is_empty() {

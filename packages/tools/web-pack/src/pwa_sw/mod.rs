@@ -7,10 +7,17 @@
 //! - safe Web Push & `notificationclick` navigation hooks enforcing strict same-origin `http(s)`
 //!   URL allowlisting (matching `packages/modules/notifications/web/js/service-worker.js`).
 
-use std::sync::LazyLock;
+mod register;
+#[cfg(test)]
+mod tests;
 
-use nativeview_web_delivery::manifest::{contains_header_control_chars, validate_same_origin_web_path};
-use regex::Regex;
+use nativeview_web_delivery::manifest::validate_same_origin_web_path;
+
+pub use register::{
+    inject_sw_registration_html, inject_sw_registration_html_at_depth,
+    inject_sw_registration_html_with_nonce, render_sw_register_script,
+    render_sw_register_script_with_nonce,
+};
 
 /// Canonical origin-root PWA Service Worker filename.
 pub const PWA_SW_FILENAME: &str = "sw.js";
@@ -34,9 +41,6 @@ pub const NV_SW_SAME_ORIGIN_SOURCE_JS: &str =
 
 /// `Cache-Control` header value for mutable origin-root Service Worker scripts (`sw.js`).
 pub const SW_MUTABLE_CACHE_CONTROL: &str = "no-cache, no-store, must-revalidate";
-
-static SW_REGISTER_SCRIPT_RE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?is)<script\b[^>]*\bdata-nv-sw-register\b").ok());
 
 /// Options controlling generated origin-root PWA `sw.js` output.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,11 +105,11 @@ fn escape_js_json(json: String) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
-fn js_str(raw: &str) -> String {
+pub(super) fn js_str(raw: &str) -> String {
     escape_js_json(serde_json::to_string(raw).unwrap_or_else(|_| "\"\"".to_owned()))
 }
 
-fn escape_html_attr(raw: &str) -> String {
+pub(super) fn escape_html_attr(raw: &str) -> String {
     raw.replace('&', "&amp;")
         .replace('"', "&quot;")
         .replace('<', "&lt;")
@@ -348,274 +352,4 @@ pub fn render_pwa_service_worker_js(opts: &PwaSwOptions) -> String {
     }
 
     js
-}
-
-fn format_sw_register_script_tag(
-    script_url: &str,
-    scope: &str,
-    nonce: Option<&str>,
-) -> Result<String, String> {
-    let nonce_attr = match nonce {
-        Some(n) => {
-            let trimmed = n.trim();
-            if trimmed.is_empty() || contains_header_control_chars(n) {
-                return Err("invalid CSP script nonce".to_owned());
-            }
-            format!(" nonce=\"{}\"", escape_html_attr(trimmed))
-        }
-        None => String::new(),
-    };
-    let url_js = js_str(script_url);
-    let scope_js = js_str(scope);
-    Ok(format!(
-        "<script data-nv-sw-register{nonce_attr}>(function(){{if(!(\"serviceWorker\" in navigator))return;\
-         var reg=function(){{var p=navigator.serviceWorker.register({url_js},{{scope:{scope_js}}});\
-         window.__nvSwRegistration=p;if(p&&typeof p.then===\"function\")p.then(function(r){{window.__nvSwReg=r;}}).catch(function(){{}});}};\
-         if(document.readyState===\"complete\"){{reg();}}else{{window.addEventListener(\"load\",reg,{{once:true}});}}}})();</script>"
-    ))
-}
-
-/// Renders an inline `<script data-nv-sw-register>` tag (with optional CSP `nonce`) that
-/// registers `script_url` with `scope`, attaching `.catch(() => {})` so private browsing or
-/// non-secure dev origins never trigger `unhandledrejection`.
-pub fn render_sw_register_script_with_nonce(
-    script_url: &str,
-    scope: &str,
-    nonce: Option<&str>,
-) -> Result<String, String> {
-    let clean_url = validate_sw_url_or_scope(script_url)?;
-    let clean_scope = validate_sw_url_or_scope(scope)?;
-    format_sw_register_script_tag(&clean_url, &clean_scope, nonce)
-}
-
-/// Renders an inline `<script data-nv-sw-register>` tag that registers `script_url` with `scope`.
-pub fn render_sw_register_script(script_url: &str, scope: &str) -> Result<String, String> {
-    render_sw_register_script_with_nonce(script_url, scope, None)
-}
-
-/// Finds the byte index of the **last** closing `</body>` (or `</head>` if no `</body>` exists)
-/// strictly outside HTML comments (`<!-- ... -->`), `<script>...</script>`, and `<style>...</style>`.
-fn find_last_closing_tag_outside_raw_blocks(html: &str, tag: &[u8]) -> Option<usize> {
-    let bytes = html.as_bytes();
-    let mut i = 0usize;
-    let mut last_match = None;
-
-    while i < bytes.len() {
-        if bytes[i] != b'<' {
-            i += 1;
-            continue;
-        }
-        if bytes[i..].starts_with(b"<!--") {
-            if let Some(end) = find_subslice(&bytes[i + 4..], b"-->") {
-                i = i + 4 + end + 3;
-                continue;
-            }
-            break;
-        }
-        if starts_with_tag_open(&bytes[i..], b"<script") {
-            i = skip_raw_element(bytes, i + 7, b"</script>");
-            continue;
-        }
-        if starts_with_tag_open(&bytes[i..], b"<style") {
-            i = skip_raw_element(bytes, i + 6, b"</style>");
-            continue;
-        }
-        if bytes.get(i..i + tag.len()).is_some_and(|s| s.eq_ignore_ascii_case(tag)) {
-            last_match = Some(i);
-            i += tag.len();
-            continue;
-        }
-        i += 1;
-    }
-    last_match
-}
-
-fn starts_with_tag_open(slice: &[u8], prefix: &[u8]) -> bool {
-    slice.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
-        && slice.get(prefix.len()).is_some_and(|&next| {
-            next == b'>' || next == b'/' || next.is_ascii_whitespace()
-        })
-}
-
-fn skip_raw_element(bytes: &[u8], mut i: usize, close_tag: &[u8]) -> usize {
-    while i < bytes.len() {
-        if bytes.get(i..i + close_tag.len()).is_some_and(|s| s.eq_ignore_ascii_case(close_tag)) {
-            return i + close_tag.len();
-        }
-        i += 1;
-    }
-    bytes.len()
-}
-
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
-}
-
-fn insert_sw_script_tag(html: &str, tag: &str) -> String {
-    let insert_at = find_last_closing_tag_outside_raw_blocks(html, b"</body>")
-        .or_else(|| find_last_closing_tag_outside_raw_blocks(html, b"</head>"));
-    if let Some(pos) = insert_at {
-        let mut out = String::with_capacity(html.len() + tag.len() + 2);
-        out.push_str(&html[..pos]);
-        out.push_str(tag);
-        out.push('\n');
-        out.push_str(&html[pos..]);
-        out
-    } else {
-        format!("{html}\n{tag}\n")
-    }
-}
-
-/// Idempotently injects `<script data-nv-sw-register>` (with optional CSP `nonce`) into `html`
-/// before the last real `</body>` (or `</head>`).
-pub fn inject_sw_registration_html_with_nonce(
-    html: &str,
-    script_url: &str,
-    scope: &str,
-    nonce: Option<&str>,
-) -> Result<String, String> {
-    if SW_REGISTER_SCRIPT_RE
-        .as_ref()
-        .is_some_and(|re| re.is_match(html))
-    {
-        return Ok(html.to_owned());
-    }
-    let tag = render_sw_register_script_with_nonce(script_url, scope, nonce)?;
-    Ok(insert_sw_script_tag(html, &tag))
-}
-
-/// Idempotently injects `<script data-nv-sw-register>` for a staged HTML document nested `depth`
-/// directories below the bundle root `sw.js` (`depth == 0` registers `"/sw.js"` or `"./sw.js"`;
-/// `depth > 0` registers `"../".repeat(depth) + "sw.js"` without weakening user-input `..`
-/// validation on `scope`).
-pub fn inject_sw_registration_html_at_depth(
-    html: &str,
-    depth: usize,
-    configured_scope: Option<&str>,
-    nonce: Option<&str>,
-) -> Result<String, String> {
-    if SW_REGISTER_SCRIPT_RE
-        .as_ref()
-        .is_some_and(|re| re.is_match(html))
-    {
-        return Ok(html.to_owned());
-    }
-    let clean_scope = configured_scope
-        .map(validate_sw_url_or_scope)
-        .transpose()?;
-    let script_url = if depth == 0 {
-        if clean_scope.as_deref().is_some_and(|s| s.starts_with('.')) {
-            format!("./{PWA_SW_FILENAME}")
-        } else {
-            format!("/{PWA_SW_FILENAME}")
-        }
-    } else {
-        format!("{}{PWA_SW_FILENAME}", "../".repeat(depth))
-    };
-    let scope = match clean_scope {
-        Some(s) => s,
-        None if depth == 0 => "/".to_owned(),
-        None => "../".repeat(depth),
-    };
-    if script_url.starts_with('/') && !scope.starts_with('/') && scope != "." && !scope.starts_with("./") {
-        return Err(format!(
-            "PWA service worker scope '{scope}' is incompatible with script URL '{script_url}'"
-        ));
-    }
-    let tag = format_sw_register_script_tag(&script_url, &scope, nonce)?;
-    Ok(insert_sw_script_tag(html, &tag))
-}
-
-/// Idempotently injects `<script data-nv-sw-register>` into `html` before the last `</body>` (or `</head>`).
-pub fn inject_sw_registration_html(
-    html: &str,
-    script_url: &str,
-    scope: &str,
-) -> Result<String, String> {
-    inject_sw_registration_html_with_nonce(html, script_url, scope, None)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn renders_valid_sw_with_skip_waiting_origin_check_and_sanitized_push_url() {
-        let js = render_pwa_service_worker_js(&PwaSwOptions {
-            cache_prefix: "acme-app".to_owned(),
-            cache_version: "2026.1".to_owned(),
-            precache_urls: vec![
-                "/".to_owned(),
-                "/sw.js".to_owned(),
-                "/index.html".to_owned(),
-                "/a\u{2028}b".to_owned(),
-            ],
-            immediate_skip_waiting: false,
-            push_hooks: true,
-            default_push_title: Some("Acme".to_owned()),
-            default_push_icon: Some("/nv-app-icon-192.png".to_owned()),
-        });
-        assert!(js.contains("NV_SKIP_WAITING"));
-        assert!(js.contains("isSameOriginSource(event.source)"));
-        assert!(js.contains("self.clients.claim()"));
-        assert!(js.contains("addEventListener(\"push\""));
-        assert!(js.contains("const url = resolveSameOriginUrlOrNull(n.url);"));
-        assert!(js.contains("addEventListener(\"notificationclick\""));
-        assert!(!js.contains('\u{2028}'), "U+2028 must be escaped in JS");
-        assert!(!js.contains('\u{2029}'), "U+2029 must be escaped in JS");
-        assert!(!js.contains("\"/sw.js\""), "sw.js itself must never be precached");
-        assert!(js.contains("\"/index.html\""));
-
-        // Verify syntax via `node --check` when Node is installed on PATH.
-        if let Ok(tmp) = tempfile::tempdir() {
-            let sw_path = tmp.path().join("sw.js");
-            std::fs::write(&sw_path, &js).expect("write sw.js");
-            if let Ok(out) = std::process::Command::new("node")
-                .arg("--check")
-                .arg(&sw_path)
-                .output()
-            {
-                assert!(
-                    out.status.success(),
-                    "node --check failed for emitted sw.js:\n{}\n{}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn validates_sw_urls_injects_before_last_real_body_and_supports_nonce() {
-        assert!(validate_sw_url_or_scope("/sw.js").is_ok());
-        assert!(validate_sw_url_or_scope("/app/").is_ok());
-        for bad in [
-            "",
-            "javascript:alert(1)",
-            "data:text/javascript,1",
-            "../sw.js",
-            "/app/%2e%2e/sw.js",
-            "//evil.example/sw.js",
-            "/sw.js\n",
-        ] {
-            assert!(validate_sw_url_or_scope(bad).is_err(), "must reject {bad:?}");
-        }
-
-        // Must ignore `</body>` inside comments and `<script>` strings and inject before the real last `</body>`.
-        let html = "<!doctype html><html><head><title>A</title></head><body>\
-                    <!-- </body> --><script>var s='</body>';</script><div id=\"app\"></div></body></html>";
-        let once = inject_sw_registration_html_with_nonce(html, "/sw.js", "/", Some("abc123"))
-            .expect("inject");
-        assert!(once.contains("<script data-nv-sw-register nonce=\"abc123\">"));
-        assert!(once.contains(".catch(function(){})"));
-        let injected_pos = once.find("data-nv-sw-register").expect("tag");
-        let app_div_pos = once.find("<div id=\"app\"></div>").expect("app div");
-        assert!(
-            injected_pos > app_div_pos,
-            "must inject before real final </body>, not inside comment/script:\n{once}"
-        );
-        let twice = inject_sw_registration_html_with_nonce(&once, "/sw.js", "/", Some("abc123"))
-            .expect("idempotent");
-        assert_eq!(once, twice);
-    }
 }

@@ -7,6 +7,8 @@
 //! `.br` + `.gz` precompressed sidecars.
 
 mod split;
+#[cfg(test)]
+mod tests;
 mod toolchain;
 
 use std::collections::BTreeMap;
@@ -105,38 +107,7 @@ pub struct JsCodegenBuildSpec {
 /// minifies) `shim.js`, content-hashes both assets into `<out_dir>/<assets_subdir>/`, computes
 /// optional `sha384-` SRI digests, emits `.br`/`.gz` sidecars, and returns [`JsFallbackAssets`].
 pub fn pack_js_fallback(spec: &JsCodegenBuildSpec) -> Result<JsFallbackAssets, PackError> {
-    let search_from = spec
-        .manifest_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let paths = resolve_toolchain_paths(search_from)?;
-    let dylib = ensure_backend_dylib(&paths)?;
-    let sysroot = ensure_cached_sysroot(
-        &paths,
-        &dylib,
-        &spec.target_dir,
-        spec.release,
-        spec.optimize_std,
-    )?;
-    let compiled_path = compile_cdylib_to_js_with_split(
-        spec,
-        &paths,
-        &dylib,
-        &sysroot,
-        spec.split_prefix.as_deref(),
-    )?;
-    pack_js_fallback_from_split_dir(
-        &compiled_path,
-        &paths.runtime_dir,
-        &spec.lib_stem,
-        &spec.out_dir,
-        &spec.assets_subdir,
-        spec.release,
-        spec.precompress,
-        spec.emit_sri,
-        spec.cache_dir.as_deref(),
-    )
+    pack_js_fallback_with_split(spec, spec.split_prefix.as_deref())
 }
 
 /// Compiles a `wasm32-unknown-unknown` `cdylib` with `rustc-codegen-js` dynamic ESM splitting
@@ -146,6 +117,13 @@ pub fn pack_js_fallback(spec: &JsCodegenBuildSpec) -> Result<JsFallbackAssets, P
 pub fn pack_js_fallback_split(
     spec: &JsCodegenBuildSpec,
     split_prefix: &str,
+) -> Result<JsFallbackAssets, PackError> {
+    pack_js_fallback_with_split(spec, Some(split_prefix))
+}
+
+fn pack_js_fallback_with_split(
+    spec: &JsCodegenBuildSpec,
+    split_prefix: Option<&str>,
 ) -> Result<JsFallbackAssets, PackError> {
     let search_from = spec
         .manifest_path
@@ -162,7 +140,7 @@ pub fn pack_js_fallback_split(
         spec.optimize_std,
     )?;
     let compiled_path =
-        compile_cdylib_to_js_with_split(spec, &paths, &dylib, &sysroot, Some(split_prefix))?;
+        compile_cdylib_to_js_with_split(spec, &paths, &dylib, &sysroot, split_prefix)?;
     pack_js_fallback_from_split_dir(
         &compiled_path,
         &paths.runtime_dir,
@@ -371,6 +349,15 @@ pub fn compile_cdylib_to_js_with_split(
 
 /// Concatenates the ordered `runtime/*.js` fragments into `shim.js` and optionally minifies with `oxc`.
 pub fn assemble_shim_js(runtime_dir: &Path, minify: bool) -> Result<String, PackError> {
+    assemble_shim_with_format(runtime_dir, minify, false)
+}
+
+/// Shared shim assembler parameterized by output module format (classic script vs ESM).
+pub(super) fn assemble_shim_with_format(
+    runtime_dir: &Path,
+    minify: bool,
+    esm: bool,
+) -> Result<String, PackError> {
     let mut combined = String::with_capacity(200_000);
     for part in RUNTIME_SHIM_PARTS {
         let path = runtime_dir.join(format!("{part}.js"));
@@ -385,11 +372,53 @@ pub fn assemble_shim_js(runtime_dir: &Path, minify: bool) -> Result<String, Pack
             combined.push('\n');
         }
     }
+    if esm {
+        combined.push_str("export const __rt = globalThis.__rt;\n");
+    }
     if minify {
-        minify_classic_script(&combined).map_err(PackError::Message)
+        let (source_type, label) = if esm {
+            (SourceType::mjs(), "ESM runtime shim")
+        } else {
+            (SourceType::script(), "classic JS script")
+        };
+        minify_js(&combined, source_type, true, label).map_err(PackError::Message)
     } else {
         Ok(combined)
     }
+}
+
+/// Shared `oxc_minifier` root parameterized by [`SourceType`] (classic script vs ESM), whether
+/// to mangle identifiers, and diagnostic label.
+pub(super) fn minify_js(
+    source: &str,
+    source_type: SourceType,
+    mangle: bool,
+    label: &str,
+) -> Result<String, String> {
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, source_type).parse();
+    if !parsed.diagnostics.is_empty() {
+        let details = parsed
+            .diagnostics
+            .iter()
+            .take(5)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(format!("oxc failed to parse {label}: {details}"));
+    }
+    let mut program = parsed.program;
+    let min_opts = MinifierOptions {
+        mangle: mangle.then(MangleOptions::default),
+        compress: Some(CompressOptions::smallest()),
+        ..MinifierOptions::default()
+    };
+    let min_ret = Minifier::new(min_opts).minify(&allocator, &mut program);
+    Ok(Codegen::new()
+        .with_options(CodegenOptions::minify())
+        .with_scoping(min_ret.scoping)
+        .build(&program)
+        .code)
 }
 
 /// Parses and compresses a compiled classic app script via `oxc_minifier` (skipping whole-file
@@ -407,57 +436,12 @@ pub fn minify_app_script(source: &str) -> Result<String, String> {
     } else {
         source
     };
-    let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, input, SourceType::script()).parse();
-    if !parsed.diagnostics.is_empty() {
-        let details = parsed
-            .diagnostics
-            .iter()
-            .take(5)
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(format!("oxc failed to parse compiled app JS: {details}"));
-    }
-    let mut program = parsed.program;
-    let min_opts = MinifierOptions {
-        mangle: None,
-        compress: Some(CompressOptions::smallest()),
-        ..MinifierOptions::default()
-    };
-    let min_ret = Minifier::new(min_opts).minify(&allocator, &mut program);
-    Ok(Codegen::new()
-        .with_options(CodegenOptions::minify())
-        .with_scoping(min_ret.scoping)
-        .build(&program)
-        .code)
+    minify_js(input, SourceType::script(), false, "compiled app JS")
 }
 
 /// Parses and minifies a classic (non-module) JavaScript script via `oxc_minifier`.
 pub fn minify_classic_script(source: &str) -> Result<String, String> {
-    let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, source, SourceType::script()).parse();
-    if !parsed.diagnostics.is_empty() {
-        let details = parsed
-            .diagnostics
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(format!("oxc failed to parse classic JS script: {details}"));
-    }
-    let mut program = parsed.program;
-    let min_opts = MinifierOptions {
-        mangle: Some(MangleOptions::default()),
-        compress: Some(CompressOptions::smallest()),
-        ..MinifierOptions::default()
-    };
-    let min_ret = Minifier::new(min_opts).minify(&allocator, &mut program);
-    Ok(Codegen::new()
-        .with_options(CodegenOptions::minify())
-        .with_scoping(min_ret.scoping)
-        .build(&program)
-        .code)
+    minify_js(source, SourceType::script(), true, "classic JS script")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -516,69 +500,4 @@ fn extract_cdylib_artifact(cargo_json: &str, lib_stem: &str) -> Option<PathBuf> 
         }
     }
     fallback_wasm
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn assemble_and_minify_real_runtime_shim() {
-        let paths = resolve_toolchain_paths(Path::new(env!("CARGO_MANIFEST_DIR")))
-            .expect("resolve workspace paths");
-        let raw = assemble_shim_js(&paths.runtime_dir, false).expect("assemble raw shim");
-        let min = assemble_shim_js(&paths.runtime_dir, true).expect("minify shim");
-        assert!(raw.contains("initWbg"));
-        assert!(min.contains("initWbg"));
-        assert!(
-            min.len() < raw.len(),
-            "minified shim ({}) should be smaller than raw ({})",
-            min.len(),
-            raw.len()
-        );
-    }
-
-    #[test]
-    fn pack_js_fallback_from_compiled_hashes_sri_and_sidecars() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let paths = resolve_toolchain_paths(Path::new(env!("CARGO_MANIFEST_DIR")))
-            .expect("resolve paths");
-        let compiled = b"function demo_entry(){return 42;}globalThis.__wbg_programs=[];";
-        let fb = pack_js_fallback_from_compiled(
-            compiled,
-            &paths.runtime_dir,
-            "my_app",
-            dir.path(),
-            "assets",
-            true,
-            true,
-            true,
-            None,
-        )
-        .expect("pack js fallback");
-
-        assert!(fb.shim.path.starts_with("assets/shim."));
-        assert!(fb.shim.path.ends_with(".js"));
-        assert!(fb.app.path.starts_with("assets/my_app.fallback."));
-        assert!(fb.app.path.ends_with(".js"));
-        assert!(fb.shim.integrity.as_deref().unwrap_or("").starts_with("sha384-"));
-        assert!(fb.app.integrity.as_deref().unwrap_or("").starts_with("sha384-"));
-        assert!(fb.shim.br_bytes.is_some());
-        assert!(fb.app.gz_bytes.is_some());
-        assert!(dir.path().join(&fb.shim.path).is_file());
-        assert!(dir.path().join(format!("{}.br", fb.shim.path)).is_file());
-        assert!(dir.path().join(format!("{}.gz", fb.app.path)).is_file());
-    }
-
-    #[test]
-    fn minify_app_script_wraps_wbg_in_iife_without_duplicating_hoisted_consts() {
-        let blob = "X".repeat(2048);
-        let src = format!(
-            "const $blob=\"{blob}\";function entry(){{return $blob;}}\
-             globalThis.__wbg_programs=[{{exports:[{{fn:entry}}]}}];"
-        );
-        let out = minify_app_script(&src).expect("minify wbg app script");
-        assert_eq!(out.matches(&blob).count(), 1, "hoisted const must not be duplicated");
-        assert!(out.contains("globalThis.__wbg_programs"), "{out}");
-    }
 }

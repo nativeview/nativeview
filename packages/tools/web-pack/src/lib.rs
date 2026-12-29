@@ -13,6 +13,7 @@
 //! - `manifest_json`: reads and writes the asset manifest defined in `nativeview-web-delivery`.
 //! - `html`: standalone HTML entry URL rewriting and preload tag injection.
 
+pub mod fs_util;
 #[cfg(feature = "bindgen")]
 pub mod bindgen;
 #[cfg(feature = "bundle")]
@@ -51,6 +52,7 @@ pub mod wasm_opt;
 #[cfg(feature = "bundle")]
 pub mod wasm_split;
 
+pub use fs_util::{atomic_replace_file, atomic_replace_file_io};
 #[cfg(feature = "bundle")]
 pub use image_pipeline::{
     DEFAULT_IMAGE_QUALITY, DEFAULT_RESPONSIVE_IMAGE_WIDTHS, ImagePipelineConfig, ImageSourceInput,

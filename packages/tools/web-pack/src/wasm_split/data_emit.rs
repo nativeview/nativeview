@@ -1,13 +1,13 @@
 //! Active `DataSection` partitioning helpers for Primary and Secondary split WASM modules.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use wasm_encoder::reencode::{Reencode, utils as reencode_utils};
 use wasm_encoder::{ConstExpr, DataSection, ElementSection, Elements, ExportKind, ExportSection, RefType};
 use wasmparser::{Data, DataKind, ElementItems, ElementKind, ExternalKind};
 
-use super::graph::SplitPlan;
+use super::plan::SplitPlan;
 use super::ops;
 use super::parse::ParsedModule;
 use super::SplitError;
@@ -259,7 +259,7 @@ fn flush_expr_elem_run(
 
 pub(crate) fn ensure_primary_export(
     exports: &mut ExportSection,
-    existing: &mut HashMap<String, (ExternalKind, u32)>,
+    existing: &mut BTreeMap<String, (ExternalKind, u32)>,
     name: &str,
     kind: ExternalKind,
     index: u32,

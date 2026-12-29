@@ -14,7 +14,7 @@ mod validate;
 
 pub use self::trap_guard::render_wasm_trap_guard_js;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use oxc::allocator::{Allocator, ArenaVec, TakeIn};
@@ -58,8 +58,8 @@ pub struct JsBundleOptions {
     pub wasm_split_chunks: BTreeMap<String, String>,
     /// Optional Subresource Integrity map (`chunk_id` -> `sha384-...`) for split chunks.
     pub wasm_split_chunk_sri: BTreeMap<String, String>,
-    /// Set of `chunk_id`s that depend on the lazy common chunk (`shared.wasm`).
-    pub wasm_split_shared_deps: BTreeSet<String>,
+    /// Per-chunk topologically ordered shared chunk dependencies (`chunk_id` -> `[shared_id, ...]`).
+    pub wasm_split_chunk_deps: BTreeMap<String, Vec<String>>,
     /// Wrap default / `initSync` exports in a `WebAssembly.RuntimeError` trap-recovery guard
     /// forwarding traps to `globalThis.__nvOnCrash`, `document.__nvHost.onWasmTrap`, and
     /// `[data-nv-crash-fallback]` DOM fallbacks.
@@ -73,7 +73,7 @@ impl Default for JsBundleOptions {
             wasm_rewrite: None,
             wasm_split_chunks: BTreeMap::new(),
             wasm_split_chunk_sri: BTreeMap::new(),
-            wasm_split_shared_deps: BTreeSet::new(),
+            wasm_split_chunk_deps: BTreeMap::new(),
             wasm_trap_guard: false,
         }
     }
@@ -123,10 +123,10 @@ pub fn bundle_esm_entry(entry_path: &Path, opts: &JsBundleOptions) -> Result<Bun
         combined.push_str(render_wasm_trap_guard_js());
     }
     if !opts.wasm_split_chunks.is_empty() {
-        combined.push_str(&crate::wasm_split::render_chunk_loader_js_full(
+        combined.push_str(&crate::wasm_split::render_chunk_loader_js_with_deps(
             &opts.wasm_split_chunks,
             &opts.wasm_split_chunk_sri,
-            &opts.wasm_split_shared_deps,
+            &opts.wasm_split_chunk_deps,
         ));
     }
     for flat in &flattened {

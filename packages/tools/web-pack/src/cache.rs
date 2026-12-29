@@ -231,18 +231,7 @@ pub(crate) fn write_atomic(dst: &Path, bytes: &[u8]) -> io::Result<()> {
         std::process::id(),
     ));
     fs::write(&tmp, bytes)?;
-    if let Err(err) = fs::rename(&tmp, dst) {
-        #[cfg(windows)]
-        if dst.exists() {
-            let _ = fs::remove_file(dst);
-            if fs::rename(&tmp, dst).is_ok() {
-                return Ok(());
-            }
-        }
-        let _ = fs::remove_file(&tmp);
-        return Err(err);
-    }
-    Ok(())
+    crate::fs_util::atomic_replace_file_io(&tmp, dst)
 }
 
 #[cfg(test)]

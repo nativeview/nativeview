@@ -203,7 +203,10 @@ impl<'a> ParsedModule<'a> {
             let Some(chunk_id) = exp.name.strip_prefix(SPLIT_SYMBOL_PREFIX) else {
                 continue;
             };
-            if !is_valid_chunk_id(chunk_id) {
+            if !is_valid_chunk_id(chunk_id)
+                || chunk_id == super::SPLIT_SHARED_CHUNK_ID
+                || chunk_id.starts_with(super::SPLIT_SHARED_CHUNK_PREFIX)
+            {
                 return Err(SplitError::InvalidChunkId {
                     export_name: exp.name.to_owned(),
                     chunk_id: chunk_id.to_owned(),

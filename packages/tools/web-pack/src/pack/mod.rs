@@ -2,7 +2,7 @@
 
 mod wasm;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,7 @@ use crate::hosting::{
 use crate::image_pipeline::{ImagePipelineConfig, ImageSourceInput, pack_image_assets};
 use crate::js_bundle::{JsBundleOptions, bundle_esm_entry};
 use crate::wasm_opt::{WasmOptOptions, WasmOptReport};
+use crate::wasm_split::SplitOptions;
 use wasm::pack_wasm_asset;
 
 /// Error returned by [`pack_web_bundle`].
@@ -122,6 +123,8 @@ pub struct PackOptions {
     /// Run pure-Rust multi-chunk `wasm-split` when `__nv_split_<chunk_id>` exports are present
     /// (default `true`; zero-overhead no-op when no split exports exist).
     pub enable_wasm_split: bool,
+    /// Shared multi-route chunk extraction budget & thresholds for `wasm-split`.
+    pub wasm_split: SplitOptions,
     /// Emit `.br` (quality 11) and `.gz` (level 9) precompressed sidecars alongside raw files.
     pub precompress: bool,
     /// Compute and record `sha384-` Subresource Integrity digests in `AssetManifest`.
@@ -165,6 +168,7 @@ impl PackOptions {
             minify_js: true,
             wasm_opt: WasmOptOptions::default(),
             enable_wasm_split: true,
+            wasm_split: SplitOptions::default(),
             precompress: true,
             emit_sri: true,
             write_manifest: true,
@@ -194,6 +198,7 @@ impl PackOptions {
                 ..Default::default()
             },
             enable_wasm_split: true,
+            wasm_split: SplitOptions::default(),
             precompress: false,
             emit_sri: false,
             write_manifest: true,
@@ -272,7 +277,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
     let mut wasm_chunks = BTreeMap::new();
     let mut wasm_split_js_map = BTreeMap::new();
     let mut wasm_split_sri_map = BTreeMap::new();
-    let mut wasm_split_shared_deps = BTreeSet::new();
+    let mut wasm_split_chunk_deps = BTreeMap::new();
     let mut wasm_source_maps = BTreeMap::new();
     let mut dictionaries = Vec::new();
 
@@ -292,7 +297,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         wasm_chunks = packed.wasm_chunks;
         wasm_split_js_map = packed.wasm_split_js_map;
         wasm_split_sri_map = packed.wasm_split_sri_map;
-        wasm_split_shared_deps = packed.wasm_split_shared_deps;
+        wasm_split_chunk_deps = packed.wasm_split_chunk_deps;
         wasm_source_maps = packed.source_maps;
         dictionaries = packed.dictionaries;
     }
@@ -304,7 +309,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         wasm_rewrite: wasm_rewrite.clone(),
         wasm_split_chunks: wasm_split_js_map,
         wasm_split_chunk_sri: wasm_split_sri_map,
-        wasm_split_shared_deps,
+        wasm_split_chunk_deps,
         wasm_trap_guard: opts.wasm_trap_guard && input.wasm.is_some(),
     };
     let mut inlined_snippets = 0usize;
@@ -326,7 +331,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         wasm_rewrite,
         wasm_split_chunks: BTreeMap::new(),
         wasm_split_chunk_sri: BTreeMap::new(),
-        wasm_split_shared_deps: BTreeSet::new(),
+        wasm_split_chunk_deps: BTreeMap::new(),
         wasm_trap_guard: false,
     };
     let mut chunk_records = Vec::new();

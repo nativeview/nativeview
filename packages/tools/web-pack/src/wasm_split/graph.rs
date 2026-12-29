@@ -1,115 +1,35 @@
-//! Exclusive + shared (`shared.wasm`) call-graph partitioning and symbol planning.
+//! Multi-route call-graph reachability, soundness closure, and shared-cluster partitioning.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use wasmparser::ExternalKind;
 
+use super::bitset::compute_route_reachability;
+use super::cluster::{SharedCandidates, plan_shared_clusters};
 use super::graph_helpers::{
-    ChunkOwnership, IndirectTablePlan, ReachState, chunk_ownership_in, collect_const_expr_funcs,
-    collect_element_funcs, expand_joint_reachable, merge_sorted_ranges, plan_indirect_table,
+    IndirectTablePlan, ReachState, collect_const_expr_funcs, collect_element_funcs,
+    expand_joint_reachable, plan_indirect_table,
 };
 use super::ops::scan_function_body;
 use super::parse::ParsedModule;
+use super::plan::{SplitPlan, build_split_plan};
 use super::table_slots;
-use super::{SPLIT_SYMBOL_PREFIX, SplitError};
+use super::{SPLIT_SYMBOL_PREFIX, SplitError, SplitOptions};
 
 pub(crate) use super::graph_helpers::IndirectTablePlan as IndirectTablePlanReexport;
+pub(crate) use super::plan::{ChunkPlan, SplitPlan as SplitPlanReexport};
 
-/// Emission plan for the lazy common chunk (`shared.wasm`) holding items reachable from `>= 2`
-/// lazy chunks and unreachable from Primary.
-#[derive(Debug, Clone)]
-pub(crate) struct SharedPlan {
-    /// Original global function indices of all defined functions in `shared.wasm`.
-    pub shared_orig_funcs: Vec<u32>,
-    /// Shared `elem[0]` table slots `(slot_idx, orig_func_idx)` sorted by `slot_idx`.
-    pub shared_table_slots: Vec<(u32, u32)>,
-    /// Shared linear memory 0 data intervals `[start, end)` sorted & merged.
-    pub shared_data_ranges: Vec<(u32, u32)>,
-    /// Sorted unique original global function indices of Primary functions referenced by `shared`.
-    pub imported_primary_funcs: Vec<u32>,
-    /// Sorted unique original global indices referenced by `shared`.
-    pub imported_primary_globals: Vec<u32>,
-    /// Maps original global function index -> function index inside `shared.wasm`.
-    pub orig_to_shared_func: HashMap<u32, u32>,
-    /// Shared function indices (in `shared.wasm`'s index space) exported as `__nv_sp_sh_<idx>`.
-    pub exported_shared_funcs: BTreeSet<u32>,
-    /// Whether any function or data segment in `shared.wasm` accesses linear memory 0.
-    pub uses_memory: bool,
-}
-
-impl SharedPlan {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.shared_orig_funcs.is_empty()
-            && self.shared_table_slots.is_empty()
-            && self.shared_data_ranges.is_empty()
-    }
-}
-
-/// Emission plan for a single lazy secondary chunk.
-#[derive(Debug, Clone)]
-pub(crate) struct ChunkPlan {
-    pub chunk_id: String,
-    pub split_root_orig_func: u32,
-    pub table_slot: u32,
-    /// Original global function indices of all defined functions in this chunk (`[split_root, ...]`).
-    pub exclusive_orig_funcs: Vec<u32>,
-    /// Chunk-exclusive `elem[0]` table slots `(slot_idx, orig_func_idx)` sorted by `slot_idx`.
-    pub exclusive_table_slots: Vec<(u32, u32)>,
-    /// Chunk-exclusive linear memory 0 data intervals `[start, end)` sorted & merged.
-    pub exclusive_data_ranges: Vec<(u32, u32)>,
-    /// Sorted unique original global function indices of Primary functions referenced by this chunk.
-    pub imported_primary_funcs: Vec<u32>,
-    /// Sorted unique original global function indices of `shared.wasm` functions referenced by this chunk.
-    pub imported_shared_funcs: Vec<u32>,
-    /// Sorted unique original global indices referenced by this chunk.
-    pub imported_primary_globals: Vec<u32>,
-    /// Whether any function or data segment in this chunk accesses linear memory 0.
-    pub uses_memory: bool,
-    /// Whether `shared.wasm` must be instantiated before this chunk runs.
-    pub depends_on_shared: bool,
-}
-
-/// Complete partitioning plan for Primary + optional `shared.wasm` + all Secondary chunks.
-#[derive(Debug, Clone)]
-pub(crate) struct SplitPlan {
-    pub indirect_table: IndirectTablePlan,
-    /// Original defined function indices (0..num_defined) kept in Primary (in original order).
-    /// Includes all Primary functions AND all split-root trampolines.
-    pub primary_kept_def_indices: Vec<usize>,
-    /// Maps original global function index -> new Primary global function index.
-    pub orig_to_primary_func: HashMap<u32, u32>,
-    /// Maps split-root original global function index -> assigned dispatch table slot.
-    pub split_root_slots: HashMap<u32, u32>,
-    /// `elem[0]` table slots moved out of Primary into `shared.wasm` or secondary chunks.
-    pub partitioned_table_slots: HashSet<u32>,
-    /// Indices into `ParsedModule::elements` that are partitioned by `partitioned_table_slots`.
-    pub partitioned_elem_indices: HashSet<usize>,
-    /// Sorted, non-overlapping linear memory 0 `[start, end)` intervals moved out of Primary's
-    /// `DataSection` into `shared.wasm` or secondary chunks.
-    pub partitioned_data_ranges: Vec<(u32, u32)>,
-    /// Optional lazy common chunk plan (`None` when no items are shared exclusively by `>= 2` chunks).
-    pub shared: Option<SharedPlan>,
-    /// Per-chunk plans in deterministic `chunk_id` order.
-    pub chunks: Vec<ChunkPlan>,
-    /// New Primary global function indices that must be exported as `__nv_sp_fn_<idx>`.
-    pub primary_extra_fn_exports: BTreeSet<u32>,
-    /// Primary global indices that must be exported as `__nv_sp_g_<idx>`.
-    pub primary_extra_global_exports: BTreeSet<u32>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FuncPlacement {
-    Primary,
-    Exclusive(usize),
-    Shared,
-}
-
-pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPlan, SplitError> {
+pub(crate) fn partition_call_graph(
+    module: &ParsedModule<'_>,
+    opts: &SplitOptions,
+) -> Result<SplitPlan, SplitError> {
     let num_imp_funcs = module.num_imported_funcs();
     let num_def_funcs = module.defined_func_types.len();
-    let num_chunks = module.split_roots.len() as u32;
+    let num_routes = module.split_roots.len();
+    let min_shared_routes = opts.min_shared_routes.max(2);
+    let allow_shared = opts.max_shared_chunks > 0 && num_routes >= min_shared_routes;
 
-    let indirect_table = plan_indirect_table(module, num_chunks);
+    let indirect_table = plan_indirect_table(module, num_routes as u32);
     let dispatch_table_idx = indirect_table.table_idx();
 
     // 1. Scan every defined function body for calls, globals, memory, and primary-only ops.
@@ -118,46 +38,8 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
         summaries.push(scan_function_body(body, dispatch_table_idx)?);
     }
 
-    let split_root_set: HashSet<u32> = module
-        .split_roots
-        .iter()
-        .map(|r| r.orig_func_idx)
-        .collect();
-
-    // 1b. Analyze indirect-table (`elem[0]`) slot and static `DataObject` reachability when
-    //     relocation metadata is present.
-    let allow_slot_partitioning = matches!(indirect_table, IndirectTablePlan::GrowExisting { .. });
-    let slot_analysis =
-        table_slots::analyze_table_slots(module, dispatch_table_idx, allow_slot_partitioning)?;
-
-    // 2. Collect Primary roots (everything reachable without invoking a split root's real body).
-    let mut primary_roots: Vec<u32> = Vec::new();
-    for exp in &module.exports {
-        if exp.kind == ExternalKind::Func && !exp.name.starts_with(SPLIT_SYMBOL_PREFIX) {
-            primary_roots.push(exp.index);
-        }
-    }
-    if let Some(start_fn) = module.start {
-        primary_roots.push(start_fn);
-    }
-    for (elem_idx, elem) in module.elements.iter().enumerate() {
-        if slot_analysis
-            .as_ref()
-            .is_some_and(|a| a.partitioned_elem_indices.contains(&elem_idx))
-        {
-            continue;
-        }
-        collect_element_funcs(elem, &mut primary_roots)?;
-    }
-    for global in &module.globals {
-        collect_const_expr_funcs(&global.init_expr, &mut primary_roots)?;
-    }
-    for (def_idx, summary) in summaries.iter().enumerate() {
-        if summary.must_stay_primary {
-            primary_roots.push(num_imp_funcs + def_idx as u32);
-        }
-    }
-
+    let mut is_split_root = vec![false; num_def_funcs];
+    let mut split_root_set: BTreeSet<u32> = BTreeSet::new();
     for root in &module.split_roots {
         let def_idx = (root.orig_func_idx - num_imp_funcs) as usize;
         if summaries[def_idx].must_stay_primary {
@@ -166,9 +48,17 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
                 root.export_name
             )));
         }
+        is_split_root[def_idx] = true;
+        split_root_set.insert(root.orig_func_idx);
     }
 
-    // 3. Joint BFS reachability from Primary roots (stopping at split roots).
+    // 1b. Analyze indirect-table (`elem[0]`) slot and static `DataObject` reachability.
+    let allow_slot_partitioning = matches!(indirect_table, IndirectTablePlan::GrowExisting { .. });
+    let slot_analysis =
+        table_slots::analyze_table_slots(module, dispatch_table_idx, allow_slot_partitioning)?;
+
+    // 2. Collect Primary roots and run joint BFS reachability (stopping at split roots).
+    let primary_roots = collect_primary_roots(module, &summaries, slot_analysis.as_ref())?;
     let mut primary_state = ReachState::default();
     if let Some(ref analysis) = slot_analysis {
         let pinned_slots: Vec<u32> = analysis.pinned_primary_slots.iter().copied().collect();
@@ -196,378 +86,264 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
         );
     }
 
-    // 4. Joint BFS reachability from each split root (stopping at OTHER split roots).
-    let mut chunk_states: Vec<ReachState> = Vec::with_capacity(module.split_roots.len());
-    for root in &module.split_roots {
-        let mut state = ReachState::default();
-        let stop_at_other_root = |f: u32| f != root.orig_func_idx && split_root_set.contains(&f);
-        expand_joint_reachable(
-            &mut state,
-            &[root.orig_func_idx],
-            &[],
-            &[],
-            num_imp_funcs,
-            &summaries,
-            slot_analysis.as_ref(),
-            stop_at_other_root,
-        );
-        chunk_states.push(state);
-    }
-
-    // 4b. Joint fixed-point soundness closure for `elem[0]` slots and `DataObject`s:
-    //     - Unreached slots/data objects (0 chunks) or pinned objects stay in Primary.
-    //     - Exclusive slots (1 chunk) can target an exclusive function of that chunk OR a shared
-    //       function in `shared.wasm`.
-    //     - Shared slots (`>= 2` chunks) can target a shared function in `shared.wasm`.
-    //     - Any slot whose target is in Primary, imported, or a split root is pinned to Primary.
-    let mut chunk_exclusive_slots: Vec<Vec<(u32, u32)>> = vec![Vec::new(); module.split_roots.len()];
-    let mut shared_table_slots: Vec<(u32, u32)> = Vec::new();
-    let mut shared_slot_set: HashSet<u32> = HashSet::new();
-    let mut partitioned_table_slots = HashSet::new();
-    let partitioned_elem_indices = slot_analysis
+    // Prepare dense deterministic slot tables.
+    let mut slots_sorted: Vec<(u32, u32)> = slot_analysis
         .as_ref()
-        .map(|a| a.partitioned_elem_indices.clone())
+        .map(|a| a.slot_to_func.iter().map(|(&s, &f)| (s, f)).collect())
         .unwrap_or_default();
+    slots_sorted.sort_unstable_by_key(|&(slot, _)| slot);
+    let slot_to_dense: BTreeMap<u32, usize> = slots_sorted
+        .iter()
+        .enumerate()
+        .map(|(i, &(slot, _))| (slot, i))
+        .collect();
+    let num_objs = slot_analysis.as_ref().map_or(0, |a| a.data_objects.len());
 
-    if let Some(ref analysis) = slot_analysis {
-        loop {
-            let mut newly_pinned_funcs = Vec::new();
-            let mut newly_pinned_objs = Vec::new();
-            for (&slot, &orig_func) in &analysis.slot_to_func {
-                if primary_state.slots.contains(&slot) {
+    let primary_funcs: Vec<bool> = (0..num_def_funcs)
+        .map(|d| primary_state.funcs.contains(&(num_imp_funcs + d as u32)))
+        .collect();
+    let primary_slots: Vec<bool> = slots_sorted
+        .iter()
+        .map(|&(slot, _)| primary_state.slots.contains(&slot))
+        .collect();
+    let primary_objs: Vec<bool> = (0..num_objs)
+        .map(|o| primary_state.objs.contains(&o))
+        .collect();
+
+    // 3. Linear-time SCC + topological bitset reachability across all R routes.
+    let reach = compute_route_reachability(
+        num_imp_funcs,
+        num_def_funcs,
+        &module.split_roots,
+        &is_split_root,
+        &primary_funcs,
+        &primary_slots,
+        &primary_objs,
+        &slots_sorted,
+        &slot_to_dense,
+        &summaries,
+        slot_analysis.as_ref(),
+    );
+
+    // 4. Soundness + shared-eligibility fixed-point closure into `primary_state`.
+    let is_ineligible_multi =
+        |count: usize| count >= 2 && (!allow_shared || count < min_shared_routes);
+    close_primary_eligibility(
+        &mut primary_state,
+        num_imp_funcs,
+        num_def_funcs,
+        &is_split_root,
+        &split_root_set,
+        &slots_sorted,
+        &summaries,
+        slot_analysis.as_ref(),
+        &reach,
+        is_ineligible_multi,
+    );
+
+    // 5. Collect eligible shared candidates and run DAG-preserving multi-route clustering.
+    let any_data_segment_ops = summaries.iter().any(|s| s.uses_data_segment_ops);
+    let can_partition_data = slot_analysis
+        .as_ref()
+        .is_some_and(|a| a.can_partition_data && !any_data_segment_ops);
+
+    let mut cand_funcs = Vec::new();
+    let mut cand_slots = Vec::new();
+    let mut cand_objs = Vec::new();
+    if allow_shared {
+        for def_idx in 0..num_def_funcs {
+            let orig_fn = num_imp_funcs + def_idx as u32;
+            if is_split_root[def_idx] || primary_state.funcs.contains(&orig_fn) {
+                continue;
+            }
+            if reach.func_routes[def_idx].count() >= min_shared_routes {
+                let body_bytes = module.code_bodies[def_idx].range().len();
+                cand_funcs.push((orig_fn, body_bytes, reach.func_routes[def_idx].clone()));
+            }
+        }
+        for (si, &(slot, target_fn)) in slots_sorted.iter().enumerate() {
+            if primary_state.slots.contains(&slot) {
+                continue;
+            }
+            if reach.slot_routes[si].count() >= min_shared_routes {
+                cand_slots.push((slot, target_fn, reach.slot_routes[si].clone()));
+            }
+        }
+        if can_partition_data && let Some(ref analysis) = slot_analysis {
+            for (obj_id, obj) in analysis.data_objects.iter().enumerate() {
+                if primary_state.objs.contains(&obj_id)
+                    || analysis.pinned_primary_data_objs.contains(&obj_id)
+                {
                     continue;
                 }
-                let slot_owner = chunk_ownership_in(&chunk_states, |s| s.slots.contains(&slot));
-                let func_can_leave_primary = orig_func >= num_imp_funcs
-                    && !split_root_set.contains(&orig_func)
-                    && !primary_state.funcs.contains(&orig_func);
-                let func_ok = match slot_owner {
-                    ChunkOwnership::Exclusive(owner) => {
-                        func_can_leave_primary
-                            && matches!(
-                                chunk_ownership_in(&chunk_states, |s| s.funcs.contains(&orig_func)),
-                                ChunkOwnership::Exclusive(f_owner) if f_owner == owner
-                            )
-                            || (func_can_leave_primary
-                                && chunk_ownership_in(&chunk_states, |s| {
-                                    s.funcs.contains(&orig_func)
-                                }) == ChunkOwnership::Shared)
-                    }
-                    ChunkOwnership::Shared => {
-                        func_can_leave_primary
-                            && chunk_ownership_in(&chunk_states, |s| s.funcs.contains(&orig_func))
-                                == ChunkOwnership::Shared
-                    }
-                    ChunkOwnership::None => false,
-                };
-                if !func_ok {
-                    primary_state.slots.insert(slot);
-                    if func_can_leave_primary {
-                        newly_pinned_funcs.push(orig_func);
-                    }
+                if reach.obj_routes[obj_id].count() >= min_shared_routes {
+                    let len = obj.end.saturating_sub(obj.start) as usize;
+                    cand_objs.push((obj_id, len, reach.obj_routes[obj_id].clone()));
                 }
             }
-            for obj_id in 0..analysis.data_objects.len() {
+        }
+    }
+
+    let cluster_outcome = plan_shared_clusters(
+        SharedCandidates {
+            num_imp_funcs,
+            funcs: cand_funcs,
+            slots: cand_slots,
+            objs: cand_objs,
+            summaries: &summaries,
+            analysis: slot_analysis.as_ref(),
+        },
+        opts,
+    )?;
+
+    if cluster_outcome.fallback_to_primary {
+        close_primary_eligibility(
+            &mut primary_state,
+            num_imp_funcs,
+            num_def_funcs,
+            &is_split_root,
+            &split_root_set,
+            &slots_sorted,
+            &summaries,
+            slot_analysis.as_ref(),
+            &reach,
+            |count| count >= 2,
+        );
+    }
+
+    // 6. Materialize final Primary, Shared-DAG, and Secondary route chunk plans.
+    build_split_plan(
+        module,
+        indirect_table,
+        &is_split_root,
+        &primary_state,
+        &slots_sorted,
+        &summaries,
+        slot_analysis.as_ref(),
+        can_partition_data,
+        &reach,
+        &cluster_outcome.clusters,
+    )
+}
+
+fn collect_primary_roots(
+    module: &ParsedModule<'_>,
+    summaries: &[super::ops::FuncSummary],
+    slot_analysis: Option<&table_slots::TableSlotAnalysis>,
+) -> Result<Vec<u32>, SplitError> {
+    let num_imp_funcs = module.num_imported_funcs();
+    let mut primary_roots = Vec::new();
+    for exp in &module.exports {
+        if exp.kind == ExternalKind::Func && !exp.name.starts_with(SPLIT_SYMBOL_PREFIX) {
+            primary_roots.push(exp.index);
+        }
+    }
+    if let Some(start_fn) = module.start {
+        primary_roots.push(start_fn);
+    }
+    for (elem_idx, elem) in module.elements.iter().enumerate() {
+        if slot_analysis.is_some_and(|a| a.partitioned_elem_indices.contains(&elem_idx)) {
+            continue;
+        }
+        collect_element_funcs(elem, &mut primary_roots)?;
+    }
+    for global in &module.globals {
+        collect_const_expr_funcs(&global.init_expr, &mut primary_roots)?;
+    }
+    for (def_idx, summary) in summaries.iter().enumerate() {
+        if summary.must_stay_primary {
+            primary_roots.push(num_imp_funcs + def_idx as u32);
+        }
+    }
+    Ok(primary_roots)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn close_primary_eligibility(
+    primary_state: &mut ReachState,
+    num_imp_funcs: u32,
+    num_def_funcs: usize,
+    is_split_root: &[bool],
+    split_root_set: &BTreeSet<u32>,
+    slots_sorted: &[(u32, u32)],
+    summaries: &[super::ops::FuncSummary],
+    slot_analysis: Option<&table_slots::TableSlotAnalysis>,
+    reach: &super::bitset::ItemReachability,
+    ineligible_multi: impl Fn(usize) -> bool,
+) {
+    loop {
+        let mut newly_pinned_funcs = Vec::new();
+        let mut newly_pinned_slots = Vec::new();
+        let mut newly_pinned_objs = Vec::new();
+
+        for def_idx in 0..num_def_funcs {
+            let orig_fn = num_imp_funcs + def_idx as u32;
+            if is_split_root[def_idx] || primary_state.funcs.contains(&orig_fn) {
+                continue;
+            }
+            let c = reach.func_routes[def_idx].count();
+            if c == 0 || ineligible_multi(c) {
+                newly_pinned_funcs.push(orig_fn);
+            }
+        }
+        for (si, &(slot, orig_fn)) in slots_sorted.iter().enumerate() {
+            if primary_state.slots.contains(&slot) {
+                continue;
+            }
+            let c = reach.slot_routes[si].count();
+            let target_in_primary = orig_fn < num_imp_funcs
+                || split_root_set.contains(&orig_fn)
+                || primary_state.funcs.contains(&orig_fn);
+            let target_ok = !target_in_primary && {
+                let def_idx = (orig_fn - num_imp_funcs) as usize;
+                let fc = reach.func_routes[def_idx].count();
+                fc > 0 && !ineligible_multi(fc)
+            };
+            if c == 0 || ineligible_multi(c) || !target_ok {
+                newly_pinned_slots.push(slot);
+                if orig_fn >= num_imp_funcs
+                    && !split_root_set.contains(&orig_fn)
+                    && !primary_state.funcs.contains(&orig_fn)
+                {
+                    newly_pinned_funcs.push(orig_fn);
+                }
+            }
+        }
+        if let Some(analysis) = slot_analysis {
+            for (obj_id, routes) in reach
+                .obj_routes
+                .iter()
+                .enumerate()
+                .take(analysis.data_objects.len())
+            {
                 if primary_state.objs.contains(&obj_id) {
                     continue;
                 }
+                let c = routes.count();
                 if analysis.pinned_primary_data_objs.contains(&obj_id)
-                    || chunk_ownership_in(&chunk_states, |s| s.objs.contains(&obj_id))
-                        == ChunkOwnership::None
+                    || c == 0
+                    || ineligible_multi(c)
                 {
                     newly_pinned_objs.push(obj_id);
                 }
             }
-            if newly_pinned_funcs.is_empty() && newly_pinned_objs.is_empty() {
-                break;
-            }
-            expand_joint_reachable(
-                &mut primary_state,
-                &newly_pinned_funcs,
-                &[],
-                &newly_pinned_objs,
-                num_imp_funcs,
-                &summaries,
-                Some(analysis),
-                |f| split_root_set.contains(&f),
-            );
         }
 
-        for (&slot, &orig_func) in &analysis.slot_to_func {
-            if primary_state.slots.contains(&slot) {
-                continue;
-            }
-            match chunk_ownership_in(&chunk_states, |s| s.slots.contains(&slot)) {
-                ChunkOwnership::Exclusive(owner) => {
-                    chunk_exclusive_slots[owner].push((slot, orig_func));
-                    partitioned_table_slots.insert(slot);
-                }
-                ChunkOwnership::Shared => {
-                    shared_table_slots.push((slot, orig_func));
-                    shared_slot_set.insert(slot);
-                    partitioned_table_slots.insert(slot);
-                }
-                ChunkOwnership::None => {}
-            }
+        if newly_pinned_funcs.is_empty()
+            && newly_pinned_slots.is_empty()
+            && newly_pinned_objs.is_empty()
+        {
+            break;
         }
-        for slots in &mut chunk_exclusive_slots {
-            slots.sort_unstable_by_key(|&(slot, _)| slot);
-        }
-        shared_table_slots.sort_unstable_by_key(|&(slot, _)| slot);
+        expand_joint_reachable(
+            primary_state,
+            &newly_pinned_funcs,
+            &newly_pinned_slots,
+            &newly_pinned_objs,
+            num_imp_funcs,
+            summaries,
+            slot_analysis,
+            |f| split_root_set.contains(&f),
+        );
     }
-
-    // 4c. Partition exclusive AND shared (`>= 2` chunks, 0 Primary) `DataObject` intervals out of
-    //     Primary's `DataSection`.
-    let mut chunk_exclusive_data: Vec<Vec<(u32, u32)>> = vec![Vec::new(); module.split_roots.len()];
-    let mut shared_data_ranges: Vec<(u32, u32)> = Vec::new();
-    let mut shared_obj_set: HashSet<usize> = HashSet::new();
-    let mut partitioned_data_ranges: Vec<(u32, u32)> = Vec::new();
-    let any_data_segment_ops = summaries.iter().any(|s| s.uses_data_segment_ops);
-    if let Some(ref analysis) = slot_analysis
-        && analysis.can_partition_data
-        && !any_data_segment_ops
-    {
-        for (obj_id, obj) in analysis.data_objects.iter().enumerate() {
-            if primary_state.objs.contains(&obj_id)
-                || analysis.pinned_primary_data_objs.contains(&obj_id)
-            {
-                continue;
-            }
-            match chunk_ownership_in(&chunk_states, |s| s.objs.contains(&obj_id)) {
-                ChunkOwnership::Exclusive(owner) => {
-                    chunk_exclusive_data[owner].push((obj.start, obj.end));
-                    partitioned_data_ranges.push((obj.start, obj.end));
-                }
-                ChunkOwnership::Shared => {
-                    shared_data_ranges.push((obj.start, obj.end));
-                    shared_obj_set.insert(obj_id);
-                    partitioned_data_ranges.push((obj.start, obj.end));
-                }
-                ChunkOwnership::None => {}
-            }
-        }
-        for ranges in &mut chunk_exclusive_data {
-            merge_sorted_ranges(ranges);
-        }
-        merge_sorted_ranges(&mut shared_data_ranges);
-        merge_sorted_ranges(&mut partitioned_data_ranges);
-    }
-
-    // 5. Classify defined functions into Primary, Exclusive(chunk_idx), or Shared (`>= 2` chunks).
-    let mut placement: Vec<FuncPlacement> = vec![FuncPlacement::Primary; num_def_funcs];
-    let mut shared_orig_funcs: Vec<u32> = Vec::new();
-    for (def_idx, place) in placement.iter_mut().enumerate() {
-        let orig_func = num_imp_funcs + def_idx as u32;
-        if split_root_set.contains(&orig_func) || primary_state.funcs.contains(&orig_func) {
-            continue;
-        }
-        match chunk_ownership_in(&chunk_states, |s| s.funcs.contains(&orig_func)) {
-            ChunkOwnership::Exclusive(owner) => *place = FuncPlacement::Exclusive(owner),
-            ChunkOwnership::Shared => {
-                *place = FuncPlacement::Shared;
-                shared_orig_funcs.push(orig_func);
-            }
-            ChunkOwnership::None => {}
-        }
-    }
-    let shared_func_set: HashSet<u32> = shared_orig_funcs.iter().copied().collect();
-
-    // 6. Build Primary kept-function list & index map (imports stay 0..num_imp_funcs; kept defined
-    //    functions include Primary functions AND all split-root trampolines).
-    let mut primary_kept_def_indices = Vec::new();
-    let mut orig_to_primary_func = HashMap::new();
-    for imp_idx in 0..num_imp_funcs {
-        orig_to_primary_func.insert(imp_idx, imp_idx);
-    }
-    let mut next_primary_func = num_imp_funcs;
-    for (def_idx, place) in placement.iter().enumerate() {
-        if *place == FuncPlacement::Primary {
-            let orig_func = num_imp_funcs + def_idx as u32;
-            primary_kept_def_indices.push(def_idx);
-            orig_to_primary_func.insert(orig_func, next_primary_func);
-            next_primary_func += 1;
-        }
-    }
-
-    // 6b. Build `SharedPlan` if any functions, table slots, or data ranges are shared across chunks.
-    let mut primary_extra_fn_exports = BTreeSet::new();
-    let mut primary_extra_global_exports = BTreeSet::new();
-    let has_shared = !shared_orig_funcs.is_empty()
-        || !shared_table_slots.is_empty()
-        || !shared_data_ranges.is_empty();
-
-    let mut shared_plan = if has_shared {
-        let mut imp_fn_set = BTreeSet::new();
-        let mut imp_global_set = BTreeSet::new();
-        let mut uses_memory = !shared_data_ranges.is_empty();
-
-        for &orig_func in &shared_orig_funcs {
-            let def_idx = (orig_func - num_imp_funcs) as usize;
-            let summary = &summaries[def_idx];
-            if summary.uses_memory {
-                uses_memory = true;
-            }
-            for &callee in &summary.called_funcs {
-                if !shared_func_set.contains(&callee) {
-                    let &primary_idx = orig_to_primary_func.get(&callee).ok_or_else(|| {
-                        SplitError::Encode(format!(
-                            "internal error: shared chunk calls function {callee} missing from Primary"
-                        ))
-                    })?;
-                    imp_fn_set.insert(callee);
-                    primary_extra_fn_exports.insert(primary_idx);
-                }
-            }
-            for &g in &summary.used_globals {
-                imp_global_set.insert(g);
-                primary_extra_global_exports.insert(g);
-            }
-        }
-        if uses_memory && module.memory0_type().is_none() {
-            return Err(SplitError::Parse(
-                "shared chunk uses linear memory but module defines no memory 0".to_owned(),
-            ));
-        }
-
-        let imported_primary_funcs: Vec<u32> = imp_fn_set.into_iter().collect();
-        let mut orig_to_shared_func = HashMap::new();
-        for (i, &orig_fn) in imported_primary_funcs.iter().enumerate() {
-            orig_to_shared_func.insert(orig_fn, i as u32);
-        }
-        let num_sh_imp = imported_primary_funcs.len() as u32;
-        for (i, &orig_fn) in shared_orig_funcs.iter().enumerate() {
-            orig_to_shared_func.insert(orig_fn, num_sh_imp + i as u32);
-        }
-
-        Some(SharedPlan {
-            shared_orig_funcs,
-            shared_table_slots,
-            shared_data_ranges,
-            imported_primary_funcs,
-            imported_primary_globals: imp_global_set.into_iter().collect(),
-            orig_to_shared_func,
-            exported_shared_funcs: BTreeSet::new(),
-            uses_memory,
-        })
-    } else {
-        None
-    };
-
-    // 7. Build per-chunk plans and collect Primary + Shared exports required by secondary chunks.
-    let slot_base = indirect_table.slot_base();
-    let mut split_root_slots = HashMap::new();
-    let mut chunks = Vec::with_capacity(module.split_roots.len());
-
-    for (chunk_idx, root) in module.split_roots.iter().enumerate() {
-        let table_slot = slot_base + chunk_idx as u32;
-        split_root_slots.insert(root.orig_func_idx, table_slot);
-
-        let mut exclusive_orig_funcs = vec![root.orig_func_idx];
-        for (def_idx, place) in placement.iter().enumerate() {
-            if *place == FuncPlacement::Exclusive(chunk_idx) {
-                exclusive_orig_funcs.push(num_imp_funcs + def_idx as u32);
-            }
-        }
-        let exclusive_set: HashSet<u32> = exclusive_orig_funcs.iter().copied().collect();
-
-        let mut imported_primary_fn_set = BTreeSet::new();
-        let mut imported_shared_fn_set = BTreeSet::new();
-        let mut imported_global_set = BTreeSet::new();
-        let mut uses_memory = false;
-
-        for &orig_func in &exclusive_orig_funcs {
-            let def_idx = (orig_func - num_imp_funcs) as usize;
-            let summary = &summaries[def_idx];
-            if summary.uses_memory {
-                uses_memory = true;
-            }
-            for &callee in &summary.called_funcs {
-                if exclusive_set.contains(&callee) {
-                    continue;
-                }
-                if shared_func_set.contains(&callee) {
-                    imported_shared_fn_set.insert(callee);
-                    if let Some(ref mut sp) = shared_plan {
-                        let sh_idx = sp.orig_to_shared_func[&callee];
-                        sp.exported_shared_funcs.insert(sh_idx);
-                    }
-                } else {
-                    let &primary_idx = orig_to_primary_func.get(&callee).ok_or_else(|| {
-                        SplitError::Encode(format!(
-                            "internal error: chunk '{}' calls function {callee} missing from Primary",
-                            root.chunk_id
-                        ))
-                    })?;
-                    imported_primary_fn_set.insert(callee);
-                    primary_extra_fn_exports.insert(primary_idx);
-                }
-            }
-            for &g in &summary.used_globals {
-                imported_global_set.insert(g);
-                primary_extra_global_exports.insert(g);
-            }
-        }
-
-        let exclusive_table_slots = std::mem::take(&mut chunk_exclusive_slots[chunk_idx]);
-        for &(_, orig_fn) in &exclusive_table_slots {
-            if shared_func_set.contains(&orig_fn) {
-                imported_shared_fn_set.insert(orig_fn);
-                if let Some(ref mut sp) = shared_plan {
-                    let sh_idx = sp.orig_to_shared_func[&orig_fn];
-                    sp.exported_shared_funcs.insert(sh_idx);
-                }
-            }
-        }
-
-        let exclusive_data_ranges = std::mem::take(&mut chunk_exclusive_data[chunk_idx]);
-        if !exclusive_data_ranges.is_empty() {
-            uses_memory = true;
-        }
-
-        if uses_memory && module.memory0_type().is_none() {
-            return Err(SplitError::Parse(format!(
-                "chunk '{}' uses linear memory but module defines no memory 0",
-                root.chunk_id
-            )));
-        }
-
-        let uses_shared_data = chunk_states[chunk_idx]
-            .objs
-            .iter()
-            .any(|o| shared_obj_set.contains(o));
-        let uses_shared_slots = chunk_states[chunk_idx]
-            .slots
-            .iter()
-            .any(|s| shared_slot_set.contains(s));
-        let depends_on_shared = shared_plan.as_ref().is_some_and(|sp| !sp.is_empty())
-            && (!imported_shared_fn_set.is_empty() || uses_shared_data || uses_shared_slots);
-
-        chunks.push(ChunkPlan {
-            chunk_id: root.chunk_id.clone(),
-            split_root_orig_func: root.orig_func_idx,
-            table_slot,
-            exclusive_orig_funcs,
-            exclusive_table_slots,
-            exclusive_data_ranges,
-            imported_primary_funcs: imported_primary_fn_set.into_iter().collect(),
-            imported_shared_funcs: imported_shared_fn_set.into_iter().collect(),
-            imported_primary_globals: imported_global_set.into_iter().collect(),
-            uses_memory,
-            depends_on_shared,
-        });
-    }
-
-    Ok(SplitPlan {
-        indirect_table,
-        primary_kept_def_indices,
-        orig_to_primary_func,
-        split_root_slots,
-        partitioned_table_slots,
-        partitioned_elem_indices,
-        partitioned_data_ranges,
-        shared: shared_plan.filter(|sp| !sp.is_empty()),
-        chunks,
-        primary_extra_fn_exports,
-        primary_extra_global_exports,
-    })
 }
