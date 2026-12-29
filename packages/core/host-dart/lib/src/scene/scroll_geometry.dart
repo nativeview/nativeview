@@ -4,9 +4,24 @@ library;
 import 'dart:math' as math;
 
 import '../generated/nv_abi_const.generated.dart'
-    show nvScrollSnapProximityMaxPx, nvScrollSnapProximityRatioDen, nvScrollSnapProximityRatioNum;
+    show
+        nvBoxKindContents,
+        nvBoxKindNone,
+        nvLayoutDirRtl,
+        nvScrollSnapProximityMaxPx,
+        nvScrollSnapProximityRatioDen,
+        nvScrollSnapProximityRatioNum;
 import '../generated/nv_tables.generated.dart'
-    show NvScrollAxes, NvScrollSnapAlign, NvScrollSnapStop, NvScrollSnapStrictness;
+    show
+        LayoutTable,
+        NvScrollAxes,
+        NvScrollSnapAlign,
+        NvScrollSnapAxis,
+        NvScrollSnapStop,
+        NvScrollSnapStrictness,
+        ScrollTable;
+import 'reader.dart' show SceneReader;
+import 'table_reader.dart' show TableReader;
 
 /// Single-axis scroll fading-edge extents `(startPx, endPx)`.
 (double, double) nvComputeFadingEdgeExtents(double scrollOffset, double contentExtent, double viewportExtent, double length) {
@@ -247,4 +262,119 @@ NvItemSnapAxisResult? nvResolveItemSnapAxis(
     return null;
   }
   return best;
+}
+
+/// Visits live scroll-snap descendant slots of [containerIdx], descending through `display: contents`.
+void nvForEachSnapChild(
+  SceneReader s,
+  TableReader? layout,
+  int containerIdx,
+  void Function(int childIdx, int align, int stop, int itemIndex) visit,
+) {
+  var itemIdx = 0;
+  void walk(int parentIdx, int depth) {
+    if (depth >= 16) return;
+    for (final childId in s.children(parentIdx)) {
+      final idx = s.indexOf(childId);
+      if (idx <= 0 || !s.isLive(idx) || s.facts.boxKindsAt(idx) == nvBoxKindNone) continue;
+      if (s.facts.boxKindsAt(idx) == nvBoxKindContents) {
+        walk(idx, depth + 1);
+        continue;
+      }
+      final lr = s.rowOf(layout, idx);
+      final align = lr >= 0 ? layout!.enumValue(lr, LayoutTable.scrollSnapAlign) : NvScrollSnapAlign.none;
+      if (align == NvScrollSnapAlign.none) continue;
+      final stop = lr >= 0 ? layout!.enumValue(lr, LayoutTable.scrollSnapStop) : NvScrollSnapStop.normal;
+      visit(idx, align, stop, itemIdx++);
+    }
+  }
+  walk(containerIdx, 0);
+}
+
+/// Resolves scene-level scroll snap (paging or CSS item snap) for [containerIdx] given its
+/// content size `(contentW, contentH)`.
+NvSceneScrollSnapResult nvResolveSceneScrollSnap(
+  SceneReader s,
+  TableReader? layout,
+  TableReader? scroll,
+  int containerIdx, {
+  required double contentW,
+  required double contentH,
+  required double currentX,
+  required double currentY,
+  required double projectedX,
+  required double projectedY,
+}) {
+  final boxLeft = s.x(containerIdx), boxTop = s.y(containerIdx);
+  final vw = s.width(containerIdx), vh = s.height(containerIdx);
+  final maxX = contentW > vw ? contentW - vw : 0.0;
+  final maxY = contentH > vh ? contentH - vh : 0.0;
+  final curX = currentX.isFinite ? currentX.clamp(0.0, maxX).toDouble() : 0.0;
+  final curY = currentY.isFinite ? currentY.clamp(0.0, maxY).toDouble() : 0.0;
+  final projX = projectedX.isFinite ? projectedX.clamp(0.0, maxX).toDouble() : curX;
+  final projY = projectedY.isFinite ? projectedY.clamp(0.0, maxY).toDouble() : curY;
+  final sr = s.rowOf(scroll, containerIdx);
+  final axes = sr >= 0 ? scroll!.enumValue(sr, ScrollTable.axes) : NvScrollAxes.vertical;
+  final allowX = axes == NvScrollAxes.horizontal || axes == NvScrollAxes.both;
+  final allowY = axes == NvScrollAxes.vertical || axes == NvScrollAxes.both;
+  final snapAxis = sr >= 0 ? scroll!.enumValue(sr, ScrollTable.scrollSnapAxis) : NvScrollSnapAxis.none;
+
+  if (snapAxis == NvScrollSnapAxis.none) {
+    if (sr < 0 || !scroll!.boolean(sr, ScrollTable.paging)) {
+      return (x: projX, y: projY, snappedX: false, snappedY: false, itemIndexPlusOne: 0);
+    }
+    final p = nvPagingSnapTarget(
+      axes: axes, x: projX, y: projY, viewportW: vw, viewportH: vh, contentW: contentW, contentH: contentH,
+    );
+    return (x: p.x, y: p.y, snappedX: allowX && vw > 0.0, snappedY: allowY && vh > 0.0, itemIndexPlusOne: 0);
+  }
+
+  final strictness = scroll!.enumValue(sr, ScrollTable.scrollSnapStrictness);
+  final padTop = scroll.u32(sr, ScrollTable.scrollPaddingTop).toDouble();
+  final padRight = scroll.u32(sr, ScrollTable.scrollPaddingRight).toDouble();
+  final padBottom = scroll.u32(sr, ScrollTable.scrollPaddingBottom).toDouble();
+  final padLeft = scroll.u32(sr, ScrollTable.scrollPaddingLeft).toDouble();
+  final isRtl = containerIdx >= 0 && s.facts.layoutDirectionAt(containerIdx) == nvLayoutDirRtl;
+  final snapX = allowX && (snapAxis == NvScrollSnapAxis.x || snapAxis == NvScrollSnapAxis.both);
+  final snapY = allowY && (snapAxis == NvScrollSnapAxis.y || snapAxis == NvScrollSnapAxis.both);
+
+  var outX = projX, outY = projY;
+  NvItemSnapAxisResult? resX;
+  NvItemSnapAxisResult? resY;
+
+  if (snapX && vw > 0.0) {
+    resX = nvResolveItemSnapAxis(
+      NvItemSnapAxisParams(
+        currentOffset: curX, projectedOffset: projX, velocity: projX - curX, viewport: vw,
+        minOffset: 0.0, maxOffset: maxX, padStart: padLeft, padEnd: padRight, strictness: strictness, isRtl: isRtl,
+      ),
+      (emit) => nvForEachSnapChild(s, layout, containerIdx, (cidx, align, stop, itemIdx) {
+        emit((start: s.x(cidx) - boxLeft, extent: s.width(cidx), align: align, stop: stop, index: itemIdx));
+      }),
+    );
+    if (resX != null) outX = resX.offset;
+  }
+
+  if (snapY && vh > 0.0) {
+    resY = nvResolveItemSnapAxis(
+      NvItemSnapAxisParams(
+        currentOffset: curY, projectedOffset: projY, velocity: projY - curY, viewport: vh,
+        minOffset: 0.0, maxOffset: maxY, padStart: padTop, padEnd: padBottom, strictness: strictness, isRtl: false,
+      ),
+      (emit) => nvForEachSnapChild(s, layout, containerIdx, (cidx, align, stop, itemIdx) {
+        emit((start: s.y(cidx) - boxTop, extent: s.height(cidx), align: align, stop: stop, index: itemIdx));
+      }),
+    );
+    if (resY != null) outY = resY.offset;
+  }
+
+  final int idxPlusOne;
+  if (resX != null && (resY == null || (projX - curX).abs() >= (projY - curY).abs())) {
+    idxPlusOne = resX.itemIndex + 1;
+  } else if (resY != null) {
+    idxPlusOne = resY.itemIndex + 1;
+  } else {
+    idxPlusOne = 0;
+  }
+  return (x: outX, y: outY, snappedX: resX != null, snappedY: resY != null, itemIndexPlusOne: idxPlusOne);
 }

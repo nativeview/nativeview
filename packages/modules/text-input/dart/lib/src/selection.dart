@@ -92,41 +92,31 @@ NvTextSelection? decodeTextInputSelectionPayload(List<int>? payload) {
   return NvTextSelection(payload[0] & 0xFFFFFFFF, payload[1] & 0xFFFFFFFF);
 }
 
-/// Clamps [byteOffset] down to a valid UTF-8 character boundary within [text] (matching Rust
-/// `str::floor_char_boundary(byte_offset.min(text.len()))`).
-int clampUtf8ByteOffset(String text, int byteOffset) {
-  if (byteOffset <= 0 || text.isEmpty) return 0;
+(int, int) _scanUtf8ByteOffset(String text, int byteOffset) {
+  if (byteOffset <= 0 || text.isEmpty) return (0, 0);
   final n = text.length;
   var u16Pos = 0;
   var bytePos = 0;
   while (u16Pos < n) {
     final (stepU16, stepUtf8) = _advanceCodePoint(text, u16Pos, n);
     if (bytePos + stepUtf8 > byteOffset) {
-      return bytePos;
+      return (u16Pos, bytePos);
     }
     u16Pos += stepU16;
     bytePos += stepUtf8;
   }
-  return bytePos;
+  return (u16Pos, bytePos);
 }
+
+/// Clamps [byteOffset] down to a valid UTF-8 character boundary within [text] (matching Rust
+/// `str::floor_char_boundary(byte_offset.min(text.len()))`).
+int clampUtf8ByteOffset(String text, int byteOffset) =>
+    _scanUtf8ByteOffset(text, byteOffset).$2;
 
 /// Converts a UTF-8 byte offset in [text] to a UTF-16 code-unit offset without intermediate
 /// allocations, clamping out-of-bounds or mid-codepoint offsets down to a scalar boundary.
-int utf8ByteToUtf16Offset(String text, int byteOffset) {
-  if (byteOffset <= 0 || text.isEmpty) return 0;
-  final n = text.length;
-  var u16Pos = 0;
-  var bytePos = 0;
-  while (u16Pos < n) {
-    final (stepU16, stepUtf8) = _advanceCodePoint(text, u16Pos, n);
-    if (bytePos + stepUtf8 > byteOffset) {
-      return u16Pos;
-    }
-    u16Pos += stepU16;
-    bytePos += stepUtf8;
-  }
-  return u16Pos;
-}
+int utf8ByteToUtf16Offset(String text, int byteOffset) =>
+    _scanUtf8ByteOffset(text, byteOffset).$1;
 
 /// Converts a UTF-16 code-unit offset in [text] to a UTF-8 byte offset without intermediate
 /// allocations.

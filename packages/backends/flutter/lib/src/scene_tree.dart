@@ -192,24 +192,8 @@ final class NvSceneTree {
 
   bool hasScrollSnap(int index) => scrollPaging(index) || scrollSnapAxis(index) != NvScrollSnapAxis.none;
 
-  void forEachSnapChild(int containerIdx, void Function(int childIdx, int align, int stop, int itemIndex) visit) {
-    var itemIdx = 0;
-    void walk(int parentIdx, int depth) {
-      if (depth >= 16) return;
-      for (final childId in s.children(parentIdx)) {
-        final idx = s.indexOf(childId);
-        if (idx <= 0 || !s.isLive(idx) || isDisplayNone(idx)) continue;
-        if (isDisplayContents(idx)) {
-          walk(idx, depth + 1);
-          continue;
-        }
-        final align = scrollSnapAlign(idx);
-        if (align == NvScrollSnapAlign.none) continue;
-        visit(idx, align, scrollSnapStop(idx), itemIdx++);
-      }
-    }
-    walk(containerIdx, 0);
-  }
+  void forEachSnapChild(int containerIdx, void Function(int childIdx, int align, int stop, int itemIndex) visit) =>
+      nvForEachSnapChild(s, layout, containerIdx, visit);
 
   NvSceneScrollSnapResult resolveSceneScrollSnap(
     int containerIdx, {
@@ -218,94 +202,12 @@ final class NvSceneTree {
     required double projectedX,
     required double projectedY,
   }) {
-    final box = rectOf(containerIdx);
     final content = contentSize(containerIdx);
-    final vw = box.width, vh = box.height;
-    final cw = content.width, ch = content.height;
-    final maxX = cw > vw ? cw - vw : 0.0;
-    final maxY = ch > vh ? ch - vh : 0.0;
-    final curX = currentX.isFinite ? currentX.clamp(0.0, maxX).toDouble() : 0.0;
-    final curY = currentY.isFinite ? currentY.clamp(0.0, maxY).toDouble() : 0.0;
-    final projX = projectedX.isFinite ? projectedX.clamp(0.0, maxX).toDouble() : curX;
-    final projY = projectedY.isFinite ? projectedY.clamp(0.0, maxY).toDouble() : curY;
-    final axes = scrollAxes(containerIdx);
-    final allowX = axes == NvScrollAxes.horizontal || axes == NvScrollAxes.both;
-    final allowY = axes == NvScrollAxes.vertical || axes == NvScrollAxes.both;
-    final snapAxis = scrollSnapAxis(containerIdx);
-
-    if (snapAxis == NvScrollSnapAxis.none) {
-      if (!scrollPaging(containerIdx)) {
-        return (x: projX, y: projY, snappedX: false, snappedY: false, itemIndexPlusOne: 0);
-      }
-      final p = nvPagingSnapTarget(
-        axes: axes, x: projX, y: projY, viewportW: vw, viewportH: vh, contentW: cw, contentH: ch,
-      );
-      return (x: p.x, y: p.y, snappedX: allowX && vw > 0.0, snappedY: allowY && vh > 0.0, itemIndexPlusOne: 0);
-    }
-
-    final strictness = scrollSnapStrictness(containerIdx);
-    final pad = scrollPadding(containerIdx);
-    final isRtl = effectiveIsRtl(containerIdx);
-    final snapX = allowX && (snapAxis == NvScrollSnapAxis.x || snapAxis == NvScrollSnapAxis.both);
-    final snapY = allowY && (snapAxis == NvScrollSnapAxis.y || snapAxis == NvScrollSnapAxis.both);
-
-    var outX = projX, outY = projY;
-    NvItemSnapAxisResult? resX;
-    NvItemSnapAxisResult? resY;
-
-    if (snapX && vw > 0.0) {
-      resX = nvResolveItemSnapAxis(
-        NvItemSnapAxisParams(
-          currentOffset: curX,
-          projectedOffset: projX,
-          velocity: projX - curX,
-          viewport: vw,
-          minOffset: 0.0,
-          maxOffset: maxX,
-          padStart: pad.left,
-          padEnd: pad.right,
-          strictness: strictness,
-          isRtl: isRtl,
-        ),
-        (emit) => forEachSnapChild(containerIdx, (cidx, align, stop, itemIdx) {
-          final cr = rectOf(cidx);
-          emit((start: cr.left - box.left, extent: cr.width, align: align, stop: stop, index: itemIdx));
-        }),
-      );
-      if (resX != null) outX = resX.offset;
-    }
-
-    if (snapY && vh > 0.0) {
-      resY = nvResolveItemSnapAxis(
-        NvItemSnapAxisParams(
-          currentOffset: curY,
-          projectedOffset: projY,
-          velocity: projY - curY,
-          viewport: vh,
-          minOffset: 0.0,
-          maxOffset: maxY,
-          padStart: pad.top,
-          padEnd: pad.bottom,
-          strictness: strictness,
-          isRtl: false,
-        ),
-        (emit) => forEachSnapChild(containerIdx, (cidx, align, stop, itemIdx) {
-          final cr = rectOf(cidx);
-          emit((start: cr.top - box.top, extent: cr.height, align: align, stop: stop, index: itemIdx));
-        }),
-      );
-      if (resY != null) outY = resY.offset;
-    }
-
-    final int idxPlusOne;
-    if (resX != null && (resY == null || (projX - curX).abs() >= (projY - curY).abs())) {
-      idxPlusOne = resX.itemIndex + 1;
-    } else if (resY != null) {
-      idxPlusOne = resY.itemIndex + 1;
-    } else {
-      idxPlusOne = 0;
-    }
-    return (x: outX, y: outY, snappedX: resX != null, snappedY: resY != null, itemIndexPlusOne: idxPlusOne);
+    return nvResolveSceneScrollSnap(
+      s, layout, scroll, containerIdx,
+      contentW: content.width, contentH: content.height,
+      currentX: currentX, currentY: currentY, projectedX: projectedX, projectedY: projectedY,
+    );
   }
 
   bool wantsScrollSnap(int index) {
@@ -325,85 +227,26 @@ final class NvSceneTree {
 
   /// First non-null [probe] result over [index] and its live ancestors (nearest first), bounded
   /// by node capacity so a corrupt parent chain cannot hang the walk; `null` when none answers.
-  T? inherited<T extends Object>(int index, T? Function(int index) probe) {
-    var cur = index, depth = 0;
-    while (cur > 0 && cur < s.nodeCapacity && s.isLive(cur) && depth < s.nodeCapacity) {
-      final hit = probe(cur);
-      if (hit != null) return hit;
-      final pid = s.parentId(cur);
-      if (pid == 0) break;
-      final next = s.indexOf(pid);
-      if (next <= 0 || next == cur) break;
-      cur = next;
-      depth++;
-    }
-    return null;
-  }
+  T? inherited<T extends Object>(int index, T? Function(int index) probe) => nvInheritedNode(s, index, probe);
 
   /// `true` when [index] or any live ancestor carries `Interaction.disabled == true`.
-  bool isSubtreeDisabled(int index) {
-    final inter = interaction;
-    if (inter == null) return false;
-    return inherited(index, (i) {
-          final r = s.rowOf(inter, i);
-          return r >= 0 && inter.boolean(r, InteractionTable.disabled) ? true : null;
-        }) ??
-        false;
-  }
+  bool isSubtreeDisabled(int index) => nvIsSubtreeDisabled(s, interaction, index);
 
   /// `true` when the nearest explicit `Interaction.pointerEvents` on [index] or an ancestor is
   /// [NvPointerEvents.none].
-  bool isPointerEventsNone(int index) {
-    final inter = interaction;
-    if (inter == null) return false;
-    final pe = inherited(index, (i) {
-      final r = s.rowOf(inter, i);
-      return r >= 0 ? inter.optEnumValue(r, InteractionTable.pointerEvents) : null;
-    });
-    return pe == NvPointerEvents.none;
-  }
+  bool isPointerEventsNone(int index) => nvIsPointerEventsNone(s, interaction, index);
 
   /// Nearest explicit [NvColorSchemeHint.light] / [NvColorSchemeHint.dark] `Visual.colorScheme`
   /// on [index] or an ancestor, else [NvColorSchemeHint.auto].
-  int inheritedColorScheme(int index) {
-    final v = visual;
-    if (v == null) return NvColorSchemeHint.auto;
-    return inherited(index, (i) {
-          final r = s.rowOf(v, i);
-          if (r < 0) return null;
-          final cs = v.enumValue(r, VisualTable.colorScheme);
-          return cs == NvColorSchemeHint.dark || cs == NvColorSchemeHint.light ? cs : null;
-        }) ??
-        NvColorSchemeHint.auto;
-  }
+  int inheritedColorScheme(int index) => nvInheritedColorScheme(s, visual, index);
 
   /// `true` when [index] owns at least one non-`display: none`, non-inline, non-hoisted child:
   /// leaf controls defer to their authored children instead of drawing their own content.
-  bool hasVisualChildren(int index) {
-    for (final childId in s.children(index)) {
-      final child = s.indexOf(childId);
-      if (child > 0 &&
-          !s.isInline(child) &&
-          !isDisplayNone(child) &&
-          s.overlays.topLayerState(childId) != nvTopLayerStateHoisted) {
-        return true;
-      }
-    }
-    return false;
-  }
+  bool hasVisualChildren(int index) => nvHasVisualChildren(s, index);
 
   /// Node-own `Accessibility.label` / `Accessibility.hint` / `Accessibility.role` of [index]
   /// (empty strings and `null` role when absent).
-  ({String label, String hint, int? role}) accessibilityText(int index) {
-    final a11y = s.findTable(AccessibilityTable.key);
-    final r = s.rowOf(a11y, index);
-    if (r < 0) return (label: '', hint: '', role: null);
-    return (
-      label: s.str(a11y!, r, AccessibilityTable.label),
-      hint: s.str(a11y, r, AccessibilityTable.hint),
-      role: a11y.optEnumValue(r, AccessibilityTable.role),
-    );
-  }
+  ({String label, String hint, int? role}) accessibilityText(int index) => nvAccessibilityText(s, index);
 
   /// `Interaction` listener bitmask (`NvInteractionEventSet`) of [index] (`0` when absent or disabled).
   int eventMask(int index) {

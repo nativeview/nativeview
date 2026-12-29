@@ -7,8 +7,8 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
+import 'package:nativeview_flutter/web.dart' show nvPackFlutterColorRgba;
 import 'package:nativeview_glass_dart/nativeview_glass_dart.dart';
-import 'package:nativeview_host/nativeview_host.dart';
 
 const String kGlassShaderAsset = 'packages/nativeview_glass_flutter/shaders/liquid.frag';
 
@@ -157,10 +157,4 @@ void paintGlassSpecularRim(
 Color rgbaToFlutterColor(Rgba c) => Color.fromARGB(c.a, c.r, c.g, c.b);
 
 /// Converts a Flutter [Color] into a packed [Rgba].
-Rgba flutterColorToRgba(Color c) {
-  final r = (c.r * 255.0).round().clamp(0, 255);
-  final g = (c.g * 255.0).round().clamp(0, 255);
-  final b = (c.b * 255.0).round().clamp(0, 255);
-  final a = (c.a * 255.0).round().clamp(0, 255);
-  return Rgba((a << 24) | (b << 16) | (g << 8) | r);
-}
+Rgba flutterColorToRgba(Color c) => Rgba(nvPackFlutterColorRgba(c));

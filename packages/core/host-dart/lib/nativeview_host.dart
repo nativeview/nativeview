@@ -9,6 +9,7 @@ export 'src/scene/box_borders.dart';
 export 'src/scene/box_shape.dart';
 export 'src/scene/builder.dart';
 export 'src/scene/close_key_press.dart';
+export 'src/scene/control_chrome.dart';
 export 'src/scene/field_write.dart';
 export 'src/scene/font_family.dart';
 export 'src/scene/font_settings.dart';

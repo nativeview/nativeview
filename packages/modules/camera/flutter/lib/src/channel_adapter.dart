@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:nativeview_camera_dart/nativeview_camera_dart.dart';
+import 'package:nativeview_flutter/web.dart' show nvMapPlatformException;
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/ffi.dart';
 
@@ -58,20 +59,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   final Map<int, _ChannelSessionMeta> _sessions = <int, _ChannelSessionMeta>{};
 
   /// Maps a Flutter [PlatformException] (encoding `NV_<status>`) back to an exact [DirectException].
-  static DirectException mapPlatformException(PlatformException e) {
-    final msg = e.message ?? e.code;
-    if (e.code.startsWith('NV_')) {
-      final parsed = int.tryParse(e.code.substring(3));
-      if (parsed != null) return DirectException(parsed, msg);
-    }
-    return switch (e.code) {
-      'UNAVAILABLE' => DirectException(ModStatus.unsupported.code, msg),
-      'PERMISSION_DENIED' => DirectException(ModStatus.permissionDenied.code, msg),
-      'INVALID_ARG' => DirectException(ModStatus.invalidArg.code, msg),
-      'NOT_FOUND' => DirectException(ModStatus.notFound.code, msg),
-      _ => DirectException(ModStatus.ioError.code, msg),
-    };
-  }
+  static DirectException mapPlatformException(PlatformException e) => nvMapPlatformException(e);
 
   Future<T?> _invoke<T>(String method, [Map<String, Object?>? args]) async {
     try {

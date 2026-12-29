@@ -213,14 +213,19 @@ final class NvBackgroundFillView {
   }
 }
 
-Uint8List encodeConicBackgroundFill(
-    double centerX, double centerY, double startAngleRad, List<(double, int)> stops) {
+Uint8List _encodeCenteredGradientFill(
+  int tag,
+  double centerX,
+  double centerY,
+  double param,
+  List<(double, int)> stops,
+) {
   final out = Uint8List((5 + stops.length * 2) * 4);
   final d = ByteData.sublistView(out)
-    ..setUint32(0, 4, Endian.little)
+    ..setUint32(0, tag, Endian.little)
     ..setFloat32(4, centerX, Endian.little)
     ..setFloat32(8, centerY, Endian.little)
-    ..setFloat32(12, startAngleRad, Endian.little)
+    ..setFloat32(12, param, Endian.little)
     ..setUint32(16, stops.length, Endian.little);
   for (var i = 0; i < stops.length; i++) {
     d
@@ -229,6 +234,10 @@ Uint8List encodeConicBackgroundFill(
   }
   return out;
 }
+
+Uint8List encodeConicBackgroundFill(
+        double centerX, double centerY, double startAngleRad, List<(double, int)> stops) =>
+    _encodeCenteredGradientFill(4, centerX, centerY, startAngleRad, stops);
 
 Uint8List encodeSolidBackgroundFill(int rgba) {
   final out = Uint8List(8);
@@ -307,21 +316,9 @@ Uint8List encodeLinearBackgroundFill(double angleDeg, List<(double, int)> stops)
   return out;
 }
 
-Uint8List encodeRadialBackgroundFill(double centerX, double centerY, double radius, List<(double, int)> stops) {
-  final out = Uint8List((5 + stops.length * 2) * 4);
-  final d = ByteData.sublistView(out)
-    ..setUint32(0, 2, Endian.little)
-    ..setFloat32(4, centerX, Endian.little)
-    ..setFloat32(8, centerY, Endian.little)
-    ..setFloat32(12, radius, Endian.little)
-    ..setUint32(16, stops.length, Endian.little);
-  for (var i = 0; i < stops.length; i++) {
-    d
-      ..setFloat32(20 + i * 8, stops[i].$1, Endian.little)
-      ..setUint32(24 + i * 8, stops[i].$2 & 0xFFFFFFFF, Endian.little);
-  }
-  return out;
-}
+Uint8List encodeRadialBackgroundFill(
+        double centerX, double centerY, double radius, List<(double, int)> stops) =>
+    _encodeCenteredGradientFill(2, centerX, centerY, radius, stops);
 
 const double nvContinuousCornerExtension = 1.528665;
 final Uint8List _continuousScratch = Uint8List(nvBoxShapeRectByteLength);

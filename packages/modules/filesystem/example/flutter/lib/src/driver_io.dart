@@ -78,11 +78,13 @@ final class NativeFilesystemDriver implements FilesystemShowcaseDriver {
   @override
   String standardPath(StandardPathKind kind) => _client.standardPath(kind);
 
-  @override
-  Future<List<String>> pickFiles(FilePickerOptions options, {int requestId = 0}) {
+  Future<T> _runCancellablePicker<T>(
+    int requestId,
+    Future<T> Function(NvCancelToken token) run,
+  ) {
     final token = NvCancelToken();
     if (requestId != 0) _activeTokens[requestId] = token;
-    return _client.pickFiles(options, cancelToken: token).whenComplete(() {
+    return run(token).whenComplete(() {
       if (requestId != 0 && identical(_activeTokens[requestId], token)) {
         _activeTokens.remove(requestId);
       }
@@ -90,15 +92,12 @@ final class NativeFilesystemDriver implements FilesystemShowcaseDriver {
   }
 
   @override
-  Future<String?> saveFile(SaveFileOptions options, {int requestId = 0}) {
-    final token = NvCancelToken();
-    if (requestId != 0) _activeTokens[requestId] = token;
-    return _client.saveFile(options, cancelToken: token).whenComplete(() {
-      if (requestId != 0 && identical(_activeTokens[requestId], token)) {
-        _activeTokens.remove(requestId);
-      }
-    });
-  }
+  Future<List<String>> pickFiles(FilePickerOptions options, {int requestId = 0}) =>
+      _runCancellablePicker(requestId, (token) => _client.pickFiles(options, cancelToken: token));
+
+  @override
+  Future<String?> saveFile(SaveFileOptions options, {int requestId = 0}) =>
+      _runCancellablePicker(requestId, (token) => _client.saveFile(options, cancelToken: token));
 
   @override
   void cancelPicker(int requestId) {

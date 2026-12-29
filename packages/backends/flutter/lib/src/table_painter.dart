@@ -43,6 +43,133 @@ abstract class NvTablePainter implements NvTableLeaf {
   void dispose() {}
 }
 
+/// Resolved per-node values painted by [NvTriggerBoxTablePainter].
+final class NvTriggerBox {
+  const NvTriggerBox(
+    this.chrome,
+    this.bgRgba,
+    this.borderRgba,
+    this.borderWidth,
+    this.radius,
+    this.dimDisabled,
+    this.text,
+    this.textRgba,
+    this.iconRgba,
+  );
+
+  final NvControlChrome chrome;
+  final int bgRgba, borderRgba, textRgba, iconRgba;
+  final double borderWidth, radius;
+  final bool dimDisabled;
+  final String text;
+}
+
+/// Shared rounded trigger-box [NvTablePainter] (background, inset border, RTL-aware trailing glyph,
+/// clipped single-line text, single-`saveLayer` disabled dimming, and visual-child deferral).
+abstract class NvTriggerBoxTablePainter extends NvTablePainter {
+  final Paint fillPaint = Paint()..style = PaintingStyle.fill..isAntiAlias = true;
+  final Paint strokePaint = Paint()..style = PaintingStyle.stroke..strokeCap = StrokeCap.round..isAntiAlias = true;
+
+  FieldSpec get labelField;
+  double get disabledOpacity;
+  double get paddingX;
+  double get iconSize;
+
+  NvTriggerBox resolveTrigger(NvSceneTree tree, TableReader table, int row, int index);
+  void drawGlyph(Canvas canvas, double cx, double cy, double size, int colorRgba);
+
+  @override
+  bool ownsBoxChrome(NvSceneTree tree, TableReader table, int row, int index) => !tree.hasVisualChildren(index);
+
+  @override
+  String? semanticLabel(SceneReader scene, TableReader table, int row, int index) {
+    final label = scene.str(table, row, labelField);
+    return label.isEmpty ? null : label;
+  }
+
+  @override
+  void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
+    if (!rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) return;
+    if (ctx.tree.hasVisualChildren(index)) return;
+    final box = resolveTrigger(ctx.tree, table, row, index);
+    final w = rect.width, h = rect.height;
+    final halfMin = (w < h ? w : h) * 0.5;
+    final r = box.radius < halfMin ? box.radius : halfMin;
+    final canvas = ctx.canvas;
+    canvas.save();
+    try {
+      if (box.dimDisabled) canvas.saveLayer(rect, Paint()..color = Color.fromRGBO(0, 0, 0, disabledOpacity));
+      try {
+        if (((box.bgRgba >>> 24) & 0xFF) > 0) {
+          fillPaint.color = nvColor(box.bgRgba);
+          canvas.drawRRect(RRect.fromRectAndRadius(rect, Radius.circular(r)), fillPaint);
+        }
+        final maxBw = (w < h ? w : h) * 0.25;
+        final bw = box.borderWidth < maxBw ? box.borderWidth : maxBw;
+        if (bw > 0.0 && ((box.borderRgba >>> 24) & 0xFF) > 0) {
+          final half = bw * 0.5;
+          final innerR = r > half ? r - half : 0.0;
+          strokePaint..strokeWidth = bw..color = nvColor(box.borderRgba);
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromLTWH(rect.left + half, rect.top + half, w > bw ? w - bw : 0.0, h > bw ? h - bw : 0.0),
+              Radius.circular(innerR),
+            ),
+            strokePaint,
+          );
+        }
+        final inset = (paddingX + bw) < w * 0.5 ? (paddingX + bw) : w * 0.5;
+        final availW = w > inset * 2.0 ? w - inset * 2.0 : 0.0;
+        final capSz = h * 0.6 < availW ? h * 0.6 : availW;
+        final iconSz = iconSize < capSz ? iconSize : capSz;
+        final iconGap = 6.0 < w * 0.1 ? 6.0 : w * 0.1;
+        final isRtl = box.chrome.isRtl;
+        final double iconCx, textLeft, textRight;
+        if (isRtl) {
+          iconCx = rect.left + inset + iconSz * 0.5;
+          final tl = rect.left + inset + iconSz + iconGap;
+          textLeft = tl < rect.right - inset ? tl : rect.right - inset;
+          textRight = rect.right - inset > textLeft ? rect.right - inset : textLeft;
+        } else {
+          iconCx = rect.right - inset - iconSz * 0.5;
+          textLeft = rect.left + inset;
+          final tr = rect.right - inset - iconSz - iconGap;
+          textRight = tr > textLeft ? tr : textLeft;
+        }
+        if (iconSz >= 6.0) drawGlyph(canvas, iconCx, rect.top + h * 0.5, iconSz, box.iconRgba);
+        final textW = textRight > textLeft ? textRight - textLeft : 0.0;
+        if (box.text.isNotEmpty && textW > 0.0 && ((box.textRgba >>> 24) & 0xFF) > 0) {
+          final tp = TextPainter(
+            text: TextSpan(
+              text: box.text,
+              style: TextStyle(
+                color: nvColor(box.textRgba),
+                fontSize: box.chrome.fontSize,
+                fontWeight: nvFontWeight(box.chrome.fontWeight),
+                fontFamily: ctx.defaultFontFamily,
+              ),
+            ),
+            maxLines: 1,
+            ellipsis: '\u2026',
+            textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+          )..layout(maxWidth: textW);
+          final tx = isRtl ? (textRight - tp.width > textLeft ? textRight - tp.width : textLeft) : textLeft;
+          final ty = rect.top + (h > tp.height ? (h - tp.height) * 0.5 : 0.0);
+          canvas.save();
+          canvas.clipRect(Rect.fromLTRB(textLeft, rect.top, textRight, rect.bottom));
+          tp.paint(canvas, Offset(tx, ty));
+          canvas.restore();
+          tp.dispose();
+        }
+      } finally {
+        if (box.dimDisabled) canvas.restore();
+      }
+    } finally {
+      canvas.restore();
+    }
+  }
+}
+
 /// Paints module-table nodes that emit composited Flutter [Layer]s (such as external GPU
 /// `TextureLayer`s) in exact scene Z-order with clips, transforms, opacity, and overlays.
 abstract interface class NvTableLayerPainter implements NvTableLeaf {
