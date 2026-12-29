@@ -195,6 +195,24 @@ fn aab_16kb_check_covers_dynamic_feature_modules_and_rejects_corrupt_zip() {
     assert!(verify_android_archive_16kb(&corrupt, false).is_err());
 }
 
+/// A debug library of a larger app has some hundred megabytes. The check reads all of it, but keeps only its head.
+#[test]
+fn android_16kb_check_needs_only_the_head_of_a_library() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pack = |align: u64, compression: ZipCompression| {
+        let mut data = synth_elf64_16k(align);
+        data.resize(1024 * 1024, 7);
+        let apk = tmp.path().join("debug.aab");
+        let path = "base/lib/arm64-v8a/libnv_app.so".to_owned();
+        write_zip_entries(&[ZipEntryInput { path, data, unix_mode: 0o100_644, compression }], &apk).unwrap();
+        verify_android_archive_16kb(&apk, true)
+    };
+    for compression in [ZipCompression::Store, ZipCompression::Deflate] {
+        pack(ANDROID_16KB_PAGE_SIZE, compression).expect("a library that is larger than its head passes");
+    }
+    assert!(pack(4096, ZipCompression::Deflate).unwrap_err().contains("p_align=4096"));
+}
+
 #[test]
 fn stages_main_and_distinct_clip_framework_dsyms_into_release_xcarchive() {
     let tmp = tempfile::tempdir().unwrap();

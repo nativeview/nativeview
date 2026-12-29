@@ -3,13 +3,14 @@
 
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use flate2::Crc;
 use flate2::read::DeflateDecoder;
 
 use super::super::archive::normalize_archive_rel_path;
-use super::{compute_crc32, ZipCompression};
+use super::ZipCompression;
 
 /// Default maximum entry count accepted by [`read_zip_entries`].
 pub(crate) const DEFAULT_MAX_ZIP_ENTRIES: usize = 65_536;
@@ -46,7 +47,7 @@ impl Default for ZipReadLimits {
 pub(crate) struct ReadZipEntry {
     /// Normalized entry path.
     pub path: String,
-    /// Verified uncompressed bytes.
+    /// Verified uncompressed bytes, or the first of them where only the head was asked for.
     pub data: Vec<u8>,
     /// Unix mode recovered from external attributes (`external_attr >> 16`).
     pub unix_mode: u32,
@@ -319,24 +320,34 @@ fn parse_central_directory_from_file(
     Ok(entries)
 }
 
+/// How much of an entry a reader keeps in memory.
+#[derive(Clone, Copy)]
+enum Keep {
+    /// All of it, which has to fit into both budgets: the one of the entry and what is left of the total.
+    All { max_entry_bytes: u64, rem_total: u64 },
+    /// So many bytes from its start. The rest is read and checked, but not kept.
+    Head(usize),
+}
+
 fn decode_single_entry(
     file: &mut File,
     file_len: u64,
     rec: &ParsedCdEntry,
-    max_entry_bytes: u64,
-    rem_total: u64,
+    keep: Keep,
 ) -> Result<ReadZipEntry, String> {
-    if rec.uncomp_size > max_entry_bytes {
-        return Err(format!(
-            "zip entry '{}' declared size {} exceeds max_entry_bytes budget ({max_entry_bytes})",
-            rec.path, rec.uncomp_size
-        ));
-    }
-    if rec.uncomp_size > rem_total {
-        return Err(format!(
-            "zip entry '{}' would exceed max_total_bytes budget",
-            rec.path
-        ));
+    if let Keep::All { max_entry_bytes, rem_total } = keep {
+        if rec.uncomp_size > max_entry_bytes {
+            return Err(format!(
+                "zip entry '{}' declared size {} exceeds max_entry_bytes budget ({max_entry_bytes})",
+                rec.path, rec.uncomp_size
+            ));
+        }
+        if rec.uncomp_size > rem_total {
+            return Err(format!(
+                "zip entry '{}' would exceed max_total_bytes budget",
+                rec.path
+            ));
+        }
     }
 
     let lfh_end = rec
@@ -370,15 +381,13 @@ fn decode_single_entry(
         return Err(format!("truncated zip payload for '{}'", rec.path));
     }
 
-    // Enforce tight pre-read compressed byte cap proportional to the caller's entry budget BEFORE
-    // reading or allocating anything (so small inspection budgets never allocate up to 512 MiB).
-    let comp_cap = max_entry_bytes.min(rem_total);
+    // Deflate never needs much more room than its content. An entry that claims to is not read.
     let max_compressed_bytes = match rec.method_id {
-        0 => comp_cap,
-        8 => comp_cap
-            .saturating_add(comp_cap / 1024)
-            .saturating_add(4096)
-            .min(DEFAULT_MAX_ZIP_ARCHIVE_BYTES),
+        0 => rec.uncomp_size,
+        8 => rec
+            .uncomp_size
+            .saturating_add(rec.uncomp_size / 1024)
+            .saturating_add(4096),
         other => return Err(format!("unsupported zip compression method {other} for '{}'", rec.path)),
     };
     if rec.comp_size > max_compressed_bytes {
@@ -388,64 +397,65 @@ fn decode_single_entry(
         ));
     }
 
-    let effective_cap = rec.uncomp_size.min(max_entry_bytes).min(rem_total);
-    let (compression, data) = match rec.method_id {
-        0 => {
-            let comp_len = usize::try_from(rec.comp_size)
-                .map_err(|_| format!("zip stored size overflow for '{}'", rec.path))?;
-            let stored = read_exact_at(file, data_start, comp_len)?;
-            (ZipCompression::Store, stored)
-        }
-        8 => {
-            file.seek(SeekFrom::Start(data_start))
-                .map_err(|e| format!("failed seeking zip to offset {data_start}: {e}"))?;
-            let bounded_src = BufReader::new((&mut *file).take(rec.comp_size));
-            let mut dec =
-                DeflateDecoder::new(bounded_src).take(effective_cap.saturating_add(1));
-            let mut inflated = Vec::with_capacity(effective_cap.min(16 * 1024 * 1024) as usize);
-            dec.read_to_end(&mut inflated)
-                .map_err(|e| format!("failed to inflate zip entry '{}': {e}", rec.path))?;
-            let actual = inflated.len() as u64;
-            if actual > max_entry_bytes || actual > rem_total {
-                return Err(format!(
-                    "zip entry '{}' decompressed beyond budget (max_entry_bytes={max_entry_bytes})",
-                    rec.path
-                ));
-            }
-            if actual > rec.uncomp_size {
-                return Err(format!(
-                    "zip entry '{}' decompressed beyond declared size ({} bytes; possible zip bomb)",
-                    rec.path, rec.uncomp_size
-                ));
-            }
-            (ZipCompression::Deflate, inflated)
-        }
-        other => return Err(format!("unsupported zip compression method {other} for '{}'", rec.path)),
+    file.seek(SeekFrom::Start(data_start))
+        .map_err(|e| format!("failed seeking zip to offset {data_start}: {e}"))?;
+    let payload = BufReader::new((&mut *file).take(rec.comp_size));
+    let kept = match keep {
+        Keep::All { .. } => usize::MAX,
+        Keep::Head(bytes) => bytes,
     };
-
-    if data.len() as u64 != rec.uncomp_size {
-        return Err(format!(
-            "zip entry '{}' size mismatch (expected {}, got {})",
-            rec.path,
-            rec.uncomp_size,
-            data.len()
-        ));
-    }
-    let actual_crc = compute_crc32(&data);
-    if actual_crc != rec.expected_crc {
-        return Err(format!(
-            "zip entry '{}' CRC-32 mismatch (expected 0x{:08x}, got 0x{actual_crc:08x})",
-            rec.path, rec.expected_crc
-        ));
-    }
+    let (compression, (data, crc32)) = match rec.method_id {
+        0 => (ZipCompression::Store, read_payload(payload, rec, kept)?),
+        _ => (ZipCompression::Deflate, read_payload(DeflateDecoder::new(payload), rec, kept)?),
+    };
     Ok(ReadZipEntry {
         path: rec.path.clone(),
         data,
         unix_mode: rec.external_attr >> 16,
         compression,
-        crc32: actual_crc,
+        crc32,
         data_offset: data_start,
     })
+}
+
+/// Reads an entry to its end, checks its size and checksum, and returns the first `kept` bytes with the checksum.
+fn read_payload(mut source: impl Read, rec: &ParsedCdEntry, kept: usize) -> Result<(Vec<u8>, u32), String> {
+    let mut data = Vec::with_capacity(rec.uncomp_size.min(kept as u64).min(16 * 1024 * 1024) as usize);
+    let mut crc = Crc::new();
+    let mut actual = 0u64;
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        let read = match source.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => &chunk[..read],
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("failed to read zip entry '{}': {e}", rec.path)),
+        };
+        actual += read.len() as u64;
+        if actual > rec.uncomp_size {
+            return Err(format!(
+                "zip entry '{}' decompressed beyond declared size ({} bytes; possible zip bomb)",
+                rec.path, rec.uncomp_size
+            ));
+        }
+        crc.update(read);
+        data.extend_from_slice(&read[..read.len().min(kept - data.len())]);
+    }
+    if actual != rec.uncomp_size {
+        return Err(format!(
+            "zip entry '{}' size mismatch (expected {}, got {actual})",
+            rec.path, rec.uncomp_size
+        ));
+    }
+    if crc.sum() != rec.expected_crc {
+        return Err(format!(
+            "zip entry '{}' CRC-32 mismatch (expected 0x{:08x}, got 0x{:08x})",
+            rec.path,
+            rec.expected_crc,
+            crc.sum()
+        ));
+    }
+    Ok((data, crc.sum()))
 }
 
 /// Reads and verifies a `.zip` archive with default safety budgets ([`ZipReadLimits::default`]).
@@ -477,7 +487,12 @@ pub(crate) fn read_zip_entries_with_limits(
     let mut total_decoded_bytes: u64 = 0;
     for rec in &records {
         let rem_total = limits.max_total_bytes.saturating_sub(total_decoded_bytes);
-        let entry = decode_single_entry(&mut file, file_len, rec, limits.max_entry_bytes, rem_total)?;
+        let entry = decode_single_entry(
+            &mut file,
+            file_len,
+            rec,
+            Keep::All { max_entry_bytes: limits.max_entry_bytes, rem_total },
+        )?;
         total_decoded_bytes = total_decoded_bytes
             .checked_add(entry.data.len() as u64)
             .filter(|&sum| sum <= limits.max_total_bytes)
@@ -517,38 +532,55 @@ pub(crate) fn read_zip_entry_bytes(
     let Some(rec) = records.iter().find(|r| r.path.eq_ignore_ascii_case(&wanted)) else {
         return Ok(None);
     };
-    let entry = decode_single_entry(&mut file, file_len, rec, max_entry_bytes, max_entry_bytes)?;
+    let entry = decode_single_entry(
+        &mut file,
+        file_len,
+        rec,
+        Keep::All { max_entry_bytes, rem_total: max_entry_bytes },
+    )?;
     Ok(Some(entry.data))
 }
 
 /// Extracts and verifies only entries whose normalized path satisfies `predicate`, seeking
 /// directly to matching entries without expanding unrelated files in `archive`.
-pub(crate) fn read_zip_matching_entries<F>(
+pub(crate) fn read_zip_matching_entries(
     archive: &Path,
     max_entry_bytes: u64,
-    mut predicate: F,
-) -> Result<Vec<ReadZipEntry>, String>
-where
-    F: FnMut(&str) -> bool,
-{
+    predicate: impl FnMut(&str) -> bool,
+) -> Result<Vec<ReadZipEntry>, String> {
+    let mut rem_total = DEFAULT_MAX_ZIP_TOTAL_BYTES;
+    decode_matching_entries(archive, predicate, |file, file_len, rec| {
+        let entry = decode_single_entry(file, file_len, rec, Keep::All { max_entry_bytes, rem_total })?;
+        rem_total -= entry.data.len() as u64;
+        Ok(entry)
+    })
+}
+
+/// Verifies the entries whose normalized path satisfies `predicate`, however large they are, and
+/// keeps the first `head_bytes` of each.
+pub(crate) fn read_zip_matching_heads(
+    archive: &Path,
+    head_bytes: usize,
+    predicate: impl FnMut(&str) -> bool,
+) -> Result<Vec<ReadZipEntry>, String> {
+    decode_matching_entries(archive, predicate, |file, file_len, rec| {
+        decode_single_entry(file, file_len, rec, Keep::Head(head_bytes))
+    })
+}
+
+fn decode_matching_entries(
+    archive: &Path,
+    mut predicate: impl FnMut(&str) -> bool,
+    mut decode: impl FnMut(&mut File, u64, &ParsedCdEntry) -> Result<ReadZipEntry, String>,
+) -> Result<Vec<ReadZipEntry>, String> {
     let meta = fs::metadata(archive)
         .map_err(|e| format!("failed to stat '{}': {e}", archive.display()))?;
-    let file_len = meta.len();
     let mut file = File::open(archive)
         .map_err(|e| format!("failed to open '{}': {e}", archive.display()))?;
-    let records = parse_central_directory_from_file(&mut file, file_len, DEFAULT_MAX_ZIP_ENTRIES)?;
-    let mut out = Vec::new();
-    let mut total_bytes = 0u64;
-    for rec in &records {
-        if !predicate(&rec.path) {
-            continue;
-        }
-        let rem = DEFAULT_MAX_ZIP_TOTAL_BYTES.saturating_sub(total_bytes);
-        let entry = decode_single_entry(&mut file, file_len, rec, max_entry_bytes, rem)?;
-        total_bytes = total_bytes
-            .checked_add(entry.data.len() as u64)
-            .ok_or_else(|| "zip matched entries size overflow".to_owned())?;
-        out.push(entry);
-    }
-    Ok(out)
+    let records = parse_central_directory_from_file(&mut file, meta.len(), DEFAULT_MAX_ZIP_ENTRIES)?;
+    records
+        .iter()
+        .filter(|rec| predicate(&rec.path))
+        .map(|rec| decode(&mut file, meta.len(), rec))
+        .collect()
 }

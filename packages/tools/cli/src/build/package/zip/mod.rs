@@ -17,7 +17,7 @@ use super::archive::{
 };
 
 pub(crate) use read::{
-    list_zip_entry_names, read_zip_entries, read_zip_entry_bytes, read_zip_matching_entries,
+    list_zip_entry_names, read_zip_entries, read_zip_entry_bytes, read_zip_matching_entries, read_zip_matching_heads,
     ReadZipEntry,
 };
 #[cfg(test)]

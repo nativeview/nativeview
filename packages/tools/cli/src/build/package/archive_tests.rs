@@ -1,6 +1,6 @@
 use std::fs;
 
-use super::super::zip::{read_zip_entries_with_limits, ZipReadLimits};
+use super::super::zip::{read_zip_entries_with_limits, read_zip_matching_heads, ZipReadLimits};
 use super::super::{
     PackageArtifact, PackageFormat, PackageManifest, PACKAGE_ARTIFACTS_FILENAME,
     PACKAGE_MANIFEST_SCHEMA_VERSION,
@@ -310,6 +310,22 @@ fn pure_rust_zip_is_deterministic_preserves_unix_modes_and_detects_crc_tamper() 
     );
     let cap_err = super::super::zip::read_zip_entry_bytes(&z1, "bin/nv", 8).unwrap_err();
     assert!(cap_err.contains("exceeds max_entry_bytes"), "{cap_err}");
+
+    // The head of an entry has no budget: all of the entry is checked, and only its start is kept.
+    let heads = read_zip_matching_heads(&z1, 4, |path| path == "README.md" || path == "bin/nv").expect("heads");
+    assert_eq!(heads.iter().map(|entry| entry.data.len()).collect::<Vec<_>>(), [4, 4]);
+    for head in &heads {
+        let all = super::super::zip::read_zip_entry_bytes(&z1, &head.path, 1024).unwrap().unwrap();
+        assert_eq!(head.data, all[..4]);
+        let whole = read_zip_matching_heads(&z1, all.len() + 1, |path| path == head.path).unwrap();
+        assert_eq!((&whole[0].data, whole[0].crc32), (&all, head.crc32));
+    }
+    let mut broken = fs::read(&z1).unwrap();
+    let at = usize::try_from(heads[1].data_offset).unwrap();
+    broken[at] ^= 0xFF;
+    let broken_zip = dir.path().join("broken.zip");
+    fs::write(&broken_zip, &broken).unwrap();
+    assert!(read_zip_matching_heads(&broken_zip, 0, |_| true).is_err(), "also what is not kept is checked");
 
     // Deflated entry whose compressed bytes exceed the small inspection budget must be rejected
     // before reading/allocating the compressed payload (P2-5).

@@ -5,16 +5,21 @@
 //! apps to align every `PT_LOAD` segment to at least 16,384 bytes (`0x4000`) with congruent
 //! `p_offset` and `p_vaddr` modulo `16384`.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::build::package::zip::{read_zip_matching_entries, ZipCompression};
+use crate::build::package::zip::{read_zip_matching_heads, ZipCompression};
 
 /// Minimum required `PT_LOAD` segment alignment in bytes for Android 16 KB page-size devices.
 pub(crate) const ANDROID_16KB_PAGE_SIZE: u64 = 16_384;
 
 /// Rustc linker argument enforcing 16 KB ELF `PT_LOAD` alignment on Android shared libraries.
 pub(crate) const ANDROID_16KB_LINK_ARG: &str = "link-arg=-Wl,-z,max-page-size=16384";
+
+/// Linkers put the program headers right after the ELF header, so they are in the first bytes of a
+/// library. A debug library can be larger than what should be in memory at once.
+const ELF_HEAD_BYTES: usize = 64 * 1024;
 
 const ELF_MAGIC: [u8; 4] = [0x7F, b'E', b'L', b'F'];
 const ELFCLASS32: u8 = 1;
@@ -95,7 +100,7 @@ fn read_u64(bytes: &[u8], off: usize, endian: Endian) -> Option<u64> {
     })
 }
 
-/// Parses all `PT_LOAD` program headers from an in-memory ELF32 or ELF64 binary.
+/// Parses all `PT_LOAD` program headers from the start of an ELF32 or ELF64 binary.
 pub(crate) fn parse_elf_load_segments(bytes: &[u8], label: &str) -> Result<Vec<ElfLoadSegment>, String> {
     if bytes.len() < 16 || bytes[0..4] != ELF_MAGIC {
         return Err(format!("'{label}' is not a valid ELF binary (missing \\x7fELF header)"));
@@ -150,7 +155,7 @@ pub(crate) fn parse_elf_load_segments(bytes: &[u8], label: &str) -> Result<Vec<E
         .ok_or_else(|| format!("'{label}': ELF program header table offset overflow"))?;
     if table_len > bytes.len() {
         return Err(format!(
-            "'{label}': ELF program header table extends past EOF ({table_len} > {} bytes)",
+            "'{label}': ELF program header table extends past the {} bytes read (it ends at {table_len})",
             bytes.len()
         ));
     }
@@ -231,9 +236,11 @@ pub(crate) fn verify_elf_bytes_16kb_alignment(bytes: &[u8], label: &str) -> Resu
 
 /// Verifies a single `.so` binary file on disk for Android 16 KB `PT_LOAD` alignment.
 pub(crate) fn verify_elf_file_16kb_alignment(path: &Path) -> Result<(), String> {
-    let bytes = fs::read(path)
+    let mut head = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(ELF_HEAD_BYTES as u64).read_to_end(&mut head))
         .map_err(|e| format!("failed to read Android shared library '{}': {e}", path.display()))?;
-    verify_elf_bytes_16kb_alignment(&bytes, &path.display().to_string())
+    verify_elf_bytes_16kb_alignment(&head, &path.display().to_string())
 }
 
 /// Verifies a slice of `(abi, so_path)` native libraries, enforcing 16 KB alignment on every
@@ -312,13 +319,13 @@ fn abi_from_android_archive_entry(path: &str, is_aab: bool) -> Option<&str> {
 }
 
 /// Verifies every 64-bit `.so` entry inside a packaged `.apk` or `.aab` ZIP archive using the
-/// repository's bounded ZIP reader (`read_zip_matching_entries`, validating Central Directory &
+/// repository's streaming ZIP reader (`read_zip_matching_heads`, validating Central Directory &
 /// CRC-32 integrity across all APK libs and all AAB modules `<module>/lib/<abi>/*.so`):
 /// 1. ELF `PT_LOAD` segment alignment >= 16 KB (`16384`) and congruent `p_offset`/`p_vaddr`.
 /// 2. For uncompressed (`STORE`) `.so` entries inside `.apk` archives (`!is_aab`), the ZIP payload
 ///    byte offset is a multiple of 16,384 bytes (`zipalign -P 16`).
 pub(crate) fn verify_android_archive_16kb(archive_path: &Path, is_aab: bool) -> Result<(), String> {
-    let entries = read_zip_matching_entries(archive_path, 256 * 1024 * 1024, |entry_name| {
+    let entries = read_zip_matching_heads(archive_path, ELF_HEAD_BYTES, |entry_name| {
         abi_from_android_archive_entry(entry_name, is_aab)
             .is_some_and(abi_requires_16kb_alignment)
     })?;
