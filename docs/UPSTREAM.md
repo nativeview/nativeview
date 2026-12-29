@@ -71,6 +71,11 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Observed**: Calling `std::time::Instant::now()` during a frame commit causes an immediate runtime panic when booted in browser WASM (`hosts/web-shell`).
   - **Mitigation**: Commit timing is target-gated (`#[cfg(not(target_arch = "wasm32"))]` in `packages/backends/web-runtime/src/session/app.rs`); browser frame time comes from the host `rAF` timestamp.
 
+### Homebrew `lld 23` and Objective-C class selector stubs (macOS arm64)
+
+- **Observed**: with `-fuse-ld=…/ld64.lld` in the global `~/.cargo/config.toml`, every binary that contains Skia fails to link: `ld64.lld: error: undefined symbol: objc_msgSendClass$new$_OBJC_CLASS_$_MTLRenderPassDescriptor`, from `GrMtlGpu.o` in the prebuilt archive of `skia-bindings 0.157.0` with the features `metal` and `webp`. New Clang versions call class methods through stubs that the linker has to create. `lld` creates them since version 24 (llvm/llvm-project#238486), Apple's `ld` already does.
+- **Mitigation**: link with Apple's `ld`, which is what happens without that setting. For a single run, `CCC_OVERRIDE_OPTIONS="x-fuse-ld=/opt/homebrew/opt/lld/bin/ld64.lld" FLINT_DAEMON=0 cargo …` drops the option from the link step only, so nothing else is built again.
+
 ### Xcode 27 / CoreSimulator / Swift 6.4 (`swiftlang-6.4.0.34.1`)
 
 - **`Simulator.app` replaced by `DeviceHub.app`**
