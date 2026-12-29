@@ -6,7 +6,8 @@
 //!   `lin_load_slice`, `lin_store_slice`, etc.) are bound once via `const $x = $r.<helper>`.
 //! - Live linear-memory views (`DV`, `U8`) are bound to `let` slots kept in sync with
 //!   `ArrayBuffer` init and growth via `$r._on_views((_0,_1)=>{$d=_0;$u=_1})`.
-//! - Repeated DataView method names become computed keys, keeping each live method lookup.
+//! - DataView methods stay named property calls on the live view. A computed key adds a
+//!   context load and a temporal dead zone check to each access under Ignition.
 //! - Remaining `__rt.<prop>` accesses (`sp`, `__wbg_*`, etc.) share the short `$r` alias.
 //!
 //! All alias names live in the `$` namespace (disjoint from minified locals) and are emitted
@@ -178,14 +179,11 @@ const IMMUTABLE_BUILTIN_METHODS: &[(&str, &str)] = &[
 /// Bare JS builtin constructors/converters that are frequently called without a member suffix.
 const IMMUTABLE_BARE_BUILTINS: &[&str] = &["BigInt", "Number", "Uint8Array", "Array"];
 
-// Separate namespace for a property string, as opposed to a callable binding.
-const VIEW_KEY: &str = "DataView";
-
 #[derive(Clone, Copy)]
 struct RtSite<'a> {
     rt_start: usize,
     prop_end: usize,
-    /// `"__rt"` for the runtime, a JS builtin root, or `VIEW_KEY` for a computed key.
+    /// `"__rt"` for the runtime or a JS builtin root.
     root: &'a str,
     /// Empty for bare builtin calls (`BigInt(x)`, `new Uint8Array(n)`), otherwise member name.
     prop: &'a str,
@@ -291,19 +289,6 @@ pub(crate) fn shorten_rt_helpers_with(
         alias_of.insert(key, alias);
     }
 
-    // A computed property still reads the method on the current view before evaluating
-    // arguments, even if an argument grows memory. A cached or detached method would
-    // change the receiver, or call a stale getter. Charge for the actual alias width.
-    for (&(root, prop), &count) in &counts {
-        if root == VIEW_KEY && count > 1 {
-            let alias = names.take();
-            let saved = prop.len().saturating_sub(alias.len() + 1) * count;
-            if saved > alias.len() + prop.len() + 4 {
-                alias_of.insert((root, prop), alias);
-            }
-        }
-    }
-
     let rt_alias = alias_of.get(&("__rt", "")).map(String::as_str);
     let dv_alias = use_dv.then(|| alias_of[&("__rt", "DV")].as_str());
     let u8_alias = use_u8.then(|| alias_of[&("__rt", "U8")].as_str());
@@ -329,8 +314,6 @@ pub(crate) fn shorten_rt_helpers_with(
         if root == "__rt" {
             let ra = rt_alias.unwrap_or("__rt");
             const_decls.push(format!("{alias}={ra}.{prop}"));
-        } else if root == VIEW_KEY {
-            const_decls.push(format!(r#"{alias}="{prop}""#));
         } else if prop.is_empty() {
             const_decls.push(format!("{alias}={root}"));
         } else {
@@ -375,13 +358,7 @@ pub(crate) fn shorten_rt_helpers_with(
         }
         if let Some(alias) = alias_of.get(&(site.root, site.prop)) {
             out.push_str(&body[cursor..site.rt_start]);
-            if site.root == VIEW_KEY {
-                out.push('[');
-                out.push_str(alias);
-                out.push(']');
-            } else {
-                out.push_str(alias);
-            }
+            out.push_str(alias);
             cursor = site.prop_end;
         } else if site.root == "__rt"
             && let Some(ra) = rt_alias
@@ -407,26 +384,9 @@ fn collect_rt_sites(body: &str, min_offset: usize) -> Vec<RtSite<'_>> {
     let bytes = body.as_bytes();
     let is_start = |c: u8| c.is_ascii_alphabetic() || c == b'_' || c == b'$';
     let is_part = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
-    let mut sites: Vec<RtSite<'_>> = Vec::new();
+    let mut sites = Vec::new();
     for_each_ident_kind(body, |at, ident, kind| {
-        if at < min_offset {
-            return;
-        }
-        if kind == IdentKind::Property {
-            if let Some(view) = sites.last()
-                && view.root == "__rt"
-                && view.prop == "DV"
-                && view.prop_end + 1 == at
-                && bytes[view.prop_end] == b'.'
-                && bytes.get(at + ident.len()) == Some(&b'(')
-            {
-                sites.push(RtSite {
-                    rt_start: at - 1,
-                    prop_end: at + ident.len(),
-                    root: VIEW_KEY,
-                    prop: ident,
-                });
-            }
+        if at < min_offset || kind != IdentKind::Code {
             return;
         }
         let is_method_root = matches!(

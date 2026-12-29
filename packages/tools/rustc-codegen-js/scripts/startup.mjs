@@ -10,7 +10,10 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { brotliCompressSync } from 'node:zlib';
 
-const now = process.hrtime.bigint;
+function now() {
+  const { user, system } = process.cpuUsage();
+  return { wall: process.hrtime.bigint(), cpu: user + system };
+}
 const samplesPerVersion = 31;
 
 async function observe(mode, files) {
@@ -30,15 +33,18 @@ async function observe(mode, files) {
     file, new vm.SourceTextModule(sources[i], { identifier: file }),
   ]));
   const entry = modules.get(files.at(-1));
-  await entry.link((specifier, referrer) => {
+  const resolve = (specifier, referrer) => {
     const dependency = modules.get(join(referrer.identifier, '..', specifier));
     assert(dependency, `missing module ${specifier} imported by ${referrer.identifier}`);
     return dependency;
-  });
+  };
+  await entry.link(resolve);
+  // A route that only imports the shim doesn't bring the primary into its graph.
+  const primary = mode === '--split' ? modules.get(files[1]) : undefined;
+  if (primary?.status === 'unlinked') await primary.link(resolve);
   const linked = now();
-  if (mode === '--split') {
-    // Match the loader: initialize the primary bindings before a route binds its imports.
-    await modules.get(files[1]).evaluate();
+  if (primary) {
+    await primary.evaluate();
     globalThis.__rt.initWbg();
   }
   await entry.evaluate();
@@ -68,9 +74,11 @@ function compare(mode, versions) {
   }
   console.log(process.version, 'V8', process.versions.v8, samplesPerVersion, 'fresh --jitless processes per version');
   for (const [i, files] of versions.entries()) {
-    const median = [0, 1, 2].map(k => samples[i].map(row => row[k])
-      .sort((a, b) => a - b)[Math.floor(samplesPerVersion / 2)].toFixed(3));
-    console.log(files.at(-1), 'median [compile + link, evaluation, total] ms', median);
+    for (const [clock, offset] of [['wall', 0], ['CPU', 3]]) {
+      const median = [0, 1, 2].map(k => samples[i].map(row => row[offset + k])
+        .sort((a, b) => a - b)[Math.floor(samplesPerVersion / 2)].toFixed(3));
+      console.log(files.at(-1), clock, 'median [compile + link, evaluation, total] ms', median);
+    }
     for (const file of files) {
       const bytes = readFileSync(file);
       console.log(file, bytes.length, 'raw bytes,', brotliCompressSync(bytes).length, 'Brotli bytes');
@@ -82,7 +90,10 @@ function compare(mode, versions) {
 const args = process.argv.slice(2);
 if (args[0] === '--observe') {
   const [start, compiled, end] = await observe(args[1], args.slice(2));
-  process.stderr.write(JSON.stringify([compiled - start, end - compiled, end - start].map(n => Number(n) / 1e6)));
+  const elapsed = (key, units) => [
+    compiled[key] - start[key], end[key] - compiled[key], end[key] - start[key],
+  ].map(n => Number(n) / units);
+  process.stderr.write(JSON.stringify([...elapsed('wall', 1e6), ...elapsed('cpu', 1e3)]));
 } else if (['--esm', '--split'].includes(args[0])) {
   const [mode, before, after, ...names] = args;
   assert(names.length >= (mode === '--split' ? 2 : 1), 'expected two directories and module names, entry last');

@@ -581,3 +581,32 @@ fn node_jitless_equivalence_across_edge_cases() {
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "OK");
 }
+
+#[test]
+fn compact_switch_reuses_identifiers_only_across_literal_tests() {
+    for value in [num(1), bigint("1"), string("one"), boolean(true), undefined(), null()] {
+        let mut stmt = switch(id("n"), vec![
+            case(vec![num(0)], vec![ret(num(0))]),
+            case(vec![value], vec![ret(num(1))]),
+            default_case(vec![ret(num(2))]),
+        ]);
+        compact_switch(&mut stmt, "tmp");
+        let text = render_stmts(&[stmt]);
+        assert!(!text.contains("tmp") && !text.contains("switch"), "{text}");
+    }
+}
+
+#[test]
+fn compact_switch_declines_middle_default_and_preserves_a_mutating_case() {
+    let first = case(vec![assign(id("n"), num(0))], vec![ret(num(0))]);
+    let second = case(vec![num(1)], vec![ret(num(1))]);
+    let default = default_case(vec![ret(num(2))]);
+    let mut middle = switch(id("n"), vec![first.clone(), default.clone(), second.clone()]);
+    let original = middle.clone();
+    compact_switch(&mut middle, "v");
+    assert_eq!(middle, original);
+    let mut mutated = switch(id("n"), vec![first, second, default]);
+    compact_switch(&mut mutated, "v");
+    let text = render_stmts(&[mutated]);
+    assert!(text.contains("let v=n") || text.contains("switch"), "{text}");
+}

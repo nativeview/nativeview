@@ -179,13 +179,20 @@ impl<'a> Names<'a> {
     }
 
     fn take(&mut self) -> String {
+        let name = self.peek();
+        self.next += 1;
+        name
+    }
+
+    /// Skip unavailable spellings, leaving the first usable one for an accepted candidate.
+    fn peek(&mut self) -> String {
         loop {
             let name = format!("{}{}", self.prefix, nth_name(self.first, self.rest, self.next));
-            self.next += 1;
             if jsast::is_reserved(&name)
                 || name.starts_with(IMPORT_PREFIX)
                 || self.excluded.contains(&name)
             {
+                self.next += 1;
                 continue;
             }
             return name;

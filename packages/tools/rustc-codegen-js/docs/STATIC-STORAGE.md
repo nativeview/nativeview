@@ -19,8 +19,8 @@ with `scripts/compile_core.sh` on each revision using the same options. Preserve
 `build/shim.js` alongside the emitted program, then run
 `node scripts/startup.mjs old-shim.js old.js new-shim.js new.js`. The harness alternates the
 order of 31 pairs of fresh Node processes under `--jitless`, checks identical stdout, and reports
-raw sizes and median compile, initialization plus entry, and total times. It excludes file reads
-and Node startup. The measurements cover static resources. UI hydration needs a separate workload.
+raw and Brotli sizes. It reports median wall and process CPU times for compilation,
+initialization plus entry, and the total. It excludes file reads and Node startup. The measurements cover static resources. UI hydration needs a separate workload.
 
 ## Measuring split modules
 

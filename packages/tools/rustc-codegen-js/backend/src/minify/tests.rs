@@ -434,7 +434,7 @@ function adjacent(){{return{repeated}}}
 }
 
 #[test]
-fn view_keys_keep_receivers_growth_and_argument_order() {
+fn named_view_methods_keep_receivers_growth_and_argument_order() {
     let source = concat!(
         "function run(a,b){return [",
         "__rt.DV.getUint32(a(),!0),__rt.DV.getUint32(0,!0),",
@@ -444,9 +444,10 @@ fn view_keys_keep_receivers_growth_and_argument_order() {
     );
     let excluded = BTreeSet::from(["$".to_owned(), "$a".to_owned()]);
     let next = shorten_rt_helpers_with(source, &excluded, true);
-    assert_eq!(next.matches("getUint32").count(), 1);
-    assert_eq!(next.matches("setUint32").count(), 1);
-    assert!(next.len() < source.len());
+    for method in [".getUint32(", ".setUint32("] {
+        assert_eq!(next.matches(method).count(), 4, "{next}");
+    }
+    assert!(next.contains("._on_views("));
     assert_eq!(next, shorten_rt_helpers_with(source, &excluded, true));
     let script = format!(
         r#"
@@ -528,9 +529,14 @@ fn joined_bindings_preserve_initialization_order_tdz_and_source_lines() {
     for init in ["take(1)", "take(b)", "fail()"] {
         let items = bindings(init);
         let refs: Vec<_> = items.iter().collect();
-        let (original, starts) = write_program(Some("// program\n"), &refs);
+        let (original, starts) = write_program("// program\n", &refs, false, true);
         assert_eq!(starts, [1, 2, 3, 4, 5]);
-        let (joined, _) = write_program(None, &refs);
+        let (joined, unmapped) = write_program("", &refs, true, false);
+        assert!(unmapped.is_empty());
+        assert_eq!(write_program("", &refs, false, true).1, [0, 1, 2, 3, 4]);
+        let (banner, lines) = write_program("// program\n", &refs, true, true);
+        assert_eq!(lines, [1, 1, 2, 2, 3]);
+        assert_eq!(banner, format!("// program\n{joined}"));
         assert_eq!(
             joined,
             format!("const a={init},b=take(2);\nlet c=b,d=take(3);\nconst v=[a,b,c,d];\n")
@@ -571,6 +577,69 @@ fn independent_chunks_share_short_spellings_without_sharing_bindings() {
             assert.equal(unsigned.read(-1n),3n*((1n<<64n)-1n));
             assert.equal(signed.read(-1n),-3n);
         }});
+    "#
+    ));
+}
+
+fn tag_dispatch(disc: Expr, base: i32) -> Stmt {
+    use jsast::*;
+    switch(
+        disc,
+        vec![
+            case(vec![num(0)], vec![ret(num(base))]),
+            case(vec![num(1)], vec![ret(num(base + 1))]),
+            default_case(vec![ret(num(base + 2))]),
+        ],
+    )
+}
+
+#[test]
+fn free_identifier_discriminants_still_read_global_getters_once() {
+    use jsast::*;
+    let mut f = function("choose", vec![], vec![tag_dispatch(id("tag"), 0)]);
+    shorten_locals_in(&mut f);
+    let source = stmt_to_string_styled(&f, Style::Compact);
+    assert_jitless(&format!(
+        r#"
+        let reads=0;
+        Object.defineProperty(globalThis, "tag", {{get(){{return ++reads}}}});
+        {source}
+        if (choose()!==1 || reads!==1) throw Error("global getter");
+    "#
+    ));
+}
+
+#[test]
+fn nested_switches_reuse_block_scratch_and_break_only_the_inner_dispatch() {
+    use jsast::*;
+    let inner = tag_dispatch(call(id("next"), vec![]), 10);
+    let outer = switch(
+        call(id("next"), vec![]),
+        vec![
+            case(vec![num(0)], vec![Stmt::Break(None)]),
+            case(vec![num(1)], vec![inner, Stmt::Break(None)]),
+            default_case(vec![ret(num(2))]),
+        ],
+    );
+    let mut f = function(
+        "choose",
+        vec![],
+        vec![while_(call(id("more"), vec![]), vec![outer]), ret(num(-1))],
+    );
+    let old = stmt_to_string_styled(&f, Style::Compact);
+    shorten_locals_in(&mut f);
+    let new = stmt_to_string_styled(&f, Style::Compact);
+    assert_eq!(new.matches("let a=next()").count(), 2, "{new}");
+    assert!(new.contains("if(a!==0)"), "{new}");
+    assert_jitless(&format!(
+        r#"
+        const assert=require('node:assert/strict'), old={old}, nextFn={new};
+        let values;
+        const next=()=>values.shift(), more=()=>values.length;
+        for (const input of [[0,1,1],[0,0,1,0],[1,NaN],[2],[0],[0n]]) {{
+            values=input.slice(); const expected=old();
+            values=input.slice(); assert.equal(nextFn(),expected);
+        }}
     "#
     ));
 }

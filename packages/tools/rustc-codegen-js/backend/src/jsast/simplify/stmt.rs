@@ -586,7 +586,14 @@ pub(crate) fn compact_switch(stmt: &mut Stmt, scratch: &str) {
     // loop continues and breaks belonging to inner loops/switches. A default is still
     // necessary even for a two-variant enum (NaN, wrong numeric domain, invalid tag).
     let mut result = Vec::new();
-    let value = if arms.len() == 1 {
+    // The local renamer has ruled out global getters. A literal test cannot change a
+    // local between comparisons. Effectful tests and nontrivial discriminants need a snapshot.
+    let repeatable = matches!(disc, Expr::Ident(_))
+        && arms.iter().all(|arm| matches!(arm.tests[0],
+            Expr::Num(_) | Expr::BigInt(_) | Expr::Str(_) | Expr::Bool(_)
+            | Expr::Undefined | Expr::Null
+        ));
+    let value = if arms.len() == 1 || repeatable {
         disc.clone()
     } else {
         result.push(let_(scratch, disc.clone()));

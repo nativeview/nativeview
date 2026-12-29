@@ -31,7 +31,12 @@ pub(super) fn print_units(sess: &Session, units: &[Unit<'_>]) -> Vec<String> {
         .iter()
         .map(|unit| {
             let header = (!opts.minify).then(|| JsModule::prologue(&unit.label));
-            write_program(header.as_deref(), &unit.items)
+            write_program(
+                header.as_deref().unwrap_or_default(),
+                &unit.items,
+                opts.minify && !opts.source_map,
+                opts.source_map,
+            )
         })
         .collect();
 
