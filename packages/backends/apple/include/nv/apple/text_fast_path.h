@@ -95,14 +95,18 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 /// Selectable text view (`user-select: text | all`) painting passively via `NvAppleFastTextLayer`
-/// and deferring `UITextView` TextKit stack allocation until first hit-test / selection.
-@interface NvIosSelectableTextView : UIView <NvRecyclableTextView, NvContentBoxView>
+/// and deferring `UITextView` TextKit stack allocation until first hit-test / selection, tearing
+/// down the `UITextView` stack automatically when selection ends or the view becomes passive.
+@interface NvIosSelectableTextView : UIView <NvRecyclableTextView, NvContentBoxView, UITextViewDelegate>
 @property (nonatomic, copy, nullable) NSAttributedString *attributedText;
 @property (nonatomic, assign) NSLineBreakMode nvLineBreakMode;
 @property (nonatomic, assign) NSUInteger nvMaxLines;
 @property (nonatomic, assign) BOOL nvNoWrap;
 @property (nonatomic, readonly, nullable) UITextView *nvMaterializedTextView;
 - (UITextView *)nvEnsureTextView;
+/// Releases the materialized `UITextView` / TextKit stack when no active selection or first-responder
+/// session is in progress, restoring passive `NvAppleFastTextLayer` painting with zero retained TextKit state.
+- (void)nvTeardownTextViewIfPassive;
 @end
 #endif
 
@@ -125,6 +129,17 @@ CGImageRef _Nullable nv_apple_rasterize_monochrome_text(NvAppleSingleLineEntry *
                                                         uint32_t rgba,
                                                         CGFloat draw_x,
                                                         CGFloat draw_baseline_y) CF_RETURNS_RETAINED;
+
+/// Pure decision helper governing whether `NvIosSelectableTextView` may tear down its lazily
+/// materialized `UITextView` after a cancellable debounce window. Returns `false` while first
+/// responder, holding a non-empty selection, any touch is down (`active_touches > 0`), any
+/// gesture recognizer is `Began`/`Changed`, or the scheduled generation token has been superseded.
+bool nv_apple_selectable_text_should_teardown(bool is_first_responder,
+                                              size_t selected_length,
+                                              size_t active_touches,
+                                              bool has_began_or_changed_gesture,
+                                              uint64_t scheduled_generation,
+                                              uint64_t current_generation);
 
 /// Attempts to paint `text` into `ctx` inside `box` using the single-line `CTLine` fast path.
 /// Returns `true` if painted (caller skips `NvAppleTextLayout`), or `false` to fall back.

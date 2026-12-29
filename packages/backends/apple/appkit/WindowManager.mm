@@ -1,5 +1,6 @@
 #import <nv/apple/window_manager.h>
 #import <nv/apple/component_host.h>
+#import <nv/apple/sheet_anim_core.h>
 #include <nv/host/platform/macos_fast_launch.h>
 
 #include <memory>
@@ -233,13 +234,70 @@ void teardown_surface_slot(MacSurfaceSlot &doomed) {
   if (present) {
     NSWindow *parentWin = isSheet ? [self windowForSurfaceId:parentSurfaceId] : nil;
     if (parentWin != nil) {
-      [parentWin beginSheet:window completionHandler:nil];
+      (void)[self presentSheetSurfaceId:surfaceId];
     } else {
       if (safeFrame.origin.x == 0.0 && safeFrame.origin.y == 0.0) [window center];
       [window makeKeyAndOrderFront:nil];
     }
   }
   return rootView;
+}
+
+- (CGSize)measureAndSizeSheetSurfaceId:(uint32_t)surfaceId maxSize:(CGSize)maxSize {
+  auto it = _slots.find(surfaceId);
+  if (it == _slots.end() || it->second.window == nil) return CGSizeZero;
+  NSWindow *window = it->second.window;
+  NvAppKitSurfaceView *rootView = it->second.componentView;
+  NSWindow *parentWin = it->second.parentSurfaceId != 0u
+                            ? [self windowForSurfaceId:it->second.parentSurfaceId] : nil;
+  const NSSize visible = (parentWin.screen ?: window.screen ?: NSScreen.mainScreen).visibleFrame.size;
+  const CGFloat reqMaxW = (std::isfinite(maxSize.width) && maxSize.width > 0.0) ? maxSize.width : 0.0;
+  const CGFloat reqMaxH = (std::isfinite(maxSize.height) && maxSize.height > 0.0) ? maxSize.height : 0.0;
+  const CGFloat visW = visible.width > 0.0 ? visible.width : window.contentLayoutRect.size.width;
+  const CGFloat visH = visible.height > 0.0 ? visible.height * 0.9 : window.contentLayoutRect.size.height;
+  CGFloat availW = (reqMaxW > 0.0 && visW > 0.0) ? std::min(reqMaxW, visW) : (reqMaxW > 0.0 ? reqMaxW : visW);
+  CGFloat availH = (reqMaxH > 0.0 && visH > 0.0) ? std::min(reqMaxH, visH) : (reqMaxH > 0.0 ? reqMaxH : visH);
+  const NSSize cMin = window.contentMinSize;
+  const NSSize cMax = window.contentMaxSize;
+  if (std::isfinite(cMax.width) && cMax.width > 0.0 && cMax.width < 1e6) availW = availW > 0.0 ? std::min(availW, cMax.width) : cMax.width;
+  if (std::isfinite(cMax.height) && cMax.height > 0.0 && cMax.height < 1e6) availH = availH > 0.0 ? std::min(availH, cMax.height) : cMax.height;
+  const CGFloat minW = (std::isfinite(cMin.width) && cMin.width > 0.0) ? cMin.width : 0.0;
+  const CGFloat minH = (std::isfinite(cMin.height) && cMin.height > 0.0) ? std::max<CGFloat>(44.0, cMin.height) : 44.0;
+  CGSize measured = window.contentLayoutRect.size;
+  if (rootView != nil) {
+    CGSize intrinsic = CGSizeZero;
+    if ([rootView measureNvSurfaceWithMaxWidth:availW maxHeight:availH outSize:&intrinsic] &&
+        std::isfinite(intrinsic.width) && std::isfinite(intrinsic.height) &&
+        intrinsic.width > 0.0 && intrinsic.height > 0.0) {
+      measured = intrinsic;
+    }
+  }
+  const NvAppleSheetFirstFrameMetrics metrics = nv_apple_compute_sheet_first_frame_metrics(
+      CGSizeMake(std::max(measured.width, minW), measured.height),
+      CGSizeMake(availW, availH), 0.0, 0.0, minH, availH);
+  const CGFloat scale = window.backingScaleFactor > 0.0 ? window.backingScaleFactor
+                      : (parentWin.backingScaleFactor > 0.0 ? parentWin.backingScaleFactor : 1.0);
+  const CGSize snapped = CGSizeMake(
+      metrics.content_size.width > 0.0 ? std::ceil(metrics.content_size.width * scale) / scale : 0.0,
+      metrics.content_size.height > 0.0 ? std::ceil(metrics.content_size.height * scale) / scale : 0.0);
+  if (snapped.width > 0.0 && snapped.height > 0.0) {
+    [window setContentSize:snapped];
+    if (rootView != nil) {
+      rootView.frame = NSMakeRect(0.0, 0.0, snapped.width, snapped.height);
+    }
+  }
+  return snapped;
+}
+
+- (BOOL)presentSheetSurfaceId:(uint32_t)surfaceId {
+  auto it = _slots.find(surfaceId);
+  if (it == _slots.end() || !it->second.isSheet || it->second.window == nil) return NO;
+  NSWindow *window = it->second.window;
+  NSWindow *parentWin = [self windowForSurfaceId:it->second.parentSurfaceId];
+  if (parentWin == nil || window.sheetParent != nil || parentWin.attachedSheet != nil) return NO;
+  (void)[self measureAndSizeSheetSurfaceId:surfaceId maxSize:CGSizeZero];
+  [parentWin beginSheet:window completionHandler:nil];
+  return YES;
 }
 
 - (void *)_anchorHandleForSlot:(const MacSurfaceSlot &)slot statusItem:(nullable void *)nsStatusItem {

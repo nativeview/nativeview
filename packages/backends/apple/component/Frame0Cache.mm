@@ -79,7 +79,15 @@ std::optional<NvFrame0Key> Frame0Cache::save(NvAppleComponentHost *host, const F
 NSString *default_frame0_path(NSString *bundle_id) noexcept {
   if (bundle_id.length == 0u) return nil;
   NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
-  return [[caches stringByAppendingPathComponent:bundle_id] stringByAppendingPathComponent:@"frame0.nv02"];
+  NSString *path = [[caches stringByAppendingPathComponent:bundle_id] stringByAppendingPathComponent:@"frame0.nv02"];
+  id disabled = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NvDisableFrame0Cache"];
+  if ([disabled isKindOfClass:[NSNumber class]] && [(NSNumber *)disabled boolValue]) {
+    if (path.length > 0u) {
+      [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+    }
+    return nil;
+  }
+  return path;
 }
 
 }  // namespace nv::apple

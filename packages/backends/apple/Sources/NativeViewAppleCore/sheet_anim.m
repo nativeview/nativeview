@@ -1,6 +1,43 @@
 #import <nv/apple/sheet_anim_core.h>
 
+#include <math.h>
 #include <nv/host/private_api.h>
+
+NvAppleSheetFirstFrameMetrics nv_apple_compute_sheet_first_frame_metrics(
+    CGSize measured_content,
+    CGSize available_container,
+    CGFloat safe_top,
+    CGFloat safe_bottom,
+    CGFloat min_height,
+    CGFloat max_height) {
+  NvAppleSheetFirstFrameMetrics out = {CGSizeZero, 0.0, false};
+  const CGFloat sTop = (isfinite(safe_top) && safe_top > 0.0) ? safe_top : 0.0;
+  const CGFloat sBot = (isfinite(safe_bottom) && safe_bottom > 0.0) ? safe_bottom : 0.0;
+  const CGFloat minH = (isfinite(min_height) && min_height > 0.0) ? min_height : 44.0;
+  const CGFloat availW = (isfinite(available_container.width) && available_container.width > 0.0)
+                             ? available_container.width : 0.0;
+  const CGFloat availH = (isfinite(available_container.height) && available_container.height > 0.0)
+                             ? available_container.height : 0.0;
+  const bool hasAvailH = availH > 0.0;
+  const bool hasMaxH = isfinite(max_height) && max_height > 0.0;
+  CGFloat usableH = hasAvailH ? fmax(0.0, availH - sTop - sBot) : 0.0;
+  if (hasMaxH) {
+    usableH = hasAvailH ? fmin(usableH, max_height) : max_height;
+  }
+  const bool hasUpperH = hasAvailH || hasMaxH;
+  const CGFloat effMinH = hasUpperH ? fmin(minH, usableH) : minH;
+  const CGFloat rawW = (isfinite(measured_content.width) && measured_content.width > 0.0)
+                           ? measured_content.width : availW;
+  const CGFloat rawH = (isfinite(measured_content.height) && measured_content.height > 0.0)
+                           ? measured_content.height : usableH;
+  const CGFloat clampedW = (availW > 0.0 && rawW > availW) ? availW : fmax(0.0, rawW);
+  CGFloat clampedH = fmax(effMinH, rawH);
+  if (hasUpperH && clampedH > usableH) clampedH = usableH;
+  out.content_size = CGSizeMake(clampedW, clampedH);
+  out.detent_height = clampedH;
+  out.uses_custom_detent = (usableH > 0.0) && (clampedH + 1.0 < usableH);
+  return out;
+}
 
 #if !NV_ALLOW_PRIVATE_APIS
 

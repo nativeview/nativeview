@@ -116,6 +116,9 @@ static UIView *_Nullable make_dock_mirror(UIView *src) {
 @property (nonatomic, assign) uint32_t destinationNodeId;
 @property (nonatomic, assign) BOOL closingFromRust;
 @property (nonatomic, assign) CGRect destSurfaceRect;
+@property (nonatomic, assign) CGFloat measuredDetentHeight;
+@property (nonatomic, assign) BOOL usesCustomDetent;
+@property (nonatomic, assign) BOOL pendingDetentSync;
 @property (nonatomic, weak, nullable) UIView *hostedView;
 @property (nonatomic, strong, nullable) UIView *dismissSnapshot;
 @property (nonatomic, strong, nullable) NvUiKitDockedSheetTransitionDelegate *sheetDelegate;
@@ -126,6 +129,7 @@ static UIView *_Nullable make_dock_mirror(UIView *src) {
 - (void)clearDismissSnapshot;
 - (nullable UIView *)finishDismissAndRestoreFocus;
 - (void)syncBackgroundFromLayerColor:(nullable CGColorRef)cg;
+- (void)applySheetDetentsAnimated:(BOOL)animated;
 @end
 
 @implementation NvUiKitDockedSheetViewController {
@@ -188,8 +192,40 @@ static UIView *_Nullable make_dock_mirror(UIView *src) {
   cb(self.destinationNodeId, dockSrc != nil);
 }
 
+- (void)applySheetDetentsAnimated:(BOOL)animated {
+  UISheetPresentationController *sheet = self.sheetPresentationController;
+  if (sheet == nil) return;
+  if (animated && (self.isBeingPresented || self.isBeingDismissed)) {
+    self.pendingDetentSync = YES;
+    return;
+  }
+  self.pendingDetentSync = NO;
+  void (^apply)(void) = ^{
+    if (@available(iOS 16.0, *)) {
+      if (self.usesCustomDetent && self.measuredDetentHeight > 0.0) {
+        __weak NvUiKitDockedSheetViewController *weakVc = self;
+        UISheetPresentationControllerDetentIdentifier fitId = @"nv.sheet.fit";
+        UISheetPresentationControllerDetent *fit =
+            [UISheetPresentationControllerDetent customDetentWithIdentifier:fitId
+                                                                   resolver:^CGFloat(id<UISheetPresentationControllerDetentResolutionContext> ctx) {
+              const CGFloat h = weakVc != nil ? weakVc.measuredDetentHeight : 0.0;
+              return std::min<CGFloat>(h, ctx.maximumDetentValue);
+            }];
+        sheet.detents = @[fit];
+        sheet.selectedDetentIdentifier = fitId;
+        return;
+      }
+    }
+    sheet.detents = @[UISheetPresentationControllerDetent.largeDetent];
+    sheet.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge;
+  };
+  if (animated) [sheet animateChanges:apply];
+  else apply();
+}
+
 - (void)viewDidAppear:(BOOL)animated {
   [super viewDidAppear:animated];
+  if (self.pendingDetentSync) [self applySheetDetentsAnimated:YES];
   UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, self.hostedView ?: self.view);
 }
 - (void)viewWillDisappear:(BOOL)animated { [super viewWillDisappear:animated]; if (self.isBeingDismissed) [self.view endEditing:YES]; }
@@ -300,17 +336,44 @@ struct DockedSheetHost::Impl : std::enable_shared_from_this<Impl> {
 
     const uint32_t activeDestId = pending.dest_id;
     const std::string tagCopy = pending.tag;
-    const CGRect surfaceRect = pending.surface_rect;
+    CGRect surfaceRect = pending.surface_rect;
     const bool hasDock = sources_by_tag.find(tagCopy) != sources_by_tag.end();
     root_window_origin = [root convertPoint:CGPointZero toView:nil];
+
+    // Synchronous first-frame sheet measurement before presentation so sheets open at exact
+    // content height on frame 1 with zero pop/jump and safe-area / Dynamic Island clearance.
+    const CGSize containerSize = presenter.view.bounds.size;
+    const UIEdgeInsets safe = presenter.view.safeAreaInsets;
+    const CGSize maxAvail = CGSizeMake(
+        containerSize.width,
+        std::max<CGFloat>(44.0, containerSize.height - safe.top - safe.bottom));
+    CGSize rawMeasured = surfaceRect.size;
+    if (callbacks.measure_sheet_content) {
+      const CGSize cbSize = callbacks.measure_sheet_content(activeDestId, maxAvail);
+      if (std::isfinite(cbSize.width) && std::isfinite(cbSize.height) && cbSize.height > 0.0) {
+        rawMeasured = cbSize;
+      }
+    } else if (rawMeasured.height <= 0.0) {
+      const CGSize fit = [destView sizeThatFits:maxAvail];
+      if (std::isfinite(fit.width) && std::isfinite(fit.height) && fit.height > 0.0) {
+        rawMeasured = fit;
+      }
+    }
+    const NvAppleSheetFirstFrameMetrics metrics = nv_apple_compute_sheet_first_frame_metrics(
+        rawMeasured, containerSize, safe.top, safe.bottom, 44.0, 0.0);
+    if (metrics.content_size.width > 0.0 && metrics.content_size.height > 0.0) {
+      surfaceRect.size = metrics.content_size;
+    }
 
     NvUiKitDockedSheetViewController *vc = [[NvUiKitDockedSheetViewController alloc] init];
     vc.destinationNodeId = activeDestId;
     vc.destSurfaceRect = surfaceRect;
+    vc.measuredDetentHeight = metrics.detent_height;
+    vc.usesCustomDetent = (!hasDock && metrics.uses_custom_detent) ? YES : NO;
     vc.modalPresentationStyle = UIModalPresentationPageSheet;
     vc.modalInPresentation = (!hasDock && !pending.dismissible) ? YES : NO;
-    if (surfaceRect.size.width > 0.0 && surfaceRect.size.height > 0.0) {
-      vc.preferredContentSize = surfaceRect.size;
+    if (metrics.content_size.width > 0.0 && metrics.content_size.height > 0.0) {
+      vc.preferredContentSize = metrics.content_size;
     }
     if (destView.layer.backgroundColor != nil) [vc syncBackgroundFromLayerColor:destView.layer.backgroundColor];
     else vc.view.backgroundColor = UIColor.systemBackgroundColor;
@@ -320,8 +383,8 @@ struct DockedSheetHost::Impl : std::enable_shared_from_this<Impl> {
       // `Sheet` draws the pill itself, aligned with the docked bar's: UIKit's would show as a second one.
       sheet.prefersGrabberVisible = NO;
       sheet.prefersEdgeAttachedInCompactHeight = YES;
-      sheet.detents = @[UISheetPresentationControllerDetent.largeDetent];
       sheet.delegate = vc;
+      [vc applySheetDetentsAnimated:NO];
     }
 
     [destView removeFromSuperview];
@@ -499,6 +562,21 @@ void DockedSheetHost::sync(const nv::host::SceneReader &scene, NvPlatformView *r
     bool needsLayout = false;
     if (!CGRectEqualToRect(impl_->presented_vc.destSurfaceRect, surfaceRect)) {
       impl_->presented_vc.destSurfaceRect = surfaceRect;
+      UIView *pView = impl_->presented_vc.presentingViewController.view;
+      const CGSize pSize = pView != nil ? pView.bounds.size : CGSizeZero;
+      const UIEdgeInsets pSafe = pView != nil ? pView.safeAreaInsets : UIEdgeInsetsZero;
+      const NvAppleSheetFirstFrameMetrics liveM = nv_apple_compute_sheet_first_frame_metrics(
+          surfaceRect.size, pSize, pSafe.top, pSafe.bottom, 44.0, 0.0);
+      if (liveM.content_size.width > 0.0 && liveM.content_size.height > 0.0) {
+        impl_->presented_vc.preferredContentSize = liveM.content_size;
+      }
+      const BOOL nextCustom = (!hasDock && liveM.uses_custom_detent) ? YES : NO;
+      if (impl_->presented_vc.usesCustomDetent != nextCustom ||
+          std::fabs(impl_->presented_vc.measuredDetentHeight - liveM.detent_height) > 0.5) {
+        impl_->presented_vc.usesCustomDetent = nextCustom;
+        impl_->presented_vc.measuredDetentHeight = liveM.detent_height;
+        [impl_->presented_vc applySheetDetentsAnimated:YES];
+      }
       needsLayout = true;
     }
     if (destView.superview != impl_->presented_vc.view) {

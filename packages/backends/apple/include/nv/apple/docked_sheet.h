@@ -21,6 +21,9 @@ struct DockedSheetCallbacks {
   /// Invoked when the user interactively dismisses the presented UIKit sheet (`docked == true`
   /// when a matching dock anchor view exists, else `false` for plain dismissal).
   std::function<void(uint32_t destination_node_id, bool docked)> on_os_dismiss;
+  /// Optional synchronous content measurer invoked before frame-1 sheet presentation so sheets
+  /// open at their exact content height with zero pop/jump.
+  std::function<CGSize(uint32_t destination_node_id, CGSize max_size)> measure_sheet_content;
 #if !TARGET_OS_OSX
   /// Builds / updates the surface's top-layer pointer recognizer for the presented sheet view.
   std::function<UIGestureRecognizer *_Nullable(float origin_x, float origin_y)> make_press_recognizer;

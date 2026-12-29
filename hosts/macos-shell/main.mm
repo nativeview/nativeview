@@ -334,23 +334,19 @@ void headless_runtime_wake_cb(void *ctx) {
       NSString *title = [NSString stringWithUTF8String:specCopy.title.c_str()] ?: @"NV";
       const auto cocoa = nv::app_scene::AppleFlyoutWindow::top_left_to_cocoa_frame(boundsCopy);
       const NSRect frame = NSMakeRect(cocoa.x, cocoa.y, cocoa.width, cocoa.height);
-      const BOOL isModal =
-          (specCopy.flags & (1u << 4u)) != 0u || specCopy.role == nv::hybrid::SurfaceRole::Sheet;
+      const BOOL isSheet = specCopy.role == nv::hybrid::SurfaceRole::Sheet && specCopy.parentSurfaceId != 0u;
+      const BOOL isModal = (specCopy.flags & (1u << 4u)) != 0u || specCopy.role == nv::hybrid::SurfaceRole::Sheet;
       const BOOL alwaysOnTop = (specCopy.flags & (1u << 3u)) != 0u;
       const BOOL cascade = specCopy.parentSurfaceId != 0u &&
                            (specCopy.role == nv::hybrid::SurfaceRole::Sheet ||
                             specCopy.role == nv::hybrid::SurfaceRole::FloatingPanel || isModal);
-      NvAppKitSurfaceView *view =
-          [self.windowManager openWindowWithSurfaceId:sid
-                                                title:title
-                                                frame:frame
-                                            styleMask:nv::os_modules::apple_style_mask_for_spec(specCopy)
-                                      parentSurfaceId:specCopy.parentSurfaceId
-                                                modal:isModal
-                                          alwaysOnTop:alwaysOnTop
-                                         cascadeClose:cascade
-                                              present:YES];
-      if (view != nil) [self _attachSurfaceView:view surfaceId:sid surfaceKey:key initialProps:props launchProps:nil];
+      NvAppKitSurfaceView *view = [self.windowManager openWindowWithSurfaceId:sid title:title frame:frame
+          styleMask:nv::os_modules::apple_style_mask_for_spec(specCopy) parentSurfaceId:specCopy.parentSurfaceId
+          modal:isModal alwaysOnTop:alwaysOnTop cascadeClose:cascade present:(isSheet ? NO : YES)];
+      if (view != nil) {
+        [self _attachSurfaceView:view surfaceId:sid surfaceKey:key initialProps:props launchProps:nil];
+        if (isSheet) (void)[self.windowManager presentSheetSurfaceId:sid];
+      }
     });
   };
   auto eraseSpec = [weakSelf](uint32_t sid) {

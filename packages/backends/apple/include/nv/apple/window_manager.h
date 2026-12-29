@@ -170,6 +170,12 @@ typedef void (^NvMacAllWindowsClosedHandler)(void);
 - (BOOL)setTitle:(NSString *)title forSurfaceId:(uint32_t)surfaceId;
 - (BOOL)setFrame:(NSRect)frame forSurfaceId:(uint32_t)surfaceId;
 - (BOOL)setAlwaysOnTop:(BOOL)alwaysOnTop forSurfaceId:(uint32_t)surfaceId;
+/// Synchronously measures a macOS sheet's intrinsic content size (clamped to `maxSize` / parent
+/// screen work area) and applies it to the sheet `NSWindow` before presentation.
+- (CGSize)measureAndSizeSheetSurfaceId:(uint32_t)surfaceId maxSize:(CGSize)maxSize;
+/// Synchronously measures `surfaceId`'s content height and presents it via `beginSheet:` on its
+/// parent window so the sheet opens at exact content height on frame 1 with zero jump.
+- (BOOL)presentSheetSurfaceId:(uint32_t)surfaceId;
 - (BOOL)requestCloseSurfaceId:(uint32_t)surfaceId;
 - (BOOL)closeWindowWithSurfaceId:(uint32_t)surfaceId;
 - (void)closeAllWindows;

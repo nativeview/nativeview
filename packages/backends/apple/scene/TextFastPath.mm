@@ -409,6 +409,16 @@ bool nv_apple_text_is_monochrome_eligible(uint32_t rgba, bool has_color_glyphs) 
   return r == g && g == b;
 }
 
+static CGColorSpaceRef nv_monochrome_gray_space(void) {
+  static CGColorSpaceRef space = NULL;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    space = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
+    if (space == NULL) space = CGColorSpaceCreateDeviceGray();
+  });
+  return space;
+}
+
 CGImageRef _Nullable nv_apple_rasterize_monochrome_text(NvAppleSingleLineEntry *entry, CGSize size, CGFloat scale,
                                                         uint32_t rgba, CGFloat draw_x, CGFloat draw_baseline_y) {
   if (entry == nil || entry.line == nullptr || !nv_apple_text_is_monochrome_eligible(rgba, entry.hasColorGlyphs)) return NULL;
@@ -417,13 +427,12 @@ CGImageRef _Nullable nv_apple_rasterize_monochrome_text(NvAppleSingleLineEntry *
   const CGFloat pxW = std::ceil(size.width * s), pxH = std::ceil(size.height * s);
   if (pxW <= 0.0 || pxH <= 0.0 || pxW > kMaxMonochromeRasterDimPx || pxH > kMaxMonochromeRasterDimPx) return NULL;
   const size_t w = static_cast<size_t>(pxW), h = static_cast<size_t>(pxH);
-  CGColorSpaceRef graySpace = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
-  if (graySpace == NULL) graySpace = CGColorSpaceCreateDeviceGray();
+  const size_t bpr = ((w * 2u) + 15u) & ~static_cast<size_t>(15u);
+  CGColorSpaceRef graySpace = nv_monochrome_gray_space();
   if (graySpace == NULL) return NULL;
   CGContextRef ctx = CGBitmapContextCreate(
-      NULL, w, h, 8u, w * 2u, graySpace,
+      NULL, w, h, 8u, bpr, graySpace,
       static_cast<uint32_t>(kCGImageAlphaPremultipliedLast) | static_cast<uint32_t>(kCGBitmapByteOrderDefault));
-  CGColorSpaceRelease(graySpace);
   if (ctx == NULL) return NULL;
   CGContextTranslateCTM(ctx, 0.0, static_cast<CGFloat>(h));
   CGContextScaleCTM(ctx, s, -s);
@@ -439,6 +448,13 @@ CGImageRef _Nullable nv_apple_rasterize_monochrome_text(NvAppleSingleLineEntry *
   CGImageRef img = CGBitmapContextCreateImage(ctx);
   CGContextRelease(ctx);
   return img;
+}
+
+bool nv_apple_selectable_text_should_teardown(bool is_first_responder, size_t selected_length,
+                                              size_t active_touches, bool has_began_or_changed_gesture,
+                                              uint64_t scheduled_generation, uint64_t current_generation) {
+  return scheduled_generation == current_generation && !is_first_responder &&
+         selected_length == 0u && active_touches == 0u && !has_began_or_changed_gesture;
 }
 
 bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *text, CGRect box,
@@ -464,13 +480,8 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
   if ((self = [super init])) {
     self.needsDisplayOnBoundsChange = YES;
     _nvOverlineRgba = kDefaultOpaqueBlackRgba;
-    self.actions = @{
-      @"contents" : [NSNull null],
-      @"contentsRect" : [NSNull null],
-      @"contentsGravity" : [NSNull null],
-      @"bounds" : [NSNull null],
-      @"position" : [NSNull null],
-    };
+    self.actions = @{@"contents": [NSNull null], @"contentsRect": [NSNull null],
+                     @"contentsGravity": [NSNull null], @"bounds": [NSNull null], @"position": [NSNull null]};
   }
   return self;
 }
@@ -485,6 +496,12 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
 - (void)setNvContentBox:(CGRect)nvContentBox {
   if (_nvHasContentBox && CGRectEqualToRect(_nvContentBox, nvContentBox)) return;
   _nvContentBox = nvContentBox; _nvHasContentBox = YES;
+  if (!_nvSuppressPassiveDraw) [self setNeedsDisplay];
+}
+
+- (void)setNvHasContentBox:(BOOL)nvHasContentBox {
+  if (_nvHasContentBox == nvHasContentBox) return;
+  _nvHasContentBox = nvHasContentBox;
   if (!_nvSuppressPassiveDraw) [self setNeedsDisplay];
 }
 
@@ -518,9 +535,7 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
   if (nvSuppressPassiveDraw) {
     _nvPendingEntry = nil; _nvHasPendingLookup = NO;
     _nvUsedSingleLineFastPath = NO; _nvUsedMonochromeBacking = NO;
-    self.contentsGravity = kCAGravityResize;
-    self.contentsRect = CGRectMake(0.0, 0.0, 1.0, 1.0);
-    self.contents = nil;
+    self.contentsGravity = kCAGravityResize; self.contentsRect = CGRectMake(0.0, 0.0, 1.0, 1.0); self.contents = nil;
   } else {
     [self setNeedsDisplay];
   }
@@ -571,11 +586,13 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
       const CGFloat imgH = static_cast<CGFloat>(CGImageGetHeight(mono));
       _nvUsedSingleLineFastPath = YES; _nvUsedMonochromeBacking = YES;
       self.contentsGravity = kCAGravityTopLeft;
-      self.contentsRect = (imgW > 0.0 && imgH > 0.0)
-          ? CGRectMake(0.0, 0.0,
-                       std::min<CGFloat>(1.0, (bounds.size.width * scale) / imgW),
-                       std::min<CGFloat>(1.0, (bounds.size.height * scale) / imgH))
-          : CGRectMake(0.0, 0.0, 1.0, 1.0);
+      if (imgW > 0.0 && imgH > 0.0) {
+        const CGFloat wFrac = std::min<CGFloat>(1.0, (bounds.size.width * scale) / imgW);
+        const CGFloat hFrac = std::min<CGFloat>(1.0, (bounds.size.height * scale) / imgH);
+        self.contentsRect = CGRectMake(0.0, self.contentsAreFlipped ? 0.0 : (1.0 - hFrac), wFrac, hFrac);
+      } else {
+        self.contentsRect = CGRectMake(0.0, 0.0, 1.0, 1.0);
+      }
       self.contents = (__bridge id)mono; CGImageRelease(mono); return;
     }
   }
@@ -592,13 +609,23 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
   NSAttributedString *text = _nvAttributedText;
   const CGRect box = _nvHasContentBox ? _nvContentBox : self.bounds;
   if (text == nil || text.length == 0u || box.size.width <= 0.0) { _nvUsedSingleLineFastPath = NO; return; }
+  const bool needsFlip = !self.contentsAreFlipped;
+  if (needsFlip) {
+    CGContextSaveGState(ctx);
+    CGContextTranslateCTM(ctx, 0.0, self.bounds.size.height);
+    CGContextScaleCTM(ctx, 1.0, -1.0);
+  }
   if (_nvHasPendingLookup) {
     if (_nvPendingEntry != nil) {
       draw_resolved_single_line(ctx, _nvPendingEntry, _nvPendingRgba, box, _nvPendingUnbounded, _nvOverline, _nvOverlineRgba);
-      _nvUsedSingleLineFastPath = YES; return;
+      _nvUsedSingleLineFastPath = YES;
+      if (needsFlip) CGContextRestoreGState(ctx);
+      return;
     }
   } else if (nv_apple_draw_single_line_fast_path(ctx, text, box, _nvMaxLines, _nvNoWrap, _nvOverline, _nvOverlineRgba)) {
-    _nvUsedSingleLineFastPath = YES; return;
+    _nvUsedSingleLineFastPath = YES;
+    if (needsFlip) CGContextRestoreGState(ctx);
+    return;
   }
   _nvUsedSingleLineFastPath = NO;
   const bool unbounded = _nvNoWrap && _nvMaxLines == 0u && nv::apple::text_is_left_anchored(text);
@@ -613,5 +640,6 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
   [layout drawAtPoint:box.origin];
   UIGraphicsPopContext();
 #endif
+  if (needsFlip) CGContextRestoreGState(ctx);
 }
 @end

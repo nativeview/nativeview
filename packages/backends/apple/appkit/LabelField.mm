@@ -55,25 +55,14 @@ static char kNvWindowSelectionEditorKey;
     [layout addTextContainer:container];
     [storage addLayoutManager:layout];
     editor = [[NvMacSelectionEditor alloc] initWithFrame:NSZeroRect textContainer:container];
-    editor->_nvStorage = storage;
-    editor->_nvLayoutManager = layout;
-    editor->_nvContainer = container;
-    editor->_nvBaselines = baselines;
-    editor.editable = NO;
-    editor.selectable = YES;
-    editor.drawsBackground = NO;
-    editor.richText = YES;
-    editor.importsGraphics = NO;
-    editor.usesFindBar = NO;
-    editor.automaticLinkDetectionEnabled = NO;
-    editor.horizontallyResizable = NO;
-    editor.verticallyResizable = NO;
-    editor.textContainerInset = NSZeroSize;
-    editor.fieldEditor = NO;
-    editor.allowsUndo = NO;
-    editor.usesFontPanel = NO;
-    editor.usesRuler = NO;
-    editor.accessibilityElement = NO;
+    editor->_nvStorage = storage; editor->_nvLayoutManager = layout;
+    editor->_nvContainer = container; editor->_nvBaselines = baselines;
+    editor.editable = NO; editor.selectable = YES; editor.drawsBackground = NO;
+    editor.richText = YES; editor.importsGraphics = NO; editor.usesFindBar = NO;
+    editor.automaticLinkDetectionEnabled = NO; editor.horizontallyResizable = NO;
+    editor.verticallyResizable = NO; editor.textContainerInset = NSZeroSize;
+    editor.fieldEditor = NO; editor.allowsUndo = NO; editor.usesFontPanel = NO;
+    editor.usesRuler = NO; editor.accessibilityElement = NO;
     [[NSNotificationCenter defaultCenter] addObserver:editor
                                              selector:@selector(_nvWindowWillClose:)
                                                  name:NSWindowWillCloseNotification
@@ -187,6 +176,7 @@ using nv::apple::text_is_left_anchored;
   BOOL _layoutNoWrap;
   id _accessibilityValueOverride;
   __weak NvMacSelectionEditor *_activeEditor;
+  BOOL _needsLayerRefresh;
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
@@ -195,6 +185,22 @@ using nv::apple::text_is_left_anchored;
     self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
   }
   return self;
+}
+
+- (CALayer *)makeBackingLayer { return [NvAppleFastTextLayer layer]; }
+- (BOOL)wantsUpdateLayer { return YES; }
+- (nullable NvAppleFastTextLayer *)nvFastTextLayer {
+  return [self.layer isKindOfClass:[NvAppleFastTextLayer class]] ? (NvAppleFastTextLayer *)self.layer : nil;
+}
+- (void)viewDidChangeBackingProperties {
+  [super viewDidChangeBackingProperties];
+  _needsLayerRefresh = YES;
+  [self setNeedsDisplay:YES];
+}
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  _needsLayerRefresh = YES;
+  [self setNeedsDisplay:YES];
 }
 
 - (BOOL)isFlipped { return YES; }
@@ -536,19 +542,27 @@ using nv::apple::text_is_left_anchored;
   return _layout;
 }
 
-- (void)drawRect:(NSRect)dirtyRect {
-  (void)dirtyRect;
-  const CGRect box = nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox);
-  if (_attributedStringValue.length == 0u || box.size.width <= 0.0) return;
-  if (self.nvActiveSelectionEditor == nil) {
-    CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
-    if (ctx != nullptr && nv_apple_draw_single_line_fast_path(
-                              ctx, _attributedStringValue, box, _nvMaxLines, _nvNoWrap != NO, false, 0xFF000000u)) {
-      _layout = nil;
-      return;
-    }
-    [[self _nvEnsureLayoutForBox:box] drawAtPoint:box.origin];
-    if (!_nvSelectable) _layout = nil;
+- (void)updateLayer {
+  NvAppleFastTextLayer *fl = self.nvFastTextLayer;
+  if (fl == nil) return;
+  const CGFloat scale = self.window != nil && self.window.backingScaleFactor > 0.0
+                            ? self.window.backingScaleFactor : 1.0;
+  BOOL forceDisplay = _needsLayerRefresh;
+  _needsLayerRefresh = NO;
+  if (fl.contentsScale != scale) { fl.contentsScale = scale; forceDisplay = YES; }
+  fl.nvMaxLines = _nvMaxLines;
+  fl.nvNoWrap = _nvNoWrap;
+  if (_nvHasContentBox) fl.nvContentBox = _nvContentBox;
+  else fl.nvHasContentBox = NO;
+  const BOOL editing = self.nvActiveSelectionEditor != nil;
+  fl.nvSuppressPassiveDraw = editing;
+  fl.nvAttributedText = _attributedStringValue;
+  if (!editing) {
+    if (forceDisplay) [fl setNeedsDisplay];
+    NSAppearance *app = self.effectiveAppearance;
+    if (app != nil) [app performAsCurrentDrawingAppearance:^{ [fl displayIfNeeded]; }];
+    else [fl displayIfNeeded];
+    if (!_nvSelectable || fl.nvUsedSingleLineFastPath) _layout = nil;
   }
 }
 
@@ -619,19 +633,12 @@ using nv::apple::text_is_left_anchored;
 
 - (void)nvResetForRecycle {
   [self nvEndTextSelection];
-  _nvHasContentBox = NO;
-  _attributedStringValue = nil;
-  _layout = nil;
-  _layoutDrawWidth = 0.0;
-  _layoutGen = 0u;
-  _nvMaxLines = 0u;
-  _nvSelectable = NO;
-  _nvSelectAll = NO;
-  _nvNoWrap = NO;
-  _nvVisibilityHidden = NO;
-  _nvPointerEventsNone = NO;
-  _accessibilityValueOverride = nil;
-  self.accessibilityRole = nil;
+  _nvHasContentBox = NO; _attributedStringValue = nil; _layout = nil;
+  _layoutDrawWidth = 0.0; _layoutGen = 0u; _nvMaxLines = 0u;
+  _nvSelectable = NO; _nvSelectAll = NO; _nvNoWrap = NO;
+  _nvVisibilityHidden = NO; _nvPointerEventsNone = NO;
+  _accessibilityValueOverride = nil; self.accessibilityRole = nil;
+  [self.nvFastTextLayer nvReset];
   [self setNeedsDisplay:YES];
 }
 

@@ -16,6 +16,24 @@
 extern "C" {
 #endif
 
+/// Synchronous first-frame native sheet layout metrics computed before presentation so sheets
+/// open at their exact content height on frame 1 with zero jump or safe-area collision.
+typedef struct NvAppleSheetFirstFrameMetrics {
+  CGSize content_size;
+  CGFloat detent_height;
+  bool uses_custom_detent;
+} NvAppleSheetFirstFrameMetrics;
+
+/// Computes clamped first-frame sheet content size and detent height synchronously prior to
+/// presentation, honoring safe-area clearance (`safe_top`, `safe_bottom`) and `[min_height, max_height]`.
+NvAppleSheetFirstFrameMetrics nv_apple_compute_sheet_first_frame_metrics(
+    CGSize measured_content,
+    CGSize available_container,
+    CGFloat safe_top,
+    CGFloat safe_bottom,
+    CGFloat min_height,
+    CGFloat max_height);
+
 /// Returns `true` on iOS when UIKit's private `_UISheetAnimationController` passes runtime
 /// class & selector probing and `nv_private_apis_allowed()` (`nv/host/private_api.h`). Returns `false` on
 /// macOS, tvOS, watchOS, visionOS, and strict public-API-only builds.

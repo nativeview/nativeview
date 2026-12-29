@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <nv/apple/support.h>
 #import <nv/apple/table_plugin.h>
+#import <nv/apple/text_fast_path.h>
 
 #include <cstdint>
 
@@ -26,6 +27,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL nvPointerEventsNone;
 /// Non-nil only while this view actively owns the window's shared selection editor.
 @property (nonatomic, readonly, nullable) NSTextView *nvActiveSelectionEditor;
+/// Backing `NvAppleFastTextLayer` driving single-line CoreText + 16-bit monochrome rasters.
+@property (nonatomic, readonly, nullable) NvAppleFastTextLayer *nvFastTextLayer;
 /// Lazily attaches and focuses the window's shared selection editor on this view (returns `nil`
 /// when not selectable, hidden, pointer-events-none, detached from a window, or empty).
 - (nullable NSTextView *)nvBeginTextSelection;

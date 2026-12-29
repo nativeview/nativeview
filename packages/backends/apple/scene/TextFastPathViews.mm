@@ -86,6 +86,8 @@ void nv_sync_layer_contents_scale(UIView *view, BOOL invalidateIfChanged) {
   UITextView *_textView;
   CGRect _nvContentBox;
   BOOL _nvHasContentBox;
+  BOOL _savedIsA11yElement;
+  uint64_t _teardownGeneration;
 }
 
 + (Class)layerClass { return [NvAppleFastTextLayer class]; }
@@ -95,6 +97,7 @@ void nv_sync_layer_contents_scale(UIView *view, BOOL invalidateIfChanged) {
     self.opaque = NO;
     self.backgroundColor = UIColor.clearColor;
     self.isAccessibilityElement = YES;
+    _savedIsA11yElement = YES;
     self.accessibilityTraits = UIAccessibilityTraitStaticText;
     _nvLineBreakMode = NSLineBreakByWordWrapping;
     nv_sync_layer_contents_scale(self, NO);
@@ -128,6 +131,7 @@ void nv_sync_layer_contents_scale(UIView *view, BOOL invalidateIfChanged) {
 #endif
   tv.selectable = YES;
   tv.scrollEnabled = NO;
+  tv.delegate = self;
   tv.backgroundColor = UIColor.clearColor;
   tv.textContainer.lineFragmentPadding = 0.0;
   tv.contentInset = UIEdgeInsetsZero;
@@ -136,7 +140,9 @@ void nv_sync_layer_contents_scale(UIView *view, BOOL invalidateIfChanged) {
   tv.textContainer.lineBreakMode = _nvLineBreakMode;
   tv.textContainer.maximumNumberOfLines = _nvMaxLines;
   tv.attributedText = self._fastLayer.nvAttributedText;
+  _savedIsA11yElement = self.isAccessibilityElement;
   // Transfer wrapper accessibility metadata onto the materialized UITextView under one stable owner.
+  tv.accessibilityElementsHidden = self.accessibilityElementsHidden;
   tv.isAccessibilityElement = self.isAccessibilityElement && !self.accessibilityElementsHidden;
   tv.accessibilityLabel = [super accessibilityLabel];
   tv.accessibilityHint = self.accessibilityHint;
@@ -151,9 +157,150 @@ void nv_sync_layer_contents_scale(UIView *view, BOOL invalidateIfChanged) {
   return tv;
 }
 
+- (void)_collectActiveGestureStateTouches:(size_t *)outTouches active:(bool *)outActive {
+  size_t touches = 0u;
+  bool active = false;
+  if (_textView != nil) {
+    for (UIGestureRecognizer *gr in _textView.gestureRecognizers) {
+      touches += static_cast<size_t>(gr.numberOfTouches);
+      if (gr.state == UIGestureRecognizerStateBegan || gr.state == UIGestureRecognizerStateChanged) {
+        active = true;
+      }
+    }
+  }
+  for (UIGestureRecognizer *gr in self.gestureRecognizers) {
+    touches += static_cast<size_t>(gr.numberOfTouches);
+    if (gr.state == UIGestureRecognizerStateBegan || gr.state == UIGestureRecognizerStateChanged) {
+      active = true;
+    }
+  }
+  if (outTouches != nullptr) *outTouches = touches;
+  if (outActive != nullptr) *outActive = active;
+}
+
+- (void)_teardownTextViewForce:(BOOL)force {
+  if (_textView == nil) return;
+  if (!force) {
+    size_t touches = 0u;
+    bool active = false;
+    [self _collectActiveGestureStateTouches:&touches active:&active];
+    if (!nv_apple_selectable_text_should_teardown(
+            _textView.isFirstResponder, static_cast<size_t>(_textView.selectedRange.length),
+            touches, active, 0u, 0u)) {
+      return;
+    }
+  }
+  _teardownGeneration += 1u;
+  _textView.delegate = nil;
+  [_textView removeFromSuperview];
+  _textView = nil;
+  [super setIsAccessibilityElement:_savedIsA11yElement];
+  self._fastLayer.nvSuppressPassiveDraw = NO;
+  [self._fastLayer setNeedsDisplay];
+}
+
+- (void)_scheduleDeferredPassiveTeardown {
+  if (_textView == nil) return;
+  // Wait past UIKit's long-press (500ms) and double-tap recognition window; each new touch or
+  // selection event bumps `_teardownGeneration`, cancelling superseded timers cleanly.
+  constexpr int64_t kPassiveTeardownDelayNs = 650LL * NSEC_PER_MSEC;
+  const uint64_t gen = ++_teardownGeneration;
+  __weak NvIosSelectableTextView *weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kPassiveTeardownDelayNs), dispatch_get_main_queue(), ^{
+    NvIosSelectableTextView *strongSelf = weakSelf;
+    if (strongSelf == nil || strongSelf->_textView == nil) return;
+    if (gen != strongSelf->_teardownGeneration) return;
+    size_t touches = 0u;
+    bool active = false;
+    [strongSelf _collectActiveGestureStateTouches:&touches active:&active];
+    if (nv_apple_selectable_text_should_teardown(
+            strongSelf->_textView.isFirstResponder,
+            static_cast<size_t>(strongSelf->_textView.selectedRange.length),
+            touches, active, gen, strongSelf->_teardownGeneration)) {
+      [strongSelf _teardownTextViewForce:NO];
+    } else if (!strongSelf->_textView.isFirstResponder &&
+               strongSelf->_textView.selectedRange.length == 0u &&
+               (touches > 0u || active)) {
+      // Finger is still held down (e.g. long scroll/press); re-arm past release so passive UITextView won't leak.
+      [strongSelf _scheduleDeferredPassiveTeardown];
+    }
+  });
+}
+
+- (void)nvTeardownTextViewIfPassive {
+  [self _teardownTextViewForce:NO];
+}
+
+- (void)textViewDidChangeSelection:(UITextView *)textView {
+  if (textView == _textView && textView.selectedRange.length == 0u && !textView.isFirstResponder) {
+    [self _scheduleDeferredPassiveTeardown];
+  }
+}
+
+- (void)textViewDidEndEditing:(UITextView *)textView {
+  if (textView == _textView) [self _scheduleDeferredPassiveTeardown];
+}
+
+- (void)setIsAccessibilityElement:(BOOL)isAccessibilityElement {
+  _savedIsA11yElement = isAccessibilityElement;
+  if (_textView != nil) {
+    [super setIsAccessibilityElement:NO];
+    _textView.isAccessibilityElement = isAccessibilityElement && !self.accessibilityElementsHidden;
+  } else {
+    [super setIsAccessibilityElement:isAccessibilityElement];
+  }
+}
+
+- (void)setAccessibilityElementsHidden:(BOOL)accessibilityElementsHidden {
+  [super setAccessibilityElementsHidden:accessibilityElementsHidden];
+  if (_textView != nil) {
+    _textView.accessibilityElementsHidden = accessibilityElementsHidden;
+    _textView.isAccessibilityElement = _savedIsA11yElement && !accessibilityElementsHidden;
+  }
+}
+
+- (void)setAccessibilityLabel:(nullable NSString *)accessibilityLabel {
+  [super setAccessibilityLabel:accessibilityLabel];
+  if (_textView != nil) _textView.accessibilityLabel = accessibilityLabel;
+}
+
+- (void)setAccessibilityValue:(nullable NSString *)accessibilityValue {
+  [super setAccessibilityValue:accessibilityValue];
+  if (_textView != nil) _textView.accessibilityValue = accessibilityValue;
+}
+
+- (void)setAccessibilityHint:(nullable NSString *)accessibilityHint {
+  [super setAccessibilityHint:accessibilityHint];
+  if (_textView != nil) _textView.accessibilityHint = accessibilityHint;
+}
+
+- (void)setAccessibilityTraits:(UIAccessibilityTraits)accessibilityTraits {
+  [super setAccessibilityTraits:accessibilityTraits];
+  if (_textView != nil) _textView.accessibilityTraits = accessibilityTraits;
+}
+
+- (void)setAccessibilityIdentifier:(nullable NSString *)accessibilityIdentifier {
+  [super setAccessibilityIdentifier:accessibilityIdentifier];
+  if (_textView != nil) _textView.accessibilityIdentifier = accessibilityIdentifier;
+}
+
+- (void)setHidden:(BOOL)hidden {
+  [super setHidden:hidden];
+  if (hidden) [self _teardownTextViewForce:YES];
+}
+
+- (void)setUserInteractionEnabled:(BOOL)userInteractionEnabled {
+  [super setUserInteractionEnabled:userInteractionEnabled];
+  if (!userInteractionEnabled) [self _teardownTextViewForce:YES];
+}
+
 - (void)didMoveToWindow {
   [super didMoveToWindow];
-  if (self.window != nil) nv_sync_layer_contents_scale(self, _textView == nil);
+  if (self.window == nil) {
+    [self _teardownTextViewForce:YES];
+  } else {
+    nv_sync_layer_contents_scale(self, _textView == nil);
+  }
 }
 
 - (void)layoutSubviews {
@@ -200,16 +347,19 @@ void nv_sync_layer_contents_scale(UIView *view, BOOL invalidateIfChanged) {
     return nil;
   }
   UITextView *tv = [self nvEnsureTextView];
+  [self _scheduleDeferredPassiveTeardown];
   return [tv hitTest:[self convertPoint:point toView:tv] withEvent:event] ?: tv;
 }
 
 - (void)nvResetForRecycle {
-  if (_textView != nil) { [_textView removeFromSuperview]; _textView = nil; }
+  _teardownGeneration += 1u;
+  if (_textView != nil) { _textView.delegate = nil; [_textView removeFromSuperview]; _textView = nil; }
   _nvHasContentBox = NO;
   _nvContentBox = CGRectZero;
   _nvLineBreakMode = NSLineBreakByWordWrapping;
   _nvMaxLines = 0u;
   _nvNoWrap = NO;
+  _savedIsA11yElement = YES;
   self.isAccessibilityElement = YES;
   self.accessibilityElementsHidden = NO;
   self.accessibilityLabel = nil;

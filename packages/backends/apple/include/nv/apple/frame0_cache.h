@@ -54,7 +54,8 @@ class Frame0Cache {
   Frame0Look opened_{};
 };
 
-/// Default cache file of an app: `Library/Caches/<bundle-id>/frame0.nv02`.
+/// Default cache file of an app: `Library/Caches/<bundle-id>/frame0.nv02`, or `nil` (removing any
+/// stale cache file) when `Info.plist` sets `NvDisableFrame0Cache` to `YES`.
 NSString *_Nullable default_frame0_path(NSString *_Nullable bundle_id) noexcept;
 
 }  // namespace nv::apple

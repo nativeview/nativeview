@@ -250,6 +250,14 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   zcb.on_os_dismiss = [weakSelf](uint32_t destNodeId) { if (NvAppleComponentHost *h = weakSelf; h != nil) [h _handleZoomTransitionOsDismissForNodeId:destNodeId]; };
   nv::apple::DockedSheetCallbacks dcb; dcb.resolve_view = resolve;
   dcb.on_os_dismiss = [weakSelf](uint32_t destNodeId, bool docked) { if (NvAppleComponentHost *h = weakSelf; h != nil) [h _handleDockedSheetOsDismissForNodeId:destNodeId docked:docked ? YES : NO]; };
+  dcb.measure_sheet_content = [weakSelf](uint32_t nodeId, CGSize maxSize) -> CGSize {
+    NvAppleComponentHost *h = weakSelf; if (h == nil) return CGSizeZero;
+    CGSize out = CGSizeZero;
+    if (auto guard = h->_session.acquire_scene(); guard) {
+      if (const NvLayoutRect *r = guard->reader().rect(nv::host::node_index(nodeId)); r != nullptr && r->height > 0.0f) return CGSizeMake(r->width, r->height);
+    }
+    return [h measureSurfaceWithMaxWidth:maxSize.width maxHeight:maxSize.height outSize:&out] ? out : CGSizeZero;
+  };
 #if !TARGET_OS_OSX
   zcb.make_press_recognizer = makeRec; zcb.update_press_recognizer_offset = updateRec;
   dcb.make_press_recognizer = makeRec; dcb.update_press_recognizer_offset = updateRec;
@@ -260,22 +268,10 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 
 - (void)_handleDockedSheetOsDismissForNodeId:(uint32_t)nodeId docked:(BOOL)docked {
   if (_tornDown || nodeId == 0u) return;
-  if (_reconciling) {
-    [self _deferToNextTurn:^(NvAppleComponentHost *host) {
-      [host _handleDockedSheetOsDismissForNodeId:nodeId docked:docked];
-    }];
-    return;
-  }
-  if (!docked) {
-    // Non-docked OS sheet dismissal follows the single close-request path ([INV:close-request-single-path]).
-    [self _handleZoomTransitionOsDismissForNodeId:nodeId];
-    return;
-  }
+  if (_reconciling) { [self _deferToNextTurn:^(NvAppleComponentHost *h) { [h _handleDockedSheetOsDismissForNodeId:nodeId docked:docked]; }]; return; }
+  if (!docked) { [self _handleZoomTransitionOsDismissForNodeId:nodeId]; return; }
   _pressCloses.clear();
-  if (_pressCloses.push_custom(_surfaceId, nodeId, nv::host::EventFactory::now_us(), "dock", {},
-                               NV_EVENT_FLAG_NO_BUBBLE)) {
-    [self _dispatchBatch:_pressCloses.batch()];
-  }
+  if (_pressCloses.push_custom(_surfaceId, nodeId, nv::host::EventFactory::now_us(), "dock", {}, NV_EVENT_FLAG_NO_BUBBLE)) [self _dispatchBatch:_pressCloses.batch()];
 }
 
 - (uint32_t)_forwardKeyInternal:(NSString *)key
