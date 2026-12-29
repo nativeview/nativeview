@@ -199,6 +199,7 @@ public final class AppleFileStorageHost: StorageStore, Sendable {
         var onBeforeBatchMutation: ((_ opIndex: Int, _ targetURL: URL) throws -> Void)?
     }
 
+    public static let infoPlistExcludeFromBackupKey = "NvStorageExcludeFromBackup"
     public let rootDirectory: URL
     public let excludeFromBackup: Bool
     private let state = NvLockedState(MutableState())
@@ -209,21 +210,41 @@ public final class AppleFileStorageHost: StorageStore, Sendable {
         set { state.withLockUnchecked { $0.onBeforeBatchMutation = newValue } }
     }
 
-    public init(rootDirectory: URL, excludeFromBackup: Bool = false) {
-        self.rootDirectory = rootDirectory.standardizedFileURL
-        self.excludeFromBackup = excludeFromBackup
+    /// Resolves the declarative `NvStorageExcludeFromBackup` boolean key from `infoDictionary`.
+    public static func resolveDefaultExcludeFromBackup(infoDictionary: [String: Any]?) -> Bool {
+        guard let raw = infoDictionary?[infoPlistExcludeFromBackupKey] else { return false }
+        if let b = raw as? Bool { return b }
+        if let n = raw as? NSNumber { return n.boolValue }
+        if let s = raw as? String { return ["true", "yes", "1"].contains(s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
+        return false
+    }
+
+    /// Resolves `NvStorageExcludeFromBackup` from `bundle`'s `Info.plist` (defaults to `false`).
+    public static func resolveDefaultExcludeFromBackup(bundle: Bundle = .main) -> Bool { resolveDefaultExcludeFromBackup(infoDictionary: bundle.infoDictionary) }
+
+    /// Marks `url` with `NSURLIsExcludedFromBackupKey` if it exists; returns `false` cleanly on missing paths or I/O errors.
+    @discardableResult
+    public static func applyBackupExclusion(to url: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        var target = url; var values = URLResourceValues(); values.isExcludedFromBackup = true
+        return (try? target.setResourceValues(values)) != nil
+    }
+
+    public init(rootDirectory: URL, excludeFromBackup: Bool = AppleFileStorageHost.resolveDefaultExcludeFromBackup()) {
+        self.rootDirectory = rootDirectory.standardizedFileURL; self.excludeFromBackup = excludeFromBackup
+        if excludeFromBackup { _ = Self.applyBackupExclusion(to: self.rootDirectory) }
+    }
+
+    public convenience init(rootDirectory: URL, bundle: Bundle) { self.init(rootDirectory: rootDirectory, excludeFromBackup: Self.resolveDefaultExcludeFromBackup(bundle: bundle)) }
+    public convenience init(rootDirectory: URL, infoDictionary: [String: Any]?) { self.init(rootDirectory: rootDirectory, excludeFromBackup: Self.resolveDefaultExcludeFromBackup(infoDictionary: infoDictionary)) }
+
+    private func writeAtomically(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic); if excludeFromBackup { _ = Self.applyBackupExclusion(to: url) }
     }
 
     private func ensureNamespaceDirectory(_ nsDir: URL) throws {
         try FileManager.default.createDirectory(at: nsDir, withIntermediateDirectories: true)
-        if excludeFromBackup {
-            for dir in [rootDirectory, nsDir] {
-                var target = dir
-                var values = URLResourceValues()
-                values.isExcludedFromBackup = true
-                try target.setResourceValues(values)
-            }
-        }
+        if excludeFromBackup { _ = Self.applyBackupExclusion(to: rootDirectory); _ = Self.applyBackupExclusion(to: nsDir) }
     }
 
     public func get(namespace: String, key: [UInt8]) throws -> [UInt8]? {
@@ -258,7 +279,7 @@ public final class AppleFileStorageHost: StorageStore, Sendable {
                 case let .absent(nextIndex):
                     targetURL = slotURL(nsDir: nsDir, hashHex: hashHex, index: nextIndex)
                 }
-                try recordData.write(to: targetURL, options: .atomic)
+                try writeAtomically(recordData, to: targetURL)
             } catch let err as DirectError {
                 throw err
             } catch {
@@ -361,7 +382,7 @@ public final class AppleFileStorageHost: StorageStore, Sendable {
                             targetURL = slotURL(nsDir: nsDir, hashHex: hashHex, index: nextIndex)
                         }
                         try s.onBeforeBatchMutation?(opIndex, targetURL)
-                        try recordData.write(to: targetURL, options: .atomic)
+                        try writeAtomically(recordData, to: targetURL)
                     case let .delete(key):
                         let hashHex = Self.hashKeyHex(key)
                         _ = try deleteUnlocked(nsDir: nsDir, hashHex: hashHex, key: key, opIndex: opIndex, hook: s.onBeforeBatchMutation)
@@ -466,7 +487,7 @@ public final class AppleFileStorageHost: StorageStore, Sendable {
             } else {
                 let tailURL = slotURL(nsDir: nsDir, hashHex: hashHex, index: lastIndex)
                 let tailData = try Data(contentsOf: tailURL)
-                try tailData.write(to: foundURL, options: .atomic)
+                try writeAtomically(tailData, to: foundURL)
                 try FileManager.default.removeItem(at: tailURL)
             }
             return true
@@ -501,7 +522,7 @@ public final class AppleFileStorageHost: StorageStore, Sendable {
         for hashHex in touchedHashes {
             let saved = snapshots[hashHex] ?? []
             for slot in saved {
-                try? slot.data.write(to: slot.url, options: .atomic)
+                try? writeAtomically(slot.data, to: slot.url)
             }
             var extraIndex = saved.count
             while true {

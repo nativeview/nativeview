@@ -259,13 +259,16 @@ pub(super) fn validate_range_bounds(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn open_shared_wal_db(path: PathBuf) -> Result<Arc<Mutex<KvStore>>, StorageError> {
+fn open_shared_wal_db(path: PathBuf, exclude_from_backup: bool) -> Result<Arc<Mutex<KvStore>>, StorageError> {
     static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<KvStore>>>>> = OnceLock::new();
     let reg = REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
         std::fs::create_dir_all(parent)?;
+        if exclude_from_backup {
+            let _ = crate::backup::set_excluded_from_backup(parent, true);
+        }
     }
     let key = path
         .parent()
@@ -274,9 +277,12 @@ fn open_shared_wal_db(path: PathBuf) -> Result<Arc<Mutex<KvStore>>, StorageError
     let mut guard = reg.lock().unwrap_or_else(|e| e.into_inner());
     guard.retain(|_, w| w.strong_count() > 0);
     if let Some(existing) = guard.get(&key).and_then(Weak::upgrade) {
+        if exclude_from_backup {
+            let _ = crate::backup::set_excluded_from_backup(&path, true);
+        }
         return Ok(existing);
     }
-    let kv = Arc::new(Mutex::new(KvStore::open(&path)?));
+    let kv = Arc::new(Mutex::new(KvStore::open_with_backup_exclusion(&path, exclude_from_backup)?));
     guard.insert(key, Arc::downgrade(&kv));
     Ok(kv)
 }
@@ -307,13 +313,28 @@ impl DurableObjectStore<SharedWalDb> {
     /// namespaces under the same `root_dir`, and multiple handles share one synchronized `KvStore`.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open(root_dir: impl AsRef<Path>, db_name: impl Into<String>) -> Result<Self, StorageError> {
+        Self::open_with_backup_exclusion(
+            root_dir,
+            db_name,
+            crate::backup::apple_info_plist_exclude_from_backup(),
+        )
+    }
+
+    /// Opens an on-disk object store database with explicit Apple iCloud backup exclusion control.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_with_backup_exclusion(
+        root_dir: impl AsRef<Path>,
+        db_name: impl Into<String>,
+        exclude_from_backup: bool,
+    ) -> Result<Self, StorageError> {
         let db_name = db_name.into();
         validate_namespace(&db_name)?;
-        let wal_path = root_dir
-            .as_ref()
-            .join("object_stores")
-            .join(format!("{db_name}.nv-odb"));
-        let kv = open_shared_wal_db(wal_path)?;
+        let root = root_dir.as_ref();
+        let wal_path = root.join("object_stores").join(format!("{db_name}.nv-odb"));
+        let kv = open_shared_wal_db(wal_path, exclude_from_backup)?;
+        if exclude_from_backup {
+            let _ = crate::backup::set_excluded_from_backup(root, true);
+        }
         Ok(Self { db_name, backend: SharedWalDb { kv } })
     }
 

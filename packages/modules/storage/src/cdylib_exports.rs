@@ -25,16 +25,27 @@ mod native_config {
         *slot = Some(dir);
     }
 
+    fn resolve_exclude_from_backup() -> bool {
+        if let Ok(raw) = std::env::var("NV_STORAGE_EXCLUDE_FROM_BACKUP") {
+            let t = raw.trim();
+            return t == "1" || t.eq_ignore_ascii_case("true") || t.eq_ignore_ascii_case("yes");
+        }
+        crate::backup::apple_info_plist_exclude_from_backup()
+    }
+
     pub(super) fn create_engine() -> DirectStorageEngine {
         let override_dir = DATA_DIR_OVERRIDE
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
+        let exclude = resolve_exclude_from_backup();
         match override_dir {
-            Some(Some(dir)) => DirectStorageEngine::with_root_dir(dir),
+            Some(Some(dir)) => DirectStorageEngine::with_root_dir(dir).with_exclude_from_backup(exclude),
             Some(None) => DirectStorageEngine::in_memory(),
             None => match std::env::var_os("NV_STORAGE_DATA_DIR") {
-                Some(dir) if !dir.is_empty() => DirectStorageEngine::with_root_dir(dir),
+                Some(dir) if !dir.is_empty() => {
+                    DirectStorageEngine::with_root_dir(dir).with_exclude_from_backup(exclude)
+                }
                 _ => DirectStorageEngine::in_memory(),
             },
         }

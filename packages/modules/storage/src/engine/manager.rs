@@ -21,6 +21,8 @@ use super::KvStore;
 pub struct KvStoreManager {
     #[cfg(not(target_arch = "wasm32"))]
     root_dir: Option<PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    exclude_from_backup: bool,
     stores: BTreeMap<String, KvStore>,
 }
 
@@ -30,6 +32,8 @@ impl KvStoreManager {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             root_dir: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            exclude_from_backup: false,
             stores: BTreeMap::new(),
         }
     }
@@ -39,8 +43,28 @@ impl KvStoreManager {
     pub fn with_root_dir(root_dir: impl Into<PathBuf>) -> Self {
         Self {
             root_dir: Some(root_dir.into()),
+            exclude_from_backup: crate::backup::apple_info_plist_exclude_from_backup(),
             stores: BTreeMap::new(),
         }
+    }
+
+    /// Configures Apple iCloud / iTunes backup exclusion (`NSURLIsExcludedFromBackupKey`) for
+    /// this manager's root directory and newly opened WAL files (overrides `Info.plist` default).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn with_exclude_from_backup(mut self, exclude: bool) -> Self {
+        self.exclude_from_backup = exclude;
+        if exclude && let Some(root) = &self.root_dir {
+            let _ = crate::backup::set_excluded_from_backup(root, true);
+        }
+        self
+    }
+
+    /// Returns whether newly opened WAL namespaces exclude their directory and files from backups.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub const fn exclude_from_backup(&self) -> bool {
+        self.exclude_from_backup
     }
 
     pub fn open(&mut self, namespace: &str) -> Result<StorageOpenInfo, StorageError> {
@@ -68,7 +92,7 @@ impl KvStoreManager {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(root) = &self.root_dir {
             let path = root.join(format!("{namespace}.{STORAGE_WAL_FILE_EXT}"));
-            return KvStore::open(path);
+            return KvStore::open_with_backup_exclusion(path, self.exclude_from_backup);
         }
         let _ = namespace;
         Ok(KvStore::in_memory())

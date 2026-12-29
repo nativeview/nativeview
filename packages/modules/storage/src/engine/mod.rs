@@ -42,6 +42,7 @@ enum LogBackend {
         path: PathBuf,
         file: Option<File>,
         byte_len: u64,
+        exclude_from_backup: bool,
     },
 }
 
@@ -82,14 +83,28 @@ impl KvStore {
         })
     }
 
-    /// Opens or creates a crash-safe WAL KV store directly at `path`.
+    /// Opens or creates a crash-safe WAL KV store directly at `path` (defaulting backup exclusion
+    /// from Apple's `NvStorageExcludeFromBackup` `Info.plist` key).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StorageError> {
+        Self::open_with_backup_exclusion(path, crate::backup::apple_info_plist_exclude_from_backup())
+    }
+
+    /// Opens or creates a crash-safe WAL KV store at `path`, optionally marking the parent
+    /// directory and WAL file with Apple's `NSURLIsExcludedFromBackupKey`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_with_backup_exclusion(
+        path: impl AsRef<Path>,
+        exclude_from_backup: bool,
+    ) -> Result<Self, StorageError> {
         let path = path.as_ref().to_path_buf();
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
             fs::create_dir_all(parent)?;
+            if exclude_from_backup {
+                let _ = crate::backup::set_excluded_from_backup(parent, true);
+            }
         }
 
         let mut file = OpenOptions::new()
@@ -98,6 +113,10 @@ impl KvStore {
             .read(true)
             .write(true)
             .open(&path)?;
+
+        if exclude_from_backup {
+            let _ = crate::backup::set_excluded_from_backup(&path, true);
+        }
 
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
@@ -116,6 +135,7 @@ impl KvStore {
                     path,
                     file: Some(file),
                     byte_len: STORAGE_WAL_HEADER_LEN as u64,
+                    exclude_from_backup,
                 },
             });
         }
@@ -136,6 +156,7 @@ impl KvStore {
                 path,
                 file: Some(file),
                 byte_len: valid_len,
+                exclude_from_backup,
             },
         })
     }
@@ -359,6 +380,7 @@ impl KvStore {
                 path,
                 file,
                 byte_len,
+                exclude_from_backup,
             } => {
                 let tmp_path = temp_compact_path(path);
                 let (seq, written) = match write_compacted_temp(&tmp_path, &self.entries) {
@@ -368,6 +390,12 @@ impl KvStore {
                         return Err(err);
                     }
                 };
+
+                if *exclude_from_backup {
+                    // Mark the replacement inode BEFORE atomic rename so there is zero window
+                    // where the live WAL file exists without `NSURLIsExcludedFromBackupKey`.
+                    let _ = crate::backup::set_excluded_from_backup(&tmp_path, true);
+                }
 
                 // Close the live handle BEFORE renaming so Windows does not reject the atomic
                 // replace with a sharing violation and POSIX never keeps writing to an unlinked
@@ -437,6 +465,7 @@ impl KvStore {
                 path,
                 file,
                 byte_len,
+                ..
             } => {
                 let Some(f) = file.as_mut() else {
                     return Err(StorageError::Io(format!(

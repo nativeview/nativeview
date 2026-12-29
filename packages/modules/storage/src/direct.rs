@@ -65,6 +65,22 @@ impl DirectStorageEngine {
         }
     }
 
+    /// Configures Apple iCloud / iTunes backup exclusion (`NSURLIsExcludedFromBackupKey`) for
+    /// on-disk WAL files managed by this engine (default `false`).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn with_exclude_from_backup(mut self, exclude: bool) -> Self {
+        self.manager = self.manager.with_exclude_from_backup(exclude);
+        self
+    }
+
+    /// Returns whether this engine excludes its on-disk WAL files from Apple backups.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub const fn exclude_from_backup(&self) -> bool {
+        self.manager.exclude_from_backup()
+    }
+
     #[must_use]
     pub fn manager(&self) -> &KvStoreManager {
         &self.manager

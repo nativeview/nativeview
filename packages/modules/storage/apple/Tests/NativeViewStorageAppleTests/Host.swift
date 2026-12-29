@@ -346,26 +346,96 @@ final class AppleStorageHostTests: XCTestCase {
         }
     }
 
-    func testFileHostExcludeFromBackupFlagMarksRootAndNamespaceDirectories() throws {
+    func testFileHostExcludeFromBackupFlagMarksRootNamespaceAndRecordFilesAndReadsInfoPlist() throws {
+        // Non-existent path must return false gracefully without crashing or throwing.
+        let missing = makeTempDir().appendingPathComponent("does_not_exist.rec")
+        XCTAssertFalse(AppleFileStorageHost.applyBackupExclusion(to: missing))
+
+        // Explicit `excludeFromBackup: true` marks root dir, namespace dir, and newly created `.rec` files.
         let excludedDir = makeTempDir()
         let excludedHost = AppleFileStorageHost(rootDirectory: excludedDir, excludeFromBackup: true)
         try excludedHost.put(namespace: "offline_cache", key: "k1", value: "v1")
         let rootValues = try excludedDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
         XCTAssertEqual(rootValues.isExcludedFromBackup, true)
+        let nsDir = excludedDir.appendingPathComponent("offline_cache", isDirectory: true)
+        XCTAssertEqual(try nsDir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        let recFiles = try FileManager.default.contentsOfDirectory(at: nsDir, includingPropertiesForKeys: [.isExcludedFromBackupKey])
+            .filter { $0.pathExtension == "rec" }
+        XCTAssertEqual(recFiles.count, 1)
+        XCTAssertEqual(try recFiles[0].resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
 
+        // Batch commits also mark root dir, namespace dir, and newly written record files.
         let batchDir = makeTempDir()
         let batchHost = AppleFileStorageHost(rootDirectory: batchDir, excludeFromBackup: true)
         try batchHost.commitBatch(namespace: "batch_cache", ops: [
             .put(key: Array("k2".utf8), value: Array("v2".utf8)),
         ])
-        let batchRootValues = try batchDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
-        XCTAssertEqual(batchRootValues.isExcludedFromBackup, true)
+        XCTAssertEqual(try batchDir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        let batchNsDir = batchDir.appendingPathComponent("batch_cache", isDirectory: true)
+        let batchRecs = try FileManager.default.contentsOfDirectory(at: batchNsDir, includingPropertiesForKeys: [.isExcludedFromBackupKey])
+            .filter { $0.pathExtension == "rec" }
+        XCTAssertEqual(batchRecs.count, 1)
+        XCTAssertEqual(try batchRecs[0].resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
 
+        // Declarative `Info.plist` key `NvStorageExcludeFromBackup` resolution.
+        XCTAssertFalse(AppleFileStorageHost.resolveDefaultExcludeFromBackup(infoDictionary: nil))
+        XCTAssertFalse(AppleFileStorageHost.resolveDefaultExcludeFromBackup(infoDictionary: [:]))
+        XCTAssertFalse(AppleFileStorageHost.resolveDefaultExcludeFromBackup(infoDictionary: [AppleFileStorageHost.infoPlistExcludeFromBackupKey: false]))
+        XCTAssertTrue(AppleFileStorageHost.resolveDefaultExcludeFromBackup(infoDictionary: [AppleFileStorageHost.infoPlistExcludeFromBackupKey: true]))
+        XCTAssertTrue(AppleFileStorageHost.resolveDefaultExcludeFromBackup(infoDictionary: [AppleFileStorageHost.infoPlistExcludeFromBackupKey: NSNumber(value: true)]))
+        XCTAssertTrue(AppleFileStorageHost.resolveDefaultExcludeFromBackup(infoDictionary: [AppleFileStorageHost.infoPlistExcludeFromBackupKey: "YES"]))
+        XCTAssertTrue(AppleFileStorageHost.resolveDefaultExcludeFromBackup(infoDictionary: [AppleFileStorageHost.infoPlistExcludeFromBackupKey: "1"]))
+        XCTAssertFalse(AppleFileStorageHost.resolveDefaultExcludeFromBackup(infoDictionary: [AppleFileStorageHost.infoPlistExcludeFromBackupKey: "false"]))
+
+        let plistDir = makeTempDir()
+        let plistHost = AppleFileStorageHost(
+            rootDirectory: plistDir,
+            infoDictionary: [AppleFileStorageHost.infoPlistExcludeFromBackupKey: true]
+        )
+        XCTAssertTrue(plistHost.excludeFromBackup)
+        try plistHost.put(namespace: "plist_ns", key: "k4", value: "v4")
+        XCTAssertEqual(try plistDir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+
+        // Default `excludeFromBackup: false` leaves root, namespace, and record files unset.
         let defaultDir = makeTempDir()
         let defaultHost = AppleFileStorageHost(rootDirectory: defaultDir)
         XCTAssertFalse(defaultHost.excludeFromBackup)
         try defaultHost.put(namespace: "default_ns", key: "k3", value: "v3")
         let defaultValues = try defaultDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
         XCTAssertNotEqual(defaultValues.isExcludedFromBackup, true)
+        let defaultRecs = try FileManager.default.contentsOfDirectory(
+            at: defaultDir.appendingPathComponent("default_ns", isDirectory: true),
+            includingPropertiesForKeys: [.isExcludedFromBackupKey]
+        ).filter { $0.pathExtension == "rec" }
+        XCTAssertEqual(defaultRecs.count, 1)
+        XCTAssertNotEqual(try defaultRecs[0].resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+
+        // Tail-shift delete and commitBatch rollback must preserve backup exclusion on rewritten `.rec` files.
+        func makeRec(key: [UInt8], value: [UInt8]) -> Data {
+            var b: [UInt8] = [0x4E, 0x56, 0x4B, 0x56, 0x01]
+            let kl = UInt32(key.count), vl = UInt32(value.count)
+            b.append(contentsOf: [UInt8(kl & 0xFF), UInt8((kl >> 8) & 0xFF), UInt8((kl >> 16) & 0xFF), UInt8((kl >> 24) & 0xFF)])
+            b.append(contentsOf: [UInt8(vl & 0xFF), UInt8((vl >> 8) & 0xFF), UInt8((vl >> 16) & 0xFF), UInt8((vl >> 24) & 0xFF)])
+            b.append(contentsOf: key); b.append(contentsOf: value)
+            return Data(b)
+        }
+        let colDir = makeTempDir()
+        let colHost = AppleFileStorageHost(rootDirectory: colDir, excludeFromBackup: true)
+        let colNs = colDir.appendingPathComponent("col_ns", isDirectory: true)
+        try FileManager.default.createDirectory(at: colNs, withIntermediateDirectories: true)
+        let kA = Array("shift_a".utf8), kB = Array("shift_b".utf8), kC = Array("shift_c".utf8)
+        let hB = StorageKeyCodec.encodeHex(Array(SHA256.hash(data: kB)))
+        let s0 = colNs.appendingPathComponent("\(hB).rec")
+        let s1 = colNs.appendingPathComponent("\(hB)_1.rec")
+        let s2 = colNs.appendingPathComponent("\(hB)_2.rec")
+        try makeRec(key: kA, value: [1]).write(to: s0, options: .atomic)
+        try colHost.put(namespace: "col_ns", key: kB, value: [2])
+        try makeRec(key: kC, value: [3]).write(to: s2, options: .atomic)
+        colHost.onBeforeBatchMutation = { idx, _ in if idx == 1 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO)) } }
+        XCTAssertThrowsError(try colHost.commitBatch(namespace: "col_ns", ops: [.put(key: kB, value: [9]), .put(key: Array("boom".utf8), value: [0])]))
+        colHost.onBeforeBatchMutation = nil
+        XCTAssertEqual(try s1.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true, "rollback must re-apply backup exclusion")
+        XCTAssertTrue(try colHost.delete(namespace: "col_ns", key: kB))
+        XCTAssertEqual(try s1.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true, "tail-shift delete must re-apply backup exclusion")
     }
 }

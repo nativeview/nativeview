@@ -132,6 +132,24 @@ impl NativeStorage {
             inner: LockedKvStorage::new(KvStoreManager::with_root_dir(root_dir)),
         }
     }
+
+    /// Configures Apple iCloud / iTunes backup exclusion (`NSURLIsExcludedFromBackupKey`) for the
+    /// storage root directory and WAL files (default `false`).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn with_exclude_from_backup(self, exclude: bool) -> Self {
+        let manager = self.inner.0.into_inner().unwrap_or_else(|e| e.into_inner());
+        Self {
+            inner: LockedKvStorage::new(manager.with_exclude_from_backup(exclude)),
+        }
+    }
+
+    /// Returns whether this storage backend excludes its files from Apple backups.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn exclude_from_backup(&self) -> bool {
+        self.inner.lock().exclude_from_backup()
+    }
 }
 
 /// Deterministic in-memory WAL [`StorageBackend`] ideal for parallel unit tests and `wasm32`.

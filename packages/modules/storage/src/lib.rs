@@ -35,6 +35,8 @@
 pub mod spec;
 
 pub mod backend;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod backup;
 pub mod channel;
 pub mod cookies;
 #[cfg(feature = "devtools")]
@@ -54,6 +56,11 @@ use core::fmt;
 use nativeview_codec::{CodecError, DEFAULT_MAX_ITEMS};
 
 pub use backend::{MemoryStorage, NativeStorage, StorageBackend};
+#[cfg(not(target_arch = "wasm32"))]
+pub use backup::{
+    apple_info_plist_exclude_from_backup, is_excluded_from_backup, set_excluded_from_backup,
+    APPLE_PLIST_KEY_STORAGE_EXCLUDE_FROM_BACKUP,
+};
 pub use channel::{
     validate_broadcast_payload_len, validate_channel_name, BroadcastChannel, BroadcastEndpointId,
     BroadcastMessage, BroadcastPayload, BroadcastSubscription, LocalBroadcastHub,
