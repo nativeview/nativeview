@@ -25,6 +25,7 @@ fn presence_motion_round_trips_every_field() {
             TransitionSpec::spring(crate::TransitionProperty::All, SpringSpec::snappy()),
         )),
         exiting: Some(token),
+        pop_pinned: true,
     };
     let w = words(&full);
     assert!(PresenceMotion::validate(&w));
@@ -34,6 +35,7 @@ fn presence_motion_round_trips_every_field() {
         PresenceMotion { enter: full.enter, ..PresenceMotion::default() },
         PresenceMotion { exit: full.exit, ..PresenceMotion::default() },
         PresenceMotion { exiting: Some(token), ..PresenceMotion::default() },
+        PresenceMotion { pop_pinned: true, ..PresenceMotion::default() },
     ] {
         let bytes: Vec<u8> = words(&partial).iter().flat_map(|x| x.to_ne_bytes()).collect();
         assert_eq!(PresenceMotion::decode_bytes(&bytes), Some(partial));
@@ -176,4 +178,84 @@ impl ZoomOut {
     fn as_pose_scale(self) -> Option<f32> {
         EnterExitPreset::from(self).as_pose().and_then(|p| p.transform).map(|t| t.scale_x)
     }
+}
+
+#[test]
+fn pop_layout_pin_zeroes_percent_cqw_auto_rtl_margins_and_subtracts_asymmetric_parent_borders() {
+    use nativeview_engine::LayoutRect;
+    use nativeview_store::Length;
+    use nativeview_tables::tables::{
+        BorderSideMask, BorderStyle, BoxBorders, BoxSizing, Direction, Layout, Position, Visual,
+    };
+
+    let mut store = NodeStore::new();
+    let (parent, child) = {
+        let mut tx = store.tx();
+        let p = tx.create();
+        let c = tx.create();
+        tx.set_children(NodeId::ROOT, &[p]);
+        tx.set_children(p, &[c]);
+        // Parent with RTL + asymmetric logical borders: top=6, inline-start(idx 3 -> right in RTL)=2,
+        // inline-end(idx 1 -> left in RTL)=10.
+        let bb = BoxBorders {
+            logical_inline: true,
+            widths: [6.0, 10.0, 4.0, 2.0],
+            side_width_mask: BorderSideMask::ALL,
+            styles: [BorderStyle::Solid, BorderStyle::Solid, BorderStyle::None, BorderStyle::Solid],
+            side_style_mask: BorderSideMask::ALL,
+            ..Default::default()
+        };
+        tx.edit::<Layout>(p).direction(Direction::Rtl).position(Position::Relative);
+        tx.edit::<Visual>(p).border_style(BorderStyle::Solid).border_width(1.0).box_borders(Some(&bb));
+        tx.edit::<Layout>(c)
+            .margin_top(Length::percent(10.0))
+            .margin_right(Length::cqw(5.0))
+            .margin_bottom(Length::AUTO)
+            .margin_left(Length::points(12.0))
+            .margin_inline_logical(true)
+            .box_sizing(BoxSizing::ContentBox);
+        tx.commit_into(&mut ChangeSet::default());
+        (p, c)
+    };
+
+    let mut snap = {
+        let mut tx = store.tx();
+        let mut s = super::state::RootSnapshot::exit(&mut tx, child, true);
+        s.pin(
+            &mut tx,
+            LayoutRect { x: 40.0, y: 80.0, width: 120.0, height: 50.0 },
+            LayoutRect { x: 10.0, y: 20.0, width: 300.0, height: 200.0 },
+        );
+        tx.commit_into(&mut ChangeSet::default());
+        s
+    };
+    let _ = (&parent, &mut snap);
+    assert!(read_presence_motion(&store, child).is_some_and(|p| p.pop_pinned));
+    let l = store.try_row::<Layout>(child).expect("pinned layout");
+    assert_eq!(l.position(), Position::Absolute);
+    // top = 80 - 20 - 6 = 54; left = 40 - 10 - 10 (RTL inline-end = physical left) = 20.
+    assert_eq!(l.inset_top(), Length::points(54.0));
+    assert_eq!(l.inset_left(), Length::points(20.0));
+    assert_eq!(l.width(), Length::points(120.0));
+    assert_eq!(l.height(), Length::points(50.0));
+    assert_eq!(l.margin_top(), Length::points(0.0));
+    assert_eq!(l.margin_right(), Length::points(0.0));
+    assert_eq!(l.margin_bottom(), Length::points(0.0));
+    assert_eq!(l.margin_left(), Length::points(0.0));
+    assert!(!l.margin_inline_logical());
+    assert_eq!(l.box_sizing(), BoxSizing::BorderBox);
+
+    // Restoring reverts pop_pinned, margins, logical flag, and box-sizing cleanly.
+    let mut tx = store.tx();
+    snap.restore(&mut tx);
+    tx.commit_into(&mut ChangeSet::default());
+    assert!(read_presence_motion(&store, child).is_none_or(|p| !p.pop_pinned));
+    let restored = store.try_row::<Layout>(child).expect("restored layout");
+    assert_eq!(restored.position(), Position::Static);
+    assert_eq!(restored.margin_top(), Length::percent(10.0));
+    assert_eq!(restored.margin_right(), Length::cqw(5.0));
+    assert_eq!(restored.margin_bottom(), Length::AUTO);
+    assert_eq!(restored.margin_left(), Length::points(12.0));
+    assert!(restored.margin_inline_logical());
+    assert_eq!(restored.box_sizing(), BoxSizing::ContentBox);
 }

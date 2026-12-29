@@ -74,6 +74,22 @@ fn px(s: &str) -> f32 {
     s.trim_end_matches("px").trim_end_matches("deg").parse().unwrap_or(f32::NAN)
 }
 
+fn translate_x(el: &web_sys::Element) -> f32 {
+    let raw = computed(el, "translate");
+    if raw == "none" || raw.is_empty() {
+        return 0.0;
+    }
+    raw.split_whitespace().next().map_or(f32::NAN, px)
+}
+
+fn translate_y(el: &web_sys::Element) -> f32 {
+    let raw = computed(el, "translate");
+    if raw == "none" || raw.is_empty() {
+        return 0.0;
+    }
+    raw.split_whitespace().nth(1).map_or(0.0, px)
+}
+
 #[wasm_bindgen_test]
 async fn waapi_driver_plays_interrupts_and_completes_without_raf() {
     eval(
@@ -100,7 +116,7 @@ async fn waapi_driver_plays_interrupts_and_completes_without_raf() {
     values.bind(node, MotionChannel::TranslateX, x);
     values.bind(node, MotionChannel::Opacity, fade);
     values.bind(node, MotionChannel::Background, tint);
-    assert_eq!(holds(&el), 4, "3 held channel values + 1 transform composition");
+    assert_eq!(holds(&el), 3, "3 direct native holds (translate, opacity, backgroundColor — no custom-prop composer)");
     assert_eq!(el.get_attribute("style").as_deref(), Some("width:40px;height:40px"), "inline style untouched");
     let translate = computed(&el, "translate");
     assert!(translate == "0px" || translate == "0px 0px" || translate == "none", "{translate}");
@@ -111,9 +127,9 @@ async fn waapi_driver_plays_interrupts_and_completes_without_raf() {
     x.animate_with_on_complete(with_timing(100.0, 400, EasingCurve::Linear), move |finished| {
         flag.store(if finished { 1 } else { 2 }, Ordering::SeqCst);
     });
-    assert_eq!(animations(&el), 3, "one WAAPI animation per bound channel");
+    assert_eq!(animations(&el), 3, "one WAAPI animation per bound channel/group");
     sleep_ms(150).await;
-    let presented = px(&computed(&el, "--nv-mv-tx"));
+    let presented = translate_x(&el);
     let arena = x.get();
     assert!(presented > 10.0 && presented < 90.0, "mid-flight translate {presented}");
     assert!((presented - arena).abs() < 12.0, "compositor {presented} vs arena {arena}");
@@ -128,7 +144,7 @@ async fn waapi_driver_plays_interrupts_and_completes_without_raf() {
     assert_eq!(animations(&el), 3);
     sleep_ms(1200).await;
     assert_eq!(animations(&el), 0, "finished tracks are released after `finish`");
-    assert_eq!(px(&computed(&el, "--nv-mv-tx")), 0.0);
+    assert_eq!(translate_x(&el), 0.0);
     assert_eq!(computed(&el, "background-color"), "rgb(0, 0, 0)");
 
     // Completion through the `finish` event.
@@ -138,33 +154,33 @@ async fn waapi_driver_plays_interrupts_and_completes_without_raf() {
     });
     sleep_ms(400).await;
     assert_eq!(done.load(Ordering::SeqCst), 1, "completion fires from WAAPI `finish`");
-    assert_eq!(px(&computed(&el, "--nv-mv-tx")), 20.0);
+    assert_eq!(translate_x(&el), 20.0);
 
     // A synchronous set (drag) is held at once.
     x.set(55.0);
     assert_eq!(animations(&el), 0);
-    assert_eq!(px(&computed(&el, "--nv-mv-tx")), 55.0);
+    assert_eq!(translate_x(&el), 55.0);
 
     // Infinite alternate repeat: one iterated track, rests nowhere until cancelled.
     x.animate(with_repeat(with_timing(80.0, 200, EasingCurve::Linear), Repeat::Infinite, true));
     sleep_ms(500).await;
     assert_eq!(animations(&el), 3);
-    let looping = px(&computed(&el, "--nv-mv-tx"));
+    let looping = translate_x(&el);
     assert!((55.0..=80.0).contains(&looping), "{looping}");
     x.cancel();
     assert_eq!(animations(&el), 0);
-    let held = px(&computed(&el, "--nv-mv-tx"));
+    let held = translate_x(&el);
     assert!((held - x.get()).abs() < 8.0, "cancel holds the presented value: {held} vs {}", x.get());
 
-    // The composed transform follows the animated custom property.
+    // Direct native `translate` updates synchronously on `set`.
     x.set(30.0);
     let translate = computed(&el, "translate");
-    assert!(translate.starts_with("30px"), "translate composes --nv-mv-tx: {translate}");
+    assert!(translate.starts_with("30px"), "direct native translate: {translate}");
 
     // Unbinding releases the held value.
     values.unbind(node, MotionChannel::Opacity);
     assert_eq!(computed(&el, "opacity"), "1");
-    assert_eq!(holds(&el), 3);
+    assert_eq!(holds(&el), 2);
     assert_eq!(el.get_attribute("style").as_deref(), Some("width:40px;height:40px"), "inline style untouched");
 
     let raf = eval("window.__nvRaf").as_f64().expect("browser");
@@ -195,7 +211,7 @@ async fn waapi_driver_handles_later_tracks_transform_groups_missing_nodes_and_di
     // Binding only a scale composes only `scale`: the authored `translate` is kept.
     let s = values.create(1.5);
     values.bind(node, MotionChannel::ScaleX, s);
-    assert_eq!(holds(&el), 2, "the held value + the scale composition");
+    assert_eq!(holds(&el), 1, "direct native scale hold (no custom-prop composer)");
     assert_eq!(computed(&el, "translate"), "10px", "unbound groups keep their stylesheet value");
     assert!(computed(&el, "scale").starts_with("1.5"), "{}", computed(&el, "scale"));
     let x = values.create(25.0);
@@ -203,7 +219,7 @@ async fn waapi_driver_handles_later_tracks_transform_groups_missing_nodes_and_di
     assert!(computed(&el, "translate").starts_with("25px"), "{}", computed(&el, "translate"));
     values.unbind(node, MotionChannel::TranslateX);
     assert_eq!(computed(&el, "translate"), "10px", "the translate composition goes with its last binding");
-    assert_eq!(holds(&el), 2);
+    assert_eq!(holds(&el), 1);
 
     // Interrupting during a later track reads that track's clock, not the finished first one.
     values.bind(node, MotionChannel::TranslateX, x);
@@ -475,4 +491,103 @@ async fn removing_last_bound_node_and_reset_preserve_on_complete_via_unbound_tim
         values.close();
         root.remove();
     }
+}
+
+#[wasm_bindgen_test]
+async fn merged_compositor_transforms_and_animated_spring_followers_play_without_custom_props() {
+    let document = web_sys::window().expect("browser").document().expect("browser");
+    let root = document.create_element("div").expect("browser");
+    document.body().expect("browser").append_child(&root).expect("browser");
+    let node_merge = NodeId::new(31, 0);
+    let node_follow = NodeId::new(32, 0);
+    let el_merge = mount(&root, node_merge, "width:40px;height:40px");
+    let el_follow = mount(&root, node_follow, "width:40px;height:40px");
+
+    let values = MotionValues::new();
+    install_motion_value_driver(values, Some(root.clone()));
+
+    // Two independent transform axes with different durations merge onto ONE native `translate` track.
+    let tx = values.create(0.0);
+    let ty = values.create(0.0);
+    values.bind(node_merge, MotionChannel::TranslateX, tx);
+    values.bind(node_merge, MotionChannel::TranslateY, ty);
+    let tx_done = Arc::new(AtomicU32::new(0));
+    let tx_flag = Arc::clone(&tx_done);
+    tx.animate_with_on_complete(with_timing(100.0, 180, EasingCurve::Linear), move |ok| {
+        tx_flag.store(if ok { 1 } else { 2 }, Ordering::SeqCst);
+    });
+    ty.animate(with_timing(80.0, 420, EasingCurve::Linear));
+    assert_eq!(animations(&el_merge), 1, "TranslateX + TranslateY merge onto ONE compositor track");
+    let has_custom_prop = js_sys::Function::new_with_args(
+        "el",
+        "return el.getAnimations().some((a) => a.effect.getKeyframes().some((k) => Object.keys(k).some((p) => p.startsWith('--nv-mv-'))))",
+    )
+    .call1(&JsValue::NULL, &el_merge)
+    .expect("call")
+    .as_bool()
+    .expect("bool");
+    assert!(!has_custom_prop, "merged compositor channels must not animate --nv-mv-* custom props");
+    sleep_ms(120).await;
+    let mx = translate_x(&el_merge);
+    let my = translate_y(&el_merge);
+    assert!(mx > 30.0 && my > 10.0 && my < 70.0, "both axes animate on merged translate: ({mx}, {my})");
+    sleep_ms(140).await;
+    assert_eq!(tx_done.load(Ordering::SeqCst), 1, "shorter concurrent root still fires on_complete promptly");
+    sleep_ms(300).await;
+    assert!((translate_x(&el_merge) - 100.0).abs() < 1.0);
+    assert!((translate_y(&el_merge) - 80.0).abs() < 1.0);
+
+    // Spring follower of an animated source tracks behind the evolving source trajectory.
+    let src = values.create(0.0);
+    let follower = values.spring(src, SpringSpec::gentle());
+    values.bind(node_follow, MotionChannel::TranslateX, follower);
+    src.animate(with_timing(200.0, 400, EasingCurve::Linear));
+    assert_eq!(animations(&el_follow), 1, "animated spring follower runs as a WAAPI track");
+    sleep_ms(180).await;
+    let src_now = src.get();
+    let follow_now = translate_x(&el_follow);
+    assert!(
+        follow_now > 5.0 && follow_now < src_now + 5.0 && follow_now < 140.0,
+        "follower tracks behind evolving source rather than jumping to 200: follow={follow_now}, src={src_now}"
+    );
+    sleep_ms(1200).await;
+    assert!((translate_x(&el_follow) - 200.0).abs() < 1.5, "follower settles cleanly at 200: {}", translate_x(&el_follow));
+
+    values.close();
+    root.remove();
+}
+
+#[wasm_bindgen_test]
+async fn unbinding_one_channel_from_merged_transform_group_preserves_on_complete() {
+    let document = web_sys::window().expect("browser").document().expect("browser");
+    let root = document.create_element("div").expect("browser");
+    document.body().expect("browser").append_child(&root).expect("browser");
+    let node = NodeId::new(41, 0);
+    let _el = mount(&root, node, "width:40px;height:40px");
+
+    let values = MotionValues::new();
+    install_motion_value_driver(values, Some(root.clone()));
+
+    let tx = values.create(0.0);
+    let ty = values.create(0.0);
+    values.bind(node, MotionChannel::TranslateX, tx);
+    values.bind(node, MotionChannel::TranslateY, ty);
+
+    let tx_done = Arc::new(AtomicU32::new(0));
+    let tx_flag = Arc::clone(&tx_done);
+    tx.animate_with_on_complete(with_timing(100.0, 80, EasingCurve::Linear), move |ok| {
+        tx_flag.store(if ok { 1 } else { 2 }, Ordering::SeqCst);
+    });
+    ty.animate(with_timing(50.0, 200, EasingCurve::Linear));
+
+    // Unbind ONLY TranslateX mid-flight while TranslateY stays bound in the merged group.
+    values.unbind(node, MotionChannel::TranslateX);
+    sleep_ms(180).await;
+    assert_eq!(
+        tx_done.load(Ordering::SeqCst),
+        1,
+        "dropped root from a merged transform group must still fire on_complete(true)"
+    );
+    values.close();
+    root.remove();
 }

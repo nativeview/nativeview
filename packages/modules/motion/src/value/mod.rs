@@ -604,6 +604,6 @@ impl<T: MotionValueType> MotionValue<T> {
     /// Whether an animation (or a spring follower) is in flight.
     #[inline]
     pub fn is_animating(&self) -> bool {
-        self.live(|a| a.animation(self.id).is_some()).unwrap_or(false)
+        self.live(|a| a.is_slot_animating(self.id)).unwrap_or(false)
     }
 }

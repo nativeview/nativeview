@@ -10,7 +10,10 @@ use std::sync::Arc;
 use nativeview_engine::LayoutRect;
 use nativeview_reactive::SharedSignal;
 use nativeview_store::{Length, NodeId, Transaction};
-use nativeview_tables::tables::{Accessibility, Interaction, Layout, PointerEvents, Position, Visual};
+use nativeview_tables::tables::{
+    Accessibility, BorderStyle, BoxBorders, BoxSizing, Direction, Interaction, Layout,
+    PointerEvents, Position, Visual,
+};
 
 use super::presets::EnterExitPreset;
 use super::resource::{update_presence_motion, ExitToken};
@@ -197,6 +200,9 @@ struct PinnedLayout {
     inset: [Length; 4],
     width: Length,
     height: Length,
+    margin: [Length; 4],
+    margin_inline_logical: bool,
+    box_sizing: BoxSizing,
 }
 
 /// A presence child root's values before its exit took it out of hit-testing, the
@@ -205,18 +211,23 @@ pub(super) struct RootSnapshot {
     node: NodeId,
     pointer_events: Option<PointerEvents>,
     aria_hidden: bool,
+    pop_pinned: bool,
     layout: Option<PinnedLayout>,
 }
 
 impl RootSnapshot {
-    /// Marks `node` exiting: `pointer-events: none` and `aria-hidden`.
-    pub(super) fn exit(tx: &mut Transaction<'_>, node: NodeId) -> Self {
+    /// Marks `node` exiting: `pointer-events: none`, `aria-hidden`, and (under `PopLayout`)
+    /// `PresenceMotion::pop_pinned = true` so backends take it out of flow on the exit commit.
+    pub(super) fn exit(tx: &mut Transaction<'_>, node: NodeId, pop_layout: bool) -> Self {
         let store = tx.store();
         let pointer_events = store.try_row::<Interaction>(node).and_then(|r| r.pointer_events());
         let aria_hidden = store.try_row::<Accessibility>(node).is_some_and(|r| r.hidden());
         tx.edit::<Interaction>(node).pointer_events(Some(PointerEvents::None));
         tx.edit::<Accessibility>(node).hidden(true);
-        Self { node, pointer_events, aria_hidden, layout: None }
+        if pop_layout {
+            update_presence_motion(tx, node, |p| p.pop_pinned = true);
+        }
+        Self { node, pointer_events, aria_hidden, pop_pinned: pop_layout, layout: None }
     }
 
     #[inline]
@@ -229,8 +240,9 @@ impl RootSnapshot {
         self.layout.is_some()
     }
 
-    /// Takes the root out of the flow: absolutely positioned at `rect` (its laid-out rect)
-    /// relative to `parent` (its parent's rect).
+    /// Takes the root out of the flow: absolutely positioned at `rect` (its laid-out border box)
+    /// relative to `parent` (its parent's border box), with margins zeroed and `border-box`
+    /// sizing so percent, container-unit, `calc()`, `auto`, and logical RTL margins stay exact.
     pub(super) fn pin(&mut self, tx: &mut Transaction<'_>, rect: LayoutRect, parent: LayoutRect) {
         if self.is_pinned() || !tx.store().is_live(self.node) {
             return;
@@ -244,26 +256,15 @@ impl RootSnapshot {
             }),
             width: layout_row.map_or(Length::AUTO, |l| l.width()),
             height: layout_row.map_or(Length::AUTO, |l| l.height()),
+            margin: layout_row.map_or([Length::points(0.0); 4], |l| {
+                [l.margin_top(), l.margin_right(), l.margin_bottom(), l.margin_left()]
+            }),
+            margin_inline_logical: layout_row.is_some_and(|l| l.margin_inline_logical()),
+            box_sizing: layout_row.map_or(BoxSizing::BorderBox, |l| l.box_sizing()),
         };
-        let border = tx.store().try_row::<Visual>(parent_of(tx, node)).map_or(0.0, |v| {
-            let bw = v.border_width();
-            if bw.is_finite() { bw.max(0.0) } else { 0.0 }
-        });
-        let cb_width = (parent.width - 2.0 * border).max(0.0);
-        let margin_px = |l: Length| {
-            if l.is_points() && l.value().is_finite() {
-                l.value()
-            } else if l.is_percent() && l.value().is_finite() {
-                // In CSS, both horizontal and vertical percentage margins resolve against the
-                // containing block's inline size (padding-box width).
-                cb_width * (l.value() / 100.0)
-            } else {
-                0.0
-            }
-        };
-        let margin = layout_row.map_or((0.0, 0.0), |l| (margin_px(l.margin_left()), margin_px(l.margin_top())));
-        let top = rect.y - parent.y - border - margin.1;
-        let left = rect.x - parent.x - border - margin.0;
+        let (border_top, border_left) = parent_border_top_left(tx.store(), parent_of(tx, node));
+        let top = rect.y - parent.y - border_top;
+        let left = rect.x - parent.x - border_left;
         write_layout(tx, node, PinnedLayout {
             position: Position::Absolute,
             inset: [
@@ -274,6 +275,9 @@ impl RootSnapshot {
             ],
             width: Length::points(if rect.width.is_finite() { rect.width.max(0.0) } else { 0.0 }),
             height: Length::points(if rect.height.is_finite() { rect.height.max(0.0) } else { 0.0 }),
+            margin: [Length::points(0.0); 4],
+            margin_inline_logical: false,
+            box_sizing: BoxSizing::BorderBox,
         });
         self.layout = Some(prev_layout);
     }
@@ -285,10 +289,43 @@ impl RootSnapshot {
         }
         tx.edit::<Interaction>(self.node).pointer_events(self.pointer_events);
         tx.edit::<Accessibility>(self.node).hidden(self.aria_hidden);
+        if self.pop_pinned {
+            update_presence_motion(tx, self.node, |p| p.pop_pinned = false);
+        }
         if let Some(layout) = self.layout {
             write_layout(tx, self.node, layout);
         }
     }
+}
+
+fn parent_border_top_left(store: &nativeview_store::NodeStore, parent: NodeId) -> (f32, f32) {
+    let Some(v) = store.try_row::<Visual>(parent) else {
+        return (0.0, 0.0);
+    };
+    let clean = |w: f32| if w.is_finite() { w.max(0.0) } else { 0.0 };
+    let base_style = v.border_style();
+    let base_w = if base_style == BorderStyle::None { 0.0 } else { clean(v.border_width()) };
+    let mut top = base_w;
+    let mut left = base_w;
+    if !v.box_borders().is_none()
+        && let Some(bb) = store.resource::<BoxBorders>(v.box_borders())
+    {
+        let borders = bb.to_owned();
+        let rtl = store.try_row::<Layout>(parent).is_some_and(|l| l.direction() == Direction::Rtl);
+        // Side indices: 0 = Top, 1 = Right (or inline-end), 2 = Bottom, 3 = Left (or inline-start).
+        let left_idx = if borders.logical_inline && rtl { 1 } else { 3 };
+        let side_w = |idx: usize| -> f32 {
+            let bit = 1u8 << idx;
+            let st = if (borders.side_style_mask.raw() & bit) != 0 { borders.styles[idx] } else { base_style };
+            if st == BorderStyle::None {
+                return 0.0;
+            }
+            if (borders.side_width_mask.raw() & bit) != 0 { clean(borders.widths[idx]) } else { base_w }
+        };
+        top = side_w(0);
+        left = side_w(left_idx);
+    }
+    (top, left)
 }
 
 fn parent_of(tx: &Transaction<'_>, node: NodeId) -> NodeId {
@@ -297,6 +334,7 @@ fn parent_of(tx: &Transaction<'_>, node: NodeId) -> NodeId {
 
 fn write_layout(tx: &mut Transaction<'_>, node: NodeId, l: PinnedLayout) {
     let [top, right, bottom, left] = l.inset;
+    let [mt, mr, mb, ml] = l.margin;
     tx.edit::<Layout>(node)
         .position(l.position)
         .inset_top(top)
@@ -304,5 +342,11 @@ fn write_layout(tx: &mut Transaction<'_>, node: NodeId, l: PinnedLayout) {
         .inset_bottom(bottom)
         .inset_left(left)
         .width(l.width)
-        .height(l.height);
+        .height(l.height)
+        .margin_top(mt)
+        .margin_right(mr)
+        .margin_bottom(mb)
+        .margin_left(ml)
+        .margin_inline_logical(l.margin_inline_logical)
+        .box_sizing(l.box_sizing);
 }

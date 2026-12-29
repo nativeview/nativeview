@@ -16,6 +16,7 @@ use nativeview_motion::{DecaySpec, EasingCurve, MotionPreference, MotionValues, 
 
 use super::*;
 
+mod follower_merge;
 mod params;
 mod regressions;
 
@@ -270,8 +271,14 @@ fn clocked_arena_follows_the_presentation_clock() {
     x.animate(with_timing(100.0, 200, EasingCurve::Linear));
     CLOCK_MS.fetch_add(50, Ordering::SeqCst);
     assert!((x.get() - 25.0).abs() < 1e-3, "reads advance with the clock, no ticks: {}", x.get());
-    // Web followers head for the source's resting value.
-    assert_eq!(values.with_arena_ref(|a| a.animation(follower.id()).and_then(ActiveAnimation::final_value)), Some(100.0));
+    // Web followers track the evolving animated source trajectory rather than jumping to 100.
+    let f50 = follower.get();
+    assert!(f50 > 0.0 && f50 < 25.0, "follower lags behind animated source at 50ms: {f50}");
+    let (fplan, seek) = values
+        .with_arena_ref(|a| compile_waapi_value(a, follower.id(), &ValueChain::default()))
+        .expect("animated spring follower compiles to a WAAPI plan");
+    assert_eq!(seek, 0.0);
+    assert_eq!(fplan.end, Some(WaapiValue::Scalar(100.0)));
     // Interrupting seeks to the presentation time (100 ms), not the arena clock (50 ms).
     x.animate(with_spring(0.0, SpringSpec::snappy()));
     let span = values.with_arena_ref(|a| a.animation(x.id()).unwrap().span(0));

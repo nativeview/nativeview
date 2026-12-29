@@ -87,8 +87,16 @@ pub(super) struct Slot {
     pub(super) color: ColorRgba,
     pub(super) anim: Option<ActiveAnimation>,
     /// Arena-unique serial of `anim` (tells a presentation layer's late events apart).
-    anim_serial: u32,
-    tail: std::vec::IntoIter<Part>,
+    pub(super) anim_serial: u32,
+    /// Monotonic trajectory epoch bumped on trajectory changes (set/animate/cancel/part-handoff)
+    /// and propagated downstream so spring followers recompile immediately without restarting on
+    /// natural animation completion.
+    pub(super) traj_epoch: u32,
+    /// Last upstream `traj_epoch` seen by a `ValueKind::Spring` follower.
+    pub(super) follow_source_epoch: u32,
+    /// `true` while this slot or its animated upstream root is actively moving.
+    pub(super) upstream_animating: bool,
+    pub(super) tail: std::vec::IntoIter<Part>,
     /// Target the spring follower's current animation heads to.
     follow_target: f32,
     tracker: VelocityTracker,
@@ -105,7 +113,7 @@ pub(super) type Completions = Vec<(CompletionCallback, bool)>;
 /// Dense slab of motion values (see the module docs).
 pub struct MotionValueArena {
     pub(super) slots: Vec<Slot>,
-    callbacks: Vec<Option<CompletionCallback>>,
+    pub(super) callbacks: Vec<Option<CompletionCallback>>,
     free: Vec<u32>,
     order: Vec<u32>,
     pub(super) bindings: Vec<Binding>,
@@ -113,8 +121,9 @@ pub struct MotionValueArena {
     pub(super) param_bindings: Vec<ParamBinding>,
     pub(super) released_params: Vec<(NodeId, u64)>,
     pub(super) completions: Completions,
-    notify: Vec<u32>,
+    pub(super) notify: Vec<u32>,
     next_serial: u32,
+    spring_follower_count: u32,
     preference: MotionPreference,
     time_scale: f32,
     clock: fn() -> f64,
@@ -180,6 +189,7 @@ impl MotionValueArena {
             completions: Vec::with_capacity(cap / 4),
             notify: Vec::with_capacity(cap / 4),
             next_serial: 0,
+            spring_follower_count: 0,
             preference: MotionPreference::Full,
             time_scale: 1.0,
             clock: monotonic_s,
@@ -318,21 +328,15 @@ impl MotionValueArena {
         self.slot(id).map_or(0, |s| s.anim_serial)
     }
 
-    /// The presentation layer finished playing animation `serial` of `id` (Web: the last
-    /// track's `finish` event). Completes it now if it is still running, so completion never
-    /// depends on the arena clock having reached the end exactly.
-    pub fn finish_presented(&mut self, id: MotionValueId, serial: u32) {
-        self.sync_clock();
-        if let Some(slot) = self.slots.get_mut(id.index()).filter(|s| s.live && s.anim_serial == serial)
-            && let Some(anim) = slot.anim.as_mut()
-        {
-            anim.seek(anim.duration_s());
-            self.refresh(0.0);
-        }
+    /// Whether `id` has an active animation or is a spring follower tracking an actively animating
+    /// upstream value.
+    #[inline]
+    pub fn is_slot_animating(&self, id: MotionValueId) -> bool {
+        self.slot(id).is_some_and(|s| s.anim.is_some() || s.upstream_animating)
     }
 
     #[inline]
-    fn serial(&mut self) -> u32 {
+    pub(super) fn serial(&mut self) -> u32 {
         self.next_serial = self.next_serial.wrapping_add(1);
         self.next_serial
     }
@@ -370,6 +374,9 @@ impl MotionValueArena {
 
     fn alloc(&mut self, kind: ValueKind, initial: f32, color: ColorRgba) -> (MotionValueId, u32) {
         let initial = if initial.is_finite() { initial } else { 0.0 };
+        if matches!(kind, ValueKind::Spring { .. }) {
+            self.spring_follower_count += 1;
+        }
         let slot = Slot {
             generation: 0,
             live: true,
@@ -379,6 +386,9 @@ impl MotionValueArena {
             color,
             anim: None,
             anim_serial: 0,
+            traj_epoch: 0,
+            follow_source_epoch: 0,
+            upstream_animating: false,
             tail: Default::default(),
             follow_target: initial,
             tracker: VelocityTracker::new(VelocityTrackerConfig::DRAG),
@@ -426,16 +436,26 @@ impl MotionValueArena {
         self.prune_param_bindings_for_value(idx);
         for (i, slot) in self.slots.iter_mut().enumerate() {
             if slot.live && slot.kind.source() == Some(idx) {
+                if matches!(slot.kind, ValueKind::Spring { .. }) {
+                    self.spring_follower_count = self.spring_follower_count.saturating_sub(1);
+                }
                 slot.kind = slot.kind.frozen();
                 slot.anim = None;
                 slot.velocity = 0.0;
+                slot.upstream_animating = false;
+                self.next_serial = self.next_serial.wrapping_add(1);
+                slot.traj_epoch = self.next_serial;
                 self.notify.push(i as u32);
             }
         }
         let slot = &mut self.slots[id.index()];
+        if matches!(slot.kind, ValueKind::Spring { .. }) {
+            self.spring_follower_count = self.spring_follower_count.saturating_sub(1);
+        }
         let had_anim = slot.anim.is_some();
         slot.live = false;
         slot.anim = None;
+        slot.upstream_animating = false;
         slot.generation = slot.generation.wrapping_add(1);
         if had_anim {
             self.notify.push(idx);
@@ -461,6 +481,8 @@ impl MotionValueArena {
         let slot = &mut self.slots[id.index()];
         slot.anim = None;
         slot.anim_serial = serial;
+        slot.traj_epoch = serial;
+        slot.upstream_animating = false;
         slot.tracker.record_at(value - slot.value, now_ms);
         slot.velocity = slot.tracker.velocity_at(now_ms);
         slot.set_at_s = self.time_s;
@@ -498,6 +520,7 @@ impl MotionValueArena {
         let serial = self.serial();
         let slot = &mut self.slots[id.index()];
         slot.anim_serial = serial;
+        slot.traj_epoch = serial;
         let active = if let Some(to) = color {
             slot.kind = ValueKind::ColorSource { from: slot.color, to };
             animation.start(0.0, 0.0, preference)
@@ -541,6 +564,8 @@ impl MotionValueArena {
         let slot = &mut self.slots[id.index()];
         slot.anim = None;
         slot.velocity = 0.0;
+        slot.traj_epoch = serial;
+        slot.upstream_animating = false;
         self.notify.push(id.0);
         self.refresh(0.0);
     }
@@ -555,7 +580,9 @@ impl MotionValueArena {
         self.preference = preference;
         let before = self.notify.len();
         for &idx in &self.order {
-            if self.slots[idx as usize].anim.is_some() {
+            if self.slots[idx as usize].anim.is_some() || self.slots[idx as usize].upstream_animating {
+                self.next_serial = self.next_serial.wrapping_add(1);
+                self.slots[idx as usize].traj_epoch = self.next_serial;
                 self.notify.push(idx);
             }
         }
@@ -580,42 +607,6 @@ impl MotionValueArena {
                 self.refresh(dt);
             }
         }
-    }
-
-    /// Moves `id`'s running animation to the presentation layer's elapsed time, if reported.
-    fn sync_presentation(&mut self, id: MotionValueId) {
-        let Some(mut observer) = self.observer.take() else {
-            return;
-        };
-        let elapsed = observer.presentation_elapsed_s(self, id);
-        self.observer = Some(observer);
-        if let Some(t) = elapsed {
-            self.seek_slot_with_tail(id.index(), t);
-        }
-    }
-
-    /// Queues slot `idx`'s completion callback with `finished`.
-    fn finish_callback(&mut self, idx: usize, finished: bool) {
-        self.slots[idx].tail = Default::default();
-        if let Some(cb) = self.callbacks.get_mut(idx).and_then(Option::take) {
-            self.completions.push((cb, finished));
-        }
-    }
-
-    fn notify_observer(&mut self) {
-        if self.notify.is_empty() {
-            return;
-        }
-        // One notification per value, however many changes queued it (in place, no allocation).
-        self.notify.sort_unstable();
-        self.notify.dedup();
-        if let Some(mut observer) = self.observer.take() {
-            for i in 0..self.notify.len() {
-                observer.trajectory_changed(self, MotionValueId(self.notify[i]));
-            }
-            self.observer = Some(observer);
-        }
-        self.notify.clear();
     }
 
     /// Ids of all live values in topological order.

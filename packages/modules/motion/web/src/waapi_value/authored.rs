@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::NodeId;
-use nativeview_motion::value::MotionValueArena;
+use nativeview_motion::value::{MotionChannel, MotionValueArena};
 use nativeview_motion::MotionValues;
 use nativeview_tables::tables::Transform;
 use nativeview_tables::transform::Transform2D;
@@ -15,7 +15,7 @@ use web_sys::Element;
 use crate::waapi_dom::{element_hold, set};
 
 use super::dom::{Driver, DRIVERS};
-use super::{channel_css, transform_group, TRANSFORM_STYLE};
+use super::{channel_css, TRANSFORM_STYLE};
 
 thread_local! {
     /// Mount root element observed for each `MotionWebSystem` instance (`WebProjection::id`).
@@ -29,6 +29,19 @@ pub(crate) fn forget_surface(inst: u64) {
             map.remove(&inst);
         }
     });
+}
+
+/// Returns `true` when any `MotionValues` driver on surface `inst` controls `MotionChannel::Opacity`
+/// on `node`.
+pub(crate) fn is_controlling_opacity(inst: u64, node: NodeId) -> bool {
+    let surface_root = SURFACE_ROOTS.with(|m| m.borrow().get(&inst).cloned());
+    DRIVERS.with(|drivers| {
+        let Ok(drivers) = drivers.try_borrow() else { return false };
+        drivers.iter().any(|d| {
+            driver_belongs_to_surface(d.root.as_ref(), surface_root.as_ref(), None)
+                && d.running.contains_key(&(node, MotionChannel::Opacity))
+        })
+    })
 }
 
 fn root_owns_el(driver_root: &Element, el: &Element) -> bool {
@@ -101,7 +114,9 @@ pub(crate) fn sync_authored(
             };
             for &node in d.authored.keys() { collect_dead(node); }
             for &(node, _) in d.running.keys() { collect_dead(node); }
+            for &(node, _) in d.running_groups.keys() { collect_dead(node); }
             for &(node, _) in d.composers.keys() { collect_dead(node); }
+            for &node in d.backdrop_routes.keys() { collect_dead(node); }
             for &(node, _) in &d.pending { collect_dead(node); }
             d.values.with_arena_ref(|arena| {
                 for b in arena.bindings() { collect_dead(b.node); }
@@ -123,6 +138,7 @@ pub(crate) fn sync_authored(
             if !driver_matches_commit(d.root.as_ref(), surface_root.as_ref(), live) {
                 continue;
             }
+            d.surface_id = inst;
             if let Some((_, dead)) = dead_by_arena.iter().find(|(v, _)| *v == d.values) {
                 for &node in dead {
                     d.prune_node(node);
@@ -151,22 +167,28 @@ pub(crate) fn sync_authored(
             }
             let values = d.values;
             values.with_arena_ref(|arena| {
-                let mut last = None;
+                let mut seen_tf: Vec<NodeId> = Vec::new();
                 for binding in arena.bindings() {
                     let node = binding.node;
-                    if !binding.channel.is_transform() || last == Some(node) { continue; }
-                    last = Some(node);
                     let Some(el) = live.get(&node) else { continue };
                     if d.root.as_ref().is_some_and(|root| !root.contains(Some(el))) { continue; }
-                    let tf = crate::authored_transform(store, node).unwrap_or(Transform2D::IDENTITY);
-                    if tf.has_transform_ops() {
-                        d.compose_authored(arena, node, el, tf);
-                    } else if d.authored.contains_key(&node) {
-                        d.clear_composition(node);
-                        for b in arena.bindings_of(node) {
-                            if let Some(group) = transform_group(b.channel) {
-                                d.compose(node, group, el);
+                    if binding.channel.is_transform() && !seen_tf.contains(&node) {
+                        seen_tf.push(node);
+                        let tf = crate::authored_transform(store, node).filter(|t| t.has_transform_ops());
+                        d.refresh_node_transforms(arena, node, tf);
+                    }
+                    if binding.channel == MotionChannel::Opacity {
+                        let next_plan = crate::backdrop::plan_backdrop_opacity_route(store, node);
+                        if d.backdrop_routes.get(&node) != next_plan.as_ref() {
+                            match next_plan {
+                                Some(plan) => {
+                                    d.backdrop_routes.insert(node, plan);
+                                }
+                                None => {
+                                    d.backdrop_routes.remove(&node);
+                                }
                             }
+                            d.apply_single(arena, node, MotionChannel::Opacity);
                         }
                     }
                 }
@@ -237,12 +259,17 @@ impl Driver {
         }
     }
 
-    pub(super) fn compose_authored(&mut self, arena: &MotionValueArena, node: NodeId, el: &Element, tf: Transform2D) {
+    /// Fallback authored transform composer (`transform: translate(var(--nv-mv-tx),...)`),
+    /// used only when incompatible dual-infinite loops cannot merge onto one native track.
+    pub(super) fn compose_authored_fallback(
+        &mut self,
+        arena: &MotionValueArena,
+        node: NodeId,
+        el: &Element,
+        tf: Transform2D,
+    ) {
         let mask = arena.bindings_of(node).iter().fold(0, |m, b| m | b.channel.bit())
             & nativeview_motion::TRANSFORM_CHANNEL_BITS;
-        if self.authored.get(&node).is_some_and(|(prev, bound)| {
-            *bound == mask && crate::transform_key(prev) == crate::transform_key(&tf)
-        }) { return; }
         self.clear_composition(node);
         if mask == 0 {
             self.authored.insert(node, (tf, 0));

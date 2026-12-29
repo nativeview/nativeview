@@ -25,6 +25,7 @@ use crate::waapi_dom::{call0, element_animate, element_hold, set};
 use nativeview_backend_web::table_system::reduce_animations::prefers_reduce_animations as prefers_reduced_motion;
 
 use super::lift::{mark_ghost, unmark_ghost, Lifted};
+use super::placeholder::{build_placeholder_spec, nearest_container_ancestor, PlaceholderSpec};
 use super::{ProjectionAnimation, WebProjection, PROJECTION_ANIMATION_ID};
 
 /// One launched projection animation.
@@ -107,9 +108,8 @@ struct Running {
     ghosts: HashMap<NodeId, Element>,
     /// Tracked nodes' elements as of the last commit (scrub / release relaunches target them).
     elements: HashMap<NodeId, Element>,
-    /// Structural CSS of the posed nodes as of the last commit (placeholders of lifts started
-    /// between commits).
-    placement: HashMap<NodeId, String>,
+    /// Pre-computed responsive/state placeholder specs & lifted overrides as of the last commit.
+    specs: HashMap<NodeId, PlaceholderSpec>,
     /// Active while `lifted` is non-empty so window and nested scroll containers carry lifted
     /// flights with their in-flow placeholders.
     scroll_listener: Option<ScrollListener>,
@@ -381,8 +381,9 @@ fn launch(inst: u64, serial: u64, r: &mut Running, el: &Element, a: &ProjectionA
     } else if !r.lifted.contains_key(&a.node)
         && let Some(rect) = a.layout
     {
-        let placement = r.placement.get(&a.node).map_or("", String::as_str);
-        if let Some(l) = Lifted::lift(el, rect, placement) {
+        let fallback = PlaceholderSpec::default();
+        let spec = r.specs.get(&a.node).unwrap_or(&fallback);
+        if let Some(l) = Lifted::lift(el, rect, spec) {
             r.lifted.insert(a.node, l);
         }
     }
@@ -468,6 +469,45 @@ pub(crate) fn before_live_commit(proj: &WebProjection, store: &NodeStore, change
     measure_layout(proj, store, live, |m| proj.before_commit(store, changes, performance_now_ms(), elapsed, m));
 }
 
+/// Computes an element's content-box `(width, height)` from its `clientWidth`/`clientHeight`
+/// minus any authored `Layout` padding on `node`.
+fn content_box_size(store: &NodeStore, node: Option<NodeId>, el: &Element, fallback_w: f32) -> (f32, f32) {
+    let cw = el.client_width() as f32;
+    let ch = el.client_height() as f32;
+    let (mut pl, mut pr, mut pt, mut pb) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    if let Some(nid) = node
+        && let Some(l) = store.try_row::<nativeview_tables::tables::Layout>(nid)
+    {
+        let px_or_pct = |len: nativeview_store::Length| -> f32 {
+            if len.is_points() {
+                let v = len.value();
+                if v.is_finite() { v.max(0.0) } else { 0.0 }
+            } else if len.is_percent() {
+                let v = len.value();
+                if v.is_finite() { (v / 100.0 * fallback_w).max(0.0) } else { 0.0 }
+            } else {
+                0.0
+            }
+        };
+        pt = px_or_pct(l.padding_top());
+        pb = px_or_pct(l.padding_bottom());
+        let ex_l = if l.padding_phys_left().is_finite() { l.padding_phys_left().max(0.0) } else { 0.0 };
+        let ex_r = if l.padding_phys_right().is_finite() { l.padding_phys_right().max(0.0) } else { 0.0 };
+        pl = px_or_pct(l.padding_left()) + ex_l;
+        pr = px_or_pct(l.padding_right()) + ex_r;
+    }
+    ((cw - pl - pr).max(0.0), (ch - pt - pb).max(0.0))
+}
+
+fn viewport_size(doc: Option<&Document>) -> (f32, f32) {
+    let Some(win) = doc.and_then(Document::default_view).or_else(web_sys::window) else {
+        return (0.0, 0.0);
+    };
+    let vw = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    let vh = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    (if vw.is_finite() { vw.max(0.0) } else { 0.0 }, if vh.is_finite() { vh.max(0.0) } else { 0.0 })
+}
+
 /// Frame hook after the DOM is reconciled: measure, plan, and launch before paint.
 pub(crate) fn after_live_commit(proj: &WebProjection, store: &NodeStore, live: &HashMap<NodeId, Element>) {
     if proj.take_skipped_commit() {
@@ -475,6 +515,8 @@ pub(crate) fn after_live_commit(proj: &WebProjection, store: &NodeStore, live: &
     }
     let animations = measure_layout(proj, store, live, |m| proj.after_commit(store, m));
     let inst = proj.id();
+    let doc = live.values().next().and_then(|el| el.owner_document());
+    let vp = viewport_size(doc.as_ref());
     with(inst, |r| {
         r.state = std::sync::Arc::downgrade(&proj.state);
         r.elements.clear();
@@ -483,11 +525,29 @@ pub(crate) fn after_live_commit(proj: &WebProjection, store: &NodeStore, live: &
                 r.elements.insert(id, el.clone());
             }
         });
-        r.placement.clear();
+        r.specs.clear();
         for a in animations.iter().filter(|a| a.promote) {
-            let mut css = String::new();
-            nativeview_backend_web::css::write_store_node_css(store, a.node, false, &mut css);
-            r.placement.insert(a.node, css);
+            let parent_node = store.parent(a.node);
+            let parent_cb_w = live
+                .get(&a.node)
+                .and_then(|el| el.parent_element())
+                .map(|p| {
+                    let gp_w = p
+                        .parent_element()
+                        .map_or(vp.0, |gp| gp.client_width() as f32);
+                    content_box_size(store, parent_node, &p, gp_w).0
+                })
+                .filter(|&w| w > 0.0)
+                .or_else(|| a.layout.map(|r| r.width))
+                .unwrap_or(0.0);
+            let inline_container = nearest_container_ancestor(store, a.node, false)
+                .and_then(|cid| live.get(&cid).map(|cel| content_box_size(store, Some(cid), cel, vp.0)));
+            let size_container = nearest_container_ancestor(store, a.node, true)
+                .and_then(|cid| live.get(&cid).map(|cel| content_box_size(store, Some(cid), cel, vp.0)));
+            r.specs.insert(
+                a.node,
+                build_placeholder_spec(store, a.node, parent_cb_w, inline_container, size_container, vp),
+            );
         }
         launch_all(inst, r, &animations);
     });

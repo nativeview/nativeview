@@ -1,416 +1,46 @@
 //! Pure-WAAPI presence animations for [`crate::MotionWebSystem`] (`nv.res.presence`).
 //!
 //! Entering, exiting, and returning (an interrupted exit) each run one Web Animations API
-//! animation (`element.animate(...)`, id [`PRESENCE_ANIMATION_ID`]) built by [`plan_presence`]:
-//!
-//! - Timed specs use two keyframes and the CSS easing. Springs are sampled into keyframe stops
-//!   with `nativeview_physics::sample_spring_waapi_stops` and played with `easing: "linear"`.
-//! - An exit holds its end pose (`fill: forwards`) and reports completion through
-//!   [`nativeview_motion::settle_exit`] from `animation.finished`, backed by a `setTimeout` of
-//!   duration + delay + [`SAFETY_MARGIN_MS`] so hidden or detached documents never keep an
-//!   exiting element (the timer is cleared once the animation settles, the exit is replaced, or
-//!   the node is removed). A keyframe exit waits for the element's CSS animations the same way;
-//!   an exit with no animation to wait for (no element, a detached element, no running
-//!   animation) settles at once.
-//! - A return (or an exit interrupting an entry) reads the running animation's `currentTime`,
-//!   evaluates the exact progress and velocity, and starts from there: a spring keeps the value
-//!   velocity, scaled to the new segment's span.
-//!
-//! No per-frame script runs: the browser plays every frame.
+//! animation (`element.animate(...)`, id [`PRESENCE_ANIMATION_ID`]) built by [`plan_presence`],
+//! with non-overlapping in-flight entry channels preserved on a layered carry-over track
+//! (`PRESENCE_CARRY_ANIMATION_ID`). No per-frame script runs: the browser plays every frame.
 
+#[cfg(target_arch = "wasm32")]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::num::write_f32;
-use nativeview_abi::ColorRgba;
-use nativeview_backend_web::css::filter::write_filter_value;
-use nativeview_backend_web::css::{write_px, WriteCss};
 use nativeview_backend_web::WebSystemCommitCtx;
-use nativeview_motion::engine::{Channel, ChannelMask, ChannelValues};
+use nativeview_motion::engine::ChannelValues;
 use nativeview_motion::{
-    lerp_color_rgba, lerp_f32, lerp_transform_2d, read_presence_motion, settle_exit, Animations,
-    EasingCurve, ExitToken, Motion, MotionPose, PresenceMotion, SpringState, StartingPose, TransitionSpec,
+    read_presence_motion, settle_exit, Animations, ExitToken, Motion, PresenceMotion, StartingPose,
 };
-use nativeview_physics::{sample_spring_waapi_stops, WaapiStop};
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::filter::Filter;
 
-use crate::write_easing_css;
+#[cfg(target_arch = "wasm32")]
+mod dom;
+mod plan;
+#[cfg(target_arch = "wasm32")]
+mod pop_pin;
+#[cfg(test)]
+mod tests;
+
+pub use plan::{
+    plan_presence, PresenceAction, PresenceFill, PresenceInputs, PresenceKeyframe, PresenceRecord,
+    PresenceSegment, SAFETY_MARGIN_MS,
+};
+#[cfg(target_arch = "wasm32")]
+use plan::active_end;
+#[cfg(any(test, target_arch = "wasm32"))]
+use plan::return_time;
 
 /// `id` of every presence animation, so a later commit finds it with `getAnimations()`.
 pub const PRESENCE_ANIMATION_ID: &str = "nv-presence";
-/// Slack added to an exit's duration + delay before its safety timer settles it.
-pub const SAFETY_MARGIN_MS: f64 = 50.0;
-/// Keyframe stops of a spring segment (the sampler adapts below this cap).
-const MAX_STOPS: usize = 128;
-
-/// One WAAPI keyframe: its offset and `(camelCase property, CSS value)` pairs.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PresenceKeyframe {
-    /// Offset in `[0, 1]`.
-    pub offset: f32,
-    /// Animated properties (`opacity`, `backgroundColor`, `borderColor`, `color`,
-    /// `borderRadius`, `transform`, `filter`).
-    pub props: Vec<(&'static str, String)>,
-}
-
-/// One presence animation: the `mask` channels from `from` to `to` under `spec`, starting with
-/// normalized `velocity` (progress per second, springs only).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PresenceSegment {
-    /// Animated channels.
-    pub mask: ChannelMask,
-    /// Start values.
-    pub from: ChannelValues,
-    /// End values.
-    pub to: ChannelValues,
-    /// Timing (a spring easing makes the duration its settle time).
-    pub spec: TransitionSpec,
-    /// Initial progress velocity (1/s).
-    pub velocity: f32,
-}
-
-impl PresenceSegment {
-    fn spring_state(&self) -> SpringState {
-        SpringState::with_velocity(0.0, self.velocity, 1.0)
-    }
-
-    /// Active duration in milliseconds.
-    pub fn duration_ms(&self) -> f64 {
-        match self.spec.easing {
-            EasingCurve::Spring(s) => f64::from(self.spring_state().settle_duration_s(&s)) * 1000.0,
-            _ => f64::from(self.spec.duration_ms.0),
-        }
-    }
-
-    /// Start delay in milliseconds.
-    #[inline]
-    pub fn delay_ms(&self) -> f64 {
-        f64::from(self.spec.delay_ms.0)
-    }
-
-    /// Normalized progress and its rate (1/s) `elapsed_ms` after the animation started (delay
-    /// included).
-    pub fn progress_at(&self, elapsed_ms: f64) -> (f32, f32) {
-        let t_ms = elapsed_ms - self.delay_ms();
-        let d_ms = self.duration_ms();
-        if let EasingCurve::Spring(s) = self.spec.easing {
-            return self.spring_state().eval_at(&s, (t_ms.max(0.0) / 1000.0) as f32);
-        }
-        if t_ms <= 0.0 {
-            return (0.0, 0.0);
-        }
-        if d_ms <= 0.0 || t_ms >= d_ms {
-            return (1.0, 0.0);
-        }
-        let x = (t_ms / d_ms) as f32;
-        let h = 1e-3_f32;
-        let curve = self.spec.easing;
-        let rate = (curve.sample((x + h).min(1.0)) - curve.sample((x - h).max(0.0))) / (2.0 * h);
-        (curve.sample(x), rate * 1000.0 / d_ms as f32)
-    }
-
-    /// Presented values `elapsed_ms` after the start.
-    pub fn values_at(&self, elapsed_ms: f64) -> ChannelValues {
-        lerp_values(&self.from, &self.to, self.mask, self.progress_at(elapsed_ms).0)
-    }
-
-    /// WAAPI keyframes and the `easing` option playing this segment.
-    pub fn keyframes(&self) -> (Vec<PresenceKeyframe>, String) {
-        let frame = |offset: f32, p: f32| PresenceKeyframe {
-            offset,
-            props: write_props(self.mask, &lerp_values(&self.from, &self.to, self.mask, p)),
-        };
-        if let EasingCurve::Spring(s) = self.spec.easing {
-            let mut stops = [WaapiStop::default(); MAX_STOPS];
-            let (count, _) = sample_spring_waapi_stops(&self.spring_state(), &s, &mut stops);
-            if count >= 2 {
-                let frames = stops[..count].iter().map(|st| frame(st.offset, st.value)).collect();
-                return (frames, "linear".to_owned());
-            }
-            return (vec![frame(0.0, 0.0), frame(1.0, 1.0)], "linear".to_owned());
-        }
-        let mut easing = String::new();
-        write_easing_css(self.spec.easing, &mut easing);
-        (vec![frame(0.0, 0.0), frame(1.0, 1.0)], easing)
-    }
-}
-
-/// `from` with the `mask` channels interpolated toward `to` at progress `p`.
-fn lerp_values(from: &ChannelValues, to: &ChannelValues, mask: ChannelMask, p: f32) -> ChannelValues {
-    let mut v = *to;
-    for ch in Channel::ALL {
-        if !mask.contains(ch) {
-            continue;
-        }
-        match ch {
-            Channel::Background => v.background = lerp_color_rgba(from.background, to.background, p),
-            Channel::BorderColor => v.border_color = lerp_color_rgba(from.border_color, to.border_color, p),
-            Channel::BorderRadius => v.border_radius = lerp_f32(from.border_radius, to.border_radius, p).max(0.0),
-            Channel::Opacity => v.opacity = lerp_f32(from.opacity, to.opacity, p).clamp(0.0, 1.0),
-            Channel::TextColor => v.text_color = lerp_color_rgba(from.text_color, to.text_color, p),
-            Channel::Transform => v.transform = lerp_transform_2d(&from.transform, &to.transform, p),
-            Channel::Filter => {
-                v.filter = from
-                    .filter
-                    .interpolate(&to.filter, p)
-                    .unwrap_or(if p < 0.5 { from.filter } else { to.filter })
-                    .sanitized();
-            }
-            // Presence poses never set corners or backdrop filter lists.
-            Channel::Corners | Channel::BackdropFilter => {}
-        }
-    }
-    v
-}
-
-fn css_color(c: ColorRgba) -> String {
-    let mut s = String::new();
-    c.write_css(&mut s);
-    s
-}
-
-/// The `mask` channels of `v` as WAAPI keyframe properties. Transforms are always the full
-/// `translate() scale() rotate()` list so every keyframe interpolates per function.
-fn write_props(mask: ChannelMask, v: &ChannelValues) -> Vec<(&'static str, String)> {
-    let num = |f: fn(&mut String, f32), x: f32| {
-        let mut s = String::new();
-        f(&mut s, x);
-        s
-    };
-    Channel::ALL
-        .into_iter()
-        .filter(|&ch| mask.contains(ch))
-        .filter_map(|ch| Some(match ch {
-            Channel::Background => ("backgroundColor", css_color(v.background)),
-            Channel::BorderColor => ("borderColor", css_color(v.border_color)),
-            Channel::TextColor => ("color", css_color(v.text_color)),
-            Channel::Opacity => ("opacity", num(write_f32, v.opacity)),
-            Channel::BorderRadius => ("borderRadius", num(|s, x| write_px(x, s), v.border_radius)),
-            Channel::Transform => {
-                let tf = v.transform;
-                let mut s = String::from("translate(");
-                write_px(tf.translate_x, &mut s);
-                s.push(',');
-                write_px(tf.translate_y, &mut s);
-                s.push_str(") scale(");
-                write_f32(&mut s, tf.scale_x);
-                s.push(',');
-                write_f32(&mut s, tf.scale_y);
-                s.push_str(") rotate(");
-                write_f32(&mut s, tf.rotate_deg);
-                s.push_str("deg)");
-                ("transform", s)
-            }
-            Channel::Filter => {
-                let mut s = String::new();
-                write_filter_value(&v.filter, &mut s);
-                ("filter", s)
-            }
-            // Presence poses never set corners or backdrop filter lists.
-            Channel::Corners | Channel::BackdropFilter => return None,
-        }))
-        .collect()
-}
-
-/// Which side of the active interval an animation fills.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PresenceFill {
-    /// Hold the first keyframe during the delay (entering, returning).
-    Backwards,
-    /// Hold the last keyframe after the end (exiting, until the element is removed).
-    Forwards,
-}
-
-/// What a commit asks the DOM for.
-#[derive(Debug, Clone, PartialEq)]
-#[expect(clippy::large_enum_variant, reason = "transient stack return value per commit; avoids heap allocation")]
-pub enum PresenceAction {
-    /// Replace the element's presence animation with `segment`; settle `settle` once it finishes.
-    Animate {
-        /// The animation.
-        segment: PresenceSegment,
-        /// Fill side.
-        fill: PresenceFill,
-        /// Exit to report when the animation finishes.
-        settle: Option<ExitToken>,
-    },
-    /// Settle `token` once the element's CSS (keyframe) animations finish, at the latest after
-    /// `timeout_ms`.
-    AwaitKeyframes {
-        /// Exit to report.
-        token: ExitToken,
-        /// Safety timeout.
-        timeout_ms: f64,
-    },
-}
-
-/// Per-node presence state across commits.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct PresenceRecord {
-    /// The last started presence animation.
-    pub segment: Option<PresenceSegment>,
-    /// The exit in progress.
-    pub exiting: Option<ExitToken>,
-}
-
-/// Inputs of [`plan_presence`] read from the store and the DOM.
-#[derive(Debug, Clone, Copy)]
-pub struct PresenceInputs {
-    /// The node's presence motion.
-    pub presence: PresenceMotion,
-    /// The node's starting pose (entered from on first sight).
-    pub starting_pose: Option<MotionPose>,
-    /// The node's authored values.
-    pub authored: ChannelValues,
-    /// `currentTime` of the running presence animation (`None` when there is none).
-    pub elapsed_ms: Option<f64>,
-    /// Total duration of the node's keyframe animations (a keyframe exit's safety timeout).
-    pub keyframes_ms: f64,
-    /// `prefers-reduced-motion: reduce`.
-    pub reduced: bool,
-}
-
-#[cfg(any(test, target_arch = "wasm32"))]
-fn active_end(delay: f64, duration: f64, iterations: f64) -> Option<f64> {
-    let end = delay + duration * iterations;
-    (duration > 0.0 && iterations > 0.0 && end.is_finite() && end > 0.0).then_some(end)
-}
-
-#[cfg(any(test, target_arch = "wasm32"))]
-fn return_time(time: f64, delay: f64, duration: f64, iterations: f64) -> Option<f64> {
-    let end = active_end(delay, duration, iterations)?;
-    (time.is_finite() && time > 0.0).then_some(time.min(end))
-}
-
-fn reduced_spec(spec: TransitionSpec, reduced: bool) -> TransitionSpec {
-    if reduced && spec.reduced_motion_instant {
-        TransitionSpec::new(spec.property, 0).easing(EasingCurve::Linear)
-    } else {
-        spec
-    }
-}
-
-/// Plans the presence animation of a node after a commit; `prev` is `None` the first time the
-/// node is seen with presence motion.
-pub fn plan_presence(prev: Option<PresenceRecord>, inp: &PresenceInputs) -> (Option<PresenceAction>, PresenceRecord) {
-    let p = inp.presence;
-    let mut record = prev.unwrap_or_default();
-    // Presented values of a running presence animation (else the authored values).
-    let live = |rec: &PresenceRecord| match (rec.segment, inp.elapsed_ms) {
-        (Some(seg), Some(t)) => (Some(seg), seg.values_at(t), seg.progress_at(t)),
-        _ => (None, inp.authored, (1.0, 0.0)),
-    };
-    let mut action = None;
-    if prev.is_none()
-        && p.exiting.is_none()
-        && let (Some(spec), Some(pose)) = (p.enter, inp.starting_pose)
-    {
-        let (mask, from) = pose.split(inp.authored);
-        let segment = PresenceSegment { mask, from, to: inp.authored, spec: reduced_spec(spec, inp.reduced), velocity: 0.0 };
-        record.segment = Some(segment);
-        action = Some(PresenceAction::Animate { segment, fill: PresenceFill::Backwards, settle: None });
-    }
-    match (record.exiting, p.exiting) {
-        (prev_token, Some(token)) if prev_token != Some(token) => {
-            record.exiting = Some(token);
-            action = Some(match p.exit {
-                Some((pose, spec)) => {
-                    let (seg, cur, (_, rate)) = live(&record);
-                    let (mask, to) = pose.split(inp.authored);
-                    // The replacement animation must carry still-visible entry channels
-                    // back to rest even when the exit pose only changes another channel.
-                    let mask = seg.map_or(mask, |s| mask.union(s.mask));
-                    let spec = reduced_spec(spec, inp.reduced);
-                    let velocity = carried_velocity(spec, seg, rate, &cur, &to, mask);
-                    let segment = PresenceSegment { mask, from: cur, to, spec, velocity };
-                    record.segment = Some(segment);
-                    PresenceAction::Animate { segment, fill: PresenceFill::Forwards, settle: Some(token) }
-                }
-                None => {
-                    record.segment = None;
-                    PresenceAction::AwaitKeyframes {
-                    token,
-                    timeout_ms: if inp.reduced { 0.0 } else { inp.keyframes_ms } + SAFETY_MARGIN_MS,
-                    }
-                },
-            });
-        }
-        (Some(_), None) => {
-            record.exiting = None;
-            let (seg, cur, (_, rate)) = live(&record);
-            action = seg.filter(|_| p.exit.is_some()).map(|exit| {
-                let spec = reduced_spec(p.return_spec().unwrap_or(exit.spec), inp.reduced);
-                let velocity = carried_velocity(spec, Some(exit), rate, &cur, &inp.authored, exit.mask);
-                let segment = PresenceSegment { mask: exit.mask, from: cur, to: inp.authored, spec, velocity };
-                record.segment = Some(segment);
-                PresenceAction::Animate { segment, fill: PresenceFill::Backwards, settle: None }
-            });
-        }
-        _ => {}
-    }
-    (action, record)
-}
-
-/// Scalar components of the `mask` channels of `v` (`0` for the others): background, border and
-/// text color RGBA, border radius, opacity, transform translate / scale / rotate, and blur radius.
-fn components(v: &ChannelValues, mask: ChannelMask) -> [f32; 20] {
-    let mut out = [0.0; 20];
-    let rgba = |c: ColorRgba| [c.r, c.g, c.b, c.a].map(f32::from);
-    let tf = v.transform;
-    let blur = v
-        .filter
-        .as_slice()
-        .iter()
-        .find_map(|f| match *f {
-            Filter::Blur(px) => Some(px),
-            _ => None,
-        })
-        .unwrap_or(0.0);
-    let parts: [(Channel, usize, &[f32]); 7] = [
-        (Channel::Background, 0, &rgba(v.background)),
-        (Channel::BorderColor, 4, &rgba(v.border_color)),
-        (Channel::TextColor, 8, &rgba(v.text_color)),
-        (Channel::BorderRadius, 12, &[v.border_radius]),
-        (Channel::Opacity, 13, &[v.opacity]),
-        (Channel::Transform, 14, &[tf.translate_x, tf.translate_y, tf.scale_x, tf.scale_y, tf.rotate_deg]),
-        (Channel::Filter, 19, &[blur]),
-    ];
-    for (ch, at, values) in parts {
-        if mask.contains(ch) {
-            out[at..at + values.len()].copy_from_slice(values);
-        }
-    }
-    out
-}
-
-/// Initial progress velocity (1/s) of a spring segment `from -> to` over `mask` that continues
-/// `prev` moving at progress rate `rate`: the value velocity `rate * (prev.to - prev.from)` over
-/// the new span `to - from`, on the shared component with the largest new span (`0` for timed
-/// specs, without a shared moving component, or when the new span is near zero).
-fn carried_velocity(
-    spec: TransitionSpec,
-    prev: Option<PresenceSegment>,
-    rate: f32,
-    from: &ChannelValues,
-    to: &ChannelValues,
-    mask: ChannelMask,
-) -> f32 {
-    let (EasingCurve::Spring(_), Some(prev)) = (spec.easing, prev) else {
-        return 0.0;
-    };
-    let shared = prev.mask.and(mask);
-    let (a, b) = (components(&prev.from, shared), components(&prev.to, shared));
-    let (f, t) = (components(from, shared), components(to, shared));
-    let (mut span, mut prev_span) = (0.0f32, 0.0f32);
-    for i in 0..f.len() {
-        let d = t[i] - f[i];
-        if d.abs() > span.abs() {
-            (span, prev_span) = (d, b[i] - a[i]);
-        }
-    }
-    if span.abs() < 1e-4 { 0.0 } else { rate * prev_span / span }
-}
+/// `id` of the layered carry-over track that preserves non-overlapping in-flight entry channels
+/// when an exit interrupts an entry on another channel.
+pub const PRESENCE_CARRY_ANIMATION_ID: &str = "nv-presence-carry";
+/// `id` of backdrop-routed ancestor `opacity: 1` holds so they never collide with `PRESENCE_ANIMATION_ID`.
+pub const PRESENCE_ROUTED_ID: &str = "nv-presence-routed";
 
 /// Total active time of `node`'s keyframe animations (finite iterations), in milliseconds.
 fn keyframes_ms(store: &NodeStore, node: NodeId) -> f64 {
@@ -428,31 +58,165 @@ fn keyframes_ms(store: &NodeStore, node: NodeId) -> f64 {
         .fold(0.0, f64::max)
 }
 
+#[cfg(target_arch = "wasm32")]
+struct PendingRoutedLaunch {
+    node: NodeId,
+    segment: PresenceSegment,
+    fill: PresenceFill,
+    settle: Option<ExitToken>,
+    carry: Option<(PresenceSegment, f64)>,
+}
+
 /// Presence state of every element of one web renderer.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct WebPresence {
+    /// Per-instance identity isolating multi-island thread-local pins and routed fades.
+    #[cfg(target_arch = "wasm32")]
+    id: u64,
     nodes: Mutex<HashMap<NodeId, PresenceRecord>>,
     /// Keyframe exits waiting for their element's `sync_connected`: `(node, token, timeout_ms)`.
     pending_keyframes: Mutex<Vec<(NodeId, ExitToken, f64)>>,
+    /// Backdrop-routed presence launches deferred from `commit_node` until `after_live_commit`
+    /// (same synchronous turn, before paint) so newly mounted descendants already exist.
+    #[cfg(target_arch = "wasm32")]
+    pending_routed: Mutex<Vec<PendingRoutedLaunch>>,
+    /// Nodes awaiting `PopLayout` WAAPI pin application in `after_live_commit`.
+    #[cfg(target_arch = "wasm32")]
+    pending_pop_pins: Mutex<Vec<NodeId>>,
+}
+
+impl Default for WebPresence {
+    fn default() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        let id = {
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let id = 0;
+        Self::with_surface_id(id)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl std::fmt::Debug for PendingRoutedLaunch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingRoutedLaunch").field("node", &self.node).finish_non_exhaustive()
+    }
 }
 
 impl WebPresence {
+    /// Creates a `WebPresence` bound to surface identity `id` so its backdrop-routed opacity
+    /// fades compose cleanly with sibling drivers (`Declarative`, `MotionValue`) on the same
+    /// surface while staying isolated from other islands.
+    pub(crate) fn with_surface_id(_id: u64) -> Self {
+        Self {
+            #[cfg(target_arch = "wasm32")]
+            id: _id,
+            nodes: Mutex::default(),
+            pending_keyframes: Mutex::default(),
+            #[cfg(target_arch = "wasm32")]
+            pending_routed: Mutex::default(),
+            #[cfg(target_arch = "wasm32")]
+            pending_pop_pins: Mutex::default(),
+        }
+    }
+    /// Returns `true` while `WebPresence` actively drives opacity on `node` (an exit in flight
+    /// or a running/pending enter/return opacity animation).
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn is_controlling_opacity(
+        &self,
+        node: NodeId,
+        live: &HashMap<NodeId, web_sys::Element>,
+    ) -> bool {
+        let Some(rec) = self.record(node) else {
+            return false;
+        };
+        let has_op = rec
+            .segment
+            .is_some_and(|s| s.mask.contains(nativeview_motion::engine::Channel::Opacity))
+            || rec
+                .carry
+                .is_some_and(|c| c.mask.contains(nativeview_motion::engine::Channel::Opacity));
+        if rec.exiting.is_some() {
+            // An exit controls opacity only when awaiting CSS keyframes (`segment.is_none()`)
+            // or when its segment / carry actually animates `Channel::Opacity`.
+            return rec.segment.is_none() || has_op;
+        }
+        has_op && live.get(&node).is_some_and(|el| dom::is_running(self.id, node, el))
+    }
+
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn before_live_commit(
-        &self, store: &NodeStore, changes: &nativeview_store::ChangeSet,
+        &self,
+        store: &NodeStore,
+        changes: &nativeview_store::ChangeSet,
         live: &HashMap<NodeId, web_sys::Element>,
     ) {
         for &node in &changes.touched {
-            if let Some(record) = self.record(node)
+            if !store.is_live(node) {
+                continue;
+            }
+            let presence = read_presence_motion(store, node);
+            let prev = self.record(node);
+            // Capture transform-free pre-exit layout box for newly `PopLayout`-pinned roots BEFORE
+            // the commit applies layout mutations or reflows sibling layout.
+            if presence.is_some_and(|p| p.pop_pinned)
+                && !prev.is_some_and(|r| r.pop_pinned)
+                && let Some(el) = live.get(&node)
+            {
+                pop_pin::capture_before_exit(self.id, store, node, el, live);
+            } else if prev.is_some_and(|r| r.pop_pinned)
+                && !presence.is_some_and(|p| p.pop_pinned)
+            {
+                pop_pin::unpin(self.id, node);
+            }
+            if let Some(record) = prev
                 && let Some(token) = record.exiting
                 && record.segment.is_none()
-                && store.is_live(node)
-                && read_presence_motion(store, node).is_none_or(|p| p.exiting.is_none())
+                && presence.is_none_or(|p| p.exiting.is_none())
                 && let Some(el) = live.get(&node)
                 && !dom::prefers_reduced_motion()
             {
                 dom::reverse_exit(el, token);
             }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn after_live_commit(
+        &self,
+        store: &NodeStore,
+        live: &HashMap<NodeId, web_sys::Element>,
+    ) {
+        let pins = std::mem::take(&mut *self.pending_pop_pins.lock().unwrap_or_else(|e| e.into_inner()));
+        for node in pins {
+            if store.is_live(node)
+                && read_presence_motion(store, node).is_some_and(|p| p.pop_pinned)
+                && let Some(el) = live.get(&node)
+            {
+                pop_pin::apply_pin(self.id, store, node, el, live);
+            }
+        }
+        let launches = std::mem::take(&mut *self.pending_routed.lock().unwrap_or_else(|e| e.into_inner()));
+        for launch in launches {
+            let Some(el) = live.get(&launch.node) else {
+                if let Some(token) = launch.settle {
+                    settle_exit(token);
+                }
+                continue;
+            };
+            let plan = crate::backdrop::plan_backdrop_opacity_route(store, launch.node);
+            dom::animate(
+                self.id,
+                launch.node,
+                el,
+                &launch.segment,
+                launch.fill,
+                launch.settle,
+                launch.carry.as_ref(),
+                plan.as_ref().map(|p| (p, live)),
+            );
         }
     }
 
@@ -465,9 +229,13 @@ impl WebPresence {
             return;
         };
         #[cfg(target_arch = "wasm32")]
-        let (elapsed_ms, reduced) = (ctx.live_element.and_then(dom::elapsed_ms), dom::prefers_reduced_motion());
+        let (elapsed_ms, carry_elapsed_ms, reduced) = (
+            ctx.live_element.and_then(|el| dom::elapsed_ms(self.id, node, el)),
+            ctx.live_element.and_then(|el| dom::carry_elapsed_ms(self.id, node, el)),
+            dom::prefers_reduced_motion(),
+        );
         #[cfg(not(target_arch = "wasm32"))]
-        let (elapsed_ms, reduced) = (None, false);
+        let (elapsed_ms, carry_elapsed_ms, reduced) = (None, None, false);
         let inputs = PresenceInputs {
             presence,
             starting_pose: store
@@ -477,25 +245,43 @@ impl WebPresence {
                 .map(|p| p.pose()),
             authored: ChannelValues::authored(store, node),
             elapsed_ms,
+            carry_elapsed_ms,
             keyframes_ms: keyframes_ms(store, node),
             reduced,
         };
         let (action, record) = plan_presence(prev, &inputs);
         nodes.insert(node, record);
         drop(nodes);
+        #[cfg(target_arch = "wasm32")]
+        if presence.pop_pinned {
+            self.pending_pop_pins.lock().unwrap_or_else(|e| e.into_inner()).push(node);
+        } else if prev.is_some_and(|p| p.pop_pinned) {
+            pop_pin::unpin(self.id, node);
+        }
         if let Some(old) = prev.and_then(|p| p.exiting).filter(|&t| record.exiting != Some(t)) {
             self.drop_exit(node, old);
         }
         match action {
             #[cfg(target_arch = "wasm32")]
-            Some(PresenceAction::Animate { segment, fill, settle }) => match ctx.live_element {
-                Some(el) => dom::animate(el, &segment, fill, settle),
-                None => settle.into_iter().for_each(settle_exit),
-            },
+            Some(PresenceAction::Animate { segment, fill, settle, carry }) => {
+                use nativeview_motion::engine::Channel;
+                let Some(el) = ctx.live_element else {
+                    settle.into_iter().for_each(settle_exit);
+                    return;
+                };
+                let needs_backdrop_route = (segment.mask.contains(Channel::Opacity)
+                    || carry.as_ref().is_some_and(|(c, _)| c.mask.contains(Channel::Opacity)))
+                    && crate::backdrop::plan_backdrop_opacity_route(store, node).is_some();
+                if needs_backdrop_route {
+                    let mut q = self.pending_routed.lock().unwrap_or_else(|e| e.into_inner());
+                    q.retain(|p| p.node != node);
+                    q.push(PendingRoutedLaunch { node, segment, fill, settle, carry });
+                } else {
+                    dom::animate(self.id, node, el, &segment, fill, settle, carry.as_ref(), None);
+                }
+            }
             #[cfg(target_arch = "wasm32")]
             Some(PresenceAction::AwaitKeyframes { token, timeout_ms }) => {
-                // The element's CSS animations exist once it is connected and styled; an element
-                // that is missing or detached never gets there, so its exit is over at once.
                 if ctx.live_element.is_some_and(|el| el.is_connected()) {
                     self.pending_keyframes.lock().unwrap_or_else(|e| e.into_inner()).push((node, token, timeout_ms));
                     ctx.request_connected_sync(node);
@@ -537,12 +323,25 @@ impl WebPresence {
     }
 
     /// Forgets `node` (removed or its `nv.motion` row detached).
-    pub fn remove_node(&self, node: NodeId) {
+    pub fn remove_node(
+        &self,
+        node: NodeId,
+        #[cfg(target_arch = "wasm32")] live_el: Option<&web_sys::Element>,
+    ) {
         let record = self.nodes.lock().unwrap_or_else(|e| e.into_inner()).remove(&node);
         self.pending_keyframes.lock().unwrap_or_else(|e| e.into_inner()).retain(|&(n, _, _)| n != node);
         #[cfg(target_arch = "wasm32")]
-        if let Some(token) = record.and_then(|r| r.exiting) {
-            dom::cancel_wait(token);
+        {
+            self.pending_routed.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| p.node != node);
+            self.pending_pop_pins.lock().unwrap_or_else(|e| e.into_inner()).retain(|&n| n != node);
+            pop_pin::unpin(self.id, node);
+            dom::cancel_routed(self.id, node);
+            if let Some(el) = live_el {
+                dom::cancel_element_animations(el);
+            }
+            if let Some(token) = record.and_then(|r| r.exiting) {
+                dom::cancel_wait(token);
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         let _ = record;
@@ -559,17 +358,30 @@ impl WebPresence {
         dom::pending_safety_timers()
     }
 
-    /// Clears every record (renderer reset).
+    /// Clears every record owned by this instance (renderer reset or drop), without perturbing
+    /// sibling islands' active pins or routed animations.
     pub fn reset(&self) {
         let nodes = core::mem::take(&mut *self.nodes.lock().unwrap_or_else(|e| e.into_inner()));
         #[cfg(target_arch = "wasm32")]
-        nodes.values().filter_map(|r| r.exiting).for_each(dom::cancel_wait);
+        {
+            for rec in nodes.values() {
+                if let Some(token) = rec.exiting {
+                    dom::cancel_wait(token);
+                }
+            }
+            pop_pin::unpin_instance(self.id);
+            dom::cancel_routed_instance(self.id);
+            self.pending_routed.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            self.pending_pop_pins.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
         drop(nodes);
         self.pending_keyframes.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-mod dom;
-#[cfg(test)]
-mod tests;
+impl Drop for WebPresence {
+    fn drop(&mut self) {
+        self.reset();
+    }
+}

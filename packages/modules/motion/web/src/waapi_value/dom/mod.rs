@@ -24,14 +24,21 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Animation, Element};
 
+use crate::backdrop::BackdropOpacityPlan;
 use crate::waapi_dom::{element_animate, element_hold, set};
 
+mod groups;
+mod opacity;
+mod timers;
+
+use self::groups::{RunningGroup, GROUP_AUTHORED};
+use self::timers::UnboundTimer;
+use super::follower::compile_waapi_value;
 use super::params::{
     for_each_param_binding_root, notify_param_store, register_param_sampler, ParamObserverState,
 };
 use super::{
-    channel_css, compile_waapi_track, format_channel_value, transform_group,
-    unbound_timeout_delay_ms, ValueChain, WaapiDirection, WaapiFill, WaapiKeyframePlan,
+    channel_css, format_channel_value, ValueChain, WaapiDirection, WaapiFill, WaapiKeyframePlan,
     WaapiValue, TRANSFORM_PROPERTIES_CSS, TRANSFORM_STYLE,
 };
 
@@ -43,23 +50,28 @@ const RETRY_MACROTASKS: u8 = 2;
 static RETRY_OWNER: u8 = 0;
 
 pub(super) struct Running {
-    root: MotionValueId,
+    pub(super) root: MotionValueId,
     /// Compiled tracks (empty while the value rests).
-    tracks: Vec<Animation>,
+    pub(super) tracks: Vec<Animation>,
     /// Zero-duration animation holding the resting value.
-    hold: Option<Animation>,
+    pub(super) hold: Option<Animation>,
+    /// Additional animations owned by backdrop-safe opacity routing.
+    pub(super) extra: Vec<Animation>,
+    /// Backdrop target composer owner `(surface_id, node)` released on drop unless transferred.
+    pub(super) routed_opacity_owner: Option<(u64, NodeId)>,
     /// `finish` listener of the last track (dropped with it; a cancelled track never fires).
-    on_finish: Option<Closure<dyn FnMut()>>,
+    pub(super) on_finish: Option<Closure<dyn FnMut()>>,
 }
 
 impl Running {
-    fn cancel(self) {
+    pub(super) fn cancel(self) {
         drop(self);
     }
 }
 
 /// Dropping a `Running` (cancelled, replaced, or discarded on an early return) detaches its
-/// `finish` listener and cancels every WAAPI animation it owns.
+/// `finish` listener, cancels every WAAPI animation it owns, and removes any routed opacity
+/// contribution from the shared multiplicative composer.
 impl Drop for Running {
     fn drop(&mut self) {
         if self.on_finish.is_some()
@@ -67,27 +79,11 @@ impl Drop for Running {
         {
             last.set_onfinish(None);
         }
-        for anim in self.tracks.drain(..).chain(self.hold.take()) {
+        for anim in self.tracks.drain(..).chain(self.hold.take()).chain(self.extra.drain(..)) {
             anim.cancel();
         }
-    }
-}
-
-/// `setTimeout` completing an active finite `MotionValue` animation that has no live DOM tracks.
-struct UnboundTimer {
-    handle: i32,
-    _cb: Closure<dyn FnMut()>,
-    serial: u32,
-    total_ms: f64,
-    started_now_ms: f64,
-    started_elapsed_ms: f64,
-    time_scale: f32,
-}
-
-impl Drop for UnboundTimer {
-    fn drop(&mut self) {
-        if let Some(window) = web_sys::window() {
-            window.clear_timeout_with_handle(self.handle);
+        if let Some((sid, node)) = self.routed_opacity_owner.take() {
+            crate::backdrop::dom::remove_owner_contributions(sid, node, None);
         }
     }
 }
@@ -95,12 +91,18 @@ impl Drop for UnboundTimer {
 pub(super) struct Driver {
     pub(super) values: MotionValues,
     pub(super) root: Option<Element>,
+    /// Surface identity synchronized with `MotionWebSystem` for shared backdrop opacity routing.
+    pub(super) surface_id: u64,
     pub(super) running: HashMap<(NodeId, MotionChannel), Running>,
-    /// Held `translate` / `scale` / `rotate` composition per node and bound
-    /// [`transform_group`].
+    /// Merged native-property compositor transform animations keyed by `(node, group_key)`.
+    pub(super) running_groups: HashMap<(NodeId, u8), RunningGroup>,
+    /// Fallback held `translate` / `scale` / `rotate` composition per node and bound
+    /// [`transform_group`] (used only when incompatible dual-infinite loops fall back to `--nv-mv-*`).
     pub(super) composers: HashMap<(NodeId, usize), Animation>,
+    /// Cached backdrop-safe opacity routing plans for nodes with bound `MotionChannel::Opacity`.
+    pub(super) backdrop_routes: HashMap<NodeId, BackdropOpacityPlan>,
     /// Completion timers for finite animations with no live WAAPI tracks.
-    unbound_timers: HashMap<MotionValueId, UnboundTimer>,
+    pub(super) unbound_timers: HashMap<MotionValueId, UnboundTimer>,
     pub(super) authored: HashMap<NodeId, (Transform2D, u16)>,
     /// Bindings whose element was not in the DOM yet.
     pub(super) pending: Vec<(NodeId, MotionChannel)>,
@@ -112,15 +114,19 @@ pub(super) struct Driver {
 }
 
 impl Driver {
-    /// Clears DOM-bound tracks, composers, authored transform cache, and pending retries
-    /// while preserving `unbound_timers` armed for still-animating values.
+    /// Clears DOM-bound tracks, merged groups, composers, authored transform cache, backdrop
+    /// routes, and pending retries while preserving `unbound_timers` armed for still-animating values.
     pub(super) fn clear_bound_dom(&mut self) {
         for (_, running) in self.running.drain() {
             running.cancel();
         }
+        for (_, group) in self.running_groups.drain() {
+            group.cancel();
+        }
         for (_, composer) in self.composers.drain() {
             composer.cancel();
         }
+        self.backdrop_routes.clear();
         self.authored.clear();
         self.pending.clear();
     }
@@ -130,8 +136,8 @@ impl Driver {
         self.unbound_timers.clear();
     }
 
-    /// Cancels and removes all running animations, composers, authored cache entries,
-    /// and deferred retries associated with `node`.
+    /// Cancels and removes all running animations, merged groups, composers, authored cache
+    /// entries, backdrop routes, and deferred retries associated with `node`.
     pub(super) fn prune_node(&mut self, node: NodeId) {
         let mut stale = Vec::new();
         for &(n, ch) in self.running.keys() {
@@ -144,6 +150,12 @@ impl Driver {
                 running.cancel();
             }
         }
+        for g in 0..=GROUP_AUTHORED {
+            if let Some(rg) = self.running_groups.remove(&(node, g)) {
+                rg.cancel();
+            }
+        }
+        self.backdrop_routes.remove(&node);
         self.clear_composition(node);
         self.pending.retain(|&(n, _)| n != node);
     }
@@ -154,7 +166,7 @@ thread_local! {
 }
 
 /// Runs `f` on `values`' driver (`None` while it is busy or not installed).
-fn with_driver<R>(values: MotionValues, f: impl FnOnce(&mut Driver) -> R) -> Option<R> {
+pub(super) fn with_driver<R>(values: MotionValues, f: impl FnOnce(&mut Driver) -> R) -> Option<R> {
     DRIVERS.with(|d| {
         let mut drivers = d.try_borrow_mut().ok()?;
         drivers.iter_mut().find(|d| d.values == values).map(f)
@@ -175,8 +187,11 @@ pub fn install_motion_value_driver(values: MotionValues, root: Option<Element>) 
     let driver = Driver {
         values,
         root,
+        surface_id: 0,
         running: HashMap::default(),
+        running_groups: HashMap::default(),
         composers: HashMap::default(),
+        backdrop_routes: HashMap::default(),
         unbound_timers: HashMap::default(),
         authored: HashMap::default(),
         pending: Vec::new(),
@@ -282,10 +297,11 @@ impl MotionValueObserver for WebObserver {
         with_driver(self.values, |d| {
             d.running
                 .values()
-                .find(|r| r.root == id)
+                .find(|r| r.root == id && !r.tracks.is_empty())
                 .and_then(|r| r.tracks.last())
                 .and_then(Animation::current_time)
                 .map(|ms| (ms / 1000.0) as f32)
+                .or_else(|| d.group_presentation_elapsed_s(id))
         })
         .flatten()
     }
@@ -296,10 +312,16 @@ impl MotionValueObserver for WebObserver {
         let now_ms = nativeview_backend_web::performance_now_ms();
         with_driver(self.values, |d| {
             for running in d.running.values() {
-                for anim in &running.tracks {
+                for anim in running.tracks.iter().chain(running.extra.iter()) {
                     set(anim.unchecked_ref(), "playbackRate", &rate);
                 }
             }
+            for rg in d.running_groups.values() {
+                for anim in &rg.tracks {
+                    set(anim.unchecked_ref(), "playbackRate", &rate);
+                }
+            }
+            crate::backdrop::dom::set_surface_time_scale(d.surface_id, time_scale);
             let active: Vec<(MotionValueId, u32, f64, f64)> = d
                 .unbound_timers
                 .drain()
@@ -328,7 +350,7 @@ impl MotionValueObserver for WebObserver {
 }
 
 impl Driver {
-    fn element(&self, node: NodeId) -> Option<Element> {
+    pub(super) fn element(&self, node: NodeId) -> Option<Element> {
         let selector = format!("[data-nv-id=\"{}\"]", node.raw());
         match &self.root {
             Some(root) => root.query_selector(&selector).ok().flatten(),
@@ -336,80 +358,19 @@ impl Driver {
         }
     }
 
-    fn cancel_unbound(&mut self, root: MotionValueId) {
-        self.unbound_timers.remove(&root);
-    }
-
-    fn schedule_unbound(
-        &mut self,
-        root: MotionValueId,
-        serial: u32,
-        total_ms: f64,
-        elapsed_ms: f64,
-        time_scale: f32,
-        now_ms: f64,
-    ) {
-        self.cancel_unbound(root);
-        let Some(delay_ms) = unbound_timeout_delay_ms(total_ms, elapsed_ms, time_scale) else {
-            return;
-        };
-        let Some(window) = web_sys::window() else {
-            return;
-        };
-        let values = self.values;
-        let cb: Closure<dyn FnMut()> = Closure::new(move || {
-            let fired = with_driver(values, |d| {
-                d.unbound_timers
-                    .get(&root)
-                    .is_some_and(|t| t.serial == serial)
-                    .then(|| d.unbound_timers.remove(&root))
-                    .flatten()
-            })
-            .flatten();
-            drop(fired);
-            values.with_arena(|a| a.finish_presented(root, serial));
-        });
-        if let Ok(handle) =
-            window.set_timeout_with_callback_and_timeout_and_arguments_0(cb.as_ref().unchecked_ref(), delay_ms)
-        {
-            self.unbound_timers.insert(
-                root,
-                UnboundTimer {
-                    handle,
-                    _cb: cb,
-                    serial,
-                    total_ms,
-                    started_now_ms: now_ms,
-                    started_elapsed_ms: elapsed_ms,
-                    time_scale,
-                },
-            );
-        }
-    }
-
-    fn sync_unbound(&mut self, arena: &MotionValueArena, root: MotionValueId) {
-        let Some(active) = arena.animation(root).filter(|a| !a.is_finished()) else {
-            self.cancel_unbound(root);
-            return;
-        };
-        let total_ms = f64::from(active.duration_s()) * 1000.0;
-        let has_live_tracks = self.running.values().any(|r| r.root == root && !r.tracks.is_empty());
-        if !total_ms.is_finite() || has_live_tracks {
-            self.cancel_unbound(root);
-            return;
-        }
-        let serial = arena.animation_serial(root);
-        let elapsed_ms = f64::from(active.elapsed_s()) * 1000.0;
-        let time_scale = arena.time_scale();
-        let now_ms = nativeview_backend_web::performance_now_ms();
-        self.schedule_unbound(root, serial, total_ms, elapsed_ms, time_scale, now_ms);
-    }
-
     /// Re-applies every binding fed by animated root `root` (and retries pending bindings).
     fn refresh_root(&mut self, arena: &MotionValueArena, root: MotionValueId) {
+        let mut seen_groups: Vec<(NodeId, u8)> = Vec::new();
         for b in arena.bindings() {
             if ValueChain::resolve(arena, MotionValueId(b.value)).is_some_and(|(r, _)| r == root) {
-                self.apply(arena, b.node, b.channel);
+                if let Some(gk) = self.group_key_for(b.node, b.channel) {
+                    if !seen_groups.contains(&(b.node, gk)) {
+                        seen_groups.push((b.node, gk));
+                        self.apply_transform_group(arena, b.node, gk);
+                    }
+                } else {
+                    self.apply_single(arena, b.node, b.channel);
+                }
             }
         }
         self.retry_pending(arena);
@@ -425,31 +386,23 @@ impl Driver {
     }
 
     fn release(&mut self, arena: &MotionValueArena, node: NodeId, channel: MotionChannel) {
+        self.pending.retain(|&p| p != (node, channel));
+        if let Some(gk) = self.group_key_for(node, channel) {
+            self.apply_transform_group(arena, node, gk);
+            return;
+        }
         let prev_root = self.running.remove(&(node, channel)).map(|running| {
             let root = running.root;
             running.cancel();
             root
         });
-        self.pending.retain(|&p| p != (node, channel));
-        if channel.is_transform() && let Some(&(tf, _)) = self.authored.get(&node) {
-            if let Some(el) = self.element(node) {
-                self.compose_authored(arena, node, &el, tf);
-            } else {
-                self.clear_composition(node);
-            }
-        } else if let Some(group) = transform_group(channel)
-            && !arena.bindings_of(node).iter().any(|b| transform_group(b.channel) == Some(group))
-            && let Some(composer) = self.composers.remove(&(node, group))
-        {
-            composer.cancel();
-        }
         if let Some(root) = prev_root {
             self.sync_unbound(arena, root);
         }
     }
 
     /// Holds the CSS property of `group` (`translate`, `scale`, or `rotate` over the custom
-    /// properties) on `el`; other groups keep their stylesheet values.
+    /// properties) on `el`; used only for the `--nv-mv-*` fallback on incompatible dual-infinite loops.
     pub(super) fn compose(&mut self, node: NodeId, group: usize, el: &Element) {
         if self.composers.contains_key(&(node, group)) {
             return;
@@ -470,7 +423,16 @@ impl Driver {
         frame
     }
 
-    fn apply(&mut self, arena: &MotionValueArena, node: NodeId, channel: MotionChannel) {
+    pub(super) fn apply(&mut self, arena: &MotionValueArena, node: NodeId, channel: MotionChannel) {
+        if let Some(gk) = self.group_key_for(node, channel) {
+            self.apply_transform_group(arena, node, gk);
+        } else {
+            self.apply_single(arena, node, channel);
+        }
+    }
+
+    /// Applies one non-transform channel (or one `--nv-mv-*` fallback transform channel).
+    pub(super) fn apply_single(&mut self, arena: &MotionValueArena, node: NodeId, channel: MotionChannel) {
         let previous = self.running.remove(&(node, channel));
         let prev_root = previous.as_ref().map(|r| r.root);
         let Some(binding) = arena.bindings_of(node).iter().find(|b| b.channel == channel) else {
@@ -501,41 +463,70 @@ impl Driver {
             self.defer(node, channel);
             return;
         };
-        // Applied now: `refresh_root` must not apply it again from the deferred list.
         self.pending.retain(|&p| p != (node, channel));
-        if let Some(group) = transform_group(channel) {
-            if let Some(&(tf, _)) = self.authored.get(&node) {
-                self.compose_authored(arena, node, &el, tf);
-            } else {
-                self.compose(node, group, &el);
-            }
-        }
-        // A frozen color (its source was disposed) is its own root.
         let current = if matches!(arena.kind(root), Some(ValueKind::FrozenColor)) {
             WaapiValue::Color(arena.color(root))
         } else {
             chain.eval(arena.value(root), arena.velocity(root))
         };
-        let active = arena.animation(root).filter(|a| !a.is_finished());
-        let plan = active.map(|a| compile_waapi_track(a, &chain));
-        // The resting value is held underneath the tracks; an infinite repeat rests nowhere, so
-        // the live value is held until it is replaced.
-        let rest = plan.as_ref().and_then(|p| p.end).unwrap_or(current);
+        let compiled = compile_waapi_value(arena, root, &chain);
+        let rest = compiled.as_ref().and_then(|(p, _)| p.end).unwrap_or(current);
+
+        // Backdrop-safe opacity routing: route `MotionChannel::Opacity` past transparent/scrim
+        // wrappers onto backdrop-filter leaves while keeping wrappers at `opacity: 1`.
+        if channel == MotionChannel::Opacity
+            && let Some(backdrop_plan) = self.backdrop_routes.get(&node).cloned()
+        {
+            let rest_op = match rest {
+                WaapiValue::Scalar(v) => v,
+                WaapiValue::Color(_) => 1.0,
+            };
+            let running = self.apply_opacity_routed(arena, node, root, rest_op, compiled.as_ref(), &backdrop_plan);
+            if let Some(mut previous) = previous {
+                // Only transfer ownership when `running` replaced the exact same `(surface_id, node)`.
+                if running.routed_opacity_owner.is_some()
+                    && previous.routed_opacity_owner == running.routed_opacity_owner
+                {
+                    previous.routed_opacity_owner = None;
+                }
+                previous.cancel();
+            }
+            let has_tracks = !running.tracks.is_empty();
+            self.running.insert((node, channel), running);
+            if has_tracks {
+                self.cancel_unbound(root);
+            } else {
+                self.sync_unbound(arena, root);
+            }
+            if let Some(r) = prev_root.filter(|&r| r != root) {
+                self.sync_unbound(arena, r);
+            }
+            return;
+        }
+
         let frame = self.keyframe(channel, rest);
-        let mut running = Running { root, tracks: Vec::new(), hold: element_hold(&el, &frame), on_finish: None };
+        let mut running = Running {
+            root,
+            tracks: Vec::new(),
+            hold: element_hold(&el, &frame),
+            extra: Vec::new(),
+            routed_opacity_owner: None,
+            on_finish: None,
+        };
         // Cancel only after the new hold exists so the property never falls back for a frame.
         if let Some(previous) = previous {
             previous.cancel();
         }
-        if let (Some(active), Some(plan)) = (active, plan) {
-            let elapsed_ms = f64::from(active.elapsed_s()) * 1000.0;
+        if let Some((plan, seek_ms)) = compiled {
             let time_scale = arena.time_scale();
             for track in &plan.tracks {
                 if let Some(anim) = self.launch(&el, channel, track) {
-                    if time_scale != 1.0 {
+                    if (time_scale - 1.0).abs() > 1e-6 {
                         set(anim.unchecked_ref(), "playbackRate", &JsValue::from_f64(f64::from(time_scale)));
                     }
-                    anim.set_current_time(Some(elapsed_ms));
+                    if seek_ms > 0.0 {
+                        anim.set_current_time(Some(seek_ms));
+                    }
                     running.tracks.push(anim);
                 }
             }
@@ -561,10 +552,7 @@ impl Driver {
         }
     }
 
-    /// Retries `(node, channel)` after the current task, once its element is committed. A newly
-    /// missing binding allows [`RETRY_MACROTASKS`] macrotask retries; after that, pending
-    /// bindings are retried on the next trajectory change instead of spinning.
-    fn defer(&mut self, node: NodeId, channel: MotionChannel) {
+    pub(super) fn defer(&mut self, node: NodeId, channel: MotionChannel) {
         if !self.pending.contains(&(node, channel)) {
             self.pending.push((node, channel));
             if !self.retrying {

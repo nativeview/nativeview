@@ -31,6 +31,7 @@ fn inputs(presence: PresenceMotion) -> PresenceInputs {
         starting_pose: None,
         authored: ChannelValues::default(),
         elapsed_ms: None,
+        carry_elapsed_ms: None,
         keyframes_ms: 0.0,
         reduced: false,
     }
@@ -38,7 +39,16 @@ fn inputs(presence: PresenceMotion) -> PresenceInputs {
 
 fn animate(action: Option<PresenceAction>) -> (crate::PresenceSegment, PresenceFill, Option<ExitToken>) {
     match action {
-        Some(PresenceAction::Animate { segment, fill, settle }) => (segment, fill, settle),
+        Some(PresenceAction::Animate { segment, fill, settle, .. }) => (segment, fill, settle),
+        other => panic!("expected an animation, got {other:?}"),
+    }
+}
+
+fn animate_with_carry(
+    action: Option<PresenceAction>,
+) -> (crate::PresenceSegment, PresenceFill, Option<ExitToken>, Option<(crate::PresenceSegment, f64)>) {
+    match action {
+        Some(PresenceAction::Animate { segment, fill, settle, carry }) => (segment, fill, settle, carry),
         other => panic!("expected an animation, got {other:?}"),
     }
 }
@@ -76,6 +86,10 @@ fn spring_exit_samples_waapi_stops_and_settles_its_token() {
     assert!(frames.windows(2).all(|w| w[0].offset <= w[1].offset));
     assert_eq!(frames.last().map(|f| f.offset), Some(1.0));
     assert_eq!(frames.last().map(|f| f.props.clone()), Some(vec![("opacity", "0".to_owned())]));
+    let (op_stops, op_easing) = seg.opacity_stops();
+    assert_eq!(op_easing, "linear");
+    assert_eq!(op_stops.len(), frames.len());
+    assert_eq!(op_stops.last().map(|&(_, o)| o), Some(0.0));
     assert!(seg.duration_ms() > 100.0);
 }
 
@@ -104,7 +118,12 @@ fn return_mid_spring_exit_keeps_velocity() {
 fn timed_return_starts_at_the_exit_progress() {
     let (pose, spec) = split(FadeOut::new().duration_ms(200).easing(EasingCurve::Linear));
     let token = ExitToken::next();
-    let exiting = PresenceMotion { exit: Some((pose, spec)), exiting: Some(token), enter: Some(FadeIn::new().into_spec()) };
+    let exiting = PresenceMotion {
+        exit: Some((pose, spec)),
+        exiting: Some(token),
+        enter: Some(FadeIn::new().into_spec()),
+        ..PresenceMotion::default()
+    };
     let (_, record) = plan_presence(Some(PresenceRecord::default()), &inputs(exiting));
     let mut back = inputs(PresenceMotion { exiting: None, ..exiting });
     back.elapsed_ms = Some(50.0);
@@ -225,7 +244,12 @@ fn return_from_a_settled_position_has_no_velocity() {
 fn exit_interrupting_a_spring_entry_keeps_its_velocity() {
     let (enter_pose, enter_spec) = split(FadeIn::new().spring(SpringSpec::gentle()));
     let (exit_pose, exit_spec) = split(FadeOut::new().spring(SpringSpec::gentle()));
-    let entering = PresenceMotion { enter: Some(enter_spec), exit: Some((exit_pose, exit_spec)), exiting: None };
+    let entering = PresenceMotion {
+        enter: Some(enter_spec),
+        exit: Some((exit_pose, exit_spec)),
+        exiting: None,
+        pop_pinned: false,
+    };
     let mut first = inputs(entering);
     first.starting_pose = Some(enter_pose);
     let (_, record) = plan_presence(None, &first);
@@ -299,19 +323,153 @@ fn presence_blur_enter_and_exit_emit_interpolated_waapi_filter_keyframes() {
 }
 
 #[test]
-fn opacity_exit_folds_an_interrupted_slide_back_to_its_authored_position() {
-    let (pose, enter) = split(SlideInUp::by(36.0));
+fn opacity_exit_layers_over_interrupted_slide_entry_without_clobbering_timing() {
+    use nativeview_motion::engine::Channel;
+    let (pose, enter) = split(SlideInUp::by(36.0).duration_ms(400));
     let mut inp = inputs(PresenceMotion { enter: Some(enter), ..Default::default() });
     inp.starting_pose = Some(pose);
     let (_, prev) = plan_presence(None, &inp);
     inp.elapsed_ms = Some(50.0);
-    inp.presence.exit = Some(split(FadeOut::new()));
+    inp.presence.exit = Some(split(FadeOut::new().spring(SpringSpec::gentle())));
     inp.presence.exiting = Some(ExitToken::next());
-    let (exit, _, _) = animate(plan_presence(Some(prev), &inp).0);
-    assert_eq!(exit.from, prev.segment.unwrap().values_at(50.0));
-    assert!(exit.mask.contains(nativeview_motion::engine::Channel::Transform));
-    assert!(exit.mask.contains(nativeview_motion::engine::Channel::Opacity));
-    assert_eq!(exit.to.transform.translate_y, 0.0);
+    let (exit, fill, settle, carry) = animate_with_carry(plan_presence(Some(prev), &inp).0);
+    assert_eq!(fill, PresenceFill::Forwards);
+    assert!(settle.is_some());
+    // Primary exit animates ONLY opacity with FadeOut's spec and zero polluted slide velocity.
+    assert_eq!(exit.mask, ChannelMask::of(Channel::Opacity));
+    assert_eq!(exit.from.opacity, 1.0);
+    assert_eq!(exit.to.opacity, 0.0);
+    assert_eq!(exit.velocity, 0.0, "disjoint transform entry must not inject velocity into opacity spring");
+    // Carry track preserves the in-flight transform entry at its exact elapsed time & timing.
+    let (carry_seg, seek_ms) = carry.expect("disjoint in-flight entry preserved on carry track");
+    assert_eq!(seek_ms, 50.0);
+    assert_eq!(carry_seg.mask, ChannelMask::of(Channel::Transform));
+    assert_eq!(carry_seg.spec.duration_ms.0, 400);
+    assert_eq!(carry_seg.from.transform.translate_y, 36.0);
+    assert_eq!(carry_seg.to.transform.translate_y, 0.0);
+}
+
+#[test]
+fn partial_overlap_exit_hands_off_shared_channel_and_layers_disjoint_channel() {
+    use nativeview_motion::engine::Channel;
+    let (pose, enter) = split(SlideInUp::by(24.0).opacity(0.0).spring(SpringSpec::gentle()));
+    let mut inp = inputs(PresenceMotion { enter: Some(enter), ..Default::default() });
+    inp.starting_pose = Some(pose);
+    let (_, prev) = plan_presence(None, &inp);
+    let enter_seg = prev.segment.expect("entry segment");
+    let elapsed = 80.0;
+    let (_, rate) = enter_seg.progress_at(elapsed);
+    let cur_op = enter_seg.values_at(elapsed).opacity;
+    inp.elapsed_ms = Some(elapsed);
+    inp.presence.exit = Some(split(FadeOut::new().spring(SpringSpec::gentle())));
+    inp.presence.exiting = Some(ExitToken::next());
+    let (action, rec_exit) = plan_presence(Some(prev), &inp);
+    let (exit, _, _, carry) = animate_with_carry(action);
+    // Shared opacity hands off smoothly with exact carried velocity; transform stays on carry.
+    assert_eq!(exit.mask, ChannelMask::of(Channel::Opacity));
+    assert!((exit.from.opacity - cur_op).abs() < 1e-6);
+    let expected_vel = rate * (enter_seg.to.opacity - enter_seg.from.opacity) / (0.0 - cur_op);
+    assert!((exit.velocity - expected_vel).abs() < 1e-4);
+    let (carry_seg, seek_ms) = carry.expect("transform continues on carry track");
+    assert_eq!(carry_seg.mask, ChannelMask::of(Channel::Transform));
+    assert_eq!(seek_ms, elapsed);
+
+    // Returning mid-exit preserves the still-running carry track alongside the return track.
+    let mut ret_inp = inputs(PresenceMotion { exiting: None, ..inp.presence });
+    ret_inp.elapsed_ms = Some(40.0);
+    ret_inp.carry_elapsed_ms = Some(120.0);
+    let (ret_action, rec_ret) = plan_presence(Some(rec_exit), &ret_inp);
+    let (ret_seg, ret_fill, _, ret_carry) = animate_with_carry(ret_action);
+    assert_eq!(ret_fill, PresenceFill::Backwards);
+    assert_eq!(ret_seg.mask, ChannelMask::of(Channel::Opacity));
+    let (ret_c, ret_c_t) = ret_carry.expect("carry stays alive during return");
+    assert_eq!(ret_c.mask, ChannelMask::of(Channel::Transform));
+    assert_eq!(ret_c_t, 120.0);
+
+    // Dynamic `.exiting_with` changing channels (BorderRadius) while both return (Opacity) and
+    // carry (Transform) are in flight keeps Opacity on carry AND folds Transform into the new
+    // exit segment instead of dropping older carry via `.or_else`.
+    use nativeview_motion::{TransitionProperty, TransitionSpec};
+    let rad_pose = MotionPose::new().border_radius(16.0);
+    let rad_spec = TransitionSpec::new(TransitionProperty::BorderRadius, 150).easing(EasingCurve::Linear);
+    let mut dyn_inp = inputs(PresenceMotion {
+        enter: Some(enter),
+        exit: Some((rad_pose, rad_spec)),
+        exiting: Some(ExitToken::next()),
+        ..PresenceMotion::default()
+    });
+    dyn_inp.elapsed_ms = Some(30.0);
+    dyn_inp.carry_elapsed_ms = Some(140.0);
+    let (dyn_action, rec_dyn) = plan_presence(Some(rec_ret), &dyn_inp);
+    let (dyn_seg, _, _, dyn_carry) = animate_with_carry(dyn_action);
+    assert!(dyn_seg.mask.contains(Channel::BorderRadius));
+    assert!(dyn_seg.mask.contains(Channel::Transform), "older carry channel must be folded, not dropped");
+    let (dc, _) = dyn_carry.expect("return opacity stays on carry");
+    assert_eq!(dc.mask, ChannelMask::of(Channel::Opacity));
+
+    // AwaitKeyframes clears any stale `record.carry`.
+    let mut kf_inp = inputs(PresenceMotion {
+        exiting: Some(ExitToken::next()),
+        exit: None,
+        ..PresenceMotion::default()
+    });
+    kf_inp.keyframes_ms = 200.0;
+    let (_, rec_kf) = plan_presence(Some(rec_dyn), &kf_inp);
+    assert_eq!(rec_kf.segment, None);
+    assert_eq!(rec_kf.carry, None, "AwaitKeyframes must clear stale carry");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn native_ssr_hydration_skips_presence_entry_but_animates_client_mount() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (pose, spec) = split(FadeIn::new());
+    let ssr_node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Visual>(n).opacity(1.0);
+        write_starting_pose(&mut tx, n, Some(pose));
+        update_presence_motion(&mut tx, n, |p| p.enter = Some(spec));
+        tx.commit_into(&mut changes);
+        n
+    };
+    let mut server = WebBackend::new();
+    server.register_table_system(MotionWebSystem::new());
+    server.commit(&store, &changes).expect("server commit");
+    let ssr = server.render_ssr(&store);
+
+    let mut client = WebBackend::hydrate_from_ssr(&ssr);
+    let motion = MotionWebSystem::new();
+    let presence = motion.presence_handle();
+    client.register_table_system(motion);
+    client.commit(&store, &changes).expect("hydrate commit");
+    assert_eq!(
+        presence.record(ssr_node).and_then(|r| r.segment),
+        None,
+        "SSR-hydrated node must skip WAAPI .entering(...) animation",
+    );
+
+    // Client-mounted addition on the next commit (hydration already finished) animates normally.
+    let mut client_changes = ChangeSet::default();
+    let client_node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[ssr_node, n]);
+        tx.edit::<Visual>(n).opacity(1.0);
+        write_starting_pose(&mut tx, n, Some(pose));
+        update_presence_motion(&mut tx, n, |p| p.enter = Some(spec));
+        tx.commit_into(&mut client_changes);
+        n
+    };
+    client.commit(&store, &client_changes).expect("post-hydration commit");
+    let seg = presence
+        .record(client_node)
+        .and_then(|r| r.segment)
+        .expect("client-mounted node after hydration must start WAAPI entry");
+    assert_eq!(seg.from.opacity, 0.0);
+    assert_eq!(seg.to.opacity, 1.0);
 }
 
 #[test]

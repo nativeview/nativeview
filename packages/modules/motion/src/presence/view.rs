@@ -31,10 +31,9 @@ pub enum PresenceMode {
     Sync,
     /// New children mount only after every exiting child has finished its exit.
     Wait,
-    /// Exiting children leave the layout flow at once (absolutely positioned at their last
-    /// laid-out rect relative to the `Presence`'s parent) so siblings reflow while they exit.
-    /// On Web the parent must be a positioned container (`position: relative`), as for any
-    /// absolutely positioned child.
+    /// Exiting children leave the layout flow at once (pinned at their exact pre-exit,
+    /// transform-free border box) so siblings reflow while they exit, including inside static
+    /// parents and under arbitrary margin units.
     PopLayout,
 }
 
@@ -321,9 +320,10 @@ impl<K: Eq + Hash + Clone + 'static> Core<K> {
         self.observe_roots(cx, i);
         self.nodes.clear();
         cx.collect_region_nodes(self.entries[i].region, &mut self.nodes);
+        let pop_layout = self.mode == PresenceMode::PopLayout;
         let e = &mut self.entries[i];
         for &node in &self.nodes {
-            e.roots.push(RootSnapshot::exit(&mut cx.tx, node));
+            e.roots.push(RootSnapshot::exit(&mut cx.tx, node, pop_layout));
         }
         e.shared.begin_exit(&mut cx.tx);
     }

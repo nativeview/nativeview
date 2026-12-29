@@ -62,10 +62,10 @@
 //!   arena per surface with that surface's root element. Elements are matched by `data-nv-id`.
 //!   Animations launch with `Element.animate(...)`, resting values are held by zero-duration
 //!   `fill: forwards` animations (the backend's inline styles stay untouched), and transform channels
-//!   animate the registered `--nv-mv-*` custom properties. Only the bound groups are composed
-//!   (`translate` for x/y, `scale` for scale x/y, `rotate`), on top of the node's `transform`; an
-//!   unbound group keeps its stylesheet value. Completion callbacks run from the last track's
-//!   `finish` event.
+//!   merge per group onto native compositor properties (`translate`, `scale`, `rotate`, `transform`,
+//!   `perspective`) — falling back to `--nv-mv-*` custom properties only for incompatible dual-infinite
+//!   loops. Spring followers of animated sources compile their evolving trajectory into WAAPI
+//!   keyframes. Completion callbacks run from the last track's `finish` event.
 //!
 //! ```rust
 //! use nativeview_motion::value::{with_repeat, with_spring, with_timing, Repeat};
@@ -99,6 +99,7 @@ use nativeview_store::{NodeId, NodeStore, NvTable, RowPatchView, TableSlot};
 use nativeview_tables::tables::{Overlay, Responsive, Transform};
 use nativeview_tables::transform::Transform2D;
 
+pub mod backdrop;
 mod keyframes;
 pub mod presence;
 pub mod projection;
@@ -160,6 +161,36 @@ fn authored_transform(store: &NodeStore, node: NodeId) -> Option<Transform2D> {
     store.try_row::<Transform>(node).map(Transform2D::from_ref)
 }
 
+/// Returns `true` when `anc` establishes a CSS containing block for `position: fixed` (and
+/// therefore `position: absolute`) descendants: non-identity `Transform` or active `perspective`,
+/// CSS `filter`, `backdrop-filter` / glass plugin, `container-type != Normal`, or virtualized
+/// `.nv-sv` scroll containment (`contain: layout style`).
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn establishes_containing_block(store: &NodeStore, anc: NodeId) -> bool {
+    if store
+        .try_row::<Transform>(anc)
+        .is_some_and(|t| Transform2D::from_ref(t).establishes_containing_block())
+    {
+        return true;
+    }
+    if store
+        .try_row::<nativeview_tables::tables::Visual>(anc)
+        .is_some_and(|v| !v.filter().is_none())
+        || nativeview_backend_web::table_system::node_has_backdrop_filter(store, anc)
+    {
+        return true;
+    }
+    if store
+        .try_row::<nativeview_tables::tables::Layout>(anc)
+        .is_some_and(|l| l.container_type() != nativeview_tables::tables::ContainerType::Normal)
+    {
+        return true;
+    }
+    store
+        .try_row::<nativeview_tables::tables::Scroll>(anc)
+        .is_some_and(|s| s.virtual_total_height().is_some() || s.virtual_total_width().is_some())
+}
+
 #[inline]
 fn transform_key(tf: &Transform2D) -> [u32; 11] {
     [
@@ -214,19 +245,46 @@ fn memoized<K: std::hash::Hash + Eq, V: Clone>(
 /// words (plus the authored transform where keyframes depend on it, and the active
 /// [`CssClassNaming`]), so restyling a node never re-samples spring curves (bounded: each cache
 /// resets past [`MAX_CACHED_RULES`]).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MotionWebSystem {
     compiled: Mutex<HashMap<Box<[u32]>, Option<CachedTransition>>>,
     compiled_scroll: Mutex<HashMap<ScrollAnimCacheKey, Option<Arc<CompiledScrollAnimationRule>>>>,
     compiled_animations: Mutex<HashMap<AnimationCacheKey, Option<Arc<CompiledAnimationRule>>>>,
-    presence: WebPresence,
+    presence: Arc<WebPresence>,
     projection: projection::WebProjection,
+}
+
+impl Default for MotionWebSystem {
+    fn default() -> Self {
+        let projection = projection::WebProjection::default();
+        let presence = Arc::new(WebPresence::with_surface_id(projection.id()));
+        Self {
+            compiled: Mutex::default(),
+            compiled_scroll: Mutex::default(),
+            compiled_animations: Mutex::default(),
+            presence,
+            projection,
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for MotionWebSystem {
+    fn drop(&mut self) {
+        backdrop::dom::reset(self.projection.id());
+    }
 }
 
 impl MotionWebSystem {
     pub fn new() -> Self {
         nativeview_motion::register_motion_style_hook();
         Self::default()
+    }
+
+    /// Returns the shared [`WebPresence`] handle (for tests and diagnostics).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn presence_handle(&self) -> Arc<WebPresence> {
+        Arc::clone(&self.presence)
     }
 
     fn compile_cached_scroll(
@@ -421,7 +479,12 @@ impl WebTableSystem for MotionWebSystem {
 
     #[cfg(target_arch = "wasm32")]
     fn after_live_commit(&self, store: &NodeStore, live: &HashMap<NodeId, web_sys::Element>) {
+        self.presence.after_live_commit(store, live);
         waapi_value::sync_authored(self.projection.id(), store, live);
+        let inst = self.projection.id();
+        backdrop::dom::sync_declarative(inst, store, live, |node| {
+            self.presence.is_controlling_opacity(node, live) || waapi_value::is_controlling_opacity(inst, node)
+        });
         projection::after_live_commit(&self.projection, store, live);
     }
 
@@ -430,9 +493,16 @@ impl WebTableSystem for MotionWebSystem {
     }
 
     fn remove_node(&self, ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        self.presence.remove_node(node);
+        self.presence.remove_node(
+            node,
+            #[cfg(target_arch = "wasm32")]
+            ctx.live_element,
+        );
         #[cfg(target_arch = "wasm32")]
-        waapi_value::remove_node(self.projection.id(), node, ctx.live_element);
+        {
+            backdrop::dom::remove_node(self.projection.id(), node);
+            waapi_value::remove_node(self.projection.id(), node, ctx.live_element);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let _ = ctx;
     }
@@ -440,7 +510,10 @@ impl WebTableSystem for MotionWebSystem {
     fn reset(&self) {
         self.presence.reset();
         #[cfg(target_arch = "wasm32")]
-        waapi_value::reset_surface(self.projection.id());
+        {
+            backdrop::dom::reset(self.projection.id());
+            waapi_value::reset_surface(self.projection.id());
+        }
         self.projection.reset();
     }
 

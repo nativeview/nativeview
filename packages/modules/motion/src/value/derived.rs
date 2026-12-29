@@ -170,7 +170,7 @@ impl ValueKind {
 
     /// `(value, velocity, color)` this kind derives from a source at `(value, velocity)`.
     #[inline]
-    pub(super) fn derive_from(&self, value: f32, velocity: f32) -> (f32, f32, ColorRgba) {
+    pub fn derive_from(&self, value: f32, velocity: f32) -> (f32, f32, ColorRgba) {
         match self {
             Self::Scalar { map, .. } => (map.eval(value), map.velocity(value, velocity), ColorRgba::TRANSPARENT),
             Self::Color { map, .. } => (value, velocity, map.eval(value)),

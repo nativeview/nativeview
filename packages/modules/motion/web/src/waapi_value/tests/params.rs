@@ -240,7 +240,7 @@ fn completion_during_sample_into_defers_without_deadlock_and_runs_on_flush() {
 
     // Borrowing runtime across check still works cleanly; now flush deferred microtask queue.
     *runtime.borrow_mut() += 1;
-    drop(runtime);
+    let _ = runtime;
     flush_deferred_param_completions();
 
     assert!(completed.load(Ordering::SeqCst), "deferred on_complete must run on flush");

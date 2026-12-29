@@ -18,6 +18,8 @@
 mod authored;
 #[cfg(target_arch = "wasm32")]
 mod dom;
+pub mod follower;
+pub mod merge;
 #[cfg(any(target_arch = "wasm32", test))]
 mod params;
 #[cfg(test)]
@@ -27,7 +29,14 @@ mod timing;
 #[cfg(target_arch = "wasm32")]
 pub use dom::install_motion_value_driver;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use authored::{forget_surface, remove_node, reset_surface, sync_authored};
+pub(crate) use authored::{
+    forget_surface, is_controlling_opacity, remove_node, reset_surface, sync_authored,
+};
+pub use follower::compile_waapi_value;
+pub use merge::{
+    eval_plan_scalar_at, format_group_value, merge_transform_group, ChannelInput, MergeOutcome,
+    MergedTrack, TransformGroupKind,
+};
 
 use nativeview_abi::ColorRgba;
 use nativeview_motion::value::{

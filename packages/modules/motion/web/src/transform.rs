@@ -75,6 +75,92 @@ pub(crate) fn write_bound_transform(
     }
 }
 
+/// Writes a concrete CSS `transform` list in the renderer's exact matrix order, substituting
+/// `value(ch)` for each bound channel (no CSS custom property indirection, so WAAPI keyframes run
+/// directly on the GPU compositor).
+pub(crate) fn write_concrete_transform(
+    out: &mut String,
+    tf: Transform2D,
+    value: impl Fn(MotionChannel) -> Option<f32>,
+) {
+    let any_bound = MotionChannel::ALL
+        .into_iter()
+        .any(|ch| ch.is_transform() && ch != Perspective && value(ch).is_some());
+    if !tf.has_transform_ops() && !any_bound {
+        return;
+    }
+    let clean = |ch, v: f32| {
+        let identity = if matches!(ch, ScaleX | ScaleY) { 1.0 } else { 0.0 };
+        if v.is_finite() { v } else { identity }
+    };
+    let resolve = |ch, authored: f32| clean(ch, value(ch).unwrap_or(authored));
+    let present = |ch, authored: f32, identity: f32| {
+        value(ch).is_some() || (authored.is_finite() && (authored - identity).abs() > 1e-6)
+    };
+    let write_axis = |out: &mut String, ch, authored: f32, unit: &str| {
+        let v = resolve(ch, authored);
+        if matches!(ch, ScaleX | ScaleY) {
+            nativeview_abi::num::write_f32_fixed(out, v, 5);
+        } else {
+            write_f32(out, v);
+        }
+        out.push_str(unit);
+    };
+    let mut sep = "";
+    if tf.has_perspective() || value(Perspective).is_some() {
+        out.push_str("perspective(");
+        write_axis(out, Perspective, tf.perspective, "px");
+        out.push(')');
+        sep = " ";
+    }
+    let z = present(TranslateZ, tf.translate_z, 0.0);
+    if z || present(TranslateX, tf.translate_x, 0.0) || present(TranslateY, tf.translate_y, 0.0) {
+        out.push_str(sep);
+        out.push_str(if z { "translate3d(" } else { "translate(" });
+        write_axis(out, TranslateX, tf.translate_x, "px");
+        out.push(',');
+        write_axis(out, TranslateY, tf.translate_y, "px");
+        if z {
+            out.push(',');
+            write_axis(out, TranslateZ, tf.translate_z, "px");
+        }
+        out.push(')');
+        sep = " ";
+    }
+    if present(ScaleX, tf.scale_x, 1.0) || present(ScaleY, tf.scale_y, 1.0) {
+        out.push_str(sep);
+        out.push_str("scale(");
+        write_axis(out, ScaleX, tf.scale_x, "");
+        out.push(',');
+        write_axis(out, ScaleY, tf.scale_y, "");
+        out.push(')');
+        sep = " ";
+    }
+    for (ch, name, authored) in [
+        (RotateDeg, "rotate(", tf.rotate_deg),
+        (RotateX, "rotateX(", tf.rotate_x),
+        (RotateY, "rotateY(", tf.rotate_y),
+    ] {
+        if present(ch, authored, 0.0) {
+            out.push_str(sep);
+            out.push_str(name);
+            write_axis(out, ch, authored, "deg");
+            out.push(')');
+            sep = " ";
+        }
+    }
+    for (name, authored) in [("skewX(", tf.skew_x), ("skewY(", tf.skew_y)] {
+        let v = safe_skew_deg(authored);
+        if v.abs() > 1e-6 {
+            out.push_str(sep);
+            out.push_str(name);
+            write_f32(out, v);
+            out.push_str("deg)");
+            sep = " ";
+        }
+    }
+}
+
 #[test]
 fn bound_axes_replace_only_their_own_authored_components() {
     let base = Transform2D {

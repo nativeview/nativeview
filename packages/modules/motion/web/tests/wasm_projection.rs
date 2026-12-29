@@ -556,12 +556,14 @@ async fn scrolling_a_nested_container_mid_flight_carries_the_lifted_shared_eleme
     sleep_ms(60).await;
     let before_scroll = rect(&hero_el);
     scroller.set_scroll_top(140);
-    // Allow the browser's async scroll event to fire.
+    // Allow the browser's async scroll event to fire; shared flights smoothly retarget their
+    // viewport landing point toward `before_scroll[1] - 140` without snapping the live center.
     sleep_ms(50).await;
     let after_scroll = rect(&hero_el);
+    let target_y = before_scroll[1] - 140.0;
     assert!(
-        (after_scroll[1] - (before_scroll[1] - 140.0)).abs() < 1.5,
-        "lifted element must track nested container scroll by exact -140px: before={before_scroll:?}, after={after_scroll:?}"
+        after_scroll[1] < before_scroll[1] - 10.0 && after_scroll[1] >= target_y - 1.5,
+        "lifted element must smoothly retarget toward scrolled y={target_y}: before={before_scroll:?}, after={after_scroll:?}"
     );
 
     // An unrelated commit mid-scroll (like docs scroll-spy updating TOC) must continue smoothly.
@@ -651,9 +653,10 @@ async fn scrolling_the_window_mid_flight_carries_the_lifted_shared_element_witho
     win.scroll_to_with_x_and_y(0.0, 180.0);
     sleep_ms(50).await;
     let after_scroll = rect(&hero_el);
+    let target_y = before_scroll[1] - 180.0;
     assert!(
-        (after_scroll[1] - (before_scroll[1] - 180.0)).abs() < 1.5,
-        "lifted element must track window scroll by exact -180px: before={before_scroll:?}, after={after_scroll:?}"
+        after_scroll[1] < before_scroll[1] - 10.0 && after_scroll[1] >= target_y - 1.5,
+        "lifted element must smoothly retarget toward scrolled y={target_y}: before={before_scroll:?}, after={after_scroll:?}"
     );
 
     sleep_ms(1500).await;
@@ -667,4 +670,144 @@ async fn scrolling_the_window_mid_flight_carries_the_lifted_shared_element_witho
     assert_eq!(eval("window.__nvRaf").as_f64(), Some(0.0), "[INV:motion-web-zero-raf]");
     drop(sys);
     iframe.remove();
+}
+
+#[wasm_bindgen_test]
+async fn lifted_percent_sized_padded_element_and_responsive_placeholder_keep_exact_geometry() {
+    use nativeview_tables::rules::{AttrMatch, NodeSelectors, RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::Responsive;
+    use nativeview_tables::{RowPatch, StylePatchExt};
+    register_core_tables();
+    let container = div("position:absolute;left:40px;top:40px;width:200px;height:200px");
+    let thumb_el = div("position:absolute;left:10px;top:10px;width:40px;height:40px;background:red");
+    let body = doc().body().expect("body");
+    body.append_child(&container).expect("dom");
+    body.append_child(&thumb_el).expect("dom");
+
+    let spec = Some(LayoutProjection {
+        layout_id: Key64::of("pct-hero"),
+        shared: SharedElementConfig::new(),
+        ..LayoutProjection::new(LayoutAnimMode::None)
+    });
+    let mut store = NodeStore::new();
+    let (thumb, c1) = commit(&mut store, |tx| {
+        let t = tx.create();
+        tx.set_children(NodeId::ROOT, &[t]);
+        write_layout_projection(tx, t, spec);
+        t
+    });
+    let sys = MotionWebSystem::new();
+    let mut live: HashMap<NodeId, web_sys::Element> = HashMap::default();
+    live.insert(thumb, thumb_el.clone());
+    sys.before_live_commit(&store, &c1, &live);
+    sys.after_live_commit(&store, &live);
+
+    let (hero, c2) = commit(&mut store, |tx| {
+        tx.set_children(NodeId::ROOT, &[]);
+        tx.remove(thumb);
+        let h = tx.create();
+        tx.set_children(NodeId::ROOT, &[h]);
+        tx.edit::<Layout>(h)
+            .width(Length::percent(50.0))
+            .height(Length::points(80.0))
+            .padding_top(Length::percent(10.0))
+            .padding_right(Length::points(8.0))
+            .padding_bottom(Length::points(6.0))
+            .padding_left(Length::percent(10.0));
+        let rules = StyleRules::new(vec![StyleRule::new(
+            RulePredicate::default().with_attr(AttrMatch::equals("state", "expanded")),
+            RowPatch::new().width_px(140.0),
+        )]);
+        let sels = NodeSelectors::default().with_data_attr("state", "expanded");
+        tx.edit::<Responsive>(h).style_rules(Some(&rules)).selector_meta(Some(&sels));
+        write_layout_projection(tx, h, spec);
+        h
+    });
+    sys.before_live_commit(&store, &c2, &live);
+    thumb_el.remove();
+    live.remove(&thumb);
+    let hero_el = div("width:50%;height:80px;padding:10% 8px 6px 10%;box-sizing:border-box;background:blue");
+    container.append_child(&hero_el).expect("dom");
+    live.insert(hero, hero_el.clone());
+    sys.after_live_commit(&store, &live);
+
+    assert!(hero_el.matches(":popover-open").unwrap_or(false), "hero is lifted");
+    let win = web_sys::window().expect("win");
+    let cs = win.get_computed_style(&hero_el).expect("style").expect("decl");
+    // Pinned pixel width (100px = 50% of 200px) & `%` padding (20px = 10% of 200px), while
+    // non-relative `px` sides remain untouched (8px / 6px, never clobbered to 0px!).
+    assert_eq!(cs.get_property_value("width").expect("w").trim(), "100px");
+    assert_eq!(cs.get_property_value("padding-top").expect("pt").trim(), "20px");
+    assert_eq!(cs.get_property_value("padding-left").expect("pl").trim(), "20px");
+    assert_eq!(cs.get_property_value("padding-right").expect("pr").trim(), "8px");
+    assert_eq!(cs.get_property_value("padding-bottom").expect("pb").trim(), "6px");
+
+    let ph = container.query_selector("[data-nv-proj-ph]").expect("q").expect("placeholder");
+    assert_eq!(ph.get_attribute("data-state").as_deref(), Some("expanded"));
+    let ph_cs = win.get_computed_style(&ph).expect("ph style").expect("ph decl");
+    // State rule `[data-state="expanded"] { width: 140px }` applies cleanly on placeholder!
+    assert_eq!(ph_cs.get_property_value("width").expect("ph w").trim(), "140px");
+    drop(sys);
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn reparented_lifted_element_cleans_up_without_stranding_when_placeholder_detaches() {
+    register_core_tables();
+    // Force non-popover fallback so the transformed ancestor triggers reparenting to `document.body`.
+    eval("window.__nvDeny2 = (e) => e.preventDefault(); document.addEventListener('beforetoggle', window.__nvDeny2, true);");
+    let body = doc().body().expect("body");
+    let host = div("position:fixed;left:40px;top:40px;width:240px;height:160px;transform:translateX(10px)");
+    let thumb_el = div("position:absolute;left:10px;top:10px;width:40px;height:40px;background:red");
+    host.append_child(&thumb_el).expect("dom");
+    body.append_child(&host).expect("dom");
+
+    let spec = Some(LayoutProjection {
+        layout_id: Key64::of("orphan-check"),
+        shared: SharedElementConfig::new(),
+        ..LayoutProjection::new(LayoutAnimMode::None)
+    });
+    let mut store = NodeStore::new();
+    let ((anc, thumb), c1) = commit(&mut store, |tx| {
+        let a = tx.create();
+        let t = tx.create();
+        tx.set_children(NodeId::ROOT, &[a]);
+        tx.set_children(a, &[t]);
+        tx.edit::<Transform>(a).translate_x(10.0);
+        write_layout_projection(tx, t, spec);
+        (a, t)
+    });
+    let sys = MotionWebSystem::new();
+    let mut live: HashMap<NodeId, web_sys::Element> = HashMap::default();
+    live.insert(anc, host.clone());
+    live.insert(thumb, thumb_el.clone());
+    sys.before_live_commit(&store, &c1, &live);
+    sys.after_live_commit(&store, &live);
+
+    let (hero, c2) = commit(&mut store, |tx| {
+        let h = tx.create();
+        tx.set_children(anc, &[h]);
+        tx.remove(thumb);
+        write_layout_projection(tx, h, spec);
+        h
+    });
+    sys.before_live_commit(&store, &c2, &live);
+    thumb_el.remove();
+    live.remove(&thumb);
+    let hero_el = div("position:absolute;left:100px;top:60px;width:80px;height:50px;background:blue");
+    host.append_child(&hero_el).expect("dom");
+    live.insert(hero, hero_el.clone());
+    sys.after_live_commit(&store, &live);
+    eval("document.removeEventListener('beforetoggle', window.__nvDeny2, true);");
+
+    assert!(hero_el.has_attribute("data-nv-proj-lift"), "hero is lifted via reparent fallback");
+    assert!(hero_el.parent_element().is_some_and(|p| p.is_same_node(Some(&body))), "reparented into body");
+
+    // Detach the entire host (both origin and placeholder) mid-flight, then reset/unlift.
+    host.remove();
+    sys.reset();
+    assert!(
+        !hero_el.is_connected(),
+        "unlifted element whose origin and placeholder were detached must not remain stranded in document.body"
+    );
 }

@@ -26,6 +26,8 @@
 mod dom;
 #[cfg(target_arch = "wasm32")]
 mod lift;
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) mod placeholder;
 mod skip;
 #[cfg(test)]
 mod tests;
@@ -481,6 +483,7 @@ impl WebProjection {
 impl Drop for WebProjection {
     fn drop(&mut self) {
         dom::forget(self.id);
+        crate::backdrop::dom::reset(self.id);
         crate::waapi_value::forget_surface(self.id);
     }
 }

@@ -16,7 +16,8 @@ use crate::table::{
 const HAS_ENTER: u32 = 1 << 0;
 const HAS_EXIT: u32 = 1 << 1;
 const EXITING: u32 = 1 << 2;
-const FLAG_MASK: u32 = HAS_ENTER | HAS_EXIT | EXITING;
+const POP_PINNED: u32 = 1 << 3;
+const FLAG_MASK: u32 = HAS_ENTER | HAS_EXIT | EXITING | POP_PINNED;
 const ENTER: usize = 3;
 const EXIT_SPEC: usize = ENTER + TRANSITION_STRIDE;
 const EXIT_POSE: usize = EXIT_SPEC + TRANSITION_STRIDE;
@@ -80,13 +81,16 @@ pub struct PresenceMotion {
     pub exit: Option<(MotionPose, TransitionSpec)>,
     /// Set while the node is exiting.
     pub exiting: Option<ExitToken>,
+    /// Set on exiting child roots of a `PresenceMode::PopLayout` group so DOM/native backends can
+    /// take the element out of flow at its exact pre-exit, transform-free layout geometry.
+    pub pop_pinned: bool,
 }
 
 impl PresenceMotion {
     /// Whether no field is set.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.enter.is_none() && self.exit.is_none() && self.exiting.is_none()
+        self.enter.is_none() && self.exit.is_none() && self.exiting.is_none() && !self.pop_pinned
     }
 
     /// Spec governing the return from an interrupted exit: `enter`, else the exit spec.
@@ -124,6 +128,7 @@ impl PresenceMotionView<'_> {
                 None
             },
             exiting: if w[0] & EXITING != 0 { self.token() } else { None },
+            pop_pinned: w[0] & POP_PINNED != 0,
         }
     }
 
@@ -144,7 +149,8 @@ impl FlatResource for PresenceMotion {
         let flag = |set: bool, bit: u32| if set { bit } else { 0 };
         let flags = flag(self.enter.is_some(), HAS_ENTER)
             | flag(self.exit.is_some(), HAS_EXIT)
-            | flag(self.exiting.is_some(), EXITING);
+            | flag(self.exiting.is_some(), EXITING)
+            | flag(self.pop_pinned, POP_PINNED);
         let token = self.exiting.map_or(0, ExitToken::get);
         out.extend_from_slice(&[flags, token as u32, (token >> 32) as u32]);
         let none = [0u32; TRANSITION_STRIDE];
