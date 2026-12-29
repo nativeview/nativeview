@@ -178,6 +178,7 @@ bool NvShouldUseCompanionForLaunch(void) {
   componentView.backgroundColor = UIColor.systemBackgroundColor;
   [self.view addSubview:componentView];
   self.componentView = componentView;
+  [componentView.nvHost syncWindowTraits:[self _windowTraits]];
 
   // Full-bleed edge-to-edge root bounds: safe-area & keyboard insets are pushed dynamically to the
   // runtime via `NV_SERVICE_WINDOW` so backgrounds bleed behind system bars while chrome avoids them.
@@ -209,6 +210,17 @@ bool NvShouldUseCompanionForLaunch(void) {
   }
 }
 
+#if __IPHONE_OS_VERSION_MIN_REQUIRED < 170000
+// Before iOS 17 the component may have a pinned interface style, so its controller also
+// forwards inherited changes while the view cannot see them.
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+  [super traitCollectionDidChange:previousTraitCollection];
+  if (@available(iOS 17.0, *)) return;
+  if (self.componentView.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified)
+    [self.componentView.nvHost syncWindowTraits:[self _windowTraits]];
+}
+#endif
+
 - (void)viewSafeAreaInsetsDidChange {
   [super viewSafeAreaInsetsDidChange];
   [self.componentView setNeedsLayout];
@@ -227,22 +239,25 @@ bool NvShouldUseCompanionForLaunch(void) {
 
 - (void)disconnectPairedIfNeeded { [self.componentView disconnectPaired]; }
 
-- (nv::apple::Frame0Look)_lookWithScale:(CGFloat)scale textSize:(nullable NSString *)textSize dark:(BOOL)dark {
-  UITraitCollection *size = [UITraitCollection traitCollectionWithPreferredContentSizeCategory:textSize ?: UIContentSizeCategoryLarge];
-  return {.size = self.componentView.bounds.size, .scale = scale, .text_scale = [UIFontMetrics.defaultMetrics scaledValueForValue:1000.0 compatibleWithTraitCollection:size] / 1000.0, .dark = dark == YES, .right_to_left = self.componentView.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft};
+// viewDidLoad may attach the app before UIKit puts this controller in its scene.
+- (UITraitCollection *)_windowTraits {
+  return self.componentView.window.traitCollection ?: self.initialTraits ?: self.traitCollection;
+}
+
+- (nv::apple::Frame0Look)_lookWithScale:(CGFloat)scale {
+  UITraitCollection *traits = [self _windowTraits];
+  return {.size = self.componentView.bounds.size, .scale = scale, .text_scale = [UIFontMetrics.defaultMetrics scaledValueForValue:1000.0 compatibleWithTraitCollection:traits] / 1000.0, .dark = traits.userInterfaceStyle == UIUserInterfaceStyleDark, .right_to_left = self.componentView.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft};
 }
 
 - (void)_bootFrame0IfAvailableForDylibPath:(nullable NSString *)dylibPath
                                launchProps:(nullable NSDictionary<NSString *, id> *)launchProps {
   _frame0 = nv::apple::Frame0Cache(nv::apple::default_frame0_path(NSBundle.mainBundle.bundleIdentifier), dylibPath, launchProps);
   const CGFloat scale = self.initialDisplayScale > 0.0 ? self.initialDisplayScale : [self.componentView nvCurrentDisplayScale];
-  NSString *textSize = self.initialContentSizeCategory ?: self.traitCollection.preferredContentSizeCategory;
-  (void)_frame0.boot(self.componentView.nvHost, [self _lookWithScale:scale textSize:textSize dark:self.initialDarkMode]);
+  (void)_frame0.boot(self.componentView.nvHost, [self _lookWithScale:scale]);
 }
 
 - (void)saveFrame0IfNeeded {
-  UITraitCollection *traits = self.traitCollection;
-  (void)_frame0.save(self.componentView.nvHost, [self _lookWithScale:[self.componentView nvCurrentDisplayScale] textSize:traits.preferredContentSizeCategory dark:traits.userInterfaceStyle == UIUserInterfaceStyleDark]);
+  (void)_frame0.save(self.componentView.nvHost, [self _lookWithScale:[self.componentView nvCurrentDisplayScale]]);
 }
 
 - (void)teardownSurface {

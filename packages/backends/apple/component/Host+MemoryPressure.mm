@@ -209,6 +209,93 @@ bool is_text_stack_prewarmed() noexcept {
   }
 }
 
+@end
+
+@implementation NvAppleComponentHost (Appearance)
+
+// Use the runtime's window latch for deduplication, wake coalescing and replay on reload.
+// The app's scene fact sets the root view's appearance, so only read its owning window.
+- (void)_pushWindowTrait:(uint32_t)event value:(uint32_t)value {
+  const uint32_t word = CFSwapInt32HostToLittle(value);
+  (void)_session.push_host_event(NV_SERVICE_WINDOW, event, {reinterpret_cast<const uint8_t *>(&word), sizeof(word)});
+}
+
+#if TARGET_OS_OSX
++ (BOOL)isDarkAppearance:(NSAppearance *)appearance {
+  static NSArray *const names = @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ];
+  return [[(appearance ?: NSApp.effectiveAppearance) bestMatchFromAppearancesWithNames:names]
+      isEqualToString:NSAppearanceNameDarkAqua];
+}
+
+static char appearanceContext;
+
+- (void)_bindWindowAppearance {
+  [_appearanceSource removeObserver:self forKeyPath:@"effectiveAppearance" context:&appearanceContext];
+  _appearanceSource = nil;
+  if (_tornDown) return;
+  [self _syncContrast];
+  _appearanceSource = [_adapter nvHostRootView].window;
+  if (!_appearanceSource) _appearanceSource = NSApp;
+  [_appearanceSource addObserver:self forKeyPath:@"effectiveAppearance" options:NSKeyValueObservingOptionInitial
+                          context:&appearanceContext];
+}
+
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object
+                       change:(NSDictionary<NSKeyValueChangeKey, id> *)change context:(void *)context {
+  if (context != &appearanceContext) {
+    [super observeValueForKeyPath:path ofObject:object change:change context:context];
+    return;
+  }
+  if (!NSThread.isMainThread) {
+    __weak NvAppleComponentHost *host = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [host _syncWindowAppearance]; });
+  } else if (object == _appearanceSource) {
+    [self _syncWindowAppearance];
+  }
+}
+
+- (void)_syncWindowAppearance {
+  if (_tornDown) return;
+  NSAppearance *appearance = _appearanceSource.effectiveAppearance;
+  [self _pushWindowTrait:NV_EVENT_WINDOW_COLOR_SCHEME
+                   value:[NvAppleComponentHost isDarkAppearance:appearance] ? NV_COLOR_SCHEME_DARK : NV_COLOR_SCHEME_LIGHT];
+}
+
+- (void)_syncContrast {
+  [self _pushWindowTrait:NV_EVENT_WINDOW_HIGH_CONTRAST
+                   value:NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast];
+}
+#else
+- (void)syncWindowTraits:(UITraitCollection *)traits {
+  if (_tornDown) return;
+  if (traits.userInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+    [self _pushWindowTrait:NV_EVENT_WINDOW_COLOR_SCHEME
+                     value:traits.userInterfaceStyle == UIUserInterfaceStyleDark ? NV_COLOR_SCHEME_DARK : NV_COLOR_SCHEME_LIGHT];
+  }
+  [self _pushWindowTrait:NV_EVENT_WINDOW_HIGH_CONTRAST
+                   value:traits.accessibilityContrast == UIAccessibilityContrastHigh || UIAccessibilityDarkerSystemColorsEnabled()];
+}
+
+- (void)_bindWindowAppearance {
+  UIView *root = [_adapter nvHostRootView];
+  UIWindow *window = _tornDown ? nil : root.window;
+  if (@available(iOS 17.0, tvOS 17.0, visionOS 1.0, *)) {
+    if (_appearanceRegistration) [_appearanceWindow unregisterForTraitChanges:_appearanceRegistration];
+    _appearanceWindow = window;
+    __weak NvAppleComponentHost *weakSelf = self;
+    _appearanceRegistration = [window registerForTraitChanges:@[UITraitUserInterfaceStyle.class, UITraitAccessibilityContrast.class]
+        withHandler:^(__kindof id<UITraitEnvironment> source, UITraitCollection *) {
+          [weakSelf syncWindowTraits:source.traitCollection];
+        }];
+  }
+  if (window || (!_appAttached && !_tornDown)) [self syncWindowTraits:window.traitCollection ?: root.traitCollection];
+}
+#endif
+
+@end
+
+@implementation NvAppleComponentHost (SystemObservers)
+
 - (void)_syncReducedMotion {
 #if TARGET_OS_OSX
   const BOOL reduced = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
@@ -220,6 +307,7 @@ bool is_text_stack_prewarmed() noexcept {
 }
 
 - (void)_installMemoryPressureObservers {
+  [self _bindWindowAppearance];
   __weak NvAppleComponentHost *weakSelf = self;
 #if TARGET_OS_OSX
   dispatch_source_t source = dispatch_source_create(
@@ -244,62 +332,28 @@ bool is_text_stack_prewarmed() noexcept {
     dispatch_resume(source);
     _memoryPressureSource = source;
   }
-  [self _syncReducedMotion];
-  _reduceMotionObserver = [[[NSWorkspace sharedWorkspace] notificationCenter]
-      addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
-                  object:nil
-                   queue:[NSOperationQueue mainQueue]
-              usingBlock:^(NSNotification * _Nonnull note) {
-                (void)note;
-                NvAppleComponentHost *strongSelf = weakSelf;
-                if (strongSelf != nil && !strongSelf->_tornDown) {
-                  [strongSelf _syncReducedMotion];
-                }
-              }];
-#else
-  NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-  [self _syncReducedMotion];
-  _reduceMotionObserver = [center addObserverForName:UIAccessibilityReduceMotionStatusDidChangeNotification
-                                              object:nil
-                                               queue:[NSOperationQueue mainQueue]
-                                          usingBlock:^(NSNotification * _Nonnull note) {
-                                            (void)note;
-                                            NvAppleComponentHost *strongSelf = weakSelf;
-                                            if (strongSelf != nil && !strongSelf->_tornDown) {
-                                              [strongSelf _syncReducedMotion];
-                                            }
-                                          }];
-  _memoryWarningObserver = [center addObserverForName:UIApplicationDidReceiveMemoryWarningNotification
-                                               object:nil
-                                                queue:[NSOperationQueue mainQueue]
-                                           usingBlock:^(NSNotification * _Nonnull note) {
-                                             (void)note;
-                                             NvAppleComponentHost *strongSelf = weakSelf;
-                                             if (strongSelf != nil) {
-                                               [strongSelf notifyMemoryPressure:NV_MEMORY_PRESSURE_CRITICAL];
-                                             }
-                                           }];
-  _didEnterBackgroundObserver = [center addObserverForName:UIApplicationDidEnterBackgroundNotification
-                                                    object:nil
-                                                     queue:[NSOperationQueue mainQueue]
-                                                usingBlock:^(NSNotification * _Nonnull note) {
-                                                  (void)note;
-                                                  NvAppleComponentHost *strongSelf = weakSelf;
-                                                  if (strongSelf != nil) {
-                                                    [strongSelf notifyMemoryPressure:NV_MEMORY_PRESSURE_BACKGROUND];
-                                                  }
-                                                }];
-  _willEnterForegroundObserver = [center addObserverForName:UIApplicationWillEnterForegroundNotification
-                                                     object:nil
-                                                      queue:[NSOperationQueue mainQueue]
-                                                 usingBlock:^(NSNotification * _Nonnull note) {
-                                                   (void)note;
-                                                   NvAppleComponentHost *strongSelf = weakSelf;
-                                                   if (strongSelf != nil && !strongSelf->_tornDown) {
-                                                     [strongSelf resumePreallocAfterMemoryPressure];
-                                                   }
-                                                 }];
 #endif
+  [self _syncReducedMotion];
+  NSNotificationCenter *center = [self _systemNotificationCenter];
+  auto observe = ^id(NSNotificationName name, void (^callback)(NvAppleComponentHost *)) {
+    return [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *) {
+      NvAppleComponentHost *host = weakSelf;
+      if (host && !host->_tornDown) callback(host);
+    }];
+  };
+  _systemObservers = @[
+#if TARGET_OS_OSX
+    observe(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification, ^(NvAppleComponentHost *host) {
+      [host _syncContrast];
+      [host _syncReducedMotion];
+    }),
+#else
+    observe(UIAccessibilityReduceMotionStatusDidChangeNotification, ^(NvAppleComponentHost *host) { [host _syncReducedMotion]; }),
+    observe(UIApplicationDidReceiveMemoryWarningNotification, ^(NvAppleComponentHost *host) { [host notifyMemoryPressure:NV_MEMORY_PRESSURE_CRITICAL]; }),
+    observe(UIApplicationDidEnterBackgroundNotification, ^(NvAppleComponentHost *host) { [host notifyMemoryPressure:NV_MEMORY_PRESSURE_BACKGROUND]; }),
+    observe(UIApplicationWillEnterForegroundNotification, ^(NvAppleComponentHost *host) { [host resumePreallocAfterMemoryPressure]; }),
+#endif
+  ];
   [self _armIdlePreallocObserver];
 }
 
@@ -310,28 +364,18 @@ bool is_text_stack_prewarmed() noexcept {
     dispatch_source_cancel(_memoryPressureSource);
     _memoryPressureSource = nil;
   }
-  if (_reduceMotionObserver != nil) {
-    [[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:_reduceMotionObserver];
-    _reduceMotionObserver = nil;
-  }
+#endif
+  [self _bindWindowAppearance];
+  NSNotificationCenter *center = [self _systemNotificationCenter];
+  for (id token in _systemObservers) [center removeObserver:token];
+  _systemObservers = nil;
+}
+
+- (NSNotificationCenter *)_systemNotificationCenter {
+#if TARGET_OS_OSX
+  return NSWorkspace.sharedWorkspace.notificationCenter;
 #else
-  NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-  if (_reduceMotionObserver != nil) {
-    [center removeObserver:_reduceMotionObserver];
-    _reduceMotionObserver = nil;
-  }
-  if (_memoryWarningObserver != nil) {
-    [center removeObserver:_memoryWarningObserver];
-    _memoryWarningObserver = nil;
-  }
-  if (_didEnterBackgroundObserver != nil) {
-    [center removeObserver:_didEnterBackgroundObserver];
-    _didEnterBackgroundObserver = nil;
-  }
-  if (_willEnterForegroundObserver != nil) {
-    [center removeObserver:_willEnterForegroundObserver];
-    _willEnterForegroundObserver = nil;
-  }
+  return NSNotificationCenter.defaultCenter;
 #endif
 }
 

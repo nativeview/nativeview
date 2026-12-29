@@ -124,14 +124,6 @@ void apply_main_bundle_defaults(nv::host::LaunchOptions &opts, NSString * __stro
   apply_bundle_defaults(opts, bundle.infoDictionary, bundle.privateFrameworksPath, isAppBundle, out_title);
 }
 
-BOOL appearance_is_dark(NSAppearance *appearance) noexcept {
-  NSAppearance *eff = appearance ?: NSApp.effectiveAppearance;
-  if (eff == nil) return NO;
-  NSAppearanceName best =
-      [eff bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
-  return [best isEqualToString:NSAppearanceNameDarkAqua];
-}
-
 nv::apple::Frame0Look first_window_look(CGSize size, CGFloat scale, bool dark) noexcept {
   bool rtl = false;
   if (NSApp != nil) {

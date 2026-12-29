@@ -154,6 +154,7 @@ foreach(_entry
   shortcuts:input/shortcuts
   press_focus:input/press_focus
   native_popover:input/native_popover
+  appearance:platform/appearance
   frame0_cache:platform/frame0_cache
   markdown_editor:platform/markdown_editor
   motion_card:platform/motion_card
@@ -175,6 +176,9 @@ foreach(_entry
   nv_host_sanitize(nv_macos_${_suite}_test)  # every suite of this loop, so a new one cannot miss it
 endforeach()
 target_link_libraries(nv_macos_conformance_test PRIVATE nv::host_test_support)
+target_compile_definitions(nv_macos_appearance_test PRIVATE
+  NV_TEST_STATEFUL_DYLIB="$<TARGET_FILE:nv_test_dylib_stateful>")
+add_dependencies(nv_macos_appearance_test nv_test_dylib_stateful)
 target_link_libraries(nv_macos_frame0_cache_test PRIVATE nv::host_test_support)
 target_compile_definitions(nv_macos_frame0_cache_test PRIVATE
   NV_TEST_DIRECT_FFI_DYLIB="$<TARGET_FILE:nv_test_dylib_direct_ffi>")
@@ -195,6 +199,7 @@ target_link_libraries(nv_macos_context_menu_scrub_test PRIVATE
 target_link_libraries(nv_macos_glass_test PRIVATE nv::glass_apple)
 target_link_libraries(nv_macos_lottie_test PRIVATE nv::lottie_apple)
 target_link_libraries(nv_macos_particles_test PRIVATE nv::particles_apple)
+target_sources(nv_macos_text_fit_test PRIVATE tests/rendering/text_lifecycle.mm)
 target_link_libraries(nv_macos_text_fit_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_text_selection_test PRIVATE nv::host_test_support)
 target_link_libraries(nv_macos_text_selection_edge_test PRIVATE nv::host_test_support)

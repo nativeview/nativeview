@@ -185,7 +185,8 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
   if (!CGSizeEqualToSize(_popover.contentSize, contentSize)) {
     _popover.contentSize = contentSize;
   }
-  NSAppearance *appearance = root.window.appearance ?: root.effectiveAppearance;
+  // The host root inherits the window unless the app declares an explicit color scheme.
+  NSAppearance *appearance = root.effectiveAppearance;
   if (appearance != nil && _popover.appearance != appearance) {
     _popover.appearance = appearance;
   }

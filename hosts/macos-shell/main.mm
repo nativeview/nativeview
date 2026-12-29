@@ -226,7 +226,7 @@ void headless_runtime_wake_cb(void *ctx) {
 
 - (nv::apple::Frame0Look)_lookOfView:(NvAppKitSurfaceView *)view window:(NSWindow *)window {
   return nv::macos::first_window_look(view.bounds.size, window.backingScaleFactor,
-                                      nv::macos::appearance_is_dark(window.effectiveAppearance) == YES);
+                                      [NvAppleComponentHost isDarkAppearance:window.effectiveAppearance]);
 }
 
 - (void)_saveFrame0ForPrimaryIfNeeded {

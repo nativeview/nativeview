@@ -16,7 +16,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// any NV Rust component (`nv_get_interface` / `NvModule`) inside a standard React Native iOS app.
 ///
 /// Subclasses reusable `NvUiKitSurfaceView` (in `packages/backends/apple`) and adds delegate
-/// forwarding plus optional iOS shell OS-module trait notifications.
+/// forwarding.
 @interface RCTNvComponentView : NvUiKitSurfaceView
 
 @property (nonatomic, weak, nullable) id<RCTNvComponentViewDelegate> delegate;

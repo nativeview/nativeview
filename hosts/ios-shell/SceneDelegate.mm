@@ -48,8 +48,7 @@
   rootVC.initialViewportSize = windowScene.coordinateSpace.bounds.size;
   rootVC.initialSafeAreaInsets = window.safeAreaInsets;
   rootVC.initialDisplayScale = windowScene.screen.scale > 0.0 ? windowScene.screen.scale : 2.0;
-  rootVC.initialDarkMode = windowScene.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-  rootVC.initialContentSizeCategory = windowScene.traitCollection.preferredContentSizeCategory;
+  rootVC.initialTraits = windowScene.traitCollection;
   for (UIOpenURLContext *ctx in connectionOptions.URLContexts) [self _handleIncomingURL:ctx.URL rootVC:rootVC];
   for (NSUserActivity *activity in connectionOptions.userActivities) [self _handleUserActivity:activity rootVC:rootVC];
   if (connectionOptions.URLContexts.count == 0 && connectionOptions.userActivities.count == 0) {

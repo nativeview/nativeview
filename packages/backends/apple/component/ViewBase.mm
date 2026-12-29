@@ -314,6 +314,7 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
 
 - (void)viewDidMoveToWindow {
   [super viewDidMoveToWindow];
+  [_nvHost _bindWindowAppearance];
   if (self.window != nil) {
     const CGFloat scale = [self nvCurrentDisplayScale];
     if (self.layer != nil) self.layer.contentsScale = scale;
@@ -337,6 +338,11 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
 - (void)traitCollectionDidChange:(nullable UITraitCollection *)previousTraitCollection {
   [super traitCollectionDidChange:previousTraitCollection];
   if (@available(iOS 17.0, *)) return;
+  UITraitCollection *traits = self.window.traitCollection;
+  if (traits && (previousTraitCollection.userInterfaceStyle != traits.userInterfaceStyle ||
+                 previousTraitCollection.accessibilityContrast != traits.accessibilityContrast)) {
+    [_nvHost syncWindowTraits:traits];
+  }
   if (previousTraitCollection == nil) return;
   if (previousTraitCollection.displayScale != self.traitCollection.displayScale) [self _nvDisplayScaleDidChange];
   if (![previousTraitCollection.preferredContentSizeCategory
@@ -348,6 +354,7 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
 
 - (void)didMoveToWindow {
   [super didMoveToWindow];
+  [_nvHost _bindWindowAppearance];
   if (self.window != nil) {
     [self _nvDisplayScaleDidChange];
     [_nvHost settleFocusInWindow];

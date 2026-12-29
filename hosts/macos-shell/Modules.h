@@ -89,8 +89,6 @@ void apply_bundle_defaults(nv::host::LaunchOptions& opts,
 void apply_main_bundle_defaults(nv::host::LaunchOptions& opts,
                                 NSString* __strong* out_title);
 
-/// Returns `YES` when `appearance` resolves to dark Aqua.
-BOOL appearance_is_dark(NSAppearance* appearance) noexcept;
 /// Look of a first window, with the user's text size and the direction AppKit lays out in. Before
 /// `NSApp` exists the direction is what AppKit will choose, from the app's localization and the
 /// right-to-left defaults.

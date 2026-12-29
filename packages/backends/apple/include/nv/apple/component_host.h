@@ -318,6 +318,17 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 
 @end
 
+@interface NvAppleComponentHost (Appearance)
+
+#if TARGET_OS_OSX
+/// Shared by the first-frame cache key and the live window environment.
++ (BOOL)isDarkAppearance:(nullable NSAppearance *)appearance;
+#else
+/// Seeds the window traits before the surface joins its scene.
+- (void)syncWindowTraits:(UITraitCollection *)traits;
+#endif
+@end
+
 @interface NvAppleComponentHost (MemoryPressure)
 
 - (void)notifyMemoryPressure:(NvMemoryPressureLevel)level;

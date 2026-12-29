@@ -110,7 +110,13 @@ NS_ASSUME_NONNULL_BEGIN
   nv::host::NvValueTree _propsTree;
   uint32_t _trackedFocusedNodeId;
   uint32_t _virtualFocusedNodeId;
-  id<NSObject> _Nullable _reduceMotionObserver;
+  NSArray<id<NSObject>> *_systemObservers;
+#if TARGET_OS_OSX
+  __weak NSObject<NSAppearanceCustomization> *_Nullable _appearanceSource;
+#else
+  __weak UIWindow *_Nullable _appearanceWindow;
+  id<UITraitChangeRegistration> _Nullable _appearanceRegistration API_AVAILABLE(ios(17.0), tvos(17.0), visionos(1.0));
+#endif
   CFRunLoopObserverRef _Nullable _idlePreallocObserver;
   uint64_t _lastFrameStartNs;
   uint64_t _lastFrameEndNs;
@@ -127,9 +133,6 @@ NS_ASSUME_NONNULL_BEGIN
   unsigned short _lastInterceptedKeyCode;
   BOOL _lastInterceptedKeyConsumed;
 #else
-  id<NSObject> _memoryWarningObserver;
-  id<NSObject> _didEnterBackgroundObserver;
-  id<NSObject> _willEnterForegroundObserver;
   UIGestureRecognizer *_topLayerPressRecognizer;
 #endif
   /// Openers focus returns to when their modal closes.
@@ -186,6 +189,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// OS memory pressure notifies registered component plugins (`+MemoryPressure`).
 @interface NvAppleComponentHost (MemoryPressureInternal)
+- (void)_bindWindowAppearance;
 - (void)_installMemoryPressureObservers;
 - (void)_removeMemoryPressureObservers;
 - (void)_armIdlePreallocObserver;
