@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 10E — Skia Overlay Scrollbar Z-Order & Variable-Font Auto Optical Sizing (`opsz`)
+
+- **Overlay scrollbar Z-order (`packages/core/compositor`, `packages/backends/skia`)**: deferred overlay scrollbar thumb painting past the last visible, clip-descendant promoted descendant of each affected scroller (`replay/scrollbars.rs`, `StackingPlan::scope_child_cs`/`lca_clip`), keeping escaping `fixed`/`absolute` descendants from dragging thumbs above unrelated layers, refreshing schedule on composite-only opacity transitions, skipping `Scrollbars::Never` and culled stacking contexts (`next_scrollbar = usize::MAX`), and preserving zero replay allocations (`CountingAlloc` + CPU Skia pixel readbacks).
+- **Pre-layout variable-font `opsz` & shaping parity (`packages/core/text`, `packages/backends/skia/src/gpu/text_blob.rs`)**: shaped variable fonts with HarfRust pre-layout auto `opsz` + bounded face/location cache (`variations/{mod,axes,buffer}.rs`), aligned `wght`/`opsz` sanitization and narrow-axis clamping with Skia (`face_weight.rs`, `-87` prod LOC in `text_blob.rs`), preserved cross-span Arabic joining/ligatures and per-glyph attributes (`metadata`, `color_opt`, `metrics_opt`, `letter_spacing_opt`, `FAKE_ITALIC`), separated `laid_out` vs `shaped` paragraph counts, canonicalized `-0.0`/clamped/deduped variation keys, and co-located face-axis metadata in `OutlineCache` for lock-free warm hits across 40 faces (`387/387` combined Skia/compositor/text nextest, all-target Clippy `-D warnings`, 2-pass cross-model `# READY`).
+
+---
+
 ## Wave 10F — `rustc-codegen-js` Compact Switches, Net-Savings String Pooling, ESM Alias Reuse & Ignition Bytecode Parity
 
 - **Compact switch lowering & minifier cuts (`packages/tools/rustc-codegen-js/backend/src/{jsast/simplify/stmt.rs,item/object.rs,link/print.rs,minify/{locals,mod,rt_aliases,strings}.rs}`)**: added sound compact switch lowering (reusing local identifier discriminants across pure literal arms while preserving single-read semantics on free identifiers/global getters), non-consuming `Names::peek()` with net-byte-savings string pooling (leading-`const` header merging & alias-of-alias guard), ESM alias reuse, explicit `write_program` flags, and split-module primary linking + paired CPU/wall timing in `scripts/startup.mjs` (`startup.test.mjs`).
