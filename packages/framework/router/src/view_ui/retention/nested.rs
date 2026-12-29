@@ -10,16 +10,19 @@ use nativeview_reactive::{
 use nativeview_view::{AnyView, ChildTarget, MountCx, View};
 
 use crate::gesture::EdgeSwipeConfig;
-use crate::route::Routable;
+use crate::route::{Routable, RouteTransition};
 use crate::stack::{HistoryMode, NavigationError, RouteEntry, ViewId};
 use crate::view_ui::back::{
     use_back_gesture_state, wrap_edge_swipe_container_with, BackGestureState,
 };
 use crate::view_ui::elements::wrap_outlet_devtools;
-use crate::view_ui::nav::{try_use_route_scope, Destination, RouteOps, RoutePart, RouteScope};
+use crate::view_ui::nav::{
+    try_use_is_focused, try_use_route_scope, Destination, RouteOps, RoutePart, RouteScope,
+};
 use crate::view_ui::RouteRenderer;
 
-use super::outlet::{OutletSource, RetainedOutlet, ScreenBuilder};
+use super::outlet::{OutletSource, RetainedOutlet, TransitionResolver};
+use super::slot::ScreenBuilder;
 use super::{screen_builders, RetentionPolicy, ScreenBoundaries};
 
 /// Shows the nested route of a screen inside its frame. Created by
@@ -34,6 +37,8 @@ pub struct NestedOutlet<P: Routable, R: Routable> {
     retention: RetentionPolicy,
     boundaries: ScreenBoundaries,
     edge_swipe: Option<EdgeSwipeConfig>,
+    default_transition: RouteTransition,
+    transition_for: Option<TransitionResolver<R>>,
 }
 
 impl<P: Routable, R: Routable> NestedOutlet<P, R> {
@@ -47,7 +52,23 @@ impl<P: Routable, R: Routable> NestedOutlet<P, R> {
             retention: RetentionPolicy::default_for_router(),
             boundaries: ScreenBoundaries::default(),
             edge_swipe: None,
+            default_transition: RouteTransition::Default,
+            transition_for: None,
         }
+    }
+
+    /// Overrides the default [`RouteTransition`] for nested routes returning
+    /// [`RouteTransition::Default`].
+    #[inline]
+    pub fn default_transition(mut self, transition: RouteTransition) -> Self {
+        self.default_transition = transition;
+        self
+    }
+
+    /// Configures a per-route [`RouteTransition`] selector for nested screens.
+    pub fn transition_for(mut self, f: impl Fn(&R) -> RouteTransition + 'static) -> Self {
+        self.transition_for = Some(Rc::new(f));
+        self
     }
 
     /// Configures how inactive pages are retained, like
@@ -81,10 +102,12 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
         let Some(nested_scope) = create_child_scope(current_scope_id()) else {
             return;
         };
+        let parent_focused = try_use_is_focused();
         let nested_gesture = BackGestureState::new_in_scope(
             nested_scope,
             initial_cfg,
             outer_gesture.action,
+            outer_gesture.direction,
             enabled,
         )
         .with_parent_external(nested_scope, outer_gesture);
@@ -145,6 +168,8 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
             }) as Rc<_>
         });
 
+        let default_transition = self.default_transition;
+        let transition_for = self.transition_for;
         in_scope(nested_scope, || {
             RetainedOutlet {
                 source: OutletSource {
@@ -153,6 +178,12 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
                     tab_views: Rc::new(Vec::new),
                     ops_for: Rc::new(move |view| Rc::new(NestedOps { parent, part, view })),
                     scroll: None,
+                    modal_open: Rc::new(move || parent.ops().is_some_and(|ops| ops.has_modal())),
+                    parent_focused,
+                    preload: None,
+                    shell_lifecycle: None,
+                    default_transition,
+                    transition_for,
                 },
                 screens: ScreenBuilder {
                     renderer: self.renderer,
@@ -170,7 +201,8 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
 
 fn project<P: Routable, R: Routable>(mut entry: RouteEntry<P>, part: RoutePart<P, R>) -> Option<RouteEntry<R>> {
     let route = part(&mut entry.route)?.clone();
-    Some(RouteEntry { entry_id: entry.entry_id, route, views: entry.views.nested()? })
+    let instance_id = route.route_instance_id().map(std::borrow::Cow::into_owned);
+    Some(RouteEntry { entry_id: entry.entry_id, route, instance_id, views: entry.views.nested()? })
 }
 
 fn previous<P: Routable, R: Routable>(parent: RouteScope<P>, part: RoutePart<P, R>) -> Option<RouteEntry<R>> {

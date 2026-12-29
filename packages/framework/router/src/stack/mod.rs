@@ -1,32 +1,63 @@
 //! History stack and modal overlay state machine (`RouterState<R>`).
 
 mod entry;
+pub mod path;
 mod plan;
+pub mod storage;
 mod views;
+
+use std::fmt;
+use std::sync::Arc;
 
 use crate::guard::{guard_fn, GuardChain, GuardDecision, GuardId, NavigationContext, NavigationGuard};
 use crate::route::Routable;
 #[cfg(feature = "devtools")]
 use crate::devtools::{RouterEventKind, RouterEventLog};
 
-pub use plan::{Plan, Step, Visit};
-pub(crate) use plan::{Edit, Planner};
-pub use views::{ViewId, Views};
 pub use entry::{
-    HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouteEntry,
+    HistoryMode, NavDirection, NavigationAction, NavigationError, NavigationTransition, RouteEntry,
 };
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+pub use storage::WebPathStorage;
+pub use path::{
+    decode_navigation_path, decode_navigation_path_with_limits, encode_navigation_path,
+    encode_navigation_path_with_limits, NavigationPath, NavigationPathEntry, PathDecodeError,
+    PathEncodeError, PathLimits, DEFAULT_MAX_PATH_BYTES, DEFAULT_MAX_PATH_DEPTH,
+    DEFAULT_MAX_PATH_ID_BYTES, DEFAULT_MAX_PATH_MODALS, DEFAULT_MAX_PATH_URI_BYTES,
+    NAVIGATION_PATH_MAGIC, NAVIGATION_PATH_VERSION,
+};
+pub use storage::{
+    decode_path_hex, encode_path_hex, MemoryPathStorage, PathPersistence, PathStorage,
+};
+pub use plan::{Plan, Step, Visit};
+pub(crate) use plan::{Edit, GetIdFn, Planner};
+pub use views::{ViewId, Views};
 
 /// Type-safe navigation history stack with cursor, forward history, isolated modal overlay stack,
 /// and synchronous navigation guards.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RouterState<R: Routable> {
     next_entry_id: u64,
     entries: Vec<RouteEntry<R>>,
     cursor: usize,
     modals: Vec<RouteEntry<R>>,
     guards: GuardChain<R>,
+    get_id: Option<Arc<GetIdFn<R>>>,
     #[cfg(feature = "devtools")]
     event_log: RouterEventLog,
+}
+
+impl<R: Routable> fmt::Debug for RouterState<R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RouterState")
+            .field("next_entry_id", &self.next_entry_id)
+            .field("entries", &self.entries)
+            .field("cursor", &self.cursor)
+            .field("modals", &self.modals)
+            .field("guards", &self.guards)
+            .field("has_get_id", &self.get_id.is_some())
+            .finish()
+    }
 }
 
 impl<R: Routable> RouterState<R> {
@@ -43,9 +74,44 @@ impl<R: Routable> RouterState<R> {
             cursor: 0,
             modals: Vec::new(),
             guards: GuardChain::new(),
+            get_id: None,
             #[cfg(feature = "devtools")]
             event_log: RouterEventLog::new(),
         }
+    }
+
+    /// Configures a per-instance identity resolver (`get_id`) distinguishing stack entries and
+    /// retention slots (e.g. `/user/1` vs `/user/2` or `/editor?doc=a` vs `/editor?doc=b`).
+    pub fn with_get_id(
+        mut self,
+        get_id: impl Fn(&R) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.set_get_id(Arc::new(get_id));
+        self
+    }
+
+    /// Sets or replaces the per-instance identity resolver (`get_id`) and refreshes the root entry
+    /// if the stack has not navigated yet (taking precedence over `Routable::route_instance_id`).
+    pub fn set_get_id(&mut self, get_id: Arc<GetIdFn<R>>) {
+        if self.entries.len() == 1 && self.cursor == 0 {
+            let root = &mut self.entries[0];
+            if let Some(id) = (get_id)(&root.route) {
+                root.views = Views::of_with_id(&root.route, Some(&id), &[], root.entry_id);
+                root.instance_id = Some(id);
+            }
+        }
+        self.get_id = Some(get_id);
+    }
+
+    pub(crate) fn resolve_instance_id(&self, route: &R) -> Option<String> {
+        self.get_id
+            .as_deref()
+            .and_then(|f| f(route))
+            .or_else(|| route.route_instance_id().map(std::borrow::Cow::into_owned))
+    }
+
+    pub(crate) fn get_id_ref(&self) -> Option<&GetIdFn<R>> {
+        self.get_id.as_deref()
     }
 
     /// Returns the bounded navigation & guard telemetry event log (`devtools` feature).
@@ -221,6 +287,7 @@ impl<R: Routable> RouterState<R> {
         let top = self.top();
         NavigationTransition {
             action: NavigationAction::Snapshot,
+            direction: NavDirection::Replace,
             entry_id: top.entry_id,
             route: top.route.clone(),
             views: top.views.clone(),
@@ -235,15 +302,22 @@ impl<R: Routable> RouterState<R> {
     }
 
     fn transition(&self, plan: &Plan<R>) -> NavigationTransition<R> {
+        let is_reset_modal = matches!(plan.edit, Edit::Reset { .. }) && !self.modals.is_empty();
+        let shown = if is_reset_modal {
+            self.top()
+        } else {
+            &plan.entry
+        };
         NavigationTransition {
             action: plan.action,
-            entry_id: plan.entry.entry_id,
-            route: plan.entry.route.clone(),
-            views: plan.entry.views.clone(),
+            direction: plan.direction,
+            entry_id: shown.entry_id,
+            route: shown.route.clone(),
+            views: shown.views.clone(),
             stack_depth: self.depth() as u32,
             can_go_back: self.can_go_back(),
             can_go_forward: self.can_go_forward(),
-            is_modal: plan.is_modal() && !self.modals.is_empty(),
+            is_modal: (plan.is_modal() || is_reset_modal) && !self.modals.is_empty(),
             active_tab_index: 0,
             active_tab_id: String::new(),
             redirect_hops: plan.hops,
@@ -254,6 +328,7 @@ impl<R: Routable> RouterState<R> {
     pub fn plan(&mut self, step: Step<R>) -> Result<Plan<R>, NavigationError> {
         let mut planner = Planner {
             guards: &self.guards,
+            get_id: self.get_id.as_deref(),
             #[cfg(feature = "devtools")]
             event_log: &mut self.event_log,
             next_id: self.next_entry_id,
@@ -297,8 +372,20 @@ impl<R: Routable> RouterState<R> {
                 self.entries.insert(index, plan.entry.clone());
                 self.cursor = index;
             }
+            Edit::Reset { entries, modals } => {
+                let max_id = entries
+                    .iter()
+                    .chain(modals.iter())
+                    .map(|e| e.entry_id)
+                    .max()
+                    .unwrap_or(0);
+                self.next_entry_id = self.next_entry_id.max(max_id.saturating_add(1));
+                self.entries = entries.clone();
+                self.cursor = self.entries.len().saturating_sub(1);
+                self.modals = modals.clone();
+            }
             Edit::OpenModal => self.modals.push(plan.entry.clone()),
-            Edit::CloseModals(count) => self.modals.truncate(self.modals.len() - count),
+            Edit::CloseModals(count) => self.modals.truncate(self.modals.len().saturating_sub(*count)),
         }
         self.transition(&plan)
     }
@@ -323,6 +410,7 @@ impl<R: Routable> RouterState<R> {
             (Edit::Append { .. }, NavigationAction::DeepLink) => (RouterEventKind::DeepLink, format!("entry #{}", plan.entry.entry_id)),
             (Edit::Append { .. }, _) => (RouterEventKind::Push, format!("entry #{}", plan.entry.entry_id)),
             (Edit::Set, _) => (RouterEventKind::Replace, format!("entry #{}", plan.entry.entry_id)),
+            (Edit::Reset { entries, .. }, _) => (RouterEventKind::Replace, format!("reset ({} entries)", entries.len())),
             (Edit::Move { .. }, NavigationAction::PopToRoot) => (RouterEventKind::Pop, "pop_to_root".to_owned()),
             (&Edit::Move { index, truncate: true }, _) => (RouterEventKind::Pop, format!("depth {}", index + 1)),
             (&(Edit::Move { index, .. } | Edit::Insert { index }), _) => {
@@ -331,7 +419,7 @@ impl<R: Routable> RouterState<R> {
                 (kind, format!("delta {delta:+} (cursor {index})"))
             }
             (Edit::OpenModal, _) => (RouterEventKind::ModalPush, format!("modal depth {}", self.modals.len() + 1)),
-            (Edit::CloseModals(1), _) => (RouterEventKind::ModalPop, format!("remaining modals: {}", self.modals.len() - 1)),
+            (Edit::CloseModals(1), _) => (RouterEventKind::ModalPop, format!("remaining modals: {}", self.modals.len().saturating_sub(1))),
             (Edit::CloseModals(count), _) => (RouterEventKind::ModalPop, format!("dismissed {count} modal(s)")),
         };
         let from = if plan.is_modal() { self.top() } else { self.current() };
@@ -342,6 +430,19 @@ impl<R: Routable> RouterState<R> {
     /// Goes to `route` in a new entry; the entries after the current one end.
     pub fn push(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
         self.step(Step::Push(route))
+    }
+
+    /// Goes to `route` in a new entry tagged with an explicit per-instance key `instance_id`
+    /// (`get_id` semantics) so pushing duplicate routes creates separate stack & retention entries.
+    pub fn push_with_id(
+        &mut self,
+        route: R,
+        instance_id: impl Into<String>,
+    ) -> Result<NavigationTransition<R>, NavigationError> {
+        self.step(Step::PushWithId {
+            route,
+            instance_id: instance_id.into(),
+        })
     }
 
     /// Applies an inbound deep-link route onto the stack (`NavigationAction::DeepLink`).
@@ -365,6 +466,121 @@ impl<R: Routable> RouterState<R> {
         self.step(Step::PopToRoot)
     }
 
+    /// Pops backward to the nearest entry in `0..=cursor` matching `predicate`.
+    /// Returns `Err(NavigationError::RouteNotFound)` if no matching entry exists.
+    pub fn pop_to(
+        &mut self,
+        predicate: impl Fn(&R) -> bool,
+    ) -> Result<NavigationTransition<R>, NavigationError> {
+        let index = self
+            .find_pop_to_index(&predicate)
+            .ok_or(NavigationError::RouteNotFound)?;
+        self.step(Step::PopToIndex(index))
+    }
+
+    /// Pops backward to the nearest entry equal to `target`.
+    pub fn pop_to_route(&mut self, target: &R) -> Result<NavigationTransition<R>, NavigationError> {
+        self.pop_to(|r| r == target)
+    }
+
+    pub(crate) fn find_pop_to_index(&self, predicate: &dyn Fn(&R) -> bool) -> Option<usize> {
+        (0..=self.cursor).rev().find(|&i| predicate(&self.entries[i].route))
+    }
+
+    /// Pops up to `count` entries, clamped to the root entry (never empties the stack below root).
+    pub fn pop_n(&mut self, count: usize) -> Result<NavigationTransition<R>, NavigationError> {
+        self.step(Step::PopN(count))
+    }
+
+    /// Atomically replaces the history stack with `routes` (clears modals, single transition).
+    /// Returns `Err(NavigationError::EmptyStack)` when `routes` is empty.
+    pub fn replace_stack(&mut self, routes: Vec<R>) -> Result<NavigationTransition<R>, NavigationError> {
+        self.step(Step::Reset {
+            routes,
+            modals: Vec::new(),
+        })
+    }
+
+    /// Alias for [`Self::replace_stack`]: atomically resets the stack to `routes`.
+    pub fn reset(&mut self, routes: Vec<R>) -> Result<NavigationTransition<R>, NavigationError> {
+        self.replace_stack(routes)
+    }
+
+    /// Atomically resets the history stack to `routes` and the modal overlay stack to `modals`.
+    pub fn reset_with_modals(
+        &mut self,
+        routes: Vec<R>,
+        modals: Vec<R>,
+    ) -> Result<NavigationTransition<R>, NavigationError> {
+        self.step(Step::Reset { routes, modals })
+    }
+
+    /// Captures a versioned serializable [`NavigationPath`] snapshot for cold-restart persistence.
+    pub fn to_navigation_path(&self, schema_version: u32) -> NavigationPath<R> {
+        NavigationPath::from_router(self, schema_version)
+    }
+
+    /// Constructs a [`RouterState`] restored from `path`, falling back cleanly to `fallback` if
+    /// `path` is empty or has an out-of-bounds cursor.
+    pub fn from_navigation_path(path: NavigationPath<R>, fallback: R) -> Self {
+        Self::from_navigation_path_starting_at(path, fallback, 1)
+    }
+
+    pub(crate) fn from_navigation_path_starting_at(
+        path: NavigationPath<R>,
+        fallback: R,
+        start_id: u64,
+    ) -> Self {
+        let Some((entries, cursor, modals, next_entry_id)) =
+            storage::build_entries_from_path(path, start_id)
+        else {
+            return Self::with_starting_id(fallback, start_id);
+        };
+        Self {
+            next_entry_id,
+            entries,
+            cursor,
+            modals,
+            guards: GuardChain::new(),
+            get_id: None,
+            #[cfg(feature = "devtools")]
+            event_log: RouterEventLog::new(),
+        }
+    }
+
+    /// Decodes `bytes` and restores the stack if valid and matching `expected_schema_version`;
+    /// leaves the router untouched and returns the decode error on corrupt/incompatible data.
+    pub fn restore_navigation_path(
+        &mut self,
+        bytes: &[u8],
+        expected_schema_version: u32,
+    ) -> Result<(), PathDecodeError> {
+        self.restore_navigation_path_with_limits(bytes, expected_schema_version, PathLimits::default())
+    }
+
+    /// Like [`Self::restore_navigation_path`] with explicit [`PathLimits`].
+    pub fn restore_navigation_path_with_limits(
+        &mut self,
+        bytes: &[u8],
+        expected_schema_version: u32,
+        limits: PathLimits,
+    ) -> Result<(), PathDecodeError> {
+        let path = decode_navigation_path_with_limits::<R>(bytes, expected_schema_version, limits)?;
+        let Some((entries, cursor, modals, next_id)) =
+            storage::build_entries_from_path(path, self.next_entry_id)
+        else {
+            return Err(PathDecodeError::InvalidDepth {
+                count: 0,
+                max: limits.max_depth,
+            });
+        };
+        self.entries = entries;
+        self.cursor = cursor;
+        self.modals = modals;
+        self.next_entry_id = next_id;
+        Ok(())
+    }
+
     /// Goes back (`delta < 0`) or forward without ending any entry.
     pub fn go(&mut self, delta: isize) -> Result<NavigationTransition<R>, NavigationError> {
         self.step(Step::Go(delta))
@@ -377,10 +593,15 @@ impl<R: Routable> RouterState<R> {
         let entry = &mut self.entries[self.cursor];
         if let Some((id, serials)) = identity {
             entry.entry_id = id;
-            entry.views = Views::of(&entry.route, &serials, id);
+            entry.views = Views::of_with_id(&entry.route, entry.instance_id.as_deref(), &serials, id);
         } else if next_id > entry.entry_id {
             entry.entry_id = self.next_entry_id;
-            entry.views = Views::of(&entry.route, &[], self.next_entry_id);
+            entry.views = Views::of_with_id(
+                &entry.route,
+                entry.instance_id.as_deref(),
+                &[],
+                self.next_entry_id,
+            );
             self.next_entry_id += 1;
         }
     }

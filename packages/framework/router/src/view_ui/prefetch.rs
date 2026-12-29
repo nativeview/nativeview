@@ -138,14 +138,14 @@ macro_rules! prefetch_builders {
         /// Registers a router-level synchronous prefetch handler invoked when [`Link`] triggers
         /// prefetch intent or [`Navigator::prefetch`] is called (deduplicated per route).
         pub fn on_prefetch(mut self, load: impl Fn(&R) + 'static) -> Self {
-            self.prefetch = Some(super::prefetch::sync_prefetch(load));
+            self.prefetch = Some($crate::view_ui::prefetch::sync_prefetch(load));
             self
         }
 
         /// Registers a router-level async prefetch handler spawned in the router's scope and
         /// deduplicated per route across sibling [`Link`]s.
         pub fn on_prefetch_async(mut self, load: impl AsyncFn(R) + 'static) -> Self {
-            self.prefetch = Some(super::prefetch::async_prefetch(load));
+            self.prefetch = Some($crate::view_ui::prefetch::async_prefetch(load));
             self
         }
     };

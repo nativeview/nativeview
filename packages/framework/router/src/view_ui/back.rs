@@ -17,7 +17,7 @@ use crate::gesture::{
     PresentationDrag,
 };
 use crate::route::{Routable, RoutePresentation};
-use crate::stack::NavigationError;
+use crate::stack::{NavDirection, NavigationError};
 
 use super::closing::quit;
 use super::retention::SPLIT_BREAKPOINT_PX;
@@ -34,12 +34,14 @@ type ViewportBounds = Rc<Cell<(f32, f32, f32, f32)>>;
 #[derive(Clone, Copy)]
 pub struct BackGestureState {
     pub(super) action: LocalSignal<crate::NavigationAction>,
+    pub(super) direction: LocalSignal<NavDirection>,
     pub(super) config: LocalSignal<EdgeSwipeConfig>,
     pub(super) release: LocalSignal<(f32, f32)>,
     pub(super) measured: LocalSignal<f32>,
     pub(super) measured_height: LocalSignal<f32>,
     pub(super) presentation: LocalSignal<RoutePresentation>,
     pub(super) edge_swipe_enabled: bool,
+    inflight_progress: LocalSignal<Rc<Cell<f32>>>,
     active: Signal<bool>,
     progress: Signal<f32>,
     visual: LocalSignal<EdgeSwipeVisual>,
@@ -55,16 +57,19 @@ impl BackGestureState {
         scope: ScopeId,
         config: EdgeSwipeConfig,
         action: LocalSignal<crate::NavigationAction>,
+        direction: LocalSignal<NavDirection>,
         edge_swipe_enabled: bool,
     ) -> Self {
         Self {
             action,
+            direction,
             config: LocalSignal::new_in_scope(scope, config),
             release: LocalSignal::new_in_scope(scope, (0.0, 0.0)),
             measured: LocalSignal::new_in_scope(scope, 0.0),
             measured_height: LocalSignal::new_in_scope(scope, 0.0),
             presentation: LocalSignal::new_in_scope(scope, RoutePresentation::Push),
             edge_swipe_enabled,
+            inflight_progress: LocalSignal::new_in_scope(scope, Rc::new(Cell::new(0.0))),
             active: Signal::new_in_scope(scope, false),
             progress: Signal::new_in_scope(scope, 0.0),
             visual: LocalSignal::new_in_scope(scope, EdgeSwipeVisual::default()),
@@ -83,6 +88,23 @@ impl BackGestureState {
             external: LocalSignal::new_in_scope(scope, Rc::new(Cell::new(false))),
             parent_external: None,
         }
+    }
+
+    #[inline]
+    pub(crate) fn set_inflight_progress(&self, progress: f32) {
+        let clamped = if progress.is_finite() {
+            progress.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let _ = self.inflight_progress.try_with_untracked(|c| c.set(clamped));
+    }
+
+    #[inline]
+    pub(crate) fn inflight_progress(&self) -> f32 {
+        self.inflight_progress
+            .try_with_untracked(|c| c.get())
+            .unwrap_or(0.0)
     }
 
     pub(crate) fn with_parent_external(mut self, scope: ScopeId, parent: BackGestureState) -> Self {
@@ -453,19 +475,23 @@ pub(crate) fn wrap_edge_swipe_container_with(
                 }
                 RoutePresentation::Push | RoutePresentation::Split => {
                     gesture.pres_drag.with_untracked(|d| d.borrow_mut().reset());
+                    let inflight = gesture.inflight_progress();
                     gesture.machine.with_untracked(|m| {
-                        m.borrow_mut().pointer_down(
+                        m.borrow_mut().pointer_down_at_progress(
                             ev.pointer_id(),
                             ev.x() - origin_x,
                             ev.y() - origin_y,
                             width,
                             ev.timestamp().0,
                             allowed,
+                            inflight,
                         )
                     })
                 }
             };
-            gesture.external.with_untracked(|e| e.set(false));
+            if !matches!(outcome, EdgeSwipeOutcome::Ignored) {
+                gesture.external.with_untracked(|e| e.set(false));
+            }
             gesture.sync_outcome(outcome);
         })
         .on_pointer(InteractionEvent::PointerMove, move |ev_cx| {

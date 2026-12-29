@@ -1,54 +1,48 @@
-//! Single authoritative transition state machine unifying stack push/pop, edge-swipe-back,
-//! and adaptive [`RoutePresentation`] (`Push`, `Sheet`, `Split`, `Drawer`) on one `[0.0 ..= 1.0]`
-//! coordinate. At `0.0` the front screen is fully presented; at `1.0` it has exited.
+//! Single authoritative direction-aware transition state machine unifying stack push/pop/replace,
+//! per-route [`RouteTransition`] presets, edge-swipe-back velocity handoff, mid-flight reversal,
+//! reduced-motion fallback, and adaptive [`RoutePresentation`] (`Push`, `Sheet`, `Split`, `Drawer`)
+//! on one `[0.0 ..= 1.0]` coordinate. At `0.0` the front screen is fully presented; at `1.0` it has
+//! exited.
 
-use nativeview_abi::ColorRgba;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
 use nativeview_physics::{SpringSpec, SpringState};
 use nativeview_reactive::LocalSignal;
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Display, Visibility};
 use nativeview_tables::transform::Transform2D;
-use nativeview_view::{use_frame_loop, FrameLoop, SuspendedHideMode};
+use nativeview_view::{use_frame_loop, FrameLoop};
 
-use crate::{
-    BackGestureState, EdgeSwipeVisual, InteractiveBackGesture, NavigationAction,
-    RoutePresentation, ViewId,
-};
+use crate::route::{RoutePresentation, RouteTransition};
+use crate::stack::{NavDirection, NavigationAction, ViewId};
+use crate::{BackGestureState, EdgeSwipeVisual, InteractiveBackGesture};
+
+use super::style::SlotDisplayMode;
 
 /// Minimum viewport width (dp) at which [`RoutePresentation::Split`] shows primary and detail
 /// views side-by-side instead of falling back to a horizontal stack push.
 pub(crate) const SPLIT_BREAKPOINT_PX: f32 = 768.0;
-
-/// Live presentation state of a mounted route slot inside [`super::RetainedOutlet`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SlotDisplayMode {
-    /// Active foreground route: visible, interactive, normal flow.
-    Active,
-    /// Retained background route: mounted, suspended scope, `display: none`, `aria-hidden`.
-    Suspended,
-    /// Previous stack route revealed underneath during an interactive edge-swipe-back gesture.
-    SwipeUnderlay,
-    /// Previous stack route kept visible underneath a resting `Sheet` or `Drawer` with a clickable
-    /// dimmed backdrop scrim that forwards presses to `pop()` (intercepted by `use_leave_guard`).
-    Backdrop,
-    /// A page sliding off the stack after Back, no longer interactive.
-    Departing,
-    /// Previous stack route kept laid out underneath an active native zoom destination so the host
-    /// can anchor its zoom transition and interactive swipe-to-dismiss to the source element.
-    ZoomUnderlay,
-    /// Primary pane kept interactive side-by-side beside an active [`crate::RoutePresentation::Split`]
-    /// detail route on wide viewports.
-    SplitPrimary { rtl: bool },
-    /// Active detail pane rendered side-by-side beside [`Self::SplitPrimary`] on wide viewports.
-    SplitDetail { rtl: bool },
-}
 
 #[derive(Clone, Copy, PartialEq)]
 struct Layers {
     front: ViewId,
     back: ViewId,
     presentation: RoutePresentation,
+    transition: RouteTransition,
+    direction: NavDirection,
 }
+
+/// Lifecycle notification emitted by [`Motion::update`] for [`crate::on_transition_start`] and
+/// [`crate::on_transition_end`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct TransitionNotice {
+    pub(super) entering: ViewId,
+    pub(super) exiting: ViewId,
+    pub(super) direction: NavDirection,
+    pub(super) immediate: bool,
+}
+
+/// Callback invoked when an animated transition settles or is interrupted mid-flight.
+pub(super) type SettleNotifier = Rc<RefCell<Option<Box<dyn FnOnce(bool)>>>>;
 
 #[derive(Clone, Copy)]
 pub(super) struct Slide {
@@ -59,10 +53,32 @@ pub(super) struct Slide {
     height: LocalSignal<f32>,
 }
 
+/// Returns whether `(transition, presentation)` animates along the horizontal axis and can be
+/// grabbed mid-flight by the leading-edge back swipe without snapping or changing transition type.
+#[inline]
+fn is_horizontally_scrubbable(
+    transition: RouteTransition,
+    presentation: RoutePresentation,
+) -> bool {
+    match transition {
+        RouteTransition::SlideHorizontal | RouteTransition::Spring(_) => true,
+        RouteTransition::Default => {
+            matches!(presentation, RoutePresentation::Push | RoutePresentation::Split)
+        }
+        RouteTransition::SlideFromBottom
+        | RouteTransition::Fade
+        | RouteTransition::Flip
+        | RouteTransition::None => false,
+    }
+}
+
 pub(super) struct Motion {
     pub(super) slide: Slide,
+    spec: LocalSignal<SpringSpec>,
     clock: FrameLoop,
     dragging: bool,
+    on_settle: SettleNotifier,
+    cancel_on_settle: Rc<Cell<bool>>,
 }
 
 impl Motion {
@@ -71,17 +87,42 @@ impl Motion {
         width: LocalSignal<f32>,
         height: LocalSignal<f32>,
     ) -> Self {
-        let layers = LocalSignal::new(None);
+        let layers: LocalSignal<Option<Layers>> = LocalSignal::new(None);
         let spring = LocalSignal::new(SpringState::settled(0.0));
-        let spec = SpringSpec::from_duration_bounce(0.35, 0.0);
+        let default_spec = SpringSpec::from_duration_bounce(0.35, 0.0);
+        let spec = LocalSignal::new(default_spec);
+        let on_settle: SettleNotifier = Rc::new(RefCell::new(None));
+        let cancel_on_settle = Rc::new(Cell::new(false));
+        let settle_for_loop = Rc::clone(&on_settle);
+        let cancel_for_loop = Rc::clone(&cancel_on_settle);
         let clock = use_frame_loop(move |dt| {
             let mut state = spring.peek();
-            let done = state.step(&spec, dt)
+            let cur_spec = spec.peek();
+            let allow_enter_overshoot = cur_spec.damping_ratio() < 1.0;
+            let done = state.step(&cur_spec, dt)
                 || (state.target == 1.0 && state.value >= 1.0)
-                || (state.target == 0.0 && state.value <= 0.0);
+                || (!allow_enter_overshoot && state.target == 0.0 && state.value <= 0.0);
             spring.set(state);
             if done {
+                gesture.set_inflight_progress(0.0);
+                let cancelled = cancel_for_loop.replace(false);
+                // Invoke settle callback BEFORE clearing `layers` so `RetentionPolicy::Unmount`
+                // departing slots still receive `on_transition_end` before disposal.
+                let cb = settle_for_loop.borrow_mut().take();
+                if let Some(cb) = cb {
+                    cb(cancelled);
+                }
                 layers.set(None);
+            } else {
+                let scrubbable = state.target == 0.0
+                    && layers
+                        .peek()
+                        .is_some_and(|p| is_horizontally_scrubbable(p.transition, p.presentation));
+                gesture.set_inflight_progress(if scrubbable {
+                    state.value.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                });
             }
             !done
         });
@@ -93,17 +134,34 @@ impl Motion {
                 width,
                 height,
             },
+            spec,
             clock,
             dragging: false,
+            on_settle,
+            cancel_on_settle,
         }
+    }
+
+    pub(super) fn finish_pending_as_interrupted(&mut self) {
+        self.cancel_on_settle.set(false);
+        let cb = self.on_settle.borrow_mut().take();
+        if let Some(cb) = cb {
+            cb(true);
+        }
+    }
+
+    pub(super) fn set_on_settle(&mut self, cb: impl FnOnce(bool) + 'static) {
+        *self.on_settle.borrow_mut() = Some(Box::new(cb));
     }
 
     pub(super) fn stop(&mut self) {
         self.clock.stop();
         self.dragging = false;
+        self.slide.gesture.set_inflight_progress(0.0);
         if self.slide.layers.peek().is_some() {
             self.slide.layers.set(None);
         }
+        self.finish_pending_as_interrupted();
     }
 
     /// Returns whether `presentation` renders side-by-side on the current viewport width.
@@ -120,7 +178,51 @@ impl Motion {
         self.slide.gesture.config.get().rtl
     }
 
-    /// The other visible screen and whether it is departing on top of the new active one.
+    /// Resolves the effective transition preset taking direction, presentation, and reduced motion
+    /// into account.
+    fn resolve_transition(
+        requested: RouteTransition,
+        direction: NavDirection,
+        action: NavigationAction,
+        reduced_motion: bool,
+    ) -> RouteTransition {
+        if matches!(requested, RouteTransition::None) {
+            return RouteTransition::None;
+        }
+        if direction == NavDirection::Replace {
+            if action == NavigationAction::SwitchTab && matches!(requested, RouteTransition::Default)
+            {
+                return RouteTransition::None;
+            }
+            if matches!(requested, RouteTransition::Default) {
+                return if reduced_motion {
+                    RouteTransition::None
+                } else {
+                    RouteTransition::Fade
+                };
+            }
+        }
+        if reduced_motion {
+            match requested {
+                RouteTransition::Fade => RouteTransition::Fade,
+                _ => RouteTransition::None,
+            }
+        } else {
+            requested
+        }
+    }
+
+    fn spring_for(transition: RouteTransition, reduced_motion: bool) -> SpringSpec {
+        match transition {
+            RouteTransition::Spring(custom) => custom,
+            RouteTransition::Fade if reduced_motion => SpringSpec::from_duration_bounce(0.12, 0.0),
+            RouteTransition::Fade => SpringSpec::from_duration_bounce(0.22, 0.0),
+            _ => SpringSpec::from_duration_bounce(0.35, 0.0),
+        }
+    }
+
+    /// Updates the transition state machine. Returns `(other_visible_view, is_departing)` plus an
+    /// optional [`TransitionNotice`] when a new transition began (or completed immediately).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn update(
         &mut self,
@@ -129,8 +231,9 @@ impl Motion {
         previous: Option<ViewId>,
         active_pres: RoutePresentation,
         old_pres: Option<RoutePresentation>,
+        requested_transition: RouteTransition,
         zoom: bool,
-    ) -> Option<(ViewId, bool)> {
+    ) -> (Option<(ViewId, bool)>, Option<TransitionNotice>) {
         let Slide {
             layers,
             spring,
@@ -142,103 +245,225 @@ impl Motion {
         let drag = gesture.is_active() && previous.is_some();
         let pair = layers.get();
         let changed = old.is_some_and(|view| view != active);
+        let action = gesture.action.peek();
+        let direction = gesture.direction.peek();
         if changed && gesture.is_active() {
             gesture.cancel();
         }
+
+        let effective_transition =
+            Self::resolve_transition(requested_transition, direction, action, config.reduced_motion);
+
         if zoom
-            || config.reduced_motion
             || self.is_split_wide(active_pres, previous.is_some())
             || (changed
                 && old_pres == Some(RoutePresentation::Split)
                 && width >= SPLIT_BREAKPOINT_PX)
+            || (changed && effective_transition == RouteTransition::None)
+            || (!drag && config.reduced_motion && effective_transition != RouteTransition::Fade)
         {
             self.stop();
-            return None;
+            let notice = changed.then(|| TransitionNotice {
+                entering: active,
+                exiting: old.unwrap_or(active),
+                direction,
+                immediate: true,
+            });
+            return (None, notice);
         }
+
         let eff_pres = |p: RoutePresentation| match p {
             RoutePresentation::Split => RoutePresentation::Push,
             other => other,
         };
+
         if drag && !changed {
+            let started_drag = !self.dragging;
             self.clock.stop();
             self.dragging = true;
-            let back = previous?;
+            let Some(back) = previous else {
+                return (None, None);
+            };
+            let preserved_transition = if config.reduced_motion {
+                RouteTransition::None
+            } else if let Some(prev_pair) = pair
+                && prev_pair.front == active
+                && prev_pair.back == back
+                && is_horizontally_scrubbable(prev_pair.transition, prev_pair.presentation)
+            {
+                prev_pair.transition
+            } else {
+                RouteTransition::Default
+            };
             let next = Layers {
                 front: active,
                 back,
                 presentation: eff_pres(active_pres),
+                transition: preserved_transition,
+                direction: NavDirection::Backward,
             };
+            let same_drag_pair = pair.is_some_and(|p| p.front == next.front && p.back == next.back);
             if pair != Some(next) {
+                if !same_drag_pair {
+                    self.finish_pending_as_interrupted();
+                }
                 layers.set(Some(next));
             }
-            return Some((back, false));
+            let notice = (started_drag && !same_drag_pair).then_some(TransitionNotice {
+                entering: back,
+                exiting: active,
+                direction: NavDirection::Backward,
+                immediate: false,
+            });
+            return (Some((back, false)), notice);
         }
+
+        let mut notice = None;
         if self.dragging || changed {
             let released = std::mem::take(&mut self.dragging);
-            let back = matches!(
-                gesture.action.peek(),
-                NavigationAction::Pop | NavigationAction::PopToRoot
-            );
+            let back = direction == NavDirection::Backward
+                || matches!(action, NavigationAction::Pop | NavigationAction::PopToRoot);
             let next = if !changed && released {
-                pair?
+                match pair {
+                    Some(p) => p,
+                    None => return (None, None),
+                }
             } else if back {
+                let Some(prev_old) = old else {
+                    return (None, None);
+                };
                 Layers {
-                    front: old?,
+                    front: prev_old,
                     back: active,
                     presentation: eff_pres(old_pres.unwrap_or(active_pres)),
+                    transition: effective_transition,
+                    direction: NavDirection::Backward,
                 }
-            } else if matches!(
-                gesture.action.peek(),
-                NavigationAction::Push | NavigationAction::DeepLink
-            ) {
+            } else if direction == NavDirection::Forward
+                || matches!(action, NavigationAction::Push | NavigationAction::DeepLink)
+            {
+                let Some(prev_old) = old else {
+                    return (None, None);
+                };
                 Layers {
                     front: active,
-                    back: old?,
+                    back: prev_old,
                     presentation: eff_pres(active_pres),
+                    transition: effective_transition,
+                    direction: NavDirection::Forward,
+                }
+            } else if effective_transition != RouteTransition::None {
+                let Some(prev_old) = old else {
+                    return (None, None);
+                };
+                Layers {
+                    front: active,
+                    back: prev_old,
+                    presentation: eff_pres(active_pres),
+                    transition: effective_transition,
+                    direction: NavDirection::Replace,
                 }
             } else {
                 self.stop();
-                return None;
+                let imm = changed.then(|| TransitionNotice {
+                    entering: active,
+                    exiting: old.unwrap_or(active),
+                    direction,
+                    immediate: true,
+                });
+                return (None, imm);
             };
+
             if width <= 0.0 {
                 self.stop();
-                return None;
+                let imm = changed.then(|| TransitionNotice {
+                    entering: active,
+                    exiting: old.unwrap_or(active),
+                    direction,
+                    immediate: true,
+                });
+                return (None, imm);
             }
-            let axis_span = if next.presentation == RoutePresentation::Sheet {
+
+            let axis_span = if next.presentation == RoutePresentation::Sheet
+                || next.transition == RouteTransition::SlideFromBottom
+            {
                 self.slide.height().max(1.0)
             } else {
                 width
             };
             let target = if next.front == active { 0.0 } else { 1.0 };
-            let state = if pair != Some(next) {
+            let same_pair = pair.is_some_and(|p| p.front == next.front && p.back == next.back);
+            let gesture_commit = released && changed && same_pair;
+            let gesture_cancel = released && !changed && same_pair;
+
+            if gesture_cancel {
+                // Edge-swipe released without committing: animate back to 0.0 and report
+                // `interrupted: true` on settle.
+                self.cancel_on_settle.set(true);
+            } else if gesture_commit {
+                // Edge-swipe committed the exact pair already started on drag begin: keep the
+                // active settle callback without firing false interruption or duplicate start.
+                self.cancel_on_settle.set(false);
+            } else if changed {
+                self.finish_pending_as_interrupted();
+                self.cancel_on_settle.set(false);
+                notice = Some(TransitionNotice {
+                    entering: active,
+                    exiting: old.unwrap_or(active),
+                    direction: next.direction,
+                    immediate: false,
+                });
+            }
+
+            let state = if !same_pair {
                 SpringState::new(1.0 - target, target)
             } else if released {
                 let (progress, speed) = gesture.release.peek();
                 SpringState::with_velocity(progress, speed / axis_span, target)
             } else {
+                // Mid-flight reversal (e.g. Push -> Pop or Pop -> Push): preserve live position &
+                // velocity with zero snap!
                 let mut state = spring.peek();
                 state.retarget(target);
                 state
             };
+
+            self.spec
+                .set(Self::spring_for(next.transition, config.reduced_motion));
             spring.set(state);
+            let scrubbable =
+                target == 0.0 && is_horizontally_scrubbable(next.transition, next.presentation);
+            gesture.set_inflight_progress(if scrubbable {
+                state.value.clamp(0.0, 1.0)
+            } else {
+                0.0
+            });
             if pair != Some(next) {
                 layers.set(Some(next));
             }
             self.clock.start();
         }
-        let pair = layers.peek()?;
-        Some(if pair.front == active {
+        let Some(pair) = layers.peek() else {
+            return (None, notice);
+        };
+        let other = if pair.front == active {
             (pair.back, false)
         } else {
             (pair.front, true)
-        })
+        };
+        (Some(other), notice)
     }
 }
 
 impl Slide {
     fn width(self) -> f32 {
         let width = self.width.get();
-        if width > 0.0 { width } else { self.gesture.measured.get() }
+        if width > 0.0 {
+            width
+        } else {
+            self.gesture.measured.get()
+        }
     }
 
     fn height(self) -> f32 {
@@ -271,11 +496,36 @@ impl Slide {
 
     pub(super) fn transform(self, view: ViewId) -> Option<Transform2D> {
         let pair = self.layers.get()?;
-        if self.gesture.config.get().reduced_motion {
+        let cfg = self.gesture.config.get();
+        if cfg.reduced_motion {
             return None;
         }
-        match pair.presentation {
-            RoutePresentation::Push | RoutePresentation::Split => {
+        let p = self.progress().clamp(0.0, 1.0);
+        match pair.transition {
+            RouteTransition::None | RouteTransition::Fade => None,
+            RouteTransition::SlideFromBottom => {
+                if pair.front != view {
+                    return None;
+                }
+                let y = p * self.height();
+                (y != 0.0).then(|| Transform2D::translate(0.0, y))
+            }
+            RouteTransition::Flip => {
+                let dir = if cfg.rtl { -1.0 } else { 1.0 };
+                let deg = if pair.front == view {
+                    dir * p * 180.0
+                } else if pair.back == view {
+                    -dir * (1.0 - p) * 180.0
+                } else {
+                    return None;
+                };
+                Some(
+                    Transform2D::perspective(1200.0)
+                        .with_rotate_y(deg)
+                        .backface_hidden(),
+                )
+            }
+            RouteTransition::SlideHorizontal => {
                 let x = if pair.front == view {
                     self.sample().active_translate_x
                 } else if pair.back == view {
@@ -285,21 +535,75 @@ impl Slide {
                 };
                 (x != 0.0).then(|| Transform2D::translate(x, 0.0))
             }
-            RoutePresentation::Sheet => {
-                if pair.front != view {
-                    return None;
-                }
-                let y = self.progress().clamp(0.0, 1.0) * self.height();
-                (y != 0.0).then(|| Transform2D::translate(0.0, y))
-            }
-            RoutePresentation::Drawer => {
-                if pair.front != view {
-                    return None;
-                }
-                let dir = if self.gesture.config.get().rtl { 1.0 } else { -1.0 };
-                let x = dir * self.progress().clamp(0.0, 1.0) * self.width();
+            RouteTransition::Spring(_) => {
+                let raw_p = self.progress();
+                let dir = if cfg.rtl { -1.0 } else { 1.0 };
+                let w = self.width();
+                let parallax = cfg.parallax_ratio.clamp(0.0, 1.0);
+                let x = if pair.front == view {
+                    dir * raw_p * w
+                } else if pair.back == view {
+                    -dir * (1.0 - raw_p.clamp(0.0, 1.0)) * parallax * w
+                } else {
+                    0.0
+                };
                 (x != 0.0).then(|| Transform2D::translate(x, 0.0))
             }
+            RouteTransition::Default => match pair.presentation {
+                RoutePresentation::Push | RoutePresentation::Split => {
+                    let x = if pair.front == view {
+                        self.sample().active_translate_x
+                    } else if pair.back == view {
+                        self.sample().underlay_translate_x
+                    } else {
+                        0.0
+                    };
+                    (x != 0.0).then(|| Transform2D::translate(x, 0.0))
+                }
+                RoutePresentation::Sheet => {
+                    if pair.front != view {
+                        return None;
+                    }
+                    let y = p * self.height();
+                    (y != 0.0).then(|| Transform2D::translate(0.0, y))
+                }
+                RoutePresentation::Drawer => {
+                    if pair.front != view {
+                        return None;
+                    }
+                    let dir = if cfg.rtl { 1.0 } else { -1.0 };
+                    let x = dir * p * self.width();
+                    (x != 0.0).then(|| Transform2D::translate(x, 0.0))
+                }
+            },
+        }
+    }
+
+    pub(super) fn opacity(self, view: ViewId) -> f32 {
+        let Some(pair) = self.layers.get() else {
+            return 1.0;
+        };
+        let p = self.progress().clamp(0.0, 1.0);
+        match pair.transition {
+            RouteTransition::Fade => {
+                if pair.front == view {
+                    1.0 - p
+                } else if pair.back == view {
+                    p
+                } else {
+                    1.0
+                }
+            }
+            RouteTransition::Flip => {
+                if pair.front == view {
+                    if p <= 0.5 { 1.0 } else { 0.0 }
+                } else if pair.back == view {
+                    if p > 0.5 { 1.0 } else { 0.0 }
+                } else {
+                    1.0
+                }
+            }
+            _ => 1.0,
         }
     }
 
@@ -308,11 +612,15 @@ impl Slide {
         if let Some(pair) = self.layers.get()
             && pair.back == view
         {
-            return match pair.presentation {
-                RoutePresentation::Sheet | RoutePresentation::Drawer => {
-                    (1.0 - self.progress().clamp(0.0, 1.0)) * max_alpha
-                }
-                RoutePresentation::Push | RoutePresentation::Split => self.sample().scrim_alpha,
+            return match pair.transition {
+                RouteTransition::Fade | RouteTransition::Flip | RouteTransition::None => 0.0,
+                RouteTransition::SlideFromBottom => (1.0 - self.progress().clamp(0.0, 1.0)) * max_alpha,
+                _ => match pair.presentation {
+                    RoutePresentation::Sheet | RoutePresentation::Drawer => {
+                        (1.0 - self.progress().clamp(0.0, 1.0)) * max_alpha
+                    }
+                    RoutePresentation::Push | RoutePresentation::Split => self.sample().scrim_alpha,
+                },
             };
         }
         if mode == SlotDisplayMode::Backdrop {
@@ -321,73 +629,4 @@ impl Slide {
             0.0
         }
     }
-}
-
-pub(super) fn slot_style(
-    mode: SlotDisplayMode,
-    is_dialog: bool,
-    view: ViewId,
-    slide: Slide,
-) -> TypedStyle {
-    let style = match mode {
-        SlotDisplayMode::Suspended => return SuspendedHideMode::DisplayNone.hidden_style(),
-        SlotDisplayMode::Active => {
-            let base = TypedStyle::new()
-                .position_relative()
-                .width_pct(100.0)
-                .height_pct(100.0);
-            if is_dialog { base.pointer_events_none() } else { base }
-        }
-        SlotDisplayMode::Backdrop => TypedStyle::new()
-            .position_absolute()
-            .inset_top_px(0.0)
-            .inset_right_px(0.0)
-            .inset_bottom_px(0.0)
-            .inset_left_px(0.0),
-        SlotDisplayMode::SplitPrimary { rtl } => {
-            let s = TypedStyle::new()
-                .position_absolute()
-                .inset_top_px(0.0)
-                .inset_bottom_px(0.0)
-                .width_pct(35.0);
-            if rtl { s.inset_right_px(0.0) } else { s.inset_left_px(0.0) }
-        }
-        SlotDisplayMode::SplitDetail { rtl } => {
-            let s = TypedStyle::new()
-                .position_absolute()
-                .inset_top_px(0.0)
-                .inset_bottom_px(0.0)
-                .width_pct(65.0);
-            if rtl { s.inset_left_px(0.0) } else { s.inset_right_px(0.0) }
-        }
-        _ => TypedStyle::new()
-            .position_absolute()
-            .inset_top_px(0.0)
-            .inset_right_px(0.0)
-            .inset_bottom_px(0.0)
-            .inset_left_px(0.0)
-            .pointer_events_none(),
-    };
-    let style = style.display(Display::Flex).visibility(Visibility::Visible);
-    match slide.transform(view) {
-        Some(transform) => style.transform(transform),
-        None => style,
-    }
-}
-
-pub(super) fn underlay_scrim(alpha: f32, interactive: bool) -> TypedStyle {
-    if alpha <= 0.0 && !interactive {
-        return TypedStyle::new().display(Display::None).pointer_events_none();
-    }
-    let alpha = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let style = TypedStyle::new()
-        .display(Display::Flex)
-        .position_absolute()
-        .inset_top_px(0.0)
-        .inset_right_px(0.0)
-        .inset_bottom_px(0.0)
-        .inset_left_px(0.0)
-        .visibility(Visibility::Visible)
-        .background(ColorRgba::rgba(0, 0, 0, alpha));
-    if interactive { style } else { style.pointer_events_none() }
 }

@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::fmt::Debug;
 
+use nativeview_physics::SpringSpec;
 use nativeview_view::KeepAlive;
 
 use crate::query::{percent_decode, percent_encode_into, split_uri, QueryParams};
@@ -157,8 +158,46 @@ pub enum PrefetchStrategy {
     Hover,
     /// Prefetch only when the pointer presses down (`PointerDown`) for lowest bandwidth usage.
     PointerDown,
+    /// Prefetch (and warm offscreen routes) immediately on primary press-down (`PointerDown`).
+    OnPress,
     /// Prefetch once the link lays out visibly in the viewport (`width > 0 && height > 0`).
     Viewport,
+}
+
+/// Controls when a [`crate::Link`] activates navigation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum LinkActivation {
+    /// Standard activation on primary press/click (`InteractionEvent::Press`).
+    #[default]
+    OnClick,
+    /// Perceived-speed activation: starts prefetch/preload immediately on primary unmodified
+    /// `PointerDown` (activating immediately on mouse/pen press-down, and confirming on
+    /// `PointerUp` for touch while cancelling cleanly on drag-off, `PointerCancel`, secondary
+    /// buttons, or modifier clicks `Cmd`/`Ctrl`/`Shift`/`Alt`).
+    OnPointerDown,
+}
+
+/// Per-route transition preset customizing animated screen transitions inside [`crate::Outlet`].
+///
+/// Under `prefers-reduced-motion`, spatial displacement and 3D flip presets collapse cleanly
+/// (zero translation/rotation) while preserving accurate transition lifecycle hooks.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum RouteTransition {
+    /// Use the navigator or presentation default (horizontal push/pop, sheet, or drawer).
+    #[default]
+    Default,
+    /// Direction-aware horizontal slide from inline-end (`+100%` LTR / `-100%` RTL) with parallax.
+    SlideHorizontal,
+    /// Vertical slide from the bottom edge over a dimmed underlay.
+    SlideFromBottom,
+    /// Opacity cross-fade with zero spatial displacement.
+    Fade,
+    /// 3D perspective card flip around the Y axis (`backface-visibility: hidden`), mirrored in RTL.
+    Flip,
+    /// Instant cut with zero transition animation.
+    None,
+    /// Direction-aware horizontal slide driven by a custom physical [`SpringSpec`].
+    Spring(SpringSpec),
 }
 
 /// Adaptive presentation style for a route inside [`crate::Outlet`].
@@ -254,6 +293,20 @@ pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
     #[inline]
     fn presentation(&self) -> RoutePresentation {
         RoutePresentation::Push
+    }
+
+    /// Per-route transition preset used inside [`crate::Outlet`]. Zero-cost default:
+    /// [`RouteTransition::Default`].
+    #[inline]
+    fn transition(&self) -> RouteTransition {
+        RouteTransition::Default
+    }
+
+    /// Optional per-instance identity key (`get_id` semantics) distinguishing separate stack
+    /// entries and retention slots even when they share the same path pattern.
+    #[inline]
+    fn route_instance_id(&self) -> Option<Cow<'_, str>> {
+        None
     }
 
     /// Paths of the views this route shows, outermost first: its own path, preceded by the path of

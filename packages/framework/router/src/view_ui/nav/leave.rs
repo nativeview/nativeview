@@ -4,16 +4,23 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nativeview_reactive::{on_cleanup, try_use_context, untrack, ScopeId, Signal};
+use nativeview_reactive::{on_cleanup, try_use_context, untrack, LocalSignal, ScopeId, Signal};
 
 use crate::route::Routable;
 use crate::stack::ViewId;
 
 use super::scope::use_route_scope;
 
-/// View a scope belongs to: the innermost outlet's.
+/// View a scope belongs to: the innermost outlet's live view signal (tracks preload promotion).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct CurrentView(pub(crate) ViewId);
+pub(crate) struct CurrentView(pub(crate) LocalSignal<ViewId>);
+
+impl CurrentView {
+    #[inline]
+    pub(crate) fn peek(self) -> Option<ViewId> {
+        self.0.try_with_untracked(|&v| v).ok()
+    }
+}
 
 /// A navigation held up by [`use_leave_guard`].
 ///
@@ -50,7 +57,7 @@ type ShownFn = Rc<dyn Fn(&dyn Any) -> bool>;
 #[derive(Clone)]
 struct LeaveGuard {
     id: u64,
-    view: Option<ViewId>,
+    view: Option<CurrentView>,
     /// Whether the guarded part of the view is still shown on a route of the outermost type.
     shown: ShownFn,
     when: Rc<dyn Fn() -> bool>,
@@ -101,7 +108,9 @@ impl LeaveGuards {
     }
 
     fn changed(&self) {
-        self.0.changes.set(self.0.changes.peek().wrapping_add(1));
+        if let Ok(cur) = self.0.changes.try_peek() {
+            let _ = self.0.changes.try_set(cur.wrapping_add(1));
+        }
         self.0.let_go.borrow_mut().clear();
     }
 
@@ -109,7 +118,8 @@ impl LeaveGuards {
     pub(crate) fn holding(&self, shown: &[ViewId]) -> bool {
         let _ = self.0.changes.get();
         let concerned: Vec<LeaveGuard> = self.0.guards.borrow().iter().filter(|g| {
-            !self.0.let_go.borrow().contains(&g.id) && g.view.is_none_or(|view| shown.contains(&view))
+            !self.0.let_go.borrow().contains(&g.id)
+                && g.view.and_then(CurrentView::peek).is_none_or(|view| shown.contains(&view))
         }).cloned().collect();
         // Every one is read, so that a change of any of them is heard.
         concerned.iter().filter(|g| (g.when)()).count() > 0
@@ -134,7 +144,7 @@ impl LeaveGuards {
         agreed: &mut Vec<u64>,
         again: &Rc<dyn Fn(Vec<u64>) -> bool>,
     ) -> bool {
-        let concerned: Vec<LeaveGuard> = self.0.guards.borrow().iter().rev().filter(|g| match g.view {
+        let concerned: Vec<LeaveGuard> = self.0.guards.borrow().iter().rev().filter(|g| match g.view.and_then(CurrentView::peek) {
             Some(view) => leaving.left.contains(&view) || (leaving.stay.contains(&view) && !(g.shown)(leaving.to)),
             None => !leaving.left.is_empty() || !(g.shown)(leaving.to),
         }).cloned().collect();
@@ -146,7 +156,7 @@ impl LeaveGuards {
             so_far.push(guard.id);
             let (question, again) = (self.next_id(), Rc::clone(again));
             self.0.open.set(question);
-            self.0.asked_in.set(guard.view);
+            self.0.asked_in.set(guard.view.and_then(CurrentView::peek));
             let outer = self.0.asking.replace(question);
             self.0.agreed.set(false);
             let agree = Rc::new(move || again(so_far.clone()));
@@ -233,7 +243,7 @@ fn guard_view(
     let id = guards.next_id();
     guards.0.guards.borrow_mut().push(LeaveGuard {
         id,
-        view: try_use_context::<CurrentView>().map(|v| v.0),
+        view: try_use_context::<CurrentView>(),
         shown,
         when: Rc::new(when),
         on_leave: Rc::new(on_leave),

@@ -316,7 +316,9 @@ fn map_nav_error(err: NavigationError) -> NvModStatus {
         | NavigationError::NoActiveModal
         | NavigationError::NotShown
         | NavigationError::UnknownTab
-        | NavigationError::InvalidTabConfig(_) => NvModStatus::InvalidArg,
+        | NavigationError::InvalidTabConfig(_)
+        | NavigationError::RouteNotFound
+        | NavigationError::EmptyStack => NvModStatus::InvalidArg,
     }
 }
 

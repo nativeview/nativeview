@@ -1,22 +1,40 @@
-//! Browser order is chronological. Each visit points into a tab's independent
-//! stack, so revisiting a tab does not push a second copy onto that stack.
+//! Browser history synchronization for [`TabRouterState`], supporting [`TabHistoryMode::Replace`],
+//! [`TabHistoryMode::PerTabStack`], and [`TabHistoryMode::PushAll`].
 
 use super::*;
 use crate::TabRouterState;
 use std::collections::BTreeMap;
 
+/// Controls how [`crate::Tabs`] synchronizes tab switches and per-tab stacks with browser history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TabHistoryMode {
+    /// Tab switches replace the current browser history entry (zero history bloat while switching
+    /// tabs); pushes and pops within a tab record entries normally.
+    Replace,
+    /// Each tab preserves its own independent back-stack while tab switches replace the browser
+    /// URL/state without pushing cross-tab entries; popping traverses the active tab's stack
+    /// rather than hopping across tabs.
+    PerTabStack,
+    /// Chronological browser history across all tabs: every tab switch and every push creates a
+    /// browser history entry so Back/Forward traverses the exact cross-tab timeline.
+    #[default]
+    PushAll,
+}
+
 pub(crate) struct TabHistory<T, R: Routable, H: HistoryBackend> {
     pub(crate) adapter: WebHistoryAdapter<R, H>,
     tab_for: fn(&R) -> T,
+    mode: TabHistoryMode,
     visits: BTreeMap<u32, (T, RouteEntry<R>)>,
 }
 
 impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H> {
-    pub(crate) fn new(
+    pub(crate) fn with_mode(
         mut adapter: WebHistoryAdapter<R, H>,
         tabs: &mut TabRouterState<T, R>,
         tab_for: fn(&R) -> T,
         hydrated: bool,
+        mode: TabHistoryMode,
     ) -> (Self, Option<R>) {
         let state = adapter.backend.current_state();
         adapter.position = state.as_ref().map_or(0, |s| s.position);
@@ -43,9 +61,14 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
             if let Some((_, Some(id))) = initial { adapter.scroll_to_anchor(&id); }
         }
         adapter.sync_effective_head(tabs.modals(), tabs.current_route());
-        let mut history = Self { adapter, tab_for, visits: BTreeMap::new() };
+        let mut history = Self { adapter, tab_for, mode, visits: BTreeMap::new() };
         history.remember(tabs);
         (history, forbidden)
+    }
+
+    #[inline]
+    pub(crate) fn mode(&self) -> TabHistoryMode {
+        self.mode
     }
 
     fn remember(&mut self, tabs: &TabRouterState<T, R>) {
@@ -117,17 +140,59 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
         tabs: &mut TabRouterState<T, R>,
         step: Step<R>,
     ) -> Result<Plan<R>, NavigationError> {
-        let root = matches!(step, Step::PopToRoot)
-            || matches!(step, Step::SwitchTab(i) if i == tabs.active_tab_index());
-        if root {
-            let id = tabs.active_stack().entries()[0].entry_id;
-            if let Some((&position, _)) = self.visits.range(..=self.adapter.position)
-                .rev().find(|(_, (_, e))| e.entry_id == id)
+        let active_tab = tabs.active_tab();
+        let find_visit = |entry_id: u64, same_tab_only: bool| -> Option<u32> {
+            self.visits
+                .range(..=self.adapter.position)
+                .rev()
+                .find(|(_, (t, e))| e.entry_id == entry_id && (!same_tab_only || *t == active_tab))
+                .map(|(&pos, _)| pos)
+        };
+
+        // Resolve multi-step pops (`PopToRoot`, active-tab reselect, `PopToIndex`, `PopN`) via
+        // known browser visit positions when available, keeping `PerTabStack` strictly intra-tab.
+        let target_pop_index: Option<usize> = match &step {
+            Step::PopToRoot => Some(0),
+            Step::SwitchTab(i) if *i == tabs.active_tab_index() => Some(0),
+            Step::PopToIndex(idx) => {
+                let cursor = tabs.active_stack().cursor();
+                if *idx > cursor {
+                    return Err(NavigationError::RouteNotFound);
+                }
+                Some(*idx)
+            }
+            Step::PopN(count) => Some(tabs.active_stack().cursor().saturating_sub(*count)),
+            Step::Pop if self.mode == TabHistoryMode::PerTabStack => {
+                let cursor = tabs.active_stack().cursor();
+                if cursor == 0 {
+                    return Err(NavigationError::CannotPopRoot);
+                }
+                Some(cursor - 1)
+            }
+            _ => None,
+        };
+        if let Some(idx) = target_pop_index {
+            let stack = tabs.active_stack();
+            if idx < stack.cursor()
+                && let Some(entry) = stack.entries().get(idx)
+                && let Some(position) =
+                    find_visit(entry.entry_id, self.mode == TabHistoryMode::PerTabStack)
             {
-                return self.visit(tabs, position, None);
+                let mut plan = self.visit(tabs, position, None)?;
+                plan.edit = Edit::Move {
+                    index: idx,
+                    truncate: true,
+                };
+                plan.again = step;
+                return Ok(plan);
             }
             return tabs.plan(step);
         }
+
+        if self.mode == TabHistoryMode::PerTabStack {
+            return tabs.plan(step);
+        }
+
         let delta = match step {
             Step::Visit(visit) if visit.position.is_some() => {
                 return self.visit(
@@ -149,6 +214,9 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
         };
         if self.visits.contains_key(&position) {
             return self.visit(tabs, position, None);
+        }
+        if tabs.active_stack().entry_at(delta).is_some() {
+            return tabs.plan(step);
         }
         let mut plan = tabs.plan(Step::Go(0))?;
         plan.edit = Edit::Travel(delta);
@@ -181,12 +249,25 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
             self.adapter.note_last(tabs.current());
             return None;
         }
-        let views = Views::of(&route, &state.serials, state.entry_id);
+        let instance_id = route.route_instance_id().map(std::borrow::Cow::into_owned);
+        let views = Views::of_with_id(&route, instance_id.as_deref(), &state.serials, state.entry_id);
         let entry = RouteEntry {
             entry_id: state.entry_id,
             route,
+            instance_id,
             views,
         };
+        if self.mode == TabHistoryMode::PerTabStack {
+            let target_tab = self
+                .visits
+                .get(&state.position)
+                .filter(|(_, e)| e.entry_id == entry.entry_id)
+                .map_or_else(|| (self.tab_for)(&entry.route), |(t, _)| *t);
+            if target_tab != tabs.active_tab() {
+                self.adapter.travel_from(state.position);
+                return None;
+            }
+        }
         Some(match self.visit(tabs, state.position, Some(entry)) {
             Ok(mut plan) => {
                 plan.arrived = Some(anchor);
@@ -230,9 +311,13 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
                 entry.route = before.clone();
             }
         }
+        let is_reset = matches!(plan.edit, Edit::Reset { .. });
         let adopted = arrived.is_some() && matches!(plan.edit, Edit::Append { .. });
         let mut anchored = false;
         let mut result = tabs.commit(plan);
+        if is_reset {
+            self.visits.clear();
+        }
         if let Some(position) = position {
             let delta = position as isize - self.adapter.position as isize;
             self.adapter.position = position;
@@ -255,7 +340,18 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
                 }
             }
         } else {
-            let mode = if matches!(action, NavigationAction::Replace | NavigationAction::Snapshot | NavigationAction::PopToRoot | NavigationAction::Pop) {
+            let is_switch = action == NavigationAction::SwitchTab;
+            let replace_switch = is_switch
+                && matches!(self.mode, TabHistoryMode::Replace | TabHistoryMode::PerTabStack);
+            let mode = if replace_switch
+                || matches!(
+                    action,
+                    NavigationAction::Replace
+                        | NavigationAction::Snapshot
+                        | NavigationAction::PopToRoot
+                        | NavigationAction::Pop
+                )
+            {
                 HistoryMode::Replace
             } else {
                 HistoryMode::Push
@@ -265,8 +361,16 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
         if switching && !anchored {
             self.adapter.restore_window(tabs.current());
         }
-        result.can_go_back = self.adapter.has_earlier_entry() || tabs.can_go_back();
-        result.can_go_forward = self.adapter.has_later_entry();
+        result.can_go_back = if self.mode == TabHistoryMode::PerTabStack {
+            tabs.can_go_back()
+        } else {
+            self.adapter.has_earlier_entry() || tabs.can_go_back()
+        };
+        result.can_go_forward = if self.mode == TabHistoryMode::PerTabStack {
+            tabs.can_go_forward()
+        } else {
+            self.adapter.has_later_entry()
+        };
         self.adapter
             .sync_effective_head(tabs.modals(), tabs.current_route());
         result

@@ -4,6 +4,8 @@
 mod nested;
 mod outlet;
 mod slide;
+mod slot;
+mod style;
 
 use std::rc::Rc;
 
@@ -13,8 +15,9 @@ use nativeview_view::{
 };
 
 pub use nested::NestedOutlet;
-pub(crate) use outlet::{OutletSource, RetainedOutlet, ScreenBuilder};
+pub(crate) use outlet::{OutletSource, RetainedOutlet, TransitionResolver};
 pub(crate) use slide::SPLIT_BREAKPOINT_PX;
+pub(crate) use slot::ScreenBuilder;
 
 type LoadingFn = Rc<dyn Fn() -> AnyView>;
 type ErrorFn = Rc<dyn Fn(UiErrorReport, ErrorBoundaryReset) -> AnyView>;

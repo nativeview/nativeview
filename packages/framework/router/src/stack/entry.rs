@@ -42,6 +42,10 @@ pub enum NavigationError {
     UnknownTab,
     /// Tab router was constructed with an empty tab list or unknown initial tab.
     InvalidTabConfig(&'static str),
+    /// `pop_to` did not find a matching route entry in the active stack.
+    RouteNotFound,
+    /// `replace_stack` / `reset` was called with an empty route list.
+    EmptyStack,
 }
 
 impl fmt::Display for NavigationError {
@@ -64,11 +68,25 @@ impl fmt::Display for NavigationError {
             Self::NotShown => write!(f, "the view is not shown"),
             Self::UnknownTab => write!(f, "unknown tab key or index"),
             Self::InvalidTabConfig(msg) => write!(f, "invalid tab router configuration: {msg}"),
+            Self::RouteNotFound => write!(f, "target route not found in history stack"),
+            Self::EmptyStack => write!(f, "navigation stack cannot be replaced with an empty list"),
         }
     }
 }
 
 impl std::error::Error for NavigationError {}
+
+/// Authoritative directional classification of a navigation transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum NavDirection {
+    /// Moving deeper / forward in history (push, deep-link, forward `go`, modal open).
+    Forward,
+    /// Moving back in history (pop, pop-to-root, pop-to, pop-n, browser back, modal dismiss).
+    Backward,
+    /// In-place replacement, stack reset, tab switch, or passive snapshot.
+    #[default]
+    Replace,
+}
 
 /// How a change of the current address is recorded in history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -87,21 +105,58 @@ pub struct RouteEntry<R> {
     pub entry_id: u64,
     /// Typed route payload.
     pub route: R,
-    /// The views shown at each level. Entries with the same path share them, so moving between them
-    /// rebuilds nothing.
+    /// Optional per-instance identity key (`get_id`) distinguishing separate entries/slots.
+    pub instance_id: Option<String>,
+    /// The views shown at each level. Entries with the same path (and matching `instance_id`)
+    /// share them, so moving between them rebuilds nothing.
     pub views: Views,
 }
 
 impl<R: Routable> RouteEntry<R> {
     /// Entry `entry_id` for `route`, sharing the views it has in common with `from`.
     pub(crate) fn following(entry_id: u64, route: R, from: Option<&Self>) -> Self {
-        let views = from.map_or_else(|| Views::of(&route, &[], entry_id), |from| from.views.then(&route, entry_id));
-        Self { entry_id, route, views }
+        let instance_id = route.route_instance_id().map(std::borrow::Cow::into_owned);
+        Self::following_with_id(entry_id, route, instance_id, from)
+    }
+
+    /// Entry `entry_id` for `route` with explicit resolved `instance_id`.
+    pub(crate) fn following_with_id(
+        entry_id: u64,
+        route: R,
+        instance_id: Option<String>,
+        from: Option<&Self>,
+    ) -> Self {
+        let views = from.map_or_else(
+            || Views::of_with_id(&route, instance_id.as_deref(), &[], entry_id),
+            |prev| {
+                prev.views.then_with_id(
+                    &route,
+                    prev.instance_id.as_deref(),
+                    instance_id.as_deref(),
+                    entry_id,
+                )
+            },
+        );
+        Self {
+            entry_id,
+            route,
+            instance_id,
+            views,
+        }
+    }
+
+    /// Returns the optional per-instance identity key (`get_id`) of this entry.
+    #[inline]
+    pub fn route_instance_id(&self) -> Option<&str> {
+        self.instance_id.as_deref()
     }
 
     /// What is kept for this entry (scroll offsets) is kept under this: the entry and its view.
     pub(crate) fn state_key(&self) -> u64 {
-        nativeview_hash::xxh64(&self.entry_id.to_le_bytes(), self.views.last().map_or(0, |v| v.get()))
+        nativeview_hash::xxh64(
+            &self.entry_id.to_le_bytes(),
+            self.views.last().map_or(0, |v| v.get()),
+        )
     }
 }
 
@@ -110,6 +165,8 @@ impl<R: Routable> RouteEntry<R> {
 pub struct NavigationTransition<R> {
     /// Transition kind that occurred.
     pub action: NavigationAction,
+    /// Authoritative transition direction (`Forward`, `Backward`, or `Replace`).
+    pub direction: NavDirection,
     /// Unique history/modal entry identifier.
     pub entry_id: u64,
     /// Resulting active route after guards resolved.

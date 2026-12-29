@@ -121,7 +121,11 @@ pub use channel::{
     NAV_FLAG_IS_MODAL, NAV_PACKET_MAGIC, NAV_PACKET_MIN_BYTES, NAV_PACKET_VERSION,
 };
 pub use deeplink::{
-    DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin, UnmatchedDeepLink,
+    hydrate_deep_link_stack, hydrate_deep_link_tabs, DeepLinkConfig, DeepLinkError,
+    DeepLinkHydrationError, DeepLinkHydrationLimits, DeepLinkMatch, DeepLinkOrigin, DeepLinkPlan,
+    DeepLinkPlanResolver, DeepLinkSegment, UnmatchedDeepLink,
+    DEFAULT_MAX_DEEP_LINK_HIERARCHY_DEPTH, DEFAULT_MAX_DEEP_LINK_MODALS,
+    DEFAULT_MAX_DEEP_LINK_STACK_DEPTH,
 };
 #[cfg(feature = "devtools")]
 pub use devtools::{
@@ -147,15 +151,27 @@ pub use drain::{
     NV_MOD_NOTIFICATIONS_SERVICE_ID,
 };
 pub use view_ui::{
-    lazy_route, lazy_route_with_fallback, lazy_route_with_suspense, try_use_back_gesture_state,
-    try_use_hero_registry, try_use_router, try_use_tab_navigator, use_active_modal,
-    use_active_tab, use_back_gesture_state, use_can_pop_sync, use_forbidden_route, use_guard,
-    use_hero_registry,
-    use_leave_guard, use_leave_guard_while, use_params, use_query_state, use_route, use_router,
-    use_search_param, use_tab_navigator, use_url_param, use_url_state, BackGestureState, Hero,
-    HeroRegistry, LeaveAttempt, Link, ModalHost, NavDriver, Navigator, NestedOutlet, OpenLinkError,
-    Outlet, QueryState, RetentionPolicy, RoutePart, RouteRenderer, RouterProvider, SearchParam,
-    TabNavigator, Tabs, UrlParam, UrlState, WebHistoryNavDriver, DEFAULT_KEEP_STACK_MAX_ALIVE,
+    compute_split_geometry, lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
+    on_transition_end, on_transition_start, register_drawer_back_handler,
+    try_use_active_screen_chrome, try_use_back_gesture_state, try_use_hero_registry,
+    try_use_is_focused, try_use_navigation_bubbling, try_use_router, try_use_split_view,
+    try_use_tab_navigator, use_active_modal, use_active_screen_chrome, use_active_tab,
+    use_back_gesture_state, use_can_pop_sync, use_focus_effect, use_forbidden_route, use_guard,
+    use_hero_registry, use_is_focused, use_leave_guard, use_leave_guard_while,
+    use_navigation_bubbling, use_params, use_query_state, use_route, use_route_instance_id,
+    use_router, use_screen_chrome, use_screen_chrome_static, use_search_param, use_split_view,
+    use_tab_navigator, use_tab_reselect, use_tab_reselect_for, use_url_param, use_url_state,
+    BackGestureState, BackHistoryEntry, BubbleNavigator, BubbleResult, Hero, HeroRegistry,
+    LargeTitleMode, LeaveAttempt, Link, ModalHost, NavDriver, NavigationSplitView, Navigator,
+    NavigatorKind, NestedOutlet, OpenLinkError, Outlet, QueryState, ResolvedScreenChrome,
+    RetentionPolicy, RoutePart, RouteRenderer, RouterProvider, ScreenChrome, SearchParam,
+    SearchScope, SearchSubmitHandler, SearchSuggestion, SearchableConfig, SplitBreakpoints,
+    SplitColumn,
+    SplitColumnVisibility, SplitColumnWidths, SplitLayoutGeometry, SplitLayoutStyle,
+    SplitSizeClass, SplitViewController, TabNavigator, Tabs, ToolbarItem, ToolbarPlacement,
+    TransitionEvent, TransitionKind, UrlParam, UrlState, WebHistoryNavDriver,
+    DEFAULT_KEEP_STACK_MAX_ALIVE, DEFAULT_SPLIT_COMPACT_BREAKPOINT_PX,
+    DEFAULT_SPLIT_EXPANDED_BREAKPOINT_PX, MAX_NAVIGATOR_BUBBLE_DEPTH,
 };
 pub use guard::{
     guard_fn, FnGuard, GuardChain, GuardDecision, GuardId, GuardOutcome, NavigationContext, NavigationGuard,
@@ -166,28 +182,38 @@ pub use query::{
     PercentDecodeError, QueryParams, RawQueryIter, UriParts,
 };
 pub use route::{
-    normalize_path, HydrationMode, PrefetchStrategy, RenderMode, Routable, RouteMeta,
-    RoutePresentation,
+    normalize_path, HydrationMode, LinkActivation, PrefetchStrategy, RenderMode, Routable,
+    RouteMeta, RoutePresentation, RouteTransition,
 };
 pub use segment::{NoSegment, Segment};
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+pub use stack::WebPathStorage;
 pub use stack::{
-    HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouteEntry, RouterState,
-    Plan, Step, ViewId, Views, Visit,
+    decode_navigation_path, decode_navigation_path_with_limits, decode_path_hex,
+    encode_navigation_path, encode_navigation_path_with_limits, encode_path_hex, HistoryMode,
+    MemoryPathStorage, NavDirection, NavigationAction, NavigationError, NavigationPath,
+    NavigationPathEntry, NavigationTransition, PathDecodeError, PathEncodeError, PathLimits,
+    PathPersistence, PathStorage, Plan, RouteEntry, RouterState, Step, ViewId, Views, Visit,
+    DEFAULT_MAX_PATH_BYTES, DEFAULT_MAX_PATH_DEPTH, DEFAULT_MAX_PATH_ID_BYTES,
+    DEFAULT_MAX_PATH_MODALS, DEFAULT_MAX_PATH_URI_BYTES, NAVIGATION_PATH_MAGIC,
+    NAVIGATION_PATH_VERSION,
 };
 pub use tabs::{TabRouterState, TabSpec};
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub use web::BrowserHistoryBackend;
 pub use web::{
     is_safe_external_url, is_same_origin, normalize_base_path, sanitize_external_url, EntryState,
-    HistoryBackend, MemoryHistoryBackend, ScrollTarget, WebHistoryAdapter, WebHistoryError,
-    HISTORY_STATE_KEY, ROUTE_META_ATTR,
+    HistoryBackend, MemoryHistoryBackend, ScrollTarget, TabHistoryMode, WebHistoryAdapter,
+    WebHistoryError, HISTORY_STATE_KEY, ROUTE_META_ATTR,
 };
 
 /// Convenient prelude re-exporting everyday router types, macros, hooks, and components.
 pub mod prelude {
     pub use crate::channel::{NavPacket, RouterChannelBridge};
     pub use crate::deeplink::{
-        DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin, UnmatchedDeepLink,
+        hydrate_deep_link_stack, hydrate_deep_link_tabs, DeepLinkConfig, DeepLinkError,
+        DeepLinkHydrationError, DeepLinkHydrationLimits, DeepLinkMatch, DeepLinkOrigin,
+        DeepLinkPlan, DeepLinkPlanResolver, DeepLinkSegment, UnmatchedDeepLink,
     };
     #[cfg(feature = "devtools")]
     pub use crate::devtools::{
@@ -213,30 +239,48 @@ pub mod prelude {
     pub use crate::define_routes;
     pub use crate::define_split_route;
     pub use crate::view_ui::{
-        lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
-        try_use_back_gesture_state, try_use_hero_registry, try_use_router, try_use_tab_navigator,
-        use_active_modal, use_active_tab, use_back_gesture_state, use_can_pop_sync,
-        use_forbidden_route, use_guard, use_hero_registry, use_leave_guard, use_leave_guard_while,
-        use_params, use_query_state, use_route, use_router, use_search_param, use_tab_navigator,
-        use_url_param, use_url_state, BackGestureState, Hero, HeroRegistry, LeaveAttempt, Link,
-        ModalHost, NavDriver, Navigator, NestedOutlet, OpenLinkError, Outlet, QueryState,
-        RetentionPolicy, RouteRenderer, RouterProvider, SearchParam, TabNavigator, Tabs, UrlParam,
-        UrlState, WebHistoryNavDriver, DEFAULT_KEEP_STACK_MAX_ALIVE,
+        compute_split_geometry, lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
+        on_transition_end, on_transition_start, register_drawer_back_handler,
+        try_use_active_screen_chrome, try_use_back_gesture_state, try_use_hero_registry,
+        try_use_is_focused, try_use_navigation_bubbling, try_use_router, try_use_split_view,
+        try_use_tab_navigator, use_active_modal, use_active_screen_chrome, use_active_tab,
+        use_back_gesture_state, use_can_pop_sync, use_focus_effect, use_forbidden_route,
+        use_guard, use_hero_registry, use_is_focused, use_leave_guard, use_leave_guard_while,
+        use_navigation_bubbling, use_params, use_query_state, use_route, use_route_instance_id,
+        use_router, use_screen_chrome, use_screen_chrome_static, use_search_param, use_split_view,
+        use_tab_navigator, use_tab_reselect, use_tab_reselect_for, use_url_param, use_url_state,
+        BackGestureState, BackHistoryEntry, BubbleNavigator, BubbleResult, Hero, HeroRegistry,
+        LargeTitleMode, LeaveAttempt, Link, ModalHost, NavDriver, NavigationSplitView, Navigator,
+        NavigatorKind, NestedOutlet, OpenLinkError, Outlet, QueryState, ResolvedScreenChrome,
+        RetentionPolicy, RouteRenderer, RouterProvider, ScreenChrome, SearchParam, SearchScope,
+        SearchSubmitHandler, SearchSuggestion, SearchableConfig, SplitBreakpoints, SplitColumn,
+        SplitColumnVisibility,
+        SplitColumnWidths, SplitLayoutGeometry, SplitLayoutStyle, SplitSizeClass,
+        SplitViewController, TabNavigator, Tabs, ToolbarItem, ToolbarPlacement, TransitionEvent,
+        TransitionKind, UrlParam, UrlState, WebHistoryNavDriver, DEFAULT_KEEP_STACK_MAX_ALIVE,
     };
     pub use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
     pub use crate::query::QueryParams;
     pub use crate::route::{
-        HydrationMode, PrefetchStrategy, RenderMode, Routable, RouteMeta, RoutePresentation,
+        HydrationMode, LinkActivation, PrefetchStrategy, RenderMode, Routable, RouteMeta,
+        RoutePresentation, RouteTransition,
     };
     pub use crate::segment::Segment;
-    pub use crate::stack::{HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouterState};
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+    pub use crate::stack::WebPathStorage;
+    pub use crate::stack::{
+        decode_navigation_path, encode_navigation_path, HistoryMode, MemoryPathStorage,
+        NavDirection, NavigationAction, NavigationError, NavigationPath, NavigationPathEntry,
+        NavigationTransition, PathDecodeError, PathEncodeError, PathLimits, PathPersistence,
+        PathStorage, RouterState,
+    };
     pub use crate::tabs::{TabRouterState, TabSpec};
     #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
     pub use crate::web::BrowserHistoryBackend;
     pub use crate::web::{
         is_safe_external_url, is_same_origin, normalize_base_path, sanitize_external_url,
-        EntryState, HistoryBackend, MemoryHistoryBackend, ScrollTarget, WebHistoryAdapter,
-        WebHistoryError, ROUTE_META_ATTR,
+        EntryState, HistoryBackend, MemoryHistoryBackend, ScrollTarget, TabHistoryMode,
+        WebHistoryAdapter, WebHistoryError, ROUTE_META_ATTR,
     };
 }
 

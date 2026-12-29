@@ -1,0 +1,125 @@
+//! Presentation mode enum and per-slot style / scrim helpers backing [`super::RetainedOutlet`].
+
+use nativeview_abi::ColorRgba;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{Display, Visibility};
+use nativeview_view::SuspendedHideMode;
+
+use crate::stack::ViewId;
+
+use super::slide::Slide;
+
+/// Live presentation state of a mounted route slot inside [`super::RetainedOutlet`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SlotDisplayMode {
+    /// Active foreground route: visible, interactive, normal flow.
+    Active,
+    /// Retained background route: mounted, suspended scope, `display: none`, `aria-hidden`.
+    Suspended,
+    /// Previous stack route revealed underneath during an interactive edge-swipe-back gesture.
+    SwipeUnderlay,
+    /// Previous stack route kept visible underneath a resting `Sheet` or `Drawer` with a clickable
+    /// dimmed backdrop scrim that forwards presses to `pop()` (intercepted by `use_leave_guard`).
+    Backdrop,
+    /// A page sliding off the stack after Back, no longer interactive.
+    Departing,
+    /// Previous stack route kept laid out underneath an active native zoom destination so the host
+    /// can anchor its zoom transition and interactive swipe-to-dismiss to the source element.
+    ZoomUnderlay,
+    /// Primary pane kept interactive side-by-side beside an active [`crate::RoutePresentation::Split`]
+    /// detail route on wide viewports.
+    SplitPrimary { rtl: bool },
+    /// Active detail pane rendered side-by-side beside [`Self::SplitPrimary`] on wide viewports.
+    SplitDetail { rtl: bool },
+}
+
+pub(super) fn slot_style(
+    mode: SlotDisplayMode,
+    is_dialog: bool,
+    view: ViewId,
+    slide: Slide,
+) -> TypedStyle {
+    let style = match mode {
+        SlotDisplayMode::Suspended => return SuspendedHideMode::DisplayNone.hidden_style(),
+        SlotDisplayMode::Active => {
+            let base = TypedStyle::new()
+                .position_relative()
+                .width_pct(100.0)
+                .height_pct(100.0);
+            if is_dialog {
+                base.pointer_events_none()
+            } else {
+                base
+            }
+        }
+        SlotDisplayMode::Backdrop => TypedStyle::new()
+            .position_absolute()
+            .inset_top_px(0.0)
+            .inset_right_px(0.0)
+            .inset_bottom_px(0.0)
+            .inset_left_px(0.0),
+        SlotDisplayMode::SplitPrimary { rtl } => {
+            let s = TypedStyle::new()
+                .position_absolute()
+                .inset_top_px(0.0)
+                .inset_bottom_px(0.0)
+                .width_pct(35.0);
+            if rtl {
+                s.inset_right_px(0.0)
+            } else {
+                s.inset_left_px(0.0)
+            }
+        }
+        SlotDisplayMode::SplitDetail { rtl } => {
+            let s = TypedStyle::new()
+                .position_absolute()
+                .inset_top_px(0.0)
+                .inset_bottom_px(0.0)
+                .width_pct(65.0);
+            if rtl {
+                s.inset_left_px(0.0)
+            } else {
+                s.inset_right_px(0.0)
+            }
+        }
+        _ => TypedStyle::new()
+            .position_absolute()
+            .inset_top_px(0.0)
+            .inset_right_px(0.0)
+            .inset_bottom_px(0.0)
+            .inset_left_px(0.0)
+            .pointer_events_none(),
+    };
+    let style = style.display(Display::Flex).visibility(Visibility::Visible);
+    let style = match slide.transform(view) {
+        Some(transform) => style.transform(transform),
+        None => style,
+    };
+    let op = slide.opacity(view);
+    if op < 1.0 {
+        style.opacity(op)
+    } else {
+        style
+    }
+}
+
+pub(super) fn underlay_scrim(alpha: f32, interactive: bool) -> TypedStyle {
+    if alpha <= 0.0 && !interactive {
+        return TypedStyle::new().display(Display::None).pointer_events_none();
+    }
+    let alpha = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let style = TypedStyle::new()
+        .display(Display::Flex)
+        .position_absolute()
+        .inset_top_px(0.0)
+        .inset_right_px(0.0)
+        .inset_bottom_px(0.0)
+        .inset_left_px(0.0)
+        .visibility(Visibility::Visible)
+        .background(ColorRgba::rgba(0, 0, 0, alpha));
+    if interactive {
+        style
+    } else {
+        style.pointer_events_none()
+    }
+}

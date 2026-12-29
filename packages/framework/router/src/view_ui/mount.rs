@@ -13,8 +13,8 @@ use nativeview_reactive::{create_effect_in_scope, provide_context_in_scope, Scop
 use nativeview_view::{AnyView, ChildTarget, MountCx, View};
 
 use crate::gesture::EdgeSwipeConfig;
-use crate::route::Routable;
-use crate::stack::RouterState;
+use crate::route::{Routable, RouteTransition};
+use crate::stack::{encode_navigation_path_with_limits, PathPersistence, RouterState};
 use crate::web::{HistoryBackend, WebHistoryAdapter};
 
 use super::back::{BackGestureState, SystemBackBridge};
@@ -22,7 +22,7 @@ use super::elements::{
     make_modal_context, make_outlet_context, wrap_outlet_devtools, ModalHost, Outlet,
 };
 use super::hero::HeroRegistry;
-use super::retention::{RetentionPolicy, ScreenBoundaries, ScreenBuilder};
+use super::retention::{RetentionPolicy, ScreenBoundaries, ScreenBuilder, TransitionResolver};
 use super::{Navigator, RouteRenderer};
 
 pub(crate) struct SubtreeMount<R: Routable> {
@@ -34,6 +34,9 @@ pub(crate) struct SubtreeMount<R: Routable> {
     pub(crate) system_back: bool,
     pub(crate) edge_swipe: Option<EdgeSwipeConfig>,
     pub(crate) prefetch: Option<super::prefetch::PrefetchFn<R>>,
+    pub(crate) default_transition: RouteTransition,
+    pub(crate) transition_for: Option<TransitionResolver<R>>,
+    pub(crate) path_persistence: Option<PathPersistence>,
     pub(crate) child: Option<AnyView>,
 }
 
@@ -47,8 +50,13 @@ pub(crate) fn mount_router_subtree<R: Routable>(
     target: &mut ChildTarget<'_>,
 ) {
     let config = subtree.edge_swipe.unwrap_or_default();
-    let gesture =
-        BackGestureState::new_in_scope(router_scope, config, nav.action, subtree.edge_swipe.is_some());
+    let gesture = BackGestureState::new_in_scope(
+        router_scope,
+        config,
+        nav.action,
+        nav.direction,
+        subtree.edge_swipe.is_some(),
+    );
     let hero = HeroRegistry::new_in_scope(router_scope);
     hero.attach_to_surface(cx);
     create_effect_in_scope(router_scope, move || {
@@ -90,8 +98,19 @@ pub(crate) fn mount_router_subtree<R: Routable>(
             subtree.edge_swipe.is_some(),
             gesture,
             subtree.render_forbidden,
+            subtree.default_transition,
+            subtree.transition_for,
         ),
     );
+    if let Some(persist) = subtree.path_persistence {
+        create_effect_in_scope(router_scope, move || {
+            let _ = nav.rev.get();
+            let path = nav.to_navigation_path(persist.schema_version);
+            if let Ok(bytes) = encode_navigation_path_with_limits(&path, persist.limits) {
+                let _ = persist.storage.save(&persist.key, &bytes);
+            }
+        });
+    }
     let has_modal = subtree.render_modal.is_some();
     if let Some(modal_renderer) = subtree.render_modal {
         provide_context_in_scope(

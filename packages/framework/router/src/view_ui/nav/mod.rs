@@ -1,42 +1,73 @@
 //! [`Navigator`], [`TabNavigator`] and the hooks that read the current place.
 
+mod actions;
+mod bubble;
+mod chrome;
+mod header;
 mod leave;
+mod lifecycle;
 mod ops;
+mod preload;
 mod scope;
 mod scroll;
 mod tabs;
 
 use std::cell::RefCell;
-use std::fmt;
 use std::rc::Rc;
 
-use nativeview_app::DirectHostHandle;
-use nativeview_host_services::ServiceSlots;
 use nativeview_reactive::{
     batch, create_effect_in_scope, provide_context_in_scope, FlatStr, LocalSignal, ScopeId, Signal,
 };
 
-use crate::deeplink::{DeepLinkConfig, DeepLinkError, UnmatchedDeepLink};
-use crate::drain::linking::{drain_matching_routes, drain_matching_routes_with_fallback};
+use crate::deeplink::DeepLinkConfig;
 use crate::guard::{guard_fn, GuardDecision, GuardId, NavigationContext, NavigationGuard};
 use crate::route::Routable;
-use crate::stack::{HistoryMode, NavigationError, NavigationTransition, Plan, RouteEntry, Step, ViewId};
+use crate::stack::{
+    HistoryMode, NavDirection, NavigationError, NavigationTransition, Plan, RouteEntry, Step,
+    ViewId,
+};
 
 use super::driver::{NavDriver, SharedDriver};
 
+pub use actions::OpenLinkError;
+
+pub(crate) use bubble::{BubbleOutcome, NavigatorNode};
+pub use bubble::{
+    register_drawer_back_handler, try_use_navigation_bubbling, use_navigation_bubbling,
+    BubbleNavigator, BubbleResult, NavigatorKind, MAX_NAVIGATOR_BUBBLE_DEPTH,
+};
+pub(crate) use header::ScreenChromeRegistry;
+pub use chrome::{
+    BackHistoryEntry, LargeTitleMode, ResolvedScreenChrome, ScreenChrome, SearchScope,
+    SearchSubmitHandler, SearchSuggestion, SearchableConfig, ToolbarItem, ToolbarPlacement,
+};
+pub use header::{
+    try_use_active_screen_chrome, use_active_screen_chrome, use_screen_chrome,
+    use_screen_chrome_static,
+};
 pub use leave::{use_leave_guard, use_leave_guard_while, LeaveAttempt};
 pub(crate) use leave::{CurrentView, LeaveGuards, Leaving};
+pub(crate) use lifecycle::ScreenLifecycleHandle;
+pub use lifecycle::{
+    on_transition_end, on_transition_start, try_use_is_focused, use_focus_effect, use_is_focused,
+    TransitionEvent, TransitionKind,
+};
 use ops::{NoOps, ScreenOps};
 pub use ops::{
     try_use_router, use_active_modal, use_can_pop_sync, use_forbidden_route, use_guard, use_router,
 };
+pub(crate) use preload::{route_preload_key, PreloadQueue};
 pub(crate) use scope::{try_use_route_scope, Destination, RouteOps, RouteScope};
 pub use scope::{
-    use_params, use_query_state, use_route, use_search_param, use_url_param, use_url_state,
-    QueryState, RoutePart, SearchParam, UrlParam, UrlState,
+    use_params, use_query_state, use_route, use_route_instance_id, use_search_param, use_url_param,
+    use_url_state, QueryState, RoutePart, SearchParam, UrlParam, UrlState,
 };
 pub(crate) use scroll::ScrollHistory;
-pub use tabs::{try_use_tab_navigator, use_active_tab, use_tab_navigator, TabNavigator};
+pub(crate) use tabs::TabReselectContext;
+pub use tabs::{
+    try_use_tab_navigator, use_active_tab, use_tab_navigator, use_tab_reselect,
+    use_tab_reselect_for, TabNavigator,
+};
 
 /// Edits of the address since the view last updated.
 struct Turn<R> {
@@ -46,13 +77,18 @@ struct Turn<R> {
 }
 
 /// State of one router beside its history.
-struct Shared<R: Routable> {
+pub(super) struct Shared<R: Routable> {
     leave: LeaveGuards,
     scroll: ScrollHistory,
     turn: RefCell<Option<Turn<R>>>,
-    links: Option<DeepLinkConfig>,
+    pub(super) links: Option<DeepLinkConfig>,
     tab_index: Option<Signal<u32>>,
     prefetch: RefCell<Option<super::prefetch::RouterPrefetch<R>>>,
+    pub(super) preload: PreloadQueue<R>,
+    pub(super) node: RefCell<Option<Rc<NavigatorNode>>>,
+    pub(super) shell_lifecycle: ScreenLifecycleHandle,
+    pub(super) modal_lifecycle: RefCell<Option<ScreenLifecycleHandle>>,
+    pub(super) tab_reselect: RefCell<Option<TabReselectContext>>,
 }
 
 /// Copyable reactive navigation controller provided by [`super::RouterProvider`] and
@@ -61,6 +97,7 @@ pub struct Navigator<R: Routable> {
     pub(crate) driver: LocalSignal<SharedDriver<R>>,
     pub(crate) rev: Signal<u64>,
     pub(crate) action: LocalSignal<crate::NavigationAction>,
+    pub(crate) direction: LocalSignal<NavDirection>,
     pub(crate) forbidden: LocalSignal<Option<R>>,
     route_uri: Signal<FlatStr>,
     scope: RouteScope<R>,
@@ -76,34 +113,14 @@ impl<R: Routable> Clone for Navigator<R> {
     }
 }
 
-/// Why [`Navigator::open_link`] did not open a link.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OpenLinkError {
-    /// The link does not lead to a place in this app.
-    Link(DeepLinkError),
-    /// The place exists, but a guard refused to go there.
-    Navigation(NavigationError),
-}
-
-impl fmt::Display for OpenLinkError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Link(err) => err.fmt(f),
-            Self::Navigation(err) => err.fmt(f),
-        }
-    }
-}
-
-impl std::error::Error for OpenLinkError {}
-
 /// What the user agreed to: the place, and what is gone there.
 #[derive(Clone, PartialEq)]
-struct Leads<R> {
+pub(super) struct Leads<R> {
     to: R,
     left: Vec<ViewId>,
 }
 
-type NavResult<R> = Result<NavigationTransition<R>, NavigationError>;
+pub(super) type NavResult<R> = Result<NavigationTransition<R>, NavigationError>;
 
 impl<R: Routable> Navigator<R> {
     /// Creates the navigator of a router in `scope` and provides it, and everything a view reads
@@ -117,7 +134,10 @@ impl<R: Routable> Navigator<R> {
         initial_forbidden: Option<R>,
     ) -> Self {
         let entry = driver.with_untracked(|d| d.borrow().current_entry());
+        let has_initial_modal = driver.with_untracked(|d| !d.borrow().modals().is_empty());
         let _ = route_uri.set_str(&entry.route.to_path());
+        let shell_lifecycle = ScreenLifecycleHandle::new_in_scope(scope, !has_initial_modal);
+        let preload = PreloadQueue::new_in_scope(scope);
         let shared = Rc::new(Shared {
             leave: LeaveGuards::new_in_scope(scope),
             scroll: ScrollHistory::default(),
@@ -125,6 +145,11 @@ impl<R: Routable> Navigator<R> {
             links,
             tab_index,
             prefetch: RefCell::new(None),
+            preload,
+            node: RefCell::new(None),
+            shell_lifecycle: shell_lifecycle.clone(),
+            modal_lifecycle: RefCell::new(None),
+            tab_reselect: RefCell::new(None),
         });
         // The operations of the navigator need the navigator: tie the knot with its handles.
         let ops: LocalSignal<Rc<dyn RouteOps<R>>> = LocalSignal::new_in_scope(scope, Rc::new(NoOps));
@@ -132,18 +157,35 @@ impl<R: Routable> Navigator<R> {
             driver,
             rev: Signal::new_in_scope(scope, 0),
             action: LocalSignal::new_in_scope(scope, crate::NavigationAction::Snapshot),
+            direction: LocalSignal::new_in_scope(scope, NavDirection::Replace),
             forbidden: LocalSignal::new_in_scope(scope, initial_forbidden),
             route_uri,
             scope: RouteScope { entry: LocalSignal::new_in_scope(scope, entry), ops },
             shared: LocalSignal::new_in_scope(scope, Rc::clone(&shared)),
         };
         ops.set(nav.ops_for(None));
+        let kind = if shared.tab_index.is_some() {
+            NavigatorKind::Tabs
+        } else {
+            NavigatorKind::Stack
+        };
+        let node = NavigatorNode::register_in_scope(
+            scope,
+            kind,
+            move || nav.driver.try_with_untracked(|_| ()).is_ok() && nav.can_pop_sync(),
+            move || nav.try_local_back(),
+            move |uri| nav.try_local_navigate_uri(uri),
+        );
+        *shared.node.borrow_mut() = Some(node);
         provide_context_in_scope(scope, nav);
         provide_context_in_scope(scope, nav.scope);
         provide_context_in_scope(scope, shared.leave.clone());
+        provide_context_in_scope(scope, shell_lifecycle);
+        provide_context_in_scope(scope, ScreenChromeRegistry::new_in_scope(scope));
         create_effect_in_scope(scope, move || {
             let _ = nav.rev.get();
             shared.turn.take();
+            shared.shell_lifecycle.set_focused(!nav.has_modal());
         });
         nav
     }
@@ -153,12 +195,20 @@ impl<R: Routable> Navigator<R> {
         Rc::new(ScreenOps { nav: self, view })
     }
 
-    fn shared(&self) -> Rc<Shared<R>> {
+    pub(super) fn shared(&self) -> Rc<Shared<R>> {
         self.shared.with_untracked(Rc::clone)
     }
 
     pub(crate) fn scroll(&self) -> ScrollHistory {
         self.shared().scroll.clone()
+    }
+
+    pub(crate) fn preload_queue(&self) -> PreloadQueue<R> {
+        self.shared().preload.clone()
+    }
+
+    pub(crate) fn shell_lifecycle(&self) -> ScreenLifecycleHandle {
+        self.shared().shell_lifecycle.clone()
     }
 
     pub(super) fn notify_transition(&self) {
@@ -203,6 +253,7 @@ impl<R: Routable> Navigator<R> {
     fn target_of_step(&self, step: &Step<R>) -> Option<R> {
         match step {
             Step::Push(r)
+            | Step::PushWithId { route: r, .. }
             | Step::Replace(r)
             | Step::DeepLink(r)
             | Step::Adopt(r)
@@ -210,6 +261,7 @@ impl<R: Routable> Navigator<R> {
             Step::Branch { next, .. } => Some(next.clone()),
             Step::Pop => self.previous_route(),
             Step::PopToRoot => Some(self.with_driver(NavDriver::root_entry).route),
+            Step::Reset { routes, .. } | Step::HydrateTab { routes, .. } => routes.last().cloned(),
             Step::SwitchTab(idx) => {
                 if *idx == self.with_driver(NavDriver::active_tab_index) as usize {
                     Some(self.with_driver(NavDriver::root_entry).route)
@@ -229,16 +281,31 @@ impl<R: Routable> Navigator<R> {
 
     /// Carries out `plan`, after asking the leave guards that did not agree yet. They agreed to
     /// `agreed_to`; a plan that leads elsewhere by now asks everyone again.
-    fn go_on(
+    pub(super) fn go_on(
         &self,
         mut agreed: Vec<u64>,
         agreed_to: Option<&Leads<R>>,
         plan: Plan<R>,
     ) -> NavResult<R> {
         let driver = self.driver.with_untracked(Rc::clone);
-        let shown = self.shown();
-        let left = plan.left(shown.iter());
-        let stay: Vec<ViewId> = shown.iter().flat_map(|e| e.views.iter()).filter(|v| !left.contains(v)).copied().collect();
+        let (stack_entries, cursor, modals) = {
+            let d = driver.borrow();
+            let (entries, cursor) = d.stack_entries_and_cursor();
+            (entries, cursor, d.modals())
+        };
+        let shown: Vec<RouteEntry<R>> = stack_entries
+            .get(cursor)
+            .cloned()
+            .into_iter()
+            .chain(modals.iter().cloned())
+            .collect();
+        let left = plan.left(&stack_entries, cursor, &modals);
+        let stay: Vec<ViewId> = shown
+            .iter()
+            .flat_map(|e| e.views.iter())
+            .filter(|v| !left.contains(v))
+            .copied()
+            .collect();
         let to = if plan.is_modal() { shown[0].route.clone() } else { plan.route().clone() };
         let leads = Leads { to: plan.route().clone(), left };
         if agreed_to.is_some_and(|before| *before != leads) {
@@ -260,8 +327,19 @@ impl<R: Routable> Navigator<R> {
             driver.borrow_mut().refuse(&plan);
             return Err(NavigationError::Blocked);
         }
+        let prev_active_tab = self.with_driver(NavDriver::active_tab_index) as usize;
+        let is_tab_reselect = matches!(plan.again, Step::SwitchTab(idx) if idx == prev_active_tab);
+        let prev_top_modal = self.top_modal_entry().map(|e| e.entry_id);
         let done = driver.borrow_mut().commit(plan);
+        let next_top_modal = self.top_modal_entry().map(|e| e.entry_id);
+        if prev_top_modal.is_some()
+            && prev_top_modal != next_top_modal
+            && let Some(modal_lc) = shared.modal_lifecycle.borrow_mut().take()
+        {
+            modal_lc.set_focused(false);
+        }
         self.action.set(done.action);
+        self.direction.set(done.direction);
         if self.forbidden.with_untracked(Option::is_some) {
             self.forbidden.set(None);
         }
@@ -269,6 +347,11 @@ impl<R: Routable> Navigator<R> {
             shared.leave.has_left(&leads.left);
         }
         self.notify_transition();
+        if is_tab_reselect
+            && let Some(reselect) = shared.tab_reselect.borrow().clone()
+        {
+            reselect.emit(prev_active_tab);
+        }
         Ok(done)
     }
 
@@ -460,70 +543,6 @@ impl<R: Routable> Navigator<R> {
     /// Applies an inbound deep-link route onto the stack.
     pub fn apply_deep_link(&self, route: R) -> NavResult<R> {
         self.run(Step::DeepLink(route))
-    }
-
-    /// The link to `route` for other people and devices.
-    ///
-    /// In a browser, its address. Elsewhere, what [`DeepLinkConfig::link_for`] makes of the
-    /// configuration given to `with_deep_links`; without one, the bare path. [`Self::open_link`]
-    /// reads all of them.
-    pub fn link_to(&self, route: &R) -> String {
-        if let Some(url) = self.with_driver(|d| d.url_for(route)) {
-            return url;
-        }
-        let path = route.to_path();
-        let links = &self.shared().links;
-        links.as_ref().and_then(|links| links.link_for(&path)).unwrap_or(path)
-    }
-
-    /// The link to the current place: its view, selection and everything else in the address.
-    pub fn current_link(&self) -> String {
-        self.link_to(&self.current_route())
-    }
-
-    /// Goes to the place `link` leads to, as a new history entry.
-    pub fn open_link(&self, link: &str) -> Result<NavigationTransition<R>, OpenLinkError> {
-        let route = match self.with_driver(|d| d.route_of(link)) {
-            Some(route) => route,
-            None => {
-                let shared = self.shared();
-                let default = DeepLinkConfig::new();
-                let links = shared.links.as_ref().unwrap_or(&default);
-                links.match_uri::<R>(link).map_err(OpenLinkError::Link)?.route
-            }
-        };
-        self.apply_deep_link(route).map_err(OpenLinkError::Navigation)
-    }
-
-    /// Drains up to [`crate::MAX_PENDING_URLS`] pending deep-link URLs (`take_pending_url()`, the
-    /// linking queue only) from Direct-FFI or `ServiceSlots`, matches each against `config`, and
-    /// applies every matched route via [`Self::apply_deep_link`]. Notification taps drain through
-    /// [`crate::drain_notification_routes`] (automatic under `with_deep_links`).
-    pub fn drain_pending_deep_links(
-        &self,
-        config: &DeepLinkConfig,
-        host: Option<&DirectHostHandle>,
-        slots: Option<&ServiceSlots>,
-    ) -> usize {
-        drain_matching_routes::<R>(config, host, slots, |route| drop(self.apply_deep_link(route)))
-    }
-
-    /// Like [`Self::drain_pending_deep_links`], invoking `on_unmatched` for any URL that fails to
-    /// match a compiled-in route; returning `Some(route)` applies that fallback route.
-    pub fn drain_pending_deep_links_with_fallback(
-        &self,
-        config: &DeepLinkConfig,
-        host: Option<&DirectHostHandle>,
-        slots: Option<&ServiceSlots>,
-        on_unmatched: impl FnMut(&UnmatchedDeepLink) -> Option<R>,
-    ) -> usize {
-        drain_matching_routes_with_fallback::<R>(
-            config,
-            host,
-            slots,
-            |route| drop(self.apply_deep_link(route)),
-            on_unmatched,
-        )
     }
 
     /// Opens `route` inside the isolated modal overlay stack.

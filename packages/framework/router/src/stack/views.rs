@@ -31,19 +31,50 @@ pub struct Views {
 }
 
 impl Views {
-    /// Views of `route`. Each level takes its number from `serials`, or `new` where there is none.
-    pub(crate) fn of<R: Routable>(route: &R, serials: &[u64], new: u64) -> Self {
+    /// Views of `route` incorporating optional per-instance `instance_id` into the leaf [`ViewId`]
+    /// so distinct instances on the same path pattern never collide in retention slots.
+    pub(crate) fn of_with_id<R: Routable>(
+        route: &R,
+        instance_id: Option<&str>,
+        serials: &[u64],
+        new: u64,
+    ) -> Self {
         let paths = route.view_paths();
-        let serials: Vec<u64> = (0..paths.len()).map(|i| serials.get(i).copied().unwrap_or(new)).collect();
-        let ids = paths.iter().zip(&serials).map(|(path, &serial)| ViewId(xxh64(path.as_bytes(), serial))).collect();
+        let len = paths.len();
+        let serials: Vec<u64> = (0..len)
+            .map(|i| serials.get(i).copied().unwrap_or(new))
+            .collect();
+        let ids = paths
+            .iter()
+            .zip(&serials)
+            .enumerate()
+            .map(|(idx, (path, &serial))| {
+                let mut hash = xxh64(path.as_bytes(), serial);
+                if idx + 1 == len
+                    && let Some(key) = instance_id
+                {
+                    hash = xxh64(key.as_bytes(), hash ^ 0x9E37_79B9_7F4A_7C15);
+                }
+                ViewId(hash)
+            })
+            .collect();
         Self { serials, ids }
     }
 
-    /// Views of `route` when it is reached from here: those of the same path stay.
-    pub(crate) fn then<R: Routable>(&self, route: &R, new: u64) -> Self {
-        let same = Self::of(route, &self.serials, new);
-        let shared = self.shared_with(&same);
-        Self::of(route, &self.serials[..shared], new)
+    /// Views of `route` when it is reached from here: those of the same path and instance key stay.
+    pub(crate) fn then_with_id<R: Routable>(
+        &self,
+        route: &R,
+        prev_instance_id: Option<&str>,
+        next_instance_id: Option<&str>,
+        new: u64,
+    ) -> Self {
+        let same = Self::of_with_id(route, next_instance_id, &self.serials, new);
+        let mut shared = self.shared_with(&same);
+        if prev_instance_id != next_instance_id && shared == self.ids.len() && shared == same.ids.len() {
+            shared = shared.saturating_sub(1);
+        }
+        Self::of_with_id(route, next_instance_id, &self.serials[..shared], new)
     }
 
     /// Number of leading levels at which both show the same view.

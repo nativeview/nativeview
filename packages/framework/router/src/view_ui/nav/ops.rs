@@ -65,6 +65,10 @@ impl<R: Routable> RouteOps<R> for ScreenOps<R> {
         .map(drop)
     }
 
+    fn preload(&self, route: R) {
+        self.nav.preload(route);
+    }
+
     fn edit(&self, mode: HistoryMode, f: &mut dyn FnMut(&mut R)) -> Result<(), NavigationError> {
         let current = self.nav.current_entry();
         if self.view.is_some_and(|view| current.views.first() != Some(&view)) {

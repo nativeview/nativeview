@@ -13,6 +13,7 @@ mod hero_release;
 mod location;
 mod mobile_back;
 mod notification_drain;
+mod parity;
 mod retention;
 mod routes_and_state;
 mod title_sync;

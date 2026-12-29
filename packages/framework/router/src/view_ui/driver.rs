@@ -8,9 +8,12 @@ use std::rc::Rc;
 use crate::devtools::RouterHistoryEvent;
 use crate::guard::{GuardDecision, GuardId, NavigationContext, NavigationGuard};
 use crate::route::Routable;
-use crate::stack::{NavigationError, NavigationTransition, Plan, RouteEntry, RouterState, Step, ViewId};
+use crate::stack::{
+    NavigationError, NavigationPath, NavigationTransition, Plan, RouteEntry, RouterState, Step,
+    ViewId,
+};
 use crate::tabs::TabRouterState;
-use crate::web::{HistoryBackend, WebHistoryAdapter};
+use crate::web::{HistoryBackend, TabHistoryMode, WebHistoryAdapter};
 
 pub(crate) struct BoxedGuard<R>(pub(crate) Box<dyn NavigationGuard<R>>);
 
@@ -35,6 +38,19 @@ pub trait NavDriver<R: Routable> {
     }
     /// Returns the entry `delta` steps from the active one, if it is known.
     fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>>;
+    /// Finds the nearest entry index in `0..=cursor` matching `predicate`.
+    fn find_pop_to_index(&self, predicate: &dyn Fn(&R) -> bool) -> Option<usize>;
+    /// Returns all stack entries strictly behind the active cursor (`0..cursor`, root first).
+    fn back_stack_entries(&self) -> Vec<RouteEntry<R>>;
+    /// Returns the active stack's entries slice and cursor index for leave-guard accounting.
+    fn stack_entries_and_cursor(&self) -> (Vec<RouteEntry<R>>, usize);
+    /// Resolves the effective per-instance identity key (`get_id` or `Routable::route_instance_id`)
+    /// for `route`.
+    fn resolve_instance_id(&self, route: &R) -> Option<String> {
+        route.route_instance_id().map(std::borrow::Cow::into_owned)
+    }
+    /// Captures a versioned [`NavigationPath`] snapshot for cold-restart persistence.
+    fn to_navigation_path(&self, schema_version: u32) -> NavigationPath<R>;
     /// Returns the outermost views of all tabs' current entries (just the current one for
     /// non-tabbed routers) for [`super::RetentionPolicy::KeepTabs`].
     fn retained_tab_views(&self) -> Vec<ViewId> {
@@ -146,6 +162,21 @@ impl<R: Routable> NavDriver<R> for RouterState<R> {
     fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>> {
         self.entry_at(delta).cloned()
     }
+    fn find_pop_to_index(&self, predicate: &dyn Fn(&R) -> bool) -> Option<usize> {
+        self.find_pop_to_index(predicate)
+    }
+    fn back_stack_entries(&self) -> Vec<RouteEntry<R>> {
+        self.entries()[..self.cursor()].to_vec()
+    }
+    fn stack_entries_and_cursor(&self) -> (Vec<RouteEntry<R>>, usize) {
+        (self.entries().to_vec(), self.cursor())
+    }
+    fn resolve_instance_id(&self, route: &R) -> Option<String> {
+        RouterState::resolve_instance_id(self, route)
+    }
+    fn to_navigation_path(&self, schema_version: u32) -> NavigationPath<R> {
+        self.to_navigation_path(schema_version)
+    }
     fn modals(&self) -> Vec<RouteEntry<R>> {
         self.modals().to_vec()
     }
@@ -255,6 +286,21 @@ impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> 
     fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>> {
         self.adapter.entry_at(&self.router, delta).cloned()
     }
+    fn find_pop_to_index(&self, predicate: &dyn Fn(&R) -> bool) -> Option<usize> {
+        self.router.find_pop_to_index(predicate)
+    }
+    fn back_stack_entries(&self) -> Vec<RouteEntry<R>> {
+        self.router.entries()[..self.router.cursor()].to_vec()
+    }
+    fn stack_entries_and_cursor(&self) -> (Vec<RouteEntry<R>>, usize) {
+        (self.router.entries().to_vec(), self.router.cursor())
+    }
+    fn resolve_instance_id(&self, route: &R) -> Option<String> {
+        self.router.resolve_instance_id(route)
+    }
+    fn to_navigation_path(&self, schema_version: u32) -> NavigationPath<R> {
+        self.router.to_navigation_path(schema_version)
+    }
     fn modals(&self) -> Vec<RouteEntry<R>> {
         self.router.modals().to_vec()
     }
@@ -360,9 +406,30 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable, H: HistoryBackend> NavDriver<R> 
     }
     fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>> {
         match &self.1 {
-            Some(history) => history.entry_at(delta).cloned(),
-            None => self.0.borrow().active_stack().entry_at(delta).cloned(),
+            Some(history) if history.mode() != TabHistoryMode::PerTabStack => {
+                history.entry_at(delta).cloned()
+            }
+            _ => self.0.borrow().active_stack().entry_at(delta).cloned(),
         }
+    }
+    fn find_pop_to_index(&self, predicate: &dyn Fn(&R) -> bool) -> Option<usize> {
+        self.0.borrow().active_stack().find_pop_to_index(predicate)
+    }
+    fn back_stack_entries(&self) -> Vec<RouteEntry<R>> {
+        let tabs = self.0.borrow();
+        let stack = tabs.active_stack();
+        stack.entries()[..stack.cursor()].to_vec()
+    }
+    fn stack_entries_and_cursor(&self) -> (Vec<RouteEntry<R>>, usize) {
+        let tabs = self.0.borrow();
+        let stack = tabs.active_stack();
+        (stack.entries().to_vec(), stack.cursor())
+    }
+    fn resolve_instance_id(&self, route: &R) -> Option<String> {
+        self.0.borrow().resolve_instance_id(route)
+    }
+    fn to_navigation_path(&self, schema_version: u32) -> NavigationPath<R> {
+        self.0.borrow().to_navigation_path(schema_version)
     }
     fn retained_tab_views(&self) -> Vec<ViewId> {
         self.0.borrow().tab_current_views()
@@ -377,11 +444,19 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable, H: HistoryBackend> NavDriver<R> 
         self.0.borrow().depth()
     }
     fn can_go_back(&self) -> bool {
-        self.1.as_ref().is_some_and(|h| h.adapter.has_earlier_entry()) || self.0.borrow().can_go_back()
+        let cross_tab = self
+            .1
+            .as_ref()
+            .is_some_and(|h| h.mode() != TabHistoryMode::PerTabStack && h.adapter.has_earlier_entry());
+        cross_tab || self.0.borrow().can_go_back()
     }
     fn can_pop_sync(&self) -> bool {
         let tabs = self.0.borrow();
-        if let Some(h) = &self.1 && h.adapter.has_earlier_entry() && !tabs.has_modal() {
+        if let Some(h) = &self.1
+            && h.mode() != TabHistoryMode::PerTabStack
+            && h.adapter.has_earlier_entry()
+            && !tabs.has_modal()
+        {
             return h.entry_at(-1).is_none_or(|e| tabs.guards().evaluate(
                 Some(tabs.current_route()), e.route.clone(), crate::NavigationAction::Pop,
             ).into_result().is_ok());
@@ -389,7 +464,10 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable, H: HistoryBackend> NavDriver<R> 
         tabs.can_pop_sync()
     }
     fn can_go_forward(&self) -> bool {
-        self.1.as_ref().map_or_else(|| self.0.borrow().can_go_forward(), |h| h.adapter.has_later_entry())
+        match &self.1 {
+            Some(h) if h.mode() != TabHistoryMode::PerTabStack => h.adapter.has_later_entry(),
+            _ => self.0.borrow().can_go_forward(),
+        }
     }
     fn snapshot(&self) -> NavigationTransition<R> {
         let mut snapshot = self.0.borrow().snapshot();

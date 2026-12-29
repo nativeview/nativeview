@@ -29,6 +29,8 @@ pub(crate) trait RouteOps<R: Routable> {
     /// Whether a modal overlay is currently active above this router.
     fn has_modal(&self) -> bool { false }
     fn navigate(&self, route: R, to: Destination) -> Result<(), NavigationError>;
+    /// Warms `route` offscreen via the enclosing navigator's preload queue when supported.
+    fn preload(&self, _route: R) {}
     /// Changes the current route in place. Refused when the view it is for is not shown.
     fn edit(&self, mode: HistoryMode, f: &mut dyn FnMut(&mut R)) -> Result<(), NavigationError>;
     /// The part of type `R` of a route of the outermost type.
@@ -96,6 +98,13 @@ pub fn use_route<R: Routable>() -> Memo<R> {
     use_params::<R, R>(R::clone)
 }
 
+/// Returns a reactive [`Memo<Option<String>>`] of this screen entry's per-instance identity key
+/// (`get_id` / [`crate::RouteEntry::instance_id`]).
+pub fn use_route_instance_id<R: Routable>() -> Memo<Option<String>> {
+    let entry = use_route_scope::<R>().entry;
+    Memo::new(move || entry.with(|e| e.instance_id.clone()))
+}
+
 /// Returns a reactive [`Memo<P>`] of a part of the route this view belongs to. Its readers update
 /// only when `extract` returns something else.
 pub fn use_params<R: Routable, P: PartialEq + Clone + 'static>(
@@ -140,6 +149,17 @@ impl<R: Routable, T: PartialEq + Clone + 'static> UrlState<R, T> {
         self.try_get().unwrap_or_default()
     }
 
+    #[inline]
+    fn write_value(self, mode: HistoryMode, value: T) -> bool {
+        if self.scope.ops().is_none() {
+            return false;
+        }
+        if untrack(|| self.value.try_with(|cur| cur.as_ref() == Some(&value)).unwrap_or(false)) {
+            return true;
+        }
+        self.update(mode, |v| *v = value.clone())
+    }
+
     /// Changes the value in the current history entry: Back leaves the view. For a selection, a
     /// filter, a sort order. Zero allocations when `value` already matches the current state.
     ///
@@ -147,13 +167,7 @@ impl<R: Routable, T: PartialEq + Clone + 'static> UrlState<R, T> {
     /// a guard refused, or this view is no longer the one shown (or has ended).
     #[inline]
     pub fn set(self, value: T) -> bool {
-        if self.scope.ops().is_none() {
-            return false;
-        }
-        if untrack(|| self.value.try_with(|cur| cur.as_ref() == Some(&value)).unwrap_or(false)) {
-            return true;
-        }
-        self.update(HistoryMode::Replace, |v| *v = value.clone())
+        self.write_value(HistoryMode::Replace, value)
     }
 
     /// Changes the value in a new history entry: Back returns to the old one. For switching a tab
@@ -161,13 +175,7 @@ impl<R: Routable, T: PartialEq + Clone + 'static> UrlState<R, T> {
     /// Zero allocations when `value` already matches the current state.
     #[inline]
     pub fn push(self, value: T) -> bool {
-        if self.scope.ops().is_none() {
-            return false;
-        }
-        if untrack(|| self.value.try_with(|cur| cur.as_ref() == Some(&value)).unwrap_or(false)) {
-            return true;
-        }
-        self.update(HistoryMode::Push, |v| *v = value.clone())
+        self.write_value(HistoryMode::Push, value)
     }
 
     /// Changes the value in place with `f`.

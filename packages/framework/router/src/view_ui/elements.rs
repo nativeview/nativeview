@@ -1,29 +1,24 @@
-//! Router leaf views: [`Outlet`], [`ModalHost`], and [`Link`].
+//! Router outlet and modal host views: [`Outlet`] and [`ModalHost`].
 
 use std::rc::Rc;
 
-#[cfg(feature = "devtools")]
-use nativeview_reactive::on_cleanup;
-use nativeview_reactive::{current_scope_id, provide_context_in_scope, try_use_context, Memo};
-use nativeview_style::TypedStyle;
-use nativeview_linking::LinkValue;
-use nativeview_tables::tables::{
-    AriaCurrent, AriaRole, HeroTransitionMode, Interaction, SharedTransitionRole,
+use nativeview_reactive::{
+    current_scope_id, on_cleanup, provide_context_in_scope, try_use_context, LocalSignal, Memo,
 };
-use nativeview_view::{table_effect, table_fn, AnyView, AriaProps, ChildTarget, IntoProp, Match, MountCx, Node, View};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaRole, HeroTransitionMode, SharedTransitionRole};
+use nativeview_view::{AnyView, AriaProps, ChildTarget, Match, MountCx, Node, View};
 
 #[cfg(feature = "devtools")]
 use crate::devtools::{track_router_node, untrack_router_node, RouterNodeKind};
-use crate::query::QueryParams;
-use crate::route::{PrefetchStrategy, Routable};
-use crate::stack::{HistoryMode, RouteEntry};
+use crate::route::{Routable, RouteTransition};
+use crate::stack::RouteEntry;
 
 use super::back::{wrap_edge_swipe_container, BackGestureState};
 use super::hero_transition::{ReactiveSharedTransition, ZoomSlotContext};
-use super::nav::{try_use_route_scope, CurrentView, Destination, RoutePart};
-use super::prefetch::RouterPrefetch;
+use super::nav::{CurrentView, RoutePart, ScreenLifecycleHandle};
 use super::retention::{
-    NestedOutlet, OutletSource, RetainedOutlet, RetentionPolicy, ScreenBuilder,
+    NestedOutlet, OutletSource, RetainedOutlet, RetentionPolicy, ScreenBuilder, TransitionResolver,
 };
 use super::{use_router, Navigator, RouteRenderer};
 
@@ -74,6 +69,7 @@ pub(crate) fn wrap_outlet_devtools<R: Routable>(route: &R, view: AnyView) -> Any
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn make_outlet_context<R: Routable>(
     nav: Navigator<R>,
     screens: ScreenBuilder<R>,
@@ -81,6 +77,8 @@ pub(crate) fn make_outlet_context<R: Routable>(
     edge_swipe_enabled: bool,
     gesture: BackGestureState,
     forbidden: Option<RouteRenderer<R>>,
+    default_transition: RouteTransition,
+    transition_for: Option<TransitionResolver<R>>,
 ) -> OutletContext {
     let source = OutletSource {
         entry: Rc::new(move || {
@@ -91,6 +89,15 @@ pub(crate) fn make_outlet_context<R: Routable>(
         tab_views: Rc::new(move || nav.retained_tab_views()),
         ops_for: Rc::new(move |view| nav.ops_for(Some(view))),
         scroll: Some(nav.scroll()),
+        modal_open: Rc::new(move || {
+            let _ = nav.rev.get();
+            nav.has_modal()
+        }),
+        parent_focused: None,
+        preload: Some(nav.preload_queue()),
+        shell_lifecycle: Some(nav.shell_lifecycle()),
+        default_transition,
+        transition_for,
     };
     let edge_swipe: Option<Rc<dyn Fn(AnyView) -> AnyView>> = edge_swipe_enabled
         .then(|| Rc::new(move |slots| wrap_edge_swipe_container(nav, gesture, slots)) as Rc<_>);
@@ -140,8 +147,13 @@ fn wrap_forbidden_outlet<R: Routable>(
     )
 }
 
-pub(crate) fn make_modal_context<R: Routable>(nav: Navigator<R>, renderer: RouteRenderer<R>) -> ModalContext {
-    ModalContext { render: Rc::new(move || top_modal(nav, renderer.clone())) }
+pub(crate) fn make_modal_context<R: Routable>(
+    nav: Navigator<R>,
+    renderer: RouteRenderer<R>,
+) -> ModalContext {
+    ModalContext {
+        render: Rc::new(move || top_modal(nav, renderer.clone())),
+    }
 }
 
 /// The top modal of `nav`, shown with `renderer`.
@@ -151,16 +163,32 @@ fn top_modal<R: Routable>(nav: Navigator<R>, renderer: RouteRenderer<R>) -> AnyV
         nav.top_modal_entry()
     });
     AnyView::new(Match::new(top, move |modal: &Option<RouteEntry<R>>| {
-        let Some(modal) = modal else { return AnyView::empty() };
+        let Some(modal) = modal else {
+            return AnyView::empty();
+        };
         let scope = current_scope_id();
-        // Leaving the modal is leaving a view of its own.
-        provide_context_in_scope(scope, CurrentView(modal.views[0]));
+        // Leaving the modal is leaving a view of its own, and the top modal is focused.
+        provide_context_in_scope(
+            scope,
+            CurrentView(LocalSignal::new_in_scope(scope, modal.views[0])),
+        );
+        let modal_lifecycle = ScreenLifecycleHandle::new_in_scope(scope, true);
+        nav.set_active_modal_lifecycle(Some(modal_lifecycle.clone()));
+        let lifecycle_cleanup = modal_lifecycle.clone();
+        on_cleanup(move || lifecycle_cleanup.dispose());
+        provide_context_in_scope(scope, modal_lifecycle);
         let zoom_slot = ZoomSlotContext::new_in_scope(scope);
         zoom_slot.provide_in_scope(scope);
         let dialog = Node::new()
             .aria(AriaProps::new().role(AriaRole::Dialog).modal(true))
             .with(ReactiveSharedTransition(move || {
-                zoom_slot.tag().map(|tag| (tag, HeroTransitionMode::Native, SharedTransitionRole::ZoomDestination))
+                zoom_slot.tag().map(|tag| {
+                    (
+                        tag,
+                        HeroTransitionMode::Native,
+                        SharedTransitionRole::ZoomDestination,
+                    )
+                })
             }))
             .child(renderer.render(&modal.route));
         #[cfg(feature = "devtools")]
@@ -192,38 +220,6 @@ impl Outlet {
     }
 
     /// Creates the outlet of a frame: it shows the `#[nest]` part of the frame's route.
-    ///
-    /// The frame is built again when one of its own path fields changes, the page inside when the
-    /// path of the nested route does.
-    ///
-    /// ```rust
-    /// use nativeview_router::{define_routes, Outlet, Segment};
-    /// use nativeview_view::{Node, Text, View};
-    ///
-    /// define_routes! {
-    ///     pub enum AppRoute {
-    ///         #[route("/projects/:id/*page")]
-    ///         Project { id: u64, #[nest] page: ProjectPage },
-    ///     }
-    /// }
-    /// define_routes! {
-    ///     pub enum ProjectPage {
-    ///         #[route("/")]
-    ///         Overview,
-    ///         #[route("/documents/:name")]
-    ///         Document { name: Segment },
-    ///     }
-    /// }
-    ///
-    /// fn project_frame(id: u64) -> impl View {
-    ///     Node::new().child(Text(format!("Project {id}"))).child(Outlet::nested(
-    ///         |route: &mut AppRoute| match route {
-    ///             AppRoute::Project { page, .. } => Some(page),
-    ///         },
-    ///         |page: &ProjectPage| Text(format!("{page:?}")),
-    ///     ))
-    /// }
-    /// ```
     pub fn nested<P: Routable, R: Routable, V: View + 'static>(
         part: RoutePart<P, R>,
         render: impl Fn(&R) -> V + 'static,
@@ -307,261 +303,6 @@ impl View for ModalHost {
         }
         if let Some(ctx) = try_use_context::<ModalContext>() {
             (ctx.render)().mount(cx, target);
-        }
-    }
-}
-
-/// Navigation link to a route.
-///
-/// On the web it is an `<a href>` (with `nativeview-linking-web` installed on the backend): it can
-/// be opened in a new tab with a middle or Cmd/Ctrl click, copied from the context menu, and is
-/// found by crawlers. A plain click stays in the app. Assistive technology hears that it is a link,
-/// and whether it leads to the current page.
-pub struct Link<R: Routable> {
-    to: R,
-    replace: bool,
-    modal: bool,
-    exact: bool,
-    prefetch_strategy: Option<PrefetchStrategy>,
-    intent: Option<Box<dyn Fn(nativeview_reactive::ScopeId, R)>>,
-    style: Option<Box<dyn FnOnce(Node) -> Node>>,
-    test_id: Option<String>,
-    accessibility_label: Option<String>,
-    accessibility_hint: Option<String>,
-    child: AnyView,
-}
-
-impl<R: Routable> Link<R> {
-    /// Creates a link pushing `to` on press with content `child`.
-    pub fn new<V: View + 'static>(to: R, child: V) -> Self {
-        Self {
-            to,
-            replace: false,
-            modal: false,
-            exact: false,
-            prefetch_strategy: None,
-            intent: None,
-            style: None,
-            test_id: None,
-            accessibility_label: None,
-            accessibility_hint: None,
-            child: AnyView::new(child),
-        }
-    }
-
-    /// Overrides the [`PrefetchStrategy`] (`None`, `Intent`, `Hover`, `PointerDown`, or
-    /// `Viewport`) for this link. Defaults to [`Routable::prefetch_strategy`] (`Intent`).
-    #[inline]
-    pub fn prefetch_strategy(mut self, strategy: PrefetchStrategy) -> Self {
-        self.prefetch_strategy = Some(strategy);
-        self
-    }
-
-    /// Warm route data on pointer entry or press, including the first touch.
-    /// Return the future that calls `QueryClient::prefetch` for this destination.
-    /// Repeated events share the in-flight task, which ends with the link's scope.
-    pub fn prefetch(mut self, load: impl AsyncFn(R) + 'static) -> Self {
-        let load = Rc::new(load);
-        let task = std::cell::Cell::new(None::<nativeview_reactive::Task>);
-        self.intent = Some(Box::new(move |owner, route| {
-            if !task.get().is_some_and(|t| t.is_alive()) {
-                let load = load.clone();
-                task.set(nativeview_reactive::spawn_in_scope(owner, async move { load(route).await }));
-            }
-        }));
-        self
-    }
-
-    /// When `true`, replaces the current history entry instead of pushing.
-    #[inline]
-    pub fn replace(mut self, replace: bool) -> Self {
-        self.replace = replace;
-        self
-    }
-
-    /// When `true`, opens `to` on the modal overlay stack instead of the main stack.
-    #[inline]
-    pub fn modal(mut self, modal: bool) -> Self {
-        self.modal = modal;
-        self
-    }
-
-    /// A link is announced as the current one when it leads to the page shown, whatever is selected
-    /// or open there. When `true`, only if everything in its address is the same: for links that are
-    /// the tabs of one page.
-    #[inline]
-    pub fn exact(mut self, exact: bool) -> Self {
-        self.exact = exact;
-        self
-    }
-
-    /// Applies a static or reactive [`TypedStyle`] to the link node.
-    pub fn style<M>(mut self, style: impl IntoProp<TypedStyle, M> + 'static) -> Self {
-        self.style = Some(Box::new(move |node| node.style(style)));
-        self
-    }
-
-    /// Attaches a test identifier (`test_id`) for headless/E2E queries.
-    #[inline]
-    pub fn test_id(mut self, id: impl Into<String>) -> Self {
-        self.test_id = Some(id.into());
-        self
-    }
-
-    /// Sets the accessible label for links whose content does not say where they lead, like an icon.
-    #[inline]
-    pub fn accessibility_label(mut self, label: impl Into<String>) -> Self {
-        self.accessibility_label = Some(label.into());
-        self
-    }
-
-    /// Overrides the accessible hint exposed to screen readers.
-    #[inline]
-    pub fn accessibility_hint(mut self, hint: impl Into<String>) -> Self {
-        self.accessibility_hint = Some(hint.into());
-        self
-    }
-}
-
-/// Whether `current` is the place `link` leads to: the same views, with every parameter of the link.
-fn leads_to_current<R: Routable>(link: &R, current: &R) -> bool {
-    if link.view_paths() != current.view_paths() {
-        return false;
-    }
-    let (link, current) = (link.to_path(), current.to_path());
-    let (Ok((_, link)), Ok((_, current))) = (QueryParams::from_uri(&link), QueryParams::from_uri(&current))
-    else {
-        return false;
-    };
-    link.iter().all(|pair| current.iter().any(|other| other == pair))
-}
-
-impl<R: Routable> View for Link<R> {
-    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let scope = try_use_route_scope::<R>()
-            .expect("Link mounted outside a router of its route type");
-        let linked = self.to.clone();
-        let href = Memo::new(move || scope.ops().map_or_else(String::new, |ops| ops.href(&linked)));
-        #[cfg(feature = "devtools")]
-        let tracked_href = self.to.to_path();
-        let to = match (self.modal, self.replace) {
-            (true, _) => Destination::Modal,
-            (false, true) => Destination::History(HistoryMode::Replace),
-            (false, false) => Destination::History(HistoryMode::Push),
-        };
-        let (destination, exact) = (self.to.clone(), self.exact);
-        let current = Memo::new(move || {
-            scope
-                .entry
-                .with(|e| if exact { destination == e.route } else { leads_to_current(&destination, &e.route) })
-                .then_some(AriaCurrent::Page)
-        });
-        let chunk = self.to.split_chunk_id();
-        let strategy = self.prefetch_strategy.unwrap_or_else(|| self.to.prefetch_strategy());
-        let router_prefetch = try_use_context::<RouterPrefetch<R>>();
-        let has_router_prefetch = router_prefetch.as_ref().is_some_and(RouterPrefetch::has_handler);
-        let intent = (strategy != PrefetchStrategy::None
-            && (chunk.is_some() || self.intent.is_some() || has_router_prefetch))
-            .then(|| {
-                let route = self.to.clone();
-                let owner = current_scope_id();
-                Rc::new(move || {
-                    if let Some(rp) = &router_prefetch {
-                        rp.prefetch(&route);
-                    } else if let Some(id) = chunk {
-                        nativeview_view::prefetch_split_chunk(id);
-                    }
-                    if let Some(load) = &self.intent {
-                        load(owner, route.clone());
-                    }
-                })
-            });
-        let route = self.to;
-
-        let mut aria = AriaProps::new().role(AriaRole::Link).current(current);
-        if let Some(label) = self.accessibility_label {
-            aria = aria.label(label);
-        }
-        if let Some(hint) = self.accessibility_hint {
-            aria = aria.hint(hint);
-        }
-        let mut node = Node::new()
-            .aria(aria)
-            .with(table_fn(move |tx, node| {
-                tx.edit::<Interaction>(node).focusable(true);
-            }))
-            .with(table_effect(href, |tx, node, href: &String| LinkValue::new(href.as_str()).write(tx, node)))
-            .on_press(move |_ev| {
-                if let Some(ops) = scope.ops() {
-                    let _ = ops.navigate(route.clone(), to);
-                }
-            })
-            .child(self.child);
-
-        if let Some(intent) = intent {
-            match strategy {
-                PrefetchStrategy::None => {}
-                PrefetchStrategy::Intent => {
-                    let enter = intent.clone();
-                    let focus = intent.clone();
-                    node = node
-                        .on_focus(move |_| focus())
-                        .on_pointer(nativeview_abi::InteractionEvent::PointerEnter, move |_| enter())
-                        .on_pointer(nativeview_abi::InteractionEvent::PointerDown, move |_| intent());
-                }
-                PrefetchStrategy::Hover => {
-                    let focus = intent.clone();
-                    node = node
-                        .on_focus(move |_| focus())
-                        .on_pointer(nativeview_abi::InteractionEvent::PointerEnter, move |_| intent());
-                }
-                PrefetchStrategy::PointerDown => {
-                    node = node.on_pointer(
-                        nativeview_abi::InteractionEvent::PointerDown,
-                        move |_| intent(),
-                    );
-                }
-                PrefetchStrategy::Viewport => {
-                    let fired = std::cell::Cell::new(false);
-                    let gesture = super::back::try_use_back_gesture_state();
-                    node = node.on_layout(move |ev_cx| {
-                        let ev = ev_cx.event();
-                        if fired.get() || ev.width() <= 0.0 || ev.height() <= 0.0 {
-                            return;
-                        }
-                        if let Some(g) = gesture {
-                            let (vx, vy, vw, vh) = g.viewport_rect();
-                            if vw > 0.0 && (ev.x() + ev.width() <= vx || ev.x() >= vx + vw) {
-                                return;
-                            }
-                            if vh > 0.0 && (ev.y() + ev.height() <= vy || ev.y() >= vy + vh) {
-                                return;
-                            }
-                        }
-                        fired.set(true);
-                        intent();
-                    });
-                }
-            }
-        }
-        if let Some(tid) = self.test_id {
-            node = node.test_id(tid);
-        }
-        if let Some(style) = self.style {
-            node = style(node);
-        }
-        #[cfg(feature = "devtools")]
-        {
-            TrackRouterNodeView {
-                kind: RouterNodeKind::Link,
-                target_path: Some(tracked_href),
-                inner: node,
-            }
-            .mount(cx, target);
-        }
-        #[cfg(not(feature = "devtools"))]
-        {
-            node.mount(cx, target);
         }
     }
 }

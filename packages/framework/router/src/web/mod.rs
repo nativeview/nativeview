@@ -14,6 +14,7 @@ mod memory;
 mod tabs;
 mod title;
 pub(crate) use tabs::TabHistory;
+pub use tabs::TabHistoryMode;
 #[cfg(any(test, all(target_arch = "wasm32", feature = "web-dom")))]
 mod outbox;
 #[cfg(any(test, all(target_arch = "wasm32", feature = "web-dom")))]
@@ -21,21 +22,20 @@ mod throttle;
 mod url;
 
 use std::borrow::Cow;
-use std::fmt;
 use std::marker::PhantomData;
 
 use crate::query::{split_uri, QueryParams};
 use crate::route::{Routable, RouteMeta};
 use crate::stack::{
-    Edit, HistoryMode, NavigationAction, NavigationError, NavigationTransition, Plan, RouteEntry, RouterState, Step,
-    Views, Visit,
+    Edit, HistoryMode, NavigationAction, NavigationError, NavigationTransition, Plan, RouteEntry,
+    RouterState, Step, Views, Visit,
 };
 
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub use browser::BrowserHistoryBackend;
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub(crate) use browser::{on_page_hide, CloseQuestion};
-pub use entry_state::EntryState;
+pub use entry_state::{EntryState, ScrollTarget, WebHistoryError};
 pub use memory::MemoryHistoryBackend;
 pub use title::ROUTE_META_ATTR;
 pub use url::{is_safe_external_url, is_same_origin, normalize_base_path, sanitize_external_url};
@@ -47,38 +47,6 @@ use url::{
 
 /// Maximum number of entries retained for each scroll history.
 pub(crate) const MAX_SCROLL_ENTRIES: usize = 100;
-
-/// Errors returned by browser History API operations.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WebHistoryError {
-    /// No global `window` object was available.
-    NoWindow,
-    /// `window.history` could not be accessed.
-    HistoryUnavailable,
-    /// Registering the `"popstate"` event listener failed.
-    PopStateRegistrationFailed,
-}
-
-impl fmt::Display for WebHistoryError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::NoWindow => "browser window object is unavailable",
-            Self::HistoryUnavailable => "browser window.history is unavailable",
-            Self::PopStateRegistrationFailed => "failed to register popstate listener",
-        })
-    }
-}
-
-impl std::error::Error for WebHistoryError {}
-
-/// Recorded viewport scroll action for [`MemoryHistoryBackend`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ScrollTarget {
-    /// Scrolled viewport to `(0, 0)`.
-    Top,
-    /// Scrolled element with the given anchor ID into view.
-    Anchor(String),
-}
 
 /// Property of the browser's `history.state` holding an [`EntryState`]; other properties are left
 /// alone.
@@ -342,6 +310,25 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             Step::PopToRoot if self.position_of(router.entries()[0].entry_id).is_some() && self.position > 0 => {
                 (-(self.position as isize), step)
             }
+            Step::PopToIndex(index)
+                if index < router.cursor()
+                    && self
+                        .position_of(router.entries()[index].entry_id)
+                        .is_some() =>
+            {
+                let target_pos = self.position_of(router.entries()[index].entry_id).unwrap_or(self.position);
+                (target_pos as isize - self.position as isize, step)
+            }
+            Step::PopN(count) if count > 0 => {
+                let target_idx = router.cursor().saturating_sub(count);
+                if target_idx < router.cursor()
+                    && let Some(target_pos) = self.position_of(router.entries()[target_idx].entry_id)
+                {
+                    (target_pos as isize - self.position as isize, step)
+                } else {
+                    return router.plan(step);
+                }
+            }
             Step::Visit(visit) => return self.plan_visit(router, visit),
             step => return router.plan(step),
         };
@@ -406,8 +393,12 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         let plan = match state {
             None => router.plan(Step::Adopt(target.clone())),
             Some(state) => {
-                let views = Views::of(&target, &state.serials, state.entry_id);
-                let entry = RouteEntry { entry_id: state.entry_id, route: target.clone(), views };
+                let instance_id = router
+                    .get_id_ref()
+                    .and_then(|f| f(&target))
+                    .or_else(|| target.route_instance_id().map(Cow::into_owned));
+                let views = Views::of_with_id(&target, instance_id.as_deref(), &state.serials, state.entry_id);
+                let entry = RouteEntry { entry_id: state.entry_id, route: target.clone(), instance_id, views };
                 let index = Some(self.index_for(router, position));
                 router.plan(Step::Visit(Visit { entry, position: Some(position), index, truncate: false }))
             }
@@ -495,6 +486,11 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             }
             Edit::Append { .. } | Edit::Set | Edit::Stay => {
                 self.sync_transition(&transition);
+            }
+            Edit::Reset { .. } => {
+                self.positions.clear();
+                let entry = router.current().clone();
+                self.record(HistoryMode::Replace, &entry.route, entry.entry_id, &entry.views);
             }
             Edit::Move { .. } | Edit::Insert { .. } => {
                 let Some(position) = position else {
