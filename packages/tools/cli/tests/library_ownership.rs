@@ -60,7 +60,7 @@ fn copy_all_components(dir: &Path) -> AddReport {
         components.len() >= 22,
         "expected at least 22 Studio-copyable components from COMPONENT_SOURCES, got: {components:?}"
     );
-    fs::write(dir.join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    fs::write(dir.join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").expect("write nativeview.toml");
     let args = AddArgs {
         components,
         ..AddArgs::default()
