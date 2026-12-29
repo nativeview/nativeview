@@ -352,7 +352,7 @@ pub fn normalize_path(path: &str) -> Option<String> {
 }
 
 #[inline]
-fn strip_normalized_bounds(path: &str) -> Option<&str> {
+pub(crate) fn strip_normalized_bounds(path: &str) -> Option<&str> {
     let rest = path.strip_prefix('/')?;
     if rest.is_empty() {
         return Some("");
@@ -581,7 +581,7 @@ pub mod __private {
                 } else if let Some(name) = seg.strip_prefix(':') {
                     path.push('/');
                     if let Some((_, val)) = params.iter().find(|(k, _)| *k == name) {
-                        debug_assert!(crate::Segment::new(val.as_str()).is_some(), "`{pattern}`: no `{name}` can be {val:?}");
+                        debug_assert!(crate::Segment::is_valid(val), "`{pattern}`: no `{name}` can be {val:?}");
                         percent_encode_into(val, &mut path);
                     }
                 } else {
@@ -593,6 +593,7 @@ pub mod __private {
                 path.push('/');
             }
         }
-        query.append_to_path(&path)
+        query.append_into(&mut path);
+        path
     }
 }

@@ -157,7 +157,10 @@ impl<R: Routable> View for RetainedStackSlots<R> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let outlet_scope = self.outlet_scope;
         let source = self.source;
+        let pager = nativeview_reactive::try_use_context::<crate::view_ui::navigation::Pager<R>>()
+            .filter(|p| source.scroll.is_some() && p.owner == self.gesture.progress_signal());
         let mut st = StackSlots {
+            bar: pager.as_ref().map(|p| p.bar),
             token_palette: target.token_palette(),
             container: target.push_group(cx),
             outlet_scope,
@@ -196,7 +199,10 @@ impl<R: Routable> View for RetainedStackSlots<R> {
             let old_route_transition = old.map(|s| source.resolve_transition(&s.route.entry.peek().route));
             let active_route_transition = source.resolve_transition(&active.route);
             let direction = st.motion.slide.gesture.direction.peek();
-            let requested_transition = if direction == crate::stack::NavDirection::Backward {
+            let requested_transition = if pager.is_some()
+                && st.motion.slide.gesture.action.peek() == crate::NavigationAction::SwitchTab {
+                RouteTransition::None
+            } else if direction == crate::stack::NavDirection::Backward {
                 old_route_transition.unwrap_or(active_route_transition)
             } else {
                 active_route_transition
@@ -244,7 +250,7 @@ impl<R: Routable> View for RetainedStackSlots<R> {
             } else if is_modal_pres {
                 previous.clone().map(|p| (p, SlotDisplayMode::Backdrop))
             } else {
-                None
+                pager.as_ref().and_then(|p| p.neighbor()).map(|p| (p, SlotDisplayMode::Page))
             };
             untrack(|| {
                 let _ = with_mount_cx(payload, |cx| {
@@ -293,6 +299,7 @@ impl<R: Routable> View for RetainedStackSlots<R> {
 }
 
 struct StackSlots<R: Routable> {
+    bar: Option<crate::TabBarController>,
     token_palette: Option<nativeview_store::TokenPaletteId>,
     container: RegionId,
     outlet_scope: ScopeId,
@@ -555,7 +562,7 @@ impl<R: Routable> StackSlots<R> {
             } else {
                 self.hidden.take_snapshot(&view)
             };
-            self.mount_slot(cx, entry, mode, is_underlay, initial_focused, snapshot, positions)
+            self.mount_slot(cx, entry, mode, is_underlay && mode != SlotDisplayMode::Page, initial_focused, snapshot, positions)
         });
         if let Some(slot) = slot {
             slot.mode.set(mode);
@@ -569,7 +576,7 @@ impl<R: Routable> StackSlots<R> {
             .extend(self.hidden.iter().map(|(_, s)| RegionChild::Group(s.region)));
         let order_rank = |m: SlotDisplayMode| match m {
             SlotDisplayMode::ZoomUnderlay => 0u8,
-            SlotDisplayMode::SwipeUnderlay | SlotDisplayMode::Backdrop => 1,
+            SlotDisplayMode::Page | SlotDisplayMode::SwipeUnderlay | SlotDisplayMode::Backdrop => 1,
             SlotDisplayMode::SplitPrimary { .. } => 2,
             SlotDisplayMode::Active | SlotDisplayMode::SplitDetail { .. } => 3,
             SlotDisplayMode::Departing => 4,
@@ -607,6 +614,7 @@ impl<R: Routable> StackSlots<R> {
             screens: &self.screens,
             policy: self.policy,
             slide: self.motion.slide,
+            bar: self.bar,
         };
         mount_route_slot(
             &env,

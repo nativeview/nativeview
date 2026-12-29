@@ -40,6 +40,28 @@ pub(crate) struct SubtreeMount<R: Routable> {
     pub(crate) child: Option<AnyView>,
 }
 
+impl<R: Routable> SubtreeMount<R> {
+    pub(super) fn new<V: View + 'static>(
+        render: impl Fn(&R) -> V + 'static,
+        retention: RetentionPolicy,
+    ) -> Self {
+        Self {
+            render: RouteRenderer::new(render),
+            render_modal: None,
+            render_forbidden: None,
+            retention,
+            boundaries: ScreenBoundaries::default(),
+            system_back: true,
+            edge_swipe: None,
+            prefetch: None,
+            default_transition: RouteTransition::Default,
+            transition_for: None,
+            path_persistence: None,
+            child: None,
+        }
+    }
+}
+
 /// Provides shared navigation contexts (`BackGestureState`, `HeroRegistry`, `Outlet`, optional
 /// `ModalHost`) and mounts `SystemBackBridge` plus the router subtree.
 pub(crate) fn mount_router_subtree<R: Routable>(

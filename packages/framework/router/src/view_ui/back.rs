@@ -300,7 +300,7 @@ pub fn try_use_back_gesture_state() -> Option<BackGestureState> {
 
 /// Returns `true` when any live, connected top-layer [`Overlay`] currently owns close requests
 /// (`Escape` / `GoBack`), so the router yields Back to static `#0 CloseRequestAction` first.
-fn store_has_close_owning_overlay(store: &NodeStore) -> bool {
+pub(super) fn store_has_close_owning_overlay(store: &NodeStore) -> bool {
     let Some(storage) = store.table_storage(Overlay::slot()) else {
         return false;
     };
@@ -490,6 +490,8 @@ pub(crate) fn wrap_edge_swipe_container_with(
                 }
             };
             if !matches!(outcome, EdgeSwipeOutcome::Ignored) {
+                // Yield unclaimed sequences to a surrounding tab pager or drawer.
+                ev_cx.stop_propagation();
                 gesture.external.with_untracked(|e| e.set(false));
             }
             gesture.sync_outcome(outcome);

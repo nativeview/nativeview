@@ -22,7 +22,12 @@ impl Segment {
     /// `text` as a segment; `None` for the empty text, `.`, and `..`.
     pub fn new(text: impl Into<String>) -> Option<Self> {
         let text = text.into();
-        (!matches!(text.as_str(), "" | "." | "..")).then_some(Self(text))
+        Self::is_valid(&text).then_some(Self(text))
+    }
+
+    /// Whether a decoded component can be represented as a path segment.
+    pub fn is_valid(text: &str) -> bool {
+        !matches!(text, "" | "." | "..")
     }
 
     /// The text.

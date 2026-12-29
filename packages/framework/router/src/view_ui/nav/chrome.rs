@@ -324,6 +324,10 @@ pub struct BackHistoryEntry {
 /// [`use_screen_chrome`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScreenChrome {
+    /// Hide the horizontal tab bar when an input method is visible.
+    pub tab_bar_hide_on_keyboard: bool,
+    /// Preferred scroll response for the bottom tab bar.
+    pub tab_bar_minimize_behavior: crate::TabBarMinimizeBehavior,
     /// Screen title (falls back to `Routable::title()` when `None`).
     pub title: Option<Cow<'static, str>>,
     /// Optional subtitle shown beneath the title.
@@ -347,6 +351,18 @@ pub struct ScreenChrome {
 }
 
 impl ScreenChrome {
+    /// Hide horizontal navigation while the software keyboard is visible.
+    pub const fn tab_bar_hide_on_keyboard(mut self, hide: bool) -> Self {
+        self.tab_bar_hide_on_keyboard = hide;
+        self
+    }
+
+    /// Choose how bottom chrome reacts to scrolling on this screen.
+    pub const fn tab_bar_minimize_behavior(mut self, behavior: crate::TabBarMinimizeBehavior) -> Self {
+        self.tab_bar_minimize_behavior = behavior;
+        self
+    }
+
     /// Creates default empty navigation chrome.
     #[inline]
     pub fn new() -> Self {
@@ -434,6 +450,10 @@ impl ScreenChrome {
 /// Active resolved navigation chrome computed from the frontmost focused screen and stack history.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResolvedScreenChrome {
+    /// Hide the horizontal tab bar when an input method is visible.
+    pub tab_bar_hide_on_keyboard: bool,
+    /// Preferred scroll response for the bottom tab bar.
+    pub tab_bar_minimize_behavior: crate::TabBarMinimizeBehavior,
     /// Effective screen title.
     pub title: String,
     /// Optional subtitle.

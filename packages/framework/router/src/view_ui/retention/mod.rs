@@ -6,6 +6,7 @@ mod outlet;
 mod slide;
 mod slot;
 mod style;
+pub(crate) use style::underlay_scrim;
 
 use std::rc::Rc;
 
@@ -50,14 +51,14 @@ impl ScreenBoundaries {
 
 /// Builder methods of everything that shows screens and holds `boundaries: ScreenBoundaries`.
 macro_rules! screen_builders {
-    () => {
+    ($($owner:ident)?) => {
         /// Shows `view` in place of a screen while data it asked for loads (anything that suspends
         /// a [`nativeview_view::SuspenseBoundary`]). Everything around the outlet stays.
         pub fn loading<LV: nativeview_view::View + 'static>(
             mut self,
             view: impl Fn() -> LV + 'static,
         ) -> Self {
-            self.boundaries.loading =
+            self.$($owner.)?boundaries.loading =
                 Some(std::rc::Rc::new(move || nativeview_view::AnyView::new(view())));
             self
         }
@@ -72,7 +73,7 @@ macro_rules! screen_builders {
             ) -> EV
             + 'static,
         ) -> Self {
-            self.boundaries.error = Some(std::rc::Rc::new(move |report, retry| {
+            self.$($owner.)?boundaries.error = Some(std::rc::Rc::new(move |report, retry| {
                 nativeview_view::AnyView::new(view(report, retry))
             }));
             self

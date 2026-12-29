@@ -2,6 +2,8 @@
 //! re-tap pop-to-root semantics, and a shared modal overlay stack.
 
 mod actions;
+mod chrome;
+pub use chrome::{TabBadge, TabBarAccessory, TabBarAdaptation, TabBarMinimizeBehavior, TabBarScroll};
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -25,6 +27,10 @@ pub struct TabSpec<T, R> {
     pub id: String,
     /// Initial root route for this tab's independent stack.
     pub root: R,
+    /// Optional display label, defaulting to the root document title or stable tab ID.
+    pub label: Option<std::borrow::Cow<'static, str>>,
+    /// Optional tab status.
+    pub badge: TabBadge,
 }
 
 impl<T, R> TabSpec<T, R> {
@@ -34,7 +40,21 @@ impl<T, R> TabSpec<T, R> {
             key,
             id: id.into(),
             root,
+            label: None,
+            badge: TabBadge::None,
         }
+    }
+
+    /// Override the label displayed in the tab strip and sidebar.
+    pub fn label(mut self, text: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.label = Some(text.into());
+        self
+    }
+
+    /// Attach an unread mark, count or short status.
+    pub fn badge(mut self, badge: impl Into<TabBadge>) -> Self {
+        self.badge = badge.into();
+        self
     }
 }
 
@@ -43,6 +63,8 @@ struct TabSlot<T, R: Routable> {
     key: T,
     id: String,
     stack: RouterState<R>,
+    label: std::borrow::Cow<'static, str>,
+    badge: TabBadge,
 }
 
 /// Expo Router / `UITabBarController`-style tab router with independent history stacks per tab `T`
@@ -104,11 +126,15 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
             if index_by_key.insert(spec.key, idx).is_some() {
                 return Err(NavigationError::InvalidTabConfig("duplicate tab key"));
             }
+            let label = spec.label.or_else(|| spec.root.document_title())
+                .unwrap_or_else(|| spec.id.clone().into());
             let stack = RouterState::with_starting_id(spec.root, next_entry_id);
             next_entry_id = next_entry_id.saturating_add(1);
             tabs.push(TabSlot {
                 key: spec.key,
                 id: spec.id,
+                label,
+                badge: spec.badge,
                 stack,
             });
         }
@@ -476,6 +502,10 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
     ) -> Result<NavigationTransition<R>, NavigationError> {
         let plan = self.plan_hydrate_tab_stack(target_tab, routes, modals)?;
         Ok(self.commit(plan))
+    }
+
+    pub(crate) fn bar_items(&self) -> impl Iterator<Item = (&str, &TabBadge)> {
+        self.tabs.iter().map(|t| (t.label.as_ref(), &t.badge))
     }
 
     pub(crate) fn tab_current_entry(&self, index: usize) -> Option<&RouteEntry<R>> {

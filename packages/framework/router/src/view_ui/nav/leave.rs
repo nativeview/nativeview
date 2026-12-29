@@ -148,6 +148,24 @@ impl LeaveGuards {
             Some(view) => leaving.left.contains(&view) || (leaving.stay.contains(&view) && !(g.shown)(leaving.to)),
             None => !leaving.left.is_empty() || !(g.shown)(leaving.to),
         }).cloned().collect();
+        self.ask(concerned, agreed, again)
+    }
+
+    /// The panel owns its own guard scope. Every editor inside leaves together.
+    pub(crate) fn agree_to_dismiss(
+        &self,
+        agreed: &mut Vec<u64>,
+        again: &Rc<dyn Fn(Vec<u64>) -> bool>,
+    ) -> bool {
+        let concerned = self.0.guards.borrow().iter().rev().cloned().collect();
+        self.ask(concerned, agreed, again)
+    }
+
+    pub(crate) fn invalidate(&self) {
+        self.0.open.set(0);
+    }
+
+    fn ask(&self, concerned: Vec<LeaveGuard>, agreed: &mut Vec<u64>, again: &Rc<dyn Fn(Vec<u64>) -> bool>) -> bool {
         for guard in concerned {
             if agreed.contains(&guard.id) || !untrack(|| (guard.when)()) {
                 continue;

@@ -20,6 +20,8 @@ mod hero_transition;
 mod link;
 mod mount;
 mod nav;
+mod navigation;
+pub use navigation::*;
 mod prefetch;
 mod retention;
 mod split;
@@ -95,6 +97,8 @@ impl<R: Routable> PartialEq for RouteRenderer<R> {
 
 /// Convenient prelude for `nativeview-view` routing apps.
 pub mod prelude {
+    pub use super::navigation::*;
+    pub use crate::{PageSwipe, TabBadge, TabBarAccessory, TabBarAdaptation, TabBarMinimizeBehavior, TabBarScroll};
     pub use super::{
         compute_split_geometry, lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
         on_transition_end, on_transition_start, register_drawer_back_handler,

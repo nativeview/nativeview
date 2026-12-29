@@ -215,7 +215,7 @@ impl QueryParams {
     ) -> Result<Self, PercentDecodeError> {
         let mut entries = Vec::new();
         if let Some(q) = raw_query {
-            for (k, v) in RawQueryIter::new(q) {
+            for (k, v) in (RawQueryIter { rest: q }) {
                 let dk = percent_decode(k)?.into_owned();
                 let dv = percent_decode(v)?.into_owned();
                 entries.push((dk, dv));
@@ -326,42 +326,58 @@ impl QueryParams {
         String::new()
     }
 
-    /// Encodes all query parameters using RFC 3986 percent-encoding (without leading `?`).
+    /// Encodes the query in insertion order, without a leading question mark.
     pub fn encode_query(&self) -> String {
         let mut out = String::new();
-        for (idx, (k, v)) in self.entries.iter().enumerate() {
-            if idx > 0 {
-                out.push('&');
-            }
-            percent_encode_into(k, &mut out);
-            out.push('=');
-            percent_encode_into(v, &mut out);
-        }
+        encode_pairs(&mut out, self.iter());
         out
+    }
+
+    /// Encode pairs sorted by decoded key and then value. Keeps duplicates and leaves
+    /// insertion order intact for readers of this object. Excludes the fragment.
+    pub fn canonical_query(&self) -> String {
+        if self.entries.is_sorted() {
+            return self.encode_query();
+        }
+        let mut pairs: Vec<_> = self.iter().collect();
+        pairs.sort_unstable();
+        let mut out = String::new();
+        encode_pairs(&mut out, pairs);
+        out
+    }
+
+    /// Order decoded parameters in place for canonical serialization.
+    pub fn sort_canonical(&mut self) {
+        self.entries.sort_unstable();
     }
 
     /// Appends `?query` and/or `#fragment` (RFC 3986 encoded) onto `path`.
     pub fn append_to_path(&self, path: &str) -> String {
-        if self.entries.is_empty() && self.fragment.is_none() {
-            return path.to_owned();
-        }
-        let mut out = String::with_capacity(path.len() + self.entries.len() * 16 + 8);
-        out.push_str(path);
+        let mut out = path.to_owned();
+        self.append_into(&mut out);
+        out
+    }
+
+    /// Write query and fragment directly into a URL buffer.
+    pub fn append_into(&self, out: &mut String) {
         if !self.entries.is_empty() {
             out.push('?');
-            for (idx, (k, v)) in self.entries.iter().enumerate() {
-                if idx > 0 {
-                    out.push('&');
-                }
-                percent_encode_into(k, &mut out);
-                out.push('=');
-                percent_encode_into(v, &mut out);
-            }
+            encode_pairs(out, self.iter());
         }
         if let Some(frag) = &self.fragment {
             out.push('#');
-            percent_encode_into(frag, &mut out);
+            percent_encode_into(frag, out);
         }
-        out
+    }
+}
+
+fn encode_pairs<'a>(out: &mut String, pairs: impl IntoIterator<Item = (&'a str, &'a str)>) {
+    for (idx, (k, v)) in pairs.into_iter().enumerate() {
+        if idx > 0 {
+            out.push('&');
+        }
+        percent_encode_into(k, out);
+        out.push('=');
+        percent_encode_into(v, out);
     }
 }

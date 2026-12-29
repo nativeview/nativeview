@@ -104,6 +104,11 @@ pub mod stack;
 pub mod tabs;
 pub mod view_ui;
 pub mod web;
+pub mod url;
+
+pub use url::{canonical_path, canonical_uri, slugify, InvalidSlugId, SlugId};
+pub use gesture::PageSwipe;
+pub use tabs::{TabBadge, TabBarAccessory, TabBarAdaptation, TabBarMinimizeBehavior, TabBarScroll};
 
 #[doc(hidden)]
 pub use nativeview_view as __nativeview_view;
@@ -150,6 +155,8 @@ pub use drain::{
     MAX_NOTIFICATION_PENDING_EVENTS, MAX_PENDING_URLS, NV_MOD_LINKING_SERVICE_ID,
     NV_MOD_NOTIFICATIONS_SERVICE_ID,
 };
+pub use view_ui::{MaterialTopTabNavigator, TopTabNavigator, TabBarController, try_use_tab_bar};
+pub use view_ui::{DrawerConfig, DrawerController, DrawerEdge, DrawerGeometry, DrawerNavigator, DrawerType, try_use_drawer};
 pub use view_ui::{
     compute_split_geometry, lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
     on_transition_end, on_transition_start, register_drawer_back_handler,
@@ -209,6 +216,10 @@ pub use web::{
 
 /// Convenient prelude re-exporting everyday router types, macros, hooks, and components.
 pub mod prelude {
+    pub use crate::{MaterialTopTabNavigator, TopTabNavigator, TabBarController, try_use_tab_bar};
+    pub use crate::{DrawerConfig, DrawerController, DrawerEdge, DrawerGeometry, DrawerNavigator, DrawerType, try_use_drawer};
+    pub use crate::url::{canonical_path, canonical_uri, slugify, InvalidSlugId, SlugId};
+    pub use crate::{PageSwipe, TabBadge, TabBarAccessory, TabBarAdaptation, TabBarMinimizeBehavior, TabBarScroll};
     pub use crate::channel::{NavPacket, RouterChannelBridge};
     pub use crate::deeplink::{
         hydrate_deep_link_stack, hydrate_deep_link_tabs, DeepLinkConfig, DeepLinkError,

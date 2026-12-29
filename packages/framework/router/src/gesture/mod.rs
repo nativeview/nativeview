@@ -6,6 +6,8 @@
 //! without triggering allocations or interfering with vertical scrolling near the screen edge.
 
 mod presentation;
+mod page;
+pub use page::PageSwipe;
 pub(crate) use presentation::{DragAxis, PresentationDrag};
 
 /// Configuration for [`InteractiveBackGesture`] edge-band detection, axis locking, commit

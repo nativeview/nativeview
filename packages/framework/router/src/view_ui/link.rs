@@ -6,8 +6,6 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use nativeview_abi::{InteractionEvent, ValidatedEvent, NV_POINTER_TYPE_TOUCH};
-#[cfg(feature = "devtools")]
-use nativeview_reactive::on_cleanup;
 use nativeview_reactive::{current_scope_id, try_use_context, Memo};
 use nativeview_linking::LinkValue;
 use nativeview_style::TypedStyle;
@@ -15,7 +13,7 @@ use nativeview_tables::tables::{AriaCurrent, AriaRole, Interaction};
 use nativeview_view::{table_effect, table_fn, AnyView, AriaProps, ChildTarget, IntoProp, MountCx, Node, View};
 
 #[cfg(feature = "devtools")]
-use crate::devtools::{track_router_node, untrack_router_node, RouterNodeKind};
+use crate::devtools::RouterNodeKind;
 use crate::query::QueryParams;
 use crate::route::{LinkActivation, PrefetchStrategy, Routable};
 use crate::stack::HistoryMode;
@@ -226,26 +224,6 @@ fn leads_to_current<R: Routable>(link: &R, current: &R) -> bool {
     };
     link.iter()
         .all(|pair| current.iter().any(|other| other == pair))
-}
-
-#[cfg(feature = "devtools")]
-struct TrackLinkNodeView<V> {
-    target_path: Option<String>,
-    inner: V,
-}
-
-#[cfg(feature = "devtools")]
-impl<V: View> View for TrackLinkNodeView<V> {
-    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let mut captured = None;
-        target.capture_first_node(&mut captured, |sub| {
-            self.inner.mount(cx, sub);
-        });
-        if let Some(node) = captured {
-            track_router_node(node, RouterNodeKind::Link, self.target_path);
-            on_cleanup(move || untrack_router_node(node));
-        }
-    }
 }
 
 impl<R: Routable> View for Link<R> {
@@ -544,7 +522,8 @@ impl<R: Routable> View for Link<R> {
         }
         #[cfg(feature = "devtools")]
         {
-            TrackLinkNodeView {
+            super::elements::TrackRouterNodeView {
+                kind: RouterNodeKind::Link,
                 target_path: Some(tracked_href),
                 inner: node,
             }

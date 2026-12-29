@@ -2,6 +2,8 @@
 //! normalization, base-prefix stripping, and declarative synthetic back-stack hydration.
 
 mod hydrate;
+mod slug;
+pub use slug::{slugify, InvalidSlugId, SlugId};
 
 use std::fmt;
 

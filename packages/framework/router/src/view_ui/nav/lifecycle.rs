@@ -149,29 +149,17 @@ impl ScreenLifecycleHandle {
 
     /// Invokes every registered [`on_transition_start`] callback for this screen.
     pub(crate) fn emit_transition_start(&self, event: TransitionEvent) {
-        let listeners: Vec<TransitionCb> = self
-            .inner
-            .transition_starts
-            .borrow()
-            .iter()
-            .map(|(_, cb)| Rc::clone(cb))
-            .collect();
-        for cb in listeners {
-            if let Ok(mut f) = cb.try_borrow_mut() {
-                (f)(event);
-            }
-        }
+        Self::emit(&self.inner.transition_starts, event);
     }
 
     /// Invokes every registered [`on_transition_end`] callback for this screen.
     pub(crate) fn emit_transition_end(&self, event: TransitionEvent) {
-        let listeners: Vec<TransitionCb> = self
-            .inner
-            .transition_ends
-            .borrow()
-            .iter()
-            .map(|(_, cb)| Rc::clone(cb))
-            .collect();
+        Self::emit(&self.inner.transition_ends, event);
+    }
+
+    fn emit(entries: &RefCell<Vec<(u64, TransitionCb)>>, event: TransitionEvent) {
+        // A callback may unmount its own screen. Release the registry borrow before dispatch.
+        let listeners: Vec<_> = entries.borrow().iter().map(|(_, cb)| Rc::clone(cb)).collect();
         for cb in listeners {
             if let Ok(mut f) = cb.try_borrow_mut() {
                 (f)(event);

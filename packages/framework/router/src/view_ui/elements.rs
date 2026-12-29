@@ -33,10 +33,10 @@ pub(crate) struct ModalContext {
 }
 
 #[cfg(feature = "devtools")]
-struct TrackRouterNodeView<V> {
-    kind: RouterNodeKind,
-    target_path: Option<String>,
-    inner: V,
+pub(super) struct TrackRouterNodeView<V> {
+    pub(super) kind: RouterNodeKind,
+    pub(super) target_path: Option<String>,
+    pub(super) inner: V,
 }
 
 #[cfg(feature = "devtools")]

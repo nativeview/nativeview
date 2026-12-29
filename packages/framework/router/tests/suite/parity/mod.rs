@@ -45,3 +45,6 @@ mod lifecycle_tabs_and_deeplink;
 mod regressions;
 mod split_chrome_and_link;
 mod transitions_and_stack;
+mod recipes;
+mod swipe;
+mod navigators;

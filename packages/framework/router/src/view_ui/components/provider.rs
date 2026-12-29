@@ -26,10 +26,8 @@ use super::super::mount::{
     apply_history_initial_or_restored, apply_initial_or_restored, mount_router_subtree,
     SubtreeMount,
 };
-use super::super::prefetch::{prefetch_builders, PrefetchFn};
-use super::super::retention::{
-    screen_builders, RetentionPolicy, ScreenBoundaries, TransitionResolver,
-};
+use super::super::prefetch::prefetch_builders;
+use super::super::retention::{screen_builders, RetentionPolicy};
 use super::super::{Navigator, RouteRenderer, SharedDriver, WebHistoryNavDriver};
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 use super::attach_history;
@@ -51,20 +49,9 @@ pub struct RouterProvider<R: Routable> {
     history_hook: Option<HistoryHook<R>>,
     deep_links: DeepLinkSetup<R>,
     on_dispose: Option<Box<dyn FnOnce()>>,
-    render: RouteRenderer<R>,
-    render_modal: Option<RouteRenderer<R>>,
-    render_forbidden: Option<RouteRenderer<R>>,
-    retention: RetentionPolicy,
-    boundaries: ScreenBoundaries,
-    system_back: bool,
-    edge_swipe: Option<EdgeSwipeConfig>,
-    prefetch: Option<PrefetchFn<R>>,
-    default_transition: RouteTransition,
-    transition_for: Option<TransitionResolver<R>>,
-    path_persistence: Option<PathPersistence>,
+    subtree: SubtreeMount<R>,
     #[cfg(feature = "devtools")]
     devtools_attach: Option<Option<DeepLinkConfig>>,
-    child: Option<AnyView>,
 }
 
 impl<R: Routable> RouterProvider<R> {
@@ -86,20 +73,9 @@ impl<R: Routable> RouterProvider<R> {
             history_hook: None,
             deep_links: DeepLinkSetup::default(),
             on_dispose: None,
-            render: RouteRenderer::new(render),
-            render_modal: None,
-            render_forbidden: None,
-            retention: RetentionPolicy::default_for_router(),
-            boundaries: ScreenBoundaries::default(),
-            system_back: true,
-            edge_swipe: None,
-            prefetch: None,
-            default_transition: RouteTransition::Default,
-            transition_for: None,
-            path_persistence: None,
+            subtree: SubtreeMount::new(render, RetentionPolicy::default_for_router()),
             #[cfg(feature = "devtools")]
             devtools_attach: None,
-            child: None,
         }
     }
 
@@ -117,20 +93,20 @@ impl<R: Routable> RouterProvider<R> {
     /// [`RouteTransition::Default`].
     #[inline]
     pub fn default_transition(mut self, transition: RouteTransition) -> Self {
-        self.default_transition = transition;
+        self.subtree.default_transition = transition;
         self
     }
 
     /// Configures a per-route [`RouteTransition`] selector overriding route defaults.
     pub fn transition_for(mut self, f: impl Fn(&R) -> RouteTransition + 'static) -> Self {
-        self.transition_for = Some(Rc::new(f));
+        self.subtree.transition_for = Some(Rc::new(f));
         self
     }
 
     /// Attaches versioned cold-restart [`crate::NavigationPath`] persistence via [`PathPersistence`].
     /// Corrupt or schema-mismatched payloads fall back gracefully to the initial route.
     pub fn with_path_persistence(mut self, persistence: PathPersistence) -> Self {
-        self.path_persistence = Some(persistence);
+        self.subtree.path_persistence = Some(persistence);
         self
     }
 
@@ -187,78 +163,7 @@ impl<R: Routable> RouterProvider<R> {
         self.with_guard(guard_fn(f))
     }
 
-    deep_link_builders!();
-    screen_builders!();
-    prefetch_builders!();
-
-    /// Configures the modal overlay renderer consumed by [`crate::ModalHost`].
-    pub fn with_modal<MV: View + 'static>(
-        mut self,
-        render_modal: impl Fn(&R) -> MV + 'static,
-    ) -> Self {
-        self.render_modal = Some(RouteRenderer::new(render_modal));
-        self
-    }
-
-    /// Configures a 403 Forbidden fallback view rendered inside [`crate::Outlet`] whenever a guard
-    /// denies navigation with [`GuardDecision::Forbidden`].
-    pub fn on_forbidden<FV: View + 'static>(
-        mut self,
-        render_forbidden: impl Fn(&R) -> FV + 'static,
-    ) -> Self {
-        self.render_forbidden = Some(RouteRenderer::new(render_forbidden));
-        self
-    }
-
-    /// Registers an additional cleanup callback invoked when this router scope disposes.
-    pub fn on_dispose(mut self, f: impl FnOnce() + 'static) -> Self {
-        self.on_dispose = Some(Box::new(f));
-        self
-    }
-
-    /// Configures how inactive route entries are retained (`Unmount`, `KeepStack`, or `KeepTabs`).
-    #[inline]
-    pub fn retention(mut self, policy: RetentionPolicy) -> Self {
-        self.retention = policy;
-        self
-    }
-
-    /// Enables or disables automatic system Back interception (`GoBack` / Android Predictive Back
-    /// `SceneFact::BackHandler` synced with `can_pop_sync`). Enabled (`true`) by default.
-    #[inline]
-    pub fn system_back(mut self, enabled: bool) -> Self {
-        self.system_back = enabled;
-        self
-    }
-
-    /// Enables interactive leading-edge swipe-back gestures on [`crate::Outlet`] with `config`.
-    #[inline]
-    pub fn with_edge_swipe_back(mut self, config: EdgeSwipeConfig) -> Self {
-        self.edge_swipe = Some(config);
-        self
-    }
-
-    /// Sets an explicit child layout shell (containing [`crate::Outlet`] / [`crate::ModalHost`]).
-    pub fn child<CV: View + 'static>(mut self, child: CV) -> Self {
-        self.child = Some(AnyView::new(child));
-        self
-    }
-
-    /// Registers the runtime `"nv.router"` DevTools plugin automatically while this provider is
-    /// mounted (`devtools` feature).
-    #[cfg(feature = "devtools")]
-    pub fn with_devtools(mut self) -> Self {
-        self.devtools_attach = Some(None);
-        self
-    }
-
-    /// Registers the runtime `"nv.router"` DevTools plugin with `config` for `test_deeplink`
-    /// inspection while this provider is mounted (`devtools` feature).
-    #[cfg(feature = "devtools")]
-    pub fn with_devtools_deeplink(mut self, config: DeepLinkConfig) -> Self {
-        self.devtools_attach = Some(Some(config));
-        self
-    }
+    super::provider_builders!();
 }
 
 impl<R: Routable> View for RouterProvider<R> {
@@ -275,7 +180,7 @@ impl<R: Routable> View for RouterProvider<R> {
             if let Some(get_id) = self.get_id {
                 router_state.set_get_id(get_id);
             }
-            if let Some(persist) = &self.path_persistence
+            if let Some(persist) = &self.subtree.path_persistence
                 && let Some(bytes) = persist.storage.load(&persist.key)
             {
                 let _ = router_state.restore_navigation_path_with_limits(
@@ -340,26 +245,7 @@ impl<R: Routable> View for RouterProvider<R> {
                 );
             }
 
-            mount_router_subtree(
-                router_scope,
-                nav,
-                SubtreeMount {
-                    render: self.render,
-                    render_modal: self.render_modal,
-                    render_forbidden: self.render_forbidden,
-                    retention: self.retention,
-                    boundaries: self.boundaries,
-                    system_back: self.system_back,
-                    edge_swipe: self.edge_swipe,
-                    prefetch: self.prefetch,
-                    default_transition: self.default_transition,
-                    transition_for: self.transition_for,
-                    path_persistence: self.path_persistence,
-                    child: self.child,
-                },
-                cx,
-                target,
-            );
+            mount_router_subtree(router_scope, nav, self.subtree, cx, target);
         });
     }
 }

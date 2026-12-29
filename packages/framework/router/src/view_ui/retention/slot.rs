@@ -121,7 +121,12 @@ impl<R: Routable> ScreenBuilder<R> {
         // Built inside of the scope: its signals and hooks belong to the screen.
         let mount = || {
             let screen = move || wrap(&shown, renderer.render(&shown));
-            self.boundaries.wrap(screen).mount(cx, target);
+            let render = self.boundaries.wrap(screen);
+            if let Some(bar) = crate::try_use_tab_bar().filter(|b| b.tracks_scroll()) {
+                bar.observe_screen(cx, |cx| render.mount(cx, target));
+            } else {
+                render.mount(cx, target);
+            }
         };
         match snapshot {
             Some(bytes) => {
@@ -268,6 +273,7 @@ pub(super) struct SlotMountEnv<'a, R: Routable> {
     pub(super) screens: &'a ScreenBuilder<R>,
     pub(super) policy: RetentionPolicy,
     pub(super) slide: Slide,
+    pub(super) bar: Option<crate::TabBarController>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -298,6 +304,7 @@ pub(super) fn mount_route_slot<R: Routable>(
     let scroll = ScrollMemory::new();
     scroll.restore(positions.unwrap_or_default());
     let slide = env.slide;
+    let bar = env.bar;
 
     in_scope(wrapper_scope, || {
         let last_focused = Rc::new(Cell::new(None::<NodeId>));
@@ -310,7 +317,19 @@ pub(super) fn mount_route_slot<R: Routable>(
                 )
         };
         let wrapper = Node::new()
-            .style(move || slot_style(mode.get(), is_dialog(), view_sig.get(), slide))
+            .style(move || {
+                let mode = mode.get();
+                let style = slot_style(mode, is_dialog(), view_sig.get(), slide);
+                if let Some(bar) = bar
+                    && matches!(mode, SlotDisplayMode::Active | SlotDisplayMode::Page)
+                {
+                    let x = bar.translation(mode == SlotDisplayMode::Page);
+                    if x != 0. {
+                        return style.transform(nativeview_tables::transform::Transform2D::translate(x, 0.));
+                    }
+                }
+                style
+            })
             .with(ReactiveSharedTransition(move || {
                 (mode.get() == SlotDisplayMode::Active)
                     .then(|| zoom_slot.tag())

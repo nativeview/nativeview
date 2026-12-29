@@ -234,6 +234,8 @@ impl ScreenChromeRegistry {
         }
 
         ResolvedScreenChrome {
+            tab_bar_hide_on_keyboard: selected.tab_bar_hide_on_keyboard,
+            tab_bar_minimize_behavior: selected.tab_bar_minimize_behavior,
             title,
             subtitle: selected.subtitle.map(Cow::into_owned),
             large_title: selected.large_title,

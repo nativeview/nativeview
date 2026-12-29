@@ -18,6 +18,8 @@ pub(super) enum SlotDisplayMode {
     Suspended,
     /// Previous stack route revealed underneath during an interactive edge-swipe-back gesture.
     SwipeUnderlay,
+    /// The neighboring tab preview, retained on cancellation for later visits.
+    Page,
     /// Previous stack route kept visible underneath a resting `Sheet` or `Drawer` with a clickable
     /// dimmed backdrop scrim that forwards presses to `pop()` (intercepted by `use_leave_guard`).
     Backdrop,
@@ -103,7 +105,7 @@ pub(super) fn slot_style(
     }
 }
 
-pub(super) fn underlay_scrim(alpha: f32, interactive: bool) -> TypedStyle {
+pub(crate) fn underlay_scrim(alpha: f32, interactive: bool) -> TypedStyle {
     if alpha <= 0.0 && !interactive {
         return TypedStyle::new().display(Display::None).pointer_events_none();
     }
