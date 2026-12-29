@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use nativeview_abi::NvModStatus;
 use nativeview_app::DirectHostHandle;
 use nativeview_reactive::{SharedSignal, SharedSignalHandle};
 use nativeview_webview::{DirectWebViewClient, WebViewConfig};
@@ -23,6 +24,32 @@ fn with_webview_client(
         return;
     };
     run(&client);
+}
+
+fn run_webview_op<T>(
+    host: &DirectHostHandle,
+    snap: &SharedSignalHandle<WebViewShowcaseState>,
+    op: &str,
+    call: impl FnOnce(&DirectWebViewClient) -> Result<T, NvModStatus>,
+    on_ok: impl FnOnce(&DirectWebViewClient, T),
+) {
+    with_webview_client(host, snap, op, |client| match call(client) {
+        Ok(val) => on_ok(client, val),
+        Err(status) => snap.with_mut(|st| st.record_error(op, format!("{status:?}"))),
+    });
+}
+
+fn run_session_webview_op(
+    host: &DirectHostHandle,
+    snap: &SharedSignalHandle<WebViewShowcaseState>,
+    op: &str,
+    ok_label: &str,
+    call: impl FnOnce(&DirectWebViewClient, u32) -> Result<(), NvModStatus>,
+) {
+    let sid = snap.with(|st| st.session_id);
+    run_webview_op(host, snap, op, |c| call(c, sid), |c, ()| {
+        sync_session_telemetry(c, snap, sid, ok_label);
+    });
 }
 
 fn sync_session_telemetry(
@@ -54,13 +81,12 @@ pub fn query_webview_capabilities(
     snap: &SharedSignalHandle<WebViewShowcaseState>,
     op: &str,
 ) {
-    with_webview_client(host, snap, op, |client| match client.capabilities() {
-        Ok(caps) => snap.with_mut(|st| {
+    run_webview_op(host, snap, op, DirectWebViewClient::capabilities, |_, caps| {
+        snap.with_mut(|st| {
             st.capabilities = Some(caps);
             st.last_op = op.to_owned();
             st.last_error = None;
-        }),
-        Err(status) => snap.with_mut(|st| st.record_error(op, format!("{status:?}"))),
+        });
     });
 }
 
@@ -104,7 +130,7 @@ pub fn create_webview_session(
                     st.last_eval_result = None;
                     st.pending_eval_req = None;
                 });
-                sync_session_telemetry(&client, snap, sid, "Created Session");
+                sync_session_telemetry(client, snap, sid, "Created Session");
             }
             Err(status) => snap.with_mut(|st| {
                 st.last_eval_result = None;
@@ -119,36 +145,22 @@ pub fn navigate_selected_url(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<WebViewShowcaseState>,
 ) {
-    with_webview_client(host, snap, "Navigate", |client| {
-        let (sid, preset_idx) = snap.with(|st| (st.session_id, st.selected_preset));
-        let url = WEBVIEW_URL_PRESETS[preset_idx].url;
-        match client.navigate(sid, url) {
-            Ok(()) => sync_session_telemetry(&client, snap, sid, "Navigated"),
-            Err(status) => snap.with_mut(|st| st.record_error("Navigate", format!("{status:?}"))),
-        }
+    let url = WEBVIEW_URL_PRESETS[snap.with(|st| st.selected_preset)].url;
+    run_session_webview_op(host, snap, "Navigate", "Navigated", |c, sid| {
+        c.navigate(sid, url)
     });
 }
 
 /// Loads [`DEMO_INLINE_HTML`] with [`DEMO_HTML_BASE_URL`] into the active session.
 pub fn load_demo_html(host: &DirectHostHandle, snap: &SharedSignalHandle<WebViewShowcaseState>) {
-    with_webview_client(host, snap, "Load HTML", |client| {
-        let sid = snap.with(|st| st.session_id);
-        match client.load_html(sid, DEMO_INLINE_HTML, Some(DEMO_HTML_BASE_URL.to_owned())) {
-            Ok(()) => sync_session_telemetry(&client, snap, sid, "Loaded HTML"),
-            Err(status) => snap.with_mut(|st| st.record_error("Load HTML", format!("{status:?}"))),
-        }
+    run_session_webview_op(host, snap, "Load HTML", "Loaded HTML", |c, sid| {
+        c.load_html(sid, DEMO_INLINE_HTML, Some(DEMO_HTML_BASE_URL.to_owned()))
     });
 }
 
 /// Navigates backward in history (`DirectWebViewClient::go_back`).
 pub fn webview_go_back(host: &DirectHostHandle, snap: &SharedSignalHandle<WebViewShowcaseState>) {
-    with_webview_client(host, snap, "Go Back", |client| {
-        let sid = snap.with(|st| st.session_id);
-        match client.go_back(sid) {
-            Ok(()) => sync_session_telemetry(&client, snap, sid, "Went Back"),
-            Err(status) => snap.with_mut(|st| st.record_error("Go Back", format!("{status:?}"))),
-        }
-    });
+    run_session_webview_op(host, snap, "Go Back", "Went Back", DirectWebViewClient::go_back);
 }
 
 /// Navigates forward in history (`DirectWebViewClient::go_forward`).
@@ -156,13 +168,7 @@ pub fn webview_go_forward(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<WebViewShowcaseState>,
 ) {
-    with_webview_client(host, snap, "Go Forward", |client| {
-        let sid = snap.with(|st| st.session_id);
-        match client.go_forward(sid) {
-            Ok(()) => sync_session_telemetry(&client, snap, sid, "Went Forward"),
-            Err(status) => snap.with_mut(|st| st.record_error("Go Forward", format!("{status:?}"))),
-        }
-    });
+    run_session_webview_op(host, snap, "Go Forward", "Went Forward", DirectWebViewClient::go_forward);
 }
 
 /// Toggles `allows_back_forward` via `DirectWebViewClient::set_allows_back_forward`.
@@ -170,26 +176,27 @@ pub fn toggle_back_forward_policy(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<WebViewShowcaseState>,
 ) {
-    with_webview_client(host, snap, "Set Back/Forward", |client| {
-        let (sid, next) = snap.with(|st| (st.session_id, !st.allows_back_forward));
-        if sid == 0 {
+    let (sid, next) = snap.with(|st| (st.session_id, !st.allows_back_forward));
+    if sid == 0 {
+        with_webview_client(host, snap, "Set Back/Forward", |_| {
             snap.with_mut(|st| {
                 st.allows_back_forward = next;
                 st.last_op = "Toggled Back/Forward".to_owned();
                 st.last_error = None;
             });
-            return;
-        }
-        match client.set_allows_back_forward(sid, next) {
-            Ok(()) => {
-                snap.with_mut(|st| st.allows_back_forward = next);
-                sync_session_telemetry(&client, snap, sid, "Set Back/Forward");
-            }
-            Err(status) => {
-                snap.with_mut(|st| st.record_error("Set Back/Forward", format!("{status:?}")));
-            }
-        }
-    });
+        });
+        return;
+    }
+    run_webview_op(
+        host,
+        snap,
+        "Set Back/Forward",
+        |c| c.set_allows_back_forward(sid, next),
+        |client, ()| {
+            snap.with_mut(|st| st.allows_back_forward = next);
+            sync_session_telemetry(client, snap, sid, "Set Back/Forward");
+        },
+    );
 }
 
 /// Refreshes `navigation_state` and `current_url` for the active session.
@@ -199,7 +206,7 @@ pub fn refresh_webview_telemetry(
 ) {
     with_webview_client(host, snap, "Refresh State", |client| {
         let sid = snap.with(|st| st.session_id);
-        sync_session_telemetry(&client, snap, sid, "Refreshed State");
+        sync_session_telemetry(client, snap, sid, "Refreshed State");
     });
 }
 
@@ -208,19 +215,20 @@ pub fn send_webview_post_message(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<WebViewShowcaseState>,
 ) {
-    with_webview_client(host, snap, "Post Message", |client| {
-        let sid = snap.with(|st| st.session_id);
-        match client.post_message(sid, DEMO_POST_MESSAGE) {
-            Ok(()) => snap.with_mut(|st| {
+    let sid = snap.with(|st| st.session_id);
+    run_webview_op(
+        host,
+        snap,
+        "Post Message",
+        |c| c.post_message(sid, DEMO_POST_MESSAGE),
+        |_, ()| {
+            snap.with_mut(|st| {
                 st.posted_messages = st.posted_messages.saturating_add(1);
                 st.last_op = "Posted Message".to_owned();
                 st.last_error = None;
-            }),
-            Err(status) => {
-                snap.with_mut(|st| st.record_error("Post Message", format!("{status:?}")));
-            }
-        }
-    });
+            });
+        },
+    );
 }
 
 /// Dispatches async `DirectWebViewClient::evaluate_script`, preserving the exact `NvModStatus`

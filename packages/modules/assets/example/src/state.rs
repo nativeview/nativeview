@@ -75,16 +75,15 @@ pub fn evaluate_uri(uri: &str) -> PolicyProbe {
     PolicyProbe { stripped, web_url }
 }
 
-/// Generates a minimal deterministic uncompressed RGB PNG (`width x height`) with a diagonal color
-/// gradient and crisp corner marker so Skia decoding produces unmistakable non-uniform pixels.
+/// Generates a minimal deterministic RGB PNG (`width x height`) with a checkerboard fill and
+/// crisp corner border so Skia decoding produces unmistakable non-uniform pixels.
 pub fn encode_pattern_png(width: u32, height: u32, primary: [u8; 3], accent: [u8; 3]) -> Vec<u8> {
-    let mut raw = Vec::with_capacity(((width * 3 + 1) * height) as usize);
+    let mut rgb = Vec::with_capacity((width * height * 3) as usize);
     for y in 0..height {
-        raw.push(0); // filter type: None
         for x in 0..width {
             let border = x < 4 || y < 4 || x + 4 >= width || y + 4 >= height;
             let checker = ((x / 12) + (y / 12)) % 2 == 0;
-            let rgb = if border {
+            let pixel = if border {
                 accent
             } else if checker {
                 primary
@@ -95,74 +94,10 @@ pub fn encode_pattern_png(width: u32, height: u32, primary: [u8; 3], accent: [u8
                     primary[2].saturating_add(accent[2] / 3),
                 ]
             };
-            raw.extend_from_slice(&rgb);
+            rgb.extend_from_slice(&pixel);
         }
     }
-
-    let mut out = Vec::with_capacity(raw.len() + 128);
-    out.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
-
-    let mut ihdr = Vec::with_capacity(13);
-    ihdr.extend_from_slice(&width.to_be_bytes());
-    ihdr.extend_from_slice(&height.to_be_bytes());
-    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit RGB
-    push_png_chunk(&mut out, *b"IHDR", &ihdr);
-
-    let zlib = zlib_store_uncompressed(&raw);
-    push_png_chunk(&mut out, *b"IDAT", &zlib);
-    push_png_chunk(&mut out, *b"IEND", &[]);
-    out
-}
-
-fn push_png_chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    out.extend_from_slice(&kind);
-    out.extend_from_slice(data);
-    let crc = crc32(&kind, data);
-    out.extend_from_slice(&crc.to_be_bytes());
-}
-
-fn zlib_store_uncompressed(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len() + 16);
-    out.push(0x78);
-    out.push(0x01);
-    let mut offset = 0usize;
-    while offset < data.len() {
-        let chunk_len = (data.len() - offset).min(65535);
-        let is_last = offset + chunk_len == data.len();
-        out.push(u8::from(is_last));
-        let len_u16 = chunk_len as u16;
-        out.extend_from_slice(&len_u16.to_le_bytes());
-        out.extend_from_slice(&(!len_u16).to_le_bytes());
-        out.extend_from_slice(&data[offset..offset + chunk_len]);
-        offset += chunk_len;
-    }
-    let adler = adler32(data);
-    out.extend_from_slice(&adler.to_be_bytes());
-    out
-}
-
-fn adler32(data: &[u8]) -> u32 {
-    const MOD: u32 = 65521;
-    let mut a = 1u32;
-    let mut b = 0u32;
-    for &byte in data {
-        a = (a + u32::from(byte)) % MOD;
-        b = (b + a) % MOD;
-    }
-    (b << 16) | a
-}
-
-fn crc32(kind: &[u8; 4], data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &byte in kind.iter().chain(data.iter()) {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
+    nativeview_image::encode_rgb_png(width, height, &rgb).unwrap_or_default()
 }
 
 #[cfg(test)]

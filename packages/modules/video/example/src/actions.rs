@@ -1,5 +1,6 @@
 //! Direct-FFI video playback control-plane actions shared by `VideoShowcaseApp`.
 
+use nativeview_abi::NvModStatus;
 use nativeview_app::DirectHostHandle;
 use nativeview_reactive::LocalSignal;
 use nativeview_video::{DirectVideoClient, VideoPlayerConfig};
@@ -17,6 +18,32 @@ fn with_video_client(
         return;
     };
     run(&client);
+}
+
+fn run_video_op<T>(
+    host: &DirectHostHandle,
+    state: LocalSignal<VideoShowcaseState>,
+    op: &str,
+    call: impl FnOnce(&DirectVideoClient) -> Result<T, NvModStatus>,
+    on_ok: impl FnOnce(&DirectVideoClient, T),
+) {
+    with_video_client(host, state, op, |client| match call(client) {
+        Ok(val) => on_ok(client, val),
+        Err(status) => state.with_mut(|st| st.record_failure(op, format!("{status:?}"))),
+    });
+}
+
+fn run_session_video_op(
+    host: &DirectHostHandle,
+    state: LocalSignal<VideoShowcaseState>,
+    op: &str,
+    ok_label: &str,
+    call: impl FnOnce(&DirectVideoClient, u32) -> Result<(), NvModStatus>,
+) {
+    let sid = state.with(|st| st.session_id);
+    run_video_op(host, state, op, |c| call(c, sid), |c, ()| {
+        refresh_snapshot_with_client(c, state, sid, ok_label);
+    });
 }
 
 fn refresh_snapshot_with_client(
@@ -41,13 +68,12 @@ pub fn query_video_capabilities(
     state: LocalSignal<VideoShowcaseState>,
     op: &str,
 ) {
-    with_video_client(host, state, op, |client| match client.capabilities() {
-        Ok(caps) => state.with_mut(|st| {
+    run_video_op(host, state, op, DirectVideoClient::capabilities, |_, caps| {
+        state.with_mut(|st| {
             st.capabilities = Some(caps);
             st.last_op = op.to_owned();
             st.last_error = None;
-        }),
-        Err(status) => state.with_mut(|st| st.record_failure(op, format!("{status:?}"))),
+        });
     });
 }
 
@@ -56,83 +82,55 @@ pub fn query_video_capabilities(
 /// Calls `create_session` before closing any prior session so an `InvalidArg` failure leaves
 /// the active session intact.
 pub fn create_video_session(host: &DirectHostHandle, state: LocalSignal<VideoShowcaseState>) {
-    with_video_client(host, state, "Create Session", |client| {
-        let (prev_sid, preset_idx) = state.with(|st| (st.session_id, st.selected_preset));
-        let uri = VIDEO_SOURCE_PRESETS[preset_idx].uri;
-        let config = VideoPlayerConfig {
-            source_uri: uri.to_owned(),
-            autoplay: false,
-            muted: true,
-            looping: false,
-            allow_background_audio: false,
-            volume: 0.75,
-            playback_rate: 1.0,
-            progress_interval_ms: 250,
-        };
-        match client.create_session(config) {
-            Ok(sid) => {
-                if prev_sid != 0 {
-                    let _ = client.close_session(prev_sid);
-                }
-                state.with_mut(|st| {
-                    st.session_id = sid;
-                    st.snapshot = None;
-                    st.active_source = uri.to_owned();
-                });
-                refresh_snapshot_with_client(&client, state, sid, "Created Session");
-            }
-            Err(status) => state.with_mut(|st| {
-                st.record_failure("Create Session", format!("{status:?}"));
-            }),
+    let (prev_sid, preset_idx) = state.with(|st| (st.session_id, st.selected_preset));
+    let uri = VIDEO_SOURCE_PRESETS[preset_idx].uri;
+    let config = VideoPlayerConfig {
+        source_uri: uri.to_owned(),
+        autoplay: false,
+        muted: true,
+        looping: false,
+        allow_background_audio: false,
+        volume: 0.75,
+        playback_rate: 1.0,
+        progress_interval_ms: 250,
+    };
+    run_video_op(host, state, "Create Session", |c| c.create_session(config), |client, sid| {
+        if prev_sid != 0 {
+            let _ = client.close_session(prev_sid);
         }
+        state.with_mut(|st| {
+            st.session_id = sid;
+            st.snapshot = None;
+            st.active_source = uri.to_owned();
+        });
+        refresh_snapshot_with_client(client, state, sid, "Created Session");
     });
 }
 
 /// Replaces the active media source via `DirectVideoClient::set_source`.
 pub fn apply_selected_source(host: &DirectHostHandle, state: LocalSignal<VideoShowcaseState>) {
-    with_video_client(host, state, "Set Source", |client| {
-        let (sid, preset_idx) = state.with(|st| (st.session_id, st.selected_preset));
-        let uri = VIDEO_SOURCE_PRESETS[preset_idx].uri;
-        match client.set_source(sid, uri) {
-            Ok(()) => {
-                state.with_mut(|st| st.active_source = uri.to_owned());
-                refresh_snapshot_with_client(&client, state, sid, "Set Source");
-            }
-            Err(status) => state.with_mut(|st| st.record_failure("Set Source", format!("{status:?}"))),
-        }
+    let (sid, preset_idx) = state.with(|st| (st.session_id, st.selected_preset));
+    let uri = VIDEO_SOURCE_PRESETS[preset_idx].uri;
+    run_video_op(host, state, "Set Source", |c| c.set_source(sid, uri), |client, ()| {
+        state.with_mut(|st| st.active_source = uri.to_owned());
+        refresh_snapshot_with_client(client, state, sid, "Set Source");
     });
 }
 
 /// Starts playback (`DirectVideoClient::play`).
 pub fn video_play(host: &DirectHostHandle, state: LocalSignal<VideoShowcaseState>) {
-    with_video_client(host, state, "Play", |client| {
-        let sid = state.with(|st| st.session_id);
-        match client.play(sid) {
-            Ok(()) => refresh_snapshot_with_client(&client, state, sid, "Playing"),
-            Err(status) => state.with_mut(|st| st.record_failure("Play", format!("{status:?}"))),
-        }
-    });
+    run_session_video_op(host, state, "Play", "Playing", DirectVideoClient::play);
 }
 
 /// Pauses playback (`DirectVideoClient::pause`).
 pub fn video_pause(host: &DirectHostHandle, state: LocalSignal<VideoShowcaseState>) {
-    with_video_client(host, state, "Pause", |client| {
-        let sid = state.with(|st| st.session_id);
-        match client.pause(sid) {
-            Ok(()) => refresh_snapshot_with_client(&client, state, sid, "Paused"),
-            Err(status) => state.with_mut(|st| st.record_failure("Pause", format!("{status:?}"))),
-        }
-    });
+    run_session_video_op(host, state, "Pause", "Paused", DirectVideoClient::pause);
 }
 
 /// Seeks the active session to [`DEMO_SEEK_TARGET_MS`].
 pub fn video_seek_demo(host: &DirectHostHandle, state: LocalSignal<VideoShowcaseState>) {
-    with_video_client(host, state, "Seek", |client| {
-        let sid = state.with(|st| st.session_id);
-        match client.seek_ms(sid, DEMO_SEEK_TARGET_MS) {
-            Ok(()) => refresh_snapshot_with_client(&client, state, sid, "Seeked 15s"),
-            Err(status) => state.with_mut(|st| st.record_failure("Seek", format!("{status:?}"))),
-        }
+    run_session_video_op(host, state, "Seek", "Seeked 15s", |c, sid| {
+        c.seek_ms(sid, DEMO_SEEK_TARGET_MS)
     });
 }
 
@@ -142,42 +140,24 @@ pub fn video_set_volume(
     state: LocalSignal<VideoShowcaseState>,
     volume: f32,
 ) {
-    with_video_client(host, state, "Set Volume", |client| {
-        let sid = state.with(|st| st.session_id);
-        match client.set_volume(sid, volume) {
-            Ok(()) => refresh_snapshot_with_client(&client, state, sid, "Set Volume"),
-            Err(status) => state.with_mut(|st| st.record_failure("Set Volume", format!("{status:?}"))),
-        }
+    run_session_video_op(host, state, "Set Volume", "Set Volume", |c, sid| {
+        c.set_volume(sid, volume)
     });
 }
 
 /// Toggles mute state (`DirectVideoClient::set_muted`).
 pub fn video_toggle_muted(host: &DirectHostHandle, state: LocalSignal<VideoShowcaseState>) {
-    with_video_client(host, state, "Set Muted", |client| {
-        let (sid, next_muted) = state.with(|st| {
-            let cur = st.snapshot.map(|s| s.muted).unwrap_or(true);
-            (st.session_id, !cur)
-        });
-        match client.set_muted(sid, next_muted) {
-            Ok(()) => refresh_snapshot_with_client(&client, state, sid, "Toggled Mute"),
-            Err(status) => state.with_mut(|st| st.record_failure("Set Muted", format!("{status:?}"))),
-        }
+    let next_muted = state.with(|st| !st.snapshot.map(|s| s.muted).unwrap_or(true));
+    run_session_video_op(host, state, "Set Muted", "Toggled Mute", |c, sid| {
+        c.set_muted(sid, next_muted)
     });
 }
 
 /// Toggles seamless looping (`DirectVideoClient::set_looping`).
 pub fn video_toggle_looping(host: &DirectHostHandle, state: LocalSignal<VideoShowcaseState>) {
-    with_video_client(host, state, "Set Looping", |client| {
-        let (sid, next_loop) = state.with(|st| {
-            let cur = st.snapshot.map(|s| s.looping).unwrap_or(false);
-            (st.session_id, !cur)
-        });
-        match client.set_looping(sid, next_loop) {
-            Ok(()) => refresh_snapshot_with_client(&client, state, sid, "Toggled Loop"),
-            Err(status) => {
-                state.with_mut(|st| st.record_failure("Set Looping", format!("{status:?}")));
-            }
-        }
+    let next_loop = state.with(|st| !st.snapshot.map(|s| s.looping).unwrap_or(false));
+    run_session_video_op(host, state, "Set Looping", "Toggled Loop", |c, sid| {
+        c.set_looping(sid, next_loop)
     });
 }
 
@@ -188,38 +168,27 @@ pub fn video_set_rate(
     rate: f32,
     op: &str,
 ) {
-    with_video_client(host, state, op, |client| {
-        let sid = state.with(|st| st.session_id);
-        match client.set_playback_rate(sid, rate) {
-            Ok(()) => refresh_snapshot_with_client(&client, state, sid, op),
-            Err(status) => state.with_mut(|st| st.record_failure(op, format!("{status:?}"))),
-        }
-    });
+    run_session_video_op(host, state, op, op, |c, sid| c.set_playback_rate(sid, rate));
 }
 
 /// Refreshes the 48-byte POD [`nativeview_video::VideoPlaybackSnapshot`].
 pub fn refresh_video_snapshot(host: &DirectHostHandle, state: LocalSignal<VideoShowcaseState>) {
     with_video_client(host, state, "Playback State", |client| {
         let sid = state.with(|st| st.session_id);
-        refresh_snapshot_with_client(&client, state, sid, "Refreshed State");
+        refresh_snapshot_with_client(client, state, sid, "Refreshed State");
     });
 }
 
 /// Closes the active playback session and resets `session_id` to `0`.
 pub fn close_video_session(host: &DirectHostHandle, state: LocalSignal<VideoShowcaseState>) {
-    with_video_client(host, state, "Close Session", |client| {
-        let sid = state.with(|st| st.session_id);
-        match client.close_session(sid) {
-            Ok(()) => state.with_mut(|st| {
-                st.session_id = 0;
-                st.snapshot = None;
-                st.active_source.clear();
-                st.last_op = "Closed Session".to_owned();
-                st.last_error = None;
-            }),
-            Err(status) => {
-                state.with_mut(|st| st.record_failure("Close Session", format!("{status:?}")));
-            }
-        }
+    let sid = state.with(|st| st.session_id);
+    run_video_op(host, state, "Close Session", |c| c.close_session(sid), |_, ()| {
+        state.with_mut(|st| {
+            st.session_id = 0;
+            st.snapshot = None;
+            st.active_source.clear();
+            st.last_op = "Closed Session".to_owned();
+            st.last_error = None;
+        });
     });
 }

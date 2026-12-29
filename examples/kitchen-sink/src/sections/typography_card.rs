@@ -57,9 +57,18 @@ fn amount_button(pence: LocalSignal<u32>, pseudo: CopyProp<bool>, label: &'stati
     })
 }
 
-/// One labelled sample: the `tw!` classes as a caption, then `text` styled by them.
-fn sample(pseudo: CopyProp<bool>, label: &'static str, class: StyleSpec, text: &'static str, id: &'static str) -> AnyView {
+/// One labelled sample: a caption above `text` styled by `class` at `font_size`
+/// (`None` uses `theme.typography.ui.size`).
+pub(super) fn labelled_text_sample(
+    pseudo: CopyProp<bool>,
+    label: &'static str,
+    class: StyleSpec,
+    text: &'static str,
+    id: &'static str,
+    font_size: Option<f32>,
+) -> AnyView {
     let theme = use_theme();
+    let size = font_size.unwrap_or(theme.typography.ui.size);
     AnyView::new(
         Node::new()
             .style(TypedStyle::new().flex_col().gap(2.0))
@@ -68,7 +77,7 @@ fn sample(pseudo: CopyProp<bool>, label: &'static str, class: StyleSpec, text: &
                 Text(move || copy(text, pseudo.get()))
                     .test_id(id)
                     .class(class)
-                    .style(TypedStyle::new().font_size(20.0).color(theme.text.primary)),
+                    .style(TypedStyle::new().font_size(size).color(theme.text.primary)),
             ),
     )
 }
@@ -95,16 +104,16 @@ pub fn TypographyCard(pseudo: Prop<bool>) -> impl View {
     let p = pseudo;
     let column = move || TypedStyle::new().flex_col().gap(10.0).min_width_px(260.0);
     let features = vec![
-        sample(p, "oldstyle-nums", tw!("oldstyle-nums"), "Since 1984: 3,615 entries", "ks-type-oldstyle"),
-        sample(p, "slashed-zero tabular-nums", tw!("slashed-zero tabular-nums"), "ID 0O0-8008", "ks-type-zero"),
-        sample(p, "diagonal-fractions", tw!("diagonal-fractions"), "1/2 cup · 3/4 mile", "ks-type-fractions"),
-        sample(p, "ordinal", tw!("ordinal"), "1st 2nd 3rd 4th", "ks-type-ordinal"),
+        labelled_text_sample(p, "oldstyle-nums", tw!("oldstyle-nums"), "Since 1984: 3,615 entries", "ks-type-oldstyle", Some(20.0)),
+        labelled_text_sample(p, "slashed-zero tabular-nums", tw!("slashed-zero tabular-nums"), "ID 0O0-8008", "ks-type-zero", Some(20.0)),
+        labelled_text_sample(p, "diagonal-fractions", tw!("diagonal-fractions"), "1/2 cup · 3/4 mile", "ks-type-fractions", Some(20.0)),
+        labelled_text_sample(p, "ordinal", tw!("ordinal"), "1st 2nd 3rd 4th", "ks-type-ordinal", Some(20.0)),
     ];
     let letters = vec![
-        sample(p, "font-features-['smcp']", tw!("font-features-['smcp']"), "Small Caps Heading", "ks-type-smcp"),
-        sample(p, "font-features-['c2sc','smcp']", tw!("font-features-['c2sc','smcp']"), "ALL SMALL CAPS", "ks-type-c2sc"),
-        sample(p, "font-features-['ss01']", tw!("font-features-['ss01']"), "a g 1 4 6 9", "ks-type-ss01"),
-        sample(p, "font-features-['liga'_off]", tw!("font-features-['liga'_off]"), "office fluffy", "ks-type-noliga"),
+        labelled_text_sample(p, "font-features-['smcp']", tw!("font-features-['smcp']"), "Small Caps Heading", "ks-type-smcp", Some(20.0)),
+        labelled_text_sample(p, "font-features-['c2sc','smcp']", tw!("font-features-['c2sc','smcp']"), "ALL SMALL CAPS", "ks-type-c2sc", Some(20.0)),
+        labelled_text_sample(p, "font-features-['ss01']", tw!("font-features-['ss01']"), "a g 1 4 6 9", "ks-type-ss01", Some(20.0)),
+        labelled_text_sample(p, "font-features-['liga'_off]", tw!("font-features-['liga'_off]"), "office fluffy", "ks-type-noliga", Some(20.0)),
     ];
 
     view! {

@@ -13,17 +13,9 @@ use nativeview_ui::nativeview_svg::{
     StrokeJoin, SvgItem, SvgPicture, VectorPathCmd, VectorShape, parse_svg_path_data,
 };
 
+use crate::demos::{rgb, rgba};
+
 const AVATAR_VIEW_BOX: (f32, f32, f32, f32) = (0.0, 0.0, 64.0, 64.0);
-
-#[inline]
-const fn rgb(r: u8, g: u8, b: u8) -> ColorRgba {
-    ColorRgba::rgb(r, g, b)
-}
-
-#[inline]
-const fn rgba(r: u8, g: u8, b: u8, a: u8) -> ColorRgba {
-    ColorRgba::rgba(r, g, b, a)
-}
 
 fn filled(d: &str, color: ColorRgba) -> SvgItem {
     SvgItem::Shape(VectorShape::filled(parse_svg_path_data(d), color))
@@ -38,15 +30,7 @@ fn stroked(d: &str, color: ColorRgba, width: f32) -> SvgItem {
 }
 
 fn circle_cmds(cx: f32, cy: f32, r: f32) -> Vec<VectorPathCmd> {
-    let k = r * 0.552_284_8;
-    vec![
-        VectorPathCmd::MoveTo(cx, cy - r),
-        VectorPathCmd::CubicTo(cx + k, cy - r, cx + r, cy - k, cx + r, cy),
-        VectorPathCmd::CubicTo(cx + r, cy + k, cx + k, cy + r, cx, cy + r),
-        VectorPathCmd::CubicTo(cx - k, cy + r, cx - r, cy + k, cx - r, cy),
-        VectorPathCmd::CubicTo(cx - r, cy - k, cx - k, cy - r, cx, cy - r),
-        VectorPathCmd::Close,
-    ]
+    ellipse_cmds(cx, cy, r, r)
 }
 
 fn ellipse_cmds(cx: f32, cy: f32, rx: f32, ry: f32) -> Vec<VectorPathCmd> {

@@ -2,10 +2,7 @@
 //! for `web/index.html` and live headless-Chrome tests.
 
 use nativeview_backend_web::WebTableRegistry;
-use nativeview_backend_web_runtime::{
-    DEFAULT_SURFACE_ID, MountMode, ReactiveWebApp, SurfaceRuntimeHooks, WebAppSession,
-    WebSurfaceController, start_surface_app_with_mode,
-};
+use nativeview_backend_web_runtime::{WebSurfaceController, mount_reactive_app_with};
 use nativeview_image_web::ImageWebSystem;
 use wasm_bindgen::prelude::*;
 
@@ -38,22 +35,10 @@ impl WebAssetsShowcaseHandle {
 /// Mounts [`ShowcaseApp`] into `#<container_id>`.
 #[wasm_bindgen]
 pub fn start_assets_showcase(container_id: &str) -> Result<WebAssetsShowcaseHandle, JsValue> {
-    let controller = start_surface_app_with_mode(
-        "app",
-        DEFAULT_SURFACE_ID,
+    let controller = mount_reactive_app_with(
+        || ShowcaseApp::builder().build(),
         container_id,
-        None,
-        false,
-        MountMode::Standalone,
-        move |sid, backend, vp| {
-            let app = ReactiveWebApp::from_view(
-                sid,
-                || ShowcaseApp::builder().build(),
-                register_tables,
-            );
-            WebAppSession::with_app(sid, Box::new(app), backend, vp)
-        },
-        SurfaceRuntimeHooks::default(),
+        register_tables,
     )?;
     Ok(WebAssetsShowcaseHandle { controller })
 }

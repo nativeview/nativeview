@@ -276,21 +276,25 @@ pub fn secure_store_available(host: Option<&DirectHostHandle>, slots: Option<&Se
     }
 }
 
+macro_rules! secure_store_op {
+    ($host:expr, $slots:expr $(, $extra:expr)* ; |$b:ident| $call:expr) => {{
+        #[cfg(feature = "secure-store")]
+        {
+            direct_or_slots!($host, secret_slots($host, $slots), DirectSecureStoreClient => value SecureStoreService, |$b| $call)
+        }
+        #[cfg(not(feature = "secure-store"))]
+        {
+            let _ = ($host, $slots $(, $extra)*);
+            Err(ServiceError::Unsupported)
+        }
+    }};
+}
+
 pub fn secure_store_get(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Result<Option<Vec<u8>>, ServiceError> {
-    #[cfg(feature = "secure-store")]
-    {
-        direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => value SecureStoreService, |b| {
-            b.get(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT)
-        })
-    }
-    #[cfg(not(feature = "secure-store"))]
-    {
-        let _ = (host, slots);
-        Err(ServiceError::Unsupported)
-    }
+    secure_store_op!(host, slots; |b| b.get(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT))
 }
 
 pub fn secure_store_set(
@@ -298,34 +302,14 @@ pub fn secure_store_set(
     slots: Option<&ServiceSlots>,
     secret: &[u8],
 ) -> Result<(), ServiceError> {
-    #[cfg(feature = "secure-store")]
-    {
-        direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => value SecureStoreService, |b| {
-            b.set(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT, secret)
-        })
-    }
-    #[cfg(not(feature = "secure-store"))]
-    {
-        let _ = (host, slots, secret);
-        Err(ServiceError::Unsupported)
-    }
+    secure_store_op!(host, slots, secret; |b| b.set(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT, secret))
 }
 
 pub fn secure_store_delete(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Result<bool, ServiceError> {
-    #[cfg(feature = "secure-store")]
-    {
-        direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => value SecureStoreService, |b| {
-            b.delete(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT)
-        })
-    }
-    #[cfg(not(feature = "secure-store"))]
-    {
-        let _ = (host, slots);
-        Err(ServiceError::Unsupported)
-    }
+    secure_store_op!(host, slots; |b| b.delete(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT))
 }
 
 // ---- Shared Direct-FFI Event Applier & Zero-Render Root Bridge ----
