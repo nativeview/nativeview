@@ -345,30 +345,41 @@ pub fn decode_png(bytes: &[u8], limits: ImageDecodeLimits) -> Result<RgbaFrame, 
     Ok(RgbaFrame { width, height, rgba })
 }
 
+/// Validates PNG encode dimensions (`width > 0`, `height > 0`, `<= i32::MAX`) and returns the
+/// exact RGBA8888 byte length (`4 * width * height`) when the filtered scanline buffer
+/// `(4 * width + 1) * height` fits within `i32::MAX` (RFC 2083 §3.2 chunk limit, guaranteed
+/// `<= isize::MAX` on 32-bit and 64-bit targets and safe for 32-bit LZ77 offsets).
+#[must_use]
+pub fn checked_png_rgba_len(width: u32, height: u32) -> Option<usize> {
+    let (_, expected, _) = checked_png_encode_layout(width, height)?;
+    Some(expected)
+}
+
+fn checked_png_encode_layout(width: u32, height: u32) -> Option<(usize, usize, usize)> {
+    if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 {
+        return None;
+    }
+    let wu = u64::from(width);
+    let hu = u64::from(height);
+    let row_bytes = wu.checked_mul(4)?;
+    let raw_len = row_bytes.checked_add(1)?.checked_mul(hu)?;
+    let raw_len = usize::try_from(i32::try_from(raw_len).ok()?).ok()?;
+    let expected = usize::try_from(row_bytes.checked_mul(hu)?).ok()?;
+    let row_bytes = usize::try_from(row_bytes).ok()?;
+    Some((row_bytes, expected, raw_len))
+}
+
 /// Encodes a borrowed straight-alpha RGBA8888 buffer (`4 * width * height` bytes) as a
 /// genuinely compressed RFC 2083 PNG using PNG `Sub` scanline filtering and pure-Rust RFC 1951
 /// fixed-Huffman LZ77 deflate compression.
 pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
-    if width == 0 || height == 0 {
-        return Err(format!("invalid zero image dimension {width}x{height}"));
-    }
-    if width > i32::MAX as u32 || height > i32::MAX as u32 {
-        return Err(format!("PNG dimensions {width}x{height} exceed RFC 2083 limit"));
-    }
-    let wu = usize::try_from(width).map_err(|_| "PNG width overflow".to_owned())?;
-    let hu = usize::try_from(height).map_err(|_| "PNG height overflow".to_owned())?;
-    let row_bytes = wu.checked_mul(4).ok_or_else(|| "PNG row size overflow".to_owned())?;
-    let expected = row_bytes
-        .checked_mul(hu)
-        .ok_or_else(|| "PNG buffer size overflow".to_owned())?;
+    let Some((row_bytes, expected, raw_len)) = checked_png_encode_layout(width, height) else {
+        return Err(format!("invalid or overflowing PNG dimensions {width}x{height}"));
+    };
     if rgba.len() != expected {
         return Err("RGBA buffer length mismatch".to_owned());
     }
-    let raw_len = row_bytes
-        .checked_add(1)
-        .and_then(|stride| stride.checked_mul(hu))
-        .filter(|&len| u32::try_from(len).is_ok())
-        .ok_or_else(|| "PNG scanline buffer overflow".to_owned())?;
+    let hu = height as usize;
     let mut raw = Vec::with_capacity(raw_len);
     for y in 0..hu {
         let row = &rgba[y * row_bytes..(y + 1) * row_bytes];
@@ -478,4 +489,28 @@ pub fn resize_rgba(src: &RgbaFrame, target_w: u32, target_h: u32) -> Result<Rgba
         }
     }
     Ok(RgbaFrame { width: target_w, height: target_h, rgba: out })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_png_rgba_len_enforces_rfc2083_scanline_bounds() {
+        assert_eq!(checked_png_rgba_len(20_000, 1), Some(80_000));
+        assert_eq!(checked_png_rgba_len(536_870_911, 1), Some(2_147_483_644));
+        for (w, h) in [
+            (0, 4),
+            (4, 0),
+            (536_870_912, 1),
+            (1_073_741_824, 1),
+            (i32::MAX as u32, 1),
+            (i32::MAX as u32, i32::MAX as u32),
+            (u32::MAX, 1),
+            (u32::MAX, u32::MAX),
+        ] {
+            assert_eq!(checked_png_rgba_len(w, h), None, "must reject {w}x{h}");
+            assert!(encode_png_rgba(w, h, &[]).is_err(), "encode must reject {w}x{h}");
+        }
+    }
 }

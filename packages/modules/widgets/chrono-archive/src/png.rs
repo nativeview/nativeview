@@ -1,24 +1,14 @@
 //! RGBA PNG encoding helpers for `VariableBlurStyle` alpha masks and embedded raster image
 //! attachments inside `.chrono-timeline` archives, delegating to `nativeview-codec`.
 
-use nativeview_codec::raster::encode_png_rgba;
-
-fn checked_rgba_len(width: u32, height: u32) -> Option<usize> {
-    if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 {
-        return None;
-    }
-    usize::try_from(width)
-        .ok()
-        .and_then(|w| usize::try_from(height).ok()?.checked_mul(w))
-        .and_then(|px| px.checked_mul(4))
-}
+use nativeview_codec::raster::{checked_png_rgba_len, encode_png_rgba};
 
 /// Encodes an `RGBA8` (`4 * width * height` bytes) image into a valid PNG byte stream via
 /// [`nativeview_codec::raster::encode_png_rgba`], borrowing `rgba` without copying when long
 /// enough, zero-padding short input slices, and returning an empty `Vec` on zero or overflowing
 /// dimensions.
 pub fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    let Some(expected) = checked_rgba_len(width, height) else {
+    let Some(expected) = checked_png_rgba_len(width, height) else {
         return Vec::new();
     };
     if rgba.len() >= expected {
@@ -40,7 +30,7 @@ pub fn generate_vertical_alpha_mask_png(
 ) -> Vec<u8> {
     let w = width.max(1);
     let h = height.max(2);
-    let Some(len) = checked_rgba_len(w, h) else {
+    let Some(len) = checked_png_rgba_len(w, h) else {
         return Vec::new();
     };
     let mut rgba = Vec::with_capacity(len);
@@ -112,10 +102,20 @@ mod tests {
 
     #[test]
     fn rejects_zero_and_overflowing_dimensions_without_allocating() {
-        assert!(encode_rgba_png(0, 4, &[]).is_empty());
-        assert!(encode_rgba_png(4, 0, &[]).is_empty());
-        assert!(encode_rgba_png(u32::MAX, u32::MAX, &[]).is_empty());
-        assert!(encode_rgba_png(u32::MAX, 1, &[]).is_empty());
+        for (w, h) in [
+            (0, 4),
+            (4, 0),
+            (536_870_912, 1),
+            (1_073_741_824, 1),
+            (i32::MAX as u32, 1),
+            (i32::MAX as u32, i32::MAX as u32),
+            (u32::MAX, 1),
+            (u32::MAX, u32::MAX),
+        ] {
+            assert!(encode_rgba_png(w, h, &[]).is_empty(), "encode_rgba_png must reject {w}x{h}");
+        }
+        assert!(generate_vertical_alpha_mask_png(i32::MAX as u32, i32::MAX as u32, 0.0, 1.0).is_empty());
+        assert!(generate_vertical_alpha_mask_png(536_870_912, 2, 0.0, 1.0).is_empty());
         assert!(generate_vertical_alpha_mask_png(u32::MAX, u32::MAX, 0.0, 1.0).is_empty());
     }
 }
