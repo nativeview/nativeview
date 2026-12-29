@@ -3,7 +3,10 @@
  * Drop-in Service Worker for `nativeview-notifications-web`: serve this file from your origin
  * (by default as `/nv-notifications-sw.js`, the path `registerPush` registers when no worker
  * exists), or pull it into an existing worker with `importScripts('/nv-notifications-sw.js')`.
- * It is a self-contained classic script without dependencies.
+ * It is a self-contained classic script without dependencies. To allow an external destination,
+ * append one nvNavigateOrigin query parameter per exact HTTPS origin to the registered script URL
+ * (e.g. /nv-notifications-sw.js?nvNavigateOrigin=https%3A%2F%2Faccounts.example.org). Both sides read
+ * the installed URL, never an allowlist from the push, and the policy survives worker restarts.
  *
  * - `push`: parses the JSON (or plain-text) payload, relays it to open pages as `push_received`,
  *   and shows it unless it is data-only (`silent` or no `title`) or the foreground policy hides
@@ -25,7 +28,7 @@
  * The subset of the Service Worker global scope this script uses (the type checker sees the DOM
  * lib, which has no `ServiceWorkerGlobalScope`).
  * @typedef {{
- *   id: string, url: string, focused?: boolean, visibilityState?: string,
+ *   id: string, url: string, frameType?: string, focused?: boolean, visibilityState?: string,
  *   postMessage(msg: unknown): void, focus?(): Promise<Client>,
  * }} Client
  * @typedef {{ waitUntil(p: Promise<unknown>): void }} Extendable
@@ -35,7 +38,7 @@
  * @typedef {Extendable & { newSubscription?: PushSubscription | null, oldSubscription?: PushSubscription | null }} SubscriptionEvt
  * @typedef {Extendable & { data: any, source: Client | null }} MessageEvt
  * @typedef {{
- *   registration: ServiceWorkerRegistration,
+ *   location: { href: string, origin: string }, registration: ServiceWorkerRegistration,
  *   clients: {
  *     matchAll(o: { type: 'window', includeUncontrolled: boolean }): Promise<Client[]>,
  *     openWindow(url: string): Promise<Client | null>,
@@ -87,7 +90,8 @@
    */
   const envelope = (type, payload) => ({ nv: CHANNEL, boot, seq: (seq += 1), type, ...payload });
 
-  const windows = () => sw.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const windows = async () => (await sw.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+    .filter((c) => c.url.startsWith(sw.registration.scope) && c.frameType !== 'nested');
 
   /** @param {Record<string, unknown>} msg */
   const broadcast = async (msg) => {
@@ -132,6 +136,23 @@
   const idOf = (v) => {
     const s = str(v);
     return s && !BAD_ID.test(s) && new TextEncoder().encode(s).length <= MAX_ID_BYTES ? s : null;
+  };
+
+  // A classic, importScripts-compatible worker has no module imports. Resolve relative links
+  // here, before either opening a window or handing a canonical destination to the page.
+  const allowedOrigins = new Set(new URL(sw.location.href).searchParams.getAll('nvNavigateOrigin'));
+  /** @param {unknown} raw */
+  const destination = (raw) => {
+    if (typeof raw !== 'string' || !raw || BAD_ID.test(raw) || raw.includes('\\')) return null;
+    if (/^https?:(?!\/\/[^/])|^(?:\/|%2f){2}|%(?:0[\da-f]|1[\da-f]|7f|5c)/i.test(raw)) return null;
+    try {
+      const url = new URL(raw, sw.registration.scope);
+      if (url.username || url.password || (url.protocol !== 'https:' && url.protocol !== 'http:')) return null;
+      if (url.origin === sw.location.origin || (url.protocol === 'https:' && allowedOrigins.has(url.origin))) return url.href;
+    } catch {
+      // Invalid URL.
+    }
+    return null;
   };
 
   /**
@@ -197,22 +218,29 @@
     const n = p.notification && typeof p.notification === 'object' ? { ...p, ...p.notification } : p;
     /** @type {{ action: string, title: string }[]} */
     const actions = [];
+    /** @type {string[]} */
+    const background = [];
     for (const a of Array.isArray(n.actions) ? n.actions : []) {
       const action = idOf(a?.id) ?? idOf(a?.action);
       const title = str(a?.label) ?? str(a?.title);
-      if (action && title && actions.length < MAX_ACTIONS && !actions.some((x) => x.action === action)) actions.push({ action, title });
+      if (!action || !title || actions.length >= MAX_ACTIONS || actions.some((x) => x.action === action)) continue;
+      actions.push({ action, title });
+      if (a.foreground === false) background.push(action);
     }
+    const url = n.navigate ?? n.url;
     return {
       id: idOf(n.id) ?? idOf(n.tag) ?? `push-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       title: str(n.title),
       body: str(n.body),
-      url: str(n.url),
+      url: destination(url) ? url : null,
+      replace: n.replace !== false,
       image: mediaUrl(n.image),
       icon: mediaUrl(n.icon),
       badge: Number.isInteger(n.badge) && n.badge >= 0 ? n.badge : null,
       silent: n.silent === true || str(n.title) === null,
       data: dataEntries(n.data),
       actions,
+      background,
     };
   };
 
@@ -242,7 +270,10 @@
       body: p.body ?? '',
       tag: p.id,
       silent: visible && !foreground.playSound,
-      data: { nvId: p.id, nvUrl: p.url, nvData: p.data, nvActions: p.actions.map((a) => a.action), nvRemote: true },
+      data: {
+        nvId: p.id, nvUrl: p.url, nvReplace: p.replace, nvData: p.data, nvRemote: true,
+        nvActions: p.actions.map((a) => a.action), nvBackground: p.background,
+      },
       actions: p.actions.slice(0, browserMax ?? MAX_ACTIONS),
     };
     if (p.image) options.image = p.image;
@@ -251,36 +282,36 @@
   };
 
   /**
-   * The window a click lands in: the focused one, a visible one, any open one, else (for
-   * foreground activations) a new window at `url` resolved against the scope (foreign origins and
-   * schemes open the scope). Background actions never focus or open a window.
-   * @param {string | null} url
+   * Only a pre-existing window needs a navigation message. A new one already opens at the URL.
+   * @param {Record<string, unknown>} msg
+   * @param {string | null} href
    * @param {boolean} foregroundActivation
-   * @returns {Promise<Client | null>}
+   * @param {boolean} replace
    */
-  const focusOrOpen = async (url, foregroundActivation) => {
-    const list = await windows();
+  const deliverClick = async (msg, href, foregroundActivation, replace) => {
+    const list = await windows().catch(() => []);
     const target = list.find((c) => c.focused) ?? list.find((c) => c.visibilityState === 'visible') ?? list[0];
-    if (!foregroundActivation) return target ?? null;
     if (target) {
+      if (foregroundActivation) {
+        try {
+          await target.focus?.();
+        } catch {
+          // A tab may still receive messages when the browser denies focus.
+        }
+      }
       try {
-        return (await target.focus?.()) ?? target;
-      } catch {
+        target.postMessage(msg);
+        if (foregroundActivation && href) target.postMessage(envelope('message.notification.navigate', { url: href, replace }));
         return target;
+      } catch {
+        // The tab closed between matchAll and postMessage.
       }
     }
-    const scope = sw.registration.scope;
-    let href = scope;
+    if (!foregroundActivation) return null;
     try {
-      // Only same-origin http(s) pages: `blob:` / `data:` URLs can carry a foreign origin's content.
-      const resolved = new URL(url ?? scope, scope);
-      const web = resolved.protocol === 'https:' || resolved.protocol === 'http:';
-      if (web && resolved.origin === new URL(scope).origin) href = resolved.href;
-    } catch {
-      // Keep the scope for unparsable deep links (custom schemes are routed in-app).
-    }
-    try {
-      return await sw.clients.openWindow(href);
+      const client = await sw.clients.openWindow(href ?? sw.registration.scope);
+      client?.postMessage(msg);
+      return client;
     } catch {
       return null;
     }
@@ -315,7 +346,7 @@
     /** @type {(typeof handoff)[number]} */
     const entry = { msg, target: undefined, targeted, setTarget, release };
     handoff.push(entry);
-    return { released, setTarget };
+    return { released, setTarget, release };
   };
 
   /**
@@ -347,13 +378,14 @@
         (notification.actions ?? []).some((a) => a.action === action && a.type === 'text'));
     const reply = textAction && typeof event.reply === 'string' ? event.reply : null;
     const background = Array.isArray(d.nvBackground) && action !== '' && d.nvBackground.includes(action);
+    const href = destination(d.nvUrl);
     const record = {
       kind: reply === null ? EVENT_CLICKED : EVENT_REPLIED,
       id: d.nvId ?? notification.tag,
       actionId: action || null,
       actionIndex: index >= 0 ? index : null,
       replyText: reply,
-      url: d.nvUrl ?? null,
+      url: href ? d.nvUrl : null,
       data: d.nvData ?? [],
       isRemote: d.nvRemote === true,
       foreground: !background,
@@ -361,9 +393,10 @@
     const msg = envelope('event', { record });
     const held = holdForHandoff(msg);
     // Only the window the click lands in gets it (every tab acting on one tap would repeat it).
-    const client = await focusOrOpen(record.url, !background);
+    const client = await deliverClick(msg, href, !background, d.nvReplace !== false);
     held.setTarget(client?.id ?? null);
-    client?.postMessage(msg);
+    // openWindow resolves to null for an external site. No app tab may claim that click.
+    if (!client && !background && href && new URL(href).origin !== sw.location.origin) held.release();
     await held.released;
   };
 

@@ -636,9 +636,9 @@ class WebNotificationsHost {
   }
 }
 
-/** @param {string} [path] @returns {Promise<ServiceWorkerRegistration | null>} */
-export const registerNotificationsServiceWorker = (path) =>
-  registerWorkerOnce(serviceWorkerContainer(), path, (reg) => {
+/** @param {string} [path] @param {string} [scope] @returns {Promise<ServiceWorkerRegistration | null>} */
+export const registerNotificationsServiceWorker = (path, scope) =>
+  registerWorkerOnce(serviceWorkerContainer(), path, scope, (reg) => {
     for (const host of activeHosts) host.adopt(reg);
   });
 

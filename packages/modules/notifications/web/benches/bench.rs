@@ -8,11 +8,11 @@ mod native {
     use std::hint::black_box;
     use std::sync::Arc;
 
-    use criterion::{criterion_group, BatchSize, Criterion};
+    use criterion::{BatchSize, Criterion, criterion_group};
     use nativeview_abi::SurfaceToken;
     use nativeview_notifications::{
         DirectNotificationsClient, NotificationAction, NotificationPermission, NotificationRequest,
-        NotificationUrgency, NotificationsBackend,
+        NotificationUrgency,
     };
     use nativeview_notifications_web::{web_notifications, web_notifications_host_ops};
 

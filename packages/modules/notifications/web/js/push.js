@@ -15,6 +15,9 @@ export const PushTransport = { None: 0, Apns: 1, Fcm: 2, WebPush: 3, Wns: 4, Uni
 /** Script URL registered when `PushRegisterConfig.serviceWorkerPath` is absent and no worker exists. */
 export const DEFAULT_SERVICE_WORKER_PATH = '/nv-notifications-sw.js';
 
+/** Subdirectory worker scripts need a matching Service-Worker-Allowed response header. */
+export const DEFAULT_SERVICE_WORKER_SCOPE = '/';
+
 /** Uncompressed P-256 public key length (`0x04 || X || Y`), the only VAPID key form browsers take. */
 const VAPID_KEY_BYTES = 65;
 const BASE64URL = /^[A-Za-z0-9_-]+={0,2}$/;
@@ -122,12 +125,24 @@ export function whenActive(reg) {
  * `DEFAULT_SERVICE_WORKER_PATH`; always with an active worker.
  * @param {ServiceWorkerContainer} container
  * @param {string | null} path
+ * @param {string} [scope] Explicit during page startup. Push reuses that scope for the same script.
  * @returns {Promise<ServiceWorkerRegistration>}
  */
-export async function ensureRegistration(container, path) {
-  const existing = path ? undefined : await container.getRegistration();
-  const reg = existing ?? (await container.register(path ?? DEFAULT_SERVICE_WORKER_PATH));
-  return whenActive(reg);
+export async function ensureRegistration(container, path, scope) {
+  if (scope === undefined && current?.container === container && (!path || current.url === resolveWorkerUrl(path))) {
+    const active = await current.task;
+    if (active) return active;
+  }
+  scope ??= DEFAULT_SERVICE_WORKER_SCOPE;
+  const existing = await container.getRegistration?.(path ? scope : undefined);
+  if (existing) {
+    const worker = existing.active ?? existing.installing ?? existing.waiting;
+    const base = globalThis.location?.href ?? existing.scope;
+    if (!path || (worker?.scriptURL === resolveWorkerUrl(path, base) && existing.scope === resolveWorkerUrl(scope, base))) {
+      return whenActive(existing);
+    }
+  }
+  return whenActive(await container.register(path ?? DEFAULT_SERVICE_WORKER_PATH, { scope }));
 }
 
 /**
@@ -157,13 +172,8 @@ export async function subscribe(reg, applicationServerKey) {
   return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
 }
 
-/** @type {ServiceWorkerContainer | null} */
-let registeredWorkerContainer = null;
-/** @type {string | null} */
-let registeredWorkerUrl = null;
-/** @type {Promise<ServiceWorkerRegistration | null> | null} */
-let pendingWorkerRegistration = null;
-let workerRegistrationGeneration = 0;
+/** @type {{ container: ServiceWorkerContainer, url: string, scope: string, task: Promise<ServiceWorkerRegistration | null> } | null} */
+let current = null;
 
 /**
  * Resolves `path` against `location.href` when available so repeated registrations compare the
@@ -183,42 +193,24 @@ function resolveWorkerUrl(path, base = globalThis.location?.href) {
  * or an identical in-flight registration) and invokes `onActive` once the worker activates.
  * @param {ServiceWorkerContainer | null | undefined} container
  * @param {string} [path]
+ * @param {string} [scope]
  * @param {(reg: ServiceWorkerRegistration) => void} [onActive]
  * @returns {Promise<ServiceWorkerRegistration | null>}
  */
-export function registerWorkerOnce(container, path = DEFAULT_SERVICE_WORKER_PATH, onActive = () => {}) {
+export function registerWorkerOnce(container, path = DEFAULT_SERVICE_WORKER_PATH, scope = DEFAULT_SERVICE_WORKER_SCOPE, onActive = () => {}) {
   if (!container || typeof container.register !== 'function') return Promise.resolve(null);
-  const targetUrl = resolveWorkerUrl(path);
-  if (
-    pendingWorkerRegistration &&
-    registeredWorkerContainer === container &&
-    registeredWorkerUrl === targetUrl
-  ) {
-    return pendingWorkerRegistration;
-  }
-  registeredWorkerContainer = container;
-  registeredWorkerUrl = targetUrl;
-  const generation = ++workerRegistrationGeneration;
-  /** @type {Promise<ServiceWorkerRegistration | null>} */
-  const task = (async () => {
-    const existing =
-      typeof container.getRegistration === 'function' ? await container.getRegistration() : undefined;
-    const script =
-      existing?.active?.scriptURL ?? existing?.installing?.scriptURL ?? existing?.waiting?.scriptURL;
-    const matchUrl = resolveWorkerUrl(path, globalThis.location?.href ?? existing?.scope);
-    const reg = existing && script === matchUrl ? existing : await container.register(path);
-    const active = await whenActive(reg);
-    if (workerRegistrationGeneration === generation) onActive(active);
+  const url = resolveWorkerUrl(path);
+  const scopeUrl = resolveWorkerUrl(scope);
+  if (current?.container === container && current.url === url && current.scope === scopeUrl) return current.task;
+
+  const task = ensureRegistration(container, path, scope).then((active) => {
+    if (current?.task === task) onActive(active);
     return active;
-  })().catch(() => {
-    if (workerRegistrationGeneration === generation) {
-      registeredWorkerContainer = null;
-      registeredWorkerUrl = null;
-      pendingWorkerRegistration = null;
-    }
+  }).catch(() => {
+    if (current?.task === task) current = null;
     return null;
   });
-  pendingWorkerRegistration = task;
+  current = { container, url, scope: scopeUrl, task };
   return task;
 }
 
@@ -229,7 +221,7 @@ export function registerWorkerOnce(container, path = DEFAULT_SERVICE_WORKER_PATH
  * @returns {Promise<ServiceWorkerRegistration | null> | null}
  */
 export function pendingWorkerFor(container) {
-  return container && registeredWorkerContainer === container ? pendingWorkerRegistration : null;
+  return current && current.container === container ? current.task : null;
 }
 
 /** Marker the generated glue calls so `wasm-bindgen` ships this module beside `host.js`. */

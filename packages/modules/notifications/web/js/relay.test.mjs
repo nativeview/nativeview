@@ -8,6 +8,8 @@ import { afterEach, test } from 'node:test';
 import {
   capturingEvents,
   cleanup,
+  connected,
+  visibleNotifications as live,
   eventRecord,
   fakeCaches,
   hasCode,
@@ -29,18 +31,6 @@ afterEach(cleanup);
 
 const VAPID = bytesToBase64Url(Uint8Array.from({ length: 65 }, (_, i) => (i === 0 ? 4 : i)).buffer);
 const pushConfig = { vapidPublicKey: VAPID, serviceWorkerPath: null, requestProvisional: false };
-const live = (env) => env.notifications.filter((n) => !n.closed);
-
-async function connected({ sw = {}, worker = {} } = {}) {
-  installBroadcastHub();
-  installStubNotification('granted', { maxActions: 2 });
-  const env = installServiceWorker(sw);
-  const w = loadServiceWorker(env, worker);
-  const pushed = [];
-  const host = makeHost(capturingEvents(pushed));
-  await settle();
-  return { env, worker: w, host, pushed };
-}
 
 test('worker payloads: forbidden links, invalid ids, Bidi / control text, and non-https endpoints are filtered', async () => {
   const { env, host, pushed } = await connected();
@@ -57,7 +47,7 @@ test('worker payloads: forbidden links, invalid ids, Bidi / control text, and no
   assert.deepEqual(pushed.slice(0, 3), [
     ['clicked', eventRecord(1, 'ok')],
     ['clicked', eventRecord(1, 'ok2')],
-    ['clicked', eventRecord(1, 'ok3', { url: 'blob:https://evil.test/x' })],
+    ['clicked', eventRecord(1, 'ok3')],
   ]);
   const [, message] = pushed[3];
   assert.equal(message.title, 'Payyap');

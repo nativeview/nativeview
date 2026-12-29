@@ -35,11 +35,23 @@ nativeview_notifications::export_notifications_web_host!(
 /// Source of the drop-in Service Worker (`js/service-worker.js`): serve it from the app origin at
 /// [`DEFAULT_SERVICE_WORKER_PATH`] (or the `PushRegisterConfig::service_worker_path` you pass), or
 /// `importScripts` it from an existing worker.
+///
+/// A foreground click on a push uses `notification.navigate` or `url`. The app origin is
+/// allowed by default. To opt in to an additional HTTPS origin, append an `nvNavigateOrigin`
+/// query parameter to the registered script URL for each exact origin, for example
+/// `/nv-notifications-sw.js?nvNavigateOrigin=https%3A%2F%2Faccounts.example.org`.
+/// The worker opens a new window only when no app tab is available. An existing tab receives
+/// a cancelable `message.notification.navigate` event with `detail.url` and `detail.replace`.
+/// By default same-origin navigation replaces the history entry and dispatches `popstate`.
+/// Set `replace: false` on the notification to retain the current entry.
 pub const SERVICE_WORKER_JS: &str = include_str!("../js/service-worker.js");
 
 /// Script URL `register_push` registers when no Service Worker controls the page and
 /// `PushRegisterConfig::service_worker_path` is `None`.
 pub const DEFAULT_SERVICE_WORKER_PATH: &str = "/nv-notifications-sw.js";
+
+/// Worker scope used for new registrations unless the app requests a narrower one.
+pub const DEFAULT_SERVICE_WORKER_SCOPE: &str = "/";
 
 #[cfg(target_arch = "wasm32")]
 mod worker_binding {
@@ -48,7 +60,7 @@ mod worker_binding {
     #[wasm_bindgen(wasm_bindgen = ::nativeview_hybrid_web::wasm_bindgen, module = "/js/host.js")]
     extern "C" {
         #[wasm_bindgen(js_name = registerNotificationsServiceWorker)]
-        pub(super) fn register_worker(path: &str);
+        pub(super) fn register_worker(path: &str, scope: &str);
     }
 }
 
@@ -60,10 +72,28 @@ mod worker_binding {
 /// registers the worker itself. On non-`wasm32` targets this is a no-op so shared app crates
 /// compile cleanly for SSR and host tests.
 pub fn register_notifications_service_worker(path: &str) {
+    let _ = register_notifications_service_worker_with_scope(path, DEFAULT_SERVICE_WORKER_SCOPE);
+}
+
+/// Starts registering the worker at `path` with an explicit root-relative scope.
+///
+/// A script below the origin root needs a `Service-Worker-Allowed` response header when
+/// its scope extends above its own directory. A later push registration for the same script
+/// reuses this scope. Invalid URI text or a non-path scope returns [`NvModStatus::InvalidArg`].
+/// Success means registration was requested, not that the asynchronous installation finished.
+/// Native targets validate the arguments without starting a browser worker.
+pub fn register_notifications_service_worker_with_scope(
+    path: &str,
+    scope: &str,
+) -> Result<(), NvModStatus> {
+    nativeview_notifications::validate_notification_url(path)?;
+    nativeview_notifications::validate_notification_url(scope)?;
+    if !scope.starts_with('/') || scope.starts_with("//") || scope.contains('\\') {
+        return Err(NvModStatus::InvalidArg);
+    }
     #[cfg(target_arch = "wasm32")]
-    worker_binding::register_worker(path);
-    #[cfg(not(target_arch = "wasm32"))]
-    let _ = path;
+    worker_binding::register_worker(path, scope);
+    Ok(())
 }
 
 /// The browser notifications backend for `wasm32`, enforcing [`nativeview_notifications::NotificationsRules`]
@@ -173,7 +203,8 @@ impl nativeview_notifications::NotificationsAsyncBackend for WebNotifications {
     fn request_permission(
         &self,
         on_done: Box<
-            dyn FnOnce(Result<nativeview_notifications::NotificationPermission, NvModStatus>) + Send,
+            dyn FnOnce(Result<nativeview_notifications::NotificationPermission, NvModStatus>)
+                + Send,
         >,
     ) -> Option<u64> {
         nativeview_notifications::NotificationsAsyncBackend::request_permission(&self.0, on_done)
@@ -275,16 +306,77 @@ mod tests {
     #[test]
     fn default_service_worker_path_matches_the_js_host() {
         let push_js = include_str!("../js/push.js");
-        let decl = format!("DEFAULT_SERVICE_WORKER_PATH = '{}';", super::DEFAULT_SERVICE_WORKER_PATH);
-        assert!(push_js.contains(&decl), "js/push.js must declare `{decl}`");
+        for (name, value) in [
+            ("PATH", super::DEFAULT_SERVICE_WORKER_PATH),
+            ("SCOPE", super::DEFAULT_SERVICE_WORKER_SCOPE),
+        ] {
+            let decl = format!("DEFAULT_SERVICE_WORKER_{name} = '{value}';");
+            assert!(push_js.contains(&decl), "js/push.js must declare `{decl}`");
+        }
     }
 
     #[test]
     fn service_worker_is_a_self_contained_classic_script() {
         assert!(super::SERVICE_WORKER_JS.starts_with("// @ts-check"));
-        assert!(!super::SERVICE_WORKER_JS.contains("\nimport "), "importScripts-able: no ES imports");
+        assert!(
+            !super::SERVICE_WORKER_JS.contains("\nimport "),
+            "importScripts-able: no ES imports"
+        );
         assert!(super::SERVICE_WORKER_JS.contains("const CHANNEL = 'nv.notifications.v2';"));
-        assert!(include_str!("../js/sw_bridge.js").contains("export const CHANNEL = 'nv.notifications.v2';"));
+        assert!(
+            include_str!("../js/sw_bridge.js")
+                .contains("export const CHANNEL = 'nv.notifications.v2';")
+        );
+    }
+
+    #[test]
+    fn registration_defaults_to_root_and_accepts_explicit_app_scope() {
+        assert_eq!(super::DEFAULT_SERVICE_WORKER_SCOPE, "/");
+        for scope in [super::DEFAULT_SERVICE_WORKER_SCOPE, "/app/", "/apps/inbox/"] {
+            assert_eq!(
+                super::register_notifications_service_worker_with_scope("/sw.js", scope),
+                Ok(())
+            );
+        }
+    }
+
+    #[test]
+    fn registration_rejects_malformed_scopes_before_entering_the_browser() {
+        for scope in [
+            "",
+            "app/",
+            "//evil.com",
+            "/\\evil",
+            "/app\n",
+            "https://evil.com/",
+        ] {
+            assert_eq!(
+                super::register_notifications_service_worker_with_scope("/sw.js", scope),
+                Err(super::NvModStatus::InvalidArg),
+                "{scope:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn registration_applies_the_shared_uri_policy_to_the_script() {
+        for path in [
+            "",
+            "javascript:void(0)",
+            "data:text/javascript,x",
+            "/sw.js\n",
+            "/sw\u{202e}.js",
+        ] {
+            assert_eq!(
+                super::register_notifications_service_worker_with_scope(path, "/"),
+                Err(super::NvModStatus::InvalidArg)
+            );
+        }
+        let path = "/sw.js?nvNavigateOrigin=https%3A%2F%2Faccounts.example.org";
+        assert_eq!(
+            super::register_notifications_service_worker_with_scope(path, "/"),
+            Ok(())
+        );
     }
 
     #[test]

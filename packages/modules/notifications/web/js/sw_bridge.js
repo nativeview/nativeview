@@ -11,6 +11,7 @@
  *   acknowledged with `ack`;
  * - `push`: `{ message }` (inbound push payload);
  * - `subscription`: `{ subscription }` (rotated push subscription or `null`);
+ * - `message.notification.navigate`: `{ url, replace }` only from the active worker, never broadcast or replayed;
  * - `handoff`: `{ items }` (unacknowledged clicks, the reply to `claim`).
  *
  * Page -> worker: `claim` (on attach), `ack` `{ boot, seq }`, and `policy` `{ policy }`.
@@ -33,18 +34,58 @@ const EVENT_DISMISSED = /** @type {NotificationEventKind} */ (2);
 const EVENT_REPLIED = /** @type {NotificationEventKind} */ (3);
 
 const SEEN_CAPACITY = 4 * NvNotificationsPolicy.maxNotificationPendingEvents;
+const NAVIGATE = 'message.notification.navigate';
+// A page can host several services, but has one browser history.
+const handledNavigations = new WeakSet();
+
 /**
- * A deep link from the worker if it passes the shared URI policy, else `null`.
- * @param {unknown} url
+ * Independently bound worker links at the page boundary. Only the installed worker URL can
+ * authorize another origin. Keep relative links intact for the framework's notification router.
+ * @param {unknown} raw
+ * @param {ServiceWorker | null} [worker]
  */
-const linkOf = (url) => (isValidUri(url, NvNotificationsPolicy.maxNotificationUrlBytes) ? url : null);
+function linkOf(raw, worker) {
+  if (!isValidUri(raw, NvNotificationsPolicy.maxNotificationUrlBytes) || raw.includes('\\')) return null;
+  if (/^https?:(?!\/\/[^/])|^(?:\/|%2f){2}|%(?:0[\da-f]|1[\da-f]|7f|5c)/i.test(raw)) return null;
+  try {
+    const url = new URL(raw, globalThis.location.origin);
+    if (url.username || url.password || (url.protocol !== 'https:' && url.protocol !== 'http:')) return null;
+    if (url.origin === globalThis.location.origin) return raw;
+    if (worker && url.protocol === 'https:' && new URL(worker.scriptURL).searchParams.getAll('nvNavigateOrigin').includes(url.origin)) return raw;
+  } catch {
+    // Invalid URL or no page context.
+  }
+  return null;
+}
+
+/**
+ * Allow a client router to consume the request. Otherwise notify same-origin SPA listeners
+ * without discarding the just-delivered click, and use browser navigation for external origins.
+ * @param {any} msg
+ * @param {ServiceWorker} worker
+ */
+function navigate(msg, worker) {
+  const url = linkOf(msg.url, worker);
+  if (typeof window === 'undefined' || !url || typeof msg.replace !== 'boolean') return;
+  const target = new URL(url, location.origin);
+  if (target.href !== url || location.href === url) return;
+  const detail = { url, replace: msg.replace };
+  if (!window.dispatchEvent(new CustomEvent(NAVIGATE, { detail, cancelable: true }))) return;
+  if (target.origin === location.origin && globalThis.history) {
+    if (msg.replace) history.replaceState(history.state, '', url);
+    else history.pushState(null, '', url);
+    window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+  } else if (msg.replace) location.replace(url);
+  else location.assign(url);
+}
 
 /**
  * A worker-sent event record, or `null` when malformed (invalid ids drop the record).
  * @param {any} raw
+ * @param {ServiceWorker | null} [worker]
  * @returns {NotificationEventRecord | null}
  */
-export function eventRecordOf(raw) {
+export function eventRecordOf(raw, worker) {
   if (raw === null || typeof raw !== 'object') return null;
   const { kind } = raw;
   if (!isIdentifier(raw.id, NvNotificationsPolicy.maxNotificationIdBytes) || (kind !== EVENT_CLICKED && kind !== EVENT_DISMISSED && kind !== EVENT_REPLIED)) {
@@ -64,7 +105,7 @@ export function eventRecordOf(raw) {
     actionId,
     actionIndex: actionId !== null && Number.isInteger(index) && index >= 0 && index < NvNotificationsPolicy.maxNotificationActions ? index : null,
     replyText,
-    url: clicked ? linkOf(raw.url) : null,
+    url: clicked ? linkOf(raw.url, worker) : null,
     data: clicked ? boundedData(raw.data) : [],
     isRemote: raw.isRemote === true,
     // Dismissals never open the app; body clicks always do; actions follow their own flag.
@@ -75,16 +116,17 @@ export function eventRecordOf(raw) {
 /**
  * A worker-sent push message, or `null` when malformed.
  * @param {any} raw
+ * @param {ServiceWorker | null} [worker]
  * @returns {PushMessageRecord | null}
  */
-export function pushMessageOf(raw) {
+export function pushMessageOf(raw, worker) {
   if (raw === null || typeof raw !== 'object' || !isIdentifier(raw.id, NvNotificationsPolicy.maxNotificationIdBytes)) return null;
   const at = raw.receivedUnixMs;
   return {
     id: raw.id,
     title: singleLine(raw.title, NvNotificationsPolicy.maxNotificationTitleBytes),
     body: bodyText(raw.body, NvNotificationsPolicy.maxNotificationBodyBytes),
-    url: linkOf(raw.url),
+    url: linkOf(raw.url, worker),
     silent: raw.silent === true,
     data: boundedData(raw.data),
     receivedUnixMs: BigInt(Number.isSafeInteger(at) && at > 0 ? at : Date.now()),
@@ -132,7 +174,15 @@ export class SwBridge {
     /** @type {Set<string>} */
     this.seen = new Set();
     /** @param {MessageEvent} ev */
-    this.onMessage = (ev) => this.receive(ev.data);
+    this.onMessage = (ev) => {
+      if (ev.data?.type !== NAVIGATE) return this.receive(ev.data);
+      const worker = this.registration?.active ?? container?.controller;
+      if (worker && ev.currentTarget === container && ev.source === worker && ev.origin === globalThis.location?.origin) {
+        if (handledNavigations.has(ev)) return;
+        handledNavigations.add(ev);
+        this.receive(ev.data, worker);
+      }
+    };
     // A Service Worker update (or first `clients.claim()`) swaps the controller: re-attach.
     this.onControllerChange = () => sink.controllerChanged();
     this.channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL) : null;
@@ -174,11 +224,13 @@ export class SwBridge {
   /**
    * Handles one worker message (ignoring foreign traffic and duplicates).
    * @param {any} msg
+   * @param {ServiceWorker} [sender] Only direct messages from our worker may navigate.
    */
-  receive(msg) {
+  receive(msg, sender) {
     if (msg === null || typeof msg !== 'object' || msg.nv !== CHANNEL) return;
+    if (msg.type === NAVIGATE && !sender) return;
     if (msg.type === 'handoff') {
-      if (Array.isArray(msg.items)) for (const item of msg.items) this.receive(item);
+      if (Array.isArray(msg.items)) for (const item of msg.items) if (item?.type === 'event') this.receive(item);
       return;
     }
     if (typeof msg.boot !== 'string' || !Number.isSafeInteger(msg.seq)) return;
@@ -189,14 +241,17 @@ export class SwBridge {
       const oldest = this.seen.values().next();
       if (!oldest.done) this.seen.delete(oldest.value);
     }
-    if (msg.type === 'event') {
-      const record = eventRecordOf(msg.record);
+    const worker = this.registration?.active ?? this.container?.controller;
+    if (msg.type === NAVIGATE && sender) {
+      navigate(msg, sender);
+    } else if (msg.type === 'event') {
+      const record = eventRecordOf(msg.record, worker);
       if (!record) return;
       // The worker holds clicks and replies (not dismissals) in its handoff until acknowledged.
       if (record.kind !== EVENT_DISMISSED) this.post({ nv: CHANNEL, type: 'ack', boot: msg.boot, seq: msg.seq });
       this.sink.event(record);
     } else if (msg.type === 'push') {
-      const message = pushMessageOf(msg.message);
+      const message = pushMessageOf(msg.message, worker);
       if (message) this.sink.push(message);
     } else if (msg.type === 'subscription') {
       const sub = subscriptionOf(msg.subscription);

@@ -220,11 +220,15 @@ export function installServiceWorker({
   scriptURL = new URL('/nv-notifications-sw.js', scope).href,
 } = {}) {
   const page = new EventTarget();
+  const location = new URL(scope);
+  setGlobal('location', location);
   const notifications = [];
   /** Delivers `msg` to the page's `navigator.serviceWorker` `message` listeners (async clone). */
   const toPage = (msg) => {
     const clone = structuredClone(msg);
-    setImmediate(() => page.dispatchEvent(Object.assign(new Event('message'), { data: clone })));
+    setImmediate(() => page.dispatchEvent(Object.assign(new Event('message'), {
+      data: clone, origin: location.origin, source: workerHandle,
+    })));
   };
   const pageClient = { id: 'client-1', url: scope, focused: true, visibilityState: 'visible', focusCalls: 0 };
   pageClient.postMessage = toPage;
@@ -241,6 +245,7 @@ export function installServiceWorker({
     notifications,
     worker: null,
     registered: [],
+    registrationOptions: [],
     pageMessagesToWorker: [],
   };
   const workerHandle = {
@@ -285,8 +290,9 @@ export function installServiceWorker({
     async getRegistration() {
       return env.hasRegistration === false ? undefined : registration;
     },
-    async register(path) {
+    async register(path, options) {
       env.registered.push(path);
+      env.registrationOptions.push(options);
       if (env.registerError) throw env.registerError;
       env.hasRegistration = true;
       workerHandle.scriptURL = new URL(path, scope).href;
@@ -337,6 +343,7 @@ export function loadServiceWorker(env, { maxActions = 2, caches } = {}) {
   const handlers = new Map();
   const badge = [];
   const scope = {
+    location: new URL(env.workerHandle.scriptURL),
     registration: env.registration,
     clients: {
       matchAll: async () => [...env.windowClients],
@@ -344,7 +351,8 @@ export function loadServiceWorker(env, { maxActions = 2, caches } = {}) {
         env.opened.push(url);
         // The opened window is the page whose host claims later: same client id, and its
         // `message` events reach the page container (lost while nothing listens yet).
-        if (env.openWindowResult !== 'client') return null;
+        // An external URL can open successfully without yielding a same-origin WindowClient.
+        if (env.openWindowResult !== 'client' || new URL(url).origin !== scope.location.origin) return null;
         env.windowClients.push(env.pageClient);
         return env.pageClient;
       },
@@ -416,4 +424,18 @@ export function fakeCaches() {
       };
     },
   };
+}
+
+export const visibleNotifications = (env) => env.notifications.filter((n) => !n.closed);
+
+/** Page + worker + host wired together, the worker already active and adopted. */
+export async function connected({ permission = 'granted', maxActions = 2, sw = {}, worker = {}, events } = {}) {
+  const hub = installBroadcastHub();
+  const notif = installStubNotification(permission, { maxActions });
+  const env = installServiceWorker(sw);
+  const w = loadServiceWorker(env, { maxActions, ...worker });
+  const pushed = [];
+  const host = makeHost(events ?? capturingEvents(pushed));
+  await settle();
+  return { hub, notif, env, worker: w, host, pushed };
 }
