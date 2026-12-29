@@ -89,6 +89,9 @@ impl CompositorScene {
             let scope = self.resort_scopes_scratch[i];
             self.stacking.resort_scope_in_place(scope);
         }
+        if !self.resort_scopes_scratch.is_empty() {
+            self.order_scrollbars();
+        }
     }
 
     /// Resolves inherited `(effective_hidden, is_rtl, is_dark_color_scheme, parent_text)` for `id`,

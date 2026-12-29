@@ -95,6 +95,7 @@ pub struct CompositorScene {
     pub(crate) props: PropertyTrees,
     pub(crate) arenas: ChunkArenas,
     pub(crate) stacking: StackingPlan,
+    pub(crate) scrollbar_order: crate::replay::ScrollbarOrder,
     /// Visible nodes promoted into the top layer by frame hooks, in document order (rebuilt by
     /// every full tree sync; the stacking plan paints them above every open overlay).
     pub(crate) promoted: Vec<NodeId>,
@@ -140,6 +141,7 @@ impl CompositorScene {
             props: PropertyTrees::default(),
             arenas: ChunkArenas::default(),
             stacking: StackingPlan::default(),
+            scrollbar_order: Default::default(),
             promoted: Vec::new(),
             stacking_store_key: (0, 0),
             last_responsive_epoch: 0,

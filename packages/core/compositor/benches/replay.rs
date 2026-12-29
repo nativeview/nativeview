@@ -8,7 +8,7 @@ use nativeview_compositor::{
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nativeview_tables::tables::{Layout, Overflow, Scroll, ScrollAxes, Visual};
+use nativeview_tables::tables::{Layout, Overflow, Scroll, ScrollAxes, Transform, Visual};
 
 #[derive(Default)]
 struct NullReplaySink {
@@ -44,6 +44,16 @@ impl ReplaySink for NullReplaySink {
     }
 }
 
+fn bench_replay(c: &mut Criterion, name: &str, scene: &CompositorScene) {
+    c.bench_function(name, |b| {
+        b.iter(|| {
+            let mut sink = NullReplaySink::default();
+            replay_scene_into(black_box(scene), &mut sink);
+            black_box(sink.ops)
+        });
+    });
+}
+
 fn bench_compositor_replay(c: &mut Criterion) {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -64,7 +74,8 @@ fn bench_compositor_replay(c: &mut Criterion) {
             let row = tx.create();
             tx.edit::<Layout>(row)
                 .width(Length::points(1200.0))
-                .height(Length::points(36.0));
+                .height(Length::points(36.0))
+                .flex_shrink(0.0);
             tx.edit::<Visual>(row).background(Rgba::rgb((i % 255) as u8, 40, 60));
             children.push(row);
         }
@@ -91,13 +102,7 @@ fn bench_compositor_replay(c: &mut Criterion) {
         None,
     );
 
-    c.bench_function("compositor_replay_200_rows_null_sink", |b| {
-        b.iter(|| {
-            let mut sink = NullReplaySink::default();
-            replay_scene_into(black_box(&scene), &mut sink);
-            black_box(sink.ops)
-        });
-    });
+    bench_replay(c, "compositor_replay_200_rows_null_sink", &scene);
 
     c.bench_function("compositor_scroll_update_200_rows", |b| {
         let mut offset = 0.0f32;
@@ -107,6 +112,15 @@ fn bench_compositor_replay(c: &mut Criterion) {
             black_box(scene.update_scroll(&env, scroll_id, 0.0, offset))
         });
     });
+
+    let row = store.children(scroll_id)[0];
+    let mut tx = store.tx();
+    tx.edit::<Transform>(row).translate_x(1.0);
+    tx.commit_into(&mut changes);
+    layout.commit_frame(&store, &changes);
+    let env = SceneSyncEnv::minimal(&store, &layout, None);
+    scene.update_composite_nodes(&env, &[row], false);
+    bench_replay(c, "compositor_replay_200_rows_promoted_content", &scene);
 }
 
 criterion_group!(benches, bench_compositor_replay);

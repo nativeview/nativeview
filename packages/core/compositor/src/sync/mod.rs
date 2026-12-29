@@ -64,6 +64,10 @@ impl CompositorScene {
             &self.promoted,
             &style_src,
         );
+        self.finish_stacking_plan();
+    }
+
+    fn finish_stacking_plan(&mut self) {
         for meta in &mut self.chunks {
             meta.flags &= !CHUNK_IS_REAL_SC;
         }
@@ -82,6 +86,7 @@ impl CompositorScene {
         if self.resort_scopes_scratch.capacity() < 4 {
             self.resort_scopes_scratch.reserve(4);
         }
+        self.order_scrollbars();
         self.rebuild_scope_bands();
     }
 

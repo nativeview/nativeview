@@ -3,13 +3,13 @@
 
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{
-    SceneStackingStyleSource, ScopeKind, StackingOverrides, StackingStyleSource, StoreLayoutEngine,
+    SceneStackingStyleSource, StackingOverrides, StackingStyleSource, StoreLayoutEngine,
 };
 use nativeview_store::NodeId;
 use nativeview_tables::tables::{is_closed_overlay, BlendMode, TextContent};
 use nativeview_tables::transform::Transform2D;
 
-use crate::chunks::{CHUNK_IS_REAL_SC, CHUNK_LIVE};
+use crate::chunks::CHUNK_LIVE;
 use crate::emit::helpers::get_or_alloc_chunk;
 use crate::emit::{
     compute_inherit_hash, resolve_node_is_dark_color_scheme, resolve_node_is_rtl,
@@ -278,18 +278,7 @@ impl CompositorScene {
         }
 
         self.stacking.build_from_root(env.store, root, &style_src);
-        for meta in &mut self.chunks {
-            meta.flags &= !CHUNK_IS_REAL_SC;
-        }
-        for i in 0..self.stacking.scopes.len() {
-            let sc = self.stacking.scopes[i];
-            if sc.kind == ScopeKind::RealStackingContext
-                && let Some(cidx) = self.live_chunk_idx(sc.node_id)
-            {
-                self.chunks[cidx.index()].flags |= CHUNK_IS_REAL_SC;
-            }
-        }
-        self.rebuild_scope_bands();
+        self.finish_stacking_plan();
         self.root = root_chunk.is_some().then_some(root_chunk);
         self.initialized = true;
         Some(LayoutRect {

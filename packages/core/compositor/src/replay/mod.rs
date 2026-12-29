@@ -16,6 +16,8 @@ mod clips;
 pub mod display_list;
 pub mod filter;
 mod scopes;
+mod scrollbars;
+pub(crate) use scrollbars::ScrollbarOrder;
 pub mod sdf_batch;
 mod sink;
 
@@ -29,8 +31,7 @@ pub use self::sink::{ReplaySink, snap_world_rect, translate_rect};
 use self::clips::ActiveClipStack;
 use self::sink::{INLINE_DEPTH, InlineStack};
 use crate::chunks::{LocalPaintOp, NodeChunkMeta};
-use crate::hooks::for_each_scrollbar_thumb_rtl;
-use crate::property_tree::{ChunkIdx, SCROLL_FLAG_RTL, TF_SHOW_SCROLLBARS};
+use crate::property_tree::{ChunkIdx, TF_SHOW_SCROLLBARS};
 use crate::CompositorScene;
 
 #[derive(Clone, Copy)]
@@ -38,6 +39,7 @@ struct ReplayFrame {
     chunk_idx: ChunkIdx,
     cursor: u32,
     items_end: u32,
+    next_scrollbar: usize,
     clip_before_scope: ClipScrollIdx,
     scope_clip: ClipScrollIdx,
     world_rect: LayoutRect,
@@ -61,7 +63,7 @@ struct ReplayFrame {
 impl Default for ReplayFrame {
     fn default() -> Self {
         Self {
-            chunk_idx: ChunkIdx::NONE, cursor: 0, items_end: 0,
+            chunk_idx: ChunkIdx::NONE, cursor: 0, items_end: 0, next_scrollbar: usize::MAX,
             clip_before_scope: ClipScrollIdx::NONE, scope_clip: ClipScrollIdx::NONE,
             world_rect: LayoutRect::default(), child_mat: Mat4::IDENTITY,
             parent_any_tf: false, any_tf: false, has_3d: false, preserve_3d: false,
@@ -243,6 +245,11 @@ fn replay_scope_tree<S: ReplaySink>(
     enter_scope(scene, start_scope, false, filter, active_clips, stack, sink);
 
     while let Some(top) = stack.top_mut() {
+        if let Some(owner) = scene.scrollbar_order.due(top.next_scrollbar, top.cursor) {
+            top.next_scrollbar += 1;
+            scrollbars::paint_deferred(scene, owner, top.any_tf, filter, active_clips, sink);
+            continue;
+        }
         if top.needs_step7_fg
             && (top.cursor == top.items_end
                 || (scene.stacking.ordered_items[top.cursor as usize].bucket as u8)
@@ -313,7 +320,8 @@ fn replay_scope_tree<S: ReplaySink>(
                 && !done.own_hidden_backface
                 && done.in_clip
                 && (tf.flags & TF_SHOW_SCROLLBARS) != 0
-                && tf.scroll_idx.is_some();
+                && tf.scroll_idx.is_some()
+                && !scene.scrollbar_order.deferred(tf.scroll_idx);
             if draw_trailing || draw_scrollbars {
                 active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
                 if draw_trailing {
@@ -324,15 +332,8 @@ fn replay_scope_tree<S: ReplaySink>(
                         );
                     }
                 }
-                if draw_scrollbars && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index()) {
-                    for_each_scrollbar_thumb_rtl(
-                        done.world_rect,
-                        (sc.scroll_raw_x, sc.scroll_raw_y),
-                        (sc.content_w, sc.content_h),
-                        (sc.overscroll_x, sc.overscroll_y),
-                        (sc.allow_axes & SCROLL_FLAG_RTL) != 0,
-                        |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
-                    );
+                if draw_scrollbars {
+                    scrollbars::paint(scene, done.chunk_idx, done.world_rect, sink);
                 }
             }
             pop_scope_layers(
@@ -548,16 +549,9 @@ fn enter_scope<S: ReplaySink>(
             && in_clip
             && (tf.flags & TF_SHOW_SCROLLBARS) != 0
             && tf.scroll_idx.is_some()
-            && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index())
+            && !scene.scrollbar_order.deferred(tf.scroll_idx)
         {
-            for_each_scrollbar_thumb_rtl(
-                world_rect,
-                (sc.scroll_raw_x, sc.scroll_raw_y),
-                (sc.content_w, sc.content_h),
-                (sc.overscroll_x, sc.overscroll_y),
-                (sc.allow_axes & SCROLL_FLAG_RTL) != 0,
-                |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
-            );
+            scrollbars::paint(scene, cidx, world_rect, sink);
         }
         pop_scope_layers(
             scene, active_clips, sink, scope.clip_scroll, clip_before_scope,
@@ -570,6 +564,11 @@ fn enter_scope<S: ReplaySink>(
 
     let mut cursor = scope.items_start;
     let mut items_end = scope.items_start + scope.items_len.get();
+    let next_scrollbar = if scope.kind == ScopeKind::RealStackingContext {
+        scene.scrollbar_order.first_in(cursor, items_end)
+    } else {
+        usize::MAX
+    };
     if !any_tf && scope.clips() {
         let child_clip = if clipped_empty {
             None
@@ -578,7 +577,7 @@ fn enter_scope<S: ReplaySink>(
         };
         if let Some(c_clip) = child_clip {
             let band = scene.stacking.scope_band(scope_idx);
-            if !split_step7 && scope.neg_end == 0 && band.is_active() {
+            if next_scrollbar == usize::MAX && !split_step7 && scope.neg_end == 0 && band.is_active() {
                 let scroll_shift = if tf.scroll_idx.is_some()
                     && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index())
                 {
@@ -614,6 +613,7 @@ fn enter_scope<S: ReplaySink>(
         chunk_idx: cidx,
         cursor,
         items_end,
+        next_scrollbar,
         clip_before_scope,
         scope_clip: scope.clip_scroll,
         world_rect,
