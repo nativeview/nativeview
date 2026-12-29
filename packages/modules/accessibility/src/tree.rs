@@ -474,7 +474,14 @@ impl AccessKitTreeBridge {
             let role_bit = 1u32 << Accessibility::ROLE.word();
             for (&id, _) in a11y.nodes.iter().zip(&a11y.masks).filter(|&(_, &m)| m & role_bit != 0) {
                 let siblings = store.parent(id).map_or(&[][..], |p| store.children(p));
-                siblings.iter().filter(|&&c| is_counted_list_item_with(store, c, |n| geo.is_display_none(store, n))).for_each(|&c| self.push_dirty_unique(c, mark));
+                siblings
+                    .iter()
+                    .filter(|&&c| {
+                        is_counted_list_item_with(store, c, |n| {
+                            crate::set_semantics::is_a11y_list_item_hidden(store, geo, n)
+                        })
+                    })
+                    .for_each(|&c| self.push_dirty_unique(c, mark));
             }
         }
         for &id in extra_dirty { queue_dirty(self, id); }

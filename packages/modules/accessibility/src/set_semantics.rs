@@ -8,8 +8,22 @@ use nativeview_hash::Xxh64Hasher;
 use nativeview_store::{NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::list_marker::list_item_position_with;
 
-use crate::geometry::A11yGeometryProvider;
+use crate::geometry::{
+    is_node_excluded, is_node_visibility_hidden, A11yGeometryProvider,
+};
 use crate::node_build::hash_u32;
+
+/// `true` when `id` is hidden from the accessibility tree (dead, `display: none`, `aria-hidden`,
+/// `hidden="until-found"`, `inert`, hidden input, or `visibility: hidden`) and therefore excluded
+/// from list `posinset`/`setsize` counting.
+#[inline]
+pub(crate) fn is_a11y_list_item_hidden(
+    store: &NodeStore,
+    geo: &dyn A11yGeometryProvider,
+    id: NodeId,
+) -> bool {
+    is_node_excluded(store, geo, id) || is_node_visibility_hidden(store, geo, id)
+}
 
 /// Ordered list of HTML ARIA attributes governed by [`SetSemantics`].
 pub const ALL_SET_SEMANTICS_ATTRS: [&str; 2] = ["aria-posinset", "aria-setsize"];
@@ -72,7 +86,7 @@ pub(crate) fn apply_set_semantics(
         .map_or((0, 0), |ss| (ss.pos_in_set(), ss.set_size()));
     if (pos == 0 || size == 0)
         && let Some((ordinal, count)) =
-            list_item_position_with(store, id, |n| geo.is_display_none(store, n))
+            list_item_position_with(store, id, |n| is_a11y_list_item_hidden(store, geo, n))
     {
         if pos == 0 {
             pos = ordinal.saturating_add(1);

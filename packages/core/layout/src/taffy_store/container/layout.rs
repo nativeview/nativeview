@@ -310,6 +310,7 @@ impl<'s> LayoutView<'s> {
                 }
             }
 
+            let mut direct_oof_markers = false;
             let mut out = match (display, has_children) {
                 (NvDisplay::None, _) => {
                     tree.clear_hoisted_children(n);
@@ -351,13 +352,10 @@ impl<'s> LayoutView<'s> {
                             out
                         }
                         Some(Flex1dEntry::Run(header)) => {
-                            if let Some(fast_out) =
-                                try_compute_simple_flex_1d(tree, n, inputs, header)
-                            {
+                            if let Some((fast_out, direct)) = try_compute_simple_flex_1d(tree, n, inputs, header) {
+                                direct_oof_markers = direct;
                                 fast_out
-                            } else {
-                                compute_flexbox_layout(tree, n, inputs)
-                            }
+                            } else { compute_flexbox_layout(tree, n, inputs) }
                         }
                         None => compute_flexbox_layout(tree, n, inputs),
                     }
@@ -391,6 +389,7 @@ impl<'s> LayoutView<'s> {
             }
             if inputs.run_mode == RunMode::PerformLayout && !tree.dry_run {
                 compute_oof_layout(tree, n, &mut out);
+                if direct_oof_markers { super::super::flex1d::marker::layout_direct_outside_markers(tree, n, &mut out); }
                 let flags = tree.style_flags.get(id.index()).copied().unwrap_or(NodeStyleFlags::empty());
                 if flags.contains(NodeStyleFlags::LIST_MARKER) { tree.flex_scratch.last_marker_baseline = out.baselines.first.map(|b| (id, b)); }
                 if flags.contains(NodeStyleFlags::LIST_ITEM) { super::super::style::align_outside_list_markers(tree, n, original_inputs.parent_size.width, &out); }

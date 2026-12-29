@@ -38,7 +38,10 @@ unsafe extern "C" fn push_queued_action(ctx: *mut c_void, act: *const NvA11yWinA
     let queue = unsafe { &*(ctx as *const Mutex<Vec<QueuedAction>>) };
     // SAFETY: `act` is a valid transient C-ABI action payload from `ActionBridge::dispatch`.
     let a = unsafe { &*act };
-    queue.lock().unwrap().push(QueuedAction {
+    queue
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(QueuedAction {
         node_id: a.node_id,
         kind: a.kind,
         scene_epoch: a.scene_epoch,
@@ -107,11 +110,11 @@ fn paused_queued_action_is_dropped_after_scene_replacement_with_reused_node_id()
     // SAFETY: `handle` is live.
     let h_ref = unsafe { &*handle };
     assert_eq!(h_ref.current_scene_epoch(), None);
+    // SAFETY: `handle` is live; null handle is tested explicitly as a defensive C-ABI contract.
     assert_eq!(unsafe { nv_a11y_win_is_action_epoch_live(handle, 0, 1) }, 0);
-    assert_eq!(
-        unsafe { nv_a11y_win_is_action_epoch_live(core::ptr::null(), 1, 1) },
-        0
-    );
+    // SAFETY: null handle returns 0 safely.
+    let null_live = unsafe { nv_a11y_win_is_action_epoch_live(core::ptr::null(), 1, 1) };
+    assert_eq!(null_live, 0);
 
     // Scene 1 at initial `scene_epoch == 0` (matching freshly initialized `SurfaceRuntime`).
     let (store1, changes1, btn_a1, _) = build_two_button_scene("Safe A", "Safe B");
@@ -142,10 +145,9 @@ fn paused_queued_action_is_dropped_after_scene_replacement_with_reused_node_id()
     assert_eq!(paused.kind, NvA11yWinActionKind::Click as u32);
     assert_eq!(paused.scene_epoch, 0);
     assert_eq!(paused.store_epoch, store_epoch_1.raw());
-    assert_eq!(
-        unsafe { nv_a11y_win_is_action_epoch_live(handle, paused.scene_epoch, paused.store_epoch) },
-        1
-    );
+    // SAFETY: `handle` is live.
+    let paused_live = unsafe { nv_a11y_win_is_action_epoch_live(handle, paused.scene_epoch, paused.store_epoch) };
+    assert_eq!(paused_live, 1);
 
     // Replace the scene (`scene_epoch = 1`) with a brand new store that reuses the exact same
     // raw `NodeId` for a different button ("Delete Everything").
@@ -163,21 +165,19 @@ fn paused_queued_action_is_dropped_after_scene_replacement_with_reused_node_id()
     assert_ne!(store_epoch_2, store_epoch_1);
 
     // The paused action from scene 1 must be rejected at execution time.
-    assert_eq!(
-        unsafe { nv_a11y_win_is_action_epoch_live(handle, paused.scene_epoch, paused.store_epoch) },
-        0,
-        "paused action from replaced scene epoch must be dropped"
-    );
+    // SAFETY: `handle` is live.
+    let stale_live = unsafe { nv_a11y_win_is_action_epoch_live(handle, paused.scene_epoch, paused.store_epoch) };
+    assert_eq!(stale_live, 0, "paused action from replaced scene epoch must be dropped");
     // Mismatched pairs and zero store_epoch must also be rejected.
-    assert_eq!(
-        unsafe { nv_a11y_win_is_action_epoch_live(handle, 1, store_epoch_1.raw()) },
-        0
-    );
-    assert_eq!(
-        unsafe { nv_a11y_win_is_action_epoch_live(handle, 0, store_epoch_2.raw()) },
-        0
-    );
-    assert_eq!(unsafe { nv_a11y_win_is_action_epoch_live(handle, 1, 0) }, 0);
+    // SAFETY: `handle` is live.
+    let bad1 = unsafe { nv_a11y_win_is_action_epoch_live(handle, 1, store_epoch_1.raw()) };
+    assert_eq!(bad1, 0);
+    // SAFETY: `handle` is live.
+    let bad2 = unsafe { nv_a11y_win_is_action_epoch_live(handle, 0, store_epoch_2.raw()) };
+    assert_eq!(bad2, 0);
+    // SAFETY: `handle` is live.
+    let bad3 = unsafe { nv_a11y_win_is_action_epoch_live(handle, 1, 0) };
+    assert_eq!(bad3, 0);
     assert!(!is_action_epoch_live(1, 0, 1, store_epoch_2.raw()));
 
     // A fresh action encoded for scene 2 succeeds.
@@ -195,10 +195,9 @@ fn paused_queued_action_is_dropped_after_scene_replacement_with_reused_node_id()
     };
     assert_eq!(fresh.scene_epoch, 1);
     assert_eq!(fresh.store_epoch, store_epoch_2.raw());
-    assert_eq!(
-        unsafe { nv_a11y_win_is_action_epoch_live(handle, fresh.scene_epoch, fresh.store_epoch) },
-        1
-    );
+    // SAFETY: `handle` is live.
+    let fresh_live = unsafe { nv_a11y_win_is_action_epoch_live(handle, fresh.scene_epoch, fresh.store_epoch) };
+    assert_eq!(fresh_live, 1);
 
     // SAFETY: `handle` is destroyed once before `queue` drops.
     unsafe { nv_a11y_win_destroy(handle) };
@@ -287,16 +286,15 @@ fn multi_item_batch_rechecks_epoch_between_items_after_scene_replacement() {
     assert_eq!(fresh_batch.len(), 1);
     assert_eq!(fresh_batch[0].scene_epoch, 11);
     assert_eq!(fresh_batch[0].store_epoch, epoch2.raw());
-    assert_eq!(
-        unsafe {
-            nv_a11y_win_is_action_epoch_live(
-                handle,
-                fresh_batch[0].scene_epoch,
-                fresh_batch[0].store_epoch,
-            )
-        },
-        1
-    );
+    // SAFETY: `handle` is live.
+    let batch_live = unsafe {
+        nv_a11y_win_is_action_epoch_live(
+            handle,
+            fresh_batch[0].scene_epoch,
+            fresh_batch[0].store_epoch,
+        )
+    };
+    assert_eq!(batch_live, 1);
 
     // SAFETY: `handle` is destroyed once before `queue` drops.
     unsafe { nv_a11y_win_destroy(handle) };

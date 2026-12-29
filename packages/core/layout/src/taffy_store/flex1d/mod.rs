@@ -11,6 +11,7 @@
 mod cross_and_place;
 pub(in crate::taffy_store) mod helpers;
 mod main_axis;
+pub(in crate::taffy_store) mod marker;
 #[cfg(test)]
 mod tests;
 
@@ -336,7 +337,7 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
     node: NodeId,
     inputs: LayoutInput,
     header: Flex1dHeader,
-) -> Option<LayoutOutput> {
+) -> Option<(LayoutOutput, bool)> {
     let Flex1dHeader {
         algo: mut c,
         contain,
@@ -367,8 +368,13 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
         .with_main_val(dir, percent_resolution_main)
         .with_cross_val(dir, percent_resolution_cross);
 
+    let is_list_item = tree
+        .style_flags
+        .get(super::view::ix(node))
+        .is_some_and(|f| f.contains(super::responsive::sync::NodeStyleFlags::LIST_ITEM));
     let mut has_hidden_children = false;
     let mut has_oof_markers = false;
+    let mut all_markers_simple = is_list_item;
     let mut reserved = false;
     for order in 0..child_count {
         let child = tree.get_child_id(node, order);
@@ -381,6 +387,7 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
         if pos.is_out_of_flow() {
             if child_style.is_list_marker() && pos == Position::Absolute {
                 has_oof_markers = true;
+                all_markers_simple &= marker::is_simple_direct_outside_marker(&child_style);
                 continue;
             }
             drop(child_style);
@@ -526,7 +533,7 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
     if run_mode == RunMode::ComputeSize && dir.main_is_requested(inputs.axis) {
         tree.flex_scratch.items.truncate(base);
         let size = Size::ZERO.with_main_val(dir, c.container_size.main_val(dir));
-        return Some(LayoutOutput::from_outer_size(size));
+        return Some((LayoutOutput::from_outer_size(size), false));
     }
 
     // Step 6: Resolve flexible lengths.
@@ -551,13 +558,14 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
 
     if run_mode == RunMode::ComputeSize {
         tree.flex_scratch.items.truncate(base);
-        return Some(LayoutOutput::from_outer_size(c.container_size));
+        return Some((LayoutOutput::from_outer_size(c.container_size), false));
     }
 
     // Final layout pass in document order.
-    let (inflow_overflow_rect, candidates, first_vertical_baseline) =
+    let (inflow_overflow_rect, candidates, first_vertical_baseline, direct_oof_markers) =
         cross_and_place::final_layout_pass(
-            tree, node, child_count, has_oof_markers, &c, line_cross_size, line_offset_cross, base, count,
+            tree, node, child_count, has_oof_markers, all_markers_simple, &c,
+            line_cross_size, line_offset_cross, base, count,
         );
 
     tree.flex_scratch.items.truncate(base);
@@ -615,5 +623,5 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
     if contain.suppresses_baseline() {
         output.baselines = Baselines::NONE;
     }
-    Some(output)
+    Some((output, direct_oof_markers))
 }

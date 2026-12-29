@@ -77,6 +77,7 @@ internal fun captureSemantics(
     accScratch: SceneAccName.Scratch? = null,
     isTextNode: Boolean = false,
     isNativeComponent: Boolean = false,
+    setSem: io.github.nativeview.host.TableReader? = null,
 ): NvSemantics {
     val testRow = s.rowOf(t.debugId, i)
     val testId = if (testRow >= 0) s.text(t.debugId, testRow, NvTables.DebugId.TEST_ID) else ""
@@ -96,16 +97,13 @@ internal fun captureSemantics(
     if (hidden || presentation) return NvSemantics(role = role, testId = testId, hidden = hidden, disabled = disabled)
     fun optFinite(field: io.github.nativeview.host.FieldSpec): Float? =
         if (a.isPresent(r, field)) a.f32(r, field).takeIf { it.isFinite() } else null
-    var posInSet = 0
-    var setSize = 0
-    var listItemCount = 0
-    if (role == NvTables.Values.AriaRole.LIST_ITEM) {
-        val lp = SceneListSemantics.listItemSetPosition(s, a, i)
-        posInSet = SceneListSemantics.unpackPosInSet(lp)
-        setSize = SceneListSemantics.unpackSetSize(lp)
-    } else if (role == NvTables.Values.AriaRole.LIST) {
-        listItemCount = SceneListSemantics.listItemCount(s, a, i)
-    }
+    val resolvedRole = role ?: -1
+    val setPos = SceneListSemantics.resolveSetPosition(s, t, a, setSem, i, resolvedRole)
+    val posInSet = SceneListSemantics.unpackPosInSet(setPos)
+    val setSize = SceneListSemantics.unpackSetSize(setPos)
+    val listItemCount = if (role == NvTables.Values.AriaRole.LIST) {
+        SceneListSemantics.visibleListItemCount(s, t, a, i)
+    } else 0
     val relId = a.u32(r, NvTables.Accessibility.RELATIONS)
     val relBuf = if (relId != 0) {
         resources.resource(relId)?.takeIf { it.kind == SceneAccName.ARIA_RELATIONS_KIND }?.bytes
@@ -142,3 +140,24 @@ internal fun captureBoxShape(resources: NvResourceLookup, resId: Int): NvBoxShap
         ?.takeIf { it.kind == BoxShapeNative.RESOURCE_KIND }
         ?.let { BoxShapeNative.copyActiveBytes(it.bytes) }
         ?.let(::NvBoxShape)
+
+/** Reusable zero-alloc deduplicating int scratch buffer for incremental list re-indexing. */
+internal class IntSetScratch {
+    var ids = IntArray(8)
+    var size = 0
+    fun clear() { size = 0 }
+    fun addUnique(id: Int) {
+        for (k in 0 until size) if (ids[k] == id) return
+        if (size == ids.size) ids = ids.copyOf(size * 2)
+        ids[size++] = id
+    }
+}
+
+internal inline fun forEachDirtyOrDetachedOwner(
+    tr: io.github.nativeview.host.TableReader?,
+    body: (Int) -> Unit,
+) {
+    if (tr == null) return
+    for (d in 0 until tr.dirtyCount()) body(tr.dirtyOwner(d))
+    for (d in 0 until tr.detachedCount()) body(tr.detachedOwner(d))
+}

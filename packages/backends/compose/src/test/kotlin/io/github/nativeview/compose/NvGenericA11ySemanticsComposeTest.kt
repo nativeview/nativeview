@@ -241,6 +241,220 @@ class NvGenericA11ySemanticsComposeTest {
     }
 
     @Test
+    fun listCollectionInfoAndItemIndicesExcludeAriaHiddenUntilFoundVisibilityHiddenAndUpdateIncrementally() {
+        fun frame(frameId: Long, hideB: Boolean): TestScene {
+            val s = TestScene(frameId = frameId)
+                .node(2, 1, 0f, 0f, 320f, 240f)
+                .node(3, 2, 0f, 0f, 320f, 40f)
+                .node(4, 2, 0f, 44f, 320f, 40f)
+                .node(5, 2, 0f, 88f, 320f, 40f)
+                .node(6, 2, 0f, 132f, 320f, 40f)
+                .node(7, 2, 0f, 176f, 320f, 40f)
+            val dbg = s.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            s.set(dbg, 2, NvTables.DebugId.TEST_ID, "list")
+            s.set(dbg, 3, NvTables.DebugId.TEST_ID, "item-a")
+            s.set(dbg, 4, NvTables.DebugId.TEST_ID, "item-b")
+            s.set(dbg, 5, NvTables.DebugId.TEST_ID, "item-c")
+            s.set(dbg, 6, NvTables.DebugId.TEST_ID, "item-d")
+            s.set(dbg, 7, NvTables.DebugId.TEST_ID, "item-e")
+
+            val a11y = s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+            s.set(a11y, 2, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST)
+            s.set(a11y, 2, NvTables.Accessibility.LABEL, "Queue")
+            for ((idx, lbl) in listOf(3 to "A", 4 to "B", 5 to "C", 6 to "D", 7 to "E")) {
+                s.set(a11y, idx, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST_ITEM)
+                s.set(a11y, idx, NvTables.Accessibility.LABEL, lbl)
+            }
+            if (hideB) s.set(a11y, 4, NvTables.Accessibility.HIDDEN, 1)
+            s.set(a11y, 5, NvTables.Accessibility.UNTIL_FOUND, 1)
+            val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            s.set(vis, 6, NvTables.Visual.VISIBILITY, NvTables.Values.Visibility.HIDDEN)
+            return s
+        }
+
+        val host = FakeRuntimeHost(frame(1L, hideB = true))
+        val ctrl = NvSurfaceController(host)
+        ctrl.start(NvSource.App("/libnv_app.so"))
+        compose.setContent { NvSurface(ctrl, Modifier.size(320.dp, 240.dp)) }
+        compose.waitForIdle()
+
+        // Only items A (3) and E (7) are visible -> rowCount=2, rowIndex 0 and 1.
+        compose.onNodeWithTag("list").assert(
+            SemanticsMatcher("CollectionInfo(rowCount=2)") {
+                it.config.getOrNull(SemanticsProperties.CollectionInfo)?.rowCount == 2
+            },
+        )
+        compose.onNodeWithTag("item-a").assert(
+            SemanticsMatcher("CollectionItemInfo(rowIndex=0)") {
+                it.config.getOrNull(SemanticsProperties.CollectionItemInfo)?.rowIndex == 0
+            },
+        )
+        compose.onNodeWithTag("item-e").assert(
+            SemanticsMatcher("CollectionItemInfo(rowIndex=1)") {
+                it.config.getOrNull(SemanticsProperties.CollectionItemInfo)?.rowIndex == 1
+            },
+        )
+        compose.onNodeWithTag("item-b").assertDoesNotExist()
+        compose.onNodeWithTag("item-c").assertDoesNotExist()
+
+        // Incremental frame marking ONLY item B (4) dirty (not list 2 or sibling 7!):
+        // parent CollectionInfo and sibling CollectionItemInfo must still refresh!
+        host.scene = frame(2L, hideB = false).also { it.dirty = intArrayOf(4) }
+        compose.runOnIdle { ctrl.render() }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("list").assert(
+            SemanticsMatcher("CollectionInfo(rowCount=3)") {
+                it.config.getOrNull(SemanticsProperties.CollectionInfo)?.rowCount == 3
+            },
+        )
+        compose.onNodeWithTag("item-b").assert(
+            SemanticsMatcher("CollectionItemInfo(rowIndex=1)") {
+                it.config.getOrNull(SemanticsProperties.CollectionItemInfo)?.rowIndex == 1
+            },
+        )
+        compose.onNodeWithTag("item-e").assert(
+            SemanticsMatcher("CollectionItemInfo(rowIndex=2)") {
+                it.config.getOrNull(SemanticsProperties.CollectionItemInfo)?.rowIndex == 2
+            },
+        )
+    }
+
+    @Test
+    fun explicitSetSemanticsOverridesAndPartialFallbackWorkAcrossListOptionTreeAndMenuItems() {
+        val s = TestScene(frameId = 1L)
+            .node(2, 1, 0f, 0f, 320f, 240f) // list
+            .node(3, 2, 0f, 0f, 320f, 30f)  // list item with explicit pos_in_set=5, set_size=0 (partial fallback -> size=2)
+            .node(4, 2, 0f, 30f, 320f, 30f) // list item with explicit pos_in_set=0, set_size=9 (partial fallback -> pos=2)
+            .node(5, 1, 0f, 70f, 320f, 30f) // option with explicit pos_in_set=3, set_size=8
+            .node(6, 1, 0f, 100f, 320f, 30f) // treeitem with explicit pos_in_set=4, set_size=6
+            .node(7, 1, 0f, 130f, 320f, 30f) // menuitem with explicit pos_in_set=2, set_size=5
+        val dbg = s.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+        s.set(dbg, 3, NvTables.DebugId.TEST_ID, "li-pos-only")
+        s.set(dbg, 4, NvTables.DebugId.TEST_ID, "li-size-only")
+        s.set(dbg, 5, NvTables.DebugId.TEST_ID, "opt-item")
+        s.set(dbg, 6, NvTables.DebugId.TEST_ID, "tree-item")
+        s.set(dbg, 7, NvTables.DebugId.TEST_ID, "menu-item")
+
+        val a11y = s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+        s.set(a11y, 2, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST)
+        s.set(a11y, 3, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST_ITEM)
+        s.set(a11y, 3, NvTables.Accessibility.LABEL, "First")
+        s.set(a11y, 4, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST_ITEM)
+        s.set(a11y, 4, NvTables.Accessibility.LABEL, "Second")
+        s.set(a11y, 5, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.OPTION)
+        s.set(a11y, 5, NvTables.Accessibility.LABEL, "Opt")
+        s.set(a11y, 6, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.TREE_ITEM)
+        s.set(a11y, 6, NvTables.Accessibility.LABEL, "Node")
+        s.set(a11y, 7, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.MENU_ITEM)
+        s.set(a11y, 7, NvTables.Accessibility.LABEL, "Action")
+
+        val setSem = s.table(io.github.nativeview.host.SceneListSemantics.SET_SEMANTICS_KEY, 2)
+        s.set(setSem, 3, io.github.nativeview.host.SceneListSemantics.POS_IN_SET, 5)
+        s.set(setSem, 4, io.github.nativeview.host.SceneListSemantics.SET_SIZE, 9)
+        s.set(setSem, 5, io.github.nativeview.host.SceneListSemantics.POS_IN_SET, 3)
+        s.set(setSem, 5, io.github.nativeview.host.SceneListSemantics.SET_SIZE, 8)
+        s.set(setSem, 6, io.github.nativeview.host.SceneListSemantics.POS_IN_SET, 4)
+        s.set(setSem, 6, io.github.nativeview.host.SceneListSemantics.SET_SIZE, 6)
+        s.set(setSem, 7, io.github.nativeview.host.SceneListSemantics.POS_IN_SET, 2)
+        s.set(setSem, 7, io.github.nativeview.host.SceneListSemantics.SET_SIZE, 5)
+
+        val state = capture(s, NvResourceLookup.EMPTY)
+        assertEquals(5, state.at(0x1000003).semantics.posInSet)
+        assertEquals(2, state.at(0x1000003).semantics.setSize)
+        assertEquals(2, state.at(0x1000004).semantics.posInSet)
+        assertEquals(9, state.at(0x1000004).semantics.setSize)
+        assertEquals(3, state.at(0x1000005).semantics.posInSet)
+        assertEquals(8, state.at(0x1000005).semantics.setSize)
+
+        val host = FakeRuntimeHost(s)
+        val ctrl = NvSurfaceController(host)
+        ctrl.start(NvSource.App("/libnv_app.so"))
+        compose.setContent { NvSurface(ctrl, Modifier.size(320.dp, 240.dp)) }
+        compose.waitForIdle()
+
+        // 1-based ARIA -> 0-based Compose CollectionItemInfo.rowIndex.
+        for ((tag, expectedRow) in listOf("li-pos-only" to 4, "li-size-only" to 1, "opt-item" to 2, "tree-item" to 3, "menu-item" to 1)) {
+            compose.onNodeWithTag(tag).assert(
+                SemanticsMatcher("CollectionItemInfo(rowIndex=$expectedRow)") {
+                    it.config.getOrNull(SemanticsProperties.CollectionItemInfo)?.rowIndex == expectedRow
+                },
+            )
+        }
+    }
+
+    @Test
+    fun incrementalListItemRemovalReorderAndRootLevelListReindexSurvivingSiblings() {
+        // 1) Normal list: remove first item (only parent list 2 is marked dirty + item 3 removed),
+        // then reorder surviving items [4, 5] -> [5, 4] (only parent list 2 is marked dirty).
+        fun listFrame(frameId: Long, itemIds: List<Int>): TestScene {
+            val s = TestScene(frameId = frameId).node(2, 1, 0f, 0f, 320f, 200f)
+            val dbg = s.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            s.set(dbg, 2, NvTables.DebugId.TEST_ID, "list")
+            val a11y = s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+            s.set(a11y, 2, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST)
+            itemIds.forEachIndexed { idx, id ->
+                s.node(id, 2, 0f, idx * 40f, 320f, 40f)
+                s.set(dbg, id, NvTables.DebugId.TEST_ID, "li-$id")
+                s.set(a11y, id, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST_ITEM)
+                s.set(a11y, id, NvTables.Accessibility.LABEL, "Item $id")
+            }
+            return s
+        }
+
+        val state = capture(listFrame(1L, listOf(3, 4, 5)), NvResourceLookup.EMPTY)
+        assertEquals(3, state.at(0x1000002).semantics.listItemCount)
+        assertEquals(1, state.at(0x1000003).semantics.posInSet)
+        assertEquals(2, state.at(0x1000004).semantics.posInSet)
+        assertEquals(3, state.at(0x1000005).semantics.posInSet)
+
+        // Frame 2: remove item 3 — ONLY parent list 2 is dirty and 3 is in removed!
+        val f2 = listFrame(2L, listOf(4, 5)).also {
+            it.dirty = intArrayOf(2)
+            it.removed.add(0x1000003)
+        }
+        capture(f2, NvResourceLookup.EMPTY, state)
+        assertEquals(2, state.at(0x1000002).semantics.listItemCount)
+        assertEquals(1, state.at(0x1000004).semantics.posInSet)
+        assertEquals(2, state.at(0x1000004).semantics.setSize)
+        assertEquals(2, state.at(0x1000005).semantics.posInSet)
+        assertEquals(2, state.at(0x1000005).semantics.setSize)
+
+        // Frame 3: reorder [4, 5] -> [5, 4] — ONLY parent list 2 is dirty!
+        val f3 = listFrame(3L, listOf(5, 4)).also { it.dirty = intArrayOf(2) }
+        capture(f3, NvResourceLookup.EMPTY, state)
+        assertEquals(1, state.at(0x1000005).semantics.posInSet)
+        assertEquals(2, state.at(0x1000004).semantics.posInSet)
+
+        // 2) Root-level list (ROOT_INDEX = 1 has role=LIST, direct items 2 & 3).
+        fun rootListFrame(frameId: Long, hideFirst: Boolean): TestScene {
+            val s = TestScene(frameId = frameId)
+                .node(2, 1, 0f, 0f, 320f, 40f)
+                .node(3, 1, 0f, 40f, 320f, 40f)
+            val a11y = s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+            s.set(a11y, 1, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST)
+            s.set(a11y, 2, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST_ITEM)
+            s.set(a11y, 2, NvTables.Accessibility.LABEL, "Root A")
+            s.set(a11y, 3, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST_ITEM)
+            s.set(a11y, 3, NvTables.Accessibility.LABEL, "Root B")
+            if (hideFirst) s.set(a11y, 2, NvTables.Accessibility.HIDDEN, 1)
+            return s
+        }
+
+        val rootState = capture(rootListFrame(1L, hideFirst = true), NvResourceLookup.EMPTY)
+        assertEquals(1, rootState.at(0x1000003).semantics.posInSet)
+        assertEquals(1, rootState.at(0x1000003).semantics.setSize)
+
+        // Unhide root child 2 incrementally (only node 2 dirty) -> sibling 3 must reindex to 2 of 2!
+        val rf2 = rootListFrame(2L, hideFirst = false).also { it.dirty = intArrayOf(2) }
+        capture(rf2, NvResourceLookup.EMPTY, rootState)
+        assertEquals(1, rootState.at(0x1000002).semantics.posInSet)
+        assertEquals(2, rootState.at(0x1000002).semantics.setSize)
+        assertEquals(2, rootState.at(0x1000003).semantics.posInSet)
+        assertEquals(2, rootState.at(0x1000003).semantics.setSize)
+    }
+
+    @Test
     fun keyShortcutsAndComputedAccessibleNamesProjectInCompose() {
         fun encodeAriaRelations(labelledBy: String): ByteArray {
             val lby = labelledBy.toByteArray(Charsets.UTF_8)

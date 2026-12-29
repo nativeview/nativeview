@@ -159,6 +159,55 @@ final class NvGenericA11ySemanticsTests: XCTestCase {
         XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: ec), "2 of 2")
     }
 
+    func testListItemPositionAndSizeExcludeAriaHiddenUntilFoundVisibilityHiddenAndInert() throws {
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 320, height: 280))
+        let list = s.node(parent: root, rect: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let a = s.node(parent: list, rect: CGRect(x: 0, y: 0, width: 320, height: 30))
+        let b = s.node(parent: list, rect: CGRect(x: 0, y: 30, width: 320, height: 30))
+        let c = s.node(parent: list, rect: CGRect(x: 0, y: 60, width: 320, height: 30))
+        let d = s.node(parent: list, rect: CGRect(x: 0, y: 90, width: 320, height: 30))
+        let e = s.node(parent: list, rect: CGRect(x: 0, y: 120, width: 320, height: 30))
+        let f = s.node(parent: list, rect: CGRect(x: 0, y: 150, width: 320, height: 30))
+        s.setChildren(root, [list])
+        s.setChildren(list, [a, b, c, d, e, f])
+        s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, list) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.list.rawValue)
+        }
+        for (item, lbl) in [(a, "One"), (b, "AriaHidden"), (c, "UntilFound"), (d, "VisHidden"), (e, "Inert"), (f, "Two")] {
+            let sid = s.str(lbl)
+            s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, item) {
+                SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.listItem.rawValue)
+                SceneBuilder.put(&$0, NvTables.Accessibility.label, sid)
+                if item == b { SceneBuilder.put(&$0, NvTables.Accessibility.hidden, UInt32(1)) }
+                if item == c { SceneBuilder.put(&$0, NvTables.Accessibility.untilFound, UInt32(1)) }
+            }
+        }
+        s.sparse(NvTables.Visual.key, words: NvTables.Visual.words, defaults: NvTables.Visual.defaults, d) {
+            SceneBuilder.put(&$0, NvTables.Visual.visibility, NvVisibility.hidden.rawValue)
+        }
+        s.sparse(NvTables.Interaction.key, words: NvTables.Interaction.words, defaults: NvTables.Interaction.defaults, e) {
+            SceneBuilder.put(&$0, NvTables.Interaction.inert, UInt32(1))
+        }
+        m.scene = s
+        m.frameId = 1
+        let store = NvSceneStore(session: try makeSession())
+        store.sync()
+
+        let byId = Dictionary(uniqueKeysWithValues: store.accessibilityElements().map { ($0.id, $0) })
+        for hidden in [b, c, d, e] {
+            XCTAssertNil(byId[hidden], "hidden list item must not be exposed to VoiceOver")
+        }
+        let ea = try XCTUnwrap(byId[a])
+        let ef = try XCTUnwrap(byId[f])
+        XCTAssertEqual(ea.posInSet, 1)
+        XCTAssertEqual(ea.setSize, 2)
+        XCTAssertEqual(ef.posInSet, 2)
+        XCTAssertEqual(ef.setSize, 2)
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: ea), "1 of 2")
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: ef), "2 of 2")
+    }
+
     func testListItemDeduplicatesPlainTextPreservesInteractiveControlsAndStopsAtNestedList() throws {
         var s = SceneBuilder()
         let root = s.node(rect: CGRect(x: 0, y: 0, width: 320, height: 240))
@@ -263,5 +312,104 @@ final class NvGenericA11ySemanticsTests: XCTestCase {
         let presEl = try XCTUnwrap(byId[presKs], "aria-keyshortcuts is a global ARIA attribute that defeats role=presentation")
         XCTAssertEqual(presEl.keyShortcuts, "Escape")
         XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityHintText(for: presEl), "Shortcut: Escape")
+    }
+
+    func testInertContainerWithoutAccessibilityRowHidesAllDescendantsFromVoiceOver() throws {
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 320, height: 200))
+        let inertBox = s.node(parent: root, rect: CGRect(x: 0, y: 0, width: 320, height: 100))
+        let hiddenBtn = s.node(parent: inertBox, rect: CGRect(x: 0, y: 0, width: 120, height: 40))
+        let hiddenText = s.node(parent: inertBox, rect: CGRect(x: 0, y: 50, width: 200, height: 30))
+        let liveBtn = s.node(parent: root, rect: CGRect(x: 0, y: 110, width: 120, height: 40))
+        s.setChildren(root, [inertBox, liveBtn])
+        s.setChildren(inertBox, [hiddenBtn, hiddenText])
+
+        // `inertBox` intentionally has NO Accessibility row — only Interaction.inert = true.
+        s.sparse(NvTables.Interaction.key, words: NvTables.Interaction.words, defaults: NvTables.Interaction.defaults, inertBox) {
+            SceneBuilder.put(&$0, NvTables.Interaction.inert, UInt32(1))
+        }
+        let hLbl = s.str("Hidden Action")
+        s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, hiddenBtn) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.button.rawValue)
+            SceneBuilder.put(&$0, NvTables.Accessibility.label, hLbl)
+        }
+        s.setParagraph(hiddenText, text: "Plain text inside inert container", runs: [NvTextRun.sized(textLen: 33, size: 14)])
+        let lLbl = s.str("Live Action")
+        s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, liveBtn) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.button.rawValue)
+            SceneBuilder.put(&$0, NvTables.Accessibility.label, lLbl)
+        }
+
+        m.scene = s
+        m.frameId = 1
+        let store = NvSceneStore(session: try makeSession())
+        store.sync()
+
+        let byId = Dictionary(uniqueKeysWithValues: store.accessibilityElements().map { ($0.id, $0) })
+        XCTAssertNil(byId[inertBox])
+        XCTAssertNil(byId[hiddenBtn], "button inside inert container must be hidden from VoiceOver")
+        XCTAssertNil(byId[hiddenText], "plain text inside inert container must be hidden from VoiceOver")
+        let liveEl = try XCTUnwrap(byId[liveBtn])
+        XCTAssertEqual(liveEl.label, "Live Action")
+    }
+
+    func testExplicitSetSemanticsOverridesAndPartialFallbackInVoiceOver() throws {
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let list = s.node(parent: root, rect: CGRect(x: 0, y: 0, width: 320, height: 80))
+        let liPosOnly = s.node(parent: list, rect: CGRect(x: 0, y: 0, width: 320, height: 30))
+        let liSizeOnly = s.node(parent: list, rect: CGRect(x: 0, y: 30, width: 320, height: 30))
+        let opt = s.node(parent: root, rect: CGRect(x: 0, y: 90, width: 320, height: 30))
+        let treeItem = s.node(parent: root, rect: CGRect(x: 0, y: 120, width: 320, height: 30))
+        let menuItem = s.node(parent: root, rect: CGRect(x: 0, y: 150, width: 320, height: 30))
+        s.setChildren(root, [list, opt, treeItem, menuItem])
+        s.setChildren(list, [liPosOnly, liSizeOnly])
+
+        s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, list) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.list.rawValue)
+        }
+        for (nid, role, lbl) in [
+            (liPosOnly, NvAriaRole.listItem, "First"),
+            (liSizeOnly, NvAriaRole.listItem, "Second"),
+            (opt, NvAriaRole.option, "Choice"),
+            (treeItem, NvAriaRole.treeItem, "Folder"),
+            (menuItem, NvAriaRole.menuItem, "Copy"),
+        ] {
+            let sid = s.str(lbl)
+            s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, nid) {
+                SceneBuilder.put(&$0, NvTables.Accessibility.role, role.rawValue)
+                SceneBuilder.put(&$0, NvTables.Accessibility.label, sid)
+            }
+        }
+        s.sparse(NvSetSemantics.key, words: 2, defaults: [0, 0], liPosOnly) { $0[0] = 5; $0[1] = 0 }
+        s.sparse(NvSetSemantics.key, words: 2, defaults: [0, 0], liSizeOnly) { $0[0] = 0; $0[1] = 9 }
+        s.sparse(NvSetSemantics.key, words: 2, defaults: [0, 0], opt) { $0[0] = 3; $0[1] = 8 }
+        s.sparse(NvSetSemantics.key, words: 2, defaults: [0, 0], treeItem) { $0[0] = 4; $0[1] = 6 }
+        s.sparse(NvSetSemantics.key, words: 2, defaults: [0, 0], menuItem) { $0[0] = 2; $0[1] = 0 }
+
+        m.scene = s
+        m.frameId = 1
+        let store = NvSceneStore(session: try makeSession())
+        store.sync()
+
+        let byId = Dictionary(uniqueKeysWithValues: store.accessibilityElements().map { ($0.id, $0) })
+        let e1 = try XCTUnwrap(byId[liPosOnly])
+        XCTAssertEqual(e1.posInSet, 5)
+        XCTAssertEqual(e1.setSize, 2)
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: e1), "5 of 2")
+
+        let e2 = try XCTUnwrap(byId[liSizeOnly])
+        XCTAssertEqual(e2.posInSet, 2)
+        XCTAssertEqual(e2.setSize, 9)
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: e2), "2 of 9")
+
+        let eOpt = try XCTUnwrap(byId[opt])
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: eOpt), "3 of 8")
+
+        let eTree = try XCTUnwrap(byId[treeItem])
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: eTree), "4 of 6")
+
+        let eMenu = try XCTUnwrap(byId[menuItem])
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: eMenu), "item 2")
     }
 }

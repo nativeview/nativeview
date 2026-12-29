@@ -385,6 +385,7 @@ impl WinA11yBridge {
             self.store = NodeStore::replica();
             self.store.set_realization_order(core_realization_order());
             self.geo.sync_rects_full(rects);
+            // SAFETY: `facts` comes from the validated `scene` slice for this call.
             let _ = unsafe { self.geo.sync_box_kinds_from_facts(facts) };
             self.geo.scroll_offsets.clear();
             self.geo.scroll_offsets.extend_from_slice(scrolls);
@@ -414,6 +415,7 @@ impl WinA11yBridge {
             }
         }
         self.geo.sync_scroll_offsets(scrolls, &mut self.extra_dirty);
+        // SAFETY: `facts` comes from the validated `scene` slice for this call.
         let box_kinds_changed = unsafe { self.geo.sync_box_kinds_from_facts(facts) };
         self.overlays_changed = self.geo.overlays.as_slice() != overlays || box_kinds_changed;
         if self.geo.overlays.as_slice() != overlays {

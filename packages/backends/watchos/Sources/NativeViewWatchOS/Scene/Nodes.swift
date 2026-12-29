@@ -7,7 +7,7 @@ import NativeViewHostAbi
 /// immutable per-scene `BoundComponentSlots` snapshot for modular paint & overlay component leaves.
 public struct NvRuntimeTables {
     public let scene: NvScene
-    public let layout, visual, typography, text, scroll, accessibility, interaction, transform: TableReader?
+    public let layout, visual, typography, text, scroll, accessibility, interaction, transform, setSemantics: TableReader?
     public let boundComponents: BoundComponentSlots?
     private let resourceLookup: ((UInt32, Key64, NvScene) -> [UInt8]?)?
 
@@ -27,6 +27,7 @@ public struct NvRuntimeTables {
         accessibility = scene.table(key: NvTables.Accessibility.key)
         interaction = scene.table(key: NvTables.Interaction.key)
         transform = scene.table(key: NvTables.Transform.key)
+        setSemantics = scene.table(key: NvSetSemantics.key)
     }
 
     public init(scene: NvScene, components: NvSwiftUIComponentRegistry?, resourceLookup: ((UInt32, Key64, NvScene) -> [UInt8]?)? = nil) {

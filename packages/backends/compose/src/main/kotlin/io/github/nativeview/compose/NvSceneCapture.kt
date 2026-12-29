@@ -6,9 +6,11 @@ import io.github.nativeview.host.BoxBorders
 import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.FontSettings
 import io.github.nativeview.host.SceneAccName
+import io.github.nativeview.host.SceneListSemantics
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.SharedTransitions
+import io.github.nativeview.host.TableReader
 import io.github.nativeview.host.TextRes
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvBoxShadowsView
@@ -49,6 +51,7 @@ object NvSceneCapture {
         chained: Boolean,
     ) {
         val t = SceneSemantics.Tables().bind(s)
+        val setSem = SceneListSemantics.findSetSemanticsTable(s)
         val componentsRebound = components.bind(s)
         val incremental = chained && !componentsRebound
         val style = SceneSemantics.TextStyle()
@@ -83,9 +86,32 @@ object NvSceneCapture {
             val had3D = HashSet<Int>()
             val movedOnly = HashSet<Int>()
             val scrollParents = HashSet<Int>()
+            val dirtyListParents = DIRTY_LIST_SCRATCH.get() ?: IntSetScratch().also { DIRTY_LIST_SCRATCH.set(it) }
+            dirtyListParents.clear()
+            fun roleAt(idx: Int): Int {
+                val a11y = t.accessibility ?: return -1
+                val r = s.rowOf(a11y, idx)
+                return if (r >= 0) a11y.u32Or(r, NvTables.Accessibility.ROLE, -1) else -1
+            }
             fun markScrollParent(i: Int) {
                 val parentId = s.parent(i)
                 if (parentId != 0 && into[parentId]?.kind == NvNodeKind.SCROLL) scrollParents.add(parentId)
+            }
+            fun markListDirty(i: Int, prevRole: Int?) {
+                val curRole = roleAt(i)
+                if (curRole == NvTables.Values.AriaRole.LIST || prevRole == NvTables.Values.AriaRole.LIST) {
+                    dirtyListParents.addUnique(s.nodeId(i))
+                }
+                val parentId = s.parent(i)
+                if (parentId == 0) return
+                val pIdx = s.resolve(parentId)
+                if (pIdx < root) return
+                if (roleAt(pIdx) == NvTables.Values.AriaRole.LIST ||
+                    curRole == NvTables.Values.AriaRole.LIST_ITEM ||
+                    prevRole == NvTables.Values.AriaRole.LIST_ITEM
+                ) {
+                    dirtyListParents.addUnique(parentId)
+                }
             }
             var hasTypoWatchers = false
             var hasChildWatchers = false
@@ -103,7 +129,7 @@ object NvSceneCapture {
                 val pSlot = components.resolveSlot(s, pIdx)
                 if (pSlot < 0 || components.componentAtSlot(pSlot)?.watchesChildren != true) return
                 if (!rebuilt.add(parentId)) return
-                into.put(node(s, t, pIdx, resources, components, into[parentId], reusable, style))
+                into.put(node(s, t, setSem, pIdx, resources, components, into[parentId], reusable, style))
                 markScrollParent(pIdx)
             }
             val typo = if (hasTypoWatchers) t.typography else null
@@ -116,6 +142,7 @@ object NvSceneCapture {
                 }
                 if (i == root) {
                     rootDirty = true
+                    if (roleAt(root) == NvTables.Values.AriaRole.LIST) dirtyListParents.addUnique(s.nodeId(root))
                     continue
                 }
                 val id = s.nodeId(i)
@@ -127,10 +154,17 @@ object NvSceneCapture {
                 }
                 val prev = into[id]
                 if (NvSceneCapture3D.is3DContext(prev)) had3D.add(id)
-                into.put(node(s, t, i, resources, components, prev, reusable, style))
+                into.put(node(s, t, setSem, i, resources, components, prev, reusable, style))
                 rebuilt.add(id)
                 markScrollParent(i)
+                markListDirty(i, prev?.semantics?.role)
                 rebuildIfChildWatcherParent(i)
+            }
+            forEachDirtyOrDetachedOwner(setSem) { id ->
+                val i = s.resolve(id)
+                if (i > root && !s.isInline(i) && rebuilt.add(id)) {
+                    into.put(node(s, t, setSem, i, resources, components, into[id], reusable, style))
+                }
             }
             if (hasChildWatchers) {
                 for (ts in 0 until s.tableCount()) {
@@ -149,14 +183,14 @@ object NvSceneCapture {
                     val id = tr.dirtyOwner(d)
                     val i = s.resolve(id)
                     if (i <= root || s.isInline(i) || !rebuilt.add(id)) continue
-                    into.put(node(s, t, i, resources, components, into[id], reusable, style))
+                    into.put(node(s, t, setSem, i, resources, components, into[id], reusable, style))
                     markScrollParent(i)
                 }
                 for (d in 0 until tr.detachedCount()) {
                     val id = tr.detachedOwner(d)
                     val i = s.resolve(id)
                     if (i <= root || s.isInline(i) || !rebuilt.add(id)) continue
-                    into.put(node(s, t, i, resources, components, into[id], reusable, style))
+                    into.put(node(s, t, setSem, i, resources, components, into[id], reusable, style))
                     markScrollParent(i)
                 }
                 if (comp?.watchesTypography == true) {
@@ -167,7 +201,7 @@ object NvSceneCapture {
                         if (i <= root || s.isInline(i) || components.resolveSlot(s, i) != slot) continue
                         if (!typoChanged && into[id]?.layoutDirection == s.facts().layoutDirectionAt(i)) continue
                         if (!rebuilt.add(id)) continue
-                        into.put(node(s, t, i, resources, components, into[id], reusable, style))
+                        into.put(node(s, t, setSem, i, resources, components, into[id], reusable, style))
                         markScrollParent(i)
                     }
                 }
@@ -183,13 +217,13 @@ object NvSceneCapture {
                     into.put(geometry(s, i, prev!!))
                     movedOnly.add(id)
                 } else {
-                    into.put(node(s, t, i, resources, components, prev, reusable, style))
+                    into.put(node(s, t, setSem, i, resources, components, prev, reusable, style))
                 }
                 rebuilt.add(id)
                 markScrollParent(i)
             }
             NvSceneCapture3D.refreshDescendants(s, t, into, rebuilt, had3D, movedOnly) { ci, prevChild ->
-                node(s, t, ci, resources, components, prevChild, reusable, style)
+                node(s, t, setSem, ci, resources, components, prevChild, reusable, style)
             }
             // A resource rewritten in place leaves its users' rows clean: rebuild them from the index.
             for (k in 0 until s.dirtyResourceCount()) {
@@ -198,7 +232,25 @@ object NvSceneCapture {
                 for (id in into.usersOf(resId).toList()) {
                     val i = s.resolve(id)
                     if (i <= root || s.isInline(i) || !rebuilt.add(id)) continue
-                    into.put(node(s, t, i, resources, components, into[id], reusable, style))
+                    into.put(node(s, t, setSem, i, resources, components, into[id], reusable, style))
+                }
+            }
+            // Rebuild parent `LIST` (including root-level lists) and sibling `LIST_ITEM`s when any
+            // item changed/removed/reordered so `CollectionInfo` and `CollectionItemInfo` stay exact.
+            for (idx in 0 until dirtyListParents.size) {
+                val listId = dirtyListParents.ids[idx]
+                val pIdx = s.resolve(listId)
+                if (pIdx < root || s.isInline(pIdx)) continue
+                if (pIdx == root) {
+                    rootDirty = true
+                } else if (rebuilt.add(listId)) {
+                    into.put(node(s, t, setSem, pIdx, resources, components, into[listId], reusable, style))
+                }
+                for (k in 0 until s.childCount(pIdx)) {
+                    val cid = s.childId(pIdx, k)
+                    val ci = s.resolve(cid)
+                    if (ci <= root || s.isInline(ci) || !rebuilt.add(cid)) continue
+                    into.put(node(s, t, setSem, ci, resources, components, into[cid], reusable, style))
                 }
             }
             // Recompute precomputed scroll extent only for clean scroll parents whose children changed,
@@ -220,7 +272,7 @@ object NvSceneCapture {
             for (i in root + 1 until s.nodeCapacity()) {
                 if (!s.isLive(i) || s.isInline(i)) continue
                 val id = s.nodeId(i)
-                into.put(node(s, t, i, resources, components, if (componentsRebound) null else into[id], reusable, style))
+                into.put(node(s, t, setSem, i, resources, components, if (componentsRebound) null else into[id], reusable, style))
                 live.add(id)
             }
             into.retainOnly(live)
@@ -314,6 +366,7 @@ object NvSceneCapture {
     private fun node(
         s: SceneReader,
         t: Tables,
+        setSem: TableReader?,
         i: Int,
         resources: NvResourceLookup,
         components: NvComposeComponentRegistry,
@@ -452,7 +505,7 @@ object NvSceneCapture {
         return NvNode(
             id = s.nodeId(i), kind = kind, x = g[0], y = g[1], width = g[2], height = g[3],
             box = effectiveBox,
-            semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i), resources, accScratch, kind == NvNodeKind.TEXT, compSlot >= 0),
+            semantics = semantics(s, t, setSem, i, SceneSemantics.disabled(s, t, i), resources, accScratch, kind == NvNodeKind.TEXT, compSlot >= 0),
             pressable = SceneSemantics.pressable(s, t, i), hasPressEvent = SceneSemantics.hasPressEvent(s, t, i),
             ownDisabled = SceneSemantics.ownDisabled(s, t, i),
             pointerEventsNone = SceneSemantics.pointerEventsNone(s, t, i),
@@ -568,10 +621,12 @@ object NvSceneCapture {
         captureDecodeFontSettings(resId, features, resources)
 
     private val ACC_SCRATCH = ThreadLocal<SceneAccName.Scratch>()
+    private val DIRTY_LIST_SCRATCH = ThreadLocal<IntSetScratch>()
 
     private fun semantics(
         s: SceneReader,
         t: Tables,
+        setSem: TableReader?,
         i: Int,
         disabled: Boolean,
         resources: NvResourceLookup,
@@ -579,7 +634,7 @@ object NvSceneCapture {
         isTextNode: Boolean,
         isNativeComponent: Boolean,
     ): NvSemantics =
-        captureSemantics(s, t, i, disabled, resources, accScratch, isTextNode, isNativeComponent)
+        captureSemantics(s, t, i, disabled, resources, accScratch, isTextNode, isNativeComponent, setSem)
 }
 
 private fun boxShape(resources: NvResourceLookup, resId: Int): NvBoxShape? = captureBoxShape(resources, resId)

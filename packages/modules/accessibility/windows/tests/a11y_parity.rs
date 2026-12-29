@@ -586,6 +586,7 @@ fn windows_bridge_list_item_set_position_excludes_box_kind_none_items() {
     mirror.activate();
     let resources = MapResources(HashMap::new());
     let view1 = pub1.view(&store);
+    // SAFETY: `view1` borrows live local slices for this call.
     let upd1 = unsafe { mirror.sync_scene(&view1, &resources, 0, 1.0, "ListTest") }.expect("initial");
     fn find<'a>(u: &'a accesskit::TreeUpdate, m: &WinA11yBridge, nid: NodeId) -> Option<&'a accesskit::Node> {
         let ak = m.encode_store_node_id(nid);
@@ -601,9 +602,88 @@ fn windows_bridge_list_item_set_position_excludes_box_kind_none_items() {
     changes = ChangeSet::default();
     let pub2 = PublishedScene::build(&store, &changes, 2, 1, vec![]).with_box_kinds(kinds);
     let view2 = pub2.view(&store);
+    // SAFETY: `view2` borrows live local slices for this call.
     let upd2 = unsafe { mirror.sync_scene(&view2, &resources, 0, 1.0, "ListTest") }.expect("renumber");
     assert_eq!((find(&upd2, &mirror, b).unwrap().position_in_set(), find(&upd2, &mirror, b).unwrap().size_of_set()), (Some(1), Some(3)));
     assert_eq!((find(&upd2, &mirror, c).unwrap().position_in_set(), find(&upd2, &mirror, c).unwrap().size_of_set()), (Some(2), Some(3)));
+}
+
+#[test]
+fn windows_bridge_list_item_excludes_aria_hidden_visibility_hidden_and_respects_set_semantics() {
+    use nativeview_tables::tables::{Visibility, Visual};
+
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+    let (list, a, b, c, d) = {
+        let mut tx = store.tx();
+        let [list, a, b, c, d] = [(); 5].map(|_| tx.create());
+        tx.set_children(NodeId::ROOT, &[list]);
+        tx.set_children(list, &[a, b, c, d]);
+        tx.edit::<Accessibility>(list).role(Some(AriaRole::List)).ordered(true);
+        for (li, lbl) in [(a, "One"), (b, "Two"), (c, "Three"), (d, "Four")] {
+            tx.edit::<Accessibility>(li).role(Some(AriaRole::ListItem)).label(lbl);
+        }
+        tx.edit::<Accessibility>(b).hidden(true);
+        tx.edit::<Visual>(c).visibility(Visibility::Hidden);
+        // Explicit override on `d` wins over computed position while `a` uses computed 1 of 2.
+        tx.edit::<SetSemantics>(d).pos_in_set(7).set_size(12);
+        tx.commit_into(&mut changes);
+        (list, a, b, c, d)
+    };
+
+    let pub1 = PublishedScene::build(&store, &changes, 1, 1, vec![]);
+    let mut mirror = WinA11yBridge::new();
+    mirror.activate();
+    let resources = MapResources(HashMap::new());
+    let view1 = pub1.view(&store);
+    // SAFETY: `view1` borrows live local slices for this call.
+    let upd1 = unsafe { mirror.sync_scene(&view1, &resources, 0, 1.0, "WinList") }.expect("initial");
+    fn find<'a>(u: &'a accesskit::TreeUpdate, m: &WinA11yBridge, nid: NodeId) -> Option<&'a accesskit::Node> {
+        let ak = m.encode_store_node_id(nid);
+        u.nodes.iter().find(|(id, _)| *id == ak).map(|(_, n)| n)
+    }
+    assert_eq!(find(&upd1, &mirror, list).unwrap().role(), Role::List);
+    assert!(find(&upd1, &mirror, b).is_none(), "aria-hidden item omitted");
+    assert!(find(&upd1, &mirror, c).is_none(), "visibility:hidden item omitted");
+    let na = find(&upd1, &mirror, a).expect("a");
+    let nd = find(&upd1, &mirror, d).expect("d");
+    assert_eq!((na.position_in_set(), na.size_of_set()), (Some(0), Some(2)));
+    assert_eq!((nd.position_in_set(), nd.size_of_set()), (Some(6), Some(12)));
+
+    // Frame 2: incremental Visual::visibility(Visible) on `c` must not be dropped as
+    // composite-only and must renumber `a` (0/3), insert `c` (1/3), and keep explicit `d` (6/12).
+    changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(c).visibility(Visibility::Visible);
+        tx.commit_into(&mut changes);
+    }
+    let pub2 = PublishedScene::build(&store, &changes, 2, 1, vec![]);
+    let view2 = pub2.view(&store);
+    // SAFETY: `view2` borrows live local slices for this call.
+    let upd2 = unsafe { mirror.sync_scene(&view2, &resources, 0, 1.0, "WinList") }
+        .expect("incremental Visual::visibility(Visible) must emit TreeUpdate");
+    let na2 = find(&upd2, &mirror, a).expect("a updated");
+    let nc2 = find(&upd2, &mirror, c).expect("c entered");
+    assert_eq!((na2.position_in_set(), na2.size_of_set()), (Some(0), Some(3)));
+    assert_eq!((nc2.position_in_set(), nc2.size_of_set()), (Some(1), Some(3)));
+
+    // Frame 3: incremental Visual::visibility(Hidden) on `c` must re-hide `c` and restore `a` (0/2).
+    changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(c).visibility(Visibility::Hidden);
+        tx.commit_into(&mut changes);
+    }
+    let pub3 = PublishedScene::build(&store, &changes, 3, 1, vec![]);
+    let view3 = pub3.view(&store);
+    // SAFETY: `view3` borrows live local slices for this call.
+    let upd3 = unsafe { mirror.sync_scene(&view3, &resources, 0, 1.0, "WinList") }
+        .expect("incremental Visual::visibility(Hidden) must emit TreeUpdate");
+    assert!(find(&upd3, &mirror, c).is_none(), "c re-hidden");
+    let na3 = find(&upd3, &mirror, a).expect("a restored");
+    assert_eq!((na3.position_in_set(), na3.size_of_set()), (Some(0), Some(2)));
 }
 
 #[test]

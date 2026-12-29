@@ -23,17 +23,70 @@ extension NvRuntimeTables {
         public let listItemCount: Int
     }
 
-    private func isCountedListItem(_ i: Int) -> Bool {
-        guard i > 0, !isDisplayNone(i), let accessibility, let r = row(accessibility, i) else { return false }
+    private func effectiveVisibilityHidden(_ i: Int) -> Bool {
+        var cur = i
+        for _ in 0..<scene.nodeCapacity {
+            switch visibility(cur) {
+            case .hidden: return true
+            case .visible: return false
+            case .inherit: break
+            }
+            guard let p = scene.row(cur)?.parentId, let next = scene.index(of: p), next != cur else { break }
+            cur = next
+        }
+        return false
+    }
+
+    @inline(__always)
+    internal func ownInert(_ i: Int) -> Bool {
+        guard let interaction, let r = row(interaction, i) else { return false }
+        return interaction.bool(r, NvTables.Interaction.inert) == true
+    }
+
+    internal func isInert(_ i: Int) -> Bool {
+        guard interaction != nil else { return false }
+        var cur = i
+        for _ in 0..<scene.nodeCapacity {
+            if ownInert(cur) { return true }
+            guard let p = scene.row(cur)?.parentId, let next = scene.index(of: p), next != cur else { break }
+            cur = next
+        }
+        return false
+    }
+
+    @inline(__always)
+    private func childVisibilityHidden(_ i: Int, parentHidden: Bool) -> Bool {
+        switch visibility(i) {
+        case .hidden: return true
+        case .visible: return false
+        case .inherit: return parentHidden
+        }
+    }
+
+    @inline(__always)
+    private func isOwnCountedListItem(_ i: Int) -> Bool {
+        guard i > 0, let accessibility, let r = row(accessibility, i) else { return false }
+        if accessibility.bool(r, NvTables.Accessibility.hidden) == true
+            || accessibility.bool(r, NvTables.Accessibility.untilFound) == true { return false }
         return accessibility.enumValue(r, NvTables.Accessibility.role).flatMap(NvAriaRole.init(rawValue:)) == .listItem
     }
 
+    @inline(__always)
+    private func isCountedSiblingListItem(_ i: Int, parentVisHidden: Bool) -> Bool {
+        i > 0 && !isDisplayNone(i) && !childVisibilityHidden(i, parentHidden: parentVisHidden)
+            && !ownInert(i) && isOwnCountedListItem(i)
+    }
+
     private func listItemSetPosition(_ i: Int) -> (pos: Int, size: Int) {
-        guard isCountedListItem(i), let pId = scene.row(i)?.parentId, let parent = scene.index(of: pId),
+        guard i > 0, !isDisplayNone(i), !isInert(i), !effectiveVisibilityHidden(i), isOwnCountedListItem(i),
+              let pId = scene.row(i)?.parentId, let parent = scene.index(of: pId),
               parent != i, let kids = scene.children(of: parent) else { return (0, 0) }
+        // Hoist parent's inherited visibility check once outside the sibling loop (O(N), not O(N^2*D)).
+        let parentVisHidden = effectiveVisibilityHidden(parent)
         var count = 0, pos = 0
         for kid in kids {
-            guard let ci = scene.index(of: NodeId(raw: kid)), isCountedListItem(ci) else { continue }
+            guard let ci = scene.index(of: NodeId(raw: kid)),
+                  isCountedSiblingListItem(ci, parentVisHidden: parentVisHidden) else { continue }
             count += 1
             if ci == i { pos = count }
         }
@@ -41,10 +94,12 @@ extension NvRuntimeTables {
     }
 
     private func listItemCount(_ listIdx: Int) -> Int {
-        guard let kids = scene.children(of: listIdx) else { return 0 }
+        guard !isInert(listIdx), let kids = scene.children(of: listIdx) else { return 0 }
+        let parentVisHidden = effectiveVisibilityHidden(listIdx)
         var count = 0
         for kid in kids {
-            if let ci = scene.index(of: NodeId(raw: kid)), isCountedListItem(ci) { count += 1 }
+            if let ci = scene.index(of: NodeId(raw: kid)),
+               isCountedSiblingListItem(ci, parentVisHidden: parentVisHidden) { count += 1 }
         }
         return count
     }
@@ -56,7 +111,12 @@ extension NvRuntimeTables {
             return v
         }
         let role = accessibility.enumValue(r, NvTables.Accessibility.role).flatMap(NvAriaRole.init(rawValue:))
-        let setPos = role == .listItem ? listItemSetPosition(i) : (0, 0)
+        var (pos, size) = NvSetSemantics.read(scene: scene, table: setSemantics, index: i)
+        if role == .listItem && (pos == 0 || size == 0) {
+            let implicit = listItemSetPosition(i)
+            if pos == 0 { pos = implicit.pos }
+            if size == 0 { size = implicit.size }
+        }
         let itemCount = role == .list ? listItemCount(i) : 0
         return AccessibilityNodeInfo(
             role: role,
@@ -65,7 +125,9 @@ extension NvRuntimeTables {
             hint: string(accessibility, i, NvTables.Accessibility.hint),
             keyShortcuts: string(accessibility, i, NvTables.Accessibility.keyShortcuts),
             value: string(accessibility, i, NvTables.Accessibility.valueText),
-            hidden: accessibility.bool(r, NvTables.Accessibility.hidden) == true,
+            hidden: accessibility.bool(r, NvTables.Accessibility.hidden) == true
+                || accessibility.bool(r, NvTables.Accessibility.untilFound) == true
+                || isInert(i),
             required: accessibility.bool(r, NvTables.Accessibility.required) == true,
             current: accessibility.enumValue(r, NvTables.Accessibility.current).flatMap(NvAriaCurrent.init(rawValue:)),
             selected: accessibility.enumValue(r, NvTables.Accessibility.selected).flatMap(NvAriaTriState.init(rawValue:)),
@@ -75,8 +137,8 @@ extension NvRuntimeTables {
             valueNow: optFinite(NvTables.Accessibility.valueNow),
             valueMin: optFinite(NvTables.Accessibility.valueMin),
             valueMax: optFinite(NvTables.Accessibility.valueMax),
-            posInSet: setPos.0,
-            setSize: setPos.1,
+            posInSet: pos,
+            setSize: size,
             listItemCount: itemCount
         )
     }

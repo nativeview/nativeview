@@ -1,6 +1,7 @@
 package io.github.nativeview.compose
 
 import io.github.nativeview.android.NvControlViews
+import io.github.nativeview.host.SceneListSemantics
 import io.github.nativeview.android.NvReducedMotionObserver
 import io.github.nativeview.android.NvScrubHaptics
 import androidx.compose.foundation.focusGroup
@@ -605,7 +606,7 @@ private fun Modifier.nvSemantics(
         if (s.role == NvTables.Values.AriaRole.LIST && s.listItemCount > 0) {
             collectionInfo = CollectionInfo(rowCount = s.listItemCount, columnCount = 1)
         }
-        if (s.role == NvTables.Values.AriaRole.LIST_ITEM && s.posInSet > 0) {
+        if (s.posInSet > 0 && SceneListSemantics.isSetItemRole(s.role ?: -1)) {
             collectionItemInfo = CollectionItemInfo(rowIndex = s.posInSet - 1, rowSpan = 1, columnIndex = 0, columnSpan = 1)
         }
     }

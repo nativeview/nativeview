@@ -185,7 +185,7 @@ public extension NvSceneStore {
         _ t: NvRuntimeTables, _ i: Int, inheritedVisible: Bool = true, translate: CGPoint, clip: CGRect?,
         insideListItem: Bool = false, into out: inout [NvSceneAccessibilityElement]
     ) {
-        guard !t.isDisplayNone(i), let id = t.scene.nodeId(at: i) else { return }
+        guard !t.isDisplayNone(i), !t.ownInert(i), let id = t.scene.nodeId(at: i) else { return }
         let a11y = t.accessibility(i)
         if a11y?.hidden == true { return }
         let nodeVisible: Bool = switch t.visibility(i) { case .visible: true; case .hidden: false; case .inherit: inheritedVisible }
@@ -215,7 +215,7 @@ public extension NvSceneStore {
             }
             let hasLive = a11y?.live != nil && a11y?.live != .off
             let hasRange = a11y?.valueNow != nil && a11y?.valueMin != nil && a11y?.valueMax != nil
-            let hasListPos = (a11y?.posInSet ?? 0) > 0 && (a11y?.setSize ?? 0) > 0
+            let hasListPos = (a11y?.posInSet ?? 0) > 0
             let keyShortcuts = a11y?.keyShortcuts?.isEmpty == true ? nil : a11y?.keyShortcuts
             let hasRichA11y = interactive || role == .header || role == .image ||
                 a11y?.current != nil || a11y?.selected != nil || a11y?.checked != nil ||
@@ -275,7 +275,7 @@ public extension NvSceneStore {
     }
 
     private func appendAccessibleText(_ t: NvRuntimeTables, _ i: Int, inheritedVisible: Bool, isRoot: Bool = true, into out: inout String) {
-        if t.isDisplayNone(i) { return }
+        if t.isDisplayNone(i) || t.ownInert(i) { return }
         let a11y = t.accessibility(i)
         if a11y?.hidden == true { return }
         if !isRoot, a11y?.role == .list || a11y?.role == .listItem { return }

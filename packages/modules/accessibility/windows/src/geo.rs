@@ -63,7 +63,10 @@ impl SceneGeo {
         let next: &[u8] = facts
             .iter()
             .find(|f| f.fact_id.0 == want_id && f.stride == 1 && !f.data.is_null() && f.count > 0)
-            .map_or(&[], |f| unsafe { core::slice::from_raw_parts(f.data, f.count as usize) });
+            .map_or(&[], |f| {
+                // SAFETY: caller guarantees `f.data` points to `f.count * f.stride` (`stride == 1`) initialized bytes.
+                unsafe { core::slice::from_raw_parts(f.data, f.count as usize) }
+            });
         if self.box_kinds.as_slice() == next {
             return false;
         }

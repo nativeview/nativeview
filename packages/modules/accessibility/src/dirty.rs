@@ -4,7 +4,7 @@
 use nativeview_abi::table::effect;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::{
-    Accessibility, DebugId, Interaction, Overlay, Scroll, TextContent, Transform,
+    Accessibility, DebugId, Interaction, Overlay, Scroll, TextContent, Transform, Visual,
 };
 use nativeview_text_input::TextInput;
 
@@ -58,6 +58,15 @@ pub(crate) fn for_each_a11y_dirty_node(changes: &ChangeSet, mut f: impl FnMut(No
     }
 }
 
+#[inline]
+fn visual_visibility_changed(changes: &ChangeSet) -> bool {
+    let Some(vis_tc) = changes.table(Visual::slot()) else {
+        return false;
+    };
+    let vis_bit = 1u32 << Visual::VISIBILITY.word();
+    !vis_tc.detached.is_empty() || vis_tc.masks.iter().any(|&m| (m & vis_bit) != 0)
+}
+
 /// Returns `true` when `changes` can be applied via O(dirty) targeted node rebuilds without a
 /// full reachable-tree diff.
 ///
@@ -79,13 +88,23 @@ pub(crate) fn can_use_targeted_dirty(
         || (changes.effects_union() & effect::LAYOUT) != 0
         || changes.table(DebugId::slot()).is_some()
         || changes.table(Overlay::slot()).is_some()
+        || visual_visibility_changed(changes)
     {
         return false;
     }
     if let Some(a11y_tc) = changes.table(Accessibility::slot()) {
-        let hidden_bit = 1u32 << Accessibility::HIDDEN.word();
+        let hidden_bits = (1u32 << Accessibility::HIDDEN.word())
+            | (1u32 << Accessibility::UNTIL_FOUND.word());
         if !a11y_tc.detached.is_empty()
-            || a11y_tc.masks.iter().any(|&m| (m & hidden_bit) != 0)
+            || a11y_tc.masks.iter().any(|&m| (m & hidden_bits) != 0)
+        {
+            return false;
+        }
+    }
+    if let Some(inter_tc) = changes.table(Interaction::slot()) {
+        let inert_bit = 1u32 << Interaction::INERT.word();
+        if !inter_tc.detached.is_empty()
+            || inter_tc.masks.iter().any(|&m| (m & inert_bit) != 0)
         {
             return false;
         }
@@ -111,6 +130,7 @@ pub(crate) fn is_composite_only_for_a11y(changes: &ChangeSet) -> bool {
         || !changes.children.is_empty()
         || !changes.resources_defined.is_empty()
         || !changes.resources_released.is_empty()
+        || visual_visibility_changed(changes)
     {
         return false;
     }

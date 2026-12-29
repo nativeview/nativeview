@@ -235,6 +235,8 @@ struct NvSceneAccessibilityLayer: View {
         if element.isRequired { parts.append("required") }
         if element.posInSet > 0 && element.setSize > 0 {
             parts.append("\(element.posInSet) of \(element.setSize)")
+        } else if element.posInSet > 0 {
+            parts.append("item \(element.posInSet)")
         }
         return parts.joined(separator: ", ")
     }

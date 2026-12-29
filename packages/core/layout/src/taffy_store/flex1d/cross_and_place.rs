@@ -12,8 +12,9 @@ use super::super::view::LayoutView;
 use super::helpers::{
     FlexDirExt, FlexRectExt, FlexRectSumExt, FlexSizeExt, OverflowContainer, align_item_cross,
     apply_alignment_fallback, child_first_baseline, compute_alignment_offset,
-    compute_scrollable_overflow_contribution, push_flex1d_oof_marker, sum_axis_gaps,
+    compute_scrollable_overflow_contribution, sum_axis_gaps,
 };
+use super::marker::push_flex1d_oof_marker;
 use super::{Algo1D, FlexItem1D};
 
 /// Compute whether each of an item's known dimensions should be treated as definite.
@@ -280,12 +281,13 @@ pub(super) fn final_layout_pass(
     node: NodeId,
     child_count: usize,
     has_oof_markers: bool,
+    all_markers_simple: bool,
     c: &Algo1D,
     line_cross_size: f32,
     line_offset_cross: f32,
     base: usize,
     count: usize,
-) -> (Rect<f32>, OofCandidates, Option<f32>) {
+) -> (Rect<f32>, OofCandidates, Option<f32>, bool) {
     let dir = c.dir;
     let is_rtl = c.layout_direction.is_rtl();
     let is_rtl_row = c.is_row && is_rtl;
@@ -330,10 +332,11 @@ pub(super) fn final_layout_pass(
             *cursor += 1;
         }
     };
+    let mut defer_direct_markers = has_oof_markers && all_markers_simple;
 
     for idx in base..base + count {
         let item = tree.flex_scratch.items[idx];
-        if has_oof_markers {
+        if has_oof_markers && !defer_direct_markers {
             flush_oof_markers(tree, item.order as usize, &mut oof_cursor, &mut candidates);
         }
         let known_def = item_known_dimension_definiteness(c, &item);
@@ -418,10 +421,14 @@ pub(super) fn final_layout_pass(
         );
 
         if !layout_output.oof_candidates.is_empty() {
+            if defer_direct_markers {
+                defer_direct_markers = false;
+                flush_oof_markers(tree, item.order as usize, &mut oof_cursor, &mut candidates);
+            }
             layout_output.oof_candidates.translate(location);
             candidates.append(&mut layout_output.oof_candidates);
         }
-        if has_oof_markers && oof_cursor == item.order as usize {
+        if has_oof_markers && !defer_direct_markers && oof_cursor == item.order as usize {
             oof_cursor += 1;
         }
 
@@ -449,7 +456,7 @@ pub(super) fn final_layout_pass(
         );
         overflow_rect = overflow_rect.union(contribution);
     }
-    if has_oof_markers {
+    if has_oof_markers && !defer_direct_markers {
         flush_oof_markers(tree, child_count, &mut oof_cursor, &mut candidates);
     }
 
@@ -479,7 +486,7 @@ pub(super) fn final_layout_pass(
         });
     }
 
-    (overflow_rect, candidates, first_baseline)
+    (overflow_rect, candidates, first_baseline, defer_direct_markers)
 }
 
 #[cfg(test)]

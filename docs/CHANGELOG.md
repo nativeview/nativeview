@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 7F — List Markers `flex1d`/Baseline & A11y `posinset`/`setsize`, 0-Alloc CJK Line Breaking & Taffy Conformance
+
+- **List markers `flex1d`/baseline & cross-platform `posinset`/`setsize` a11y (`layout`, `accessibility`, `accessibility/windows`, `host-java`, `compose`, `host-swift`, `watchos`)**: added outside-marker `flex1d` support (`flex1d/marker.rs` with `scrollbar_width() == 0.0` guard, translated `oof_candidates`, and differential `flex1d` vs `force_taffy_flexbox` parity tests); guarded incremental `Visual::VISIBILITY`, `UNTIL_FOUND`, and `INERT` changes in `accessibility/dirty.rs` so list siblings renumber without breaking 120 Hz opacity skips; centralized visibility/inert/`nv.set_semantics` list counting in `SceneListSemantics.java` (O(N) parent-hoisted, zero-alloc Compose `IntSetScratch`, 0-based `CollectionItemInfo`, root-level lists) and `ListSemantics.swift` (zero backend table literals, watchOS early `ownInert` pruning and 1-based VoiceOver positions; `625/625` Rust, `176` host-swift, `117` watchos, `11,743` host-java `-Werror`, `120/120` Compose).
+- **Zero-alloc CJK line breaking & Taffy flexbox conformance (`packages/core/layout`)**: implemented kinsoku + script-boundary CJK line breaking with combining/variation-selector `base_char_before` (`cjk_tables.rs`), thread-local 0-alloc `CjkScratch` (`count_allocs` guarded), 1D O(N·W) `solve_pretty_1d_cjk`, cross-run inline kinsoku (`paragraph/{overflow,measure}.rs`), accurate `soft_wrapped` & `Capitalize` word-start resets, and the browser/Yoga CSS Flexbox conformance suite + navigation-layout benchmarks (`tests/suite/flexbox/`, `benches/flex.rs`, 2-pass `# READY`).
+
+---
+
 ## Wave 7G — Apple CoreText `CALayer` Fast Path, Sync Sheet Measurement & Cross-Surface Portal `Lift` / Menu-Bar Morph
 
 - **Apple CoreText `CALayer` fast path, lazy TextKit teardown & synchronous first-frame sheet measurement (`packages/backends/apple`, `hosts/macos-shell`)**: upgraded macOS `NvAppleStaticTextView` onto `NvAppleFastTextLayer` (`makeBackingLayer` / `wantsUpdateLayer` / `updateLayer` with Retina scale, Aqua/DarkAqua `performAsCurrentDrawingAppearance:`, unflipped `CGContext` flip fix, and 16-byte-aligned 2-channel monochrome rasters); added cancellable 650 ms debounced passive TextKit teardown with `gr.numberOfTouches > 0` + `accessibilityElementsHidden` forwarding on `NvIosSelectableTextView`; and wired synchronous first-frame intrinsic sheet measurement (`present:NO` → attach → measure/size → present with cramped-safe-area & `max_height` clamping in `sheet_anim.m`, `DockedSheet.mm`, `WindowManager.mm`, `Host+TopLayer.mm`; `10/10` Swift, macOS/iOS `-Werror`, `nv_macos_shell` green).

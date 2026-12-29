@@ -486,3 +486,64 @@ fn outside_marker_empty_item_and_placeholder_paragraph_first_line_baseline() {
         "placeholder paragraph outside marker should align to line 1 baseline ({line1_base}), got {mk_base} (mk={mk_ph_rect:?}, para={para_rect:?})"
     );
 }
+
+#[test]
+fn container_query_hidden_list_items_renumber_contiguously_and_relayout_zero_alloc() {
+    use nativeview_tables::{ContainerQuery, StylePatchExt};
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::{ContainerType, Responsive};
+
+    // 1. `@container (max-width: 240px)` hiding item 1 renumbers items 0 & 2 -> "1. ", "2. ".
+    let (mut store, mut changes, mut layout) = (NodeStore::new(), ChangeSet::default(), TaffyStoreLayout::new());
+    let mut tx = store.tx();
+    let host = tx.create();
+    let list = tx.create();
+    tx.set_children(NodeId::ROOT, &[host]);
+    tx.set_children(host, &[list]);
+    tx.edit::<Layout>(host)
+        .container_type(ContainerType::InlineSize)
+        .width(Length::points(360.0));
+    tx.edit::<Accessibility>(list).role(Some(AriaRole::List)).ordered(true);
+    tx.edit::<Typography>(list).list_style_type(ListStyleType::Decimal);
+    tx.edit::<Layout>(list).padding_left(Length::points(36.0));
+    let (items, markers): (Vec<_>, Vec<_>) = (0..3).map(|i| item(&mut tx, &format!("Row {i}"))).unzip();
+    tx.set_children(list, &items);
+    let cq_hide = StyleRules::new(vec![StyleRule::new(
+        RulePredicate::container(ContainerQuery::max_width(240)),
+        nativeview_store::RowPatch::new().display(Display::None),
+    )]);
+    tx.edit::<Responsive>(items[1]).style_rules(Some(&cq_hide));
+    tx.commit_into(&mut changes);
+
+    frame(&mut layout, &store, &changes);
+    assert_eq!(texts(&layout, &store, &markers), ["1. ", "2. ", "3. "]);
+
+    // Shrink container below 240px -> item 1 hides via @container, items 0 & 2 count as 1., 2.
+    let mut tx = store.tx();
+    tx.edit::<Layout>(host).width(Length::points(200.0));
+    tx.commit_into(&mut changes);
+    frame(&mut layout, &store, &changes);
+    assert_eq!(texts(&layout, &store, &[markers[0], markers[2]]), ["1. ", "2. "]);
+
+    // 2. Steady-state re-layout of a 100-item outside-marker list stays 0-alloc on `flex1d`.
+    let (mut store2, mut changes2, mut layout2) = (NodeStore::new(), ChangeSet::default(), TaffyStoreLayout::new());
+    let l = build(&mut store2, &mut changes2, ListStyleType::Decimal, 100);
+    frame(&mut layout2, &store2, &changes2);
+    // Warm steady-state scratch buffers across width edits.
+    for w in [280.0f32, 320.0, 290.0] {
+        let mut tx = store2.tx();
+        tx.edit::<Layout>(l.list).width(Length::points(w));
+        tx.commit_into(&mut changes2);
+        frame(&mut layout2, &store2, &changes2);
+    }
+    let (_, allocs) = count_allocs(|| {
+        for f in 0..10 {
+            let mut tx = store2.tx();
+            tx.edit::<Layout>(l.list).width(Length::points(260.0 + (f % 5) as f32 * 12.0));
+            tx.commit_into(&mut changes2);
+            layout2.sync_changes(&store2, &changes2);
+            assert!(layout2.compute_layout(&store2, NodeId::ROOT, VP));
+        }
+    });
+    assert_eq!(allocs, 0, "100-item outside-marker list steady-state relayout must allocate 0 times");
+}

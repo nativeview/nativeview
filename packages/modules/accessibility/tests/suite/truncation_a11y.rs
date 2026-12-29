@@ -59,7 +59,11 @@ fn spoken(store: &NodeStore, scene: &LaidOutScene<TaffyStoreLayout>, id: NodeId)
 }
 
 fn painted(store: &NodeStore, scene: &LaidOutScene<TaffyStoreLayout>, id: NodeId) -> String {
-    let view = scene.paragraphs().unwrap().paragraph_view(store, id).unwrap();
+    let view = scene
+        .paragraphs()
+        .expect("paragraphs")
+        .paragraph_view(store, id)
+        .expect("paragraph view");
     paragraph_text_str(&view).to_owned()
 }
 
