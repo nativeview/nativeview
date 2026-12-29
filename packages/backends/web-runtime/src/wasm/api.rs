@@ -481,6 +481,21 @@ where
     })
 }
 
+fn start_reactive_app_mode<V: nativeview_view::View + 'static>(
+    app_name: &'static str,
+    mount_id: &str,
+    hydrate: bool,
+    register: fn(&mut nativeview_backend_web::WebTableRegistry),
+    hooks: SurfaceRuntimeHooks,
+    root: impl FnOnce() -> V + 'static,
+) -> Result<WebSurfaceController, JsValue> {
+    start_surface_app_with_mode(
+        app_name, DEFAULT_SURFACE_ID, mount_id, None, hydrate, MountMode::Standalone,
+        move |sid, backend, vp| WebAppSession::new_reactive(sid, nativeview_app::ReactiveRuntimeApp::from_view(sid, root), register, backend, vp),
+        hooks,
+    )
+}
+
 /// Mounts a standalone reactive root [`nativeview_view::View`] into `#nv-root` on `SurfaceId::ROOT`.
 pub fn mount_reactive_app<V: nativeview_view::View + 'static>(root: impl FnOnce() -> V + 'static) {
     if let Err(err) = mount_reactive_app_with(root, "nv-root", |_| {}) { web_sys::console::error_1(&err); }
@@ -488,28 +503,56 @@ pub fn mount_reactive_app<V: nativeview_view::View + 'static>(root: impl FnOnce(
 
 /// Mounts a standalone reactive root [`nativeview_view::View`] into `mount_id` with a web table registrar.
 pub fn mount_reactive_app_with<V: nativeview_view::View + 'static>(
-    root: impl FnOnce() -> V + 'static,
-    mount_id: &str,
-    register: fn(&mut nativeview_backend_web::WebTableRegistry),
+    root: impl FnOnce() -> V + 'static, mount_id: &str, register: fn(&mut nativeview_backend_web::WebTableRegistry),
 ) -> Result<WebSurfaceController, JsValue> {
-    start_surface_app_with_mode(
-        "app", DEFAULT_SURFACE_ID, mount_id, None, false, MountMode::Standalone,
-        move |sid, backend, vp| WebAppSession::new_reactive(sid, nativeview_app::ReactiveRuntimeApp::from_view(sid, root), register, backend, vp),
-        SurfaceRuntimeHooks::default(),
-    )
+    start_reactive_app_mode("app", mount_id, false, register, SurfaceRuntimeHooks::default(), root)
 }
 
 /// Hydrates a standalone reactive root [`nativeview_view::View`] into `mount_id` with a web table
 /// registrar, adopting matching server-rendered DOM nodes and stylesheets without replacing them.
 #[cfg(feature = "hydrate")]
 pub fn hydrate_reactive_app_with<V: nativeview_view::View + 'static>(
-    root: impl FnOnce() -> V + 'static,
-    mount_id: &str,
-    register: fn(&mut nativeview_backend_web::WebTableRegistry),
+    root: impl FnOnce() -> V + 'static, mount_id: &str, register: fn(&mut nativeview_backend_web::WebTableRegistry),
 ) -> Result<WebSurfaceController, JsValue> {
-    start_surface_app_with_mode(
-        "app", DEFAULT_SURFACE_ID, mount_id, None, true, MountMode::Standalone,
-        move |sid, backend, vp| WebAppSession::new_reactive(sid, nativeview_app::ReactiveRuntimeApp::from_view(sid, root), register, backend, vp),
-        SurfaceRuntimeHooks::default(),
-    )
+    start_reactive_app_mode("app", mount_id, true, register, SurfaceRuntimeHooks::default(), root)
+}
+
+struct DirectSurfaceBridge {
+    // Field order: drop the event subscription before dropping `WebDirectState`.
+    guard: Option<Box<dyn Any>>,
+    direct: std::sync::Arc<crate::WebDirectState>,
+    on_register_systems: Option<fn(&mut WebBackend)>,
+}
+
+impl crate::OwnedHostBridge for DirectSurfaceBridge {
+    fn cancel_before_drop(&mut self) { self.guard = None; self.direct.teardown(); }
+    fn register_web_systems(&self, backend: &mut WebBackend) { if let Some(f) = self.on_register_systems { f(backend); } }
+}
+
+/// Mounts a standalone reactive root [`nativeview_view::View`] wired to Direct-FFI `ops`, an
+/// optional event-subscription guard, and an optional web table registrar.
+pub fn mount_direct_reactive_app<V: nativeview_view::View + 'static>(
+    app_name: &'static str,
+    mount_id: &str,
+    ops: Vec<Box<dyn crate::DirectOpsEntry>>,
+    subscribe: impl FnOnce(nativeview_abi::SurfaceToken, &std::sync::Arc<crate::WebDirectState>) -> Result<Option<Box<dyn Any>>, nativeview_abi::NvModStatus>,
+    on_register_systems: Option<fn(&mut WebBackend)>,
+    root: impl FnOnce() -> V + 'static,
+) -> Result<(WebSurfaceController, std::sync::Arc<crate::WebDirectState>), JsValue> {
+    let surface = nativeview_abi::SurfaceToken::new(DEFAULT_SURFACE_ID, crate::next_web_surface_gen());
+    let direct = crate::WebDirectState::new(surface, ops);
+    let guard = subscribe(surface, &direct).map_err(|s| JsValue::from_str(&format!("{app_name} subscribe failed: {s:?}")))?;
+    let (direct_pre, direct_guard) = (std::sync::Arc::clone(&direct), std::sync::Arc::clone(&direct));
+    let hooks = SurfaceRuntimeHooks {
+        on_pre_boot_session: Some(Box::new(move |session, _| {
+            let callbacks = nativeview_abi::NvHostCallbacks { host_ctx: core::ptr::null_mut(), invoke: None, channel_publish: None };
+            session.bind_owned_host_bridge(callbacks, direct_pre.direct_env(), Box::new(DirectSurfaceBridge { guard, direct: direct_pre, on_register_systems }));
+        })),
+        on_attach_guards: Some(Box::new(move |_win, _el, session, _suspended, _snap| {
+            (vec![Box::new(crate::WebHostDrainGuard::install(Rc::new(direct_guard), Rc::downgrade(session)))], None)
+        })),
+        ..SurfaceRuntimeHooks::default()
+    };
+    let controller = start_reactive_app_mode(app_name, mount_id, false, |_| {}, hooks, root)?;
+    Ok((controller, direct))
 }

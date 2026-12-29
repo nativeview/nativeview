@@ -237,17 +237,26 @@ pub(crate) fn is_type_id<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
 }
 
 /// Binds `value` once without allocating a closure: reuses cheap atomic expressions directly
-/// and hoists compound expressions into a function temporary comma sequence.
-pub(super) fn bind_once<'tcx>(
-    fx: &FnCx<'_, 'tcx>,
+/// and hoists compound expressions into a fresh temporary comma sequence.
+pub(crate) fn bind_expr(
     value: Expr,
+    fresh_temp: impl FnOnce() -> String,
     build: impl FnOnce(Expr) -> Expr,
 ) -> Expr {
     if matches!(value, Expr::Ident(_) | Expr::Num(_) | Expr::BigInt(_) | Expr::Bool(_)) {
         return build(value);
     }
-    let tmp = jsast::id(fx.temp_name());
+    let tmp = jsast::id(fresh_temp());
     jsast::seq(vec![jsast::assign(tmp.clone(), value), build(tmp)])
+}
+
+/// Binds `value` once using `fx`'s temporary allocator.
+pub(super) fn bind_once<'tcx>(
+    fx: &FnCx<'_, 'tcx>,
+    value: Expr,
+    build: impl FnOnce(Expr) -> Expr,
+) -> Expr {
+    bind_expr(value, || fx.temp_name(), build)
 }
 
 /// The parameter name used by `transmute::fat` helpers.

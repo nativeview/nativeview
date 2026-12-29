@@ -163,8 +163,12 @@ impl MemorySensors {
         self.lock().pedometer_listeners.push(Arc::new(listener));
     }
 
-    /// Push a 3-axis sample to every active subscriber of `kind`.
-    pub fn push_vec3(&self, kind: SensorKind, sample: Vec3Sample) {
+    fn dispatch_samples<L: Clone>(
+        &self,
+        kind: SensorKind,
+        listeners_of: impl FnOnce(&State) -> &[L],
+        mut notify: impl FnMut(&L, u32),
+    ) {
         let (ids, listeners) = {
             let state = self.lock();
             let mut ids: Vec<u32> = state
@@ -173,51 +177,38 @@ impl MemorySensors {
                 .filter_map(|(&id, s)| (s.kind == kind).then_some(id))
                 .collect();
             ids.sort_unstable();
-            (ids, state.vec3_listeners.clone())
+            (ids, listeners_of(&state).to_vec())
         };
         for id in ids {
             for listener in &listeners {
-                listener(id, kind, &sample);
+                notify(listener, id);
             }
         }
+    }
+
+    /// Push a 3-axis sample to every active subscriber of `kind`.
+    pub fn push_vec3(&self, kind: SensorKind, sample: Vec3Sample) {
+        self.dispatch_samples(kind, |s| &s.vec3_listeners, |listener, id| {
+            listener(id, kind, &sample);
+        });
     }
 
     /// Push an attitude quaternion sample to every active attitude subscriber.
     pub fn push_attitude(&self, sample: AttitudeSample) {
-        let (ids, listeners) = {
-            let state = self.lock();
-            let mut ids: Vec<u32> = state
-                .subs
-                .iter()
-                .filter_map(|(&id, s)| (s.kind == SensorKind::Attitude).then_some(id))
-                .collect();
-            ids.sort_unstable();
-            (ids, state.attitude_listeners.clone())
-        };
-        for id in ids {
-            for listener in &listeners {
-                listener(id, &sample);
-            }
-        }
+        self.dispatch_samples(
+            SensorKind::Attitude,
+            |s| &s.attitude_listeners,
+            |listener, id| listener(id, &sample),
+        );
     }
 
     /// Push a pedometer sample to every active pedometer subscriber.
     pub fn push_pedometer(&self, sample: PedometerSample) {
-        let (ids, listeners) = {
-            let state = self.lock();
-            let mut ids: Vec<u32> = state
-                .subs
-                .iter()
-                .filter_map(|(&id, s)| (s.kind == SensorKind::Pedometer).then_some(id))
-                .collect();
-            ids.sort_unstable();
-            (ids, state.pedometer_listeners.clone())
-        };
-        for id in ids {
-            for listener in &listeners {
-                listener(id, &sample);
-            }
-        }
+        self.dispatch_samples(
+            SensorKind::Pedometer,
+            |s| &s.pedometer_listeners,
+            |listener, id| listener(id, &sample),
+        );
     }
 
     /// Start a sensor stream and return an RAII guard that automatically unsubscribes on drop.

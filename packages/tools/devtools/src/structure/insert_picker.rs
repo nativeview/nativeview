@@ -111,14 +111,17 @@ impl DevToolsState {
     }
 }
 
-fn pill<P: Fn() -> DevToolsPalette + Copy + 'static>(
-    test_id: &'static str,
-    label: &'static str,
-    active: impl Fn() -> bool + 'static,
+/// Shared selectable chip/pill toggle button used across DevTools control strips.
+pub(crate) fn toggle_chip<P: Fn() -> DevToolsPalette + Copy + 'static>(
     pal: P,
+    test_id: impl Into<String>,
+    label: impl Into<String>,
+    muted_inactive: bool,
+    active: impl Fn() -> bool + 'static,
     on_press: impl Fn() + Clone + 'static,
 ) -> impl View {
-    let node = Node::new().test_id(test_id).style(move || {
+    let label = label.into();
+    let node = Node::new().test_id(test_id.into()).style(move || {
         let p = pal();
         let on = active();
         TypedStyle::new()
@@ -129,10 +132,16 @@ fn pill<P: Fn() -> DevToolsPalette + Copy + 'static>(
             .border_color(if on { p.accent } else { p.border })
             .bg(if on { p.accent } else { p.bg_subtle })
             .font_size(10.0)
-            .font_weight(if on { 600 } else { 500 })
-            .text_color(if on { p.accent_fg } else { p.text_muted })
+            .font_weight(if on { 600 } else if muted_inactive { 500 } else { 400 })
+            .text_color(if on {
+                p.accent_fg
+            } else if muted_inactive {
+                p.text_muted
+            } else {
+                p.text
+            })
     });
-    pressable(node, AriaRole::Button, label, on_press).child(Text(label))
+    pressable(node, AriaRole::Button, label.clone(), on_press).child(Text(label))
 }
 
 fn placement_pill<P: Fn() -> DevToolsPalette + Copy + 'static>(
@@ -144,16 +153,17 @@ fn placement_pill<P: Fn() -> DevToolsPalette + Copy + 'static>(
 ) -> impl View + use<P> {
     let s_on = state.clone();
     let s_go = state.clone();
-    pill(
+    toggle_chip(
+        pal,
         test_id,
         label,
+        true,
         move || {
             s_on.source
                 .structure
                 .insert_picker
                 .with(|p| p.as_ref().is_some_and(|s| s.placement == placement))
         },
-        pal,
         move || s_go.set_insert_placement(placement),
     )
 }
@@ -167,16 +177,17 @@ fn category_pill<P: Fn() -> DevToolsPalette + Copy + 'static>(
 ) -> impl View + use<P> {
     let s_on = state.clone();
     let s_go = state.clone();
-    pill(
+    toggle_chip(
+        pal,
         test_id,
         label,
+        true,
         move || {
             s_on.source
                 .structure
                 .insert_picker
                 .with(|p| p.as_ref().is_some_and(|s| s.category == category))
         },
-        pal,
         move || s_go.set_insert_category(category),
     )
 }

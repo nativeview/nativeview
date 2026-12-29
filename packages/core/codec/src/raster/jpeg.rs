@@ -88,6 +88,47 @@ pub(super) fn dct_cos_table() -> [[f32; 8]; 8] {
     t
 }
 
+/// Transposed DCT cosine basis (`t[x][u] = cos[u][x]`) so IDCT reads basis rows contiguously.
+pub(super) fn dct_cos_table_transposed() -> [[f32; 8]; 8] {
+    let cos = dct_cos_table();
+    let mut t = [[0.0f32; 8]; 8];
+    for u in 0..8 {
+        for x in 0..8 {
+            t[x][u] = cos[u][x];
+        }
+    }
+    t
+}
+
+/// Separable 2D 8×8 orthogonal transform `0.5 * M * (0.5 * B * M^T)` (plus `+128.0` level shift
+/// when `LEVEL_SHIFT` is true). `M = cos` gives FDCT; `M = cos^T` with `LEVEL_SHIFT = true` gives IDCT.
+pub(super) fn separable_dct_8x8<const LEVEL_SHIFT: bool>(
+    input: &[f32; 64],
+    basis: &[[f32; 8]; 8],
+) -> [f32; 64] {
+    let mut tmp = [0.0f32; 64];
+    for r in 0..8 {
+        for c in 0..8 {
+            let mut sum = 0.0f32;
+            for k in 0..8 {
+                sum += input[r * 8 + k] * basis[c][k];
+            }
+            tmp[r * 8 + c] = sum * 0.5;
+        }
+    }
+    let mut out = [0.0f32; 64];
+    for r in 0..8 {
+        for c in 0..8 {
+            let mut sum = 0.0f32;
+            for k in 0..8 {
+                sum += tmp[k * 8 + c] * basis[r][k];
+            }
+            out[r * 8 + c] = if LEVEL_SHIFT { sum * 0.5 + 128.0 } else { sum * 0.5 };
+        }
+    }
+    out
+}
+
 struct EncHuffTable {
     codes: [(u16, u8); 256],
 }
@@ -173,30 +214,6 @@ fn bit_category(val: i32) -> (u8, u16) {
     (cat, bits)
 }
 
-fn fdct_block(input: &[f32; 64], cos: &[[f32; 8]; 8]) -> [f32; 64] {
-    let mut tmp = [0.0f32; 64];
-    for y in 0..8 {
-        for u in 0..8 {
-            let mut sum = 0.0f32;
-            for x in 0..8 {
-                sum += input[y * 8 + x] * cos[u][x];
-            }
-            tmp[y * 8 + u] = sum * 0.5;
-        }
-    }
-    let mut out = [0.0f32; 64];
-    for v in 0..8 {
-        for u in 0..8 {
-            let mut sum = 0.0f32;
-            for y in 0..8 {
-                sum += tmp[y * 8 + u] * cos[v][y];
-            }
-            out[v * 8 + u] = sum * 0.5;
-        }
-    }
-    out
-}
-
 fn encode_dct_unit(
     block: &[f32; 64],
     cos: &[[f32; 8]; 8],
@@ -206,7 +223,7 @@ fn encode_dct_unit(
     ac_tbl: &EncHuffTable,
     bw: &mut MsbBitWriter<'_>,
 ) {
-    let freq = fdct_block(block, cos);
+    let freq = separable_dct_8x8::<false>(block, cos);
     let mut zz = [0i32; 64];
     for i in 0..64 {
         let q = f32::from(quant[ZIGZAG[i]]);

@@ -136,7 +136,7 @@ pub use app_adapters::{
 };
 pub use app_headless::{
     crop_rect_rgba, has_non_uniform_pixels, press_test_id, render_node_interior,
-    render_surface_rgba, HeadlessRgbaFrame,
+    render_surface_rgba, run_showcase_cli, HeadlessRgbaFrame,
 };
 pub use debug_overlay::{
     DebugOverlayHost, NoopDebugOverlay, OverlayInputOutcome, TransientOverlayHost,

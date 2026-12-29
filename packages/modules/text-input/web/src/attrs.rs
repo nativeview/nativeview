@@ -92,25 +92,6 @@ pub(crate) fn sync_control_attrs(
     sync_attr(ctx, node, "maxlength", ml_str.as_deref().unwrap_or(""));
 }
 
-fn resolved_font_family(store: &NodeStore, node: NodeId) -> &str {
-    let mut cur = Some(node);
-    for _ in 0..64 {
-        let Some(nid) = cur else {
-            break;
-        };
-        if let Some(typo) = store.try_row::<Typography>(nid)
-            && typo.is_font_family_explicit()
-        {
-            let fam = store.text_res(typo.font_family()).trim();
-            if !fam.is_empty() {
-                return fam;
-            }
-        }
-        cur = store.parent(nid);
-    }
-    ""
-}
-
 fn text_align_css(align: TextAlign) -> &'static str {
     match align {
         TextAlign::Left => "left",
@@ -139,8 +120,8 @@ pub(crate) fn update_plain_metrics(
     ti: TextInputRef<'_>,
     dst: &mut PlainFieldMetrics,
 ) -> bool {
-    let (mut fs, mut fw, mut fsty, mut ls, mut ta, mut lh_len) =
-        (None, None, None, None, None, None);
+    let (mut fs, mut fw, mut fsty, mut ls, mut ta, mut lh_len, mut ff) =
+        (None, None, None, None, None, None, None);
     let mut cur = Some(node);
     for _ in 0..64 {
         let Some(nid) = cur else { break };
@@ -163,7 +144,13 @@ pub(crate) fn update_plain_metrics(
             if lh_len.is_none() && t.is_line_height_explicit() {
                 lh_len = Some(t.line_height());
             }
-            if fs.is_some() && fw.is_some() && fsty.is_some() && ls.is_some() && ta.is_some() && lh_len.is_some() {
+            if ff.is_none() && t.is_font_family_explicit() {
+                let fam = store.text_res(t.font_family()).trim();
+                if !fam.is_empty() {
+                    ff = Some(fam);
+                }
+            }
+            if fs.is_some() && fw.is_some() && fsty.is_some() && ls.is_some() && ta.is_some() && lh_len.is_some() && ff.is_some() {
                 break;
             }
         }
@@ -206,7 +193,7 @@ pub(crate) fn update_plain_metrics(
         .map(|v| v.border_width())
         .filter(|w| w.is_finite() && *w > 0.0)
         .unwrap_or(0.0);
-    let font_family = resolved_font_family(store, node);
+    let font_family = ff.unwrap_or("");
     let multiline = effective_multiline(ti);
     let secure = is_password_input(ti);
     let rtl = is_node_rtl(store, node);

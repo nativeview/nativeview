@@ -125,3 +125,26 @@ pub fn press_test_id(surface: &mut ReactiveSurface, test_id: &str) -> Result<(),
     surface.dispatch_events(batch.as_validated());
     Ok(())
 }
+
+/// Parses `--help`, `--headless-smoke`, and `--screenshot <path>` for desktop showcase binaries,
+/// printing `run_smoke`'s summary line in headless mode or launching `run_window` otherwise.
+pub fn run_showcase_cli<E: Into<Box<dyn std::error::Error>>, W: Into<Box<dyn std::error::Error>>>(
+    usage: &str,
+    run_smoke: impl FnOnce(Option<&std::path::Path>) -> Result<String, E>,
+    run_window: impl FnOnce() -> Result<(), W>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut headless, mut shot, mut args) = (false, None, std::env::args().skip(1));
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-h" | "--help" => { println!("{usage}"); return Ok(()); }
+            "--headless-smoke" => headless = true,
+            "--screenshot" => {
+                shot = Some(std::path::PathBuf::from(args.next().ok_or("--screenshot requires a path argument")?));
+                headless = true;
+            }
+            other => return Err(format!("unknown argument `{other}` (try --help)").into()),
+        }
+    }
+    if headless { println!("{}", run_smoke(shot.as_deref()).map_err(Into::into)?); return Ok(()); }
+    run_window().map_err(Into::into)
+}

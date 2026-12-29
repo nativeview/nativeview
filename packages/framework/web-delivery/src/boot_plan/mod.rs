@@ -96,22 +96,9 @@ impl WebBootPlan {
     /// [`SpeculationPolicy::ModeratePrefetch`].
     #[must_use]
     pub fn from_manifest(manifest: &AssetManifest, base_path: impl Into<String>) -> Self {
-        Self {
-            manifest: Some(manifest.clone()),
-            base_path: base_path.into(),
-            preconnect_origins: Vec::new(),
-            speculation: SpeculationPolicy::default(),
-            early_fetches: Vec::new(),
-            early_sync: None,
-            favicon: None,
-            hydration_mode: WebHydrationMode::Full,
-            islands: Vec::new(),
-            adaptive_boot: AdaptiveBootPolicy::default(),
-            device_tier: None,
-            initial_chunks: Vec::new(),
-            image_preloads: Vec::new(),
-            soft_navigation: SoftNavigationPolicy::Auto,
-        }
+        let mut plan = Self::new(base_path);
+        plan.manifest = Some(manifest.clone());
+        plan
     }
 
     /// Creates a static-document boot plan ([`WebHydrationMode::Static`], no parent app manifest,

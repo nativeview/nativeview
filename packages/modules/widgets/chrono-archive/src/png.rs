@@ -1,44 +1,23 @@
-//! Zero-dependency uncompressed RGBA PNG encoder for `VariableBlurStyle` alpha masks
-//! and embedded raster image attachments inside `.chrono-timeline` archives.
+//! RGBA PNG encoding helpers for `VariableBlurStyle` alpha masks and embedded raster image
+//! attachments inside `.chrono-timeline` archives, delegating to `nativeview-codec`.
+
+use nativeview_codec::raster::{RgbaFrame, encode_png};
 
 /// Encodes an `RGBA8` (`4 * width * height` bytes) image into a valid PNG byte stream
-/// using stored zlib/DEFLATE blocks (zero external dependencies).
+/// via [`nativeview_codec::raster::encode_png`], zero-padding short input slices.
 pub fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    let w = width.max(1) as usize;
-    let h = height.max(1) as usize;
-    let row_bytes = w * 4;
-    let mut raw = Vec::with_capacity((row_bytes + 1) * h);
-    for y in 0..h {
-        raw.push(0u8); // Filter type 0 (None)
-        let start = y * row_bytes;
-        let end = (start + row_bytes).min(rgba.len());
-        if start < rgba.len() {
-            raw.extend_from_slice(&rgba[start..end]);
-            let pad = row_bytes.saturating_sub(end - start);
-            if pad > 0 {
-                raw.resize(raw.len() + pad, 0);
-            }
-        } else {
-            raw.resize(raw.len() + row_bytes, 0);
-        }
-    }
-
-    let zlib = wrap_stored_zlib(&raw);
-    let mut png = Vec::with_capacity(64 + zlib.len());
-    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
-
-    let mut ihdr = [0u8; 13];
-    ihdr[0..4].copy_from_slice(&width.max(1).to_be_bytes());
-    ihdr[4..8].copy_from_slice(&height.max(1).to_be_bytes());
-    ihdr[8] = 8; // bit depth
-    ihdr[9] = 6; // RGBA
-    ihdr[10] = 0; // deflate
-    ihdr[11] = 0; // filter
-    ihdr[12] = 0; // non-interlaced
-    write_chunk(&mut png, b"IHDR", &ihdr);
-    write_chunk(&mut png, b"IDAT", &zlib);
-    write_chunk(&mut png, b"IEND", &[]);
-    png
+    let w = width.max(1);
+    let h = height.max(1);
+    let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+    let mut buf = vec![0u8; expected];
+    let copy_len = rgba.len().min(expected);
+    buf[..copy_len].copy_from_slice(&rgba[..copy_len]);
+    encode_png(&RgbaFrame {
+        width: w,
+        height: h,
+        rgba: buf,
+    })
+    .unwrap_or_default()
 }
 
 /// Generates a vertical alpha-gradient RGBA PNG mask for `VariableBlurStyle` (Filter tag 18).
@@ -64,68 +43,6 @@ pub fn generate_vertical_alpha_mask_png(
         }
     }
     encode_rgba_png(w, h, &rgba)
-}
-
-fn wrap_stored_zlib(data: &[u8]) -> Vec<u8> {
-    let max_block = 65_535usize;
-    let block_count = data.len().div_ceil(max_block).max(1);
-    let mut out = Vec::with_capacity(2 + data.len() + block_count * 5 + 4);
-    out.push(0x78); // CMF: DEFLATE, 32K window
-    out.push(0x01); // FLG: no dict, check bits
-
-    let mut offset = 0usize;
-    if data.is_empty() {
-        out.push(0x01);
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0xFFFFu16.to_le_bytes());
-    } else {
-        while offset < data.len() {
-            let chunk_len = (data.len() - offset).min(max_block);
-            let is_final = offset + chunk_len == data.len();
-            out.push(u8::from(is_final));
-            let len16 = chunk_len as u16;
-            out.extend_from_slice(&len16.to_le_bytes());
-            out.extend_from_slice(&(!len16).to_le_bytes());
-            out.extend_from_slice(&data[offset..offset + chunk_len]);
-            offset += chunk_len;
-        }
-    }
-    out.extend_from_slice(&adler32(data).to_be_bytes());
-    out
-}
-
-fn write_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], payload: &[u8]) {
-    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-    out.extend_from_slice(chunk_type);
-    out.extend_from_slice(payload);
-    let crc = crc32_two(chunk_type, payload);
-    out.extend_from_slice(&crc.to_be_bytes());
-}
-
-fn adler32(data: &[u8]) -> u32 {
-    const MOD: u32 = 65_521;
-    let mut a = 1u32;
-    let mut b = 0u32;
-    for &byte in data {
-        a = (a + u32::from(byte)) % MOD;
-        b = (b + a) % MOD;
-    }
-    (b << 16) | a
-}
-
-fn crc32_two(a: &[u8], b: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &byte in a.iter().chain(b.iter()) {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            if (crc & 1) != 0 {
-                crc = (crc >> 1) ^ 0xEDB8_8320;
-            } else {
-                crc >>= 1;
-            }
-        }
-    }
-    !crc
 }
 
 #[cfg(test)]

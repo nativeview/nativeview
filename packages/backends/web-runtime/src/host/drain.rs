@@ -21,11 +21,12 @@ const MICROTASK_BORROW_RETRY_LIMIT: u8 = 4;
 const MAX_BORROW_RETRIES: u8 = 16;
 
 type WakeTrampoline = Box<dyn Fn(bool)>;
+type SyncSessionEntry = (usize, Weak<RefCell<WebAppSession>>, Rc<Cell<bool>>);
 
 thread_local! {
     static WAKE_TRAMPOLINES: RefCell<Vec<(usize, WakeTrampoline)>> =
         const { RefCell::new(Vec::new()) };
-    static SYNC_SESSIONS: RefCell<Vec<(usize, Weak<RefCell<WebAppSession>>, Rc<Cell<bool>>)>> =
+    static SYNC_SESSIONS: RefCell<Vec<SyncSessionEntry>> =
         const { RefCell::new(Vec::new()) };
 }
 
@@ -33,21 +34,25 @@ struct SessionSyncDispatcher {
     owner_key: usize,
 }
 
-impl WebDirectDispatcher for SessionSyncDispatcher {
-    fn try_dispatch_completion(&self, local_req_id: u64, status: i32, payload: &[u8]) -> bool {
+impl SessionSyncDispatcher {
+    fn with_active_session(&self, dispatch: impl FnOnce(&mut WebAppSession)) -> bool {
         let session = SYNC_SESSIONS.with(|list| {
             list.borrow().iter().find_map(|(k, s, active)| {
                 (*k == self.owner_key && active.get()).then(|| s.upgrade()).flatten()
             })
         });
-        let Some(session_rc) = session else {
-            return false;
-        };
-        let Ok(mut guard) = session_rc.try_borrow_mut() else {
-            return false;
-        };
-        let _ = guard.dispatch_direct_completion(local_req_id, status, payload);
+        let Some(session_rc) = session else { return false };
+        let Ok(mut guard) = session_rc.try_borrow_mut() else { return false };
+        dispatch(&mut guard);
         true
+    }
+}
+
+impl WebDirectDispatcher for SessionSyncDispatcher {
+    fn try_dispatch_completion(&self, local_req_id: u64, status: i32, payload: &[u8]) -> bool {
+        self.with_active_session(|guard| {
+            let _ = guard.dispatch_direct_completion(local_req_id, status, payload);
+        })
     }
 
     fn try_dispatch_event(
@@ -57,19 +62,9 @@ impl WebDirectDispatcher for SessionSyncDispatcher {
         flags: u32,
         payload: &[u8],
     ) -> bool {
-        let session = SYNC_SESSIONS.with(|list| {
-            list.borrow().iter().find_map(|(k, s, active)| {
-                (*k == self.owner_key && active.get()).then(|| s.upgrade()).flatten()
-            })
-        });
-        let Some(session_rc) = session else {
-            return false;
-        };
-        let Ok(mut guard) = session_rc.try_borrow_mut() else {
-            return false;
-        };
-        let _ = guard.dispatch_direct_event(service_id, event_id, flags, payload);
-        true
+        self.with_active_session(|guard| {
+            let _ = guard.dispatch_direct_event(service_id, event_id, flags, payload);
+        })
     }
 }
 
@@ -157,6 +152,17 @@ impl WebHostDrainBackend for Arc<WebDirectState> {
     }
 }
 
+struct DrainLoopState<B> {
+    backend: Rc<B>,
+    active: Rc<Cell<bool>>,
+    scheduled: Cell<bool>,
+    borrow_retries: Cell<u8>,
+    batch_builder: RefCell<NvHostEventBatchBuilder>,
+    direct_completions: RefCell<Vec<WebDirectCompletion>>,
+    direct_events: RefCell<Vec<WebDirectEvent>>,
+    session: Weak<RefCell<WebAppSession>>,
+}
+
 /// Owns the microtask/macrotask drain loop, reusable scratch buffers, and wake trampoline for
 /// a mounted web surface.
 pub struct WebHostDrainGuard<B: WebHostDrainBackend> {
@@ -167,119 +173,67 @@ pub struct WebHostDrainGuard<B: WebHostDrainBackend> {
 impl<B: WebHostDrainBackend> WebHostDrainGuard<B> {
     pub fn install(backend: Rc<B>, session: Weak<RefCell<WebAppSession>>) -> Self {
         let active = Rc::new(Cell::new(true));
-        let scheduled = Rc::new(Cell::new(false));
-        let borrow_retries = Rc::new(Cell::new(0u8));
-        let batch_builder = Rc::new(RefCell::new(NvHostEventBatchBuilder::with_capacity(1024)));
-        let direct_completions = Rc::new(RefCell::new(Vec::<WebDirectCompletion>::with_capacity(16)));
-        let direct_events = Rc::new(RefCell::new(Vec::<WebDirectEvent>::with_capacity(16)));
         let owner_key = backend.owner_key();
-
-        let session_for_sync = session.clone();
-        let active_for_sync = Rc::clone(&active);
-        let active_for_wake = Rc::clone(&active);
-        let scheduled_for_wake = Rc::clone(&scheduled);
-        let retries_for_wake = Rc::clone(&borrow_retries);
-        let backend_for_wake = Rc::clone(&backend);
-        let builder_for_wake = Rc::clone(&batch_builder);
-        let comps_for_wake = Rc::clone(&direct_completions);
-        let events_for_wake = Rc::clone(&direct_events);
-
+        let state = Rc::new(DrainLoopState {
+            backend: Rc::clone(&backend),
+            active: Rc::clone(&active),
+            scheduled: Cell::new(false),
+            borrow_retries: Cell::new(0),
+            batch_builder: RefCell::new(NvHostEventBatchBuilder::with_capacity(1024)),
+            direct_completions: RefCell::new(Vec::with_capacity(16)),
+            direct_events: RefCell::new(Vec::with_capacity(16)),
+            session: session.clone(),
+        });
         let schedule_drain = move |use_macrotask: bool| {
-            if !active_for_wake.get() || scheduled_for_wake.replace(true) {
-                return;
-            }
-            let active_inner = Rc::clone(&active_for_wake);
-            let scheduled_inner = Rc::clone(&scheduled_for_wake);
-            let retries_inner = Rc::clone(&retries_for_wake);
-            let backend_inner = Rc::clone(&backend_for_wake);
-            let builder_inner = Rc::clone(&builder_for_wake);
-            let comps_inner = Rc::clone(&comps_for_wake);
-            let events_inner = Rc::clone(&events_for_wake);
-            let session_inner = session.clone();
+            if !state.active.get() || state.scheduled.replace(true) { return; }
+            let st = Rc::clone(&state);
             let run = move || {
-                scheduled_inner.set(false);
-                if !active_inner.get() {
-                    return;
-                }
-                let Some(session_rc) = session_inner.upgrade() else {
-                    return;
-                };
+                st.scheduled.set(false);
+                if !st.active.get() { return; }
+                let Some(session_rc) = st.session.upgrade() else { return };
                 match session_rc.try_borrow_mut() {
                     Ok(mut guard) => {
-                        retries_inner.set(0);
-                        let mut builder = builder_inner.borrow_mut();
-                        let mut comps = comps_inner.borrow_mut();
-                        let mut evs = events_inner.borrow_mut();
+                        st.borrow_retries.set(0);
+                        let (mut builder, mut comps, mut evs) = (
+                            st.batch_builder.borrow_mut(),
+                            st.direct_completions.borrow_mut(),
+                            st.direct_events.borrow_mut(),
+                        );
                         builder.clear();
                         comps.clear();
                         evs.clear();
-                        let has_more = backend_inner.drain_into_session(
-                            &mut guard,
-                            &mut builder,
-                            &mut comps,
-                            &mut evs,
-                        );
-                        drop(evs);
-                        drop(comps);
-                        drop(builder);
-                        if has_more {
-                            invoke_wake_trampoline(owner_key, false);
-                        }
+                        let has_more = st.backend.drain_into_session(&mut guard, &mut builder, &mut comps, &mut evs);
+                        drop((evs, comps, builder));
+                        if has_more { invoke_wake_trampoline(owner_key, false); }
                     }
                     Err(_) => {
-                        let next = retries_inner.get().saturating_add(1);
-                        retries_inner.set(next);
-                        if next < MAX_BORROW_RETRIES {
-                            let yield_macro = next >= MICROTASK_BORROW_RETRY_LIMIT;
-                            invoke_wake_trampoline(owner_key, yield_macro);
-                        }
+                        let next = st.borrow_retries.get().saturating_add(1);
+                        st.borrow_retries.set(next);
+                        if next < MAX_BORROW_RETRIES { invoke_wake_trampoline(owner_key, next >= MICROTASK_BORROW_RETRY_LIMIT); }
                     }
                 }
             };
-            if use_macrotask {
-                enqueue_macrotask(owner_key, run);
-            } else {
-                enqueue_microtask(owner_key, run);
-            }
+            if use_macrotask { enqueue_macrotask(owner_key, run); } else { enqueue_microtask(owner_key, run); }
         };
 
-        SYNC_SESSIONS.with(|list| {
-            let mut guard = list.borrow_mut();
-            guard.retain(|(k, _, _)| *k != owner_key);
-            guard.push((owner_key, session_for_sync, active_for_sync));
-        });
-        WAKE_TRAMPOLINES.with(|list| {
-            let mut guard = list.borrow_mut();
-            guard.retain(|(k, _)| *k != owner_key);
-            guard.push((owner_key, Box::new(schedule_drain)));
-        });
+        SYNC_SESSIONS.with(|list| { let mut g = list.borrow_mut(); g.retain(|(k, _, _)| *k != owner_key); g.push((owner_key, session, Rc::clone(&active))); });
+        WAKE_TRAMPOLINES.with(|list| { let mut g = list.borrow_mut(); g.retain(|(k, _)| *k != owner_key); g.push((owner_key, Box::new(schedule_drain))); });
         backend.install_sync_dispatcher(owner_key);
-        backend.install_wakes(Arc::new(move || {
-            invoke_wake_trampoline(owner_key, false);
-        }));
+        backend.install_wakes(Arc::new(move || invoke_wake_trampoline(owner_key, false)));
 
         Self { backend, active }
     }
 
-    pub fn backend(&self) -> &B {
-        &self.backend
-    }
-
-    pub fn set_active(&self, enabled: bool) {
-        self.active.set(enabled);
-    }
+    pub fn backend(&self) -> &B { &self.backend }
+    pub fn set_active(&self, enabled: bool) { self.active.set(enabled); }
 }
 
 impl<B: WebHostDrainBackend> Drop for WebHostDrainGuard<B> {
     fn drop(&mut self) {
         self.active.set(false);
         let owner_key = self.backend.owner_key();
-        SYNC_SESSIONS.with(|list| {
-            list.borrow_mut().retain(|(k, _, _)| *k != owner_key);
-        });
-        WAKE_TRAMPOLINES.with(|list| {
-            list.borrow_mut().retain(|(k, _)| *k != owner_key);
-        });
+        SYNC_SESSIONS.with(|list| list.borrow_mut().retain(|(k, _, _)| *k != owner_key));
+        WAKE_TRAMPOLINES.with(|list| list.borrow_mut().retain(|(k, _)| *k != owner_key));
         cancel_owner_microtasks(owner_key);
         self.backend.clear_wakes_and_cancel();
     }

@@ -227,12 +227,12 @@ pub fn compute_rms_peak_pcm16_le(bytes: &[u8]) -> (f32, f32, bool) {
     (rms, peak.clamp(0.0, 1.0), clipped)
 }
 
-/// Extracts deterministic waveform peaks from interleaved `f32` PCM samples into `out` with zero
-/// heap allocations. Multi-channel frames are averaged per frame before bucketing.
-pub fn extract_peaks_f32_into(
-    samples: &[f32],
+#[inline]
+fn extract_peaks_frames_into(
+    total_frames: usize,
     channels: usize,
     out: &mut [WaveformPeak],
+    mut read_sample: impl FnMut(usize, usize) -> f32,
 ) -> Result<usize, WaveformError> {
     if channels == 0 {
         return Err(WaveformError::InvalidChannels);
@@ -240,7 +240,6 @@ pub fn extract_peaks_f32_into(
     if out.is_empty() {
         return Ok(0);
     }
-    let total_frames = samples.len() / channels;
     if total_frames == 0 {
         out.fill(WaveformPeak::default());
         return Ok(out.len());
@@ -255,12 +254,9 @@ pub fn extract_peaks_f32_into(
         let mut sum_sq: f64 = 0.0;
         let mut count: usize = 0;
         for frame in start..end {
-            let base = frame * channels;
             let mut mono = 0.0_f32;
             for ch in 0..channels {
-                if let Some(&v) = samples.get(base + ch) {
-                    mono += sanitize_sample(v);
-                }
+                mono += read_sample(frame, ch);
             }
             mono = (mono * inv_channels).clamp(-1.0, 1.0);
             if mono < min_v {
@@ -283,6 +279,21 @@ pub fn extract_peaks_f32_into(
         };
     }
     Ok(buckets)
+}
+
+/// Extracts deterministic waveform peaks from interleaved `f32` PCM samples into `out` with zero
+/// heap allocations. Multi-channel frames are averaged per frame before bucketing.
+pub fn extract_peaks_f32_into(
+    samples: &[f32],
+    channels: usize,
+    out: &mut [WaveformPeak],
+) -> Result<usize, WaveformError> {
+    if channels == 0 {
+        return Err(WaveformError::InvalidChannels);
+    }
+    extract_peaks_frames_into(samples.len() / channels, channels, out, |frame, ch| {
+        samples.get(frame * channels + ch).copied().map_or(0.0, sanitize_sample)
+    })
 }
 
 /// Convenience allocating wrapper around [`extract_peaks_f32_into`].
@@ -306,52 +317,9 @@ pub fn extract_peaks_i16_into(
     if channels == 0 {
         return Err(WaveformError::InvalidChannels);
     }
-    if out.is_empty() {
-        return Ok(0);
-    }
-    let total_frames = samples.len() / channels;
-    if total_frames == 0 {
-        out.fill(WaveformPeak::default());
-        return Ok(out.len());
-    }
-    let buckets = out.len();
-    let inv_channels = 1.0 / (channels as f32);
-    for (b, slot) in out.iter_mut().enumerate() {
-        let start = (b * total_frames) / buckets;
-        let end = (((b + 1) * total_frames) / buckets).max(start + 1).min(total_frames);
-        let mut min_v: f32 = 1.0;
-        let mut max_v: f32 = -1.0;
-        let mut sum_sq: f64 = 0.0;
-        let mut count: usize = 0;
-        for frame in start..end {
-            let base = frame * channels;
-            let mut mono = 0.0_f32;
-            for ch in 0..channels {
-                if let Some(&v) = samples.get(base + ch) {
-                    mono += i16_to_f32(v);
-                }
-            }
-            mono = (mono * inv_channels).clamp(-1.0, 1.0);
-            if mono < min_v {
-                min_v = mono;
-            }
-            if mono > max_v {
-                max_v = mono;
-            }
-            sum_sq += f64::from(mono) * f64::from(mono);
-            count += 1;
-        }
-        *slot = if count == 0 {
-            WaveformPeak::default()
-        } else {
-            WaveformPeak {
-                min: min_v,
-                max: max_v,
-                rms: ((sum_sq / (count as f64)).sqrt() as f32).clamp(0.0, 1.0),
-            }
-        };
-    }
-    Ok(buckets)
+    extract_peaks_frames_into(samples.len() / channels, channels, out, |frame, ch| {
+        samples.get(frame * channels + ch).copied().map_or(0.0, i16_to_f32)
+    })
 }
 
 /// Convenience allocating wrapper around [`extract_peaks_i16_into`].
@@ -375,66 +343,13 @@ pub fn extract_peaks_pcm16_le_into(
     if channels == 0 {
         return Err(WaveformError::InvalidChannels);
     }
-    if out.is_empty() {
-        return Ok(0);
-    }
     let bytes_per_frame = channels.checked_mul(2).ok_or(WaveformError::InvalidChannels)?;
-    let total_frames = bytes.len() / bytes_per_frame;
-    if total_frames == 0 {
-        out.fill(WaveformPeak::default());
-        return Ok(out.len());
-    }
-    let buckets = out.len();
-    let inv_channels = 1.0 / (channels as f32);
-    for (b, slot) in out.iter_mut().enumerate() {
-        let start = (b * total_frames) / buckets;
-        let end = (((b + 1) * total_frames) / buckets).max(start + 1).min(total_frames);
-        let mut min_v: f32 = 1.0;
-        let mut max_v: f32 = -1.0;
-        let mut sum_sq: f64 = 0.0;
-        let mut count: usize = 0;
-        for frame in start..end {
-            let frame_off = frame * bytes_per_frame;
-            let mut mono = 0.0_f32;
-            for ch in 0..channels {
-                let off = frame_off + ch * 2;
-                if let Some(pair) = bytes.get(off..off + 2) {
-                    mono += i16_to_f32(i16::from_le_bytes([pair[0], pair[1]]));
-                }
-            }
-            mono = (mono * inv_channels).clamp(-1.0, 1.0);
-            if mono < min_v {
-                min_v = mono;
-            }
-            if mono > max_v {
-                max_v = mono;
-            }
-            sum_sq += f64::from(mono) * f64::from(mono);
-            count += 1;
-        }
-        *slot = if count == 0 {
-            WaveformPeak::default()
-        } else {
-            WaveformPeak {
-                min: min_v,
-                max: max_v,
-                rms: ((sum_sq / (count as f64)).sqrt() as f32).clamp(0.0, 1.0),
-            }
-        };
-    }
-    Ok(buckets)
-}
-
-#[inline]
-fn read_u16_le(buf: &[u8], off: usize) -> Option<u16> {
-    let s = buf.get(off..off.checked_add(2)?)?;
-    Some(u16::from_le_bytes([s[0], s[1]]))
-}
-
-#[inline]
-fn read_u32_le(buf: &[u8], off: usize) -> Option<u32> {
-    let s = buf.get(off..off.checked_add(4)?)?;
-    Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    extract_peaks_frames_into(bytes.len() / bytes_per_frame, channels, out, |frame, ch| {
+        let off = frame * bytes_per_frame + ch * 2;
+        bytes
+            .get(off..off + 2)
+            .map_or(0.0, |pair| i16_to_f32(i16::from_le_bytes([pair[0], pair[1]])))
+    })
 }
 
 /// Validates and borrows the PCM payload from a RIFF/WAVE container with zero allocations and
@@ -460,13 +375,13 @@ pub fn decode_wav_slice(wav: &[u8]) -> Result<WavView<'_>, WaveformError> {
         let data_end = data_start.checked_add(chunk_len).ok_or(WaveformError::TruncatedData)?;
         let payload = wav.get(data_start..data_end).ok_or(WaveformError::TruncatedData)?;
         if chunk_id == b"fmt " {
-            if payload.len() < 16 {
+            let Some(hdr) = payload.first_chunk::<16>() else {
                 return Err(WaveformError::InvalidHeader);
-            }
-            fmt_tag = read_u16_le(payload, 0);
-            channels = read_u16_le(payload, 2).ok_or(WaveformError::InvalidHeader)?;
-            sample_rate = read_u32_le(payload, 4).ok_or(WaveformError::InvalidHeader)?;
-            bits_per_sample = read_u16_le(payload, 14).ok_or(WaveformError::InvalidHeader)?;
+            };
+            fmt_tag = Some(u16::from_le_bytes([hdr[0], hdr[1]]));
+            channels = u16::from_le_bytes([hdr[2], hdr[3]]);
+            sample_rate = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
+            bits_per_sample = u16::from_le_bytes([hdr[14], hdr[15]]);
         } else if chunk_id == b"data" {
             pcm_bytes = Some(payload);
         }

@@ -2,7 +2,7 @@
 //! 4:2:0) honoring ITU-T T.81 §A.2.2 1×1 grayscale MCUs, SOS component order, strict marker /
 //! restart-interval verification, and EXIF APP1 Orientation (`1..=8`) auto-rotation.
 
-use super::jpeg::{ZIGZAG, dct_cos_table};
+use super::jpeg::{ZIGZAG, dct_cos_table_transposed, separable_dct_8x8};
 use super::{ImageDecodeLimits, RgbaFrame, check_dimensions};
 
 #[derive(Clone, Default)]
@@ -146,30 +146,6 @@ fn extend_sign(val: i32, bits: u8) -> i32 {
     } else {
         val
     }
-}
-
-fn idct_block(coeffs: &[f32; 64], cos: &[[f32; 8]; 8]) -> [f32; 64] {
-    let mut tmp = [0.0f32; 64];
-    for v in 0..8 {
-        for x in 0..8 {
-            let mut sum = 0.0f32;
-            for u in 0..8 {
-                sum += coeffs[v * 8 + u] * cos[u][x];
-            }
-            tmp[v * 8 + x] = sum * 0.5;
-        }
-    }
-    let mut out = [0.0f32; 64];
-    for y in 0..8 {
-        for x in 0..8 {
-            let mut sum = 0.0f32;
-            for v in 0..8 {
-                sum += tmp[v * 8 + x] * cos[v][y];
-            }
-            out[y * 8 + x] = sum * 0.5 + 128.0;
-        }
-    }
-    out
 }
 
 fn parse_tiff_orientation(tiff: &[u8]) -> Option<u8> {
@@ -467,7 +443,7 @@ pub fn decode_jpeg(bytes: &[u8], limits: ImageDecodeLimits) -> Result<RgbaFrame,
     let out_len = check_dimensions(width, height, limits)?;
     let mut rgba = vec![255u8; out_len];
     let mut reader = JpegBitReader::new(bytes, start);
-    let cos = dct_cos_table();
+    let cos_t = dct_cos_table_transposed();
     let mut prev_dc = [0i32; 3];
     let mut mcu_index = 0usize;
     let mut rst_seq = 0u8;
@@ -521,7 +497,7 @@ pub fn decode_jpeg(bytes: &[u8], limits: ImageDecodeLimits) -> Result<RgbaFrame,
                             k += 1;
                         }
 
-                        let spatial = idct_block(&coeffs, &cos);
+                        let spatial = separable_dct_8x8::<true>(&coeffs, &cos_t);
                         for py in 0..8 {
                             for px in 0..8 {
                                 comp_bufs[c][(bv * 8 + py) * (hs * 8) + (bh * 8 + px)] =

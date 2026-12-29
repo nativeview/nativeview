@@ -296,7 +296,7 @@ fn elide_dyn_fat_pair_transmute(
     if is_dyn(to_inner)
         && let Some((keys, _)) = word_pair(from_inner)
     {
-        return Some(bind_val(cx, val.clone(), |p| {
+        return Some(crate::intrinsics::bind_expr(val.clone(), || cx.fresh_temp_name(), |p| {
             let r0 = match &keys {
                 Some(k) => jsast::member(p.clone(), k[0].clone()),
                 None => jsast::index(p.clone(), jsast::num(0)),
@@ -314,7 +314,7 @@ fn elide_dyn_fat_pair_transmute(
     if is_dyn(from_inner)
         && let Some((keys, scalars)) = word_pair(to_inner)
     {
-        return Some(bind_val(cx, val.clone(), |p| {
+        return Some(crate::intrinsics::bind_expr(val.clone(), || cx.fresh_temp_name(), |p| {
             let w0 = mask_scalar(
                 scalars[0],
                 jsast::rt_call("handle_of", vec![jsast::member(p.clone(), "ptr")]),
@@ -330,14 +330,6 @@ fn elide_dyn_fat_pair_transmute(
         }));
     }
     None
-}
-
-fn bind_val(cx: &LowerCx<'_>, value: Expr, build: impl FnOnce(Expr) -> Expr) -> Expr {
-    if matches!(value, Expr::Ident(_) | Expr::Num(_) | Expr::BigInt(_) | Expr::Bool(_)) {
-        return build(value);
-    }
-    let tmp = jsast::id(cx.fresh_temp_name());
-    jsast::seq(vec![jsast::assign(tmp.clone(), value), build(tmp)])
 }
 
 /// Elides `transmute::<uN, Option<NonZero<uN>>>(v)` (and similar single-niche scalar-to-enum
@@ -407,7 +399,7 @@ fn elide_niche_enum_transmute(
         jsast::object_of(vec![(tk, empty_tag)])
     };
     let field_name = sole_field.name.clone();
-    Some(bind_val(cx, val.clone(), |bound| {
+    Some(crate::intrinsics::bind_expr(val.clone(), || cx.fresh_temp_name(), |bound| {
         let filled_expr = jsast::object(vec![
             (tk.to_owned(), payload_tag),
             (field_name, bound.clone()),

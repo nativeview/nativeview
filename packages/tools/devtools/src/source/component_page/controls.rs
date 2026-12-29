@@ -3,12 +3,12 @@
 use nativeview_abi::FlexAlign;
 use nativeview_reactive::untrack;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap};
+use nativeview_tables::tables::FlexWrap;
 use nativeview_view::{For, Node, Show, Text, View};
 
 use crate::palette::DevToolsPalette;
-use crate::pressable::pressable;
 use crate::state::DevToolsState;
+use crate::structure::insert_picker::toggle_chip;
 
 /// Surroundings control strip and ancestor component stack switcher shown in the DevTools Source
 /// pane while the Component Page is open.
@@ -255,25 +255,14 @@ fn component_stack_switcher<P: Fn() -> DevToolsPalette + Copy + 'static>(
                         let (idx, name) = untrack(|| item.get());
                         let sel_on = cs.clone();
                         let sel_click = cs.clone();
-                        let tid = format!("nv-dt-cp-target-{idx}");
-                        let node = Node::new().test_id(tid).style(move || {
-                            let p = pal();
-                            let on = sel_on.selected_component_page_target_index() == Some(idx);
-                            TypedStyle::new()
-                                .cursor(CursorKind::Pointer)
-                                .padding_xy(6.0, 2.0)
-                                .border_radius(4.0)
-                                .border_width(1.0)
-                                .border_color(if on { p.accent } else { p.border })
-                                .bg(if on { p.accent } else { p.bg_subtle })
-                                .font_size(10.0)
-                                .font_weight(if on { 600 } else { 400 })
-                                .text_color(if on { p.accent_fg } else { p.text })
-                        });
-                        pressable(node, AriaRole::Button, name.clone(), move || {
-                            sel_click.select_component_page_target(idx);
-                        })
-                        .child(Text(name))
+                        toggle_chip(
+                            pal,
+                            format!("nv-dt-cp-target-{idx}"),
+                            name,
+                            false,
+                            move || sel_on.selected_component_page_target_index() == Some(idx),
+                            move || sel_click.select_component_page_target(idx),
+                        )
                     },
                 ))
         },
@@ -287,19 +276,5 @@ fn chip<P: Fn() -> DevToolsPalette + Copy + 'static>(
     active: impl Fn() -> bool + 'static,
     on_press: impl Fn() + Clone + 'static,
 ) -> impl View {
-    let node = Node::new().test_id(test_id).style(move || {
-        let p = pal();
-        let on = active();
-        TypedStyle::new()
-            .cursor(CursorKind::Pointer)
-            .padding_xy(6.0, 2.0)
-            .border_radius(4.0)
-            .border_width(1.0)
-            .border_color(if on { p.accent } else { p.border })
-            .bg(if on { p.accent } else { p.bg_subtle })
-            .font_size(10.0)
-            .font_weight(if on { 600 } else { 400 })
-            .text_color(if on { p.accent_fg } else { p.text })
-    });
-    pressable(node, AriaRole::Button, label, on_press).child(Text(label))
+    toggle_chip(pal, test_id, label, false, active, on_press)
 }

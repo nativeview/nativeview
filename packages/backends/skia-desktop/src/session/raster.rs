@@ -115,19 +115,22 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// Frame-0 pixel cache persistence in both hardware and CPU window modes).
     pub(crate) fn capture_snapshot_buffer(&mut self) -> Option<PixelBuffer> {
         let (pw, ph) = self.physical_size;
-        if pw == 0 || ph == 0 {
-            return None;
-        }
+        if pw == 0 || ph == 0 { return None; }
+        self.with_screenshot_pixels(|buf| Ok(buf.clone())).ok()
+    }
+
+    fn with_screenshot_pixels<R>(&mut self, f: impl FnOnce(&PixelBuffer) -> Result<R, DesktopHostError>) -> Result<R, DesktopHostError> {
         if self.offscreen_mode != OffscreenMode::Lazy {
-            let mut surface = GpuSurface::new_cpu(pw, ph).ok()?;
+            let (pw, ph) = self.physical_size;
+            let mut surface = GpuSurface::new_cpu(pw, ph).map_err(surface_error)?;
             let mut tmp = PixelBuffer::new(pw, ph);
-            self.render_onto(&mut surface, &mut tmp).ok()?;
-            return Some(tmp);
+            self.render_onto(&mut surface, &mut tmp).map_err(surface_error)?;
+            return f(&tmp);
         }
         if self.pixel_buffer_dirty || self.pixel_buffer.width() == 0 || self.pixel_buffer.height() == 0 {
             self.rasterize_current();
         }
-        Some(self.pixel_buffer.clone())
+        f(&self.pixel_buffer)
     }
 
     /// Writes a screenshot of the current scene as PNG (for `.png` paths) or `P6` PPM.
@@ -135,23 +138,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// Skia CPU raster surface without retaining a persistent offscreen `DirectContext` or
     /// `PixelBuffer`.
     pub fn write_screenshot(&mut self, path: &Path) -> Result<(), DesktopHostError> {
-        if self.offscreen_mode != OffscreenMode::Lazy {
-            let (pw, ph) = self.physical_size;
-            let mut surface = GpuSurface::new_cpu(pw, ph).map_err(surface_error)?;
-            let mut tmp = PixelBuffer::new(pw, ph);
-            self.render_onto(&mut surface, &mut tmp)
-                .map_err(surface_error)?;
-            write_pixel_buffer_screenshot(&tmp, path)?;
-            return Ok(());
-        }
-        if self.pixel_buffer_dirty
-            || self.pixel_buffer.width() == 0
-            || self.pixel_buffer.height() == 0
-        {
-            self.rasterize_current();
-        }
-        write_pixel_buffer_screenshot(&self.pixel_buffer, path)?;
-        Ok(())
+        self.with_screenshot_pixels(|buf| { write_pixel_buffer_screenshot(buf, path)?; Ok(()) })
     }
 
     /// Prepares debug/drag/HUD overlay layers and invokes `f` with the live store, backend,
@@ -213,6 +200,30 @@ impl<A: DesktopApp> DesktopSession<A> {
         telemetry
     }
 
+    fn present_cpu_scene(
+        &mut self,
+        renderer: &SkiaCanvasRenderer,
+        target: CpuPresentTarget<'_>,
+        width: u32,
+        height: u32,
+        fallback_reason: Option<&str>,
+    ) -> Result<FrameTelemetry, GpuSurfaceError> {
+        let (t0, scale, clear) = (Instant::now(), self.viewport.scale_factor, self.clear_color);
+        self.with_frame_paint_layers(|store, backend, overlays| {
+            let tables = Some((store, backend.table_registry()));
+            match target {
+                #[cfg(target_os = "macos")]
+                CpuPresentTarget::Bgra8888 { bytes, row_bytes } => renderer.render_scene_into_bgra8888_bytes(
+                    bytes, width, height, row_bytes, backend.scene(), scale, clear, overlays, tables,
+                ),
+                CpuPresentTarget::Xrgb8888 { pixels } => renderer.render_scene_into_xrgb8888_pixels(
+                    pixels, width, height, backend.scene(), scale, clear, overlays, tables,
+                ),
+            }
+        })?;
+        Ok(self.finish_cpu_present_telemetry(width, height, scale, t0.elapsed().as_micros() as u64, fallback_reason))
+    }
+
     /// Renders the retained `CompositorScene` plus overlays directly into a caller-owned
     /// little-endian BGRA8888 byte buffer with stride `row_bytes` (e.g. a locked macOS
     /// `IOSurface`) in a single zero-copy pass using a persistent [`SkiaCanvasRenderer`].
@@ -227,29 +238,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         row_bytes: usize,
         fallback_reason: Option<&str>,
     ) -> Result<FrameTelemetry, GpuSurfaceError> {
-        let t0 = Instant::now();
-        let scale = self.viewport.scale_factor;
-        let clear = self.clear_color;
-        self.with_frame_paint_layers(|store, backend, overlays| {
-            renderer.render_scene_into_bgra8888_bytes(
-                bytes,
-                width,
-                height,
-                row_bytes,
-                backend.scene(),
-                scale,
-                clear,
-                overlays,
-                Some((store, backend.table_registry())),
-            )
-        })?;
-        Ok(self.finish_cpu_present_telemetry(
-            width,
-            height,
-            scale,
-            t0.elapsed().as_micros() as u64,
-            fallback_reason,
-        ))
+        self.present_cpu_scene(renderer, CpuPresentTarget::Bgra8888 { bytes, row_bytes }, width, height, fallback_reason)
     }
 
     /// Renders the retained `CompositorScene` plus overlays directly into a `softbuffer` pixel
@@ -262,28 +251,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         height: u32,
         fallback_reason: Option<&str>,
     ) -> Result<FrameTelemetry, GpuSurfaceError> {
-        let t0 = Instant::now();
-        let scale = self.viewport.scale_factor;
-        let clear = self.clear_color;
-        self.with_frame_paint_layers(|store, backend, overlays| {
-            renderer.render_scene_into_xrgb8888_pixels(
-                pixels,
-                width,
-                height,
-                backend.scene(),
-                scale,
-                clear,
-                overlays,
-                Some((store, backend.table_registry())),
-            )
-        })?;
-        Ok(self.finish_cpu_present_telemetry(
-            width,
-            height,
-            scale,
-            t0.elapsed().as_micros() as u64,
-            fallback_reason,
-        ))
+        self.present_cpu_scene(renderer, CpuPresentTarget::Xrgb8888 { pixels }, width, height, fallback_reason)
     }
 
     /// Renders the scene plus debug, drag-ghost and HUD overlays onto `surface` and reads the
@@ -370,6 +338,12 @@ impl<A: DesktopApp> DesktopSession<A> {
             fallback_reason,
         });
     }
+}
+
+enum CpuPresentTarget<'a> {
+    #[cfg(target_os = "macos")]
+    Bgra8888 { bytes: &'a mut [u8], row_bytes: usize },
+    Xrgb8888 { pixels: &'a mut [u32] },
 }
 
 fn surface_error(err: GpuSurfaceError) -> DesktopHostError {

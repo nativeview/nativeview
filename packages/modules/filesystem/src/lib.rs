@@ -250,6 +250,23 @@ impl MemoryFilesystem {
             .grant_overrides
             .insert((uri.into(), mode as u8), state);
     }
+
+    fn remove_entry<V>(
+        &self,
+        key: &str,
+        map: impl FnOnce(&mut MemoryFilesystemState) -> &mut BTreeMap<String, V>,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let res = validate_mem_arg(key).and_then(|()| {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            map(&mut guard)
+                .remove(key)
+                .map(|_| ())
+                .ok_or(NvModStatus::NotFound)
+        });
+        on_done(res);
+        None
+    }
 }
 
 impl FilesystemBackend for MemoryFilesystem {
@@ -343,17 +360,7 @@ impl FilesystemAsyncBackend for MemoryFilesystem {
         uri: &str,
         on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
     ) -> Option<u64> {
-        let res = validate_mem_arg(uri).and_then(|()| {
-            self.state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .files
-                .remove(uri)
-                .map(|_| ())
-                .ok_or(NvModStatus::NotFound)
-        });
-        on_done(res);
-        None
+        self.remove_entry(uri, |s| &mut s.files, on_done)
     }
 
     fn persist_grant(
@@ -467,17 +474,7 @@ impl FilesystemAsyncBackend for MemoryFilesystem {
         token: &str,
         on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
     ) -> Option<u64> {
-        let res = validate_mem_arg(token).and_then(|()| {
-            self.state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .grants
-                .remove(token)
-                .map(|_| ())
-                .ok_or(NvModStatus::NotFound)
-        });
-        on_done(res);
-        None
+        self.remove_entry(token, |s| &mut s.grants, on_done)
     }
 }
 
