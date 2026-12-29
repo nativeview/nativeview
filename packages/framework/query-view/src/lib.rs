@@ -109,7 +109,8 @@ pub use entities::{
 };
 pub use hooks::{
     use_dependent_query, use_query, use_query_client, use_query_enabled, use_query_of,
-    use_query_of_with, use_query_option, use_query_with, QueryOutcome, UseQuery,
+    use_query_of_with, use_query_option, use_query_prefetch, use_query_with, use_route_prefetch,
+    QueryOutcome, QueryPrefetch, RoutePrefetch, UseQuery,
 };
 pub use infinite::{
     use_infinite_query, use_infinite_query_enabled, use_infinite_query_with, UseInfiniteQuery,
@@ -151,7 +152,8 @@ pub mod prelude {
     };
     pub use crate::hooks::{
         use_dependent_query, use_query, use_query_client, use_query_enabled, use_query_of,
-        use_query_of_with, use_query_option, use_query_with, QueryOutcome, UseQuery,
+        use_query_of_with, use_query_option, use_query_prefetch, use_query_with,
+        use_route_prefetch, QueryOutcome, QueryPrefetch, RoutePrefetch, UseQuery,
     };
     pub use crate::infinite::{
         use_infinite_query, use_infinite_query_enabled, use_infinite_query_with, UseInfiniteQuery,

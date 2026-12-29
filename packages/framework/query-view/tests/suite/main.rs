@@ -17,6 +17,7 @@ mod optimistic;
 mod optimistic_order;
 mod outbox_and_realtime;
 mod poll_and_off_frame;
+mod prefetch;
 mod remote_clear;
 mod suspense;
 mod zero_alloc;

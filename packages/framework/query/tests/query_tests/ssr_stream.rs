@@ -478,3 +478,156 @@ fn fill_only_hydration_monotonicity_wait_for_settled_and_finish_ssr_stream_work(
         "inactive StreamPending slot invalidated by invalidate_all must clear flags on subscribe"
     );
 }
+
+#[test]
+fn dehydrate_initial_stream_chunk_defers_settled_pending_handles_to_delta_without_cursor_leak() {
+    let ssr = QueryClient::ssr(ErrorMatrixTransport);
+    let h_shell_ok = ssr.subscribe::<GetItem>(&1, QueryOptions::default()).unwrap();
+    let h_raced_ok = ssr.subscribe::<GetItem>(&10, QueryOptions::default()).unwrap();
+    let h_raced_dom = ssr.subscribe::<GetItem>(&2, QueryOptions::default()).unwrap();
+    let h_raced_proto = ssr.subscribe::<GetItem>(&3, QueryOptions::default()).unwrap();
+    let h_still_pending = ssr.subscribe::<GetItem>(&99, QueryOptions::default()).unwrap();
+
+    // Settle shell query + simulate background queries that raced and settled AFTER the
+    // Suspense fallback shell rendered, BEFORE `dehydrate_initial_stream_chunk` ran.
+    assert!(block_on(ssr.fetch_handle::<GetItem>(h_shell_ok)).is_ok());
+    ssr.set_query_data::<GetItem>(
+        &10,
+        Item {
+            id: 10,
+            title: "Raced Settled Item".into(),
+            closed: false,
+        },
+    )
+    .unwrap();
+    assert!(block_on(ssr.fetch_handle::<GetItem>(h_raced_dom)).is_err());
+    assert!(block_on(ssr.fetch_handle::<GetItem>(h_raced_proto)).is_err());
+
+    let pending_handles = [h_raced_ok, h_raced_dom, h_raced_proto, h_still_pending];
+    let mut cursor = DehydrateCursor::new();
+    let seq0 = ssr
+        .dehydrate_initial_stream_chunk(&pending_handles, &mut cursor)
+        .unwrap();
+
+    // Only non-pending settled slot (`h_shell_ok`) may be recorded in `cursor`.
+    assert_eq!(cursor.len(), 1);
+
+    // Client hydrating seq=0 must see `h_shell_ok` settled and ALL `pending_handles` as
+    // `StreamPending` (strictly matching the Suspense fallback HTML in the shell!).
+    let cli = QueryClient::new(ErrorMatrixTransport);
+    assert_eq!(cli.hydrate_bytes(&seq0).unwrap(), 5);
+    let c_shell = cli.subscribe::<GetItem>(&1, QueryOptions::default()).unwrap();
+    let c_raced_ok = cli.subscribe::<GetItem>(&10, QueryOptions::default()).unwrap();
+    let c_raced_dom = cli.subscribe::<GetItem>(&2, QueryOptions::default()).unwrap();
+    let c_raced_proto = cli.subscribe::<GetItem>(&3, QueryOptions::default()).unwrap();
+    let c_still = cli.subscribe::<GetItem>(&99, QueryOptions::default()).unwrap();
+
+    assert_eq!(cli.read::<GetItem>(c_shell).data.unwrap().title, "Ok Item");
+    for h in [c_raced_ok, c_raced_dom, c_raced_proto, c_still] {
+        let snap = cli.read::<GetItem>(h);
+        assert!(snap.is_stream_pending && snap.is_fetching, "must stay StreamPending in seq=0");
+        assert!(snap.data.is_none() && snap.error.is_none());
+    }
+
+    // Subsequent `dehydrate_handles_delta` MUST emit the full settled payloads for the raced
+    // handles (NOT an empty NV0Q delta!) while skipping already-emitted `h_shell_ok`.
+    let delta = ssr
+        .dehydrate_handles_delta(&[h_shell_ok, h_raced_ok, h_raced_dom, h_raced_proto], &mut cursor)
+        .unwrap();
+    assert_eq!(nativeview_query::nv0q_entry_count(&delta), Some(3));
+    assert_eq!(cli.hydrate_stream_chunk_bytes(&delta).unwrap(), 3);
+
+    assert_eq!(
+        cli.read::<GetItem>(c_raced_ok).data.unwrap().title,
+        "Raced Settled Item"
+    );
+    assert!(matches!(
+        cli.read::<GetItem>(c_raced_dom).error.as_deref(),
+        Some(RpcError::Domain {
+            status: RpcStatus::PermissionDenied,
+            error: DemoErr::Rejected
+        })
+    ));
+    assert!(matches!(
+        cli.read::<GetItem>(c_raced_proto).error.as_deref(),
+        Some(RpcError::Protocol {
+            status: RpcStatus::Internal,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn dehydrate_initial_stream_chunk_emits_pending_even_without_cached_raw_wire_bytes() {
+    let ssr = QueryClient::ssr(ErrorMatrixTransport);
+    let h = ssr.subscribe::<GetItem>(&77, QueryOptions::default()).unwrap();
+    // Sans-I/O `complete_fetch` with a Domain error sets `FLAG_HAS_ERROR` while `raw_error` is `None`.
+    let (ticket, _call) = ssr.begin_fetch_for::<GetItem>(h).unwrap();
+    assert!(ssr.complete_fetch::<GetItem>(
+        ticket,
+        Err(RpcError::Domain {
+            status: RpcStatus::PermissionDenied,
+            error: DemoErr::Rejected,
+        })
+    ));
+    assert!(ssr.read::<GetItem>(h).error.is_some());
+
+    let mut cursor = DehydrateCursor::new();
+    let seq0 = ssr.dehydrate_initial_stream_chunk(&[h], &mut cursor).unwrap();
+    assert_eq!(
+        nativeview_query::nv0q_entry_count(&seq0),
+        Some(1),
+        "pending handle without raw wire bytes must still emit StreamPending in seq=0"
+    );
+    assert!(cursor.is_empty());
+
+    let cli = QueryClient::new(ErrorMatrixTransport);
+    assert_eq!(cli.hydrate_bytes(&seq0).unwrap(), 1);
+    let ch = cli.subscribe::<GetItem>(&77, QueryOptions::default()).unwrap();
+    let snap = cli.read::<GetItem>(ch);
+    assert!(snap.is_stream_pending && snap.is_fetching);
+    // Stream end cleanly releases it for client transport fallback.
+    assert_eq!(cli.finish_ssr_stream(), 1);
+    assert!(cli.needs_fetch(ch));
+}
+
+#[test]
+fn needs_prefetch_is_strictly_read_only_without_slot_mutation_or_tag_callbacks() {
+    let clock = Shared::new(ManualClock::new(10_000));
+    let cli = QueryClient::with_clock(
+        ErrorMatrixTransport,
+        CborCodec::default(),
+        clock.clone(),
+        QueryClientConfig {
+            default_options: QueryOptions::default().stale_time_ms(0),
+            ..QueryClientConfig::default()
+        },
+    );
+    let tag_events = Arc::new(AtomicUsize::new(0));
+    let tag_events_cb = Arc::clone(&tag_events);
+    cli.set_tag_interest_callback(std::sync::Arc::new(move || {
+        tag_events_cb.fetch_add(1, Ordering::SeqCst);
+    }));
+
+    // Absent key reports `true` without inserting a slot or firing tag-interest callbacks.
+    assert!(cli.needs_prefetch::<GetItem>(&1));
+    assert_eq!(cli.live_slot_count(), 0);
+    assert_eq!(tag_events.load(Ordering::SeqCst), 0);
+
+    // Subscribed slot with custom stale_time_ms=60_000 stays untouched by needs_prefetch.
+    let h1 = cli
+        .subscribe::<GetItem>(&1, QueryOptions::default().stale_time_ms(60_000))
+        .unwrap();
+    let tag_calls_after_sub = tag_events.load(Ordering::SeqCst);
+    assert!(block_on(cli.fetch_handle::<GetItem>(h1)).is_ok());
+
+    assert!(!cli.needs_prefetch::<GetItem>(&1));
+    assert_eq!(tag_events.load(Ordering::SeqCst), tag_calls_after_sub);
+
+    // Advancing clock past 60s flips needs_prefetch to true without clobbering stale_time_ms.
+    clock.advance(30_000);
+    assert!(!cli.needs_prefetch::<GetItem>(&1));
+    clock.advance(30_001);
+    assert!(cli.needs_prefetch::<GetItem>(&1));
+    assert_eq!(tag_events.load(Ordering::SeqCst), tag_calls_after_sub);
+}

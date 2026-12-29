@@ -202,6 +202,7 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> View for QueryClientProvider
                 on_remote_clear,
                 auto_reset_on_unauthorized,
             );
+            bridge.self_value.set(Some(bridge.clone()));
 
             let waker_for_query = surface_waker.clone();
             let wake_token = client.set_wake_callback(Shared::new(move || {
@@ -277,6 +278,7 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> View for QueryClientProvider
             on_cleanup_in_scope(provider_scope, move || {
                 // Detaches SSR hydration (a no-op guard off the web DOM) when the provider unmounts.
                 let _detach_ssr_hydration = ssr_guard;
+                let _ = bridge_for_drop.self_value.try_write(|slot| *slot = None);
                 bridge_for_drop.mark_unmounted();
                 client_for_drop.clear_wake_callback(wake_token);
                 client_for_drop.clear_remote_clear_callback(remote_clear_token);

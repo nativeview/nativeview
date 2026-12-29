@@ -4,7 +4,10 @@
 //! `Option<Args>`), `QueryClient::clear` synchronization, and RAII [`SuspendGuard`]s.
 
 mod poll;
+mod prefetch;
 mod state;
+
+pub use self::prefetch::{use_query_prefetch, use_route_prefetch, QueryPrefetch, RoutePrefetch};
 
 use core::marker::PhantomData;
 
@@ -368,10 +371,11 @@ where
             return bind_err.map(Err);
         };
 
-        if let Some(boundary_set) = try_use_context::<BoundaryQuerySet>() {
+        let boundary_set = try_use_context::<BoundaryQuerySet>();
+        if let Some(ref boundary_set) = boundary_set {
             let is_new = self
                 .state
-                .with_mut(|st| st.record_in_boundary(reader_scope, boundary_set, handle));
+                .with_mut(|st| st.record_in_boundary(reader_scope, boundary_set.clone(), handle));
             if is_new {
                 self.register_reader_cleanup(reader_scope);
             }
@@ -380,12 +384,22 @@ where
         slot_trig.track();
         let snap = bridge.client().read::<P>(handle);
 
+        let maybe_unmark_if_boundary_still_suspended = |boundary_set: &Option<BoundaryQuerySet>| {
+            if let Some(boundary_set) = boundary_set
+                && try_use_context::<SuspenseContext>().is_some_and(|c| c.is_suspended())
+            {
+                boundary_set.unmark_suspended(handle);
+            }
+        };
+
         if let Some(data) = snap.data {
             self.release_suspend_guard(reader_scope);
+            maybe_unmark_if_boundary_still_suspended(&boundary_set);
             return Some(Ok(data));
         }
         if !enabled {
             self.release_suspend_guard(reader_scope);
+            maybe_unmark_if_boundary_still_suspended(&boundary_set);
             return None;
         }
 
@@ -408,11 +422,13 @@ where
                 .with(|st| st.previous_data.as_ref().map(Shared::clone));
             if let Some(prev) = prev {
                 self.release_suspend_guard(reader_scope);
+                maybe_unmark_if_boundary_still_suspended(&boundary_set);
                 return Some(Ok(prev));
             }
         }
         if has_current_error && let Some(err) = snap.error {
             self.release_suspend_guard(reader_scope);
+            maybe_unmark_if_boundary_still_suspended(&boundary_set);
             return Some(Err(err));
         }
 
@@ -430,6 +446,10 @@ where
                     spawn_ssr_fetch::<P>(bridge.clone(), handle, inv_ver);
                 }
             }
+        }
+
+        if let Some(ref boundary_set) = boundary_set {
+            boundary_set.mark_suspended(handle);
         }
 
         let needs_guard = self.state.with(|st| {

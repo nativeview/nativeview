@@ -5,8 +5,8 @@ use core::future::{poll_fn, Future};
 use core::task::Poll;
 
 use nativeview_rpc::{
-    call_with_codec, decode_reply, Action, CallReply, MaybeSend, MaybeSync, Procedure, Query,
-    ReplyKind, RpcCodec, RpcError, RpcStatus, TagSink, Transport,
+    call_with_codec, decode_reply, encode_args, Action, CallReply, MaybeSend, MaybeSync, Procedure,
+    Query, ReplyKind, RpcCodec, RpcError, RpcStatus, TagSink, Transport,
 };
 
 use crate::auth::UnauthorizedSource;
@@ -260,6 +260,31 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         async move |route| {
             let _ = self.prefetch::<P>(&arguments(route)).await;
         }
+    }
+
+    /// Returns `true` when `(P, args)` is absent from the cache or its cached entry is stale
+    /// (and neither fetching nor streaming), without inserting a slot, mutating slot options,
+    /// running GC eviction, or firing tag-interest callbacks.
+    pub fn needs_prefetch<P>(&self, args: &P::Args) -> bool
+    where
+        P: Procedure<Effect = Query>,
+        C: RpcCodec<P::Args>,
+    {
+        let Ok(encoded_args) = encode_args::<P, C>(&self.inner.codec, args) else {
+            return false;
+        };
+        let key_hash = crate::engine::query_key_hash(P::ID, &encoded_args);
+        let now_ms = self.inner.clock.now_ms();
+        let grace = self.inner.config.hydration_grace_ms;
+        self.inner.state.with(|s| {
+            let Some(slot) = s.lookup_slot(P::ID, key_hash, &encoded_args) else {
+                return true;
+            };
+            let meta = s.metas[slot.index()];
+            !meta.is_fetching()
+                && !meta.is_stream_pending()
+                && meta.is_stale(now_ms, s.wildcard_epoch, grace)
+        })
     }
 
     /// Prefetches query `(P, args)` into the cache (usable in SSR loaders or hover prefetchers)

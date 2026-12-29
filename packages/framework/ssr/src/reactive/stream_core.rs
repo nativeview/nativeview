@@ -415,14 +415,20 @@ impl PreparedSsr {
             });
         }
 
-        let pending_handles = registry.begin_streaming();
-        #[cfg(debug_assertions)]
+        let pending_slot_ids: Vec<&str> = shell_out
+            .pending_slots
+            .iter()
+            .map(|s| s.slot_id.as_str())
+            .collect();
+        let mut pending_handles = registry.begin_streaming_for_slots(&pending_slot_ids);
         for slot in &shell_out.pending_slots {
-            debug_assert!(
-                registry.entry(&slot.slot_id).is_none_or(|e| e.is_pending()),
-                "streaming shell slot `{}` must remain pending after begin_streaming()",
-                slot.slot_id
-            );
+            if let Some(entry) = registry.entry(&slot.slot_id) {
+                for handle in entry.suspended_query_handles() {
+                    if !pending_handles.contains(&handle) {
+                        pending_handles.push(handle);
+                    }
+                }
+            }
         }
 
         let initial_snapshot = surface.dump_all_state();

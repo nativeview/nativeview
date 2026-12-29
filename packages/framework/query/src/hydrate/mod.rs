@@ -112,10 +112,8 @@ fn settled_payload_ref<'a>(
     meta: QueryMeta,
     payload: &'a QueryPayload,
 ) -> Option<DehydratePayloadRef<'a>> {
-    if meta.has_data()
-        && let Some(raw) = payload.raw_response.as_deref()
-    {
-        return Some(DehydratePayloadRef::Ok(raw));
+    if meta.has_data() {
+        return payload.raw_response.as_deref().map(DehydratePayloadRef::Ok);
     }
     if !meta.has_error() {
         return None;
@@ -169,13 +167,26 @@ impl DehydrateSelection {
         });
     }
 
-    /// Selects every live settled slot.
-    fn push_all_settled(&mut self, s: &CacheState) {
+    /// Selects every live settled slot, skipping any slot matched by `exclude`.
+    fn push_all_settled_excluding(
+        &mut self,
+        s: &CacheState,
+        exclude: impl Fn(QuerySlotId) -> bool,
+    ) {
         for (idx, &meta) in s.metas.iter().enumerate() {
-            if !meta.is_free() && settled_payload_ref(meta, &s.payloads[idx]).is_some() {
-                self.push(s, QuerySlotId(idx as u32), false);
+            let slot = QuerySlotId(idx as u32);
+            if !meta.is_free()
+                && !exclude(slot)
+                && settled_payload_ref(meta, &s.payloads[idx]).is_some()
+            {
+                self.push(s, slot, false);
             }
         }
+    }
+
+    /// Selects every live settled slot.
+    fn push_all_settled(&mut self, s: &CacheState) {
+        self.push_all_settled_excluding(s, |_| false);
     }
 
     /// Selects live settled slots eligible for offline persistence (`Ok` entries only by default,
@@ -320,10 +331,13 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         })
     }
 
-    /// Atomically dehydrates the `seq=0` initial streaming SSR payload: includes every currently
-    /// settled live entry (`Ok`, `DomainErr`, `ProtocolErr`) AND a `StreamPending` marker for
-    /// every unsettled live handle in `pending_handles`, recording emitted settled revisions in
-    /// `cursor` so subsequent [`Self::dehydrate_handles_delta`] chunks never duplicate them.
+    /// Atomically dehydrates the `seq=0` initial streaming SSR payload: emits a `StreamPending`
+    /// marker for every live handle in `pending_handles` (excluding them from the settled pass and
+    /// NOT recording them in `cursor`, even if a background fetch settled after the Suspense
+    /// fallback shell rendered or without cached wire bytes) and includes every other currently
+    /// settled live entry (`Ok`, `DomainErr`, `ProtocolErr`), recording emitted settled revisions
+    /// in `cursor` so subsequent [`Self::dehydrate_handles_delta`] chunks flush pending handles
+    /// alongside their replacement slot HTML without duplication.
     pub fn dehydrate_initial_stream_chunk(
         &self,
         pending_handles: &[QueryHandle],
@@ -332,15 +346,16 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         let now_ms = self.inner.clock.now_ms();
         self.inner.state.with(|s| {
             let mut sel = DehydrateSelection::default();
-            sel.push_all_settled(s);
+            sel.push_all_settled_excluding(s, |slot| {
+                pending_handles
+                    .iter()
+                    .any(|&h| h.slot == slot && s.is_live(h))
+            });
             for &handle in pending_handles {
                 if !s.is_live(handle) || sel.contains(handle.slot) {
                     continue;
                 }
-                let meta = s.metas[handle.slot.index()];
-                if !meta.has_data() && !meta.has_error() {
-                    sel.push(s, handle.slot, true);
-                }
+                sel.push(s, handle.slot, true);
             }
             sel.encode(s, now_ms, Some(cursor))
         })

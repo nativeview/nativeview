@@ -45,6 +45,7 @@ impl SuspenseIdAllocator {
 struct BoundaryQuerySetInner {
     live: Vec<(QueryHandle, u32)>,
     errored: Vec<QueryHandle>,
+    suspended: Vec<QueryHandle>,
 }
 
 /// Context provided inside a query suspense boundary so query hooks record every [`QueryHandle`]
@@ -114,6 +115,30 @@ impl BoundaryQuerySet {
     /// Clears all boundary-caught errored handles after error-boundary reset invalidates them.
     pub fn clear_errored(&self) {
         self.0.borrow_mut().errored.clear();
+    }
+
+    /// Records that `handle` actually suspended this boundary (acquired a `SuspendGuard`),
+    /// distinguishing genuinely suspended handles from already-settled handles merely read inside
+    /// the same boundary.
+    pub fn mark_suspended(&self, handle: QueryHandle) {
+        let mut inner = self.0.borrow_mut();
+        if !inner.suspended.contains(&handle) {
+            inner.suspended.push(handle);
+        }
+    }
+
+    /// Removes `handle` from the suspended set once it settles on a subsequent render pass while
+    /// a sibling query keeps this boundary suspended.
+    pub fn unmark_suspended(&self, handle: QueryHandle) {
+        let mut inner = self.0.borrow_mut();
+        if let Some(pos) = inner.suspended.iter().position(|&h| h == handle) {
+            inner.suspended.swap_remove(pos);
+        }
+    }
+
+    /// Returns a snapshot of the [`QueryHandle`]s that actually suspended this boundary.
+    pub fn suspended_handles(&self) -> Vec<QueryHandle> {
+        self.0.borrow().suspended.clone()
     }
 
     /// Returns a deduplicated snapshot of all live and boundary-caught errored [`QueryHandle`]s.
@@ -249,6 +274,12 @@ impl<C> SsrBoundaryEntry<C> {
     pub fn query_handles(&self) -> Vec<QueryHandle> {
         self.handles.handles()
     }
+
+    /// Returns a snapshot of the [`QueryHandle`]s that actually suspended this boundary.
+    #[inline]
+    pub fn suspended_query_handles(&self) -> Vec<QueryHandle> {
+        self.handles.suspended_handles()
+    }
 }
 
 struct SsrBoundaryRegistryInner<C> {
@@ -272,7 +303,7 @@ impl<C> SsrBoundaryRegistryInner<C> {
         let mut out = Vec::new();
         for entry in &self.boundaries {
             if !entry.flushed && entry.suspense_ctx.is_some() {
-                for h in entry.handles.handles() {
+                for h in entry.handles.suspended_handles() {
                     if !out.contains(&h) {
                         out.push(h);
                     }
@@ -341,9 +372,20 @@ impl<C: Clone> SsrBoundaryRegistry<C> {
     /// Transitions from the pre-headers shell phase to the streaming phase and returns all unique
     /// [`QueryHandle`]s still streaming for the `seq=0` `StreamPending` dehydration pass.
     pub fn begin_streaming(&self) -> Vec<QueryHandle> {
+        self.begin_streaming_for_slots(&[])
+    }
+
+    /// Transitions to the streaming phase while keeping every boundary listed in
+    /// `pending_slot_ids` unflushed (preventing a query that settled after shell HTML emission
+    /// from being prematurely marked `flushed = true` before its replacement slot streams).
+    pub fn begin_streaming_for_slots(&self, pending_slot_ids: &[&str]) -> Vec<QueryHandle> {
         let mut inner = self.inner.borrow_mut();
         for entry in &mut inner.boundaries {
-            if !entry.flushed && entry.suspense_ctx.is_some() && !entry.is_pending() {
+            if !entry.flushed
+                && entry.suspense_ctx.is_some()
+                && !entry.is_pending()
+                && !pending_slot_ids.contains(&entry.slot_id.as_str())
+            {
                 entry.flushed = true;
             }
         }

@@ -101,6 +101,7 @@ pub struct QueryBridge {
     pub(super) has_pending_unauth: Shared<AtomicBool>,
     pub(super) pending_remote_clear_epoch: Shared<AtomicU64>,
     pub(super) auto_reset_on_unauthorized: bool,
+    pub(super) self_value: StoredValue<Option<QueryBridge>>,
     pub(super) slots: Rc<RefCell<BridgeSlots>>,
 }
 
@@ -143,6 +144,7 @@ impl QueryBridge {
             has_pending_unauth,
             pending_remote_clear_epoch,
             auto_reset_on_unauthorized,
+            self_value: StoredValue::new_in_scope(provider_scope, None),
             slots: Rc::new(RefCell::new(BridgeSlots {
                 alive: true,
                 last_clear_epoch: initial_clear_epoch,
@@ -213,6 +215,13 @@ impl QueryBridge {
     #[inline]
     pub fn provider_scope(&self) -> ScopeId {
         self.provider_scope
+    }
+
+    /// Returns the single provider-scoped [`StoredValue`] caching this bridge (allocated once
+    /// per [`QueryClientProvider`], zero per-hook allocations in `provider_scope`).
+    #[inline]
+    pub(crate) fn stored_value(&self) -> StoredValue<Option<QueryBridge>> {
+        self.self_value
     }
 
     /// Increments the active enabled-subscriber count for `slot`.
