@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 10B — Motion Visit-Count Decay, Size/Distance Adaptive Durations, Physics Spring Retiming & 4-Pair Dedup
+
+- **Visit-count decay (`packages/modules/motion/src/adaptive/{visit,store,context}.rs`, `presence/{state,view}.rs`)**: added configurable `VisitDecayPolicy` full-visit/drop thresholds (reduced-motion instant snap, saturated counters, natural spring settle fallback for `duration_ms == 0`), zero-dependency `VisitCounterStore`/`MemoryVisitStore`/closure adapter with `nv.motion.visits.` keys, liveness- and re-entrancy-safe `VisitDecayContext`/`provide_visit_decay`/`use_visit_decay`, and `Presence::{visit_decay,visit_decay_by}` preserving explicit instant `has_enter` entries.
+- **Size/distance adaptive durations & physics retiming (`packages/core/physics/src/{spring/mod.rs,flip_4d.rs}`, `packages/modules/motion/src/{adaptive/mod.rs,projection/,compositor/mod.rs}`, `motion/web`)**: added sanitized `f64` `SpringSpec::retimed` (preserving damping ratio `zeta`), velocity-preserving in-place `FlipFlight4D::retime_to_duration`, `AdaptiveDurationSpec::overlay_durations(...).for_visit(...)`, and opt-in `ProjectionEngine::set_adaptive_duration` across native, compositor (preserved across `MotionDriver::reset`), and Web adapters with synchronous zero-duration resolution and exact cancelled-scrub source snap.
+- **Universal factorization (`NEAR_DUP_RUST_ALLOWLIST` `31 -> 27`)**: unified all 4 baselined `motion/src/` pairs (`projection_replay_{cached,store}_layout`, `PureDragSolver`/`DragController` resistance via shared `DragRange`, `ColorLut`/`InterpolateLut` via `RangeLut<T>`) plus 2 bonus duplicates (`696/696` combined `motion`/`motion-web`/`physics` `nextest`, 0 clippy warnings, `wasm32`, allocation guards, 2-pass cross-model `# READY`).
+
+---
+
 ## Wave 9A — Block Editor Slice 4b (§3.4 Statements, `RequestText` Wire v9 & Sub-Millisecond Incremental Cache)
 
 - **CRDT passages, statements & bounded `RequestText` (`packages/core/crdt`, `packages/framework/sync`)**: unified `TextSeq::passage` / `passage_state` to outer-edge anchors (`PassageState::{Same, Changed}`, rejecting inverted ranges, deleting `EdgeChanged`/`neighbors`), added crossing/local/foreign-origin mark queries, `Says::counting`, and `TextSeq::hidden_text_bounded` (`<= MAX_WIRE_BYTES`), plus wire v9 `RequestText` (`SyncOp 1..=12`) with `IdSet` span coalescing, work-unit DoS accounting (`RateLimited`), outgoing `MAX_REQUEST_TEXT_SPANS` chunking, and nested unit-kind mismatch rejection.
