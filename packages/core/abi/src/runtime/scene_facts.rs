@@ -193,6 +193,24 @@ scene_facts! {
         elem: U32,
         doc: "NV_COLOR_SCHEME_* (0 = none declared: follow the OS, 1 = light, 2 = dark): the app's outermost color-scheme declaration, for the system chrome the host owns (status / navigation bars, theme-color, title bars).",
     },
+    /// The element that a commit gave the focus to, while it still has it (`LaidOutScene::focus_move`), or `0`:
+    /// one that asked for it (`focus_request`, `autofocus`), or the next one after the focused element went
+    /// away. A host with a focus of its own (native views) moves it there whenever [`Self::FocusMoves`] is
+    /// another number than after the last frame.
+    FocusTarget {
+        name: "focus_target",
+        shape: Scalar,
+        elem: NodeId,
+        doc: "Element a commit gave the focus to, while it still has it, or 0: move the host's focus there when focus_moves changed.",
+    },
+    /// A number that every focus move of a commit changes; odd when the element asked for the focus, which then
+    /// wins over the opener of an overlay that closes in the same frame.
+    FocusMoves {
+        name: "focus_moves",
+        shape: Scalar,
+        elem: U32,
+        doc: "Changes with every focus move of a commit; odd when focus_target asked for the focus (focus_request, autofocus).",
+    },
 }
 
 /// Everything the registry declares about one fact: hosts, codegen and the schema hash read it.

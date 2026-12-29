@@ -38,26 +38,33 @@ extension NvSurfaceController {
     }
 
     /// After a scene sync: restores focus to a closed overlay's opener, traps focus into an opened
-    /// modal, or blurs focus left inside a closed overlay (`OverlayFocusRestore`).
+    /// modal, blurs focus left inside a closed overlay, or follows a focus move of the engine (`OverlayFocusRestore`).
     func settleOverlayFocus(focusedBefore: UInt32) {
-        guard !settlingFocus else { return }
+        _ = try? session.withScene { overlayFocus.update($0.topLayer, focusedBefore: NodeId(raw: focusedBefore)) }
+        focusSyncedAgain = true
+        guard !settlingFocus else { return }  // a focus callback synced this frame: the outermost call settles it
         settlingFocus = true
         defer { settlingFocus = false }
-        let settled: (step: OverlayFocusStep, modal: UInt32)? = try? session.withScene { scene in
-            let policy = scene.topLayer
-            overlayFocus.update(policy, focusedBefore: NodeId(raw: focusedBefore))
-            let step = overlayFocus.settle(policy, focused: NodeId(raw: focusedNodeId), tree: SceneTopLayerTree(scene))
-            return (step, policy.topmostModal?.raw ?? 0)
+        for _ in 0..<8 where focusSyncedAgain {
+            focusSyncedAgain = false
+            settleOverlayFocusOnce()
         }
-        guard let settled else { return }
-        let modalChanged = settled.modal != focusModal
-        focusModal = settled.modal
-        switch settled.step.action {
+    }
+
+    private func settleOverlayFocusOnce() {
+        let settled: OverlayFocusStep? = try? session.withScene { scene in
+            overlayFocus.settle(
+                scene.topLayer, focused: NodeId(raw: focusedNodeId), tree: SceneTopLayerTree(scene),
+                move: FocusMove(
+                    node: NodeId(raw: scene.facts.focusTarget), moves: scene.facts.focusMoves, epoch: scene.sceneEpoch
+                )
+            )
+        }
+        switch settled?.action ?? .keep {
         case .keep: return
-        case .restore: setFocusedNode(settled.step.node.raw)
+        case .restore: setFocusedNode(settled!.node.raw)
         case .blur: setFocusedNode(0)
         case .trap:
-            guard modalChanged || focusedNodeId != 0 else { return }
             _ = traverseFocus(direction: UInt8(NV_FOCUS_DIR_FIRST), flags: UInt32(NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW))
             if focusedNodeId != 0 {
                 let inActive = (try? session.withScene {

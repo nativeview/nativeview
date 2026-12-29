@@ -334,7 +334,6 @@ class NvWinHost {
   ChangeCallback on_post_sync_;
   uint32_t focused_ = 0u;  // logical keyboard / UIA focus target
   host::OverlayFocusRestore modal_focus_;
-  bool settling_focus_ = false;  // `settle_overlay_focus` re-entrancy guard
   uint32_t active_drop_node_ = 0u;
   uint32_t drag_session_seq_ = 0u;
   uint32_t active_drag_session_ = 0u;

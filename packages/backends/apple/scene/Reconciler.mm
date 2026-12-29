@@ -121,6 +121,11 @@ using host::SceneTables;
   return (h != nullptr && h->view != nil && h->native_plugin != nullptr && h->native_plugin->focus_view(h->view)) ? YES : NO;
 }
 
+- (BOOL)isPluginNodeId:(uint32_t)nodeId {
+  const AppleView *h = _tree.find(nodeId);
+  return h != nullptr && h->native_plugin != nullptr ? YES : NO;
+}
+
 - (BOOL)blurNodeId:(uint32_t)nodeId {
   AppleView *h = _tree.find(nodeId);
   return (h != nullptr && h->view != nil && h->native_plugin != nullptr && h->native_plugin->blur_view(h->view)) ? YES : NO;

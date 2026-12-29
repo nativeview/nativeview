@@ -209,7 +209,7 @@ size_t NvQtQuickItem::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
 }
 
 void NvQtQuickItem::Impl::after_sync() {
-  settle_overlay_focus();
+  if (!settle_overlay_focus()) return;
   std::vector<std::pair<uint32_t, QPointF>> requests;
   for (QuickNodeView* v : scrollers_) {
     if (!v->request_pending) continue;

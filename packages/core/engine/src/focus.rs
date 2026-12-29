@@ -187,18 +187,20 @@ impl FocusAnchor {
         store: &NodeStore,
         oracle: &O,
         scope_root: NodeId,
-    ) -> (Option<NodeId>, Option<NodeId>) {
+    ) -> (Option<NodeId>, Option<NodeId>, bool) {
         let stop_len = target_modal
             .and_then(|m| self.modal_stack_index(m))
             .map_or(0, |idx| idx + 1);
         let mut explicit = None;
         let mut returned = None;
+        let mut had_focus = false;
         for idx in (stop_len..PRE_MODAL_STACK_CAP).rev() {
             let entry = self.modal_stack[idx];
             if entry.modal.is_null() {
                 continue;
             }
             self.modal_stack[idx] = ModalStackEntry::default();
+            had_focus |= !entry.return_focus.is_null() || !entry.explicit_return_focus.is_null();
             if explicit.is_none()
                 && let Some(cand) = entry_explicit_return_focus(store, entry)
                 && is_focusable_node(store, oracle, cand)
@@ -214,7 +216,7 @@ impl FocusAnchor {
                 returned = Some(entry.return_focus);
             }
         }
-        (explicit, returned)
+        (explicit, returned, had_focus)
     }
 
     #[inline]
@@ -445,7 +447,7 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
     {
         anchor.active_modal = new_modal;
         let scope_root = new_modal.unwrap_or(NodeId::ROOT);
-        let (popped_explicit, popped_return) =
+        let (popped_explicit, popped_return, had_focus) =
             anchor.unwind_modals_above(new_modal, store, oracle, scope_root);
         let overlay_explicit = popped_explicit.or_else(|| {
             (store.is_live(closed_modal) && store.has::<Overlay>(closed_modal))
@@ -465,7 +467,12 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
                 .filter(|&id| is_focusable_node(store, oracle, id) && is_within_subtree(store, id, scope_root))
                 .or(overlay_explicit)
                 .or(popped_return)
-                .or_else(|| recover_from_trail(store, oracle, anchor, scope_root, dfs_scratch));
+                // Nothing had the focus when the modal opened (a tap on a touch screen): nothing gets it back.
+                .or_else(|| {
+                    (had_focus || new_modal.is_some())
+                        .then(|| recover_from_trail(store, oracle, anchor, scope_root, dfs_scratch))
+                        .flatten()
+                });
             if let Some(next) = target {
                 let fv = resolve_focus_visible(
                     FocusModality::Programmatic,

@@ -1,0 +1,144 @@
+package io.github.nativeview.modules.textinput
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.os.Looper
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import io.github.nativeview.android.FakeFrameHost
+import io.github.nativeview.android.NvSceneRenderer
+import io.github.nativeview.android.TestScene
+import io.github.nativeview.android.isEvent
+import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvTables
+import io.github.nativeview.modules.textinput.generated.NvTextInputTables.TextInput
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** A text field that the app or the engine gives the focus to takes it, and on a touch screen it opens the keyboard. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class NvTextInputAndroidFocusTest {
+    private val controller = Robolectric.buildActivity(Activity::class.java).setup().windowFocusChanged(true)
+    private val activity: Activity = controller.get()
+    private val root = FrameLayout(activity).also { activity.setContentView(it) }
+    private val renderer = NvSceneRenderer(activity, root, 1f).apply { registerComponent(NvTextInputAndroidComponent()) }
+    private val host = FakeFrameHost()
+    private val keyboard get() = shadowOf(activity.getSystemService(InputMethodManager::class.java))
+
+    /** Root(1) → page(2) → fields 3 and 4; the engine gave [focused] the focus with its move number [moves]. */
+    private fun frame(id: Long, focused: Int, moves: Int): TestScene {
+        val s = TestScene(frameId = id).node(2, 1, 0f, 0f, 300f, 100f)
+        for (field in intArrayOf(3, 4)) s.node(field, 2, 0f, (field - 3) * 40f, 200f, 30f).focusable(field)
+        val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        val text = s.table(TextInput.KEY, TextInput.WORDS)
+        for (field in intArrayOf(3, 4)) {
+            s.set(inter, field, NvTables.Interaction.FOCUSABLE, 1).set(text, field, TextInput.VALUE, "v")
+        }
+        return s.focusMove(focused, moves)
+    }
+
+    private fun apply(s: TestScene) {
+        renderer.apply(s.reader(), host)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** The window manager decides this. A layout of the window asks it again, so the window alone is not enough. */
+    private fun touchMode(on: Boolean) {
+        Instrumentation().setInTouchMode(on)
+        val attachInfo = View::class.java.getDeclaredField("mAttachInfo").apply { isAccessible = true }.get(root)!!
+        attachInfo.javaClass.getDeclaredField("mInTouchMode").apply { isAccessible = true }.setBoolean(attachInfo, on)
+    }
+
+    private fun field(s: TestScene, index: Int) = renderer.viewOf(s.id(index)) as EditText
+
+    /** How often the app heard that field [index] got ([NvAbi.INTERACTION_EVENT_FOCUS]) or lost the focus. */
+    private fun heard(s: TestScene, index: Int, event: Int) =
+        host.rings.count { it.isEvent(NvAbi.TABLE_INTERACTION, event) && it.node(0) == s.id(index) }
+
+    @Test
+    fun aFieldThatAsksForTheFocusOpensTheKeyboard() {
+        touchMode(true)
+        val s = frame(1, 0, 0)
+        apply(s)
+        assertFalse(keyboard.isSoftInputVisible)
+
+        apply(frame(2, 4, 3))
+        assertTrue(field(s, 4).isFocused)
+        assertTrue(keyboard.isSoftInputVisible)
+        assertEquals("the app hears of it once", 1, heard(s, 4, NvAbi.INTERACTION_EVENT_FOCUS))
+
+        // People go to the other field: a frame with the same move leaves them there.
+        field(s, 3).requestFocus()
+        apply(frame(3, 4, 3))
+        assertTrue(field(s, 3).isFocused)
+        assertTrue("from one field to the other, the keyboard stays", keyboard.isSoftInputVisible)
+
+        // A new move goes back to a field before this one, and the app hears of both sides.
+        host.rings.clear()
+        apply(frame(4, 4, 5))
+        assertTrue(field(s, 4).isFocused)
+        assertEquals(1, heard(s, 3, NvAbi.INTERACTION_EVENT_BLUR))
+        assertEquals(1, heard(s, 4, NvAbi.INTERACTION_EVENT_FOCUS))
+    }
+
+    @Test
+    fun theKeyboardClosesWithTheField() {
+        touchMode(true)
+        val s = frame(1, 3, 3)
+        apply(s)
+        assertTrue(keyboard.isSoftInputVisible)
+        renderer.blurNode(s.id(3))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(field(s, 3).isFocused)
+        assertFalse(keyboard.isSoftInputVisible)
+    }
+
+    /** On a touch screen, a button takes no native focus. The field that had it does not keep it, and the screen stays one. */
+    @Test
+    fun aButtonThatAsksTakesTheFocusFromTheField() {
+        touchMode(true)
+        val s = frame(1, 3, 3)
+        apply(s)
+        assertTrue(field(s, 3).isFocused)
+        renderer.viewOf(s.id(4))!!.isFocusableInTouchMode = false
+        apply(frame(2, 4, 5))
+        assertFalse(field(s, 3).isFocused)
+        assertTrue(root.isInTouchMode)
+    }
+
+    @Test
+    fun withARemoteControlOrAKeyboardItStaysClosed() {
+        touchMode(false)
+        val s = frame(1, 0, 0)
+        apply(s)
+        apply(frame(2, 4, 3))
+        assertTrue(field(s, 4).isFocused)
+        assertEquals(1, heard(s, 4, NvAbi.INTERACTION_EVENT_FOCUS))
+        assertFalse(keyboard.isSoftInputVisible)
+    }
+
+    @Test
+    fun aFieldInAWindowWithoutFocusWaitsForIt() {
+        touchMode(true)
+        val s = frame(1, 0, 0)
+        apply(s)
+        controller.windowFocusChanged(false)
+        apply(frame(2, 3, 3))
+        assertTrue(field(s, 3).isFocused)
+        assertFalse(keyboard.isSoftInputVisible)
+
+        controller.windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(keyboard.isSoftInputVisible)
+    }
+}

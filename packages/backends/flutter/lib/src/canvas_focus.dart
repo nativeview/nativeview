@@ -9,14 +9,12 @@ import 'scene_tree.dart';
 /// re-entrant overlay updates without dropping transitions or leaking across scene epochs.
 final class NvOverlayFocusCoordinator {
   final OverlayFocusRestore _restore = OverlayFocusRestore();
-  int _focusModal = 0;
   int _lastSceneEpoch = 0;
   bool _settling = false;
   bool _resettlingNeeded = false;
 
   void reset() {
     _restore.clear();
-    _focusModal = 0;
     _resettlingNeeded = false;
   }
 
@@ -50,12 +48,7 @@ final class NvOverlayFocusCoordinator {
     try {
       for (var hops = 0; hops < 8 && !isDisposed(); hops++) {
         _resettlingNeeded = false;
-        final (:step, :modal) = withTree((t) => (
-              step: _restore.settle(t.s, focusedNode()),
-              modal: t.s.facts.topmostModal,
-            ));
-        final modalChanged = modal != _focusModal;
-        _focusModal = modal;
+        final step = withTree((t) => _restore.settle(t.s, focusedNode()));
         switch (step.action) {
           case OverlayFocusAction.keep:
             break;
@@ -64,7 +57,6 @@ final class NvOverlayFocusCoordinator {
           case OverlayFocusAction.blur:
             setFocusedNode(0);
           case OverlayFocusAction.trap:
-            if (!modalChanged && focusedNode() == 0) break;
             final outcome = focusTraverseFirst();
             if (outcome == null) return;
             if ((outcome.flags & nvFocusTraverseOutScrolled) != 0) tickOnScroll();

@@ -389,8 +389,8 @@ public final class NvSurfaceController: ObservableObject {
     public internal(set) var focusedNodeId: UInt32 = 0
     var closeKeyPress = CloseKeyPress()
     var overlayFocus = OverlayFocusRestore()
-    var focusModal: UInt32 = 0
     var settlingFocus = false
+    var focusSyncedAgain = false
     let scrollPaging = NvScrollPagingState()
 
     @discardableResult

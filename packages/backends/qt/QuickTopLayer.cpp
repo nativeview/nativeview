@@ -74,10 +74,10 @@ bool NvQtQuickItem::Impl::step_tab(bool forward) {
   return true;
 }
 
-void NvQtQuickItem::Impl::settle_overlay_focus() {
-  if (tearing_down_) return;
-  host::settle_guarded_overlay_focus(
-      settling_focus_, alive_token(), session().runtime(), modal_focus_,
+bool NvQtQuickItem::Impl::settle_overlay_focus() {
+  if (tearing_down_) return true;
+  return host::settle_overlay_focus(
+      alive_token(), session().runtime(), modal_focus_,
       [&] { return focused_; },
       [&](uint32_t node) { set_focus(node); },
       [&] { (void)step_tab(true); });

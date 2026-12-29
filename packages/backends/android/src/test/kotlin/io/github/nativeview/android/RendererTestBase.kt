@@ -2,56 +2,12 @@ package io.github.nativeview.android
 
 import android.view.View
 import android.widget.FrameLayout
-import io.github.nativeview.host.EventRingReader
-import io.github.nativeview.host.EventRingWriter
-import io.github.nativeview.host.FrameHost
-import io.github.nativeview.host.Key64
-import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvTables
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.nio.ByteBuffer
-
-/** Records what the renderer sends (validated `NV0V` v2 batches) and serves resources by id. */
-internal class FakeFrameHost : FrameHost {
-    val rings = ArrayList<EventRingReader>()
-    val resources = HashMap<Int, ByteBuffer>()
-    val resourceKinds = HashMap<Int, Key64>()
-    val resourceCalls = ArrayList<Int>()
-    private var kind = Key64.ZERO
-    var synchronous = false
-    /** Runs inside [send] after the events are recorded: a local app's frame in answer. */
-    var answer: (() -> Unit)? = null
-
-    override fun send(writer: FrameHost.EventWriter): Int {
-        val ring = EventRingWriter(ByteBuffer.allocate(1024), 1)
-        writer.write(ring)
-        rings.add(EventRingReader().attach(ring.buffer().array().copyOf(ring.length())))
-        answer?.invoke()
-        return 0
-    }
-
-    override fun dispatchesSynchronously(): Boolean = synchronous
-
-    override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = 0
-    override fun pressHit(x: Float, y: Float): Long = 0L
-
-    override fun resource(id: Int): ByteBuffer? {
-        resourceCalls.add(id)
-        kind = resourceKinds[id] ?: Key64.ZERO
-        return resources[id]?.duplicate()
-    }
-
-    override fun resourceKind(): Key64 = kind
-
-    /** `(x, y)` of every scroll event sent. */
-    fun scrolls(): List<Pair<Float, Float>> =
-        rings.filter { it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_SCROLL) }
-            .map { it.payloadF32(0, 0) to it.payloadF32(0, 1) }
-}
 
 /** `NvSceneRenderer` + `NvViewStyle` on real Android Views (Robolectric). */
 

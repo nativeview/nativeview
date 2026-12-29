@@ -167,10 +167,11 @@ final class TopLayerPolicyTests: XCTestCase {
             }
         }
         func sync(_ m: inout OverlayFocusRestore, _ items: [NvTestOverlayItem], before: UInt32, after: UInt32,
-                  tree: FocusTree = FocusTree()) -> OverlayFocusStep {
+                  tree: FocusTree = FocusTree(), move: (node: UInt32, moves: UInt32) = (0, 0), epoch: UInt32 = 0) -> OverlayFocusStep {
             with(items) { p in
                 m.update(p, focusedBefore: id(before))
-                return m.settle(p, focused: id(after), tree: tree)
+                let move = FocusMove(node: id(move.node), moves: move.moves, epoch: epoch)
+                return m.settle(p, focused: id(after), tree: tree, move: move)
             }
         }
         let a = item(10, x: 0, y: 0, flags: modal)
@@ -211,5 +212,37 @@ final class TopLayerPolicyTests: XCTestCase {
         XCTAssertEqual(sync(&m, [a], before: 5, after: 11), .keep)
         XCTAssertEqual(sync(&m, [a, b], before: 11, after: 21), .keep)
         XCTAssertEqual(sync(&m, [], before: 21, after: 21), OverlayFocusStep(action: .restore, node: id(5)))
+
+        // The host follows the engine: an element that asked first, then the opener of a closed overlay, then, without a usable focus, any other move.
+        func to(_ node: UInt32) -> OverlayFocusStep { OverlayFocusStep(action: .restore, node: id(node)) }
+        m.clear()
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (1, 3)), to(1), "an element asks for the focus")
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (1, 3)), .keep, "once, not again with the next frame")
+        XCTAssertEqual(sync(&m, [], before: 0, after: 0, move: (5, 5)), to(5), "nothing had the focus")
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (5, 7)), .keep, "it has the focus already")
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (0, 9)), .keep, "people moved the focus on")
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (1, 9)), .keep, "that move is over")
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, tree: FocusTree(dead: 5), move: (1, 12)), to(1), "the next one")
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, tree: FocusTree(dead: 5), move: (0, 14)), .blur, "no next one")
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (1, 16)), .keep, "a usable focus stays")
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (1, 19)), to(1), "unless an element asks")
+        m.clear()
+        XCTAssertEqual(sync(&m, [pop], before: 5, after: 31), .keep)
+        XCTAssertEqual(sync(&m, [], before: 31, after: 31, move: (1, 2)), to(5), "the opener wins over a recovery")
+        XCTAssertEqual(sync(&m, [pop], before: 5, after: 31, move: (1, 2)), .keep)
+        XCTAssertEqual(sync(&m, [], before: 31, after: 31, move: (1, 5)), to(1), "an element that asks wins")
+        m.clear()
+        XCTAssertEqual(sync(&m, [a], before: 5, after: 5, move: (11, 2)), to(11), "into the opened modal")
+        XCTAssertEqual(m.opener, id(5))
+        XCTAssertEqual(sync(&m, [a], before: 11, after: 11, move: (5, 5)), .keep, "not out of the modal")
+        m.clear()
+        XCTAssertEqual(sync(&m, [a], before: 5, after: 5, move: (0, 2)), .trap, "the modal takes the focus without a move")
+        XCTAssertEqual(sync(&m, [a], before: 0, after: 0, move: (0, 2)), .keep, "once: an unfocused window is left alone then")
+        XCTAssertEqual(sync(&m, [a], before: 0, after: 5, move: (0, 2)), .trap, "a focus outside of the modal is not")
+        m.clear()
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (1, 3)), to(1), "a new surface counts again")
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (1, 3), epoch: 1), to(1), "and a new scene")
+        XCTAssertEqual(sync(&m, [a], before: 5, after: 11, move: (0, 3), epoch: 1), .keep)
+        XCTAssertEqual(sync(&m, [], before: 11, after: 11, move: (0, 0), epoch: 2), .keep, "its elements are others")
     }
 }

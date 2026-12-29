@@ -1,6 +1,7 @@
 /// Top-layer focus bookkeeping matching `nv::host::OverlayFocusRestore` identically: remembers the
 /// element focused when each overlay opened (its opener), restores focus to it when that overlay
-/// closes with focus inside (nested overlays included), and traps focus into the topmost modal.
+/// closes with focus inside (nested overlays included), traps focus into the topmost modal, and
+/// follows the focus moves of the engine.
 library;
 
 import 'reader.dart';
@@ -10,7 +11,7 @@ enum OverlayFocusAction {
   /// Focus stays where it is.
   keep,
 
-  /// Focus [OverlayFocusStep.node] (a closed overlay's live, active opener).
+  /// Focus [OverlayFocusStep.node] (a closed overlay's live, active opener, or where the engine moved the focus).
   restore,
 
   /// Step focus into the topmost modal; if focus stays outside the active layer, blur.
@@ -73,6 +74,8 @@ final class OverlayFocusRestore {
   final List<_TrackedOverlay> _open = <_TrackedOverlay>[];
   final List<_TrackedOverlay> _closed = <_TrackedOverlay>[];
   int _focusedBefore = 0;
+  int _moves = 0;
+  int _modal = 0;
   bool _pending = false;
 
   /// Opener focus returns to when the topmost tracked overlay closes (`0`: none).
@@ -82,6 +85,8 @@ final class OverlayFocusRestore {
     _open.clear();
     _closed.clear();
     _focusedBefore = 0;
+    _moves = 0;
+    _modal = 0;
     _pending = false;
   }
 
@@ -133,12 +138,17 @@ final class OverlayFocusRestore {
   }
 
   /// Computes the focus move for [focused] (`0`: none) against [topmostModal] (`0`: none),
-  /// [inActiveLayer], and [tree].
+  /// [inActiveLayer], and [tree]. [movedTo] / [moves] are the `focus_target` / `focus_moves` facts. The
+  /// first that applies: an element that asked for the focus since the last call (odd [moves]), the
+  /// opener of an overlay that closed with the focus inside, and without a usable focus any other focus
+  /// move of the engine, or the trap of a modal. Without any focus, a modal only takes it when it opens.
   OverlayFocusStep settleRaw({
     required int topmostModal,
     required bool Function(int node) inActiveLayer,
     required int focused,
     required OverlayFocusTree tree,
+    required int movedTo,
+    required int moves,
   }) {
     _TrackedOverlay? closedHolding(int node) {
       if (node == 0) return null;
@@ -168,14 +178,26 @@ final class OverlayFocusRestore {
     final lost = held != null || before == 0 || !tree.isLive(before);
     final targetOpener = held != null ? resolve(held.opener) : (_closed.isEmpty ? 0 : resolve(_closed.last.opener));
 
+    final moved = moves != _moves && usable(movedTo);
+    _moves = moves;
+    final modalOpened = topmostModal != _modal;
+    _modal = topmostModal;
+
     var step = OverlayFocusStep.keep;
-    if (_closed.isNotEmpty && lost && usable(targetOpener)) {
+    if (moved && moves.isOdd) {
+      step = OverlayFocusStep(OverlayFocusAction.restore, movedTo);
+    } else if (_closed.isNotEmpty && lost && usable(targetOpener)) {
       step = OverlayFocusStep(OverlayFocusAction.restore, targetOpener);
     } else if (!usable(focused)) {
-      step = topmostModal != 0
-          ? OverlayFocusStep.trap
-          : (focused != 0 ? OverlayFocusStep.blur : OverlayFocusStep.keep);
+      if (moved) {
+        step = OverlayFocusStep(OverlayFocusAction.restore, movedTo);
+      } else if (topmostModal != 0) {
+        if (modalOpened || focused != 0) step = OverlayFocusStep.trap;
+      } else if (focused != 0) {
+        step = OverlayFocusStep.blur;
+      }
     }
+    if (step.action == OverlayFocusAction.restore && step.node == focused) step = OverlayFocusStep.keep;
 
     _pending = false;
     _focusedBefore = 0;
@@ -189,5 +211,7 @@ final class OverlayFocusRestore {
         inActiveLayer: scene.overlays.inActiveLayer,
         focused: focused,
         tree: SceneOverlayFocusTree(scene),
+        movedTo: scene.facts.focusTarget,
+        moves: scene.facts.focusMoves,
       );
 }

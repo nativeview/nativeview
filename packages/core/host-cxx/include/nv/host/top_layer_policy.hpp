@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "../generated/nv_runtime_abi.generated.h"
@@ -255,7 +256,7 @@ class TopLayerPolicy {
 /// What a host does with focus after a sync (`OverlayFocusRestore::settle`).
 enum class OverlayFocusAction : uint8_t {
   Keep,     // focus stays
-  Restore,  // focus `OverlayFocusStep::node` (a closed overlay's opener)
+  Restore,  // focus `OverlayFocusStep::node` (a closed overlay's opener, or where the engine moved the focus)
   Trap,     // step Tab focus into the topmost modal; still outside (`!in_active_layer`): blur
   Blur,     // clear node focus (keys still reach the root): it sat in a closed overlay
 };
@@ -265,9 +266,20 @@ struct OverlayFocusStep {
   friend constexpr bool operator==(const OverlayFocusStep&, const OverlayFocusStep&) noexcept = default;
 };
 
+/// The last focus move of the engine (the `focus_target` / `focus_moves` facts): the element it gave the
+/// focus to (0: the focus moved on since), and a number that every move changes, odd when the element
+/// asked for the focus. Every scene epoch counts on its own.
+struct FocusMove {
+  uint32_t node = 0u;
+  uint32_t moves = 0u;
+  uint32_t epoch = 0u;
+  [[nodiscard]] constexpr bool asked() const noexcept { return (moves & 1u) != 0u; }
+};
+
 /// Top-layer focus bookkeeping: remembers the element focused when each overlay opened (its
 /// opener) and hands focus back to it when that overlay closes with focus inside (HTML dialog /
-/// popover focus restore), nested overlays included; traps focus in the topmost modal. `update`
+/// popover focus restore), nested overlays included; traps focus in the topmost modal; follows the
+/// focus moves of the engine. `update`
 /// after every sync with the synced overlays and the focus before the host moved it; `settle` once
 /// the (outermost) sync is done. Allocation-free after warm-up.
 class OverlayFocusRestore {
@@ -287,13 +299,22 @@ class OverlayFocusRestore {
     }
   }
 
-  /// The focus move for the current focus `focused` (0: none) over the synced `policy`:
+  /// The focus move for the current focus `focused` (0: none) over the synced `policy`, the first that applies:
+  /// - an element that asked for the focus since the last call gets it;
   /// - a closed overlay that held focus (or nothing / a removed node held it) hands it back to its
   ///   live, active opener (an opener inside another closed overlay resolves to that one's);
-  /// - focus outside the active layer is trapped into the topmost modal;
+  /// - without a usable focus, any other focus move of the engine since the last call is followed (the next
+  ///   element after a removed one, the first one in an opened modal);
+  /// - focus outside the active layer is trapped into the topmost modal (without any focus, only when that
+  ///   modal opened: an unfocused window is left alone then);
   /// - focus left in a closed overlay (its opener removed) is blurred, never kept in hidden views.
   template <TopLayerFocusTree Tree>
-  [[nodiscard]] OverlayFocusStep settle(const TopLayerPolicy& policy, uint32_t focused, const Tree& tree) {
+  [[nodiscard]] OverlayFocusStep settle(const TopLayerPolicy& policy, uint32_t focused, const Tree& tree, FocusMove move) {
+    if (std::exchange(epoch_, move.epoch) != move.epoch) {  // no element of the last scene is one of this
+      moves_ = modal_ = 0u;
+      closed_.clear();
+      for (Entry& e : open_) e.opener = 0u;
+    }
     const auto closed_holding = [&](uint32_t node) -> const Entry* {
       for (const Entry& c : closed_) {  // front to back: the innermost first
         if (node != 0u && tree.is_within(node, c.overlay)) return &c;
@@ -318,19 +339,43 @@ class OverlayFocusRestore {
     const bool lost = held != nullptr || before == 0u || !tree.is_live(before);
     // Focus gone with nothing holding it: the backmost closed overlay's opener.
     const uint32_t opener = held != nullptr ? resolve(held->opener) : closed_.empty() ? 0u : resolve(closed_.back().opener);
+    const bool moved = std::exchange(moves_, move.moves) != move.moves && usable(move.node);
+    const uint32_t modal = policy.topmost_modal();
+    const bool modal_opened = std::exchange(modal_, modal) != modal;
     OverlayFocusStep step;
-    if (!closed_.empty() && lost && usable(opener)) {
+    if (moved && move.asked()) {
+      step = {OverlayFocusAction::Restore, move.node};
+    } else if (!closed_.empty() && lost && usable(opener)) {
       step = {OverlayFocusAction::Restore, opener};
     } else if (!usable(focused)) {
-      step = policy.topmost_modal() != 0u ? OverlayFocusStep{OverlayFocusAction::Trap, 0u}
-             : focused != 0u              ? OverlayFocusStep{OverlayFocusAction::Blur, 0u}
-                                          : OverlayFocusStep{};
+      if (moved) {
+        step = {OverlayFocusAction::Restore, move.node};
+      } else if (modal != 0u ? modal_opened || focused != 0u : focused != 0u) {
+        step = {modal != 0u ? OverlayFocusAction::Trap : OverlayFocusAction::Blur, 0u};
+      }
     }
+    if (step.action == OverlayFocusAction::Restore && step.node == focused) step = {};
     pending_ = false;
     focused_before_ = 0u;
     closed_.clear();
     return step;
   }
+
+  /// Runs `step` for the outermost of nested settles, and once more while a focus callback synced another frame inside
+  /// of it (a handler that moves the focus on). `step` returns `false` once the host was destroyed.
+  template <class Step>
+  void outermost(Step&& step) {
+    synced_again_ = true;
+    if (settling_) return;
+    settling_ = true;
+    for (int hops = 0; synced_again_ && hops < 8; ++hops) {
+      synced_again_ = false;
+      if (!step()) return;
+    }
+    settling_ = false;
+  }
+  /// Another frame was synced inside of the `step` that runs now: its focus is not the last word.
+  [[nodiscard]] bool synced_again() const noexcept { return synced_again_; }
 
   /// The opener focus returns to when the topmost tracked overlay closes (0: none).
   [[nodiscard]] uint32_t opener() const noexcept { return open_.empty() ? 0u : open_.back().opener; }
@@ -339,6 +384,7 @@ class OverlayFocusRestore {
     closed_.clear();
     pending_ = false;
     focused_before_ = 0u;
+    moves_ = modal_ = 0u;
   }
 
  private:
@@ -349,7 +395,12 @@ class OverlayFocusRestore {
   std::vector<Entry> open_;    // tracked open overlays, in open order
   std::vector<Entry> closed_;  // closed since the last `settle`, front to back
   uint32_t focused_before_ = 0u;
+  uint32_t epoch_ = 0u;  // `FocusMove::epoch`, `FocusMove::moves` and the topmost modal of the last `settle`
+  uint32_t moves_ = 0u;
+  uint32_t modal_ = 0u;
   bool pending_ = false;
+  bool settling_ = false;
+  bool synced_again_ = false;
 };
 
 }  // namespace nv::host

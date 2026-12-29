@@ -28,20 +28,12 @@ import androidx.compose.ui.unit.dp
 import io.github.nativeview.android.TestScene
 import io.github.nativeview.android.isEvent
 import io.github.nativeview.compose.NvComposeComponentRegistry
-import io.github.nativeview.compose.NvHostBridge
 import io.github.nativeview.compose.NvResourceLookup
-import io.github.nativeview.compose.NvRuntimeHost
 import io.github.nativeview.compose.NvSceneCapture
 import io.github.nativeview.compose.NvSceneState
 import io.github.nativeview.compose.NvSource
 import io.github.nativeview.compose.NvSurface
 import io.github.nativeview.compose.NvSurfaceController
-import io.github.nativeview.host.EventRingReader
-import io.github.nativeview.host.EventRingWriter
-import io.github.nativeview.host.FrameHost
-import io.github.nativeview.host.NativeRuntime
-import io.github.nativeview.host.SceneReader
-import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.textinput.NvTextInputHints
@@ -59,7 +51,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.nio.ByteBuffer
 
 /** Full Robolectric Compose UI tests for [NvTextInputComposeComponent] and [NvTextInputComposeHints]. */
 @RunWith(RobolectricTestRunner::class)
@@ -68,66 +59,6 @@ import java.nio.ByteBuffer
 class NvTextInputComposeComponentTest {
     @get:Rule
     val compose = createComposeRule()
-
-    private class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
-        private var listener: ((SceneReader, NvResourceLookup) -> Unit)? = null
-        val rings = ArrayList<EventRingReader>()
-        var synchronous = true
-        var nextFrame = 1L
-        var onSend: ((EventRingReader) -> Unit)? = null
-
-        override fun setFrameListener(listener: (SceneReader, NvResourceLookup) -> Unit) {
-            this.listener = listener
-        }
-
-        override fun setEmittedEventListener(listener: ((ByteArray) -> Unit)?) {}
-
-        override fun start(source: NvSource): Int {
-            synchronous = source is NvSource.App
-            return 0
-        }
-
-        override fun setViewport(widthDp: Float, heightDp: Float, density: Float): Int = 0
-        override fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?): Int = 0
-
-        override fun render(): Boolean {
-            scene.frameId = nextFrame++
-            listener?.invoke(scene.reader(), NvResourceLookup { null })
-            return true
-        }
-
-        override fun send(write: FrameHost.EventWriter): Int {
-            val w = EventRingWriter(ByteBuffer.allocate(1024), 1)
-            write.write(w)
-            val reader = EventRingReader().attach(w.buffer().array().copyOf(w.length()))
-            rings.add(reader)
-            onSend?.invoke(reader)
-            return 0
-        }
-
-        override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = 0
-        override fun pressHit(xDp: Float, yDp: Float): Long = 0L
-        override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int = 0
-        override fun drainEmittedEvents(): ByteArray? = null
-        override fun snapshotState(): ByteArray? = null
-        override fun restoreState(state: ByteArray): Int = 0
-        override fun saveStateFile(path: String, schemaVersion: Int): Int = 0
-        override fun restoreStateFile(path: String, schemaVersion: Int): Int = 0
-        override fun clearStateFile(path: String): Int = 0
-        override fun saveFrame0File(path: String, appBuildId: Long, envHash: Long): Int = 0
-        override fun bootFrame0File(path: String, appBuildId: Long, envHash: Long): Int = 0
-        override fun bootFrame0Bytes(envelope: ByteArray, appBuildId: Long, envHash: Long): Int = 0
-        override fun applyHotPatch(patch: ByteArray, outChanged: BooleanArray?): Int = 0
-        override fun measureSurface(minWidthDp: Float, minHeightDp: Float, maxWidthDp: Float, maxHeightDp: Float, flags: Int): SurfaceMeasure? = null
-        override fun setIntrinsicSizeInvalidatedListener(listener: Runnable?): Int = 0
-        override fun setHostCallbackBridge(bridge: NvHostBridge?): Int = 0
-        override fun completeHostRequest(requestId: Long, hostStatus: Int, payload: ByteArray?): Int = 0
-        override fun pushHostEvent(serviceId: Int, eventId: Int, payload: ByteArray?): Int = 0
-        override fun publishHostChannel(channelId: Int, flags: Int, payload: ByteArray?): Int = 0
-        override val dispatchIsSynchronous: Boolean get() = synchronous
-        override val lastError: String = ""
-        override fun close() {}
-    }
 
     private fun registry() = NvComposeComponentRegistry().register(NvTextInputComposeComponent())
 
@@ -138,7 +69,7 @@ class NvTextInputComposeComponentTest {
         frameDirty: IntArray? = null,
         configure: (TestScene) -> Unit = {},
     ): TestScene {
-        val s = TestScene(epoch = epoch).node(2, 1, 0f, 0f, 300f, 400f).node(3, 2, 10f, 10f, 200f, 40f)
+        val s = TestScene(epoch = epoch).node(2, 1, 0f, 0f, 300f, 400f).node(3, 2, 10f, 10f, 200f, 40f).focusable(3)
         val inp = s.table(TextInput.KEY, TextInput.WORDS)
         s.set(inp, 3, TextInput.VALUE, value)
         if (valueGen != 0) s.set(inp, 3, TextInput.VALUE_GEN, valueGen)

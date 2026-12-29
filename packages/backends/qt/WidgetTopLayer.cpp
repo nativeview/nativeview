@@ -617,20 +617,21 @@ bool NvQtWidget::Impl::trap_tab(bool next) {
   return true;  // the modal owns Tab even without focusable content
 }
 
-void NvQtWidget::Impl::settle_overlay_focus() {
-  // Qt focus changes are queued (no synchronous re-sync / destruction here).
-  host::settle_overlay_focus(
-      session().runtime(), modal_focus_, [&] { return focused_node(); },
+bool NvQtWidget::Impl::settle_overlay_focus() {
+  const auto alive = alive_token();
+  return host::settle_overlay_focus(
+      alive, session().runtime(), modal_focus_, [&] { return focused_node(); },
       [&](uint32_t node) {
         QtNodeView* v = node != 0u ? find(node) : nullptr;
-        if (v != nullptr && v->kind == NativeKind::NativeComponent) {
-          QtWidgetSyncContext ctx{owner_, this};
-          if (native_components_.focus_native(v->primary_slot, ctx, v->widget)) return true;
-        }
+        if (node != 0u && v == nullptr) { (void)focus_virtual_node(node); return; }
+        clear_virtual_focus();
+        if (!alive->load(std::memory_order_acquire)) return;
+        QtWidgetSyncContext ctx{owner_, this};
+        if (v != nullptr && v->kind == NativeKind::NativeComponent &&
+            native_components_.focus_native(v->primary_slot, ctx, v->widget)) return;
         (v != nullptr ? v->widget : owner_)->setFocus(Qt::OtherFocusReason);  // owner: keys reach the root
-        return true;
       },
-      [&] { return trap_tab(true); });
+      [&] { (void)trap_tab(true); });
 }
 
 void NvQtWidget::Impl::resize_layers(const QSize& size) {

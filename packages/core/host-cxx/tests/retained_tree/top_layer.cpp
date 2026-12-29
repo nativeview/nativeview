@@ -218,11 +218,7 @@ void test_modal_focus_contract() {
     (void)h.sync();
     modal_focus.update(h.tree.top_layer(), before);
     settle_overlay_focus(
-        h.host->runtime(), modal_focus, [&] { return focused; },
-        [&](uint32_t node) {
-          focused = node;
-          return true;
-        },
+        nullptr, h.host->runtime(), modal_focus, [&] { return focused; }, [&](uint32_t node) { focused = node; },
         [&] {
           uint32_t target = 0u, out_flags = 0u;
           if (h.host->runtime().focus_traverse(0u, NV_FOCUS_DIR_FIRST, NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW, &target,
@@ -230,7 +226,6 @@ void test_modal_focus_contract() {
               target != 0u) {
             focused = target;
           }
-          return true;
         });
   };
   const char* failed = S::modal_focus_contract(

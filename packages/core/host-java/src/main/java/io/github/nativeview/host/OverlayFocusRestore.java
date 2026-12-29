@@ -5,8 +5,8 @@ import java.util.Arrays;
 /**
  * Top-layer focus bookkeeping matching {@code nv::host::OverlayFocusRestore} identically: remembers
  * the element focused when each overlay opened (its opener), hands focus back to it when that
- * overlay closes with focus inside (nested overlays included), and traps focus into the topmost
- * modal.
+ * overlay closes with focus inside (nested overlays included), traps focus into the topmost
+ * modal, and follows the focus moves of the engine.
  *
  * <p>Call {@link #update} after every sync with the synced overlays and the focus before the sync;
  * call {@link #settle} once the outermost sync finishes. Allocation-free after warm-up (primitive
@@ -15,7 +15,7 @@ import java.util.Arrays;
 public final class OverlayFocusRestore {
     /** Focus stays where it is. */
     public static final int ACTION_KEEP = 0;
-    /** Focus {@link #stepNode(long)} (a closed overlay's live, active opener). */
+    /** Focus {@link #stepNode(long)} (a closed overlay's live, active opener, or where the engine moved the focus). */
     public static final int ACTION_RESTORE = 1;
     /** Step focus into the topmost modal; if still outside the active layer, blur. */
     public static final int ACTION_TRAP = 2;
@@ -81,6 +81,8 @@ public final class OverlayFocusRestore {
 
     private int focusedBefore;
     private boolean pending;
+    /** The {@code focus_moves} and {@code topmost_modal} facts of the last {@link #settle}. */
+    private int focusMoves;
     private int focusModal;
     private int pendingTrapModal;
     private boolean settlingFocus;
@@ -114,6 +116,7 @@ public final class OverlayFocusRestore {
         closedCount = 0;
         focusedBefore = 0;
         pending = false;
+        focusMoves = 0;
         focusModal = 0;
         pendingTrapModal = 0;
         deferredSettlePending = false;
@@ -136,6 +139,8 @@ public final class OverlayFocusRestore {
         if (settlingFocus) {
             // SceneReader is only attached for this callback: capture the settled step now so the
             // outermost loop applies it once focusNode/clearFocus unwinds without stack recursion.
+            // A frame that has nothing to say does not take back what the one before it wanted.
+            if (stepAction(step) == ACTION_KEEP && deferredSettlePending) return;
             deferredStep = step;
             deferredModal = nextModal;
             deferredSettlePending = true;
@@ -181,9 +186,6 @@ public final class OverlayFocusRestore {
     }
 
     private void applySettledStep(SceneReader scene, long step, int nextModal, FocusHost host) {
-        final int focusedNow = host.focusedNode();
-        final boolean modalChanged = nextModal != focusModal;
-        focusModal = nextModal;
         switch (stepAction(step)) {
             case ACTION_RESTORE:
                 if (host.focusNode(stepNode(step))) return;
@@ -199,7 +201,6 @@ public final class OverlayFocusRestore {
                 host.clearFocus();
                 return;
             case ACTION_TRAP:
-                if (!modalChanged && focusedNow == 0) return;
                 trapInModal(scene, nextModal, host);
                 return;
             default:
@@ -275,14 +276,20 @@ public final class OverlayFocusRestore {
         final OverlaySlab ov = scene.overlays();
         final SceneTree tree = sceneTree.bind(scene);
         try {
-            return settleRaw(ov.topmostModal(), ov, focused, tree);
+            return settleRaw(ov.topmostModal(), ov, focused, tree, scene.facts().focusTarget(), scene.facts().focusMoves());
         } finally {
             tree.bind(null);
         }
     }
 
-    /** Computes the packed focus step against explicit policy state and tree (tests / custom trees). */
-    public long settleRaw(int topmostModal, OverlaySlab overlays, int focused, FocusTree tree) {
+    /**
+     * Computes the packed focus step against explicit policy state and tree (tests / custom trees). {@code movedTo} /
+     * {@code moves}: the {@code focus_target} / {@code focus_moves} facts. The first that applies: an element that asked
+     * for the focus since the last call (odd {@code moves}), the opener of an overlay that closed with the focus inside,
+     * and without a usable focus any other focus move of the engine, or the trap of a modal. Without any focus, a modal
+     * only takes it when it opens.
+     */
+    public long settleRaw(int topmostModal, OverlaySlab overlays, int focused, FocusTree tree, int movedTo, int moves) {
         for (int i = 0; i < openCount; i++) {
             openOpeners[i] = resolveOpener(openOpeners[i], tree);
         }
@@ -293,16 +300,26 @@ public final class OverlayFocusRestore {
                 ? resolveOpener(closedOpeners[heldIdx], tree)
                 : (closedCount == 0 ? 0 : resolveOpener(closedOpeners[closedCount - 1], tree));
 
+        final boolean moved = moves != focusMoves && isUsable(movedTo, overlays, tree);
+        focusMoves = moves;
+        final boolean modalOpened = topmostModal != focusModal;
+        focusModal = topmostModal;
+
         long result = step(ACTION_KEEP, 0);
-        if (closedCount > 0 && lost && isUsable(targetOpener, overlays, tree)) {
+        if (moved && (moves & 1) != 0) {
+            result = step(ACTION_RESTORE, movedTo);
+        } else if (closedCount > 0 && lost && isUsable(targetOpener, overlays, tree)) {
             result = step(ACTION_RESTORE, targetOpener);
         } else if (!isUsable(focused, overlays, tree)) {
-            if (topmostModal != 0) {
-                result = step(ACTION_TRAP, 0);
+            if (moved) {
+                result = step(ACTION_RESTORE, movedTo);
+            } else if (topmostModal != 0) {
+                if (modalOpened || focused != 0) result = step(ACTION_TRAP, 0);
             } else if (focused != 0) {
                 result = step(ACTION_BLUR, 0);
             }
         }
+        if (stepAction(result) == ACTION_RESTORE && stepNode(result) == focused) result = step(ACTION_KEEP, 0);
 
         pending = false;
         focusedBefore = 0;

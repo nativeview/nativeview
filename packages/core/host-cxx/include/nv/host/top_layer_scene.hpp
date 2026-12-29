@@ -68,53 +68,47 @@ struct SceneTopLayerTree {
   return guard && guard->reader().top_layer().in_active_layer(node, SceneTopLayerTree{guard->reader()});
 }
 
-/// Settles modal focus once the outermost sync is done (`OverlayFocusRestore::settle` against the
-/// runtime's current scene) and applies it through the host, the scene released first (focus
-/// callbacks dispatch and may sync again):
+/// Settles the focus after a sync (`OverlayFocusRestore::settle` against the runtime's current scene) and applies it
+/// through the host, the scene released first (focus callbacks dispatch and may sync again: that frame is settled when
+/// the outermost call gets back to it):
 /// - `focused()`: the focused node (0: none);
 /// - `focus(node)`: focuses `node`, 0 blurs (keys still reach the root);
 /// - `trap()`: steps Tab focus into the topmost modal. A trap that leaves focus outside the active
 ///   layer (a modal without focusable content) blurs.
-/// `focus` / `trap` return `false` once the host was destroyed.
+/// A node that does not take the native focus (a button on a touch screen) leaves it to the topmost modal, else to
+/// nobody. Nothing is touched any more once `alive` (null: always) says that a callback destroyed the host; the result is
+/// `false` then.
 template <class Focused, class Focus, class Trap>
-void settle_overlay_focus(const RuntimeSession& runtime, OverlayFocusRestore& restore, Focused&& focused, Focus&& focus,
-                        Trap&& trap) {
-  OverlayFocusStep step;
-  {
-    const auto guard = runtime.acquire_scene();
-    if (!guard) return;
-    step = restore.settle(guard->reader().top_layer(), focused(), SceneTopLayerTree{guard->reader()});
-  }
-  switch (step.action) {
-    case OverlayFocusAction::Keep:
-      return;
-    case OverlayFocusAction::Restore:
-      (void)focus(step.node);
-      return;
-    case OverlayFocusAction::Blur:
-      (void)focus(0u);
-      return;
-    case OverlayFocusAction::Trap:
-      if (!trap()) return;
-      if (const uint32_t now = focused(); now != 0u && !in_active_layer(runtime, now)) (void)focus(0u);
-      return;
-  }
-}
-
-/// Re-entrancy- and lifetime-guarded wrapper over `settle_overlay_focus`: settles once at the
-/// outermost sync and stops touching `settling` if a focus callback destroys the host.
-template <class Focused, class Focus, class Trap>
-void settle_guarded_overlay_focus(bool& settling, std::shared_ptr<std::atomic<bool>> alive,
-                                  const RuntimeSession& runtime, OverlayFocusRestore& restore,
-                                  Focused&& focused, Focus&& focus, Trap&& trap) {
-  if (settling) return;
-  settling = true;
+bool settle_overlay_focus(std::shared_ptr<std::atomic<bool>> alive, const RuntimeSession& runtime,
+                          OverlayFocusRestore& restore, Focused&& focused, Focus&& focus, Trap&& trap) {
   const auto live = [&alive] { return !alive || alive->load(std::memory_order_acquire); };
-  settle_overlay_focus(
-      runtime, restore, std::forward<Focused>(focused),
-      [&](uint32_t node) { (void)focus(node); return live(); },
-      [&] { (void)trap(); return live(); });
-  if (live()) settling = false;
+  restore.outermost([&] {
+    OverlayFocusStep step;
+    bool has_modal = false;
+    {
+      const auto guard = runtime.acquire_scene();
+      if (!guard) return true;
+      const SceneReader& scene = guard->reader();
+      has_modal = scene.top_layer().topmost_modal() != 0u;
+      step = restore.settle(scene.top_layer(), focused(), SceneTopLayerTree{scene},
+                            FocusMove{scene.facts().focus_target(), scene.facts().focus_moves(), scene.scene_epoch()});
+    }
+    if (step.action == OverlayFocusAction::Keep) return true;
+    if (step.action == OverlayFocusAction::Restore) {
+      (void)focus(step.node);
+      if (!live()) return false;
+      if (restore.synced_again() || focused() == step.node) return true;
+    }
+    if (step.action != OverlayFocusAction::Blur && has_modal) {
+      (void)trap();
+      if (!live()) return false;
+      const uint32_t now = focused();
+      if (restore.synced_again() || now == 0u || in_active_layer(runtime, now)) return true;
+    }
+    if (focused() != 0u) (void)focus(0u);
+    return live();
+  });
+  return live();
 }
 
 }  // namespace nv::host

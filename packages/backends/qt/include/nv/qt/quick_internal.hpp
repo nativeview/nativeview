@@ -336,7 +336,7 @@ class NvQtQuickItem::Impl final : public QtHost {
   [[nodiscard]] QuickNodeView* a11y_child(const QuickNodeView& v, size_t index) const noexcept;
   /// After the outermost sync: the shared `host::settle_overlay_focus` (opener restore, modal trap,
   /// blur out of a closed modal).
-  void settle_overlay_focus();
+  bool settle_overlay_focus();  // `false`: a focus callback destroyed the host
   /// `host::TopLayerTree` over the retained records' parent links (`in_active_layer`).
   struct ViewTree {
     const Impl& impl;
@@ -369,7 +369,6 @@ class NvQtQuickItem::Impl final : public QtHost {
   std::vector<TopLayerMount> top_layers_;
   bool top_layers_dirty_ = false;
   host::OverlayFocusRestore modal_focus_;
-  bool settling_focus_ = false;    // `settle_overlay_focus` re-entrancy guard
   std::unordered_set<QuickNodeView*> scrollers_;
   host::StickyScrollIndex sticky_index_;
   std::unordered_set<uint32_t> promoted_nodes_, stacking_candidates_, comp_anim_sc_nodes_;

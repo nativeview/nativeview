@@ -4,12 +4,14 @@
 //! element. A fact whose source yields a short or empty column (the reader, like every host
 //! reader, rejects it) fails here.
 
-use nativeview_abi::{SceneFact, SceneFactShape};
+use std::sync::{Arc, Mutex};
+
+use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, SceneFact, SceneFactShape, SurfaceId, TimestampUs, ValidatedEvents};
 use nativeview_engine::Viewport;
-use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
+use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder, SurfaceRuntime};
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Transaction};
-use nativeview_tables::tables::{Layout, Overlay, OverlayFlags, OverlayLayer};
+use nativeview_tables::tables::{Interaction, Layout, Overlay, OverlayFlags, OverlayLayer};
 
 /// Asserts every registered fact reads back in its registered shape; returns the node capacity.
 fn assert_every_fact_readable(rt: &SurfaceRuntime) -> u32 {
@@ -107,7 +109,6 @@ fn every_registered_fact_is_readable_on_every_frame() {
 fn back_handler_fact_tracks_keydown_default_actions_and_live_listeners() {
     use nativeview_abi::{EventSet, InteractionEvent, ValidatedEvent};
     use nativeview_engine::ext::input::{DefaultAction, Disposition, KEY_DOWN};
-    use nativeview_tables::tables::Interaction;
     use nv_runtime::RuntimeInputCtx;
 
     struct DummyBackAction;
@@ -204,4 +205,135 @@ fn back_handler_fact_tracks_keydown_default_actions_and_live_listeners() {
         1,
         "removing DefaultAction while a KeyDown listener was attached mid-flight must keep back_handler = 1"
     );
+}
+
+/// What the next frame says about the focus: where a commit moved it, and the number of that move.
+fn focus_move(rt: &SurfaceRuntime) -> (Option<NodeId>, u32) {
+    let guard = rt.acquire_scene().expect("acquire");
+    let facts = guard.facts().expect("facts");
+    let moves = facts.bytes(SceneFact::FocusMoves).try_into().expect("4 bytes");
+    (facts.node(SceneFact::FocusTarget), u32::from_le_bytes(moves))
+}
+
+/// A host that has a focus of its own follows the focus moves of a commit: which element, and a number that changes with
+/// every move, odd when the element asked for the focus.
+#[test]
+fn focus_facts_name_the_element_that_a_commit_gave_the_focus_to() {
+    use nativeview_tables::tables::FocusRequestToken;
+
+    let mut s = Session {
+        rt: RuntimeBuilder::new().viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 }).build(),
+        store: NodeStore::new(),
+        changes: ChangeSet::default(),
+        enc: WireEncoder::default(),
+        buf: Vec::new(),
+        root_kids: Vec::new(),
+    };
+    s.add(2, |tx, node| {
+        tx.edit::<Layout>(node).width(Length::points(40.0)).height(Length::points(20.0));
+        tx.edit::<Interaction>(node).focusable(true).tab_index(Some(0));
+    });
+    assert_eq!(focus_move(&s.rt), (None, 0));
+
+    s.add(1, |tx, node| {
+        tx.edit::<Layout>(node).width(Length::points(40.0)).height(Length::points(20.0));
+        tx.edit::<Interaction>(node).focusable(true).autofocus(true);
+    });
+    let field = *s.root_kids.last().expect("field");
+    let (target, first) = focus_move(&s.rt);
+    assert_eq!((target, first % 2), (Some(field), 1), "it asked for the focus");
+
+    s.add(1, |_, _| {});
+    assert_eq!(focus_move(&s.rt), (Some(field), first), "the next frame is no other move");
+
+    let button = s.root_kids[0];
+    let mut tx = s.store.tx();
+    tx.edit::<Interaction>(button).focus_request(FocusRequestToken::A);
+    tx.commit_into(&mut s.changes);
+    s.buf.clear();
+    s.enc.encode(&s.store, &s.changes, &mut s.buf);
+    s.rt.submit_nv02(&s.buf).expect("submit");
+    let (target, second) = focus_move(&s.rt);
+    assert_eq!((target, second % 2), (Some(button), 1));
+    assert_ne!(second, first);
+
+    // The element goes away: the next one has the focus now, without asking for it.
+    let mut tx = s.store.tx();
+    tx.remove(button);
+    s.root_kids.remove(0);
+    tx.commit_into(&mut s.changes);
+    s.buf.clear();
+    s.enc.encode(&s.store, &s.changes, &mut s.buf);
+    s.rt.submit_nv02(&s.buf).expect("submit");
+    let (target, third) = focus_move(&s.rt);
+    assert!(target.is_some_and(|next| next != button));
+    assert_eq!(third % 2, 0);
+}
+
+/// Two buttons, and from the second frame on a third one that asks for the focus.
+struct Buttons {
+    store: NodeStore,
+    changes: ChangeSet,
+    ids: Arc<Mutex<Vec<NodeId>>>,
+}
+
+impl RuntimeApp for Buttons {
+    fn direct_store(&self) -> Option<&NodeStore> {
+        Some(&self.store)
+    }
+
+    fn direct_store_mut(&mut self) -> Option<&mut NodeStore> {
+        Some(&mut self.store)
+    }
+
+    fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
+        self.ids.lock().unwrap().len() < 3
+    }
+
+    fn render_frame(&mut self, _frame: FrameId) -> AppFrame<'_> {
+        let mut ids = self.ids.lock().unwrap();
+        let (missing, autofocus) = match ids.len() {
+            0 => (2, false),
+            2 => (1, true),
+            _ => return AppFrame::Clean,
+        };
+        let mut tx = self.store.tx();
+        for _ in 0..missing {
+            let node = tx.create();
+            tx.edit::<Interaction>(node).focusable(true).tab_index(Some(0)).autofocus(autofocus);
+            ids.push(node);
+        }
+        tx.set_children(NodeId::ROOT, &ids);
+        tx.commit_into(&mut self.changes);
+        AppFrame::Direct { changes: &self.changes }
+    }
+}
+
+/// A native host repeats a focus move of the engine as a focus event, without knowing that people use the keyboard. That is
+/// no news: the focus ring that the engine decided on stays, and nothing is drawn again.
+#[test]
+fn a_host_that_repeats_a_focus_move_changes_nothing() {
+    fn focus(rt: &mut SurfaceRuntime, node: NodeId, flags: EventFlags) -> bool {
+        let mut batch = EventBatchBuf::new();
+        batch.push_focus_with_flags(SurfaceId::ROOT, node, TimestampUs(10), flags);
+        rt.dispatch_events_with_outcome(batch.as_validated()).expect("focus").scene_dirty
+    }
+    let ids = Arc::new(Mutex::new(Vec::new()));
+    let app = Buttons { store: NodeStore::new(), changes: ChangeSet::default(), ids: Arc::clone(&ids) };
+    let mut rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 })
+        .app(Box::new(app))
+        .build();
+    assert!(rt.tick(0.0).expect("two buttons"));
+    let [first, second] = ids.lock().unwrap()[..] else { panic!("two buttons") };
+    assert_eq!(focus_move(&rt).0, None);
+
+    assert!(focus(&mut rt, first, EventFlags::FOCUS_VISIBLE));
+    assert!(rt.tick(16.0).expect("a third button"));
+    let button = ids.lock().unwrap()[2];
+    assert_eq!(focus_move(&rt).0, Some(button));
+
+    assert!(!focus(&mut rt, button, EventFlags::EMPTY));
+    assert!(focus(&mut rt, second, EventFlags::EMPTY), "a press on another element is news");
+    assert!(focus(&mut rt, second, EventFlags::FOCUS_VISIBLE), "and so is a key on the same one");
 }

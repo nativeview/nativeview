@@ -93,6 +93,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)recordNativeScrollOffset:(CGPoint)offset forNodeId:(uint32_t)nodeId;
 /// Delegates focus/blur/focused queries to the node's `NativeViewComponent` plugin (if any).
 - (BOOL)focusNodeId:(uint32_t)nodeId;
+/// Whether a plugin control stands for `nodeId`: it has a focus of its own and reports it.
+- (BOOL)isPluginNodeId:(uint32_t)nodeId;
 - (BOOL)blurNodeId:(uint32_t)nodeId;
 - (uint32_t)focusedPluginNodeId;
 - (void)clearNativeNodeViews;

@@ -433,6 +433,13 @@
   return YES;
 }
 
+- (BOOL)_focusNodeId:(uint32_t)nodeId {
+  NvPlatformView *view = [_reconciler nativeViewForNodeId:nodeId];
+  return view != nil ? [self _focusView:view] : [self _focusVirtualNodeId:nodeId];
+}
+
+- (void)settleFocusInWindow { [self _settleOverlayFocusFrom:[self _focusedNodeId]]; }
+
 - (BOOL)_scrollNodeLive:(uint32_t)nodeId wantsScrollEvent:(BOOL *_Nullable)outWantsScroll {
   if (outWantsScroll != nullptr) *outWantsScroll = NO;
   auto guard = _session.acquire_scene();

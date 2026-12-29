@@ -185,7 +185,7 @@ pub const DEMOS: &[DemoSpec] = &[
                 docs_route: "/docs/guides/view-signals",
             },
         ],
-        source: include_str!("demos/flight_search.rs"),
+        source: include_str!("demos/flight_search/mod.rs"),
         web_systems: &["motion", "text-input"],
     },
     DemoSpec {

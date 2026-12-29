@@ -47,7 +47,6 @@ import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
@@ -165,11 +164,9 @@ fun NvSurface(
     val zoomScrubState = remember { NvZoomScrubState() }
     val rawPointerTrace = remember { NvRawPointerTrace() }
     NvPredictiveBackZoomHandler(controller, scene, context, zoomScrubState)
-    val focusManager = LocalFocusManager.current
+    val focusHolder = rememberNvFocusHolder()
     LaunchedEffect(scene.topmostModal) {
-        if (scene.topmostModal != 0) {
-            focusManager.clearFocus(force = true)
-        }
+        if (scene.topmostModal != 0) focusHolder.take()
     }
     CompositionLocalProvider(LocalNvShadowMaskCache provides shadowMaskCache) {
     Box(
@@ -331,6 +328,7 @@ fun NvSurface(
                 }
                 controller.forwardCloseKey(code, down, repeat = down && nativeEv.repeatCount > 0)
             }
+            .nvFocusHolder(focusHolder)
             .nvLayer(root)
             .nvBox(root, densityValue),
     ) {

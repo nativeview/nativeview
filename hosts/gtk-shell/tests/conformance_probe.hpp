@@ -139,11 +139,12 @@ class GtkConformanceProbe final : public Suite::Probe {
 
   std::optional<uint32_t> pixel(float x, float y) override {
     const int w = static_cast<int>(width_), h = static_cast<int>(height_);
-    GdkPaintable* paintable = gtk_widget_paintable_new(host_.host_widget());
-    GtkSnapshot* snap = gtk_snapshot_new();
-    gdk_paintable_snapshot(paintable, snap, w, h);
-    GskRenderNode* node = gtk_snapshot_free_to_node(snap);
-    g_object_unref(paintable);
+    GskRenderNode* node = painted(w, h);
+    // A window has nothing to show before its first frame, which takes longer on a busy machine.
+    for (int i = 0; node == nullptr && i < 50; ++i) {
+      conformance_settle();
+      node = painted(w, h);
+    }
     if (node == nullptr) return std::nullopt;
     cairo_surface_t* s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
     cairo_t* cr = cairo_create(s);
@@ -191,6 +192,15 @@ class GtkConformanceProbe final : public Suite::Probe {
   }
 
  private:
+  /// What the host widget last painted, or null before its first frame.
+  GskRenderNode* painted(int w, int h) {
+    GdkPaintable* paintable = gtk_widget_paintable_new(host_.host_widget());
+    GtkSnapshot* snap = gtk_snapshot_new();
+    gdk_paintable_snapshot(paintable, snap, w, h);
+    g_object_unref(paintable);
+    return gtk_snapshot_free_to_node(snap);
+  }
+
   float width_, height_;
   ScriptedApp app_;  // outlives the host's runtime surface
   NvGtkHost host_;

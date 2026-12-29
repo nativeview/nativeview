@@ -28,6 +28,8 @@ android {
     }
 
     testOptions {
+        // Apps for Android 8.1 and older get another behavior: a view that loses the focus hands it to the next one.
+        targetSdk = 35
         unitTests {
             isReturnDefaultValues = true
             isIncludeAndroidResources = true

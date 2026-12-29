@@ -8,13 +8,10 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
+import io.github.nativeview.android.FakeFrameHost
 import io.github.nativeview.android.NvSceneRenderer
 import io.github.nativeview.android.TestScene
 import io.github.nativeview.android.isEvent
-import io.github.nativeview.host.EventRingReader
-import io.github.nativeview.host.EventRingWriter
-import io.github.nativeview.host.FrameHost
-import io.github.nativeview.host.Key64
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.textinput.generated.NvTextInputTables.TextInput
@@ -33,7 +30,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import java.nio.ByteBuffer
 
 /** Full Robolectric verification of [NvTextInputAndroidComponent] mounted through [NvSceneRenderer]. */
 @RunWith(RobolectricTestRunner::class)
@@ -41,34 +37,7 @@ import java.nio.ByteBuffer
 class NvTextInputAndroidComponentTest {
     private lateinit var root: FrameLayout
     private lateinit var renderer: NvSceneRenderer
-    private lateinit var host: RecordingHost
-
-    private class RecordingHost : FrameHost {
-        val rings = ArrayList<EventRingReader>()
-        var synchronous = false
-        var answer: (() -> Unit)? = null
-        var disposition: Int = io.github.nativeview.host.generated.NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
-
-        override fun send(writer: FrameHost.EventWriter): Int {
-            val ring = EventRingWriter(ByteBuffer.allocate(1024), 1)
-            writer.write(ring)
-            rings.add(EventRingReader().attach(ring.buffer().array().copyOf(ring.length())))
-            answer?.invoke()
-            return 0
-        }
-
-        override fun sendEx(writer: FrameHost.EventWriter, outDisposition: IntArray?): Int {
-            val st = send(writer)
-            if (outDisposition != null && outDisposition.isNotEmpty()) outDisposition[0] = disposition
-            return st
-        }
-
-        override fun dispatchesSynchronously(): Boolean = synchronous
-        override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = 0
-        override fun pressHit(x: Float, y: Float): Long = 0L
-        override fun resource(id: Int): ByteBuffer? = null
-        override fun resourceKind(): Key64 = Key64.ZERO
-    }
+    private lateinit var host: FakeFrameHost
 
     @Before
     fun setUp() {
@@ -76,7 +45,7 @@ class NvTextInputAndroidComponentTest {
         root = FrameLayout(context)
         renderer = NvSceneRenderer(context, root, 1f)
         renderer.registerComponent(NvTextInputAndroidComponent())
-        host = RecordingHost()
+        host = FakeFrameHost()
     }
 
     private fun scene(frameId: Long, epoch: Int = 0, value: String = "draft", valueGen: Int = 0): TestScene {

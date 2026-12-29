@@ -202,7 +202,15 @@ pub(crate) fn sync_incoming_focus_event(
     let changed = match ev.interaction() {
         Some(InteractionEvent::Focus) => {
             let target = ev.node();
-            if !target.is_null() && store.is_live(target) {
+            // A host that repeats a focus move of the engine says nothing new: the move keeps its focus ring.
+            let repeats = !ev.focus_visible()
+                && scene.as_deref().is_some_and(|scene| {
+                    let tracker = scene.interaction_tracker();
+                    tracker.focused() == Some(target) && tracker.focus_modality() == FocusModality::Programmatic
+                });
+            if repeats {
+                false
+            } else if !target.is_null() && store.is_live(target) {
                 let modality = if ev.focus_visible() {
                     FocusModality::Keyboard
                 } else {

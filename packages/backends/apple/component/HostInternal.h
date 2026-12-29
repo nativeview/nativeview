@@ -134,10 +134,6 @@ NS_ASSUME_NONNULL_BEGIN
 #endif
   /// Openers focus returns to when their modal closes.
   nv::host::OverlayFocusRestore _modalFocus;
-  /// The topmost modal focus last settled for (0: none).
-  uint32_t _focusModal;
-  /// `YES` while `_settleOverlayFocusFrom:` moves focus (focus callbacks re-enter a render).
-  BOOL _settlingFocus;
   /// Plugins registered as runtime leaf measurers (kept alive until cleared on teardown).
   std::vector<std::shared_ptr<nv::apple::ComponentPlugin>> _leafMeasurerPlugins;
   /// Table keys registered with stateless lazy C leaf measurers (cleared on teardown).
@@ -179,6 +175,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_syncTickPacing:(NvTickOutcome)outcome;
 - (void)_clearVirtualFocus;
 - (BOOL)_focusVirtualNodeId:(uint32_t)targetId;
+/// Focuses the native view of `nodeId`, or the node itself when it has none (a link inside a text).
+- (BOOL)_focusNodeId:(uint32_t)nodeId;
 - (void)_pruneStaleVirtualFocus;
 - (BOOL)_registerPluginLeafMeasurer:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin;
 - (BOOL)_registerLazyLeafMeasurer:(uint64_t)tableKey fn:(NvRuntimeMeasureLeafFn _Nullable)fn;
@@ -205,8 +203,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_removeTopLayerInput;
 /// Node id of the focused native view (or its nearest node ancestor), 0 when none.
 - (uint32_t)_focusedNodeId;
-/// After a sync: hands focus back to a closed modal's opener, or moves it into an opened modal.
+/// After a sync: hands focus back to a closed modal's opener, moves it into an opened modal, or follows a focus move of the
+/// engine.
 - (void)_settleOverlayFocusFrom:(uint32_t)focusedBefore;
+/// The surface came into a window: applies the focus moves of the frames before that.
+- (void)settleFocusInWindow;
 #if TARGET_OS_OSX
 /// YES when `_interceptTextFieldKeyDown:` already dispatched `event` in this turn.
 - (BOOL)wasKeyDownAlreadyDispatched:(NSEvent *)event consumed:(BOOL *_Nullable)outConsumed;

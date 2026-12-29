@@ -256,6 +256,10 @@ final class NvOverlayLayer {
         setInert(contentRoot, nextModal != 0);
         modal = nextModal;
         syncInlineFocusOwners(s, surface);
+    }
+
+    /** Hands the focus on after a frame: into an opened modal, back to an opener, or where the engine moved it. */
+    void settleFocus(SceneReader s, FrameHost surface, int focusedBefore, NvSceneRenderer renderer) {
         focusHost.bind(surface, renderer);
         try {
             overlayFocus.settleHost(s, focusedBefore, focusHost);
@@ -282,7 +286,12 @@ final class NvOverlayLayer {
         void unbind() { this.surface = null; this.renderer = null; }
 
         @Override public int focusedNode() { return renderer.focusedNodeId(root.findFocus()); }
-        @Override public boolean focusNode(int nodeId) { return renderer.focusNode(nodeId, surface); }
+        /** What takes the focus from keys only gets none in touch mode: asking for it would end that mode of the window. */
+        @Override public boolean focusNode(int nodeId) {
+            final View view = renderer.viewOf(nodeId);
+            if (view != null && view.isInTouchMode() && view.isFocusable() && !view.isFocusableInTouchMode()) return false;
+            return renderer.focusNode(nodeId, surface);
+        }
         @Override public void clearFocus() {
             clearVirtualFocus(surface);
             final View focused = root.findFocus();

@@ -161,8 +161,8 @@ struct HostDispatchAccess {
 
   template <typename Host>
   static void settle_overlay_focus(Host& host, const uint32_t& focused_id) {
-    settle_guarded_overlay_focus(
-        host.settling_focus_, host.alive_, host.session_->runtime(), host.modal_focus_,
+    nv::host::settle_overlay_focus(
+        host.alive_, host.session_->runtime(), host.modal_focus_,
         [&] { return focused_id; },
         [&](uint32_t node) { (void)host.set_focused_node(node); },
         [&] { (void)host.step_tab_focus(false); });

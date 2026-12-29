@@ -145,8 +145,8 @@ void main() {
     expect(await tester.sendKeyUpEvent(LogicalKeyboardKey.escape), isTrue, reason: 'the UP follows its DOWN');
     expect(keyDowns(), ['Escape']);
     expect(keyUps(), ['Escape']);
-    expect(keyTargets(), [button, rootNodeId]);
-    expect(c.focusedNodeId, 0, reason: 'a node in a closed overlay with no focused opener drops focus');
+    expect(keyTargets(), [button, opener]);
+    expect(c.focusedNodeId, opener, reason: 'the app names where the focus goes back to (previous_focus)');
     expect(sentClose(), isFalse);
   });
 

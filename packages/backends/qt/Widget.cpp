@@ -225,7 +225,7 @@ size_t NvQtWidget::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
 }
 
 void NvQtWidget::Impl::after_sync() {
-  settle_overlay_focus();
+  if (!settle_overlay_focus()) return;
   for (QWidget* container : restack_) restack(container);
   restack_.clear();
   const std::vector<QtNodeView*> dirty(scroll_dirty_.begin(), scroll_dirty_.end());

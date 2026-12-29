@@ -514,7 +514,6 @@ class NvGtkHost {
   uint32_t next_touch_id_ = 2u;
   host::OverlayFocusRestore modal_focus_;
   bool background_inert_ = false;
-  bool settling_focus_ = false;  // `settle_overlay_focus` re-entrancy guard
   struct CaptureKeyToken {
     const GdkEvent* event = nullptr;
     uint32_t time = 0u;

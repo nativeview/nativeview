@@ -140,6 +140,8 @@ fn source<'a>(fact: SceneFact, frame: FactFrame<'a>) -> FactSource<'a> {
             derive: |frame, queue| u32::from(ColorScheme::opt_to_u8(frame.scene.color_scheme(frame.store, queue))),
             touches: color_scheme_inputs_touched,
         },
+        SceneFact::FocusTarget => FactSource::Scalar(scene.focus_move().0.map_or(0, NodeId::raw)),
+        SceneFact::FocusMoves => FactSource::Scalar(scene.focus_move().1),
     }
 }
 

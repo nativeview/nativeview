@@ -52,7 +52,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
     @Override public boolean watchesTypography() { return true; }
     @Override public void onReconcileStart() { reconcileDepth++; }
     @Override public void onReconcileEnd() { if (reconcileDepth > 0) reconcileDepth--; }
-    @Override public boolean focus(View view) { return view != null && view.requestFocus(); }
+    @Override public boolean focus(View view) { return view instanceof NvEditText && ((NvEditText) view).focusWithKeyboard(); }
     @Override public boolean blur(View view) { if (view == null) return false; view.clearFocus(); return true; }
 
     @Override

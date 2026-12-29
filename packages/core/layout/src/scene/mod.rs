@@ -167,6 +167,7 @@ pub struct LaidOutScene<L: StoreLayoutEngine = DynLayoutEngine> {
     pub(crate) focus_policy: Box<dyn FocusTraversalPolicy>,
     pub(crate) focus_scratch: FocusTraversalScratch,
     pub(crate) last_focus_transition: Option<(Option<NodeId>, Option<NodeId>, bool)>,
+    pub(crate) last_focus_move: (Option<NodeId>, u32),
     pub(crate) measure_hooks: SlotRegistry<Arc<dyn LeafMeasureHook>>,
     pub(crate) drag_contributors: DragPayloadRegistry,
     pub(crate) hit_test_hooks: SlotRegistry<Arc<dyn LeafHitTestHook>>,
@@ -282,6 +283,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             focus_policy: Box::new(TabOrderPolicy),
             focus_scratch: FocusTraversalScratch::default(),
             last_focus_transition: None,
+            last_focus_move: (None, 0),
             measure_hooks: SlotRegistry::new(),
             drag_contributors: DragPayloadRegistry::new(),
             hit_test_hooks: SlotRegistry::new(),
@@ -450,6 +452,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             focus_policy: self.focus_policy,
             focus_scratch: self.focus_scratch,
             last_focus_transition: self.last_focus_transition,
+            last_focus_move: self.last_focus_move,
             last_focus_request: self.last_focus_request,
             measure_hooks: self.measure_hooks,
             drag_contributors: self.drag_contributors,
@@ -592,6 +595,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.last_focus_request.clear();
         self.focus_scratch.clear();
         self.last_focus_transition = None;
+        self.last_focus_move.0 = None;  // the number goes on: a host never takes the next move for the last one
     }
 
     /// Current length and high-water capacity of the reusable stacking-plan item buffer.

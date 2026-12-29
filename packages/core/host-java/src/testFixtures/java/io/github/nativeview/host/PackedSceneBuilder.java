@@ -214,7 +214,7 @@ public final class PackedSceneBuilder {
     /** Closed overlay roots published {@code TOP_LAYER_STATE_HIDDEN}. */
     private final List<Integer> hiddenOverlays = new ArrayList<>();
     private final List<Integer> focusable = new ArrayList<>();
-    private int closeTargetIndex, topmostModalIndex, backHandler, colorScheme;
+    private int closeTargetIndex, topmostModalIndex, backHandler, colorScheme, focusTargetIndex, focusMoves;
     private long textSlabEpoch, paragraphEpoch;
     /** The {@code box_kinds} scene fact per node slot ({@code BOX_KIND_BOX} by default). */
     private final byte[] boxKinds;
@@ -470,6 +470,13 @@ public final class PackedSceneBuilder {
         return this;
     }
 
+    /** The {@code focus_target} / {@code focus_moves} scene facts: the engine gave node {@code nodeIndex} the focus. */
+    public PackedSceneBuilder focusMove(int nodeIndex, int moves) {
+        focusTargetIndex = nodeIndex;
+        focusMoves = moves;
+        return this;
+    }
+
     /** The runtime's default overlay scrim, rgba(15, 23, 42, 140). */
     public static final int DEFAULT_BACKDROP_COLOR = 15 | 23 << 8 | 42 << 16 | 140 << 24;
 
@@ -630,6 +637,8 @@ public final class PackedSceneBuilder {
         s[S_FACT_LAYOUT_DIRECTION] = dirBuf;
         s[S_FACT_BACK_HANDLER] = buf(4).putInt(0, backHandler);
         s[S_FACT_COLOR_SCHEME] = buf(4).putInt(0, colorScheme);
+        s[S_FACT_FOCUS_TARGET] = buf(4).putInt(0, focusTargetIndex == 0 ? 0 : nodeId(focusTargetIndex));
+        s[S_FACT_FOCUS_MOVES] = buf(4).putInt(0, focusMoves);
         for (int t = 0; t < tables.size(); t++) {
             tables.get(t).writeSlabs(s, S_TABLES + t * TABLE_SLAB_STRIDE, capacity, this::nodeId);
         }

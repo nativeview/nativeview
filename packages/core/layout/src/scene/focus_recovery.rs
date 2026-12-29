@@ -1,16 +1,21 @@
 //! Post-commit deterministic focus recovery and `:focus-visible` reconciliation on [`LaidOutScene`].
 
 use nativeview_engine::{
-    FocusRecoveryResult, is_focusable_node, is_text_entry_node, is_within_subtree,
-    resolve_focus_recovery, snapshot_focus_anchor, topmost_open_modal,
+    FocusRecoveryResult, first_matching_in_subtree, is_focusable_node, is_focusable_self, is_text_entry_node,
+    is_within_subtree, resolve_focus_recovery, snapshot_focus_anchor, topmost_open_modal,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::interaction::{FocusModality, resolve_focus_visible};
-use nativeview_tables::tables::{FocusRequestToken, Interaction};
+use nativeview_tables::tables::{FocusRequestToken, Interaction, Overlay, is_open_overlay};
 use crate::StoreLayoutEngine;
 
 use super::style_cascade::state_rules_touch_layout;
 use super::{LaidOutScene, cascade_of};
+
+/// The bits beside a [`FocusRequestToken`] in `last_focus_request`: `Interaction::autofocus` of an enabled element, and an
+/// open overlay.
+const AUTOFOCUS: u8 = 1 << 7;
+const OPEN: u8 = 1 << 6;
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Records the most recent user-initiated input modality (`Pointer` or `Keyboard`),
@@ -25,6 +30,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     #[inline]
     pub fn take_focus_transition(&mut self) -> Option<(Option<NodeId>, Option<NodeId>, bool)> {
         self.last_focus_transition.take()
+    }
+
+    /// The element that a commit gave the focus to, while it still has it, and a number that every such move changes. An odd
+    /// number: the app asked for it (`Interaction::focus_request`, `Interaction::autofocus`, a step in a group with a roving
+    /// `tab_index`). A host that has a focus of its own follows when the number is another one.
+    #[inline]
+    pub fn focus_move(&self) -> (Option<NodeId>, u32) {
+        let (target, moves) = self.last_focus_move;
+        (target.filter(|_| self.interaction.focused() == target), moves)
     }
 
     /// Snapshots Pass 1's `changed_rects()` before post-commit focus recovery can overwrite or
@@ -121,7 +135,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     ) -> (FocusRecoveryResult, bool) {
         let last_input = self.interaction.last_input_modality();
         let current_focused = self.interaction.focused();
-        // Prune removed nodes from edge-triggered `Interaction::focus_request` tracking.
+        // Prune removed nodes from the edge-triggered `focus_request` / `autofocus` tracking.
         for &removed in &changes.removed {
             let idx = removed.index();
             if self.last_focus_request.get(idx).is_some_and(|&(nid, _)| nid == removed) {
@@ -132,7 +146,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         // recovering (moves its buffers, no allocation).
         let mut anchor = core::mem::take(self.interaction.focus_anchor_mut());
         let roving_group = anchor.was_roving_active.then_some(anchor.composite_group).flatten();
-        let mut from_focus_request = false;
+        let mut asked = false;
         let mut outcome = resolve_focus_recovery(
             store,
             &cascade_of(&self.layout, &self.interaction),
@@ -142,48 +156,56 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             None,
             &mut self.focus_dfs_scratch,
         );
-        // Honor edge-triggered `Interaction::focus_request` transitions on changed Interaction rows
-        // (zero work in steady state when no Interaction rows changed).
-        if let Some(touched) = changes.table(Interaction::slot()) {
+        // Honor edge-triggered `Interaction::focus_request` / `autofocus` transitions on changed Interaction rows, and the
+        // `autofocus` in an overlay that opens (zero work in steady state when neither changed).
+        let rows = changes.table(Interaction::slot());
+        let overlays = changes.table(Overlay::slot());
+        if rows.is_some() || overlays.is_some() {
             let oracle = cascade_of(&self.layout, &self.interaction);
             let scope_root = topmost_open_modal(store, &oracle, &mut self.focus_dfs_scratch)
                 .unwrap_or(NodeId::ROOT);
-            let mut requested: Option<NodeId> = None;
-            for &id in &touched.detached {
-                let idx = id.index();
-                if self.last_focus_request.get(idx).is_some_and(|&(nid, _)| nid == id) {
-                    self.last_focus_request[idx] = (NodeId::NULL, 0);
-                }
+            let seen = &mut self.last_focus_request;
+            let (mut requested, mut autofocused): (Option<NodeId>, Option<NodeId>) = (None, None);
+            for &id in rows.map_or(&[][..], |rows| &rows.detached) {
+                let _ = exchange_focus_bits(seen, id, !OPEN, 0);
             }
-            for &id in &touched.nodes {
+            for &id in overlays.map_or(&[][..], |overlays| &overlays.detached) {
+                let _ = exchange_focus_bits(seen, id, OPEN, 0);
+            }
+            for &id in rows.map_or(&[][..], |rows| &rows.nodes) {
                 if !store.is_live(id) {
                     continue;
                 }
-                let tok = store
-                    .try_row::<Interaction>(id)
-                    .map_or(FocusRequestToken::None, |i| i.focus_request());
-                let raw = tok as u8;
-                let idx = id.index();
-                let prev = self
-                    .last_focus_request
-                    .get(idx)
-                    .copied()
-                    .filter(|&(nid, _)| nid == id)
-                    .map_or(0, |(_, t)| t);
-                if raw != prev {
-                    if idx >= self.last_focus_request.len() {
-                        self.last_focus_request.resize(idx + 1, (NodeId::NULL, 0));
-                    }
-                    self.last_focus_request[idx] = (id, raw);
-                    if tok.is_some()
-                        && is_focusable_node(store, &oracle, id)
-                        && is_within_subtree(store, id, scope_root)
-                    {
-                        requested = Some(id);
-                    }
+                let row = store.try_row::<Interaction>(id);
+                let tok = row.map_or(FocusRequestToken::None, |i| i.focus_request());
+                let autofocus = row.is_some_and(|i| i.autofocus() && !i.disabled());
+                let now = tok as u8 | if autofocus { AUTOFOCUS } else { 0 };
+                let before = exchange_focus_bits(seen, id, !OPEN, now);
+                let is_request = tok.is_some() && tok as u8 != before & !AUTOFOCUS;
+                if (is_request || (autofocus && before & AUTOFOCUS == 0))
+                    && is_focusable_node(store, &oracle, id)
+                    && is_within_subtree(store, id, scope_root)
+                {
+                    *(if is_request { &mut requested } else { &mut autofocused }) = Some(id);
                 }
             }
-            if let Some(next) = requested {
+            for &id in overlays.map_or(&[][..], |overlays| &overlays.nodes) {
+                let is_open = store.is_live(id) && is_open_overlay(store, id);
+                let was_open = exchange_focus_bits(seen, id, OPEN, if is_open { OPEN } else { 0 }) != 0;
+                if !is_open || was_open || autofocused.is_some_and(|auto| is_within_subtree(store, auto, id)) {
+                    continue;
+                }
+                let wants = |store: &NodeStore, id| {
+                    is_focusable_self(store, id) && store.try_row::<Interaction>(id).is_some_and(|i| i.autofocus())
+                };
+                autofocused = first_matching_in_subtree(store, &oracle, id, &mut self.focus_dfs_scratch, wants)
+                    .filter(|&auto| is_within_subtree(store, auto, scope_root))
+                    .or(autofocused);
+            }
+            // A request for a container (a dialog) means the element in it that has `autofocus`. Else a request wins.
+            let inside = |asked: NodeId| autofocused.filter(|&auto| is_within_subtree(store, auto, asked));
+            let next = requested.map(|asked| inside(asked).unwrap_or(asked)).or(autofocused);
+            if let Some(next) = next {
                 snapshot_focus_anchor(
                     store,
                     &oracle,
@@ -205,7 +227,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         modality: FocusModality::Programmatic,
                         focus_visible: fv,
                     };
-                    from_focus_request = true;
+                    asked = true;
                 }
             }
         }
@@ -238,9 +260,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     layout_rerun = true;
                 }
                 // Reveal newly focused targets only on active roving-tabindex navigation within
-                // the same composite group; recovery and explicit `Interaction::focus_request`
-                // must preserve retained scroll offsets.
-                let is_roving_step = !from_focus_request
+                // the same composite group; recovery and an element that asks for the focus must
+                // preserve retained scroll offsets.
+                let is_roving_step = !asked
                     && previous.is_some_and(|p| {
                         store
                             .try_row::<Interaction>(p)
@@ -280,6 +302,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     .last_focus_transition
                     .map_or(previous, |(orig_prev, _, _)| orig_prev);
                 self.last_focus_transition = Some((prev, Some(next), focus_visible));
+                let moves = self.last_focus_move.1;
+                self.last_focus_move =
+                    (Some(next), (moves & !1).wrapping_add(2) | u32::from(asked || is_roving_step));
                 (outcome, layout_rerun)
             }
             FocusRecoveryResult::Cleared { previous } => {
@@ -308,6 +333,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
         }
     }
+}
+
+/// Sets the bits `mask` of what is remembered for `id`, and returns what they were.
+fn exchange_focus_bits(seen: &mut Vec<(NodeId, u8)>, id: NodeId, mask: u8, now: u8) -> u8 {
+    let idx = id.index();
+    let before = seen.get(idx).filter(|&&(nid, _)| nid == id).map_or(0, |&(_, bits)| bits);
+    if before & mask != now {
+        if idx >= seen.len() {
+            seen.resize(idx + 1, (NodeId::NULL, 0));
+        }
+        seen[idx] = (id, before & !mask | now);
+    }
+    before & mask
 }
 
 #[cfg(all(test, feature = "taffy"))]

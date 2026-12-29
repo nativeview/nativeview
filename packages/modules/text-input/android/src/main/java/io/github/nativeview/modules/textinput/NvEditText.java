@@ -1,7 +1,9 @@
 package io.github.nativeview.modules.textinput;
 
 import android.content.Context;
+import android.graphics.Rect;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.InputFilter;
@@ -12,11 +14,13 @@ import android.text.Spanned;
 import android.text.TextWatcher;
 import android.text.style.UnderlineSpan;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.ViewParent;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputConnectionWrapper;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 
 import io.github.nativeview.android.NvAndroidViewSurface;
@@ -61,6 +65,7 @@ final class NvEditText extends EditText {
     private boolean hasLastKey, lastKeyConsumed;
     private int batchDepth;
     private int textChangeDepth;
+    private boolean pendingKeyboard;
     private boolean pendingCommit;
     private boolean pendingSelectionChange;
     private boolean pendingStripUnderline;
@@ -125,6 +130,49 @@ final class NvEditText extends EditText {
                     if (textChangeDepth == 0) flushPendingSelection();
                 }
             }
+        });
+    }
+
+    /**
+     * Takes the focus that the app or the engine moved here. On a touch screen this opens the keyboard, as a tap does; with
+     * a remote control or a hardware keyboard, it stays closed.
+     */
+    boolean focusWithKeyboard() {
+        if (!requestFocus()) return false;
+        pendingKeyboard = isInTouchMode() && getShowSoftInputOnFocus();
+        showPendingKeyboard();
+        return true;
+    }
+
+    /** The system opens the keyboard only for a window that has the focus itself, so a field in a new window waits for it. */
+    private void showPendingKeyboard() {
+        if (!pendingKeyboard || !hasWindowFocus()) return;
+        pendingKeyboard = false;
+        post(() -> {
+            final InputMethodManager keyboard = getContext().getSystemService(InputMethodManager.class);
+            if (keyboard != null && isFocused()) keyboard.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+        });
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        showPendingKeyboard();
+    }
+
+    /** The keyboard closes with the field, unless another one has the focus then. The system leaves it open. */
+    @Override
+    protected void onFocusChanged(boolean focused, int direction, Rect previouslyFocusedRect) {
+        super.onFocusChanged(focused, direction, previouslyFocusedRect);
+        if (focused) return;
+        pendingKeyboard = false;
+        final View root = getRootView();
+        final IBinder window = getWindowToken();
+        if (window == null || !hasWindowFocus()) return;
+        root.post(() -> {
+            final View next = root.findFocus();
+            final InputMethodManager keyboard = getContext().getSystemService(InputMethodManager.class);
+            if (keyboard != null && (next == null || !next.onCheckIsTextEditor())) keyboard.hideSoftInputFromWindow(window, 0);
         });
     }
 

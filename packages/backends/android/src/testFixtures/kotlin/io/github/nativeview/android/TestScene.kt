@@ -123,13 +123,19 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
         return this
     }
 
-    /** The `close_target` / `topmost_modal` scene facts (node indices, `0`: none). */
+    /** The `focus_target` / `focus_moves` scene facts: the engine gave [index] the focus; odd [moves]: it asked for it. */
+    fun focusMove(index: Int, moves: Int): TestScene {
+        builder.focusMove(index, moves)
+        return this
+    }
+
     /** The `box_kinds` fact of node `index` (`NvRuntimeAbi.BOX_KIND_*`). */
     fun boxKind(index: Int, kind: Int): TestScene {
         builder.boxKind(index, kind)
         return this
     }
 
+    /** The `close_target` / `topmost_modal` scene facts (node indices, `0`: none). */
     fun facts(closeTarget: Int, topmostModal: Int, backHandler: Boolean = false): TestScene {
         builder.closeTarget(closeTarget).topmostModal(topmostModal).backHandler(backHandler)
         return this

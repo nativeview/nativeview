@@ -335,7 +335,7 @@ class NvQtWidget::Impl final : public QtHost {
   bool trap_tab(bool next);
   /// After a sync: the shared `host::settle_overlay_focus` (opener restore, modal trap, blur out of
   /// a closed modal; a blur focuses the owner so keys still reach the root).
-  void settle_overlay_focus();
+  bool settle_overlay_focus();  // `false`: a focus callback destroyed the host
   [[nodiscard]] std::optional<QColor> scrim_color(size_t index) const;
   void resize_layers(const QSize& size);
   [[nodiscard]] uint32_t next_drag_session_id() noexcept { return ++drag_session_seq_; }

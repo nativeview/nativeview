@@ -36,7 +36,7 @@ void runOverlayFocusRestore(Check c) {
   const modal = 1;
   const light = 0;
 
-  OverlayFocusStep sync(List<(int, int)> ovs, int before, int after, {int dead = 0}) {
+  OverlayFocusStep sync(List<(int, int)> ovs, int before, int after, {int dead = 0, (int, int) move = (0, 0)}) {
     final tree = _MapFocusTree(dead: dead);
     final ids = ovs.map((e) => e.$1).toList();
     var topmostModal = 0;
@@ -64,7 +64,14 @@ void runOverlayFocusRestore(Check c) {
     }
 
     m.updateIds(ids, before);
-    return m.settleRaw(topmostModal: topmostModal, inActiveLayer: inActive, focused: after, tree: tree);
+    return m.settleRaw(
+      topmostModal: topmostModal,
+      inActiveLayer: inActive,
+      focused: after,
+      tree: tree,
+      movedTo: move.$1,
+      moves: move.$2,
+    );
   }
 
   const a = (10, modal), b = (20, modal), cc = (40, modal), pop = (30, light);
@@ -128,4 +135,33 @@ void runOverlayFocusRestore(Check c) {
     const OverlayFocusStep(OverlayFocusAction.restore, 5),
     'closing both nested modals restores outer opener 5',
   );
+
+  // The host follows the engine: an element that asked first, then the opener of a closed overlay, then, without a usable focus, any other move.
+  OverlayFocusStep to(int node) => OverlayFocusStep(OverlayFocusAction.restore, node);
+  m.clear();
+  c.eq(sync(const [], 5, 5, move: (1, 3)), to(1), 'an element asks for the focus');
+  c.eq(sync(const [], 5, 5, move: (1, 3)), OverlayFocusStep.keep, 'once, not again with the next frame');
+  c.eq(sync(const [], 0, 0, move: (5, 5)), to(5), 'nothing had the focus');
+  c.eq(sync(const [], 5, 5, move: (5, 7)), OverlayFocusStep.keep, 'it has the focus already');
+  c.eq(sync(const [], 5, 5, move: (0, 9)), OverlayFocusStep.keep, 'people moved the focus on');
+  c.eq(sync(const [], 5, 5, move: (1, 9)), OverlayFocusStep.keep, 'that move is over');
+  c.eq(sync(const [], 5, 5, dead: 5, move: (1, 12)), to(1), 'the next one after a removed element');
+  c.eq(sync(const [], 5, 5, dead: 5, move: (0, 14)), OverlayFocusStep.blur, 'no next one');
+  c.eq(sync(const [], 5, 5, move: (1, 16)), OverlayFocusStep.keep, 'a usable focus stays: the engine does not know every one');
+  c.eq(sync(const [], 5, 5, move: (1, 19)), to(1), 'unless an element asks');
+  m.clear();
+  c.eq(sync(const [pop], 5, 31), OverlayFocusStep.keep, 'menu opened');
+  c.eq(sync(const [], 31, 31, move: (1, 2)), to(5), 'the opener wins over a recovery');
+  c.eq(sync(const [pop], 5, 31, move: (1, 2)), OverlayFocusStep.keep, 'menu opened again');
+  c.eq(sync(const [], 31, 31, move: (1, 5)), to(1), 'an element that asks wins over the opener');
+  m.clear();
+  c.eq(sync(const [a], 5, 5, move: (11, 2)), to(11), 'into the opened modal');
+  c.eq(m.opener, 5, 'its opener is remembered');
+  c.eq(sync(const [a], 11, 11, move: (5, 5)), OverlayFocusStep.keep, 'not out of the modal');
+  m.clear();
+  c.eq(sync(const [a], 5, 5, move: (0, 2)), OverlayFocusStep.trap, 'the modal takes the focus without a move');
+  c.eq(sync(const [a], 0, 0, move: (0, 2)), OverlayFocusStep.keep, 'once: an unfocused window is left alone then');
+  c.eq(sync(const [a], 0, 5, move: (0, 2)), OverlayFocusStep.trap, 'a focus outside of the modal is not');
+  m.clear();
+  c.eq(sync(const [], 5, 5, move: (1, 3)), to(1), 'a new surface counts again');
 }

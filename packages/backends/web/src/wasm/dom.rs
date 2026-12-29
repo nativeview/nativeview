@@ -547,13 +547,19 @@ impl WebBackend {
         //    fallback positioning).
         self.renderer.sync_connected_plugins(store, &self.live_elements);
         self.sync_roving_tabindex_focus(&doc, store);
-        let mut autofocus_moved = false;
+        // An element with `autofocus` wins over the one around it (a field in a dialog), as in `LaidOutScene`.
+        let mut autofocused = None;
         for id in self.pending_autofocus.drain(..) {
-            if store.is_live(id) && store.try_row::<Interaction>(id).is_some_and(|i| i.autofocus() && !i.disabled()) {
-                autofocus_moved |= crate::focus_recovery::focus_dom_node(&doc, &self.live_elements, id, false);
+            if store.is_live(id)
+                && store.try_row::<Interaction>(id).is_some_and(|i| i.autofocus() && !i.disabled())
+                && !autofocused.is_some_and(|auto| nativeview_engine::is_within_subtree(store, auto, id))
+                && crate::focus_recovery::focus_dom_node(&doc, &self.live_elements, id, false)
+            {
+                autofocused = Some(id);
             }
         }
-        autofocus_moved |= self.flush_pending_focus_requests(&doc, store);
+        self.pending_focus_request.retain(|&id| !autofocused.is_some_and(|auto| nativeview_engine::is_within_subtree(store, auto, id)));
+        let autofocus_moved = self.flush_pending_focus_requests(&doc, store) || autofocused.is_some();
         self.post_commit_focus_recovery(&doc, &mount_root, store, deferred_focus_recovery, autofocus_moved);
         let pending_scroll = std::mem::take(&mut self.pending_scroll_sync);
         for id in pending_scroll {

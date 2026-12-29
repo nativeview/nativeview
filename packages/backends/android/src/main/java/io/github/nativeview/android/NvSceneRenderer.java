@@ -235,6 +235,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             prealloc.onFrameEnd();
             prealloc.scheduleIfNeeded();
         }
+        overlayLayer.settleFocus(s, surface, focusedBefore, this);  // now, so that the app hears of the focus and blur
     }
 
     /** Every live non-inline node: removes views of dead / inline ids, upserts, links, and places all. */

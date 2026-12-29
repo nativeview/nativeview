@@ -161,17 +161,12 @@ class NvSurfaceController(
 
     init {
         host.setFrameListener { reader, resources ->
-            val epochChanged = scene.sceneEpoch != 0 && reader.sceneEpoch() != scene.sceneEpoch
-            val focusedBefore = if (epochChanged) {
-                overlayFocus.clear()
-                focusedNodeId = 0
-                0
-            } else {
-                focusedNodeId
-            }
+            if (scene.sceneEpoch != 0 && reader.sceneEpoch() != scene.sceneEpoch) resetOverlayFocus()
+            val focusedBefore = focusedNodeId
             NvSceneCapture.capture(reader, resources, scene, components); sticky.syncScene(reader)
+            val frame = ++framesSettled
             overlayFocus.settleHost(reader, focusedBefore, overlayFocusHost)
-            if (focusedNodeId != 0) {
+            if (focusedNodeId != 0 && frame == framesSettled) {  // else a frame inside of this one had the last word
                 val idx = reader.resolve(focusedNodeId)
                 if (idx < 0 || reader.facts().focusableAt(idx) == 0) setFocusedNode(0)
             }
@@ -314,9 +309,9 @@ class NvSurfaceController(
         p0: Int = 0, p1: Int = 0, p2: Int = 0, p3: Int = 0, p4: Int = 0, p5: Int = 0,
     ): Int = host.send { it.tableEventText(tableKey, eventId, nodeId, now(), flags, p0, p1, p2, p3, p4, p5, text) }
 
+    /** The native focus of a component changed. The app hears of a move once, also of one that began here. */
     fun focusChanged(nodeId: Int, focused: Boolean) {
-        if (focused) focusedNodeId = nodeId else if (focusedNodeId == nodeId) focusedNodeId = 0
-        host.send { if (focused) it.focus(nodeId, now()) else it.blur(nodeId, now()) }
+        if (focused) setFocusedNode(nodeId) else if (focusedNodeId == nodeId) setFocusedNode(0)
     }
 
     fun dispatchCustom(name: String, payload: ByteArray? = null, nodeId: Int = 0, flags: Int = 0): Int =
@@ -508,6 +503,7 @@ class NvSurfaceController(
     private val focusTargetOut = IntArray(1)
     private val focusFlagsOut = IntArray(1)
     private val overlayFocus = OverlayFocusRestore()
+    private var framesSettled = 0
     var focusedNodeId: Int by mutableIntStateOf(0)
         private set
 

@@ -188,6 +188,76 @@ void test_field_editor_modal_focus() {
   [view.nvHost clearNativeNodeViews];
 }
 
+/// The native focus follows the focus of the engine: a field with `autofocus` gets it when it comes into the page, also when
+/// the page was drawn before it had a window, a field that asks with `focus_request` gets it, and the next one gets it when
+/// the focused field goes away.
+void test_focus_moves_of_the_engine() {
+  constexpr uint32_t kFirst = 2u, kSecond = 3u, kThird = 4u;
+  RCTNvMacComponentView *view = make_view();
+  [view registerTablePlugin:nv::text_input::apple::make_text_input_view_component()];
+  NvAppleComponentHost *host = view.nvHost;
+  uint64_t rev = 0u;
+  const auto field = [](Nv02FrameBuilder &b, uint32_t id, bool autofocus, uint32_t request) {
+    auto inter = defaults(NV_TABLE_INTERACTION_DEFAULTS);
+    b.patch(slot(NV_TABLE_INTERACTION_KEY), id,
+            set_field(inter, NV_TABLE_INTERACTION_FOCUSABLE, 1u) |
+                set_field(inter, NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS, 1u) |
+                set_field(inter, NV_TABLE_INTERACTION_AUTOFOCUS, autofocus ? 1u : 0u) |
+                set_field(inter, NV_TABLE_INTERACTION_FOCUS_REQUEST, request),
+            inter);
+  };
+  const auto submit = [&](Nv02FrameBuilder &b) -> BOOL {
+    const std::vector<uint8_t> frame = b.finish();
+    return [host submitNv02Frame:[NSData dataWithBytes:frame.data() length:frame.size()]];
+  };
+  {
+    Nv02FrameBuilder b(++rev);
+    b.declare_core_tables()
+        .declare({Key64{NV_TABLE_TEXT_INPUT_KEY}, Key64{NV_TABLE_TEXT_INPUT_SCHEMA_HASH}, kTextInputSlot,
+                  NV_TABLE_TEXT_INPUT_DENSE == 0, static_cast<uint16_t>(NV_TABLE_TEXT_INPUT_FLAGS),
+                  NV_TABLE_TEXT_INPUT_DEFAULTS, NV_TABLE_TEXT_INPUT_WORD_EFFECTS,
+                  NV_TABLE_TEXT_INPUT_STR_WORDS, NV_TABLE_TEXT_INPUT_RESOURCE_WORDS, "nv.text_input",
+                  static_cast<uint8_t>(NV_TABLE_TEXT_INPUT_REALIZATION_PRIORITY)})
+        .create_nodes({1u, kFirst, kSecond, kThird});
+    for (const uint32_t id : {kFirst, kSecond, kThird}) {
+      b.patch(kTextInputSlot, id, 0u, defaults(NV_TABLE_TEXT_INPUT_DEFAULTS));
+      b.set_string(kTextInputSlot, id, NV_TABLE_TEXT_INPUT_VALUE.word, "v");
+      field(b, id, id == kSecond, 0u);
+    }
+    b.set_children(1u, {kFirst, kSecond, kThird});
+    CHECK(submit(b));
+  }
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                                 styleMask:NSWindowStyleMaskTitled
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+  window.contentView = view;
+  const auto is_editing = [&](uint32_t id) {
+    return [window.firstResponder isKindOfClass:[NSText class]] && focused(window) == [view nativeViewForNodeId:id];
+  };
+  CHECK(is_editing(kSecond));
+
+  // A click moves the focus on: the next frame does not bring it back.
+  CHECK([window makeFirstResponder:[view nativeViewForNodeId:kFirst]] && is_editing(kFirst));
+  {
+    Nv02FrameBuilder b(++rev);
+    b.set_string(kTextInputSlot, kThird, NV_TABLE_TEXT_INPUT_VALUE.word, "w");
+    CHECK(submit(b) && is_editing(kFirst));
+  }
+  {
+    Nv02FrameBuilder b(++rev);
+    field(b, kThird, false, 1u);
+    CHECK(submit(b) && is_editing(kThird));
+  }
+  {
+    Nv02FrameBuilder b(++rev);
+    b.set_children(1u, {kFirst, kSecond});
+    b.remove_nodes({kThird});
+    CHECK(submit(b) && (is_editing(kFirst) || is_editing(kSecond)));
+  }
+  [view.nvHost clearNativeNodeViews];
+}
+
 void test_retained_overlay_paint() {
   nv::apple::TopLayerHost host;
   NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
@@ -327,6 +397,7 @@ int main() {
     CHECK(overlayCont.subviews.count == 0u && !host.hasOpenModalOverlay);
     test_retained_overlay_paint();
     test_field_editor_modal_focus();
+    test_focus_moves_of_the_engine();
     std::printf("macos_top_layer_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }
   return g_failures == 0 ? 0 : 1;

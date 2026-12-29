@@ -317,6 +317,7 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
     const CGFloat scale = [self nvCurrentDisplayScale];
     if (self.layer != nil) self.layer.contentsScale = scale;
     [self propagateBoundsToNvHost];
+    [_nvHost settleFocusInWindow];
   }
 }
 #else
@@ -348,6 +349,7 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
   [super didMoveToWindow];
   if (self.window != nil) {
     [self _nvDisplayScaleDidChange];
+    [_nvHost settleFocusInWindow];
   }
 }
 
