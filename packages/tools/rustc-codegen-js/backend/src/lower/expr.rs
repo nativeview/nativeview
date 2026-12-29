@@ -101,7 +101,7 @@ pub(super) fn lower_rvalue(cx: &LowerCx<'_>, rv: &IrRvalue) -> (Vec<Stmt>, Expr)
                 }
                 IrUnOp::Neg => mask_int(cx.types, *ty, jsast::unary(UnOp::Neg, val)),
                 IrUnOp::PtrMetadata => match ptr_pointee(cx.types, *ty)
-                    .and_then(|p| cx.types.get(p))
+                    .and_then(|p| cx.types.get(super::cast::peel_transparent(cx.types, p)))
                     .map(|i| &i.kind)
                 {
                     Some(TypeKind::Str) => jsast::rt_call("str_len", vec![val]),

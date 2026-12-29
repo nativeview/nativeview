@@ -144,7 +144,7 @@ is_pending() {
 # Collect the tests to run. `prelude.rs` is the core suite's shared header, not a
 # test of its own.
 all_core_sources() {
-	ls "$core_dir"/*.rs 2>/dev/null | grep -v '/prelude\.rs$' | sort
+	find "$core_dir" -type f -name "${1:-*}.rs" ! -name prelude.rs | sort
 }
 
 selected=${1:-}
@@ -155,9 +155,7 @@ if [ -n "$selected" ]; then
 	name=${name%.rs}
 	if [ -f "$tests_dir/$name.rs" ]; then
 		sources=$tests_dir/$name.rs
-	elif [ -f "$core_dir/$name.rs" ] && [ "$name" != prelude ]; then
-		core_sources=$core_dir/$name.rs
-	else
+	elif ! core_sources=$(all_core_sources "$name") || [ -z "$core_sources" ]; then
 		echo "test.sh: no such test: $name" >&2
 		echo "test.sh: available:" >&2
 		{ ls "$tests_dir"/*.rs 2>/dev/null; all_core_sources; } | while read -r f; do
@@ -193,15 +191,15 @@ record() {
 }
 
 if [ -z "$selected" ]; then
-	echo "==> runtime/linear.test.mjs"
+	echo "==> runtime/linear.test.mjs + runtime/dyn.test.mjs"
 	total=$((total + 1))
-	if node --test "$root/runtime/linear.test.mjs" >"$log_dir/linear.test.log" 2>&1; then
+	if node --test "$root/runtime/linear.test.mjs" "$root/runtime/dyn.test.mjs" >"$log_dir/linear.test.log" 2>&1; then
 		echo "    ok"
-		record "runtime/linear" PASS "unit tests"
+		record "runtime/linear+dyn" PASS "unit tests"
 	else
 		echo "    failed:"
 		sed 's/^/    /' "$log_dir/linear.test.log"
-		record "runtime/linear" FAIL runtime-error
+		record "runtime/linear+dyn" FAIL runtime-error
 	fi
 	echo "==> runtime/wbg.test.mjs"
 	total=$((total + 1))
@@ -389,11 +387,11 @@ core_externs=(--extern "nativeview_js_host=$js_host_rlib")
 for src in $core_sources; do
 	name=$(basename -- "${src%.rs}")
 	out="$core_build_dir/$name.js"
-	expected="$core_dir/$name.expected"
-	expect_fail="$core_dir/$name.expect_fail"
-	expect_abort="$core_dir/$name.expect_abort"
-	maxbytes_file="$core_dir/$name.maxbytes"
-	absent="$core_dir/$name.absent"
+	expected="${src%.rs}.expected"
+	expect_fail="${src%.rs}.expect_fail"
+	expect_abort="${src%.rs}.expect_abort"
+	maxbytes_file="${src%.rs}.maxbytes"
+	absent="${src%.rs}.absent"
 	actual="$log_dir/$name.actual"
 	compile_log="$log_dir/$name.compile.log"
 	run_log="$log_dir/$name.run.log"

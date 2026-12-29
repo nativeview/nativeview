@@ -3,7 +3,7 @@
 mod fat;
 mod reproject;
 
-pub(crate) use fat::{build_fat, raw_to_ref, ref_to_raw};
+pub(crate) use fat::{build_fat, dyn_tail, dyn_tail_layout, raw_to_ref, ref_to_raw};
 
 use super::*;
 use reproject::{reproject_to_field, reshape_to_tail};
@@ -105,6 +105,24 @@ pub(super) fn cast_pointer_at<'tcx>(
     // pointees survive the peeling as one type.
     if from == to {
         return value;
+    }
+    // A wide cast with the same vtable metadata preserves both halves. In
+    // particular, with_metadata_of may ask only for the target metadata before
+    // the raw aggregate supplies its actual data pointer.
+    if !from.is_sized(tcx, typing_env())
+        && matches!(crate::value::leaf_unsized_tail(tcx, from).kind(), ty::Dynamic(..))
+    {
+        if !to.is_sized(tcx, typing_env())
+            && matches!(crate::value::leaf_unsized_tail(tcx, to).kind(), ty::Dynamic(..))
+        {
+            return value;
+        }
+        if is_zst(tcx, to) {
+            return jsast::member(value, PTR);
+        }
+        if matches!(from.kind(), ty::Dynamic(..)) && to == tcx.types.u8 {
+            return jsast::rt_call("dyn_bytes", vec![value]);
+        }
     }
     // A pointer to a zero sized pointee names no place of its own, so what it carries is decided
     // by what it is *for*: it exists to be cast back, and the one thing every user of one does

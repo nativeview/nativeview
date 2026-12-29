@@ -203,6 +203,55 @@ globalThis.__rt.retype_rc = (p, header_mk, tail_es, len) => {
   return { ptr: { buf, off: 0 }, meta: len };
 };
 
+// A dyn tail occupies one field of a record. Its vtable measures that field in
+// bytes. Align the tail first, then pad the whole record to its greater alignment.
+globalThis.__rt._dyn_offset = (meta, prefix) => (prefix + meta[2] - 1) & -meta[2];
+globalThis.__rt.dyn_size = (meta, prefix, align) => {
+  const a = Math.max(align, meta[2]);
+  return (globalThis.__rt._dyn_offset(meta, prefix) + meta[1] + a - 1) & -a;
+};
+
+globalThis.__rt.dyn_tail = (ptr, meta, prefix, align) => {
+  // Reattaching metadata to an existing pointer must never reset live fields.
+  // Only an untouched allocator block needs an initial record for header writes.
+  const block = ptr && ptr.off === 0 && globalThis.__rt._heap_block(ptr.buf);
+  if (block && block.fresh && block.linear === undefined) {
+    const bytes = globalThis.__rt.dyn_size(meta, prefix, align);
+    if (bytes > block.bytes || block.zeroed || ptr.buf.some(v => v !== undefined)) {
+      throw new Error("rustc_codegen_js: invalid or initialized allocation for a dynamic tail");
+    }
+    const record = {};
+    ptr.buf.length = 1;
+    ptr.buf[0] = record;
+    block.fresh = false;
+    block.es = block.bytes;
+    block.dynOffset = globalThis.__rt._dyn_offset(meta, prefix);
+    block.dynAlign = Math.max(align, meta[2]);
+    block.dynSize = meta[1];
+    globalThis.__rt._boxes.set(record, ptr);
+  }
+  return { ptr, meta };
+};
+
+// An erased receiver can be byte-backed even when the owner and its reference
+// counts use JS slots. Keep the receiver's bytes at their real aligned offset.
+// The reverse index lives exactly as long as the owning allocation.
+globalThis.__rt._dyn_headers = new Map();
+globalThis.__rt._copy_dyn_linear = (dst, src, count) => {
+  const slot = globalThis.__rt._boxes.get(dst.buf);
+  const block = slot && globalThis.__rt._heap_block(slot.buf);
+  if (!block || block.dynKey !== dst.off) return false;
+  if (count !== block.dynSize || (dst.bo | 0) !== 0) {
+    throw new Error("rustc_codegen_js: partial copy into a dynamic tail");
+  }
+  if (block.dynBase === undefined) {
+    block.dynBase = globalThis.__rt.lin_alloc(block.bytes, block.dynAlign);
+    globalThis.__rt._dyn_headers.set(block.dynBase, slot);
+  }
+  globalThis.__rt.lin_copy(block.dynBase + block.dynOffset, src, count);
+  return true;
+};
+
 // _register(buf, bytes, zeroed): a new block, and the pointer to its start.
 globalThis.__rt._register = (buf, bytes, zeroed) => {
   globalThis.__rt._blocks.set(buf, { bytes, es: 1, fresh: true, zeroed });
@@ -265,7 +314,10 @@ globalThis.__rt.dealloc = (p, size, align) => {
     globalThis.__rt._blocks.delete(buf);
     globalThis.__rt._freed.add(buf);
     if (Array.isArray(buf)) buf.length = 0;
-    if (block.linear !== undefined) {
+    if (block.dynBase !== undefined) {
+      globalThis.__rt._dyn_headers.delete(block.dynBase);
+      globalThis.__rt.lin_dealloc(block.dynBase, block.bytes, block.dynAlign);
+    } else if (block.linear !== undefined) {
       globalThis.__rt.lin_dealloc(block.linear, size, align);
     }
     return;
@@ -512,7 +564,10 @@ globalThis.__rt.box_new = (x) => {
 globalThis.__rt.rc_from_raw = (p, offset) => {
   if (typeof p === "number") {
     if ((p & 0x80000000) !== 0) p = globalThis.__rt.from_handle(p);
-    else return (p - (offset >>> 0)) >>> 0;
+    else {
+      const base = (p - (offset >>> 0)) >>> 0;
+      return globalThis.__rt._dyn_headers.get(base) ?? base;
+    }
   }
   if (p === null || typeof p !== "object") return p;
   if (p.ptr !== undefined && p.buf === undefined) {

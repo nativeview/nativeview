@@ -86,7 +86,17 @@ pub(super) fn lower_cast(
             // `*const dyn Tr as *const ()`): extract the thin data pointer and unwrap a slice's
             // element type so subsequent `scale` / `unscale` / `to_linear` checks see `T`, not `[T]`.
             let (val, from_p) = if cx.type_size(from_ty) == 8 && cx.type_size(to_ty) == 4 {
-                match from_p.and_then(|p| cx.types.get(p)).map(|i| &i.kind) {
+                let shape = from_p.map(|ty| peel_transparent(cx.types, ty));
+                match shape.and_then(|p| cx.types.get(p)).map(|i| &i.kind) {
+                    Some(TypeKind::DynTrait) if to_p.is_some_and(|tp| cx.is_zst(tp)) => {
+                        return (Vec::new(), jsast::member(val, "ptr"));
+                    }
+                    Some(TypeKind::DynTrait) if matches!(
+                        to_p.and_then(|tp| cx.types.get(tp)).map(|info| &info.kind),
+                        Some(TypeKind::Scalar(ScalarKind::Int { bits: 8, signed: false }))
+                    ) => {
+                        return (Vec::new(), jsast::rt_call("dyn_bytes", vec![val]));
+                    }
                     Some(TypeKind::Slice(elem)) => {
                         let elem = *elem;
                         let thin = if cx.byte_set.contains(elem)
@@ -242,12 +252,35 @@ pub(super) fn lower_cast(
     }
 }
 
+/// The vtable describes the leaf. The enclosing record contributes a static
+/// prefix and minimum alignment. A transparent wrapper adds neither.
+pub(super) fn dyn_layout(cx: &LowerCx<'_>, ty: TypeId) -> Option<(u64, u64)> {
+    let root = peel_transparent(cx.types, ty);
+    let mut current = root;
+    loop {
+        match &cx.types.get(current)?.kind {
+            TypeKind::DynTrait => {
+                return Some((u64::from(cx.type_size(root)), u64::from(cx.type_align(root))));
+            }
+            TypeKind::Struct { fields, unsized_tail: Some(index), .. } => {
+                current = peel_transparent(cx.types, fields.get(*index)?.ty);
+            }
+            _ => return None,
+        }
+    }
+}
+
 pub(super) fn convert_wide_ptr(
     cx: &LowerCx<'_>,
     from_p: Option<TypeId>,
     to_p: Option<TypeId>,
     val: &Expr,
 ) -> Option<(Vec<Stmt>, Expr)> {
+    if from_p.and_then(|ty| dyn_layout(cx, ty)).is_some()
+        && to_p.and_then(|ty| dyn_layout(cx, ty)).is_some()
+    {
+        return Some((Vec::new(), val.clone()));
+    }
     let from_is_slice = from_p.is_some_and(|p| {
         matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Slice(_) | TypeKind::Str))
     });

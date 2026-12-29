@@ -146,6 +146,12 @@ globalThis.__rt.addr = (p, size) => {
   if (typeof p !== "object") return 0;
   if (p._enumLinAddr !== undefined) return p._enumLinAddr >>> 0;
   if (p.buf === globalThis.__rt.U8 && typeof p.off === "number") return p.off >>> 0;
+  const field = typeof p.off === "string";
+  const owner = field ? globalThis.__rt._boxes.get(p.buf) : globalThis.__rt._rc_of.get(p);
+  const block = owner && globalThis.__rt._blocks.get(owner.buf);
+  if (block?.dynOffset !== undefined && (!field || p.off === block.dynKey)) {
+    return globalThis.__rt.addr(owner, 1) + block.dynOffset;
+  }
   const cmeta = globalThis.__rt._chunk_meta && globalThis.__rt._chunk_meta.get(p.buf);
   if (cmeta !== undefined) {
     return globalThis.__rt.addr(
@@ -274,10 +280,26 @@ globalThis.__rt.ptr_cmp = (a, b, size) => {
 // ---------------------------------------------------------------------------
 
 globalThis.__rt.dyn_field = (rec, key) => {
+  const slot = globalThis.__rt._boxes.get(rec);
+  const block = slot && globalThis.__rt._blocks.get(slot.buf);
+  if (block?.dynOffset !== undefined) {
+    block.dynKey = key;
+    if (block.dynBase !== undefined) return block.dynBase + block.dynOffset;
+  }
   const v = rec[key];
   const isPtrVal = v !== null && typeof v === "object"
     && (("buf" in v && "off" in v) || ("ptr" in v && Array.isArray(v.meta)));
-  return v !== null && typeof v === "object" && !isPtrVal ? v : { buf: rec, off: key };
+  if (v === null || typeof v !== "object" || isPtrVal) return { buf: rec, off: key };
+  if (block?.dynOffset !== undefined) {
+    // The box was consumed by the move. Subsequent erasure and from_raw must
+    // refer to the new field, including when the old box has been freed.
+    globalThis.__rt._rc_of.set(v, slot);
+    const old = globalThis.__rt._boxes.get(v);
+    if (!old || globalThis.__rt._freed.has(old.buf)) {
+      globalThis.__rt._boxes.set(v, { buf: rec, off: key });
+    }
+  }
+  return v;
 };
 
 globalThis.__rt.fat_field_ptr = (p, off, name, meta) => {

@@ -200,6 +200,8 @@ globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone, kind) => {
   if (dst.buf === globalThis.__rt.U8 && src.buf === globalThis.__rt.U8) {
     return globalThis.__rt.lin_copy(dst.off, src.off, count * (kind ? strideOf(kind) : 1));
   }
+  if (typeof dst.off === "string" && src.buf === globalThis.__rt.U8 &&
+      globalThis.__rt._copy_dyn_linear(dst, src.off, count)) return;
   if (kind && (dst.buf === globalThis.__rt.U8 || src.buf === globalThis.__rt.U8)) {
     const stride = strideOf(kind);
     const dv = globalThis.__rt.DV;

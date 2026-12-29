@@ -181,39 +181,34 @@ pub(super) fn lower_ext_intrinsic(
             Some(write_place(cx, dest, expr))
         }
 
-        "size_of_val" => {
+        "size_of_val" | "align_of_val" => {
             let ty = t0?;
-            let p = arg(0);
+            let size = name == "size_of_val";
+            if cx.types.get(ty).is_some_and(|info| !info.is_sized)
+                && let Some((prefix, align)) = super::cast::dyn_layout(cx, ty)
+            {
+                let layout = crate::ptr::dyn_tail_layout(
+                    jsast::member(arg(0), "meta"),
+                    prefix,
+                    align,
+                    size,
+                );
+                return Some(write_place(cx, dest, layout));
+            }
             let expr = match cx.types.get(ty).map(|i| &i.kind) {
-                Some(TypeKind::Slice(elem)) => {
-                    let stride = cx.type_size(*elem);
-                    jsast::binary(
-                        BinOp::UShr,
-                        jsast::method_call(
-                            jsast::id("Math"),
-                            "imul",
-                            vec![jsast::member(p, "len"), jsast::num(stride as f64)],
-                        ),
-                        jsast::num(0),
-                    )
-                }
-                Some(TypeKind::Str) => jsast::rt_call("str_len", vec![p]),
-                Some(TypeKind::DynTrait) => {
-                    jsast::index(jsast::member(p, "meta"), jsast::num(1))
-                }
-                _ => jsast::num(cx.type_size(ty) as f64),
-            };
-            Some(write_place(cx, dest, expr))
-        }
-        "align_of_val" => {
-            let ty = t0?;
-            let p = arg(0);
-            let expr = match cx.types.get(ty).map(|i| &i.kind) {
+                Some(TypeKind::Slice(elem)) if size => jsast::binary(
+                    BinOp::UShr,
+                    jsast::method_call(
+                        jsast::id("Math"),
+                        "imul",
+                        vec![jsast::member(arg(0), "len"), jsast::num(cx.type_size(*elem) as f64)],
+                    ),
+                    jsast::num(0),
+                ),
                 Some(TypeKind::Slice(elem)) => jsast::num(cx.type_align(*elem) as f64),
+                Some(TypeKind::Str) if size => jsast::rt_call("str_len", vec![arg(0)]),
                 Some(TypeKind::Str) => jsast::num(1),
-                Some(TypeKind::DynTrait) => {
-                    jsast::index(jsast::member(p, "meta"), jsast::num(2))
-                }
+                _ if size => jsast::num(cx.type_size(ty) as f64),
                 _ => jsast::num(cx.type_align(ty) as f64),
             };
             Some(write_place(cx, dest, expr))

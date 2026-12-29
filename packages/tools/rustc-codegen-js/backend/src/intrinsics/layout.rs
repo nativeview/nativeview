@@ -116,6 +116,9 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
             return Outcome::Value(self.usize_literal(bytes));
         }
 
+        // Box frees a moved-out payload through ManuallyDrop<T>. Its layout
+        // and metadata are those of T, including when T is unsized.
+        let ty = value::peel_pattern(value::peel_transparent(tcx, ty));
         match ty.kind() {
             ty::Slice(element) => {
                 let Ok(layout) = tcx.layout_of(typing_env().as_query_input(element)) else {
@@ -189,33 +192,12 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
                 let meta = jsast::member(self.arg(0), "meta");
                 Outcome::Value(jsast::binary(JsBinOp::Add, prefix, meta))
             }
-            ty::Dynamic(..) => {
-                let meta = self.temp(jsast::member(self.arg(0), "meta"));
-                let tail_align = jsast::index(meta.clone(), jsast::num(VTABLE_ALIGN_SLOT));
-                let prefix_align = self.usize_literal(layout.align.bytes());
-                let align_expr = jsast::method_call(
-                    jsast::id("Math"),
-                    "max",
-                    vec![prefix_align, tail_align.clone()],
-                );
-                if !size {
-                    return Outcome::Value(align_expr);
-                }
-                let prefix = self.usize_literal(layout.size.bytes());
-                let tail_size = jsast::index(meta, jsast::num(VTABLE_SIZE_SLOT));
-                // Align prefix up to `tail_align`, add `tail_size`, then round up to `align`.
-                let align_up = |val: Expr, a: Expr| {
-                    let mask = jsast::binary(JsBinOp::Sub, a, jsast::num(1));
-                    jsast::binary(
-                        JsBinOp::BitAnd,
-                        jsast::binary(JsBinOp::Add, val, mask.clone()),
-                        jsast::bit_not(mask),
-                    )
-                };
-                let unaligned_total =
-                    jsast::binary(JsBinOp::Add, align_up(prefix, tail_align), tail_size);
-                Outcome::Value(align_up(unaligned_total, align_expr))
-            }
+            ty::Dynamic(..) => Outcome::Value(crate::ptr::dyn_tail_layout(
+                jsast::member(self.arg(0), "meta"),
+                layout.size.bytes(),
+                layout.align.bytes(),
+                size,
+            )),
             _ => self.unsupported(format!(
                 "the size of a struct with a `{tail}` tail is not known to rustc_codegen_js: only \
                  a slice or `dyn` tail has a known layout"

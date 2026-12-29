@@ -143,6 +143,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
         let Some(pointee) = pointer_ty.builtin_deref(true) else {
             return self.zombie(format!("`{pointer_ty}` has no pointer metadata"));
         };
+        let pointee = crate::value::peel_transparent(self.tcx, pointee);
         match pointee.kind() {
             ty::Slice(_) => ptr::slot_len(value),
             ty::Dynamic(..) => jsast::member(value, ptr::META),

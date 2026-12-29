@@ -159,6 +159,12 @@ pub(super) fn lower_aggregate(
                 return (pre, ptr);
             }
             if let Some(pointee) = to_p {
+                let pointee = super::cast::peel_transparent(cx.types, pointee);
+                if matches!(cx.types.get(pointee).map(|t| &t.kind), Some(TypeKind::Struct { .. }))
+                    && let Some((prefix, align)) = super::cast::dyn_layout(cx, pointee)
+                {
+                    return (pre, crate::ptr::dyn_tail(ptr, meta, prefix, align));
+                }
                 if let Some(TypeKind::Slice(elem)) = cx.types.get(pointee).map(|i| &i.kind)
                     && !cx.byte_set.contains(*elem)
                     && let Some(TypeKind::Array { len, .. }) = cx.types.get(*elem).map(|i| &i.kind)

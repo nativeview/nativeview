@@ -146,3 +146,60 @@ fn niche_scalar_to_object_enum_transmute_decodes_tag_without_sp_alloc() {
     assert!(js.contains("TAG:\"None\"") && js.contains("TAG:\"Some\""), "got: {js}");
     assert!(!js.contains("sp_alloc"), "expected zero sp_alloc, got: {js}");
 }
+
+#[test]
+fn raw_dyn_tail_preserves_the_allocation_and_vtable_in_hybrid_lowering() {
+    use crate::ir::types::FieldLayout;
+    let mut types = TypeTable::default();
+    let [data, meta, leaf, inner, wide, thin] = [1, 2, 3, 4, 5, 6].map(TypeId);
+    let mut insert = |id, size, is_sized, kind| {
+        types.insert(id, TypeInfo {
+            size,
+            align: 4,
+            is_sized,
+            is_zst: false,
+            is_indirect_js: !is_sized,
+            kind,
+        });
+    };
+    insert(data, 4, true, TypeKind::Scalar(ScalarKind::Int { bits: 32, signed: false }));
+    insert(meta, 4, true, TypeKind::Ptr { pointee: data, is_raw: true, is_mut: false });
+    insert(leaf, 0, false, TypeKind::DynTrait);
+    insert(inner, 8, false, TypeKind::Struct {
+        fields: vec![
+            FieldLayout { name: "header".into(), ty: data, offset: 0 },
+            FieldLayout { name: "tail".into(), ty: leaf, offset: 8 },
+        ],
+        transparent_field: None,
+        unsized_tail: Some(1),
+    });
+    insert(wide, 8, true, TypeKind::Ptr { pointee: inner, is_raw: true, is_mut: true });
+    insert(thin, 4, true, TypeKind::Ptr { pointee: data, is_raw: true, is_mut: true });
+    let local = |name: &str, ty, is_param| IrLocal {
+        name: name.into(),
+        ty,
+        is_param,
+        bare_borrowed: false,
+        spread_arity: None,
+    };
+    let place = |local| IrPlace { local, projections: vec![] };
+    let ir = IrFn {
+        arg_count: 2,
+        tracks_caller: false,
+        locals: vec![local("_0", wide, false), local("p", thin, true), local("vt", meta, true)],
+        blocks: vec![IrBlock {
+            stmts: vec![IrStmt::Assign {
+                place: place(0),
+                rvalue: IrRvalue::Aggregate {
+                    kind: IrAggregateKind::RawPtr,
+                    operands: vec![IrOperand::Copy(place(1)), IrOperand::Copy(place(2))],
+                    ty: wide,
+                },
+            }],
+            term: IrTerm::Return,
+        }],
+    };
+    let js = render(&ir, &types, &crate::classify::ByteSet::default());
+    assert!(js.contains("__rt.dyn_tail(p,vt,8,4)"), "{js}");
+    assert!(!js.contains("sp_alloc"), "{js}");
+}

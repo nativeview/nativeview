@@ -78,8 +78,8 @@ pub(crate) const CALLER_LOCATION_PARAM: &str = "$loc";
 
 /// The vtable slots the layout intrinsics read, per the vtable contract: `[drop, size, align,
 /// methods...]`.
-const VTABLE_SIZE_SLOT: f64 = 1.0;
-const VTABLE_ALIGN_SLOT: f64 = 2.0;
+pub(crate) const VTABLE_SIZE_SLOT: f64 = 1.0;
+pub(crate) const VTABLE_ALIGN_SLOT: f64 = 2.0;
 
 /// The memory ordering words older toolchains spelled into an atomic intrinsic's name. This one
 /// takes the ordering as a const generic instead, but stripping the suffixes costs nothing and

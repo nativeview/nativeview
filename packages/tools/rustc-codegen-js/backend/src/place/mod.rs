@@ -288,10 +288,8 @@ impl<'tcx> FnCx<'_, 'tcx> {
     /// of the tail field, and where the walk says the tail lives.
     ///
     /// Either way the answer is the fat pointer the tail's type is, built out of the elements and
-    /// the metadata the two halves carry between them. A slice tail is the only shape supported:
-    /// the reference half can produce nothing else (`[T; N] -> [T]` is the only coercion that
-    /// makes a record with a tail out of a sized one) and on the heap half a `str` or `dyn` tail
-    /// is a block shape this backend does not build.
+    /// the metadata the two halves carry between them. A slice tail spans elements,
+    /// while a trait object keeps one field and dispatches through the original vtable.
     fn tail_place(
         &self,
         record: Expr,

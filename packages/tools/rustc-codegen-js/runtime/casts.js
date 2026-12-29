@@ -13,6 +13,14 @@ globalThis.__rt.unref = (p) => {
   return globalThis.__rt.box(p);
 };
 
+// The vtable provides the missing stride when a dyn pointer is viewed as
+// bytes. A whole-value copy then moves exactly one slot, even for aggregates.
+globalThis.__rt.dyn_bytes = (fat) => {
+  const raw = globalThis.__rt.unref(fat.ptr);
+  const size = fat.meta[1];
+  return size > 1 ? globalThis.__rt.scale(raw, size) : raw;
+};
+
 // unwindow_slice(p, len): the fat slice a `&[E; N] -> &[E]` coercion of a *raw*
 // pointer produces.
 //
