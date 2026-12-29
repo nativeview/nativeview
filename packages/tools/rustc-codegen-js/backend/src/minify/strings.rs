@@ -20,7 +20,6 @@ pub(crate) fn pool_strings(text: String) -> String {
     let start = prelude_insert_offset(&text);
     let mut excluded = BTreeSet::new();
     let mut counts = BTreeMap::<&str, usize>::new();
-    let mut bound = BTreeSet::new();
     let mut sites = Vec::new();
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
@@ -39,11 +38,16 @@ pub(crate) fn pool_strings(text: String) -> String {
                     return;
                 }
                 let next = bytes.get(at + literal.len());
-                if declaration && bytes[at - 1] == b'=' && matches!(next, Some(b',' | b';')) {
-                    // Already hoisted. Don't introduce another binding, or a dependency
-                    // on a potentially later initializer by redirecting other reads to it.
-                    bound.insert(literal);
-                } else if matches!(bytes[at - 1], b'(' | b',' | b'[' | b'=' | b':')
+                // Leave a direct const binding alone. Its initializer may run after other
+                // uses, so pool those independently. An equality test is an inline use.
+                if declaration
+                    && bytes[at - 1] == b'='
+                    && bytes.get(at.wrapping_sub(2)) != Some(&b'=')
+                    && matches!(next, Some(b',' | b';'))
+                {
+                    return;
+                }
+                if matches!(bytes[at - 1], b'(' | b',' | b'[' | b'=' | b':')
                     && matches!(next, Some(b')' | b',' | b']' | b';' | b'}'))
                 {
                     *counts.entry(literal).or_default() += 1;
@@ -58,8 +62,7 @@ pub(crate) fn pool_strings(text: String) -> String {
     }
     let mut names = Names::items(&excluded);
     let width = names.peek().len();
-    let mut ranked: Vec<_> =
-        counts.into_iter().filter(|(s, n)| *n > 1 && !bound.contains(s)).collect();
+    let mut ranked: Vec<_> = counts.into_iter().filter(|(_, n)| *n > 1).collect();
     ranked.sort_unstable_by_key(|&(s, n)| (Reverse(net_bytes(s, n, width)), s));
     let mut pool = BTreeMap::new();
     let mut declarations = String::new();
@@ -124,7 +127,16 @@ mod tests {
         assert!(pooled.starts_with(r#"const $a="much longer payload",$b="earlier","#), "{pooled}");
         let joined =
             r#"const x=1,$q="some long literal",y=["some long literal","some long literal"];"#;
-        assert!(pool_strings(joined.into()).contains(r#"$q="some long literal""#));
+        assert_eq!(
+            pool_strings(joined.into()),
+            r#"const $a="some long literal",x=1,$q="some long literal",y=[$a,$a];"#
+        );
+    }
+
+    #[test]
+    fn equality_in_a_const_initializer_is_an_inline_use() {
+        let input = r#"const x=s==="some long literal",y=t==="some long literal";"#;
+        assert_eq!(pool_strings(input.into()), r#"const $a="some long literal",x=s===$a,y=t===$a;"#);
     }
 
     #[test]

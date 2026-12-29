@@ -547,7 +547,7 @@ fn stmt_uses_label(s: &Stmt, label: &str) -> bool {
 /// Lower small, non-fallthrough switches after local renaming. The scratch name is fresh
 /// throughout the function, including free variables and captures. A block-local declaration
 /// keeps nested decisions independent and snapshots even a getter or a call exactly once.
-pub(crate) fn compact_switch(stmt: &mut Stmt, scratch: &str) {
+pub(crate) fn compact_switch(stmt: &mut Stmt, scratch: &str, repeatable_ident: bool) {
     let Stmt::Switch(disc, cases) = stmt else { return };
     let Some((fallback, arms)) = cases.split_last() else { return };
     if !fallback.tests.is_empty()
@@ -586,9 +586,9 @@ pub(crate) fn compact_switch(stmt: &mut Stmt, scratch: &str) {
     // loop continues and breaks belonging to inner loops/switches. A default is still
     // necessary even for a two-variant enum (NaN, wrong numeric domain, invalid tag).
     let mut result = Vec::new();
-    // The local renamer has ruled out global getters. A literal test cannot change a
-    // local between comparisons. Effectful tests and nontrivial discriminants need a snapshot.
-    let repeatable = matches!(disc, Expr::Ident(_))
+    // Free names may invoke global getters. Only repeat a known local across literal
+    // tests, since an effectful case could reassign even that local.
+    let repeatable = repeatable_ident && matches!(disc, Expr::Ident(_))
         && arms.iter().all(|arm| matches!(arm.tests[0],
             Expr::Num(_) | Expr::BigInt(_) | Expr::Str(_) | Expr::Bool(_)
             | Expr::Undefined | Expr::Null

@@ -341,7 +341,7 @@ fn switch_fallthrough_lexical_scope_and_nested_breaks_keep_their_boundary() {
     ] {
         let mut s = switch(id("n"), vec![case(vec![num(1)], first), default_case(last)]);
         let original = s.clone();
-        compact_switch(&mut s, "v");
+        compact_switch(&mut s, "v", true);
         assert_eq!(s, original);
     }
 }
@@ -599,6 +599,7 @@ fn free_identifier_discriminants_still_read_global_getters_once() {
     let mut f = function("choose", vec![], vec![tag_dispatch(id("tag"), 0)]);
     shorten_locals_in(&mut f);
     let source = stmt_to_string_styled(&f, Style::Compact);
+    assert!(source.contains("let a=tag") && !source.contains("switch"), "{source}");
     assert_jitless(&format!(
         r#"
         let reads=0;

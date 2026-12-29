@@ -590,7 +590,7 @@ fn compact_switch_reuses_identifiers_only_across_literal_tests() {
             case(vec![value], vec![ret(num(1))]),
             default_case(vec![ret(num(2))]),
         ]);
-        compact_switch(&mut stmt, "tmp");
+        compact_switch(&mut stmt, "tmp", true);
         let text = render_stmts(&[stmt]);
         assert!(!text.contains("tmp") && !text.contains("switch"), "{text}");
     }
@@ -603,10 +603,10 @@ fn compact_switch_declines_middle_default_and_preserves_a_mutating_case() {
     let default = default_case(vec![ret(num(2))]);
     let mut middle = switch(id("n"), vec![first.clone(), default.clone(), second.clone()]);
     let original = middle.clone();
-    compact_switch(&mut middle, "v");
+    compact_switch(&mut middle, "v", true);
     assert_eq!(middle, original);
     let mut mutated = switch(id("n"), vec![first, second, default]);
-    compact_switch(&mut mutated, "v");
+    compact_switch(&mut mutated, "v", true);
     let text = render_stmts(&[mutated]);
     assert!(text.contains("let v=n") || text.contains("switch"), "{text}");
 }

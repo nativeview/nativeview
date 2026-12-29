@@ -183,14 +183,9 @@ impl Apply<'_> {
 impl Visit for Apply<'_> {
     fn switch(&mut self, stmt: &mut Stmt) {
         let Some(scratch) = &self.scratch else { return };
-        // A free identifier can be a getter on the global object. Only lexical bindings
-        // allocated by this pass are safe to read again across literal case tests.
-        if let Stmt::Switch(Expr::Ident(disc), _) = stmt
-            && !self.vars.values().any(|local| local == disc)
-        {
-            return;
-        }
-        jsast::compact_switch(stmt, scratch);
+        let repeatable_ident = matches!(stmt, Stmt::Switch(Expr::Ident(disc), _)
+            if self.vars.values().any(|local| local == disc));
+        jsast::compact_switch(stmt, scratch, repeatable_ident);
     }
 
     fn declared(&mut self, name: &mut String) {
