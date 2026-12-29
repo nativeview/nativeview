@@ -39,6 +39,7 @@ all-widgets = [
     "data-viz",
     "media",
     "virtual-list",
+    "collections",
     "overlays",
     "motion",
     "web-html",
@@ -78,6 +79,16 @@ adaptive-paint = ["dep:nativeview-adaptive-paint"]
 haptics = ["dep:nativeview-haptics", "nativeview-primitives/haptics"]
 context-menu = ["dep:nativeview-context-menu", "button", "nativeview-primitives/context-menu"]
 virtual-list = ["dep:nativeview-virtual-list"]
+collections = [
+    "dep:nativeview-clipboard",
+    "dep:nativeview-collection-view",
+    "dep:nativeview-query",
+    "virtual-list",
+    "overlays",
+    "text-input",
+    "icons",
+    "shortcuts",
+]
 overlays = [
     "dep:nativeview-layout",
     "nativeview-primitives/overlays",
@@ -115,6 +126,8 @@ nativeview-button = { workspace = true, optional = true }
 nativeview-charts = { workspace = true, optional = true }
 nativeview-checkbox = { workspace = true, optional = true }
 nativeview-codec = { workspace = true }
+nativeview-clipboard = { workspace = true, optional = true }
+nativeview-collection-view = { workspace = true, optional = true }
 nativeview-color-picker = { workspace = true, optional = true }
 nativeview-context-menu = { workspace = true, optional = true }
 nativeview-date-picker = { workspace = true, optional = true }
@@ -130,6 +143,7 @@ nativeview-lottie = { workspace = true, optional = true }
 nativeview-physics = { workspace = true }
 nativeview-primitives = { version = "=0.2.0", path = "../primitives", default-features = false }
 nativeview-progress = { workspace = true, optional = true }
+nativeview-query = { workspace = true, optional = true }
 nativeview-reactive = { workspace = true }
 nativeview-segmented-control = { workspace = true, optional = true }
 nativeview-select = { workspace = true, optional = true }
@@ -205,6 +219,8 @@ nativeview-segmented-control-skia = { workspace = true }
 nativeview-select-skia = { workspace = true }
 nativeview-slider-skia = { workspace = true }
 nativeview-stepper-skia = { workspace = true }
+nativeview-svg-skia = { workspace = true }
+nativeview-text-input-skia = { workspace = true }
 nativeview-time-picker-skia = { workspace = true }
 nativeview-toggle-skia = { workspace = true }
 accesskit = { workspace = true }

@@ -423,6 +423,7 @@ nativeview-http-hyper = { version = "=0.2.0", path = "packages/framework/http-hy
 nativeview-http-web = { version = "=0.2.0", path = "packages/framework/http-web" }
 nativeview-http-wasip2 = { version = "=0.2.0", path = "packages/framework/http-wasip2" }
 nativeview-collection = { version = "=0.2.0", path = "packages/framework/collection" }
+nativeview-collection-view = { version = "=0.2.0", path = "packages/framework/collection-view" }
 nativeview-query = { version = "=0.2.0", path = "packages/framework/query" }
 nativeview-query-view = { version = "=0.2.0", path = "packages/framework/query-view" }
 nativeview-router = { version = "=0.2.0", path = "packages/framework/router" }

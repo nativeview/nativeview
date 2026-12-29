@@ -85,6 +85,7 @@ nativeview-canvas = { workspace = true }
 nativeview-svg = { workspace = true }
 nativeview-svg-macros = { workspace = true }
 nativeview-tables = { workspace = true }
+nativeview-timer = { version = "=0.2.0", path = "../../packages/framework/timer", default-features = false }
 nativeview-engine = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
