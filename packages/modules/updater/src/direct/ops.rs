@@ -413,7 +413,9 @@ impl DirectUpdaterEngine {
     /// Never holds the engine state mutex across `OtaSlotManager` or `UpdaterRouter::confirm_healthy`
     /// calls, eliminating reentrancy deadlocks.
     pub fn mark_healthy_sync(&self) -> Result<ActiveSlotInfo, UpdaterError> {
+        #[cfg_attr(not(all(feature = "ota", not(target_arch = "wasm32"))), allow(unused_mut))]
         let mut ota_slot: Option<ActiveSlotInfo> = None;
+        #[cfg_attr(not(all(feature = "ota", not(target_arch = "wasm32"))), allow(unused_mut))]
         let mut ota_err: Option<UpdaterError> = None;
 
         #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
@@ -460,10 +462,10 @@ impl DirectUpdaterEngine {
             // `native_state.json`; read its returned NativeReleaseIdentity (or propagated disk
             // record) without writing a second time or swallowing errors!
             let confirmed_id = self.inner.router.last_confirmed_native_identity();
+            #[cfg(not(target_arch = "wasm32"))]
             let (ver, seq, sha) = if let Some(cid) = confirmed_id {
                 (cid.native_version, cid.native_sequence, cid.native_artifact_sha256)
             } else {
-                #[cfg(not(target_arch = "wasm32"))]
                 let saved = self
                     .inner
                     .data_dir
@@ -471,8 +473,6 @@ impl DirectUpdaterEngine {
                     .map(load_native_state)
                     .transpose()?
                     .flatten();
-                #[cfg(target_arch = "wasm32")]
-                let saved: Option<crate::native::state::NativeStateRecord> = None;
                 match saved {
                     Some(rec) if rec.native_version == ns.native_version => (
                         rec.native_version,
@@ -481,6 +481,15 @@ impl DirectUpdaterEngine {
                     ),
                     _ => (ns.native_version.clone(), ns.sequence, None),
                 }
+            };
+            #[cfg(target_arch = "wasm32")]
+            let (ver, seq, sha) = match confirmed_id {
+                Some(cid) => (
+                    cid.native_version,
+                    cid.native_sequence,
+                    cid.native_artifact_sha256,
+                ),
+                None => (ns.native_version.clone(), ns.sequence, None),
             };
             #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
             if let Some(ref mgr) = self.inner.slot_manager {

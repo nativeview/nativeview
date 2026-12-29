@@ -71,18 +71,7 @@ impl PlatformStoreProvider {
     }
 }
 
-/// Returns `true` when `origin` delegates native binary updates to an OS store / MSIX host.
-#[must_use]
-pub const fn is_store_origin(origin: InstallOrigin) -> bool {
-    matches!(
-        origin,
-        InstallOrigin::IosAppStore
-            | InstallOrigin::MacAppStore
-            | InstallOrigin::GooglePlay
-            | InstallOrigin::MicrosoftStore
-            | InstallOrigin::MsixSideload
-    )
-}
+pub use crate::spi::is_store_origin;
 
 impl UpdateProvider for PlatformStoreProvider {
     fn id(&self) -> &str {

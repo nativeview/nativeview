@@ -76,6 +76,9 @@ export const createAudioHost = (events, rt) => {
   /** @param {ClipRecord} clip @param {number} offsetMs */
   function startSource(clip, offsetMs) {
     const ac = ensureCtx();
+    if (ac.state === 'suspended' || /** @type {string} */ (ac.state) === 'interrupted') {
+      void ac.resume?.()?.catch?.(() => {});
+    }
     if (clip.source) { try { clip.source.onended = null; clip.source.stop(); } catch {} clip.source = null; }
     const src = ac.createBufferSource(), gain = ac.createGain();
     src.buffer = clip.buffer; src.loop = clip.looping; src.playbackRate.value = clip.rate; gain.gain.value = clip.volume;

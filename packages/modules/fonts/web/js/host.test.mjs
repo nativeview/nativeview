@@ -46,6 +46,82 @@ test('registers FontFace from bytes and URL, rejects invalid family names, and u
   assert.equal(loaded.size, 0);
 });
 
+test('cancel and dispose prevent in-flight FontFace loads from leaking into document.fonts', async () => {
+  const loaded = new Set();
+  /** @type {Array<(v: any) => void>} */
+  const resolvers = [];
+  globalThis.FontFace = class {
+    constructor(family, source) {
+      this.family = family;
+      this.source = source;
+      this.weight = '400';
+      this.style = 'normal';
+    }
+    load() {
+      return new Promise((resolve) => { resolvers.push(() => resolve(this)); });
+    }
+  };
+  globalThis.document = {
+    fonts: {
+      add: (f) => loaded.add(f),
+      delete: (f) => loaded.delete(f),
+      [Symbol.iterator]: () => loaded[Symbol.iterator](),
+    },
+  };
+  const rt = { fail: (c, m) => new Error(`${c}:${m}`), Unsupported: -2, InvalidArg: -4, NotFound: -5, Codec: -7, Cancelled: -10 };
+  const host = createFontsHost(undefined, rt);
+
+  const pending1 = host.registerFile('Cancelled Mono', '/assets/mono.woff2', 42);
+  host.cancel(42);
+  await assert.rejects(() => pending1, /-10/);
+  resolvers.shift()?.();
+  await Promise.resolve();
+  assert.equal(loaded.size, 0);
+  assert.equal(host.listRegistered().length, 0);
+
+  const pending2 = host.registerBytes('Disposed Sans', new Uint8Array(64), 43);
+  const pendingNoId = host.registerFile('Disposed NoId', '/assets/noid.woff2');
+  host.dispose();
+  await assert.rejects(() => pending2, /-10/);
+  await assert.rejects(() => pendingNoId, /-10/);
+  while (resolvers.length) resolvers.shift()?.();
+  await Promise.resolve();
+  assert.equal(loaded.size, 0);
+  assert.equal(host.listRegistered().length, 0);
+});
+
+test('sync throw from FontFace.load maps to Codec error and disposed host skips FontFace construction', async () => {
+  let constructed = 0;
+  const loaded = new Set();
+  globalThis.FontFace = class {
+    constructor(family, source) {
+      constructed++;
+      this.family = family;
+      this.source = source;
+    }
+    load() {
+      throw new Error('corrupt sfnt table');
+    }
+  };
+  globalThis.document = {
+    fonts: {
+      add: (f) => loaded.add(f),
+      delete: (f) => loaded.delete(f),
+      [Symbol.iterator]: () => loaded[Symbol.iterator](),
+    },
+  };
+  const rt = { fail: (c, m) => new Error(`${c}:${m}`), Unsupported: -2, InvalidArg: -4, NotFound: -5, Codec: -7, Cancelled: -10 };
+  const host = createFontsHost(undefined, rt);
+
+  await assert.rejects(() => host.registerFile('Broken Mono', '/assets/broken.woff2', 99), /-7:corrupt sfnt table/);
+  assert.equal(loaded.size, 0);
+  assert.equal(constructed, 1);
+
+  host.dispose();
+  await assert.rejects(() => host.registerFile('After Dispose', '/assets/after.woff2'), /-10/);
+  assert.equal(constructed, 1);
+});
+
 test('honest unsupported when FontFace or document.fonts is unavailable', async () => {
   delete globalThis.FontFace;
   delete globalThis.document;

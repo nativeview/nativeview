@@ -498,8 +498,21 @@ const fn is_ota_kind(kind: UpdateKind) -> bool {
     matches!(kind, UpdateKind::Ota | UpdateKind::WebServiceWorker)
 }
 
+/// Returns `true` when `origin` delegates native binary updates to an OS store / MSIX host.
+#[must_use]
+pub const fn is_store_origin(origin: InstallOrigin) -> bool {
+    matches!(
+        origin,
+        InstallOrigin::IosAppStore
+            | InstallOrigin::MacAppStore
+            | InstallOrigin::GooglePlay
+            | InstallOrigin::MicrosoftStore
+            | InstallOrigin::MsixSideload
+    )
+}
+
 const fn candidate_allowed_for_origin(kind: UpdateKind, origin: InstallOrigin) -> bool {
-    let store_managed = crate::providers::store::is_store_origin(origin);
+    let store_managed = is_store_origin(origin);
     !(store_managed && matches!(kind, UpdateKind::NativeFull | UpdateKind::NativeDelta))
 }
 

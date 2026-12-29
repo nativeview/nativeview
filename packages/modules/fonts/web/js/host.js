@@ -13,7 +13,12 @@ export const createFontsHost = (_, rt) => {
   const supported = !!(FontFaceCtor && fontSet && typeof fontSet.add === 'function');
   /** @type {Map<number, { info: RegisteredFont, face: any }>} */
   const entries = new Map();
+  /** @type {Map<number, () => void>} */
+  const cancels = new Map();
+  /** @type {Set<() => void>} */
+  const activeCancels = new Set();
   let nextHandle = 1;
+  let disposed = false;
 
   /** @param {unknown} raw @returns {number} */
   function parseWeight(raw) {
@@ -27,23 +32,59 @@ export const createFontsHost = (_, rt) => {
     return /** @type {FontStyle} */ (s.startsWith('italic') ? 1 : s.startsWith('oblique') ? 2 : 0);
   }
 
-  /** @param {string} family @param {string | ArrayBufferLike} source @returns {Promise<RegisteredFont>} */
-  async function addFace(family, source) {
+  /** @param {string} family @param {string | ArrayBufferLike} source @param {number | undefined} requestId @returns {Promise<RegisteredFont>} */
+  async function addFace(family, source, requestId) {
     if (!supported) throw rt.fail(rt.Unsupported, 'CSS Font Loading API unavailable');
+    if (disposed) throw rt.fail(rt.Cancelled, 'font registration cancelled');
     const trimmed = family.trim();
     if (!trimmed || INVALID_FAMILY_RE.test(trimmed)) {
       throw rt.fail(rt.InvalidArg, 'invalid CSS font-family name');
     }
+    let cancelled = false;
     /** @type {any} */ let face;
     try {
       face = new FontFaceCtor(trimmed, source);
-      const loaded = await face.load();
-      fontSet.add(loaded);
-      face = loaded;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'failed to load FontFace';
       throw rt.fail(rt.Codec, msg);
     }
+    /** @type {Promise<any>} */
+    const loadPromise = new Promise((resolve, reject) => {
+      const cancelNow = () => {
+        if (cancelled) return;
+        cancelled = true;
+        activeCancels.delete(cancelNow);
+        if (typeof requestId === 'number') cancels.delete(requestId);
+        reject(rt.fail(rt.Cancelled, 'font registration cancelled'));
+      };
+      if (disposed) {
+        cancelNow();
+        return;
+      }
+      activeCancels.add(cancelNow);
+      if (typeof requestId === 'number') cancels.set(requestId, cancelNow);
+      Promise.resolve()
+        .then(() => face.load())
+        .then(
+          (loaded) => {
+            activeCancels.delete(cancelNow);
+            if (typeof requestId === 'number') cancels.delete(requestId);
+            if (cancelled || disposed) return;
+            resolve(loaded);
+          },
+          (err) => {
+            activeCancels.delete(cancelNow);
+            if (typeof requestId === 'number') cancels.delete(requestId);
+            if (cancelled || disposed) return;
+            const msg = err instanceof Error ? err.message : 'failed to load FontFace';
+            reject(rt.fail(rt.Codec, msg));
+          },
+        );
+    });
+    const loaded = await loadPromise;
+    if (cancelled || disposed) throw rt.fail(rt.Cancelled, 'font registration cancelled');
+    fontSet.add(loaded);
+    face = loaded;
     const handle = nextHandle++;
     /** @type {RegisteredFont} */
     const info = {
@@ -64,17 +105,21 @@ export const createFontsHost = (_, rt) => {
       unregister: supported && typeof fontSet?.delete === 'function',
       systemFamilies: !!fontSet,
     }),
-    registerBytes(family, data) {
+    registerBytes(family, data, requestId) {
       const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
       if (bytes.byteLength < 12) throw rt.fail(rt.Codec, 'font payload too small');
       const slice = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-      return addFace(family, slice);
+      return addFace(family, slice, requestId);
     },
-    registerFile(family, path) {
+    registerFile(family, path, requestId) {
       const trimmed = path.trim();
       if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) throw rt.fail(rt.InvalidArg, 'invalid font URL');
       const escaped = trimmed.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll(')', '\\)');
-      return addFace(family, `url("${escaped}")`);
+      return addFace(family, `url("${escaped}")`, requestId);
+    },
+    cancel(requestId) {
+      const fn = cancels.get(requestId);
+      if (fn) fn();
     },
     unregister(handle) {
       const victim = entries.get(handle);
@@ -93,6 +138,10 @@ export const createFontsHost = (_, rt) => {
       return [...names].sort();
     },
     dispose() {
+      disposed = true;
+      for (const fn of [...activeCancels]) fn();
+      activeCancels.clear();
+      cancels.clear();
       for (const e of entries.values()) fontSet?.delete?.(e.face);
       entries.clear();
     },

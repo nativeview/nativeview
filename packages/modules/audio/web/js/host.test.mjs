@@ -150,6 +150,38 @@ test('capture setup error, stuck MediaRecorder stop timeout, and SpeechRecogniti
   host3.dispose();
 });
 
+test('play resumes suspended and interrupted AudioContext without unhandled rejections', async () => {
+  let resumed = 0;
+  let state = 'suspended';
+  globalThis.AudioContext = class {
+    get state() { return state; }
+    get currentTime() { return 0; }
+    get sampleRate() { return 16000; }
+    get destination() { return {}; }
+    resume() { resumed++; return Promise.reject(new Error('autoplay blocked')); }
+    createBuffer(ch, len, sr) {
+      const chans = Array.from({ length: ch }, () => new Float32Array(len));
+      return { length: len, sampleRate: sr, getChannelData: (i) => chans[i] };
+    }
+    createBufferSource() {
+      return { playbackRate: { value: 1 }, loop: false, buffer: null, connect() {}, start() {}, stop() {} };
+    }
+    createGain() { return { gain: { value: 1 }, connect() {} }; }
+  };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+  const rt = { fail: (c, m) => new Error(`${c}:${m}`), Unsupported: -2, InvalidArg: -4, NotFound: -5, Codec: -7 };
+  const host = createAudioHost({ remoteCommand() {}, captureMeter() {}, speechResult() {} }, rt);
+  const clip = host.loadClip(makeWav(16000, 1600), 2);
+  host.play(clip, 0.8, 1.0, false);
+  await Promise.resolve();
+  assert.equal(resumed, 1);
+  state = 'interrupted';
+  host.play(clip, 0.8, 1.0, false);
+  await Promise.resolve();
+  assert.equal(resumed, 2);
+  host.dispose();
+});
+
 test('honest unsupported when browser APIs are absent', async () => {
   delete globalThis.AudioContext;
   delete globalThis.webkitAudioContext;
