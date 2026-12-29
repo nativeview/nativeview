@@ -399,11 +399,13 @@ fn memory_and_native_camera_barcode_detection_pipeline_end_to_end() {
         ptr: *const u8,
         len: usize,
     ) -> i32 {
+        // SAFETY: `ctx` points to the live `Arc<SinkLog>` kept alive for the test.
         let log = unsafe { &*(ctx as *const SinkLog) };
         if service_id == NV_MOD_CAMERA_SERVICE_ID {
             let bytes = if ptr.is_null() || len == 0 {
                 &[][..]
             } else {
+                // SAFETY: `ptr..ptr+len` is valid for this synchronous direct-event callback.
                 unsafe { std::slice::from_raw_parts(ptr, len) }
             };
             if let Some(ev) = CameraEvent::read_direct(event_id, bytes) {
@@ -500,10 +502,10 @@ fn memory_and_native_camera_barcode_detection_pipeline_end_to_end() {
     let hit = guard
         .iter()
         .find_map(|(t, id, ev)| {
-            if *id == EVENT_BARCODE_DETECTED {
-                if let CameraEvent::BarcodeDetected(b) = ev {
-                    return Some((*t, b.clone()));
-                }
+            if *id == EVENT_BARCODE_DETECTED
+                && let CameraEvent::BarcodeDetected(b) = ev
+            {
+                return Some((*t, b.clone()));
             }
             None
         })

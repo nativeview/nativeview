@@ -79,12 +79,6 @@ pub(crate) mod wasm {
         static REVEALS: RefCell<Vec<RevealEntry>> = const { RefCell::new(Vec::new()) };
     }
 
-    fn prefers_reduced_motion() -> bool {
-        web_sys::window()
-            .and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten())
-            .is_some_and(|mql| mql.matches())
-    }
-
     /// Confines the `Uint8Array::view` borrow to a synchronous browser `Blob` snapshot with zero
     /// intervening Rust allocations or reentrant callbacks that could grow WASM linear memory.
     fn create_blob_from_bytes(raw: &[u8], mime: &str) -> Result<Blob, JsValue> {
@@ -188,7 +182,8 @@ pub(crate) mod wasm {
             clear_reveal(system, node);
             return;
         }
-        let reduced = prefers_reduced_motion();
+        let reduced =
+            nativeview_backend_web::table::reduce_animations::prefers_reduce_animations();
         let already_loaded = img.complete() && img.natural_width() > 0;
         REVEALS.with(|cell| {
             let mut list = cell.borrow_mut();

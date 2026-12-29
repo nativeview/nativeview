@@ -1,6 +1,7 @@
 //! Opt-in NativeView DevTools plugin for [`crate::KvStore`], [`crate::KvStoreManager`], and
 //! [`crate::StorageBackend`] (`devtools` feature).
 
+mod snapshot;
 mod target;
 mod ui;
 

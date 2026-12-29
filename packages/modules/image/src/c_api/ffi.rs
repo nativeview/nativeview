@@ -67,6 +67,57 @@ pub unsafe extern "C" fn nv_image_cache_destroy(cache: *mut NvImageCache) {
     unsafe { destroy_boxed_handle(cache) };
 }
 
+#[inline]
+unsafe fn with_cache_url(
+    cache: *mut NvImageCache,
+    url_ptr: *const u8,
+    url_len: usize,
+    f: impl FnOnce(&NvImageCache, &[u8]),
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if cache.is_null() {
+            return;
+        }
+        // SAFETY: validated inside `url_slice`.
+        let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
+            return;
+        };
+        // SAFETY: `cache` is valid and `NvImageCache` is `Sync`.
+        f(unsafe { &*cache }, url);
+    }));
+}
+
+#[inline]
+unsafe fn lookup_into(
+    cache: *mut NvImageCache,
+    url_ptr: *const u8,
+    url_len: usize,
+    out: *mut NvImageLookupResult,
+    f: impl FnOnce(&NvImageCache, &[u8]) -> NvImageLookupResult,
+) -> u8 {
+    let invalid = NvImageLookupResult {
+        status: NV_IMAGE_LOOKUP_INVALID,
+        ..Default::default()
+    };
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if cache.is_null() || out.is_null() {
+            return invalid;
+        }
+        // SAFETY: validated inside `url_slice`.
+        let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
+            return invalid;
+        };
+        // SAFETY: `cache` is valid and `NvImageCache` is `Sync`.
+        f(unsafe { &*cache }, url)
+    }))
+    .unwrap_or(invalid);
+    if !out.is_null() {
+        // SAFETY: caller guarantees `out` is writable.
+        unsafe { *out = res };
+    }
+    res.status
+}
+
 /// Looks up `(url, target_w, target_h)` in `cache`, writing the result into `out`.
 /// Returns [`NV_IMAGE_LOOKUP_INVALID`] (and zeroes `*out`) on null/empty/invalid arguments.
 ///
@@ -82,27 +133,8 @@ pub unsafe extern "C" fn nv_image_cache_lookup(
     now_ms: u64,
     out: *mut NvImageLookupResult,
 ) -> u8 {
-    let invalid = NvImageLookupResult {
-        status: NV_IMAGE_LOOKUP_INVALID,
-        ..Default::default()
-    };
-    let res = catch_unwind(AssertUnwindSafe(|| {
-        if cache.is_null() || out.is_null() {
-            return invalid;
-        }
-        // SAFETY: validated inside `url_slice`.
-        let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
-            return invalid;
-        };
-        // SAFETY: `cache` is valid and `NvImageCache` is `Sync`.
-        unsafe { &*cache }.lookup(url, target_w, target_h, now_ms)
-    }))
-    .unwrap_or(invalid);
-    if !out.is_null() {
-        // SAFETY: caller guarantees `out` is writable.
-        unsafe { *out = res };
-    }
-    res.status
+    // SAFETY: forwarded with caller pointer invariants.
+    unsafe { lookup_into(cache, url_ptr, url_len, out, |c, url| c.lookup(url, target_w, target_h, now_ms)) }
 }
 
 /// Delivers a decoded host image handle into `cache` (fenced by `generation`).
@@ -125,27 +157,23 @@ pub unsafe extern "C" fn nv_image_cache_deliver(
     user_handle: usize,
     now_ms: u64,
 ) -> u8 {
-    catch_unwind(AssertUnwindSafe(|| {
-        if cache.is_null() {
-            return 0;
-        }
-        // SAFETY: validated inside `url_slice`.
-        let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
-            return 0;
-        };
-        // SAFETY: `cache` is valid and `NvImageCache` is `Sync`.
-        u8::from(unsafe { &*cache }.deliver(
-            url,
-            bucket,
-            generation,
-            width,
-            height,
-            byte_cost,
-            user_handle,
-            now_ms,
-        ))
-    }))
-    .unwrap_or(0)
+    let mut accepted = 0u8;
+    // SAFETY: forwarded with caller pointer invariants.
+    unsafe {
+        with_cache_url(cache, url_ptr, url_len, |c, url| {
+            accepted = u8::from(c.deliver(
+                url,
+                bucket,
+                generation,
+                width,
+                height,
+                byte_cost,
+                user_handle,
+                now_ms,
+            ));
+        });
+    }
+    accepted
 }
 
 /// Records a decode failure with backoff (fenced by `generation`).
@@ -161,17 +189,8 @@ pub unsafe extern "C" fn nv_image_cache_fail(
     generation: u32,
     now_ms: u64,
 ) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if cache.is_null() {
-            return;
-        }
-        // SAFETY: validated inside `url_slice`.
-        let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
-            return;
-        };
-        // SAFETY: `cache` is valid and `NvImageCache` is `Sync`.
-        unsafe { &*cache }.fail(url, bucket, generation, now_ms);
-    }));
+    // SAFETY: forwarded with caller pointer invariants.
+    unsafe { with_cache_url(cache, url_ptr, url_len, |c, url| c.fail(url, bucket, generation, now_ms)) };
 }
 
 /// Cancels an in-flight decode without recording failure backoff (fenced by `generation`).
@@ -186,17 +205,8 @@ pub unsafe extern "C" fn nv_image_cache_cancel(
     bucket: u16,
     generation: u32,
 ) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if cache.is_null() {
-            return;
-        }
-        // SAFETY: validated inside `url_slice`.
-        let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
-            return;
-        };
-        // SAFETY: `cache` is valid and `NvImageCache` is `Sync`.
-        unsafe { &*cache }.cancel(url, bucket, generation);
-    }));
+    // SAFETY: forwarded with caller pointer invariants.
+    unsafe { with_cache_url(cache, url_ptr, url_len, |c, url| c.cancel(url, bucket, generation)) };
 }
 
 /// Looks up `(url, target_w, target_h)` and, on `HIT`, invokes `retain_cb(user_handle, retain_ctx)`
@@ -218,27 +228,12 @@ pub unsafe extern "C" fn nv_image_cache_lookup_retained(
     retain_ctx: *mut c_void,
     out: *mut NvImageLookupResult,
 ) -> u8 {
-    let invalid = NvImageLookupResult {
-        status: NV_IMAGE_LOOKUP_INVALID,
-        ..Default::default()
-    };
-    let res = catch_unwind(AssertUnwindSafe(|| {
-        if cache.is_null() || out.is_null() {
-            return invalid;
-        }
-        // SAFETY: validated inside `url_slice`.
-        let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
-            return invalid;
-        };
-        // SAFETY: `cache` is valid, `NvImageCache` is `Sync`, and caller upholds `retain_cb` contract.
-        unsafe { (&*cache).lookup_retained(url, target_w, target_h, now_ms, retain_cb, retain_ctx) }
-    }))
-    .unwrap_or(invalid);
-    if !out.is_null() {
-        // SAFETY: caller guarantees `out` is writable.
-        unsafe { *out = res };
+    // SAFETY: forwarded with caller pointer and `retain_cb` invariants.
+    unsafe {
+        lookup_into(cache, url_ptr, url_len, out, |c, url| {
+            c.lookup_retained(url, target_w, target_h, now_ms, retain_cb, retain_ctx)
+        })
     }
-    res.status
 }
 
 /// Read-only lookup: returns `HIT` (invoking `retain_cb` under the cache mutex) or `MISS` without
@@ -259,27 +254,12 @@ pub unsafe extern "C" fn nv_image_cache_peek_retained(
     retain_ctx: *mut c_void,
     out: *mut NvImageLookupResult,
 ) -> u8 {
-    let invalid = NvImageLookupResult {
-        status: NV_IMAGE_LOOKUP_INVALID,
-        ..Default::default()
-    };
-    let res = catch_unwind(AssertUnwindSafe(|| {
-        if cache.is_null() || out.is_null() {
-            return invalid;
-        }
-        // SAFETY: validated inside `url_slice`.
-        let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
-            return invalid;
-        };
-        // SAFETY: `cache` is valid, `NvImageCache` is `Sync`, and caller upholds `retain_cb` contract.
-        unsafe { (&*cache).peek_retained(url, target_w, target_h, retain_cb, retain_ctx) }
-    }))
-    .unwrap_or(invalid);
-    if !out.is_null() {
-        // SAFETY: caller guarantees `out` is writable.
-        unsafe { *out = res };
+    // SAFETY: forwarded with caller pointer and `retain_cb` invariants.
+    unsafe {
+        lookup_into(cache, url_ptr, url_len, out, |c, url| {
+            c.peek_retained(url, target_w, target_h, retain_cb, retain_ctx)
+        })
     }
-    res.status
 }
 
 /// Reads the live `(entries, total_bytes)` counts under the cache mutex. Returns `1` on success.

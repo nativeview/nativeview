@@ -275,16 +275,18 @@ type UrlCallback = unsafe extern "C" fn(ctx: *mut std::ffi::c_void, ptr: *const 
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 unsafe extern "C" fn on_inbound_url(ctx: *mut std::ffi::c_void, ptr: *const u8, len: usize) {
-    if ctx.is_null() || ptr.is_null() || len == 0 {
-        return;
-    }
-    // SAFETY: `ctx` is a valid `Weak<NativeLinkingInner>` alive until uninstall completes.
-    let weak = unsafe { &*(ctx as *const std::sync::Weak<NativeLinkingInner>) };
-    // SAFETY: `ptr..ptr+len` is a valid byte slice for the duration of this synchronous callback.
-    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
-    if let (Some(inner), Ok(url)) = (weak.upgrade(), std::str::from_utf8(bytes)) {
-        let _ = inner.deliver(url, false);
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ctx.is_null() || ptr.is_null() || len == 0 {
+            return;
+        }
+        // SAFETY: `ctx` is a valid `Weak<NativeLinkingInner>` alive until uninstall completes.
+        let weak = unsafe { &*(ctx as *const std::sync::Weak<NativeLinkingInner>) };
+        // SAFETY: `ptr..ptr+len` is a valid byte slice for the duration of this synchronous callback.
+        let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+        if let (Some(inner), Ok(url)) = (weak.upgrade(), std::str::from_utf8(bytes)) {
+            let _ = inner.deliver(url, false);
+        }
+    }));
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -292,6 +294,63 @@ fn channel_to_cstr(channel: Option<&str>) -> Option<std::ffi::CString> {
     channel
         .filter(|s| !s.is_empty())
         .and_then(|s| std::ffi::CString::new(s).ok())
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(super) struct CInboundHook<H> {
+    hook: *mut H,
+    ctx: *mut std::sync::Weak<NativeLinkingInner>,
+    uninstall: unsafe extern "C" fn(*mut H),
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+// SAFETY: OS inbound hook owns its listener thread and `uninstall` joins it before freeing `ctx`.
+unsafe impl<H> Send for CInboundHook<H> {}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+// SAFETY: `CInboundHook` is immutable after construction and only mutates `hook`/`ctx` in `Drop`.
+unsafe impl<H> Sync for CInboundHook<H> {}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+impl<H> Drop for CInboundHook<H> {
+    fn drop(&mut self) {
+        // SAFETY: `uninstall` wakes and joins the listener thread before freeing `ctx`.
+        unsafe {
+            (self.uninstall)(self.hook);
+            if !self.ctx.is_null() {
+                drop(Box::from_raw(self.ctx));
+                self.ctx = std::ptr::null_mut();
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(super) fn install_c_inbound_hook<H>(
+    weak: std::sync::Weak<NativeLinkingInner>,
+    channel: Option<&str>,
+    install: unsafe extern "C" fn(
+        *const std::ffi::c_char,
+        UrlCallback,
+        *mut std::ffi::c_void,
+    ) -> *mut H,
+    uninstall: unsafe extern "C" fn(*mut H),
+) -> Option<CInboundHook<H>> {
+    let c_ch = channel_to_cstr(channel);
+    let ch_ptr = c_ch.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+    let ctx = Box::into_raw(Box::new(weak));
+    // SAFETY: `ctx` remains valid until `CInboundHook::drop` joins the listener thread.
+    let hook = unsafe { install(ch_ptr, on_inbound_url, ctx.cast()) };
+    if hook.is_null() {
+        // SAFETY: install failed so no listener holds `ctx`.
+        unsafe { drop(Box::from_raw(ctx)) };
+        return None;
+    }
+    Some(CInboundHook {
+        hook,
+        ctx,
+        uninstall,
+    })
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]

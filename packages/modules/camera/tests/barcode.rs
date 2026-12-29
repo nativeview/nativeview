@@ -64,7 +64,7 @@ mod native_decode {
             },
             buf.into_boxed_slice(),
         )
-        .unwrap()
+        .expect("valid test cpu frame")
     }
 
     #[test]
@@ -175,6 +175,7 @@ mod native_decode {
     fn c_abi_decode_qr_luma_strided_into_roundtrip_strided_and_grow() {
         let mut written: usize = 99;
         let mut out_buf = vec![0u8; 512];
+        // SAFETY: test passes valid output buffer and NULL `out_written` to verify InvalidArg.
         let rc_bad = unsafe {
             nv_camera_decode_qr_luma_strided_into(
                 1,
@@ -191,6 +192,7 @@ mod native_decode {
         };
         assert_eq!(rc_bad, NvModStatus::InvalidArg.as_i32());
 
+        // SAFETY: test passes NULL input slice (len 0) with valid output buffer and `written` out-ptr.
         let rc_empty = unsafe {
             nv_camera_decode_qr_luma_strided_into(
                 1,
@@ -213,6 +215,7 @@ mod native_decode {
 
         // 1. Tight pixelStride == 1: too-small output buffer returns exact required length.
         let mut tiny = [0u8; 8];
+        // SAFETY: `luma`, `tiny`, and `&mut written` are valid for the duration of the FFI call.
         let rc_small = unsafe {
             nv_camera_decode_qr_luma_strided_into(
                 42,
@@ -233,6 +236,7 @@ mod native_decode {
 
         // Retry with exact required size succeeds and matches `Vec<BarcodeDetected>::encode` byte-for-byte.
         let mut exact_buf = vec![0u8; expected_len];
+        // SAFETY: `luma`, `exact_buf`, and `&mut written` are valid for the duration of the FFI call.
         let rc_ok = unsafe {
             nv_camera_decode_qr_luma_strided_into(
                 42,

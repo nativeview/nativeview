@@ -1,26 +1,11 @@
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
 
-use nativeview_abi::NvModStatus;
-
-use super::{
-    cancel_pending_request, on_auth_done, AuthCallback, AuthRequestState, PendingAuthSlot,
-};
-use crate::spec::{WebAuthRequest, WebAuthResult};
+use super::{AuthDoneRawCb, COsHost, PlatformAuthOps};
 
 #[repr(C)]
-struct NvWebAuthLinuxHost {
+pub(super) struct NvWebAuthLinuxHost {
     _private: [u8; 0],
 }
-
-type AuthDoneRawCb = unsafe extern "C" fn(
-    ctx: *mut c_void,
-    status: i32,
-    outcome: u8,
-    callback_url: *const u8,
-    callback_url_len: usize,
-);
 
 unsafe extern "C" {
     fn nv_web_auth_linux_rs_create() -> *mut NvWebAuthLinuxHost;
@@ -39,121 +24,56 @@ unsafe extern "C" {
     fn nv_web_auth_linux_rs_cancel(host: *mut NvWebAuthLinuxHost) -> i32;
 }
 
-pub struct OsHost {
-    raw: *mut NvWebAuthLinuxHost,
-    next_id: AtomicU64,
-    pending: Arc<PendingAuthSlot>,
-}
+pub(super) struct LinuxAuthOps;
 
-// SAFETY: `NvWebAuthLinuxHost` synchronizes internally via pthread mutexes and self-pipe wake.
-unsafe impl Send for OsHost {}
-// SAFETY: `NvWebAuthLinuxHost` methods are thread-safe and `raw` mutates only in `Drop`.
-unsafe impl Sync for OsHost {}
+impl PlatformAuthOps for LinuxAuthOps {
+    type RawHost = NvWebAuthLinuxHost;
 
-impl Drop for OsHost {
-    fn drop(&mut self) {
-        if let Some((_, flag)) = self.pending.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            flag.store(true, Ordering::Release);
-        }
-        // SAFETY: destroy wakes and joins the loopback listener thread before freeing.
+    unsafe fn create() -> *mut Self::RawHost {
+        // SAFETY: allocates an opaque Linux web-auth host handle owned until `destroy`.
+        unsafe { nv_web_auth_linux_rs_create() }
+    }
+
+    unsafe fn destroy(host: *mut Self::RawHost) {
+        // SAFETY: caller passes a live handle returned by `create` and never uses it again.
+        unsafe { nv_web_auth_linux_rs_destroy(host) };
+    }
+
+    unsafe fn can_authenticate(host: *mut Self::RawHost) -> u8 {
+        // SAFETY: caller passes a live handle returned by `create`.
+        unsafe { nv_web_auth_linux_rs_can_authenticate(host) }
+    }
+
+    unsafe fn authenticate(
+        host: *mut Self::RawHost,
+        url: *const u8,
+        url_len: usize,
+        callback_scheme: *const u8,
+        callback_scheme_len: usize,
+        ephemeral_session: u8,
+        on_done: AuthDoneRawCb,
+        ctx: *mut c_void,
+    ) -> i32 {
+        // SAFETY: caller ensures `host` is live, byte slices are valid for the call, and `ctx`
+        // matches `on_done`'s ownership contract.
         unsafe {
-            if !self.raw.is_null() {
-                nv_web_auth_linux_rs_destroy(self.raw);
-                self.raw = std::ptr::null_mut();
-            }
-        }
-    }
-}
-
-impl OsHost {
-    pub fn new() -> Self {
-        // SAFETY: allocates an `NvWebAuthLinuxHost` owned until `Drop`.
-        let raw = unsafe { nv_web_auth_linux_rs_create() };
-        Self {
-            raw,
-            next_id: AtomicU64::new(1),
-            pending: Arc::new(Mutex::new(None)),
-        }
-    }
-
-    pub fn can_authenticate(&self) -> Result<bool, NvModStatus> {
-        if self.raw.is_null() {
-            return Ok(false);
-        }
-        // SAFETY: `self.raw` is a live handle.
-        Ok(unsafe { nv_web_auth_linux_rs_can_authenticate(self.raw) != 0 })
-    }
-
-    pub fn authenticate(&self, req: &WebAuthRequest, on_done: AuthCallback) -> Option<u64> {
-        if self.raw.is_null() {
-            on_done(Err(NvModStatus::Unsupported));
-            return None;
-        }
-        let request_id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        {
-            let mut slot = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            if slot.is_some() {
-                on_done(Err(NvModStatus::InvalidArg));
-                return None;
-            }
-            *slot = Some((request_id, Arc::clone(&cancelled)));
-        }
-        let boxed = Box::into_raw(Box::new(AuthRequestState {
-            request_id,
-            cancelled,
-            pending: Arc::downgrade(&self.pending),
-            on_done,
-        }));
-        // SAFETY: pointers borrow from `req` during this call; core fires `on_auth_done` once iff rc == 0.
-        let rc = unsafe {
             nv_web_auth_linux_rs_authenticate(
-                self.raw,
-                req.url.as_ptr(),
-                req.url.len(),
-                req.callback_scheme.as_ptr(),
-                req.callback_scheme.len(),
-                u8::from(req.ephemeral_session),
-                on_auth_done,
-                boxed.cast(),
+                host,
+                url,
+                url_len,
+                callback_scheme,
+                callback_scheme_len,
+                ephemeral_session,
+                on_done,
+                ctx,
             )
-        };
-        if rc != 0 {
-            let state: Box<AuthRequestState> = unsafe { Box::from_raw(boxed) };
-            {
-                let mut slot = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-                if slot.as_ref().is_some_and(|(id, _)| *id == request_id) {
-                    *slot = None;
-                }
-            }
-            (state.on_done)(Err(NvModStatus::from_i32(rc)));
-            return None;
-        }
-        let still_pending = self
-            .pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .is_some_and(|(id, _)| *id == request_id);
-        still_pending.then_some(request_id)
-    }
-
-    pub fn cancel_session(&self) -> Result<(), NvModStatus> {
-        if self.raw.is_null() {
-            return Ok(());
-        }
-        // SAFETY: `self.raw` is a live handle.
-        let rc = unsafe { nv_web_auth_linux_rs_cancel(self.raw) };
-        if rc == 0 {
-            Ok(())
-        } else {
-            Err(NvModStatus::from_i32(rc))
         }
     }
 
-    pub fn cancel_request(&self, request_id: u64) {
-        cancel_pending_request(&self.pending, request_id, || {
-            let _ = self.cancel_session();
-        });
+    unsafe fn cancel(host: *mut Self::RawHost) -> i32 {
+        // SAFETY: caller passes a live handle returned by `create`.
+        unsafe { nv_web_auth_linux_rs_cancel(host) }
     }
 }
+
+pub(super) type OsHost = COsHost<LinuxAuthOps>;

@@ -187,8 +187,10 @@ fn transactional_media_key_swap_flushes_old_key_and_protects_pending_resume_seek
 
 #[test]
 fn rtl_scrub_velocity_handoff_reversal_and_duration_change() {
-    let mut cfg = VideoControlsConfig::default();
-    cfg.rtl = true;
+    let cfg = VideoControlsConfig {
+        rtl: true,
+        ..VideoControlsConfig::default()
+    };
     let mut ctrl = VideoControlsController::new(cfg, full_caps());
     let mut cmds = VideoCommandSink::new();
     ctrl.sync_snapshot(playing_snap(10_000, 100_000), 100, &mut cmds);
@@ -324,8 +326,10 @@ fn generation_fencing_pending_seek_ttl_pointer_id_and_nan_hold_rate() {
     let store = MemoryResumeStore::new();
     store.save("clip-b", 40_000);
 
-    let mut cfg = VideoControlsConfig::default();
-    cfg.hold_speed_rate = f32::NAN;
+    let cfg = VideoControlsConfig {
+        hold_speed_rate: f32::NAN,
+        ..VideoControlsConfig::default()
+    };
     let mut ctrl = VideoControlsController::new(cfg, full_caps());
     ctrl.set_resume_store(Some(Box::new(store)));
     let mut cmds = VideoCommandSink::new();

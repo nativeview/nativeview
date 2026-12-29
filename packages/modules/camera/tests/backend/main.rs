@@ -124,7 +124,8 @@ fn make_qr_nv12_frame(payload: &str, source_id: u32, frame_seq: u64) -> nativevi
         NvFramePlane,
         NV_VIDEO_FRAME_MAX_PLANES,
     };
-    let qr = qrcodegen::QrCode::encode_text(payload, qrcodegen::QrCodeEcc::Medium).unwrap();
+    let qr = qrcodegen::QrCode::encode_text(payload, qrcodegen::QrCodeEcc::Medium)
+        .expect("encode test QR payload");
     let modules = qr.size() as usize;
     let quiet = 4usize;
     let scale = 4usize;
@@ -164,7 +165,7 @@ fn make_qr_nv12_frame(payload: &str, source_id: u32, frame_seq: u64) -> nativevi
         },
         nv12_buf.into_boxed_slice(),
     )
-    .unwrap()
+    .expect("valid test NV12 cpu frame")
 }
 
 pub(crate) struct BarcodeGateInner {
@@ -207,6 +208,7 @@ impl BarcodeGateSink {
             len: usize,
         ) -> i32 {
             use std::sync::atomic::Ordering;
+            // SAFETY: `ctx` points to the live `Arc<BarcodeGateSink>` kept alive for the test.
             let state = unsafe { &*(ctx as *const BarcodeGateSink) };
             if service_id == NV_MOD_CAMERA_SERVICE_ID
                 && event_id == nativeview_camera::EVENT_BARCODE_DETECTED
@@ -214,6 +216,7 @@ impl BarcodeGateSink {
                 let bytes = if ptr.is_null() || len == 0 {
                     &[][..]
                 } else {
+                    // SAFETY: `ptr..ptr+len` is valid for this synchronous direct-event callback.
                     unsafe { std::slice::from_raw_parts(ptr, len) }
                 };
                 if let Some(CameraEvent::BarcodeDetected(b)) =
@@ -230,10 +233,14 @@ impl BarcodeGateSink {
                         }
                     }
                     drop(g);
-                    if state.clear_reentrantly.swap(false, Ordering::AcqRel) {
-                        if let Some(cam) = state.native_slot.lock().unwrap().clone() {
-                            cam.set_event_sink(None);
-                        }
+                    if state.clear_reentrantly.swap(false, Ordering::AcqRel)
+                        && let Some(cam) = state
+                            .native_slot
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone()
+                    {
+                        cam.set_event_sink(None);
                     }
                 }
             }

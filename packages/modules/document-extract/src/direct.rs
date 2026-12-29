@@ -98,6 +98,47 @@ mod async_jobs {
             f.store(true, Ordering::Release);
         }
     }
+
+    pub fn spawn(
+        request_id: u64,
+        thread_name: &str,
+        work: impl FnOnce() -> Result<crate::ExtractedDocument, crate::error::ExtractError>
+            + Send
+            + 'static,
+        on_done: impl FnOnce(Result<crate::spec::ExtractedDocument, nativeview_abi::NvModStatus>)
+            + Send
+            + 'static,
+    ) {
+        let cancel_flag = register(request_id);
+        let done_slot = Arc::new(Mutex::new(Some(on_done)));
+        let done_worker = Arc::clone(&done_slot);
+        let spawn_res = std::thread::Builder::new()
+            .name(thread_name.into())
+            .spawn(move || {
+                let result = if cancel_flag.load(Ordering::Acquire) {
+                    Err(nativeview_abi::NvModStatus::Cancelled)
+                } else {
+                    let out = work()
+                        .map(super::to_wire_document)
+                        .map_err(|e| super::extract_error_to_status(&e));
+                    if cancel_flag.load(Ordering::Acquire) {
+                        Err(nativeview_abi::NvModStatus::Cancelled)
+                    } else {
+                        out
+                    }
+                };
+                finish(request_id);
+                if let Some(cb) = done_worker.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    cb(result);
+                }
+            });
+        if spawn_res.is_err() {
+            finish(request_id);
+            if let Some(cb) = done_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                cb(Err(nativeview_abi::NvModStatus::InternalError));
+            }
+        }
+    }
 }
 
 /// Zero-sized stateless Direct-FFI engine implementing [`DocumentExtractHybrid`].
@@ -141,40 +182,15 @@ impl DocumentExtractHybrid for DirectDocumentExtractEngine {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            use std::sync::atomic::Ordering;
-            use std::sync::{Arc, Mutex};
             let owned_name = name.to_owned();
             let owned_bytes = bytes.to_vec();
             let rust_opts = from_wire_options(opts);
-            let cancel_flag = async_jobs::register(request_id);
-            let done_slot = Arc::new(Mutex::new(Some(on_done)));
-            let done_worker = Arc::clone(&done_slot);
-            let spawn_res = std::thread::Builder::new()
-                .name("nv-doc-extract".into())
-                .spawn(move || {
-                    let result = if cancel_flag.load(Ordering::Acquire) {
-                        Err(NvModStatus::Cancelled)
-                    } else {
-                        let out = crate::extract_bytes(&owned_name, &owned_bytes, &rust_opts)
-                            .map(to_wire_document)
-                            .map_err(|e| extract_error_to_status(&e));
-                        if cancel_flag.load(Ordering::Acquire) {
-                            Err(NvModStatus::Cancelled)
-                        } else {
-                            out
-                        }
-                    };
-                    async_jobs::finish(request_id);
-                    if let Some(cb) = done_worker.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                        cb(result);
-                    }
-                });
-            if spawn_res.is_err() {
-                async_jobs::finish(request_id);
-                if let Some(cb) = done_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    cb(Err(NvModStatus::InternalError));
-                }
-            }
+            async_jobs::spawn(
+                request_id,
+                "nv-doc-extract",
+                move || crate::extract_bytes(&owned_name, &owned_bytes, &rust_opts),
+                on_done,
+            );
         }
     }
 
@@ -196,39 +212,14 @@ impl DocumentExtractHybrid for DirectDocumentExtractEngine {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            use std::sync::atomic::Ordering;
-            use std::sync::{Arc, Mutex};
             let owned_path = path.to_owned();
             let rust_opts = from_wire_options(opts);
-            let cancel_flag = async_jobs::register(request_id);
-            let done_slot = Arc::new(Mutex::new(Some(on_done)));
-            let done_worker = Arc::clone(&done_slot);
-            let spawn_res = std::thread::Builder::new()
-                .name("nv-doc-extract-file".into())
-                .spawn(move || {
-                    let result = if cancel_flag.load(Ordering::Acquire) {
-                        Err(NvModStatus::Cancelled)
-                    } else {
-                        let out = crate::extract_file(&owned_path, &rust_opts)
-                            .map(to_wire_document)
-                            .map_err(|e| extract_error_to_status(&e));
-                        if cancel_flag.load(Ordering::Acquire) {
-                            Err(NvModStatus::Cancelled)
-                        } else {
-                            out
-                        }
-                    };
-                    async_jobs::finish(request_id);
-                    if let Some(cb) = done_worker.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                        cb(result);
-                    }
-                });
-            if spawn_res.is_err() {
-                async_jobs::finish(request_id);
-                if let Some(cb) = done_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    cb(Err(NvModStatus::InternalError));
-                }
-            }
+            async_jobs::spawn(
+                request_id,
+                "nv-doc-extract-file",
+                move || crate::extract_file(&owned_path, &rust_opts),
+                on_done,
+            );
         }
     }
 

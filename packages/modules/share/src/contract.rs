@@ -63,51 +63,45 @@ use nativeview_abi::codec::is_unicode_disallowed_control_or_bidi;
 
 #[inline]
 fn has_visible_content(s: &str) -> bool {
-    if s.is_ascii() {
-        return s.bytes().any(|b| !is_ascii_control(b) && b != b' ');
+    nativeview_abi::has_visible_text(s, false)
+}
+
+#[inline]
+fn validate_text_field(
+    value: &str,
+    max_bytes: usize,
+    allow_multiline: bool,
+) -> Result<(), NvModStatus> {
+    if value.len() > max_bytes {
+        return Err(NvModStatus::InvalidArg);
     }
-    s.chars().any(|ch| {
-        !ch.is_control() && !ch.is_whitespace() && !is_unicode_disallowed_control_or_bidi(ch)
-    })
+    let bad_ascii = if allow_multiline {
+        is_text_disallowed_control
+    } else {
+        is_ascii_control
+    };
+    if value.is_ascii() {
+        if value.bytes().any(bad_ascii) {
+            return Err(NvModStatus::InvalidArg);
+        }
+        return Ok(());
+    }
+    if value.chars().any(|ch| {
+        (ch.is_ascii() && bad_ascii(ch as u8)) || is_unicode_disallowed_control_or_bidi(ch)
+    }) {
+        return Err(NvModStatus::InvalidArg);
+    }
+    Ok(())
 }
 
 #[inline]
 fn validate_single_line_field(value: &str, max_bytes: usize) -> Result<(), NvModStatus> {
-    if value.len() > max_bytes {
-        return Err(NvModStatus::InvalidArg);
-    }
-    if value.is_ascii() {
-        if value.bytes().any(is_ascii_control) {
-            return Err(NvModStatus::InvalidArg);
-        }
-        return Ok(());
-    }
-    if value.chars().any(|ch| {
-        (ch.is_ascii() && is_ascii_control(ch as u8)) || is_unicode_disallowed_control_or_bidi(ch)
-    }) {
-        return Err(NvModStatus::InvalidArg);
-    }
-    Ok(())
+    validate_text_field(value, max_bytes, false)
 }
 
 #[inline]
 fn validate_multiline_text(value: &str, max_bytes: usize) -> Result<(), NvModStatus> {
-    if value.len() > max_bytes {
-        return Err(NvModStatus::InvalidArg);
-    }
-    if value.is_ascii() {
-        if value.bytes().any(is_text_disallowed_control) {
-            return Err(NvModStatus::InvalidArg);
-        }
-        return Ok(());
-    }
-    if value.chars().any(|ch| {
-        (ch.is_ascii() && is_text_disallowed_control(ch as u8))
-            || is_unicode_disallowed_control_or_bidi(ch)
-    }) {
-        return Err(NvModStatus::InvalidArg);
-    }
-    Ok(())
+    validate_text_field(value, max_bytes, true)
 }
 
 /// Validates a share URL with zero heap allocation on both valid and error paths.

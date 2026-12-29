@@ -7,9 +7,14 @@ use crate::{
     validate_namespace, KvStore, KvStoreManager, StorageBackend, StorageWriteOp, MAX_BATCH_OPS,
 };
 
+pub(crate) use super::snapshot::{
+    format_byte_size, format_bytes_preview, NamespaceSummary, StorageRowSnapshot, StorageSnapshot,
+    MAX_PREVIEW_CHARS,
+};
+use super::snapshot::{build_row, inspect_kv_store};
+
 pub(crate) const DEFAULT_NAMESPACE: &str = "default";
 pub(crate) const MAX_SNAPSHOT_ENTRIES: usize = 512;
-pub(crate) const MAX_PREVIEW_CHARS: usize = 96;
 
 /// Target store handle inspected and mutated by [`super::storage_devtools_plugin`].
 #[derive(Clone)]
@@ -504,122 +509,5 @@ impl From<Arc<dyn StorageBackend>> for StorageDevToolsTarget {
             backend,
             namespaces: Arc::new(Mutex::new(vec![DEFAULT_NAMESPACE.to_owned()])),
         }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NamespaceSummary {
-    pub(crate) name: String,
-    pub(crate) key_count: usize,
-    pub(crate) payload_bytes: u64,
-    pub(crate) wal_bytes: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StorageRowSnapshot {
-    pub(crate) namespace: String,
-    pub(crate) raw_key: Vec<u8>,
-    pub(crate) key_display: String,
-    pub(crate) key_is_utf8: bool,
-    pub(crate) key_bytes: usize,
-    pub(crate) value_preview: String,
-    pub(crate) value_bytes: usize,
-    pub(crate) value_is_utf8: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StorageSnapshot {
-    pub(crate) namespaces: Vec<NamespaceSummary>,
-    pub(crate) total_keys: usize,
-    pub(crate) total_bytes: u64,
-    pub(crate) total_wal_bytes: Option<u64>,
-    pub(crate) entries: Vec<StorageRowSnapshot>,
-}
-
-fn inspect_kv_store(
-    namespace: &str,
-    store: &KvStore,
-    namespace_filter: Option<&str>,
-    max_rows: usize,
-) -> (NamespaceSummary, Vec<StorageRowSnapshot>) {
-    let entries = store.entries_map();
-    let payload_bytes: u64 = entries
-        .iter()
-        .map(|(k, v)| (k.len() + v.len()) as u64)
-        .sum();
-    let summary = NamespaceSummary {
-        name: namespace.to_owned(),
-        key_count: entries.len(),
-        payload_bytes,
-        wal_bytes: Some(store.log_bytes()),
-    };
-    let mut rows = Vec::new();
-    if namespace_filter.is_none_or(|f| f == namespace) {
-        for (k, v) in entries.iter().take(max_rows) {
-            rows.push(build_row(namespace, k, v));
-        }
-    }
-    (summary, rows)
-}
-
-fn build_row(namespace: &str, key: &[u8], value: &[u8]) -> StorageRowSnapshot {
-    let (key_display, key_is_utf8) = format_bytes_preview(key, 64);
-    let (value_preview, value_is_utf8) = format_bytes_preview(value, MAX_PREVIEW_CHARS);
-    StorageRowSnapshot {
-        namespace: namespace.to_owned(),
-        raw_key: key.to_vec(),
-        key_display,
-        key_is_utf8,
-        key_bytes: key.len(),
-        value_preview,
-        value_bytes: value.len(),
-        value_is_utf8,
-    }
-}
-
-pub(crate) fn format_bytes_preview(bytes: &[u8], max_chars: usize) -> (String, bool) {
-    if bytes.is_empty() {
-        return (String::new(), true);
-    }
-    if let Ok(text) = core::str::from_utf8(bytes)
-        && text
-            .chars()
-            .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
-    {
-        let mut out = String::new();
-        for (count, ch) in text.chars().enumerate() {
-            if count >= max_chars {
-                out.push_str("...");
-                break;
-            }
-            match ch {
-                '\n' => out.push_str("\\n"),
-                '\r' => out.push_str("\\r"),
-                '\t' => out.push_str("\\t"),
-                other => out.push(other),
-            }
-        }
-        return (out, true);
-    }
-
-    let max_bytes = (max_chars / 2).max(8);
-    let mut hex = String::from("0x");
-    for &b in bytes.iter().take(max_bytes) {
-        use core::fmt::Write;
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    if bytes.len() > max_bytes {
-        hex.push_str("...");
-    }
-    (hex, false)
-}
-
-pub(crate) fn format_byte_size(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KiB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
     }
 }

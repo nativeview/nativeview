@@ -21,7 +21,7 @@ mod sink;
 pub(crate) use sink::NativeNotificationsInner;
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
-pub(self) fn with_inner(
+fn with_inner(
     ctx: *mut core::ffi::c_void,
     f: impl FnOnce(&NativeNotificationsInner),
 ) {

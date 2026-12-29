@@ -3,121 +3,25 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
+use nativeview_abi::{lock_unpoison, NvDirectEventSink, NvModStatus, SurfaceToken};
 
+use crate::policy::{
+    clamp_message_body, validate_data_partition, validate_message_body, validate_webview_url,
+};
 use crate::spec::{
     emit_web_view_error, emit_web_view_load_end, emit_web_view_load_start, emit_web_view_message,
     WebViewAsyncBackend, WebViewBackend, WebViewCapabilities, WebViewConfig,
     WebViewNavigationState,
 };
-use crate::policy::{
-    clamp_message_body, validate_data_partition, validate_message_body, validate_webview_url,
-};
+
+mod session;
+
+pub use self::session::{MemoryWebViewSessionSnapshot, WebViewHistoryIndex, WebViewSessionId};
+use self::session::MemorySession;
 
 /// Optional deterministic script evaluator hook for [`MemoryWebView`].
 pub type MemoryScriptEvaluator =
     Arc<dyn Fn(u32, &str) -> Result<String, NvModStatus> + Send + Sync>;
-
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct WebViewSessionId(pub u32);
-
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct WebViewHistoryIndex(pub usize);
-
-/// Public read-only snapshot of one [`MemoryWebView`] session for test assertions.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MemoryWebViewSessionSnapshot {
-    pub session_id: WebViewSessionId,
-    pub owner_surface: SurfaceToken,
-    pub current_url: String,
-    pub history: Vec<String>,
-    pub history_index: WebViewHistoryIndex,
-    pub html: Option<String>,
-    pub base_url: Option<String>,
-    pub allows_back_forward: bool,
-    pub javascript_enabled: bool,
-    pub user_agent: Option<String>,
-    pub data_partition: Option<String>,
-    pub ephemeral: bool,
-    pub progress_bps: u32,
-    pub is_loading: bool,
-    pub attached: bool,
-    pub posted_messages: Vec<String>,
-    pub evaluated_scripts: Vec<String>,
-}
-
-struct MemorySession {
-    owner_surface: SurfaceToken,
-    history: Vec<String>,
-    history_index: usize,
-    html: Option<String>,
-    base_url: Option<String>,
-    allows_back_forward: bool,
-    javascript_enabled: bool,
-    user_agent: Option<String>,
-    data_partition: Option<String>,
-    ephemeral: bool,
-    progress_bps: u32,
-    is_loading: bool,
-    attached: bool,
-    posted_messages: Vec<String>,
-    evaluated_scripts: Vec<String>,
-}
-
-impl MemorySession {
-    fn current_url(&self) -> &str {
-        self.history
-            .get(self.history_index)
-            .map(String::as_str)
-            .unwrap_or("")
-    }
-
-    fn can_go_back(&self) -> bool {
-        self.allows_back_forward && self.history_index > 0
-    }
-
-    fn can_go_forward(&self) -> bool {
-        self.allows_back_forward && self.history_index + 1 < self.history.len()
-    }
-
-    fn nav_state(&self) -> WebViewNavigationState {
-        WebViewNavigationState {
-            progress_bps: self.progress_bps,
-            can_go_back: self.can_go_back(),
-            can_go_forward: self.can_go_forward(),
-            is_loading: self.is_loading,
-            attached: self.attached,
-        }
-    }
-
-    fn snapshot(&self, session_id: u32) -> MemoryWebViewSessionSnapshot {
-        MemoryWebViewSessionSnapshot {
-            session_id: WebViewSessionId(session_id),
-            owner_surface: self.owner_surface,
-            current_url: self.current_url().to_owned(),
-            history: self.history.clone(),
-            history_index: WebViewHistoryIndex(self.history_index),
-            html: self.html.clone(),
-            base_url: self.base_url.clone(),
-            allows_back_forward: self.allows_back_forward,
-            javascript_enabled: self.javascript_enabled,
-            user_agent: self.user_agent.clone(),
-            data_partition: self.data_partition.clone(),
-            ephemeral: self.ephemeral,
-            progress_bps: self.progress_bps,
-            is_loading: self.is_loading,
-            attached: self.attached,
-            posted_messages: self.posted_messages.clone(),
-            evaluated_scripts: self.evaluated_scripts.clone(),
-        }
-    }
-
-    fn matches_caller(&self, caller: SurfaceToken) -> bool {
-        self.owner_surface.matches_caller(caller)
-    }
-}
 
 struct MemoryWebViewState {
     capabilities: WebViewCapabilities,
@@ -164,20 +68,17 @@ impl MemoryWebView {
     /// Attaches or clears the Direct-FFI push-event sink for `load_start`, `load_end`, `error`,
     /// and `message` events.
     pub fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).event_sink = sink;
+        lock_unpoison(&self.state).event_sink = sink;
     }
 
     /// Installs a deterministic custom script evaluator for `evaluate_script` calls.
     pub fn set_script_evaluator(&self, evaluator: Option<MemoryScriptEvaluator>) {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .script_evaluator = evaluator;
+        lock_unpoison(&self.state).script_evaluator = evaluator;
     }
 
     /// Marks whether `session_id` is currently attached to a live presentation node.
     pub fn set_attached(&self, session_id: u32, attached: bool) -> Result<(), NvModStatus> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = lock_unpoison(&self.state);
         let sess = st.sessions.get_mut(&session_id).ok_or(NvModStatus::NotFound)?;
         sess.attached = attached;
         Ok(())
@@ -185,18 +86,12 @@ impl MemoryWebView {
 
     #[must_use]
     pub fn session_count(&self) -> usize {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .sessions
-            .len()
+        lock_unpoison(&self.state).sessions.len()
     }
 
     #[must_use]
     pub fn session_snapshot(&self, session_id: u32) -> Option<MemoryWebViewSessionSnapshot> {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        lock_unpoison(&self.state)
             .sessions
             .get(&session_id)
             .map(|s| s.snapshot(session_id))
@@ -206,15 +101,12 @@ impl MemoryWebView {
     /// bounding the payload to [`crate::MAX_MESSAGE_BYTES`] and emitting to `session.owner_surface`.
     pub fn emit_page_message(&self, session_id: u32, body: &str) -> Result<(), NvModStatus> {
         let (owner, sink) = {
-            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let st = lock_unpoison(&self.state);
             let sess = st.sessions.get(&session_id).ok_or(NvModStatus::NotFound)?;
             (sess.owner_surface, st.event_sink)
         };
-        if !owner.is_null()
-            && let Some(sink) = sink
-        {
-            let bounded = clamp_message_body(body);
-            let _ = emit_web_view_message(sink, owner, session_id, bounded);
+        if !owner.is_null() && let Some(sink) = sink {
+            let _ = emit_web_view_message(sink, owner, session_id, clamp_message_body(body));
         }
         Ok(())
     }
@@ -227,14 +119,12 @@ impl MemoryWebView {
         message: &str,
     ) -> Result<(), NvModStatus> {
         let (owner, sink) = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = lock_unpoison(&self.state);
             let sess = st.sessions.get_mut(&session_id).ok_or(NvModStatus::NotFound)?;
             sess.is_loading = false;
             (sess.owner_surface, st.event_sink)
         };
-        if !owner.is_null()
-            && let Some(sink) = sink
-        {
+        if !owner.is_null() && let Some(sink) = sink {
             let _ = emit_web_view_error(sink, owner, session_id, code, message);
         }
         Ok(())
@@ -258,9 +148,7 @@ impl MemoryWebView {
         can_go_back: bool,
         can_go_forward: bool,
     ) {
-        if !owner.is_null()
-            && let Some(sink) = sink
-        {
+        if !owner.is_null() && let Some(sink) = sink {
             let _ = emit_web_view_load_start(sink, owner, session_id, url);
             let _ = emit_web_view_load_end(
                 sink,
@@ -272,15 +160,89 @@ impl MemoryWebView {
             );
         }
     }
+
+    #[inline]
+    fn with_session<R>(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        f: impl FnOnce(&MemorySession) -> R,
+    ) -> Result<R, NvModStatus> {
+        let st = lock_unpoison(&self.state);
+        let sess = st
+            .sessions
+            .get(&session_id)
+            .filter(|s| s.matches_caller(surface))
+            .ok_or(NvModStatus::NotFound)?;
+        Ok(f(sess))
+    }
+
+    #[inline]
+    fn with_session_mut<R>(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        f: impl FnOnce(&mut MemorySession) -> Result<R, NvModStatus>,
+    ) -> Result<R, NvModStatus> {
+        let mut st = lock_unpoison(&self.state);
+        let sess = st
+            .sessions
+            .get_mut(&session_id)
+            .filter(|s| s.matches_caller(surface))
+            .ok_or(NvModStatus::NotFound)?;
+        f(sess)
+    }
+
+    fn step_history(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        forward: bool,
+    ) -> Result<(), NvModStatus> {
+        let emit = {
+            let mut st = lock_unpoison(&self.state);
+            let event_sink = st.event_sink;
+            let sess = st
+                .sessions
+                .get_mut(&session_id)
+                .filter(|s| s.matches_caller(surface))
+                .ok_or(NvModStatus::NotFound)?;
+            if !sess.allows_back_forward {
+                return Err(NvModStatus::PermissionDenied);
+            }
+            let moved = if forward {
+                if sess.history_index + 1 < sess.history.len() {
+                    sess.history_index += 1;
+                    true
+                } else {
+                    false
+                }
+            } else if sess.history_index > 0 {
+                sess.history_index -= 1;
+                true
+            } else {
+                false
+            };
+            moved.then(|| {
+                (
+                    sess.owner_surface,
+                    sess.current_url().to_owned(),
+                    sess.can_go_back(),
+                    sess.can_go_forward(),
+                    event_sink,
+                )
+            })
+        };
+        if let Some((owner, url, can_back, can_fwd, sink)) = emit {
+            Self::emit_load_cycle(sink, owner, session_id, &url, can_back, can_fwd);
+        }
+        Ok(())
+    }
 }
 
 impl WebViewBackend for MemoryWebView {
     fn capabilities(&self, _surface: SurfaceToken) -> Result<WebViewCapabilities, NvModStatus> {
-        Ok(self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .capabilities)
+        Ok(lock_unpoison(&self.state).capabilities)
     }
 
     fn create_session(
@@ -300,7 +262,7 @@ impl WebViewBackend for MemoryWebView {
         };
         let owner_surface = surface.canonicalize();
         let (id, emit_url, sink) = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = lock_unpoison(&self.state);
             let id = Self::alloc_session_id(&mut st);
             let mut history = Vec::new();
             let progress_bps = if let Some(ref u) = initial_url {
@@ -338,7 +300,7 @@ impl WebViewBackend for MemoryWebView {
     }
 
     fn close_session(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NvModStatus> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = lock_unpoison(&self.state);
         let matches = st
             .sessions
             .get(&session_id)
@@ -358,7 +320,7 @@ impl WebViewBackend for MemoryWebView {
     ) -> Result<(), NvModStatus> {
         let valid = validate_webview_url(url).ok_or(NvModStatus::InvalidArg)?;
         let (owner, can_back, can_fwd, sink) = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = lock_unpoison(&self.state);
             let sess = st
                 .sessions
                 .get_mut(&session_id)
@@ -401,7 +363,7 @@ impl WebViewBackend for MemoryWebView {
             .clone()
             .unwrap_or_else(|| "about:blank".to_owned());
         let (owner, can_back, can_fwd, sink) = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = lock_unpoison(&self.state);
             let sess = st
                 .sessions
                 .get_mut(&session_id)
@@ -429,7 +391,7 @@ impl WebViewBackend for MemoryWebView {
 
     fn reload(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NvModStatus> {
         let (owner, url, can_back, can_fwd, sink) = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = lock_unpoison(&self.state);
             let sess = st
                 .sessions
                 .get_mut(&session_id)
@@ -452,74 +414,18 @@ impl WebViewBackend for MemoryWebView {
     }
 
     fn stop_loading(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NvModStatus> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let sess = st
-            .sessions
-            .get_mut(&session_id)
-            .filter(|s| s.matches_caller(surface))
-            .ok_or(NvModStatus::NotFound)?;
-        sess.is_loading = false;
-        Ok(())
+        self.with_session_mut(surface, session_id, |sess| {
+            sess.is_loading = false;
+            Ok(())
+        })
     }
 
     fn go_back(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NvModStatus> {
-        let emit = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let sess = st
-                .sessions
-                .get_mut(&session_id)
-                .filter(|s| s.matches_caller(surface))
-                .ok_or(NvModStatus::NotFound)?;
-            if !sess.allows_back_forward {
-                return Err(NvModStatus::PermissionDenied);
-            }
-            if sess.history_index > 0 {
-                sess.history_index -= 1;
-                Some((
-                    sess.owner_surface,
-                    sess.current_url().to_owned(),
-                    sess.can_go_back(),
-                    sess.can_go_forward(),
-                    st.event_sink,
-                ))
-            } else {
-                None
-            }
-        };
-        if let Some((owner, url, can_back, can_fwd, sink)) = emit {
-            Self::emit_load_cycle(sink, owner, session_id, &url, can_back, can_fwd);
-        }
-        Ok(())
+        self.step_history(surface, session_id, false)
     }
 
     fn go_forward(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NvModStatus> {
-        let emit = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let sess = st
-                .sessions
-                .get_mut(&session_id)
-                .filter(|s| s.matches_caller(surface))
-                .ok_or(NvModStatus::NotFound)?;
-            if !sess.allows_back_forward {
-                return Err(NvModStatus::PermissionDenied);
-            }
-            if sess.history_index + 1 < sess.history.len() {
-                sess.history_index += 1;
-                Some((
-                    sess.owner_surface,
-                    sess.current_url().to_owned(),
-                    sess.can_go_back(),
-                    sess.can_go_forward(),
-                    st.event_sink,
-                ))
-            } else {
-                None
-            }
-        };
-        if let Some((owner, url, can_back, can_fwd, sink)) = emit {
-            Self::emit_load_cycle(sink, owner, session_id, &url, can_back, can_fwd);
-        }
-        Ok(())
+        self.step_history(surface, session_id, true)
     }
 
     fn set_allows_back_forward(
@@ -528,14 +434,10 @@ impl WebViewBackend for MemoryWebView {
         session_id: u32,
         enabled: bool,
     ) -> Result<(), NvModStatus> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let sess = st
-            .sessions
-            .get_mut(&session_id)
-            .filter(|s| s.matches_caller(surface))
-            .ok_or(NvModStatus::NotFound)?;
-        sess.allows_back_forward = enabled;
-        Ok(())
+        self.with_session_mut(surface, session_id, |sess| {
+            sess.allows_back_forward = enabled;
+            Ok(())
+        })
     }
 
     fn navigation_state(
@@ -543,27 +445,11 @@ impl WebViewBackend for MemoryWebView {
         surface: SurfaceToken,
         session_id: u32,
     ) -> Result<WebViewNavigationState, NvModStatus> {
-        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let sess = st
-            .sessions
-            .get(&session_id)
-            .filter(|s| s.matches_caller(surface))
-            .ok_or(NvModStatus::NotFound)?;
-        Ok(sess.nav_state())
+        self.with_session(surface, session_id, MemorySession::nav_state)
     }
 
-    fn current_url(
-        &self,
-        surface: SurfaceToken,
-        session_id: u32,
-    ) -> Result<String, NvModStatus> {
-        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let sess = st
-            .sessions
-            .get(&session_id)
-            .filter(|s| s.matches_caller(surface))
-            .ok_or(NvModStatus::NotFound)?;
-        Ok(sess.current_url().to_owned())
+    fn current_url(&self, surface: SurfaceToken, session_id: u32) -> Result<String, NvModStatus> {
+        self.with_session(surface, session_id, |sess| sess.current_url().to_owned())
     }
 
     fn post_message(
@@ -573,26 +459,22 @@ impl WebViewBackend for MemoryWebView {
         message: &str,
     ) -> Result<(), NvModStatus> {
         let msg = validate_message_body(message)?;
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let sess = st
-            .sessions
-            .get_mut(&session_id)
-            .filter(|s| s.matches_caller(surface))
-            .ok_or(NvModStatus::NotFound)?;
-        if !sess.javascript_enabled {
-            return Err(NvModStatus::PermissionDenied);
-        }
-        sess.posted_messages.push(msg.to_owned());
-        Ok(())
+        self.with_session_mut(surface, session_id, |sess| {
+            if !sess.javascript_enabled {
+                return Err(NvModStatus::PermissionDenied);
+            }
+            sess.posted_messages.push(msg.to_owned());
+            Ok(())
+        })
     }
 
     fn on_surface_teardown(&self, surface: SurfaceToken) {
-        let surface = surface.canonicalize();
-        if surface.is_null() {
-            return;
+        let canonical = surface.canonicalize();
+        if !canonical.is_null() {
+            lock_unpoison(&self.state)
+                .sessions
+                .retain(|_, sess| sess.owner_surface != canonical);
         }
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.sessions.retain(|_, sess| sess.owner_surface != surface);
     }
 }
 
@@ -605,7 +487,7 @@ impl WebViewAsyncBackend for MemoryWebView {
         on_done: Box<dyn FnOnce(Result<String, NvModStatus>) + Send>,
     ) -> Option<u64> {
         let evaluator = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = lock_unpoison(&self.state);
             let Some(sess) = st
                 .sessions
                 .get_mut(&session_id)

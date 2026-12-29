@@ -238,7 +238,7 @@ mod native {
                     black_box(&decoded),
                     black_box(&mut out_wire),
                 )
-                .unwrap();
+                .expect("wire buffer fits benchmark barcodes");
                 black_box(n)
             });
         });
@@ -270,7 +270,7 @@ mod native {
                     black_box(&q_luma),
                     black_box(&mut out_wire),
                 )
-                .unwrap();
+                .expect("wire buffer fits benchmark decode");
                 black_box(n)
             });
         });

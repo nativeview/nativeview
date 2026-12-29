@@ -6,7 +6,7 @@ use std::ops::Bound;
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs::{self, File, OpenOptions};
 #[cfg(not(target_arch = "wasm32"))]
-use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
@@ -21,9 +21,19 @@ use crate::wal::{
     KIND_BATCH, KIND_DELETE, KIND_PUT,
 };
 use crate::{
-    validate_batch, validate_key, validate_namespace, validate_value, CompactStats, StorageEntry,
-    StorageError, StorageOpenInfo, StorageWriteOp, MAX_BATCH_OPS,
+    validate_batch, validate_key, validate_value, CompactStats, StorageEntry, StorageError,
+    StorageOpenInfo, StorageWriteOp, MAX_BATCH_OPS,
 };
+
+mod manager;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
+
+pub use self::manager::KvStoreManager;
+#[cfg(unix)]
+use self::manager::sync_parent_dir;
+#[cfg(not(target_arch = "wasm32"))]
+use self::manager::{temp_compact_path, write_compacted_temp};
 
 enum LogBackend {
     Memory(Vec<u8>),
@@ -451,178 +461,5 @@ impl KvStore {
                 Ok(())
             }
         }
-    }
-}
-
-/// Manages named storage WAL namespaces either in-memory or under a root directory on disk.
-pub struct KvStoreManager {
-    #[cfg(not(target_arch = "wasm32"))]
-    root_dir: Option<PathBuf>,
-    stores: BTreeMap<String, KvStore>,
-}
-
-impl KvStoreManager {
-    #[must_use]
-    pub fn in_memory() -> Self {
-        Self {
-            #[cfg(not(target_arch = "wasm32"))]
-            root_dir: None,
-            stores: BTreeMap::new(),
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[must_use]
-    pub fn with_root_dir(root_dir: impl Into<PathBuf>) -> Self {
-        Self {
-            root_dir: Some(root_dir.into()),
-            stores: BTreeMap::new(),
-        }
-    }
-
-    pub fn open(&mut self, namespace: &str) -> Result<StorageOpenInfo, StorageError> {
-        validate_namespace(namespace)?;
-        if let Some(store) = self.stores.get(namespace) {
-            return Ok(store.open_info());
-        }
-        let store = self.create_store(namespace)?;
-        let info = store.open_info();
-        self.stores.insert(namespace.to_owned(), store);
-        Ok(info)
-    }
-
-    pub fn get_or_open(&mut self, namespace: &str) -> Result<&mut KvStore, StorageError> {
-        validate_namespace(namespace)?;
-        if !self.stores.contains_key(namespace) {
-            self.open(namespace)?;
-        }
-        self.stores
-            .get_mut(namespace)
-            .ok_or_else(|| StorageError::Internal("missing storage namespace".into()))
-    }
-
-    fn create_store(&self, namespace: &str) -> Result<KvStore, StorageError> {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(root) = &self.root_dir {
-            let path = root.join(format!("{namespace}.{STORAGE_WAL_FILE_EXT}"));
-            return KvStore::open(path);
-        }
-        let _ = namespace;
-        Ok(KvStore::in_memory())
-    }
-
-    #[cfg(feature = "devtools")]
-    pub(crate) fn stores_map(&self) -> &BTreeMap<String, KvStore> {
-        &self.stores
-    }
-
-    #[cfg(feature = "devtools")]
-    pub(crate) fn stores_map_mut(&mut self) -> &mut BTreeMap<String, KvStore> {
-        &mut self.stores
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn write_compacted_temp(
-    tmp_path: &Path,
-    entries: &BTreeMap<Vec<u8>, Vec<u8>>,
-) -> Result<(u64, u64), StorageError> {
-    let tmp = OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .open(tmp_path)?;
-    let mut buffered = BufWriter::new(tmp);
-    let pair = stream_compacted_entries(entries, &mut buffered)?;
-    buffered.flush()?;
-    let tmp = buffered.into_inner().map_err(|e| e.into_error())?;
-    tmp.sync_all()?;
-    Ok(pair)
-}
-
-#[cfg(unix)]
-fn sync_parent_dir(path: &Path) -> std::io::Result<()> {
-    let parent = match path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => Path::new("."),
-    };
-    File::open(parent)?.sync_all()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn temp_compact_path(path: &Path) -> PathBuf {
-    let mut os = path.as_os_str().to_os_string();
-    os.push(".compact.tmp");
-    PathBuf::from(os)
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn append_frame_poisons_handle_when_rollback_fails_and_recovers_when_rollback_succeeds() {
-        let dir = std::env::temp_dir().join(format!(
-            "nv_storage_engine_rollback_{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(format!("rollback.{STORAGE_WAL_FILE_EXT}"));
-
-        // 1. Poison path: swap live writable File with a read-only File so both write_all and
-        // rollback set_len fail -> handle MUST become None and reject subsequent writes.
-        let mut store = KvStore::open(&path).unwrap();
-        store.put(b"k1", b"alpha").unwrap();
-        let clean_len = store.log_bytes();
-        let ro_file = OpenOptions::new().read(true).open(&path).unwrap();
-        if let LogBackend::Disk { file, .. } = &mut store.backend {
-            *file = Some(ro_file);
-        }
-        assert!(matches!(store.put(b"k2", b"beta"), Err(StorageError::Io(_))));
-        assert!(
-            matches!(store.backend, LogBackend::Disk { file: None, .. }),
-            "failed rollback must poison file handle to None"
-        );
-        assert!(matches!(
-            store.put(b"k3", b"gamma"),
-            Err(StorageError::Io(ref msg)) if msg.contains("closed")
-        ));
-        drop(store);
-
-        // Reopening finds k1 intact and uncorrupted at clean_len.
-        let mut reopened = KvStore::open(&path).unwrap();
-        assert_eq!(reopened.log_bytes(), clean_len);
-        assert_eq!(reopened.get_ref(b"k1").unwrap(), Some(b"alpha".as_slice()));
-        assert_eq!(reopened.get_ref(b"k2").unwrap(), None);
-
-        // 2. Rollback-success path: simulate partial tail bytes written past `byte_len`, then
-        // verify rollback truncates/seeks cleanly back to `byte_len` so a subsequent write lands
-        // contiguously and survives reopen.
-        if let LogBackend::Disk {
-            file: Some(f),
-            byte_len,
-            ..
-        } = &mut reopened.backend
-        {
-            f.write_all(b"partial-torn-bytes").unwrap();
-            assert_eq!(fs::metadata(&path).unwrap().len(), *byte_len + 18);
-            f.set_len(*byte_len)
-                .and_then(|()| f.seek(SeekFrom::Start(*byte_len)))
-                .unwrap();
-            assert_eq!(fs::metadata(&path).unwrap().len(), *byte_len);
-        }
-        reopened.put(b"k2", b"survived").unwrap();
-        drop(reopened);
-
-        let final_store = KvStore::open(&path).unwrap();
-        assert!(!final_store.open_info().recovered_torn_tail);
-        assert_eq!(final_store.get_ref(b"k1").unwrap(), Some(b"alpha".as_slice()));
-        assert_eq!(
-            final_store.get_ref(b"k2").unwrap(),
-            Some(b"survived".as_slice())
-        );
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

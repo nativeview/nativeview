@@ -27,7 +27,7 @@ use windows::Win32::Graphics::Direct3D12::{
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::System::Threading::GetCurrentProcess;
 
-use crate::pool::{RingAcquirePlan, SurfaceRingState};
+use crate::pool::SurfaceRingState;
 
 struct OwnedWinHandle(HANDLE);
 
@@ -367,23 +367,12 @@ impl DxgiSharedPool {
         width: u32,
         height: u32,
     ) -> Option<&DxgiSharedTarget> {
-        let w = width.max(1);
-        let h = height.max(1);
-        if self.ring.prepare_dimensions(w, h) {
-            self.slots.clear();
-        }
-        match self
-            .ring
-            .plan_acquire(self.slots.len(), |idx| self.slots[idx].is_in_use())
-        {
-            RingAcquirePlan::AllocateNew => {
-                let target = DxgiSharedTarget::try_new(device, w, h)?;
-                let idx = self.slots.len();
-                self.slots.push(target);
-                self.ring.record_allocated(self.slots.len());
-                self.slots.get(idx)
-            }
-            RingAcquirePlan::Reuse(idx) => self.slots.get(idx),
-        }
+        self.ring.acquire_slot(
+            &mut self.slots,
+            width,
+            height,
+            DxgiSharedTarget::is_in_use,
+            |w, h| DxgiSharedTarget::try_new(device, w, h),
+        )
     }
 }

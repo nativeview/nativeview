@@ -72,6 +72,20 @@ impl CaptureOptions {
             _ => self.background,
         }
     }
+
+    /// Records `node` in [`Self::exclude_nodes`] if not already present.
+    pub(crate) fn push_excluded(&mut self, node: NodeId) {
+        if !self.exclude_nodes.contains(&node) {
+            self.exclude_nodes.push(node);
+        }
+    }
+
+    /// Records every unique node from `nodes` in [`Self::exclude_nodes`].
+    pub(crate) fn extend_excluded(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
+        for node in nodes {
+            self.push_excluded(node);
+        }
+    }
 }
 
 /// Encoded output of a [`ViewportSnapshot`] or [`SubtreeCapture`] operation.
@@ -190,20 +204,14 @@ impl ViewportSnapshot {
     /// Excludes a node (and its entire descendant subtree) from the snapshot.
     #[must_use]
     pub fn exclude(mut self, node: NodeId) -> Self {
-        if !self.options.exclude_nodes.contains(&node) {
-            self.options.exclude_nodes.push(node);
-        }
+        self.options.push_excluded(node);
         self
     }
 
     /// Excludes all nodes in `nodes` (and their descendants) from the snapshot.
     #[must_use]
     pub fn exclude_many(mut self, nodes: impl IntoIterator<Item = NodeId>) -> Self {
-        for n in nodes {
-            if !self.options.exclude_nodes.contains(&n) {
-                self.options.exclude_nodes.push(n);
-            }
-        }
+        self.options.extend_excluded(nodes);
         self
     }
 
@@ -284,20 +292,14 @@ impl SubtreeCapture {
     /// Excludes a descendant node (and its subtree) from the capture.
     #[must_use]
     pub fn exclude(mut self, node: NodeId) -> Self {
-        if !self.options.exclude_nodes.contains(&node) {
-            self.options.exclude_nodes.push(node);
-        }
+        self.options.push_excluded(node);
         self
     }
 
     /// Excludes all nodes in `nodes` from the capture.
     #[must_use]
     pub fn exclude_many(mut self, nodes: impl IntoIterator<Item = NodeId>) -> Self {
-        for n in nodes {
-            if !self.options.exclude_nodes.contains(&n) {
-                self.options.exclude_nodes.push(n);
-            }
-        }
+        self.options.extend_excluded(nodes);
         self
     }
 

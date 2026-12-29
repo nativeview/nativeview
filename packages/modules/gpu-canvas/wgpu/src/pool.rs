@@ -151,6 +151,34 @@ impl SurfaceRingState {
             self.cursor = new_len % self.max_slots.max(1);
         }
     }
+
+    /// Acquires an idle slot sized `(width.max(1), height.max(1))` from `slots`, clearing stale
+    /// slots on dimension change, skipping slots where `is_in_use(slot)` is `true`, and invoking
+    /// `allocate(w, h)` when growing up to `max_slots`.
+    pub fn acquire_slot<'a, T>(
+        &mut self,
+        slots: &'a mut Vec<T>,
+        width: u32,
+        height: u32,
+        is_in_use: impl Fn(&T) -> bool,
+        allocate: impl FnOnce(u32, u32) -> Option<T>,
+    ) -> Option<&'a T> {
+        let w = width.max(1);
+        let h = height.max(1);
+        if self.prepare_dimensions(w, h) {
+            slots.clear();
+        }
+        match self.plan_acquire(slots.len(), |idx| is_in_use(&slots[idx])) {
+            RingAcquirePlan::AllocateNew => {
+                let target = allocate(w, h)?;
+                let idx = slots.len();
+                slots.push(target);
+                self.record_allocated(slots.len());
+                slots.get(idx)
+            }
+            RingAcquirePlan::Reuse(idx) => slots.get(idx),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -18,9 +18,10 @@ use nativeview_ai::{
 /// Every provider measured here resolves without I/O; one poll completes it.
 fn ready<F: Future>(fut: F) -> F::Output {
     match pin!(fut).poll(&mut Context::from_waker(Waker::noop())) {
-        Poll::Ready(out) => out,
-        Poll::Pending => panic!("benchmarked provider must resolve synchronously"),
+        Poll::Ready(out) => Some(out),
+        Poll::Pending => None,
     }
+    .expect("benchmarked provider must resolve synchronously")
 }
 
 fn conversation() -> SmartReplyRequest {

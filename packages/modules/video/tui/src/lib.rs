@@ -62,26 +62,15 @@ impl VideoTuiMeasureHook {
 impl LeafMeasureHook for VideoTuiMeasureHook {
     fn measure(&self, ctx: &LeafMeasureContext<'_>) -> Option<Size<f32>> {
         let row = ctx.store.try_row::<VideoPlayer>(ctx.node)?;
-        let metrics = self.metrics.resolve_from_measurer(ctx.text_measurer);
-        let cw = metrics.cell_width.max(1.0);
-        let ch = metrics.cell_height.max(1.0);
-
-        let def_rows = if row.controls() { 10.0f32 } else { 9.0f32 };
-        let cols = ctx
-            .known_dimensions
-            .width
-            .filter(|w| w.is_finite() && *w > 0.0)
-            .map_or(32.0f32, |w| (w / cw).round().max(1.0));
-        let rows = ctx
-            .known_dimensions
-            .height
-            .filter(|h| h.is_finite() && *h > 0.0)
-            .map_or(def_rows, |h| (h / ch).round().max(1.0));
-
-        Some(Size {
-            width: cols * cw,
-            height: rows * ch,
-        })
+        let m = self.metrics.resolve_from_measurer(ctx.text_measurer);
+        let default_rows = if row.controls() { 10 } else { 9 };
+        let (width, height) = m.snap_leaf_size(
+            ctx.known_dimensions.width,
+            ctx.known_dimensions.height,
+            32,
+            default_rows,
+        );
+        Some(Size { width, height })
     }
 }
 

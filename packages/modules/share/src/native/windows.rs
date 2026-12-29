@@ -1,26 +1,11 @@
 use nativeview_abi::NvModStatus;
 
-use super::decode_activity_type;
+use super::{c_can_share, decode_activity_type, with_raw_share_payload, RawSharePayload};
 use crate::spec::{ShareOutcome, SharePayload, ShareResult};
 
 #[repr(C)]
 struct NvShareWinHost {
     _private: [u8; 0],
-}
-
-#[repr(C)]
-struct RawSharePayload {
-    title: *const u8,
-    title_len: usize,
-    text: *const u8,
-    text_len: usize,
-    url: *const u8,
-    url_len: usize,
-    subject: *const u8,
-    subject_len: usize,
-    file_ptrs: *const *const u8,
-    file_lens: *const usize,
-    file_count: usize,
 }
 
 #[repr(C)]
@@ -63,22 +48,14 @@ impl Drop for OsHost {
 impl OsHost {
     pub fn new() -> Self {
         // SAFETY: allocates the opaque Windows share host.
-        let raw = unsafe { nv_share_win_rs_create() };
-        Self { raw }
+        Self { raw: unsafe { nv_share_win_rs_create() } }
     }
 
     pub fn can_share(&self) -> Result<bool, NvModStatus> {
-        if self.raw.is_null() {
-            return Ok(false);
-        }
-        let mut can: u8 = 0;
-        // SAFETY: `self.raw` and `&mut can` are valid for the call.
-        let rc = unsafe { nv_share_win_rs_can_share(self.raw, &mut can) };
-        if rc == 0 {
-            Ok(can != 0)
-        } else {
-            Err(NvModStatus::from_i32(rc))
-        }
+        c_can_share(self.raw, |host, out_can| {
+            // SAFETY: `host` is owned by `self` and `out_can` is valid for this call.
+            unsafe { nv_share_win_rs_can_share(host, out_can) }
+        })
     }
 
     pub fn share(
@@ -90,51 +67,21 @@ impl OsHost {
             on_done(Err(NvModStatus::Unsupported));
             return None;
         }
-        let mut file_ptrs: [*const u8; crate::MAX_SHARE_FILE_PATHS] =
-            [std::ptr::null(); crate::MAX_SHARE_FILE_PATHS];
-        let mut file_lens: [usize; crate::MAX_SHARE_FILE_PATHS] = [0; crate::MAX_SHARE_FILE_PATHS];
-        let file_count = payload.file_paths.len().min(crate::MAX_SHARE_FILE_PATHS);
-        for (i, path) in payload.file_paths.iter().take(file_count).enumerate() {
-            file_ptrs[i] = path.as_ptr();
-            file_lens[i] = path.len();
-        }
-        let raw_payload = RawSharePayload {
-            title: payload.title.as_deref().map_or(std::ptr::null(), str::as_ptr),
-            title_len: payload.title.as_deref().map_or(0, str::len),
-            text: payload.text.as_deref().map_or(std::ptr::null(), str::as_ptr),
-            text_len: payload.text.as_deref().map_or(0, str::len),
-            url: payload.url.as_deref().map_or(std::ptr::null(), str::as_ptr),
-            url_len: payload.url.as_deref().map_or(0, str::len),
-            subject: payload
-                .subject
-                .as_deref()
-                .map_or(std::ptr::null(), str::as_ptr),
-            subject_len: payload.subject.as_deref().map_or(0, str::len),
-            file_ptrs: if file_count > 0 {
-                file_ptrs.as_ptr()
-            } else {
-                std::ptr::null()
-            },
-            file_lens: if file_count > 0 {
-                file_lens.as_ptr()
-            } else {
-                std::ptr::null()
-            },
-            file_count,
-        };
         let mut out_res = RawShareResult {
             outcome: 0,
             activity_type: [0u8; crate::MAX_SHARE_ACTIVITY_TYPE_BYTES],
             activity_type_len: 0,
         };
-        // SAFETY: `raw_payload` pointers borrow from `payload` and stack arrays for this call.
-        let rc = unsafe { nv_share_win_rs_share(self.raw, &raw_payload, &mut out_res) };
+        let rc = with_raw_share_payload(payload, |raw_payload| {
+            // SAFETY: `raw_payload` pointers borrow from `payload` and stack arrays for this call.
+            unsafe { nv_share_win_rs_share(self.raw, raw_payload, &mut out_res) }
+        });
         let res = if rc == 0 {
             Ok(ShareResult {
                 outcome: ShareOutcome::from_repr(out_res.outcome).unwrap_or(ShareOutcome::Dismissed),
                 activity_type: decode_activity_type(
                     out_res.activity_type.as_ptr(),
-                    out_res.activity_type_len,
+                    out_res.activity_type_len.min(out_res.activity_type.len()),
                 ),
             })
         } else {

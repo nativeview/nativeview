@@ -4,7 +4,10 @@ use std::sync::Weak;
 use nativeview_host_services::ServiceError;
 
 use crate::AppClipOverlayPosition;
-use super::{channel_to_cstr, map_status, on_inbound_url, NativeLinkingInner, UrlCallback};
+use super::{
+    channel_to_cstr, install_c_inbound_hook, map_status, CInboundHook, NativeLinkingInner,
+    UrlCallback,
+};
 
 #[repr(C)]
 pub struct NvLinkingWinUrlHook {
@@ -93,44 +96,16 @@ pub fn dismiss_app_clip_overlay() -> Result<(), ServiceError> {
     Err(ServiceError::Unsupported)
 }
 
-pub struct RawInboundHook {
-    hook: *mut NvLinkingWinUrlHook,
-    ctx: *mut Weak<NativeLinkingInner>,
-}
-
-// SAFETY: `NvLinkingWinUrlHook` owns its message thread and joins it before drop frees `ctx`.
-unsafe impl Send for RawInboundHook {}
-// SAFETY: `RawInboundHook` is immutable after construction and only mutates `hook`/`ctx` in `Drop`.
-unsafe impl Sync for RawInboundHook {}
-
-impl Drop for RawInboundHook {
-    fn drop(&mut self) {
-        // SAFETY: uninstall posts WM_CLOSE and joins the thread before freeing `ctx`.
-        unsafe {
-            nv_linking_win_rs_uninstall_inbound_hook(self.hook);
-            if !self.ctx.is_null() {
-                drop(Box::from_raw(self.ctx));
-                self.ctx = std::ptr::null_mut();
-            }
-        }
-    }
-}
+pub(super) type RawInboundHook = CInboundHook<NvLinkingWinUrlHook>;
 
 pub fn install_inbound_hook(
     weak: Weak<NativeLinkingInner>,
     channel: Option<&str>,
 ) -> Option<RawInboundHook> {
-    let c_ch = channel_to_cstr(channel);
-    let ch_ptr = c_ch.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
-    let ctx = Box::into_raw(Box::new(weak));
-    // SAFETY: `ctx` remains valid until `RawInboundHook::drop` joins the listener thread.
-    let hook = unsafe {
-        nv_linking_win_rs_install_inbound_hook(ch_ptr, on_inbound_url, ctx.cast())
-    };
-    if hook.is_null() {
-        // SAFETY: install failed so no listener holds `ctx`.
-        unsafe { drop(Box::from_raw(ctx)) };
-        return None;
-    }
-    Some(RawInboundHook { hook, ctx })
+    install_c_inbound_hook(
+        weak,
+        channel,
+        nv_linking_win_rs_install_inbound_hook,
+        nv_linking_win_rs_uninstall_inbound_hook,
+    )
 }

@@ -61,41 +61,42 @@ const fn from_wire_pt(p: WirePt) -> crate::Pt {
     crate::Pt { x: p.x, y: p.y }
 }
 
-#[inline]
-fn from_wire_overview_params(p: &WireOverviewParams) -> crate::OverviewParams {
-    crate::OverviewParams {
-        leaf_radius: p.leaf_radius,
-        leaf_gap: p.leaf_gap,
-        cluster_pad: p.cluster_pad,
-        force: CrateForceParams {
-            iterations: p.force.iterations,
-            theta: p.force.theta,
-            charge: p.force.charge,
-            link_gap: p.force.link_gap,
-            gravity: p.force.gravity,
-            velocity_decay: p.force.velocity_decay,
-            padding: p.force.padding,
-            seed: p.force.seed,
-        },
+macro_rules! map_symmetric_struct {
+    (
+        $from_fn:ident, $to_fn:ident: $wire:path => $crate_ty:path {
+            direct: [$($direct:ident),* $(,)?],
+            nested: [$($nested:ident: $from_sub:ident / $to_sub:ident),* $(,)?],
+        }
+    ) => {
+        #[inline]
+        fn $from_fn(src: &$wire) -> $crate_ty {
+            $crate_ty {
+                $($direct: src.$direct,)*
+                $($nested: $from_sub(&src.$nested),)*
+            }
+        }
+
+        #[inline]
+        fn $to_fn(src: &$crate_ty) -> $wire {
+            $wire {
+                $($direct: src.$direct,)*
+                $($nested: $to_sub(&src.$nested),)*
+            }
+        }
+    };
+}
+
+map_symmetric_struct! {
+    from_wire_force_params, to_wire_force_params: WireForceParams => CrateForceParams {
+        direct: [iterations, theta, charge, link_gap, gravity, velocity_decay, padding, seed],
+        nested: [],
     }
 }
 
-#[inline]
-fn to_wire_overview_params(p: &crate::OverviewParams) -> WireOverviewParams {
-    WireOverviewParams {
-        leaf_radius: p.leaf_radius,
-        leaf_gap: p.leaf_gap,
-        cluster_pad: p.cluster_pad,
-        force: WireForceParams {
-            iterations: p.force.iterations,
-            theta: p.force.theta,
-            charge: p.force.charge,
-            link_gap: p.force.link_gap,
-            gravity: p.force.gravity,
-            velocity_decay: p.force.velocity_decay,
-            padding: p.force.padding,
-            seed: p.force.seed,
-        },
+map_symmetric_struct! {
+    from_wire_overview_params, to_wire_overview_params: WireOverviewParams => crate::OverviewParams {
+        direct: [leaf_radius, leaf_gap, cluster_pad],
+        nested: [force: from_wire_force_params / to_wire_force_params],
     }
 }
 

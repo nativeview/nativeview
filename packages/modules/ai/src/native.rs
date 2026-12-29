@@ -78,6 +78,26 @@ impl NativeOsAiProvider {
     pub fn client(&self) -> Option<&DirectAiClient> {
         self.client.as_deref()
     }
+
+    fn run_direct_async<T: Send + 'static>(
+        &self,
+        dispatch: impl FnOnce(&DirectAiClient, DoneCallback<T>) -> Option<u64> + Send + 'static,
+    ) -> BoxFuture<'_, Result<T, AiError>> {
+        let Some(client) = self.client.clone() else {
+            return Box::pin(async {
+                Err(AiError::Unsupported(
+                    "no Direct-FFI native AI host client attached".into(),
+                ))
+            });
+        };
+        Box::pin(async move {
+            let (mut future, on_done) = callback_future();
+            if let Some(req_id) = dispatch(&client, on_done) {
+                future.attach_cancel(client, req_id);
+            }
+            future.await.map_err(AiError::from)
+        })
+    }
 }
 
 impl AiProvider for NativeOsAiProvider {
@@ -110,40 +130,14 @@ impl AiProvider for NativeOsAiProvider {
         &self,
         req: AiGenerationRequest,
     ) -> BoxFuture<'_, Result<AiGenerationResponse, AiError>> {
-        let Some(client) = self.client.clone() else {
-            return Box::pin(async {
-                Err(AiError::Unsupported(
-                    "no Direct-FFI native AI host client attached".into(),
-                ))
-            });
-        };
-        Box::pin(async move {
-            let (mut future, on_done) = callback_future();
-            if let Some(req_id) = client.generate_text(req, on_done) {
-                future.attach_cancel(client, req_id);
-            }
-            future.await.map_err(AiError::from)
-        })
+        self.run_direct_async(move |client, on_done| client.generate_text(req, on_done))
     }
 
     fn suggest_replies(
         &self,
         req: SmartReplyRequest,
     ) -> BoxFuture<'_, Result<Vec<SmartReplySuggestion>, AiError>> {
-        let Some(client) = self.client.clone() else {
-            return Box::pin(async {
-                Err(AiError::Unsupported(
-                    "no Direct-FFI native AI host client attached".into(),
-                ))
-            });
-        };
-        Box::pin(async move {
-            let (mut future, on_done) = callback_future();
-            if let Some(req_id) = client.suggest_replies(req, on_done) {
-                future.attach_cancel(client, req_id);
-            }
-            future.await.map_err(AiError::from)
-        })
+        self.run_direct_async(move |client, on_done| client.suggest_replies(req, on_done))
     }
 }
 

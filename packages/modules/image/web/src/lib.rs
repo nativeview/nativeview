@@ -14,6 +14,7 @@
 //! ```
 
 use std::borrow::Cow;
+use std::fmt::Write as _;
 
 use nativeview_backend_web::css::format_plugin_class;
 use nativeview_backend_web::html::write_attr;
@@ -24,12 +25,11 @@ use nativeview_image::{
     read_image_src, sanitize_srcset_with, validate_sizes, Image, ImageFit, ImageFlags,
     ImageSampling, ImageSrcView,
 };
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, StackStr, TableSlot};
 use nativeview_tables::tables::Layout;
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
 pub mod capture;
-mod capture_css;
 mod encoded_bytes;
 mod framing;
 
@@ -120,17 +120,10 @@ fn web_image_srcset(raw: &str) -> String {
 }
 
 #[inline]
-fn format_u16(mut value: u16, buf: &mut [u8; 5]) -> &str {
-    let mut idx = buf.len();
-    loop {
-        idx -= 1;
-        buf[idx] = b'0' + (value % 10) as u8;
-        value /= 10;
-        if value == 0 {
-            break;
-        }
-    }
-    std::str::from_utf8(&buf[idx..]).unwrap_or("0")
+fn fmt_u16_stack(value: u16) -> StackStr<8> {
+    let mut s = StackStr::<8>::new();
+    let _ = write!(s, "{value}");
+    s
 }
 
 /// CSS `object-fit` keyword written for `fit`.
@@ -273,10 +266,8 @@ impl WebTableSystem for ImageWebSystem {
             img.intrinsic_width().filter(|&v| v > 0),
             img.intrinsic_height().filter(|&v| v > 0),
         ) {
-            let mut w_buf = [0u8; 5];
-            let mut h_buf = [0u8; 5];
-            write_attr("width", format_u16(w, &mut w_buf), out);
-            write_attr("height", format_u16(h, &mut h_buf), out);
+            write_attr("width", fmt_u16_stack(w).as_str(), out);
+            write_attr("height", fmt_u16_stack(h).as_str(), out);
         }
     }
 
@@ -322,12 +313,10 @@ impl WebTableSystem for ImageWebSystem {
             img.intrinsic_width().filter(|&v| v > 0),
             img.intrinsic_height().filter(|&v| v > 0),
         ) {
-            let mut w_buf = [0u8; 5];
-            let mut h_buf = [0u8; 5];
             out.push_str("aspect-ratio:");
-            out.push_str(format_u16(w, &mut w_buf));
+            out.push_str(fmt_u16_stack(w).as_str());
             out.push('/');
-            out.push_str(format_u16(h, &mut h_buf));
+            out.push_str(fmt_u16_stack(h).as_str());
             out.push(';');
             if let Some(layout) = store.try_row::<Layout>(node) {
                 let width_auto = layout.width().is_auto();
@@ -511,10 +500,8 @@ impl WebTableSystem for ImageWebSystem {
                 img.intrinsic_width().filter(|&v| v > 0),
                 img.intrinsic_height().filter(|&v| v > 0),
             ) {
-                let mut w_buf = [0u8; 5];
-                let mut h_buf = [0u8; 5];
-                ctx.set_attr_if_changed(node, "width", format_u16(w, &mut w_buf));
-                ctx.set_attr_if_changed(node, "height", format_u16(h, &mut h_buf));
+                ctx.set_attr_if_changed(node, "width", fmt_u16_stack(w).as_str());
+                ctx.set_attr_if_changed(node, "height", fmt_u16_stack(h).as_str());
             } else {
                 ctx.remove_attr(node, "width");
                 ctx.remove_attr(node, "height");

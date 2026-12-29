@@ -74,26 +74,11 @@ impl GpuCanvasTuiMeasureHook {
 
 impl LeafMeasureHook for GpuCanvasTuiMeasureHook {
     fn measure(&self, ctx: &LeafMeasureContext<'_>) -> Option<Size<f32>> {
-        let _row = ctx.store.try_row::<GpuSurface>(ctx.node)?;
-        let metrics = self.metrics.resolve_from_measurer(ctx.text_measurer);
-        let cw = metrics.cell_width.max(1.0);
-        let ch = metrics.cell_height.max(1.0);
-
-        let cols = ctx
-            .known_dimensions
-            .width
-            .filter(|w| w.is_finite() && *w > 0.0)
-            .map_or(32.0f32, |w| (w / cw).round().max(1.0));
-        let rows = ctx
-            .known_dimensions
-            .height
-            .filter(|h| h.is_finite() && *h > 0.0)
-            .map_or(12.0f32, |h| (h / ch).round().max(1.0));
-
-        Some(Size {
-            width: cols * cw,
-            height: rows * ch,
-        })
+        ctx.store.try_row::<GpuSurface>(ctx.node)?;
+        let m = self.metrics.resolve_from_measurer(ctx.text_measurer);
+        let (width, height) =
+            m.snap_leaf_size(ctx.known_dimensions.width, ctx.known_dimensions.height, 32, 12);
+        Some(Size { width, height })
     }
 }
 

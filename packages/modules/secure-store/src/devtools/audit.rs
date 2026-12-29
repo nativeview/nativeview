@@ -502,36 +502,8 @@ pub(crate) fn mask_secret_preview(exists: bool, byte_len: usize) -> String {
 
 fn format_secret_preview(bytes: &[u8], max_chars: usize) -> String {
     if bytes.is_empty() {
-        return "(empty)".to_owned();
+        "(empty)".to_owned()
+    } else {
+        nativeview_abi::format_bytes_preview(bytes, max_chars).0
     }
-    if let Ok(text) = core::str::from_utf8(bytes)
-        && text
-            .chars()
-            .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
-    {
-        let mut out = String::new();
-        for (idx, ch) in text.chars().enumerate() {
-            if idx >= max_chars {
-                out.push_str("...");
-                break;
-            }
-            match ch {
-                '\n' => out.push_str("\\n"),
-                '\r' => out.push_str("\\r"),
-                '\t' => out.push_str("\\t"),
-                other => out.push(other),
-            }
-        }
-        return out;
-    }
-    let max_bytes = (max_chars / 2).max(8);
-    let mut hex = String::from("0x");
-    for &b in bytes.iter().take(max_bytes) {
-        use core::fmt::Write;
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    if bytes.len() > max_bytes {
-        hex.push_str("...");
-    }
-    hex
 }

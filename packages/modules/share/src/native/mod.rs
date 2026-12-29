@@ -206,6 +206,94 @@ fn prepare_linux_cache_root() -> std::io::Result<std::path::PathBuf> {
     target_os = "linux",
     target_os = "windows"
 ))]
+#[repr(C)]
+pub(crate) struct RawSharePayload {
+    pub(crate) title: *const u8,
+    pub(crate) title_len: usize,
+    pub(crate) text: *const u8,
+    pub(crate) text_len: usize,
+    pub(crate) url: *const u8,
+    pub(crate) url_len: usize,
+    pub(crate) subject: *const u8,
+    pub(crate) subject_len: usize,
+    pub(crate) file_ptrs: *const *const u8,
+    pub(crate) file_lens: *const usize,
+    pub(crate) file_count: usize,
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "windows"
+))]
+pub(crate) fn with_raw_share_payload<R>(
+    payload: &SharePayload,
+    f: impl FnOnce(&RawSharePayload) -> R,
+) -> R {
+    let mut file_ptrs: [*const u8; crate::MAX_SHARE_FILE_PATHS] =
+        [std::ptr::null(); crate::MAX_SHARE_FILE_PATHS];
+    let mut file_lens: [usize; crate::MAX_SHARE_FILE_PATHS] = [0; crate::MAX_SHARE_FILE_PATHS];
+    let file_count = payload.file_paths.len().min(crate::MAX_SHARE_FILE_PATHS);
+    for (i, path) in payload.file_paths.iter().take(file_count).enumerate() {
+        file_ptrs[i] = path.as_ptr();
+        file_lens[i] = path.len();
+    }
+    let raw = RawSharePayload {
+        title: payload.title.as_deref().map_or(std::ptr::null(), str::as_ptr),
+        title_len: payload.title.as_deref().map_or(0, str::len),
+        text: payload.text.as_deref().map_or(std::ptr::null(), str::as_ptr),
+        text_len: payload.text.as_deref().map_or(0, str::len),
+        url: payload.url.as_deref().map_or(std::ptr::null(), str::as_ptr),
+        url_len: payload.url.as_deref().map_or(0, str::len),
+        subject: payload
+            .subject
+            .as_deref()
+            .map_or(std::ptr::null(), str::as_ptr),
+        subject_len: payload.subject.as_deref().map_or(0, str::len),
+        file_ptrs: if file_count > 0 {
+            file_ptrs.as_ptr()
+        } else {
+            std::ptr::null()
+        },
+        file_lens: if file_count > 0 {
+            file_lens.as_ptr()
+        } else {
+            std::ptr::null()
+        },
+        file_count,
+    };
+    f(&raw)
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "windows"
+))]
+pub(crate) fn c_can_share<H>(
+    raw: *mut H,
+    query: impl FnOnce(*mut H, *mut u8) -> i32,
+) -> Result<bool, NvModStatus> {
+    if raw.is_null() {
+        return Ok(false);
+    }
+    let mut can: u8 = 0;
+    let rc = query(raw, &mut can);
+    if rc == 0 {
+        Ok(can != 0)
+    } else {
+        Err(NvModStatus::from_i32(rc))
+    }
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "windows"
+))]
 #[inline]
 pub(crate) fn decode_activity_type(ptr: *const u8, len: usize) -> Option<String> {
     if ptr.is_null() || len == 0 {
@@ -226,28 +314,14 @@ pub(crate) fn decode_activity_type(ptr: *const u8, len: usize) -> Option<String>
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
 pub(crate) mod async_ffi {
     use std::ffi::c_void;
+    use std::marker::PhantomData;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, Weak};
 
     use nativeview_abi::NvModStatus;
 
-    use super::decode_activity_type;
+    use super::{c_can_share, decode_activity_type, with_raw_share_payload, RawSharePayload};
     use crate::spec::{ShareOutcome, SharePayload, ShareResult};
-
-    #[repr(C)]
-    pub(crate) struct RawSharePayload {
-        pub(crate) title: *const u8,
-        pub(crate) title_len: usize,
-        pub(crate) text: *const u8,
-        pub(crate) text_len: usize,
-        pub(crate) url: *const u8,
-        pub(crate) url_len: usize,
-        pub(crate) subject: *const u8,
-        pub(crate) subject_len: usize,
-        pub(crate) file_ptrs: *const *const u8,
-        pub(crate) file_lens: *const usize,
-        pub(crate) file_count: usize,
-    }
 
     pub(crate) type ShareDoneCb = unsafe extern "C" fn(
         ctx: *mut c_void,
@@ -259,6 +333,77 @@ pub(crate) mod async_ffi {
 
     pub(crate) type ShareCallback = Box<dyn FnOnce(Result<ShareResult, NvModStatus>) + Send>;
     type PendingMap = Mutex<Vec<(u64, Arc<AtomicBool>)>>;
+
+    pub(crate) trait AsyncShareHostOps {
+        type RawHost;
+        unsafe fn create() -> *mut Self::RawHost;
+        unsafe fn destroy(host: *mut Self::RawHost);
+        unsafe fn can_share(host: *mut Self::RawHost, out_can: *mut u8) -> i32;
+        unsafe fn share(
+            host: *mut Self::RawHost,
+            payload: *const RawSharePayload,
+            on_done: ShareDoneCb,
+            ctx: *mut c_void,
+        );
+    }
+
+    pub(crate) struct AsyncCOsHost<P: AsyncShareHostOps> {
+        raw: *mut P::RawHost,
+        tracker: AsyncShareTracker,
+        _marker: PhantomData<P>,
+    }
+
+    // SAFETY: Apple and Linux share C/ObjC hosts synchronize internally; `raw` only mutates in `Drop`.
+    unsafe impl<P: AsyncShareHostOps> Send for AsyncCOsHost<P> {}
+    // SAFETY: host methods are thread-safe and `raw` only mutates in `Drop`.
+    unsafe impl<P: AsyncShareHostOps> Sync for AsyncCOsHost<P> {}
+
+    impl<P: AsyncShareHostOps> Drop for AsyncCOsHost<P> {
+        fn drop(&mut self) {
+            self.tracker.cancel_all();
+            if !self.raw.is_null() {
+                // SAFETY: destroys the OS share host and drains/suppresses pending callbacks.
+                unsafe { P::destroy(self.raw) };
+                self.raw = std::ptr::null_mut();
+            }
+        }
+    }
+
+    impl<P: AsyncShareHostOps> AsyncCOsHost<P> {
+        pub(crate) fn new() -> Self {
+            // SAFETY: allocates the opaque OS share host handle.
+            let raw = unsafe { P::create() };
+            Self {
+                raw,
+                tracker: AsyncShareTracker::new(),
+                _marker: PhantomData,
+            }
+        }
+
+        pub(crate) fn can_share(&self) -> Result<bool, NvModStatus> {
+            c_can_share(self.raw, |host, out_can| {
+                // SAFETY: `host` is owned by `self` and `out_can` is valid for this call.
+                unsafe { P::can_share(host, out_can) }
+            })
+        }
+
+        pub(crate) fn share(&self, payload: &SharePayload, on_done: ShareCallback) -> Option<u64> {
+            if self.raw.is_null() {
+                on_done(Err(NvModStatus::Unsupported));
+                return None;
+            }
+            let raw_host = self.raw;
+            self.tracker
+                .dispatch(payload, on_done, |raw_payload, cb, ctx| {
+                    // SAFETY: OS share copies payload synchronously and invokes `cb` exactly once.
+                    unsafe { P::share(raw_host, raw_payload, cb, ctx) };
+                })
+        }
+
+        pub(crate) fn cancel_request(&self, request_id: u64) {
+            self.tracker.cancel(request_id);
+        }
+    }
 
     struct RequestState {
         request_id: u64,
@@ -336,40 +481,6 @@ pub(crate) mod async_ffi {
         where
             F: FnOnce(&RawSharePayload, ShareDoneCb, *mut c_void),
         {
-            let mut file_ptrs: [*const u8; crate::MAX_SHARE_FILE_PATHS] =
-                [std::ptr::null(); crate::MAX_SHARE_FILE_PATHS];
-            let mut file_lens: [usize; crate::MAX_SHARE_FILE_PATHS] =
-                [0; crate::MAX_SHARE_FILE_PATHS];
-            let file_count = payload.file_paths.len().min(crate::MAX_SHARE_FILE_PATHS);
-            for (i, path) in payload.file_paths.iter().take(file_count).enumerate() {
-                file_ptrs[i] = path.as_ptr();
-                file_lens[i] = path.len();
-            }
-            let raw_payload = RawSharePayload {
-                title: payload.title.as_deref().map_or(std::ptr::null(), str::as_ptr),
-                title_len: payload.title.as_deref().map_or(0, str::len),
-                text: payload.text.as_deref().map_or(std::ptr::null(), str::as_ptr),
-                text_len: payload.text.as_deref().map_or(0, str::len),
-                url: payload.url.as_deref().map_or(std::ptr::null(), str::as_ptr),
-                url_len: payload.url.as_deref().map_or(0, str::len),
-                subject: payload
-                    .subject
-                    .as_deref()
-                    .map_or(std::ptr::null(), str::as_ptr),
-                subject_len: payload.subject.as_deref().map_or(0, str::len),
-                file_ptrs: if file_count > 0 {
-                    file_ptrs.as_ptr()
-                } else {
-                    std::ptr::null()
-                },
-                file_lens: if file_count > 0 {
-                    file_lens.as_ptr()
-                } else {
-                    std::ptr::null()
-                },
-                file_count,
-            };
-
             let request_id = self.next_id.fetch_add(1, Ordering::Relaxed);
             let cancelled = Arc::new(AtomicBool::new(false));
             {
@@ -382,7 +493,9 @@ pub(crate) mod async_ffi {
                 pending: Arc::downgrade(&self.pending),
                 on_done,
             }));
-            invoke(&raw_payload, on_async_share_done, boxed.cast());
+            with_raw_share_payload(payload, |raw_payload| {
+                invoke(raw_payload, on_async_share_done, boxed.cast());
+            });
             let still_pending = self
                 .pending
                 .lock()

@@ -3,7 +3,7 @@
 //! macOS and iOS.
 
 use crate::metal_iosurface::MetalIoSurfaceTarget;
-use crate::pool::{RingAcquirePlan, SurfaceRingState};
+use crate::pool::SurfaceRingState;
 
 /// 3-slot (cap 4) `IOSurfaceIsInUse`-aware pool of [`MetalIoSurfaceTarget`] render targets.
 ///
@@ -85,24 +85,13 @@ impl MetalIoSurfacePool {
         width: u32,
         height: u32,
     ) -> Option<&MetalIoSurfaceTarget> {
-        let w = width.max(1);
-        let h = height.max(1);
-        if self.ring.prepare_dimensions(w, h) {
-            self.slots.clear();
-        }
-        let plan = self
-            .ring
-            .plan_acquire(self.slots.len(), |idx| self.slots[idx].is_in_use());
-        match plan {
-            RingAcquirePlan::AllocateNew => {
-                let target = MetalIoSurfaceTarget::try_new(device, w, h)?;
-                let idx = self.slots.len();
-                self.slots.push(target);
-                self.ring.record_allocated(self.slots.len());
-                self.slots.get(idx)
-            }
-            RingAcquirePlan::Reuse(idx) => self.slots.get(idx),
-        }
+        self.ring.acquire_slot(
+            &mut self.slots,
+            width,
+            height,
+            MetalIoSurfaceTarget::is_in_use,
+            |w, h| MetalIoSurfaceTarget::try_new(device, w, h),
+        )
     }
 }
 
