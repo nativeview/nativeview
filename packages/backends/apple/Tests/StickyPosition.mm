@@ -1,118 +1,23 @@
 // macOS AppKit unit & hit-test verification for `Position::Sticky` and scroll-cull resource
 // realization on `NvAppleSceneReconciler` / `NvAppleComponentHost`.
-#import <AppKit/AppKit.h>
+#include "SceneAdapter.h"
+
 #import <nv/apple/component_host.h>
-#import <nv/apple/scene_reconciler.h>
-#import <nv/apple/support.h>
 
 #include <nv/host/core_resources.hpp>
 #include <nv/host/nv02_writer.hpp>
 #include <nv/host/sticky.hpp>
-#include <nv/host/testing/sticky_fixture.hpp>
 
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstdint>
-#include <cstdio>
 #include <cstring>
 #include <vector>
-
-@interface NvStickyFlippedView : NSView
-@end
-@implementation NvStickyFlippedView
-- (BOOL)isFlipped { return YES; }
-@end
-
-@interface NvStickyTestScrollView : NSScrollView
-@property(nonatomic, assign) BOOL isRtl;
-@end
-@implementation NvStickyTestScrollView
-@end
-
-@interface StickyTestViewAdapter : NSObject <NvAppleComponentViewAdapter>
-@property(nonatomic, strong) NSView *rootView;
-@property(nonatomic, assign) uint32_t lastUpdatedNodeId;
-@property(nonatomic, assign) uint32_t lastUpdatedSceneEpoch;
-@property(nonatomic, assign) size_t lastUpdatedBorderShapeLen;
-@end
-
-@implementation StickyTestViewAdapter
-- (instancetype)init {
-  if ((self = [super init])) {
-    _rootView = [[NvStickyFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
-    _rootView.wantsLayer = YES;
-  }
-  return self;
-}
-- (NSView *)nvHostRootView { return _rootView; }
-- (NSView *)nvCreateNativeViewForNode:(const nv::apple::NodeView &)node {
-  if (node.kind == nv::apple::NodeKind::Scroll) {
-    NvStickyTestScrollView *sv = [[NvStickyTestScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
-    sv.isRtl = node.style.is_rtl ? YES : NO;
-    NSView *doc = [[NvStickyFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 300, 600)];
-    doc.wantsLayer = YES;
-    sv.documentView = doc;
-    return sv;
-  }
-  NSView *v = [[NvStickyFlippedView alloc] initWithFrame:NSZeroRect];
-  v.wantsLayer = YES;
-  return v;
-}
-- (void)nvUpdateNativeView:(NSView *)view forNode:(const nv::apple::NodeView &)node {
-  _lastUpdatedNodeId = node.node_id;
-  _lastUpdatedSceneEpoch = node.style.scene_epoch;
-  _lastUpdatedBorderShapeLen = node.style.border_shape_bytes.size();
-  nv::apple::apply_common_layer_style(view.layer, node.style, node.frame.size, false);
-  if ([view isKindOfClass:[NvStickyTestScrollView class]]) {
-    ((NvStickyTestScrollView *)view).isRtl = node.style.is_rtl ? YES : NO;
-  }
-}
-- (NSView *)nvChildContainerForParentView:(NSView *)parent {
-  if ([parent isKindOfClass:[NSScrollView class]]) {
-    return ((NSScrollView *)parent).documentView ?: parent;
-  }
-  return parent;
-}
-- (BOOL)nvUpdateScrollView:(NSView *)view contentOffset:(CGPoint)offset explicitSeek:(BOOL)explicitSeek {
-  (void)explicitSeek;
-  if ([view isKindOfClass:[NvStickyTestScrollView class]]) {
-    NvStickyTestScrollView *sv = (NvStickyTestScrollView *)view;
-    const float maxX = static_cast<float>(std::max<CGFloat>(0.0, sv.documentView.frame.size.width - sv.contentView.bounds.size.width));
-    const float physX = nv::host::core_scroll_x_to_native(static_cast<float>(offset.x), maxX, sv.isRtl == YES);
-    [sv.contentView scrollToPoint:NSMakePoint(physX, offset.y)];
-    return YES;
-  }
-  return NO;
-}
-- (void)nvUpdateScrollView:(NSView *)view contentSize:(CGSize)size {
-  if ([view isKindOfClass:[NSScrollView class]]) {
-    [((NSScrollView *)view).documentView setFrameSize:size];
-  }
-}
-- (void)nvEmitEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload {
-  (void)eventName;
-  (void)payload;
-}
-@end
-
-namespace {
-
-int g_failed = 0;
-#define CHECK(cond, msg)                                                              \
-  do {                                                                                \
-    if (!(cond)) {                                                                    \
-      std::fprintf(stderr, "FAIL (%s:%d): %s\n", __FILE__, __LINE__, (msg));          \
-      ++g_failed;                                                                     \
-    }                                                                                 \
-  } while (0)
-
-}  // namespace
 
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
-    StickyTestViewAdapter *adapter = [[StickyTestViewAdapter alloc] init];
+    NvTestSceneAdapter *adapter = [[NvTestSceneAdapter alloc] initWithSize:NSMakeSize(300, 200)];
     NvAppleResourceProvider noResources = ^NSData *(uint32_t, uint64_t) { return nil; };
     NvAppleSceneReconciler *reconciler = [[NvAppleSceneReconciler alloc] initWithAdapter:adapter resources:noResources];
 
@@ -184,7 +89,7 @@ int main() {
 
     // RTL horizontal scroller reconciliation: implicit logical 0, growth (600->800 at const -150),
     // shrink (800->500 at const -150), reversal (-150->-50), and RTL->LTR direction flip.
-    StickyTestViewAdapter *rtlAdapter = [[StickyTestViewAdapter alloc] init];
+    NvTestSceneAdapter *rtlAdapter = [[NvTestSceneAdapter alloc] initWithSize:NSMakeSize(300, 200)];
     NvAppleSceneReconciler *rtlRec = [[NvAppleSceneReconciler alloc] initWithAdapter:rtlAdapter resources:noResources];
     nv::host::testing::StickySceneFixture rf(6u);
     rf.node(1u, 0u, {2u}, {0.0f, 0.0f, 200.0f, 100.0f});
@@ -258,7 +163,7 @@ int main() {
     std::memcpy(shapeBytes.data(), shapeWords, sizeof(shapeWords));
 
     {
-      StickyTestViewAdapter *cullAdapter = [[StickyTestViewAdapter alloc] init];
+      NvTestSceneAdapter *cullAdapter = [[NvTestSceneAdapter alloc] initWithSize:NSMakeSize(300, 200)];
       NvAppleSceneReconciler *cullRec = [[NvAppleSceneReconciler alloc] initWithAdapter:cullAdapter resources:noResources];
       [cullRec setResourceSpanProvider:nv::apple::ResourceSpanProvider{
           [](void *ctx, uint32_t resId, uint64_t kind) -> std::span<const uint8_t> {
@@ -297,7 +202,7 @@ int main() {
     }
 
     {
-      StickyTestViewAdapter *hostAdapter = [[StickyTestViewAdapter alloc] init];
+      NvTestSceneAdapter *hostAdapter = [[NvTestSceneAdapter alloc] initWithSize:NSMakeSize(300, 200)];
       NvAppleComponentHost *host = [[NvAppleComponentHost alloc] initWithAdapter:hostAdapter
                                                                      errorDomain:@"nv.test.scrollcull"];
       CHECK(host != nil, "component host created");
@@ -348,7 +253,7 @@ int main() {
     // 1. Myrodex card pattern: `stage` (z_index=4) inside `position: relative` wrapper inside `grid`
     //    inside `scroll` promotes to scroll container and paints + hitTests ABOVE later sibling card (z=0).
     {
-      StickyTestViewAdapter *a = [[StickyTestViewAdapter alloc] init];
+      NvTestSceneAdapter *a = [[NvTestSceneAdapter alloc] initWithSize:NSMakeSize(300, 200)];
       NvAppleSceneReconciler *rec = [[NvAppleSceneReconciler alloc] initWithAdapter:a resources:noResources];
       nv::host::testing::StickySceneFixture zf(10u);
       zf.node(1u, 0u, {2u}, {0, 0, 300, 200});
@@ -386,7 +291,7 @@ int main() {
 
     // 2. `layer.zPosition == 0.0` across z_index = -5, 0, 4, 50000 (no chrome collision; exact subview & hitTest order).
     {
-      StickyTestViewAdapter *a = [[StickyTestViewAdapter alloc] init];
+      NvTestSceneAdapter *a = [[NvTestSceneAdapter alloc] initWithSize:NSMakeSize(300, 200)];
       NvAppleSceneReconciler *rec = [[NvAppleSceneReconciler alloc] initWithAdapter:a resources:noResources];
       nv::host::testing::StickySceneFixture zf(8u);
       zf.node(1u, 0u, {2u, 3u, 4u, 5u}, {0, 0, 200, 200});
@@ -426,7 +331,7 @@ int main() {
 
     // 3. `position: static` + `z_index(10)` ignored inside `display: block`, honored inside `display: flex`.
     {
-      StickyTestViewAdapter *a = [[StickyTestViewAdapter alloc] init];
+      NvTestSceneAdapter *a = [[NvTestSceneAdapter alloc] initWithSize:NSMakeSize(300, 200)];
       NvAppleSceneReconciler *rec = [[NvAppleSceneReconciler alloc] initWithAdapter:a resources:noResources];
       nv::host::testing::StickySceneFixture zf(10u);
       zf.node(1u, 0u, {2u, 5u}, {0, 0, 200, 200});
@@ -461,7 +366,7 @@ int main() {
     // 4. Step 8 (`position: relative`, `transform`, `opacity < 1`, z=0) paints above later static sibling
     //    both as direct siblings and promoted across a static wrapper!
     {
-      StickyTestViewAdapter *a = [[StickyTestViewAdapter alloc] init];
+      NvTestSceneAdapter *a = [[NvTestSceneAdapter alloc] initWithSize:NSMakeSize(300, 200)];
       NvAppleSceneReconciler *rec = [[NvAppleSceneReconciler alloc] initWithAdapter:a resources:noResources];
       nv::host::testing::StickySceneFixture zf(12u);
       zf.node(1u, 0u, {2u, 7u}, {0, 0, 200, 200});
@@ -505,7 +410,7 @@ int main() {
     // 5. Scroll-cull realization (`updateScrollViewportForNodeId:` AND `finish_sync`'s `reconcile_all_scroll_bands`)
     //    immediately promotes scrolled-in `z_index != 0` views into the scroll container!
     for (int mode = 0; mode < 2; ++mode) {
-      StickyTestViewAdapter *a = [[StickyTestViewAdapter alloc] init];
+      NvTestSceneAdapter *a = [[NvTestSceneAdapter alloc] initWithSize:NSMakeSize(300, 200)];
       NvAppleSceneReconciler *rec = [[NvAppleSceneReconciler alloc] initWithAdapter:a resources:noResources];
       nv::host::testing::StickySceneFixture sf(10u);
       sf.node(1u, 0u, {2u}, {0, 0, 300, 200});
@@ -560,7 +465,7 @@ int main() {
     // 7. Dynamic `z_index` / ancestor-clip transitions promote and un-promote cleanly.
     // 8. Flex/Grid CSS `order` tie-breaking with promoted and direct views.
     {
-      StickyTestViewAdapter *a = [[StickyTestViewAdapter alloc] init];
+      NvTestSceneAdapter *a = [[NvTestSceneAdapter alloc] initWithSize:NSMakeSize(300, 200)];
       NvAppleSceneReconciler *rec = [[NvAppleSceneReconciler alloc] initWithAdapter:a resources:noResources];
       nv::host::testing::StickySceneFixture df(16u);
       df.node(1u, 0u, {2u, 6u, 8u}, {0, 0, 300, 300});
@@ -645,5 +550,5 @@ int main() {
             "direct flex child with CSS order=2 stacks above direct flex child with order=1");
     }
   }
-  return g_failed ? 1 : 0;
+  return finish_checks("nv_apple_sticky_position_test");
 }

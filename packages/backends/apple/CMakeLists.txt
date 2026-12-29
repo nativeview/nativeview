@@ -108,45 +108,28 @@ if(NOT TARGET nv_backend_apple)
 
   option(NV_APPLE_TESTS "Build macOS AppKit pixel tests for nv_backend_apple" OFF)
   if(NV_APPLE_TESTS AND APPLE AND NOT IOS AND NOT TVOS AND NOT VISIONOS)
-    add_executable(nv_apple_borders_pixel_test "${CMAKE_CURRENT_SOURCE_DIR}/Tests/BordersPixel.mm")
-    set_target_properties(nv_apple_borders_pixel_test PROPERTIES
-      CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
-      OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
-    )
-    target_compile_options(nv_apple_borders_pixel_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-    target_link_libraries(nv_apple_borders_pixel_test PRIVATE nv_backend_apple)
-
-    add_executable(nv_apple_filters_pixel_test "${CMAKE_CURRENT_SOURCE_DIR}/Tests/FiltersPixel.mm")
-    set_target_properties(nv_apple_filters_pixel_test PROPERTIES
-      CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
-      OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
-    )
-    target_compile_options(nv_apple_filters_pixel_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-    target_link_libraries(nv_apple_filters_pixel_test PRIVATE nv_backend_apple)
-    add_test(NAME nv_apple_filters_pixel_test COMMAND nv_apple_filters_pixel_test)
-
-    add_executable(nv_apple_sticky_position_test "${CMAKE_CURRENT_SOURCE_DIR}/Tests/StickyPosition.mm")
-    set_target_properties(nv_apple_sticky_position_test PROPERTIES
-      CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
-      OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
-    )
-    target_compile_options(nv_apple_sticky_position_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-    target_include_directories(nv_apple_sticky_position_test PRIVATE
-      "${CMAKE_CURRENT_SOURCE_DIR}/../../core/host-cxx/tests/support/include"
-    )
-    target_link_libraries(nv_apple_sticky_position_test PRIVATE nv_backend_apple)
-    add_test(NAME nv_apple_sticky_position_test COMMAND nv_apple_sticky_position_test)
-
-    add_executable(nv_apple_stacking_parity_test "${CMAKE_CURRENT_SOURCE_DIR}/Tests/StackingParity.mm")
-    set_target_properties(nv_apple_stacking_parity_test PROPERTIES
-      CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
-      OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
-    )
-    target_compile_options(nv_apple_stacking_parity_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-    target_include_directories(nv_apple_stacking_parity_test PRIVATE
-      "${CMAKE_CURRENT_SOURCE_DIR}/../../core/host-cxx/tests/support/include"
-    )
-    target_link_libraries(nv_apple_stacking_parity_test PRIVATE nv_backend_apple)
-    add_test(NAME nv_apple_stacking_parity_test COMMAND nv_apple_stacking_parity_test)
+    enable_testing()
+    foreach(test IN ITEMS
+        "borders_pixel BordersPixel"
+        "filters_pixel FiltersPixel"
+        "scroll_cull ScrollCull"
+        "stacking_parity StackingParity"
+        "sticky_position StickyPosition")
+      separate_arguments(test)
+      list(GET test 0 name)
+      list(GET test 1 source)
+      set(target "nv_apple_${name}_test")
+      add_executable(${target} "${CMAKE_CURRENT_SOURCE_DIR}/Tests/${source}.mm")
+      set_target_properties(${target} PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
+        OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
+      )
+      target_compile_options(${target} PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+      target_include_directories(${target} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../core/host-cxx/tests/support/include"
+      )
+      target_link_libraries(${target} PRIVATE nv_backend_apple)
+      add_test(NAME ${target} COMMAND ${target})
+    endforeach()
   endif()
 endif()

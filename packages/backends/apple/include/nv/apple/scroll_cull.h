@@ -58,8 +58,9 @@ struct ScrollViewportBand {
 };
 
 /// Computes which scroll-container descendants can stay unrealized (culled) for the current
-/// viewport band while keeping every focused, live-region, hoisted top-layer, plugin, and nested
-/// scroll descendant — plus its ancestor chain up to the scroll container — realized.
+/// viewport band while keeping every focused, live-region, hoisted top-layer, and plugin
+/// descendant — plus its ancestor chain up to the scroll container — realized. A nested scroll
+/// container outside the band goes with everything in it, unless one of these is inside.
 struct ScrollCullPlanner {
   std::vector<uint8_t> cull_mask;
   std::unordered_map<uint32_t, ScrollViewportBand> bands;
@@ -105,16 +106,15 @@ struct ScrollCullPlanner {
     return b;
   }
 
-  [[nodiscard]] static bool is_pinned_node(const nv::host::SceneReader &scene,
-                                           const nv::host::SceneTables &tables,
-                                           const TablePluginRegistry &plugins,
-                                           uint32_t idx, uint32_t id, const NvNodeRow &row,
-                                           uint32_t focused_node_id) noexcept {
+  /// Whether a node would lose something without its view, wherever it is: the focus, what a plugin
+  /// shows, what a screen reader announces, or its place above the page.
+  [[nodiscard]] static bool holds_state(const nv::host::SceneReader &scene,
+                                        const nv::host::SceneTables &tables,
+                                        const TablePluginRegistry &plugins,
+                                        uint32_t idx, uint32_t id, const NvNodeRow &row,
+                                        uint32_t focused_node_id) noexcept {
     if (id == focused_node_id && focused_node_id != 0u) return true;
-    if (nv::host::is_display_contents(scene, idx)) return true;
     if (scene.top_layer_state(id) == NV_TOP_LAYER_STATE_HOISTED) return true;
-    if (tables.transform.at(idx, row).present()) return true;
-    if (is_sticky_node(tables, idx, row)) return true;
     if (plugins.has_slot(row.primary_slot) || plugins.match_view_bitset(row.table_set) != nullptr) {
       return true;
     }
@@ -123,6 +123,17 @@ struct ScrollCullPlanner {
       if (live != NV_ARIA_LIVE_OFF) return true;
     }
     return false;
+  }
+
+  /// Whether a node stays realized: it holds state, or its layout rect does not say where it is.
+  [[nodiscard]] static bool is_pinned_node(const nv::host::SceneReader &scene,
+                                           const nv::host::SceneTables &tables,
+                                           const TablePluginRegistry &plugins,
+                                           uint32_t idx, uint32_t id, const NvNodeRow &row,
+                                           uint32_t focused_node_id) noexcept {
+    return holds_state(scene, tables, plugins, idx, id, row, focused_node_id) ||
+           nv::host::is_display_contents(scene, idx) || tables.transform.at(idx, row).present() ||
+           is_sticky_node(tables, idx, row);
   }
 
   template <class OffsetFn, class RealizedFn>
@@ -175,6 +186,31 @@ struct ScrollCullPlanner {
     return lr.present() && lr.bits(NV_TABLE_LAYOUT_POSITION) == NV_POSITION_STICKY;
   }
 
+  /// Culls everything in a nested scroll container that is outside the band around it. Returns false
+  /// if something in there holds state: then the container stays, and its own band decides instead.
+  template <class CulledFn>
+  bool cull_hidden_subtree(const nv::host::SceneReader &scene, const nv::host::SceneTables &tables,
+                           const TablePluginRegistry &plugins, uint32_t parent_idx,
+                           uint32_t focused_node_id, const CulledFn &on_culled) {
+    const auto kids = scene.node_children(parent_idx);
+    if (!kids) return true;
+    for (const uint32_t child : *kids) {
+      const uint32_t idx = nv::host::node_index(child);
+      if (idx >= cull_mask.size() || !scene.is_live(idx) || scene.is_inline(idx)) continue;
+      const NvNodeRow *row = scene.row(idx);
+      if (row == nullptr) continue;
+      const uint32_t id = nv::host::make_node_id(idx, row->generation);
+      if (holds_state(scene, tables, plugins, idx, id, *row, focused_node_id)) return false;
+      bands.erase(id);
+      if (!nv::host::is_display_contents(scene, idx)) {
+        cull_mask[idx] = 1u;
+        on_culled(idx, id);
+      }
+      if (!cull_hidden_subtree(scene, tables, plugins, idx, focused_node_id, on_culled)) return false;
+    }
+    return true;
+  }
+
   template <class OffsetFn, class RealizedFn>
   bool walk_prepare(const nv::host::SceneReader &scene, const nv::host::SceneTables &tables,
                     const TablePluginRegistry &plugins, uint32_t idx,
@@ -203,14 +239,8 @@ struct ScrollCullPlanner {
           }
         }
       }
-      if (!keep_scroll) {
+      if (!keep_scroll && cull_hidden_subtree(scene, tables, plugins, idx, focused_node_id, [](uint32_t, uint32_t) {})) {
         cull_mask[idx] = 1u;
-        if (const auto kids = scene.node_children(idx)) {
-          for (const uint32_t child : *kids) {
-            (void)walk_prepare(scene, tables, plugins, nv::host::node_index(child), active_band,
-                               focused_node_id, get_scroll_offset, is_currently_realized);
-          }
-        }
         return false;
       }
       cull_mask[idx] = 0u;
@@ -281,8 +311,7 @@ struct ScrollCullPlanner {
     const uint32_t id = nv::host::make_node_id(idx, row->generation);
 
     // Stop at hoisted top-layer overlays (they render in the overlay container, never clipped by
-    // the scroll view). Nested scroll containers are culled together with their descendants when
-    // outside the outer viewport band, and evaluated against their own band once inside it.
+    // the scroll view).
     if (scene.top_layer_state(id) == NV_TOP_LAYER_STATE_HOISTED) {
       return true;
     }
@@ -300,23 +329,18 @@ struct ScrollCullPlanner {
                                  : active_band->intersects_realize(cx, cy, r.width, r.height);
         }
       }
-      if (!in_band) {
+      const auto note_culled = [&](uint32_t below, uint32_t below_id) {
+        if (is_currently_realized(below_id)) out_transitions.push_back(below);
+      };
+      if (!in_band && cull_hidden_subtree(scene, tables, plugins, idx, focused_node_id, note_culled)) {
         bands.erase(id);
-        const uint8_t prev = cull_mask[idx];
         cull_mask[idx] = 1u;
-        if (prev != 1u) out_transitions.push_back(idx);
-        if (const auto kids = scene.node_children(idx)) {
-          for (const uint32_t child : *kids) {
-            (void)walk_update_subtree(scene, tables, plugins, nv::host::node_index(child), active_band,
-                                      focused_node_id, is_currently_realized, out_transitions);
-          }
-        }
+        note_culled(idx, id);
         return false;
       }
-      // Nested scroll container is in the outer band: evaluate its children against its own band.
-      const uint8_t prev = cull_mask[idx];
+      // The nested scroll container stays: evaluate its children against its own band.
       cull_mask[idx] = 0u;
-      if (prev != 0u) out_transitions.push_back(idx);
+      if (!was_realized) out_transitions.push_back(idx);
       const NvScrollOffset off = scene.scroll_offset(id);
       ScrollViewportBand inner_band = make_band(scene, tables, id, idx, off.x, off.y);
       bands[id] = inner_band;
@@ -391,8 +415,7 @@ inline void reconcile_cull_transitions(Adapter &adapter, const nv::host::SceneRe
   for (const uint32_t idx : transitions) {
     if (!adapter.cull.should_cull(idx) || !scene.is_live(idx)) continue;
     const uint32_t nid = scene.node_id(idx);
-    if (auto *h = adapter.tree->find(nid); h != nullptr && !h->culled && h->view != nil &&
-        h->native_plugin == nullptr && h->paint_plugin == nullptr && h->kind != NodeKind::Scroll) {
+    if (auto *h = adapter.tree->find(nid); h != nullptr && !h->culled && h->view != nil) {
       adapter.cull_view(nid, *h);
       if (const NvNodeRow *row = scene.row(idx)) {
         relink_parents.insert(nv::host::node_index(nv::host::box_parent(scene, idx, *row)));

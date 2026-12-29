@@ -1,110 +1,23 @@
 // macOS AppKit comprehensive TDD suite for CSS 2.1 Appendix E stacking parity, Core Animation
 // chrome layer zPosition ordering, sibling chrome repositioning, plugin SC hosting, RTL scroll
-// rebasing, logical hidden ancestors, compositor-animation SC, and scroll-cull invalidation.
-#import <AppKit/AppKit.h>
-#import <QuartzCore/QuartzCore.h>
-#import <nv/apple/component_view_base.h>
+// rebasing, logical hidden ancestors, and compositor-animation SC.
+#include "SceneAdapter.h"
+
 #import <nv/apple/paint_host_view.h>
-#import <nv/apple/scene_reconciler.h>
-#import <nv/apple/scroll_cull.h>
-#import <nv/apple/support.h>
 #import <nv/apple/top_layer.h>
 
 #include <nv/host/stacking.hpp>
-#include <nv/host/testing/sticky_fixture.hpp>
 
 #include <cmath>
-#include <cstdint>
-#include <cstdio>
 #include <memory>
 #include <string>
 #include <unordered_set>
 #include <vector>
 
-@interface NvParityFlippedView : NvAppleContainerView
-@end
-@implementation NvParityFlippedView
-- (BOOL)isFlipped { return YES; }
-@end
-
-@interface NvParityScrollView : NSScrollView
-@property(nonatomic, assign) BOOL isRtl;
-@end
-@implementation NvParityScrollView
-@end
-
-@interface NvParityAdapter : NSObject <NvAppleComponentViewAdapter>
-@property(nonatomic, strong) NSView *rootView;
-@end
-
-@implementation NvParityAdapter
-- (instancetype)init {
-  if ((self = [super init])) {
-    _rootView = [[NvParityFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 320, 240)];
-    _rootView.wantsLayer = YES;
-  }
-  return self;
-}
-- (NSView *)nvHostRootView { return _rootView; }
-- (NSView *)nvCreateNativeViewForNode:(const nv::apple::NodeView &)node {
-  if (node.kind == nv::apple::NodeKind::Scroll) {
-    NvParityScrollView *sv = [[NvParityScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 120)];
-    sv.isRtl = node.style.is_rtl ? YES : NO;
-    NSView *doc = [[NvParityFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 200, 120)];
-    doc.wantsLayer = YES;
-    sv.documentView = doc;
-    return sv;
-  }
-  NvParityFlippedView *v = [[NvParityFlippedView alloc] initWithFrame:NSZeroRect];
-  v.wantsLayer = YES;
-  return v;
-}
-- (void)nvUpdateNativeView:(NSView *)view forNode:(const nv::apple::NodeView &)node {
-  view.hidden = node.style.display_none ? YES : NO;
-  if ([view isKindOfClass:[NvAppleContainerView class]]) {
-    ((NvAppleContainerView *)view).nvVisibilityHidden = !node.style.visible;
-  }
-  nv::apple::apply_common_layer_style(view.layer, node.style, node.frame.size, false);
-  nv::apple::apply_node_accessibility(view, node.kind, node.semantics);
-  if ([view isKindOfClass:[NvParityScrollView class]]) {
-    ((NvParityScrollView *)view).isRtl = node.style.is_rtl ? YES : NO;
-  }
-}
-- (NSView *)nvChildContainerForParentView:(NSView *)parent {
-  return [parent isKindOfClass:[NSScrollView class]] ? (((NSScrollView *)parent).documentView ?: parent) : parent;
-}
-- (BOOL)nvUpdateScrollView:(NSView *)view contentOffset:(CGPoint)offset explicitSeek:(BOOL)explicitSeek {
-  (void)explicitSeek;
-  if ([view isKindOfClass:[NvParityScrollView class]]) {
-    NvParityScrollView *sv = (NvParityScrollView *)view;
-    const float maxX = static_cast<float>(std::max<CGFloat>(0.0, sv.documentView.frame.size.width - sv.contentView.bounds.size.width));
-    const float physX = nv::host::core_scroll_x_to_native(static_cast<float>(offset.x), maxX, sv.isRtl == YES);
-    [sv.contentView scrollToPoint:NSMakePoint(physX, offset.y)];
-    return YES;
-  }
-  return NO;
-}
-- (void)nvUpdateScrollView:(NSView *)view contentSize:(CGSize)size {
-  if ([view isKindOfClass:[NSScrollView class]]) [((NSScrollView *)view).documentView setFrameSize:size];
-}
-- (void)nvEmitEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload {
-  (void)eventName; (void)payload;
-}
-@end
-
 namespace {
 
 using nv::host::testing::DenseTableBuf;
 using nv::host::testing::StickySceneFixture;
-
-int g_failed = 0;
-#define CHECK(cond, msg)                                                     \
-  do {                                                                       \
-    if (!(cond)) {                                                           \
-      std::fprintf(stderr, "FAIL (%s:%d): %s\n", __FILE__, __LINE__, (msg)); \
-      ++g_failed;                                                            \
-    }                                                                        \
-  } while (0)
 
 void clear_opt_field(DenseTableBuf &buf, uint32_t idx, NvFieldSpec f) {
   uint32_t wb = 0u, vw = 0u;
@@ -120,9 +33,9 @@ class MockGlassPlugin final : public nv::apple::NativeViewComponent {
   uint64_t table_key() const noexcept override { return nv::host::kGlassStackingTableKey.value; }
   void bind(const nv::host::SceneReader &) noexcept override {}
   NvPlatformView *create_view(const nv::apple::TablePluginContext &) override {
-    NvParityFlippedView *outer = [[NvParityFlippedView alloc] initWithFrame:NSZeroRect];
+    NvTestFlippedView *outer = [[NvTestFlippedView alloc] initWithFrame:NSZeroRect];
     outer.wantsLayer = YES;
-    NvParityFlippedView *inner = [[NvParityFlippedView alloc] initWithFrame:NSZeroRect];
+    NvTestFlippedView *inner = [[NvTestFlippedView alloc] initWithFrame:NSZeroRect];
     inner.wantsLayer = YES;
     [outer addSubview:inner];
     return outer;
@@ -156,9 +69,9 @@ void live_obs(const char *msg, bool) {
 }
 
 void test_chrome_layer_zpositions_and_sibling_delegate() {
-  NSView *parent = [[NvParityFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+  NSView *parent = [[NvTestFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
   parent.wantsLayer = YES;
-  NSView *box = [[NvParityFlippedView alloc] initWithFrame:NSMakeRect(20, 20, 100, 100)];
+  NSView *box = [[NvTestFlippedView alloc] initWithFrame:NSMakeRect(20, 20, 100, 100)];
   box.wantsLayer = YES;
   [parent addSubview:box];
 
@@ -201,7 +114,7 @@ void test_chrome_layer_zpositions_and_sibling_delegate() {
   // Test 2: Clipping box creates sibling focusRing + outline; AppKit layoutSublayersOfLayer repositions them right above box.
   st.clips_children = true;
   nv::apple::apply_common_layer_style(box.layer, st, CGSizeMake(100, 100), false);
-  NSView *sibAbove = [[NvParityFlippedView alloc] initWithFrame:NSMakeRect(20, 20, 100, 100)];
+  NSView *sibAbove = [[NvTestFlippedView alloc] initWithFrame:NSMakeRect(20, 20, 100, 100)];
   sibAbove.wantsLayer = YES;
   [parent addSubview:sibAbove];
   [parent.layer addSublayer:box.layer];
@@ -259,7 +172,7 @@ void test_chrome_layer_zpositions_and_sibling_delegate() {
 
   // Defect 3: adding sibling paintHostLayer on a box whose paintOwner is already held by sibling outline
   // must still attach paint.delegate = state, and drop_outline must preserve paintOwner for paintHostLayer.
-  NSView *box2 = [[NvParityFlippedView alloc] initWithFrame:NSMakeRect(10, 10, 80, 80)];
+  NSView *box2 = [[NvTestFlippedView alloc] initWithFrame:NSMakeRect(10, 10, 80, 80)];
   box2.wantsLayer = YES;
   [parent addSubview:box2];
   [parent.layer addSublayer:box2.layer];
@@ -299,10 +212,10 @@ void test_chrome_layer_zpositions_and_sibling_delegate() {
 }
 
 void test_stack_views_below_unmanaged_indicators() {
-  NSView *container = [[NvParityFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
-  NSView *indicator = [[NvParityFlippedView alloc] initWithFrame:NSMakeRect(190, 0, 6, 40)];
-  NSView *m0 = [[NvParityFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
-  NSView *m1 = [[NvParityFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+  NSView *container = [[NvTestFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+  NSView *indicator = [[NvTestFlippedView alloc] initWithFrame:NSMakeRect(190, 0, 6, 40)];
+  NSView *m0 = [[NvTestFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+  NSView *m1 = [[NvTestFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
   // Unmanaged indicator currently sits BEFORE already-ordered managed views `[m0, m1]`.
   [container addSubview:indicator];
   [container addSubview:m0];
@@ -315,10 +228,10 @@ void test_stack_views_below_unmanaged_indicators() {
         "stack_views moves managed views strictly below unmanaged scroll indicator even when managed order already matched");
 
   // Non-scrollView container (`keep_below_unmanaged = false`): managed views stay above unmanaged background subview.
-  NSView *c2 = [[NvParityFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
-  NSView *bg = [[NvParityFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
-  NSView *a = [[NvParityFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
-  NSView *b = [[NvParityFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+  NSView *c2 = [[NvTestFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+  NSView *bg = [[NvTestFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+  NSView *a = [[NvTestFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+  NSView *b = [[NvTestFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
   [c2 addSubview:bg]; [c2 addSubview:b]; [c2 addSubview:a];
   std::unordered_set<const void *> managed2{(__bridge const void *)a, (__bridge const void *)b};
   NSView *const desired2[2] = {a, b};
@@ -329,7 +242,7 @@ void test_stack_views_below_unmanaged_indicators() {
 }
 
 void test_display_toggle_clear_z_contents_and_rtl() {
-  NvParityAdapter *adapter = [[NvParityAdapter alloc] init];
+  NvTestSceneAdapter *adapter = [[NvTestSceneAdapter alloc] initWithSize:NSMakeSize(320, 240)];
   NvAppleResourceProvider noRes = ^NSData *(uint32_t, uint64_t) { return nil; };
   NvAppleSceneReconciler *rec = [[NvAppleSceneReconciler alloc] initWithAdapter:adapter resources:noRes];
 
@@ -428,8 +341,8 @@ void test_display_toggle_clear_z_contents_and_rtl() {
         "wrapper becoming display:contents keeps promoted child properly positioned in root");
 }
 
-void test_plugins_rtl_hidden_anim_and_cull_skip() {
-  NvParityAdapter *adapter = [[NvParityAdapter alloc] init];
+void test_plugins_rtl_hidden_and_anim() {
+  NvTestSceneAdapter *adapter = [[NvTestSceneAdapter alloc] initWithSize:NSMakeSize(320, 240)];
   NvAppleResourceProvider noRes = ^NSData *(uint32_t, uint64_t) { return nil; };
   NvAppleSceneReconciler *rec = [[NvAppleSceneReconciler alloc] initWithAdapter:adapter resources:noRes];
   [rec registerTablePlugin:std::make_shared<MockGlassPlugin>()];
@@ -547,58 +460,6 @@ void test_plugins_rtl_hidden_anim_and_cull_skip() {
     CHECK(std::abs(rtlPromoted.frame.origin.x - 120.0) <= 0.5,
           "RTL scroll promoted child keeps exact shifted x=120 across steady-state resync (no double-shift)");
   }
-
-  // `can_skip_cull_sync` invalidates when a culled node gains `position: sticky` or `nv.transform` (Medium #9d).
-  struct MockHandle {
-    bool culled = true;
-    bool has_applied_scroll = false;
-    float last_applied_scroll_x = 0.0f, last_applied_scroll_y = 0.0f;
-  };
-  struct MockTree {
-    std::unordered_map<uint32_t, MockHandle> m;
-    MockHandle *find(uint32_t id) { auto it = m.find(id); return it != m.end() ? &it->second : nullptr; }
-  } mockTree;
-  StickySceneFixture cf(6u);
-  cf.node(1u, 0u, {2u}, {0, 0, 200, 200});
-  cf.node(2u, 1u, {3u}, {0, 0, 200, 200});
-  cf.set_scroll(2u, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_VERTICAL);
-  cf.node(3u, 2u, {}, {0, 1200, 100, 40});
-  mockTree.m[StickySceneFixture::nid(2u)] = MockHandle{false, false, 0.0f, 0.0f};
-  mockTree.m[StickySceneFixture::nid(3u)] = MockHandle{true, false, 0.0f, 0.0f};
-  nv::apple::ScrollCullPlanner cull;
-  nv::apple::ScrollViewportBand band{};
-  band.scroll_index = 2u;
-  band.viewport_w = 200.0f;
-  band.viewport_h = 200.0f;
-  cull.bands[StickySceneFixture::nid(2u)] = band;
-  cull.cull_mask.assign(6u, 0u);
-  cull.cull_mask[3u] = 1u;
-
-  cf.dirty = {3u};
-  {
-    NvSceneView v0 = cf.view();
-    auto s0 = nv::host::SceneReader::open(&v0);
-    nv::host::SceneTables t0; t0.bind(*s0);
-    CHECK(nv::apple::can_skip_cull_sync(cull, *s0, &t0, &mockTree, true, false),
-          "plain dirty culled child still allows skipping cull sync");
-  }
-  cf.set_layout(3u, NV_TABLE_LAYOUT_POSITION, NV_POSITION_STICKY);
-  {
-    NvSceneView v1 = cf.view();
-    auto s1 = nv::host::SceneReader::open(&v1);
-    nv::host::SceneTables t1; t1.bind(*s1);
-    CHECK(!nv::apple::can_skip_cull_sync(cull, *s1, &t1, &mockTree, true, false),
-          "culled node gaining position:sticky invalidates can_skip_cull_sync");
-  }
-  cf.set_layout(3u, NV_TABLE_LAYOUT_POSITION, NV_POSITION_STATIC);
-  cf.set_transform_f32(3u, NV_TABLE_TRANSFORM_TRANSLATE_X, 8.0f);
-  {
-    NvSceneView v2 = cf.view();
-    auto s2 = nv::host::SceneReader::open(&v2);
-    nv::host::SceneTables t2; t2.bind(*s2);
-    CHECK(!nv::apple::can_skip_cull_sync(cull, *s2, &t2, &mockTree, true, false),
-          "culled node gaining nv.transform invalidates can_skip_cull_sync");
-  }
 }
 
 }  // namespace
@@ -609,12 +470,7 @@ int main() {
     test_chrome_layer_zpositions_and_sibling_delegate();
     test_stack_views_below_unmanaged_indicators();
     test_display_toggle_clear_z_contents_and_rtl();
-    test_plugins_rtl_hidden_anim_and_cull_skip();
+    test_plugins_rtl_hidden_and_anim();
   }
-  if (g_failed == 0) {
-    std::printf("nv_apple_stacking_parity_test: all checks passed\n");
-    return 0;
-  }
-  std::fprintf(stderr, "nv_apple_stacking_parity_test: %d failure(s)\n", g_failed);
-  return 1;
+  return finish_checks("nv_apple_stacking_parity_test");
 }
