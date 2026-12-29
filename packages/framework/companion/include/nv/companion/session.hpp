@@ -37,22 +37,11 @@ enum class UriKind : uint8_t {
 
 namespace detail {
 
-[[nodiscard]] inline constexpr char ascii_lower(char c) noexcept {
-  return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
-}
-
-[[nodiscard]] inline constexpr bool ascii_iequals(std::string_view a, std::string_view b) noexcept {
-  if (a.size() != b.size()) return false;
-  for (size_t i = 0u; i < a.size(); ++i) {
-    if (ascii_lower(a[i]) != ascii_lower(b[i])) return false;
-  }
-  return true;
-}
+using nv::host::ascii_iequals;
 
 [[nodiscard]] inline constexpr std::optional<std::string_view> strip_ascii_prefix(
     std::string_view s, std::string_view prefix) noexcept {
-  if (s.size() < prefix.size()) return std::nullopt;
-  if (!ascii_iequals(s.substr(0u, prefix.size()), prefix)) return std::nullopt;
+  if (!nv::host::ascii_starts_with_ci(s, prefix)) return std::nullopt;
   return s.substr(prefix.size());
 }
 

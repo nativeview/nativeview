@@ -3,6 +3,7 @@
 #pragma once
 
 #include <nv/paint_helpers.hpp>
+#include <nv/windows/component.hpp>
 
 #if defined(_WIN32)
 
@@ -131,7 +132,12 @@ inline void paint_trigger_box_base_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBru
         brush, g.border_width);
   }
   if (!text.empty() && g.text_right > g.text_left && g.text_color.a() > 0u && dwrite != nullptr) {
-    const std::wstring wide = host::utf8_to_wstring_lossy(text);
+    std::wstring wide;
+    try {
+      wide = host::utf8_to_wstring_lossy(text);
+    } catch (...) {
+      return;
+    }
     if (!wide.empty()) {
       const float fs = (std::isfinite(font_size) && font_size > 0.0f) ? font_size : 14.0f;
       const auto weight = static_cast<DWRITE_FONT_WEIGHT>(std::clamp<int>(font_weight > 0u ? font_weight : 400, 100, 950));
@@ -194,6 +200,92 @@ struct D2DControlResources {
   }
 };
 
+/// Creates a short-lived shared `IDWriteFactory` + line-format cache for standalone D2D helpers.
+template <class Fn>
+[[nodiscard]] inline bool with_temp_dwrite(Fn&& fn) noexcept {
+  IDWriteFactory* dwrite = nullptr;
+  (void)::DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                              reinterpret_cast<IUnknown**>(&dwrite));
+  DWriteLineFormatCache local_formats;
+  const bool ok = fn(dwrite, local_formats);
+  local_formats.clear();
+  if (dwrite != nullptr) dwrite->Release();
+  return ok;
+}
+
 }  // namespace nv::win_d2d
 
 #endif  // defined(_WIN32)
+
+namespace nv::win_d2d {
+
+/// CRTP base for Windows fallback `WinPaintComponent` control leaves owning a paint-state cache
+/// and (on Win32) `D2DControlResources`.
+template <class Derived, class PaintState, uint64_t TableKey>
+class D2DControlPaintComponentBase : public nv::win::WinPaintComponent {
+ public:
+  ~D2DControlPaintComponentBase() override { prune_resources(); }
+
+  [[nodiscard]] uint64_t table_key() const noexcept override { return TableKey; }
+  [[nodiscard]] bool has_leaf_measurer() const noexcept override { return true; }
+  [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w,
+                                  float& out_h) const noexcept override {
+    return static_cast<const Derived*>(this)->measure_control(input, out_w, out_h);
+  }
+  [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
+  [[nodiscard]] bool watches_visual() const noexcept override { return true; }
+  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
+
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables,
+                     const host::TableReader& table, std::span<const uint32_t> dirty_owners,
+                     std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
+                     host::ResourceLookup resources, host::PaintInvalidator invalidator, bool full) override {
+    if constexpr (requires {
+                    state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, resource_dirty_owners,
+                                         binder, resources, invalidator, full);
+                  }) {
+      state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, resource_dirty_owners, binder,
+                           resources, invalidator, full);
+    } else {
+      (void)resource_dirty_owners;
+      (void)binder;
+      (void)resources;
+      state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, invalidator, full);
+    }
+  }
+
+  bool paint(nv::win::WinPaintContext& ctx, uint32_t node_id, const NvLayoutRect& content_rect) override {
+#if defined(_WIN32)
+    if (ctx.native_overlay_active) return false;
+    const auto* e = state_.find(node_id);
+    if (e == nullptr) return false;
+    res_.ensure(ctx.factory);
+    const D2D1_RECT_F bounds = D2D1::RectF(content_rect.x, content_rect.y, content_rect.x + content_rect.width,
+                                           content_rect.y + content_rect.height);
+    return static_cast<Derived*>(this)->paint_entry(ctx, res_, bounds, *e);
+#else
+    (void)ctx;
+    (void)node_id;
+    (void)content_rect;
+    return false;
+#endif
+  }
+
+  void clear() noexcept override { state_.clear(); }
+
+  void prune_resources() noexcept override {
+#if defined(_WIN32)
+    res_.reset();
+#endif
+  }
+
+ protected:
+  PaintState state_;
+#if defined(_WIN32)
+  D2DControlResources res_;
+#endif
+};
+
+}  // namespace nv::win_d2d

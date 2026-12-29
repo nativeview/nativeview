@@ -77,4 +77,21 @@ template <class DrawFn>
   return extract_cairo_surface_rgba(surface.get(), width, height);
 }
 
+/// Allocates an `ARGB32` panel filled with `(bg_r, bg_g, bg_b)`, invokes `draw(cr)` returning
+/// `bool`, and extracts straight RGBA8 (empty when `draw` returns `false`).
+template <class DrawFn>
+[[nodiscard]] inline std::vector<uint8_t> rasterize_cairo_panel(int width, int height, uint8_t bg_r, uint8_t bg_g,
+                                                                uint8_t bg_b, DrawFn&& draw) {
+  if (width <= 0 || height <= 0) return {};
+  CairoSurfacePtr surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), &cairo_surface_destroy);
+  if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) return {};
+  CairoContextPtr cr(cairo_create(surface.get()), &cairo_destroy);
+  cairo_set_source_rgb(cr.get(), bg_r / 255.0, bg_g / 255.0, bg_b / 255.0);
+  cairo_paint(cr.get());
+  const bool drawn = draw(cr.get());
+  cr.reset();
+  if (!drawn) return {};
+  return extract_cairo_surface_rgba(surface.get(), width, height);
+}
+
 }  // namespace nv::host::testing

@@ -312,17 +312,21 @@ bool NvQtWidget::Impl::retarget_transformed_wheel(QWidget* target, QWheelEvent* 
   return true;
 }
 
+static void restore_keyboard_scroll(const NvQtWidget::Impl::SavedKeyboardScroll& rec) {
+  QScrollBar* bar = !rec.area.isNull() ? rec.area->verticalScrollBar() : nullptr;
+  if (bar == nullptr) return;
+  const int cur = bar->value();
+  const int target = host::keyboard_reveal_restore_target<int>(cur, rec.saved_y, rec.last_revealed_y, bar->minimum(),
+                                                               bar->maximum(), 1);
+  if (target != cur) bar->setValue(target);
+}
+
 void NvQtWidget::Impl::on_keyboard_reveal_restore() {
   if (saved_keyboard_scrolls_.empty()) return;
-  const auto saved = std::exchange(saved_keyboard_scrolls_, {});
-  for (const auto& rec : saved) {
-    if (rec.area.isNull()) continue;
-    QScrollBar* bar = rec.area->verticalScrollBar();
-    if (bar == nullptr) continue;
-    const int cur = bar->value();
-    const int target = host::keyboard_reveal_restore_target(
-        cur, rec.saved_y, rec.last_revealed_y, bar->minimum(), bar->maximum(), 1);
-    if (target != cur) bar->setValue(target);
+  const auto alive = alive_token();
+  for (const auto& rec : std::exchange(saved_keyboard_scrolls_, {})) {
+    if (!alive->load(std::memory_order_acquire)) return;
+    restore_keyboard_scroll(rec);
   }
 }
 
@@ -344,41 +348,36 @@ bool NvQtWidget::Impl::on_keyboard_reveal_requested(float keyboard_height_dp, bo
   float target_top = static_cast<float>(focused->mapToGlobal(QPoint(0, 0)).y());
   float target_bottom = target_top + static_cast<float>(focused->height());
 
-  std::vector<QScrollArea*> active_areas;
+  std::vector<QPointer<QScrollArea>> active_areas;
   for (QWidget* p = focused->parentWidget(); p != nullptr; p = p->parentWidget()) {
     if (const uint32_t nid = node_id_at_or_above(p); nid != 0u) {
       if (const QtNodeView* nv = find(nid); nv != nullptr && nv->top_layer && nv->widget == p) break;
     }
     if (auto* sa = qobject_cast<QScrollArea*>(p)) {
       if (const uint32_t nid = node_id_at_or_above(sa); nid != 0u) {
-        if (const QtNodeView* nv = find(nid); nv != nullptr && nv->scroll == sa &&
-                                              nv->axes == NV_SCROLL_AXES_HORIZONTAL) {
+        if (const QtNodeView* nv = find(nid);
+            nv != nullptr && nv->scroll == sa && nv->axes == NV_SCROLL_AXES_HORIZONTAL) {
           continue;
         }
       }
-      active_areas.push_back(sa);
+      active_areas.emplace_back(sa);
     }
   }
   const auto alive = alive_token();
-  const auto stale_scrolls = host::extract_stale_keyboard_scrolls(
-      saved_keyboard_scrolls_, [&](const SavedKeyboardScroll& rec) {
-        QScrollArea* prev_sa = rec.area.data();
-        return prev_sa != nullptr && std::find(active_areas.begin(), active_areas.end(), prev_sa) != active_areas.end();
-      });
+  const auto stale_scrolls = host::extract_stale_keyboard_scrolls(saved_keyboard_scrolls_, [&](const auto& rec) {
+    QScrollArea* prev = rec.area.data();
+    return prev != nullptr &&
+           std::any_of(active_areas.begin(), active_areas.end(), [prev](const auto& a) { return a.data() == prev; });
+  });
   for (const auto& rec : stale_scrolls) {
     if (!alive->load(std::memory_order_acquire)) return false;
-    if (rec.area.isNull()) continue;
-    if (QScrollBar* bar = rec.area->verticalScrollBar()) {
-      const int cur_y = bar->value();
-      const int ty = host::keyboard_reveal_restore_target<int>(
-          cur_y, rec.saved_y, rec.last_revealed_y, bar->minimum(), bar->maximum(), 1);
-      if (ty != cur_y) bar->setValue(ty);
-    }
+    restore_keyboard_scroll(rec);
   }
 
   bool scrolled_any = false;
-  for (QScrollArea* sa : active_areas) {
+  for (const QPointer<QScrollArea>& sa : active_areas) {
     if (!alive->load(std::memory_order_acquire)) return scrolled_any;
+    if (sa.isNull()) continue;
     QScrollBar* bar = sa->verticalScrollBar();
     QWidget* vp = sa->viewport();
     if (bar == nullptr || vp == nullptr || bar->maximum() <= bar->minimum()) continue;
@@ -392,8 +391,8 @@ bool NvQtWidget::Impl::on_keyboard_reveal_requested(float keyboard_height_dp, bo
     const int next_y = std::clamp(prev_y + static_cast<int>(std::lround(dy)), bar->minimum(), bar->maximum());
     if (next_y == prev_y) continue;
     auto it = std::find_if(saved_keyboard_scrolls_.begin(), saved_keyboard_scrolls_.end(),
-                           [sa](const SavedKeyboardScroll& r) { return r.area.data() == sa; });
-    if (it == saved_keyboard_scrolls_.end()) saved_keyboard_scrolls_.push_back({QPointer<QScrollArea>(sa), prev_y, next_y});
+                           [&sa](const SavedKeyboardScroll& r) { return r.area == sa; });
+    if (it == saved_keyboard_scrolls_.end()) saved_keyboard_scrolls_.push_back({sa, prev_y, next_y});
     else it->last_revealed_y = next_y;
     const QPointer<QScrollBar> bar_ptr(bar);
     bar->setValue(next_y);

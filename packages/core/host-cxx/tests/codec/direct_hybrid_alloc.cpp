@@ -5,13 +5,18 @@
 
 #include <nv/host/direct_hybrid.hpp>
 #include <nv/host/testing/alloc_counter.hpp>
+#include <nv/host/testing/direct_probe.hpp>
 #include <nv/host/wire_codec.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -238,6 +243,86 @@ void test_byte_view_and_wire_put_bytes_zero_alloc() {
   CHECK(seen_ptr == reinterpret_cast<const uint8_t*>(owned.data()));
 }
 
+void test_opaque_handle_table() {
+  detail::OpaqueHandleTable<std::shared_ptr<int>> table;
+  std::shared_ptr<int> out;
+  CHECK(!table.take(nullptr, out) && !out);
+  CHECK(table.take(nullptr) == nullptr);
+
+  auto v1 = std::make_shared<int>(42);
+  auto v2 = std::make_shared<int>(99);
+  void* h1 = table.insert(v1);
+  void* h2 = table.insert(v2);
+  CHECK(h1 != nullptr && h2 != nullptr && h1 != h2);
+  CHECK(table.take(h1, out) && out == v1);
+  out.reset();
+  CHECK(!table.take(h1, out) && !out);  // duplicate claim rejected
+  CHECK(table.take(h2) == v2);
+  CHECK(table.take(h2) == nullptr);
+
+  // Concurrent insert + single-claim take across threads.
+  constexpr int kThreads = 4;
+  constexpr int kPerThread = 100;
+  std::atomic<int> sum{0};
+  std::atomic<int> worker_errs{0};
+  std::vector<std::thread> workers;
+  workers.reserve(kThreads);
+  for (int t = 0; t < kThreads; ++t) {
+    workers.emplace_back([&, t]() {
+      for (int i = 0; i < kPerThread; ++i) {
+        void* h = table.insert(std::make_shared<int>(t * kPerThread + i + 1));
+        if (h == nullptr) { worker_errs.fetch_add(1, std::memory_order_relaxed); continue; }
+        auto claimed = table.take(h);
+        if (!claimed) { worker_errs.fetch_add(1, std::memory_order_relaxed); continue; }
+        sum.fetch_add(*claimed, std::memory_order_relaxed);
+        if (table.take(h) != nullptr) worker_errs.fetch_add(1, std::memory_order_relaxed);
+      }
+    });
+  }
+  for (auto& th : workers) th.join();
+  const int n = kThreads * kPerThread;
+  CHECK(worker_errs.load(std::memory_order_relaxed) == 0);
+  CHECK(sum.load(std::memory_order_relaxed) == n * (n + 1) / 2);
+}
+
+void test_direct_probe_helpers() {
+  CHECK(nv::host::testing::run_caught_direct_self_test([]() { return 0; }) == 0);
+  CHECK(nv::host::testing::run_caught_direct_self_test([]() -> int {
+          throw DirectError(NV_MOD_INVALID_ARG, "expected test error");
+        }) == 1);
+  CHECK(nv::host::testing::run_caught_direct_self_test([]() -> int {
+          throw std::runtime_error("expected runtime error");
+        }) == 1);
+  CHECK(nv::host::testing::run_caught_direct_self_test([]() -> int { throw 7; }) == 1);
+
+  struct GuiState {
+    int* host = nullptr;
+    std::vector<std::string> logs;
+    void append_log(std::string line) { logs.push_back(std::move(line)); }
+  };
+  int dummy_host = 1;
+  GuiState st{};
+  nv::host::testing::run_direct_gui_action<GuiState>(nullptr, "noop", [&](GuiState&) { CHECK(false); });
+  nv::host::testing::run_direct_gui_action(&st, "nohost", [&](GuiState&) { CHECK(false); });
+  CHECK(st.logs.empty());
+
+  st.host = &dummy_host;
+  bool ran = false;
+  nv::host::testing::run_direct_gui_action(&st, "ok", [&](GuiState&) { ran = true; });
+  CHECK(ran && st.logs.empty());
+  nv::host::testing::run_direct_gui_action(&st, "derr", [&](GuiState&) {
+    throw DirectError(NV_MOD_UNSUPPORTED, "nope");
+  });
+  nv::host::testing::run_direct_gui_action(&st, "serr", [&](GuiState&) {
+    throw std::runtime_error("boom");
+  });
+  nv::host::testing::run_direct_gui_action(&st, "uerr", [&](GuiState&) { throw 99; });
+  CHECK(st.logs.size() == 3u);
+  CHECK(st.logs[0].find("derr -> status=") == 0u);
+  CHECK(st.logs[1] == "serr -> boom");
+  CHECK(st.logs[2] == "uerr -> unknown error");
+}
+
 }  // namespace
 
 int main() {
@@ -245,6 +330,8 @@ int main() {
   test_string_single_alloc_vs_collector_double_alloc();
   test_borrowed_sink_protocol_matrix();
   test_byte_view_and_wire_put_bytes_zero_alloc();
+  test_opaque_handle_table();
+  test_direct_probe_helpers();
   if (g_failures != 0) {
     std::fprintf(stderr, "direct_hybrid_alloc tests: %d failure(s)\n", g_failures);
     return 1;

@@ -9,14 +9,27 @@
 #include <nv/paint_helpers.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace nv::gtk_util {
+
+[[nodiscard]] inline GdkRGBA to_gdk_rgba(host::Rgba c) noexcept {
+  return GdkRGBA{
+      static_cast<float>(c.r()) / 255.0f,
+      static_cast<float>(c.g()) / 255.0f,
+      static_cast<float>(c.b()) / 255.0f,
+      static_cast<float>(c.a()) / 255.0f,
+  };
+}
 
 [[nodiscard]] inline GtkAccessibleRole resolve_role(const host::SceneReader& scene, const host::SceneTables& tables,
                                                     uint32_t index, GtkAccessibleRole fallback) noexcept {
@@ -104,6 +117,24 @@ namespace nv::gtk_util {
     }
     out += "  font-family: \"" + escaped + "\";\n";
   }
+  return out;
+}
+
+/// Shared GTK4 CSS rule generator for `GtkMenuButton` / `GtkDropDown` trigger-button controls.
+[[nodiscard]] inline std::string build_trigger_button_css_rule(
+    std::string_view widget_tag, const std::string& selector, const host::ControlStyleOverrides& style,
+    const std::optional<host::Rgba>& tint, bool has_visual_children) {
+  if (has_visual_children) return deferred_container_css(selector);
+
+  std::string out;
+  // Do NOT emit CSS `opacity:` here: `NvGtkHost::apply_chrome` already calls `gtk_widget_set_opacity`.
+  const std::string base =
+      visual_box_css_props(style.visual_background, style.has_visual_border(), style.visual_border_width,
+                           style.visual_border_color, style.visual_border_radius) +
+      typography_css_props(style.text_color, style.font_size, style.font_weight, style.font_family);
+  const std::string prefix = std::string(widget_tag) + "." + selector + " > button {\n";
+  if (!base.empty()) out += prefix + base + "}\n";
+  if (tint.has_value()) out += prefix + "  border-color: " + css_rgba(*tint) + ";\n}\n";
   return out;
 }
 
@@ -280,6 +311,101 @@ class NativeWidgetMap {
   std::unordered_map<uint32_t, std::unique_ptr<Entry>> entries_;
   std::unordered_map<GtkWidget*, Entry*> by_widget_;
 };
+
+/// Shared `mount_batch` for single-signal GTK4 native leaf controls (`GtkCheckButton`, `GtkSwitch`)
+/// with a `GtkFixed` child-deferral container fallback.
+template <class Owner, class Entry, class HandlerMember>
+inline void mount_signal_control_batch(Owner* owner, const std::shared_ptr<std::atomic<bool>>& alive,
+                                       uint32_t instance_id, std::string_view css_prefix, ScopedCssStore& css,
+                                       NativeWidgetMap<Entry>& entries, nv::gtk::GtkNativeSyncContext& ctx,
+                                       std::span<host::MountItem<GtkWidget*>> items, GType native_type,
+                                       const char* signal_name, GCallback callback, HandlerMember handler_member) {
+  css.ensure_provider();
+  for (auto& it : items) {
+    const bool visual_kids = (host::tag_subtag(it.tag) & 1u) != 0u;
+    const auto role = static_cast<GtkAccessibleRole>((host::tag_subtag(it.tag) >> 8u) & 0xFFu);
+    GtkWidget* widget =
+        visual_kids ? GTK_WIDGET(g_object_new(GTK_TYPE_FIXED, "accessible-role", role, nullptr))
+                    : GTK_WIDGET(g_object_new(native_type, "accessible-role", role, nullptr));
+
+    auto entry = std::make_unique<Entry>();
+    entry->owner = owner;
+    entry->alive = alive;
+    entry->host = ctx.host;
+    entry->id = it.id;
+    entry->widget = widget;
+    entry->has_visual_children = visual_kids;
+    entry->css_class = std::string(css_prefix) + std::to_string(instance_id) + "-node-" + std::to_string(it.id);
+    gtk_widget_add_css_class(widget, entry->css_class.c_str());
+
+    g_object_add_weak_pointer(G_OBJECT(widget), reinterpret_cast<gpointer*>(&entry->widget));
+    if (!visual_kids) {
+      entry.get()->*handler_member = g_signal_connect(widget, signal_name, callback, entry.get());
+    }
+    entries.insert(it.id, widget, std::move(entry));
+    *it.handle = widget;
+  }
+}
+
+/// Shared `sync_batch` for option-list GTK4 native leaf controls (`select`, `segmented-control`).
+template <class Entry, class OptionsCache, class DisconnectFn, class ResolveFn, class ReconcileFn, class BuildCssFn,
+          class ExtraSemanticsFn>
+inline void sync_options_control_batch(nv::gtk::GtkNativeSyncContext& ctx, const host::SceneReader& scene,
+                                       const host::SceneTables& tables, const host::TableReader& table,
+                                       std::span<const host::SyncItem<GtkWidget*>> items,
+                                       std::span<const uint32_t> detached_owners, OptionsCache& options_cache,
+                                       ScopedCssStore& css, NativeWidgetMap<Entry>& entries, DisconnectFn&& disconnect,
+                                       ResolveFn&& resolve, ReconcileFn&& reconcile, BuildCssFn&& build_css,
+                                       GtkAccessibleRole default_role, ExtraSemanticsFn&& extra_semantics) {
+  css.ensure_provider();
+  for (const uint32_t id : detached_owners) {
+    options_cache.erase(id);
+    entries.teardown(id, css, disconnect);
+  }
+
+  using State = decltype(Entry::state);
+  State next;
+  for (const auto& it : items) {
+    Entry* ep = entries.find(it.id);
+    if (ep == nullptr || ep->widget == nullptr) continue;
+    Entry& e = *ep;
+    e.host = ctx.host;
+    if (!resolve(scene, tables, table, it.index, options_cache.find(it.id), next)) continue;
+
+    const bool changed = !e.synced || !(e.state == next);
+    e.state = std::move(next);
+    e.synced = true;
+
+    reconcile(e);
+
+    // Always enforce sensitivity outside `if (changed)` so accessibility-only updates cannot clear it.
+    const gboolean sensitive = e.state.effective_disabled() ? FALSE : TRUE;
+    if (gtk_widget_get_sensitive(e.widget) != sensitive) {
+      gtk_widget_set_sensitive(e.widget, sensitive);
+    }
+    const GtkTextDirection want_dir = e.state.rtl ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR;
+    if (gtk_widget_get_direction(e.widget) != want_dir) {
+      gtk_widget_set_direction(e.widget, want_dir);
+    }
+    if (changed) {
+      css.set_rule(it.id, build_css(e.css_class, e.state, e.has_visual_children));
+    }
+
+    if (ctx.host != nullptr) {
+      const GtkAccessibleRole role = resolve_role(scene, tables, it.index, default_role);
+      const bool explicit_label = has_explicit_a11y_label(scene, tables, it.index);
+      const std::string val_text(e.state.selected_label());
+      ctx.host->update_native_semantics(it.id, [&](nv::gtk::GtkNodeSemantics& s) {
+        s.role = role;
+        if (!explicit_label) s.label = e.state.label;
+        s.value_text = val_text;
+        extra_semantics(s, e.state);
+        s.disabled = e.state.effective_disabled();
+      });
+    }
+  }
+  css.flush();
+}
 
 /// Natural border-box size GTK lays `widget` out at: its natural width, and its natural height at
 /// that width (`gtk_widget_measure`).

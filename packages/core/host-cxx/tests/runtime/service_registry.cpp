@@ -110,12 +110,41 @@ void test_local_event_hub_and_direct_sink() {
   assert(seen.size() == 3u && seen[0] == 7u && seen[1] == 8u && seen[2] == 9u);
 }
 
+void test_null_default_factory_not_cached() {
+  constexpr uint32_t kNullProvSvc = 0x7203u;
+  constexpr uint32_t kNullTxSvc = 0x7204u;
+  int prov_calls = 0;
+  nv::host::ServiceRegistry::register_default_provider_factory<TestInterface>(
+      kNullProvSvc, [&]() -> std::shared_ptr<TestInterface> {
+        ++prov_calls;
+        if (prov_calls == 1) return nullptr;
+        return std::make_shared<MultiDerived>("recovered");
+      });
+  assert(nv::host::ServiceRegistry::provider<TestInterface>(kNullProvSvc) == nullptr);
+  auto recovered = nv::host::ServiceRegistry::provider<TestInterface>(kNullProvSvc);
+  assert(recovered != nullptr && recovered->tag() == "recovered");
+  assert(prov_calls == 2);
+
+  int tx_calls = 0;
+  nv::host::ServiceRegistry::register_default_event_transport_factory(
+      kNullTxSvc, [&]() -> std::shared_ptr<nv::host::ServiceTransport> {
+        ++tx_calls;
+        if (tx_calls == 1) return nullptr;
+        return std::make_shared<StubTransport>();
+      });
+  assert(nv::host::ServiceRegistry::event_transport(kNullTxSvc) == nullptr);
+  auto tx = nv::host::ServiceRegistry::event_transport(kNullTxSvc);
+  assert(tx != nullptr);
+  assert(tx_calls == 2);
+}
+
 }  // namespace
 
 int main() {
   test_type_safe_registry_and_lazy_defaults();
   test_clear_default_transport_if();
   test_local_event_hub_and_direct_sink();
+  test_null_default_factory_not_cached();
   nv::host::ServiceRegistry::clear();
   nv::host::ServiceRegistry::restore_defaults();
   return 0;

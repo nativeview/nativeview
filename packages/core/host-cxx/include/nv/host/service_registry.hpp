@@ -248,6 +248,7 @@ class ServiceRegistry final {
       factory = fit->second.fn;
     }
     auto created = factory();
+    if (!created) return nullptr;
     auto& st = state();
     std::lock_guard<std::mutex> lock(st.mu);
     if (const auto it = st.providers.find(service_id); it != st.providers.end()) {
@@ -322,6 +323,7 @@ class ServiceRegistry final {
       factory = fit->second;
     }
     auto created = factory();
+    if (!created) return nullptr;
     auto& st = state();
     std::lock_guard<std::mutex> lock(st.mu);
     if (st.default_transport) return st.default_transport;

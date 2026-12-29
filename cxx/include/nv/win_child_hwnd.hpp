@@ -9,8 +9,11 @@
 
 #include <cstdint>
 #include <span>
+#include <type_traits>
 
 #if defined(_WIN32)
+
+#include <nv/host/session.hpp>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -49,6 +52,32 @@ inline void erase_entry(Map& entries, uint32_t id, Owner& owner) {
   (void)owner;
 #endif
   entries.erase(it);
+}
+
+/// Shared `sync_batch` body for `WinNativeViewComponent` control leaves (with optional options cache).
+template <class Owner, class Map, class ResolveFn, class OptionsCache = std::nullptr_t>
+inline void sync_control_batch(nv::win::WinNativeSyncContext& ctx, const host::SceneReader& scene,
+                               const host::SceneTables& tables, const host::TableReader& table,
+                               std::span<const host::SyncItem<nv::win::WinNativeViewHandle>> items,
+                               std::span<const uint32_t> detached_owners, nv::win::NvWinHost*& host_slot,
+                               Map& entries, Owner& owner, ResolveFn resolve_fn,
+                               OptionsCache options_cache = nullptr) {
+  host_slot = ctx.host;
+  for (const uint32_t id : detached_owners) {
+    if constexpr (!std::is_same_v<OptionsCache, std::nullptr_t>) options_cache->erase(id);
+    erase_entry(entries, id, owner);
+  }
+  for (const auto& it : items) {
+    auto& e = entries[it.id];
+    if constexpr (!std::is_same_v<OptionsCache, std::nullptr_t>) {
+      (void)resolve_fn(scene, tables, table, it.index, options_cache->find(it.id), e.state);
+    } else if constexpr (std::is_invocable_v<ResolveFn&, const host::SceneReader&, const host::SceneTables&,
+                                             const host::TableReader&, uint32_t, decltype(e.state)&>) {
+      (void)resolve_fn(scene, tables, table, it.index, e.state);
+    } else {
+      (void)resolve_fn(scene, tables, table, it.index, e.state, false);
+    }
+  }
 }
 
 template <class Map>
@@ -291,6 +320,61 @@ inline bool handle_parent_notify(Host*& host_slot, SyncCtx& ctx, uint32_t msg, i
   return route_notify(msg, lparam, out_result, [&](LPARAM l) { return (owner->*notify_fn)(l); });
 }
 
+/// Shared parent `WM_COMMAND` + `WM_CTLCOLORSTATIC` (and optional `WM_CTLCOLOREDIT`) router.
+template <class Host, class SyncCtx, class HwndMap, class Map, class OnCommandFn>
+inline bool handle_command_and_ctl_color(Host*& host_slot, SyncCtx& ctx, uint32_t msg, uintptr_t wparam,
+                                         intptr_t lparam, intptr_t* out_result, const HwndMap& by_hwnd,
+                                         Map& entries, bool include_edit_ctl_color, OnCommandFn&& on_command) {
+  host_slot = ctx.host;
+  if (msg == WM_COMMAND) {
+    if (on_command(static_cast<WPARAM>(wparam), static_cast<LPARAM>(lparam))) {
+      if (out_result != nullptr) *out_result = 0;
+      return true;
+    }
+    return false;
+  }
+  if (msg == WM_CTLCOLORSTATIC || (include_edit_ctl_color && msg == WM_CTLCOLOREDIT)) {
+    const auto control = reinterpret_cast<HWND>(lparam);
+    const auto hit = control != nullptr ? by_hwnd.find(control) : by_hwnd.end();
+    if (hit == by_hwnd.end()) return false;
+    const auto eit = entries.find(hit->second);
+    if (eit == entries.end()) return false;
+    auto& e = eit->second;
+    if (HBRUSH br = apply_ctl_color(reinterpret_cast<HDC>(wparam), e.state.style.text_color,
+                                    e.state.style.visual_background, e.bg_brush, e.bg_brush_rgba)) {
+      if (out_result != nullptr) *out_result = reinterpret_cast<intptr_t>(br);
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Finishes a child HWND sync: `EnableWindow`, `props_synced`, DPI font update, clipped placement,
+/// and optional repaint invalidation.
+template <class Entry, class Visual, class Frame, class Host>
+inline void finish_child_hwnd_update(Entry& e, const Visual& v, const Frame& frame, float scale, Host* host,
+                                     float default_font_dip, uint16_t default_weight, bool invalidate = false) {
+  const bool enabled = !e.state.effective_disabled();
+  if (!e.props_synced || e.enabled_sent != enabled) {
+    ::EnableWindow(e.hwnd, enabled ? TRUE : FALSE);
+    e.enabled_sent = enabled;
+  }
+  e.props_synced = true;
+
+  const float font_dip = e.state.style.font_size.value_or(default_font_dip);
+  const uint16_t weight = e.state.style.font_weight.value_or(default_weight);
+  const std::string& family_u8 =
+      !e.state.style.font_family.empty() ? e.state.style.font_family : v.text_style.font_family;
+  apply_child_font(e.hwnd, font_dip, weight, family_u8, scale, e.font, e.font_key,
+                   [&](const std::string& fam) { return host->text_measurer().resolve_family(fam); });
+
+  const auto& r = frame.rect;
+  const auto shown = frame.clipped ? r.intersect(frame.clip) : r;
+  place_hwnd(e.hwnd, e.placement, r.x, r.y, r.right(), r.bottom(), shown.x, shown.y, shown.right(), shown.bottom(),
+             shown.empty(), shown == r, frame.visible && frame.opacity > 0.0f, scale);
+  if (invalidate) ::InvalidateRect(e.hwnd, nullptr, FALSE);
+}
+
 /// Destroys a child HWND and releases its cached GDI brush/placement state.
 template <class HwndMap>
 inline void destroy_child_hwnd(HWND& hwnd_slot, HwndMap& by_hwnd, HBRUSH& bg_brush, uint32_t& bg_brush_rgba,
@@ -334,21 +418,20 @@ inline void prune_missing_entries(const Tree& tree, Map& entries, Owner& owner) 
   }
 }
 
-/// Shared RTL-aware native child HWND reconciliation loop for Win32 control components.
-template <class Handle, class SyncCtx, class Tree, class Owner>
-inline void sync_rtl_child_controls(SyncCtx& ctx, Tree& tree, Owner& owner) {
-  owner.host_ = ctx.host;
-  owner.parent_ = static_cast<HWND>(ctx.parent_hwnd);
-  owner.on_tab_ = ctx.on_tab;
-  owner.window_user_ = ctx.window_user;
-  if (owner.host_ == nullptr || owner.parent_ == nullptr) return;
+/// Generic native child HWND reconciliation loop: prunes removed nodes, tears down controls that
+/// defer to visual children, and invokes `sync_one(id, entry, visual, frame, safe_scale)` per live node.
+template <class Handle, class SyncCtx, class Tree, class Host, class Map, class Owner, class SyncOneFn>
+inline void sync_child_controls(SyncCtx& ctx, Tree& tree, Host*& host_slot, HWND& parent_slot, Map& entries,
+                                Owner& owner, SyncOneFn&& sync_one) {
+  host_slot = ctx.host;
+  parent_slot = static_cast<HWND>(ctx.parent_hwnd);
+  if (host_slot == nullptr || parent_slot == nullptr) return;
 
   const float safe_scale =
       (std::isfinite(ctx.scale) && ctx.scale > 0.0f) ? std::clamp(ctx.scale, 0.25f, 16.0f) : 1.0f;
-  const BusyGuard busy(owner.busy_);
-  prune_missing_entries(tree, owner.entries_, owner);
+  prune_missing_entries(tree, entries, owner);
 
-  for (auto& [id, e] : owner.entries_) {
+  for (auto& [id, e] : entries) {
     const auto* v = tree.find(id);
     if (v == nullptr) continue;
     if (e.state.defer_to_children()) {
@@ -360,15 +443,27 @@ inline void sync_rtl_child_controls(SyncCtx& ctx, Tree& tree, Owner& owner) {
     }
     const auto frame = tree.frame_of(id);
     if (!frame) continue;
-    if (e.hwnd != nullptr && e.rtl_sent != e.state.rtl) {
-      owner.destroy_hwnd(e);
-    }
-    if (e.hwnd == nullptr) owner.create_hwnd(id, e, e.state.rtl);
-    if (e.hwnd != nullptr) {
-      tree.set_native_view_handle(id, Handle{e.hwnd});
-      owner.update_hwnd(e, *v, *frame, safe_scale);
-    }
+    sync_one(id, e, *v, *frame, safe_scale);
   }
+}
+
+/// Shared RTL-aware native child HWND reconciliation loop for Win32 control components.
+template <class Handle, class SyncCtx, class Tree, class Owner>
+inline void sync_rtl_child_controls(SyncCtx& ctx, Tree& tree, Owner& owner) {
+  owner.on_tab_ = ctx.on_tab;
+  owner.window_user_ = ctx.window_user;
+  const BusyGuard busy(owner.busy_);
+  sync_child_controls<Handle>(ctx, tree, owner.host_, owner.parent_, owner.entries_, owner,
+                              [&](uint32_t id, auto& e, const auto& v, const auto& frame, float safe_scale) {
+                                if (e.hwnd != nullptr && e.rtl_sent != e.state.rtl) {
+                                  owner.destroy_hwnd(e);
+                                }
+                                if (e.hwnd == nullptr) owner.create_hwnd(id, e, e.state.rtl);
+                                if (e.hwnd != nullptr) {
+                                  tree.set_native_view_handle(id, Handle{e.hwnd});
+                                  owner.update_hwnd(e, v, frame, safe_scale);
+                                }
+                              });
 }
 
 /// Handles `WM_NCDESTROY` bookkeeping for a subclassed child HWND.
@@ -395,14 +490,21 @@ template <class Host>
   return false;
 }
 
+/// Keyboard activation mode for `handle_child_control_proc`.
+enum class ControlKeyActivate : uint8_t {
+  None,
+  Enter,
+  EnterAndSpace,
+};
+
 /// Shared Win32 subclass `WNDPROC` dispatcher for focus, Tab traversal, keyboard forwarding,
-/// optional Space/Enter activation (with auto-repeat guard), and `WM_NCDESTROY` cleanup.
+/// optional Enter / Space activation (with auto-repeat guard), and `WM_NCDESTROY` cleanup.
 /// `comp_alive` is taken by value so synchronous teardown during dispatch never leaves a dangling ref.
 template <class Host, class HwndMap, class Map, class MapKeyFn>
 inline LRESULT handle_child_control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR node_id,
                                          SUBCLASSPROC proc, std::shared_ptr<std::atomic<bool>> comp_alive,
                                          Host* host, void (*on_tab)(void*, bool), void* window_user, HwndMap& by_hwnd,
-                                         Map& entries, bool press_on_enter_space, MapKeyFn&& map_key) {
+                                         Map& entries, ControlKeyActivate activate, MapKeyFn&& map_key) {
   const auto id = static_cast<uint32_t>(node_id);
   const auto host_alive = host != nullptr ? host->alive_token() : nullptr;
   const auto node_alive = [&, comp_alive, host_alive] {
@@ -437,12 +539,13 @@ inline LRESULT handle_child_control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
           }
           return 0;
         }
-        const bool listened = node_listens_key(*host, id, NV_INTERACTION_EVENT_KEY_DOWN);
-        const bool dispatched =
-            host->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code);
+        uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
+        (void)host->dispatch_key_ex(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code, &disp);
         if (!node_alive()) return 0;
-        if (listened || dispatched) return 0;
-        if (press_on_enter_space && (wparam == VK_RETURN || wparam == VK_SPACE) && no_cmd) {
+        if (host::key_default_prevented(disp)) return 0;
+        const bool match_enter = activate != ControlKeyActivate::None && wparam == VK_RETURN;
+        const bool match_space = activate == ControlKeyActivate::EnterAndSpace && wparam == VK_SPACE;
+        if ((match_enter || match_space) && no_cmd) {
           const bool is_repeat = (static_cast<uint64_t>(lparam) & (1ULL << 30u)) != 0u;
           if (!is_repeat) {
             if (const auto cur = entries.find(id); cur != entries.end() && !cur->second.state.effective_disabled()) {
@@ -461,7 +564,7 @@ inline LRESULT handle_child_control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
         const auto mk = map_key(wparam, lparam, false);
         (void)host->dispatch_key(id, NV_INTERACTION_EVENT_KEY_UP, mk.key, mk.code, mk.flags, mk.key_code);
         if (!node_alive()) return 0;
-        if (press_on_enter_space && wparam == VK_SPACE) return 0;
+        if (activate == ControlKeyActivate::EnterAndSpace && wparam == VK_SPACE) return 0;
       }
       break;
     case WM_NCDESTROY:
@@ -471,6 +574,17 @@ inline LRESULT handle_child_control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
     default: break;
   }
   return ::DefSubclassProc(hwnd, msg, wparam, lparam);
+}
+
+template <class Host, class HwndMap, class Map, class MapKeyFn>
+inline LRESULT handle_child_control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR node_id,
+                                         SUBCLASSPROC proc, std::shared_ptr<std::atomic<bool>> comp_alive,
+                                         Host* host, void (*on_tab)(void*, bool), void* window_user, HwndMap& by_hwnd,
+                                         Map& entries, bool press_on_enter_space, MapKeyFn&& map_key) {
+  return handle_child_control_proc(
+      hwnd, msg, wparam, lparam, node_id, proc, std::move(comp_alive), host, on_tab, window_user, by_hwnd, entries,
+      press_on_enter_space ? ControlKeyActivate::EnterAndSpace : ControlKeyActivate::None,
+      std::forward<MapKeyFn>(map_key));
 }
 
 #endif  // defined(_WIN32)

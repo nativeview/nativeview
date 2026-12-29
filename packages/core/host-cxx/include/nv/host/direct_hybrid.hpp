@@ -90,45 +90,46 @@ class DirectAsyncBoxBase {
       uint64_t req_id, int32_t status, const uint8_t* ptr, size_t len) noexcept = 0;
 };
 
-/// Process-wide mutex-guarded integer-handle registry for `DirectAsyncBox`.
-/// Passing opaque monotonic `uintptr_t` IDs (never raw heap pointers) across C `done_ctx`
-/// eliminates concurrent double-free and UAF races between `trampoline`, `finish_start`,
-/// duplicate completions, and late foreign callbacks.
-class DirectAsyncRegistry final {
+/// Mutex-guarded integer-handle registry eliminating raw-pointer UAF/double-free races across C `done_ctx`.
+template <typename Entry>
+class OpaqueHandleTable final {
  public:
-  static DirectAsyncRegistry& global() noexcept {
-    static auto* const kInstance = new DirectAsyncRegistry();
+  static OpaqueHandleTable& global() noexcept {
+    static auto* const kInstance = new OpaqueHandleTable();
     return *kInstance;
   }
 
-  [[nodiscard]] void* insert(std::shared_ptr<DirectAsyncBoxBase> box) {
+  [[nodiscard]] void* insert(Entry entry) {
     std::lock_guard<std::mutex> lock(mu_);
-    uintptr_t id = next_id_++;
-    if (id == 0u) id = next_id_++;
-    while (entries_.find(id) != entries_.end()) {
-      id = next_id_++;
-      if (id == 0u) id = next_id_++;
-    }
-    entries_.emplace(id, std::move(box));
+    uintptr_t id = 0u;
+    do { id = next_id_++; } while (id == 0u || entries_.contains(id));
+    entries_.emplace(id, std::move(entry));
     return reinterpret_cast<void*>(id);
   }
 
-  [[nodiscard]] std::shared_ptr<DirectAsyncBoxBase> take(void* raw_ctx) noexcept {
-    if (raw_ctx == nullptr) return nullptr;
-    const uintptr_t id = reinterpret_cast<uintptr_t>(raw_ctx);
+  [[nodiscard]] bool take(void* raw_ctx, Entry& out) noexcept {
+    if (raw_ctx == nullptr) return false;
     std::lock_guard<std::mutex> lock(mu_);
-    auto it = entries_.find(id);
-    if (it == entries_.end()) return nullptr;
-    auto box = std::move(it->second);
+    auto it = entries_.find(reinterpret_cast<uintptr_t>(raw_ctx));
+    if (it == entries_.end()) return false;
+    out = std::move(it->second);
     entries_.erase(it);
-    return box;
+    return true;
+  }
+
+  [[nodiscard]] Entry take(void* raw_ctx) noexcept {
+    Entry out{};
+    (void)take(raw_ctx, out);
+    return out;
   }
 
  private:
   std::mutex mu_;
   uintptr_t next_id_ = 1u;
-  std::unordered_map<uintptr_t, std::shared_ptr<DirectAsyncBoxBase>> entries_;
+  std::unordered_map<uintptr_t, Entry> entries_;
 };
+
+using DirectAsyncRegistry = OpaqueHandleTable<std::shared_ptr<DirectAsyncBoxBase>>;
 
 }  // namespace detail
 

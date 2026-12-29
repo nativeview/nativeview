@@ -2,10 +2,12 @@
 // spinning, and a crash-free log view append.
 #pragma once
 
+#include <QColor>
 #include <QCoreApplication>
 #include <QEvent>
 #include <QEventLoop>
 #include <QImage>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QString>
 
@@ -35,6 +37,21 @@ namespace nv::host::testing {
                 static_cast<size_t>(w) * 4u);
   }
   return out;
+}
+
+/// Allocates a `Format_RGBA8888` `QImage` filled with `(bg_r, bg_g, bg_b)`, invokes `paint(painter)`
+/// returning `bool`, and returns tightly packed RGBA8 bytes (empty on failure).
+template <class PaintFn>
+[[nodiscard]] inline std::vector<uint8_t> rasterize_qt_panel(int width, int height, uint8_t bg_r, uint8_t bg_g,
+                                                             uint8_t bg_b, PaintFn&& paint) {
+  if (width <= 0 || height <= 0) return {};
+  QImage img(width, height, QImage::Format_RGBA8888);
+  img.fill(QColor(bg_r, bg_g, bg_b));
+  {
+    QPainter painter(&img);
+    if (!paint(painter)) return {};
+  }
+  return qimage_to_tight_rgba(img);
 }
 
 /// Runs `rounds` passes of deferred deletes plus all pending events.

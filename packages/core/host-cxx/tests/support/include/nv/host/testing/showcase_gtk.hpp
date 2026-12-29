@@ -7,6 +7,7 @@
 
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace nv::host::testing {
 
@@ -65,6 +66,17 @@ template <class State, GtkWidget* State::*Field>
 void forget_on_destroy(GtkWidget* widget, gpointer user_data) {
   auto* st = static_cast<State*>(user_data);
   if (st != nullptr && st->*Field == widget) st->*Field = nullptr;
+}
+
+/// `toggled` handler assigning `State::params.*ParamField` from `g_object_get_data(btn, key)`
+/// and queueing a redraw when the toggle button becomes active.
+template <class State, auto ParamField>
+inline void apply_enum_toggle(GtkToggleButton* btn, gpointer user_data, const char* key) {
+  auto* st = static_cast<State*>(user_data);
+  if (st == nullptr || !st->active || !gtk_toggle_button_get_active(btn)) return;
+  using EnumT = std::remove_reference_t<decltype(st->params.*ParamField)>;
+  st->params.*ParamField = static_cast<EnumT>(GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(btn), key)));
+  st->queue_redraw();
 }
 
 /// `clicked` handler stepping `State::params.zoom_percent` through `next_zoom`, relabelling

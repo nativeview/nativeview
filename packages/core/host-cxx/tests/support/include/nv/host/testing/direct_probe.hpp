@@ -44,6 +44,40 @@ template <class Fn>
   return false;
 }
 
+/// Runs a Direct-FFI self-test body, formatting `DirectError` / `std::exception` as `FAIL:` on stderr.
+template <class Fn>
+[[nodiscard]] inline int run_caught_direct_self_test(Fn&& fn) noexcept {
+  try {
+    return fn();
+  } catch (const nv::host::DirectError& err) {
+    std::cerr << "FAIL: unexpected DirectError status=" << err.code() << " (" << err.what() << ")\n";
+    return 1;
+  } catch (const std::exception& err) {
+    std::cerr << "FAIL: unexpected exception: " << err.what() << "\n";
+    return 1;
+  } catch (...) {
+    std::cerr << "FAIL: unexpected unknown exception\n";
+    return 1;
+  }
+}
+
+/// Runs a Direct-FFI GUI action against `st` (guarded by `st != nullptr && st->host != nullptr`),
+/// logging any `DirectError` or exception to `st->append_log(...)`.
+template <class State, class Fn>
+inline void run_direct_gui_action(State* st, const char* op_name, Fn&& fn) noexcept {
+  if (st == nullptr || st->host == nullptr) return;
+  try {
+    fn(*st);
+  } catch (const nv::host::DirectError& err) {
+    st->append_log(std::string(op_name) + " -> status=" + std::to_string(err.code()) + " (" +
+                   err.what() + ")");
+  } catch (const std::exception& err) {
+    st->append_log(std::string(op_name) + " -> " + err.what());
+  } catch (...) {
+    st->append_log(std::string(op_name) + " -> unknown error");
+  }
+}
+
 /// Records one Direct-FFI wire completion (`wire_to_direct_*` callbacks): pass `&WireCapture::done`
 /// with a `WireCapture*` context.
 struct WireCapture {

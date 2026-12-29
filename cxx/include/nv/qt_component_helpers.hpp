@@ -20,14 +20,20 @@
 #include <QPen>
 #include <QPointer>
 #include <QString>
+#include <QStringView>
 #include <QWidget>
 #include <QtGlobal>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
 
 namespace nv::qt_util {
 
@@ -73,6 +79,39 @@ inline void push_progress_semantics(nv::qt::QtHost* host, uint32_t id, bool has_
       s.value_now = NAN;
       s.busy = true;
     }
+  });
+}
+
+inline void push_check_semantics(nv::qt::QtHost* host, uint32_t id, ExplicitA11y a11y, std::string_view label,
+                                 uint8_t aria_checked, bool disabled) {
+  if (host == nullptr) return;
+  const QString qlabel = nv::qt::scene_string(label);
+  host->update_native_semantics(id, [&](nv::qt::NodeSemantics& s) {
+    if (!a11y.has_role) s.role = QAccessible::CheckBox;
+    if (!a11y.has_label) s.label = qlabel;
+    s.checked = aria_checked;
+    s.focusable = !disabled;
+    s.activatable = !disabled;
+    s.disabled = disabled;
+  });
+}
+
+inline void push_value_control_semantics(nv::qt::QtHost* host, uint32_t id, ExplicitA11y a11y,
+                                         QAccessible::Role default_role, std::string_view label,
+                                         std::string_view value_text, std::optional<std::string_view> placeholder,
+                                         bool disabled) {
+  if (host == nullptr) return;
+  const QString qlabel = nv::qt::scene_string(label);
+  const QString qval = nv::qt::scene_string(value_text);
+  const std::optional<QString> qph =
+      placeholder.has_value() ? std::optional<QString>(nv::qt::scene_string(*placeholder)) : std::nullopt;
+  host->update_native_semantics(id, [&](nv::qt::NodeSemantics& s) {
+    if (!a11y.has_role) s.role = default_role;
+    if (!a11y.has_label) s.label = qlabel;
+    s.value_text = qval;
+    if (qph.has_value()) s.placeholder = *qph;
+    s.focusable = !disabled;
+    s.disabled = disabled;
   });
 }
 
@@ -160,18 +199,110 @@ inline void apply_accent_palette(QWidget& w, const QPalette& default_palette, st
   return out;
 }
 
-/// Shared Qt Widgets subclass base forwarding key, focus, and hover events to `QtHost` safely
-/// with `QPointer` liveness guards.
+/// Shared QSS rule formatter for native Qt control leaves (`QCheckBox`, `QDateEdit`, `QComboBox`).
+/// Never emits `opacity`: host `QGraphicsOpacityEffect` already applies `Visual.opacity`.
+[[nodiscard]] inline QString control_style_sheet(QStringView selector, const host::ControlStyleOverrides& style) {
+  const QString props = visual_qss_props(style.visual_background, style.text_color, style.has_visual_border(),
+                                         style.visual_border_width, style.visual_border_color,
+                                         style.visual_border_radius);
+  return props.isEmpty() ? QString() : (selector.toString() + QStringLiteral(" {") + props + QStringLiteral(" }"));
+}
+
+/// Controlled `QCheckBox::nextCheckState()` body: forwards user activation to Rust (`simulate_press`)
+/// without mutating local check state so `sync_batch` remains the single writer.
+template <class Entry>
+inline void forward_controlled_check_press(Entry* entry) {
+  if (entry == nullptr || entry->host == nullptr || entry->state.effective_disabled()) return;
+  if (entry->host->consume_raw_pointer_release()) return;
+  nv::qt::QtHost* const host = entry->host;
+  const uint32_t id = entry->id;
+  (void)host->simulate_press(id);
+}
+
+/// Shared `mount_batch` for Qt Widgets controls pairing a native control widget with a
+/// `NvFocusableDeferredContainer` child-deferral fallback.
+template <auto ControlMember, auto ContainerMember, class Entry>
+inline void mount_dual_widget_batch(nv::qt::QtWidgetSyncContext& ctx, std::span<host::MountItem<QWidget*>> items,
+                                    std::unordered_map<uint32_t, std::unique_ptr<Entry>>& entries) {
+  using ControlWidget = std::remove_pointer_t<decltype((std::declval<Entry&>().*ControlMember).data())>;
+  using ContainerWidget = std::remove_pointer_t<decltype((std::declval<Entry&>().*ContainerMember).data())>;
+  for (auto& it : items) {
+    auto entry = std::make_unique<Entry>();
+    entry->host = ctx.host;
+    entry->id = it.id;
+    entry->has_visual_children = (host::tag_subtag(it.tag) & 1u) != 0u;
+    if (entry->has_visual_children) {
+      auto* container = new ContainerWidget(entry.get(), nullptr);
+      entry.get()->*ContainerMember = container;
+      entry->widget = container;
+    } else {
+      auto* ctrl = new ControlWidget(entry.get(), nullptr);
+      entry->default_font = ctrl->font();
+      entry->default_palette = ctrl->palette();
+      entry.get()->*ControlMember = ctrl;
+      entry->widget = ctrl;
+    }
+    *it.handle = entry->widget.data();
+    entries[it.id] = std::move(entry);
+  }
+}
+
+/// Shared `sync_batch` for Qt Quick painted-item control components without an options cache.
+template <class Ctx, class ItemHandle, class Map, class State, class ResolveFn, class SemanticsFn>
+inline void sync_quick_control_batch(Ctx& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
+                                     const host::TableReader& table,
+                                     std::span<const host::SyncItem<ItemHandle>> items,
+                                     std::span<const uint32_t> detached_owners, Map& item_map, State& next,
+                                     ResolveFn&& resolve, SemanticsFn&& apply_semantics) {
+  for (const uint32_t id : detached_owners) item_map.erase(id);
+  for (const auto& it : items) {
+    const auto iit = item_map.find(it.id);
+    if (iit == item_map.end() || iit->second.isNull()) continue;
+    if (!resolve(scene, tables, table, it.index, next)) continue;
+    iit->second->sync_state(next);
+    if (ctx.host != nullptr) {
+      const auto a11y = read_explicit_a11y(scene, tables, it.index);
+      apply_semantics(ctx.host, it.id, a11y, next);
+    }
+  }
+}
+
+/// Shared `sync_batch` for Qt Quick painted-item control components backed by an options cache.
+template <class Ctx, class ItemHandle, class OptionsCache, class Map, class State, class ResolveFn, class SemanticsFn>
+inline void sync_quick_options_control_batch(Ctx& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
+                                             const host::TableReader& table,
+                                             std::span<const host::SyncItem<ItemHandle>> items,
+                                             std::span<const uint32_t> detached_owners, OptionsCache& options_cache,
+                                             Map& item_map, State& next, ResolveFn&& resolve,
+                                             SemanticsFn&& apply_semantics) {
+  for (const uint32_t id : detached_owners) {
+    options_cache.erase(id);
+    item_map.erase(id);
+  }
+  for (const auto& it : items) {
+    const auto iit = item_map.find(it.id);
+    if (iit == item_map.end() || iit->second.isNull()) continue;
+    if (!resolve(scene, tables, table, it.index, options_cache.find(it.id), next)) continue;
+    iit->second->sync_state(next);
+    if (ctx.host != nullptr) {
+      const auto a11y = read_explicit_a11y(scene, tables, it.index);
+      apply_semantics(ctx.host, it.id, a11y, next);
+    }
+  }
+}
+
+/// Shared Qt Widgets subclass base forwarding key and focus events to `QtHost` safely with
+/// `QPointer` liveness guards (used directly by child buttons that do not own hover forwarding).
 template <class Base, class Entry>
-class NvForwardingWidget : public Base {
+class NvKeyFocusWidget : public Base {
  public:
-  explicit NvForwardingWidget(Entry* entry, QWidget* parent = nullptr) : Base(parent), entry_(entry) {}
+  explicit NvKeyFocusWidget(Entry* entry, QWidget* parent = nullptr) : Base(parent), entry_(entry) {}
 
   void detach() noexcept { entry_ = nullptr; }
 
  protected:
   void keyPressEvent(QKeyEvent* event) override {
-    const QPointer<NvForwardingWidget> self(this);
+    const QPointer<NvKeyFocusWidget> self(this);
     bool handled = false;
     if (entry_ != nullptr && entry_->host != nullptr) {
       handled = entry_->host->forward_native_key(entry_->id, NV_INTERACTION_EVENT_KEY_DOWN, *event, false);
@@ -185,7 +316,7 @@ class NvForwardingWidget : public Base {
   }
 
   void keyReleaseEvent(QKeyEvent* event) override {
-    const QPointer<NvForwardingWidget> self(this);
+    const QPointer<NvKeyFocusWidget> self(this);
     if (entry_ != nullptr && entry_->host != nullptr) {
       entry_->host->forward_native_key(entry_->id, NV_INTERACTION_EVENT_KEY_UP, *event, false);
     }
@@ -194,23 +325,34 @@ class NvForwardingWidget : public Base {
   }
 
   void focusInEvent(QFocusEvent* event) override {
-    const QPointer<NvForwardingWidget> self(this);
+    const QPointer<NvKeyFocusWidget> self(this);
     Base::focusInEvent(event);
     if (self.isNull() || entry_ == nullptr) return;
     if (entry_->host != nullptr) entry_->host->forward_native_focus(entry_->id, true);
   }
 
   void focusOutEvent(QFocusEvent* event) override {
-    const QPointer<NvForwardingWidget> self(this);
+    const QPointer<NvKeyFocusWidget> self(this);
     Base::focusOutEvent(event);
     if (self.isNull() || entry_ == nullptr) return;
     if (entry_->host != nullptr) entry_->host->forward_native_focus(entry_->id, false);
   }
 
+  Entry* entry_ = nullptr;
+};
+
+/// Shared Qt Widgets subclass base forwarding key, focus, and hover events to `QtHost` safely
+/// with `QPointer` liveness guards.
+template <class Base, class Entry>
+class NvForwardingWidget : public NvKeyFocusWidget<Base, Entry> {
+ public:
+  explicit NvForwardingWidget(Entry* entry, QWidget* parent = nullptr) : NvKeyFocusWidget<Base, Entry>(entry, parent) {}
+
+ protected:
   void enterEvent(QEnterEvent* event) override {
     const QPointer<NvForwardingWidget> self(this);
-    if (entry_ != nullptr && entry_->host != nullptr) {
-      entry_->host->forward_native_hover(entry_->id, NV_INTERACTION_EVENT_POINTER_ENTER, event->position());
+    if (this->entry_ != nullptr && this->entry_->host != nullptr) {
+      this->entry_->host->forward_native_hover(this->entry_->id, NV_INTERACTION_EVENT_POINTER_ENTER, event->position());
     }
     if (self.isNull()) return;
     Base::enterEvent(event);
@@ -218,14 +360,12 @@ class NvForwardingWidget : public Base {
 
   void leaveEvent(QEvent* event) override {
     const QPointer<NvForwardingWidget> self(this);
-    if (entry_ != nullptr && entry_->host != nullptr) {
-      entry_->host->forward_native_hover(entry_->id, NV_INTERACTION_EVENT_POINTER_LEAVE, QPointF());
+    if (this->entry_ != nullptr && this->entry_->host != nullptr) {
+      this->entry_->host->forward_native_hover(this->entry_->id, NV_INTERACTION_EVENT_POINTER_LEAVE, QPointF());
     }
     if (self.isNull()) return;
     Base::leaveEvent(event);
   }
-
-  Entry* entry_ = nullptr;
 };
 
 /// Focusable transparent child-deferral container forwarding Space/Enter activation to `simulate_press`.

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <nv/host/component_registry.hpp>
+#include <nv/host/detail/retained_tree_batch.hpp>
 #include <nv/host/scene_nodes.hpp>
 #include <nv/host/scene_reader.hpp>
 #include <nv/host/text_style.hpp>
@@ -231,6 +232,55 @@ class ResolvedPaintState {
   void clear() noexcept { entries_.clear(); }
 
  private:
+  std::unordered_map<uint32_t, Entry> entries_;
+};
+
+/// Resource-aware per-node paint-entry cache backed by an `OptionsCache` (`OptionListCache`)
+/// and a `resolve_fn(scene, tables, table, idx, cached_options, resolved)` returning `bool`.
+template <class Resolved, class Entry, class OptionsCache, auto ResolveFn>
+class ResolvedOptionsPaintState {
+ public:
+  void prepare_batch(const SceneReader& scene, const SceneTables& tables, const TableReader& table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t> resource_dirty_owners, ResourceBinder& binder,
+                     ResourceLookup resources, PaintInvalidator invalidator, bool full) {
+    options_.prepare_batch(scene, table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources, full);
+    const auto drop_owner = [&](uint32_t nid) {
+      if (entries_.erase(nid) > 0u) invalidator.invalidate(nid);
+    };
+    prune_detached_owners(scene, table, entries_, detached_owners, full, drop_owner);
+
+    Resolved resolved;
+    const auto sync_owner = [&](uint32_t nid, bool) {
+      const uint32_t idx = node_index(nid);
+      if (!scene.is_live(idx) || scene.node_id(idx) != nid ||
+          !ResolveFn(scene, tables, table, idx, options_.find(nid), resolved)) {
+        drop_owner(nid);
+        return;
+      }
+      Entry next = resolved.to_paint_entry();
+      auto [it, inserted] = entries_.try_emplace(nid);
+      if (inserted || !(it->second == next)) {
+        it->second = std::move(next);
+        invalidator.invalidate(nid);
+      }
+    };
+    for_each_unique_owner(dirty_owners, resource_dirty_owners, full, sync_owner);
+  }
+
+  [[nodiscard]] const Entry* find(uint32_t node_id) const noexcept {
+    const auto it = entries_.find(node_id);
+    return it == entries_.end() ? nullptr : &it->second;
+  }
+
+  [[nodiscard]] size_t size() const noexcept { return entries_.size(); }
+  void clear() noexcept {
+    options_.clear();
+    entries_.clear();
+  }
+
+ private:
+  OptionsCache options_;
   std::unordered_map<uint32_t, Entry> entries_;
 };
 
