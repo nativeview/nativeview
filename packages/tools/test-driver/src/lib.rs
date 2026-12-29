@@ -1,5 +1,7 @@
 //! Semantic UI tests against the same view, event and layout implementations as an app.
 mod headless;
+pub mod protocol;
+pub mod suite;
 pub mod verify;
 pub use headless::Headless;
 pub use nativeview_abi::NodeId;
@@ -12,6 +14,7 @@ pub use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_tables::TestIdExt;
 use nativeview_view::View;
 use std::time::Duration;
+pub use suite::{DriverConfig, Polarity, SuiteSummary, TestCaseOutcome, TestStatus};
 
 /// An input sample in logical surface coordinates, or a request to process a frame.
 #[derive(Debug, Clone, Copy)]
@@ -46,16 +49,29 @@ pub struct TestDriver<H = Headless> {
 impl TestDriver {
     /// Mount with an 800 × 600 logical viewport, light theme and default text size.
     pub fn new<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> Self {
+        Self::with_config(DriverConfig::default(), root)
+    }
+
+    /// Mount using an explicit [`DriverConfig`] (viewport, polarity, and text scale).
+    pub fn with_config<V: View + 'static>(
+        config: DriverConfig,
+        root: impl FnOnce() -> V + 'static,
+    ) -> Self {
         Self::with_host(Headless::new(
-            Viewport {
-                width: 800.,
-                height: 600.,
-                scale_factor: 1.,
-            },
-            false,
-            1.,
+            config.viewport,
+            config.polarity.is_dark(),
+            config.text_scale,
             root,
         ))
+    }
+
+    /// Mount using `NV_TEST_VIEWPORT`, `NV_TEST_POLARITY`, and `NV_TEST_TEXT_SCALE` from the
+    /// environment (set automatically by `nv test`), falling back to [`DriverConfig::default`].
+    pub fn from_env<V: View + 'static>(
+        root: impl FnOnce() -> V + 'static,
+    ) -> Result<Self, String> {
+        let config = DriverConfig::from_env()?;
+        Ok(Self::with_config(config, root))
     }
 }
 impl<H: HostDriver> TestDriver<H> {
