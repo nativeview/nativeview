@@ -148,6 +148,8 @@ void test_popover_open_before_window_presents_on_attach() {
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
     window.releasedWhenClosed = NO;
+    window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    root.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     window.contentView = root;
     [window orderFront:nil];
     const auto shown = [&] {
@@ -155,20 +157,22 @@ void test_popover_open_before_window_presents_on_attach() {
              host.find_popover_for_window(popoverView.window).has_value();
     };
     CHECK(run_loop_until(shown));
+    CHECK([NvAppleComponentHost isDarkAppearance:popoverView.effectiveAppearance]);
 
     // The OS dismisses it (Escape in a transient popover): `popoverWillClose:` reports dismissal
     // IMMEDIATELY (not ~0.52s later at `popoverDidClose:`) so Rust knows it closed right away.
     const uint64_t dismissStartUs = nv::host::steady_now_us();
     CHECK([popoverView tryToPerform:@selector(cancelOperation:) with:nil]);
     CHECK(run_loop_until([&] { return !osDismisses.empty(); }, 0.35));
-    const uint64_t dismissElapsedUs = nv::host::steady_now_us() - dismissStartUs;
+    const uint64_t dismissedUs = nv::host::steady_now_us();
+    const uint64_t dismissElapsedUs = dismissedUs - dismissStartUs;
     CHECK(osDismisses.size() == 1u && osDismisses.front() == 10u);
     CHECK(dismissElapsedUs < 250'000u);  // immediate on popoverWillClose:, well before 0.52s fade!
 
     // Immediately right after the OS dismiss (< 150ms), anchor click bounce is suppressed;
     // once > 150ms elapses (even mid-fade!), clicking the trigger is allowed to re-open.
-    CHECK(host.should_suppress_anchor_click(2u, dismissStartUs + 20'000u));
-    CHECK(!host.should_suppress_anchor_click(2u, dismissStartUs + 200'000u));
+    CHECK(host.should_suppress_anchor_click(2u, dismissedUs));
+    CHECK(!host.should_suppress_anchor_click(2u, dismissedUs + 200'000u));
 
     // A later window attach does not re-present the dismissed popover before Rust closes it.
     window.contentView = [[NSView alloc] initWithFrame:NSZeroRect];

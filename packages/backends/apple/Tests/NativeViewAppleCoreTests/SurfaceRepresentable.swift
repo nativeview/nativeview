@@ -51,8 +51,17 @@ final class NvAppleSurfaceRepresentableTests: XCTestCase {
         defer { view.teardownNvSession() }
 
         try view.loadNvDylib(atPath: appPath, surfaceId: 7)
-        view.renderNvFrame()
-        XCTAssertGreaterThan(view.nvNodeCount, 0, "fixture app must reconcile native views on Apple surface")
+        // The FFI echo fixture deliberately renders no scene. It replies to changed props.
+        var echoes = [[String: Any]]()
+        view.onNvEvent = { name, payload in
+            XCTAssertEqual(name, "props")
+            echoes.append(payload)
+        }
+        XCTAssertTrue(view.applyPropsDictionary(["title": "Apple"]))
+        XCTAssertEqual(echoes.count, 1)
+        let response = try XCTUnwrap(echoes.first?["value"] as? [String: Any])
+        XCTAssertEqual(response["keys"] as? [String], ["title"])
+        XCTAssertEqual(response["ok"] as? Bool, true)
     }
 
     #if os(macOS)
