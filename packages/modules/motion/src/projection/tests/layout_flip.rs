@@ -329,3 +329,38 @@ fn text_leaves_inherit_counter_scale_until_the_bounds_ancestor_is_removed() {
     t.commit(|tx| write_layout_projection(tx, parent, None));
     assert_eq!(t.eng.tracked_len(), 0);
 }
+
+#[test]
+fn adaptive_projection_is_opt_in_bounded_and_continuous_across_retargets() {
+    let a = rect(0.0, 0.0, 20.0, 20.0);
+    let b = rect(40.0, 30.0, 20.0, 20.0);
+    let c = rect(-800.0, -600.0, 800.0, 800.0);
+    let spec = crate::AdaptiveDurationSpec::PROJECTION;
+    let (mut t, id) = single(Bounds, a);
+    t.eng.set_adaptive_duration(Some(spec));
+    t.rects.insert(id, b);
+    t.layout();
+    let seconds = t.eng.remaining_s();
+    assert_eq!(seconds, crate::rect_transition_duration_ms(a, b, spec, MotionPreference::Full) as f32 / 1000.0);
+    t.eng.tick(seconds * 0.2);
+    let (pose, velocity) = (t.visual(id), t.velocity(id));
+    t.rects.insert(id, c);
+    t.layout();
+    assert_hero(t.visual(id), pose, 1e-3);
+    assert_eq!(t.velocity(id), velocity);
+    assert!(t.eng.remaining_s() > seconds);
+    assert_eq!(t.eng.remaining_s(), 0.38);
+    t.eng.tick(0.38);
+    assert!(!t.eng.is_flying(id));
+    t.eng.set_adaptive_duration(None);
+    t.rects.insert(id, a);
+    t.layout();
+    let flight = t.eng.flight_of(id).unwrap();
+    assert_eq!(flight.spec(), LayoutProjection::new(Bounds).spring_or_default());
+    assert_eq!(flight.settle_duration_s(), t.eng.remaining_s());
+    t.eng.snap_all();
+    t.eng.set_adaptive_duration(Some(crate::AdaptiveDurationSpec { min_ms: 0, max_ms: 0, ..spec }));
+    t.rects.insert(id, b);
+    t.layout();
+    assert!(!t.eng.is_flying(id));
+}

@@ -375,3 +375,61 @@ fn proximity_resets_touch_and_clip_reverses_without_relayout_or_allocation() {
     assert_eq!(clip.rect(160.0, 40.0, true).width, 160.0);
     arena.close();
 }
+
+#[test]
+fn inline_tables_match_slice_sampling_bit_for_bit_at_every_capacity() {
+    use nativeview_motion::value::{ColorLut, InterpolateLut};
+    let stops = [-1.0, 0.0, 0.0, 0.5, 1.0, 2.0, 3.0, 4.0];
+    let outputs = [-0.0, -4.0, 8.0, 0.5, f32::MIN_POSITIVE, 0.0, 100.0, -1.0];
+    let colors = stops.map(|s: f32| ColorRgba::rgba(5, 200, 80, (s * 60.0) as u8));
+    let (_, allocs) = nativeview_test_support::count_allocs(|| {
+        for mode in [Extrapolation::Clamp, Extrapolation::Identity, Extrapolation::Extend] {
+            for n in 0..=stops.len() {
+                let scalar = InterpolateLut::new(&stops, &outputs[..n], mode);
+                let color = ColorLut::new(&stops[..n], &colors, mode);
+                assert_eq!(scalar.input(), &stops[..n]);
+                assert_eq!(color.output(), &colors[..n]);
+                for value in [f32::NEG_INFINITY, -2.0, -0.0, 0.2, 1.0, 4.0, 5.0, f32::INFINITY, f32::NAN] {
+                    assert_eq!(scalar.eval(value).to_bits(), interpolate(value, &stops, &outputs[..n], mode).to_bits());
+                    assert_eq!(color.eval(value), interpolate_color(value, &stops[..n], &colors, mode));
+                }
+            }
+        }
+    });
+    assert_eq!(allocs, 0);
+}
+
+#[test]
+fn binding_observers_see_committed_changes_in_epoch_order() {
+    use nativeview_abi::NV_PARAM_OVERRIDE_F32;
+    type Change = (u64, bool, bool);
+    struct Bindings(Arc<Mutex<Vec<Change>>>);
+    impl MotionValueObserver for Bindings {
+        fn trajectory_changed(&mut self, _: &MotionValueArena, _: MotionValueId) {}
+        fn binding_changed(&mut self, arena: &MotionValueArena, node: NodeId, channel: MotionChannel, bound: bool) {
+            assert_eq!(channel, MotionChannel::Opacity);
+            assert_eq!(!arena.bindings_of(node).is_empty(), bound);
+            self.0.lock().unwrap().push((arena.override_epoch(), false, bound));
+        }
+        fn param_binding_changed(&mut self, arena: &MotionValueArena, node: NodeId, key: u64, bound: bool) {
+            assert_eq!(key, 42);
+            assert_eq!(!arena.param_bindings_of(node).is_empty(), bound);
+            self.0.lock().unwrap().push((arena.override_epoch(), true, bound));
+        }
+    }
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut arena = MotionValueArena::new();
+    let (value, _) = arena.create(1.0);
+    arena.set_observer(Box::new(Bindings(log.clone())));
+    let epoch = arena.override_epoch();
+    let node = NodeId::new(1, 0);
+    assert!(arena.bind(node, MotionChannel::Opacity, value));
+    assert!(arena.bind_param(node, 42, NV_PARAM_OVERRIDE_F32, [value; 4]));
+    arena.unbind(node, MotionChannel::Opacity);
+    arena.unbind_param(node, 42);
+    arena.unbind_param(node, 42);
+    assert_eq!(*log.lock().unwrap(), [
+        (epoch + 1, false, true), (epoch + 2, true, true),
+        (epoch + 3, false, false), (epoch + 4, true, false),
+    ]);
+}

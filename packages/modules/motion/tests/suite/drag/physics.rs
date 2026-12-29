@@ -310,3 +310,42 @@ fn drag_updates_allocate_nothing() {
     assert_eq!(allocs, 0, "active drag updates (rubber band included) allocate");
     assert_eq!(moves.get(), 243);
 }
+
+#[test]
+fn direct_and_value_drags_regrab_the_same_raw_coordinates_bit_for_bit() {
+    use nativeview_motion::{direct::DirectMotionEngine, spec::{self, MotionHybrid}};
+    for elastic in [None, Some(RubberBandSpec::APPLE)] {
+        let config = DragConfig::new().bounds_x(0.0, 100.0).bounds_y(100.0, 0.0).elastic(elastic);
+        let (_values, mut controller) = drag(config);
+        controller.x().set(-10.0);
+        controller.y().set(110.0);
+        let mut engine = DirectMotionEngine::new();
+        engine.drag_configure(spec::DragConfig {
+            axis: spec::DragAxis::Both,
+            bounds: spec::DragBounds { min_x: 0.0, max_x: 100.0, min_y: 100.0, max_y: 0.0 },
+            elastic: elastic.map(|r| spec::RubberBandSpec { c: r.c, min_viewport: r.min_viewport }),
+            elastic_viewport: VP,
+            momentum: None,
+            spring: spec::SpringSpec::default(),
+            snap_points_x: Vec::new(),
+            snap_points_y: Vec::new(),
+        }, -10.0, 110.0);
+        let raw = elastic.map_or(-10.0, |rb| rb.inverse(-10.0, VP));
+        let (_, allocations) = count_allocs(|| {
+            controller.begin();
+            engine.drag_begin();
+            for delta in [0.0, -30.0, 5.0, 70.0, 200.0, -500.0, f32::MAX] {
+                let shown = |raw: f32| {
+                    let edge = raw.clamp(0.0, 100.0);
+                    elastic.map_or(edge, |rb| edge + rb.forward(raw - edge, VP))
+                };
+                let expected = [shown(raw + delta), shown((100.0 - raw) - delta)].map(f32::to_bits);
+                controller.update(delta, -delta);
+                let state = engine.drag_update(delta, -delta);
+                assert_eq!([state.x, state.y].map(f32::to_bits), expected);
+                assert_eq!([controller.x().get(), controller.y().get()].map(f32::to_bits), expected);
+            }
+        });
+        assert_eq!(allocations, 0);
+    }
+}

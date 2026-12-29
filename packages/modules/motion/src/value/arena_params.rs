@@ -93,7 +93,7 @@ impl MotionValueArena {
         for &id in &ids[..lanes] {
             self.slots[id.index()].changed_mask |= CHANGED_PARAM;
         }
-        self.notify_param_binding(node, key, true);
+        self.notify_binding(|o, arena| o.param_binding_changed(arena, node, key, true));
         true
     }
 
@@ -189,16 +189,7 @@ impl MotionValueArena {
         if !self.released_params.contains(&(node, key)) {
             self.released_params.push((node, key));
         }
-        self.notify_param_binding(node, key, false);
-    }
-
-    pub(super) fn notify_param_binding(&mut self, node: NodeId, key: u64, bound: bool) {
-        self.publish_dirty = true;
-        self.override_epoch = self.override_epoch.wrapping_add(1);
-        if let Some(mut observer) = self.observer.take() {
-            observer.param_binding_changed(self, node, key, bound);
-            self.observer = Some(observer);
-        }
+        self.notify_binding(|o, arena| o.param_binding_changed(arena, node, key, false));
     }
 
     /// All parameter bindings, sorted ascending by `(node.raw(), key)`.

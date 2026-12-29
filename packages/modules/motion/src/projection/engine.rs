@@ -12,13 +12,14 @@
 
 use nativeview_abi::NodeId;
 use nativeview_engine::LayoutRect;
-use nativeview_physics::{FlipFlight4D, HeroRect};
+use nativeview_physics::HeroRect;
 use nativeview_tables::transform::Transform2D;
 
 use super::resolve::ProjectedPose;
 use super::scale_correct::IDENTITY;
 use super::shared::{Departed, SharedRegistry};
 use super::table::{LayoutProjection, REDUCED_MOTION_FADE_MS};
+use super::timing::Flight;
 use crate::spring::MotionPreference;
 
 /// Commit-time reads the engine needs from the store (or a C-ABI commit view).
@@ -63,32 +64,6 @@ pub trait ProjectionLayout {
 }
 
 pub(crate) const NO_SLOT: u32 = u32::MAX;
-
-/// One running projection animation.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Flight {
-    pub f: FlipFlight4D,
-    /// Painted in the top layer (shared elements escape ancestor clips and z-order).
-    pub promote: bool,
-    /// Shared-element flight (content mode and cross-fade apply).
-    pub shared: bool,
-    /// Still-mounted source flying along (`CrossFade`).
-    pub partner: NodeId,
-    /// Reduced-motion cross-fade: elapsed seconds (no movement).
-    pub fade: Option<f32>,
-    /// Settled away from the laid-out box (a cancelled scrub): held, not stepped.
-    pub hold: bool,
-}
-
-impl Flight {
-    #[inline]
-    pub(crate) fn progress(&self) -> f32 {
-        match self.fade {
-            Some(t) => (t * 1000.0 / REDUCED_MOTION_FADE_MS as f32).clamp(0.0, 1.0),
-            None => self.f.sample().progress.clamp(0.0, 1.0),
-        }
-    }
-}
 
 /// Per-node projection state.
 #[derive(Debug, Clone)]
@@ -188,6 +163,7 @@ pub struct ProjectionEngine {
     pub(crate) changed: Vec<NodeId>,
     pub(crate) promotions_changed: bool,
     pub(crate) reduced: bool,
+    pub(super) adaptive: Option<crate::AdaptiveDurationSpec>,
     pub(crate) now_s: f64,
 }
 
@@ -198,6 +174,12 @@ impl ProjectionEngine {
     /// Creates an empty engine under `preference`.
     pub fn with_preference(preference: MotionPreference) -> Self {
         Self { reduced: preference.is_reduced(), ..Self::default() }
+    }
+
+    /// Opts future layout and shared-element flights into size- and travel-based
+    /// timing. Pass `None` to restore the authored spring's natural settle time.
+    pub fn set_adaptive_duration(&mut self, spec: Option<crate::AdaptiveDurationSpec>) {
+        self.adaptive = spec;
     }
 
     /// `true` while settle notifications wait in [`Self::drain_settled`].
@@ -287,7 +269,7 @@ impl ProjectionEngine {
             .filter_map(|&s| self.node(s)?.flight.filter(|f| !f.hold))
             .map(|f| match f.fade {
                 Some(t) => (REDUCED_MOTION_FADE_MS as f32 / 1000.0 - t).max(0.0),
-                None => f.f.settle_duration_s(),
+                None => f.remaining_s(),
             })
             .fold(0.0, f32::max)
     }
@@ -338,7 +320,7 @@ impl ProjectionEngine {
             for i in 0..self.tracked.len() {
                 let slot = self.tracked[i];
                 if let Some(n) = self.nodes[slot as usize].as_mut()
-                    && n.flight.is_some_and(|f| f.fade.is_none())
+                    && n.flight.is_some_and(|f| f.fade.is_none() || self.adaptive.is_some())
                 {
                     self.end_flight(slot);
                 }
@@ -570,14 +552,7 @@ impl ProjectionEngine {
                     *t += dt;
                     *t * 1000.0 >= REDUCED_MOTION_FADE_MS as f32
                 }
-                None => {
-                    if self.reduced {
-                        true
-                    } else {
-                        f.f.step(dt);
-                        f.f.is_settled()
-                    }
-                }
+                None => self.reduced || f.step(dt),
             };
             if !done {
                 continue;

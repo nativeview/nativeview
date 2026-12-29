@@ -44,7 +44,7 @@ impl AppTickHook for DeclarativeMotionTickHook {
         if self.projection.tracked_len() > 0 {
             src.copy_parents_into(self.tree.parents_mut());
         }
-        self.projection_replay_cached_layout(src.created());
+        self.projection_replay_layout(None, src.created());
         if !self.scroll_driven_slots.is_empty() {
             src.copy_parents_into(&mut self.cached_parents);
             self.refresh_all_scroll_specs(&src);
@@ -61,7 +61,7 @@ impl AppTickHook for DeclarativeMotionTickHook {
         }
         let demand = self.sync_layout_rects(rects, box_kinds, flags);
         self.cache_scroll_layout(rects, box_kinds);
-        self.projection_layout_cached(rects, box_kinds, flags);
+        self.projection_layout(None, Some((rects, box_kinds)), flags);
         demand.merge(FrameTickHook::demand(self))
     }
 

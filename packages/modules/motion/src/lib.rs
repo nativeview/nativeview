@@ -105,8 +105,11 @@ pub mod view_ext;
 pub use adaptive::{
     adaptive_duration_ms, adaptive_visit_duration_ms, exit_duration_ms,
     rect_transition_duration_ms, visit_decay_duration_ms, visit_decay_scale, visit_decay_spring,
-    AdaptiveDurationSpec, VisitDecaySpec, MAX_ADAPTIVE_DURATION_MS,
+    visit_key, AdaptiveDurationSpec, MemoryVisitStore, OverlayDurations, VisitCounterStore, VisitDecay,
+    VisitDecayPolicy, VisitDecaySpec, MAX_ADAPTIVE_DURATION_MS,
 };
+#[cfg(feature = "view")]
+pub use adaptive::{provide_visit_decay, use_visit_decay, VisitDecayContext};
 pub use app_hooks::install_tick_hooks;
 pub use projection::SharedSurfaceMorph;
 pub use value::{ClipUncover, ProximityField};

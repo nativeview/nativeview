@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use nativeview_physics::{RubberBandSpec, SpringSpec};
 
+use super::DragRange;
 use crate::value::{with_spring, MotionValue};
 
 /// Default minimum scale bound (`1.0x`).
@@ -269,7 +270,7 @@ impl PinchZoomController {
         self.scale.cancel();
         let cur_scale = self.current_scale();
         self.origin_shown_scale = cur_scale;
-        self.origin_log_scale = self.unresisted_log_scale(cur_scale.ln());
+        self.origin_log_scale = self.log_range().raw(cur_scale.ln());
         self.origin_pinch_rotation_deg = self.current_rotation_deg();
         let fx = if focal_x.is_finite() { focal_x } else { self.anchor_origin[0] };
         let fy = if focal_y.is_finite() { focal_y } else { self.anchor_origin[1] };
@@ -305,7 +306,7 @@ impl PinchZoomController {
         self.last_focal = [fx, fy];
 
         let raw_log = self.origin_log_scale + gesture_scale.ln();
-        let next_scale = Self::safe_exp_scale(self.resisted_log_scale(raw_log));
+        let next_scale = Self::safe_exp_scale(self.log_range().shown(raw_log));
         self.scale.set(next_scale);
         self.sync_anchored_pan(next_scale, fx, fy);
         let start = if std::mem::replace(&mut self.started, true) {
@@ -587,36 +588,12 @@ impl PinchZoomController {
         raw_vel * slope
     }
 
-    fn log_rubber_band(&self, rb: RubberBandSpec) -> RubberBandSpec {
-        RubberBandSpec {
-            c: rb.c,
-            min_viewport: self.config.elastic_log_range,
-        }
-    }
-
-    fn resisted_log_scale(&self, raw_log: f32) -> f32 {
-        let lo = self.config.min_scale.ln();
-        let hi = self.config.max_scale.ln();
-        let bound = raw_log.clamp(lo, hi);
-        match self.config.elastic {
-            Some(rb) if raw_log != bound => {
-                let log_rb = self.log_rubber_band(rb);
-                bound + log_rb.forward(raw_log - bound, self.config.elastic_log_range)
-            }
-            _ => bound,
-        }
-    }
-
-    fn unresisted_log_scale(&self, shown_log: f32) -> f32 {
-        let lo = self.config.min_scale.ln();
-        let hi = self.config.max_scale.ln();
-        let bound = shown_log.clamp(lo, hi);
-        match self.config.elastic {
-            Some(rb) if shown_log != bound => {
-                let log_rb = self.log_rubber_band(rb);
-                bound + log_rb.inverse(shown_log - bound, self.config.elastic_log_range)
-            }
-            _ => shown_log,
+    fn log_range(&self) -> DragRange {
+        let viewport = self.config.elastic_log_range;
+        DragRange {
+            bounds: (self.config.min_scale.ln(), self.config.max_scale.ln()),
+            band: self.config.elastic.map(|rb| RubberBandSpec { min_viewport: viewport, ..rb }),
+            viewport,
         }
     }
 

@@ -93,6 +93,41 @@ impl DragBounds {
     }
 }
 
+/// One axis maps between finger and displayed coordinates. A hard bound
+/// clamps only on display: a grab during spring-back retains its raw origin.
+#[derive(Clone, Copy)]
+pub(crate) struct DragRange {
+    pub bounds: (f32, f32),
+    pub band: Option<RubberBandSpec>,
+    pub viewport: f32,
+}
+
+impl DragRange {
+    #[inline]
+    pub fn shown(self, raw: f32) -> f32 {
+        self.map(raw, RubberBandSpec::forward, |bound| bound)
+    }
+
+    #[inline]
+    pub fn raw(self, shown: f32) -> f32 {
+        self.map(shown, RubberBandSpec::inverse, |_| shown)
+    }
+
+    #[inline]
+    fn map(
+        self,
+        value: f32,
+        map_delta: impl FnOnce(RubberBandSpec, f32, f32) -> f32,
+        rigid: impl FnOnce(f32) -> f32,
+    ) -> f32 {
+        let bound = value.clamp(self.bounds.0, self.bounds.1);
+        match self.band {
+            Some(rb) if value != bound => bound + map_delta(rb, value - bound, self.viewport),
+            _ => rigid(bound),
+        }
+    }
+}
+
 /// How a `.drag(..)` / [`DragController`](super::DragController) moves its values and settles
 /// them on release.
 ///

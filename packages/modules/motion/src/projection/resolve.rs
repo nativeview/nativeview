@@ -152,7 +152,7 @@ impl ProjectedPose {
 impl ProjectionEngine {
     /// Both halves of a cross-fade use the lead's clock. Check the partner generation
     /// before borrowing it so an old follower cannot adopt a recycled slot.
-    pub(super) fn display_flight(&self, n: &super::engine::PNode) -> Option<super::engine::Flight> {
+    pub(super) fn display_flight(&self, n: &super::engine::PNode) -> Option<super::timing::Flight> {
         n.flight.or_else(|| self.node(n.follow)?.flight.filter(|f| f.partner == n.id))
     }
 

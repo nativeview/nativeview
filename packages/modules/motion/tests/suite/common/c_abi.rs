@@ -135,6 +135,12 @@ impl CAbiRuntime {
     ) {
         buf.clear();
         enc.encode(store, changes, buf);
+        self.submit_packet(buf);
+    }
+
+    /// Sends the same encoded commit to a second runtime without advancing
+    /// the encoder's per-session table declarations twice.
+    pub fn submit_packet(&self, buf: &[u8]) {
         // SAFETY: `self.handle` is live and `buf` lives for the synchronous `submit_nv02` call.
         let rc = unsafe { (self.api.submit_nv02)(self.handle, NvBufferSlice::from_slice(buf)) };
         assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "submit_nv02 failed: {rc}");

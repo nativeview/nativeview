@@ -39,11 +39,7 @@ impl MotionValueArena {
 
     /// Moves `id`'s running animation to the presentation layer's elapsed time, if reported.
     pub(super) fn sync_presentation(&mut self, id: MotionValueId) {
-        let Some(mut observer) = self.observer.take() else {
-            return;
-        };
-        let elapsed = observer.presentation_elapsed_s(self, id);
-        self.observer = Some(observer);
+        let elapsed = self.with_observer(|o, arena| o.presentation_elapsed_s(arena, id)).flatten();
         if let Some(t) = elapsed {
             self.seek_slot_with_tail(id.index(), t);
         }
@@ -64,12 +60,11 @@ impl MotionValueArena {
         // One notification per value, however many changes queued it (in place, no allocation).
         self.notify.sort_unstable();
         self.notify.dedup();
-        if let Some(mut observer) = self.observer.take() {
-            for i in 0..self.notify.len() {
-                observer.trajectory_changed(self, MotionValueId(self.notify[i]));
+        let _ = self.with_observer(|o, arena| {
+            for &id in &arena.notify {
+                o.trajectory_changed(arena, MotionValueId(id));
             }
-            self.observer = Some(observer);
-        }
+        });
         self.notify.clear();
     }
 

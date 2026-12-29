@@ -347,3 +347,51 @@ fn shared_surface_blur_uses_the_scrubbed_flight_clock() {
     t.eng.set_preference(MotionPreference::Reduce);
     assert_eq!(morph.blur_px(&t.eng, target), 0.0);
 }
+
+#[test]
+fn adaptive_shared_geometry_pauses_during_scrubbing_and_restarts_at_the_finger() {
+    let mut t = Harness::new();
+    let spec = crate::AdaptiveDurationSpec::PROJECTION;
+    t.eng.set_adaptive_duration(Some(spec));
+    let source = with_source(&mut t, cfg());
+    let owner = mount_target(&mut t, cfg(), Some(source));
+    let key = Key64::of("card");
+    let seconds = t.eng.remaining_s();
+    assert_eq!(seconds, crate::rect_transition_duration_ms(THUMB, HERO, spec, MotionPreference::Full) as f32 / 1000.0);
+    assert!(t.eng.scrub_shared(key, 0.75, (2.0, -4.0)));
+    let paused = t.visual(owner);
+    assert_eq!(t.eng.remaining_s(), 0.0);
+    t.eng.tick(1.0);
+    assert_hero(t.visual(owner), paused, 1e-3);
+    assert!(t.eng.release_shared(key, 100.0, -200.0, true));
+    assert_eq!(t.velocity(owner)[..2], [100.0, -200.0]);
+    assert!(t.eng.remaining_s() > 0.0 && t.eng.remaining_s() < seconds);
+    t.eng.tick(seconds);
+    assert!(!t.eng.is_flying(owner));
+    assert!(t.eng.launch_shared_with_velocity(key, h(HERO), h(OTHER), 10.0, -20.0));
+    assert!(t.eng.remaining_s() <= 0.38);
+    t.eng.set_preference(MotionPreference::Reduce);
+    assert!(!t.eng.is_flying(owner));
+}
+
+#[test]
+fn adaptive_shared_cancel_holds_the_source_and_reduced_motion_skips_even_fades() {
+    let mut t = Harness::new();
+    t.eng.set_adaptive_duration(Some(crate::AdaptiveDurationSpec::PROJECTION));
+    let source = with_source(&mut t, cfg());
+    let owner = mount_target(&mut t, cfg(), Some(source));
+    let key = Key64::of("card");
+    assert!(t.eng.scrub_shared(key, 0.6, (24.0, -16.0)));
+    assert!(t.eng.release_shared_progress(key, -2.0, false));
+    let dt = t.eng.remaining_s();
+    assert!(dt > 0.0 && dt <= 0.38);
+    t.eng.tick(dt);
+    assert_hero(t.visual(owner), h(THUMB), 1e-3);
+    assert!(!t.eng.needs_tick());
+    t.eng.set_preference(MotionPreference::Reduce);
+    let fade = cfg().reduced_motion(ReducedMotionSharedMode::CrossFade);
+    let next = mount_target(&mut t, fade, None);
+    assert_eq!(t.eng.remaining_s(), 0.0);
+    assert!(!t.eng.is_flying(next));
+    assert_eq!(t.opacity(next), 1.0);
+}

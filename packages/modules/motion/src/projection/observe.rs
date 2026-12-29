@@ -4,9 +4,10 @@
 
 use nativeview_abi::NodeId;
 use nativeview_engine::LayoutRect;
-use nativeview_physics::{FlipFlight4D, HeroRect};
+use nativeview_physics::HeroRect;
 
-use super::engine::{Flight, ProjectionEngine, ProjectionLayout, NO_SLOT};
+use super::engine::{ProjectionEngine, ProjectionLayout, NO_SLOT};
+use super::timing::{layout_box, Flight};
 use super::scale_correct::{hero, IDENTITY};
 use super::table::{LayoutAnimMode, SharedLayer};
 
@@ -335,7 +336,7 @@ impl ProjectionEngine {
                 && f.fade.is_none()
                 && hero_differs(f.f.to_rect(), to)
             {
-                f.f.retarget_to(to);
+                f.retarget(to, self.adaptive);
             }
             return;
         }
@@ -369,7 +370,7 @@ impl ProjectionEngine {
         if let Some(f) = n.flight.as_mut().filter(|f| f.fade.is_none()) {
             f.hold = false;
             f.promote |= promote;
-            f.f.retarget_to(to);
+            f.retarget(to, self.adaptive);
             return;
         }
         let Some(from) = n.view else {
@@ -387,14 +388,10 @@ impl ProjectionEngine {
         if !hero_differs(from, to) {
             return;
         }
-        let spring = n.spec.spring_or_default();
-        n.flight = Some(Flight {
-            f: FlipFlight4D::new(from, to, spring),
-            promote,
-            shared: transfer,
-            partner: NodeId::NULL,
-            fade: None,
-            hold: false,
+        n.flight = Flight::start(from, to, n.spec.spring_or_default(), self.adaptive, None).map(|mut flight| {
+            flight.promote = promote;
+            flight.shared = transfer;
+            flight
         });
     }
 }
@@ -438,8 +435,5 @@ fn rect_differs(a: LayoutRect, b: LayoutRect) -> bool {
 
 #[inline]
 pub(crate) fn hero_differs(a: HeroRect, b: HeroRect) -> bool {
-    rect_differs(
-        LayoutRect { x: a.x, y: a.y, width: a.width, height: a.height },
-        LayoutRect { x: b.x, y: b.y, width: b.width, height: b.height },
-    ) || (a.border_radius - b.border_radius).abs() > RECT_EPS
+    rect_differs(layout_box(a), layout_box(b)) || (a.border_radius - b.border_radius).abs() > RECT_EPS
 }

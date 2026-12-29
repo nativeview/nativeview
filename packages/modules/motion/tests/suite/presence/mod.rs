@@ -6,3 +6,5 @@ mod c_abi;
 mod settle;
 #[cfg(feature = "view")]
 pub(crate) mod view;
+#[cfg(feature = "view")]
+mod visits;

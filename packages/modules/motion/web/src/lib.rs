@@ -348,6 +348,11 @@ impl MotionWebSystem {
         })
     }
 
+    /// Configures adaptive layout and shared-element durations for future commits.
+    pub fn set_adaptive_duration(&self, spec: Option<nativeview_motion::AdaptiveDurationSpec>) {
+        self.projection.set_adaptive_duration(spec);
+    }
+
     /// Scrubs or releases a shared-element flight between commits: the running projection
     /// animations are replaced from the engine's state (read back through `currentTime`).
     /// Returns `false` when the element has no flight yet; the next commit (within

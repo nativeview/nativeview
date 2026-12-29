@@ -501,7 +501,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
             },
         );
         self.projection_commit(store, &changes.created, &changes.touched, &changes.removed, motion_det);
-        self.projection_replay_store_layout(store, &changes.created);
+        self.projection_replay_layout(Some(store), &changes.created);
         if !changes.resources_defined.is_empty() || !changes.resources_released.is_empty() {
             if !self.scroll_driven_slots.is_empty() {
                 self.refresh_all_scroll_specs(store);
@@ -514,7 +514,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
     fn on_layout(&mut self, store: &NodeStore, rects: &[NvLayoutRect], box_kinds: &[u8], flags: u32) -> TickDemand {
         let demand = self.sync_layout_rects(rects, box_kinds, flags);
         self.cache_scroll_layout(rects, box_kinds);
-        self.projection_layout(store, rects, box_kinds, flags);
+        self.projection_layout(Some(store), Some((rects, box_kinds)), flags);
         demand.merge(FrameTickHook::demand(self))
     }
 

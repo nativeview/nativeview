@@ -36,6 +36,7 @@ mod pinch;
 #[cfg(all(feature = "view", feature = "gestures"))]
 mod view;
 
+pub(crate) use config::DragRange;
 pub use config::{DragAxis, DragBounds, DragConfig, DEFAULT_ELASTIC_VIEWPORT};
 pub use controller::{DragCallback, DragController, DragState};
 pub use controls::{use_drag_controls, DragControls};

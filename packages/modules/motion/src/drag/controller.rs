@@ -3,9 +3,7 @@
 
 use std::rc::Rc;
 
-use nativeview_physics::RubberBandSpec;
-
-use super::config::DragConfig;
+use super::config::{DragConfig, DragRange};
 use crate::value::{with_decay, with_spring, MotionAnimation, MotionValue};
 
 /// Where a dragged pair of values is, how fast it moves, and where it will rest.
@@ -172,7 +170,7 @@ impl DragController {
         for i in self.axes() {
             let mv = self.values[i];
             mv.cancel();
-            self.origin[i] = self.unresisted(i, mv.get());
+            self.origin[i] = self.axis_range(i).raw(mv.get());
             self.raw[i] = self.origin[i];
         }
         self.active = true;
@@ -194,7 +192,7 @@ impl DragController {
         for i in self.axes() {
             if t[i].is_finite() {
                 self.raw[i] = self.origin[i] + t[i];
-                self.values[i].set(self.resisted(i, self.raw[i]));
+                self.values[i].set(self.axis_range(i).shown(self.raw[i]));
             }
         }
         let start = if std::mem::replace(&mut self.started, true) { None } else { self.on_start.clone() };
@@ -276,27 +274,11 @@ impl DragController {
         self.config.drag_bounds().ranges()[i]
     }
 
-    fn band(&self) -> Option<RubberBandSpec> {
-        self.config.elastic_spec()
-    }
-
-    /// The value shown for unresisted position `raw`.
-    fn resisted(&self, i: usize, raw: f32) -> f32 {
-        let (lo, hi) = self.range(i);
-        let bound = raw.clamp(lo, hi);
-        match self.band() {
-            Some(rb) if raw != bound => bound + rb.forward(raw - bound, self.config.elastic_viewport_dp()),
-            _ => bound,
-        }
-    }
-
-    /// Exact inverse of [`Self::resisted`] for a shown `value`.
-    fn unresisted(&self, i: usize, value: f32) -> f32 {
-        let (lo, hi) = self.range(i);
-        let bound = value.clamp(lo, hi);
-        match self.band() {
-            Some(rb) if value != bound => bound + rb.inverse(value - bound, self.config.elastic_viewport_dp()),
-            _ => value,
+    fn axis_range(&self, i: usize) -> DragRange {
+        DragRange {
+            bounds: self.range(i),
+            band: self.config.elastic_spec(),
+            viewport: self.config.elastic_viewport_dp(),
         }
     }
 
@@ -319,7 +301,7 @@ impl DragController {
             spring(nearest(snaps, project(v)).clamp(lo, hi), v)
         } else if let Some(decay) = c.momentum_spec().filter(|d| d.projected_distance(v) != 0.0) {
             let end = pos + decay.projected_distance(v);
-            if (end < lo || end > hi) && self.band().is_some() {
+            if (end < lo || end > hi) && c.elastic_spec().is_some() {
                 // Flung past a bound: spring into it, overshooting with the remaining momentum.
                 spring(end.clamp(lo, hi), v)
             } else {
@@ -338,7 +320,8 @@ impl DragController {
     fn band_slope(&self, i: usize) -> f32 {
         const H: f32 = 0.5;
         let raw = self.raw[i];
-        let slope = (self.resisted(i, raw + H) - self.resisted(i, raw - H)) / (2.0 * H);
+        let range = self.axis_range(i);
+        let slope = (range.shown(raw + H) - range.shown(raw - H)) / (2.0 * H);
         if slope.is_finite() { slope } else { 0.0 }
     }
 }

@@ -18,7 +18,7 @@ use nativeview_tables::tables::{Layout, Overflow, Scroll, Transform, Visual};
 use nativeview_test_support::count_allocs;
 use nv_runtime::{SurfaceRuntime, TickDemand, TickPriority};
 
-use super::super::common::{attach_declarative_motion, make_runtime, read_prop, scene_rect, submit_delta, CAbiRuntime};
+use super::super::common::{make_runtime, read_prop, scene_rect, submit_delta, CAbiRuntime};
 
 const DT: f32 = 1.0 / 120.0;
 
@@ -58,8 +58,13 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_hook(DeclarativeMotionTickHook::new())
+    }
+
+    fn with_hook(hook: DeclarativeMotionTickHook) -> Self {
         let mut rt = make_runtime();
-        let handle = attach_declarative_motion(&mut rt);
+        let handle = hook.handle();
+        let _ = rt.add_tick_hook_with_priority(TickPriority::MOTION, Box::new(hook)).expect("hook");
         Self { rt, handle, store: NodeStore::new(), changes: ChangeSet::default(), enc: WireEncoder::default(), buf: Vec::new() }
     }
 
@@ -319,7 +324,14 @@ fn c_abi_hook_publishes_the_same_frame_zero_shared_pose() {
 
 #[test]
 fn active_flights_and_idle_frames_allocate_nothing() {
-    let mut f = Fixture::new();
+    for timing in [None, Some(nativeview_motion::AdaptiveDurationSpec::PROJECTION)] {
+        let mut hook = DeclarativeMotionTickHook::new();
+        hook.set_adaptive_duration(timing);
+        check_allocations(Fixture::with_hook(hook));
+    }
+}
+
+fn check_allocations(mut f: Fixture) {
     let (list, thumb) = clipped_list(&mut f, "card");
     let _hero = open_detail(&mut f, list, thumb, "card");
     for i in 0..3u64 {
@@ -347,11 +359,8 @@ fn active_flights_and_idle_frames_allocate_nothing() {
 
 #[test]
 fn reduced_motion_hooks_never_start_flights() {
-    let mut rt = make_runtime();
     let hook = DeclarativeMotionTickHook::with_preference(nativeview_motion::MotionPreference::Reduce);
-    let (_id, waker) = rt.add_tick_hook_with_priority(TickPriority::MOTION, Box::new(hook)).expect("hook");
-    drop(waker);
-    let mut f = Fixture { rt, handle: DeclarativeMotionTickHook::new().handle(), store: NodeStore::new(), changes: ChangeSet::default(), enc: WireEncoder::default(), buf: Vec::new() };
+    let mut f = Fixture::with_hook(hook);
     let (col, rows) = f.commit(|tx| {
         let col = boxed(tx, 200.0, 300.0);
         tx.edit::<Layout>(col).flex_direction(FlexDirection::Column);
@@ -416,4 +425,40 @@ fn a_hidden_covered_owner_at_rest_does_not_republish_every_frame() {
     let o = f.rt.tick_ex(DT, 50_000).expect("idle tick");
     assert_eq!(o.demand, TickDemand::Idle);
     assert!(!o.changed, "nothing to republish while the covered owner rests");
+}
+
+#[test]
+fn replaying_an_existing_box_matches_the_store_and_c_abi_bit_for_bit() {
+    let mut f = Fixture::new();
+    let rt = CAbiRuntime::with_viewport(400.0, 300.0);
+    rt.install_motion();
+    let spec = Some(LayoutProjection {
+        layout_id: Key64::of("replay"),
+        ..LayoutProjection::new(LayoutAnimMode::None)
+    });
+    let hero = f.commit(|tx| {
+        let col = boxed(tx, 360.0, 360.0);
+        tx.edit::<Layout>(col).flex_direction(FlexDirection::Column);
+        tx.edit::<Transform>(col).scale_x(0.5).scale_y(0.5);
+        let source = boxed(tx, 40.0, 40.0);
+        let hero = boxed(tx, 160.0, 160.0);
+        write_layout_projection(tx, source, spec);
+        tx.set_children(NodeId::ROOT, &[col]);
+        tx.set_children(col, &[source, hero]);
+        hero
+    });
+    rt.submit_packet(&f.buf);
+    f.commit(|tx| write_layout_projection(tx, hero, spec));
+    rt.submit_packet(&f.buf);
+    let sample = |v: &NvSceneView| {
+        let r = painted(v, hero, (0.0, 0.0));
+        [r.x, r.y, r.width, r.height].map(f32::to_bits)
+    };
+    assert!(hoisted(&f.rt, hero));
+    assert_eq!(f.view(sample), rt.with_scene(sample));
+    for n in 1..=12 {
+        f.rt.tick_ex(DT, n * 8).unwrap();
+        rt.tick_ex(DT, n * 8);
+        assert_eq!(f.view(sample), rt.with_scene(sample));
+    }
 }

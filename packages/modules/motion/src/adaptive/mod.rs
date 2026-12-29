@@ -1,7 +1,7 @@
 //! Size- and distance-aware motion duration and visit-count motion decay helpers.
 //!
 //! Pure, zero-allocation functions designed for `overlay_motion`, [`crate::ProjectionEngine`],
-//! and [`crate::Presence`]:
+//! and `Presence`:
 //! - Larger travel distances and surface areas scale smoothly up to a human-responsive cap
 //!   (`300–400 ms`), while small surfaces stay snappy (`120–160 ms`).
 //! - Repeated visits to the same view/sheet/tooltip progressively tighten durations and springs
@@ -9,8 +9,18 @@
 //! - Under [`MotionPreference::Reduce`], every duration helper snaps to `0 ms` and decay scales
 //!   collapse to `0.0`.
 
+use crate::TransitionSpec;
 use nativeview_engine::LayoutRect;
-use nativeview_physics::SpringSpec;
+use nativeview_physics::{EasingCurve, SpringSpec};
+
+#[cfg(feature = "view")]
+mod context;
+#[cfg(feature = "view")]
+pub use context::{VisitDecayContext, provide_visit_decay, use_visit_decay};
+mod store;
+mod visit;
+pub use store::{MemoryVisitStore, VisitCounterStore, visit_key};
+pub use visit::{VisitDecay, VisitDecayPolicy};
 
 use crate::spring::MotionPreference;
 
@@ -61,6 +71,55 @@ impl AdaptiveDurationSpec {
     };
 }
 
+/// Resolved overlay timings. Apply a visit after geometry so the adaptive
+/// minimum cannot revive an intro that should be skipped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverlayDurations {
+    /// Time to open, in milliseconds.
+    pub enter_ms: u32,
+    /// Time to close, in milliseconds.
+    pub exit_ms: u32,
+}
+
+impl OverlayDurations {
+    /// Reuses one recorded visit for both directions.
+    #[must_use]
+    pub fn for_visit(self, visit: VisitDecay) -> Self {
+        Self {
+            enter_ms: visit.duration_ms(self.enter_ms),
+            exit_ms: visit.duration_ms(self.exit_ms),
+        }
+    }
+}
+
+impl AdaptiveDurationSpec {
+    /// Resolves enter and exit from the overlay dimensions and signed travel
+    /// vector in logical pixels. Both directions respect the configured range.
+    pub fn overlay_durations(
+        self,
+        width: f32,
+        height: f32,
+        travel: (f32, f32),
+        preference: MotionPreference,
+    ) -> OverlayDurations {
+        let enter_ms = adaptive_duration_ms(travel.0.hypot(travel.1), area(width, height), self, preference);
+        let exit_ms = if enter_ms == 0 {
+            0
+        } else {
+            exit_duration_ms(enter_ms, self.exit_ratio, preference).clamp(self.min_ms.min(self.max_ms), enter_ms)
+        };
+        OverlayDurations { enter_ms, exit_ms }
+    }
+}
+
+fn area(width: f32, height: f32) -> f32 {
+    if width > 0.0 && height > 0.0 {
+        width * height
+    } else {
+        0.0
+    }
+}
+
 impl Default for AdaptiveDurationSpec {
     #[inline]
     fn default() -> Self {
@@ -106,12 +165,17 @@ pub fn rect_transition_duration_ms(
     if preference.is_reduced() {
         return 0;
     }
-    let dx = (to.x + to.width * 0.5) - (from.x + from.width * 0.5);
-    let dy = (to.y + to.height * 0.5) - (from.y + from.height * 0.5);
-    let dist = (dx * dx + dy * dy).sqrt();
-    let area = (from.width.max(0.0) * from.height.max(0.0))
-        .max(to.width.max(0.0) * to.height.max(0.0));
-    adaptive_duration_ms(dist, area, spec, preference)
+    // Widen before subtracting to preserve the displacement of two very
+    // large equal-size rectangles and to avoid intermediate overflow.
+    let delta = |a: f32, b: f32, w: f32, h: f32| {
+        let offset = f64::from(b) - f64::from(a);
+        let extent = f64::from(h.max(0.0)) - f64::from(w.max(0.0));
+        offset + 0.5 * extent
+    };
+    let dx = delta(from.x, to.x, from.width, to.width);
+    let dy = delta(from.y, to.y, from.height, to.height);
+    let larger = area(from.width, from.height).max(area(to.width, to.height));
+    adaptive_duration_ms(dx.hypot(dy) as f32, larger, spec, preference)
 }
 
 /// Computes a brisker exit duration from an enter duration using `exit_ratio` (`0.0..=1.0`).
@@ -178,14 +242,11 @@ impl Default for VisitDecaySpec {
 /// Returns the motion intensity/duration scale in `0.0..=1.0` for `visit_count` (`0` or `1` =
 /// first visit). Returns `0.0` under [`MotionPreference::Reduce`].
 #[inline]
-pub fn visit_decay_scale(
-    visit_count: u32,
-    spec: VisitDecaySpec,
-    preference: MotionPreference,
-) -> f32 {
+pub fn visit_decay_scale(visit_count: u32, spec: VisitDecaySpec, preference: MotionPreference) -> f32 {
     if preference.is_reduced() {
         return 0.0;
     }
+    let visit_count = visit_count.max(1);
     let floor = if spec.min_scale.is_finite() {
         spec.min_scale.clamp(0.0, 1.0)
     } else {
@@ -217,20 +278,24 @@ pub fn visit_decay_duration_ms(
     spec: VisitDecaySpec,
     preference: MotionPreference,
 ) -> u32 {
-    if preference.is_reduced() || base_ms == 0 {
-        return 0;
+    VisitDecayPolicy {
+        curve: spec,
+        drop_after_visits: u32::MAX,
     }
-    let scale = visit_decay_scale(visit_count, spec, preference);
-    if scale <= 0.0 {
-        return 0;
+    .resolve(visit_count, preference)
+    .duration_ms(base_ms)
+}
+
+/// Speeding up the spring clock by r multiplies stiffness by r² and damping
+/// and the velocity threshold by r. This preserves the damping ratio.
+pub(crate) fn retime_spring(spring: SpringSpec, rate: f32) -> SpringSpec {
+    let scale = |value: f32| (value * rate).min(f32::MAX);
+    SpringSpec {
+        stiffness: scale(scale(spring.stiffness)),
+        damping: scale(spring.damping),
+        rest_velocity: scale(spring.rest_velocity),
+        ..spring
     }
-    let scaled = ((base_ms as f32) * scale).round() as u32;
-    let floor_ms = if spec.min_scale.is_finite() && spec.min_scale <= 0.0 {
-        0
-    } else {
-        spec.min_duration_ms.min(base_ms)
-    };
-    scaled.max(floor_ms).min(base_ms)
 }
 
 /// Adjusts a [`SpringSpec`] for repeated visits: higher visit counts tighten stiffness and nudge
@@ -261,7 +326,7 @@ pub fn visit_decay_spring(
         },
         ..base
     };
-    if preference.is_reduced() || visit_count <= spec.full_visits {
+    if preference.is_reduced() || visit_count.max(1) <= spec.full_visits {
         return clean;
     }
     let scale = visit_decay_scale(visit_count, spec, preference);
@@ -310,83 +375,4 @@ fn normalized_sqrt(value: f32, reference: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn adaptive_duration_scales_monotonically_and_caps() {
-        let spec = AdaptiveDurationSpec::OVERLAY;
-        let small = adaptive_duration_ms(12.0, 40.0 * 40.0, spec, MotionPreference::Full);
-        let medium = adaptive_duration_ms(120.0, 200.0 * 120.0, spec, MotionPreference::Full);
-        let large = adaptive_duration_ms(900.0, 1000.0 * 800.0, spec, MotionPreference::Full);
-        assert!(small >= spec.min_ms && small < medium);
-        assert!(medium < large && large == spec.max_ms);
-        assert!(spec.max_ms <= MAX_ADAPTIVE_DURATION_MS);
-
-        // Non-finite / negative values clamp safely to min_ms.
-        assert_eq!(
-            adaptive_duration_ms(f32::NAN, -50.0, spec, MotionPreference::Full),
-            spec.min_ms
-        );
-        assert_eq!(
-            adaptive_duration_ms(f32::INFINITY, f32::INFINITY, spec, MotionPreference::Full),
-            spec.max_ms
-        );
-        // Reduced motion snaps to 0.
-        assert_eq!(
-            adaptive_duration_ms(300.0, 100_000.0, spec, MotionPreference::Reduce),
-            0
-        );
-        assert_eq!(exit_duration_ms(260, 0.8, MotionPreference::Reduce), 0);
-        assert_eq!(exit_duration_ms(260, 0.8, MotionPreference::Full), 208);
-    }
-
-    #[test]
-    fn rect_transition_duration_reflects_travel_and_area() {
-        let a = LayoutRect { x: 0.0, y: 0.0, width: 40.0, height: 40.0 };
-        let b_near = LayoutRect { x: 20.0, y: 0.0, width: 40.0, height: 40.0 };
-        let b_far = LayoutRect { x: 400.0, y: 300.0, width: 320.0, height: 480.0 };
-        let d_near = rect_transition_duration_ms(a, b_near, AdaptiveDurationSpec::PROJECTION, MotionPreference::Full);
-        let d_far = rect_transition_duration_ms(a, b_far, AdaptiveDurationSpec::PROJECTION, MotionPreference::Full);
-        assert!(d_near < d_far);
-        assert!(d_far <= MAX_ADAPTIVE_DURATION_MS);
-        assert_eq!(
-            rect_transition_duration_ms(a, b_far, AdaptiveDurationSpec::PROJECTION, MotionPreference::Reduce),
-            0
-        );
-    }
-
-    #[test]
-    fn visit_decay_tightens_smoothly_and_respects_reduced_motion() {
-        let spec = VisitDecaySpec::STANDARD;
-        let v1 = visit_decay_duration_ms(300, 1, spec, MotionPreference::Full);
-        let v3 = visit_decay_duration_ms(300, 3, spec, MotionPreference::Full);
-        let v10 = visit_decay_duration_ms(300, 10, spec, MotionPreference::Full);
-        let v100 = visit_decay_duration_ms(300, 100, spec, MotionPreference::Full);
-        assert_eq!(v1, 300);
-        assert!(v3 < v1 && v10 < v3 && v100 <= v10);
-        assert!(v100 >= spec.min_duration_ms);
-        assert_eq!(visit_decay_duration_ms(300, 1, spec, MotionPreference::Reduce), 0);
-        assert_eq!(visit_decay_scale(1, spec, MotionPreference::Reduce), 0.0);
-
-        // Snappy skip decays to 0 after enough visits and ignores min_duration_ms when min_scale == 0.
-        let skip_with_floor = VisitDecaySpec { min_duration_ms: 90, ..VisitDecaySpec::SNAPPY_SKIP };
-        assert!(visit_decay_duration_ms(240, 8, skip_with_floor, MotionPreference::Full) < 90);
-        assert_eq!(visit_decay_duration_ms(240, 20, skip_with_floor, MotionPreference::Full), 0);
-
-        // Underdamped spring tightens stiffness AND increases damping ratio toward critical damping.
-        let base = SpringSpec::bouncy();
-        let base_zeta = base.damping / (2.0 * (base.stiffness * base.mass).sqrt());
-        let faster = visit_decay_spring(base, 12, spec, MotionPreference::Full);
-        let faster_zeta = faster.damping / (2.0 * (faster.stiffness * faster.mass).sqrt());
-        assert!(faster.stiffness > base.stiffness);
-        assert!(faster_zeta > base_zeta + 0.05 && faster_zeta <= 1.0 + 1e-4);
-
-        // Non-finite / non-positive base spring fields sanitize cleanly.
-        let bad = SpringSpec { stiffness: f32::NAN, damping: -5.0, mass: 0.0, ..base };
-        let sanitized = visit_decay_spring(bad, 5, spec, MotionPreference::Full);
-        assert!(sanitized.stiffness.is_finite() && sanitized.stiffness > 0.0);
-        assert!(sanitized.damping.is_finite() && sanitized.damping > 0.0);
-        assert!(sanitized.mass.is_finite() && sanitized.mass > 0.0);
-    }
-}
+mod tests;

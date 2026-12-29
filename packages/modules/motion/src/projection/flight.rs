@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::{Key64, NodeId};
 use nativeview_physics::{FlipFlight4D, HeroRect, SpringSpec};
 
-use super::engine::{Flight, ProjectionEngine};
+use super::engine::ProjectionEngine;
+use super::timing::Flight;
 use super::observe::hero_differs;
 use super::shared::Source;
 use super::table::{ReducedMotionSharedMode, SharedLayer, SharedTransitionMode, REDUCED_MOTION_FADE_MS};
@@ -67,32 +68,22 @@ impl ProjectionEngine {
         let Some(n) = self.nodes.get_mut(slot as usize).and_then(Option::as_mut) else { return };
         let cfg = n.spec.shared;
         let crossfade = cfg.transition == SharedTransitionMode::CrossFade && !partner.is_null();
-        let fade = self.reduced.then_some(());
-        if fade.is_some() && cfg.reduced_motion == ReducedMotionSharedMode::Instant {
+        if self.reduced && (self.adaptive.is_some() || cfg.reduced_motion == ReducedMotionSharedMode::Instant) {
             return;
         }
-        let partner = if crossfade || (fade.is_some() && !partner.is_null()) { partner } else { NodeId::NULL };
-        let f = match (fade, carried) {
-            (Some(()), _) => FlipFlight4D::new(to, to, n.spec.spring_or_default()),
-            (None, Some(mut f)) => {
-                f.retarget_to(to);
-                f
-            }
-            (None, None) => {
-                if !hero_differs(from, to) && partner.is_null() {
-                    return;
-                }
-                FlipFlight4D::new(from, to, n.spec.spring_or_default())
-            }
+        let partner = if crossfade || self.reduced { partner } else { NodeId::NULL };
+        if !self.reduced && carried.is_none() && !hero_differs(from, to) && partner.is_null() {
+            return;
+        }
+        let (from, carried) = if self.reduced { (to, None) } else { (from, carried) };
+        let Some(mut flight) = Flight::start(from, to, n.spec.spring_or_default(), self.adaptive, carried) else {
+            return;
         };
-        n.flight = Some(Flight {
-            f,
-            promote: fade.is_none() && cfg.layer == SharedLayer::TopLayer,
-            shared: true,
-            partner,
-            fade: fade.map(|()| 0.0),
-            hold: false,
-        });
+        flight.promote = !self.reduced && cfg.layer == SharedLayer::TopLayer;
+        flight.shared = true;
+        flight.partner = partner;
+        flight.fade = self.reduced.then_some(0.0);
+        n.flight = Some(flight);
         if !partner.is_null()
             && let Some(ps) = self.slot_of(partner)
             && let Some(p) = self.node_mut(ps)
@@ -157,6 +148,7 @@ impl ProjectionEngine {
         let Some(slot) = self.flying_lead(key) else {
             return false;
         };
+        let adaptive = self.adaptive;
         let Some(f) = self.node_mut(slot).and_then(|n| n.flight.as_mut()) else { return false };
         if let Some(t) = f.fade.as_mut() {
             // Cross-fade: resume toward the target, or hold at the source.
@@ -169,6 +161,7 @@ impl ProjectionEngine {
         }
         f.hold = false;
         act(&mut f.f);
+        f.restart_clock(adaptive);
         if f.f.is_settled() && f.f.is_forward() {
             self.end_flight(slot);
         }
@@ -188,7 +181,7 @@ impl ProjectionEngine {
         self.tracked
             .iter()
             .filter_map(|&s| self.node(s)?.flight.filter(|f| !f.hold && f.fade.is_none()))
-            .map(|f| (f.f.settle_duration_s(), f.f.spec()))
+            .map(|f| (f.remaining_s(), f.f.spec()))
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, spec)| spec)
     }
@@ -238,21 +231,16 @@ impl ProjectionEngine {
         if self.reduced || (!hero_differs(from, to) && !has_vel) {
             return false;
         }
-        let spring = n.spec.spring_or_default();
-        let cfg = n.spec.shared;
-        let mut f = FlipFlight4D::new(from, to, spring);
+        let Some(mut flight) = Flight::start(from, to, n.spec.spring_or_default(), self.adaptive, None) else {
+            return false;
+        };
         if has_vel {
-            let _ = f.scrub(0.0, (0.0, 0.0));
-            f.release(vx, vy, true);
+            flight.f.scrub(0.0, (0.0, 0.0));
+            flight.f.release(vx, vy, true);
         }
-        n.flight = Some(Flight {
-            f,
-            promote: cfg.layer == SharedLayer::TopLayer,
-            shared: true,
-            partner: NodeId::NULL,
-            fade: None,
-            hold: false,
-        });
+        flight.promote = n.spec.shared.layer == SharedLayer::TopLayer;
+        flight.shared = true;
+        n.flight = Some(flight);
         self.resolve();
         true
     }

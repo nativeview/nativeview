@@ -625,3 +625,20 @@ fn shared_element_only_indicators_skip_measurement_on_unrelated_commits_and_stil
     assert!(plan.iter().any(|a| a.node == tab2), "shared-element handoff must still fly on swap");
 }
 
+
+#[test]
+fn adaptive_web_plan_uses_the_engine_duration_and_lands_at_identity() {
+    let mut page = Page::new();
+    let spec = nativeview_motion::AdaptiveDurationSpec::PROJECTION;
+    let mut system = crate::MotionWebSystem::new();
+    system.set_adaptive_duration(Some(spec));
+    std::mem::swap(&mut page.web, &mut system.projection);
+    let (hero, plan) = swap(&mut page, SharedElementConfig::new());
+    let animation = anim(&plan, hero);
+    let ms = nativeview_motion::rect_transition_duration_ms(
+        rect(16.0, 40.0, 80.0, 80.0), rect(0.0, 0.0, 390.0, 260.0),
+        spec, nativeview_motion::MotionPreference::Full,
+    );
+    assert!((animation.duration_ms - f64::from(ms)).abs() < 0.001);
+    assert_eq!(parse(&animation.frames.last().unwrap().transform), [0.0, 0.0, 1.0, 1.0]);
+}

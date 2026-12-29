@@ -39,6 +39,7 @@ pub(super) struct EntryShared {
     nodes: RefCell<Vec<PresenceNode>>,
     exiting: Cell<bool>,
     pub(super) delay: u32,
+    pub(super) visit: Option<crate::VisitDecay>,
     notify: SharedSignal<u32>,
 }
 
@@ -53,8 +54,8 @@ pub(super) fn bump(notify: &SharedSignal<u32>) {
 }
 
 impl EntryShared {
-    pub(super) fn new(notify: SharedSignal<u32>, delay: u32) -> Rc<Self> {
-        Rc::new(Self { nodes: RefCell::new(Vec::new()), exiting: Cell::new(false), delay, notify })
+    pub(super) fn new(notify: SharedSignal<u32>, delay: u32, visit: Option<crate::VisitDecay>) -> Rc<Self> {
+        Rc::new(Self { nodes: RefCell::new(Vec::new()), exiting: Cell::new(false), delay, visit, notify })
     }
 
     pub(super) fn delayed(&self, mut preset: EnterExitPreset) -> EnterExitPreset {

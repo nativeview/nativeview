@@ -156,36 +156,35 @@ pub(crate) fn premultiplied_lerp(a: ColorRgba, b: ColorRgba, t: f32) -> ColorRgb
     )
 }
 
-/// Copies up to [`MAX_INTERPOLATE_STOPS`] leading pairs of `src` into a fixed array.
-#[inline]
-fn fill<T: Copy, const N: usize>(dst: &mut [T; N], src: &[T]) {
-    for (d, s) in dst.iter_mut().zip(src) {
-        *d = *s;
-    }
-}
+/// Inline scalar [`interpolate`] table.
+pub type InterpolateLut = RangeLut<f32>;
 
-/// Inline scalar [`interpolate`] table (up to [`MAX_INTERPOLATE_STOPS`] breakpoints).
+/// Inline [`interpolate_color`] table.
+pub type ColorLut = RangeLut<ColorRgba>;
+
+/// Paired input breakpoints and outputs held entirely inline.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct InterpolateLut {
+pub struct RangeLut<T> {
     input: [f32; MAX_INTERPOLATE_STOPS],
-    output: [f32; MAX_INTERPOLATE_STOPS],
+    output: [T; MAX_INTERPOLATE_STOPS],
     len: u8,
     extrapolation: Extrapolation,
 }
 
-impl InterpolateLut {
-    /// Builds a table from the leading `min(input.len(), output.len(), 8)` pairs.
-    pub fn new(input: &[f32], output: &[f32], extrapolation: Extrapolation) -> Self {
-        let len = input.len().min(output.len()).min(MAX_INTERPOLATE_STOPS);
-        debug_assert!(input.len().min(output.len()) <= MAX_INTERPOLATE_STOPS, "InterpolateLut holds at most 8 stops");
+impl<T: Copy + Default> RangeLut<T> {
+    /// Builds a table from the leading paired stops, up to [`MAX_INTERPOLATE_STOPS`].
+    pub fn new(input: &[f32], output: &[T], extrapolation: Extrapolation) -> Self {
+        let pairs = input.len().min(output.len());
+        debug_assert!(pairs <= MAX_INTERPOLATE_STOPS, "too many inline interpolation stops");
+        let len = pairs.min(MAX_INTERPOLATE_STOPS);
         let mut lut = Self {
             input: [0.0; MAX_INTERPOLATE_STOPS],
-            output: [0.0; MAX_INTERPOLATE_STOPS],
+            output: [T::default(); MAX_INTERPOLATE_STOPS],
             len: len as u8,
             extrapolation,
         };
-        fill(&mut lut.input, &input[..len]);
-        fill(&mut lut.output, &output[..len]);
+        lut.input[..len].copy_from_slice(&input[..len]);
+        lut.output[..len].copy_from_slice(&output[..len]);
         lut
     }
 
@@ -197,7 +196,7 @@ impl InterpolateLut {
 
     /// The output values.
     #[inline]
-    pub fn output(&self) -> &[f32] {
+    pub fn output(&self) -> &[T] {
         &self.output[..usize::from(self.len)]
     }
 
@@ -206,52 +205,18 @@ impl InterpolateLut {
     pub const fn extrapolation(&self) -> Extrapolation {
         self.extrapolation
     }
+}
 
-    /// Maps `value` through the table.
+impl InterpolateLut {
+    /// Maps `value` through the scalar table.
     #[inline]
     pub fn eval(&self, value: f32) -> f32 {
         interpolate(value, self.input(), self.output(), self.extrapolation)
     }
 }
 
-/// Inline [`interpolate_color`] table (up to [`MAX_INTERPOLATE_STOPS`] breakpoints).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ColorLut {
-    input: [f32; MAX_INTERPOLATE_STOPS],
-    output: [ColorRgba; MAX_INTERPOLATE_STOPS],
-    len: u8,
-    extrapolation: Extrapolation,
-}
-
 impl ColorLut {
-    /// Builds a table from the leading `min(input.len(), colors.len(), 8)` pairs.
-    pub fn new(input: &[f32], colors: &[ColorRgba], extrapolation: Extrapolation) -> Self {
-        let len = input.len().min(colors.len()).min(MAX_INTERPOLATE_STOPS);
-        debug_assert!(input.len().min(colors.len()) <= MAX_INTERPOLATE_STOPS, "ColorLut holds at most 8 stops");
-        let mut lut = Self {
-            input: [0.0; MAX_INTERPOLATE_STOPS],
-            output: [ColorRgba::TRANSPARENT; MAX_INTERPOLATE_STOPS],
-            len: len as u8,
-            extrapolation,
-        };
-        fill(&mut lut.input, &input[..len]);
-        fill(&mut lut.output, &colors[..len]);
-        lut
-    }
-
-    /// The input breakpoints.
-    #[inline]
-    pub fn input(&self) -> &[f32] {
-        &self.input[..usize::from(self.len)]
-    }
-
-    /// The output colors.
-    #[inline]
-    pub fn output(&self) -> &[ColorRgba] {
-        &self.output[..usize::from(self.len)]
-    }
-
-    /// Maps `value` through the table.
+    /// Maps `value` through the color table.
     #[inline]
     pub fn eval(&self, value: f32) -> ColorRgba {
         interpolate_color(value, self.input(), self.output(), self.extrapolation)

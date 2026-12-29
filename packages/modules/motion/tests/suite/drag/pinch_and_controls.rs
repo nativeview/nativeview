@@ -222,3 +222,29 @@ fn tick_f32_max_with_time_scale_above_one_settles_cleanly() {
     assert!(!still, "tick(f32::MAX) with time_scale=2.0 must settle instead of overflowing to INF");
     assert!((v.get() - 100.0).abs() < 1e-3);
 }
+
+#[test]
+fn pinch_regrabs_use_logarithmic_bounds_and_the_configured_viewport_bit_for_bit() {
+    use nativeview_motion::RubberBandSpec;
+    let range = 0.4;
+    let band = RubberBandSpec { min_viewport: range, ..RubberBandSpec::APPLE };
+    let values = MotionValues::new();
+    for elastic in [None, Some(RubberBandSpec::APPLE)] {
+        for initial in [0.85_f32, 1.0, 1.5, 2.0, 2.3] {
+            let scale = values.create(initial);
+            let config = PinchZoomConfig::new().scale_bounds(1.0, 2.0).elastic(elastic).elastic_log_range(range);
+            let mut pinch = PinchZoomController::new(config, scale, None);
+            pinch.begin_pinch(0.0, 0.0);
+            let shown = initial.ln();
+            let edge = shown.clamp(0.0, 2.0_f32.ln());
+            let start = elastic.map_or(shown, |_| edge + band.inverse(shown - edge, range));
+            for factor in [0.5_f32, 1.0, 1.1, 3.0] {
+                let raw = start + factor.ln();
+                let bound = raw.clamp(0.0, 2.0_f32.ln());
+                let expected = elastic.map_or(bound, |_| bound + band.forward(raw - bound, range));
+                pinch.update_pinch(factor, 0.0, 0.0);
+                assert_eq!(scale.get().to_bits(), expected.exp().to_bits());
+            }
+        }
+    }
+}

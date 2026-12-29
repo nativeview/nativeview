@@ -155,6 +155,11 @@ impl MotionDriver {
         self.inner.set_time_scale(scale);
     }
 
+    /// Configures adaptive layout and shared-element durations on this driver.
+    pub fn set_adaptive_duration(&mut self, spec: Option<crate::AdaptiveDurationSpec>) {
+        self.inner.set_adaptive_duration(spec);
+    }
+
     /// Queue for scrubbing / releasing shared-element flights from gesture code; commands apply
     /// on the next frame.
     #[inline]

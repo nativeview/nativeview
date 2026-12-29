@@ -96,6 +96,11 @@ impl ProjectionLayout for CachedLayout<'_> {
 }
 
 impl DeclarativeMotionTickHook {
+    /// Configures adaptive layout and shared-element durations on this driver.
+    pub fn set_adaptive_duration(&mut self, spec: Option<crate::AdaptiveDurationSpec>) {
+        self.projection.set_adaptive_duration(spec);
+    }
+
     pub(super) fn projection_commit<S: ProjectionSource>(
         &mut self,
         src: &S,
@@ -129,42 +134,28 @@ impl DeclarativeMotionTickHook {
     /// A projection attached to an already laid-out node gets no layout pass (the `nv.motion`
     /// change only repaints): replay the last layout for it. Skipped when the commit created
     /// nodes (layout runs anyway, and a reused slot's cached rect would belong to the old node).
-    pub(super) fn projection_replay_cached_layout(&mut self, created: &[NodeId]) {
-        if !created.is_empty() || !self.projection.needs_layout() || self.cached_rects.is_empty() {
-            return;
+    pub(super) fn projection_replay_layout(&mut self, store: Option<&NodeStore>, created: &[NodeId]) {
+        if created.is_empty() && self.projection.needs_layout() && !self.cached_rects.is_empty() {
+            self.projection_layout(store, None, 0);
         }
-        let (rects, kinds) = (core::mem::take(&mut self.cached_rects), core::mem::take(&mut self.cached_box_kinds));
-        self.projection_layout_cached(&rects, &kinds, 0);
-        self.cached_rects = rects;
-        self.cached_box_kinds = kinds;
     }
 
-    /// In-process variant of [`Self::projection_replay_cached_layout`].
-    pub(super) fn projection_replay_store_layout(&mut self, store: &NodeStore, created: &[NodeId]) {
-        if !created.is_empty() || !self.projection.needs_layout() || self.cached_rects.is_empty() {
-            return;
-        }
-        let (rects, kinds) = (core::mem::take(&mut self.cached_rects), core::mem::take(&mut self.cached_box_kinds));
-        self.projection_layout(store, &rects, &kinds, 0);
-        self.cached_rects = rects;
-        self.cached_box_kinds = kinds;
-    }
-
-    pub(super) fn projection_layout(&mut self, store: &NodeStore, rects: &[NvLayoutRect], kinds: &[u8], flags: u32) {
+    /// The geometry is either this layout pass or the last published boxes.
+    /// Hosts without a store supply tree information through the commit cache.
+    pub(super) fn projection_layout(
+        &mut self,
+        store: Option<&NodeStore>,
+        boxes: Option<(&[NvLayoutRect], &[u8])>,
+        flags: u32,
+    ) {
         if self.projection.tracked_len() > 0 {
             let scroll_only = flags & NV_LAYOUT_FLAG_SCROLL_ONLY != 0;
-            self.projection.on_layout(&StoreLayout { store, rects, kinds }, scroll_only);
-        }
-        self.apply_pending_projection();
-        self.projection_dirty();
-    }
-
-    pub(super) fn projection_layout_cached(&mut self, rects: &[NvLayoutRect], kinds: &[u8], flags: u32) {
-        if self.projection.tracked_len() > 0 {
-            let scroll_only = flags & NV_LAYOUT_FLAG_SCROLL_ONLY != 0;
-            let tree = core::mem::take(&mut self.tree);
-            self.projection.on_layout(&CachedLayout { tree: &tree, rects, kinds }, scroll_only);
-            self.tree = tree;
+            let (rects, kinds) = boxes.unwrap_or((&self.cached_rects, &self.cached_box_kinds));
+            if let Some(store) = store {
+                self.projection.on_layout(&StoreLayout { store, rects, kinds }, scroll_only);
+            } else {
+                self.projection.on_layout(&CachedLayout { tree: &self.tree, rects, kinds }, scroll_only);
+            }
         }
         self.apply_pending_projection();
         self.projection_dirty();

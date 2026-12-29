@@ -133,7 +133,7 @@ pub struct MotionValueArena {
     needs_frame: bool,
     pub(super) publish_dirty: bool,
     pub(super) override_epoch: u64,
-    pub(super) observer: Option<Box<dyn MotionValueObserver>>,
+    observer: Option<Box<dyn MotionValueObserver>>,
 }
 
 impl std::fmt::Debug for MotionValueArena {
@@ -233,6 +233,24 @@ impl MotionValueArena {
         std::mem::replace(&mut self.observer, observer)
     }
 
+    /// An observer receives the fully updated arena by reference. Temporarily
+    /// separate the mutable callback from that shared borrow.
+    #[inline]
+    fn with_observer<R>(&mut self, call: impl FnOnce(&mut dyn MotionValueObserver, &Self) -> R) -> Option<R> {
+        let mut observer = self.observer.take()?;
+        let result = call(observer.as_mut(), self);
+        self.observer = Some(observer);
+        Some(result)
+    }
+
+    /// Channel and parameter edits each publish exactly one new epoch.
+    #[inline]
+    pub(super) fn notify_binding(&mut self, call: impl FnOnce(&mut dyn MotionValueObserver, &Self)) {
+        self.publish_dirty = true;
+        self.override_epoch = self.override_epoch.wrapping_add(1);
+        let _ = self.with_observer(call);
+    }
+
     /// Consumes any pending post-unlock notification callback requested by the observer.
     #[inline]
     pub fn take_post_unlock_notify(&mut self) -> Option<fn()> {
@@ -263,10 +281,7 @@ impl MotionValueArena {
         if self.time_scale.to_bits() == clamped.to_bits() { return }
         self.sync_clock();
         self.time_scale = clamped;
-        if let Some(mut observer) = self.observer.take() {
-            observer.time_scale_changed(self, clamped);
-            self.observer = Some(observer);
-        }
+        let _ = self.with_observer(|o, arena| o.time_scale_changed(arena, clamped));
     }
 
     /// Whether any animation, unsettled follower, or decaying drag velocity needs another frame.

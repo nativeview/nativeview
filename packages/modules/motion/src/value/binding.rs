@@ -105,8 +105,7 @@ impl MotionValueArena {
         self.released.retain(|&(n, c)| (n, c) != (node, channel));
         // A settled value bound to a live node publishes on the next frame (Skia reads `changed_mask`).
         self.slots[id.index()].changed_mask |= CHANGED_CHANNEL;
-        self.publish_dirty = true;
-        self.notify_binding(node, channel, true);
+        self.notify_binding(|o, arena| o.binding_changed(arena, node, channel, true));
         true
     }
 
@@ -146,17 +145,7 @@ impl MotionValueArena {
 
     pub(super) fn release_binding(&mut self, node: NodeId, channel: MotionChannel) {
         self.released.push((node, channel));
-        self.notify_binding(node, channel, false);
-    }
-
-    /// Notifies the observer of a binding change.
-    pub(super) fn notify_binding(&mut self, node: NodeId, channel: MotionChannel, bound: bool) {
-        self.publish_dirty = true;
-        self.override_epoch = self.override_epoch.wrapping_add(1);
-        if let Some(mut observer) = self.observer.take() {
-            observer.binding_changed(self, node, channel, bound);
-            self.observer = Some(observer);
-        }
+        self.notify_binding(|o, arena| o.binding_changed(arena, node, channel, false));
     }
 
     /// All bindings, sorted by `(node, channel)`.

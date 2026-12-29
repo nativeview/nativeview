@@ -19,7 +19,7 @@ use nativeview_view::{
 
 use super::presets::{EnterExitPreset, PresetMotion};
 use super::resource::{read_presence_motion, update_presence_motion};
-use crate::StaggerSpec;
+use crate::{use_visit_decay, MotionPreference, StaggerSpec, VisitDecay};
 use super::state::{EntryCx, EntryShared, ExitPresetFn, RootSnapshot};
 use crate::table::{write_animations, write_starting_pose};
 
@@ -38,6 +38,7 @@ pub enum PresenceMode {
 }
 
 type ReadKeys<K> = Box<dyn FnMut(&mut Vec<K>)>;
+type VisitFor<K> = Box<dyn Fn(&K) -> Option<VisitDecay>>;
 type Render<K> = Box<dyn Fn(usize, &K) -> AnyView>;
 
 /// Keyed children with enter/exit animations.
@@ -64,6 +65,7 @@ type Render<K> = Box<dyn Fn(usize, &K) -> AnyView>;
 pub struct Presence<K: 'static> {
     mode: PresenceMode,
     variants: Option<(EnterExitPreset, EnterExitPreset)>,
+    visit: Option<VisitFor<K>>,
     stagger: StaggerSpec,
     read_keys: ReadKeys<K>,
     render: Render<K>,
@@ -80,6 +82,7 @@ impl Presence<bool> {
         Self {
             mode,
             variants: None,
+            visit: None,
             stagger: StaggerSpec::default(),
             read_keys: Box::new(move |out| {
                 if when.get() {
@@ -90,12 +93,21 @@ impl Presence<bool> {
         }
     }
 
+    /// Decays the shown child's intro once per mount. Fallbacks and a
+    /// mid-exit reversal of the same mounted child do not count as visits.
+    #[must_use]
+    pub fn visit_decay(self, surface: impl Into<String>, preference: MotionPreference) -> Self {
+        let surface = surface.into();
+        self.visit_decay_by(move |shown| shown.then(|| use_visit_decay(&surface, true, preference)))
+    }
+
     /// Also mounts `fallback()` while `when` is `false` (the two exit and enter like any keys).
     pub fn fallback<V: View + 'static>(self, fallback: impl Fn() -> V + 'static) -> Self {
-        let Self { mode, mut read_keys, render, variants, stagger } = self;
+        let Self { mode, mut read_keys, render, variants, visit, stagger } = self;
         Self {
             mode,
             variants,
+            visit,
             stagger,
             read_keys: Box::new(move |out| {
                 read_keys(out);
@@ -109,6 +121,14 @@ impl Presence<bool> {
 }
 
 impl<K: Eq + Hash + Clone + 'static> Presence<K> {
+    /// Resolves an optional intro timing once in each newly mounted child's
+    /// scope. Keyed routes can use `|key| Some(use_visit_decay(key, true, pref))`.
+    #[must_use]
+    pub fn visit_decay_by(mut self, visit: impl Fn(&K) -> Option<VisitDecay> + 'static) -> Self {
+        self.visit = Some(Box::new(visit));
+        self
+    }
+
     /// Default entry and exit presets for each child root. A root's own modifier
     /// overrides that direction without replacing the other default.
     #[must_use]
@@ -134,6 +154,7 @@ impl<K: Eq + Hash + Clone + 'static> Presence<K> {
         Self {
             mode,
             variants: None,
+            visit: None,
             stagger: StaggerSpec::default(),
             read_keys: Box::new(move |out| key.with(|k| out.push(k.clone()))),
             render: Box::new(move |_, k| AnyView::new(render(k))),
@@ -156,6 +177,7 @@ impl<K: Eq + Hash + Clone + 'static> Presence<K> {
         Self {
             mode,
             variants: None,
+            visit: None,
             stagger: StaggerSpec::default(),
             read_keys: Box::new(move |out| {
                 let mut buf = cur.borrow_mut();
@@ -190,6 +212,7 @@ struct Entry<K> {
 
 struct Core<K: 'static> {
     variants: Option<(EnterExitPreset, EnterExitPreset)>,
+    visit: Option<VisitFor<K>>,
     stagger: StaggerSpec,
     mode: PresenceMode,
     token_palette: Option<nativeview_store::TokenPaletteId>,
@@ -274,7 +297,8 @@ impl<K: Eq + Hash + Clone + 'static> Core<K> {
             return;
         };
         let region = cx.regions_mut().create_detached_group(self.region);
-        let shared = EntryShared::new(self.notify.clone(), self.stagger.delay_for(i, count));
+        let visit = self.visit.as_ref().and_then(|resolve| in_scope(scope, || resolve(key)));
+        let shared = EntryShared::new(self.notify.clone(), self.stagger.delay_for(i, count), visit);
         provide_context_in_scope(scope, EntryCx(Rc::clone(&shared)));
         let palette = self.token_palette;
         in_scope(scope, || render(i, key).mount(cx, &mut ChildTarget::region(region, palette)));
@@ -425,6 +449,7 @@ impl<K: Eq + Hash + Clone + 'static> View for Presence<K> {
         let core = Rc::new(RefCell::new(Core {
             mode: self.mode,
             variants: self.variants,
+            visit: self.visit,
             stagger: self.stagger,
             token_palette,
             region,
@@ -488,7 +513,16 @@ impl Modifier for PresenceModifier {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
         // The presence child entry this node reports to (exits and keyframe entries only).
         let kind = match (try_use_context::<EntryCx>(), self.0) {
-            (Some(EntryCx(e)), PresenceMotionKind::Enter(p)) => PresenceMotionKind::Enter(e.delayed(p)),
+            (Some(EntryCx(e)), PresenceMotionKind::Enter(p)) => {
+                let mut preset = e.delayed(p);
+                if let Some(visit) = e.visit {
+                    preset.spec = preset.spec.for_visit(visit);
+                    if preset.spec.duration_ms.0 == 0 {
+                        return;
+                    }
+                }
+                PresenceMotionKind::Enter(preset)
+            }
             (Some(EntryCx(e)), PresenceMotionKind::Exit(p)) => PresenceMotionKind::Exit(e.delayed(p)),
             (_, kind) => kind,
         };

@@ -30,6 +30,7 @@ mod scroll;
 mod shared;
 mod table;
 mod text;
+mod timing;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "view")]

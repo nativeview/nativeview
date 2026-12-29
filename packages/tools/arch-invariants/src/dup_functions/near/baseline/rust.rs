@@ -26,10 +26,6 @@ pub const NEAR_DUP_RUST_ALLOWLIST: &[super::Pair] = &[
     ("packages/modules/lottie/web/src/canvas_driver.rs::ensure_raf_armed", "packages/modules/particles/web/src/canvas_driver.rs::ensure_raf_armed"),
     ("packages/modules/lottie/web/src/canvas_driver.rs::measure_canvas_css", "packages/modules/particles/web/src/canvas_driver.rs::measure_canvas_css"),
     ("packages/modules/motion/example/src/desktop.rs::dispatch_layout_events", "packages/modules/splash/example/src/desktop.rs::dispatch_layout_events"),
-    ("packages/modules/motion/src/declarative/projection.rs::DeclarativeMotionTickHook::projection_replay_cached_layout", "packages/modules/motion/src/declarative/projection.rs::DeclarativeMotionTickHook::projection_replay_store_layout"),
-    ("packages/modules/motion/src/direct/drag_solver.rs::PureDragSolver::resisted", "packages/modules/motion/src/direct/drag_solver.rs::PureDragSolver::unresisted"),
-    ("packages/modules/motion/src/drag/controller.rs::DragController::resisted", "packages/modules/motion/src/drag/controller.rs::DragController::unresisted"),
-    ("packages/modules/motion/src/value/interpolate.rs::ColorLut::new", "packages/modules/motion/src/value/interpolate.rs::InterpolateLut::new"),
     ("packages/tools/bench-schema/src/history.rs::parse_history_jsonl", "packages/tools/progress-schema/src/rollup.rs::parse_history_jsonl"),
     ("packages/tools/cli/src/debug/mod.rs::format_warnings", "packages/tools/devtools/src/warnings_pane.rs::format_warning_flags"),
 ];

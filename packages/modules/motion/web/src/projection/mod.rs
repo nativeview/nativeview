@@ -456,6 +456,11 @@ impl WebProjection {
         plan_projection(&self.state().engine)
     }
 
+    /// Configures adaptive layout and shared-element durations for future plans.
+    pub fn set_adaptive_duration(&self, spec: Option<nativeview_motion::AdaptiveDurationSpec>) {
+        self.state().engine.set_adaptive_duration(spec);
+    }
+
     /// Applies `prefers-reduced-motion`.
     pub fn set_reduced_motion(&self, reduced: bool) {
         let pref = nativeview_motion::MotionPreference::from_reduced_motion(reduced);

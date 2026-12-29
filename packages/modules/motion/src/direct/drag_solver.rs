@@ -5,6 +5,7 @@ use nativeview_physics::{
 };
 
 use crate::choreography::StaggerFrom;
+use crate::drag::DragRange;
 use crate::spec::{
     DecaySpec as WireDecaySpec, DragAxis as WireDragAxis, DragBounds as WireDragBounds,
     DragConfig as WireDragConfig, DragState as WireDragState, EasingCurve as WireEasingCurve,
@@ -155,22 +156,8 @@ impl PureDragSolver {
         }
     }
 
-    fn resisted(&self, i: usize, raw: f32) -> f32 {
-        let (lo, hi) = self.range(i);
-        let bound = raw.clamp(lo, hi);
-        match self.elastic {
-            Some(rb) if raw != bound => bound + rb.forward(raw - bound, self.elastic_viewport),
-            _ => bound,
-        }
-    }
-
-    fn unresisted(&self, i: usize, value: f32) -> f32 {
-        let (lo, hi) = self.range(i);
-        let bound = value.clamp(lo, hi);
-        match self.elastic {
-            Some(rb) if value != bound => bound + rb.inverse(value - bound, self.elastic_viewport),
-            _ => value,
-        }
+    fn axis_range(&self, i: usize) -> DragRange {
+        DragRange { bounds: self.range(i), band: self.elastic, viewport: self.elastic_viewport }
     }
 
     fn nearest_snap(snaps: &[f32], projected: f32) -> f32 {
@@ -224,7 +211,7 @@ impl PureDragSolver {
             if self.axis_enabled(i) {
                 self.settle[i] = DragAxisSettle::Idle;
                 self.vel[i] = 0.0;
-                self.origin[i] = self.unresisted(i, self.pos[i]);
+                self.origin[i] = self.axis_range(i).raw(self.pos[i]);
                 self.target[i] = self.pos[i];
             }
         }
@@ -240,7 +227,7 @@ impl PureDragSolver {
         for i in 0..2 {
             if self.axis_enabled(i) && delta[i].is_finite() {
                 let raw = self.origin[i] + delta[i];
-                let shown = self.resisted(i, raw);
+                let shown = self.axis_range(i).shown(raw);
                 self.pos[i] = shown;
                 self.target[i] = shown;
             }
