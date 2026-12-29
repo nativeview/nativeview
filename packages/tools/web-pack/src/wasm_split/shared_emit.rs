@@ -12,8 +12,9 @@ use wasm_encoder::{
 
 use super::data_emit::build_secondary_data_segments;
 use super::emit::SecondaryReencoder;
-use super::plan::SplitPlan;
+use super::incremental::{self, SplitCache, Unit};
 use super::parse::ParsedModule;
+use super::plan::SplitPlan;
 use super::{
     SPLIT_ENV_MODULE, SPLIT_FN_EXPORT_PREFIX, SPLIT_GLOBAL_EXPORT_PREFIX, SPLIT_MEMORY_EXPORT,
     SPLIT_SHARED_FN_EXPORT_PREFIX, SPLIT_TABLE_EXPORT, SplitError, shared_import_module_name,
@@ -30,28 +31,89 @@ pub(crate) struct ChildModuleSpec<'a> {
     pub table_slots: &'a [(u32, u32)],
     pub data_ranges: &'a [(u32, u32)],
     pub uses_memory: bool,
-    pub func_map: BTreeMap<u32, u32>,
+    pub func_map: Option<&'a BTreeMap<u32, u32>>,
+}
+
+impl ChildModuleSpec<'_> {
+    pub(super) fn shared_import<'a>(
+        &self,
+        plan: &SplitPlan,
+        emitted_shared_ids: &'a [String],
+        dep_g: usize,
+        orig_fn: u32,
+    ) -> Result<(&'a str, u32), SplitError> {
+        let dep_plan = plan.shared_chunks.get(dep_g).ok_or_else(|| {
+            SplitError::Encode(format!(
+                "{} references out-of-range shared group {dep_g}",
+                self.label
+            ))
+        })?;
+        let dep_id = emitted_shared_ids.get(dep_g).ok_or_else(|| {
+            SplitError::Encode(format!(
+                "{} references unemitted shared group {dep_g}",
+                self.label
+            ))
+        })?;
+        let sh_idx = dep_plan
+            .orig_to_shared_func
+            .get(&orig_fn)
+            .copied()
+            .ok_or_else(|| {
+                SplitError::Encode(format!(
+                    "{} missing shared func index for orig func {orig_fn} in group {dep_g}",
+                    self.label
+                ))
+            })?;
+        Ok((dep_id, sh_idx))
+    }
 }
 
 /// Emits a validated child WASM module (shared chunk or route chunk), returning
 /// `(wasm_bytes, active_data_bytes)`.
-pub(crate) fn emit_child_module(
+pub(super) fn emit_child_module(
     module: &ParsedModule<'_>,
     plan: &SplitPlan,
     emitted_shared_ids: &[String],
+    cache: Option<&mut SplitCache<'_>>,
+    unit: Unit,
     spec: ChildModuleSpec<'_>,
 ) -> Result<(Vec<u8>, usize), SplitError> {
+    let (data, size) = build_secondary_data_segments(module, spec.data_ranges)?;
+    let wasm = incremental::emit(
+        cache,
+        unit,
+        spec.label,
+        |hash| incremental::child_key(hash, module, plan, emitted_shared_ids, &spec, &data),
+        || encode_child(module, plan, emitted_shared_ids, &spec, &data),
+    )?;
+    Ok((wasm, size))
+}
+
+fn encode_child(
+    module: &ParsedModule<'_>,
+    plan: &SplitPlan,
+    emitted_shared_ids: &[String],
+    spec: &ChildModuleSpec<'_>,
+    data_segs: &[(u32, &[u8])],
+) -> Result<Vec<u8>, SplitError> {
     let mut global_map = BTreeMap::new();
     for (imp_idx, &orig_g) in spec.imported_primary_globals.iter().enumerate() {
         global_map.insert(orig_g, imp_idx as u32);
     }
 
-    let mut reenc = SecondaryReencoder::new(
-        spec.func_map,
-        global_map,
-        plan.indirect_table.table_idx(),
-    );
-
+    let local;
+    let func_map = match spec.func_map {
+        Some(shared) => shared,
+        None => {
+            local = super::plan::child_function_indices(
+                spec.imported_primary_funcs,
+                spec.imported_shared_funcs,
+                spec.defined_orig_funcs,
+            );
+            &local
+        }
+    };
+    let mut reenc = SecondaryReencoder::new(func_map, global_map, plan.indirect_table.table_idx());
     let mut out = Module::new();
 
     // 1. Type section (1:1 with Primary so CallIndirect / BlockType type indices stay valid).
@@ -95,35 +157,22 @@ pub(crate) fn emit_child_module(
             }),
         );
         for &orig_fn in spec.imported_primary_funcs {
-            let primary_idx = plan.orig_to_primary_func.get(&orig_fn).copied().ok_or_else(|| {
-                SplitError::Encode(format!(
-                    "{} missing primary index for orig func {orig_fn}",
-                    spec.label
-                ))
-            })?;
+            let primary_idx = plan
+                .orig_to_primary_func
+                .get(&orig_fn)
+                .copied()
+                .ok_or_else(|| {
+                    SplitError::Encode(format!(
+                        "{} missing primary index for orig func {orig_fn}",
+                        spec.label
+                    ))
+                })?;
             let name = format!("{SPLIT_FN_EXPORT_PREFIX}{primary_idx}");
             let ty_idx = module.func_type_idx(orig_fn)?;
             imports.import(SPLIT_ENV_MODULE, &name, EntityType::Function(ty_idx));
         }
         for &(dep_g, orig_fn) in spec.imported_shared_funcs {
-            let dep_plan = plan.shared_chunks.get(dep_g).ok_or_else(|| {
-                SplitError::Encode(format!(
-                    "{} references out-of-range shared group {dep_g}",
-                    spec.label
-                ))
-            })?;
-            let dep_id = emitted_shared_ids.get(dep_g).ok_or_else(|| {
-                SplitError::Encode(format!(
-                    "{} references unemitted shared group {dep_g}",
-                    spec.label
-                ))
-            })?;
-            let sh_idx = dep_plan.orig_to_shared_func.get(&orig_fn).copied().ok_or_else(|| {
-                SplitError::Encode(format!(
-                    "{} missing shared func index for orig func {orig_fn} in group {dep_g}",
-                    spec.label
-                ))
-            })?;
+            let (dep_id, sh_idx) = spec.shared_import(plan, emitted_shared_ids, dep_g, orig_fn)?;
             let mod_name = shared_import_module_name(dep_id);
             let fn_name = format!("{SPLIT_SHARED_FN_EXPORT_PREFIX}{sh_idx}");
             let ty_idx = module.func_type_idx(orig_fn)?;
@@ -184,22 +233,25 @@ pub(crate) fn emit_child_module(
     }
 
     // 7. Data section: active memory-0 segments populating static data at original addresses.
-    let (data_segs, data_bytes) = build_secondary_data_segments(module, spec.data_ranges)?;
     if !data_segs.is_empty() {
         let mut datas = DataSection::new();
-        for (addr, bytes) in &data_segs {
-            datas.active(0, &ConstExpr::i32_const(*addr as i32), bytes.iter().copied());
+        for (addr, bytes) in data_segs {
+            datas.active(
+                0,
+                &ConstExpr::i32_const(*addr as i32),
+                bytes.iter().copied(),
+            );
         }
         out.section(&datas);
     }
 
     reenc.take_error()?;
-    Ok((out.finish(), data_bytes))
+    Ok(out.finish())
 }
 
 pub(crate) fn encode_active_table_slots(
     sorted_slots: &[(u32, u32)],
-    reenc: &mut SecondaryReencoder,
+    reenc: &mut SecondaryReencoder<'_>,
 ) -> ElementSection {
     let mut elements = ElementSection::new();
     let mut run_start = 0u32;

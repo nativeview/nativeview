@@ -1,5 +1,6 @@
 //! Unified web asset packing pipeline (`pack_web_bundle`).
 
+mod published;
 mod wasm;
 
 use std::collections::BTreeMap;
@@ -135,6 +136,7 @@ pub struct PackOptions {
     pub brotli_budget_bytes: Option<u64>,
     /// Fail with [`PackError::Budget`] when `brotli_budget_bytes` is exceeded (otherwise warns).
     pub strict_budget: bool,
+    /// Enables per-bundle split snapshots and pruning of replaced split assets.
     /// Optional step-level `xxh64` build cache directory (e.g. `target/nv-web-cache`).
     pub cache_dir: Option<PathBuf>,
     /// Optional history directory of prior release `.wasm` binaries for RFC 9842 `.dcb` deltas.
@@ -436,7 +438,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         let path = opts.out_dir.join(ASSET_MANIFEST_FILENAME);
         let json = crate::manifest_json::encode_asset_manifest(&manifest)
             .map_err(|e| PackError::Message(format!("failed to serialize manifest: {e}")))?;
-        fs::write(&path, json)
+        crate::cache::write_if_changed(&path, json.as_bytes())
             .map_err(|e| PackError::Message(format!("failed to write {}: {e}", path.display())))?;
         Some(path)
     } else {
@@ -465,6 +467,11 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
             return Err(PackError::Budget(exceeded));
         }
         warnings.push(exceeded.to_string());
+    }
+
+    if let Some(cache) = &cache {
+        published::reconcile(cache, &assets_dir, &manifest)
+            .map_err(|e| PackError::Message(format!("failed to reconcile split outputs: {e}")))?;
     }
 
     Ok(PackResult {

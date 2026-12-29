@@ -22,6 +22,9 @@ pub(crate) struct SplitRoot {
 /// Structured representation of a parsed WebAssembly module ready for graph partitioning and
 /// reencoding.
 pub(crate) struct ParsedModule<'a> {
+    /// Non-custom section payloads excluding functions, code and data, which are partitioned by the plan.
+    pub layout: Vec<(u8, &'a [u8])>,
+    pub type_hash: u64,
     pub wasm_bytes: &'a [u8],
     pub rec_groups: Vec<RecGroup>,
     pub func_types: Vec<Option<FuncType>>,
@@ -53,6 +56,8 @@ pub(crate) struct ParsedModule<'a> {
 
 impl<'a> ParsedModule<'a> {
     pub(crate) fn parse(wasm: &'a [u8]) -> Result<Self, SplitError> {
+        let mut layout = Vec::new();
+        let mut type_hash = 0;
         let mut rec_groups = Vec::new();
         let mut func_types = Vec::new();
         let mut imports = Vec::new();
@@ -80,6 +85,16 @@ impl<'a> ParsedModule<'a> {
 
         for payload in Parser::new(0).parse_all(wasm) {
             let payload = payload.map_err(|e| SplitError::Parse(e.to_string()))?;
+            if !matches!(
+                payload,
+                Payload::CustomSection(_)
+                    | Payload::FunctionSection(_)
+                    | Payload::CodeSectionStart { .. }
+                    | Payload::DataSection(_)
+            ) && let Some((id, range)) = payload.as_section()
+            {
+                layout.push((id, &wasm[range]));
+            }
             match payload {
                 Payload::Version { encoding, .. } => {
                     if encoding != Encoding::Module {
@@ -89,6 +104,7 @@ impl<'a> ParsedModule<'a> {
                     }
                 }
                 Payload::TypeSection(reader) => {
+                    type_hash = nativeview_hash::xxh64(&wasm[reader.range()], 0);
                     for group in reader {
                         let group = group.map_err(|e| SplitError::Parse(e.to_string()))?;
                         for sub in group.types() {
@@ -239,6 +255,8 @@ impl<'a> ParsedModule<'a> {
         split_roots.sort_by(|a, b| a.chunk_id.cmp(&b.chunk_id));
 
         Ok(Self {
+            layout,
+            type_hash,
             wasm_bytes: wasm,
             rec_groups,
             func_types,
@@ -313,12 +331,9 @@ impl<'a> ParsedModule<'a> {
             Ok(self.imported_global_types[orig_global_idx as usize])
         } else {
             let def_idx = (orig_global_idx - num_imp) as usize;
-            self.globals
-                .get(def_idx)
-                .map(|g| g.ty)
-                .ok_or_else(|| {
-                    SplitError::Parse(format!("global index {orig_global_idx} out of bounds"))
-                })
+            self.globals.get(def_idx).map(|g| g.ty).ok_or_else(|| {
+                SplitError::Parse(format!("global index {orig_global_idx} out of bounds"))
+            })
         }
     }
 

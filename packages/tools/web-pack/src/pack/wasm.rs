@@ -24,7 +24,7 @@ use crate::wasm_opt::{
 };
 use crate::wasm_split::{
     SPLIT_CHUNK_FILE_PREFIX, SplitResult, may_contain_split_exports, shared_file_stem,
-    split_wasm_module_with_options,
+    clear_split_cache, split_wasm_module_incremental, split_wasm_module_with_options,
 };
 
 static WORK_WASM_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -67,18 +67,31 @@ pub(crate) fn pack_wasm_asset(
         PackError::Message(format!("failed to read WASM input {}: {e}", wasm_src.display()))
     })?;
 
-    let (primary_raw, split_shared_order, split_shared_chunks, split_chunks) =
-        if opts.enable_wasm_split && may_contain_split_exports(&raw_wasm) {
-            match split_wasm_module_with_options(&raw_wasm, &opts.wasm_split) {
-                Ok(SplitResult::Unsplit) => (raw_wasm, Vec::new(), BTreeMap::new(), BTreeMap::new()),
-                Ok(SplitResult::Split(out)) => {
-                    (out.primary, out.shared_order, out.shared_chunks, out.chunks)
-                }
-                Err(err) => return Err(PackError::Message(err.to_string())),
-            }
+    let split_dir = cache.map(|c| {
+        let key = step_cache_key("wasm-split", wasm_src.as_os_str().as_encoded_bytes(), "v1");
+        c.root().join("wasm-split").join(key)
+    });
+    let split = if opts.enable_wasm_split && may_contain_split_exports(&raw_wasm) {
+        if let Some(dir) = &split_dir {
+            let (split, delta) = split_wasm_module_incremental(&raw_wasm, &opts.wasm_split, dir)
+                .map_err(|e| PackError::Message(e.to_string()))?;
+            cache_stats.split_hits += delta.reused.len();
+            cache_stats.split_misses += delta.emitted.len();
+            split
         } else {
-            (raw_wasm, Vec::new(), BTreeMap::new(), BTreeMap::new())
-        };
+            split_wasm_module_with_options(&raw_wasm, &opts.wasm_split)
+                .map_err(|e| PackError::Message(e.to_string()))?
+        }
+    } else {
+        if let Some(dir) = &split_dir && dir.exists() {
+            clear_split_cache(dir).map_err(|e| PackError::Message(e.to_string()))?;
+        }
+        SplitResult::Unsplit
+    };
+    let (primary_raw, split_shared_order, split_shared_chunks, split_chunks) = match split {
+        SplitResult::Unsplit => (raw_wasm, Vec::new(), BTreeMap::new(), BTreeMap::new()),
+        SplitResult::Split(out) => (out.primary, out.shared_order, out.shared_chunks, out.chunks),
+    };
 
     let mut warnings = Vec::new();
     let mut source_maps = BTreeMap::new();

@@ -5,12 +5,13 @@
 //! tool/pass fingerprint)`, so editing HTML/CSS/MDX/images skips `wasm-opt` and q11 Brotli.
 
 use std::fs;
-use std::io;
+use std::hash::Hash;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nativeview_hash::xxh64;
+use nativeview_hash::{Xxh64Hasher, xxh64};
 use serde::{Deserialize, Serialize};
 
 use crate::wasm_opt::{WASM_OPT_FEATURE_FLAGS, WASM_OPT_PASSES, WasmDebugInfo, WasmOptOptions};
@@ -23,6 +24,10 @@ static CACHE_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 /// Cache hit/miss counters collected during a [`crate::pack_web_bundle`] run.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct CacheStats {
+    /// Previously validated split modules reused (Primary, shared and route).
+    pub split_hits: usize,
+    /// Split modules encoded and validated on this build.
+    pub split_misses: usize,
     pub wasm_opt_hits: usize,
     pub wasm_opt_misses: usize,
     pub brotli_hits: usize,
@@ -39,13 +44,14 @@ impl CacheStats {
     /// Total step cache hits across all stages.
     #[must_use]
     pub const fn total_hits(&self) -> usize {
-        self.wasm_opt_hits + self.brotli_hits + self.gzip_hits + self.dcb_hits + self.image_hits
+        self.split_hits + self.wasm_opt_hits + self.brotli_hits + self.gzip_hits + self.dcb_hits + self.image_hits
     }
 
     /// Total step cache misses across all stages.
     #[must_use]
     pub const fn total_misses(&self) -> usize {
-        self.wasm_opt_misses
+        self.split_misses
+            + self.wasm_opt_misses
             + self.brotli_misses
             + self.gzip_misses
             + self.dcb_misses
@@ -54,12 +60,20 @@ impl CacheStats {
 }
 
 /// Cached metadata paired with an optimized `.wasm` binary inside [`BuildCache`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CachedWasmOptMeta {
     pub sorted_funcs: Option<usize>,
     pub wasm_opt_applied: bool,
     #[serde(default)]
     pub has_source_map: bool,
+}
+
+// Bind the entire optimized result, including any map, to its input key. This is the
+// last transformation between a validated split module and the public asset.
+fn optimized_checksum(key: &str, wasm: &[u8], map: Option<&[u8]>, meta: &CachedWasmOptMeta) -> u64 {
+    let mut hash = Xxh64Hasher::new(CACHE_SEED_HI);
+    (key, wasm, map, meta).hash(&mut hash);
+    hash.digest()
 }
 
 /// Computes a deterministic 32-hex `xxh64`-derived step cache key over
@@ -154,7 +168,7 @@ impl BuildCache {
     /// Reads cached raw bytes for `(namespace, key)`, returning `None` on miss.
     pub fn get(&self, namespace: &str, key: &str) -> Option<Vec<u8>> {
         let path = self.entry_path(namespace, key);
-        fs::read(path).ok()
+        read_regular(&path)
     }
 
     /// Atomically stores raw `bytes` under `(namespace, key)`.
@@ -165,10 +179,7 @@ impl BuildCache {
 
     /// Reads a cached optimized `.wasm` binary and its [`CachedWasmOptMeta`].
     pub fn get_wasm_opt(&self, key: &str) -> Option<(Vec<u8>, CachedWasmOptMeta)> {
-        let wasm = self.get("wasm-opt", &format!("{key}.wasm"))?;
-        let meta_bytes = self.get("wasm-opt", &format!("{key}.meta.json"))?;
-        let meta: CachedWasmOptMeta = serde_json::from_slice(&meta_bytes).ok()?;
-        Some((wasm, meta))
+        self.get_wasm_opt_with_map(key).map(|(bytes, _, meta)| (bytes, meta))
     }
 
     /// Atomically stores an optimized `.wasm` binary and its [`CachedWasmOptMeta`].
@@ -178,11 +189,7 @@ impl BuildCache {
         wasm_bytes: &[u8],
         meta: &CachedWasmOptMeta,
     ) -> io::Result<()> {
-        let meta_bytes = serde_json::to_vec(meta)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        self.put("wasm-opt", &format!("{key}.wasm"), wasm_bytes)?;
-        self.put("wasm-opt", &format!("{key}.meta.json"), &meta_bytes)?;
-        Ok(())
+        self.put_wasm_opt_with_map(key, wasm_bytes, None, meta)
     }
 
     /// Reads a cached optimized `.wasm` binary, optional `.wasm.map` bytes, and its [`CachedWasmOptMeta`].
@@ -190,13 +197,16 @@ impl BuildCache {
         &self,
         key: &str,
     ) -> Option<(Vec<u8>, Option<Vec<u8>>, CachedWasmOptMeta)> {
-        let (wasm, meta) = self.get_wasm_opt(key)?;
+        let meta_bytes = self.get("wasm-opt", &format!("{key}.meta.json"))?;
+        let (meta, checksum): (CachedWasmOptMeta, u64) = serde_json::from_slice(&meta_bytes).ok()?;
+        let wasm = self.get("wasm-opt", &format!("{key}.wasm"))?;
         let map = if meta.has_source_map {
             Some(self.get("wasm-opt", &format!("{key}.wasm.map"))?)
         } else {
             None
         };
-        Some((wasm, map, meta))
+        (optimized_checksum(key, &wasm, map.as_deref(), &meta) == checksum)
+            .then_some((wasm, map, meta))
     }
 
     /// Atomically stores an optimized `.wasm` binary, optional `.wasm.map`, and [`CachedWasmOptMeta`].
@@ -207,10 +217,16 @@ impl BuildCache {
         source_map_bytes: Option<&[u8]>,
         meta: &CachedWasmOptMeta,
     ) -> io::Result<()> {
+        if meta.has_source_map != source_map_bytes.is_some() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "inconsistent WASM source map"));
+        }
+        let checksum = optimized_checksum(key, wasm_bytes, source_map_bytes, meta);
+        let meta_bytes = serde_json::to_vec(&(meta, checksum))?;
         if let Some(map) = source_map_bytes {
             self.put("wasm-opt", &format!("{key}.wasm.map"), map)?;
         }
-        self.put_wasm_opt(key, wasm_bytes, meta)
+        self.put("wasm-opt", &format!("{key}.wasm"), wasm_bytes)?;
+        self.put("wasm-opt", &format!("{key}.meta.json"), &meta_bytes)
     }
 
     fn entry_path(&self, namespace: &str, key: &str) -> PathBuf {
@@ -224,14 +240,41 @@ pub(crate) fn write_atomic(dst: &Path, bytes: &[u8]) -> io::Result<()> {
     {
         fs::create_dir_all(parent)?;
     }
-    let seq = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = dst.with_file_name(format!(
-        ".{}.tmp-{}-{seq}",
-        dst.file_name().and_then(|n| n.to_str()).unwrap_or("cache"),
-        std::process::id(),
-    ));
-    fs::write(&tmp, bytes)?;
+    let (tmp, mut file) = loop {
+        let seq = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = dst.with_file_name(format!(
+            ".{}.tmp-{}-{seq}",
+            dst.file_name().and_then(|n| n.to_str()).unwrap_or("cache"),
+            std::process::id(),
+        ));
+        match fs::File::create_new(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    };
+    let written = file.write_all(bytes);
+    drop(file);
+    if let Err(err) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
     crate::fs_util::atomic_replace_file_io(&tmp, dst)
+}
+
+/// A cache entry or output symlink is never a hit. Replacement targets the link itself.
+pub(crate) fn read_regular(path: &Path) -> Option<Vec<u8>> {
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    fs::read(path).ok()
+}
+
+pub(crate) fn write_if_changed(dst: &Path, bytes: &[u8]) -> io::Result<()> {
+    if read_regular(dst).as_deref() == Some(bytes) {
+        return Ok(());
+    }
+    write_atomic(dst, bytes)
 }
 
 #[cfg(test)]
@@ -271,6 +314,25 @@ mod tests {
         let (bytes, got_meta) = cache.get_wasm_opt("k1").expect("get wasm opt");
         assert_eq!(bytes, b"\0asm\x01\0\0\0");
         assert_eq!(got_meta, meta);
+    }
+
+    #[test]
+    fn cached_optimization_cannot_override_a_verified_split_with_damaged_bytes() {
+        let tmp = tempfile::tempdir().expect("cache");
+        let cache = BuildCache::new(tmp.path().into());
+        let meta = CachedWasmOptMeta {
+            sorted_funcs: Some(1),
+            wasm_opt_applied: true,
+            has_source_map: true,
+        };
+        for file in ["route.wasm", "route.wasm.map", "route.meta.json"] {
+            cache
+                .put_wasm_opt_with_map("route", b"code", Some(b"maps"), &meta)
+                .expect("cache");
+            assert!(cache.get_wasm_opt_with_map("route").is_some());
+            fs::write(tmp.path().join("wasm-opt").join(file), b"oops").expect("damage");
+            assert!(cache.get_wasm_opt_with_map("route").is_none());
+        }
     }
 
     #[test]

@@ -459,3 +459,40 @@ fn saved_marks_place_data_like_the_scan_does() {
     };
     assert!(out.shared.expect("shared").wasm.windows(4).any(|w| w == b"cyan"));
 }
+
+#[test]
+fn incremental_data_edits_only_reencode_the_owning_module() {
+    use nativeview_web_pack::wasm_split::{SplitOptions, split_wasm_module_incremental};
+
+    let cache = tempfile::tempdir().expect("cache");
+    let mut input = build_lsr_regression_wasm(true, true);
+    let split = |bytes: &[u8]| {
+        let (actual, delta) =
+            split_wasm_module_incremental(bytes, &SplitOptions::default(), cache.path())
+                .expect("incremental split");
+        assert_eq!(actual, split_wasm_module(bytes).expect("cold split"));
+        delta
+    };
+    assert_eq!(split(&input).emitted.len(), 4);
+    assert!(split(&input).emitted.is_empty());
+    // The fallback scan tracks both the relocated symbol and the object containing
+    // the shifted immediate 88. Alpha owns both [64,80) and [80,96). Only the gap
+    // [96,128) is unclaimed and remains in Primary.
+    let marker = b"OTHER_OBJECT_PAD";
+    let other = input
+        .windows(marker.len())
+        .position(|w| w == marker)
+        .expect("other_obj at address 80");
+    for (address, owner) in [
+        (132, "chunk_beta.wasm"),
+        (128, "shared.wasm"),
+        (80, "chunk_alpha.wasm"),
+        (96, "primary.wasm"),
+    ] {
+        let pos = other + (address - 80);
+        input[pos] ^= 1;
+        let delta = split(&input);
+        assert_eq!(delta.emitted, [owner.to_owned()].into());
+        assert_eq!(delta.reused.len(), 3);
+    }
+}

@@ -1,7 +1,6 @@
 //! Per-file `xxh64` 12-hex content hashing, `sha384-` SRI digests, and pure-Rust `.br` (q11) /
 //! `.gz` (level 9) precompression sidecars.
 
-use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -12,7 +11,7 @@ use flate2::write::GzEncoder;
 use nativeview_hash::xxh64;
 use sha2::{Digest, Sha384};
 
-use crate::cache::{BuildCache, CacheStats, step_cache_key};
+use crate::cache::{BuildCache, CacheStats, step_cache_key, write_if_changed};
 
 /// Fixed domain seed for per-file `xxh64` asset content hashes (`"NVWEBPAC"`).
 pub const CONTENT_HASH_SEED: u64 = 0x4E56_5745_4250_4143;
@@ -93,12 +92,7 @@ pub fn write_asset_with_sidecars_cached(
     cache: Option<&BuildCache>,
     stats: &mut CacheStats,
 ) -> io::Result<WrittenAssetSizes> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(path, bytes)?;
+    write_if_changed(path, bytes)?;
     let raw_bytes = bytes.len() as u64;
 
     if !precompress {
@@ -125,7 +119,7 @@ pub fn write_asset_with_sidecars_cached(
         None => compress_brotli(bytes, BROTLI_QUALITY)?,
     };
     let br_path = append_extension(path, ".br");
-    fs::write(&br_path, &br_bytes)?;
+    write_if_changed(&br_path, &br_bytes)?;
 
     let gz_bytes = match cache {
         Some(c) => {
@@ -143,7 +137,7 @@ pub fn write_asset_with_sidecars_cached(
         None => compress_gzip(bytes, GZIP_LEVEL)?,
     };
     let gz_path = append_extension(path, ".gz");
-    fs::write(&gz_path, &gz_bytes)?;
+    write_if_changed(&gz_path, &gz_bytes)?;
 
     Ok(WrittenAssetSizes {
         raw_bytes,

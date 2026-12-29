@@ -18,6 +18,7 @@ mod data_emit;
 mod emit;
 mod graph;
 mod graph_helpers;
+mod incremental;
 mod ops;
 mod parse;
 mod plan;
@@ -33,6 +34,7 @@ use serde::{Deserialize, Serialize};
 use wasmparser::{Validator, WasmFeatures};
 
 pub use self::code_refs::attach_code_refs;
+pub use self::incremental::{SplitDelta, split_wasm_module_incremental};
 pub use self::runtime_js::{
     render_chunk_loader_js, render_chunk_loader_js_full, render_chunk_loader_js_with_deps,
     render_chunk_loader_js_with_sri,
@@ -147,6 +149,8 @@ pub enum SplitError {
     InvalidChunkId { export_name: String, chunk_id: String },
     /// The input module used a construct not supported by `wasm-split`.
     Unsupported(String),
+    /// Cache publication failed.
+    Cache(String),
     /// Failed to encode Primary, a Shared chunk, or a Secondary route chunk.
     Encode(String),
     /// `wasmparser::Validator` rejected an emitted module.
@@ -165,6 +169,7 @@ impl fmt::Display for SplitError {
                 "wasm-split invalid chunk_id '{chunk_id}' from export '{export_name}' (allowed: [a-z0-9_-], 1..={MAX_CHUNK_ID_LEN} bytes, not reserved __shared*)"
             ),
             Self::Unsupported(msg) => write!(f, "wasm-split unsupported module feature: {msg}"),
+            Self::Cache(msg) => write!(f, "wasm-split cache error: {msg}"),
             Self::Encode(msg) => write!(f, "wasm-split encode error: {msg}"),
             Self::Validation { target, message } => {
                 write!(f, "wasm-split validation failed for {target}: {message}")
@@ -358,25 +363,26 @@ pub fn split_wasm_module_with_options(
     wasm: &[u8],
     opts: &SplitOptions,
 ) -> Result<SplitResult, SplitError> {
+    split(wasm, opts, None)
+}
+
+fn split(
+    wasm: &[u8],
+    opts: &SplitOptions,
+    cache: Option<&mut incremental::SplitCache<'_>>,
+) -> Result<SplitResult, SplitError> {
     let parsed = parse::ParsedModule::parse(wasm)?;
     if parsed.split_roots.is_empty() {
         return Ok(SplitResult::Unsplit);
     }
 
     let plan = graph::partition_call_graph(&parsed, opts)?;
-    let output = emit::emit_split_modules(&parsed, &plan)?;
+    emit::emit_split_modules(&parsed, &plan, cache).map(SplitResult::Split)
+}
 
-    validate_wasm_bytes("primary", &output.primary)?;
-    for shared_id in &output.shared_order {
-        if let Some(shared) = output.shared_chunks.get(shared_id) {
-            validate_wasm_bytes(&shared_file_stem(shared_id), &shared.wasm)?;
-        }
-    }
-    for (chunk_id, chunk) in &output.chunks {
-        validate_wasm_bytes(&format!("{SPLIT_CHUNK_FILE_PREFIX}{chunk_id}"), &chunk.wasm)?;
-    }
-
-    Ok(SplitResult::Split(output))
+pub(crate) fn clear_split_cache(dir: &std::path::Path) -> Result<(), SplitError> {
+    incremental::SplitCache::open(dir).commit(&SplitResult::Unsplit)?;
+    Ok(())
 }
 
 fn validate_wasm_bytes(target: &str, bytes: &[u8]) -> Result<(), SplitError> {

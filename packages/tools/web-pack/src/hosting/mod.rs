@@ -155,7 +155,7 @@ pub fn emit_hosting_config(
                 .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
             let path = out_dir.join("_headers");
             let content = render_headers_file(manifest, opts);
-            fs::write(&path, content)
+            crate::cache::write_if_changed(&path, content.as_bytes())
                 .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
             Ok(HostingConfigOutcome {
                 adapter,
@@ -168,7 +168,7 @@ pub fn emit_hosting_config(
                 .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
             let path = out_dir.join("vercel.json");
             let content = render_vercel_json(manifest, opts)?;
-            fs::write(&path, content)
+            crate::cache::write_if_changed(&path, content.as_bytes())
                 .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
             Ok(HostingConfigOutcome {
                 adapter,

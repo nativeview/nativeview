@@ -338,7 +338,7 @@ pub fn generate_wasm_dictionaries(
             fs::create_dir_all(parent)
                 .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
         }
-        fs::write(&dst, &dcb_bytes)
+        crate::cache::write_if_changed(&dst, &dcb_bytes)
             .map_err(|e| format!("failed to write '{}': {e}", dst.display()))?;
 
         records.push(DictionaryRecord {

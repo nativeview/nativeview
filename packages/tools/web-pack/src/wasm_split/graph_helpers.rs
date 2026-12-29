@@ -10,7 +10,7 @@ use super::table_slots::TableSlotAnalysis;
 use super::{SPLIT_TABLE_EXPORT, SplitError};
 
 /// How the shared indirect function table (`__indirect_function_table`) is provisioned in Primary.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum IndirectTablePlan {
     /// Grow an existing defined `funcref` table in Primary by `num_chunks` slots.
     GrowExisting {

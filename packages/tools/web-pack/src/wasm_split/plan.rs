@@ -512,15 +512,12 @@ fn build_shared_plans(
 
         let imported_primary_funcs: Vec<u32> = imp_primary_fn.into_iter().collect();
         let imported_shared_funcs: Vec<(usize, u32)> = imp_shared_fn.into_iter().collect();
-        let mut orig_to_shared_func = BTreeMap::new();
-        let mut next_idx = 0u32;
-        for &orig_fn in &imported_primary_funcs {
-            orig_to_shared_func.insert(orig_fn, next_idx);
-            next_idx += 1;
-        }
+        let orig_to_shared_func = child_function_indices(
+            &imported_primary_funcs,
+            &imported_shared_funcs,
+            &cluster.funcs,
+        );
         for &(dep_g, orig_fn) in &imported_shared_funcs {
-            orig_to_shared_func.insert(orig_fn, next_idx);
-            next_idx += 1;
             let sh_fn_idx = shared_plans[dep_g]
                 .orig_to_shared_func
                 .get(&orig_fn)
@@ -531,10 +528,6 @@ fn build_shared_plans(
                     ))
                 })?;
             shared_plans[dep_g].exported_shared_funcs.insert(sh_fn_idx);
-        }
-        for &orig_fn in &cluster.funcs {
-            orig_to_shared_func.insert(orig_fn, next_idx);
-            next_idx += 1;
         }
 
         let route_users: Vec<String> = cluster
@@ -559,4 +552,20 @@ fn build_shared_plans(
     }
 
     Ok(shared_plans)
+}
+
+/// A child numbers imports first (primary, then shared), then its own definitions. Shared
+/// indices are needed to resolve downstream imports. Route indices are only needed on a miss.
+pub(super) fn child_function_indices(
+    primary: &[u32],
+    shared: &[(usize, u32)],
+    defined: &[u32],
+) -> BTreeMap<u32, u32> {
+    primary
+        .iter()
+        .chain(shared.iter().map(|(_, orig)| orig))
+        .chain(defined)
+        .enumerate()
+        .map(|(index, &orig)| (orig, index as u32))
+        .collect()
 }

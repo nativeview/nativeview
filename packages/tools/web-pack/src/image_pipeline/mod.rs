@@ -496,7 +496,7 @@ fn write_variant_file(
             PackError::Message(format!("failed to create '{}': {e}", parent.display()))
         })?;
     }
-    fs::write(&out_path, bytes)
+    crate::cache::write_if_changed(&out_path, bytes)
         .map_err(|e| PackError::Message(format!("failed to write '{}': {e}", out_path.display())))?;
     Ok(ImageVariantRecord {
         path: rel_path,
