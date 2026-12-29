@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 11C — Web Conformance Pointer Reset (`charts_stacked_bar_and_heatmap #12`) & WCAG 2.2 Focus-Ring Verification (`overview.mjs`)
+
+- **Stale hover-pointer isolation (`hosts/web-shell/e2e/conformance.mjs`)**: fixed the `charts_stacked_bar_and_heatmap #12` mismatch (`0x19465cff` vs `0x163b4dff`) at its root cause by parking Chrome's pointer at `(-1, -1)` before mounting each fresh probe (preventing the preceding `top_layer/stacked_popover_light_dismiss` release at `(30, 30)` from triggering heatmap tile `:hover` `fill-opacity: 0.34` over `#09090B`); proved via live Chrome historical A/B on the same page with all chart rendering, expected pixels, and tolerances untouched (`28/28` host + `5/5` pack + 5 stale-cursor seeds, Skia `7/7`, macOS/GTK/Qt `5/5`, Android JVM green).
+- **Rendered WCAG 2.2 focus-ring & forced-colors E2E (`hosts/web-shell/e2e/{pixels.mjs,kitchen_sink/{overview.mjs,forced_colors_dials.mjs}}`)**: extracted shared screenshot/pixel/WCAG 2.2 luminance helpers into `pixels.mjs` and replaced the CSS-outline-only check in `overview.mjs` with real `Tab`/`Shift+Tab` pixel diffs across all four straight edges checking the 2px ring, 2px offset, `>= 3:1` contrast (normal dark `7.60:1`, normal light `4.58:1`, forced dark `9.10:1`, forced light `11.31:1`), and explicit `forced-colors` `Highlight` outline (1-pass cross-model `# READY`).
+
+---
+
 ## Wave 10E — Skia Overlay Scrollbar Z-Order & Variable-Font Auto Optical Sizing (`opsz`)
 
 - **Overlay scrollbar Z-order (`packages/core/compositor`, `packages/backends/skia`)**: deferred overlay scrollbar thumb painting past the last visible, clip-descendant promoted descendant of each affected scroller (`replay/scrollbars.rs`, `StackingPlan::scope_child_cs`/`lca_clip`), keeping escaping `fixed`/`absolute` descendants from dragging thumbs above unrelated layers, refreshing schedule on composite-only opacity transitions, skipping `Scrollbars::Never` and culled stacking contexts (`next_scrollbar = usize::MAX`), and preserving zero replay allocations (`CountingAlloc` + CPU Skia pixel readbacks).
