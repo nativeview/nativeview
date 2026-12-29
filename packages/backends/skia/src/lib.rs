@@ -209,6 +209,7 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) viewport: Viewport,
     pub(crate) viewport_dirty: bool,
     pub(crate) text_engine: Arc<CosmicTextEngine>,
+    pub(crate) preedit_measure: Arc<nativeview_compositor::PreeditMeasureState>,
     pub(crate) focused_node: Option<NodeId>,
     pub(crate) frame_hooks: CompositorFrameHookList,
     pub(crate) table_registry: SkiaTableRegistry,
@@ -274,6 +275,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             viewport: Viewport::default(),
             viewport_dirty: true,
             text_engine,
+            preedit_measure: Arc::new(nativeview_compositor::PreeditMeasureState::new()),
             focused_node: None,
             frame_hooks: CompositorFrameHookList::default(),
             table_registry: SkiaTableRegistry::new(),
@@ -331,7 +333,17 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     /// Registers a custom [`nativeview_layout::LeafMeasureHook`] for intrinsic layout of `slot`.
-    #[inline] pub fn register_measure_hook(&mut self, slot: nativeview_store::TableSlot, hook: Arc<dyn nativeview_layout::LeafMeasureHook>) -> bool { self.layout_tree.scene_mut().register_measure_hook(slot, hook) }
+    #[inline]
+    pub fn register_measure_hook(
+        &mut self,
+        slot: nativeview_store::TableSlot,
+        hook: Arc<dyn nativeview_layout::LeafMeasureHook>,
+    ) -> bool {
+        let wrapped: Arc<dyn nativeview_layout::LeafMeasureHook> = Arc::new(
+            nativeview_compositor::PreeditMeasureHook::new(hook, Arc::clone(&self.preedit_measure)),
+        );
+        self.layout_tree.scene_mut().register_measure_hook(slot, wrapped)
+    }
     /// Registers a [`nativeview_engine::drag::DragPayloadContributor`] for nodes carrying `slot`.
     #[inline] pub fn register_drag_contributor(&mut self, slot: nativeview_store::TableSlot, contributor: Arc<dyn nativeview_engine::drag::DragPayloadContributor>) -> bool { self.layout_tree.scene_mut().register_drag_contributor(slot, contributor) }
     /// Unregisters the drag payload contributor for `slot`.
@@ -398,6 +410,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             viewport: self.viewport,
             viewport_dirty: true,
             text_engine: self.text_engine,
+            preedit_measure: self.preedit_measure,
             focused_node: self.focused_node,
             frame_hooks: self.frame_hooks,
             table_registry: self.table_registry,

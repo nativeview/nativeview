@@ -61,11 +61,10 @@ fn assert_damage_parity(
             for x in 0..width {
                 let a = inc_px.get_rgb(x, y);
                 let b = full_px.get_rgb(x, y);
-                if a != b {
-                    panic!(
-                        "[{label}] pixel mismatch at ({x}, {y}): incremental={a:?} vs full={b:?} (damage={used_damage:?})"
-                    );
-                }
+                assert_eq!(
+                    a, b,
+                    "[{label}] pixel mismatch at ({x}, {y}): incremental={a:?} vs full={b:?} (damage={used_damage:?})"
+                );
             }
         }
     }

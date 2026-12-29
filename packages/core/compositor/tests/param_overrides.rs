@@ -43,7 +43,7 @@ impl<const ID: u8> CompositorFrameHook for StaticParamHook<ID> {
         out.extend_from_slice(&self.params);
     }
     fn take_param_dirty(&mut self, out: &mut Vec<NodeId>) {
-        out.extend(self.dirty.drain(..));
+        out.append(&mut self.dirty);
     }
     fn reset(&mut self) {
         self.params.clear();

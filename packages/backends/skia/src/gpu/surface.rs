@@ -37,6 +37,34 @@ pub enum GpuSurface {
     CpuRaster(Box<CpuSkiaSurface>),
 }
 
+macro_rules! dispatch_surface_ref {
+    ($self:expr, $var:ident => $body:expr) => {
+        match $self {
+            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+            Self::Metal($var) => $body,
+            #[cfg(feature = "skia-vulkan")]
+            Self::Vulkan($var) => $body,
+            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+            Self::Direct3D12($var) => $body,
+            Self::CpuRaster($var) => $body,
+        }
+    };
+}
+
+macro_rules! dispatch_surface_mut {
+    ($self:expr, $var:ident => $body:expr) => {
+        match $self {
+            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+            Self::Metal($var) => $body,
+            #[cfg(feature = "skia-vulkan")]
+            Self::Vulkan($var) => $body,
+            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+            Self::Direct3D12($var) => $body,
+            Self::CpuRaster($var) => $body,
+        }
+    };
+}
+
 impl GpuSurface {
     /// Creates a Skia surface according to `config`, initializing a real hardware GPU context
     /// when compiled and available, and falling back to [`CpuSkiaSurface`] when
@@ -73,43 +101,24 @@ impl GpuSurface {
         }
     }
 
+    /// Returns the underlying [`crate::SkiaCanvasRenderer`] holding warm text and plugin caches.
+    pub fn renderer(&self) -> &crate::SkiaCanvasRenderer {
+        dispatch_surface_ref!(self, inner => inner.renderer())
+    }
+
     /// Returns cumulative Skia renderer cache telemetry for this surface.
     pub fn cache_stats(&self) -> RendererCacheStats {
-        match self {
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => sw.cache_stats(),
-            #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => sw.cache_stats(),
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => sw.cache_stats(),
-            Self::CpuRaster(cpu) => cpu.cache_stats(),
-        }
+        self.renderer().cache_stats()
     }
 
     /// Resets renderer cache hit/miss counters to zero.
     pub fn reset_cache_stats(&self) {
-        match self {
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => sw.reset_cache_stats(),
-            #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => sw.reset_cache_stats(),
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => sw.reset_cache_stats(),
-            Self::CpuRaster(cpu) => cpu.reset_cache_stats(),
-        }
+        self.renderer().reset_cache_stats();
     }
 
     /// Immediately evicts all GPU-backed textures retained by this surface's renderer.
     pub fn evict_gpu_caches(&self) {
-        match self {
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => sw.evict_gpu_caches(),
-            #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => sw.evict_gpu_caches(),
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => sw.evict_gpu_caches(),
-            Self::CpuRaster(cpu) => cpu.evict_gpu_caches(),
-        }
+        self.renderer().evict_gpu_caches();
     }
 
     /// Inspects a direct-paint plugin's per-surface cache for `slot`.
@@ -118,15 +127,7 @@ impl GpuSurface {
         slot: nativeview_store::TableSlot,
         f: impl FnOnce(&T) -> R,
     ) -> Option<R> {
-        match self {
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => sw.inspect_direct_cache(slot, f),
-            #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => sw.inspect_direct_cache(slot, f),
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => sw.inspect_direct_cache(slot, f),
-            Self::CpuRaster(cpu) => cpu.inspect_direct_cache(slot, f),
-        }
+        self.renderer().inspect_direct_cache(slot, f)
     }
 
     /// Mutably inspects a direct-paint plugin's per-surface cache for `slot`.
@@ -135,15 +136,7 @@ impl GpuSurface {
         slot: nativeview_store::TableSlot,
         f: impl FnOnce(&mut T) -> R,
     ) -> Option<R> {
-        match self {
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => sw.inspect_direct_cache_mut(slot, f),
-            #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => sw.inspect_direct_cache_mut(slot, f),
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => sw.inspect_direct_cache_mut(slot, f),
-            Self::CpuRaster(cpu) => cpu.inspect_direct_cache_mut(slot, f),
-        }
+        self.renderer().inspect_direct_cache_mut(slot, f)
     }
 
     /// Returns `true` if the underlying hardware GPU device or context has been lost.
@@ -199,23 +192,7 @@ impl GpuSurface {
         clear_color: ColorRgba,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
-        match self {
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => {
-                sw.render_cached_with_plugins(display_list, scale_factor, clear_color, plugins)
-            }
-            #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => {
-                sw.render_cached_with_plugins(display_list, scale_factor, clear_color, plugins)
-            }
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => {
-                sw.render_cached_with_plugins(display_list, scale_factor, clear_color, plugins)
-            }
-            Self::CpuRaster(cpu) => {
-                cpu.render_cached_with_plugins(display_list, scale_factor, clear_color, plugins)
-            }
-        }
+        dispatch_surface_mut!(self, inner => inner.render_cached_with_plugins(display_list, scale_factor, clear_color, plugins))
     }
 
     /// Renders retained [`CompositorScene`] directly using the surface's own GPU-cached
@@ -245,39 +222,7 @@ impl GpuSurface {
         overlays: crate::FramePaintLayers<'_>,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
-        match self {
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => sw.render_scene_cached_with_overlays(
-                scene,
-                scale_factor,
-                clear_color,
-                overlays,
-                plugins,
-            ),
-            #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => sw.render_scene_cached_with_overlays(
-                scene,
-                scale_factor,
-                clear_color,
-                overlays,
-                plugins,
-            ),
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => sw.render_scene_cached_with_overlays(
-                scene,
-                scale_factor,
-                clear_color,
-                overlays,
-                plugins,
-            ),
-            Self::CpuRaster(cpu) => cpu.render_scene_cached_with_overlays(
-                scene,
-                scale_factor,
-                clear_color,
-                overlays,
-                plugins,
-            ),
-        }
+        dispatch_surface_mut!(self, inner => inner.render_scene_cached_with_overlays(scene, scale_factor, clear_color, overlays, plugins))
     }
 }
 
@@ -337,14 +282,6 @@ impl GpuSurfaceBackend for GpuSurface {
     }
 
     fn copy_to_pixel_buffer(&mut self, target: &mut PixelBuffer) -> Result<(), GpuSurfaceError> {
-        match self {
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => sw.copy_to_pixel_buffer(target),
-            #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => sw.copy_to_pixel_buffer(target),
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => sw.copy_to_pixel_buffer(target),
-            Self::CpuRaster(cpu) => cpu.copy_to_pixel_buffer(target),
-        }
+        dispatch_surface_mut!(self, inner => inner.copy_to_pixel_buffer(target))
     }
 }

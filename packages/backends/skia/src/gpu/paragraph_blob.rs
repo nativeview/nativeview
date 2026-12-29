@@ -190,6 +190,8 @@ impl super::renderer_cache::SkiaRendererCaches {
             hits: &mut self.stats.typeface_hits,
             misses: &mut self.stats.typeface_misses,
         };
+        // `SkiaGpuCache` requires `Send` across render threads while Skia `TextBlob` is `!Sync`.
+        #[allow(clippy::arc_with_non_send_sync)]
         let built = Arc::new(build_cached_paragraph_blobs(
             &mut ctx,
             &mut self.para_shaped_scratch,

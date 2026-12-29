@@ -16,7 +16,7 @@ use nativeview_tables::transform::Transform2D;
 
 use crate::hooks::CompositorFrameHooks;
 
-use super::{CompositorFrameHook, TargetsOf};
+use super::{CompositorFrameHook, LayoutOffsets, TargetsOf};
 
 /// Ordered [`CompositorFrameHook`]s installed on one backend, deduplicated by concrete `TypeId`.
 pub struct CompositorFrameHookList {
@@ -243,6 +243,32 @@ impl CompositorFrameHookList {
         }
     }
 
+    /// Reconciles every hook after layout completes, supplying per-node [`LayoutOffsets`]
+    /// (sticky clamping and top-layer overlay-origin deltas).
+    #[allow(clippy::too_many_arguments)]
+    pub fn after_layout_with_offsets(
+        &mut self,
+        store: &NodeStore,
+        layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        scroll_of: &dyn Fn(NodeId) -> Option<(NvScrollContainer, (f32, f32))>,
+        offsets_of: &dyn Fn(NodeId) -> LayoutOffsets,
+        scroll_only: bool,
+        comp: &mut Vec<NodeId>,
+        paint: &mut Vec<NodeId>,
+    ) {
+        for (_, h) in &mut self.hooks {
+            h.after_layout_with_offsets(
+                store,
+                layout_of,
+                scroll_of,
+                offsets_of,
+                scroll_only,
+                comp,
+                paint,
+            );
+        }
+    }
+
     /// Notifies every hook that `scroll_id`'s logical offset moved.
     pub fn on_scroll(
         &mut self,
@@ -259,6 +285,31 @@ impl CompositorFrameHookList {
                 scroll_id,
                 scroll_x,
                 scroll_y,
+                composite_dirty,
+                paint_dirty,
+            );
+        }
+    }
+
+    /// Like [`Self::on_scroll`], additionally supplying live [`LayoutOffsets`] for sticky updates.
+    #[allow(clippy::too_many_arguments)]
+    pub fn on_scroll_with_offsets(
+        &mut self,
+        store: &NodeStore,
+        scroll_id: NodeId,
+        scroll_x: f32,
+        scroll_y: f32,
+        offsets_of: &dyn Fn(NodeId) -> LayoutOffsets,
+        composite_dirty: &mut Vec<NodeId>,
+        paint_dirty: &mut Vec<NodeId>,
+    ) {
+        for (_, h) in &mut self.hooks {
+            h.on_scroll_with_offsets(
+                store,
+                scroll_id,
+                scroll_x,
+                scroll_y,
+                offsets_of,
                 composite_dirty,
                 paint_dirty,
             );

@@ -235,8 +235,16 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 .scroll_container_state(store, id)
                 .map(|c| (c, scene.scroll_offset(id)))
         };
-        self.frame_hooks
-            .after_layout(store, &layout_of, &scroll_of, scroll_only, comp, paint);
+        let offsets_of = |id: NodeId| nativeview_compositor::scene_layout_offsets(scene, store, id);
+        self.frame_hooks.after_layout_with_offsets(
+            store,
+            &layout_of,
+            &scroll_of,
+            &offsets_of,
+            scroll_only,
+            comp,
+            paint,
+        );
     }
 
     pub(crate) fn sync_frame_hooks(&mut self, store: &NodeStore, dirty: &[NodeId]) {

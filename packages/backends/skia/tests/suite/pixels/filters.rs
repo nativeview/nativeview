@@ -61,8 +61,8 @@ fn render(filter: &[Filter], color: Rgba) -> PixelBuffer {
 fn expect_matrix(filter: Filter, rgb: (u8, u8, u8)) {
     let buf = render(&[filter], Rgba::rgb(rgb.0, rgb.1, rgb.2));
     let c = |v: u8| f32::from(v) / 255.0;
-    let want = filter.color_matrix().unwrap().apply([c(rgb.0), c(rgb.1), c(rgb.2), 1.0]);
-    let (r, g, b) = buf.get_rgb(60, 60).unwrap();
+    let want = filter.color_matrix().expect("color matrix").apply([c(rgb.0), c(rgb.1), c(rgb.2), 1.0]);
+    let (r, g, b) = buf.get_rgb(60, 60).expect("pixel (60, 60)");
     for (got, want) in [r, g, b].into_iter().zip(want) {
         let want = (want * 255.0).round() as i32;
         assert!((i32::from(got) - want).abs() <= 2, "{filter:?} on {rgb:?}: got {:?}, want {want}", (r, g, b));
@@ -232,7 +232,7 @@ fn filter_and_backdrop_filter_display_list_matches_retained_scene_and_pixels() {
     );
 
     surf_scene
-        .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
+        .render_cached_with_plugins(dl, 1.0, ColorRgba::BLACK, None)
         .expect("display list render");
     surf_scene.copy_to_pixel_buffer(&mut buf_dl).expect("display list pixel copy");
 
@@ -310,7 +310,7 @@ fn backdrop_filter_respects_node_opacity_without_leaking_past_ancestor_isolation
     let dl = b.materialize_display_list();
     let mut surf = CpuSkiaSurface::new(W as u32, W as u32).expect("cpu surface");
     let mut buf_dl = PixelBuffer::new(W as u32, W as u32);
-    surf.render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None).expect("dl render");
+    surf.render_cached_with_plugins(dl, 1.0, ColorRgba::BLACK, None).expect("dl render");
     surf.copy_to_pixel_buffer(&mut buf_dl).expect("dl pixel copy");
     assert_eq!(buf.pixels(), buf_dl.pixels(), "DisplayList vs retained parity for opacity+backdrop+fg");
 

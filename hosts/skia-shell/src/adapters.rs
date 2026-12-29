@@ -124,6 +124,9 @@ pub(crate) fn map_app_scene_command(cmd: AppSceneCommand) -> DesktopSceneCommand
         AppSceneCommand::SetBounds { surface_id, bounds } => {
             DesktopSceneCommand::SetBounds { surface_id, bounds: screen_to_window_rect(bounds) }
         }
+        AppSceneCommand::ApplyMorphFrame { surface_id, frame } => {
+            DesktopSceneCommand::SetBounds { surface_id, bounds: screen_to_window_rect(frame.bounds) }
+        }
         AppSceneCommand::SetSceneState { surface_id, state } => DesktopSceneCommand::SetSceneState {
             surface_id,
             state: [

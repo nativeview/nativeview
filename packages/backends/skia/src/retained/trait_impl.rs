@@ -42,6 +42,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     /// Renders `origin_rect` of the retained [`CompositorScene`] (including plugins) through
     /// `filter` (subtree isolation and/or node exclusion masks) onto a single CPU raster surface
     /// and reads back straight-alpha `RGBA8888` bytes directly into an owned `Vec<u8>`.
+    #[allow(clippy::too_many_arguments)]
     pub fn rasterize_filtered_rgba_with_store(
         &self,
         store: &NodeStore,
@@ -143,9 +144,11 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         }
         if scroll_changed > 0 && !self.frame_hooks.is_empty() {
             for i in 0..scroll_changed {
-                let sid = self.layout_tree.scene().last_reconciled_scroll_nodes()[i];
-                let (sx, sy) = self.layout_tree.scene().scroll_offset(sid);
-                self.frame_hooks.on_scroll(store, sid, sx, sy, &mut scroll_comp, &mut scroll_paint);
+                let scene = self.layout_tree.scene();
+                let sid = scene.last_reconciled_scroll_nodes()[i];
+                let (sx, sy) = scene.scroll_offset(sid);
+                let offsets_of = |id: NodeId| nativeview_compositor::scene_layout_offsets(scene, store, id);
+                self.frame_hooks.on_scroll_with_offsets(store, sid, sx, sy, &offsets_of, &mut scroll_comp, &mut scroll_paint);
             }
         }
         let focus_out = self.apply_focus_recovery(store, outcome.focus);
@@ -178,6 +181,23 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             &plugin_dirty,
             base_dirty,
         );
+        let (p_nodes, p_len) = focus_out.preedit;
+        let mut preedit_relayout = false;
+        if p_len > 0 {
+            let (p_dirty, pn) = nativeview_compositor::relayout_preedit_in_scene(
+                self.layout_tree.scene_mut(),
+                store,
+                &p_nodes[..p_len],
+            );
+            if pn > 0 {
+                if !self.frame_hooks.is_empty() {
+                    self.notify_frame_hooks_after_layout(store, false, &mut scroll_comp, &mut scroll_paint);
+                }
+                self.sync_layout_delta(store, &p_dirty[..pn]);
+                dirty_kind = SceneDirtyKind::LayoutOrTree;
+                preedit_relayout = true;
+            }
+        }
         if !self.frame_hooks.is_empty() {
             if !scroll_comp.is_empty() { self.update_scene_composite_nodes(store, &scroll_comp); }
             if !scroll_paint.is_empty() { self.update_scene_paint_nodes(store, &scroll_paint); }
@@ -191,7 +211,9 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
                 }
             }
             // Always consume the request; a layout/tree commit already synced the full scene.
-            if self.frame_hooks.take_needs_full_sync() && dirty_kind != SceneDirtyKind::LayoutOrTree {
+            if self.frame_hooks.take_needs_full_sync()
+                && (dirty_kind != SceneDirtyKind::LayoutOrTree || preedit_relayout)
+            {
                 self.sync_full_scene(store);
             }
         }
@@ -211,7 +233,9 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             SceneDirtyKind::None => 0,
             SceneDirtyKind::CompositeOnly => (changes.touched.len().max(scroll_changed)) as u32,
             SceneDirtyKind::PaintOnly | SceneDirtyKind::LayoutOrTree => {
-                chunks_delta.max(changes.removed.len() as u64) as u32
+                chunks_delta
+                    .max(changes.removed.len() as u64)
+                    .max(u64::from(preedit_relayout)) as u32
             }
         };
         Ok(stats)
@@ -240,6 +264,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.scene.clear();
         self.viewport_dirty = true;
         self.focused_node = None;
+        self.preedit_measure.reset();
         self.frame_hooks.reset();
         self.table_registry.reset();
         self.table_events.clear();

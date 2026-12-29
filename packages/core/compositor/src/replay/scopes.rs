@@ -293,7 +293,7 @@ mod tests {
         assert!(s.is_empty());
 
         // Subsequent push starts cleanly at slot 0 (no leaked shape slots).
-        s.push_cutout_clip(rect, &[c3.clone()]);
+        s.push_cutout_clip(rect, std::slice::from_ref(&c3));
         s.flush_to(usize::MAX, |scope, scopes| {
             let DeferredScope::CutoutClip(_, start, count) = scope else { panic!("expected cutout") };
             assert_eq!((start, count), (0, 1));

@@ -79,7 +79,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             comp.clear();
             paint.clear();
             param_dirty.clear();
-            self.frame_hooks.on_scroll(store, scroll_id, clamped_x, clamped_y, &mut comp, &mut paint);
+            let scene = self.layout_tree.scene();
+            let offsets_of = |id: NodeId| nativeview_compositor::scene_layout_offsets(scene, store, id);
+            self.frame_hooks.on_scroll_with_offsets(store, scroll_id, clamped_x, clamped_y, &offsets_of, &mut comp, &mut paint);
             self.frame_hooks.take_param_dirty(&mut param_dirty);
             if !comp.is_empty() { self.update_scene_composite_nodes(store, &comp); }
             if !paint.is_empty() { self.update_scene_paint_nodes(store, &paint); }

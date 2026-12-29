@@ -138,14 +138,16 @@ impl SceneParagraph {
         self.families.clear();
         self.font_settings.clear();
         self.runs.clear();
-        let mut run = NvTextRun::default();
-        run.text_off = ArenaOffset::ZERO;
-        run.text_len = ByteLen(text.len() as u32);
-        run.node_id = owner_para;
-        run.color = color.to_u32();
-        run.font_size = font_size;
-        run.font_weight = font_weight;
-        run.line_height_unit = nativeview_abi::NV_LINE_HEIGHT_AUTO;
+        let run = NvTextRun {
+            text_off: ArenaOffset::ZERO,
+            text_len: ByteLen(text.len() as u32),
+            node_id: owner_para,
+            color: color.to_u32(),
+            font_size,
+            font_weight,
+            line_height_unit: nativeview_abi::NV_LINE_HEIGHT_AUTO,
+            ..NvTextRun::default()
+        };
         self.runs.push(run);
         let inherited = resolve_inherited_text(store, owner_para, Default::default());
         self.span = NvParagraphSpan {

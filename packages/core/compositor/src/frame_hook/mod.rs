@@ -16,6 +16,32 @@ use nativeview_tables::transform::Transform2D;
 
 pub use list::CompositorFrameHookList;
 
+/// Per-node layout-space translation offsets applied between layout and viewport space:
+/// CSS `position: sticky` clamping and top-layer overlay origin deltas.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LayoutOffsets {
+    /// CSS `position: sticky` offset `(dx, dy)` in logical points (`[0.0, 0.0]` when unshifted).
+    pub sticky: [f32; 2],
+    /// When the node is an open hoisted top-layer overlay root, `Some([origin_x - rect.x,
+    /// origin_y - rect.y])` (indicating that ancestor scroll/transforms above it do not apply).
+    pub overlay_delta: Option<[f32; 2]>,
+}
+
+/// Resolves `id`'s live sticky clamp and top-layer overlay-origin delta from a [`LaidOutScene`].
+#[inline]
+pub fn scene_layout_offsets<L: StoreLayoutEngine>(
+    scene: &LaidOutScene<L>,
+    store: &NodeStore,
+    id: NodeId,
+) -> LayoutOffsets {
+    let (sx, sy) = scene.compute_sticky_delta(store, id);
+    let overlay_delta = scene.resolved_overlay(id).and_then(|ro| {
+        let base = scene.layout_of(id)?;
+        Some([ro.origin_x - base.x, ro.origin_y - base.y])
+    });
+    LayoutOffsets { sticky: [sx, sy], overlay_delta }
+}
+
 /// Resolved (pre-animation) paint targets of a node: what it settles to once animations end.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NodeTargets {
@@ -144,6 +170,22 @@ pub trait CompositorFrameHook: Send + 'static {
     ) {
     }
 
+    /// Like [`Self::after_layout`], additionally providing per-node [`LayoutOffsets`] (sticky
+    /// clamping and top-layer overlay-origin deltas) for pixel-exact canonical viewport projection.
+    #[allow(clippy::too_many_arguments)]
+    fn after_layout_with_offsets(
+        &mut self,
+        store: &NodeStore,
+        layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        scroll_of: &dyn Fn(NodeId) -> Option<(NvScrollContainer, (f32, f32))>,
+        _offsets_of: &dyn Fn(NodeId) -> LayoutOffsets,
+        scroll_only: bool,
+        composite_dirty: &mut Vec<NodeId>,
+        paint_dirty: &mut Vec<NodeId>,
+    ) {
+        self.after_layout(store, layout_of, scroll_of, scroll_only, composite_dirty, paint_dirty);
+    }
+
     /// Notifies the hook that `scroll_id`'s logical offset moved to `(scroll_x, scroll_y)` without
     /// running layout, appending affected nodes to `composite_dirty` / `paint_dirty`.
     fn on_scroll(
@@ -155,6 +197,22 @@ pub trait CompositorFrameHook: Send + 'static {
         _composite_dirty: &mut Vec<NodeId>,
         _paint_dirty: &mut Vec<NodeId>,
     ) {
+    }
+
+    /// Like [`Self::on_scroll`], additionally providing per-node [`LayoutOffsets`] so sticky
+    /// offsets update live as scroll containers move.
+    #[allow(clippy::too_many_arguments)]
+    fn on_scroll_with_offsets(
+        &mut self,
+        store: &NodeStore,
+        scroll_id: NodeId,
+        scroll_x: f32,
+        scroll_y: f32,
+        _offsets_of: &dyn Fn(NodeId) -> LayoutOffsets,
+        composite_dirty: &mut Vec<NodeId>,
+        paint_dirty: &mut Vec<NodeId>,
+    ) {
+        self.on_scroll(store, scroll_id, scroll_x, scroll_y, composite_dirty, paint_dirty);
     }
 
     /// Returns `true` when this hook currently overrides at least one node's layout rect.

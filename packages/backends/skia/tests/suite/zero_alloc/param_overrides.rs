@@ -54,10 +54,10 @@ impl SkiaTableSystem for ProbePlugin {
             .map_or(authored, |ov| ov.values[0]);
         if node == self.0.node_a {
             self.0.paints_a.fetch_add(1, Ordering::Relaxed);
-            *self.0.last_a.lock().unwrap() = val;
+            *self.0.last_a.lock().expect("lock last_a") = val;
         } else if node == self.0.node_b {
             self.0.paints_b.fetch_add(1, Ordering::Relaxed);
-            *self.0.last_b.lock().unwrap() = val;
+            *self.0.last_b.lock().expect("lock last_b") = val;
         }
         let paint = skia_safe::Paint::new(
             skia_safe::Color4f::new((val / 10.0).clamp(0.0, 1.0), 0.2, 0.4, 1.0),
@@ -81,22 +81,22 @@ impl CompositorFrameHook for ScriptedParamHook {
     fn sync_nodes(&mut self, _: &NodeStore, _: &[NodeId], _: TargetsOf<'_>) {}
     fn advance(&mut self, _: f32) -> bool { false }
     fn advance_collecting(&mut self, _: f32, _: &mut Vec<NodeId>, _: &mut Vec<NodeId>) -> bool {
-        !self.pending_dirty.lock().unwrap().is_empty()
+        !self.pending_dirty.lock().expect("lock pending_dirty").is_empty()
     }
     fn needs_next_frame(&self) -> bool { false }
     fn set_reduce_animations(&mut self, _: bool) -> bool { false }
     fn has_param_overrides(&self) -> bool {
-        !self.overrides.lock().unwrap().is_empty()
+        !self.overrides.lock().expect("lock overrides").is_empty()
     }
     fn collect_all_param_overrides(&self, out: &mut Vec<NvParamOverride>) {
-        out.extend_from_slice(&self.overrides.lock().unwrap());
+        out.extend_from_slice(&self.overrides.lock().expect("lock overrides"));
     }
     fn take_param_dirty(&mut self, out: &mut Vec<NodeId>) {
-        out.extend(self.pending_dirty.lock().unwrap().drain(..));
+        out.append(&mut self.pending_dirty.lock().expect("lock pending_dirty"));
     }
     fn reset(&mut self) {
-        self.overrides.lock().unwrap().clear();
-        self.pending_dirty.lock().unwrap().clear();
+        self.overrides.lock().expect("lock overrides").clear();
+        self.pending_dirty.lock().expect("lock pending_dirty").clear();
     }
 }
 

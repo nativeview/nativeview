@@ -39,6 +39,22 @@ pub trait EditHostBackend {
 
     /// Invalidates cached paint state for `node` after an edit visually mutated it.
     fn invalidate_edit_node_paint(&mut self, store: &NodeStore, node: NodeId);
+
+    /// Notifies the backend when live IME preedit state changes on `target_node` (or is cleared),
+    /// allowing intrinsic leaf measurement to include active preedit text and relayout if wrapping
+    /// changes the field's height.
+    #[inline]
+    fn on_edit_ime_state_changed(
+        &mut self,
+        _store: &NodeStore,
+        _target_node: NodeId,
+        _preedit: Option<(&str, usize)>,
+    ) {
+    }
+
+    /// Clears any cached IME preedit measurement state when composition is cancelled via `&self`.
+    #[inline]
+    fn clear_edit_ime_preedit(&self, _node: NodeId) {}
 }
 
 /// Repaints what a control changed besides itself.
@@ -116,8 +132,13 @@ pub trait RetainedEditHost: EditHostBackend {
         ts: TimestampUs,
         out: &mut EventBatchBuf,
     ) -> bool {
-        self.edit_table_registry()
-            .any_edit_handler(|h| h.cancel_composition(node, surface_id, ts, out))
+        let cancelled = self
+            .edit_table_registry()
+            .any_edit_handler(|h| h.cancel_composition(node, surface_id, ts, out));
+        if cancelled {
+            self.clear_edit_ime_preedit(node);
+        }
+        cancelled
     }
 
     /// Logical viewport rectangle of the live caret or active IME preedit span.
@@ -187,6 +208,28 @@ pub trait RetainedEditHost: EditHostBackend {
             self.edit_table_registry()
                 .dispatch_edit_ime(&mut ctx, id, event)
         };
+        if out.handled {
+            let target_node = self
+                .edit_table_registry()
+                .edit_handler_for(store, id)
+                .and_then(|h| h.caret_node(id))
+                .unwrap_or(id);
+            match event {
+                EditImeEvent::Preedit { text, .. } if !text.is_empty() && self.is_composing() => {
+                    let caret_byte = self
+                        .edit_table_registry()
+                        .find_edit_handler(|h| h.selection_bytes(target_node))
+                        .map_or(usize::MAX, |(_, caret)| caret);
+                    self.on_edit_ime_state_changed(store, target_node, Some((text, caret_byte)));
+                }
+                EditImeEvent::Preedit { .. }
+                | EditImeEvent::Commit(_)
+                | EditImeEvent::Disabled => {
+                    self.on_edit_ime_state_changed(store, target_node, None);
+                }
+                EditImeEvent::Enabled => {}
+            }
+        }
         if out.visual_changed {
             self.invalidate_edit_node_paint(store, id);
             repaint_others(self, store);

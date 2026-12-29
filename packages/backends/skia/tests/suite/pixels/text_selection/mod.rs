@@ -24,7 +24,7 @@ fn make_backend(vw: f32, vh: f32, scale: f32) -> SkiaBackend<nativeview_layout::
 fn count_matching_pixels(buf: &PixelBuffer, pred: impl Fn(u8, u8, u8, u8) -> bool) -> usize {
     let mut n = 0usize;
     let rgba = buf.to_rgba8();
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         if pred(px[0], px[1], px[2], px[3]) {
             n += 1;
         }

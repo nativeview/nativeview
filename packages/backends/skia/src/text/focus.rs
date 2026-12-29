@@ -20,9 +20,10 @@ use nativeview_layout::EditHandler;
 use crate::table_system::SkiaTableSystem;
 use crate::SkiaBackend;
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct FocusReconcileOutcome {
     pub dirty: [Option<NodeId>; 2],
+    pub preedit: ([NodeId; 2], usize),
 }
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
@@ -106,11 +107,15 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let prev = self.focused_node;
         let tracker = self.layout_tree.interaction_tracker();
         if prev == node_id && tracker.focused() == node_id && (node_id.is_none() || tracker.focus_modality() == modality) {
+            self.drain_pending_preedit_relayout(store);
             return;
         }
         if prev != node_id {
             self.focused_node = node_id;
             self.table_registry.retained().for_each_edit_handler(|h| h.on_focus_changed(store, prev, node_id));
+            self.clear_and_drain_preedit_relayout(store);
+        } else {
+            self.drain_pending_preedit_relayout(store);
         }
         // Every node whose interaction state flips repaints: the old and new focus and each
         // ancestor gaining or losing `:focus-within`, however deep the tree.
@@ -176,11 +181,14 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     /// Mirrors the commit's scene focus recovery into `focused_node` and registered edit handlers.
+    /// Preedit relayout nodes are returned rather than laid out immediately so `SkiaBackend::commit`
+    /// can finish `sync_scene_for_commit` with intact `changed_rects()` before running preedit relayout.
     pub(crate) fn apply_focus_recovery(&mut self, store: &NodeStore, recovery: FocusRecoveryResult) -> FocusReconcileOutcome {
         match recovery {
             FocusRecoveryResult::Moved { previous, next, .. } => {
                 self.focused_node = Some(next);
                 self.table_registry.retained().for_each_edit_handler(|h| h.on_focus_changed(store, previous, Some(next)));
+                let preedit = self.collect_preedit_relayout(true);
                 let prev_live = previous.filter(|&p| p != next && store.is_live(p));
                 let (mut hook_buf, mut hook_len) = ([NodeId::ROOT; 2], 0);
                 for id in [prev_live, Some(next)].into_iter().flatten() {
@@ -189,28 +197,61 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                     hook_len += 1;
                 }
                 self.sync_frame_hooks(store, &hook_buf[..hook_len]);
-                FocusReconcileOutcome { dirty: [prev_live, Some(next)] }
+                FocusReconcileOutcome { dirty: [prev_live, Some(next)], preedit }
             }
             FocusRecoveryResult::Cleared { previous } => {
                 self.focused_node = None;
                 self.table_registry.retained().for_each_edit_handler(|h| h.on_focus_changed(store, Some(previous), None));
+                let preedit = self.collect_preedit_relayout(true);
                 let prev_live = store.is_live(previous).then_some(previous);
                 if let Some(p) = prev_live {
                     self.bump_plugin_epoch(p);
                     self.sync_frame_hooks(store, &[p]);
                 }
-                FocusReconcileOutcome { dirty: [prev_live, None] }
+                FocusReconcileOutcome { dirty: [prev_live, None], preedit }
             }
             FocusRecoveryResult::Unchanged => {
-                let Some(id) = self.focused_node.or_else(|| self.layout_tree.interaction_tracker().focused()) else {
-                    return FocusReconcileOutcome::default();
-                };
-                if self.focused_node == Some(id) && store.is_live(id) {
+                if let Some(id) = self.focused_node.or_else(|| self.layout_tree.interaction_tracker().focused())
+                    && self.focused_node == Some(id)
+                    && store.is_live(id)
+                {
                     self.table_registry.retained().for_each_edit_handler(|h| h.on_commit_sync(store, id));
                 }
-                FocusReconcileOutcome::default()
+                let stale = self.preedit_measure.active_node().is_some_and(|active| {
+                    !self.table_registry.retained().any_edit_handler(|h| h.is_composing())
+                        || !store.is_live(active)
+                });
+                FocusReconcileOutcome { dirty: [None, None], preedit: self.collect_preedit_relayout(stale) }
             }
         }
+    }
+
+    fn collect_preedit_relayout(&self, clear: bool) -> ([NodeId; 2], usize) {
+        if clear {
+            self.preedit_measure.collect_clear_and_pending()
+        } else if let Some(id) = self.preedit_measure.take_pending_relayout() {
+            ([id, NodeId::ROOT], 1)
+        } else {
+            ([NodeId::ROOT; 2], 0)
+        }
+    }
+
+    /// Drains any pending preedit relayout marker left by an `&self` composition cancel.
+    pub(crate) fn drain_pending_preedit_relayout(&mut self, store: &NodeStore) {
+        if let Some(pending) = self.preedit_measure.take_pending_relayout() {
+            self.relayout_preedit_nodes(store, &[pending]);
+        }
+    }
+
+    fn clear_and_drain_preedit_relayout(&mut self, store: &NodeStore) {
+        let (nodes, n) = self.preedit_measure.collect_clear_and_pending();
+        if n > 0 { self.relayout_preedit_nodes(store, &nodes[..n]); }
+    }
+
+    /// Re-measures and relays out `nodes` whose live IME preedit text changed outside `NodeStore`.
+    pub(crate) fn relayout_preedit_nodes(&mut self, store: &NodeStore, nodes: &[NodeId]) {
+        let (dirty, n) = nativeview_compositor::relayout_preedit_in_scene(self.layout_tree.scene_mut(), store, nodes);
+        if n > 0 { self.sync_layout_delta(store, &dirty[..n]); }
     }
 }
 
@@ -245,5 +286,14 @@ impl<L: StoreLayoutEngine> EditHostBackend for SkiaBackend<L> {
     #[inline]
     fn invalidate_edit_node_paint(&mut self, store: &NodeStore, node: NodeId) {
         self.invalidate_node_paint(store, node);
+    }
+
+    fn on_edit_ime_state_changed(&mut self, store: &NodeStore, target_node: NodeId, preedit: Option<(&str, usize)>) {
+        let (nodes, n) = self.preedit_measure.collect_ime_change(target_node, preedit);
+        if n > 0 { self.relayout_preedit_nodes(store, &nodes[..n]); }
+    }
+
+    fn clear_edit_ime_preedit(&self, _node: NodeId) {
+        let _ = self.preedit_measure.clear_and_mark_relayout();
     }
 }

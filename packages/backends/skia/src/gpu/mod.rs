@@ -550,28 +550,15 @@ pub trait GpuFramePresenter {
         hud_banner: Option<&str>,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<FrameTelemetry, GpuSurfaceError> {
-        self.begin_frame()?;
-        if let Err(err) = self.render_display_list_with_plugins(
-            display_list,
-            scale_factor,
-            clear_color,
-            hud_banner,
-            plugins,
-        ) {
-            self.abort_frame();
-            return Err(err);
-        }
-        if let Err(err) = self.submit_frame() {
-            self.abort_frame();
-            return Err(err);
-        }
-        match self.present_frame() {
-            Ok(telemetry) => Ok(telemetry),
-            Err(err) => {
-                self.abort_frame();
-                Err(err)
-            }
-        }
+        execute_presenter_frame(self, |p| {
+            p.render_display_list_with_plugins(
+                display_list,
+                scale_factor,
+                clear_color,
+                hud_banner,
+                plugins,
+            )
+        })
     }
 
     /// Executes a complete `begin -> render_scene_with_debug_overlays -> submit -> present` frame.
@@ -583,28 +570,9 @@ pub trait GpuFramePresenter {
         overlays: FramePaintLayers<'_>,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<FrameTelemetry, GpuSurfaceError> {
-        self.begin_frame()?;
-        if let Err(err) = self.render_scene_with_debug_overlays(
-            scene,
-            scale_factor,
-            clear_color,
-            overlays,
-            plugins,
-        ) {
-            self.abort_frame();
-            return Err(err);
-        }
-        if let Err(err) = self.submit_frame() {
-            self.abort_frame();
-            return Err(err);
-        }
-        match self.present_frame() {
-            Ok(telemetry) => Ok(telemetry),
-            Err(err) => {
-                self.abort_frame();
-                Err(err)
-            }
-        }
+        execute_presenter_frame(self, |p| {
+            p.render_scene_with_debug_overlays(scene, scale_factor, clear_color, overlays, plugins)
+        })
     }
 
     /// Executes a complete `begin -> render_scene_with_plugins -> submit -> present` frame.
@@ -624,6 +592,48 @@ pub trait GpuFramePresenter {
             plugins,
         )
     }
+}
+
+/// Executes `begin_frame -> render -> submit_frame -> present_frame`, aborting on error.
+fn execute_presenter_frame<P: GpuFramePresenter + ?Sized>(
+    presenter: &mut P,
+    render: impl FnOnce(&mut P) -> Result<(), GpuSurfaceError>,
+) -> Result<FrameTelemetry, GpuSurfaceError> {
+    presenter.begin_frame()?;
+    if let Err(err) = render(presenter) {
+        presenter.abort_frame();
+        return Err(err);
+    }
+    if let Err(err) = presenter.submit_frame() {
+        presenter.abort_frame();
+        return Err(err);
+    }
+    match presenter.present_frame() {
+        Ok(telemetry) => Ok(telemetry),
+        Err(err) => {
+            presenter.abort_frame();
+            Err(err)
+        }
+    }
+}
+
+/// Validates `Rendered -> Submitted`, runs `submit`, and records submit timing in microseconds.
+pub(super) fn run_submit_stage(
+    state: &mut FrameLifecycleState,
+    submit_us: &mut u64,
+    submit: impl FnOnce() -> Result<(), GpuSurfaceError>,
+) -> Result<(), GpuSurfaceError> {
+    if *state != FrameLifecycleState::Rendered {
+        return Err(GpuSurfaceError::InvalidFrameState {
+            expected: FrameLifecycleState::Rendered.as_str(),
+            actual: state.as_str(),
+        });
+    }
+    let t0 = std::time::Instant::now();
+    submit()?;
+    *submit_us = t0.elapsed().as_micros() as u64;
+    *state = FrameLifecycleState::Submitted;
+    Ok(())
 }
 
 #[cfg(test)]

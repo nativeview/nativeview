@@ -525,17 +525,9 @@ impl<S: NativeSwapchain> GpuFramePresenter for GaneshPresenter<S> {
     }
 
     fn submit_frame(&mut self) -> Result<(), GpuSurfaceError> {
-        if self.state != FrameLifecycleState::Rendered {
-            return Err(GpuSurfaceError::InvalidFrameState {
-                expected: FrameLifecycleState::Rendered.as_str(),
-                actual: self.state.as_str(),
-            });
-        }
-        let t0 = Instant::now();
-        self.inner.submit_native_frame()?;
-        self.submit_us = t0.elapsed().as_micros() as u64;
-        self.state = FrameLifecycleState::Submitted;
-        Ok(())
+        super::run_submit_stage(&mut self.state, &mut self.submit_us, || {
+            self.inner.submit_native_frame()
+        })
     }
 
     fn present_frame(&mut self) -> Result<FrameTelemetry, GpuSurfaceError> {

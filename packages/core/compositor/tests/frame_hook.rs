@@ -125,11 +125,11 @@ impl FrameTickHook for MockMotionTickHook {
     }
 
     fn bind_waker(&mut self, waker: SlotWaker) {
-        *self.0.waker.lock().unwrap() = Some(waker);
+        *self.0.waker.lock().expect("lock waker") = Some(waker);
     }
 
     fn tick(&mut self, _tx: &mut Transaction<'_>, dt_s: f32, _now_ms: u64) -> TickDemand {
-        let mut x = self.0.tx.lock().unwrap();
+        let mut x = self.0.tx.lock().expect("lock tx");
         *x += dt_s * 100.0;
         if *x >= 56.0 {
             *x = 56.0;
@@ -157,7 +157,7 @@ impl FrameTickHook for MockMotionTickHook {
             | OVERRIDE_RECT
             | OVERRIDE_CLIP_RECT
             | OVERRIDE_TOP_LAYER_PROMOTE;
-        ov.transform.translate_x = *self.0.tx.lock().unwrap();
+        ov.transform.translate_x = *self.0.tx.lock().expect("lock tx");
         ov.opacity = 0.75;
         ov.background = ColorRgba::rgb(10, 20, 30);
         ov.rect = NvLayoutRect { x: 1.0, y: 2.0, width: 30.0, height: 40.0 };

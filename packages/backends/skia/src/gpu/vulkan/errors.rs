@@ -46,10 +46,10 @@ mod imp {
         classify_vk_raw_error(res.as_raw())
     }
 
-    /// Classifies a Vulkan surface/swapchain creation or acquisition error.
-    pub(in crate::gpu::vulkan) fn classify_vk_surface_err(
+    fn classify_vk_err(
         res: ash_vk::Result,
         op: &'static str,
+        fallback: fn(String) -> GpuSurfaceError,
     ) -> GpuSurfaceError {
         if let Some(reason) = vk_loss_reason(res) {
             return GpuSurfaceError::context_lost(
@@ -62,7 +62,15 @@ mod imp {
         if res == ash_vk::Result::ERROR_OUT_OF_DATE_KHR {
             return GpuSurfaceError::SwapchainOutOfDate(format!("{op}: {res}"));
         }
-        GpuSurfaceError::SurfaceCreationFailed(format!("{op}: {res}"))
+        fallback(format!("{op}: {res}"))
+    }
+
+    /// Classifies a Vulkan surface/swapchain creation or acquisition error.
+    pub(in crate::gpu::vulkan) fn classify_vk_surface_err(
+        res: ash_vk::Result,
+        op: &'static str,
+    ) -> GpuSurfaceError {
+        classify_vk_err(res, op, GpuSurfaceError::SurfaceCreationFailed)
     }
 
     /// Classifies a Vulkan fence wait/reset, queue submit, or present error.
@@ -70,18 +78,7 @@ mod imp {
         res: ash_vk::Result,
         op: &'static str,
     ) -> GpuSurfaceError {
-        if let Some(reason) = vk_loss_reason(res) {
-            return GpuSurfaceError::context_lost(
-                GpuBackendKind::Vulkan,
-                reason,
-                res.as_raw(),
-                format!("{op}: {res}"),
-            );
-        }
-        if res == ash_vk::Result::ERROR_OUT_OF_DATE_KHR {
-            return GpuSurfaceError::SwapchainOutOfDate(format!("{op}: {res}"));
-        }
-        GpuSurfaceError::PresentFailed(format!("{op}: {res}"))
+        classify_vk_err(res, op, GpuSurfaceError::PresentFailed)
     }
 }
 

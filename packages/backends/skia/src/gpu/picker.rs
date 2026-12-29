@@ -242,41 +242,17 @@ impl GpuSwapchain {
 
     /// Returns live Skia renderer cache telemetry.
     pub fn cache_stats(&self) -> RendererCacheStats {
-        match self {
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => sw.cache_stats(),
-            #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => sw.cache_stats(),
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => sw.cache_stats(),
-            Self::CpuSkia(cpu) => cpu.cache_stats(),
-        }
+        self.renderer().cache_stats()
     }
 
     /// Resets renderer cache hit/miss counters to zero.
     pub fn reset_cache_stats(&self) {
-        match self {
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => sw.reset_cache_stats(),
-            #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => sw.reset_cache_stats(),
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => sw.reset_cache_stats(),
-            Self::CpuSkia(cpu) => cpu.reset_cache_stats(),
-        }
+        self.renderer().reset_cache_stats();
     }
 
     /// Immediately evicts all GPU-backed textures retained by this swapchain's renderer.
     pub fn evict_gpu_caches(&self) {
-        match self {
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => sw.evict_gpu_caches(),
-            #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => sw.evict_gpu_caches(),
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => sw.evict_gpu_caches(),
-            Self::CpuSkia(cpu) => cpu.evict_gpu_caches(),
-        }
+        self.renderer().evict_gpu_caches();
     }
 
     /// Inspects a direct-paint plugin's per-swapchain cache for `slot`.
@@ -285,28 +261,7 @@ impl GpuSwapchain {
         slot: nativeview_store::TableSlot,
         f: impl FnOnce(&T) -> R,
     ) -> Option<R> {
-        match self {
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => sw.inspect_direct_cache(slot, f),
-            #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => sw.inspect_direct_cache(slot, f),
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => sw.inspect_direct_cache(slot, f),
-            Self::CpuSkia(cpu) => cpu.inspect_direct_cache(slot, f),
-        }
-    }
-
-    /// Reads back the last rendered frame into `target` (CPU raster and offscreen GPU surfaces).
-    pub fn copy_to_pixel_buffer(&mut self, target: &mut PixelBuffer) -> Result<(), GpuSurfaceError> {
-        match self {
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => sw.copy_to_pixel_buffer(target),
-            #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => sw.copy_to_pixel_buffer(target),
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => sw.copy_to_pixel_buffer(target),
-            Self::CpuSkia(cpu) => cpu.copy_to_pixel_buffer(target),
-        }
+        self.renderer().inspect_direct_cache(slot, f)
     }
 }
 
@@ -367,6 +322,13 @@ macro_rules! dispatch_swapchain_mut {
             }
         }
     };
+}
+
+impl GpuSwapchain {
+    /// Reads back the last rendered frame into `target` (CPU raster and offscreen GPU surfaces).
+    pub fn copy_to_pixel_buffer(&mut self, target: &mut PixelBuffer) -> Result<(), GpuSurfaceError> {
+        dispatch_swapchain_mut!(self, inner => inner.copy_to_pixel_buffer(target))
+    }
 }
 
 impl GpuFramePresenter for GpuSwapchain {

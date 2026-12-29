@@ -85,6 +85,7 @@ mod frame_ring;
 pub mod hooks;
 pub mod paint_op;
 pub mod paragraph_arena;
+pub mod preedit_measure;
 pub mod property_tree;
 pub mod replay;
 mod scene;
@@ -106,8 +107,8 @@ pub use emit::{
     resolve_effective_is_dark_color_scheme, resolve_plugin_epoch, SceneSyncEnv,
 };
 pub use frame_hook::{
-    node_targets, CompositorFrameHook, CompositorFrameHookList, FrameCommitHooks, NodeTargets,
-    TargetsOf,
+    node_targets, scene_layout_offsets, CompositorFrameHook, CompositorFrameHookList,
+    FrameCommitHooks, LayoutOffsets, NodeTargets, TargetsOf,
 };
 pub use nativeview_layout::StyleCascade;
 pub use hooks::{
@@ -138,6 +139,10 @@ pub use nativeview_tables::tables::{
     default_control_watched_slots, interactive_watched_slots, is_node_rtl, resolve_node_rtl,
 };
 pub use edit_host::{EditHostBackend, RetainedEditHost};
+pub use preedit_measure::{
+    relayout_preedit_in_scene, shift_styled_ranges, splice_preedit_text, PreeditMeasureHook,
+    PreeditMeasureState,
+};
 pub use table_registry::{
     bump_plugin_epoch, next_plugin_epoch, CompositorTableSystem, RetainedTableRegistry,
 };

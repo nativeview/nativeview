@@ -13,6 +13,7 @@ mod editorial_typography;
 mod extensibility_3p_e2e;
 mod focus_recovery;
 mod gpu_context_loss;
+mod ime_preedit_growth;
 mod interaction_overlay_scroll;
 mod multi_run_paragraph;
 mod pixels;
