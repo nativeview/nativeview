@@ -5,6 +5,7 @@ const IOS27: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) Appl
 const DESKTOP26: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Safari/605.1.15";
 const CHROME_IOS: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/135.0.0.0 Mobile/15E148 Safari/604.1";
 
+#[allow(clippy::too_many_arguments)]
 fn sample(ua: &'static str, w: f32, h: f32, dpr: f32, svh: f32, lvh: f32, vw: f32, vh: f32) -> SafariViewportInput<'static> {
     SafariViewportInput {
         user_agent: ua, screen_width: w, screen_height: h, dpr, max_touch_points: 5,

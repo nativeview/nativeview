@@ -7,6 +7,7 @@
 
 mod cpu_decode;
 mod lease;
+mod session_hub;
 mod source;
 mod sync;
 
@@ -21,6 +22,7 @@ pub use nativeview_abi::external_frame::{
     NV_FRAME_FLAG_CPU_MAPPABLE, NV_FRAME_FLAG_GPU_BACKED, NV_FRAME_FLAG_MIRRORED,
     NV_VIDEO_FRAME_MAX_PLANES, NV_VIDEO_FRAME_SIZE, NV_VIDEO_FRAME_VERSION,
 };
+pub use session_hub::{tagged_session_texture_id, TaggedSessionFrameHub};
 pub use source::{
     ExternalFrameHub, ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle,
 };

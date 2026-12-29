@@ -435,17 +435,16 @@ fn verify_schema_detects_hash_drift_and_service_id_drift() {
         },
         host_ctx: core::ptr::null_mut(),
     };
-    assert_eq!(
-        unsafe {
-            reg.register(
-                canonical_id,
-                runtime_hash,
-                (&raw const ops).cast(),
-                size_of::<DummyOps>(),
-            )
-        },
-        NvModStatus::Ok
-    );
+    // SAFETY: `ops` lives on the stack past the end of `reg` use in this test.
+    let register_rc = unsafe {
+        reg.register(
+            canonical_id,
+            runtime_hash,
+            (&raw const ops).cast(),
+            size_of::<DummyOps>(),
+        )
+    };
+    assert_eq!(register_rc, NvModStatus::Ok);
 
     // 1. Exact match -> Ok(true).
     assert_eq!(

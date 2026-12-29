@@ -103,7 +103,7 @@ fn handle_dispatches_sync_wire_isolates_panic_and_drops_state() {
     assert_eq!(captured.0, NvModStatus::Ok.as_i32());
     assert_eq!(captured.1, b"hello");
 
-    // Cancel sentinel (method_id == 0) returns Ok with empty payload.
+    // SAFETY: `handle.ops_ptr()` and `&raw mut captured` remain valid for the synchronous call.
     let rc_cancel = unsafe {
         test_sync_bridge(
             handle.ops_ptr(),
@@ -120,7 +120,7 @@ fn handle_dispatches_sync_wire_isolates_panic_and_drops_state() {
     assert_eq!(captured.0, NvModStatus::Ok.as_i32());
     assert!(captured.1.is_empty());
 
-    // Panic is isolated cleanly as InternalError.
+    // SAFETY: `handle.ops_ptr()` and `&raw mut captured` remain valid; panics are caught inside bridge.
     let rc_panic = unsafe {
         test_sync_bridge(
             handle.ops_ptr(),

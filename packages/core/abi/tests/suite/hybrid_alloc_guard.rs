@@ -52,6 +52,7 @@ fn direct_async_copy_bridge_is_zero_alloc_for_empty_and_single_alloc_owned_buf_f
         buf: NvOwnedBuf,
     ) {
         RECEIVED.fetch_add(1, Ordering::SeqCst);
+        // SAFETY: `buf` is owned by this callback and released once.
         unsafe { direct_async_release_buf(buf) };
     }
 
@@ -59,10 +60,14 @@ fn direct_async_copy_bridge_is_zero_alloc_for_empty_and_single_alloc_owned_buf_f
     // 1. Empty payload round-trip uses the lock-free inline pool: 0 heap allocations, 0 leaks.
     let ((), AllocStats { allocs, live_bytes, .. }) = measure_allocs(|| {
         for i in 1..=32u64 {
+            // SAFETY: allocates a bridge state for this round-trip.
             let b = unsafe { direct_async_copy_create(Some(on_done), std::ptr::null_mut()) };
             assert!(!b.is_null());
+            // SAFETY: `b` is a live bridge state and null/0 denotes an empty payload.
             unsafe { direct_async_copy_trampoline(b, i, 0, std::ptr::null(), 0) };
-            assert_eq!(unsafe { direct_async_copy_after_start(b, 0) }, 0);
+            // SAFETY: completes bridge lifecycle and releases `b`.
+            let after_rc = unsafe { direct_async_copy_after_start(b, 0) };
+            assert_eq!(after_rc, 0);
         }
     });
     assert_eq!(RECEIVED.load(Ordering::SeqCst), 32);
@@ -72,12 +77,16 @@ fn direct_async_copy_bridge_is_zero_alloc_for_empty_and_single_alloc_owned_buf_f
     let payload = [0x5Au8; 128];
     let ((), AllocStats { allocs, live_bytes, .. }) = measure_allocs(|| {
         for i in 1..=16u64 {
+            // SAFETY: allocates a bridge state for this round-trip.
             let b = unsafe { direct_async_copy_create(Some(on_done), std::ptr::null_mut()) };
             assert!(!b.is_null());
+            // SAFETY: `b` is live and `payload` is valid for `payload.len()` bytes.
             unsafe {
                 direct_async_copy_trampoline(b, i, 0, payload.as_ptr(), payload.len());
             }
-            assert_eq!(unsafe { direct_async_copy_after_start(b, 0) }, 0);
+            // SAFETY: completes bridge lifecycle and releases `b`.
+            let after_rc = unsafe { direct_async_copy_after_start(b, 0) };
+            assert_eq!(after_rc, 0);
         }
     });
     assert_eq!(RECEIVED.load(Ordering::SeqCst), 48);

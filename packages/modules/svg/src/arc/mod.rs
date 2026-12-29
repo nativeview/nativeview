@@ -51,7 +51,6 @@ fn push_sweep(
 }
 
 /// Appends a closed axis-aligned ellipse (`MoveTo` at its rightmost point, two half arcs, `Close`).
-#[cfg(feature = "markup")]
 pub(crate) fn push_ellipse(out: &mut Vec<VectorPathCmd>, cx: f32, cy: f32, rx: f32, ry: f32) {
     let right = (cx + rx, cy);
     let left = (cx - rx, cy);
@@ -59,6 +58,18 @@ pub(crate) fn push_ellipse(out: &mut Vec<VectorPathCmd>, cx: f32, cy: f32, rx: f
     push_arc(out, right, (rx, ry), 0.0, false, true, left);
     push_arc(out, left, (rx, ry), 0.0, false, true, right);
     out.push(VectorPathCmd::Close);
+}
+
+/// Builds a closed axis-aligned circle path (`MoveTo` at `(cx + r, cy)`, four cubic Bézier quarter
+/// arcs, and `Close`). Returns an empty path when any coordinate is non-finite or `r <= 0.0`.
+#[must_use]
+pub fn circle_path(cx: f32, cy: f32, r: f32) -> Vec<VectorPathCmd> {
+    if !cx.is_finite() || !cy.is_finite() || !r.is_finite() || r <= 0.0 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(6);
+    push_ellipse(&mut out, cx, cy, r, r);
+    out
 }
 
 /// Largest angle one shape of [`CircularArc::stroke_gradient`] covers: a linear gradient along the

@@ -87,7 +87,7 @@ pub use decoder::{svg_decoders, SvgFlatResourceDecoder};
 pub use markup::{SvgMarkupError, MAX_SVG_MARKUP_BYTES};
 
 pub use nativeview_abi::norm_zero_f32;
-pub use arc::CircularArc;
+pub use arc::{circle_path, CircularArc};
 pub use desc::{
     GRADIENT_SLOT_FILL, GRADIENT_SLOT_STROKE, MAX_SVG_DASH_PAIRS, MAX_SVG_FILTER_SIGMA,
     MAX_SVG_GRADIENT_STOPS, MAX_SVG_MORPHOLOGY_RADIUS, MAX_SVG_SCOPE_DEPTH, MORPHOLOGY_DILATE,

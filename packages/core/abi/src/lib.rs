@@ -114,6 +114,7 @@ pub mod sink;
 pub mod style_types;
 pub mod svg_path;
 pub mod table;
+pub mod text;
 pub mod value;
 
 pub use a11y_action::{char_index_to_byte_offset, A11yAction, ResolvedA11yAction};
@@ -269,6 +270,7 @@ pub use hot_patch::{
     STATE_SNAPSHOT_HEADER_BYTES, STATE_SNAPSHOT_MAGIC, STATE_SNAPSHOT_VERSION,
 };
 pub use table::NV_PRIMARY_SLOT_NONE;
+pub use text::{format_bytes_preview, has_visible_text, is_zero_width_or_invisible_format};
 pub use runtime::{
     FocusMove, NV_FOCUS_DIR_DOWN, NV_FOCUS_DIR_FIRST, NV_FOCUS_DIR_LAST, NV_FOCUS_DIR_LEFT,
     NV_FOCUS_DIR_NEXT, NV_FOCUS_DIR_PREV, NV_FOCUS_DIR_RIGHT, NV_FOCUS_DIR_UP,

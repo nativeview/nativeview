@@ -154,6 +154,29 @@ impl CellMetrics {
         }
     }
 
+    /// Snaps optional layout dimensions `(known_w, known_h)` to whole terminal cell multiples,
+    /// falling back per axis to `default_cols` / `default_rows` when a dimension is missing,
+    /// non-positive, or non-finite, while preserving a `>= 1.0` point floor on cell dimensions.
+    #[must_use]
+    #[inline]
+    pub fn snap_leaf_size(
+        self,
+        known_w: Option<f32>,
+        known_h: Option<f32>,
+        default_cols: u16,
+        default_rows: u16,
+    ) -> (f32, f32) {
+        let cw = self.cell_width.max(1.0);
+        let ch = self.cell_height.max(1.0);
+        let cols = known_w
+            .filter(|w| w.is_finite() && *w > 0.0)
+            .map_or(f32::from(default_cols), |w| (w / cw).round().max(1.0));
+        let rows = known_h
+            .filter(|h| h.is_finite() && *h > 0.0)
+            .map_or(f32::from(default_rows), |h| (h / ch).round().max(1.0));
+        (cols * cw, rows * ch)
+    }
+
     /// Computes aspect-preserving raster pixel dimensions `(px_w, px_h)` for a `cols × rows`
     /// terminal cell rectangle capped uniformly at `max_edge`.
     ///
@@ -428,5 +451,20 @@ mod tests {
             height: 48.0,
         });
         assert_eq!(clipped, CellRect::new(0, 0, 3, 2));
+    }
+
+    #[test]
+    fn snap_leaf_size_snaps_per_axis_and_clamps_fractional_cells_to_one_point() {
+        let m = CellMetrics::default(); // 8x16
+        assert_eq!(m.snap_leaf_size(None, None, 32, 10), (256.0, 160.0));
+        assert_eq!(m.snap_leaf_size(Some(100.0), None, 32, 10), (104.0, 160.0));
+        assert_eq!(m.snap_leaf_size(Some(0.0), Some(-4.0), 32, 12), (256.0, 192.0));
+        assert_eq!(m.snap_leaf_size(Some(f32::NAN), Some(f32::INFINITY), 32, 9), (256.0, 144.0));
+        assert_eq!(m.snap_leaf_size(Some(1.0), Some(1.0), 32, 10), (8.0, 16.0));
+
+        // Fractional cell dimensions (< 1.0) must floor at 1.0 pt rather than shrinking below 1.
+        let sub = CellMetrics::new(0.5, 0.5);
+        assert_eq!(sub.snap_leaf_size(None, None, 32, 10), (32.0, 10.0));
+        assert_eq!(sub.snap_leaf_size(Some(0.25), Some(3.6), 32, 10), (1.0, 4.0));
     }
 }

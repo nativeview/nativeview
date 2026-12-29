@@ -298,3 +298,17 @@ fn translucent_stroke_gradient_preserves_alpha_without_overlap() {
     assert_eq!(caps.len(), 1);
     assert_eq!(caps[0].fill, Some(Paint::Color(ColorRgba::rgba(10, 132, 255, 255))));
 }
+
+#[test]
+fn circle_path_produces_closed_four_cubic_circle_and_guards_degenerate_inputs() {
+    assert!(circle_path(0.0, 0.0, 0.0).is_empty());
+    assert!(circle_path(0.0, 0.0, -5.0).is_empty());
+    assert!(circle_path(f32::NAN, 0.0, 10.0).is_empty());
+    assert!(circle_path(0.0, f32::INFINITY, 10.0).is_empty());
+
+    let cmds = circle_path(12.0, -8.0, 20.0);
+    assert_eq!(cmds.len(), 6);
+    assert_eq!(cmds[0], VectorPathCmd::MoveTo(32.0, -8.0));
+    assert_eq!(cmds[5], VectorPathCmd::Close);
+    assert!(max_radial_error(&cmds[1..5], (32.0, -8.0), (12.0, -8.0), 20.0) < 0.01);
+}
