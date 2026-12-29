@@ -35,11 +35,19 @@ impl EventSinks {
     /// Queues events through `push(queue, surface)` and notifies the host, which dispatches them
     /// synchronously and reports back ([`crate::WebBackend::report_answer`]): the app's answer to
     /// them, `None` when the host dispatched nothing.
+    ///
+    /// A batch has one answer, so what already waits in the queue goes first. While the host applies what the app
+    /// changed, the browser can send the next event (a field that takes the focus, a menu that closes). Its listener
+    /// gets an answer of its own and leaves the one of this event alone.
     pub(crate) fn ask(&self, push: impl FnOnce(&mut EventBatchBuf, SurfaceId)) -> Option<AppAnswer> {
-        self.state.borrow_mut().app_answer = None;
+        let is_waiting = !self.events.borrow().is_empty();
+        if is_waiting {
+            notify_event(&self.on_event);
+        }
+        let outer = self.state.borrow_mut().app_answer.replace(None);
         push(&mut self.events.borrow_mut(), self.surface_id.get());
         notify_event(&self.on_event);
-        self.state.borrow_mut().app_answer.take()
+        std::mem::replace(&mut self.state.borrow_mut().app_answer, outer).flatten()
     }
 
     /// Asks the app about one key down.
@@ -86,7 +94,9 @@ impl crate::WebBackend {
     /// waits for it. A listener's own events are in the first batch after it asked. Batches after
     /// that one carry what the commit caused (a field that took the focus) and answer nothing.
     pub fn report_answer(&self, answer: AppAnswer) {
-        self.event_state.borrow_mut().app_answer.get_or_insert(answer);
+        if let Some(waiting) = &mut self.event_state.borrow_mut().app_answer {
+            waiting.get_or_insert(answer);
+        }
     }
 }
 
@@ -141,7 +151,63 @@ mod tests {
     fn an_answer_nobody_asked_for_is_not_the_next_ones() {
         let backend = host(&[NOTHING]);
         backend.borrow().report_answer(PREVENTED);
+        assert_eq!(backend.borrow().event_state.borrow().app_answer, None, "nobody waits");
         assert_eq!(ask(&backend), Some(NOTHING));
         assert_eq!(backend.borrow().event_state.borrow().app_answer, None, "reading takes it");
+    }
+
+    /// The host dispatches a batch, and what it then changes in the page sends another event at once.
+    #[test]
+    fn an_event_inside_another_does_not_answer_for_it() {
+        let backend = Rc::new(RefCell::new(WebBackend::new()));
+        let (weak, is_busy) = (Rc::downgrade(&backend), Cell::new(false));
+        let inner = Rc::new(Cell::new(Some(PREVENTED)));
+        let seen = Rc::clone(&inner);
+        backend.borrow_mut().set_on_event(move || {
+            // Like `WebAppSession`: a notification while it works only leaves the event in the queue.
+            if is_busy.replace(true) {
+                return;
+            }
+            let backend = weak.upgrade().expect("backend");
+            let mut answers = [PREVENTED, NOTHING].into_iter();
+            loop {
+                let count = backend.borrow_mut().with_pending_events(|batch| {
+                    let count = batch.len();
+                    batch.clear();
+                    count
+                });
+                if count == 0 {
+                    break;
+                }
+                let answer = answers.next().expect("two batches");
+                backend.borrow().report_answer(answer);
+                if answer == PREVENTED {
+                    seen.set(ask(&backend));
+                }
+            }
+            is_busy.set(false);
+        });
+        assert_eq!(ask(&backend), Some(PREVENTED));
+        assert_eq!(inner.get(), None, "the host could not dispatch it yet");
+        assert_eq!(backend.borrow().event_state.borrow().app_answer, None);
+    }
+
+    /// What a listener of a queued event prevents is not what the asking listener's event does.
+    #[test]
+    fn what_waits_in_the_queue_answers_for_itself() {
+        let backend = Rc::new(RefCell::new(WebBackend::new()));
+        let weak = Rc::downgrade(&backend);
+        backend.borrow_mut().set_on_event(move || {
+            let backend = weak.upgrade().expect("backend");
+            let queued = backend.borrow_mut().with_pending_events(|batch| {
+                let queued = batch.events().iter().any(|event| event.timestamp == TimestampUs(7));
+                batch.clear();
+                queued
+            });
+            backend.borrow().report_answer(if queued { PREVENTED } else { NOTHING });
+        });
+        let sinks = backend.borrow().event_sinks();
+        sinks.events.borrow_mut().push_focus(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(7));
+        assert_eq!(ask(&backend), Some(NOTHING));
     }
 }

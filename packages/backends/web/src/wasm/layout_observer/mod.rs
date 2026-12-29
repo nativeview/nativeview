@@ -417,7 +417,7 @@ fn handle_resize_entries(
 
     // Defer the host flush out of Blink's `ResizeObserver` delivery pass into a single coalesced
     // macrotask (`setTimeout(0)`). Synchronous DOM writes inside a `ResizeObserver` callback mutate
-    // sibling observed cells at the same tree depth (e.g. `DataGrid` rows) and trigger browser
+    // sibling observed cells at the same tree depth (e.g. the rows of a table) and trigger browser
     // `ResizeObserver loop completed with undelivered notifications` warnings; queueing the events
     // immediately ensures any intervening user/scroll event drains them together, and the coalesced
     // macrotask flushes before the next animation frame without losing anchor lock or frame latency.

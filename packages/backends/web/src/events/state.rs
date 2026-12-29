@@ -61,8 +61,9 @@ pub struct WebEventState {
     pub draggable_count: u32,
     /// Number of live drop-target nodes.
     pub drop_target_count: u32,
-    /// The app's answer to the DOM event being delivered (`EventSinks::ask`).
-    pub app_answer: Option<super::AppAnswer>,
+    /// The app's answer to the DOM event being delivered, for the listener that waits for it now (`EventSinks::ask`).
+    /// `None` while nobody waits.
+    pub app_answer: Option<Option<super::AppAnswer>>,
     /// Live nodes subscribing to `InteractionEvent::Wheel` (for per-element non-passive wheel).
     pub wheel_nodes: Vec<NodeId>,
 }
