@@ -240,16 +240,20 @@ impl BackDialogDismissFacts<'_> {
     }
 }
 
-/// Facts about an open plain `Overlay` element (`[data-nv-overlay="open"]`, neither `<dialog>`
-/// nor native `HtmlSemantics` `[popover]`) for Back dismissal.
+/// Facts about an open plain `Overlay` element (`[data-nv-overlay="open"]`) or plain ARIA modal
+/// (`[role="dialog"|"alertdialog"][aria-modal="true"]`) — neither `<dialog>` nor native
+/// `HtmlSemantics` `[popover]` — for Back dismissal.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BackPlainOverlayFacts<'a> {
-    /// `data-nv-overlay` attribute value (`"open"`).
+    /// `data-nv-overlay` attribute value (`"open"` / `"closed"` / absent).
     pub overlay_state: Option<&'a str>,
-    /// `data-nv-overlay-close` attribute value (`"closerequest"`, `"any"`, `"none"`, or absent).
+    /// `data-nv-overlay-close` (or `closedby`) attribute value (`"closerequest"`, `"any"`, `"none"`, or absent).
     pub close_policy: Option<&'a str>,
     /// `true` when the plain overlay is modal (`aria-modal="true"` or active focus trap).
     pub modal: bool,
+    /// `true` when the element is a plain ARIA modal dialog (`role="dialog"|"alertdialog"` with
+    /// `aria-modal="true"`) without an explicit `data-nv-overlay="open"` attribute.
+    pub aria_modal_dialog: bool,
     /// `true` when the element carries a native `HtmlSemantics` `popover="manual"` (not promoted
     /// from a plain `Overlay` via `data-nv-plain-popover`), such as a toast viewport.
     pub native_manual_popover: bool,
@@ -260,19 +264,20 @@ pub struct BackPlainOverlayFacts<'a> {
 }
 
 impl BackPlainOverlayFacts<'_> {
-    /// Returns `true` when this plain overlay is open, rendered, and not inert/hidden.
+    /// Returns `true` when this plain overlay (or ARIA modal dialog) is open, rendered, and not
+    /// inert/hidden.
     #[inline]
     pub fn is_open_active(&self) -> bool {
-        self.overlay_state
-            .is_some_and(|v| v.trim().eq_ignore_ascii_case("open"))
-            && !self.inert_or_hidden
-            && self.rendered
-            && !self.native_manual_popover
+        let state_open = match self.overlay_state.map(str::trim) {
+            Some(v) => v.eq_ignore_ascii_case("open"),
+            None => self.aria_modal_dialog,
+        };
+        state_open && !self.inert_or_hidden && self.rendered && !self.native_manual_popover
     }
 
     /// Returns `true` when Back (`Escape`, TV remote Back, or gamepad B) may dismiss this plain
-    /// overlay: requires an explicit `data-nv-overlay-close` of `"closerequest"` or `"any"`.
-    /// Absent `data-nv-overlay-close` (`None`) means passive / `MANUAL` / `Toast` and never
+    /// overlay: requires an explicit `data-nv-overlay-close` (or `closedby`) of `"closerequest"`
+    /// or `"any"`. Absent close policy (`None`) means passive / `MANUAL` / `Toast` and never
     /// swallows Back (matching non-modal `<dialog>` defaulting to `none`).
     #[inline]
     pub fn can_dismiss(&self) -> bool {
@@ -288,19 +293,45 @@ impl BackPlainOverlayFacts<'_> {
     /// reaching background routes or lower overlays.
     #[inline]
     pub fn blocks_back(&self) -> bool {
-        self.is_open_active() && self.modal && !self.can_dismiss()
+        self.is_open_active() && (self.modal || self.aria_modal_dialog) && !self.can_dismiss()
     }
 }
 
-/// CSS selector for non-dialog open overlays, gating `:popover-open` on [`WebCap::Popover`] so
-/// Chromium < 114 Smart TV engines never throw `SyntaxError` from `querySelectorAll`.
+/// CSS selector for non-dialog open overlays (plain `[data-nv-overlay=open]`, ARIA modals
+/// `[role=dialog|alertdialog][aria-modal=true]`, and `[popover]:popover-open` when supported),
+/// gating `:popover-open` on [`WebCap::Popover`] so Chromium < 114 Smart TV engines never throw
+/// `SyntaxError` from `querySelectorAll`.
 #[inline]
 pub const fn non_dialog_overlay_selector(supports_popover: bool) -> &'static str {
     if supports_popover {
-        "[popover]:popover-open,[data-nv-overlay=open]"
+        "[popover]:popover-open,[data-nv-overlay=open],[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]"
     } else {
-        "[data-nv-overlay=open]"
+        "[data-nv-overlay=open],[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]"
     }
+}
+
+/// Unified CSS selector querying `<dialog open>` together with all non-dialog overlays in one
+/// pass so every candidate receives its true unified DOM document-order index (`dom_index`).
+#[inline]
+pub const fn back_overlay_selector(supports_popover: bool) -> &'static str {
+    if supports_popover {
+        "dialog[open],[popover]:popover-open,[data-nv-overlay=open],[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]"
+    } else {
+        "dialog[open],[data-nv-overlay=open],[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]"
+    }
+}
+
+/// Returns `true` when keyboard `Escape` on a plain/ARIA overlay should defer (`DeferNativeEscape`)
+/// to `nativeview-web-html-web`'s CloseWatcher/Escape runtime rather than dispatching
+/// `nvcloserequest` directly from `tv-web`. Standalone ARIA modals / unmanaged plain overlays
+/// carry neither `data-nv-overlay-order` nor `data-nv-plain-popover` and must receive
+/// `nvcloserequest` directly so `Escape` is never silently dropped.
+#[inline]
+pub const fn should_defer_plain_escape_to_web_html(
+    has_overlay_order: bool,
+    has_plain_popover: bool,
+) -> bool {
+    has_overlay_order || has_plain_popover
 }
 
 /// Parses monotonic `data-nv-overlay-order` attribute values stamped by `nativeview-web-html-web`.

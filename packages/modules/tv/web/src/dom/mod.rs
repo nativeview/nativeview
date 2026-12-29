@@ -3,6 +3,10 @@
 //! pure [`crate::rules`] call over facts read here.
 
 
+mod overlay;
+
+pub(crate) use overlay::{handle_back_overlay, has_open_back_overlay};
+
 use js_sys::{Function, Reflect};
 use nativeview_backend_web::parse_dom_node_id;
 use nativeview_backend_web::wasm::document;
@@ -13,11 +17,8 @@ use nativeview_tv::{
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::rules::{
-    ActivationFacts, BackDialogDismissFacts, BackOverlayOutcome, BackOverlayRank,
-    BackPlainOverlayFacts, DomFocus, FocusableFacts, TrapFacts, UNAVAILABLE_SELECTOR,
-    can_dismiss_popover, is_hidden_visibility, is_laid_out, is_text_like_input_type,
-    non_dialog_overlay_selector, parse_overlay_order, pick_topmost_back_overlay,
-    should_synthetically_dismiss_back,
+    ActivationFacts, DomFocus, FocusableFacts, TrapFacts, UNAVAILABLE_SELECTOR,
+    is_hidden_visibility, is_laid_out, is_text_like_input_type,
 };
 use crate::{ActivationTarget, SelectActivation};
 
@@ -27,7 +28,7 @@ const FOCUSABLE_SELECTOR: &str = "a[href][data-nv-id],button[data-nv-id],input[d
     select[data-nv-id],textarea[data-nv-id],summary[data-nv-id],[tabindex][data-nv-id],\
     [contenteditable][data-nv-id]";
 /// Open dialogs, searched in the whole document by Back overlay dismissal.
-const DIALOG_TRAP_SELECTOR: &str = "dialog[open]";
+pub(super) const DIALOG_TRAP_SELECTOR: &str = "dialog[open]";
 /// Navigation focus-trap candidates, searched inside the surface only: a foreign modal outside
 /// it (e.g. a third-party consent `<dialog>`) keeps the browser's own keyboard handling.
 const TRAP_SELECTOR: &str = "dialog[open],[aria-modal=true],[data-nv-focus-trap]";
@@ -154,14 +155,14 @@ fn is_visibility_hidden(el: &web_sys::Element, window: &web_sys::Window) -> bool
         .is_some_and(|v| is_hidden_visibility(&v))
 }
 
-fn laid_out(el: &web_sys::Element, window: &web_sys::Window) -> bool {
+pub(super) fn laid_out(el: &web_sys::Element, window: &web_sys::Window) -> bool {
     let r = el.get_bounding_client_rect();
     is_laid_out(r.width() as f32, r.height() as f32, || {
         is_visibility_hidden(el, window)
     })
 }
 
-fn has_ancestor(el: &web_sys::Element, selector: &str) -> bool {
+pub(super) fn has_ancestor(el: &web_sys::Element, selector: &str) -> bool {
     el.closest(selector).ok().flatten().is_some()
 }
 
@@ -191,7 +192,7 @@ fn has_foreign_modal(root: &web_sys::Element, window: Option<&web_sys::Window>) 
 }
 
 /// [`TrapFacts::rank`] of `el`, `None` when it is not an active trap.
-fn active_trap_rank(
+pub(super) fn active_trap_rank(
     el: &web_sys::Element,
     window: Option<&web_sys::Window>,
     focused: Option<&web_sys::Element>,
@@ -323,179 +324,6 @@ pub(crate) fn active_text_input() -> TextInputContext {
     TextInputContext::from_flags(editable, editable)
 }
 
-fn dialog_can_dismiss(dialog: &web_sys::HtmlDialogElement, modal: bool) -> bool {
-    let el: &web_sys::Element = dialog.as_ref();
-    let rect = el.get_bounding_client_rect();
-    let closed_by = el.get_attribute("closedby");
-    BackDialogDismissFacts {
-        open: dialog.open(),
-        modal,
-        closed_by: closed_by.as_deref(),
-        inert_or_hidden: has_ancestor(el, "[inert],[hidden]"),
-        rendered: rect.width() > 0.0 || rect.height() > 0.0,
-    }
-    .can_dismiss()
-}
-
-/// Plain overlay selector safe on every Chromium version (including Chromium 56–113 Smart TVs).
-const PLAIN_OVERLAY_SELECTOR: &str = "[data-nv-overlay=open]";
-/// Close-request DOM event bridged by `nativeview-web-html-web` into `Custom { name: "close" }`.
-const CLOSE_REQUEST_EVENT: &str = "nvcloserequest";
-
-enum BackCandidateAction {
-    DialogDismiss(web_sys::HtmlDialogElement),
-    PopoverDismiss(web_sys::Element),
-    PlainDismiss(web_sys::Element),
-    Blocked,
-}
-
-fn query_non_dialog_overlays(doc: &web_sys::Document, supports_popover: bool) -> Option<web_sys::NodeList> {
-    let sel = non_dialog_overlay_selector(supports_popover);
-    doc.query_selector_all(sel)
-        .ok()
-        .or_else(|| supports_popover.then(|| doc.query_selector_all(PLAIN_OVERLAY_SELECTOR).ok()).flatten())
-}
-
-fn classify_plain_overlay(el: &web_sys::Element) -> Option<BackCandidateAction> {
-    if el.tag_name() == "DIALOG" {
-        return None;
-    }
-    let has_popover = el.has_attribute("popover");
-    let plain_promoted = el.has_attribute("data-nv-plain-popover");
-    let native_manual_popover = has_popover
-        && !plain_promoted
-        && el
-            .get_attribute("popover")
-            .is_some_and(|m| m.trim().eq_ignore_ascii_case("manual"));
-    if has_popover && !plain_promoted && !native_manual_popover {
-        return None;
-    }
-    let overlay_state = el.get_attribute("data-nv-overlay");
-    let close_policy = el.get_attribute("data-nv-overlay-close");
-    let modal = el.get_attribute("aria-modal").as_deref() == Some("true")
-        || el
-            .get_attribute("data-nv-focus-trap")
-            .is_some_and(|v| !v.trim().eq_ignore_ascii_case("false"));
-    let rect = el.get_bounding_client_rect();
-    let facts = BackPlainOverlayFacts {
-        overlay_state: overlay_state.as_deref(),
-        close_policy: close_policy.as_deref(),
-        modal,
-        native_manual_popover,
-        inert_or_hidden: has_ancestor(el, "[inert],[hidden]"),
-        rendered: rect.width() > 0.0 || rect.height() > 0.0,
-    };
-    if facts.can_dismiss() {
-        Some(BackCandidateAction::PlainDismiss(el.clone()))
-    } else if facts.blocks_back() {
-        Some(BackCandidateAction::Blocked)
-    } else {
-        None
-    }
-}
-
-/// Evaluates top-layer overlays (`<dialog open>`, `[popover]:popover-open`, and plain
-/// `[data-nv-overlay="open"]` rows) in top-layer show order (`data-nv-overlay-order`, falling
-/// back to modal-nesting and document order when unstamped) on `Back` before the app handler runs.
-pub(crate) fn handle_back_overlay(key: &str) -> BackOverlayOutcome {
-    let Some(doc) = document() else {
-        return BackOverlayOutcome::NoOverlay;
-    };
-    let window = web_sys::window();
-    let synthetic = should_synthetically_dismiss_back(key);
-    let supports_popover = nativeview_backend_web::web_caps().has(nativeview_backend_web::WebCap::Popover);
-
-    let mut ranks: Vec<BackOverlayRank> = Vec::new();
-    let mut actions: Vec<BackCandidateAction> = Vec::new();
-    let mut modal_dialogs: Vec<web_sys::Element> = Vec::new();
-
-    if let Some(dialogs) = doc.query_selector_all(DIALOG_TRAP_SELECTOR).ok() {
-        for i in 0..dialogs.length() {
-            let Some(el) = dialogs.item(i).and_then(|n| n.dyn_into::<web_sys::Element>().ok()) else {
-                continue;
-            };
-            let Some(dialog) = el.dyn_ref::<web_sys::HtmlDialogElement>() else {
-                continue;
-            };
-            let is_modal = active_trap_rank(&el, window.as_ref(), None).is_some();
-            if is_modal {
-                modal_dialogs.push(el.clone());
-            }
-            let order = parse_overlay_order(el.get_attribute("data-nv-overlay-order").as_deref());
-            if dialog_can_dismiss(dialog, is_modal) {
-                ranks.push(BackOverlayRank::new(order, if is_modal { 2 } else { 0 }, i as usize));
-                actions.push(BackCandidateAction::DialogDismiss(dialog.clone()));
-            } else if is_modal {
-                ranks.push(BackOverlayRank::new(order, 2, i as usize));
-                actions.push(BackCandidateAction::Blocked);
-            }
-        }
-    }
-
-    if let Some(list) = query_non_dialog_overlays(&doc, supports_popover) {
-        for i in 0..list.length() {
-            let Some(el) = list.item(i).and_then(|n| n.dyn_into::<web_sys::Element>().ok()) else {
-                continue;
-            };
-            let action = if let Some(plain_action) = classify_plain_overlay(&el) {
-                plain_action
-            } else if supports_popover
-                && el.matches("[popover]:popover-open").unwrap_or(false)
-                && can_dismiss_popover(
-                    el.get_attribute("popover").as_deref(),
-                    has_ancestor(&el, "[inert],[hidden]"),
-                )
-            {
-                BackCandidateAction::PopoverDismiss(el.clone())
-            } else {
-                continue;
-            };
-            let inside_modal = modal_dialogs.iter().any(|m| m.contains(Some(&el)));
-            let order = parse_overlay_order(el.get_attribute("data-nv-overlay-order").as_deref());
-            ranks.push(BackOverlayRank::new(order, if inside_modal { 3 } else { 1 }, i as usize));
-            actions.push(action);
-        }
-    }
-
-    let Some(best_idx) = pick_topmost_back_overlay(&ranks) else {
-        return BackOverlayOutcome::NoOverlay;
-    };
-    match &actions[best_idx] {
-        BackCandidateAction::Blocked => BackOverlayOutcome::BlockedByModal,
-        BackCandidateAction::DialogDismiss(dialog) => {
-            if !synthetic {
-                return BackOverlayOutcome::DeferNativeEscape;
-            }
-            dialog.close();
-            BackOverlayOutcome::Dismissed
-        }
-        BackCandidateAction::PopoverDismiss(el) => {
-            if !synthetic {
-                return BackOverlayOutcome::DeferNativeEscape;
-            }
-            if let Some(hide) = method(el, "hidePopover")
-                && hide.call0(el).is_ok()
-            {
-                BackOverlayOutcome::Dismissed
-            } else {
-                BackOverlayOutcome::NoOverlay
-            }
-        }
-        BackCandidateAction::PlainDismiss(el) => {
-            if !synthetic {
-                return BackOverlayOutcome::DeferNativeEscape;
-            }
-            if let Ok(ev) = web_sys::Event::new(CLOSE_REQUEST_EVENT)
-                && el.dispatch_event(&ev).is_ok()
-            {
-                BackOverlayOutcome::Dismissed
-            } else {
-                BackOverlayOutcome::NoOverlay
-            }
-        }
-    }
-}
-
 fn holds_dom_focus(el: &web_sys::Element) -> bool {
     document().and_then(|d| d.active_element()).as_ref() == Some(el)
 }
@@ -528,7 +356,7 @@ fn reveal(el: &web_sys::Element) {
     }
 }
 
-fn method(obj: &JsValue, name: &str) -> Option<Function> {
+pub(super) fn method(obj: &JsValue, name: &str) -> Option<Function> {
     Reflect::get(obj, &JsValue::from_str(name))
         .ok()?
         .dyn_into()

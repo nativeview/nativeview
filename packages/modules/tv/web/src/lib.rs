@@ -36,6 +36,7 @@
 //! [`WebBackend::run_key_down`].
 
 
+pub mod back_guard;
 #[cfg(test)]
 mod dispatch_tests;
 #[cfg(target_arch = "wasm32")]
@@ -114,11 +115,15 @@ struct Inner {
     /// so its dropped auto-repeats are consumed too (unhandled keys' repeats pass through).
     owned_actions: Cell<u64>,
     /// The key interceptor and default action registered by [`WebTvController::install`].
-    hooks: Cell<Option<(InputHookId, InputHookId)>>,
+    pub(crate) hooks: Cell<Option<(InputHookId, InputHookId)>>,
     /// The backend's key path for synthetic key downs (gamepad `B`), set by `install`.
-    keys: RefCell<Option<WebKeyDispatcher>>,
+    pub(crate) keys: RefCell<Option<WebKeyDispatcher>>,
     #[cfg(target_arch = "wasm32")]
     gamepad: RefCell<Option<gamepad_poller::GamepadPoller>>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) back_guard: RefCell<back_guard::BackHistoryGuard>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) self_weak: RefCell<Weak<Inner>>,
 }
 
 /// Shared handle to one surface's TV focus controller (cheap to clone).
@@ -143,22 +148,29 @@ impl WebTvController {
         engine
             .throttle_mut()
             .set_interval_us(config.repeat_interval_us);
-        Self {
-            inner: Rc::new(Inner {
-                platform: config.platform,
-                state: RefCell::new(TvState {
-                    engine,
-                    #[cfg(target_arch = "wasm32")]
-                    dom: dom::DomFocusables::default(),
-                }),
-                handler: RefCell::default(),
-                owned_actions: Cell::new(0),
-                hooks: Cell::new(None),
-                keys: RefCell::new(None),
+        let inner = Rc::new(Inner {
+            platform: config.platform,
+            state: RefCell::new(TvState {
+                engine,
                 #[cfg(target_arch = "wasm32")]
-                gamepad: RefCell::new(None),
+                dom: dom::DomFocusables::default(),
             }),
+            handler: RefCell::default(),
+            owned_actions: Cell::new(0),
+            hooks: Cell::new(None),
+            keys: RefCell::new(None),
+            #[cfg(target_arch = "wasm32")]
+            gamepad: RefCell::new(None),
+            #[cfg(target_arch = "wasm32")]
+            back_guard: RefCell::default(),
+            #[cfg(target_arch = "wasm32")]
+            self_weak: RefCell::new(Weak::new()),
+        });
+        #[cfg(target_arch = "wasm32")]
+        {
+            *inner.self_weak.borrow_mut() = Rc::downgrade(&inner);
         }
+        Self { inner }
     }
 
     /// Creates a controller, registers it as `backend`'s key interceptor, and (on `wasm32`)
@@ -185,7 +197,16 @@ impl WebTvController {
         if config.gamepad {
             controller.enable_gamepad();
         }
+        controller.sync_back_history_guard();
         controller
+    }
+
+    /// Reconciles the Chrome 120–125 Android `popstate` history sentinel against currently open
+    /// overlays (no-op off `wasm32`, on desktop browsers, when `CloseWatcher` exists, or when
+    /// `nativeview-web-html-web` already owns the sentinel).
+    pub fn sync_back_history_guard(&self) {
+        #[cfg(target_arch = "wasm32")]
+        self.inner.sync_back_history_guard();
     }
 
     /// Removes the key interceptor from `backend` and releases the gamepad poller and action
@@ -198,6 +219,8 @@ impl WebTvController {
         let keys = self.inner.keys.try_borrow_mut().ok().and_then(|mut k| k.take());
         drop(keys);
         self.disable_gamepad();
+        #[cfg(target_arch = "wasm32")]
+        self.inner.uninstall_back_history_guard();
         self.clear_action_handler();
     }
 
@@ -248,36 +271,20 @@ impl WebTvController {
     }
 
     /// Starts the W3C Gamepad poller (runs only while a standard-mapping gamepad is connected).
-    /// On Xbox the poller switches Edge's gamepad-as-keyboard emulation off while it lives, so
-    /// presses are not delivered twice. No-op off `wasm32`.
+    /// On Xbox switches Edge's gamepad-as-keyboard emulation off while active. No-op off `wasm32`.
     pub fn enable_gamepad(&self) {
         #[cfg(target_arch = "wasm32")]
         {
-            // Drop the old poller first: it restores the emulation mode the new one saves.
             self.disable_gamepad();
-            let poller = gamepad_poller::GamepadPoller::attach(
-                Rc::downgrade(&self.inner),
-                self.inner.platform,
-            );
-            if let Ok(mut slot) = self.inner.gamepad.try_borrow_mut() {
-                *slot = poller;
-            }
+            let poller = gamepad_poller::GamepadPoller::attach(Rc::downgrade(&self.inner), self.inner.platform);
+            if let Ok(mut slot) = self.inner.gamepad.try_borrow_mut() { *slot = poller; }
         }
     }
 
-    /// Stops the gamepad poller, removes its window listeners, and restores the page's Xbox
-    /// gamepad emulation mode.
+    /// Stops the gamepad poller, removes its window listeners, and restores Xbox emulation mode.
     pub fn disable_gamepad(&self) {
         #[cfg(target_arch = "wasm32")]
-        {
-            let poller = self
-                .inner
-                .gamepad
-                .try_borrow_mut()
-                .ok()
-                .and_then(|mut p| p.take());
-            drop(poller);
-        }
+        drop(self.inner.gamepad.try_borrow_mut().ok().and_then(|mut p| p.take()));
     }
 
     /// The TV action of a key down (`None`: not a TV key); binds the key's surface root.
@@ -364,7 +371,7 @@ impl DefaultAction<WebKeyContext> for WebTvController {
 }
 
 impl Inner {
-    fn press_back_button(&self, repeat: bool, timestamp_us: u64) -> Disposition {
+    pub(crate) fn press_back_button(&self, repeat: bool, timestamp_us: u64) -> Disposition {
         let Some(keys) = self.keys.try_borrow().ok().and_then(|k| k.clone()) else {
             return Disposition::PassThrough;
         };
@@ -453,7 +460,10 @@ impl Inner {
             }
             FocusOutcome::Action(action) => self.dispatch_action(action, focused, key, target),
         };
-        self.settle(action, disposition)
+        let res = self.settle(action, disposition);
+        #[cfg(target_arch = "wasm32")]
+        self.sync_back_history_guard();
+        res
     }
 
     /// Syncs the engine to `node` (a text field Back is about to blur), so the next move starts
@@ -622,25 +632,13 @@ trait ActivationTarget {
     fn focus_and_reveal(&self) -> bool;
 }
 
-/// Native: there is no DOM (uninhabited).
 #[cfg(not(target_arch = "wasm32"))]
 enum NoDom {}
 
 #[cfg(not(target_arch = "wasm32"))]
 impl ActivationTarget for NoDom {
-    fn activation(&self, _key: &str) -> SelectActivation {
-        match *self {}
-    }
-
-    fn click(&self) {
-        match *self {}
-    }
-
-    fn show_picker(&self) -> bool {
-        match *self {}
-    }
-
-    fn focus_and_reveal(&self) -> bool {
-        match *self {}
-    }
+    fn activation(&self, _key: &str) -> SelectActivation { match *self {} }
+    fn click(&self) { match *self {} }
+    fn show_picker(&self) -> bool { match *self {} }
+    fn focus_and_reveal(&self) -> bool { match *self {} }
 }

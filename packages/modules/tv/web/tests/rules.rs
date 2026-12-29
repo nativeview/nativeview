@@ -4,8 +4,9 @@
 use nativeview_tv_web::rules::{
     ActivationFacts, BackDialogDismissFacts, BackOverlayRank, BackPlainOverlayFacts,
     FocusableFacts, MAX_GAMEPADS, TrapFacts, UNAVAILABLE_SELECTOR, absent_pad_slots,
-    can_dismiss_popover, is_editable, is_hidden_visibility, is_laid_out, is_text_like_input_type,
-    non_dialog_overlay_selector, parse_overlay_order, parse_tabindex, pick_topmost_back_overlay,
+    back_overlay_selector, can_dismiss_popover, is_editable, is_hidden_visibility, is_laid_out,
+    is_text_like_input_type, non_dialog_overlay_selector, parse_overlay_order, parse_tabindex,
+    pick_topmost_back_overlay, should_defer_plain_escape_to_web_html,
     should_synthetically_dismiss_back,
 };
 
@@ -148,7 +149,7 @@ fn contenteditable_disabled_aria_disabled_and_inert_are_excluded() {
 
 #[test]
 fn layout_needs_a_box_and_reads_visibility_only_then() {
-    let unreachable = || -> bool { panic!("computed style read for an element without a box") };
+    let unreachable = || -> bool { unreachable!("computed style read for an element without a box") };
     assert!(!is_laid_out(0.0, 10.0, unreachable));
     assert!(!is_laid_out(10.0, 0.0, unreachable));
     assert!(!is_laid_out(f32::NAN, 10.0, unreachable));
@@ -492,6 +493,7 @@ fn back_overlay_dismissal_respects_native_escape_closedby_and_text_inputs() {
         overlay_state: Some("open"),
         close_policy: Some("closerequest"),
         modal: false,
+        aria_modal_dialog: false,
         native_manual_popover: false,
         inert_or_hidden: false,
         rendered: true,
@@ -499,6 +501,33 @@ fn back_overlay_dismissal_respects_native_escape_closedby_and_text_inputs() {
     assert!(plain.is_open_active());
     assert!(plain.can_dismiss());
     assert!(!plain.blocks_back());
+
+    // Pure ARIA modal (`[role="dialog"][aria-modal="true"]`) without `data-nv-overlay`:
+    // dismissible when `close_policy` allows, blocks Back when absent or `"none"`, and stays
+    // inactive when explicitly marked `data-nv-overlay="closed"`.
+    let aria_modal = BackPlainOverlayFacts {
+        overlay_state: None,
+        close_policy: Some("closerequest"),
+        modal: true,
+        aria_modal_dialog: true,
+        ..plain
+    };
+    assert!(aria_modal.is_open_active());
+    assert!(aria_modal.can_dismiss());
+    assert!(!aria_modal.blocks_back());
+    let aria_modal_blocking = BackPlainOverlayFacts {
+        close_policy: None,
+        ..aria_modal
+    };
+    assert!(!aria_modal_blocking.can_dismiss());
+    assert!(aria_modal_blocking.blocks_back());
+    let aria_modal_closed = BackPlainOverlayFacts {
+        overlay_state: Some("closed"),
+        ..aria_modal
+    };
+    assert!(!aria_modal_closed.is_open_active());
+    assert!(!aria_modal_closed.can_dismiss());
+    assert!(!aria_modal_closed.blocks_back());
 
     // Plain MANUAL / Toast / passive non-modal overlays omit `data-nv-overlay-close` and MUST NOT
     // swallow TV Back (P0 #2 contract alignment with `PlainOverlayState::close_policy_attr`).
@@ -576,9 +605,30 @@ fn back_overlay_dismissal_respects_native_escape_closedby_and_text_inputs() {
         .blocks_back()
     );
 
-    // P0 #1: Chromium < 114 selector safety (`:popover-open` omitted when Popover unsupported).
-    assert_eq!(non_dialog_overlay_selector(true), "[popover]:popover-open,[data-nv-overlay=open]");
-    assert_eq!(non_dialog_overlay_selector(false), "[data-nv-overlay=open]");
+    // P0 #1: Chromium < 114 selector safety (`:popover-open` omitted when Popover unsupported)
+    // plus ARIA modal dialog recognition (`[role=dialog|alertdialog][aria-modal=true]`).
+    assert_eq!(
+        non_dialog_overlay_selector(true),
+        "[popover]:popover-open,[data-nv-overlay=open],[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]"
+    );
+    assert_eq!(
+        non_dialog_overlay_selector(false),
+        "[data-nv-overlay=open],[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]"
+    );
+    assert_eq!(
+        back_overlay_selector(true),
+        "dialog[open],[popover]:popover-open,[data-nv-overlay=open],[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]"
+    );
+    assert_eq!(
+        back_overlay_selector(false),
+        "dialog[open],[data-nv-overlay=open],[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]"
+    );
+    assert!(should_defer_plain_escape_to_web_html(true, false));
+    assert!(should_defer_plain_escape_to_web_html(false, true));
+    assert!(
+        !should_defer_plain_escape_to_web_html(false, false),
+        "standalone ARIA modal / unmanaged plain overlay must receive Escape directly"
+    );
 
     // P1 #7: Top-layer show-order ranking beats DOM document order & modal-dialog fallback tier.
     assert_eq!(parse_overlay_order(None), None);
