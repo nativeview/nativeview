@@ -4,6 +4,7 @@
 //! column, an appointment on another day, or a row between two others changes the fields that define the place, and
 //! the view then shows the record there by itself. No layout needs code of its own for what a drop means.
 
+mod draft;
 mod nested;
 
 use std::collections::HashSet;
@@ -12,13 +13,14 @@ use std::fmt;
 use nativeview_query::{EntityId, EntityValue, FieldMap, FieldOp, FieldPatch};
 
 use crate::collection::{Collection, ViewId};
-use crate::column::{Cell, Column, NO_CODE, Text, can_hold, id_in};
+use crate::column::{Cell, Column, NO_CODE, can_hold, id_in};
 use crate::environment::Span;
 use crate::formula::{Comparison, Formula};
 use crate::live::level::{Divide, Key, Level};
-use crate::rank::ranks_between;
 use crate::read::{ViewRef, id_of};
 use crate::schema::FieldType;
+
+use draft::Draft;
 
 /// A record that is moved, and the group it is taken from.
 #[derive(Debug, Clone, PartialEq)]
@@ -112,37 +114,46 @@ impl Collection {
     /// record would stand below itself.
     pub fn place(&self, view: ViewId, moved: &[Moved], to: Place<'_>) -> Result<Changes, PlaceError> {
         let shown = self.view(view).ok_or(PlaceError::NoView)?;
+        let mut draft = Draft::default();
+        self.put(shown, &self.moved_rows(shown, moved)?, to, &mut draft)?;
+        Ok(draft.into_changes(self))
+    }
+
+    /// Works out how some rows come next to each other in a place, after what is in the draft already.
+    fn put<'a>(
+        &self,
+        shown: ViewRef<'_>,
+        moved: &[(u32, &Moved)],
+        to: Place<'a>,
+        draft: &mut Draft<'a>,
+    ) -> Result<(), PlaceError> {
         let above = self.above_in(shown, to)?;
         let (path, unseen) = self.path(shown, to, above)?;
-        let moved = self.moved_rows(shown, moved)?;
-        if let Some((nest, above)) = shown.nest().zip(above) {
-            let circle = nest.way_up(above).find(|row| moved.iter().any(|(moved, _)| moved == row));
-            if let Some(row) = circle {
+        let rows: Vec<u32> = moved.iter().map(|(row, _)| *row).collect();
+        if let Some(above) = above {
+            let moving: HashSet<u32> = rows.iter().copied().collect();
+            if let Some(row) = draft.way_up(shown, above).find(|row| moving.contains(row)) {
                 return Err(PlaceError::Circle(id_of(&self.ids, row).clone()));
             }
         }
-        let mut changes = Changes::with_capacity(moved.len());
-        for (row, Moved { record, from }) in &moved {
+        for (row, Moved { from, .. }) in moved {
             // What does not name a group takes nothing away. The other divisions still do.
             let from = shown.view.shape.levels.iter().zip(from).map(|(level, value)| self.key(level, value));
             let from: Vec<Option<Key>> = from.collect();
-            let mut patch = FieldPatch::new();
+            let patch = draft.patch(*row);
             for (field, cell) in self.values_at(shown, &path, &from, Some(*row), Vec::new())? {
-                self.write(&mut patch, field, Some(*row), &cell, &unseen);
+                self.write(patch, field, Some(*row), &cell, &unseen);
             }
-            self.write_above(&mut patch, shown, Some(*row), above)?;
-            changes.push((record.clone(), patch));
+            self.write_above(patch, shown, Some(*row), above)?;
         }
+        draft.put_below(rows.iter().copied(), above);
         if let Some(rank) = shown.view.rank {
-            let rows: Vec<u32> = moved.iter().map(|(row, _)| *row).collect();
-            let (ranks, others) = self.ranks(rank, &self.beside(shown, to.group, above), &rows, to.before);
-            for (((_, patch), row), new) in changes.iter_mut().zip(&rows).zip(ranks) {
-                self.write_rank(patch, rank, Some(*row), &new);
+            let ranks = self.ranks(shown, rank, (above, to.group), &rows, to.before, draft);
+            for (row, new) in rows.iter().zip(ranks) {
+                self.write_rank(draft.patch(*row), rank, Some(*row), &new);
             }
-            changes.extend(others);
         }
-        changes.retain(|(_, patch)| !patch.is_empty());
-        Ok(changes)
+        Ok(())
     }
 
     /// The fields of `count` new records that belong in a place, and what else to write.
@@ -174,11 +185,10 @@ impl Collection {
             self.write_above(&mut patch, shown, None, above)?;
         }
         let mut patches = vec![patch; count];
-        let mut others = Changes::new();
+        let mut others = Draft::default();
         if let Some(rank) = shown.view.rank {
-            let ranks;
-            let beside = self.beside(shown, to.group, above);
-            (ranks, others) = self.ranks(rank, &beside, &vec![u32::MAX; count], to.before);
+            let new = vec![u32::MAX; count];
+            let ranks = self.ranks(shown, rank, (above, to.group), &new, to.before, &mut others);
             for (patch, new) in patches.iter_mut().zip(ranks) {
                 self.write_rank(patch, rank, None, &new);
             }
@@ -188,7 +198,7 @@ impl Collection {
             FieldOp::Delete => None,
         };
         let records = patches.into_iter().map(|patch| patch.into_iter().filter_map(set).collect());
-        Ok((records.collect(), others))
+        Ok((records.collect(), others.into_changes(self)))
     }
 
     fn key(&self, level: &Level, value: &EntityValue) -> Option<Key> {
@@ -361,7 +371,7 @@ impl Collection {
         })
     }
 
-    /// Adds a value to a patch, if the record does not have it yet.
+    /// Puts a value into a patch, or takes the field out of it if that is what the record has.
     fn write(
         &self,
         patch: &mut FieldPatch,
@@ -371,71 +381,15 @@ impl Collection {
         unseen: &Unseen<'_>,
     ) {
         let described = &self.schema.fields()[field];
-        if let Some(column) = self.columns.get(field)
-            && column.cell(row.map(|row| row as usize)) != *cell
-        {
+        let Some(column) = self.columns.get(field) else {
+            return;
+        };
+        if column.cell(row.map(|row| row as usize)) == *cell {
+            patch.remove(&described.id);
+        } else {
             let value = Column::stored(&described.kind, cell, |code| unseen.id(code, column));
             patch.insert(described.id.clone(), FieldOp::Set(value));
         }
-    }
-
-    fn write_rank(&self, patch: &mut FieldPatch, field: usize, row: Option<u32>, rank: &str) {
-        let cell = Cell::Text(Some(Text::new(rank, None)));
-        self.write(patch, field, row, &cell, &Unseen::default());
-    }
-
-    /// Ranks that put `moved` in front of `before` in the order of `all`, and changes to records whose rank is in the
-    /// way.
-    ///
-    /// No ranks at all if the order is that already.
-    fn ranks(
-        &self,
-        field: usize,
-        all: &[u32],
-        moved: &[u32],
-        before: Option<&EntityId>,
-    ) -> (Vec<String>, Changes) {
-        let before = before.and_then(|before| self.rows.get(before));
-        let place = all.iter().position(|row| Some(row) == before).unwrap_or(all.len());
-        let moving: HashSet<u32> = moved.iter().copied().collect();
-        let stays = |row: &&u32| !moving.contains(row);
-        // Dropping something in front of itself is dropping it in front of what follows.
-        let at = all[..place].iter().filter(stays).count();
-        let rows: Vec<u32> = all.iter().filter(stays).copied().collect();
-        if rows.len() + moved.len() == all.len() && all[at..].starts_with(moved) {
-            return (Vec::new(), Changes::new());
-        }
-
-        let rank = |at: usize| {
-            let text = self.columns.get(field)?.text(*rows.get(at)? as usize)?;
-            Some(&*text.raw)
-        };
-        let high = rank(at);
-        // Records without a rank stand at the end by themselves, but not in front of one that has a rank.
-        let is_low = |at: usize| rank(at).is_some_and(|rank| high.is_none_or(|high| rank < high));
-        let mut first = at;
-        while first > 0 && !is_low(first - 1) {
-            first -= 1;
-        }
-        let low = first.checked_sub(1).and_then(rank);
-        let (first, ranks) = match ranks_between(low, high, at - first + moved.len()) {
-            Some(ranks) => (first, ranks),
-            // There is no room at all in front of the smallest rank there is. Everything gets a new one.
-            None => (0, ranks_between(None, None, all.len() + moved.len()).unwrap_or_default()),
-        };
-        let mut ranks = ranks.into_iter();
-        let mut others = Changes::new();
-        let mut set = |row: u32, rank: String| {
-            let mut patch = FieldPatch::new();
-            self.write_rank(&mut patch, field, Some(row), &rank);
-            if let (false, Some(record)) = (patch.is_empty(), &self.ids[row as usize]) {
-                others.push((record.clone(), patch));
-            }
-        };
-        rows[first..at].iter().zip(ranks.by_ref()).for_each(|(row, rank)| set(*row, rank));
-        let own = ranks.by_ref().take(moved.len()).collect();
-        rows[at..].iter().zip(ranks).for_each(|(row, rank)| set(*row, rank));
-        (own, others)
     }
 
     /// The number a formula stands for, if it is the same for every record.

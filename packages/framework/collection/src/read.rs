@@ -56,7 +56,8 @@ impl<'a> ViewRef<'a> {
         &self.view.spec
     }
 
-    /// A number that is different whenever the view shows something else, or the values it is computed from changed.
+    /// A number that is different whenever the view shows other records or puts them elsewhere, or the values it is
+    /// computed from changed. It stays the same if [`Collection::arrange`] is enough.
     #[must_use]
     pub const fn revision(&self) -> u64 {
         self.view.revision

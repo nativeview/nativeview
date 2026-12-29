@@ -3,6 +3,10 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use nativeview_query::EntityValue;
+
+use crate::column::id_in;
+
 /// The fields of one collection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Schema {
@@ -157,6 +161,15 @@ impl FieldType {
             table: table.into(),
             many: true,
         }
+    }
+
+    /// The options or records that a value stands for, in its order. What the field cannot hold is none of them.
+    pub fn ids<'a>(&'a self, value: &'a EntityValue) -> impl Iterator<Item = &'a EntityValue> {
+        let values = match value {
+            EntityValue::List(values) if self.is_many() => values.as_slice(),
+            value => std::slice::from_ref(value),
+        };
+        values.iter().filter(|value| id_in(self, value).is_some())
     }
 
     /// Whether a record can have several values in this field.

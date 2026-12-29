@@ -179,6 +179,27 @@ impl Collection {
         Ok(id)
     }
 
+    /// Changes which fields an open view shows and how it is laid out, and says whether that is all `spec` asks for.
+    ///
+    /// The records stay as they are then. For another filter, order, division or total, the view has to
+    /// [`open`](Self::open) again. Nothing is changed in that case.
+    pub fn arrange(&mut self, view: ViewId, spec: &ViewSpec) -> bool {
+        let Some(open) = self.views.get_mut(&view) else {
+            return false;
+        };
+        // Every field is named, so that a new one is not forgotten here.
+        let ViewSpec { filter, sort, nest, groups, totals, fields: _, layout: _ } = &open.spec;
+        let is_same = *filter == spec.filter
+            && *sort == spec.sort
+            && *nest == spec.nest
+            && *groups == spec.groups
+            && *totals == spec.totals;
+        if is_same {
+            open.spec = spec.clone();
+        }
+        is_same
+    }
+
     /// Closes a view, and forgets the values only it needed.
     pub fn close(&mut self, view: ViewId) {
         if let Some(view) = self.views.remove(&view) {

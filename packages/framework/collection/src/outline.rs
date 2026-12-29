@@ -269,6 +269,31 @@ impl Outline {
         })
     }
 
+    /// The line that a line is right below: that of the record above it, and else the heading of its group. For a
+    /// heading, it is that of the group it is in.
+    #[must_use]
+    pub fn above(&self, view: ViewRef<'_>, line: usize) -> Option<usize> {
+        if line >= self.lines {
+            return None;
+        }
+        let section = self.section_by(|section| section.line <= line);
+        let heading = section.map(|section| self.sections[section]);
+        if let Some(Section { parent, .. }) = heading.filter(|heading| heading.line == line) {
+            return (parent != NO_PARENT).then(|| self.sections[parent].line);
+        }
+        let group = section.map_or(Some(view.root()), |section| self.group(view, section))?;
+        let first = heading.map_or(0, |heading| heading.line + 1);
+        let row = *group.rows().get(self.place_of(section, line - first))?;
+        match view.nest().and_then(|nest| nest.above(row)) {
+            // What is above something that is shown is shown too.
+            Some(above) => {
+                let place = group.position(id_of(&view.collection.ids, above))?;
+                Some(first + self.shown_at(section, place).0)
+            }
+            None => heading.map(|heading| heading.line),
+        }
+    }
+
     /// Where a record stands, close to where it was before if it is in several groups.
     ///
     /// `None` if the view does not show it, or its group or a record above it is closed.

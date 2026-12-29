@@ -369,6 +369,16 @@ fn check_lines(collection: &Collection, view: ViewId, outline: &Outline, closed:
         }
     }
     assert_eq!((outline.len(), outline.records()), (at, stands), "{context}");
+    for at in 0..outline.len() {
+        let is_above = |other: &usize| match (outline.line(view, *other).unwrap(), outline.line(view, at).unwrap()) {
+            (Line::Heading { depth: other, .. }, Line::Heading { depth, .. }) => other < depth,
+            (Line::Heading { .. }, Line::Record { depth, .. }) => depth == 0,
+            (Line::Record { id: other, .. }, Line::Record { id, .. }) => view.above(id) == Some(other),
+            (Line::Record { .. }, Line::Heading { .. }) => false,
+        };
+        assert_eq!(outline.above(view, at), (0..at).rev().find(is_above), "line {at}: {context}");
+    }
+    assert_eq!(outline.above(view, outline.len()), None);
 }
 
 #[test]

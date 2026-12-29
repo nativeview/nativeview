@@ -1,5 +1,7 @@
 //! Putting records below others and out again.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use nativeview_collection::{
     Changes, Collection, Environment, Group, Moved, Place, PlaceError, ViewId, ViewSpec, field, ranks_between,
 };
@@ -254,6 +256,132 @@ fn a_record_goes_a_level_down_or_up() {
     assert_eq!(shift(&mut table, &["b", "c"], false), "a -e b -c -d f", "`c` goes along, `e` stays");
     assert_eq!(shift(&mut table, &["a", "f"], false), "a -e b -c -d f", "they are at the top");
     assert_eq!(shift(&mut table, &[], true), "a -e b -c -d f");
+}
+
+/// Who is below whom, in order. Nobody is above those at the top.
+type Tree = BTreeMap<Option<String>, Vec<String>>;
+
+/// Reads what [`drawn`] writes.
+fn tree(drawn: &str) -> Tree {
+    let (mut tree, mut way) = (Tree::new(), Vec::new());
+    for line in drawn.split(' ').filter(|line| !line.is_empty()) {
+        let id = line.trim_start_matches('-');
+        way.truncate(line.len() - id.len());
+        tree.entry(way.last().cloned()).or_default().push(id.to_owned());
+        way.push(id.to_owned());
+    }
+    tree
+}
+
+fn lines_of(tree: &Tree) -> String {
+    fn below(tree: &Tree, above: Option<&String>, depth: usize, lines: &mut Vec<String>) {
+        for id in tree.get(&above.cloned()).into_iter().flatten() {
+            lines.push(format!("{}{id}", "-".repeat(depth)));
+            below(tree, Some(id), depth + 1, lines);
+        }
+    }
+    let mut lines = Vec::new();
+    below(tree, None, 0, &mut lines);
+    lines.join(" ")
+}
+
+/// Moves records one after the other, as people would with a pencil.
+fn shifted(tree: &Tree, moved: &[String], down: bool) -> Tree {
+    let mut new = tree.clone();
+    let above = |id: &String| tree.iter().find(|(_, ids)| ids.contains(id)).and_then(|(above, _)| above.clone());
+    let goes_along = |id: &String| {
+        std::iter::successors(above(id), |id| above(id)).any(|above| moved.contains(&above))
+    };
+    let own: Vec<&String> = moved.iter().filter(|id| !goes_along(id)).collect();
+    for (above_these, ids) in tree {
+        let going: Vec<String> = ids.iter().filter(|id| own.contains(id)).cloned().collect();
+        if going.is_empty() {
+            continue;
+        }
+        if down {
+            let mut front = None;
+            for id in ids {
+                if !going.contains(id) {
+                    front = Some(id.clone());
+                } else if front.is_some() {
+                    new.get_mut(above_these).unwrap().retain(|other| other != id);
+                    new.entry(front.clone()).or_default().push(id.clone());
+                }
+            }
+        } else if let Some(old) = above_these {
+            new.get_mut(above_these).unwrap().retain(|id| !going.contains(id));
+            let beside = new.get_mut(&above(old)).unwrap();
+            let at = beside.iter().position(|id| id == old).unwrap() + 1;
+            beside.splice(at..at, going);
+        }
+    }
+    new
+}
+
+#[test]
+fn each_goes_below_the_one_in_front_of_it() {
+    let (mut table, mut collection, view) = by_hand(&[("a", ""), ("b", ""), ("c", ""), ("d", ""), ("e", "")]);
+    let changes = collection.indent(view, &moved(["b", "d", "e"])).unwrap();
+    write(&mut table, &mut collection, &changes);
+    assert_eq!(drawn(&collection, view), "a -b c -d -e");
+}
+
+#[test]
+fn many_records_go_a_level_down_or_up_at_once() {
+    let mut shifts = [0, 0];
+    for seed in 0..3_000 {
+        let mut random = Random::new(seed);
+        let count = random.below(12) + 2;
+        let ids: Vec<String> = (0..count).map(|at| format!("r{at:02}")).collect();
+        let records: Vec<(&str, &str)> = (0..count).map(|at| {
+            let above = if at == 0 || random.one_in(3) { "" } else { &ids[random.below(at)] };
+            (&*ids[at], above)
+        }).collect();
+        let (mut table, mut collection, view) = by_hand(&records);
+        // Nobody ever put some of them, or all, anywhere.
+        let chances = random.below(3);
+        for id in &ids {
+            if chances == 0 || (chances == 1 && random.one_in(2)) {
+                table.get_mut(id.as_str()).unwrap().remove("place");
+                collection.apply([(&id.as_str().into(), table.get(id.as_str()))]);
+            }
+        }
+        for _ in 0..4 {
+            let before = drawn(&collection, view);
+            let shown = before.split(' ').map(|line| line.trim_start_matches('-').to_owned());
+            let chosen: Vec<String> = shown.filter(|_| random.one_in(2)).collect();
+            let down = random.one_in(2);
+            let records: Vec<Moved> = chosen.iter().flat_map(|id| moved([id])).collect();
+            let changes = if down { collection.indent(view, &records) } else { collection.outdent(view, &records) };
+            let changes = changes.unwrap();
+            let context = format!("seed {seed}: {chosen:?} {} in {before}\n{changes:?}", if down { "down" } else { "up" });
+            let written: BTreeSet<&EntityId> = changes.iter().map(|(id, _)| id).collect();
+            assert_eq!(written.len(), changes.len(), "one patch for each: {context}");
+            write(&mut table, &mut collection, &changes);
+            let after = drawn(&collection, view);
+            assert_eq!(after, lines_of(&shifted(&tree(&before), &chosen, down)), "{context}");
+            shifts[usize::from(down)] += usize::from(after != before);
+        }
+    }
+    assert!(shifts.iter().all(|count| *count > 2_000), "{shifts:?}");
+}
+
+#[test]
+fn records_of_two_groups_cannot_go_below_each_other() {
+    let mut table = table(&[("a", ""), ("b", "")]);
+    for (id, place) in [("a", "f"), ("b", "k")] {
+        put(&mut table, id, "tags", EntityValue::List(vec![text("hot"), text("big")]));
+        put(&mut table, id, "place", text(place));
+    }
+    let mut collection = collection(&table, Environment::default());
+    let groups = vec![Group { hide_empty: true, ..Group::new("tags") }];
+    let view = collection.open(ViewSpec { groups, sort: Vec::new(), ..nested() }, &table).unwrap();
+    assert_eq!(drawn(&collection, view), "[hot 2] a b [big 2] a b");
+    // `b` of the first group goes below `a`, and with it out of the second one.
+    let from = |id: &str, tag: &str| Moved { record: id.into(), from: vec![text(tag)] };
+    let changes = collection.indent(view, &[from("b", "hot"), from("b", "big")]).unwrap();
+    write(&mut table, &mut collection, &changes);
+    assert_eq!(drawn(&collection, view), "[hot 2] a -b [big 2] a -b");
 }
 
 #[test]

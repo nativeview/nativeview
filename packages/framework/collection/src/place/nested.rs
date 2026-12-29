@@ -9,26 +9,39 @@ use crate::collection::{Collection, ViewId};
 use crate::live::nest::Nest;
 use crate::read::{ViewRef, id_of};
 
+use super::draft::{Draft, Lists, Siblings};
 use super::{Changes, Moved, Place, PlaceError};
 
-/// Records that stand beside each other: the row above them, the groups they are in, and themselves.
-type Run<'a> = (Option<u32>, &'a [EntityValue], Vec<Moved>);
+/// Rows that are moved, and where from.
+type Rows<'a> = Vec<(u32, &'a Moved)>;
 
 impl Collection {
     /// What to write so that `moved` stand below the record in front of them.
     ///
-    /// That is the closest one above them on the same level. Records without one stay where they are. If only some are
-    /// beside each other, each group of them goes below its own.
+    /// That is the closest one above them on the same level that is not moved too. Records without one stay where they
+    /// are.
     ///
     /// # Errors
     ///
-    /// If a record is not there, or the view shows no records below others.
+    /// If a record is not there, if the view shows no records below others, or if two records that are in several
+    /// groups would go below each other.
     pub fn indent(&self, view: ViewId, moved: &[Moved]) -> Result<Changes, PlaceError> {
-        self.shift(view, moved, |shown, _, (above, group, run)| {
-            let first = self.rows.get(&run.first()?.record)?;
-            let beside = self.beside(shown, group, *above);
-            let before = beside.iter().position(|row| row == first)?.checked_sub(1)?;
-            Some(Place { below: Some(id_of(&self.ids, beside[before])), ..Place::default() })
+        self.shift(view, moved, |shown, _, (above, group), rows| {
+            let moving: HashMap<u32, &Moved> = rows.into_iter().collect();
+            let beside = self.beside(shown, group, above);
+            // Those that stay and those that move take turns.
+            let turns = beside.chunk_by(|a, b| moving.contains_key(a) == moving.contains_key(b));
+            let mut front = None;
+            let mut steps = Vec::new();
+            for turn in turns {
+                let rows: Rows<'_> = turn.iter().filter_map(|row| Some((*row, *moving.get(row)?))).collect();
+                if rows.is_empty() {
+                    front = turn.last();
+                } else if let Some(front) = front {
+                    steps.push((rows, Place { below: Some(id_of(&self.ids, *front)), ..Place::default() }));
+                }
+            }
+            steps
         })
     }
 
@@ -41,55 +54,45 @@ impl Collection {
     ///
     /// If a record is not there, or the view shows no records below others.
     pub fn outdent(&self, view: ViewId, moved: &[Moved]) -> Result<Changes, PlaceError> {
-        self.shift(view, moved, |shown, nest, (above, group, _)| {
-            let above = (*above)?;
+        let moving: HashSet<u32> = moved.iter().filter_map(|moved| self.rows.get(&moved.record).copied()).collect();
+        self.shift(view, moved, |shown, nest, (above, group), rows| {
+            let Some(above) = above else {
+                return Vec::new();
+            };
             let next = nest.above(above);
             let beside = self.beside(shown, group, next);
-            // Those that are moved too are no obstacle, see `place`.
-            let after = beside.iter().skip_while(|row| **row != above).nth(1);
-            Some(Place {
+            // What goes out too is no neighbor any more. Only at the top, everything stays.
+            let stays = |row: &&u32| next.is_none() || !moving.contains(row);
+            let after = beside.iter().skip_while(|row| **row != above).skip(1).find(stays);
+            let to = Place {
                 group,
                 below: next.map(|row| id_of(&self.ids, row)),
                 before: after.map(|row| id_of(&self.ids, *row)),
-            })
+            };
+            vec![(rows, to)]
         })
     }
 
-    /// Moves all records that stand beside each other to the place `to` says.
+    /// Moves records to the places `steps` says, for each list of those that stand beside each other.
     fn shift<'a>(
         &'a self,
         view: ViewId,
         moved: &'a [Moved],
-        to: impl Fn(ViewRef<'a>, &'a Nest, &Run<'a>) -> Option<Place<'a>>,
+        steps: impl Fn(ViewRef<'a>, &'a Nest, Siblings<'a>, Rows<'a>) -> Vec<(Rows<'a>, Place<'a>)>,
     ) -> Result<Changes, PlaceError> {
         let shown = self.view(view).ok_or(PlaceError::NoView)?;
         let nest = shown.nest().ok_or(PlaceError::Flat)?;
-        let mut runs: Vec<Run<'a>> = Vec::new();
+        let mut lists: Lists<'a, Rows<'a>> = Lists::default();
         for (row, moved) in self.moved_rows(shown, moved)? {
-            let above = nest.above(row);
-            let is_beside = |run: &&mut Run<'_>| run.0 == above && (above.is_some() || run.1 == moved.from);
-            match runs.iter_mut().find(is_beside) {
-                Some(run) => run.2.push(moved.clone()),
-                None => runs.push((above, &moved.from, vec![moved.clone()])),
-            }
+            lists.of((nest.above(row), &moved.from), Vec::new).push((row, moved));
         }
-        let mut changes = Changes::new();
-        let mut known: HashMap<EntityId, usize> = HashMap::new();
-        for run in &runs {
-            let Some(to) = to(shown, nest, run) else {
-                continue;
-            };
-            for (record, patch) in self.place(view, &run.2, to)? {
-                match known.get(&record) {
-                    Some(at) => changes[*at].1.extend(patch),
-                    None => {
-                        known.insert(record.clone(), changes.len());
-                        changes.push((record, patch));
-                    }
-                }
-            }
+        let lists = lists.into_all().into_iter();
+        let steps: Vec<_> = lists.flat_map(|(siblings, rows)| steps(shown, nest, siblings, rows)).collect();
+        let mut draft = Draft::with_leaving(steps.iter().flat_map(|(rows, _)| rows).map(|(row, _)| *row));
+        for (rows, to) in &steps {
+            self.put(shown, rows, *to, &mut draft)?;
         }
-        Ok(changes)
+        Ok(draft.into_changes(self))
     }
 
     /// Records and all that is below them, also what the filter leaves out: what has to go if they are deleted. Each

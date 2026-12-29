@@ -319,9 +319,8 @@ fn held(kind: &FieldType, value: &EntityValue) -> EntityValue {
         }),
         FieldType::Checkbox => Some(EntityValue::Bool(*value == EntityValue::Bool(true))),
         FieldType::Choice { .. } | FieldType::Reference { .. } if kind.is_many() => {
-            let values = if let EntityValue::List(values) = value { values } else { std::slice::from_ref(value) };
             let mut held: Vec<EntityValue> = Vec::new();
-            for value in values.iter().filter(|value| id_in(kind, value).is_some()) {
+            for value in kind.ids(value) {
                 if !held.contains(value) {
                     held.push(value.clone());
                 }
