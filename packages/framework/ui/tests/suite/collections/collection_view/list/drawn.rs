@@ -58,6 +58,40 @@ fn a_total_ends_where_the_numbers_below_it_end() {
     }
 }
 
+/// Lines with one tag and with several are of the same height. What gets shorter for them is a name, and never a date.
+#[test]
+fn several_tags_change_neither_the_height_nor_the_date() {
+    let schema = Schema::new("deals", vec![
+        Field::new("title", FieldType::Text),
+        Field::new("owner", FieldType::Text),
+        Field::new("closes", FieldType::Date),
+        Field::new("tags", FieldType::choices(["Inbound", "Large", "Renewal"])),
+    ]);
+    let tags = |tags: &[&str]| EntityValue::List(tags.iter().map(|tag| text(tag)).collect());
+    let name = "Bartholomew Featherstonehaugh-Cholmondeley";
+    for scale in [1.0, 1.5, 2.0] {
+        let theme = Theme::LIGHT.with_text_scale(scale);
+        let mut phone = drawn(390.0, theme, "en-US", schema.clone().unwrap(), seeing(&["title", "owner", "closes", "tags"]));
+        for (id, own) in [("a", &["Inbound", "Large"][..]), ("b", &["Large"]), ("c", &["Renewal", "Inbound", "Large"])] {
+            set(&mut phone, id, "owner", text(name));
+            set(&mut phone, id, "tags", tags(own));
+        }
+        phone.settle();
+        let lines = [0, 1, 2].map(|line| phone.rect(&format!("deals-line-{line}")).height);
+        // Where a line begins decides to which half of a pixel its height is rounded.
+        assert!(lines.iter().all(|height| (height - lines[1]).abs() < 0.6), "{scale} {lines:?}");
+        let date = phone.texts(1).into_iter().find(|text| text.contains("202")).expect("a date");
+        let dates = [0, 1, 2].map(|line| phone.text_rect(line, &date).width);
+        assert_eq!(dates, [dates[1]; 3], "{scale}");
+        let names = [0, 1].map(|line| phone.text_rect(line, name).width);
+        assert!(names[0] < names[1], "{names:?}");
+        // At the end of the line, too.
+        phone.act(|table| table.spec().with_mut(|spec| spec.fields = ["title", "owner", "closes"].map(str::to_owned).to_vec()));
+        phone.settle();
+        assert_eq!([0, 1, 2].map(|line| phone.text_rect(line, &date).width), dates, "{scale}");
+    }
+}
+
 #[test]
 fn a_long_name_gets_shorter_before_a_number_does() {
     let long = "A name that is much longer than the screen of any phone that people carry around with them";

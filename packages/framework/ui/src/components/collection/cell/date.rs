@@ -1,5 +1,6 @@
 //! The editor of dates and times: a field to type in, with a calendar below it.
 
+use nativeview_abi::InteractionEvent;
 use nativeview_collection_view::prelude::FieldType;
 use nativeview_i18n::{CalendarDate, NameWidth};
 use nativeview_query::EntityValue;
@@ -8,7 +9,7 @@ use nativeview_style::TypedStyle;
 use nativeview_view::{IntoTextProp, Node, Show, View};
 
 use super::text::date;
-use super::{cover, input, is_edited};
+use super::{cover, input, is_edited, takes_focus};
 use crate::components::collection::{CellContext, CollectionFrame, Phrase};
 use crate::components::date_picker_calendar::{
     CalendarCallbacks, CalendarLabels, DEFAULT_FALLBACK_DATE, dp_pos, render_calendar_dialog,
@@ -107,7 +108,10 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
             true
         }
     };
-    let field = input::field(frame, cell.clone(), &id, key, leave);
+    let has_focus = LocalSignal::new(takes_focus(table));
+    // A press on the field brings the focus. Browsers close the calendar in between.
+    let is_pressed = LocalSignal::new(false);
+    let field = input::field(frame, cell.clone(), &id, has_focus, key, leave.clone());
 
     let callbacks = CalendarCallbacks {
         on_prev: Callback::new(move |()| calendar.with_mut(DatePickerState::prev_month)),
@@ -120,6 +124,9 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
         // The edit goes on as long as the field has the focus.
         on_close: Callback::new(move |()| {
             calendar.with_mut(DatePickerState::close);
+            if !untrack(|| has_focus.get() || is_pressed.get()) {
+                leave();
+            }
         }),
     };
     let grid = Memo::new(move || calendar.with(DatePickerState::grid));
@@ -151,6 +158,8 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
         .child(
             Node::new()
                 .debug_id(trigger)
+                .on_pointer(InteractionEvent::PointerDown, move |_| is_pressed.set(true))
+                .on_pointer(InteractionEvent::PointerCancel, move |_| is_pressed.set(false))
                 .style(|| TypedStyle::new().width_pct(100.0).height_pct(100.0).min_width_px(0.0))
                 .child(field),
         )

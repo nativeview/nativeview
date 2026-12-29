@@ -7,10 +7,11 @@ mod texts;
 
 use nativeview_i18n::{LocaleId, TimeZoneId};
 use nativeview_reactive::untrack;
+use nativeview_style::StyleEnv;
 use nativeview_tables::tables::{Accessibility, AriaRole};
 use nativeview_test_support::text::{TextScope, subtree_text};
 use nativeview_text_input::{TextInput, TextInputEventBufExt};
-use nativeview_view::{Node, Text};
+use nativeview_view::{Node, ScopedTheme, Text};
 
 use super::*;
 
@@ -73,6 +74,17 @@ impl Sheet {
         });
     }
 
+    /// Taps the cell that is selected already, which opens its editor. A double click with a mouse does the same.
+    fn tap(&mut self, record: usize, field: usize) {
+        self.act(|table| table.press(CellAt { record, field }, 2, false));
+        assert!(self.is_editing());
+    }
+
+    /// Whether a node asks for the focus as it appears.
+    fn takes_focus(&self, id: &str) -> bool {
+        self.surface.store().try_row::<Interaction>(self.node(id)).is_some_and(|row| row.autofocus())
+    }
+
     fn cursor(&mut self) -> (usize, usize) {
         let cursor = self.act(|table| table.selection(|selection| selection.cursor())).expect("a cursor");
         (cursor.record, cursor.field)
@@ -133,6 +145,16 @@ fn table_of(fields: Vec<Field>, values: &[(&str, EntityValue)]) -> Sheet {
         sheet.set("a", field, value.clone());
     }
     sheet
+}
+
+/// The table on a screen that people touch.
+fn touched(schema: Schema, mut spec: ViewSpec) -> Sheet {
+    spec.layout.kind = "table".to_owned();
+    Sheet::of(schema, spec, |table| {
+        let view = CollectionView::builder().table(table).test_id("deals").build();
+        let env = StyleEnv { coarse_pointer: true, ..StyleEnv::default() };
+        ScopedTheme::builder().env(env).children(view.into_any_view()).into_any_view()
+    })
 }
 
 #[test]

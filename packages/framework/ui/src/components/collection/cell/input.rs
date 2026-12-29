@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use nativeview_collection_view::prelude::FieldType;
 use nativeview_primitives::is_ime_composition_event;
-use nativeview_reactive::{Memo, untrack};
+use nativeview_reactive::{LocalSignal, Memo, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, OverlayLayer, TextAlign};
 use nativeview_view::{AriaProps, EventListener, Node, Show, Text, View};
@@ -24,14 +24,16 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
         move || cell.table.leave_cell(&cell.record, &cell.field.id)
     };
     let id = format!("{anchor}-editor");
-    cover(cell.table, id.clone()).child(field(frame, cell, &id, |_| false, leave))
+    cover(cell.table, id.clone()).child(field(frame, cell, &id, LocalSignal::new(true), |_| false, leave))
 }
 
-/// A field with the text of the editor. `key` handles keys that mean more here than in a text, and says whether it did.
+/// A field with the text of the editor. `has_focus` follows the focus, and the field asks for it if this is so from the
+/// start. `key` handles keys that mean more here than in a text, and says whether it did.
 pub(super) fn field<Key: Fn(&str) -> bool + 'static, Blur: Fn() + 'static>(
     frame: CollectionFrame,
     cell: CellContext,
     anchor: &str,
+    has_focus: LocalSignal<bool>,
     key: Key,
     on_blur: Blur,
 ) -> impl View + use<Key, Blur> {
@@ -75,7 +77,7 @@ pub(super) fn field<Key: Fn(&str) -> bool + 'static, Blur: Fn() + 'static>(
             FieldType::Integer => InputMode::Numeric,
             _ => InputMode::Text,
         })
-        .autofocus(true)
+        .autofocus(untrack(|| has_focus.get()))
         .accessibility_label(frame.title(&cell.field))
         .aria_invalid(move || is_refused.get())
         .aria_describedby({
@@ -85,7 +87,11 @@ pub(super) fn field<Key: Fn(&str) -> bool + 'static, Blur: Fn() + 'static>(
         .on_change(move |text: String| table.type_text(text))
         // On a keyboard on the screen, only this tells that people are done.
         .on_submit(move |_: String| commit(frame, &submitted, true, false))
-        .on_blur(move |()| on_blur())
+        .on_focus(move |()| has_focus.set(true))
+        .on_blur(move |()| {
+            has_focus.set(false);
+            on_blur();
+        })
         .on_key_down(keys)
         .nv_style(move || {
             let theme = use_theme();

@@ -12,6 +12,7 @@ use nativeview_interop::traits::{
     ContainerSize, KeyboardInsetFlags, KeyboardInsets, Locale, ReducedMotion, SafeAreaInsets, TraitOverrides,
 };
 use nativeview_abi::ScrollEventInput;
+use nativeview_engine::ext::frame::TickDemand;
 use nativeview_view::{Text, TraitScope};
 
 use super::*;
@@ -187,6 +188,20 @@ impl Phone {
         self.now_us += 400_000;
         self.sheet.surface.tick(self.sheet.now_us / 1_000);
         self.frame();
+    }
+
+    /// Lines wait for later frames to get their content if the machine is slow. This goes on until no frame has anything
+    /// left to do. Timers go on: they run by the clock of the machine.
+    fn catch_up(&mut self) {
+        for turn in 0.. {
+            assert!(turn < 1_000, "there is always something left to do");
+            if self.surface.tick_demand(self.now_us / 1_000) != TickDemand::NextFrame {
+                return;
+            }
+            self.now_us += 200_000;
+            self.sheet.surface.tick(self.sheet.now_us / 1_000);
+            self.frame();
+        }
     }
 
     /// Where the list was asked to scroll to last.

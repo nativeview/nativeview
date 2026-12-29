@@ -17,7 +17,7 @@ use nativeview_virtual_list::{
 };
 
 use super::value::{check_mark, content, entry};
-use super::{CELL_PADDING, cancel, commit, cover, is_edited};
+use super::{CELL_PADDING, cancel, commit, cover, is_edited, takes_focus};
 use crate::components::collection::act::gives_up;
 use crate::components::collection::parts::line_height;
 use crate::components::collection::{CellContext, CollectionFrame, Phrase};
@@ -189,7 +189,7 @@ impl Menu {
             .input_mode(InputMode::Search)
             .placeholder(find.clone())
             .placeholder_color(move || Some(use_theme().text.tertiary))
-            .autofocus(true)
+            .autofocus(takes_focus(table))
             .accessibility_role(AriaRole::ComboBox)
             .accessibility_label(find)
             .aria_haspopup(AriaHasPopup::Listbox)

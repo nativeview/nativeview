@@ -14,7 +14,8 @@ fn a_cell_is_edited_as_in_a_sheet() {
     assert_eq!(sheet.editor(), None);
     assert_eq!(sheet.press("Enter"), Outcome::Done);
     assert_eq!(sheet.editor().as_deref(), Some("20"));
-    assert!(!sheet.act(UseTable::editing).unwrap().is_changed);
+    let editing = sheet.act(UseTable::editing).unwrap();
+    assert!(!editing.is_changed && editing.is_by_key);
     sheet.enter("25");
     assert!(sheet.act(|table| table.commit(true, false)));
     assert_eq!((sheet.editor(), sheet.selected().as_str()), (None, "C.amount"));
@@ -22,7 +23,7 @@ fn a_cell_is_edited_as_in_a_sheet() {
     // A letter replaces what is there.
     assert_eq!(sheet.press("7"), Outcome::Done);
     let editing = sheet.act(UseTable::editing).unwrap();
-    assert!(editing.is_changed);
+    assert!(editing.is_changed && editing.is_by_key);
     assert_eq!((editing.text.as_str(), editing.record.as_str(), editing.field.as_str()), ("7", "c", "amount"));
     assert!(sheet.act(|table| table.commit(false, true)));
     assert_eq!(sheet.selected(), "C.stage");
@@ -30,6 +31,7 @@ fn a_cell_is_edited_as_in_a_sheet() {
 
     // Two clicks edit, and Escape leaves everything as it was.
     assert_eq!(sheet.act(|table| table.press(CellAt { record: 0, field: 0 }, 2, false)), Outcome::Done);
+    assert!(!sheet.act(UseTable::editing).unwrap().is_by_key);
     sheet.enter("Nonsense");
     sheet.act(UseTable::cancel);
     assert_eq!((sheet.editor(), sheet.selected().as_str()), (None, "A.title"));

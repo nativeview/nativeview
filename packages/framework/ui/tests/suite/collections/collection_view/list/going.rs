@@ -26,6 +26,31 @@ fn headings_stay_at_the_top_while_their_records_scroll() {
     assert_eq!(attribute(&phone.tag("deals-line-0"), "aria-expanded"), "false");
 }
 
+/// Groups beside each other take turns at the top. Only a group in another one has its place below that.
+#[test]
+fn the_next_heading_takes_the_place_of_the_last_one() {
+    let more = (0..60).map(|at| {
+        let (stage, owner) = (if at < 40 { "lead" } else { "won" }, if at % 40 < 10 { "ann" } else { "bob" });
+        let fields = [("title", text(&format!("N{at}"))), ("stage", text(stage)), ("owner", EntityValue::Ref(owner.into()))];
+        row(&format!("n{at:02}"), &fields)
+    });
+    let pinned = |phone: &Phone| {
+        let html = phone.html();
+        [0, 1].map(|depth| html.matches(&marker(&format!("deals-pinned-{depth}"))).count())
+    };
+    let one = ViewSpec { groups: vec![Group::new("stage")], ..seeing(&["title"]) };
+    let two = ViewSpec { groups: vec![Group::new("stage"), Group::new("owner")], ..one.clone() };
+    for (spec, expected) in [(one, [1, 0]), (two, [1, 1])] {
+        let mut phone = Phone::new(spec);
+        phone.get(more.clone(), 2, true);
+        // Every line has the height that is assumed until it is measured, so the second stage begins after 41 or 43.
+        for line in [2, 12, 30, 45, 48, 56] {
+            phone.scroll(line as f32 * 62.0);
+            assert_eq!(pinned(&phone), expected, "{line}");
+        }
+    }
+}
+
 #[test]
 fn a_tap_selects_and_opens() {
     let mut phone = Phone::new(seeing(&["title", "amount"]));

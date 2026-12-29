@@ -259,15 +259,23 @@ fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<us
                             .min_width_px(0.0)
                     })
                     .children(more.into_iter().map(|cell| {
-                        // Names can end in dots. A single option is short, and unreadable if it is cut.
-                        let is_option = matches!(cell.field.kind, FieldType::Choice { many: false, .. });
-                        let style = move |style: TypedStyle| {
-                            if is_option { style.flex_shrink(0.0).max_width_pct(50.0) } else { style }
+                        // Names can end in dots. A single option is short, and a date says nothing if it is cut.
+                        let most = match cell.field.kind {
+                            FieldType::Choice { many: false, .. } => Some(50.0),
+                            FieldType::Date => Some(100.0),
+                            _ => None,
+                        };
+                        let style = move |style: TypedStyle| match most {
+                            Some(most) => style.flex_shrink(0.0).max_width_pct(most),
+                            None => style,
                         };
                         value(list, cell, style).into_any_view()
                     }).collect::<Vec<_>>()),
             )
-            .child(last.map(|cell| value(list, cell, |style| style.max_width_pct(45.0))))
+            .child(last.map(|cell| {
+                let most = if cell.field.kind == FieldType::Date { 100.0 } else { 45.0 };
+                value(list, cell, move |style| style.max_width_pct(most))
+            }))
     });
     (
         check,

@@ -26,12 +26,13 @@ pub(crate) fn follow(frame: CollectionFrame, node: NodeRef) -> Memo<Edges> {
     Memo::new(move || {
         let (safe, bottom) = (use_safe_area_insets(), use_effective_bottom_inset());
         let window = use_trait::<ContainerSize>();
-        // In the middle of a page, the system covers nothing.
+        // In the middle of a page, the system covers nothing. A place below the end of the window is one in a page that
+        // people scroll, and what they type in is scrolled above a keyboard there.
         let (left, right, below) = rect.get().filter(|_| window.height > 0.0).map_or((0.0, 0.0, 0.0), |rect| {
             (rect.x, window.width - rect.x - rect.width, window.height - rect.y - rect.height)
         });
         let covered = |inset: f32, distance: f32| (inset - distance.max(0.0)).max(0.0);
-        let bottom = covered(bottom, below);
+        let bottom = if below < -1.0 { 0.0 } else { covered(bottom, below) };
         let is_solid = has_footer.get() || use_keyboard_insets().visible();
         Edges {
             left: covered(safe.left, left),

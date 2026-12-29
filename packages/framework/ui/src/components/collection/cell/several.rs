@@ -11,7 +11,7 @@ use nativeview_tables::tables::FlexWrap;
 use nativeview_view::{AriaProps, ForKeyed, IntoAnyView, KeyedRemount, Node, Show, Text, View};
 
 use super::text::id_of;
-use super::value::{entry, one, read};
+use super::value::{entry, one, option_height, read};
 use crate::components::collection::{CellContext, CollectionFrame};
 use crate::theme::{Theme, use_theme};
 
@@ -32,23 +32,30 @@ impl Hash for Key {
     }
 }
 
+/// How large something is.
+#[derive(Clone, Copy, PartialEq)]
+struct Size {
+    width: f32,
+    height: f32,
+}
+
 /// How wide the line is, and what is in it.
 #[derive(Clone, Default)]
 struct Room {
     line: f32,
-    widths: Vec<(Key, f32)>,
+    sizes: Vec<(Key, Size)>,
 }
 
 impl Room {
-    fn width(&self, key: &Key) -> Option<f32> {
-        self.widths.iter().find(|(known, _)| known == key).map(|(_, width)| *width)
+    fn size(&self, key: &Key) -> Option<Size> {
+        self.sizes.iter().find(|(known, _)| known == key).map(|(_, size)| *size)
     }
 
-    /// Notes how wide one of them is.
-    fn measure(&mut self, key: &Key, width: f32) {
-        match self.widths.iter_mut().find(|(known, _)| known == key) {
-            Some((_, known)) => *known = width,
-            None => self.widths.push((key.clone(), width)),
+    /// Notes how large one of them is.
+    fn measure(&mut self, key: &Key, size: Size) {
+        match self.sizes.iter_mut().find(|(known, _)| known == key) {
+            Some((_, known)) => *known = size,
+            None => self.sizes.push((key.clone(), size)),
         }
     }
 }
@@ -107,17 +114,25 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
     let number = Memo::new(move || number_width(&use_theme(), keys.with(Vec::len)));
     let shown = Memo::new(move || {
         let number = number.get();
-        keys.with(|keys| room.with(|room| fitting(room.line, keys.iter().map(|key| room.width(key)), number)))
+        keys.with(|keys| {
+            room.with(|room| {
+                let widths = keys.iter().map(|key| room.size(key).map(|size| size.width));
+                fitting(room.line, widths, number)
+            })
+        })
     });
     // The first one leaves room for the number. So a number that comes or goes never changes how wide one is.
     let most = Memo::new(move || {
         let line = room.with(|room| room.line);
         (line > 0.0).then(|| (line - GAP - number.get()).max(0.0))
     });
-    let height = move || {
-        let theme = use_theme();
-        theme.scaled_control_px(20.0).max((frame.text_size(&theme) * 1.5).ceil())
-    };
+    // As high as one of them alone. For a record, that depends on the font.
+    let height = Memo::new(move || {
+        let highest = keys.with(|keys| {
+            room.with(|room| keys.iter().filter_map(|key| room.size(key)).map(|size| size.height).reduce(f32::max))
+        });
+        highest.filter(|height| *height > 0.0).unwrap_or_else(|| option_height(&use_theme()))
+    });
     Node::new()
         .style(move || {
             TypedStyle::new()
@@ -127,7 +142,7 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
                 .gap(GAP)
                 .flex_grow(1.0)
                 .min_width_px(0.0)
-                .height_px(height())
+                .height_px(height.get())
                 .overflow_clip()
         })
         .on_resize(move |cx| {
@@ -154,7 +169,7 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
                         .flex_row()
                         .align_items(FlexAlign::Center)
                         .gap(GAP)
-                        .height_px(height())
+                        .height_px(height.get())
                         .min_width_px(0.0)
                         .max_width_pct(100.0)
                         .opacity(if is_hidden.get() { 0.0 } else { 1.0 })
@@ -169,9 +184,9 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
                             }
                         })
                         .on_resize(move |cx| {
-                            let width = cx.event().width();
-                            if untrack(|| room.with(|room| room.width(&key))) != Some(width) {
-                                room.with_mut(|room| room.measure(&key, width));
+                            let size = Size { width: cx.event().width(), height: cx.event().height() };
+                            if untrack(|| room.with(|room| room.size(&key))) != Some(size) {
+                                room.with_mut(|room| room.measure(&key, size));
                             }
                         })
                         .child(view),

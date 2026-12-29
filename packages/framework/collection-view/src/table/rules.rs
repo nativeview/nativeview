@@ -68,6 +68,8 @@ pub struct Editing {
     pub text: String,
     /// The text is one that people typed, and not the value of the cell: there is nothing to select in the editor.
     pub is_changed: bool,
+    /// People started it with a key, so they have a keyboard at hand.
+    pub is_by_key: bool,
     /// The field cannot hold the text.
     pub is_refused: bool,
 }

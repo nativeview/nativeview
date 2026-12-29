@@ -13,9 +13,25 @@ const SEEN_DAYS: &str = "deals-cell-0-1-editor-calendar";
 /// 14:31 on the last day of 2026.
 const SEEN_AT: i64 = LAST_DAY * DAY_MS + 52_260_000;
 
+fn fields() -> Vec<Field> {
+    vec![Field::new("day", FieldType::Date), Field::new("seen", FieldType::DateTime)]
+}
+
 fn sheet() -> Sheet {
-    let fields = vec![Field::new("day", FieldType::Date), Field::new("seen", FieldType::DateTime)];
-    table_of(fields, &[("day", EntityValue::Int(LAST_DAY)), ("seen", EntityValue::Int(SEEN_AT))])
+    table_of(fields(), &[("day", EntityValue::Int(LAST_DAY)), ("seen", EntityValue::Int(SEEN_AT))])
+}
+
+fn phone() -> Sheet {
+    let mut phone = touched(Schema::new("deals", fields()).expect("a schema"), seeing(&["day", "seen"]));
+    phone.set("a", "day", EntityValue::Int(LAST_DAY));
+    phone.set("a", "seen", EntityValue::Int(SEEN_AT));
+    phone
+}
+
+/// People press somewhere else, and the host closes the calendar.
+fn close(sheet: &mut Sheet, calendar: &str) {
+    let calendar = sheet.node(&format!("{calendar}-dialog"));
+    sheet.send(|batch, at| batch.push_custom(SurfaceId::ROOT, calendar, at, "close", &[]));
 }
 
 fn is_open(sheet: &Sheet, calendar: &str) -> bool {
@@ -123,8 +139,7 @@ fn going_through_the_months_is_part_of_the_edit() {
     assert!(sheet.is_editing() && sheet.has(&format!("{DAYS}-cell-2027-01-20")));
     assert_eq!(sheet.input(DAY).0, "2026-12-31", "looking around changes nothing");
     // Without the calendar, the edit goes on.
-    let calendar = sheet.node(&format!("{DAYS}-dialog"));
-    sheet.send(|batch, at| batch.push_custom(SurfaceId::ROOT, calendar, at, "close", &[]));
+    close(&mut sheet, DAYS);
     assert!(sheet.is_editing() && !is_open(&sheet, DAYS));
     sheet.type_in(DAY, "2027-01-01");
     sheet.blur(DAY);
@@ -146,4 +161,58 @@ fn the_calendar_leaves_the_focus_in_the_field() {
         count += 1;
     }
     assert!(count > 90, "42 days with their texts: {count}");
+}
+
+/// The keyboard on the screen would cover the calendar.
+#[test]
+fn a_finger_picks_a_day_without_a_keyboard() {
+    let mut phone = phone();
+    phone.tap(0, 0);
+    assert!(is_open(&phone, DAYS) && !phone.takes_focus(DAY));
+    phone.click(&format!("{DAYS}-cell-2026-12-24"), 1, EventFlags::EMPTY);
+    assert_eq!((phone.value("a", "day"), phone.is_editing()), (EntityValue::Int(LAST_DAY - 7), false));
+
+    // The time may change as well. Without the focus in the field, nothing but a press elsewhere tells that it does not.
+    phone.tap(0, 1);
+    phone.click(&format!("{SEEN_DAYS}-cell-2026-12-24"), 1, EventFlags::EMPTY);
+    assert!(phone.is_editing());
+    close(&mut phone, SEEN_DAYS);
+    assert_eq!((phone.value("a", "seen"), phone.is_editing()), (EntityValue::Int(SEEN_AT - 7 * DAY_MS), false));
+
+    // Keys go on with keys.
+    phone.act(|table| {
+        table.select(CellAt { record: 0, field: 0 });
+        assert_eq!(table.run(Command::Edit), Outcome::Done);
+    });
+    assert!(phone.takes_focus(DAY));
+}
+
+#[test]
+fn a_tap_on_a_date_goes_on_with_the_keyboard() {
+    let mut phone = phone();
+    let press = |phone: &mut Sheet, event| phone.pointer(DAY, event, 10.0, 10.0, EventFlags::EMPTY);
+    // Browsers close the calendar while the finger goes up, and give the focus to the field after that.
+    phone.tap(0, 0);
+    press(&mut phone, InteractionEvent::PointerDown);
+    close(&mut phone, DAYS);
+    assert!(phone.is_editing() && !is_open(&phone, DAYS));
+    phone.focus(DAY);
+    phone.type_in(DAY, "2027-01-01");
+    phone.blur(DAY);
+    assert_eq!((phone.value("a", "day"), phone.is_editing()), (EntityValue::Int(LAST_DAY + 1), false));
+
+    // Other hosts leave it open. When it is closed, the edit goes on as long as the field has the focus.
+    phone.tap(0, 0);
+    phone.focus(DAY);
+    close(&mut phone, DAYS);
+    assert!(phone.is_editing() && !is_open(&phone, DAYS));
+    phone.blur(DAY);
+    assert!(!phone.is_editing());
+
+    // A finger that goes on to scroll brings no focus.
+    phone.tap(0, 0);
+    press(&mut phone, InteractionEvent::PointerDown);
+    press(&mut phone, InteractionEvent::PointerCancel);
+    close(&mut phone, DAYS);
+    assert!(!phone.is_editing());
 }

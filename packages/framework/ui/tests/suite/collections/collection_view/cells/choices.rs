@@ -50,6 +50,46 @@ fn a_menu_offers_all_options_and_begins_with_the_one_there_is() {
     assert_eq!((highlighted(&sheet), is_picked(&sheet, 0)), (0, false));
 }
 
+/// The keyboard on the screen would cover what there is to pick.
+#[test]
+fn a_finger_picks_without_a_keyboard() {
+    let mut sheet = touched(deals(), seeing(&["title", "stage", "amount"]));
+    sheet.tap(1, 1);
+    assert_eq!(found(&sheet), ["Lead", "Won"]);
+    assert!(!sheet.takes_focus(SEARCH));
+    sheet.click(&format!("{EDITOR}-list-1"), 1, EventFlags::EMPTY);
+    assert_eq!((sheet.value("b", "stage"), sheet.is_editing()), (text("won"), false));
+
+    // Who looks for something taps the field.
+    sheet.tap(1, 1);
+    sheet.focus(SEARCH);
+    sheet.type_in(SEARCH, "le");
+    assert_eq!(found(&sheet), ["Lead"]);
+    sheet.key(SEARCH, "Enter");
+    assert_eq!((sheet.value("b", "stage"), sheet.is_editing()), (text("lead"), false));
+
+    // A text has nothing to pick from.
+    sheet.tap(1, 0);
+    assert!(sheet.takes_focus("deals-cell-1-0-editor-input"));
+}
+
+/// A tablet can have a keyboard as well, and a mouse is never far from one.
+#[test]
+fn keys_and_a_mouse_go_on_in_the_search() {
+    let mut tablet = touched(deals(), seeing(&["title", "stage", "amount"]));
+    for command in [Command::Edit, Command::Type("w")] {
+        tablet.act(|table| {
+            table.select(CellAt { record: 1, field: 1 });
+            assert_eq!(table.run(command), Outcome::Done);
+        });
+        assert!(tablet.takes_focus(SEARCH));
+        tablet.key(SEARCH, "Escape");
+    }
+    let mut desktop = sheet("stage");
+    desktop.tap(1, 1);
+    assert!(desktop.takes_focus(SEARCH));
+}
+
 #[test]
 fn a_letter_opens_the_menu_and_looks_for_it() {
     let mut sheet = sheet("stage");

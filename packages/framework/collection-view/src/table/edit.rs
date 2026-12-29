@@ -99,6 +99,10 @@ impl UseTable {
     /// Starts to edit the cell of the cursor with its value, or with a text that replaces it, whatever the rules say
     /// about how an edit starts. Says whether it has an editor.
     pub fn edit(self, text: Option<&str>) -> bool {
+        self.start(text, text.is_some())
+    }
+
+    fn start(self, text: Option<&str>, is_by_key: bool) -> bool {
         self.leave();
         let current = self.now(|state, _| {
             let (record, field) = state.selection.current()?;
@@ -126,7 +130,7 @@ impl UseTable {
         self.change(|state| {
             state.edits += 1;
             let id = state.edits;
-            state.editing = Some(Editing { id, record, field, text, is_changed, is_refused: false });
+            state.editing = Some(Editing { id, record, field, text, is_changed, is_by_key, is_refused: false });
             vec![state.told.editing]
         });
         true
@@ -282,7 +286,7 @@ impl UseTable {
                 };
                 let starts = self.state.with(|state| state.rules.of(&field).enter);
                 // Enter on what cannot be edited here leads to where more can be done.
-                if starts && (self.check() || self.edit(None)) { Outcome::Done } else { Outcome::Open(record) }
+                if starts && (self.check() || self.start(None, true)) { Outcome::Done } else { Outcome::Open(record) }
             }
             Command::Type(text) => {
                 let starts = |field: String| self.state.with(|state| state.rules.of(&field).typing);

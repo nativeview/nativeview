@@ -16,9 +16,9 @@ pub(crate) use value::{content, heading};
 use nativeview_abi::{FlexAlign, InteractionEvent, ValidatedEvent};
 use nativeview_collection_view::prelude::{Field, FieldType, UseTable};
 use nativeview_primitives::is_ime_composition_event;
-use nativeview_reactive::{Callback, Memo};
+use nativeview_reactive::{Callback, Memo, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_view::{AnyView, IntoAnyView, Node, View};
+use nativeview_view::{AnyView, IntoAnyView, Node, View, use_style_env};
 
 use super::act::gives_up;
 use super::{CellContext, CollectionFrame};
@@ -97,6 +97,12 @@ fn cover(table: UseTable, id: String) -> Node {
         .on_pointer(InteractionEvent::PointerDown, |cx| cx.stop_propagation())
         .on_press(|cx| cx.stop_propagation())
         .on_paste(|cx| cx.stop_propagation())
+}
+
+/// Whether an editor with something to pick takes the focus. On a screen that people touch, that opens a keyboard above
+/// what there is to pick. It waits until they tap the field, unless they started the edit with a key.
+fn takes_focus(table: UseTable) -> bool {
+    untrack(|| !use_style_env().coarse_pointer || table.editing().is_some_and(|edit| edit.is_by_key))
 }
 
 /// Whether this cell is still the one that is edited. Hosts can report the end of an edit twice, for example as a key

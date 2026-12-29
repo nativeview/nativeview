@@ -18,7 +18,7 @@ use crate::components::collection::{CellContext, CollectionFrame, Phrase};
 use crate::components::primitives::avatar::Avatar;
 use crate::components::primitives::icon::{Icon, IconSource};
 use crate::components::roles::checkbox_colors;
-use crate::theme::use_theme;
+use crate::theme::{Theme, use_theme};
 use crate::IconSize;
 
 /// Reads the value of a cell without copying it. The caller runs again when it changes.
@@ -112,6 +112,11 @@ fn one_line() -> TypedStyle {
     TypedStyle::new().min_width_px(0.0).max_lines(1)
 }
 
+/// The height of an option. Without a part of a pixel, it is the same wherever the option is.
+pub(super) fn option_height(theme: &Theme) -> f32 {
+    theme.scaled_control_px(20.0).round()
+}
+
 /// A single option is round and has a dot. One of several is a box, so that many of them stay calm.
 fn chip(name: String, hue: Option<f32>, is_tag: bool) -> impl View {
     let dot = (!is_tag).then(|| {
@@ -124,7 +129,7 @@ fn chip(name: String, hue: Option<f32>, is_tag: bool) -> impl View {
     Node::new()
         .style(move || {
             let theme = use_theme();
-            let (height, color) = (theme.scaled_control_px(20.0), color(&theme, hue));
+            let (height, color) = (option_height(&theme), color(&theme, hue));
             let style = TypedStyle::new()
                 .flex_row()
                 .align_items(FlexAlign::Center)
