@@ -1,15 +1,26 @@
 //! Zero-allocation RPC call/reply/cancel views and reusable-buffer encoders backing
-//! [`crate::codec`].
+//! [`super`].
 
 use nativeview_codec::{write_fixed, ByteReader, ByteSink, ByteWriter, CodecError};
 use nativeview_rpc::{ProcId, ReplyKind, Tag64};
 
-use crate::codec::{
+use super::{
     RpcOp, TagIter, WireCodecError, MAX_RPC_CALL_HEADERS, MAX_RPC_HEADER_NAME_BYTES,
     MAX_RPC_HEADER_VALUE_BYTES, MAX_RPC_REPLY_TAGS, RPC_CALL_HEADER_SIZE, RPC_CANCEL_SIZE,
     RPC_REPLY_FLAG_HAS_MORE_CHUNKS, RPC_REPLY_FLAG_INVALIDATE_ALL, RPC_REPLY_HEADER_SIZE,
     RPC_REPLY_KNOWN_FLAGS,
 };
+
+#[inline]
+fn reader_expect_op(bytes: &[u8], expected: RpcOp) -> Result<ByteReader<'_>, WireCodecError> {
+    let mut r = ByteReader::new(bytes);
+    let raw_op = r.read_u8()?;
+    let op = RpcOp::from_repr(raw_op).ok_or(WireCodecError::UnknownRpcOp(raw_op))?;
+    if op != expected {
+        return Err(WireCodecError::UnknownRpcOp(raw_op));
+    }
+    Ok(r)
+}
 
 /// Zero-allocation iterator yielding validated `(name, value)` metadata headers from [`RpcCallView`].
 #[derive(Debug, Clone)]
@@ -86,13 +97,7 @@ impl<'a> RpcCallView<'a> {
 
     /// Decodes a standalone `RpcOp::Call` payload (validating header UTF-8 and exact body length).
     pub fn decode(bytes: &'a [u8], max_body_bytes: usize) -> Result<Self, WireCodecError> {
-        let mut r = ByteReader::new(bytes);
-        let raw_op = r.read_u8()?;
-        let op = RpcOp::from_repr(raw_op).ok_or(WireCodecError::UnknownRpcOp(raw_op))?;
-        if op != RpcOp::Call {
-            return Err(WireCodecError::UnknownRpcOp(raw_op));
-        }
-        Self::decode_after_op(r, max_body_bytes)
+        Self::decode_after_op(reader_expect_op(bytes, RpcOp::Call)?, max_body_bytes)
     }
 
     pub(crate) fn decode_after_op(
@@ -220,13 +225,7 @@ impl<'a> RpcReplyView<'a> {
 
     /// Decodes a standalone `RpcOp::Reply` payload with zero heap allocations.
     pub fn decode(bytes: &'a [u8], max_body_bytes: usize) -> Result<Self, WireCodecError> {
-        let mut r = ByteReader::new(bytes);
-        let raw_op = r.read_u8()?;
-        let op = RpcOp::from_repr(raw_op).ok_or(WireCodecError::UnknownRpcOp(raw_op))?;
-        if op != RpcOp::Reply {
-            return Err(WireCodecError::UnknownRpcOp(raw_op));
-        }
-        Self::decode_after_op(r, max_body_bytes)
+        Self::decode_after_op(reader_expect_op(bytes, RpcOp::Reply)?, max_body_bytes)
     }
 
     pub(crate) fn decode_after_op(

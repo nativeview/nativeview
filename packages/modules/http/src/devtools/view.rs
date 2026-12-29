@@ -7,7 +7,8 @@ use nativeview_reactive::{LocalSignal, ReadSignal, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_view::devtools::PluginUiContext;
 use nativeview_view::devtools::kit::{
-    DtPalette, dt_badge, dt_button, dt_chip, dt_empty, dt_scroll_pane, dt_section, dt_toolbar,
+    DtPalette, dt_badge, dt_button, dt_chip, dt_empty, dt_scroll_pane, dt_section, dt_summary_bar,
+    dt_toolbar,
 };
 use nativeview_view::{AnyView, For, IntoAnyView, Node, Show, Text};
 
@@ -35,11 +36,8 @@ pub(super) fn build_network_view(
             Show::new(
                 move || {
                     let _ = rev();
-                    let only_err = errors_only.get();
-                    r_empty
-                        .entries()
-                        .into_iter()
-                        .all(|e| only_err && !e.is_error())
+                    let (total, _, errs) = r_empty.summary_counts();
+                    if errors_only.get() { errs == 0 } else { total == 0 }
                 },
                 move || {
                     let msg = if errors_only.get() {
@@ -82,73 +80,26 @@ fn build_summary_bar(
     rev: impl Fn() -> u64 + Copy + 'static,
     pal: impl Fn() -> DtPalette + Copy + 'static,
 ) -> AnyView {
-    let r_tot = Arc::clone(&recorder);
-    let r_ok = Arc::clone(&recorder);
-    let r_err = Arc::clone(&recorder);
-    let r_fault = recorder;
-
-    dt_toolbar(
+    dt_summary_bar(
+        recorder,
+        rev,
         pal,
-        vec![
-            reactive_pill(
-                move || {
-                    let _ = rev();
-                    format!("Total: {}", r_tot.len())
-                },
-                move || {
-                    let p = pal();
-                    (p.text, p.bg_elevated)
-                },
+        [
+            (|r| format!("Total: {}", r.len()), |p| (p.text, p.bg_elevated)),
+            (
+                |r| format!("OK: {}", r.summary_counts().1),
+                |p| (p.success, p.success_bg),
             ),
-            reactive_pill(
-                move || {
-                    let _ = rev();
-                    let ok = r_ok.entries().into_iter().filter(|e| !e.is_error()).count();
-                    format!("OK: {ok}")
-                },
-                move || {
-                    let p = pal();
-                    (p.success, p.success_bg)
-                },
+            (
+                |r| format!("Errors: {}", r.summary_counts().2),
+                |p| (p.error, p.error_bg),
             ),
-            reactive_pill(
-                move || {
-                    let _ = rev();
-                    let errs = r_err
-                        .entries()
-                        .into_iter()
-                        .filter(HttpTraceEntry::is_error)
-                        .count();
-                    format!("Errors: {errs}")
-                },
-                move || {
-                    let p = pal();
-                    (p.error, p.error_bg)
-                },
-            ),
-            reactive_pill(
-                move || {
-                    let _ = rev();
-                    let f = r_fault.fault_config();
-                    if f.offline {
-                        "OFFLINE".to_owned()
-                    } else if let Some(code) = f.force_status {
-                        format!("FORCE {code}")
-                    } else if f.latency_ms.0 > 0 {
-                        format!("+{}ms", f.latency_ms)
-                    } else {
-                        "Online".to_owned()
-                    }
-                },
-                move || {
-                    let p = pal();
-                    let _ = rev();
-                    (p.tag, p.bg_elevated)
-                },
+            (
+                |r| r.fault_config().badge_label(),
+                |p| (p.tag, p.bg_elevated),
             ),
         ],
     )
-    .into_any_view()
 }
 
 fn build_controls_bar(
@@ -373,8 +324,6 @@ fn render_request_row(
 
     row.into_any_view()
 }
-
-use nativeview_view::devtools::kit::dt_badge_reactive as reactive_pill;
 
 fn format_bytes(bytes: usize) -> String {
     if bytes >= 1024 * 1024 {

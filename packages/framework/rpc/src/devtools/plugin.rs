@@ -11,7 +11,8 @@ use nativeview_reactive::{untrack, LocalSignal, ReadSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_view::devtools::kit::{
-    dt_badge, dt_button, dt_chip, dt_empty, dt_scroll_pane, dt_section, dt_toolbar, DtPalette,
+    dt_badge, dt_button, dt_chip, dt_empty, dt_recorder_snapshot, dt_scroll_pane, dt_section,
+    dt_summary_bar, dt_toolbar, DtPalette,
 };
 use nativeview_view::devtools::{PluginUiContext, ViewDevToolsPlugin};
 use nativeview_view::{AnyView, For, IntoAnyView, Node, Show, Text};
@@ -99,60 +100,56 @@ fn effect_str(effect: Effect) -> &'static str {
     }
 }
 
-fn build_snapshot(recorder: &RpcDevToolsRecorder) -> PluginValue {
-    let fault = recorder.fault_config();
-    let entries = recorder.entries();
-    let total = entries.len();
-    let error_count = entries.iter().filter(|e| e.is_error()).count();
-    let ok_count = total.saturating_sub(error_count);
-
-    PluginValue::map([
-        ("offline", PluginValue::Bool(fault.offline)),
-        ("fail_next", PluginValue::Bool(fault.fail_next)),
-        (
-            "force_status",
-            fault
-                .force_status
-                .map_or(PluginValue::Null, |c| PluginValue::Int(i64::from(c))),
-        ),
-        ("total", PluginValue::Int(total as i64)),
-        ("ok_count", PluginValue::Int(ok_count as i64)),
-        ("error_count", PluginValue::Int(error_count as i64)),
-        ("capacity", PluginValue::Int(recorder.capacity() as i64)),
-        (
-            "entries",
-            PluginValue::list(entries.into_iter().map(entry_to_value)),
-        ),
-    ])
+#[inline]
+fn int_field(name: &'static str, value: usize) -> (&'static str, PluginValue) {
+    (name, PluginValue::Int(value as i64))
 }
 
-fn entry_to_value(e: RpcTraceEntry) -> PluginValue {
+#[inline]
+fn opt_u16_field(name: &'static str, value: Option<u16>) -> (&'static str, PluginValue) {
+    (
+        name,
+        value.map_or(PluginValue::Null, |code| PluginValue::Int(i64::from(code))),
+    )
+}
+
+fn build_snapshot(recorder: &RpcDevToolsRecorder) -> PluginValue {
+    recorder.with_state(|st| {
+        dt_recorder_snapshot(
+            [("fail_next", PluginValue::Bool(st.fault.fail_next))],
+            st.fault.offline,
+            st.fault.force_status,
+            st.capacity,
+            &st.entries,
+            RpcTraceEntry::is_error,
+            entry_to_value,
+        )
+    })
+}
+
+fn entry_to_value(e: &RpcTraceEntry) -> PluginValue {
     let tags = e
         .invalidated_tags
-        .into_iter()
+        .iter()
         .map(|t| PluginValue::str(t.to_string()));
     PluginValue::map([
         ("id", PluginValue::Int(e.id as i64)),
-        ("procedure", PluginValue::str(e.procedure)),
+        ("procedure", PluginValue::str(e.procedure.clone())),
         ("effect", PluginValue::str(effect_str(e.effect))),
-        (
-            "http_status",
-            e.http_status
-                .map_or(PluginValue::Null, |s| PluginValue::Int(i64::from(s))),
-        ),
+        opt_u16_field("http_status", e.http_status),
         (
             "reply_kind",
             e.reply_kind
                 .map_or(PluginValue::Null, |k| PluginValue::str(reply_kind_str(k))),
         ),
         ("duration_ms", PluginValue::Int(i64::from(e.duration_ms))),
-        ("req_bytes", PluginValue::Int(e.req_bytes as i64)),
-        ("resp_bytes", PluginValue::Int(e.resp_bytes as i64)),
+        int_field("req_bytes", e.req_bytes),
+        int_field("resp_bytes", e.resp_bytes),
         ("invalidated_tags", PluginValue::list(tags)),
         ("invalidate_all", PluginValue::Bool(e.invalidate_all)),
         (
             "error",
-            e.error.map_or(PluginValue::Null, PluginValue::str),
+            e.error.as_ref().map_or(PluginValue::Null, |s| PluginValue::str(s.clone())),
         ),
         ("timestamp_ms", PluginValue::Int(e.timestamp_ms as i64)),
     ])
@@ -253,68 +250,26 @@ fn build_summary_bar(
     rev: impl Fn() -> u64 + Copy + 'static,
     pal: impl Fn() -> DtPalette + Copy + 'static,
 ) -> AnyView {
-    let r_tot = Arc::clone(&recorder);
-    let r_ok = Arc::clone(&recorder);
-    let r_err = Arc::clone(&recorder);
-    let r_fault = recorder;
-
-    dt_toolbar(
+    dt_summary_bar(
+        recorder,
+        rev,
         pal,
-        vec![
-            reactive_pill(
-                move || {
-                    let _ = rev();
-                    format!("Calls: {}", r_tot.len())
-                },
-                move || {
-                    let p = pal();
-                    (p.text, p.bg_elevated)
-                },
+        [
+            (|r| format!("Calls: {}", r.len()), |p| (p.text, p.bg_elevated)),
+            (
+                |r| format!("OK: {}", r.ok_and_error_counts().0),
+                |p| (p.success, p.success_bg),
             ),
-            reactive_pill(
-                move || {
-                    let _ = rev();
-                    let ok = r_ok.entries().into_iter().filter(|e| !e.is_error()).count();
-                    format!("OK: {ok}")
-                },
-                move || {
-                    let p = pal();
-                    (p.success, p.success_bg)
-                },
+            (
+                |r| format!("Errors: {}", r.ok_and_error_counts().1),
+                |p| (p.error, p.error_bg),
             ),
-            reactive_pill(
-                move || {
-                    let _ = rev();
-                    let errs = r_err.entries().into_iter().filter(RpcTraceEntry::is_error).count();
-                    format!("Errors: {errs}")
-                },
-                move || {
-                    let p = pal();
-                    (p.error, p.error_bg)
-                },
-            ),
-            reactive_pill(
-                move || {
-                    let _ = rev();
-                    let f = r_fault.fault_config();
-                    if f.offline {
-                        "OFFLINE".to_owned()
-                    } else if f.fail_next {
-                        "FAIL NEXT".to_owned()
-                    } else if let Some(code) = f.force_status {
-                        format!("FORCE {code}")
-                    } else {
-                        "Ready".to_owned()
-                    }
-                },
-                move || {
-                    let p = pal();
-                    (p.tag, p.bg_elevated)
-                },
+            (
+                |r| r.fault_config().status_label(),
+                |p| (p.tag, p.bg_elevated),
             ),
         ],
     )
-    .into_any_view()
 }
 
 fn build_controls_bar(
@@ -501,5 +456,3 @@ fn render_rpc_row(
 
     row.into_any_view()
 }
-
-use nativeview_view::devtools::kit::dt_badge_reactive as reactive_pill;

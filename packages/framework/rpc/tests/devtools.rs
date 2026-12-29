@@ -1,7 +1,7 @@
 #![cfg(feature = "devtools")]
 
 use core::future::Future;
-use core::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+use core::task::{Context, Poll, Waker};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -18,9 +18,12 @@ use nativeview_rpc::{
 };
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::DebugId;
+use nativeview_test_support::count_allocs;
 use nativeview_test_support::text::has_live_text;
 use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::ReactiveSurface;
+
+nativeview_test_support::install_counting_allocator!();
 
 procedures! {
     query Echo = "demo.v1.Echo/Ping" (u32) -> u32, ();
@@ -49,18 +52,13 @@ impl Transport for MockTransport {
 }
 
 fn block_on_ready<F: Future>(fut: F) -> F::Output {
-    fn noop(_: *const ()) {}
-    fn clone(p: *const ()) -> RawWaker {
-        RawWaker::new(p, &VTABLE)
-    }
-    static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, noop, noop, noop);
-    let waker = unsafe { Waker::from_raw(RawWaker::new(core::ptr::null(), &VTABLE)) };
-    let mut cx = Context::from_waker(&waker);
-    let mut fut = Box::pin(fut);
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut fut = std::pin::pin!(fut);
     match fut.as_mut().poll(&mut cx) {
-        Poll::Ready(out) => out,
-        Poll::Pending => panic!("expected mock future to resolve immediately"),
+        Poll::Ready(out) => Some(out),
+        Poll::Pending => None,
     }
+    .expect("expected mock future to resolve immediately")
 }
 
 fn make_ctx(store: &NodeStore) -> PluginInspectContext<'_> {
@@ -85,7 +83,7 @@ fn click_test_id(
         .store()
         .live_nodes()
         .find(|&id| host.store().try_row::<DebugId>(id).is_some_and(|d| d.test_id() == test_id))
-        .unwrap_or_else(|| panic!("mirrored test_id `{test_id}` not found"));
+        .expect("mirrored test_id not found");
 
     let mut batch = EventBatchBuf::new();
     batch.push_press(
@@ -100,13 +98,13 @@ fn click_test_id(
     let forwarded = pending_ev
         .borrow_mut()
         .take()
-        .unwrap_or_else(|| panic!("expected forwarded PluginUiEvent for `{test_id}`"));
+        .expect("expected forwarded PluginUiEvent");
     let delta = plugin
         .dispatch_ui_event(&forwarded, pctx)
         .expect("plugin dispatch_ui_event delta");
     assert!(!delta.reset);
     host.run_in_runtime(|| {
-        frame_slot.get().unwrap().set(Some(delta));
+        frame_slot.get().expect("frame_slot initialized").set(Some(delta));
     });
     host.reconcile(FrameId(frame_num));
 }
@@ -270,4 +268,39 @@ fn rpc_recorder_ring_buffer_evicts_oldest() {
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].id, 3);
     assert_eq!(entries[1].id, 4);
+}
+
+#[test]
+fn rpc_recorder_ok_and_error_counts_zero_alloc() {
+    let rec = Arc::new(RpcDevToolsRecorder::with_capacity(32));
+    let transport = DevToolsRpcTransport::new(
+        MockTransport {
+            tags: Vec::new(),
+            invalidate_all: false,
+        },
+        Arc::clone(&rec),
+    );
+    for n in 1..=10u32 {
+        assert!(block_on_ready(call::<Echo>(&transport, &n)).is_ok());
+    }
+    rec.set_offline(true);
+    for n in 11..=14u32 {
+        assert!(block_on_ready(call::<Echo>(&transport, &n)).is_err());
+    }
+
+    let (_, probe) = count_allocs(|| std::hint::black_box(vec![1u8; 32]));
+    assert!(probe >= 1, "CountingAlloc positive probe failed");
+
+    let ((ok, err), allocs) = count_allocs(|| {
+        let mut counts = (0usize, 0usize);
+        for _ in 0..64 {
+            counts = rec.ok_and_error_counts();
+        }
+        counts
+    });
+    assert_eq!((ok, err), (10, 4));
+    assert_eq!(
+        allocs, 0,
+        "RpcDevToolsRecorder::ok_and_error_counts must perform 0 heap allocs (saw {allocs})"
+    );
 }

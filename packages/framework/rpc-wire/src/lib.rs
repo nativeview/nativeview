@@ -79,7 +79,6 @@ use core::fmt;
 
 pub mod broker;
 pub mod codec;
-mod codec_calls;
 
 #[cfg(feature = "client")]
 pub mod client;
@@ -90,8 +89,6 @@ mod push_mailbox;
 
 #[cfg(feature = "server")]
 pub mod hub;
-#[cfg(feature = "server")]
-mod hub_index;
 #[cfg(feature = "server")]
 pub mod server;
 

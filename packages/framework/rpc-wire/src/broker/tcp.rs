@@ -19,7 +19,9 @@ use tokio::task::AbortHandle;
 use crate::broker::codec::{
     encode_broker_event_into, BrokerEventView, MAX_BROKER_FRAME_BYTES, NVIB_HEADER_SIZE,
 };
-use crate::broker::{BrokerCallback, BrokerNotification, BrokerSubscription, InvalidationBroker};
+use crate::broker::{
+    BrokerCallback, BrokerNotification, BrokerSubscribers, BrokerSubscription, InvalidationBroker,
+};
 
 /// Default bounded per-peer outbound frame queue depth for both relay and client broker.
 pub const DEFAULT_BROKER_OUTBOUND_CAPACITY: usize = 256;
@@ -262,8 +264,7 @@ impl Default for TcpBrokerConfig {
 }
 
 struct TcpBrokerInner {
-    next_sub_id: AtomicU64,
-    subscribers: Mutex<Vec<(u64, BrokerCallback)>>,
+    subscribers: BrokerSubscribers,
     outbound_tx: mpsc::Sender<Bytes>,
     overflow_pending: Mutex<Option<(u64, u64)>>,
     overflow_notify: Notify,
@@ -272,17 +273,9 @@ struct TcpBrokerInner {
 }
 
 impl TcpBrokerInner {
+    #[inline]
     fn notify_all(&self, notification: BrokerNotification<'_>) {
-        let callbacks: Vec<BrokerCallback> = self
-            .subscribers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .map(|(_, cb)| Arc::clone(cb))
-            .collect();
-        for cb in callbacks {
-            cb(notification);
-        }
+        self.subscribers.dispatch(notification);
     }
 }
 
@@ -324,8 +317,7 @@ impl TcpInvalidationBroker {
         let max_backoff = config.max_backoff.max(initial_backoff);
 
         let inner = Arc::new(TcpBrokerInner {
-            next_sub_id: AtomicU64::new(1),
-            subscribers: Mutex::new(Vec::new()),
+            subscribers: BrokerSubscribers::new(),
             outbound_tx,
             overflow_pending: Mutex::new(None),
             overflow_notify: Notify::new(),
@@ -484,22 +476,7 @@ impl InvalidationBroker for TcpInvalidationBroker {
     }
 
     fn subscribe(&self, on_notify: BrokerCallback) -> BrokerSubscription {
-        let id = self.inner.next_sub_id.fetch_add(1, Ordering::Relaxed);
-        self.inner
-            .subscribers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((id, on_notify));
-        let weak = Arc::downgrade(&self.inner);
-        BrokerSubscription::new(move || {
-            if let Some(inner) = weak.upgrade() {
-                inner
-                    .subscribers
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .retain(|(sub_id, _)| *sub_id != id);
-            }
-        })
+        self.inner.subscribers.subscribe(on_notify)
     }
 }
 

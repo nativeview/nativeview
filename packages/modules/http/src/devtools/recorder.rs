@@ -1,9 +1,8 @@
 //! Bounded ring-buffer HTTP trace recorder and fault-injection controls.
 
-use std::collections::VecDeque;
-use std::sync::Mutex;
-
-use nativeview_abi::{DurationMs, TimestampMs};
+use nativeview_abi::{
+    DurationMs, RingRecorder, RingRecorderState, TimestampMs, now_epoch_ms, valid_http_status,
+};
 use nativeview_codec::truncate_utf8;
 
 use crate::spec::HttpTransactionMetrics;
@@ -27,6 +26,20 @@ pub struct HttpFaultConfig {
     pub latency_ms: DurationMs,
     /// When `Some(code)`, short-circuits requests with a synthetic response carrying `code`.
     pub force_status: Option<u16>,
+}
+
+impl HttpFaultConfig {
+    pub(crate) fn badge_label(self) -> String {
+        if self.offline {
+            "OFFLINE".to_owned()
+        } else if let Some(code) = self.force_status {
+            format!("FORCE {code}")
+        } else if self.latency_ms.0 > 0 {
+            format!("+{}ms", self.latency_ms)
+        } else {
+            "Online".to_owned()
+        }
+    }
 }
 
 /// One recorded outbound HTTP or RPC-over-HTTP trace entry stored in [`HttpDevToolsRecorder`].
@@ -98,17 +111,9 @@ pub struct HttpTraceInput {
     pub metrics: Option<HttpTransactionMetrics>,
 }
 
-struct RecorderState {
-    capacity: usize,
-    next_id: u64,
-    revision: u64,
-    entries: VecDeque<HttpTraceEntry>,
-    fault: HttpFaultConfig,
-}
-
 /// Thread-safe bounded ring-buffer recorder and fault-injection controller for HTTP DevTools.
 pub struct HttpDevToolsRecorder {
-    state: Mutex<RecorderState>,
+    ring: RingRecorder<HttpTraceEntry, HttpFaultConfig>,
 }
 
 impl Default for HttpDevToolsRecorder {
@@ -119,28 +124,7 @@ impl Default for HttpDevToolsRecorder {
 
 impl core::fmt::Debug for HttpDevToolsRecorder {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        f.debug_struct("HttpDevToolsRecorder")
-            .field("capacity", &st.capacity)
-            .field("len", &st.entries.len())
-            .field("fault", &st.fault)
-            .finish()
-    }
-}
-
-impl nativeview_abi::RevDequeState for RecorderState {
-    type Entry = HttpTraceEntry;
-    fn deque_and_rev_mut(&mut self) -> (&mut VecDeque<HttpTraceEntry>, &mut u64) {
-        (&mut self.entries, &mut self.revision)
-    }
-}
-
-impl nativeview_abi::NetFaultState for RecorderState {
-    fn offline_and_rev_mut(&mut self) -> (&mut bool, &mut u64) {
-        (&mut self.fault.offline, &mut self.revision)
-    }
-    fn force_status_and_rev_mut(&mut self) -> (&mut Option<u16>, &mut u64) {
-        (&mut self.fault.force_status, &mut self.revision)
+        self.ring.debug_fmt("HttpDevToolsRecorder", f)
     }
 }
 
@@ -154,67 +138,61 @@ impl HttpDevToolsRecorder {
     /// Creates a new recorder retaining at most `capacity` entries (clamped to `>= 1`).
     #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
-        let cap = capacity.max(1);
         Self {
-            state: Mutex::new(RecorderState {
-                capacity: cap,
-                next_id: 1,
-                revision: 0,
-                entries: VecDeque::with_capacity(cap.min(256)),
-                fault: HttpFaultConfig::default(),
-            }),
+            ring: RingRecorder::with_capacity(capacity, DEFAULT_RECORDER_CAPACITY),
         }
     }
 
     /// Returns the maximum number of entries retained by the ring buffer.
     #[must_use]
     pub fn capacity(&self) -> usize {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .capacity
+        self.ring.capacity()
     }
 
     /// Returns the current number of stored trace entries.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entries
-            .len()
+        self.ring.len()
     }
 
     /// Returns `true` when no trace entries are currently stored.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.ring.is_empty()
+    }
+
+    /// Borrows recorder state under the internal lock without allocating or cloning entries.
+    #[inline]
+    pub(super) fn with_state<R>(
+        &self,
+        f: impl FnOnce(&RingRecorderState<HttpTraceEntry, HttpFaultConfig>) -> R,
+    ) -> R {
+        self.ring.with_state(f)
+    }
+
+    /// Returns `(total, ok_count, error_count)` across retained entries without allocating.
+    #[must_use]
+    pub fn summary_counts(&self) -> (usize, usize, usize) {
+        self.ring.counts(HttpTraceEntry::is_error)
     }
 
     /// Returns a monotonic revision bumped on every recorded entry, clear, or fault change.
     #[must_use]
     pub fn revision(&self) -> u64 {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .revision
+        self.ring.revision()
     }
 
     /// Appends a trace entry to the bounded ring buffer, evicting the oldest entry when full, and
     /// returns its assigned monotonic `id`.
     pub fn record(&self, input: HttpTraceInput) -> u64 {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let id = st.next_id;
-        st.next_id = st.next_id.wrapping_add(1).max(1);
-        if st.entries.len() >= st.capacity {
-            st.entries.pop_front();
-        }
         let timestamp_ms = if input.timestamp_ms.0 == 0 {
             TimestampMs(now_epoch_ms())
         } else {
             input.timestamp_ms
         };
-        st.entries.push_back(HttpTraceEntry {
+        let headers_summary = truncate_utf8(&input.headers_summary, MAX_PREVIEW_BYTES).to_owned();
+        let body_preview = truncate_utf8(&input.body_preview, MAX_PREVIEW_BYTES).to_owned();
+        self.ring.record_with(|id| HttpTraceEntry {
             id,
             kind: input.kind,
             method: input.method,
@@ -223,31 +201,29 @@ impl HttpDevToolsRecorder {
             duration_ms: input.duration_ms,
             req_bytes: input.req_bytes,
             resp_bytes: input.resp_bytes,
-            headers_summary: truncate_utf8(&input.headers_summary, MAX_PREVIEW_BYTES).to_owned(),
-            body_preview: truncate_utf8(&input.body_preview, MAX_PREVIEW_BYTES).to_owned(),
+            headers_summary,
+            body_preview,
             error: input.error,
             timestamp_ms,
             metrics: input.metrics,
-        });
-        st.revision = st.revision.wrapping_add(1);
-        id
+        })
     }
 
     /// Returns a snapshot of all stored entries in chronological order (oldest first).
     #[must_use]
     pub fn entries(&self) -> Vec<HttpTraceEntry> {
-        nativeview_abi::clone_deque_entries(&nativeview_abi::lock_unpoison(&self.state).entries)
+        self.ring.entries()
     }
 
     /// Removes all recorded entries from the ring buffer.
     pub fn clear(&self) {
-        nativeview_abi::clear_rev_mutex(&self.state);
+        self.ring.clear();
     }
 
     /// Returns a snapshot of the active [`HttpFaultConfig`].
     #[must_use]
     pub fn fault_config(&self) -> HttpFaultConfig {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).fault
+        self.ring.fault()
     }
 
     /// Returns whether offline simulation is currently enabled.
@@ -258,7 +234,7 @@ impl HttpDevToolsRecorder {
 
     /// Enables or disables offline simulation.
     pub fn set_offline(&self, offline: bool) {
-        nativeview_abi::set_offline_mutex(&self.state, offline);
+        self.ring.update_fault(|f| f.offline = offline);
     }
 
     /// Returns the active artificial latency in milliseconds.
@@ -269,9 +245,9 @@ impl HttpDevToolsRecorder {
 
     /// Sets artificial response latency in milliseconds (clamped to [`MAX_SIMULATED_LATENCY_MS`]).
     pub fn set_latency_ms(&self, latency_ms: u32) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.fault.latency_ms = DurationMs(latency_ms.min(MAX_SIMULATED_LATENCY_MS));
-        st.revision = st.revision.wrapping_add(1);
+        self.ring.update_fault(|f| {
+            f.latency_ms = DurationMs(latency_ms.min(MAX_SIMULATED_LATENCY_MS));
+        });
     }
 
     /// Returns the active forced HTTP status override, if any.
@@ -282,8 +258,7 @@ impl HttpDevToolsRecorder {
 
     /// Sets or clears a forced HTTP response status override (`100..=599`).
     pub fn set_force_status(&self, status: Option<u16>) {
-        nativeview_abi::set_force_status_mutex(&self.state, status);
+        self.ring
+            .update_fault(|f| f.force_status = valid_http_status(status));
     }
 }
-
-use nativeview_abi::now_epoch_ms;

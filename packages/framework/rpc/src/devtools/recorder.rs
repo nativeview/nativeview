@@ -1,12 +1,12 @@
 //! Bounded ring-buffer RPC call recorder, fault-injection controls, and
 //! [`DevToolsRpcTransport<T>`] wrapping any [`Transport`].
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
 use bytes::Bytes;
+use nativeview_abi::{valid_http_status, RingRecorder, RingRecorderState};
 
 use crate::procedure::Effect;
 use crate::status::{encode_protocol_error_json, RpcStatus, TransportError};
@@ -26,6 +26,20 @@ pub struct RpcFaultConfig {
     pub force_status: Option<u16>,
     /// One-shot fault: fails the very next RPC call with a network error and resets to `false`.
     pub fail_next: bool,
+}
+
+impl RpcFaultConfig {
+    pub(crate) fn status_label(self) -> String {
+        if self.offline {
+            "OFFLINE".to_owned()
+        } else if self.fail_next {
+            "FAIL NEXT".to_owned()
+        } else if let Some(code) = self.force_status {
+            format!("FORCE {code}")
+        } else {
+            "Ready".to_owned()
+        }
+    }
 }
 
 /// One recorded RPC invocation stored in [`RpcDevToolsRecorder`].
@@ -95,17 +109,9 @@ pub struct RpcTraceInput {
     pub timestamp_ms: u64,
 }
 
-struct RecorderState {
-    capacity: usize,
-    next_id: u64,
-    revision: u64,
-    entries: VecDeque<RpcTraceEntry>,
-    fault: RpcFaultConfig,
-}
-
 /// Thread-safe bounded ring-buffer recorder and fault-injection controller for RPC DevTools.
 pub struct RpcDevToolsRecorder {
-    state: Mutex<RecorderState>,
+    ring: RingRecorder<RpcTraceEntry, RpcFaultConfig>,
 }
 
 impl Default for RpcDevToolsRecorder {
@@ -116,28 +122,7 @@ impl Default for RpcDevToolsRecorder {
 
 impl core::fmt::Debug for RpcDevToolsRecorder {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        f.debug_struct("RpcDevToolsRecorder")
-            .field("capacity", &st.capacity)
-            .field("len", &st.entries.len())
-            .field("fault", &st.fault)
-            .finish()
-    }
-}
-
-impl nativeview_abi::RevDequeState for RecorderState {
-    type Entry = RpcTraceEntry;
-    fn deque_and_rev_mut(&mut self) -> (&mut VecDeque<RpcTraceEntry>, &mut u64) {
-        (&mut self.entries, &mut self.revision)
-    }
-}
-
-impl nativeview_abi::NetFaultState for RecorderState {
-    fn offline_and_rev_mut(&mut self) -> (&mut bool, &mut u64) {
-        (&mut self.fault.offline, &mut self.revision)
-    }
-    fn force_status_and_rev_mut(&mut self) -> (&mut Option<u16>, &mut u64) {
-        (&mut self.fault.force_status, &mut self.revision)
+        self.ring.debug_fmt("RpcDevToolsRecorder", f)
     }
 }
 
@@ -151,60 +136,59 @@ impl RpcDevToolsRecorder {
     /// Creates a new recorder retaining at most `capacity` entries (clamped to `>= 1`).
     #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
-        let cap = capacity.max(1);
         Self {
-            state: Mutex::new(RecorderState {
-                capacity: cap,
-                next_id: 1,
-                revision: 0,
-                entries: VecDeque::with_capacity(cap.min(256)),
-                fault: RpcFaultConfig::default(),
-            }),
+            ring: RingRecorder::with_capacity(capacity, DEFAULT_RPC_RECORDER_CAPACITY),
         }
     }
 
     /// Returns the maximum number of entries retained by the ring buffer.
     #[must_use]
     pub fn capacity(&self) -> usize {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).capacity
+        self.ring.capacity()
     }
 
     /// Returns the current number of stored trace entries.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entries
-            .len()
+        self.ring.len()
     }
 
     /// Returns `true` when no trace entries are stored.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.ring.is_empty()
+    }
+
+    /// Borrows recorder state under the internal lock without allocating or cloning entries.
+    #[inline]
+    pub(super) fn with_state<R>(
+        &self,
+        f: impl FnOnce(&RingRecorderState<RpcTraceEntry, RpcFaultConfig>) -> R,
+    ) -> R {
+        self.ring.with_state(f)
+    }
+
+    /// Returns `(ok_count, error_count)` across retained entries without allocating.
+    #[must_use]
+    pub fn ok_and_error_counts(&self) -> (usize, usize) {
+        let (_, ok, errs) = self.ring.counts(RpcTraceEntry::is_error);
+        (ok, errs)
     }
 
     /// Returns a monotonic revision bumped on every recorded call, clear, or fault change.
     #[must_use]
     pub fn revision(&self) -> u64 {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).revision
+        self.ring.revision()
     }
 
     /// Appends an RPC trace entry into the bounded ring buffer and returns its assigned `id`.
     pub fn record(&self, input: RpcTraceInput) -> u64 {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let id = st.next_id;
-        st.next_id = st.next_id.wrapping_add(1).max(1);
-        if st.entries.len() >= st.capacity {
-            st.entries.pop_front();
-        }
         let timestamp_ms = if input.timestamp_ms == 0 {
             now_epoch_ms()
         } else {
             input.timestamp_ms
         };
-        st.entries.push_back(RpcTraceEntry {
+        self.ring.record_with(|id| RpcTraceEntry {
             id,
             procedure: input.procedure,
             effect: input.effect,
@@ -217,26 +201,24 @@ impl RpcDevToolsRecorder {
             invalidate_all: input.invalidate_all,
             error: input.error,
             timestamp_ms,
-        });
-        st.revision = st.revision.wrapping_add(1);
-        id
+        })
     }
 
     /// Returns a snapshot of all recorded RPC calls in chronological order (oldest first).
     #[must_use]
     pub fn entries(&self) -> Vec<RpcTraceEntry> {
-        nativeview_abi::clone_deque_entries(&nativeview_abi::lock_unpoison(&self.state).entries)
+        self.ring.entries()
     }
 
     /// Clears all recorded RPC entries.
     pub fn clear(&self) {
-        nativeview_abi::clear_rev_mutex(&self.state);
+        self.ring.clear();
     }
 
     /// Returns a copy of the active [`RpcFaultConfig`].
     #[must_use]
     pub fn fault_config(&self) -> RpcFaultConfig {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).fault
+        self.ring.fault()
     }
 
     /// Returns whether offline simulation is currently enabled.
@@ -247,7 +229,7 @@ impl RpcDevToolsRecorder {
 
     /// Enables or disables offline simulation.
     pub fn set_offline(&self, offline: bool) {
-        nativeview_abi::set_offline_mutex(&self.state, offline);
+        self.ring.update_fault(|f| f.offline = offline);
     }
 
     /// Returns the active forced HTTP status override, if any.
@@ -258,7 +240,8 @@ impl RpcDevToolsRecorder {
 
     /// Sets or clears a forced HTTP status override (`100..=599`).
     pub fn set_force_status(&self, status: Option<u16>) {
-        nativeview_abi::set_force_status_mutex(&self.state, status);
+        self.ring
+            .update_fault(|f| f.force_status = valid_http_status(status));
     }
 
     /// Returns whether the one-shot `fail_next` fault is armed.
@@ -269,21 +252,19 @@ impl RpcDevToolsRecorder {
 
     /// Arms or disarms the one-shot `fail_next` fault.
     pub fn set_fail_next(&self, fail_next: bool) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.fault.fail_next = fail_next;
-        st.revision = st.revision.wrapping_add(1);
+        self.ring.update_fault(|f| f.fail_next = fail_next);
     }
 
     /// Atomically consumes the one-shot `fail_next` flag, returning `true` if it was armed.
     pub fn take_fail_next(&self) -> bool {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if st.fault.fail_next {
-            st.fault.fail_next = false;
-            st.revision = st.revision.wrapping_add(1);
-            true
-        } else {
-            false
-        }
+        self.ring.update_fault_if(|f| {
+            if f.fail_next {
+                f.fail_next = false;
+                (true, true)
+            } else {
+                (false, false)
+            }
+        })
     }
 }
 

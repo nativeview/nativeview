@@ -3,7 +3,8 @@
 //! Attachable to an existing [`nativeview_wire::ReconnectingWireClient`] (sharing one connection alongside
 //! `NV02` UI frames on dedicated stream 1) or standalone via [`WireTransport::connect`].
 
-use std::collections::HashMap;
+mod dispatch;
+
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,20 +15,21 @@ use nativeview_rpc::{
 };
 use nativeview_wire::{
     NvWireClient, NvWireClientConfig, ReconnectConfig, ReconnectingWireClient, RpcLane,
-    RpcLaneEvent, RpcLaneSender,
+    RpcLaneSender,
 };
-use nativeview_wire_core::{
-    NvWireChannel, NvWireKind, NvWireUri, DEFAULT_MAX_WIRE_FRAME_BYTES,
-};
-use tokio::sync::{mpsc, oneshot};
-use tokio::task::AbortHandle;
+use nativeview_wire_core::{NvWireUri, DEFAULT_MAX_WIRE_FRAME_BYTES};
+use tokio::sync::oneshot;
 
-use crate::push_mailbox::PushMailbox;
 use crate::codec::{
-    encode_rpc_call_into, encode_rpc_cancel, frame_rpc_payload_into, RpcReplyView, WireCodecError,
-    MAX_RPC_CALL_HEADERS, MAX_RPC_HEADER_NAME_BYTES, MAX_RPC_HEADER_VALUE_BYTES,
+    encode_rpc_call_into, encode_rpc_cancel, frame_rpc_payload_into, MAX_RPC_CALL_HEADERS,
+    MAX_RPC_HEADER_NAME_BYTES, MAX_RPC_HEADER_VALUE_BYTES,
 };
+use crate::push_mailbox::PushMailbox;
 use crate::WireRpcError;
+use dispatch::{
+    run_client_dispatch, AbortOnDrop, MuxState, OwnedClient, PendingCall, PushListenerSlot,
+    WireTransportInner,
+};
 
 /// Default per-call RPC timeout (`30s`).
 pub const DEFAULT_WIRE_RPC_TIMEOUT: Duration = Duration::from_secs(30);
@@ -102,98 +104,6 @@ impl WireTransportConfig {
         validate_bearer_token(token)
             .map_err(|_| WireRpcError::InvalidConfig("invalid bearer token characters"))?;
         self.with_header("authorization", format!("Bearer {token}").into_bytes())
-    }
-}
-
-struct PendingCall {
-    epoch: u64,
-    tx: oneshot::Sender<Result<RawReply, TransportError>>,
-}
-
-struct PushListenerSlot {
-    token: u64,
-    mailbox: Arc<PushMailbox>,
-}
-
-/// Aborts a background Tokio task immediately when dropped (prevents leaking 30s sleep timers on
-/// non-Tokio callers once an RPC resolves or is cancelled).
-struct AbortOnDrop(AbortHandle);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
-struct MuxState {
-    connected_epoch: u64,
-    closed: bool,
-    next_call_id: u32,
-    next_listener_token: u64,
-    pending: HashMap<u32, PendingCall>,
-    push_listener: Option<PushListenerSlot>,
-}
-
-impl MuxState {
-    fn new() -> Self {
-        Self {
-            connected_epoch: 0,
-            closed: false,
-            next_call_id: 1,
-            next_listener_token: 1,
-            pending: HashMap::new(),
-            push_listener: None,
-        }
-    }
-
-    fn alloc_call_id(&mut self) -> u32 {
-        loop {
-            let id = self.next_call_id;
-            self.next_call_id = self.next_call_id.wrapping_add(1).max(1);
-            if !self.pending.contains_key(&id) {
-                return id;
-            }
-        }
-    }
-}
-
-enum OwnedClient {
-    None,
-    Standalone(NvWireClient),
-    Reconnecting(ReconnectingWireClient),
-}
-
-pub(crate) struct WireTransportInner {
-    sender: RpcLaneSender,
-    runtime: tokio::runtime::Handle,
-    state: Mutex<MuxState>,
-    config: WireTransportConfig,
-    next_wire_seq: AtomicU32,
-    dispatch_abort: AbortHandle,
-    _owned: Mutex<OwnedClient>,
-}
-
-impl Drop for WireTransportInner {
-    fn drop(&mut self) {
-        self.dispatch_abort.abort();
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.closed = true;
-        guard.connected_epoch = 0;
-        for (_, call) in guard.pending.drain() {
-            let _ = call.tx.send(Err(TransportError::network(
-                "wire transport dropped",
-            )));
-        }
-        if let Some(slot) = guard.push_listener.take() {
-            slot.mailbox.close();
-        }
-        drop(guard);
-        let mut owned = self._owned.lock().unwrap_or_else(|e| e.into_inner());
-        match core::mem::replace(&mut *owned, OwnedClient::None) {
-            OwnedClient::None => {}
-            OwnedClient::Standalone(client) => client.close(),
-            OwnedClient::Reconnecting(mut client) => client.shutdown(),
-        }
     }
 }
 
@@ -274,7 +184,7 @@ impl WireTransport {
                 config,
                 next_wire_seq: AtomicU32::new(1),
                 dispatch_abort,
-                _owned: Mutex::new(owned),
+                owned: Mutex::new(owned),
             }
         });
         Self { inner }
@@ -391,14 +301,20 @@ impl Transport for WireTransport {
 
             // Encode & frame BEFORE inserting into `pending` or arming `CallCancelGuard` so local
             // encode/framing failures never emit a spurious `RpcOp::Cancel`.
-            let hdr_refs: Vec<(&str, &[u8])> = inner
-                .config
-                .default_headers
-                .iter()
-                .map(|(k, v)| (k.as_str(), v.as_slice()))
-                .collect();
+            let hdr_count = inner.config.default_headers.len();
+            if hdr_count > MAX_RPC_CALL_HEADERS {
+                return Err(TransportError::config(format!(
+                    "too many RPC call headers: {hdr_count} > {MAX_RPC_CALL_HEADERS}"
+                )));
+            }
+            let mut hdr_stack: [(&str, &[u8]); MAX_RPC_CALL_HEADERS] =
+                [("", &[]); MAX_RPC_CALL_HEADERS];
+            for (dst, (k, v)) in hdr_stack.iter_mut().zip(&inner.config.default_headers) {
+                *dst = (k.as_str(), v.as_slice());
+            }
+            let hdr_refs = &hdr_stack[..hdr_count];
             let mut payload = Vec::with_capacity(20 + req.body.len());
-            encode_rpc_call_into(call_id, req.proc_id, &hdr_refs, &req.body, &mut payload)
+            encode_rpc_call_into(call_id, req.proc_id, hdr_refs, &req.body, &mut payload)
                 .map_err(|e| TransportError::config(e.to_string()))?;
             let seq = inner.next_wire_seq.fetch_add(1, Ordering::Relaxed);
             let mut framed = Vec::with_capacity(payload.len() + 24);
@@ -473,137 +389,5 @@ impl Transport for WireTransport {
                 }
             }
         })
-    }
-}
-
-async fn run_client_dispatch(
-    mut events: mpsc::Receiver<RpcLaneEvent>,
-    weak_inner: std::sync::Weak<WireTransportInner>,
-    max_reply_body_bytes: usize,
-) {
-    while let Some(ev) = events.recv().await {
-        let Some(inner) = weak_inner.upgrade() else {
-            break;
-        };
-        match ev {
-            RpcLaneEvent::Connected { epoch } => {
-                let mailbox = {
-                    let mut st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
-                    if st.connected_epoch == epoch {
-                        None
-                    } else {
-                        st.connected_epoch = epoch;
-                        st.push_listener.as_ref().map(|l| Arc::clone(&l.mailbox))
-                    }
-                };
-                if let Some(mb) = mailbox {
-                    mb.push_connected(epoch);
-                }
-            }
-            RpcLaneEvent::Disconnected { epoch } => {
-                let (failed, mailbox) = {
-                    let mut st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
-                    if st.connected_epoch == epoch {
-                        st.connected_epoch = 0;
-                    }
-                    let mut failed = Vec::new();
-                    let stale_ids: Vec<u32> = st
-                        .pending
-                        .iter()
-                        .filter_map(|(&id, call)| (call.epoch <= epoch).then_some(id))
-                        .collect();
-                    for id in stale_ids {
-                        if let Some(call) = st.pending.remove(&id) {
-                            failed.push(call.tx);
-                        }
-                    }
-                    let mailbox = st.push_listener.as_ref().map(|l| Arc::clone(&l.mailbox));
-                    (failed, mailbox)
-                };
-                for tx in failed {
-                    let _ = tx.send(Err(TransportError::network(
-                        "wire connection disconnected",
-                    )));
-                }
-                if let Some(mb) = mailbox {
-                    mb.push_disconnected(epoch);
-                }
-            }
-            RpcLaneEvent::Frame(frame) => {
-                if frame.channel == NvWireChannel::Rpc || frame.kind == NvWireKind::Rpc {
-                    let payload = Bytes::from(frame.payload);
-                    match RpcReplyView::decode(&payload, max_reply_body_bytes) {
-                        Ok(view) => {
-                            let tx = inner
-                                .state
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .pending
-                                .remove(&view.call_id)
-                                .map(|p| p.tx);
-                            if let Some(tx) = tx {
-                                let mut invalidated_tags = Vec::with_capacity(view.tag_count());
-                                view.copy_tags_into(&mut invalidated_tags);
-                                let body = payload.slice(view.body_offset..);
-                                let reply = RawReply {
-                                    http_status: view.http_status,
-                                    kind: view.kind,
-                                    invalidated_tags,
-                                    invalidate_all: view.invalidate_all,
-                                    body,
-                                };
-                                let _ = tx.send(Ok(reply));
-                            }
-                        }
-                        Err(err) => {
-                            if let Some(call_id) = RpcReplyView::peek_call_id(&payload) {
-                                let tx = inner
-                                    .state
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .pending
-                                    .remove(&call_id)
-                                    .map(|p| p.tx);
-                                if let Some(tx) = tx {
-                                    let transport_err = match err {
-                                        WireCodecError::BodyTooLarge { .. } => {
-                                            TransportError::response_too_large(err.to_string())
-                                        }
-                                        other => TransportError::new(other.to_string()),
-                                    };
-                                    let _ = tx.send(Err(transport_err));
-                                }
-                            }
-                        }
-                    }
-                } else if frame.channel == NvWireChannel::Push || frame.kind == NvWireKind::Push {
-                    let mailbox = inner
-                        .state
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push_listener
-                        .as_ref()
-                        .map(|l| Arc::clone(&l.mailbox));
-                    if let Some(mb) = mailbox {
-                        mb.push_frame(frame);
-                    }
-                }
-            }
-        }
-    }
-
-    if let Some(inner) = weak_inner.upgrade() {
-        let failed: Vec<oneshot::Sender<Result<RawReply, TransportError>>> = {
-            let mut st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.closed = true;
-            st.connected_epoch = 0;
-            if let Some(slot) = st.push_listener.take() {
-                slot.mailbox.close();
-            }
-            st.pending.drain().map(|(_, p)| p.tx).collect()
-        };
-        for tx in failed {
-            let _ = tx.send(Err(TransportError::network("wire transport closed")));
-        }
     }
 }

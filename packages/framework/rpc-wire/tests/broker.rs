@@ -452,3 +452,82 @@ async fn tcp_relay_bidirectional_burst_malformed_eviction_and_max_peers_cap() {
     relay.shutdown();
     assert_eq!(relay.peer_count(), 0);
 }
+
+#[test]
+fn broker_subscribers_overflow_spill_and_reentrant_callback_safety() {
+    use std::sync::Mutex;
+    use nativeview_rpc_wire::{BrokerNotification, BrokerSubscription};
+
+    let broker = Arc::new(MemoryInvalidationBroker::new());
+    let tags = [Tag64::of("spill.tag")];
+
+    // 1. Overflow spill (> 8 inline slots): all 12 subscribers receive packets & resyncs.
+    let hits = Arc::new(AtomicU64::new(0));
+    let mut guards: Vec<BrokerSubscription> = (0..12)
+        .map(|_| {
+            let hits = Arc::clone(&hits);
+            broker.subscribe(Arc::new(move |note| match note {
+                BrokerNotification::Invalidate(ev) => {
+                    hits.fetch_add(ev.origin_seq, Ordering::Relaxed);
+                }
+                BrokerNotification::ResyncRequired => {
+                    hits.fetch_add(100, Ordering::Relaxed);
+                }
+            }))
+        })
+        .collect();
+    assert_eq!(broker.subscriber_count(), 12);
+
+    with_encoded_broker_event(1, 3, false, &tags, |pkt| broker.publish_packet(pkt))
+        .expect("encode");
+    assert_eq!(hits.load(Ordering::Relaxed), 12 * 3);
+
+    // Dropping 5 subscribers shrinks back to 7 (<= 8 inline fast path).
+    guards.truncate(7);
+    assert_eq!(broker.subscriber_count(), 7);
+    with_encoded_broker_event(1, 2, false, &tags, |pkt| broker.publish_packet(pkt))
+        .expect("encode");
+    assert_eq!(hits.load(Ordering::Relaxed), 12 * 3 + 7 * 2);
+    drop(guards);
+    assert_eq!(broker.subscriber_count(), 0);
+
+    // 2. Reentrant `subscribe()` and `drop(guard)` inside a live `BrokerCallback` must NOT
+    //    deadlock and must take effect cleanly on the following publish.
+    let first_guard: Arc<Mutex<Option<BrokerSubscription>>> = Arc::new(Mutex::new(None));
+    let dynamic_guard: Arc<Mutex<Option<BrokerSubscription>>> = Arc::new(Mutex::new(None));
+    let first_hits = Arc::new(AtomicU64::new(0));
+    let dynamic_hits = Arc::new(AtomicU64::new(0));
+
+    let g1 = broker.subscribe(Arc::new({
+        let broker = Arc::clone(&broker);
+        let first_guard = Arc::clone(&first_guard);
+        let dynamic_guard = Arc::clone(&dynamic_guard);
+        let first_hits = Arc::clone(&first_hits);
+        let dynamic_hits = Arc::clone(&dynamic_hits);
+        move |_note| {
+            first_hits.fetch_add(1, Ordering::Relaxed);
+            // Reentrantly unsubscribe self and subscribe a new callback while dispatch is running.
+            let _ = first_guard.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let dh = Arc::clone(&dynamic_hits);
+            let g2 = broker.subscribe(Arc::new(move |_note| {
+                dh.fetch_add(1, Ordering::Relaxed);
+            }));
+            *dynamic_guard.lock().unwrap_or_else(|e| e.into_inner()) = Some(g2);
+        }
+    }));
+    *first_guard.lock().unwrap_or_else(|e| e.into_inner()) = Some(g1);
+
+    with_encoded_broker_event(1, 1, false, &tags, |pkt| broker.publish_packet(pkt))
+        .expect("encode 1");
+    assert_eq!(first_hits.load(Ordering::Relaxed), 1);
+    assert_eq!(dynamic_hits.load(Ordering::Relaxed), 0);
+    assert_eq!(broker.subscriber_count(), 1);
+
+    with_encoded_broker_event(1, 2, false, &tags, |pkt| broker.publish_packet(pkt))
+        .expect("encode 2");
+    assert_eq!(first_hits.load(Ordering::Relaxed), 1);
+    assert_eq!(dynamic_hits.load(Ordering::Relaxed), 1);
+
+    drop(dynamic_guard.lock().unwrap_or_else(|e| e.into_inner()).take());
+    assert_eq!(broker.subscriber_count(), 0);
+}

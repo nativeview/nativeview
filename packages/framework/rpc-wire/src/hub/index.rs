@@ -1,87 +1,19 @@
-//! Flat inverted `Tag64` edge pool and 1,024-entry catch-up ring internals backing [`crate::hub`].
+//! Flat inverted `Tag64` edge pool and 1,024-entry catch-up ring internals backing [`super`].
 
-use core::hash::{BuildHasher, Hasher};
 use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
 
-use bytes::Bytes;
-use nativeview_hash::xxh64;
 use nativeview_rpc::Tag64;
-use nativeview_wire::{NvWireRpcHandle, NvWireTransportError};
-use tokio::sync::Notify;
 
-use crate::broker::InvalidationBroker;
+use super::types::{TagAuthorizer, TagInvalidationHubConfig, CATCHUP_RING_LEN};
+use crate::codec::{MAX_PUSH_INVALIDATE_TAGS, MAX_PUSH_SYNC_TAGS};
 
-use crate::hub::{TagAuthorizer, TagInvalidationHubConfig, CATCHUP_RING_LEN};
-use crate::codec::{
-    encode_push_invalidate_into, frame_push_payload_into, MAX_PUSH_INVALIDATE_TAGS,
-    MAX_PUSH_SYNC_TAGS,
-};
-
-pub(crate) const NONE_IDX: u32 = u32::MAX;
-const BACKPRESSURE_FLUSH_INITIAL: Duration = Duration::from_millis(5);
-const BACKPRESSURE_FLUSH_MAX: Duration = Duration::from_millis(50);
-
-/// Per-hub OS-CSPRNG-seeded SplitMix64 hasher for `Tag64` and `u32` session keys: prevents
-/// crafted `Tag64` bucket-collision DoS while remaining branchless, allocation-free, and zero-dep.
-#[derive(Clone, Copy)]
-pub(crate) struct SeededTagBuildHasher {
-    seed: u64,
-}
-
-impl SeededTagBuildHasher {
-    pub(crate) fn new_random() -> Self {
-        let seed = RandomState::new().hash_one(0x517C_C1B7_2722_0A95u64);
-        Self { seed }
-    }
-}
-
-pub(crate) struct SeededTagHasher {
-    state: u64,
-}
-
-impl Hasher for SeededTagHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.state
-    }
-
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.state = (self.state ^ u64::from(b)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-            self.state ^= self.state >> 30;
-        }
-    }
-
-    #[inline]
-    fn write_u32(&mut self, i: u32) {
-        let x = (u64::from(i) ^ self.state).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        self.state = x ^ (x >> 30);
-    }
-
-    #[inline]
-    fn write_u64(&mut self, i: u64) {
-        let x = (i ^ self.state).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        self.state = x ^ (x >> 30);
-    }
-}
-
-impl BuildHasher for SeededTagBuildHasher {
-    type Hasher = SeededTagHasher;
-
-    #[inline]
-    fn build_hasher(&self) -> SeededTagHasher {
-        SeededTagHasher { state: self.seed }
-    }
-}
+pub(super) const NONE_IDX: u32 = u32::MAX;
 
 /// Inline-backed tag buffer for ring entries (0 heap allocs for `<= 8` tags).
 #[derive(Clone)]
-pub(crate) struct RingTags {
+pub(super) struct RingTags {
     inline: [Tag64; 8],
     inline_len: u8,
     overflow: Option<Vec<Tag64>>,
@@ -98,7 +30,7 @@ impl Default for RingTags {
 }
 
 impl RingTags {
-    pub(crate) fn set(&mut self, tags: &[Tag64]) {
+    pub(super) fn set(&mut self, tags: &[Tag64]) {
         self.inline_len = 0;
         if tags.len() <= self.inline.len() {
             self.overflow = None;
@@ -116,7 +48,7 @@ impl RingTags {
     }
 
     #[inline]
-    pub(crate) fn as_slice(&self) -> &[Tag64] {
+    pub(super) fn as_slice(&self) -> &[Tag64] {
         match &self.overflow {
             Some(v) => v.as_slice(),
             None => &self.inline[..self.inline_len as usize],
@@ -125,58 +57,57 @@ impl RingTags {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct RingEntry {
-    pub(crate) seq: u64,
-    pub(crate) invalidate_all: bool,
-    pub(crate) tags: RingTags,
+pub(super) struct RingEntry {
+    pub(super) seq: u64,
+    pub(super) invalidate_all: bool,
+    pub(super) tags: RingTags,
 }
 
 /// Flat doubly-linked edge linking one `(session_id, Tag64)` subscription.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct SubEdge {
-    pub(crate) session_id: u32,
-    pub(crate) tag: Tag64,
-    pub(crate) next_for_tag: u32,
-    pub(crate) prev_for_tag: u32,
-    pub(crate) next_for_peer: u32,
-    pub(crate) prev_for_peer: u32,
+pub(super) struct SubEdge {
+    pub(super) session_id: u32,
+    pub(super) tag: Tag64,
+    pub(super) next_for_tag: u32,
+    pub(super) prev_for_tag: u32,
+    pub(super) next_for_peer: u32,
+    pub(super) prev_for_peer: u32,
 }
 
-pub(crate) struct PeerSubState {
-    pub(crate) bearer_token: String,
-    pub(crate) first_edge: u32,
-    pub(crate) tag_count: usize,
-    pub(crate) push_opted_in: bool,
-    pub(crate) subscribe_all: bool,
-    pub(crate) pending_invalidate_all: bool,
-    pub(crate) pending_invalidate_all_seq: u64,
+pub(super) struct PeerSubState {
+    pub(super) bearer_token: String,
+    pub(super) first_edge: u32,
+    pub(super) tag_count: usize,
+    pub(super) push_opted_in: bool,
+    pub(super) subscribe_all: bool,
+    pub(super) pending_invalidate_all: bool,
+    pub(super) pending_invalidate_all_seq: u64,
 }
 
-pub(crate) struct HubState {
-    pub(crate) peers: HashMap<u32, PeerSubState, SeededTagBuildHasher>,
-    pub(crate) tag_heads: HashMap<Tag64, u32, SeededTagBuildHasher>,
-    pub(crate) peer_tag_edge: HashMap<(u32, Tag64), u32>,
-    pub(crate) edges: Vec<SubEdge>,
-    pub(crate) free_edges: Vec<u32>,
-    pub(crate) subscribe_all_peers: Vec<u32>,
-    pub(crate) backpressured_peers: Vec<u32>,
-    pub(crate) scratch_targets: Vec<u32>,
-    pub(crate) scratch_payload: Vec<u8>,
-    pub(crate) scratch_frame: Vec<u8>,
-    pub(crate) ring: Box<[RingEntry]>,
-    pub(crate) current_seq: u64,
-    pub(crate) max_tags_per_peer: usize,
-    pub(crate) authorizer: Option<Arc<dyn TagAuthorizer>>,
+pub(super) struct HubState {
+    pub(super) peers: HashMap<u32, PeerSubState, RandomState>,
+    pub(super) tag_heads: HashMap<Tag64, u32, RandomState>,
+    pub(super) peer_tag_edge: HashMap<(u32, Tag64), u32, RandomState>,
+    pub(super) edges: Vec<SubEdge>,
+    pub(super) free_edges: Vec<u32>,
+    pub(super) subscribe_all_peers: Vec<u32>,
+    pub(super) backpressured_peers: Vec<u32>,
+    pub(super) scratch_targets: Vec<u32>,
+    pub(super) scratch_payload: Vec<u8>,
+    pub(super) scratch_frame: Vec<u8>,
+    pub(super) ring: Box<[RingEntry]>,
+    pub(super) current_seq: u64,
+    pub(super) max_tags_per_peer: usize,
+    pub(super) authorizer: Option<Arc<dyn TagAuthorizer>>,
 }
 
 impl HubState {
-    pub(crate) fn new(config: TagInvalidationHubConfig) -> Self {
+    pub(super) fn new(config: TagInvalidationHubConfig) -> Self {
         let ring = vec![RingEntry::default(); CATCHUP_RING_LEN].into_boxed_slice();
-        let hasher = SeededTagBuildHasher::new_random();
         Self {
-            peers: HashMap::with_hasher(hasher),
-            tag_heads: HashMap::with_hasher(hasher),
-            peer_tag_edge: HashMap::new(),
+            peers: HashMap::with_hasher(RandomState::new()),
+            tag_heads: HashMap::with_hasher(RandomState::new()),
+            peer_tag_edge: HashMap::with_hasher(RandomState::new()),
             edges: Vec::new(),
             free_edges: Vec::new(),
             subscribe_all_peers: Vec::new(),
@@ -193,7 +124,7 @@ impl HubState {
         }
     }
 
-    pub(crate) fn mark_backpressured(&mut self, session_id: u32, seq: u64) -> bool {
+    pub(super) fn mark_backpressured(&mut self, session_id: u32, seq: u64) -> bool {
         let Some(peer) = self.peers.get_mut(&session_id) else {
             return false;
         };
@@ -206,7 +137,7 @@ impl HubState {
         newly
     }
 
-    pub(crate) fn clear_backpressured(&mut self, session_id: u32, delivered_seq: u64) {
+    pub(super) fn clear_backpressured(&mut self, session_id: u32, delivered_seq: u64) {
         if let Some(peer) = self.peers.get_mut(&session_id)
             && peer.pending_invalidate_all
             && peer.pending_invalidate_all_seq <= delivered_seq
@@ -216,7 +147,7 @@ impl HubState {
         }
     }
 
-    pub(crate) fn remove_backpressured_entry(&mut self, session_id: u32) {
+    pub(super) fn remove_backpressured_entry(&mut self, session_id: u32) {
         if let Some(pos) = self
             .backpressured_peers
             .iter()
@@ -226,7 +157,7 @@ impl HubState {
         }
     }
 
-    pub(crate) fn set_subscribe_all(&mut self, session_id: u32, enabled: bool) {
+    pub(super) fn set_subscribe_all(&mut self, session_id: u32, enabled: bool) {
         let Some(peer) = self.peers.get_mut(&session_id) else {
             return;
         };
@@ -252,7 +183,7 @@ impl HubState {
         }
     }
 
-    pub(crate) fn link_tag(&mut self, session_id: u32, tag: Tag64) -> bool {
+    pub(super) fn link_tag(&mut self, session_id: u32, tag: Tag64) -> bool {
         if self.peer_tag_edge.contains_key(&(session_id, tag)) {
             return false;
         }
@@ -304,7 +235,7 @@ impl HubState {
         true
     }
 
-    pub(crate) fn unlink_edge(&mut self, edge_idx: u32) {
+    pub(super) fn unlink_edge(&mut self, edge_idx: u32) {
         let edge = self.edges[edge_idx as usize];
         if edge.prev_for_tag != NONE_IDX {
             self.edges[edge.prev_for_tag as usize].next_for_tag = edge.next_for_tag;
@@ -333,7 +264,7 @@ impl HubState {
         self.free_edges.push(edge_idx);
     }
 
-    pub(crate) fn unlink_tag(&mut self, session_id: u32, tag: Tag64) -> bool {
+    pub(super) fn unlink_tag(&mut self, session_id: u32, tag: Tag64) -> bool {
         let Some(&edge_idx) = self.peer_tag_edge.get(&(session_id, tag)) else {
             return false;
         };
@@ -342,7 +273,7 @@ impl HubState {
     }
 
     /// Unlinks every tag held by `session_id` in O(own tags).
-    pub(crate) fn clear_peer_tags(&mut self, session_id: u32) {
+    pub(super) fn clear_peer_tags(&mut self, session_id: u32) {
         let Some(mut cur) = self.peers.get(&session_id).map(|p| p.first_edge) else {
             return;
         };
@@ -368,7 +299,7 @@ impl HubState {
         }
     }
 
-    pub(crate) fn collect_targets_into(
+    pub(super) fn collect_targets_into(
         &self,
         tags: &[Tag64],
         invalidate_all: bool,
@@ -387,7 +318,7 @@ impl HubState {
         );
     }
 
-    pub(crate) fn collect_targets_into_scratch(
+    pub(super) fn collect_targets_into_scratch(
         &mut self,
         tags: &[Tag64],
         invalidate_all: bool,
@@ -408,8 +339,8 @@ impl HubState {
 
 #[allow(clippy::too_many_arguments)]
 fn collect_targets_fields(
-    peers: &HashMap<u32, PeerSubState, SeededTagBuildHasher>,
-    tag_heads: &HashMap<Tag64, u32, SeededTagBuildHasher>,
+    peers: &HashMap<u32, PeerSubState, RandomState>,
+    tag_heads: &HashMap<Tag64, u32, RandomState>,
     edges: &[SubEdge],
     subscribe_all_peers: &[u32],
     tags: &[Tag64],
@@ -448,143 +379,4 @@ fn collect_targets_fields(
         out.sort_unstable();
         out.dedup();
     }
-}
-
-pub(crate) struct HubShared {
-    pub(crate) server_epoch: u64,
-    pub(crate) inner: Mutex<HubState>,
-    pub(crate) wire: OnceLock<NvWireRpcHandle>,
-    pub(crate) next_wire_seq: AtomicU32,
-    pub(crate) has_backpressured: AtomicBool,
-    pub(crate) backpressure_notify: Arc<Notify>,
-    pub(crate) has_broker: AtomicBool,
-    pub(crate) next_broker_token: AtomicU64,
-    pub(crate) broker: Mutex<Option<(u64, Arc<dyn InvalidationBroker>)>>,
-}
-
-impl HubShared {
-    pub(crate) fn encode_invalidate_frame_with(
-        &self,
-        seq: u64,
-        invalidate_all: bool,
-        tags: &[Tag64],
-        payload_buf: &mut Vec<u8>,
-        frame_buf: &mut Vec<u8>,
-    ) -> Option<Bytes> {
-        encode_push_invalidate_into(self.server_epoch, seq, invalidate_all, tags, payload_buf)
-            .ok()?;
-        let wire_seq = self.next_wire_seq.fetch_add(1, Ordering::Relaxed);
-        frame_push_payload_into(wire_seq, payload_buf, frame_buf).ok()?;
-        Some(Bytes::copy_from_slice(frame_buf))
-    }
-
-    pub(crate) fn flush_all_backpressured(&self) -> (bool, bool) {
-        let Some(wire) = self.wire.get() else {
-            return (false, self.has_backpressured.load(Ordering::Acquire));
-        };
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if st.backpressured_peers.is_empty() {
-            self.has_backpressured.store(false, Ordering::Release);
-            return (false, false);
-        }
-        let mut delivered_any = false;
-        let mut idx = 0usize;
-        while idx < st.backpressured_peers.len() {
-            let sid = st.backpressured_peers[idx];
-            let Some(seq) = st
-                .peers
-                .get(&sid)
-                .filter(|p| p.pending_invalidate_all)
-                .map(|p| p.pending_invalidate_all_seq.max(st.current_seq))
-            else {
-                st.backpressured_peers.swap_remove(idx);
-                continue;
-            };
-            let HubState {
-                ref mut scratch_payload,
-                ref mut scratch_frame,
-                ..
-            } = *st;
-            let Some(frame) =
-                self.encode_invalidate_frame_with(seq, true, &[], scratch_payload, scratch_frame)
-            else {
-                idx += 1;
-                continue;
-            };
-            match wire.try_send_to_peer(sid, frame) {
-                Ok(()) => {
-                    delivered_any = true;
-                    st.clear_backpressured(sid, seq);
-                }
-                Err(NvWireTransportError::Backpressure(_)) => {
-                    idx += 1;
-                }
-                Err(_) => {
-                    st.backpressured_peers.swap_remove(idx);
-                }
-            }
-        }
-        let still_pending = !st.backpressured_peers.is_empty();
-        self.has_backpressured.store(still_pending, Ordering::Release);
-        (delivered_any, still_pending)
-    }
-}
-
-pub(crate) async fn run_backpressure_flusher(weak: Weak<HubShared>, notify: Arc<Notify>) {
-    let mut backoff = BACKPRESSURE_FLUSH_INITIAL;
-    loop {
-        let notified = notify.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-
-        let Some(shared) = weak.upgrade() else {
-            break;
-        };
-
-        if !shared.has_backpressured.load(Ordering::Acquire) {
-            backoff = BACKPRESSURE_FLUSH_INITIAL;
-            drop(shared);
-            notified.await;
-            continue;
-        }
-
-        let (delivered_any, still_pending) = shared.flush_all_backpressured();
-        drop(shared);
-        if !still_pending {
-            backoff = BACKPRESSURE_FLUSH_INITIAL;
-            notified.await;
-            continue;
-        }
-
-        let wait = if delivered_any {
-            backoff = BACKPRESSURE_FLUSH_INITIAL;
-            backoff
-        } else {
-            let cur = backoff;
-            backoff = backoff.saturating_mul(2).min(BACKPRESSURE_FLUSH_MAX);
-            cur
-        };
-        tokio::select! {
-            biased;
-            _ = notified => {
-                backoff = BACKPRESSURE_FLUSH_INITIAL;
-            }
-            _ = tokio::time::sleep(wait) => {}
-        }
-    }
-}
-
-const EPOCH_SEED: u64 = 0x4E56_455F_5055_5348; // "NV_PUSH"
-static NEXT_EPOCH_SALT: AtomicU64 = AtomicU64::new(1);
-
-pub(crate) fn generate_epoch() -> u64 {
-    let salt = NEXT_EPOCH_SALT.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    let mut seed_bytes = [0u8; 16];
-    seed_bytes[..8].copy_from_slice(&salt.to_le_bytes());
-    seed_bytes[8..].copy_from_slice(&nanos.to_le_bytes());
-    xxh64(&seed_bytes, EPOCH_SEED).max(1)
 }

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use nativeview_engine::devtools::{
     DevToolsPluginMeta, PluginActionDesc, PluginParamDesc, PluginValue,
 };
+use nativeview_view::devtools::kit::dt_recorder_snapshot;
 use nativeview_view::devtools::ViewDevToolsPlugin;
 
 use nativeview_abi::{DurationMs, TimestampMs};
@@ -147,49 +148,47 @@ fn action_descriptors() -> Vec<PluginActionDesc> {
 }
 
 fn build_snapshot(recorder: &HttpDevToolsRecorder) -> PluginValue {
-    let fault = recorder.fault_config();
-    let entries = recorder.entries();
-    let total = entries.len();
-    let error_count = entries.iter().filter(|e| e.is_error()).count();
-    let ok_count = total.saturating_sub(error_count);
-
-    PluginValue::map([
-        ("offline", PluginValue::Bool(fault.offline)),
-        ("latency_ms", PluginValue::Int(i64::from(fault.latency_ms.0))),
-        (
-            "force_status",
-            fault
-                .force_status
-                .map_or(PluginValue::Null, |c| PluginValue::Int(i64::from(c))),
-        ),
-        ("total", PluginValue::Int(total as i64)),
-        ("ok_count", PluginValue::Int(ok_count as i64)),
-        ("error_count", PluginValue::Int(error_count as i64)),
-        ("capacity", PluginValue::Int(recorder.capacity() as i64)),
-        (
-            "entries",
-            PluginValue::list(entries.into_iter().map(entry_to_value)),
-        ),
-    ])
+    recorder.with_state(|st| {
+        dt_recorder_snapshot(
+            [(
+                "latency_ms",
+                PluginValue::Int(i64::from(st.fault.latency_ms.0)),
+            )],
+            st.fault.offline,
+            st.fault.force_status,
+            st.capacity,
+            &st.entries,
+            HttpTraceEntry::is_error,
+            entry_to_value,
+        )
+    })
 }
 
-fn entry_to_value(e: HttpTraceEntry) -> PluginValue {
+fn entry_to_value(e: &HttpTraceEntry) -> PluginValue {
     PluginValue::map([
         ("id", PluginValue::Int(e.id as i64)),
-        ("kind", PluginValue::str(e.kind)),
-        ("method", PluginValue::str(e.method)),
-        ("url_or_proc", PluginValue::str(e.url_or_proc)),
+        ("kind", PluginValue::str(e.kind.clone())),
+        ("method", PluginValue::str(e.method.clone())),
+        ("url_or_proc", PluginValue::str(e.url_or_proc.clone())),
         (
             "status",
             e.status
-                .map_or(PluginValue::Null, |s| PluginValue::Int(i64::from(s))),
+                .map_or(PluginValue::Null, |c| PluginValue::Int(i64::from(c))),
         ),
         ("duration_ms", PluginValue::Int(i64::from(e.duration_ms.0))),
         ("req_bytes", PluginValue::Int(e.req_bytes as i64)),
         ("resp_bytes", PluginValue::Int(e.resp_bytes as i64)),
-        ("headers_summary", PluginValue::str(e.headers_summary)),
-        ("body_preview", PluginValue::str(e.body_preview)),
-        ("error", e.error.map_or(PluginValue::Null, PluginValue::str)),
+        (
+            "headers_summary",
+            PluginValue::str(e.headers_summary.clone()),
+        ),
+        ("body_preview", PluginValue::str(e.body_preview.clone())),
+        (
+            "error",
+            e.error
+                .as_ref()
+                .map_or(PluginValue::Null, |s| PluginValue::str(s.clone())),
+        ),
         ("timestamp_ms", PluginValue::Int(e.timestamp_ms.0 as i64)),
     ])
 }

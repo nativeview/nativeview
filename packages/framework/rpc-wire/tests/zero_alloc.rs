@@ -11,7 +11,7 @@ use nativeview_rpc_wire::codec::{
     encode_push_invalidate_into, encode_push_subscribe_into, encode_push_sync_into,
     encode_push_unsubscribe_into, encode_rpc_call_into, encode_rpc_cancel, encode_rpc_reply_into,
     frame_push_payload_into, frame_rpc_payload_into, PushInvalidateView, PushMessageView,
-    RpcMessageView, RpcReplyView,
+    RpcCallView, RpcMessageView, RpcReplyView,
 };
 
 use nativeview_test_support::count_allocs;
@@ -80,6 +80,8 @@ fn rpc_call_reply_cancel_codec_is_zero_alloc_in_steady_state() {
             RpcMessageView::Call(c) => c,
             _ => unreachable!("expected RpcMessageView::Call"),
         };
+        let call_direct = RpcCallView::decode(&payload_buf, 4096).expect("decode call direct");
+        assert_eq!(call_direct.call_id, call.call_id);
         assert_eq!(call.call_id, 7);
         assert_eq!(call.proc_id, proc_id);
         for (k, v) in call.headers() {
@@ -298,4 +300,48 @@ fn memory_invalidation_broker_two_hub_fanout_is_zero_alloc() {
     );
     assert_eq!(summary.seq, 2);
     assert_eq!(hub_b.current_seq(), 2);
+}
+
+#[cfg(feature = "server")]
+#[test]
+fn memory_invalidation_broker_inline_six_subscriber_fanout_is_zero_alloc() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    use nativeview_rpc_wire::{
+        with_encoded_broker_event, BrokerNotification, InvalidationBroker, MemoryInvalidationBroker,
+    };
+
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let broker = MemoryInvalidationBroker::new();
+    let seen = Arc::new(AtomicU64::new(0));
+    let mut guards = Vec::with_capacity(6);
+    for _ in 0..6 {
+        let counter = Arc::clone(&seen);
+        guards.push(broker.subscribe(Arc::new(move |note: BrokerNotification<'_>| {
+            if let BrokerNotification::Invalidate(ev) = note {
+                counter.fetch_add(ev.origin_seq, Ordering::Relaxed);
+            }
+        })));
+    }
+    let tags = [Tag64::of("orders.list"), Tag64::keyed("order", 9)];
+
+    // Warm path once.
+    with_encoded_broker_event(1, 1, false, &tags, |pkt| broker.publish_packet(pkt))
+        .expect("encode warm nvib");
+    assert_eq!(seen.load(Ordering::Relaxed), 6);
+
+    let (_, allocs) = count_allocs(|| {
+        for seq in 2..=32u64 {
+            with_encoded_broker_event(1, black_box(seq), false, black_box(&tags), |pkt| {
+                broker.publish_packet(pkt);
+            })
+            .expect("encode nvib");
+        }
+    });
+    drop(guards);
+    assert_eq!(
+        allocs, 0,
+        "BrokerSubscribers <= 8 inline fanout must perform 0 heap allocs, did {allocs}"
+    );
+    assert!(seen.load(Ordering::Relaxed) > 6);
 }

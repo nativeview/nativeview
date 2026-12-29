@@ -13,14 +13,13 @@ pub use codec::{
 
 #[cfg(feature = "server")]
 mod server_broker {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex, Weak};
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Mutex, PoisonError, Weak};
 
     use nativeview_rpc::Tag64;
 
     use crate::broker::codec::{with_encoded_broker_event, BrokerEventView};
-    use crate::hub::TagInvalidationHub;
-    use crate::hub_index::HubShared;
+    use crate::hub::{HubShared, TagInvalidationHub};
 
     /// Notification delivered by an [`InvalidationBroker`] to subscribed [`crate::TagInvalidationHub`]s.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,65 +73,59 @@ mod server_broker {
         fn subscribe(&self, on_notify: BrokerCallback) -> BrokerSubscription;
     }
 
-    struct MemoryBrokerInner {
-        next_id: AtomicU64,
-        subscribers: Mutex<Vec<(u64, BrokerCallback)>>,
-    }
+    type SubscriberTable = (u64, Vec<(u64, BrokerCallback)>);
 
-    /// Deterministic in-process multi-hub pub/sub broker for multi-node tests and embedded clusters.
-    ///
-    /// Releases its subscriber mutex before invoking callbacks (preventing lock-inversion deadlocks)
-    /// and uses a small stack-inline array for up to 8 subscribers to keep steady-state fanout
-    /// allocation-free.
+    /// Shared lock-safe subscriber fanout list with 0-alloc stack-inline dispatch for `<= 8`
+    /// subscribers, used by both [`MemoryInvalidationBroker`] and [`crate::TcpInvalidationBroker`].
     #[derive(Clone)]
-    pub struct MemoryInvalidationBroker {
-        inner: Arc<MemoryBrokerInner>,
+    pub(crate) struct BrokerSubscribers {
+        state: Arc<Mutex<SubscriberTable>>,
     }
 
-    impl Default for MemoryInvalidationBroker {
-        fn default() -> Self {
-            Self::new()
-        }
-    }
-
-    impl MemoryInvalidationBroker {
-        /// Creates an empty [`MemoryInvalidationBroker`].
-        pub fn new() -> Self {
+    impl BrokerSubscribers {
+        pub(crate) fn new() -> Self {
             Self {
-                inner: Arc::new(MemoryBrokerInner {
-                    next_id: AtomicU64::new(1),
-                    subscribers: Mutex::new(Vec::new()),
-                }),
+                state: Arc::new(Mutex::new((1, Vec::new()))),
             }
         }
 
-        /// Returns the number of active subscribers attached to this broker.
-        pub fn subscriber_count(&self) -> usize {
-            self.inner
-                .subscribers
+        pub(crate) fn len(&self) -> usize {
+            self.state
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(PoisonError::into_inner)
+                .1
                 .len()
         }
 
-        /// Broadcasts [`BrokerNotification::ResyncRequired`] to every attached subscriber
-        /// (simulating a broker partition recovery).
-        pub fn trigger_resync_all(&self) {
-            self.dispatch_notification(BrokerNotification::ResyncRequired);
+        pub(crate) fn subscribe(&self, on_notify: BrokerCallback) -> BrokerSubscription {
+            let id = {
+                let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                let id = guard.0;
+                guard.0 = id.wrapping_add(1).max(1);
+                guard.1.push((id, on_notify));
+                id
+            };
+            let weak = Arc::downgrade(&self.state);
+            BrokerSubscription::new(move || {
+                if let Some(state) = weak.upgrade() {
+                    state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .1
+                        .retain(|(sub_id, _)| *sub_id != id);
+                }
+            })
         }
 
-        fn dispatch_notification(&self, notification: BrokerNotification<'_>) {
+        pub(crate) fn dispatch(&self, notification: BrokerNotification<'_>) {
             const INLINE_SUBS: usize = 8;
             let mut inline: [Option<BrokerCallback>; INLINE_SUBS] = [const { None }; INLINE_SUBS];
             let mut inline_len = 0usize;
             let mut overflow: Option<Vec<BrokerCallback>> = None;
 
             {
-                let subs = self
-                    .inner
-                    .subscribers
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
+                let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                let subs = &guard.1;
                 if subs.len() <= INLINE_SUBS {
                     for (_, cb) in subs.iter() {
                         inline[inline_len] = Some(Arc::clone(cb));
@@ -157,31 +150,53 @@ mod server_broker {
         }
     }
 
+    /// Deterministic in-process multi-hub pub/sub broker for multi-node tests and embedded clusters.
+    ///
+    /// Releases its subscriber mutex before invoking callbacks (preventing lock-inversion deadlocks)
+    /// and uses a small stack-inline array for up to 8 subscribers to keep steady-state fanout
+    /// allocation-free.
+    #[derive(Clone)]
+    pub struct MemoryInvalidationBroker {
+        subscribers: BrokerSubscribers,
+    }
+
+    impl Default for MemoryInvalidationBroker {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl MemoryInvalidationBroker {
+        /// Creates an empty [`MemoryInvalidationBroker`].
+        pub fn new() -> Self {
+            Self {
+                subscribers: BrokerSubscribers::new(),
+            }
+        }
+
+        /// Returns the number of active subscribers attached to this broker.
+        pub fn subscriber_count(&self) -> usize {
+            self.subscribers.len()
+        }
+
+        /// Broadcasts [`BrokerNotification::ResyncRequired`] to every attached subscriber
+        /// (simulating a broker partition recovery).
+        pub fn trigger_resync_all(&self) {
+            self.subscribers.dispatch(BrokerNotification::ResyncRequired);
+        }
+    }
+
     impl InvalidationBroker for MemoryInvalidationBroker {
         fn publish_packet(&self, packet: &[u8]) {
             let Ok(view) = BrokerEventView::decode(packet) else {
                 return;
             };
-            self.dispatch_notification(BrokerNotification::Invalidate(view));
+            self.subscribers
+                .dispatch(BrokerNotification::Invalidate(view));
         }
 
         fn subscribe(&self, on_notify: BrokerCallback) -> BrokerSubscription {
-            let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
-            self.inner
-                .subscribers
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push((id, on_notify));
-            let weak = Arc::downgrade(&self.inner);
-            BrokerSubscription::new(move || {
-                if let Some(inner) = weak.upgrade() {
-                    inner
-                        .subscribers
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .retain(|(sub_id, _)| *sub_id != id);
-                }
-            })
+            self.subscribers.subscribe(on_notify)
         }
     }
 
@@ -309,7 +324,7 @@ mod server_broker {
 }
 
 #[cfg(feature = "server")]
-pub(crate) use server_broker::broadcast_local_publish;
+pub(crate) use server_broker::{broadcast_local_publish, BrokerSubscribers};
 #[cfg(feature = "server")]
 pub use server_broker::{
     BrokerBridgeGuard, BrokerCallback, BrokerNotification, BrokerSubscription, InvalidationBroker,
