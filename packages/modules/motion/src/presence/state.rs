@@ -27,6 +27,7 @@ pub(super) type ExitPresetFn = Rc<dyn Fn() -> Option<EnterExitPreset>>;
 /// One `.entering` / `.exiting` node of a presence child.
 struct PresenceNode {
     node: NodeId,
+    has_enter: bool,
     has_exit: bool,
     enter_keyframes: Option<AnimationSpec>,
     exit_keyframes: Option<AnimationSpec>,
@@ -68,6 +69,7 @@ impl EntryShared {
         let idx = nodes.iter().position(|n| n.node == node).unwrap_or_else(|| {
             nodes.push(PresenceNode {
                 node,
+                has_enter: false,
                 has_exit: false,
                 enter_keyframes: None,
                 exit_keyframes: None,
@@ -81,7 +83,7 @@ impl EntryShared {
 
     pub(super) fn registered(&self, node: NodeId) -> (bool, bool) {
         self.nodes.borrow().iter().find(|n| n.node == node)
-            .map_or((false, false), |n| (n.enter_keyframes.is_some(), n.has_exit))
+            .map_or((false, false), |n| (n.has_enter, n.has_exit))
     }
 
     /// Registers `node`'s exit (`keyframes` for a keyframe exit).
@@ -102,9 +104,13 @@ impl EntryShared {
         });
     }
 
-    /// Registers `node`'s keyframe entry (replayed when the child returns mid-exit).
-    pub(super) fn register_enter_keyframes(&self, node: NodeId, keyframes: AnimationSpec) {
-        self.with_node(node, |n| n.enter_keyframes = Some(keyframes));
+    /// Records an explicit intro without a pose resource. Only keyframe
+    /// entries need to be replayed if this child returns mid-exit.
+    pub(super) fn register_enter(&self, node: NodeId, keyframes: Option<AnimationSpec>) {
+        self.with_node(node, |n| {
+            n.has_enter = true;
+            n.enter_keyframes = keyframes;
+        });
     }
 
     /// Drops `node` (its scope was disposed). A pending exit no longer holds the child back.

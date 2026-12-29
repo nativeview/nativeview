@@ -307,8 +307,8 @@ impl<K: Eq + Hash + Clone + 'static> Core<K> {
             cx.collect_region_nodes(region, &mut self.nodes);
             in_scope(scope, || {
                 for &node in &self.nodes {
-                    let (keyframes, has_exit) = shared.registered(node);
-                    if !keyframes && read_presence_motion(cx.tx.store(), node).is_none_or(|p| p.enter.is_none()) {
+                    let (has_enter, has_exit) = shared.registered(node);
+                    if !has_enter && read_presence_motion(cx.tx.store(), node).is_none_or(|p| p.enter.is_none()) {
                         entering_modifier(enter.clone()).apply(cx, node);
                     }
                     if !has_exit {
@@ -511,13 +511,15 @@ pub fn exiting_with_modifier(build: impl Fn() -> Option<EnterExitPreset> + 'stat
 
 impl Modifier for PresenceModifier {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        // The presence child entry this node reports to (exits and keyframe entries only).
+        // Pose entries are visible through their resource. Skips and keyframes need a marker.
         let kind = match (try_use_context::<EntryCx>(), self.0) {
             (Some(EntryCx(e)), PresenceMotionKind::Enter(p)) => {
                 let mut preset = e.delayed(p);
                 if let Some(visit) = e.visit {
                     preset.spec = preset.spec.for_visit(visit);
                     if preset.spec.duration_ms.0 == 0 {
+                        e.register_enter(node, None);
+                        on_cleanup(move || e.unregister(node));
                         return;
                     }
                 }
@@ -536,7 +538,7 @@ impl Modifier for PresenceModifier {
                 PresetMotion::Keyframes(_) => preset.animation().and_then(|anim| {
                     write_animations(&mut cx.tx, node, core::slice::from_ref(&anim));
                     let EntryCx(e) = try_use_context::<EntryCx>()?;
-                    e.register_enter_keyframes(node, anim);
+                    e.register_enter(node, Some(anim));
                     Some(e)
                 }),
             },

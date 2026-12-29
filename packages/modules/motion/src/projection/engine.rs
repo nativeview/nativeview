@@ -163,7 +163,7 @@ pub struct ProjectionEngine {
     pub(crate) changed: Vec<NodeId>,
     pub(crate) promotions_changed: bool,
     pub(crate) reduced: bool,
-    pub(super) adaptive: Option<crate::AdaptiveDurationSpec>,
+    pub(crate) adaptive: Option<crate::AdaptiveDurationSpec>,
     pub(crate) now_s: f64,
 }
 
@@ -554,13 +554,8 @@ impl ProjectionEngine {
                 }
                 None => self.reduced || f.step(dt),
             };
-            if !done {
-                continue;
-            }
-            if f.fade.is_some() || f.f.is_forward() {
-                self.end_flight(slot);
-            } else {
-                f.hold = true;
+            if done {
+                self.finish_flight(slot);
             }
         }
         // `match_revealed` resolves the poses of the flights it starts.

@@ -286,18 +286,6 @@ pub fn visit_decay_duration_ms(
     .duration_ms(base_ms)
 }
 
-/// Speeding up the spring clock by r multiplies stiffness by r² and damping
-/// and the velocity threshold by r. This preserves the damping ratio.
-pub(crate) fn retime_spring(spring: SpringSpec, rate: f32) -> SpringSpec {
-    let scale = |value: f32| (value * rate).min(f32::MAX);
-    SpringSpec {
-        stiffness: scale(scale(spring.stiffness)),
-        damping: scale(spring.damping),
-        rest_velocity: scale(spring.rest_velocity),
-        ..spring
-    }
-}
-
 /// Adjusts a [`SpringSpec`] for repeated visits: higher visit counts tighten stiffness and nudge
 /// underdamped springs toward critical damping so repeat visits feel crisper with less bounce.
 #[inline]

@@ -2,10 +2,11 @@
 
 use nativeview_abi::NodeId;
 use nativeview_engine::LayoutRect;
-use nativeview_physics::{FlipFlight4D, HeroRect, SpringSpec};
+use nativeview_physics::{FlipFlight4D, HeroRect};
 
+use super::engine::ProjectionEngine;
 use super::table::REDUCED_MOTION_FADE_MS;
-use crate::{AdaptiveDurationSpec, MotionPreference, adaptive::retime_spring, rect_transition_duration_ms};
+use crate::{AdaptiveDurationSpec, MotionPreference, rect_transition_duration_ms};
 
 /// One running projection animation.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -49,44 +50,21 @@ fn duration(from: HeroRect, to: HeroRect, spec: AdaptiveDurationSpec) -> f32 {
 }
 
 impl Flight {
-    /// A fresh flight fits the authored spring envelope to its new duration.
-    /// Retargets keep the live solver, including each axis' velocity.
-    pub(super) fn start(
-        from: HeroRect,
-        to: HeroRect,
-        spring: SpringSpec,
-        adaptive: Option<AdaptiveDurationSpec>,
-        carried: Option<FlipFlight4D>,
-    ) -> Option<Self> {
-        let remaining = adaptive.map(|spec| duration(from, to, spec));
-        if remaining == Some(0.0) {
-            return None;
-        }
-        let f = if let Some(mut f) = carried {
-            f.retarget_to(to);
-            f
-        } else {
-            let natural = FlipFlight4D::new(from, to, spring);
-            if let Some(seconds) = remaining {
-                let rate = natural.settle_duration_s() / seconds;
-                if rate > 0.0 {
-                    FlipFlight4D::new(from, to, retime_spring(spring, rate))
-                } else {
-                    natural
-                }
-            } else {
-                natural
-            }
-        };
-        Some(Self {
+    /// Time the initialized solver, including any inherited or launch velocity.
+    pub(super) fn start(f: FlipFlight4D, adaptive: Option<AdaptiveDurationSpec>) -> Option<Self> {
+        let mut flight = Self {
             f,
-            remaining,
+            remaining: None,
             shared: false,
             promote: false,
             partner: NodeId::NULL,
             fade: None,
             hold: false,
-        })
+        };
+        if flight.restart_clock(adaptive) && !flight.hold_at_source() {
+            return None;
+        }
+        Some(flight)
     }
 
     pub(super) fn remaining_s(&self) -> f32 {
@@ -97,38 +75,59 @@ impl Flight {
         }
     }
 
-    pub(super) fn retarget(&mut self, to: HeroRect, adaptive: Option<AdaptiveDurationSpec>) {
+    /// Returns true if the new timing resolves to an immediate finish.
+    pub(super) fn retarget(&mut self, to: HeroRect, adaptive: Option<AdaptiveDurationSpec>) -> bool {
         self.f.retarget_to(to);
-        self.restart_clock(adaptive);
+        self.restart_clock(adaptive)
     }
 
-    pub(super) fn restart_clock(&mut self, adaptive: Option<AdaptiveDurationSpec>) {
+    /// Use the same live geometry and velocity for the spring and its deadline.
+    pub(super) fn restart_clock(&mut self, adaptive: Option<AdaptiveDurationSpec>) -> bool {
         self.remaining = adaptive.map(|spec| {
-            let target = if self.f.is_forward() {
-                self.f.to_rect()
-            } else {
-                self.f.from_rect()
-            };
+            let target = if self.f.is_forward() { self.f.to_rect() } else { self.f.from_rect() };
             duration(self.f.sample().current_rect, target, spec)
         });
+        if let Some(seconds) = self.remaining {
+            if seconds == 0.0 {
+                return true;
+            }
+            self.f.retime_to_duration(seconds);
+        }
+        false
     }
 
-    /// Advance the spring without letting a slow tail exceed the cap.
+    /// Cancelled gestures retain the exact source even if the last sampled
+    /// timestamp fell just short of the deadline.
+    fn hold_at_source(&mut self) -> bool {
+        if self.fade.is_some() || self.f.is_forward() {
+            return false;
+        }
+        self.f.snap_to_target();
+        self.hold = true;
+        true
+    }
+
     pub(super) fn step(&mut self, dt: f32) -> bool {
         if let Some(remaining) = &mut self.remaining
             && !self.f.is_scrubbing()
         {
             *remaining -= dt;
             if *remaining <= 0.0 {
-                // A cancelled gesture holds its source pose after settling.
-                if !self.f.is_forward() {
-                    self.f.scrub(0.0, (0.0, 0.0));
-                    self.f.release(0.0, 0.0, false);
-                }
                 return true;
             }
         }
         self.f.step(dt);
         self.f.is_settled()
+    }
+}
+
+impl ProjectionEngine {
+    /// Resolve natural, forced and zero-duration finishes identically.
+    pub(super) fn finish_flight(&mut self, slot: u32) {
+        if let Some(f) = self.node_mut(slot).and_then(|n| n.flight.as_mut())
+            && !f.hold_at_source()
+        {
+            self.end_flight(slot);
+        }
     }
 }

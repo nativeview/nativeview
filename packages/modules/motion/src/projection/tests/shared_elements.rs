@@ -395,3 +395,104 @@ fn adaptive_shared_cancel_holds_the_source_and_reduced_motion_skips_even_fades()
     assert!(!t.eng.is_flying(next));
     assert_eq!(t.opacity(next), 1.0);
 }
+
+fn adaptive_swap() -> (Harness, NodeId, Key64) {
+    let mut t = Harness::new();
+    t.eng.set_adaptive_duration(Some(crate::AdaptiveDurationSpec::PROJECTION));
+    let source = with_source(&mut t, cfg());
+    let owner = mount_target(&mut t, cfg(), Some(source));
+    (t, owner, Key64::of("card"))
+}
+
+#[test]
+fn adaptive_zero_area_release_at_destination_with_velocity_finishes_synchronously() {
+    let (mut t, owner, key) = adaptive_swap();
+    let zero = h(rect(10.0, 20.0, 0.0, 0.0));
+    t.eng.set_adaptive_duration(Some(crate::AdaptiveDurationSpec {
+        min_ms: 0, ..crate::AdaptiveDurationSpec::PROJECTION
+    }));
+    assert!(t.eng.launch_shared_with_velocity(key, h(THUMB), zero, 0.0, 0.0));
+    assert!(t.eng.scrub_shared(key, 1.0, (0.0, 0.0)));
+    assert!(t.eng.release_shared(key, 1500.0, -1000.0, true));
+    assert!(!t.eng.is_flying(owner));
+    assert!(!t.eng.has_promotions());
+}
+
+#[test]
+fn adaptive_instant_release_resolves_forward_and_cancel_without_a_tick() {
+    for commit in [true, false] {
+        let (mut t, owner, key) = adaptive_swap();
+        assert!(t.eng.scrub_shared(key, 0.4, (17.0, -43.0)));
+        t.eng.set_adaptive_duration(Some(crate::AdaptiveDurationSpec {
+            min_ms: 0, max_ms: 0, ..crate::AdaptiveDurationSpec::PROJECTION
+        }));
+        assert!(t.eng.release_shared_progress(key, -3.0, commit));
+        assert_eq!(t.eng.is_flying(owner), !commit);
+        assert!(!t.eng.needs_tick());
+        assert_hero(t.visual(owner), h(if commit { HERO } else { THUMB }), 1e-3);
+        if !commit {
+            assert_eq!(t.velocity(owner), [0.0; 4]);
+        }
+    }
+}
+
+#[test]
+fn adaptive_early_settle_of_cancelled_flight_holds_the_exact_source() {
+    let (mut t, owner, key) = adaptive_swap();
+    assert!(t.eng.scrub_shared(key, 0.6, (3.0, 12.0)));
+    assert!(t.eng.release_shared(key, 600.0, 100.0, false));
+    t.eng.tick(0.01);
+    t.eng.settle_running();
+    let held = t.eng.flight_of(owner).unwrap();
+    assert_eq!(held.sample().current_rect, held.from_rect());
+    assert_eq!(held.velocity(), [0.0; 4]);
+    assert!(!held.is_scrubbing() && held.is_settled() && !t.eng.needs_tick());
+}
+
+#[test]
+fn adaptive_velocity_only_launch_fits_the_deadline_and_keeps_finger_velocity() {
+    let (mut t, owner, key) = adaptive_swap();
+    let target = h(HERO);
+    assert!(t.eng.launch_shared_with_velocity(key, target, target, 2400.0, -1600.0));
+    let f = t.eng.flight_of(owner).unwrap();
+    assert_eq!(f.velocity(), [2400.0, -1600.0, 0.0, 0.0]);
+    assert!(f.eval_at(0.01).0.current_rect.x > target.x);
+    assert_hero(f.eval_at(t.eng.remaining_s().next_down()).0.current_rect, target, 0.01);
+}
+
+#[test]
+fn adaptive_carried_handoff_retimes_all_axes_from_the_live_pose() {
+    for departed in [true, false] {
+        let (mut t, owner, _) = adaptive_swap();
+        t.tick(3);
+        let before = *t.eng.flight_of(owner).unwrap();
+        if departed {
+            remove(&mut t, owner);
+        }
+        let next = t.commit(|tx| node(tx, NodeId::ROOT, shared("card", cfg())));
+        t.rects.insert(next, OTHER);
+        t.layout();
+        let f = t.eng.flight_of(next).unwrap();
+        assert_eq!(f.velocity(), before.velocity());
+        assert_eq!(f.sample().current_rect, before.sample().current_rect);
+        assert_ne!(f.spec(), before.spec());
+        assert_hero(f.eval_at(t.eng.remaining_s().next_down()).0.current_rect, h(OTHER), 0.01);
+    }
+}
+
+#[test]
+fn adaptive_scrub_release_retimes_from_finger_pose_before_deadline() {
+    for commit in [true, false] {
+        let (mut t, owner, key) = adaptive_swap();
+        let previous = t.eng.flight_of(owner).unwrap().spec();
+        assert!(t.eng.scrub_shared(key, 0.5, (200.0, 17.0)));
+        let pose = t.eng.flight_of(owner).unwrap().sample().current_rect;
+        assert!(t.eng.release_shared(key, 1800.0, -1200.0, commit));
+        let f = t.eng.flight_of(owner).unwrap();
+        assert_eq!(f.sample().current_rect, pose);
+        assert_eq!(f.velocity()[..2], [1800.0, -1200.0]);
+        assert_ne!(f.spec(), previous);
+        let target = if commit { h(HERO) } else { h(THUMB) };
+        assert_hero(f.eval_at(t.eng.remaining_s().next_down()).0.current_rect, target, 0.01);
+    }
+}

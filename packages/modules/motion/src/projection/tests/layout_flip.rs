@@ -364,3 +364,52 @@ fn adaptive_projection_is_opt_in_bounded_and_continuous_across_retargets() {
     t.layout();
     assert!(!t.eng.is_flying(id));
 }
+
+#[test]
+fn adaptive_zero_duration_retarget_finishes_layout_and_radius_only_changes() {
+    for moved in [true, false] {
+        let (mut t, id) = single(Bounds, rect(0.0, 0.0, 80.0, 40.0));
+        t.rects.insert(id, rect(200.0, 0.0, 80.0, 40.0));
+        t.layout();
+        t.tick(3);
+        assert!(t.eng.is_flying(id));
+        t.eng.set_adaptive_duration(Some(crate::AdaptiveDurationSpec {
+            min_ms: 0, max_ms: 0, ..crate::AdaptiveDurationSpec::PROJECTION
+        }));
+        if moved {
+            t.rects.insert(id, rect(-80.0, 200.0, 80.0, 40.0));
+        } else {
+            t.commit(|tx| radius(tx, id, 12.0));
+        }
+        t.layout();
+        assert!(!t.eng.is_flying(id), "moved={moved}");
+        assert!(!t.eng.needs_tick());
+        assert!(t.eng.pose(id).is_none());
+    }
+}
+
+#[test]
+fn adaptive_retargets_fit_the_new_distance_in_both_directions_without_losing_velocity() {
+    for (first, next) in [(900.0, -3.0), (3.0, 900.0)] {
+        let (mut t, id) = single(Bounds, rect(0.0, 0.0, 16.0, 16.0));
+        t.eng.set_adaptive_duration(Some(crate::AdaptiveDurationSpec::PROJECTION));
+        t.rects.insert(id, rect(first, 0.0, 16.0, 16.0));
+        t.layout();
+        t.tick(2);
+        let before = *t.eng.flight_of(id).unwrap();
+        let target = rect(before.sample().current_rect.x + next, 0.0, 16.0, 16.0);
+        t.rects.insert(id, target);
+        t.layout();
+        let flight = t.eng.flight_of(id).unwrap();
+        assert_eq!(flight.sample().current_rect, before.sample().current_rect);
+        assert_eq!(flight.velocity(), before.velocity());
+        assert_ne!(flight.spec(), before.spec());
+        assert!(before.velocity()[0].abs() > 0.0);
+        let seconds = t.eng.remaining_s();
+        let end = flight.eval_at(seconds.next_down()).0.current_rect;
+        assert_hero(end, h(target), 0.01);
+        assert!((flight.settle_duration_s() - seconds).abs() < 0.1 * seconds);
+        t.eng.tick(seconds);
+        assert!(!t.eng.is_flying(id));
+    }
+}

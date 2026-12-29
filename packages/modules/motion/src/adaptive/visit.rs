@@ -81,8 +81,15 @@ impl VisitDecay {
 impl TransitionSpec {
     /// Applies a visit once to both the delay and the animation. Even spring
     /// drivers that ignore nominal durations snap when the intro is skipped.
+    /// A spring without a nominal duration uses its natural settle time.
+    /// The result always sets `reduced_motion_instant` to `true`.
     #[must_use]
     pub fn for_visit(mut self, visit: VisitDecay) -> Self {
+        if let EasingCurve::Spring(spring) = self.easing
+            && self.duration_ms.0 == 0
+        {
+            self.duration_ms = Self::spring(self.property, spring).duration_ms;
+        }
         let ms = visit.duration_ms(self.duration_ms.0);
         if ms == 0 {
             return Self::new(self.property, 0);
@@ -91,7 +98,7 @@ impl TransitionSpec {
         self.delay_ms.0 = (f64::from(self.delay_ms.0) * f64::from(visit.scale)).round() as u32;
         if ms != self.duration_ms.0 {
             if let EasingCurve::Spring(spring) = self.easing {
-                self.easing = EasingCurve::Spring(super::retime_spring(spring, self.duration_ms.0 as f32 / ms as f32));
+                self.easing = EasingCurve::Spring(spring.retimed(self.duration_ms.0 as f32 / ms as f32));
             }
             self.duration_ms.0 = ms;
         }

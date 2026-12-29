@@ -271,3 +271,34 @@ fn invalid_geometry_and_reference_values_stay_within_ordered_bounds() {
             > rect_transition_duration_ms(at_rest, at_rest, spec, full)
     );
 }
+
+#[test]
+fn visit_spring_without_nominal_duration_uses_its_natural_duration() {
+    let spring = SpringSpec::gentle();
+    let timed = TransitionSpec::spring(crate::TransitionProperty::Opacity, spring).delay_ms(60);
+    let implicit = TransitionSpec::new(timed.property, 0)
+        .easing(EasingCurve::Spring(spring)).delay_ms(60).reduced_motion_instant(false);
+    let policy = VisitDecayPolicy::new(1, 3);
+    for count in 1..=4 {
+        for pref in [MotionPreference::Full, MotionPreference::Reduce] {
+            let visit = policy.resolve(count, pref);
+            let resolved = implicit.for_visit(visit);
+            assert_eq!(resolved, timed.for_visit(visit));
+            assert!(resolved.reduced_motion_instant);
+        }
+    }
+}
+
+#[test]
+fn visit_retiming_sanitizes_invalid_spring_parameters_before_scaling() {
+    let visit = VisitDecayPolicy::new(1, 4).resolve(3, MotionPreference::Full);
+    let resolve = |s| TransitionSpec::all(500).easing(EasingCurve::Spring(s)).for_visit(visit);
+    for bad in [f32::NAN, -1.0, f32::INFINITY] {
+        let invalid = SpringSpec {
+            rest_displacement: bad,
+            rest_velocity: bad,
+            ..SpringSpec::from_raw(bad, bad, bad)
+        };
+        assert_eq!(resolve(invalid), resolve(SpringSpec::snappy()));
+    }
+}

@@ -116,3 +116,71 @@ fn fallback_and_reduced_intros_never_publish_an_entry_pose() {
     assert!(read_presence_motion(h.store(), h.items()[0]).is_none());
     assert_eq!(h.published_opacity(h.items()[0]), None);
 }
+
+#[test]
+fn visit_during_cleanup_never_writes_to_an_ancestor_store() {
+    use nativeview_reactive::{ReactiveRuntime, create_child_scope, current_scope_id, dispose_scope, in_scope, on_cleanup};
+
+    let store = MemoryVisitStore::default();
+    let seen = Rc::new(Cell::new(None));
+    ReactiveRuntime::new().run(|| {
+        let policy = VisitDecayPolicy::new(0, 0);
+        provide_visit_decay(VisitDecayContext::new(store.clone(), policy));
+        let scope = create_child_scope(current_scope_id()).unwrap();
+        let record = seen.clone();
+        in_scope(scope, || {
+            on_cleanup(move || record.set(Some(use_visit_decay("sheet", true, MotionPreference::Full))));
+            dispose_scope(scope);
+        });
+        assert_eq!(seen.get(), Some(policy.resolve(1, MotionPreference::Full)));
+    });
+    assert_eq!(store.load("sheet"), Some(0));
+}
+
+#[test]
+fn visit_store_auto_flush_cannot_count_the_same_open_twice() {
+    use nativeview_reactive::{FlushMode, ReactiveRuntime, create_effect};
+
+    ReactiveRuntime::with_flush_mode(FlushMode::Auto).run(|| {
+        let persisted = Signal::new(0u32);
+        let store = (
+            move |_: &str| Some(persisted.get()),
+            move |_: &str, count: u32| {
+                persisted.set(count);
+                true
+            },
+        );
+        provide_visit_decay(VisitDecayContext::new(store, VisitDecayPolicy::default()));
+        let seen = Rc::new(Cell::new(None));
+        let nested = seen.clone();
+        create_effect(move || {
+            if persisted.get() == 1 {
+                nested.set(Some(use_visit_decay("sheet", true, MotionPreference::Full).count()));
+            }
+        });
+        assert_eq!(use_visit_decay("sheet", true, MotionPreference::Full).count(), 1);
+        assert_eq!(seen.get(), Some(1));
+        assert_eq!(persisted.get(), 1);
+        use_visit_decay("sheet", false, MotionPreference::Full);
+        assert_eq!(use_visit_decay("sheet", true, MotionPreference::Full).count(), 2);
+    });
+}
+
+#[test]
+fn visit_explicit_instant_entry_suppresses_only_the_matching_variant() {
+    let h = Harness::new(MotionPreference::Full, || {
+        provide_visit_decay(VisitDecayContext::new(MemoryVisitStore::default(), VisitDecayPolicy::default()));
+        Node::new().child(
+            Presence::show(PresenceMode::Sync, Signal::new(true), || {
+                Node::new().entering(FadeIn::new().duration_ms(0))
+            })
+            .visit_decay("sheet", MotionPreference::Full)
+            .variants(FadeIn::new(), FadeOut::new()),
+        )
+    });
+    let node = h.items()[0];
+    let timing = read_presence_motion(h.store(), node).unwrap();
+    assert!(timing.enter.is_none());
+    assert!(timing.exit.is_some());
+    assert_eq!(h.published_opacity(node), None);
+}

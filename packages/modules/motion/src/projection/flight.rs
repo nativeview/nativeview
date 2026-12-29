@@ -76,7 +76,15 @@ impl ProjectionEngine {
             return;
         }
         let (from, carried) = if self.reduced { (to, None) } else { (from, carried) };
-        let Some(mut flight) = Flight::start(from, to, n.spec.spring_or_default(), self.adaptive, carried) else {
+        let solver = match carried {
+            Some(mut solver) => {
+                solver.retarget_to(to);
+                solver
+            }
+            None => FlipFlight4D::new(from, to, n.spec.spring_or_default()),
+        };
+        let Some(mut flight) = Flight::start(solver, self.adaptive) else {
+            self.end_flight(slot);
             return;
         };
         flight.promote = !self.reduced && cfg.layer == SharedLayer::TopLayer;
@@ -161,9 +169,8 @@ impl ProjectionEngine {
         }
         f.hold = false;
         act(&mut f.f);
-        f.restart_clock(adaptive);
-        if f.f.is_settled() && f.f.is_forward() {
-            self.end_flight(slot);
+        if f.restart_clock(adaptive) || f.f.is_settled() {
+            self.finish_flight(slot);
         }
         self.resolve();
         true
@@ -187,7 +194,7 @@ impl ProjectionEngine {
     }
 
     /// Ends every running flight and fade as if it settled now: forward flights and fades end on
-    /// the laid-out box, flights released back to their source hold where they are. Adapters that
+    /// the laid-out box, flights released back to their source hold at that source. Adapters that
     /// pre-sample flights apply it at their last stop, where a very soft spring may still be
     /// moving at its capped settle duration. Scrubbed flights are left alone.
     pub fn settle_running(&mut self) {
@@ -199,11 +206,7 @@ impl ProjectionEngine {
             if f.hold || f.f.is_scrubbing() {
                 continue;
             }
-            if f.fade.is_some() || f.f.is_forward() {
-                self.end_flight(slot);
-            } else {
-                f.hold = true;
-            }
+            self.finish_flight(slot);
         }
         self.resolve();
     }
@@ -231,13 +234,15 @@ impl ProjectionEngine {
         if self.reduced || (!hero_differs(from, to) && !has_vel) {
             return false;
         }
-        let Some(mut flight) = Flight::start(from, to, n.spec.spring_or_default(), self.adaptive, None) else {
+        let mut solver = FlipFlight4D::new(from, to, n.spec.spring_or_default());
+        if has_vel {
+            solver.release(vx, vy, true);
+        }
+        let Some(mut flight) = Flight::start(solver, self.adaptive) else {
+            self.end_flight(slot);
+            self.resolve();
             return false;
         };
-        if has_vel {
-            flight.f.scrub(0.0, (0.0, 0.0));
-            flight.f.release(vx, vy, true);
-        }
         flight.promote = n.spec.shared.layer == SharedLayer::TopLayer;
         flight.shared = true;
         n.flight = Some(flight);

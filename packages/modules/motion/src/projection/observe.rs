@@ -4,7 +4,7 @@
 
 use nativeview_abi::NodeId;
 use nativeview_engine::LayoutRect;
-use nativeview_physics::HeroRect;
+use nativeview_physics::{FlipFlight4D, HeroRect};
 
 use super::engine::{ProjectionEngine, ProjectionLayout, NO_SLOT};
 use super::timing::{layout_box, Flight};
@@ -335,8 +335,9 @@ impl ProjectionEngine {
                 && let Some(f) = self.nodes[slot as usize].as_mut().and_then(|n| n.flight.as_mut())
                 && f.fade.is_none()
                 && hero_differs(f.f.to_rect(), to)
+                && f.retarget(to, self.adaptive)
             {
-                f.retarget(to, self.adaptive);
+                self.finish_flight(slot);
             }
             return;
         }
@@ -370,7 +371,9 @@ impl ProjectionEngine {
         if let Some(f) = n.flight.as_mut().filter(|f| f.fade.is_none()) {
             f.hold = false;
             f.promote |= promote;
-            f.retarget(to, self.adaptive);
+            if f.retarget(to, self.adaptive) {
+                self.finish_flight(slot);
+            }
             return;
         }
         let Some(from) = n.view else {
@@ -388,7 +391,8 @@ impl ProjectionEngine {
         if !hero_differs(from, to) {
             return;
         }
-        n.flight = Flight::start(from, to, n.spec.spring_or_default(), self.adaptive, None).map(|mut flight| {
+        let solver = FlipFlight4D::new(from, to, n.spec.spring_or_default());
+        n.flight = Flight::start(solver, self.adaptive).map(|mut flight| {
             flight.promote = promote;
             flight.shared = transfer;
             flight

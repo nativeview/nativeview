@@ -90,3 +90,47 @@ fn moving_a_placeholder_retargets_the_flight_without_moving_its_live_center() {
     assert_eq!(planned.layout.unwrap().y, 128.0);
     assert!(planned.promote);
 }
+
+fn adaptive_page() -> (Page, NodeId, nativeview_abi::Key64) {
+    let mut page = Page::new();
+    let cfg = SharedElementConfig::new();
+    page.web.set_adaptive_duration(Some(nativeview_motion::AdaptiveDurationSpec::PROJECTION));
+    page.commit(None, |tx| child(tx, shared(cfg)), |p, &n| p.set(n, rect(10.0, 0.0, 50.0, 40.0)));
+    let (id, _) = page.commit(None, |tx| child(tx, shared(cfg)), |p, &n| p.set(n, rect(20.0, 200.0, 200.0, 120.0)));
+    (page, id, nativeview_abi::Key64::of("photo"))
+}
+
+#[test]
+fn adaptive_zero_duration_release_never_plans_a_promoted_midair_hold() {
+    let (page, id, key) = adaptive_page();
+    let mut state = page.web.state();
+    let engine = &mut state.engine;
+    engine.set_adaptive_duration(Some(nativeview_motion::AdaptiveDurationSpec {
+        min_ms: 0, max_ms: 0, ..nativeview_motion::AdaptiveDurationSpec::PROJECTION
+    }));
+    assert!(engine.scrub_shared(key, 0.5, (12.0, 16.0)));
+    assert!(engine.release_shared(key, -500.0, 900.0, true));
+    let plan = super::plan_projection(engine);
+    assert!(!plan.iter().any(|a| a.node == id && a.duration_ms == 0.0 && a.hold_promote));
+    assert!(engine.pose(id).is_none());
+}
+
+#[test]
+fn adaptive_cancelled_web_plan_always_ends_at_the_exact_source_transform() {
+    let (page, id, key) = adaptive_page();
+    let mut state = page.web.state();
+    let engine = &mut state.engine;
+    assert!(engine.scrub_shared(key, 0.0, (0.0, 0.0)));
+    let source = anim(&super::plan_projection(engine), id).frames[0].transform.clone();
+    for ms in [1, 7, 11, 33, 61, 110, 197, 211, 300, 372] {
+        engine.set_adaptive_duration(Some(nativeview_motion::AdaptiveDurationSpec {
+            min_ms: ms, max_ms: ms, ..nativeview_motion::AdaptiveDurationSpec::PROJECTION
+        }));
+        assert!(engine.scrub_shared(key, 0.74, (31.0, -87.0)));
+        assert!(engine.release_shared(key, 3600.0, -2100.0, false));
+        let plan = super::plan_projection(engine);
+        let flight = anim(&plan, id);
+        assert!(flight.hold_promote);
+        assert_eq!(flight.frames.last().unwrap().transform, source, "duration {ms} ms");
+    }
+}

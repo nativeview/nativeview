@@ -3,7 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use nativeview_abi::hash::HashMap;
-use nativeview_reactive::{ScopeId, current_scope_id, provide_context, try_use_context, untrack};
+use nativeview_reactive::{ScopeId, batch, current_scope_id, provide_context, try_is_scope_alive, try_use_context, untrack};
 
 use super::{MotionPreference, VisitCounterStore, VisitDecay, VisitDecayPolicy};
 
@@ -46,6 +46,9 @@ pub fn use_visit_decay(surface: &str, open: bool, preference: MotionPreference) 
         return VisitDecayPolicy::default().resolve(1, preference);
     };
     let scope = current_scope_id();
+    if try_is_scope_alive(scope) != Some(true) {
+        return cx.policy.resolve(1, preference);
+    }
     let visits = try_use_context::<Rc<Visits>>()
         .filter(|v| v.scope == scope)
         .unwrap_or_else(|| {
@@ -53,18 +56,30 @@ pub fn use_visit_decay(surface: &str, open: bool, preference: MotionPreference) 
             provide_context(visits.clone());
             visits
         });
-    let was = visits.entries.borrow().get(surface).copied();
-    let (was_open, mut count) = was.unwrap_or((false, 0));
-    if open != was_open {
-        if open {
-            count = untrack(|| cx.store.record_visit(surface));
-        }
-        let mut entries = visits.entries.borrow_mut();
-        if let Some(entry) = entries.get_mut(surface) {
-            *entry = (open, count);
-        } else {
-            entries.insert(surface.to_owned(), (open, count));
-        }
+    let mut entries = visits.entries.borrow_mut();
+    let (was_open, count) = entries.get(surface).copied().unwrap_or((false, 0));
+    if open == was_open {
+        return cx.policy.resolve(count, preference);
     }
+    // Reserve the edge before app storage runs. A store can synchronously
+    // read this hook or write a signal that triggers another evaluation.
+    let pending = (open, count.max(1));
+    if let Some(entry) = entries.get_mut(surface) {
+        *entry = pending;
+    } else {
+        entries.insert(surface.to_owned(), pending);
+    }
+    drop(entries);
+    if !open {
+        return cx.policy.resolve(count, preference);
+    }
+    // Let reactive readers see the recorded count when the store flushes.
+    let count = batch(|| {
+        let count = untrack(|| cx.store.record_visit(surface));
+        if let Some(entry) = visits.entries.borrow_mut().get_mut(surface) {
+            entry.1 = count;
+        }
+        count
+    });
     cx.policy.resolve(count, preference)
 }
