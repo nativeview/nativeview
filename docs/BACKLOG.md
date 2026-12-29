@@ -241,6 +241,8 @@ Remaining unshipped craft patterns from the 2,245-post audit (shipped craft prim
   - Expose declarative `[app] frame0_cache = false` (emitting `NvDisableFrame0Cache = true` in Apple `Info.plist`) and `[app] privacy_screen = true` (covering every iOS `UIWindowScene` before background snapshot + setting Android `WindowManager.LayoutParams.FLAG_SECURE` on sensitive routes).
   - Exclude consumed deep-link URLs (e.g. one-time auth tokens) from Android `ActivityLinking` / `NvHostActivity` `savedInstanceState` restoration.
   - Add an internal-only TestFlight export option to `nv build --target ios` (preventing accidental external distribution).
+- [ ] **Android Compose Host (`NvHostActivity`) — Bottom Safe-Area Inset Re-propagation on Relaunch**:
+  - Re-apply `WindowInsetsCompat.Type.systemBars()` bottom inset after cold relaunch / night-mode configuration changes so bottom navigation bars consistently clear the Android gesture pill on frame 1.
 
 ---
 

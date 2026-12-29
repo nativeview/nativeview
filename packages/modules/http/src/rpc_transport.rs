@@ -19,7 +19,11 @@ use crate::policy::{DEFAULT_TIMEOUT_MS, MAX_RESPONSE_BYTES};
 use crate::spec::{HttpHeader, HttpMethod, HttpRequest, HttpResponse};
 
 /// Configuration for [`HttpRpcTransport`].
-#[derive(Debug, Clone)]
+///
+/// Its [`core::fmt::Debug`] implementation redacts [`Self::auth_header`] and sensitive entries in
+/// [`Self::extra_headers`] (`Authorization`, `Proxy-Authorization`, `Cookie`, `X-Api-Key`) so
+/// bearer tokens never leak into diagnostic logs.
+#[derive(Clone)]
 pub struct HttpRpcConfig {
     /// Base origin/URL without trailing slash (e.g. `"https://api.example.com"`).
     pub base_url: String,
@@ -38,6 +42,39 @@ pub struct HttpRpcConfig {
     pub auth_header: Option<String>,
     /// Additional headers attached to every RPC request.
     pub extra_headers: Vec<HttpHeader>,
+}
+
+impl core::fmt::Debug for HttpRpcConfig {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        struct RedactedHeaders<'a>(&'a [HttpHeader]);
+        impl core::fmt::Debug for RedactedHeaders<'_> {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                let mut list = f.debug_list();
+                for h in self.0 {
+                    let sensitive = h.name.eq_ignore_ascii_case("authorization")
+                        || h.name.eq_ignore_ascii_case("proxy-authorization")
+                        || h.name.eq_ignore_ascii_case("cookie")
+                        || h.name.eq_ignore_ascii_case("x-api-key");
+                    if sensitive {
+                        list.entry(&(&h.name, "<redacted>"));
+                    } else {
+                        list.entry(&(&h.name, &h.value));
+                    }
+                }
+                list.finish()
+            }
+        }
+        f.debug_struct("HttpRpcConfig")
+            .field("base_url", &self.base_url)
+            .field("rpc_prefix", &self.rpc_prefix)
+            .field("timeout_ms", &self.timeout_ms)
+            .field("max_response_bytes", &self.max_response_bytes)
+            .field("use_get_for_queries", &self.use_get_for_queries)
+            .field("max_get_query_bytes", &self.max_get_query_bytes)
+            .field("auth_header", &self.auth_header.as_ref().map(|_| "<redacted>"))
+            .field("extra_headers", &RedactedHeaders(&self.extra_headers))
+            .finish()
+    }
 }
 
 impl HttpRpcConfig {
@@ -324,5 +361,30 @@ impl<B: HttpAsyncBackend + 'static> Transport for HttpRpcTransport<B> {
             state,
             completed: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn http_rpc_config_debug_redacts_bearer_and_sensitive_headers() {
+        let mut cfg = HttpRpcConfig::new("https://api.example.com")
+            .with_bearer_token("tok_secret_value_123456")
+            .expect("valid bearer token");
+        cfg.extra_headers.push(HttpHeader {
+            name: "X-Trace-Id".to_owned(),
+            value: "trace-42".to_owned(),
+        });
+        cfg.extra_headers.push(HttpHeader {
+            name: "Cookie".to_owned(),
+            value: "sid=secret_cookie_999".to_owned(),
+        });
+        let dbg = format!("{cfg:?}");
+        assert!(!dbg.contains("tok_secret_value_123456"), "bearer leaked: {dbg}");
+        assert!(!dbg.contains("secret_cookie_999"), "cookie leaked: {dbg}");
+        assert!(dbg.contains("<redacted>"), "expected redaction marker: {dbg}");
+        assert!(dbg.contains("trace-42"), "non-sensitive header missing: {dbg}");
     }
 }
