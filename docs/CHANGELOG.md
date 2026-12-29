@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 11G — Apple Hosts Automatic `ColorScheme` & `HighContrast` Trait Propagation + macOS Test Suite Repairs
+
+- **Automatic Apple OS appearance & contrast propagation (`packages/backends/apple`, `hosts/{ios,macos}-shell`)**: wired initial and live OS `ColorScheme` and `HighContrast` changes directly through existing generated `NV_EVENT_WINDOW_COLOR_SCHEME` / `NV_EVENT_WINDOW_HIGH_CONTRAST` + `WindowStateLatch` (zero ABI/core changes):
+  - **macOS**: KVO-observes immediate `superview` -> `window` -> `NSApp` with teardown-safe `__unsafe_unretained` unbinding in `viewWillMoveToWindow:`/`viewWillMoveToSuperview:`/`_removeMemoryPressureObservers`, preserves explicit app overrides, uses `NSWindow.appearanceSource` for inherited native AppKit popovers, and refreshes active portals on `_applyColorScheme:`.
+  - **iOS**: seeds connecting scene traits before first attach, uses `registerForTraitChanges` on iOS 17+ / tvOS 17+ / visionOS 1+ and a hidden non-interactive sibling trait observer on iOS < 17 (guarded cleanly against deallocating superviews), observes `UIAccessibilityDarkerSystemColorsStatusDidChangeNotification` with live contrast sampling, and removes the shell-only workaround from `hosts/ios-shell/main.mm`.
+- **Supporting Apple test repairs & verification**: added `macos_appearance_test` (Light/Dark boot, live switches, unchanged dedup, multi-window, embedded overrides, natural window teardown, live open-popover polarity), fixed stale `SurfaceRepresentable.swift` echo, `native_popover.mm`, and layer-backed `text_fit.mm` tests, and split 1,088-line `text_fit.mm` under 650 lines (`36/36` macOS CTest incl. `26,061` text-fit cases, `27/27` SwiftPM, `8/8` iOS 16 `-Wall -Wextra -Werror`, iOS 17 shell & e2e probe build/link, 3-pass cross-model `# READY`).
+
+---
+
 ## Wave 11C — Web Conformance Pointer Reset (`charts_stacked_bar_and_heatmap #12`) & WCAG 2.2 Focus-Ring Verification (`overview.mjs`)
 
 - **Stale hover-pointer isolation (`hosts/web-shell/e2e/conformance.mjs`)**: fixed the `charts_stacked_bar_and_heatmap #12` mismatch (`0x19465cff` vs `0x163b4dff`) at its root cause by parking Chrome's pointer at `(-1, -1)` before mounting each fresh probe (preventing the preceding `top_layer/stacked_popover_light_dismiss` release at `(30, 30)` from triggering heatmap tile `:hover` `fill-opacity: 0.34` over `#09090B`); proved via live Chrome historical A/B on the same page with all chart rendering, expected pixels, and tolerances untouched (`28/28` host + `5/5` pack + 5 stale-cursor seeds, Skia `7/7`, macOS/GTK/Qt `5/5`, Android JVM green).

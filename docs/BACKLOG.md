@@ -217,8 +217,8 @@ Remaining unshipped craft patterns from the 2,245-post audit (shipped craft prim
 - [ ] **Web WASM Phase 4 (Stage-3 `nv_dom.js` Raw `NV02` Boundary) & Incremental Route-Level Dev Builds**:
   - Stage-3 raw `NV02` boundary (`nv_dom.js`, 0-import / 5-export WASM pinned to `WebDomMirror`, [docs/research/wasm-size/boundary.md](./research/wasm-size/boundary.md)).
   - Add incremental per-route `nv dev --web` builds on top of `packages/tools/web-pack/src/wasm_split/` (per-chunk `.data`/`.rodata` partitioning shipped in Track 3A; Tarjan SCC shared multi-route WASM chunk extraction, DAG-preserving agglomerative merging, parallel `Promise.all` runtime loading, and 120-route scale + Node.js parity verification shipped in Wave 8F).
-- [ ] **Apple & Android Runtime Hosts — Automatic `ColorScheme` Trait Propagation (`use_system_appearance()`)**:
-  - Push initial OS dark/light appearance and live trait changes (`UIUserInterfaceStyle`, Android `UI_MODE_NIGHT_MASK`) from Apple/Android `cdylib` hosts (or bridge `DirectSystemEnvClient` in `ReactiveRuntimeApp`) into `TraitEnv<ColorScheme>` so `use_system_appearance()` and `ThemeProvider` match `skia-desktop` and `web-runtime` without per-app `DirectSystemEnvClient` wiring.
+- [ ] **Android Runtime Hosts — Automatic `ColorScheme` Trait Propagation (`use_system_appearance()`)** (Apple macOS/iOS automatic `NV_EVENT_WINDOW_COLOR_SCHEME` / `NV_EVENT_WINDOW_HIGH_CONTRAST` propagation shipped in Wave 11G; live iOS Simulator runtime execution of `hosts/ios-shell/e2e/probe.mm` remains pending due to local `xcrun` timeout):
+  - Push initial OS dark/light appearance and live trait changes (`UI_MODE_NIGHT_MASK`) from Android `cdylib` hosts into `TraitEnv<ColorScheme>` so `use_system_appearance()` and `ThemeProvider` match `skia-desktop`, `web-runtime`, and Apple hosts without per-app `DirectSystemEnvClient` wiring.
 
 ---
 
