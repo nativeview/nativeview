@@ -3,6 +3,7 @@
 
 mod driver;
 mod loop_task;
+mod state;
 mod types;
 
 pub use driver::*;

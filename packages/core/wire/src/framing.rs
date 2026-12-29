@@ -5,8 +5,8 @@ use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use nativeview_wire_core::{
-    encode_wire_frame_into_vec, ByteLen, NvWireChannel, NvWireError, NvWireFrame, NvWireHeader,
-    NvWireKind, MAX_WIRE_FRAME_BYTES, NV_WIRE_HEADER_SIZE, NV_WIRE_TRAILER_SIZE,
+    encode_wire_frame_into_vec, ByteLen, NvWireChannel, NvWireError, NvWireFrame, NvWireFrameRef,
+    NvWireHeader, NvWireKind, MAX_WIRE_FRAME_BYTES, NV_WIRE_HEADER_SIZE, NV_WIRE_TRAILER_SIZE,
 };
 
 use crate::NvWireTransportError;
@@ -105,21 +105,54 @@ pub async fn read_stream_frame<R: AsyncRead + Unpin>(
     }
 
     let header = NvWireHeader::decode(&header_bytes, max_frame_bytes)?;
+    let payload_len = header.payload_len.as_usize();
     let trailer_len = if header.has_xxh64() {
         NV_WIRE_TRAILER_SIZE
     } else {
         0
     };
-    let total_len = NV_WIRE_HEADER_SIZE + header.payload_len.as_usize() + trailer_len;
-    let mut full = vec![0u8; total_len];
-    full[..NV_WIRE_HEADER_SIZE].copy_from_slice(&header_bytes);
-    if total_len > NV_WIRE_HEADER_SIZE {
-        reader
-            .read_exact(&mut full[NV_WIRE_HEADER_SIZE..])
-            .await
-            .map_err(|e| NvWireTransportError::Io(e.to_string()))?;
+    let total_len = NV_WIRE_HEADER_SIZE + payload_len + trailer_len;
+
+    // Fast path for empty-payload control frames (`Ping`, `Pong`, `Bye`, `KeyframeRequest`):
+    // validate entirely on the stack with zero heap allocations.
+    if payload_len == 0 {
+        let mut stack = [0u8; NV_WIRE_HEADER_SIZE + NV_WIRE_TRAILER_SIZE];
+        stack[..NV_WIRE_HEADER_SIZE].copy_from_slice(&header_bytes);
+        if trailer_len > 0 {
+            reader
+                .read_exact(&mut stack[NV_WIRE_HEADER_SIZE..total_len])
+                .await
+                .map_err(|e| NvWireTransportError::Io(e.to_string()))?;
+        }
+        let frame_ref = NvWireFrameRef::decode(&stack[..total_len], max_frame_bytes)?;
+        let h = frame_ref.header;
+        return Ok(Some(NvWireFrame {
+            channel: h.channel,
+            kind: h.kind,
+            flags: h.flags,
+            sequence: h.sequence,
+            payload: Vec::new(),
+        }));
     }
 
-    let frame = NvWireFrame::decode(&full, max_frame_bytes)?;
-    Ok(Some(frame))
+    // Single-allocation decode for non-empty payloads: read into one buffer, validate header and
+    // XXH64 checksum zero-copy, then shift the payload in place so `full` becomes `frame.payload`.
+    let mut full = vec![0u8; total_len];
+    full[..NV_WIRE_HEADER_SIZE].copy_from_slice(&header_bytes);
+    reader
+        .read_exact(&mut full[NV_WIRE_HEADER_SIZE..])
+        .await
+        .map_err(|e| NvWireTransportError::Io(e.to_string()))?;
+
+    let frame_ref = NvWireFrameRef::decode(&full, max_frame_bytes)?;
+    let h = frame_ref.header;
+    full.copy_within(NV_WIRE_HEADER_SIZE..NV_WIRE_HEADER_SIZE + payload_len, 0);
+    full.truncate(payload_len);
+    Ok(Some(NvWireFrame {
+        channel: h.channel,
+        kind: h.kind,
+        flags: h.flags,
+        sequence: h.sequence,
+        payload: full,
+    }))
 }

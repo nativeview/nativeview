@@ -11,7 +11,8 @@ use nativeview_wire_core::{NvWireFrame, NvWireKind, NvWireUri};
 use tokio::sync::mpsc;
 
 use crate::client::inbound::ClientInboundEvent;
-use super::driver::{ReconnectConfig, SharedState, WireInboundItem};
+use super::state::SharedState;
+use super::types::{ReconnectConfig, WireInboundItem};
 use crate::rpc_lane::{RpcLaneEvent, RpcOutbound};
 use crate::{NvWireClient, NvWireClientConfig, NvWireTransportError};
 
@@ -492,9 +493,13 @@ async fn drive_session(
             ev = client.next_inbound_event() => {
                 match ev {
                     Some(ClientInboundEvent::Frame(frame)) => {
+                        let is_keyframe = frame.kind == NvWireKind::SceneKeyframe;
                         let item = WireInboundItem::Frame { session_id, frame };
                         if !push_inbound_item(inbound_tx, inbound_drain, item, session_id, shared) {
                             return true;
+                        }
+                        if is_keyframe {
+                            shared.record_delivered_keyframe();
                         }
                         // Update metrics AFTER enqueueing so observing `frames_received >= N`
                         // guarantees those frames are already visible in `inbound_rx`.

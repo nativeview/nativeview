@@ -329,18 +329,7 @@ impl NvWireClient {
 
     /// Awaits the next inbound [`NvWireFrame`] up to `timeout`.
     pub async fn recv_frame_async(&self, timeout: Duration) -> Option<NvWireFrame> {
-        let deadline = tokio::time::Instant::now() + timeout;
-        loop {
-            let notified = self.inbound_notify.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if let Ok(frame) = self.inbound_rx.try_recv() {
-                return Some(frame);
-            }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                return self.inbound_rx.try_recv().ok();
-            }
-        }
+        crate::io::recv_notified_timeout(&self.inbound_rx, &self.inbound_notify, timeout).await
     }
 
     fn abort_tasks(&self) {

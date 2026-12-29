@@ -383,3 +383,25 @@ fn opt_raw_str_none_and_reused_into_allocate_zero_bytes() {
         "encode_opt_raw_str(Some) must perform strictly 1 heap allocation (got {some_allocs})"
     );
 }
+
+#[test]
+fn crc32_and_warm_base64_encode_allocate_zero_bytes() {
+    let payload: Vec<u8> = (0..=255u8).cycle().take(512).collect();
+    let mut b64 = String::with_capacity(nativeview_codec::base64::encoded_len(payload.len()));
+
+    let (crc, allocs) = count_allocs(|| {
+        let mut last = 0u32;
+        for _ in 0..32 {
+            b64.clear();
+            nativeview_codec::base64::encode_into(std::hint::black_box(&payload), &mut b64);
+            last ^= nativeview_codec::crc32_ieee(std::hint::black_box(&payload));
+        }
+        last
+    });
+    assert_eq!(crc, 0);
+    assert_eq!(b64.len(), nativeview_codec::base64::encoded_len(payload.len()));
+    assert_eq!(
+        allocs, 0,
+        "crc32_ieee and warm base64::encode_into must allocate 0 bytes (got {allocs})"
+    );
+}

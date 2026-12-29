@@ -54,15 +54,45 @@ pub const fn encoded_len(raw_len: usize) -> usize {
 /// Appends the padded base64 encoding of `input` to `out`.
 pub fn encode_into(input: &[u8], out: &mut String) {
     out.reserve(encoded_len(input.len()));
-    for chunk in input.chunks(3) {
-        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 0x3f) as usize]));
-            } else {
-                out.push('=');
+    let (chunks, rem) = input.as_chunks::<3>();
+    for &[b0, b1, b2] in chunks {
+        let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+        let quad = [
+            ALPHABET[((n >> 18) & 0x3f) as usize],
+            ALPHABET[((n >> 12) & 0x3f) as usize],
+            ALPHABET[((n >> 6) & 0x3f) as usize],
+            ALPHABET[(n & 0x3f) as usize],
+        ];
+        if let Ok(s) = core::str::from_utf8(&quad) {
+            out.push_str(s);
+        }
+    }
+    match *rem {
+        [b0] => {
+            let n = u32::from(b0) << 16;
+            let quad = [
+                ALPHABET[((n >> 18) & 0x3f) as usize],
+                ALPHABET[((n >> 12) & 0x3f) as usize],
+                b'=',
+                b'=',
+            ];
+            if let Ok(s) = core::str::from_utf8(&quad) {
+                out.push_str(s);
             }
         }
+        [b0, b1] => {
+            let n = (u32::from(b0) << 16) | (u32::from(b1) << 8);
+            let quad = [
+                ALPHABET[((n >> 18) & 0x3f) as usize],
+                ALPHABET[((n >> 12) & 0x3f) as usize],
+                ALPHABET[((n >> 6) & 0x3f) as usize],
+                b'=',
+            ];
+            if let Ok(s) = core::str::from_utf8(&quad) {
+                out.push_str(s);
+            }
+        }
+        _ => {}
     }
 }
 

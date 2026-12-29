@@ -227,3 +227,59 @@ fn server_broadcast_encodes_without_intermediate_vec_or_frame_clone() {
         "send_scene_keyframe_to_peer for absent peer must perform 0 heap allocs (got {unknown_peer_allocs})"
     );
 }
+
+#[test]
+fn read_stream_frame_is_zero_alloc_for_empty_frames_and_single_alloc_for_payloads() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("current_thread runtime");
+
+    let empty_wire = NvWireFrame::new(NvWireKind::Ping, 7, Vec::new())
+        .encode()
+        .expect("encode ping");
+    let payload_wire = NvWireFrame::new(NvWireKind::SceneKeyframe, 9, vec![0xABu8; 4096])
+        .encode()
+        .expect("encode keyframe");
+
+    // Warm runtime task machinery once.
+    let _ = rt.block_on(async {
+        let mut cursor = std::io::Cursor::new(empty_wire.as_slice());
+        nativeview_wire::framing::read_stream_frame(&mut cursor, DEFAULT_MAX_WIRE_FRAME_BYTES).await
+    });
+
+    // 1. Empty control frame: 0 heap allocations.
+    let (ping, empty_allocs) = count_allocs(|| {
+        rt.block_on(async {
+            let mut cursor = std::io::Cursor::new(black_box(empty_wire.as_slice()));
+            nativeview_wire::framing::read_stream_frame(&mut cursor, DEFAULT_MAX_WIRE_FRAME_BYTES)
+                .await
+                .expect("read ping")
+                .expect("some ping")
+        })
+    });
+    assert_eq!(ping.kind, NvWireKind::Ping);
+    assert!(ping.payload.is_empty());
+    assert_eq!(
+        empty_allocs, 0,
+        "read_stream_frame for empty control frame must allocate 0 bytes (got {empty_allocs})"
+    );
+
+    // 2. Non-empty 4 KiB payload frame: strictly 1 heap allocation (down from 2).
+    let (kf, payload_allocs) = count_allocs(|| {
+        rt.block_on(async {
+            let mut cursor = std::io::Cursor::new(black_box(payload_wire.as_slice()));
+            nativeview_wire::framing::read_stream_frame(&mut cursor, DEFAULT_MAX_WIRE_FRAME_BYTES)
+                .await
+                .expect("read keyframe")
+                .expect("some keyframe")
+        })
+    });
+    assert_eq!(kf.kind, NvWireKind::SceneKeyframe);
+    assert_eq!(kf.payload.len(), 4096);
+    assert!(kf.payload.iter().all(|&b| b == 0xAB));
+    assert_eq!(
+        payload_allocs, 1,
+        "read_stream_frame for non-empty payload must perform strictly 1 heap alloc (got {payload_allocs})"
+    );
+}

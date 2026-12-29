@@ -177,18 +177,8 @@ impl NvWireServer {
 
     /// Awaits the next authenticated inbound message up to `timeout`.
     pub async fn recv_inbound_async(&self, timeout: Duration) -> Option<NvWireInboundMessage> {
-        let deadline = tokio::time::Instant::now() + timeout;
-        loop {
-            let notified = self.state.inbound_notify.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if let Ok(msg) = self.inbound_rx.try_recv() {
-                return Some(msg);
-            }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                return self.inbound_rx.try_recv().ok();
-            }
-        }
+        crate::io::recv_notified_timeout(&self.inbound_rx, &self.state.inbound_notify, timeout)
+            .await
     }
 
     /// Initiates graceful server shutdown and closes the QUIC/WebTransport endpoint.

@@ -4,14 +4,18 @@
 //! biased `Rpc | Push`-first outbound merge used when no dedicated stream 1 was negotiated.
 
 use std::future::Future;
-#[cfg(feature = "server")]
+#[cfg(any(feature = "client", feature = "server"))]
 use std::time::Duration;
 
 use bytes::Bytes;
+#[cfg(any(feature = "client", feature = "server"))]
+use crossbeam_channel::Receiver;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
+#[cfg(any(feature = "client", feature = "server"))]
+use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
@@ -243,6 +247,28 @@ pub(crate) async fn run_rpc_stream_writer<W: FrameWriter>(
     while let Some(bytes) = rpc_rx.recv().await {
         if writer.write_frame(bytes).await.is_err() {
             break;
+        }
+    }
+}
+
+/// Awaits the next item from a `crossbeam_channel::Receiver` paired with a `tokio::sync::Notify`
+/// wake signal up to `timeout` (lost-wakeup-free: enables the notify future before polling).
+#[cfg(any(feature = "client", feature = "server"))]
+pub(crate) async fn recv_notified_timeout<T>(
+    rx: &Receiver<T>,
+    notify: &Notify,
+    timeout: Duration,
+) -> Option<T> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let notified = notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if let Ok(item) = rx.try_recv() {
+            return Some(item);
+        }
+        if tokio::time::timeout_at(deadline, notified).await.is_err() {
+            return rx.try_recv().ok();
         }
     }
 }
