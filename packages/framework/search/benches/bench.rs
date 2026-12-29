@@ -3,7 +3,9 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use nativeview_search::{DocumentSet, Facets, Index, Selection};
+use nativeview_search::{
+    DocumentSet, Facets, Index, IntentEntry, IntentMap, IntentScratch, Selection, excerpt,
+};
 
 const SYLLABLES: [&str; 24] = [
     "ba", "be", "ver", "ge", "ord", "nung", "licht", "zu", "stel", "lung", "an", "sicht", "wol",
@@ -65,5 +67,41 @@ fn typing(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, typing);
+fn editing_and_highlighting(c: &mut Criterion) {
+    let source = "🦋 U\u{308}ber Straße Office Oﬃce 京都 ".repeat(512);
+    let mut builder = Index::builder(&[1.0]);
+    builder.add(&[&source]);
+    for n in 1..2_000 {
+        builder.add(&[&format!("Title {n}")]);
+    }
+    let mut index = builder.build();
+    let matcher = index.search("off").matcher;
+    let marks = matcher.ranges(&source);
+    c.bench_function("search/highlight", |b| {
+        b.iter(|| black_box(matcher.ranges(black_box(&source))))
+    });
+    c.bench_function("search/excerpt", |b| {
+        b.iter(|| black_box(excerpt(&source, &marks, source.len())))
+    });
+    c.bench_function("search/replace", |b| {
+        b.iter(|| {
+            black_box(index.replace(1, &["Updated title"]));
+            black_box(index.replace(1, &["Title 1"]));
+        })
+    });
+    let map = IntentMap::builder()
+        .synonym_group(["update", "change"])
+        .entry(IntentEntry::new(1).phrase("change password"))
+        .build();
+    let mut scratch = IntentScratch::new();
+    let mut out = Vec::new();
+    c.bench_function("search/intent", |b| {
+        b.iter(|| {
+            map.query_into(black_box("update my passw"), &mut scratch, &mut out);
+            black_box(&out);
+        })
+    });
+}
+
+criterion_group!(benches, typing, editing_and_highlighting);
 criterion_main!(benches);

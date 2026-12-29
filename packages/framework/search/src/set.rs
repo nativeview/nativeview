@@ -1,10 +1,23 @@
 //! Sets of documents by their numbers.
 
 /// A set of documents, one bit for each.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct DocumentSet {
     bits: Vec<u64>,
 }
+
+impl PartialEq for DocumentSet {
+    fn eq(&self, other: &Self) -> bool {
+        // Capacity and trailing empty blocks do not affect set membership.
+        self.bits
+            .iter()
+            .rev()
+            .skip_while(|&&word| word == 0)
+            .eq(other.bits.iter().rev().skip_while(|&&word| word == 0))
+    }
+}
+
+impl Eq for DocumentSet {}
 
 impl DocumentSet {
     #[must_use]
@@ -32,6 +45,17 @@ impl DocumentSet {
             self.bits.resize(word + 1, 0);
         }
         self.bits[word] |= 1 << (document % 64);
+    }
+
+    /// Removes a document and returns whether it was present.
+    pub fn remove(&mut self, document: usize) -> bool {
+        let Some(word) = self.bits.get_mut(document / 64) else {
+            return false;
+        };
+        let mask = 1 << (document % 64);
+        let present = *word & mask != 0;
+        *word &= !mask;
+        present
     }
 
     #[must_use]

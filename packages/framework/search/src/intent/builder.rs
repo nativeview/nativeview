@@ -6,7 +6,7 @@ use crate::words::{fold, words};
 
 use super::{
     CompiledEntry, CompiledPhrase, DEFAULT_STOP_WORDS, IntentEntry, IntentMap, IntentScoring,
-    PhraseRewrite, contains_subslice,
+    PhraseRewrite, contains_subslice, expansions,
 };
 
 /// Builder for [`IntentMap`].
@@ -218,21 +218,15 @@ impl IntentMapBuilder {
                 .ok()
                 .and_then(|idx| u32::try_from(idx).ok())
         };
-        let tokenize = |text: &str| -> Vec<u32> {
-            words(text).filter_map(|w| intern(&w.folded)).collect()
-        };
+        let tokenize =
+            |text: &str| -> Vec<u32> { words(text).filter_map(|w| intern(&w.folded)).collect() };
 
-        let mut stop_words: Vec<u32> = self
-            .stop_words
-            .iter()
-            .filter_map(|sw| intern(sw))
-            .collect();
+        let mut stop_words: Vec<u32> = self.stop_words.iter().filter_map(|sw| intern(sw)).collect();
         stop_words.sort_unstable();
         stop_words.dedup();
         let is_stop = |id: u32| stop_words.binary_search(&id).is_ok();
 
-        let group_concept_start = u32::try_from(vocab.len()).unwrap_or(u32::MAX / 2);
-        let mut next_concept = group_concept_start;
+        let mut next_concept = u32::try_from(vocab.len()).unwrap_or(u32::MAX);
         let mut word_edges: Vec<(u32, u32)> = Vec::new();
         let mut phrase_rewrites: Vec<PhraseRewrite> = Vec::new();
 
@@ -252,40 +246,41 @@ impl IntentMapBuilder {
             }
         }
 
+        // Only group membership applies on both sides. A one-way expansion
+        // belongs to the query side, even if its destination is in a group.
+        word_edges.sort_unstable();
+        word_edges.dedup();
+        let group_edges = word_edges.clone();
+        let mut entry_phrases = phrase_rewrites.clone();
         for (from, to) in &self.directional {
-            let from_toks = tokenize(from);
-            let to_toks = tokenize(to);
-            if from_toks.is_empty() || to_toks.is_empty() {
+            let from = tokenize(from);
+            let to = tokenize(to);
+            if from.is_empty() || to.is_empty() {
                 continue;
             }
-            let mut targets: Vec<u32> = Vec::new();
-            for &t in &to_toks {
-                if !is_stop(t) {
-                    targets.push(t);
-                    for &(src, dst) in &word_edges {
-                        if src == t {
-                            targets.push(dst);
-                        }
-                    }
-                }
+            let mut targets = Vec::new();
+            if let [tok] = to[..] {
+                targets.push(tok);
+                targets.extend(expansions(&group_edges, tok));
+            } else {
+                // A phrase is one destination. Its individual tokens must not match alone.
+                let concept = next_concept;
+                next_concept = next_concept.saturating_add(1);
+                targets.push(concept);
+                entry_phrases.push(PhraseRewrite {
+                    from: to,
+                    to_concepts: vec![concept],
+                });
             }
-            if targets.is_empty() {
-                targets.extend_from_slice(&to_toks);
-            }
-            targets.sort_unstable();
-            targets.dedup();
-            if from_toks.len() == 1 {
-                for &dst in &targets {
-                    word_edges.push((from_toks[0], dst));
-                }
+            if let [tok] = from[..] {
+                word_edges.extend(targets.into_iter().map(|dst| (tok, dst)));
             } else {
                 phrase_rewrites.push(PhraseRewrite {
-                    from: from_toks,
+                    from,
                     to_concepts: targets,
                 });
             }
         }
-
         word_edges.sort_unstable();
         word_edges.dedup();
 
@@ -295,19 +290,18 @@ impl IntentMapBuilder {
             let mut verbatim_tokens = Vec::new();
             let mut expanded_concepts = Vec::new();
 
-            let mut record_tokens = |raw: &[u32]| {
+            let mut record_tokens = |raw: &[u32], phrase: Option<usize>| {
                 for &tok in raw {
                     if !is_stop(tok) {
                         verbatim_tokens.push(tok);
-                        expanded_concepts.push(tok);
-                        expand_bidirectional(tok, &word_edges, group_concept_start, &mut expanded_concepts);
+                        expanded_concepts.push((tok, phrase));
+                        expanded_concepts
+                            .extend(expansions(&group_edges, tok).map(|id| (id, phrase)));
                     }
                 }
-                for rw in &phrase_rewrites {
-                    if rw.to_concepts.iter().all(|&c| c >= group_concept_start)
-                        && contains_subslice(raw, &rw.from)
-                    {
-                        expanded_concepts.extend_from_slice(&rw.to_concepts);
+                for rw in &entry_phrases {
+                    if contains_subslice(raw, &rw.from) {
+                        expanded_concepts.extend(rw.to_concepts.iter().map(|&id| (id, phrase)));
                     }
                 }
             };
@@ -322,7 +316,7 @@ impl IntentMapBuilder {
                     .copied()
                     .filter(|&t| !is_stop(t))
                     .collect();
-                record_tokens(&raw_tokens);
+                record_tokens(&raw_tokens, Some(phrase_index));
                 compiled_phrases.push(CompiledPhrase {
                     phrase_index,
                     raw_tokens,
@@ -332,14 +326,14 @@ impl IntentMapBuilder {
             for kw in &entry.keywords {
                 let raw_tokens = tokenize(kw);
                 if !raw_tokens.is_empty() {
-                    record_tokens(&raw_tokens);
+                    record_tokens(&raw_tokens, None);
                 }
             }
 
             verbatim_tokens.sort_unstable();
             verbatim_tokens.dedup();
-            expanded_concepts.sort_unstable();
-            expanded_concepts.dedup();
+            expanded_concepts.sort_by_key(|&(id, _)| id);
+            expanded_concepts.dedup_by_key(|x| x.0);
 
             if !compiled_phrases.is_empty() || !verbatim_tokens.is_empty() {
                 entries.push(CompiledEntry {
@@ -353,30 +347,12 @@ impl IntentMapBuilder {
         }
 
         IntentMap {
-            scoring: self.scoring,
+            scoring: self.scoring.validated(),
             vocab,
             stop_words,
             word_edges,
             phrase_rewrites,
             entries,
         }
-    }
-}
-
-fn expand_bidirectional(
-    tok: u32,
-    word_edges: &[(u32, u32)],
-    group_concept_start: u32,
-    dst: &mut Vec<u32>,
-) {
-    let mut pos = word_edges.partition_point(|&(src, _)| src < tok);
-    while let Some(&(src, concept)) = word_edges.get(pos) {
-        if src != tok {
-            break;
-        }
-        if concept >= group_concept_start {
-            dst.push(concept);
-        }
-        pos += 1;
     }
 }

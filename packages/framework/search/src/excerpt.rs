@@ -1,5 +1,7 @@
 //! A passage of a long text around what was found in it.
 
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// The passage, with what to highlight in it.
@@ -11,35 +13,41 @@ pub struct Excerpt {
     pub marks: Vec<Range<usize>>,
 }
 
-/// The passage of at most `length` bytes, cut between words, that has the most different parts of `ranges`; the first
-/// of them if several have as many. Without ranges it is the beginning of the text.
-///
-/// `ranges` are what [`Matcher::ranges`](crate::Matcher::ranges) says about `text`.
+/// Find the earliest passage with the most distinct highlighted strings.
+/// A single match longer than the byte budget is kept intact. Invalid or empty byte
+/// ranges are ignored and overlapping ranges are merged before selecting the passage.
 #[must_use]
 pub fn excerpt(text: &str, ranges: &[Range<usize>], length: usize) -> Excerpt {
-    let mut best = (0, 0..0);
-    for (first, range) in ranges.iter().enumerate() {
-        // The first is taken even where it alone is longer than the passage.
-        let within = ranges[first + 1..]
-            .iter()
-            .take_while(|r| r.end - range.start <= length);
-        let mut different = vec![&text[range.clone()]];
-        let mut end = range.end;
-        for r in within {
-            end = r.end;
-            if !different.contains(&&text[r.clone()]) {
-                different.push(&text[r.clone()]);
+    let ranges = valid_ranges(text, ranges);
+    let mut core = 0..0;
+    let mut best = 0;
+    let mut counts = HashMap::new();
+    let mut right = 0;
+    for (left, range) in ranges.iter().enumerate() {
+        // Each mark enters and leaves the window once, even when all marks are identical.
+        while let Some(next) = ranges.get(right) {
+            if right > left && next.end - range.start > length {
+                break;
+            }
+            *counts.entry(&text[next.clone()]).or_insert(0_usize) += 1;
+            right += 1;
+        }
+        if counts.len() > best {
+            best = counts.len();
+            core = range.start..ranges[right - 1].end;
+        }
+        let key = &text[range.clone()];
+        if let Some(n) = counts.get_mut(key) {
+            *n -= 1;
+            if *n == 0 {
+                counts.remove(key);
             }
         }
-        if different.len() > best.0 {
-            best = (different.len(), range.start..end);
-        }
     }
-    let core = best.1;
     // A third of the room stands before what was found, the rest behind it.
     let room = length.saturating_sub(core.len());
     let from = boundary(text, core.start.saturating_sub(room / 3), false).min(core.start);
-    let to = boundary(text, (from + length).min(text.len()), true).max(core.end);
+    let to = boundary(text, from.saturating_add(length).min(text.len()), true).max(core.end);
     let marks = ranges
         .iter()
         .filter(|r| r.start >= from && r.end <= to)
@@ -49,6 +57,23 @@ pub fn excerpt(text: &str, ranges: &[Range<usize>], length: usize) -> Excerpt {
         range: from..to,
         marks,
     }
+}
+
+fn valid_ranges<'a>(text: &str, ranges: &'a [Range<usize>]) -> Cow<'a, [Range<usize>]> {
+    let valid = |r: &Range<usize>| !r.is_empty() && text.get(r.clone()).is_some();
+    if ranges.iter().all(valid) && ranges.windows(2).all(|pair| pair[0].end <= pair[1].start) {
+        return Cow::Borrowed(ranges);
+    }
+    let mut sorted: Vec<_> = ranges.iter().filter(|r| valid(r)).cloned().collect();
+    sorted.sort_unstable_by_key(|r| r.start);
+    sorted.dedup_by(|next, kept| {
+        if next.start >= kept.end {
+            return false;
+        }
+        kept.end = kept.end.max(next.end);
+        true
+    });
+    Cow::Owned(sorted)
 }
 
 /// The nearest place between two words, before `at` with `back`, else behind it.

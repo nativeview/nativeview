@@ -10,7 +10,7 @@ mod builder;
 
 pub use builder::IntentMapBuilder;
 
-use crate::words::{for_each_folded_word, is_mark};
+use crate::words::{fold_into, query_in_budget, word_ranges};
 
 /// Sentinel token ID for a query word absent from the built vocabulary.
 const UNKNOWN_TOKEN: u32 = u32::MAX;
@@ -19,8 +19,8 @@ const UNKNOWN_TOKEN: u32 = u32::MAX;
 /// phrase tie-breaking).
 pub const DEFAULT_STOP_WORDS: &[&str] = &[
     "a", "an", "and", "at", "can", "do", "for", "how", "i", "in", "is", "it", "me", "my", "of",
-    "on", "or", "please", "the", "to", "want", "where", "with", "das", "der", "die", "ein",
-    "eine", "ich", "mein", "meine", "mit", "und", "wie", "wo", "zu",
+    "on", "or", "please", "the", "to", "want", "where", "with", "das", "der", "die", "ein", "eine",
+    "ich", "mein", "meine", "mit", "und", "wie", "wo", "zu",
 ];
 
 /// Configurable scoring weights for [`IntentMap`] and [`crate::Index`] intent integration.
@@ -49,6 +49,27 @@ impl Default for IntentScoring {
             token_overlap: 0.64,
             synonym_factor: 0.92,
             index_scale: 0.44,
+        }
+    }
+}
+
+impl IntentScoring {
+    // Invalid multipliers fall back to their documented defaults, zero disables a weight.
+    fn validated(self) -> Self {
+        let defaults = Self::default();
+        let weight = |value: f32, fallback| {
+            if value.is_finite() && value >= 0.0 {
+                value
+            } else {
+                fallback
+            }
+        };
+        Self {
+            exact_phrase: weight(self.exact_phrase, defaults.exact_phrase),
+            contained_phrase: weight(self.contained_phrase, defaults.contained_phrase),
+            token_overlap: weight(self.token_overlap, defaults.token_overlap),
+            synonym_factor: weight(self.synonym_factor, defaults.synonym_factor).min(1.0),
+            index_scale: weight(self.index_scale, defaults.index_scale),
         }
     }
 }
@@ -155,7 +176,6 @@ pub struct IntentScratch {
     raw_tokens: Vec<u32>,
     content_tokens: Vec<u32>,
     rewrite_hits: Vec<(u32, usize)>,
-    slot_verbatim: Vec<u32>,
     slot_concepts: Vec<u32>,
     slot_ranges: Vec<(usize, usize)>,
 }
@@ -170,7 +190,6 @@ impl IntentScratch {
             raw_tokens: Vec::with_capacity(16),
             content_tokens: Vec::with_capacity(16),
             rewrite_hits: Vec::with_capacity(8),
-            slot_verbatim: Vec::with_capacity(16),
             slot_concepts: Vec::with_capacity(32),
             slot_ranges: Vec::with_capacity(16),
         }
@@ -181,7 +200,6 @@ impl IntentScratch {
         self.raw_tokens.clear();
         self.content_tokens.clear();
         self.rewrite_hits.clear();
-        self.slot_verbatim.clear();
         self.slot_concepts.clear();
         self.slot_ranges.clear();
     }
@@ -200,7 +218,8 @@ pub(super) struct CompiledEntry {
     pub(super) boost: f32,
     pub(super) phrases: Vec<CompiledPhrase>,
     pub(super) verbatim_tokens: Vec<u32>,
-    pub(super) expanded_concepts: Vec<u32>,
+    /// Concept and the first phrase that contains it (None for keyword-only matches).
+    pub(super) expanded_concepts: Vec<(u32, Option<usize>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -246,9 +265,10 @@ impl IntentMap {
     }
 
     /// Evaluates `query` against all registered intents and returns ranked matches (best first).
+    /// Queries over 64 KiB or 256 words return no results.
     #[must_use]
     pub fn query(&self, query: &str) -> Vec<IntentMatch> {
-        if self.entries.is_empty() || query.is_empty() {
+        if self.entries.is_empty() || query.is_empty() || !query_in_budget(query) {
             return Vec::new();
         }
         let mut scratch = IntentScratch::new();
@@ -261,21 +281,19 @@ impl IntentMap {
     /// steady state once `scratch` and `out` have capacity).
     pub fn query_into(&self, query: &str, scratch: &mut IntentScratch, out: &mut Vec<IntentMatch>) {
         out.clear();
-        if self.entries.is_empty() || query.is_empty() {
+        if self.entries.is_empty() || query.is_empty() || !query_in_budget(query) {
             return;
         }
         scratch.clear();
-        let open_end = query
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_alphanumeric() || is_mark(c));
-
         let vocab = &self.vocab;
         let stop_words = &self.stop_words;
         let mut last_prefix_start: Option<usize> = None;
         let mut last_prefix_end: usize = 0;
 
-        for_each_folded_word(query, &mut scratch.word_buf, |folded, is_last| {
+        for range in word_ranges(query) {
+            let is_last = range.end == query.len();
+            fold_into(&query[range], &mut scratch.word_buf);
+            let folded = scratch.word_buf.as_str();
             let pos = vocab.partition_point(|v| v.as_str() < folded);
             let exact = vocab.get(pos).is_some_and(|v| v.as_str() == folded);
             let tok = if exact {
@@ -288,7 +306,8 @@ impl IntentMap {
             if !is_sw {
                 scratch.content_tokens.push(tok);
             }
-            if is_last && open_end && !exact && folded.len() >= 3 {
+            if is_last && !is_sw && folded.len() >= 3 {
+                let pos = pos + usize::from(exact);
                 let mut end = pos;
                 while end < vocab.len() && vocab[end].starts_with(folded) {
                     end += 1;
@@ -298,26 +317,23 @@ impl IntentMap {
                     last_prefix_end = end;
                 }
             }
-        });
+        }
 
         if scratch.raw_tokens.is_empty() {
             return;
         }
 
         let content_len = scratch.content_tokens.len();
-        if content_len == 0 {
-            self.match_stop_word_only(scratch, out);
-            return;
-        }
-
         for idx in 0..content_len {
             let start = scratch.slot_concepts.len();
             let tok = scratch.content_tokens[idx];
-            scratch.slot_verbatim.push(tok);
             if tok != UNKNOWN_TOKEN {
                 scratch.slot_concepts.push(tok);
-                self.push_word_expansions(tok, &mut scratch.slot_concepts);
-            } else if idx + 1 == content_len
+                scratch
+                    .slot_concepts
+                    .extend(expansions(&self.word_edges, tok));
+            }
+            if idx + 1 == content_len
                 && let Some(p_start) = last_prefix_start
             {
                 for p_idx in p_start..last_prefix_end {
@@ -325,7 +341,9 @@ impl IntentMap {
                         && self.stop_words.binary_search(&ptok).is_err()
                     {
                         scratch.slot_concepts.push(ptok);
-                        self.push_word_expansions(ptok, &mut scratch.slot_concepts);
+                        scratch
+                            .slot_concepts
+                            .extend(expansions(&self.word_edges, ptok));
                     }
                 }
             }
@@ -355,48 +373,14 @@ impl IntentMap {
         sort_matches(out);
     }
 
-    fn match_stop_word_only(&self, scratch: &IntentScratch, out: &mut Vec<IntentMatch>) {
-        if scratch.raw_tokens.contains(&UNKNOWN_TOKEN) {
-            return;
-        }
-        for entry in &self.entries {
-            for phrase in &entry.phrases {
-                if phrase.raw_tokens == scratch.raw_tokens {
-                    out.push(IntentMatch {
-                        target: entry.target,
-                        score: self.scoring.exact_phrase * entry.boost,
-                        kind: IntentMatchKind::ExactPhrase,
-                        matched_phrase: Some(phrase.phrase_index),
-                    });
-                    break;
-                }
-            }
-        }
-        sort_matches(out);
-    }
-
-    fn push_word_expansions(&self, tok: u32, dst: &mut Vec<u32>) {
-        let mut pos = self.word_edges.partition_point(|&(src, _)| src < tok);
-        while let Some(&(src, target)) = self.word_edges.get(pos) {
-            if src != tok {
-                break;
-            }
-            dst.push(target);
-            pos += 1;
-        }
-    }
-
     fn score_entry(&self, entry: &CompiledEntry, scratch: &IntentScratch) -> Option<IntentMatch> {
         let mut best_score = 0.0_f32;
         let mut best_kind = IntentMatchKind::TokenIntent;
         let mut best_phrase: Option<usize> = None;
 
-        let raw_has_unknown = scratch.raw_tokens.contains(&UNKNOWN_TOKEN);
-        let content_has_unknown = scratch.content_tokens.contains(&UNKNOWN_TOKEN);
-
         for phrase in &entry.phrases {
-            if !raw_has_unknown && phrase.raw_tokens == scratch.raw_tokens {
-                let s = self.scoring.exact_phrase * entry.boost;
+            if phrase.raw_tokens == scratch.raw_tokens {
+                let s = self.scoring.exact_phrase;
                 if s > best_score {
                     best_score = s;
                     best_kind = IntentMatchKind::ExactPhrase;
@@ -404,11 +388,9 @@ impl IntentMap {
                 }
                 continue;
             }
-            if !content_has_unknown
-                && !phrase.content_tokens.is_empty()
-                && phrase.content_tokens == scratch.content_tokens
+            if !phrase.content_tokens.is_empty() && phrase.content_tokens == scratch.content_tokens
             {
-                let s = self.scoring.exact_phrase * 0.98 * entry.boost;
+                let s = self.scoring.exact_phrase * 0.98;
                 if s > best_score {
                     best_score = s;
                     best_kind = IntentMatchKind::ExactPhrase;
@@ -416,7 +398,7 @@ impl IntentMap {
                 }
                 continue;
             }
-            if !content_has_unknown && !phrase.content_tokens.is_empty() {
+            if !phrase.content_tokens.is_empty() {
                 let q_len = scratch.content_tokens.len();
                 let p_len = phrase.content_tokens.len();
                 let contained = if q_len > p_len {
@@ -428,7 +410,7 @@ impl IntentMap {
                 };
                 if contained {
                     let coverage = (q_len.min(p_len) as f32) / (q_len.max(p_len) as f32);
-                    let s = self.scoring.contained_phrase * (0.75 + 0.25 * coverage) * entry.boost;
+                    let s = self.scoring.contained_phrase * (0.75 + 0.25 * coverage);
                     if s > best_score {
                         best_score = s;
                         best_kind = IntentMatchKind::ContainedPhrase;
@@ -446,32 +428,42 @@ impl IntentMap {
             if candidates.is_empty() {
                 continue;
             }
-            let verbatim_tok = scratch.slot_verbatim.get(slot_idx).copied().unwrap_or(UNKNOWN_TOKEN);
-            if verbatim_tok != UNKNOWN_TOKEN && entry.verbatim_tokens.binary_search(&verbatim_tok).is_ok() {
+            let verbatim_tok = scratch.content_tokens[slot_idx];
+            if verbatim_tok != UNKNOWN_TOKEN
+                && entry.verbatim_tokens.binary_search(&verbatim_tok).is_ok()
+            {
                 matched_weight += 1.0;
                 matched_slots += 1;
-            } else if candidates
-                .iter()
-                .any(|c| entry.expanded_concepts.binary_search(c).is_ok())
-            {
+            } else if candidates.iter().any(|c| {
+                entry
+                    .expanded_concepts
+                    .binary_search_by_key(c, |&(id, _)| id)
+                    .is_ok()
+            }) {
                 matched_weight += self.scoring.synonym_factor;
                 matched_slots += 1;
             }
         }
 
         let mut best_rewrite_span = 0usize;
+        let mut rewrite_phrase = None;
         for &(concept, span) in &scratch.rewrite_hits {
-            if entry.expanded_concepts.binary_search(&concept).is_ok() {
-                best_rewrite_span = best_rewrite_span.max(span);
+            if span > best_rewrite_span
+                && let Ok(pos) = entry
+                    .expanded_concepts
+                    .binary_search_by_key(&concept, |&(id, _)| id)
+            {
+                best_rewrite_span = span;
+                rewrite_phrase = entry.expanded_concepts[pos].1;
             }
         }
         if best_rewrite_span > 0 {
             if best_rewrite_span >= total_slots {
-                let s = self.scoring.exact_phrase * self.scoring.synonym_factor * entry.boost;
+                let s = self.scoring.exact_phrase * self.scoring.synonym_factor;
                 if s > best_score {
                     best_score = s;
                     best_kind = IntentMatchKind::ContainedPhrase;
-                    best_phrase = entry.phrases.first().map(|p| p.phrase_index);
+                    best_phrase = rewrite_phrase;
                 }
             } else {
                 let extra = best_rewrite_span.min(total_slots.saturating_sub(matched_slots));
@@ -490,8 +482,7 @@ impl IntentMap {
                 1.0
             };
             let s = (self.scoring.token_overlap * coverage * multi_word_bonus)
-                .min(self.scoring.exact_phrase * 0.94)
-                * entry.boost;
+                .min(self.scoring.exact_phrase * 0.94);
             if s > best_score {
                 best_score = s;
                 best_kind = IntentMatchKind::TokenIntent;
@@ -499,6 +490,7 @@ impl IntentMap {
             }
         }
 
+        let best_score = (best_score * entry.boost).min(f32::MAX);
         (best_score > 0.0).then_some(IntentMatch {
             target: entry.target,
             score: best_score,
@@ -506,6 +498,14 @@ impl IntentMap {
             matched_phrase: best_phrase,
         })
     }
+}
+
+fn expansions(edges: &[(u32, u32)], token: u32) -> impl Iterator<Item = u32> + '_ {
+    let pos = edges.partition_point(|&(src, _)| src < token);
+    edges[pos..]
+        .iter()
+        .take_while(move |&&(src, _)| src == token)
+        .map(|&(_, dst)| dst)
 }
 
 pub(super) fn contains_subslice(haystack: &[u32], needle: &[u32]) -> bool {

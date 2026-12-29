@@ -1,7 +1,7 @@
 //! How many typing errors lie between two words.
 
 /// The longest word that is compared; nobody types a longer one with an error and expects it to be found.
-const LONGEST: usize = 48;
+pub(crate) const LONGEST: usize = 48;
 
 /// The fewest errors (a letter missing, added, changed, or two swapped) that turn `typed` into `word`, or into the
 /// beginning of `word` with `open`; `None` for more than `most`.

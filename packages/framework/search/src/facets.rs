@@ -6,6 +6,7 @@ use crate::DocumentSet;
 #[derive(Clone, Debug, Default)]
 pub struct Facets {
     documents: usize,
+    live: DocumentSet,
     groups: Vec<Vec<DocumentSet>>,
 }
 
@@ -23,7 +24,9 @@ impl FacetsBuilder {
         let mut sets = vec![DocumentSet::none(self.0.documents); values];
         for document in 0..self.0.documents {
             for value in of(document) {
-                sets[value].insert(document);
+                if let Some(set) = sets.get_mut(value) {
+                    set.insert(document);
+                }
             }
         }
         self.0.groups.push(sets);
@@ -48,7 +51,9 @@ impl Selection {
     /// Chooses a value, or takes it back.
     pub fn toggle(&mut self, group: usize, value: usize) {
         match self.chosen.binary_search(&(group, value)) {
-            Ok(at) => drop(self.chosen.remove(at)),
+            Ok(at) => {
+                self.chosen.remove(at);
+            }
             Err(at) => self.chosen.insert(at, (group, value)),
         }
     }
@@ -95,7 +100,7 @@ impl Counts {
     /// value of the same group shows what choosing it would add.
     #[must_use]
     pub fn of(&self, group: usize) -> &[usize] {
-        &self.groups[group]
+        self.groups.get(group).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -104,8 +109,46 @@ impl Facets {
     pub fn builder(documents: usize) -> FacetsBuilder {
         FacetsBuilder(Self {
             documents,
+            live: DocumentSet::all(documents),
             groups: Vec::new(),
         })
+    }
+
+    /// Replaces all facet memberships for one live document, one slice per group.
+    /// Missing documents, wrong group counts or invalid values leave the facets unchanged.
+    pub fn replace(&mut self, document: usize, values: &[&[usize]]) -> bool {
+        if !self.live.contains(document)
+            || values.len() != self.groups.len()
+            || self
+                .groups
+                .iter()
+                .zip(values)
+                .any(|(group, ids)| ids.iter().any(|&id| id >= group.len()))
+        {
+            return false;
+        }
+        self.clear_memberships(document);
+        for (group, ids) in self.groups.iter_mut().zip(values) {
+            for &id in *ids {
+                group[id].insert(document);
+            }
+        }
+        true
+    }
+
+    /// Removes a document even from unfiltered counts. Returns whether it was live.
+    pub fn remove(&mut self, document: usize) -> bool {
+        if !self.live.remove(document) {
+            return false;
+        }
+        self.clear_memberships(document);
+        true
+    }
+
+    fn clear_memberships(&mut self, document: usize) {
+        for set in self.groups.iter_mut().flatten() {
+            set.remove(document);
+        }
     }
 
     /// The documents of `among` that pass `selection`, and the counts. Chosen values that do not exist are ignored.
@@ -133,7 +176,7 @@ impl Facets {
                 .enumerate()
                 .filter(|(group, _)| Some(*group) != left_out)
                 .filter_map(|(_, set)| set.as_ref())
-                .fold(among.clone(), |all, set| all.and(set))
+                .fold(among.and(&self.live), |all, set| all.and(set))
         };
         let matching = without(None);
         let groups = self

@@ -13,24 +13,40 @@ pub struct Word {
 
 /// The words of `text`: runs of letters and digits. `5a` is one word, `1547/19` are two.
 pub fn words(text: &str) -> impl Iterator<Item = Word> + '_ {
+    word_ranges(text).map(|range| Word {
+        folded: fold(&text[range.clone()]),
+        range,
+    })
+}
+
+/// Bound both normalization storage and per-token vocabulary scans. Reject the
+/// whole query so an omitted final term cannot broaden an AND search.
+pub(crate) fn query_in_budget(query: &str) -> bool {
+    const MAX_BYTES: usize = 64 * 1024;
+    const MAX_WORDS: usize = 256;
+    query.len() <= MAX_BYTES
+        && (query.len() <= MAX_WORDS * 2 || word_ranges(query).nth(MAX_WORDS).is_none())
+}
+
+/// Common unspaced Han and kana runs need substring matching even for a single character.
+pub(crate) fn unspaced(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}' | '\u{3400}'..='\u{4dbf}'
+        | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff66}'..='\u{ff9f}'
+        | '\u{20000}'..='\u{2ffff}' | '\u{30000}'..='\u{323af}')
+}
+
+pub(crate) fn word_ranges(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut chars = text.char_indices().peekable();
     std::iter::from_fn(move || {
-        let (start, first) = chars.by_ref().find(|(_, c)| c.is_alphanumeric())?;
-        let mut folded = String::new();
-        push_folded(first, &mut folded);
-        let mut end = start + first.len_utf8();
-        while let Some(&(at, c)) = chars.peek() {
-            if !(c.is_alphanumeric() || is_mark(c)) {
-                break;
-            }
-            push_folded(c, &mut folded);
-            end = at + c.len_utf8();
-            chars.next();
-        }
-        Some(Word {
-            folded,
-            range: start..end,
-        })
+        // Some combining marks (e.g. U+0345) are themselves Alphabetic in Unicode.
+        let (start, _) = chars
+            .by_ref()
+            .find(|&(_, c)| c.is_alphanumeric() && !is_mark(c))?;
+        while chars
+            .next_if(|&(_, c)| c.is_alphanumeric() || is_mark(c))
+            .is_some()
+        {}
+        Some(start..chars.peek().map_or(text.len(), |&(at, _)| at))
     })
 }
 
@@ -38,35 +54,60 @@ pub fn words(text: &str) -> impl Iterator<Item = Word> + '_ {
 #[must_use]
 pub fn fold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    text.chars().for_each(|c| push_folded(c, &mut out));
+    fold_into(text, &mut out);
     out
 }
 
-/// Visits every folded word of `text` reusing caller-owned `buf` (zero heap allocation once warm).
-pub(crate) fn for_each_folded_word(text: &str, buf: &mut String, mut f: impl FnMut(&str, bool)) {
-    let mut chars = text.char_indices().peekable();
-    while let Some((_, first)) = chars.by_ref().find(|(_, c)| c.is_alphanumeric()) {
-        buf.clear();
-        push_folded(first, buf);
-        let mut end = 0;
-        let mut has_end = false;
-        while let Some(&(at, c)) = chars.peek() {
-            if !(c.is_alphanumeric() || is_mark(c)) {
-                break;
-            }
-            push_folded(c, buf);
-            end = at + c.len_utf8();
-            has_end = true;
-            chars.next();
-        }
-        let open = chars.peek().is_none() && (has_end && end == text.len() || !has_end);
-        f(buf.as_str(), open);
-    }
+pub(crate) fn fold_into(text: &str, buf: &mut String) {
+    buf.clear();
+    text.chars().for_each(|c| push_folded(c, buf));
 }
 
-/// An accent written as a character of its own (`e` and U+0301).
-pub(crate) const fn is_mark(c: char) -> bool {
-    matches!(c, '\u{300}'..='\u{36f}')
+/// Project folded bytes back onto whole base characters and their combining marks.
+/// Replaying the same fold preserves context (e.g. a diaeresis after 'u' contributes an 'e').
+pub(crate) fn original_part(text: &str, part: &Range<usize>, buf: &mut String) -> Range<usize> {
+    buf.clear();
+    let mut start = 0;
+    for (at, c) in text.char_indices() {
+        if !is_mark(c) {
+            if buf.len() >= part.end {
+                return start..at;
+            }
+            if buf.len() <= part.start {
+                start = at;
+            }
+        }
+        push_folded(c, buf);
+    }
+    start..text.len()
+}
+
+const fn is_mark(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}'
+        | '\u{20d0}'..='\u{20ff}' | '\u{3099}' | '\u{309a}' | '\u{fe00}'..='\u{fe0f}' | '\u{fe20}'..='\u{fe2f}'
+        | '\u{e0100}'..='\u{e01ef}')
+}
+
+// Dakuten/handakuten change the letter. Preserve the distinction from unvoiced kana.
+fn voiced(base: char, mark: char) -> Option<char> {
+    let offset = match (base, mark) {
+        ('は' | 'ひ' | 'ふ' | 'へ' | 'ほ' | 'ハ' | 'ヒ' | 'フ' | 'ヘ' | 'ホ', '\u{309a}') => {
+            2
+        }
+        (_, '\u{309a}') => return None,
+        ('う', _) => return Some('ゔ'),
+        ('ウ', _) => return Some('ヴ'),
+        ('ワ'..='ヲ', _) => u32::from('ヷ') - u32::from('ワ'),
+        (
+            'か' | 'き' | 'く' | 'け' | 'こ' | 'さ' | 'し' | 'す' | 'せ' | 'そ' | 'た' | 'ち'
+            | 'つ' | 'て' | 'と' | 'は' | 'ひ' | 'ふ' | 'へ' | 'ほ' | 'ゝ' | 'カ' | 'キ' | 'ク'
+            | 'ケ' | 'コ' | 'サ' | 'シ' | 'ス' | 'セ' | 'ソ' | 'タ' | 'チ' | 'ツ' | 'テ' | 'ト'
+            | 'ハ' | 'ヒ' | 'フ' | 'ヘ' | 'ホ' | 'ヽ',
+            _,
+        ) => 1,
+        _ => return None,
+    };
+    char::from_u32(u32::from(base) + offset)
 }
 
 fn push_folded(c: char, out: &mut String) {
@@ -78,6 +119,12 @@ fn push_folded(c: char, out: &mut String) {
     if c == '\u{308}' && out.ends_with(['a', 'o', 'u']) {
         out.push('e');
     }
+    if matches!(c, '\u{3099}' | '\u{309a}')
+        && let Some(kana) = out.chars().next_back().and_then(|base| voiced(base, c))
+    {
+        out.pop();
+        out.push(kana);
+    }
     if is_mark(c) {
         return;
     }
@@ -86,7 +133,14 @@ fn push_folded(c: char, out: &mut String) {
             'ä' | 'æ' => "ae",
             'ö' | 'œ' | 'ø' => "oe",
             'ü' => "ue",
+            'ς' => "σ",
             'ß' => "ss",
+            'ﬀ' => "ff",
+            'ﬁ' => "fi",
+            'ﬂ' => "fl",
+            'ﬃ' => "ffi",
+            'ﬄ' => "ffl",
+            'ﬅ' | 'ﬆ' => "st",
             'þ' => "th",
             'à'..='å' | 'ā' | 'ă' | 'ą' => "a",
             'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",

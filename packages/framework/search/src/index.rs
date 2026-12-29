@@ -1,19 +1,71 @@
 //! The index: which word stands in which field of which document, and what a query finds in it.
 
+mod edit;
+mod ranking;
+
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::distance::errors;
-use crate::intent::{IntentEntry, IntentMap, IntentMapBuilder, IntentMatch, IntentScoring};
+use crate::intent::{IntentEntry, IntentMap, IntentMapBuilder, IntentScoring};
 use crate::set::DocumentSet;
-use crate::words::{Word, fold, words};
+use crate::words::{Word, fold_into, original_part, query_in_budget, unspaced, word_ranges, words};
 
 /// Where a word stands. Ordered by document, field and position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Place {
-    document: u32,
-    field: u32,
-    position: u32,
+    document: usize,
+    field: usize,
+    position: usize,
+}
+
+#[derive(Clone, Debug)]
+struct Postings {
+    places: Vec<Place>,
+    /// Count documents once, even across fields and multiple occurrences.
+    frequency: usize,
+}
+
+impl Postings {
+    fn new(places: Vec<Place>) -> Self {
+        let frequency = places.chunk_by(|a, b| a.document == b.document).count();
+        Self { places, frequency }
+    }
+}
+
+type Aliases = HashMap<String, String>;
+
+fn collect_fields(document: usize, fields: &[&str], out: &mut HashMap<String, Vec<Place>>) {
+    for (field, text) in fields.iter().enumerate() {
+        for (position, word) in words(text).enumerate() {
+            out.entry(word.folded).or_default().push(Place {
+                document,
+                field,
+                position,
+            });
+        }
+    }
+}
+
+// Apply the final alias table once, including to documents added before an alias was registered.
+fn canonicalize(
+    mut terms: HashMap<String, Vec<Place>>,
+    aliases: &Aliases,
+) -> HashMap<String, Vec<Place>> {
+    let moves: Vec<_> = aliases
+        .iter()
+        .filter_map(|(word, same)| terms.remove(word).map(|places| (same, places)))
+        .collect();
+    for (same, places) in moves {
+        let list = terms.entry(same.clone()).or_default();
+        let merge = !list.is_empty();
+        list.extend(places);
+        if merge {
+            list.sort_unstable();
+        }
+    }
+    terms
 }
 
 /// How well a word of the index answers one of the query.
@@ -32,18 +84,17 @@ const SHORTEST_INSIDE: usize = 4;
 #[derive(Clone, Debug)]
 pub struct Index {
     weights: Vec<f32>,
-    aliases: HashMap<String, String>,
-    documents: usize,
-    /// All words, ordered, with where the places of each begin in `places`.
-    vocabulary: Vec<(String, u32)>,
-    places: Vec<Place>,
+    aliases: Arc<Aliases>,
+    /// Sorted stable IDs. Only live documents occupy ranking slots.
+    documents: Vec<usize>,
+    vocabulary: Vec<(String, Postings)>,
     intents: Vec<IntentMap>,
 }
 
 #[derive(Debug)]
 pub struct IndexBuilder {
     weights: Vec<f32>,
-    aliases: HashMap<String, String>,
+    aliases: Aliases,
     documents: usize,
     words: HashMap<String, Vec<Place>>,
     intents: Option<IntentMapBuilder>,
@@ -54,7 +105,14 @@ impl IndexBuilder {
     /// Treats `word` as `same` in documents and queries alike: `alias("number", "no")`.
     #[must_use]
     pub fn alias(mut self, word: &str, same: &str) -> Self {
-        self.aliases.insert(fold(word), fold(same));
+        let single = |text: &str| {
+            let mut terms = words(text);
+            let one = terms.next()?;
+            terms.next().is_none().then_some(one.folded)
+        };
+        if let (Some(word), Some(same)) = (single(word), single(same)) {
+            self.aliases.insert(word, same);
+        }
         self
     }
 
@@ -130,37 +188,17 @@ impl IndexBuilder {
         );
         let document = self.documents;
         self.documents += 1;
-        for (field, text) in (0..).zip(fields) {
-            for (position, word) in (0..).zip(words(text)) {
-                let place = Place {
-                    document: u32::try_from(document).expect("fewer than 2³² documents"),
-                    field,
-                    position,
-                };
-                let word = self
-                    .aliases
-                    .get(&word.folded)
-                    .cloned()
-                    .unwrap_or(word.folded);
-                self.words.entry(word).or_default().push(place);
-            }
-        }
+        collect_fields(document, fields, &mut self.words);
         document
     }
 
     #[must_use]
     pub fn build(self) -> Index {
-        let mut all: Vec<_> = self.words.into_iter().collect();
-        all.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        let mut places = Vec::with_capacity(all.iter().map(|(_, own)| own.len()).sum());
-        let vocabulary = all
+        let mut vocabulary: Vec<_> = canonicalize(self.words, &self.aliases)
             .into_iter()
-            .map(|(word, own)| {
-                let from = u32::try_from(places.len()).expect("fewer than 2³² words");
-                places.extend(own);
-                (word, from)
-            })
+            .map(|(word, places)| (word, Postings::new(places)))
             .collect();
+        vocabulary.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let mut intents = Vec::new();
         if let Some(prebuilt) = self.prebuilt_intents {
             intents.push(prebuilt);
@@ -168,12 +206,17 @@ impl IndexBuilder {
         if let Some(builder) = self.intents.filter(|b| !b.is_empty()) {
             intents.push(builder.build());
         }
+        for intents in &mut intents {
+            intents
+                .entries
+                .retain(|entry| entry.target < self.documents);
+        }
+        intents.retain(|map| !map.is_empty());
         Index {
             weights: self.weights,
-            aliases: self.aliases,
-            documents: self.documents,
+            aliases: Arc::new(self.aliases),
+            documents: (0..self.documents).collect(),
             vocabulary,
-            places,
             intents,
         }
     }
@@ -206,7 +249,7 @@ impl Results {
 pub struct Matcher {
     /// Words of the index, ordered, with what they were found for.
     found: Vec<(String, Marked)>,
-    aliases: HashMap<String, String>,
+    aliases: Arc<Aliases>,
 }
 
 /// What of a found word is marked.
@@ -229,38 +272,26 @@ impl Matcher {
         if self.is_empty() {
             return Vec::new();
         }
-        words(text)
-            .filter_map(|word| {
-                let same = self.aliases.get(&word.folded).unwrap_or(&word.folded);
+        let mut buf = String::new();
+        word_ranges(text)
+            .filter_map(|range| {
+                let source = &text[range.clone()];
+                fold_into(source, &mut buf);
+                let same = self.aliases.get(&buf).unwrap_or(&buf);
                 let at = self
                     .found
                     .binary_search_by(|found| found.0.cmp(same))
                     .ok()?;
                 Some(match &self.found[at].1 {
-                    Marked::Part(part) if *same == word.folded => part_of(text, &word, part),
-                    _ => word.range,
+                    Marked::Part(part) if *same == buf => {
+                        let bytes = original_part(source, part, &mut buf);
+                        range.start + bytes.start..range.start + bytes.end
+                    }
+                    _ => range,
                 })
             })
             .collect()
     }
-}
-
-/// The letters of `word` whose folded form covers `part`.
-fn part_of(text: &str, word: &Word, part: &Range<usize>) -> Range<usize> {
-    let mut folded = 0;
-    let (mut start, mut end) = (word.range.start, word.range.end);
-    for (at, c) in text[word.range.clone()].char_indices() {
-        let at = word.range.start + at;
-        if folded <= part.start {
-            start = at;
-        }
-        if folded >= part.end {
-            end = at;
-            break;
-        }
-        folded += fold(c.encode_utf8(&mut [0; 4])).len();
-    }
-    start..end
 }
 
 /// A word of the query with the words of the index it stands for.
@@ -275,7 +306,10 @@ impl Index {
     #[must_use]
     pub fn builder(weights: &[f32]) -> IndexBuilder {
         IndexBuilder {
-            weights: weights.to_vec(),
+            weights: weights
+                .iter()
+                .map(|&w| if w.is_finite() && w > 0.0 { w } else { 0.0 })
+                .collect(),
             aliases: HashMap::new(),
             documents: 0,
             words: HashMap::new(),
@@ -293,20 +327,24 @@ impl Index {
     /// How many documents there are.
     #[must_use]
     pub const fn len(&self) -> usize {
-        self.documents
+        self.documents.len()
     }
 
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.documents == 0
+        self.documents.is_empty()
     }
 
     /// The documents that have all words of `query`, in any order and any field.
     ///
     /// The last word may be unfinished unless a space or a sign follows it. Words with a figure (`98`, `5a`) are taken
     /// as they are. A query without a word finds nothing; what to show then is up to the caller.
+    /// Queries over 64 KiB or 256 words return no results.
     #[must_use]
     pub fn search(&self, query: &str) -> Results {
+        if self.is_empty() || !query_in_budget(query) {
+            return Results::default();
+        }
         let typed: Vec<Word> = words(query).collect();
         let open = typed
             .last()
@@ -341,21 +379,7 @@ impl Index {
             }
             same
         });
-        let mut hits = self.rank(&asked);
-        if !self.intents.is_empty() {
-            let query_rare = self.query_lexical_rare(&asked, !hits.is_empty());
-            for intents in &self.intents {
-                let intent_hits = intents.query(query);
-                if !intent_hits.is_empty() {
-                    self.merge_intent_hits(
-                        &mut hits,
-                        &intent_hits,
-                        intents.scoring().index_scale,
-                        query_rare,
-                    );
-                }
-            }
-        }
+        let hits = self.rank(&asked, query);
         Results {
             hits,
             matcher: Matcher {
@@ -363,77 +387,6 @@ impl Index {
                 aliases: self.aliases.clone(),
             },
         }
-    }
-
-    fn query_lexical_rare(&self, asked: &[Asked], has_lexical_hits: bool) -> f32 {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "document count scale for intent score calibration"
-        )]
-        let fallback_rare = (1.0 + self.documents.max(1) as f32).ln().max(1.0);
-        if !has_lexical_hits {
-            return fallback_rare;
-        }
-        let mut min_rare = f32::INFINITY;
-        for word in asked {
-            for &(term, _) in &word.words {
-                let places_len = self.places_of(term).len().max(1);
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "a rough measure of how rare a word is"
-                )]
-                let rare = (1.0 + self.documents as f32 / places_len as f32).ln();
-                min_rare = min_rare.min(rare);
-            }
-        }
-        if min_rare.is_finite() {
-            min_rare
-        } else {
-            fallback_rare
-        }
-    }
-
-    fn merge_intent_hits(
-        &self,
-        hits: &mut Vec<Hit>,
-        intent_hits: &[IntentMatch],
-        index_scale: f32,
-        ref_rare: f32,
-    ) {
-        let primary_weight = self
-            .weights
-            .iter()
-            .copied()
-            .fold(0.0_f32, f32::max)
-            .max(1.0);
-        let scale = primary_weight * index_scale * ref_rare;
-        for matched in intent_hits {
-            if matched.target >= self.documents {
-                continue;
-            }
-            let score = matched.score * scale;
-            if let Some(existing) = hits.iter_mut().find(|h| h.document == matched.target) {
-                existing.score = existing.score.max(score);
-            } else {
-                hits.push(Hit {
-                    document: matched.target,
-                    score,
-                });
-            }
-        }
-        hits.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then_with(|| a.document.cmp(&b.document))
-        });
-    }
-
-    fn places_of(&self, term: usize) -> &[Place] {
-        let end = self
-            .vocabulary
-            .get(term + 1)
-            .map_or(self.places.len(), |next| next.1 as usize);
-        &self.places[self.vocabulary[term].1 as usize..end]
     }
 
     /// The words of the index that `word` stands for. Typing errors are looked for only if nothing else fits, so that
@@ -446,7 +399,7 @@ impl Index {
             .vocabulary
             .get(from)
             .is_some_and(|(other, _)| other == word);
-        let figures = word.contains(|c: char| c.is_ascii_digit());
+        let figures = word.contains(char::is_numeric);
         if figures && !open {
             return if exact {
                 vec![(from, EXACT)]
@@ -473,19 +426,14 @@ impl Index {
         }
         let letters = word.chars().count();
         let inside = !figures && letters >= SHORTEST_INSIDE;
-        if inside {
+        let cjk = !figures && word.contains(unspaced);
+        if inside || cjk {
             for (term, (other, _)) in self.vocabulary.iter().enumerate() {
                 match other.find(word) {
-                    Some(0) => out.push((
-                        term,
-                        if other.len() == word.len() {
-                            EXACT
-                        } else {
-                            BEGINS
-                        },
-                    )),
+                    Some(0) if other.len() == word.len() => out.push((term, EXACT)),
+                    Some(0) if open || cjk => out.push((term, BEGINS)),
+                    Some(0) | None => {}
                     Some(_) => out.push((term, INSIDE)),
-                    None => {}
                 }
             }
         } else if open {
@@ -500,15 +448,23 @@ impl Index {
         } else if exact {
             out.push((from, EXACT));
         }
-        if !out.is_empty() || !inside {
+        if !out.is_empty() || !inside || letters > crate::distance::LONGEST {
             return out;
         }
         let typed: Vec<char> = word.chars().collect();
         let most = if letters < 7 { 1 } else { 2 };
         let mut fewest = most;
         for (term, (other, _)) in self.vocabulary.iter().enumerate() {
-            // Letters may be missing, but hardly the first one and a whole syllable.
-            if other.len() + most < word.len() || (!open && other.len() > word.len() + 2 * most) {
+            // Byte length cannot bound edit distance across different UTF-8 widths.
+            // Count at most enough scalars to rule out a closed match.
+            if !open
+                && other
+                    .chars()
+                    .take(letters + most + 1)
+                    .count()
+                    .abs_diff(letters)
+                    > most
+            {
                 continue;
             }
             if let Some(count) = errors(&typed, other, fewest, open) {
@@ -521,63 +477,5 @@ impl Index {
             }
         }
         out
-    }
-
-    fn rank(&self, asked: &[Asked]) -> Vec<Hit> {
-        if asked.is_empty() || asked.iter().any(|a| a.words.is_empty()) {
-            return Vec::new();
-        }
-        let mut total = vec![0.0_f32; self.documents];
-        let mut answered = vec![0_usize; self.documents];
-        let mut best = vec![0.0_f32; self.documents];
-        let mut previous: Vec<Place> = Vec::new();
-        for (at, word) in asked.iter().enumerate() {
-            best.fill(0.0);
-            let mut here: Vec<Place> = Vec::new();
-            for &(term, quality) in &word.words {
-                let places = self.places_of(term);
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "a rough measure of how rare a word is"
-                )]
-                let rare = (1.0 + self.documents as f32 / places.len() as f32).ln();
-                for place in places {
-                    let mut score = self.weights[place.field as usize] * quality * rare;
-                    if at > 0
-                        && place.position > 0
-                        && previous
-                            .binary_search(&Place {
-                                position: place.position - 1,
-                                ..*place
-                            })
-                            .is_ok()
-                    {
-                        score += score * TOGETHER;
-                    }
-                    let best = &mut best[place.document as usize];
-                    *best = best.max(score);
-                }
-                here.extend_from_slice(places);
-            }
-            here.sort_unstable();
-            previous = here;
-            for ((total, answered), &best) in total.iter_mut().zip(&mut answered).zip(&best) {
-                if best > 0.0 && *answered == at {
-                    *answered += 1;
-                    *total += best;
-                }
-            }
-        }
-        let mut hits: Vec<Hit> = answered
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| **n == asked.len())
-            .map(|(document, _)| Hit {
-                document,
-                score: total[document],
-            })
-            .collect();
-        hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-        hits
     }
 }
