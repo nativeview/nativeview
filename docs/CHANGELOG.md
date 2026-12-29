@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 10F — `rustc-codegen-js` Compact Switches, Net-Savings String Pooling, ESM Alias Reuse & Ignition Bytecode Parity
+
+- **Compact switch lowering & minifier cuts (`packages/tools/rustc-codegen-js/backend/src/{jsast/simplify/stmt.rs,item/object.rs,link/print.rs,minify/{locals,mod,rt_aliases,strings}.rs}`)**: added sound compact switch lowering (reusing local identifier discriminants across pure literal arms while preserving single-read semantics on free identifiers/global getters), non-consuming `Names::peek()` with net-byte-savings string pooling (leading-`const` header merging & alias-of-alias guard), ESM alias reuse, explicit `write_program` flags, and split-module primary linking + paired CPU/wall timing in `scripts/startup.mjs` (`startup.test.mjs`).
+- **Measured results & verification**: cut the four docs modules by **-1,826,055 B (-5.46% raw)**, 48 `core`+`alloc` fixtures by **-89,052 B (-6.10% raw)**, and 18 `no-core` fixtures by **-1,834 B (-5.74% raw, -3.09% Brotli)** while preserving exact V8 Ignition bytecode parity (`1,340 B`, `7` `GetKeyedProperty`, `39` `LdaImmutableCurrentContextSlot`) and neutral fresh-process `node --jitless` startup (`-0.03%` CPU / `-0.61%` wall on `/benchmarks/`, `+0.79%` CPU / `-1.37%` wall on `/progress/`); `174/174` nextest, `73/73 x 3` `--jitless` fixture suites, `20/20` goldens, `19/19` script/ESM comparisons, `5/5` source maps, Clippy `-D warnings`, and 2-pass cross-model `# READY` green.
+
+---
+
 ## Wave Q11 — Workspace Rust Universal Factorization (38 Files, 20 Near-Dup Rows Pruned) & Zero-Copy Snapshot / RFC 2083 PNG Hardening
 
 - **Core, backend, module & tooling roots (`packages/core/codec`, `backends/{skia-desktop,web-runtime}`, `framework/web-delivery`, `modules/{audio,filesystem,sensors,text-input/web,widgets/chrono-archive}`, `tools/{devtools,rustc-codegen-js}`)**: unified JPEG YCbCr/DCT helpers, `skia-desktop` headless runner and zero-clone `with_screenshot_pixels` Frame-0 snapshot capture, `web-runtime` `drain.rs` and `mount_direct_reactive_app`, `audio` PCM waveform chunk reads, `filesystem`/`sensors`/`text-input/web`/`devtools`/`rustc-codegen-js` near-duplicates, and single-source borrowed `encode_png_rgba` + RFC 2083 `checked_png_rgba_len` (`i32::try_from(raw_len)` bounds shared by `codec` and `chrono-archive`).
