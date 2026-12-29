@@ -37,9 +37,10 @@ impl MotionValueArena {
                                 slot.tail = Default::default();
                                 break true;
                             };
-                            // Carry overshoot in animation seconds, including for clocked WAAPI
-                            // reads, before sampling any dependents or publishing this frame.
-                            dt = (anim.elapsed_s() - anim.duration_s()).max(0.0);
+                            // Carry exact overshoot in animation seconds across MAX_ANIMATION_NODES
+                            // seams within the SAME tick (zero 1-frame stitch latency), before
+                            // sampling any dependents or publishing this frame.
+                            dt = anim.overshoot_s();
                             *anim = if let Some(to) = color {
                                 let from = slot.kind.tint(anim.value(), slot.color);
                                 slot.kind = ValueKind::ColorSource { from, to };
@@ -112,5 +113,42 @@ impl MotionValueArena {
             self.override_epoch = self.override_epoch.wrapping_add(1);
         }
         self.notify_observer();
+    }
+
+    /// Advances `slot`'s active animation to presentation elapsed `t_s`, crossing any queued
+    /// multi-part `Timeline` seams within the same sync with exact overshoot carryover.
+    pub(super) fn seek_slot_with_tail(&mut self, idx: usize, t_s: f32) {
+        let preference = self.preference;
+        let Some(slot) = self.slots.get_mut(idx) else {
+            return;
+        };
+        let Some(anim) = slot.anim.as_mut() else {
+            return;
+        };
+        let mut finished = anim.seek(t_s);
+        while finished {
+            let Some((next, color)) = slot.tail.next() else {
+                slot.tail = Default::default();
+                break;
+            };
+            let leftover = anim.overshoot_s();
+            *anim = if let Some(to) = color {
+                let from = slot.kind.tint(anim.value(), slot.color);
+                slot.kind = ValueKind::ColorSource { from, to };
+                next.start(0.0, 0.0, preference)
+            } else {
+                next.start(anim.value(), anim.velocity(), preference)
+            };
+            finished = anim.step(leftover, preference);
+        }
+        let tint = slot.kind.tint(anim.value(), slot.color);
+        let moved = slot.value.to_bits() != anim.value().to_bits() || tint != slot.color;
+        slot.color = tint;
+        (slot.value, slot.velocity) = (anim.value(), anim.velocity());
+        if moved {
+            slot.changed_mask |= super::CHANGED_ALL;
+            self.publish_dirty = true;
+            self.override_epoch = self.override_epoch.wrapping_add(1);
+        }
     }
 }

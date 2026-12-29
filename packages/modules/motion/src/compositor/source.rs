@@ -2,7 +2,7 @@
 //! `StyleCascade` / `layout_of` / `scroll_of` closures into [`crate::DeclarativeMotionTickHook`].
 
 use nativeview_abi::NvScrollContainer;
-use nativeview_compositor::{NodeTargets, StyleCascade, TargetsOf};
+use nativeview_compositor::{LayoutOffsets, NodeTargets, StyleCascade, TargetsOf};
 use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore, NvTable, ResourceId};
@@ -182,11 +182,13 @@ impl MotionSource for CompositorSource<'_> {
     }
 }
 
-/// [`ProjectionLayout`] adapter borrowing a compositor's `layout_of` and `scroll_of` closures.
+/// [`ProjectionLayout`] adapter borrowing a compositor's `layout_of`, `scroll_of`, and
+/// `offsets_of` closures.
 pub(super) struct CompositorLayout<'a> {
     pub(super) store: &'a NodeStore,
     pub(super) layout_of: &'a dyn Fn(NodeId) -> Option<LayoutRect>,
     pub(super) scroll_of: &'a dyn Fn(NodeId) -> Option<(NvScrollContainer, (f32, f32))>,
+    pub(super) offsets_of: Option<&'a dyn Fn(NodeId) -> LayoutOffsets>,
 }
 
 impl ProjectionLayout for CompositorLayout<'_> {
@@ -208,5 +210,23 @@ impl ProjectionLayout for CompositorLayout<'_> {
     #[inline]
     fn scroll_offset(&self, id: NodeId) -> Option<[f32; 2]> {
         (self.scroll_of)(id).map(|(_, (x, y))| [x, y])
+    }
+
+    #[inline]
+    fn sticky_offset(&self, id: NodeId) -> [f32; 2] {
+        self.offsets_of.map_or([0.0; 2], |f| f(id).sticky)
+    }
+
+    #[inline]
+    fn overlay_origin_delta(&self, id: NodeId) -> Option<[f32; 2]> {
+        self.offsets_of.and_then(|f| f(id).overlay_delta)
+    }
+
+    #[inline]
+    fn layout_offsets(&self, id: NodeId) -> ([f32; 2], Option<[f32; 2]>) {
+        self.offsets_of.map_or(([0.0; 2], None), |f| {
+            let o = f(id);
+            (o.sticky, o.overlay_delta)
+        })
     }
 }

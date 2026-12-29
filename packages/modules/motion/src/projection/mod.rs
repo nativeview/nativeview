@@ -26,6 +26,7 @@ pub use morph::SharedSurfaceMorph;
 mod observe;
 mod resolve;
 pub(crate) mod scale_correct;
+mod scroll;
 mod shared;
 mod table;
 mod text;

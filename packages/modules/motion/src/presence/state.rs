@@ -245,19 +245,35 @@ impl RootSnapshot {
             width: layout_row.map_or(Length::AUTO, |l| l.width()),
             height: layout_row.map_or(Length::AUTO, |l| l.height()),
         };
-        let points = |l: Length| if l.is_points() { l.value() } else { 0.0 };
-        let margin = layout_row.map_or((0.0, 0.0), |l| (points(l.margin_left()), points(l.margin_top())));
-        let border = tx.store().try_row::<Visual>(parent_of(tx, node)).map_or(0.0, |v| v.border_width());
+        let border = tx.store().try_row::<Visual>(parent_of(tx, node)).map_or(0.0, |v| {
+            let bw = v.border_width();
+            if bw.is_finite() { bw.max(0.0) } else { 0.0 }
+        });
+        let cb_width = (parent.width - 2.0 * border).max(0.0);
+        let margin_px = |l: Length| {
+            if l.is_points() && l.value().is_finite() {
+                l.value()
+            } else if l.is_percent() && l.value().is_finite() {
+                // In CSS, both horizontal and vertical percentage margins resolve against the
+                // containing block's inline size (padding-box width).
+                cb_width * (l.value() / 100.0)
+            } else {
+                0.0
+            }
+        };
+        let margin = layout_row.map_or((0.0, 0.0), |l| (margin_px(l.margin_left()), margin_px(l.margin_top())));
+        let top = rect.y - parent.y - border - margin.1;
+        let left = rect.x - parent.x - border - margin.0;
         write_layout(tx, node, PinnedLayout {
             position: Position::Absolute,
             inset: [
-                Length::points(rect.y - parent.y - border - margin.1),
+                Length::points(if top.is_finite() { top } else { 0.0 }),
                 Length::AUTO,
                 Length::AUTO,
-                Length::points(rect.x - parent.x - border - margin.0),
+                Length::points(if left.is_finite() { left } else { 0.0 }),
             ],
-            width: Length::points(rect.width),
-            height: Length::points(rect.height),
+            width: Length::points(if rect.width.is_finite() { rect.width.max(0.0) } else { 0.0 }),
+            height: Length::points(if rect.height.is_finite() { rect.height.max(0.0) } else { 0.0 }),
         });
         self.layout = Some(prev_layout);
     }

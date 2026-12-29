@@ -15,7 +15,7 @@ const RECT_EPS: f32 = 0.01;
 pub(super) const MAX_DEPTH: usize = 256;
 
 impl Flight {
-    fn carry(&mut self, dx: f32, dy: f32) {
+    pub(super) fn carry(&mut self, dx: f32, dy: f32) {
         if self.shared && self.fade.is_none() {
             // The other endpoint may live outside this scroller. Keep the live springs
             // and velocity in viewport space, moving only their landing point.
@@ -113,9 +113,14 @@ impl ProjectionEngine {
             if parent_rect.is_some() {
                 n.parent_layout = parent_rect;
             }
-            n.rest = super::scale_correct::then(&super::scale_correct::matrix_of(&n.base_tf, r), &rest_parent);
+            let own_d = n.overlay_delta.unwrap_or(n.own_sticky);
+            let eff = LayoutRect { x: r.x + own_d[0], y: r.y + own_d[1], ..r };
+            n.rest = super::scale_correct::then(&super::scale_correct::matrix_of(&n.base_tf, eff), &rest_parent);
             if let Some(f) = n.flight.as_mut() {
-                f.carry(r.x - prev.x, r.y - prev.y);
+                let (dx, dy) = (r.x - prev.x, r.y - prev.y);
+                let vdx = rest_parent[0] * dx + rest_parent[2] * dy;
+                let vdy = rest_parent[1] * dx + rest_parent[3] * dy;
+                f.carry(vdx, vdy);
             }
         }
         if moved {
@@ -124,23 +129,32 @@ impl ProjectionEngine {
     }
 
     /// Walks `slot`'s ancestors: depth, nearest tracked ancestor, the static authored-transform
-    /// chain below it, and the ancestor list used for scroll sums.
+    /// chain below it, sticky / overlay-origin deltas, and the ancestor list used for scroll sums.
     fn observe_tree<L: ProjectionLayout>(&mut self, layout: &L, slot: u32) {
         let Some(id) = self.node(slot).map(|n| n.id) else {
             return;
         };
+        let (raw_sticky, raw_ov) = layout.layout_offsets(id);
+        let own_sticky = sanitize_xy(raw_sticky);
+        let overlay_delta = raw_ov.map(sanitize_xy);
         let start = self.anc.len() as u32;
         let (mut chain, mut proj_parent, mut seg_len) = (IDENTITY, NO_SLOT, None);
-        let mut cur = layout.parent(id);
+        // An open top-layer overlay root escapes all ancestor scroll, sticky, and transforms.
+        let mut cur = if overlay_delta.is_some() { None } else { layout.parent(id) };
         while let Some(a) = cur {
             if self.anc.len() - start as usize >= MAX_DEPTH {
                 break;
             }
+            let (a_sticky, a_ov) = layout.layout_offsets(a);
+            let ov = a_ov.map(sanitize_xy);
+            let delta = ov.unwrap_or_else(|| sanitize_xy(a_sticky));
             let tf = layout.transform(a).filter(|tf| !tf.is_identity());
-            let m = tf.zip(layout.rect(a)).map_or(IDENTITY, |(tf, rect)| {
-                super::scale_correct::matrix_of(&tf, rect)
-            });
-            self.anc.push((a, [m[0], m[1], m[2], m[3]]));
+            // Use `a`'s unshifted layout rect so `m(p) + delta == m_shifted(p + delta)` stays
+            // exact across live sticky-offset updates without rebuilding `chain`.
+            let m = tf
+                .zip(layout.rect(a))
+                .map_or(IDENTITY, |(tf, rect)| super::scale_correct::matrix_of(&tf, rect));
+            self.anc.push((a, [m[0], m[1], m[2], m[3]], delta));
             if let Some(o) = layout.scroll_offset(a) {
                 self.record_offset(a, o);
             }
@@ -151,6 +165,10 @@ impl ProjectionEngine {
                 } else {
                     chain = super::scale_correct::then(&chain, &m);
                 }
+            }
+            // Stop walking above a hoisted top-layer overlay ancestor.
+            if ov.is_some() {
+                break;
             }
             cur = layout.parent(a).filter(|&p| p != a);
         }
@@ -163,6 +181,8 @@ impl ProjectionEngine {
         n.depth = len as u16;
         n.proj_parent = proj_parent;
         n.chain = chain;
+        n.own_sticky = own_sticky;
+        n.overlay_delta = overlay_delta;
         let reparented = !n.parent.is_null() && n.parent != parent;
         n.parent = parent;
         // The same node moved to another container: it flies in the top layer (`LiveTransfer`).
@@ -191,140 +211,49 @@ impl ProjectionEngine {
         self.node(slot).map_or(0, |n| n.depth)
     }
 
-    /// Scroll offset of `id` (zero when it does not scroll).
-    #[inline]
-    pub(crate) fn offset_of(&self, id: NodeId) -> [f32; 2] {
-        self.offsets
-            .binary_search_by_key(&id.raw(), |(n, _)| n.raw())
-            .map_or([0.0; 2], |i| self.offsets[i].1)
-    }
-
-    /// Recomputes `slot`'s scroll sums; returns the change of the whole-path sum.
-    pub(crate) fn refresh_scroll(&mut self, slot: u32) -> [f32; 2] {
-        let Some(n) = self.node(slot) else {
-            return [0.0; 2];
-        };
-        let (start, len, seg) = (n.anc_start as usize, n.anc_len as usize, n.seg_len as usize);
-        // A scroller shifts content *before* its transform. Carry that vector through
-        // every outer linear map. A projecting parent supplies its own map at resolve time.
-        // Promoted boxes escape transforms, so they also need the raw content offset.
-        let (mut raw, mut viewport, mut local) = ([0.0; 2], [0.0; 2], [0.0; 2]);
-        for (i, &(a, [xx, yx, xy, yy])) in self.anc[start..start + len].iter().enumerate() {
-            let [dx, dy] = self.offset_of(a);
-            raw[0] += dx;
-            raw[1] += dy;
-            let (x, y) = (viewport[0] + dx, viewport[1] + dy);
-            viewport = [xx * x + xy * y, yx * x + yy * y];
-            if i + 1 == seg {
-                local = if n.proj_parent == NO_SLOT { viewport } else { [x, y] };
-            }
-        }
-        let Some(n) = self.node_mut(slot) else { return [0.0; 2] };
-        let delta = [viewport[0] - n.viewport_scroll[0], viewport[1] - n.viewport_scroll[1]];
-        n.scroll_all = raw;
-        n.viewport_scroll = viewport;
-        n.scroll_seg = local;
-        delta
-    }
-
-    /// Records scroll container `id`'s offset and carries every flight below it by the delta
-    /// (velocity untouched). Returns `true` when any pose moved.
-    pub fn set_scroll_offset(&mut self, id: NodeId, x: f32, y: f32) -> bool {
-        self.record_offset(id, [x, y]) && self.apply_scroll()
-    }
-
-    /// Stores `id`'s offset; returns whether it changed.
-    fn record_offset(&mut self, id: NodeId, v: [f32; 2]) -> bool {
-        let v = v.map(|c| if c.is_finite() { c } else { 0.0 });
-        match self.offsets.binary_search_by_key(&id.raw(), |(n, _)| n.raw()) {
-            Ok(i) if self.offsets[i].1 == v => false,
-            Ok(i) => {
-                self.offsets[i].1 = v;
-                true
-            }
-            Err(i) => {
-                self.offsets.insert(i, (id, v));
-                true
-            }
-        }
-    }
-
-    /// Replaces every scroll offset (sorted by node id, as `FrameTickHook::on_scroll` delivers
-    /// them). Returns `true` when any pose moved.
-    pub fn set_scroll_offsets(&mut self, offsets: impl Iterator<Item = (NodeId, [f32; 2])>) -> bool {
-        let before = self.offsets.len();
-        let mut same = true;
-        let mut i = 0usize;
-        for (id, v) in offsets {
-            if i < before && self.offsets[i] == (id, v) {
-                i += 1;
-                continue;
-            }
-            same = false;
-            if i < self.offsets.len() {
-                self.offsets[i] = (id, v);
-            } else {
-                self.offsets.push((id, v));
-            }
-            i += 1;
-        }
-        if i != before {
-            same = false;
-            self.offsets.truncate(i);
-        }
-        if same || self.tracked.is_empty() {
-            return false;
-        }
-        self.apply_scroll()
-    }
-
-    fn apply_scroll(&mut self) -> bool {
-        let mut moved = false;
-        for i in 0..self.tracked.len() {
-            let slot = self.tracked[i];
-            let d = self.refresh_scroll(slot);
-            if d == [0.0; 2] {
-                continue;
-            }
-            moved = true;
-            let Some(n) = self.node_mut(slot) else { continue };
-            if let Some(f) = n.flight.as_mut() {
-                f.carry(-d[0], -d[1]);
-            }
-            n.rest[4] -= d[0];
-            n.rest[5] -= d[1];
-            if let Some(v) = n.view.as_mut() {
-                v.x -= d[0];
-                v.y -= d[1];
-            }
-        }
-        if moved {
-            self.resolve();
-        }
-        moved
-    }
-
-    /// Viewport rect of `slot`'s laid-out box (before its own transform) through its ancestors'
-    /// current live matrix.
+    /// Viewport rect of `slot`'s laid-out box (before its own transform, after its own sticky or
+    /// overlay-origin shift) through its ancestors' settled matrix.
     pub(crate) fn static_view(&self, slot: u32) -> Option<HeroRect> {
         let n = self.node(slot)?;
-        let layout = n.layout?;
+        let layout = self.effective_layout(n)?;
         let m = self.parent_map(slot, false, false);
         Some(super::scale_correct::map_rect(&m, hero(layout, n.radius)))
     }
 
-    /// Matrix from `slot`'s layout space to the viewport: promoted nodes only follow scroll;
-    /// others go through the static chain, segment scroll, and the projecting ancestor's live
-    /// (current poses) or rest (settled) matrix.
+    /// `n`'s laid-out box shifted by its own sticky clamp or top-layer overlay origin delta.
+    #[inline]
+    pub(crate) fn effective_layout(&self, n: &super::engine::PNode) -> Option<LayoutRect> {
+        let r = n.layout?;
+        let d = n.overlay_delta.unwrap_or(n.own_sticky);
+        Some(LayoutRect {
+            x: r.x + d[0],
+            y: r.y + d[1],
+            width: r.width,
+            height: r.height,
+        })
+    }
+
+    /// Matrix from `slot`'s layout space to the viewport: promoted nodes carry exact scaled
+    /// scroll and ancestor sticky/overlay deltas; others go through the static chain, segment
+    /// scroll + sticky/overlay shifts, and the projecting ancestor's live or rest matrix.
     pub(crate) fn parent_map(&self, slot: u32, promoted: bool, live: bool) -> [f32; 6] {
         use super::scale_correct::{then, translation};
         let Some(n) = self.node(slot) else {
             return IDENTITY;
         };
         if promoted {
-            return translation(-n.scroll_all[0], -n.scroll_all[1]);
+            return translation(
+                n.anc_sticky_raw[0] - n.scroll_all[0],
+                n.anc_sticky_raw[1] - n.scroll_all[1],
+            );
         }
-        let local = then(&n.chain, &translation(-n.scroll_seg[0], -n.scroll_seg[1]));
+        let local = then(
+            &n.chain,
+            &translation(
+                n.anc_sticky_seg[0] - n.scroll_seg[0],
+                n.anc_sticky_seg[1] - n.scroll_seg[1],
+            ),
+        );
         match self.node(n.proj_parent) {
             Some(p) => then(&local, if live { &p.live } else { &p.rest }),
             None => local,
@@ -356,7 +285,14 @@ impl ProjectionEngine {
             .map(|r| LayoutRect { width: r.width.max(0.0), height: r.height.max(0.0), ..r });
         let rest_parent = self.parent_map(slot, false, false);
         let Some(n) = self.node_mut(slot) else { return };
-        n.rest = super::scale_correct::then(&super::scale_correct::matrix_of(&n.base_tf, rect), &rest_parent);
+        let own_d = n.overlay_delta.unwrap_or(n.own_sticky);
+        let eff_rect = LayoutRect {
+            x: rect.x + own_d[0],
+            y: rect.y + own_d[1],
+            width: rect.width,
+            height: rect.height,
+        };
+        n.rest = super::scale_correct::then(&super::scale_correct::matrix_of(&n.base_tf, eff_rect), &rest_parent);
         let prev = n.layout.replace(rect);
         let prev_parent = core::mem::replace(&mut n.parent_layout, parent_rect);
         let transfer = core::mem::take(&mut n.transfer);
@@ -405,12 +341,14 @@ impl ProjectionEngine {
         }
         if scroll_only && !transfer {
             let (dx, dy) = (rect.x - prev.x, rect.y - prev.y);
+            let vdx = rest_parent[0] * dx + rest_parent[2] * dy;
+            let vdy = rest_parent[1] * dx + rest_parent[3] * dy;
             if let Some(f) = n.flight.as_mut() {
-                f.carry(dx, dy);
+                f.carry(vdx, vdy);
             }
             if let Some(v) = n.view.as_mut() {
-                v.x += dx;
-                v.y += dy;
+                v.x += vdx;
+                v.y += vdy;
             }
             return;
         }
@@ -480,6 +418,14 @@ fn parent_reflow_carry(prev: LayoutRect, cur: LayoutRect) -> Option<(f32, f32)> 
             (cur.y + cur.height * 0.5) - (prev.y + prev.height * 0.5),
         ))
     }
+}
+
+#[inline]
+pub(super) fn sanitize_xy(v: [f32; 2]) -> [f32; 2] {
+    [
+        if v[0].is_finite() { v[0] } else { 0.0 },
+        if v[1].is_finite() { v[1] } else { 0.0 },
+    ]
 }
 
 #[inline]

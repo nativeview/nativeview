@@ -117,6 +117,18 @@ impl ActiveAnimation {
         self.elapsed_s
     }
 
+    /// Overshoot past [`Self::duration_s`] in seconds (`>= 0.0`), used to carry leftover frame
+    /// time across multi-part `Timeline` seams within the same tick.
+    #[inline]
+    pub(super) fn overshoot_s(&self) -> f32 {
+        let d = self.duration_s();
+        if d.is_finite() {
+            (self.elapsed_s - d).max(0.0)
+        } else {
+            0.0
+        }
+    }
+
     /// Value at [`Self::elapsed_s`].
     #[inline]
     pub const fn value(&self) -> f32 {
@@ -180,7 +192,12 @@ impl ActiveAnimation {
                 self.elapsed_s += dt_s.max(0.0);
                 let state = SpringState::with_velocity(self.start.0, self.start.1, target);
                 (self.value, self.velocity) = state.eval_at(&spec, self.elapsed_s);
-                return self.value == target && self.velocity == 0.0;
+                if self.value == target && self.velocity == 0.0 {
+                    self.spans[0] = self.span(0);
+                    self.deferred = false;
+                    return true;
+                }
+                return false;
             }
             self.spans[0] = self.span(0);
             self.deferred = false;
@@ -190,7 +207,8 @@ impl ActiveAnimation {
             self.resolve(self.animation.root(), self.start.0, self.start.1);
         }
         let dt = if dt_s.is_finite() && dt_s > 0.0 { dt_s } else { 0.0 };
-        self.seek(self.elapsed_s + dt)
+        let next = self.elapsed_s + dt;
+        self.seek(if next.is_finite() { next } else { f32::MAX })
     }
 
     /// `(value, velocity)` of node `idx` at local time `t` (`t >= 0`).

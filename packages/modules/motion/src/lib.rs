@@ -70,6 +70,7 @@
 #[macro_use]
 pub mod spec;
 
+pub mod adaptive;
 mod app_hooks;
 pub mod choreography;
 mod clock;
@@ -101,6 +102,11 @@ pub mod value;
 #[cfg(feature = "view")]
 pub mod view_ext;
 
+pub use adaptive::{
+    adaptive_duration_ms, adaptive_visit_duration_ms, exit_duration_ms,
+    rect_transition_duration_ms, visit_decay_duration_ms, visit_decay_scale, visit_decay_spring,
+    AdaptiveDurationSpec, VisitDecaySpec, MAX_ADAPTIVE_DURATION_MS,
+};
 pub use app_hooks::install_tick_hooks;
 pub use projection::SharedSurfaceMorph;
 pub use value::{ClipUncover, ProximityField};
@@ -119,10 +125,18 @@ pub(crate) fn clamp_time_scale(scale: f32) -> Option<f32> {
     (scale.is_finite() && scale > 0.0).then(|| scale.clamp(MIN_TIME_SCALE, MAX_TIME_SCALE))
 }
 
-/// Scales `dt_s` by `time_scale` with zero arithmetic overhead when `time_scale == 1.0`.
+/// Scales `dt_s` by `time_scale` with zero arithmetic overhead when `time_scale == 1.0`,
+/// saturating finite positive overflows to `f32::MAX` instead of `INFINITY`.
 #[inline]
 pub(crate) fn scale_dt(dt_s: f32, time_scale: f32) -> f32 {
-    if time_scale == 1.0 { dt_s } else { dt_s * time_scale }
+    if time_scale == 1.0 {
+        dt_s
+    } else if dt_s.is_finite() && dt_s > 0.0 {
+        let scaled = dt_s * time_scale;
+        if scaled.is_finite() { scaled } else { f32::MAX }
+    } else {
+        dt_s * time_scale
+    }
 }
 #[cfg(feature = "compositor")]
 pub use compositor::{MotionDriver, MotionValueHook};
@@ -135,7 +149,11 @@ pub use choreography::{
 };
 #[cfg(feature = "view")]
 pub use choreography::{target_flight_overlay, use_target_flight};
-pub use drag::{DragAxis, DragBounds, DragConfig, DragController, DragState, DEFAULT_ELASTIC_VIEWPORT};
+pub use drag::{
+    use_drag_controls, DragAxis, DragBounds, DragConfig, DragController, DragControls, DragState,
+    PinchZoomCallback, PinchZoomConfig, PinchZoomController, PinchZoomState,
+    DEFAULT_ELASTIC_LOG_RANGE, DEFAULT_ELASTIC_VIEWPORT, DEFAULT_MAX_SCALE, DEFAULT_MIN_SCALE,
+};
 #[cfg(feature = "gestures")]
 pub use drag::{EdgeSwipeScrubConfig, EdgeSwipeScrubController};
 pub use nativeview_physics::{
@@ -191,11 +209,16 @@ pub use waker::DriverWaker;
 pub use view_ext::{
     animate_modifier, motion_bind_modifier, motion_param_color_modifier, motion_param_i32_modifier,
     motion_param_modifier, motion_param_vec2_modifier, motion_param_vec3_modifier,
-    motion_param_vec4_modifier, scroll_animation_modifier, starting_pose_modifier,
-    transition_modifier, MotionBindModifier, MotionFieldModifier, MotionParamModifier,
-    NodeMotionExt,
+    motion_param_vec4_modifier, motion_path_length_modifier, scroll_animation_modifier,
+    starting_pose_modifier, transition_modifier, MotionBindModifier, MotionFieldModifier,
+    MotionParamModifier, MotionPathLengthModifier, NodeMotionExt,
 };
-pub use value::{MotionValue, MotionValueTickHook, MotionValues, ParamBinding};
+pub use value::{
+    stroke_dashoffset_for_progress, with_path_draw, with_path_draw_keyframes,
+    with_path_draw_spring, MotionValue, MotionValueTickHook, MotionValues, ParamBinding,
+    STROKE_DASHARRAY_PARAM, STROKE_DASHARRAY_PARAM_KEY, STROKE_DASHOFFSET_PARAM,
+    STROKE_DASHOFFSET_PARAM_KEY,
+};
 
 #[cfg(doctest)]
 mod mdx_doctests {

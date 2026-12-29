@@ -125,6 +125,7 @@ pub struct DragConfig {
     snap_points: [Vec<f32>; 2],
     spring: SpringSpec,
     reduced_motion_instant: bool,
+    drag_listener: bool,
 }
 
 impl Default for DragConfig {
@@ -148,6 +149,7 @@ impl DragConfig {
             snap_points: [Vec::new(), Vec::new()],
             spring: SpringSpec::snappy(),
             reduced_motion_instant: true,
+            drag_listener: true,
         }
     }
 
@@ -231,6 +233,15 @@ impl DragConfig {
         self
     }
 
+    /// Whether the target node itself listens for pan gestures (`true`, the default). Set to
+    /// `false` with [`crate::DragControls`] when only a separate `.drag_handle(controls)` node
+    /// should initiate drags.
+    #[must_use]
+    pub fn drag_listener(mut self, enabled: bool) -> Self {
+        self.drag_listener = enabled;
+        self
+    }
+
     /// The axes the drag moves.
     #[inline]
     pub fn drag_axis(&self) -> DragAxis {
@@ -277,6 +288,12 @@ impl DragConfig {
     #[inline]
     pub fn is_reduced_motion_instant(&self) -> bool {
         self.reduced_motion_instant
+    }
+
+    /// Whether the target node attaches its own pan listener (`true` by default).
+    #[inline]
+    pub fn has_drag_listener(&self) -> bool {
+        self.drag_listener
     }
 
     /// The pan recognizer matching [`Self::axis`]: `horizontal()` for [`DragAxis::X`],

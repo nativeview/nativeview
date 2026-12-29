@@ -54,6 +54,7 @@ mod interpolate;
 mod modifiers;
 mod player;
 mod registry;
+mod stroke;
 
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -79,6 +80,11 @@ pub use modifiers::{
     AnimationNode, MotionAnimation, Repeat, MAX_ANIMATION_NODES,
 };
 pub use player::{clamp_state, ActiveAnimation, ResolvedSpan};
+pub use stroke::{
+    stroke_dashoffset_for_progress, with_path_draw, with_path_draw_keyframes,
+    with_path_draw_spring, STROKE_DASHARRAY_PARAM, STROKE_DASHARRAY_PARAM_KEY,
+    STROKE_DASHOFFSET_PARAM, STROKE_DASHOFFSET_PARAM_KEY,
+};
 pub(crate) use modifiers::sanitize_bounds;
 
 #[cfg(feature = "view")]

@@ -267,7 +267,16 @@ fn local_position_rides_with_parent_reflow_and_glides_on_in_place_widening() {
     let vis_pre_scroll = t.visual(slot_right);
     t.rects.insert(row, rect(241.0, 280.0, 80.0, 30.0));
     t.rects.insert(slot_right, rect(310.0, 280.0, 23.0, 30.0));
-    t.eng.on_layout(&FakeLayout { store: &t.store, rects: &t.rects, offsets: &t.offsets }, true);
+    t.eng.on_layout(
+        &FakeLayout {
+            store: &t.store,
+            rects: &t.rects,
+            offsets: &t.offsets,
+            sticky: &t.sticky,
+            overlay_deltas: &t.overlay_deltas,
+        },
+        true,
+    );
     assert_hero(
         t.visual(slot_right),
         HeroRect { y: vis_pre_scroll.y - 40.0, ..vis_pre_scroll },

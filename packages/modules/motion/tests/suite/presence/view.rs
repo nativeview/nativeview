@@ -490,7 +490,7 @@ fn exiting_with_builds_the_exit_when_it_begins() {
         cap.set(Some(on));
         container(Presence::show(PresenceMode::Sync, on, move || {
             let d = Rc::clone(&d);
-            Node::new().exiting_with(move || Some(SlideOutLeft::by(d.get()).duration_ms(100).into()))
+            Node::new().exiting_with(move || Some(SlideOutLeft::by(d.get()).duration_ms(100)))
         }))
     });
     let on = out.get().expect("signal");

@@ -27,7 +27,7 @@ mod params;
 pub use params::{
     motion_param_color_modifier, motion_param_i32_modifier, motion_param_modifier,
     motion_param_vec2_modifier, motion_param_vec3_modifier, motion_param_vec4_modifier,
-    MotionParamModifier,
+    motion_path_length_modifier, MotionParamModifier, MotionPathLengthModifier,
 };
 
 use nativeview_abi::ColorRgba;
@@ -37,7 +37,10 @@ use crate::presence::{entering_modifier, exiting_modifier, exiting_with_modifier
 use crate::projection::{layout_id_modifier, layout_modifier, layout_spring_modifier};
 #[cfg(feature = "gestures")]
 use crate::{
-    drag::{DragConfig, DragController, EdgeSwipeScrubConfig, EdgeSwipeScrubController},
+    drag::{
+        DragConfig, DragController, DragControls, EdgeSwipeScrubConfig, EdgeSwipeScrubController,
+        PinchZoomConfig, PinchZoomController,
+    },
     projection::ProjectionCommand,
 };
 use crate::{
@@ -331,6 +334,16 @@ pub trait NodeMotionExt: Sized {
     /// Drives a named signed `i32` parameter override (`NV_PARAM_OVERRIDE_I32`) from `value`.
     fn motion_param_i32(self, name: &str, value: MotionValue<f32>) -> Self;
 
+    /// Drives SVG `stroke-dashoffset` (`STROKE_DASHOFFSET_PARAM`) from `value`.
+    #[inline]
+    fn motion_stroke_dashoffset(self, value: MotionValue<f32>) -> Self {
+        self.motion_param(crate::value::STROKE_DASHOFFSET_PARAM, value)
+    }
+
+    /// Drives SVG path draw/reveal from a normalized `progress` (`0.0..=1.0`) [`MotionValue`]
+    /// over a path of `path_length` logical units, cleaning up its derived slot on unmount.
+    fn motion_path_length(self, progress: MotionValue<f32>, path_length: f32) -> Self;
+
     /// Animates the node in when it is created: a pose preset sets its starting pose and the
     /// spec of that entry (and of its return from an interrupted [`crate::Presence`] exit); a
     /// keyframe preset plays on the node's `animations` field.
@@ -407,6 +420,69 @@ pub trait NodeMotionExt: Sized {
     #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
     fn drag_with(self, controller: DragController) -> Self;
 
+    /// Like [`Self::drag`], linking `controls` so a separate `.drag_handle(controls)` node can
+    /// start and steer drags on this node. Set `config.drag_listener(false)` when only the handle
+    /// should initiate drags.
+    #[cfg(feature = "gestures")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
+    #[inline]
+    fn drag_with_controls(
+        self,
+        config: DragConfig,
+        x: MotionValue<f32>,
+        y: MotionValue<f32>,
+        controls: DragControls,
+    ) -> Self {
+        self.drag_controller_with_controls(DragController::new(config, x, y), controls)
+    }
+
+    /// [`Self::drag_with_controls`] with a prepared [`DragController`].
+    #[cfg(feature = "gestures")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
+    fn drag_controller_with_controls(
+        self,
+        controller: DragController,
+        controls: DragControls,
+    ) -> Self;
+
+    /// Turns this node into a separate drag handle that starts and steers the target linked to
+    /// `controls`.
+    #[cfg(feature = "gestures")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
+    fn drag_handle(self, controls: DragControls) -> Self;
+
+    /// Attaches simultaneous pinch-zoom and rotation gestures driving `scale` and `rotation`
+    /// (degrees) with default [`PinchZoomConfig`], rubber-band overscale, and spring settle.
+    #[cfg(feature = "gestures")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
+    #[inline]
+    fn pinch_zoom(self, scale: MotionValue<f32>, rotation: MotionValue<f32>) -> Self {
+        self.pinch_zoom_controller(PinchZoomController::new(
+            PinchZoomConfig::new(),
+            scale,
+            Some(rotation),
+        ))
+    }
+
+    /// [`Self::pinch_zoom`] with explicit [`PinchZoomConfig`] and optional `rotation` value.
+    #[cfg(feature = "gestures")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
+    #[inline]
+    fn pinch_zoom_with(
+        self,
+        config: PinchZoomConfig,
+        scale: MotionValue<f32>,
+        rotation: Option<MotionValue<f32>>,
+    ) -> Self {
+        self.pinch_zoom_controller(PinchZoomController::new(config, scale, rotation))
+    }
+
+    /// [`Self::pinch_zoom`] with a prepared [`PinchZoomController`] (e.g. centroid-anchored pan
+    /// values or lifecycle callbacks).
+    #[cfg(feature = "gestures")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
+    fn pinch_zoom_controller(self, controller: PinchZoomController) -> Self;
+
     /// Scrubs the shared element `config.layout_id` with edge swipes on this node (usually the
     /// screen's root), sending the scrub and release commands to `sink` (e.g.
     /// `DeclarativeMotionHandle::send_projection`).
@@ -431,119 +507,29 @@ pub trait NodeMotionExt: Sized {
 macro_rules! impl_node_motion_ext {
     ($($node:ty),*) => {$(
         impl NodeMotionExt for $node {
-            #[inline]
-            fn transition<M>(self, transitions: impl IntoProp<Transitions, M>) -> Self {
-                self.with(transition_modifier(transitions))
-            }
-
-            #[inline]
-            fn animate<M>(self, animations: impl IntoProp<Animations, M>) -> Self {
-                self.with(animate_modifier(animations))
-            }
-
-            #[inline]
-            fn starting_pose<M>(self, pose: impl IntoProp<MotionPose, M>) -> Self {
-                self.with(starting_pose_modifier(pose))
-            }
-
-            #[inline]
-            fn scroll_animation<M>(self, animations: impl IntoProp<ScrollAnimations, M>) -> Self {
-                self.with(scroll_animation_modifier(animations))
-            }
-
-            #[inline]
-            fn motion_bind<T: MotionValueType>(self, value: MotionValue<T>, channel: MotionChannel) -> Self {
-                self.with(motion_bind_modifier(value, channel))
-            }
-
-            #[inline]
-            fn motion_param(self, name: &str, value: MotionValue<f32>) -> Self {
-                self.with(motion_param_modifier(name, value))
-            }
-
-            #[inline]
-            fn motion_param_color(self, name: &str, value: MotionValue<ColorRgba>) -> Self {
-                self.with(motion_param_color_modifier(name, value))
-            }
-
-            #[inline]
-            fn motion_param_vec2(self, name: &str, x: MotionValue<f32>, y: MotionValue<f32>) -> Self {
-                self.with(motion_param_vec2_modifier(name, x, y))
-            }
-
-            #[inline]
-            fn motion_param_vec3(
-                self,
-                name: &str,
-                x: MotionValue<f32>,
-                y: MotionValue<f32>,
-                z: MotionValue<f32>,
-            ) -> Self {
-                self.with(motion_param_vec3_modifier(name, x, y, z))
-            }
-
-            #[inline]
-            fn motion_param_vec4(
-                self,
-                name: &str,
-                x: MotionValue<f32>,
-                y: MotionValue<f32>,
-                z: MotionValue<f32>,
-                w: MotionValue<f32>,
-            ) -> Self {
-                self.with(motion_param_vec4_modifier(name, x, y, z, w))
-            }
-
-            #[inline]
-            fn motion_param_i32(self, name: &str, value: MotionValue<f32>) -> Self {
-                self.with(motion_param_i32_modifier(name, value))
-            }
-
-            #[inline]
-            fn entering(self, preset: impl Into<EnterExitPreset>) -> Self {
-                self.with(entering_modifier(preset))
-            }
-
-            #[inline]
-            fn exiting(self, preset: impl Into<EnterExitPreset>) -> Self {
-                self.with(exiting_modifier(preset))
-            }
-
-            #[inline]
-            fn exiting_with(self, build: impl Fn() -> Option<EnterExitPreset> + 'static) -> Self {
-                self.with(exiting_with_modifier(build))
-            }
-
-            #[inline]
-            fn layout_mode(self, mode: LayoutAnimMode) -> Self {
-                self.with(layout_modifier(mode))
-            }
-
-            #[inline]
-            fn layout_id_with(self, id: &str, config: SharedElementConfig) -> Self {
-                self.with(layout_id_modifier(id, config))
-            }
-
-            #[inline]
-            fn layout_spring(self, spring: SpringSpec) -> Self {
-                self.with(layout_spring_modifier(spring))
-            }
-
-            #[cfg(feature = "gestures")]
-            #[inline]
-            fn drag_with(self, controller: DragController) -> Self {
-                self.with(crate::drag::drag_modifier(controller))
-            }
-
-            #[cfg(feature = "gestures")]
-            #[inline]
-            fn edge_swipe_scrub_with(
-                self,
-                controller: EdgeSwipeScrubController,
-                sink: impl Fn(ProjectionCommand) + 'static,
-            ) -> Self {
-                self.with(crate::drag::edge_swipe_scrub_modifier(controller, sink))
-            }
+            #[inline] fn transition<M>(self, transitions: impl IntoProp<Transitions, M>) -> Self { self.with(transition_modifier(transitions)) }
+            #[inline] fn animate<M>(self, animations: impl IntoProp<Animations, M>) -> Self { self.with(animate_modifier(animations)) }
+            #[inline] fn starting_pose<M>(self, pose: impl IntoProp<MotionPose, M>) -> Self { self.with(starting_pose_modifier(pose)) }
+            #[inline] fn scroll_animation<M>(self, animations: impl IntoProp<ScrollAnimations, M>) -> Self { self.with(scroll_animation_modifier(animations)) }
+            #[inline] fn motion_bind<T: MotionValueType>(self, value: MotionValue<T>, channel: MotionChannel) -> Self { self.with(motion_bind_modifier(value, channel)) }
+            #[inline] fn motion_param(self, name: &str, value: MotionValue<f32>) -> Self { self.with(motion_param_modifier(name, value)) }
+            #[inline] fn motion_param_color(self, name: &str, value: MotionValue<ColorRgba>) -> Self { self.with(motion_param_color_modifier(name, value)) }
+            #[inline] fn motion_param_vec2(self, name: &str, x: MotionValue<f32>, y: MotionValue<f32>) -> Self { self.with(motion_param_vec2_modifier(name, x, y)) }
+            #[inline] fn motion_param_vec3(self, name: &str, x: MotionValue<f32>, y: MotionValue<f32>, z: MotionValue<f32>) -> Self { self.with(motion_param_vec3_modifier(name, x, y, z)) }
+            #[inline] fn motion_param_vec4(self, name: &str, x: MotionValue<f32>, y: MotionValue<f32>, z: MotionValue<f32>, w: MotionValue<f32>) -> Self { self.with(motion_param_vec4_modifier(name, x, y, z, w)) }
+            #[inline] fn motion_param_i32(self, name: &str, value: MotionValue<f32>) -> Self { self.with(motion_param_i32_modifier(name, value)) }
+            #[inline] fn motion_path_length(self, progress: MotionValue<f32>, path_length: f32) -> Self { self.with(motion_path_length_modifier(progress, path_length)) }
+            #[inline] fn entering(self, preset: impl Into<EnterExitPreset>) -> Self { self.with(entering_modifier(preset)) }
+            #[inline] fn exiting(self, preset: impl Into<EnterExitPreset>) -> Self { self.with(exiting_modifier(preset)) }
+            #[inline] fn exiting_with(self, build: impl Fn() -> Option<EnterExitPreset> + 'static) -> Self { self.with(exiting_with_modifier(build)) }
+            #[inline] fn layout_mode(self, mode: LayoutAnimMode) -> Self { self.with(layout_modifier(mode)) }
+            #[inline] fn layout_id_with(self, id: &str, config: SharedElementConfig) -> Self { self.with(layout_id_modifier(id, config)) }
+            #[inline] fn layout_spring(self, spring: SpringSpec) -> Self { self.with(layout_spring_modifier(spring)) }
+            #[cfg(feature = "gestures")] #[inline] fn drag_with(self, controller: DragController) -> Self { self.with(crate::drag::drag_modifier(controller)) }
+            #[cfg(feature = "gestures")] #[inline] fn drag_controller_with_controls(self, controller: DragController, controls: DragControls) -> Self { self.with(crate::drag::drag_with_controls_modifier(controller, controls)) }
+            #[cfg(feature = "gestures")] #[inline] fn drag_handle(self, controls: DragControls) -> Self { self.with(crate::drag::drag_handle_modifier(controls)) }
+            #[cfg(feature = "gestures")] #[inline] fn pinch_zoom_controller(self, controller: PinchZoomController) -> Self { self.with(crate::drag::pinch_zoom_modifier(controller)) }
+            #[cfg(feature = "gestures")] #[inline] fn edge_swipe_scrub_with(self, controller: EdgeSwipeScrubController, sink: impl Fn(ProjectionCommand) + 'static) -> Self { self.with(crate::drag::edge_swipe_scrub_modifier(controller, sink)) }
         }
     )*};
 }

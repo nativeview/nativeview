@@ -29,17 +29,28 @@
 
 mod config;
 mod controller;
+mod controls;
 #[cfg(feature = "gestures")]
 mod edge_swipe;
+mod pinch;
 #[cfg(all(feature = "view", feature = "gestures"))]
 mod view;
 
 pub use config::{DragAxis, DragBounds, DragConfig, DEFAULT_ELASTIC_VIEWPORT};
 pub use controller::{DragCallback, DragController, DragState};
+pub use controls::{use_drag_controls, DragControls};
 #[cfg(feature = "gestures")]
 pub use edge_swipe::{
     EdgeSwipeScrubConfig, EdgeSwipeScrubController, DEFAULT_COMMIT_PROGRESS, DEFAULT_COMMIT_VELOCITY,
     DEFAULT_SCRUB_TRAVEL_DP,
 };
+pub use pinch::{
+    PinchZoomCallback, PinchZoomConfig, PinchZoomController, PinchZoomState,
+    DEFAULT_ELASTIC_LOG_RANGE, DEFAULT_MAX_SCALE, DEFAULT_MIN_SCALE,
+};
 #[cfg(all(feature = "view", feature = "gestures"))]
-pub use view::{drag_modifier, edge_swipe_scrub_modifier, DragModifier, EdgeSwipeScrubModifier};
+pub use view::{
+    drag_handle_modifier, drag_modifier, drag_with_controls_modifier, edge_swipe_scrub_modifier,
+    pinch_zoom_modifier, DragHandleModifier, DragModifier, EdgeSwipeScrubModifier,
+    PinchZoomModifier,
+};

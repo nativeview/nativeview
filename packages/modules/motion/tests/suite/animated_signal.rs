@@ -25,8 +25,9 @@ struct Run {
 
 /// Mounts a view animating to `target` (from its first value) and records every value shown.
 fn run(reduced: bool, initial: f32, animation: fn(f32) -> MotionAnimation) -> Run {
+    type MountedSignals = (Signal<f32>, Signal<bool>);
     let seen: Rc<RefCell<Vec<f32>>> = Rc::default();
-    let out: Rc<RefCell<Option<(Signal<f32>, Signal<bool>)>>> = Rc::default();
+    let out: Rc<RefCell<Option<MountedSignals>>> = Rc::default();
     let traits = ReactiveTraitStore::new_root(TraitStore::new());
     traits.set::<ReducedMotion>(reduced);
     let for_root = traits.clone();
@@ -77,7 +78,7 @@ impl Run {
             }
             self.frame(7);
         }
-        panic!("never settled: {:?}", self.seen.borrow().last());
+        assert_eq!(self.demand(), TickDemand::Idle, "never settled: {:?}", self.seen.borrow().last());
     }
 
     fn last(&self) -> f32 {

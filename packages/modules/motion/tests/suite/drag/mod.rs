@@ -5,6 +5,7 @@
 
 mod edge_swipe;
 mod physics;
+mod pinch_and_controls;
 mod view;
 
 use nativeview_abi::{EventFlags, NvGesturePhase, TimestampUs};

@@ -82,8 +82,8 @@ impl CAbiRuntime {
         if rc != NvRuntimeStatus::Ok.as_i32() {
             // SAFETY: Rejected registration leaves `ctx` owned by the caller.
             drop(unsafe { Box::from_raw(ctx.cast::<H>()) });
-            panic!("add_tick_hook failed: {rc}");
         }
+        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "add_tick_hook failed: {rc}");
         assert_ne!(hook_id, 0);
         hook_id
     }

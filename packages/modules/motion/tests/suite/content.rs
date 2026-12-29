@@ -248,6 +248,33 @@ fn reduced_motion_cross_fades_in_place() {
 }
 
 #[test]
+fn reduced_motion_width_change_drops_rtl_stagger_so_digits_cross_fade_in_unison() {
+    // £999.99 -> £1000.00 changes slot count (width change): under reduced motion every
+    // changed/inserted glyph must fade with 0ms stagger delay instead of staggering RTL.
+    let mut b = balance(
+        MotionPreference::Reduce,
+        99_999,
+        ContentTransition::numeric().duration_ms(200).stagger_ms(40),
+        false,
+    );
+    b.h.set(b.pence, 100_000);
+    let s = b.h.store();
+    for &slot in &slots(s) {
+        for &roller in &rollers(s, slot) {
+            let fader = s.children(roller)[0];
+            if let Some(pm) = read_presence_motion(s, fader) {
+                if let Some(enter) = pm.enter {
+                    assert_eq!(enter.delay_ms.0, 0, "entering fade delay must be 0 under reduced-motion width change");
+                }
+                if let Some((_, exit)) = pm.exit {
+                    assert_eq!(exit.delay_ms.0, 0, "exiting fade delay must be 0 under reduced-motion width change");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn identity_replaces_without_animating() {
     let mut b = balance(MotionPreference::Full, 3250, ContentTransition::identity(), false);
     b.h.set(b.pence, 4725);

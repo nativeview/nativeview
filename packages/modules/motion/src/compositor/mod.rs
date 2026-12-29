@@ -8,7 +8,7 @@ use core::fmt;
 
 use nativeview_abi::hash::HashSet;
 use nativeview_abi::NvScrollContainer;
-use nativeview_compositor::{CompositorFrameHook, StyleCascade, TargetsOf};
+use nativeview_compositor::{CompositorFrameHook, LayoutOffsets, StyleCascade, TargetsOf};
 use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
@@ -171,6 +171,101 @@ impl MotionDriver {
     pub(super) fn has_any_overrides(&self) -> bool {
         self.inner.has_any_direct_overrides()
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn after_layout_impl(
+        &mut self,
+        store: &NodeStore,
+        layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        scroll_of: &dyn Fn(NodeId) -> Option<(NvScrollContainer, (f32, f32))>,
+        offsets_of: Option<&dyn Fn(NodeId) -> LayoutOffsets>,
+        scroll_only: bool,
+        composite_dirty: &mut Vec<NodeId>,
+        paint_dirty: &mut Vec<NodeId>,
+    ) {
+        let c0 = composite_dirty.len();
+        let p0 = paint_dirty.len();
+        let had = self.has_any_overrides();
+
+        self.inner.sync_layout_rects_direct(layout_of, scroll_only);
+        self.rect_descendants
+            .sync_after_layout(&self.inner, store, layout_of);
+
+        self.inner
+            .sync_keyframes_layout_direct(layout_of, composite_dirty);
+        if !self.pending_kf_dirty.is_empty() {
+            let (mut c, mut p) = (Some(&mut *composite_dirty), Some(&mut *paint_dirty));
+            for (id, mask) in self.pending_kf_dirty.drain(..) {
+                push_channel_dirty(id, mask, &mut c, &mut p);
+            }
+        }
+
+        if self.inner.projection_ref().tracked_len() > 0 {
+            let proj = self.inner.projection_mut();
+            proj.on_layout(
+                &CompositorLayout { store, layout_of, scroll_of, offsets_of },
+                scroll_only,
+            );
+            self.projection_handle.apply_to(proj);
+            self.drain_projection(Some(composite_dirty), Some(paint_dirty), false);
+        }
+
+        if !scroll_only {
+            let (sc0, sp0) = (composite_dirty.len(), paint_dirty.len());
+            for id in self.pending_scroll_comp.drain(..) {
+                if store.is_live(id) && !composite_dirty[..sc0].contains(&id) {
+                    composite_dirty.push(id);
+                }
+            }
+            for id in self.pending_scroll_paint.drain(..) {
+                if store.is_live(id) && !paint_dirty[..sp0].contains(&id) {
+                    paint_dirty.push(id);
+                }
+            }
+            self.inner.sync_scroll_layout_direct(
+                store,
+                layout_of,
+                scroll_of,
+                composite_dirty,
+                paint_dirty,
+            );
+        }
+
+        if had || self.has_any_overrides() || composite_dirty.len() != c0 || paint_dirty.len() != p0 {
+            self.bump_override_epoch();
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn on_scroll_impl(
+        &mut self,
+        scroll_id: NodeId,
+        scroll_x: f32,
+        scroll_y: f32,
+        offsets_of: Option<&dyn Fn(NodeId) -> LayoutOffsets>,
+        composite_dirty: &mut Vec<NodeId>,
+        paint_dirty: &mut Vec<NodeId>,
+    ) {
+        let (c0, p0) = (composite_dirty.len(), paint_dirty.len());
+        self.inner.on_scroll_direct(scroll_id, scroll_x, scroll_y, composite_dirty, paint_dirty);
+        let moved = match offsets_of {
+            Some(f) => self.inner.projection_mut().set_scroll_offset_with_offsets(
+                scroll_id,
+                scroll_x,
+                scroll_y,
+                |id| {
+                    let o = f(id);
+                    (o.sticky, o.overlay_delta)
+                },
+            ),
+            None => self.inner.projection_mut().set_scroll_offset(scroll_id, scroll_x, scroll_y),
+        };
+        if moved {
+            self.drain_projection(Some(composite_dirty), Some(paint_dirty), false);
+        }
+        if composite_dirty.len() != c0 || paint_dirty.len() != p0 {
+            self.bump_override_epoch();
+        }
+    }
 }
 
 impl CompositorFrameHook for MotionDriver {
@@ -278,83 +373,37 @@ impl CompositorFrameHook for MotionDriver {
     }
 
     fn after_layout(
-        &mut self,
-        store: &NodeStore,
+        &mut self, store: &NodeStore,
         layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
         scroll_of: &dyn Fn(NodeId) -> Option<(NvScrollContainer, (f32, f32))>,
-        scroll_only: bool,
-        composite_dirty: &mut Vec<NodeId>,
-        paint_dirty: &mut Vec<NodeId>,
+        scroll_only: bool, composite_dirty: &mut Vec<NodeId>, paint_dirty: &mut Vec<NodeId>,
     ) {
-        let c0 = composite_dirty.len();
-        let p0 = paint_dirty.len();
-        let had = self.has_any_overrides();
+        self.after_layout_impl(store, layout_of, scroll_of, None, scroll_only, composite_dirty, paint_dirty);
+    }
 
-        self.inner.sync_layout_rects_direct(layout_of, scroll_only);
-        self.rect_descendants
-            .sync_after_layout(&self.inner, store, layout_of);
-
-        self.inner
-            .sync_keyframes_layout_direct(layout_of, composite_dirty);
-        if !self.pending_kf_dirty.is_empty() {
-            let (mut c, mut p) = (Some(&mut *composite_dirty), Some(&mut *paint_dirty));
-            for (id, mask) in self.pending_kf_dirty.drain(..) {
-                push_channel_dirty(id, mask, &mut c, &mut p);
-            }
-        }
-
-        if self.inner.projection_ref().tracked_len() > 0 {
-            let proj = self.inner.projection_mut();
-            proj.on_layout(&CompositorLayout { store, layout_of, scroll_of }, scroll_only);
-            self.projection_handle.apply_to(proj);
-            self.drain_projection(Some(composite_dirty), Some(paint_dirty), false);
-        }
-
-        if !scroll_only {
-            let (sc0, sp0) = (composite_dirty.len(), paint_dirty.len());
-            for id in self.pending_scroll_comp.drain(..) {
-                if store.is_live(id) && !composite_dirty[..sc0].contains(&id) {
-                    composite_dirty.push(id);
-                }
-            }
-            for id in self.pending_scroll_paint.drain(..) {
-                if store.is_live(id) && !paint_dirty[..sp0].contains(&id) {
-                    paint_dirty.push(id);
-                }
-            }
-            self.inner.sync_scroll_layout_direct(
-                store,
-                layout_of,
-                scroll_of,
-                composite_dirty,
-                paint_dirty,
-            );
-        }
-
-        if had || self.has_any_overrides() || composite_dirty.len() != c0 || paint_dirty.len() != p0 {
-            self.bump_override_epoch();
-        }
+    fn after_layout_with_offsets(
+        &mut self, store: &NodeStore,
+        layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        scroll_of: &dyn Fn(NodeId) -> Option<(NvScrollContainer, (f32, f32))>,
+        offsets_of: &dyn Fn(NodeId) -> LayoutOffsets,
+        scroll_only: bool, composite_dirty: &mut Vec<NodeId>, paint_dirty: &mut Vec<NodeId>,
+    ) {
+        self.after_layout_impl(store, layout_of, scroll_of, Some(offsets_of), scroll_only, composite_dirty, paint_dirty);
     }
 
     fn on_scroll(
-        &mut self,
-        _store: &NodeStore,
-        scroll_id: NodeId,
-        scroll_x: f32,
-        scroll_y: f32,
-        composite_dirty: &mut Vec<NodeId>,
-        paint_dirty: &mut Vec<NodeId>,
+        &mut self, _store: &NodeStore, scroll_id: NodeId, scroll_x: f32, scroll_y: f32,
+        composite_dirty: &mut Vec<NodeId>, paint_dirty: &mut Vec<NodeId>,
     ) {
-        let c0 = composite_dirty.len();
-        let p0 = paint_dirty.len();
-        self.inner
-            .on_scroll_direct(scroll_id, scroll_x, scroll_y, composite_dirty, paint_dirty);
-        if self.inner.projection_mut().set_scroll_offset(scroll_id, scroll_x, scroll_y) {
-            self.drain_projection(Some(composite_dirty), Some(paint_dirty), false);
-        }
-        if composite_dirty.len() != c0 || paint_dirty.len() != p0 {
-            self.bump_override_epoch();
-        }
+        self.on_scroll_impl(scroll_id, scroll_x, scroll_y, None, composite_dirty, paint_dirty);
+    }
+
+    fn on_scroll_with_offsets(
+        &mut self, _store: &NodeStore, scroll_id: NodeId, scroll_x: f32, scroll_y: f32,
+        offsets_of: &dyn Fn(NodeId) -> LayoutOffsets,
+        composite_dirty: &mut Vec<NodeId>, paint_dirty: &mut Vec<NodeId>,
+    ) {
+        self.on_scroll_impl(scroll_id, scroll_x, scroll_y, Some(offsets_of), composite_dirty, paint_dirty);
     }
 
     #[inline]

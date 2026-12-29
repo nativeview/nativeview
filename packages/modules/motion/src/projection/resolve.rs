@@ -169,7 +169,7 @@ impl ProjectionEngine {
             return;
         };
         let id = n.id;
-        let Some(layout) = n.layout else {
+        let Some(layout) = self.effective_layout(n) else {
             self.set_pose(slot, ProjectedPose::NONE);
             return;
         };

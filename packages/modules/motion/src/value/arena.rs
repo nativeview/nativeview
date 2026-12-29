@@ -589,22 +589,8 @@ impl MotionValueArena {
         };
         let elapsed = observer.presentation_elapsed_s(self, id);
         self.observer = Some(observer);
-        if let Some(t) = elapsed
-            && let Some(slot) = self.slots.get_mut(id.index())
-            && let Some(anim) = slot.anim.as_mut()
-        {
-            anim.seek(t);
-            let tint = slot.kind.tint(anim.value(), slot.color);
-            let moved = slot.value.to_bits() != anim.value().to_bits() || tint != slot.color;
-            slot.color = tint;
-            (slot.value, slot.velocity) = (anim.value(), anim.velocity());
-            if moved {
-                slot.changed_mask |= CHANGED_ALL;
-            }
-            self.publish_dirty |= moved;
-            if moved {
-                self.override_epoch = self.override_epoch.wrapping_add(1);
-            }
+        if let Some(t) = elapsed {
+            self.seek_slot_with_tail(id.index(), t);
         }
     }
 

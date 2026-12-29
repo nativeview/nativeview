@@ -50,9 +50,15 @@ pub trait ProjectionLayout {
     fn transform(&self, id: NodeId) -> Option<Transform2D>;
     /// `id`'s current scroll offset when the layout pass knows it (renderers that own scrolling);
     /// `None` keeps the offset last given to [`ProjectionEngine::set_scroll_offset`].
-    #[inline]
-    fn scroll_offset(&self, _id: NodeId) -> Option<[f32; 2]> {
-        None
+    #[inline] fn scroll_offset(&self, _id: NodeId) -> Option<[f32; 2]> { None }
+    /// CSS `position: sticky` offset `(dx, dy)` applied to `id` in logical points.
+    #[inline] fn sticky_offset(&self, _id: NodeId) -> [f32; 2] { [0.0; 2] }
+    /// Overlay-origin delta `Some([origin_x - rect.x, origin_y - rect.y])` when `id` is an open
+    /// hoisted top-layer overlay root (replacing ancestor scroll/transforms above `id`).
+    #[inline] fn overlay_origin_delta(&self, _id: NodeId) -> Option<[f32; 2]> { None }
+    /// Combined `(sticky_offset, overlay_origin_delta)` lookup avoiding duplicate per-node queries.
+    #[inline] fn layout_offsets(&self, id: NodeId) -> ([f32; 2], Option<[f32; 2]>) {
+        (self.sticky_offset(id), self.overlay_origin_delta(id))
     }
 }
 
@@ -111,6 +117,11 @@ pub(crate) struct PNode {
     pub scroll_all: [f32; 2],
     pub viewport_scroll: [f32; 2],
     pub scroll_seg: [f32; 2],
+    pub own_sticky: [f32; 2],
+    pub overlay_delta: Option<[f32; 2]>,
+    pub anc_sticky_raw: [f32; 2],
+    pub anc_sticky: [f32; 2],
+    pub anc_sticky_seg: [f32; 2],
     pub flight: Option<Flight>,
     /// Lead slot whose cross-fade this covered owner follows.
     pub follow: u32,
@@ -148,6 +159,11 @@ impl PNode {
             scroll_all: [0.0; 2],
             viewport_scroll: [0.0; 2],
             scroll_seg: [0.0; 2],
+            own_sticky: [0.0; 2],
+            overlay_delta: None,
+            anc_sticky_raw: [0.0; 2],
+            anc_sticky: [0.0; 2],
+            anc_sticky_seg: [0.0; 2],
             flight: None,
             follow: NO_SLOT,
             view: None,
@@ -164,7 +180,8 @@ impl PNode {
 pub struct ProjectionEngine {
     pub(crate) nodes: Vec<Option<PNode>>,
     pub(crate) tracked: Vec<u32>,
-    pub(crate) anc: Vec<(NodeId, [f32; 4])>,
+    /// Ancestor chain entries: `(ancestor_id, linear_2x2_matrix, sticky_or_overlay_delta)`.
+    pub(crate) anc: Vec<(NodeId, [f32; 4], [f32; 2])>,
     pub(crate) shared: SharedRegistry,
     pub(crate) offsets: Vec<(NodeId, [f32; 2])>,
     pub(crate) settled: Vec<NodeId>,
@@ -176,9 +193,7 @@ pub struct ProjectionEngine {
 
 impl ProjectionEngine {
     /// Creates an empty engine.
-    pub fn new() -> Self {
-        Self::default()
-    }
+    pub fn new() -> Self { Self::default() }
 
     /// Creates an empty engine under `preference`.
     pub fn with_preference(preference: MotionPreference) -> Self {
@@ -186,16 +201,10 @@ impl ProjectionEngine {
     }
 
     /// `true` while settle notifications wait in [`Self::drain_settled`].
-    #[inline]
-    pub fn has_settled(&self) -> bool {
-        !self.settled.is_empty()
-    }
+    #[inline] pub fn has_settled(&self) -> bool { !self.settled.is_empty() }
 
     /// Number of nodes carrying a projection spec.
-    #[inline]
-    pub fn tracked_len(&self) -> usize {
-        self.tracked.len()
-    }
+    #[inline] pub fn tracked_len(&self) -> usize { self.tracked.len() }
 
     /// `true` when no node carries a projection spec and nothing is pending.
     #[inline]
@@ -216,9 +225,7 @@ impl ProjectionEngine {
         self.tracked.iter().any(|&s| self.node(s).is_some_and(|n| n.pending_match && n.layout.is_some()))
     }
 
-    /// `true` when a tracked node has not been through a layout pass yet (an adapter whose layout
-    /// will not run, e.g. a projection attached to an already laid-out node, should replay the
-    /// last layout).
+    /// `true` when a tracked node has not been through a layout pass yet.
     pub fn needs_layout(&self) -> bool {
         self.tracked.iter().any(|&s| self.node(s).is_some_and(|n| !n.observed))
     }
@@ -240,12 +247,10 @@ impl ProjectionEngine {
     /// `id`'s current pose (`None` when it has none).
     #[inline]
     pub fn pose(&self, id: NodeId) -> Option<&ProjectedPose> {
-        let slot = self.slot_of(id)?;
-        self.node(slot).map(|n| &n.pose).filter(|p| !p.is_none())
+        self.node(self.slot_of(id)?).map(|n| &n.pose).filter(|p| !p.is_none())
     }
 
-    /// `id`'s current pose with its authored transform and opacity (the bases
-    /// [`ProjectedPose::apply_to`] composes over when no other animation overrides them).
+    /// `id`'s current pose with its authored transform and opacity.
     #[inline]
     pub fn pose_with_base(&self, id: NodeId) -> Option<(ProjectedPose, Transform2D, f32)> {
         let n = self.node(self.slot_of(id)?)?;
@@ -255,17 +260,12 @@ impl ProjectionEngine {
     /// Calls `f` for every tracked node (parents first after a layout).
     pub fn for_each_tracked(&self, mut f: impl FnMut(NodeId)) {
         for &slot in &self.tracked {
-            if let Some(n) = self.node(slot) {
-                f(n.id);
-            }
+            if let Some(n) = self.node(slot) { f(n.id); }
         }
     }
 
     /// `id`'s last observed layout box (`None` when hidden or untracked).
-    #[inline]
-    pub fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
-        self.node(self.slot_of(id)?)?.layout
-    }
+    #[inline] pub fn layout_of(&self, id: NodeId) -> Option<LayoutRect> { self.node(self.slot_of(id)?)?.layout }
 
     /// `true` while `id` has a flight (running, scrubbed, fading, or held).
     #[inline]

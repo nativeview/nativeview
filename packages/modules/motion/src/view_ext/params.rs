@@ -157,3 +157,39 @@ pub fn motion_param_i32_modifier(name: &str, value: MotionValue<f32>) -> MotionP
         true,
     )
 }
+
+/// Modifier behind `.motion_path_length(progress, path_length)`: derives a scoped
+/// `stroke-dashoffset` [`MotionValue`] at mount time, binds [`crate::STROKE_DASHOFFSET_PARAM_KEY`],
+/// and unbinds + disposes the derived slot on unmount (zero arena leaks).
+#[derive(Clone, Copy)]
+pub struct MotionPathLengthModifier {
+    progress: MotionValue<f32>,
+    path_length: f32,
+}
+
+impl Modifier for MotionPathLengthModifier {
+    fn apply(self, _cx: &mut MountCx<'_>, node: NodeId) {
+        let derived = self.progress.stroke_dashoffset(self.path_length);
+        let values = derived.values();
+        let z = (MotionValueId(0), 0);
+        let lanes = [(derived.id(), derived.generation()), z, z, z];
+        let key = crate::value::STROKE_DASHOFFSET_PARAM_KEY;
+        if values.bind_param_checked(node, key, NV_PARAM_OVERRIDE_F32, lanes) {
+            nativeview_reactive::on_cleanup(move || {
+                values.unbind_param_checked(node, key, NV_PARAM_OVERRIDE_F32, lanes);
+                derived.dispose();
+            });
+        } else {
+            derived.dispose();
+        }
+    }
+}
+
+/// `.motion_path_length(progress, path_length)` modifier (usable in a `ModifierList`).
+#[inline]
+pub fn motion_path_length_modifier(
+    progress: MotionValue<f32>,
+    path_length: f32,
+) -> MotionPathLengthModifier {
+    MotionPathLengthModifier { progress, path_length }
+}

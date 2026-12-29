@@ -392,3 +392,45 @@ fn direct_colors_share_the_clock_and_restart_from_the_interrupted_tint() {
     tl.play();
     assert_eq!(color.get(), red);
 }
+
+#[test]
+fn multi_part_timeline_carries_overshoot_with_zero_stitch_latency() {
+    // 24 contiguous 25ms linear steps (= 600ms) exceed MAX_ANIMATION_NODES and span 3 parts;
+    // stepping across every part boundary must carry leftover dt within the same tick with
+    // zero 1-frame stitch stall (`ceil(0.6 / dt)` exact frames, including non-dividing seams
+    // and ticks that cross multiple parts at once).
+    for (dt, expected_frames) in [
+        (0.025_f32, 24usize),
+        (0.016_f32, 38),
+        (0.037_f32, 17),
+        (0.125_f32, 5),
+        (0.350_f32, 2),
+    ] {
+        let values = MotionValues::new();
+        let x = values.create(0.0);
+        let mut tl = Timeline::new();
+        for i in 1..=24 {
+            tl = tl.to(x, linear(i as f32 * 10.0, 25));
+        }
+        assert_eq!(tl.total_duration_ms(), 600);
+        tl.play();
+        let mut frames = 0usize;
+        let mut elapsed = 0.0_f64;
+        while x.is_animating() && frames < expected_frames + 5 {
+            values.tick(dt);
+            frames += 1;
+            elapsed += f64::from(dt);
+            let want = ((elapsed / 0.600).min(1.0) * 240.0) as f32;
+            assert!(
+                (x.get() - want).abs() < 0.05,
+                "dt={dt} frame={frames} elapsed={elapsed:.6} got={} want={want}",
+                x.get()
+            );
+        }
+        assert!((x.get() - 240.0).abs() < 1e-3);
+        assert_eq!(
+            frames, expected_frames,
+            "dt={dt} must settle in exactly {expected_frames} frames with zero stitch latency"
+        );
+    }
+}

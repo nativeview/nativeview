@@ -31,6 +31,8 @@ struct FakeLayout<'a> {
     store: &'a NodeStore,
     rects: &'a HashMap<NodeId, LayoutRect>,
     offsets: &'a HashMap<NodeId, [f32; 2]>,
+    sticky: &'a HashMap<NodeId, [f32; 2]>,
+    overlay_deltas: &'a HashMap<NodeId, [f32; 2]>,
 }
 
 impl ProjectionLayout for FakeLayout<'_> {
@@ -46,6 +48,12 @@ impl ProjectionLayout for FakeLayout<'_> {
     fn scroll_offset(&self, id: NodeId) -> Option<[f32; 2]> {
         self.offsets.get(&id).copied()
     }
+    fn sticky_offset(&self, id: NodeId) -> [f32; 2] {
+        self.sticky.get(&id).copied().unwrap_or([0.0; 2])
+    }
+    fn overlay_origin_delta(&self, id: NodeId) -> Option<[f32; 2]> {
+        self.overlay_deltas.get(&id).copied()
+    }
 }
 
 pub(super) struct Harness {
@@ -53,13 +61,22 @@ pub(super) struct Harness {
     pub eng: ProjectionEngine,
     pub rects: HashMap<NodeId, LayoutRect>,
     pub offsets: HashMap<NodeId, [f32; 2]>,
+    pub sticky: HashMap<NodeId, [f32; 2]>,
+    pub overlay_deltas: HashMap<NodeId, [f32; 2]>,
 }
 
 impl Harness {
     pub fn new() -> Self {
         register_core_tables();
         let _ = Motion::slot();
-        Self { store: NodeStore::new(), eng: ProjectionEngine::new(), rects: HashMap::new(), offsets: HashMap::new() }
+        Self {
+            store: NodeStore::new(),
+            eng: ProjectionEngine::new(),
+            rects: HashMap::new(),
+            offsets: HashMap::new(),
+            sticky: HashMap::new(),
+            overlay_deltas: HashMap::new(),
+        }
     }
 
     /// Commits `f` and feeds the engine like the hook does.
@@ -74,7 +91,16 @@ impl Harness {
     }
 
     pub fn layout(&mut self) {
-        self.eng.on_layout(&FakeLayout { store: &self.store, rects: &self.rects, offsets: &self.offsets }, false);
+        self.eng.on_layout(
+            &FakeLayout {
+                store: &self.store,
+                rects: &self.rects,
+                offsets: &self.offsets,
+                sticky: &self.sticky,
+                overlay_deltas: &self.overlay_deltas,
+            },
+            false,
+        );
     }
 
     pub fn scroll(&mut self, id: NodeId, x: f32, y: f32) -> bool {

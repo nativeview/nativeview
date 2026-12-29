@@ -209,3 +209,185 @@ fn layout_projection_payloads_reject_unknown_layers_and_reserved_bits() {
         assert_eq!(LayoutProjection::decode_bytes(&bytes(&bad)), None, "{what}");
     }
 }
+
+#[test]
+fn canonical_viewport_rects_include_sticky_overlay_and_scaled_scroller_deltas() {
+    let mut t = Harness::new();
+    // 1. Sticky offset on a node shifts its canonical viewport rect cleanly.
+    let (scroller, sticky_header, item) = t.commit(|tx| {
+        let s = node(tx, NodeId::ROOT, None);
+        let h = node(tx, s, None);
+        let item = node(tx, h, layout(LayoutAnimMode::Bounds));
+        (s, h, item)
+    });
+    t.rects.insert(scroller, rect(0.0, 0.0, 300.0, 400.0));
+    t.rects.insert(sticky_header, rect(0.0, 20.0, 300.0, 40.0));
+    t.rects.insert(item, rect(10.0, 24.0, 80.0, 30.0));
+    t.offsets.insert(scroller, [0.0, 100.0]);
+    t.sticky.insert(sticky_header, [0.0, 100.0]);
+    t.layout();
+    let v = t.eng.static_view(t.eng.slot_of(item).unwrap()).unwrap();
+    assert!((v.y - 24.0).abs() < 1e-3, "sticky +100 cancels scroll -100 (got y={})", v.y);
+
+    // 2. Overlay-origin delta shifts a descendant and isolates it from outer scroll/transforms.
+    let (outer_scroll, overlay_root, ov_child) = t.commit(|tx| {
+        let os = node(tx, NodeId::ROOT, None);
+        tx.edit::<Transform>(os).scale_x(2.0).scale_y(2.0);
+        let ov = node(tx, os, None);
+        let c = node(tx, ov, layout(LayoutAnimMode::Bounds));
+        (os, ov, c)
+    });
+    t.rects.insert(outer_scroll, rect(0.0, 0.0, 400.0, 400.0));
+    t.rects.insert(overlay_root, rect(10.0, 10.0, 120.0, 80.0));
+    t.rects.insert(ov_child, rect(20.0, 30.0, 50.0, 20.0));
+    t.offsets.insert(outer_scroll, [0.0, 75.0]);
+    t.overlay_deltas.insert(overlay_root, [140.0, 90.0]);
+    t.layout();
+    let ov_v = t.eng.static_view(t.eng.slot_of(ov_child).unwrap()).unwrap();
+    assert!((ov_v.x - 160.0).abs() < 1e-3 && (ov_v.y - 120.0).abs() < 1e-3, "got {ov_v:?}");
+
+    // 3. Node inside a 2x scaled scroller uses exact scaled viewport scroll delta (-100) for its
+    // canonical viewport rect and unscaled scroll (-50) for its promoted top-layer parent map.
+    let (scaled_sc, src) = t.commit(|tx| {
+        let sc = node(tx, NodeId::ROOT, None);
+        tx.edit::<Transform>(sc).scale_x(2.0).scale_y(2.0);
+        let a = node(tx, sc, layout(LayoutAnimMode::Bounds));
+        (sc, a)
+    });
+    t.rects.insert(scaled_sc, rect(0.0, 0.0, 200.0, 200.0));
+    t.rects.insert(src, rect(10.0, 100.0, 40.0, 40.0));
+    t.offsets.insert(scaled_sc, [0.0, 50.0]);
+    t.layout();
+    let src_slot = t.eng.slot_of(src).unwrap();
+    let pm_non_promoted = t.eng.parent_map(src_slot, false, false);
+    let pm_promoted = t.eng.parent_map(src_slot, true, true);
+    assert!(
+        (pm_non_promoted[5] - (-200.0)).abs() < 1e-3,
+        "2x scale around center (100,100) + scaled scroll -100 yields ty=-200, got {}",
+        pm_non_promoted[5]
+    );
+    assert!(
+        (pm_promoted[5] - (-50.0)).abs() < 1e-3,
+        "promoted parent_map matches LaidOutScene::promoted_box (untransformed scroll -50), got {}",
+        pm_promoted[5]
+    );
+}
+
+#[test]
+fn nested_projecting_sticky_header_and_child_scroll_without_double_counting() {
+    for scale in [1.0f32, 2.0] {
+        let mut t = Harness::new();
+        let (scroller, header, child) = t.commit(|tx| {
+            let s = node(tx, NodeId::ROOT, None);
+            let h = node(tx, s, layout(LayoutAnimMode::Bounds));
+            if (scale - 1.0).abs() > 1e-3 {
+                tx.edit::<Transform>(h).scale_x(scale).scale_y(scale);
+            }
+            let c = node(tx, h, layout(LayoutAnimMode::Bounds));
+            (s, h, c)
+        });
+        t.rects.insert(scroller, rect(0.0, 0.0, 300.0, 400.0));
+        t.rects.insert(header, rect(0.0, 20.0, 100.0, 100.0)); // center (50, 70)
+        t.rects.insert(child, rect(50.0, 70.0, 10.0, 10.0)); // center (55, 75), +5,+5 from header center
+        t.layout();
+
+        let h_slot = t.eng.slot_of(header).unwrap();
+        let c_slot = t.eng.slot_of(child).unwrap();
+
+        // Step 1: scroll=50, header sticky=30 -> header pins at y=0 (net viewport shift -20).
+        t.offsets.insert(scroller, [0.0, 50.0]);
+        t.sticky.insert(header, [0.0, 30.0]);
+        let offsets = |id: NodeId| {
+            (
+                t.sticky.get(&id).copied().unwrap_or([0.0; 2]),
+                t.overlay_deltas.get(&id).copied(),
+            )
+        };
+        t.eng.set_scroll_offset_with_offsets(scroller, 0.0, 50.0, offsets);
+        let hv1 = t.eng.static_view(h_slot).unwrap();
+        let cv1 = t.eng.static_view(c_slot).unwrap();
+        // Header effective box is (0, 50, 100, 100) scrolled by -50 => (0, 0, 100, 100), center (50, 50).
+        // Child center is +5,+5 from header center, scaled by `scale` => (50 + 5*scale, 50 + 5*scale).
+        assert!((hv1.y - 0.0).abs() < 1e-3, "scale={scale}: step1 header y={}", hv1.y);
+        let expect_c_cx = 50.0 + 5.0 * scale;
+        let expect_c_cy = 50.0 + 5.0 * scale;
+        assert!(
+            ((cv1.x + cv1.width * 0.5) - expect_c_cx).abs() < 1e-3
+                && ((cv1.y + cv1.height * 0.5) - expect_c_cy).abs() < 1e-3,
+            "scale={scale}: step1 child={cv1:?}, expected center=({expect_c_cx}, {expect_c_cy})"
+        );
+        assert!(
+            t.eng.pose(header).is_none_or(|p| !p.has_transform())
+                && t.eng.pose(child).is_none_or(|p| !p.has_transform()),
+            "scale={scale}: step1 poses must stay settled without spurious FLIP"
+        );
+
+        // Step 2: scroll=100, header sticky=80 -> header stays pinned at y=0 (net delta 0!).
+        t.offsets.insert(scroller, [0.0, 100.0]);
+        t.sticky.insert(header, [0.0, 80.0]);
+        let offsets2 = |id: NodeId| {
+            (
+                t.sticky.get(&id).copied().unwrap_or([0.0; 2]),
+                t.overlay_deltas.get(&id).copied(),
+            )
+        };
+        t.eng.set_scroll_offset_with_offsets(scroller, 0.0, 100.0, offsets2);
+        let hv2 = t.eng.static_view(h_slot).unwrap();
+        let cv2 = t.eng.static_view(c_slot).unwrap();
+        assert!((hv2.y - 0.0).abs() < 1e-3, "scale={scale}: step2 pinned header y={}", hv2.y);
+        assert!(
+            ((cv2.x + cv2.width * 0.5) - expect_c_cx).abs() < 1e-3
+                && ((cv2.y + cv2.height * 0.5) - expect_c_cy).abs() < 1e-3,
+            "scale={scale}: step2 pinned child={cv2:?}, expected center=({expect_c_cx}, {expect_c_cy})"
+        );
+        assert!(
+            t.eng.pose(header).is_none_or(|p| !p.has_transform())
+                && t.eng.pose(child).is_none_or(|p| !p.has_transform()),
+            "scale={scale}: step2 poses must stay settled while pinned"
+        );
+    }
+}
+
+#[test]
+fn non_projecting_scaled_sticky_ancestor_uses_outer_transforms_only() {
+    let mut t = Harness::new();
+    let (outer, mid, item) = t.commit(|tx| {
+        let o = node(tx, NodeId::ROOT, None);
+        tx.edit::<Transform>(o).scale_x(3.0).scale_y(3.0);
+        let m = node(tx, o, None);
+        tx.edit::<Transform>(m).scale_x(2.0).scale_y(2.0);
+        let i = node(tx, m, layout(LayoutAnimMode::Bounds));
+        (o, m, i)
+    });
+    t.rects.insert(outer, rect(0.0, 0.0, 0.0, 0.0)); // scales 3x around (0, 0)
+    t.rects.insert(mid, rect(0.0, 0.0, 100.0, 100.0)); // scales 2x around (50, 50)
+    t.rects.insert(item, rect(50.0, 50.0, 10.0, 10.0)); // center (55, 55), +5,+5 from mid center
+    t.sticky.insert(mid, [0.0, 100.0]);
+    t.layout();
+
+    let slot = t.eng.slot_of(item).unwrap();
+    let v1 = t.eng.static_view(slot).unwrap();
+    // Mid's sticky (+100) is scaled ONLY by outer (3x -> +300), NOT by mid's own 2x!
+    // Mid scales item center (55,55) -> (60,60), + sticky (0,100) -> (60,160), outer 3x -> (180,480).
+    assert!(
+        ((v1.x + v1.width * 0.5) - 180.0).abs() < 1e-3
+            && ((v1.y + v1.height * 0.5) - 480.0).abs() < 1e-3,
+        "expected center (180, 480), got {v1:?}"
+    );
+
+    // Updating sticky from 100 -> 150 via set_scroll_offset_with_offsets shifts by outer 3x * 50 = +150 -> (180, 630).
+    t.sticky.insert(mid, [0.0, 150.0]);
+    let offsets = |id: NodeId| {
+        (
+            t.sticky.get(&id).copied().unwrap_or([0.0; 2]),
+            t.overlay_deltas.get(&id).copied(),
+        )
+    };
+    t.eng.set_scroll_offset_with_offsets(outer, 0.0, 0.0, offsets);
+    let v2 = t.eng.static_view(slot).unwrap();
+    assert!(
+        ((v2.x + v2.width * 0.5) - 180.0).abs() < 1e-3
+            && ((v2.y + v2.height * 0.5) - 630.0).abs() < 1e-3,
+        "expected center (180, 630), got {v2:?}"
+    );
+}

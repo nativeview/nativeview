@@ -338,9 +338,19 @@ fn apply(change: &Change, segs: &[Rc<SegmentState>], texts: &[String], value: Op
         },
     });
     // Changed slots in text order (removed ones where they stood), staggered.
+    // Under reduced motion, drop right-to-left character stagger on width changes
+    // (e.g. `£999.99 -> £1,000.00`) so old digits cross-fade cleanly in unison instead
+    // of vanishing before newly inserted digits fade in.
+    let reduced = untrack(|| change.reduced.get());
+    let mut width_changed = false;
     let mut order = Vec::new();
     for (k, seg) in segs.iter().enumerate() {
         let diff = seg.diff.borrow();
+        if !diff.removed().is_empty()
+            || diff.slots().iter().any(|s| s.change == SlotChange::Inserted)
+        {
+            width_changed = true;
+        }
         let mut removed = diff.removed().iter().peekable();
         for (i, slot) in diff.slots().iter().enumerate() {
             while let Some(&(id, _)) = removed.next_if(|r| r.1 == i) {
@@ -352,11 +362,15 @@ fn apply(change: &Change, segs: &[Rc<SegmentState>], texts: &[String], value: Op
         }
         order.extend(removed.map(|&(id, _)| (k, id)));
     }
+    let drop_stagger = reduced && width_changed;
     {
         let mut delays = change.delays.borrow_mut();
         delays.clear();
         let n = order.len();
-        delays.extend(order.iter().enumerate().map(|(i, &key)| (key, change.transition.stagger.delay_for(i, n))));
+        delays.extend(order.iter().enumerate().map(|(i, &key)| {
+            let d = if drop_stagger { 0 } else { change.transition.stagger.delay_for(i, n) };
+            (key, d)
+        }));
     }
     for seg in segs {
         let diff = seg.diff.borrow();
