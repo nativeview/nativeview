@@ -442,7 +442,7 @@ impl CosmicTextEngine {
                         if gx.is_finite() && gy.is_finite() && g.font_size.is_finite() {
                             out.glyphs.push(ParagraphGlyph {
                                 font_id: g.font_id, glyph_id: crate::GlyphId(g.glyph_id), font_size: g.font_size,
-                                font_weight: run.font_weight, color: fg, run_idx: *run_idx as u32, x: gx, y: gy,
+                                font_weight: crate::sanitize_font_weight(run.font_weight), color: fg, run_idx: *run_idx as u32, x: gx, y: gy,
                             });
                         }
                     };

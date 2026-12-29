@@ -1,7 +1,6 @@
 //! The weight a font family can give when it is asked for one it does not have.
 
 use cosmic_text::fontdb;
-use cosmic_text::skrifa::{FontRef, MetadataProvider, Tag};
 use cosmic_text::{Attrs, Family, Style, Weight};
 
 use crate::cache::sanitize_font_weight;
@@ -12,16 +11,6 @@ use crate::fallback::FontSystemSlot;
 pub(crate) struct FaceWeights {
     faces: usize,
     found: Vec<((u16, Style), String, u16)>,
-}
-
-/// Whether the face is a variable one that can take on `weight`.
-fn covers_weight(db: &fontdb::Database, face: fontdb::ID, weight: u16) -> bool {
-    let covers = db.with_face_data(face, |data, index| {
-        let axes = FontRef::from_index(data, index).ok()?.axes();
-        let axis = axes.get_by_tag(Tag::new(b"wght"))?;
-        Some((axis.min_value()..=axis.max_value()).contains(&f32::from(weight)))
-    });
-    covers.flatten() == Some(true)
 }
 
 impl FontSystemSlot {
@@ -60,12 +49,11 @@ impl FontSystemSlot {
             style,
         };
         let face = db.query(&query).and_then(|id| db.face(id));
-        let nearest = match face {
-            Some(face) if face.weight.0 != weight && !covers_weight(db, face.id, weight) => {
-                face.weight.0
-            }
-            _ => weight,
-        };
+        let nearest = face.map_or(weight, |face| {
+            crate::FontAxes::read(db, face.id)
+                .and_then(|axes| axes.weight(weight))
+                .map_or(face.weight.0, |w| w.round() as u16)
+        });
         known
             .found
             .push(((weight, style), name.to_owned(), nearest));

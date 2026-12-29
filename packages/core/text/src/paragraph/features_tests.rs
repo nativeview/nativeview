@@ -180,3 +180,72 @@ fn optical_size_override_changes_kerning_wrap_and_hit_geometry_together() {
     assert_eq!(engine.paragraph_text_layout(&unwrapped, width).lines.len(), 1);
     assert_eq!(engine.paragraph_text_layout(&wrapped, width).lines.len(), 2);
 }
+
+#[test]
+fn placeholder_run_default_weight_agrees_with_the_shaped_face() {
+    use nativeview_abi::{TextRunFlags, NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS};
+    let Some((engine, family)) = sf_engine() else { return };
+    let mut label = run("AV", &family, 16.0, &[]);
+    label.font_weight = 0;
+    let mut widget = run("\u{fffc}", &family, 12.0, &[]);
+    widget.text_off = ArenaOffset(2);
+    widget.run_flags = TextRunFlags::PLACEHOLDER;
+    let mut p = para("AV\u{fffc}", &family, vec![label, widget], &[]);
+    p.span.flags |= NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS;
+    let mut out = ShapedParagraph::default();
+    assert!(engine.shape_paragraph(&p, 500.0, &mut out));
+    assert_eq!(out.glyphs.len(), 2);
+    assert!(out.glyphs.iter().all(|g| g.font_weight == 400));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn color_boundaries_preserve_kerning_ligatures_and_arabic_joining() {
+    for (file, first, last) in [
+        ("SFNS.ttf", "A", "V"),
+        ("SFNS.ttf", "f", "i"),
+        ("SFArabic.ttf", "مر", "حبا"),
+    ] {
+        let mut db = cosmic_text::fontdb::Database::new();
+        db.load_font_file(format!("/System/Library/Fonts/{file}")).unwrap();
+        let family = db.faces().next().unwrap().families[0].0.clone();
+        let engine = CosmicTextEngine::with_locale_and_db("en-US", db);
+        let text = format!("{first}{last}");
+        let mut right = run(last, &family, 20.0, &[]);
+        right.text_off = ArenaOffset(first.len() as u32);
+        right.color = 0xFFFF_00FF;
+        let shape = |runs| {
+            let p = para(&text, &family, runs, &[]);
+            let mut out = ShapedParagraph::default();
+            assert!(engine.shape_paragraph(&p, 500.0, &mut out));
+            out.glyphs
+        };
+        let full = shape(vec![run(&text, &family, 20.0, &[])]);
+        let split = shape(vec![run(first, &family, 20.0, &[]), right]);
+        assert!(!full.is_empty());
+        assert_eq!(full.len(), split.len(), "{text}");
+        for (a, b) in full.iter().zip(&split) {
+            assert_eq!((a.glyph_id, a.x, a.y), (b.glyph_id, b.x, b.y), "{text}");
+        }
+        if split.len() > 1 {
+            assert!(split.iter().any(|g| g.run_idx == 1 && g.color.to_u32() == right.color));
+        }
+    }
+}
+
+#[test]
+fn balanced_height_probe_emits_only_paragraphs_laid_out_at_the_current_width() {
+    use nativeview_tables::tables::TextWrap;
+    let Some((engine, family)) = sf_engine() else { return };
+    let text = "one\ntwo\nthree\nfour";
+    let mut r = run(text, &family, 32.0, &[]);
+    r.line_height_unit = nativeview_abi::NV_LINE_HEIGHT_POINTS;
+    r.line_height = 4.0;
+    let mut p = para(text, &family, vec![r], &[]);
+    p.span.max_lines = 1;
+    p.span.text_wrap = TextWrap::Balance as u8;
+    let mut fs = engine.lock_font_system();
+    let buffer = super::build_paragraph_buffer(&mut fs, &p.as_view(), Some(300.0)).unwrap();
+    let lines = buffer.layout_runs().map(|r| r.line_i).collect::<Vec<_>>();
+    assert_eq!(lines, [0, 1]);
+}

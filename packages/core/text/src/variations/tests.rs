@@ -1,0 +1,150 @@
+use super::*;
+use crate::{CosmicTextEngine, ShapedRuns, TextAlign};
+use cosmic_text::{Attrs, Buffer, Color, Family, Metrics, Shaping, Style, Wrap};
+
+fn inter() -> CosmicTextEngine {
+    let mut db = fontdb::Database::new();
+    db.load_font_file(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tools/export-fonts/assets/InterVariable.ttf"
+    ))
+    .unwrap();
+    let family = db.faces().next().unwrap().families[0].0.clone();
+    db.set_sans_serif_family(family);
+    CosmicTextEngine::with_locale_and_db("en-US", db)
+}
+
+#[test]
+fn shaped_glyphs_keep_their_own_spacing_color_metrics_and_synthetic_italic() {
+    use cosmic_text::CacheKeyFlags;
+    let engine = inter();
+    let mut slot = engine.lock_font_system();
+    let layout = |font_system: &mut crate::fallback::FontSystemSlot, spacing| {
+        let mut buffer = Buffer::new_empty(Metrics::new(21.0, 28.0));
+        let base = Attrs::new().family(Family::SansSerif).metadata(1);
+        let changed = base
+            .clone()
+            .color(Color::rgb(20, 40, 60))
+            .style(Style::Italic)
+            .metrics(Metrics::new(21.0, 31.0))
+            .letter_spacing(spacing);
+        buffer.set_rich_text(
+            [("A", base.clone()), ("B", changed)],
+            &base,
+            Shaping::Advanced,
+            None,
+        );
+        let text = ShapedText::plain(buffer, font_system);
+        text.layout_runs().next().unwrap().glyphs.to_vec()
+    };
+    let normal = layout(&mut slot, 0.0);
+    let spaced = layout(&mut slot, 0.25);
+    assert_eq!(spaced.len(), 2);
+    assert_eq!(spaced[0].color_opt, None);
+    assert_eq!(spaced[1].color_opt, Some(Color::rgb(20, 40, 60)));
+    assert_eq!(spaced[1].line_height_opt, Some(31.0));
+    assert!(
+        spaced[1]
+            .cache_key_flags
+            .contains(CacheKeyFlags::FAKE_ITALIC)
+    );
+    assert_eq!(spaced[0].w, normal[0].w);
+    assert!((spaced[1].w - normal[1].w - 5.25).abs() < 0.001);
+}
+
+#[test]
+fn reordered_fallback_keeps_the_intervening_cluster_exactly_once() {
+    let engine = inter();
+    let mut slot = engine.lock_font_system();
+    let attrs = Attrs::new();
+    let input = BufferLine::new(
+        "abc",
+        cosmic_text::LineEnding::None,
+        cosmic_text::AttrsList::new(&attrs),
+        Shaping::Advanced,
+    );
+    let mut line = ShapeLine::new(
+        &mut slot.fs,
+        input.text(),
+        input.attrs_list(),
+        Shaping::Advanced,
+        8,
+    );
+    let glyphs = &mut line.spans[0].words[0].glyphs;
+    assert_eq!(glyphs.len(), 3);
+    glyphs.swap(1, 2);
+    glyphs[2].font_id = fontdb::ID::dummy();
+    let crate::fallback::FontSystemSlot { fs, variations, .. } = &mut *slot;
+    variations.apply(fs, &mut line, &input, 18.0, None, 8);
+    let starts = line.spans[0].words[0]
+        .glyphs
+        .iter()
+        .map(|g| g.start)
+        .collect::<Vec<_>>();
+    assert_eq!(starts, [0, 2, 1]);
+}
+
+#[test]
+fn a_static_tab_uses_the_updated_variable_run_advance() {
+    let engine = inter();
+    engine.load_font_bytes(crate::tests::build_minimal_test_ttf(
+        "TabFace", 400, false, false,
+    ));
+    let mut slot = engine.lock_font_system();
+    let mut source = Buffer::new_empty(Metrics::new(32.0, 40.0));
+    source.set_wrap(Wrap::None);
+    let base = Attrs::new().family(Family::SansSerif);
+    let tab = Attrs::new().family(Family::Name("TabFace"));
+    source.set_rich_text(
+        [("AV", base.clone()), ("\tX", tab)],
+        &base,
+        Shaping::Advanced,
+        None,
+    );
+    let text = ShapedText::plain(source, &mut slot);
+    let line = text.layout_runs().next().unwrap();
+    assert_ne!(line.glyphs[0].font_id, line.glyphs[2].font_id);
+    assert!(
+        (line.glyphs[3].x - 8.0 * 0.3 * 32.0).abs() < 0.001,
+        "{:?}",
+        line.glyphs
+    );
+}
+
+#[test]
+fn clearing_or_critical_trim_during_shaping_invalidates_on_the_next_lock() {
+    let engine = inter();
+    for critical in [true, false] {
+        let mut out = ShapedRuns::default();
+        engine.shape_runs("Test", 19.0, 400, TextAlign::Left, None, 0.0, &mut out);
+        let slot = engine.lock_font_system();
+        assert!(!slot.variations.faces.is_empty());
+        if critical {
+            engine.trim_memory(nativeview_resources::MemoryPressureLevel::Critical);
+        } else {
+            engine.clear_caches();
+        }
+        drop(slot);
+        assert!(engine.lock_font_system().variations.faces.is_empty());
+    }
+}
+
+#[test]
+fn scaled_outline_hits_do_not_need_the_shaping_cache_or_font_lock() {
+    let engine = inter();
+    let id = engine.with_font_system(|fs| fs.db().faces().next().unwrap().id);
+    let glyph = engine
+        .glyph_outline_scaled(id, 1, 19.0, 400, &[])
+        .unwrap()
+        .0;
+    assert!(engine.lock_font_system().variations.faces.is_empty());
+    engine.with_font_system(|_| {
+        let cached = engine
+            .glyph_outline_scaled(id, 1, 19.0, 400, &[])
+            .unwrap()
+            .0;
+        assert!(std::sync::Arc::ptr_eq(&glyph, &cached));
+    });
+    engine.invalidate_text_scale();
+    assert_eq!(engine.outline_cache_len(), 0);
+}

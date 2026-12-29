@@ -7,6 +7,12 @@ pub(crate) fn build_minimal_test_ttf(
     italic: bool,
     monospaced: bool,
 ) -> Vec<u8> {
+    build_test_ttf(family, weight, italic, monospaced, None)
+}
+
+pub(super) fn build_test_ttf(
+    family: &str, weight: u16, italic: bool, monospaced: bool, weight_bounds: Option<(u16, u16)>,
+) -> Vec<u8> {
     const NUM_GLYPHS: u16 = 123;
     fn push_u16(b: &mut Vec<u8>, v: u16) {
         b.extend_from_slice(&v.to_be_bytes());
@@ -173,7 +179,7 @@ pub(crate) fn build_minimal_test_ttf(
         post[12..16].copy_from_slice(&1u32.to_be_bytes());
     }
 
-    let tables: [([u8; 4], Vec<u8>); 10] = [
+    let mut tables = vec![
         (*b"OS/2", os2),
         (*b"cmap", cmap),
         (*b"glyf", glyf),
@@ -185,6 +191,20 @@ pub(crate) fn build_minimal_test_ttf(
         (*b"name", name),
         (*b"post", post),
     ];
+    if let Some((min, max)) = weight_bounds {
+        let mut fvar = Vec::new();
+        // OpenType 1.0 header, one 20-byte axis, zero named instances.
+        for value in [1, 0, 16, 2, 1, 20, 0, 8] {
+            push_u16(&mut fvar, value);
+        }
+        fvar.extend_from_slice(b"wght");
+        for value in [min, weight, max] {
+            push_u32(&mut fvar, u32::from(value) << 16);
+        }
+        push_u16(&mut fvar, 0);
+        push_u16(&mut fvar, 256);
+        tables.insert(2, (*b"fvar", fvar));
+    }
     let n = tables.len() as u16;
     let mut out = Vec::new();
     push_u32(&mut out, 0x0001_0000);

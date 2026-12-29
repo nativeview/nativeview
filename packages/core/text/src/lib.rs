@@ -61,7 +61,7 @@ pub use paragraph::{effective_paragraph_align, ParagraphGlyph, ShapedParagraph, 
 
 use cache::MeasureCacheEntry;
 use fallback::FontSystemSlot;
-use outline::{CachedOutlineEntry, MAX_OUTLINE_CACHE_BYTES, MAX_OUTLINE_CACHE_ENTRIES};
+use outline::{OutlineCache, MAX_OUTLINE_CACHE_BYTES};
 
 const MAX_MEASURE_CACHE_ENTRIES: usize = 4096;
 const MAX_MEASURE_CACHE_BYTES: usize = 2 * 1024 * 1024;
@@ -82,7 +82,7 @@ pub struct CosmicTextEngine {
     pub(crate) inline_flow_cache:
         Mutex<SlabLru<u64, paragraph::CachedInlineFlow, IdentityU64BuildHasher>>,
     pub(crate) inline_flow_scratch: Mutex<Option<paragraph::InlineFlowScratch>>,
-    pub(crate) outline_cache: Mutex<SlabLru<u64, CachedOutlineEntry, IdentityU64BuildHasher>>,
+    pub(crate) outline_cache: Mutex<OutlineCache>,
     pub(crate) has_system_fonts: AtomicBool,
     pub(crate) loaded_font_count: AtomicUsize,
     pub(crate) font_epoch: AtomicU64,
@@ -419,12 +419,7 @@ impl CosmicTextEngine {
                 IdentityU64BuildHasher,
             )),
             inline_flow_scratch: Mutex::new(None),
-            outline_cache: Mutex::new(SlabLru::with_initial_capacity_and_hasher(
-                MAX_OUTLINE_CACHE_ENTRIES,
-                MAX_OUTLINE_CACHE_BYTES,
-                256,
-                IdentityU64BuildHasher,
-            )),
+            outline_cache: Mutex::default(),
             has_system_fonts: AtomicBool::new(has_system_fonts),
             loaded_font_count: AtomicUsize::new(loaded_font_count),
             font_epoch: AtomicU64::new(0),
@@ -475,9 +470,6 @@ impl CosmicTextEngine {
 
     /// Clears the cached text-measurement, paragraph hit-test, and glyph-outline LRU tables.
     pub fn clear_caches(&self) {
-        if let Ok(mut system) = self.font_system.try_lock() {
-            system.variations = Default::default();
-        }
         if let Ok(mut guard) = self.measure_cache.lock() {
             guard.clear();
         }
@@ -526,11 +518,10 @@ impl CosmicTextEngine {
     /// returns exact reclaimed bytes and evicted entries.
     pub fn trim_memory(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
         fn trim_cache<V>(
-            m: &Mutex<SlabLru<u64, V, IdentityU64BuildHasher>>,
+            g: &mut SlabLru<u64, V, IdentityU64BuildHasher>,
             max_bytes: usize,
             level: MemoryPressureLevel,
         ) -> (usize, usize) {
-            let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
             let (b0, e0) = (g.live_bytes(), g.len());
             let target = level.trim_target_bytes(max_bytes);
             if target == 0 {
@@ -540,17 +531,20 @@ impl CosmicTextEngine {
             }
             (b0.saturating_sub(g.live_bytes()), e0.saturating_sub(g.len()))
         }
-        let (b1, e1) = trim_cache(&self.measure_cache, MAX_MEASURE_CACHE_BYTES, level);
-        let (b2, e2) = trim_cache(&self.para_hit_cache, MAX_PARA_HIT_CACHE_BYTES, level);
-        let (b3, e3) = trim_cache(&self.outline_cache, MAX_OUTLINE_CACHE_BYTES, level);
-        let (b4, e4) = trim_cache(&self.inline_flow_cache, MAX_INLINE_FLOW_CACHE_BYTES, level);
-        if level.trim_target_bytes(MAX_INLINE_FLOW_CACHE_BYTES) == 0 {
-            if let Ok(mut slot) = self.inline_flow_scratch.lock() {
-                *slot = None;
+        let (b1, e1) = trim_cache(&mut self.measure_cache.lock().unwrap_or_else(|e| e.into_inner()), MAX_MEASURE_CACHE_BYTES, level);
+        let (b2, e2) = trim_cache(&mut self.para_hit_cache.lock().unwrap_or_else(|e| e.into_inner()), MAX_PARA_HIT_CACHE_BYTES, level);
+        let (b3, e3) = {
+            let mut cache = self.outline_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if level.trim_target_bytes(MAX_OUTLINE_CACHE_BYTES) == 0 {
+                cache.axes.clear();
             }
-            if let Ok(mut system) = self.font_system.try_lock() {
-                system.variations = Default::default();
-            }
+            trim_cache(&mut cache.entries, MAX_OUTLINE_CACHE_BYTES, level)
+        };
+        let (b4, e4) = trim_cache(&mut self.inline_flow_cache.lock().unwrap_or_else(|e| e.into_inner()), MAX_INLINE_FLOW_CACHE_BYTES, level);
+        if level.trim_target_bytes(MAX_INLINE_FLOW_CACHE_BYTES) == 0
+            && let Ok(mut slot) = self.inline_flow_scratch.lock()
+        {
+            *slot = None;
         }
         self.trim_epoch.fetch_add(1, Ordering::AcqRel);
         MemoryTrimOutcome {
@@ -560,7 +554,11 @@ impl CosmicTextEngine {
     }
 
     pub(crate) fn lock_font_system(&self) -> std::sync::MutexGuard<'_, FontSystemSlot> {
-        self.font_system.lock().unwrap_or_else(|e| e.into_inner())
+        let mut system = self.font_system.lock().unwrap_or_else(|e| e.into_inner());
+        // A trim may arrive from inside a shaping callback. Invalidate on the next
+        // acquisition rather than recursively locking or losing a contended clear.
+        system.variations.ensure_epoch(self.trim_epoch());
+        system
     }
 
     #[inline]

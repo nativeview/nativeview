@@ -132,3 +132,30 @@ fn glyph_outline_cache_hit_allocates_zero_bytes() {
     });
     assert_eq!(wght_allocs, 0, "explicit wght must hit the cache regardless of font_weight");
 }
+
+#[test]
+fn scaled_outline_hits_remain_allocation_free_after_the_shapers_face_limit() {
+    use cosmic_text::{fontdb, skrifa::{FontRef, MetadataProvider}};
+    use std::sync::Arc;
+
+    let bytes = Arc::new(std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"), "/../../tools/export-fonts/assets/InterVariable.ttf"
+    )).unwrap());
+    let glyph = FontRef::from_index(&bytes, 0).unwrap().charmap().map('A').unwrap().to_u32() as u16;
+    let mut db = fontdb::Database::new();
+    for _ in 0..40 {
+        db.load_font_source(fontdb::Source::Binary(bytes.clone()));
+    }
+    let ids = db.faces().map(|f| f.id).collect::<Vec<_>>();
+    assert_eq!(ids.len(), 40);
+    let engine = CosmicTextEngine::with_locale_and_db("en-US", db);
+    let warm = ids.iter().map(|&id| engine.glyph_outline_scaled(id, glyph, 24.0, 400, &[]).unwrap().0)
+        .collect::<Vec<_>>();
+    let (_, allocs) = count_allocs(|| {
+        for (&id, outline) in ids.iter().zip(&warm) {
+            let (hit, _) = engine.glyph_outline_scaled(id, glyph, 24.0, 400, &[]).unwrap();
+            assert!(Arc::ptr_eq(&hit, outline));
+        }
+    });
+    assert_eq!(allocs, 0);
+}

@@ -15,7 +15,8 @@ struct Line {
 pub struct ShapedText {
     pub(crate) source: Buffer,
     lines: Vec<Line>,
-    visible: usize,
+    shaped: usize,
+    laid_out: usize,
 }
 
 impl ShapedText {
@@ -23,7 +24,8 @@ impl ShapedText {
         Self {
             source,
             lines: Vec::new(),
-            visible: 0,
+            shaped: 0,
+            laid_out: 0,
         }
     }
 
@@ -38,7 +40,7 @@ impl ShapedText {
         system: &mut FontSystemSlot,
         view: Option<&NvTextParagraphView>,
     ) {
-        self.visible = 0;
+        self.shaped = 0;
         self.layout(system, view);
     }
 
@@ -54,6 +56,7 @@ impl ShapedText {
     }
 
     fn layout(&mut self, system: &mut FontSystemSlot, view: Option<&NvTextParagraphView>) {
+        self.laid_out = 0;
         let source = &self.source;
         let metrics = source.metrics();
         let (width, height) = source.size();
@@ -62,7 +65,7 @@ impl ShapedText {
             if height.is_some_and(|h| top > h) {
                 break;
             }
-            if i >= self.visible {
+            if i >= self.shaped {
                 let (text, attrs, tabs) = (input.text(), input.attrs_list(), source.tab_width());
                 if let Some(line) = self.lines.get_mut(i) {
                     line.shape
@@ -81,7 +84,7 @@ impl ShapedText {
                     view,
                     source.tab_width(),
                 );
-                self.visible += 1;
+                self.shaped += 1;
             }
             let line = &mut self.lines[i];
             line.shape.layout_to_buffer(
@@ -95,6 +98,7 @@ impl ShapedText {
                 source.monospace_width(),
                 source.hinting(),
             );
+            self.laid_out += 1;
             if height.is_some() {
                 top += line
                     .layout
@@ -112,7 +116,7 @@ impl ShapedText {
         self.source
             .lines
             .iter()
-            .zip(&self.lines[..self.visible])
+            .zip(&self.lines[..self.laid_out])
             .enumerate()
             .flat_map(|(line_i, (input, line))| {
                 line.layout

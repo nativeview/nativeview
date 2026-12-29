@@ -1,5 +1,6 @@
 //! Resolve one OpenType location for shaping and drawing.
 
+use cosmic_text::fontdb;
 use cosmic_text::skrifa::{FontRef, MetadataProvider};
 use nativeview_abi::{NvFontSetting, Xxh64Hasher};
 use nativeview_tables::font_settings::{FontTag, MAX_FONT_SETTINGS};
@@ -32,14 +33,22 @@ impl FontAxes {
         axes
     }
 
-    pub(crate) fn read(font: &FontRef<'_>) -> Self {
-        Self::from_ranges(font.axes().iter().map(|axis| {
-            (
-                u32::from_be_bytes(axis.tag().into_bytes()),
-                axis.min_value(),
-                axis.max_value(),
-            )
-        }))
+    pub(crate) fn read(db: &fontdb::Database, id: fontdb::ID) -> Option<Self> {
+        db.with_face_data(id, |bytes, index| {
+            let font = FontRef::from_index(bytes, index).ok()?;
+            Some(Self::from_ranges(font.axes().iter().map(|axis| {
+                (
+                    u32::from_be_bytes(axis.tag().into_bytes()),
+                    axis.min_value(),
+                    axis.max_value(),
+                )
+            })))
+        })?
+    }
+
+    pub(crate) fn weight(self, requested: u16) -> Option<f32> {
+        let (min, max) = self.weight?;
+        Some(f32::from(crate::sanitize_font_weight(requested)).clamp(min, max))
     }
 
     pub(crate) fn needs_shaping(self, settings: &[NvFontSetting]) -> bool {
@@ -48,8 +57,8 @@ impl FontAxes {
 
     /// CSS Fonts 4 §8.1 leaves the unit mapping to the UA. Follow Blink's
     /// AdjustedSpecifiedSize: the logical CSS pixel size directly, before device scale or
-    /// transforms. Clamp only implicit settings. Explicit coordinates retain their precision
-    /// and the font implementation maps them to its design space.
+    /// transforms. The last finite author setting wins. Use the same supported design
+    /// coordinates for the cache key and each renderer.
     pub fn resolve(
         self,
         size: f32,
@@ -57,27 +66,36 @@ impl FontAxes {
         settings: &[NvFontSetting],
     ) -> impl Iterator<Item = NvFontSetting> + Clone + '_ {
         let settings = &settings[..settings.len().min(MAX_FONT_SETTINGS)];
-        let coordinate = |tag: u32, min: f32, max: f32, value: f32| {
-            settings
+        let coordinate = |tag: u32, (min, max): (f32, f32), fallback: f32| {
+            let value = settings
                 .iter()
                 .rev()
-                .copied()
                 .find(|s| s.tag == tag && s.value.is_finite())
-                .unwrap_or_else(|| NvFontSetting {
-                    tag,
-                    value: value.clamp(min, max),
-                })
+                .map_or(fallback, |s| s.value);
+            NvFontSetting {
+                tag,
+                value: value.clamp(min, max),
+            }
         };
         let wght = self
             .weight
-            .map(|(min, max)| coordinate(WGHT, min, max, f32::from(weight)));
+            .map(|range| coordinate(WGHT, range, f32::from(crate::sanitize_font_weight(weight))));
         let opsz = self
             .optical
-            .map(|(min, max)| coordinate(OPSZ, min, max, crate::sanitize_font_size(size)));
+            .map(|range| coordinate(OPSZ, range, crate::sanitize_font_size(size)));
         let other = settings
             .iter()
             .copied()
-            .filter(move |s| self.variable && s.value.is_finite() && !matches!(s.tag, OPSZ | WGHT));
+            .enumerate()
+            .filter_map(move |(i, s)| {
+                (self.variable
+                    && s.value.is_finite()
+                    && !matches!(s.tag, OPSZ | WGHT)
+                    && !settings[i + 1..]
+                        .iter()
+                        .any(|later| later.tag == s.tag && later.value.is_finite()))
+                .then_some(s)
+            });
         wght.into_iter().chain(opsz).chain(other)
     }
 }
@@ -88,12 +106,14 @@ impl FontAxes {
 pub fn variation_key(mut settings: impl Iterator<Item = NvFontSetting>) -> Option<u64> {
     let first = settings.next()?;
     let Some(second) = settings.next() else {
-        return Some((u64::from(first.tag) << 32) | u64::from(first.value.to_bits()));
+        return Some(
+            (u64::from(first.tag) << 32) | u64::from(crate::canonical_f32(first.value).to_bits()),
+        );
     };
     let mut h = Xxh64Hasher::new(0x4656_4152);
     for setting in [first, second].into_iter().chain(settings) {
         h.update_u32(setting.tag);
-        h.update_u32(setting.value.to_bits());
+        h.update_u32(crate::canonical_f32(setting.value).to_bits());
     }
     Some(h.digest() | (1u64 << 63))
 }
@@ -129,6 +149,31 @@ mod tests {
         assert_eq!(
             variation_key(weight.resolve(12.0, 400, &[])),
             variation_key(weight.resolve(48.0, 400, &[]))
+        );
+    }
+
+    #[test]
+    fn resolved_locations_share_keys_after_clamping_deduplication_and_zero_normalization() {
+        let axes = FontAxes::from_ranges([(WGHT, 300.0, 800.0), (OPSZ, 14.0, 32.0)]);
+        let key = |size, weight, settings: &[NvFontSetting]| {
+            variation_key(axes.resolve(size, weight, settings))
+        };
+        let axis = |tag, value| NvFontSetting { tag, value };
+        let slnt = FontTag::SLNT.to_be_u32();
+        assert_eq!(key(12.0, 0, &[]), key(14.0, 400, &[]));
+        assert_eq!(
+            key(48.0, 900, &[]),
+            key(16.0, 100, &[axis(WGHT, 1000.0), axis(OPSZ, 200.0)])
+        );
+        assert_eq!(
+            key(12.0, 100, &[]),
+            key(48.0, 900, &[axis(WGHT, 1.0), axis(OPSZ, 0.0)])
+        );
+        let custom = [axis(slnt, 5.0), axis(slnt, -0.0), axis(slnt, f32::NAN)];
+        assert_eq!(key(18.0, 400, &custom), key(18.0, 400, &[axis(slnt, 0.0)]));
+        assert_eq!(
+            variation_key([axis(slnt, -0.0)].into_iter()),
+            variation_key([axis(slnt, 0.0)].into_iter())
         );
     }
 }

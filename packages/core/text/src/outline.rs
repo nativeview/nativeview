@@ -1,7 +1,7 @@
 //! Skia-free vector glyph outline extraction, bounded zero-alloc outline cache, and variable-font
 //! locations powered by `cosmic_text::skrifa`.
 
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
 
 use cosmic_text::fontdb;
 use cosmic_text::skrifa::instance::{Location, Size};
@@ -11,7 +11,8 @@ use nativeview_abi::{NvFontSetting, Xxh64Hasher};
 use nativeview_tables::font_settings::{FontTag, MAX_FONT_SETTINGS};
 
 use crate::cache::{canonical_f32, sanitize_font_weight};
-use crate::CosmicTextEngine;
+use crate::{CosmicTextEngine, FontAxes};
+use nativeview_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
 
 pub(crate) const MAX_OUTLINE_CACHE_ENTRIES: usize = 4096;
 pub(crate) const MAX_OUTLINE_CACHE_BYTES: usize = 4 * 1024 * 1024;
@@ -96,6 +97,33 @@ impl GlyphOutline {
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.commands.is_empty()
+    }
+}
+
+/// Keep the face metadata with the outlines that depend on it. The shaper's smaller
+/// working set can turn over without forcing a warm outline hit through the font mutex.
+pub(crate) struct OutlineCache {
+    epoch: u64,
+    pub(crate) entries: SlabLru<u64, CachedOutlineEntry, IdentityU64BuildHasher>,
+    pub(crate) axes: SlabLru<fontdb::ID, FontAxes, FastBuildHasher>,
+}
+
+impl Default for OutlineCache {
+    fn default() -> Self {
+        Self {
+            epoch: 0,
+            entries: SlabLru::with_initial_capacity_and_hasher(
+                MAX_OUTLINE_CACHE_ENTRIES, MAX_OUTLINE_CACHE_BYTES, 256, IdentityU64BuildHasher,
+            ),
+            axes: SlabLru::bounded_with_hasher(MAX_OUTLINE_CACHE_ENTRIES, FastBuildHasher),
+        }
+    }
+}
+
+impl OutlineCache {
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.axes.clear();
     }
 }
 
@@ -266,6 +294,16 @@ fn extract_outline_from_bytes(
 }
 
 impl CosmicTextEngine {
+    fn lock_outlines(&self) -> MutexGuard<'_, OutlineCache> {
+        let mut cache = self.outline_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let epoch = self.font_epoch();
+        if cache.epoch != epoch {
+            cache.clear();
+            cache.epoch = epoch;
+        }
+        cache
+    }
+
     /// Extracts or returns the cached unscaled vector [`GlyphOutline`] for
     /// `(font_id, glyph_id, font_weight, variations)`.
     ///
@@ -282,37 +320,59 @@ impl CosmicTextEngine {
         variations: &[NvFontSetting],
     ) -> Option<Arc<GlyphOutline>> {
         let limited = &variations[..variations.len().min(MAX_FONT_SETTINGS)];
-        self.outline_at(font_id, glyph_id, font_weight, limited)
+        self.outline_at(font_id, glyph_id, font_weight, limited, None)
     }
 
     fn outline_at(
-        &self, font_id: fontdb::ID, glyph_id: u16, font_weight: u16, limited: &[NvFontSetting],
+        &self, font_id: fontdb::ID, glyph_id: u16, font_weight: u16,
+        author: &[NvFontSetting], size: Option<f32>,
     ) -> Option<Arc<GlyphOutline>> {
+        let mut cache = self.lock_outlines();
+        let mut settings = [NvFontSetting::default(); MAX_FONT_SETTINGS + 2];
+        let limited = if let Some(size) = size {
+            let axes = if let Some(&known) = cache.axes.get(&font_id) {
+                known
+            } else {
+                // Never wait on font_system while holding outline_cache.
+                drop(cache);
+                let system = self.lock_font_system();
+                let axes = FontAxes::read(system.db(), font_id)?;
+                cache = self.lock_outlines();
+                cache.axes.insert(font_id, axes, 0);
+                axes
+            };
+            let mut len = 0;
+            for setting in axes.resolve(size, font_weight, author) {
+                settings[len] = setting;
+                len += 1;
+            }
+            &settings[..len]
+        } else {
+            author
+        };
         let weight = effective_outline_weight(font_weight, limited);
         let key = outline_key(font_id, glyph_id, weight, limited);
-        if let Ok(mut cache) = self.outline_cache.lock()
-            && let Some(entry) = cache.get_mut(&key)
+        if let Some(entry) = cache.entries.get(&key)
             && entry.matches(font_id, glyph_id, weight, limited)
         {
             return entry.outline.as_ref().map(Arc::clone);
         }
+        let epoch = cache.epoch;
+        drop(cache);
 
-        let (extracted, epoch) = {
+        let extracted = {
             let fs = self.lock_font_system();
-            let epoch = self.font_epoch();
-            let outline = fs
+            fs
                 .db()
                 .with_face_data(font_id, |bytes, face_index| {
                     extract_outline_from_bytes(bytes, face_index, glyph_id, weight, limited, key)
                 })
                 .flatten()
-                .map(Arc::new);
-            (outline, epoch)
+                .map(Arc::new)
         };
 
-        if let Ok(mut cache) = self.outline_cache.lock()
-            && self.font_epoch() == epoch
-        {
+        let mut cache = self.lock_outlines();
+        if cache.epoch == epoch {
             let stored_vars: Box<[NvFontSetting]> = limited
                 .iter()
                 .copied()
@@ -325,7 +385,7 @@ impl CosmicTextEngine {
             let est_bytes = 96
                 + stored_vars.len() * std::mem::size_of::<NvFontSetting>()
                 + cmd_bytes;
-            cache.insert(
+            cache.entries.insert(
                 key,
                 CachedOutlineEntry {
                     font_id,
@@ -340,8 +400,9 @@ impl CosmicTextEngine {
         extracted
     }
 
-    /// Convenience wrapper around [`Self::glyph_outline`] that also returns the font-unit to
-    /// logical-pixel scale factor (`font_size / units_per_em`). Zero allocations on cache hit.
+    /// Returns the outline at the same optical size and weight used for shaping, plus
+    /// its font-unit to logical-pixel scale. Warm hits use only the outline mutex and
+    /// allocate nothing, including when shaping has evicted the face.
     #[inline]
     pub fn glyph_outline_scaled(
         &self,
@@ -351,18 +412,7 @@ impl CosmicTextEngine {
         font_weight: u16,
         variations: &[NvFontSetting],
     ) -> Option<(Arc<GlyphOutline>, f32)> {
-        let axes = {
-            let mut slot = self.lock_font_system();
-            let crate::fallback::FontSystemSlot { fs, variations, .. } = &mut *slot;
-            variations.axes(fs, font_id)?
-        };
-        let mut settings = [NvFontSetting::default(); MAX_FONT_SETTINGS + 2];
-        let mut len = 0;
-        for setting in axes.resolve(font_size, sanitize_font_weight(font_weight), variations) {
-            settings[len] = setting;
-            len += 1;
-        }
-        let outline = self.outline_at(font_id, glyph_id, font_weight, &settings[..len])?;
+        let outline = self.outline_at(font_id, glyph_id, font_weight, variations, Some(font_size))?;
         let scale = outline.scale_for_font_size(font_size);
         Some((outline, scale))
     }
@@ -370,6 +420,6 @@ impl CosmicTextEngine {
     /// Number of live entries in the cached glyph outline LRU table.
     #[inline]
     pub fn outline_cache_len(&self) -> usize {
-        self.outline_cache.lock().map(|g| g.len()).unwrap_or(0)
+        self.lock_outlines().entries.len()
     }
 }

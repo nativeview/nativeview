@@ -339,3 +339,17 @@ fn a_weight_the_family_lacks_takes_its_nearest_face_not_another_family() {
         );
     }
 }
+
+#[test]
+fn narrow_weight_axis_clamps_to_the_nearest_endpoint() {
+    let engine = CosmicTextEngine::new_without_system_fonts();
+    let font = super::ttf::build_test_ttf("Narrow", 400, false, false, Some((300, 800)));
+    assert_eq!(engine.load_font_bytes(font), 1);
+    for (weight, expected) in [(0, 400), (100, 300), (600, 600), (900, 800)] {
+        let style = TextStyle { font_family: "Narrow", font_weight: weight, ..TextStyle::sized(20.0) };
+        engine.with_shaped_text("ab", &style, &[], None, |buffer| {
+            let run = buffer.layout_runs().next().unwrap();
+            assert_eq!(run.glyphs[0].font_weight.0, expected);
+        });
+    }
+}

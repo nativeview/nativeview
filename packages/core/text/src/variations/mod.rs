@@ -12,7 +12,10 @@ use cosmic_text::harfrust::{
     Variation,
 };
 use cosmic_text::skrifa::{FontRef, MetadataProvider, Tag, instance::Size};
-use cosmic_text::{BufferLine, FontSystem, ShapeBuffer, ShapeGlyph, ShapeLine, fontdb};
+use cosmic_text::{
+    BufferLine, CacheKeyFlags, FontSystem, ShapeBuffer, ShapeGlyph, ShapeLine, ShapeWord, Shaping,
+    Style, fontdb,
+};
 use nativeview_abi::{NvFontSetting, NvTextParagraphView};
 use nativeview_layout::{paragraph_run_variations, paragraph_runs};
 use nativeview_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
@@ -42,6 +45,7 @@ struct Face {
 /// Bound both faces and distinct sizes per face. A static face stores only a negative
 /// lookup. Variable data borrows the same fontdb mapping as cosmic-text.
 pub(crate) struct Variations {
+    epoch: u64,
     faces: SlabLru<fontdb::ID, Face, FastBuildHasher>,
     layout: ShapeBuffer,
     buffer: UnicodeBuffer,
@@ -52,6 +56,7 @@ pub(crate) struct Variations {
 impl Default for Variations {
     fn default() -> Self {
         Self {
+            epoch: 0,
             faces: SlabLru::bounded_with_hasher(32, FastBuildHasher),
             layout: ShapeBuffer::default(),
             buffer: UnicodeBuffer::new(),
@@ -62,16 +67,22 @@ impl Default for Variations {
 }
 
 impl Variations {
+    pub(crate) fn ensure_epoch(&mut self, epoch: u64) {
+        if self.epoch != epoch {
+            *self = Self {
+                epoch,
+                ..Self::default()
+            };
+        }
+    }
+
     fn face(&mut self, fs: &FontSystem, id: fontdb::ID) -> Option<&mut Face> {
         if !self.faces.contains_key(&id) {
-            let face = fs.db().with_face_data(id, |bytes, index| {
-                let font = FontRef::from_index(bytes, index).ok()?;
-                Some(Face {
-                    axes: FontAxes::read(&font),
-                    index,
-                    shaper: None,
-                })
-            })??;
+            let face = Face {
+                axes: FontAxes::read(fs.db(), id)?,
+                index: fs.db().face(id)?.index,
+                shaper: None,
+            };
             self.faces.insert(id, face, 0);
         }
         self.faces.get_mut(&id)
@@ -90,56 +101,101 @@ impl Variations {
         view: Option<&NvTextParagraphView>,
         tab_width: u16,
     ) {
+        let settings_for = |idx| {
+            view.and_then(|v| {
+                paragraph_runs(v)
+                    .get(idx)
+                    .map(|r| paragraph_run_variations(v, r))
+            })
+            .unwrap_or_default()
+        };
         let mut x = 0.0;
+        let mut advance_changed = false;
         for span in &mut line.spans {
             for word in &mut span.words {
                 let mut i = 0;
                 while let Some(first) = word.glyphs.get(i) {
-                    let end = i + word.glyphs[i..]
-                        .iter()
-                        .take_while(|g| {
-                            g.font_id == first.font_id
-                                && g.font_weight == first.font_weight
-                                && g.metadata == first.metadata
-                        })
-                        .count();
-                    let settings = view
-                        .and_then(|v| {
-                            paragraph_runs(v)
-                                .get(first.metadata)
-                                .map(|r| paragraph_run_variations(v, r))
-                        })
-                        .unwrap_or_default();
-                    let fs_px = first.metrics_opt.map_or(size, |m| m.font_size);
-                    let run = &word.glyphs[i..end];
-                    let Some(axes) = self
-                        .axes(fs, first.font_id)
-                        .filter(|axes| axes.needs_shaping(settings))
-                    else {
-                        x += run.iter().map(|g| g.x_advance).sum::<f32>();
-                        i = end;
-                        continue;
-                    };
-                    let start_byte = run.iter().map(|g| g.start).min().unwrap_or_default();
-                    let end_byte = run.iter().map(|g| g.end).max().unwrap_or_default();
-                    let run_spec = Run {
-                        first,
-                        input,
-                        start: start_byte,
-                        end: end_byte,
-                        rtl: span.level.is_rtl(),
-                        paragraph_rtl: line.rtl,
-                        axes,
-                        size: fs_px,
-                        settings,
-                    };
+                    let settings = settings_for(first.metadata);
+                    let axes = self.axes(fs, first.font_id).unwrap_or_default();
+                    let mut end = i + 1;
                     self.glyphs.clear();
-                    self.reshape(fs, run_spec);
+                    if axes.needs_shaping(settings) {
+                        let px = first.metrics_opt.map_or(size, |m| m.font_size);
+                        let key = variation_key(axes.resolve(px, first.font_weight.0, settings));
+                        let mut range = first.start..first.end;
+                        let attrs = input.attrs_list().get_span(first.start);
+                        // Preserve kerning and joining through paint-only boundaries. After
+                        // fallback the next glyph in visual order may skip a logical cluster.
+                        for g in &word.glyphs[end..] {
+                            if g.font_id != first.font_id
+                                || g.font_weight != first.font_weight
+                                || g.metrics_opt.map_or(size, |m| m.font_size) != px
+                                || (g.metadata != first.metadata
+                                    && variation_key(axes.resolve(
+                                        px,
+                                        g.font_weight.0,
+                                        settings_for(g.metadata),
+                                    )) != key)
+                                || input.attrs_list().get_span(g.start).font_features
+                                    != attrs.font_features
+                                || g.start > range.end
+                                || g.end < range.start
+                            {
+                                break;
+                            }
+                            range.start = range.start.min(g.start);
+                            range.end = range.end.max(g.end);
+                            end += 1;
+                        }
+                        self.reshape(
+                            fs,
+                            Run {
+                                first,
+                                input,
+                                start: range.start,
+                                end: range.end,
+                                rtl: span.level.is_rtl(),
+                                paragraph_rtl: line.rtl,
+                                axes,
+                                size: px,
+                                settings,
+                            },
+                        );
+                    } else if advance_changed
+                        && input.text().get(first.start..first.end) == Some("\t")
+                    {
+                        // ShapeLine has already snapped this tab to the old pen. Recover the
+                        // space advance using the original face and attributes before snapping.
+                        let mut tab = ShapeWord {
+                            blank: true,
+                            glyphs: std::mem::take(&mut self.glyphs),
+                        };
+                        tab.build(
+                            fs,
+                            input.text(),
+                            input.attrs_list(),
+                            first.start..first.end,
+                            span.level,
+                            true,
+                            Shaping::Advanced,
+                        );
+                        self.glyphs = tab.glyphs;
+                    } else {
+                        // A static face needs no per-glyph location lookup.
+                        end += word.glyphs[end..]
+                            .iter()
+                            .take_while(|g| {
+                                g.font_id == first.font_id && g.metadata == first.metadata
+                            })
+                            .count();
+                    }
+                    let before = word.glyphs[i..end].iter().map(|g| g.x_advance).sum::<f32>();
                     if self.glyphs.is_empty() {
-                        x += run.iter().map(|g| g.x_advance).sum::<f32>();
+                        x += before;
                         i = end;
                         continue;
                     }
+                    let mut after = 0.0;
                     for glyph in &mut self.glyphs {
                         if input.text().get(glyph.start..glyph.end) == Some("\t") {
                             let step = f32::from(tab_width) * glyph.x_advance;
@@ -148,7 +204,9 @@ impl Variations {
                             }
                         }
                         x += glyph.x_advance;
+                        after += glyph.x_advance;
                     }
+                    advance_changed |= before != after;
                     let n = self.glyphs.len();
                     word.glyphs.splice(i..end, self.glyphs.drain(..));
                     i += n;
@@ -166,7 +224,10 @@ impl Variations {
         let shaper = face.shaper.get_or_insert_with(|| {
             Box::new(Shaper {
                 data: ShaperData::new(&font_ref),
-                instances: SlabLru::bounded_with_hasher(MAX_VARIANTS_PER_FACE, IdentityU64BuildHasher),
+                instances: SlabLru::bounded_with_hasher(
+                    MAX_VARIANTS_PER_FACE,
+                    IdentityU64BuildHasher,
+                ),
                 plans: Vec::new(),
             })
         });
@@ -237,12 +298,17 @@ impl Variations {
                 shaper.plans.remove(0);
             }
             shaper.plans.push(ShapePlan::new(
-                &font, buffer.direction(), script, language.as_ref(), &self.features,
+                &font,
+                buffer.direction(),
+                script,
+                language.as_ref(),
+                &self.features,
             ));
             shaper.plans.last()?
         };
         let result = font.shape_with_plan(plan, buffer, &self.features);
         let infos = result.glyph_infos();
+        let upright = fs.db().face(first.font_id)?.style == Style::Normal;
         let mut boundary = run.end;
         // Walk from logical end to start, assigning every glyph in a cluster the same range.
         let mut previous = run.end;
@@ -255,7 +321,16 @@ impl Variations {
                 boundary = previous;
                 previous = start;
             }
+            let attrs = run.input.attrs_list().get_span(start);
+            let mut cache_key_flags = attrs.cache_key_flags;
+            if upright && attrs.style != Style::Normal {
+                cache_key_flags |= CacheKeyFlags::FAKE_ITALIC;
+            }
             self.glyphs.push(ShapeGlyph {
+                metadata: attrs.metadata,
+                color_opt: attrs.color_opt,
+                metrics_opt: attrs.metrics_opt.map(Into::into),
+                cache_key_flags,
                 start,
                 end: boundary,
                 glyph_id: info.glyph_id as u16,
@@ -288,3 +363,6 @@ struct Run<'a> {
     size: f32,
     settings: &'a [NvFontSetting],
 }
+
+#[cfg(test)]
+mod tests;
