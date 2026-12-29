@@ -142,32 +142,41 @@ impl<'a> NodeMut<'a> {
         self
     }
 
+    #[inline(always)]
+    fn write_prop<T: NvTable>(
+        &mut self,
+        explicit_bit: u8,
+        field_effects: u8,
+        write: impl FnOnce(&mut crate::row::RowWriter<'_>),
+    ) -> &mut Self {
+        let mut w = writer_at_typed::<T>(self.store, self.index);
+        write(&mut w);
+        if explicit_bit != u8::MAX {
+            w.set_explicit_bit(explicit_bit as u32, field_effects);
+        }
+        self
+    }
+
     /// Sets one scalar or wide-optional property on this node.
     #[inline(always)]
     pub fn set<T: NvTable, V: ScalarField>(&mut self, prop: Prop<T, V>, value: V) -> &mut Self {
-        let mut w = writer_at_typed::<T>(self.store, self.index);
-        value.write_row(
-            &mut w,
-            prop.word as usize,
-            prop.shift as u32,
-            prop.mask,
-            prop.val_word as usize,
-        );
-        if prop.explicit_bit != u8::MAX {
-            w.set_explicit_bit(prop.explicit_bit as u32, prop.field_effects);
-        }
-        self
+        self.write_prop::<T>(prop.explicit_bit, prop.field_effects, |w| {
+            value.write_row(
+                w,
+                prop.word as usize,
+                prop.shift as u32,
+                prop.mask,
+                prop.val_word as usize,
+            );
+        })
     }
 
     /// Sets one string property on this node.
     #[inline]
     pub fn set_str<T: NvTable>(&mut self, prop: StrProp<T>, text: &str) -> &mut Self {
-        let mut w = writer_at_typed::<T>(self.store, self.index);
-        w.put_str(prop.word as usize, text);
-        if prop.explicit_bit != u8::MAX {
-            w.set_explicit_bit(prop.explicit_bit as u32, prop.field_effects);
-        }
-        self
+        self.write_prop::<T>(prop.explicit_bit, prop.field_effects, |w| {
+            w.put_str(prop.word as usize, text);
+        })
     }
 
     /// Sets (interning) or clears one resource property on this node.
@@ -177,12 +186,9 @@ impl<'a> NodeMut<'a> {
         prop: ResProp<T, R>,
         value: Option<&R>,
     ) -> &mut Self {
-        let mut w = writer_at_typed::<T>(self.store, self.index);
-        w.put_resource(prop.word as usize, value);
-        if prop.explicit_bit != u8::MAX {
-            w.set_explicit_bit(prop.explicit_bit as u32, prop.field_effects);
-        }
-        self
+        self.write_prop::<T>(prop.explicit_bit, prop.field_effects, |w| {
+            w.put_resource(prop.word as usize, value);
+        })
     }
 
     /// Points one resource property on this node at a live [`ResourceId`] of type `R` (or

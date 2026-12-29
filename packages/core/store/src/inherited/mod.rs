@@ -163,46 +163,37 @@ impl<'a, T: InheritedTable> ResolvedRow<'a, T> {
         self.words
     }
 
+    #[inline(always)]
+    fn resolve_words(
+        own: Option<&[Word]>,
+        arena: &'a StrArena,
+        parent: &Self,
+        caller: &str,
+    ) -> Self {
+        assert!(
+            core::ptr::eq(parent.text, arena),
+            "ResolvedRow::{caller}: parent row belongs to a different NodeStore"
+        );
+        let words = match own {
+            Some(own) => T::resolve_inherited_words(own, &parent.words)
+                .unwrap_or_else(|| T::inherit_only(&parent.words)),
+            None => T::inherit_only(&parent.words),
+        };
+        Self { words, text: arena }
+    }
+
     /// Resolves `T` on `id` over `parent` in `O(words)` with zero heap allocations and zero
     /// per-field branches. Panics if `parent` belongs to a different [`NodeStore`].
     #[inline]
     pub fn resolve(store: &'a NodeStore, id: NodeId, parent: &Self) -> Self {
-        assert!(
-            core::ptr::eq(parent.text, store.text_arena()),
-            "ResolvedRow::resolve: parent row belongs to a different NodeStore"
-        );
-        match store.words(id, T::slot()) {
-            Some(own) => Self {
-                words: T::resolve_inherited_words(own, &parent.words)
-                    .unwrap_or_else(|| T::inherit_only(&parent.words)),
-                text: store.text_arena(),
-            },
-            None => Self {
-                words: T::inherit_only(&parent.words),
-                text: parent.text,
-            },
-        }
+        Self::resolve_words(store.words(id, T::slot()), store.text_arena(), parent, "resolve")
     }
 
     /// Resolves `T` on an already-validated [`NodeRef`] without repeating liveness checks.
     /// Panics if `parent` belongs to a different [`NodeStore`].
     #[inline]
     pub fn resolve_ref(node: NodeRef<'a>, parent: &Self) -> Self {
-        assert!(
-            core::ptr::eq(parent.text, node.text_arena()),
-            "ResolvedRow::resolve_ref: parent row belongs to a different NodeStore"
-        );
-        match node.words(T::slot()) {
-            Some(own) => Self {
-                words: T::resolve_inherited_words(own, &parent.words)
-                    .unwrap_or_else(|| T::inherit_only(&parent.words)),
-                text: node.text_arena(),
-            },
-            None => Self {
-                words: T::inherit_only(&parent.words),
-                text: parent.text,
-            },
-        }
+        Self::resolve_words(node.words(T::slot()), node.text_arena(), parent, "resolve_ref")
     }
 
     /// Zero-copy typed reader over the resolved words.

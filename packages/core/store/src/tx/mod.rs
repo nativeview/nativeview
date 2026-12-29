@@ -447,32 +447,42 @@ impl TxCore<'_> {
         writer_at(self.store, id.node_index(), slot);
     }
 
+    #[inline(always)]
+    fn write_prop<T: NvTable>(
+        &mut self,
+        id: NodeId,
+        explicit_bit: u8,
+        field_effects: u8,
+        write: impl FnOnce(&mut RowWriter<'_>),
+    ) {
+        assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
+        let mut w = writer_at_typed::<T>(self.store, id.node_index());
+        write(&mut w);
+        if explicit_bit != u8::MAX {
+            w.set_explicit_bit(explicit_bit as u32, field_effects);
+        }
+    }
+
     /// Sets one scalar or wide-optional property.
     #[inline(always)]
     pub fn set<T: NvTable, V: ScalarField>(&mut self, id: NodeId, prop: Prop<T, V>, value: V) {
-        assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
-        let mut w = writer_at_typed::<T>(self.store, id.node_index());
-        value.write_row(
-            &mut w,
-            prop.word as usize,
-            prop.shift as u32,
-            prop.mask,
-            prop.val_word as usize,
-        );
-        if prop.explicit_bit != u8::MAX {
-            w.set_explicit_bit(prop.explicit_bit as u32, prop.field_effects);
-        }
+        self.write_prop::<T>(id, prop.explicit_bit, prop.field_effects, |w| {
+            value.write_row(
+                w,
+                prop.word as usize,
+                prop.shift as u32,
+                prop.mask,
+                prop.val_word as usize,
+            );
+        });
     }
 
     /// Sets one string property.
     #[inline]
     pub fn set_str<T: NvTable>(&mut self, id: NodeId, prop: StrProp<T>, text: &str) {
-        assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
-        let mut w = writer_at_typed::<T>(self.store, id.node_index());
-        w.put_str(prop.word as usize, text);
-        if prop.explicit_bit != u8::MAX {
-            w.set_explicit_bit(prop.explicit_bit as u32, prop.field_effects);
-        }
+        self.write_prop::<T>(id, prop.explicit_bit, prop.field_effects, |w| {
+            w.put_str(prop.word as usize, text);
+        });
     }
 
     /// Opens a leak-free temporary resource scope for building nested resources (e.g.
@@ -491,12 +501,9 @@ impl TxCore<'_> {
         prop: ResProp<T, R>,
         value: Option<&R>,
     ) {
-        assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
-        let mut w = writer_at_typed::<T>(self.store, id.node_index());
-        w.put_resource(prop.word as usize, value);
-        if prop.explicit_bit != u8::MAX {
-            w.set_explicit_bit(prop.explicit_bit as u32, prop.field_effects);
-        }
+        self.write_prop::<T>(id, prop.explicit_bit, prop.field_effects, |w| {
+            w.put_resource(prop.word as usize, value);
+        });
     }
 
     /// Sets (interned) one resource property via a zero-alloc scratch-word closure.
@@ -507,12 +514,9 @@ impl TxCore<'_> {
         prop: ResProp<T, R>,
         write: impl FnOnce(&mut Vec<u32>) -> bool,
     ) {
-        assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
-        let mut w = writer_at_typed::<T>(self.store, id.node_index());
-        w.put_resource_with::<R>(prop.word as usize, write);
-        if prop.explicit_bit != u8::MAX {
-            w.set_explicit_bit(prop.explicit_bit as u32, prop.field_effects);
-        }
+        self.write_prop::<T>(id, prop.explicit_bit, prop.field_effects, |w| {
+            w.put_resource_with::<R>(prop.word as usize, write);
+        });
     }
 
     /// Points one resource property at a live [`ResourceId`] of type `R` (or `ResourceId::NONE`).

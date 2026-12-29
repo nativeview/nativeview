@@ -200,6 +200,27 @@ impl<'a> RowWriter<'a> {
         self.mark_with_effects(word, changed, effect_bits);
     }
 
+    #[inline(always)]
+    fn update_explicit_bit(&mut self, bit: u32, field_effects: u8, set: bool) {
+        assert!(
+            self.desc.inherited()
+                && bit < 32
+                && ((self.desc.str_words() | self.desc.resource_words()) & 1) == 0,
+            "RowWriter::{} requires an inherited table with bit < 32 on `{}`",
+            if set {
+                "set_explicit_bit"
+            } else {
+                "clear_explicit_bit"
+            },
+            self.desc.name()
+        );
+        let bit_mask = 1u32 << bit;
+        let old = self.row[0];
+        let new = if set { old | bit_mask } else { old & !bit_mask };
+        self.row[0] = new;
+        self.mark_with_effects(0, (old != new) as u32, field_effects);
+    }
+
     /// Branchlessly sets explicit bit `bit` (`0..32`) in word 0 (`__explicit: u32`) of an
     /// inherited table and attributes `field_effects` whenever the bit flips `0 -> 1` (including
     /// when writing the table's default value to override an ancestor).
@@ -207,18 +228,7 @@ impl<'a> RowWriter<'a> {
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn set_explicit_bit(&mut self, bit: u32, field_effects: u8) {
-        assert!(
-            self.desc.inherited()
-                && bit < 32
-                && ((self.desc.str_words() | self.desc.resource_words()) & 1) == 0,
-            "RowWriter::set_explicit_bit requires an inherited table with bit < 32 on `{}`",
-            self.desc.name()
-        );
-        let bit_mask = 1u32 << bit;
-        let old = self.row[0];
-        let new = old | bit_mask;
-        self.row[0] = new;
-        self.mark_with_effects(0, (old != new) as u32, field_effects);
+        self.update_explicit_bit(bit, field_effects, true);
     }
 
     /// Branchlessly clears explicit bit `bit` (`0..32`) in word 0 (`__explicit: u32`) of an
@@ -227,18 +237,7 @@ impl<'a> RowWriter<'a> {
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn clear_explicit_bit(&mut self, bit: u32, field_effects: u8) {
-        assert!(
-            self.desc.inherited()
-                && bit < 32
-                && ((self.desc.str_words() | self.desc.resource_words()) & 1) == 0,
-            "RowWriter::clear_explicit_bit requires an inherited table with bit < 32 on `{}`",
-            self.desc.name()
-        );
-        let bit_mask = 1u32 << bit;
-        let old = self.row[0];
-        let new = old & !bit_mask;
-        self.row[0] = new;
-        self.mark_with_effects(0, (old != new) as u32, field_effects);
+        self.update_explicit_bit(bit, field_effects, false);
     }
 
     /// Applies a wire patch to word 0 (`__explicit: u32`) of an inherited table, ORing the exact

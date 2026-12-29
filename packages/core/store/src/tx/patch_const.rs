@@ -6,11 +6,11 @@
 //! compile-time validated `ConstPackedStyle` word slices built by `ConstStyleBuilder` directly
 //! from `NvTable` `const` metadata.
 
-use nativeview_abi::table::{TableDesc, TableKey, MAX_TABLE_WORDS};
+use nativeview_abi::table::{TableDesc, TableKey};
 use nativeview_abi::{ColorRgba, Key64};
 
 use crate::id::{NodeId, ResourceId};
-use crate::row::patch::{RowPatchView, WordMask, WORD_OP_RESOURCE, WORD_OP_SCALAR};
+use crate::row::patch::{RowPatchView, WORD_OP_RESOURCE, WORD_OP_SCALAR};
 use crate::row::RowWriter;
 use crate::tokens::{SemanticColorBindings, SemanticColorSlot, SEMANTIC_COLOR_COUNT};
 
@@ -533,9 +533,3 @@ impl TxCore<'_> {
         }
     }
 }
-
-#[allow(dead_code)]
-const _: () = {
-    let _ = MAX_TABLE_WORDS;
-    let _ = WordMask::ALL;
-};

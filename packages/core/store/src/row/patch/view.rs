@@ -69,10 +69,18 @@ impl<'a> RowPatchView<'a> {
         }
     }
 
-    /// Finds the operations for table `key`, if present.
+    /// Finds the operations for table `key`, if present (early-exits on sorted `TableKey` order).
     #[inline]
     pub fn table_ops(self, key: TableKey) -> Option<TableOpsView<'a>> {
-        self.tables().find(|t| t.key() == key)
+        for t in self.tables() {
+            if t.key() == key {
+                return Some(t);
+            }
+            if t.key().0 > key.0 {
+                return None;
+            }
+        }
+        None
     }
 
     /// Returns `true` if this patch targets table `T`.
@@ -81,10 +89,24 @@ impl<'a> RowPatchView<'a> {
         self.table_ops(T::DESC.key).is_some()
     }
 
+    #[inline]
+    fn apply_table_inner<T: NvTable>(
+        self,
+        palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
+        out: &mut [Word],
+        written_masks: Option<&mut [u32]>,
+    ) -> bool {
+        let Some(t) = self.table_ops(T::DESC.key) else {
+            return false;
+        };
+        t.apply_checked::<T>(palette, out, written_masks);
+        true
+    }
+
     /// Branchless masked apply onto `out` for table `T`. Returns `true` if `T` was present.
     #[inline]
     pub fn apply_table<T: NvTable>(self, out: &mut [Word]) -> bool {
-        self.apply_table_with_palette::<T>(None, out)
+        self.apply_table_inner::<T>(None, out, None)
     }
 
     /// Palette-aware masked apply onto `out` for table `T`, resolving [`WordOpKind::SemanticColor`]
@@ -95,11 +117,7 @@ impl<'a> RowPatchView<'a> {
         palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
         out: &mut [Word],
     ) -> bool {
-        let Some(t) = self.table_ops(T::DESC.key) else {
-            return false;
-        };
-        t.apply_checked::<T>(palette, out, None);
-        true
+        self.apply_table_inner::<T>(palette, out, None)
     }
 
     /// Masked apply onto `out` for table `T`, also recording every written bit in `written_masks`.
@@ -109,7 +127,7 @@ impl<'a> RowPatchView<'a> {
         out: &mut [Word],
         written_masks: &mut [u32],
     ) -> bool {
-        self.apply_table_with_mask_and_palette::<T>(None, out, written_masks)
+        self.apply_table_inner::<T>(None, out, Some(written_masks))
     }
 
     /// Palette-aware masked apply onto `out` for table `T`, recording every written bit in
@@ -121,11 +139,7 @@ impl<'a> RowPatchView<'a> {
         out: &mut [Word],
         written_masks: &mut [u32],
     ) -> bool {
-        let Some(t) = self.table_ops(T::DESC.key) else {
-            return false;
-        };
-        t.apply_checked::<T>(palette, out, Some(written_masks));
-        true
+        self.apply_table_inner::<T>(palette, out, Some(written_masks))
     }
 
     /// Reads `prop` directly from this flat view if all its words/bits are patched.

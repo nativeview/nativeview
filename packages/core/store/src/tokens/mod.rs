@@ -542,13 +542,7 @@ impl TxCore<'_> {
     /// Detaches any scoped palette from `node`.
     #[inline]
     pub fn unbind_node_token_palette(&mut self, node: NodeId) {
-        if !self.store.is_live(node) {
-            return;
-        }
-        self.store.tokens.unbind_node_palette(node);
-        let idx = node.node_index();
-        let NodeStore { nodes, touched, .. } = &mut *self.store;
-        touch(&mut nodes[idx], touched, idx, effect::PAINT);
+        self.bind_node_token_palette(node, TokenPaletteId::ROOT);
     }
 
     /// Records or clears per-node [`SemanticColorBindings`] (`bg` / `text_color` / `border_color`

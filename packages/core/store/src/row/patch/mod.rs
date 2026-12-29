@@ -438,11 +438,25 @@ impl RowPatch {
         }
     }
 
+    #[inline]
+    fn apply_table_inner<T: NvTable>(
+        &self,
+        palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
+        out: &mut [Word],
+        written_masks: Option<&mut [u32]>,
+    ) -> bool {
+        let Ok(idx) = self.tables.binary_search_by_key(&T::DESC.key.0, |t| t.key.0) else {
+            return false;
+        };
+        apply_ops_checked::<T>(&self.tables[idx].ops, palette, out, written_masks);
+        true
+    }
+
     /// Applies every op targeting table `T` onto `out` (skipping string words, mismatched
     /// resource/scalar flags, and unresolved [`WordOpKind::SemanticColor`] ops). Returns `true` if
     /// `T` was present in this patch.
     pub fn apply_table<T: NvTable>(&self, out: &mut [Word]) -> bool {
-        self.apply_table_with_palette::<T>(None, out)
+        self.apply_table_inner::<T>(None, out, None)
     }
 
     /// Palette-aware counterpart to [`Self::apply_table`]: resolves [`WordOpKind::SemanticColor`]
@@ -452,11 +466,7 @@ impl RowPatch {
         palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
         out: &mut [Word],
     ) -> bool {
-        let Ok(idx) = self.tables.binary_search_by_key(&T::DESC.key.0, |t| t.key.0) else {
-            return false;
-        };
-        apply_ops_checked::<T>(&self.tables[idx].ops, palette, out, None);
-        true
+        self.apply_table_inner::<T>(palette, out, None)
     }
 
     /// Applies ops targeting table `T` onto `out` and ORs each applied op's `clear_mask` into
@@ -466,7 +476,7 @@ impl RowPatch {
         out: &mut [Word],
         written_masks: &mut [u32],
     ) -> bool {
-        self.apply_table_with_mask_and_palette::<T>(None, out, written_masks)
+        self.apply_table_inner::<T>(None, out, Some(written_masks))
     }
 
     /// Palette-aware counterpart to [`Self::apply_table_with_mask`].
@@ -476,11 +486,7 @@ impl RowPatch {
         out: &mut [Word],
         written_masks: &mut [u32],
     ) -> bool {
-        let Ok(idx) = self.tables.binary_search_by_key(&T::DESC.key.0, |t| t.key.0) else {
-            return false;
-        };
-        apply_ops_checked::<T>(&self.tables[idx].ops, palette, out, Some(written_masks));
-        true
+        self.apply_table_inner::<T>(palette, out, Some(written_masks))
     }
 
     /// Reads `prop` if all bits/words belonging to `prop` were set in this patch.
