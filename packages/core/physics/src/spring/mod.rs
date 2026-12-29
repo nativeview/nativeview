@@ -29,7 +29,7 @@ const MIN_RESPONSE_S: f64 = 0.01;
 const MAX_RESPONSE_S: f64 = 600.0;
 const MAX_DAMPING_RATIO: f64 = 1e10;
 /// Lower clamp for an active spring's settle duration in seconds.
-const MIN_SETTLE_S: f64 = 0.01;
+pub(super) const MIN_SETTLE_S: f64 = 0.01;
 /// Upper clamp for any settle duration in seconds.
 const MAX_SETTLE_S: f64 = 10.0;
 
@@ -213,6 +213,28 @@ impl SpringSpec {
             positive_or(self.rest_displacement, DEFAULT_REST_DISPLACEMENT),
             positive_or(self.rest_velocity, DEFAULT_REST_VELOCITY),
         )
+    }
+
+    /// Runs this spring at `rate` times its original speed, preserving its damping
+    /// ratio and displacement tolerance. Velocity tolerance scales with the clock.
+    /// Nonpositive or nonfinite rates resolve to the original, sanitized spring.
+    #[must_use]
+    pub fn retimed(self, rate: f32) -> Self {
+        let (mass, stiffness, damping) = self.physical();
+        let (rest_displacement, rest_velocity) = self.rest_thresholds();
+        // Clamp one shared rate. Clipping k or c independently would change zeta.
+        // Zero damping imposes no upper bound on the rate.
+        let max = f64::from(f32::MAX);
+        let fastest = (max / stiffness).sqrt().min(max / damping);
+        let slowest = (MIN_STIFFNESS / stiffness).sqrt();
+        let rate = f64::from(positive_or(rate, 1.0)).clamp(slowest, fastest);
+        Self {
+            stiffness: (stiffness * rate * rate) as f32,
+            damping: (damping * rate) as f32,
+            mass: mass as f32,
+            rest_displacement,
+            rest_velocity: ((f64::from(rest_velocity) * rate).min(max) as f32).max(f32::from_bits(1)),
+        }
     }
 
     /// Natural angular frequency `omega_0 = sqrt(stiffness / mass)` in rad/s.
@@ -508,6 +530,37 @@ impl SpringState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retimed_springs_sanitize_inputs_and_preserve_damping_ratio_at_both_limits() {
+        for invalid in [f32::NEG_INFINITY, -1.0, f32::NAN, f32::INFINITY] {
+            let raw = SpringSpec {
+                rest_displacement: invalid, rest_velocity: invalid,
+                ..SpringSpec::from_raw(invalid, invalid, invalid)
+            };
+            assert_eq!(raw.retimed(2.0), SpringSpec::snappy().retimed(2.0));
+            assert_eq!(raw.retimed(invalid), SpringSpec::snappy());
+        }
+        let base = SpringSpec::bouncy().with_rest_thresholds(0.5, 0.25);
+        assert_eq!(base.retimed(0.0), base);
+        assert_eq!(base.retimed(2.0), SpringSpec::new(1280.0, 28.0, 1.0).with_rest_thresholds(0.5, 0.5));
+        for spring in [
+            base, SpringSpec::stiff(), SpringSpec::new(10.0, 0.0, 1.0),
+            SpringSpec::new(10.0, f32::MAX, 1.0).with_rest_thresholds(0.1, f32::MAX),
+            SpringSpec::new(f32::MAX, 1.0e19, 0.1),
+        ] {
+            for rate in [f32::from_bits(1), f32::MIN_POSITIVE, 0.5, 3.0, f32::MAX] {
+                let s = spring.retimed(rate);
+                assert!(s.stiffness.is_finite() && s.stiffness > 0.0);
+                assert!(s.damping.is_finite() && s.damping >= 0.0);
+                assert!(s.rest_velocity.is_finite() && s.rest_velocity > 0.0);
+                assert_eq!(s.rest_displacement, spring.rest_displacement);
+                assert_eq!(s.mass, spring.mass);
+                let zeta = spring.damping_ratio();
+                assert!((s.damping_ratio() - zeta).abs() <= 4.0 * f32::EPSILON * zeta);
+            }
+        }
+    }
 
     #[test]
     fn from_omega_and_from_damping_ratio_produce_expected_regimes() {

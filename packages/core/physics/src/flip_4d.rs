@@ -156,6 +156,34 @@ impl FlipFlight4D {
             })
     }
 
+    /// Fits the live settle envelope to `seconds` without changing the pose,
+    /// direction, or any axis velocity. Paused and settled flights have no
+    /// envelope to retime. Nonpositive and nonfinite durations are ignored.
+    pub fn retime_to_duration(&mut self, seconds: f32) {
+        if !seconds.is_finite() || seconds <= 0.0 {
+            return;
+        }
+        let natural = self.settle_duration_s();
+        if natural == 0.0 {
+            return;
+        }
+        self.spec = self.spec.retimed((natural / seconds).min(f32::MAX));
+
+        // The first fit is exact for a launch at rest. Keeping physical
+        // velocity instead of scaling it with the clock changes the envelope.
+        // Correct a late tail once, outside the per-frame path. Below the
+        // solver's time floor a second estimate would only measure the floor.
+        if seconds >= crate::spring::MIN_SETTLE_S as f32
+            && self.spec.damping > 0.0
+            && (self.radius.velocity != 0.0 || self.axes.iter().any(|a| a.velocity != 0.0))
+        {
+            let fitted = self.settle_duration_s();
+            if fitted > seconds {
+                self.spec = self.spec.retimed(fitted / seconds);
+            }
+        }
+    }
+
     /// Current [`FlipTransform`] relative to [`Self::to_rect`] without advancing time.
     #[inline]
     pub fn sample(&self) -> FlipTransform {
@@ -314,18 +342,28 @@ impl FlipFlight4D {
     /// Points all five springs at [`Self::target_rect`] (keeping value and velocity), snapping
     /// there instead under reduced motion.
     fn retarget_springs(&mut self) {
+        self.apply_target(self.reduced_motion);
+    }
+
+    fn apply_target(&mut self, snap: bool) {
         let target = self.target_rect();
         for (axis, t) in self.axes.iter_mut().zip(geometry(target)) {
             axis.target = t;
         }
         self.radius.target = target.border_radius;
-        if self.reduced_motion {
+        if snap {
             self.scrub = None;
             for axis in &mut self.axes {
                 axis.snap_to_target();
             }
             self.radius.snap_to_target();
         }
+    }
+
+    /// Ends a scrub or flight on its current destination, including the
+    /// original source after a cancellation. Future retargets may animate.
+    pub fn snap_to_target(&mut self) {
+        self.apply_target(true);
     }
 
     fn apply_scrub(&mut self, scrub: Scrub) {
@@ -431,4 +469,46 @@ fn sanitize_rect(r: HeroRect) -> HeroRect {
 #[inline]
 fn geometry(r: HeroRect) -> [f32; 4] {
     [r.x + 0.5 * r.width, r.y + 0.5 * r.height, r.width, r.height]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retime_keeps_live_state_and_snap_respects_the_current_direction() {
+        let from = HeroRect::new(5.0, 15.0, 30.0, 60.0, 8.0);
+        let to = HeroRect::new(280.0, 400.0, 90.0, 120.0, 24.0);
+        let mut f = FlipFlight4D::new(from, to, SpringSpec::gentle());
+        f.step(0.045);
+        let before = f;
+        for invalid in [0.0, -0.5, f32::NAN, f32::INFINITY] {
+            f.retime_to_duration(invalid);
+            assert_eq!(f, before);
+        }
+        f.retime_to_duration(0.2);
+        assert_eq!(f.sample(), before.sample());
+        assert_eq!(f.velocity(), before.velocity());
+        assert_ne!(f.spec(), before.spec());
+        assert!(f.settle_duration_s() < 0.21);
+        f.scrub(0.6, (5.0, -2.0));
+        let paused = f;
+        f.retime_to_duration(0.4);
+        assert_eq!(f, paused);
+        f.release(110.0, -85.0, false);
+        f.retime_to_duration(0.1);
+        assert_eq!(f.velocity()[..2], [110.0, -85.0]);
+        f.snap_to_target();
+        assert_eq!(f.sample().current_rect, from);
+        assert!(f.is_settled() && !f.is_forward());
+        f.reverse();
+        assert!(!f.is_settled());
+        f.snap_to_target();
+        assert_eq!(f.sample().current_rect, to);
+        assert_eq!(f.velocity(), [0.0; 4]);
+        f.scrub(0.5, (1.0, -1.0));
+        f.retarget_to(from);
+        f.snap_to_target();
+        assert_eq!(f.sample().current_rect, from);
+    }
 }
