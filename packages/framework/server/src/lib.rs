@@ -88,6 +88,7 @@ pub use routes::{
 mod form_dispatch;
 pub mod image_negotiation;
 pub mod manifest;
+mod media;
 mod origin;
 pub use origin::OriginPredicate;
 pub mod persist;

@@ -18,7 +18,7 @@ use crate::cache::{
 };
 use crate::config::{ServerConfig, normalize_prefix, strip_rpc_prefix};
 use crate::csrf::CsrfPolicy;
-use crate::prepared::PreparedKind;
+use crate::prepared::{PreparedKind, check_body_size};
 pub use crate::prepared::{PreparedCors, PreparedRequest};
 use crate::registry::{Cx, RpcRegistry, TagCollector};
 use crate::response::{
@@ -71,17 +71,9 @@ where
         config: ServerConfig,
     ) -> Self {
         for route in &config.form_routes {
-            let lookup = registry.lookup_index(route.proc_name());
             assert!(
-                lookup.is_some(),
-                "FormRoute `{}` targets unregistered procedure `{}`",
-                route.path(),
-                route.proc_name()
-            );
-            let idx = lookup.expect("checked Some above");
-            assert!(
-                registry.entry_at(idx).supports_form(),
-                "FormRoute `{}` targets procedure `{}` registered without `register_with_form`",
+                registry.lookup(route.proc_name()).is_some_and(|meta| meta.supports_form),
+                "FormRoute {} requires procedure {} registered with register_with_form",
                 route.path(),
                 route.proc_name()
             );
@@ -340,6 +332,10 @@ where
                 None
             };
 
+            if !is_get {
+                check_body_size(&parts.headers, self.config().max_body_bytes, None)?;
+            }
+
             // Strip credentials before auth and handler execution for `Public` CDN-cacheable
             // procedures so a logged-in user's response can never poison a shared cache.
             if matches!(entry.cache_policy, QueryCachePolicy::Public { .. }) {
@@ -384,15 +380,6 @@ where
                 RpcStatus::Internal,
                 "PreparedRequest does not belong to this Server instance",
             );
-        }
-
-        if body.len() > self.inner.config.max_body_bytes && prepared.needs_body() {
-            let mut resp = self.protocol_error_response(
-                RpcStatus::PayloadTooLarge,
-                "request body exceeds configured max_body_bytes",
-            );
-            self.apply_prepared_cors_headers(&prepared, &mut resp);
-            return resp;
         }
 
         match prepared.kind {
@@ -513,6 +500,11 @@ where
             return self
                 .protocol_error_response(RpcStatus::Internal, "invalid prepared RPC entry index");
         };
+        if !is_get
+            && let Err(err) = check_body_size(&headers, self.config().max_body_bytes, Some(body.len()))
+        {
+            return self.preflight_error_response(err);
+        }
         let if_none_match = if is_get && entry.cache_policy.emits_etag() {
             extract_if_none_match(&headers)
         } else {

@@ -1,5 +1,7 @@
 //! Strict bounded RFC 7578 browser form parsing over an already-limited body.
 
+use crate::media::token;
+
 /// A borrowed multipart field. Filenames are untrusted metadata, never local paths.
 #[derive(Debug, PartialEq, Eq)]
 pub struct FormPart<'a> {
@@ -11,12 +13,6 @@ pub struct FormPart<'a> {
     pub content_type: Option<&'a str>,
     /// Original binary bytes, excluding the CRLF belonging to the next delimiter.
     pub data: &'a [u8],
-}
-
-fn token(s: &str) -> bool {
-    !s.is_empty()
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
 fn parameters<'a>(

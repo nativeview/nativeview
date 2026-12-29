@@ -7,6 +7,7 @@ use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
 
 use super::codec::inflate_zlib_bounded;
 use super::*;
+use crate::media::parse_rfc9110_qvalue;
 use crate::{AnonymousAuth, CsrfPolicy, HttpRouter, RpcRegistry, Server, ServerConfig};
 
 fn sample_png(w: u32, h: u32) -> Bytes {

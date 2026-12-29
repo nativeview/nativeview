@@ -346,13 +346,13 @@ pub(crate) fn protocol_error_response_sanitized(
     let http_status = StatusCode::from_u16(safe_status.http_status())
         .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let body = Bytes::from(encode_protocol_error_json(safe_status, &sanitized));
-    Response::builder()
-        .status(http_status)
-        .header(CONTENT_TYPE, CONTENT_TYPE_ERROR_JSON)
-        .header(&HDR_ERROR_KIND, ERROR_KIND_PROTOCOL)
-        .header(CACHE_CONTROL, "no-store")
-        .body(body)
-        .expect("static headers and valid status code build cleanly")
+    let mut response = Response::new(body);
+    *response.status_mut() = http_status;
+    let headers = response.headers_mut();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE_ERROR_JSON));
+    headers.insert(&HDR_ERROR_KIND, HeaderValue::from_static(ERROR_KIND_PROTOCOL));
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 /// Builds a Connect-compatible JSON protocol error [`RawReply`] directly without allocating an
@@ -435,7 +435,11 @@ pub(crate) fn outcome_to_raw_reply(
 /// Any malformed or overflowing `Nv-Invalidate` header safely collapses to `invalidate_all = true`
 /// rather than failing the call, preventing clients from retrying an already-committed mutation.
 pub fn parse_rpc_http_reply(status: StatusCode, headers: &HeaderMap, body: Bytes) -> RawReply {
-    let error_kind = headers.get(&HDR_ERROR_KIND).map(HeaderValue::as_bytes);
+    let mut kinds = headers.get_all(&HDR_ERROR_KIND).iter();
+    let error_kind = match (kinds.next(), kinds.next()) {
+        (_, Some(_)) => Some(ERROR_KIND_PROTOCOL.as_bytes()),
+        (kind, None) => kind.map(HeaderValue::as_bytes),
+    };
     let invalidate = headers
         .get_all(&HDR_INVALIDATE)
         .iter()

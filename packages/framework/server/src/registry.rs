@@ -419,20 +419,14 @@ where
     /// Overrides the [`QueryCachePolicy`] of the most recently registered [`nativeview_rpc::Query`]
     /// procedure.
     ///
-    /// Panics if called before any [`Self::register`] call or if the last registered procedure is
-    /// an [`Action`] (actions always emit `Cache-Control: no-store`).
+    /// With no preceding registration, or after an action, the override has no effect.
+    /// Actions always use the no-store policy.
     pub fn with_cache_policy(&mut self, policy: QueryCachePolicy) -> &mut Self {
-        let (_, entry) = self
-            .entries
-            .last_mut()
-            .expect("with_cache_policy must follow register::<P, _, _>(...)");
-        assert_eq!(
-            entry.effect,
-            Effect::Query,
-            "with_cache_policy can only be configured on Query procedures, not Action `{}`",
-            entry.name
-        );
-        entry.cache_policy = policy;
+        if let Some((_, entry)) = self.entries.last_mut()
+            && entry.effect == Effect::Query
+        {
+            entry.cache_policy = policy;
+        }
         self
     }
 

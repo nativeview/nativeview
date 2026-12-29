@@ -109,7 +109,7 @@ impl CsrfPolicy {
     /// `"https://app.example.com"`). Entries represent this server's own canonical origin(s):
     /// `Sec-Fetch-Site: same-site` (sibling subdomains) and `cross-site` are rejected by default.
     ///
-    /// Panics if any entry is malformed (missing `http://`/`https://`, contains a path/query/userinfo,
+    /// Denies all cookie origins if any entry is malformed (missing `http://`/`https://`, contains a path/query/userinfo,
     /// or has an invalid port). Use [`Self::try_allow_origins`] for fallible construction from runtime
     /// configuration, or [`Self::bearer_only`] for token-only APIs.
     pub fn allow_origins<I, S>(origins: I) -> Self
@@ -117,7 +117,7 @@ impl CsrfPolicy {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        Self::try_allow_origins(origins).expect("invalid CsrfPolicy origin")
+        Self::try_allow_origins(origins).unwrap_or_else(|_| Self::bearer_only())
     }
 
     /// Fallible version of [`Self::allow_origins`] validating and normalizing each origin at startup.
@@ -129,7 +129,7 @@ impl CsrfPolicy {
         let mut allowed_origins = Vec::new();
         for raw in origins {
             let raw_s = raw.into();
-            let canonical = canonicalize_origin(&raw_s)?;
+            let canonical = configured_origin(&raw_s)?;
             if !allowed_origins
                 .iter()
                 .any(|existing| existing == &canonical)
@@ -372,8 +372,7 @@ impl CsrfPolicy {
             .ok_or_else(|| {
                 PolicyRejection::unsupported_media_type("missing Content-Type header")
             })?;
-        let essence = raw_ct.split(';').next().unwrap_or("").trim();
-        if !essence.eq_ignore_ascii_case(expected_media_type) {
+        if !crate::media::matches_content_type(raw_ct, expected_media_type) {
             return Err(PolicyRejection::unsupported_media_type(
                 "unexpected Content-Type media type",
             ));
@@ -397,10 +396,16 @@ pub(crate) fn single_header_str<K: AsHeaderName>(
     first.to_str().map(Some).map_err(|_| "non-utf8 header")
 }
 
+/// Accept a root URL in configuration only. A serialized request Origin has no path.
+pub(crate) fn configured_origin(raw: &str) -> Result<String, &'static str> {
+    let raw = raw.trim();
+    canonicalize_origin(raw.strip_suffix('/').unwrap_or(raw))
+}
+
 /// Normalizes and validates an origin string (`scheme://host[:port]` with default `:80`/`:443`
 /// stripped and ASCII lowercased).
 pub(crate) fn canonicalize_origin(raw: &str) -> Result<String, &'static str> {
-    let trimmed = raw.trim().strip_suffix('/').unwrap_or(raw.trim());
+    let trimmed = raw.trim();
     let (scheme, rest, default_port) =
         if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "https://") {
             ("https://", rest, "443")
@@ -456,7 +461,6 @@ pub(crate) fn canonicalize_origin(raw: &str) -> Result<String, &'static str> {
 /// Zero-allocation comparison between a pre-canonicalized allowed origin and an incoming
 /// `Origin` header (normalizing optional default `:80`/`:443` ports and ASCII case).
 pub(crate) fn origin_matches_canonical(allowed: &str, incoming: &str) -> bool {
-    let incoming = incoming.strip_suffix('/').unwrap_or(incoming);
     if allowed.eq_ignore_ascii_case(incoming) {
         return true;
     }

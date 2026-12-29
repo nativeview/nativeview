@@ -201,3 +201,109 @@ fn invalidation_hook_fires_on_http_form_and_direct_transport_actions() {
     assert_eq!(recorded[2], (expected, false));
     assert_eq!(recorded[3], (Vec::new(), true));
 }
+
+#[test]
+fn direct_transport_supports_trusted_ssr_and_strict_http_modes() {
+    use crate::build_test_server;
+    use http::{StatusCode, header::COOKIE};
+    use nativeview_rpc::{RpcCodec, RpcError};
+
+    let server = build_test_server();
+
+    // SSR navigation arrives with user's Cookie + `Sec-Fetch-Site: cross-site`: trusted
+    // DirectTransport succeeds on read-only Query without header spoofing, and blocks Action
+    // unless `allow_trusted_actions(true)` is explicitly set!
+    let ssr_transport = DirectTransport::new(server.clone())
+        .with_header(COOKIE, HeaderValue::from_static("nv_session=web-cookie"))
+        .with_header(
+            http::header::HeaderName::from_static("sec-fetch-site"),
+            HeaderValue::from_static("cross-site"),
+        );
+    let reply = block_on(call::<Ping>(&ssr_transport, &41)).unwrap();
+    assert_eq!(reply.value, 42);
+
+    let blocked_action = block_on(call::<Rename>(
+        &ssr_transport,
+        &RenameReq {
+            id: 7,
+            title: "Blocked".into(),
+        },
+    ))
+    .unwrap_err();
+    assert!(matches!(blocked_action, RpcError::Transport(_)));
+
+    // Forged `RawCall` claiming `Effect::Query` for a registered Action MUST still be blocked
+    // via the registry's authoritative `entry.effect`!
+    let mut forged_body = Vec::new();
+    CborCodec::default()
+        .encode_into(
+            &RenameReq {
+                id: 7,
+                title: "Forged".into(),
+            },
+            &mut forged_body,
+        )
+        .unwrap();
+    let forged_err = block_on(nativeview_rpc::Transport::call_raw(
+        &ssr_transport,
+        nativeview_rpc::RawCall {
+            proc_id: Rename::ID,
+            name: Rename::NAME,
+            effect: nativeview_rpc::Effect::Query,
+            content_type: CONTENT_TYPE_CBOR,
+            body: Bytes::from(forged_body),
+        },
+    ))
+    .unwrap_err();
+    assert!(forged_err.message.contains("blocks Action"));
+
+    // Mismatched `content_type` on trusted DirectTransport MUST return 415 Unsupported Media Type
+    // (parity with StrictHttp and HyperTransport).
+    let wrong_ct_reply = block_on(nativeview_rpc::Transport::call_raw(
+        &ssr_transport,
+        nativeview_rpc::RawCall {
+            proc_id: Ping::ID,
+            name: Ping::NAME,
+            effect: nativeview_rpc::Effect::Query,
+            content_type: "application/json",
+            body: Bytes::from_static(b"1"),
+        },
+    ))
+    .unwrap();
+    assert_eq!(wrong_ct_reply.http_status, StatusCode::UNSUPPORTED_MEDIA_TYPE.as_u16());
+    assert_eq!(wrong_ct_reply.kind, ReplyKind::Protocol);
+
+    // Pre-authenticated trusted transport with explicit `allow_trusted_actions(true)`.
+    let principal_transport =
+        DirectTransport::with_principal(server.clone(), "ssr-preauthed".to_owned())
+            .allow_trusted_actions(true);
+    let renamed = block_on(call::<Rename>(
+        &principal_transport,
+        &RenameReq {
+            id: 7,
+            title: "SSR".into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(renamed.value.actor, "ssr-preauthed");
+    assert_eq!(
+        renamed.invalidated_tags,
+        vec![Tag64::of("issues.list"), Tag64::keyed("issue", 7)]
+    );
+
+    // Strict HTTP mode enforces full CSRF rules and rejects the same cross-site cookie call with 403.
+    let strict_transport = DirectTransport::strict_http(server.clone())
+        .with_header(COOKIE, HeaderValue::from_static("nv_session=web-cookie"))
+        .with_header(
+            http::header::HeaderName::from_static("sec-fetch-site"),
+            HeaderValue::from_static("cross-site"),
+        );
+    let err = block_on(call::<Ping>(&strict_transport, &41)).unwrap_err();
+    assert!(matches!(
+        err,
+        RpcError::Protocol {
+            status: RpcStatus::PermissionDenied,
+            ..
+        }
+    ));
+}

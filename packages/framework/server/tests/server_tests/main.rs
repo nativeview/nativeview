@@ -7,6 +7,7 @@ mod csrf_auth;
 mod dispatch;
 mod error_sanitizer;
 mod get_query_cache;
+mod protocol;
 mod raw_rpc_hook;
 mod routes;
 mod telemetry_and_controls;

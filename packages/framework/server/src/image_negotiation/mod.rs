@@ -9,6 +9,7 @@ mod tests;
 pub mod transform;
 pub mod variants;
 
+use crate::media::{accept_ranges, record_score};
 use bytes::Bytes;
 use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, ETAG, VARY};
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
@@ -158,9 +159,7 @@ pub fn negotiate_image_accept_all<'a>(
             continue;
         }
         saw_non_empty = true;
-        for range in line.split(',') {
-            let mut parts = range.split(';');
-            let media = parts.next().unwrap_or("").trim();
+        for (media, q) in accept_ranges(line) {
             let (exact_slot, spec): (Option<usize>, u8) =
                 if media.eq_ignore_ascii_case("image/avif") {
                     (Some(NegotiatedImageFormat::Avif.slot()), 3)
@@ -182,9 +181,6 @@ pub fn negotiate_image_accept_all<'a>(
                     continue;
                 };
 
-            let Some(q) = parse_range_quality(parts) else {
-                continue;
-            };
             match exact_slot {
                 Some(idx) => record_score(&mut scores[idx], q, spec),
                 None => {
@@ -223,36 +219,6 @@ pub fn negotiate_image_accept_all<'a>(
         }
     }
     best.map(|(f, _, _, _)| f)
-}
-
-#[inline]
-fn record_score(slot: &mut Option<(u16, u8)>, q: u16, spec: u8) {
-    match *slot {
-        None => *slot = Some((q, spec)),
-        Some((prev_q, prev_spec)) => {
-            if spec > prev_spec || (spec == prev_spec && q > prev_q) {
-                *slot = Some((q, spec));
-            }
-        }
-    }
-}
-
-fn parse_range_quality<'a>(params: impl Iterator<Item = &'a str>) -> Option<u16> {
-    let mut q = 1000u16;
-    let mut saw_q = false;
-    for param in params {
-        let Some((k, v)) = param.split_once('=') else {
-            continue;
-        };
-        if k.trim().eq_ignore_ascii_case("q") {
-            if saw_q {
-                return None;
-            }
-            saw_q = true;
-            q = parse_rfc9110_qvalue(v.trim())?;
-        }
-    }
-    Some(q)
 }
 
 /// Builds an HTTP 200 image response with `Content-Type`, `Vary: Accept`, optional `ETag`, and
@@ -295,25 +261,4 @@ pub fn build_negotiated_image_response_with_cache_control(
         hdrs.insert(ETAG, val);
     }
     resp
-}
-
-pub(crate) fn parse_rfc9110_qvalue(raw: &str) -> Option<u16> {
-    let b = raw.as_bytes();
-    match b {
-        [b'0'] => Some(0),
-        [b'1'] => Some(1000),
-        [b'0', b'.', frac @ ..] if frac.len() <= 3 && frac.iter().all(u8::is_ascii_digit) => {
-            let mut val = 0u16;
-            let mut scale = 100u16;
-            for &d in frac {
-                val += u16::from(d - b'0') * scale;
-                scale /= 10;
-            }
-            Some(val)
-        }
-        [b'1', b'.', frac @ ..] if frac.len() <= 3 && frac.iter().all(|&d| d == b'0') => {
-            Some(1000)
-        }
-        _ => None,
-    }
 }

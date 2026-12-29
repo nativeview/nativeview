@@ -2,6 +2,7 @@
 mod body;
 mod download;
 mod multipart;
+use crate::prepared::check_body_size;
 use crate::{AuthResolver, PreparedCors, Server, ServerConfig};
 pub use body::{ResponseBody, SseEvent};
 use bytes::Bytes;
@@ -340,7 +341,13 @@ where
         for after in router.after.iter().rev() {
             after(&mut response);
         }
-        if head || matches!(response.status().as_u16(), 204 | 205 | 304) {
+        let status = response.status();
+        if status.is_informational() || matches!(status.as_u16(), 204 | 205) {
+            response.headers_mut().remove(header::CONTENT_LENGTH);
+            response.headers_mut().remove(header::TRANSFER_ENCODING);
+            *response.body_mut() = ResponseBody::default();
+        } else if head || status == StatusCode::NOT_MODIFIED {
+            // HEAD and 304 can describe the corresponding GET representation.
             *response.body_mut() = ResponseBody::default();
         }
         if let Some(life) = &mut lifecycle {
@@ -443,18 +450,18 @@ where
                 let bytes = if matches!(parts.method, Method::GET | Method::HEAD) {
                     Bytes::new()
                 } else {
-                    match read.await {
-                        Ok(b) if b.len() <= self.config().max_body_bytes => b,
-                        Ok(_) => {
-                            return self
-                                .protocol_error_response(
-                                    RpcStatus::PayloadTooLarge,
-                                    "request body exceeds limit",
-                                )
-                                .map(Into::into);
-                        }
-                        Err(resp) => return resp.map(Into::into),
+                    let limit = self.config().max_body_bytes;
+                    if let Err(err) = check_body_size(&parts.headers, limit, None) {
+                        return self.preflight_error_response(err).map(Into::into);
                     }
+                    let body = match read.await {
+                        Ok(bytes) => bytes,
+                        Err(resp) => return resp.map(Into::into),
+                    };
+                    if let Err(err) = check_body_size(&parts.headers, limit, Some(body.len())) {
+                        return self.preflight_error_response(err).map(Into::into);
+                    }
+                    body
                 };
                 return (route.handler)(Request::from_parts(parts, bytes)).await;
             }

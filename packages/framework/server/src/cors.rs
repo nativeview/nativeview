@@ -19,11 +19,11 @@ use http::header::{
     ACCESS_CONTROL_REQUEST_METHOD, ORIGIN, VARY,
 };
 use http::request::Parts;
-use http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode};
+use http::{HeaderMap, HeaderName, HeaderValue, Response, StatusCode};
 use nativeview_rpc::{HEADER_ERROR_KIND, HEADER_INVALIDATE, RpcStatus};
 
 use crate::cache::strip_cookie_for_auth;
-use crate::csrf::{canonicalize_origin, origin_matches_canonical, single_header_str};
+use crate::csrf::{configured_origin, origin_matches_canonical, single_header_str};
 use crate::response::{PreflightError, protocol_error_response};
 
 const HDR_SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
@@ -65,13 +65,14 @@ pub struct CorsPolicy {
 
 impl CorsPolicy {
     /// Creates a CORS policy trusting only the listed canonical origins (e.g.
-    /// `"http://localhost:8080"`). Panics on malformed or empty origin lists.
+    /// `"http://localhost:8080"`). Malformed or empty lists admit no origins.
+    /// Use [Self::try_allow_origins] to report configuration errors.
     pub fn allow_origins<I, S>(origins: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        Self::try_allow_origins(origins).expect("invalid CorsPolicy origin")
+        Self::try_allow_origins(origins).unwrap_or_else(|_| Self::new(Vec::new(), Vec::new(), None))
     }
 
     /// Fallible version of [`Self::allow_origins`], normalizing each origin and pre-validating
@@ -85,7 +86,7 @@ impl CorsPolicy {
         let mut allowed_header_values = Vec::new();
         for raw in origins {
             let raw_s = raw.into();
-            let canonical = canonicalize_origin(&raw_s)?;
+            let canonical = configured_origin(&raw_s)?;
             if !allowed_origins
                 .iter()
                 .any(|existing| existing == &canonical)
@@ -241,10 +242,7 @@ impl CorsPolicy {
         let headers = &parts.headers;
         let req_method = single_header_str(headers, ACCESS_CONTROL_REQUEST_METHOD)?
             .ok_or("CORS preflight requires Access-Control-Request-Method")?;
-        let trimmed = req_method.trim();
-        if !(trimmed.eq_ignore_ascii_case(Method::POST.as_str())
-            || trimmed.eq_ignore_ascii_case(Method::GET.as_str()))
-        {
+        if !matches!(req_method.trim(), "GET" | "POST") {
             return Err("CORS preflight only permits GET and POST");
         }
         Ok(origin)
@@ -252,36 +250,31 @@ impl CorsPolicy {
 
     /// Builds a `204 No Content` CORS preflight response for a validated origin.
     pub(crate) fn preflight_response(&self, origin: AdmittedOrigin) -> Response<Bytes> {
-        let Some(origin_hdr) = self.value(&origin) else {
+        let Some(value) = self.value(&origin) else {
             return protocol_error_response(RpcStatus::Internal, "invalid CORS origin index");
         };
-        let mut resp = Response::builder()
-            .status(StatusCode::NO_CONTENT)
-            .header(ACCESS_CONTROL_ALLOW_ORIGIN, origin_hdr.clone())
-            .header(ACCESS_CONTROL_ALLOW_METHODS, ALLOW_METHODS_VALUE)
-            .header(ACCESS_CONTROL_ALLOW_HEADERS, ALLOW_HEADERS_VALUE)
-            .header(ACCESS_CONTROL_EXPOSE_HEADERS, EXPOSE_HEADERS_VALUE)
-            .header(ACCESS_CONTROL_MAX_AGE, self.max_age_header.clone())
-            .header(VARY, VARY_PREFLIGHT_VALUE)
-            .body(Bytes::new())
-            .expect("static CORS preflight headers build cleanly");
-        if self.allow_credentials {
-            resp.headers_mut().insert(
-                ACCESS_CONTROL_ALLOW_CREDENTIALS,
-                HeaderValue::from_static("true"),
-            );
-        }
+        let mut resp = Response::new(Bytes::new());
+        *resp.status_mut() = StatusCode::NO_CONTENT;
+        let headers = resp.headers_mut();
+        self.write_origin(value, headers);
+        headers.insert(ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static(ALLOW_METHODS_VALUE));
+        headers.insert(ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static(ALLOW_HEADERS_VALUE));
+        headers.insert(ACCESS_CONTROL_MAX_AGE, self.max_age_header.clone());
+        headers.insert(VARY, HeaderValue::from_static(VARY_PREFLIGHT_VALUE));
         resp
     }
 
     /// Attaches CORS response headers for an already-validated origin with zero string
     /// allocation.
     pub(crate) fn apply_origin_headers(&self, origin: AdmittedOrigin, resp: &mut Response<Bytes>) {
-        let Some(origin_hdr) = self.value(&origin) else {
-            return;
-        };
-        let headers = resp.headers_mut();
-        headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, origin_hdr.clone());
+        if let Some(value) = self.value(&origin) {
+            self.write_origin(value, resp.headers_mut());
+            append_vary_origin(resp.headers_mut());
+        }
+    }
+
+    fn write_origin(&self, value: &HeaderValue, headers: &mut HeaderMap) {
+        headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, value.clone());
         headers.insert(
             ACCESS_CONTROL_EXPOSE_HEADERS,
             HeaderValue::from_static(EXPOSE_HEADERS_VALUE),
@@ -292,7 +285,6 @@ impl CorsPolicy {
                 HeaderValue::from_static("true"),
             );
         }
-        append_vary_origin(headers);
     }
 
     /// Validates non-simple binary RPC headers for an admitted origin,

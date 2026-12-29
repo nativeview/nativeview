@@ -155,9 +155,9 @@ where
                         .body(body)
                         .map_err(|err| TransportError::new(err.to_string()))?;
                     *http_req.headers_mut() = self.default_headers.clone();
-                    http_req
-                        .headers_mut()
-                        .insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+                    let media = HeaderValue::from_maybe_shared(Bytes::from_static(content_type.as_bytes()))
+                        .map_err(|err| TransportError::new(err.to_string()))?;
+                    http_req.headers_mut().insert(CONTENT_TYPE, media);
                     let resp = self.server.handle_rpc_request(http_req).await;
                     let (parts, body) = resp.into_parts();
                     Ok(parse_rpc_http_reply(parts.status, &parts.headers, body))
@@ -274,7 +274,7 @@ where
         C: CodecFormat,
     {
         let sanitizer = self.inner.config.error_sanitizer.as_ref();
-        if !content_type.eq_ignore_ascii_case(C::CONTENT_TYPE) {
+        if !crate::media::matches_content_type(content_type, C::CONTENT_TYPE) {
             return Ok(protocol_error_raw_reply(
                 RpcStatus::UnsupportedMediaType,
                 "unsupported RPC Content-Type",

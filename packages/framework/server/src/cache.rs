@@ -90,67 +90,38 @@ pub(crate) fn has_early_data_header(headers: &HeaderMap) -> bool {
     })
 }
 
-/// Validates optional `Accept` header(s) on `GET` RPC requests.
-///
-/// Missing `Accept` is allowed. When present, at least one media range must accept
-/// `expected_content_type` (e.g. `application/cbor`), `<type>/*`, or `*/*` with non-zero quality.
+/// Apply the most specific matching range across all field lines (RFC 9110 §12.5.1).
 pub(crate) fn validate_accept_header(
     headers: &HeaderMap,
     expected_content_type: &str,
 ) -> Result<(), &'static str> {
-    let mut saw_any = false;
-    let expected_type = expected_content_type
-        .split_once('/')
-        .map(|(t, _)| t)
-        .unwrap_or(expected_content_type);
-
-    for raw_val in headers.get_all(ACCEPT) {
-        saw_any = true;
-        let Ok(s) = raw_val.to_str() else {
-            return Err("invalid non-UTF-8 Accept header");
-        };
-        for raw_range in s.split(',') {
-            let mut parts = raw_range.split(';');
-            let media_range = parts.next().unwrap_or("").trim();
-            if media_range.is_empty() {
-                continue;
-            }
-            if is_zero_q(parts) {
-                continue;
-            }
-            if media_range == "*/*" || media_range.eq_ignore_ascii_case(expected_content_type) {
-                return Ok(());
-            }
-            if let Some((ty, sub)) = media_range.split_once('/')
-                && sub.trim() == "*"
-                && ty.trim().eq_ignore_ascii_case(expected_type)
+    if !headers.contains_key(ACCEPT) {
+        return Ok(());
+    }
+    let expected_type = expected_content_type.split_once('/').map(|(ty, _)| ty);
+    let mut score = None;
+    for raw in headers.get_all(ACCEPT) {
+        let line = raw.to_str().map_err(|_| "invalid non-UTF-8 Accept header")?;
+        for (range, quality) in crate::media::accept_ranges(line) {
+            let specificity = if range.eq_ignore_ascii_case(expected_content_type) {
+                3
+            } else if let Some(ty) = range.strip_suffix("/*")
+                && expected_type.is_some_and(|expected| ty.eq_ignore_ascii_case(expected))
             {
-                return Ok(());
-            }
+                2
+            } else if range == "*/*" {
+                1
+            } else {
+                continue;
+            };
+            crate::media::record_score(&mut score, quality, specificity);
         }
     }
-
-    if !saw_any {
+    if score.is_some_and(|(quality, _)| quality > 0) {
         Ok(())
     } else {
         Err("Accept header does not accept RPC media type")
     }
-}
-
-fn is_zero_q<'a>(params: impl Iterator<Item = &'a str>) -> bool {
-    for param in params {
-        if let Some((k, v)) = param.split_once('=')
-            && k.trim().eq_ignore_ascii_case("q")
-        {
-            let trimmed = v.trim();
-            if let Ok(q) = trimmed.parse::<f32>()
-                && q <= 0.0
-            {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 /// Captures `If-None-Match` header values (only when present) before moving `HeaderMap` into `Cx`.
@@ -209,10 +180,8 @@ pub(crate) fn not_modified_response(
     etag: &str,
     cors_enabled: bool,
 ) -> Response<Bytes> {
-    let mut resp = Response::builder()
-        .status(StatusCode::NOT_MODIFIED)
-        .body(Bytes::new())
-        .expect("304 response builds cleanly");
+    let mut resp = Response::new(Bytes::new());
+    *resp.status_mut() = StatusCode::NOT_MODIFIED;
     apply_cache_headers(resp.headers_mut(), policy, Some(etag), cors_enabled);
     resp
 }

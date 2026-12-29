@@ -8,7 +8,7 @@ use nativeview_rpc::{CONTENT_TYPE_FORM_URLENCODED, FormPairs, MaybeSend, MaybeSy
 use crate::auth::AuthResolver;
 use crate::cache::has_early_data_header;
 use crate::config::FormRoute;
-use crate::prepared::{PreparedKind, PreparedRequest};
+use crate::prepared::{PreparedKind, PreparedRequest, check_body_size};
 use crate::registry::{Cx, FormHandlerOutcome, TagCollector};
 use crate::response::{FormOutcome, PreflightError};
 use crate::server::Server;
@@ -60,6 +60,7 @@ where
             ));
         }
 
+        check_body_size(&parts.headers, self.config().max_body_bytes, None)?;
         let principal = self.resolve_principal(&parts.headers).await?;
         Ok((entry_idx, principal, core::mem::take(&mut parts.headers)))
     }
@@ -98,12 +99,6 @@ where
             return self.form_protocol_err(
                 RpcStatus::Internal,
                 "PreparedRequest does not belong to this Server instance",
-            );
-        }
-        if body.len() > self.inner.config.max_body_bytes {
-            return self.form_protocol_err(
-                RpcStatus::PayloadTooLarge,
-                "form body exceeds configured max_body_bytes",
             );
         }
         let PreparedKind::Form {
@@ -156,12 +151,6 @@ where
                     )));
                 }
             };
-        if body.len() > self.inner.config.max_body_bytes {
-            return self.form_protocol_err(
-                RpcStatus::PayloadTooLarge,
-                "form body exceeds configured max_body_bytes",
-            );
-        }
         self.execute_form_entry(
             entry_idx,
             principal,
@@ -180,6 +169,9 @@ where
         body: Bytes,
         success_redirect: &str,
     ) -> FormOutcome {
+        if let Err(err) = check_body_size(&headers, self.config().max_body_bytes, Some(body.len())) {
+            return FormOutcome::ProtocolError(Box::new(self.preflight_error_response(err)));
+        }
         let Ok(body_str) = core::str::from_utf8(&body) else {
             return self
                 .form_protocol_err(RpcStatus::InvalidArgument, "form body is not valid UTF-8");
