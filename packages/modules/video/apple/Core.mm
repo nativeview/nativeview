@@ -1,5 +1,6 @@
 #import <nv/video/apple/host.h>
 #include <nv/host/service_registry.hpp>
+#include <nv/os_modules/host_lifecycle.hpp>
 #include "nv/video/apple/core.h"
 
 static_assert(static_cast<int32_t>(NV_VIDEO_APPLE_OK) == static_cast<int32_t>(NV_MOD_OK),
@@ -116,15 +117,9 @@ NvDirectEventSink AppleVideoHost::loadSink() const noexcept {
 }
 
 void AppleVideoHost::setEventSink(NvDirectEventSink sink) noexcept {
-  std::lock_guard<std::mutex> init_lock(init_mu_);
-  if (destroyed_) return;
-  {
-    std::lock_guard<std::mutex> sink_lock(sink_mu_);
-    sink_ = sink;
-  }
-  if (auto* reg = registry_.load(std::memory_order_relaxed); reg != nullptr) {
-    bindCallbacks(reg, sink);
-  }
+  nv::os_modules::update_registry_event_sink(
+      init_mu_, destroyed_, sink_mu_, sink_, registry_, sink,
+      [this](NvVideoAppleRegistryRef reg, NvDirectEventSink s) { bindCallbacks(reg, s); });
 }
 
 void AppleVideoHost::cbReady(void* ctx, uint32_t surfaceId, uint32_t reloadGen, uint32_t sessionId,

@@ -1,4 +1,5 @@
 #include <nv/web_auth/apple/host.h>
+#include <nv/os_modules/host_lifecycle.hpp>
 
 #include <nv/web_auth/apple/core.h>
 
@@ -33,16 +34,7 @@ using nv::web_auth_detail::validate_request;
 AppleWebAuthHost::AppleWebAuthHost() = default;
 
 AppleWebAuthHost::~AppleWebAuthHost() {
-  NvWebAuthAppleHost* raw = nullptr;
-  std::shared_ptr<nv::host::CancelTracker> tracker;
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    destroyed_ = true;
-    raw = raw_.exchange(nullptr, std::memory_order_acq_rel);
-    tracker = cancel_tracker_;
-  }
-  if (tracker) tracker->mark_destroyed();
-  if (raw != nullptr) nv_web_auth_apple_destroy(raw);
+  nv::os_modules::teardown_cancelable_host(mu_, destroyed_, raw_, cancel_tracker_, &nv_web_auth_apple_destroy);
 }
 
 NvWebAuthAppleHost* AppleWebAuthHost::ensure_raw() noexcept {

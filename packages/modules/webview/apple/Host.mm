@@ -1,6 +1,7 @@
 #import <nv/webview/apple/host.h>
 
 #include <nv/host/service_registry.hpp>
+#include <nv/os_modules/host_lifecycle.hpp>
 
 #include <memory>
 #include <mutex>
@@ -116,15 +117,9 @@ AppleWebViewHost::~AppleWebViewHost() {
 }
 
 void AppleWebViewHost::setEventSink(NvDirectEventSink sink) noexcept {
-  std::lock_guard<std::mutex> init_lock(init_mu_);
-  if (destroyed_) return;
-  {
-    std::lock_guard<std::mutex> sink_lock(sink_mu_);
-    event_sink_ = sink;
-  }
-  if (auto* reg = registry_.load(std::memory_order_relaxed); reg != nullptr) {
-    bindCallbacks(reg, sink);
-  }
+  nv::os_modules::update_registry_event_sink(
+      init_mu_, destroyed_, sink_mu_, event_sink_, registry_, sink,
+      [this](NvWebViewAppleRegistry* reg, NvDirectEventSink s) { bindCallbacks(reg, s); });
 }
 
 NvDirectEventSink AppleWebViewHost::snapshotSink() const noexcept {
@@ -132,49 +127,51 @@ NvDirectEventSink AppleWebViewHost::snapshotSink() const noexcept {
   return event_sink_;
 }
 
+namespace {
+std::string_view safe_sv(const char* ptr, size_t len) noexcept {
+  return (ptr != nullptr && len > 0u) ? std::string_view(ptr, len) : std::string_view{};
+}
+
+template <class Fn, class... Args>
+void emit_webview_event(NvDirectEventSink sink, uint32_t sid, uint32_t rgen, uint32_t session_id,
+                        Fn&& fn, Args&&... args) noexcept {
+  if (sink.emit_fn == nullptr) return;
+  (void)fn(sink, NvSurfaceToken{sid, rgen}, session_id, std::forward<Args>(args)...);
+}
+}  // namespace
+
 void AppleWebViewHost::onLoadStartCb(void* ctx, uint32_t sid, uint32_t rgen, uint32_t session_id,
                                      const char* url, size_t url_len) noexcept {
-  auto* self = static_cast<AppleWebViewHost*>(ctx);
-  if (self == nullptr) return;
-  const NvDirectEventSink sink = self->snapshotSink();
-  if (sink.emit_fn == nullptr) return;
-  const std::string_view sv(url != nullptr ? url : "", url_len);
-  (void)nv::hybrid::WebViewHostRegistration::pushLoadStart(
-      sink, NvSurfaceToken{sid, rgen}, session_id, sv);
+  if (auto* self = static_cast<AppleWebViewHost*>(ctx)) {
+    emit_webview_event(self->snapshotSink(), sid, rgen, session_id,
+                       &nv::hybrid::WebViewHostRegistration::pushLoadStart, safe_sv(url, url_len));
+  }
 }
 
 void AppleWebViewHost::onLoadEndCb(void* ctx, uint32_t sid, uint32_t rgen, uint32_t session_id,
                                    const char* url, size_t url_len, bool can_back,
                                    bool can_fwd) noexcept {
-  auto* self = static_cast<AppleWebViewHost*>(ctx);
-  if (self == nullptr) return;
-  const NvDirectEventSink sink = self->snapshotSink();
-  if (sink.emit_fn == nullptr) return;
-  const std::string_view sv(url != nullptr ? url : "", url_len);
-  (void)nv::hybrid::WebViewHostRegistration::pushLoadEnd(
-      sink, NvSurfaceToken{sid, rgen}, session_id, sv, can_back, can_fwd);
+  if (auto* self = static_cast<AppleWebViewHost*>(ctx)) {
+    emit_webview_event(self->snapshotSink(), sid, rgen, session_id,
+                       &nv::hybrid::WebViewHostRegistration::pushLoadEnd, safe_sv(url, url_len),
+                       can_back, can_fwd);
+  }
 }
 
 void AppleWebViewHost::onErrorCb(void* ctx, uint32_t sid, uint32_t rgen, uint32_t session_id,
                                  int32_t code, const char* msg, size_t msg_len) noexcept {
-  auto* self = static_cast<AppleWebViewHost*>(ctx);
-  if (self == nullptr) return;
-  const NvDirectEventSink sink = self->snapshotSink();
-  if (sink.emit_fn == nullptr) return;
-  const std::string_view sv(msg != nullptr ? msg : "", msg_len);
-  (void)nv::hybrid::WebViewHostRegistration::pushError(
-      sink, NvSurfaceToken{sid, rgen}, session_id, code, sv);
+  if (auto* self = static_cast<AppleWebViewHost*>(ctx)) {
+    emit_webview_event(self->snapshotSink(), sid, rgen, session_id,
+                       &nv::hybrid::WebViewHostRegistration::pushError, code, safe_sv(msg, msg_len));
+  }
 }
 
 void AppleWebViewHost::onMessageCb(void* ctx, uint32_t sid, uint32_t rgen, uint32_t session_id,
                                    const char* body, size_t body_len) noexcept {
-  auto* self = static_cast<AppleWebViewHost*>(ctx);
-  if (self == nullptr) return;
-  const NvDirectEventSink sink = self->snapshotSink();
-  if (sink.emit_fn == nullptr) return;
-  const std::string_view sv(body != nullptr ? body : "", body_len);
-  (void)nv::hybrid::WebViewHostRegistration::pushMessage(
-      sink, NvSurfaceToken{sid, rgen}, session_id, sv);
+  if (auto* self = static_cast<AppleWebViewHost*>(ctx)) {
+    emit_webview_event(self->snapshotSink(), sid, rgen, session_id,
+                       &nv::hybrid::WebViewHostRegistration::pushMessage, safe_sv(body, body_len));
+  }
 }
 
 nv::hybrid::WebViewCapabilities AppleWebViewHost::capabilities(NvSurfaceToken /*surface*/) {

@@ -155,8 +155,9 @@ int32_t nv_webview_apple_stop_loading(
 #endif
 }
 
-int32_t nv_webview_apple_go_back(
-    NvWebViewAppleRegistry *reg, uint32_t surface_id, uint32_t reload_gen, uint32_t session_id) {
+static int32_t nv_webview_apple_navigate_history(
+    NvWebViewAppleRegistry *reg, uint32_t surface_id, uint32_t reload_gen, uint32_t session_id,
+    bool forward) {
 #if !TARGET_OS_TV && !TARGET_OS_WATCH
   NvWebViewAppleRegistryObj *obj = nv_wv_reg_obj(reg);
   __block int32_t status = NV_WEBVIEW_APPLE_NOT_FOUND;
@@ -166,39 +167,30 @@ int32_t nv_webview_apple_go_back(
       if (!s.allowsBackForward) {
         status = NV_WEBVIEW_APPLE_PERMISSION_DENIED;
       } else {
-        if (s.webView.canGoBack) [s.webView goBack];
+        if (forward) {
+          if (s.webView.canGoForward) [s.webView goForward];
+        } else {
+          if (s.webView.canGoBack) [s.webView goBack];
+        }
         status = NV_WEBVIEW_APPLE_OK;
       }
     }
   });
   return status;
 #else
-  (void)reg; (void)surface_id; (void)reload_gen; (void)session_id;
+  (void)reg; (void)surface_id; (void)reload_gen; (void)session_id; (void)forward;
   return NV_WEBVIEW_APPLE_UNSUPPORTED;
 #endif
 }
 
+int32_t nv_webview_apple_go_back(
+    NvWebViewAppleRegistry *reg, uint32_t surface_id, uint32_t reload_gen, uint32_t session_id) {
+  return nv_webview_apple_navigate_history(reg, surface_id, reload_gen, session_id, false);
+}
+
 int32_t nv_webview_apple_go_forward(
     NvWebViewAppleRegistry *reg, uint32_t surface_id, uint32_t reload_gen, uint32_t session_id) {
-#if !TARGET_OS_TV && !TARGET_OS_WATCH
-  NvWebViewAppleRegistryObj *obj = nv_wv_reg_obj(reg);
-  __block int32_t status = NV_WEBVIEW_APPLE_NOT_FOUND;
-  nv_wv_run_main_sync(^{
-    NvWebViewAppleSession *s = obj.sessions[@(session_id)];
-    if (s != nil && [s matchesSurfaceId:surface_id reloadGen:reload_gen]) {
-      if (!s.allowsBackForward) {
-        status = NV_WEBVIEW_APPLE_PERMISSION_DENIED;
-      } else {
-        if (s.webView.canGoForward) [s.webView goForward];
-        status = NV_WEBVIEW_APPLE_OK;
-      }
-    }
-  });
-  return status;
-#else
-  (void)reg; (void)surface_id; (void)reload_gen; (void)session_id;
-  return NV_WEBVIEW_APPLE_UNSUPPORTED;
-#endif
+  return nv_webview_apple_navigate_history(reg, surface_id, reload_gen, session_id, true);
 }
 
 int32_t nv_webview_apple_set_allows_back_forward(

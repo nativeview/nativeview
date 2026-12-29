@@ -1,6 +1,6 @@
 #import <nv/media_picker/apple/host.h>
 
-#include <nv/host/service_registry.hpp>
+#include <nv/os_modules/auto_register.hpp>
 
 #include "nv/media_picker/apple/impl.h"
 
@@ -134,21 +134,10 @@ void AppleMediaPickerHost::closeEmbedded(NvSurfaceToken /*surface*/, uint32_t pi
 }
 
 namespace {
-struct MediaPickerAppleAutoRegister {
-  MediaPickerAppleAutoRegister() {
-    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::MediaPickerProvider>(
-        nv::hybrid::MediaPickerClient::kServiceId,
-        []() -> std::shared_ptr<nv::hybrid::MediaPickerProvider> {
-          return std::make_shared<AppleMediaPickerHost>();
-        });
-    nv::host::ServiceRegistry::register_default_event_transport_factory(
-        nv::hybrid::MediaPickerClient::kServiceId,
-        []() -> std::shared_ptr<nv::host::ServiceTransport> {
-          return std::make_shared<nv::host::LocalEventHub>();
-        });
-  }
-};
-const MediaPickerAppleAutoRegister g_media_picker_apple_autoregister{};
+const nv::os_modules::AutoRegisterOsModule<
+    nv::hybrid::MediaPickerProvider, AppleMediaPickerHost, nv::hybrid::MediaPickerClient::kServiceId,
+    nv::os_modules::AutoRegisterEventMode::StatelessWithHub>
+    g_media_picker_apple_autoregister{};
 }  // namespace
 
 }  // namespace nv::media_picker::apple

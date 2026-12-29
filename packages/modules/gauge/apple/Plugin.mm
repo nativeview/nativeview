@@ -1,6 +1,7 @@
 #import <nv/gauge/apple/plugin.h>
 
 #import <CoreText/CoreText.h>
+#import <nv/apple_ct_line.hpp>
 #include <nv/gauge/nv_gauge_tables.generated.h>
 #include <nv/host/platform/apple_cg.h>
 #include <nv/host/bound_table.hpp>
@@ -25,74 +26,11 @@ inline void set_rgba(CGContextRef ctx, uint32_t rgba, bool stroke) noexcept {
   else CGContextSetRGBFillColor(ctx, r, g, b, a);
 }
 
-struct CachedGaugeLine {
-  std::string text;
-  CGFloat font_size = 0.0;
-  uint32_t rgba = 0u;
-  CTLineRef line = nullptr;
-  CGFloat width = 0.0, ascent = 0.0, descent = 0.0;
-
-  CachedGaugeLine() = default;
-  ~CachedGaugeLine() { reset(); }
-  CachedGaugeLine(const CachedGaugeLine &) = delete;
-  CachedGaugeLine &operator=(const CachedGaugeLine &) = delete;
-  CachedGaugeLine(CachedGaugeLine &&o) noexcept
-      : text(std::move(o.text)), font_size(o.font_size), rgba(o.rgba), line(o.line),
-        width(o.width), ascent(o.ascent), descent(o.descent) { o.line = nullptr; }
-  CachedGaugeLine &operator=(CachedGaugeLine &&o) noexcept {
-    if (this != &o) {
-      reset();
-      text = std::move(o.text); font_size = o.font_size; rgba = o.rgba;
-      line = o.line; width = o.width; ascent = o.ascent; descent = o.descent;
-      o.line = nullptr;
-    }
-    return *this;
-  }
-
-  void reset() noexcept {
-    if (line != nullptr) { CFRelease(line); line = nullptr; }
-    text.clear(); font_size = 0.0; rgba = 0u; width = ascent = descent = 0.0;
-  }
-
-  bool ensure(std::string_view sv, CGFloat fs, uint32_t color_rgba) noexcept {
-    if (sv.empty()) { reset(); return false; }
-    if (line != nullptr && font_size == fs && rgba == color_rgba && text == sv) return true;
-    reset();
-    CFStringRef str = CFStringCreateWithBytes(
-        kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(sv.data()),
-        static_cast<CFIndex>(sv.size()), kCFStringEncodingUTF8, false);
-    if (str == nullptr) return false;
-    CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, fs, nullptr);
-    CGColorSpaceRef cs = nv_cg_srgb_space();
-    const CGFloat comps[4] = {
-        static_cast<CGFloat>(color_rgba & 0xFFu) / 255.0,
-        static_cast<CGFloat>((color_rgba >> 8u) & 0xFFu) / 255.0,
-        static_cast<CGFloat>((color_rgba >> 16u) & 0xFFu) / 255.0,
-        static_cast<CGFloat>((color_rgba >> 24u) & 0xFFu) / 255.0,
-    };
-    CGColorRef color = cs != nullptr ? CGColorCreate(cs, comps) : nullptr;
-    CFDictionaryRef attrs = nullptr;
-    if (font != nullptr && color != nullptr) {
-      const void *keys[2] = {kCTFontAttributeName, kCTForegroundColorAttributeName};
-      const void *vals[2] = {font, color};
-      attrs = CFDictionaryCreate(
-          kCFAllocatorDefault, keys, vals, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    }
-    CFAttributedStringRef attr_str = attrs != nullptr ? CFAttributedStringCreate(kCFAllocatorDefault, str, attrs) : nullptr;
-    CTLineRef created = attr_str != nullptr ? CTLineCreateWithAttributedString(attr_str) : nullptr;
-    if (attr_str != nullptr) CFRelease(attr_str);
-    if (attrs != nullptr) CFRelease(attrs);
-    if (color != nullptr) CGColorRelease(color);
-    if (font != nullptr) CFRelease(font);
-    CFRelease(str);
-    if (created == nullptr) return false;
-    CGFloat leading = 0.0;
-    width = static_cast<CGFloat>(CTLineGetTypographicBounds(created, &ascent, &descent, &leading));
-    line = created;
-    try { text.assign(sv); } catch (...) { reset(); return false; }
-    font_size = fs;
-    rgba = color_rgba;
-    return true;
+struct CachedGaugeLine final : nv::apple_util::CachedCoreTextLine {
+  bool ensure(std::string_view sv, CGFloat fs, uint32_t rgba) noexcept {
+    return CachedCoreTextLine::ensure(sv, fs, 400u, false, rgba, [&] {
+      return CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, fs, nullptr);
+    });
   }
 
   void draw_centered(CGContextRef ctx, CGPoint center) const noexcept {

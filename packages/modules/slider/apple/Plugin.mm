@@ -5,6 +5,7 @@
 #if TARGET_OS_OSX || TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 #import <nv/apple/component_host.h>
 #import <nv/apple/component_view_base.h>
+#import <nv/apple_component_helpers.hpp>
 
 #include <nv/host/bound_table.hpp>
 #include <nv/host/leaf_measure.hpp>
@@ -209,63 +210,7 @@ void apply_slider_accessibility(NvPlatformView *view,
                                 float lo,
                                 float hi,
                                 float quantized) {
-  if (view == nil) return;
-  const bool hidden = sem != nullptr && sem->hidden;
-  const bool explicit_role = sem != nullptr && sem->explicit_role;
-  const bool explicit_label = sem != nullptr && sem->has_explicit_label;
-  const bool explicit_value = sem != nullptr && sem->has_explicit_value;
-  const bool has_value_now = sem != nullptr && sem->value_now.has_value() && std::isfinite(*sem->value_now);
-  const bool has_value_min = sem != nullptr && sem->value_min.has_value() && std::isfinite(*sem->value_min);
-  const bool has_value_max = sem != nullptr && sem->value_max.has_value() && std::isfinite(*sem->value_max);
-  const bool default_role = sem == nullptr || sem->role == nv::apple::A11yRole::Group ||
-                            sem->role == nv::apple::A11yRole::Slider;
-#if TARGET_OS_OSX
-  if (!hidden && !explicit_role && default_role) {
-    view.accessibilityElement = YES;
-    view.accessibilityRole = NSAccessibilitySliderRole;
-  }
-  if (!hidden && !explicit_label) {
-    view.accessibilityLabel = props.label.empty() ? nil : nv::apple::nsstring_or_nil_from_utf8(props.label);
-  }
-  view.accessibilityEnabled = interactive ? YES : NO;
-  if (!hidden && !explicit_value) {
-    view.accessibilityMinValue = @(static_cast<double>(has_value_min ? *sem->value_min : lo));
-    view.accessibilityMaxValue = @(static_cast<double>(has_value_max ? *sem->value_max : hi));
-    view.accessibilityValue = @(static_cast<double>(has_value_now ? *sem->value_now : quantized));
-  }
-#else
-  (void)lo;
-  (void)hi;
-  (void)has_value_min;
-  (void)has_value_max;
-  view.accessibilityElementsHidden = hidden ? YES : NO;
-  if (hidden) {
-    view.isAccessibilityElement = NO;
-    view.accessibilityLabel = nil;
-    view.accessibilityHint = nil;
-    view.accessibilityValue = nil;
-    return;
-  }
-  if (!explicit_role && default_role) {
-    view.isAccessibilityElement = YES;
-    view.accessibilityTraits |= UIAccessibilityTraitAdjustable;
-  }
-  UIAccessibilityTraits traits = view.accessibilityTraits;
-  if (!interactive) traits |= UIAccessibilityTraitNotEnabled;
-  else traits &= ~UIAccessibilityTraitNotEnabled;
-  view.accessibilityTraits = traits;
-  if (explicit_label) {
-    view.accessibilityLabel = nv::apple::nsstring_or_nil_from_utf8(sem->label);
-  } else {
-    view.accessibilityLabel = props.label.empty() ? nil : nv::apple::nsstring_or_nil_from_utf8(props.label);
-  }
-  view.accessibilityHint = (sem != nullptr && !sem->hint.empty()) ? nv::apple::nsstring_or_nil_from_utf8(sem->hint) : nil;
-  if (explicit_value) {
-    view.accessibilityValue = nv::apple::nsstring_or_nil_from_utf8(sem->value) ?: @"";
-  } else {
-    view.accessibilityValue = [NSString stringWithFormat:@"%g", static_cast<double>(has_value_now ? *sem->value_now : quantized)];
-  }
-#endif
+  nv::apple_util::apply_adjustable_control_accessibility(view, sem, props.label, interactive, lo, hi, quantized, false);
 }
 
 class SliderViewComponent final : public nv::apple::NativeViewComponent {

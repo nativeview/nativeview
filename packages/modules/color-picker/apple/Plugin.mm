@@ -5,6 +5,7 @@
 
 #import <nv/apple/component_host.h>
 #import <nv/apple/component_view_base.h>
+#import <nv/apple_component_helpers.hpp>
 
 #include <nv/color_picker/nv_color_picker_policy.generated.h>
 #include <nv/color_picker/nv_color_picker_tables.generated.h>
@@ -67,14 +68,8 @@
 
 - (void)layoutSubviews {
   [super layoutSubviews];
-  const CGRect b = self.bounds;
-  if (CGRectIsEmpty(b)) return;
-  const CGSize fit = [_well sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
-  const CGFloat w = std::min(b.size.width, fit.width > 0.0 ? std::ceil(fit.width) : b.size.width);
-  const CGFloat h = std::min(b.size.height, fit.height > 0.0 ? std::ceil(fit.height) : b.size.height);
-  const CGFloat x = _nvRtl ? (b.size.width - w) : 0.0;
-  const CGFloat y = std::floor((b.size.height - h) * 0.5);
-  _well.frame = CGRectMake(x, y, w, h);
+  nv::apple_util::layout_fitted_ios_subview(
+      self, _well, [_well sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)], _nvRtl);
 }
 
 @end

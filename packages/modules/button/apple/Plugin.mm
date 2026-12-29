@@ -2,6 +2,7 @@
 
 #import <nv/apple/component_view_base.h>
 #import <nv/apple/node_press.h>
+#import <nv/apple_component_helpers.hpp>
 
 #include <nv/button/nv_button_policy.generated.h>
 #include <nv/button/nv_button_tables.generated.h>
@@ -61,9 +62,7 @@
 }
 #else
 - (void)handleButtonAction:(UIButton *)sender {
-  if ([self.host consumeRawPointerRelease]) return;
-  const CGPoint mid = sender != nil ? CGPointMake(CGRectGetMidX(sender.bounds), CGRectGetMidY(sender.bounds)) : CGPointZero;
-  nv::apple::dispatch_control_press(self.host, self.nodeId, self.pressEnabled, mid);
+  nv::apple_util::dispatch_uikit_button_press(self.host, self.nodeId, self.pressEnabled, NO, sender);
 }
 
 - (void)handleContainerTap:(NvAppleNodePressRecognizer *)recognizer {

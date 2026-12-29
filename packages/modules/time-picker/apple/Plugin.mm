@@ -5,6 +5,7 @@
 
 #import <nv/apple/component_host.h>
 #import <nv/apple/component_view_base.h>
+#import <nv/apple_component_helpers.hpp>
 
 #include <nv/host/bound_table.hpp>
 #include <nv/host/leaf_measure.hpp>
@@ -103,14 +104,7 @@ inline CGSize ios_compact_picker_fit_size(UIDatePicker *_Nonnull picker) {
 
 - (void)layoutSubviews {
   [super layoutSubviews];
-  const CGRect b = self.bounds;
-  if (CGRectIsEmpty(b)) return;
-  const CGSize fit = ios_compact_picker_fit_size(_picker);
-  const CGFloat w = std::min(b.size.width, fit.width > 0.0 ? std::ceil(fit.width) : b.size.width);
-  const CGFloat h = std::min(b.size.height, fit.height > 0.0 ? std::ceil(fit.height) : b.size.height);
-  const CGFloat x = _nvRtl ? (b.size.width - w) : 0.0;
-  const CGFloat y = std::floor((b.size.height - h) * 0.5);
-  _picker.frame = CGRectMake(x, y, w, h);
+  nv::apple_util::layout_fitted_ios_subview(self, _picker, ios_compact_picker_fit_size(_picker), _nvRtl);
 }
 
 @end
@@ -225,65 +219,9 @@ void apply_time_picker_accessibility(NvPlatformView *view,
                                      const TimePickerProps &props,
                                      bool interactive,
                                      int32_t clamped_seconds) {
-  if (view == nil) return;
-  const bool hidden = sem != nullptr && sem->hidden;
-  const bool explicit_role = sem != nullptr && sem->explicit_role;
-  const bool explicit_label = sem != nullptr && sem->has_explicit_label;
-  const bool explicit_value = sem != nullptr && sem->has_explicit_value;
-  const bool default_role = sem == nullptr || sem->role == nv::apple::A11yRole::Group ||
-                            sem->role == nv::apple::A11yRole::Button;
-  NSString *valStr = format_display_time_nsstring(clamped_seconds, props.use_24h, shows_seconds(props.step_seconds));
-  if (valStr == nil && !props.placeholder.empty()) {
-    valStr = nv::apple::nsstring_or_nil_from_utf8(props.placeholder);
-  }
-
-#if TARGET_OS_OSX
-  if (!hidden && !explicit_role && default_role) {
-    view.accessibilityElement = YES;
-  }
-  if (!hidden && !explicit_label) {
-    view.accessibilityLabel = props.label.empty() ? nil : nv::apple::nsstring_or_nil_from_utf8(props.label);
-  }
-  view.accessibilityEnabled = interactive ? YES : NO;
-  if (!hidden && !explicit_value) {
-    view.accessibilityValue = valStr;
-  }
-#else
-  view.accessibilityElementsHidden = hidden ? YES : NO;
-  if (hidden) {
-    view.isAccessibilityElement = NO;
-    view.accessibilityLabel = nil;
-    view.accessibilityHint = nil;
-    view.accessibilityValue = nil;
-    return;
-  }
-  // Compact `UIDatePicker` exposes its internal popover trigger to VoiceOver; only mark
-  // composite `NvAppleContainerView`s as leaf accessibility elements.
-  if (![view isKindOfClass:[UIDatePicker class]]) {
-    if (!explicit_role && default_role) {
-      view.isAccessibilityElement = YES;
-      view.accessibilityTraits |= UIAccessibilityTraitButton;
-    }
-    UIAccessibilityTraits traits = view.accessibilityTraits;
-    if (!interactive) traits |= UIAccessibilityTraitNotEnabled;
-    else traits &= ~UIAccessibilityTraitNotEnabled;
-    view.accessibilityTraits = traits;
-  } else {
-    view.isAccessibilityElement = NO;
-  }
-  if (explicit_label) {
-    view.accessibilityLabel = nv::apple::nsstring_or_nil_from_utf8(sem->label);
-  } else {
-    view.accessibilityLabel = props.label.empty() ? nil : nv::apple::nsstring_or_nil_from_utf8(props.label);
-  }
-  view.accessibilityHint =
-      (sem != nullptr && !sem->hint.empty()) ? nv::apple::nsstring_or_nil_from_utf8(sem->hint) : nil;
-  if (explicit_value) {
-    view.accessibilityValue = nv::apple::nsstring_or_nil_from_utf8(sem->value) ?: @"";
-  } else if (![view isKindOfClass:[UIDatePicker class]]) {
-    view.accessibilityValue = valStr;
-  }
-#endif
+  nv::apple_util::apply_picker_control_accessibility(
+      view, sem, props.label, props.placeholder,
+      format_display_time_nsstring(clamped_seconds, props.use_24h, shows_seconds(props.step_seconds)), interactive);
 }
 
 class TimePickerViewComponent final : public nv::apple::NativeViewComponent {

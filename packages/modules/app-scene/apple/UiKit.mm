@@ -239,13 +239,16 @@ int32_t UiKitAppSceneHost::realizeSurface(
   return NV_APP_SCENE_UIKIT_UNSUPPORTED;
 }
 
+namespace {
+NvDirectEventSink snapshot_uikit_sink(std::mutex& mu, const NvDirectEventSink& slot) noexcept {
+  std::lock_guard<std::mutex> lock(mu);
+  return slot;
+}
+}  // namespace
+
 void UiKitAppSceneHost::emitLifecycle(
     uint32_t surface_id, nv::hybrid::SurfaceLifecycleKind kind) noexcept {
-  NvDirectEventSink sink{};
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    sink = sink_;
-  }
+  const NvDirectEventSink sink = snapshot_uikit_sink(mu_, sink_);
   if (sink.emit_fn != nullptr) {
     (void)nv::hybrid::AppSceneHostRegistration::pushSurfaceLifecycle(
         sink, NvSurfaceToken{0u, 0u}, surface_id, kind);
@@ -253,11 +256,7 @@ void UiKitAppSceneHost::emitLifecycle(
 }
 
 void UiKitAppSceneHost::emitState(uint32_t surface_id, nv::hybrid::SceneState state) noexcept {
-  NvDirectEventSink sink{};
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    sink = sink_;
-  }
+  const NvDirectEventSink sink = snapshot_uikit_sink(mu_, sink_);
   if (sink.emit_fn != nullptr) {
     (void)nv::hybrid::AppSceneHostRegistration::pushSurfaceStateChanged(
         sink, NvSurfaceToken{0u, 0u}, surface_id, state);

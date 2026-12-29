@@ -3,6 +3,7 @@
 #import <nv/apple/component_host.h>
 #import <nv/apple/component_view_base.h>
 #import <nv/apple/node_press.h>
+#import <nv/apple_component_helpers.hpp>
 
 #include <nv/checkbox/nv_checkbox_policy.generated.h>
 #include <nv/checkbox/nv_checkbox_tables.generated.h>
@@ -118,9 +119,7 @@ static NSString *nv_checkbox_symbol_name(uint8_t raw_state) noexcept {
 }
 #else
 - (void)handleCheckboxAction:(UIButton *)sender {
-  if (self.syncing || [self.host consumeRawPointerRelease]) return;
-  const CGPoint mid = sender != nil ? CGPointMake(CGRectGetMidX(sender.bounds), CGRectGetMidY(sender.bounds)) : CGPointZero;
-  nv::apple::dispatch_control_press(self.host, self.nodeId, self.pressEnabled, mid);
+  nv::apple_util::dispatch_uikit_button_press(self.host, self.nodeId, self.pressEnabled, self.syncing, sender);
 }
 
 - (void)handleContainerTap:(NvAppleNodePressRecognizer *)recognizer {
@@ -162,7 +161,7 @@ void apply_checkbox_accessibility(NvPlatformView *view,
 #else
   if (!hidden && !explicit_role && default_role) {
     view.isAccessibilityElement = YES;
-    if (@available(iOS 17.0, *)) {
+    if (@available(iOS 17.0, tvOS 17.0, *)) {
       view.accessibilityTraits |= UIAccessibilityTraitToggleButton;
     } else {
       view.accessibilityTraits |= UIAccessibilityTraitButton;

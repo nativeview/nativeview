@@ -125,9 +125,7 @@ static void nv_apply_layer_sampling(CALayer *_Nullable layer, uint8_t sampling) 
   }
 }
 
-#if TARGET_OS_OSX
-- (void)viewWillMoveToWindow:(NSWindow *)newWindow {
-  [super viewWillMoveToWindow:newWindow];
+- (void)nvHandleWindowTransition:(nullable id)newWindow {
   id coreObj = _coreObj;
   if (coreObj == nil) return;
   if (newWindow == nil) {
@@ -147,57 +145,40 @@ static void nv_apply_layer_sampling(CALayer *_Nullable layer, uint8_t sampling) 
       [self applySamplingToLayers];
     }
   }
+}
+
+- (void)nvUpdatePreviewFraming {
+  id coreObj = _coreObj;
+  if (coreObj != nil && _attachedSessionId != 0u) {
+    nv_camera_apple_core_objc_update_preview_framing((__bridge void *)coreObj,
+                                                      (__bridge void *)self,
+                                                      false,
+                                                      static_cast<uint8_t>(_nvFit),
+                                                      static_cast<uint8_t>(_nvMirror),
+                                                      static_cast<uint8_t>(_nvOrientationLock),
+                                                      &_nvFraming);
+  }
+}
+
+#if TARGET_OS_OSX
+- (void)viewWillMoveToWindow:(NSWindow *)newWindow {
+  [super viewWillMoveToWindow:newWindow];
+  [self nvHandleWindowTransition:newWindow];
 }
 
 - (void)layout {
   [super layout];
-  id coreObj = _coreObj;
-  if (coreObj != nil && _attachedSessionId != 0u) {
-    nv_camera_apple_core_objc_update_preview_framing((__bridge void *)coreObj,
-                                                      (__bridge void *)self,
-                                                      false,
-                                                      static_cast<uint8_t>(_nvFit),
-                                                      static_cast<uint8_t>(_nvMirror),
-                                                      static_cast<uint8_t>(_nvOrientationLock),
-                                                      &_nvFraming);
-  }
+  [self nvUpdatePreviewFraming];
 }
 #else
 - (void)willMoveToWindow:(UIWindow *)newWindow {
   [super willMoveToWindow:newWindow];
-  id coreObj = _coreObj;
-  if (coreObj == nil) return;
-  if (newWindow == nil) {
-    if (_attachedSessionId != 0u) {
-      nv_camera_apple_core_objc_detach_preview((__bridge void *)coreObj, (__bridge void *)self, false);
-      _attachedSessionId = 0u;
-    }
-  } else if (_nvSessionId != 0u && _attachedSessionId == 0u) {
-    if (nv_camera_apple_core_objc_attach_preview((__bridge void *)coreObj,
-                                                  _nvSessionId,
-                                                  (__bridge void *)self,
-                                                  false,
-                                                  static_cast<uint8_t>(_nvFit),
-                                                  static_cast<uint8_t>(_nvMirror),
-                                                  static_cast<uint8_t>(_nvOrientationLock)) == NV_MOD_OK) {
-      _attachedSessionId = _nvSessionId;
-      [self applySamplingToLayers];
-    }
-  }
+  [self nvHandleWindowTransition:newWindow];
 }
 
 - (void)layoutSubviews {
   [super layoutSubviews];
-  id coreObj = _coreObj;
-  if (coreObj != nil && _attachedSessionId != 0u) {
-    nv_camera_apple_core_objc_update_preview_framing((__bridge void *)coreObj,
-                                                      (__bridge void *)self,
-                                                      false,
-                                                      static_cast<uint8_t>(_nvFit),
-                                                      static_cast<uint8_t>(_nvMirror),
-                                                      static_cast<uint8_t>(_nvOrientationLock),
-                                                      &_nvFraming);
-  }
+  [self nvUpdatePreviewFraming];
 }
 #endif
 

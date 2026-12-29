@@ -152,7 +152,8 @@ static bool nv_cam_apple_tls_pop(const void* owner_key, uint64_t* out_gen) {
   return false;
 }
 
-static uint32_t nv_cam_apple_tls_self_depth(const void* owner_key) {
+static uint32_t nv_cam_apple_tls_count_depth(
+    const void* owner_key, bool exclude_gen, uint64_t current_gen) {
   const uint32_t depth = tl_nv_cam_apple_sink_stack.depth;
   if (depth == 0u) return 0u;
   NvCamAppleSinkTlsOverflow* ov =
@@ -160,26 +161,20 @@ static uint32_t nv_cam_apple_tls_self_depth(const void* owner_key) {
   uint32_t count = 0u;
   for (uint32_t i = 0u; i < depth; ++i) {
     NvCamAppleSinkTlsEntry* slot = nv_cam_apple_tls_slot(i, ov);
-    if (slot != NULL && slot->owner_key == owner_key) {
+    if (slot != NULL && slot->owner_key == owner_key &&
+        (!exclude_gen || slot->gen != current_gen)) {
       count += 1u;
     }
   }
   return count;
 }
 
+static uint32_t nv_cam_apple_tls_self_depth(const void* owner_key) {
+  return nv_cam_apple_tls_count_depth(owner_key, false, 0u);
+}
+
 static uint32_t nv_cam_apple_tls_retired_depth(const void* owner_key, uint64_t current_gen) {
-  const uint32_t depth = tl_nv_cam_apple_sink_stack.depth;
-  if (depth == 0u) return 0u;
-  NvCamAppleSinkTlsOverflow* ov =
-      depth > kNvCamAppleSinkTlsCap ? nv_cam_apple_tls_get_overflow() : NULL;
-  uint32_t count = 0u;
-  for (uint32_t i = 0u; i < depth; ++i) {
-    NvCamAppleSinkTlsEntry* slot = nv_cam_apple_tls_slot(i, ov);
-    if (slot != NULL && slot->owner_key == owner_key && slot->gen != current_gen) {
-      count += 1u;
-    }
-  }
-  return count;
+  return nv_cam_apple_tls_count_depth(owner_key, true, current_gen);
 }
 
 static inline uint32_t nv_cam_apple_sink_total_inflight(const NvCamAppleSinkState* state) {

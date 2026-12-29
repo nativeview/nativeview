@@ -1,4 +1,5 @@
 #include <nv/share/apple/host.h>
+#include <nv/os_modules/host_lifecycle.hpp>
 #include <nv/share/apple/core.h>
 #include <nv/share/validation.h>
 
@@ -53,16 +54,7 @@ void on_apple_share_done(void* ctx, int32_t status, uint8_t outcome_raw,
 AppleShareHost::AppleShareHost() = default;
 
 AppleShareHost::~AppleShareHost() {
-  NvShareAppleHost* raw = nullptr;
-  std::shared_ptr<nv::host::CancelTracker> tracker;
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    destroyed_ = true;
-    raw = raw_.exchange(nullptr, std::memory_order_acq_rel);
-    tracker = cancel_tracker_;
-  }
-  if (tracker) tracker->mark_destroyed();
-  if (raw != nullptr) nv_share_apple_destroy(raw);
+  nv::os_modules::teardown_cancelable_host(mu_, destroyed_, raw_, cancel_tracker_, &nv_share_apple_destroy);
 }
 
 NvShareAppleHost* AppleShareHost::ensure_raw() noexcept {

@@ -241,22 +241,30 @@
   [self notifyFocus:NO];
 }
 
-- (void)textFieldDidChangeSelection:(UITextField *)textField {
+- (void)_handleSelectionChangeForInput:(UIView<UITextInput> *)input
+                           currentText:(nullable NSString *)text
+                           onComposing:(void (^)(void))onComposing {
   if (_nodeId == 0u) return;
   const auto st = _state.lock();
   if (!st) return;
-  if (textField.markedTextRange != nil) {
+  if (input.markedTextRange != nil) {
     st->emit_selection_rect(_nodeId, nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
     return;
   }
   if (st->is_composing(_nodeId)) {
-    [self handleTextFieldChanged:textField];
+    onComposing();
     return;
   }
-  NSString *curText = textField.text ?: @"";
+  NSString *curText = text ?: @"";
   const std::string utf8 = curText.UTF8String ?: "";
-  const auto sel = nv::text_input::apple::read_text_input_selection(textField, utf8);
+  const auto sel = nv::text_input::apple::read_text_input_selection(input, utf8);
   st->handle_selection_change(_nodeId, sel, NO);
+}
+
+- (void)textFieldDidChangeSelection:(UITextField *)textField {
+  [self _handleSelectionChangeForInput:textField
+                           currentText:textField.text
+                           onComposing:^{ [self handleTextFieldChanged:textField]; }];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
@@ -286,21 +294,9 @@
 }
 
 - (void)textViewDidChangeSelection:(UITextView *)textView {
-  if (_nodeId == 0u) return;
-  const auto st = _state.lock();
-  if (!st) return;
-  if (textView.markedTextRange != nil) {
-    st->emit_selection_rect(_nodeId, nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
-    return;
-  }
-  if (st->is_composing(_nodeId)) {
-    [self textViewDidChange:textView];
-    return;
-  }
-  NSString *curText = textView.text ?: @"";
-  const std::string utf8 = curText.UTF8String ?: "";
-  const auto sel = nv::text_input::apple::read_text_input_selection(textView, utf8);
-  st->handle_selection_change(_nodeId, sel, NO);
+  [self _handleSelectionChangeForInput:textView
+                           currentText:textView.text
+                           onComposing:^{ [self textViewDidChange:textView]; }];
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {

@@ -252,13 +252,16 @@ void AppleFilesystemHost::resolveGrant(
   });
 }
 
-void AppleFilesystemHost::checkGrant(
-    NvSurfaceToken /*surface*/,
+namespace {
+using GrantQueryCFn = int32_t (*)(NvFsAppleHost*, const char*, size_t, uint8_t, uint8_t*);
+
+void run_apple_grant_query(
+    std::shared_ptr<NvFsAppleHost> core,
     uint64_t request_id,
     std::string_view uri,
     nv::hybrid::AccessMode mode,
+    GrantQueryCFn query_fn,
     std::function<void(int32_t, nv::hybrid::GrantState)> on_done) {
-  auto core = ensure_core();
   std::string uri_copy(uri);
   auto cb = std::make_shared<std::function<void(int32_t, nv::hybrid::GrantState)>>(std::move(on_done));
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -267,10 +270,20 @@ void AppleFilesystemHost::checkGrant(
       return;
     }
     uint8_t state = NV_FS_APPLE_GRANT_DENIED;
-    const int32_t st = nv_fs_apple_check_grant(
+    const int32_t st = query_fn(
         core.get(), uri_copy.data(), uri_copy.size(), static_cast<uint8_t>(mode), &state);
     (*cb)(st, static_cast<nv::hybrid::GrantState>(state));
   });
+}
+}  // namespace
+
+void AppleFilesystemHost::checkGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t request_id,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, nv::hybrid::GrantState)> on_done) {
+  run_apple_grant_query(ensure_core(), request_id, uri, mode, &nv_fs_apple_check_grant, std::move(on_done));
 }
 
 void AppleFilesystemHost::requestGrant(
@@ -279,19 +292,7 @@ void AppleFilesystemHost::requestGrant(
     std::string_view uri,
     nv::hybrid::AccessMode mode,
     std::function<void(int32_t, nv::hybrid::GrantState)> on_done) {
-  auto core = ensure_core();
-  std::string uri_copy(uri);
-  auto cb = std::make_shared<std::function<void(int32_t, nv::hybrid::GrantState)>>(std::move(on_done));
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-    if (nv_fs_apple_io_consume_cancelled(core.get(), request_id) != 0u) {
-      (*cb)(NV_FS_APPLE_CANCELLED, nv::hybrid::GrantState::Denied);
-      return;
-    }
-    uint8_t state = NV_FS_APPLE_GRANT_DENIED;
-    const int32_t st = nv_fs_apple_request_grant(
-        core.get(), uri_copy.data(), uri_copy.size(), static_cast<uint8_t>(mode), &state);
-    (*cb)(st, static_cast<nv::hybrid::GrantState>(state));
-  });
+  run_apple_grant_query(ensure_core(), request_id, uri, mode, &nv_fs_apple_request_grant, std::move(on_done));
 }
 
 void AppleFilesystemHost::releaseGrant(

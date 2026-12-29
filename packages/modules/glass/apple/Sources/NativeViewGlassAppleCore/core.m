@@ -34,13 +34,24 @@ static float nv_glass_clamp01(float v, float def) {
 }
 
 #if TARGET_OS_OSX
-static NSColor *nv_glass_nscolor(uint32_t rgba) {
-  return [NSColor colorWithSRGBRed:(CGFloat)(rgba & 0xFFu) / 255.0
-                             green:(CGFloat)((rgba >> 8u) & 0xFFu) / 255.0
-                              blue:(CGFloat)((rgba >> 16u) & 0xFFu) / 255.0
-                             alpha:(CGFloat)((rgba >> 24u) & 0xFFu) / 255.0];
+typedef NSColor NvGlassColor;
+#else
+typedef UIColor NvGlassColor;
+#endif
+
+static NvGlassColor *nv_glass_color(uint32_t rgba) {
+  const CGFloat r = (CGFloat)(rgba & 0xFFu) / 255.0;
+  const CGFloat g = (CGFloat)((rgba >> 8u) & 0xFFu) / 255.0;
+  const CGFloat b = (CGFloat)((rgba >> 16u) & 0xFFu) / 255.0;
+  const CGFloat a = (CGFloat)((rgba >> 24u) & 0xFFu) / 255.0;
+#if TARGET_OS_OSX
+  return [NSColor colorWithSRGBRed:r green:g blue:b alpha:a];
+#else
+  return [UIColor colorWithRed:r green:g blue:b alpha:a];
+#endif
 }
 
+#if TARGET_OS_OSX
 @interface NvGlassFlippedContentView : NSView
 @end
 @implementation NvGlassFlippedContentView
@@ -53,13 +64,6 @@ static NSColor *nv_glass_nscolor(uint32_t rgba) {
 - (BOOL)isFlipped { return YES; }
 - (nullable NSView *)hitTest:(NSPoint)point { (void)point; return nil; }
 @end
-#else
-static UIColor *nv_glass_uicolor(uint32_t rgba) {
-  return [UIColor colorWithRed:(CGFloat)(rgba & 0xFFu) / 255.0
-                         green:(CGFloat)((rgba >> 8u) & 0xFFu) / 255.0
-                          blue:(CGFloat)((rgba >> 16u) & 0xFFu) / 255.0
-                         alpha:(CGFloat)((rgba >> 24u) & 0xFFu) / 255.0];
-}
 #endif
 
 NS_ASSUME_NONNULL_BEGIN
@@ -409,7 +413,7 @@ NS_ASSUME_NONNULL_BEGIN
             ? NSGlassEffectViewStyleClear
             : NSGlassEffectViewStyleRegular;
         if (effHasTint) {
-          gv.tintColor = nv_glass_nscolor(effTintRgba);
+          gv.tintColor = nv_glass_color(effTintRgba);
         } else if (variantRaw == NV_APPLE_GLASS_VARIANT_TINTED) {
           gv.tintColor = [NSColor colorWithSRGBRed:0.945 green:0.961 blue:0.976 alpha:0.25];
         } else {
@@ -429,7 +433,7 @@ NS_ASSUME_NONNULL_BEGIN
   } else if (_fallbackTintAndRim != nil) {
     NSColor *bg = nil;
     if (effHasTint) {
-      bg = nv_glass_nscolor(effTintRgba);
+      bg = nv_glass_color(effTintRgba);
     } else if (variantRaw == NV_APPLE_GLASS_VARIANT_TINTED) {
       bg = [NSColor colorWithSRGBRed:0.945 green:0.961 blue:0.976 alpha:0.26];
     } else {
@@ -469,7 +473,7 @@ NS_ASSUME_NONNULL_BEGIN
         UIGlassEffect *ge = [UIGlassEffect effectWithStyle:style];
         ge.interactive = interactive;
         if (effHasTint) {
-          ge.tintColor = nv_glass_uicolor(effTintRgba);
+          ge.tintColor = nv_glass_color(effTintRgba);
         } else if (variantRaw == NV_APPLE_GLASS_VARIANT_TINTED) {
           ge.tintColor = [UIColor colorWithRed:0.945 green:0.961 blue:0.976 alpha:0.25];
         } else {
@@ -494,7 +498,7 @@ NS_ASSUME_NONNULL_BEGIN
     } else {
       _fallbackRimView.hidden = NO;
       UIColor *bg = effHasTint
-          ? nv_glass_uicolor(effTintRgba)
+          ? nv_glass_color(effTintRgba)
           : [UIColor colorWithRed:1.0 green:1.0 blue:1.0 alpha:variantRaw == NV_APPLE_GLASS_VARIANT_CLEAR ? 0.08 : 0.16];
       _fallbackRimView.backgroundColor = bg;
       _fallbackRimView.layer.borderWidth = 1.0;

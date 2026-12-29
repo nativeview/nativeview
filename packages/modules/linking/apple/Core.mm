@@ -1,4 +1,5 @@
 #import <nv/linking/apple/host.h>
+#include <nv/os_modules/auto_register.hpp>
 #include "nv/linking/apple/core.h"
 
 namespace nv::linking::apple {
@@ -41,31 +42,11 @@ void AppleLinkingHost::dismissAppClipOverlay(NvSurfaceToken /*surface*/) {
 }
 
 namespace {
-struct LinkingAppleAutoRegister {
-  LinkingAppleAutoRegister() {
-    auto shared_host = std::make_shared<std::shared_ptr<AppleLinkingHost>>();
-    auto shared_mu = std::make_shared<std::mutex>();
-    auto ensure_host = [shared_host, shared_mu]() -> std::shared_ptr<AppleLinkingHost> {
-      std::lock_guard<std::mutex> lock(*shared_mu);
-      if (!*shared_host) *shared_host = std::make_shared<AppleLinkingHost>();
-      return *shared_host;
-    };
-    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::LinkingProvider>(
-        nv::hybrid::LinkingClient::kServiceId,
-        [ensure_host]() -> std::shared_ptr<nv::hybrid::LinkingProvider> {
-          return ensure_host();
-        });
-    nv::host::ServiceRegistry::register_default_event_transport_factory(
-        nv::hybrid::LinkingClient::kServiceId,
-        [ensure_host]() -> std::shared_ptr<nv::host::ServiceTransport> {
-          auto host = ensure_host();
-          auto hub = std::make_shared<nv::host::LocalEventHub>();
-          host->set_event_sink(hub->direct_event_sink());
-          return hub;
-        });
-  }
-};
-const LinkingAppleAutoRegister g_linking_apple_autoregister{};
+const nv::os_modules::AutoRegisterOsModule<
+    nv::hybrid::LinkingProvider, AppleLinkingHost, nv::hybrid::LinkingClient::kServiceId,
+    nv::os_modules::AutoRegisterEventMode::BindSinkAfterCreate>
+    g_linking_apple_autoregister{
+        [](AppleLinkingHost& h, NvDirectEventSink s) { h.set_event_sink(s); }};
 }  // namespace
 
 }  // namespace nv::linking::apple

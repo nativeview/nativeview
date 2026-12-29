@@ -1,6 +1,7 @@
 #import <nv/date_text/apple/plugin.h>
 
 #import <CoreText/CoreText.h>
+#import <nv/apple_ct_line.hpp>
 #include <nv/date_text/format_detail.hpp>
 #include <nv/date_text/nv_date_text_tables.generated.h>
 #include <nv/host/platform/apple_cg.h>
@@ -311,84 +312,10 @@ CTFontRef create_monospaced_digit_font(CGFloat fs, uint16_t weight, bool italic)
   }
 }
 
-struct CachedDateLine {
-  std::string text;
-  CGFloat font_size = 0.0;
-  uint16_t font_weight = 400u;
-  bool italic = false;
-  uint32_t color_rgba = 0u;
-  CTLineRef line = nullptr;
-  CGFloat width = 0.0, ascent = 0.0, descent = 0.0;
-
-  CachedDateLine() = default;
-  ~CachedDateLine() { reset(); }
-  CachedDateLine(const CachedDateLine &) = delete;
-  CachedDateLine &operator=(const CachedDateLine &) = delete;
-  CachedDateLine(CachedDateLine &&o) noexcept
-      : text(std::move(o.text)), font_size(o.font_size), font_weight(o.font_weight), italic(o.italic),
-        color_rgba(o.color_rgba), line(o.line), width(o.width), ascent(o.ascent), descent(o.descent) {
-    o.line = nullptr;
-  }
-  CachedDateLine &operator=(CachedDateLine &&o) noexcept {
-    if (this != &o) {
-      reset();
-      text = std::move(o.text); font_size = o.font_size; font_weight = o.font_weight; italic = o.italic;
-      color_rgba = o.color_rgba; line = o.line; width = o.width; ascent = o.ascent; descent = o.descent;
-      o.line = nullptr;
-    }
-    return *this;
-  }
-
-  void reset() noexcept {
-    if (line != nullptr) { CFRelease(line); line = nullptr; }
-    text.clear(); font_size = 0.0; font_weight = 400u; italic = false; color_rgba = 0u;
-    width = ascent = descent = 0.0;
-  }
-
+struct CachedDateLine final : nv::apple_util::CachedCoreTextLine {
   bool ensure(std::string_view sv, CGFloat fs, uint16_t weight, bool it, uint32_t rgba) noexcept {
-    if (sv.empty()) { reset(); return false; }
-    if (line != nullptr && font_size == fs && font_weight == weight && italic == it &&
-        color_rgba == rgba && text == sv) {
-      return true;
-    }
-    reset();
-    CFStringRef str = CFStringCreateWithBytes(
-        kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(sv.data()),
-        static_cast<CFIndex>(sv.size()), kCFStringEncodingUTF8, false);
-    if (str == nullptr) return false;
-    CTFontRef font = create_monospaced_digit_font(fs, weight, it);
-    CGColorSpaceRef cs = nv_cg_srgb_space();
-    const CGFloat comps[4] = {
-        static_cast<CGFloat>(rgba & 0xFFu) / 255.0,
-        static_cast<CGFloat>((rgba >> 8u) & 0xFFu) / 255.0,
-        static_cast<CGFloat>((rgba >> 16u) & 0xFFu) / 255.0,
-        static_cast<CGFloat>((rgba >> 24u) & 0xFFu) / 255.0,
-    };
-    CGColorRef color = cs != nullptr ? CGColorCreate(cs, comps) : nullptr;
-    CFDictionaryRef attrs = nullptr;
-    if (font != nullptr && color != nullptr) {
-      const void *keys[2] = {kCTFontAttributeName, kCTForegroundColorAttributeName};
-      const void *vals[2] = {font, color};
-      attrs = CFDictionaryCreate(
-          kCFAllocatorDefault, keys, vals, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    }
-    CFAttributedStringRef attr_str = attrs != nullptr ? CFAttributedStringCreate(kCFAllocatorDefault, str, attrs) : nullptr;
-    CTLineRef created = attr_str != nullptr ? CTLineCreateWithAttributedString(attr_str) : nullptr;
-    if (attr_str != nullptr) CFRelease(attr_str);
-    if (attrs != nullptr) CFRelease(attrs);
-    if (color != nullptr) CGColorRelease(color);
-    if (font != nullptr) CFRelease(font);
-    CFRelease(str);
-    if (created == nullptr) return false;
-    CGFloat leading = 0.0;
-    width = static_cast<CGFloat>(CTLineGetTypographicBounds(created, &ascent, &descent, &leading));
-    line = created;
-    try { text.assign(sv); } catch (...) { reset(); return false; }
-    font_size = fs;
-    font_weight = weight;
-    italic = it;
-    color_rgba = rgba;
-    return true;
+    return CachedCoreTextLine::ensure(sv, fs, weight, it, rgba,
+                                      [&] { return create_monospaced_digit_font(fs, weight, it); });
   }
 
   void draw(CGContextRef ctx, CGRect bounds, uint32_t text_align, CGFloat corner_radius) const noexcept {

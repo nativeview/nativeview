@@ -534,26 +534,26 @@ int32_t nv_cam_apple_start_recording_impl(
   return NV_MOD_OK;
 }
 
-int32_t nv_cam_apple_pause_recording_impl(
-    NvCameraAppleCoreObj* coreObj, NvSurfaceToken surface, uint32_t session_id) {
+static int32_t nv_cam_apple_recorder_op(
+    NvCameraAppleCoreObj* coreObj, NvSurfaceToken surface, uint32_t session_id,
+    int32_t (*op)(NvCameraAppleRecorderObj*)) {
   NvCameraAppleSessionObj* session =
       nv_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
   if (session == nil) return NV_MOD_NOT_FOUND;
   os_unfair_lock_lock(&session->_stateLock);
   NvCameraAppleRecorderObj* rec = session.recorder;
   os_unfair_lock_unlock(&session->_stateLock);
-  return rec != nil ? nv_cam_apple_recorder_obj_pause(rec) : NV_MOD_NOT_FOUND;
+  return rec != nil ? op(rec) : NV_MOD_NOT_FOUND;
+}
+
+int32_t nv_cam_apple_pause_recording_impl(
+    NvCameraAppleCoreObj* coreObj, NvSurfaceToken surface, uint32_t session_id) {
+  return nv_cam_apple_recorder_op(coreObj, surface, session_id, &nv_cam_apple_recorder_obj_pause);
 }
 
 int32_t nv_cam_apple_resume_recording_impl(
     NvCameraAppleCoreObj* coreObj, NvSurfaceToken surface, uint32_t session_id) {
-  NvCameraAppleSessionObj* session =
-      nv_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
-  if (session == nil) return NV_MOD_NOT_FOUND;
-  os_unfair_lock_lock(&session->_stateLock);
-  NvCameraAppleRecorderObj* rec = session.recorder;
-  os_unfair_lock_unlock(&session->_stateLock);
-  return rec != nil ? nv_cam_apple_recorder_obj_resume(rec) : NV_MOD_NOT_FOUND;
+  return nv_cam_apple_recorder_op(coreObj, surface, session_id, &nv_cam_apple_recorder_obj_resume);
 }
 
 int32_t nv_cam_apple_stop_recording_impl(
