@@ -64,6 +64,7 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
         "docked-sheet",
         "rounded-drawer",
         "fading-scroll-edges",
+        "collection-view",
         "native-controls",
         "virtual-list-100k",
         "router-sandbox",

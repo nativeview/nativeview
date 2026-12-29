@@ -5,6 +5,8 @@
 mod animated_icons;
 #[path = "../snippets/charts.rs"]
 mod charts;
+#[path = "../snippets/collection.rs"]
+mod collection;
 #[path = "../snippets/cutouts_and_concentric.rs"]
 mod cutouts_and_concentric;
 #[path = "../snippets/primitives.rs"]

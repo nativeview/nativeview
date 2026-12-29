@@ -6,6 +6,7 @@
 pub mod box_shapes;
 pub mod camera_stage;
 pub mod canvas_draw1;
+pub mod collection;
 pub mod context_menu;
 pub mod crdt_simulator;
 #[cfg(feature = "devtools")]
@@ -31,6 +32,7 @@ use nativeview_view::{AnyView, define_split_view};
 
 use box_shapes::{BOX_SHAPES_SOURCE, BoxShapesDemo};
 use canvas_draw1::CANVAS_DRAW1_SOURCE;
+use collection::{CollectionDemo, collection_source};
 use crdt_simulator::{CRDT_SIMULATOR_SOURCE, CrdtSimulatorDemo};
 #[cfg(feature = "devtools")]
 use devtools_sandbox::{DEVTOOLS_SANDBOX_SOURCE, DevToolsSandboxDemo};
@@ -88,6 +90,7 @@ pub(crate) const PG_SYS_DOCKED_SHEET: u8 = 7;
 pub(crate) const PG_SYS_SIDEBAR_GLIDE: u8 = 8;
 pub(crate) const PG_SYS_ROUNDED_DRAWER: u8 = 9;
 pub(crate) const PG_SYS_FADING_SCROLL_EDGES: u8 = 10;
+pub(crate) const PG_SYS_COLLECTION: u8 = 11;
 
 #[cfg(feature = "devtools")]
 define_split_view!(pg_devtools_split, "pg_devtools", || {
@@ -109,6 +112,7 @@ define_split_view!(
         PG_SYS_SIDEBAR_GLIDE => AnyView::new(SidebarGlideDemo::new()),
         PG_SYS_ROUNDED_DRAWER => AnyView::new(RoundedDrawerDemo::new()),
         PG_SYS_FADING_SCROLL_EDGES => AnyView::new(FadingScrollEdgesDemo::new()),
+        PG_SYS_COLLECTION => AnyView::new(CollectionDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -165,6 +169,15 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
         )
         .with_default_height(420),
         || pg_systems_split(PG_SYS_FADING_SCROLL_EDGES),
+    );
+
+    reg.register_split(
+        PlaygroundMeta::new("collection-view", "Orders as a table or list", collection_source())
+            .with_description(
+                "Orders grouped by status. Edit a cell, sort by a header, select a range, or make the page narrow to get a list.",
+            )
+            .with_default_height(480),
+        || pg_systems_split(PG_SYS_COLLECTION),
     );
 
     reg.register_split(

@@ -192,6 +192,45 @@ pub fn SortableBoard() -> impl View {
 }
 // endregion: dnd_board
 
+// region: swipe_reveal
+#[component]
+pub fn MailRow(subject: String, on_open: Callback<()>, on_archive: Callback<()>) -> impl View {
+    use nativeview_interop::traits::{Locale, use_trait};
+    use nativeview_style::TypedStyle;
+    use nativeview_ui::primitives::use_swipe_reveal;
+
+    const ACTION: f32 = 88.0;
+    let is_rtl = || use_trait::<Locale>().is_rtl();
+    let swipe = use_swipe_reveal(ACTION);
+    let front = Node::new()
+        .style(|| TypedStyle::row().width_pct(100.0).padding(12.0).bg(use_theme().surface.base))
+        .with(swipe.movement(is_rtl))
+        .with(swipe.gesture(is_rtl, || ()))
+        .child(Text(subject));
+    let archive = Node::new()
+        .style(move || {
+            let theme = use_theme();
+            let style = TypedStyle::row().position_absolute().inset_top_px(0.0).inset_bottom_px(0.0).width_px(ACTION);
+            let style = style.padding(12.0).bg(theme.status.accent.solid).color(theme.status.accent.on_solid);
+            if is_rtl() { style.inset_left_px(0.0) } else { style.inset_right_px(0.0) }
+        })
+        .on_press(move |cx| {
+            cx.stop_propagation();
+            on_archive.call(());
+        })
+        .child(Text("Archive"));
+    Node::new()
+        .style(|| TypedStyle::new().position_relative().width_pct(100.0).overflow_clip())
+        .on_press(move |_| {
+            if !swipe.takes_press() {
+                on_open.call(());
+            }
+        })
+        .child(archive)
+        .child(front)
+}
+// endregion: swipe_reveal
+
 // region: glide_indicators
 #[component]
 pub fn GlidingMenu(active: Signal<Option<String>>) -> impl View {

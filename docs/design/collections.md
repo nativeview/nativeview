@@ -1,6 +1,6 @@
 # Collections: One Engine Behind Tables, Boards, Calendars & Charts
 
-> **Status:** Slice 1 and what slice 2 needs besides drawing are built, the rest is proposed
+> **Status:** Slices 1 and 2 are built, the rest is proposed
 > **Scope:** `packages/framework/collection` (new), `packages/framework/collection-view`, then `packages/framework/ui`, `packages/modules/charts`, `examples/`
 > **Backlog:** Collections
 
@@ -95,12 +95,12 @@ A formula per column fits this model. In a spreadsheet every cell can have a for
 ## 4. Slices
 
 1. **Engine** (`nativeview-collection`) — built. Schema, filters, sort, groups, totals, saved views, places, new records.
-2. **Grid** — `use_collection` over `EntityStore`, an outline of groups and rows, copy, paste and fill as one undoable step, records below others (3.7), and `use_table`, which does everything a table does except drawing, are built. Next: a cell and an editor per field kind on `VirtualGrid2D`, and the list. Replaces `DataGrid` and `DataTable`; keeps their selection, column, editing and CSV engines.
+2. **Grid** (`nativeview-collection-view`, `CollectionView` in `nativeview-ui`) — built. `use_collection` over `EntityStore`, an outline of groups and rows, copy, paste and fill as one undoable step, records below others (3.7), a cell and an editor per field kind, the table and the list. Replaced `DataGrid`.
    - The default look is quiet: hairlines between rows, no lines between columns. Lines like in a sheet are an option, as is the height of the rows.
    - Table and list are two layouts of the same view, and both work on every platform. Only the default differs: a list on phones, a table elsewhere.
    - One click selects. A double-click, Enter or typing edits. Apps can change what starts an edit, for the grid or for a field, and turn editing off.
 3. **Board, list, gallery** — on `nativeview_primitives::dnd`, virtualized. Replaces `StageBoard`. A small CRM in `examples/` is the test that it is enough.
-4. **Controls** — filter, sort, group and field menus, saved views with personal changes, state in the URL. One facet engine instead of two; `FilterBar` reads and writes `Formula`.
+4. **Controls** — filter, sort, group and field menus, saved views with personal changes, state in the URL. One facet engine instead of two; `FilterBar` reads and writes `Formula`. CSV export. Replaces `DataTable`, which has all of these today.
 5. **Relations, rollups, formulas** — `Formula` over referred records, computed fields, sorting references by title, and its text form.
 6. **Calendar and timeline** — `Schedule` over a collection.
 7. **Many people, many records** — cursors and selections of others, permissions, and views computed on the server for tables that do not fit on a device.

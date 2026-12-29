@@ -84,6 +84,7 @@ When using `UiProvider`, pass your root policy once with the `presentation` prop
 | **Core interaction** | `ScrollAffordance` (`scroll_affordance`) | Orthogonal horizontal scroll modifier (`ScrollAffordance::horizontal()`): vertical-wheel-to-horizontal redirect with boundary chaining, primary mouse/pen click-drag past slop, and trailing-click suppression |
 | **Core interaction** | `DragDropCoordinator` (`dnd`) | Cross-container drag-and-drop and sorting (`Root`, `Container`, `Sortable`, `Handle`, `Overlay`, `DropIndicator`) with pointer activation thresholds, touch long-press disambiguation, pluggable collision detectors, hover-hold auto-expand, edge auto-scroll, and keyboard announcements |
 | **Core interaction** | `Glide` (`glide`) | Geometry-agnostic anchor-scoped gliding indicator (`Scope`, `Target`, `Indicator`, `glide_target_mod`, `GlideTrackState`) for selection pills, hover highlights, tab underlines, vertical bars, and 2D grids with cold-appear snap, warm spring glide, and in-place fade-out |
+| **Core interaction** | `SwipeReveal` (`swipe_reveal`) | A row that a finger or pen pulls aside to show an action behind its end: follows the contact, resists past the end, keeps its speed on release, can be caught on the way, and works from right to left |
 | **Core interaction** | `SelectionArea` (`selection_area`) | Cross-paragraph drag, double-click word, triple-click paragraph, `Cmd/Ctrl+A`, `Cmd/Ctrl+C`, `Escape`, `SelectionController` |
 | **Overlays and menus** | `Dialog` (`dialog`) | Modal/non-modal dialog (`Root`, `Trigger`, `Content`, `Title`, `Description`, `Close`), `FocusTrap`, `Escape` dismiss |
 | **Overlays and menus** | `Popover` (`popover`) | Anchored top-layer popover (`Root`, `Trigger`, `Content`, `Close`) with collision flipping via `compute_overlay_position` |
@@ -140,6 +141,19 @@ Wrap your lanes, grids, or tables in `DndProvider` and add a `DragOverlay` for t
 <LangOnly lang="rust">
 
 ```rust file=../../../examples/nativeview-docs-site/snippets/primitives.rs region=dnd_board
+```
+
+</LangOnly>
+
+### Swiping a row aside
+
+`use_swipe_reveal` takes the width of what is behind the row. Attach `gesture` to the row and `movement` to the part that moves. A mouse does not swipe, so offer the same action in a menu or on hover. On release, the row opens or closes depending on where it is and how fast it moves. With reduced motion it does so without an animation.
+
+The end of a swipe also arrives as a press. `takes_press` returns `true` for that press, and for the one that closes an open row, so the row does not open its record by accident.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/primitives.rs region=swipe_reveal
 ```
 
 </LangOnly>

@@ -420,6 +420,24 @@
         ]
       },
       {
+        "id": "collection",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Views over EntityStore records without drawing: Schema with field types and their rules, ViewSpec (filters as formulas, sorts, groups, totals, records below others), an outline that moves only the lines a write touched, ranks for an order by hand, and copy, paste and fill as text.",
+        "gaps": [
+          "No formulas and relations between collections, charts, calendar or board yet."
+        ]
+      },
+      {
+        "id": "collection-view",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Hooks over nativeview-collection: use_collection, use_view and use_table (selection, editing, undo, clipboard, columns, keys) with Rules of the app. A benchmark covers opening, writing and moving with 10,000 and 100,000 records.",
+        "gaps": [
+          "UseView::place does not ask Rules, so a layout that drags has to."
+        ]
+      },
+      {
         "id": "companion",
         "level": "L1",
         "disposition": "keep-and-harden",
@@ -624,7 +642,7 @@
         "id": "virtual-list",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Sans-IO virtualization core (Px16/Px16Sum fixed-point geometry, dual-accumulator FenwickSizeTree, SizeModel, LinearLayout, GridLayout, MasonryLayout, Grid2DLayout, SliverCoordinator, gesture-aware AnchorEngine, CoordMapper, VelocityTracker, EdgeLatch, ViewabilityTracker, RenderStack recycling, StickyHeaderEngine) and optional headless nativeview-view layer (VirtualList, VirtualGrid, VirtualMasonry, VirtualGrid2D, SliverScrollView), with nativeview-ui consumer cutover (DataGrid, TreeView, CommandPalette, CodeEditor), wasm32-unknown-unknown clean, CountingAlloc 0-alloc guards, Criterion benches, and live runtime/visual verification across Web Chrome CDP (Kitchen Sink, Studio 100k Stream, Docs Site playground), Skia desktop, iOS Simulator, Android Emulator, macOS AppKit, and Flutter."
+        "summary": "Sans-IO virtualization core (Px16/Px16Sum fixed-point geometry, dual-accumulator FenwickSizeTree, SizeModel, LinearLayout, GridLayout, MasonryLayout, Grid2DLayout, SliverCoordinator, gesture-aware AnchorEngine, CoordMapper, VelocityTracker, EdgeLatch, ViewabilityTracker, RenderStack recycling, StickyHeaderEngine) and optional headless nativeview-view layer (VirtualList, VirtualGrid, VirtualMasonry, VirtualGrid2D, SliverScrollView), with nativeview-ui consumer cutover (CollectionView, TreeView, CommandPalette, CodeEditor), wasm32-unknown-unknown clean, CountingAlloc 0-alloc guards, Criterion benches, and live runtime/visual verification across Web Chrome CDP (Kitchen Sink, Studio 100k Stream, Docs Site playground), Skia desktop, iOS Simulator, Android Emulator, macOS AppKit, and Flutter."
       },
       {
         "id": "web-delivery",
@@ -2979,7 +2997,7 @@
                 "id": "dual-axis-data-grid",
                 "name": "Spreadsheet-Grade Dual-Axis Virtualized Data Grid",
                 "status": "done",
-                "evidence": "Dual-axis O(log R + log C) DataGridState unified onto nativeview_virtual_list::Grid2DLayout::compute_window (frozen leading data rows and columns, auto-measured variable row heights, rectangular CellRange multi-cell selection, keyboard navigation, sorting, 0-alloc slicing/resize/auto-measure), reactive DataGridHandle/DataGrid composed over VirtualGrid2D (sticky header row + pinned frozen rows/columns + TableSemantics), RFC 4180 CSV/TSV clipboard codecs, and live 10k x 50 Kitchen Sink showcase verified on Web Chrome CDP and Skia Desktop."
+                "evidence": "CollectionView in nativeview-ui draws a UseTable of nativeview-collection-view on VirtualGrid2D: frozen first column, a header that sorts, moves, resizes and hides columns, groups with totals, records below others, range selection, fill, copy and paste as one undoable step, and a cell and an editor per field type. The same view is a list on narrow screens. VirtualGrid2D alone covers cells that are no records (frozen rows and columns, measured line heights). Kitchen Sink shows 10,000 x 50 cells of both, checked in Chrome."
               },
               {
                 "id": "docking-splitpane-treeview",
