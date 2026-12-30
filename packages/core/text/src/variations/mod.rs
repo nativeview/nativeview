@@ -121,6 +121,15 @@ impl Variations {
                     let settings = settings_for(first.metadata);
                     let axes = self.axes(fs, first.font_id).unwrap_or_default();
                     let mut end = i + 1;
+                    let tab = is_tab(first);
+                    if tab {
+                        // A tab and its combining marks share a byte range. Consume
+                        // the whole cluster before reshaping that range once.
+                        end += word.glyphs[end..]
+                            .iter()
+                            .take_while(|g| g.start == first.start)
+                            .count();
+                    }
                     self.glyphs.clear();
                     if axes.needs_shaping(settings) {
                         let px = first.metrics_opt.map_or(size, |m| m.font_size);
@@ -130,7 +139,7 @@ impl Variations {
                         // Preserve kerning and joining through paint-only boundaries. After
                         // fallback the next glyph in visual order may skip a logical cluster.
                         for g in &word.glyphs[end..] {
-                            if is_tab(first)
+                            if tab
                                 || is_tab(g)
                                 || g.font_id != first.font_id
                                 || g.font_weight != first.font_weight
@@ -166,9 +175,9 @@ impl Variations {
                                 settings,
                             },
                         );
-                    } else if is_tab(first) {
-                        // ShapeLine has already snapped this tab to the old pen. Recover the
-                        // space advance using the original face and attributes before snapping.
+                    } else if tab && first.end == first.start + 1 {
+                        // cosmic-text only pre-snaps a bare tab. A tab with marks
+                        // still has its original space advance and glyph order.
                         let mut tab = ShapeWord {
                             blank: true,
                             glyphs: std::mem::take(&mut self.glyphs),
@@ -183,7 +192,7 @@ impl Variations {
                             Shaping::Advanced,
                         );
                         self.glyphs = tab.glyphs;
-                    } else {
+                    } else if !tab {
                         // A static face needs no per-glyph location lookup.
                         end += word.glyphs[end..]
                             .iter()
@@ -202,24 +211,26 @@ impl Variations {
                         i += n;
                     }
                 }
-                marks::position(
-                    fs,
-                    input.attrs_list(),
-                    &mut word.glyphs,
-                    span.level.is_rtl(),
-                    line.rtl,
-                );
-                if has_tabs {
-                    // A word can contain several tabs. Snap in pen order using the
-                    // final advances, including any marks earlier in this word.
-                    for g in &mut word.glyphs {
-                        if is_tab(g) {
-                            let step = f32::from(tab_width) * g.x_advance;
-                            if step > 0.0 {
-                                g.x_advance = ((x / step).floor() + 1.0) * step - x;
-                            }
+                // A word can contain several tabs. Position each cluster once
+                // before snapping it to the pen left by the preceding clusters.
+                for cluster in word.glyphs.chunk_by_mut(|a, b| a.start == b.start) {
+                    marks::position(
+                        fs,
+                        input.attrs_list(),
+                        cluster,
+                        span.level.is_rtl(),
+                        line.rtl,
+                    );
+                    if has_tabs {
+                        let width = cluster.iter().map(|g| g.x_advance).sum::<f32>();
+                        let step = f32::from(tab_width) * width;
+                        if is_tab(&cluster[0]) && step > 0.0 {
+                            let stop = ((x / step).floor() + 1.0) * step;
+                            marks::extend_cluster(cluster, line.rtl, stop - x - width);
+                            x = stop;
+                        } else {
+                            x += width;
                         }
-                        x += g.x_advance;
                     }
                 }
             }
@@ -282,7 +293,16 @@ impl Variations {
         } else {
             Direction::LeftToRight
         });
-        buffer.push_str(if text == "\t" { " " } else { text });
+        if let Some(marks) = text.strip_prefix('\t') {
+            // Each push_str starts its byte offsets at zero. Keep the followers'
+            // source offsets when substituting a space for the leading tab.
+            buffer.add(' ', 0);
+            for (offset, ch) in marks.char_indices() {
+                buffer.add(ch, (offset + 1) as u32);
+            }
+        } else {
+            buffer.push_str(text);
+        }
         buffer.guess_segment_properties();
         let attrs = run.input.attrs_list().get_span(run.start);
         self.features.clear();

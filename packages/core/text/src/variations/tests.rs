@@ -174,14 +174,90 @@ fn tracked_hebrew_tabs_snap_inside_a_single_shape_word() {
     }
 }
 
+// JetBrains Mono uses cosmic-text's default axes. Inter also needs an optical
+// size and takes the variation reshaping path.
+fn tab_cluster_cases(check: impl Fn(&CosmicTextEngine)) {
+    check(&bundled_font("JetBrainsMono-Variable.ttf"));
+    check(&inter());
+}
+
+#[test]
+fn tab_cluster_keeps_its_marks_once_and_snaps_once() {
+    tab_cluster_cases(|engine| {
+        // hb-shape places these zero-advance followers at the end of one
+        // untracked space in both bundled faces. An ordinary space in running
+        // text would introduce a word break before the combining mark.
+        let base = nativeview_layout::TextStyle::sized(16.0);
+        let space = engine.with_shaped_text(" ", &base, &[], None, |buffer| {
+            buffer.layout_runs().next().expect("space").glyphs[0].w
+        });
+        for spacing in [0.0, 0.4, 2.0, -1.0] {
+            let style = nativeview_layout::TextStyle {
+                letter_spacing: spacing,
+                ..nativeview_layout::TextStyle::sized(16.0)
+            };
+            let layout = |text: &str| {
+                engine.with_shaped_text(text, &style, &[], None, |buffer| {
+                    let line = buffer.layout_runs().next().expect("tabbed line");
+                    (line.line_w, line.glyphs.to_vec())
+                })
+            };
+            let (width, plain) = layout("x\ta");
+            for suffix in ["\u{0301}", "\u{200d}", "\u{fe0f}"] {
+                let text = format!("x\t{suffix}a");
+                let (actual, glyphs) = layout(&text);
+                assert_eq!(glyphs.len(), 4, "{text:?} at {spacing}");
+                assert!(
+                    (actual - width).abs() < 0.001,
+                    "{text:?}: {actual} vs {width}"
+                );
+                assert!((glyphs[3].x - plain[2].x).abs() < 0.001);
+                assert_eq!(glyphs[2].w, 0.0);
+                assert_eq!((glyphs[2].start, glyphs[2].end), (1, text.len() - 1));
+                let (tab, mark) = (&glyphs[1], &glyphs[2]);
+                let offset = mark.x - tab.x + (mark.x_offset - tab.x_offset) * tab.font_size;
+                assert!(
+                    (offset - space).abs() < 0.001,
+                    "{text:?} at {spacing}: {offset} vs {space}, {tab:?} {mark:?}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn long_tab_cluster_grows_linearly() {
+    tab_cluster_cases(|engine| {
+        let style = nativeview_layout::TextStyle::sized(16.0);
+        let layout = |text: &str| {
+            engine.with_shaped_text(text, &style, &[], None, |buffer| {
+                let line = buffer.layout_runs().next().expect("tab cluster");
+                (line.glyphs.len(), line.line_w)
+            })
+        };
+        let (_, tab_width) = layout("\t");
+        for count in [1, 32, 1_000] {
+            let text = format!("\t{}", "\u{0301}".repeat(count));
+            let (glyphs, width) = layout(&text);
+            assert_eq!(glyphs, count + 1);
+            assert!((width - tab_width).abs() < 0.001, "{width} vs {tab_width}");
+        }
+    });
+}
+
 fn inter() -> CosmicTextEngine {
+    bundled_font("InterVariable.ttf")
+}
+
+fn bundled_font(name: &str) -> CosmicTextEngine {
     let mut db = fontdb::Database::new();
-    db.load_font_file(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tools/export-fonts/assets/InterVariable.ttf"
-    ))
-    .unwrap();
-    let family = db.faces().next().unwrap().families[0].0.clone();
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/export-fonts/assets");
+    db.load_font_file(dir.join(name))
+        .expect("bundled test font");
+    let family = db.faces().next().expect("bundled face").families[0]
+        .0
+        .clone();
     db.set_sans_serif_family(family);
     CosmicTextEngine::with_locale_and_db("en-US", db)
 }

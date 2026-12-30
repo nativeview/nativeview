@@ -14,47 +14,48 @@ use cosmic_text::{AttrsList, FontSystem, ShapeGlyph};
 pub(super) fn position(
     fs: &mut FontSystem,
     attrs: &AttrsList,
-    glyphs: &mut [ShapeGlyph],
+    cluster: &mut [ShapeGlyph],
     rtl: bool,
     paragraph_rtl: bool,
 ) {
-    for cluster in glyphs.chunk_by_mut(|a, b| a.start == b.start) {
-        if cluster.len() < 2 {
-            continue;
+    if cluster.len() < 2 {
+        return;
+    }
+    let spacing = attrs
+        .get_span(cluster[0].start)
+        .letter_spacing_opt
+        .map_or(0.0, |s| s.0);
+    if spacing != 0.0 {
+        for g in &mut *cluster {
+            g.x_advance -= spacing;
         }
-        let spacing = attrs
-            .get_span(cluster[0].start)
-            .letter_spacing_opt
-            .map_or(0.0, |s| s.0);
-        if spacing != 0.0 {
-            for g in &mut *cluster {
-                g.x_advance -= spacing;
-            }
-        }
-        if rtl {
-            attach(fs, cluster);
-        }
-        if spacing != 0.0 {
-            // The paragraph pen determines storage order even in a mixed run.
-            // Track the rightmost advancing glyph. Marks beyond it keep zero
-            // advance and their original ink positions, even for negative tracking.
-            let advances = |g: &ShapeGlyph| g.x_advance > 0.0;
-            let index = if paragraph_rtl {
-                cluster.iter().position(advances)
-            } else {
-                cluster.iter().rposition(advances)
-            };
-            if let Some(i) = index {
-                cluster[i].x_advance += spacing;
-                let marks = if paragraph_rtl {
-                    &mut cluster[..i]
-                } else {
-                    &mut cluster[i + 1..]
-                };
-                for mark in marks {
-                    mark.x_offset -= spacing;
-                }
-            }
+    }
+    if rtl {
+        attach(fs, cluster);
+    }
+    if spacing != 0.0 {
+        extend_cluster(cluster, paragraph_rtl, spacing);
+    }
+}
+
+/// Keep zero-advance marks at their ink origins when adding tracking or
+/// extending a tab to the next stop. Storage order follows the paragraph pen.
+pub(super) fn extend_cluster(cluster: &mut [ShapeGlyph], paragraph_rtl: bool, extra: f32) {
+    let advances = |g: &ShapeGlyph| g.x_advance > 0.0;
+    let index = if paragraph_rtl {
+        cluster.iter().position(advances)
+    } else {
+        cluster.iter().rposition(advances)
+    };
+    if let Some(i) = index {
+        cluster[i].x_advance += extra;
+        let marks = if paragraph_rtl {
+            &mut cluster[..i]
+        } else {
+            &mut cluster[i + 1..]
+        };
+        for mark in marks {
+            mark.x_offset -= extra;
         }
     }
 }
