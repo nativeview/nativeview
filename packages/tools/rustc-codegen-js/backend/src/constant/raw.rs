@@ -10,7 +10,7 @@
 
 use rustc_abi::{Size, TagEncoding, VariantIdx, Variants};
 use rustc_middle::mir::interpret::{
-    AllocId, Allocation, CtfeProvenance, read_target_uint, write_target_uint,
+    AllocId, Allocation, CtfeProvenance, GlobalAlloc, read_target_uint, write_target_uint,
 };
 use rustc_middle::ty::layout::TyAndLayout;
 use rustc_middle::ty::{self, ScalarInt, Ty, TyCtxt};
@@ -173,6 +173,19 @@ pub(crate) fn read_pointer(
     }
 }
 
+/// What the trait object that the pointer at `offset` points to is, and the trait it is one for.
+pub(crate) fn trait_object<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    alloc: &Allocation,
+    offset: Size,
+) -> Option<(Ty<'tcx>, Option<ty::ExistentialTraitRef<'tcx>>)> {
+    let vtable = alloc.provenance().ptrs().get(&(offset + tcx.data_layout.pointer_size()))?;
+    match tcx.global_alloc(vtable.alloc_id()) {
+        GlobalAlloc::VTable(object, preds) => Some((object, crate::vtable::principal(tcx, preds))),
+        _ => None,
+    }
+}
+
 /// Why the bytes of a `&str` could not be turned into one.
 pub(crate) enum StrError {
     /// The text runs past the end of the allocation holding it.
@@ -205,6 +218,39 @@ pub(crate) fn slice_fits(alloc: &Allocation, offset: Size, stride: u64, length: 
     end <= alloc.len() as u64
 }
 
+/// The numbers that an allocation is made of, seen from a pointer to one of them.
+pub(crate) struct Numbers {
+    /// How many there are, and which of them the pointer names.
+    pub(crate) len: u64,
+    pub(crate) index: u64,
+    pub(crate) stride: Size,
+}
+
+/// All of `alloc` as numbers of type `ty`, one of which is at `offset`. None if it holds anything
+/// that is no such number.
+pub(crate) fn numbers<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    alloc: &Allocation,
+    offset: Size,
+    ty: Ty<'tcx>,
+) -> Option<Numbers> {
+    let number = crate::value::peel_pattern(crate::value::peel_transparent(tcx, ty));
+    if !matches!(number.kind(), ty::Int(_) | ty::Uint(_) | ty::Float(_)) {
+        return None;
+    }
+    let stride = tcx.layout_of(typing_env().as_query_input(number)).ok()?.size;
+    let (size, bytes) = (alloc.size(), stride.bytes());
+    let fits = size > stride && size.bytes().is_multiple_of(bytes) && offset < size;
+    let whole = fits && offset.bytes().is_multiple_of(bytes);
+    let known = alloc.provenance().ptrs().is_empty()
+        && alloc.init_mask().is_range_initialized((Size::ZERO..size).into()).is_ok();
+    (whole && known).then(|| Numbers {
+        len: size.bytes() / bytes,
+        index: offset.bytes() / bytes,
+        stride,
+    })
+}
+
 /// Extracts the four little-endian `u32` words of a `core::any::TypeId` constant allocation.
 pub(crate) fn read_type_id_words<'tcx>(
     tcx: TyCtxt<'tcx>,
@@ -212,7 +258,7 @@ pub(crate) fn read_type_id_words<'tcx>(
     offset: Size,
 ) -> [u32; 4] {
     let hash = if let Some(prov) = alloc.provenance().get_ptr(offset)
-        && let rustc_middle::mir::interpret::GlobalAlloc::TypeId { ty: tid_ty } = tcx.global_alloc(prov.alloc_id())
+        && let GlobalAlloc::TypeId { ty: tid_ty } = tcx.global_alloc(prov.alloc_id())
     {
         tcx.type_id_hash(tid_ty).as_u128()
     } else {

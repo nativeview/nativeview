@@ -2,14 +2,14 @@
 //! initialization of linear aggregates without a temporary `sp_alloc` + `lin_copy`.
 
 use crate::ir::body::*;
-use crate::ir::types::{EnumJsRepr, ScalarKind};
+use crate::ir::types::{EnumJsRepr, Int, ScalarKind};
 use crate::ir::{TypeId, TypeKind};
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
 use super::mem::{addr_offset, is_linear_aggregate, store_discriminant};
 use super::operand::{
-    is_transparent, lower_operand, peel_scalar_kind, ptr_pointee, transparent_idx,
+    is_transparent, lower_operand, peel_scalar_kind, ptr_pointee, transparent_idx, variant_tag,
 };
 
 /// Stores a linear aggregate's discriminant and field values directly into `addr`.
@@ -67,22 +67,16 @@ fn store_linear_aggregate_vals(
                 out.extend(cx.store_linear(f.ty, addr, v));
             }
         }
-        (TypeKind::Enum { variants, .. }, IrAggregateKind::Enum { variant }) => {
-            if let Some(tag_stmt) = store_discriminant(info, addr.clone(), *variant) {
-                out.push(tag_stmt);
-            }
-            if let Some(vinfo) = variants.get(*variant as usize) {
-                for (f, v) in vinfo.fields.iter().zip(vals) {
-                    out.extend(cx.store_linear(f.ty, addr_offset(addr.clone(), f.offset), v));
-                }
-            }
-        }
-        (TypeKind::Coroutine { variants, .. }, IrAggregateKind::Coroutine) => {
-            if let Some(tag_stmt) = store_discriminant(info, addr.clone(), 0) {
-                out.push(tag_stmt);
-            }
-            if let Some(upvars) = variants.first() {
-                for (f, v) in upvars.fields.iter().zip(vals) {
+        (tagged, IrAggregateKind::Enum { .. } | IrAggregateKind::Coroutine) => {
+            let Some(of) = tagged.tagged() else { return };
+            // A coroutine starts out in its first state, which holds what it captured.
+            let variant = match kind {
+                IrAggregateKind::Enum { variant } => *variant,
+                _ => 0,
+            };
+            out.extend(store_discriminant(of, addr.clone(), variant));
+            if let Some(variant) = of.variants.get(variant as usize) {
+                for (f, v) in variant.fields.iter().zip(vals) {
                     out.extend(cx.store_linear(f.ty, addr_offset(addr.clone(), f.offset), v));
                 }
             }
@@ -123,7 +117,7 @@ pub(super) fn lower_aggregate(
             if matches!(v, Expr::Undefined)
                 && matches!(
                     peel_scalar_kind(cx.types, ty),
-                    Some(ScalarKind::Int { bits: 64 | 128, .. })
+                    Some(ScalarKind::Int(Int { bits: 64 | 128, .. }))
                 )
             {
                 jsast::bigint(0u64)
@@ -167,21 +161,45 @@ pub(super) fn lower_aggregate(
                 }
                 if let Some(TypeKind::Slice(elem)) = cx.types.get(pointee).map(|i| &i.kind)
                     && !cx.byte_set.contains(*elem)
-                    && let Some(TypeKind::Array { len, .. }) = cx.types.get(*elem).map(|i| &i.kind)
+                    && let Some(TypeKind::Array { elem: inner, len }) =
+                        cx.types.get(*elem).map(|i| &i.kind)
                 {
-                    return (
-                        pre,
-                        jsast::rt_call("chunk_slice", vec![ptr, meta, jsast::num(*len as f64)]),
-                    );
+                    let mut args = vec![ptr, meta, jsast::num(*len as f64)];
+                    args.extend(cx.elem_kind(*inner));
+                    return (pre, jsast::rt_call("chunk_slice", args));
                 }
-                if matches!(
-                    cx.types.get(pointee).map(|i| &i.kind),
-                    Some(TypeKind::Slice(_) | TypeKind::Str)
-                ) {
-                    return (
-                        pre,
-                        jsast::call(jsast::member(jsast::id("__rt"), "slice"), vec![ptr, meta]),
-                    );
+                let elem = match cx.types.get(pointee).map(|i| &i.kind) {
+                    Some(TypeKind::Slice(elem)) => Some(cx.elem_kind(*elem)),
+                    Some(TypeKind::Str) => Some(None),
+                    _ => None,
+                };
+                if let Some(kind) = elem {
+                    // The data pointer may still be one to something else: the compiler drops a cast
+                    // that only this aggregate looked at.
+                    let ptr = match (from_p, cx.types.get(pointee).map(|i| &i.kind)) {
+                        (Some(from), Some(TypeKind::Slice(elem)))
+                            if super::cast::peel_transparent(cx.types, from)
+                                != super::cast::peel_transparent(cx.types, *elem) =>
+                        {
+                            let ptr_ty = operands.first().and_then(|op| operand_ty(cx, op)).unwrap_or(ty);
+                            let (mut p2, ptr) = super::cast::convert_ptr_rep(
+                                cx, from_p, Some(*elem), ptr_ty, ptr,
+                            );
+                            pre.append(&mut p2);
+                            ptr
+                        }
+                        (Some(from), Some(TypeKind::Str)) if cx.is_zst(from) => {
+                            crate::ptr::unerase_scalar(ptr, jsast::string("u8"))
+                        }
+                        _ => ptr,
+                    };
+                    let mut args = vec![ptr, meta];
+                    args.extend(kind);
+                    let is_mut = cx
+                        .types
+                        .get(ty)
+                        .is_some_and(|i| matches!(i.kind, TypeKind::Ptr { is_mut: true, .. }));
+                    return (pre, jsast::rt_call(crate::ptr::slice_helper(is_mut), args));
                 }
             }
             let (mut p2, ptr) = if from_p.is_some_and(|fp| !cx.byte_set.contains(fp))
@@ -206,44 +224,21 @@ pub(super) fn lower_aggregate(
             };
             jsast::object(entries)
         }
-        IrAggregateKind::Enum { variant } => match cx.types.get(ty) {
-            Some(
-                info @ crate::ir::TypeInfo {
-                    kind: TypeKind::Enum { js_repr: EnumJsRepr::Number, .. },
-                    ..
-                },
-            ) => super::operand::enum_number_variant_expr(info, *variant),
-            Some(crate::ir::TypeInfo {
-                kind:
-                    TypeKind::Enum { js_repr: EnumJsRepr::Tag { fieldless: true }, variants, .. },
-                ..
-            }) => {
-                if crate::value::use_int_tags() {
-                    jsast::num(f64::from(*variant))
-                } else {
-                    let name = variants.get(*variant as usize).map_or("", |v| v.name.as_str());
-                    jsast::string(name)
+        IrAggregateKind::Enum { variant } => {
+            match cx.types.get(ty).and_then(|info| info.kind.tagged()) {
+                Some(of) if matches!(of.js_repr, EnumJsRepr::Tag { fieldless: false }) => {
+                    let tag = variant_tag(of, *variant);
+                    let mut entries = vec![(crate::value::tag_key().to_owned(), tag)];
+                    let variant = of.variants.get(*variant as usize);
+                    let fields = variant.into_iter().flat_map(|variant| &variant.fields);
+                    let live = fields.zip(vals).filter(|(field, _)| !cx.is_zst(field.ty));
+                    entries.extend(live.map(|(field, value)| (field.name.clone(), value)));
+                    jsast::object(entries)
                 }
+                Some(of) => variant_tag(of, *variant),
+                None => jsast::object(Vec::new()),
             }
-            Some(crate::ir::TypeInfo { kind: TypeKind::Enum { variants, .. }, .. }) => {
-                let mut entries = Vec::new();
-                if let Some(v) = variants.get(*variant as usize) {
-                    let tag = if crate::value::use_int_tags() {
-                        jsast::num(f64::from(*variant))
-                    } else {
-                        jsast::string(v.name.clone())
-                    };
-                    entries.push((crate::value::tag_key().to_owned(), tag));
-                    for (f, val) in v.fields.iter().zip(vals) {
-                        if !cx.is_zst(f.ty) {
-                            entries.push((f.name.clone(), val));
-                        }
-                    }
-                }
-                jsast::object(entries)
-            }
-            _ => jsast::object(Vec::new()),
-        },
+        }
         IrAggregateKind::Union { active_field } => {
             let name = match cx.types.get(ty).map(|i| &i.kind) {
                 Some(TypeKind::Union { fields, .. }) => fields

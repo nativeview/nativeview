@@ -1,0 +1,9 @@
+import { x21_split$PROGRAM$h1, x21_split$sum$h2 } from "./21_split.js";
+import { x21_split$BOTH$h3 } from "./shared.js";
+import { __rt } from "./shim.js";
+let x21_split$ONLY_A$h4 = [{ buf: x21_split$PROGRAM$h1, off: 0 }];
+function __split_a() {
+  return x21_split$sum$h2(x21_split$ONLY_A$h4[0], x21_split$BOTH$h3[0]) + 20 | 0;
+}
+export { __split_a };
+__rt.__nv_split_table.a = __split_a;

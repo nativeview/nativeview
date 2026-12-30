@@ -112,7 +112,8 @@ fn cast_str_with_flags<'tcx>(
         }
         (true, false) => match to.kind() {
             ty::Slice(element) if is_u8(element) => str_to_bytes(value),
-            _ if is_u8(to) => str_to_byte_ptr(value),
+            // A pointer to nothing is one to the first byte: erasing a `*const u8` leaves no mark.
+            _ if is_u8(to) || crate::value::is_zst(fx.tcx, to) => str_to_byte_ptr(value),
             _ => unsupported(),
         },
         (false, true) => match from.kind() {
@@ -216,28 +217,11 @@ impl ByteElement {
 /// returned assignment before its own expression in a sequence: a place has no statement channel to
 /// put it in, and `FnCx::temp` declares the name in the prelude either way.
 pub(super) fn reread<'tcx>(fx: &FnCx<'_, 'tcx>, value: Expr, reads: &[&str]) -> (Option<Expr>, Expr) {
-    if duplicable(&value, reads) {
+    if jsast::duplicable(&value, reads) {
         return (None, value);
     }
     let (_, name) = fx.temp(value.clone());
     (Some(jsast::assign(name.clone(), value)), name)
-}
-
-/// Whether reading `reads` off `value` several times costs no more than reading it once and does
-/// the same thing.
-pub(super) fn duplicable(value: &Expr, reads: &[&str]) -> bool {
-    match value {
-        Expr::Ident(_) => true,
-        Expr::Member(object, _) => duplicable(object, reads),
-        Expr::Index(object, index) => {
-            duplicable(object, reads)
-                && matches!(&**index, Expr::Num(_) | Expr::Str(_) | Expr::Ident(_))
-        }
-        Expr::Object(entries) => {
-            reads.iter().all(|name| jsast::folds_property(entries, name))
-        }
-        _ => false,
-    }
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -3,7 +3,7 @@
 use super::*;
 
 /// What a failed assertion says when the program defines no panic lang item to say it.
-fn assert_message<O>(msg: &AssertKind<O>) -> &'static str {
+pub(crate) fn assert_message<O>(msg: &AssertKind<O>) -> &'static str {
     match msg {
         AssertKind::BoundsCheck { .. } => "index out of bounds",
         AssertKind::DivisionByZero(..) => "attempt to divide by zero",
@@ -14,6 +14,38 @@ fn assert_message<O>(msg: &AssertKind<O>) -> &'static str {
         AssertKind::Overflow(..) => "attempt to compute with overflow",
         _ => "assertion failed",
     }
+}
+
+/// Whether an assertion is one the session asked not to make.
+pub(crate) fn is_unchecked<O>(tcx: TyCtxt<'_>, msg: &AssertKind<O>) -> bool {
+    !tcx.sess.overflow_checks() && msg.is_optional_overflow_check()
+}
+
+/// The panic function a failed assertion calls, and its arguments.
+///
+/// Rust's panics are lang items, so a failed assertion is an ordinary call to an ordinary function
+/// -- `panic_bounds_check(index, len)` -- whenever the program defines one. They are
+/// `#[track_caller]` and take the location of the expression that failed.
+///
+/// `None` in a program that declared no such lang item, which aborts through the shim with a static
+/// message ([`assert_message`]). So does one whose lang item has generics of its own, which is not
+/// the shape the call assumes.
+pub(crate) fn assert_panic<'m, 'tcx>(
+    tcx: TyCtxt<'tcx>,
+    msg: &'m AssertKind<mir::Operand<'tcx>>,
+) -> Option<(Instance<'tcx>, Vec<&'m mir::Operand<'tcx>>)> {
+    let (lang_item, args) = match msg {
+        AssertKind::BoundsCheck { len, index } => (LangItem::PanicBoundsCheck, vec![index, len]),
+        AssertKind::MisalignedPointerDereference { required, found } => {
+            (LangItem::PanicMisalignedPointerDereference, vec![required, found])
+        }
+        AssertKind::InvalidEnumConstruction(source) => {
+            (LangItem::PanicInvalidEnumConstruction, vec![source])
+        }
+        other => (other.panic_function(), Vec::new()),
+    };
+    let panic = tcx.lang_items().get(lang_item)?;
+    (tcx.generics_of(panic).count() == 0).then(|| (Instance::mono(tcx, panic), args))
 }
 
 impl<'a, 'tcx> FnCx<'a, 'tcx> {
@@ -87,7 +119,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     }
 
     pub(super) fn codegen_statement(&self, statement: &Statement<'tcx>) -> Vec<Stmt> {
-        self.span.set(statement.source_info.span);
+        self.source.set(statement.source_info);
         match &statement.kind {
             StatementKind::Assign(assignment) => {
                 let value = self.codegen_rvalue(&assignment.1, assignment.0.as_local());
@@ -140,7 +172,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// branch — `Goto`, `SwitchInt`, `Return` — contribute nothing here; the value a `SwitchInt`
     /// branches on is lowered by [`FnCx::terminator_term`], as part of the edge it belongs to.
     pub(super) fn terminator_stmts(&self, terminator: &Terminator<'tcx>) -> Vec<Stmt> {
-        self.span.set(terminator.source_info.span);
+        self.source.set(terminator.source_info);
         match &terminator.kind {
             TerminatorKind::Goto { .. }
             | TerminatorKind::SwitchInt { .. }
@@ -154,7 +186,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 self.at(*fn_span, || self.codegen_call(func, args, *destination, target.is_none()))
             }
             TerminatorKind::Assert { cond, expected, msg, .. } => {
-                if !self.tcx.sess.overflow_checks() && msg.is_optional_overflow_check() {
+                if is_unchecked(self.tcx, msg) {
                     return Vec::new();
                 }
                 let condition = self.codegen_operand(cond);
@@ -199,52 +231,20 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         vec![jsast::expr_stmt(jsast::call(jsast::id(glue_name), vec![argument]))]
     }
 
-    /// The body of the `if` an `Assert` terminator guards: the panic it fails with.
-    ///
-    /// Rust's panics are lang items, so a failed assertion is an ordinary call to an ordinary
-    /// function — `panic_bounds_check(index, len)` — whenever the program defines one. The
-    /// `#[track_caller]` those functions carry adds a caller location argument at the Rust ABI
-    /// level, but the backend passes and binds only the arguments a callee's MIR declares, on both
-    /// sides of every call, so the two agree and the location is simply absent (see `abi/`).
-    ///
-    /// A program that declared no such lang item aborts through the shim with a static message.
-    pub(super) fn codegen_assert_failure(&self, msg: &mir::AssertKind<mir::Operand<'tcx>>) -> Vec<Stmt> {
-        let (lang_item, args) = match msg {
-            AssertKind::BoundsCheck { len, index } => (LangItem::PanicBoundsCheck, vec![index, len]),
-            AssertKind::MisalignedPointerDereference { required, found } => {
-                (LangItem::PanicMisalignedPointerDereference, vec![required, found])
-            }
-            AssertKind::InvalidEnumConstruction(source) => {
-                (LangItem::PanicInvalidEnumConstruction, vec![source])
-            }
-            other => (other.panic_function(), Vec::new()),
-        };
-
-        // A lang item with generics of its own is not the shape the call below assumes; the shim
-        // is the safe answer rather than a resolution that could go wrong.
-        let panic = self
-            .tcx
-            .lang_items()
-            .get(lang_item)
-            .filter(|def_id| self.tcx.generics_of(*def_id).count() == 0);
-
-        match panic {
-            Some(def_id) => {
-                let panic = Instance::mono(self.tcx, def_id);
+    /// The body of the `if` an `Assert` terminator guards: the panic it fails with ([`assert_panic`]).
+    pub(super) fn codegen_assert_failure(&self, msg: &AssertKind<mir::Operand<'tcx>>) -> Vec<Stmt> {
+        let call = match assert_panic(self.tcx, msg) {
+            Some((panic, args)) => {
                 let name = self.cgu.namer.fn_name(panic).into_string();
                 let mut arguments: Vec<Expr> =
-                    args.iter().map(|arg| self.codegen_operand(arg)).collect();
-                // The panic lang items are `#[track_caller]`, so they take the location of the
-                // expression that failed as a hidden trailing argument.
+                    args.into_iter().map(|arg| self.codegen_operand(arg)).collect();
                 if panic.def.requires_caller_location(self.tcx) {
-                    arguments.push(crate::intrinsics::caller_location_argument(self, self.span()));
+                    arguments.push(crate::intrinsics::caller_location_argument(self));
                 }
-                vec![jsast::expr_stmt(jsast::call(jsast::id(name), arguments))]
+                jsast::call(jsast::id(name), arguments)
             }
-            None => vec![jsast::expr_stmt(jsast::rt_call(
-                "js_abort",
-                vec![jsast::string(assert_message(msg))],
-            ))],
-        }
+            None => jsast::rt_call("js_abort", vec![jsast::string(assert_message(msg))]),
+        };
+        vec![jsast::expr_stmt(call)]
     }
 }

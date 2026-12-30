@@ -41,6 +41,9 @@
 # output (`js-comments`, `js-line-comments`, `js-source-map`) are safe to pass
 # here alone — they are per item, and an item is emitted by whichever crate
 # codegenned it.
+#
+# $JS_RUSTC_ARGS is passed on to rustc itself: `-Zinline-mir`, `-Copt-level=3`. They reach
+# this crate and what it instantiates; the sysroot stays the one that was built.
 
 set -euo pipefail
 
@@ -155,6 +158,7 @@ if [ -n "$crate_name" ]; then
 fi
 
 set +e
+# shellcheck disable=SC2086 # $JS_RUSTC_ARGS is a list
 (
 	cd "$out_dir" &&
 		rustc "+$channel" \
@@ -170,6 +174,7 @@ set +e
 			${cfgs[@]+"${cfgs[@]}"} \
 			${searches[@]+"${searches[@]}"} \
 			${backend_args[@]+"${backend_args[@]}"} \
+			${JS_RUSTC_ARGS:-} \
 			-o "$out" "$src"
 ) >/dev/null 2>"$stderr_file"
 status=$?

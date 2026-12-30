@@ -95,10 +95,11 @@ globalThis.__rt.overwrite = (target, value) => {
     }
     return target;
   }
-  if (globalThis.__rt._elem_views && globalThis.__rt._elem_views.has(target)) {
+  if (globalThis.__rt._view_home?.has(target)) {
     for (let i = 0; i < value.length; i++) target[i] = value[i];
     return target;
   }
+  if (globalThis.__rt._struct_views.has(target)) return Object.assign(target, value);
   if (Array.isArray(target)) {
     target.length = 0;
   } else if (ArrayBuffer.isView(target)) {
@@ -109,6 +110,194 @@ globalThis.__rt.overwrite = (target, value) => {
   }
   return Object.assign(target, value);
 };
+
+// wrap(p, path, mk): a pointer to a value, as a pointer to a struct that is nothing but that
+// value (`*mut u32` to `*mut AtomicU32`), which is found at the end of `path`. In the object
+// model such a struct is an object of its own, so one is made whose field is the place. A
+// heap block may hold real ones, and a fresh one is about to: `mk` makes a zero of them.
+globalThis.__rt._wraps = new WeakMap();
+globalThis.__rt.wrap = (p, path, mk) => {
+  const rt = globalThis.__rt;
+  if (p === null || typeof p !== "object" || p.buf === undefined || rt._dangling_of.has(p.buf)) return p;
+  if (mk !== undefined) {
+    const block = rt._heap_block(p.buf);
+    if (block?.fresh) return rt.unscale(p, 1, mk);
+    if (block !== undefined && typeof p.buf[p.off] !== "number") return p;
+  }
+  let known = rt._wraps.get(p.buf);
+  if (known === undefined) rt._wraps.set(p.buf, (known = new Map()));
+  let slot = known.get(p.off);
+  if (slot === undefined) {
+    let value = {};
+    Object.defineProperty(value, path[path.length - 1], {
+      get: () => p.buf[p.off],
+      set: (v) => { p.buf[p.off] = v; },
+      enumerable: true,
+    });
+    for (let i = path.length - 2; i >= 0; i--) value = { [path[i]]: value };
+    known.set(p.off, (slot = rt.box(value)));
+  }
+  return slot;
+};
+
+// restruct(p, spec): a pointer to a struct (`spec.from`), as a pointer to another one (`spec.to`)
+// whose fields are where the first has some, too, by other names or as other types. In the object
+// model that is an object with accessors. `spec.fields` has, for the name of each, the path that
+// leads to the field in the struct that is there, and how that is shown: as it is, as a struct by
+// `fields` of its own, or from one kind as another (`recast`). The kind of an enum that is a pointer
+// or nothing is `["?", tag, some, none, key]`: what the object has its variant under, the two
+// variants, and what it has the pointer under. `size` and `step` are the sizes of the two. If they
+// are the same, the pointer reaches the structs next to it as well.
+globalThis.__rt._struct_views = new WeakSet();
+globalThis.__rt._views_of = new WeakMap();
+
+// _own(v): a value that is about to leave its place. One that is shown there as another struct
+// is still the place, and the structs in it are, so that is copied into an object of its own.
+globalThis.__rt._own = (v) => {
+  const rt = globalThis.__rt;
+  if (!rt._struct_views.has(v)) return v;
+  const own = {};
+  for (const name of Object.keys(v)) own[name] = rt._own(v[name]);
+  return own;
+};
+
+(() => {
+  const rt = globalThis.__rt;
+
+  const isMaybe = (kind) => Array.isArray(kind) && kind[0] === "?";
+  const isNull = (p) => p === 0 || p === null || p === undefined;
+
+  // The place of the pointer in the enum that `find` returns the place of.
+  const pointerIn = (find, [, tag, some, none, key]) => {
+    const held = {
+      get at() {
+        const { buf, off } = find();
+        return buf[off]?.[tag] === some ? buf[off][key] : 0;
+      },
+      set at(p) {
+        const { buf, off } = find();
+        buf[off] = isNull(p) ? { [tag]: none } : { [tag]: some, [key]: p };
+      },
+    };
+    return () => ({ buf: held, off: "at" });
+  };
+
+  // The object that shows the pointer `find` returns the place of as such an enum.
+  const maybe = (find, [, tag, some, none, key]) => {
+    const get = () => {
+      const { buf, off } = find();
+      return buf[off];
+    };
+    const set = (p) => {
+      const { buf, off } = find();
+      buf[off] = p;
+    };
+    const view = Object.defineProperties({}, {
+      [tag]: { enumerable: true, get: () => (isNull(get()) ? none : some), set: (v) => { if (v === none) set(0); } },
+      [key]: { enumerable: true, get, set },
+    });
+    rt._struct_views.add(view);
+    return view;
+  };
+
+  // The object that shows the struct `find` returns the place of.
+  const show = (find, fields) => {
+    const view = {};
+    for (const name of Object.keys(fields)) {
+      const [path, how, to] = fields[name];
+      const last = path[path.length - 1];
+      const found = () => {
+        const { buf, off } = find();
+        let object = buf[off];
+        for (let i = 0; i < path.length - 1; i++) object = object[path[i]];
+        return { buf: object, off: last };
+      };
+      let place = found;
+      let inner;
+      if (isMaybe(how)) place = pointerIn(found, how);
+      if (isMaybe(to)) inner = maybe(place, to);
+      else if (to === undefined && how !== undefined) inner = show(found, how);
+      else if (to !== undefined && place === found) place = () => rt.recast(found(), how, to);
+      Object.defineProperty(view, name, {
+        enumerable: true,
+        get: () => {
+          if (inner !== undefined) return inner;
+          const { buf, off } = place();
+          return buf[off];
+        },
+        set: (v) => {
+          const { buf, off } = place();
+          if (inner !== undefined) Object.assign(inner, v);
+          else buf[off] = v;
+        },
+      });
+    }
+    rt._struct_views.add(view);
+    return view;
+  };
+
+  // Makes the structs that the paths of `fields` lead through, in one that is not written yet.
+  const fill = (object, fields) => {
+    for (const [path, how, to] of Object.values(fields)) {
+      let at = object;
+      for (const name of path.slice(0, -1)) at = at[name] ??= {};
+      if (how !== undefined && to === undefined) fill((at[path[path.length - 1]] ??= {}), how);
+    }
+    return object;
+  };
+
+  // A buffer of such objects over the structs in `buf`, or over the one at `off`.
+  const viewOf = (buf, off, spec) => {
+    const isRun = off === undefined;
+    const shown = new Map();
+    const at = (i) => {
+      if (!isRun && i !== 0) throw new Error("rustc_codegen_js: there is one struct at this pointer, and not one at " + i);
+      let view = shown.get(i);
+      if (view === undefined) shown.set(i, (view = show(() => ({ buf, off: isRun ? i : off }), spec.fields)));
+      return view;
+    };
+    const indexOf = (k) => (typeof k === "string" ? Number(k) : NaN);
+    const view = new Proxy([], {
+      get: (t, k, self) => {
+        if (k === "length") return isRun ? buf.length : 1;
+        const i = indexOf(k);
+        if (!Number.isInteger(i)) return Reflect.get(t, k, self);
+        return isRun && buf[i] === undefined ? undefined : at(i);
+      },
+      set: (_t, k, v) => {
+        const i = indexOf(k);
+        if (!Number.isInteger(i)) return false;
+        const view = at(i);
+        buf[isRun ? i : off] ??= fill({}, spec.fields);
+        Object.assign(view, v);
+        return true;
+      },
+      has: (t, k) => Number.isInteger(indexOf(k)) || Reflect.has(t, k),
+    });
+    const { size, step } = spec;
+    const isField = typeof off === "string";
+    rt._strided_of.set(view, { buf, key: isField ? off : undefined, base: isRun || isField ? 0 : off * size, unit: size, step, type: spec.from });
+    return view;
+  };
+
+  rt.restruct = (p, spec) => {
+    if (p === null || typeof p !== "object" || p.buf === undefined || rt._dangling_of.has(p.buf)) return p;
+    const slot = (buf, off) => (p.len === undefined ? { buf, off } : { buf, off, len: p.len });
+    // The way back.
+    const of = rt._strided_of.get(p.buf);
+    if (of !== undefined && of.type === spec.to) {
+      const back = rt._underlying(p);
+      return slot(back.buf, back.off);
+    }
+    const isRun = typeof p.off === "number" && spec.size === spec.step;
+    const key = spec.from + ">" + spec.to + (isRun ? "" : "@" + p.off);
+    let known = rt._views_of.get(p.buf);
+    if (known === undefined) rt._views_of.set(p.buf, (known = new Map()));
+    let view = known.get(key);
+    if (view === undefined) known.set(key, (view = viewOf(p.buf, isRun ? undefined : p.off, spec)));
+    return slot(view, isRun ? p.off : 0);
+  };
+})();
 
 // Shallow-copies a JS aggregate read by value through a reference so a
 // subsequent `__rt.overwrite` on the referent does not clobber the read value.
@@ -146,37 +335,60 @@ globalThis.__rt.carrying_mul_add = (lhs, rhs, carry, add, bits, signed) => {
   return bits <= 32 ? [Number(low), Number(high)] : [low, high];
 };
 
-globalThis.__rt.ctpop = (v, bits) => {
-  if (typeof v === "bigint") {
-    let x = BigInt.asUintN(bits, v);
-    let n = 0;
-    while (x !== 0n) { x &= x - 1n; n++; }
-    return n;
-  }
-  let x = (v >>> 0) & (bits >= 32 ? 0xffffffff : ((1 << bits) - 1));
-  x = x - ((x >>> 1) & 0x55555555);
-  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
-  return Math.imul((x + (x >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
-};
-
-globalThis.__rt.bitreverse = (v, bits) => {
-  if (typeof v === "bigint") {
-    let x = BigInt.asUintN(bits, v);
-    let out = 0n;
-    for (let i = 0; i < bits; i++) {
-      out = (out << 1n) | (x & 1n);
-      x >>= 1n;
+// The bits of a BigInt that is `bits` wide, a 32 bit word at a time. Numbers
+// need no help, so the backend spells those out.
+(() => {
+  const rt = globalThis.__rt;
+  const word = (v, at) => Number(BigInt.asUintN(32, at === 0 ? v : v >> BigInt(at)));
+  rt.ctlz = (v, bits) => {
+    for (let at = bits - 32; at >= 0; at -= 32) {
+      const w = word(v, at);
+      if (w !== 0) return bits - 32 - at + Math.clz32(w);
     }
+    return bits;
+  };
+  rt.cttz = (v, bits) => {
+    for (let at = 0; at < bits; at += 32) {
+      const w = word(v, at);
+      if (w !== 0) return at + 31 - Math.clz32(w & -w);
+    }
+    return bits;
+  };
+  rt.ctpop = (v, bits) => {
+    let n = 0;
+    for (let at = 0; at < bits; at += 32) {
+      let w = word(v, at);
+      w -= (w >>> 1) & 0x55555555;
+      w = (w & 0x33333333) + ((w >>> 2) & 0x33333333);
+      n += Math.imul((w + (w >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
+    }
+    return n;
+  };
+  // The words in the opposite order, each of them turned around by `turn`.
+  const reversed = (v, bits, turn) => {
+    let out = 0n;
+    for (let at = 0; at < bits; at += 32) out = (out << 32n) | BigInt(turn(word(v, at)) >>> 0);
     return out;
-  }
-  let x = v >>> 0;
-  let out = 0;
-  for (let i = 0; i < bits; i++) {
-    out = ((out << 1) | (x & 1)) >>> 0;
-    x >>>= 1;
-  }
-  return out >>> 0;
-};
+  };
+  const swapBytes = (w) =>
+    (w << 24) | ((w & 0xff00) << 8) | ((w >>> 8) & 0xff00) | (w >>> 24);
+  rt.bswap = (v, bits) => reversed(v, bits, swapBytes);
+  rt.bitreverse = (v, bits) => reversed(v, bits, (w) => {
+    w = ((w >>> 1) & 0x55555555) | ((w & 0x55555555) << 1);
+    w = ((w >>> 2) & 0x33333333) | ((w & 0x33333333) << 2);
+    return swapBytes(((w >>> 4) & 0x0f0f0f0f) | ((w & 0x0f0f0f0f) << 4));
+  });
+  // The f32 closest to a BigInt. A double on the way would round twice, unless
+  // whatever does not fit into it leaves a mark in its lowest bit.
+  rt.big_f32 = (v) => {
+    const size = v < 0n ? -v : v;
+    if (size <= 0x1fffffffffffffn) return Math.fround(Number(v));
+    const cut = BigInt(size.toString(16).length * 4 - 52);
+    const kept = size >> cut;
+    const near = Number(kept << cut === size ? kept : kept | 1n) * 2 ** Number(cut);
+    return Math.fround(v < 0n ? -near : near);
+  };
+})();
 
 globalThis.__rt.copysign = (x, y) => {
   const a = Math.abs(x);
@@ -193,6 +405,83 @@ globalThis.__rt.copysign = (x, y) => {
   rt.f64_u64 = (x) => { const d = getDv(); d.setFloat64(0, x, true); return d.getBigUint64(0, true); };
   rt.f64_i64 = (x) => { const d = getDv(); d.setFloat64(0, x, true); return d.getBigInt64(0, true); };
   rt.u64_f64 = (x) => { const d = getDv(); d.setBigUint64(0, x === undefined ? 0n : x, true); return d.getFloat64(0, true); };
+})();
+
+// Operations on floats that JavaScript does not have, each rounded once.
+(() => {
+  const rt = globalThis.__rt;
+  const { abs, fround, max, min } = Math;
+  const { isFinite } = Number;
+
+  // x * 2^n. What is left for the last product is exact, or has nothing to it but the rounding.
+  rt.scalbn = (x, n) => {
+    for (n = min(n, 2200); n > 1023; n -= 1023) x *= 2 ** 1023;
+    for (n = max(n, -2200); n < -1022; n += 969) x *= 2 ** -969;
+    return x * 2 ** n;
+  };
+
+  // A finite double as an integer and the power of two that it is to be multiplied with.
+  const parts = (x) => {
+    const bits = rt.f64_u64(abs(x)), exponent = Number(bits >> 52n);
+    const size = exponent === 0 ? bits : (bits & 0xfffffffffffffn) | 0x10000000000000n;
+    return [x < 0 ? -size : size, max(exponent, 1) - 1075];
+  };
+  rt.ilogb = rt.ilogbf = (x) => {
+    if (!isFinite(x)) return 0x7fffffff;
+    const [size, exponent] = parts(abs(x));
+    return exponent + 63 - rt.ctlz(size, 64);
+  };
+
+  // What the sum of x and y lost when it was rounded.
+  const lost = (x, y, sum) => {
+    const back = sum - x;
+    return x - (sum - back) + (y - back);
+  };
+  // x + y, with its last bit set unless it is exact. To round that again is to round once.
+  const odd = (x, y) => {
+    const sum = x + y, rest = lost(x, y, sum);
+    if (rest === 0 || !isFinite(rest)) return sum;
+    const bits = rt.f64_u64(sum);
+    if ((bits & 1n) !== 0n) return sum;
+    return rt.u64_f64(rest > 0 === sum > 0 ? bits + 1n : bits - 1n);
+  };
+  // The double closest to value * 2^at.
+  const nearest = (value, at) => {
+    let size = value < 0n ? -value : value;
+    const cut = max(size.toString(2).length + at - 53, -1074) - at;
+    if (cut > 0) {
+      const unit = 1n << BigInt(cut), twice = (size % unit) * 2n;
+      size /= unit;
+      if (twice > unit || (twice === unit && (size & 1n) !== 0n)) size += 1n;
+      at += cut;
+    }
+    const near = rt.scalbn(Number(size), at);
+    return value < 0n ? -near : near;
+  };
+  // The upper half of the bits of x.
+  const upper = (x) => {
+    const shifted = x * 134217729;
+    return shifted - (shifted - x);
+  };
+
+  // x * y + z. The product of two f32 is exact.
+  rt.fmaf = (x, y, z) => fround(odd(x * y, z));
+  // Boldo and Melquiond, "Emulation of FMA and correctly rounded sums: proved algorithms using
+  // rounding to odd", where nothing can overflow or underflow, and integers where it could.
+  rt.fma = (x, y, z) => {
+    const product = x * y, size = abs(product), limit = 2 ** 990;
+    if (x === 0 || y === 0 || !isFinite(x) || !isFinite(y)) return product + z;
+    if (!isFinite(z)) return z;
+    if (size > 2 ** -960 && max(size, abs(x), abs(y), abs(z)) < limit) {
+      const xh = upper(x), xl = x - xh, yh = upper(y), yl = y - yh;
+      const rest = xl * yl - (product - xh * yh - xl * yh - xh * yl);
+      const low = z + rest, high = product + low;
+      return high + odd(lost(z, rest, low), lost(product, low, high));
+    }
+    const [a, ea] = parts(x), [b, eb] = parts(y), [c, ec] = parts(z);
+    const at = min(ea + eb, ec);
+    return nearest(((a * b) << BigInt(ea + eb - at)) + (c << BigInt(ec - at)), at);
+  };
 })();
 
 globalThis.__rt.b64 = (s) => {
@@ -215,6 +504,9 @@ globalThis.__rt.b64a = (s) => {
 (() => {
   const rt = globalThis.__rt;
   const f = Math.fround;
+  // JavaScript says NaN where C says that 1 to any power is 1, and so is -1 to
+  // an infinite one.
+  const pow = (x, y) => (x === 1 || (x === -1 && Math.abs(y) === Infinity) ? 1 : x ** y);
   const libm = {
     sin: Math.sin, cos: Math.cos, tan: Math.tan,
     asin: Math.asin, acos: Math.acos, atan: Math.atan, atan2: Math.atan2,
@@ -222,11 +514,11 @@ globalThis.__rt.b64a = (s) => {
     asinh: Math.asinh, acosh: Math.acosh, atanh: Math.atanh,
     exp: Math.exp, exp2: (x) => 2 ** x, expm1: Math.expm1,
     log: Math.log, log2: Math.log2, log10: Math.log10, log1p: Math.log1p,
-    pow: Math.pow, cbrt: Math.cbrt, hypot: Math.hypot, sqrt: Math.sqrt,
+    pow, cbrt: Math.cbrt, hypot: Math.hypot, sqrt: Math.sqrt,
     fabs: Math.abs, floor: Math.floor, ceil: Math.ceil, trunc: Math.trunc,
-    round: (x) => (x < 0 ? -Math.floor(-x + 0.5) : Math.floor(x + 0.5)),
-    fmod: (x, y) => x % y, fma: (x, y, z) => x * y + z, ldexp: (x, n) => x * 2 ** n,
-    copysign: rt.copysign,
+    round: (x) => (x < 0 ? -Math.round(-x) : Math.round(x)),
+    fmod: (x, y) => x % y, fdim: (x, y) => (x <= y ? 0 : x - y),
+    fma: rt.fma, scalbn: rt.scalbn, ldexp: rt.scalbn, ilogb: rt.ilogb, copysign: rt.copysign,
   };
   for (const [k, fn] of Object.entries(libm)) {
     if (rt[k] === undefined) rt[k] = fn;

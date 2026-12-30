@@ -10,22 +10,23 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::jsast;
-use crate::naming::FIELD_MANGLE_PREFIX;
+use crate::naming::{FIELD_MANGLE_PREFIX, RUNTIME_KEYS};
 
 use super::{apply_renames_with, Names};
 
-/// Property names that must never be assigned to a mangled Rust struct/enum field, because the
-/// runtime shim or JS object protocol inspects them via duck-typing or prototype lookup.
+/// Property names besides [`RUNTIME_KEYS`] that must never be assigned to a mangled Rust
+/// struct/enum field, because the runtime shim or JS object protocol inspects them via duck-typing
+/// or prototype lookup.
 const RESERVED_PROPS: &[&str] = &[
     "$",
     "TAG",
-    "buf",
-    "off",
-    "len",
-    "ptr",
-    "meta",
     "w",
     "sc",
+    "k",
+    "es",
+    "base",
+    "key",
+    "to",
     "data",
     "length",
     "buffer",
@@ -38,9 +39,6 @@ const RESERVED_PROPS: &[&str] = &[
     "prototype",
     "__proto__",
     "slice",
-    "_linAddr",
-    "_enumLinAddr",
-    "_enumWrite",
     "_ls",
     "prim1",
     "prim2",
@@ -65,7 +63,8 @@ pub(crate) fn prop_renames(corpus: &str) -> BTreeMap<String, String> {
     let mut order: Vec<(&str, usize)> = counts.into_iter().collect();
     order.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
 
-    let excluded: BTreeSet<String> = RESERVED_PROPS.iter().map(|s| (*s).to_owned()).collect();
+    let excluded: BTreeSet<String> =
+        RESERVED_PROPS.iter().chain(RUNTIME_KEYS).map(|s| (*s).to_owned()).collect();
     let mut names = Names::locals(&excluded);
     order.into_iter().map(|(name, _)| (name.to_owned(), names.take())).collect()
 }
@@ -197,6 +196,7 @@ mod tests {
         let renames = prop_renames(&corpus);
         for short in renames.values() {
             assert!(!RESERVED_PROPS.contains(&short.as_str()), "assigned reserved prop `{short}`");
+            assert!(!RUNTIME_KEYS.contains(&short.as_str()), "assigned runtime key `{short}`");
             assert!(!jsast::is_reserved(short), "assigned JS keyword `{short}`");
             assert!(!short.starts_with('$'), "property collided with `$` namespace: `{short}`");
         }

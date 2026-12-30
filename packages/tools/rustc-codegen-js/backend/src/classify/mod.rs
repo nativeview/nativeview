@@ -10,7 +10,9 @@
 //! 2. **Downward containment (inline fields only)**: if `S ∈ B`, every non-ZST inline field of
 //!    `S` (struct, union, tuple, closure, enum/coroutine variant, array element, slice element)
 //!    enters `B`, **stopping at pointer/scalar/fieldless-enum boundaries** (`TypeKind::Ptr`,
-//!    `TypeKind::Scalar`, `EnumJsRepr::Number`, and fieldless / all-ZST-field `EnumJsRepr::Tag`).
+//!    `TypeKind::Scalar`, `EnumJsRepr::Number`, and fieldless / all-ZST-field `EnumJsRepr::Tag`)
+//!    and at a slice of them: `[u8]` and `str` have no storage of their own, only views of someone
+//!    else's, so one struct that ends in a `[u8]` says nothing about the others that do.
 //!    A pointer to an Object-model type `U ∉ B` stored inside `S ∈ B` is encoded as a 32-bit
 //!    handle via `__rt.handle_of` / `__rt.from_handle`, so putting `&Widget` or `Box<Widget>`
 //!    into a byte-backed struct never forces `Widget` into linear memory.
@@ -107,6 +109,7 @@ fn classify_with_parents(
             queue.push_back(id);
         }
     };
+    let mut aliases: HashMap<TypeId, Vec<TypeId>> = HashMap::new();
     for &seed in seeds {
         match seed {
             ByteSeed::Transmute { from, to } => {
@@ -122,6 +125,10 @@ fn classify_with_parents(
             ByteSeed::ByteIntrinsic { ty } | ByteSeed::MultiFieldUnion { ty } => {
                 enqueue(ty, &mut set, &mut queue);
             }
+            ByteSeed::Alias { from, to } => {
+                aliases.entry(from).or_default().push(to);
+                aliases.entry(to).or_default().push(from);
+            }
         }
     }
     while let Some(id) = queue.pop_front() {
@@ -136,9 +143,9 @@ fn classify_with_parents(
         {
             enqueue(inner, &mut set, &mut queue);
         }
-        if let Some(parents) = inline_parents.get(&id) {
-            for &parent in parents {
-                enqueue(parent, &mut set, &mut queue);
+        for others in [inline_parents.get(&id), aliases.get(&id)].into_iter().flatten() {
+            for &other in others {
+                enqueue(other, &mut set, &mut queue);
             }
         }
     }
@@ -175,6 +182,9 @@ pub(super) fn is_scalar(table: &TypeTable, id: TypeId) -> bool {
 fn is_pointer_or_scalar_boundary(table: &TypeTable, id: TypeId) -> bool {
     let peeled = peel_transparent_id(table, id);
     let Some(info) = table.get(peeled) else { return false };
+    if let TypeKind::Slice(elem) = info.kind {
+        return is_pointer_or_scalar_boundary(table, elem);
+    }
     matches!(
         &info.kind,
         TypeKind::Ptr { .. }

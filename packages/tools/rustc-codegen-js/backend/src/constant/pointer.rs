@@ -28,6 +28,16 @@ pub(super) fn read_pointer<'tcx>(
     span: Span,
 ) -> Expr {
     let tcx = cgu.tcx;
+    if ty.builtin_deref(true).is_some_and(|pointee| matches!(pointee.kind(), ty::Dynamic(..)))
+        && let Some((object, principal)) = raw::trait_object(tcx, alloc, offset)
+    {
+        // Every vtable takes a reference, whatever the pointer is (`unsize.rs`).
+        let is_mut = ty.is_mutable_ptr();
+        let mutability = if is_mut { ty::Mutability::Mut } else { ty::Mutability::Not };
+        let thin = Ty::new_ref(tcx, tcx.lifetimes.re_erased, object, mutability);
+        let data = read_pointer(cgu, log, alloc, offset, thin, span);
+        return crate::ptr::fat_dyn(data, crate::vtable::vtable_expr(cgu, object, principal));
+    }
     let wide = ty.builtin_deref(true).is_some_and(raw::is_wide_pointee);
     let pointer = raw::read_pointer(tcx, alloc, offset, wide);
 
@@ -134,9 +144,9 @@ pub(super) fn pointer_expr<'tcx>(
                 Ok(pointee) => pointee,
                 Err(poison) => return poison,
             };
-            let binding = jsast::id(cgu.namer.static_name(def_id).into_string());
-            if matches!(pointee.kind(), ty::Slice(_)) {
-                return static_slice_expr(cgu, log, binding, offset, pointee, meta, span);
+            if let ty::Slice(elem) = pointee.kind() {
+                let (array, offset) = cgu.array_in_static(def_id, offset.bytes(), elem);
+                return static_slice_expr(cgu, log, array, offset, pointee, meta, span);
             }
             if pointee.is_str() {
                 let Some(length) = meta else {
@@ -147,10 +157,15 @@ pub(super) fn pointer_expr<'tcx>(
                         "a `&str` static reference with no length".to_string(),
                     );
                 };
+                let (array, offset) = cgu.array_in_static(def_id, offset.bytes(), tcx.types.u8);
                 return jsast::rt_call(
                     "bytes_str",
-                    vec![binding, jsast::num(offset.bytes() as f64), jsast::num(length as f64)],
+                    vec![array, jsast::num(offset as f64), jsast::num(length as f64)],
                 );
+            }
+            let is_raw = matches!(value::peel_pattern(ty).kind(), ty::RawPtr(..));
+            if let Some(place) = cgu.place_in_static(def_id, offset.bytes(), pointee, is_raw) {
+                return place;
             }
             if offset != Size::ZERO {
                 return zombie(
@@ -158,11 +173,12 @@ pub(super) fn pointer_expr<'tcx>(
                     log,
                     span,
                     format!(
-                        "a pointer into the middle of a `static` is not supported by \
-                         rustc_codegen_js (type `{ty}`)"
+                        "a pointer into the middle of a `static` that is no element or field of it is \
+                         not supported by rustc_codegen_js (type `{ty}`)"
                     ),
                 );
             }
+            let binding = cgu.static_binding(def_id);
             if is_indirect(cgu.tcx, pointee) {
                 boxed_if_raw(cgu, ty, pointee, binding)
             } else {
@@ -192,9 +208,20 @@ pub(super) fn pointer_expr<'tcx>(
                     span,
                 );
             }
-            // A pointer to a 1-byte scalar (`*const u8`) into a multi-byte promoted allocation
-            // (e.g. `hashbrown`'s `EMPTY_GROUP: [Tag; 8]`): decode all bytes of the allocation
-            // so pointer arithmetic and 8-byte group loads stay in bounds.
+            // A raw pointer to a number may go on to the ones around it, so it gets all of them.
+            if matches!(value::peel_pattern(ty).kind(), ty::RawPtr(..))
+                && let Some(run) = raw::numbers(tcx, alloc.inner(), offset, pointee)
+            {
+                let elements = (0..run.len)
+                    .map(|index| {
+                        read_alloc(cgu, log, alloc.inner(), run.stride * index, pointee, span)
+                    })
+                    .collect();
+                return crate::ptr::slot(jsast::array(elements), jsast::num(run.index as f64));
+            }
+            // So may a pointer to a 1-byte scalar into a multi-byte promoted allocation
+            // (e.g. `hashbrown`'s `EMPTY_GROUP: [Tag; 8]`), whatever sort it is: 8-byte group loads
+            // stay in bounds.
             if matches!(value::peel_pattern(value::peel_transparent(tcx, pointee)).kind(), ty::Uint(ty::UintTy::U8))
                 && alloc.inner().len() > 1
             {
@@ -228,8 +255,8 @@ pub(super) fn pointer_expr<'tcx>(
             let hash = tcx.type_id_hash(tid_ty).as_u128();
             jsast::num((hash & 0xffff_ffff) as f64)
         }
-        // Vtables are the trait object milestone's; everything else has no JS meaning at all.
-        _ => zombie(
+        // A vtable is only ever the second half of a pointer.
+        GlobalAlloc::VTable(..) => zombie(
             cgu,
             log,
             span,

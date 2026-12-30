@@ -124,12 +124,8 @@ pub(crate) fn is_primitive_enum<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
 
 /// The JavaScript literal standing for one variant of a [tagged](EnumRepr::Tag) enum:
 /// a small integer index (`0, 1, 2, ...`) under `js-minify=on`, or the variant's name string.
-pub(crate) fn tag_literal(variant: &ty::VariantDef, index: VariantIdx) -> Expr {
-    if use_int_tags() {
-        jsast::num(index.as_u32() as f64)
-    } else {
-        jsast::string(variant.name.as_str())
-    }
+pub(crate) fn tag_literal(name: &str, index: u32) -> Expr {
+    if use_int_tags() { jsast::num(index) } else { jsast::string(name) }
 }
 
 /// The discriminant of one variant, as the literal the value model spells it with.
@@ -186,7 +182,9 @@ pub(crate) fn variant_tag<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, index: VariantI
     let ty::Adt(def, _) = peeled.kind() else { return None };
     Some(match enum_repr(tcx, peeled)? {
         EnumRepr::Number => discriminant_literal(tcx, peeled, index),
-        EnumRepr::Tag { .. } | EnumRepr::State => tag_literal(def.variant(index), index),
+        EnumRepr::Tag { .. } | EnumRepr::State => {
+            tag_literal(def.variant(index).name.as_str(), index.as_u32())
+        }
     })
 }
 
@@ -243,7 +241,7 @@ pub(crate) fn discriminant_number<'tcx>(
             jsast::binary(
                 jsast::BinOp::StrictEq,
                 tag.clone(),
-                tag_literal(def.variant(index), index),
+                tag_literal(def.variant(index).name.as_str(), index.as_u32()),
             ),
             discriminant_literal(tcx, peeled, index),
             number,

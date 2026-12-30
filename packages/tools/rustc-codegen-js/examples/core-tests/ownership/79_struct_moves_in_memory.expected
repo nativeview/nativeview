@@ -1,0 +1,30 @@
+moved
+5
+1
+56
+34
+34
+83
+3
+6
+3.75
+173.25
+4
+9.5
+owned
+Entry { key: "a", at: Vector { x: 1.0, y: 2.0 }, val: 1 } Person { name: "d", size: Size { width: 4.0, height: 4.5 }, n: 4 }
+Entry { key: "b", at: Vector { x: 2.0, y: 4.0 }, val: 2 } Person { name: "e", size: Size { width: 5.0, height: 5.5 }, n: 5 }
+[Person { name: "c", size: Size { width: 3.0, height: 6.0 }, n: 3 }, Person { name: "e", size: Size { width: 5.0, height: 5.5 }, n: 5 }, Person { name: "d", size: Size { width: 4.0, height: 4.5 }, n: 4 }]
+[Person { name: "e", size: Size { width: 5.0, height: 5.5 }, n: 5 }, Person { name: "c", size: Size { width: 3.0, height: 6.0 }, n: 3 }, Person { name: "d", size: Size { width: 4.0, height: 4.5 }, n: 4 }]
+Entry { key: "e", at: Vector { x: 5.0, y: 5.5 }, val: 5 } Person { name: "f", size: Size { width: 6.0, height: 6.5 }, n: 6 }
+Entry { key: "c", at: Vector { x: 3.0, y: 6.0 }, val: 3 } Person { name: "g", size: Size { width: 7.0, height: 6.0 }, n: 7 }
+[Person { name: "g", size: Size { width: 7.0, height: 6.0 }, n: 7 }, Person { name: "f", size: Size { width: 6.0, height: 6.5 }, n: 6 }, Person { name: "d", size: Size { width: 4.0, height: 4.5 }, n: 4 }]
+[Entry { key: "f", at: Vector { x: 6.0, y: 6.5 }, val: 6 }, Entry { key: "g", at: Vector { x: 7.0, y: 6.0 }, val: 7 }, Entry { key: "d", at: Vector { x: 4.0, y: 4.5 }, val: 4 }, Entry { key: "h", at: Vector { x: 8.0, y: 8.5 }, val: 8 }, Entry { key: "i", at: Vector { x: 9.0, y: 9.5 }, val: 9 }]
+[Person { name: "j", size: Size { width: 10.0, height: 10.5 }, n: 10 }, Person { name: "k", size: Size { width: 11.0, height: 11.5 }, n: 11 }]
+jkl
+Entry { key: "j", at: Vector { x: 10.0, y: 10.5 }, val: 10 } [Person { name: "k", size: Size { width: 11.0, height: 11.5 }, n: 11 }, Person { name: "l", size: Size { width: 12.0, height: 24.0 }, n: 12 }]
+0
+[Person { name: "k", size: Size { width: 11.0, height: 11.5 }, n: 11 }, Person { name: "l", size: Size { width: 12.0, height: 24.0 }, n: 12 }]
+Person { name: "m", size: Size { width: 13.0, height: 13.5 }, n: 13 }
+Entry { key: "m", at: Vector { x: 13.0, y: 13.5 }, val: 13 }
+Entry { key: "n", at: Vector { x: 14.0, y: 28.0 }, val: 14 }

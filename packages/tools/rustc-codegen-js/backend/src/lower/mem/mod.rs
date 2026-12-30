@@ -12,12 +12,27 @@ mod scalar;
 mod tests;
 
 pub(in crate::lower) use crate::classify::is_scalar_tag_enum as is_zst_only_tag_enum;
-pub(in crate::lower) use super::const_decode::decode_const_bytes;
-pub(in crate::lower) use enum_layout::{
-    load_discriminant, store_discriminant, zst_tag_enum_view_call,
-};
-pub(in crate::lower) use scalar::{int_lit, load_scalar, rt_member, store_scalar};
-use scalar::{dv_get, dv_set, slice_load_args};
+pub(in crate::lower) use enum_layout::{load_discriminant, store_discriminant};
+pub(in crate::lower) use scalar::{load_scalar, rt_member, store_scalar};
+use scalar::{dv_get, dv_set};
+
+/// Hoists constants into `pool`, or leaves them inline without one.
+fn intern_in(mut pool: Option<&mut LinStaticPool>) -> impl FnMut(&str, Expr) -> Expr {
+    move |stem, value| match pool.as_deref_mut() {
+        Some(pool) => pool.intern_const(stem, value),
+        None => value,
+    }
+}
+
+/// [`crate::ptr::elem_kind`] for a program whose [`ByteSet`] is known.
+pub(in crate::lower) fn elem_kind_pooled(
+    types: &TypeTable,
+    byte_set: &ByteSet,
+    ty: TypeId,
+    pool: Option<&mut LinStaticPool>,
+) -> Option<Expr> {
+    crate::ptr::elem_kind(types, Some(byte_set), ty, &mut intern_in(pool))
+}
 
 /// Whether a type's JS representation in linear memory is an in-memory byte address (composite)
 /// rather than an immediate JS scalar (number / BigInt / boolean / fieldless tag string).
@@ -93,42 +108,11 @@ pub(in crate::lower) fn load_linear_pooled(
     match &info.kind {
         TypeKind::Zst => jsast::undefined(),
         TypeKind::Scalar(scalar) => load_scalar(*scalar, addr),
-        TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Number, .. } => {
-            load_scalar(super::operand::enum_number_scalar(info), addr)
+        TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Number, discr, .. } => {
+            load_scalar((*discr).into(), addr)
         }
         TypeKind::Ptr { pointee, is_raw, .. } => {
-            if info.size == 8 {
-                match types.get(*pointee).map(|i| &i.kind) {
-                    Some(TypeKind::Str) if !*is_raw => {
-                        return jsast::rt_call("lin_load_str", vec![addr]);
-                    }
-                    Some(TypeKind::Str) => {
-                        return jsast::rt_call(
-                            "lin_load_slice",
-                            vec![addr, jsast::string("u8")],
-                        );
-                    }
-                    Some(TypeKind::Slice(elem)) => {
-                        return jsast::rt_call(
-                            "lin_load_slice",
-                            slice_load_args(types, byte_set, *elem, addr),
-                        );
-                    }
-                    _ => return jsast::rt_call("lin_load_fat", vec![addr]),
-                }
-            }
-            let raw = dv_get("getUint32", addr);
-            let pointee_scalar = super::operand::scalar_slot_kind(types, *pointee);
-            if info.size == 4 && byte_set.contains(*pointee) && pointee_scalar.is_none() {
-                raw
-            } else if info.size == 4
-                && !*is_raw
-                && let Some(kind) = pointee_scalar
-            {
-                jsast::rt_call("from_handle_slot", vec![raw, jsast::string(kind)])
-            } else {
-                jsast::rt_call("from_handle", vec![raw])
-            }
+            load_pointer(types, byte_set, *pointee, *is_raw, info.size == 8, addr, pool)
         }
         TypeKind::Struct { fields, transparent_field: Some(idx), .. }
         | TypeKind::Union { fields, transparent_field: Some(idx) } => {
@@ -207,6 +191,43 @@ pub(in crate::lower) fn load_linear_pooled(
     }
 }
 
+/// Reads a pointer in the form code that dereferences it expects. A pointer to a type with an
+/// element kind is a slot over that kind, or the enum object a reference to one is; a pointer to
+/// an aggregate in linear memory is its address.
+fn load_pointer(
+    types: &TypeTable,
+    byte_set: &ByteSet,
+    pointee: TypeId,
+    is_raw: bool,
+    is_wide: bool,
+    addr: Expr,
+    pool: Option<&mut LinStaticPool>,
+) -> Expr {
+    let target = crate::classify::peel_transparent_id(types, pointee);
+    let target_info = types.get(target);
+    if is_wide {
+        let elem = match target_info.map(|i| &i.kind) {
+            Some(TypeKind::Str) if !is_raw => return jsast::rt_call("lin_load_str", vec![addr]),
+            Some(TypeKind::Str) => None,
+            Some(TypeKind::Slice(elem)) => elem_kind_pooled(types, byte_set, *elem, pool),
+            _ => return jsast::rt_call("lin_load_fat", vec![addr]),
+        };
+        let kind = elem.unwrap_or_else(|| jsast::string("u8"));
+        return jsast::rt_call("lin_load_slice", vec![addr, kind]);
+    }
+    let raw = dv_get("getUint32", addr);
+    if byte_set.contains(target) {
+        return raw;
+    }
+    match elem_kind_pooled(types, byte_set, target, pool) {
+        Some(kind) if !is_raw && target_info.is_some_and(|i| i.is_indirect_js) => {
+            jsast::rt_call("lin_get", vec![jsast::rt_call("from_handle", vec![raw]), kind])
+        }
+        Some(kind) => jsast::rt_call("from_handle_slot", vec![raw, kind]),
+        None => jsast::rt_call("from_handle", vec![raw]),
+    }
+}
+
 /// Stores `value` of type `ty` into linear memory at `addr` (without hoisting string tables).
 #[cfg(test)]
 pub(in crate::lower) fn store_linear(
@@ -248,8 +269,8 @@ fn store_linear_inner(
     match &info.kind {
         TypeKind::Zst => Vec::new(),
         TypeKind::Scalar(scalar) => vec![store_scalar(*scalar, addr, value)],
-        TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Number, .. } => {
-            vec![store_scalar(super::operand::enum_number_scalar(info), addr, value)]
+        TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Number, discr, .. } => {
+            vec![store_scalar((*discr).into(), addr, value)]
         }
         TypeKind::Ptr { pointee, .. } => {
             if info.size == 8 {
@@ -267,13 +288,15 @@ fn store_linear_inner(
                     vec![addr, value],
                 ))];
             }
-            let encoded = if info.size == 4
-                && byte_set.contains(*pointee)
-                && super::operand::scalar_slot_kind(types, *pointee).is_none()
-            {
+            // An erased pointer has to come back as the value it is, because nobody will know what
+            // to make of an address; any other names a place whose address says it all.
+            let target = crate::classify::peel_transparent_id(types, *pointee);
+            let encoded = if byte_set.contains(target) {
                 jsast::binary(BinOp::UShr, value, jsast::num(0))
-            } else {
+            } else if elem_kind_pooled(types, byte_set, target, None).is_some() {
                 jsast::rt_call("handle_of", vec![value])
+            } else {
+                jsast::rt_call("object_handle", vec![value])
             };
             vec![dv_set("setUint32", addr, encoded)]
         }
@@ -392,12 +415,11 @@ fn store_linear_inner(
             } else {
                 jsast::member(jsast::id(&v_name), crate::value::tag_key())
             };
-            let int_tags = crate::value::use_int_tags();
             let mut stmts = vec![
                 Stmt::Const(a_name.clone(), addr),
                 Stmt::Const(v_name.clone(), value),
             ];
-            for (idx, v) in variants.iter().enumerate() {
+            for (index, v) in (0u32..).zip(variants) {
                 let mut branch = Vec::new();
                 for f in &v.fields {
                     branch.extend(store_linear_inner(
@@ -410,14 +432,9 @@ fn store_linear_inner(
                         pool.as_deref_mut(),
                     ));
                 }
-                if let Some(tag_stmt) = store_discriminant(info, jsast::id(&a_name), idx as u32) {
-                    branch.push(tag_stmt);
-                }
-                let expected = if int_tags {
-                    jsast::num(idx as f64)
-                } else {
-                    jsast::string(v.name.clone())
-                };
+                let tagged = info.kind.tagged();
+                branch.extend(tagged.and_then(|of| store_discriminant(of, jsast::id(&a_name), index)));
+                let expected = crate::value::tag_literal(&v.name, index);
                 stmts.push(jsast::if_(
                     jsast::binary(BinOp::StrictEq, tag_expr.clone(), expected),
                     branch,

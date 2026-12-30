@@ -135,22 +135,13 @@ pub(super) fn lower_unsize(
                 ])
             }
         } else if cx.byte_set.contains(from_p) {
-            if let Some(kind) = super::super::operand::scalar_slot_kind(cx.types, *elem)
-                && kind != "u8"
-            {
-                jsast::rt_call(
-                    "lin_slice",
-                    vec![raw_ptr, jsast::num(*len as f64), jsast::string(kind)],
-                )
-            } else {
-                jsast::object_of(vec![
-                    ("buf", jsast::member(jsast::id("__rt"), "U8")),
-                    ("off", raw_ptr),
-                    ("len", jsast::num(*len as f64)),
-                ])
-            }
+            // The elements of an aggregate are found by address, over plain bytes.
+            let kind = cx.elem_kind(*elem).unwrap_or_else(|| jsast::string("u8"));
+            jsast::rt_call("lin_slice", vec![raw_ptr, jsast::num(*len as f64), kind])
         } else {
-            jsast::rt_call("unwindow_slice", vec![raw_ptr, jsast::num(*len as f64)])
+            let mut args = vec![raw_ptr, jsast::num(*len as f64)];
+            args.extend(cx.elem_kind(*elem));
+            jsast::rt_call("unwindow_slice", args)
         }
     } else if cx.types.get(to_p).is_some_and(|i| !i.is_sized)
         && let Some(len) = unsized_struct_array_tail_len(cx.types, from_p, to_p)

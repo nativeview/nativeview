@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use nativeview_structurizer::{Scrut, Test, TmpId};
 
-use crate::body::emit::{emit_flow_region, tmp_name, FlowEmitOps};
-use crate::ir::types::ScalarKind;
-use crate::jsast::{self, BinOp, Expr, Stmt};
+use crate::body::emit::{FlowEmitOps, compare, emit_flow_region, tmp_name};
+use crate::ir::types::{Int, ScalarKind};
+use crate::jsast::{self, Expr, Stmt};
 
 use super::super::LowerCx;
 use super::{IrFlow, IrScrutinee};
@@ -20,13 +20,6 @@ pub(super) fn emit_flow(
     let body = emitter.region(region);
     let temps = emitter.tmps.keys().map(|tmp| tmp_name(TmpId(*tmp))).collect();
     (body, temps)
-}
-
-pub(super) fn bias(scalar: Option<ScalarKind>) -> u128 {
-    match scalar {
-        Some(ScalarKind::Int { bits, signed: true }) => 1u128 << (bits - 1),
-        _ => 0,
-    }
 }
 
 struct IrEmitter<'a, 'b> {
@@ -64,7 +57,9 @@ impl FlowEmitOps<IrScrutinee> for IrEmitter<'_, '_> {
         test: Test,
         negated: bool,
     ) -> Expr {
-        emit_test(value, scalar, test, negated)
+        let is_wide = scalar.and_then(ScalarKind::int).is_some_and(Int::is_wide);
+        let literal = |encoded| case_literal(scalar, encoded);
+        compare(value, test, negated, is_wide, literal, || self.cx.fresh_temp_name())
     }
     fn case_literal(&self, scalar: Option<ScalarKind>, encoded: u128) -> Expr {
         case_literal(scalar, encoded)
@@ -136,93 +131,18 @@ impl IrEmitter<'_, '_> {
     }
 }
 
-fn case_signed_val(scalar: Option<ScalarKind>, encoded: u128) -> i128 {
-    let raw = encoded ^ bias(scalar);
-    match scalar {
-        Some(ScalarKind::Int { bits, signed: true }) => {
-            let shift = 128 - u32::from(bits);
-            ((raw as i128) << shift) >> shift
-        }
-        _ => raw as i128,
-    }
-}
-
+/// A case value, which the structurizer has in the order of the values (`body::cfg`), as a literal.
 fn case_literal(scalar: Option<ScalarKind>, encoded: u128) -> Expr {
-    let raw = encoded ^ bias(scalar);
-    match scalar {
-        Some(ScalarKind::Bool) => jsast::boolean(raw != 0),
-        Some(ScalarKind::Int { bits, signed: true }) if bits <= 32 => {
-            let shift = 32 - u32::from(bits);
-            let sv = ((raw as i32) << shift) >> shift;
-            jsast::num(f64::from(sv))
-        }
-        Some(ScalarKind::Int { bits: 64, signed: true }) => {
-            let sv = raw as i64;
-            if sv < 0 {
-                jsast::unary(jsast::UnOp::Neg, jsast::bigint(sv.unsigned_abs()))
-            } else {
-                jsast::bigint(sv as u64)
-            }
-        }
-        Some(ScalarKind::Int { bits: 128, signed: true }) => {
-            let sv = raw as i128;
-            if sv < 0 {
-                jsast::unary(jsast::UnOp::Neg, jsast::bigint(sv.unsigned_abs()))
-            } else {
-                jsast::bigint(sv as u128)
-            }
-        }
-        Some(ScalarKind::Int { bits, signed: false }) if bits > 32 => jsast::bigint(raw),
-        _ => jsast::num(f64::from(raw as u32)),
-    }
-}
-
-fn emit_test(value: Expr, scalar: Option<ScalarKind>, test: Test, negated: bool) -> Expr {
-    match test {
-        Test::IsTrue => {
-            if negated { jsast::not(value) } else { value }
-        }
-        Test::Eq(v) => {
-            let op = if negated { BinOp::StrictNe } else { BinOp::StrictEq };
-            jsast::binary(op, value, case_literal(scalar, v))
-        }
-        Test::Lt(v) => {
-            let op = if negated { BinOp::Le } else { BinOp::Gt };
-            jsast::binary(op, value, case_literal(scalar, v))
-        }
-        Test::Le(v) => {
-            let op = if negated { BinOp::Lt } else { BinOp::Ge };
-            jsast::binary(op, value, case_literal(scalar, v))
-        }
-        Test::InRange { lo, len } => {
-            let is_big = matches!(scalar, Some(ScalarKind::Int { bits, .. }) if bits > 32);
-            if is_big {
-                let (low, high, join) = if negated {
-                    (BinOp::Lt, BinOp::Gt, BinOp::Or)
-                } else {
-                    (BinOp::Ge, BinOp::Le, BinOp::And)
-                };
-                let above = jsast::binary(low, value.clone(), case_literal(scalar, lo));
-                let below = jsast::binary(high, value, case_literal(scalar, lo + len - 1));
-                jsast::binary(join, above, below)
-            } else {
-                let offset = if case_signed_val(scalar, lo) == 0 {
-                    value
-                } else {
-                    jsast::binary(BinOp::Sub, value, case_literal(scalar, lo))
-                };
-                let op = if negated { BinOp::Ge } else { BinOp::Lt };
-                jsast::binary(op, jsast::u32_wrap(offset), jsast::num(len as f64))
-            }
-        }
-    }
+    let scalar = scalar.unwrap_or(ScalarKind::Int(Int::U32));
+    let raw = encoded ^ scalar.int().map_or(0, Int::bias);
+    scalar.literal(raw).unwrap_or_else(|| Int::U32.literal(raw))
 }
 
 #[cfg(test)]
 mod tests {
     use crate::classify::classify_program;
     use crate::ir::body::*;
-    use crate::ir::types::{FieldLayout, ScalarKind};
+    use crate::ir::types::{FieldLayout, Int, ScalarKind};
     use crate::ir::{ByteSeed, TypeId, TypeInfo, TypeKind, TypeTable};
     use crate::jsast::{self, Style};
     use crate::lower::{LinStaticPool, lower_fn};
@@ -243,7 +163,7 @@ mod tests {
         let bool_ty = TypeId(1);
         let i32_ty = TypeId(2);
         types.insert(bool_ty, TypeInfo { size: 1, align: 1, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Bool) });
-        types.insert(i32_ty, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 32, signed: true }) });
+        types.insert(i32_ty, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int(Int { bits: 32, signed: true })) });
         let bs = crate::classify::ByteSet::default();
 
         let ir_fn = IrFn {
@@ -295,9 +215,9 @@ mod tests {
         let ptr_u32 = TypeId(4);
         let u8_ty = TypeId(5);
         let pair_ty = TypeId(6);
-        types.insert(u32_ty, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 32, signed: false }) });
-        types.insert(i32_ty, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 32, signed: true }) });
-        types.insert(u8_ty, TypeInfo { size: 1, align: 1, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 8, signed: false }) });
+        types.insert(u32_ty, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int(Int { bits: 32, signed: false })) });
+        types.insert(i32_ty, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int(Int { bits: 32, signed: true })) });
+        types.insert(u8_ty, TypeInfo { size: 1, align: 1, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int(Int { bits: 8, signed: false })) });
         types.insert(ptr_u8, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: u8_ty, is_mut: true, is_raw: true } });
         types.insert(ptr_u32, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: u32_ty, is_mut: true, is_raw: true } });
         types.insert(pair_ty, TypeInfo {
@@ -402,7 +322,6 @@ mod tests {
             lin_statics: std::cell::RefCell::new(&mut pool),
             zombies: std::cell::RefCell::new(Vec::new()),
             temps: std::cell::RefCell::new(Vec::new()),
-            calls_lin_agg_ret: std::cell::Cell::new(false),
         };
         let region = Flow::Dispatch {
             sel: TmpId(0),

@@ -1,379 +1,156 @@
 use super::*;
-use crate::ir::types::{EnumByteLayout, EnumJsRepr, FieldLayout, ScalarKind, VariantLayout};
+use crate::ir::testing::{ISIZE, Types, layouts, variants};
+use crate::ir::types::{EnumByteLayout, EnumJsRepr, ScalarKind};
 
-fn scalar(bits: u16, signed: bool) -> TypeInfo {
-    let bytes = u32::from(bits / 8);
-    TypeInfo {
-        size: bytes,
-        align: bytes.max(1),
-        is_sized: true,
-        is_zst: false,
-        is_indirect_js: false,
-        kind: TypeKind::Scalar(ScalarKind::Int { bits, signed }),
-    }
-}
-
-fn ptr(pointee: TypeId) -> TypeInfo {
-    TypeInfo {
-        size: 4,
-        align: 4,
-        is_sized: true,
-        is_zst: false,
-        is_indirect_js: false,
-        kind: TypeKind::Ptr { pointee, is_raw: true, is_mut: true },
-    }
-}
-
-fn struct_of(fields: Vec<(&str, TypeId, u32)>, size: u32, transparent: Option<usize>) -> TypeInfo {
-    TypeInfo {
-        size,
-        align: 4,
-        is_sized: true,
-        is_zst: size == 0,
-        is_indirect_js: transparent.is_none(),
-        kind: TypeKind::Struct {
-            fields: fields
-                .into_iter()
-                .map(|(n, ty, offset)| FieldLayout { name: n.to_owned(), ty, offset })
-                .collect(),
-            transparent_field: transparent,
-            unsized_tail: None,
-        },
-    }
+/// `Result<(), ()>`-like: two variants of at most a unit each, told apart by a tag of one byte.
+fn tag_of_units(t: &mut Types, unit: TypeId) -> TypeId {
+    t.add(1, true, TypeKind::Enum {
+        js_repr: EnumJsRepr::Tag { fieldless: false },
+        discr: ISIZE,
+        byte_layout: EnumByteLayout::Direct { tag_offset: 0, tag_size: 1, tag_signed: false },
+        variants: variants(&[("Ok", &[("_0", unit, 0)]), ("Err", &[("_0", unit, 0)])]),
+    })
 }
 
 #[test]
 fn pointer_boundary_isolates_object_types_via_handle_table() {
-    let mut table = TypeTable::default();
-    let u32_id = TypeId(1);
-    let widget_id = TypeId(2);
-    let ptr_widget_id = TypeId(3);
-    let bucket_id = TypeId(4);
+    let mut t = Types::default();
+    let word = t.int(32, false);
+    let widget = t.record(4, &[("id", word, 0)]);
+    let widget_ptr = t.ptr(widget, true);
+    let bucket = t.record(8, &[("key", word, 0), ("val", widget_ptr, 4)]);
 
-    table.insert(u32_id, scalar(32, false));
-    table.insert(widget_id, struct_of(vec![("id", u32_id, 0)], 4, None));
-    table.insert(ptr_widget_id, ptr(widget_id));
-    table.insert(
-        bucket_id,
-        struct_of(vec![("key", u32_id, 0), ("val", ptr_widget_id, 4)], 8, None),
-    );
-
-    let set = classify_program(&table, &[ByteSeed::ByteIntrinsic { ty: bucket_id }]);
-    assert!(set.contains(bucket_id));
-    assert!(!set.contains(u32_id));
-    assert!(!set.contains(widget_id));
-    assert!(!set.contains(ptr_widget_id));
+    let set = classify_program(&t.table, &[ByteSeed::ByteIntrinsic { ty: bucket }]);
+    assert!(set.contains(bucket));
+    for ty in [word, widget, widget_ptr] {
+        assert!(!set.contains(ty));
+    }
 }
 
 #[test]
 fn transparent_wrapper_and_array_propagate_both_ways() {
-    let mut table = TypeTable::default();
-    let u32_id = TypeId(1);
-    let string_id = TypeId(2);
-    let maybe_uninit_string_id = TypeId(3);
-    let arr_maybe_uninit_id = TypeId(4);
+    let mut t = Types::default();
+    let word = t.int(32, false);
+    let string = t.record(12, &[("len", word, 0)]);
+    let maybe = t.add(12, true, TypeKind::Union {
+        fields: layouts(&[("value", string, 0)]),
+        transparent_field: Some(0),
+    });
+    let array = t.array(maybe, 4);
 
-    table.insert(u32_id, scalar(32, false));
-    table.insert(string_id, struct_of(vec![("len", u32_id, 0)], 12, None));
-    table.insert(
-        maybe_uninit_string_id,
-        TypeInfo {
-            size: 12,
-            align: 4,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: true,
-            kind: TypeKind::Union {
-                fields: vec![FieldLayout {
-                    name: "value".to_owned(),
-                    ty: string_id,
-                    offset: 0,
-                }],
-                transparent_field: Some(0),
-            },
-        },
-    );
-    table.insert(
-        arr_maybe_uninit_id,
-        TypeInfo {
-            size: 48,
-            align: 4,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: true,
-            kind: TypeKind::Array { elem: maybe_uninit_string_id, len: 4 },
-        },
-    );
+    let set = classify_program(&t.table, &[ByteSeed::PtrCast { from: word, to: maybe }]);
+    for ty in [maybe, string, array] {
+        assert!(set.contains(ty));
+    }
+}
 
-    let set =
-        classify_program(&table, &[ByteSeed::PtrCast { from: u32_id, to: maybe_uninit_string_id }]);
-    assert!(set.contains(maybe_uninit_string_id));
-    assert!(set.contains(string_id));
-    assert!(set.contains(arr_maybe_uninit_id));
+#[test]
+fn an_alias_asks_for_nothing_and_follows_the_other_one() {
+    let mut t = Types::default();
+    let word = t.int(32, false);
+    let [table, header, inner, apart] =
+        ["a", "b", "c", "d"].map(|name| t.record(8, &[(name, word, 0), ("n", word, 4)]));
+    let kept = t.record(12, &[("table", table, 0), ("drop", word, 8)]);
+    let aliases =
+        [ByteSeed::Alias { from: table, to: header }, ByteSeed::Alias { from: inner, to: header }];
+    assert!(classify_program(&t.table, &aliases).is_empty());
+    assert!(!aliases.iter().any(ByteSeed::needs_bytes));
+    for seed in [table, header, inner, kept] {
+        let seeds = [&aliases[..], &[ByteSeed::ByteIntrinsic { ty: seed }]].concat();
+        let set = classify_program(&t.table, &seeds);
+        for ty in [table, header, inner, kept] {
+            assert!(set.contains(ty));
+        }
+        assert!(!set.contains(apart));
+    }
 }
 
 #[test]
 fn empty_seeds_keep_program_pure_object_model() {
-    let mut table = TypeTable::default();
-    let u32_id = TypeId(1);
-    table.insert(u32_id, scalar(32, false));
-    let set = classify_program(&table, &[]);
+    let mut t = Types::default();
+    t.int(32, false);
+    let set = classify_program(&t.table, &[]);
     assert!(set.is_empty());
     assert_eq!(set.len(), 0);
 }
 
 #[test]
 fn bare_scalars_and_transparent_scalar_wrappers_do_not_enter_byteset() {
-    let mut table = TypeTable::default();
-    let u8_id = TypeId(1);
-    let usize_id = TypeId(2);
-    let atomic_usize_id = TypeId(3);
-    let slice_u8_id = TypeId(4);
-    let arc_a_id = TypeId(5);
-    let arc_b_id = TypeId(6);
+    let mut t = Types::default();
+    let (byte, word) = (t.int(8, false), t.int(32, false));
+    let atomic = TypeId(100);
+    t.transparent(atomic, word);
+    let bytes = t.slice(byte);
+    let arc_a = t.record(4, &[("strong", atomic, 0)]);
+    let arc_b = t.record(4, &[("strong", atomic, 0)]);
 
-    table.insert(u8_id, scalar(8, false));
-    table.insert(usize_id, scalar(32, false));
-    table.insert(atomic_usize_id, struct_of(vec![("v", usize_id, 0)], 4, Some(0)));
-    table.insert(
-        slice_u8_id,
-        TypeInfo {
-            size: 0,
-            align: 1,
-            is_sized: false,
-            is_zst: false,
-            is_indirect_js: true,
-            kind: TypeKind::Slice(u8_id),
-        },
-    );
-    table.insert(arc_a_id, struct_of(vec![("strong", atomic_usize_id, 0)], 4, None));
-    table.insert(arc_b_id, struct_of(vec![("strong", atomic_usize_id, 0)], 4, None));
+    let set = classify_program(&t.table, &[ByteSeed::PtrCast { from: byte, to: arc_a }]);
+    assert!(set.contains(arc_a));
+    for ty in [byte, bytes, atomic, arc_b] {
+        assert!(!set.contains(ty));
+    }
+}
 
-    let set = classify_program(&table, &[ByteSeed::PtrCast { from: u8_id, to: arc_a_id }]);
-    assert!(set.contains(arc_a_id));
-    assert!(!set.contains(u8_id));
-    assert!(!set.contains(slice_u8_id));
-    assert!(!set.contains(atomic_usize_id));
-    assert!(!set.contains(arc_b_id));
+/// A `[u8]` or `str` is a view of somebody's bytes. One struct in linear memory that ends in one
+/// does not make a struct of every other that does.
+#[test]
+fn a_slice_of_scalars_is_a_boundary_and_a_slice_of_structs_is_not() {
+    let mut t = Types::default();
+    let (byte, word) = (t.int(8, false), t.int(32, false));
+    let text = t.add(0, false, TypeKind::Str);
+    let text_ref = t.ptr(text, false);
+    let pair = t.record(8, &[("a", word, 0), ("b", word, 4)]);
+    let (bytes, texts, pairs) = (t.slice(byte), t.slice(text_ref), t.slice(pair));
+    let nested = t.slice(bytes);
+
+    for (tail, spreads) in [(bytes, false), (texts, false), (nested, false), (text, false), (pairs, true)] {
+        let linear = t.record(4, &[("id", word, 0), ("tail", tail, 4)]);
+        let other = t.record(8, &[("strong", word, 0), ("value", tail, 8)]);
+        let set = classify_program(&t.table, &[ByteSeed::ByteIntrinsic { ty: linear }]);
+        assert!(set.contains(linear));
+        assert_eq!(set.contains(tail), spreads);
+        assert_eq!(set.contains(pair), spreads);
+        assert_eq!(set.contains(other), spreads);
+        assert!(!set.contains(byte) && !set.contains(text_ref));
+    }
 }
 
 #[test]
 fn fieldless_and_zst_field_enums_act_as_byteset_boundaries() {
-    let mut table = TypeTable::default();
-    let zst_id = TypeId(1);
-    let u32_id = TypeId(2);
-    let fieldless_id = TypeId(3);
-    let res_unit_id = TypeId(4);
-    let seed_parent_id = TypeId(5);
-    let sibling_parent_id = TypeId(6);
+    let mut t = Types::default();
+    let (unit, word) = (t.unit(), t.int(32, false));
+    let fieldless = t.direct(8, false, true, &[0, 1]);
+    let result = tag_of_units(&mut t, unit);
+    let parent = t.record(8, &[("e", fieldless, 0), ("r", result, 1), ("x", word, 4)]);
+    let sibling = t.record(2, &[("e", fieldless, 0), ("r", result, 1)]);
 
-    table.insert(
-        zst_id,
-        TypeInfo {
-            size: 0,
-            align: 1,
-            is_sized: true,
-            is_zst: true,
-            is_indirect_js: false,
-            kind: TypeKind::Zst,
-        },
-    );
-    table.insert(u32_id, scalar(32, false));
-    table.insert(
-        fieldless_id,
-        TypeInfo {
-            size: 1,
-            align: 1,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: false,
-            kind: TypeKind::Enum {
-                js_repr: EnumJsRepr::Tag { fieldless: true },
-                byte_layout: EnumByteLayout::Direct {
-                    tag_offset: 0,
-                    tag_size: 1,
-                    tag_signed: false,
-                    discriminants: vec![(0, 0), (1, 1)],
-                },
-                variants: vec![
-                    VariantLayout { name: "Disposed".to_owned(), fields: vec![] },
-                    VariantLayout { name: "WrongRuntime".to_owned(), fields: vec![] },
-                ],
-            },
-        },
-    );
-    table.insert(
-        res_unit_id,
-        TypeInfo {
-            size: 1,
-            align: 1,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: true,
-            kind: TypeKind::Enum {
-                js_repr: EnumJsRepr::Tag { fieldless: false },
-                byte_layout: EnumByteLayout::Direct {
-                    tag_offset: 0,
-                    tag_size: 1,
-                    tag_signed: false,
-                    discriminants: vec![(0, 0), (1, 1)],
-                },
-                variants: vec![
-                    VariantLayout {
-                        name: "Ok".to_owned(),
-                        fields: vec![FieldLayout { name: "_0".to_owned(), ty: zst_id, offset: 0 }],
-                    },
-                    VariantLayout {
-                        name: "Err".to_owned(),
-                        fields: vec![FieldLayout { name: "_0".to_owned(), ty: zst_id, offset: 0 }],
-                    },
-                ],
-            },
-        },
-    );
-    table.insert(
-        seed_parent_id,
-        struct_of(vec![("e", fieldless_id, 0), ("r", res_unit_id, 1), ("x", u32_id, 4)], 8, None),
-    );
-    table.insert(
-        sibling_parent_id,
-        struct_of(vec![("e", fieldless_id, 0), ("r", res_unit_id, 1)], 2, None),
-    );
-
-    let set = classify_program(&table, &[ByteSeed::ByteIntrinsic { ty: seed_parent_id }]);
-    assert!(set.contains(seed_parent_id));
-    assert!(!set.contains(fieldless_id));
-    assert!(!set.contains(res_unit_id));
-    assert!(!set.contains(sibling_parent_id));
+    let set = classify_program(&t.table, &[ByteSeed::ByteIntrinsic { ty: parent }]);
+    assert!(set.contains(parent));
+    for ty in [fieldless, result, sibling] {
+        assert!(!set.contains(ty));
+    }
 }
 
 #[test]
 fn niche_1byte_scalar_and_fieldless_payload_enums_act_as_byteset_boundaries() {
-    let mut table = TypeTable::default();
-    let zst_id = TypeId(1);
-    let bool_id = TypeId(2);
-    let err_id = TypeId(3);
-    let res_err_id = TypeId(4);
-    let opt_bool_id = TypeId(5);
-    let seed_parent_id = TypeId(6);
-    let sibling_parent_id = TypeId(7);
+    let mut t = Types::default();
+    let (unit, flag) = (t.unit(), t.scalar(1, ScalarKind::Bool));
+    let error = t.direct(8, false, true, &[0, 1]);
+    let option = t.option(flag, 2);
+    // `Result<(), Error>`, whose `Ok` has a field without a byte.
+    let mut kind = t.table.get(option).expect("just added").kind.clone();
+    let TypeKind::Enum { variants, .. } = &mut kind else { unreachable!("an enum") };
+    *variants = crate::ir::testing::variants(&[
+        ("Ok", &[("_0", unit, 0)]),
+        ("Err", &[("_0", error, 0)]),
+    ]);
+    let result = t.add(1, true, kind);
+    let parent = t.record(2, &[("r", result, 0), ("b", option, 1)]);
+    let sibling = t.record(2, &[("r", result, 0), ("b", option, 1)]);
 
-    table.insert(
-        zst_id,
-        TypeInfo {
-            size: 0,
-            align: 1,
-            is_sized: true,
-            is_zst: true,
-            is_indirect_js: false,
-            kind: TypeKind::Zst,
-        },
-    );
-    table.insert(
-        bool_id,
-        TypeInfo {
-            size: 1,
-            align: 1,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: false,
-            kind: TypeKind::Scalar(ScalarKind::Bool),
-        },
-    );
-    table.insert(
-        err_id,
-        TypeInfo {
-            size: 1,
-            align: 1,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: false,
-            kind: TypeKind::Enum {
-                js_repr: EnumJsRepr::Tag { fieldless: true },
-                byte_layout: EnumByteLayout::Direct {
-                    tag_offset: 0,
-                    tag_size: 1,
-                    tag_signed: false,
-                    discriminants: vec![(0, 0), (1, 1)],
-                },
-                variants: vec![
-                    VariantLayout { name: "Disposed".to_owned(), fields: vec![] },
-                    VariantLayout { name: "WrongRuntime".to_owned(), fields: vec![] },
-                ],
-            },
-        },
-    );
-    table.insert(
-        res_err_id,
-        TypeInfo {
-            size: 1,
-            align: 1,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: true,
-            kind: TypeKind::Enum {
-                js_repr: EnumJsRepr::Tag { fieldless: false },
-                byte_layout: EnumByteLayout::Niche {
-                    tag_offset: 0,
-                    tag_size: 1,
-                    untagged_variant: 1,
-                    niche_start: 0,
-                    niche_end: 0,
-                    niche_value_start: 2,
-                },
-                variants: vec![
-                    VariantLayout {
-                        name: "Ok".to_owned(),
-                        fields: vec![FieldLayout { name: "_0".to_owned(), ty: zst_id, offset: 0 }],
-                    },
-                    VariantLayout {
-                        name: "Err".to_owned(),
-                        fields: vec![FieldLayout { name: "_0".to_owned(), ty: err_id, offset: 0 }],
-                    },
-                ],
-            },
-        },
-    );
-    table.insert(
-        opt_bool_id,
-        TypeInfo {
-            size: 1,
-            align: 1,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: true,
-            kind: TypeKind::Enum {
-                js_repr: EnumJsRepr::Tag { fieldless: false },
-                byte_layout: EnumByteLayout::Niche {
-                    tag_offset: 0,
-                    tag_size: 1,
-                    untagged_variant: 1,
-                    niche_start: 0,
-                    niche_end: 0,
-                    niche_value_start: 2,
-                },
-                variants: vec![
-                    VariantLayout { name: "None".to_owned(), fields: vec![] },
-                    VariantLayout {
-                        name: "Some".to_owned(),
-                        fields: vec![FieldLayout { name: "_0".to_owned(), ty: bool_id, offset: 0 }],
-                    },
-                ],
-            },
-        },
-    );
-    table.insert(
-        seed_parent_id,
-        struct_of(vec![("r", res_err_id, 0), ("b", opt_bool_id, 1)], 2, None),
-    );
-    table.insert(
-        sibling_parent_id,
-        struct_of(vec![("r", res_err_id, 0), ("b", opt_bool_id, 1)], 2, None),
-    );
-
-    let set = classify_program(&table, &[ByteSeed::ByteIntrinsic { ty: seed_parent_id }]);
-    assert!(set.contains(seed_parent_id));
-    assert!(!set.contains(res_err_id));
-    assert!(!set.contains(opt_bool_id));
-    assert!(!set.contains(sibling_parent_id));
+    let set = classify_program(&t.table, &[ByteSeed::ByteIntrinsic { ty: parent }]);
+    assert!(set.contains(parent));
+    for ty in [result, option, sibling] {
+        assert!(!set.contains(ty));
+    }
 }

@@ -4,20 +4,20 @@
 //! Only reachable items that touch at least one type in `ByteSet` are re-lowered here; pure
 //! Object-model items keep the JS emitted during `codegen_crate` unchanged.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashSet;
 
 use crate::classify::ByteSet;
 use crate::ir::body::*;
 use crate::ir::{TypeId, TypeKind, TypeTable};
-use crate::item::{FlatZombie, LinkItem};
+use crate::item::{FlatZombie, JsName, LinkItem};
 use crate::jsast::{self, Expr, Stmt};
 
 mod aggregate;
 mod call;
 mod cast;
 pub(crate) mod cfg;
-mod const_decode;
+mod consts;
 mod expr;
 mod intrinsics;
 mod lin_static;
@@ -33,7 +33,7 @@ mod transmute;
 
 pub(crate) use lin_static::LinStaticPool;
 pub(crate) use touch::{
-    collect_hybrid_callees, collect_linear_unsized_targets, touches_byte_set,
+    collect_hybrid_callees, linear_unsized_targets, touches_byte_set,
 };
 use mem::is_linear_aggregate;
 use stmt::{collect_proj_written_locals, js_local_init, lower_block_stmts};
@@ -52,7 +52,14 @@ pub(crate) fn lower_item(
             lower_fn(item.name.as_str(), ir_fn, types, byte_set, lin_statics, &mut zombies)
         }
         IrItem::Static(ref ir_static) => {
-            lower_static(item.name.as_str(), ir_static, types, byte_set, lin_statics, &mut zombies)
+            let value = static_value(ir_static, &[], types, byte_set, &mut zombies);
+            jsast::let_(item.name.as_str(), value)
+        }
+        IrItem::Ring(ref all) => {
+            let ring: Vec<JsName> = all.iter().map(|(name, _)| name.clone()).collect();
+            let value =
+                |(_, one): &(_, _)| static_value(one, &ring, types, byte_set, &mut zombies);
+            crate::ring::declare(item.name.as_str(), all.iter().map(value).collect())
         }
     };
     // Collect item references BEFORE local renaming so a minified local name can never
@@ -105,61 +112,36 @@ fn render_item_js(
     (js, crate::item::ItemMap::of(mappings))
 }
 
-fn lower_static(
-    name: &str,
+/// What the binding of a static holds: an address in linear memory, or the value, in an array unless
+/// it is an object.
+fn static_value(
     ir_static: &IrStatic,
+    ring: &[JsName],
     types: &TypeTable,
     byte_set: &ByteSet,
-    lin_statics: &mut LinStaticPool,
     zombies: &mut Vec<FlatZombie>,
-) -> Stmt {
-    let init = if byte_set.contains(ir_static.ty) {
-        if let IrConst::RawAlloc { bytes, relocs, .. } = &ir_static.init {
-            let align = types.get(ir_static.ty).map_or(4, |i| i.align.max(1));
-            lin_static::build_lin_static_call(bytes, align, relocs, None)
-        } else {
-            let init =
-                operand::lower_const_standalone(&ir_static.init, types, byte_set, None, zombies);
-            if is_linear_aggregate(types, byte_set, ir_static.ty) {
-                init
-            } else {
-                // Byte-backed scalar static: place in linear memory so `&STATIC` is a linear address.
-                let size = types.get(ir_static.ty).map_or(4, |i| i.size.max(1));
-                let align = types.get(ir_static.ty).map_or(4, |i| i.align.max(1));
-                let addr = jsast::rt_call(
-                    "lin_alloc",
-                    vec![jsast::num(size as f64), jsast::num(align as f64)],
-                );
-                let store = mem::store_linear_pooled(
-                    types,
-                    byte_set,
-                    ir_static.ty,
-                    jsast::id("$s"),
-                    init,
-                    Some(lin_statics),
-                );
-                let mut body_exprs = Vec::new();
-                for s in store {
-                    if let Stmt::Expr(e) = s {
-                        body_exprs.push(e);
-                    }
-                }
-                body_exprs.push(jsast::id("$s"));
-                jsast::call(
-                    jsast::arrow(vec!["$s".to_owned()], jsast::seq(body_exprs)),
-                    vec![addr],
-                )
-            }
-        }
+) -> Expr {
+    let IrStatic { ty, init } = ir_static;
+    let IrConst::RawAlloc { bytes, unwritten, relocs, .. } = init else {
+        return operand::lower_const_standalone(init, types, byte_set, None, zombies);
+    };
+    let info = types.get(*ty);
+    let align = info.map_or(4, |info| info.align.max(1));
+    let mem = consts::Mem { bytes, unwritten, relocs, align };
+    let mut constants = consts::Constants::new(types, byte_set, None).in_ring(ring);
+    let value = if byte_set.contains(*ty) {
+        constants.linear(mem, Some(*ty), 0)
     } else {
-        let init = operand::lower_const_standalone(&ir_static.init, types, byte_set, None, zombies);
-        if types.get(ir_static.ty).is_some_and(|i| i.is_indirect_js) {
-            init
-        } else {
-            jsast::array(vec![init])
+        let value = constants.build(*ty, mem);
+        match info.is_some_and(|info| info.is_indirect_js) {
+            true => value,
+            false => jsast::array(vec![value]),
         }
     };
-    jsast::let_(name, init)
+    match constants.refused() {
+        Some(why) => operand::unsupported(why, zombies),
+        None => value,
+    }
 }
 
 pub(super) struct LowerCx<'a> {
@@ -169,9 +151,6 @@ pub(super) struct LowerCx<'a> {
     pub(super) lin_statics: RefCell<&'a mut LinStaticPool>,
     pub(super) zombies: RefCell<Vec<FlatZombie>>,
     pub(super) temps: RefCell<Vec<String>>,
-    /// Set when any reachable call invokes a function returning a linear aggregate (which
-    /// allocates its return place on this caller's linear stack frame).
-    pub(super) calls_lin_agg_ret: Cell<bool>,
 }
 
 impl<'a> LowerCx<'a> {
@@ -236,9 +215,29 @@ impl<'a> LowerCx<'a> {
         mem::store_linear_pooled(self.types, self.byte_set, ty, addr, value, Some(*pool))
     }
 
-    pub(super) fn zst_tag_enum_view(&self, ty: TypeId, addr: Expr) -> Option<Expr> {
+    /// A copy of `value`, a `ty`, that shares nothing with it. What lives in linear memory is only
+    /// an address, and whoever stores it copies the bytes.
+    pub(super) fn copy(&self, ty: TypeId, value: Expr) -> Expr {
+        if self.byte_set.contains(ty) {
+            return value;
+        }
+        self.lin_statics.borrow_mut().copy(self.types, ty, value)
+    }
+
+    /// The function that copies an object of type `ty`, unless reading one is enough.
+    pub(super) fn copy_fn(&self, ty: TypeId) -> Option<Expr> {
+        self.lin_statics.borrow_mut().copy_fn(self.types, ty)
+    }
+
+    /// How one `ty` is encoded in linear memory, for the types that are not aggregates there.
+    pub(super) fn elem_kind(&self, ty: TypeId) -> Option<Expr> {
         let mut pool = self.lin_statics.borrow_mut();
-        mem::zst_tag_enum_view_call(self.types, ty, addr, Some(*pool))
+        mem::elem_kind_pooled(self.types, self.byte_set, ty, Some(*pool))
+    }
+
+    /// The element spec of a run operation over `ty` (see [`crate::ptr::elem_spec`]).
+    pub(super) fn elem_spec(&self, ty: TypeId) -> Option<Expr> {
+        crate::ptr::elem_spec(self.elem_kind(ty), u64::from(self.type_size(ty)))
     }
 }
 
@@ -272,7 +271,6 @@ fn lower_fn(
         lin_statics: RefCell::new(lin_statics),
         zombies: RefCell::new(Vec::new()),
         temps: RefCell::new(Vec::new()),
-        calls_lin_agg_ret: Cell::new(false),
     };
 
     let mut params = Vec::new();
@@ -286,7 +284,7 @@ fn lower_fn(
         }
     }
     if ir_fn.tracks_caller {
-        params.push("$caller".to_owned());
+        params.push(crate::intrinsics::CALLER_LOCATION_PARAM.to_owned());
     }
 
     let (mut body_stmts, structure_temps, has_sp_frame) = cfg::lower_body(&cx);
@@ -298,6 +296,7 @@ fn lower_fn(
     //   1. return aggregate `_0` (allocated BEFORE `$sp` so it survives `sp_restore($sp)`)
     //   2. `$sp = __rt.sp` (only when the frame moves `sp` after saving)
     //   3. remaining live locals & temps
+    //   4. `$fp = __rt.sp`, what is left of the stack below all of them
     let mut decls: Vec<(String, Option<Expr>)> = Vec::new();
     let mut declared_set: HashSet<String> = HashSet::new();
     let mut prelude_stmts: Vec<Stmt> = Vec::new();
@@ -424,6 +423,15 @@ fn lower_fn(
         }
     }
 
+    if mentioned.contains(cfg::TOP) {
+        let top = jsast::member(jsast::id("__rt"), "sp");
+        if prelude_stmts.is_empty() {
+            decls.push((cfg::TOP.to_owned(), Some(top)));
+        } else {
+            decls.push((cfg::TOP.to_owned(), None));
+            prelude_stmts.push(jsast::assign_stmt(jsast::id(cfg::TOP), top));
+        }
+    }
     for temp in cx.temps.borrow().iter() {
         if mentioned.contains(temp) && declared_set.insert(temp.clone()) {
             decls.push((temp.clone(), None));

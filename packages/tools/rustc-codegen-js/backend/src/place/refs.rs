@@ -1,14 +1,89 @@
 //! Reference/pointer construction, operand lowering, and fat-pointer metadata extraction.
 
-use rustc_middle::mir::{Operand, Place, PlaceElem};
-use rustc_middle::ty::{self, Ty};
+use rustc_middle::mir::{Body, CastKind, Operand, Place, PlaceElem, Rvalue, StatementKind};
+use rustc_middle::ty::{self, Instance, Ty, TyCtxt};
 
 use crate::base::FnCx;
 use crate::jsast::{self, Expr};
 use crate::ptr;
-use crate::value::{FieldKey, clone_expr, field_key, is_indirect, needs_clone};
+use crate::value::{FieldKey, field_key, is_indirect};
 
 use super::JsPlace;
+
+/// `place` as it is borrowed, for the `str` in a `Box`: `*b`, where MIR has `*(copy b.0 as *const str)`.
+///
+/// A string is a value in JavaScript, so a copy of the pointer to one is a copy of the string, and stays
+/// what it was when the `Box` is written to. The optimizer makes one such copy serve several borrows.
+pub(crate) fn borrowed_str<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    instance: Instance<'tcx>,
+    mir: &Body<'tcx>,
+    place: Place<'tcx>,
+) -> Place<'tcx> {
+    let Some((PlaceElem::Deref, [])) = place.projection.split_last() else { return place };
+    let pointer = Place::from(place.local);
+    if !points_to_str(tcx, instance, mir, pointer) {
+        return place;
+    }
+    let Some(Rvalue::Cast(CastKind::BoxDerefTransmute, Operand::Copy(raw) | Operand::Move(raw), _)) =
+        sole_value(mir, pointer)
+    else {
+        return place;
+    };
+    let mut at = *raw;
+    loop {
+        let boxed = (0..=at.projection.len()).rev().find_map(|depth| {
+            let part = Place { local: at.local, projection: tcx.mk_place_elems(&at.projection[..depth]) };
+            let ty = part.ty(&mir.local_decls, tcx).ty;
+            crate::base::monomorphize(tcx, instance, ty).is_box().then_some(part)
+        });
+        match (sole_value(mir, boxed.unwrap_or(at)), boxed) {
+            // The box is itself a copy that was made to get at the pointer.
+            (Some(Rvalue::Use(Operand::Copy(from), _) | Rvalue::CopyForDeref(from)), _) => at = *from,
+            (_, Some(boxed)) => return boxed.project_deeper(&[PlaceElem::Deref], tcx),
+            (_, None) => return place,
+        }
+    }
+}
+
+/// Where the `str` that `&mut *p` borrows is kept: `p`, if that is a `Box` or a raw pointer.
+///
+/// A `&mut str` is bytes that can be written to, so borrowing one makes its owner keep such bytes from
+/// then on (`__rt.str_own`). MIR has no such assignment; [`crate::body::uses::Uses`] counts it.
+pub(crate) fn str_home<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    instance: Instance<'tcx>,
+    mir: &Body<'tcx>,
+    place: Place<'tcx>,
+) -> Option<Place<'tcx>> {
+    let (PlaceElem::Deref, pointer) = place.projection.split_last()? else { return None };
+    let pointer = Place { local: place.local, projection: tcx.mk_place_elems(pointer) };
+    let is_ref = pointer.ty(&mir.local_decls, tcx).ty.is_ref();
+    (!is_ref && points_to_str(tcx, instance, mir, pointer)).then_some(pointer)
+}
+
+fn points_to_str<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    instance: Instance<'tcx>,
+    mir: &Body<'tcx>,
+    pointer: Place<'tcx>,
+) -> bool {
+    let ty = crate::base::monomorphize(tcx, instance, pointer.ty(&mir.local_decls, tcx).ty);
+    ty.builtin_deref(true)
+        .is_some_and(|pointee| matches!(crate::value::peel_pattern(pointee).kind(), ty::Str))
+}
+
+/// The only value ever assigned to `place`, if that is a local.
+fn sole_value<'mir, 'tcx>(mir: &'mir Body<'tcx>, place: Place<'tcx>) -> Option<&'mir Rvalue<'tcx>> {
+    let local = place.as_local()?;
+    let statements = mir.basic_blocks.iter().flat_map(|block| &block.statements);
+    let mut values = statements.filter_map(|statement| match &statement.kind {
+        StatementKind::Assign(assign) if assign.0.as_local() == Some(local) => Some(&assign.1),
+        _ => None,
+    });
+    let value = values.next()?;
+    values.next().is_none().then_some(value)
+}
 
 impl<'tcx> FnCx<'_, 'tcx> {
     /// `&place` / `&mut place`: a reference.
@@ -17,13 +92,14 @@ impl<'tcx> FnCx<'_, 'tcx> {
     /// the emitted code readable and what makes a `Deref` of it free. A reference to anything
     /// else is a slot naming the place the walk arrived at.
     pub(crate) fn codegen_ref(&self, place: Place<'tcx>, is_mut: bool) -> Expr {
+        let place = borrowed_str(self.tcx, self.instance, self.mir, place);
         let walk = self.walk_place(place);
         let expr = if let Some(identity) = walk.identity {
             identity
         } else if let JsPlace::Array(pointer, width) = &walk.place
             && is_indirect(self.tcx, walk.ty)
         {
-            jsast::rt_call("array_ref", vec![pointer.clone(), jsast::num(*width as f64)])
+            ptr::array_ref(pointer.clone(), *width)
         } else if is_indirect(self.tcx, walk.ty) {
             self.read(&walk.place)
         } else {
@@ -32,7 +108,16 @@ impl<'tcx> FnCx<'_, 'tcx> {
         if !is_mut && matches!(crate::value::peel_pattern(walk.ty).kind(), ty::Str) {
             return jsast::rt_call("as_str", vec![expr]);
         }
-        expr
+        match str_home(self.tcx, self.instance, self.mir, place).filter(|_| is_mut) {
+            Some(home) => self.own_str(home),
+            None => expr,
+        }
+    }
+
+    /// The string in `home`, which keeps it as bytes that can be written to from now on.
+    fn own_str(&self, home: Place<'tcx>) -> Expr {
+        let kept = self.read(&self.codegen_place(home).0);
+        jsast::assign(kept.clone(), jsast::rt_call("str_own", vec![kept]))
     }
 
     /// `&raw const place` / `&raw mut place`: a raw pointer.
@@ -42,6 +127,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
     /// offset and compare and a bare object is neither. A place inside a container decomposes into
     /// a slot naming it; a bare object with no container goes through `__rt.box`.
     pub(crate) fn codegen_raw_ptr(&self, place: Place<'tcx>) -> Expr {
+        let place = borrowed_str(self.tcx, self.instance, self.mir, place);
         let walk = self.walk_place(place);
         if let Some(identity) = walk.identity {
             return identity;
@@ -102,10 +188,14 @@ impl<'tcx> FnCx<'_, 'tcx> {
     /// An operand, cloning aggregates that are copied out of a place.
     pub(crate) fn codegen_operand(&self, operand: &Operand<'tcx>) -> Expr {
         match operand {
+            Operand::Copy(place)
+                if place.as_local().is_some_and(|local| self.uses.writes_str(local)) =>
+            {
+                self.own_str(*place)
+            }
             Operand::Copy(place) => {
                 let (source, ty) = self.codegen_place(*place);
-                let value = self.read(&source);
-                if needs_clone(self.tcx, ty) { clone_expr(self.cgu, ty, value) } else { value }
+                self.cgu.copy(ty, self.read(&source))
             }
             Operand::Move(place) => {
                 let (source, _) = self.codegen_place(*place);

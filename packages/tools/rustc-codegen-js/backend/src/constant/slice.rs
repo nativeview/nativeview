@@ -17,7 +17,7 @@ pub(super) fn static_slice_expr<'tcx>(
     cgu: &CguCx<'tcx>,
     log: &ZombieLog,
     binding: Expr,
-    offset: Size,
+    offset: u64,
     pointee: Ty<'tcx>,
     meta: Option<u64>,
     span: Span,
@@ -27,31 +27,16 @@ pub(super) fn static_slice_expr<'tcx>(
         return zombie(cgu, log, span, format!("a `&{pointee}` static slice with no length"));
     };
     let elem_size = tcx.layout_of(typing_env().as_query_input(elem_ty)).map_or(1, |l| l.size.bytes());
-    let elem_off = if elem_size == 0 {
-        0
-    } else if offset.bytes().is_multiple_of(elem_size) {
-        offset.bytes() / elem_size
-    } else {
+    if elem_size != 0 && !offset.is_multiple_of(elem_size) {
         return zombie(
             cgu,
             log,
             span,
             format!("unaligned offset into `static` slice (pointee `{pointee}`)"),
         );
-    };
-    let kind = crate::interop::vec::scalar_kind(tcx, elem_ty);
-    let mut args = vec![binding, jsast::num(length as f64)];
-    if offset != Size::ZERO || kind.is_some_and(|k| k != "u8") {
-        args.push(match kind {
-            Some(k) => jsast::string(k),
-            None => jsast::null(),
-        });
     }
-    if offset != Size::ZERO {
-        args.push(jsast::num(elem_off as f64));
-        args.push(jsast::num(offset.bytes() as f64));
-    }
-    jsast::rt_call("slice", args)
+    let kind = cgu.elem_kind(elem_ty);
+    crate::ptr::static_slice(binding, length, kind, offset, elem_size)
 }
 
 /// The `&[T]` whose `meta` elements start at `offset` in `alloc`.

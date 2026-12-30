@@ -1,20 +1,8 @@
 use super::*;
-use crate::item::{ItemMap, Linkage};
+use crate::item::Linkage;
 
 fn make_fn(name: &str, body: &str, refs: &[&str], linkage: Linkage) -> LinkItem {
-    LinkItem {
-        name: JsName::new(name.to_owned()),
-        kind: ItemKind::Fn,
-        js: format!("function {name}{body}\n"),
-        refs: refs.iter().map(|r| JsName::new((*r).to_owned())).collect(),
-        zombies: Vec::new(),
-        seeds: Vec::new(),
-        ir: None,
-        linkage,
-        debug_path: name.to_owned(),
-        map: ItemMap::default(),
-        dts: None,
-    }
+    LinkItem::for_test(name, ItemKind::Fn, &format!("function {name}{body}\n"), refs, linkage)
 }
 
 #[test]

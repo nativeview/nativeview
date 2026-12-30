@@ -39,6 +39,8 @@
 
 mod refs;
 
+pub(crate) use refs::{borrowed_str, str_home};
+
 use rustc_abi::VariantIdx;
 use rustc_middle::mir::{Place, PlaceElem};
 use rustc_middle::ty::{self, Ty};
@@ -57,19 +59,20 @@ pub(crate) enum JsPlace {
     /// The pointee of a reference to an aggregate. Reading is the value itself; writing has to
     /// overwrite in place, because rebinding the JS variable would break the aliasing.
     Deref(Expr),
-    /// The `N` elements a pointer to `[E; N]` names, reached through `__rt.read_array` and
-    /// `__rt.write_array`. The expression is the *pointer*, not the place, because which elements
+    /// The `N` elements a pointer to `[E; N]` names, or a pattern like `[_, rest @ ..]` binds,
+    /// reached through `__rt.read_array` and `__rt.write_array`. The expression is the *pointer*, not the place, because which elements
     /// it names is a question only the record can answer: a plain slot holds the whole array at
     /// `p.buf[p.off]`, and the window slot a `as *const [E; N]` cast produces spans `w`
     /// consecutive elements of somebody else's buffer (`ptr/`, "Forms").
     Array(Expr, u64),
 }
 
-/// Where a struct's unsized tail lives: an inline field (reference / coerced `Arc<[T; N]>`)
-/// or elements after the header in a `retype_rc` heap block (raw pointer).
-enum Tail {
-    Field { meta: Expr },
-    Block { block: Expr, meta: Expr },
+/// What a walk knows about the unsized tail of the struct it stands in: the data half of the wide
+/// pointer that struct was reached through, which `__rt.tail_slice` finds the elements by, and the
+/// metadata that measures them.
+struct Tail {
+    owner: Expr,
+    meta: Expr,
 }
 
 /// The result of walking a place: where it is and what type it has.
@@ -154,18 +157,12 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         }
                         // A struct with an unsized tail: the record lives behind `.ptr`, exactly
                         // as a trait object's concrete value does, and `.meta` measures the tail.
-                        // Where the tail itself is depends on which of the two the `.ptr` half is,
-                        // and that is the same reference/raw split every other aggregate pointee
-                        // has -- see [`Tail`].
+                        // Where the tail itself is depends on the record -- see `__rt.tail_slice`.
                         _ if crate::value::unsized_tail(self.tcx, shape).is_some() => {
                             identity = Some(value.clone());
                             let meta = jsast::member(value.clone(), ptr::META);
                             let record = jsast::member(value, ptr::PTR);
-                            tail = Some(if ptr::is_raw(self.tcx, ty) {
-                                Tail::Block { block: record.clone(), meta }
-                            } else {
-                                Tail::Field { meta }
-                            });
+                            tail = Some(Tail { owner: record.clone(), meta });
                             // A reference-derived raw pointer still carries a bare record.
                             JsPlace::Deref(jsast::rt_call("tail_rec", vec![record]))
                         }
@@ -173,11 +170,15 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         // are `p.buf[p.off]` for a plain slot and `buf[off .. off + w]` for the
                         // window slot an `as *const [E; N]` cast produced, and the two are told
                         // apart at run time by `__rt.read_array`/`__rt.write_array`. A projection
-                        // *out of* the array keeps the plain slot form below: a pointer that
-                        // reaches an element was never a window.
-                        ty::Array(_, count) if settles && ptr::is_slot(self.tcx, ty) => {
+                        // *out of* the array goes through `__rt.array_ref`, which tells them apart
+                        // too.
+                        ty::Array(_, count) if ptr::is_slot(self.tcx, ty) => {
                             let width = count.try_to_target_usize(self.tcx).unwrap_or(0);
-                            JsPlace::Array(value, width)
+                            if settles {
+                                JsPlace::Array(value, width)
+                            } else {
+                                JsPlace::Deref(ptr::array_ref(value, width))
+                            }
                         }
                         // A slot whose pointee is an aggregate: the place is the object at
                         // `p.buf[p.off]`, and it is a `Deref` rather than a `Var` because a write
@@ -253,9 +254,11 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 }
                 PlaceElem::Subslice { from, to, from_end } => {
                     let base = self.read(&current);
-                    let (value, subslice_ty) = self.subslice(ty, base, from, to, from_end);
-                    current = JsPlace::Deref(value);
-                    ty = subslice_ty;
+                    (current, ty) = self.subslice(ty, base, from, to, from_end);
+                    // An element of it is written in place, so it is not looked for in a copy.
+                    if !settles && let JsPlace::Array(window, width) = current {
+                        current = JsPlace::Deref(ptr::array_ref(window, width));
+                    }
                     variant = None;
                 }
                 // Neither produces JavaScript of its own, so the place -- and the metadata of the
@@ -323,38 +326,23 @@ impl<'tcx> FnCx<'_, 'tcx> {
             FieldKey::Index(i) => jsast::num(i as f64),
             FieldKey::Transparent => jsast::undefined(),
         };
+        let Tail { owner, meta } = tail;
+        let is_nested = crate::value::unsized_tail(self.tcx, tail_ty).is_some();
         if is_dyn_tail {
-            let meta = match tail {
-                Tail::Field { meta } | Tail::Block { meta, .. } => meta,
-            };
             let field = jsast::rt_call("dyn_field", vec![record, key_expr(key)]);
             let fat = ptr::fat_dyn(field.clone(), meta.clone());
-            if crate::value::unsized_tail(self.tcx, tail_ty).is_some() {
-                let record = jsast::rt_call("tail_rec", vec![field]);
-                return (JsPlace::Deref(record), Some(Tail::Field { meta }), Some(fat));
+            if is_nested {
+                let record = jsast::rt_call("tail_rec", vec![field.clone()]);
+                return (JsPlace::Deref(record), Some(Tail { owner: field, meta }), Some(fat));
             }
             return (JsPlace::Deref(fat.clone()), None, Some(fat));
         }
-        if crate::value::unsized_tail(self.tcx, tail_ty).is_some() {
-            let meta = match tail {
-                Tail::Field { meta } | Tail::Block { meta, .. } => meta,
-            };
+        if is_nested {
             let field = field_expr(record, key);
             let fat = ptr::fat_dyn(field.clone(), meta.clone());
-            return (JsPlace::Deref(field), Some(Tail::Field { meta }), Some(fat));
+            return (JsPlace::Deref(field.clone()), Some(Tail { owner: field, meta }), Some(fat));
         }
-        let place = match tail {
-            Tail::Field { meta } => {
-                if is_str {
-                    JsPlace::Deref(field_expr(record, key))
-                } else {
-                    JsPlace::Deref(ptr::fat_slice(field_expr(record, key), jsast::num(0), meta))
-                }
-            }
-            Tail::Block { block, meta } => {
-                JsPlace::Deref(jsast::rt_call("tail_slice", vec![block, key_expr(key), meta]))
-            }
-        };
+        let place = JsPlace::Deref(jsast::rt_call("tail_slice", vec![owner, key_expr(key), meta]));
         (place, None, None)
     }
 
@@ -389,7 +377,8 @@ impl<'tcx> FnCx<'_, 'tcx> {
         jsast::binary(JsBinOp::Sub, length, jsast::num(offset as f64))
     }
 
-    /// A `Subslice` projection: `xs[from .. len - to]`, as a fat pointer sharing `xs`'s buffer.
+    /// A `Subslice` projection, `xs[from .. len - to]`: of a slice the fat pointer sharing `xs`'s
+    /// buffer, and of an array the window over those elements of it.
     fn subslice(
         &self,
         base_ty: Ty<'tcx>,
@@ -397,7 +386,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
         from: u64,
         to: u64,
         from_end: bool,
-    ) -> (Expr, Ty<'tcx>) {
+    ) -> (JsPlace, Ty<'tcx>) {
         let tcx = self.tcx;
         match base_ty.kind() {
             ty::Slice(_) => {
@@ -419,22 +408,17 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     offset(ptr::slot_off(base), jsast::num(from as f64)),
                     len,
                 );
-                (value, base_ty)
+                (JsPlace::Deref(value), base_ty)
             }
             ty::Array(_, size) => {
-                // Subslicing a fixed size array yields another fixed size array, so the value is
-                // a plain JS array rather than a fat pointer.
                 let size = size.try_to_target_usize(tcx).unwrap_or(0);
                 let end = if from_end { size.saturating_sub(to) } else { to };
                 let element = self.element_ty(base_ty);
-                let value = jsast::method_call(
-                    base,
-                    "slice",
-                    vec![jsast::num(from as f64), jsast::num(end as f64)],
-                );
-                (value, Ty::new_array(tcx, element, end.saturating_sub(from)))
+                let width = end.saturating_sub(from);
+                let window = ptr::window_slot(base, jsast::num(from as f64), width);
+                (JsPlace::Array(window, width), Ty::new_array(tcx, element, width))
             }
-            _ => (self.zombie(format!("cannot subslice `{base_ty}`")), base_ty),
+            _ => (JsPlace::Var(self.zombie(format!("cannot subslice `{base_ty}`"))), base_ty),
         }
     }
 

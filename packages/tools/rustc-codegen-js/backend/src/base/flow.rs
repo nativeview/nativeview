@@ -152,7 +152,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             return body;
         }
 
-        self.span.set(self.mir.span);
+        self.source.set(mir::SourceInfo::outermost(self.mir.span));
         let message = "this function's control flow cannot be lowered by rustc_codegen_js";
         (vec![jsast::expr_stmt(self.zombie(message.to_string()))], Vec::new())
     }
@@ -193,7 +193,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         terminator: &Terminator<'tcx>,
         blocks: &Blocks,
     ) -> Term<Scrutinee<'tcx>> {
-        self.span.set(terminator.source_info.span);
+        self.source.set(terminator.source_info);
         let goto = |target: BasicBlock| match blocks.id(target) {
             Some(id) => Term::Goto(id),
             None => Term::Throw,

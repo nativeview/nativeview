@@ -26,6 +26,9 @@ use mini_core::*;
 // run together under node, which is what proves the imports resolve and the
 // exported names match.
 //
+// `UNIT` is common too, and A's `STEP` refers to it from an initializer rather than from a
+// function. That makes it an import like any other: A's file must not hold a second copy.
+//
 // `rust_entry` is a root no chunk was asked for, so it appears in the whole program
 // and in none of the chunks. That is the other half of the split being a decision
 // about entry points: a chunk holds what its own entry reaches, and nothing else.
@@ -37,14 +40,20 @@ fn shared_add(x: i32) -> i32 {
     x + x
 }
 
+/// Read by both islands.
+static UNIT: i32 = 1;
+
+/// Read by island A only.
+static STEP: &i32 = &UNIT;
+
 /// Reached from island A only.
 fn only_a(x: i32) -> i32 {
-    shared_add(x) + 1
+    shared_add(x) + *STEP
 }
 
 /// Reached from island B only.
 fn only_b(x: i32) -> i32 {
-    shared_add(x) - 1
+    shared_add(x) - UNIT
 }
 
 #[no_mangle]

@@ -2,7 +2,32 @@
 
 use super::*;
 
-/// The caller location argument a call at `span` passes to a `#[track_caller]` callee.
+/// The span a `#[track_caller]` callee is told it was called from at `source` in `mir`, the body of
+/// `instance`. `None` if that is what `instance` was told itself.
+///
+/// Inlining leaves nothing of a call but the scope of its statements, so the functions between the
+/// two are looked for there: the location is the one inside the innermost that is not
+/// `#[track_caller]`.
+pub(crate) fn caller_span<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    instance: Instance<'tcx>,
+    mir: &mir::Body<'tcx>,
+    source: mir::SourceInfo,
+) -> Option<Span> {
+    let own = instance.def.requires_caller_location(tcx).then_some(None);
+    mir.caller_location_span(source, own, tcx, Some)
+}
+
+/// The file, line and column `Location::caller()` has for `span`.
+pub(crate) fn location_parts(tcx: TyCtxt<'_>, span: Span) -> (String, u32, u32) {
+    // The outermost macro expansion, which is the location a user recognises.
+    let topmost = span.ctxt().outer_expn().expansion_cause().unwrap_or(span);
+    let caller = tcx.sess.source_map().lookup_char_pos(topmost.lo());
+    let file = caller.file.name.prefer_remapped_unconditionally().to_string();
+    (file, caller.line as u32, caller.col_display as u32 + 1)
+}
+
+/// The caller location argument the call at the current place passes to a `#[track_caller]` callee.
 ///
 /// The mechanism is three pieces, and this is the middle one:
 ///
@@ -16,11 +41,11 @@ use super::*;
 /// A `#[track_caller]` function passes its *own* `$loc` straight through, which is what makes a
 /// location propagate down a chain of them — `panic_bounds_check` reports the indexing expression
 /// rather than its own body.
-pub(crate) fn caller_location_argument<'tcx>(fx: &FnCx<'_, 'tcx>, span: Span) -> Expr {
-    if fx.instance.def.requires_caller_location(fx.tcx) {
-        return jsast::id(CALLER_LOCATION_PARAM);
+pub(crate) fn caller_location_argument(fx: &FnCx<'_, '_>) -> Expr {
+    match caller_span(fx.tcx, fx.instance, fx.mir, fx.source()) {
+        Some(span) => caller_location_value(fx, span),
+        None => jsast::id(CALLER_LOCATION_PARAM),
     }
-    caller_location_value(fx, span)
 }
 
 /// The `Location` of `span`, as a JavaScript value.
@@ -28,7 +53,7 @@ pub(crate) fn caller_location_argument<'tcx>(fx: &FnCx<'_, 'tcx>, span: Span) ->
 /// The location type is whatever the `panic_location` lang item is, and its first three fields are
 /// the file, the line and the column in that order — `rustc_const_eval`'s `alloc_caller_location`
 /// writes them by index, so the order is a guarantee rather than a guess.
-pub(crate) fn caller_location_value<'tcx>(fx: &FnCx<'_, 'tcx>, span: Span) -> Expr {
+fn caller_location_value<'tcx>(fx: &FnCx<'_, 'tcx>, span: Span) -> Expr {
     let tcx = fx.tcx;
     if tcx.lang_items().get(rustc_attr_ir::lang_items::LangItem::PanicLocation).is_none() {
         return fx.zombie(
@@ -81,12 +106,7 @@ pub(crate) fn caller_location_value<'tcx>(fx: &FnCx<'_, 'tcx>, span: Span) -> Ex
         );
     }
 
-    // The outermost macro expansion, which is the location a user recognises.
-    let topmost = span.ctxt().outer_expn().expansion_cause().unwrap_or(span);
-    let caller = tcx.sess.source_map().lookup_char_pos(topmost.lo());
-    let file = caller.file.name.prefer_remapped_unconditionally().to_string();
-    let line = caller.line as u32;
-    let column = caller.col_display as u32 + 1;
+    let (file, line, column) = location_parts(tcx, span);
 
     // A location is by far the most repeated constant a program has — one per `#[track_caller]`
     // call, most of them the same handful of sites, each carrying a whole file path — so it is
@@ -221,11 +241,7 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
             .enumerate()
             .map(|(i, element_ty)| {
                 let element = jsast::index(pack.clone(), jsast::num(i as f64));
-                if value::needs_clone(tcx, element_ty) {
-                    value::clone_expr(self.fx.cgu, element_ty, element)
-                } else {
-                    element
-                }
+                self.fx.cgu.copy(element_ty, element)
             })
             .collect();
 
@@ -254,7 +270,7 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
     /// else `Location::caller()` means "here", so the location of this very call is built inline.
     /// The distinction is the *enclosing* function's, never the intrinsic's own instance.
     pub(super) fn caller_location(&self) -> Expr {
-        caller_location_argument(self.fx, self.fx.span())
+        caller_location_argument(self.fx)
     }
 
     // ---------------------------------------------------------------------------------------

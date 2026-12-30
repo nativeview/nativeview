@@ -6,12 +6,11 @@
 //! `T ∉ ByteSet` stays on JS-native `Array` storage and ZST `T` allocates nothing.
 
 use crate::ir::body::IrPlace;
-use crate::ir::types::{EnumByteLayout, EnumJsRepr, ScalarKind};
-use crate::ir::{TypeId, TypeKind, TypeTable};
+use crate::ir::{TypeId, TypeKind};
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
-use super::operand::scalar_slot_kind;
+use super::consts::vec_zero_arg;
 use super::place::write_place;
 
 pub(super) fn lower_marker(
@@ -220,7 +219,7 @@ fn lower_vec_marker(
                 )
             } else {
                 let cap = args.into_iter().next().unwrap_or_else(|| jsast::num(0));
-                let zero = elem_ty.map_or_else(jsast::null, |t| ir_vec_zero_arg(cx.types, t));
+                let zero = elem_ty.map_or_else(jsast::null, |t| vec_zero_arg(cx.types, t));
                 jsast::rt_call("vec_alloc_zeroed", vec![cap, zero])
             }
         }
@@ -242,16 +241,15 @@ fn lower_vec_marker(
                     ],
                 )
             } else {
-                jsast::rt_call(
-                    "vec_realloc",
-                    vec![
-                        ptr,
-                        old_cap,
-                        new_cap,
-                        jsast::num(elem_size as f64),
-                        jsast::num(elem_align as f64),
-                    ],
-                )
+                let mut args = vec![
+                    ptr,
+                    old_cap,
+                    new_cap,
+                    jsast::num(elem_size as f64),
+                    jsast::num(elem_align as f64),
+                ];
+                args.extend(elem_ty.and_then(|t| cx.elem_kind(t)));
+                jsast::rt_call("vec_realloc", args)
             }
         }
         "realloc_sized" => {
@@ -274,7 +272,9 @@ fn lower_vec_marker(
                     ],
                 )
             } else {
-                jsast::rt_call("vec_realloc", vec![ptr, old_cap, new_cap, sz, al])
+                let mut args = vec![ptr, old_cap, new_cap, sz, al];
+                args.extend(elem_ty.and_then(|t| cx.elem_kind(t)));
+                jsast::rt_call("vec_realloc", args)
             }
         }
         "dealloc" => {
@@ -313,14 +313,9 @@ fn lower_vec_marker(
                 jsast::rt_call("to_linear", vec![ptr, jsast::num(elem_align as f64)])
             } else {
                 let cap = it.next().unwrap_or_else(|| jsast::num(0));
-                let kind = elem_ty
-                    .and_then(|t| scalar_slot_kind(cx.types, t))
-                    .map(jsast::string)
-                    .unwrap_or_else(jsast::null);
-                jsast::rt_call(
-                    "vec_from_raw",
-                    vec![ptr, cap, jsast::num(elem_size as f64), kind],
-                )
+                let mut args = vec![ptr, cap, jsast::num(elem_size as f64)];
+                args.extend(elem_ty.and_then(|t| cx.elem_kind(t)));
+                jsast::rt_call("vec_from_raw", args)
             }
         }
         "clear_slot" => {
@@ -341,89 +336,5 @@ fn lower_vec_marker(
         vec![jsast::expr_stmt(expr)]
     } else {
         write_place(cx, dest, expr)
-    }
-}
-
-fn ir_vec_zero_arg(types: &TypeTable, ty: TypeId) -> Expr {
-    let Some(val) = ir_zero_value(types, ty, 0) else {
-        return jsast::null();
-    };
-    let is_indirect = types.get(ty).is_some_and(|i| i.is_indirect_js);
-    if is_indirect { jsast::arrow(Vec::new(), val) } else { val }
-}
-
-fn ir_zero_value(types: &TypeTable, ty: TypeId, depth: u8) -> Option<Expr> {
-    if depth > 12 {
-        return None;
-    }
-    let info = types.get(ty)?;
-    if info.is_zst {
-        return Some(jsast::undefined());
-    }
-    match &info.kind {
-        TypeKind::Zst => Some(jsast::undefined()),
-        TypeKind::Scalar(ScalarKind::Bool) => Some(jsast::boolean(false)),
-        TypeKind::Scalar(ScalarKind::Char | ScalarKind::Float { .. }) => Some(jsast::num(0)),
-        TypeKind::Scalar(ScalarKind::Int { bits, .. }) => {
-            if *bits > 32 { Some(jsast::bigint(0u32)) } else { Some(jsast::num(0)) }
-        }
-        TypeKind::Scalar(ScalarKind::FnPtr) => None,
-        TypeKind::Ptr { .. } => (info.size == 4).then(|| jsast::num(0)),
-        TypeKind::Enum { js_repr: EnumJsRepr::Number, .. } => Some(jsast::num(0)),
-        TypeKind::Enum {
-            js_repr: EnumJsRepr::Tag { fieldless },
-            byte_layout:
-                EnumByteLayout::Niche { niche_start, niche_value_start: 0, .. },
-            variants,
-            ..
-        } => {
-            let v = variants.get(*niche_start as usize)?;
-            if !v.fields.is_empty() {
-                return None;
-            }
-            let tag = if crate::value::use_int_tags() {
-                jsast::num(f64::from(*niche_start))
-            } else {
-                jsast::string(v.name.clone())
-            };
-            if *fieldless {
-                Some(tag)
-            } else {
-                Some(jsast::object(vec![(crate::value::tag_key().to_owned(), tag)]))
-            }
-        }
-        TypeKind::Struct { fields, transparent_field: Some(idx), .. }
-        | TypeKind::Union { fields, transparent_field: Some(idx) } => {
-            let f = fields.get(*idx)?;
-            ir_zero_value(types, f.ty, depth + 1)
-        }
-        TypeKind::Struct { fields, transparent_field: None, .. } => {
-            let mut entries = Vec::with_capacity(fields.len());
-            for f in fields {
-                if types.get(f.ty).is_some_and(|i| i.is_zst) {
-                    continue;
-                }
-                entries.push((f.name.clone(), ir_zero_value(types, f.ty, depth + 1)?));
-            }
-            Some(jsast::object(entries))
-        }
-        TypeKind::Tuple { fields } => {
-            let mut elems = Vec::with_capacity(fields.len());
-            for f in fields {
-                elems.push(ir_zero_value(types, f.ty, depth + 1)?);
-            }
-            Some(jsast::array(elems))
-        }
-        TypeKind::Array { elem, len } => {
-            if *len > 64 {
-                return None;
-            }
-            let mut elems = Vec::with_capacity(*len as usize);
-            for _ in 0..*len {
-                elems.push(ir_zero_value(types, *elem, depth + 1)?);
-            }
-            Some(jsast::array(elems))
-        }
-        _ => None,
     }
 }

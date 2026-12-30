@@ -5,7 +5,7 @@
 //! single 1-byte fieldless-enum, `bool`, `u8`/`i8`, or 1-byte `EnumJsRepr::Number` payload (such
 //! as `Result<(), ReactiveError>`, `Option<FieldlessEnum>`, and `Option<bool>`).
 
-use crate::ir::types::{EnumByteLayout, EnumJsRepr, ScalarKind, VariantLayout};
+use crate::ir::types::{EnumByteLayout, EnumJsRepr, Int, ScalarKind, VariantLayout};
 use crate::ir::{TypeId, TypeKind, TypeTable};
 
 use super::peel_transparent_id;
@@ -44,8 +44,9 @@ pub(crate) fn scalar_niche_enum(table: &TypeTable, id: TypeId) -> Option<ScalarN
     if info.is_zst || info.size != 1 {
         return None;
     }
-    let TypeKind::Enum { js_repr: EnumJsRepr::Tag { fieldless: false }, byte_layout, variants } =
-        &info.kind
+    let TypeKind::Enum {
+        js_repr: EnumJsRepr::Tag { fieldless: false }, byte_layout, variants, ..
+    } = &info.kind
     else {
         return None;
     };
@@ -95,12 +96,11 @@ pub(crate) fn scalar_niche_enum(table: &TypeTable, id: TypeId) -> Option<ScalarN
             ..
         } => ScalarNichePayload::FieldlessTag(p_id),
         TypeKind::Scalar(ScalarKind::Bool) => ScalarNichePayload::Bool,
-        TypeKind::Scalar(ScalarKind::Int { bits: 8, signed }) => {
+        TypeKind::Scalar(ScalarKind::Int(Int { bits: 8, signed })) => {
             ScalarNichePayload::Int8 { signed: *signed }
         }
-        TypeKind::Enum { js_repr: EnumJsRepr::Number, byte_layout, .. } => {
-            let signed = matches!(byte_layout, EnumByteLayout::Direct { tag_signed: true, .. });
-            ScalarNichePayload::Int8 { signed }
+        TypeKind::Enum { js_repr: EnumJsRepr::Number, discr, .. } => {
+            ScalarNichePayload::Int8 { signed: discr.signed }
         }
         _ => return None,
     };
@@ -132,6 +132,7 @@ pub(crate) fn is_scalar_tag_enum(table: &TypeTable, id: TypeId) -> bool {
             js_repr: EnumJsRepr::Tag { fieldless: false },
             byte_layout: EnumByteLayout::Direct { .. } | EnumByteLayout::Single { .. },
             variants,
+            ..
         } => {
             variants
                 .iter()

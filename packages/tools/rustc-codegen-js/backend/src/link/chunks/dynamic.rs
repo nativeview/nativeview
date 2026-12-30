@@ -530,19 +530,13 @@ mod tests {
 
     #[test]
     fn synthesize_split_stub_preserves_fixed_name_and_dispatches_to_table() {
-        let orig = LinkItem {
-            name: JsName::new("__nv_split_my_chunk".to_owned()),
-            kind: ItemKind::Fn,
-            js: "function __nv_split_my_chunk(){return 1}\n".to_owned(),
-            refs: BTreeSet::new(),
-            zombies: Vec::new(),
-            seeds: Vec::new(),
-            ir: None,
-            linkage: Linkage::exported("__nv_split_my_chunk".to_owned()),
-            debug_path: "demo::__nv_split_my_chunk".to_owned(),
-            map: ItemMap::default(),
-            dts: None,
-        };
+        let orig = LinkItem::for_test(
+            "__nv_split_my_chunk",
+            ItemKind::Fn,
+            "function __nv_split_my_chunk(){return 1}\n",
+            &[],
+            Linkage::exported("__nv_split_my_chunk".to_owned()),
+        );
         let stub = synthesize_split_stub(&orig, "my-chunk", true);
         assert_eq!(stub.linkage.fixed_name.as_deref(), Some("__nv_split_my_chunk"));
         assert!(stub.js.contains("__rt.__nv_split_table[\"my-chunk\"](...a)"), "js={}", stub.js);

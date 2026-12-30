@@ -11,7 +11,7 @@
 
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir;
-use rustc_middle::ty::{self, Binder, FloatTy, GenericArgs, IntTy, Ty, TyCtxt, UintTy};
+use rustc_middle::ty::{Binder, GenericArgs, TyCtxt};
 use rustc_span::Spanned;
 
 use crate::base::FnCx;
@@ -24,27 +24,6 @@ pub(crate) const VEC_PREFIX: &str = "rcgjs.vec.";
 /// Returns the marker operation name after `rcgjs.vec.`, if `def_id` carries one.
 pub(crate) fn vec_section(tcx: TyCtxt<'_>, def_id: DefId) -> Option<String> {
     super::link_section_payload(tcx, def_id, VEC_PREFIX)
-}
-
-/// Scalar kind tag for `vec_from_raw` when converting a linear pointer (e.g. from `wbg.js`)
-/// into a JS-native `Array` for an Object-model `Vec<T>`.
-pub(crate) fn scalar_kind<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<&'static str> {
-    let ty = value::peel_pattern(value::peel_transparent(tcx, ty));
-    match ty.kind() {
-        ty::Bool => Some("bool"),
-        ty::Char => Some("u32"),
-        ty::Int(IntTy::I8) => Some("i8"),
-        ty::Int(IntTy::I16) => Some("i16"),
-        ty::Int(IntTy::I32 | IntTy::Isize) => Some("i32"),
-        ty::Int(IntTy::I64) => Some("i64"),
-        ty::Uint(UintTy::U8) => Some("u8"),
-        ty::Uint(UintTy::U16) => Some("u16"),
-        ty::Uint(UintTy::U32 | UintTy::Usize) => Some("u32"),
-        ty::Uint(UintTy::U64) => Some("u64"),
-        ty::Float(FloatTy::F32) => Some("f32"),
-        ty::Float(FloatTy::F64) => Some("f64"),
-        _ => None,
-    }
 }
 
 impl<'tcx> FnCx<'_, 'tcx> {
@@ -96,16 +75,15 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 } else {
                     let old_cap = it.next().unwrap_or_else(|| jsast::num(0));
                     let new_cap = it.next().unwrap_or_else(|| jsast::num(0));
-                    jsast::rt_call(
-                        "vec_realloc",
-                        vec![
-                            ptr,
-                            old_cap,
-                            new_cap,
-                            jsast::num(elem_size as f64),
-                            jsast::num(elem_align as f64),
-                        ],
-                    )
+                    let mut args = vec![
+                        ptr,
+                        old_cap,
+                        new_cap,
+                        jsast::num(elem_size as f64),
+                        jsast::num(elem_align as f64),
+                    ];
+                    args.extend(self.cgu.elem_kind(elem_ty));
+                    jsast::rt_call("vec_realloc", args)
                 }
             }
             "realloc_sized" => {
@@ -118,7 +96,9 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     let new_cap = it.next().unwrap_or_else(|| jsast::num(0));
                     let sz = it.next().unwrap_or_else(|| jsast::num(elem_size as f64));
                     let al = it.next().unwrap_or_else(|| jsast::num(elem_align as f64));
-                    jsast::rt_call("vec_realloc", vec![ptr, old_cap, new_cap, sz, al])
+                    let mut args = vec![ptr, old_cap, new_cap, sz, al];
+                    args.extend(self.cgu.elem_kind(elem_ty));
+                    jsast::rt_call("vec_realloc", args)
                 }
             }
             "dealloc" => {
@@ -158,14 +138,9 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     jsast::rt_call("vec_ptr", vec![ptr])
                 } else {
                     let cap = it.next().unwrap_or_else(|| jsast::num(0));
-                    let kind = match scalar_kind(tcx, elem_ty) {
-                        Some(k) => jsast::string(k),
-                        None => jsast::null(),
-                    };
-                    jsast::rt_call(
-                        "vec_from_raw",
-                        vec![ptr, cap, jsast::num(elem_size as f64), kind],
-                    )
+                    let mut args = vec![ptr, cap, jsast::num(elem_size as f64)];
+                    args.extend(self.cgu.elem_kind(elem_ty));
+                    jsast::rt_call("vec_from_raw", args)
                 }
             }
             "clear_slot" => {

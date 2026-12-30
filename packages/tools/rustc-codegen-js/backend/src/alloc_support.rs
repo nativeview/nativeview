@@ -195,6 +195,21 @@ pub(crate) fn zero_factory<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>) -> Expr {
     }
 }
 
+/// The names a value of the struct `ty` has, as `{ name: 0, .. }`. A pointer that lost its type says
+/// nothing about how deep in an aggregate it points, and this is how `__rt._fit` finds out.
+pub(crate) fn shape<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>) -> Option<Expr> {
+    let ty::Adt(def, args) = value::peel_pattern(value::peel_transparent(cgu.tcx, ty)).kind() else {
+        return None;
+    };
+    let variant = def.is_struct().then(|| def.non_enum_variant())?;
+    let names = variant.fields.iter_enumerated().filter_map(|(index, field)| {
+        let ty = cgu.tcx.normalize_erasing_regions(value::typing_env(), field.ty(cgu.tcx, args));
+        let is_there = !value::is_zst(cgu.tcx, ty);
+        is_there.then(|| (crate::naming::Namer::field_name(variant, index), jsast::num(0)))
+    });
+    Some(jsast::object(names.collect()))
+}
+
 /// The zero-element argument for `__rt.vec_alloc_zeroed(cap, zero)`: a direct scalar literal
 /// (`0`, `false`, `0n`) when the element is a primitive so `Array.prototype.fill` runs in native
 /// engine code, a `() => <zero>` factory for indirect aggregates so each slot gets a distinct
@@ -207,8 +222,8 @@ pub(crate) fn vec_zero_arg<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>) -> Expr {
     }
 }
 
-/// The second argument `__rt.retype_rc` takes: how to spell the **header** of a struct with an
-/// unsized tail.
+/// The **header** of a struct with an unsized tail, and the keys that lead to the headers nested
+/// in it, for [`retype_rc`].
 ///
 /// The block such a struct allocates is laid out as the header record at element 0 and the tail
 /// after it (`CONTRACT.md`, "A struct with an unsized tail"), so the reshape has to put an object
@@ -217,41 +232,67 @@ pub(crate) fn vec_zero_arg<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>) -> Expr {
 ///
 /// The values are zeros rather than anything meaningful because every one of them is written
 /// immediately -- `try_allocate_for_layout` writes `strong` and `weak` before it hands the pointer
-/// back. What the factory owes is the shape.
+/// back. What the header owes is the shape.
 ///
-/// `null` when a field's zero cannot be spelled, in which case `retype_rc` refuses at run time and
-/// names the type; an arrow rather than a value for the same reason [`zero_factory`] is one.
-pub(crate) fn header_factory<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>) -> Expr {
+/// `None` when a field's zero cannot be spelled.
+///
+/// A tail that is itself a struct with an unsized tail contributes its own header under its field,
+/// and its key to the path that leads there.
+fn header_value<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>, path: &mut Vec<Expr>) -> Option<Expr> {
     let tcx = cgu.tcx;
-    let Some((tail, _)) = value::unsized_tail_indexed(tcx, ty) else { return jsast::null() };
+    let (tail, tail_ty) = value::unsized_tail_indexed(tcx, ty)?;
     let ty = value::peel_pattern(value::peel_transparent(tcx, ty));
-    let ty::Adt(def, args) = ty.kind() else { return jsast::null() };
+    let ty::Adt(def, args) = ty.kind() else { return None };
     let variant = def.non_enum_variant();
 
     let mut entries = Vec::with_capacity(variant.fields.len());
     for (index, field) in variant.fields.iter_enumerated() {
-        if index == tail {
-            continue;
-        }
         let field_ty = tcx.normalize_erasing_regions(value::typing_env(), field.ty(tcx, args));
-        if value::is_zst(tcx, field_ty) {
-            continue;
+        let name = crate::naming::Namer::field_name(variant, index);
+        if index == tail {
+            if value::unsized_tail(tcx, tail_ty).is_some() {
+                path.push(jsast::string(name.clone()));
+                entries.push((name, header_value(cgu, tail_ty, path)?));
+            }
+        } else if !value::is_zst(tcx, field_ty) {
+            entries.push((name, zero_value(cgu, field_ty)?));
         }
-        let Some(zero) = zero_value(cgu, field_ty) else { return jsast::null() };
-        entries.push((crate::naming::Namer::field_name(variant, index), zero));
     }
-    jsast::arrow(Vec::new(), jsast::object(entries))
+    Some(jsast::object(entries))
 }
 
-/// A [zero factory](zero_factory) for a type whose zero is **not** the byte zero.
+/// The block at `data`, reshaped into the header of `ty` and a tail of `len` elements of
+/// `element_size` bytes.
+pub(crate) fn header_and_tail<'tcx>(
+    cgu: &CguCx<'tcx>,
+    ty: Ty<'tcx>,
+    data: Expr,
+    element_size: u64,
+    len: Expr,
+) -> Expr {
+    let mut path = Vec::new();
+    let header = header_value(cgu, ty, &mut path);
+    retype_rc(header, path, data, element_size, len)
+}
+
+/// `__rt.retype_rc`, which both lowerings reshape a block with.
 ///
-/// `None` where it is, and where this backend cannot spell one at all. A block from `alloc_zeroed`
-/// already holds the number `0` in every byte, so a cast that needs no re-keying has nothing to do
-/// unless the elements read back as something else: `vec![false; n]` is a block of `bool`, one byte
-/// each, and `false` is not `0`.
-pub(crate) fn non_byte_zero_factory<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>) -> Option<Expr> {
-    let value = zero_value(cgu, ty)?;
-    (jsast::expr_to_string(&value) != "0").then(|| jsast::arrow(Vec::new(), value))
+/// The header is passed as an arrow for the same reason [`zero_factory`] is one. Without a header
+/// `retype_rc` refuses at run time and names the type.
+pub(crate) fn retype_rc(
+    header: Option<Expr>,
+    path: Vec<Expr>,
+    data: Expr,
+    element_size: u64,
+    len: Expr,
+) -> Expr {
+    let has_header = header.is_some();
+    let header = header.map_or_else(jsast::null, |header| jsast::arrow(Vec::new(), header));
+    let mut args = vec![data, header, jsast::num(element_size as f64), len];
+    if has_header && !path.is_empty() {
+        args.push(jsast::array(path));
+    }
+    jsast::rt_call("retype_rc", args)
 }
 
 /// The JavaScript value a `ty` whose bytes are all zero has, if it has one.

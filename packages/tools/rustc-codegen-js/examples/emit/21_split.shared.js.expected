@@ -1,0 +1,3 @@
+import { x21_split$PROGRAM$h1 } from "./21_split.js";
+let x21_split$BOTH$h2 = [{ buf: x21_split$PROGRAM$h1, off: 0 }];
+export { x21_split$BOTH$h2 };

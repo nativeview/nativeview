@@ -4,8 +4,8 @@
 //! statements:
 //! - Immutable function helpers (`sp_alloc`, `lin_copy`, `sp_restore`, `handle_of`, `from_handle`,
 //!   `lin_load_slice`, `lin_store_slice`, etc.) are bound once via `const $x = $r.<helper>`.
-//! - Live linear-memory views (`DV`, `U8`) are bound to `let` slots kept in sync with
-//!   `ArrayBuffer` init and growth via `$r._on_views((_0,_1)=>{$d=_0;$u=_1})`.
+//! - The linear-memory views (`DV`, `U8`) are bound to `let` slots that
+//!   `$r._on_views((_0,_1)=>{$d=_0;$u=_1})` fills in when the memory is reserved.
 //! - DataView methods stay named property calls on the live view. A computed key adds a
 //!   context load and a temporal dead zone check to each access under Ignition.
 //! - Remaining `__rt.<prop>` accesses (`sp`, `__wbg_*`, etc.) share the short `$r` alias.
@@ -26,6 +26,7 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "lin_copy",
     "sp_restore",
     "handle_of",
+    "object_handle",
     "from_handle",
     "from_handle_slot",
     "lin_load_slice",
@@ -33,16 +34,13 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "lin_load_str",
     "lin_write_bytes",
     "lin_slot",
-    "lin_tag_slot",
-    "lin_zst_enum",
-    "lin_niche_enum",
+    "lin_get",
     "lin_load_niche",
     "lin_store_niche",
     "lin_slice",
-    "lin_array_view",
+    "pun",
     "lin_static",
     "lin_eq",
-    "lin_compare_bytes",
     "lin_obj_get",
     "lin_obj_set",
     "ptr_off",
@@ -57,6 +55,7 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "slice_ptr",
     "slice_slot",
     "as_str",
+    "str_own",
     "str_bytes",
     "str_len",
     "str_as_str",
@@ -122,7 +121,8 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "subslice",
     "tail_slice",
     "unref",
-    "retype",
+    "recast",
+    "slice_mut",
     "retype_rc",
     "alloc",
     "alloc_zeroed",
@@ -137,8 +137,12 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "f64_u64",
     "f64_i64",
     "u64_f64",
+    "ctlz",
+    "cttz",
     "ctpop",
+    "bswap",
     "bitreverse",
+    "big_f32",
     "copysign",
     "carrying_mul_add",
     "align_offset",
@@ -151,6 +155,9 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "compare_bytes",
     "write_bytes",
     "read_array",
+    "array_ref",
+    "lin_window",
+    "wrap",
     "write_array",
     "swap",
     "thin",
@@ -176,7 +183,6 @@ const IMMUTABLE_BUILTIN_METHODS: &[(&str, &str)] = &[
     ("Number", "isInteger"),
     ("Object", "assign"),
     ("Object", "keys"),
-    ("Array", "isArray"),
     ("ArrayBuffer", "isView"),
 ];
 

@@ -219,7 +219,7 @@ pub(super) fn find_const_params(
                     eligible.remove(f);
                 }
                 IrTerm::Call { callee, is_rust_call, args, .. } => {
-                    if let IrCallee::Direct(f) = callee
+                    if let Some(f) = callee.function()
                         && *is_rust_call
                     {
                         eligible.remove(f);
@@ -231,7 +231,7 @@ pub(super) fn find_const_params(
                         disqualify_fn_ptrs_op(a, &mut eligible);
                     }
                 }
-                IrTerm::SwitchInt { discr, .. } | IrTerm::Assert { cond: discr, .. } => {
+                IrTerm::SwitchInt { discr, .. } => {
                     disqualify_fn_ptrs_op(discr, &mut eligible);
                 }
                 _ => {}
@@ -250,9 +250,8 @@ pub(super) fn find_const_params(
             if !live[bb] {
                 continue;
             }
-            let IrTerm::Call { callee: IrCallee::Direct(target), args, .. } = &block.term else {
-                continue;
-            };
+            let IrTerm::Call { callee, args, .. } = &block.term else { continue };
+            let Some(target) = callee.function() else { continue };
             if !eligible.contains(target) {
                 continue;
             }

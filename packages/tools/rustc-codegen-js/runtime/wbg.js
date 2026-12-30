@@ -215,6 +215,13 @@
     const invokeFn = globalThis.__rt.from_handle(desc.fn.shimIdx >>> 0);
     const argDescs = desc.fn.args;
     const retDesc = desc.fn.ret;
+    // Nobody has it any more, so it ends here and not once more when it is collected.
+    const destroy = (a0) => {
+      state.a = 0;
+      if (!desc.owned || a0 === 0) return;
+      closureRegistry?.unregister(real);
+      wbgRt().destroy_closure?.(a0, state.b);
+    };
     const real = (...jsArgs) => {
       state.cnt++;
       const a0 = state.a;
@@ -231,23 +238,12 @@
         const raw = invokeFn(...flat);
         return decodeRet(retDesc, raw);
       } finally {
-        if (--state.cnt === 0) {
-          if (desc.owned && a0 !== 0 && wbgRt().destroy_closure) {
-            wbgRt().destroy_closure(a0, state.b);
-          }
-        } else {
-          state.a = a0;
-        }
+        if (--state.cnt === 0) destroy(a0);
+        else state.a = a0;
       }
     };
     real._wbg_cb_unref = () => {
-      if (--state.cnt === 0) {
-        const a0 = state.a;
-        state.a = 0;
-        if (desc.owned && a0 !== 0 && wbgRt().destroy_closure) {
-          wbgRt().destroy_closure(a0, state.b);
-        }
-      }
+      if (--state.cnt === 0) destroy(state.a);
     };
     if (desc.owned && closureRegistry) {
       closureRegistry.register(real, state, real);

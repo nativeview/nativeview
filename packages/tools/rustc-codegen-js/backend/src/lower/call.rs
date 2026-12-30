@@ -7,7 +7,7 @@ use crate::jsast::{self, BinOp, Expr, Stmt};
 use super::LowerCx;
 use super::mem::{addr_offset, is_linear_aggregate};
 use super::operand::lower_operand;
-use super::place::write_place;
+use super::place::{read_through, write_place, write_through};
 use super::transmute::lower_transmute;
 
 pub(super) fn lower_call(
@@ -17,7 +17,7 @@ pub(super) fn lower_call(
     args: &[IrOperand],
     dest: &IrPlace,
     diverges: bool,
-    caller_loc: Option<&(String, u32, u32)>,
+    caller_loc: Option<&IrCallerLoc>,
 ) -> Vec<Stmt> {
     let mut out = Vec::new();
     if let IrCallee::Marker { section, type_args } = callee
@@ -31,7 +31,7 @@ pub(super) fn lower_call(
                 deref.projections.push(IrPlaceElem::Deref);
                 let (mut pre, v) = super::place::read_place(cx, &deref);
                 out.append(&mut pre);
-                v
+                cx.copy(src_ty, v)
             }
             Some(op) => {
                 let (mut pre, raw) = lower_operand(cx, op);
@@ -120,37 +120,36 @@ pub(super) fn lower_call(
             arg_exprs.push(e);
         }
     }
-    if let Some((file, line, col)) = caller_loc {
-        if crate::opts::get().strip_locations {
-            arg_exprs.push(cx.lin_statics.borrow_mut().intern_empty_loc());
-        } else {
-            arg_exprs.push(jsast::object(vec![
-                (crate::naming::Namer::field_ident("filename"), jsast::string(file.clone())),
-                (crate::naming::Namer::field_ident("line"), jsast::num(*line as f64)),
-                (crate::naming::Namer::field_ident("col"), jsast::num(*col as f64)),
-            ]));
+    arg_exprs.extend(caller_loc.map(|loc| match loc {
+        IrCallerLoc::Own => jsast::id(crate::intrinsics::CALLER_LOCATION_PARAM),
+        IrCallerLoc::At { .. } if crate::opts::get().strip_locations => {
+            cx.lin_statics.borrow_mut().intern_loc("", 0, 0)
         }
-    }
+        IrCallerLoc::At { file, line, column } => {
+            cx.lin_statics.borrow_mut().intern_loc(file, *line, *column)
+        }
+    }));
 
-    if let IrCallee::Marker { section, type_args } = callee {
-        out.extend(super::marker::lower_marker(cx, section, type_args, arg_exprs, dest));
-        return out;
-    }
-
-    if let IrCallee::Intrinsic { name, type_args } = callee {
-        if let Some(stmts) = lower_intrinsic(cx, name, type_args, arg_exprs, dest) {
+    if let IrCallee::Intrinsic { name, type_args, body } = callee {
+        if let Some(stmts) = lower_intrinsic(cx, name, type_args, arg_exprs.clone(), dest) {
             out.extend(stmts);
             return out;
         }
-        out.push(jsast::expr_stmt(
-            cx.zombie(format!("unsupported intrinsic `{name}` in hybrid lowerer")),
-        ));
-        return out;
+        if body.is_none() {
+            out.push(jsast::expr_stmt(cx.zombie(format!(
+                "the intrinsic `{name}` is not supported by rustc_codegen_js"
+            ))));
+            return out;
+        }
     }
 
     let call = match callee {
-        IrCallee::Nop => return out,
-        IrCallee::Direct(name) => {
+        IrCallee::Nop | IrCallee::Intrinsic { body: None, .. } => return out,
+        IrCallee::Marker { section, type_args } => {
+            out.extend(super::marker::lower_marker(cx, section, type_args, arg_exprs, dest));
+            return out;
+        }
+        IrCallee::Direct(name) | IrCallee::Intrinsic { body: Some(name), .. } => {
             while matches!(arg_exprs.last(), Some(Expr::Undefined)) {
                 arg_exprs.pop();
             }
@@ -180,7 +179,6 @@ pub(super) fn lower_call(
             )
         }
         IrCallee::Unsupported(msg) => cx.zombie(msg.clone()),
-        IrCallee::Intrinsic { .. } | IrCallee::Marker { .. } => unreachable!(),
     };
 
     if diverges {
@@ -196,13 +194,28 @@ pub(super) fn lower_call(
     out
 }
 
-pub(super) fn copy_spec_arg(cx: &LowerCx<'_>, ty: crate::ir::TypeId) -> Option<Expr> {
-    let stride = cx.type_size(ty);
-    match super::operand::scalar_slot_kind(cx.types, ty) {
-        Some(kind) if kind != "u8" => Some(jsast::string(kind)),
-        _ if stride > 1 => Some(jsast::num(stride as f64)),
-        _ => None,
+/// `count` elements of `ty`, in bytes.
+fn byte_count(cx: &LowerCx<'_>, ty: TypeId, count: Expr) -> Expr {
+    match cx.type_size(ty) {
+        0 | 1 => count,
+        stride => jsast::binary(BinOp::Mul, count, jsast::num(f64::from(stride))),
     }
+}
+
+/// `ptr::copy` or `ptr::copy_nonoverlapping`, as `helper` names it, of `count` elements of `ty`.
+pub(super) fn copy_elems(
+    cx: &LowerCx<'_>,
+    helper: &str,
+    ty: TypeId,
+    dst: Expr,
+    src: Expr,
+    count: Expr,
+) -> Stmt {
+    if cx.byte_set.contains(ty) {
+        let bytes = byte_count(cx, ty, count);
+        return jsast::expr_stmt(jsast::rt_call("lin_copy", vec![dst, src, bytes]));
+    }
+    crate::ptr::copy_call(helper, dst, src, count, cx.copy_fn(ty), cx.elem_spec(ty))
 }
 
 fn lower_intrinsic(
@@ -229,8 +242,18 @@ fn lower_intrinsic(
             let b = it.next()?;
             let expr = if cx.byte_set.contains(ty) {
                 jsast::rt_call("lin_eq", vec![a, b, jsast::num(cx.type_size(ty) as f64)])
+            } else if matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Array { .. })) {
+                let (bind, b) = cx.temp(b);
+                let mut out = vec![bind];
+                out.extend(write_place(cx, dest, crate::ptr::arrays_equal(a, b)));
+                return Some(out);
             } else {
-                jsast::binary(BinOp::StrictEq, a, b)
+                // The operands are references, which for a scalar are pointers to it.
+                let (mut out, a) = read_through(cx, a, ty);
+                let (pre, b) = read_through(cx, b, ty);
+                out.extend(pre);
+                out.extend(write_place(cx, dest, jsast::binary(BinOp::StrictEq, a, b)));
+                return Some(out);
             };
             Some(write_place(cx, dest, expr))
         }
@@ -238,25 +261,32 @@ fn lower_intrinsic(
             let mut it = args.into_iter();
             let p = it.next()?;
             let mask = it.next()?;
-            let expr = jsast::binary(
-                BinOp::UShr,
-                jsast::binary(BinOp::BitAnd, p, mask),
-                jsast::num(0),
-            );
+            let ty = t0?;
+            let expr = if cx.byte_set.contains(ty) {
+                let masked = jsast::binary(BinOp::BitAnd, p, mask);
+                jsast::binary(BinOp::UShr, masked, jsast::num(0))
+            } else {
+                let zero = || super::consts::zero_factory(cx.types, ty);
+                crate::ptr::mask(p, mask, cx.elem_kind(ty), cx.type_size(ty).into(), zero)
+            };
             Some(write_place(cx, dest, expr))
         }
         "read_via_copy" | "volatile_load" | "unaligned_volatile_load" => {
             let ty = t0?;
             let p = args.into_iter().next()?;
-            let expr = cx.load_linear(ty, p);
-            Some(write_place(cx, dest, expr))
+            let (mut out, expr) = read_through(cx, p, ty);
+            out.extend(write_place(cx, dest, cx.copy(ty, expr)));
+            Some(out)
         }
-        "write_via_move" | "volatile_store" | "unaligned_volatile_store" => {
+        "write_via_move"
+        | "volatile_store"
+        | "unaligned_volatile_store"
+        | "nontemporal_store" => {
             let ty = t0?;
             let mut it = args.into_iter();
             let p = it.next()?;
             let v = it.next()?;
-            Some(cx.store_linear(ty, p, v))
+            Some(write_through(cx, p, ty, v))
         }
         "copy" | "copy_nonoverlapping" => {
             let ty = t0?;
@@ -264,30 +294,14 @@ fn lower_intrinsic(
             let src = it.next()?;
             let dst = it.next()?;
             let count = it.next()?;
-            let stride = cx.type_size(ty);
-            if cx.byte_set.contains(ty) {
-                let bytes = if stride <= 1 {
-                    count
-                } else {
-                    jsast::binary(BinOp::Mul, count, jsast::num(stride as f64))
-                };
-                Some(vec![jsast::expr_stmt(jsast::rt_call("lin_copy", vec![dst, src, bytes]))])
-            } else {
-                let helper = if name == "copy" { "copy" } else { "copy_nonoverlapping" };
-                let mut call_args = vec![dst, src, count];
-                let clone_arg = if cx.types.get(ty).is_some_and(|i| i.is_indirect_js) {
-                    Some(jsast::member(jsast::id("__rt"), "shallow_copy"))
-                } else {
-                    None
-                };
-                if let Some(spec) = copy_spec_arg(cx, ty) {
-                    call_args.push(clone_arg.unwrap_or_else(jsast::undefined));
-                    call_args.push(spec);
-                } else if let Some(c) = clone_arg {
-                    call_args.push(c);
-                }
-                Some(vec![jsast::expr_stmt(jsast::rt_call(helper, call_args))])
-            }
+            Some(vec![copy_elems(cx, name, ty, dst, src, count)])
+        }
+        // These name the destination first.
+        "volatile_copy_memory" | "volatile_copy_nonoverlapping_memory" => {
+            let ty = t0?;
+            let [dst, src, count] = args.try_into().ok()?;
+            let copy = if name == "volatile_copy_memory" { "copy" } else { "copy_nonoverlapping" };
+            Some(vec![copy_elems(cx, copy, ty, dst, src, count)])
         }
         "write_bytes" | "volatile_set_memory" => {
             let ty = t0?;
@@ -295,23 +309,23 @@ fn lower_intrinsic(
             let dst = it.next()?;
             let byte = it.next()?;
             let count = it.next()?;
-            let stride = cx.type_size(ty);
-            let bytes = if stride <= 1 {
-                count
+            Some(if cx.is_zst(ty) {
+                Vec::new()
+            } else if cx.byte_set.contains(ty) {
+                let bytes = byte_count(cx, ty, count);
+                let args = vec![dst, byte, bytes];
+                vec![jsast::expr_stmt(jsast::rt_call("lin_write_bytes", args))]
             } else {
-                jsast::binary(BinOp::Mul, count, jsast::num(stride as f64))
-            };
-            Some(vec![jsast::expr_stmt(jsast::rt_call(
-                "lin_write_bytes",
-                vec![dst, byte, bytes],
-            ))])
+                let zero = super::consts::vec_zero_arg(cx.types, ty);
+                vec![crate::ptr::fill_call(dst, byte, count, zero, cx.elem_spec(ty))]
+            })
         }
         "compare_bytes" => {
             let mut it = args.into_iter();
             let a = it.next()?;
             let b = it.next()?;
             let count = it.next()?;
-            let expr = jsast::rt_call("lin_compare_bytes", vec![a, b, count]);
+            let expr = jsast::rt_call("compare_bytes", vec![a, b, count]);
             Some(write_place(cx, dest, expr))
         }
         "offset" | "arith_offset" => {
@@ -367,152 +381,8 @@ fn lower_intrinsic(
             let al = t0.map_or(1, |t| cx.type_align(t));
             Some(write_place(cx, dest, jsast::num(al as f64)))
         }
-        "ctlz" | "ctlz_nonzero" => {
-            let v = args.into_iter().next()?;
-            let bits = t0.map_or(32, |t| cx.type_size(t) * 8);
-            let expr = if bits <= 32 {
-                let clz = jsast::method_call(jsast::id("Math"), "clz32", vec![v]);
-                if bits == 32 {
-                    clz
-                } else {
-                    jsast::binary(BinOp::Sub, clz, jsast::num((32 - bits) as f64))
-                }
-            } else {
-                // BigInt ctlz: count leading zeros in JS arrow.
-                let x = jsast::id("$x");
-                jsast::call(
-                    jsast::arrow(
-                        vec!["$x".to_owned()],
-                        jsast::cond(
-                            jsast::binary(BinOp::StrictEq, x.clone(), jsast::bigint(0u32)),
-                            jsast::num(bits as f64),
-                            jsast::binary(
-                                BinOp::Sub,
-                                jsast::num(bits as f64),
-                                jsast::member(
-                                    jsast::method_call(
-                                        jsast::method_call(
-                                            jsast::id("BigInt"),
-                                            "asUintN",
-                                            vec![jsast::num(bits as f64), x],
-                                        ),
-                                        "toString",
-                                        vec![jsast::num(2)],
-                                    ),
-                                    "length",
-                                ),
-                            ),
-                        ),
-                    ),
-                    vec![v],
-                )
-            };
-            Some(write_place(cx, dest, expr))
-        }
-        "cttz" | "cttz_nonzero" => {
-            let v = args.into_iter().next()?;
-            let bits = t0.map_or(32, |t| cx.type_size(t) * 8);
-            let x = jsast::id("$x");
-            let lowbit = jsast::binary(
-                BinOp::BitAnd,
-                x.clone(),
-                jsast::unary(jsast::UnOp::Neg, x.clone()),
-            );
-            let body = if bits <= 32 {
-                jsast::cond(
-                    jsast::binary(BinOp::StrictEq, x, jsast::num(0)),
-                    jsast::num(bits as f64),
-                    jsast::binary(
-                        BinOp::Sub,
-                        jsast::num(31),
-                        jsast::method_call(jsast::id("Math"), "clz32", vec![lowbit]),
-                    ),
-                )
-            } else {
-                let u = jsast::method_call(
-                    jsast::id("BigInt"),
-                    "asUintN",
-                    vec![jsast::num(bits as f64), x.clone()],
-                );
-                let lb = jsast::binary(
-                    BinOp::BitAnd,
-                    u.clone(),
-                    jsast::unary(jsast::UnOp::Neg, u),
-                );
-                jsast::cond(
-                    jsast::binary(BinOp::StrictEq, x, jsast::bigint(0u32)),
-                    jsast::num(bits as f64),
-                    jsast::binary(
-                        BinOp::Sub,
-                        jsast::member(
-                            jsast::method_call(lb, "toString", vec![jsast::num(2)]),
-                            "length",
-                        ),
-                        jsast::num(1),
-                    ),
-                )
-            };
-            let expr = jsast::call(jsast::arrow(vec!["$x".to_owned()], body), vec![v]);
-            Some(write_place(cx, dest, expr))
-        }
-        "wrapping_add" | "unchecked_add" => {
-            let mut it = args.into_iter();
-            let a = it.next()?;
-            let b = it.next()?;
-            let expr = super::operand::mask_int(cx.types, t0?, jsast::binary(BinOp::Add, a, b));
-            Some(write_place(cx, dest, expr))
-        }
-        "wrapping_sub" | "unchecked_sub" => {
-            let mut it = args.into_iter();
-            let a = it.next()?;
-            let b = it.next()?;
-            let expr = super::operand::mask_int(cx.types, t0?, jsast::binary(BinOp::Sub, a, b));
-            Some(write_place(cx, dest, expr))
-        }
-        "disjoint_bitor" => {
-            let mut it = args.into_iter();
-            let a = it.next()?;
-            let b = it.next()?;
-            let ty = t0?;
-            let raw = jsast::binary(BinOp::BitOr, a, b);
-            let expr = if matches!(
-                cx.types.get(ty).map(|i| &i.kind),
-                Some(TypeKind::Scalar(crate::ir::types::ScalarKind::Bool))
-            ) {
-                jsast::binary(BinOp::StrictNe, raw, jsast::num(0))
-            } else {
-                super::operand::mask_int(cx.types, ty, raw)
-            };
-            Some(write_place(cx, dest, expr))
-        }
-        "exact_div" | "unchecked_div" => {
-            let mut it = args.into_iter();
-            let a = it.next()?;
-            let b = it.next()?;
-            let expr = super::operand::mask_int(cx.types, t0?, jsast::binary(BinOp::Div, a, b));
-            Some(write_place(cx, dest, expr))
-        }
         "is_val_statically_known" => Some(write_place(cx, dest, jsast::boolean(false))),
-        "caller_location" => {
-            let loc_expr = if cx.ir_fn.tracks_caller {
-                jsast::id("$caller")
-            } else if crate::opts::get().strip_locations {
-                cx.lin_statics.borrow_mut().intern_empty_loc()
-            } else {
-                jsast::object(vec![
-                    (crate::naming::Namer::field_ident("filename"), jsast::string("<inlined>")),
-                    (crate::naming::Namer::field_ident("line"), jsast::num(0)),
-                    (crate::naming::Namer::field_ident("col"), jsast::num(0)),
-                ])
-            };
-            Some(write_place(cx, dest, loc_expr))
-        }
-        "ctpop" => {
-            let v = args.into_iter().next()?;
-            let bits = type_args.first().map_or(32.0, |&t| (cx.type_size(t).max(1) * 8) as f64);
-            let expr = jsast::rt_call("ctpop", vec![v, jsast::num(bits)]);
-            Some(write_place(cx, dest, expr))
-        }
+        "caller_location" => Some(write_place(cx, dest, args.into_iter().next()?)),
         "type_id_eq" => {
             let a_in = args.first().cloned().unwrap_or_else(jsast::undefined);
             let b_in = args.get(1).cloned().unwrap_or_else(jsast::undefined);

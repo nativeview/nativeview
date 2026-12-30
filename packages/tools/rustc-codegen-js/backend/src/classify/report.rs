@@ -101,6 +101,7 @@ pub(crate) fn format_byteset_report(
             }
             ByteSeed::PtrCast { from, to } => [Some(from), Some(to)],
             ByteSeed::ByteIntrinsic { ty } | ByteSeed::MultiFieldUnion { ty } => [Some(ty), None],
+            ByteSeed::Alias { .. } => [None, None],
         }
     };
 
@@ -182,6 +183,9 @@ fn describe_seed(table: &TypeTable, seed: ByteSeed) -> String {
         ByteSeed::PtrCast { from, to } => {
             format!("PtrCast({} -> {})", describe_type(table, from, 2), describe_type(table, to, 2))
         }
+        ByteSeed::Alias { from, to } => {
+            format!("Alias({}, {})", describe_type(table, from, 2), describe_type(table, to, 2))
+        }
         ByteSeed::ByteIntrinsic { ty } => {
             format!("ByteIntrinsic({})", describe_type(table, ty, 2))
         }
@@ -198,7 +202,7 @@ fn describe_type(table: &TypeTable, id: TypeId, depth: u8) -> String {
     match &info.kind {
         TypeKind::Zst => "()".to_owned(),
         TypeKind::Scalar(s) => match s {
-            crate::ir::types::ScalarKind::Int { bits, signed } => {
+            crate::ir::types::ScalarKind::Int(crate::ir::types::Int { bits, signed }) => {
                 format!("{}{bits}", if *signed { "i" } else { "u" })
             }
             crate::ir::types::ScalarKind::Float { bits } => format!("f{bits}"),

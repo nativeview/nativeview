@@ -1,15 +1,7 @@
 //! Rvalues, aggregates, operators and casts.
 //!
-//! # Integer arithmetic
-//!
-//! Every integer type has one of two JavaScript representations ([`IntRepr`]): a number for
-//! anything up to 32 bits — which after the move to `wasm32-unknown-unknown` includes
-//! `isize`/`usize` — and a `BigInt` for `i64`/`u64`/`i128`/`u128`. The two never mix implicitly:
-//! JavaScript throws on `1n + 1`, so a value crossing the boundary is converted explicitly, and
-//! that is exactly what the cast matrix in [`FnCx::codegen_int_to_int`] and the shift-amount
-//! coercion in [`FnCx::codegen_binop`] are for. Both representations then wrap the same way: an
-//! operation is performed at full width and truncated afterwards, with `| 0` / `>>> 0` /
-//! `<< n >> n` for numbers and `BigInt.asIntN`/`asUintN` for `BigInt`s.
+//! What the operators and the casts between scalars are in JavaScript is in `numeric`, which the
+//! link-time lowering shares.
 
 use rustc_abi::VariantIdx;
 use rustc_middle::mir::{AggregateKind, CastKind, Local, Operand, Rvalue};
@@ -17,14 +9,15 @@ use rustc_middle::mir::{BinOp as MirBinOp, UnOp as MirUnOp};
 use rustc_middle::ty::{self, CoroutineArgsExt, Instance, Ty, TyCtxt};
 
 use crate::base::FnCx;
+use crate::ir::types::Int;
 use crate::jsast::{self, BinOp as JsBinOp, Expr};
-use crate::value::{self, IntRepr, int_info, int_repr, mask, mask_ty, typing_env};
+use crate::numeric;
+use crate::value::{self, typing_env};
 
 mod cast;
 mod ops;
 
 use cast::*;
-use ops::*;
 
 impl<'tcx> FnCx<'_, 'tcx> {
     /// Lowers one rvalue.
@@ -51,26 +44,11 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 self.read(&source)
             }
             Rvalue::BinaryOp(op, operands) => {
-                // The two operands do not always have the same type: a shift takes its amount at
-                // whatever width the source wrote it, so `i64 << u32` is one `BinaryOp` with a
-                // `BigInt` on the left and a number on the right.
                 let lhs_ty = self.operand_ty(&operands.0);
                 let rhs_ty = self.operand_ty(&operands.1);
                 let lhs = self.codegen_operand(&operands.0);
                 let rhs = self.codegen_operand(&operands.1);
-                match op {
-                    // The three operators whose result type is not the operands': a `Cmp` produces
-                    // an `Ordering` and a `*WithOverflow` a `(T, bool)`.
-                    MirBinOp::Cmp => {
-                        let ordering_ty =
-                            self.monomorphize(rvalue.ty(&self.mir.local_decls, self.tcx));
-                        self.codegen_three_way(lhs_ty, ordering_ty, lhs, rhs)
-                    }
-                    MirBinOp::AddWithOverflow
-                    | MirBinOp::SubWithOverflow
-                    | MirBinOp::MulWithOverflow => self.codegen_with_overflow(*op, lhs_ty, lhs, rhs),
-                    _ => self.codegen_binop(*op, lhs_ty, rhs_ty, lhs, rhs),
-                }
+                self.codegen_binop(*op, lhs_ty, rhs_ty, lhs, rhs)
             }
             Rvalue::UnaryOp(op, operand) => {
                 let ty = self.operand_ty(operand);
@@ -105,32 +83,25 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 let count =
                     self.monomorphize(*count).try_to_target_usize(self.tcx).unwrap_or_default();
 
+                let array = |arg| jsast::call(jsast::id("Array"), vec![arg]);
                 // `fill` puts the *same* JS object in every slot, so a write through one element
                 // would be visible through all the others. An element that is an object therefore
                 // gets built once per slot by `Array.from`, whose callback runs `count` times.
-                if !value::needs_clone(self.tcx, element_ty) {
+                let Some(copy) = self.cgu.copy_fn(element_ty) else {
                     let value = self.codegen_operand(operand);
-                    return jsast::method_call(
-                        jsast::call(jsast::id("Array"), vec![jsast::num(count as f64)]),
-                        "fill",
-                        vec![value],
-                    );
-                }
-
+                    return jsast::method_call(array(jsast::num(count as f64)), "fill", vec![value]);
+                };
                 // A constant builds a fresh value every time it is evaluated; a place has to be
-                // read without cloning first, so that the clone happens inside the callback.
+                // read without copying first, so that the copy happens inside the callback.
                 let element = match operand {
                     Operand::Constant(_) | Operand::RuntimeChecks(_) => {
                         self.codegen_operand(operand)
                     }
-                    _ => value::clone_expr(
-                        self.cgu,
-                        element_ty,
-                        self.codegen_operand_aliased(operand),
-                    ),
+                    _ => jsast::call(copy, vec![self.codegen_operand_aliased(operand)]),
                 };
-                jsast::call(
-                    jsast::member(jsast::id("Array"), "from"),
+                jsast::method_call(
+                    jsast::id("Array"),
+                    "from",
                     vec![
                         jsast::object_of(vec![("length", jsast::num(count as f64))]),
                         jsast::arrow(vec![], element),
@@ -140,10 +111,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
             Rvalue::WrapUnsafeBinder(operand, _) => self.codegen_operand(operand),
             Rvalue::ThreadLocalRef(def_id) => {
                 // JS is single-threaded, so a `#[thread_local]` static is an ordinary static.
-                let pointee = self.tcx.normalize_erasing_regions(
-                    typing_env(),
-                    self.tcx.type_of(*def_id).instantiate_identity(),
-                );
+                let pointee = crate::constant::static_type(self.tcx, *def_id);
                 let binding = jsast::id(self.cgu.namer.static_name(*def_id).into_string());
                 if value::is_indirect(self.tcx, pointee) {
                     if crate::ptr::is_slot_pointee(self.tcx, pointee) {
@@ -296,7 +264,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 jsast::object(entries)
             }
             // `from_raw_parts`: a fat pointer built from a thin data pointer and its metadata.
-            AggregateKind::RawPtr(pointee, _) => {
+            AggregateKind::RawPtr(pointee, mutability) => {
                 let pointee = self.monomorphize(*pointee);
                 let mut values = values.into_iter();
                 let (Some(data), Some(meta)) = (values.next(), values.next()) else {
@@ -304,22 +272,24 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         "`*const {pointee}` needs both a data pointer and its metadata"
                     ));
                 };
-                // When the data pointer names an array (e.g. `MaybeUninit<[T; 48]>::as_mut_ptr()`
-                // passed straight into `slice::from_raw_parts_mut`), step into the array buffer.
-                let data_is_array = first_op_ty
-                    .and_then(|t| value::peel_pattern(value::peel_transparent(self.tcx, t)).builtin_deref(true))
-                    .is_some_and(|p| {
-                        matches!(
-                            value::peel_pattern(value::peel_transparent(self.tcx, p)).kind(),
-                            ty::Array(..)
-                        )
-                    });
-                if data_is_array
-                    && matches!(pointee.kind(), ty::Slice(elem) if !matches!(elem.kind(), ty::Array(..)))
-                {
-                    return jsast::rt_call("unwindow_slice", vec![data, meta]);
-                }
-                crate::ptr::build_fat(self, pointee, data, meta)
+                // The data pointer may still be one to something else: the compiler drops a cast that
+                // only this aggregate looked at (`[T; 48]`'s `as_mut_ptr()`, the `*const u8` of a
+                // `from_raw_parts` over the bytes of a `u32`).
+                let source = first_op_ty.and_then(|ty| {
+                    value::peel_pattern(value::peel_transparent(self.tcx, ty)).builtin_deref(true)
+                });
+                let element = match value::peel_pattern(value::peel_transparent(self.tcx, pointee)).kind() {
+                    ty::Slice(element) if !matches!(element.kind(), ty::Array(..)) => Some(element),
+                    ty::Str => Some(self.tcx.types.u8),
+                    _ => None,
+                };
+                let data = match (source, element) {
+                    (Some(source), Some(element)) if source.is_sized(self.tcx, value::typing_env()) => {
+                        crate::ptr::cast_pointer(self, source, element, data)
+                    }
+                    _ => data,
+                };
+                crate::ptr::build_fat(self, pointee, mutability.is_mut(), data, meta)
             }
             _ => self.zombie(format!("`{kind:?}` aggregates are not supported by rustc_codegen_js")),
         }

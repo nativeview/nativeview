@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub use super::fold::{folds_property, is_already_copied, rt_member};
+pub use super::fold::{duplicable, folds_property, is_already_copied, rt_member};
 pub(crate) use super::fold::is_effect_free;
 use super::fold::{fold_array_elem, fold_property, try_inline_single_temp};
 
@@ -390,6 +390,20 @@ pub fn comment(text: impl Into<String>) -> Stmt {
     Stmt::Comment(text.into())
 }
 
+/// What `build` makes of `value`, which it may write any number of times: anything that has to be
+/// evaluated just once goes to a temporary first.
+pub fn bind_once(
+    value: Expr,
+    fresh_temp: impl FnOnce() -> String,
+    build: impl FnOnce(Expr) -> Expr,
+) -> Expr {
+    if duplicable(&value, &[]) {
+        return build(value);
+    }
+    let tmp = id(fresh_temp());
+    seq(vec![assign(tmp.clone(), value), build(tmp)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -445,5 +459,20 @@ mod tests {
             ),
             "(side(),x.y)[0]"
         );
+    }
+
+    #[test]
+    fn a_value_is_evaluated_once_however_often_it_is_written() {
+        let twice = |value: Expr| {
+            let built = bind_once(value, || "$t0".to_owned(), |v| binary(BinOp::Or, v.clone(), v));
+            program_to_string_styled(&[expr_stmt(built)], Style::Compact).trim().to_owned()
+        };
+        // A name, a literal and a field of either are written again, everything else is not.
+        assert_eq!(twice(member(id("a"), "b")), "a.b||a.b;");
+        assert_eq!(twice(index(id("a"), num(0))), "a[0]||a[0];");
+        assert_eq!(twice(call(id("next"), vec![])), "$t0=next(),$t0||$t0;");
+        assert_eq!(twice(member(call(id("next"), vec![]), "TAG")), "$t0=next().TAG,$t0||$t0;");
+        assert_eq!(twice(index(id("a"), call(id("i"), vec![]))), "$t0=a[i()],$t0||$t0;");
+        assert_eq!(twice(object_of(vec![("a", num(1))])), "$t0={a:1},$t0||$t0;");
     }
 }

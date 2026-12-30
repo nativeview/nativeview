@@ -19,7 +19,7 @@ pub(super) fn type_id_words_to_u128<'tcx>(fx: &FnCx<'_, 'tcx>, to: Int, value: E
             let shifted = jsast::binary(JsBinOp::Shl, word(index), jsast::bigint(index * 32));
             combined = jsast::binary(JsBinOp::BitOr, combined, shifted);
         }
-        mask(to.repr, to.signed, to.bits, combined)
+        to.wrap(combined)
     })
 }
 
@@ -66,18 +66,18 @@ pub(super) fn byte_array_len<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<u6
 /// `ByteSlice::read_u64`, which is exactly this transmute.
 pub(super) fn bytes_to_int<'tcx>(fx: &FnCx<'_, 'tcx>, int: Int, value: Expr) -> Expr {
     bind_once(fx, value, |bytes| {
-        let big = int.repr == crate::value::IntRepr::BigInt;
-        let byte = |index: u32| {
+        let big = int.is_wide();
+        let byte = |index: u16| {
             let read = jsast::index(bytes.clone(), jsast::num(index));
             if big { jsast::call(jsast::id("BigInt"), vec![read]) } else { read }
         };
-        let shift = |amount: u32| if big { jsast::bigint(amount) } else { jsast::num(amount) };
+        let shift = |amount: u16| if big { jsast::bigint(amount) } else { jsast::num(amount) };
         let mut combined = byte(0);
         for index in 1..int.bits / 8 {
             let shifted = jsast::binary(JsBinOp::Shl, byte(index), shift(index * 8));
             combined = jsast::binary(JsBinOp::BitOr, combined, shifted);
         }
-        mask(int.repr, int.signed, int.bits, combined)
+        int.wrap(combined)
     })
 }
 
@@ -92,7 +92,7 @@ pub(super) fn bytes_to_int<'tcx>(fx: &FnCx<'_, 'tcx>, int: Int, value: Expr) -> 
 /// `Number`, because the elements of a `[u8; N]` are JavaScript numbers.
 pub(super) fn int_to_bytes<'tcx>(fx: &FnCx<'_, 'tcx>, int: Int, value: Expr) -> Expr {
     bind_once(fx, value, |bound| {
-        let big = int.repr == crate::value::IntRepr::BigInt;
+        let big = int.is_wide();
         let bytes = (0..int.bits / 8)
             .map(|index| {
                 let shifted = if index == 0 {
@@ -139,8 +139,7 @@ pub(super) fn niche_from_scalar<'tcx>(
     use rustc_abi::{TagEncoding, Variants};
 
     let tcx = fx.tcx;
-    let (signed, bits) = int_info(tcx, from_ty)?;
-    let int = Int { repr: int_repr(from_ty), signed, bits };
+    let int = value::int_of(tcx, from_ty)?;
 
     let ty::Adt(def, args) = to_ty.kind() else { return None };
     if !def.is_enum() {
@@ -155,7 +154,7 @@ pub(super) fn niche_from_scalar<'tcx>(
     else {
         return None;
     };
-    if tag.size(&tcx).bits() as u32 != bits || niche_variants.start != niche_variants.last {
+    if tag.size(&tcx).bits() as u16 != int.bits || niche_variants.start != niche_variants.last {
         return None;
     }
 
@@ -179,7 +178,7 @@ pub(super) fn niche_from_scalar<'tcx>(
     // The niche is the one value that is not a payload. With a single niche variant the tag *is*
     // `niche_start`, so the test is an equality rather than the range check the general encoding
     // would need.
-    let niche = int.literal(i128::try_from(*niche_start).ok()?);
+    let niche = int.literal(*niche_start);
     let empty_value = value::enum_value(tcx, to_ty, empty_index, Vec::new())?;
     let field_name = Namer::field_name(payload, field_index);
     let build_filled = |bound: Expr| {

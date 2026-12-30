@@ -55,8 +55,8 @@ fn static_init_bool(ir_static: &IrStatic, types: &TypeTable) -> Option<bool> {
     }
     match &ir_static.init {
         IrConst::Bool(b) => Some(*b),
-        IrConst::RawAlloc { bytes, relocs, .. }
-            if relocs.is_empty() && bytes.len() == 1 && (bytes[0] == 0 || bytes[0] == 1) =>
+        IrConst::RawAlloc { bytes, unwritten, relocs, .. }
+            if relocs.is_empty() && unwritten.is_empty() && bytes.len() == 1 && (bytes[0] == 0 || bytes[0] == 1) =>
         {
             Some(bytes[0] != 0)
         }
@@ -410,7 +410,7 @@ fn analyze_fn_static_escapes(
         match &block.term {
             IrTerm::Goto(_) | IrTerm::Return | IrTerm::Unreachable => {}
             IrTerm::Drop { place, .. } => mark_place_escape(place, escaped),
-            IrTerm::SwitchInt { discr, .. } | IrTerm::Assert { cond: discr, .. } => {
+            IrTerm::SwitchInt { discr, .. } => {
                 let is_safe_read = matches!(
                     discr,
                     IrOperand::Copy(p) | IrOperand::Move(p)
@@ -482,7 +482,7 @@ fn scan_relocs_static_refs(
 ) {
     for r in relocs {
         match &r.target {
-            IrRelocTarget::Static(name) => {
+            IrRelocTarget::Static { name, .. } => {
                 if candidates.contains_key(name) {
                     escaped.insert(name.clone());
                 }

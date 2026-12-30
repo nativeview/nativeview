@@ -11,7 +11,7 @@ use super::*;
 ///
 /// A byte for byte copy of an aggregate produces an independent value, and assigning a JavaScript
 /// object would produce an alias, so an aggregate element is *cloned* on the way across — the
-/// helper takes the clone as a function, built here from `value::clone_expr`, and the argument is
+/// helper takes the copy as a function ([`crate::copy`]), and the argument is
 /// absent for the element types that copy by value.
 ///
 /// The two pointers must agree on their scale: a copy between a plain slot and the byte view of a
@@ -32,31 +32,40 @@ pub(crate) fn copy<'tcx>(
         return Vec::new();
     }
     let name = if overlapping { "copy" } else { "copy_nonoverlapping" };
-    let mut args = vec![dst, src, count];
-    if crate::value::needs_clone(tcx, pointee) {
-        args.push(crate::value::clone_fn_expr(fx.cgu, pointee, CLONE_PARAM));
-    }
-    vec![jsast::expr_stmt(jsast::rt_call(name, args))]
+    let clone = fx.cgu.copy_fn(pointee);
+    vec![copy_call(name, dst, src, count, clone, elem_spec_of(fx, pointee))]
 }
 
-/// The parameter of the clone function [`copy`] hands the runtime, named the way `value/` names
-/// the one it builds for an array copy: `$`-prefixed, so it cannot shadow a local.
-pub(super) const CLONE_PARAM: &str = "$e";
+/// `__rt.copy(dst, src, count, clone, spec)`, for both lowerers. `spec` is what the elements are
+/// ([`elem_spec`]): either pointer may turn out to name linear memory, where an element is as many
+/// bytes as its type says rather than one JavaScript value.
+pub(crate) fn copy_call(
+    helper: &str,
+    dst: Expr,
+    src: Expr,
+    count: Expr,
+    clone: Option<Expr>,
+    spec: Option<Expr>,
+) -> Stmt {
+    let mut args = vec![dst, src, count];
+    if clone.is_some() || spec.is_some() {
+        args.push(clone.unwrap_or_else(jsast::undefined));
+    }
+    args.extend(spec);
+    jsast::expr_stmt(jsast::rt_call(helper, args))
+}
+
+/// The element spec of a run over `pointee`.
+fn elem_spec_of<'tcx>(fx: &FnCx<'_, 'tcx>, pointee: Ty<'tcx>) -> Option<Expr> {
+    elem_spec(fx.cgu.elem_kind(pointee), size_of(fx.tcx, pointee).unwrap_or(1))
+}
 
 /// `ptr::write_bytes(dst, byte, count)`, as the statement that performs the fill.
 ///
-/// A byte pattern only names a value in a model where a value is bytes. Two cases do survive the
-/// translation, and they are the two the standard library actually uses:
-///
-/// * a one byte pointee, where the pattern *is* the value — sign extended for an `i8`, so that
-///   `write_bytes(p, 0xff, n)` leaves `-1`s behind;
-/// * a zero pattern on any other scalar, which is that scalar's zero — `0`, `0n`, `false`, or the
-///   null address for a pointer. The test that the pattern really is zero is left to run time,
-///   because the byte is rarely a literal by the time it arrives here.
-///
-/// An aggregate pointee is a zombie: `{ x: 0, y: 0 }` is not something a byte count can describe,
-/// and a program that zeroes a struct through a raw pointer is doing something this model has no
-/// answer for.
+/// A byte pattern names a value when the element has a kind, which says how to read it, and for a
+/// `u8` it *is* the value. An aggregate in the object model has no bytes, but it does have a zero,
+/// which is what `mem::zeroed` and every fill in the standard library ask for; the byte is rarely a
+/// literal by the time it arrives here, so the runtime refuses any other pattern.
 pub(crate) fn write_bytes<'tcx>(
     fx: &FnCx<'_, 'tcx>,
     pointee: Ty<'tcx>,
@@ -64,59 +73,69 @@ pub(crate) fn write_bytes<'tcx>(
     byte: Expr,
     count: Expr,
 ) -> Vec<Stmt> {
-    let tcx = fx.tcx;
-    if is_zst(tcx, pointee) {
+    if is_zst(fx.tcx, pointee) {
         return Vec::new();
     }
-    let pointee = peel_pattern(peel_transparent(tcx, pointee));
-    let one_byte = size_of(tcx, pointee) == Some(1)
-        && matches!(pointee.kind(), ty::Int(_) | ty::Uint(_) | ty::Bool);
-    let args = if one_byte {
-        // `bool` is one byte and its only valid patterns are 0 and 1, which `!!` maps to `false`
-        // and `true`; an `i8` needs the pattern read as signed.
-        let value = match pointee.kind() {
-            ty::Bool => jsast::not(jsast::not(byte)),
-            _ => match crate::value::int_info(tcx, pointee) {
-                Some((true, bits)) => {
-                    crate::value::mask(crate::value::int_repr(pointee), true, bits, byte)
-                }
-                _ => byte,
-            },
-        };
-        vec![dst, value, count]
-    } else {
-        let Some(zero) = zero_value(tcx, pointee) else {
-            return vec![jsast::expr_stmt(fx.zombie(format!(
-                "`write_bytes` on `{pointee}` is not supported by rustc_codegen_js: a byte \
-                 pattern names a value only for a one byte pointee, and zero for a scalar one"
-            )))];
-        };
-        vec![dst, byte, count, zero]
-    };
-    vec![jsast::expr_stmt(jsast::rt_call("write_bytes", args))]
+    let zero = crate::alloc_support::vec_zero_arg(fx.cgu, pointee);
+    if zero == jsast::null() {
+        return vec![jsast::expr_stmt(fx.zombie(format!(
+            "`write_bytes` on `{pointee}` is not supported by rustc_codegen_js: the type has no \
+             zero value to fill with"
+        )))];
+    }
+    vec![fill_call(dst, byte, count, zero, elem_spec_of(fx, pointee))]
 }
 
-/// The value a zeroed `ty` holds, for the types where zeroing means something here.
-pub(super) fn zero_value<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<Expr> {
-    match ty.kind() {
-        ty::Int(_) | ty::Uint(_) => crate::value::int_literal(tcx, ty, 0),
-        ty::Float(_) | ty::Char => Some(jsast::num(0)),
-        ty::Bool => Some(jsast::boolean(false)),
-        // A zeroed pointer is the null address, which is the number zero.
-        ty::RawPtr(..) => Some(jsast::num(0)),
-        _ => None,
+/// `__rt.write_bytes(dst, byte, count, zero, spec)`, for both lowerers. A `u8` needs neither.
+pub(crate) fn fill_call(
+    dst: Expr,
+    byte: Expr,
+    count: Expr,
+    zero: Expr,
+    spec: Option<Expr>,
+) -> Stmt {
+    let mut args = vec![dst, byte, count];
+    if let Some(spec) = spec {
+        args.extend([zero, spec]);
     }
+    jsast::expr_stmt(jsast::rt_call("write_bytes", args))
+}
+
+/// Whether two JavaScript arrays of scalars hold the same values. `rhs` is named once per element.
+pub(crate) fn arrays_equal(lhs: Expr, rhs: Expr) -> Expr {
+    let same =
+        jsast::binary(JsBinOp::StrictEq, jsast::id("$e"), jsast::index(rhs, jsast::id("$i")));
+    let test = jsast::arrow(vec!["$e".to_owned(), "$i".to_owned()], same);
+    jsast::method_call(lhs, "every", vec![test])
+}
+
+/// A slice of `len` elements starting `byte_offset` bytes into a `static`, whose storage is an
+/// array or, once the link has decided so, linear memory: `__rt.slice` asks the binding.
+pub(crate) fn static_slice(
+    binding: Expr,
+    len: u64,
+    kind: Option<Expr>,
+    byte_offset: u64,
+    stride: u64,
+) -> Expr {
+    let mut args = vec![binding, jsast::num(len as f64)];
+    let kind = kind.filter(|k| *k != jsast::string("u8"));
+    if kind.is_some() || byte_offset != 0 {
+        args.push(kind.unwrap_or_else(jsast::null));
+    }
+    if byte_offset != 0 {
+        args.push(jsast::num(byte_offset.checked_div(stride).unwrap_or(0) as f64));
+        args.push(jsast::num(byte_offset as f64));
+    }
+    jsast::rt_call("slice", args)
 }
 
 /// `compare_bytes(a, b, count)`: the lexicographic comparison of two runs of bytes, as a negative,
 /// zero or positive number.
 ///
 /// The intrinsic is declared over `*const u8`, so both pointers arrive as whatever the cast to a
-/// byte pointer produced, and `__rt.compare_bytes` reads the answer off that: two unscaled byte
-/// buffers compare element by element, because for a byte buffer the byte count *is* the element
-/// count, which is what makes the bytewise `PartialEq` of `str` and `[u8]` exact; two scaled slots
-/// of equal `sc` compare `count / sc` elements, which is what makes `[i32] == [i32]` work; and a
-/// pair that agrees on neither throws rather than answering about bytes that do not exist.
+/// byte pointer produced, and `__rt.compare_bytes` compares the bytes there, in linear memory or
+/// encoded from the values that hold them.
 pub(crate) fn compare_bytes(lhs: Expr, rhs: Expr, count: Expr) -> Expr {
     jsast::rt_call("compare_bytes", vec![lhs, rhs, count])
 }

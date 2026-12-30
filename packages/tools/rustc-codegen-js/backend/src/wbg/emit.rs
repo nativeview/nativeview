@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::jsast::{self, Expr};
+use crate::opts::Modules;
 
 use super::{
     Export, Import, ImportKind, ImportModule, MethodKind, OperationKind, Program, StartKind,
@@ -205,6 +206,14 @@ fn collect_wbg_unit(
     out
 }
 
+/// What the snippets of `prog` see as `import.meta`, if one of them asks: that of the module the
+/// program is printed into. A script has none, and the runtime finds a substitute.
+fn import_meta(prog: &Program<'_>, modules: Modules) -> Option<Expr> {
+    let files = prog.local_modules.iter().map(|module| module.contents);
+    let asks = prog.inline_js.iter().copied().chain(files).any(|js| js.contains("import.meta"));
+    (asks && modules == Modules::Esm).then(|| jsast::member(jsast::id("import"), "meta"))
+}
+
 fn program_to_js(
     prog: &Program<'_>,
     state: &mut WbgEmitState,
@@ -273,6 +282,7 @@ fn program_to_js(
     if let Some(sym) = start_sym {
         obj_fields.push(("start", jsast::id(sym)));
     }
+    obj_fields.extend(import_meta(prog, crate::opts::get().modules).map(|meta| ("meta", meta)));
     Some(jsast::object_of(obj_fields))
 }
 
@@ -452,7 +462,7 @@ fn export_to_js(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Function, Operation};
+    use super::super::{Function, LocalModule, Operation};
     use super::*;
 
     fn empty_program<'a>() -> Program<'a> {
@@ -494,6 +504,25 @@ mod tests {
             }),
             start,
         }
+    }
+
+    #[test]
+    fn a_module_hands_its_import_meta_to_the_snippets_that_ask() {
+        let printed = |inline: &'static str, local: &'static str, modules| {
+            let mut prog = empty_program();
+            prog.inline_js.push(inline);
+            prog.local_modules.push(LocalModule {
+                identifier: "k/a.js",
+                contents: local,
+                linked_module: false,
+            });
+            import_meta(&prog, modules).map(|meta| jsast::expr_to_string(&meta))
+        };
+        let asks = "export const url = () => import.meta.url;";
+        assert_eq!(printed(asks, "", Modules::Esm).as_deref(), Some("import.meta"));
+        assert_eq!(printed("", asks, Modules::Esm).as_deref(), Some("import.meta"));
+        assert_eq!(printed("export const one = 1;", "", Modules::Esm), None);
+        assert_eq!(printed(asks, asks, Modules::Script), None);
     }
 
     #[test]

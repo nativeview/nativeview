@@ -74,7 +74,7 @@ Known defects:
 | `structurizer/` | `nativeview-structurizer`: rebuilds loops, `if`s and `switch`es from a control-flow graph |
 | `js-host/` | `nativeview-js-host`: the JavaScript engine's `Map` as `HashMap`/`HashSet` for compiled programs |
 | `runtime/` | the `__rt` runtime shim compiled programs call, in fragments (`scripts/env.sh` lists the order) |
-| `patches/` | sysroot patches and JS-native stdlib kernels (`HashMap`/`HashSet`, `BTreeMap`, `RawVec`, `String`, `Box`/`Rc`, direct `catch_unwind`, `transmute_copy`, tagged `LazyLock`, `Rc`/`Arc` uninit `data_ptr`) applied before building the sysroot |
+| `patches/` | sysroot patches and JS-native stdlib kernels (`HashMap`/`HashSet`, `BTreeMap`, `RawVec`, `String`, `Box`/`Rc`, direct `catch_unwind`, `transmute_copy`, tagged `LazyLock`, `Rc`/`Arc` uninit `data_ptr`, `Option::as_slice` without a byte offset) applied before building the sysroot |
 | `examples/no-core/` | `#![no_core]` programs against `examples/mini_core.rs`, with expected output |
 | `examples/core-tests/` | `#![no_std]` programs against the backend-built `core` and `alloc` |
 | `examples/emit/` | golden files of the emitted JavaScript |
@@ -93,8 +93,8 @@ SKIP_BUILD=1 scripts/test.sh
 `test.sh` compiles every program in `examples/no-core/` and `examples/core-tests/` to JavaScript,
 runs it under `node` and compares its output with the `.expected` file next to it. Pass a test name
 to run one (`scripts/test.sh 21_vec`). `JS_EXTRA_ARGS` passes backend options, for example
-`JS_EXTRA_ARGS='js-minify=on' scripts/test.sh`; `scripts/matrix.sh` runs the suite in every option
-mode. Outputs, logs and the sysroot go to `build/`, which is not tracked.
+`JS_EXTRA_ARGS='js-minify=on' scripts/test.sh`, and `JS_RUSTC_ARGS` passes compiler flags
+(`-Zinline-mir`); `scripts/matrix.sh` runs the suite in every mode. Outputs, logs and the sysroot go to `build/`, which is not tracked.
 
 Compile one file yourself:
 

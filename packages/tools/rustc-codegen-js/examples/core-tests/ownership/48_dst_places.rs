@@ -10,7 +10,7 @@ extern crate alloc;
 #[path = "../prelude.rs"]
 mod prelude;
 use alloc::{alloc::{Layout, alloc, dealloc}, boxed::Box, rc::Rc};
-use core::{cell::RefCell, intrinsics, mem::{self, ManuallyDrop, MaybeUninit}, ptr};
+use core::{cell::RefCell, intrinsics, mem::{self, ManuallyDrop, MaybeUninit}, ptr, slice};
 use prelude::*;
 
 trait Measure {
@@ -406,6 +406,186 @@ fn hybrid_payload_enum_header() {
     print_bool(matches!(rec.msg, Msg::Empty));
 }
 
+#[repr(C)]
+struct Numbers<T, const N: usize> {
+    pair: Pair,
+    nums: [T; N],
+}
+
+/// Not inlined, so what it is told about the elements is all it knows of them.
+#[inline(never)]
+fn move_elements<T>(from: *const T, to: *mut T, count: usize) {
+    unsafe { ptr::copy(from, to, count) }
+}
+
+fn linear_from_the_end() {
+    let mut pairs = [bytes(), Pair(3, 4), Pair(5, 6)];
+    {
+        let slice: &mut [Pair] = &mut pairs;
+        print_i32(slice.last().map_or(-1, |last| last.0));
+        if let Some((last, rest)) = slice.split_last() {
+            print_i32(last.1);
+            print_usize(rest.len());
+        }
+        if let [first, .., last] = slice {
+            mem::swap(first, last);
+        }
+        if let [.., before, _] = slice {
+            before.0 = 30;
+        }
+    }
+    for pair in &pairs {
+        print_i32(pair.0);
+    }
+    let mut record = Numbers { pair: bytes(), nums: [1_u32, 2, 3] };
+    let wide: &mut [u32] = &mut record.nums;
+    if let Some(last) = wide.last_mut() {
+        *last = 9;
+    }
+    print_u32(record.nums[2]);
+    let mut header = Header { prefix: 1, tail: [bytes(), Pair(7, 8)] };
+    let wide: &mut Header<[Pair]> = &mut header;
+    if let Some(last) = wide.tail.last_mut() {
+        last.1 = 80;
+    }
+    print_i32(header.tail[1].1);
+}
+
+fn linear_copies_know_their_elements() {
+    let mut src = Numbers { pair: bytes(), nums: [0x1122_3344_u32, 0x5566_7788, 0x99aa_bbcc] };
+    let mut dst = [0_u32; 4];
+    unsafe { ptr::copy(&raw const src.nums[0], dst.as_mut_ptr(), 3) };
+    print_u32(dst[2]);
+    dst[0] = 0xdead_beef;
+    unsafe { ptr::copy(dst.as_ptr(), &raw mut src.nums[0], 2) };
+    print_u32(src.nums[0]);
+    move_elements(&raw const src.nums[0], dst.as_mut_ptr(), 3);
+    print_u32(dst[0]);
+    move_elements(src.nums.as_ptr(), unsafe { src.nums.as_mut_ptr().add(1) }, 2);
+    print_u32(src.nums[2]);
+
+    let (a, b) = (11, 22);
+    let mut refs = Numbers { pair: bytes(), nums: [&a, &b] };
+    let mut names = Numbers { pair: bytes(), nums: ["one", "two"] };
+    let (mut js_refs, mut js_names) = ([&b; 2], [""; 2]);
+    move_elements(refs.nums.as_ptr(), js_refs.as_mut_ptr(), 2);
+    move_elements(names.nums.as_ptr(), js_names.as_mut_ptr(), 2);
+    print_i32(*js_refs[0]);
+    print_str(js_names[1]);
+    js_refs.swap(0, 1);
+    js_names.swap(0, 1);
+    move_elements(js_refs.as_ptr(), refs.nums.as_mut_ptr(), 2);
+    move_elements(js_names.as_ptr(), names.nums.as_mut_ptr(), 2);
+    print_i32(*refs.nums[0]);
+    print_str(names.nums[0]);
+
+    let mut longs = Numbers { pair: bytes(), nums: [MaybeUninit::new(1_u64); 2] };
+    let sparse = [MaybeUninit::new(1_u64 << 40), MaybeUninit::uninit()];
+    move_elements(sparse.as_ptr(), longs.nums.as_mut_ptr(), 2);
+    print_u64(unsafe { longs.nums[0].assume_init() });
+}
+
+fn linear_elements_of_every_kind() {
+    #[inline(never)]
+    fn each<T: Copy>(slice: &[T], show: fn(T)) {
+        for &value in slice {
+            show(value);
+        }
+        show(slice[slice.len() - 1]);
+    }
+    let number = 5;
+    let twice: fn(i32) -> i32 = |x| x * 2;
+    each(&Numbers { pair: bytes(), nums: [&number, &7] }.nums, |x| print_i32(*x));
+    each(&Numbers { pair: bytes(), nums: ["a", "bcd"] }.nums, print_str);
+    each(&Numbers { pair: bytes(), nums: [twice, |x| x + 1] }.nums, |f| print_i32(f(20)));
+    each(&Numbers { pair: bytes(), nums: [&[1_u16, 2][..], &[3]] }.nums, |x| print_u32(x[0].into()));
+    each(&Numbers { pair: bytes(), nums: [1_u128 << 100, 3] }.nums, |x| print_u64((x >> 64) as u64));
+    each(&Numbers { pair: bytes(), nums: [-1_i128 << 100, 3] }.nums, |x| print_i64((x >> 64) as i64));
+}
+
+#[inline(never)]
+fn inner_value(header: &Header<dyn Measure>) -> i32 {
+    header.prefix as i32 * 100 + header.tail.value()
+}
+
+#[inline(never)]
+fn cell_value(cell: &RefCell<dyn Measure>) -> i32 {
+    cell.borrow().value()
+}
+
+fn linear_unsized_chain() {
+    let shared: Rc<Header<dyn Measure>> = Rc::new(Header { prefix: 6, tail: bytes() });
+    print_i32(inner_value(&shared));
+    let cell: Rc<RefCell<dyn Measure>> = Rc::new(RefCell::new(bytes()));
+    print_i32(cell_value(&cell));
+    let nested = Header { prefix: 1, tail: Header { prefix: 2, tail: bytes() } };
+    let wide: &Header<Header<dyn Measure>> = &nested;
+    print_i32(inner_value(&wide.tail));
+}
+
+#[inline(never)]
+fn read_raw<T: Copy>(pointer: *const T) -> T {
+    unsafe { pointer.read() }
+}
+
+#[inline(never)]
+fn sum_raw(pointer: *const u32, len: usize) -> u32 {
+    unsafe { slice::from_raw_parts(pointer, len) }.iter().sum()
+}
+
+#[repr(C, packed)]
+struct Packed {
+    tag: u8,
+    pair: Pair,
+    word: u32,
+    long: u64,
+}
+
+fn linear_raw_pointers() {
+    let record = Numbers { pair: bytes(), nums: [1_u32, 2, 3] };
+    print_u32(read_raw(&raw const record.nums[1]));
+    print_u32(sum_raw(&raw const record.nums[0], 3));
+    let mut packed = Packed { tag: 1, pair: bytes(), word: 0x0102_0304, long: 1 << 40 };
+    print_u32(unsafe { (&raw const packed.word).read_unaligned() });
+    unsafe { (&raw mut packed.long).write_unaligned(5) };
+    print_u64(unsafe { (&raw const packed.long).read_unaligned() });
+    let shifted = unsafe { (&raw const record.nums[0]).cast::<u8>().add(1).cast::<u32>() };
+    print_u32(unsafe { shifted.read_unaligned() });
+}
+
+/// Every field is called like a key of the runtime's own records.
+struct Ring<T: ?Sized> {
+    buf: u32,
+    off: u32,
+    len: u32,
+    ptr: u32,
+    meta: u32,
+    tail: T,
+}
+
+#[inline(never)]
+fn turn(ring: &mut Ring<[u32]>) -> u32 {
+    ring.off += 1;
+    ring.tail[1] += ring.buf;
+    ring.off * 1000 + ring.len + ring.ptr + ring.meta + ring.tail[1]
+}
+
+fn fields_named_like_the_runtime() {
+    let mut ring = Ring { buf: 5, off: 1, len: 3, ptr: 4, meta: 6, tail: [1_u32, 2, 3] };
+    print_u32(turn(&mut ring));
+    let mut boxed: Box<Ring<[u32]>> = Box::new(ring);
+    print_u32(turn(&mut boxed));
+}
+
+fn nested_str_tail() {
+    let nested = Header { prefix: 1, tail: Header { prefix: 2, tail: *b"leaf" } };
+    let bytes: &Header<Header<[u8]>> = &nested;
+    let text = ptr::from_ref(bytes) as *const Header<Header<str>>;
+    let text = unsafe { &*text };
+    print_u64(text.tail.prefix);
+    print_str(&text.tail.tail);
+}
+
 #[unsafe(no_mangle)]
 pub fn rust_entry() {
     hybrid_fields();
@@ -423,4 +603,11 @@ pub fn rust_entry() {
     linear_tail_slices_and_copy();
     object_nested_slice_tail();
     hybrid_payload_enum_header();
+    linear_from_the_end();
+    linear_copies_know_their_elements();
+    linear_elements_of_every_kind();
+    linear_unsized_chain();
+    linear_raw_pointers();
+    fields_named_like_the_runtime();
+    nested_str_tail();
 }

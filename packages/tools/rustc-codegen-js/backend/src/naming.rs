@@ -69,6 +69,17 @@ pub(crate) const CONST_PREFIX: &str = "c";
 /// with runtime, DOM, or JS built-in properties.
 pub(crate) const FIELD_MANGLE_PREFIX: &str = "$f$";
 
+/// The keys the runtime recognizes its own records by (`ptr/`, "Forms"), which no Rust field may
+/// use. The others a record can have, such as `sc`, are only looked for once one of these is there.
+pub(crate) const RUNTIME_KEYS: &[&str] =
+    &["buf", "off", "len", "ptr", "meta", "_enumLinAddr", "_enumWrite"];
+
+/// Whether a field called `name` is escaped: a reserved key, or one that an escape could produce.
+fn is_reserved_field(name: &str) -> bool {
+    let key = name.trim_end_matches('_');
+    key == crate::value::TAG || RUNTIME_KEYS.contains(&key)
+}
+
 /// Whether `name` is one of the hoisted constants [`crate::cgu::CguCx::hoist`] invents.
 ///
 /// Such a name is `loc$h<16 hex digits>`, `s$h<16 hex digits>` or `c$h<16 hex digits>` exactly,
@@ -184,25 +195,6 @@ impl<'tcx> Namer<'tcx> {
         }
     }
 
-    /// The name of the interned clone helper for an aggregate type `ty`.
-    ///
-    /// Uses the same cross-crate stable hash as [`Namer::vtable_name`] so identical helpers
-    /// interned in different crates share one name and deduplicate cleanly at link time.
-    pub(crate) fn clone_name(&self, ty: Ty<'tcx>) -> JsName {
-        let erased_ty = self.tcx.erase_and_anonymize_regions(ty);
-        let hash = self.tcx.with_stable_hashing_context(|mut hcx| {
-            let mut hasher = StableHasher::new();
-            erased_ty.stable_hash(&mut hcx, &mut hasher);
-            hasher.finish::<Hash64>()
-        });
-        let ty_str = self.stable_ty(ty);
-        let path = format!("clone::{ty_str}");
-        let key = format!("clone\u{1}{:016x}", hash.as_u64());
-        match self.style {
-            NameStyle::Readable | NameStyle::Mangled => JsName::new(readable(&path, &key)),
-        }
-    }
-
     /// A spelling of `ty` that every crate in a program agrees on.
     ///
     /// `format!("{ty}")` will not do. rustc prints a path relative to the crate printing it, and it
@@ -300,7 +292,7 @@ impl<'tcx> Namer<'tcx> {
 
     /// The name of a synthetic item that has no `DefId` and no type to describe it.
     pub(crate) fn synthetic_name(&self, prefix: &str, key: &str) -> JsName {
-        JsName::new(readable(prefix, key))
+        synthetic_name(prefix, key)
     }
 
     /// The property name of one field of a struct or enum variant.
@@ -313,7 +305,13 @@ impl<'tcx> Namer<'tcx> {
     /// would otherwise overwrite the tag with its own value, which is a silent wrong answer rather
     /// than a rejection. Structs are escaped the same way so that one field name has one spelling
     /// wherever it appears.
-    /// Formats a sanitized Rust field name (escaping numeric names and `TAG`), adding
+    ///
+    /// The runtime tells a pointer record from an aggregate by its keys ([`RUNTIME_KEYS`]), so a
+    /// field named like one of them is escaped too: a `struct Ring { buf, off, .. }` whose fields
+    /// kept their names would *be* a slot to every helper that looked at it. The escape appends an
+    /// underscore to a name that is such a key with any number of them, so no two fields meet.
+    ///
+    /// Formats a sanitized Rust field name (escaping numeric names and reserved keys), adding
     /// [`FIELD_MANGLE_PREFIX`] under `js-minify` so the link-time property mangler can shorten it.
     ///
     /// Leaves runtime-inspected ABI fields unprefixed: `wasm-bindgen`'s `WasmRet` (`prim1`..`prim4`),
@@ -321,7 +319,7 @@ impl<'tcx> Namer<'tcx> {
     pub(crate) fn field_ident(name: &str) -> String {
         let base = if name.starts_with(|c: char| c.is_ascii_digit()) {
             format!("_{name}")
-        } else if name == crate::value::TAG {
+        } else if is_reserved_field(name) {
             format!("{name}_")
         } else {
             jsast::sanitize_ident(name)
@@ -444,6 +442,11 @@ impl<'tcx> Namer<'tcx> {
     }
 }
 
+/// The name of an item that the backend made up, which says what `key` is by no more than a hash.
+pub(crate) fn synthetic_name(prefix: &str, key: &str) -> JsName {
+    JsName::new(readable(prefix, key))
+}
+
 /// Sanitizes a Rust path into an identifier and appends a hash of `key`.
 ///
 /// `::` becomes `$`; everything outside `[A-Za-z0-9_]` becomes `_`, with runs collapsed. The
@@ -549,5 +552,20 @@ mod tests {
         assert_eq!(readable("a::b", "sym"), readable("a::b", "sym"));
         assert_ne!(readable("a::b", "sym1"), readable("a::b", "sym2"));
         assert_eq!(readable("a::b", "k"), format!("a$b$h{:016x}", hash64("k")));
+    }
+    /// `struct Ring<T: ?Sized> { buf: T, off: u32 }` is not a pointer record, and none of its fields
+    /// may meet another one by being escaped.
+    #[test]
+    fn fields_never_spell_a_key_the_runtime_looks_for() {
+        for key in RUNTIME_KEYS.iter().copied().chain([crate::value::TAG]) {
+            assert!(is_reserved_field(key), "{key}");
+            assert!(is_reserved_field(&format!("{key}_")), "{key}_");
+            assert!(is_reserved_field(&format!("{key}__")), "{key}__");
+            assert!(!is_reserved_field(&format!("{key}s")), "{key}s");
+            assert!(!is_reserved_field(&format!("_{key}x")), "_{key}x");
+        }
+        for name in ["head", "offset", "length", "buffer", "0", "_", "_0"] {
+            assert!(!is_reserved_field(name), "{name}");
+        }
     }
 }

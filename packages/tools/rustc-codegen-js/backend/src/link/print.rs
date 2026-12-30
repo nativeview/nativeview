@@ -331,16 +331,19 @@ pub(super) fn report_zombies(
     }
 }
 
-/// The reachable items: imports, then module level bindings, then everything else.
+/// The items `names` lists, in print order: imports, then module level bindings, each after the
+/// ones it reads, then everything else.
+///
+/// Those items and no others. A binding of another file may be read here too, but the unit imports
+/// it, and a module has run by the time the one that imports it starts.
 pub(super) fn order<'a>(
     table: &'a BTreeMap<JsName, LinkItem>,
-    reachable: &'a [JsName],
+    names: &'a [JsName],
 ) -> Vec<&'a LinkItem> {
-    let mut names: Vec<&JsName> = reachable.iter().collect();
+    let mut names: Vec<&JsName> = names.iter().collect();
     names.sort();
 
     let mut out: Vec<&LinkItem> = Vec::with_capacity(names.len());
-    let mut placed: std::collections::HashSet<&JsName> = std::collections::HashSet::new();
 
     let mut imports: Vec<&LinkItem> = names
         .iter()
@@ -353,23 +356,22 @@ pub(super) fn order<'a>(
     fn visit<'a>(
         name: &'a JsName,
         table: &'a BTreeMap<JsName, LinkItem>,
-        placed: &mut std::collections::HashSet<&'a JsName>,
+        waiting: &mut std::collections::HashSet<&'a JsName>,
         out: &mut Vec<&'a LinkItem>,
     ) {
-        let Some((key, item)) = table.get_key_value(name) else { return };
-        if !item.kind.is_binding() || !placed.insert(key) {
+        let Some(item) = table.get(name) else { return };
+        if !item.kind.is_binding() || !waiting.remove(name) {
             return;
         }
         for referenced in &item.refs {
-            if table.get(referenced).is_some_and(|item| item.kind.is_binding()) {
-                visit(referenced, table, placed, out);
-            }
+            visit(referenced, table, waiting, out);
         }
         out.push(item);
     }
 
+    let mut waiting: std::collections::HashSet<&JsName> = names.iter().copied().collect();
     for name in &names {
-        visit(name, table, &mut placed, &mut out);
+        visit(name, table, &mut waiting, &mut out);
     }
     for name in &names {
         if let Some(item) = table.get(*name)
@@ -380,4 +382,44 @@ pub(super) fn order<'a>(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_unit_holds_its_own_bindings_in_reading_order_and_none_of_another_file() {
+        let item = |name: &str, kind, refs: &[&str]| {
+            LinkItem::for_test(name, kind, "", refs, Linkage::internal())
+        };
+        let table: BTreeMap<JsName, LinkItem> = [
+            item("a_table", ItemKind::Const, &["common", "z_leaf", "run"]),
+            item("b_cycle", ItemKind::Static, &["c_cycle"]),
+            item("c_cycle", ItemKind::Static, &["b_cycle"]),
+            item("common", ItemKind::Const, &["common_leaf"]),
+            item("common_leaf", ItemKind::Const, &[]),
+            item("run", ItemKind::Fn, &["a_table"]),
+            item("shim", ItemKind::Import, &[]),
+            item("z_leaf", ItemKind::Vtable, &["common_leaf"]),
+        ]
+        .map(|item| (item.name.clone(), item))
+        .into();
+        let ordered = |names: &[&str]| -> Vec<String> {
+            let names: Vec<JsName> =
+                names.iter().map(|name| JsName::new((*name).to_owned())).collect();
+            order(&table, &names).into_iter().map(|item| item.name.as_str().to_owned()).collect()
+        };
+
+        // One file with everything in it.
+        let every: Vec<&str> = table.keys().map(JsName::as_str).collect();
+        assert_eq!(
+            ordered(&every),
+            ["shim", "common_leaf", "common", "z_leaf", "a_table", "c_cycle", "b_cycle", "run"]
+        );
+        // `common` and `common_leaf` are another file's: this one imports them, and a second
+        // declaration of an imported name does not parse.
+        assert_eq!(ordered(&["run", "a_table", "z_leaf", "shim"]), ["shim", "z_leaf", "a_table", "run"]);
+        assert_eq!(ordered(&["common", "common_leaf"]), ["common_leaf", "common"]);
+    }
 }

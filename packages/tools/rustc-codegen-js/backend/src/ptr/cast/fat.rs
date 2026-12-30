@@ -1,7 +1,7 @@
 //! Reference <-> raw pointer conversions and fat-pointer assembly.
 
 use super::super::*;
-use super::sequenced;
+use super::{sequenced, thin};
 
 /// `&value as *const T`: the raw pointer a reference to `pointee` becomes.
 ///
@@ -72,6 +72,7 @@ pub(crate) fn raw_to_ref<'tcx>(fx: &FnCx<'_, 'tcx>, pointee: Ty<'tcx>, raw: Expr
 pub(crate) fn build_fat<'tcx>(
     fx: &FnCx<'_, 'tcx>,
     pointee: Ty<'tcx>,
+    is_mut: bool,
     data: Expr,
     meta: Expr,
 ) -> Expr {
@@ -91,9 +92,12 @@ pub(crate) fn build_fat<'tcx>(
             jsast::rt_call("chunk_slice", vec![data, meta, jsast::num(width as f64)])
         }
         ty::Slice(element) if size_of(fx.tcx, element) == Some(1) => {
-            jsast::rt_call("slice", vec![data, meta])
+            jsast::rt_call(slice_helper(is_mut), vec![data, meta])
         }
-        ty::Slice(_) => fat_slice(slot_buf(data.clone()), slot_off(data), meta),
+        ty::Slice(_) => {
+            let (setup, data) = reread(fx, data, &[BUF, OFF]);
+            sequenced(setup, fat_slice(slot_buf(data.clone()), slot_off(data), meta))
+        }
         // `str::from_raw_parts(p, n)`: the `n` bytes at `p`, decoded back into the JavaScript
         // string a `&str` is.
         ty::Str => {
@@ -108,38 +112,27 @@ pub(crate) fn build_fat<'tcx>(
         // The work is in the erasure the data pointer arrived through. `from_raw_parts` takes a
         // `*const impl Thin`, and `with_metadata_of` -- which is how `byte_offset`, `byte_add` and
         // `byte_sub` are all written -- passes `self as *const ()`. For a `*const i32` that value
-        // is the scaled byte slot `cast::<u8>()` produced, and keying it back into `i32`s is the
+        // is the byte slot `cast::<u8>()` produced, and keying it back into `i32`s is the
         // whole of the round trip; for a `*const u8` it is already the slot. Nothing in the type
         // says which, so `__rt.thin` asks the record, the same way `__rt.unwindow` does.
         _ if pointee.is_sized(fx.tcx, typing_env()) => {
             let size = size_of(fx.tcx, pointee).unwrap_or(0);
-            let mut args = vec![data, jsast::num(size as f64)];
-            if matches!(pointee.kind(), ty::Adt(def, _) if def.is_struct()) {
-                args.push(jsast::num(1.0));
-            }
-            jsast::rt_call("thin", args)
+            let is_struct = matches!(pointee.kind(), ty::Adt(def, _) if def.is_struct());
+            thin(data, size, is_struct.then(|| jsast::num(1)), fx.cgu.elem_kind(pointee))
         }
         // A struct with an unsized tail, rebuilt from the fresh `*mut u8` its block was allocated
         // as. `with_metadata_of` is the spelling -- `allocate_for_ptr_in` hands the raw block and
         // the metadata of the value being copied into it -- and the reshape is the same one the
-        // pointer cast performs, from the other arrival state (`runtime/shim.js`).
+        // pointer cast performs, from the other arrival state (`runtime/heap.js`).
         _ => {
-            let element = crate::value::unsized_tail(fx.tcx, pointee).and_then(|tail| match tail
-                .kind()
-            {
-                ty::Slice(element) => size_of(fx.tcx, element),
-                ty::Str => Some(1),
-                _ => None,
-            });
+            let element = tail_element_size(fx, pointee);
             match element {
-                Some(element_size) => jsast::rt_call(
-                    "retype_rc",
-                    vec![
-                        data,
-                        crate::alloc_support::header_factory(fx.cgu, pointee),
-                        jsast::num(element_size as f64),
-                        meta,
-                    ],
+                Some(element_size) => crate::alloc_support::header_and_tail(
+                    fx.cgu,
+                    pointee,
+                    data,
+                    element_size,
+                    meta,
                 ),
                 None => fx.zombie(format!(
                     "a pointer to `{pointee}` cannot be rebuilt from a thin data pointer by \
@@ -147,5 +140,21 @@ pub(crate) fn build_fat<'tcx>(
                 )),
             }
         }
+    }
+}
+
+/// What builds a slice out of a data pointer that may point at the bytes of something wider. Those
+/// that nobody writes to are copied out, which makes them as fast to read as any others.
+pub(crate) fn slice_helper(is_mut: bool) -> &'static str {
+    if is_mut { "slice_mut" } else { "slice" }
+}
+
+/// The size of one element of the slice or `str` a struct with an unsized tail ends in, however
+/// many structs deep. `None` for any other tail.
+pub(super) fn tail_element_size<'tcx>(fx: &FnCx<'_, 'tcx>, ty: Ty<'tcx>) -> Option<u64> {
+    match crate::value::leaf_unsized_tail(fx.tcx, ty).kind() {
+        ty::Slice(element) => size_of(fx.tcx, element),
+        ty::Str => Some(1),
+        _ => None,
     }
 }

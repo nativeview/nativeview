@@ -36,9 +36,12 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
 
         if read_modify_write {
             let old = self.temp(read());
-            let updated = match self.atomic_update(name, pointee, old.clone()) {
-                Ok(updated) => updated,
-                Err(outcome) => return Some(outcome),
+            let updated = value::int_of(self.fx.tcx, pointee)
+                .and_then(|int| numeric::update(name, int, old.clone(), self.arg(1)));
+            let Some(updated) = updated else {
+                return Some(self.unsupported(format!(
+                    "an atomic `{name}` on `{pointee}` is not supported by rustc_codegen_js"
+                )));
             };
             self.prelude.borrow_mut().extend(write(updated));
             return Some(Outcome::Value(old));
@@ -68,50 +71,4 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
             }
         })
     }
-
-    /// The new value a read-modify-write atomic stores, given the old one.
-    pub(super) fn atomic_update(
-        &self,
-        name: &str,
-        pointee: Ty<'tcx>,
-        old: Expr,
-    ) -> Result<Expr, Outcome> {
-        let operand = self.arg(1);
-        if matches!(name, "max" | "min" | "umax" | "umin") {
-            if !compares_by_value(pointee) {
-                return Err(self.unsupported(format!(
-                    "an atomic `{name}` on `{pointee}` is not supported by rustc_codegen_js"
-                )));
-            }
-            // An unsigned value is already non-negative in both representations — a number is
-            // masked with `>>> 0`, a `BigInt` with `asUintN` — so `<` is the right comparison for
-            // the signed and unsigned forms alike.
-            let take_operand = if name.ends_with("max") {
-                jsast::binary(JsBinOp::Gt, operand.clone(), old.clone())
-            } else {
-                jsast::binary(JsBinOp::Lt, operand.clone(), old.clone())
-            };
-            return Ok(jsast::cond(take_operand, operand, old));
-        }
-
-        let Some((signed, bits)) = int_info(self.fx.tcx, pointee) else {
-            return Err(self.unsupported(format!(
-                "an atomic `{name}` on `{pointee}` is not supported by rustc_codegen_js"
-            )));
-        };
-        let repr = int_repr(pointee);
-        let combined = match name {
-            "xadd" => jsast::binary(JsBinOp::Add, old, operand),
-            "xsub" => jsast::binary(JsBinOp::Sub, old, operand),
-            "and" => jsast::binary(JsBinOp::BitAnd, old, operand),
-            "or" => jsast::binary(JsBinOp::BitOr, old, operand),
-            "xor" => jsast::binary(JsBinOp::BitXor, old, operand),
-            _ => jsast::bit_not(jsast::binary(JsBinOp::BitAnd, old, operand)),
-        };
-        Ok(mask(repr, signed, bits, combined))
-    }
-
-    // ---------------------------------------------------------------------------------------
-    // Plumbing
-    // ---------------------------------------------------------------------------------------
 }

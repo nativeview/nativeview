@@ -12,10 +12,8 @@ use super::*;
 /// signed element count, so a subtraction reaches this with a negated operand. The inverse is
 /// `ptr_offset_from`, which is `a.off - b.off` in elements and `(a.off - b.off) * size` in bytes.
 ///
-/// A scaled slot's offset is already in bytes, and its pointee is a byte, so `off + count` is the
-/// same expression — but `sc` has to survive the copy or the slot could never be unscaled again.
-/// It is carried only where the pointee is one byte wide, which is the only pointee a scaled slot
-/// can have.
+/// A byte pointer into wider values has to stay one, or it could never be cast back, so a pointee
+/// of one byte goes through `__rt.offset`.
 ///
 /// **A pointer that is an address gets a record here rather than `address + count * size`**, and
 /// that is a deliberate division of labour with [`wrapping_add`]. The three forms cannot be told
@@ -51,7 +49,7 @@ pub(crate) fn add<'tcx>(
     match size {
         // Under the hybrid memory model, `*mut u8` / `*const u8` (1-byte pointees) cross
         // between Object-model `core`/`alloc` helpers and linear memory addresses (numbers).
-        // `__rt.offset` handles both numbers and `{ buf, off, sc }` slots.
+        // `__rt.offset` handles both, and byte slots.
         Some(1) => jsast::rt_call("offset", vec![pointer, count, jsast::num(1)]),
         _ => {
             let off = jsast::binary(JsBinOp::Add, slot_off(pointer.clone()), count);
@@ -65,8 +63,8 @@ pub(crate) fn add<'tcx>(
 /// `arith_offset` — which is what `ptr::wrapping_add`, `wrapping_offset` and `wrapping_byte_add`
 /// call — is the offset Rust allows on a pointer with no provenance, so this is the one place that
 /// has to tell a record from an address, and `__rt.offset(p, count, size)` does it at run time: a
-/// number moves by `count * size` bytes, a slot gets a new record, and a scaled slot keeps its
-/// `sc`. The strict form ([`add`]) stays inline for the sake of the fold; the division of labour
+/// number moves by `count * size` bytes, a slot gets a new record, and a byte slot stays
+/// one. The strict form ([`add`]) stays inline for the sake of the fold; the division of labour
 /// is spelled out there.
 ///
 /// The address arm is not a curiosity: a slice of a zero sized element counts its length by
@@ -89,8 +87,8 @@ pub(crate) fn wrapping_add<'tcx>(
 /// `a.offset_from(b)`: how many `pointee`s apart two pointers into one buffer are.
 ///
 /// `off` counts pointee units, so this is exactly `a.off - b.off` — no division, and no rounding
-/// to worry about in either direction. It answers for a scaled slot too, whose `off` is in bytes
-/// and whose pointee is a byte.
+/// to worry about in either direction. It answers for a byte slot too, whose `off` is in bytes and
+/// whose pointee is a byte.
 ///
 /// `ptr_offset_from_unsigned` is the same expression: Rust promises the difference is
 /// non-negative, and a `usize` is the same JavaScript number a non-negative `isize` is.
@@ -170,11 +168,9 @@ pub(crate) fn cmp<'tcx>(
 
 /// The address of `pointer`, as the integer a `ptr as usize` cast produces.
 ///
-/// Not implemented yet: the pointer value is handed back as it is, which is exact for an address
-/// and meaningless for a record. The specification: `__rt.addr(p, size_of::<pointee>())`, which
-/// assigns every buffer a synthetic base address of `4096 * n` on first sight (a `WeakMap`, so the
-/// same buffer keeps its base) and returns `base + off * size`, or `base + off` for a scaled slot,
-/// or the number itself for an address.
+/// `__rt.addr(p, size_of::<pointee>())` gives every buffer a synthetic base address of `4096 * n` on
+/// first sight (a `WeakMap`, so the same buffer keeps its base) and returns `base + off * size`, or
+/// the number itself for an address.
 ///
 /// The scheme is chosen for four guarantees rather than convenience:
 ///

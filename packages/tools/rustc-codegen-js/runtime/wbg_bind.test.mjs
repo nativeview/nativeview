@@ -1,31 +1,11 @@
 // Edge-case tests for runtime/wbg_bind.js lazy stubs, live bindings, and fast paths.
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import vm from "node:vm";
-import { fileURLToPath } from "node:url";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-
-function loadRuntime() {
-  const ctx = vm.createContext({
-    console, TextDecoder, TextEncoder, Uint8Array, Int8Array, Uint16Array, Int16Array,
-    Uint32Array, Int32Array, Float32Array, Float64Array, Uint8ClampedArray,
-    ArrayBuffer, DataView, Map, Set, WeakMap, WeakSet, Proxy, Reflect, Symbol,
-    BigInt, Object, Array, Number, String, Boolean, Error, TypeError, RangeError,
-    Math, Date, JSON, Promise, RegExp, Function, FinalizationRegistry,
-  });
-  ctx.globalThis = ctx;
-  for (const part of ["core", "pointer", "runs", "casts", "text", "heap", "host", "hmap", "linear", "wbg", "wbg_bind"]) {
-    const src = fs.readFileSync(path.join(here, `${part}.js`), "utf8");
-    vm.runInContext(src, ctx, { filename: `${part}.js` });
-  }
-  return ctx;
-}
+import { loadBindgen } from "./testing.mjs";
 
 // 1. Free-function fast path tracks live replacement of global and namespaced bindings + `this`.
 {
-  const ctx = loadRuntime();
+  const ctx = loadBindgen();
   const rt = ctx.__rt;
   ctx.__wbg_rt = { malloc: (n, a) => rt.lin_alloc(n, a), exn_store: () => {} };
   ctx.globalFn = (x) => x + 1;
@@ -58,7 +38,7 @@ function loadRuntime() {
 
 // 2. Lazy `materializeImport` failures are caught cleanly when `catch: true`.
 {
-  const ctx = loadRuntime();
+  const ctx = loadBindgen();
   const rt = ctx.__rt;
   const caught = [];
   ctx.__wbg_rt = { malloc: (n, a) => rt.lin_alloc(n, a), exn_store: (i) => caught.push(rt._wbg.getObject(i)) };
@@ -86,8 +66,8 @@ function loadRuntime() {
 
 // 3. Method `this`, `null` vs `0`, optional/`undefined`, externref slot reuse, and two instances.
 {
-  const ctx1 = loadRuntime();
-  const ctx2 = loadRuntime();
+  const ctx1 = loadBindgen();
+  const ctx2 = loadBindgen();
   for (const [ctx, label] of [[ctx1, "one"], [ctx2, "two"]]) {
     const rt = ctx.__rt;
     ctx.__wbg_rt = { malloc: (n, a) => rt.lin_alloc(n, a), exn_store: () => {} };
@@ -143,4 +123,134 @@ function loadRuntime() {
   }
   // Two instances remain isolated.
   assert.notEqual(ctx1.__rt, ctx2.__rt);
+}
+
+// A snippet is a module: it has an `import.meta`, and it is strict.
+{
+  const probe = `export function url() { return typeof import.meta !== "undefined" ? import.meta.url : "none"; }
+export function spread() { return { ...import.meta }.url + ";" + [import.meta,import . meta].length; }
+export function other(o) { return o.import.meta + "important.metal"; }
+export function strict() { return (function () { return this === undefined; })(); }`;
+  const url = [15, 0, 0, 18, 18];
+  const program = (ctx, more) => {
+    const rt = ctx.__rt;
+    ctx.__wbg_rt = { malloc: (n, a) => rt.lin_alloc(n, a) };
+    const desc = (tags) => () => { for (const tag of tags) rt.__wbindgen_describe(tag); };
+    const imports = [
+      { kind: "fn", shim: "__wbg_url", module: { inline: 0 }, name: "url", desc: desc(url) },
+      { kind: "fn", shim: "__wbg_spread", module: { inline: 0 }, name: "spread", desc: desc(url) },
+      { kind: "fn", shim: "__wbg_other", module: { inline: 0 }, name: "other", desc: desc([15, 0, 1, 24, 18, 18]) },
+      { kind: "fn", shim: "__wbg_strict", module: { inline: 0 }, name: "strict", desc: desc([15, 0, 0, 14, 14]) },
+      { kind: "fn", shim: "__wbg_outer", module: { named: "k-1/js/outer.js" }, name: "outer", desc: desc(url) },
+    ];
+    ctx.__wbg_local_modules = {
+      "k-1/js/outer.js": 'import { url } from "./inner.js";\nexport function outer() { return import.meta.url + "|" + url(); }',
+      "k-1/js/inner.js": "export function url() { return import.meta.url; }",
+    };
+    return { inline_js: [probe], imports, exports: [], ...more };
+  };
+  const read = (rt, shim, ...args) => {
+    const { prim1, prim2 } = rt[shim](...args);
+    return rt._wbg.readString(prim1, prim2);
+  };
+
+  // The module that carries the program hands over its own.
+  let ctx = loadBindgen();
+  let rt = ctx.__rt;
+  ctx.__wbg_programs = [program(ctx, { meta: import.meta })];
+  rt.initWbg();
+  assert.equal(read(rt, "__wbg_url"), import.meta.url);
+  assert.equal(read(rt, "__wbg_spread"), `${import.meta.url};2`);
+  assert.equal(read(rt, "__wbg_outer"), `${import.meta.url}|${import.meta.url}`);
+  assert.equal(read(rt, "__wbg_other", rt._wbg.addHeapObject({ import: { meta: "a field, " } })), "a field, important.metal");
+  assert.equal(rt.__wbg_strict().prim1, 1);
+
+  // Each lazy chunk brings its own.
+  ctx = loadBindgen();
+  rt = ctx.__rt;
+  rt.bindWbgChunk([program(ctx, { meta: { url: "https://a.test/chunk_a.js" } })]);
+  assert.equal(read(rt, "__wbg_url"), "https://a.test/chunk_a.js");
+  rt.bindWbgChunk([program(ctx, { meta: { url: "https://a.test/chunk_b.js" } })]);
+  assert.equal(read(rt, "__wbg_url"), "https://a.test/chunk_b.js");
+
+  // A classic script has none. What it resolves addresses against stands in.
+  for (const [globals, expected] of [
+    [{ document: { baseURI: "https://a.test/base/" }, location: { href: "https://a.test/page" } }, "https://a.test/base/"],
+    [{ location: { href: "https://a.test/worker.js" } }, "https://a.test/worker.js"],
+  ]) {
+    ctx = Object.assign(loadBindgen(), globals);
+    rt = ctx.__rt;
+    ctx.__wbg_programs = [program(ctx)];
+    rt.initWbg();
+    assert.equal(read(rt, "__wbg_url"), expected);
+  }
+}
+
+// A closure is destroyed once: when both the program and every call of it have let go, or else when
+// JavaScript has. That is told by the registry, which must not hear of one that is gone.
+{
+  const ctx = loadBindgen();
+  const rt = ctx.__rt;
+  const { T, decodeFromWasm } = rt._wbg;
+  const destroyed = [];
+  ctx.__wbg_rt = { destroy_closure: (a, b) => destroyed.push([a, b]) };
+  let call;
+  const shimIdx = rt.handle_of((a, b) => call(a, b));
+  const make = (a, { owned = true, mutable = false } = {}) => {
+    const fn = { shimIdx, args: [], ret: { tag: T.UNIT } };
+    return decodeFromWasm({ tag: T.CLOSURE, owned, mutable, fn }, a, 7);
+  };
+  // What the collector does to a closure that nobody has: it is told what was registered with it.
+  const registry = [];
+  const { register, unregister } = FinalizationRegistry.prototype;
+  FinalizationRegistry.prototype.register = function (target, held, token) { registry.push({ held, token, of: this }); };
+  FinalizationRegistry.prototype.unregister = (token) => {
+    const at = registry.findIndex((entry) => entry.token === token);
+    if (at >= 0) registry.splice(at, 1);
+    return at >= 0;
+  };
+  try {
+    for (const mutable of [false, true]) {
+      // Dropped by the program.
+      const dropped = make(1, { mutable });
+      assert.equal(registry.length, 1);
+      dropped._wbg_cb_unref();
+      assert.deepEqual([destroyed.splice(0), registry.length], [[[1, 7]], 0]);
+      assert.throws(() => dropped(), /after being dropped/);
+      assert.deepEqual(destroyed.splice(0), []);
+
+      // Dropped while it runs, and by a call inside of that one.
+      const own = make(2, { mutable });
+      const seen = [];
+      call = (a) => {
+        seen.push(a);
+        if (seen.length === 1 && !mutable) own();
+        else own._wbg_cb_unref();
+        assert.deepEqual(destroyed, []);
+      };
+      own();
+      assert.deepEqual([seen, destroyed.splice(0), registry.length], [mutable ? [2] : [2, 2], [[2, 7]], 0]);
+      assert.throws(() => own(), /after being dropped/);
+
+      // One that throws is destroyed as well.
+      const fails = make(3, { mutable });
+      call = () => { fails._wbg_cb_unref(); throw new Error("inside"); };
+      assert.throws(() => fails(), /inside/);
+      assert.deepEqual([destroyed.splice(0), registry.length], [[[3, 7]], 0]);
+
+      // Kept: every call finds it as it was, and the collector is left to end it.
+      const kept = make(4, { mutable });
+      call = (a) => assert.equal(a, 4);
+      kept();
+      kept();
+      assert.deepEqual([destroyed.length, registry.length, registry[0].held.a], [0, 1, 4]);
+      registry.length = 0;
+    }
+    // One that is only lent is nobody's to destroy.
+    const lent = make(5, { owned: false });
+    lent._wbg_cb_unref();
+    assert.deepEqual([destroyed.length, registry.length], [0, 0]);
+  } finally {
+    Object.assign(FinalizationRegistry.prototype, { register, unregister });
+  }
 }

@@ -56,30 +56,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
     ) -> Vec<Stmt> {
         let tcx = self.tcx;
         let func_ty = self.monomorphize(func.ty(&self.mir.local_decls, tcx));
-        // At low MIR optimization levels `pointer::cast`, `NonNull::cast`, and `mem::transmute_copy`
-        // remain calls into `core`. Diagnose word-storage erasure here so the error points at the
-        // application span rather than `core`'s generic body.
-        if let ty::FnDef(id, generic_args) = func_ty.kind()
-            && tcx.crate_name(id.krate) == rustc_span::sym::core
-            && let [src] = args
-        {
-            let item_name = tcx.opt_item_name(id);
-            match item_name.as_ref().map(|name| name.as_str()) {
-                Some("cast") => {
-                    let target = self.monomorphize(destination.ty(&self.mir.local_decls, tcx).ty);
-                    self.check_word_cast(&src.node, target);
-                }
-                Some("transmute_copy") => {
-                    if let Some(ga) = generic_args.no_bound_vars()
-                        && let (Some(src_ty), Some(dst_ty)) =
-                            (ga.types().next(), ga.types().nth(1))
-                    {
-                        self.check_word_transmute(Some(&src.node), src_ty, dst_ty);
-                    }
-                }
-                _ => {}
-            }
-        }
+        self.check_cast_call(func_ty, args, destination);
         let fn_sig = func_ty.fn_sig(tcx);
         let is_rust_call = fn_sig.abi() == ExternAbi::RustCall;
         // Set below, once the callee resolves: a `#[track_caller]` callee takes the caller's
@@ -128,11 +105,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         ])
                     };
                     let transmuted = crate::intrinsics::codegen_transmute(self, src_ty, dst_ty, val);
-                    let out = if crate::value::needs_clone(tcx, dst_ty) {
-                        crate::value::clone_expr(self.cgu, dst_ty, transmuted)
-                    } else {
-                        transmuted
-                    };
+                    let out = self.cgu.copy(dst_ty, transmuted);
                     return self.write_place(destination, out);
                 }
                 if tcx.is_foreign_item(def_id) {
@@ -194,26 +167,16 @@ impl<'tcx> FnCx<'_, 'tcx> {
                             ) {
                                 return stmts;
                             }
-                            // Otherwise fall back to the intrinsic's own MIR body. What the
-                            // collector emitted for it is an `InstanceKind::Item`, so the name has
-                            // to be built from that and not from this `Intrinsic` instance, which
-                            // no item is ever emitted under.
-                            //
-                            // The gate must mirror the mono collector's own rule: a
-                            // `must_be_overridden` intrinsic is never collected, so naming its
-                            // fallback here would emit a call to a function that does not exist
-                            // (`is_mir_available` alone can disagree with the collector on those).
-                            let must_override = tcx
-                                .intrinsic(def_id)
-                                .is_some_and(|intrinsic| intrinsic.must_be_overridden);
-                            if !must_override && tcx.is_mir_available(def_id) {
-                                let fallback = Instance::new_raw(def_id, instance.args);
-                                Callee::Direct(self.cgu.namer.fn_name(fallback).into_string())
-                            } else {
-                                return vec![jsast::expr_stmt(self.zombie(format!(
-                                    "intrinsic `{}` is not supported by rustc_codegen_js",
-                                    tcx.item_name(def_id)
-                                )))];
+                            match crate::intrinsics::fallback_body(tcx, instance) {
+                                Some(body) => {
+                                    Callee::Direct(self.cgu.namer.fn_name(body).into_string())
+                                }
+                                None => {
+                                    return vec![jsast::expr_stmt(self.zombie(format!(
+                                        "intrinsic `{}` is not supported by rustc_codegen_js",
+                                        tcx.item_name(def_id)
+                                    )))];
+                                }
                             }
                         }
                         // `idx` is an absolute vtable slot: `first_method_vtable_slot` counts the
@@ -244,7 +207,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
             args.iter().map(|arg| self.at(arg.span, || self.codegen_operand(&arg.node))).collect()
         };
         if tracks_caller {
-            arguments.push(crate::intrinsics::caller_location_argument(self, self.span()));
+            arguments.push(crate::intrinsics::caller_location_argument(self));
         }
 
         // A virtual call reads its receiver three times (twice for the vtable, once for the
@@ -360,11 +323,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     continue;
                 }
                 let element = jsast::index(pack_value.clone(), jsast::num(i as f64));
-                out.push(if crate::value::needs_clone(self.tcx, element_ty) {
-                    crate::value::clone_expr(self.cgu, element_ty, element)
-                } else {
-                    element
-                });
+                out.push(self.cgu.copy(element_ty, element));
             }
         });
         out

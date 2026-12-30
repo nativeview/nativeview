@@ -33,8 +33,9 @@ pub fn rust_entry() {
 
     unsafe { dealloc(block, layout) };
 
-    // The block is gone, and the cast through a pointer into it says so.
-    let again = block as *mut i32;
+    // The block is gone, and the cast through a pointer into it says so. An optimizer that knows it
+    // to be the same cast as the first would not make it, so it does not.
+    let again = core::hint::black_box(block) as *mut i32;
     print_i32(unsafe { *again });
 
     // Unreachable: the cast above throws.

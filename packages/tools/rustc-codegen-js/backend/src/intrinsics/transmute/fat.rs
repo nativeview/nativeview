@@ -58,16 +58,10 @@ pub(super) fn transmute_dyn_to_pair<'tcx>(
 ) -> Option<Expr> {
     let pair = two_word_int_aggregate(tcx, to_ty)?;
     let p = jsast::id(BYTES_PARAM);
-    let w0 = mask(
-        pair.ints[0].repr,
-        pair.ints[0].signed,
-        pair.ints[0].bits,
+    let w0 = pair.ints[0].wrap(
         jsast::rt_call("handle_of", vec![jsast::member(p.clone(), crate::ptr::PTR)]),
     );
-    let w1 = mask(
-        pair.ints[1].repr,
-        pair.ints[1].signed,
-        pair.ints[1].bits,
+    let w1 = pair.ints[1].wrap(
         jsast::rt_call("handle_of", vec![jsast::member(p, crate::ptr::META)]),
     );
     Some(jsast::call(jsast::arrow(vec![BYTES_PARAM.to_string()], pair.build(w0, w1)), vec![value]))
@@ -98,8 +92,7 @@ fn two_word_int_aggregate<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<TwoWo
     let ptr_bits = pointer_bits(tcx);
     let word_int = |t: Ty<'tcx>| -> Option<Int> {
         let t = value::peel_pattern(value::peel_transparent(tcx, t));
-        let (signed, bits) = int_info(tcx, t)?;
-        (bits == ptr_bits).then(|| Int { repr: int_repr(t), signed, bits })
+        value::int_of(tcx, t).filter(|int| int.bits == ptr_bits)
     };
     match value::peel_pattern(ty).kind() {
         ty::Tuple(elems) => {

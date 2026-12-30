@@ -1,11 +1,12 @@
 //! Terminator, callee-resolution, vtable-name, and binop extraction for MIR bodies.
 
 use rustc_abi::ExternAbi;
-use rustc_middle::mir::{self, BinOp, Operand, TerminatorKind};
+use rustc_middle::mir::{self, BinOp, Operand, TerminatorKind, UnOp};
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt};
-use rustc_span::Span;
 
+use crate::base::{assert_message, assert_panic, is_unchecked};
 use crate::cgu::CguCx;
+use crate::intrinsics::{caller_span, location_parts};
 use crate::ir::body::*;
 use crate::value::{self, typing_env};
 
@@ -51,7 +52,8 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
                 let func_ty = self.operand_ty(func);
                 let is_rust_call = func_ty.fn_sig(self.tcx).abi() == ExternAbi::RustCall;
                 let (callee, tracks_caller) = self.resolve_callee(func, func_ty);
-                let caller_loc = tracks_caller.then(|| caller_loc_parts(self.tcx, *fn_span)).flatten();
+                let source = mir::SourceInfo { span: *fn_span, ..term.source_info };
+                let caller_loc = tracks_caller.then(|| self.caller_loc(source));
                 IrTerm::Call {
                     callee,
                     is_rust_call,
@@ -61,14 +63,46 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
                     caller_loc,
                 }
             }
-            TerminatorKind::Assert { cond, expected, msg, target, .. } => IrTerm::Assert {
-                cond: self.extract_operand(cond),
-                expected: *expected,
-                msg: format!("{msg:?}"),
-                target: self.bb(*target),
-            },
+            TerminatorKind::Assert { msg, target, .. } if is_unchecked(self.tcx, msg) => {
+                IrTerm::Goto(self.bb(*target))
+            }
+            TerminatorKind::Assert { cond, expected, msg, target, .. } => {
+                let (callee, args, tracks_caller) = match assert_panic(self.tcx, msg) {
+                    Some((panic, args)) => (
+                        IrCallee::Direct(self.cgu.namer.fn_name(panic)),
+                        args.into_iter().map(|arg| self.extract_operand(arg)).collect(),
+                        panic.def.requires_caller_location(self.tcx),
+                    ),
+                    None => {
+                        let message = IrConst::Str(assert_message(msg).to_owned());
+                        (IrCallee::Runtime("js_abort".to_owned()), vec![IrOperand::Const(message)], false)
+                    }
+                };
+                let failed = self.add_block(IrTerm::Call {
+                    callee,
+                    is_rust_call: false,
+                    args,
+                    dest: IrPlace { local: 0, projections: Vec::new() },
+                    target: None,
+                    caller_loc: tracks_caller.then(|| self.caller_loc(term.source_info)),
+                });
+                IrTerm::SwitchInt {
+                    discr: self.extract_operand(cond),
+                    discr_ty: self.cgu.intern_type(self.tcx.types.bool),
+                    targets: vec![(u128::from(!*expected), failed)],
+                    otherwise: self.bb(*target),
+                }
+            }
             _ => IrTerm::Unreachable,
         }
+    }
+
+    fn caller_loc(&self, source: mir::SourceInfo) -> IrCallerLoc {
+        let Some(span) = caller_span(self.tcx, self.instance, self.mir, source) else {
+            return IrCallerLoc::Own;
+        };
+        let (file, line, column) = location_parts(self.tcx, span);
+        IrCallerLoc::At { file, line, column }
     }
 
     fn resolve_callee(&self, func: &Operand<'tcx>, func_ty: Ty<'tcx>) -> (IrCallee, bool) {
@@ -150,16 +184,19 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
                     else {
                         return (IrCallee::Unsupported(format!("unresolved `{func_ty}`")), false);
                     };
-                    let tracks = inst.def.requires_caller_location(self.tcx);
+                    let mut tracks = inst.def.requires_caller_location(self.tcx);
                     let callee = match inst.def {
                         ty::InstanceKind::Intrinsic(intr_id) => {
                             let name = self.tcx.item_name(intr_id).as_str().to_owned();
+                            tracks |= name == "caller_location";
                             let type_args = inst
                                 .args
                                 .types()
                                 .map(|t| self.cgu.intern_type(t))
                                 .collect();
-                            IrCallee::Intrinsic { name, type_args }
+                            let body = crate::intrinsics::fallback_body(self.tcx, inst);
+                            let body = body.map(|body| self.cgu.namer.fn_name(body));
+                            IrCallee::Intrinsic { name, type_args, body }
                         }
                         ty::InstanceKind::Virtual(_, slot) => IrCallee::Virtual { slot },
                         ty::InstanceKind::Shim(ty::ShimKind::DropGlue(_, None)) => IrCallee::Nop,
@@ -212,44 +249,48 @@ pub(super) fn unsize_vtable_name<'tcx>(
         return None;
     }
     let ty::Dynamic(preds, _) = to_tail.kind() else { return None };
-    let principal =
-        preds.principal().map(|p| cgu.tcx.instantiate_bound_regions_with_erased(p));
-    let _ = crate::vtable::vtable_expr(cgu, from_tail, principal);
-    Some(cgu.namer.vtable_name(from_tail, principal))
+    Some(crate::vtable::vtable(cgu, from_tail, crate::vtable::principal(cgu.tcx, preds)))
 }
 
-fn caller_loc_parts(tcx: TyCtxt<'_>, span: Span) -> Option<(String, u32, u32)> {
-    let loc = crate::names::location_of(tcx, span)?;
-    Some((loc.file, loc.line + 1, loc.col + 1))
+impl From<BinOp> for IrBinOp {
+    fn from(op: BinOp) -> Self {
+        match op {
+            BinOp::Add => IrBinOp::Add,
+            BinOp::AddUnchecked => IrBinOp::AddUnchecked,
+            BinOp::AddWithOverflow => IrBinOp::AddWithOverflow,
+            BinOp::Sub => IrBinOp::Sub,
+            BinOp::SubUnchecked => IrBinOp::SubUnchecked,
+            BinOp::SubWithOverflow => IrBinOp::SubWithOverflow,
+            BinOp::Mul => IrBinOp::Mul,
+            BinOp::MulUnchecked => IrBinOp::MulUnchecked,
+            BinOp::MulWithOverflow => IrBinOp::MulWithOverflow,
+            BinOp::Div => IrBinOp::Div,
+            BinOp::Rem => IrBinOp::Rem,
+            BinOp::BitXor => IrBinOp::BitXor,
+            BinOp::BitAnd => IrBinOp::BitAnd,
+            BinOp::BitOr => IrBinOp::BitOr,
+            BinOp::Shl => IrBinOp::Shl,
+            BinOp::ShlUnchecked => IrBinOp::ShlUnchecked,
+            BinOp::Shr => IrBinOp::Shr,
+            BinOp::ShrUnchecked => IrBinOp::ShrUnchecked,
+            BinOp::Eq => IrBinOp::Eq,
+            BinOp::Lt => IrBinOp::Lt,
+            BinOp::Le => IrBinOp::Le,
+            BinOp::Ne => IrBinOp::Ne,
+            BinOp::Ge => IrBinOp::Ge,
+            BinOp::Gt => IrBinOp::Gt,
+            BinOp::Cmp => IrBinOp::Cmp,
+            BinOp::Offset => IrBinOp::Offset,
+        }
+    }
 }
 
-pub(super) fn map_binop(op: BinOp) -> IrBinOp {
-    match op {
-        BinOp::Add => IrBinOp::Add,
-        BinOp::AddUnchecked => IrBinOp::AddUnchecked,
-        BinOp::AddWithOverflow => IrBinOp::AddWithOverflow,
-        BinOp::Sub => IrBinOp::Sub,
-        BinOp::SubUnchecked => IrBinOp::SubUnchecked,
-        BinOp::SubWithOverflow => IrBinOp::SubWithOverflow,
-        BinOp::Mul => IrBinOp::Mul,
-        BinOp::MulUnchecked => IrBinOp::MulUnchecked,
-        BinOp::MulWithOverflow => IrBinOp::MulWithOverflow,
-        BinOp::Div => IrBinOp::Div,
-        BinOp::Rem => IrBinOp::Rem,
-        BinOp::BitXor => IrBinOp::BitXor,
-        BinOp::BitAnd => IrBinOp::BitAnd,
-        BinOp::BitOr => IrBinOp::BitOr,
-        BinOp::Shl => IrBinOp::Shl,
-        BinOp::ShlUnchecked => IrBinOp::ShlUnchecked,
-        BinOp::Shr => IrBinOp::Shr,
-        BinOp::ShrUnchecked => IrBinOp::ShrUnchecked,
-        BinOp::Eq => IrBinOp::Eq,
-        BinOp::Lt => IrBinOp::Lt,
-        BinOp::Le => IrBinOp::Le,
-        BinOp::Ne => IrBinOp::Ne,
-        BinOp::Ge => IrBinOp::Ge,
-        BinOp::Gt => IrBinOp::Gt,
-        BinOp::Cmp => IrBinOp::Cmp,
-        BinOp::Offset => IrBinOp::Offset,
+impl From<UnOp> for IrUnOp {
+    fn from(op: UnOp) -> Self {
+        match op {
+            UnOp::Not => IrUnOp::Not,
+            UnOp::Neg => IrUnOp::Neg,
+            UnOp::PtrMetadata => IrUnOp::PtrMetadata,
+        }
     }
 }

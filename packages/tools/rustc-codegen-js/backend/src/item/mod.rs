@@ -56,7 +56,7 @@ const FOOTER_PREFIX: &str = "//# rcgjs: ";
 /// Bump it whenever the shape of [`SerItem`] or of anything it holds changes. Every rlib in a
 /// program carries a table, so a bump makes every object built by an older backend unreadable —
 /// which is the point, and why the message says how to rebuild them.
-const FORMAT_VERSION: u16 = 12;
+const FORMAT_VERSION: u16 = 14;
 
 /// A JavaScript identifier the backend owns: the name of a top level item.
 ///
@@ -182,10 +182,12 @@ pub(crate) struct Zombie {
     pub(crate) message: String,
 }
 
-/// A place to record zombies from code that has no [`crate::base::FnCx`] — constants, statics.
+/// What the code being lowered has to tell the link step: its zombies, and which types it looks at the
+/// bytes of. Constants and statics are lowered without a [`crate::base::FnCx`], but not without this.
 #[derive(Default)]
 pub(crate) struct ZombieLog {
     list: std::cell::RefCell<Vec<Zombie>>,
+    seeds: std::cell::RefCell<Vec<crate::ir::ByteSeed>>,
 }
 
 impl ZombieLog {
@@ -203,6 +205,15 @@ impl ZombieLog {
 
     pub(crate) fn take(&self) -> Vec<Zombie> {
         std::mem::take(&mut self.list.borrow_mut())
+    }
+
+    /// Records a type whose values have to be in linear memory.
+    pub(crate) fn seed(&self, seed: crate::ir::ByteSeed) {
+        self.seeds.borrow_mut().push(seed);
+    }
+
+    pub(crate) fn take_seeds(&self) -> Vec<crate::ir::ByteSeed> {
+        std::mem::take(&mut self.seeds.borrow_mut())
     }
 }
 

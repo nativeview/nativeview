@@ -3,7 +3,9 @@
 //! can replace the original cast (including any ordinary lowering error).
 
 use super::*;
-use rustc_middle::mir::{Operand, Rvalue, StatementKind, TerminatorKind};
+use rustc_hir::def_id::DefId;
+use rustc_middle::mir::{BinOp, Operand, Place, Rvalue, StatementKind, TerminatorKind};
+use rustc_span::{Span, Spanned};
 use std::collections::HashSet;
 
 /// Follow inline fields only, as in ByteSet propagation. A raw pointer, reference or
@@ -143,13 +145,35 @@ fn peel_ptr_pointee<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<Ty<'tcx>> {
     peel_pattern(peel_transparent(tcx, ty)).builtin_deref(true)
 }
 
-fn is_stdlib_crate(tcx: TyCtxt<'_>, def_id: rustc_hir::def_id::DefId) -> bool {
+fn is_stdlib_crate(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
     matches!(tcx.crate_name(def_id.krate).as_str(), "core" | "alloc" | "std")
+}
+
+/// A function of `core` that does nothing but cast what it is given.
+#[derive(Clone, Copy)]
+enum CastFn {
+    /// `pointer::cast` and `NonNull::cast`.
+    Pointer,
+    /// `mem::transmute_copy`.
+    Copy,
+}
+
+impl CastFn {
+    fn of(tcx: TyCtxt<'_>, def_id: DefId) -> Option<Self> {
+        if tcx.crate_name(def_id.krate) != rustc_span::sym::core {
+            return None;
+        }
+        match tcx.opt_item_name(def_id)?.as_str() {
+            "cast" => Some(Self::Pointer),
+            "transmute_copy" => Some(Self::Copy),
+            _ => None,
+        }
+    }
 }
 
 fn emit_word_erasure_error<'tcx>(
     tcx: TyCtxt<'tcx>,
-    span: rustc_span::Span,
+    span: Span,
     erased: Ty<'tcx>,
     storage: Ty<'tcx>,
     value: Ty<'tcx>,
@@ -203,6 +227,8 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     match &assignment.1 {
                         Rvalue::Cast(_, src, _) | Rvalue::Use(src, _) => pending.push(src.clone()),
                         Rvalue::CopyForDeref(place) => pending.push(Operand::Copy(*place)),
+                        // `add` and its relatives, once they are inlined.
+                        Rvalue::BinaryOp(BinOp::Offset, operands) => pending.push(operands.0.clone()),
                         Rvalue::Aggregate(_, fields) => {
                             if let Some(first) = fields.iter().next() {
                                 pending.push(first.clone());
@@ -270,18 +296,74 @@ impl<'tcx> FnCx<'_, 'tcx> {
         false
     }
 
+    /// The span of the application code that a cast at the current place belongs to, or `None` for
+    /// one the standard library makes for itself.
+    ///
+    /// Inlining moves both into the application's functions, so it is the scope that says whose the
+    /// cast is. `pointer::cast` and `transmute_copy` are casts of whoever calls them.
+    fn cast_span(&self) -> Option<Span> {
+        let tcx = self.tcx;
+        let mut at = self.source();
+        loop {
+            let scope = &self.mir.source_scopes[at.scope];
+            if let Some((callee, call_span)) = scope.inlined {
+                let callee = callee.def_id();
+                if !is_stdlib_crate(tcx, callee) {
+                    return Some(at.span);
+                }
+                CastFn::of(tcx, callee)?;
+                at.span = call_span;
+            }
+            match scope.inlined_parent_scope {
+                Some(parent) => at.scope = parent,
+                None => break,
+            }
+        }
+        (!is_stdlib_crate(tcx, self.instance.def_id())).then_some(at.span)
+    }
+
+    /// Diagnoses a call to a function that is a cast ([`CastFn`]), which without inlining is all
+    /// there is of it in the application.
+    pub(crate) fn check_cast_call(
+        &self,
+        func_ty: Ty<'tcx>,
+        args: &[Spanned<Operand<'tcx>>],
+        destination: Place<'tcx>,
+    ) {
+        let ty::FnDef(id, generic_args) = func_ty.kind() else {
+            return;
+        };
+        let [src] = args else {
+            return;
+        };
+        match CastFn::of(self.tcx, id) {
+            Some(CastFn::Pointer) => {
+                let target = destination.ty(&self.mir.local_decls, self.tcx).ty;
+                self.check_word_cast(&src.node, self.monomorphize(target));
+            }
+            Some(CastFn::Copy) => {
+                if let Some(types) = generic_args.no_bound_vars()
+                    && let (Some(from), Some(to)) = (types.types().next(), types.types().nth(1))
+                {
+                    self.check_word_transmute(Some(&src.node), from, to);
+                }
+            }
+            None => {}
+        }
+    }
+
     pub(crate) fn check_word_cast(&self, operand: &Operand<'tcx>, target: Ty<'tcx>) {
         let tcx = self.tcx;
-        if is_stdlib_crate(tcx, self.instance.def_id()) {
+        let Some(span) = self.cast_span() else {
             return;
-        }
+        };
         let Some(from) = peel_ptr_pointee(tcx, self.operand_ty(operand)) else {
             return;
         };
         let Some(to) = peel_ptr_pointee(tcx, target) else {
             return;
         };
-        self.check_ptr_pointees(Some(operand), from, to);
+        self.check_ptr_pointees(span, Some(operand), from, to);
     }
 
     /// Diagnoses `core::mem::transmute` / `transmute_copy` between raw word storage and
@@ -293,28 +375,29 @@ impl<'tcx> FnCx<'_, 'tcx> {
         to_ty: Ty<'tcx>,
     ) {
         let tcx = self.tcx;
-        if is_stdlib_crate(tcx, self.instance.def_id()) {
+        let Some(span) = self.cast_span() else {
             return;
-        }
+        };
         if let (Some(from), Some(to)) =
             (peel_ptr_pointee(tcx, from_ty), peel_ptr_pointee(tcx, to_ty))
         {
-            self.check_ptr_pointees(operand, from, to);
+            self.check_ptr_pointees(span, operand, from, to);
             return;
         }
         if is_word_storage(tcx, from_ty)
             && let Some(value) = resident(tcx, to_ty, &mut HashSet::new())
         {
-            emit_word_erasure_error(tcx, self.span(), to_ty, from_ty, value);
+            emit_word_erasure_error(tcx, span, to_ty, from_ty, value);
         } else if is_word_storage(tcx, to_ty)
             && let Some(value) = resident(tcx, from_ty, &mut HashSet::new())
         {
-            emit_word_erasure_error(tcx, self.span(), from_ty, to_ty, value);
+            emit_word_erasure_error(tcx, span, from_ty, to_ty, value);
         }
     }
 
     fn check_ptr_pointees(
         &self,
+        span: Span,
         operand: Option<&Operand<'tcx>>,
         from: Ty<'tcx>,
         to: Ty<'tcx>,
@@ -329,7 +412,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
             {
                 return;
             }
-            emit_word_erasure_error(tcx, self.span(), to, from, value);
+            emit_word_erasure_error(tcx, span, to, from, value);
             return;
         }
         // Reverse cast: erasing a JS-resident value's pointer into explicit word/array storage.
@@ -338,7 +421,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
         if (is_concrete_word_storage(tcx, to) || is_non_byte_word(tcx, to))
             && let Some(value) = resident(tcx, from, &mut HashSet::new())
         {
-            emit_word_erasure_error(tcx, self.span(), from, to, value);
+            emit_word_erasure_error(tcx, span, from, to, value);
         }
     }
 }

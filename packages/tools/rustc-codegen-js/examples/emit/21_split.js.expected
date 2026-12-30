@@ -1,0 +1,19 @@
+import { __rt } from "./shim.js";
+let x21_split$PROGRAM$h1 = [1];
+function rust_entry() {
+  x21_split$mini_core$print_i32$h2(x21_split$sum$h3({ buf: x21_split$PROGRAM$h1, off: 0 }, { buf: x21_split$PROGRAM$h1, off: 0 }));
+  x21_split$mini_core$print_i32$h2(__split_a());
+  x21_split$mini_core$print_i32$h2(__split_b());
+}
+function x21_split$sum$h3(a, b) {
+  return a.buf[a.off] + b.buf[b.off] | 0;
+}
+
+function __split_a(...args) {
+  return __rt.__nv_split_table.a(...args);
+}
+
+function __split_b(...args) {
+  return __rt.__nv_split_table.b(...args);
+}
+export { __split_a, __split_b, rust_entry, x21_split$PROGRAM$h1, x21_split$sum$h3 };

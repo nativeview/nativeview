@@ -17,8 +17,7 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
             }
             "size_of_val" | "align_of_val" => self.size_of_val(name == "size_of_val"),
             "vtable_size" | "vtable_align" => {
-                let slot = if name == "vtable_size" { VTABLE_SIZE_SLOT } else { VTABLE_ALIGN_SLOT };
-                Outcome::Value(jsast::index(self.arg(0), jsast::num(slot)))
+                Outcome::Value(ptr::vtable_layout(self.arg(0), name == "vtable_size"))
             }
             "variant_count" => {
                 let count = match self.type_at(0).kind() {

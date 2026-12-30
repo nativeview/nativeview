@@ -25,6 +25,29 @@ pub(crate) struct LinkItem {
 }
 
 impl LinkItem {
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        name: &str,
+        kind: ItemKind,
+        js: &str,
+        refs: &[&str],
+        linkage: Linkage,
+    ) -> LinkItem {
+        LinkItem {
+            name: JsName::new(name.to_owned()),
+            kind,
+            js: js.to_owned(),
+            refs: refs.iter().map(|name| JsName::new((*name).to_owned())).collect(),
+            zombies: Vec::new(),
+            seeds: Vec::new(),
+            ir: None,
+            linkage,
+            debug_path: name.to_owned(),
+            map: ItemMap::default(),
+            dts: None,
+        }
+    }
+
     /// The item's JavaScript with its header comment stripped.
     ///
     /// This is the form two definitions of the same instantiation are compared in. The comment

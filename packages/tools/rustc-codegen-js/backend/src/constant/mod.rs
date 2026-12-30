@@ -1,8 +1,7 @@
 //! Lowering of MIR constants to JavaScript literals.
 //!
-//! Scalars (integers, floats, `bool`, `char`), zero sized constants, the `&str` literals the print
-//! shim takes, and the pointer constants that reach a `static` or a promoted aggregate. Anything
-//! else the JS side would have to model as memory — a `&[u8]`, a vtable — becomes a zombie rather
+//! Scalars (integers, floats, `bool`, `char`), zero sized constants, aggregates, and the pointers to
+//! a `static`, a promoted value, a function or a trait object. Anything else becomes a zombie rather
 //! than a silent miscompilation.
 //!
 //! Every function here takes the codegen unit (for the namer) and a [`ZombieLog`] rather than a
@@ -20,10 +19,12 @@
 //! without knowing which allocation the pointer belongs to.
 
 pub(crate) mod bytes;
+mod nested;
 mod pointer;
 pub(crate) mod raw;
 mod slice;
 
+pub(crate) use nested::static_type;
 use pointer::{pointer_expr, read_pointer};
 use slice::{slice_expr, static_slice_expr, str_expr};
 
@@ -36,6 +37,7 @@ use rustc_middle::ty::{self, Instance, ScalarInt, Ty};
 use rustc_span::Span;
 
 use crate::cgu::CguCx;
+use crate::ir::ByteSeed;
 use crate::item::ZombieLog;
 use crate::jsast::{self, Expr};
 use crate::naming::Namer;
@@ -50,7 +52,7 @@ const HOIST_CONST_BYTES: usize = 96;
 /// Hoists a large immutable constant expression into a shared top-level `const` when
 /// `js-hoist-consts` is enabled, deduplicating identical constant blobs/tables across all crates.
 pub(super) fn maybe_hoist_const(cgu: &CguCx<'_>, expr: Expr, debug_path: &str) -> Expr {
-    if !cgu.opts.hoist_consts {
+    if !cgu.opts.hoist_consts || crate::ring::mentions_member(&expr) {
         return expr;
     }
     let printed = jsast::program_to_string_styled(
@@ -120,8 +122,7 @@ pub(crate) fn codegen_static_initializer<'tcx>(
     span: Span,
 ) -> Expr {
     let tcx = cgu.tcx;
-    let ty = tcx
-        .normalize_erasing_regions(typing_env(), tcx.type_of(def_id).instantiate_identity());
+    let ty = static_type(tcx, def_id);
     match tcx.eval_static_initializer(def_id) {
         Ok(alloc) => read_alloc(cgu, log, alloc.inner(), Size::ZERO, ty, span),
         // An `extern` static, or one whose initializer failed to evaluate (already reported).
@@ -191,18 +192,19 @@ fn scalar_to_expr<'tcx>(
     ty: Ty<'tcx>,
     span: Span,
 ) -> Expr {
-    let size = int.size();
+    let literal = value::scalar_kind(cgu.tcx, ty)
+        .and_then(|scalar| scalar.literal(int.to_uint(int.size())));
+    if let Some(literal) = literal {
+        return literal;
+    }
     match ty.kind() {
-        ty::Bool => jsast::boolean(int.to_uint(size) != 0),
-        ty::Char => jsast::num(int.to_uint(size) as f64),
-        // `value::scalar_int_literal` picks the representation: a number, or a `BigInt` literal
-        // for the 64 and 128 bit types (S1-M2).
-        ty::Int(_) | ty::Uint(_) => match value::scalar_int_literal(cgu.tcx, ty, int) {
-            Some(literal) => literal,
-            None => zombie(cgu, log, span, format!("`{ty}` is not an integer type")),
-        },
-        ty::Float(ty::FloatTy::F32) => jsast::num(f32::from_bits(int.to_uint(size) as u32) as f64),
-        ty::Float(ty::FloatTy::F64) => jsast::num(f64::from_bits(int.to_uint(size) as u64)),
+        // Reading one back out of a scratch allocation, as below, would only come here again.
+        ty::Float(_) => zombie(
+            cgu,
+            log,
+            span,
+            format!("constants of type `{ty}` are not supported: JavaScript has no `{ty}`"),
+        ),
         // Not a primitive, but small enough that const evaluation kept it in a register rather
         // than an allocation: `None::<&mut i32>`, a one-field newtype, a fieldless enum. The bits
         // are laid out exactly as they would be in memory, so they are decoded by putting them
@@ -319,6 +321,13 @@ fn read_alloc<'tcx>(
         // A pointer stored *inside* an allocation: `static S: &str`, `static P: &Point`.
         ty::Ref(..) | ty::RawPtr(..) | ty::FnPtr(..) => {
             read_pointer(cgu, log, alloc, offset, ty, span)
+        }
+        // Which of its fields a union holds is not in its bytes, so the bytes are all it is. The link
+        // step puts it in linear memory, and builds this constant again.
+        ty::Adt(def, _) if def.is_union() => {
+            log.seed(ByteSeed::MultiFieldUnion { ty: cgu.intern_type(ty) });
+            let message = format!("a constant of the union `{ty}` is not in linear memory");
+            zombie(cgu, log, span, message)
         }
         _ => zombie(
             cgu,

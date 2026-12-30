@@ -3,7 +3,6 @@
 //! field offset and final padding, even when it contains another unsized record.
 
 use crate::classify::peel_transparent_id;
-use crate::intrinsics::{VTABLE_ALIGN_SLOT, VTABLE_SIZE_SLOT};
 use crate::ir::{TypeId, TypeKind, TypeTable};
 use crate::jsast::{self, BinOp, Expr};
 
@@ -61,6 +60,31 @@ impl DstLayout {
         matches!(self.leaf, Leaf::Dyn)
     }
 
+    /// Whether this is a struct around its tail rather than the bare slice, `str` or trait object.
+    pub(crate) fn has_header(&self) -> bool {
+        !self.layers.is_empty()
+    }
+
+    /// Whether the metadata of a pointer to `self` measures the same tail in `other`.
+    pub(crate) fn same_elements(&self, other: &Self) -> bool {
+        self.stride() == other.stride()
+    }
+
+    /// The size of the elements the metadata counts, for a tail that has any.
+    pub(crate) fn stride(&self) -> Option<u32> {
+        match self.leaf {
+            Leaf::Dyn => None,
+            Leaf::Slice { stride } => Some(stride),
+            Leaf::Str => Some(1),
+        }
+    }
+
+    /// Whether a pointer to `self` is also one to `other`: the same structs around a tail of the same
+    /// elements, like `RcInner<[u8]>` and `RcInner<str>`.
+    pub(crate) fn same_storage(&self, other: &Self) -> bool {
+        self.layers == other.layers && self.same_elements(other)
+    }
+
     pub(crate) fn measure(&self, value: Expr, size: bool) -> Expr {
         let meta = jsast::member(value.clone(), META);
         if !size {
@@ -68,7 +92,7 @@ impl DstLayout {
             if !self.is_dyn() {
                 return align;
             }
-            let dynamic = jsast::index(meta, jsast::num(VTABLE_ALIGN_SLOT));
+            let dynamic = vtable_layout(meta, false);
             return if self.align == 1 {
                 dynamic
             } else {
@@ -156,5 +180,10 @@ fn dyn_size(meta: Expr, layers: &[Layer]) -> Expr {
         args.extend(size);
         size = Some(jsast::rt_call("dyn_size", args));
     }
-    size.unwrap_or_else(|| jsast::index(meta, jsast::num(VTABLE_SIZE_SLOT)))
+    size.unwrap_or_else(|| vtable_layout(meta, true))
+}
+
+/// The size or the alignment of what `vtable`, which is `[drop, size, align, methods...]`, is for.
+pub(crate) fn vtable_layout(vtable: Expr, size: bool) -> Expr {
+    jsast::index(vtable, jsast::num(if size { 1 } else { 2 }))
 }

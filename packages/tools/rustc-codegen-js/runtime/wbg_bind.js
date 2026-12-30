@@ -35,6 +35,8 @@
   };
 
   // Evaluates an `inline_js` or `local_modules` ES module snippet into a plain namespace object.
+  // Its `import.meta` is that of the compiled module it came in (`meta` of its program). A classic
+  // script has none, and stands in with the address it resolves others against.
   const localModCache = new Map();
   const resolveRelPath = (baseId, spec) => {
     const parts = baseId.split("/");
@@ -47,7 +49,7 @@
     return parts.join("/");
   };
 
-  const evalModuleJs = (src, baseId) => {
+  const evalModuleJs = (src, baseId, meta) => {
     const exportsList = [];
     let body = src;
     // Rewrite relative ES imports (`import { a, b as c } from "./x.js"`, `import * as ns from "./x.js"`).
@@ -93,12 +95,16 @@
           exportsList.push(m ? `${m[2]}: ${m[1]}` : `${item}: ${item}`);
         }
         return "";
-      });
+      })
+      .replace(/(\.\.\.|[^.\w$]|^)import\s*\.\s*meta\b/g, "$1__importMeta");
     const retObj = exportsList.length ? "return { " + exportsList.join(", ") + " };" : "return {};";
-    return new Function("__loadLocal", body + "\n" + retObj)(loadLocalMod);
+    return new Function("__loadLocal", "__importMeta", '"use strict";' + body + "\n" + retObj)(
+      (id) => loadLocalMod(id, meta),
+      meta || { url: globalThis.document?.baseURI ?? globalThis.location?.href },
+    );
   };
 
-  const loadLocalMod = (id) => {
+  const loadLocalMod = (id, meta) => {
     if (localModCache.has(id)) return localModCache.get(id);
     const mods = globalThis.__wbg_local_modules || {};
     let src = mods[id];
@@ -114,12 +120,10 @@
       }
     }
     if (src === undefined) return {};
-    const ns = evalModuleJs(src, id);
+    const ns = evalModuleJs(src, id, meta);
     localModCache.set(id, ns);
     return ns;
   };
-
-  const evalInlineJs = (src) => evalModuleJs(src, null);
 
   const resolveNs = (base, ns) => {
     let cur = base;
@@ -340,13 +344,8 @@
     return null;
   };
 
-  const materializeImport = (imp, getInlineMod) => {
-    const modBase =
-      imp.module && imp.module.inline !== undefined
-        ? getInlineMod(imp.module.inline)
-        : imp.module && imp.module.named !== undefined
-          ? loadLocalMod(imp.module.named)
-          : globalThis;
+  const materializeImport = (imp, moduleOf) => {
+    const modBase = moduleOf(imp.module);
 
     if (imp.kind === "static") {
       const fnDesc = imp.desc ? parseFnDesc(captureDesc(imp.desc)) : null;
@@ -449,7 +448,7 @@
     };
   };
 
-  const bindImport = (imp, getInlineMod) => {
+  const bindImport = (imp, moduleOf) => {
     const intrinsic = bindIntrinsic(imp.shim);
     if (intrinsic) return intrinsic;
 
@@ -458,14 +457,8 @@
     }
     if (imp.kind === "type") {
       return (idx) => {
-        const modBase =
-          imp.module && imp.module.inline !== undefined
-            ? getInlineMod(imp.module.inline)
-            : imp.module && imp.module.named !== undefined
-              ? loadLocalMod(imp.module.named)
-              : globalThis;
         const obj = getObject(idx >>> 0);
-        const Ctor = resolveNs(modBase, imp.ns)?.[imp.name];
+        const Ctor = resolveNs(moduleOf(imp.module), imp.ns)?.[imp.name];
         let ok = false;
         try {
           ok = typeof Ctor === "function" && obj instanceof Ctor;
@@ -481,7 +474,7 @@
     if (imp.catch) {
       return function () {
         try {
-          const bound = materializeImport(imp, getInlineMod);
+          const bound = materializeImport(imp, moduleOf);
           globalThis.__rt[imp.shim] = bound;
           return bound.apply(null, arguments);
         } catch (e) {
@@ -491,7 +484,7 @@
       };
     }
     return function () {
-      const bound = materializeImport(imp, getInlineMod);
+      const bound = materializeImport(imp, moduleOf);
       globalThis.__rt[imp.shim] = bound;
       return bound.apply(null, arguments);
     };
@@ -561,14 +554,17 @@
     for (const prog of programs || []) {
       const inlineSources = prog.inline_js || [];
       const inlineCache = new Array(inlineSources.length);
-      const getInlineMod = (idx) => {
-        if (inlineCache[idx] === undefined && idx < inlineSources.length) {
-          inlineCache[idx] = evalInlineJs(inlineSources[idx]);
+      // The namespace an import is looked up in.
+      const moduleOf = ({ inline, named } = {}) => {
+        if (named !== undefined) return loadLocalMod(named, prog.meta);
+        if (inline === undefined) return globalThis;
+        if (inlineCache[inline] === undefined && inline < inlineSources.length) {
+          inlineCache[inline] = evalModuleJs(inlineSources[inline], null, prog.meta);
         }
-        return inlineCache[idx];
+        return inlineCache[inline];
       };
       for (const imp of prog.imports || []) {
-        globalThis.__rt[imp.shim] = bindImport(imp, getInlineMod);
+        globalThis.__rt[imp.shim] = bindImport(imp, moduleOf);
       }
       for (const st of prog.structs || []) {
         const Cls = getOrCreateClass(st.name, st.free);

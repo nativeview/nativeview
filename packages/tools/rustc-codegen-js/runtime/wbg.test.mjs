@@ -1,31 +1,11 @@
 // Unit tests for runtime/wbg.js (zero-WASM wasm-bindgen runtime).
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import vm from "node:vm";
-import { fileURLToPath } from "node:url";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-
-function loadRuntime() {
-  const ctx = vm.createContext({
-    console, TextDecoder, TextEncoder, Uint8Array, Int8Array, Uint16Array, Int16Array,
-    Uint32Array, Int32Array, Float32Array, Float64Array, Uint8ClampedArray,
-    ArrayBuffer, DataView, Map, Set, WeakMap, WeakSet, Proxy, Reflect, Symbol,
-    BigInt, Object, Array, Number, String, Boolean, Error, TypeError, RangeError,
-    Math, Date, JSON, Promise, RegExp, Function, FinalizationRegistry,
-  });
-  ctx.globalThis = ctx;
-  for (const part of ["core", "pointer", "runs", "casts", "text", "heap", "host", "hmap", "linear", "wbg", "wbg_bind"]) {
-    const src = fs.readFileSync(path.join(here, `${part}.js`), "utf8");
-    vm.runInContext(src, ctx, { filename: `${part}.js` });
-  }
-  return ctx;
-}
+import { loadBindgen } from "./testing.mjs";
 
 // 1. Externref heap clone/drop + reserved slots (1024..1027).
 {
-  const ctx = loadRuntime();
+  const ctx = loadBindgen();
   const rt = ctx.__rt;
   let lastExn = null;
   ctx.__wbg_rt = {
@@ -106,7 +86,7 @@ function loadRuntime() {
 
 // 2. Dynamic wbg_cast via __wbindgen_describe_generic_import (&str -> JsValue -> String).
 {
-  const ctx = loadRuntime();
+  const ctx = loadBindgen();
   const rt = ctx.__rt;
   ctx.__wbg_rt = { malloc: (n, a) => rt.lin_alloc(n, a) };
 
@@ -128,7 +108,7 @@ function loadRuntime() {
 
 // 3. OPTIONAL(REF(EXTERNREF)) decoding (e.g. Node::is_same_node(Some(node))) and writeBytes -> lin_alloc.
 {
-  const ctx = loadRuntime();
+  const ctx = loadBindgen();
   const rt = ctx.__rt;
   const w = rt._wbg;
   const sentinel = { id: "root" };
@@ -187,7 +167,7 @@ function loadRuntime() {
 
 // 4. OPTIONAL(REF(STRING|SLICE|CLAMPED)) decoding/encoding + prog.structs new_shim/methods/free.
 {
-  const ctx = loadRuntime();
+  const ctx = loadBindgen();
   const rt = ctx.__rt;
   const w = rt._wbg;
   ctx.__wbg_rt = { malloc: (n, a) => rt.lin_alloc(n, a) };
@@ -271,7 +251,7 @@ function loadRuntime() {
 // 5. instanceof returns bare 1/0, _wbg_cb_unref borrows without double-free, and dotted
 //    `Uint8Array.prototype.set.call` writes back into `&mut [u8]`.
 {
-  const ctx = loadRuntime();
+  const ctx = loadBindgen();
   const rt = ctx.__rt;
   const w = rt._wbg;
   let unrefCalls = 0;
@@ -334,7 +314,7 @@ function loadRuntime() {
 
 // 6. T.STRING_ENUM descriptor parsing + decode/encode (e.g. ResizeObserverBoxOptions).
 {
-  const ctx = loadRuntime();
+  const ctx = loadBindgen();
   const rt = ctx.__rt;
   const w = rt._wbg;
   ctx.__wbg_string_enums = {
@@ -359,7 +339,7 @@ function loadRuntime() {
 
 // 7. Slice 2C: vec_from_raw with wbg linear bytes + __rt.dealloc with synthetic _ADDR_BASE.
 {
-  const ctx = loadRuntime();
+  const ctx = loadBindgen();
   const rt = ctx.__rt;
   const w = rt._wbg;
 
@@ -403,7 +383,7 @@ function loadRuntime() {
 
 // 8. Slice 2D: JS-native dual-state String helpers + wbg String round-trip.
 {
-  const ctx = loadRuntime();
+  const ctx = loadBindgen();
   const rt = ctx.__rt;
   const w = rt._wbg;
 
@@ -439,7 +419,7 @@ function loadRuntime() {
 
 // 9. #[wasm_bindgen(start)] runs after every program's imports & exports are bound.
 {
-  const ctx = loadRuntime();
+  const ctx = loadBindgen();
   const rt = ctx.__rt;
   const events = [];
   ctx.__wbg_programs = [
@@ -473,7 +453,7 @@ function loadRuntime() {
 
 // 10. Exported struct #[wasm_bindgen(getter)] / setter bindings.
 {
-  const ctx = loadRuntime();
+  const ctx = loadBindgen();
   const rt = ctx.__rt;
   const w = rt._wbg;
   let stored = 17;
@@ -532,7 +512,7 @@ function loadRuntime() {
 
 // 9. Incremental bindWbgChunk + __nv_split_table registration for lazy split chunks.
 {
-  const ctx = loadRuntime();
+  const ctx = loadBindgen();
   const rt = ctx.__rt;
   assert.equal(typeof rt.bindWbgChunk, "function");
   assert.equal(typeof rt.__nv_split_table, "object");
@@ -593,7 +573,7 @@ function loadRuntime() {
 
 // 11. Lazy descriptor parsing & self-replacing monomorphic DOM fast paths.
 {
-  const ctx = loadRuntime();
+  const ctx = loadBindgen();
   const rt = ctx.__rt;
   let unusedDescCalls = 0, usedDescCalls = 0, catchExn = null;
   ctx.__wbg_rt = { malloc: (n, a) => rt.lin_alloc(n, a), exn_store: (i) => { catchExn = i; } };

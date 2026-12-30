@@ -18,17 +18,18 @@ impl<'tcx> FnCx<'_, 'tcx> {
         let value = self.codegen_operand(operand);
 
         match kind {
-            // `bool as u8` and `char as u32` come through here too.
-            CastKind::IntToInt => self.codegen_int_to_int(from_ty, to_ty, value),
-            CastKind::FloatToInt => self.codegen_float_to_int(to_ty, value),
-            CastKind::IntToFloat => {
-                let value = match int_repr(from_ty) {
-                    IntRepr::BigInt => jsast::to_number(value),
-                    IntRepr::Number => value,
-                };
-                float_round(to_ty, value)
-            }
-            CastKind::FloatToFloat => float_round(to_ty, value),
+            // `bool as u8` and `char as u32` are `IntToInt`, too.
+            CastKind::IntToInt
+            | CastKind::FloatToInt
+            | CastKind::IntToFloat
+            | CastKind::FloatToFloat => value::scalar_kind(self.tcx, from_ty)
+                .zip(value::scalar_kind(self.tcx, to_ty))
+                .and_then(|(from, to)| numeric::cast(from, to, value))
+                .unwrap_or_else(|| {
+                    self.zombie(format!(
+                        "`{from_ty} as {to_ty}` is not supported by rustc_codegen_js"
+                    ))
+                }),
             // A pointer to pointer cast is two questions, in this order.
             //
             // The first is a change of *form* rather than of pointee type: a reference to an
@@ -62,17 +63,24 @@ impl<'tcx> FnCx<'_, 'tcx> {
             }
             // Exposing an address is the pointer to integer direction: a real pointer's synthetic
             // address comes from `__rt.addr` (see `ptr::addr`), an integer-born one passes
-            // through.
+            // through. An address is a `usize`, whichever integer the program asked for.
             CastKind::PointerExposeProvenance => {
                 let address = match from_ty.builtin_deref(true) {
                     Some(pointee) => crate::ptr::addr(self, pointee, value),
                     None => value,
                 };
-                mask_ty(self.tcx, to_ty, address)
+                match value::int_of(self.tcx, to_ty) {
+                    Some(to) => numeric::resize(Int::U32, to, address),
+                    None => self.zombie(format!("`{from_ty} as {to_ty}` is not an address")),
+                }
             }
             // Re-materializing from an integer recovers synthetic Object-model slots (`>= _ADDR_BASE`)
             // while passing null, dangling alignments, and linear addresses (`< _ADDR_BASE`) through.
             CastKind::PointerWithExposedProvenance => {
+                let value = match value::int_of(self.tcx, from_ty) {
+                    Some(from) => numeric::resize(from, Int::U32, value),
+                    None => value,
+                };
                 if let Some(converted) =
                     crate::ptr::cast_str_ptr(self, from_ty, to_ty, value.clone())
                 {
@@ -81,7 +89,9 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     && crate::ptr::is_slot_pointee(self.tcx, pointee)
                 {
                     let size = crate::ptr::size_of(self.tcx, pointee).unwrap_or(1).max(1);
-                    jsast::rt_call("from_addr", vec![value, jsast::num(size as f64)])
+                    let mut args = vec![value, jsast::num(size as f64)];
+                    args.extend(self.cgu.elem_kind(pointee));
+                    jsast::rt_call("from_addr", args)
                 } else {
                     value
                 }
@@ -160,93 +170,6 @@ impl<'tcx> FnCx<'_, 'tcx> {
             CastKind::Transmute | CastKind::BoxDerefTransmute => {
                 self.check_word_transmute(Some(operand), from_ty, to_ty);
                 crate::intrinsics::codegen_transmute(self, from_ty, to_ty, value)
-            }
-        }
-    }
-
-    /// An `as` cast between two integer types, including `bool as u8` and `char as u32`.
-    ///
-    /// Rust defines the cast as a sign or zero extension of the source to the destination width
-    /// followed by a truncation, and the four representation pairs each spell that differently:
-    ///
-    /// | from → to | JavaScript |
-    /// |---|---|
-    /// | number → number | `x \| 0`, `x >>> 0`, `x << n >> n`, `x & m` |
-    /// | number → BigInt | `BigInt.asIntN(bits, BigInt(x))` |
-    /// | BigInt → BigInt | `BigInt.asIntN(bits, x)` |
-    /// | BigInt → number | `Number(BigInt.asIntN(bits, x))` |
-    ///
-    /// The truncation always happens *before* `Number()`, never after: `Number(2n ** 64n - 1n)` is
-    /// rounded to `18446744073709551616`, whose low 32 bits are zero rather than the `-1` the cast
-    /// owes. Truncating in `BigInt` first leaves a value the destination holds exactly.
-    pub(super) fn codegen_int_to_int(&self, from_ty: Ty<'tcx>, to_ty: Ty<'tcx>, value: Expr) -> Expr {
-        // `u8 as char`, the one cast Rust allows into `char`, and the identity here: a `char` is
-        // its scalar value, which is a JavaScript number, and every one of the 256 `u8`s is a
-        // valid scalar value — so there is nothing to check and nothing to convert. `str`'s ASCII
-        // machinery is written with it, which is why leaving it out zombied most of `core`.
-        if matches!(to_ty.kind(), ty::Char) {
-            return value;
-        }
-        let Some((signed, bits)) = int_info(self.tcx, to_ty) else {
-            return self.zombie(format!("`{from_ty} as {to_ty}` is not an integer cast"));
-        };
-        let to_repr = int_repr(to_ty);
-
-        // `false`/`true` are `0`/`1` in every width, so they need no truncation.
-        if matches!(from_ty.kind(), ty::Bool) {
-            return match to_repr {
-                IntRepr::BigInt => jsast::cond(value, jsast::bigint(1), jsast::bigint(0)),
-                IntRepr::Number => jsast::cond(value, jsast::num(1), jsast::num(0)),
-            };
-        }
-
-        let noop_mask = if matches!(from_ty.kind(), ty::Char) {
-            // A Rust `char` is a 21-bit unsigned scalar (`0..=0x10FFFF`), which fits directly
-            // into any `>= 32`-bit signed or unsigned integer without truncation.
-            bits >= 32
-        } else if let Some((from_signed, from_bits)) = int_info(self.tcx, from_ty) {
-            value::int_cast_is_noop(from_signed, from_bits, signed, bits)
-        } else {
-            false
-        };
-
-        match (int_repr(from_ty), to_repr) {
-            (IntRepr::Number, IntRepr::Number) => {
-                if noop_mask { value } else { mask_ty(self.tcx, to_ty, value) }
-            }
-            (IntRepr::Number, IntRepr::BigInt) => {
-                let wide = jsast::to_bigint(value);
-                if noop_mask { wide } else { jsast::bigint_mask(signed, bits, wide) }
-            }
-            (IntRepr::BigInt, IntRepr::BigInt) => {
-                if noop_mask { value } else { jsast::bigint_mask(signed, bits, value) }
-            }
-            (IntRepr::BigInt, IntRepr::Number) => {
-                jsast::to_number(jsast::bigint_mask(signed, bits, value))
-            }
-        }
-    }
-
-    /// A float to integer `as` cast, which Rust defines as saturating, with `NaN` mapping to zero.
-    ///
-    /// `Math.trunc` alone would produce `Infinity` or `NaN` for an out of range input, and the
-    /// truncation that follows turns those into whatever the bitwise operators happen to do, so
-    /// the clamping is done up front by the shim.
-    pub(super) fn codegen_float_to_int(&self, to_ty: Ty<'tcx>, value: Expr) -> Expr {
-        let Some((signed, bits)) = int_info(self.tcx, to_ty) else {
-            return self.zombie(format!("`{to_ty}` is not an integer"));
-        };
-        match int_repr(to_ty) {
-            IntRepr::BigInt => {
-                jsast::rt_call("f2i_big", vec![value, jsast::num(bits), jsast::boolean(signed)])
-            }
-            IntRepr::Number => {
-                let (min, max) = if signed {
-                    (-(2f64.powi(bits as i32 - 1)), 2f64.powi(bits as i32 - 1) - 1.0)
-                } else {
-                    (0.0, 2f64.powi(bits as i32) - 1.0)
-                };
-                jsast::rt_call("f2i", vec![value, jsast::num(min), jsast::num(max)])
             }
         }
     }

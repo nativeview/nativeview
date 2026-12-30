@@ -7,7 +7,7 @@ pub(super) use ops::{resolve_switch_target, single_const_for_local};
 use std::collections::HashMap;
 
 use crate::ir::body::*;
-use crate::ir::types::{EnumByteLayout, EnumJsRepr, ScalarKind};
+use crate::ir::types::{EnumJsRepr, Int, ScalarKind};
 use crate::ir::{TypeId, TypeKind, TypeTable};
 use crate::item::JsName;
 
@@ -73,7 +73,9 @@ pub(super) fn eval_const_simple(c: &IrConst, types: &TypeTable) -> Option<ConstV
             signed: *signed,
             vals: vec![mask_bits(*value, *bits)],
         }),
-        IrConst::RawAlloc { bytes, relocs, ty } if relocs.is_empty() && !bytes.is_empty() && bytes.len() <= 16 => {
+        IrConst::RawAlloc { bytes, unwritten, relocs, ty }
+            if relocs.is_empty() && unwritten.is_empty() && !bytes.is_empty() && bytes.len() <= 16 =>
+        {
             decode_scalar_raw_alloc(bytes, *ty, types)
         }
         _ => None,
@@ -87,7 +89,7 @@ fn decode_scalar_raw_alloc(bytes: &[u8], mut ty: TypeId, types: &TypeTable) -> O
             TypeKind::Scalar(ScalarKind::Bool) if bytes.len() == 1 && bytes[0] <= 1 => {
                 return Some(ConstVal::Bool(bytes[0] != 0));
             }
-            TypeKind::Scalar(ScalarKind::Int { bits, signed })
+            TypeKind::Scalar(ScalarKind::Int(Int { bits, signed }))
                 if usize::from(*bits) == bytes.len() * 8 =>
             {
                 let mut val = 0u128;
@@ -100,14 +102,10 @@ fn decode_scalar_raw_alloc(bytes: &[u8], mut ty: TypeId, types: &TypeTable) -> O
                     vals: vec![mask_bits(val, *bits)],
                 });
             }
-            TypeKind::Enum { js_repr: EnumJsRepr::Number, byte_layout, .. }
+            TypeKind::Enum { js_repr: EnumJsRepr::Number, discr: Int { bits, signed }, .. }
                 if info.size as usize == bytes.len() =>
             {
-                let signed = matches!(
-                    byte_layout,
-                    EnumByteLayout::Direct { tag_signed: true, .. }
-                );
-                let bits = (info.size * 8) as u16;
+                let (bits, signed) = (*bits, *signed);
                 let mut val = 0u128;
                 for (i, &b) in bytes.iter().enumerate() {
                     val |= u128::from(b) << (i * 8);
@@ -218,7 +216,7 @@ pub(super) fn eval_int_to_int_cast(
     let ConstVal::IntSet { bits: src_bits, signed: src_signed, vals } = val else {
         return None;
     };
-    let TypeKind::Scalar(ScalarKind::Int { bits: dst_bits, signed: dst_signed }) =
+    let TypeKind::Scalar(ScalarKind::Int(Int { bits: dst_bits, signed: dst_signed })) =
         &types.get(to_ty)?.kind
     else {
         return None;
@@ -241,25 +239,11 @@ pub(super) fn eval_int_to_int_cast(
 
 fn eval_number_enum_variant(ty: TypeId, variant: u32, types: &TypeTable) -> Option<ConstVal> {
     let info = types.get(ty)?;
-    let TypeKind::Enum { js_repr: EnumJsRepr::Number, byte_layout, .. } = &info.kind else {
+    let TypeKind::Enum { js_repr: EnumJsRepr::Number, discr, variants, .. } = &info.kind else {
         return None;
     };
-    let bits = (info.size * 8) as u16;
-    if bits == 0 || bits > 128 {
-        return None;
-    }
-    let (signed, discr) = match byte_layout {
-        EnumByteLayout::Direct { tag_signed, discriminants, .. } => {
-            let d = discriminants
-                .iter()
-                .find(|(v, _)| *v == variant)
-                .map(|(_, d)| *d)?;
-            (*tag_signed, d)
-        }
-        EnumByteLayout::Single { .. } => (false, u128::from(variant)),
-        _ => return None,
-    };
-    Some(ConstVal::IntSet { bits, signed, vals: vec![mask_bits(discr, bits)] })
+    let value = mask_bits(variants.get(variant as usize)?.discr, discr.bits);
+    Some(ConstVal::IntSet { bits: discr.bits, signed: discr.signed, vals: vec![value] })
 }
 
 pub(super) fn eval_operand_lattice(

@@ -15,6 +15,8 @@ use crate::jsast::Loc;
 pub(crate) enum IrItem {
     Fn(IrFn),
     Static(IrStatic),
+    /// Statics that point at each other, in the order they have in their ring ([`crate::ring`]).
+    Ring(Vec<(JsName, IrStatic)>),
 }
 
 /// A monomorphized function body.
@@ -86,8 +88,10 @@ pub(crate) enum IrPlaceElem {
     Deref,
     Field { index: u32, ty: TypeId },
     Index { local: u32 },
-    ConstantIndex { offset: u64, min_length: u64, from_end: bool },
-    Subslice { from: u64, to: u64, from_end: bool },
+    /// Counted from the end only in a slice: the length of an array is known.
+    ConstantIndex { offset: u64, from_end: bool },
+    /// `ty` is the type of the elements that remain, which of an array is another array type.
+    Subslice { from: u64, to: u64, from_end: bool, ty: TypeId },
     Downcast { variant: u32 },
     OpaqueCast { ty: TypeId },
 }
@@ -111,27 +115,34 @@ pub(crate) enum IrConst {
     Str(String),
     FnPtr(JsName),
     ClosureOnceFnPtr(JsName),
-    StaticRef { name: JsName, ty: TypeId },
-    /// Raw little-endian bytes + pointer relocations for promoted/aggregate constants.
-    RawAlloc { bytes: Vec<u8>, relocs: Vec<IrReloc>, ty: TypeId },
+    /// A pointer of type `ty` to the static `name`, which is an `of`.
+    StaticRef { name: JsName, ty: TypeId, of: TypeId },
+    /// The little-endian bytes of a value of type `ty`, a pointer too, the runs of them that nothing
+    /// was written to (from, to), and what the pointers among them point into.
+    RawAlloc { bytes: Vec<u8>, unwritten: Vec<(u32, u32)>, relocs: Vec<IrReloc>, ty: TypeId },
     /// A constant that could not be extracted; reports a zombie only if lowered.
     Unsupported(String),
 }
 
-/// A pointer relocation inside [`IrConst::RawAlloc`].
+/// A pointer inside [`IrConst::RawAlloc`]. The bytes at `offset` are its offset into the target.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct IrReloc {
     pub(crate) offset: u32,
     pub(crate) target: IrRelocTarget,
 }
 
-/// Target of a pointer relocation inside [`IrConst::RawAlloc`].
+/// What a pointer inside [`IrConst::RawAlloc`] points into.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) enum IrRelocTarget {
-    Static(JsName),
+    /// The static `name`, which is a `ty`.
+    Static { name: JsName, ty: TypeId },
     Fn(JsName),
     ClosureOnceFn(JsName),
-    Alloc { bytes: Vec<u8>, relocs: Vec<IrReloc> },
+    Alloc { bytes: Vec<u8>, unwritten: Vec<(u32, u32)>, relocs: Vec<IrReloc>, align: u32 },
+    /// The vtable `name`, for trait objects that are a `ty`.
+    Vtable { name: JsName, ty: TypeId },
+    /// Something without a JavaScript value; reported only if the constant is lowered.
+    Unsupported(String),
 }
 
 /// A MIR rvalue.
@@ -237,6 +248,8 @@ pub(crate) enum IrCastKind {
     PointerExposeProvenance,
     PointerWithExposedProvenance,
     Transmute,
+    /// A `str`, as bytes nobody else has (`place::str_home`).
+    OwnStr,
     Unsize { vtable: Option<JsName> },
     ReifyFnPointer(JsName),
     ClosureFnPointer(JsName),
@@ -265,13 +278,28 @@ pub(crate) enum IrCallee {
     Runtime(String),
     Indirect(IrOperand),
     Virtual { slot: usize },
-    Intrinsic { name: String, type_args: Vec<TypeId> },
+    Intrinsic {
+        name: String,
+        type_args: Vec<TypeId>,
+        /// The function to call if there is no lowering for it.
+        body: Option<JsName>,
+    },
     Marker { section: String, type_args: Vec<TypeId> },
     Nop,
     Unsupported(String),
 }
 
-/// Basic block terminator.
+impl IrCallee {
+    /// The function of the program that this may call, if it is known which.
+    pub(crate) fn function(&self) -> Option<&JsName> {
+        match self {
+            Self::Direct(name) | Self::Intrinsic { body: Some(name), .. } => Some(name),
+            _ => None,
+        }
+    }
+}
+
+/// Basic block terminator. An assertion is a [`IrTerm::SwitchInt`] to a block that calls the panic.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) enum IrTerm {
     Goto(u32),
@@ -296,12 +324,28 @@ pub(crate) enum IrTerm {
         args: Vec<IrOperand>,
         dest: IrPlace,
         target: Option<u32>,
-        caller_loc: Option<(String, u32, u32)>,
+        /// For a `#[track_caller]` callee.
+        caller_loc: Option<IrCallerLoc>,
     },
-    Assert {
-        cond: IrOperand,
-        expected: bool,
-        msg: String,
-        target: u32,
-    },
+}
+
+impl IrTerm {
+    /// The blocks that may run next.
+    pub(crate) fn successors(&self) -> impl Iterator<Item = u32> + '_ {
+        let (cases, last): (&[(u128, u32)], _) = match self {
+            IrTerm::Goto(to) | IrTerm::Drop { target: to, .. } => (&[], Some(*to)),
+            IrTerm::Call { target, .. } => (&[], *target),
+            IrTerm::SwitchInt { targets, otherwise, .. } => (targets, Some(*otherwise)),
+            IrTerm::Return | IrTerm::Unreachable => (&[], None),
+        };
+        cases.iter().map(|(_, to)| *to).chain(last)
+    }
+}
+
+/// What a `#[track_caller]` callee is told it was called from.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) enum IrCallerLoc {
+    /// What this function was told itself, because it is one of them.
+    Own,
+    At { file: String, line: u32, column: u32 },
 }

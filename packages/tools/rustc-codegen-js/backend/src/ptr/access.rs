@@ -11,8 +11,8 @@ use super::*;
 /// aggregate pointee — see the module documentation.
 ///
 /// A slot reads [`slot_element`], a fat pointer is its own record (the projections that follow read
-/// `buf`/`off`/`len`), and a `&str` is the string. A scaled slot or an address does not name a
-/// place at all, and reading one is a `TypeError` where the mistake is rather than a wrong answer.
+/// `buf`/`off`/`len`), and a `&str` is the string. The address of nothing does not name a place at
+/// all, and reading one is a `TypeError` where the mistake is rather than a wrong answer.
 pub(crate) fn deref_read<'tcx>(fx: &FnCx<'_, 'tcx>, pointee: Ty<'tcx>, pointer: Expr) -> Expr {
     if is_zst(fx.tcx, pointee) {
         return jsast::undefined();

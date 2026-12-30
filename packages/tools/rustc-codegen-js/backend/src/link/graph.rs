@@ -79,7 +79,7 @@ pub(super) fn resolve(
         if let Some(item) = table.get(name) {
             for &seed in &item.seeds {
                 reachable_seeds.push(seed);
-                if opts.byteset_report {
+                if opts.byteset_report && seed.needs_bytes() {
                     seed_sources.push((seed, item.debug_path.clone()));
                 }
             }
@@ -87,19 +87,13 @@ pub(super) fn resolve(
     }
     let byte_set = crate::classify::classify_program(types, &reachable_seeds);
     let mut hybrid_lowered: BTreeSet<JsName> = BTreeSet::new();
-    if !byte_set.is_empty() || !reachable_seeds.is_empty() || !folded_fns.is_empty() {
-        let mut linear_unsized: std::collections::HashSet<crate::ir::TypeId> =
-            std::collections::HashSet::new();
-        for name in &reachable {
-            if let Some(ir) = table.get(name).and_then(|it| it.ir.as_ref()) {
-                crate::lower::collect_linear_unsized_targets(
-                    ir,
-                    types,
-                    &byte_set,
-                    &mut linear_unsized,
-                );
-            }
-        }
+    let needs_bytes = |seeds: &[crate::ir::ByteSeed]| seeds.iter().any(crate::ir::ByteSeed::needs_bytes);
+    if !byte_set.is_empty() || needs_bytes(&reachable_seeds) || !folded_fns.is_empty() {
+        let linear_unsized = crate::lower::linear_unsized_targets(
+            reachable.iter().filter_map(|name| table.get(name)?.ir.as_ref()),
+            types,
+            &byte_set,
+        );
         let mut forced_hybrid: BTreeSet<JsName> = BTreeSet::new();
         let mut visited_vtables: BTreeSet<JsName> = BTreeSet::new();
         let mut lin_statics = crate::lower::LinStaticPool::default();
@@ -113,7 +107,7 @@ pub(super) fn resolve(
                 }
                 if let Some(item) = table.get_mut(name) {
                     let is_hybrid = forced_hybrid.contains(name)
-                        || !item.seeds.is_empty()
+                        || needs_bytes(&item.seeds)
                         || item.ir.as_ref().is_some_and(|ir| {
                             crate::lower::touches_byte_set(ir, types, &byte_set, &linear_unsized)
                         });
@@ -174,9 +168,9 @@ pub(super) fn resolve(
                 break;
             }
         }
-        // After lowering folded items, re-run reachability from true roots so any dead items
-        // dropped by re-lowering (e.g. old Pass-1 hoisted constants) are reclaimed.
-        if !folded_fns.is_empty() {
+        // What only the first lowering of these items used is dead now, like the constants it hoisted.
+        // Reachability starts over from the roots, because so far it was only ever added to.
+        if !hybrid_lowered.is_empty() {
             let (mut r2, mut p2) = reach(sess, &table);
             wbg_referenced_shims.clear();
             if !wbg_sections.is_empty() {

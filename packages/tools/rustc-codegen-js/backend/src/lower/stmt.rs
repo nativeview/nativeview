@@ -2,7 +2,7 @@
 
 use crate::ir::body::*;
 use crate::ir::TypeKind;
-use crate::jsast::{self, BinOp, Expr, Stmt};
+use crate::jsast::{self, Expr, Stmt};
 
 use super::mem::is_linear_aggregate;
 use super::{LowerCx, aggregate, cast, expr, operand, place};
@@ -50,32 +50,14 @@ pub(super) fn lower_block_stmts(cx: &LowerCx<'_>, block: &IrBlock) -> Vec<Stmt> 
                 out.append(&mut p1);
                 out.append(&mut p2);
                 out.append(&mut p3);
-                if cx.byte_set.contains(*pointee) {
-                    let stride = cx.type_size(*pointee);
-                    let bytes = if stride <= 1 {
-                        cnt_e
-                    } else {
-                        jsast::binary(BinOp::Mul, cnt_e, jsast::num(stride as f64))
-                    };
-                    out.push(jsast::expr_stmt(jsast::rt_call(
-                        "lin_copy",
-                        vec![dst_e, src_e, bytes],
-                    )));
-                } else {
-                    let mut args = vec![dst_e, src_e, cnt_e];
-                    let clone_arg = if cx.types.get(*pointee).is_some_and(|i| i.is_indirect_js) {
-                        Some(jsast::member(jsast::id("__rt"), "shallow_copy"))
-                    } else {
-                        None
-                    };
-                    if let Some(spec) = super::call::copy_spec_arg(cx, *pointee) {
-                        args.push(clone_arg.unwrap_or_else(jsast::undefined));
-                        args.push(spec);
-                    } else if let Some(c) = clone_arg {
-                        args.push(c);
-                    }
-                    out.push(jsast::expr_stmt(jsast::rt_call("copy_nonoverlapping", args)));
-                }
+                out.push(super::call::copy_elems(
+                    cx,
+                    "copy_nonoverlapping",
+                    *pointee,
+                    dst_e,
+                    src_e,
+                    cnt_e,
+                ));
             }
         }
     }

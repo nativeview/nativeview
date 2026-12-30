@@ -33,6 +33,7 @@ use rustc_middle::ty::{Ty, TyCtxt};
 use nativeview_structurizer::{Block, BlockId, Cfg, Payload, Flow};
 
 use crate::base::FnCx;
+use crate::ir::types::Int;
 use crate::jsast::{Expr, Stmt};
 use crate::value;
 
@@ -129,10 +130,7 @@ pub(crate) fn build<'tcx>(fx: &FnCx<'_, 'tcx>) -> Option<BodyCfg<'tcx>> {
 /// The bias that maps the values of `ty` onto the unsigned order: the sign bit, or nothing at all
 /// for a type that is already unsigned.
 fn bias<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> u128 {
-    match value::int_info(tcx, ty) {
-        Some((true, bits)) => 1u128 << (bits - 1),
-        _ => 0,
-    }
+    value::int_of(tcx, ty).map_or(0, Int::bias)
 }
 
 /// A MIR case value as the structurizer should order it. See the module documentation.
@@ -152,8 +150,5 @@ pub(crate) fn decode<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, encoded: u128) -> u1
 /// spells integer literals.
 pub(crate) fn case_value<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, encoded: u128) -> i128 {
     let raw = decode(tcx, ty, encoded);
-    match value::int_info(tcx, ty) {
-        Some((signed, bits)) => value::resign(signed, bits, raw),
-        None => raw as i128,
-    }
+    value::int_of(tcx, ty).map_or(raw as i128, |int| int.value(raw))
 }

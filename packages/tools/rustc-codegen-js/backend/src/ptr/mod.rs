@@ -20,17 +20,17 @@
 //! | form | shape | what it is |
 //! |---|---|---|
 //! | slot | `{ buf, off }` | a pointer to one place; dereferenceable |
-//! | scaled slot | `{ buf, off, sc }` | a byte offset view of a `sc`-sized pointee, from an `as *const u8` cast; **not** dereferenceable |
+//! | byte slot | `ByteSlot` | a pointer to a byte of a wider value, from an `as *const u8` cast; its `buf` is a view that encodes and decodes the values |
 //! | window slot | `{ buf, off, w }` | a pointer to `w` consecutive elements, from an `as *const [E; N]` cast |
 //! | fat slice | `{ buf, off, len }` | `&[T]`, `*const [T]` |
 //! | fat dyn | `{ ptr, meta }` | `&dyn Trait`, where `meta` is the vtable array |
-//! | address | a JS number | `null()`, `NonNull::dangling()`, `without_provenance`, an integer that
-//!   was transmuted to a pointer; never dereferenceable |
+//! | address | a JS number | an aggregate in linear memory; `null()`, `NonNull::dangling()`, `without_provenance`, an integer that
+//!   was transmuted to a pointer, none of which is dereferenceable |
 //! | object | the pointee's own JS value | a reference to an aggregate, which keeps its identity |
 //! | string | a JS string | `&str` |
 //!
 //! A slot record is **immutable**: [`add`] returns a new record rather than moving `off`. That is
-//! what lets `value::needs_clone` keep excluding pointers.
+//! what lets a copy (`copy.rs`) keep excluding pointers.
 //!
 //! # References and raw pointers
 //!
@@ -45,11 +45,6 @@
 //!   is no object to point at, so *every* pointer to it is a slot and the pointed-at local is
 //!   boxed.
 //!
-//! # Status
-//!
-//! Wave 0 landed this API with the behavior the backend had before the slot model, so that the
-//! parallel pointer workstreams have a stable surface to build against. A function whose body is
-//! not the specification says so, in a `Not implemented yet` paragraph that states what it owes.
 //! No function panics: an operation the backend cannot express records a zombie instead.
 
 use rustc_middle::ty::{self, Ty, TyCtxt};
@@ -61,16 +56,24 @@ use crate::value::{is_indirect, is_zst, peel_pattern, peel_transparent, typing_e
 mod access;
 mod arith;
 mod cast;
+mod inside;
+mod kind;
 mod layout;
 mod runs;
 mod storage;
+mod structs;
 mod text;
 
 pub(crate) use access::*;
 pub(crate) use arith::*;
 pub(crate) use cast::*;
-pub(crate) use layout::DstLayout;
+pub(crate) use inside::{array_in_static, place_in_static};
+pub(crate) use kind::{
+    elem_kind, elem_spec, is_indexed, recast, scalar_niche_meta, variant_names,
+};
+pub(crate) use layout::{DstLayout, vtable_layout};
 pub(crate) use runs::*;
+pub(crate) use structs::{Reprojected, are_named_apart, behind_pointers, first_bytes, reproject};
 pub(crate) use text::*;
 
 /// The buffer half of a slot.
@@ -93,6 +96,11 @@ pub(crate) const META: &str = "meta";
 /// `{ buf, off }`: a pointer to `buf[off]`.
 pub(crate) fn slot(buf: Expr, off: Expr) -> Expr {
     jsast::object_of(vec![(BUF, buf), (OFF, off)])
+}
+
+/// The array that a pointer to `[E; width]` names, whichever form it has.
+pub(crate) fn array_ref(pointer: Expr, width: u64) -> Expr {
+    jsast::rt_call("array_ref", vec![pointer, jsast::num(width as f64)])
 }
 
 /// `{ buf, off, w }`: a pointer to the `width` elements starting at `buf[off]`.
@@ -157,19 +165,6 @@ pub(crate) fn is_slot_pointee<'tcx>(tcx: TyCtxt<'tcx>, pointee: Ty<'tcx>) -> boo
         Ok(layout) => layout.is_sized() && !layout.is_zst(),
         Err(_) => false,
     }
-}
-
-/// Whether `pointer_ty` is a **raw** pointer rather than a reference.
-///
-/// The two differ for an aggregate pointee only, and the difference is the whole of the ref/raw
-/// split: a reference to an aggregate is the aggregate's own object, while a raw pointer to one is
-/// a slot naming the place it lives. A wrapper that *is* the pointer inside it answers the way that
-/// pointer does, which is what makes a `NonNull<T>` and a `Box<T>` raw.
-pub(crate) fn is_raw<'tcx>(tcx: TyCtxt<'tcx>, pointer_ty: Ty<'tcx>) -> bool {
-    matches!(
-        peel_pattern(crate::value::peel_transparent(tcx, pointer_ty)).kind(),
-        ty::RawPtr(..)
-    )
 }
 
 /// Whether a value of pointer type `pointer_ty` is a slot record, so that `*p` is `p.buf[p.off]`.

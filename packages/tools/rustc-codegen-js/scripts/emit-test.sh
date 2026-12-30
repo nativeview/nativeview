@@ -79,6 +79,11 @@
 # It runs through scripts/run-chunks.sh, which imports each chunk's entry point
 # from its own file: that is what proves the cross-chunk imports resolve and that
 # the names the chunks import are the names the other chunks export.
+#
+# A fixture whose args ask for lazy chunks (`js-split-prefix=<prefix>`) has the same
+# companion files, one pair per `chunk_<id>`. Its chunks are the files the backend wrote
+# and the goldens that are there, so here too neither can be missing. All of them are
+# loaded before the program's own `rust_entry` is called.
 
 set -uo pipefail
 
@@ -219,14 +224,16 @@ for src in $sources; do
 	chunk_pairs=$(printf '%s\n' $args | sed -n 's/^js-chunk=//p')
 	shared_name=$(printf '%s\n' $args | sed -n 's/^js-chunk-shared=//p' | tail -n 1)
 	: "${shared_name:=shared}"
+	split_prefix=$(printf '%s\n' $args | sed -n 's/^js-split-prefix=//p')
 	chunk_names=""
 	for pair in $chunk_pairs; do
 		chunk_names="$chunk_names ${pair%%:*}"
 	done
-	if [ -n "$chunk_pairs" ]; then
+	if [ -n "$chunk_pairs$split_prefix" ]; then
 		for chunk in $chunk_names "$shared_name"; do
 			rm -f "$build_dir/$chunk.js" "$build_dir/$chunk.js.map"
 		done
+		rm -f "$build_dir"/chunk_*.js "$build_dir"/chunk_*.js.map
 	fi
 
 	if ! JS_EXTRA_ARGS="$args" SKIP_BUILD=1 "$script_dir/$compile" "$src" "$out" \
@@ -236,6 +243,17 @@ for src in $sources; do
 		results="$results$name FAIL compile-error"$'\n'
 		failures=$((failures + 1))
 		continue
+	fi
+
+	if [ -n "$split_prefix" ]; then
+		chunk_names=$(
+			for file in "$build_dir"/chunk_*.js "$emit_dir/$name".chunk_*.js.expected; do
+				[ -f "$file" ] || continue
+				file=$(basename -- "${file%.js*}")
+				printf '%s\n' "${file#"$name".}"
+			done | sort -u
+		)
+		chunk_pairs="$chunk_names $name:rust_entry"
 	fi
 
 	# The runtime half. The file that runs is the unfiltered one.

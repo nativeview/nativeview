@@ -1,13 +1,19 @@
-//! Extended intrinsic lowering for the link-time hybrid lowerer (math, bit ops, atomics,
-//! `size_of_val`/`align_of_val`, `typed_swap_nonoverlapping`, `catch_unwind`).
+//! Extended intrinsic lowering for the link-time hybrid lowerer (atomics, `size_of_val` and
+//! `align_of_val`, `typed_swap_nonoverlapping`, `catch_unwind`). Those on numbers are in
+//! [`numeric`], which the compile-time lowering shares.
+
+use std::cell::RefCell;
 
 use crate::ir::body::IrPlace;
 use crate::ir::types::{ScalarKind, TypeKind};
 use crate::ir::TypeId;
 use crate::jsast::{self, BinOp, Expr, Stmt};
+use crate::numeric;
 
 use super::LowerCx;
-use super::operand::mask_int;
+use super::expr::lower_pair;
+use super::mem::is_linear_aggregate;
+use super::operand::peel_scalar_kind;
 use super::place::write_place;
 
 pub(super) fn lower_ext_intrinsic(
@@ -35,152 +41,6 @@ pub(super) fn lower_ext_intrinsic(
             Some(write_place(cx, dest, expr))
         }
 
-        // Unary Math.* intrinsics.
-        "fabs" | "fabsf32" | "fabsf64" => {
-            Some(write_place(cx, dest, math_call("abs", vec![arg(0)])))
-        }
-        "copysign" | "copysignf32" | "copysignf64" => {
-            Some(write_place(cx, dest, jsast::rt_call("copysign", vec![arg(0), arg(1)])))
-        }
-        "bitreverse" => {
-            let ty = t0?;
-            let bits = cx.type_size(ty).max(1) * 8;
-            let expr =
-                mask_int(cx.types, ty, jsast::rt_call("bitreverse", vec![arg(0), jsast::num(bits as f64)]));
-            Some(write_place(cx, dest, expr))
-        }
-        "sin" | "sinf32" | "sinf64" => {
-            Some(write_place(cx, dest, math_call("sin", vec![arg(0)])))
-        }
-        "cos" | "cosf32" | "cosf64" => {
-            Some(write_place(cx, dest, math_call("cos", vec![arg(0)])))
-        }
-        "sqrt" | "sqrtf32" | "sqrtf64" => {
-            Some(write_place(cx, dest, math_call("sqrt", vec![arg(0)])))
-        }
-        "floor" | "floorf32" | "floorf64" => {
-            Some(write_place(cx, dest, math_call("floor", vec![arg(0)])))
-        }
-        "ceil" | "ceilf32" | "ceilf64" => {
-            Some(write_place(cx, dest, math_call("ceil", vec![arg(0)])))
-        }
-        "round" | "roundf32" | "roundf64" => {
-            Some(write_place(cx, dest, math_call("round", vec![arg(0)])))
-        }
-        "trunc" | "truncf32" | "truncf64" => {
-            Some(write_place(cx, dest, math_call("trunc", vec![arg(0)])))
-        }
-        "exp" | "expf32" | "expf64" => {
-            Some(write_place(cx, dest, math_call("exp", vec![arg(0)])))
-        }
-        "exp2" | "exp2f32" | "exp2f64" => {
-            Some(write_place(cx, dest, math_call("pow", vec![jsast::num(2), arg(0)])))
-        }
-        "log" | "logf32" | "logf64" => {
-            Some(write_place(cx, dest, math_call("log", vec![arg(0)])))
-        }
-        "log2" | "log2f32" | "log2f64" => {
-            Some(write_place(cx, dest, math_call("log2", vec![arg(0)])))
-        }
-        "log10" | "log10f32" | "log10f64" => {
-            Some(write_place(cx, dest, math_call("log10", vec![arg(0)])))
-        }
-        "powf" | "powf32" | "powf64" | "powi" | "powif32" | "powif64" => {
-            Some(write_place(cx, dest, math_call("pow", vec![arg(0), arg(1)])))
-        }
-        "minimum_number_nsz" | "minnumf32" | "minnumf64" | "minimumf32" | "minimumf64" => {
-            let expr = nan_preserving_minmax(arg(0), arg(1), "min");
-            Some(write_place(cx, dest, expr))
-        }
-        "maximum_number_nsz" | "maxnumf32" | "maxnumf64" | "maximumf32" | "maximumf64" => {
-            let expr = nan_preserving_minmax(arg(0), arg(1), "max");
-            Some(write_place(cx, dest, expr))
-        }
-
-        "integer_min" => {
-            let a = jsast::id("$a");
-            let b = jsast::id("$b");
-            let expr = jsast::call(
-                jsast::arrow(
-                    vec!["$a".to_owned(), "$b".to_owned()],
-                    jsast::cond(jsast::binary(BinOp::Lt, a.clone(), b.clone()), a, b),
-                ),
-                vec![arg(0), arg(1)],
-            );
-            Some(write_place(cx, dest, expr))
-        }
-        "integer_max" => {
-            let a = jsast::id("$a");
-            let b = jsast::id("$b");
-            let expr = jsast::call(
-                jsast::arrow(
-                    vec!["$a".to_owned(), "$b".to_owned()],
-                    jsast::cond(jsast::binary(BinOp::Gt, a.clone(), b.clone()), a, b),
-                ),
-                vec![arg(0), arg(1)],
-            );
-            Some(write_place(cx, dest, expr))
-        }
-
-        "saturating_add" | "saturating_sub" => {
-            let ty = t0?;
-            let expr = saturating_arith(cx, ty, name == "saturating_add", arg(0), arg(1));
-            Some(write_place(cx, dest, expr))
-        }
-
-        "carrying_mul_add" => {
-            let ty = t0?;
-            let (bits, signed) = match cx.types.get(ty).map(|i| &i.kind) {
-                Some(TypeKind::Scalar(ScalarKind::Int { bits, signed })) => (*bits, *signed),
-                _ => (32, false),
-            };
-            let call = jsast::rt_call(
-                "carrying_mul_add",
-                vec![
-                    arg(0),
-                    arg(1),
-                    arg(2),
-                    arg(3),
-                    jsast::num(f64::from(bits)),
-                    jsast::boolean(signed),
-                ],
-            );
-            let (mut out, resolved, _) = super::place::resolve_place(cx, dest);
-            match resolved {
-                super::place::ResolvedPlace::Linear { addr, ty: dest_ty } => {
-                    let (bind_r, res_id) = cx.temp(call);
-                    let (bind_a, addr_id) = cx.temp(addr);
-                    out.push(bind_r);
-                    out.push(bind_a);
-                    if let Some(TypeKind::Tuple { fields }) =
-                        cx.types.get(dest_ty).map(|i| &i.kind)
-                    {
-                        for (i, f) in fields.iter().enumerate() {
-                            out.extend(cx.store_linear(
-                                f.ty,
-                                super::mem::addr_offset(addr_id.clone(), f.offset),
-                                jsast::index(res_id.clone(), jsast::num(i as f64)),
-                            ));
-                        }
-                    }
-                    Some(out)
-                }
-                _ => Some(write_place(cx, dest, call)),
-            }
-        }
-
-        "rotate_left" | "rotate_right" => {
-            let ty = t0?;
-            let expr = rotate_int(cx, ty, name == "rotate_left", arg(0), arg(1));
-            Some(write_place(cx, dest, expr))
-        }
-
-        "bswap" => {
-            let ty = t0?;
-            let expr = bswap_int(cx, ty, arg(0));
-            Some(write_place(cx, dest, expr))
-        }
-
         "size_of_val" | "align_of_val" => {
             let ty = t0?;
             let size = name == "size_of_val";
@@ -191,6 +51,11 @@ pub(super) fn lower_ext_intrinsic(
             } else {
                 jsast::num(cx.type_align(ty))
             };
+            Some(write_place(cx, dest, expr))
+        }
+
+        "vtable_size" | "vtable_align" => {
+            let expr = crate::ptr::vtable_layout(arg(0), name == "vtable_size");
             Some(write_place(cx, dest, expr))
         }
 
@@ -221,9 +86,7 @@ pub(super) fn lower_ext_intrinsic(
                 stmts.push(jsast::expr_stmt(jsast::rt_call("lin_copy", vec![b, tmp, sz])));
             } else {
                 let mut args = vec![a, b];
-                if cx.types.get(ty).is_some_and(|i| i.is_indirect_js) {
-                    args.push(jsast::member(jsast::id("__rt"), "shallow_copy"));
-                }
+                args.extend(cx.copy_fn(ty));
                 stmts.push(jsast::expr_stmt(jsast::rt_call("swap", args)));
             }
             Some(stmts)
@@ -246,163 +109,64 @@ pub(super) fn lower_ext_intrinsic(
             Some(stmts)
         }
 
-        _ if name.starts_with("atomic_") => lower_atomic(cx, name, t0?, args, dest),
-
-        _ => None,
+        _ => match name.strip_prefix("atomic_") {
+            Some(name) => lower_atomic(cx, name, t0?, args, dest),
+            None => lower_numeric(cx, name, type_args, &args, dest),
+        },
     }
 }
 
-fn math_call(method: &str, args: Vec<Expr>) -> Expr {
-    jsast::method_call(jsast::id("Math"), method, args)
+/// A call of an intrinsic on scalars.
+struct NumericCall<'a, 'b> {
+    cx: &'a LowerCx<'b>,
+    type_args: &'a [TypeId],
+    args: &'a [Expr],
+    /// What runs before it.
+    before: RefCell<Vec<Stmt>>,
 }
 
-fn nan_preserving_minmax(a_val: Expr, b_val: Expr, op: &str) -> Expr {
-    let a = jsast::id("$a");
-    let b = jsast::id("$b");
-    let is_nan = |e: Expr| jsast::method_call(jsast::id("Number"), "isNaN", vec![e]);
-    let body = jsast::cond(
-        is_nan(a.clone()),
-        b.clone(),
-        jsast::cond(is_nan(b.clone()), a.clone(), math_call(op, vec![a, b])),
-    );
-    jsast::call(jsast::arrow(vec!["$a".to_owned(), "$b".to_owned()], body), vec![a_val, b_val])
-}
+impl numeric::Call for NumericCall<'_, '_> {
+    fn arg(&self, index: usize) -> Expr {
+        self.args.get(index).cloned().unwrap_or_else(jsast::undefined)
+    }
 
-fn int_bounds(bits: u16, signed: bool) -> (Expr, Expr) {
-    if bits <= 32 {
-        if signed {
-            let min = -(1i64 << (bits - 1));
-            let max = (1i64 << (bits - 1)) - 1;
-            (jsast::num(min as f64), jsast::num(max as f64))
-        } else {
-            let max = (1u64 << bits) - 1;
-            (jsast::num(0), jsast::num(max as f64))
-        }
-    } else if signed {
-        let max = (1u128 << (bits - 1)) - 1;
-        let min = jsast::unary(jsast::UnOp::Neg, jsast::bigint(1u128 << (bits - 1)));
-        (min, jsast::bigint(max))
-    } else {
-        let max = if bits == 128 { u128::MAX } else { (1u128 << bits) - 1 };
-        (jsast::bigint(0u32), jsast::bigint(max))
+    fn generic(&self, index: usize) -> Option<ScalarKind> {
+        peel_scalar_kind(self.cx.types, *self.type_args.get(index)?)
+    }
+
+    fn temp(&self, value: Expr) -> Expr {
+        let (bind, name) = self.cx.temp(value);
+        self.run(bind);
+        name
+    }
+
+    fn run(&self, stmt: Stmt) {
+        self.before.borrow_mut().push(stmt);
     }
 }
 
-fn saturating_arith(cx: &LowerCx<'_>, ty: TypeId, is_add: bool, lhs: Expr, rhs: Expr) -> Expr {
-    let (bits, signed) = match cx.types.get(ty).map(|i| &i.kind) {
-        Some(TypeKind::Scalar(ScalarKind::Int { bits, signed })) => (*bits, *signed),
-        _ => (32, false),
-    };
-    let (min_e, max_e) = int_bounds(bits, signed);
-    let r = jsast::id("$r");
-    let sum = jsast::binary(if is_add { BinOp::Add } else { BinOp::Sub }, lhs, rhs);
-    let clamped = jsast::cond(
-        jsast::binary(BinOp::Lt, r.clone(), min_e.clone()),
-        min_e,
-        jsast::cond(jsast::binary(BinOp::Gt, r.clone(), max_e.clone()), max_e, r),
-    );
-    jsast::call(jsast::arrow(vec!["$r".to_owned()], clamped), vec![sum])
-}
-
-fn rotate_int(cx: &LowerCx<'_>, ty: TypeId, is_left: bool, v: Expr, n: Expr) -> Expr {
-    let bits = match cx.types.get(ty).map(|i| &i.kind) {
-        Some(TypeKind::Scalar(ScalarKind::Int { bits, .. })) => *bits,
-        _ => 32,
-    };
-    let x = jsast::id("$x");
-    let k = jsast::id("$k");
-    let body = if bits <= 32 {
-        let mask_shift = jsast::binary(BinOp::BitAnd, k.clone(), jsast::num((bits - 1) as f64));
-        let inv = jsast::binary(
-            BinOp::BitAnd,
-            jsast::binary(BinOp::Sub, jsast::num(bits as f64), mask_shift.clone()),
-            jsast::num((bits - 1) as f64),
-        );
-        let u = if bits == 32 {
-            jsast::binary(BinOp::UShr, x, jsast::num(0))
-        } else {
-            jsast::binary(BinOp::BitAnd, x, jsast::num(((1u32 << bits) - 1) as f64))
-        };
-        let (a, b) = if is_left {
-            (jsast::binary(BinOp::Shl, u.clone(), mask_shift), jsast::binary(BinOp::UShr, u, inv))
-        } else {
-            (jsast::binary(BinOp::UShr, u.clone(), mask_shift), jsast::binary(BinOp::Shl, u, inv))
-        };
-        mask_int(cx.types, ty, jsast::binary(BinOp::BitOr, a, b))
-    } else {
-        let k_big = jsast::call(jsast::id("BigInt"), vec![k]);
-        let m = jsast::binary(BinOp::BitAnd, k_big, jsast::bigint((bits - 1) as u32));
-        let inv = jsast::binary(
-            BinOp::BitAnd,
-            jsast::binary(BinOp::Sub, jsast::bigint(bits as u32), m.clone()),
-            jsast::bigint((bits - 1) as u32),
-        );
-        let u = jsast::method_call(jsast::id("BigInt"), "asUintN", vec![jsast::num(bits as f64), x]);
-        let (a, b) = if is_left {
-            (jsast::binary(BinOp::Shl, u.clone(), m), jsast::binary(BinOp::Shr, u, inv))
-        } else {
-            (jsast::binary(BinOp::Shr, u.clone(), m), jsast::binary(BinOp::Shl, u, inv))
-        };
-        mask_int(cx.types, ty, jsast::binary(BinOp::BitOr, a, b))
-    };
-    jsast::call(jsast::arrow(vec!["$x".to_owned(), "$k".to_owned()], body), vec![v, n])
-}
-
-fn bswap_int(cx: &LowerCx<'_>, ty: TypeId, v: Expr) -> Expr {
-    let bits = match cx.types.get(ty).map(|i| &i.kind) {
-        Some(TypeKind::Scalar(ScalarKind::Int { bits, .. })) => *bits,
-        _ => 32,
-    };
-    let x = jsast::id("$x");
-    let body = match bits {
-        8 => x,
-        16 => mask_int(
-            cx.types,
-            ty,
-            jsast::binary(
-                BinOp::BitOr,
-                jsast::binary(
-                    BinOp::Shl,
-                    jsast::binary(BinOp::BitAnd, x.clone(), jsast::num(0xff)),
-                    jsast::num(8),
-                ),
-                jsast::binary(
-                    BinOp::BitAnd,
-                    jsast::binary(BinOp::UShr, x, jsast::num(8)),
-                    jsast::num(0xff),
-                ),
-            ),
-        ),
-        32 => {
-            let b0 = jsast::binary(BinOp::Shl, jsast::binary(BinOp::BitAnd, x.clone(), jsast::num(0xff)), jsast::num(24));
-            let b1 = jsast::binary(BinOp::Shl, jsast::binary(BinOp::BitAnd, x.clone(), jsast::num(0xff00)), jsast::num(8));
-            let b2 = jsast::binary(BinOp::BitAnd, jsast::binary(BinOp::UShr, x.clone(), jsast::num(8)), jsast::num(0xff00));
-            let b3 = jsast::binary(BinOp::UShr, x, jsast::num(24));
-            mask_int(
-                cx.types,
-                ty,
-                jsast::binary(BinOp::BitOr, jsast::binary(BinOp::BitOr, b0, b1), jsast::binary(BinOp::BitOr, b2, b3)),
-            )
-        }
-        _ => {
-            // 64/128-bit BigInt byte swap via loop in IIFE is uncommon; handle 64-bit inline.
-            let mut acc = jsast::bigint(0u32);
-            let bytes = bits / 8;
-            for i in 0..bytes {
-                let shift_r = jsast::bigint((i * 8) as u32);
-                let shift_l = jsast::bigint(((bytes - 1 - i) * 8) as u32);
-                let byte = jsast::binary(
-                    BinOp::BitAnd,
-                    jsast::binary(BinOp::Shr, x.clone(), shift_r),
-                    jsast::bigint(0xffu32),
-                );
-                let shifted = jsast::binary(BinOp::Shl, byte, shift_l);
-                acc = if i == 0 { shifted } else { jsast::binary(BinOp::BitOr, acc, shifted) };
-            }
-            mask_int(cx.types, ty, acc)
-        }
-    };
-    jsast::call(jsast::arrow(vec!["$x".to_owned()], body), vec![v])
+fn lower_numeric(
+    cx: &LowerCx<'_>,
+    name: &str,
+    type_args: &[TypeId],
+    args: &[Expr],
+    dest: &IrPlace,
+) -> Option<Vec<Stmt>> {
+    let call = NumericCall { cx, type_args, args, before: RefCell::default() };
+    let mut value = numeric::intrinsic(&call, name)?;
+    let mut out = call.before.into_inner();
+    let ty = super::cfg::place_ty(cx, dest);
+    if is_linear_aggregate(cx.types, cx.byte_set, ty) {
+        // Two words of a product.
+        let (bind, pair) = cx.temp(value);
+        out.push(bind);
+        let parts = [0, 1].map(|index| jsast::index(pair.clone(), jsast::num(index)));
+        let (more, address) = lower_pair(cx, ty, parts);
+        out.extend(more);
+        value = address;
+    }
+    out.extend(write_place(cx, dest, value));
+    Some(out)
 }
 
 fn lower_atomic(
@@ -431,77 +195,36 @@ fn lower_atomic(
         )
     };
 
-    match name {
-        "atomic_load" => {
-            let mut stmts = vec![bp];
-            stmts.extend(write_place(cx, dest, read_cur));
-            Some(stmts)
+    let mut stmts = vec![bp];
+    let result = match name {
+        "load" => read_cur,
+        "store" => {
+            stmts.push(write_val(arg(1)));
+            return Some(stmts);
         }
-        "atomic_store" => Some(vec![bp, write_val(arg(1))]),
-        "atomic_xchg" => {
-            let (bo, old) = cx.temp(read_cur);
-            let mut stmts = vec![bp, bo, write_val(arg(1))];
-            stmts.extend(write_place(cx, dest, old));
-            Some(stmts)
+        "xchg" => {
+            let (bind, old) = cx.temp(read_cur);
+            stmts.extend([bind, write_val(arg(1))]);
+            old
         }
-        "atomic_xadd" | "atomic_xsub" | "atomic_and" | "atomic_or" | "atomic_xor" => {
-            let op = match name {
-                "atomic_xadd" => BinOp::Add,
-                "atomic_xsub" => BinOp::Sub,
-                "atomic_and" => BinOp::BitAnd,
-                "atomic_or" => BinOp::BitOr,
-                _ => BinOp::BitXor,
-            };
-            let (bo, old) = cx.temp(read_cur);
-            let next = mask_int(cx.types, ty, jsast::binary(op, old.clone(), arg(1)));
-            let mut stmts = vec![bp, bo, write_val(next)];
-            stmts.extend(write_place(cx, dest, old));
-            Some(stmts)
+        "cxchg" | "cxchgweak" => {
+            let (bind, old) = cx.temp(read_cur);
+            let (compare, is_same) =
+                cx.temp(jsast::binary(BinOp::StrictEq, old.clone(), arg(1)));
+            let replace = jsast::if_(is_same.clone(), vec![write_val(arg(2))]);
+            stmts.extend([bind, compare, replace]);
+            let (more, pair) = lower_pair(cx, super::cfg::place_ty(cx, dest), [old, is_same]);
+            stmts.extend(more);
+            pair
         }
-        "atomic_max" | "atomic_umax" | "atomic_min" | "atomic_umin" => {
-            let cmp = if matches!(name, "atomic_max" | "atomic_umax") {
-                BinOp::Gt
-            } else {
-                BinOp::Lt
-            };
-            let (bo, old) = cx.temp(read_cur);
-            let (bv, rhs) = cx.temp(arg(1));
-            let next = jsast::cond(jsast::binary(cmp, old.clone(), rhs.clone()), old.clone(), rhs);
-            let mut stmts = vec![bp, bo, bv, write_val(next)];
-            stmts.extend(write_place(cx, dest, old));
-            Some(stmts)
+        _ => {
+            let int = peel_scalar_kind(cx.types, ty)?.int()?;
+            let (bind, old) = cx.temp(read_cur);
+            let updated = numeric::update(name, int, old.clone(), arg(1))?;
+            stmts.extend([bind, write_val(updated)]);
+            old
         }
-        "atomic_cxchg" | "atomic_cxchgweak" => {
-            let (bo, cur) = cx.temp(read_cur);
-            let eq = jsast::binary(BinOp::StrictEq, cur.clone(), arg(1));
-            let (beq, ok) = cx.temp(eq);
-            let mut stmts = vec![bp, bo, beq, jsast::if_(ok.clone(), vec![write_val(arg(2))])];
-            let dest_ty = cx.local_info(dest.local).ty;
-            if dest.projections.is_empty()
-                && super::mem::is_linear_aggregate(cx.types, cx.byte_set, dest_ty)
-                && let Some(TypeKind::Tuple { fields }) = cx.types.get(dest_ty).map(|i| &i.kind)
-                && fields.len() == 2
-            {
-                let size = cx.type_size(dest_ty).max(1);
-                let align = cx.type_align(dest_ty).max(1);
-                let (bt, tmp) = cx.temp(jsast::rt_call(
-                    "sp_alloc",
-                    vec![jsast::num(size as f64), jsast::num(align as f64)],
-                ));
-                stmts.push(bt);
-                for (f, val) in fields.iter().zip([cur, ok]) {
-                    stmts.extend(cx.store_linear(
-                        f.ty,
-                        super::mem::addr_offset(tmp.clone(), f.offset),
-                        val,
-                    ));
-                }
-                stmts.extend(write_place(cx, dest, tmp));
-            } else {
-                stmts.extend(write_place(cx, dest, jsast::array(vec![cur, ok])));
-            }
-            Some(stmts)
-        }
-        _ => None,
-    }
+    };
+    stmts.extend(write_place(cx, dest, result));
+    Some(stmts)
 }

@@ -415,7 +415,7 @@ pub fn rust_entry() {
     // All three are `self.cast::<u8>().offset(n).with_metadata_of(self)`, and that last step is
     // `from_raw_parts` with `()` for its metadata — a thin pointer rebuilt from a data pointer
     // that arrived erased to `*const ()`. For a `*const u8` the erased value is already the slot;
-    // for a `*const i32` it is the scaled byte view `cast::<u8>()` produced, and keying it back
+    // for a `*const i32` it is the byte pointer `cast::<u8>()` produced, and keying it back
     // into elements is the whole of the round trip.
     let byte_run = [10u8, 20, 30, 40, 50, 60];
     let byte_start = byte_run.as_ptr();

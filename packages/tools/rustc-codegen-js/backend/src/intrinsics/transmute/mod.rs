@@ -22,7 +22,7 @@ use super::*;
 /// * a wrapper with exactly one non-zero-sized field, unwrapped on the way in and rebuilt on the
 ///   way out, which is what makes `MaybeUninit<T>`, `ManuallyDrop<T>`, `NonNull<T>` and newtypes
 ///   work in both directions;
-/// * a float and its bit pattern, through a pair of typed array views.
+/// * a float and its bit pattern, through a `DataView` of the runtime.
 ///
 /// Anything else is a zombie: reinterpreting one struct as another has no meaning here, and
 /// guessing would be a silent miscompilation.
@@ -82,26 +82,13 @@ pub(super) fn transmute_scalar<'tcx>(
         return converted;
     }
 
-    match (ReprClass::of(tcx, inner_from), ReprClass::of(tcx, inner_to)) {
-        // Two integers of the same width: the same bits, read with the destination's signedness.
-        (ReprClass::Int(from), ReprClass::Int(to)) if from.bits == to.bits => {
-            mask(to.repr, to.signed, to.bits, value)
-        }
-        (ReprClass::Bool, ReprClass::Int(to)) => {
-            mask(to.repr, to.signed, to.bits, jsast::cond(value, jsast::num(1), jsast::num(0)))
-        }
-        (ReprClass::Int(_), ReprClass::Bool) => {
-            jsast::binary(JsBinOp::StrictNe, value, jsast::num(0))
-        }
-        // A `char` is its scalar value, which is exactly what a `u32` holds.
-        (ReprClass::Char, ReprClass::Int(to)) => mask(to.repr, to.signed, to.bits, value),
-        (ReprClass::Int(_), ReprClass::Char) => value,
-        (ReprClass::Float(from_bits), ReprClass::Int(to)) if from_bits == to.bits => {
-            bit_cast_float_to_int(from_bits, to.signed, value)
-        }
-        (ReprClass::Int(from), ReprClass::Float(to_bits)) if from.bits == to_bits => {
-            bit_cast_int_to_float(to_bits, value)
-        }
+    let (from_class, to_class) = (ReprClass::of(tcx, inner_from), ReprClass::of(tcx, inner_to));
+    if let (ReprClass::Scalar(from), ReprClass::Scalar(to)) = (from_class, to_class)
+        && let Some(value) = numeric::transmute(from, to, value.clone())
+    {
+        return value;
+    }
+    match (from_class, to_class) {
         // Two pointers: the same question `CastKind::PtrToPtr` asks, and the same answer, so it
         // is the same function — `ptr::cast_pointer` owns the whole matrix. A fn pointer has no
         // pointee to ask about and is a JavaScript function whichever pointer type it is spelled
@@ -121,23 +108,23 @@ pub(super) fn transmute_scalar<'tcx>(
         // "exposing an address" and the pointer direction a pointer *without provenance*: the
         // result is a pointer that must never be dereferenceable, only compared or turned back into
         // an integer.
-        (ReprClass::Pointer(true), ReprClass::Int(to)) if to.bits == pointer_bits(tcx) => {
+        (ReprClass::Pointer(true), ReprClass::Scalar(ScalarKind::Int(to))) if to.bits == pointer_bits(tcx) => {
             let address = match value::peel_pattern(inner_from).builtin_deref(true) {
                 Some(pointee) => crate::ptr::addr(fx, pointee, value),
                 None => value,
             };
-            mask(to.repr, to.signed, to.bits, address)
+            to.wrap(address)
         }
-        (ReprClass::Int(from), ReprClass::Pointer(true)) if from.bits == pointer_bits(tcx) => value,
+        (ReprClass::Scalar(ScalarKind::Int(from)), ReprClass::Pointer(true)) if from.bits == pointer_bits(tcx) => value,
         // `[u8; N]` and `uN`, little endian: `u32::from_le_bytes`, `u16::to_le_bytes`,
         // `u128::to_le_bytes`, and `core::fmt`'s integer formatting.
-        (ReprClass::Other, ReprClass::Int(to))
+        (ReprClass::Other, ReprClass::Scalar(ScalarKind::Int(to)))
             if matches!(to.bits, 16 | 32 | 64 | 128)
                 && byte_array_len(tcx, inner_from) == Some(u64::from(to.bits / 8)) =>
         {
             bytes_to_int(fx, to, value)
         }
-        (ReprClass::Int(from), ReprClass::Other)
+        (ReprClass::Scalar(ScalarKind::Int(from)), ReprClass::Other)
             if matches!(from.bits, 16 | 32 | 64 | 128)
                 && byte_array_len(tcx, inner_to) == Some(u64::from(from.bits / 8)) =>
         {
@@ -145,48 +132,40 @@ pub(super) fn transmute_scalar<'tcx>(
         }
         // `[u8; 4]` <-> `f32` and `[u8; 8]` <-> `f64`, little endian (`f32::from_le_bytes`,
         // `f32::to_le_bytes`, etc.).
-        (ReprClass::Other, ReprClass::Float(bits))
+        (ReprClass::Other, ReprClass::Scalar(ScalarKind::Float { bits }))
             if matches!(bits, 32 | 64)
                 && byte_array_len(tcx, inner_from) == Some(u64::from(bits / 8)) =>
         {
-            let int = Int {
-                repr: if bits == 32 { IntRepr::Number } else { IntRepr::BigInt },
-                signed: false,
-                bits,
-            };
-            bit_cast_int_to_float(bits, bytes_to_int(fx, int, value))
+            let bytes = bytes_to_int(fx, Int { bits, signed: false }, value);
+            jsast::rt_call(format!("u{bits}_f{bits}"), vec![bytes])
         }
-        (ReprClass::Float(bits), ReprClass::Other)
+        (ReprClass::Scalar(ScalarKind::Float { bits }), ReprClass::Other)
             if matches!(bits, 32 | 64)
                 && byte_array_len(tcx, inner_to) == Some(u64::from(bits / 8)) =>
         {
-            let int = Int {
-                repr: if bits == 32 { IntRepr::Number } else { IntRepr::BigInt },
-                signed: false,
-                bits,
-            };
-            int_to_bytes(fx, int, bit_cast_float_to_int(bits, false, value))
+            let pattern = jsast::rt_call(format!("f{bits}_u{bits}"), vec![value]);
+            int_to_bytes(fx, Int { bits, signed: false }, pattern)
         }
         // `core::any::TypeId` <-> `u128`/`i128`: `TypeId` wraps `data: [*const (); 4]` (four
         // little-endian `u32` words on `wasm32`), which `unwrap_wrappers` / `target_wrappers`
         // peel and rebuild around the 4-word array.
-        (ReprClass::Other, ReprClass::Int(to))
+        (ReprClass::Other, ReprClass::Scalar(ScalarKind::Int(to)))
             if to.bits == 128 && is_type_id(tcx, value::peel_transparent(tcx, from_ty)) =>
         {
             type_id_words_to_u128(fx, to, value)
         }
-        (ReprClass::Int(from), ReprClass::Other)
+        (ReprClass::Scalar(ScalarKind::Int(from)), ReprClass::Other)
             if from.bits == 128 && is_type_id(tcx, value::peel_transparent(tcx, to_ty)) =>
         {
             u128_to_type_id_words(fx, value)
         }
         // A **fieldless enum with an integer `repr`** and the integer of its own width.
-        (ReprClass::Other, ReprClass::Int(to))
+        (ReprClass::Other, ReprClass::Scalar(ScalarKind::Int(to)))
             if value::direct_tag(tcx, inner_from) == Some((u64::from(to.bits), to.signed)) =>
         {
             value
         }
-        (ReprClass::Int(from), ReprClass::Other)
+        (ReprClass::Scalar(ScalarKind::Int(from)), ReprClass::Other)
             if value::direct_tag(tcx, inner_to) == Some((u64::from(from.bits), from.signed)) =>
         {
             value
@@ -208,10 +187,43 @@ pub(super) fn transmute_scalar<'tcx>(
             fat::transmute_dyn_to_pair(tcx, inner_to, value)
                 .unwrap_or_else(|| record_unsupported_transmute(fx, from_ty, to_ty))
         }
-        _ => match niche_from_scalar(fx, inner_from, inner_to, value) {
+        _ => match niche_from_scalar(fx, inner_from, inner_to, value.clone())
+            .or_else(|| pun(fx, inner_from, inner_to, value))
+        {
             Some(decoded) => decoded,
             None => record_unsupported_transmute(fx, from_ty, to_ty),
         },
+    }
+}
+
+/// A transmute between numbers, or arrays of them however deep: `[u32; 2]` to `u64`, which is what
+/// the optimizer makes of `==` on such arrays, or `[f32; 4]` to `[u8; 16]`. Their bytes follow from
+/// their values, so neither type has to live in linear memory for it.
+fn pun<'tcx>(fx: &FnCx<'_, 'tcx>, from: Ty<'tcx>, to: Ty<'tcx>, value: Expr) -> Option<Expr> {
+    let ((from_elem, _), (to_elem, dims)) = (numbers(fx.tcx, from)?, numbers(fx.tcx, to)?);
+    if crate::ptr::size_of(fx.tcx, from)? != crate::ptr::size_of(fx.tcx, to)? {
+        return None;
+    }
+    let mut args = vec![value, fx.cgu.elem_kind(from_elem)?, fx.cgu.elem_kind(to_elem)?];
+    if !dims.is_empty() {
+        args.push(jsast::array(dims.into_iter().map(|len| jsast::num(len as f64)).collect()));
+    }
+    Some(jsast::rt_call("pun", args))
+}
+
+/// The number type that `ty` is made of, and the lengths of the arrays around it.
+fn numbers<'tcx>(tcx: TyCtxt<'tcx>, mut ty: Ty<'tcx>) -> Option<(Ty<'tcx>, Vec<u64>)> {
+    let mut dims = Vec::new();
+    loop {
+        ty = value::peel_pattern(value::peel_transparent(tcx, ty));
+        match (ty.kind(), ReprClass::of(tcx, ty)) {
+            (ty::Array(elem, len), _) => {
+                dims.push(len.try_to_target_usize(tcx)?);
+                ty = elem;
+            }
+            (_, ReprClass::Scalar(_)) => return Some((ty, dims)),
+            _ => return None,
+        }
     }
 }
 
@@ -223,6 +235,7 @@ fn record_unsupported_transmute<'tcx>(
     let from_id = fx.cgu.intern_type(from_ty);
     let to_id = fx.cgu.intern_type(to_ty);
     fx.record_seed(crate::ir::ByteSeed::Transmute { from: from_id, to: to_id });
+    crate::ptr::record_pointees(fx, from_ty, to_ty);
     fx.zombie(format!(
         "`transmute` from `{from_ty}` to `{to_ty}` is not supported by rustc_codegen_js"
     ))
@@ -236,27 +249,13 @@ pub(crate) fn is_type_id<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
     )
 }
 
-/// Binds `value` once without allocating a closure: reuses cheap atomic expressions directly
-/// and hoists compound expressions into a fresh temporary comma sequence.
-pub(crate) fn bind_expr(
-    value: Expr,
-    fresh_temp: impl FnOnce() -> String,
-    build: impl FnOnce(Expr) -> Expr,
-) -> Expr {
-    if matches!(value, Expr::Ident(_) | Expr::Num(_) | Expr::BigInt(_) | Expr::Bool(_)) {
-        return build(value);
-    }
-    let tmp = jsast::id(fresh_temp());
-    jsast::seq(vec![jsast::assign(tmp.clone(), value), build(tmp)])
-}
-
 /// Binds `value` once using `fx`'s temporary allocator.
 pub(super) fn bind_once<'tcx>(
     fx: &FnCx<'_, 'tcx>,
     value: Expr,
     build: impl FnOnce(Expr) -> Expr,
 ) -> Expr {
-    bind_expr(value, || fx.temp_name(), build)
+    jsast::bind_once(value, || fx.temp_name(), build)
 }
 
 /// The parameter name used by `transmute::fat` helpers.
@@ -265,18 +264,16 @@ pub(super) const BYTES_PARAM: &str = "$b";
 /// How a value is represented, at the granularity a transmute cares about.
 #[derive(Clone, Copy)]
 pub(super) enum ReprClass {
-    Int(Int),
-    Float(u32),
-    Bool,
-    Char,
+    /// Anything but a function pointer.
+    Scalar(ScalarKind),
     /// A pointer, with whether it is thin.
     Pointer(bool),
     Other,
 }
 
 /// The target's pointer width in bits, which `wasm32-unknown-unknown` makes 32.
-pub(super) fn pointer_bits(tcx: TyCtxt<'_>) -> u32 {
-    tcx.data_layout.pointer_size().bits() as u32
+pub(super) fn pointer_bits(tcx: TyCtxt<'_>) -> u16 {
+    tcx.data_layout.pointer_size().bits() as u16
 }
 
 impl ReprClass {
@@ -284,42 +281,15 @@ impl ReprClass {
         // A pattern type is represented exactly like its base: `NonNull<T>` wraps
         // `pattern_type!(*const T is !null)`, and that is a pointer.
         let ty = value::peel_pattern(ty);
-        match ty.kind() {
-            ty::Bool => ReprClass::Bool,
-            ty::Char => ReprClass::Char,
-            ty::Float(ty::FloatTy::F32) => ReprClass::Float(32),
-            ty::Float(ty::FloatTy::F64) => ReprClass::Float(64),
-            ty::Int(_) | ty::Uint(_) => match int_info(tcx, ty) {
-                Some((signed, bits)) => ReprClass::Int(Int { repr: int_repr(ty), signed, bits }),
-                None => ReprClass::Other,
-            },
-            ty::FnPtr(..) => ReprClass::Pointer(true),
-            ty::Ref(..) | ty::RawPtr(..) => match ty.builtin_deref(true) {
-                Some(pointee) => ReprClass::Pointer(pointee.is_sized(tcx, typing_env())),
-                None => ReprClass::Other,
-            },
+        match (value::scalar_kind(tcx, ty), ty.builtin_deref(true)) {
+            (Some(ScalarKind::FnPtr), _) => ReprClass::Pointer(true),
+            (Some(scalar), _) => ReprClass::Scalar(scalar),
+            (None, Some(pointee)) if ty.is_ref() || ty.is_raw_ptr() => {
+                ReprClass::Pointer(pointee.is_sized(tcx, typing_env()))
+            }
             _ => ReprClass::Other,
         }
     }
-}
-
-/// Reinterprets a float's IEEE-754 bit pattern as a same-width integer via the runtime's
-/// shared scratch `DataView` (zero per-call typed-array/buffer allocation).
-pub(super) fn bit_cast_float_to_int(bits: u32, signed: bool, value: Expr) -> Expr {
-    let helper = match (bits, signed) {
-        (32, false) => "f32_u32",
-        (32, true) => "f32_i32",
-        (_, false) => "f64_u64",
-        (_, true) => "f64_i64",
-    };
-    jsast::rt_call(helper, vec![value])
-}
-
-/// Reinterprets a 32/64-bit integer's bit pattern as an IEEE-754 float via the runtime's
-/// shared scratch `DataView` (zero per-call typed-array/buffer allocation).
-pub(super) fn bit_cast_int_to_float(bits: u32, value: Expr) -> Expr {
-    let helper = if bits == 32 { "u32_f32" } else { "u64_f64" };
-    jsast::rt_call(helper, vec![value])
 }
 
 /// Strips every single-non-ZST-field wrapper off a value.

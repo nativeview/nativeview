@@ -72,7 +72,8 @@ pub fn print_str(s: &str) { unsafe { js_log_str(s) } }
 
 Backend lowers any call to a foreign item (no MIR) to `__rt.<symbol_name>(args...)`.
 
-runtime/shim.js defines (plain script, NOT an ES module):
+`runtime/*.js` are plain scripts, NOT ES modules, that `scripts/env.sh` joins into build/shim.js. They
+define:
 
 ```js
 globalThis.__rt = {
@@ -97,7 +98,7 @@ must match node's default console.log formatting (booleans print as `true`/`fals
   Spike relaxation: falling back to the v0-mangled symbol name for internal items is
   ACCEPTABLE (nothing external depends on them); sanitized names are preferred for
   debuggability but not required for the milestone.
-- Runner executes `cat runtime/shim.js <out>.js scripts/entry.js | node -`, where
+- Runner executes `cat build/shim.js <out>.js scripts/entry.js | node -`, where
   scripts/entry.js is exactly `rust_entry();`. So `rust_entry` must be a top-level
   function declaration in the emitted output.
 
@@ -171,7 +172,7 @@ formatting anywhere -- print numbers and literal strs only.
 - scripts/compile.sh  — $1=src $2=out.js; runs the rustc command above
 - scripts/entry.js    — exactly `rust_entry();`
 - scripts/test.sh     — build backend, then for each examples/no-core/*.rs: compile,
-                        run `cat runtime/shim.js out.js scripts/entry.js | node -`,
+                        run `cat build/shim.js out.js scripts/entry.js | node -`,
                         diff against .expected; print PASS/FAIL summary; nonzero exit on
                         any failure. Artifacts go to build/ (gitignored). Also runs the
                         examples/core-tests/ suite when a sysroot exists.
@@ -185,7 +186,7 @@ formatting anywhere -- print numbers and literal strs only.
                         that the two agree item for item (see "Modules")
 - scripts/run-esm.sh  — runs a `js-modules=esm` program under node: the ES module form of the
                         shim beside it, `rust_entry` imported by name
-- scripts/make-esm-shim.mjs — derives that ES module form from runtime/shim.js
+- scripts/make-esm-shim.mjs — derives that ES module form from build/shim.js
 - scripts/check-sourcemap.js — decodes and checks a `.map` the backend wrote (see
                         "Source maps"); `node scripts/check-sourcemap.js build/03_structs.js`
 
@@ -288,11 +289,16 @@ read as generated glue and are stepped over.
 
 ### Runtime shim additions
 
-`runtime/shim.js` defines these beyond the print/abort members above:
+`build/shim.js` defines these beyond the print/abort members above:
 
 ```js
 __rt.f2i(x, min, max)        // saturating float -> integer cast (NaN -> 0)
 __rt.f2i_big(x, bits, signed)// the same for the BigInt widths
+__rt.ctlz(v, bits)           // on a BigInt, with cttz, ctpop, bswap and bitreverse
+__rt.big_f32(v)              // the f32 closest to a BigInt, which its double need not be
+__rt.fma(x, y, z)            // x * y + z rounded once, and `fmaf` for f32
+__rt.scalbn(x, n)            // x * 2^n rounded once
+__rt.ilogb(x)                // the exponent of x
 __rt.overwrite(target, value)// replace every own key of `target` with `value`'s
 ```
 
@@ -324,13 +330,13 @@ The rule is about the *handler*, not about formatting: `write!` into a `fmt::Wri
 
 ### Not supported (each is a zombie, reported only if reachable)
 
-Mutating a `&mut str` · unsizing a struct with more than one field · `simd_*` intrinsics ·
-`f16`/`f128` · `global_asm!`.
+`simd_*` intrinsics · `f16`/`f128` · `global_asm!`.
 
-Reinterpreting a buffer at another element size — `align_to`, and the chunked reads built on it —
-is **not** a zombie but a run time refusal (`__rt.scale`/`__rt.unscale`/`__rt.chunk_slice`). It has
-to be: the unreachable-at-run-time fast path of `str::count::do_count_chars` is on the static call
-graph of every `Display for str`, so a zombie there would reject `write!` itself.
+Reading *aggregates* at another element size is **not** a zombie but a run time refusal
+(`__rt.unscale`, `__rt.chunk_slice`). It has to be: the unreachable-at-run-time fast path of
+`str::count::do_count_chars` is on the static call graph of every `Display for str`, so a zombie
+there would reject `write!` itself. Scalars are read as each other through a
+[recast view](#one-type-read-as-another).
 
 ### Names
 
@@ -353,12 +359,8 @@ nothing else in the backend builds an identifier.
   and is never `bb`; a local name obeys the same three rules and additionally never shadows `__rt`
   or a JS builtin the emitted code reads.
 - `-Cllvm-args=js-names=mangled` restores raw v0 symbols and numbered locals, which is how a
-  naming bug is told apart from a lowering bug. **It cannot carry a program whose sysroot has both
-  `core` and `alloc`**: rustc appends the *instantiating crate* to the symbol of a cross-crate
-  generic instance, so `core` and `alloc` spell one shared instantiation two ways, and the items
-  that call it then differ. Readable names do not have the problem — their hash is taken over the
-  instance's crate-independent stable hash, which is what [`Namer::hash_key`] exists for — so
-  `js-names=mangled` is now a mini_core and single-dependency tool.
+  naming bug is told apart from a lowering bug. It runs
+  every program the default does (`scripts/matrix.sh`).
 - `-Cllvm-args=js-minify=on` replaces both halves with generated names — `$a` for an item, `a` for
   a local — in two disjoint namespaces. See "Minify mode".
 
@@ -382,8 +384,9 @@ rather than through the JavaScript.
   path (`link/::link`, what `scripts/compile_core.sh` uses). Object files inside an rlib never
   get one — nothing steps through an intermediate — so the map comment can never collide with the
   `//# rcgjs:` item table footer, which only object files carry.
-- **The JavaScript does not change.** With the option on, the output is byte for byte what it was
-  with the option off, plus the trailing `sourceMappingURL` line. The locations ride in the AST as
+- **The JavaScript of a function does not change.** The program does in one way: what the link step
+  rewrites or merges (folding of statics that are never written, identical functions, lazy bindings)
+  has no positions any more, so with the option on it leaves every function as it was. The locations ride in the AST as
   `Stmt::Loc` markers, which print nothing; the peepholes that pattern match on statements
   (`else if` chains, `while` recovery, destination passing, the trailing `return`) all look
   through them on purpose.
@@ -406,17 +409,16 @@ rather than through the JavaScript.
   shape, every VLQ segment, every index in range, every generated position inside the file, every
   original position inside its source, every line mapped, and `ignoreList` naming only glue.
   `demo/index.html`'s header comment has the manual DevTools recipe.
-- Byte budgets (`NN.maxbytes`) are **not enforced** by `scripts/test.sh` when `$JS_EXTRA_ARGS`
-  asks for `js-source-map`, `js-line-comments` or `js-minify`: the budgets are baselined against
-  the default mode, and moving them to fit another mode would stop them catching what they exist
+- `scripts/test.sh` enforces byte budgets (`NN.maxbytes`) for the default output only: they are
+  baselined against it, and moving them to fit another mode would stop them catching what they exist
   for. Sizes are still reported.
 
 ### Minify mode (`js-minify=on`)
 
 `-Cllvm-args=js-minify=on` shortens names and drops the whitespace. Off by default; **with it off
 the emitted JavaScript is byte for byte what it was before minification existed**, which
-`scripts/test.sh` and `scripts/emit-test.sh` between them pin on 48 runtime fixtures and 20 JS
-goldens.
+`scripts/test.sh` and `scripts/emit-test.sh` between them pin on every runtime fixture and JS
+golden.
 
 Three things happen, in two places:
 
@@ -467,8 +469,7 @@ local renamer cannot see; this is the same hazard `names.rs` documents for reada
   intersected with the item table, and local renaming cannot change which *item* names an item
   mentions; recomputing would only swap one set of ignored entries for another.
 
-`scripts/measure-size.sh` produces the table below — raw and gzipped bytes, because a program is
-served compressed and a long name repeated a hundred times costs a hundred back-references rather
+The table below has raw and gzipped bytes, because a program is served compressed and a long name repeated a hundred times costs a hundred back-references rather
 than a hundred names. Five mini_core fixtures, three core fixtures and the demo:
 
 ```text
@@ -548,12 +549,15 @@ answering.
 | form | shape | what it is |
 |---|---|---|
 | slot | `{ buf, off }` | a pointer to one place, dereferenceable |
-| scaled slot | `{ buf, off, sc }` | a byte offset view of a buffer of `sc`-byte elements, from an `as *const u8` cast; **not** dereferenceable |
+| byte slot | `ByteSlot { base, key, off, sc, k }` | a pointer to a byte of a buffer of `sc`-byte elements of kind `k`, from an `as *const u8` cast; its `buf` is a [recast view](#one-type-read-as-another), made when somebody reads it |
+| recast slot | `{ buf: <recast view>, off }` | a pointer to a scalar read as another scalar type |
+| erased slot | `{ buf, off, es, k }` | `*const ()`: a slot that remembers the size and kind of what it pointed to |
+| linear slot | `{ buf: __rt.U8, off }` or `{ buf: <typed view>, off }` | a pointer to a scalar at a byte address in [linear memory](#linear-memory) |
 | window slot | `{ buf, off, w }` | a pointer to `w` consecutive elements, from an `as *const [E; N]` cast |
 | fat slice | `{ buf, off, len }` | `&[T]`, `*const [T]`, unchanged from stage 1 |
 | fat dyn | `{ ptr, meta }` | `&dyn Trait`, unchanged from stage 1 |
 | fat tail | `{ ptr, meta }` | a pointer to a **struct with an unsized tail**; see below |
-| address | a JS number | `null()`, `NonNull::dangling()`, `without_provenance`, an integer transmuted to a pointer, and a pointer in a constant with no provenance behind it; never dereferenceable |
+| address | a JS number | a pointer to an aggregate in linear memory; and `null()`, `NonNull::dangling()`, `without_provenance`, an integer transmuted to a pointer, and a pointer in a constant with no provenance behind it, none of which is dereferenceable |
 | object | the pointee's own JS value | a reference to an aggregate, which keeps its identity |
 | string | a JS string | `&str` |
 
@@ -593,8 +597,9 @@ One rule about boxing is easy to get wrong, and is a miscompilation when it is:
 | fat slice, fat dyn | the record; the projections that follow read `buf`/`off`/`len` or `ptr` | as for the pointee it names |
 | fat tail | the record at `p.ptr`; `p.meta` is kept for the projection that reads the tail | as for the record it names |
 | zero sized pointee | `undefined` | nothing is stored, but the value is still evaluated |
-| `&str` | the string | a zombie: `&mut str` has no mutable JS form |
-| scaled slot, address | a run time error | a run time error |
+| `&str` | the string | a `str` has no size to assign; its bytes are written through [a `&mut str`](#str-is-a-hybrid) |
+| byte slot, recast slot | the bytes there, decoded | the bytes there, encoded back into the values that hold them |
+| address of nothing | a run time error | a run time error |
 
 `&*p` where `*p` is unsized stays the identity: the fat pointer already carries everything a place
 of that type is.
@@ -656,21 +661,22 @@ a new record, a write is an assignment, a subslice moves `off` and `len`.
 So the `.ptr` half is the record for a **reference** and a slot for a **raw pointer**, which is the
 ref/raw split every other aggregate pointee already has ("References and raw pointers").
 
-The reshape is `__rt.retype_rc(p, header_mk, tail_es, len)`, and it accepts the two states `alloc`
+The reshape is `__rt.retype_rc(p, header_mk, tail_es, len, path)`, and it accepts the two states `alloc`
 actually arrives in: `allocate_for_slice` casts the fresh block to the element type first, so the
 block has already been uniformly retyped, while `allocate_for_ptr_in` goes through
 `with_metadata_of` and arrives byte granular. `header_mk` is a factory for the header record, for
 the same reason the zero element factory is one: only the compiler knows what the sized fields of
-`RcInner` are and what a zero one of each looks like.
+`RcInner` are and what a zero one of each looks like. `path` names the fields that lead to a header
+nested in the tail (`Rc<Header<[T]>>`), whose record is told where the elements are
+(`__rt._tail_home`): a reference to it is that record alone.
 
 `examples/core-tests/29_rc.rs` is the fixture: the sized surface first, as the pin, and the tail
 after it.
 
-Only a **slice** tail is built. A `str` or a `dyn` tail is a run of nothing a JavaScript array can
-hold, and it is refused with the type named
-(`examples/core-tests/guard_rc_str.rs`); `Rc::into_raw`/`Rc::from_raw` are refused with it, because
-`byte_sub(data_offset)` steps backwards across the header boundary and this model has no offset
-that crosses from a tail element to the record in front of it.
+A `str` tail is the same run of bytes under another name, and a `dyn` tail is the concrete value
+itself, one record that remembers where it starts (`__rt.dyn_tail`). `ptr/layout.rs` measures all of
+them, however many structs deep; `examples/core-tests/ownership/47_shared_dyn.rs` and
+`examples/core-tests/ownership/56_unsized_tails.rs` are the fixtures.
 
 ### Casts
 
@@ -681,12 +687,16 @@ One function owns the matrix, `ptr::cast_pointer`, and every pointer to pointer 
 | from -> to | result |
 |---|---|
 | either side is a `str`, from a slice of one byte elements | `__rt.bytes_str`; see "`str` is a hybrid" |
-| same size, same indirectness | identity, which covers `*const T` to `*mut T` and the **layout-identical newtype** below |
-| zero sized pointee on the target side | the **reference form** of the source pointee: `&T`, which is the object for an aggregate and the slot for a primitive |
-| zero sized pointee on the source side | the way back, the raw pointer that reference form denotes |
-| aggregate to its single non zero sized field | reproject: `{ buf: p.buf[p.off], off: "<field>" }` |
-| size N to size 1 | `__rt.scale`: a scaled slot over the same buffer, and an address unchanged |
-| size 1 to size N | `__rt.unscale`, which throws on a misaligned offset |
+| same size, same indirectness, and no two structs with other names | identity, which covers `*const T` to `*mut T` and the **layout-identical newtype** below |
+| same size, two scalar types | `__rt.recast`: the same place, [read as the other type](#one-type-read-as-another) |
+| zero sized pointee on the target side | the **reference form** of the source pointee: `&T`, which is the object for an aggregate and the slot for a primitive, erased (`__rt.erase`) |
+| zero sized pointee on the source side | the way back: `__rt.recast` for a scalar, `__rt.thin` for an aggregate; see [below](#a-pointer-that-lost-its-type) |
+| struct to what is at its start, however many structs deep | reproject: `{ buf: p.buf[p.off], off: "<field>" }` |
+| struct to one whose fields are its first ones, by the same names | identity |
+| struct to one [whose fields are where it has some, too](#a-struct-read-as-another) | `__rt.restruct`: the same object under other names |
+| a scalar to a struct that is nothing else (`*mut u32` to `*mut AtomicU32`) | `__rt.wrap`: the box of an object whose field is that place |
+| size N to size 1 | `__rt.scale`: a byte slot over the same buffer, and an address unchanged |
+| size 1 to size N | `__rt.unscale`: the element at that byte, a view of the bytes there, or the first type of a [heap block](#retyping) |
 | element to array of elements | a window slot |
 | array of elements to anything | `__rt.unwindow`, then the element's answer |
 | anything else | a zombie at the cast, naming both types |
@@ -726,9 +736,8 @@ The check is deliberately narrow. `pack` is what separates this from every ordin
 plain `struct Meters(f64)` is layout-identical to its field too and keeps its object form, because
 nothing about it says the two are interchangeable.
 
-`read_unaligned` still does not reinterpret a buffer. Reading four bytes of a `[u8; N]` as a `u32`
-asks for an element that buffer does not have, and `__rt.unscale` refuses it at the cast whether the
-read is aligned or not; `u32::from_le_bytes` is the spelling that works.
+`read_unaligned` of a pointer that was cast to another width works as any other read does: the cast
+made the view, and a view has no alignment.
 
 The two halves differ in one thing, and it is what the directness rule reads. A **union**'s value
 may be nothing at all, so a transparent union is **direct** whatever its field is — a reference to
@@ -745,19 +754,70 @@ that `slice_assume_init_ref` and `str::from_utf8_unchecked` can read as the byte
 With the wrappers left opaque it was `{ value: { _0: 5 } }`, and every buffer `core::fmt` builds
 its digits in held objects where bytes belonged.
 
+#### A struct read as another
+
+`ptr/structs.rs` compares the two layouts for both lowerers. If every field of the target is where the
+source has one of the same type, or of one that is read as it by its kind, there is no need for bytes:
+`__rt.restruct(p, spec)` answers with a buffer of objects whose accessors lead to those fields. They are
+views, so what is written through one pointer is read through the other, and a cast back is the first
+pointer again. The same names at the same offsets take no view at all, which is the cast of a table of
+callbacks to the header that every such table starts with.
+
+An enum that is a pointer or nothing (`Option<fn()>`, `Option<&T>`) is an object in the object model,
+and the word of the pointer in bytes. Such a field has the kind `["?", tag, some, none, key]` in the
+spec, so a view can show it as the bare pointer, with null for nothing, and a bare pointer as the enum.
+
+A view is the place and not what is in it, so a value that leaves is copied into an object of its own
+(`__rt._own`): when it is stored elsewhere, swapped, or when a `Vec` is put together from the storage
+of another struct. A struct written to storage that holds none yet makes the object that belongs there.
+
+Such a cast makes two types **aliases** (`ByteSeed::Alias`): an object can stand for both of them and so
+can an address, but an address is no pointer to an object. So if one of the two is in linear memory for
+another reason, the other one goes there, too.
+
+What the pointers in the two structs lead to is another matter (`ptr::behind_pointers`). Whoever reads
+`(*(*p).next).count` has a pointer that was in the struct all along, and no view of what it points to.
+Two structs that are reached this way are aliases if their fields have the same names, and in linear
+memory otherwise, where a place needs no names. A pointer to a pointer is cast by the same rule.
+
+#### A pointer that lost its type
+
+`*const ()` and `*const c_void` are how a program hides what a pointer names, and the cast back is
+compiled where nobody knows what went in. So the pointer keeps what it can say:
+
+- one to a scalar, or to an array of them, remembers their size and kind (`__rt.erase`). One to bytes
+  has no mark, and an array, which is itself its reference form, is looked up;
+- one to an aggregate is the object, and `__rt.tail_rec` records the place it was in, so that the way
+  back can still be offset;
+- `*const c_void` is a byte slot, which knows its place anyway.
+
+A cast to a scalar decodes what is there as that type. A cast to an aggregate may mean the object, its
+first field at any depth, or in `#[repr(C)]` what it is the first field of. The compiler passes what it
+looks for (a zero value of the type, or its field names if it has none) and `__rt._fit` finds the
+place whose value has that shape. If nothing there has a field in common with it, the cast throws.
+
+An enum is found by its tag. A place read as one enum may hold another that is spelled differently, so
+the cast back also passes the kind it wants, and `__rt._unerase(p, to)` compares what the kinds call
+the tag.
+
 ### Addresses
 
 `p as usize` is `__rt.addr(p, size_of::<pointee>())`. Every buffer is given a synthetic base of
 `4096 * n` the first time it is asked about, kept in a `WeakMap` so that it never moves, and the
-address of an element is `base + off * size`; a scaled slot's offset is already in bytes and is
-added as it is, and a number is an address already.
+address of an element is `base + off * size`; a pointer that reads its buffer as something else is at
+a byte of the values under it (`__rt._place`), and a number is an address already.
 
 The size does not always survive to the call. `<*const T>::addr` is written
 `transmute(self.cast::<()>())`, so the pointee is `()` by the time the address is taken while the
-offset is still counted in `T`s — which is why the erasing cast (`__rt.erase`) records the element
-size on the record as `es`, and `addr` reads it in preference to the size it was passed. `es` is
-inert everywhere else: a dereference is still `p.buf[p.off]`, which is what lets the erased pointer
-`core::fmt` hands to a formatter be the `&T` that formatter expects.
+offset is still counted in `T`s — which is why the [erasing cast](#a-pointer-that-lost-its-type)
+records the element size as `es`, on the record or with the place of the object, and `addr` reads it in
+preference to the size it was passed. `es` is inert everywhere else: a dereference is still
+`p.buf[p.off]`, which is what lets the erased pointer `core::fmt` hands to a formatter be the `&T` that
+formatter expects.
+
+A reference to an aggregate that arrived as a value (a parameter, a result) is an object nobody has
+seen in a place yet, and has an address of its own until a pointer to its place is erased. An address
+that was given out never changes.
 
 The scheme is chosen for four guarantees, not for convenience:
 
@@ -766,8 +826,9 @@ The scheme is chosen for four guarantees, not for convenience:
 - an address is a multiple of the element size, so alignment predicates answer correctly;
 - `fmt::Arguments::as_str` tests `bits & 1` on an 8 byte element, so the answer is deterministic.
 
-Addresses are **not** ordered across buffers in any way a program may rely on, and an address never
-turns back into a dereferenceable pointer.
+Addresses are **not** ordered across buffers in any way a program may rely on. An exposed address
+turns back into the pointer (`with_exposed_provenance`, `as *const T`, `__rt.from_addr`), one that was
+transmuted does not.
 
 ### Element offsets
 
@@ -787,22 +848,20 @@ turns back into a dereferenceable pointer.
   other pointer's buffer by identity — `choose_pivot` returns one of three `&T`s and asks which
   index it was, so every sort of a struct depends on it;
 - `copy`, `copy_nonoverlapping` and `write_bytes` move and fill runs of *elements*: `count` is an
-  element count for a slot, and a byte count over a scaled slot, which is divided by `sc`. An
+  element count, and the last argument says what an element is: a [kind](#element-kinds), or a size in
+  bytes for an aggregate, or nothing for a byte. The two sides may live in different models. An
   aggregate element is cloned on the way across, because a byte for byte copy is an independent
   value and assigning a JavaScript object would be an alias;
-- `write_bytes` names a value for two pointees only: a one byte one, where the pattern *is* the
-  value, and a zero pattern on any other scalar. An aggregate is a zombie, and a non-zero pattern on
-  a wider pointee throws;
-- `compare_bytes` goes through `__rt.compare_bytes`: two unscaled byte buffers compare exactly, so
-  the byte length is the element count and the bytewise `PartialEq` of `str` and `[u8]` works; two
-  scaled slots of equal `sc` compare element by element over `count / sc`, which is what makes
-  `[i32] == [i32]` work; a mismatched pair throws;
+- `write_bytes` gives every element the value its bytes spell, by kind. A zero pattern on an
+  aggregate is its [zero element](#the-zero-element-factory); any other pattern on one is refused;
+- `compare_bytes` compares the bytes at two pointers, whatever they are kept as: `__rt._bytes` is
+  linear memory itself, or a copy encoded by kind;
 - `raw_eq` is `===` on two scalars, and `every` over an array of them — a fixed size array compares
   through a single `raw_eq` of the whole array, so without that arm no `[T; N] == [T; N]` would
   work. An array of scalars has no padding, so element by element asks what the bytes would.
 
 Equality and ordering are `__rt.ptr_eq` and `__rt.ptr_cmp`. `ptr_eq` is `===` first, `false` for a
-non object, and a comparison of `buf`, `off` and `sc` otherwise; `len` is deliberately ignored, so
+non object, and a comparison of the place otherwise; `len` is deliberately ignored, so
 a fat pointer equals the thin pointer to its start. `ptr_cmp` compares `off` when both sides share
 a buffer and the addresses otherwise, and returns -1, 0 or 1.
 
@@ -811,18 +870,24 @@ a buffer and the addresses otherwise, and returns -1, 0 or 1.
 `&str` stays a JS string, and the byte view is produced on demand:
 
 - `as_bytes` is `__rt.str_bytes(s)`, which encodes the string to UTF-8 and returns
-  `{ buf, off: 0, len }` over a **plain array**, the same kind of buffer every other `[u8]` is.
-  `as_ptr` is the same call reduced to the slot `{ buf: __rt.str_bytes(s).buf, off: 0 }`, because a
-  thin pointer carries no length. A four entry memo ring keyed by the string returns the same record
-  for a repeated call, so pointer identity holds in practice; identity across independent calls is
-  **not** guaranteed, and nothing may depend on it.
+  `{ buf, off: 0, len }` over a `Uint8Array`. `as_ptr` is the same call reduced to the slot `{ buf: __rt.str_bytes(s).buf, off: 0 }`, because a
+  thin pointer carries no length. The bytes of the last sixteen strings are kept, so a repeated call
+  returns the same record. A string that is cut out of such bytes is kept with the place it came
+  from, which is where its bytes are: `part.as_ptr() as usize - whole.as_ptr() as usize` is an offset,
+  if it is asked for before an equal string is cut out elsewhere (`unicode_segmentation` finds the
+  offsets of its graphemes and words like that). A string is a JavaScript value without an identity,
+  so nothing more than that can be promised.
 - `from_utf8_unchecked`, and a raw pointer whose pointee is `str` (`str::from_raw_parts`), are
   `__rt.bytes_str(buf, off, len)`.
 - The metadata of a `&str` is `__rt.str_len(s)`, the UTF-8 byte length, with an ASCII fast path.
-- Writing through a `&mut str` stays a zombie.
+- A **`&mut str` is a byte slice**, `{ buf, off, len }`, that nobody else has: `str_bytes` hands its
+  record to every string that is equal, so it must never be written to. Taking a `&mut str` out of a
+  `Box<str>` or a raw pointer therefore makes the owner keep such a slice from then on
+  (`b = __rt.str_own(b)`, `place::str_home`), and reading the owner decodes it. A copy the optimizer
+  made of the `Box` before that is switched when it is made, so that all of them share the bytes.
 
-`ptr::cast_str` owns the whole matrix — `str` to `[u8]`, `str` to `u8`, a slice of one byte elements
-to `str`, `str` to `str`, and a zombie for anything else with a `str` on one side — and every
+`ptr::cast_str` owns the whole matrix — `str` to `[u8]`, `str` to `u8` or `()`, a slice of one byte
+elements to `str`, `str` to `str`, and a zombie for anything else with a `str` on one side — and every
 pointer cast asks it before the size based matrix, because the sizes say nothing about a JavaScript
 string.
 
@@ -854,18 +919,26 @@ __rt.addr(p, size)           // the synthetic address of a pointer
 __rt.ptr_eq(a, b)            // whether two pointers name the same place
 __rt.ptr_cmp(a, b, size)     // -1, 0 or 1
 __rt.offset(p, count, size)  // the wrapping offset, for a pointer that may be an address
-__rt.copy(dst, src, count, clone?)             // overlapping element move
-__rt.copy_nonoverlapping(dst, src, n, clone?)  // the same without the overlap
-__rt.write_bytes(dst, byte, count, zero?)      // repeat a byte pattern
+__rt.copy(dst, src, count, clone?, elem?)             // overlapping element move
+__rt.copy_nonoverlapping(dst, src, n, clone?, elem?)  // the same without the overlap
+__rt.write_bytes(dst, byte, count, zero?, elem?)      // repeat a byte pattern
 __rt.compare_bytes(a, b, count)        // lexicographic byte comparison
 __rt.read_array(p, n)        // the `n` elements at `p`, as a JS array
 __rt.write_array(p, values)  // the write half of read_array
-__rt.unscale(p, size)        // a scaled slot back to a slot, throws if misaligned
-__rt.chunk_slice(p, n, w)    // a slice re-read at chunk granularity, throws if it is not one
-__rt.unwindow(p)             // a pointer to `[E; N]`, as a pointer to its first element
-__rt.thin(p, size)           // `from_raw_parts` with `()` metadata: the data pointer, un-erased
+__rt.scale(p, size, kind, to)      // the byte slot at the first byte of an element
+__rt.unscale(p, size, mk, kind)    // a pointer to a byte, as one to the element there
+__rt.recast(p, from, to, mk)       // a pointer to a `from`, as one to a `to`
+__rt.wrap(p, path, mk)             // a pointer to a value, as one to a struct of nothing else
+__rt.slice(p, n, kind)             // `from_raw_parts`; other values' bytes are copied out
+__rt.slice_mut(p, n, kind)         // `from_raw_parts_mut`; other values' bytes are a view
+__rt.chunk_slice(p, n, w, kind)    // a slice read at chunk granularity
+__rt.unwindow(p, kind)             // a pointer to `[E; N]`, as a pointer to its first element
+__rt.thin(p, size, shape, kind)    // a pointer to nothing, as one to a value of `size` bytes
+__rt.erase(p, size, kind)          // the way there, and what is left to say
+__rt.tail_rec(p, size)             // the object a raw pointer to an aggregate names
 __rt.str_bytes(s)            // UTF-8 bytes of a JS string as `{ buf, off, len }`
 __rt.str_len(s)              // UTF-8 byte length
+__rt.str_own(s)              // the same bytes for one owner, who may write to them
 __rt.bytes_str(buf, off, len) // UTF-8 bytes back to a JS string, `""` at length zero
 ```
 
@@ -874,92 +947,57 @@ __rt.bytes_str(buf, off, len) // UTF-8 bytes back to a JS string, `""` at length
 erasure that pointer arrived through. `from_raw_parts` takes a `*const impl Thin`, and
 `with_metadata_of` — which is how `byte_offset`, `byte_add` and `byte_sub` are all written — hands
 it `self as *const ()`. For a `*const u8` that value is already the slot; for a `*const i32` it is
-the scaled byte view `cast::<u8>()` produced, and keying it back into elements is the whole of the
+the byte slot `cast::<u8>()` produced, and keying it back into elements is the whole of the
 round trip. Nothing in the type says which, so the record is asked, the same way `__rt.unwindow`
 asks. `ptr_metadata` of a thin pointer is `undefined`.
 
+`__rt.mask(p, mask)` is `ptr::mask` of a byte pointer: it moves the pointer down to the address that
+has only the bits of `mask`, so the result is in the allocation that `p` is in.
+
+The word of a pointer has two spellings. One that is stored in linear memory to be a pointer again is
+a **handle** (`__rt.object_handle`), and one that is asked for as a number is an **address**
+(`__rt.addr`), which has an alignment and can be calculated with. A `transmute` goes by the other type:
+one that holds no pointer, like `usize`, `[u8; 4]` or `Option<NonZero<usize>>`, gets the address, and a
+pointer made out of one is found by it (`__rt.from_addr`).
+
+### Numbers
+
+`backend/src/numeric/` is the one place that says what an operator, a cast or an intrinsic on numbers
+is in JavaScript. It knows the kind of a scalar and nothing else about its type, and serves both code
+generators: the one that compiles a function (`rvalue/`, `intrinsics/`) and the one that compiles it
+again when the program is linked (`lower/`). An intrinsic that neither of them knows is a call of its
+body in `core`, if it has one.
+
+### Copies
+
+`backend/src/copy.rs` does the same for copies. A `Copy` operand is a value of its own at any depth,
+except for what its references and pointers name, and a `Move` operand is the value itself. A type that
+takes more than a spread or a slice to copy has a function `copy$h<hash>`, whose name follows from the
+type, so both generators use the same one.
+
 ### Still not supported
 
-Each is a zombie, reported only if reachable: `ptr_mask` ·
-byte punning between two pointees that are neither the same size nor a byte · `raw_eq` on an
-aggregate other than an array of scalars, and `write_bytes` on any aggregate · writing through a
-`&mut str` · reprojecting a pointer from a scalar to a wrapper around it, unless the wrapper is a
-[layout-identical newtype](#casts) · reinterpreting an array at another element width (`[u16; 8]`
-to `[u8; 16]`) · a `transmute` between an integer and a fieldless enum with **no** integer `repr`,
-whose value is a variant name and so carries no discriminant to observe (see "Enums") ·
-a struct with a **`str` or `dyn` tail** (`Rc<str>`, `Arc<dyn Trait>`), where a slice tail is
-[supported](#the-heap-half) because only a run of elements can be laid out after the header ·
-`Rc::into_raw` and `Rc::from_raw`, whose `byte_sub(data_offset)` steps backwards across that
-header · `TypeId` equality · SIMD · `f16`/`f128` · threads.
-
-What is **no longer** on that list, and was: `&s[a..b]` on a `str`, `contains`, `find` with a `&str`
-pattern, `Display` and `LowerExp` for `f32`/`f64`, `{:?}` on a `char`, `escape_ascii` and
-`escape_debug`, `str::parse::<f64>()`, `read_unaligned`/`write_unaligned`, and
-`byte_offset`/`byte_add`/`byte_sub`. `Debug` as a whole is still out — `{:?}` on a `char` works
-because it is reached as a concrete impl, while `#[derive(Debug)]` and `Result::unwrap` coerce to a
-`&dyn Debug` and drag every `Debug` impl in the program into reachability.
-
-#### The zombie census in `core` and `alloc`
-
-The count is measured off the rlibs the sysroot was built from, which is where a zombie is
-recorded: each object carries a `//# rcgjs:` footer, and the recorded messages are read back out of
-it. **Seven** survive in `core`, in six groups, and every one is on this page. The census was
-re-measured after the enum representation changed, after the unsized-tail reference form landed and
-after its heap half did. `core` has not moved at any of the three: the "no integer `repr`" transmute
-row above is reached by nothing in `core` or `alloc`, and neither half of the tail representation is
-reached from `core` at all.
-
-| count | zombie | why it stays |
-|---|---|---|
-| 2 | `[u16; 8]` -> `[u8; 16]` (`Ipv6Addr`) | reinterpreting an array at another element width |
-| 1 | `[u8; 16]` -> `[u16; 8]` (the way back) | the same |
-| 1 | `[u8; 16]` -> `u128` (`TypeId`) | `TypeId` has no stable byte representation here |
-| 1 | `*const ()` -> `[u8; 4]` | byte punning a pointer |
-| 1 | `NonZeroCharInner` -> `char` | reached only from that type's `Debug` |
-| 1 | `*const str` -> `*const ()` | a `str` is a JavaScript string, whose only byte view is the one `as_bytes` produces |
-
-`alloc` adds **twenty**, in five groups, and none of them is reachable from `Box`, `Vec`, `String`,
-`format!` or `Rc` -- which is what the core suite demonstrates:
-
-| count | zombie | why it stays |
-|---|---|---|
-| 6 | `core::ffi::CStr` (size, metadata, rebuilding one from a thin pointer) | an unsized pointee whose metadata this model has no form for |
-| 5 | `core::wtf8::Wtf8` | the same |
-| 4 | pointer constants of type `*const ()` | a pointer in a constant with no provenance behind it |
-| 3 | `RcInner<Wtf8>` / `ArcInner<Wtf8>` | a struct whose tail is neither sized nor a slice, so it has no run of elements to lay out |
-| 2 | `*const str` -> `*const ()` | as in `core` |
-
-The fourth row is what is left of the Rc group, and it is the boundary rather than the whole
-feature: a heap block **is** reshaped into a header plus a slice tail now
-([above](#the-heap-half)), so `Rc<[T]>` and `Arc<[T]>` work and the five casts that used to sit
-here are down to the three whose tail is a `Wtf8`. `Rc<str>` is the same row from a program's side
-and `examples/core-tests/guard_rc_str.rs` pins it.
-
-None of them is reachable from string handling, formatting or slices, which is what the earlier
-counts were dominated by. In particular there are **no** `u8 as char` zombies: that arm has been
-answered in `rvalue/` and `intrinsics/` for some time, and any note claiming otherwise is stale.
+Each is a zombie, reported only if reachable: a `transmute` between an integer and a fieldless enum with **no** integer `repr`,
+whose value is a variant name and so carries no discriminant to observe (see "Enums") · a constant that
+points to a struct with an unsized tail · SIMD · `f16`/`f128` · threads.
 
 Some failures are deliberately left to run time rather than reported as zombies, because the
-program is only wrong if it reaches them: rebuilding a slice at another element granularity —
-`align_to`, `as_chunks`, `array_chunks`, `chunks_exact` — which would need elements the buffer does
-not have, and which has to be a run time refusal rather than a zombie because `align_to` is on the
-static call graph of `Display for str` through `do_count_chars`, so rejecting it would reject
-`write!` itself (`examples/core-tests/guard_as_chunks.rs` pins the abort, and the same guard is
-what `str::find`/`split(char)` reach through `memchr` once a haystack is at least two `usize`s
-long); dereferencing a scaled slot or an address; `__rt.unscale`
-on an offset that is not a multiple of the element size; a `copy` or a `compare_bytes` between two
-pointers whose scales disagree, or a byte count that is not a whole number of elements; a run that
-reaches past the end of its buffer, which is undefined behaviour in Rust and here is the shape a
-byte count over a buffer that does not hold bytes would take; `write_bytes` of a non-zero pattern
-over a pointee wider than a byte; and an `addr`, `ptr_eq` or `ptr_cmp` on a record the *strict*
-offset built from an address, which is the one silent wrongness the model has and is why those
-three ask.
+program is only wrong if it reaches them: reading an *aggregate* of the object model as another type
+or in the middle, because it has no bytes; dereferencing an address of nothing; a run that reaches
+past the end of its buffer, which is undefined behaviour in Rust; `write_bytes` of a non-zero pattern
+over an aggregate; and an `addr`, `ptr_eq` or `ptr_cmp` on a record the *strict* offset built from an
+address, which is why those three ask.
+
+One read is wrong without saying so. Code that already holds a `*mut u8` reads `p.buf[p.off]` inline,
+so after `alloc` was typed as a `*mut u32` a read of a **byte** through the first pointer sees the
+word. Every cast of it is right (`*(block.add(4) as *mut u32)`), and so is a byte pointer made from
+the typed one.
 
 ### A reference to a fixed size array
 
 `&*p` where the pointee is `[E; N]` has to be an array **object**, because that is what a reference
 to an aggregate is here. Which JavaScript value that is depends on the record, not on the type, so
-`__rt.array_ref(p, n)` asks it, exactly as `__rt.read_array` and `__rt.unwindow` ask their version of
+`__rt.array_ref(p, n, kind)` asks it, exactly as `__rt.read_array` and `__rt.unwindow` ask their version of
 the same question:
 
 * a **plain slot** holds the whole array as its one element, so that element is the answer. A place a
@@ -980,6 +1018,140 @@ integer writers convert `&mut buf[1..]` back to a fixed size array at a non-zero
 the aliasing case. Before this the emission was the plain-slot answer for all three shapes, which
 silently handed the callee ONE ELEMENT where the array belonged: `serde_json` could parse integers
 and not print them.
+
+### Linear memory
+
+Some programs look at the bytes of an aggregate: a non-trivial `transmute`, a union that is written
+as one field and read as another, a `ptr::read` of a header. Those types live in an `ArrayBuffer` with
+the layout wasm32 gives them, and everything else stays a JavaScript object. `classify/` decides
+which at link time, by closing the types whose bytes somebody observed (`ByteSeed`) over the fields
+they hold inline; the functions that touch one are lowered again by `lower/` ("hybrid"), and the
+others keep the JavaScript of the object model. A pointer, a scalar and a slice of either stop the
+closure: a `[u8]` is a view of somebody else's bytes, so one struct in linear memory that ends in one
+says nothing about the others.
+
+So a value can cross between code that knows about linear memory and code that does not. What makes
+that work is one invariant:
+
+> A pointer to a type with an element kind is always a slot that reads as that type. A pointer that is
+> a bare number is null, dangling, made out of an integer, or points to an aggregate in linear memory.
+
+Object model code reads `p.buf[p.off]` without asking, so a pointer to a `u32` field of a linear
+struct has to be `__rt.lin_slot(addr, "u32")` before it leaves the function that knows the address.
+
+The buffer is reserved whole, once, when the first program byte needs it: growing would replace the
+typed views that slots already hold.
+
+#### Element kinds
+
+`backend/src/ptr/kind.rs` spells a scalar type, and `runtime/linear_views.js` compiles that into a
+codec and a view that indexes like an array.
+
+| kind | type |
+|---|---|
+| `"u8"` … `"i128"`, `"f32"`, `"f64"`, `"bool"` | the scalar; a `char` is a `"u32"` |
+| `"str"`, `"dyn"` | `&str`, `&dyn Trait` |
+| `"ptr"` | a pointer to an object, stored as a 32-bit handle |
+| `"*K"`, `"&K"` | a pointer to a `K`, a reference to an enum object |
+| `"[K"` | `&[K]` |
+| `"*^1"` | a pointer to the type itself, one level up |
+| `["#v", size, names, first, tag, discriminants]` | an enum that is its variant name or index |
+| `["#o", …]`, `["#n", …]` | an enum object, by tag or by niche |
+
+A type without a kind is an aggregate, and the helpers that take a kind take its size in bytes
+instead. A vtable carries the kind of its concrete type after the last entry, because a `&dyn Trait`
+into linear memory has forgotten it.
+
+#### One type read as another
+
+`&words as *const [u32] as *const u8`, a `*mut f32` cast to a `*mut u32`, the bytes of a struct field:
+the buffer holds JavaScript values of one kind and the pointer reads another. Its `buf` is then a
+**recast view**, a `Proxy` whose elements are encoded from the values underneath when they are read
+and decoded back into them when they are written. Views are cached by buffer, key, kinds and phase, so
+one place has one view.
+
+A view is no place of its own. Everything that asks where a pointer points (equality, order, an
+address, a cast back, a free) asks `__rt._place` for the values under it. `&[u8]` over other values is
+the exception that is a copy (`__rt._snapshot`), because nobody writes to it and it is scanned a byte
+at a time; it still knows where it was taken from.
+
+Numbers that are reinterpreted **by value** (`transmute::<[f32; 2], u64>`) need no place at all:
+`__rt.pun` encodes them into a scratch buffer and decodes the result, and such an array stays out of
+linear memory.
+
+#### Moving there late
+
+A pointer to the elements of an ordinary `Vec` or array may be cast to a type that lives in linear
+memory: `items.as_chunks_mut::<2>()` in a program whose `[u32; 2]` does. How many elements the new
+pointer reaches is known to nobody at the cast, and what it writes has to be seen through the old ones.
+So `__rt.to_linear` moves the **whole** storage, whatever kind its elements are, and leaves the
+JavaScript array as a mirror: it keeps its length and nothing else, and every index is looked up on its
+prototype, which reads and writes the bytes. A field of an object becomes an accessor. Views, chunks and
+rows made before the move lead to the same bytes.
+
+A `Vec` or a `Box` that moved grows and is freed there. An array nobody frees (a local, a `static`, a
+field) keeps its bytes for good, so a loop that casts a fresh local array this way uses up memory.
+
+#### What `lower/` has to do itself
+
+A function that is lowered again at link time leaves the IR of the backend, not MIR, and two things
+rustc would have filled in are extracted with it. A failed check (`Assert`) becomes a branch to a block
+that calls the panic function of `core`, so it reaches the `#[panic_handler]` like any other. And a
+`#[track_caller]` call carries its location, which is that of the outermost caller that tracks it, also
+through functions the MIR inliner put in between (`caller_span`).
+
+A function that takes linear stack gives it back when it returns, which is too late for a loop. What a
+callee returned on the stack, and the temporaries a value is put together in, last for one block, so a
+block that can run again first sets the stack pointer to where it was after the prologue (`$fp`,
+`lower/cfg/frame.rs`). Locals have slots of their own below that.
+
+#### Constants and statics
+
+rustc hands over the *bytes* of a constant and, for every pointer among them, the allocation it points
+into. What the constant is in JavaScript depends on which types are in linear memory, so it is built
+twice: by `constant/` while the crate is compiled, as if none were, and by `lower/consts/` at link time
+in the functions and statics that do touch one. The IR between the two (`IrConst::RawAlloc`) is always
+the bytes of the value itself, a pointer's as well, with nothing left out:
+
+- the bytes of a pointer are its **offset** into the target. In linear memory it is added to the
+  address. In the object model it becomes the way there: `&ROWS[2]` is `ROWS[2]`, `&PAIR.b` is
+  `{ buf: PAIR, off: "b" }` (`ptr/inside.rs`);
+- a target is a static, a function, a vtable, or an allocation with its own bytes, targets and
+  alignment, to any depth;
+- a raw pointer to a number gets all the numbers of its allocation, because it may go on to them.
+
+`__rt.lin_static(bytes, align, targets)` puts bytes into linear memory. `targets` alternates the offset
+of a pointer with what it points into, an address or any JavaScript value, which gets a handle.
+
+A function that only hands such a constant on is lowered again too, although it mentions no linear type:
+`touch.rs` follows the types and the statics inside the constant.
+
+A `union` does not say which of its fields its bytes are, so a type whose constant is read is one whose
+bytes were observed (`ByteSeed::MultiFieldUnion`), and is in linear memory.
+
+**Rings.** Statics may point at each other, or into themselves, and a module level binding can only be
+initialized out of the ones before it. The link step has no answer to that, so there is nothing for it to
+solve: `ring.rs` finds the cycles when the crate is compiled and gives each one an item that builds all
+its statics, first without the pointers between them and then with. Every static is a part of it.
+
+```js
+let ring$h... = (($r0, $r1) => ($r0.next = $r1, $r1.next = $r0, [$r0, $r1]))(
+  { name: "a", next: undefined },
+  { name: "b", next: undefined },
+);
+let A$h... = ring$h...[0];
+```
+
+In linear memory `__rt.lin_link(addr, targets)` adds the pointers.
+
+**Nested statics.** `static mut BUF: &mut [u8; 3] = &mut [1, 2, 3]` is two statics to rustc, and the
+second has no type. `constant/nested.rs` finds it from the pointer that leads there.
+
+#### Names a field cannot have
+
+The runtime tells a pointer record from an aggregate by its keys, so a Rust field named `buf`, `off`,
+`len`, `ptr`, `meta`, `TAG` or like the two internal enum keys gets an underscore
+(`naming::RUNTIME_KEYS`), and so does one that already ends in them.
 
 ## Enums (stage 3)
 
@@ -1022,8 +1194,8 @@ answers it:
 - a local whose single definition is `discriminant(x)` of a tagged enum with more than one possible
   variant, and whose **every** use is a `SwitchInt` scrutinee, reads the tag: the value itself for a
   fieldless enum, `x.TAG` otherwise;
-- **every other** discriminant read is the number, spelled by a chain over the variants
-  (`x.TAG === "None" ? 0 : 1`). `E::A as i32` and `mem::discriminant` -- which may be hashed as well
+- **every other** discriminant read is the number, in the type that the `repr` says (a BigInt for a
+  `#[repr(u64)]`), spelled by a chain over the variants (`x.TAG === "None" ? 0 : 1`). `E::A as i32` and `mem::discriminant` -- which may be hashed as well
   as compared -- both go through it, and for a `#[repr(int)]` enum it costs nothing because the value
   already *is* the number.
 
@@ -1057,7 +1229,7 @@ in both directions, and to a thin pointer as well (`NonNull::dangling()` is a tr
 
 A fieldless enum **without** an integer `repr` is a variant name, and the discriminant such a
 transmute would be observing is not part of the value. No rule claims it, so it is a
-[zombie](#the-zombie-census-in-core-and-alloc) rather than a guess. Nothing in `core` or `alloc`
+zombie rather than a guess. Nothing in `core` or `alloc`
 reaches one: every fieldless enum they transmute has an integer `repr`.
 
 The same rule is what makes a slice of one byte elements readable as text: a `[u8]`, an `[i8]` and a
@@ -1067,7 +1239,7 @@ the static call graph of every `char` formatted with `Debug`.
 
 ### The size of it, and why it ships by default
 
-Measured with `scripts/measure-size.sh` and the dom suite, against the numeric-tag encoding it
+Measured against the numeric-tag encoding it
 replaced:
 
 | | raw | gzip |
@@ -1146,7 +1318,10 @@ a `WeakMap` keyed by the array itself, so a block nothing points at is collected
 |---|---|
 | `bytes` | the byte capacity the `Layout` asked for |
 | `es` | the size in bytes of the elements the array currently holds |
+| `kind` | the [kind](#element-kinds) of those elements, if they have one |
 | `fresh` | whether the block has been [retyped](#retyping) yet |
+| `hetero` | whether it holds values of several types, each at its first byte |
+| `linear` | the address it moved to, for a block that became [linear memory](#linear-memory) |
 | `zeroed` | whether it came from `alloc_zeroed` |
 
 A pointer into a block is an ordinary `{ buf, off }` slot, so every operation the pointer model
@@ -1158,8 +1333,7 @@ at the point of allocation says what will be put there.
 
 ### Retyping
 
-A block is **retyped exactly once**, at the first `*mut u8` to `*mut T` cast made while it is still
-fresh. The array's length becomes the element count the byte capacity buys (`bytes / size`) and
+A block is **typed by its first cast**, `*mut u8` to `*mut T`, made while it is still fresh. The array's length becomes the element count the byte capacity buys (`bytes / size`) and
 `es` becomes that size.
 
 This is sound because the bytes are *uninitialized*: there is nothing in them to lose. It is also
@@ -1167,11 +1341,17 @@ the only moment at which it is sound, which is why the fresh flag exists. `RawVe
 `Box::new` both allocate and immediately cast, so the retype always happens before anything is
 written.
 
-The rule is one step wider than that, and the second step is what a `Rc<[T]>` needs. A block may be
-**reshaped** into a header plus a tail -- element 0 the header record, the tail after it, `hdr` on
-the side table -- and the full invariant is:
+What a later cast asks for decides what it gets. The offset of a `*mut u8` counts bytes by then too:
 
-> at most one uniform retype, plus at most one struct reshape while the block is provably unwritten.
+- the type the block holds, at a whole element: that element;
+- another type with a [kind](#element-kinds): a [recast view](#one-type-read-as-another) of the bytes;
+- an aggregate behind a header, or a capacity that is no whole number of elements: the block stays
+  byte granular (`hetero`), with every value at the index of its first byte, and the pointer strides
+  over it (`__rt._strided`). `hashbrown` keeps its buckets and control bytes in one block that way;
+- an aggregate where another was written: a refusal, because an object has no bytes to read.
+
+A `Rc<[T]>` needs one step more. A block may be **reshaped** into a header plus a tail -- element 0
+the header record, the tail after it, `hdr` on the side table -- while it is provably unwritten.
 
 "Provably" is meant literally: `__rt.retype_rc` checks that every element really is `undefined`
 before it moves anything, so a block something has already written to is a refusal rather than a
@@ -1202,8 +1382,7 @@ an array of structs have to be two objects, or a write through one would be seen
 
 A cast whose element size does **not** change still has to fill a zeroed block, because a block is
 born at `es` 1 and a one byte element is read at the size the block already has. `vec![false; n]` is
-the whole of that case, and `__rt.retype` is the member that answers it; it is the identity for
-every pointer that is not a fresh zeroed block.
+that case, and `__rt.recast` answers it: the first type of a fresh block is a type like any other.
 
 ### Freeing
 
@@ -1221,17 +1400,14 @@ Each of these is an exception naming the mistake, not a zombie and not a wrong n
 reason `align_to` is (see "Not supported"): whether a given pointer is a fresh block is a fact about
 the value, not about the type, so it cannot be answered when the item is lowered.
 
-- **retyping a block that is no longer fresh** at a different element size — the bytes have been
-  written at one size and reading them at another is a reinterpretation this model cannot express
-  (`examples/core-tests/guard_heap_retype.rs`);
-- **a byte capacity that is not a whole number of elements**, and a byte offset that does not land
-  on one;
+- **reading an object as another type**, or where none starts, or through a pointer that lost its type
+  as a struct that has none of its fields;
 - **a zeroed block whose element zero cannot be spelled**
   (`examples/core-tests/guard_zeroed_retype.rs`);
 - **a cast through a pointer into a freed block**
   (`examples/core-tests/guard_use_after_free.rs`);
 - **reshaping a block that has already been written**, or reshaping one twice at two tail element
-  sizes -- the second half of the retype-once invariant above;
+  sizes;
 - `dealloc` or `realloc` of a pointer that does not name a live block.
 
 ### `Box` is its pointer
@@ -1282,14 +1458,8 @@ JavaScript string is a value, owned by nobody. `examples/core-tests/prelude.rs` 
 
 ### Host collections
 
-`std`'s `HashMap` is `hashbrown`, and `hashbrown` cannot be compiled by this backend. Its group scan
-reads sixteen control bytes as one wide integer and punnes the result back to a bitmask, and its one
-allocation holds control bytes and table entries at **two element granularities**. A heap block here
-is a JavaScript array of one element type and is retyped exactly once, so both are run time refusals
-rather than slow paths (see "Retyping" and "Run time refusals" above). No amount of work on the
-allocation model changes that: it is the same reinterpretation `guard_heap_retype.rs` pins.
-
-The host already has a hash table. `nativeview-js-host` is the crate that hands it to Rust as
+`std`'s `HashMap` compiles (`examples/core-tests/35_std_hashmap.rs`), but the host already has a hash
+table that is faster and costs no code. `nativeview-js-host` is the crate that hands it to Rust as
 `nativeview_js_host::collections::{HashMap, HashSet}`, and `examples/core-tests/30_hashmap.rs` is the
 golden.
 
@@ -1434,11 +1604,9 @@ __rt.alloc_zeroed(size, align)          // __rust_alloc_zeroed: the same, filled
 __rt.dealloc(p, size, align)            // __rust_dealloc: unregister and poison
 __rt.realloc(p, size, align, new_size)  // __rust_realloc: the same array, resized
 __rt.alloc_error(size, align)           // __rust_alloc_error_handler: diverging
-__rt.unscale(p, size, mk)               // gains the zero element factory (see above)
-__rt.retype(p, size, mk)                // the fill half, for a cast that changes no size
-__rt.retype_rc(p, header_mk, es, len)   // the reshape into a header plus an unsized tail
+__rt.retype_rc(p, header_mk, es, len, path)  // the reshape into a header plus an unsized tail
 __rt.unref(p)                           // the raw pointer a `&dyn Trait`'s data half denotes
-__rt.unwindow_slice(p, len)             // the fat slice a raw `&[E; N] -> &[E]` produces
+__rt.unwindow_slice(p, len, kind)       // the fat slice a raw `&[E; N] -> &[E]` produces
 __rt._put(buf, off, value)              // the one element store, now also emitted by the backend
 __rt.sb_new()                           // a string sink handle
 __rt.sb_push(handle, s)
@@ -1509,7 +1677,7 @@ wrong.
 
 ### The shim has two forms, from one source
 
-`runtime/shim.js` stays a plain script: it assigns `globalThis.__rt`, it is concatenated ahead of a
+`build/shim.js` stays a plain script: it assigns `globalThis.__rt`, it is concatenated ahead of a
 script mode program, and pages load it with a bare `<script src>` and extend the object afterwards
 (`demo/index.html` and `demo-app/src/glue.js` both do). A module cannot use that file — a
 namespace import needs named exports — and one file cannot be both, because `export` is a syntax
@@ -1536,7 +1704,7 @@ error naming the fix (`scripts/build_sysroot.sh --clean`). Bump `FORMAT_VERSION`
 `backend/src/item/` whenever the table's shape changes -- and also when the **JavaScript inside
 it** changes incompatibly, which is the same failure one level up: an object holding the old enum
 encoding would link cleanly against new objects and produce a program that is wrong rather than
-rejected. Version 4 is the string-tag enum encoding.
+rejected.
 
 ## Chunks (stage 4)
 
@@ -1575,6 +1743,12 @@ reach is also reached by both -- so it never imports from a chunk and the module
 Rule 1 is applied last, so an entry point another chunk also reaches stays in its own chunk and the
 other chunk imports it: island-to-island falls out of the same mechanism as island-to-shared instead
 of being a broken edge case.
+
+"Mentions" includes an initializer: a vtable names its element kind, a table the statics it points
+at. A file declares the bindings it owns, each after the ones of its own that it reads, and imports
+the rest, which have been initialized by the time it runs. Lazy chunks (`js-split-prefix`) follow the
+same rules, with the program itself as one more owner that every chunk may import from.
+`examples/emit/19_chunks.rs` and `21_split.rs` pin both.
 
 ### The cross-chunk specifier is relative
 

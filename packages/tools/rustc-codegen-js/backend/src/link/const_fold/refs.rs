@@ -39,7 +39,7 @@ pub(super) fn prune_unused_static_aliases(ir_fn: &mut IrFn, bool_statics: &HashM
                 }
             }
             match &block.term {
-                IrTerm::SwitchInt { discr, .. } | IrTerm::Assert { cond: discr, .. } => {
+                IrTerm::SwitchInt { discr, .. } => {
                     collect_op_locals(discr, &mut read_locals);
                 }
                 IrTerm::Drop { place, .. } => {
@@ -184,11 +184,7 @@ pub(super) fn ir_has_unsupported_live(ir_fn: &IrFn) -> bool {
                     return true;
                 }
             }
-            IrTerm::SwitchInt { discr, .. } | IrTerm::Assert { cond: discr, .. }
-                if op_bad(discr) =>
-            {
-                return true;
-            }
+            IrTerm::SwitchInt { discr, .. } if op_bad(discr) => return true,
             _ => {}
         }
     }
@@ -256,18 +252,15 @@ pub(super) fn collect_ir_fn_refs(
                 refs.insert(f.clone());
             }
             IrTerm::Call { callee, args, .. } => {
-                match callee {
-                    IrCallee::Direct(f) => {
-                        refs.insert(f.clone());
-                    }
-                    IrCallee::Indirect(op) => add_op(op, &mut refs),
-                    _ => {}
+                refs.extend(callee.function().cloned());
+                if let IrCallee::Indirect(op) = callee {
+                    add_op(op, &mut refs);
                 }
                 for a in args {
                     add_op(a, &mut refs);
                 }
             }
-            IrTerm::SwitchInt { discr, .. } | IrTerm::Assert { cond: discr, .. } => {
+            IrTerm::SwitchInt { discr, .. } => {
                 add_op(discr, &mut refs);
             }
             _ => {}
@@ -290,10 +283,14 @@ fn collect_const_refs(c: &IrConst, refs: &mut BTreeSet<JsName>) {
 fn collect_reloc_refs(relocs: &[IrReloc], refs: &mut BTreeSet<JsName>) {
     for r in relocs {
         match &r.target {
-            IrRelocTarget::Static(n) | IrRelocTarget::Fn(n) | IrRelocTarget::ClosureOnceFn(n) => {
-                refs.insert(n.clone());
+            IrRelocTarget::Static { name, .. }
+            | IrRelocTarget::Vtable { name, .. }
+            | IrRelocTarget::Fn(name)
+            | IrRelocTarget::ClosureOnceFn(name) => {
+                refs.insert(name.clone());
             }
             IrRelocTarget::Alloc { relocs: sub, .. } => collect_reloc_refs(sub, refs),
+            IrRelocTarget::Unsupported(_) => {}
         }
     }
 }

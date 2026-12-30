@@ -28,12 +28,6 @@
 # from the other side -- a demo-app build failed with `found "js-names=mangled",
 # wanted ""` -- and the fix was to re-run the default by hand, which is a step
 # nobody should have to remember.
-#
-# # `js-names=mangled`
-#
-# Included and expected to FAIL, at a pinned count. It has been broken since
-# wave 3 and is listed in the OUT list; running it anyway is what keeps "broken"
-# an observation with a number attached rather than a habit.
 
 set -uo pipefail
 
@@ -41,9 +35,15 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
 # shellcheck source=env.sh
 . "$script_dir/env.sh"
 
-# name:flags. An empty flag string is the default mode.
+# name:flags:rustc flags:node flags. No flags at all is the default mode. What the MIR optimizer
+# leaves over is a mode of its own, because it merges, reorders and drops the casts and borrows
+# the emitter reads types off; an engine without a compiler (iOS) runs the same programs.
 modes=(
 	"default:"
+	"jitless:::--jitless"
+	"inline-mir::-Zinline-mir"
+	"opt-level-3::-Zinline-mir -Copt-level=3:--jitless"
+	"opt-level-s::-Copt-level=s"
 	"trampoline:js-structure=trampoline"
 	"queue-off:js-queue=off"
 	"switch-flat:js-switch=flat"
@@ -51,38 +51,23 @@ modes=(
 	"line-comments:js-line-comments"
 	"source-map:js-source-map=on"
 	"minify:js-minify=on"
+	"minify-jitless:js-minify=on::--jitless"
+	"minify-esm:js-minify=on js-modules=esm::--jitless"
 	"minify-locals:js-minify=locals"
 	"names-mangled:js-names=mangled"
 )
-
-# The count a mode is expected to reach. Every mode is the full suite except
-# `names-mangled`, whose number is the pre-existing breakage this pins.
-#
-# The number moves whenever a test is ADDED, so a change to it has to name the
-# tests that moved it. 33 -> 35: `28_array_into_iter` passes here outright, and
-# `guard_map_key` passes because it is an `.expect_fail` test and never reaches
-# codegen, while `30_hashmap` fails with the mode's own defect -- "two different
-# definitions of ...", one `core` path spelled two ways across two crates --
-# exactly as every other test that links `alloc` does. 35 -> 36: `guard_rc_str`
-# passes for the `.expect_fail` reason, and `29_rc` fails for the `alloc` one.
-expected_default=""
-expected_names_mangled="36"
 
 printf '%s\n' "==> flag-mode matrix, ${#modes[@]} modes"
 
 results=()
 failures=0
 for entry in "${modes[@]}"; do
-	name=${entry%%:*}
-	flags=${entry#*:}
-	printf '\n==> mode %s (%s)\n' "$name" "${flags:-<default>}"
+	IFS=: read -r name flags rustc_flags node_flags <<<"$entry"
+	printf '\n==> mode %s (%s)\n' "$name" "$(echo ${flags:-<default>} ${rustc_flags:-} ${node_flags:-})"
 
 	log="$root/build/logs/matrix-$name.log"
-	if [ -z "$flags" ]; then
-		JS_EXTRA_ARGS='' "$script_dir/test.sh" >"$log" 2>&1
-	else
-		JS_EXTRA_ARGS="$flags" "$script_dir/test.sh" >"$log" 2>&1
-	fi
+	JS_EXTRA_ARGS="$flags" JS_RUSTC_ARGS="${rustc_flags:-}" NODE_OPTIONS="${node_flags:-}" \
+		"$script_dir/test.sh" >"$log" 2>&1
 	status=$?
 
 	line=$(grep -Eo '[0-9]+/[0-9]+ passed' "$log" | tail -1)
@@ -90,15 +75,7 @@ for entry in "${modes[@]}"; do
 	total=$(printf '%s' "$line" | sed 's|.*/||; s| passed||')
 
 	verdict="PASS"
-	if [ "$name" = "names-mangled" ]; then
-		# Pinned breakage: the number is the assertion, not the exit code.
-		if [ "$passed" != "$expected_names_mangled" ]; then
-			verdict="CHANGED"
-			failures=$((failures + 1))
-		else
-			verdict="PINNED"
-		fi
-	elif [ "$status" -ne 0 ] || [ "$passed" != "$total" ]; then
+	if [ "$status" -ne 0 ] || [ "$passed" != "$total" ]; then
 		verdict="FAIL"
 		failures=$((failures + 1))
 	fi

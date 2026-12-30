@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::ir::testing::{Types, at, func, int};
 use crate::ir::types::{FieldLayout, ScalarKind, TypeInfo};
 use crate::ir::{TypeId, TypeKind};
-use crate::item::{ItemMap, Linkage};
+use crate::item::Linkage;
 
 fn build_witness_types() -> (TypeTable, TypeId, TypeId, TypeId, TypeId, TypeId) {
     let mut types = TypeTable::default();
@@ -75,19 +76,7 @@ fn build_witness_types() -> (TypeTable, TypeId, TypeId, TypeId, TypeId, TypeId) 
 }
 
 fn make_item(name: &str, kind: ItemKind, ir: IrItem, refs: &[&str], linkage: Linkage) -> LinkItem {
-    LinkItem {
-        name: JsName::new(name.to_owned()),
-        kind,
-        js: String::new(),
-        refs: refs.iter().map(|r| JsName::new((*r).to_owned())).collect(),
-        zombies: Vec::new(),
-        seeds: Vec::new(),
-        ir: Some(ir),
-        linkage,
-        debug_path: name.to_owned(),
-        map: ItemMap::default(),
-        dts: None,
-    }
+    LinkItem { ir: Some(ir), ..LinkItem::for_test(name, kind, "", refs, linkage) }
 }
 
 fn local(name: &str, ty: TypeId) -> IrLocal {
@@ -122,6 +111,7 @@ fn folds_write_never_witness_and_preserves_written_witness() {
                         rvalue: IrRvalue::Use(IrOperand::Const(IrConst::StaticRef {
                             name: dead_static.clone(),
                             ty: ref_witness,
+                            of: witness_ty,
                         })),
                     },
                     IrStmt::Assign {
@@ -170,6 +160,7 @@ fn folds_write_never_witness_and_preserves_written_witness() {
                         rvalue: IrRvalue::Use(IrOperand::Const(IrConst::StaticRef {
                             name: live_static.clone(),
                             ty: ref_witness,
+                            of: witness_ty,
                         })),
                     },
                     IrStmt::Assign {
@@ -233,7 +224,7 @@ fn folds_write_never_witness_and_preserves_written_witness() {
             ItemKind::Static,
             IrItem::Static(IrStatic {
                 ty: witness_ty,
-                init: IrConst::RawAlloc { bytes: vec![0], relocs: vec![], ty: witness_ty },
+                init: IrConst::RawAlloc { bytes: vec![0], unwritten: vec![], relocs: vec![], ty: witness_ty },
             }),
             &[],
             Linkage::internal(),
@@ -243,7 +234,7 @@ fn folds_write_never_witness_and_preserves_written_witness() {
             ItemKind::Static,
             IrItem::Static(IrStatic {
                 ty: witness_ty,
-                init: IrConst::RawAlloc { bytes: vec![0], relocs: vec![], ty: witness_ty },
+                init: IrConst::RawAlloc { bytes: vec![0], unwritten: vec![], relocs: vec![], ty: witness_ty },
             }),
             &[],
             Linkage::internal(),
@@ -305,6 +296,7 @@ fn does_not_fold_escaped_witness_passed_to_unknown_fn() {
                     rvalue: IrRvalue::Use(IrOperand::Const(IrConst::StaticRef {
                         name: esc_static.clone(),
                         ty: ref_witness,
+                        of: witness_ty,
                     })),
                 }],
                 term: IrTerm::Call {
@@ -375,7 +367,7 @@ fn does_not_fold_escaped_witness_passed_to_unknown_fn() {
             ItemKind::Static,
             IrItem::Static(IrStatic {
                 ty: witness_ty,
-                init: IrConst::RawAlloc { bytes: vec![0], relocs: vec![], ty: witness_ty },
+                init: IrConst::RawAlloc { bytes: vec![0], unwritten: vec![], relocs: vec![], ty: witness_ty },
             }),
             &[],
             Linkage::internal(),
@@ -525,4 +517,50 @@ fn single_bool_field_struct_constructor_is_not_folded_to_raw_bool() {
         reachable.contains(&ctor),
         "0-arg constructor returning a non-transparent 1-field bool struct must NOT be folded to raw IrConst::Bool"
     );
+}
+
+/// The body of an intrinsic is called like any other function, if the intrinsic has no lowering.
+#[test]
+fn the_body_of_an_intrinsic_is_a_callee() {
+    let mut t = Types::default();
+    let word = t.int(32, false);
+    let [entry, body] = ["entry", "body"].map(|name| JsName::new(name.to_owned()));
+    let call = |callee, value| IrBlock {
+        stmts: vec![],
+        term: IrTerm::Call {
+            callee,
+            is_rust_call: false,
+            args: vec![int(32, value)],
+            dest: at(0, &[]),
+            target: Some(1),
+            caller_loc: None,
+        },
+    };
+    let fallback = |name: &JsName| IrCallee::Intrinsic {
+        name: "new_in_core".to_owned(),
+        type_args: vec![],
+        body: Some(name.clone()),
+    };
+    let states = |other: IrCallee| {
+        let mut caller = func(word, &[], &[], vec![]);
+        caller.blocks = vec![call(IrCallee::Direct(body.clone()), 5), call(other, 7)];
+        let IrTerm::Call { target, .. } = &mut caller.blocks[1].term else { unreachable!() };
+        *target = None;
+        let refs = collect_ir_fn_refs(&caller, &entry, false);
+        let callee = func(word, &[("a", word)], &[], vec![]);
+        let root = Linkage { root: true, ..Linkage::internal() };
+        let items = [
+            make_item("entry", ItemKind::Fn, IrItem::Fn(caller), &["body"], root),
+            make_item("body", ItemKind::Fn, IrItem::Fn(callee), &[], Linkage::internal()),
+        ];
+        let table = items.into_iter().map(|item| (item.name.clone(), item)).collect();
+        let names = [entry.clone(), body.clone()];
+        (refs, interproc::find_const_params(&table, &t.table, &names).remove(&body))
+    };
+    let (refs, params) = states(fallback(&body));
+    assert_eq!(refs, BTreeSet::from([body.clone()]));
+    let passed = |vals| Some(vec![Lattice::Known(ConstVal::IntSet { bits: 32, signed: false, vals })]);
+    assert_eq!(params, passed(vec![5, 7]));
+    let (_, params) = states(IrCallee::Direct(entry.clone()));
+    assert_ne!(params, passed(vec![5, 7]));
 }

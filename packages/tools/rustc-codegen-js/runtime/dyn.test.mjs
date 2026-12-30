@@ -169,7 +169,6 @@ test("linear tail_slice returns typed multi-byte and bool views", () => {
   const fbase = rt.lin_alloc(12, 4);
   rt.U8.set([1, 0, 1], fbase + 8);
   const flags = rt.tail_slice(fbase, "tail", 3, 8, "bool");
-  assert.equal(flags.buf, rt._bool_view);
   assert.equal(flags.buf[flags.off], true);
   assert.equal(flags.buf[flags.off + 1], false);
   flags.buf[flags.off + 1] = true;
@@ -199,18 +198,18 @@ test("copy bridges mixed linear/JS multi-byte scalars, handles typed-view overla
   assert.equal(rt.DV.getUint32(base + 8, true), 0xb1b2b3b4);
   assert.equal(rt.DV.getUint32(base + 12, true), 0xc1c2c3c4);
 
-  // Object-mode overlapping copy on typed linear views omits `spec` and must infer element stride.
-  rt.copy({ buf: rt.U32, off: base >>> 2 }, { buf: rt.U32, off: (base >>> 2) + 2 }, 2);
+  // Overlapping copy between two typed views.
+  rt.copy({ buf: rt.U32, off: base >>> 2 }, { buf: rt.U32, off: (base >>> 2) + 2 }, 2, undefined, "u32");
   assert.equal(rt.DV.getUint32(base, true), 0xb1b2b3b4);
   assert.equal(rt.DV.getUint32(base + 4, true), 0xc1c2c3c4);
 
   assert.throws(
     () => rt.copy({ buf: jsArr, off: 0 }, base, 3, undefined, 4),
-    /scalar kind/,
+    /4-byte aggregates/,
   );
   assert.throws(
     () => rt.copy(base, { buf: jsArr, off: 0 }, 3, undefined, 4),
-    /scalar kind/,
+    /4-byte aggregates/,
   );
   rt.dealloc(base, 16, 4);
 });

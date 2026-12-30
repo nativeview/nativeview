@@ -82,6 +82,8 @@ pub(crate) enum TypeKind {
     },
     Enum {
         js_repr: EnumJsRepr,
+        /// The type of the discriminants.
+        discr: Int,
         byte_layout: EnumByteLayout,
         variants: Vec<VariantLayout>,
     },
@@ -100,10 +102,17 @@ pub(crate) enum TypeKind {
     Opaque,
 }
 
+/// An integer type. What its values are in JavaScript is a matter of [`crate::numeric`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Int {
+    pub(crate) bits: u16,
+    pub(crate) signed: bool,
+}
+
 /// Primitive scalar representation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) enum ScalarKind {
-    Int { bits: u16, signed: bool },
+    Int(Int),
     Float { bits: u16 },
     Bool,
     Char,
@@ -138,8 +147,6 @@ pub(crate) enum EnumByteLayout {
         tag_offset: u32,
         tag_size: u8,
         tag_signed: bool,
-        /// `(variant_idx, discriminant_value)` pairs.
-        discriminants: Vec<(u32, u128)>,
     },
     Niche {
         tag_offset: u32,
@@ -151,10 +158,36 @@ pub(crate) enum EnumByteLayout {
     },
 }
 
+/// What enums and coroutines have in common: one of several variants is there at a time.
+#[derive(Clone, Copy)]
+pub(crate) struct Tagged<'a> {
+    pub(crate) js_repr: EnumJsRepr,
+    /// The type of the discriminants, which the tag in memory may be narrower or wider than.
+    pub(crate) discr: Int,
+    pub(crate) byte_layout: &'a EnumByteLayout,
+    pub(crate) variants: &'a [VariantLayout],
+}
+
+impl TypeKind {
+    pub(crate) fn tagged(&self) -> Option<Tagged<'_>> {
+        match self {
+            TypeKind::Enum { js_repr, discr, byte_layout, variants } => {
+                Some(Tagged { js_repr: *js_repr, discr: *discr, byte_layout, variants })
+            }
+            TypeKind::Coroutine { byte_layout, variants } => {
+                Some(Tagged { js_repr: EnumJsRepr::State, discr: Int::U32, byte_layout, variants })
+            }
+            _ => None,
+        }
+    }
+}
+
 /// One variant of an enum or coroutine.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct VariantLayout {
     pub(crate) name: String,
+    /// The bit pattern of the discriminant.
+    pub(crate) discr: u128,
     pub(crate) fields: Vec<FieldLayout>,
 }
 
@@ -167,11 +200,22 @@ pub(crate) enum ByteSeed {
     /// Non-value-compatible `transmute::<from, to>`.
     Transmute { from: TypeId, to: TypeId },
     /// Incompatible pointer cast `*const from -> *const to` (e.g. `align_to`, `as_chunks`,
-    /// heterogeneous raw allocations like `hashbrown`, or `MaybeUninit<T>` scratch reuse).
+    /// heterogeneous raw allocations like `hashbrown`, or `MaybeUninit<T>` scratch reuse), or one
+    /// of pointers to those.
     PtrCast { from: TypeId, to: TypeId },
     /// Byte-observing memory intrinsic (`raw_eq` on non-scalar aggregate, non-zero `write_bytes`,
-    /// `ptr_mask`, unaligned load/store).
+    /// unaligned load/store).
     ByteIntrinsic { ty: TypeId },
     /// Multi-field `union` (not a transparent single-non-ZST union like `MaybeUninit<T>`).
     MultiFieldUnion { ty: TypeId },
+    /// A pointer to one is used as a pointer to the other as it is. That asks for no bytes, but if
+    /// one of the two is in linear memory, the other one has to be there, too.
+    Alias { from: TypeId, to: TypeId },
+}
+
+impl ByteSeed {
+    /// Whether this puts something into linear memory by itself.
+    pub(crate) fn needs_bytes(&self) -> bool {
+        !matches!(self, Self::Alias { .. })
+    }
 }

@@ -121,10 +121,6 @@ pub(super) fn defer_heavy_bindings(
         }
     }
 
-    // Reject any candidates participating in a reference cycle so mutually recursive statics
-    // never turn into mutually recursive getters that overflow the call stack on first access.
-    prune_cyclic_candidates(table, &mut candidates);
-
     // Never defer a binding referenced directly by an eager (non-deferred) module-level binding
     // (`Const`, `Static`, or `Vtable`), because eager evaluation would run the getter immediately
     // at module load anyway. Iterate to fixpoint in case dropping one exposes another.
@@ -183,56 +179,6 @@ pub(super) fn defer_heavy_bindings(
     }
 
     deferred_count
-}
-
-fn prune_cyclic_candidates(
-    table: &BTreeMap<JsName, LinkItem>,
-    candidates: &mut BTreeMap<JsName, String>,
-) {
-    // 0 = unvisited, 1 = visiting (on stack), 2 = acyclic.
-    let mut state: HashMap<JsName, u8> = HashMap::with_capacity(candidates.len());
-    let mut cyclic: HashSet<JsName> = HashSet::new();
-    let keys: Vec<JsName> = candidates.keys().cloned().collect();
-
-    fn dfs(
-        node: &JsName,
-        table: &BTreeMap<JsName, LinkItem>,
-        candidates: &BTreeMap<JsName, String>,
-        state: &mut HashMap<JsName, u8>,
-        cyclic: &mut HashSet<JsName>,
-    ) -> bool {
-        match state.get(node).copied().unwrap_or(0) {
-            1 => {
-                cyclic.insert(node.clone());
-                return true;
-            }
-            2 => return cyclic.contains(node),
-            _ => {}
-        }
-        state.insert(node.clone(), 1);
-        let mut reaches_cycle = false;
-        if let Some(item) = table.get(node) {
-            for r in &item.refs {
-                if candidates.contains_key(r) && dfs(r, table, candidates, state, cyclic) {
-                    reaches_cycle = true;
-                }
-            }
-        }
-        state.insert(node.clone(), 2);
-        if reaches_cycle {
-            cyclic.insert(node.clone());
-        }
-        reaches_cycle
-    }
-
-    for k in &keys {
-        if state.get(k).copied().unwrap_or(0) == 0 {
-            dfs(k, table, candidates, &mut state, &mut cyclic);
-        }
-    }
-    for c in cyclic {
-        candidates.remove(&c);
-    }
 }
 
 fn extract_binding_rhs(item: &LinkItem) -> Option<&str> {

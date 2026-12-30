@@ -1,19 +1,7 @@
 use super::*;
 
 fn item(name: &str, js: &str) -> LinkItem {
-    LinkItem {
-        name: crate::item::JsName::new(name.to_owned()),
-        kind: crate::item::ItemKind::Fn,
-        js: js.to_owned(),
-        refs: BTreeSet::new(),
-        zombies: Vec::new(),
-        seeds: Vec::new(),
-        ir: None,
-        linkage: crate::item::Linkage::internal(),
-        debug_path: String::new(),
-        map: crate::item::ItemMap::default(),
-        dts: None,
-    }
+    LinkItem::for_test(name, crate::item::ItemKind::Fn, js, &[], crate::item::Linkage::internal())
 }
 
 fn names(n: usize) -> Vec<String> {

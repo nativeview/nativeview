@@ -18,6 +18,9 @@
 //! The three header slots are the ones `rustc_middle::ty::vtable` writes: slot 0 the drop glue (or
 //! `null` when the type needs none), slot 1 the size in bytes, slot 2 the alignment.
 //!
+//! A concrete type with an element kind (`ptr/kind.rs`) has it after the last entry, where
+//! `__rt.fat_field_ptr` finds what an address in linear memory points at.
+//!
 //! Vtables are interned per `(ty, trait_ref)` through [`CguCx::intern`], so two coercions of the
 //! same type to the same trait share one array. Because the array literal mentions the method
 //! functions as plain identifiers, `JsItem::new` picks them up as outgoing references
@@ -41,9 +44,26 @@ pub(crate) fn vtable_expr<'tcx>(
     ty: Ty<'tcx>,
     trait_ref: Option<ExistentialTraitRef<'tcx>>,
 ) -> Expr {
+    jsast::id(vtable(cgu, ty, trait_ref).into_string())
+}
+
+/// The name of the vtable for `ty as dyn Trait`, which has an item from here on.
+pub(crate) fn vtable<'tcx>(
+    cgu: &CguCx<'tcx>,
+    ty: Ty<'tcx>,
+    trait_ref: Option<ExistentialTraitRef<'tcx>>,
+) -> JsName {
     let name = cgu.namer.vtable_name(ty, trait_ref);
     cgu.intern(name.clone(), || build(cgu, ty, trait_ref, name.clone()));
-    jsast::id(name.into_string())
+    name
+}
+
+/// The trait whose vtable a `dyn` of `preds` has. There is none for `dyn Send`.
+pub(crate) fn principal<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    preds: &'tcx ty::List<ty::PolyExistentialPredicate<'tcx>>,
+) -> Option<ExistentialTraitRef<'tcx>> {
+    preds.principal().map(|principal| tcx.instantiate_bound_regions_with_erased(principal))
 }
 
 /// Builds the vtable item itself.
@@ -70,7 +90,7 @@ fn build<'tcx>(
     };
 
     let (size, align) = size_and_align(cgu, &zombies, span, ty);
-    let slots = entries
+    let mut slots: Vec<Expr> = entries
         .iter()
         .map(|entry| match *entry {
             VtblEntry::MetadataDropInPlace => drop_slot(cgu, ty),
@@ -90,6 +110,9 @@ fn build<'tcx>(
             }
         })
         .collect();
+    // A trait object may name a scalar inside a byte-backed struct, and only the vtable still knows
+    // what it is. The kind comes after the last slot, where no dispatch looks.
+    slots.extend(cgu.elem_kind(ty));
 
     let debug_path = with_no_trimmed_paths!(match trait_ref {
         Some(trait_ref) => format!("<{ty} as {trait_ref}> vtable"),

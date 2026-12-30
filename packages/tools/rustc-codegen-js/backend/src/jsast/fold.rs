@@ -12,6 +12,23 @@ pub fn folds_property(entries: &[(String, Expr)], name: &str) -> bool {
     fold_property(entries, name).is_some()
 }
 
+/// Whether writing `value` several times costs no more than evaluating it once and does the same
+/// thing. An object literal can only be repeated by a caller who does nothing but read `reads` off it.
+pub fn duplicable(value: &Expr, reads: &[&str]) -> bool {
+    match value {
+        Expr::Ident(_) | Expr::Num(_) | Expr::BigInt(_) | Expr::Bool(_) => true,
+        Expr::Member(object, _) => duplicable(object, reads),
+        Expr::Index(object, index) => {
+            duplicable(object, reads)
+                && matches!(&**index, Expr::Num(_) | Expr::Str(_) | Expr::Ident(_))
+        }
+        Expr::Object(entries) => {
+            !reads.is_empty() && reads.iter().all(|name| folds_property(entries, name))
+        }
+        _ => false,
+    }
+}
+
 /// The value an object literal gives `name`, when reading it can drop the other entries.
 pub(super) fn fold_property(entries: &[(String, Expr)], name: &str) -> Option<Expr> {
     let mut found: Option<&Expr> = None;

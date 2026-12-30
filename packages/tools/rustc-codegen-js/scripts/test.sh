@@ -22,22 +22,29 @@
 # script builds through the backend into an rlib and offers to every one of them
 # with `--extern`. A test that does not name it links nothing.
 #
-# Set SKIP_BUILD=1 to reuse an already-built backend dylib.
+# Set SKIP_BUILD=1 to reuse an already-built backend dylib. Runs with it may go through different
+# tests of the core suite at the same time (`scripts/test.sh '4*'`, `scripts/test.sh '5*'`), as
+# long as they agree on $JS_EXTRA_ARGS, which the sysroot they share was built with. Runs through the
+# same tests at the same time, with different $JS_RUSTC_ARGS, need a $TEST_OUT of their own: the
+# directory the programs and the logs go to, build/ if it is not set.
+#
+# $JS_RUSTC_ARGS adds rustc flags to the core suite (scripts/compile_core.sh), and NODE_OPTIONS
+# reaches the programs, so `JS_RUSTC_ARGS='-Zinline-mir' NODE_OPTIONS=--jitless scripts/test.sh`
+# runs what the optimizer leaves over in an engine without a compiler.
 #
 # Per test companion files, all optional except the first:
 #
 #   NN.expected     exact expected stdout (required for a normal test)
 #   NN.maxbytes     a byte budget for the emitted .js; catches size regressions
 #                   from a lost dead-code elimination. Defaults to
-#                   $DEFAULT_MAXBYTES below. NOT enforced when $JS_EXTRA_ARGS
-#                   asks for `js-line-comments`, `js-source-map` or `js-minify`:
-#                   the first two add output whose whole point is to be there
-#                   and the third removes output on purpose, the budgets are
-#                   baselined against the default mode, and a budget that has to
-#                   be moved to fit another mode stops catching the regressions
-#                   it exists for. Sizes are still reported.
+#                   $DEFAULT_MAXBYTES below. Enforced for the default output
+#                   only: that is what the budgets were measured on, and one
+#                   that has to be moved to fit another mode stops catching the
+#                   regressions it exists for. Sizes are always reported.
 #   NN.absent       one grep -F pattern per line; none may appear in the .js.
 #                   This is how a "the dead item is really gone" test is written.
+#                   Not checked under `js-source-map`, which turns link-time
+#                   folding off: a function it rewrote has no source positions.
 #   NN.expect_fail  marks a test that MUST fail to compile; every non-empty line
 #                   is a substring the compiler output has to contain. Such a
 #                   test is never run under node and has no .expected.
@@ -63,7 +70,7 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 tests_dir="$root/examples/no-core"
 core_dir="$root/examples/core-tests"
 sysroot="$root/build/sysroot"
-build_dir="$root/build"
+build_dir=${TEST_OUT:-$root/build}
 # Logs and captured output live beside, not inside, the directory rustc emits
 # into, so nothing here can be mistaken for a compiler artifact.
 log_dir="$build_dir/logs"
@@ -105,15 +112,14 @@ run_program() {
 	fi
 }
 
-# The byte budgets describe the default output. A mode that deliberately emits
-# more is exempt from them; see the .maxbytes note in the header.
+# See the .maxbytes and .absent notes in the header.
 enforce_budgets=1
-case " ${JS_EXTRA_ARGS:-} " in
-*js-line-comments* | *js-source-map* | *js-minify* | *js-structure=trampoline* | *js-queue=off*) enforce_budgets=0 ;;
-esac
-if [ "$enforce_budgets" -eq 0 ]; then
-	echo "note: byte budgets are not enforced under JS_EXTRA_ARGS='${JS_EXTRA_ARGS:-}'"
+if [ -n "${JS_EXTRA_ARGS:-}${JS_RUSTC_ARGS:-}" ]; then
+	enforce_budgets=0
+	echo "note: byte budgets are not enforced under JS_EXTRA_ARGS='${JS_EXTRA_ARGS:-}' JS_RUSTC_ARGS='${JS_RUSTC_ARGS:-}'"
 fi
+enforce_absent=1
+case " ${JS_EXTRA_ARGS:-} " in *js-source-map*) enforce_absent=0 ;; esac
 
 # Generous enough that no current test is near it, tight enough that losing
 # dead-code elimination (which alone costs ~60 KB per test) fails the suite.
@@ -191,26 +197,20 @@ record() {
 }
 
 if [ -z "$selected" ]; then
-	echo "==> runtime/linear.test.mjs + runtime/dyn.test.mjs"
-	total=$((total + 1))
-	if node --test "$root/runtime/linear.test.mjs" "$root/runtime/dyn.test.mjs" >"$log_dir/linear.test.log" 2>&1; then
-		echo "    ok"
-		record "runtime/linear+dyn" PASS "unit tests"
-	else
-		echo "    failed:"
-		sed 's/^/    /' "$log_dir/linear.test.log"
-		record "runtime/linear+dyn" FAIL runtime-error
-	fi
-	echo "==> runtime/wbg.test.mjs"
-	total=$((total + 1))
-	if node "$root/runtime/wbg.test.mjs" >"$log_dir/wbg.test.log" 2>&1; then
-		echo "    ok"
-		record "runtime/wbg" PASS "unit tests"
-	else
-		echo "    failed:"
-		sed 's/^/    /' "$log_dir/wbg.test.log"
-		record "runtime/wbg" FAIL runtime-error
-	fi
+	for flags in "" --jitless; do
+		label="runtime/*.test.mjs${flags:+ ($flags)}"
+		echo "==> $label"
+		total=$((total + 1))
+		# shellcheck disable=SC2086
+		if node $flags --test "$root"/runtime/*.test.mjs >"$log_dir/runtime.test.log" 2>&1; then
+			echo "    ok"
+			record "runtime$flags" PASS "unit tests"
+		else
+			echo "    failed:"
+			sed 's/^/    /' "$log_dir/runtime.test.log"
+			record "runtime$flags" FAIL runtime-error
+		fi
+	done
 fi
 
 for src in $sources; do
@@ -300,7 +300,7 @@ for src in $sources; do
 		continue
 	fi
 
-	if [ -f "$absent" ]; then
+	if [ "$enforce_absent" -eq 1 ] && [ -f "$absent" ]; then
 		present=""
 		while IFS= read -r pattern; do
 			[ -z "$pattern" ] && continue
@@ -324,11 +324,20 @@ done
 # The core suite: the same crates, but against the real `core`.
 # -------------------------------------------------------------------------
 
+# skip_core <detail>: gives up on the core suite, which is a failure: a run that could not
+# look at anything must not report that nothing was wrong.
+skip_core() {
+	echo "==> core suite skipped"
+	core_sources=""
+	total=$((total + 1))
+	record core FAIL "$1"
+}
+
 if [ -n "$core_sources" ] && [ ! -d "$sysroot/lib/rustlib/wasm32-unknown-unknown/lib" ]; then
 	echo
-	echo "==> core suite skipped: no sysroot at $sysroot"
+	echo "==> no sysroot at $sysroot"
 	echo "    build one with ./scripts/build_sysroot.sh (about a minute), then re-run"
-	core_sources=""
+	if [ -n "$selected" ]; then skip_core no-sysroot; else core_sources=""; fi
 fi
 
 # The sysroot has to have been built with the same emit-affecting $JS_EXTRA_ARGS
@@ -350,8 +359,7 @@ if [ -n "$core_sources" ]; then
 			echo "    ok"
 		else
 			echo "    sysroot rebuild failed, see $log_dir/build_sysroot.log"
-			echo "==> core suite skipped"
-			core_sources=""
+			skip_core sysroot-error
 		fi
 	fi
 fi
@@ -367,7 +375,11 @@ mkdir -p "$core_build_dir"
 # sysroot check above gives: an option that changes the JavaScript an item prints would make a
 # generic instantiation that both crates codegen come out spelled two ways, and link/ reports
 # that as two definitions of one item.
-js_host_rlib="$core_build_dir/libnativeview_js_host.rlib"
+#
+# Every run builds its own, so that several can go through different tests at the same time.
+js_host_dir=$(mktemp -d "$core_build_dir/js-host.XXXXXX")
+trap 'rm -rf "$js_host_dir"' EXIT
+js_host_rlib="$js_host_dir/libnativeview_js_host.rlib"
 if [ -n "$core_sources" ]; then
 	echo
 	echo "==> building nativeview-js-host through the backend"
@@ -378,8 +390,7 @@ if [ -n "$core_sources" ]; then
 	else
 		echo "    failed, see $log_dir/js-host.log"
 		sed 's/^/    /' "$log_dir/js-host.log"
-		echo "==> core suite skipped"
-		core_sources=""
+		skip_core js-host-error
 	fi
 fi
 core_externs=(--extern "nativeview_js_host=$js_host_rlib")
@@ -485,7 +496,7 @@ for src in $core_sources; do
 		continue
 	fi
 
-	if [ -f "$absent" ]; then
+	if [ "$enforce_absent" -eq 1 ] && [ -f "$absent" ]; then
 		present=""
 		while IFS= read -r pattern; do
 			[ -z "$pattern" ] && continue

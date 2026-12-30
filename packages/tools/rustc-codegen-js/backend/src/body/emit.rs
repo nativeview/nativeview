@@ -34,8 +34,9 @@ use nativeview_structurizer::{Label, Flow, Scrut, Test, TmpId};
 
 use crate::base::FnCx;
 use crate::body::cfg::{self, JsFlow, ScrutTy, Scrutinee};
+use crate::ir::types::Int;
 use crate::jsast::{self, BinOp, Expr, Stmt};
-use crate::value::{self, IntRepr};
+use crate::value;
 
 /// The body of one function, and the names of the temporaries its prelude has to declare.
 pub(crate) fn emit<'tcx>(
@@ -319,7 +320,9 @@ impl<'tcx> Emitter<'_, '_, 'tcx> {
         match scrut.tag_enum {
             Some(enum_ty) => {
                 match value::variant_with_discriminant(self.fx.tcx, enum_ty, raw) {
-                    Some((idx, variant)) => value::tag_literal(variant, idx),
+                    Some((idx, variant)) => {
+                        value::tag_literal(variant.name.as_str(), idx.as_u32())
+                    }
                     None if value::use_int_tags() => jsast::num(-1.0),
                     None => jsast::string(format!("$no-variant-{raw}")),
                 }
@@ -351,18 +354,22 @@ impl<'tcx> Emitter<'_, '_, 'tcx> {
         };
         let peeled = value::peel_pattern(value::peel_transparent(tcx, enum_ty));
         let ty::Adt(def, _) = peeled.kind() else { return jsast::boolean(negated) };
-        let (signed, bits) = value::int_info(tcx, scrut_ty).unwrap_or((false, 128));
-        let mut tests: Vec<Expr> = Vec::new();
+        let int = value::int_of(tcx, scrut_ty);
+        let mut tags = Vec::new();
         for (index, variant) in def.variants().iter_enumerated() {
             let Some(discr) = peeled.discriminant_for_variant(tcx, index) else { continue };
-            if !keep(value::resign(signed, bits, discr.val)) {
-                continue;
+            if keep(int.map_or(discr.val as i128, |int| int.value(discr.val))) {
+                tags.push(value::tag_literal(variant.name.as_str(), index.as_u32()));
             }
-            tests.push(jsast::binary(op, value.clone(), value::tag_literal(variant, index)));
         }
-        let mut tests = tests.into_iter();
-        let Some(first) = tests.next() else { return jsast::boolean(negated) };
-        tests.fold(first, |acc, test| jsast::binary(join, acc, test))
+        let chain = |value: Expr| {
+            let tests = tags.iter().map(|tag| jsast::binary(op, value.clone(), tag.clone()));
+            tests.reduce(|acc, test| jsast::binary(join, acc, test)).unwrap_or(jsast::boolean(negated))
+        };
+        match tags.len() {
+            1 => chain(value),
+            _ => jsast::bind_once(value, || self.fx.temp_name(), chain),
+        }
     }
 
     /// How a test on a scrutinee of type `ty` reads in JavaScript, or its exact negation.
@@ -397,47 +404,44 @@ impl<'tcx> Emitter<'_, '_, 'tcx> {
                 }
             }
         }
-        match test {
-            Test::IsTrue => {
-                if negated {
-                    jsast::not(value)
-                } else {
-                    value
-                }
-            }
-            Test::Eq(v) => {
-                let op = if negated { BinOp::StrictNe } else { BinOp::StrictEq };
-                jsast::binary(op, value, self.case_literal(scrut, v))
-            }
-            Test::Lt(v) => {
-                let op = if negated { BinOp::Le } else { BinOp::Gt };
-                jsast::binary(op, value, self.case_literal(scrut, v))
-            }
-            Test::Le(v) => {
-                let op = if negated { BinOp::Lt } else { BinOp::Ge };
-                jsast::binary(op, value, self.case_literal(scrut, v))
-            }
-            Test::InRange { lo, len } => match value::int_repr(ty) {
-                IntRepr::Number => {
-                    let offset = if cfg::case_value(self.fx.tcx, ty, lo) == 0 {
-                        value
-                    } else {
-                        jsast::binary(BinOp::Sub, value, self.case_literal(scrut, lo))
-                    };
-                    let op = if negated { BinOp::Ge } else { BinOp::Lt };
-                    jsast::binary(op, jsast::u32_wrap(offset), jsast::num(len as f64))
-                }
-                IntRepr::BigInt => {
-                    let (low, high, join) = if negated {
-                        (BinOp::Lt, BinOp::Gt, BinOp::Or)
-                    } else {
-                        (BinOp::Ge, BinOp::Le, BinOp::And)
-                    };
-                    let above = jsast::binary(low, value.clone(), self.case_literal(scrut, lo));
-                    let below = jsast::binary(high, value, self.case_literal(scrut, lo + len - 1));
-                    jsast::binary(join, above, below)
-                }
-            },
+        let is_wide = value::int_of(self.fx.tcx, ty).is_some_and(Int::is_wide);
+        let literal = |encoded| self.case_literal(scrut, encoded);
+        compare(value, test, negated, is_wide, literal, || self.fx.temp_name())
+    }
+}
+
+/// How a test on a scalar reads in JavaScript, or its exact negation. `literal` spells the values
+/// it carries, and `temp` names a variable for a value that has to be read twice.
+pub(crate) fn compare(
+    value: Expr,
+    test: Test,
+    negated: bool,
+    is_wide: bool,
+    literal: impl Fn(u128) -> Expr,
+    temp: impl FnOnce() -> String,
+) -> Expr {
+    let either = |op, negation| if negated { negation } else { op };
+    match test {
+        Test::IsTrue if negated => jsast::not(value),
+        Test::IsTrue => value,
+        Test::Eq(v) => jsast::binary(either(BinOp::StrictEq, BinOp::StrictNe), value, literal(v)),
+        Test::Lt(v) => jsast::binary(either(BinOp::Gt, BinOp::Le), value, literal(v)),
+        Test::Le(v) => jsast::binary(either(BinOp::Ge, BinOp::Lt), value, literal(v)),
+        Test::InRange { lo, len } if is_wide => {
+            let (first, last) = (literal(lo), literal(lo + len - 1));
+            jsast::bind_once(value, temp, |value| {
+                let above = jsast::binary(either(BinOp::Ge, BinOp::Lt), value.clone(), first);
+                let below = jsast::binary(either(BinOp::Le, BinOp::Gt), value, last);
+                jsast::binary(either(BinOp::And, BinOp::Or), above, below)
+            })
+        }
+        Test::InRange { lo, len } => {
+            let offset = match literal(lo) {
+                Expr::Num(0.0) => value,
+                first => jsast::binary(BinOp::Sub, value, first),
+            };
+            let op = either(BinOp::Lt, BinOp::Ge);
+            jsast::binary(op, jsast::u32_wrap(offset), jsast::num(len as f64))
         }
     }
 }
@@ -462,7 +466,7 @@ fn eval_const_test<'tcx>(
         && let Expr::Num(n) = *value
         && n.is_finite()
         && n.fract() == 0.0
-        && value::int_repr(scrut.ty) == IntRepr::Number
+        && !value::int_of(tcx, scrut.ty).is_some_and(Int::is_wide)
     {
         let x = n as i128;
         return Some(match test {

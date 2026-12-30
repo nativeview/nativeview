@@ -15,28 +15,41 @@
 // `overwrite`, `bytes_str`, `unwindow`, `to_linear`, etc.) accepts both plain
 // Arrays and `Uint8Array` byte buffers uniformly.
 //
-// A four entry memo ring keyed by the string returns the *same* record for a
-// repeated call, so `s.as_bytes().as_ptr() == s.as_bytes().as_ptr()` holds in
-// the shapes a program actually writes and a byte slice compared with itself
-// takes the fast path. Correctness never depends on it: the ring is four
-// entries, so a fifth distinct string evicts the first, and two records over
-// equal bytes are as good as one everywhere but pointer identity — which
-// CONTRACT.md documents as not guaranteed across independent calls.
+// The bytes of the last few strings are kept, the one that was asked for last in front, so a
+// repeated call returns the *same* record: `s.as_bytes().as_ptr() == s.as_bytes().as_ptr()`. A
+// string that was cut out of these bytes (`bytes_str`) is kept with the place it came from, and
+// that is where its bytes are: nothing is encoded again, and `part.as_ptr() as usize -
+// whole.as_ptr() as usize` is the offset of the part, which is how a crate finds that out. An equal
+// string may have been cut out somewhere else since, or too many others. Then the bytes are as good,
+// but not at that place, which CONTRACT.md documents as not guaranteed.
 globalThis.__rt.utf8 = (s) => globalThis.__rt._getEncoder().encode(s);
 globalThis.__rt._strBytes = [];
-globalThis.__rt._strBytesNext = 0;
+globalThis.__rt._keep_bytes = (s, r) => {
+  const kept = globalThis.__rt._strBytes;
+  if (kept.length === 16) kept.pop();
+  kept.unshift({ s, r });
+  return r;
+};
 globalThis.__rt.str_bytes = (s) => {
   if (s !== null && typeof s === "object" && s.buf !== undefined) return s;
-  const memo = globalThis.__rt._strBytes;
-  for (let i = 0; i < memo.length; i++) {
-    if (memo[i].s === s) return memo[i].r;
+  const kept = globalThis.__rt._strBytes;
+  for (let i = 0; i < kept.length; i++) {
+    const found = kept[i];
+    if (found.s !== s) continue;
+    if (i > 0) {
+      kept.copyWithin(1, 0, i);
+      kept[0] = found;
+    }
+    return found.r;
   }
-  const bytes = globalThis.__rt.utf8(s);
-  bytes._strMemo = true;
-  const record = { buf: bytes, off: 0, len: bytes.length };
-  memo[globalThis.__rt._strBytesNext] = { s: s, r: record };
-  globalThis.__rt._strBytesNext = (globalThis.__rt._strBytesNext + 1) % 4;
-  return record;
+  // Something may be left of it, although nobody asked for all of it in a while.
+  let bytes = kept.find(({ r }) => r.buf._whole === s)?.r.buf;
+  if (bytes === undefined) {
+    bytes = globalThis.__rt.utf8(s);
+    bytes._strShared = true;
+    bytes._whole = s;
+  }
+  return globalThis.__rt._keep_bytes(s, { buf: bytes, off: 0, len: bytes.length });
 };
 
 // str_len(s): the UTF-8 byte length of a JavaScript string, which is the
@@ -67,8 +80,17 @@ globalThis.__rt.str_len = (s) => {
 // directly and neither the copy nor the decoder runs. `String.fromCharCode`
 // takes a bounded run of arguments, so the loop chunks; above the chunk size,
 // or at the first byte that is not ASCII, the decoder takes over.
-globalThis.__rt._ASCII_CHUNK = 4096;
 globalThis.__rt.bytes_str = (buf, off, len) => {
+  const s = globalThis.__rt._decode(buf, off, len);
+  if (buf?._strShared === true) {
+    const last = globalThis.__rt._strBytes[0];
+    if (last?.s !== s || last.r.buf !== buf || last.r.off !== off) globalThis.__rt._keep_bytes(s, { buf, off, len });
+  }
+  return s;
+};
+
+globalThis.__rt._ASCII_CHUNK = 4096;
+globalThis.__rt._decode = (buf, off, len) => {
   // A zero length `str` reads nothing, and the buffer it names may not exist at
   // all: `let none: [u8; 0] = []` is a zero sized place, whose JavaScript value
   // is `undefined`.
@@ -98,6 +120,17 @@ globalThis.__rt.bytes_str = (buf, off, len) => {
     ? buf.subarray(off, off + len)
     : Uint8Array.from(Array.prototype.slice.call(buf, off, off + len));
   return globalThis.__rt._getDecoder().decode(bytes);
+};
+
+// str_own(v): the `str` as bytes that can be written to, which is what a `&mut str` is. Nobody
+// else has them, unlike what `str_bytes` hands out for every string that is equal. Neither is a
+// heap block, and there is nothing to free (`_strShared` is there, either way).
+globalThis.__rt.str_own = (v) => {
+  const isString = typeof v === "string";
+  if (!isString && v?.buf?._strShared !== true) return v;
+  const buf = isString ? globalThis.__rt.utf8(v) : v.buf.slice(v.off, v.off + v.len);
+  buf._strShared = false;
+  return { buf, off: 0, len: buf.length };
 };
 
 globalThis.__rt.as_str = (v) => {

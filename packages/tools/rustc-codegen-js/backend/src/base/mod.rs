@@ -35,6 +35,7 @@
 //! representation in `value/` and calls in `abi/`.
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_hir::def_id::DefId;
@@ -49,7 +50,10 @@ use nativeview_structurizer::{Options as StructureOptions, Term};
 
 use crate::body::cfg::{self, Blocks, Scrutinee};
 use crate::cgu::CguCx;
-use crate::item::{ItemKind, JsItem, ZombieLog};
+use crate::ir::IrItem;
+use crate::ir::extract::body::extract_static;
+use crate::constant::static_type;
+use crate::item::{ItemKind, JsItem, JsName, Linkage, ZombieLog};
 use crate::jsast::{self, Expr, Stmt};
 use crate::names::{LineComments, LocalNames, Locs};
 use crate::opts::Structure;
@@ -57,6 +61,8 @@ use crate::value::typing_env;
 
 mod flow;
 mod statement;
+
+pub(crate) use statement::{assert_message, assert_panic, is_unchecked};
 
 /// Lower a single monomorphized function.
 pub(crate) fn codegen_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> JsItem {
@@ -120,8 +126,8 @@ pub(crate) fn codegen_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> J
         cgu.namer.linkage_of(instance),
         debug_path,
     )
-    .with_seeds(fx.seeds.take())
-    .with_ir(crate::ir::IrItem::Fn(ir))
+    .with_seeds(fx.zombies.take_seeds())
+    .with_ir(IrItem::Fn(ir))
     .with_source(crate::names::location_of(tcx, mir.span), names)
     .with_dts(dts)
 }
@@ -137,30 +143,66 @@ pub(crate) fn codegen_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> J
 /// two have to agree, which is why the shape is decided by the same [`is_indirect`] question.
 ///
 /// [`is_indirect`]: crate::value::is_indirect
-pub(crate) fn codegen_static<'tcx>(cgu: &CguCx<'tcx>, def_id: DefId) -> JsItem {
+pub(crate) fn codegen_static(cgu: &CguCx<'_>, def_id: DefId) -> JsItem {
     let tcx = cgu.tcx;
     let name = cgu.namer.static_name(def_id);
-    let zombies = ZombieLog::default();
-    let value =
-        crate::constant::codegen_static_initializer(cgu, &zombies, def_id, tcx.def_span(def_id));
-    let ty = tcx.normalize_erasing_regions(typing_env(), tcx.type_of(def_id).instantiate_identity());
-    let value =
-        if crate::value::is_indirect(tcx, ty) { value } else { jsast::array(vec![value]) };
+    let linkage = cgu.namer.linkage_of(Instance::mono(tcx, def_id));
     let debug_path = with_no_trimmed_paths!(tcx.def_path_str(def_id));
-
     let names = vec![(name.as_str().to_owned(), debug_path.clone())];
-    let ir = crate::ir::extract::body::extract_static(cgu, def_id);
+    let ring = crate::ring::of(cgu, def_id);
+    let item = |value, zombies| {
+        let decl = jsast::let_(name.as_str(), value);
+        JsItem::new(name.clone(), ItemKind::Static, decl, zombies, linkage, debug_path)
+    };
+    let item = match ring.iter().position(|&member| member == def_id) {
+        Some(index) => item(jsast::index(ring_expr(cgu, &ring), jsast::num(index as f64)), Vec::new()),
+        None => {
+            let zombies = ZombieLog::default();
+            let value = static_value(cgu, &zombies, def_id);
+            item(value, zombies.take())
+                .with_seeds(zombies.take_seeds())
+                .with_ir(IrItem::Static(extract_static(cgu, def_id)))
+        }
+    };
+    item.with_source(crate::names::location_of(tcx, tcx.def_span(def_id)), names)
+}
 
-    JsItem::new(
-        name.clone(),
-        ItemKind::Static,
-        jsast::let_(name.as_str(), value),
-        zombies.take(),
-        cgu.namer.linkage_of(Instance::mono(tcx, def_id)),
-        debug_path,
-    )
-    .with_ir(crate::ir::IrItem::Static(ir))
-    .with_source(crate::names::location_of(tcx, tcx.def_span(def_id)), names)
+/// What the binding of a `static` holds.
+fn static_value(cgu: &CguCx<'_>, zombies: &ZombieLog, def_id: DefId) -> Expr {
+    let tcx = cgu.tcx;
+    let value =
+        crate::constant::codegen_static_initializer(cgu, zombies, def_id, tcx.def_span(def_id));
+    match crate::value::is_indirect(tcx, static_type(tcx, def_id)) {
+        true => value,
+        false => jsast::array(vec![value]),
+    }
+}
+
+/// The item that builds all statics of `ring`, as the expression that names it.
+fn ring_expr(cgu: &CguCx<'_>, ring: &Rc<[DefId]>) -> Expr {
+    let names: Vec<JsName> = ring.iter().map(|&member| cgu.namer.static_name(member)).collect();
+    let key = names.iter().map(JsName::as_str).collect::<Vec<_>>().join("\u{1}");
+    let name = cgu.namer.synthetic_name("ring", &key);
+    cgu.intern(name.clone(), || {
+        let zombies = ZombieLog::default();
+        let values = cgu.in_ring(ring, || {
+            ring.iter().map(|&member| static_value(cgu, &zombies, member)).collect()
+        });
+        let paths = ring.iter().map(|&member| with_no_trimmed_paths!(cgu.tcx.def_path_str(member)));
+        let debug_path = format!("ring of {}", paths.collect::<Vec<_>>().join(", "));
+        let irs = ring.iter().map(|&member| extract_static(cgu, member));
+        JsItem::new(
+            name.clone(),
+            ItemKind::Static,
+            crate::ring::declare(name.as_str(), values),
+            zombies.take(),
+            Linkage::internal(),
+            debug_path,
+        )
+        .with_seeds(zombies.take_seeds())
+        .with_ir(IrItem::Ring(names.into_iter().zip(irs).collect()))
+    });
+    jsast::id(name.into_string())
 }
 
 /// The state of one function's lowering.
@@ -172,8 +214,8 @@ pub(crate) struct FnCx<'a, 'tcx> {
     pub(crate) zombies: ZombieLog,
     /// What each MIR local is called in the emitted JavaScript. See `names.rs`.
     pub(crate) names: LocalNames,
-    /// The span lowering is currently at. See the module docs.
-    span: Cell<Span>,
+    /// The span lowering is currently at, and the scope it is in. See the module docs.
+    source: Cell<mir::SourceInfo>,
     /// The hoisted temporaries this body has asked for, in allocation order.
     temps: RefCell<Vec<String>>,
     /// What the body does with each of its locals. See `body/uses.rs`.
@@ -182,8 +224,6 @@ pub(crate) struct FnCx<'a, 'tcx> {
     pub(crate) tag_discrs: crate::body::tag::TagDiscrs<'tcx>,
     /// Which locals are boxed, indexed by local. See [`FnCx::is_boxed`].
     boxed: Vec<bool>,
-    /// Byte-observation seeds collected while lowering this function.
-    seeds: RefCell<Vec<crate::ir::ByteSeed>>,
 }
 
 impl<'a, 'tcx> FnCx<'a, 'tcx> {
@@ -200,12 +240,11 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             mir,
             zombies: ZombieLog::default(),
             names: LocalNames::new(mir, crate::opts::get().names),
-            span: Cell::new(mir.span),
+            source: Cell::new(mir::SourceInfo::outermost(mir.span)),
             temps: RefCell::new(Vec::new()),
             uses,
             tag_discrs: crate::body::tag::TagDiscrs::of(cgu.tcx, instance, mir),
             boxed: Vec::new(),
-            seeds: RefCell::new(Vec::new()),
         };
         // Seed multi-field unions that are type-punned in this body (both written and read
         // across distinct fields). Externally tagged unions that never reinterpret fields stay
@@ -238,7 +277,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
 
     /// Records a byte-observation seed for whole-program hybrid memory classification.
     pub(crate) fn record_seed(&self, seed: crate::ir::ByteSeed) {
-        self.seeds.borrow_mut().push(seed);
+        self.zombies.seed(seed);
     }
 
     /// Substitutes the instance's generic arguments into a type read off the MIR body.
@@ -253,14 +292,21 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     ///
     /// For the lowerings that have to hand a span to a rustc query rather than to a zombie.
     pub(crate) fn span(&self) -> Span {
-        self.span.get()
+        self.source.get().span
+    }
+
+    /// The span and the scope lowering is currently at. After inlining, the scope is what says
+    /// which function a statement was written in.
+    pub(crate) fn source(&self) -> mir::SourceInfo {
+        self.source.get()
     }
 
     /// Runs `f` with the current span narrowed to `span`.
     pub(crate) fn at<R>(&self, span: Span, f: impl FnOnce() -> R) -> R {
-        let saved = self.span.replace(span);
+        let saved = self.source.get();
+        self.source.set(mir::SourceInfo { span, ..saved });
         let result = f();
-        self.span.set(saved);
+        self.source.set(saved);
         result
     }
 
@@ -271,7 +317,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// is dropped and the zombie with it. That is what lets a crate define `impl Add for i64`
     /// without every program that links it failing to compile.
     pub(crate) fn zombie(&self, message: String) -> Expr {
-        self.zombies.record(self.tcx, self.span.get(), message)
+        self.zombies.record(self.tcx, self.span(), message)
     }
 
     /// Allocates a hoisted temporary name (`$tN`) declared in the function prelude.

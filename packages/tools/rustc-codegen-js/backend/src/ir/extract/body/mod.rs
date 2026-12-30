@@ -2,22 +2,25 @@
 
 mod term;
 
+use std::cell::RefCell;
+
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{
     self, AggregateKind, BasicBlock, Body, CastKind, ConstOperand, Operand, Place, PlaceElem,
-    Rvalue, StatementKind, UnOp,
+    Rvalue, StatementKind,
 };
 use rustc_middle::ty::adjustment::PointerCoercion;
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt, TypeFoldable};
 
 use crate::body::uses::Uses;
 use crate::cgu::CguCx;
+use crate::constant::static_type;
 use crate::ir::body::*;
 use crate::names::LocalNames;
 use crate::value::{self, typing_env};
 
-use super::const_eval::{extract_alloc_bytes, extract_const_value};
-use term::{map_binop, unsize_vtable_name};
+use super::const_eval::{extract_alloc, extract_const_value};
+use term::{unsize_vtable_name};
 
 /// Extracts a serializable [`IrFn`] from a monomorphized `Instance`.
 pub(crate) fn extract_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> IrFn {
@@ -62,8 +65,20 @@ pub(crate) fn extract_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> I
         }
     }
 
-    let cx = ExtractCx { cgu, tcx, instance, mir, bb_map: &bb_map };
-    let blocks = live_bbs.into_iter().map(|bb| cx.extract_block(bb)).collect();
+    let first_added = live_bbs.len() as u32;
+    let cx = ExtractCx {
+        cgu,
+        tcx,
+        instance,
+        mir,
+        uses: &uses,
+        bb_map: &bb_map,
+        first_added,
+        added: RefCell::default(),
+        copied_strs: RefCell::default(),
+    };
+    let mut blocks: Vec<IrBlock> = live_bbs.into_iter().map(|bb| cx.extract_block(bb)).collect();
+    blocks.append(&mut cx.added.borrow_mut());
 
     IrFn {
         locals,
@@ -76,10 +91,9 @@ pub(crate) fn extract_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> I
 /// Extracts a serializable [`IrStatic`] from a static `DefId`.
 pub(crate) fn extract_static<'tcx>(cgu: &CguCx<'tcx>, def_id: DefId) -> IrStatic {
     let tcx = cgu.tcx;
-    let ty = tcx.normalize_erasing_regions(typing_env(), tcx.type_of(def_id).instantiate_identity());
-    let ty_id = cgu.intern_type(ty);
+    let ty_id = cgu.intern_type(static_type(tcx, def_id));
     let init = match tcx.eval_static_initializer(def_id) {
-        Ok(alloc) => extract_alloc_bytes(cgu, alloc.inner(), ty, ty_id, 0),
+        Ok(alloc) => extract_alloc(cgu, alloc.inner(), ty_id),
         Err(_) => IrConst::Unsupported(format!("could not evaluate static `{def_id:?}`")),
     };
     IrStatic { ty: ty_id, init }
@@ -90,7 +104,13 @@ pub(super) struct ExtractCx<'a, 'tcx> {
     pub(super) tcx: TyCtxt<'tcx>,
     pub(super) instance: Instance<'tcx>,
     pub(super) mir: &'tcx Body<'tcx>,
+    uses: &'a Uses,
     pub(super) bb_map: &'a [u32],
+    /// The index of the first block that MIR does not have, and those blocks.
+    first_added: u32,
+    added: RefCell<Vec<IrBlock>>,
+    /// The locals [`Uses::writes_str`] is about that the statement being extracted copies.
+    copied_strs: RefCell<Vec<mir::Local>>,
 }
 
 impl<'tcx> ExtractCx<'_, 'tcx> {
@@ -99,6 +119,13 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
         T: TypeFoldable<TyCtxt<'tcx>> + Copy,
     {
         crate::base::monomorphize(self.tcx, self.instance, value)
+    }
+
+    /// Adds a block of nothing but `term`, and returns its index.
+    pub(super) fn add_block(&self, term: IrTerm) -> u32 {
+        let mut added = self.added.borrow_mut();
+        added.push(IrBlock { stmts: Vec::new(), term });
+        self.first_added + added.len() as u32 - 1
     }
 
     pub(super) fn bb(&self, target: BasicBlock) -> u32 {
@@ -111,6 +138,21 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
         self.mono(op.ty(&self.mir.local_decls, self.tcx))
     }
 
+    /// The assignment that makes the owner of a `str` keep it as bytes that can be written to; see
+    /// [`crate::place::str_home`].
+    fn own_str(&self, home: Place<'tcx>) -> IrStmt {
+        let ty = self.cgu.intern_type(self.mono(home.ty(&self.mir.local_decls, self.tcx).ty));
+        let operand = IrOperand::Copy(self.extract_place(home));
+        let rvalue = IrRvalue::Cast { kind: IrCastKind::OwnStr, operand, from_ty: ty, to_ty: ty };
+        IrStmt::Assign { place: self.extract_place(home), rvalue }
+    }
+
+    /// Puts that assignment in front of a statement that copies such an owner.
+    fn own_copied_strs(&self, stmts: &mut Vec<IrStmt>, statement: usize) {
+        let copied = self.copied_strs.take();
+        stmts.splice(statement..statement, copied.into_iter().map(|local| self.own_str(local.into())));
+    }
+
     fn extract_block(&self, bb: BasicBlock) -> IrBlock {
         let data = &self.mir.basic_blocks[bb];
         let mut stmts = Vec::with_capacity(data.statements.len());
@@ -118,7 +160,20 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
             if let Some(loc) = crate::names::location_of(self.tcx, stmt.source_info.span) {
                 stmts.push(IrStmt::Loc(loc));
             }
+            let start = stmts.len();
             match &stmt.kind {
+                StatementKind::Assign(assign)
+                    if let Rvalue::Ref(_, mir::BorrowKind::Mut { .. }, place) = assign.1
+                        && let place = self.borrowed(place)
+                        && let Some(home) =
+                            crate::place::str_home(self.tcx, self.instance, self.mir, place) =>
+                {
+                    stmts.push(self.own_str(home));
+                    stmts.push(IrStmt::Assign {
+                        place: self.extract_place(assign.0),
+                        rvalue: IrRvalue::Use(IrOperand::Copy(self.extract_place(home))),
+                    });
+                }
                 StatementKind::Assign(assign) => {
                     stmts.push(IrStmt::Assign {
                         place: self.extract_place(assign.0),
@@ -147,27 +202,31 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
                 }
                 _ => {}
             }
+            self.own_copied_strs(&mut stmts, start);
         }
         let term = self.extract_term(&data.terminator);
+        let end = stmts.len();
+        self.own_copied_strs(&mut stmts, end);
         IrBlock { stmts, term }
     }
 
     pub(super) fn extract_place(&self, place: Place<'tcx>) -> IrPlace {
         let projections = place
-            .projection
-            .iter()
-            .filter_map(|elem| match elem {
+            .iter_projections()
+            .filter_map(|(base, elem)| match elem {
                 PlaceElem::Deref => Some(IrPlaceElem::Deref),
                 PlaceElem::Field(idx, ty) => Some(IrPlaceElem::Field {
                     index: idx.as_u32(),
                     ty: self.cgu.intern_type(self.mono(ty)),
                 }),
                 PlaceElem::Index(local) => Some(IrPlaceElem::Index { local: local.as_u32() }),
-                PlaceElem::ConstantIndex { offset, min_length, from_end } => {
-                    Some(IrPlaceElem::ConstantIndex { offset, min_length, from_end })
+                PlaceElem::ConstantIndex { offset, min_length: _, from_end } => {
+                    Some(IrPlaceElem::ConstantIndex { offset, from_end })
                 }
                 PlaceElem::Subslice { from, to, from_end } => {
-                    Some(IrPlaceElem::Subslice { from, to, from_end })
+                    let ty = base.ty(&self.mir.local_decls, self.tcx).projection_ty(self.tcx, elem).ty;
+                    let ty = self.cgu.intern_type(self.mono(ty));
+                    Some(IrPlaceElem::Subslice { from, to, from_end, ty })
                 }
                 PlaceElem::Downcast(_, idx) => Some(IrPlaceElem::Downcast { variant: idx.as_u32() }),
                 PlaceElem::OpaqueCast(ty) => {
@@ -183,7 +242,11 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
 
     pub(super) fn extract_operand(&self, op: &Operand<'tcx>) -> IrOperand {
         match op {
-            Operand::Copy(place) => IrOperand::Copy(self.extract_place(*place)),
+            Operand::Copy(place) => {
+                let copied = place.as_local().filter(|&local| self.uses.writes_str(local));
+                self.copied_strs.borrow_mut().extend(copied);
+                IrOperand::Copy(self.extract_place(*place))
+            }
             Operand::Move(place) => IrOperand::Move(self.extract_place(*place)),
             Operand::Constant(konst) => IrOperand::Const(self.extract_const(konst)),
             Operand::RuntimeChecks(checks) => {
@@ -209,16 +272,20 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
         extract_const_value(self.cgu, val, ty, ty_id)
     }
 
+    fn borrowed(&self, place: mir::Place<'tcx>) -> mir::Place<'tcx> {
+        crate::place::borrowed_str(self.tcx, self.instance, self.mir, place)
+    }
+
     fn extract_rvalue(&self, rv: &Rvalue<'tcx>) -> IrRvalue {
         match rv {
             Rvalue::Use(op, _) => IrRvalue::Use(self.extract_operand(op)),
             Rvalue::CopyForDeref(place) => IrRvalue::CopyForDeref(self.extract_place(*place)),
             Rvalue::Ref(_, kind, place) => IrRvalue::Ref {
-                place: self.extract_place(*place),
+                place: self.extract_place(self.borrowed(*place)),
                 is_mut: matches!(kind, mir::BorrowKind::Mut { .. }),
             },
             Rvalue::RawPtr(kind, place) => IrRvalue::RawPtr {
-                place: self.extract_place(*place),
+                place: self.extract_place(self.borrowed(*place)),
                 is_mut: matches!(kind, mir::RawPtrKind::Mut),
             },
             Rvalue::Reborrow(_, _, place) => IrRvalue::Reborrow { place: self.extract_place(*place) },
@@ -227,7 +294,7 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
                 let rhs_ty = self.cgu.intern_type(self.operand_ty(&ops.1));
                 let res_ty = self.cgu.intern_type(self.mono(rv.ty(&self.mir.local_decls, self.tcx)));
                 IrRvalue::BinaryOp {
-                    op: map_binop(*op),
+                    op: (*op).into(),
                     lhs: self.extract_operand(&ops.0),
                     rhs: self.extract_operand(&ops.1),
                     lhs_ty,
@@ -238,11 +305,7 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
             Rvalue::UnaryOp(op, operand) => {
                 let ty = self.cgu.intern_type(self.operand_ty(operand));
                 IrRvalue::UnaryOp {
-                    op: match op {
-                        UnOp::Not => IrUnOp::Not,
-                        UnOp::Neg => IrUnOp::Neg,
-                        UnOp::PtrMetadata => IrUnOp::PtrMetadata,
-                    },
+                    op: (*op).into(),
                     operand: self.extract_operand(operand),
                     ty,
                 }
@@ -297,14 +360,12 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
             }
             Rvalue::WrapUnsafeBinder(operand, _) => IrRvalue::Use(self.extract_operand(operand)),
             Rvalue::ThreadLocalRef(def_id) => {
-                let pointee = self.tcx.normalize_erasing_regions(
-                    typing_env(),
-                    self.tcx.type_of(*def_id).instantiate_identity(),
-                );
+                let pointee = static_type(self.tcx, *def_id);
                 let ty = self.cgu.intern_type(rustc_middle::ty::Ty::new_imm_ptr(self.tcx, pointee));
                 IrRvalue::Use(IrOperand::Const(IrConst::StaticRef {
                     name: self.cgu.namer.static_name(*def_id),
                     ty,
+                    of: self.cgu.intern_type(pointee),
                 }))
             }
         }

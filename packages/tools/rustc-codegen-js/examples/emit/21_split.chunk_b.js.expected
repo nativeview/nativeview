@@ -1,0 +1,10 @@
+import { __split_a, x21_split$sum$h1 } from "./21_split.js";
+import { x21_split$BOTH$h2 } from "./shared.js";
+import { __rt } from "./shim.js";
+let x21_split$ONLY_B$h3 = [{ buf: x21_split$BOTH$h2, off: 0 }];
+function __split_b() {
+  let _2 = x21_split$sum$h1(x21_split$ONLY_B$h3[0].buf[x21_split$ONLY_B$h3[0].off], x21_split$BOTH$h2[0]);
+  return (_2 + __split_a() | 0) + 300 | 0;
+}
+export { __split_b };
+__rt.__nv_split_table.b = __split_b;

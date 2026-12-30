@@ -42,7 +42,8 @@ use rustc_middle::mir::visit::{
     MutatingUseContext, NonMutatingUseContext, PlaceContext, Visitor,
 };
 use rustc_middle::mir::{
-    Body, Local, Location, Place, PlaceElem, RETURN_PLACE, Terminator, TerminatorKind,
+    Body, BorrowKind, Local, Location, Place, PlaceElem, RETURN_PLACE, Rvalue, StatementKind,
+    Terminator, TerminatorKind,
 };
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt, TypeFoldable};
 
@@ -64,6 +65,8 @@ struct LocalUse {
     /// A subset of [`LocalUse::borrowed`], and the question boxing is decided by — see
     /// [`Uses::bare_borrowed`].
     bare_borrowed: bool,
+    /// Whether the local is a `Box<str>` or a raw pointer that a `&mut str` is taken out of.
+    writes_str: bool,
 }
 
 /// Per-local use counts for one body.
@@ -86,6 +89,7 @@ impl Uses {
             through_deref: false,
         };
         collector.visit_body(mir);
+        collector.count_borrowed_strs(mir);
         Uses { locals: collector.locals, arg_count: mir.arg_count }
     }
 
@@ -160,6 +164,15 @@ impl Uses {
         self.get(local).bare_borrowed
     }
 
+    /// Whether the string in this local, a `Box` or a raw pointer, is written to somewhere.
+    ///
+    /// From then on it is bytes that everybody who has the local shares. The optimizer leaves copies of a
+    /// `Box` behind (`t = Tag { name: copy _3 }`) and goes on to borrow from the original, so a copy has
+    /// to be one of those bytes already. See [`crate::place::str_home`].
+    pub(crate) fn writes_str(&self, local: Local) -> bool {
+        self.get(local).writes_str
+    }
+
     /// Whether the local's value cannot change once it is there.
     ///
     /// A parameter counts as assigned by the call, so one that the body also assigns is mutable.
@@ -189,6 +202,29 @@ impl<'tcx> Collector<'tcx> {
         T: TypeFoldable<TyCtxt<'tcx>> + Copy,
     {
         crate::base::monomorphize(self.tcx, self.instance, value)
+    }
+
+    /// Counts what borrowing a `str` does to the `Box` or the raw pointer that has it, which MIR does
+    /// not say. See [`crate::place::borrowed_str`] and [`crate::place::str_home`].
+    fn count_borrowed_strs(&mut self, mir: &Body<'tcx>) {
+        for statement in mir.basic_blocks.iter().flat_map(|block| &block.statements) {
+            let StatementKind::Assign(assign) = &statement.kind else { continue };
+            let (Rvalue::Ref(_, _, place) | Rvalue::RawPtr(_, place)) = assign.1 else { continue };
+            let borrowed = crate::place::borrowed_str(self.tcx, self.instance, mir, place);
+            let is_mut = matches!(assign.1, Rvalue::Ref(_, BorrowKind::Mut { .. }, _));
+            let home = is_mut
+                .then(|| crate::place::str_home(self.tcx, self.instance, mir, borrowed))
+                .flatten();
+            let through_deref = |home: Place<'tcx>| home.projection.first() == Some(&PlaceElem::Deref);
+            let names_the_local = home.is_some_and(|home| self.names_the_local(&home));
+            let writes_into = home.is_some_and(|home| !names_the_local && !through_deref(home));
+            if let Some(slot) = self.locals.get_mut(borrowed.local.as_usize()) {
+                slot.uses += u32::from(home.is_some() || borrowed != place);
+                slot.defs += u32::from(names_the_local);
+                slot.writes_str |= names_the_local;
+                slot.proj_defs += u32::from(writes_into);
+            }
+        }
     }
 
     /// Whether a place still names its local: every projection on it produces no JavaScript at

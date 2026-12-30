@@ -4,14 +4,17 @@
 #[cfg(test)]
 mod tests;
 
-use crate::ir::types::{EnumJsRepr, ScalarKind};
-use crate::ir::{TypeId, TypeKind};
+use crate::ir::types::{EnumJsRepr, Int, ScalarKind};
+use crate::classify::inline_children;
+use crate::ir::{TypeId, TypeKind, TypeTable};
 use crate::jsast::{self, BinOp, Expr, Stmt};
+use crate::numeric;
 
 use super::LowerCx;
-use super::cast::{convert_wide_ptr, is_big_int, peel_transparent, wrap_array_to_slot};
-use super::mem::is_linear_aggregate;
-use super::operand::{is_raw_ptr, mask_scalar, peel_scalar_kind, ptr_pointee, scalar_slot_kind};
+use super::cast::{convert_ptr_rep, convert_wide_ptr, peel_transparent};
+use super::mem::{is_linear_aggregate, load_scalar, store_scalar};
+use super::operand::{is_raw_ptr, peel_scalar_kind, ptr_pointee};
+use super::place::typed_ptr;
 
 /// Byte-faithful `transmute::<from_ty, to_ty>` when either side is in `ByteSet`.
 pub(super) fn lower_transmute(
@@ -75,7 +78,10 @@ pub(super) fn lower_transmute(
         && let (Some(fp), Some(tp)) =
             (ptr_pointee(cx.types, from_inner), ptr_pointee(cx.types, to_inner))
     {
-        return lower_thin_ptr_transmute(cx, from_inner, fp, tp, to_is_raw, val);
+        return lower_thin_ptr_transmute(cx, from_inner, to_inner, fp, tp, val);
+    }
+    if let Some(res) = transmute_address(cx, from_ty, to_ty, val.clone()) {
+        return res;
     }
     if !from_agg
         && !to_agg
@@ -85,17 +91,17 @@ pub(super) fn lower_transmute(
     }
     if !from_agg
         && !to_agg
-        && let Some(elided) =
-            elide_niche_enum_transmute(cx, from_inner, to_inner, &val)
+        && let Some(from) = peel_scalar_kind(cx.types, from_inner)
     {
-        return (Vec::new(), elided);
-    }
-    if !from_agg
-        && !to_agg
-        && let Some(elided) =
-            elide_scalar_or_ptr_int_transmute(cx, from_inner, to_inner, to_is_raw, &val)
-    {
-        return (Vec::new(), elided);
+        let to = peel_scalar_kind(cx.types, to_inner);
+        if let Some(value) = to.and_then(|to| numeric::transmute(from, to, val.clone())) {
+            return (Vec::new(), value);
+        }
+        if let Some(value) =
+            from.int().and_then(|from| elide_niche_enum_transmute(cx, from, to_inner, &val))
+        {
+            return (Vec::new(), value);
+        }
     }
     match (from_agg, to_agg) {
         (true, true) => (Vec::new(), val),
@@ -129,115 +135,24 @@ pub(super) fn lower_transmute(
 fn lower_thin_ptr_transmute(
     cx: &LowerCx<'_>,
     from_inner: TypeId,
+    to_inner: TypeId,
     fp: TypeId,
     tp: TypeId,
-    to_is_raw: bool,
     val: Expr,
 ) -> (Vec<Stmt>, Expr) {
-    if !cx.byte_set.contains(fp) && cx.byte_set.contains(tp) {
-        let align = cx.type_align(tp);
-        return (Vec::new(), jsast::rt_call("to_linear", vec![val, jsast::num(align as f64)]));
-    }
-    if cx.byte_set.contains(fp) && cx.byte_set.contains(tp) {
-        let from_scalar = scalar_slot_kind(cx.types, fp);
-        let to_scalar = scalar_slot_kind(cx.types, tp);
-        if from_scalar.is_none() && to_scalar.is_none() {
-            return (Vec::new(), jsast::binary(BinOp::UShr, val, jsast::num(0)));
-        }
-        if to_scalar.is_none() {
-            let align = cx.type_align(tp);
-            return (Vec::new(), jsast::rt_call("to_linear", vec![val, jsast::num(align as f64)]));
-        }
-        if !to_is_raw
-            && let Some(kind) = to_scalar
-        {
-            let from_is_raw = is_raw_ptr(cx.types, from_inner);
-            if !from_is_raw && from_scalar == Some(kind) {
-                return (Vec::new(), val);
+    let from_is_raw = is_raw_ptr(cx.types, from_inner);
+    let to_is_raw = is_raw_ptr(cx.types, to_inner);
+    if peel_transparent(cx.types, fp) == peel_transparent(cx.types, tp) {
+        // One place either way.
+        return match (from_is_raw, to_is_raw) {
+            (false, true) if is_object(cx, fp) => (Vec::new(), jsast::rt_call("unref", vec![val])),
+            (true, false) if is_object(cx, fp) => {
+                (Vec::new(), jsast::rt_call("tail_rec", vec![val]))
             }
-            return (Vec::new(), jsast::rt_call("lin_slot", vec![val, jsast::string(kind)]));
-        }
-        return (Vec::new(), val);
-    }
-    if !cx.byte_set.contains(fp) && !cx.byte_set.contains(tp) {
-        if matches!(cx.types.get(fp).map(|i| &i.kind), Some(TypeKind::Array { .. }))
-            && !matches!(cx.types.get(tp).map(|i| &i.kind), Some(TypeKind::Array { .. }))
-        {
-            return wrap_array_to_slot(cx, val);
-        }
-        let from_sz = cx.type_size(fp);
-        let to_sz = cx.type_size(tp);
-        if from_sz == 1 && to_sz > 1 {
-            let tp_inner = peel_transparent(cx.types, tp);
-            let mk = if is_big_int(cx.types, tp_inner) {
-                jsast::arrow(Vec::new(), jsast::bigint(0u32))
-            } else {
-                jsast::null()
-            };
-            let unscaled = jsast::rt_call("unscale", vec![val, jsast::num(to_sz as f64), mk]);
-            if !to_is_raw
-                && let Some(kind) = scalar_slot_kind(cx.types, tp)
-            {
-                return (Vec::new(), jsast::rt_call("lin_slot", vec![unscaled, jsast::string(kind)]));
-            }
-            return (Vec::new(), unscaled);
-        }
-        if from_sz > 1
-            && to_sz == 1
-            && cx.types.get(fp).is_some_and(|i| !i.is_indirect_js)
-        {
-            return (Vec::new(), jsast::rt_call("scale", vec![val, jsast::num(from_sz as f64)]));
-        }
-        if !to_is_raw
-            && let Some(kind) = scalar_slot_kind(cx.types, tp)
-        {
-            let from_is_raw = is_raw_ptr(cx.types, from_inner);
-            if !from_is_raw && scalar_slot_kind(cx.types, fp) == Some(kind) {
-                return (Vec::new(), val);
-            }
-            return (Vec::new(), jsast::rt_call("lin_slot", vec![val, jsast::string(kind)]));
-        }
-        return (Vec::new(), val);
-    }
-    if !to_is_raw
-        && let Some(kind) = scalar_slot_kind(cx.types, tp)
-    {
-        return (Vec::new(), jsast::rt_call("from_handle_slot", vec![val, jsast::string(kind)]));
-    }
-    let tp_is_zst_enum = super::mem::is_zst_only_tag_enum(cx.types, tp);
-    if !to_is_raw
-        && tp_is_zst_enum
-        && let Some(view) = cx.zst_tag_enum_view(tp, jsast::rt_call("from_handle", vec![val.clone()]))
-    {
-        return (Vec::new(), view);
-    }
-    let base = if to_is_raw
-        && (tp_is_zst_enum
-            || matches!(
-                cx.types.get(tp).map(|i| &i.kind),
-                Some(
-                    TypeKind::Scalar(_)
-                        | TypeKind::Enum { js_repr: EnumJsRepr::Number, .. }
-                        | TypeKind::Ptr { .. }
-                )
-            ))
-    {
-        val
-    } else {
-        jsast::rt_call("from_handle", vec![val])
-    };
-    let from_sz = cx.type_size(fp);
-    let to_sz = cx.type_size(tp);
-    if from_sz == 1 && to_sz > 1 {
-        let tp_inner = peel_transparent(cx.types, tp);
-        let mk = if is_big_int(cx.types, tp_inner) {
-            jsast::arrow(Vec::new(), jsast::bigint(0u32))
-        } else {
-            jsast::null()
+            _ => (Vec::new(), val),
         };
-        return (Vec::new(), jsast::rt_call("unscale", vec![base, jsast::num(to_sz as f64), mk]));
     }
-    (Vec::new(), base)
+    convert_ptr_rep(cx, Some(fp), Some(tp), to_inner, val)
 }
 
 /// Elides `transmute::<(usize, usize), &dyn Trait>` and `&dyn Trait -> (usize, usize)` (and
@@ -259,7 +174,7 @@ fn elide_dyn_fat_pair_transmute(
     let word_pair = |ty: TypeId| -> Option<(Option<[String; 2]>, [ScalarKind; 2])> {
         let info = cx.types.get(ty)?;
         let is_word = |ft: TypeId| match peel_scalar_kind(cx.types, ft) {
-            Some(s @ ScalarKind::Int { bits: 32, .. }) => Some(s),
+            Some(s @ ScalarKind::Int(Int { bits: 32, .. })) => Some(s),
             _ => None,
         };
         match &info.kind {
@@ -294,7 +209,7 @@ fn elide_dyn_fat_pair_transmute(
     if is_dyn(to_inner)
         && let Some((keys, _)) = word_pair(from_inner)
     {
-        return Some(crate::intrinsics::bind_expr(val.clone(), || cx.fresh_temp_name(), |p| {
+        return Some(jsast::bind_once(val.clone(), || cx.fresh_temp_name(), |p| {
             let r0 = match &keys {
                 Some(k) => jsast::member(p.clone(), k[0].clone()),
                 None => jsast::index(p.clone(), jsast::num(0)),
@@ -312,13 +227,11 @@ fn elide_dyn_fat_pair_transmute(
     if is_dyn(from_inner)
         && let Some((keys, scalars)) = word_pair(to_inner)
     {
-        return Some(crate::intrinsics::bind_expr(val.clone(), || cx.fresh_temp_name(), |p| {
-            let w0 = mask_scalar(
-                scalars[0],
-                jsast::rt_call("handle_of", vec![jsast::member(p.clone(), "ptr")]),
+        return Some(jsast::bind_once(val.clone(), || cx.fresh_temp_name(), |p| {
+            let w0 = scalars[0].wrap(
+                jsast::rt_call("object_handle", vec![jsast::member(p.clone(), "ptr")]),
             );
-            let w1 = mask_scalar(
-                scalars[1],
+            let w1 = scalars[1].wrap(
                 jsast::rt_call("handle_of", vec![jsast::member(p, "meta")]),
             );
             match keys {
@@ -334,7 +247,7 @@ fn elide_dyn_fat_pair_transmute(
 /// transmutes when the enum is in the Object model) into a direct JS ternary with zero `sp_alloc`.
 fn elide_niche_enum_transmute(
     cx: &LowerCx<'_>,
-    from_inner: TypeId,
+    from: Int,
     to_inner: TypeId,
     val: &Expr,
 ) -> Option<Expr> {
@@ -343,9 +256,6 @@ fn elide_niche_enum_transmute(
     if cx.byte_set.contains(to_inner) {
         return None;
     }
-    let Some(ScalarKind::Int { bits, .. }) = peel_scalar_kind(cx.types, from_inner) else {
-        return None;
-    };
     let Some(TypeKind::Enum {
         js_repr: EnumJsRepr::Tag { fieldless },
         byte_layout:
@@ -358,11 +268,12 @@ fn elide_niche_enum_transmute(
                 ..
             },
         variants,
+        ..
     }) = cx.types.get(to_inner).map(|i| &i.kind)
     else {
         return None;
     };
-    if u16::from(*tag_size) * 8 != bits || niche_start != niche_end {
+    if u16::from(*tag_size) * 8 != from.bits || niche_start != niche_end {
         return None;
     }
     let empty_v = variants.get(*niche_start as usize)?;
@@ -375,29 +286,20 @@ fn elide_niche_enum_transmute(
     if live.next().is_some() {
         return None;
     }
-    if peel_scalar_kind(cx.types, sole_field.ty)? != peel_scalar_kind(cx.types, from_inner)? {
+    if peel_scalar_kind(cx.types, sole_field.ty)? != ScalarKind::Int(from) {
         return None;
     }
-    let niche_lit = super::mem::int_lit(bits, *niche_value_start);
-    let int_tags = crate::value::use_int_tags();
+    let niche_lit = from.literal(*niche_value_start);
     let tk = crate::value::tag_key();
-    let empty_tag = if int_tags {
-        jsast::num(f64::from(*niche_start))
-    } else {
-        jsast::string(empty_v.name.clone())
-    };
-    let payload_tag = if int_tags {
-        jsast::num(f64::from(*untagged_variant))
-    } else {
-        jsast::string(payload_v.name.clone())
-    };
+    let empty_tag = crate::value::tag_literal(&empty_v.name, *niche_start);
+    let payload_tag = crate::value::tag_literal(&payload_v.name, *untagged_variant);
     let empty_expr = if *fieldless {
         empty_tag
     } else {
         jsast::object_of(vec![(tk, empty_tag)])
     };
     let field_name = sole_field.name.clone();
-    Some(crate::intrinsics::bind_expr(val.clone(), || cx.fresh_temp_name(), |bound| {
+    Some(jsast::bind_once(val.clone(), || cx.fresh_temp_name(), |bound| {
         let filled_expr = jsast::object(vec![
             (tk.to_owned(), payload_tag),
             (field_name, bound.clone()),
@@ -406,82 +308,77 @@ fn elide_niche_enum_transmute(
     }))
 }
 
-fn elide_scalar_or_ptr_int_transmute(
+/// Between a thin pointer and a type of its size that holds none, like `usize` or
+/// `Option<NonZero<usize>>`: to such a type, the word of a pointer is its address.
+fn transmute_address(
     cx: &LowerCx<'_>,
-    from_inner: TypeId,
-    to_inner: TypeId,
-    to_is_raw: bool,
-    val: &Expr,
-) -> Option<Expr> {
-    if cx.type_size(from_inner) == 4 && cx.type_size(to_inner) == 4 {
-        if let (Some(fp), Some(ScalarKind::Int { bits: 32, signed })) =
-            (ptr_pointee(cx.types, from_inner), peel_scalar_kind(cx.types, to_inner))
-        {
-            let encoded = if cx.byte_set.contains(fp) && scalar_slot_kind(cx.types, fp).is_none() {
-                jsast::binary(BinOp::UShr, val.clone(), jsast::num(0))
-            } else {
-                jsast::rt_call("handle_of", vec![val.clone()])
-            };
-            return Some(if signed {
-                jsast::binary(BinOp::BitOr, encoded, jsast::num(0))
-            } else {
-                encoded
-            });
-        }
-        if let (Some(ScalarKind::Int { bits: 32, .. }), Some(tp)) =
-            (peel_scalar_kind(cx.types, from_inner), ptr_pointee(cx.types, to_inner))
-        {
-            let raw = jsast::binary(BinOp::UShr, val.clone(), jsast::num(0));
-            return Some(if cx.byte_set.contains(tp) && scalar_slot_kind(cx.types, tp).is_none() {
-                raw
-            } else if !to_is_raw
-                && let Some(kind) = scalar_slot_kind(cx.types, tp)
-            {
-                jsast::rt_call("from_handle_slot", vec![raw, jsast::string(kind)])
-            } else {
-                jsast::rt_call("from_handle", vec![raw])
-            });
-        }
-    }
-
-    let (Some(from_s), Some(to_s)) =
-        (peel_scalar_kind(cx.types, from_inner), peel_scalar_kind(cx.types, to_inner))
-    else {
+    from_ty: TypeId,
+    to_ty: TypeId,
+    val: Expr,
+) -> Option<(Vec<Stmt>, Expr)> {
+    const WORD: ScalarKind = ScalarKind::Int(Int::U32);
+    if cx.type_size(from_ty) != 4 || cx.type_size(to_ty) != 4 {
         return None;
+    }
+    let (from, to) = (peel_transparent(cx.types, from_ty), peel_transparent(cx.types, to_ty));
+    let unsigned = |word| jsast::binary(BinOp::UShr, word, jsast::num(0));
+    let slot = || cx.temp(jsast::rt_call("sp_alloc", vec![jsast::num(4), jsast::num(4)]));
+    let is_in_memory = |ty| is_linear_aggregate(cx.types, cx.byte_set, ty);
+    if let Some(pointee) = ptr_pointee(cx.types, from)
+        && !holds_pointer(cx.types, to)
+    {
+        let address = if cx.byte_set.contains(pointee) {
+            unsigned(val)
+        } else {
+            super::cast::addr(cx, val, pointee)
+        };
+        if let Some(kind) = peel_scalar_kind(cx.types, to) {
+            return Some((Vec::new(), numeric::transmute(WORD, kind, address)?));
+        }
+        if let Some(value) = elide_niche_enum_transmute(cx, Int::U32, to, &address) {
+            return Some((Vec::new(), value));
+        }
+        let (bind, at) = slot();
+        let pre = vec![bind, store_scalar(WORD, at.clone(), address)];
+        return Some((pre, if is_in_memory(to_ty) { at } else { cx.load_linear(to_ty, at) }));
+    }
+    let pointee = ptr_pointee(cx.types, to).filter(|_| !holds_pointer(cx.types, from))?;
+    let mut pre = Vec::new();
+    let word = if let Some(kind) = peel_scalar_kind(cx.types, from) {
+        numeric::transmute(kind, WORD, val)?
+    } else if is_in_memory(from_ty) {
+        load_scalar(WORD, val)
+    } else {
+        let (bind, at) = slot();
+        pre.push(bind);
+        pre.extend(cx.store_linear(from_ty, at.clone(), val));
+        load_scalar(WORD, at)
     };
-    if from_s == to_s {
-        return Some(val.clone());
-    }
-    match (from_s, to_s) {
-        (ScalarKind::Char, ScalarKind::Int { bits: 32, signed: false })
-        | (ScalarKind::Int { bits: 32, signed: false }, ScalarKind::Char) => Some(val.clone()),
-        (ScalarKind::Char, ScalarKind::Int { bits: 32, signed: true }) => {
-            Some(jsast::binary(BinOp::BitOr, val.clone(), jsast::num(0)))
+    let word = unsigned(word);
+    let pointer = if cx.byte_set.contains(pointee) {
+        word
+    } else {
+        let named = super::cast::from_addr(cx, jsast::rt_call("from_handle", vec![word]), pointee);
+        let is_raw = is_raw_ptr(cx.types, to);
+        let typed = typed_ptr(cx, named, pointee, is_raw);
+        if is_raw || !is_object(cx, pointee) {
+            typed
+        } else {
+            jsast::rt_call("tail_rec", vec![typed])
         }
-        (ScalarKind::Int { bits: 32, signed: true }, ScalarKind::Char) => {
-            Some(jsast::binary(BinOp::UShr, val.clone(), jsast::num(0)))
-        }
-        (ScalarKind::Int { bits: b1, .. }, ScalarKind::Int { bits: b2, signed }) if b1 == b2 => {
-            Some(mask_scalar(ScalarKind::Int { bits: b2, signed }, val.clone()))
-        }
-        (ScalarKind::Bool, ScalarKind::Int { bits: 8, .. }) => {
-            Some(jsast::cond(val.clone(), jsast::num(1), jsast::num(0)))
-        }
-        (ScalarKind::Int { bits: 8, .. }, ScalarKind::Bool) => {
-            Some(jsast::binary(BinOp::StrictNe, val.clone(), jsast::num(0)))
-        }
-        (ScalarKind::Float { bits: 32 }, ScalarKind::Int { bits: 32, signed }) => {
-            Some(jsast::rt_call(if signed { "f32_i32" } else { "f32_u32" }, vec![val.clone()]))
-        }
-        (ScalarKind::Int { bits: 32, .. }, ScalarKind::Float { bits: 32 }) => {
-            Some(jsast::rt_call("u32_f32", vec![val.clone()]))
-        }
-        (ScalarKind::Float { bits: 64 }, ScalarKind::Int { bits: 64, signed }) => {
-            Some(jsast::rt_call(if signed { "f64_i64" } else { "f64_u64" }, vec![val.clone()]))
-        }
-        (ScalarKind::Int { bits: 64, .. }, ScalarKind::Float { bits: 64 }) => {
-            Some(jsast::rt_call("u64_f64", vec![val.clone()]))
-        }
-        _ => None,
-    }
+    };
+    Some((pre, pointer))
+}
+
+/// Whether a `ty` is an object, which is what a reference to it is, too.
+fn is_object(cx: &LowerCx<'_>, ty: TypeId) -> bool {
+    !cx.byte_set.contains(ty) && cx.types.get(ty).is_some_and(|i| i.is_indirect_js && i.is_sized)
+}
+
+/// Whether some of the bytes of a `ty` are, or could be, those of a pointer.
+fn holds_pointer(types: &TypeTable, ty: TypeId) -> bool {
+    types.get(ty).is_none_or(|info| match info.kind {
+        TypeKind::Ptr { .. } | TypeKind::Opaque => true,
+        _ => inline_children(info).into_iter().any(|child| holds_pointer(types, child)),
+    })
 }

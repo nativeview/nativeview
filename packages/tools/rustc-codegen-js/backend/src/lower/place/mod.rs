@@ -15,10 +15,12 @@ use super::operand::{
 mod access;
 mod dual;
 
-pub(in crate::lower) use access::{addr_of_place, read_place, write_place};
-use access::{index_js_seq, index_linear_seq};
+pub(in crate::lower) use access::{
+    addr_of_place, read_place, read_through, write_place, write_through,
+};
+use access::{constant_index_linear_seq, index_js_seq, index_linear_seq};
 pub(in crate::lower) use dual::{
-    dual_enum_read, dual_slot_read, lin_slot_kind, lower_set_discriminant,
+    dual_enum_read, dual_slot_read, lower_set_discriminant, typed_ptr,
 };
 use dual::{dual_ptr_read, dual_scalar_read};
 
@@ -114,7 +116,7 @@ pub(in crate::lower) fn resolve_place(
                     }
                     ResolvedPlace::DualPtr { ptr, ty } => (dual_ptr_read(cx, ptr, ty), ty),
                     ResolvedPlace::DualEnumPtr { ptr, ty } => (dual_enum_read(cx, ptr, ty), ty),
-                    ResolvedPlace::DualSlotPtr { ptr, ty } => (dual_slot_read(ptr), ty),
+                    ResolvedPlace::DualSlotPtr { ptr, ty } => (dual_slot_read(cx, ptr, ty), ty),
                     ResolvedPlace::JsVar { expr, ty } => (expr, ty),
                 };
                 let pointee = ptr_pointee(cx.types, ptr_ty).unwrap_or(ptr_ty);
@@ -169,12 +171,7 @@ pub(in crate::lower) fn resolve_place(
                                 match cx.types.get(shape).map(|i| &i.kind) {
                                     Some(TypeKind::Slice(elem)) => {
                                         let mut args = vec![base, name, meta, jsast::num(off)];
-                                        if let Some(kind) =
-                                            super::operand::scalar_slot_kind(cx.types, *elem)
-                                            && kind != "u8"
-                                        {
-                                            args.push(jsast::string(kind));
-                                        }
+                                        args.extend(cx.elem_kind(*elem));
                                         jsast::rt_call("tail_slice", args)
                                     }
                                     Some(TypeKind::Str) => jsast::rt_call(
@@ -240,7 +237,7 @@ pub(in crate::lower) fn resolve_place(
                         if is_transparent(cx.types, ty) {
                             ResolvedPlace::DualSlotPtr { ptr, ty: *field_ty }
                         } else {
-                            let base = dual_slot_read(ptr);
+                            let base = dual_slot_read(cx, ptr, ty);
                             let next = field_js_access(cx.types, ty, variant, idx, base);
                             if is_linear_aggregate(cx.types, cx.byte_set, *field_ty) {
                                 ResolvedPlace::Linear { addr: next, ty: *field_ty }
@@ -283,7 +280,7 @@ pub(in crate::lower) fn resolve_place(
                     ResolvedPlace::DualSlotPtr { ptr, ty } => {
                         let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
                         let indexed =
-                            index_js_seq(cx, &mut pre, dual_slot_read(ptr), ty, idx_expr, false);
+                            index_js_seq(cx, &mut pre, dual_slot_read(cx, ptr, ty), ty, idx_expr, false);
                         ResolvedPlace::JsVar { expr: indexed, ty: elem_ty }
                     }
                     ResolvedPlace::JsVar { expr, ty } => {
@@ -294,21 +291,17 @@ pub(in crate::lower) fn resolve_place(
                 };
                 variant = None;
             }
-            IrPlaceElem::ConstantIndex { offset, min_length, from_end } => {
+            IrPlaceElem::ConstantIndex { offset, from_end } => {
                 is_direct_ref = false;
                 current = match current {
-                    ResolvedPlace::Linear { addr, ty } => {
-                        let idx =
-                            if *from_end { min_length.saturating_sub(*offset) } else { *offset };
-                        index_linear_seq(
-                            cx,
-                            &mut pre,
-                            addr,
-                            ty,
-                            jsast::num(idx as f64),
-                            Some(idx as u32),
-                        )
-                    }
+                    ResolvedPlace::Linear { addr, ty } => constant_index_linear_seq(
+                        cx,
+                        &mut pre,
+                        addr,
+                        ty,
+                        *offset,
+                        *from_end,
+                    ),
                     ResolvedPlace::DualScalarPtr { ptr, scalar, ty } => {
                         ResolvedPlace::DualScalarPtr { ptr, scalar, ty }
                     }
@@ -321,7 +314,7 @@ pub(in crate::lower) fn resolve_place(
                         let indexed = index_js_seq(
                             cx,
                             &mut pre,
-                            dual_slot_read(ptr),
+                            dual_slot_read(cx, ptr, ty),
                             ty,
                             jsast::num(*offset as f64),
                             *from_end,
@@ -343,62 +336,45 @@ pub(in crate::lower) fn resolve_place(
                 };
                 variant = None;
             }
-            IrPlaceElem::Subslice { from, to, from_end } => {
+            IrPlaceElem::Subslice { from, to, from_end, ty: rest } => {
                 is_direct_ref = false;
-                current = match current {
-                    ResolvedPlace::Linear { addr, ty } => {
-                        let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
-                        let stride = cx.type_size(elem_ty).max(1);
-                        if matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Slice(_))) {
-                            ResolvedPlace::Linear {
-                                addr: jsast::rt_call(
-                                    "subslice",
-                                    vec![
-                                        addr,
-                                        jsast::num(*from as f64),
-                                        jsast::num(*to as f64),
-                                        jsast::boolean(*from_end),
-                                        jsast::num(stride as f64),
-                                    ],
-                                ),
-                                ty,
-                            }
-                        } else {
-                            ResolvedPlace::Linear {
-                                addr: addr_offset(addr, (*from as u32) * stride),
-                                ty,
-                            }
-                        }
-                    }
-                    ResolvedPlace::DualScalarPtr { ptr, scalar, ty } => {
-                        ResolvedPlace::DualScalarPtr { ptr, scalar, ty }
-                    }
-                    ResolvedPlace::DualPtr { ptr, ty } => ResolvedPlace::DualPtr { ptr, ty },
-                    ResolvedPlace::DualEnumPtr { ptr, ty } => {
-                        ResolvedPlace::DualEnumPtr { ptr, ty }
-                    }
+                let (base, ty, is_linear) = match current {
+                    ResolvedPlace::Linear { addr, ty } => (addr, ty, true),
+                    ResolvedPlace::JsVar { expr, ty } => (expr, ty, false),
                     ResolvedPlace::DualSlotPtr { ptr, ty } => {
-                        ResolvedPlace::DualSlotPtr { ptr, ty }
+                        (dual_slot_read(cx, ptr, ty), ty, false)
                     }
-                    ResolvedPlace::JsVar { expr, ty } => {
-                        if matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Slice(_))) {
-                            let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
-                            let stride = cx.type_size(elem_ty).max(1);
-                            ResolvedPlace::JsVar {
-                                expr: jsast::rt_call(
-                                    "subslice",
-                                    vec![
-                                        expr,
-                                        jsast::num(*from as f64),
-                                        jsast::num(*to as f64),
-                                        jsast::boolean(*from_end),
-                                        jsast::num(stride as f64),
-                                    ],
-                                ),
-                                ty,
-                            }
+                    // Nothing else is a sequence.
+                    ResolvedPlace::DualScalarPtr { ptr, ty, .. }
+                    | ResolvedPlace::DualPtr { ptr, ty }
+                    | ResolvedPlace::DualEnumPtr { ptr, ty } => (ptr, ty, false),
+                };
+                let stride = cx.type_size(elem_type(cx.types, ty).unwrap_or(ty)).max(1);
+                current = match cx.types.get(*rest).map(|i| &i.kind) {
+                    Some(TypeKind::Array { .. }) if is_linear => ResolvedPlace::Linear {
+                        addr: addr_offset(base, (*from as u32) * stride),
+                        ty: *rest,
+                    },
+                    Some(TypeKind::Array { len, .. }) => {
+                        let window =
+                            crate::ptr::window_slot(base, jsast::num(*from as f64), *len);
+                        let (bind, ptr) = cx.temp(window);
+                        pre.push(bind);
+                        ResolvedPlace::DualSlotPtr { ptr, ty: *rest }
+                    }
+                    _ => {
+                        let args = vec![
+                            base,
+                            jsast::num(*from as f64),
+                            jsast::num(*to as f64),
+                            jsast::boolean(*from_end),
+                            jsast::num(stride as f64),
+                        ];
+                        let slice = jsast::rt_call("subslice", args);
+                        if is_linear {
+                            ResolvedPlace::Linear { addr: slice, ty: *rest }
                         } else {
-                            ResolvedPlace::JsVar { expr, ty }
+                            ResolvedPlace::JsVar { expr: slice, ty: *rest }
                         }
                     }
                 };

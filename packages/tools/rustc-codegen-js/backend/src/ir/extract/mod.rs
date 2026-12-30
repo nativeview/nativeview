@@ -54,22 +54,10 @@ fn build_type_info<'tcx>(tcx: TyCtxt<'tcx>, table: &mut TypeTable, ty: Ty<'tcx>)
 
     let kind = if is_zst && !matches!(ty.kind(), ty::Adt(..) | ty::Array(..) | ty::Tuple(..)) {
         TypeKind::Zst
+    } else if let Some(scalar) = value::scalar_kind(tcx, ty) {
+        TypeKind::Scalar(scalar)
     } else {
         match ty.kind() {
-            ty::Bool => TypeKind::Scalar(ScalarKind::Bool),
-            ty::Char => TypeKind::Scalar(ScalarKind::Char),
-            ty::Int(int_ty) => {
-                let bits = int_ty.bit_width().unwrap_or(tcx.data_layout.pointer_size().bits()) as u16;
-                TypeKind::Scalar(ScalarKind::Int { bits, signed: true })
-            }
-            ty::Uint(uint_ty) => {
-                let bits = uint_ty.bit_width().unwrap_or(tcx.data_layout.pointer_size().bits()) as u16;
-                TypeKind::Scalar(ScalarKind::Int { bits, signed: false })
-            }
-            ty::Float(float_ty) => {
-                TypeKind::Scalar(ScalarKind::Float { bits: float_ty.bit_width() as u16 })
-            }
-            ty::FnPtr(..) => TypeKind::Scalar(ScalarKind::FnPtr),
             ty::Ref(_, pointee, mutbl) => TypeKind::Ptr {
                 pointee: intern_type(tcx, table, pointee),
                 is_raw: false,
@@ -167,7 +155,7 @@ fn build_type_info<'tcx>(tcx: TyCtxt<'tcx>, table: &mut TypeTable, ty: Ty<'tcx>)
                     None => EnumJsRepr::Tag { fieldless: false },
                 };
                 let byte_layout = match layout {
-                    Some(l) => extract_enum_byte_layout(tcx, def, l),
+                    Some(l) => extract_byte_layout(tcx, l),
                     None => EnumByteLayout::Empty,
                 };
                 let variants = def
@@ -190,14 +178,21 @@ fn build_type_info<'tcx>(tcx: TyCtxt<'tcx>, table: &mut TypeTable, ty: Ty<'tcx>)
                                 }
                             })
                             .collect();
-                        VariantLayout { name: variant.name.as_str().to_owned(), fields }
+                        let discr = ty.discriminant_for_variant(tcx, v_idx);
+                        VariantLayout {
+                            name: variant.name.as_str().to_owned(),
+                            discr: discr.map_or(0, |discr| discr.val),
+                            fields,
+                        }
                     })
                     .collect();
-                TypeKind::Enum { js_repr, byte_layout, variants }
+                let discr = value::int_of(tcx, ty.discriminant_ty(tcx));
+                let discr = discr.unwrap_or(Int { bits: 32, signed: true });
+                TypeKind::Enum { js_repr, discr, byte_layout, variants }
             }
             ty::Coroutine(def_id, args) => {
                 let byte_layout = match layout {
-                    Some(l) => extract_coroutine_byte_layout(tcx, l),
+                    Some(l) => extract_byte_layout(tcx, l),
                     None => EnumByteLayout::Empty,
                 };
                 let upvar_fields: Vec<FieldLayout> = args
@@ -249,10 +244,13 @@ fn build_type_info<'tcx>(tcx: TyCtxt<'tcx>, table: &mut TypeTable, ty: Ty<'tcx>)
                                     })
                                     .collect()
                             };
-                            VariantLayout { name: v_idx.as_u32().to_string(), fields }
+                            let state = v_idx.as_u32();
+                            VariantLayout { name: state.to_string(), discr: state.into(), fields }
                         })
                         .collect(),
-                    Err(_) => vec![VariantLayout { name: "0".to_owned(), fields: upvar_fields }],
+                    Err(_) => {
+                        vec![VariantLayout { name: "0".to_owned(), discr: 0, fields: upvar_fields }]
+                    }
                 };
                 TypeKind::Coroutine { byte_layout, variants }
             }
@@ -263,46 +261,9 @@ fn build_type_info<'tcx>(tcx: TyCtxt<'tcx>, table: &mut TypeTable, ty: Ty<'tcx>)
     TypeInfo { size, align, is_sized, is_zst, is_indirect_js, kind }
 }
 
-fn extract_coroutine_byte_layout<'tcx>(
+/// How an enum, or the states of a coroutine, are told apart in memory.
+fn extract_byte_layout<'tcx>(
     tcx: TyCtxt<'tcx>,
-    layout: rustc_middle::ty::layout::TyAndLayout<'tcx>,
-) -> EnumByteLayout {
-    match &layout.variants {
-        Variants::Empty => EnumByteLayout::Empty,
-        Variants::Single { index } => EnumByteLayout::Single { variant: index.as_u32() },
-        Variants::Multiple { tag, tag_encoding, tag_field, variants } => {
-            let tag_offset = layout.fields.offset(tag_field.as_usize()).bytes() as u32;
-            let tag_size = tag.size(&tcx).bytes() as u8;
-            match tag_encoding {
-                TagEncoding::Direct => {
-                    let tag_signed = matches!(
-                        tag.primitive(),
-                        rustc_abi::Primitive::Int(_, rustc_abi::Signedness::Signed)
-                    );
-                    let discriminants = variants
-                        .indices()
-                        .map(|idx| (idx.as_u32(), u128::from(idx.as_u32())))
-                        .collect();
-                    EnumByteLayout::Direct { tag_offset, tag_size, tag_signed, discriminants }
-                }
-                TagEncoding::Niche { untagged_variant, niche_variants, niche_start } => {
-                    EnumByteLayout::Niche {
-                        tag_offset,
-                        tag_size,
-                        untagged_variant: untagged_variant.as_u32(),
-                        niche_start: niche_variants.start.as_u32(),
-                        niche_end: niche_variants.last.as_u32(),
-                        niche_value_start: *niche_start,
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn extract_enum_byte_layout<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    def: ty::AdtDef<'tcx>,
     layout: rustc_middle::ty::layout::TyAndLayout<'tcx>,
 ) -> EnumByteLayout {
     match &layout.variants {
@@ -317,11 +278,7 @@ fn extract_enum_byte_layout<'tcx>(
                         tag.primitive(),
                         rustc_abi::Primitive::Int(_, rustc_abi::Signedness::Signed)
                     );
-                    let discriminants = def
-                        .discriminants(tcx)
-                        .map(|(idx, discr)| (idx.as_u32(), discr.val))
-                        .collect();
-                    EnumByteLayout::Direct { tag_offset, tag_size, tag_signed, discriminants }
+                    EnumByteLayout::Direct { tag_offset, tag_size, tag_signed }
                 }
                 TagEncoding::Niche { untagged_variant, niche_variants, niche_start } => {
                     EnumByteLayout::Niche {

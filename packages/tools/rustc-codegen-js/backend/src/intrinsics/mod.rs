@@ -11,36 +11,15 @@
 //!
 //! # What actually reaches this file
 //!
-//! Rather less than the intrinsic list suggests. Two rustc passes get there first:
+//! Less than the intrinsic list suggests. rustc's own `LowerIntrinsics` pass, which runs for every
+//! crate, rewrites a call into an rvalue for `wrapping_*`, `unchecked_*`, `*_with_overflow`,
+//! `three_way_compare`, `offset`, `ptr_metadata`, `aggregate_raw_ptr`, `slice_get_unchecked`,
+//! `discriminant_value`, `read_via_copy`, `transmute`, `forget`, `copy_nonoverlapping`, `assume` and
+//! `unreachable`. Those land in `rvalue/` and `base/`.
 //!
-//! * `rustc_mir_transform::lower_intrinsics` rewrites a call into an rvalue for `wrapping_*`,
-//!   `unchecked_*`, `*_with_overflow`, `three_way_compare`, `offset`, `ptr_metadata`,
-//!   `aggregate_raw_ptr`, `slice_get_unchecked`, `discriminant_value`, `read_via_copy`,
-//!   `transmute`, `forget`, `copy_nonoverlapping`, `assume` and `unreachable`. Those land in
-//!   `rvalue/`/`base/`, not here.
-//! * The nullary type queries (`size_of`, `align_of`, `needs_drop`, `type_name`, `type_id`,
-//!   `variant_count`, `offset_of`) are wrapped in `const { .. }` blocks by `core`, so a program
-//!   built on the real `core` never calls them at runtime.
+//! # Numbers
 //!
-//! The arms for both groups are implemented anyway, and they are not dead weight: a `#![no_core]`
-//! crate that declares an intrinsic with `#[rustc_intrinsic]` and calls it directly — which is
-//! what `examples/mini_core.rs` and `examples/no-core/15_intrinsics.rs` do — reaches them, and the
-//! MIR passes above are free to stop firing for a shape they do not recognise.
-//!
-//! # Integer representation
-//!
-//! Every integer arm dispatches on [`IntRepr`]: up to 32 bits (which on `wasm32-unknown-unknown`
-//! includes `isize`/`usize`) a value is a JS number and the bit twiddling is the usual 32 bit
-//! folklore; at 64 and 128 bits it is a `BigInt` and the same operations are spelled as small
-//! loops. Correctness first — `ctpop` on a `u128` is a loop over 128 bits, and that is fine,
-//! because nothing on a hot path calls it.
-//!
-//! # Floats
-//!
-//! An `f32` result goes through `Math.fround`, because JavaScript arithmetic is `f64` throughout.
-//! The exact operations (`floor`, `ceil`, `trunc`, `round`, `fabs`, `copysign`, `minimum`,
-//! `maximum`) do not need it: they map an `f32` to an `f32` exactly even when computed in double
-//! precision. `f16` and `f128` have no JavaScript representation at all and are zombies.
+//! The intrinsics on integers and floats are in `numeric`, which the link-time lowering shares.
 
 use std::cell::RefCell;
 
@@ -56,12 +35,12 @@ use crate::base::FnCx;
 use crate::jsast::{self, BinOp as JsBinOp, Expr, Stmt};
 use crate::naming::Namer;
 use crate::ptr;
-use crate::value::{self, IntRepr, int_info, int_repr, is_zst, mask, typing_env};
+use crate::ir::types::{Int, ScalarKind};
+use crate::numeric::{self, Call};
+use crate::value::{self, is_zst, typing_env};
 
 mod atomic;
 mod control;
-mod float;
-mod integer;
 mod layout;
 mod memory;
 mod transmute;
@@ -76,20 +55,10 @@ pub(crate) use transmute::*;
 /// (see the naming invariants in `naming.rs`).
 pub(crate) const CALLER_LOCATION_PARAM: &str = "$loc";
 
-/// The vtable slots the layout intrinsics read, per the vtable contract: `[drop, size, align,
-/// methods...]`.
-pub(crate) const VTABLE_SIZE_SLOT: f64 = 1.0;
-pub(crate) const VTABLE_ALIGN_SLOT: f64 = 2.0;
-
 /// The memory ordering words older toolchains spelled into an atomic intrinsic's name. This one
 /// takes the ordering as a const generic instead, but stripping the suffixes costs nothing and
 /// keeps the whole group handled if the spelling changes back.
 const ORDERINGS: [&str; 5] = ["seqcst", "acquire", "release", "acqrel", "relaxed"];
-
-/// The parameters `raw_eq` binds an array's element and index to. `$`-prefixed, so neither can
-/// shadow a local of the function the comparison is inlined into.
-const RAW_EQ_ELEMENT: &str = "$e";
-const RAW_EQ_INDEX: &str = "$i";
 
 /// One lowered intrinsic call.
 enum Outcome {
@@ -141,23 +110,15 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
     /// The dispatch table. Each group returns `None` for a name it does not own, so the chain falls
     /// through to the next group and finally to the caller's fallback.
     fn lower(&self, name: &str) -> Option<Outcome> {
-        // Everything vector shaped, and the two float widths JavaScript cannot hold, are refused up
-        // front rather than misread by a later group's suffix matching.
         if name.starts_with("simd_") {
             return Some(self.unsupported(format!(
                 "the SIMD intrinsic `{name}` is not supported by rustc_codegen_js"
             )));
         }
-        if name.ends_with("f16") || name.ends_with("f128") {
-            return Some(self.unsupported(format!(
-                "`{name}` is not supported by rustc_codegen_js: JavaScript has no `f16` or `f128`"
-            )));
-        }
 
         self.layout(name)
             .or_else(|| self.control(name))
-            .or_else(|| self.integer(name))
-            .or_else(|| self.float(name))
+            .or_else(|| numeric::intrinsic(self, name).map(Outcome::Value))
             .or_else(|| self.pointer(name))
             .or_else(|| self.atomic(name))
     }
@@ -165,18 +126,6 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
     // ---------------------------------------------------------------------------------------
     // Types and layout
     // ---------------------------------------------------------------------------------------
-
-    /// One argument, reported against its own span rather than the callee's.
-    fn arg(&self, index: usize) -> Expr {
-        match self.args.get(index) {
-            Some(arg) => self.fx.at(arg.span, || self.fx.codegen_operand(&arg.node)),
-            None => self.fx.zombie(format!(
-                "an intrinsic was called with {} arguments, but needs at least {}",
-                self.args.len(),
-                index + 1
-            )),
-        }
-    }
 
     /// The type of one argument, monomorphized.
     fn arg_ty(&self, index: usize) -> Ty<'tcx> {
@@ -221,13 +170,6 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
             .unwrap_or_else(|| jsast::num(value as f64))
     }
 
-    /// Evaluates `value` into a hoisted temporary, and returns the expression that reads it.
-    fn temp(&self, value: Expr) -> Expr {
-        let (statement, name) = self.fx.temp(value);
-        self.prelude.borrow_mut().push(statement);
-        name
-    }
-
     /// Records an intrinsic this backend cannot lower. The zombie stands in for the value, so the
     /// call site is still a complete lowering.
     fn unsupported(&self, message: String) -> Outcome {
@@ -235,75 +177,43 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
     }
 }
 
-/// An integer type, reduced to what the arms above need to know about it.
-#[derive(Clone, Copy)]
-struct Int {
-    repr: IntRepr,
-    signed: bool,
-    bits: u32,
+impl Call for Intrinsic<'_, '_> {
+    /// One argument, reported against its own span rather than the callee's.
+    fn arg(&self, index: usize) -> Expr {
+        match self.args.get(index) {
+            Some(arg) => self.fx.at(arg.span, || self.fx.codegen_operand(&arg.node)),
+            None => self.fx.zombie(format!(
+                "an intrinsic was called with {} arguments, but needs at least {}",
+                self.args.len(),
+                index + 1
+            )),
+        }
+    }
+
+    fn generic(&self, index: usize) -> Option<ScalarKind> {
+        value::scalar_kind(self.fx.tcx, self.instance.args.types().nth(index)?)
+    }
+
+    fn temp(&self, value: Expr) -> Expr {
+        let (statement, name) = self.fx.temp(value);
+        self.prelude.borrow_mut().push(statement);
+        name
+    }
+
+    fn run(&self, stmt: Stmt) {
+        self.prelude.borrow_mut().push(stmt);
+    }
 }
 
-impl Int {
-    /// The same width, read as unsigned.
-    fn unsigned(self) -> Int {
-        Int { signed: false, ..self }
-    }
-
-    /// A literal in this representation.
-    fn literal(self, value: i128) -> Expr {
-        match self.repr {
-            IntRepr::BigInt => jsast::bigint(value),
-            IntRepr::Number => jsast::num(value as f64),
-        }
-    }
-
-    /// The value's bit pattern, as a non-negative number.
-    fn zero_extend(self, value: Expr) -> Expr {
-        if !self.signed {
-            return value;
-        }
-        mask(self.repr, false, self.bits, value)
-    }
-
-    /// `lhs * rhs`, exactly. A 32 bit product needs `Math.imul`, because a double cannot hold it.
-    fn multiply(self, lhs: Expr, rhs: Expr) -> Expr {
-        if self.repr == IntRepr::Number && self.bits == 32 {
-            jsast::imul(lhs, rhs)
-        } else {
-            jsast::binary(JsBinOp::Mul, lhs, rhs)
-        }
-    }
-
-    /// A right shift with this type's signedness. A `BigInt` has no `>>>` and needs none: an
-    /// unsigned value is a non-negative `BigInt`, for which the arithmetic shift is the logical
-    /// one.
-    fn shift_right(self, value: Expr, amount: Expr) -> Expr {
-        let op = if self.signed || self.repr == IntRepr::BigInt {
-            JsBinOp::Shr
-        } else {
-            JsBinOp::UShr
-        };
-        jsast::binary(op, value, amount)
-    }
-
-    /// The smallest and largest values of the type.
-    fn range(self) -> (Expr, Expr) {
-        match (self.repr, self.signed, self.bits) {
-            // `u128::MAX` does not fit an `i128`, so the widest unsigned range is spelled apart.
-            (IntRepr::BigInt, false, 128) => (jsast::bigint(0u32), jsast::bigint(u128::MAX)),
-            (IntRepr::BigInt, true, 128) => (jsast::bigint(i128::MIN), jsast::bigint(i128::MAX)),
-            (repr, signed, bits) => {
-                let (min, max) = if signed {
-                    let magnitude = 1i128 << (bits - 1);
-                    (-magnitude, magnitude - 1)
-                } else {
-                    (0, ((1u128 << bits) - 1) as i128)
-                };
-                match repr {
-                    IntRepr::BigInt => (jsast::bigint(min), jsast::bigint(max)),
-                    IntRepr::Number => (jsast::num(min as f64), jsast::num(max as f64)),
-                }
-            }
-        }
-    }
+/// The function that a call to the intrinsic `instance` runs if nothing else is made of it.
+///
+/// The collector emits it as an `InstanceKind::Item`, so that is what its name comes from. It never
+/// collects the body of an intrinsic that `must_be_overridden`.
+pub(crate) fn fallback_body<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    instance: Instance<'tcx>,
+) -> Option<Instance<'tcx>> {
+    let def_id = instance.def_id();
+    let must_override = tcx.intrinsic(def_id).is_some_and(|it| it.must_be_overridden);
+    (!must_override && tcx.is_mir_available(def_id)).then(|| Instance::new_raw(def_id, instance.args))
 }

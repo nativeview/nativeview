@@ -1,7 +1,7 @@
 //! Constant binary-op evaluation, bit masking, constant materialization, and switch resolution.
 
 use crate::ir::body::*;
-use crate::ir::types::ScalarKind;
+use crate::ir::types::{Int, ScalarKind};
 use crate::ir::{TypeKind, TypeTable};
 
 use super::{ConstVal, Lattice, MAX_INT_SET, single_live_struct_field};
@@ -141,7 +141,7 @@ pub(in crate::link::const_fold) fn single_const_for_local(
         }
         (
             ConstVal::IntSet { bits, signed, vals },
-            TypeKind::Scalar(ScalarKind::Int { bits: tb, signed: ts }),
+            TypeKind::Scalar(ScalarKind::Int(Int { bits: tb, signed: ts })),
         ) if vals.len() == 1 && bits == tb && signed == ts => {
             return Some(IrConst::Int { bits: *bits, signed: *signed, value: vals[0] });
         }
@@ -173,7 +173,7 @@ pub(in crate::link::const_fold) fn single_const_for_local(
         }
         (
             ConstVal::IntSet { bits, signed, vals },
-            TypeKind::Scalar(ScalarKind::Int { bits: tb, signed: ts }),
+            TypeKind::Scalar(ScalarKind::Int(Int { bits: tb, signed: ts })),
         ) if vals.len() == 1
             && bits == tb
             && signed == ts
@@ -183,7 +183,7 @@ pub(in crate::link::const_fold) fn single_const_for_local(
         }
         _ => return None,
     };
-    Some(IrConst::RawAlloc { bytes, relocs: Vec::new(), ty: orig_ty })
+    Some(IrConst::RawAlloc { bytes, unwritten: Vec::new(), relocs: Vec::new(), ty: orig_ty })
 }
 
 pub(in crate::link::const_fold) fn resolve_switch_target(

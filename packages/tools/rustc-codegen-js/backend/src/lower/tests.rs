@@ -1,115 +1,77 @@
 use std::collections::BTreeSet;
 
-use crate::classify::ByteSet;
-use crate::ir::types::{EnumByteLayout, EnumJsRepr, FieldLayout, ScalarKind, VariantLayout};
-use crate::ir::{TypeId, TypeInfo, TypeKind, TypeTable};
-use crate::jsast::{self, Stmt, Style};
+use crate::classify::{ByteSet, classify_program};
+use crate::ir::body::*;
+use crate::ir::testing::{Types, assign, at, cast, copy, func, int};
+use crate::ir::types::ScalarKind;
+use crate::ir::{ByteSeed, TypeId, TypeKind};
+use crate::jsast::{self, Expr, Stmt, Style};
 
-use super::const_decode::decode_const_bytes;
+use super::consts::{Constants, Mem};
 use super::mem::{load_linear, store_linear};
-use super::operand::{closure_once_wrapper, enum_number_scalar, enum_number_variant_expr};
+use super::operand::{closure_once_wrapper, variant_tag};
 
 fn render(stmts: &[Stmt]) -> String {
     jsast::program_to_string_styled(stmts, Style::Compact).trim().to_owned()
 }
 
+fn render_expr(expr: Expr) -> String {
+    render(&[jsast::expr_stmt(expr)])
+}
+
+/// The JavaScript of `ir` as a function `f`.
+pub(super) fn lower(ir: &IrFn, t: &Types, bs: &ByteSet) -> String {
+    let mut pool = super::LinStaticPool::default();
+    let mut zombies = Vec::new();
+    let js = render(&[super::lower_fn("f", ir, &t.table, bs, &mut pool, &mut zombies)]);
+    assert!(zombies.is_empty(), "{zombies:?}");
+    js
+}
+
+/// The classification once somebody looked at the bytes of `ty`.
+fn bytes_of(t: &Types, ty: TypeId) -> ByteSet {
+    classify_program(&t.table, &[ByteSeed::ByteIntrinsic { ty }])
+}
+
+#[track_caller]
+fn assert_has(js: &str, parts: &[&str]) {
+    for part in parts {
+        assert!(js.contains(part), "no `{part}` in: {js}");
+    }
+}
+
 #[test]
 fn signed_enum_number_uses_signed_scalar_and_negative_discriminant() {
-    let info = TypeInfo {
-        size: 1,
-        align: 1,
-        is_sized: true,
-        is_zst: false,
-        is_indirect_js: false,
-        kind: TypeKind::Enum {
-            js_repr: EnumJsRepr::Number,
-            byte_layout: EnumByteLayout::Direct {
-                tag_offset: 0,
-                tag_size: 1,
-                tag_signed: true,
-                discriminants: vec![(0, (-2i8 as u8) as u128), (1, 1)],
-            },
-            variants: vec![
-                VariantLayout { name: "Neg".to_owned(), fields: vec![] },
-                VariantLayout { name: "Pos".to_owned(), fields: vec![] },
-            ],
-        },
-    };
-    assert_eq!(enum_number_scalar(&info), ScalarKind::Int { bits: 8, signed: true });
-    let discr = enum_number_variant_expr(&info, 0);
-    assert_eq!(render(&[jsast::expr_stmt(discr)]), "-2;");
+    let mut t = Types::default();
+    let ty = t.number(8, true, &[-2, 1]);
+    let of = t.table.get(ty).and_then(|info| info.kind.tagged()).expect("an enum");
+    assert_eq!(render_expr(variant_tag(of, 0)), "-2;");
 
-    let mut types = TypeTable::default();
-    let ty = TypeId(1);
-    types.insert(ty, info);
     let bs = ByteSet::default();
-
-    let loaded = load_linear(&types, &bs, ty, jsast::id("p"));
-    assert_eq!(render(&[jsast::expr_stmt(loaded)]), "__rt.DV.getInt8(p);");
-
-    let stored = store_linear(&types, &bs, ty, jsast::id("p"), jsast::id("v"));
+    let loaded = load_linear(&t.table, &bs, ty, jsast::id("p"));
+    assert_eq!(render_expr(loaded), "__rt.DV.getInt8(p);");
+    let stored = store_linear(&t.table, &bs, ty, jsast::id("p"), jsast::id("v"));
     assert_eq!(render(&stored), "__rt.DV.setInt8(p,v);");
-
-    let decoded = decode_const_bytes(&types, ty, &[(-2i8) as u8], &[], 0).expect("decode");
-    assert_eq!(render(&[jsast::expr_stmt(decoded)]), "-2;");
+    let mem = Mem { bytes: &[(-2i8) as u8], unwritten: &[], relocs: &[], align: 1 };
+    let decoded = Constants::new(&t.table, &bs, None).build(ty, mem);
+    assert_eq!(render_expr(decoded), "-2;");
 }
 
 #[test]
 fn store_linear_unpacks_object_model_composites_without_lin_copy() {
-    let mut types = TypeTable::default();
-    let u32_ty = TypeId(1);
-    let pair_ty = TypeId(2);
-    let arr_ty = TypeId(3);
-    types.insert(
-        u32_ty,
-        TypeInfo {
-            size: 4,
-            align: 4,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: false,
-            kind: TypeKind::Scalar(ScalarKind::Int { bits: 32, signed: false }),
-        },
-    );
-    types.insert(
-        pair_ty,
-        TypeInfo {
-            size: 8,
-            align: 4,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: true,
-            kind: TypeKind::Struct {
-                fields: vec![
-                    FieldLayout { name: "a".to_owned(), ty: u32_ty, offset: 0 },
-                    FieldLayout { name: "b".to_owned(), ty: u32_ty, offset: 4 },
-                ],
-                transparent_field: None,
-                unsized_tail: None,
-            },
-        },
-    );
-    types.insert(
-        arr_ty,
-        TypeInfo {
-            size: 12,
-            align: 4,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: true,
-            kind: TypeKind::Array { elem: u32_ty, len: 3 },
-        },
-    );
-
+    let mut t = Types::default();
+    let u32_ty = t.int(32, false);
+    let pair = t.record(8, &[("a", u32_ty, 0), ("b", u32_ty, 4)]);
+    let array = t.array(u32_ty, 3);
     let bs = ByteSet::default();
-    let struct_js = render(&store_linear(&types, &bs, pair_ty, jsast::id("dst"), jsast::id("val")));
-    assert!(!struct_js.contains("lin_copy"), "expected field-wise store, got: {struct_js}");
-    assert!(struct_js.contains("setUint32($a0,$v0.a"), "{struct_js}");
-    assert!(struct_js.contains("setUint32($a0+4,$v0.b"), "{struct_js}");
 
-    let arr_js = render(&store_linear(&types, &bs, arr_ty, jsast::id("dst"), jsast::id("arr")));
-    assert!(!arr_js.contains("lin_copy"), "expected element-wise loop, got: {arr_js}");
-    assert!(arr_js.contains("while($i0<3)"), "{arr_js}");
+    let js = render(&store_linear(&t.table, &bs, pair, jsast::id("dst"), jsast::id("val")));
+    assert!(!js.contains("lin_copy"), "expected field-wise store, got: {js}");
+    assert_has(&js, &["setUint32($a0,$v0.a", "setUint32($a0+4,$v0.b"]);
+
+    let js = render(&store_linear(&t.table, &bs, array, jsast::id("dst"), jsast::id("arr")));
+    assert!(!js.contains("lin_copy"), "expected element-wise loop, got: {js}");
+    assert_has(&js, &["while($i0<3)"]);
 }
 
 #[test]
@@ -121,167 +83,19 @@ fn closure_once_wrapper_preserves_ident_refs_and_compact_parens() {
         idents.insert(id.to_owned());
     });
     assert!(idents.contains("core$ops$function$FnOnce$call_once$h1234"));
-
-    let compact = render(std::slice::from_ref(&stmt));
-    assert_eq!(compact, "(...$a)=>core$ops$function$FnOnce$call_once$h1234(void 0,...$a);");
-}
-
-#[test]
-fn decode_const_bytes_uses_b64_for_large_u8_arrays() {
-    let mut types = TypeTable::default();
-    let u8_ty = TypeId(1);
-    let big_arr = TypeId(2);
-    let small_arr = TypeId(3);
-    types.insert(
-        u8_ty,
-        TypeInfo {
-            size: 1,
-            align: 1,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: false,
-            kind: TypeKind::Scalar(ScalarKind::Int { bits: 8, signed: false }),
-        },
+    assert_eq!(
+        render(&[stmt]),
+        "(...$a)=>core$ops$function$FnOnce$call_once$h1234(void 0,...$a);"
     );
-    types.insert(
-        big_arr,
-        TypeInfo {
-            size: 70,
-            align: 1,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: true,
-            kind: TypeKind::Array { elem: u8_ty, len: 70 },
-        },
-    );
-    types.insert(
-        small_arr,
-        TypeInfo {
-            size: 4,
-            align: 1,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: true,
-            kind: TypeKind::Array { elem: u8_ty, len: 4 },
-        },
-    );
-
-    let data: Vec<u8> = (0u8..70).collect();
-    let big = decode_const_bytes(&types, big_arr, &data, &[], 0).expect("big");
-    let big_js = render(&[jsast::expr_stmt(big)]);
-    assert!(big_js.starts_with("__rt.b64(\""), "got: {big_js}");
-
-    let small = decode_const_bytes(&types, small_arr, &data, &[], 0).expect("small");
-    assert_eq!(render(&[jsast::expr_stmt(small)]), "[0,1,2,3];");
 }
 
 #[test]
 fn store_linear_skips_undefined_for_uninit_bigint_scalars() {
-    let mut types = TypeTable::default();
-    let u64_ty = TypeId(1);
-    types.insert(
-        u64_ty,
-        TypeInfo {
-            size: 8,
-            align: 8,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: false,
-            kind: TypeKind::Scalar(ScalarKind::Int { bits: 64, signed: false }),
-        },
-    );
+    let mut t = Types::default();
+    let u64_ty = t.int(64, false);
     let bs = ByteSet::default();
-    let stmts = store_linear(&types, &bs, u64_ty, jsast::id("out"), jsast::undefined());
+    let stmts = store_linear(&t.table, &bs, u64_ty, jsast::id("out"), jsast::undefined());
     assert!(stmts.is_empty(), "expected no-op for uninit u64 store, got: {}", render(&stmts));
-}
-
-#[test]
-fn decode_const_bytes_empty_array_and_empty_slice_produce_array_buf() {
-    let mut types = TypeTable::default();
-    let u32_ty = TypeId(1);
-    let empty_arr_ty = TypeId(2);
-    let slice_ty = TypeId(3);
-    let slice_ref_ty = TypeId(4);
-    let str_ty = TypeId(5);
-    let str_ref_ty = TypeId(6);
-    types.insert(
-        u32_ty,
-        TypeInfo {
-            size: 4,
-            align: 4,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: false,
-            kind: TypeKind::Scalar(ScalarKind::Int { bits: 32, signed: false }),
-        },
-    );
-    types.insert(
-        empty_arr_ty,
-        TypeInfo {
-            size: 0,
-            align: 4,
-            is_sized: true,
-            is_zst: true,
-            is_indirect_js: true,
-            kind: TypeKind::Array { elem: u32_ty, len: 0 },
-        },
-    );
-    types.insert(
-        slice_ty,
-        TypeInfo {
-            size: 0,
-            align: 4,
-            is_sized: false,
-            is_zst: false,
-            is_indirect_js: true,
-            kind: TypeKind::Slice(u32_ty),
-        },
-    );
-    types.insert(
-        slice_ref_ty,
-        TypeInfo {
-            size: 8,
-            align: 4,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: false,
-            kind: TypeKind::Ptr { pointee: slice_ty, is_mut: false, is_raw: false },
-        },
-    );
-    types.insert(
-        str_ty,
-        TypeInfo {
-            size: 0,
-            align: 1,
-            is_sized: false,
-            is_zst: false,
-            is_indirect_js: false,
-            kind: TypeKind::Str,
-        },
-    );
-    types.insert(
-        str_ref_ty,
-        TypeInfo {
-            size: 8,
-            align: 4,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: false,
-            kind: TypeKind::Ptr { pointee: str_ty, is_mut: false, is_raw: false },
-        },
-    );
-
-    let arr = decode_const_bytes(&types, empty_arr_ty, &[], &[], 0).expect("empty array");
-    assert_eq!(render(&[jsast::expr_stmt(arr)]), "[];");
-
-    let dangling_slice_bytes = [4, 0, 0, 0, 0, 0, 0, 0];
-    let slice = decode_const_bytes(&types, slice_ref_ty, &dangling_slice_bytes, &[], 0)
-        .expect("empty slice");
-    assert_eq!(render(&[jsast::expr_stmt(slice)]), "({buf:[],off:0,len:0});");
-
-    let empty_str = decode_const_bytes(&types, str_ref_ty, &dangling_slice_bytes, &[], 0)
-        .expect("empty str");
-    assert_eq!(render(&[jsast::expr_stmt(empty_str)]), "\"\";");
 }
 
 #[test]
@@ -290,424 +104,335 @@ fn lin_static_pool_deduplicates_identical_allocations() {
     let a = pool.intern(&[1, 2, 3, 4], 4, &[]);
     let b = pool.intern(&[1, 2, 3, 4], 4, &[]);
     let c = pool.intern(&[5, 6, 7, 8], 4, &[]);
-    assert_eq!(render(&[jsast::expr_stmt(a)]), "lin_static$0();");
-    assert_eq!(render(&[jsast::expr_stmt(b)]), "lin_static$0();");
-    assert_eq!(render(&[jsast::expr_stmt(c)]), "lin_static$1();");
+    assert_eq!(render_expr(a), "lin_static$0();");
+    assert_eq!(render_expr(b), "lin_static$0();");
+    assert_eq!(render_expr(c), "lin_static$1();");
     let items = pool.drain_new();
     assert_eq!(items.len(), 2);
-    assert!(items[0].js.contains("__rt._ls[0]"), "{}", items[0].js);
-    assert!(items[1].js.contains("__rt._ls[1]"), "{}", items[1].js);
+    assert_has(&items[0].js, &["__rt._ls[0]"]);
+    assert_has(&items[1].js, &["__rt._ls[1]"]);
 }
 
 #[test]
 fn linear_repeat_zeroes_full_byte_width_and_loops_nonzero_elements() {
-    use crate::classify::classify_program;
-    use crate::ir::ByteSeed;
-    use crate::ir::body::*;
+    let mut t = Types::default();
+    let unit = t.unit();
+    let u32_ty = t.int(32, false);
+    let (long, short) = (t.array(u32_ty, 40), t.array(u32_ty, 16));
+    let seeds = [ByteSeed::ByteIntrinsic { ty: long }, ByteSeed::ByteIntrinsic { ty: short }];
+    let bs = classify_program(&t.table, &seeds);
+    assert!(bs.contains(long) && !bs.contains(u32_ty));
 
-    let mut types = TypeTable::default();
-    let unit = TypeId(0);
-    let u32_ty = TypeId(1);
-    let arr40 = TypeId(2);
-    let arr16 = TypeId(3);
-    types.insert(unit, TypeInfo { size: 0, align: 1, is_sized: true, is_zst: true, is_indirect_js: false, kind: TypeKind::Tuple { fields: vec![] } });
-    types.insert(u32_ty, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 32, signed: false }) });
-    types.insert(arr40, TypeInfo { size: 160, align: 4, is_sized: true, is_zst: false, is_indirect_js: true, kind: TypeKind::Array { elem: u32_ty, len: 40 } });
-    types.insert(arr16, TypeInfo { size: 64, align: 4, is_sized: true, is_zst: false, is_indirect_js: true, kind: TypeKind::Array { elem: u32_ty, len: 16 } });
-    let bs = classify_program(&types, &[ByteSeed::ByteIntrinsic { ty: arr40 }, ByteSeed::ByteIntrinsic { ty: arr16 }]);
-    assert!(bs.contains(arr40) && !bs.contains(u32_ty));
-
-    let ir_fn = IrFn {
-        arg_count: 0,
-        tracks_caller: false,
-        locals: vec![
-            IrLocal { name: "_0".into(), ty: unit, is_param: false, bare_borrowed: false, spread_arity: None },
-            IrLocal { name: "a".into(), ty: arr40, is_param: false, bare_borrowed: false, spread_arity: None },
-            IrLocal { name: "b".into(), ty: arr16, is_param: false, bare_borrowed: false, spread_arity: None },
-        ],
-        blocks: vec![IrBlock {
-            stmts: vec![
-                IrStmt::Assign {
-                    place: IrPlace { local: 1, projections: vec![] },
-                    rvalue: IrRvalue::Repeat {
-                        operand: IrOperand::Const(IrConst::Int { bits: 32, signed: false, value: 0 }),
-                        elem_ty: u32_ty,
-                        count: 40,
-                    },
-                },
-                IrStmt::Assign {
-                    place: IrPlace { local: 2, projections: vec![] },
-                    rvalue: IrRvalue::Repeat {
-                        operand: IrOperand::Const(IrConst::Int { bits: 32, signed: false, value: 7 }),
-                        elem_ty: u32_ty,
-                        count: 16,
-                    },
-                },
-            ],
-            term: IrTerm::Return,
-        }],
+    let repeat = |local, value, count| {
+        let rvalue = IrRvalue::Repeat { operand: int(32, value), elem_ty: u32_ty, count };
+        assign(at(local, &[]), rvalue)
     };
-    let mut pool = super::LinStaticPool::default();
-    let mut zombies = Vec::new();
-    let stmt = super::lower_fn("test_repeat", &ir_fn, &types, &bs, &mut pool, &mut zombies);
-    let js = render(&[stmt]);
-    assert!(js.contains("__rt.lin_write_bytes(a,0,160)"), "got: {js}");
-    assert!(js.contains("while(") && js.contains("__rt.DV.setUint32(b+"), "got: {js}");
+    let stmts = vec![repeat(1, 0, 40), repeat(2, 7, 16)];
+    let js = lower(&func(unit, &[], &[("a", long), ("b", short)], stmts), &t, &bs);
+    assert_has(&js, &["__rt.lin_write_bytes(a,0,160)", "while(", "__rt.DV.setUint32(b+"]);
     assert!(!js.contains("new Array(40)"), "got: {js}");
 }
 
 #[test]
-fn linear_slice_to_ptr_ptr_and_dual_slot_str_ref_lower_without_handle_corruption() {
-    use crate::classify::classify_program;
-    use crate::ir::ByteSeed;
-    use crate::ir::body::*;
+fn a_pointer_to_a_linear_scalar_becomes_a_slot_that_knows_its_type() {
+    let mut t = Types::default();
+    let unit = t.unit();
+    let u64_ty = t.int(64, false);
+    let pair = t.record(16, &[("a", u64_ty, 0), ("b", u64_ty, 8)]);
+    let pairs = t.slice(pair);
+    let (pair_ptr, pairs_ptr) = (t.ptr(pair, true), t.ptr(pairs, true));
+    let u64_ptr = t.ptr(u64_ty, true);
+    let u64_ptr_ptr = t.ptr(u64_ptr, true);
+    let text = t.add(0, false, TypeKind::Str);
+    let text_ref = t.ptr(text, false);
+    let (text_ptr, text_ref_ref) = (t.ptr(text_ref, true), t.ptr(text_ref, false));
+    let bs = bytes_of(&t, pair);
 
-    let mut types = TypeTable::default();
-    let unit = TypeId(0);
-    let u64_ty = TypeId(1);
-    let mu_u64 = TypeId(2);
-    let slice_mu = TypeId(3);
-    let ptr_slice = TypeId(4);
-    let ptr_u64 = TypeId(5);
-    let ptr_ptr_u64 = TypeId(6);
-    let str_ty = TypeId(7);
-    let ref_str = TypeId(8);
-    let raw_ref_str = TypeId(9);
-    let ref_ref_str = TypeId(10);
-    types.insert(unit, TypeInfo { size: 0, align: 1, is_sized: true, is_zst: true, is_indirect_js: false, kind: TypeKind::Tuple { fields: vec![] } });
-    types.insert(u64_ty, TypeInfo { size: 8, align: 8, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 64, signed: false }) });
-    types.insert(mu_u64, TypeInfo { size: 16, align: 8, is_sized: true, is_zst: false, is_indirect_js: true, kind: TypeKind::Struct { fields: vec![FieldLayout { name: "a".into(), ty: u64_ty, offset: 0 }, FieldLayout { name: "b".into(), ty: u64_ty, offset: 8 }], transparent_field: None, unsized_tail: None } });
-    types.insert(slice_mu, TypeInfo { size: 0, align: 8, is_sized: false, is_zst: false, is_indirect_js: true, kind: TypeKind::Slice(mu_u64) });
-    types.insert(ptr_slice, TypeInfo { size: 8, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: slice_mu, is_mut: true, is_raw: true } });
-    types.insert(ptr_u64, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: u64_ty, is_mut: true, is_raw: true } });
-    types.insert(ptr_ptr_u64, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: ptr_u64, is_mut: true, is_raw: true } });
-    types.insert(str_ty, TypeInfo { size: 0, align: 1, is_sized: false, is_zst: false, is_indirect_js: false, kind: TypeKind::Str });
-    types.insert(ref_str, TypeInfo { size: 8, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: str_ty, is_mut: false, is_raw: false } });
-    types.insert(raw_ref_str, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: ref_str, is_mut: false, is_raw: true } });
-    types.insert(ref_ref_str, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: ref_str, is_mut: false, is_raw: false } });
-    let bs = classify_program(&types, &[ByteSeed::ByteIntrinsic { ty: mu_u64 }]);
-
-    let ir_fn = IrFn {
-        arg_count: 2,
-        tracks_caller: false,
-        locals: vec![
-            IrLocal { name: "_0".into(), ty: unit, is_param: false, bare_borrowed: false, spread_arity: None },
-            IrLocal { name: "s".into(), ty: ptr_slice, is_param: true, bare_borrowed: false, spread_arity: None },
-            IrLocal { name: "r".into(), ty: raw_ref_str, is_param: true, bare_borrowed: false, spread_arity: None },
-            IrLocal { name: "p".into(), ty: ptr_ptr_u64, is_param: false, bare_borrowed: false, spread_arity: None },
-            IrLocal { name: "sr".into(), ty: ref_ref_str, is_param: false, bare_borrowed: false, spread_arity: None },
-        ],
-        blocks: vec![IrBlock {
-            stmts: vec![
-                IrStmt::Assign {
-                    place: IrPlace { local: 3, projections: vec![] },
-                    rvalue: IrRvalue::Cast {
-                        kind: IrCastKind::PtrToPtr,
-                        operand: IrOperand::Copy(IrPlace { local: 1, projections: vec![] }),
-                        from_ty: ptr_slice,
-                        to_ty: ptr_ptr_u64,
-                    },
-                },
-                IrStmt::Assign {
-                    place: IrPlace { local: 4, projections: vec![] },
-                    rvalue: IrRvalue::Ref {
-                        place: IrPlace { local: 2, projections: vec![IrPlaceElem::Deref] },
-                        is_mut: false,
-                    },
-                },
+    let field = IrPlaceElem::Field { index: 1, ty: u64_ty };
+    let js = lower(
+        &func(
+            unit,
+            &[("s", pairs_ptr), ("r", text_ptr), ("w", pair_ptr)],
+            &[("p", u64_ptr_ptr), ("sr", text_ref_ref), ("n", u64_ptr)],
+            vec![
+                cast(IrCastKind::PtrToPtr, (4, u64_ptr_ptr), (1, pairs_ptr)),
+                assign(at(5, &[]), IrRvalue::Ref {
+                    place: at(2, &[IrPlaceElem::Deref]),
+                    is_mut: false,
+                }),
+                assign(at(6, &[]), IrRvalue::RawPtr {
+                    place: at(3, &[IrPlaceElem::Deref, field]),
+                    is_mut: true,
+                }),
             ],
-            term: IrTerm::Return,
-        }],
-    };
-    let mut pool = super::LinStaticPool::default();
-    let mut zombies = Vec::new();
-    let stmt = super::lower_fn("test_ptr_and_str", &ir_fn, &types, &bs, &mut pool, &mut zombies);
-    let js = render(&[stmt]);
-    assert!(js.contains("__rt.ptr_off(s)"), "got: {js}");
+        ),
+        &t,
+        &bs,
+    );
+    assert_has(&js, &[
+        "__rt.lin_slot(__rt.ptr_off(s),\"*u64\")",
+        "__rt.lin_slot($t0,\"str\")",
+        "__rt.lin_slot(w+8,\"u64\")",
+    ]);
     assert!(!js.contains("from_handle"), "got: {js}");
-    assert!(js.contains("__rt.lin_slot(r,\"str\")"), "got: {js}");
 }
 
 #[test]
 fn bool_bitwise_ops_produce_strict_booleans() {
-    use crate::ir::body::*;
-
-    let mut types = TypeTable::default();
-    let bool_ty = TypeId(1);
-    types.insert(
-        bool_ty,
-        TypeInfo {
-            size: 1,
-            align: 1,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: false,
-            kind: TypeKind::Scalar(ScalarKind::Bool),
-        },
-    );
+    let mut t = Types::default();
+    let flag = t.scalar(1, ScalarKind::Bool);
     let bs = ByteSet::default();
-    let ir_fn = IrFn {
-        arg_count: 2,
-        tracks_caller: false,
-        locals: vec![
-            IrLocal { name: "_0".into(), ty: bool_ty, is_param: false, bare_borrowed: false, spread_arity: None },
-            IrLocal { name: "a".into(), ty: bool_ty, is_param: true, bare_borrowed: false, spread_arity: None },
-            IrLocal { name: "b".into(), ty: bool_ty, is_param: true, bare_borrowed: false, spread_arity: None },
-        ],
-        blocks: vec![IrBlock {
-            stmts: vec![IrStmt::Assign {
-                place: IrPlace { local: 0, projections: vec![] },
-                rvalue: IrRvalue::BinaryOp {
-                    op: IrBinOp::BitOr,
-                    lhs: IrOperand::Copy(IrPlace { local: 1, projections: vec![] }),
-                    rhs: IrOperand::Copy(IrPlace { local: 2, projections: vec![] }),
-                    lhs_ty: bool_ty,
-                    rhs_ty: bool_ty,
-                    res_ty: bool_ty,
-                },
-            }],
-            term: IrTerm::Return,
-        }],
+    let params = [("a", flag), ("b", flag)];
+    let or = IrRvalue::BinaryOp {
+        op: IrBinOp::BitOr,
+        lhs: copy(1, &[]),
+        rhs: copy(2, &[]),
+        lhs_ty: flag,
+        rhs_ty: flag,
+        res_ty: flag,
     };
+    let js = lower(&func(flag, &params, &[], vec![assign(at(0, &[]), or)]), &t, &bs);
+    assert_has(&js, &["a||b"]);
+
+    let disjoint = intrinsic("disjoint_bitor", None, flag, flag, &params);
+    assert_has(&lower(&disjoint, &t, &bs), &["a||b"]);
+}
+
+/// A function that returns what the intrinsic `name` makes of its parameters.
+fn intrinsic(
+    name: &str,
+    body: Option<&str>,
+    ty: TypeId,
+    ret: TypeId,
+    params: &[(&str, TypeId)],
+) -> IrFn {
+    let mut ir = func(ret, params, &[], vec![]);
+    let call = IrTerm::Call {
+        callee: IrCallee::Intrinsic {
+            name: name.to_owned(),
+            type_args: vec![ty],
+            body: body.map(|body| crate::item::JsName::new(body.to_owned())),
+        },
+        is_rust_call: false,
+        args: (1..=params.len() as u32).map(|local| copy(local, &[])).collect(),
+        dest: at(0, &[]),
+        target: Some(1),
+        caller_loc: None,
+    };
+    ir.blocks.insert(0, IrBlock { stmts: vec![], term: call });
+    ir
+}
+
+#[test]
+fn an_intrinsic_on_memory_names_its_operands_in_its_own_order() {
+    let mut t = Types::default();
+    let (unit, word, long) = (t.unit(), t.int(32, false), t.int(64, false));
+    let pair = t.record(16, &[("a", long, 0), ("b", long, 8)]);
+    let bs = bytes_of(&t, pair);
+    let mut moved = |name, pointee| {
+        let ptr = t.ptr(pointee, true);
+        let params = [("p", ptr), ("q", ptr), ("n", word)];
+        lower(&intrinsic(name, None, pointee, unit, &params), &t, &bs)
+    };
+    assert_has(&moved("copy", long), &["__rt.copy(q,p,n,void 0,\"u64\")"]);
+    assert_has(&moved("volatile_copy_memory", long), &["__rt.copy(p,q,n,void 0,\"u64\")"]);
+    let apart = moved("volatile_copy_nonoverlapping_memory", long);
+    assert_has(&apart, &["__rt.copy_nonoverlapping(p,q,n,void 0,\"u64\")"]);
+    assert_has(&moved("volatile_copy_memory", pair), &["__rt.lin_copy(p,q,n*16)"]);
+
+    let (word_ptr, pair_ptr, void) = (t.ptr(word, true), t.ptr(pair, true), t.ptr(unit, true));
+    let mask = |pointee, ptr| {
+        lower(&intrinsic("ptr_mask", None, pointee, ptr, &[("p", ptr), ("m", word)]), &t, &bs)
+    };
+    assert_has(&mask(pair, pair_ptr), &["return(p&m)>>>0"]);
+    assert_has(&mask(unit, void), &["return __rt.mask(__rt.recast(p,void 0,\"u8\"),m)"]);
+    assert_has(&mask(word, word_ptr), &[
+        "__rt.unscale(__rt.mask(__rt.scale(p,4,\"u32\"),m),4,()=>0,\"u32\")",
+    ]);
+    for (name, slot) in [("vtable_size", 1), ("vtable_align", 2)] {
+        let js = lower(&intrinsic(name, None, unit, word, &[("vtable", void)]), &t, &bs);
+        assert_has(&js, &[&format!("return vtable[{slot}]")]);
+    }
+}
+
+/// What such a body returns in linear memory is on the stack of the caller, like after any call.
+#[test]
+fn an_intrinsic_without_a_lowering_is_a_call_of_its_body() {
+    let mut t = Types::default();
+    let word = t.int(32, false);
+    let pair = t.record(8, &[("a", word, 0), ("b", word, 4)]);
+    let bs = bytes_of(&t, pair);
+    let mut ir = intrinsic("new_in_core", Some("new_in_core$body"), word, word, &[("a", word)]);
+    assert_has(&lower(&ir, &t, &bs), &["return new_in_core$body(a)"]);
+
+    ir.locals.push(IrLocal { ty: pair, ..ir.locals[1].clone() });
+    let IrTerm::Call { dest, .. } = &mut ir.blocks[0].term else { unreachable!() };
+    *dest = at(2, &[]);
+    let js = lower(&ir, &t, &bs);
+    assert_has(&js, &["$sp=__rt.sp", "new_in_core$body(a)", "__rt.sp_restore($sp)"]);
+
     let mut pool = super::LinStaticPool::default();
     let mut zombies = Vec::new();
-    let stmt = super::lower_fn("test_bool_or", &ir_fn, &types, &bs, &mut pool, &mut zombies);
-    let js = render(&[stmt]);
-    assert!(js.contains("(a|b)!==0"), "got: {js}");
-
-    let ir_disjoint = IrFn {
-        arg_count: 2,
-        tracks_caller: false,
-        locals: ir_fn.locals.clone(),
-        blocks: vec![
-            IrBlock {
-                stmts: vec![],
-                term: IrTerm::Call {
-                    callee: IrCallee::Intrinsic {
-                        name: "disjoint_bitor".into(),
-                        type_args: vec![bool_ty],
-                    },
-                    is_rust_call: false,
-                    args: vec![
-                        IrOperand::Copy(IrPlace { local: 1, projections: vec![] }),
-                        IrOperand::Copy(IrPlace { local: 2, projections: vec![] }),
-                    ],
-                    dest: IrPlace { local: 0, projections: vec![] },
-                    target: Some(1),
-                    caller_loc: None,
-                },
-            },
-            IrBlock { stmts: vec![], term: IrTerm::Return },
-        ],
-    };
-    let stmt2 = super::lower_fn("test_disjoint_bool", &ir_disjoint, &types, &bs, &mut pool, &mut zombies);
-    let js2 = render(&[stmt2]);
-    assert!(js2.contains("(a|b)!==0"), "got: {js2}");
+    let ir = intrinsic("new_in_core", None, word, word, &[("a", word)]);
+    super::lower_fn("f", &ir, &t.table, &bs, &mut pool, &mut zombies);
+    let messages: Vec<_> = zombies.iter().map(|zombie| zombie.message.as_str()).collect();
+    assert_eq!(messages, ["the intrinsic `new_in_core` is not supported by rustc_codegen_js"]);
 }
 
 #[test]
 fn ptr_to_byte_set_scalar_uses_handles_and_dual_deref() {
-    use crate::classify::classify_program;
-    use crate::ir::ByteSeed;
-    use crate::ir::body::*;
-
-    let mut types = TypeTable::default();
-    let f32_ty = TypeId(1);
-    let ref_f32 = TypeId(2);
-    types.insert(
-        f32_ty,
-        TypeInfo {
-            size: 4,
-            align: 4,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: false,
-            kind: TypeKind::Scalar(ScalarKind::Float { bits: 32 }),
-        },
-    );
-    types.insert(
-        ref_f32,
-        TypeInfo {
-            size: 4,
-            align: 4,
-            is_sized: true,
-            is_zst: false,
-            is_indirect_js: false,
-            kind: TypeKind::Ptr { pointee: f32_ty, is_mut: false, is_raw: false },
-        },
-    );
-    let bs = classify_program(&types, &[ByteSeed::ByteIntrinsic { ty: f32_ty }]);
+    let mut t = Types::default();
+    let f32_ty = t.scalar(4, ScalarKind::Float { bits: 32 });
+    let f32_ref = t.ptr(f32_ty, false);
+    let bs = bytes_of(&t, f32_ty);
     assert!(!bs.contains(f32_ty));
 
-    let stmts = store_linear(&types, &bs, ref_f32, jsast::id("p"), jsast::id("v"));
-    assert_eq!(render(&stmts), "__rt.DV.setUint32(p,__rt.handle_of(v),!0);");
-    let loaded = load_linear(&types, &bs, ref_f32, jsast::id("p"));
-    assert_eq!(render(&[jsast::expr_stmt(loaded)]), "__rt.from_handle_slot(__rt.DV.getUint32(p,!0),\"f32\");");
+    let stored = store_linear(&t.table, &bs, f32_ref, jsast::id("p"), jsast::id("v"));
+    assert_eq!(render(&stored), "__rt.DV.setUint32(p,__rt.handle_of(v),!0);");
+    let loaded = load_linear(&t.table, &bs, f32_ref, jsast::id("p"));
+    assert_eq!(render_expr(loaded), "__rt.from_handle_slot(__rt.DV.getUint32(p,!0),\"f32\");");
 
-    let ir_fn = IrFn {
-        arg_count: 1,
-        tracks_caller: false,
-        locals: vec![
-            IrLocal { name: "_0".into(), ty: f32_ty, is_param: false, bare_borrowed: false, spread_arity: None },
-            IrLocal { name: "r".into(), ty: ref_f32, is_param: true, bare_borrowed: false, spread_arity: None },
-        ],
-        blocks: vec![IrBlock {
-            stmts: vec![IrStmt::Assign {
-                place: IrPlace { local: 0, projections: vec![] },
-                rvalue: IrRvalue::Use(IrOperand::Copy(IrPlace {
-                    local: 1,
-                    projections: vec![IrPlaceElem::Deref],
-                })),
-            }],
-            term: IrTerm::Return,
-        }],
-    };
-    let mut pool = super::LinStaticPool::default();
-    let mut zombies = Vec::new();
-    let stmt = super::lower_fn("test_deref_f32", &ir_fn, &types, &bs, &mut pool, &mut zombies);
-    let js = render(&[stmt]);
-    assert!(js.contains("Number.isInteger($t0)?__rt.DV.getFloat32($t0,!0):$t0.buf[$t0.off]"), "got: {js}");
+    let read = assign(at(0, &[]), IrRvalue::Use(copy(1, &[IrPlaceElem::Deref])));
+    let js = lower(&func(f32_ty, &[("r", f32_ref)], &[], vec![read]), &t, &bs);
+    assert_has(&js, &["Number.isInteger($t0)?__rt.DV.getFloat32($t0,!0):$t0.buf[$t0.off]"]);
 }
 
 #[test]
 fn constant_index_on_object_slice_indexes_buf_off_and_unsize_uses_unwindow_slice() {
-    use crate::ir::body::*;
+    let mut t = Types::default();
+    let unit = t.unit();
+    let u32_ty = t.int(32, false);
+    let (one, many) = (t.array(u32_ty, 1), t.slice(u32_ty));
+    let (one_ptr, many_ptr) = (t.ptr(one, true), t.ptr(many, true));
+    let first = IrPlaceElem::ConstantIndex { offset: 0, from_end: false };
+    let ir = func(unit, &[("a", one_ptr)], &[("s", many_ptr)], vec![
+        cast(IrCastKind::Unsize { vtable: None }, (2, many_ptr), (1, one_ptr)),
+        assign(at(2, &[IrPlaceElem::Deref, first]), IrRvalue::Use(int(32, 99))),
+    ]);
+    let js = lower(&ir, &t, &ByteSet::default());
+    assert_has(&js, &[
+        "__rt.slice_slot(__rt.unwindow_slice(a,1,\"u32\"),0,4,\"u32\")",
+        "$t0.buf[$t0.off]=99",
+    ]);
+}
 
-    let mut types = TypeTable::default();
-    let unit = TypeId(0);
-    let u32_ty = TypeId(1);
-    let arr1 = TypeId(2);
-    let slice_u32 = TypeId(3);
-    let ptr_arr1 = TypeId(4);
-    let ptr_slice = TypeId(5);
-    types.insert(unit, TypeInfo { size: 0, align: 1, is_sized: true, is_zst: true, is_indirect_js: false, kind: TypeKind::Tuple { fields: vec![] } });
-    types.insert(u32_ty, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 32, signed: false }) });
-    types.insert(arr1, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: true, kind: TypeKind::Array { elem: u32_ty, len: 1 } });
-    types.insert(slice_u32, TypeInfo { size: 0, align: 4, is_sized: false, is_zst: false, is_indirect_js: true, kind: TypeKind::Slice(u32_ty) });
-    types.insert(ptr_arr1, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: arr1, is_mut: true, is_raw: true } });
-    types.insert(ptr_slice, TypeInfo { size: 8, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: slice_u32, is_mut: true, is_raw: false } });
-    let bs = ByteSet::default();
+/// `(*p)[offset]`, counted from the front or the back.
+fn element(offset: u64, from_end: bool) -> [IrPlaceElem; 2] {
+    [IrPlaceElem::Deref, IrPlaceElem::ConstantIndex { offset, from_end }]
+}
 
-    let ir_fn = IrFn {
-        arg_count: 1,
-        tracks_caller: false,
-        locals: vec![
-            IrLocal { name: "_0".into(), ty: unit, is_param: false, bare_borrowed: false, spread_arity: None },
-            IrLocal { name: "a".into(), ty: ptr_arr1, is_param: true, bare_borrowed: false, spread_arity: None },
-            IrLocal { name: "s".into(), ty: ptr_slice, is_param: false, bare_borrowed: false, spread_arity: None },
-        ],
-        blocks: vec![IrBlock {
-            stmts: vec![
-                IrStmt::Assign {
-                    place: IrPlace { local: 2, projections: vec![] },
-                    rvalue: IrRvalue::Cast {
-                        kind: IrCastKind::Unsize { vtable: None },
-                        operand: IrOperand::Copy(IrPlace { local: 1, projections: vec![] }),
-                        from_ty: ptr_arr1,
-                        to_ty: ptr_slice,
-                    },
-                },
-                IrStmt::Assign {
-                    place: IrPlace {
-                        local: 2,
-                        projections: vec![
-                            IrPlaceElem::Deref,
-                            IrPlaceElem::ConstantIndex { offset: 0, min_length: 1, from_end: false },
-                        ],
-                    },
-                    rvalue: IrRvalue::Use(IrOperand::Const(IrConst::Int { bits: 32, signed: false, value: 99 })),
-                },
-            ],
-            term: IrTerm::Return,
-        }],
+#[test]
+fn an_index_from_the_end_counts_back_from_the_length() {
+    let mut t = Types::default();
+    let u32_ty = t.int(32, false);
+    let pair = t.record(8, &[("a", u32_ty, 0), ("b", u32_ty, 4)]);
+    let pairs = t.slice(pair);
+    let pairs_ref = t.ptr(pairs, false);
+    let bs = bytes_of(&t, pair);
+
+    let second = [IrPlaceElem::Field { index: 1, ty: u32_ty }];
+    let read = |ty, offset, from_end| {
+        let place = [element(offset, from_end).as_slice(), &second].concat();
+        let stmt = assign(at(0, &[]), IrRvalue::Use(copy(1, &place)));
+        lower(&func(u32_ty, &[("s", ty)], &[], vec![stmt]), &t, &bs)
     };
+    assert_has(&read(pairs_ref, 1, true), &["($t0.len-1)*8+4"]);
+    assert_has(&read(pairs_ref, 3, true), &["($t0.len-3)*8+4"]);
+    assert!(!read(pairs_ref, 1, false).contains("len"));
+
+    // The object model counts the same way.
+    let object = ByteSet::default();
+    let stmt = assign(at(0, &[]), IrRvalue::Use(copy(1, &element(1, true))));
+    let numbers = t.slice(u32_ty);
+    let numbers_ref = t.ptr(numbers, false);
+    let js = lower(&func(u32_ty, &[("s", numbers_ref)], &[], vec![stmt]), &t, &object);
+    assert_has(&js, &["$t0.len-1"]);
+}
+
+#[test]
+fn a_copy_names_the_elements_it_moves() {
+    let mut t = Types::default();
+    let unit = t.unit();
+    let u64_ty = t.int(64, false);
+    let (u8_ty, text) = (t.int(8, false), t.add(0, false, TypeKind::Str));
+    let text_ref = t.ptr(text, false);
+    let pair = t.record(16, &[("a", u64_ty, 0), ("b", u64_ty, 8)]);
+    let bs = bytes_of(&t, pair);
+    let mut copied = |pointee| {
+        let ptr = t.ptr(pointee, true);
+        let stmt = IrStmt::CopyNonOverlapping {
+            src: copy(1, &[]),
+            dst: copy(2, &[]),
+            count: int(32, 3),
+            pointee,
+        };
+        lower(&func(unit, &[("p", ptr), ("q", ptr)], &[], vec![stmt]), &t, &bs)
+    };
+    // A kind says how large its elements are. Bytes are the default, and an aggregate has a size.
+    assert_has(&copied(u64_ty), &["__rt.copy_nonoverlapping(q,p,3,void 0,\"u64\")"]);
+    assert_has(&copied(text_ref), &["__rt.copy_nonoverlapping(q,p,3,void 0,\"str\")"]);
+    assert_has(&copied(u8_ty), &["__rt.copy_nonoverlapping(q,p,3)"]);
+    assert_has(&copied(pair), &["__rt.lin_copy(q,p,48)"]);
+}
+
+/// A bounds check is a branch to a block that calls the panic function with the location of the
+/// expression, or with the one a `#[track_caller]` function was given itself.
+#[test]
+fn a_failed_check_calls_the_panic_with_a_location() {
+    let mut t = Types::default();
+    let (flag, word) = (t.scalar(1, ScalarKind::Bool), t.int(32, false));
+    let bs = ByteSet::default();
+    let check = |caller_loc: IrCallerLoc| {
+        let tracks_caller = caller_loc == IrCallerLoc::Own;
+        let mut ir = func(word, &[("ok", flag), ("i", word)], &[], vec![]);
+        ir.tracks_caller = tracks_caller;
+        ir.blocks[0].term = IrTerm::SwitchInt {
+            discr: copy(1, &[]),
+            discr_ty: flag,
+            targets: vec![(0, 2)],
+            otherwise: 1,
+        };
+        ir.blocks.push(IrBlock {
+            stmts: vec![assign(at(0, &[]), IrRvalue::Use(copy(2, &[])))],
+            term: IrTerm::Return,
+        });
+        ir.blocks.push(IrBlock { stmts: vec![], term: IrTerm::Call {
+            callee: IrCallee::Direct(crate::item::JsName::new("panic_bounds_check".to_owned())),
+            is_rust_call: false,
+            args: vec![copy(2, &[]), int(32, 3)],
+            dest: at(0, &[]),
+            target: None,
+            caller_loc: Some(caller_loc),
+        } });
+        lower(&ir, &t, &bs)
+    };
+    let js = check(IrCallerLoc::At { file: "a.rs".to_owned(), line: 7, column: 9 });
+    assert_has(&js, &["function f(ok,i)", "panic_bounds_check(i,3,loc$0)", "return i"]);
+    assert_has(&check(IrCallerLoc::Own), &["function f(ok,i,$loc)", "panic_bounds_check(i,3,$loc)"]);
+}
+
+#[test]
+fn a_location_is_one_constant_however_many_calls_name_it() {
     let mut pool = super::LinStaticPool::default();
-    let mut zombies = Vec::new();
-    let stmt = super::lower_fn("test_slice_idx", &ir_fn, &types, &bs, &mut pool, &mut zombies);
-    let js = render(&[stmt]);
-    assert!(js.contains("__rt.slice_slot(__rt.unwindow_slice(a,1),0,4,\"u32\")"), "got: {js}");
-    assert!(js.contains("$t0.buf[$t0.off]=99"), "got: {js}");
+    let names = [("a.rs", 1, 2), ("a.rs", 1, 2), ("a.rs", 1, 3), ("", 0, 0), ("", 0, 0)]
+        .map(|(file, line, column)| render_expr(pool.intern_loc(file, line, column)));
+    assert_eq!(names, ["loc$0;", "loc$0;", "loc$1;", "loc$2;", "loc$2;"]);
+    let items = pool.drain_new();
+    assert_eq!(items.len(), 3);
+    assert_has(&items[0].js, &["a.rs", "filename", "line", "col"]);
 }
 
 #[test]
 fn repr_u64_enum_and_transparent_int_casts_use_peeled_scalar_width_and_mask() {
-    use crate::ir::body::*;
-    use crate::ir::types::{EnumByteLayout, EnumJsRepr, FieldLayout};
-
-    let mut types = TypeTable::default();
-    let u32_ty = TypeId(0);
-    let u8_ty = TypeId(1);
-    let big_enum = TypeId(2);
-    let wrap_u8 = TypeId(3);
-    types.insert(u32_ty, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 32, signed: false }) });
-    types.insert(u8_ty, TypeInfo { size: 1, align: 1, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 8, signed: false }) });
-    types.insert(big_enum, TypeInfo {
-        size: 8,
-        align: 8,
-        is_sized: true,
-        is_zst: false,
-        is_indirect_js: false,
-        kind: TypeKind::Enum {
-            js_repr: EnumJsRepr::Number,
-            byte_layout: EnumByteLayout::Direct {
-                tag_offset: 0,
-                tag_size: 8,
-                tag_signed: false,
-                discriminants: vec![(0, 1), (1, 0x1_0000_0001)],
-            },
-            variants: vec![],
-        },
-    });
-    types.insert(wrap_u8, TypeInfo {
-        size: 1,
-        align: 1,
-        is_sized: true,
-        is_zst: false,
-        is_indirect_js: false,
-        kind: TypeKind::Struct {
-            fields: vec![FieldLayout { name: "_0".into(), ty: u8_ty, offset: 0 }],
-            transparent_field: Some(0),
-            unsized_tail: None,
-        },
-    });
-    let bs = ByteSet::default();
-
-    let ir_fn = IrFn {
-        arg_count: 1,
-        tracks_caller: false,
-        locals: vec![
-            IrLocal { name: "_0".into(), ty: wrap_u8, is_param: false, bare_borrowed: false, spread_arity: None },
-            IrLocal { name: "e".into(), ty: big_enum, is_param: true, bare_borrowed: false, spread_arity: None },
-            IrLocal { name: "mid".into(), ty: u32_ty, is_param: false, bare_borrowed: false, spread_arity: None },
-        ],
-        blocks: vec![IrBlock {
-            stmts: vec![
-                IrStmt::Assign {
-                    place: IrPlace { local: 2, projections: vec![] },
-                    rvalue: IrRvalue::Cast {
-                        kind: IrCastKind::IntToInt,
-                        operand: IrOperand::Copy(IrPlace { local: 1, projections: vec![] }),
-                        from_ty: big_enum,
-                        to_ty: u32_ty,
-                    },
-                },
-                IrStmt::Assign {
-                    place: IrPlace { local: 0, projections: vec![] },
-                    rvalue: IrRvalue::Cast {
-                        kind: IrCastKind::IntToInt,
-                        operand: IrOperand::Copy(IrPlace { local: 2, projections: vec![] }),
-                        from_ty: u32_ty,
-                        to_ty: wrap_u8,
-                    },
-                },
-            ],
-            term: IrTerm::Return,
-        }],
-    };
-    let mut pool = super::LinStaticPool::default();
-    let mut zombies = Vec::new();
-    let stmt = super::lower_fn("test_big_enum_cast", &ir_fn, &types, &bs, &mut pool, &mut zombies);
-    let js = render(&[stmt]);
-    assert!(js.contains("Number(BigInt.asUintN(32,e))"), "expected BigInt->u32 narrowing: {js}");
-    assert!(js.contains("&255"), "expected transparent u8 mask: {js}");
+    let mut t = Types::default();
+    let (u32_ty, u8_ty) = (t.int(32, false), t.int(8, false));
+    let big = t.number(64, false, &[1, 0x1_0000_0001]);
+    let byte = TypeId(100);
+    t.transparent(byte, u8_ty);
+    let ir = func(byte, &[("e", big)], &[("mid", u32_ty)], vec![
+        cast(IrCastKind::IntToInt, (2, u32_ty), (1, big)),
+        cast(IrCastKind::IntToInt, (0, byte), (2, u32_ty)),
+    ]);
+    let js = lower(&ir, &t, &ByteSet::default());
+    assert_has(&js, &["Number(BigInt.asUintN(32,e))", "&255"]);
 }

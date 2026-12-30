@@ -4,15 +4,17 @@
 
 use base64::Engine as _;
 use rustc_abi::Size;
-use rustc_middle::mir::interpret::Allocation;
+use rustc_middle::mir::interpret::{Allocation, alloc_range};
 use rustc_middle::ty::{self, Ty};
 
-use super::raw::slice_fits;
+use super::raw::{is_uninit, slice_fits};
 use crate::cgu::CguCx;
 use crate::jsast::{self, Expr};
 
 pub(crate) const INLINE_LIMIT: usize = 64;
 
+/// The buffer of `count` elements at `offset`, if there is a shorter way to write it than one by one:
+/// bytes, or what nothing was written to, which are the holes of an array.
 pub(super) fn array<'tcx>(
     cgu: &CguCx<'tcx>,
     alloc: &Allocation,
@@ -20,12 +22,22 @@ pub(super) fn array<'tcx>(
     element_ty: Ty<'tcx>,
     count: usize,
 ) -> Option<Expr> {
+    let peeled = crate::value::peel_pattern(crate::value::peel_transparent(cgu.tcx, element_ty));
+    if element_ty.is_union() && !peeled.is_array() {
+        let size = Size::from_bytes(crate::ptr::size_of(cgu.tcx, element_ty)?);
+        if is_uninit(alloc, offset, size * count as u64) {
+            let array = Ty::new_array(cgu.tcx, element_ty, count as u64);
+            return Some(crate::rvalue::uninit(cgu.tcx, array));
+        }
+    }
+    let is_written = || {
+        let range = alloc_range(offset, Size::from_bytes(count));
+        alloc.init_mask().is_range_initialized(range).is_ok()
+    };
     if count <= INLINE_LIMIT
-        || !matches!(
-            crate::value::peel_pattern(crate::value::peel_transparent(cgu.tcx, element_ty)).kind(),
-            ty::Uint(ty::UintTy::U8)
-        )
+        || !matches!(peeled.kind(), ty::Uint(ty::UintTy::U8))
         || !slice_fits(alloc, offset, 1, count)
+        || !is_written()
     {
         return None;
     }

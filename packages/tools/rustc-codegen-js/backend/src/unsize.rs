@@ -170,9 +170,7 @@ fn fatten_tail<'tcx>(
             }
         }
         (_, ty::Dynamic(data, ..)) => {
-            let principal = data
-                .principal()
-                .map(|principal| tcx.instantiate_bound_regions_with_erased(principal));
+            let principal = crate::vtable::principal(tcx, data);
             let meta = crate::vtable::vtable_expr(fx.cgu, source_tail, principal);
             // Keep raw pointers as their `{ buf, off }` heap slot so `Rc::drop` / `Arc::drop`
             // deallocation and raw-pointer derefs see the heap block directly; references keep
@@ -246,9 +244,7 @@ fn fatten<'tcx>(
         // vtable's entries take the receiver the way every other function does, and a virtual call
         // has no pointee type left to decide anything by.
         (_, ty::Dynamic(data, ..)) => {
-            let principal = data
-                .principal()
-                .map(|principal| tcx.instantiate_bound_regions_with_erased(principal));
+            let principal = crate::vtable::principal(tcx, data);
             let meta = crate::vtable::vtable_expr(fx.cgu, source, principal);
             let value = if raw { crate::ptr::raw_to_ref(fx, source, value) } else { value };
             crate::ptr::fat_dyn(value, meta)

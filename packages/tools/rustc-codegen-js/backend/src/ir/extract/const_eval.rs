@@ -1,10 +1,14 @@
 //! MIR constant and relocation extraction for the link-time hybrid IR.
 
-use rustc_middle::mir::{self, ConstValue};
-use rustc_middle::mir::interpret::{AllocId, GlobalAlloc, Scalar};
+use rustc_abi::Size;
+use rustc_middle::mir::ConstValue;
+use rustc_middle::mir::interpret::{
+    AllocId, Allocation, GlobalAlloc, InitChunk, Scalar, alloc_range,
+};
 use rustc_middle::ty::{self, Ty};
 
 use crate::cgu::CguCx;
+use crate::constant::static_type;
 use crate::value::{self, typing_env};
 
 use crate::ir::body::{IrConst, IrReloc, IrRelocTarget};
@@ -36,12 +40,12 @@ pub(super) fn extract_const_value<'tcx>(
                 _ => {
                     let bytes =
                         int.to_uint(int.size()).to_le_bytes()[..int.size().bytes_usize()].to_vec();
-                    IrConst::RawAlloc { bytes, relocs: Vec::new(), ty: ty_id }
+                    IrConst::RawAlloc { bytes, unwritten: Vec::new(), relocs: Vec::new(), ty: ty_id }
                 }
             }
         }
         ConstValue::Scalar(Scalar::Ptr(ptr, _)) => {
-            let (prov, _offset) = ptr.prov_and_relative_offset();
+            let (prov, offset) = ptr.prov_and_relative_offset();
             match tcx.global_alloc(prov.alloc_id()) {
                 GlobalAlloc::Function { instance } => {
                     let name = cgu.namer.fn_name(instance);
@@ -54,31 +58,29 @@ pub(super) fn extract_const_value<'tcx>(
                         IrConst::FnPtr(name)
                     }
                 }
-                GlobalAlloc::Static(def_id) => {
-                    IrConst::StaticRef { name: cgu.namer.static_name(def_id), ty: ty_id }
-                }
-                GlobalAlloc::Memory(alloc) => extract_alloc_bytes(cgu, alloc.inner(), ty, ty_id, 0),
+                GlobalAlloc::Static(def_id) if offset.bytes() == 0 => IrConst::StaticRef {
+                    name: cgu.namer.static_name(def_id),
+                    ty: ty_id,
+                    of: cgu.intern_type(static_type(cgu.tcx, def_id)),
+                },
                 GlobalAlloc::TypeId { ty: tid_ty } => {
                     let hash = tcx.type_id_hash(tid_ty).as_u128();
                     IrConst::Str(format!("{hash:032x}"))
                 }
-                _ => IrConst::Unsupported(format!("unsupported scalar pointer `{ty}`")),
+                _ => pointer(cgu, prov.alloc_id(), &[offset.bytes()], ty_id),
             }
         }
         ConstValue::Slice { alloc_id, meta } => {
-            if let GlobalAlloc::Memory(alloc) = tcx.global_alloc(alloc_id) {
-                let raw = alloc.inner();
-                let len = meta as usize;
-                let end = len.min(raw.len());
-                let bytes = raw.inspect_with_uninit_and_ptr_outside_interpreter(0..end);
-                if matches!(ty.builtin_deref(true).map(Ty::kind), Some(ty::Str))
-                    && let Ok(s) = std::str::from_utf8(bytes)
-                {
-                    return IrConst::Str(s.to_owned());
-                }
-                return IrConst::RawAlloc { bytes: bytes.to_vec(), relocs: Vec::new(), ty: ty_id };
+            if let GlobalAlloc::Memory(alloc) = tcx.global_alloc(alloc_id)
+                && matches!(ty.builtin_deref(true).map(Ty::kind), Some(ty::Str))
+                && let raw = alloc.inner()
+                && let end = raw.len().min(meta as usize)
+                && let bytes = raw.inspect_with_uninit_and_ptr_outside_interpreter(0..end)
+                && let Ok(s) = std::str::from_utf8(bytes)
+            {
+                return IrConst::Str(s.to_owned());
             }
-            IrConst::Unsupported(format!("unsupported slice constant `{ty}`"))
+            pointer(cgu, alloc_id, &[0, meta], ty_id)
         }
         ConstValue::Indirect { alloc_id, offset } => {
             if let GlobalAlloc::Memory(alloc) = tcx.global_alloc(alloc_id) {
@@ -89,70 +91,89 @@ pub(super) fn extract_const_value<'tcx>(
                     .map(|l| l.size.bytes_usize())
                     .unwrap_or(raw.len().saturating_sub(start));
                 let end = (start + size).min(raw.len());
-                let bytes =
-                    raw.inspect_with_uninit_and_ptr_outside_interpreter(start..end).to_vec();
-                let relocs = extract_relocs(cgu, raw, start, end, 0);
-                return IrConst::RawAlloc { bytes, relocs, ty: ty_id };
+                let (bytes, unwritten) = extract_bytes(raw, start, end);
+                let relocs = extract_relocs(cgu, raw, start, end);
+                return IrConst::RawAlloc { bytes, unwritten, relocs, ty: ty_id };
             }
             IrConst::Unsupported(format!("unsupported indirect constant `{ty}`"))
         }
     }
 }
 
-pub(super) fn extract_alloc_bytes<'tcx>(
-    cgu: &CguCx<'tcx>,
-    alloc: &mir::interpret::Allocation,
-    _ty: Ty<'tcx>,
-    ty_id: TypeId,
-    depth: u8,
-) -> IrConst {
-    let bytes = alloc.inspect_with_uninit_and_ptr_outside_interpreter(0..alloc.len()).to_vec();
-    let relocs = extract_relocs(cgu, alloc, 0, alloc.len(), depth);
-    IrConst::RawAlloc { bytes, relocs, ty: ty_id }
+/// The constant pointer to something in the allocation `into`, whose words are the offset in it and,
+/// for a wide one, the length.
+fn pointer(cgu: &CguCx<'_>, into: AllocId, words: &[u64], ty: TypeId) -> IrConst {
+    let bytes = words.iter().flat_map(|word| (*word as u32).to_le_bytes()).collect();
+    let relocs = vec![IrReloc { offset: 0, target: target(cgu, into) }];
+    IrConst::RawAlloc { bytes, unwritten: Vec::new(), relocs, ty }
 }
 
-pub(super) fn extract_relocs<'tcx>(
-    cgu: &CguCx<'tcx>,
-    alloc: &mir::interpret::Allocation,
-    start: usize,
-    end: usize,
-    depth: u8,
-) -> Vec<IrReloc> {
-    if depth >= 8 {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    for (offset, prov) in alloc.provenance().ptrs().iter() {
-        let off = offset.bytes_usize();
-        if off < start || off >= end {
-            continue;
-        }
-        let target = match cgu.tcx.global_alloc(prov.alloc_id()) {
-            GlobalAlloc::Static(def_id) => IrRelocTarget::Static(cgu.namer.static_name(def_id)),
-            GlobalAlloc::Function { instance } => {
-                let name = cgu.namer.fn_name(instance);
-                if matches!(
-                    instance.def,
-                    ty::InstanceKind::Shim(ty::ShimKind::ClosureOnce { .. })
-                ) {
+/// The value of type `ty` that a whole allocation is.
+pub(super) fn extract_alloc(cgu: &CguCx<'_>, alloc: &Allocation, ty: TypeId) -> IrConst {
+    let (bytes, unwritten) = extract_bytes(alloc, 0, alloc.len());
+    IrConst::RawAlloc { bytes, unwritten, relocs: extract_relocs(cgu, alloc, 0, alloc.len()), ty }
+}
+
+/// The bytes `start` to `end` of `alloc`, and the runs of them that nothing was written to.
+fn extract_bytes(alloc: &Allocation, start: usize, end: usize) -> (Vec<u8>, Vec<(u32, u32)>) {
+    let bytes = alloc.inspect_with_uninit_and_ptr_outside_interpreter(start..end).to_vec();
+    let at = |size: Size| (size.bytes_usize() - start) as u32;
+    let range = alloc_range(Size::from_bytes(start), Size::from_bytes(end - start));
+    let chunks = alloc.init_mask().range_as_init_chunks(range);
+    let unwritten = chunks.filter_map(|chunk| match chunk {
+        InitChunk::Uninit(run) => Some((at(run.start), at(run.end))),
+        InitChunk::Init(_) => None,
+    });
+    (bytes, unwritten.collect())
+}
+
+/// The pointers between the bytes `start` and `end` of `alloc`, relative to `start`.
+fn extract_relocs(cgu: &CguCx<'_>, alloc: &Allocation, start: usize, end: usize) -> Vec<IrReloc> {
+    let pointers = alloc.provenance().ptrs().iter();
+    let inside = pointers.filter(|(offset, _)| (start..end).contains(&offset.bytes_usize()));
+    inside
+        .filter(|(_, prov)| {
+            !matches!(cgu.tcx.global_alloc(prov.alloc_id()), GlobalAlloc::TypeId { .. })
+        })
+        .map(|(offset, prov)| IrReloc {
+            offset: (offset.bytes_usize() - start) as u32,
+            target: target(cgu, prov.alloc_id()),
+        })
+        .collect()
+}
+
+/// What a pointer into `alloc_id` points into.
+fn target(cgu: &CguCx<'_>, alloc_id: AllocId) -> IrRelocTarget {
+    match cgu.tcx.global_alloc(alloc_id) {
+        GlobalAlloc::Static(def_id) => IrRelocTarget::Static {
+            name: cgu.namer.static_name(def_id),
+            ty: cgu.intern_type(static_type(cgu.tcx, def_id)),
+        },
+        GlobalAlloc::Function { instance } => {
+            let name = cgu.namer.fn_name(instance);
+            match instance.def {
+                ty::InstanceKind::Shim(ty::ShimKind::ClosureOnce { .. }) => {
                     IrRelocTarget::ClosureOnceFn(name)
-                } else {
-                    IrRelocTarget::Fn(name)
                 }
+                _ => IrRelocTarget::Fn(name),
             }
-            GlobalAlloc::Memory(sub) => {
-                let raw = sub.inner();
-                let bytes =
-                    raw.inspect_with_uninit_and_ptr_outside_interpreter(0..raw.len()).to_vec();
-                let relocs = extract_relocs(cgu, raw, 0, raw.len(), depth + 1);
-                IrRelocTarget::Alloc { bytes, relocs }
+        }
+        GlobalAlloc::Memory(alloc) => {
+            let alloc = alloc.inner();
+            let (bytes, unwritten) = extract_bytes(alloc, 0, alloc.len());
+            IrRelocTarget::Alloc {
+                bytes,
+                unwritten,
+                relocs: extract_relocs(cgu, alloc, 0, alloc.len()),
+                align: alloc.align.bytes() as u32,
             }
-            GlobalAlloc::VTable(..) | GlobalAlloc::TypeId { .. } => continue,
-        };
-        out.push(IrReloc { offset: (off - start) as u32, target });
+        }
+        GlobalAlloc::VTable(ty, preds) => IrRelocTarget::Vtable {
+            name: crate::vtable::vtable(cgu, ty, crate::vtable::principal(cgu.tcx, preds)),
+            ty: cgu.intern_type(ty),
+        },
+        GlobalAlloc::TypeId { ty } => {
+            IrRelocTarget::Unsupported(format!("unsupported pointer to the `TypeId` of `{ty}`"))
+        }
     }
-    out
 }
-
-/// Silence unused import when `AllocId` is only needed via `prov.alloc_id()`.
-const _: Option<AllocId> = None;

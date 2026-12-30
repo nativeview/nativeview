@@ -1,9 +1,11 @@
-import { x19_chunks$mini_core$print_i32$h1, x19_chunks$mini_core$print_str$h2, x19_chunks$shared_add$h3 } from "./shared.js";
+import { x19_chunks$UNIT$h1, x19_chunks$mini_core$print_i32$h2, x19_chunks$mini_core$print_str$h3, x19_chunks$shared_add$h4 } from "./shared.js";
+let x19_chunks$STEP$h5 = [{ buf: x19_chunks$UNIT$h1, off: 0 }];
 function __island_a() {
-  x19_chunks$mini_core$print_str$h2("a");
-  x19_chunks$mini_core$print_i32$h1(x19_chunks$only_a$h4(20));
+  x19_chunks$mini_core$print_str$h3("a");
+  x19_chunks$mini_core$print_i32$h2(x19_chunks$only_a$h6(20));
 }
-function x19_chunks$only_a$h4(x) {
-  return x19_chunks$shared_add$h3(x) + 1 | 0;
+function x19_chunks$only_a$h6(x) {
+  let _2 = x19_chunks$shared_add$h4(x);
+  return _2 + x19_chunks$STEP$h5[0].buf[x19_chunks$STEP$h5[0].off] | 0;
 }
 export { __island_a };

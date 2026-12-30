@@ -110,9 +110,8 @@ globalThis.__rt._dangling = (align) => {
 // `p as usize`: the synthetic address of a pointer, where `size` is the size of
 // the pointee in bytes. Every buffer is given a base of `4096 * n` the first
 // time it is asked about, kept in a WeakMap so that it never moves, and an
-// element at offset `off` sits at `base + off * size`. A scaled slot's offset
-// is already in bytes and is added as it is; a number is an address already and
-// comes back unchanged.
+// element at offset `off` sits at `base + off * size`. A recast is at a byte of
+// the values under it, and a number is an address already and comes back unchanged.
 //
 // The four properties this scheme exists for: a base is never zero, so
 // `is_null()` is false for every real pointer and true only for `null()`; a
@@ -126,10 +125,11 @@ globalThis.__rt._addrToBuf = new Map();
 globalThis.__rt._addrToSlot = new Map();
 globalThis.__rt._addrNext = 0;
 globalThis.__rt._ADDR_BASE = 0x40000000;
-globalThis.__rt.from_addr = (addr, size) => {
+globalThis.__rt.from_addr = (addr, size, kind) => {
   if (typeof addr !== "number") return addr;
   const a = addr >>> 0;
-  if (a < globalThis.__rt._ADDR_BASE) return a;
+  // A linear address is a pointer into real memory; below it are null and the danglings.
+  if (a < globalThis.__rt._ADDR_BASE) return kind === undefined || a < 4096 ? a : globalThis.__rt.lin_slot(a, kind);
   const slot = globalThis.__rt._addrToSlot.get(a);
   if (slot !== undefined) return slot;
   const base = (a & ~4095) >>> 0;
@@ -138,19 +138,31 @@ globalThis.__rt.from_addr = (addr, size) => {
   const step = size > 0 ? size : 1;
   return { buf, off: ((a - base) / step) | 0 };
 };
+// The size of what the pointer `place` counts in, if it is known.
+globalThis.__rt._stride = (place) => place.es ?? globalThis.__rt._blocks.get(place.buf)?.es;
 globalThis.__rt.addr = (p, size) => {
   if (typeof p === "number") return p;
   if (p === null || p === undefined) return 0;
   if (typeof p === "function") return globalThis.__rt.handle_of(p);
   if (typeof p === "string") p = globalThis.__rt.str_bytes(p);
   if (typeof p !== "object") return 0;
-  if (p._enumLinAddr !== undefined) return p._enumLinAddr >>> 0;
-  if (p.buf === globalThis.__rt.U8 && typeof p.off === "number") return p.off >>> 0;
+  const linear = globalThis.__rt.lin_addr(p);
+  if (linear >= 0) return linear;
+  // An object is where it was last seen, if that is an element of something.
+  const place = p.buf === undefined && !globalThis.__rt._isBuf(p) ? globalThis.__rt._boxes.get(p) : undefined;
+  if (typeof place?.off === "number") {
+    const stride = globalThis.__rt._stride(place) ?? (place.off === 0 ? 0 : undefined);
+    if (stride !== undefined) return globalThis.__rt.addr(place, stride);
+  }
+  if (globalThis.__rt._is_view(p)) {
+    const { buf, key, at } = globalThis.__rt._place(p);
+    return globalThis.__rt.addr({ buf, off: key ?? 0 }, 1) + at;
+  }
   const field = typeof p.off === "string";
   const owner = field ? globalThis.__rt._boxes.get(p.buf) : globalThis.__rt._rc_of.get(p);
   const block = owner && globalThis.__rt._blocks.get(owner.buf);
   if (block?.dynOffset !== undefined && (!field || p.off === block.dynKey)) {
-    return globalThis.__rt.addr(owner, 1) + block.dynOffset + (p.bo || 0);
+    return globalThis.__rt.addr(owner, 1) + block.dynOffset;
   }
   const cmeta = globalThis.__rt._chunk_meta && globalThis.__rt._chunk_meta.get(p.buf);
   if (cmeta !== undefined) {
@@ -159,6 +171,8 @@ globalThis.__rt.addr = (p, size) => {
       cmeta.w > 0 ? size / cmeta.w : size,
     );
   }
+  const flat = globalThis.__rt._flat_of.get(p.buf);
+  if (flat !== undefined) return globalThis.__rt.addr({ buf: flat.buf, off: p.off / flat.w }, size * flat.w);
   globalThis.__rt._named(p, "addr");
   const key = typeof p.buf === "object" && p.buf !== null ? p.buf : p;
   // A dangling pointer keeps the alignment it was born as, which is the
@@ -169,7 +183,7 @@ globalThis.__rt.addr = (p, size) => {
   const align = globalThis.__rt._dangling_of.get(key);
   if (align !== undefined) {
     const at = typeof p.off === "number" ? p.off : 0;
-    return align + (p.sc !== undefined ? at : at * (p.es === undefined ? size : p.es));
+    return align + at * (p.es === undefined ? size : p.es);
   }
   let base = globalThis.__rt._addrs.get(key);
   if (base === undefined) {
@@ -184,7 +198,6 @@ globalThis.__rt.addr = (p, size) => {
     return base;
   }
   const off = typeof p.off === "number" ? p.off : 0;
-  if (p.sc !== undefined) return base + off;
   // `es` is the element size a `*const ()` remembers (see `erase`): the caller
   // that reaches here for an erased pointer knows only that the pointee is zero
   // sized, and the offset is still counted in the elements it was erased from.
@@ -203,16 +216,16 @@ globalThis.__rt.addr = (p, size) => {
 // sits in the *other* buffer. Identity finds it: an aggregate is one JavaScript
 // object, and it is in a buffer at most once.
 globalThis.__rt.offset_from = (a, b, size = 1) => {
-  if (typeof a === "number" || typeof b === "number") {
-    const pa = typeof a === "number" ? a : (a && a.buf === globalThis.__rt.U8 ? a.off : 0);
-    const pb = typeof b === "number" ? b : (b && b.buf === globalThis.__rt.U8 ? b.off : 0);
-    return ((pa - pb) / size) | 0;
+  const { _is_byte_slot, _is_view, addr } = globalThis.__rt;
+  if (a !== null && b !== null && typeof a === "object" && typeof b === "object"
+      && !_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== globalThis.__rt.U8) {
+    return a.off - b.off;
   }
-  if (a === null || b === null) return 0;
-  if (a.buf === globalThis.__rt.U8 && b.buf === globalThis.__rt.U8) {
-    return ((a.off - b.off) / size) | 0;
-  }
-  if (a.buf === b.buf) return a.off - b.off;
+  if (_is_view(a) || _is_view(b)) return ((addr(a, size) - addr(b, size)) / size) | 0;
+  const x = globalThis.__rt.lin_addr(a);
+  const y = globalThis.__rt.lin_addr(b);
+  if (x >= 0 && y >= 0) return ((x - y) / size) | 0;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return 0;
   const home = (p, other) => {
     if (!globalThis.__rt._boxed.has(p.buf) || !(Array.isArray(other.buf) || other.buf instanceof Uint8Array)) return -1;
     return other.buf.indexOf(p.buf[p.off]);
@@ -242,23 +255,31 @@ globalThis.__rt.offset_from = (a, b, size = 1) => {
 // the reference form of the source.
 globalThis.__rt.ptr_eq = (a, b) => {
   if (a === b) return true;
-  const u8 = globalThis.__rt.U8;
-  const aLin = typeof a === "number" ? (a >>> 0)
-    : (a !== null && typeof a === "object"
-      ? (a._enumLinAddr !== undefined ? (a._enumLinAddr >>> 0)
-        : (u8 !== undefined && a.buf === u8 ? (a.off >>> 0) : -1))
-      : -1);
-  const bLin = typeof b === "number" ? (b >>> 0)
-    : (b !== null && typeof b === "object"
-      ? (b._enumLinAddr !== undefined ? (b._enumLinAddr >>> 0)
-        : (u8 !== undefined && b.buf === u8 ? (b.off >>> 0) : -1))
-      : -1);
-  if (aLin >= 0 && bLin >= 0) return aLin === bLin;
+  if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
+    const { _is_byte_slot, _is_view, _place } = globalThis.__rt;
+    if (!_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== undefined) return a.off === b.off;
+    const x = _is_view(a) ? _place(a) : undefined;
+    const y = _is_view(b) ? _place(b) : undefined;
+    if (x !== undefined || y !== undefined) {
+      const l = x ?? _place(a, y.size);
+      const r = y ?? _place(b, x.size);
+      if (l.buf === r.buf && l.key === r.key && l.at === r.at) return true;
+      // The first byte of a struct is also a field of it, or of a struct in there.
+      const [of, field] = l.first !== undefined ? [l, b] : [r, a];
+      const first = of.first && globalThis.__rt._byte_at(of);
+      return first !== undefined && first.buf === field.buf && first.off === field.off;
+    }
+  }
+  const x = globalThis.__rt.lin_addr(a);
+  const y = globalThis.__rt.lin_addr(b);
+  if (x >= 0 && y >= 0) return x === y;
+  // `NonNull::dangling()` is a number until it is cast to elements. See `_dangling`.
+  if (x >= 0) return globalThis.__rt._dangling_of.get(b?.buf) === x;
+  if (y >= 0) return globalThis.__rt._dangling_of.get(a?.buf) === y;
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   globalThis.__rt._named(a, "ptr_eq");
   globalThis.__rt._named(b, "ptr_eq");
-  if (!("buf" in a) || !("buf" in b)) return false;
-  return a.buf === b.buf && a.off === b.off && a.sc === b.sc;
+  return false;
 };
 
 // `<`, `<=`, `>`, `>=` and `Ord` on two pointers, as -1, 0 or 1. Two slots into
@@ -266,7 +287,7 @@ globalThis.__rt.ptr_eq = (a, b) => {
 // synthetic addresses, which orders by buffer first and by offset within it.
 globalThis.__rt.ptr_cmp = (a, b, size) => {
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object"
-      && a.buf === b.buf) {
+      && !globalThis.__rt._is_byte_slot(a) && !globalThis.__rt._is_byte_slot(b) && a.buf === b.buf) {
     globalThis.__rt._named(a, "ptr_cmp");
     return a.off < b.off ? -1 : a.off > b.off ? 1 : 0;
   }
@@ -302,11 +323,19 @@ globalThis.__rt.dyn_field = (rec, key) => {
   return v;
 };
 
+// fat_field_ptr(p, off, name, meta): a field of the struct with an unsized tail at `p`.
+// `meta` is there when the field is the tail and that ends in a trait object, whose
+// alignment says how far past `off` the tail starts. The concrete type is erased, so
+// for a scalar in linear memory the vtable says what is at the address (`vtable.rs`).
 globalThis.__rt.fat_field_ptr = (p, off, name, meta) => {
-  if (typeof p === "number" || (p?.buf && p.buf === globalThis.__rt.U8)) {
-    const base = typeof p === "number" ? p : p.off;
-    const alignedOff = Array.isArray(meta) ? globalThis.__rt._dyn_offset(meta, off) : off;
-    return (base + alignedOff) >>> 0;
+  const base = globalThis.__rt.lin_addr(p);
+  if (base >= 0) {
+    if (!Array.isArray(meta)) return (base + off) >>> 0;
+    const addr = (base + globalThis.__rt._dyn_offset(meta, off)) >>> 0;
+    const kind = meta[meta.length - 1];
+    return typeof kind === "string" || (Array.isArray(kind) && typeof kind[0] === "string")
+      ? globalThis.__rt.lin_ref(addr, kind)
+      : addr;
   }
   if (p !== null && typeof p === "object" && name !== undefined) {
     const rec = globalThis.__rt.tail_rec(p);
@@ -317,27 +346,14 @@ globalThis.__rt.fat_field_ptr = (p, off, name, meta) => {
 };
 
 globalThis.__rt.slice_slot = (s, idx, stride, kind) => {
-  if (typeof s === "number") return globalThis.__rt.lin_slot((s + idx * stride) >>> 0, kind);
-  if (s !== null && typeof s === "object") {
-    if (s.buf === globalThis.__rt.U8) {
-      return globalThis.__rt.lin_slot((s.off + idx * stride) >>> 0, kind);
-    }
-    if (s.buf !== undefined) {
-      return { buf: s.buf, off: (s.off | 0) + idx };
-    }
-  }
-  return globalThis.__rt.lin_slot((idx * stride) >>> 0, kind);
+  const base = globalThis.__rt.lin_addr(s);
+  if (base >= 0) return globalThis.__rt.lin_slot((base + idx * stride) >>> 0, kind);
+  return { buf: s.buf, off: (s.off | 0) + idx };
 };
 
 globalThis.__rt.read_u64 = (p) => {
-  if (typeof p === "number") return globalThis.__rt.DV.getBigUint64(p >>> 0, true);
-  if (p.buf === globalThis.__rt.U8) return globalThis.__rt.DV.getBigUint64(p.off >>> 0, true);
-  if (globalThis.__rt._isBuf(p.buf)) {
-    const blk = globalThis.__rt._heap_block(p.buf);
-    if (blk !== undefined && blk.linear !== undefined) {
-      return globalThis.__rt.DV.getBigUint64((blk.linear + p.off) >>> 0, true);
-    }
-  }
+  const addr = globalThis.__rt.lin_addr(p);
+  if (addr >= 0) return globalThis.__rt.DV.getBigUint64(addr, true);
   const v = p.buf[p.off];
   if (typeof v === "bigint") return v;
   const b = p.buf, o = p.off;
@@ -355,10 +371,8 @@ globalThis.__rt.slice_ptr = (p, kind) => {
     return { buf: b.buf, off: b.off };
   }
   if (p !== null && typeof p === "object" && p.buf !== undefined) {
-    if (p.buf === globalThis.__rt.U8 && kind && kind !== "u8") {
-      return globalThis.__rt.lin_slot(p.off >>> 0, kind);
-    }
-    return p.sc !== undefined ? { buf: p.buf, off: p.off, sc: p.sc } : { buf: p.buf, off: p.off };
+    if (kind !== undefined && globalThis.__rt.lin_addr(p) >= 0) return globalThis.__rt.lin_slot(p, kind);
+    return { buf: p.buf, off: p.off };
   }
   return p;
 };
@@ -379,21 +393,17 @@ globalThis.__rt.slice = (data, meta, kind, elemOff, byteOff) => {
   if (Array.isArray(data) || ArrayBuffer.isView(data)) {
     return { buf: data, off: elemOff | 0, len: meta };
   }
-  if (data !== null && typeof data === "object" && data.sc > 1 && Array.isArray(data.buf)) {
-    const sc = data.sc;
-    const baseOff = data.off | 0;
-    const out = new Uint8Array(meta);
-    for (let i = 0; i < meta; i++) {
-      const bytePos = baseOff + i;
-      const elIdx = Math.floor(bytePos / sc);
-      const shift = (bytePos - elIdx * sc) * 8;
-      const el = data.buf[elIdx];
-      out[i] = typeof el === "bigint" ? Number((el >> BigInt(shift)) & 0xffn) : (el >>> shift) & 0xff;
-    }
-    return { buf: out, off: 0, len: meta };
+  if (globalThis.__rt._is_byte_slot(data)) {
+    return data.first === undefined ? globalThis.__rt._snapshot(data, meta) : { buf: data.buf, off: data.off, len: meta };
   }
   return { buf: data.buf, off: (data.off | 0) + (elemOff | 0), len: meta };
 };
+
+// slice_mut(data, meta, kind): [`slice`] for elements that are written through it.
+globalThis.__rt.slice_mut = (data, meta, kind) =>
+  globalThis.__rt._is_byte_slot(data) && data.k !== undefined
+    ? { buf: data.buf, off: data.off, len: meta }
+    : globalThis.__rt.slice(data, meta, kind);
 
 // align_offset(p, align, elemSize): Rust's `ptr::align_offset`.
 // Linear pointers compute the real element offset; Object-model slots return
@@ -404,12 +414,7 @@ globalThis.__rt.align_offset = (p, align, elemSize) => {
   if (a === 0 || (a & (a - 1)) !== 0) {
     throw new Error("align_offset: align is not a power-of-two");
   }
-  let addr = -1;
-  if (typeof p === "number") {
-    addr = p >>> 0;
-  } else if (p !== null && typeof p === "object" && p.buf === globalThis.__rt.U8) {
-    addr = p.off >>> 0;
-  }
+  const addr = globalThis.__rt.lin_addr(p);
   if (addr < 0) {
     return a <= elemSize ? 0 : 0xffffffff;
   }
@@ -431,78 +436,143 @@ globalThis.__rt.subslice = (s, from, to, fromEnd, stride) => {
   return { buf: s.buf, off: (s.off | 0) + from, len: newLen };
 };
 
-// lin_array_view(p, count, kind, align): produces a linear byte address for a
-// slice/pointer-to-array cast (`&[T]` / `*const T` -> `&[T; N]` where `[T; N]`
-// is byte-backed and `T` is a scalar). Already-linear buffers return their byte
-// address directly with zero copies; JS scalar arrays (e.g. `Vec<u32>` or an
-// Object-model `[u32; M]`) pack `count` elements into a linear stack scratch
-// slot without mutating or corrupting the source array.
-globalThis.__rt.lin_array_view = (p, count, kind, align) => {
-  const rt = globalThis.__rt;
-  rt.lin_init();
-  if (typeof p === "number") return p >>> 0;
-  if (p !== null && typeof p === "object") {
-    if (p.buf === rt.U8) return (p.off | 0) >>> 0;
-    if (p.buf && rt.U8 && p.buf.buffer === rt.U8.buffer && p.buf.BYTES_PER_ELEMENT) {
-      return ((p.off | 0) * p.buf.BYTES_PER_ELEMENT) >>> 0;
-    }
-    if (p.buf !== undefined) {
-      const stride =
-        kind === "u16" || kind === "i16" ? 2 :
-        kind === "u32" || kind === "i32" || kind === "f32" ? 4 :
-        kind === "u64" || kind === "i64" || kind === "f64" ? 8 : 1;
-      if (rt._isBuf(p.buf)) {
-        const blk = rt._heap_block(p.buf);
-        if (blk !== undefined && blk.linear !== undefined) {
-          const es = blk.es > 1 ? blk.es : 1;
-          return (blk.linear + (p.off | 0) * es) >>> 0;
-        }
-        if (stride === 1 && blk !== undefined && blk.es === 1) {
-          return rt.to_linear(p, align);
-        }
-      }
-      const dst = rt.sp_alloc(Math.max(1, count * stride), align);
-      rt.copy_nonoverlapping(dst, p, count, undefined, kind);
-      return dst;
-    }
-  }
-  return rt.to_linear(p, align);
-};
-
-// tail_rec(p): unwraps a `{ buf, off }` heap slot when a reference `&RcInner<dyn T>`
+// tail_rec(p, size): unwraps a `{ buf, off }` heap slot when a reference `&RcInner<dyn T>`
 // or erased `*const Aggregate -> *const ()` arrives from a raw pointer, while passing
 // plain struct objects, numeric addresses (`null()`, `Weak::new()`'s `usize::MAX`), and
-// dangling alignment slots through unchanged.
-globalThis.__rt.tail_rec = (p) => {
+// dangling alignment slots through unchanged. The object remembers the place it was in.
+globalThis.__rt.tail_rec = (p, size) => {
   if (p !== null && typeof p === "object" && p.buf !== undefined && p.off !== undefined
       && !globalThis.__rt._dangling_of.has(p.buf)) {
     const obj = p.buf[p.off];
     if (obj !== null && typeof obj === "object") {
-      if (!globalThis.__rt._boxes.has(obj)) {
-        globalThis.__rt._boxes.set(obj, p);
-      }
+      const { _boxes } = globalThis.__rt;
+      if (size !== undefined && !globalThis.__rt._isBuf(obj)) globalThis.__rt._settle_in(obj, p, size);
+      else if (!_boxes.has(obj)) _boxes.set(obj, p);
       return obj;
     }
   }
   return p;
 };
 
-// tail_slice(p, key, meta, offset, kind): projects the unsized slice tail of a raw
-// `*mut RcInner<[T]>` / `*mut ArcInner<[T]>` or linear struct with a slice/`str` tail.
-// Coercions from `Rc<[T; N]>` / `Arc<[T; N]>` store the array in `rec[key]`;
-// `retype_rc` allocations place the elements in `p.buf` immediately after the header
-// at `p.off + 1`. Linear addresses forward `kind` so multi-byte and `bool` slice tails
-// get typed views (`U32`, `_bool_view`, etc.) instead of raw `U8` bytes.
-globalThis.__rt.tail_slice = (p, key, meta, offset = 0, kind) => {
-  if (typeof p === "number") return globalThis.__rt.slice((p + offset) >>> 0, meta, kind);
-  if (p?.buf && p.buf === globalThis.__rt.U8) {
-    return globalThis.__rt.slice((p.off + offset) >>> 0, meta, kind);
+// Records that `obj` is at `p`, where an offset counts `size` bytes, for its address and for the
+// way back from an erased pointer. A box made for a reference makes way for a place in a buffer,
+// unless somebody has seen the address of the box.
+globalThis.__rt._settle_in = (obj, p, size) => {
+  const { _addrs, _boxed, _boxes, _rc_of } = globalThis.__rt;
+  const box = _boxes.get(obj);
+  if (box !== undefined) {
+    const isStandIn = _boxed.has(box.buf) && !_boxed.has(p.buf) && !_addrs.has(box.buf);
+    const isUnmeasured = box.es === undefined && (box.off !== 0 || (box.buf === p.buf && p.off === 0));
+    if (_rc_of.has(box) || !(isStandIn || isUnmeasured)) return;
   }
+  _boxes.set(obj, _rc_of.has(p) ? p : { buf: p.buf, off: p.off, es: size });
+};
+
+// erase(p, size): `p as *const ()`, where `size` is the size of the pointee
+// being erased.
+//
+// The value is the pointer itself, unchanged in everything a dereference or a
+// comparison reads -- that is what lets `core::fmt` hand the erased pointer
+// straight to a formatter expecting a `&T` (CONTRACT.md, the casts table). What
+// it gains is `es`, the element size the type no longer says: `<*const T>::addr`
+// is written `transmute(self.cast::<()>())`, so without a record of it the
+// address of `&v[1]` would come out one past the address of `&v[0]` instead of
+// four, and every alignment predicate built on it would lie.
+//
+// `kind` is what the pointee was, for the cast to something else that may follow.
+//
+// A recast view knows the values it is over, and an address is a number with no offset
+// to scale; both come back unchanged. So does an array, whose kind is kept beside it: a
+// formatter is handed the array itself.
+globalThis.__rt._erased = new WeakMap();
+globalThis.__rt.erase = (p, size, kind) => {
+  if (p === null || typeof p !== "object") return p;
+  if (globalThis.__rt._isBuf(p)) globalThis.__rt._erased.set(p, kind);
+  if (globalThis.__rt._is_recast(p) || p.es !== undefined || p.buf === undefined) return p;
+  return { buf: p.buf, off: p.off, es: size, k: kind };
+};
+
+// _unerase(p, to): the first of the values that the pointer to nothing `p` was taken from, and
+// their kind, if it is to be taken for a pointer to a `to`. The compiler erases a pointer to
+// bytes, or to an array of them, without a mark. There is no kind for an aggregate, or for what was
+// behind a `*const dyn`.
+globalThis.__rt._unerase = (p, to) => {
+  const { _erased, _fit, _isBuf, _like, box, unwindow } = globalThis.__rt;
+  if (!_isBuf(p) && p.buf === undefined && p.ptr === undefined) {
+    return { p: _fit(box(p), _like(to)) ?? p, kind: undefined };
+  }
+  if (!_isBuf(p)) return { p, kind: p.k ?? (p.es === undefined && p.w === undefined ? "u8" : undefined) };
+  let first = { buf: p, off: 0 };
+  while (_isBuf(first.buf[first.off])) first = unwindow(first);
+  return { p: first, kind: _erased.has(p) ? _erased.get(p) : "u8" };
+};
+
+// thin(p, size, shape, kind): the pointer `from_raw_parts` answers with when the metadata is
+// `()`, which is to say no rebuild at all -- a thin pointer *is* its data
+// pointer, over `size`-wide elements. The same goes for a cast of a `*const ()` to a `*const T`,
+// which passes the `shape` of a struct: it may be the first field of what `p` was taken from.
+//
+// All of the work is in the erasure that data pointer arrived through.
+// `from_raw_parts` takes a `*const impl Thin`, and `with_metadata_of` -- how
+// `byte_offset`, `byte_add` and `byte_sub` are written -- hands it
+// `self as *const ()`. So the value can be the byte slot that
+// `cast::<u8>()` produced, which has to be keyed back into elements, or a plain
+// slot that is already one, or the reference form of an aggregate, or an address.
+// Only the record knows which, so it is asked rather than guessed from the type,
+// the same way `unwindow` is.
+globalThis.__rt.thin = (p, size, shape, kind) => {
+  if (kind !== undefined) p = globalThis.__rt.lin_slot(p, kind);
+  // A pointer to nothing keeps what it knows about where it is.
+  if (p === null || typeof p !== "object" || size === 0) return p;
+  // A byte pointer: key it back. No zero factory: it is never a fresh block, so no
+  // retype can happen here and there is nothing to fill.
+  const like = typeof shape === "object" ? shape : null;
+  if (globalThis.__rt._is_recast(p)) return globalThis.__rt.unscale(p, size, like, kind);
+  // Already a slot -- including the provenance-less record `_named` reports on,
+  // which stays as it is so that the operation that cannot answer says so.
+  // A fresh byte-granular heap block from `Global::allocate` + `with_metadata_of`
+  // (e.g. `Arc::allocate_for_layout`) is retyped here, and sized struct slots get
+  // `{}` so immediate field writes (`(*inner).strong = ...`) land in an object.
+  if ("buf" in p) {
+    const block = globalThis.__rt._heap_block(p.buf);
+    if (block !== undefined && block.fresh && size > 0) {
+      const q = globalThis.__rt._retype(p, block, size, null);
+      if (shape !== undefined && !block.zeroed) {
+        for (let i = 0; i < q.buf.length; i++) {
+          if (q.buf[i] === undefined) q.buf[i] = {};
+        }
+      }
+      return q;
+    }
+  }
+  // A bare aggregate: the reference form, whose raw pointer is its box.
+  const { _fit, box } = globalThis.__rt;
+  const at = "buf" in p ? p : box(p);
+  const found = like === null ? at : _fit(at, like) ?? _fit(at, like, true) ?? _fit(globalThis.__rt._underlying(at), like);
+  if (found !== undefined) return found;
+  throw new Error("rustc_codegen_js: this pointer names no " + size + "-byte value with the fields it was cast to");
+};
+
+// tail_slice(p, key, meta, offset, kind): the slice tail of the struct `p` points at, by
+// reference or through a raw pointer. Where the elements are is a property of the record,
+// not of the pointer's type, so it is asked:
+//
+//   * at `offset` in linear memory, viewed by `kind`;
+//   * in the record's own field, for a value whose array was unsized (`Rc<[T; N]>`), or
+//     for a field that holds a JavaScript string;
+//   * after the header in the heap block, for one that was allocated as raw bytes
+//     (`retype_rc`). A header nested in another remembers its block in `_tail_home`.
+globalThis.__rt._tail_home = new WeakMap();
+globalThis.__rt.tail_slice = (p, key, meta, offset = 0, kind) => {
+  const base = globalThis.__rt.lin_addr(p);
+  if (base >= 0) return globalThis.__rt.slice((base + offset) >>> 0, meta, kind);
   const isSlot = p !== null && typeof p === "object" && p.buf !== undefined && p.off !== undefined;
   const rec = isSlot ? p.buf[p.off] : p;
   const field = rec[key];
   if (typeof field === "string") return field;
   if (Array.isArray(field) || ArrayBuffer.isView(field)) return { buf: field, off: 0, len: meta };
+  const home = globalThis.__rt._tail_home.get(rec);
+  if (home !== undefined) return { buf: home.buf, off: home.off, len: meta };
   if (isSlot) return { buf: p.buf, off: (p.off | 0) + 1, len: meta };
   return { buf: field, off: 0, len: meta };
 };

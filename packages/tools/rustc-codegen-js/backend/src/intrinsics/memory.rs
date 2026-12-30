@@ -79,20 +79,17 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
                 Outcome::Value(ptr::compare_bytes(self.arg(0), self.arg(1), self.arg(2)))
             }
             "raw_eq" => self.raw_eq(),
-            // The one pointer operation with no answer here: a mask over an address says something
-            // about the bits of a pointer, and a slot has no bits.
-            "ptr_mask" => {
-                if let Some(pointee) = self.pointee_of(0) {
-                    let ty_id = self.fx.cgu.intern_type(pointee);
-                    self.fx.record_seed(crate::ir::ByteSeed::ByteIntrinsic { ty: ty_id });
+            "ptr_mask" => match self.pointee_of(0) {
+                None => self.not_a_pointer(name, 0),
+                Some(pointee) => {
+                    let cgu = self.fx.cgu;
+                    let layout = self.fx.tcx.layout_of(typing_env().as_query_input(pointee));
+                    let size = layout.map_or(0, |layout| layout.size.bytes());
+                    let zero = || crate::alloc_support::zero_factory(cgu, pointee);
+                    let kind = cgu.elem_kind(pointee);
+                    Outcome::Value(ptr::mask(self.arg(0), self.arg(1), kind, size, zero))
                 }
-                self.unsupported(
-                    "`ptr_mask` is not supported by rustc_codegen_js: masking the bits of a pointer \
-                     has no meaning in a model where a pointer is a buffer and a key rather than an \
-                     address"
-                        .to_string(),
-                )
-            }
+            },
             _ => return None,
         })
     }
@@ -108,14 +105,8 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
     /// run over it, write the saved value back — and aliasing it turns the saved element into
     /// whatever landed in its place.
     pub(super) fn read_via_copy(&self) -> Expr {
-        let tcx = self.fx.tcx;
         let pointee = self.type_at(0);
-        let read = ptr::deref_read(self.fx, pointee, self.arg(0));
-        if value::needs_clone(tcx, pointee) {
-            value::clone_expr(self.fx.cgu, pointee, read)
-        } else {
-            read
-        }
+        self.fx.cgu.copy(pointee, ptr::deref_read(self.fx, pointee, self.arg(0)))
     }
 
     /// `typed_swap_nonoverlapping(x, y)`: exchange the two pointees. This is `mem::swap`.
@@ -136,18 +127,11 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
         let (x, y) = (self.arg(0), self.arg(1));
         if ptr::stores_object(tcx, pointee) {
             let mut args = vec![x, y];
-            if value::needs_clone(tcx, pointee) {
-                args.push(value::clone_fn_expr(self.fx.cgu, pointee, "$e"));
-            }
+            args.extend(self.fx.cgu.copy_fn(pointee));
             return Outcome::Done(vec![jsast::expr_stmt(jsast::rt_call("swap", args))]);
         }
         let read = ptr::deref_read(self.fx, pointee, x.clone());
-        let copy = if value::needs_clone(tcx, pointee) {
-            value::clone_expr(self.fx.cgu, pointee, read)
-        } else {
-            read
-        };
-        let saved = self.temp(copy);
+        let saved = self.temp(self.fx.cgu.copy(pointee, read));
         let mut statements =
             ptr::deref_write(self.fx, pointee, x, ptr::deref_read(self.fx, pointee, y.clone()));
         statements.extend(ptr::deref_write(self.fx, pointee, y, saved));
@@ -194,19 +178,7 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
         if let ty::Array(element, _) = pointee.kind()
             && compares_by_value(element) {
                 let rhs = self.temp(self.arg(1));
-                let same = jsast::binary(
-                    JsBinOp::StrictEq,
-                    jsast::id(RAW_EQ_ELEMENT),
-                    jsast::index(rhs, jsast::id(RAW_EQ_INDEX)),
-                );
-                return Outcome::Value(jsast::method_call(
-                    self.arg(0),
-                    "every",
-                    vec![jsast::arrow(
-                        vec![RAW_EQ_ELEMENT.to_string(), RAW_EQ_INDEX.to_string()],
-                        same,
-                    )],
-                ));
+                return Outcome::Value(ptr::arrays_equal(self.arg(0), rhs));
             }
         if !compares_by_value(pointee) {
             let ty_id = self.fx.cgu.intern_type(pointee);
@@ -236,7 +208,8 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
         let Some(pointee) = pointer_ty.builtin_deref(true) else {
             return self.unsupported(format!("`{pointer_ty}` is not a pointer"));
         };
-        Outcome::Value(ptr::build_fat(self.fx, pointee, self.arg(0), self.arg(1)))
+        let is_mut = pointer_ty.is_mutable_ptr();
+        Outcome::Value(ptr::build_fat(self.fx, pointee, is_mut, self.arg(0), self.arg(1)))
     }
 
     /// `slice_get_unchecked(slice, index)`: a pointer to one element of a slice.

@@ -1,25 +1,27 @@
-//! Structured control-flow lowering, shared expression-queue simplification, and exact `$sp`
-//! stack-frame liveness for the link-time hybrid lowerer.
+//! Structured control-flow lowering and shared expression-queue simplification for the link-time
+//! hybrid lowerer.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::cell::LazyCell;
+use std::collections::{HashMap, HashSet};
 
-use nativeview_structurizer::{
-    Block, BlockId, Cfg, Flow, Options as StructureOptions, Scrut, Term,
-};
+use nativeview_structurizer::{Block, BlockId, Cfg, Flow, Options as StructureOptions, Term};
 
 use crate::body::queue::{IrQueueConfig, ScrutExpr, analyze_flow_uses, run_ir};
 use crate::ir::body::*;
-use crate::ir::types::{EnumJsRepr, ScalarKind};
-use crate::ir::{TypeId, TypeKind};
+use crate::ir::types::{Int, ScalarKind};
+use crate::ir::TypeId;
 use crate::jsast::{self, BinOp, Expr, Stmt};
 use crate::opts::Structure;
 
-use super::mem::is_linear_aggregate;
-use super::operand::{elem_type, enum_number_scalar, lower_operand, ptr_pointee};
+use super::operand::{elem_type, lower_operand, peel_scalar_kind, ptr_pointee};
 use super::place::{addr_of_place, read_place};
 use super::{LowerCx, call, lower_block_stmts};
 
 mod emit;
+mod frame;
+
+pub(super) use frame::TOP;
+pub(crate) use frame::reachable_blocks;
 
 /// A branching scrutinee in the hybrid lowerer's CFG.
 pub(crate) struct IrScrutinee {
@@ -67,7 +69,7 @@ pub(super) fn lower_body(cx: &LowerCx<'_>) -> (Vec<Stmt>, Vec<String>, bool) {
 
     let mut region = structured.region;
     let (reads, bare_assigns, total_writes) = analyze_flow_uses(&region);
-    let has_sp_frame = compute_has_sp_frame(cx, &region, &reads, &total_writes);
+    let has_sp_frame = frame::has_frame(cx, &reachable, &region, &reads, &total_writes);
 
     if opts.queue {
         let config = build_queue_config(cx, has_sp_frame, &reads, &bare_assigns, &total_writes);
@@ -93,42 +95,9 @@ pub(super) fn lower_body(cx: &LowerCx<'_>) -> (Vec<Stmt>, Vec<String>, bool) {
     (body, struct_temps, has_sp_frame)
 }
 
-pub(crate) fn reachable_blocks(blocks: &[IrBlock]) -> Vec<bool> {
-    let n = blocks.len();
-    let mut seen = vec![false; n];
-    if n == 0 {
-        return seen;
-    }
-    let mut queue = VecDeque::new();
-    seen[0] = true;
-    queue.push_back(0usize);
-    let visit = |target: u32, seen: &mut [bool], queue: &mut VecDeque<usize>| {
-        let idx = target as usize;
-        if idx < n && !seen[idx] {
-            seen[idx] = true;
-            queue.push_back(idx);
-        }
-    };
-    while let Some(idx) = queue.pop_front() {
-        match &blocks[idx].term {
-            IrTerm::Goto(t) | IrTerm::Drop { target: t, .. } | IrTerm::Assert { target: t, .. } => {
-                visit(*t, &mut seen, &mut queue);
-            }
-            IrTerm::Call { target: Some(t), .. } => visit(*t, &mut seen, &mut queue),
-            IrTerm::SwitchInt { targets, otherwise, .. } => {
-                for &(_, t) in targets {
-                    visit(t, &mut seen, &mut queue);
-                }
-                visit(*otherwise, &mut seen, &mut queue);
-            }
-            IrTerm::Return | IrTerm::Unreachable | IrTerm::Call { target: None, .. } => {}
-        }
-    }
-    seen
-}
-
 fn build_cfg(cx: &LowerCx<'_>, reachable: &[bool]) -> Cfg<Vec<Stmt>, IrScrutinee> {
     let n = cx.ir_fn.blocks.len();
+    let repeats = LazyCell::new(|| frame::repeated_blocks(&cx.ir_fn.blocks));
     let mut blocks = Vec::with_capacity(n);
     for (idx, block) in cx.ir_fn.blocks.iter().enumerate() {
         if !reachable[idx] {
@@ -137,6 +106,9 @@ fn build_cfg(cx: &LowerCx<'_>, reachable: &[bool]) -> Cfg<Vec<Stmt>, IrScrutinee
         }
         let mut stmts = lower_block_stmts(cx, block);
         let term = lower_term_into(cx, &block.term, n, &mut stmts);
+        if frame::takes_stack(cx, block, &stmts) && repeats[idx] {
+            stmts.push(jsast::expr_stmt(jsast::rt_call("sp_restore", vec![jsast::id(TOP)])));
+        }
         blocks.push(Block { stmts, term, unwind: None });
     }
     Cfg { blocks, entry: BlockId(0) }
@@ -177,13 +149,6 @@ fn lower_term_into(
             goto(*target)
         }
         IrTerm::Call { callee, is_rust_call, args, dest, target, caller_loc } => {
-            if matches!(
-                callee,
-                IrCallee::Direct(_) | IrCallee::Indirect(_) | IrCallee::Virtual { .. }
-            ) && is_linear_aggregate(cx.types, cx.byte_set, place_ty(cx, dest))
-            {
-                cx.calls_lin_agg_ret.set(true);
-            }
             stmts.extend(call::lower_call(
                 cx,
                 callee,
@@ -198,26 +163,10 @@ fn lower_term_into(
                 None => Term::Unreachable,
             }
         }
-        IrTerm::Assert { cond, expected, msg, target } => {
-            let (mut pre, cond_e) = lower_operand(cx, cond);
-            stmts.append(&mut pre);
-            let fail_cond = if *expected { jsast::not(cond_e) } else { cond_e };
-            stmts.push(jsast::if_(
-                fail_cond,
-                vec![jsast::expr_stmt(jsast::rt_call("js_abort", vec![jsast::string(msg.clone())]))],
-            ));
-            goto(*target)
-        }
         IrTerm::SwitchInt { discr, discr_ty, targets, otherwise } => {
             let (mut pre, val) = lower_operand(cx, discr);
             stmts.append(&mut pre);
-            let scalar = match cx.types.get(*discr_ty).map(|i| &i.kind) {
-                Some(TypeKind::Scalar(s)) => Some(*s),
-                Some(TypeKind::Enum { js_repr: EnumJsRepr::Number, .. }) => {
-                    cx.types.get(*discr_ty).map(enum_number_scalar)
-                }
-                _ => None,
-            };
+            let scalar = peel_scalar_kind(cx.types, *discr_ty);
             let on = IrScrutinee { value: val, scalar };
             if matches!(scalar, Some(ScalarKind::Bool)) {
                 let target_for = |wanted: u128| {
@@ -233,7 +182,7 @@ fn lower_term_into(
                 }
                 return Term::Throw;
             }
-            let b = emit::bias(scalar);
+            let b = scalar.and_then(ScalarKind::int).map_or(0, Int::bias);
             let mut cases = Vec::with_capacity(targets.len());
             for &(v, target) in targets {
                 if (target as usize) >= n_blocks {
@@ -254,45 +203,16 @@ pub(in crate::lower) fn place_ty(cx: &LowerCx<'_>, place: &IrPlace) -> TypeId {
     for elem in &place.projections {
         match elem {
             IrPlaceElem::Deref => cur = ptr_pointee(cx.types, cur).unwrap_or(cur),
-            IrPlaceElem::Field { ty, .. } | IrPlaceElem::OpaqueCast { ty } => cur = *ty,
+            IrPlaceElem::Field { ty, .. }
+            | IrPlaceElem::OpaqueCast { ty }
+            | IrPlaceElem::Subslice { ty, .. } => cur = *ty,
             IrPlaceElem::Index { .. } | IrPlaceElem::ConstantIndex { .. } => {
                 cur = elem_type(cx.types, cur).unwrap_or(cur);
             }
-            IrPlaceElem::Subslice { .. } | IrPlaceElem::Downcast { .. } => {}
+            IrPlaceElem::Downcast { .. } => {}
         }
     }
     cur
-}
-
-fn compute_has_sp_frame(
-    cx: &LowerCx<'_>,
-    region: &IrFlow,
-    reads: &HashMap<String, usize>,
-    total_writes: &HashMap<String, usize>,
-) -> bool {
-    if cx.calls_lin_agg_ret.get() || flow_calls_sp_alloc(region) {
-        return true;
-    }
-    let ret_is_lin_agg = cx
-        .ir_fn
-        .locals
-        .first()
-        .is_some_and(|ret| is_linear_aggregate(cx.types, cx.byte_set, ret.ty));
-    for (idx, local) in cx.ir_fn.locals.iter().enumerate() {
-        let idx = idx as u32;
-        if !cx.is_linear_local(idx) {
-            continue;
-        }
-        if idx == 0 && ret_is_lin_agg {
-            continue;
-        }
-        if reads.get(&local.name).copied().unwrap_or(0) > 0
-            || total_writes.get(&local.name).copied().unwrap_or(0) > 0
-        {
-            return true;
-        }
-    }
-    false
 }
 
 fn build_queue_config(
@@ -306,6 +226,7 @@ fn build_queue_config(
     let mut declared: HashSet<String> = HashSet::new();
     let mut immutable: HashSet<String> = HashSet::new();
     protected.insert("$sp".to_owned());
+    protected.insert(TOP.to_owned());
     protected.insert("$caller".to_owned());
 
     let unit_return = cx.ir_fn.locals.is_empty() || cx.is_zst(cx.ir_fn.locals[0].ty);
@@ -362,86 +283,5 @@ fn build_queue_config(
         ret_boxed,
         unit_return,
         rewrite_return: !has_sp_frame && !ret_linear,
-    }
-}
-
-fn flow_calls_sp_alloc(region: &IrFlow) -> bool {
-    match region {
-        Flow::Seq(children) => children.iter().any(flow_calls_sp_alloc),
-        Flow::Block(stmts) => stmts.iter().any(stmt_calls_sp_alloc),
-        Flow::LetTmp { value, .. } => expr_calls_sp_alloc(&value.value),
-        Flow::If { scrut, then_, else_, .. } => {
-            scrut_calls_sp_alloc(scrut) || flow_calls_sp_alloc(then_) || flow_calls_sp_alloc(else_)
-        }
-        Flow::Switch { scrut, arms, default, .. } => {
-            scrut_calls_sp_alloc(scrut)
-                || arms.iter().any(|(_, b)| flow_calls_sp_alloc(b))
-                || flow_calls_sp_alloc(default)
-        }
-        Flow::Labeled { body, .. } | Flow::Loop { body, .. } => flow_calls_sp_alloc(body),
-        Flow::Dispatch { cases, .. } => cases.iter().any(|(_, b)| flow_calls_sp_alloc(b)),
-        Flow::SetSel(..)
-        | Flow::Break(_)
-        | Flow::Continue(_)
-        | Flow::Return
-        | Flow::Unreachable
-        | Flow::Throw => false,
-    }
-}
-
-fn scrut_calls_sp_alloc(scrut: &Scrut<IrScrutinee>) -> bool {
-    matches!(scrut, Scrut::Payload(s) if expr_calls_sp_alloc(&s.value))
-}
-
-fn stmt_calls_sp_alloc(stmt: &Stmt) -> bool {
-    match stmt {
-        Stmt::Expr(e) | Stmt::Throw(e) | Stmt::Const(_, e) => expr_calls_sp_alloc(e),
-        Stmt::Let(_, Some(e)) | Stmt::Return(Some(e)) => expr_calls_sp_alloc(e),
-        Stmt::Lets(decls) => decls.iter().any(|(_, e)| e.as_ref().is_some_and(expr_calls_sp_alloc)),
-        Stmt::If(test, then_, els) => {
-            expr_calls_sp_alloc(test)
-                || then_.iter().any(stmt_calls_sp_alloc)
-                || els.as_ref().is_some_and(|e| e.iter().any(stmt_calls_sp_alloc))
-        }
-        Stmt::Switch(disc, cases) => {
-            expr_calls_sp_alloc(disc)
-                || cases.iter().any(|c| {
-                    c.tests.iter().any(expr_calls_sp_alloc) || c.body.iter().any(stmt_calls_sp_alloc)
-                })
-        }
-        Stmt::Labeled(_, inner) => stmt_calls_sp_alloc(inner),
-        Stmt::LoopForever(_, body) | Stmt::Block(body) | Stmt::FunctionDecl { body, .. } => {
-            body.iter().any(stmt_calls_sp_alloc)
-        }
-        Stmt::While(test, body) => expr_calls_sp_alloc(test) || body.iter().any(stmt_calls_sp_alloc),
-        _ => false,
-    }
-}
-
-fn expr_calls_sp_alloc(expr: &Expr) -> bool {
-    match expr {
-        Expr::Call(callee, args) => {
-            let is_sp = matches!(
-                &**callee,
-                Expr::Member(obj, method)
-                    if matches!(&**obj, Expr::Ident(n) if n == "__rt")
-                        && matches!(method.as_str(), "sp_alloc" | "lin_array_view")
-            );
-            is_sp || expr_calls_sp_alloc(callee) || args.iter().any(expr_calls_sp_alloc)
-        }
-        Expr::New(callee, args) => {
-            expr_calls_sp_alloc(callee) || args.iter().any(expr_calls_sp_alloc)
-        }
-        Expr::Member(obj, _) | Expr::Unary(_, obj) => expr_calls_sp_alloc(obj),
-        Expr::Index(a, b) | Expr::Binary(_, a, b) | Expr::Assign(a, b) => {
-            expr_calls_sp_alloc(a) || expr_calls_sp_alloc(b)
-        }
-        Expr::Cond(a, b, c) => {
-            expr_calls_sp_alloc(a) || expr_calls_sp_alloc(b) || expr_calls_sp_alloc(c)
-        }
-        Expr::Object(entries) => entries.iter().any(|(_, v)| expr_calls_sp_alloc(v)),
-        Expr::Array(items) | Expr::Seq(items) => items.iter().any(expr_calls_sp_alloc),
-        Expr::Arrow(_, jsast::ArrowBody::Expr(b)) => expr_calls_sp_alloc(b),
-        _ => false,
     }
 }

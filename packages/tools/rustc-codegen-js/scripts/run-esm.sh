@@ -4,12 +4,12 @@
 #
 #   scripts/run-esm.sh <program.js> [name]
 #
-# It is what `cat runtime/shim.js out.js scripts/entry.js | node -` is for a
+# It is what `cat build/shim.js out.js scripts/entry.js | node -` is for a
 # script mode program, and it differs in the two ways the module mode does:
 #
 #   * the shim is imported by the program rather than concatenated ahead of it,
 #     so it has to be a file the program can resolve. build/esm/shim.js is the
-#     ES module form of runtime/shim.js, derived by scripts/make-esm-shim.mjs;
+#     ES module form of build/shim.js, derived by scripts/make-esm-shim.mjs;
 #     the default `-Cllvm-args=js-shim-module=./shim.js` is what makes that name
 #     the right one.
 #   * `rust_entry` is an export, not a global, so the entry point imports it by

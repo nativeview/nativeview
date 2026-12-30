@@ -2,8 +2,9 @@
 // `arith_offset` intrinsic, which is the one offset Rust allows on a pointer
 // with no provenance -- so it is the one that has to tell the forms apart. A
 // number moves by `count * size` bytes and stays a number; a slot gets a new
-// record, because a slot record is immutable; a scaled slot keeps its `sc`, or
-// it could never be cast back.
+// record, because a slot record is immutable; a byte pointer into wider values
+// stays one, so that it is still cheap to make and to cast back. A field has nothing
+// next to it to name, so a pointer past it counts its bytes until it is back.
 //
 // The strict offset (`ptr::add`) is emitted inline by the backend instead: it
 // requires the pointer to point into an allocation, so an address cannot reach
@@ -11,24 +12,33 @@
 // record literal is what lets `p.buf[p.off + 1]` fold out of it.
 globalThis.__rt.offset = (p, count, size) => {
   if (typeof p === "number") return (p + count * size) >>> 0;
-  if (p.buf === globalThis.__rt.U8) return { buf: p.buf, off: (p.off + count * size) >>> 0 };
-  if (typeof p.off === "string") {
-    return { buf: p.buf, off: p.off, sc: p.sc, bo: (p.bo | 0) + count * size };
+  if (globalThis.__rt._is_byte_slot(p)) {
+    const of = globalThis.__rt._storage(p);
+    of.at += count * size;
+    return of.at === 0 && p.to === null ? globalThis.__rt._slot_of(of) : globalThis.__rt._byte_slot(of, p.to);
   }
+  if (typeof p.off === "string") {
+    return count === 0 ? p : globalThis.__rt._byte_slot({ ...globalThis.__rt._storage(p, size), at: count * size }, null);
+  }
+  if (p.buf === globalThis.__rt.U8) return { buf: p.buf, off: (p.off + count * size) >>> 0 };
   if (p.w !== undefined) return { buf: p.buf, off: p.off + count * p.w, w: p.w };
-  if (p.sc === undefined) return { buf: p.buf, off: p.off + count };
-  return { buf: p.buf, off: p.off + count, sc: p.sc };
+  return { buf: p.buf, off: p.off + count };
+};
+
+// mask(p, mask): `ptr::mask` of a byte pointer, which moves down to the address that has only the
+// bits of `mask`, and stays in the allocation that it points into.
+globalThis.__rt.mask = (p, mask) => {
+  const at = globalThis.__rt.addr(p, 1);
+  return globalThis.__rt.offset(p, ((at & mask) >>> 0) - at, 1);
 };
 
 // The element range a run of `count` units at `p` names: the buffer, the index
 // of the first element, and how many there are. `op` names the caller, so that
 // every refusal below says which operation refused.
 //
-// For an ordinary slot the count is already in elements. For a scaled slot --
-// the byte view an `as *const u8` cast produces -- both the offset and the
-// count are in bytes, and only a whole number of elements can be named: an
-// offset or a length that is not a multiple of the element size describes bytes
-// that this model does not have, and throwing is the honest answer.
+// For an ordinary slot the count is already in elements. For a byte pointer into
+// wider values both the offset and the count are in bytes, and only a whole number
+// of values can be named; the callers that can do with less ask `_bytes`.
 //
 // The bounds check is not a Rust bounds check (a run past the end of an
 // allocation is undefined behaviour, so a program has no right to one); it is
@@ -39,189 +49,169 @@ globalThis.__rt._run = (p, count, op) => {
   if (p === null || typeof p !== "object" || p.buf === undefined) {
     throw new Error("rustc_codegen_js: `" + op + "` through a pointer that names no buffer");
   }
-  let off = p.off;
+  let { buf, off } = p;
   let n = count;
-  if (p.sc !== undefined) {
-    if (typeof off !== "number") {
-      if ((p.bo | 0) !== 0 || n !== p.sc) {
-        throw new Error(
-          "rustc_codegen_js: `" + op + "` over " + n + " bytes at field `" + off +
-            "` of " + p.sc + "-byte element",
-        );
-      }
-      return { buf: p.buf, off: off, n: 1 };
-    }
-    if (off % p.sc !== 0 || n % p.sc !== 0) {
+  if (globalThis.__rt._is_byte_slot(p)) {
+    const of = globalThis.__rt._storage(p);
+    if (of.at % of.size !== 0 || n % of.size !== 0 || (of.key !== undefined && n !== of.size)) {
       throw new Error(
-        "rustc_codegen_js: `" + op + "` over " + n + " bytes at byte offset " + off +
-          " of " + p.sc + "-byte elements",
+        "rustc_codegen_js: `" + op + "` over " + n + " bytes at byte " + of.at +
+          " of " + of.size + "-byte elements" + (of.key === undefined ? "" : " (field `" + of.key + "`)"),
       );
     }
-    off /= p.sc;
-    n /= p.sc;
+    ({ buf, off } = globalThis.__rt._slot_of(of));
+    n /= of.size;
   }
-  if ((Array.isArray(p.buf) || p.buf instanceof Uint8Array) && off + n > p.buf.length) {
+  if (typeof off === "string" && n !== 1) {
+    throw new Error("rustc_codegen_js: `" + op + "` over " + n + " elements at field `" + off + "`");
+  }
+  if (globalThis.__rt._isBuf(buf) && off + n > buf.length) {
     throw new Error(
       "rustc_codegen_js: `" + op + "` over " + n + " elements at " + off +
-        " reaches past the end of a buffer of " + p.buf.length,
+        " reaches past the end of a buffer of " + buf.length,
     );
   }
-  return { buf: p.buf, off: off, n: n };
+  return { buf, off, n };
 };
 
-// The scales of two pointers one operation reads together. They have to agree:
-// the bytes of a buffer of one element size do not line up with the bytes of a
-// buffer of another, and no answer about them would mean anything.
-globalThis.__rt._scales = (a, b, op) => {
-  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
-    throw new Error("rustc_codegen_js: `" + op + "` on a pointer that names no buffer");
-  }
-  if (a.sc !== b.sc) {
-    throw new Error(
-      "rustc_codegen_js: `" + op + "` between a pointer of scale " + a.sc +
-        " and one of scale " + b.sc,
-    );
-  }
-};
-
-// copy(dst, src, count): moves `count` elements, correct when the two ranges
-// overlap, which is `ptr::copy` and `slice::copy_within`. `clone` is present
-// when an element is an aggregate: a byte for byte copy produces an independent
-// value, and assigning a JavaScript object would produce an alias.
+// Byte views of JavaScript values.
 //
-// Inside one buffer with nothing to clone, `copyWithin` is the whole operation
-// and handles the overlap itself. Otherwise the loop runs away from the
-// overlap: upwards when the destination is below the source, downwards when it
-// is above.
-// Shared linear-memory copy & DataView scalar-bridge helper used by both `copy`
-// and `copy_nonoverlapping`. `spec` is either a scalar kind (`"u32"`, `"bool"`,
-// etc.), a numeric byte stride (`> 1` for untyped non-scalar layouts), or omitted.
+// A byte pointer into wider values (`casts.js`) knows their kind, which says what
+// those bytes are, so a byte operation that meets one encodes the elements it touches,
+// and writes them back decoded: one pass over the values rather than one per byte.
 (() => {
-  const strideOf = (spec) =>
-    typeof spec === "number" ? (spec || 1) :
-    spec === "u16" || spec === "i16" ? 2 :
-    spec === "u32" || spec === "i32" || spec === "f32" ? 4 :
-    spec === "u64" || spec === "i64" || spec === "f64" ? 8 : 1;
+  const rt = globalThis.__rt;
 
-  const viewStride = (b) =>
-    b && ArrayBuffer.isView(b) && b.BYTES_PER_ELEMENT ? b.BYTES_PER_ELEMENT : 1;
-
-  const linViewAddr = (p) => {
-    const rt = globalThis.__rt;
-    const u8 = rt.U8;
-    if (
-      u8 === undefined || p === null || typeof p !== "object" ||
-      p.sc !== undefined || typeof p.off !== "number"
-    ) return -1;
-    if (p.buf === u8 || p.buf === rt._bool_view) return p.off >>> 0;
-    if (p.buf && ArrayBuffer.isView(p.buf) && p.buf.buffer === u8.buffer && p.buf.BYTES_PER_ELEMENT) {
-      return (p.buf.byteOffset + (p.off | 0) * p.buf.BYTES_PER_ELEMENT) >>> 0;
+  // Calls `visit(bytes, from, to, at, store)` for every value the run touches: its
+  // encoding, which of its bytes are meant, where they are in the run, and what writes
+  // the encoding back.
+  const eachValue = (p, n, op, visit) => {
+    const { buf, key: field, kind, size, at: start } = rt._storage(p);
+    if (kind === undefined) {
+      throw new Error("rustc_codegen_js: `" + op + "` over the bytes of " + size + "-byte elements that have no byte form");
     }
-    return -1;
+    if (field !== undefined && (start < 0 || start + n > size)) {
+      throw new Error("rustc_codegen_js: `" + op + "` over " + n + " bytes at byte " + start + " of field `" + field + "`");
+    }
+    rt.lin_init();
+    const codec = rt.elem_codec(kind);
+    const sp = rt.sp;
+    const tmp = rt.sp_alloc(size, 16);
+    const bytes = rt.U8.subarray(tmp, tmp + size);
+    for (let at = 0; at < n; ) {
+      const index = Math.floor((start + at) / size);
+      const from = start + at - index * size;
+      const to = Math.min(size, from + n - at);
+      const key = field ?? index;
+      codec.set(tmp, buf[key]);
+      visit(bytes, from, to, at, () => { buf[key] = codec.load(tmp); });
+      at += to - from;
+    }
+    rt.sp_restore(sp);
   };
 
-  const dvRead = (dv, o, kind) => {
-    if (kind === "u8") return dv.getUint8(o);
-    if (kind === "i8") return dv.getInt8(o);
-    if (kind === "bool") return dv.getUint8(o) !== 0;
-    if (kind === "u32") return dv.getUint32(o, true);
-    if (kind === "i32") return dv.getInt32(o, true);
-    if (kind === "f32") return dv.getFloat32(o, true);
-    if (kind === "u16") return dv.getUint16(o, true);
-    if (kind === "i16") return dv.getInt16(o, true);
-    if (kind === "u64") return dv.getBigUint64(o, true);
-    if (kind === "i64") return dv.getBigInt64(o, true);
-    return dv.getFloat64(o, true);
+  // A run that is bytes only because it is read as such: a recast, but not the snapshot
+  // of one, which is as good as any byte array.
+  const isPunned = (p) => rt._is_recast(p) && (rt._is_byte_slot(p) || !rt._isBuf(p.buf));
+
+  // _bytes(p, n, op): the `n` bytes at the byte pointer `p`, whichever model they live
+  // in. Linear memory is aliased, anything else is a copy.
+  rt._bytes = (p, n, op) => {
+    const addr = rt.lin_addr(p);
+    if (addr >= 0) return rt.U8.subarray(addr, addr + n);
+    const out = new Uint8Array(n);
+    if (!isPunned(p)) {
+      const run = rt._run(p, n, op);
+      for (let i = 0; i < n; i++) out[i] = run.buf[typeof run.off === "string" ? run.off : run.off + i];
+      return out;
+    }
+    eachValue(p, n, op, (bytes, from, to, at) => out.set(bytes.subarray(from, to), at));
+    return out;
   };
 
-  const dvWrite = (dv, o, kind, v) => {
-    if (kind === "u8") dv.setUint8(o, v & 0xff);
-    else if (kind === "i8") dv.setInt8(o, v);
-    else if (kind === "bool") dv.setUint8(o, v ? 1 : 0);
-    else if (kind === "u32") dv.setUint32(o, v, true);
-    else if (kind === "i32") dv.setInt32(o, v, true);
-    else if (kind === "f32") dv.setFloat32(o, v, true);
-    else if (kind === "u16") dv.setUint16(o, v, true);
-    else if (kind === "i16") dv.setInt16(o, v, true);
-    else if (kind === "u64") dv.setBigUint64(o, v, true);
-    else if (kind === "i64") dv.setBigInt64(o, v, true);
-    else dv.setFloat64(o, v, true);
+  const setBytes = (p, src, op) => {
+    const n = src.length;
+    const addr = rt.lin_addr(p);
+    if (addr >= 0) {
+      rt.U8.set(src, addr);
+      return;
+    }
+    if (!isPunned(p)) {
+      const run = rt._run(p, n, op);
+      for (let i = 0; i < n; i++) run.buf[typeof run.off === "string" ? run.off : run.off + i] = src[i];
+      return;
+    }
+    eachValue(p, n, op, (bytes, from, to, at, store) => {
+      bytes.set(src.subarray(at, at + to - from), from);
+      store();
+    });
   };
 
-  const copyLinear = (dst, src, count, spec, op) => {
-    const rt = globalThis.__rt;
-    const u8 = rt.U8;
-    if (u8 === undefined || dst === null || src === null || typeof dst !== "object" || typeof src !== "object") {
-      return false;
+  // `kind` is the element's kind, its byte size when it is an aggregate (which has no
+  // kind), or absent for a one-byte element whose value is its byte.
+  const sizeOf = (kind) =>
+    kind === undefined ? 1 : typeof kind === "number" ? kind : rt.elem_codec(kind).size;
+
+  // copy(dst, src, count, clone, kind): moves `count` elements, correct when the two
+  // ranges overlap, which is `ptr::copy` and `slice::copy_within`. `clone` is present
+  // when an element is an aggregate: a byte for byte copy produces an independent
+  // value, and assigning a JavaScript object would produce an alias.
+  //
+  // Within linear memory this moves bytes, between the two models it encodes or
+  // decodes each element by its kind, and within the object model it moves values:
+  // away from the overlap, so upwards when the destination is below the source and
+  // downwards when it is above. `copy_nonoverlapping` has nothing to gain from the
+  // weaker promise, so it is the same move under the name its refusals report.
+  // A run of `kind`s as a run of bytes.
+  const byteRun = (p, kind) => (sizeOf(kind) === 1 && kind === undefined ? p : rt.scale(p, sizeOf(kind), typeof kind === "number" ? undefined : kind));
+
+  // Two byte pointers into values of one kind at one alignment move those values.
+  const aligned = (a, b, count) => {
+    if (!rt._is_byte_slot(a) || !rt._is_byte_slot(b)) return false;
+    const x = rt._storage(a);
+    const y = rt._storage(b);
+    const whole = (s) => s.at % s.size === 0 && (s.key === undefined || count === s.size);
+    return x.size === y.size && count % x.size === 0 && whole(x) && whole(y)
+      && (x.kind === undefined || y.kind === undefined || rt._same_kind(x.kind, y.kind));
+  };
+
+  const move = (op) => (dst, src, count, clone, kind) => {
+    if (count === 0 || rt._copy_dyn_linear(dst, src, count)) return;
+    const to = rt.lin_addr(dst);
+    const from = rt.lin_addr(src);
+    if (to >= 0 && from >= 0) {
+      rt.lin_copy(to, from, count * sizeOf(kind));
+      return;
     }
-    const dLin = linViewAddr(dst);
-    const sLin = linViewAddr(src);
-    if (dLin >= 0 && sLin >= 0) {
-      const stride = spec !== undefined ? strideOf(spec) : Math.max(viewStride(dst.buf), viewStride(src.buf));
-      rt.lin_copy(dLin, sLin, count * stride);
-      return true;
+    // Runs that do not line up value for value go by their bytes.
+    if ((isPunned(dst) || isPunned(src)) && !aligned(dst, src, count)) {
+      const n = count * sizeOf(kind);
+      setBytes(byteRun(dst, kind), rt._bytes(byteRun(src, kind), n, op), op);
+      return;
     }
-    if (dst.buf !== u8 && src.buf !== u8) return false;
-    if (dst.sc !== undefined || src.sc !== undefined) return false;
-    if (typeof spec === "string") {
-      const stride = strideOf(spec);
-      const dv = rt.DV;
-      if (src.buf === u8) {
-        const d = rt._run(dst, count, op);
-        const base = src.off >>> 0;
-        if (typeof d.off === "string") {
-          if (count !== 1) {
-            throw new Error("rustc_codegen_js: `" + op + "` over " + count + " elements at field `" + d.off + "`");
-          }
-          d.buf[d.off] = dvRead(dv, base, spec);
-          return true;
-        }
-        for (let i = 0; i < count; i++) {
-          d.buf[d.off + i] = dvRead(dv, (base + i * stride) >>> 0, spec);
-        }
-        return true;
+    if (to >= 0 || from >= 0) {
+      const run = rt._run(to >= 0 ? src : dst, count, op);
+      if (typeof kind === "number" && kind > 1) {
+        throw new Error(
+          "rustc_codegen_js: `" + op + "` of " + kind + "-byte aggregates between linear memory and a JS buffer",
+        );
       }
-      const s = rt._run(src, count, op);
-      const base = dst.off >>> 0;
-      if (typeof s.off === "string") {
-        if (count !== 1) {
-          throw new Error("rustc_codegen_js: `" + op + "` over " + count + " elements at field `" + s.off + "`");
-        }
-        dvWrite(dv, base, spec, s.buf[s.off]);
-        return true;
-      }
+      const { size, load, set } = rt.elem_codec(kind ?? "u8");
       for (let i = 0; i < count; i++) {
-        dvWrite(dv, (base + i * stride) >>> 0, spec, s.buf[s.off + i]);
+        const key = typeof run.off === "string" ? run.off : run.off + i;
+        if (to >= 0) set(to + i * size, run.buf[key]);
+        else rt._put(run.buf, key, load(from + i * size));
       }
-      return true;
+      return;
     }
-    if (typeof spec === "number" && spec > 1) {
-      throw new Error(
-        "rustc_codegen_js: `" + op + "` between linear memory and a JS buffer requires a scalar kind for stride " +
-          spec,
-      );
-    }
-    return false;
-  };
-
-  globalThis.__rt.copy = (dst, src, count, clone, spec) => {
-    if (count === 0) return;
-    if (typeof dst === "number" && typeof src === "number") {
-      return globalThis.__rt.lin_copy(dst, src, count * strideOf(spec));
-    }
-    if (globalThis.__rt._copy_dyn_linear(dst, src, count)) return;
-    if (typeof dst === "number") dst = { buf: globalThis.__rt.U8, off: dst >>> 0 };
-    if (typeof src === "number") src = { buf: globalThis.__rt.U8, off: src >>> 0 };
-    if (copyLinear(dst, src, count, spec, "copy")) return;
-    globalThis.__rt._scales(dst, src, "copy");
-    const d = globalThis.__rt._run(dst, count, "copy");
-    const s = globalThis.__rt._run(src, count, "copy");
+    const d = rt._run(dst, count, op);
+    const s = rt._run(src, count, op);
     if (clone === undefined && d.buf === s.buf && (Array.isArray(d.buf) || ArrayBuffer.isView(d.buf))) {
       d.buf.copyWithin(d.off, s.off, s.off + s.n);
       return;
     }
+    const put = rt._put;
     const each = clone === undefined ? (v) => v : clone;
-    const put = globalThis.__rt._put;
     if (typeof d.off !== "number" || typeof s.off !== "number") {
       put(d.buf, d.off, each(s.buf[s.off]));
       return;
@@ -232,90 +222,80 @@ globalThis.__rt._scales = (a, b, op) => {
       for (let i = 0; i < s.n; i++) put(d.buf, d.off + i, each(s.buf[s.off + i]));
     }
   };
+  rt.copy = move("copy");
+  rt.copy_nonoverlapping = move("copy_nonoverlapping");
 
-  // copy_nonoverlapping(dst, src, count, clone, kind): the same move, without the
-  // overlap, so the direction never matters. When `kind` names a multi-byte scalar
-  // (`u16`, `i16`, `u32`, `i32`, `f32`, `u64`, `i64`, `f64`) and one side is in
-  // linear memory (`__rt.U8`) while the other is a JS array, convert through `DV`.
-  globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone, kind) => {
+  // write_bytes(dst, byte, count, zero, kind): sets every byte of `count` elements.
+  //
+  // `zero` is the element's zero (or a factory for one), and is absent for a one-byte
+  // element, where the pattern *is* the value: the backend has already read it with the
+  // element's signedness. Any other pattern is decoded by the element's kind, and one
+  // over an aggregate has no value to decode to.
+  rt.write_bytes = (dst, byte, count, zero, kind) => {
     if (count === 0) return;
-    if (typeof dst === "number" && typeof src === "number") {
-      return globalThis.__rt.lin_copy(dst, src, count * strideOf(kind));
+    const addr = rt.lin_addr(dst);
+    if (addr >= 0) {
+      rt.lin_write_bytes(addr, byte, count * sizeOf(kind));
+      return;
     }
-    if (globalThis.__rt._copy_dyn_linear(dst, src, count)) return;
-    if (typeof dst === "number") dst = { buf: globalThis.__rt.U8, off: dst >>> 0 };
-    if (typeof src === "number") src = { buf: globalThis.__rt.U8, off: src >>> 0 };
-    if (copyLinear(dst, src, count, kind, "copy_nonoverlapping")) return;
-    // Packing bytes from a `[u8]` / linear buffer into a scaled scalar (`&mut u16`/`u32`/`u64`
-    // cast to `*mut u8`, e.g. `core::hash::sip::u8to64_le`).
-    if (
-      dst !== null && typeof dst === "object" && (dst.sc === 2 || dst.sc === 4 || dst.sc === 8) &&
-      (typeof src === "number" || (src !== null && typeof src === "object" && src.sc === undefined))
-    ) {
-      const sc = dst.sc;
-      const sBuf = typeof src === "number" ? globalThis.__rt.U8 : src.buf;
-      const sOff = typeof src === "number" ? src >>> 0 : src.off;
-      const n = count / sc;
-      const base = dst.off / sc;
-      for (let k = 0; k < n; k++) {
-        const o = sOff + k * sc;
-        if (sc === 2) {
-          dst.buf[base + k] = (sBuf[o] & 0xff) | ((sBuf[o + 1] & 0xff) << 8);
-        } else if (sc === 4) {
-          dst.buf[base + k] = (
-            (sBuf[o] & 0xff) | ((sBuf[o + 1] & 0xff) << 8) |
-            ((sBuf[o + 2] & 0xff) << 16) | ((sBuf[o + 3] & 0xff) << 24)
-          ) >>> 0;
-        } else {
-          let lo = (
-            (sBuf[o] & 0xff) | ((sBuf[o + 1] & 0xff) << 8) |
-            ((sBuf[o + 2] & 0xff) << 16) | ((sBuf[o + 3] & 0xff) << 24)
-          ) >>> 0;
-          let hi = (
-            (sBuf[o + 4] & 0xff) | ((sBuf[o + 5] & 0xff) << 8) |
-            ((sBuf[o + 6] & 0xff) << 16) | ((sBuf[o + 7] & 0xff) << 24)
-          ) >>> 0;
-          dst.buf[base + k] = (BigInt(hi) << 32n) | BigInt(lo);
+    if (isPunned(dst)) {
+      setBytes(byteRun(dst, kind), new Uint8Array(count * sizeOf(kind)).fill(byte & 0xff), "write_bytes");
+      return;
+    }
+    let value = byte;
+    if (zero !== undefined) {
+      value = zero;
+      if (byte !== 0) {
+        if (typeof kind !== "string" && !Array.isArray(kind)) {
+          throw new Error("rustc_codegen_js: `write_bytes` of the byte " + byte + " over an aggregate (only zero has a value there)");
         }
+        const { size, load } = rt.elem_codec(kind);
+        const sp = (rt.lin_init(), rt.sp);
+        const tmp = rt.sp_alloc(size, 16);
+        rt.lin_write_bytes(tmp, byte, size);
+        value = load(tmp);
+        rt.sp_restore(sp);
       }
-      return;
     }
-    // Unpacking a scaled scalar (`&u16`/`u32`/`u64` cast to `*const u8`) into a `[u8]` / linear buffer.
-    if (
-      src !== null && typeof src === "object" && (src.sc === 2 || src.sc === 4 || src.sc === 8) &&
-      (typeof dst === "number" || (dst !== null && typeof dst === "object" && dst.sc === undefined))
-    ) {
-      const sc = src.sc;
-      const dBuf = typeof dst === "number" ? globalThis.__rt.U8 : dst.buf;
-      const dOff = typeof dst === "number" ? dst >>> 0 : dst.off;
-      const n = count / sc;
-      const base = src.off / sc;
-      for (let k = 0; k < n; k++) {
-        const o = dOff + k * sc;
-        const v = src.buf[base + k];
-        if (sc === 8) {
-          let b = typeof v === "bigint" ? v : BigInt(v);
-          for (let j = 0; j < 8; j++) {
-            dBuf[o + j] = Number((b >> BigInt(j * 8)) & 0xffn);
-          }
-        } else {
-          const u = v >>> 0;
-          for (let j = 0; j < sc; j++) {
-            dBuf[o + j] = (u >>> (j * 8)) & 0xff;
-          }
-        }
+    const d = rt._run(dst, count, "write_bytes");
+    const blk = rt._heap_block(d.buf);
+    if (blk !== undefined) blk.fresh = false;
+    if (typeof d.off === "string") {
+      d.buf[d.off] = typeof value === "function" ? value() : value;
+    } else if (rt._isBuf(d.buf) && typeof value !== "function") {
+      d.buf.fill(value, d.off, d.off + d.n);
+    } else {
+      for (let i = 0; i < d.n; i++) d.buf[d.off + i] = typeof value === "function" ? value() : value;
+    }
+  };
+
+  // compare_bytes(a, b, count): the lexicographic comparison of `count` bytes, as a
+  // negative number, zero or a positive one. Two runs of JavaScript values at one scale
+  // compare element by element, which is what makes `[i32] == [i32]` one pass over the
+  // values; the sign is then the order of two whole elements rather than of their first
+  // differing byte, which no caller of this intrinsic looks at. Every other pairing
+  // compares the bytes themselves.
+  rt.compare_bytes = (a, b, count) => {
+    if (count === 0) return 0;
+    const x = rt.lin_addr(a);
+    const y = rt.lin_addr(b);
+    if (x >= 0 && y >= 0) return rt.lin_compare_bytes(x, y, count);
+    if (x < 0 && y < 0 && (aligned(a, b, count) || (!isPunned(a) && !isPunned(b)))) {
+      const l = rt._run(a, count, "compare_bytes");
+      const r = rt._run(b, count, "compare_bytes");
+      for (let i = 0; i < l.n; i++) {
+        const left = l.buf[l.off + i];
+        const right = r.buf[r.off + i];
+        if (left !== right) return left < right ? -1 : 1;
       }
-      return;
+      return 0;
     }
-    globalThis.__rt._scales(dst, src, "copy_nonoverlapping");
-    const d = globalThis.__rt._run(dst, count, "copy_nonoverlapping");
-    const s = globalThis.__rt._run(src, count, "copy_nonoverlapping");
-    const each = clone === undefined ? (v) => v : clone;
-    if (typeof d.off !== "number" || typeof s.off !== "number") {
-      globalThis.__rt._put(d.buf, d.off, each(s.buf[s.off]));
-      return;
+    const l = rt._bytes(a, count, "compare_bytes");
+    const r = rt._bytes(b, count, "compare_bytes");
+    for (let i = 0; i < count; i++) {
+      if (l[i] !== r[i]) return l[i] - r[i];
     }
-    for (let i = 0; i < s.n; i++) globalThis.__rt._put(d.buf, d.off + i, each(s.buf[s.off + i]));
+    return 0;
   };
 })();
 
@@ -333,7 +313,10 @@ globalThis.__rt._scales = (a, b, op) => {
 // pointers name: a slot reads `buf[off]`, so it sees the new object, while an
 // aggregate *read* out of the buffer was copied on the way out (`read_via_copy`)
 // and is nobody's alias.
+//
+// What is read out of a `restruct` view is still the view, so it is copied here at the latest.
 globalThis.__rt._put = (buf, off, value) => {
+  value = globalThis.__rt._own(value);
   const old = buf[off];
   if (
     globalThis.__rt._boxed.has(buf) &&
@@ -365,79 +348,20 @@ globalThis.__rt._put = (buf, off, value) => {
 // A boxed place keeps its object and takes over the other one's contents (see
 // `_put`), so what moves *out* of it has to be a copy: the other place would
 // otherwise hold the very object that is about to be overwritten, and the two
-// would be one object from then on. Any other place gives its object away.
+// would be one object from then on. So does what moves out of linear memory, where
+// an enum object is a live view of its bytes, or out of a view of another struct. Any
+// other place gives its object away.
 globalThis.__rt.swap = (x, y, clone) => {
   const out = (p) => {
+    const { _boxed, _struct_views } = globalThis.__rt;
     const v = p.buf[p.off];
-    return clone !== undefined && globalThis.__rt._boxed.has(p.buf) ? clone(v) : v;
+    const isShared = _boxed.has(p.buf) || v?._enumLinAddr !== undefined || _struct_views.has(v);
+    return clone !== undefined && isShared ? clone(v) : v;
   };
   const vx = out(x);
   const vy = out(y);
   globalThis.__rt._put(x.buf, x.off, vy);
   globalThis.__rt._put(y.buf, y.off, vx);
-};
-
-// write_bytes(dst, byte, count): sets `count` elements to the value that byte
-// pattern denotes, which is only a value this model can name for a byte-sized
-// or all-zero pointee.
-//
-// `zero` is the pointee's zero and is absent for a one byte pointee, where the
-// pattern *is* the value (the backend has already read it with the pointee's
-// signedness). With it, only a zero pattern has a name: `0x01` repeated over a
-// four byte integer is `16843009`, which is arithmetic on a representation this
-// model does not have.
-globalThis.__rt.write_bytes = (dst, byte, count, zero) => {
-  if (typeof dst === "number") {
-    return globalThis.__rt.lin_write_bytes(dst, byte, count);
-  }
-  let value = byte;
-  if (zero !== undefined) {
-    if (byte !== 0) {
-      throw new Error(
-        "rustc_codegen_js: `write_bytes` of the byte " + byte +
-          " over a pointee that is wider than a byte (only zero has a value there)",
-      );
-    }
-    value = zero;
-  } else if (dst !== null && typeof dst === "object" && dst.sc !== undefined && byte !== 0) {
-    throw new Error(
-      "rustc_codegen_js: `write_bytes` of the byte " + byte + " over the byte view of " +
-        dst.sc + "-byte elements",
-    );
-  }
-  const d = globalThis.__rt._run(dst, count, "write_bytes");
-  const blk = globalThis.__rt._heap_block(d.buf);
-  if (blk !== undefined) blk.fresh = false;
-  if (Array.isArray(d.buf) || d.buf instanceof Uint8Array) {
-    d.buf.fill(value, d.off, d.off + d.n);
-    return;
-  }
-  for (let i = 0; i < d.n; i++) d.buf[d.off + i] = value;
-};
-
-// compare_bytes(a, b, count): the lexicographic comparison of `count` bytes, as
-// a negative number, zero or a positive one. Unscaled byte buffers compare
-// exactly -- the byte count is the element count, so the difference of two
-// elements is the difference of two bytes, which is what `memcmp` returns and
-// what the bytewise `PartialEq` of `str` and `[u8]` reads. Two scaled slots of
-// equal `sc` compare element by element over `count / sc`, which is what makes
-// `[i32] == [i32]` work; the sign of the answer is then the order of two whole
-// elements rather than of their first differing byte, which no caller of this
-// intrinsic looks at.
-globalThis.__rt.compare_bytes = (a, b, count) => {
-  globalThis.__rt._scales(a, b, "compare_bytes");
-  const x = globalThis.__rt._run(a, count, "compare_bytes");
-  const y = globalThis.__rt._run(b, count, "compare_bytes");
-  const scaled = a.sc !== undefined;
-  for (let i = 0; i < x.n; i++) {
-    const left = x.buf[x.off + i];
-    const right = y.buf[y.off + i];
-    if (left !== right) {
-      if (scaled) return left < right ? -1 : 1;
-      return left - right;
-    }
-  }
-  return 0;
 };
 
 // read_array(p, n): the `n` elements at `p` as a JavaScript array, which is
@@ -454,7 +378,7 @@ globalThis.__rt.read_array = (p, n) => {
   }
   if (p.w === undefined) {
     const v = p.buf[p.off];
-    if (globalThis.__rt._elem_views.has(v)) return Array.prototype.slice.call(v);
+    if (globalThis.__rt._view_home.has(v)) return Array.prototype.slice.call(v);
     return v;
   }
   return Array.prototype.slice.call(p.buf, p.off, p.off + n);
@@ -479,24 +403,38 @@ globalThis.__rt.read_array = (p, n) => {
 //     is made whose `n` elements are accessors onto those places: it is a real
 //     array (`Array.isArray`, `length`, indexing, spreading), and a write through
 //     it is seen by every alias of the buffer, which a copy would not be.
-globalThis.__rt.array_ref = (p, n) => {
+//
+// `kind` is what the elements are when the pointer may be to linear memory. An array of
+// objects that sits there is kept beside it (`lin_obj_get`).
+globalThis.__rt.array_ref = (p, n, kind) => {
+  if (kind !== undefined) p = globalThis.__rt.lin_window(p, n, kind);
+  else if (typeof p === "number") return globalThis.__rt.lin_obj_get(p);
   if (p === null || typeof p !== "object") {
     throw new Error("rustc_codegen_js: this pointer does not name an array");
   }
   if (p.w === undefined) {
+    if (globalThis.__rt._isBuf(p)) return p;
     const held = p.buf === undefined ? undefined : p.buf[p.off];
-    if (held === undefined || ((Array.isArray(held) || held instanceof Uint8Array) && held.length === n)) {
+    if (held === undefined || (globalThis.__rt._isBuf(held) && held.length === n)) {
       return held;
     }
   }
   return globalThis.__rt._element_view(p.buf, p.off, n);
 };
 
+// lin_window(p, n, kind): the window over the `n` elements at `p` if that is in linear
+// memory. Any other pointer to an array says itself where its elements are.
+globalThis.__rt.lin_window = (p, n, kind) => {
+  if (p === 0 || globalThis.__rt.lin_addr(p) < 0) return p;
+  const { buf, off } = globalThis.__rt.lin_slot(p, kind);
+  return { buf, off, w: n };
+};
+
 // The element views built so far, keyed by buffer and then by offset and length,
 // so that two references to the same `n` elements are the same object and pointer
 // identity holds across them.
 globalThis.__rt._views = new WeakMap();
-globalThis.__rt._elem_views = new WeakSet();
+globalThis.__rt._view_home = new WeakMap();
 
 // _element_view(buf, off, n): an array of `n` accessors onto `buf[off .. off + n]`.
 globalThis.__rt._element_view = (buf, off, n) => {
@@ -528,7 +466,7 @@ globalThis.__rt._element_view = (buf, off, n) => {
       configurable: true,
     });
   }
-  globalThis.__rt._elem_views.add(view);
+  globalThis.__rt._view_home.set(view, { buf, off });
   views.set(key, view);
   return view;
 };

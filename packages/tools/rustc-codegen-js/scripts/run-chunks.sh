@@ -2,7 +2,7 @@
 #
 # Runs a program the backend split into chunks (`-Cllvm-args=js-chunk=..`).
 #
-#   scripts/run-chunks.sh <program.js> <name> <chunk>:<entry> [<chunk>:<entry> ...]
+#   scripts/run-chunks.sh <program.js> <name> <chunk>[:<entry>] [<chunk>[:<entry>] ...]
 #
 # It is scripts/run-esm.sh for a program that came out as several files. The
 # differences are the two the split makes:
@@ -10,7 +10,8 @@
 #   * there is no one program to import. Each chunk is its own module, and it is
 #     the chunk that exports the entry point the caller asked it for, so the
 #     generated main imports each entry from its own chunk and calls them in the
-#     order they were given.
+#     order they were given. A chunk given without an entry is only loaded, which is
+#     how a lazy one (`js-split-prefix`) makes itself known to the program.
 #   * the chunks reach each other, and the shared chunk, through *relative*
 #     specifiers, so their file names have to survive into the run directory
 #     unchanged. Each run therefore gets a directory of its own (build/esm/<name>)
@@ -28,7 +29,7 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 . "$script_dir/env.sh"
 
 if [ "$#" -lt 3 ]; then
-	echo "usage: run-chunks.sh <program.js> <name> <chunk>:<entry> ..." >&2
+	echo "usage: run-chunks.sh <program.js> <name> <chunk>[:<entry>] ..." >&2
 	exit 2
 fi
 
@@ -68,9 +69,10 @@ calls=""
 
 for pair in "$@"; do
 	chunk=${pair%%:*}
-	entry=${pair#*:}
-	if [ "$chunk" = "$pair" ] || [ -z "$entry" ]; then
-		echo "run-chunks.sh: '$pair' is not <chunk>:<entry>" >&2
+	entry=${pair#"$chunk"}
+	entry=${entry#:}
+	if [ -z "$chunk" ] || [ "$pair" = "$chunk:" ]; then
+		echo "run-chunks.sh: '$pair' is not <chunk>[:<entry>]" >&2
 		exit 2
 	fi
 	if [ ! -f "$from/$chunk.js" ]; then
@@ -78,6 +80,10 @@ for pair in "$@"; do
 		exit 1
 	fi
 	cp "$from/$chunk.js" "$dir/$chunk.js"
+	if [ -z "$entry" ]; then
+		echo "import \"./$chunk.js\";" >>"$main"
+		continue
+	fi
 	echo "import { $entry } from \"./$chunk.js\";" >>"$main"
 	calls="$calls$entry();"$'\n'
 done

@@ -34,92 +34,76 @@ globalThis.__rt._heap_block = (buf) => {
   return globalThis.__rt._blocks.get(buf);
 };
 
-// _retype(p, block, size, mk): the heap arm of `unscale`.
+// _retype(p, block, size, mk, kind): the heap arm of `unscale`. `kind` is what the block
+// holds from then on, if the element has one.
 //
 // Asking for the size the block already holds is the common case and is free --
 // `RawVecInner` stores its buffer as a `*mut u8` and casts it back on every
 // single access, so this runs once per element read. Asking for a *different*
 // size is the retype, and it is allowed only while the block is fresh, only
-// when the byte capacity is a whole number of elements, and only from an offset
-// that lands on one.
-globalThis.__rt._retype = (p, block, size, mk) => {
+// when the byte capacity is a whole number of elements, and only from the start.
+//
+// Everything else is a block that holds more than one type, or is read as another:
+// values of a known kind are converted by a view, and the rest is laid out by the byte
+// (`_strided`). `p` points to bytes, so it counts them, whatever the block holds by now.
+globalThis.__rt._retype = (p, block, size, mk, kind) => {
+  const rt = globalThis.__rt;
   if (block.linear !== undefined) {
     return (block.linear + (p.off | 0)) >>> 0;
   }
-  if (block.hetero) {
-    const isU64 = size === 8 && typeof mk === "function" && typeof mk() === "bigint";
-    return globalThis.__rt._strided(p.buf, p.off, size, isU64);
-  }
+  const at = p.off;
   const same = block.es === size;
-  // A block already read at this element size, with nothing left to do to it.
-  // The common case by far: `RawVecInner` stores its buffer as a `*mut u8` and
-  // casts it back on every single access.
-  if (same && !(block.fresh && block.zeroed)) return p;
-  if (!same) {
-    const isU64 = size === 8 && typeof mk === "function" && typeof mk() === "bigint";
-    if (block.es === 1 && (block.bytes % size !== 0 || p.off !== 0 || (!block.fresh && isU64))) {
-      // Heterogeneous byte block (e.g. `hashbrown`'s buckets + control bytes in one
-      // allocation): keep byte granularity and hand out a strided view.
-      block.hetero = true;
-      block.fresh = false;
-      return globalThis.__rt._strided(p.buf, p.off, size, isU64);
-    }
-    if (!block.fresh) {
-      throw new Error(
-        "rustc_codegen_js: this heap block already holds " + block.es +
-          "-byte elements, so it cannot be read as " + size + "-byte ones",
-      );
-    }
-    if (block.bytes % size !== 0) {
-      throw new Error(
-        "rustc_codegen_js: a heap block of " + block.bytes +
-          " bytes is not a whole number of " + size + "-byte elements",
-      );
-    }
+  if (same && !block.fresh && (at === 0 || size === 1) &&
+      (kind === undefined || block.kind === undefined || rt._same_kind(block.kind, kind))) {
+    return p;
   }
-  const byte_off = p.off * block.es;
-  if (byte_off % size !== 0) {
-    throw new Error(
-      "rustc_codegen_js: byte offset " + byte_off + " is not a multiple of " +
-        size + ", so it does not name an element",
-    );
-  }
-  const length = block.bytes / size;
-  if (!same) {
+  const isU64 = size === 8 && (kind === undefined || kind === "u64") && typeof mk === "function" && typeof mk() === "bigint";
+  if (block.hetero) return rt._strided(p.buf, at, size, isU64);
+  if (block.fresh && (same || (at === 0 && block.bytes % size === 0))) {
+    const length = block.bytes / size;
     p.buf.length = length;
     block.es = size;
-  }
-  block.fresh = false;
-  // A zeroed block holds zero *bytes*, and a zero element is not always the
-  // number 0: it is `false` for a `bool`, `{ TAG: "None" }` for a niched
-  // `None`, `{ x: 0, y: 0 }` for a struct. Only the compiler knows which, so the cast
-  // hands over a factory. This runs even when the element size did not change,
-  // which is what `vec![false; n]` needs -- a `bool` is one byte too.
-  if (block.zeroed) {
-    if (mk === null || mk === undefined) {
-      throw new Error(
-        "rustc_codegen_js: a zeroed heap block cannot be read as " + size +
-          "-byte elements, because this backend cannot spell a zero one",
-      );
+    block.fresh = false;
+    block.kind = kind;
+    // A zeroed block holds zero *bytes*, and a zero element is not always the
+    // number 0: it is `false` for a `bool`, `{ TAG: "None" }` for a niched
+    // `None`, `{ x: 0, y: 0 }` for a struct. Only the compiler knows which, so the cast
+    // hands over a factory. This runs even when the element size did not change,
+    // which is what `vec![false; n]` needs -- a `bool` is one byte too.
+    if (block.zeroed) {
+      if (mk === null || mk === undefined) {
+        throw new Error(
+          "rustc_codegen_js: a zeroed heap block cannot be read as " + size +
+            "-byte elements, because this backend cannot spell a zero one",
+        );
+      }
+      for (let i = 0; i < length; i++) p.buf[i] = mk();
     }
-    for (let i = 0; i < length; i++) p.buf[i] = mk();
+    return p;
   }
-  return same ? p : { buf: p.buf, off: byte_off / size };
-};
-
-// retype(p, size, mk): the fill half of `unscale`, for a cast that needs no
-// re-keying because the element size did not change.
-//
-// The identity for every pointer that is not a **fresh zeroed heap block**. That
-// block is the one case a same-size cast still has to act on: a block is born
-// byte granular, so a one byte element is read at the size the block already
-// has, and the zero bytes `alloc_zeroed` left are not the zero of every one byte
-// type. `vec![false; n]` is the whole of it.
-globalThis.__rt.retype = (p, size, mk) => {
-  if (p === null || typeof p !== "object" || p.sc !== undefined) return p;
-  const block = globalThis.__rt._heap_block(p.buf);
-  if (block === undefined || !block.fresh || !block.zeroed) return p;
-  return globalThis.__rt._retype(p, block, size, mk);
+  // Values of a known kind, read as themselves or as another.
+  const held = block.kind ?? (block.es === 1 ? "u8" : undefined);
+  if (kind !== undefined && held !== undefined && !(isU64 && block.es === 1)) {
+    block.fresh = false;
+    return rt._typed_slot({ buf: p.buf, key: undefined, kind: held, size: block.es, at }, kind);
+  }
+  if (same && at % size === 0) return { buf: p.buf, off: at / size };
+  // A header with something else behind it (`ThinVec`): as long as nothing but the first
+  // element was written, that is where it would be byte by byte too.
+  if (block.es > 1 && at >= block.es && p.buf.every((v, i) => i === 0 || v === undefined)) {
+    p.buf.length = block.bytes;
+    block.es = 1;
+  }
+  if (block.es !== 1) {
+    throw new Error(
+      "rustc_codegen_js: this heap block already holds " + block.es +
+        "-byte elements, so it cannot be read as " + size + "-byte ones",
+    );
+  }
+  // Buckets and control bytes in one allocation (`hashbrown`), or that header.
+  block.hetero = true;
+  block.fresh = false;
+  return rt._strided(p.buf, at, size, isU64);
 };
 
 // retype_rc(p, header_mk, tail_es, len): the block RESHAPE, which is what an
@@ -153,8 +137,17 @@ globalThis.__rt.retype = (p, size, mk) => {
 // rule becomes "at most one uniform retype, plus at most one struct reshape
 // while provably unwritten", and "provably unwritten" here means every element
 // really is `undefined`.
-globalThis.__rt.retype_rc = (p, header_mk, tail_es, len) => {
-  const buf = p === null || typeof p !== "object" ? null : p.buf;
+//
+// `path` leads from the header record to a header nested in its tail (`Header<Header<str>>`),
+// and further in. A reference to one of those is the record alone, so each is told where
+// the elements it ends in are.
+//
+// A block that is already in linear memory has its fields where Rust has them, and nothing to
+// reshape.
+globalThis.__rt.retype_rc = (p, header_mk, tail_es, len, path) => {
+  const addr = globalThis.__rt.lin_addr(p);
+  if (addr >= 0) return { ptr: addr, meta: len };
+  const buf = p === null || typeof p !== "object" ? null : globalThis.__rt._underlying(p).buf;
   if (buf === null || buf === undefined) {
     throw new Error(
       "rustc_codegen_js: a pointer with no buffer cannot be reshaped into a " +
@@ -196,8 +189,12 @@ globalThis.__rt.retype_rc = (p, header_mk, tail_es, len) => {
     }
   }
   buf.length = 1 + len;
-  buf[0] = header_mk();
+  let record = (buf[0] = header_mk());
+  if (path !== undefined) {
+    for (const key of path) globalThis.__rt._tail_home.set((record = record[key]), { buf, off: 1 });
+  }
   block.es = tail_es;
+  block.hetero = false;
   block.hdr = 1;
   block.fresh = false;
   return { ptr: { buf, off: 0 }, meta: len };
@@ -248,15 +245,14 @@ globalThis.__rt.dyn_tail = (ptr, meta, prefix, align, tailSize = meta[1]) => {
 // The reverse index lives exactly as long as the owning allocation.
 globalThis.__rt._dyn_headers = new Map();
 globalThis.__rt._copy_dyn_linear = (dst, src, count) => {
-  if (typeof dst?.off !== "string") return false;
-  if (typeof src !== "number") {
-    if (!src?.buf || src.buf !== globalThis.__rt.U8) return false;
-    src = src.off;
-  }
-  const slot = globalThis.__rt._boxes.get(dst.buf);
+  if (dst === null || typeof dst !== "object" || dst.off === undefined) return false;
+  src = globalThis.__rt.lin_addr(src);
+  if (src < 0) return false;
+  const { buf, key, at } = globalThis.__rt._place(dst, 1);
+  const slot = key === undefined ? undefined : globalThis.__rt._boxes.get(buf);
   const block = slot && globalThis.__rt._heap_block(slot.buf);
-  if (!block || block.dynKey !== dst.off) return false;
-  if (count !== block.dynSize || (dst.bo | 0) !== 0) {
+  if (!block || block.dynKey !== key) return false;
+  if (count !== block.dynSize || at !== 0) {
     throw new Error("rustc_codegen_js: partial copy into a dynamic tail");
   }
   if (block.dynBase === undefined) {
@@ -289,29 +285,44 @@ globalThis.__rt.alloc = (size, align) =>
 globalThis.__rt.alloc_zeroed = (size, align) =>
   globalThis.__rt._register(new Array(size).fill(0), size, true);
 
-// dealloc(ptr, size, align): `__rust_dealloc`. The block is unregistered and
-// poisoned: emptying the array makes every stale pointer into it read
-// `undefined` rather than the value it used to hold, and the `_freed` set turns
-// a later cast through that pointer into a refusal that says so.
+// _resolve(p, size): the slot a bare number names when it is a handle or a synthetic
+// address (see `addr`), counted in `size`-byte elements, and the values under a recast.
+// A linear address, null and a dangling pointer stay the numbers they are, and so does
+// an address of nothing.
+globalThis.__rt._resolve = (p, size) =>
+  globalThis.__rt._underlying(globalThis.__rt.from_addr(globalThis.__rt.from_handle(p), size));
+
+// _retire(buf): takes a block out of the heap, and answers with its record. The block
+// is poisoned: emptying the array makes every stale pointer into it read `undefined`
+// rather than the value it used to hold, and the `_freed` set turns a later cast
+// through that pointer into a refusal that says so.
+globalThis.__rt._retire = (buf) => {
+  const block = globalThis.__rt._blocks.get(buf);
+  globalThis.__rt._blocks.delete(buf);
+  globalThis.__rt._freed.add(buf);
+  const base = globalThis.__rt._addrs.get(buf);
+  if (base !== undefined) {
+    globalThis.__rt._addrToBuf.delete(base);
+    globalThis.__rt._addrToSlot.delete(base);
+  }
+  if (Array.isArray(buf)) {
+    // A promoted block was a mirror of its linear memory until now (`to_linear`).
+    if (block?.linear !== undefined) Object.setPrototypeOf(buf, Array.prototype);
+    buf.length = 0;
+  }
+  return block;
+};
+
+// dealloc(ptr, size, align): `__rust_dealloc`.
 globalThis.__rt.dealloc = (p, size, align) => {
   if (p !== null && typeof p === "object" && p.ptr !== undefined && p.meta !== undefined && p.buf === undefined) {
     p = p.ptr;
   }
+  p = globalThis.__rt._resolve(p, 1);
   if (typeof p === "number") {
-    if ((p & 0x80000000) !== 0) {
-      p = globalThis.__rt.from_handle(p);
-    } else if (p >= globalThis.__rt._ADDR_BASE) {
-      const base = (p & ~4095) >>> 0;
-      const resolved = globalThis.__rt._addrToBuf.get(base);
-      if (resolved !== undefined) {
-        globalThis.__rt._addrToBuf.delete(base);
-        p = { buf: resolved, off: p - base };
-      } else {
-        return;
-      }
-    } else {
-      return globalThis.__rt.lin_dealloc(p, size, align);
-    }
+    // A synthetic address nothing is registered at any more names nothing to free.
+    if (p < globalThis.__rt._ADDR_BASE) globalThis.__rt.lin_dealloc(p, size, align);
+    return;
   }
   if (p !== null && typeof p === "object" && p.buf === undefined) {
     const boxed = globalThis.__rt._boxes.get(p);
@@ -321,14 +332,8 @@ globalThis.__rt.dealloc = (p, size, align) => {
     }
   }
   const buf = p === null || typeof p !== "object" ? null : p.buf;
-  if (buf !== null && ArrayBuffer.isView(buf) && globalThis.__rt.U8 && buf.buffer === globalThis.__rt.U8.buffer) {
-    return globalThis.__rt.lin_dealloc((p.off * buf.BYTES_PER_ELEMENT) >>> 0, size, align);
-  }
-  const block = buf === null ? undefined : globalThis.__rt._blocks.get(buf);
-  if (block !== undefined) {
-    globalThis.__rt._blocks.delete(buf);
-    globalThis.__rt._freed.add(buf);
-    if (Array.isArray(buf)) buf.length = 0;
+  if (buf !== null && globalThis.__rt._blocks.has(buf)) {
+    const block = globalThis.__rt._retire(buf);
     if (block.dynBase !== undefined) {
       globalThis.__rt._dyn_headers.delete(block.dynBase);
       globalThis.__rt.lin_dealloc(block.dynBase, block.bytes, block.dynAlign);
@@ -337,11 +342,11 @@ globalThis.__rt.dealloc = (p, size, align) => {
     }
     return;
   }
-  if (buf !== null && buf !== undefined && buf._strMemo) return;
+  const addr = globalThis.__rt.lin_addr(p);
+  if (addr >= 0) return globalThis.__rt.lin_dealloc(addr, size, align);
+  if (buf !== null && buf !== undefined && buf._strShared !== undefined) return;
   if (Array.isArray(buf) && !globalThis.__rt._freed.has(buf)) {
-    if (globalThis.__rt._dangling_of.has(buf)) return;
-    globalThis.__rt._freed.add(buf);
-    buf.length = 0;
+    if (!globalThis.__rt._dangling_of.has(buf)) globalThis.__rt._retire(buf);
     return;
   }
   throw new Error(
@@ -361,23 +366,11 @@ globalThis.__rt.realloc = (p, size, align, new_size) => {
   if (p !== null && typeof p === "object" && p.ptr !== undefined && p.meta !== undefined && p.buf === undefined) {
     p = p.ptr;
   }
-  if (typeof p === "number") {
-    if ((p & 0x80000000) !== 0) {
-      p = globalThis.__rt.from_handle(p);
-    } else if (p >= globalThis.__rt._ADDR_BASE) {
-      const base = (p & ~4095) >>> 0;
-      const resolved = globalThis.__rt._addrToBuf.get(base);
-      if (resolved !== undefined) p = { buf: resolved, off: p - base };
-      else return globalThis.__rt.lin_realloc(p, size, align, new_size);
-    } else {
-      return globalThis.__rt.lin_realloc(p, size, align, new_size);
-    }
-  }
+  p = globalThis.__rt._resolve(p, 1);
   const buf = p === null || typeof p !== "object" ? null : p.buf;
-  if (buf !== null && ArrayBuffer.isView(buf) && globalThis.__rt.U8 && buf.buffer === globalThis.__rt.U8.buffer) {
-    return globalThis.__rt.lin_realloc((p.off * buf.BYTES_PER_ELEMENT) >>> 0, size, align, new_size);
-  }
   const block = buf === null ? undefined : globalThis.__rt._heap_block(buf);
+  const addr = block === undefined ? globalThis.__rt.lin_addr(p) : -1;
+  if (addr >= 0) return globalThis.__rt.lin_realloc(addr, size, align, new_size);
   if (block === undefined) {
     if (Array.isArray(buf) && !globalThis.__rt._freed.has(buf)) {
       const es = size > 0 && buf.length > 0 ? size / buf.length : 1;
@@ -390,8 +383,7 @@ globalThis.__rt.realloc = (p, size, align, new_size) => {
     );
   }
   if (block.linear !== undefined) {
-    globalThis.__rt._blocks.delete(buf);
-    if (Array.isArray(buf)) buf.length = 0;
+    globalThis.__rt._retire(buf);
     return globalThis.__rt.lin_realloc(block.linear, size, align, new_size);
   }
   if (new_size % block.es !== 0) {
@@ -428,39 +420,22 @@ globalThis.__rt.vec_alloc_zeroed = (cap, mk) => {
   return { buf: a, off: 0 };
 };
 
-globalThis.__rt.vec_realloc = (p, old_cap, new_cap, elem_size, align) => {
-  if (old_cap === 0) return { buf: new Array(new_cap), off: 0 };
-  if (typeof p === "number") {
-    if ((p & 0x80000000) !== 0) {
-      p = globalThis.__rt.from_handle(p);
-    } else if (p >= globalThis.__rt._ADDR_BASE) {
-      const base = (p & ~4095) >>> 0;
-      const b = globalThis.__rt._addrToBuf.get(base);
-      if (b !== undefined) p = { buf: b, off: ((p - base) / (elem_size || 1)) | 0 };
-    } else if (p >= 4096) {
-      return globalThis.__rt.lin_realloc(p, old_cap * elem_size, align, new_cap * elem_size);
-    } else {
-      return { buf: new Array(new_cap), off: 0 };
-    }
-  }
-  if (p === null || typeof p !== "object" || p.buf === undefined) {
-    return { buf: new Array(new_cap), off: 0 };
-  }
-  if (globalThis.__rt._dangling_of.has(p.buf)) {
-    return { buf: new Array(new_cap), off: 0 };
-  }
-  if (ArrayBuffer.isView(p.buf) && globalThis.__rt.U8 && p.buf.buffer === globalThis.__rt.U8.buffer) {
-    const addr = (p.off * p.buf.BYTES_PER_ELEMENT) >>> 0;
+// `kind` is the element's kind, for the storage that turns out to be linear: a buffer
+// handed in from JavaScript, or one that was moved there (see `to_linear`).
+globalThis.__rt.vec_realloc = (p, old_cap, new_cap, elem_size, align, kind) => {
+  p = globalThis.__rt._resolve(p, elem_size);
+  const addr = old_cap === 0 ? -1 : globalThis.__rt.lin_addr(p);
+  if (addr >= 4096) {
+    if (globalThis.__rt._blocks.has(p.buf)) globalThis.__rt._retire(p.buf);
     const next = globalThis.__rt.lin_realloc(addr, old_cap * elem_size, align, new_cap * elem_size);
-    return { buf: globalThis.__rt.U8, off: next };
+    return globalThis.__rt.lin_slot(next, kind);
+  }
+  if (old_cap === 0 || p === null || typeof p !== "object" || p.buf === undefined
+      || globalThis.__rt._dangling_of.has(p.buf)) {
+    return { buf: new Array(new_cap), off: 0 };
   }
   const blk = globalThis.__rt._blocks.get(p.buf);
   if (blk !== undefined) {
-    if (blk.linear !== undefined) {
-      globalThis.__rt._blocks.delete(p.buf);
-      if (Array.isArray(p.buf)) p.buf.length = 0;
-      return globalThis.__rt.lin_realloc(blk.linear, old_cap * elem_size, align, new_cap * elem_size);
-    }
     blk.bytes = new_cap * elem_size;
     blk.es = elem_size;
     blk.fresh = false;
@@ -471,83 +446,42 @@ globalThis.__rt.vec_realloc = (p, old_cap, new_cap, elem_size, align) => {
 
 globalThis.__rt.vec_dealloc = (p, cap, elem_size, align) => {
   if (cap === 0) return;
-  if (typeof p === "number") {
-    if ((p & 0x80000000) !== 0) {
-      p = globalThis.__rt.from_handle(p);
-    } else if (p >= globalThis.__rt._ADDR_BASE) {
-      const base = (p & ~4095) >>> 0;
-      const b = globalThis.__rt._addrToBuf.get(base);
-      if (b !== undefined) {
-        globalThis.__rt._addrToBuf.delete(base);
-        p = { buf: b, off: 0 };
-      } else {
-        return;
-      }
-    } else if (p >= 4096) {
-      return globalThis.__rt.lin_dealloc(p, cap * elem_size, align);
-    } else {
-      return;
-    }
-  }
+  p = globalThis.__rt._resolve(p, elem_size);
+  const addr = globalThis.__rt.lin_addr(p);
+  if (addr >= 4096 && addr < globalThis.__rt._ADDR_BASE) globalThis.__rt.lin_dealloc(addr, cap * elem_size, align);
   if (p === null || typeof p !== "object" || p.buf === undefined) return;
-  if (ArrayBuffer.isView(p.buf) && globalThis.__rt.U8 && p.buf.buffer === globalThis.__rt.U8.buffer) {
-    return globalThis.__rt.lin_dealloc((p.off * p.buf.BYTES_PER_ELEMENT) >>> 0, cap * elem_size, align);
-  }
-  if (globalThis.__rt._dangling_of.has(p.buf)) return;
-  const blk = globalThis.__rt._blocks.get(p.buf);
-  if (blk !== undefined) {
-    globalThis.__rt._blocks.delete(p.buf);
-    globalThis.__rt._freed.add(p.buf);
-    if (blk.linear !== undefined) {
-      globalThis.__rt.lin_dealloc(blk.linear, cap * elem_size, align);
-    }
-  }
-  if (Array.isArray(p.buf)) p.buf.length = 0;
+  if (globalThis.__rt._blocks.has(p.buf)) globalThis.__rt._retire(p.buf);
+  else if (Array.isArray(p.buf) && !globalThis.__rt._dangling_of.has(p.buf)) p.buf.length = 0;
 };
 
+// vec_from_raw(p, cap, elem_size, kind): the storage of a `Vec` built out of raw parts.
+// A `Vec` in the object model keeps its elements in an array, so a linear buffer (one
+// that JavaScript filled, for instance) is decoded into one and given back, and so is a
+// buffer of another type (`Vec<u8>` taken apart and put together as a `Vec<i8>`, or the
+// same with two structs), and one of arrays whose elements are put in a row
+// (`into_flattened`).
 globalThis.__rt.vec_from_raw = (p, cap, elem_size, kind) => {
-  if (typeof p === "number") {
-    if ((p & 0x80000000) !== 0) return globalThis.__rt.from_handle(p);
-    if (p >= globalThis.__rt._ADDR_BASE) {
-      const base = (p & ~4095) >>> 0;
-      const b = globalThis.__rt._addrToBuf.get(base);
-      if (b !== undefined) {
-        return { buf: b, off: elem_size > 0 ? ((p - base) / elem_size) | 0 : 0 };
-      }
-    }
-    if (cap === 0 || p < 4096) {
-      return globalThis.__rt._dangling(p > 0 && p < 4096 ? p : 1);
-    }
-    const a = new Array(cap);
-    const rt = globalThis.__rt;
-    const dv = rt.DV;
-    const stride = elem_size || 1;
-    for (let i = 0; i < cap; i++) {
-      const o = (p + i * stride) >>> 0;
-      if (kind === "u8" || !kind) a[i] = rt.U8[o];
-      else if (kind === "i8") a[i] = dv.getInt8(o);
-      else if (kind === "bool") a[i] = rt.U8[o] !== 0;
-      else if (kind === "u16") a[i] = dv.getUint16(o, true);
-      else if (kind === "i16") a[i] = dv.getInt16(o, true);
-      else if (kind === "u32") a[i] = dv.getUint32(o, true);
-      else if (kind === "i32") a[i] = dv.getInt32(o, true);
-      else if (kind === "f32") a[i] = dv.getFloat32(o, true);
-      else if (kind === "f64") a[i] = dv.getFloat64(o, true);
-      else if (kind === "u64") a[i] = dv.getBigUint64(o, true);
-      else if (kind === "i64") a[i] = dv.getBigInt64(o, true);
-      else a[i] = rt.U8[o];
-    }
-    if (rt.lin_is_live(p)) rt.lin_dealloc(p, cap * stride, 1);
+  const rt = globalThis.__rt;
+  const flat = rt._flat_of.get(p?.buf);
+  if (flat !== undefined || rt._is_view(p)) {
+    const { buf } = p;
+    const a = Array.from({ length: cap }, (_, i) => rt._own(buf[p.off + i]));
+    const from = (flat ?? rt._place(p)).buf;
+    if (rt._blocks.has(from)) rt._retire(from);
     return { buf: a, off: 0 };
   }
-  if (p !== null && typeof p === "object" && p.buf !== undefined) {
-    if (ArrayBuffer.isView(p.buf) && globalThis.__rt.U8 && p.buf.buffer === globalThis.__rt.U8.buffer) {
-      const addr = (p.off * p.buf.BYTES_PER_ELEMENT) >>> 0;
-      return globalThis.__rt.vec_from_raw(addr, cap, elem_size, kind);
-    }
-    return p;
+  p = rt._resolve(p, elem_size);
+  if (typeof p === "number" && (cap === 0 || p < 4096)) return rt._dangling(p > 0 && p < 4096 ? p : 1);
+  const addr = rt.lin_addr(p);
+  if (addr < 0) return p;
+  if (kind === undefined && elem_size > 1) {
+    throw new Error("rustc_codegen_js: a `Vec` of " + elem_size + "-byte aggregates cannot be built out of linear memory");
   }
-  return p;
+  const { load } = rt.elem_codec(kind ?? "u8");
+  const a = new Array(cap);
+  for (let i = 0; i < cap; i++) a[i] = load(addr + i * elem_size);
+  if (rt.lin_is_live(addr)) rt.lin_dealloc(addr, cap * elem_size, 1);
+  return { buf: a, off: 0 };
 };
 
 globalThis.__rt.vec_clear_slot = (p) => {
@@ -577,21 +511,17 @@ globalThis.__rt.box_new = (x) => {
 };
 
 globalThis.__rt.rc_from_raw = (p, offset) => {
-  if (typeof p === "number") {
-    if ((p & 0x80000000) !== 0) p = globalThis.__rt.from_handle(p);
-    else {
-      const base = (p - (offset >>> 0)) >>> 0;
-      return globalThis.__rt._dyn_headers.get(base) ?? base;
-    }
+  p = globalThis.__rt.from_handle(p);
+  const addr = globalThis.__rt.lin_addr(p);
+  if (addr >= 0) {
+    const base = (addr - (offset >>> 0)) >>> 0;
+    const owner = globalThis.__rt._dyn_headers.get(base) ?? base;
+    return p.len !== undefined ? { ptr: owner, meta: p.len } : owner;
   }
   if (p === null || typeof p !== "object") return p;
   if (p.ptr !== undefined && p.buf === undefined) {
     const inner = globalThis.__rt.rc_from_raw(p.ptr, offset);
     return { ptr: inner, meta: p.meta };
-  }
-  if (globalThis.__rt.U8 !== undefined && p.buf === globalThis.__rt.U8) {
-    const addr = ((p.off >>> 0) - (offset >>> 0)) >>> 0;
-    return p.len !== undefined ? { ptr: addr, meta: p.len } : addr;
   }
   if (p.len !== undefined && Array.isArray(p.buf) && p.off === 1) {
     return { ptr: { buf: p.buf, off: 0 }, meta: p.len };

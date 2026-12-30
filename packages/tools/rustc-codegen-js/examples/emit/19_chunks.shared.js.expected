@@ -1,5 +1,6 @@
 import { __rt } from "./shim.js";
-function x19_chunks$shared_add$h1(x) {
+let x19_chunks$UNIT$h1 = [1];
+function x19_chunks$shared_add$h2(x) {
   return x + x | 0;
 }
-export { x19_chunks$mini_core$print_i32$h2, x19_chunks$mini_core$print_str$h3, x19_chunks$shared_add$h1 };
+export { x19_chunks$UNIT$h1, x19_chunks$mini_core$print_i32$h3, x19_chunks$mini_core$print_str$h4, x19_chunks$shared_add$h2 };

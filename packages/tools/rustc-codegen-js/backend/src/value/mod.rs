@@ -5,7 +5,7 @@
 //!
 //! * `i8..=i32`, `u8..=u32`, `isize`/`usize`, `char`, `f32`/`f64` are JS numbers, `bool` is a JS
 //!   boolean, `&str` is a JS string.
-//! * `i64`/`u64`/`i128`/`u128` are JS **BigInt**s — see [`IntRepr`].
+//! * `i64`/`u64`/`i128`/`u128` are JS **BigInt**s — see `numeric`.
 //! * A struct is an object keyed by field name; a field whose name is a number (a tuple struct)
 //!   is keyed `_0`, `_1`, ... so the key stays a plain identifier.
 //! * Tuples, arrays and closure environments are JS arrays.
@@ -31,17 +31,15 @@
 //! contract's cells.
 
 use rustc_abi::{FIRST_VARIANT, FieldIdx, Size, TagEncoding, VariantIdx, Variants};
-use rustc_middle::ty::{self, AdtDef, ScalarInt, Ty, TyCtxt};
+use rustc_middle::ty::{self, AdtDef, Ty, TyCtxt};
 
 use crate::jsast::{self, Expr};
 use crate::naming::Namer;
 
-mod clone;
 mod enums;
 mod field;
 mod int;
 
-pub(crate) use clone::*;
 pub(crate) use enums::*;
 pub(crate) use field::*;
 pub(crate) use int::*;

@@ -1,23 +1,27 @@
 import { __rt } from "./shim.js";
+let x19_chunks$UNIT$h1 = [1];
+let x19_chunks$STEP$h2 = [{ buf: x19_chunks$UNIT$h1, off: 0 }];
 function __island_a() {
-  x19_chunks$mini_core$print_str$h1("a");
-  x19_chunks$mini_core$print_i32$h2(x19_chunks$only_a$h3(20));
+  x19_chunks$mini_core$print_str$h3("a");
+  x19_chunks$mini_core$print_i32$h4(x19_chunks$only_a$h5(20));
 }
 function __island_b() {
-  x19_chunks$mini_core$print_str$h1("b");
-  x19_chunks$mini_core$print_i32$h2(x19_chunks$only_b$h4(20));
+  x19_chunks$mini_core$print_str$h3("b");
+  x19_chunks$mini_core$print_i32$h4(x19_chunks$only_b$h6(20));
 }
 function rust_entry() {
   __island_a();
   __island_b();
 }
-function x19_chunks$only_a$h3(x) {
-  return x19_chunks$shared_add$h5(x) + 1 | 0;
+function x19_chunks$only_a$h5(x) {
+  let _2 = x19_chunks$shared_add$h7(x);
+  return _2 + x19_chunks$STEP$h2[0].buf[x19_chunks$STEP$h2[0].off] | 0;
 }
-function x19_chunks$only_b$h4(x) {
-  return x19_chunks$shared_add$h5(x) - 1 | 0;
+function x19_chunks$only_b$h6(x) {
+  let _2 = x19_chunks$shared_add$h7(x);
+  return _2 - x19_chunks$UNIT$h1[0] | 0;
 }
-function x19_chunks$shared_add$h5(x) {
+function x19_chunks$shared_add$h7(x) {
   return x + x | 0;
 }
 export { __island_a, __island_b, rust_entry };

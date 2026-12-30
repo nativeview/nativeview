@@ -249,22 +249,10 @@ fn flatten_redirects(redirects: &mut HashMap<String, String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::item::{ItemMap, Linkage};
+    use crate::item::Linkage;
 
     fn make_fn(name: &str, body: &str, refs: &[&str], linkage: Linkage) -> LinkItem {
-        LinkItem {
-            name: JsName::new(name.to_owned()),
-            kind: ItemKind::Fn,
-            js: format!("function {name}{body}\n"),
-            refs: refs.iter().map(|r| JsName::new((*r).to_owned())).collect(),
-            zombies: Vec::new(),
-            seeds: Vec::new(),
-            ir: None,
-            linkage,
-            debug_path: name.to_owned(),
-            map: ItemMap::default(),
-            dts: None,
-        }
+        LinkItem::for_test(name, ItemKind::Fn, &format!("function {name}{body}\n"), refs, linkage)
     }
 
     #[test]
@@ -327,19 +315,13 @@ mod tests {
         ] {
             table.insert(
                 JsName::new(name.into()),
-                LinkItem {
-                    name: JsName::new(name.into()),
-                    kind: ItemKind::Vtable,
-                    js: js.into(),
-                    refs: BTreeSet::from([JsName::new("fn$h1".into())]),
-                    zombies: Vec::new(),
-                    seeds: Vec::new(),
-                    ir: None,
-                    linkage: Linkage::internal(),
-                    debug_path: name.into(),
-                    map: ItemMap::default(),
-                    dts: None,
-                },
+                LinkItem::for_test(
+                    name,
+                    ItemKind::Vtable,
+                    js,
+                    &["fn$h1"],
+                    Linkage::internal(),
+                ),
             );
         }
         let caller = make_fn(

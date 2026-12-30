@@ -302,7 +302,7 @@ fn fold_fn_ir(
 
         let mut succs: Vec<usize> = Vec::new();
         match &block.term {
-            IrTerm::Goto(t) | IrTerm::Drop { target: t, .. } | IrTerm::Assert { target: t, .. } => {
+            IrTerm::Goto(t) | IrTerm::Drop { target: t, .. } => {
                 succs.push(*t as usize);
             }
             IrTerm::Call { callee, args, dest, target, .. } => {
@@ -469,7 +469,6 @@ fn fold_fn_ir(
                     changed = true;
                 }
             }
-            IrTerm::Assert { .. } => {}
             IrTerm::Call { callee, args, dest, target: Some(next), .. } => {
                 if let IrCallee::Direct(f) = callee
                     && call_arg_targets.contains(f)

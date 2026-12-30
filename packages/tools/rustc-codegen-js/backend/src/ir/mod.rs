@@ -8,6 +8,8 @@
 
 pub(crate) mod body;
 pub(crate) mod extract;
+#[cfg(test)]
+pub(crate) mod testing;
 pub(crate) mod types;
 
 pub(crate) use body::IrItem;

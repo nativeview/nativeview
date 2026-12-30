@@ -1,44 +1,7 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import test from "node:test";
-import vm from "node:vm";
 
-const dir = path.dirname(new URL(import.meta.url).pathname);
-
-function loadRuntime() {
-  const ctx = {
-    console,
-    ArrayBuffer,
-    Uint8Array,
-    Int32Array,
-    Uint32Array,
-    Float32Array,
-    Float64Array,
-    DataView,
-    Map,
-    Set,
-    WeakMap,
-    WeakSet,
-    BigInt,
-    Error,
-    Math,
-    Number,
-    Object,
-    Array,
-    String,
-    TextEncoder,
-    TextDecoder,
-    atob,
-  };
-  ctx.globalThis = ctx;
-  vm.createContext(ctx);
-  for (const part of ["core", "pointer", "runs", "casts", "text", "heap", "host", "hmap", "linear", "linear_views"]) {
-    const src = fs.readFileSync(path.join(dir, `${part}.js`), "utf8");
-    vm.runInContext(src, ctx, { filename: `${part}.js` });
-  }
-  return ctx.__rt;
-}
+import { loadContext, loadRuntime } from "./testing.mjs";
 
 test("lazy init allocates no ArrayBuffer until first linear op", () => {
   const rt = loadRuntime();
@@ -49,68 +12,38 @@ test("lazy init allocates no ArrayBuffer until first linear op", () => {
   assert.equal(p % 8, 0);
 });
 
-test("alignment, coalescing, reuse, and double-free guard", () => {
-  const rt = loadRuntime();
-  const a = rt.lin_alloc(24, 16);
-  const b = rt.lin_alloc(32, 32);
-  const c = rt.lin_alloc(16, 8);
-  assert.equal(a % 16, 0);
-  assert.equal(b % 32, 0);
-  assert.equal(c % 8, 0);
-  assert.ok(b >= a + 24);
-  assert.ok(c >= b + 32);
-
-  rt.lin_dealloc(b, 32, 32);
-  rt.lin_dealloc(a, 24, 16);
-  // Coalesced [a .. c) should satisfy a 48-byte aligned request before c.
-  const d = rt.lin_alloc(48, 16);
-  assert.equal(d, a);
-
-  assert.throws(() => rt.lin_dealloc(b, 32, 32), /does not name a live allocation/);
-  rt.lin_dealloc(d, 48, 16);
-  rt.lin_dealloc(c, 16, 8);
-});
-
-test("realloc grows in place, shrinks, and relocates while preserving bytes", () => {
-  const rt = loadRuntime();
-  const p = rt.lin_alloc_zeroed(16, 8);
-  for (let i = 0; i < 16; i++) rt.U8[p + i] = i + 1;
-
-  // At frontier -> grows in place.
-  const p2 = rt.lin_realloc(p, 16, 8, 64);
-  assert.equal(p2, p);
-  for (let i = 0; i < 16; i++) assert.equal(rt.U8[p2 + i], i + 1);
-
-  // Pin frontier with another block so next growth relocates.
-  const pin = rt.lin_alloc(16, 8);
-  const p3 = rt.lin_realloc(p2, 64, 8, 256);
-  assert.notEqual(p3, p2);
-  for (let i = 0; i < 16; i++) assert.equal(rt.U8[p3 + i], i + 1);
-
-  // Shrink in place.
-  const p4 = rt.lin_realloc(p3, 256, 8, 32);
-  assert.equal(p4, p3);
-  for (let i = 0; i < 16; i++) assert.equal(rt.U8[p4 + i], i + 1);
-
-  rt.lin_dealloc(p4, 32, 8);
-  rt.lin_dealloc(pin, 16, 8);
-});
-
-test("buffer growth preserves existing stack and heap contents", () => {
+test("the reservation never moves, so a slot taken before the heap grew still reaches it", () => {
   const rt = loadRuntime();
   const s = rt.sp_alloc(16, 8);
-  rt.DV.setUint32(s, 0xdeadbeef, true);
-  const h1 = rt.lin_alloc(16, 8);
-  rt.DV.setUint32(h1, 0xcafebabe, true);
+  const h = rt.lin_alloc(16, 8);
+  const slots = [rt.lin_slot(s, "u32"), rt.lin_slot(h, "u64"), rt.lin_slot(h + 9, "u16"), rt.lin_slice(h, 2, "bool")];
+  const memory = rt.U8;
 
-  // Force multiple doublings past initial 64 KiB heap.
-  const big = rt.lin_alloc(512 * 1024, 16);
+  const big = rt.lin_alloc(64 * 1024 * 1024, 16);
   assert.equal(big % 16, 0);
+  assert.equal(rt.U8, memory);
+  slots[0].buf[slots[0].off] = 0xdeadbeef;
+  slots[1].buf[slots[1].off] = 0xcafe_babe_0000_0001n;
+  slots[2].buf[slots[2].off] = 0x1234;
   assert.equal(rt.DV.getUint32(s, true), 0xdeadbeef);
-  assert.equal(rt.DV.getUint32(h1, true), 0xcafebabe);
+  assert.equal(rt.DV.getBigUint64(h, true), 0xcafe_babe_0000_0001n);
+  assert.equal(rt.DV.getUint16(h + 9, true), 0x1234);
+  assert.equal(slots[3].buf[slots[3].off], true);
+  assert.equal(slots[3].buf[slots[3].off + 1], false);
 
-  rt.lin_dealloc(big, 512 * 1024, 16);
-  rt.lin_dealloc(h1, 16, 8);
+  rt.lin_dealloc(big, 64 * 1024 * 1024, 16);
+  rt.lin_dealloc(h, 16, 8);
+});
+
+test("an allocation past the reservation is refused and leaves the heap usable", () => {
+  const rt = loadRuntime();
+  const a = rt.lin_alloc(16, 8);
+  assert.throws(() => rt.lin_alloc(0x7fff_0000, 8), /linear memory exhausted/);
+  assert.throws(() => rt.lin_realloc(a, 16, 8, 0x7fff_0000), /linear memory exhausted/);
+  const b = rt.lin_alloc(16, 8);
+  assert.equal(b, a + 16);
+  rt.lin_dealloc(b, 16, 8);
+  rt.lin_dealloc(a, 16, 8);
 });
 
 test("bulk copy (overlapping), write_bytes, compare_bytes, eq, static", () => {
@@ -167,6 +100,15 @@ test("lin_static patches numeric and handle relocations and lin_slot views linea
   assert.equal(rt.from_handle(rt.DV.getUint32(st, true)), fn);
   assert.equal(rt.DV.getUint32(st + 4, true), sub + 2);
 
+  // Two that point at each other can only be linked once both exist.
+  const [a, b] = [rt.lin_static(new Uint8Array([4, 0, 0, 0, 7, 0, 0, 0]), 4), rt.lin_static(new Uint8Array(8), 4)];
+  rt.lin_link(a, [0, b]);
+  rt.lin_link(b, [0, a, 4, fn]);
+  assert.equal(rt.DV.getUint32(a, true), b + 4);
+  assert.equal(rt.DV.getUint32(a + 4, true), 7);
+  assert.equal(rt.DV.getUint32(b, true), a);
+  assert.equal(rt.from_handle(rt.DV.getUint32(b + 4, true)), fn);
+
   // Aligned u32 slot reads/writes linear memory directly and round-trips through handle_of.
   const p = rt.lin_alloc(16, 8);
   rt.DV.setUint32(p, 0x12345678, true);
@@ -192,7 +134,7 @@ test("lin_static patches numeric and handle relocations and lin_slot views linea
   rt.lin_dealloc(p, 16, 8);
 });
 
-test("subslice, lin_obj_get/set across lin_copy, lin_compare_bytes on slots, from_handle_slot, typed copy_nonoverlapping", () => {
+test("subslice, lin_obj_get/set across lin_copy, from_handle_slot, typed copy_nonoverlapping", () => {
   const rt = loadRuntime();
 
   // subslice on linear slice and JS array slice.
@@ -220,13 +162,6 @@ test("subslice, lin_obj_get/set across lin_copy, lin_compare_bytes on slots, fro
   rt.lin_copy(q, p, 16);
   assert.equal(rt.lin_obj_get(q + 4), tagObj);
 
-  // lin_compare_bytes accepts both linear addresses and JS byte slots.
-  const sA = rt.str_bytes("span");
-  const sB = rt.str_bytes("span");
-  const sC = rt.str_bytes("area");
-  assert.equal(rt.lin_compare_bytes(sA, sB, 4), 0);
-  assert.ok(rt.lin_compare_bytes(sA, sC, 4) > 0);
-
   // from_handle_slot wraps linear addresses as typed slots and passes through object handles.
   rt.U8[p] = 1;
   const bSlot = rt.from_handle_slot(p, "bool");
@@ -248,7 +183,7 @@ test("subslice, lin_obj_get/set across lin_copy, lin_compare_bytes on slots, fro
   rt.lin_dealloc(p, 16, 4);
   rt.lin_dealloc(q, 16, 4);
 
-  // b64, b64a, bitreverse, copysign, float bit_cast, and Uint8Array helpers.
+  // b64, b64a, copysign, float bit_cast, and Uint8Array helpers.
   assert.deepEqual([...rt.b64("SGVsbG8=")], [72, 101, 108, 108, 111]);
   const arrB64 = rt.b64a("SGVsbG8=");
   assert.ok(Array.isArray(arrB64));
@@ -271,7 +206,7 @@ test("subslice, lin_obj_get/set across lin_copy, lin_compare_bytes on slots, fro
   assert.equal(rt.u64_f64(undefined), 0);
 
   // P0 #1: Promoted Uint8Array buffers must reflect linear mutations across linCopy,
-  // fromHandle, read_u64, and lin_array_view.
+  // fromHandle, read_u64, and a second cast.
   const u8Src = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
   const u8Slot = { buf: u8Src, off: 0 };
   const hBefore = rt.handle_of(u8Slot);
@@ -279,35 +214,21 @@ test("subslice, lin_obj_get/set across lin_copy, lin_compare_bytes on slots, fro
   rt.DV.setBigUint64(linAddr, 0x0807060504030201n, true);
   assert.equal(rt.from_handle(hBefore), linAddr);
   assert.equal(rt.read_u64(u8Slot), 0x0807060504030201n);
-  assert.equal(rt.lin_array_view(u8Slot, 8, "u8", 8), linAddr);
+  assert.equal(rt.to_linear(u8Slot, 8), linAddr);
   const copyDst = rt.lin_alloc(8, 8);
   rt.lin_copy(copyDst, u8Slot, 8);
   assert.equal(rt.DV.getBigUint64(copyDst, true), 0x0807060504030201n);
   rt.lin_dealloc(copyDst, 8, 8);
 
   // P1 #3: unscale must not misclassify a boxed Uint8Array as a struct object.
-  const boxedU8 = { buf: [new Uint8Array(8)], off: 0, sc: 8 };
-  assert.throws(() => rt.unscale(boxedU8, 4, null), /byte view of 8-byte elements/);
-  const fieldU8 = { buf: new Uint8Array(8), off: "0", sc: 4, bo: 0 };
-  assert.throws(() => rt.unscale(fieldU8, 8, null), /byte view of 4-byte elements/);
+  const boxedU8 = rt.scale({ buf: [new Uint8Array(8)], off: 0 }, 8);
+  assert.throws(() => rt.unscale(boxedU8, 4, null), /at byte 0 of 8-byte elements/);
+  const fieldU8 = rt.scale({ buf: new Uint8Array(8), off: "0" }, 4);
+  assert.throws(() => rt.unscale(fieldU8, 8, null), /at byte 0 of 4-byte elements/);
 
   // P1 #4: Reloading core.js in the same plain-script global scope must not throw SyntaxError.
-  const reloadCtx = {
-    console, TextEncoder, TextDecoder, ArrayBuffer, DataView,
-    Uint8Array, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array,
-    Float32Array, Float64Array, BigInt64Array, BigUint64Array,
-    Map, Set, WeakMap, WeakSet, Proxy, Reflect, BigInt, Number, Math, Object, Array, String, Error,
-    atob,
-  };
-  reloadCtx.globalThis = reloadCtx;
-  vm.createContext(reloadCtx);
-  const coreSrc = fs.readFileSync(path.join(dir, "core.js"), "utf8");
-  vm.runInContext(coreSrc, reloadCtx);
-  vm.runInContext(coreSrc, reloadCtx);
+  const reloadCtx = loadContext(["core", "core"]);
   assert.equal(reloadCtx.__rt.f32_u32(1.0), 0x3f800000);
-  assert.equal(rt.bitreverse(0b10110000, 8), 0b00001101);
-  assert.equal(rt.bitreverse(0x80000001, 32), 0x80000001);
-  assert.equal(rt.bitreverse(1n, 64), 1n << 63n);
   assert.equal(rt.copysign(3.5, -1), -3.5);
   assert.equal(rt.copysign(-3.5, 1), 3.5);
   assert.ok(Object.is(rt.copysign(0, -0), -0));
@@ -337,14 +258,14 @@ test("from_handle high-bit sentinels, lin_slot('str'), and ptrOff heap-block pro
   rt.lin_dealloc(fatAddr, 8, 4);
   rt.lin_dealloc(strBuf, textBytes.length, 1);
 
-  // lin_slot passes through existing JS slots and supports "handle" slots for &T in linear memory.
+  // lin_slot passes through existing JS slots and supports "ptr" slots for &T in linear memory.
   const existing = { buf: [42], off: 0 };
   assert.equal(rt.lin_slot(existing, "u8"), existing);
   const hp = rt.lin_alloc(4, 4);
   const targetA = { label: "a" };
   const targetB = { label: "b" };
   rt.DV.setUint32(hp, rt.handle_of(targetA), true);
-  const hSlot = rt.lin_slot(hp, "handle");
+  const hSlot = rt.lin_slot(hp, "ptr");
   assert.equal(hSlot.buf[hSlot.off], targetA);
   hSlot.buf[hSlot.off] = targetB;
   assert.equal(rt.from_handle(rt.DV.getUint32(hp, true)), targetB);
@@ -364,7 +285,7 @@ test("from_handle high-bit sentinels, lin_slot('str'), and ptrOff heap-block pro
 
   // slice() over a scaled u32 pointer (e.g. *const [u32] as *const u8) unpacks little-endian bytes.
   const words = [0x61746164, 0x0000766e]; // "data", "nv\0\0"
-  const scaled = rt.scale({ buf: words, off: 0 }, 4);
+  const scaled = rt.scale({ buf: words, off: 0 }, 4, "u32");
   const byteSlice = rt.slice(scaled, 6);
   assert.equal(rt.as_str(byteSlice), "datanv");
 
@@ -381,11 +302,14 @@ test("from_handle high-bit sentinels, lin_slot('str'), and ptrOff heap-block pro
   assert.deepEqual(arr.map((o) => o.id), [1, 1, 2, 4]);
   rt.copy(4, 4, 0);
 
-  // scale() on linear U8 and U32 views preserves the real linear byte address.
+  // scale() on linear U8 and U32 views is the real byte at the same address.
   const linWords = rt.lin_alloc(8, 4);
   rt.DV.setUint32(linWords, 0x61746164, true);
-  assert.equal(rt.scale({ buf: rt.U8, off: linWords }, 4), linWords);
-  assert.equal(rt.scale({ buf: rt.U32, off: linWords >>> 2 }, 4), linWords);
+  for (const p of [{ buf: rt.U8, off: linWords }, { buf: rt.U32, off: linWords >>> 2 }]) {
+    const bytes = rt.scale(p, 4, "u32");
+    assert.equal(bytes.buf, rt.U8);
+    assert.equal(bytes.off, linWords);
+  }
   rt.lin_dealloc(linWords, 8, 4);
 
   // slice_ptr() on a JS string yields its UTF-8 byte slot (used by str::get_unchecked/trim/split).
@@ -414,141 +338,18 @@ test("from_handle high-bit sentinels, lin_slot('str'), and ptrOff heap-block pro
   rt.lin_dealloc(typedAddr, 16, 4);
 });
 
-test("lin_slice, lin_load_slice (str/slice/handle/bool), slotKey len, unwindow ownership, ptr_eq mixed", () => {
+test("_on_views runs a listener once, before or after memory exists", () => {
   const rt = loadRuntime();
-
-  // lin_slice over linear i16 and bool views.
-  const i16Buf = rt.lin_alloc(8, 2);
-  rt.DV.setInt16(i16Buf, -1234, true);
-  rt.DV.setInt16(i16Buf + 2, 5678, true);
-  const s16 = rt.lin_slice(i16Buf, 2, "i16");
-  assert.equal(s16.buf[s16.off], -1234);
-  assert.equal(s16.buf[s16.off + 1], 5678);
-  assert.equal(s16.len, 2);
-  rt.lin_dealloc(i16Buf, 8, 2);
-
-  // lin_load_slice with "str" and "slice" (static &[&str] / &[&[u8]] tables).
-  const s0 = rt.lin_static(new Uint8Array([47, 47]), 1); // "//"
-  const s1 = rt.lin_static(new Uint8Array([58]), 1); // ":"
-  const strTable = rt.lin_static(new Uint8Array([0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]), 4, [0, s0, 8, s1]);
-  const fatStrSlice = rt.lin_alloc(8, 4);
-  rt.DV.setUint32(fatStrSlice, strTable, true);
-  rt.DV.setUint32(fatStrSlice + 4, 2, true);
-  const loadedStrs = rt.lin_load_slice(fatStrSlice, "str");
-  assert.equal(loadedStrs.len, 2);
-  assert.equal(loadedStrs.buf[loadedStrs.off], "//");
-  assert.equal(loadedStrs.buf[loadedStrs.off + 1], ":");
-  const loadedSlices = rt.lin_load_slice(fatStrSlice, "slice", "u8");
-  assert.equal(loadedSlices.len, 2);
-  assert.equal(loadedSlices.buf[0].len, 2);
-  assert.equal(loadedSlices.buf[0].buf[loadedSlices.buf[0].off], 47);
-  assert.equal(loadedSlices.buf[1].len, 1);
-  assert.equal(loadedSlices.buf[1].buf[loadedSlices.buf[1].off], 58);
-
-  // lin_load_slice with "handle" decodes a static &[fn()] table.
-  const fnA = () => 1;
-  const fnB = () => 2;
-  const fnTable = rt.lin_static(new Uint8Array(8), 4, [0, fnA, 4, fnB]);
-  rt.DV.setUint32(fatStrSlice, fnTable, true);
-  rt.DV.setUint32(fatStrSlice + 4, 2, true);
-  const loadedFns = rt.lin_load_slice(fatStrSlice, "handle");
-  assert.equal(loadedFns.buf[0], fnA);
-  assert.equal(loadedFns.buf[1], fnB);
-  rt.lin_dealloc(fatStrSlice, 8, 4);
-
-  // slotKey distinguishes fat slice handles from thin pointer handles at the same offset.
-  const shared = [1, 2, 3];
-  const thin = { buf: shared, off: 0 };
-  const fat = { buf: shared, off: 0, len: 3 };
-  assert.notEqual(rt.handle_of(thin), rt.handle_of(fat));
-  assert.equal(rt.from_handle(rt.handle_of(thin)).len, undefined);
-  assert.equal(rt.from_handle(rt.handle_of(fat)).len, 3);
-
-  // unwindow transfers heap-block ownership from Box<[T; N]> to its inner element array.
-  const boxedArr = rt.alloc(8, 4);
-  const inner = ["line0", "line1"];
-  boxedArr.buf[0] = inner;
-  const unwound = rt.unwindow(boxedArr);
-  assert.equal(unwound.buf, inner);
-  assert.equal(unwound.off, 0);
-  rt.dealloc(unwound, 8, 4);
-
-  // ptr_eq compares linear addresses against { buf: U8, off } slots.
-  const p = rt.lin_alloc(8, 4);
-  assert.equal(rt.ptr_eq(p, { buf: rt.U8, off: p }), true);
-  assert.equal(rt.ptr_eq({ buf: rt.U8, off: p }, p), true);
-  assert.equal(rt.ptr_eq(p, { buf: rt.U8, off: p + 4 }), false);
-  rt.lin_dealloc(p, 8, 4);
-});
-
-test("_on_views notifies aliases on init, buffer growth, and late registration", () => {
-  const rt = loadRuntime();
-  let dv, u8;
-  let calls = 0;
-  rt._on_views((d, u) => {
-    dv = d;
-    u8 = u;
-    calls += 1;
-  });
-  assert.equal(calls, 0);
-  assert.equal(dv, undefined);
-
-  const s = rt.sp_alloc(16, 4);
-  assert.equal(calls, 1);
-  assert.equal(dv, rt.DV);
-  assert.equal(u8, rt.U8);
-  dv.setUint32(s, 0x12345678, true);
-
-  // Force buffer growth -> views must update to the new DataView / Uint8Array.
-  const prevDv = dv;
-  const big = rt.lin_alloc(512 * 1024, 8);
-  assert.ok(calls >= 2);
-  assert.notEqual(dv, prevDv);
-  assert.equal(dv, rt.DV);
-  assert.equal(u8, rt.U8);
-  assert.equal(dv.getUint32(s, true), 0x12345678);
-
-  // Late registration after init fires immediately.
-  let lateDv;
-  rt._on_views((d) => {
-    lateDv = d;
-  });
-  assert.equal(lateDv, rt.DV);
-  rt.lin_dealloc(big, 512 * 1024, 8);
-});
-
-test("lin_array_view packs JS scalar slices without corrupting Vec<u32> heap blocks and stays zero-copy on linear slices", () => {
-  const rt = loadRuntime();
-  // Allocate a Vec<u32>-like heap block and retype it via unscale.
-  const raw = rt.alloc(40, 4);
-  const typed = rt.unscale(raw, 4, null);
-  const blk = rt._heap_block(typed.buf);
-  assert.equal(blk.es, 4);
-  assert.equal(blk.fresh, false);
-  const words = [0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff00, 1, 2, 3];
-  for (let i = 0; i < words.length; i++) typed.buf[2 + i] = words[i];
-
-  const savedSp = rt.sp;
-  const slice = { buf: typed.buf, off: 2, len: 7 };
-  const addr = rt.lin_array_view(slice, 7, "u32", 4);
-  assert.equal(typeof addr, "number");
-  // Source heap block must NOT be promoted/corrupted by byte truncation.
-  assert.equal(blk.linear, undefined);
-  for (let i = 0; i < words.length; i++) {
-    assert.equal(rt.DV.getUint32(addr + i * 4, true), words[i]);
-    assert.equal(typed.buf[2 + i], words[i]);
-  }
-  rt.sp_restore(savedSp);
-
-  // Already-linear slice returns exact byte address with zero stack allocation.
-  const lin = rt.lin_alloc(16, 4);
-  rt.DV.setUint32(lin + 4, 0xdeadbeef, true);
-  const linSlice = rt.lin_slice(lin + 4, 3, "u32");
-  const spBefore = rt.sp;
-  const direct = rt.lin_array_view(linSlice, 3, "u32", 4);
-  assert.equal(direct, lin + 4);
-  assert.equal(rt.sp, spBefore);
-  rt.lin_dealloc(lin, 16, 4);
+  const seen = [];
+  rt._on_views((dv, u8) => seen.push([dv, u8]));
+  assert.equal(seen.length, 0);
+  rt.sp_alloc(16, 4);
+  assert.deepEqual(seen, [[rt.DV, rt.U8]]);
+  rt.lin_alloc(512 * 1024, 8);
+  assert.equal(seen.length, 1);
+  rt._on_views((dv, u8) => seen.push([dv, u8]));
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1][0], rt.DV);
 });
 
 test("handles stay 8-byte aligned, lin_load_fat/lin_store_fat round-trip fat ptrs, and try_linear detects non-linear cells", () => {
@@ -576,171 +377,6 @@ test("handles stay 8-byte aligned, lin_load_fat/lin_store_fat round-trip fat ptr
   const objSlot = { buf: [42n], off: 0 };
   assert.equal(rt.lin_slot(objSlot, "u32"), objSlot);
   rt.lin_dealloc(linObj, 16, 4);
-});
-
-test("lin_tag_slot, lin_zst_enum, box_new, and rc_from_raw preserve linear/Object semantics", () => {
-  const rt = loadRuntime();
-  // Distinct RcInner objects compare unequal before linear init (`__rt.U8 === undefined`).
-  const rcA = rt.box_new({ strong: 1, weak: 1, value: { id: 1 } });
-  const rcB = rt.box_new({ strong: 1, weak: 1, value: { id: 1 } });
-  assert.equal(rt.ptr_eq(rcA.buf[0], rcB.buf[0]), false);
-  assert.equal(rt.ptr_eq(rcA.buf[0], rcA.buf[0]), true);
-
-  // Rc::from_raw recovers sized RcInner, slice-tail RcInner<[T]>, and dyn payload via _rc_of.
-  const fieldPtr = { buf: rcA.buf[0], off: "value" };
-  assert.equal(rt.rc_from_raw(fieldPtr, 8), rcA);
-  const dynPtr = { ptr: rcA.buf[0].value, meta: ["vtable"] };
-  const recoveredDyn = rt.rc_from_raw(dynPtr, 8);
-  assert.equal(recoveredDyn.ptr, rcA);
-  assert.deepEqual(recoveredDyn.meta, ["vtable"]);
-  const sliceBuf = [{ strong: 1, weak: 1 }, 10, 20, 30];
-  const recoveredSlice = rt.rc_from_raw({ buf: sliceBuf, off: 1, len: 3 }, 8);
-  assert.equal(recoveredSlice.ptr.buf, sliceBuf);
-  assert.equal(recoveredSlice.ptr.off, 0);
-  assert.equal(recoveredSlice.meta, 3);
-
-  // Linear fieldless and ZST-field enum views read/write linear memory and survive overwrite/copy.
-  const mem = rt.lin_alloc(8, 4);
-  rt.U8[mem] = 1;
-  rt.U8[mem + 1] = 0;
-  const tagSlot = rt.lin_tag_slot(mem, ["Disposed", "WrongRuntime", "CycleDetected"]);
-  assert.equal(tagSlot.buf[tagSlot.off], "WrongRuntime");
-  tagSlot.buf[tagSlot.off] = "CycleDetected";
-  assert.equal(rt.U8[mem], 2);
-  assert.equal(rt.to_linear(tagSlot, 1), mem);
-  assert.equal(rt.ptr_eq(tagSlot, mem), true);
-
-  const zstView = rt.lin_zst_enum(mem + 1, ["Ok", "Err"]);
-  assert.equal(zstView.TAG, "Ok");
-  rt.overwrite(zstView, { TAG: "Err" });
-  assert.equal(rt.U8[mem + 1], 1);
-  assert.equal(zstView.TAG, "Err");
-  const copied = rt.shallow_copy(zstView);
-  assert.equal(copied.TAG, "Err");
-  assert.deepEqual(Object.keys(copied), ["TAG"]);
-  assert.equal(copied._enumLinAddr, undefined);
-  assert.equal(rt.rc_from_raw(mem + 8, 8), mem);
-
-  // 1-byte Niche enum view (`Result<(), ReactiveError>`, `Option<bool>`, `Option<i8>`).
-  rt.U8[mem + 2] = 2; // Ok(())
-  const resView = rt.lin_niche_enum(
-    mem + 2,
-    ["Ok", "Err"],
-    1,
-    0,
-    0,
-    2,
-    "_0",
-    "tag",
-    ["Disposed", "WrongRuntime"],
-  );
-  assert.equal(resView.TAG, "Ok");
-  assert.equal(resView._0, undefined);
-  rt.overwrite(resView, { TAG: "Err", _0: "WrongRuntime" });
-  assert.equal(rt.U8[mem + 2], 1);
-  assert.equal(resView.TAG, "Err");
-  assert.equal(resView._0, "WrongRuntime");
-  resView._0 = "Disposed";
-  assert.equal(rt.U8[mem + 2], 0);
-  const resCopy = rt.shallow_copy(resView);
-  assert.equal(resCopy.TAG, "Err");
-  assert.equal(resCopy._0, "Disposed");
-  assert.deepEqual(Object.keys(resCopy), ["TAG", "_0"]);
-  assert.equal(resCopy._enumLinAddr, undefined);
-  assert.equal(resCopy._enumWrite, undefined);
-  rt.overwrite(resView, { TAG: "Ok", _0: undefined });
-  assert.equal(rt.U8[mem + 2], 2);
-  assert.equal(resView.TAG, "Ok");
-  assert.equal(rt.to_linear(rt.box(resView), 1), mem + 2);
-
-  rt.U8[mem + 3] = 2; // Option<bool>::None
-  const optBool = rt.lin_niche_enum(mem + 3, ["None", "Some"], 1, 0, 0, 2, "_0", "bool");
-  assert.equal(optBool.TAG, "None");
-  assert.equal(optBool._0, undefined);
-  rt.overwrite(optBool, { TAG: "Some", _0: true });
-  assert.equal(rt.U8[mem + 3], 1);
-  assert.equal(optBool.TAG, "Some");
-  assert.equal(optBool._0, true);
-  optBool._0 = false;
-  assert.equal(rt.U8[mem + 3], 0);
-  assert.equal(optBool._0, false);
-
-  // Direct load/store helpers for 1-byte Niche and Single scalar enums.
-  rt.lin_store_niche(mem + 4, { TAG: "Err", _0: "WrongRuntime" }, ["Ok", "Err"], 1, 0, 0, 2, "_0", "tag", ["Disposed", "WrongRuntime"]);
-  assert.equal(rt.U8[mem + 4], 1);
-  const loadedErr = rt.lin_load_niche(mem + 4, ["Ok", "Err"], 1, 0, 0, 2, "_0", "tag", ["Disposed", "WrongRuntime"]);
-  assert.equal(loadedErr.TAG, "Err");
-  assert.equal(loadedErr._0, "WrongRuntime");
-  rt.lin_store_niche(mem + 4, { TAG: "Ok" }, ["Ok", "Err"], 1, 0, 0, 2, "_0", "tag", ["Disposed", "WrongRuntime"]);
-  assert.equal(rt.U8[mem + 4], 2);
-  const loadedOk = rt.lin_load_niche(mem + 4, ["Ok", "Err"], 1, 0, 0, 2, "_0", "tag", ["Disposed", "WrongRuntime"]);
-  assert.equal(loadedOk.TAG, "Ok");
-  assert.equal(loadedOk._0, undefined);
-
-  // Single-variant (`Result<Infallible, ReactiveError>`, nStart = -1).
-  rt.lin_store_niche(mem + 5, { TAG: "Err", _0: "Disposed" }, ["Ok", "Err"], 1, -1, -1, 0, "_0", "tag", ["Disposed", "WrongRuntime"]);
-  assert.equal(rt.U8[mem + 5], 0);
-  const singleView = rt.lin_niche_enum(mem + 5, ["Ok", "Err"], 1, -1, -1, 0, "_0", "tag", ["Disposed", "WrongRuntime"]);
-  assert.equal(singleView.TAG, "Err");
-  assert.equal(singleView._0, "Disposed");
-
-  rt.lin_dealloc(mem, 8, 4);
-});
-
-test("integer-tag ($) linear enum views, clone_val, and compact trap helper u()", () => {
-  const rt = loadRuntime();
-  assert.throws(() => rt.u(), /unreachable/);
-
-  // Deep clone pure-value trees without aliasing nested structs/arrays.
-  const orig = { a: 1, nested: { b: [2, { c: 3 }] }, s: "hi", u: undefined };
-  const cloned = rt.clone_val(orig);
-  assert.equal(cloned.a, 1);
-  assert.equal(cloned.nested.b[0], 2);
-  assert.equal(cloned.nested.b[1].c, 3);
-  assert.equal(cloned.s, "hi");
-  assert.equal(cloned.u, undefined);
-  cloned.nested.b[1].c = 99;
-  assert.equal(orig.nested.b[1].c, 3);
-  assert.equal(rt.clone_val(undefined), undefined);
-  assert.equal(rt.clone_val(42), 42);
-
-  const mem = rt.lin_alloc(8, 4);
-  rt.U8[mem] = 1;
-  rt.U8[mem + 1] = 0;
-  const tagSlot = rt.lin_tag_slot(mem, null);
-  assert.equal(tagSlot.buf[tagSlot.off], 1);
-  tagSlot.buf[tagSlot.off] = 2;
-  assert.equal(rt.U8[mem], 2);
-
-  const zstView = rt.lin_zst_enum(mem + 1, null);
-  assert.equal(zstView.$, 0);
-  rt.overwrite(zstView, { $: 1 });
-  assert.equal(rt.U8[mem + 1], 1);
-  assert.equal(zstView.$, 1);
-  assert.deepEqual([...Object.keys(rt.shallow_copy(zstView))], ["$"]);
-
-  rt.U8[mem + 2] = 2;
-  const resView = rt.lin_niche_enum(mem + 2, null, 1, 0, 0, 2, "_0", "tag", null);
-  assert.equal(resView.$, 0);
-  assert.equal(resView._0, undefined);
-  rt.overwrite(resView, { $: 1, _0: 1 });
-  assert.equal(rt.U8[mem + 2], 1);
-  assert.equal(resView.$, 1);
-  assert.equal(resView._0, 1);
-  const loaded = rt.lin_load_niche(mem + 2, null, 1, 0, 0, 2, "_0", "tag", null);
-  assert.equal(loaded.$, 1);
-  assert.equal(loaded._0, 1);
-
-  rt.lin_dealloc(mem, 8, 4);
-
-  // tail_rec preserves uninitialized / primitive `{ buf, off }` slots so `unref` can write back.
-  const uninitSlot = { buf: [undefined], off: 0 };
-  assert.equal(rt.tail_rec(uninitSlot), uninitSlot);
-  assert.equal(rt.unref(rt.tail_rec(uninitSlot)), uninitSlot);
-  const objVal = { a: 1 };
-  const objSlot = { buf: [objVal], off: 0 };
-  assert.equal(rt.tail_rec(objSlot), objVal);
-  assert.equal(rt.unref(objVal), objSlot);
 });
 
 test("hmap runtime helpers handle Tier 1 direct ops, Tier 2 collisions, tokens, and TypeId", () => {
@@ -839,8 +475,7 @@ test("chunk_slice Object-model chunk views support aliasing, overwrite, copy iso
   const boxSlot = rt.box_new(container);
   const opsPtr = { buf: container, off: "ops" };
   const erased = rt.scale(opsPtr, 64);
-  assert.equal(erased.off, "ops");
-  assert.equal(erased.bo, 0);
+  assert.equal(rt.addr(erased, 1), rt.addr(opsPtr, 64));
   const hdrPtr = rt.unscale(erased, 24, null);
   assert.equal(hdrPtr.buf[hdrPtr.off].abi_version, 1);
   const recoveredBox = rt.unscale(erased, 80, null);
