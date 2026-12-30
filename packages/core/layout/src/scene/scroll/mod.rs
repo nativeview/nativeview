@@ -239,6 +239,8 @@ pub(super) struct ScrollReconcileEntry {
     /// The request was not reached and is kept.
     pub(super) held: bool,
     pub(super) changed: bool,
+    /// It has no box, as in a page that is hidden. It stays where it was scrolled to, and a request waits.
+    pub(super) is_hidden: bool,
 }
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {

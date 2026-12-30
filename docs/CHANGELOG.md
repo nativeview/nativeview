@@ -16,6 +16,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **`nativeview-example-crm`** ([`examples/crm`](../examples/crm)): the CRM of the demos as an app for phones and computers.
 - **`nativeview-ui`** (feature `collections`): on the page of a record and in the table, Shift and a click select up to that field, also on a checkbox. The room of a name grows only where people type it, and stays when the server gives the record its id meanwhile. If a view has a mistake, the page of a record says so instead of what the app shows without a record. Only a text can be its headline.
 - **`nativeview-query`**: a filter on a new record finds what others added to it before this device knew its id.
+- **`nativeview-layout`**: a list in a page that is hidden keeps its place, on every native host. It was at the top again when people came back.
 
 ## Wave 10C — Unified `ScrollDrag`, App-Drag Handover, Touch/Pen `TouchClaims` & `suppress_touch_action`
 

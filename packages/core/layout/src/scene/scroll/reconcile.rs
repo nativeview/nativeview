@@ -3,7 +3,7 @@
 //! stale-snap suppression.
 
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::Scroll;
+use nativeview_tables::tables::{Display, Scroll};
 
 use crate::StoreLayoutEngine;
 
@@ -98,6 +98,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
         }
         for entry in updates.drain(..) {
+            if entry.is_hidden {
+                self.scroll.remove_snapped(entry.id);
+                self.scroll_physics.cancel_node(entry.id);
+                continue;
+            }
             self.scroll.set_last_requested_seq(entry.id, entry.seq);
             if entry.explicit_seek || !self.scroll.held.is_empty() {
                 self.scroll.held.retain(|h| h.node != entry.id);
@@ -153,13 +158,31 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let Some(rect) = self.layout.layout_of(id) else {
             return;
         };
+        let (prev_x, prev_y) = self.scroll.get(id);
+        // Browsers keep the place of what is hidden, too. Its size would say that there is nowhere to go.
+        if rect.width <= 0.0 && rect.height <= 0.0 && self.is_in_hidden(store, id) {
+            out.push(ScrollReconcileEntry {
+                id,
+                x: prev_x,
+                y: prev_y,
+                max_x: 0.0,
+                max_y: 0.0,
+                anchor_dx: 0.0,
+                anchor_dy: 0.0,
+                seq: 0,
+                explicit_seek: false,
+                held: false,
+                changed: false,
+                is_hidden: true,
+            });
+            return;
+        }
         let (cw, ch) = self
             .scroll_content_size(store, id)
             .unwrap_or((rect.width, rect.height));
         let max_x = if allow_x { (cw - rect.width).max(0.0) } else { 0.0 };
         let max_y = if allow_y { (ch - rect.height).max(0.0) } else { 0.0 };
 
-        let (prev_x, prev_y) = self.scroll.get(id);
         let (mut sx, mut sy) = (prev_x, prev_y);
         let seq = scroll.as_ref().map_or(0, |s| s.requested_scroll_seq());
         let prev_seq = self.scroll.last_requested_seq(id);
@@ -227,6 +250,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             explicit_seek,
             held,
             changed,
+            is_hidden: false,
         });
+    }
+
+    /// Whether `id` or something around it has `display: none`.
+    fn is_in_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
+        let cascade = self.style_cascade();
+        std::iter::successors(Some(id), |id| store.parent(*id)).any(|id| cascade.display(store, id) == Display::None)
     }
 }
