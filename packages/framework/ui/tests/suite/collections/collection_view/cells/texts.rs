@@ -212,6 +212,7 @@ fn an_app_can_bring_its_own_editor() {
     let columns = || vec![Column::new("title").editor(|cell: CellContext| {
         Node::new()
             .test_id("own")
+            .aria(AriaProps::new().label("Call it own"))
             .on_press(move |_| {
                 cell.set(&EntityValue::Text("own".to_owned()));
                 cell.close();

@@ -209,7 +209,9 @@ fn nested(list: List, record: EntityId, line: Memo<usize>) -> impl View {
 
 fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<usize>) -> impl View + use<> {
     let (frame, table) = (list.frame, list.frame.table);
-    let cell = |field: &Rc<Field>| frame.context(record, field);
+    // The list has its own places for the fields, whatever their columns in the table say.
+    let cell = |field: &Rc<Field>| CellContext { is_end_aligned: false, ..frame.context(record, field) };
+    let at_end = |cell: CellContext| CellContext { is_end_aligned: true, ..cell };
     let check = fields.check.as_ref().map(|field| {
         let cell = cell(field);
         let small = cell::content(frame, cell.clone());
@@ -236,11 +238,11 @@ fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<us
     let first = Node::new()
         .style(|| TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(10.0).min_width_px(0.0))
         .child(Node::new().style(|| TypedStyle::new().flex_grow(1.0).flex_basis_px(0.0).min_width_px(0.0).font_weight(550)).child(title))
-        .child(fields.end.as_ref().map(|field| value(list, cell(field), |style| style.max_width_pct(50.0))));
+        .child(fields.end.as_ref().map(|field| value(list, at_end(cell(field)), |style| style.max_width_pct(50.0))));
     let second = Show::new(move || filled.get() > 0, move || {
         let mut more = more.clone();
         // Of several, the last has its place at the end, also where the others are empty.
-        let last = if more.len() > 1 { more.pop() } else { None };
+        let last = if more.len() > 1 { more.pop().map(at_end) } else { None };
         let field = move |cell: CellContext, is_last: bool| {
             let (shrink, most) = yielding(&cell.field.kind, is_last);
             // One that has the line for itself takes all of it.

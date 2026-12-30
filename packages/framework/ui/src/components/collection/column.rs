@@ -121,6 +121,8 @@ pub struct CellContext {
     pub record: EntityId,
     /// The field.
     pub field: Rc<Field>,
+    /// Whether the value stands at the end of its place, as numbers do. What is only as wide as its content is there already.
+    pub is_end_aligned: bool,
 }
 
 impl CellContext {

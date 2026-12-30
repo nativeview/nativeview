@@ -15,6 +15,8 @@ use nativeview_abi::{
 use nativeview_backend_skia::SkiaBackend;
 use nativeview_backend_skia::text::CosmicTextEngine;
 use nativeview_collection_view::prelude::*;
+use nativeview_engine::semantics::query::SemanticTree;
+use nativeview_engine::semantics::{effective_semantic_role, hidden_by};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_layout::TaffyStoreLayout;
 use nativeview_query::{
@@ -24,7 +26,7 @@ use nativeview_reactive::LocalSignal;
 use nativeview_store::NodeId;
 use nativeview_svg_skia::SvgSkiaSystem;
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::{FocusRequestToken, Interaction};
+use nativeview_tables::tables::{Accessibility, DebugId, FocusRequestToken, Interaction};
 use nativeview_text_input_skia::TextInputSkiaSystem;
 use nativeview_ui::prelude::*;
 use nativeview_view::{AnyView, IntoAnyView, ReactiveSurface};
@@ -174,16 +176,38 @@ impl Sheet {
     fn settle(&mut self) {
         for turn in 0.. {
             assert!(turn < 16, "the layout goes back and forth");
-            let Some(screen) = &mut self.screen else { return };
+            let Some(screen) = &mut self.screen else { break };
             let mut batch = EventBatchBuf::new();
             let (at, store) = (TimestampUs(self.now_us), self.surface.store());
             screen.push_changed_layout_events(store, self.surface.last_changes(), SurfaceId::ROOT, at, &mut batch);
             if batch.is_empty() {
-                return;
+                break;
             }
             self.surface.dispatch_events(batch.as_validated());
             self.now_us += 16_000;
             commit(&mut self.surface, FrameId(self.now_us / 16_000 + 1), Some(screen));
+        }
+        self.can_all_be_reached();
+    }
+
+    /// Whatever people can use has a name and is in no other control, where screen readers would not find it. This has to be
+    /// so after every step of every test.
+    fn can_all_be_reached(&self) {
+        let store = self.surface.store();
+        let tree = SemanticTree::new(store);
+        let mut nodes = vec![NodeId::ROOT];
+        while let Some(node) = nodes.pop() {
+            if store.try_row::<Accessibility>(node).is_some_and(|row| row.hidden()) {
+                continue;
+            }
+            if let Some(role) = effective_semantic_role(store, node).filter(|role| role.is_control()) {
+                let id = |node| store.try_row::<DebugId>(node).map(|row| row.test_id().to_owned()).unwrap_or_default();
+                let name = tree.accessible_name(node);
+                assert!(!name.trim().is_empty(), "a {role:?} without a name: {:?} in {:?}", id(node), store.parent(node).map(id));
+                let outer = hidden_by(store, node).map(id);
+                assert_eq!(outer, None, "{name:?}, a {role:?}, is in another control");
+            }
+            nodes.extend_from_slice(store.children(node));
         }
     }
 

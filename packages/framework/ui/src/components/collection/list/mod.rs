@@ -368,9 +368,11 @@ impl List {
     }
 }
 
-/// Gives something small as much room as a finger needs. A press next to it does the same as one on it.
+/// Gives something small as much room as a finger needs. A press next to it does the same as one on it. For screen readers,
+/// only the small one is there.
 fn roomy(around: f32, press: impl Fn() + 'static, small: impl View + 'static) -> Node {
     Node::new()
+        .aria(AriaProps::new().role(AriaRole::Presentation))
         .style(move || TypedStyle::new().flex_row().align_items(FlexAlign::Center).flex_shrink(0.0).hit_outset(around))
         .on_press(move |cx| {
             cx.stop_propagation();

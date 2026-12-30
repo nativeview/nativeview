@@ -1,13 +1,13 @@
 //! Several options or records in one line: as many as there is room for, and how many more there are.
 
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
-use nativeview_abi::FlexAlign;
-use nativeview_collection_view::prelude::Field;
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_query::EntityValue;
 use nativeview_reactive::{LocalSignal, Memo, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::FlexWrap;
+use nativeview_tables::tables::{FlexWrap, TextAlign};
 use nativeview_view::{AriaProps, ForKeyed, IntoAnyView, KeyedRemount, Node, Show, Text, View};
 
 use super::text::id_of;
@@ -109,7 +109,7 @@ pub(super) fn several(frame: CollectionFrame, cell: CellContext) -> impl View {
     let is_line = Memo::new(move || keys.with(|keys| keys.len() > 1));
     KeyedRemount::new(move || is_line.get(), move |is_line: &bool| {
         if *is_line {
-            line(frame, (*cell.field).clone(), keys).into_any_view()
+            line(frame, &cell, keys).into_any_view()
         } else {
             one(frame, cell.clone()).into_any_view()
         }
@@ -117,7 +117,8 @@ pub(super) fn several(frame: CollectionFrame, cell: CellContext) -> impl View {
 }
 
 /// They stand in a line that wraps, and only the first row of it can be seen. So no layout ever cuts one in the middle.
-fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View {
+fn line(frame: CollectionFrame, cell: &CellContext, keys: Memo<Vec<Key>>) -> impl View + use<> {
+    let (field, is_end_aligned) = (Rc::clone(&cell.field), cell.is_end_aligned);
     let room = LocalSignal::new(Room::default());
     let number = Memo::new(move || number_width(&use_theme(), keys.with(Vec::len)));
     let shown = Memo::new(move || {
@@ -128,6 +129,15 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
                 fitting(room.line, widths, number)
             })
         })
+    });
+    // At the end of a cell, those that can be seen go there. One that is hidden can be in the same row and take room in it.
+    let shift = Memo::new(move || {
+        let shown = shown.get().filter(|shown| is_end_aligned && *shown < keys.with(Vec::len))?;
+        let used = |room: &Room| {
+            let widths = keys.with(|keys| keys.iter().take(shown).filter_map(|key| room.size(key)).map(|size| size.width).sum::<f32>());
+            widths + GAP * shown as f32 + number.get()
+        };
+        Some(room.with(|room| room.line - used(room)).max(0.0))
     });
     // How wide the first one can be, if it is the only one that can be seen. The others are there because there is room.
     let most = move || {
@@ -147,6 +157,7 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
                 .flex_row()
                 .flex_wrap(FlexWrap::Wrap)
                 .align_items(FlexAlign::Center)
+                .justify_content(if is_end_aligned && shift.get().is_none() { FlexJustify::FlexEnd } else { FlexJustify::FlexStart })
                 .gap(GAP)
                 .flex_grow(1.0)
                 .min_width_px(0.0)
@@ -174,13 +185,15 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
             Node::new()
                 .style(move || {
                     // A line that is as wide as what is in it wants the same width with the number as without. So the number
-                    // takes its room from the one before it, and none from the line.
+                    // takes its room from the one before it, and moving one takes none either.
                     let number = if more.get().is_some() { GAP + number.get() } else { 0.0 };
+                    let shift = shift.get().unwrap_or(0.0);
                     TypedStyle::new()
                         .flex_row()
                         .align_items(FlexAlign::Center)
                         .gap(GAP)
-                        .margin_inline_end(-number)
+                        .margin_inline_start(shift)
+                        .margin_inline_end(-shift - number)
                         .height_px(height.get())
                         .min_width_px(0.0)
                         .max_width_pct(100.0)
@@ -206,6 +219,7 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
                         .style(move || {
                             let theme = use_theme();
                             let style = TypedStyle::new().width_px(number.get()).flex_shrink(0.0).max_lines(1).tabular_nums();
+                            let style = if is_end_aligned { style.text_align(TextAlign::End) } else { style };
                             style.color(theme.text.secondary).font_size(theme.typography.caption.size).font_weight(500)
                         })
                 }))

@@ -16,17 +16,17 @@ fn rows(sheet: &Grid) -> Vec<String> {
     let tags: Vec<&str> = html.split('<').collect();
     // The node with the content of a cell is right inside the one that has the id.
     let cell = |slot: &str| {
-        let at = tags.iter().position(|tag| says(tag, "id") == slot).unwrap_or_else(|| panic!("{slot} is nowhere"));
+        let at = tags.iter().position(|tag| says(tag, "id") == slot).expect(slot);
         says(tags[at + 1], "data-testid").trim_start_matches("deals-").to_owned()
     };
-    let rows = tags.iter().filter(|tag| says(tag, "role") == "row" && says(tag, "aria-rowindex") != "");
+    let rows = tags.iter().filter(|tag| says(tag, "role") == "row" && !says(tag, "aria-rowindex").is_empty());
     let mut rows: Vec<_> = rows
         .map(|tag| {
             let owns = says(tag, "aria-owns");
             let cells: Vec<_> = owns.split(' ').collect();
             let parts = ["aria-rowindex", "aria-level", "aria-expanded"].map(|name| says(tag, name));
             let [number, level, is_open] = parts;
-            let number: usize = number.parse().unwrap();
+            let number: usize = number.parse().expect("a number");
             (number, format!("{number} {level} {is_open} {}..{}", cell(cells[0]), cell(cells[cells.len() - 1])))
         })
         .collect();

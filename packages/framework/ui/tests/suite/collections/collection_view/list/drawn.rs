@@ -143,6 +143,50 @@ fn a_tag_that_is_cut_keeps_its_place_in_the_line() {
     }
 }
 
+/// Also where some of them are hidden: then the number is what stands at the edge.
+#[test]
+fn tags_end_where_the_numbers_above_them_end() {
+    let kind = FieldType::choices(["Inbound", "Large", "Renewal"]);
+    let schema = Schema::new("deals", vec![
+        Field::new("title", FieldType::Text),
+        Field::new("amount", FieldType::Number),
+        Field::new("owner", FieldType::Text),
+        Field::new("tags", kind),
+    ]);
+    let schema = schema.unwrap();
+    let tags = |tags: &[&str]| EntityValue::List(tags.iter().map(|tag| text(tag)).collect());
+    let mut seen = std::collections::BTreeSet::new();
+    for (width, scale) in [(320.0, 1.0), (390.0, 1.0), (390.0, 2.0), (430.0, 1.0), (430.0, 1.5), (900.0, 1.0)] {
+        for locale in ["en-US", "ar"] {
+            let theme = Theme::LIGHT.with_text_scale(scale);
+            let mut phone = drawn(width, theme, locale, schema.clone(), seeing(&["title", "amount", "owner", "tags"]));
+            for (id, own) in [("a", &["Inbound", "Large", "Renewal"][..]), ("b", &["Renewal"])] {
+                set(&mut phone, id, "owner", text("Tom Reyes"));
+                set(&mut phone, id, "tags", tags(own));
+            }
+            phone.catch_up();
+            let end = |line: usize, text: &str| {
+                let rect = phone.text_rect(line, text);
+                if locale == "ar" { -rect.x } else { rect.x + rect.width }
+            };
+            let start = |line: usize, text: &str| {
+                let rect = phone.text_rect(line, text);
+                if locale == "ar" { -(rect.x + rect.width) } else { rect.x }
+            };
+            let number = phone.texts(0).into_iter().find(|text| text.starts_with('+'));
+            let (last, edge) = match &number {
+                Some(number) => (end(0, number), end(0, "10")),
+                None => (end(0, "Renewal"), end(1, "Renewal")),
+            };
+            assert!((last - edge).abs() < 1.0, "{width} {scale} {locale}: {last} {edge} {number:?}");
+            // None of them stands on the name before them.
+            assert!(start(0, "Inbound") > end(0, "Tom Reyes"), "{width} {scale} {locale} {number:?}");
+            seen.insert(number);
+        }
+    }
+    assert!(seen.len() > 2, "{seen:?}");
+}
+
 /// An option takes the whole second line if nothing else is in it, and a name beside it gets shorter first.
 #[test]
 fn an_option_is_not_cut_while_there_is_room() {

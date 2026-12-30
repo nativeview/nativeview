@@ -9,7 +9,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, OverlayLayer, TextAlign};
 use nativeview_view::{AriaProps, EventListener, Node, Show, Text, View};
 
-use super::{CELL_PADDING, cancel, commit, cover, is_end_aligned};
+use super::{CELL_PADDING, cancel, commit, cover};
 use crate::components::collection::act::gives_up;
 use crate::components::collection::{CellContext, CollectionFrame, Phrase};
 use crate::components::inputs::text::{InputMode, NativeTextInput, TextSelection};
@@ -40,7 +40,7 @@ pub(super) fn field<Key: Fn(&str) -> bool + 'static, Blur: Fn() + 'static>(
     let table = cell.table;
     let edit = Memo::new(move || table.editing().map(|edit| (edit.text, edit.is_refused)).unwrap_or_default());
     let is_refused = Memo::new(move || edit.with(|(_, is_refused)| *is_refused));
-    let is_end = is_end_aligned(frame, &cell.field);
+    let is_end = cell.is_end_aligned;
     let selected = untrack(|| table.editing()).map_or_else(TextSelection::default, |edit| {
         let end = edit.text.len() as u32;
         TextSelection::new(if edit.is_changed { end } else { 0 }, end)

@@ -18,7 +18,8 @@ use nativeview_collection_view::prelude::{Field, FieldType, UseTable};
 use nativeview_primitives::is_ime_composition_event;
 use nativeview_reactive::{Callback, Memo, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_view::{AnyView, IntoAnyView, Node, View, use_style_env};
+use nativeview_tables::tables::AriaRole;
+use nativeview_view::{AnyView, AriaProps, IntoAnyView, Node, View, use_style_env};
 
 use super::act::gives_up;
 use super::{CellContext, CollectionFrame};
@@ -72,11 +73,15 @@ pub(crate) fn ends(frame: CollectionFrame, cell: &CellContext, key: &ValidatedEv
 }
 
 /// Covers a cell while it is edited. What people do in there is not meant for the table around it.
+///
+/// It hears of presses only to stop them. Without a role that says so, it is a button for screen readers, and they do not
+/// look for a field in a button.
 fn cover(table: UseTable, id: String) -> Node {
     let is_refused = Memo::new(move || table.editing().is_some_and(|edit| edit.is_refused));
     Node::new()
         .debug_id(id.clone())
         .test_id(id)
+        .aria(AriaProps::new().role(AriaRole::Presentation))
         .style(move || {
             let theme = use_theme();
             let line = if is_refused.get() { theme.status.danger.border } else { theme.border.focus };

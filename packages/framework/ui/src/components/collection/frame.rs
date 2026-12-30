@@ -145,7 +145,8 @@ impl CollectionFrame {
 
     /// A cell of a record.
     pub(crate) fn context(self, record: &EntityId, field: &Rc<Field>) -> CellContext {
-        CellContext { table: self.table, frame: self, record: record.clone(), field: Rc::clone(field) }
+        let is_end_aligned = cell::is_end_aligned(self, field);
+        CellContext { table: self.table, frame: self, record: record.clone(), field: Rc::clone(field), is_end_aligned }
     }
 
     /// What is in a cell, as the table and the list show it. It follows its value. Empty if there is no such field.

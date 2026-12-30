@@ -11,7 +11,7 @@ use nativeview_style::StyleEnv;
 use nativeview_tables::tables::{Accessibility, AriaRole};
 use nativeview_test_support::text::{TextScope, subtree_text};
 use nativeview_text_input::{TextInput, TextInputEventBufExt};
-use nativeview_view::{Node, ScopedTheme, Text};
+use nativeview_view::{AriaProps, Node, ScopedTheme, Text};
 
 use super::*;
 

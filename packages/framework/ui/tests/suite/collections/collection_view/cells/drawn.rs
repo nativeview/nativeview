@@ -2,7 +2,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_skia::PixelBuffer;
-use nativeview_engine::StoreBackend;
+use nativeview_engine::{LayoutRect, StoreBackend};
 use nativeview_tables::tables::TextContent;
 use nativeview_view::ChildrenFn;
 
@@ -116,17 +116,56 @@ fn a_long_tag_leaves_room_for_the_number() {
     assert!(sheet.width_of(cell) <= 140.5, "{}", sheet.width_of(cell));
 }
 
+/// Where a text in the second cell of a record is.
+fn rect_in(sheet: &Sheet, record: usize, says: &str) -> LayoutRect {
+    let store = sheet.surface.store();
+    let mut open = vec![sheet.node(&format!("deals-cell-{record}-1"))];
+    let mut nodes = std::iter::from_fn(|| {
+        let node = open.pop()?;
+        open.extend_from_slice(store.children(node));
+        Some(node)
+    });
+    let text = nodes.find(|&node| store.try_row::<TextContent>(node).is_some_and(|row| row.text() == says));
+    sheet.skia().layout_of(text.expect(says)).expect("a place")
+}
+
 /// How wide the name of a tag in the first record is.
 fn width_of_tag(sheet: &Sheet, name: &str) -> f32 {
-    let store = sheet.surface.store();
-    let mut nodes = vec![sheet.node("deals-cell-0-1")];
-    while let Some(node) = nodes.pop() {
-        if store.try_row::<TextContent>(node).is_some_and(|row| row.text() == name) {
-            return sheet.width_of(node);
+    rect_in(sheet, 0, name).width
+}
+
+/// A column has its values at one end, and tags are no other than numbers and texts there.
+#[test]
+fn tags_stand_at_the_end_that_the_column_says() {
+    let mut seen = std::collections::BTreeSet::new();
+    for is_end_aligned in [false, true] {
+        for width in [70.0, 90.0, 150.0, 200.0, 235.0, 400.0] {
+            let column = Column::new("tags").width(width).align_end(is_end_aligned);
+            let mut sheet = drawn(Theme::LIGHT, tags(), vec![column], seeing(&["title", "tags", "amount"]));
+            sheet.set("a", "tags", many(&["Renewal", "Partner", "Inbound", "Pilot"]));
+            sheet.set("b", "tags", many(&["Pilot"]));
+            sheet.set("c", "tags", many(&["Renewal"]));
+            (0..3).for_each(|_| sheet.frame());
+            let number = number(&sheet);
+            let what = format!("{width} {is_end_aligned} {number:?}");
+            let end = |rect: LayoutRect| rect.x + rect.width;
+            if is_end_aligned {
+                // One alone is where it always was. The number has no box around it as a tag has.
+                let (last, edge) = match &number {
+                    Some(number) => {
+                        let cell = sheet.skia().layout_of(sheet.node("deals-cell-0-1")).expect("a place");
+                        (end(rect_in(&sheet, 0, number)), end(cell) - 10.0)
+                    }
+                    None => (end(rect_in(&sheet, 0, "Pilot")), end(rect_in(&sheet, 1, "Pilot"))),
+                };
+                assert!((last - edge).abs() < 1.5, "{what}: {last} {edge}");
+            } else {
+                assert_eq!(rect_in(&sheet, 0, "Renewal").x, rect_in(&sheet, 2, "Renewal").x, "{what}");
+            }
+            seen.insert(number);
         }
-        nodes.extend_from_slice(store.children(node));
     }
-    panic!("the tag is there");
+    assert_eq!(seen.len(), 4, "{seen:?}");
 }
 
 /// A name that wraps would end after a word, look as if it had room, and make the cell go back and forth.
