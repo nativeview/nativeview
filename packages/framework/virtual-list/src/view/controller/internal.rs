@@ -235,7 +235,9 @@ impl VirtualListController {
                     .visual_pos_to_logical_readonly(Px16Sum::from_f64(vis_end));
                 (log_end > log_start).then_some((log_start, log_end))
             });
-            if eng.prepared_window.set(next, now) {
+            // Even clearing an invalid rect must refresh the old fling's overscan.
+            let settled = eng.settle_expired_fling(now);
+            if eng.prepared_window.set(next, now) || settled {
                 eng.sync_for_prepared_window(self.signals);
             }
         });

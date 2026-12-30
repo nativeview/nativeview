@@ -149,3 +149,72 @@ impl Harness {
 mod back_scroll_restore;
 mod modes_and_runtime;
 mod scroll_and_anchor;
+
+fn check_prepare_at_fling_settle(y: f32, delay_ms: u64) {
+    let handle = Rc::new(Cell::new(None));
+    let out = handle.clone();
+    let mut h = Harness::new(320.0, 200.0, move || {
+        let ctrl = VirtualListController::new(VirtualListControllerConfig {
+            item_count: 100,
+            fixed_item_size: Some(40.0),
+            row_content: RowContent::Exact,
+            overscan: OverscanConfig {
+                base_px16: Px16::ZERO,
+                trailing_px16: Px16::ZERO,
+                max_leading_px16: Px16::ZERO,
+                lookahead_secs: 0.0,
+            },
+            ..VirtualListControllerConfig::default()
+        });
+        out.set(Some(ctrl));
+        VirtualList::builder()
+            .controller(ctrl)
+            .viewport_override(200.0)
+            .test_id("prepare")
+            .render_item(|idx: usize| Text(idx.to_string()).into_any_view())
+            .build()
+    });
+    let ctrl = handle.get().expect("mounted list");
+    let node = h.find("prepare");
+    h.dispatch_scroll(node, 0.0, 400.0, 16);
+    let scroll_ms = h.ts_us / 1_000;
+    h.surface.in_root_scope(|| {
+        let mounted = || untrack(|| ctrl.visible_range().get());
+        let prepare = |ms| ctrl.on_prepare_rect(0.0, y, 320.0, 1_000.0 - y, ms);
+        assert_eq!(mounted(), 10..15);
+        prepare(scroll_ms + 149);
+        assert_eq!(ctrl.user_scroll_state(), UserScrollState::Flinging);
+        assert_eq!(mounted(), 10..25);
+        // An identical request must renew the window even if the fling expired between events.
+        let now = scroll_ms + delay_ms;
+        prepare(now);
+        ctrl.tick(now);
+        assert_eq!(ctrl.user_scroll_state(), UserScrollState::Idle);
+        assert_eq!(mounted(), 10..25);
+        assert_eq!(untrack(|| ctrl.scroll_offset().get()), 400.0);
+        ctrl.tick(now + 499);
+        assert_eq!(mounted(), 10..25);
+        ctrl.tick(now + 500);
+        assert_eq!(mounted(), 10..15);
+    });
+
+    // Without a fresh prepare, the next fling must still discard its own speculative rows.
+    h.dispatch_scroll(node, 0.0, 440.0, delay_ms + 600);
+    let scroll_ms = h.ts_us / 1_000;
+    h.surface.in_root_scope(|| {
+        ctrl.on_prepare_rect(0.0, y, 320.0, 1_000.0 - y, scroll_ms + 149);
+        assert_eq!(untrack(|| ctrl.visible_range().get()), 11..25);
+        ctrl.tick(scroll_ms + 150);
+        assert_eq!(untrack(|| ctrl.visible_range().get()), 11..16);
+    });
+}
+
+#[test]
+fn disjoint_prepare_at_fling_settle_survives_reconcile() {
+    check_prepare_at_fling_settle(680.0, 150);
+}
+
+#[test]
+fn overlapping_prepare_after_fling_settle_survives_reconcile() {
+    check_prepare_at_fling_settle(520.0, 350);
+}

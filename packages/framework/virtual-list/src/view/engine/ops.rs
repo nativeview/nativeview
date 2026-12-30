@@ -25,10 +25,7 @@ use crate::view::engine::types::{
     advance_scroll_seq, resolve_key_index, step_clock,
 };
 use crate::view::recycled::SlotSignals;
-use crate::view::slot::SlotSet;
-
-/// Duration (ms) without scroll events before an active `Flinging` gesture settles back to `Idle`.
-const FLING_SETTLE_MS: u64 = 150;
+use crate::view::slot::{SETTLE_MS, SlotSet};
 
 /// Core mutable state of a [`super::controller::VirtualListController`].
 pub(crate) struct ControllerEngine {
@@ -306,6 +303,20 @@ impl ControllerEngine {
         resolve_key_index(&catalog, key, hint, prepend_shift)
     }
 
+    /// Finish the previous fling before accepting work for the idle viewport.
+    pub(crate) fn settle_expired_fling(&mut self, now_ms: u64) -> bool {
+        if self.anchor.session().user_state != UserScrollState::Flinging
+            || now_ms.saturating_sub(self.last_scroll_ms) < u64::from(SETTLE_MS)
+        {
+            return false;
+        }
+        self.anchor.set_user_state(UserScrollState::Idle);
+        self.velocity.reset();
+        self.velocity.seed_offset(self.anchor.session().scroll_clamped());
+        self.prepared_window.clear();
+        true
+    }
+
     pub(crate) fn reconcile_and_sync(
         &mut self,
         signals: ControllerSignals,
@@ -330,14 +341,7 @@ impl ControllerEngine {
             _ => 0,
         };
 
-        if self.anchor.session().user_state == UserScrollState::Flinging
-            && now_ms.saturating_sub(self.last_scroll_ms) >= FLING_SETTLE_MS
-        {
-            self.anchor.set_user_state(UserScrollState::Idle);
-            self.velocity.reset();
-            self.velocity.seed_offset(self.anchor.session().scroll_clamped());
-            self.prepared_window.clear();
-        }
+        self.settle_expired_fling(now_ms);
         self.prepared_window.expire_if_idle(
             self.anchor.session().user_state == UserScrollState::Idle,
             now_ms,

@@ -348,7 +348,7 @@ impl<K: Copy + PartialEq + 'static> SlotBinding<K> {
 
 /// How long a scroll container has to rest before its scroll counts as over. Not every browser
 /// reports the end of a scroll that snaps to nothing.
-const SETTLE_MS: u32 = 150;
+pub(crate) const SETTLE_MS: u32 = 150;
 
 struct Settle(Box<dyn Fn()>);
 

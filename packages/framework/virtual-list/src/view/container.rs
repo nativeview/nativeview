@@ -237,11 +237,9 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
     }
 
     let scrolled = on_scroll_settled(move || {
-        // A finger resting on the content or dragging a minimap rail has not let go.
-        if !matches!(
-            ctrl.user_scroll_state(),
-            UserScrollState::Dragging | UserScrollState::Scrubbing
-        ) {
+        // A prepare or a tick can already have settled this fling. A late frame job
+        // must not clear a newer idle window or end an active drag or scrub.
+        if ctrl.user_scroll_state() == UserScrollState::Flinging {
             ctrl.set_user_scroll_state(UserScrollState::Idle);
         }
     });
