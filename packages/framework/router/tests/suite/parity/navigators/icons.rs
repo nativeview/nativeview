@@ -4,6 +4,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::rules::StyleRules;
 use nativeview_tables::tables::{Display, FlexDirection::{Column, Row}, Layout, Responsive, Visual};
+use nativeview_test_support::text::{TextScope, subtree_text};
 
 use super::*;
 
@@ -78,4 +79,24 @@ fn the_open_tab_keeps_its_color_below_a_pointer() {
     // In a bar at the top, a line shows which one is open, and all of them answer to a pointer.
     let s = with_icons(400., false, true);
     assert!(hovered(&s, "nv-tab-0").is_some());
+}
+
+/// Above a name, there is no room for a count at its end. It is at the icon, and all tabs stay as high as each other.
+#[test]
+fn a_count_stands_at_the_icon_above_a_name() {
+    for (width, bottom, has_icons) in [(400., true, true), (400., true, false), (400., false, true), (900., true, true)] {
+        let s = with_icons(width, bottom, has_icons);
+        let store = s.store();
+        let tab = mounted_node(&s, "nv-tab-1");
+        let inside = |node| subtree_text(store, node, TextScope::All);
+        let parts = store.children(tab).iter().map(|part| inside(*part)).collect::<Vec<_>>();
+        let expected: &[&str] = match (width < 700. && bottom, has_icons) {
+            (true, true) => &["3", "inbox"],
+            (_, true) => &["", "inbox", "3"],
+            (_, false) => &["inbox", "3"],
+        };
+        let parts = parts.iter().map(|part| part.trim().to_lowercase()).collect::<Vec<_>>();
+        assert_eq!(parts, expected, "{width} {bottom} {has_icons}");
+        assert_eq!(store.row::<Accessibility>(tab).label(), "Inbox, 3");
+    }
 }

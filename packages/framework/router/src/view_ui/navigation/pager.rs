@@ -2,7 +2,7 @@
 
 use std::{marker::PhantomData, rc::Rc};
 
-use nativeview_interop::traits::{KeyboardInsets, use_trait};
+use nativeview_interop::traits::{KeyboardInsets, SafeAreaEdges, use_trait};
 use nativeview_reactive::{
     LocalSignal, Memo, Signal, create_child_scope, create_effect, current_scope_id, in_scope,
     provide_context, try_use_context,
@@ -14,6 +14,7 @@ use nativeview_view::{AnyView, AriaProps, ChildTarget, MountCx, Node, View};
 use nativeview_view::{Modifier, TypedEventModifier};
 
 use super::{Motion, bar};
+use crate::view_ui::insets::{beside, side};
 use crate::{
     EdgeSwipeConfig, ModalHost, Outlet, Routable, RouteEntry, TabBarAccessory, TabBarAdaptation,
     TabBarMinimizeBehavior, TabBarScroll, TabNavigator, try_use_back_gesture_state,
@@ -49,6 +50,16 @@ impl TabBarController {
     /// Accessory mode, reactive to screen options, scroll, layout and keyboard changes.
     pub fn accessory(self) -> TabBarAccessory {
         self.accessory.try_read().unwrap_or(TabBarAccessory::Hidden)
+    }
+
+    /// The edges of the window that the bar has, and the pages do not.
+    fn edges(self) -> SafeAreaEdges {
+        match (self.is_sidebar(), self.accessory(), self.bottom) {
+            (true, ..) => side(!self.motion.rtl()),
+            (_, TabBarAccessory::Hidden, _) => SafeAreaEdges::NONE,
+            (_, _, true) => SafeAreaEdges::BOTTOM,
+            _ => SafeAreaEdges::TOP,
+        }
     }
 
     /// Feed an external scroll source when the scroll view is outside the tab panel.
@@ -447,7 +458,7 @@ impl<T: Copy + Ord + 'static, R: Routable> View for TopTabNavigator<T, R> {
                     super::measure(viewport, if w.is_finite() { w.max(0.) } else { 0. });
                 })
                 .child(strip)
-                .child(panel.child(pager));
+                .child(panel.child(beside(move || bar.edges(), pager)));
             (root, ModalHost::new()).mount(cx, target);
         });
     }

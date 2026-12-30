@@ -15,11 +15,12 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, Display, Overflow, Visibility};
 use nativeview_view::{AnyView, AriaProps, ChildTarget, MountCx, Node, View};
 
+use crate::view_ui::insets::beside;
 use crate::view_ui::nav::{BubbleOutcome, NavigatorKind, NavigatorNode};
 
 use super::controller::SplitViewController;
 use super::geometry::{
-    SplitBreakpoints, SplitColumnVisibility, SplitColumnWidths, SplitLayoutStyle, SplitSizeClass,
+    SplitBreakpoints, SplitColumn, SplitColumnVisibility, SplitColumnWidths, SplitLayoutStyle, SplitSizeClass,
 };
 
 /// Divider drag handle hit-target width in logical pixels (dp).
@@ -226,6 +227,7 @@ impl View for NavigationSplitView {
                 |_| BubbleOutcome::PassThrough,
             );
 
+            let taken = |column: SplitColumn| move || ctrl.geometry().taken(column);
             let sidebar_node = Node::new()
                 .test_id("nv-split-sidebar")
                 .aria(AriaProps::new().role(AriaRole::Navigation).hidden(move || {
@@ -254,7 +256,7 @@ impl View for NavigationSplitView {
                         TypedStyle::new().display(Display::None).pointer_events_none()
                     }
                 })
-                .child(self.sidebar);
+                .child(beside(taken(SplitColumn::Sidebar), self.sidebar));
 
             let sidebar_handle = make_resize_handle(
                 move || ctrl.sidebar_width.peek(),
@@ -300,7 +302,7 @@ impl View for NavigationSplitView {
                         TypedStyle::new().display(Display::None).pointer_events_none()
                     }
                 })
-                .child(self.detail);
+                .child(beside(taken(SplitColumn::Detail), self.detail));
 
             let overlay_scrim = Node::new()
                 .test_id("nv-split-scrim")
@@ -367,7 +369,7 @@ impl View for NavigationSplitView {
                             TypedStyle::new().display(Display::None).pointer_events_none()
                         }
                     })
-                    .child(content_view);
+                    .child(beside(taken(SplitColumn::Content), content_view));
                 let content_handle = make_resize_handle(
                     move || ctrl.content_width.peek(),
                     move |w| ctrl.set_content_width(w),
@@ -424,7 +426,7 @@ impl View for NavigationSplitView {
                             TypedStyle::new().display(Display::None).pointer_events_none()
                         }
                     })
-                    .child(inspector_view);
+                    .child(beside(taken(SplitColumn::Inspector), inspector_view));
                 root = root.child(inspector_handle).child(inspector_node);
             }
 

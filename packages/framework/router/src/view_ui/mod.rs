@@ -18,6 +18,7 @@ mod driver;
 mod elements;
 mod hero;
 mod hero_transition;
+mod insets;
 mod link;
 mod mount;
 mod nav;

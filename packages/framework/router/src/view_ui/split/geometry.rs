@@ -1,5 +1,9 @@
 //! Pure deterministic layout geometry solver and constraints for [`super::NavigationSplitView`].
 
+use nativeview_interop::traits::SafeAreaEdges;
+
+use crate::view_ui::insets::side;
+
 /// Default viewport width threshold below which [`super::NavigationSplitView`] collapses to a
 /// compact single-column phone navigation stack.
 pub const DEFAULT_SPLIT_COMPACT_BREAKPOINT_PX: f32 = 700.0;
@@ -186,6 +190,21 @@ pub struct SplitLayoutGeometry {
     pub compact_column: SplitColumn,
     /// Whether RTL column ordering applies.
     pub rtl: bool,
+}
+
+impl SplitLayoutGeometry {
+    /// The edges of the window that a column does not reach, because others stand there.
+    pub(super) fn taken(&self, column: SplitColumn) -> SafeAreaEdges {
+        let all = self.sidebar_width + self.content_width + self.detail_width + self.inspector_width;
+        let (before, after) = match column {
+            SplitColumn::Sidebar => (false, self.sidebar_width.max(self.sidebar_overlay_width) < all),
+            SplitColumn::Content => (self.sidebar_width > 0.0, self.detail_width > 0.0),
+            SplitColumn::Detail => (self.sidebar_width + self.content_width > 0.0, self.inspector_width > 0.0),
+            SplitColumn::Inspector => (self.inspector_width.max(self.inspector_overlay_width) < all, false),
+        };
+        let edge = |is_taken: bool, is_left: bool| if is_taken { side(is_left) } else { SafeAreaEdges::NONE };
+        edge(before, !self.rtl) | edge(after, self.rtl)
+    }
 }
 
 /// Pure, deterministic layout solver computing clamped column widths and overlay flags for any

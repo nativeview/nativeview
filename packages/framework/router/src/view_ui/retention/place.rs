@@ -2,11 +2,14 @@
 
 use std::cell::Cell;
 
-use nativeview_reactive::{LocalSignal, Memo, try_use_context};
+use nativeview_interop::traits::SafeAreaEdges;
+use nativeview_reactive::{LocalSignal, Memo, ScopeId, provide_context_in_scope, try_use_context};
+use nativeview_view::override_traits_in_scope;
 
 use super::SPLIT_BREAKPOINT_PX;
 use super::slide::Slide;
 use super::style::SlotDisplayMode;
+use crate::view_ui::insets::{side, without};
 
 /// Where a screen stands in its outlet, see [`use_screen_place`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -29,6 +32,15 @@ impl ScreenPlace {
     pub const fn is_beside(self) -> bool {
         matches!(self, Self::Primary | Self::Detail)
     }
+
+    /// The edges of the window that the screen beside it has.
+    const fn taken(self, is_rtl: bool) -> SafeAreaEdges {
+        match self {
+            Self::Primary => side(is_rtl),
+            Self::Detail => side(!is_rtl),
+            Self::Compact | Self::Alone => SafeAreaEdges::NONE,
+        }
+    }
 }
 
 /// The place of the screen around, for what is in it.
@@ -36,9 +48,10 @@ impl ScreenPlace {
 pub(super) struct CurrentPlace(Memo<ScreenPlace>);
 
 impl CurrentPlace {
-    pub(super) fn new(mode: LocalSignal<SlotDisplayMode>, slide: Slide) -> Self {
+    /// Tells the screen in `scope` where it stands, and what is left of the safe area there. `parent` is around that scope.
+    pub(super) fn provide(parent: ScopeId, scope: ScopeId, mode: LocalSignal<SlotDisplayMode>, slide: Slide) {
         let last = Cell::new(ScreenPlace::Compact);
-        Self(Memo::new(move || {
+        let place = Memo::new_in_scope(parent, move || {
             let place = match mode.get() {
                 SlotDisplayMode::SplitPrimary { .. } => ScreenPlace::Primary,
                 SlotDisplayMode::SplitDetail { .. } => ScreenPlace::Detail,
@@ -49,7 +62,9 @@ impl CurrentPlace {
             };
             last.set(place);
             place
-        }))
+        });
+        provide_context_in_scope(scope, Self(place));
+        override_traits_in_scope(parent, scope, move || without(place.get().taken(slide.gesture.config.get().rtl)));
     }
 }
 

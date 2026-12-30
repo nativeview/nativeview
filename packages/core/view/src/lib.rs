@@ -195,7 +195,9 @@ pub use theme::{
     ScopedTheme, ThemeScope, use_length_token, use_style_env, use_theme_scope,
     use_theme_style_cache, use_theme_values, use_token,
 };
-pub use traits::{PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope};
+pub use traits::{
+    PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope, override_traits_in_scope,
+};
 pub use view::{
     AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, StaticAnd, StaticFalse,
     StaticTrue, StaticWitness, TextPropWitness, View, ViewFn, ViewWitness, WithStatic,

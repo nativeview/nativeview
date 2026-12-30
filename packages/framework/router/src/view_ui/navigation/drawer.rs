@@ -8,11 +8,12 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, Display, Overflow};
 use nativeview_tables::transform::Transform2D;
 use nativeview_view::{
-    AnyView, AriaProps, ChildTarget, MountCx, Node, SafeArea, View, use_theme_values,
+    AnyView, AriaProps, ChildTarget, MountCx, Node, SafeArea, SafeAreaEdges, View, use_theme_values,
 };
 use std::borrow::Cow;
 
 use super::{DrawerConfig, DrawerEdge, DrawerGeometry, DrawerType, FocusOrigin, Motion, focus_when};
+use crate::view_ui::insets::{beside, side};
 use crate::view_ui::nav::{BubbleOutcome, LeaveGuards, NavigatorKind, NavigatorNode};
 use crate::view_ui::retention::underlay_scrim;
 
@@ -195,6 +196,7 @@ impl DrawerNavigator {
 
 struct Panel {
     guards: LeaveGuards,
+    geometry: Memo<DrawerGeometry>,
     view: AnyView,
 }
 
@@ -203,7 +205,10 @@ impl View for Panel {
         if let Some(scope) = create_child_scope(current_scope_id()) {
             in_scope(scope, || {
                 provide_context(self.guards);
+                let geometry = self.geometry;
                 SafeArea::new()
+                    // The page is at its other side.
+                    .edges(move || SafeAreaEdges::ALL.without(side(geometry.with(|at| at.right))))
                     .nv_style(TypedStyle::new().flex(1.))
                     .child(self.view)
                     .mount(cx, target);
@@ -313,7 +318,10 @@ impl View for DrawerNavigator {
                 });
             let main = super::DrawerContent {
                 shell: main,
-                content: self.content,
+                content: AnyView::new(beside(
+                    move || if docked.get() { side(!geometry.with(|at| at.right)) } else { SafeAreaEdges::NONE },
+                    self.content,
+                )),
                 drawer,
             };
             let panel = Node::new()
@@ -359,6 +367,7 @@ impl View for DrawerNavigator {
                 })
                 .child(Panel {
                     guards,
+                    geometry,
                     view: self.panel,
                 });
             let scrim = Node::new()

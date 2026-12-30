@@ -21,7 +21,7 @@ use nativeview_reactive::{
 
 use crate::deeplink::DeepLinkConfig;
 use crate::guard::{guard_fn, GuardDecision, GuardId, NavigationContext, NavigationGuard};
-use crate::route::Routable;
+use crate::route::{Routable, RoutePresentation};
 use crate::stack::{
     HistoryMode, NavDirection, NavigationError, NavigationTransition, Plan, RouteEntry, Step,
     ViewId,
@@ -425,6 +425,13 @@ impl<R: Routable> Navigator<R> {
     /// Returns the [`RouteEntry`] immediately below the active entry, if any.
     pub fn previous_entry(&self) -> Option<RouteEntry<R>> {
         self.with_driver(|d| d.entry_at(-1))
+    }
+
+    /// Returns the route that stays beside the active one, or comes back beside the next, if the active one is a
+    /// [`RoutePresentation::Split`] detail. People who came from outside have none.
+    pub fn primary_route(&self) -> Option<R> {
+        let is_detail = self.current_route().presentation() == RoutePresentation::Split;
+        is_detail.then(|| self.primary_entry()).flatten().map(|entry| entry.route)
     }
 
     /// The entry that stays beside the active one if that is a detail, see [`primary_of`].

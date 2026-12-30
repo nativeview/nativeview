@@ -153,6 +153,7 @@ fn details_without_a_list_have_the_whole_window() {
         surface.reconcile(FrameId(frame));
     }
     assert_eq!((x(&surface, "/detail/2"), shown(&surface)), (0.0, pages(&[("/detail/2", 100.0)])));
+    assert_eq!(surface.run_in_runtime(|| nav.primary_route()), None);
 }
 
 /// The same pages in the frame of an app, which has the history.
@@ -238,8 +239,10 @@ fn a_detail_with_the_whole_window_stays_a_detail() {
         settle(&mut surface, &mut frame);
         shown(&surface)
     };
+    go(&|| assert_eq!(nav.primary_route(), None, "nothing stands beside a list"));
     assert_eq!(go(&|| drop(nav.push(Place::Detail(1)).unwrap())), pages(&[("/", 35.0), ("/detail/1", 65.0)]));
     assert_eq!(go(&|| drop(nav.push(Place::Full(2)).unwrap())), pages(&[("/full/2", 100.0)]));
+    go(&|| assert_eq!(nav.primary_route(), Some(Place::List)));
     assert_eq!(go(&|| drop(nav.push(Place::Full(3)).unwrap())), pages(&[("/full/3", 100.0)]));
     assert_eq!(go(&|| drop(nav.replace(Place::Detail(3)).unwrap())), pages(&[("/", 35.0), ("/detail/3", 65.0)]));
     assert_eq!(go(&|| drop(nav.pop().unwrap())), pages(&[("/full/2", 100.0)]));
@@ -295,4 +298,63 @@ fn a_screen_knows_what_stands_beside_it() {
     assert_eq!(at(500.0, Some(None))[1], compact);
     assert_eq!(at(1_024.0, None)[..2], [list, detail]);
     assert_eq!(at(1_024.0, Some(None))[0], alone);
+}
+
+/// Beside each other, a list and its details each have one side of the window. Alone, a screen has both.
+#[test]
+fn a_screen_leaves_a_side_to_the_one_beside_it() {
+    use nativeview_interop::traits::{Locale, SafeAreaInsets, TraitOverrides};
+    use nativeview_tables::tables::TextContent;
+    use nativeview_view::{IntoAnyView, Text, TraitScope, use_safe_area_insets};
+    for (language, list, detail) in [("en", (4.0, 0.0), (0.0, 2.0)), ("ar", (0.0, 2.0), (4.0, 0.0))] {
+        let handle = Rc::new(Cell::new(None));
+        let out = handle.clone();
+        let mut surface = ReactiveSurface::new(SID, move || {
+            let out = out.clone();
+            let router = RouterProvider::new(Place::List, move |route: &Place| {
+                out.set(Some((use_router::<Place>(), use_back_gesture_state())));
+                Text(|| {
+                    let left = use_safe_area_insets();
+                    format!("{:?}", (left.left, left.right, left.top, left.bottom))
+                })
+                .test_id(route.to_path())
+            });
+            let traits = TraitOverrides::new()
+                .with::<Locale>(Locale::new(language))
+                .with::<SafeAreaInsets>(SafeAreaInsets::new(1.0, 2.0, 3.0, 4.0));
+            TraitScope::new(traits, router.into_any_view())
+        });
+        let frames = Cell::new(1);
+        let frame = |surface: &mut ReactiveSurface| {
+            frames.set(frames.get() + 1);
+            surface.reconcile(FrameId(frames.get()));
+        };
+        frame(&mut surface);
+        let (nav, gesture) = handle.get().unwrap();
+        surface.run_in_runtime(|| gesture.set_viewport_bounds(0.0, 1_024.0));
+        let has = |surface: &ReactiveSurface, path: &str, sides: (f32, f32)| {
+            let store = surface.store();
+            let page = store.find_by_test_id(path).expect(path);
+            let expected = format!("{:?}", (sides.0, sides.1, 1.0_f32, 3.0_f32));
+            assert_eq!(store.row::<TextContent>(page).text(), expected, "{language} {path}");
+        };
+        has(&surface, "/", (4.0, 2.0));
+        surface.run_in_runtime(|| drop(nav.push(Place::Detail(1)).unwrap()));
+        frame(&mut surface);
+        has(&surface, "/", list);
+        has(&surface, "/detail/1", detail);
+        surface.run_in_runtime(|| drop(nav.push(Place::Full(2)).unwrap()));
+        frame(&mut surface);
+        has(&surface, "/full/2", (4.0, 2.0));
+        surface.run_in_runtime(|| drop(nav.pop_to_root().unwrap()));
+        frame(&mut surface);
+        has(&surface, "/", (4.0, 2.0));
+        // Without room for two, the details cover the list.
+        surface.run_in_runtime(|| {
+            gesture.set_viewport_bounds(0.0, 400.0);
+            drop(nav.push(Place::Detail(3)).unwrap());
+        });
+        frame(&mut surface);
+        has(&surface, "/detail/3", (4.0, 2.0));
+    }
 }

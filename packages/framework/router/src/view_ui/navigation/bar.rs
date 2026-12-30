@@ -1,7 +1,7 @@
 //! Roving-focus tab strip, indicator and bottom accessory.
 
 use nativeview_abi::{
-    FlexAlign, FlexJustify, InteractionEvent, SemanticColor as Color, key_names::*,
+    Dimension, FlexAlign, FlexJustify, InteractionEvent, SemanticColor as Color, key_names::*,
 };
 use nativeview_reactive::{LocalSignal, create_effect};
 use nativeview_style::TypedStyle;
@@ -11,11 +11,12 @@ use nativeview_tables::tables::{
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_view::{
-    AnyView, AriaProps, Node, SafeArea, SafeAreaEdges, Text, table_effect, use_style_env,
+    AnyView, AriaProps, Node, SafeArea, SafeAreaEdges, Show, Text, table_effect, use_safe_area_insets, use_style_env,
     use_theme_values,
 };
 
 use super::{Motion, TabBarController};
+use crate::view_ui::insets::side;
 use crate::{Routable, SplitColumnWidths, TabBadge, TabBarAccessory, TabNavigator};
 
 const TARGET_HEIGHT: f32 = 44.;
@@ -226,10 +227,24 @@ fn trigger<T: Copy + Ord + 'static, R: Routable>(
             }
         })
         .child(icon.map(|icon| {
+            let badge = badge.clone();
             Node::new()
                 .aria(AriaProps::new().hidden(true))
-                .style(TypedStyle::new().flex_shrink(0.))
+                .style(TypedStyle::new().flex_shrink(0.).position_relative())
                 .child(icon)
+                // Below the name, it would push both of them up.
+                .child(Show::new(move || arrangement() == Arrangement::Stacked, move || {
+                    badge_view(&badge).map(|badge| {
+                        Node::new()
+                            .style(move || {
+                                let (u, half) = (use_theme_values().spacing_unit, Dimension::Percent(50.));
+                                // Its middle is at the upper corner of the icon.
+                                let style = TypedStyle::new().position_absolute().inset_top_px(-1.5 * u);
+                                if bar.motion.rtl() { style.inset_right(half) } else { style.inset_left(half) }
+                            })
+                            .child(badge)
+                    })
+                }))
         }))
         .child(Text(label.to_owned()).style(move || {
             let t = use_theme_values();
@@ -241,7 +256,10 @@ fn trigger<T: Copy + Ord + 'static, R: Routable>(
                 .flex_shrink(1.);
             if arrangement == Arrangement::Line { style.flex_grow(1.).min_width_px(0.) } else { style }
         }))
-        .child(badge_view(badge))
+        .child(Show::new(move || arrangement() != Arrangement::Stacked, {
+            let badge = badge.clone();
+            move || badge_view(&badge)
+        }))
 }
 
 pub(super) struct Labels {
@@ -378,7 +396,7 @@ pub(super) fn strip<T: Copy + Ord + 'static, R: Routable>(
     SafeArea::new()
         .edges(move || {
             if bar.is_sidebar() {
-                SafeAreaEdges::ALL
+                SafeAreaEdges::ALL.without(side(bar.motion.rtl()))
             } else if bar.bottom {
                 SafeAreaEdges::BOTTOM | SafeAreaEdges::HORIZONTAL
             } else {
@@ -398,10 +416,12 @@ pub(super) fn strip<T: Copy + Ord + 'static, R: Routable>(
             if bar.is_sidebar() {
                 // In a window that just has room for it, most of that is for the page.
                 let widths = SplitColumnWidths::default();
+                let notch = use_safe_area_insets().masked(side(!bar.motion.rtl()));
+                let notch = notch.left + notch.right;
                 let s = s
                     .width_pct(30.)
-                    .min_width_px(widths.sidebar_min)
-                    .max_width_px(widths.sidebar_ideal)
+                    .min_width_px(widths.sidebar_min + notch)
+                    .max_width_px(widths.sidebar_ideal + notch)
                     .height_pct(100.)
                     .padding_xy(2. * t.spacing_unit, 2. * t.spacing_unit);
                 if bar.motion.rtl() {
