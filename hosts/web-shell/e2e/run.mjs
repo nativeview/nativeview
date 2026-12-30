@@ -232,7 +232,7 @@ async function main() {
 
     await runStudioDesktopAndResponsiveSuites({ cdp, baseUrl, screenshotPath });
     await runKitchenSinkAndStudioViewSuites({ cdp, baseUrl });
-    const { nvBin } = await runPairAndSsrSuites({
+    await runPairAndSsrSuites({
       cdp,
       baseUrl,
       setPairServer: (s) => {
@@ -241,7 +241,6 @@ async function main() {
     });
     await runSsgSnapshotSuite({
       cdp,
-      nvBin,
       setAllowExpectedOfflineWasmError: (v) => {
         allowExpectedOfflineWasmError = v;
       },

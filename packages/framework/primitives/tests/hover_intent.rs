@@ -402,3 +402,24 @@ fn unmeasured_content_falls_back_to_the_grace_timer() {
     );
     assert_eq!(s.on_close_timer(), A::CloseNow);
 }
+
+#[test]
+fn a_scrolled_trigger_keeps_the_corridor_to_the_card_open() {
+    // A trigger in a scrolled pane reports its place in the content. The card and the pointer are
+    // in the space of the surface, so the way to the card must not depend on the trigger's place.
+    let in_content = Some(Rect::new(TRIGGER.x, TRIGGER.y + 640.0, TRIGGER.width, TRIGGER.height));
+    let mut s = open_card();
+    let start = PointerSample::mouse(244.0, 57.0, 0);
+    assert_eq!(s.on_trigger_leave(start, in_content, Some(CARD)), A::ScheduleClose(160));
+    for step in 1..=4_u8 {
+        let t = f32::from(step) / 5.0;
+        let sample = PointerSample::mouse(244.0 - 102.0 * t, 57.0 + 15.0 * t, us(16 * u64::from(step)));
+        assert_eq!(
+            s.on_pointer_move(sample, in_content, Some(CARD)),
+            Some(A::ScheduleClose(160)),
+            "step {step}"
+        );
+    }
+    assert_eq!(s.on_content_enter(), A::CancelTimers);
+    assert!(s.is_open);
+}

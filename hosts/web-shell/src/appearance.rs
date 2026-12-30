@@ -6,6 +6,15 @@ use nativeview_system_env::{EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID, T
 
 pub(crate) use nativeview_backend_web_runtime::WebAppearanceOverride as HostThemeOverride;
 
+impl crate::WebAppDescriptor {
+    pub(crate) fn host_theme_prop(&self, props: &[(String, String)]) -> Option<HostThemeOverride> {
+        // A second scheme pin would hide live OS changes when the app returns to System.
+        if self.owns_theme_prop { return None; }
+        let scheme = props.iter().find(|(k, _)| k == "theme").and_then(|(_, v)| ColorScheme::parse(v));
+        Some(std::cell::Cell::new((scheme, None)).into())
+    }
+}
+
 pub(crate) fn resolve_theme(settings: &HostThemeOverride, mut theme: ThemeSnapshot) -> ThemeSnapshot {
     let (scheme, contrast) = settings.get();
     theme.color_scheme = scheme.or(theme.color_scheme);
@@ -16,9 +25,11 @@ pub(crate) fn resolve_theme(settings: &HostThemeOverride, mut theme: ThemeSnapsh
 /// Stage both routes before submitting one frame. Plain reactive apps have no module to
 /// interpret a direct event, while modules also consume the rest of the system snapshot.
 pub(crate) fn stage_appearance(session: &mut WebAppSession, theme: ThemeSnapshot) -> bool {
-    let mut dirty = theme.color_scheme.is_some_and(|scheme| session.seed_color_scheme(scheme));
-    dirty |= session.seed_high_contrast(theme.contrast.is_high());
-    dirty |= session.app_mut().dispatch_direct_event(
+    // Only browser media queries own the backend's MediaEnv.
+    let app = session.app_mut();
+    let mut dirty = theme.color_scheme.is_some_and(|scheme| app.set_color_scheme(scheme));
+    dirty |= app.set_high_contrast(theme.contrast.is_high());
+    dirty |= app.dispatch_direct_event(
         NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
         NV_DIRECT_EVENT_FLAG_RETAINED,

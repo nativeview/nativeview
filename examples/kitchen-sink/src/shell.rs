@@ -12,7 +12,7 @@ use nativeview_reactive::{
 };
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
-    AriaRole, CursorKind, FlexWrap, Overflow, Scroll, ScrollAxes, Scrollbars, WhiteSpace,
+    AriaRole, CursorKind, FlexWrap, Overflow, OverflowWrap, Scroll, ScrollAxes, Scrollbars, WhiteSpace,
 };
 use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
 use nativeview_ui::{
@@ -294,6 +294,8 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                     .height_pct(100.0)
                     .flex_col()
                     .direction(dir)
+                    // Long identifiers, preset codes and labels must reflow at large text sizes.
+                    .overflow_wrap(OverflowWrap::Anywhere)
                     .bg(theme.surface.base)
                     .color_scheme(theme.scheme())
                     .overflow_x(Overflow::Hidden)

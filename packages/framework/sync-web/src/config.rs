@@ -121,6 +121,38 @@ impl fmt::Display for WebSyncError {
 
 impl std::error::Error for WebSyncError {}
 
+#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
+impl WebSyncError {
+    pub(crate) fn websocket(name: &str, message: &str) -> Self {
+        fn summary(s: &str) -> &str {
+            s.split(['\n', '\r', '\u{2028}', '\u{2029}']).next().unwrap_or_default().trim()
+        }
+        let reason = match (summary(name), summary(message)) {
+            ("", "") => "connection failed".to_owned(),
+            ("", text) | (text, "") => text.to_owned(),
+            (kind, text) => format!("{kind}: {text}"),
+        };
+        Self::Transport(format!("WebSocket: {reason}"))
+    }
+}
+
+#[test]
+fn websocket_errors_show_only_the_exception_summary() {
+    for (name, message, summary) in [
+        ("SyntaxError", "Invalid URL", "SyntaxError: Invalid URL"),
+        (" Error \r\n at fn()", " offline\n    at frame", "Error: offline"),
+        ("", "disconnected\rapp.js:9", "disconnected"),
+        ("", "blocked\u{2028}at source", "blocked"),
+        ("NotAllowedError", " ", "NotAllowedError"),
+        ("", "", "connection failed"),
+    ] {
+        assert_eq!(
+            WebSyncError::websocket(name, message).to_string(),
+            format!("browser transport error: WebSocket: {summary}")
+        );
+    }
+}
+
 /// Authentication mode for WebSocket (`ws://` / `wss://`) connections.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum WsAuthMode {

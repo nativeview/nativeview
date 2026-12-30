@@ -75,8 +75,11 @@ async function runHeadlessPhase({ cdp, evalJs, waitForCondition, clickElement, p
   await waitForCondition(cdp, "headless card mounted", `() => Boolean(${q("ks-headless-trigger")})`);
   const baseline = await windowKeydownListeners(cdp);
   await open("ks-headless-trigger", "ks-headless");
-  const tag = await evalJs(cdp, `${q("ks-headless")}.tagName + '|' + ${q("ks-headless")}.hasAttribute('popover')`);
-  if (tag !== "DIV|false") throw new Error(`headless dialog renders ${tag}, expected a plain DIV`);
+  // Plain overlays use a manual popover for top-layer paint. Only the runtime owns Escape.
+  const promoted = await evalJs(cdp, `${q("ks-headless")}.matches(
+    'div[role="dialog"][aria-modal="true"][popover="manual"][data-nv-plain-popover="modal"]:popover-open'
+  )`);
+  if (!promoted) throw new Error("Expected the plain dialog DIV in the manual popover layer");
   const listening = await windowKeydownListeners(cdp);
   if (listening !== baseline + (viaWatcher ? 0 : 1)) {
     throw new Error(`window keydown listeners ${baseline} -> ${listening} with a headless dialog open (viaWatcher=${viaWatcher})`);

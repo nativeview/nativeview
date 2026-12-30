@@ -1,5 +1,5 @@
 import { runVectorSectionSuite } from "../graphics/vector_section.mjs";
-import { capturePng, findByTestId, setViewport } from "./helpers.mjs";
+import { bottomSheetDocked, capturePng, findByTestId, setViewport } from "./helpers.mjs";
 
 /**
  * Section 6: Motion & Vector navigation, post-Layout drag listener detachment,
@@ -229,12 +229,12 @@ export async function runMotionAndMobileSection({
   await waitForCondition(cdp, "Mobile Dialog closed", () => !document.querySelector('[data-testid="ks-dialog"]'));
 
   await clickElement(cdp, findByTestId("ks-sheet-half"), "Mobile open BottomSheet");
-  await waitForCondition(cdp, "Mobile BottomSheet open", () => Boolean(document.querySelector('[data-testid="ks-bottom-sheet"]')?.matches(":modal")));
+  await waitForCondition(cdp, "Mobile BottomSheet docked", bottomSheetDocked);
   const mobileSheetRect = await evalJs(
     cdp,
     `(() => { const r = document.querySelector('[data-testid="ks-bottom-sheet"]')?.getBoundingClientRect(); return r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null; })()`
   );
-  if (!mobileSheetRect || mobileSheetRect.left < -1 || mobileSheetRect.right > 391 || mobileSheetRect.bottom > 845) {
+  if (!mobileSheetRect || mobileSheetRect.left < -1 || mobileSheetRect.right > 391 || mobileSheetRect.top < -1 || mobileSheetRect.bottom > 845) {
     throw new Error(`Mobile BottomSheet exceeds 390x844 viewport: ${JSON.stringify(mobileSheetRect)}`);
   }
   await capturePng(cdp, qaDir, "mobile-04c-bottomsheet-open");

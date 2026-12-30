@@ -3,6 +3,12 @@ import path from "node:path";
 
 export const findByTestId = (tid) => `document.querySelector('#app [data-testid="${tid}"]')`;
 
+// A dialog enters the top layer before the sheet has animated into the viewport.
+export function bottomSheetDocked() {
+  const panel = document.querySelector('[data-testid="ks-bottom-sheet"]:modal');
+  return Boolean(panel && Math.abs(panel.getBoundingClientRect().bottom - innerHeight) <= 1);
+}
+
 export async function setViewport(cdp, width, height, mobile = false) {
   await cdp.send("Emulation.setDeviceMetricsOverride", {
     width,

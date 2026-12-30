@@ -193,7 +193,7 @@ export async function runPairAndSsrSuites({ cdp, baseUrl, setPairServer }) {
         text.includes("AET-102") &&
         !text.includes("AET-101") &&
         document.activeElement === inp &&
-        inp === window.__nvSsrPreHydrate.searchInput
+        inp === window.__nvSsrPreHydrate.elementsByTestId?.["board-search-input"]
       );
     }
   );
@@ -337,7 +337,7 @@ export async function runPairAndSsrSuites({ cdp, baseUrl, setPairServer }) {
   );
   const hostileExpected = {
     connected: true,
-    rootTag: "DIV",
+    rootTag: "NAV",
     rootId: "1",
     rootChildren: "2,3,4,8,9",
     counts: "1,1,1,0,1,1,1,1,1",
@@ -547,6 +547,4 @@ export async function runPairAndSsrSuites({ cdp, baseUrl, setPairServer }) {
   console.log(
     `    PASS Track 2A live Chrome DOM probe (post-flush scrollTop=${t2aSetup.f1.scrollTop1}->0->${t2aSetup.f3.scrollTop3}, Overlay :modal & :popover-open, fallback inline strip, anchor-name strip, disabled/mid-drag capture hardened)`
   );
-
-  return { nvBin };
 }

@@ -3,7 +3,7 @@
 use nativeview_interop::traits::{DisplayCornerRadii, HostToolkit, ReducedMotion, use_trait};
 use nativeview_reactive::{LocalSignal, provide_context, try_use_context, untrack};
 #[cfg(feature = "overlays")]
-use nativeview_reactive::{StoredValue, Task, on_cleanup};
+use nativeview_reactive::{ScopeId, StoredValue, Task, spawn_in_scope};
 use nativeview_style::TypedStyle;
 use nativeview_tables::shape::{CornerKind, CornerSpec};
 use nativeview_tables::tables::{Overflow, Side};
@@ -18,6 +18,8 @@ use super::presenter::{
 #[derive(Clone, Copy)]
 pub struct SheetPresenterContext {
     state: LocalSignal<SheetPresenterState>,
+    #[cfg(feature = "overlays")]
+    owner: ScopeId,
     #[cfg(feature = "overlays")]
     decay_task: StoredValue<Option<Task>>,
 }
@@ -93,7 +95,8 @@ impl SheetPresenterContext {
         }
         let state = self.state;
         let task_slot = self.decay_task;
-        let task = nativeview_reactive::spawn(async move {
+        // The dismissing child may be gone before the spring's first tick.
+        let task = spawn_in_scope(self.owner, async move {
             let mut last_ms = nativeview_timer::now_ms();
             loop {
                 nativeview_timer::sleep_ms(16).await;
@@ -150,14 +153,6 @@ pub fn SheetPresenter(
     let nv_style_copy = nv_style.into_copy();
 
     let state = LocalSignal::new(SheetPresenterState::new(untrack(|| effect_copy.get())));
-    #[cfg(feature = "overlays")]
-    let decay_task = StoredValue::new(Option::<Task>::None);
-    #[cfg(feature = "overlays")]
-    on_cleanup(move || {
-        if let Some(task) = decay_task.try_write(Option::take).ok().flatten() {
-            task.cancel();
-        }
-    });
 
     nativeview_reactive::create_effect(move || {
         let next = effect_copy.get();
@@ -169,7 +164,9 @@ pub fn SheetPresenter(
     let ctx = SheetPresenterContext {
         state,
         #[cfg(feature = "overlays")]
-        decay_task,
+        owner: nativeview_reactive::current_scope_id(),
+        #[cfg(feature = "overlays")]
+        decay_task: StoredValue::new(None),
     };
     provide_context(ctx);
 
@@ -247,3 +244,33 @@ pub fn SheetPresenter(
 
 /// Concise alias for [`SheetPresenter`].
 pub use SheetPresenter as SheetHost;
+
+#[cfg(all(test, feature = "overlays"))]
+#[test]
+fn presenter_decay_survives_disposing_the_dismissing_child() {
+    use nativeview_abi::{FrameId, SurfaceId};
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_interop::traits::{ReactiveTraitStore, TraitStore};
+    use nativeview_reactive::{create_child_scope, current_scope_id, dispose_scope, in_scope};
+    use nativeview_view::{LazyChildren, ReactiveSurface, TraitProvider};
+
+    let mut traits = TraitStore::new();
+    let _ = traits.set::<HostToolkit>(HostToolkit::WebDom);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        TraitProvider::new(
+            ReactiveTraitStore::new_root(traits),
+            SheetPresenter::builder()
+                .children(AnyView::new(LazyChildren(|| {
+                    let ctx = use_sheet_presenter().expect("presenter");
+                    let child = create_child_scope(current_scope_id()).expect("dialog scope");
+                    let token = ctx.register(Side::Bottom, 1.0, None);
+                    in_scope(child, || ctx.unregister(token, true));
+                    let task = ctx.decay_task.get().expect("animated dismissal");
+                    dispose_scope(child);
+                    assert!(task.is_alive(), "navigating away must not freeze the presenter");
+                })))
+                .build(),
+        )
+    });
+    surface.commit_to(FrameId(1), &mut HeadlessBackend::new()).expect("mount");
+}

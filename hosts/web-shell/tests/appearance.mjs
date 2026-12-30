@@ -148,11 +148,34 @@ async function checkKitchenSink() {
   assert.equal(await topbar(), lightBar);
   await media("dark");
   assert.equal(await topbar(), darkBar);
+  for (const [pin, os, pinned, system, pinBar, osBar] of [
+    ["light", "dark", light, dark, lightBar, darkBar],
+    ["dark", "light", dark, light, darkBar, lightBar],
+  ]) {
+    await media(pin, true);
+    await mount(`kitchen-sink&theme=${pin}`);
+    await media(os, true);
+    assert.equal((await colors()).surface, pinned.surface, `Workbench lost its ${pin} launch preference`);
+    assert.equal(await topbar(), pinBar);
+    for (const id of ["ks-workbench-toggle", "ks-theme-mode-system"]) {
+      await clickElement(cdp, findByTestId(id), id);
+    }
+    await afterThemePaint();
+    assert.equal((await colors()).surface, system.surface, `System must release ?theme=${pin} immediately`);
+    assert.equal(await topbar(), osBar);
+    await media(pin, true);
+    assert.equal((await colors()).surface, pinned.surface);
+    await media(os, true);
+    assert.equal(await topbar(), osBar);
+    await clickElement(cdp, findByTestId("ks-workbench-toggle"), "Close Workbench");
+  }
   console.log("Kitchen Sink", [dark, light, contrast].map(({ surface, title, transitions, text }) =>
     ({ surface, title, transitions, oldstyle: text["ks-type-oldstyle"] })));
 }
 
 async function checkShell() {
+  // Compare the same resting state before and after the pointer leaves Workbench.
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0, button: "none" });
   await media("light", true);
   // The dark DevTools panel sits beside the app. It must not recolor the page around it.
   const page = () => read(() => {

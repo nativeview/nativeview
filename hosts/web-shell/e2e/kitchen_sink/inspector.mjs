@@ -21,26 +21,7 @@
  *    from `document.body` and resets `inspector_flags()` to `0`.
  */
 
-import fs from "node:fs";
-import path from "node:path";
-
-async function setViewport(cdp, width, height, mobile = false) {
-  await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width,
-    height,
-    deviceScaleFactor: mobile ? 2 : 1,
-    mobile,
-  });
-  await new Promise((r) => setTimeout(r, 120));
-}
-
-async function capturePng(cdp, dir, name) {
-  if (!dir) return;
-  fs.mkdirSync(dir, { recursive: true });
-  await new Promise((r) => setTimeout(r, 80));
-  const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
-  fs.writeFileSync(path.join(dir, `${name}.png`), Buffer.from(data, "base64"));
-}
+import { capturePng, findByTestId, setViewport } from "./helpers.mjs";
 
 export async function runInspectorBehavioralSuite({
   cdp,
@@ -50,7 +31,6 @@ export async function runInspectorBehavioralSuite({
   pressKey,
   qaDir = process.env.NV_INSPECTOR_QA_DIR || process.env.NV_KS_QA_DIR || "",
 }) {
-  const findByTestId = (tid) => `document.querySelector('#app [data-testid="${tid}"]')`;
   await setViewport(cdp, 1280, 840, false);
 
   // Ensure we start on Overview with a clean Counter: 0 baseline.
@@ -229,47 +209,28 @@ export async function runInspectorBehavioralSuite({
   // Temporarily shrink viewport height so the Overview pane overflows and scrolls, exercising
   // both resize and capture-phase scroll repositioning on active SC badges.
   await setViewport(cdp, 1280, 560, false);
-  const scScroll = await evalJs(
-    cdp,
-    `(async () => {
-      const sr = document.querySelector('[data-nv-inspector-host]').shadowRoot;
-      const activeChips = () => Array.from(sr.querySelectorAll('[data-role="sc-layer"] [data-active="1"]'));
-      const disabledBtn = Array.from(document.querySelectorAll('#app button')).find((b) => b.disabled);
-      let scroller = disabledBtn?.parentElement || null;
-      while (scroller && scroller !== document.documentElement) {
-        const ov = getComputedStyle(scroller).overflowY;
-        if ((ov === 'auto' || ov === 'scroll') && scroller.scrollHeight > scroller.clientHeight + 20) {
-          break;
-        }
-        scroller = scroller.parentElement;
-      }
-      if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 20) {
-        scroller = document.scrollingElement;
-      }
-      const beforeChips = activeChips();
-      const beforeTop = beforeChips[0] ? parseFloat(beforeChips[0].style.top) : NaN;
-      const prevScrollTop = scroller ? scroller.scrollTop : 0;
-      let deltaScroll = 0;
-      let afterTop = beforeTop;
-      if (scroller && scroller.scrollHeight > scroller.clientHeight + 20) {
-        const targetScroll = prevScrollTop > 40 ? prevScrollTop - 40 : prevScrollTop + 40;
-        scroller.scrollTop = targetScroll;
-        deltaScroll = scroller.scrollTop - prevScrollTop;
-        await new Promise((r) => setTimeout(r, 80));
-        const moved = activeChips();
-        afterTop = moved[0] ? parseFloat(moved[0].style.top) : NaN;
-        scroller.scrollTop = prevScrollTop;
-        await new Promise((r) => setTimeout(r, 40));
-      }
-      return { beforeCount: beforeChips.length, deltaScroll, beforeTop, afterTop };
-    })()`
-  );
+  // The toolbar also has a stacking context, but it does not scroll with the cards.
+  await evalJs(cdp, `${findByTestId("ks-btn-disabled")}.scrollIntoView({ block: "center" })`);
+  const opacityBadges = () => Array.from(
+    document.querySelector("[data-nv-inspector-host]").shadowRoot
+      .querySelectorAll('[data-role="sc-layer"] [data-active="1"]')
+  ).filter(chip => chip.textContent === "SC op").map(chip => parseFloat(chip.style.top));
+  await waitForCondition(cdp, "disabled button opacity badges visible", `() => (${opacityBadges})().length > 0`);
+  const scScroll = await evalJs(cdp, `(async () => {
+    const scroller = ${findByTestId("ks-main-scroll")};
+    const badges = ${opacityBadges};
+    const before = badges();
+    const start = scroller.scrollTop;
+    scroller.scrollTop += 40;
+    const delta = scroller.scrollTop - start;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const after = badges();
+    scroller.scrollTop = start;
+    return { before, after, delta };
+  })()`);
   await setViewport(cdp, 1280, 840, false);
-  if (
-    scScroll.beforeCount < 1 ||
-    scScroll.deltaScroll === 0 ||
-    Math.abs((scScroll.afterTop - scScroll.beforeTop) + scScroll.deltaScroll) > 3
-  ) {
+  if (!scScroll.before.length || scScroll.delta !== 40 || scScroll.before.length !== scScroll.after.length ||
+      !scScroll.before.every((top, i) => Math.abs(scScroll.after[i] - top + scScroll.delta) <= 3)) {
     throw new Error(`Inspector SC scroll reposition check failed: ${JSON.stringify(scScroll)}`);
   }
 

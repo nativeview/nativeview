@@ -59,45 +59,31 @@ export async function runCanvasLiveDprSuite({
       }
     );
 
-    const inspectCanvas = async () =>
-      evalJs(
-        cdp,
-        `(() => {
-          const c = document.querySelector('canvas[data-testid="metrics-sparkline-canvas"]');
-          if (!c) return null;
-          const r = c.getBoundingClientRect();
-          const ctx = c.getContext('2d');
-          const img = ctx.getImageData(0, 0, c.width, c.height).data;
-          let nonTransparent = 0;
-          const colors = new Set();
-          for (let i = 0; i < img.length; i += 4) {
-            if (img[i + 3] > 0) {
-              nonTransparent++;
-              if (colors.size < 32) colors.add((img[i] << 16) | (img[i + 1] << 8) | img[i + 2]);
-            }
-          }
-          const counts = typeof window.__nvWasmMod?.canvas_dpr_watcher_counts === 'function'
-            ? Array.from(window.__nvWasmMod.canvas_dpr_watcher_counts())
-            : null;
-          return {
-            dpr: window.devicePixelRatio,
-            width: c.width,
-            height: c.height,
-            cssW: r.width,
-            cssH: r.height,
-            nonTransparent,
-            distinctColors: colors.size,
-            counts,
-          };
-        })()`
-      );
+    // The painter sizes the backing store from the layout box, excluding CSS borders
+    // and transforms. Sample pixels and both dimensions in the same frame.
+    const measureCanvas = () => {
+      const c = document.querySelector('canvas[data-testid="metrics-sparkline-canvas"]');
+      const img = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      let nonTransparent = 0;
+      const colors = new Set();
+      for (let i = 0; i < img.length; i += 4) {
+        if (img[i + 3] > 0) {
+          nonTransparent++;
+          if (colors.size < 32) colors.add((img[i] << 16) | (img[i + 1] << 8) | img[i + 2]);
+        }
+      }
+      return {
+        width: c.width, height: c.height, cssW: c.clientWidth, cssH: c.clientHeight,
+        nonTransparent, distinctColors: colors.size,
+        counts: Array.from(window.__nvWasmMod.canvas_dpr_watcher_counts()),
+      };
+    };
+    const inspectCanvas = () => evalJs(cdp, `(${measureCanvas})()`);
+    const painted = (snap, dpr) => snap && snap.width === Math.round(snap.cssW * dpr) &&
+      snap.height === Math.round(snap.cssH * dpr) && snap.nonTransparent > 100 && snap.distinctColors >= 2;
 
     const at15 = await inspectCanvas();
-    if (
-      !at15 ||
-      Math.abs(at15.width - Math.round(at15.cssW * 1.5)) > 4 ||
-      !(at15.nonTransparent > 100 && at15.distinctColors >= 2)
-    ) {
+    if (!painted(at15, 1.5)) {
       throw new Error(`[CanvasDPR] Initial 1.5x canvas paint mismatch: ${JSON.stringify(at15)}`);
     }
     if (!at15.counts || at15.counts[0] < 1 || at15.counts[1] < 1 || at15.counts[2] < 1) {
@@ -120,20 +106,7 @@ export async function runCanvasLiveDprSuite({
         let resizeEvents = 0;
         const onWinResize = () => { resizeEvents += 1; };
         window.addEventListener('resize', onWinResize);
-        const measure = () => {
-          const c = document.querySelector('canvas[data-testid="metrics-sparkline-canvas"]');
-          const r = c.getBoundingClientRect();
-          const img = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-          let nonTransparent = 0;
-          const colors = new Set();
-          for (let i = 0; i < img.length; i += 4) {
-            if (img[i + 3] > 0) {
-              nonTransparent++;
-              if (colors.size < 16) colors.add((img[i] << 16) | (img[i + 1] << 8) | img[i + 2]);
-            }
-          }
-          return { width: c.width, height: c.height, cssW: r.width, cssH: r.height, nonTransparent, distinctColors: colors.size };
-        };
+        const measure = ${measureCanvas};
         try {
           const startFires = mod.canvas_dpr_watcher_counts()[3];
           // The live listener is the most recently armed watcher query.
@@ -201,10 +174,8 @@ export async function runCanvasLiveDprSuite({
       mqlResult.firesAfterStale !== 1 ||
       mqlResult.fires2 !== 2 ||
       mqlResult.fires3 !== 3 ||
-      Math.abs(mqlResult.snap20.width - Math.round(mqlResult.snap20.cssW * 2.0)) > 4 ||
-      !(mqlResult.snap20.nonTransparent > 100 && mqlResult.snap20.distinctColors >= 2) ||
-      Math.abs(mqlResult.snap25.width - Math.round(mqlResult.snap25.cssW * 2.5)) > 4 ||
-      !(mqlResult.snap25.nonTransparent > 100 && mqlResult.snap25.distinctColors >= 2)
+      !painted(mqlResult.snap20, 2.0) ||
+      !painted(mqlResult.snap25, 2.5)
     ) {
       throw new Error(`[CanvasDPR] Pure matchMedia DPR re-arming/repaint failed: ${JSON.stringify(mqlResult)}`);
     }
@@ -222,8 +193,7 @@ export async function runCanvasLiveDprSuite({
       () => {
         const c = document.querySelector('canvas[data-testid="metrics-sparkline-canvas"]');
         if (!c) return false;
-        const r = c.getBoundingClientRect();
-        return Math.abs(c.width - Math.round(r.width * 2.0)) <= 4;
+        return c.width === c.clientWidth * 2 && c.height === c.clientHeight * 2;
       }
     );
 
@@ -232,7 +202,7 @@ export async function runCanvasLiveDprSuite({
       !at20 ||
       !(at20.width > at15.width) ||
       !(at20.height > at15.height) ||
-      !(at20.nonTransparent > 100 && at20.distinctColors >= 2)
+      !painted(at20, 2.0)
     ) {
       throw new Error(
         `[CanvasDPR] Live 1.5x->2.0x canvas repaint failed: at15=${JSON.stringify(at15)}, at20=${JSON.stringify(at20)}`

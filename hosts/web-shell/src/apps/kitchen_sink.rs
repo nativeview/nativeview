@@ -102,7 +102,7 @@ pub fn descriptor() -> WebAppDescriptor {
         slug: "kitchen-sink", app_name: "KitchenSinkApp", label: "Kitchen Sink",
         title: "Kitchen Sink · Native View Engine Web WASM",
         brand_title: "Native View Engine · Kitchen Sink Gallery (Web WASM)",
-        schema_version: KITCHEN_SINK_STATE_VERSION, supports_tv_mode: true,
+        schema_version: KITCHEN_SINK_STATE_VERSION, owns_theme_prop: true, supports_tv_mode: true,
         build_session_with_state: new_session_with_state,
         #[cfg(target_arch = "wasm32")] attach_tv: Some(tv_ext::attach),
         #[cfg(target_arch = "wasm32")] on_live_mount: Some(nativeview_example_kitchen_sink_app::play_motion_values_under),

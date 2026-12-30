@@ -17,39 +17,44 @@ import {
   waitForCondition,
 } from "../helpers.mjs";
 
-export async function runSsgSnapshotSuite({ cdp, nvBin, setAllowExpectedOfflineWasmError }) {
+// Wait for the actual module request, so identity and replay are checked on the new document.
+async function beforeWasm(cdp, url, inspect) {
+  await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*.wasm", requestStage: "Request" }] });
+  const paused = cdp.waitForEvent("Fetch.requestPaused");
+  try {
+    await cdp.send("Page.navigate", { url });
+    const { requestId } = await paused.promise;
+    await inspect();
+    await cdp.send("Fetch.continueRequest", { requestId });
+  } finally {
+    paused.cancel();
+    await cdp.send("Fetch.disable");
+  }
+}
+
+export async function runSsgSnapshotSuite({ cdp, setAllowExpectedOfflineWasmError }) {
   console.log("==> [8/8] Testing Cold SSG + 0ms Instant Snapshot & State Restore (.wasm blocked & unblocked, hydration, replay, ?reset=1)...");
   await cdp.send("Network.enable");
 
-  // Stage real pre-rendered `/examples/_runtime/{studio,kitchen-sink}.html` via `nv docs build`
-  // using the freshly built `hosts/web-shell/pkg/` bundles, served on a clean origin (empty localStorage).
+  // Serve static first frames and the real per-app bundles on a fresh origin.
   const ssgTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nv-web-ssg-e2e-"));
-  const ssgBuild = spawnSync(
-    nvBin,
-    [
-      "docs",
-      "build",
-      "--content",
-      "docs/content",
-      "--skip-wasm",
-      "--web-shell-dist",
-      WEB_SHELL_DIR,
-      "--out",
-      ssgTmpDir,
-    ],
-    { cwd: REPO_ROOT, encoding: "utf8" }
-  );
-  if (ssgBuild.status !== 0) {
-    throw new Error(
-      `nv docs build for SSG E2E failed (exit=${ssgBuild.status}):\n${ssgBuild.stdout}\n${ssgBuild.stderr}`
-    );
-  }
-  const { server: ssgServer, port: ssgPort } = await startStaticServer(ssgTmpDir);
-  const ssgBaseUrl = `http://127.0.0.1:${ssgPort}`;
-  const studioSsgUrl = `${ssgBaseUrl}/examples/_runtime/studio.html?app=studio&ws=off`;
-  const kitchenSinkSsgUrl = `${ssgBaseUrl}/examples/_runtime/kitchen-sink.html?app=kitchen-sink&ws=off`;
-
+  let server;
   try {
+    const build = spawnSync("cargo", ["test", "--locked", "-p", "nativeview-web-shell", "--test", "ssg"], {
+      cwd: REPO_ROOT, env: { ...process.env, NV_WEB_SSG_DIR: ssgTmpDir }, stdio: "inherit",
+    });
+    if (build.error) throw build.error;
+    if (build.status !== 0) throw new Error(`Web shell SSG failed (exit=${build.status})`);
+    for (const dir of ["pkg", "assets"]) {
+      fs.symlinkSync(path.join(WEB_SHELL_DIR, dir), path.join(ssgTmpDir, dir), "junction");
+    }
+    fs.copyFileSync(path.join(WEB_SHELL_DIR, "apps.json"), path.join(ssgTmpDir, "apps.json"));
+    const staged = await startStaticServer(ssgTmpDir);
+    server = staged.server;
+    const url = slug => `http://127.0.0.1:${staged.port}/${slug}.html?app=${slug}&ws=off`;
+    const studioSsgUrl = url("studio");
+    const kitchenSinkSsgUrl = url("kitchen-sink");
+
     // 8a. COLD FIRST VISIT (empty localStorage, .wasm COMPLETELY BLOCKED) -> full initial
     //     Studio AND Kitchen Sink UIs must ALREADY be visibly rendered at 0ms from embedded SSG HTML+CSS!
     setAllowExpectedOfflineWasmError(true);
@@ -97,6 +102,7 @@ export async function runSsgSnapshotSuite({ cdp, nvBin, setAllowExpectedOfflineW
             Boolean(document.querySelector("style[data-nv-base]")) &&
             Boolean(document.querySelector("style[data-nv-ssr][data-nv-hashes]")) &&
             Boolean(app?.querySelector("[data-nv-ssr-hash]")) &&
+            typeof document.__nvHost?.replay?.app === "function" &&
             text.includes("NV Kitchen Sink") &&
             text.includes("Count: 0") &&
             text.includes("Increment +") &&
@@ -110,16 +116,9 @@ export async function runSsgSnapshotSuite({ cdp, nvBin, setAllowExpectedOfflineW
       setAllowExpectedOfflineWasmError(false);
     }
 
-    // 8b. COLD FIRST-VISIT ZERO-MISMATCH HYDRATION (.wasm unblocked, empty localStorage) for BOTH Studio & Counter!
+    // 8b. COLD FIRST-VISIT ZERO-MISMATCH HYDRATION (.wasm unblocked, empty localStorage) for BOTH Studio & Kitchen Sink!
     const verifyColdSsgHydration = async (url, label, expectedAppName, minAdopted) => {
-      const paused = [];
-      const onPaused = (p) => paused.push(p.requestId);
-      cdp.on("Fetch.requestPaused", onPaused);
-      await cdp.send("Fetch.enable", {
-        patterns: [{ urlPattern: "*.wasm", requestStage: "Request" }],
-      });
-      try {
-        await cdp.send("Page.navigate", { url });
+      await beforeWasm(cdp, url, async () => {
         await waitForCondition(
           cdp,
           `${label} cold SSG DOM present before .wasm resolves`,
@@ -132,12 +131,7 @@ export async function runSsgSnapshotSuite({ cdp, nvBin, setAllowExpectedOfflineW
           cdp,
           `(() => { window.__nvColdSsgRootBefore = document.querySelector('#app [data-nv-id="1"]'); return Boolean(window.__nvColdSsgRootBefore); })()`
         );
-      } finally {
-        for (const requestId of paused) {
-          await cdp.send("Fetch.continueRequest", { requestId }).catch(() => {});
-        }
-        await cdp.send("Fetch.disable").catch(() => {});
-      }
+      });
       await waitForCondition(
         cdp,
         `${label} cold SSG hydrated with 0 mismatches`,
@@ -220,12 +214,14 @@ export async function runSsgSnapshotSuite({ cdp, nvBin, setAllowExpectedOfflineW
       cdp,
       "Studio NV_WEB_SNAPSHOT frame snapshot and NV_WEB_STATE WorkspaceState persisted automatically to localStorage",
       () => {
-        const snap = localStorage.getItem("nv:snap:studio:v4") || "";
-        const state = localStorage.getItem("nv:state:studio:v4") || "";
+        const version = document.getElementById("app").dataset.nvSchema;
+        const snap = localStorage.getItem(`nv:snap:studio:v${version}`) || "";
+        const state = localStorage.getItem(`nv:state:studio:v${version}`) || "";
         return (
-          snap.startsWith("NV_WEB_SNAPSHOT|4|") &&
+          snap.startsWith(`NV_WEB_SNAPSHOT|${version}|`) &&
           snap.includes("RFC-042: Zero-Copy NvSceneView") &&
-          state.startsWith("NV_WEB_STATE|4|")
+          snap.includes("doc-tab-2") &&
+          state.startsWith(`NV_WEB_STATE|${version}|`)
         );
       }
     );
@@ -263,16 +259,7 @@ export async function runSsgSnapshotSuite({ cdp, nvBin, setAllowExpectedOfflineW
     }
 
     // 8d. Returning-User Hydration + Pre-Hydration Click Replay (pause .wasm mid-flight, click doc-tab-2, release .wasm).
-    const pausedWasmRequests = [];
-    const onFetchPaused = (params) => {
-      pausedWasmRequests.push(params.requestId);
-    };
-    cdp.on("Fetch.requestPaused", onFetchPaused);
-    await cdp.send("Fetch.enable", {
-      patterns: [{ urlPattern: "*.wasm", requestStage: "Request" }],
-    });
-    try {
-      await cdp.send("Page.navigate", { url: studioSsgUrl });
+    await beforeWasm(cdp, studioSsgUrl, async () => {
       await waitForCondition(
         cdp,
         "0ms snapshot painted while .wasm request is paused mid-flight",
@@ -289,12 +276,7 @@ export async function runSsgSnapshotSuite({ cdp, nvBin, setAllowExpectedOfflineW
         })()`
       );
       await clickElement(cdp, `document.querySelector('[data-testid="doc-tab-2"]')`, "pre-hydration doc-tab-2");
-    } finally {
-      for (const requestId of pausedWasmRequests) {
-        await cdp.send("Fetch.continueRequest", { requestId }).catch(() => {});
-      }
-      await cdp.send("Fetch.disable").catch(() => {});
-    }
+    });
 
     await waitForCondition(
       cdp,
@@ -427,6 +409,8 @@ export async function runSsgSnapshotSuite({ cdp, nvBin, setAllowExpectedOfflineW
           ctrl.restored_from_snapshot() === true &&
           ctrl.is_hydrated() === true &&
           Number(ctrl.hydration_mismatch_count()) === 0 &&
+          Number(ctrl.hydration_replaced_count()) === 0 &&
+          Number(ctrl.hydration_adopted_count()) >= 20 &&
           (document.getElementById("app")?.innerText || "").includes("Count: 3")
         );
       }
@@ -440,6 +424,7 @@ export async function runSsgSnapshotSuite({ cdp, nvBin, setAllowExpectedOfflineW
       cdp,
       "?reset=1 cleared localStorage and hydrated clean build-time SSG Studio Board with 0 mismatches",
       () => {
+        const version = document.getElementById("app").dataset.nvSchema;
         const ctrl = window.__nvController;
         const text = document.getElementById("app")?.innerText || "";
         return (
@@ -447,8 +432,10 @@ export async function runSsgSnapshotSuite({ cdp, nvBin, setAllowExpectedOfflineW
           ctrl?.restored_from_snapshot() === false &&
           ctrl?.is_hydrated() === true &&
           Number(ctrl?.hydration_mismatch_count()) === 0 &&
-          localStorage.getItem("nv:snap:studio:v4") === null &&
-          localStorage.getItem("nv:state:studio:v4") === null &&
+          Number(ctrl.hydration_replaced_count()) === 0 &&
+          localStorage.getItem(`nv:snap:studio:v${version}`) === null &&
+          localStorage.getItem(`nv:state:studio:v${version}`) === null &&
+          localStorage.getItem(`nv:chunks:studio:v${version}`) === null &&
           text.includes("Issue Board") &&
           text.includes("Done (1)") &&
           !text.includes("Zero-MS Snapshot Task")
@@ -458,12 +445,21 @@ export async function runSsgSnapshotSuite({ cdp, nvBin, setAllowExpectedOfflineW
     await evalJs(
       cdp,
       `(() => {
-        localStorage.setItem('nv:snap:studio:v4', 'NV_WEB_SNAPSHOT|4|0000000000000000||0|0|0|15\\n<div data-nv-id="1">corrupt</div>');
-        localStorage.setItem('nv:state:studio:v4', 'NV_WEB_STATE|4|!!!CORRUPT!!!');
+        const version = document.getElementById("app").dataset.nvSchema;
+        // Finish the old controller's lifecycle save before installing the broken envelopes.
+        window.__nvController.unmount();
+        localStorage.setItem('nv:snap:studio:v' + version, 'NV_WEB_SNAPSHOT|' + version + '|0000000000000000||0|0|0|15\\n<div data-nv-id="1">corrupt</div>');
+        localStorage.setItem('nv:state:studio:v' + version, 'NV_WEB_STATE|' + version + '|!!!CORRUPT!!!');
         return true;
       })()`
     );
-    await cdp.send("Page.navigate", { url: studioSsgUrl });
+    await beforeWasm(cdp, studioSsgUrl, async () => {
+      await waitForCondition(cdp, "invalid state reaches boot without replacing the SSG board", () => {
+        const app = document.getElementById("app");
+        return app?.dataset.nvRestored === undefined && app.innerText.includes("AET-101") &&
+          localStorage.getItem(`nv:state:studio:v${app.dataset.nvSchema}`)?.endsWith("!!!CORRUPT!!!");
+      });
+    });
     await waitForCondition(
       cdp,
       "Corrupt localStorage fell back cleanly to default Studio Board with 0 errors",
@@ -479,8 +475,8 @@ export async function runSsgSnapshotSuite({ cdp, nvBin, setAllowExpectedOfflineW
     );
     console.log("    PASS ?reset=1 clean clear (0-mismatch cold SSG fallback) + corrupt localStorage automatic recovery");
   } finally {
-    ssgServer.closeAllConnections?.();
-    await new Promise((resolve) => ssgServer.close(() => resolve()));
+    server?.closeAllConnections();
+    if (server) await new Promise(resolve => server.close(resolve));
     fs.rmSync(ssgTmpDir, { recursive: true, force: true });
   }
 }

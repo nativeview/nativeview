@@ -446,11 +446,6 @@
 						appEl.dataset.nvApp = activeSlug;
 						if (appEntry?.schemaVersion) appEl.dataset.nvSchema = String(appEntry.schemaVersion);
 					}
-					try {
-						if (defaultApp && !isPaired && params.get("reset") !== "1") {
-							localStorage.setItem("nv:app", defaultApp);
-						}
-					} catch {}
 
 					const pkgUrl = new URL(`./pkg/${bundle}/`, window.location.href);
 					const manifestRes = await fetch(new URL("manifest.json", pkgUrl), { cache: "no-cache" });
@@ -461,7 +456,22 @@
 						: (typeof manifest.wasm === "string" ? manifest.wasm.split("/")[0] || "" : "");
 					const wasmResponse = fetch(new URL(manifest.wasm, pkgUrl));
 					wasmResponse.catch(() => {});
-					const wasmMod = await import(new URL(manifest.js, pkgUrl).href);
+					const moduleUrl = new URL(manifest.js, pkgUrl).href;
+					const wasmMod = await import(moduleUrl);
+					// A restored view needs its split modules before hydration drains queued input.
+					// The packer resolves known IDs against this build and loads their dependencies.
+					const host = document.__nvHost;
+					const split = host?._bundles?.get(moduleUrl);
+					const chunkKey = `nv:chunks:${activeSlug}:v${appEntry?.schemaVersion}`;
+					if (!isPaired && appEntry) {
+						try {
+							if (params.get("reset") === "1") localStorage.removeItem(chunkKey);
+							else if (split && appEl?.dataset.nvRestored === "1") {
+								const ids = JSON.parse(localStorage.getItem(chunkKey));
+								if (Array.isArray(ids)) host._initialChunks = ids.filter(id => split.hasChunk(id));
+							}
+						} catch {}
+					}
 					await wasmMod.default({ module_or_path: wasmResponse });
 					window.__nvWasmMod = wasmMod;
 
@@ -501,6 +511,21 @@
 						// The URL scheme is only a first-paint hint. The mounted surface now owns it.
 						delete document.documentElement.dataset.theme;
 						window.__nvController = controller;
+						if (split && appEntry && !wantSsrDemo && !params.get("sync") && !params.get("wt")) {
+							// Record only modules this bundle actually loaded, alongside its lifecycle save.
+							const rememberChunks = () => {
+								try {
+									if (split._loadedChunks.size) localStorage.setItem(chunkKey, JSON.stringify([...split._loadedChunks]));
+									else localStorage.removeItem(chunkKey);
+								} catch {}
+							};
+							window.addEventListener("pagehide", rememberChunks);
+							document.addEventListener("visibilitychange", () => { if (document.hidden) rememberChunks(); });
+						}
+						// An offline first visit has no mounted app or snapshot to remember.
+						if (defaultApp && params.get("reset") !== "1") {
+							try { localStorage.setItem("nv:app", defaultApp); } catch {}
+						}
 						if (tvToggleBtn && resolvedMeta?.supportsTvMode && typeof controller.set_tv_mode === "function") {
 							tvToggleBtn.hidden = false;
 							setToggleState(tvToggleBtn, controller.tv_mode_enabled());

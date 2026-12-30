@@ -45,6 +45,8 @@ pub struct WebAppDescriptor {
     pub title: &'static str,
     pub brand_title: &'static str,
     pub schema_version: u32,
+    /// The app stores the theme prop as a user preference and can return to System itself.
+    pub owns_theme_prop: bool,
     pub supports_tv_mode: bool,
     pub build_session_with_state: SessionWithStateBuilderFn,
     #[cfg(target_arch = "wasm32")]
@@ -110,7 +112,7 @@ mod tests {
     fn custom_app_registers_looks_up_and_renders_without_demo_features() {
         register_web_app(WebAppDescriptor {
             slug: "custom-unit-test", app_name: "CustomUnitTestApp", label: "Custom",
-            title: "Custom App", brand_title: "Custom Brand", schema_version: 7, supports_tv_mode: false,
+            title: "Custom App", brand_title: "Custom Brand", schema_version: 7, owns_theme_prop: false, supports_tv_mode: false,
             build_session_with_state: build_custom_with_state,
             #[cfg(target_arch = "wasm32")] attach_tv: None,
             #[cfg(target_arch = "wasm32")] on_live_mount: None,

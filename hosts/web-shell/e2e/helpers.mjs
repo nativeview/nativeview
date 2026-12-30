@@ -60,12 +60,24 @@ export async function waitForCondition(cdp, description, fnSource, timeoutMs = 1
 export async function clickElement(cdp, selectorOrFinder, description) {
   const rect = await evalJs(
     cdp,
-    `(() => {
+    `(async () => {
       const el = (${selectorOrFinder});
       if (!el) return null;
       el.scrollIntoView({ block: 'center', inline: 'center' });
-      const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+      // A portal may still be moving when it first enters the top layer. Use the center
+      // only once layout has given us the same bounds on consecutive animation frames.
+      const deadline = performance.now() + 15000;
+      let previous;
+      while (el.isConnected && performance.now() < deadline) {
+        await new Promise(requestAnimationFrame);
+        const r = el.getBoundingClientRect();
+        if (previous && r.x === previous.x && r.y === previous.y &&
+            r.width === previous.width && r.height === previous.height) {
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+        }
+        previous = r;
+      }
+      return null;
     })()`
   );
   if (!rect || rect.w <= 0 || rect.h <= 0) {

@@ -56,8 +56,10 @@ export async function runCoreControlsSuite({ cdp, evalJs, waitForCondition, clic
     evalJs(cdp, `(() => { const e = ${q(tid)}; return ${JSON.stringify(names)}.map((a) => e?.getAttribute(a)); })()`);
   const rect = (tid) =>
     evalJs(cdp, `(() => { const r = ${q(tid)}.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+  // Target the nearest CSS pixel. Chromium truncates fractional mouse coordinates,
+  // which can put a click one step off on a short track with a fractional origin.
   const mouseAt = (type, x, y, buttons) =>
-    cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
+    cdp.send("Input.dispatchMouseEvent", { type, x: Math.round(x), y: Math.round(y), button: "left", buttons, clickCount: 1 });
   const isOpen = (tid) => `Boolean(${q(tid)}?.matches(':popover-open'))`;
 
   await waitForCondition(cdp, "core controls card mounted", `() => Boolean(${q("ks-core-controls-card")})`);
@@ -145,8 +147,7 @@ export async function runCoreControlsSuite({ cdp, evalJs, waitForCondition, clic
     cdp,
     `(() => { const r = ${q("ks-slider-volume-track")}.getBoundingClientRect(); return { x: r.left, y: r.top + r.height / 2, w: r.width }; })()`
   );
-  const mouse = (type, x, buttons) =>
-    cdp.send("Input.dispatchMouseEvent", { type, x, y: track.y, button: "left", buttons, clickCount: 1 });
+  const mouse = (type, x, buttons) => mouseAt(type, x, track.y, buttons);
   await mouse("mouseMoved", track.x + track.w * 0.25, 0);
   await mouse("mousePressed", track.x + track.w * 0.25, 1);
   await waitStatus("volume=25 ");

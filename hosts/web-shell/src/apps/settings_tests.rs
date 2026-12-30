@@ -566,16 +566,21 @@ fn host_theme_reaches_plain_reactive_apps_without_a_module() {
     s.app_mut().bind_appearance_override(settings.clone());
     s.seed_color_scheme(ColorScheme::Light);
     s.render_initial().expect("mount");
-    for (scheme, contrast) in [
-        (Some(ColorScheme::Dark), ContrastLevel::High),
-        (None, ContrastLevel::Standard),
+    for (scheme, contrast, browser) in [
+        (Some(ColorScheme::Dark), ContrastLevel::High, ColorScheme::Light),
+        (Some(ColorScheme::Light), ContrastLevel::Standard, ColorScheme::Dark),
+        (None, ContrastLevel::High, ColorScheme::Dark),
     ] {
+        s.seed_color_scheme(browser);
+        s.seed_high_contrast(browser == ColorScheme::Dark);
+        let media = *s.backend().media_env();
         settings.set((scheme, Some(contrast)));
-        let os = ThemeSnapshot { color_scheme: Some(ColorScheme::Light), ..Default::default() };
+        let os = ThemeSnapshot { color_scheme: Some(browser), ..Default::default() };
         let merged = crate::appearance::resolve_theme(&settings, os);
         assert!(crate::appearance::stage_appearance(&mut s, merged));
         s.render_and_submit().expect("host theme");
-        assert_eq!(traits(&s).peek::<ColorScheme>(), scheme.unwrap_or(ColorScheme::Light));
+        assert_eq!(*s.backend().media_env(), media);
+        assert_eq!(traits(&s).peek::<ColorScheme>(), scheme.unwrap_or(browser));
         assert_eq!(traits(&s).peek::<HighContrast>(), contrast == ContrastLevel::High);
         assert!(!crate::appearance::stage_appearance(&mut s, merged));
     }
@@ -586,9 +591,10 @@ fn host_theme_reaches_plain_reactive_apps_without_a_module() {
 fn studio_theme_prop_releases_a_launch_pin_and_preserves_contrast() {
     use nativeview_abi::ContrastLevel;
     use nativeview_system_env::ThemeSnapshot;
-    let mut s = super::studio::descriptor().build_session(SurfaceId::ROOT, WebBackend::new(), DESKTOP);
-    let settings = crate::appearance::HostThemeOverride::default();
-    settings.set((Some(ColorScheme::Light), Some(ContrastLevel::High)));
+    let app = super::studio::descriptor();
+    let mut s = app.build_session(SurfaceId::ROOT, WebBackend::new(), DESKTOP);
+    let settings = app.host_theme_prop(&[("theme".into(), "light".into())]).expect("shell theme");
+    settings.set((settings.get().0, Some(ContrastLevel::High)));
     s.app_mut().bind_appearance_override(settings.clone());
     s.seed_color_scheme(ColorScheme::Dark);
     s.seed_high_contrast(false);
@@ -605,6 +611,8 @@ fn studio_theme_prop_releases_a_launch_pin_and_preserves_contrast() {
         if changed {
             s.render_and_submit().expect("apply theme");
         }
+        assert!(s.backend().media_env().dark_mode);
+        assert_eq!(s.backend().media_env().contrast, nativeview_tables::media::MediaContrastPref::NoPreference);
         assert_eq!(settings.get(), (pin, Some(ContrastLevel::High)));
         assert_eq!(traits(&s).peek::<ColorScheme>(), pin.unwrap_or(ColorScheme::Dark));
         assert!(traits(&s).peek::<HighContrast>());

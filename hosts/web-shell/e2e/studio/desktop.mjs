@@ -15,7 +15,20 @@ import {
   waitForCondition,
 } from "../helpers.mjs";
 
+async function checkSyncError(cdp, baseUrl) {
+  // A malformed URL throws synchronously, before any connection attempt.
+  await cdp.send("Page.navigate", { url: `${baseUrl}/?app=studio&ws=off&sync=ws%3A%2F%2F%5B` });
+  await waitForCondition(cdp, "Studio shows the WebSocket failure", () =>
+    Boolean(document.querySelector('[data-testid="studio-sync-error"]')));
+  const reason = await evalJs(cdp, `document.querySelector('[data-testid="studio-sync-error"]').textContent`);
+  if (!/^browser transport error: WebSocket: SyntaxError: [^\r\n]+$/.test(reason) || /JsValue|wasm-function/.test(reason)) {
+    throw new Error(`Expected one line with the WebSocket error name and message, got ${JSON.stringify(reason)}`);
+  }
+  console.log("    PASS Studio shows the WebSocket error without the JavaScript stack");
+}
+
 export async function runStudioDesktopAndResponsiveSuites({ cdp, baseUrl, screenshotPath }) {
+  await checkSyncError(cdp, baseUrl);
   // =========================================================================
   // 1. Aether Workspace + NV Studio Desktop 1280x800 (`/?app=studio&ws=off`)
   // =========================================================================
@@ -179,7 +192,15 @@ export async function runStudioDesktopAndResponsiveSuites({ cdp, baseUrl, screen
     "Command palette filtered to Accent options",
     () => (document.querySelector('[data-testid="command-palette"]')?.innerText || "").includes("Violet")
   );
-  await pressKey(cdp, { key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 });
+  // Fuzzy ranking depends on the label, so navigate to Violet in the displayed order.
+  const violet = await evalJs(cdp, `[...document.querySelectorAll('[data-testid^="palette-item-"]')]
+    .findIndex(item => item.innerText.includes("Accent: Violet"))`);
+  if (violet < 1) throw new Error(`Expected Violet below the initial selection, got index ${violet}`);
+  for (let i = 1; i <= violet; i++) {
+    await pressKey(cdp, { key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 });
+    await waitForCondition(cdp, `ArrowDown selected palette item ${i}`,
+      `() => document.querySelector('[data-testid="palette-item-${i}"]')?.innerText.includes("Enter")`);
+  }
   await pressKey(cdp, { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
   await waitForCondition(
     cdp,

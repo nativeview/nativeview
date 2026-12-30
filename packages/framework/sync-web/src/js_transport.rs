@@ -370,10 +370,12 @@ pub(crate) fn open_websocket(
 
     let socket = match claimed_socket {
         Some(ws) => ws,
-        None if protocols.is_empty() => WebSocket::new(url)
-            .map_err(|e| WebSyncError::Transport(format!("WebSocket::new failed: {e:?}")))?,
-        None => WebSocket::new_with_str_sequence(url, &proto_arr)
-            .map_err(|e| WebSyncError::Transport(format!("WebSocket::new failed: {e:?}")))?,
+        None => WebSocket::new_with_str_sequence(url, &proto_arr).map_err(|error| {
+            let field = |key: &str| js_sys::Reflect::get(&error, &key.into()).ok()?.as_string();
+            let name = field("name").unwrap_or_default();
+            let message = field("message").or_else(|| error.as_string()).unwrap_or_default();
+            WebSyncError::websocket(&name, &message)
+        })?,
     };
     socket.set_binary_type(BinaryType::Arraybuffer);
 

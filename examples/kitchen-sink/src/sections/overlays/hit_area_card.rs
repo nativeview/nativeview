@@ -4,7 +4,7 @@
 
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{tw, StyleSpec, TypedStyle};
-use nativeview_ui::{HoverCard, Pressable, Switch};
+use nativeview_ui::{HoverCard, Pressable, Switch, use_theme};
 use nativeview_view::{component, AnyView, ChildrenFn, Node, Prop, Show, Text, View};
 
 use crate::i18n_copy::copy;
@@ -13,12 +13,18 @@ use crate::sections::DemoStage;
 /// The outset of the enlarged button, matching its `hit-outset-3` class.
 const OUTSET_PX: f32 = 12.0;
 
+fn glyph_box() -> TypedStyle {
+    let edge = 16.0 * use_theme().text_scale;
+    TypedStyle::new().width_px(edge).height_px(edge).line_height_ratio(1.0)
+}
+
 /// A 16px close glyph button counting its presses into `count`.
 fn tiny_button(test_id: &'static str, label: &'static str, extra: StyleSpec, count: LocalSignal<u32>) -> impl View {
     Pressable::builder()
         .test_id(test_id)
         .accessibility_label(label)
-        .class(tw!("w-4 h-4 items-center justify-center rounded-sm bg-muted text-foreground text-xs").merge(extra))
+        .class(tw!("items-center justify-center rounded-sm bg-muted text-foreground text-xs").merge(extra))
+        .nv_style(|| Some(glyph_box()))
         .on_press(move |()| count.set(count.get() + 1))
         .children(AnyView::new(Text("×")))
         .build()
@@ -64,7 +70,7 @@ pub fn HitAreaCard(pseudo: Prop<bool>) -> impl View {
         .test_id("ks-hit-area-card")
         .title(move || Some(copy("Hit Area & Reachable Hover Card", pseudo.get())))
         .description(
-            "Both buttons are 16×16. The right one has `hit-outset-3`: presses up to 12px outside it \
+            "Both buttons are 16×16 at standard text size. The right one has `hit-outset-3`: presses up to 12px outside it \
              still count, and the layout does not move. A neighbour's own box always wins over the \
              grown area.",
         )
@@ -90,7 +96,8 @@ pub fn HitAreaCard(pseudo: Prop<bool>) -> impl View {
                         .test_id("ks-hit-hover-card")
                         .trigger(AnyView::new(
                             Node::new()
-                                .class(tw!("w-4 h-4 items-center justify-center rounded-full text-xs text-foreground hit-outset-2"))
+                                .class(tw!("items-center justify-center rounded-full text-xs text-foreground hit-outset-2"))
+                                .style(glyph_box)
                                 .child(Text("ⓘ")),
                         ))
                         .children(ChildrenFn::new(move || {

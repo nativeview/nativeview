@@ -5,7 +5,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nativeview_abi::{ColorScheme, NvMapEntry, NvPropsRef, NvValue, SurfaceId};
+use nativeview_abi::{NvMapEntry, NvPropsRef, NvValue, SurfaceId};
 use nativeview_backend_web::WebBackend;
 #[cfg(feature = "ssr")]
 use nativeview_backend_web_runtime::SsrRenderResult;
@@ -26,7 +26,7 @@ use crate::host_services::{
     wasm_drain::{install_web_host_drain, SurfaceHostGuard},
     WebHostServices,
 };
-use crate::registry::{find_app, registered_apps_json, AttachTvExtensionFn, WebTvExtension};
+use crate::registry::{find_app, registered_apps_json, WebAppDescriptor, WebTvExtension};
 #[cfg(not(feature = "host-hybrid-web"))]
 use crate::wasm_appearance::install_standalone_theme_watcher;
 use crate::wasm_appearance::{
@@ -94,8 +94,7 @@ pub fn registered_web_apps() -> String { registered_apps_json() }
 pub struct WebAppController {
     inner: WebSurfaceController,
     tv: Option<Rc<dyn WebTvExtension>>,
-    theme_override: HostThemeOverride,
-    system_env: std::sync::Arc<nativeview_system_env_web::WebSystemEnv>,
+    host_theme: Option<(HostThemeOverride, std::sync::Arc<nativeview_system_env_web::WebSystemEnv>)>,
 }
 
 #[cfg(feature = "dev")]
@@ -195,10 +194,8 @@ impl WebAppController {
         let entries = [NvMapEntry::new(key, NvValue::from_str(value))];
         // SAFETY: the entry and both borrowed strings are live until set_props returns.
         let mut changed = s.set_props(unsafe { NvPropsRef::from_slice(&entries) });
-        if key == "theme" {
-            changed |= crate::appearance::set_theme_prop(
-                &mut s, &self.theme_override, value, live_theme(&self.system_env),
-            );
+        if key == "theme" && let Some((settings, env)) = &self.host_theme {
+            changed |= crate::appearance::set_theme_prop(&mut s, settings, value, live_theme(env));
         }
         if changed {
             s.render_and_submit()
@@ -226,7 +223,7 @@ fn browser_search_launch_props() -> Vec<(String, String)> {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> WebAppSession>(
-    app_name: &'static str,
+    app: WebAppDescriptor,
     surface_id: SurfaceId,
     mount_id: &str,
     ws_url: Option<String>,
@@ -234,12 +231,10 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
     mode: MountMode,
     build_session: F,
     mount_hook: Option<MountHook>,
-    attach_tv: Option<AttachTvExtensionFn>,
-    on_live_mount: Option<crate::registry::LiveMountFn>,
     initial_props: Vec<(String, String)>,
 ) -> Result<WebAppController, JsValue> {
-    let scheme = initial_props.iter().find(|(key, _)| key == "theme").and_then(|(_, v)| ColorScheme::parse(v));
-    let host_theme_override: HostThemeOverride = Rc::new(Cell::new((scheme, None)));
+    let prop = app.host_theme_prop(&initial_props);
+    let host_theme_override = prop.clone().unwrap_or_default();
     #[cfg(feature = "host-hybrid-web")]
     let web_host = WebHostServices::new_for_surface(nativeview_abi::SurfaceToken::new(
         surface_id,
@@ -301,12 +296,11 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
         Ok(())
     });
 
-    let theme_override = Rc::clone(&host_theme_override);
-    let env = std::sync::Arc::clone(&system_env);
+    let host_theme = prop.map(|settings| (settings, system_env.clone()));
     let tv_slot_attach = Rc::clone(&tv_slot);
     let on_attach_guards = Box::new(move |window: &web_sys::Window, container: &web_sys::Element, session: &Rc<RefCell<WebAppSession>>, suspended: Rc<Cell<bool>>, trigger: Option<nativeview_backend_web_runtime::SnapshotTrigger>| {
         let mut guards: Vec<Box<dyn Any>> = Vec::new();
-        if let Some(on_live_mount) = on_live_mount {
+        if let Some(on_live_mount) = app.on_live_mount {
             on_live_mount(container);
         }
         #[cfg(feature = "inspector")]
@@ -320,7 +314,7 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
         guards.push(Box::new(install_standalone_theme_watcher(Rc::downgrade(session), Rc::clone(&host_theme_override))));
         #[cfg(feature = "host-hybrid-web")]
         if let Some(g) = host_guard_slot.borrow_mut().take() { guards.push(Box::new(g)); }
-        let on_teardown: Option<Box<dyn FnOnce()>> = attach_tv.map(|attach_fn| {
+        let on_teardown: Option<Box<dyn FnOnce()>> = app.attach_tv.map(|attach_fn| {
             let tv: Rc<dyn WebTvExtension> = Rc::from(attach_fn(window, container, session, trigger));
             *tv_slot_attach.borrow_mut() = Some(Rc::clone(&tv));
             Box::new(move || tv.teardown()) as Box<dyn FnOnce()>
@@ -329,7 +323,7 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
     });
 
     let inner = start_surface_app_with_mode(
-        app_name, surface_id, mount_id, ws_url, hydrate, mode, build_session,
+        app.app_name, surface_id, mount_id, ws_url, hydrate, mode, build_session,
         SurfaceRuntimeHooks {
             on_pre_boot_session: Some(on_pre_boot_session),
             on_mounted: Some(on_mounted),
@@ -337,7 +331,7 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
             on_attach_guards: Some(on_attach_guards),
         },
     )?;
-    Ok(WebAppController { inner, tv: tv_slot.borrow_mut().take(), theme_override, system_env: env })
+    Ok(WebAppController { inner, tv: tv_slot.borrow_mut().take(), host_theme })
 }
 
 fn parse_surface_id(surface_id: u32) -> Result<SurfaceId, JsValue> {
@@ -345,7 +339,7 @@ fn parse_surface_id(surface_id: u32) -> Result<SurfaceId, JsValue> {
         .ok_or_else(|| JsValue::from_str("surface_id must have a non-zero 24-bit index"))
 }
 
-fn resolve_app(slug: &str) -> Result<crate::registry::WebAppDescriptor, JsValue> {
+fn resolve_app(slug: &str) -> Result<WebAppDescriptor, JsValue> {
     find_app(slug).ok_or_else(|| {
         JsValue::from_str(&format!("nativeview-web-shell bundle does not include app '{slug}'"))
     })
@@ -354,7 +348,7 @@ fn resolve_app(slug: &str) -> Result<crate::registry::WebAppDescriptor, JsValue>
 fn boot_web_app(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>, hydrate: bool) -> Result<WebAppController, JsValue> {
     let app = resolve_app(slug)?;
     let launch_props = browser_search_launch_props();
-    start_shell_surface(app.app_name, parse_surface_id(sid)?, mount_id, ws_url, hydrate, MountMode::Standalone, move |s, b, v| app.build_session(s, b, v), None, app.attach_tv, app.on_live_mount, launch_props)
+    start_shell_surface(app, parse_surface_id(sid)?, mount_id, ws_url, hydrate, MountMode::Standalone, move |s, b, v| app.build_session(s, b, v), None, launch_props)
 }
 
 #[cfg(feature = "ssr")]

@@ -105,6 +105,40 @@ fn assert_valid_dom_html(html: &str) {
     feature = "dev"
 ))]
 #[test]
+fn workbench_system_releases_the_launch_scheme_but_keeps_host_contrast() {
+    use nativeview_abi::{ColorScheme, ContrastLevel, NvMapEntry, NvPropsRef, NvValue};
+    use nativeview_interop::traits::HighContrast;
+    use nativeview_tables::tables::{ColorSchemeHint, Visual};
+
+    let app = crate::apps::kitchen_sink::descriptor();
+    let props = [("theme".to_owned(), "light".to_owned())];
+    let settings = app.host_theme_prop(&props).unwrap_or_default();
+    settings.set((settings.get().0, Some(ContrastLevel::High)));
+    let mut session = app.build_session(SurfaceId::ROOT, WebBackend::new(), Viewport::default());
+    session.app_mut().bind_appearance_override(settings.clone());
+    let entries = [NvMapEntry::new(&props[0].0, NvValue::from_str(&props[0].1))];
+    // SAFETY: the prop and its strings live through the synchronous call.
+    assert!(session.set_props(unsafe { NvPropsRef::from_slice(&entries) }));
+    session.seed_high_contrast(false);
+    session.seed_color_scheme(ColorScheme::Light);
+    session.render_initial().expect("pinned");
+    session.set_color_scheme(ColorScheme::Dark).expect("OS changed");
+    let scheme = |s: &WebAppSession| {
+        let root = s.store().get_by_test_id("kitchen-sink-root").expect("root");
+        s.store().row::<Visual>(root).color_scheme()
+    };
+    assert_eq!(scheme(&session), ColorSchemeHint::Light);
+    press_test_id(&mut session, "ks-workbench-toggle", 1000);
+    press_test_id(&mut session, "ks-theme-mode-system", 2000);
+    assert_eq!(scheme(&session), ColorSchemeHint::Dark);
+    assert_eq!(settings.get(), (None, Some(ContrastLevel::High)));
+    assert!(session.app().reactive_runtime().expect("runtime").traits().peek::<HighContrast>());
+    session.set_color_scheme(ColorScheme::Light).expect("OS changed again");
+    assert_eq!(scheme(&session), ColorSchemeHint::Light);
+}
+
+#[cfg(all(feature = "app-studio", feature = "app-kitchen-sink", feature = "dev"))]
+#[test]
 fn kitchen_sink_app_mounts_clicks_incrementally_and_resets() {
     let mut session =
         WebAppSession::new_kitchen_sink(SurfaceId::ROOT, WebBackend::new(), Viewport::default());

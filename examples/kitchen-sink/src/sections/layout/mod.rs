@@ -164,8 +164,9 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                         },
                     )
                 }
-                Text("Size-adaptive meter", style: caption_muted_style)
             }
+            // Only the meter has a fixed query height. Let its caption grow with the text scale.
+            Text("Size-adaptive meter", style: caption_muted_style)
         }
     });
 

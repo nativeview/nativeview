@@ -13,6 +13,8 @@
  *    with exact 200% scaling (zero double-scaling, immune to 62.5% CSS root resets).
  */
 
+import { bottomSheetDocked, findByTestId } from "./helpers.mjs";
+
 async function auditLayoutHealth(evalJs, cdp, sectionTid, label) {
   const health = await evalJs(
     cdp,
@@ -33,23 +35,43 @@ async function auditLayoutHealth(evalJs, cdp, sectionTid, label) {
       // for zero vertical clipping regardless of overflowY, plus pairwise sibling overlaps.
       const clipped = [];
       const overlaps = [];
+      // The truncation demo deliberately shows two or three lines of a longer paragraph.
+      // Audit its exact visible height, while keeping every interactive control in the clipping check.
+      const samples = new Map([["ks-clamp-ellipsis", 2], ["ks-clamp-clip", 2], ["ks-clamp-token", 3]]);
       const controls = sec.querySelectorAll('button, [role="button"], [role="tab"], input, textarea, [data-testid^="ks-"]');
       for (const el of controls) {
         const r = el.getBoundingClientRect();
         if (r.width === 0 && r.height === 0) continue;
         const cs = getComputedStyle(el);
         if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        const lines = samples.get(el.dataset.testid);
+        if (lines && el.matches("span:not([role]):not([tabindex])") && !el.childElementCount) {
+          const probe = el.cloneNode(false);
+          probe.removeAttribute("data-testid");
+          Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', maxHeight: 'none', height: lines + 'lh' });
+          el.after(probe);
+          const expected = probe.clientHeight;
+          probe.remove();
+          if (el.clientHeight !== expected || el.scrollHeight <= expected || cs.overflowY !== "hidden") {
+            clipped.push({ tid: el.dataset.testid, lines, expected, actual: el.clientHeight, full: el.scrollHeight });
+          }
+          continue;
+        }
         // Skip explicitly scrollable containers (textarea, virtual list, overflow:auto/scroll)
         if (el.tagName === 'TEXTAREA' || cs.overflowY === 'auto' || cs.overflowY === 'scroll') continue;
         if (el.getAttribute('data-testid') === 'ks-virtual-list' || el.closest('[data-testid="ks-virtual-list"]')) continue;
         if (el.scrollHeight > el.clientHeight + 4 && (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button' || el.getAttribute('role') === 'tab' || cs.overflowY === 'hidden' || cs.overflowY === 'clip')) {
-          clipped.push({
-            tid: el.getAttribute('data-testid') || el.tagName,
-            text: (el.textContent || '').slice(0, 32),
-            sh: el.scrollHeight,
-            ch: el.clientHeight,
-            oy: cs.overflowY,
-          });
+          // Chrome counts the empty ::before touch target in scrollHeight. Check the
+          // visible label itself and allow only the declared extent of that target.
+          if (el.classList.contains('nv-ho') && cs.overflowY === 'visible') {
+            const outset = -parseFloat(getComputedStyle(el, '::before').bottom);
+            const content = document.createRange();
+            content.selectNodeContents(el);
+            const box = content.getBoundingClientRect();
+            if (box.top >= r.top - 1 && box.bottom <= r.bottom + 1 &&
+                el.scrollHeight <= el.clientHeight + outset + 1) continue;
+          }
+          clipped.push({ tid: el.dataset.testid || el.tagName, sh: el.scrollHeight, ch: el.clientHeight, oy: cs.overflowY });
         }
       }
 
@@ -230,8 +252,27 @@ export async function runDynamicTypeBehavioralSuite({
   capturePng,
   qaDir,
 }) {
-  const findByTestId = (tid) => `document.querySelector('#app [data-testid="${tid}"]')`;
 
+  const auditPopup = async (label, name, content) => {
+    const trigger = findByTestId("ks-" + name + "-trigger");
+    const id = "ks-" + content;
+    await clickElement(cdp, trigger, `Open ${name} at ${label}`);
+    await waitForCondition(cdp, `${name} settled at ${label}`, `() => {
+      const el = ${findByTestId(id)};
+      return el?.matches(":popover-open") && getComputedStyle(el).transform === "none";
+    }`);
+    await auditOpenOverlay(evalJs, cdp, id, `${label}-${name}`);
+    // At 300% the menu can cover its trigger. Escape closes without selecting a row.
+    await closeWithEscape(cdp, waitForCondition, id, label);
+  };
+  const auditSheet = async (label, captureName) => {
+    await clickElement(cdp, findByTestId("ks-sheet-half"), `Open BottomSheet at ${label}`);
+    await waitForCondition(cdp, `BottomSheet docked at ${label}`, bottomSheetDocked);
+    await auditOpenOverlay(evalJs, cdp, "ks-bottom-sheet", `${label}-bottomsheet`);
+    if (captureName) await capturePng(cdp, qaDir, captureName);
+    await clickElement(cdp, findByTestId("ks-sheet-close"), `Close BottomSheet at ${label}`);
+    await waitForCondition(cdp, "BottomSheet closed", () => !document.querySelector('[data-testid="ks-bottom-sheet"]'));
+  };
   await setViewport(cdp, 1280, 840, false);
   await clickElement(cdp, findByTestId("ks-nav-overview"), "Navigate to Overview for Dynamic Type QA");
   await waitForCondition(
@@ -425,20 +466,9 @@ export async function runDynamicTypeBehavioralSuite({
   await waitForCondition(cdp, "Modal open at Desktop 300%", () => Boolean(document.querySelector('[data-testid="ks-modal"][open]')));
   await auditOpenOverlay(evalJs, cdp, "ks-modal", "desktop-300-modal");
   await clickElement(cdp, findByTestId("ks-modal-close"), "Close Modal at Desktop 300%");
-  await evalJs(cdp, `document.querySelector('[data-testid="ks-sheet-half"]')?.scrollIntoView({ block: 'center' })`);
-  await clickElement(cdp, findByTestId("ks-sheet-half"), "Open BottomSheet at Desktop 300%");
-  await waitForCondition(cdp, "BottomSheet open at Desktop 300%", () => Boolean(document.querySelector('[data-testid="ks-bottom-sheet"]')));
-  await auditOpenOverlay(evalJs, cdp, "ks-bottom-sheet", "desktop-300-bottomsheet");
-  await clickElement(cdp, findByTestId("ks-sheet-close"), "Close BottomSheet at Desktop 300%");
-  await evalJs(cdp, `document.querySelector('[data-testid="ks-popover-trigger"]')?.scrollIntoView({ block: 'center' })`);
-  await clickElement(cdp, findByTestId("ks-popover-trigger"), "Open Popover at Desktop 300%");
-  await waitForCondition(cdp, "Popover open at Desktop 300%", () => Boolean(document.querySelector('[data-testid="ks-popover-content"]')));
-  await auditOpenOverlay(evalJs, cdp, "ks-popover-content", "desktop-300-popover");
-  await clickElement(cdp, findByTestId("ks-popover-trigger"), "Close Popover at Desktop 300%");
-  await clickElement(cdp, findByTestId("ks-dropdown-trigger"), "Open DropdownMenu at Desktop 300%");
-  await waitForCondition(cdp, "DropdownMenu open at Desktop 300%", () => Boolean(document.querySelector('[data-testid="ks-dropdown-menu"]')));
-  await auditOpenOverlay(evalJs, cdp, "ks-dropdown-menu", "desktop-300-dropdown");
-  await clickElement(cdp, findByTestId("ks-dropdown-trigger"), "Close DropdownMenu at Desktop 300%");
+  await auditSheet("desktop-300");
+  await auditPopup("desktop-300", "popover", "popover-content");
+  await auditPopup("desktop-300", "dropdown", "dropdown-menu");
   await evalJs(cdp, `document.querySelector('[data-testid="ks-tooltip-trigger"]')?.focus()`);
   await waitForCondition(cdp, "Tooltip open at Desktop 300%", () => Boolean(document.querySelector('[data-testid="ks-tooltip-bubble"]')));
   await auditOpenOverlay(evalJs, cdp, "ks-tooltip-bubble", "desktop-300-tooltip");
@@ -508,27 +538,17 @@ export async function runDynamicTypeBehavioralSuite({
   await clickElement(cdp, findByTestId("ks-toast-info"), "Push Toast on Mobile 300%");
   await waitForCondition(cdp, "Toast viewport visible on Mobile 300%", () => Boolean(document.querySelector('[data-testid="nv-toast-viewport"]')));
   await auditOpenOverlay(evalJs, cdp, "nv-toast-viewport", "mobile-300-toast");
+  await clickElement(cdp, findByTestId("ks-toast-clear"), "Clear Toasts on Mobile 300%");
+  await waitForCondition(cdp, "Toast cleared before Dialog", () => !document.querySelector('[data-testid="nv-toast-viewport"]'));
   await clickElement(cdp, findByTestId("ks-open-dialog"), "Open Dialog on Mobile 300%");
   await waitForCondition(cdp, "Dialog open on Mobile 300%", () => Boolean(document.querySelector('[data-testid="ks-dialog"][open]')));
   await auditOpenOverlay(evalJs, cdp, "ks-dialog", "mobile-300-dialog");
   await capturePng(cdp, qaDir, "mobile-dt-300-dialog");
   await clickElement(cdp, findByTestId("ks-dialog-close"), "Close Dialog on Mobile 300%");
-  await clickElement(cdp, findByTestId("ks-toast-clear"), "Clear Toasts on Mobile 300%");
-  await evalJs(cdp, `document.querySelector('[data-testid="ks-sheet-half"]')?.scrollIntoView({ block: 'center' })`);
-  await clickElement(cdp, findByTestId("ks-sheet-half"), "Open BottomSheet on Mobile 300%");
-  await waitForCondition(cdp, "BottomSheet open on Mobile 300%", () => Boolean(document.querySelector('[data-testid="ks-bottom-sheet"]')));
-  await auditOpenOverlay(evalJs, cdp, "ks-bottom-sheet", "mobile-300-bottomsheet");
-  await capturePng(cdp, qaDir, "mobile-dt-300-bottomsheet");
-  await clickElement(cdp, findByTestId("ks-sheet-close"), "Close BottomSheet on Mobile 300%");
-  await evalJs(cdp, `document.querySelector('[data-testid="ks-popover-trigger"]')?.scrollIntoView({ block: 'center' })`);
-  await clickElement(cdp, findByTestId("ks-popover-trigger"), "Open Popover on Mobile 300%");
-  await waitForCondition(cdp, "Popover open on Mobile 300%", () => Boolean(document.querySelector('[data-testid="ks-popover-content"]')));
-  await auditOpenOverlay(evalJs, cdp, "ks-popover-content", "mobile-300-popover");
-  await clickElement(cdp, findByTestId("ks-popover-trigger"), "Close Popover on Mobile 300%");
-  await clickElement(cdp, findByTestId("ks-dropdown-trigger"), "Open DropdownMenu on Mobile 300%");
-  await waitForCondition(cdp, "DropdownMenu open on Mobile 300%", () => Boolean(document.querySelector('[data-testid="ks-dropdown-menu"]')));
-  await auditOpenOverlay(evalJs, cdp, "ks-dropdown-menu", "mobile-300-dropdown");
-  await clickElement(cdp, findByTestId("ks-dropdown-trigger"), "Close DropdownMenu on Mobile 300%");
+  await waitForCondition(cdp, "Mobile dialog closed", () => !document.querySelector('[data-testid="ks-dialog"]'));
+  await auditSheet("mobile-300", "mobile-dt-300-bottomsheet");
+  await auditPopup("mobile-300", "popover", "popover-content");
+  await auditPopup("mobile-300", "dropdown", "dropdown-menu");
 
   await clickElement(cdp, findByTestId("ks-mobile-tab-layout"), "Mobile Layout at 300%");
   await waitForCondition(cdp, "Mobile Layout mounted at 300%", () => Boolean(document.querySelector('[data-testid="section-layout"]')));
@@ -551,11 +571,7 @@ export async function runDynamicTypeBehavioralSuite({
   await auditOpenOverlay(evalJs, cdp, "ks-dialog", "wcag320-300-dialog");
   await capturePng(cdp, qaDir, "wcag320-dt-300-dialog");
   await clickElement(cdp, findByTestId("ks-dialog-close"), "Close Dialog at 320px");
-  await evalJs(cdp, `document.querySelector('[data-testid="ks-sheet-half"]')?.scrollIntoView({ block: 'center' })`);
-  await clickElement(cdp, findByTestId("ks-sheet-half"), "Open BottomSheet at WCAG 320px 300%");
-  await waitForCondition(cdp, "BottomSheet open at 320px", () => Boolean(document.querySelector('[data-testid="ks-bottom-sheet"]')));
-  await auditOpenOverlay(evalJs, cdp, "ks-bottom-sheet", "wcag320-300-bottomsheet");
-  await clickElement(cdp, findByTestId("ks-sheet-close"), "Close BottomSheet at 320px");
+  await auditSheet("wcag320-300");
 
   await clickElement(cdp, findByTestId("ks-mobile-tab-selection"), "WCAG 320px Selection at 300%");
   await waitForCondition(cdp, "WCAG 320px Selection mounted", () => Boolean(document.querySelector('[data-testid="section-selection"]')));

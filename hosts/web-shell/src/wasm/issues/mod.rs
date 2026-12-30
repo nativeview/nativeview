@@ -32,13 +32,13 @@ pub fn start_issues_app(mount_id: &str, api_base: Option<String>) -> Result<WebA
         }) as MountHook
     });
     start_shell_surface(
-        "IssuesApp", DEFAULT_SURFACE_ID, mount_id, None, has_ssr, MountMode::Standalone,
+        crate::apps::issues::descriptor(), DEFAULT_SURFACE_ID, mount_id, None, has_ssr, MountMode::Standalone,
         move |sid, backend, vp| {
             let app = ReactiveRuntimeApp::from_view(sid, move || {
                 BrowserIssuesRoot::new(IssuesBootConfig { client, featured_issue_id, stream_guard })
             });
             WebAppSession::new_reactive(sid, app, crate::register_issues_web_systems, backend, vp)
         },
-        mount_hook, None, None, Vec::new(),
+        mount_hook, Vec::new(),
     )
 }
