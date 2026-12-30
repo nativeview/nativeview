@@ -186,12 +186,15 @@ fn trigger<T: Copy + Ord + 'static, R: Routable>(
                 (true, _) => Color::Foreground,
                 (false, _) => Color::MutedForeground,
             };
+            let is_filled = arrangement == Arrangement::Line && selected();
+            // It shows on a bar of any color. The tab that is open keeps its own.
+            let hover = t.color(Color::Foreground).with_alpha(0x10);
             let mut style = TypedStyle::new()
                 .align(FlexAlign::Center)
                 .justify(FlexJustify::Center)
                 .min_width_px(0.)
                 .color(t.color(color))
-                .on_hover_with(|p| p.bg(t.color(Color::Subtle)))
+                .on_hover_with(|p| if is_filled { p } else { p.bg(hover) })
                 .on_active_with(|p| p.bg(t.color(Color::Accent)))
                 .on_focus_visible_with(|p| {
                     p.outline(u / 2., t.color(Color::Primary))
@@ -208,7 +211,7 @@ fn trigger<T: Copy + Ord + 'static, R: Routable>(
                         .min_height_px(height)
                         .padding_xy(3. * u, u)
                         .radius(t.base_radius);
-                    if selected() {
+                    if is_filled {
                         style = style.background(t.color(Color::Accent));
                     }
                     style.flex_row()

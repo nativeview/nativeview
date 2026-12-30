@@ -1,6 +1,9 @@
 //! Icons of tabs, in a bar and in a sidebar.
 
-use nativeview_tables::tables::{Display, FlexDirection::{Column, Row}, Layout};
+use nativeview_abi::ColorRgba;
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::StyleRules;
+use nativeview_tables::tables::{Display, FlexDirection::{Column, Row}, Layout, Responsive, Visual};
 
 use super::*;
 
@@ -54,4 +57,25 @@ fn an_icon_stands_beside_the_name_and_above_it_at_the_bottom() {
         }
         assert_eq!(store.row::<Accessibility>(tab).label(), "Inbox, 3", "{case}");
     }
+}
+
+/// The background that a tab gets below a pointer.
+fn hovered(s: &ReactiveSurface, tab: &str) -> Option<ColorRgba> {
+    let store = s.store();
+    let rules = store.resource::<StyleRules>(store.try_row::<Responsive>(mounted_node(s, tab))?.style_rules())?;
+    let hover = rules.iter().find(|rule| rule.predicate.self_mask == InteractionState::HOVER)?;
+    hover.patch.get_prop(Visual::BACKGROUND).map(ColorRgba::from)
+}
+
+/// In a sidebar, the open tab is filled. A pointer on it does not take that away.
+#[test]
+fn the_open_tab_keeps_its_color_below_a_pointer() {
+    let s = with_icons(900., false, true);
+    let ground = |tab: &str| s.store().try_row::<Visual>(mounted_node(&s, tab)).map_or(0, |row| ColorRgba::from(row.background()).a);
+    assert!(ground("nv-tab-0") > 0 && hovered(&s, "nv-tab-0").is_none());
+    let other = hovered(&s, "nv-tab-1").expect("another one shows that it can be opened");
+    assert!(ground("nv-tab-1") == 0 && other.a > 0 && other.a < 0x40, "a bar of any color shines through: {other:?}");
+    // In a bar at the top, a line shows which one is open, and all of them answer to a pointer.
+    let s = with_icons(400., false, true);
+    assert!(hovered(&s, "nv-tab-0").is_some());
 }
