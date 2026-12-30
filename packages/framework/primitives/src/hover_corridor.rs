@@ -86,23 +86,6 @@ impl HoverCorridorController {
         armed
     }
 
-    /// Arms the corridor for an open submenu matching `sub_id`, querying `(trigger, content)`
-    /// geometry lazily only when `open_sub` currently equals `Some(sub_id)`.
-    pub fn arm_for_open_submenu(
-        &self,
-        open_sub: &nativeview_reactive::LocalSignal<Option<String>>,
-        sub_id: &str,
-        sample: PointerSample,
-        rects: impl FnOnce() -> (Option<Rect>, Option<Rect>),
-        on_commit: Callback<()>,
-    ) -> bool {
-        if nativeview_reactive::untrack(|| open_sub.get()).as_deref() != Some(sub_id) {
-            return false;
-        }
-        let (trig, cont) = rects();
-        self.arm(sample, trig, cont, on_commit)
-    }
-
     /// Feeds a pointer movement sample and manages the dwell timer automatically.
     pub fn on_pointer_move(
         &self,

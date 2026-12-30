@@ -2,6 +2,178 @@ use super::*;
 use crate::{CosmicTextEngine, ShapedRuns, TextAlign};
 use cosmic_text::{Attrs, Buffer, Color, Family, Metrics, Shaping, Style, Wrap};
 
+#[test]
+fn unwrapped_lines_keep_the_leading_bidi_span_and_its_advance() {
+    let engine = CosmicTextEngine::shared();
+    if !engine.has_system_fonts() {
+        return;
+    }
+    for text in [
+        "12 רחוב הרצל",
+        "3 פריטים",
+        "12 شارع",
+        "1234",
+        "12 שלום ABC 34",
+        "12שָׁלוֹם",
+    ] {
+        let measured = engine.measure_text(text, 24.0, None);
+        assert_eq!(measured, engine.measure_text(text, 24.0, Some(1000.0)));
+        let line = engine.shape_single_line(text, 24.0, 400);
+        assert!(
+            line.clusters
+                .iter()
+                .any(|c| c.byte_start == 0 && c.x_right > c.x_left)
+        );
+        assert!((line.line_width - measured.0).abs() <= 2.0);
+
+        let mut slot = engine.lock_font_system();
+        let mut layout = |wrap| {
+            let mut source = Buffer::new_empty(Metrics::new(24.0, 30.0));
+            source.set_wrap(wrap);
+            source.set_text(text, &Attrs::new(), Shaping::Advanced, None);
+            let shaped = ShapedText::plain(source, &mut slot);
+            let mut runs = shaped.layout_runs();
+            let line = runs.next().expect("unwrapped line");
+            assert!(runs.next().is_none());
+            let glyphs: Vec<_> = line
+                .glyphs
+                .iter()
+                .map(|g| (g.start, g.end, g.x, g.w))
+                .collect();
+            (line.line_w, glyphs)
+        };
+        let single = layout(Wrap::None);
+        assert!(
+            single.1.iter().any(|g| g.0 == 0 && g.3 > 0.0),
+            "{text}: {single:?}"
+        );
+        assert_eq!(single, layout(Wrap::Word), "{text}");
+    }
+}
+
+fn check_cluster_spacing(engine: &CosmicTextEngine, family: &str, text: &str) {
+    let layout = |spacing| {
+        let style = nativeview_layout::TextStyle {
+            font_family: family,
+            letter_spacing: spacing,
+            ..nativeview_layout::TextStyle::sized(40.0)
+        };
+        engine.with_shaped_text(text, &style, &[], None, |buffer| {
+            let run = buffer.layout_runs().next().expect("marked text");
+            let mut out = Vec::new();
+            for cluster in run.glyphs.chunk_by(|a, b| a.start == b.start) {
+                let origin = |g: &cosmic_text::LayoutGlyph| g.x + g.x_offset * g.font_size;
+                let width: f32 = cluster.iter().map(|g| g.w).sum();
+                let offsets: Vec<_> = cluster
+                    .iter()
+                    .map(|g| origin(g) - origin(&cluster[0]))
+                    .collect();
+                out.push((width, offsets));
+            }
+            out
+        })
+    };
+    let natural = layout(0.0);
+    for spacing in [0.4, 2.0, -1.0] {
+        let tracked = layout(spacing);
+        assert_eq!(tracked.len(), natural.len());
+        for ((w, offsets), (width, reference)) in tracked.iter().zip(&natural) {
+            assert_eq!(offsets.len(), reference.len());
+            assert!(
+                offsets
+                    .iter()
+                    .zip(reference)
+                    .all(|(a, b)| (a - b).abs() < 0.001)
+                    && (w - width - spacing).abs() < 0.001,
+                "{family} {text} at {spacing}: {w} {offsets:?} vs {width} {reference:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cluster_tracking_preserves_offsets_in_both_paragraph_directions() {
+    let engine = CosmicTextEngine::shared();
+    if !engine.has_system_fonts() {
+        return;
+    }
+    for text in ["x̂", "क्षि", "ខ្ញុំ", "سَلَام", "abc שָׁלוֹם", "שלום x̂", "abc سَلَام"]
+    {
+        check_cluster_spacing(&engine, "", text);
+    }
+    for text in ["שָׁלוֹם", "سَلَام"] {
+        check_cluster_spacing(&engine, "Times", text);
+    }
+    check_cluster_spacing(&inter(), "", "x̂");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn cluster_tracking_preserves_aat_and_opentype_marks() {
+    for file in [
+        "ArialHB.ttc",
+        "SFHebrew.ttf",
+        "Supplemental/Arial.ttf",
+        "Supplemental/Times New Roman.ttf",
+        "Supplemental/Tahoma.ttf",
+        "GeezaPro.ttc",
+    ] {
+        let mut db = fontdb::Database::new();
+        let path = format!("/System/Library/Fonts/{file}");
+        if !std::path::Path::new(&path).is_file() {
+            continue;
+        }
+        db.load_font_file(path).expect("load system font");
+        let family = db.faces().next().expect("system face").families[0]
+            .0
+            .clone();
+        db.set_sans_serif_family(family.clone());
+        let engine = CosmicTextEngine::with_locale_and_db("he", db);
+        if !file.contains("Geeza") {
+            check_cluster_spacing(&engine, &family, "בְּרֵאשִׁ֖ית");
+        }
+        if !file.contains("Hebrew") && !file.contains("ArialHB") {
+            check_cluster_spacing(&engine, &family, "سَلَامٌ عَلَيْكُمْ");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn tracked_hebrew_tabs_snap_inside_a_single_shape_word() {
+    let Some(engine) = hebrew_face(false) else {
+        return;
+    };
+    for spacing in [0.0, 0.4, 2.0, -1.0] {
+        let mut style = nativeview_layout::TextStyle::sized(40.0);
+        style.letter_spacing = spacing;
+        let step = engine.with_shaped_text("\t", &style, &[], None, |b| {
+            b.layout_runs().next().expect("tab").glyphs[0].w
+        });
+        for text in ["שָׁלוֹם\tשלום\tx", "בְּרֵאשִׁ֖ית\tבְּרֵאשִׁ֖ית\tx"]
+        {
+            engine.with_shaped_text(text, &style, &[], None, |buffer| {
+                let run = buffer.layout_runs().next().expect("tabbed line");
+                let mut x = 0.0_f32;
+                let mut tabs = 0;
+                for g in run.glyphs {
+                    if &text[g.start..g.end] == "\t" {
+                        let stop = ((x / step).floor() + 1.0) * step;
+                        assert!(
+                            (x + g.w - stop).abs() < 0.001,
+                            "{text} at {spacing}: {} vs {stop}",
+                            x + g.w
+                        );
+                        tabs += 1;
+                    }
+                    x += g.w;
+                }
+                assert_eq!(tabs, 2);
+            });
+        }
+    }
+}
+
 fn inter() -> CosmicTextEngine {
     let mut db = fontdb::Database::new();
     db.load_font_file(concat!(
@@ -202,36 +374,7 @@ fn tracking_moves_whole_hebrew_clusters_including_cantillation() {
     };
     for text in ["בְּרֵאשִׁ֖ית", "פָֽ֝רַשְׂתִּי", "יְרוּשָׁלַ֔םִ"]
     {
-        let offsets = |spacing| {
-            let mut style = nativeview_layout::TextStyle::sized(40.0);
-            style.letter_spacing = spacing;
-            engine.with_shaped_text(text, &style, &[], None, |buffer| {
-                let mut out = Vec::new();
-                let run = buffer.layout_runs().next().expect("marked word");
-                for cluster in run.glyphs.chunk_by(|a, b| a.start == b.start) {
-                    let base = cluster
-                        .iter()
-                        .max_by(|a, b| a.w.total_cmp(&b.w))
-                        .expect("base");
-                    for g in cluster {
-                        out.push((g.x - base.x) + (g.x_offset - base.x_offset) * g.font_size);
-                    }
-                }
-                out
-            })
-        };
-        let natural = offsets(0.0);
-        for spacing in [0.4, 2.0, -1.0] {
-            let spaced = offsets(spacing);
-            assert_eq!(spaced.len(), natural.len());
-            assert!(
-                spaced
-                    .iter()
-                    .zip(&natural)
-                    .all(|(a, b)| (a - b).abs() < 0.01),
-                "{text}: {spacing}"
-            );
-        }
+        check_cluster_spacing(&engine, "Arial Hebrew", text);
     }
 }
 

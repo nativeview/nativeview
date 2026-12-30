@@ -45,6 +45,7 @@ pub(super) struct MenuLevelKbd {
     has_synced: Rc<Cell<bool>>,
     active_child: Rc<RefCell<Option<ActiveChildSub>>>,
     auto_focus_pending: Rc<Cell<bool>>,
+    returning_to: Rc<Cell<Option<LocalSignal<bool>>>>,
 }
 
 impl MenuLevelKbd {
@@ -67,12 +68,14 @@ impl MenuLevelKbd {
             has_synced: Rc::new(Cell::new(false)),
             active_child: Rc::new(RefCell::new(None)),
             auto_focus_pending: Rc::new(Cell::new(false)),
+            returning_to: Rc::new(Cell::new(None)),
         }
     }
 
     /// Cancels pending hover / dwell timers on this level and all open descendants by reference
     /// (zero `ActiveChildSub` or `String` clones).
     pub fn preempt_hover_tree(&self) {
+        self.returning_to.set(None);
         if let Some(cb) = self.cancel_hover {
             let _ = cb.try_call(());
         }
@@ -332,7 +335,20 @@ impl MenuLevelKbd {
         }
     }
 
-    pub fn has_other_child(&self, id: &str) -> bool {
+    /// A sibling took over while this panel was open. The host can return focus
+    /// to its trigger with either input modality when the old panel unmounts.
+    pub fn expect_focus_return(&self, panel: LocalSignal<bool>) {
+        self.returning_to.set(Some(panel));
+    }
+
+    pub fn focus_trigger(&self, panel: LocalSignal<bool>, id: &str) {
+        if self.returning_to.take() == Some(panel) && self.has_other_child(id) {
+            return;
+        }
+        self.set_active_id(id);
+    }
+
+    fn has_other_child(&self, id: &str) -> bool {
         self.active_child
             .borrow()
             .as_ref()

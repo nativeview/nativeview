@@ -416,6 +416,118 @@ fn dropdown_sibling_survives_focus_return_from_the_closed_panel() {
     revisit(false, "view");
 }
 
+#[test]
+fn dropdown_sibling_survives_tab_into_a_closing_submenu() {
+    use nativeview_abi::EventFlags;
+    use nativeview_layout::{FocusMove, FocusTraverseFlags};
+    use nativeview_tables::interaction::FocusModality;
+
+    for rtl in [false, true] {
+        for deep in [false, true] {
+            let picked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let (mut surface, mut skia) = mounted_menu(false, false, rtl, &picked);
+            let _ = surface.poll_work(std::task::Waker::noop());
+            let find = |s: &ReactiveSurface, name: &str| {
+                s.store()
+                    .find_by_test_id(&format!("file-item-{name}"))
+                    .expect(name)
+            };
+            let mut frame = 1;
+            let ts = TimestampUs(1_000);
+            let mut dispatch =
+                |surface: &mut ReactiveSurface, skia: &mut SkiaBackend, events: EventBatchBuf| {
+                    surface.dispatch_events(events.as_validated());
+                    frame += 1;
+                    surface
+                        .commit_to(FrameId(frame), skia)
+                        .expect("commit menu events");
+                };
+            for name in if deep {
+                &["share", "export"][..]
+            } else {
+                &["share"][..]
+            } {
+                let trigger = find(&surface, name);
+                let r = skia
+                    .visual_rect_of(surface.store(), trigger)
+                    .expect("trigger");
+                let (x, y) = (r.x + r.width * 0.5, r.y + r.height * 0.5);
+                assert_eq!(skia.hit_test(surface.store(), x, y), Some(trigger));
+                skia.set_focused_node_with_modality(
+                    surface.store(),
+                    Some(trigger),
+                    FocusModality::Pointer,
+                );
+                let mut events = EventBatchBuf::new();
+                events.push_focus(SurfaceId::ROOT, trigger, ts);
+                events.push_press(SurfaceId::ROOT, trigger, ts, x, y);
+                dispatch(&mut surface, &mut skia, events);
+            }
+            let target = skia
+                .traverse_focus(
+                    surface.store(),
+                    skia.focused_node(),
+                    FocusMove::Next,
+                    FocusTraverseFlags::SCROLL_INTO_VIEW,
+                )
+                .target;
+            let item = find(&surface, if deep { "png" } else { "mail" });
+            assert_eq!(target, Some(item), "Tab into the open panel");
+            skia.set_focused_node_with_modality(surface.store(), target, FocusModality::Keyboard);
+            let mut tab = EventBatchBuf::new();
+            tab.push_focus_with_flags(SurfaceId::ROOT, item, ts, EventFlags::FOCUS_VISIBLE);
+            dispatch(&mut surface, &mut skia, tab);
+            let view = find(&surface, "view");
+            let r = skia.visual_rect_of(surface.store(), view).expect("View");
+            let mut hover = EventBatchBuf::new();
+            hover.push_pointer(PointerEventInput {
+                pointer_type: NV_POINTER_TYPE_MOUSE,
+                flags: EventFlags::NO_BUBBLE,
+                ..PointerEventInput::at(
+                    SurfaceId::ROOT,
+                    view,
+                    ts,
+                    InteractionEvent::PointerEnter,
+                    r.x + r.width * 0.5,
+                    r.y + r.height * 0.5,
+                )
+            });
+            dispatch(&mut surface, &mut skia, hover);
+            let zoom = find(&surface, "zoom");
+            let (previous, next, visible) = skia.take_focus_transition().expect("panel teardown");
+            assert_eq!(previous, Some(item));
+            let share = find(&surface, "share");
+            assert_eq!(next, Some(share));
+            assert!(visible);
+            let mut returned = EventBatchBuf::new();
+            returned.push_focus_with_flags(SurfaceId::ROOT, share, ts, EventFlags::FOCUS_VISIBLE);
+            dispatch(&mut surface, &mut skia, returned);
+            assert!(
+                surface.store().is_live(zoom),
+                "View closed on focus return, rtl={rtl} deep={deep}"
+            );
+            let r = skia.visual_rect_of(surface.store(), zoom).expect("Zoom");
+            assert_eq!(
+                skia.hit_test(surface.store(), r.x + r.width * 0.5, r.y + r.height * 0.5),
+                Some(zoom)
+            );
+
+            // Subsequent keyboard focus is real navigation, even to the same trigger.
+            for trigger in [view, share] {
+                let mut focus = EventBatchBuf::new();
+                focus.push_focus_with_flags(
+                    SurfaceId::ROOT,
+                    trigger,
+                    ts,
+                    EventFlags::FOCUS_VISIBLE,
+                );
+                dispatch(&mut surface, &mut skia, focus);
+            }
+            assert!(!surface.store().is_live(zoom));
+        }
+    }
+}
+
 fn revisit(context: bool, sibling: &str) {
     use nativeview_abi::LayoutEventInput;
     use nativeview_tables::tables::Interaction;

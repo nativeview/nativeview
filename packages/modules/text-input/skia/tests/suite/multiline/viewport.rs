@@ -4,6 +4,78 @@ use super::*;
 use nativeview_layout::HeuristicTextMeasurer;
 use nativeview_tables::tables::{Direction, TextAlign};
 
+fn check_digits(f: &mut Field, count: usize) {
+    let value = f.value();
+    let boxes = f.read(|t| {
+        let digits = t.selection_rect(0..count, false, 1.0, 0);
+        assert!(
+            digits.is_range && !digits.clipped && digits.width > 0.0,
+            "{value}: {digits:?}"
+        );
+        let mut boxes = Vec::new();
+        for index in 0..count {
+            let digit = t.selection_rect(index..index + 1, false, 1.0, 0);
+            assert!(digit.width > 0.0 && !digit.clipped, "{value}: {digit:?}");
+            let y = digit.y + digit.height * 0.5;
+            assert_eq!(t.hit(digit.x + digit.width * 0.2, y), index, "{value}");
+            assert_eq!(t.hit(digit.x + digit.width * 0.8, y), index + 1, "{value}");
+            assert!(
+                (t.caret(index).x - digit.x).abs() < 0.01,
+                "{value} {digit:?}"
+            );
+            boxes.push(digit);
+        }
+        boxes
+    });
+    let pixels = f.pixels();
+    for digit in boxes {
+        let ink = (digit.x.ceil() as u32..(digit.x + digit.width).floor() as u32)
+            .flat_map(|x| {
+                (digit.y.ceil() as u32..(digit.y + digit.height).floor() as u32)
+                    .map(move |y| (x, y))
+            })
+            .filter(|&(x, y)| pixels.get_rgb(x, y).expect("digit sample").0 > 100)
+            .count();
+        assert!(ink > 5, "{value}: {ink} pixels in {digit:?}");
+    }
+}
+
+#[test]
+fn leading_digits_are_painted_and_editable_in_mixed_direction_fields() {
+    for value in [
+        "12 רחוב הרצל",
+        "3 פריטים",
+        "12 شارع",
+        "1234",
+        "12 שלום ABC 34",
+    ] {
+        for single in [true, false] {
+            let mut f = field(
+                value,
+                Setup {
+                    single,
+                    height: 48.0,
+                    ..Setup::default()
+                },
+            );
+            f.align(TextAlign::Start, Direction::Rtl);
+            f.backend.set_focused_node(&f.store, None);
+            check_digits(&mut f, value.bytes().take_while(u8::is_ascii_digit).count());
+        }
+    }
+}
+
+#[test]
+fn leading_digits_typed_after_home_remain_visible_in_overflowing_rtl_text() {
+    rtl_overflow_cases(|f, _| {
+        f.press("1", NONE);
+        f.press("2", NONE);
+        assert!(f.value().starts_with("12"));
+        assert_eq!(f.selection(), (2, 2));
+        check_digits(f, 2);
+    });
+}
+
 fn overflow_cases(mut check: impl FnMut(&mut Field)) {
     for direction in [Direction::Ltr, Direction::Rtl] {
         for align in [TextAlign::Left, TextAlign::Center, TextAlign::Right] {

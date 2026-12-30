@@ -1,7 +1,7 @@
 //! Use cosmic-text's owned ShapeLine boundary so variation selection happens after
 //! fallback and BiDi resolution, but before line breaking and visual placement.
 
-use cosmic_text::{Buffer, LayoutLine, LayoutRun, ShapeLine, Shaping};
+use cosmic_text::{Buffer, LayoutLine, LayoutRun, ShapeLine, Shaping, Wrap};
 use nativeview_abi::NvTextParagraphView;
 
 use crate::fallback::FontSystemSlot;
@@ -103,11 +103,26 @@ impl ShapedText {
                 self.shaped += 1;
             }
             let line = &mut self.lines[i];
+            // cosmic-text 0.19 layout_spans drops an initial opposite-direction
+            // span in no-wrap mode (its end is the zero start cursor). The word
+            // path keeps that span and cannot wrap without a width constraint.
+            let wrap = if source.wrap() == Wrap::None
+                && width.is_none()
+                && line
+                    .shape
+                    .spans
+                    .first()
+                    .is_some_and(|s| s.level.is_rtl() != line.shape.rtl)
+            {
+                Wrap::Word
+            } else {
+                source.wrap()
+            };
             line.shape.layout_to_buffer(
                 &mut system.variations.layout,
                 metrics.font_size,
                 width,
-                source.wrap(),
+                wrap,
                 source.ellipsize(),
                 input.align(),
                 &mut line.layout,

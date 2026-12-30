@@ -1,4 +1,4 @@
-//! Logical-order AAT mark attachments for RTL text.
+//! Cluster tracking and logical-order AAT mark attachments for RTL text.
 //!
 //! The harfrust version used by cosmic-text 0.19 reverses every horizontal RTL
 //! kerx lookup. Format 4 tables with the process-direction flag already reverse
@@ -9,90 +9,123 @@ use cosmic_text::skrifa::raw::tables::kerx::{Subtable4Actions, SubtableKind};
 use cosmic_text::skrifa::{FontRef, GlyphId};
 use cosmic_text::{AttrsList, FontSystem, ShapeGlyph};
 
-/// Returns the tracking removed from nonspacing marks so later tab stops can
-/// use the same advances as layout.
-pub(super) fn attach(fs: &mut FontSystem, attrs: &AttrsList, glyphs: &mut [ShapeGlyph]) -> f32 {
-    let mut removed = 0.0;
-    for cluster in glyphs.chunk_by_mut(|a, b| {
-        a.start == b.start && a.font_id == b.font_id && a.font_weight == b.font_weight
-    }) {
+/// cosmic-text and our variation shaper add tracking per glyph. Recover the
+/// intrinsic advances before positioning marks, then track the cluster once.
+pub(super) fn position(
+    fs: &mut FontSystem,
+    attrs: &AttrsList,
+    glyphs: &mut [ShapeGlyph],
+    rtl: bool,
+    paragraph_rtl: bool,
+) {
+    for cluster in glyphs.chunk_by_mut(|a, b| a.start == b.start) {
         if cluster.len() < 2 {
             continue;
         }
-        // cosmic-text adds tracking to every glyph, including zero-advance marks.
-        // Compare with the exact spacing used for this cluster, in em units.
         let spacing = attrs
             .get_span(cluster[0].start)
             .letter_spacing_opt
             .map_or(0.0, |s| s.0);
-        let mut bases = cluster.iter().filter(|g| g.x_advance > spacing);
-        let Some(base) = bases.next() else { continue };
-        if bases.next().is_some() {
-            continue;
-        }
-        let Some(face) = fs.db().face(base.font_id) else {
-            continue;
-        };
-        let index = face.index;
-        let Some(font) = fs.get_font(base.font_id, base.font_weight) else {
-            continue;
-        };
-        let Ok(reference) = FontRef::from_index(font.data(), index) else {
-            continue;
-        };
-        let Ok(kerx) = reference.kerx() else { continue };
-        // Match the horizontal shaping plan. morx takes precedence over GSUB,
-        // otherwise a GSUB + GPOS face uses OpenType even if it also has kerx.
-        if reference.morx().is_err() && reference.gsub().is_ok() && reference.gpos().is_ok() {
-            continue;
-        }
-        let units = f32::from(font.metrics().units_per_em);
-        if units <= 0.0 {
-            continue;
-        }
-        let id = GlyphId::new(u32::from(base.glyph_id));
-        let origin = (base.x_offset, base.y_offset);
-        // Tracking belongs to the cluster, including when a particular mark
-        // needs no positioning action (for instance a cantillation mark).
-        for mark in cluster.iter_mut().filter(|g| g.x_advance == spacing) {
-            removed += mark.x_advance;
-            mark.x_advance = 0.0;
-        }
-        for table in kerx.subtables().iter().flatten() {
-            if !table.process_direction() || table.is_vertical() || table.is_variable() {
-                continue;
+        if spacing != 0.0 {
+            for g in &mut *cluster {
+                g.x_advance -= spacing;
             }
-            let Ok(SubtableKind::Format4(pos)) = table.kind() else {
-                continue;
+        }
+        if rtl {
+            attach(fs, cluster);
+        }
+        if spacing != 0.0 {
+            // The paragraph pen determines storage order even in a mixed run.
+            // Track the rightmost advancing glyph. Marks beyond it keep zero
+            // advance and their original ink positions, even for negative tracking.
+            let advances = |g: &ShapeGlyph| g.x_advance > 0.0;
+            let index = if paragraph_rtl {
+                cluster.iter().position(advances)
+            } else {
+                cluster.iter().rposition(advances)
             };
-            let state = &pos.state_table;
-            let Ok(start) = state.class(id).and_then(|class| state.entry(0, class)) else {
-                continue;
-            };
-            const SET_MARK: u16 = 0x8000;
-            if start.flags & SET_MARK == 0 {
-                continue;
-            }
-            for mark in cluster.iter_mut().filter(|g| g.x_advance == 0.0) {
-                let target = GlyphId::new(u32::from(mark.glyph_id));
-                let Ok(entry) = state
-                    .class(target)
-                    .and_then(|class| state.entry(start.new_state, class))
-                else {
-                    continue;
+            if let Some(i) = index {
+                cluster[i].x_advance += spacing;
+                let marks = if paragraph_rtl {
+                    &mut cluster[..i]
+                } else {
+                    &mut cluster[i + 1..]
                 };
-                let action = entry.payload.get();
-                if action != u16::MAX
-                    && let Some((x, y)) =
-                        displacement(&reference, &pos.actions, id, target, usize::from(action))
-                {
-                    mark.x_offset = origin.0 + x / units;
-                    mark.y_offset = origin.1 + y / units;
+                for mark in marks {
+                    mark.x_offset -= spacing;
                 }
             }
         }
     }
-    removed
+}
+
+fn attach(fs: &mut FontSystem, cluster: &mut [ShapeGlyph]) {
+    let mut bases = cluster.iter().filter(|g| g.x_advance > 0.0);
+    let Some(base) = bases.next() else { return };
+    if bases.next().is_some() {
+        return;
+    }
+    if cluster
+        .iter()
+        .any(|g| g.font_id != base.font_id || g.font_weight != base.font_weight)
+    {
+        return;
+    }
+    let Some(face) = fs.db().face(base.font_id) else {
+        return;
+    };
+    let index = face.index;
+    let Some(font) = fs.get_font(base.font_id, base.font_weight) else {
+        return;
+    };
+    let Ok(reference) = FontRef::from_index(font.data(), index) else {
+        return;
+    };
+    let Ok(kerx) = reference.kerx() else { return };
+    // Match the horizontal shaping plan. morx takes precedence over GSUB,
+    // otherwise a GSUB + GPOS face uses OpenType even if it also has kerx.
+    if reference.morx().is_err() && reference.gsub().is_ok() && reference.gpos().is_ok() {
+        return;
+    }
+    let units = f32::from(font.metrics().units_per_em);
+    if units <= 0.0 {
+        return;
+    }
+    let id = GlyphId::new(u32::from(base.glyph_id));
+    let origin = (base.x_offset, base.y_offset);
+    for table in kerx.subtables().iter().flatten() {
+        if !table.process_direction() || table.is_vertical() || table.is_variable() {
+            continue;
+        }
+        let Ok(SubtableKind::Format4(pos)) = table.kind() else {
+            continue;
+        };
+        let state = &pos.state_table;
+        let Ok(start) = state.class(id).and_then(|class| state.entry(0, class)) else {
+            continue;
+        };
+        const SET_MARK: u16 = 0x8000;
+        if start.flags & SET_MARK == 0 {
+            continue;
+        }
+        for mark in cluster.iter_mut().filter(|g| g.x_advance == 0.0) {
+            let target = GlyphId::new(u32::from(mark.glyph_id));
+            let Ok(entry) = state
+                .class(target)
+                .and_then(|class| state.entry(start.new_state, class))
+            else {
+                continue;
+            };
+            let action = entry.payload.get();
+            if action != u16::MAX
+                && let Some((x, y)) =
+                    displacement(&reference, &pos.actions, id, target, usize::from(action))
+            {
+                mark.x_offset = origin.0 + x / units;
+                mark.y_offset = origin.1 + y / units;
+            }
+        }
+    }
 }
 
 fn displacement(

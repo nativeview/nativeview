@@ -81,6 +81,9 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
             let active = parent.open_sub.get();
             let is_this = active.as_deref() == Some(watch_id.as_str());
             if !is_this && untrack(|| open.get()) {
+                if active.is_some() {
+                    parent.kbd.expect_focus_return(open);
+                }
                 let _ = open.try_set(false);
                 parent.kbd.clear_active_child_if(&watch_id);
             } else if is_this {
@@ -163,7 +166,8 @@ pub fn SubTrigger(
         })
     });
     let mut mods = ModifierList::new();
-    if let (Some(p), Some(cb)) = (parent_level.clone(), open_cb) {
+    if let (Some(p), Some(cb), Some(s)) = (parent_level.clone(), open_cb, sub.as_ref()) {
+        let open = s.open;
         let reg_id = trig_focus_id.clone();
         p.kbd
             .register_item(reg_id.clone(), untrack(|| dis_copy.get()), true, cb);
@@ -173,13 +177,7 @@ pub fn SubTrigger(
         on_cleanup(move || p.kbd.unregister_item(&reg_id));
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::Focus,
-            listener: Rc::new(move |cx| {
-                // Removing a focused panel restores focus to its old trigger, even
-                // when the pointer has already opened a different sibling.
-                if cx.event().focus_visible() || !p_foc.kbd.has_other_child(&reg_foc) {
-                    p_foc.kbd.set_active_id(&reg_foc);
-                }
-            }),
+            listener: Rc::new(move |_| p_foc.kbd.focus_trigger(open, &reg_foc)),
         }));
         mods.push(AnyModifier::new(nativeview_view::table_effect(
             Prop::Derived(Box::new(move || p_tab.kbd.tab_index_for(&reg_tab))),

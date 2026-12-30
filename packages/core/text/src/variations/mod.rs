@@ -111,7 +111,9 @@ impl Variations {
             .unwrap_or_default()
         };
         let mut x = 0.0;
-        let mut advance_changed = false;
+        let has_tabs = input.text().as_bytes().contains(&b'\t');
+        let is_tab =
+            |g: &ShapeGlyph| has_tabs && input.text().as_bytes().get(g.start) == Some(&b'\t');
         for span in &mut line.spans {
             for word in &mut span.words {
                 let mut i = 0;
@@ -128,7 +130,9 @@ impl Variations {
                         // Preserve kerning and joining through paint-only boundaries. After
                         // fallback the next glyph in visual order may skip a logical cluster.
                         for g in &word.glyphs[end..] {
-                            if g.font_id != first.font_id
+                            if is_tab(first)
+                                || is_tab(g)
+                                || g.font_id != first.font_id
                                 || g.font_weight != first.font_weight
                                 || g.metrics_opt.map_or(size, |m| m.font_size) != px
                                 || (g.metadata != first.metadata
@@ -162,9 +166,7 @@ impl Variations {
                                 settings,
                             },
                         );
-                    } else if advance_changed
-                        && input.text().get(first.start..first.end) == Some("\t")
-                    {
+                    } else if is_tab(first) {
                         // ShapeLine has already snapped this tab to the old pen. Recover the
                         // space advance using the original face and attributes before snapping.
                         let mut tab = ShapeWord {
@@ -186,36 +188,39 @@ impl Variations {
                         end += word.glyphs[end..]
                             .iter()
                             .take_while(|g| {
-                                g.font_id == first.font_id && g.metadata == first.metadata
+                                !is_tab(g)
+                                    && g.font_id == first.font_id
+                                    && g.metadata == first.metadata
                             })
                             .count();
                     }
-                    let before = word.glyphs[i..end].iter().map(|g| g.x_advance).sum::<f32>();
                     if self.glyphs.is_empty() {
-                        x += before;
                         i = end;
-                        continue;
+                    } else {
+                        let n = self.glyphs.len();
+                        word.glyphs.splice(i..end, self.glyphs.drain(..));
+                        i += n;
                     }
-                    let mut after = 0.0;
-                    for glyph in &mut self.glyphs {
-                        if input.text().get(glyph.start..glyph.end) == Some("\t") {
-                            let step = f32::from(tab_width) * glyph.x_advance;
+                }
+                marks::position(
+                    fs,
+                    input.attrs_list(),
+                    &mut word.glyphs,
+                    span.level.is_rtl(),
+                    line.rtl,
+                );
+                if has_tabs {
+                    // A word can contain several tabs. Snap in pen order using the
+                    // final advances, including any marks earlier in this word.
+                    for g in &mut word.glyphs {
+                        if is_tab(g) {
+                            let step = f32::from(tab_width) * g.x_advance;
                             if step > 0.0 {
-                                glyph.x_advance = ((x / step).floor() + 1.0) * step - x;
+                                g.x_advance = ((x / step).floor() + 1.0) * step - x;
                             }
                         }
-                        x += glyph.x_advance;
-                        after += glyph.x_advance;
+                        x += g.x_advance;
                     }
-                    advance_changed |= before != after;
-                    let n = self.glyphs.len();
-                    word.glyphs.splice(i..end, self.glyphs.drain(..));
-                    i += n;
-                }
-                if span.level.is_rtl() {
-                    let removed = marks::attach(fs, input.attrs_list(), &mut word.glyphs);
-                    x -= removed;
-                    advance_changed |= removed != 0.0;
                 }
             }
         }
