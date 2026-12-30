@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use nativeview_reactive::{try_use_context, untrack, LocalSignal, Memo, ScopeId};
 
-use crate::route::Routable;
+use crate::route::{Routable, RoutePresentation};
 use crate::stack::{HistoryMode, NavigationError, RouteEntry};
 
 /// Where [`RouteOps::navigate`] takes a route.
@@ -20,8 +20,8 @@ pub(crate) trait RouteOps<R: Routable> {
     /// Address of `route` for the `href` of a link. Tracks the reader: the address of a page inside
     /// of a frame has the state of the frame as well.
     fn href(&self, route: &R) -> String;
-    /// Back within the frame that owns this screen.
-    fn previous(&self) -> Option<RouteEntry<R>> { None }
+    /// The entry so many steps back, within the frame that owns this screen.
+    fn below(&self, _steps: isize) -> Option<RouteEntry<R>> { None }
     /// Pops the enclosing navigation stack by one entry.
     fn pop(&self) -> Result<(), NavigationError> { Err(NavigationError::CannotPopRoot) }
     /// Synchronously predicts whether a Back pop is permitted by guards.
@@ -35,6 +35,11 @@ pub(crate) trait RouteOps<R: Routable> {
     fn edit(&self, mode: HistoryMode, f: &mut dyn FnMut(&mut R)) -> Result<(), NavigationError>;
     /// The part of type `R` of a route of the outermost type.
     fn part_of(&self, outermost: &dyn Any) -> Option<R>;
+}
+
+/// The entry that stays beside a [`RoutePresentation::Split`] detail: the closest one `below` that is no detail itself.
+pub(crate) fn primary_of<R: Routable>(below: impl Fn(isize) -> Option<RouteEntry<R>>) -> Option<RouteEntry<R>> {
+    (1..).map_while(below).find(|entry| entry.route.presentation() != RoutePresentation::Split)
 }
 
 /// The route of type `R` at the current place in the tree.

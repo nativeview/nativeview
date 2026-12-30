@@ -334,14 +334,12 @@ impl View for NavigationSplitView {
 
             let mut root = Node::new()
                 .style(move || {
-                    let dir = if ctrl.rtl.get() {
-                        nativeview_tables::tables::FlexDirection::RowReverse
-                    } else {
-                        nativeview_tables::tables::FlexDirection::Row
-                    };
-                    TypedStyle::new()
+                    let style = TypedStyle::new();
+                    // The columns and what is in them follow it, whatever the app around them says.
+                    let style = if ctrl.rtl.get() { style.rtl() } else { style.ltr() };
+                    style
                         .display(Display::Flex)
-                        .flex_direction(dir)
+                        .flex_row()
                         .position_relative()
                         .overflow(Overflow::Hidden)
                         .width_pct(100.0)

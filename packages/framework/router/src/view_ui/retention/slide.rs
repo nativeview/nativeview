@@ -453,7 +453,7 @@ impl Motion {
 }
 
 impl Slide {
-    fn width(self) -> f32 {
+    pub(super) fn width(self) -> f32 {
         let width = self.width.get();
         if width > 0.0 {
             width

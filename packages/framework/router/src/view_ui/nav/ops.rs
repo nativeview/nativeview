@@ -35,9 +35,9 @@ pub(super) struct ScreenOps<R: Routable> {
 }
 
 impl<R: Routable> RouteOps<R> for ScreenOps<R> {
-    fn previous(&self) -> Option<RouteEntry<R>> {
+    fn below(&self, steps: isize) -> Option<RouteEntry<R>> {
         let _ = self.nav.rev.get();
-        self.nav.previous_entry()
+        self.nav.with_driver(|driver| driver.entry_at(-steps))
     }
 
     fn pop(&self) -> Result<(), NavigationError> {

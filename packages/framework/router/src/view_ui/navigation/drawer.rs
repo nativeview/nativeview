@@ -259,7 +259,10 @@ impl View for DrawerNavigator {
             let root = Node::new()
                 .test_id("nv-drawer")
                 .style(move || {
-                    TypedStyle::new()
+                    let style = TypedStyle::new();
+                    // The panel and the page follow it, whatever the app around them says.
+                    let style = if motion.rtl() ^ leading { style.rtl() } else { style.ltr() };
+                    style
                         .touch_action(Motion::touch_action(!docked.get()))
                         .position_relative()
                         .overflow(Overflow::Hidden)
@@ -299,7 +302,9 @@ impl View for DrawerNavigator {
                     let g = geometry.get();
                     let style = TypedStyle::new().z_index(1).height_pct(100.);
                     if docked.get() {
-                        style.width_px(g.content_width).margin_left(g.content_x)
+                        // The room for the panel is on its own side, from wherever the page is laid out.
+                        let style = style.width_px(g.content_width);
+                        if g.right { style.margin_right(g.width) } else { style.margin_left(g.width) }
                     } else {
                         style
                             .width_pct(100.)

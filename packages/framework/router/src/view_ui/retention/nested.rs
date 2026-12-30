@@ -17,7 +17,7 @@ use crate::view_ui::back::{
 };
 use crate::view_ui::elements::wrap_outlet_devtools;
 use crate::view_ui::nav::{
-    try_use_is_focused, try_use_route_scope, Destination, RouteOps, RoutePart, RouteScope,
+    primary_of, try_use_is_focused, try_use_route_scope, Destination, RouteOps, RoutePart, RouteScope,
 };
 use crate::view_ui::RouteRenderer;
 
@@ -139,7 +139,7 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
                     parent
                         .ops()
                         .is_some_and(|ops| !ops.has_modal() && ops.can_pop_sync())
-                        && previous(parent, part).is_some()
+                        && below(parent, part, 1).is_some()
                 });
                 nested_gesture.apply_external_progress(outer_progress, can_pop);
             } else if !outer_active && nested_gesture.is_external() {
@@ -156,7 +156,7 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
                         if ops.has_modal() || !ops.can_pop_sync() {
                             return false;
                         }
-                        previous(parent, part).is_some()
+                        below(parent, part, 1).is_some()
                     },
                     move || {
                         if let Some(ops) = parent.ops() {
@@ -177,9 +177,8 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
             RetainedOutlet {
                 source: OutletSource {
                     entry: Rc::new(move || project(parent.entry.get(), part)),
-                    previous: Rc::new(move || previous(parent, part)),
-                    // The history belongs to the screen around it, which only tells the entry before.
-                    primary: Rc::new(move || previous(parent, part)),
+                    previous: Rc::new(move || below(parent, part, 1)),
+                    primary: Rc::new(move || primary_of(|steps| below(parent, part, steps))),
                     tab_views: Rc::new(Vec::new),
                     ops_for: Rc::new(move |view| Rc::new(NestedOps { parent, part, view })),
                     scroll: None,
@@ -211,8 +210,9 @@ fn project<P: Routable, R: Routable>(mut entry: RouteEntry<P>, part: RoutePart<P
     Some(RouteEntry { entry_id: entry.entry_id, route, instance_id, views: entry.views.nested()? })
 }
 
-fn previous<P: Routable, R: Routable>(parent: RouteScope<P>, part: RoutePart<P, R>) -> Option<RouteEntry<R>> {
-    let before = parent.ops()?.previous()?;
+/// The entry so many steps back, if it is in the same frame.
+fn below<P: Routable, R: Routable>(parent: RouteScope<P>, part: RoutePart<P, R>, steps: isize) -> Option<RouteEntry<R>> {
+    let before = parent.ops()?.below(steps)?;
     (before.views[0] == parent.entry.with(|e| e.views[0])).then(|| project(before, part)).flatten()
 }
 
@@ -232,8 +232,8 @@ impl<P: Routable, R: Routable> NestedOps<P, R> {
 }
 
 impl<P: Routable, R: Routable> RouteOps<R> for NestedOps<P, R> {
-    fn previous(&self) -> Option<RouteEntry<R>> {
-        previous(self.parent, self.part)
+    fn below(&self, steps: isize) -> Option<RouteEntry<R>> {
+        below(self.parent, self.part, steps)
     }
 
     fn pop(&self) -> Result<(), NavigationError> {

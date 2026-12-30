@@ -25,6 +25,7 @@ use crate::view_ui::hero_transition::{ReactiveSharedTransition, ZoomSlotContext}
 use crate::view_ui::nav::{CurrentView, RouteOps, RouteScope, ScreenLifecycleHandle};
 use crate::view_ui::RouteRenderer;
 
+use super::place::CurrentPlace;
 use super::slide::Slide;
 use super::style::{slot_style, underlay_scrim, SlotDisplayMode};
 use super::{RetentionPolicy, ScreenBoundaries};
@@ -291,6 +292,8 @@ pub(super) fn mount_route_slot<R: Routable>(
     let mode = LocalSignal::new_in_scope(wrapper_scope, initial_mode);
     let zoom_slot = ZoomSlotContext::new_in_scope(wrapper_scope);
     zoom_slot.provide_in_scope(route_scope);
+    let place = in_scope(wrapper_scope, || CurrentPlace::new(mode, env.slide));
+    provide_context_in_scope(route_scope, place);
     let lifecycle = ScreenLifecycleHandle::new_in_scope(wrapper_scope, initial_focused);
     let lifecycle_for_cleanup = lifecycle.clone();
     on_cleanup_in_scope(wrapper_scope, move || {

@@ -21,7 +21,7 @@ use nativeview_reactive::{
 
 use crate::deeplink::DeepLinkConfig;
 use crate::guard::{guard_fn, GuardDecision, GuardId, NavigationContext, NavigationGuard};
-use crate::route::{Routable, RoutePresentation};
+use crate::route::Routable;
 use crate::stack::{
     HistoryMode, NavDirection, NavigationError, NavigationTransition, Plan, RouteEntry, Step,
     ViewId,
@@ -57,7 +57,7 @@ pub use ops::{
     try_use_router, use_active_modal, use_can_pop_sync, use_forbidden_route, use_guard, use_router,
 };
 pub(crate) use preload::{route_preload_key, PreloadQueue};
-pub(crate) use scope::{try_use_route_scope, Destination, RouteOps, RouteScope};
+pub(crate) use scope::{primary_of, try_use_route_scope, Destination, RouteOps, RouteScope};
 pub use scope::{
     use_params, use_query_state, use_route, use_route_instance_id, use_search_param, use_url_param,
     use_url_state, QueryState, RoutePart, SearchParam, UrlParam, UrlState,
@@ -427,13 +427,9 @@ impl<R: Routable> Navigator<R> {
         self.with_driver(|d| d.entry_at(-1))
     }
 
-    /// The entry that stays beside the active one if that is a [`RoutePresentation::Split`] detail:
-    /// the closest one below that is no detail itself.
+    /// The entry that stays beside the active one if that is a detail, see [`primary_of`].
     pub(crate) fn primary_entry(&self) -> Option<RouteEntry<R>> {
-        self.with_driver(|d| {
-            let mut below = (1..).map_while(|depth| d.entry_at(-depth));
-            below.find(|entry| entry.route.presentation() != RoutePresentation::Split)
-        })
+        self.with_driver(|d| primary_of(|steps| d.entry_at(-steps)))
     }
 
     pub(crate) fn retained_tab_views(&self) -> Vec<ViewId> {

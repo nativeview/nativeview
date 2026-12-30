@@ -175,6 +175,7 @@ impl<R: Routable> Pager<R> {
 pub struct TopTabNavigator<T, R> {
     options: EdgeSwipeConfig,
     labels: bar::Labels,
+    icon: Option<bar::Icons<T>>,
     adaptation: TabBarAdaptation,
     bottom: bool,
     accessory: Option<AnyView>,
@@ -191,6 +192,7 @@ impl<T, R> Default for TopTabNavigator<T, R> {
         Self {
             options: EdgeSwipeConfig::default(),
             labels: bar::Labels::default(),
+            icon: None,
             adaptation: TabBarAdaptation::default(),
             bottom: false,
             accessory: None,
@@ -216,6 +218,13 @@ impl<T, R> TopTabNavigator<T, R> {
     /// Localized description for all dot badges in this strip.
     pub fn activity_label(mut self, text: impl Into<std::borrow::Cow<'static, str>>) -> Self {
         self.labels.activity = text.into();
+        self
+    }
+
+    /// Draws an icon for each tab: beside its name in a sidebar or a bar at the top, and above it in a bar at the bottom.
+    /// It has the color of the name, and screen readers only get the name.
+    pub fn icon<V: View + 'static>(mut self, icon: impl Fn(T) -> V + 'static) -> Self {
+        self.icon = Some(Box::new(move |tab| AnyView::new(icon(tab))));
         self
     }
 
@@ -327,7 +336,7 @@ impl<T: Copy + Ord + 'static, R: Routable> View for TopTabNavigator<T, R> {
                     .try_with_untracked(|state| {
                         state.try_borrow().is_ok_and(|s| {
                             !s.has_modal()
-                                && match s.current_route().presentation() {
+                                && match crate::RoutePresentation::of(s.current_route()) {
                                     crate::RoutePresentation::Sheet
                                     | crate::RoutePresentation::Drawer => false,
                                     crate::RoutePresentation::Split => {
@@ -415,7 +424,7 @@ impl<T: Copy + Ord + 'static, R: Routable> View for TopTabNavigator<T, R> {
                 },
                 false,
             );
-            let strip = bar::strip(tabs, bar, self.accessory, self.labels);
+            let strip = bar::strip(tabs, bar, self.accessory, self.labels, self.icon);
             let root = Node::new()
                 .test_id("nv-tabs")
                 .style(move || {
@@ -423,12 +432,10 @@ impl<T: Copy + Ord + 'static, R: Routable> View for TopTabNavigator<T, R> {
                         .display(Display::Flex)
                         .width_pct(100.)
                         .height_pct(100.);
+                    // The bar and the pages follow it, whatever the app around them says.
+                    let style = if motion.rtl() { style.rtl() } else { style.ltr() };
                     if sidebar.get() {
-                        if motion.rtl() {
-                            style.flex_row_reverse()
-                        } else {
-                            style.flex_row()
-                        }
+                        style.flex_row()
                     } else if bottom {
                         style.flex_col_reverse()
                     } else {

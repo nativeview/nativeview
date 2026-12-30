@@ -3,6 +3,7 @@
 
 mod nested;
 mod outlet;
+mod place;
 mod slide;
 mod slot;
 mod style;
@@ -16,6 +17,7 @@ use nativeview_view::{
 };
 
 pub use nested::NestedOutlet;
+pub use place::{ScreenPlace, use_screen_place};
 pub(crate) use outlet::{OutletSource, RetainedOutlet, TransitionResolver};
 pub(crate) use slide::SPLIT_BREAKPOINT_PX;
 pub(crate) use slot::ScreenBuilder;
@@ -64,10 +66,11 @@ macro_rules! screen_builders {
         }
 
         /// How much of a wide outlet a [`crate::RoutePresentation::Split`] detail takes beside the view it
-        /// belongs to: `0.65` by default, and between `0.2` and `0.8`.
+        /// belongs to: `0.65` by default, and between `0.2` and `0.8`. A route can ask for another share with
+        /// [`crate::Routable::detail_width`].
         pub fn detail_width(mut self, share: f32) -> Self {
-            if share.is_finite() {
-                self.$($owner.)?detail_pct = (share.clamp(0.2, 0.8) * 100.0).round() as u8;
+            if let Some(pct) = $crate::view_ui::retention::detail_pct(share) {
+                self.$($owner.)?detail_pct = pct;
             }
             self
         }
@@ -93,6 +96,11 @@ pub(crate) use screen_builders;
 
 /// How much of the width a [`crate::RoutePresentation::Split`] detail takes, in percent.
 pub(crate) const DEFAULT_DETAIL_PCT: u8 = 65;
+
+/// A share of the width in percent, with room for the view beside it.
+pub(crate) fn detail_pct(share: f32) -> Option<u8> {
+    share.is_finite().then(|| (share.clamp(0.2, 0.8) * 100.0).round() as u8)
+}
 
 /// Default number of mounted route entries (active included) for [`RetentionPolicy::KeepStack`].
 pub const DEFAULT_KEEP_STACK_MAX_ALIVE: usize = 8;

@@ -10,11 +10,12 @@ use nativeview_abi::{
     SurfaceId, TableEventInput, TimestampUs, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_TOUCH,
     NV_TABLE_INTERACTION,
 };
+use nativeview_interop::traits::{Locale, TraitOverrides};
 use nativeview_reactive::{FlatStr, Signal};
 use nativeview_router::prelude::*;
-use nativeview_tables::tables::{Accessibility, AriaRole};
+use nativeview_tables::tables::{Accessibility, AriaRole, Direction, FlexDirection, Layout};
 use nativeview_tables::TestIdExt;
-use nativeview_view::{LazyChildren, Node, ReactiveSurface, Text};
+use nativeview_view::{IntoAnyView, LazyChildren, Node, ReactiveSurface, Text, TraitScope};
 
 const SID: SurfaceId = SurfaceId::new(83, 0);
 
@@ -139,6 +140,21 @@ fn three_column_navigation_split_view_geometry_resize_collapse_overlay_and_inspe
         .test_id("split-root")
     });
     surface.reconcile(FrameId(1));
+
+    // The order of the columns comes from the direction of the language.
+    let columns = |language: &'static str| {
+        let mut s = ReactiveSurface::new(SID, move || {
+            let columns = NavigationSplitView::three_column(Text("Sidebar"), Text("Content"), LazyChildren::new(|| Text("Detail")));
+            let traits = TraitOverrides::new().with::<Locale>(Locale::new(language));
+            TraitScope::new(traits, columns.test_id("columns").into_any_view())
+        });
+        s.reconcile(FrameId(1));
+        let node = s.store().find_by_test_id("columns").unwrap();
+        let row = s.store().row::<Layout>(node);
+        (row.direction(), row.flex_direction())
+    };
+    assert_eq!(columns("en"), (Direction::Ltr, FlexDirection::Row));
+    assert_eq!(columns("ar"), (Direction::Rtl, FlexDirection::Row));
 
     let ctrl = ctrl_slot.get().unwrap();
     let bubble = bubble_slot.borrow().clone().unwrap();

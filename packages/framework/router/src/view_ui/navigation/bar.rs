@@ -20,6 +20,30 @@ use crate::{Routable, SplitColumnWidths, TabBadge, TabBarAccessory, TabNavigator
 
 const TARGET_HEIGHT: f32 = 44.;
 
+/// Draws the icon of a tab.
+pub(super) type Icons<T> = Box<dyn Fn(T) -> AnyView>;
+
+/// Where the parts of a tab stand.
+#[derive(Clone, Copy, PartialEq)]
+enum Arrangement {
+    /// The name in the middle, behind the icon if there is one.
+    Row,
+    /// The icon above a small name.
+    Stacked,
+    /// A line of a sidebar: both begin at the start, and a badge is at the end.
+    Line,
+}
+
+impl Arrangement {
+    fn of(bar: TabBarController, has_icon: bool) -> Self {
+        match (bar.is_sidebar(), bar.bottom && has_icon) {
+            (true, _) => Self::Line,
+            (false, true) => Self::Stacked,
+            (false, false) => Self::Row,
+        }
+    }
+}
+
 fn destination(key: &str, from: usize, bar: TabBarController) -> Option<usize> {
     let vertical = bar.is_sidebar();
     let count = bar.count.max(1);
@@ -72,12 +96,14 @@ fn trigger<T: Copy + Ord + 'static, R: Routable>(
     tabs: TabNavigator<T, R>,
     bar: TabBarController,
     index: usize,
-    item: (&str, &TabBadge),
+    item: (&str, &TabBadge, Option<AnyView>),
     activity: &str,
     request: LocalSignal<Option<usize>>,
     compact: Motion,
 ) -> Node {
-    let (label, badge) = item;
+    let (label, badge, icon) = item;
+    let has_icon = icon.is_some();
+    let arrangement = move || Arrangement::of(bar, has_icon);
     let selected = move || bar.active.try_read().ok() == Some(index as u32);
     let accessible = badge
         .description_with(activity)
@@ -154,42 +180,63 @@ fn trigger<T: Copy + Ord + 'static, R: Routable>(
         .style(move || {
             let t = use_theme_values();
             let u = t.spacing_unit;
+            let arrangement = arrangement();
+            let color = match (selected(), arrangement) {
+                (true, Arrangement::Stacked) => Color::Primary,
+                (true, _) => Color::Foreground,
+                (false, _) => Color::MutedForeground,
+            };
             let mut style = TypedStyle::new()
-                .flex_row()
-                .gap(u)
                 .align(FlexAlign::Center)
                 .justify(FlexJustify::Center)
-                .min_height_px(TARGET_HEIGHT + 2. * u * (1. - compact.progress()))
                 .min_width_px(0.)
-                .padding_xy(u, u)
+                .color(t.color(color))
                 .on_hover_with(|p| p.bg(t.color(Color::Subtle)))
                 .on_active_with(|p| p.bg(t.color(Color::Accent)))
                 .on_focus_visible_with(|p| {
                     p.outline(u / 2., t.color(Color::Primary))
                         .outline_offset(-u / 2.)
                 });
-            if bar.is_sidebar() {
-                style = style.radius(t.base_radius);
-                if selected() {
-                    style = style.background(t.color(Color::Accent));
+            let bar_height = TARGET_HEIGHT + 2. * u * (1. - compact.progress());
+            match arrangement {
+                Arrangement::Line => {
+                    // A finger needs more room than a pointer.
+                    let height = if use_style_env().coarse_pointer { TARGET_HEIGHT } else { 9. * u };
+                    style = style
+                        .justify(FlexJustify::FlexStart)
+                        .gap(3. * u)
+                        .min_height_px(height)
+                        .padding_xy(3. * u, u)
+                        .radius(t.base_radius);
+                    if selected() {
+                        style = style.background(t.color(Color::Accent));
+                    }
+                    style.flex_row()
                 }
-                style
-            } else {
-                style.flex(1.)
+                Arrangement::Stacked => {
+                    style.flex(1.).flex_col().gap(u / 2.).min_height_px(bar_height).padding_xy(u, 1.5 * u)
+                }
+                Arrangement::Row => {
+                    let gap = if has_icon { 2. * u } else { u };
+                    style.flex(1.).flex_row().gap(gap).min_height_px(bar_height).padding_xy(u, u)
+                }
             }
         })
+        .child(icon.map(|icon| {
+            Node::new()
+                .aria(AriaProps::new().hidden(true))
+                .style(TypedStyle::new().flex_shrink(0.))
+                .child(icon)
+        }))
         .child(Text(label.to_owned()).style(move || {
             let t = use_theme_values();
-            let color = if selected() {
-                Color::Foreground
-            } else {
-                Color::MutedForeground
-            };
-            TypedStyle::new()
-                .font_size(3.5 * t.spacing_unit * use_style_env().sanitized_text_scale())
-                .color(t.color(color))
+            let arrangement = arrangement();
+            let size = if arrangement == Arrangement::Stacked { 2.75 } else { 3.5 };
+            let style = TypedStyle::new()
+                .font_size(size * t.spacing_unit * use_style_env().sanitized_text_scale())
                 .font_weight(if selected() { 600 } else { 500 })
-                .flex_shrink(1.)
+                .flex_shrink(1.);
+            if arrangement == Arrangement::Line { style.flex_grow(1.).min_width_px(0.) } else { style }
         }))
         .child(badge_view(badge))
 }
@@ -213,7 +260,9 @@ pub(super) fn strip<T: Copy + Ord + 'static, R: Routable>(
     bar: TabBarController,
     accessory: Option<AnyView>,
     labels: Labels,
+    icon: Option<Icons<T>>,
 ) -> SafeArea {
+    let has_icons = icon.is_some();
     let request = LocalSignal::new(None);
     let list_width = LocalSignal::new(0.);
     let compact = Motion::new(2, 0, bar.motion.options().unwrap_or_default(), false);
@@ -227,12 +276,12 @@ pub(super) fn strip<T: Copy + Ord + 'static, R: Routable>(
                 .borrow()
                 .bar_items()
                 .enumerate()
-                .map(|(i, (label, badge))| {
+                .map(|(i, (key, label, badge))| {
                     trigger(
                         tabs,
                         bar,
                         i,
-                        (label, badge),
+                        (label, badge, icon.as_ref().map(|icon| icon(key))),
                         &labels.activity,
                         request,
                         compact,
@@ -245,7 +294,8 @@ pub(super) fn strip<T: Copy + Ord + 'static, R: Routable>(
         .test_id("nv-tab-indicator")
         .aria(AriaProps::new().hidden(true))
         .style(move || {
-            if bar.is_sidebar() {
+            // Elsewhere the color says enough.
+            if Arrangement::of(bar, has_icons) != Arrangement::Row {
                 return TypedStyle::new().display(Display::None);
             }
             let t = use_theme_values();
@@ -294,10 +344,8 @@ pub(super) fn strip<T: Copy + Ord + 'static, R: Routable>(
             let s = TypedStyle::new().position_relative().width_pct(100.);
             if bar.is_sidebar() {
                 s.flex_col()
-                    .gap(use_theme_values().spacing_unit)
+                    .gap(use_theme_values().spacing_unit / 2.)
                     .overflow(Overflow::Scroll)
-            } else if bar.motion.rtl() {
-                s.flex_row_reverse()
             } else {
                 s.flex_row()
             }
@@ -342,11 +390,24 @@ pub(super) fn strip<T: Copy + Ord + 'static, R: Routable>(
             let s = TypedStyle::new()
                 .flex_shrink(0.)
                 .background(t.color(Color::Card));
+            // A line between the bar and the page. At the top, that is where the indicator is.
+            let line = t.color(Color::Border);
             if bar.is_sidebar() {
-                s.width_px(SplitColumnWidths::default().sidebar_ideal)
-                    .max_width_pct(50.)
+                // In a window that just has room for it, most of that is for the page.
+                let widths = SplitColumnWidths::default();
+                let s = s
+                    .width_pct(30.)
+                    .min_width_px(widths.sidebar_min)
+                    .max_width_px(widths.sidebar_ideal)
                     .height_pct(100.)
-                    .padding_xy(2. * t.spacing_unit, 2. * t.spacing_unit)
+                    .padding_xy(2. * t.spacing_unit, 2. * t.spacing_unit);
+                if bar.motion.rtl() {
+                    s.border_left_width(1.).border_left_color(line)
+                } else {
+                    s.border_right_width(1.).border_right_color(line)
+                }
+            } else if bar.bottom {
+                s.width_pct(100.).border_top_width(1.).border_top_color(line)
             } else {
                 s.width_pct(100.)
             }

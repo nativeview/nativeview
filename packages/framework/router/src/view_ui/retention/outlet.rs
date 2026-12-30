@@ -197,9 +197,9 @@ impl<R: Routable> View for RetainedStackSlots<R> {
                     SlotDisplayMode::Active | SlotDisplayMode::SplitDetail { .. }
                 )
             });
-            let active_pres = active.route.presentation();
+            let active_pres = RoutePresentation::of(&active.route);
             st.motion.slide.gesture.set_presentation(active_pres);
-            let old_pres = old.map(|s| s.route.entry.peek().route.presentation());
+            let old_pres = old.map(|s| RoutePresentation::of(&s.route.entry.peek().route));
             let old_route_transition = old.map(|s| source.resolve_transition(&s.route.entry.peek().route));
             let active_route_transition = source.resolve_transition(&active.route);
             let direction = st.motion.slide.gesture.direction.peek();
@@ -215,7 +215,8 @@ impl<R: Routable> View for RetainedStackSlots<R> {
                 active_has_zoom || (native_zoom && old.is_some_and(|s| s.zoom_slot.tag().is_some()));
             let primary = (source.primary)().filter(|p| p.views[0] != active.views[0]);
             let split_wide = !zoom && st.motion.is_split_wide(active_pres, primary.is_some());
-            let (rtl, detail_pct) = (st.motion.is_rtl(), source.detail_pct);
+            let detail_pct = active.route.detail_width().and_then(super::detail_pct).unwrap_or(source.detail_pct);
+            let rtl = st.motion.is_rtl();
             // What stands beside something else comes and goes without sliding over it.
             let leaves_split = old.is_some_and(|s| {
                 s.view != active.views[0] && matches!(s.mode.peek(), SlotDisplayMode::SplitDetail { .. })

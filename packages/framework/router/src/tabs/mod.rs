@@ -504,8 +504,8 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
         Ok(self.commit(plan))
     }
 
-    pub(crate) fn bar_items(&self) -> impl Iterator<Item = (&str, &TabBadge)> {
-        self.tabs.iter().map(|t| (t.label.as_ref(), &t.badge))
+    pub(crate) fn bar_items(&self) -> impl Iterator<Item = (T, &str, &TabBadge)> {
+        self.tabs.iter().map(|t| (t.key, t.label.as_ref(), &t.badge))
     }
 
     pub(crate) fn tab_current_entry(&self, index: usize) -> Option<&RouteEntry<R>> {

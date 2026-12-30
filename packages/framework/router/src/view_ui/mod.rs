@@ -56,7 +56,7 @@ pub use nav::{
     ToolbarItem, ToolbarPlacement, TransitionEvent, TransitionKind, UrlParam, UrlState,
     MAX_NAVIGATOR_BUBBLE_DEPTH,
 };
-pub use retention::NestedOutlet;
+pub use retention::{NestedOutlet, ScreenPlace, use_screen_place};
 pub use retention::{RetentionPolicy, DEFAULT_KEEP_STACK_MAX_ALIVE};
 pub use split::{
     compute_split_geometry, lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
@@ -109,12 +109,12 @@ pub mod prelude {
         use_back_gesture_state, use_can_pop_sync, use_focus_effect, use_forbidden_route,
         use_guard, use_hero_registry, use_is_focused, use_leave_guard, use_leave_guard_while,
         use_navigation_bubbling, use_params, use_query_state, use_route, use_route_instance_id,
-        use_router, use_screen_chrome, use_screen_chrome_static, use_search_param, use_split_view,
+        use_router, use_screen_chrome, use_screen_chrome_static, use_screen_place, use_search_param, use_split_view,
         use_tab_navigator, use_tab_reselect, use_tab_reselect_for, use_url_param, use_url_state,
         BackGestureState, BackHistoryEntry, BubbleNavigator, BubbleResult, Hero, HeroRegistry,
         LargeTitleMode, LeaveAttempt, Link, ModalHost, NavDriver, NavigationSplitView, Navigator,
         NavigatorKind, NestedOutlet, OpenLinkError, Outlet, QueryState, ResolvedScreenChrome,
-        RouteRenderer, RouterProvider, ScreenChrome, SearchParam, SearchScope, SearchSuggestion,
+        RouteRenderer, RouterProvider, ScreenChrome, ScreenPlace, SearchParam, SearchScope, SearchSuggestion,
         SearchableConfig, SplitBreakpoints, SplitColumn, SplitColumnVisibility, SplitColumnWidths,
         SplitLayoutGeometry, SplitLayoutStyle, SplitSizeClass, SplitViewController, TabNavigator,
         Tabs, ToolbarItem, ToolbarPlacement, TransitionEvent, TransitionKind, UrlParam, UrlState,

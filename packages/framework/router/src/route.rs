@@ -218,6 +218,16 @@ pub enum RoutePresentation {
     Drawer,
 }
 
+impl RoutePresentation {
+    /// How a route is shown. A detail that has all of the width covers what is below it, as any other page does.
+    pub(crate) fn of<R: Routable>(route: &R) -> Self {
+        match route.presentation() {
+            Self::Split if route.detail_width().is_some_and(|share| share >= 1.0) => Self::Push,
+            presentation => presentation,
+        }
+    }
+}
+
 /// Implemented by route enums to bidirectionally convert between typed Rust variants and URI paths.
 pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
     /// Names of the query parameters each variant uses. [`crate::define_routes!`] refuses a frame
@@ -296,6 +306,14 @@ pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
     #[inline]
     fn presentation(&self) -> RoutePresentation {
         RoutePresentation::Push
+    }
+
+    /// The share of the width that a [`RoutePresentation::Split`] screen gets beside its primary view, from 0.2 to 0.8, if
+    /// that is another one than the outlet gives to all. With 1.0 it has all of the width. It is still a detail then: the
+    /// primary view comes back beside the next one that has less.
+    #[inline]
+    fn detail_width(&self) -> Option<f32> {
+        None
     }
 
     /// Per-route transition preset used inside [`crate::Outlet`]. Zero-cost default:
