@@ -15,11 +15,10 @@ use nativeview_text::{
     ShapedRuns,
 };
 
-use super::defs::{DefKind, DefRegistry};
-use super::primitives::paint_border_rrect;
+use super::defs::DefRegistry;
+use super::primitives::{intern_rrect_clip, paint_border_rrect};
 use super::writer::{
-    open_clip_group, write_fill_attrs, write_font_coord, write_num, write_rrect_element_open,
-    write_scale,
+    open_ref_group, write_fill_attrs, write_font_coord, write_num, write_scale,
 };
 use decor::{emit_decor_stroke, emit_offset_rect};
 
@@ -251,12 +250,8 @@ fn paragraph_needs_clip(rect: LayoutRect, para: &SceneParagraph, shaped: &Shaped
 }
 
 fn open_rect_clip(defs: &mut DefRegistry, body: &mut String, rect: LayoutRect) {
-    let clip_id = defs.intern(DefKind::Clip, "<clipPath", |out| {
-        out.push('>');
-        write_rrect_element_open(out, rect, 0.0, CornerCurve::Circular);
-        out.push_str("/></clipPath>");
-    });
-    open_clip_group(body, defs.id_prefix(), clip_id);
+    let clip_id = intern_rrect_clip(defs, rect, 0.0, CornerCurve::Circular);
+    open_ref_group(body, defs.id_prefix(), "clip-path", clip_id);
 }
 
 #[inline]

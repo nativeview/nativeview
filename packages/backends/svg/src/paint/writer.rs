@@ -3,11 +3,9 @@
 use core::fmt::Write as _;
 
 use nativeview_abi::ColorRgba;
-use nativeview_engine::shape::{
-    ContinuousCornerParams, PathVerb, emit_box_shape, emit_continuous_rrect,
-};
+use nativeview_engine::shape::{PathVerb, emit_box_shape};
 use nativeview_engine::LayoutRect;
-use nativeview_tables::shape::BoxShape;
+use nativeview_tables::shape::{BoxShape, CornerKind, CornerSpec};
 use nativeview_tables::tables::CornerCurve;
 
 use super::defs::DefId;
@@ -23,11 +21,26 @@ pub(crate) const fn fill_rule_str(shape: &BoxShape) -> &'static str {
     }
 }
 
-#[inline]
-pub(crate) fn open_clip_group(out: &mut String, prefix: &str, id: DefId) {
-    out.push_str("<g clip-path=\"");
+/// Writes ` name="url(#id)"`.
+pub(crate) fn write_ref_attr(out: &mut String, prefix: &str, name: &str, id: DefId) {
+    out.push(' ');
+    out.push_str(name);
+    out.push_str("=\"");
     id.write_url(prefix, out);
-    out.push_str("\">");
+    out.push('"');
+}
+
+/// Opens a `<g>` whose `name` attribute (`clip-path`, `mask`) refers to `id`.
+pub(crate) fn open_ref_group(out: &mut String, prefix: &str, name: &str, id: DefId) {
+    out.push_str("<g");
+    write_ref_attr(out, prefix, name, id);
+    out.push('>');
+}
+
+/// The box with one uniform corner `radius` as a [`BoxShape`].
+pub(crate) fn rrect_shape(radius: f32, curve: CornerCurve) -> BoxShape {
+    let kind = if curve == CornerCurve::Continuous { CornerKind::Squircle } else { CornerKind::Round };
+    BoxShape::Rect { corners: [CornerSpec::new(radius, kind); 4] }
 }
 
 /// Sanitizes a coordinate to a finite value within `[-MAX_COORD_ABS, MAX_COORD_ABS]`.
@@ -234,41 +247,6 @@ pub(crate) fn write_rect_subpath(out: &mut String, l: f32, t: f32, r: f32, b: f3
     out.push('Z');
 }
 
-/// Appends a closed asymmetric rounded-rectangle subpath with per-corner lead-ins `(px, py)`
-/// scaled from `c` (`ContinuousCornerParams` circular or G2 continuous).
-pub(crate) fn write_asymmetric_rrect_subpath(
-    out: &mut String,
-    rect: LayoutRect,
-    c: ContinuousCornerParams,
-    px: [f32; 4],
-    py: [f32; 4],
-    first: &mut bool,
-) {
-    let (l, t, ri, b, inv_p) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height, 1.0 / c.p);
-    let corner = |out: &mut String, first: &mut bool, rx: f32, ry: f32, map: &dyn Fn(f32, f32) -> (f32, f32)| {
-        if rx <= 0.01 || ry <= 0.01 { return; }
-        let segs: &[[(f32, f32); 3]] = if c.is_circular {
-            &[[c.c2a, c.c2b, c.p2]]
-        } else {
-            &[[(c.c1a_x, 0.0), (c.c1b_x, 0.0), c.p1], [c.c2a, c.c2b, c.p2], [(0.0, c.c1b_x), (0.0, c.c1a_x), (0.0, c.p)]]
-        };
-        for &[(u1, v1), (u2, v2), (ue, ve)] in segs {
-            let ((c1x, c1y), (c2x, c2y), (x, y)) = (map(u1, v1), map(u2, v2), map(ue, ve));
-            write_path_verb(out, PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y }, first);
-        }
-    };
-    write_path_verb(out, PathVerb::MoveTo(l + px[0], t), first);
-    write_path_verb(out, PathVerb::LineTo(ri - px[1], t), first);
-    corner(out, first, px[1], py[1], &|u, v| (ri - u * px[1] * inv_p, t + v * py[1] * inv_p));
-    write_path_verb(out, PathVerb::LineTo(ri, b - py[2]), first);
-    corner(out, first, px[2], py[2], &|u, v| (ri - v * px[2] * inv_p, b - u * py[2] * inv_p));
-    write_path_verb(out, PathVerb::LineTo(l + px[3], b), first);
-    corner(out, first, px[3], py[3], &|u, v| (l + u * px[3] * inv_p, b - v * py[3] * inv_p));
-    write_path_verb(out, PathVerb::LineTo(l, t + py[0]), first);
-    corner(out, first, px[0], py[0], &|u, v| (l + v * px[0] * inv_p, t + u * py[0] * inv_p));
-    write_path_verb(out, PathVerb::Close, first);
-}
-
 /// Appends a closed circular or G2 continuous (squircle) rounded-rectangle subpath to `out`.
 pub(crate) fn write_rrect_subpath(
     out: &mut String,
@@ -283,13 +261,7 @@ pub(crate) fn write_rrect_subpath(
         write_rect_subpath(out, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height, first);
         return;
     }
-    if curve == CornerCurve::Continuous {
-        emit_continuous_rrect(rect.x, rect.y, rect.width, rect.height, r, |verb| {
-            write_path_verb(out, verb, first);
-        });
-    } else if let Some(c) = ContinuousCornerParams::compute_smoothed(rect.width, rect.height, r, 0.0) {
-        write_asymmetric_rrect_subpath(out, rect, c, [c.p; 4], [c.p; 4], first);
-    }
+    write_box_shape_subpath(out, rect, &rrect_shape(r, curve), 0.0, first);
 }
 
 /// Appends a [`BoxShape`] contour via the single-source `nativeview_engine::shape::emit_box_shape`

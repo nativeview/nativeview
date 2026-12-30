@@ -226,3 +226,62 @@ fn warm_masks_and_directional_groups_reuse_storage_for_long_prefixes() {
     assert_eq!(out,expected);
     assert_eq!(stats.allocs,0,"{stats:?}");
 }
+
+#[test]
+fn warm_side_borders_and_perspective_clips_reuse_storage() {
+    use nativeview_tables::shape::{BoxShape, BoxShapeRes, CornerSpec, DimCoord};
+    use nativeview_tables::tables::{BorderStyle, BoxBorders, Transform};
+
+    let at = |x: f32, y: f32| (DimCoord::pct(x), DimCoord::pct(y));
+    let ell = [at(0., 0.), at(50., 0.), at(50., 50.), at(100., 50.), at(100., 100.), at(0., 100.)];
+    let round = CornerSpec::round(12.0);
+    let shapes = [
+        BoxShape::corners(round, round, CornerSpec::SQUARE, CornerSpec::SQUARE),
+        BoxShape::ellipse(DimCoord::pct(50.), DimCoord::pct(50.), DimCoord::pct(50.), DimCoord::pct(50.)),
+        BoxShape::polygon(ell),
+        BoxShape::from_svg_path("M0 0H50V50H100V100H0Z"),
+        BoxShape::None,
+    ];
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<Layout>(NodeId::ROOT).width(Length::points(600.0)).height(Length::points(200.0));
+    let mut children = Vec::new();
+    for (i, shape) in shapes.into_iter().enumerate() {
+        for other in [Rgba::WHITE, Rgba::rgb(255, 0, 0)] {
+            let mut sides = BoxBorders::EMPTY;
+            for (side, width) in [4.0, 2.0, 1.0, 4.0].into_iter().enumerate() {
+                sides.set_side_width(side, width);
+                sides.set_side_color(side, if side == 0 { other } else { Rgba::WHITE });
+                sides.set_side_style(side, BorderStyle::Solid);
+            }
+            let node = tx.create();
+            tx.edit::<Layout>(node).width(Length::points(50.0)).height(Length::points(100.0));
+            tx.edit::<Visual>(node)
+                .border_radius(i as f32 * 2.0)
+                .overflow_x(Overflow::Clip)
+                .overflow_y(Overflow::Clip)
+                .border_shape(Some(&BoxShapeRes(shape.clone())))
+                .box_borders(Some(&sides));
+            tx.edit::<Transform>(node).perspective(600.0).rotate_x(20.0);
+            let inner = tx.create();
+            tx.edit::<Layout>(inner).width(Length::points(50.0)).height(Length::points(900.0)).flex_shrink(0.0);
+            tx.edit::<Visual>(inner).background(Rgba::rgb(20, 30, 40));
+            tx.set_children(node, &[inner]);
+            children.push(node);
+        }
+    }
+    tx.set_children(NodeId::ROOT, &children);
+    tx.commit_into(&mut changes);
+    let mut backend = SvgBackend::new();
+    backend.set_viewport(SurfaceId::ROOT, Viewport { width: 600.0, height: 200.0, scale_factor: 1.0 });
+    backend.commit(&store, &changes).expect("commit");
+    let opts = SvgExportOptions::default();
+    let mut out = String::new();
+    backend.export_svg_into_with_options(&store, opts, &mut out);
+    assert!(out.contains("<mask") && out.contains("fill-rule=\"evenodd\""), "{out}");
+    let first = out.clone();
+    let (_, stats) = measure_allocs(|| backend.export_svg_into_with_options(&store, opts, &mut out));
+    assert_eq!(out, first);
+    assert_eq!(stats.allocs, 0, "{stats:?}");
+}

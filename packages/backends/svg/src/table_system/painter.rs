@@ -4,14 +4,17 @@
 //! painter opens a single `<g transform="translate(x y)">` wrapper lazily on first draw and closes
 //! all open clip groups cleanly when finished.
 
+use crate::paint::primitives::intern_rrect_clip;
 use crate::paint::text::{TextShapingCache, paint_plain_text};
-use crate::paint::writer::{safe_radius, sanitize_coord, write_fragment, write_rrect_element_open};
+use crate::paint::writer::{
+    open_ref_group, safe_radius, sanitize_coord, write_fragment, write_rrect_element_open,
+};
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::tables::{CornerCurve, TextAlign};
 use nativeview_text::CosmicTextEngine;
 
-use crate::paint::defs::{DefKind, DefRegistry};
+use crate::paint::defs::DefRegistry;
 use crate::paint::writer::{write_fill_attrs, write_num, write_stroke_attrs};
 
 #[inline]
@@ -241,25 +244,8 @@ impl<'a> SvgPainter<'a> {
         curve: CornerCurve,
     ) {
         self.ensure_group();
-        let (cx, cy, cw, ch) = if all_finite(&[x, y, w, h]) {
-            (x, y, w.max(0.0), h.max(0.0))
-        } else {
-            (0.0, 0.0, 0.0, 0.0)
-        };
-        let clip_id = self.defs.intern(DefKind::Clip, "<clipPath", |out| {
-            out.push('>');
-            let rect = LayoutRect {
-                x: cx,
-                y: cy,
-                width: cw,
-                height: ch,
-            };
-            write_rrect_element_open(out, rect, radius, curve);
-            out.push_str("/></clipPath>");
-        });
-        self.body.push_str("<g clip-path=\"");
-        clip_id.write_url(self.defs.id_prefix(), self.body);
-        self.body.push_str("\">");
+        let clip_id = intern_rrect_clip(self.defs, LayoutRect { x, y, width: w, height: h }, radius, curve);
+        open_ref_group(self.body, self.defs.id_prefix(), "clip-path", clip_id);
         self.open_clips += 1;
     }
 

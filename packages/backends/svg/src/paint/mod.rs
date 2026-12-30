@@ -6,10 +6,11 @@ pub(crate) mod defs;
 mod filter;
 mod gradient;
 mod mask;
-mod primitives;
+pub(crate) mod primitives;
 mod replay;
 mod scope;
 mod shadow;
+mod sides;
 pub(crate) mod text;
 pub(crate) mod writer;
 

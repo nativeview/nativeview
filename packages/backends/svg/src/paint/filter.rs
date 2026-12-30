@@ -11,7 +11,10 @@ use nativeview_tables::tables::{FadingEdgeExtents, fading_edge_mask_stops};
 use nativeview_tables::transform::Mat4;
 
 use super::defs::{DefId, DefKind, DefRegistry};
-use super::writer::{sanitize_coord, write_alpha, write_hex_rgb, write_num, write_rect_attrs, write_scale};
+use super::writer::{
+    sanitize_coord, sanitize_rect, write_alpha, write_hex_rgb, write_num, write_rect_attrs, write_ref_attr,
+    write_scale,
+};
 
 /// One Gaussian on a rotated X axis has covariance R diag(σ², 0) Rᵀ. A pair of
 /// independent X/Y blurs would lose the off-diagonal term σ² sin(θ) cos(θ).
@@ -48,17 +51,17 @@ fn open_groups(
         let region =
             if angle == 0.0 { bounds } else { mapped(bounds, Mat4::rotate_z(-angle).to_affine_2d()) };
         let id = intern_filter(defs, &stages[start..], region);
-        body.push_str("<g filter=\"");
-        id.write_url(defs.id_prefix(), body);
+        body.push_str("<g");
+        write_ref_attr(body, defs.id_prefix(), "filter", id);
         if angle != 0.0 {
-            body.push_str("\" transform=\"rotate(");
+            body.push_str(" transform=\"rotate(");
             write_scale(body, angle);
             body.push_str(")\"><g transform=\"rotate(");
             write_scale(body, -angle);
-            body.push(')');
+            body.push_str(")\"");
             groups += 1;
         }
-        body.push_str("\">");
+        body.push('>');
         groups += 1;
         stages = &stages[..start];
     }
@@ -234,14 +237,13 @@ fn intern_axis_mask(
         write_rect_attrs(out, rect);
         out.push_str("><rect");
         write_rect_attrs(out, rect);
-        out.push_str(" fill=\"");
-        grad.write_url(prefix, out);
-        out.push_str("\"/></mask>");
+        write_ref_attr(out, prefix, "fill", grad);
+        out.push_str("/></mask>");
     })
 }
 
 #[derive(Clone, Copy)]
-enum LayerKind { Filter(usize), Transform2D, Transform3D(usize) }
+enum LayerKind { Filter(usize), Transform2D, Transform3D(usize), Clip(LayoutRect) }
 
 /// Filter regions and varying-`w` 3D transforms depend on measured subtree bounds in their own
 /// coordinate system; opening tags splice into the body in paint order without a second replay.
@@ -269,6 +271,11 @@ impl FilterLayers {
         self.openings.push((offset, 0..0));
     }
 
+    /// Content outside of `region` is hidden until [`Self::end_clip`].
+    pub fn begin_clip(&mut self, region: LayoutRect) {
+        if !self.frames.is_empty() { self.frames.push((LayoutRect::default(), LayerKind::Clip(sanitize_rect(region)))); }
+    }
+
     #[inline]
     pub fn is_active(&self) -> bool { !self.frames.is_empty() }
 
@@ -289,6 +296,15 @@ impl FilterLayers {
         {
             self.include(mapped(r, m.map(sanitize_coord)));
         }
+    }
+
+    /// Hands on the part of the content the clip shows.
+    pub fn end_clip(&mut self) {
+        let Some(&(r, LayerKind::Clip(clip))) = self.frames.last() else { return };
+        self.frames.pop();
+        let (x, y) = (r.x.max(clip.x), r.y.max(clip.y));
+        let (right, bottom) = ((r.x + r.width).min(clip.x + clip.width), (r.y + r.height).min(clip.y + clip.height));
+        self.include(LayoutRect { x, y, width: right - x, height: bottom - y });
     }
 
     pub fn end_transform_3d(&mut self, matrix: [f32; 16]) -> u8 {

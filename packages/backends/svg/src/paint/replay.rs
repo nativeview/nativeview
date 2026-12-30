@@ -12,7 +12,7 @@ use crate::table_system::SvgPainter;
 use super::scope::DeferredScope;
 use super::filter::expanded;
 use super::shadow::{paint_box_shadow, paint_shape_shadow};
-use super::{borders, primitives, text, SvgReplaySink};
+use super::{borders, primitives, sides, text, SvgReplaySink};
 
 impl ReplaySink for SvgReplaySink<'_> {
     #[inline]
@@ -231,7 +231,7 @@ impl ReplaySink for SvgReplaySink<'_> {
                     } else {
                         self.flush_scopes(rect);
                     }
-                    borders::paint_box_borders(
+                    sides::paint_box_borders(
                         &mut self.bufs.defs, &mut self.bufs.body,
                         rect, radius, b, shape, corner_curve,
                     );

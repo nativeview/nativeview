@@ -9,8 +9,8 @@ use nativeview_tables::tables::CornerCurve;
 use super::defs::{DefId, DefKind, DefRegistry};
 use super::gradient::{resolve_background_fill, write_conic_wedges, ResolvedFill};
 use super::writer::{
-    fill_rule_str, open_clip_group, safe_radius, write_box_shape_subpath, write_fill_attrs,
-    write_num, write_rect_subpath, write_rrect_element_open, write_rrect_subpath,
+    fill_rule_str, open_ref_group, safe_radius, write_box_shape_subpath, write_fill_attrs,
+    write_num, write_rect_subpath, write_ref_attr, write_rrect_element_open, write_rrect_subpath,
     write_stroke_attrs,
 };
 
@@ -76,8 +76,7 @@ pub(crate) fn paint_fill_shape(
     }
     let mark = body.len();
     body.push_str("<path d=\"");
-    let mut first = true;
-    if !write_box_shape_subpath(body, rect, shape, 0.0, &mut first) {
+    if !write_box_shape_subpath(body, rect, shape, 0.0, &mut true) {
         body.truncate(mark);
         return;
     }
@@ -86,6 +85,32 @@ pub(crate) fn paint_fill_shape(
     body.push('"');
     write_fill_attrs(body, color);
     body.push_str("/>");
+}
+
+/// Interns the `<clipPath>` of a rounded rect; an empty rect clips everything.
+pub(crate) fn intern_rrect_clip(defs: &mut DefRegistry, rect: LayoutRect, radius: f32, curve: CornerCurve) -> DefId {
+    defs.intern(DefKind::Clip, "<clipPath", |out| {
+        out.push('>');
+        write_rrect_element_open(out, if rect.is_finite_non_empty() { rect } else { LayoutRect::default() }, radius, curve);
+        out.push_str("/></clipPath>");
+    })
+}
+
+/// Interns the `<clipPath>` of `shape` inset by `inset_px`, and whether it has a contour; without
+/// one it clips everything.
+pub(crate) fn intern_shape_clip(defs: &mut DefRegistry, rect: LayoutRect, shape: &BoxShape, inset_px: f32) -> (DefId, bool) {
+    let mut has_contour = false;
+    let id = defs.intern(DefKind::Clip, "<clipPath", |out| {
+        out.push_str("><path d=\"");
+        has_contour = write_box_shape_subpath(out, rect, shape, inset_px, &mut true);
+        if !has_contour {
+            out.push_str("M0 0");
+        }
+        out.push_str("\" clip-rule=\"");
+        out.push_str(fill_rule_str(shape));
+        out.push_str("\"/></clipPath>");
+    });
+    (id, has_contour)
 }
 
 /// Interns an even-odd inverse `<clipPath>` covering `[cl, cr] × [ct, cb]` minus `hole_path_d`.
@@ -123,19 +148,9 @@ pub(crate) fn paint_border_shape(
         return;
     }
     if inset_px == 0.0 {
-        let mut has_outer = false;
-        let clip_id = defs.intern(DefKind::Clip, "<clipPath", |out| {
-            out.push_str("><path d=\"");
-            let mut first = true;
-            has_outer = write_box_shape_subpath(out, rect, shape, 0.0, &mut first);
-            out.push_str("\" clip-rule=\"");
-            out.push_str(fill_rule_str(shape));
-            out.push_str("\"/></clipPath>");
-        });
-        if !has_outer {
-            return;
+        if let (clip_id, true) = intern_shape_clip(defs, rect, shape, 0.0) {
+            emit_clipped_shape_stroke(defs, body, clip_id, rect, shape, width * 2.0, color);
         }
-        emit_clipped_shape_stroke(defs, body, clip_id, rect, shape, width * 2.0, color);
         return;
     }
     if matches!(shape, BoxShape::Path(_)) {
@@ -159,8 +174,7 @@ pub(crate) fn paint_border_shape(
         }
         let mark = body.len();
         body.push_str("<path d=\"");
-        let mut first = true;
-        if !write_box_shape_subpath(body, rect, shape, 0.0, &mut first) {
+        if !write_box_shape_subpath(body, rect, shape, 0.0, &mut true) {
             body.truncate(mark);
             return;
         }
@@ -193,10 +207,9 @@ fn emit_clipped_shape_stroke(
     stroke_w: f32,
     color: ColorRgba,
 ) {
-    open_clip_group(body, defs.id_prefix(), clip_id);
+    open_ref_group(body, defs.id_prefix(), "clip-path", clip_id);
     body.push_str("<path d=\"");
-    let mut first = true;
-    let _ = write_box_shape_subpath(body, rect, shape, 0.0, &mut first);
+    let _ = write_box_shape_subpath(body, rect, shape, 0.0, &mut true);
     body.push_str("\" fill=\"none\"");
     write_stroke_attrs(body, color);
     body.push_str(" stroke-width=\"");
@@ -218,18 +231,13 @@ pub(crate) fn paint_fill_rrect_gradient(
         ResolvedFill::Solid(c) => paint_fill_rrect(body, rect, radius, c, curve),
         ResolvedFill::Gradient(gid) => {
             write_rrect_element_open(body, rect, radius, curve);
-            body.push_str(" fill=\"");
-            gid.write_url(defs.id_prefix(), body);
-            body.push_str("\"/>");
+            write_ref_attr(body, defs.id_prefix(), "fill", gid);
+            body.push_str("/>");
         }
         ResolvedFill::Conic => {
             if let BackgroundFill::Conic(cg) = fill {
-                let clip_id = defs.intern(DefKind::Clip, "<clipPath", |out| {
-                    out.push('>');
-                    write_rrect_element_open(out, rect, radius, curve);
-                    out.push_str("/></clipPath>");
-                });
-                open_clip_group(body, defs.id_prefix(), clip_id);
+                let clip_id = intern_rrect_clip(defs, rect, radius, curve);
+                open_ref_group(body, defs.id_prefix(), "clip-path", clip_id);
                 write_conic_wedges(body, stop_scratch, rect, cg);
                 body.push_str("</g>");
             }
@@ -254,32 +262,20 @@ pub(crate) fn paint_fill_shape_gradient(
         ResolvedFill::Gradient(gid) => {
             let mark = body.len();
             body.push_str("<path d=\"");
-            let mut first = true;
-            if !write_box_shape_subpath(body, rect, shape, 0.0, &mut first) {
+            if !write_box_shape_subpath(body, rect, shape, 0.0, &mut true) {
                 body.truncate(mark);
                 return;
             }
             body.push_str("\" fill-rule=\"");
             body.push_str(fill_rule_str(shape));
-            body.push_str("\" fill=\"");
-            gid.write_url(defs.id_prefix(), body);
-            body.push_str("\"/>");
+            body.push('"');
+            write_ref_attr(body, defs.id_prefix(), "fill", gid);
+            body.push_str("/>");
         }
         ResolvedFill::Conic => {
             if let BackgroundFill::Conic(cg) = fill {
-                let mut has_path = false;
-                let clip_id = defs.intern(DefKind::Clip, "<clipPath", |out| {
-                    out.push_str("><path d=\"");
-                    let mut first = true;
-                    has_path = write_box_shape_subpath(out, rect, shape, 0.0, &mut first);
-                    out.push_str("\" clip-rule=\"");
-                    out.push_str(fill_rule_str(shape));
-                    out.push_str("\"/></clipPath>");
-                });
-                if !has_path {
-                    return;
-                }
-                open_clip_group(body, defs.id_prefix(), clip_id);
+                let (clip_id, true) = intern_shape_clip(defs, rect, shape, 0.0) else { return };
+                open_ref_group(body, defs.id_prefix(), "clip-path", clip_id);
                 write_conic_wedges(body, stop_scratch, rect, cg);
                 body.push_str("</g>");
             }

@@ -11,10 +11,11 @@ use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::CornerCurve;
 
 use super::defs::{DefId, DefKind, DefRegistry};
-use super::primitives::intern_inverse_path_clip;
+use super::filter::expanded;
+use super::primitives::{intern_inverse_path_clip, intern_rrect_clip};
 use super::writer::{
-    open_clip_group, write_box_shape_subpath, write_fill_attrs, write_num, write_rect_subpath,
-    write_rrect_element_open, write_rrect_subpath,
+    open_ref_group, write_box_shape_subpath, write_fill_attrs, write_num, write_rect_attrs,
+    write_rect_subpath, write_ref_attr, write_rrect_element_open, write_rrect_subpath,
 };
 
 /// Interns a deduplicated Gaussian filter `<filter>` for `sigma` with explicit padded region.
@@ -28,43 +29,41 @@ fn intern_gaussian_filter(
     bounds: LayoutRect,
 ) -> DefId {
     let pad = (sigma * 3.5 + 4.0).min(MAX_BLUR_SIGMA * 4.0);
-    if bounds.width >= 4.0
-        && bounds.height >= 4.0
-        && pad <= bounds.width * 4.0
-        && pad <= bounds.height * 4.0
-    {
+    let relative = bounds.width.min(bounds.height) >= 4.0 && pad <= bounds.width.min(bounds.height) * 4.0;
+    let region = if relative {
         // Quantize relative margins upward to 25% steps so similarly proportioned boxes share one
         // `<filter>` def while always clearing the 3.5σ tail.
-        let px = (((pad / bounds.width) * 4.0).ceil() * 0.25).max(0.25);
-        let py = (((pad / bounds.height) * 4.0).ceil() * 0.25).max(0.25);
-        defs.intern(DefKind::Filter, "<filter", |out| {
-            out.push_str(" x=\"");
-            write_num(out, -px);
-            out.push_str("\" y=\"");
-            write_num(out, -py);
-            out.push_str("\" width=\"");
-            write_num(out, 1.0 + 2.0 * px);
-            out.push_str("\" height=\"");
-            write_num(out, 1.0 + 2.0 * py);
-            out.push_str("\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"");
-            write_num(out, sigma);
-            out.push_str("\"/></filter>");
-        })
+        let margin = |size: f32| (((pad / size) * 4.0).ceil() * 0.25).max(0.25);
+        let (x, y) = (margin(bounds.width), margin(bounds.height));
+        LayoutRect { x: -x, y: -y, width: 1.0 + 2.0 * x, height: 1.0 + 2.0 * y }
     } else {
-        defs.intern(DefKind::Filter, "<filter", |out| {
-            out.push_str(" filterUnits=\"userSpaceOnUse\" x=\"");
-            write_num(out, bounds.x - pad);
-            out.push_str("\" y=\"");
-            write_num(out, bounds.y - pad);
-            out.push_str("\" width=\"");
-            write_num(out, bounds.width + 2.0 * pad);
-            out.push_str("\" height=\"");
-            write_num(out, bounds.height + 2.0 * pad);
-            out.push_str("\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"");
-            write_num(out, sigma);
-            out.push_str("\"/></filter>");
-        })
+        expanded(bounds, pad)
+    };
+    defs.intern(DefKind::Filter, "<filter", |out| {
+        if !relative {
+            out.push_str(" filterUnits=\"userSpaceOnUse\"");
+        }
+        write_rect_attrs(out, region);
+        out.push_str(" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"");
+        write_num(out, sigma);
+        out.push_str("\"/></filter>");
+    })
+}
+
+/// Writes the fill and blur of a shadow.
+fn write_shadow_attrs(body: &mut String, defs: &DefRegistry, color: ColorRgba, blur: Option<DefId>) {
+    write_fill_attrs(body, color);
+    if let Some(blur) = blur {
+        write_ref_attr(body, defs.id_prefix(), "filter", blur);
     }
+}
+
+/// The box around `a` and `b`, `outset` larger on every side, unless it is not finite.
+fn frame_around(a: LayoutRect, b: LayoutRect, outset: f32) -> Option<LayoutRect> {
+    let (x, y) = (a.x.min(b.x) - outset, a.y.min(b.y) - outset);
+    let (right, bottom) = ((a.x + a.width).max(b.x + b.width) + outset, (a.y + a.height).max(b.y + b.height) + outset);
+    let frame = LayoutRect { x, y, width: right - x, height: bottom - y };
+    frame.is_finite().then_some(frame)
 }
 
 /// Paints an outer or inset rounded-rect / squircle `box-shadow` matching Skia's geometry.
@@ -97,12 +96,7 @@ pub(crate) fn paint_box_shadow(
         };
         let filter_id = sigma.map(|s| intern_gaussian_filter(defs, s, sr));
         write_rrect_element_open(body, sr, clamped_r, curve);
-        write_fill_attrs(body, color);
-        if let Some(fid) = filter_id {
-            body.push_str(" filter=\"");
-            fid.write_url(defs.id_prefix(), body);
-            body.push('"');
-        }
+        write_shadow_attrs(body, defs, color, filter_id);
         body.push_str("/>");
         return;
     }
@@ -142,25 +136,8 @@ pub(crate) fn paint_box_shadow(
         } => (inner_rect, inner_radius, hole_rect, base_hole_r),
     };
 
-    let clip_id = defs.intern(DefKind::Clip, "<clipPath", |out| {
-        out.push('>');
-        write_rrect_element_open(out, inner_rect, inner_r, curve);
-        out.push_str("/></clipPath>");
-    });
-    let outset = capped_sigma * 4.0 + 4.0;
-    let outer_l = inner_rect.x.min(hole_rect.x) - outset;
-    let outer_t = inner_rect.y.min(hole_rect.y) - outset;
-    let outer_r = (inner_rect.x + inner_rect.width).max(hole_rect.x + hole_rect.width) + outset;
-    let outer_b = (inner_rect.y + inner_rect.height).max(hole_rect.y + hole_rect.height) + outset;
-    if !outer_l.is_finite()
-        || !outer_t.is_finite()
-        || !outer_r.is_finite()
-        || !outer_b.is_finite()
-        || !(outer_r - outer_l).is_finite()
-        || !(outer_b - outer_t).is_finite()
-    {
-        return;
-    }
+    let clip_id = intern_rrect_clip(defs, inner_rect, inner_r, curve);
+    let Some(frame) = frame_around(inner_rect, hole_rect, capped_sigma * 4.0 + 4.0) else { return };
     let clamped_hole_r = base_hole_r
         .min(hole_rect.width * 0.5)
         .min(hole_rect.height * 0.5);
@@ -169,26 +146,15 @@ pub(crate) fn paint_box_shadow(
     } else {
         CornerCurve::Circular
     };
-    let frame_bounds = LayoutRect {
-        x: outer_l,
-        y: outer_t,
-        width: outer_r - outer_l,
-        height: outer_b - outer_t,
-    };
-    let filter_id = sigma.map(|s| intern_gaussian_filter(defs, s, frame_bounds));
+    let filter_id = sigma.map(|s| intern_gaussian_filter(defs, s, frame));
 
-    open_clip_group(body, defs.id_prefix(), clip_id);
+    open_ref_group(body, defs.id_prefix(), "clip-path", clip_id);
     body.push_str("<path d=\"");
     let mut first = true;
-    write_rect_subpath(body, outer_l, outer_t, outer_r, outer_b, &mut first);
+    write_rect_subpath(body, frame.x, frame.y, frame.x + frame.width, frame.y + frame.height, &mut first);
     write_rrect_subpath(body, hole_rect, clamped_hole_r, hole_curve, &mut first);
     body.push_str("\" fill-rule=\"evenodd\"");
-    write_fill_attrs(body, color);
-    if let Some(fid) = filter_id {
-        body.push_str(" filter=\"");
-        fid.write_url(defs.id_prefix(), body);
-        body.push('"');
-    }
+    write_shadow_attrs(body, defs, color, filter_id);
     body.push_str("/></g>");
 }
 
@@ -230,8 +196,7 @@ pub(crate) fn paint_shape_shadow(
 
     if !inset {
         scratch_a.clear();
-        let mut first = true;
-        if !write_box_shape_subpath(scratch_a, shifted, shape, -spread_radius, &mut first) {
+        if !write_box_shape_subpath(scratch_a, shifted, shape, -spread_radius, &mut true) {
             return;
         }
         let approx_bounds = LayoutRect {
@@ -244,8 +209,7 @@ pub(crate) fn paint_shape_shadow(
         // Match Skia's `ClipOp::Difference` against the shape's interior (`inset = 0`) so outer
         // shadows on transparent or translucent `BoxShape` elements never bleed inside the shape.
         scratch_b.clear();
-        let mut first_outer = true;
-        let cutout_clip = if write_box_shape_subpath(scratch_b, rect, shape, 0.0, &mut first_outer) {
+        let cutout_clip = if write_box_shape_subpath(scratch_b, rect, shape, 0.0, &mut true) {
             let pad = sigma.unwrap_or(0.0).min(MAX_BLUR_SIGMA) * 4.0 + 4.0 + spread_radius.abs();
             intern_inverse_path_clip(
                 defs,
@@ -259,17 +223,12 @@ pub(crate) fn paint_shape_shadow(
             None
         };
         if let Some(cid) = cutout_clip {
-            open_clip_group(body, defs.id_prefix(), cid);
+            open_ref_group(body, defs.id_prefix(), "clip-path", cid);
         }
         body.push_str("<path d=\"");
         body.push_str(scratch_a);
         body.push_str("\" fill-rule=\"evenodd\"");
-        write_fill_attrs(body, color);
-        if let Some(fid) = filter_id {
-            body.push_str(" filter=\"");
-            fid.write_url(defs.id_prefix(), body);
-            body.push('"');
-        }
+        write_shadow_attrs(body, defs, color, filter_id);
         body.push_str("/>");
         if cutout_clip.is_some() {
             body.push_str("</g>");
@@ -279,13 +238,11 @@ pub(crate) fn paint_shape_shadow(
 
     let bw = border_width.max(0.0);
     scratch_a.clear();
-    let mut first_inner = true;
-    if !write_box_shape_subpath(scratch_a, rect, shape, bw, &mut first_inner) {
+    if !write_box_shape_subpath(scratch_a, rect, shape, bw, &mut true) {
         return;
     }
     scratch_b.clear();
-    let mut first_hole = true;
-    if !write_box_shape_subpath(scratch_b, shifted, shape, bw + spread_radius, &mut first_hole) {
+    if !write_box_shape_subpath(scratch_b, shifted, shape, bw + spread_radius, &mut true) {
         body.push_str("<path d=\"");
         body.push_str(scratch_a);
         body.push_str("\" fill-rule=\"evenodd\"");
@@ -300,39 +257,16 @@ pub(crate) fn paint_shape_shadow(
     });
     let capped_sigma = sigma.unwrap_or(0.0).min(MAX_BLUR_SIGMA);
     let outset = capped_sigma * 4.0 + 4.0 + spread_radius.abs();
-    let outer_l = rect.x.min(shifted.x) - outset;
-    let outer_t = rect.y.min(shifted.y) - outset;
-    let outer_r = (rect.x + rect.width).max(shifted.x + shifted.width) + outset;
-    let outer_b = (rect.y + rect.height).max(shifted.y + shifted.height) + outset;
-    if !outer_l.is_finite()
-        || !outer_t.is_finite()
-        || !outer_r.is_finite()
-        || !outer_b.is_finite()
-        || !(outer_r - outer_l).is_finite()
-        || !(outer_b - outer_t).is_finite()
-    {
-        return;
-    }
-    let frame_bounds = LayoutRect {
-        x: outer_l,
-        y: outer_t,
-        width: (outer_r - outer_l).max(1.0),
-        height: (outer_b - outer_t).max(1.0),
-    };
-    let filter_id = sigma.map(|s| intern_gaussian_filter(defs, s, frame_bounds));
+    let Some(frame) = frame_around(rect, shifted, outset) else { return };
+    let filter_id = sigma.map(|s| intern_gaussian_filter(defs, s, frame));
 
-    open_clip_group(body, defs.id_prefix(), clip_id);
+    open_ref_group(body, defs.id_prefix(), "clip-path", clip_id);
     body.push_str("<path d=\"");
     let mut first = true;
-    write_rect_subpath(body, outer_l, outer_t, outer_r, outer_b, &mut first);
+    write_rect_subpath(body, frame.x, frame.y, frame.x + frame.width, frame.y + frame.height, &mut first);
     body.push(' ');
     body.push_str(scratch_b);
     body.push_str("\" fill-rule=\"evenodd\"");
-    write_fill_attrs(body, color);
-    if let Some(fid) = filter_id {
-        body.push_str(" filter=\"");
-        fid.write_url(defs.id_prefix(), body);
-        body.push('"');
-    }
+    write_shadow_attrs(body, defs, color, filter_id);
     body.push_str("/></g>");
 }

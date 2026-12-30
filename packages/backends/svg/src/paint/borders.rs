@@ -1,28 +1,24 @@
-//! Styled SVG borders (`Solid`, `Dashed`, `Dotted`, `Double`, `None`), per-side `BoxBorders`,
-//! and decoupled layout-neutral focus rings (`ring-offset`, `ring-offset-color`, `ring-inset`).
+//! Styled uniform SVG borders (`Solid`, `Dashed`, `Dotted`, `Double`, `None`) and decoupled
+//! layout-neutral focus rings (`ring-offset`, `ring-offset-color`, `ring-inset`).
 
 use nativeview_abi::ColorRgba;
-use nativeview_engine::shape::ContinuousCornerParams;
 use nativeview_engine::{
     box_shape_perimeter, emit_box_shape, resolve_dash_pattern, rrect_perimeter, LayoutRect,
     PathVerb,
 };
 use nativeview_tables::shape::{BoxShape, BoxShapeView, CornerSpec, DimCoord};
 use nativeview_tables::tables::{
-    BorderStyle, CornerCurve, DashPattern, OutlineOuterBox, ResolvedBoxBorders, ResolvedRing,
-    StrokeCap,
+    BorderStyle, CornerCurve, DashPattern, OutlineOuterBox, ResolvedRing, StrokeCap,
 };
 
-use super::defs::{DefKind, DefRegistry};
+use super::defs::DefRegistry;
 use super::primitives::{paint_border_rrect, paint_border_shape};
 use super::writer::{
-    box_shape_bounds, fill_rule_str, open_clip_group, safe_radius, write_asymmetric_rrect_subpath,
-    write_box_shape_subpath, write_fill_attrs, write_num, write_path_verb, write_rect_subpath,
-    write_rrect_element_open, write_rrect_subpath, write_stroke_attrs,
+    safe_radius, write_box_shape_subpath, write_num, write_rrect_element_open, write_stroke_attrs,
 };
 
 #[inline]
-fn write_dash_attrs(
+pub(super) fn write_dash_attrs(
     out: &mut String,
     width: f32,
     style: BorderStyle,
@@ -226,232 +222,6 @@ pub(crate) fn paint_border_shape_styled(
     }
 }
 
-fn write_quad_d(out: &mut String, pts: [(f32, f32); 4]) {
-    for (k, (px, py)) in pts.into_iter().enumerate() {
-        out.push(if k == 0 { 'M' } else { 'L' });
-        write_num(out, px);
-        out.push(' ');
-        write_num(out, py);
-    }
-    out.push('Z');
-}
-
-fn side_wedge_pts(rect: LayoutRect, widths: [f32; 4], ext: f32, side_idx: usize) -> [(f32, f32); 4] {
-    let [wt, wr, wb, wl] = widths;
-    let sx = if wl + wr > rect.width && wl + wr > 0.0 { rect.width / (wl + wr) } else { 1.0 };
-    let sy = if wt + wb > rect.height && wt + wb > 0.0 { rect.height / (wt + wb) } else { 1.0 };
-    let [wt, wr, wb, wl] = [wt * sy, wr * sx, wb * sy, wl * sx];
-    let pt = |dx: f32, dy: f32, opp_x: f32, opp_y: f32| -> (f32, f32) {
-        if ext <= 0.0 || (dx == 0.0 && dy == 0.0) { return (dx, dy); }
-        if dx == 0.0 { return (0.0, dy.max(ext).min((rect.height - opp_y).max(dy))); }
-        if dy == 0.0 { return (dx.max(ext).min((rect.width - opp_x).max(dx)), 0.0); }
-        let t = (ext / dx.max(dy)).max(1.0).min(((rect.width - opp_x) / dx).min((rect.height - opp_y) / dy).max(1.0));
-        (dx * t, dy * t)
-    };
-    let ((tl_x, tl_y), (tr_x, tr_y)) = (pt(wl, wt, wr, wb), pt(wr, wt, wl, wb));
-    let ((br_x, br_y), (bl_x, bl_y)) = (pt(wr, wb, wl, wt), pt(wl, wb, wr, wt));
-    let (x0, y0, x1, y1) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
-    match side_idx {
-        0 => [(x0, y0), (x1, y0), (x1 - tr_x, y0 + tr_y), (x0 + tl_x, y0 + tl_y)],
-        1 => [(x1, y0), (x1, y1), (x1 - br_x, y1 - br_y), (x1 - tr_x, y0 + tr_y)],
-        2 => [(x1, y1), (x0, y1), (x0 + bl_x, y1 - bl_y), (x1 - br_x, y1 - br_y)],
-        _ => [(x0, y1), (x0, y0), (x0 + tl_x, y0 + tl_y), (x0 + bl_x, y1 - bl_y)],
-    }
-}
-
-fn open_rrect_annulus(
-    defs: &mut DefRegistry,
-    out: &mut String,
-    rect: LayoutRect,
-    outer_r: f32,
-    widths: [f32; 4],
-    curve: CornerCurve,
-) -> (f32, u8) {
-    let max_s = if curve == CornerCurve::Continuous { 1.0 } else { 0.0 };
-    let Some(c) = ContinuousCornerParams::compute_smoothed(rect.width, rect.height, outer_r, max_s) else {
-        return (0.0, 0);
-    };
-    let [wt, wr, wb, wl] = widths;
-    let (iw, ih) = (rect.width - wl - wr, rect.height - wt - wb);
-    let mut px = [(c.p - wl).max(0.0), (c.p - wr).max(0.0), (c.p - wr).max(0.0), (c.p - wl).max(0.0)];
-    let mut py = [(c.p - wt).max(0.0), (c.p - wt).max(0.0), (c.p - wb).max(0.0), (c.p - wb).max(0.0)];
-    for (x, y) in px.iter_mut().zip(&mut py) { if *x <= 0.01 || *y <= 0.01 { (*x, *y) = (0.0, 0.0); } }
-    let mut scale = 1.0f32;
-    if iw > 0.0 && ih > 0.0 {
-        for (sum, lim) in [(px[0] + px[1], iw), (px[3] + px[2], iw), (py[0] + py[3], ih), (py[1] + py[2], ih)] {
-            if sum > lim && sum > 0.0 { scale = scale.min(lim / sum); }
-        }
-        if scale < 1.0 { for (x, y) in px.iter_mut().zip(&mut py) { *x *= scale; *y *= scale; } }
-    }
-    let mut clips = 0u8;
-    if iw > 0.0 && ih > 0.0 && scale < 1.0 {
-        let outer = defs.intern(DefKind::Clip, "<clipPath", |s| {
-            s.push('>'); write_rrect_element_open(s, rect, outer_r, curve); s.push_str("/></clipPath>");
-        });
-        open_clip_group(out, defs.id_prefix(), outer);
-        clips += 1;
-    }
-    let annulus = defs.intern(DefKind::Clip, "<clipPath", |s| {
-        s.push_str("><path d=\"");
-        let mut first = true;
-        write_rrect_subpath(s, rect, outer_r, curve, &mut first);
-        if iw > 0.0 && ih > 0.0 {
-            write_asymmetric_rrect_subpath(s, LayoutRect { x: rect.x + wl, y: rect.y + wt, width: iw, height: ih }, c, px, py, &mut first);
-            s.push_str("\" clip-rule=\"evenodd\"/></clipPath>");
-        } else { s.push_str("\"/></clipPath>"); }
-    });
-    open_clip_group(out, defs.id_prefix(), annulus);
-    (c.p, clips + 1)
-}
-
-fn open_shape_annulus(
-    defs: &mut DefRegistry,
-    out: &mut String,
-    rect: LayoutRect,
-    sh: &BoxShape,
-    widths: [f32; 4],
-) -> Option<(LayoutRect, f32, u8)> {
-    let sb = box_shape_bounds(rect, sh, 0.0).filter(|b| b.is_finite_non_empty())?;
-    let mut has_outer = false;
-    let outer = defs.intern(DefKind::Clip, "<clipPath", |s| {
-        s.push_str("><path d=\"");
-        has_outer = write_box_shape_subpath(s, rect, sh, 0.0, &mut true);
-        s.push_str("\" clip-rule=\""); s.push_str(fill_rule_str(sh)); s.push_str("\"/></clipPath>");
-    });
-    if !has_outer { return None; }
-    open_clip_group(out, defs.id_prefix(), outer);
-    let [wt, wr, wb, wl] = widths;
-    let (iw, ih) = (sb.width - wl - wr, sb.height - wt - wb);
-    let mut clips = 1u8;
-    if iw > 0.0 && ih > 0.0 {
-        let (sx, sy) = (iw / sb.width, ih / sb.height);
-        let (ox, oy) = (sb.x + wl - sb.x * sx, sb.y + wt - sb.y * sy);
-        let inner = defs.intern(DefKind::Clip, "<clipPath", |s| {
-            s.push_str("><path d=\"");
-            let mut first = true;
-            write_rect_subpath(s, sb.x - 4.0, sb.y - 4.0, sb.x + sb.width + 4.0, sb.y + sb.height + 4.0, &mut first);
-            emit_box_shape(sh, rect.x, rect.y, rect.width, rect.height, 0.0, |v| {
-                let tv = match v {
-                    PathVerb::MoveTo(x, y) => PathVerb::MoveTo(ox + x * sx, oy + y * sy),
-                    PathVerb::LineTo(x, y) => PathVerb::LineTo(ox + x * sx, oy + y * sy),
-                    PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => PathVerb::CubicTo {
-                        c1x: ox + c1x * sx, c1y: oy + c1y * sy, c2x: ox + c2x * sx, c2y: oy + c2y * sy,
-                        x: ox + x * sx, y: oy + y * sy,
-                    },
-                    PathVerb::Close => PathVerb::Close,
-                };
-                write_path_verb(s, tv, &mut first);
-            });
-            s.push_str("\" clip-rule=\"evenodd\"/></clipPath>");
-        });
-        open_clip_group(out, defs.id_prefix(), inner);
-        clips += 1;
-    }
-    Some((sb, sb.width.min(sb.height) * 0.5, clips))
-}
-
-pub(crate) fn paint_box_borders(
-    defs: &mut DefRegistry,
-    out: &mut String,
-    rect: LayoutRect,
-    radius: f32,
-    borders: &ResolvedBoxBorders,
-    shape: Option<&BoxShape>,
-    curve: CornerCurve,
-) {
-    if !rect.is_finite_non_empty() || !borders.has_visible_border() { return; }
-    let shape = shape.filter(|s| !s.is_none());
-    let widths = borders.sides.map(|s| if s.style == BorderStyle::None { 0. } else { safe_radius(s.width) });
-    if borders.is_uniform_border() {
-        let side = borders.sides[0];
-        if widths[0] > 0.0 && side.color.a() > 0 {
-            let color = ColorRgba::from(side.color);
-            if let Some(sh) = shape {
-                paint_border_shape_styled(defs, out, rect, sh, widths[0], 0.0, color, side.style, borders.dash);
-            } else {
-                paint_border_rrect_styled(out, rect, radius, widths[0], color, curve, side.style, borders.dash);
-            }
-        }
-        return;
-    }
-    let outer_r = safe_radius(radius).min(rect.width * 0.5).min(rect.height * 0.5);
-    let (wedge_box, ext, clips) = if let Some(sh) = shape {
-        let Some(opened) = open_shape_annulus(defs, out, rect, sh, widths) else { return };
-        opened
-    } else if outer_r > 0.01 {
-        let (ext, clips) = open_rrect_annulus(defs, out, rect, outer_r, widths, curve);
-        (rect, ext, clips)
-    } else { (rect, 0.0, 0) };
-    for (i, side) in borders.sides.iter().enumerate() {
-        let width = widths[i];
-        if width == 0.0 || side.color.a() == 0 { continue; }
-        let pts = side_wedge_pts(wedge_box, widths, ext, i);
-        let color = ColorRgba::from(side.color);
-        if side.style == BorderStyle::Solid || (side.style == BorderStyle::Double && width < 1.5) {
-            out.push_str("<path d=\""); write_quad_d(out, pts); out.push('"'); write_fill_attrs(out, color); out.push_str("/>");
-            continue;
-        }
-        let wedge = defs.intern(DefKind::Clip, "<clipPath", |s| { s.push_str("><path d=\""); write_quad_d(s, pts); s.push_str("\"/></clipPath>"); });
-        open_clip_group(out, defs.id_prefix(), wedge);
-        if let Some(sh) = shape {
-            paint_border_shape_styled(defs, out, rect, sh, width, 0.0, color, side.style, borders.dash);
-        } else if ext == 0.0 && side.style != BorderStyle::Double {
-            emit_side_line(out, rect, i, width * 0.5, width, color, side.style, borders.dash);
-        } else if ext == 0.0 {
-            let band = width / 3.0;
-            for off in [0.0, width - band] {
-                let strip = match i {
-                    0 => LayoutRect { x: rect.x, y: rect.y + off, width: rect.width, height: band },
-                    1 => LayoutRect { x: rect.x + rect.width - off - band, y: rect.y, width: band, height: rect.height },
-                    2 => LayoutRect { x: rect.x, y: rect.y + rect.height - off - band, width: rect.width, height: band },
-                    _ => LayoutRect { x: rect.x + off, y: rect.y, width: band, height: rect.height },
-                };
-                write_rrect_element_open(out, strip, 0.0, CornerCurve::Circular);
-                write_fill_attrs(out, color);
-                out.push_str("/>");
-            }
-        } else {
-            paint_border_rrect_styled(out, rect, radius, width, color, curve, side.style, borders.dash);
-        }
-        out.push_str("</g>");
-    }
-    for _ in 0..clips { out.push_str("</g>"); }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_side_line(
-    out: &mut String,
-    rect: LayoutRect,
-    idx: usize,
-    offset: f32,
-    width: f32,
-    color: ColorRgba,
-    style: BorderStyle,
-    dash: Option<DashPattern>,
-) {
-    let (lx1, ly1, lx2, ly2, len) = match idx {
-        0 => (rect.x, rect.y + offset, rect.x + rect.width, rect.y + offset, rect.width),
-        1 => (rect.x + rect.width - offset, rect.y, rect.x + rect.width - offset, rect.y + rect.height, rect.height),
-        2 => (rect.x + rect.width, rect.y + rect.height - offset, rect.x, rect.y + rect.height - offset, rect.width),
-        _ => (rect.x + offset, rect.y + rect.height, rect.x + offset, rect.y, rect.height),
-    };
-    out.push_str(r#"<line x1=""#);
-    write_num(out, lx1);
-    out.push_str(r#"" y1=""#);
-    write_num(out, ly1);
-    out.push_str(r#"" x2=""#);
-    write_num(out, lx2);
-    out.push_str(r#"" y2=""#);
-    write_num(out, ly2);
-    out.push('"');
-    write_stroke_attrs(out, color);
-    out.push_str(r#" stroke-width=""#);
-    write_num(out, width);
-    out.push('"');
-    write_dash_attrs(out, width, style, len, dash);
-    out.push_str("/>");
-}
-
 pub(crate) fn paint_focus_ring(
     defs: &mut DefRegistry,
     out: &mut String,
@@ -524,8 +294,9 @@ pub(crate) fn paint_focus_ring(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::sides::paint_box_borders;
     use nativeview_store::Rgba;
-    use nativeview_tables::tables::ResolvedSideBorder;
+    use nativeview_tables::tables::{ResolvedBoxBorders, ResolvedSideBorder};
 
     #[test]
     fn uniform_rounded_even_dash_emits_exact_dasharray_and_round_cap() {

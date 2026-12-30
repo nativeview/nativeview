@@ -22,7 +22,7 @@
 //!
 //! Directional blur uses a one-axis Gaussian in the requested direction. Standalone SVG
 //! omits cross-layer `backdrop-filter` sampling. Transforms with constant positive `w` use
-//! homogeneous division. Varying perspective uses an affine approximation at the subtree center.
+//! homogeneous division. Varying perspective uses an affine approximation at the center of the visible content.
 //!
 //! ## Example
 //!

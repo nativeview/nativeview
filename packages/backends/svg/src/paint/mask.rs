@@ -8,14 +8,26 @@ use nativeview_tables::tables::{MaskImage, MaskImageKind, MaskMode};
 
 use super::defs::{DefId, DefKind, DefRegistry};
 use super::gradient::{ResolvedFill, linear_fill, prepare_stops, radial_fill, write_conic_wedges_from};
-use super::writer::{fill_rule_str, write_box_shape_subpath, write_fill_attrs, write_rect_attrs, xml_char};
+use super::writer::{
+    fill_rule_str, write_box_shape_subpath, write_fill_attrs, write_rect_attrs, write_ref_attr, xml_char,
+};
 use nativeview_abi::num::finite_or_f32;
 
+/// The region outside of which the cutout mask of `rect` hides everything. Unless it clips to the
+/// box, it reaches generously past `rect` for outer rings, outlines, and shadows.
+pub(super) fn cutout_region(rect: LayoutRect, clip_to_box: bool) -> LayoutRect {
+    super::filter::expanded(rect, if clip_to_box { 0.0 } else { rect.width.max(rect.height).max(256.0) })
+}
+
+/// The region outside of which `mask`, anchored to `rect`, hides everything.
+pub(super) fn mask_region(rect: LayoutRect, mask: &MaskImage) -> LayoutRect {
+    match mask.kind {
+        MaskImageKind::Cutout { clip_to_box, .. } => cutout_region(rect, clip_to_box),
+        _ => rect,
+    }
+}
+
 /// Interns a deduplicated luminance `<mask>` punching `shapes` out of `rect`.
-///
-/// When `clip_to_box` is `false`, expands the `<mask>` bounds and white matte generously past
-/// `rect` so outer rings, outlines, and shadows remain visible while still punched through by the
-/// black cutout paths.
 pub(crate) fn intern_cutout_mask_def<'a>(
     defs: &mut DefRegistry,
     rect: LayoutRect,
@@ -25,8 +37,7 @@ pub(crate) fn intern_cutout_mask_def<'a>(
     if !rect.is_finite_non_empty() {
         return None;
     }
-    let pad = if clip_to_box { 0.0 } else { rect.width.max(rect.height).max(256.0) };
-    let bounds = super::filter::expanded(rect, pad);
+    let bounds = cutout_region(rect, clip_to_box);
     let id = defs.intern(DefKind::Mask, "<mask", |out| {
         out.push_str(" maskUnits=\"userSpaceOnUse\"");
         write_rect_attrs(out, bounds);
@@ -123,9 +134,8 @@ pub(crate) fn intern_mask_def(
             (_, ResolvedFill::Gradient(id)) => {
                 out.push_str("<rect");
                 write_rect_attrs(out, rect);
-                out.push_str(" fill=\"");
-                id.write_url(prefix, out);
-                out.push_str("\"/>");
+                write_ref_attr(out, prefix, "fill", id);
+                out.push_str("/>");
             }
             _ => {}
         }

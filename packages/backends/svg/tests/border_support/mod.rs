@@ -1,0 +1,152 @@
+//! One box with per-side borders, exported and rasterized, for the border tests.
+#![allow(dead_code)]
+
+use nativeview_abi::SurfaceId;
+use nativeview_backend_svg::SvgBackend;
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::shape::{BoxShape, BoxShapeRes, DimCoord, ShapeCmd, ShapeFillRule};
+use nativeview_tables::tables::{BorderStyle, BoxBorders, CornerCurve, Layout, Position, Transform, Visual};
+
+use crate::parity_support::rasterize_svg_rgba;
+
+/// Room around the box, so ink outside of it is seen too.
+pub(crate) const PAD: usize = 10;
+pub(crate) const WHITE: [Rgba; 4] = [Rgba::WHITE; 4];
+pub(crate) const DISTINCT: [Rgba; 4] =
+    [Rgba::rgb(255, 0, 0), Rgba::rgb(0, 255, 0), Rgba::rgb(0, 0, 255), Rgba::rgb(255, 255, 0)];
+
+pub(crate) struct Case {
+    pub(crate) size: (f32, f32),
+    pub(crate) shape: Option<BoxShape>,
+    pub(crate) radius: f32,
+    pub(crate) curve: CornerCurve,
+    pub(crate) widths: [f32; 4],
+    pub(crate) colors: [Rgba; 4],
+    pub(crate) style: BorderStyle,
+    pub(crate) shift: f32,
+    /// How far down a long page the box is.
+    pub(crate) down: f32,
+}
+
+pub(crate) struct Shot {
+    pub(crate) svg: String,
+    pub(crate) w: usize,
+    pub(crate) rgba: Vec<u8>,
+}
+
+impl Case {
+    pub(crate) fn shape(w: f32, h: f32, shape: BoxShape, widths: [f32; 4]) -> Self {
+        Self { shape: Some(shape), ..Self::rounded(w, h, 0., widths) }
+    }
+
+    pub(crate) fn rounded(w: f32, h: f32, radius: f32, widths: [f32; 4]) -> Self {
+        Self {
+            size: (w, h),
+            shape: None,
+            radius,
+            curve: CornerCurve::Circular,
+            widths,
+            colors: WHITE,
+            style: BorderStyle::Solid,
+            shift: 0.,
+            down: 0.,
+        }
+    }
+
+    pub(crate) fn colors(self, colors: [Rgba; 4]) -> Self {
+        Self { colors, ..self }
+    }
+
+    pub(crate) fn pixels(&self) -> (usize, usize) {
+        (self.size.0.ceil() as usize + 2 * PAD, self.size.1.ceil() as usize + 2 * PAD)
+    }
+
+    pub(crate) fn build(&self) -> (NodeStore, ChangeSet) {
+        let (w, h) = self.pixels();
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT).width(Length::points(w as f32)).height(Length::points(h as f32));
+        let node = tx.create();
+        tx.edit::<Layout>(node)
+            .position(Position::Absolute)
+            .inset_left(Length::points(PAD as f32))
+            .inset_top(Length::points(PAD as f32 + self.down))
+            .width(Length::points(self.size.0))
+            .height(Length::points(self.size.1));
+        let mut sides = BoxBorders::EMPTY;
+        for i in 0..4 {
+            sides.set_side_width(i, self.widths[i]);
+            sides.set_side_color(i, self.colors[i]);
+            sides.set_side_style(i, self.style);
+        }
+        let shape = self.shape.clone().map(BoxShapeRes);
+        tx.edit::<Visual>(node)
+            .border_radius(self.radius)
+            .corner_curve(self.curve)
+            .border_shape(shape.as_ref())
+            .box_borders(Some(&sides));
+        if self.shift != 0. || self.down != 0. {
+            tx.edit::<Transform>(node).translate_x(self.shift).translate_y(self.shift - self.down);
+        }
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.commit_into(&mut changes);
+        (store, changes)
+    }
+
+    pub(crate) fn shoot(&self) -> Shot {
+        let (w, h) = self.pixels();
+        let (store, changes) = self.build();
+        let mut backend = SvgBackend::new();
+        backend.set_viewport(
+            SurfaceId::ROOT,
+            Viewport { width: w as f32, height: h as f32, scale_factor: 1. },
+        );
+        backend.commit(&store, &changes).expect("commit");
+        let svg = backend.export_svg(&store);
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
+        let rgba = rasterize_svg_rgba(&svg, w as u32, h as u32);
+        Shot { svg, w, rgba }
+    }
+}
+
+impl Shot {
+    /// Straight RGBA of the pixel at box coordinates.
+    pub(crate) fn at(&self, x: i32, y: i32) -> [u8; 4] {
+        let i = ((y + PAD as i32) as usize * self.w + (x + PAD as i32) as usize) * 4;
+        [self.rgba[i], self.rgba[i + 1], self.rgba[i + 2], self.rgba[i + 3]]
+    }
+
+    pub(crate) fn alpha(&self, x: i32, y: i32) -> u8 {
+        self.at(x, y)[3]
+    }
+
+    /// Ink in column `x` over `rows`, in pixels.
+    pub(crate) fn column(&self, x: i32, rows: core::ops::Range<i32>) -> f32 {
+        rows.map(|y| f32::from(self.alpha(x, y)) / 255.).sum()
+    }
+}
+
+/// A 100×100 L: the upper right quarter is missing.
+pub(crate) fn l_shape() -> BoxShape {
+    let at = |x: f32, y: f32| (DimCoord::px(x), DimCoord::px(y));
+    path(&[at(0., 0.), at(50., 0.), at(50., 50.), at(100., 50.), at(100., 100.), at(0., 100.)], ShapeFillRule::EvenOdd)
+}
+
+pub(crate) fn path(points: &[(DimCoord, DimCoord)], rule: ShapeFillRule) -> BoxShape {
+    BoxShape::path_with_rule(contour(points), rule)
+}
+
+pub(crate) fn contour(points: &[(DimCoord, DimCoord)]) -> Vec<ShapeCmd> {
+    let mut cmds: Vec<_> = points.iter().map(|&(x, y)| ShapeCmd::LineTo(x, y)).collect();
+    cmds[0] = ShapeCmd::MoveTo(points[0].0, points[0].1);
+    cmds.push(ShapeCmd::Close);
+    cmds
+}
+
+/// How far two exports of the same box differ in any pixel.
+pub(crate) fn difference(a: &Shot, b: &Shot) -> u8 {
+    let pairs = a.rgba.as_chunks::<4>().0.iter().zip(b.rgba.as_chunks::<4>().0);
+    pairs.map(|(a, b)| a[3].abs_diff(b[3])).fold(0, u8::max)
+}

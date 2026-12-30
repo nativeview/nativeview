@@ -12,14 +12,12 @@ use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::MaskImage;
 use nativeview_tables::transform::Mat4;
 
-use super::defs::{DefKind, DefRegistry};
+use super::defs::DefRegistry;
 use super::filter::intern_fading_edge_masks;
 use super::filter::FilterLayers;
-use super::mask::{intern_cutout_mask_def, intern_mask_def};
-use super::writer::{
-    fill_rule_str, open_clip_group, write_alpha, write_box_shape_subpath,
-    write_rrect_element_open, write_transform_attr,
-};
+use super::mask::{cutout_region, intern_cutout_mask_def, intern_mask_def, mask_region};
+use super::primitives::{intern_rrect_clip, intern_shape_clip};
+use super::writer::{box_shape_bounds, open_ref_group, safe_radius, write_alpha, write_transform_attr};
 
 /// A scope whose filter payload is the stage list itself.
 pub(crate) type DeferredScope = nativeview_compositor::DeferredScope<FilterStages>;
@@ -105,17 +103,9 @@ impl ScopeStack {
                     0
                 }
                 DeferredScope::Clip(rect, radius, curve) => {
-                    let clip_id = defs.intern(DefKind::Clip, "<clipPath", |out| {
-                        out.push('>');
-                        if rect.is_finite_non_empty() {
-                            write_rrect_element_open(out, rect, radius, curve);
-                            out.push_str("/>");
-                        } else {
-                            out.push_str("<rect width=\"0\" height=\"0\"/>");
-                        }
-                        out.push_str("</clipPath>");
-                    });
-                    open_clip_group(body, defs.id_prefix(), clip_id);
+                    let clip = intern_rrect_clip(defs, rect, radius, curve);
+                    open_ref_group(body, defs.id_prefix(), "clip-path", clip);
+                    self.filters.begin_clip(rect);
                     1
                 }
                 DeferredScope::ShapeClip(rect, shape_idx, inset_px) => {
@@ -123,45 +113,24 @@ impl ScopeStack {
                     if shape.is_none() {
                         0
                     } else {
-                        let inset = if inset_px.is_finite() {
-                            inset_px.max(0.0)
-                        } else {
-                            0.0
-                        };
-                        let clip_id = defs.intern(DefKind::Clip, "<clipPath", |out| {
-                            out.push_str("><path d=\"");
-                            let mut first = true;
-                            let non_empty =
-                                write_box_shape_subpath(out, rect, shape, inset, &mut first);
-                            if non_empty {
-                                out.push_str("\" clip-rule=\"");
-                                out.push_str(fill_rule_str(shape));
-                                out.push_str("\"/>");
-                            } else {
-                                out.push_str("M0 0\"/>");
-                            }
-                            out.push_str("</clipPath>");
-                        });
-                        open_clip_group(body, defs.id_prefix(), clip_id);
+                        let inset = safe_radius(inset_px);
+                        let clip = intern_shape_clip(defs, rect, shape, inset).0;
+                        open_ref_group(body, defs.id_prefix(), "clip-path", clip);
+                        self.filters.begin_clip(box_shape_bounds(rect, shape, inset).unwrap_or_default());
                         1
                     }
                 }
                 DeferredScope::FadingEdge(rect, edges) => {
-                    let (v, h) = intern_fading_edge_masks(defs, rect, edges);
-                    let mut n = 0u8;
-                    if let Some(m) = v {
-                        body.push_str("<g mask=\"");
-                        m.write_url(defs.id_prefix(), body);
-                        body.push_str("\">");
-                        n += 1;
+                    let (vertical, horizontal) = intern_fading_edge_masks(defs, rect, edges);
+                    let mut opened = 0;
+                    for mask in [vertical, horizontal].into_iter().flatten() {
+                        open_ref_group(body, defs.id_prefix(), "mask", mask);
+                        opened += 1;
                     }
-                    if let Some(m) = h {
-                        body.push_str("<g mask=\"");
-                        m.write_url(defs.id_prefix(), body);
-                        body.push_str("\">");
-                        n += 1;
+                    if opened > 0 {
+                        self.filters.begin_clip(rect);
                     }
-                    n
+                    opened
                 }
                 DeferredScope::Filter(stages) => {
                     if !stages.is_empty() {
@@ -202,9 +171,8 @@ impl ScopeStack {
                     if let Some(mask) = masks.get(midx as usize)
                         && let Some(mid) = intern_mask_def(defs, stop_scratch, rect, mask)
                     {
-                        body.push_str("<g mask=\"");
-                        mid.write_url(defs.id_prefix(), body);
-                        body.push_str("\">");
+                        open_ref_group(body, defs.id_prefix(), "mask", mid);
+                        self.filters.begin_clip(mask_region(rect, mask));
                         1
                     } else {
                         0
@@ -217,9 +185,8 @@ impl ScopeStack {
                         false,
                         (0..count).map(|i| scopes.cutout_shape(start, i)),
                     ) {
-                        body.push_str("<g mask=\"");
-                        mid.write_url(defs.id_prefix(), body);
-                        body.push_str("\">");
+                        open_ref_group(body, defs.id_prefix(), "mask", mid);
+                        self.filters.begin_clip(cutout_region(rect, false));
                         1
                     } else {
                         0
@@ -241,6 +208,15 @@ impl ScopeStack {
                 count = self.filters.end(defs, &stages);
             }
             DeferredScope::Transform(m) if count > 0 => self.filters.end_transform(m),
+            DeferredScope::Clip(..)
+            | DeferredScope::ShapeClip(..)
+            | DeferredScope::FadingEdge(..)
+            | DeferredScope::MaskImage(..)
+            | DeferredScope::CutoutClip(..)
+                if count > 0 =>
+            {
+                self.filters.end_clip();
+            }
             DeferredScope::Transform3D(m) => {
                 count = self.filters.end_transform_3d(m);
             }
