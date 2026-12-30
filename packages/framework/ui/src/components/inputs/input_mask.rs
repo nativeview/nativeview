@@ -12,11 +12,15 @@ pub use nativeview_primitives::input_mask::{
 use std::borrow::Cow;
 
 #[cfg(feature = "text-input")]
-use nativeview_reactive::{Callback, LocalSignal, Memo, StoredValue, create_effect, untrack};
+use nativeview_reactive::{
+    Callback, LocalSignal, Memo, StoredValue, Trigger, create_effect, untrack,
+};
 #[cfg(feature = "text-input")]
 use nativeview_style::{StyleSpec, TypedStyle};
 #[cfg(feature = "text-input")]
-use nativeview_view::{ModifierList, OptProp, OptTextProp, Prop, TextProp, View, component};
+use nativeview_view::{
+    IntoOptTextProp, ModifierList, OptProp, OptTextProp, Prop, TextProp, View, component,
+};
 
 #[cfg(feature = "text-input")]
 use crate::components::inputs::input::Input;
@@ -24,6 +28,73 @@ use crate::components::inputs::input::Input;
 use crate::components::inputs::text::{AutofillHint, InputMode, TextSelection};
 #[cfg(feature = "text-input")]
 use crate::recipes::InputSlots;
+
+// IntoOptTextProp erases both shared handles and form projections to Derived.
+// Keep the original marker until mount, before deciding whether equal writes
+// represent explicit resets or just a re-evaluation of a form projection.
+#[cfg(feature = "text-input")]
+#[doc(hidden)]
+#[derive(Default)]
+pub struct MaskBinding {
+    text: OptTextProp,
+    shared: bool,
+}
+
+#[cfg(feature = "text-input")]
+impl MaskBinding {
+    fn new<M: 'static>(input: impl IntoOptTextProp<M>) -> Self {
+        use nativeview_view::markers;
+        use std::any::TypeId;
+        let shared = [
+            TypeId::of::<markers::SharedAtomMarker>(),
+            TypeId::of::<markers::SharedAtomOptMarker>(),
+            TypeId::of::<markers::SharedSignalHandleMarker>(),
+            TypeId::of::<markers::SharedSignalHandleOptMarker>(),
+            TypeId::of::<markers::SharedSignalOwnedMarker>(),
+            TypeId::of::<markers::SharedSignalOwnedOptMarker>(),
+        ]
+        .contains(&TypeId::of::<M>());
+        Self {
+            text: input.into_opt_text_prop(),
+            shared,
+        }
+    }
+
+    fn mount(self) -> OptTextProp {
+        match self.text {
+            OptTextProp::Derived(read) if !self.shared => OptTextProp::MemoOptCow(Memo::new(read)),
+            other => other,
+        }
+    }
+}
+
+#[cfg(feature = "text-input")]
+macro_rules! mask_values {
+    () => {
+        /// Controlled raw or formatted value. Leave unset for uncontrolled editing.
+        #[track_caller]
+        pub fn value<M: 'static>(self, value: impl IntoOptTextProp<M>) -> Self {
+            self.value_source(MaskBinding::new(value))
+        }
+
+        /// Controlled slot data. Takes priority over the formatted value.
+        /// Binding a signal directly allows writing an empty string to reset a typed prefix.
+        #[track_caller]
+        pub fn raw_value<M: 'static>(self, raw: impl IntoOptTextProp<M>) -> Self {
+            self.raw_source(MaskBinding::new(raw))
+        }
+    };
+}
+
+#[cfg(feature = "text-input")]
+impl<T> InputMaskBuilder<T> {
+    mask_values!();
+}
+
+#[cfg(feature = "text-input")]
+impl InputMask {
+    mask_values!();
+}
 
 /// Styled masked text input composing [`Input`] with declarative slot formatting, exact caret
 /// mapping across literal delimiters, paste normalization, IME composition guard, and validation
@@ -35,14 +106,12 @@ pub fn InputMask(
     /// Compiled [`MaskPattern`] (e.g. `MaskPattern::us_phone()`, `MaskPattern::date_iso()`,
     /// `MaskPattern::parse("999-aaa")`, or `MaskPattern::custom(...)`).
     pattern: Prop<MaskPattern>,
-    /// Controlled raw or formatted value; leave unset for uncontrolled editing.
+    #[doc(hidden)]
     #[prop(default)]
-    value: OptTextProp,
-    /// Controlled slot data. Takes priority over value when a literal is also valid slot data.
-    /// Bind a signal directly to reset a typed prefix by writing the same empty string.
-    /// A derived form field only resets the display when its projected text changes.
+    value_source: MaskBinding,
+    #[doc(hidden)]
     #[prop(default)]
-    raw_value: OptTextProp,
+    raw_source: MaskBinding,
     /// Initial raw or formatted value when uncontrolled.
     #[prop(default)]
     default_value: TextProp,
@@ -92,7 +161,7 @@ pub fn InputMask(
     let placeholder_copy = placeholder.into_copy();
     let input_mode_copy = input_mode.into_copy();
     let is_controlled = !matches!(
-        (&raw_value, &value),
+        (&raw_source.text, &value_source.text),
         (OptTextProp::Static(None), OptTextProp::Static(None))
     );
     let mask_handle = handle.unwrap_or_else(|| {
@@ -174,20 +243,25 @@ pub fn InputMask(
             }));
         }
     };
-    if is_controlled {
-        // An unrelated form write can re-evaluate a derived field. Track its
-        // projected text, while letting direct signals explicitly reassert "".
-        let controlled = |prop| match prop {
-            OptTextProp::Derived(read) => OptTextProp::MemoOptCow(Memo::new(read)),
-            other => other,
-        };
-        let raw_value = controlled(raw_value);
-        let value = controlled(value);
+    // A rejected edit can leave the parent's value unchanged. Reconcile
+    // once the callbacks have run, even if the parent emitted no signal.
+    let slots_edited = is_controlled.then(Trigger::new);
+    let literal_edited = (on_change.is_some()
+        && !matches!(&value_source.text, OptTextProp::Static(None)))
+    .then(Trigger::new);
+    if let Some(slots_edited) = slots_edited {
+        let raw_value = raw_source.mount();
+        let value = value_source.mount();
         create_effect(move || {
+            slots_edited.track();
             raw_value.with_str(|raw| {
                 if let Some(text) = raw {
                     sync_external(text, true);
                 } else {
+                    // Only a formatted parent can accept or refuse a literal.
+                    if let Some(literal_edited) = literal_edited {
+                        literal_edited.track();
+                    }
                     value.with_str(|formatted| match formatted {
                         Some(text) => sync_external(text, false),
                         None => pending.set(false),
@@ -214,6 +288,16 @@ pub fn InputMask(
             && let Some(cb) = on_raw_change
         {
             let _ = cb.try_call(res.raw);
+        }
+        let edited = if res.raw_changed {
+            slots_edited
+        } else {
+            literal_edited
+        };
+        if res.changed
+            && let Some(edited) = edited
+        {
+            edited.notify();
         }
         if res.validation != prev_val {
             if let Some(cb) = on_validation_change {

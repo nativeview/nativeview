@@ -21,7 +21,7 @@ struct RecordedSelectionEvent {
 struct SelectionTestApp {
   static constexpr uint32_t kInput = 2u, kPrevious = 3u;
   // Optional second field that lends the window's field editor to the input.
-  static inline std::optional<bool> previous_disabled;
+  static inline std::optional<bool> previous_disabled, disabled;
   static inline std::vector<std::vector<RecordedSelectionEvent>> batches;
   static inline std::vector<uint32_t> focus_events;  // NV_INTERACTION_EVENT_FOCUS / _BLUR
   static inline bool listen_selection = true;
@@ -70,12 +70,15 @@ struct SelectionTestApp {
         b.set_children(1u, {kInput});
       }
     }
-    if (previous_disabled) {
+    const auto set_disabled = [&](uint32_t node, std::optional<bool> flag) {
+      if (!flag) return;
       std::array<uint32_t, NV_TABLE_INTERACTION_WORDS> interaction{};
       std::copy(std::begin(NV_TABLE_INTERACTION_DEFAULTS), std::end(NV_TABLE_INTERACTION_DEFAULTS), interaction.begin());
-      b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_INTERACTION_KEY}), kPrevious,
-              set_field(interaction, NV_TABLE_INTERACTION_DISABLED, *previous_disabled), interaction);
-    }
+      b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_INTERACTION_KEY}), node,
+              set_field(interaction, NV_TABLE_INTERACTION_DISABLED, *flag), interaction);
+    };
+    set_disabled(kPrevious, previous_disabled);
+    set_disabled(kInput, disabled);
     std::array<uint32_t, NV_TABLE_TEXT_INPUT_WORDS> row{};
     std::copy(std::begin(NV_TABLE_TEXT_INPUT_DEFAULTS), std::end(NV_TABLE_TEXT_INPUT_DEFAULTS), row.begin());
     row[NV_TABLE_TEXT_INPUT_EVENTS_WORD] =
@@ -135,6 +138,7 @@ void reset_app(std::string value) {
   SelectionTestApp::batches.clear();
   SelectionTestApp::focus_events.clear();
   SelectionTestApp::previous_disabled.reset();
+  SelectionTestApp::disabled.reset();
   SelectionTestApp::listen_selection = true;
   SelectionTestApp::multiline = false;
   SelectionTestApp::read_only = false;

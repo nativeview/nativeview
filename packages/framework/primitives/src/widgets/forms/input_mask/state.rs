@@ -141,8 +141,7 @@ impl InputMaskState {
     pub fn set_pattern(&mut self, pattern: MaskPattern) -> MaskEditResult {
         let mut raw = String::with_capacity(self.raw.len());
         self.copy_slots(0, &pattern, 0, &mut raw);
-        self.pattern = pattern;
-        self.commit_raw(raw, usize::MAX, false)
+        self.commit_external(raw, Some(pattern))
     }
 
     /// Current unmasked raw slot characters.
@@ -244,7 +243,7 @@ impl InputMaskState {
         if value == self.formatted {
             return self.snapshot(false);
         }
-        self.commit_raw(self.pattern.extract_raw(value), usize::MAX, false)
+        self.commit_external(self.pattern.extract_raw(value), None)
     }
 
     /// Whether these normalized slots already describe the committed display.
@@ -263,7 +262,7 @@ impl InputMaskState {
         if self.matches_raw(raw) {
             return self.snapshot(false);
         }
-        self.commit_raw(self.pattern.sanitize_raw(raw), usize::MAX, false)
+        self.commit_external(self.pattern.sanitize_raw(raw), None)
     }
 
     /// Processes a host text-change notification (`next_display`), computing exact mid-string
@@ -430,6 +429,27 @@ impl InputMaskState {
                 break;
             };
             out.push(ch);
+        }
+    }
+
+    // A parent can rewrite the just-typed character or regroup the same slots.
+    // Keep an interior caret on the same side of any separator. Initial values
+    // and writes at the end stay end-aligned, including when a guide is shown.
+    fn commit_external(&mut self, raw: String, pattern: Option<MaskPattern>) -> MaskEditResult {
+        let pos = self.caret_char();
+        let raw_len = self.raw.chars().count();
+        let slot = self.pattern.raw_index_from_display_char(raw_len, pos);
+        let advance = self
+            .pattern
+            .token_index_of_slot(slot)
+            .is_some_and(|next| next <= pos);
+        if let Some(pattern) = pattern {
+            self.pattern = pattern;
+        }
+        if slot == raw_len {
+            self.commit_raw(raw, usize::MAX, false)
+        } else {
+            self.commit_raw(raw, slot, advance)
         }
     }
 

@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "controlled.rs"]
+mod controlled;
+
 #[test]
 fn unrelated_form_writes_during_composition_preserve_the_commit() {
     #[derive(Clone, Debug, Default, PartialEq)]

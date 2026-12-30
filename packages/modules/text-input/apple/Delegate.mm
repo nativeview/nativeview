@@ -48,7 +48,6 @@ static NSNotificationName const historyNotifications[] = {
   [center removeObserver:self name:NSTextViewDidChangeSelectionNotification object:_observedEditor];
   for (auto name : historyNotifications) [center removeObserver:self name:name object:_observedHistory];
   [center removeObserver:self name:NSTextStorageWillProcessEditingNotification object:_observedEditor.textStorage];
-  if (_observedEditor.textStorage.delegate == self) _observedEditor.textStorage.delegate = nil;
   _editedRange.reset();
   _observedHistory = nil;
   _observedEditor = nil;
@@ -67,8 +66,6 @@ static NSNotificationName const historyNotifications[] = {
   _observedField = field;
   _observedEditor = editor;
   _observedHistory = history;
-  id owner = editor.textStorage.delegate;
-  if (!owner || [owner isKindOfClass:NvAppleTextInputDelegate.class]) editor.textStorage.delegate = self;
   NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
   [center addObserver:self selector:@selector(_editorChanged:) name:NSTextViewDidChangeSelectionNotification object:editor];
   [center addObserver:self selector:@selector(_storageEdited:) name:NSTextStorageWillProcessEditingNotification object:editor.textStorage];
@@ -100,20 +97,20 @@ static NSNotificationName const historyNotifications[] = {
   else [self notifyFocus:NO];
 }
 
-// TextKit also writes marked text directly and can commit it via unmarkText.
-// Normalize inside that edit, before selection callbacks and NSCell's own rewrite.
-- (void)textStorage:(NSTextStorage *)storage willProcessEditing:(NSTextStorageEditActions)mask
-              range:(NSRange)range changeInLength:(NSInteger)delta {
-  if (!(mask & NSTextStorageEditedCharacters) || !_observedField.usesSingleLineMode || _observedField.currentEditor != _observedEditor) return;
+// Capture the character edit before attribute fixing can widen the range.
+// Keep the field editor's shared storage delegate available to the host.
+- (void)_storageEdited:(NSNotification *)note {
+  NSTextStorage *storage = note.object;
+  if (!(storage.editedMask & NSTextStorageEditedCharacters) || _observedField.currentEditor != _observedEditor) return;
+  const NSRange range = storage.editedRange;
+  _editedRange = range;
+  if (!_observedField.usesSingleLineMode) return;
+  // A marked replacement or unmarkText may bypass paste preflight. Keep
+  // UTF-16 offsets intact and let NSCell see the final single-line string.
   NSCharacterSet *breaks = NSCharacterSet.newlineCharacterSet;
   for (NSUInteger i = range.location; i < NSMaxRange(range); ++i)
     if ([breaks characterIsMember:[storage.string characterAtIndex:i]])
       [storage replaceCharactersInRange:NSMakeRange(i, 1) withString:@" "];
-}
-
-- (void)_storageEdited:(NSNotification *)note {
-  NSTextStorage *storage = note.object;
-  if (storage.editedMask & NSTextStorageEditedCharacters) _editedRange = storage.editedRange;
 }
 
 - (void)_editField:(NSTextField *)field editor:(NSTextView *)editor {

@@ -2,6 +2,27 @@
 
 #import "FieldEditor.h"
 
+// An input method and a highlighter can contribute to one TextKit edit.
+// The invalidated span then includes attributes outside the marked text.
+@interface WholeFieldStyler : NSObject <NSTextStorageDelegate>
+@property(nonatomic) BOOL expanded;
+@property(nonatomic) NSUInteger edits;
+@end
+
+@implementation WholeFieldStyler
+- (void)textStorage:(NSTextStorage *)storage willProcessEditing:(NSTextStorageEditActions)mask
+              range:(NSRange)range changeInLength:(NSInteger)delta {
+  if (mask & NSTextStorageEditedCharacters) {
+    ++self.edits;
+    [storage addAttribute:NSForegroundColorAttributeName value:NSColor.labelColor range:NSMakeRange(0, storage.length)];
+  }
+}
+- (void)textStorage:(NSTextStorage *)storage didProcessEditing:(NSTextStorageEditActions)mask
+              range:(NSRange)range changeInLength:(NSInteger)delta {
+  if (mask & NSTextStorageEditedCharacters) self.expanded = NSEqualRanges(range, NSMakeRange(0, 5));
+}
+@end
+
 namespace {
 
 void check_rejected_commit_after_handoff(NSTextView *editor) {
@@ -17,7 +38,7 @@ void check_rejected_commit_after_handoff(NSTextView *editor) {
   check_editor_history(editor, @"1234", @"123");
 }
 
-void test_disabled_field_releases_shared_editor(bool via_app) {
+void test_disabled_field_releases_shared_editor(bool via_app, bool styled) {
   enum class Next { Multiline, Host, SingleLine };
   for (auto next : {Next::Multiline, Next::Host, Next::SingleLine}) @autoreleasepool {
     const bool single = next == Next::SingleLine;
@@ -31,6 +52,8 @@ void test_disabled_field_releases_shared_editor(bool via_app) {
     CHECK([live.window makeFirstResponder:previous]);
     NSTextView *shared = (NSTextView *)previous.currentEditor;
     CHECK(shared != nil && live.window.firstResponder == shared);
+    WholeFieldStyler *styler = styled ? [WholeFieldStyler new] : nil;
+    if (styler) shared.textStorage.delegate = styler;
     if (via_app) {
       SelectionTestApp::previous_disabled = true;
       live.rerender();
@@ -52,6 +75,7 @@ void test_disabled_field_releases_shared_editor(bool via_app) {
     CHECK([live.window makeFirstResponder:field]);
     NSTextView *editor = (NSTextView *)field.currentEditor;
     CHECK(editor == shared && live.window.firstResponder == editor);
+    CHECK(editor.textStorage.delegate == styler);
     editor.selectedRange = NSMakeRange(4, 0);
     SelectionTestApp::batches.clear();
     if (single) {
@@ -76,12 +100,14 @@ void test_disabled_field_releases_shared_editor(bool via_app) {
 
 // AppKit can abort the first edit and lend the editor to another control
 // before the surface has another frame. The first field can then regain focus.
-void test_reenabled_field_reclaims_the_editor() {
+void test_reenabled_field_reclaims_the_editor(bool styled) {
   reset_app("1234");
   SelectionTestApp::max_length = 4;
   SelectionTestApp::previous_disabled = false;
   LiveInput live(140u);
   NSTextView *shared = live.focus();
+  WholeFieldStyler *styler = styled ? [WholeFieldStyler new] : nil;
+  if (styler) shared.textStorage.delegate = styler;
   live.field.enabled = NO;
   NSTextField *other = (NSTextField *)[live.view nativeViewForNodeId:SelectionTestApp::kPrevious];
   CHECK([live.window makeFirstResponder:other] && other.currentEditor == shared);
@@ -91,6 +117,7 @@ void test_reenabled_field_reclaims_the_editor() {
   shared.selectedRange = NSMakeRange(4, 0);
   SelectionTestApp::batches.clear();
   check_rejected_commit_after_handoff(shared);
+  CHECK(shared.textStorage.delegate == styler);
 }
 
 void test_backspace_during_rejected_commit() {
@@ -210,27 +237,50 @@ void test_multiline_crlf_boundaries() {
   CHECK(failures == 0);
 }
 
-}  // namespace
-
-// An input method and a highlighter can contribute to one TextKit edit.
-// The invalidated span then includes attributes outside the marked text.
-@interface WholeFieldStyler : NSObject <NSTextStorageDelegate>
-@property(nonatomic) BOOL expanded;
-@end
-
-@implementation WholeFieldStyler
-- (void)textStorage:(NSTextStorage *)storage willProcessEditing:(NSTextStorageEditActions)mask
-              range:(NSRange)range changeInLength:(NSInteger)delta {
-  if (mask & NSTextStorageEditedCharacters)
-    [storage addAttribute:NSForegroundColorAttributeName value:NSColor.labelColor range:NSMakeRange(0, storage.length)];
+void test_disable_commits_the_live_text() {
+  for (bool multiline : {false, true}) @autoreleasepool {
+    reset_app("First ");
+    SelectionTestApp::multiline = multiline;
+    SelectionTestApp::disabled = false;
+    LiveInput live(141u);
+    NSTextView *editor = live.focus();
+    editor.selectedRange = NSMakeRange(6, 0);
+    live.key(@"N", kVK_ANSI_N);
+    live.key(@"a", kVK_ANSI_A);
+    live.key(@"m", kVK_ANSI_M);
+    live.key(@"e", kVK_ANSI_E);
+    // Reading the cell's stringValue here implicitly commits the edit.
+    CHECK(SelectionTestApp::value == "First Name");
+    SelectionTestApp::disabled = true;
+    live.rerender();
+    drain_editor_callbacks();
+    CHECK(!live.field.enabled && live.field.currentEditor == nil);
+    CHECK([live.field.stringValue isEqualToString:@"First Name"]);
+    CHECK(SelectionTestApp::value == "First Name");
+    SelectionTestApp::disabled = false;
+    live.rerender();
+    editor = live.focus();
+    CHECK([editor.string isEqualToString:@"First Name"]);
+    editor.selectedRange = NSMakeRange(editor.string.length, 0);
+    live.key(@"x", kVK_ANSI_X);
+    CHECK([editor.string isEqualToString:@"First Namex"] && SelectionTestApp::value == "First Namex");
+  }
 }
-- (void)textStorage:(NSTextStorage *)storage didProcessEditing:(NSTextStorageEditActions)mask
-              range:(NSRange)range changeInLength:(NSInteger)delta {
-  if (mask & NSTextStorageEditedCharacters) self.expanded = NSEqualRanges(range, NSMakeRange(0, 5));
-}
-@end
 
-namespace {
+void test_ime_newlines_with_host_storage_delegate() {
+  reset_app("1234");
+  SelectionTestApp::max_length = 4;
+  LiveInput live(142u);
+  NSTextView *editor = live.focus();
+  WholeFieldStyler *styler = [WholeFieldStyler new];
+  editor.textStorage.delegate = styler;
+  editor.selectedRange = NSMakeRange(4, 0);
+  SelectionTestApp::batches.clear();
+  check_rejected_commit_after_handoff(editor);
+  CHECK(editor.textStorage.delegate == styler && styler.edits > 0);
+  CHECK([live.window makeFirstResponder:nil]);
+  CHECK(editor.textStorage.delegate == styler);
+}
 
 void test_full_storage_edit_does_not_hide_the_mark() {
   for (NSUInteger caret : {0u, 2u, 4u}) {

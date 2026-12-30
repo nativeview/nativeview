@@ -162,6 +162,8 @@ void apply_text_input_props(NvPlatformView *view, const TextInputProps &props, b
     field.placeholderAttributedString = nil;
     field.placeholderString = placeholder_str;
   }
+  // Disabling aborts editing and discards the field editor's uncommitted value.
+  if (props.disabled && field.currentEditor && ![field.window makeFirstResponder:nil]) [field validateEditing];
   field.enabled = !props.disabled;
   field.editable = !props.read_only && !props.disabled;
   field.selectable = !props.disabled;

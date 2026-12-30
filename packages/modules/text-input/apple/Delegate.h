@@ -4,7 +4,7 @@
 
 #if TARGET_OS_OSX
 #import <nv/text_input/apple/mac_input_field.h>
-@interface NvAppleTextInputDelegate : NSObject <NvInputFieldDelegate, NSTextStorageDelegate>
+@interface NvAppleTextInputDelegate : NSObject <NvInputFieldDelegate>
 #else
 #import "IosInputField.h"
 @interface NvAppleTextInputDelegate : NSObject <UITextFieldDelegate, UITextViewDelegate>

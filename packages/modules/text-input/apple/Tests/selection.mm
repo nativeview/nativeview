@@ -596,7 +596,11 @@ void run_apple_text_input_selection_tests() {
   test_newline_history();
   test_full_storage_edit_does_not_hide_the_mark();
   test_ime_newline_history();
-  test_disabled_field_releases_shared_editor(true);
-  test_disabled_field_releases_shared_editor(false);
-  test_reenabled_field_reclaims_the_editor();
+  for (bool styled : {false, true}) {
+    test_disabled_field_releases_shared_editor(true, styled);
+    test_disabled_field_releases_shared_editor(false, styled);
+    test_reenabled_field_reclaims_the_editor(styled);
+  }
+  test_disable_commits_the_live_text();
+  test_ime_newlines_with_host_storage_delegate();
 }
