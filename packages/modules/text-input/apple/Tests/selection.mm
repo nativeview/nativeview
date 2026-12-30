@@ -557,6 +557,7 @@ void run_apple_text_input_selection_tests() {
   test_utf8_utf16_nsrange_clamping_and_surrogates();
   test_appkit_selection_tracking_controlled_gen_and_echo_suppression();
   test_return_in_field_editor();
+  test_field_editor_line_breaks();
   test_submit_unchanged_over_limit_value();
   test_ime_commit_includes_repeated_characters();
   test_limit_recounts_across_joined_suffix();
@@ -582,4 +583,12 @@ void run_apple_text_input_selection_tests() {
   test_programmatic_value_write_resets_echo_baseline();
   test_submit_after_silent_ime_end_consumes_pending_selection_gen();
   test_preserving_selection_clamps_to_composed_characters();
+  test_blur_at_length_limit();
+  test_paste_keeps_whole_clusters();
+  test_limit_counts_joins_at_the_selection();
+  test_large_paste_preserves_both_sides();
+  test_rejected_composition_keeps_previous_undo();
+  test_rejected_preedit_never_undoes_an_intervening_action();
+  test_over_limit_history();
+  test_mixed_grapheme_history();
 }

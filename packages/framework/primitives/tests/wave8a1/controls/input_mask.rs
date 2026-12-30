@@ -177,6 +177,117 @@ fn transformed_parent_writes_retain_known_outputs_of_non_case_transforms() {
     assert_eq!(state.set_value("★-!").raw, "");
 }
 
+fn check_mask_echo(transform: fn(char) -> Option<char>, input: &str, canonical: &str) {
+    let slot = MaskToken::Slot(MaskSlotKind::Custom(transform));
+    let pattern = MaskPattern::custom(vec![slot; input.chars().count()]);
+    let mut state = InputMaskState::new(pattern.clone());
+    let initial = state.set_raw(input);
+    assert_eq!(initial.raw, canonical);
+    assert_eq!(initial.validation, MaskValidationState::Complete);
+    state.set_selection_chars(1, 0);
+    let echo = state.set_raw(&initial.raw);
+    assert!(!echo.changed);
+    assert_eq!(echo.raw, canonical);
+    assert_eq!(state.selection(), MaskSelection::range(1, 0));
+    assert_eq!(pattern.validate(&initial.raw), initial.validation);
+    assert_eq!(state.pattern().validate(state.raw()), state.validation());
+    assert_eq!(pattern.validate("!"), MaskValidationState::Empty);
+    assert!(!state.set_value(&initial.formatted).changed);
+    assert_eq!(state.selection(), MaskSelection::range(1, 0));
+}
+
+#[test]
+fn mask_echo_accepts_symbols_outside_the_input_alphabet() {
+    check_mask_echo(|c| (c == 'x').then_some('★'), "xx", "★★");
+}
+
+#[test]
+fn mask_echo_accepts_transliterated_digits() {
+    check_mask_echo(
+        |c| {
+            "٠١٢٣٤٥٦٧٨٩"
+                .chars()
+                .zip('0'..='9')
+                .find_map(|(d, ascii)| (d == c).then_some(ascii))
+        },
+        "١٤٧",
+        "147",
+    );
+}
+
+#[test]
+fn mask_echo_does_not_apply_a_shift_twice() {
+    check_mask_echo(
+        |c| {
+            c.is_ascii_lowercase()
+                .then(|| char::from_u32(u32::from(c) + 1))
+                .flatten()
+        },
+        "abc",
+        "bcd",
+    );
+}
+
+#[test]
+fn mask_echo_accepts_uppercase_output_without_a_lowercase_inverse() {
+    check_mask_echo(|c| (c == 'ı').then_some('I'), "ı", "I");
+}
+
+#[test]
+fn mask_echo_validates_outputs_after_incremental_edits_and_reformatting() {
+    let slot = MaskToken::Slot(MaskSlotKind::Custom(|ch| (ch == 'x').then_some('★')));
+    let pattern = MaskPattern::custom(vec![slot, slot]);
+    let mut state = InputMaskState::new(pattern.clone());
+    state.apply_change("x");
+    assert_eq!(pattern.validate("★"), state.validation());
+    assert_eq!(state.apply_paste("x").raw, "★★");
+    assert_eq!(pattern.validate(state.raw()), MaskValidationState::Complete);
+    let next = MaskPattern::custom(vec![slot, MaskToken::Literal('-'), slot]);
+    state.set_pattern(next.clone());
+    assert_eq!(next.validate(state.raw()), MaskValidationState::Complete);
+    assert_eq!(next.validate("!!"), MaskValidationState::Empty);
+    assert_eq!(state.set_raw("!!").raw, "");
+    assert_eq!(state.set_raw("★★").formatted, "★-★");
+}
+
+#[test]
+fn mask_echo_does_not_promote_a_custom_output_to_an_unrelated_slot() {
+    let x = MaskToken::Slot(MaskSlotKind::Custom(|ch| (ch == 'x').then_some('★')));
+    let y = MaskToken::Slot(MaskSlotKind::Custom(|ch| (ch == 'y').then_some('☆')));
+    let pattern = MaskPattern::custom(vec![x, y]);
+    let mut state = InputMaskState::new(pattern.clone());
+    assert_eq!(state.set_raw("xy").raw, "★☆");
+    assert_eq!(state.set_raw("★★").raw, "★");
+    assert_eq!(state.set_raw("☆").raw, "");
+    assert_eq!(pattern.validate("☆"), MaskValidationState::Empty);
+}
+
+#[test]
+fn mask_echo_preserves_an_ambiguous_partial_display() {
+    for slot in [
+        MaskSlotKind::Alpha,
+        MaskSlotKind::Custom(|c| c.is_ascii_lowercase().then(|| c.to_ascii_uppercase())),
+    ] {
+        let pattern = MaskPattern::custom(vec![
+            MaskToken::Literal('A'),
+            MaskToken::Slot(slot),
+            MaskToken::Slot(slot),
+        ]);
+        let mut state = InputMaskState::new(pattern);
+        let initial = state.set_raw(if slot == MaskSlotKind::Alpha {
+            "B"
+        } else {
+            "b"
+        });
+        assert_eq!(initial.formatted, "AB");
+        state.set_selection_chars(2, 1);
+        let echo = state.set_value(&initial.formatted);
+        assert_eq!(echo.raw, "B");
+        assert!(!echo.changed);
+        assert_eq!(state.selection(), MaskSelection::range(2, 1));
+    }
+}
+
 #[test]
 fn deleting_only_selected_literals_or_guides_never_reaches_a_filled_slot() {
     for (pattern, shown, start, end) in [

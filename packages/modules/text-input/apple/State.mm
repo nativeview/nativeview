@@ -34,14 +34,16 @@ TextSelection changed_range(std::string_view before, std::string_view after) {
   return {static_cast<uint32_t>(prefix), static_cast<uint32_t>(after.size() - suffix)};
 }
 
-uint32_t count_graphemes(NSString *s, uint32_t limit = UINT32_MAX, NSUInteger *overflow = nullptr) {
+uint32_t count_graphemes(NSString *s, uint32_t limit = UINT32_MAX) {
+  if ([s canBeConvertedToEncoding:NSASCIIStringEncoding] && ![s containsString:@"\r\n"]) return (uint32_t)s.length;
   __block uint32_t n = 0u;
   [s enumerateSubstringsInRange:NSMakeRange(0u, s.length)
                         options:NSStringEnumerationByComposedCharacterSequences | NSStringEnumerationSubstringNotRequired
-                     usingBlock:^(__unused NSString *a, NSRange range, __unused NSRange c, BOOL *stop) {
-                       if (++n <= limit) return;
-                       if (overflow) *overflow = range.location;
-                       *stop = YES;
+                     usingBlock:^(__unused NSString *a, NSRange b, __unused NSRange c, BOOL *stop) {
+                       // Foundation can enumerate the two halves of CRLF separately.
+                       const auto i = b.location;
+                       if (i && [s characterAtIndex:i] == '\n' && [s characterAtIndex:i - 1] == '\r') return;
+                       *stop = ++n > limit;
                      }];
   return n;
 }
@@ -70,22 +72,28 @@ TextSelection inserted_range(const AppleTextInputNodeState &st, std::string_view
 
 NSRange excess_text(const AppleTextInputNodeState &st, NSString *__strong &text, std::optional<NSRange> &edited) {
   if (!st.max_length || text.length <= st.max_length) return {};
+#if TARGET_OS_OSX
+  NSUndoManager *history = ((NSTextField *)st.view).currentEditor.undoManager;
+#else
+  NSUndoManager *history = st.view.undoManager;
+#endif
+  if (history.isUndoing || history.isRedoing) return {};
   const std::string_view utf8 = text.UTF8String ?: "";
-  NSUInteger overflow = 0;
-  if (utf8 == st.last_committed || count_graphemes(text, st.max_length, &overflow) <= st.max_length) return {};
+  if (utf8 == st.last_committed || count_graphemes(text, st.max_length) <= st.max_length) return {};
   const NSRange inserted = nsrange_from_utf8_selection(utf8, inserted_range(st, utf8, edited));
-  NSUInteger cut = NSMaxRange(inserted);
-  NSMutableString *kept = [text mutableCopy];
-  // A long paste cannot keep anything past the first over-limit cluster.
-  // Removing a joiner can split the following grapheme. Recount each splice.
-  while (cut > inserted.location) {
-    const auto last = [kept rangeOfComposedCharacterSequenceAtIndex:cut - 1].location;
-    const auto next = std::max(inserted.location, std::min(overflow, last));
-    [kept deleteCharactersInRange:NSMakeRange(next, cut - next)];
-    cut = next;
-    if (count_graphemes(kept, st.max_length, &overflow) <= st.max_length) break;
+  NSUInteger cut = inserted.location, high = NSMaxRange(inserted);
+  // Search whole clusters. A joiner or combining mark can change either
+  // seam, so measure each candidate with both unedited sides attached.
+  const auto splice = [&](NSUInteger end) {
+    return [text stringByReplacingCharactersInRange:NSMakeRange(end, NSMaxRange(inserted) - end) withString:@""];
+  };
+  while (cut < high) {
+    const NSRange cluster = [text rangeOfComposedCharacterSequenceAtIndex:cut + (high - cut) / 2];
+    const auto end = std::min(high, NSMaxRange(cluster));
+    if (count_graphemes(splice(end), st.max_length) <= st.max_length) cut = end;
+    else high = std::max(cut, cluster.location);
   }
-  text = kept;
+  text = splice(cut);
   edited = NSMakeRange(inserted.location, cut - inserted.location);
   return NSMakeRange(cut, NSMaxRange(inserted) - cut);
 }
@@ -135,7 +143,23 @@ struct TextBatch {
         const auto scope = st.controlled.host_write();
         std::optional<NSRange> projected;
         if (selection) projected = nsrange_from_utf8_selection(accepted, *selection);
-        write_text_input_preserving_selection(view, kept, projected, excess);
+#if TARGET_OS_OSX
+        NSTextView *editor = (NSTextView *)((NSTextField *)view).currentEditor;
+        NSUndoManager *history = editor.undoManager;
+        // A wholly rejected, independently coalesced mark has no edit to
+        // redo. Roll back only that group, retaining earlier history.
+        if (st.composing && accepted == st.last_committed && history == st.preedit_history && history.groupsByEvent &&
+            editor.isCoalescingUndo && history.isUndoRegistrationEnabled && history.canUndo && history.groupingLevel <= 1) {
+          if (history.groupingLevel) [history endUndoGrouping];
+          [history disableUndoRegistration];
+          @try { [history undo]; }
+          @finally { [history enableUndoRegistration]; }
+          if (projected) editor.selectedRange = *projected;
+        } else
+#endif
+        {
+          write_text_input_preserving_selection(view, kept, projected, excess);
+        }
         st.spans_cache.invalidate();
         value = read_text_input_value(view);
         selection = read_text_input_selection(view, value.UTF8String ?: "");
@@ -198,7 +222,13 @@ std::optional<LiveAppValue> read_live_app_value(NvAppleComponentHost *host, uint
 
 #if TARGET_OS_OSX
 // Let TextKit register only the accepted edit with the field editor's undo manager.
-BOOL AppleTextInputNodeState::should_change(NSTextView *editor, NSRange range, NSString *replacement) const {
+BOOL AppleTextInputNodeState::should_change(NSTextView *editor, NSRange range, NSString *replacement) {
+  // Never take ownership of an existing typing group or a caller-managed transaction.
+  if (!composing && editor.hasMarkedText) {
+    NSUndoManager *history = max_length ? editor.undoManager : nil;
+    preedit_history = history.groupsByEvent && history.isUndoRegistrationEnabled && !history.groupingLevel &&
+                      !editor.isCoalescingUndo ? history : nil;
+  }
   if (!max_length || !replacement.length || composing || editor.hasMarkedText) return YES;
   NSString *base = editor.string;
   if (range.location > base.length || range.length > base.length - range.location ||
@@ -221,10 +251,7 @@ BOOL should_allow_text_input_replacement(
     NSString *cur, NSRange r, NSString *rep, uint32_t max_len, BOOL marked) {
   if (max_len == 0u || marked || rep.length == 0u) return YES;
   NSString *base = cur ?: @"";
-  if (r.location == NSNotFound || r.location > base.length || r.length > base.length - r.location ||
-      count_graphemes(rep, 1u) > 1u) {
-    return YES;
-  }
+  if (r.location > base.length || r.length > base.length - r.location || count_graphemes(rep, 1u) > 1u) return YES;
   NSString *next = [base stringByReplacingCharactersInRange:r withString:rep];
   if (next.length <= max_len) return YES;
   const uint32_t nc = count_graphemes(next);
@@ -504,7 +531,7 @@ bool TextInputPluginState::is_composing(uint32_t node_id) const noexcept {
   return it != nodes.end() && it->second.composing;
 }
 
-const AppleTextInputNodeState *TextInputPluginState::editable_node(uint32_t node_id) const noexcept {
+AppleTextInputNodeState *TextInputPluginState::editable_node(uint32_t node_id) noexcept {
   const auto it = nodes.find(node_id);
   if (it == nodes.end() || it->second.read_only || it->second.disabled) return nullptr;
   return &it->second;

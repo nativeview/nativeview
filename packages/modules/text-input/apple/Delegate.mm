@@ -23,11 +23,7 @@
   return self;
 }
 
-- (void)dealloc {
-#if TARGET_OS_OSX
-  [self _stopObservingFieldEditor];
-#endif
-}
+- (void)dealloc { [self invalidate]; }
 
 - (void)invalidate {
 #if TARGET_OS_OSX
@@ -43,12 +39,14 @@
 
 #if TARGET_OS_OSX
 
+static NSNotificationName const historyNotifications[] = {
+    NSUndoManagerDidUndoChangeNotification, NSUndoManagerDidRedoChangeNotification, NSUndoManagerDidOpenUndoGroupNotification};
+
 - (void)_stopObservingFieldEditor {
   // AppKit registers the control delegate with the same center. Only remove our own observers.
   NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
   [center removeObserver:self name:NSTextViewDidChangeSelectionNotification object:_observedEditor];
-  [center removeObserver:self name:NSUndoManagerDidUndoChangeNotification object:_observedHistory];
-  [center removeObserver:self name:NSUndoManagerDidRedoChangeNotification object:_observedHistory];
+  for (auto name : historyNotifications) [center removeObserver:self name:name object:_observedHistory];
   [center removeObserver:self name:NSTextStorageDidProcessEditingNotification object:_observedEditor.textStorage];
   _editedRange.reset();
   _observedHistory = nil;
@@ -67,15 +65,14 @@
   _observedEditor = editor;
   _observedHistory = history;
   NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-  [center addObserver:self selector:@selector(_selectionChanged:)
+  [center addObserver:self selector:@selector(_editorChanged:)
                  name:NSTextViewDidChangeSelectionNotification object:editor];
   [center addObserver:self selector:@selector(_storageEdited:)
                  name:NSTextStorageDidProcessEditingNotification object:editor.textStorage];
   if (history != nil) {
-    [center addObserver:self selector:@selector(_historyChanged:)
-                   name:NSUndoManagerDidUndoChangeNotification object:history];
-    [center addObserver:self selector:@selector(_historyChanged:)
-                   name:NSUndoManagerDidRedoChangeNotification object:history];
+    for (auto name : historyNotifications) {
+      [center addObserver:self selector:@selector(_editorChanged:) name:name object:history];
+    }
   }
   if (!attached) {
     if (const auto st = _state.lock()) st->handle_editor_attached(_nodeId, field);
@@ -117,6 +114,7 @@
     // app reset will replace it as soon as the editor detaches.
     const auto node = st->nodes.find(_nodeId);
     if (node == st->nodes.end() || node->second.controlled.has_pending_publish()) return;
+    node->second.preedit_history = nil;  // Undo group observation has already ended.
   }
   NSString *text = nv::text_input::apple::read_text_input_value(field);
   const NSRange range = editor.markedRange;
@@ -145,6 +143,8 @@
     selection = nv::text_input::apple::utf8_selection_from_nsrange(text.UTF8String ?: "", editor.selectedRange);
   }
   st->handle_edit(_nodeId, text, marked, preedit, selection, std::exchange(_editedRange, std::nullopt));
+  // The cell may already have copied the preedit before the final clamp.
+  if (_endingEditing && !marked && editor && field.currentEditor == editor) [field validateEditing];
 }
 
 - (void)_finishCancelledPreedit:(NSTextView *)editor {
@@ -153,20 +153,20 @@
   if (const auto st = _state.lock(); st && st->is_composing(_nodeId)) [self _editField:field editor:editor];
 }
 
-- (void)_historyChanged:(NSNotification *)note {
+- (void)_editorChanged:(NSNotification *)note {
   NSTextView *editor = _observedEditor;
   NSTextField *field = _observedField;
-  if (editor == nil || field.currentEditor != editor || note.object != editor.undoManager) return;
-  [self _editField:field editor:editor];
-}
-
-- (void)_selectionChanged:(NSNotification *)note {
-  NSTextView *editor = _observedEditor;
-  NSTextField *field = _observedField;
-  if (editor == nil || field.currentEditor != editor || note.object != editor) return;
+  if (!editor || field.currentEditor != editor) return;
+  const bool history = note.object != editor;
+  if (history && note.object != editor.undoManager) return;
   const auto st = _state.lock();
   if (!st) return;
-  if (editor.hasMarkedText || editor.markedRange.length > 0 || st->is_composing(_nodeId)) {
+  // Once another undo group opens, the mark no longer owns the top of the stack.
+  if (history && [note.name isEqualToString:NSUndoManagerDidOpenUndoGroupNotification]) {
+    if (auto *node = st->editable_node(_nodeId); node && node->composing) node->preedit_history = nil;
+    return;
+  }
+  if (history || editor.hasMarkedText || editor.markedRange.length > 0 || st->is_composing(_nodeId)) {
     [self _editField:field editor:editor];
     return;
   }
@@ -184,7 +184,7 @@
 
 - (BOOL)textView:(NSTextView *)editor shouldChangeTextInRange:(NSRange)range replacementString:(NSString *)text {
   const auto st = _state.lock();
-  const auto *node = st ? st->editable_node(_nodeId) : nullptr;
+  auto *node = st ? st->editable_node(_nodeId) : nullptr;
   return node && node->should_change(editor, range, text);
 }
 
@@ -215,6 +215,7 @@
                      replacement:(NSString *)replacement {
   const auto st = _state.lock();
   const auto *node = st ? st->editable_node(_nodeId) : nullptr;
+  if (node && node->max_length && (input.undoManager.isUndoing || input.undoManager.isRedoing)) return YES;
   return node && nv::text_input::apple::should_allow_text_input_replacement(
       currentText, range, replacement, node->max_length, input.markedTextRange != nil);
 }
@@ -242,9 +243,7 @@
   st->handle_edit(_nodeId, text, marked != nil, marked ? [input textInRange:marked] : nil, selection);
 }
 
-- (void)handleTextFieldChanged:(UITextField *)field {
-  [self _inputChanged:field];
-}
+- (void)handleTextFieldChanged:(UITextField *)field { [self _inputChanged:field]; }
 
 /// Shared `UITextField` / `UITextView` begin-editing: focus, then any selection queued while unfocused.
 - (void)_didBeginEditingInput:(UIView<UITextInput> *)input {
@@ -254,14 +253,9 @@
   }
 }
 
-- (void)textFieldDidBeginEditing:(UITextField *)textField {
-  [self _didBeginEditingInput:textField];
-}
+- (void)textFieldDidBeginEditing:(UITextField *)textField { [self _didBeginEditingInput:textField]; }
 
-- (void)textFieldDidEndEditing:(UITextField *)textField {
-  (void)textField;
-  [self notifyFocus:NO];
-}
+- (void)textFieldDidEndEditing:(__unused UITextField *)textField { [self notifyFocus:NO]; }
 
 - (void)_selectionChanged:(UIView<UITextInput> *)input {
   const auto st = _state.lock();
@@ -277,9 +271,7 @@
   }
 }
 
-- (void)textFieldDidChangeSelection:(UITextField *)textField {
-  [self _selectionChanged:textField];
-}
+- (void)textFieldDidChangeSelection:(UITextField *)textField { [self _selectionChanged:textField]; }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
   const auto st = _state.lock();
@@ -293,18 +285,11 @@
   return [self _shouldAllowEditForInput:textView currentText:textView.text range:range replacement:text];
 }
 
-- (void)textViewDidBeginEditing:(UITextView *)textView {
-  [self _didBeginEditingInput:textView];
-}
+- (void)textViewDidBeginEditing:(UITextView *)textView { [self _didBeginEditingInput:textView]; }
 
-- (void)textViewDidEndEditing:(UITextView *)textView {
-  (void)textView;
-  [self notifyFocus:NO];
-}
+- (void)textViewDidEndEditing:(__unused UITextView *)textView { [self notifyFocus:NO]; }
 
-- (void)textViewDidChangeSelection:(UITextView *)textView {
-  [self _selectionChanged:textView];
-}
+- (void)textViewDidChangeSelection:(UITextView *)textView { [self _selectionChanged:textView]; }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
   (void)scrollView;
@@ -313,9 +298,7 @@
   }
 }
 
-- (void)textViewDidChange:(UITextView *)textView {
-  [self _inputChanged:textView];
-}
+- (void)textViewDidChange:(UITextView *)textView { [self _inputChanged:textView]; }
 
 #endif
 

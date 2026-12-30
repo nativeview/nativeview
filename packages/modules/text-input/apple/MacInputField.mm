@@ -2,6 +2,10 @@
 
 #if TARGET_OS_OSX
 
+// NSTextField is its field editor's delegate, but the SDK omits this conformance.
+@interface NSTextField (NvFieldEditor) <NSTextViewDelegate>
+@end
+
 namespace {
 
 /// The line fragment padding AppKit lays text field text out with, drawn and in the field editor
@@ -65,8 +69,9 @@ NSRect input_text_rect(NSRect bounds, CGRect content, CGFloat inset, NSFont *fon
   -(BOOL)textView:(NSTextView *)editor shouldChangeTextInRange:(NSRange)range                \
       replacementString:(NSString *)replacement {                                            \
     id delegate = self.delegate;                                                             \
-    return ![delegate respondsToSelector:_cmd] ||                                            \
-           [delegate textView:editor shouldChangeTextInRange:range replacementString:replacement]; \
+    const BOOL allow = ![delegate respondsToSelector:_cmd] ||                                \
+        [delegate textView:editor shouldChangeTextInRange:range replacementString:replacement]; \
+    return allow && [super textView:editor shouldChangeTextInRange:range replacementString:replacement]; \
   }                                                                                          \
   -(BOOL)acceptsFirstResponder {                                                              \
     return !self.refusesFirstResponder && self.isEnabled && self.isSelectable;               \
