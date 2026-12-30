@@ -13,7 +13,7 @@ use std::sync::Arc;
 use nativeview_abi::InteractionEvent;
 use nativeview_accessibility::TableSemantics;
 use nativeview_reactive::{Callback, LocalSignal, ReadSignal, create_effect, untrack};
-use nativeview_style::{PlatformKind, TypedStyle};
+use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{
     AriaRole, Interaction, Overflow, OverflowAnchor, Position, Scroll, ScrollAxes,
@@ -261,7 +261,7 @@ pub fn VirtualGrid2D(
 
     let has_cells = aria.item_role == Some(AriaRole::GridCell);
     let has_rows =
-        base_id.is_some() && PlatformKind::runtime().is_web() && (has_cells || row_semantics.is_some());
+        base_id.is_some() && nativeview_view::is_web_dom_host() && (has_cells || row_semantics.is_some());
 
     let ctx = CellRenderContext {
         ctrl,

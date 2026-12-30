@@ -111,8 +111,9 @@ nv dev --web           # Browser WASM DOM + Semantic HTML5 SSR
 Browse runnable workspace examples right in the repo:
 
 - [`packages/nativeview/examples/`](packages/nativeview/examples/) — bite-sized counter, styled card, headless testing, CBOR RPC, and CRDT multiplayer examples (`cargo run -p nativeview --example 01_counter_headless --features headless`)
-- [`examples/studio-workspace`](examples/studio-workspace) — local-first workspace example with multiplayer cursors, 100k-row virtual list, and docs editor ([Try live](https://nativeview.org/examples/studio/))
-- [`examples/kitchen-sink`](examples/kitchen-sink) — interactive gallery of every `nativeview-ui` primitive, theme polarity, RTL locale, and TV spatial focus ([Try live](https://nativeview.org/examples/kitchen-sink/))
+- [`examples/demos`](examples/demos) — interactive motion, gesture, shader, liquid glass, and control demos ([Try live](https://nativeview.org/demos/))
+- [`examples/studio-workspace`](examples/studio-workspace) — local-first workspace example with multiplayer cursors, 100k-row virtual list, and docs editor
+- [`examples/kitchen-sink`](examples/kitchen-sink) — interactive gallery of every `nativeview-ui` primitive, theme polarity, RTL locale, and TV spatial focus
 - [`examples/fullstack-issues`](examples/fullstack-issues) — end-to-end typed CBOR RPC, streaming Declarative Shadow DOM SSR, optimistic `QueryClient`, and WASI-P2 edge server
 
 ---

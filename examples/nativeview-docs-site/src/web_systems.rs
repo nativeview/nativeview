@@ -41,13 +41,6 @@ pub const LAZY_REALIZED_TABLE_KEYS: &[u64] = &[
 /// `gestures`, `date-text`, `webview`, `web-element`, `haptics`) register lazily inside their
 /// split chunks' `setup: |cx|` hooks.
 pub fn register_shell_web_systems(registry: &mut WebTableRegistry) {
-    register_shell_web_systems_with_island(registry, nativeview_island_web::IslandWebSystem::new());
-}
-
-pub fn register_shell_web_systems_with_island(
-    registry: &mut WebTableRegistry,
-    island: nativeview_island_web::IslandWebSystem,
-) {
     nativeview_adaptive_paint_web::register(registry);
     nativeview_paint_effects_web::register_paint_effects_web(registry);
     nativeview_web_html_web::register_web_html_systems(registry);
@@ -62,23 +55,16 @@ pub fn register_shell_web_systems_with_island(
         .register(nativeview_motion_web::MotionWebSystem::new())
         .register(nativeview_svg_web::SvgWebSystem)
         .register(nativeview_text_input_web::TextInputWebSystem::new());
-    nativeview_island_web::register_island_systems(registry, island);
+    nativeview_island_web::register_island_systems(
+        registry,
+        nativeview_island_web::IslandWebSystem::new(),
+    );
 }
 
 /// Full docs-site `WebTableRegistry` registration used by native SSR/SSG builders and tests.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn register_web_systems(registry: &mut WebTableRegistry) {
-    register_web_systems_with_island(registry, nativeview_island_web::IslandWebSystem::new());
-}
-
-/// Same as [`register_web_systems`], with a custom [`nativeview_island_web::IslandWebSystem`] (e.g.
-/// `with_frame0(...)` during static SSG builds).
-#[cfg(not(target_arch = "wasm32"))]
-pub fn register_web_systems_with_island(
-    registry: &mut WebTableRegistry,
-    island: nativeview_island_web::IslandWebSystem,
-) {
-    register_shell_web_systems_with_island(registry, island);
+    register_shell_web_systems(registry);
     nativeview_checkbox_web::register(registry);
     nativeview_slider_web::register(registry);
     nativeview_progress_web::register(registry);

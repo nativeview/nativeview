@@ -25,7 +25,7 @@ fn sample_manifest() -> AssetManifest {
 #[test]
 fn hydration_bootstrap_script_inlines_hashed_entry_and_escapes_strings() {
     let manifest = sample_manifest();
-    let empty = hydration_bootstrap_script("", &manifest, "", "", &RoutePreloads::default());
+    let empty = hydration_bootstrap_script("", &manifest, "", &RoutePreloads::default());
     assert!(!empty.contains("__NV_DEMOS_MANIFEST__"));
     assert!(empty.contains("from \"/assets/nativeview_docs_site.a1b2c3d4e5f6.js\""));
     assert!(
@@ -33,14 +33,13 @@ fn hydration_bootstrap_script_inlines_hashed_entry_and_escapes_strings() {
         "custom route bootstrap must not fetch api-manifest.nv-api: {empty}"
     );
     assert!(empty.contains(
-        "hydrate_docs_app(\"app\", \"\", \"\", \"\", undefined, undefined, undefined, undefined, undefined, undefined)"
+        "hydrate_docs_app(\"app\", \"\", \"\", undefined, undefined, undefined, undefined, undefined, undefined)"
     ));
     assert!(empty.contains("engine: \"wasm\""));
 
     let script = hydration_bootstrap_script(
         "/nv",
         &manifest,
-        "studio=/nv/assets/s.js",
         "progress=data/progress.aaa.nv-data",
         &RoutePreloads {
             nav_manifest: Some("pages/manifest.nv-nav"),
@@ -54,9 +53,12 @@ fn hydration_bootstrap_script_inlines_hashed_entry_and_escapes_strings() {
     assert!(script.contains("fetch(\"/nv/pages/quickstart.bbb.nv-page\")"));
     assert!(script.contains(&format!("fetch(\"/nv/{API_MANIFEST_FILE_NAME}\")")));
     assert!(!script.contains("apiShard"));
+    assert!(script.contains("const _navManifest = await navManifest;"));
+    assert!(script.contains("const _initialPage = await initialPage;"));
+    assert!(script.contains("const _apiIndex = await apiIndex;"));
     assert!(script.contains("while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;"));
     assert!(script.contains(
-        "hydrate_docs_app(\"app\", \"/nv\", \"studio=/nv/assets/s.js\", \"progress=data/progress.aaa.nv-data\", await navManifest, await initialPage, undefined, undefined, await apiIndex, undefined)"
+        "hydrate_docs_app(\"app\", \"/nv\", \"progress=data/progress.aaa.nv-data\", _navManifest, _initialPage, _prog, _bench, _apiIndex, undefined)"
     ));
     assert_eq!(script.matches("</script>").count(), 1, "script breakout detected: {script}");
     assert!(!script.contains("<!--"), "raw HTML comment leaked into script: {script}");
@@ -64,7 +66,6 @@ fn hydration_bootstrap_script_inlines_hashed_entry_and_escapes_strings() {
     let shard_script = hydration_bootstrap_script(
         "/nv",
         &manifest,
-        "",
         "",
         &RoutePreloads {
             has_api_index: true,
@@ -74,13 +75,12 @@ fn hydration_bootstrap_script_inlines_hashed_entry_and_escapes_strings() {
     );
     assert!(shard_script.contains(&format!("fetch(\"/nv/{API_MANIFEST_FILE_NAME}\")")));
     assert!(shard_script.contains("fetch(\"/nv/api/rust/nativeview-camera.nv-api\")"));
-    assert!(shard_script.contains("await apiIndex, await apiShard)"));
+    assert!(shard_script.contains("_apiIndex, _apiShard)"));
 
     let breakout = hydration_bootstrap_script(
         "/",
         &manifest,
         "x=</script><!--y-->",
-        "",
         &RoutePreloads {
             has_api_index: true,
             ..Default::default()
@@ -160,7 +160,7 @@ fn hydration_bootstrap_script_supports_dual_and_js_only_engines() {
     });
 
     let dual_script =
-        hydration_bootstrap_script("/nv", &dual, "", "", &RoutePreloads::default());
+        hydration_bootstrap_script("/nv", &dual, "", &RoutePreloads::default());
     assert!(
         dual_script.contains("import init from \"/nv/assets/nativeview_docs_site.boot.cccccccccccc.js\""),
         "{dual_script}"
@@ -198,7 +198,7 @@ fn hydration_bootstrap_script_supports_dual_and_js_only_engines() {
     js_only.chunks.clear();
     js_only.wasm_chunks.clear();
     let js_script =
-        hydration_bootstrap_script("/nv", &js_only, "", "", &RoutePreloads::default());
+        hydration_bootstrap_script("/nv", &js_only, "", &RoutePreloads::default());
     assert!(
         js_script.contains("import init from \"/nv/assets/nativeview_docs_site.boot.cccccccccccc.js\""),
         "{js_script}"
@@ -295,44 +295,6 @@ fn docs_head_preloads_emits_hashed_js_wasm_chunks_and_optional_api_index() {
 }
 
 #[test]
-fn island_head_preloads_and_body_scripts_exclude_docs_site_wasm() {
-    let head = island_head_preloads(
-        "/nv",
-        "examples/_islands/kitchen-sink/dist/nativeview_web_shell.abc123.js",
-        Some("examples/_islands/kitchen-sink/dist/nativeview_web_shell.998877.wasm"),
-    );
-    assert!(
-        head.contains("<link rel=\"modulepreload\" href=\"/nv/examples/_islands/kitchen-sink/dist/nativeview_web_shell.abc123.js\">"),
-        "{head}"
-    );
-    assert!(
-        head.contains("<link rel=\"preload\" href=\"/nv/examples/_islands/kitchen-sink/dist/nativeview_web_shell.998877.wasm\" as=\"fetch\" crossorigin>"),
-        "{head}"
-    );
-    assert!(!head.contains("nativeview_docs_site"), "{head}");
-
-    let body = island_example_body_scripts("/nv");
-    assert!(body.contains("data-nv-example-chrome"), "{body}");
-    assert!(body.contains("data-nv-island-boot"), "{body}");
-    assert!(body.contains("location.assign(\"/nv/docs/?search=1\")"), "{body}");
-    assert!(body.contains("portal-suspend-btn"), "{body}");
-    assert!(
-        body.contains("\"Suspend example\""),
-        "WCAG 2.5.3: visible 'Suspend' button must carry 'Suspend example' aria-label: {body}"
-    );
-    assert!(
-        !body.contains("\"Pause example\""),
-        "WCAG 2.5.3: stale 'Pause example' aria-label must not appear: {body}"
-    );
-    assert!(body.contains("portal-reset-btn"), "{body}");
-    assert!(body.contains("docs-theme-toggle"), "{body}");
-    assert!(body.contains("docs-theme-mode-"), "{body}");
-    assert!(!body.contains("hydrate_docs_app"), "{body}");
-    assert!(!body.contains("nativeview_docs_site"), "{body}");
-    assert_eq!(body.matches("</script>").count(), 2, "script breakout: {body}");
-}
-
-#[test]
 fn docs_chrome_preloads_and_declares_self_hosted_fonts() {
     let chrome = docs_head_chrome("/nv");
     assert!(chrome.contains("<link rel=\"preload\" href=\"/nv/assets/fonts/inter-latin.woff2\" as=\"font\" type=\"font/woff2\" crossorigin>"));
@@ -372,4 +334,84 @@ fn minimal_favicon_ico_has_valid_header_and_size() {
     assert_eq!(ico[7], 16);
     assert_eq!(u32::from_le_bytes(ico[14..18].try_into().unwrap()), 176);
     assert_eq!(u32::from_le_bytes(ico[18..22].try_into().unwrap()), 22);
+}
+
+#[test]
+fn hydration_bootstrap_script_loads_swapped_route_chunks_after_pre_hydration_nav() {
+    let manifest = sample_manifest();
+    let json = format_route_chunks_json(&[
+        ("/", &["docs_landing"]),
+        ("/progress/", &["docs_progress"]),
+        ("/empty", &[]),
+        ("/</script><!--", &["bad</script>"]),
+    ]);
+    assert!(json.contains("\"/\":[\"docs_landing\"]"), "{json}");
+    assert!(json.contains("\"/progress\":[\"docs_progress\"]"), "{json}");
+    assert!(!json.contains("/empty"), "{json}");
+    assert!(!json.contains("</script>"), "{json}");
+    assert!(!json.contains("<!--"), "{json}");
+
+    let preloads = RoutePreloads {
+        nav_manifest: Some("pages/manifest.nv-nav"),
+        initial_page: Some("pages/home.aaa.nv-page"),
+        has_api_index: true,
+        api_crate_shard: Some("nativeview-view"),
+        route_chunks_json: Some(&json),
+        ..Default::default()
+    };
+    let assert_sync_script = |script: &str, hydrate_call: &str| {
+        let resolve_pos = script.find("const _apiShard = await apiShard;").expect("hoisted preload await");
+        let loop_pos = script.find("for (;;)").expect("re-entrant nav/chunk loop");
+        let nav_pos = script.find("while (document.__nvHost?.nav?.app)").expect("nav await");
+        let load_pos = script.find("document.__nvHost.loadChunk(id)").expect("post-nav chunk load");
+        let break_pos = script.find("if (!document.__nvHost?.nav?.app && _normPath() === _np) break;").expect("post-load recheck");
+        let hyd_pos = script.find(hydrate_call).expect("hydrate call");
+        assert!(resolve_pos < loop_pos && loop_pos < nav_pos && nav_pos < load_pos && load_pos < break_pos && break_pos < hyd_pos, "{script}");
+        let after_break = &script[break_pos..hyd_pos + hydrate_call.len() + 120];
+        assert!(!after_break.contains("await "), "no await may occur between loop exit and hydrate_docs_app: {after_break}");
+        assert!(script.contains("const _nb = \"/nv\";"), "normalize_base_path must add leading slash: {script}");
+        assert!(script.contains("location.pathname === _nb || location.pathname.startsWith(_nb + \"/\")"), "{script}");
+        assert!(script.contains("Object.hasOwn(_rm, _np)"), "{script}");
+        assert!(script.contains("_fetchBin(_ds.get(\"progress\"))"), "{script}");
+        assert!(script.contains("_fetchBin(_ds.get(\"benchmarks\"))"), "{script}");
+        assert!(script.contains("_prog, _bench"), "{script}");
+        assert_eq!(script.matches("</script>").count(), 1, "{script}");
+    };
+
+    // Pure-WASM script with non-leading-slash base_path ("nv/") and all preloads populated.
+    let script = hydration_bootstrap_script(
+        "nv/",
+        &manifest,
+        "progress=data/progress.aaa.nv-data;benchmarks=data/benchmarks.bbb.nv-data",
+        &preloads,
+    );
+    assert_sync_script(&script, "hydrate_docs_app(");
+
+    // Dual/JS-fallback script parity.
+    let mut dual = sample_manifest();
+    dual.js_fallback = Some(JsFallbackAssets {
+        shim: AssetRecord { path: "assets/shim.a.js".into(), hash: "a".into(), raw_bytes: 1, gz_bytes: None, br_bytes: None, integrity: None },
+        app: AssetRecord { path: "assets/app.b.js".into(), hash: "b".into(), raw_bytes: 1, gz_bytes: None, br_bytes: None, integrity: None },
+        shared: None,
+        chunks: Default::default(),
+    });
+    let dual_script = hydration_bootstrap_script(
+        "nv/",
+        &dual,
+        "progress=data/progress.aaa.nv-data;benchmarks=data/benchmarks.bbb.nv-data",
+        &preloads,
+    );
+    assert_sync_script(&dual_script, "mod.hydrate_docs_app(");
+
+    // Unsplit build (no route_chunks_json) still emits dataset sync when encoded_data_srcs is non-empty.
+    let unsplit = hydration_bootstrap_script(
+        "",
+        &manifest,
+        "progress=data/progress.aaa.nv-data;benchmarks=data/benchmarks.bbb.nv-data",
+        &RoutePreloads::default(),
+    );
+    assert!(unsplit.contains("const _rm = {};"), "{unsplit}");
+    assert!(unsplit.contains("for (;;)"), "{unsplit}");
+    assert!(unsplit.contains("_fetchBin(_ds.get(\"progress\"))"), "{unsplit}");
+    assert!(unsplit.contains("_fetchBin(_ds.get(\"benchmarks\"))"), "{unsplit}");
 }

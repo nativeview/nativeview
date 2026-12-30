@@ -7,7 +7,6 @@ pub mod examples;
 mod strip;
 pub mod hero;
 mod hero_card;
-pub mod island_page;
 pub mod progression;
 
 use std::sync::{Arc, OnceLock};
@@ -77,15 +76,9 @@ define_routes! {
             let _ = cx;
         })]
         Benchmarks,
-        #[route("/examples", title = "Interactive Examples", split = "docs_examples")]
+        #[route("/examples", title = "Examples", split = "docs_examples")]
         #[view(|| ExamplesGalleryPage::new())]
         Examples,
-        #[route("/examples/studio", title = "Aether Workspace + NV Studio")]
-        #[view(|| island_page::ExampleIslandPage::new("studio"))]
-        Studio,
-        #[route("/examples/kitchen-sink", title = "NV Kitchen Sink Gallery")]
-        #[view(|| island_page::ExampleIslandPage::new("kitchen-sink"))]
-        KitchenSink,
         #[route("/demos", title = "Demos", split = "docs_demos")]
         #[view(|| crate::demos::DemosCatalogPage::new(), setup: |cx| {
             crate::demos::setup_demos_catalog_web(cx);
@@ -211,8 +204,7 @@ pub(crate) fn hairline_frame_style(theme: &Theme) -> TypedStyle {
         .overflow_mode(Overflow::Hidden)
 }
 
-/// Hairline-divided `SpanGrid` container shared across landing pillars, showcase strips, and
-/// examples applications.
+/// Hairline-divided `SpanGrid` container shared across landing pillars and showcase strips.
 pub(crate) fn hairline_grid_frame(
     state: DocsState,
     cols: u16,
@@ -229,7 +221,7 @@ pub(crate) fn hairline_grid_frame(
         )
 }
 
-/// Modifier list setting `<a href>` plus `data-nv-hard-nav="true"` for external / standalone WASM links.
+/// Modifier list setting `<a href>` plus `data-nv-hard-nav="true"` for external links and deep links.
 pub(crate) fn hard_nav_link_mod(href: String) -> ModifierList {
     let mut mods = ModifierList::new();
     mods.push(link_href_modifier(href));
@@ -330,44 +322,44 @@ pub(crate) fn SiteFooter() -> impl View {
         .flex_wrap(FlexWrap::Wrap)
         .at(MediaQuery::max_width(959), RowPatch::new().flex_col());
 
-    type FooterLink = (&'static str, &'static str, bool);
+    type FooterLink = (&'static str, &'static str);
     let columns: [(&'static str, &[FooterLink]); 4] = [
         (
             "Getting started",
             &[
-                ("Introduction", "/docs", false),
-                ("Quickstart", "/docs/getting-started/quickstart", false),
-                ("Why Native View", "/docs/getting-started/why-nativeview", false),
-                ("Companion app", "/download", false),
-                ("Examples", "/examples", false),
-                ("Demos", "/demos", false),
+                ("Introduction", "/docs"),
+                ("Quickstart", "/docs/getting-started/quickstart"),
+                ("Why Native View", "/docs/getting-started/why-nativeview"),
+                ("Companion app", "/download"),
+                ("Examples", "/examples"),
+                ("Demos", "/demos"),
             ],
         ),
         (
             "Guides",
             &[
-                ("UI components", "/docs/guides/ui-components", false),
-                ("Styling and theming", "/docs/guides/styling", false),
-                ("Native OS controls", "/docs/guides/native-controls", false),
-                ("Routing", "/docs/guides/routing", false),
+                ("UI components", "/docs/guides/ui-components"),
+                ("Styling and theming", "/docs/guides/styling"),
+                ("Native OS controls", "/docs/guides/native-controls"),
+                ("Routing", "/docs/guides/routing"),
             ],
         ),
         (
             "Platforms",
             &[
-                ("Platform overview", "/docs/hosts/overview", false),
-                ("Apple AppKit & UIKit", "/docs/hosts/apple-ios-macos", false),
-                ("Windows", "/docs/hosts/windows-rnw", false),
-                ("Web & SSR", "/docs/hosts/web-wasm-ssr", false),
+                ("Platform overview", "/docs/hosts/overview"),
+                ("Apple AppKit & UIKit", "/docs/hosts/apple-ios-macos"),
+                ("Windows", "/docs/hosts/windows-rnw"),
+                ("Web & SSR", "/docs/hosts/web-wasm-ssr"),
             ],
         ),
         (
             "Reference",
             &[
-                ("Progress", "/progress", false),
-                ("Benchmarks", "/benchmarks", false),
-                ("Benchmark methodology", "/docs/reference/benchmarks", false),
-                ("GitHub ↗", GITHUB_REPO_URL, true),
+                ("Progress", "/progress"),
+                ("Benchmarks", "/benchmarks"),
+                ("Benchmark methodology", "/docs/reference/benchmarks"),
+                ("GitHub ↗", GITHUB_REPO_URL),
             ],
         ),
     ];
@@ -377,27 +369,23 @@ pub(crate) fn SiteFooter() -> impl View {
         .map(|(heading, links)| {
             let link_views: Vec<AnyView> = links
                 .iter()
-                .map(|(label, raw_target, hard_nav)| {
+                .map(|(label, raw_target)| {
                     let is_ext = raw_target.starts_with("https://");
                     let href = if is_ext {
                         (*raw_target).to_string()
-                    } else if *hard_nav {
-                        resolve_example_app_href(&config.base_path, raw_target)
                     } else {
                         config.resolve_href(raw_target)
                     };
-                    let spa_target = (!is_ext && !*hard_nav).then(|| DocsRoute::new(raw_target));
-                    let is_hard = *hard_nav || is_ext;
-                    let mut mods = if is_hard {
-                        hard_nav_link_mod(href)
+                    let spa_target = (!is_ext).then(|| DocsRoute::new(raw_target));
+                    let mods = if is_ext {
+                        let mut list = hard_nav_link_mod(href);
+                        list.extend_list(external_link_modifier(raw_target));
+                        list
                     } else {
                         let mut list = ModifierList::new();
                         list.push(link_href_modifier(href));
                         list
                     };
-                    if is_ext {
-                        mods.extend_list(external_link_modifier(raw_target));
-                    }
 
                     AnyView::new(
                         Node::new()
@@ -531,15 +519,4 @@ pub(crate) fn SiteFooter() -> impl View {
                         ),
                 ),
         )
-}
-
-/// Build a trailing-slash href for standalone lazy-loaded example apps (`/examples/studio/`, `/examples/kitchen-sink/`).
-pub(crate) fn resolve_example_app_href(base_path: &str, app_path: &str) -> String {
-    let clean_base = base_path.trim().trim_matches('/');
-    let clean_app = app_path.trim().trim_matches('/');
-    if clean_base.is_empty() {
-        format!("/{clean_app}/")
-    } else {
-        format!("/{clean_base}/{clean_app}/")
-    }
 }

@@ -130,7 +130,11 @@ export async function runMotionStageScenarios({
 
     // FLIP reorder + chip expand, then capture mid-interaction shot while animations & expanded state show.
     await realClick(cdp, `[data-testid="pg-mod-motion-reorder"]`);
-    await cdp.waitFor(`(document.querySelector('[data-testid="pg-mod-motion-flip-status"]')?.textContent || "").startsWith("Group")`, 3000, "FLIP reorder status");
+    await cdp.waitFor(
+      `document.querySelector('[data-testid="pg-mod-motion-grid"] [data-testid^="pg-mod-motion-chip-"]')?.dataset?.testid === "pg-mod-motion-chip-3"`,
+      3000,
+      "FLIP reorder moves Group chip first"
+    );
     await realClick(cdp, `[data-testid="pg-mod-motion-chip-2"]`);
     await cdp.waitFor(`(document.querySelector('[data-testid="pg-mod-motion-flip-status"]')?.textContent || "") === "Expanded: FLIP"`, 3000, "FLIP chip expanded");
     await new Promise((r) => setTimeout(r, 80));

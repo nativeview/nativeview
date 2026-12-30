@@ -1,4 +1,4 @@
-//! Hybrid hover-to-wake demo gallery card and standalone full-application cards for `/demos`.
+//! Hybrid hover-to-wake demo gallery card for `/demos`.
 
 use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_demos::{DemoSpec, build_demo_preview};
@@ -12,35 +12,10 @@ use nativeview_ui::{Separator, link_href_modifier, use_theme};
 use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component};
 
 use crate::demos::lazy_live_demo_view;
-use crate::landing::{hard_nav_link_mod, resolve_example_app_href, typo};
+use crate::landing::typo;
 
 /// Hover-intent delay before swapping a gallery card from static preview to live mini-stage.
 const HOVER_INTENT_MS: u32 = 120;
-
-pub(super) struct FullAppLink {
-    pub id: &'static str,
-    pub route: &'static str,
-    pub title: &'static str,
-    pub tagline: &'static str,
-    pub aria_label: &'static str,
-}
-
-pub(super) const FULL_APP_LINKS: &[FullAppLink] = &[
-    FullAppLink {
-        id: "studio",
-        route: "/examples/studio",
-        title: "Workspace",
-        tagline: "Multi-pane issue tracker, docs workbench, virtualized list, and offline sync.",
-        aria_label: "Open Workspace full application",
-    },
-    FullAppLink {
-        id: "kitchen-sink",
-        route: "/examples/kitchen-sink",
-        title: "Component gallery",
-        tagline: "Interactive showcase of UI components with theme, density, locale, overlays, canvas, and error recovery.",
-        aria_label: "Open Component gallery full application",
-    },
-];
 
 /// Interactive demo gallery card with hybrid hover-to-wake staging.
 ///
@@ -271,77 +246,4 @@ pub(super) fn DemoGalleryCard(spec: &'static DemoSpec) -> impl View {
                         ),
                 ),
         )
-}
-
-pub(super) fn full_app_card(base_path: &str, app: &'static FullAppLink) -> AnyView {
-    let href = resolve_example_app_href(base_path, app.route);
-    AnyView::new(
-        Node::new()
-            .test_id(format!("demo-full-app-{}", app.id))
-            .style(move || {
-                let theme = use_theme();
-                let strong = theme.border.strong;
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .min_width_px(0.0)
-                    .flex_col()
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .gap(16.0)
-                    .padding(20.0)
-                    .radius(card_radius(&theme))
-                    .border(1.0, theme.border.default)
-                    .bg(surface::elevated(&theme))
-                    .transition_colors()
-                    .duration_ms(press_ms(&theme))
-                    .ease_out()
-                    .on_hover_with(|p| p.border_color(strong))
-            })
-            .child(
-                Node::new()
-                    .style(TypedStyle::new().flex_col().gap(6.0))
-                    .child(
-                        Node::new()
-                            .style(
-                                TypedStyle::new()
-                                    .width_pct(100.0)
-                                    .flex_row()
-                                    .justify_content(FlexJustify::SpaceBetween)
-                                    .align_items(FlexAlign::Center)
-                                    .gap(8.0),
-                            )
-                            .child(Text(app.title).style(move || {
-                                let theme = use_theme();
-                                typo::body(&theme)
-                                    .font_weight(600)
-                                    .color(theme.text.primary)
-                            }))
-                            .child(Text("Full App").style(move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.caption.size)
-                                    .color(theme.text.tertiary)
-                                    .white_space(WhiteSpace::NoWrap)
-                            })),
-                    )
-                    .child(Text(app.tagline).style(move || typo::small(&use_theme()))),
-            )
-            .child(
-                Node::new()
-                    .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center))
-                    .child(
-                        Node::new()
-                            .test_id(format!("demo-full-app-open-{}", app.id))
-                            .aria(AriaProps::new().role(AriaRole::Link).label(app.aria_label))
-                            .with(focusable_mod())
-                            .with(hard_nav_link_mod(href))
-                            .style(move || quiet_row(&use_theme()).padding_xy(4.0, 2.0))
-                            .child(Text("Open app →").style(move || {
-                                let theme = use_theme();
-                                typo::small(&theme)
-                                    .font_weight(500)
-                                    .color(theme.text.link)
-                            })),
-                    ),
-            ),
-    )
 }

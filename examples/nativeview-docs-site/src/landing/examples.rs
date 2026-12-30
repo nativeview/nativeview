@@ -1,13 +1,11 @@
-//! Examples gallery page (`/examples/`): standalone example applications and a master-detail
-//! split-rail playground explorer backed by WAI-ARIA tabs and [`LiveDemoView`].
+//! Examples gallery page (`/examples/`): master-detail split-rail playground explorer backed by
+//! WAI-ARIA tabs and [`LiveDemoView`].
 
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
-use nativeview_docs::tokens::{active_fill, quiet_row, surface};
-use nativeview_docs::{
-    DocsRoute, DocsState, LiveDemoView, focusable_mod, navigate_to, use_docs_state,
-};
+use nativeview_docs::tokens::{active_fill, quiet_row};
+use nativeview_docs::{DocsRoute, LiveDemoView, focusable_mod, navigate_to, use_docs_state};
 use nativeview_island::IslandTrigger;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{TypedStyle, tw};
@@ -22,9 +20,7 @@ use nativeview_view::{
     AnyView, AriaProps, ModifierList, Node, Show, Text, TypedEventModifier, View, component,
 };
 
-use crate::landing::{
-    SiteFooter, hairline_grid_frame, hard_nav_link_mod, resolve_example_app_href, typo,
-};
+use crate::landing::{SiteFooter, typo};
 
 struct PlaygroundSpec {
     id: &'static str,
@@ -86,93 +82,6 @@ const PLAYGROUND_SPECS: &[PlaygroundSpec] = &[
     },
 ];
 
-struct StandaloneAppSpec {
-    card_test_id: &'static str,
-    launch_test_id: &'static str,
-    app_route: &'static str,
-    title: &'static str,
-    aria_label: &'static str,
-    description: &'static str,
-}
-
-const STANDALONE_APPS: [StandaloneAppSpec; 2] = [
-    StandaloneAppSpec {
-        card_test_id: "example-card-studio",
-        launch_test_id: "example-launch-studio",
-        app_route: "/examples/studio",
-        title: "Workspace",
-        aria_label: "Open Workspace example",
-        description: "Multi-pane issue tracker, docs workbench, virtualized list, and offline sync.",
-    },
-    StandaloneAppSpec {
-        card_test_id: "example-card-kitchen-sink",
-        launch_test_id: "example-launch-kitchen-sink",
-        app_route: "/examples/kitchen-sink",
-        title: "Component gallery",
-        aria_label: "Open Component gallery example",
-        description: "Interactive showcase of UI components with theme, density, locale, overlays, canvas, and error recovery.",
-    },
-];
-
-fn standalone_app_cell(
-    state: DocsState,
-    base_path: &str,
-    spec: &'static StandaloneAppSpec,
-) -> AnyView {
-    let href = resolve_example_app_href(base_path, spec.app_route);
-
-    AnyView::new(
-        Node::new()
-            .test_id(spec.card_test_id)
-            .style(move || {
-                let theme = state.theme();
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .min_width_px(0.0)
-                    .flex_col()
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .gap(16.0)
-                    .padding(24.0)
-                    .bg(surface::elevated(&theme))
-            })
-            .child(
-                Node::new()
-                    .style(TypedStyle::new().flex_col().gap(8.0))
-                    .child(Text(spec.title).style(move || {
-                        let theme = state.theme();
-                        typo::body(&theme)
-                            .font_weight(600)
-                            .color(theme.text.primary)
-                    }))
-                    .child(
-                        Text(spec.description)
-                            .style(move || typo::small(&state.theme())),
-                    ),
-            )
-            .child(
-                Node::new()
-                    .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center))
-                    .child(
-                        Node::new()
-                            .test_id(spec.launch_test_id)
-                            .aria(AriaProps::new().role(AriaRole::Link).label(spec.aria_label))
-                            .with(focusable_mod())
-                            .with(hard_nav_link_mod(href))
-                            .style(move || {
-                                let theme = state.theme();
-                                quiet_row(&theme).padding_xy(4.0, 2.0)
-                            })
-                            .child(Text("Open →").style(move || {
-                                let theme = state.theme();
-                                typo::small(&theme)
-                                    .font_weight(500)
-                                    .color(theme.text.link)
-                            })),
-                    ),
-            ),
-    )
-}
-
 fn horizontal_arrow_mod(active_pg_id: LocalSignal<&'static str>) -> ModifierList {
     let mut mods = ModifierList::new();
     mods.push(TypedEventModifier::<Interaction> {
@@ -215,16 +124,11 @@ pub fn ExamplesGalleryPage() -> impl View {
         .max_width_px(1180.0)
         .flex_col()
         .padding_xy(32.0, 48.0)
-        .gap(48.0)
+        .gap(36.0)
         .at(
             MediaQuery::max_width(959),
-            RowPatch::new().padding_xy(16.0, 32.0),
+            RowPatch::new().padding_xy(16.0, 32.0).gap(28.0),
         );
-
-    let standalone_cells: Vec<AnyView> = STANDALONE_APPS
-        .iter()
-        .map(|spec| standalone_app_cell(state, &config.base_path, spec))
-        .collect();
 
     let split_style = TypedStyle::new()
         .width_pct(100.0)
@@ -252,7 +156,7 @@ pub fn ExamplesGalleryPage() -> impl View {
                 .width_pct(100.0)
                 .flex_row()
                 .flex_wrap(FlexWrap::Wrap)
-                .gap(4.0),
+                .gap(6.0),
         );
 
     let tab_views: Vec<AnyView> = PLAYGROUND_SPECS
@@ -279,7 +183,20 @@ pub fn ExamplesGalleryPage() -> impl View {
                             } else {
                                 ColorRgba::TRANSPARENT
                             })
-                            .at(MediaQuery::max_width(959), RowPatch::new().width_auto());
+                            .at(
+                                MediaQuery::max_width(959),
+                                RowPatch::new()
+                                    .width_auto()
+                                    .padding_xy(10.0, 6.0)
+                                    .border(
+                                        1.0,
+                                        if active {
+                                            theme.border.strong
+                                        } else {
+                                            theme.border.default
+                                        },
+                                    ),
+                            );
                         if active {
                             let fill = active_fill(&theme);
                             style = style.on_hover_with(|p| p.bg(fill));
@@ -468,43 +385,14 @@ pub fn ExamplesGalleryPage() -> impl View {
                                 .child(Text("Examples").style(move || typo::h1(&state.theme()))),
                         )
                         .child(
-                            Text("Run standalone example applications or try individual components and subsystems inline.")
+                            Text("Try components, theming, routing, vector canvas, and offline sync inline, or inspect each playground's source code.")
                                 .style(move || typo::body(&state.theme())),
                         ),
                 )
                 .child(
                     Node::new()
-                        .test_id("examples-wasm-apps")
-                        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(16.0))
-                        .child(
-                            Node::new()
-                                .aria(AriaProps::new().role(AriaRole::Heading).level(2))
-                                .child(
-                                    Text("Applications").style(move || typo::h2(&state.theme())),
-                                ),
-                        )
-                        .child(hairline_grid_frame(state, 2, 767, standalone_cells)),
-                )
-                .child(
-                    Node::new()
                         .test_id("examples-playgrounds-section")
-                        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(16.0))
-                        .child(
-                            Node::new()
-                                .style(TypedStyle::new().flex_col().gap(4.0))
-                                .child(
-                                    Node::new()
-                                        .aria(AriaProps::new().role(AriaRole::Heading).level(2))
-                                        .child(
-                                            Text("Playgrounds")
-                                                .style(move || typo::h2(&state.theme())),
-                                        ),
-                                )
-                                .child(
-                                    Text("Pick a playground to interact with it inline or inspect its source code.")
-                                        .style(move || typo::small(&state.theme())),
-                                ),
-                        )
+                        .style(TypedStyle::new().width_pct(100.0).flex_col())
                         .child(
                             TabsRoot::new()
                                 .orientation(Orientation::Vertical)

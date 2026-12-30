@@ -21,7 +21,7 @@ use nativeview_abi::InteractionEvent;
 use nativeview_accessibility::{AriaTableIndex, TableSemantics};
 use nativeview_collection_view::prelude::{CellAt, EditOn, Field, Line};
 use nativeview_reactive::{LocalSignal, Memo, ReadSignal, StoredValue, create_effect, untrack};
-use nativeview_style::{PlatformKind, TypedStyle};
+use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, AriaTriState, UserSelect};
 use nativeview_view::{
@@ -411,10 +411,11 @@ impl Sheet {
     }
 }
 
-/// Whether the cells of a line belong to a row, which then has the level. That is so in browsers. Elsewhere the first
-/// cell of a line has it.
+/// Whether the cells of a line belong to a row, which then has the level. Shares
+/// [`nativeview_view::is_web_dom_host`] with `VirtualGrid2D` so `Table` and its grid always agree
+/// across `wasm32`, native Web SSR (`HostToolkit::WebDom`), and style-only Web previews.
 fn has_rows() -> bool {
-    PlatformKind::runtime().is_web()
+    nativeview_view::is_web_dom_host()
 }
 
 /// Says where a cell is among all, for screen readers.
@@ -427,4 +428,49 @@ fn counted(slot: RecycledCell) -> impl Modifier {
                 .col_index(AriaTableIndex(*column as u32));
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use nativeview_abi::{FrameId, SurfaceId};
+    use nativeview_interop::traits::{HostToolkit, ReactiveTraitStore, TraitStore};
+    use nativeview_style::{PlatformKind, scoped_runtime_platform_kind};
+    use nativeview_view::{ReactiveSurface, TraitProvider, ViewFn};
+
+    use super::has_rows;
+
+    fn eval_has_rows(toolkit: HostToolkit) -> bool {
+        let mut raw = TraitStore::new();
+        raw.set::<HostToolkit>(toolkit);
+        let traits = ReactiveTraitStore::new_root(raw);
+        let seen = Rc::new(Cell::new(false));
+        let seen_mount = Rc::clone(&seen);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let seen_inner = Rc::clone(&seen_mount);
+            TraitProvider::new(
+                traits,
+                ViewFn::new(move |_cx, _target| {
+                    seen_inner.set(has_rows());
+                }),
+            )
+        });
+        let _ = surface.render_nv02_slice(FrameId(1));
+        seen.get()
+    }
+
+    #[test]
+    fn has_rows_matches_web_dom_during_native_ssr() {
+        let _native = scoped_runtime_platform_kind(PlatformKind::Macos);
+        assert!(
+            eval_has_rows(HostToolkit::WebDom),
+            "native Web SSR (HostToolkit::WebDom) must emit row wrappers matching wasm32 hydration"
+        );
+        assert!(
+            !eval_has_rows(HostToolkit::Skia),
+            "non-Web hosts must keep flat table cells"
+        );
+    }
 }

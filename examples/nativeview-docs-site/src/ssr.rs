@@ -58,13 +58,9 @@ pub struct DocsSsr {
 
 /// Constructs a docs [`WebBackend`] with all docs web table systems registered (reusable across
 /// static SSR pages on a thread via [`render_docs_ssr_with_backend`]).
-pub fn new_docs_web_backend(island_frame0: Option<nativeview_island_web::IslandFrame0>) -> WebBackend {
+pub fn new_docs_web_backend() -> WebBackend {
     let mut backend = WebBackend::new();
-    let island = match island_frame0 {
-        Some(f) => nativeview_island_web::IslandWebSystem::new().with_frame0(f),
-        None => nativeview_island_web::IslandWebSystem::new(),
-    };
-    crate::register_web_systems_with_island(backend.table_registry_mut(), island);
+    crate::register_web_systems(backend.table_registry_mut());
     backend
 }
 
@@ -79,6 +75,8 @@ fn render_store(
     base_path: &str,
     viewport: DocsViewport,
 ) -> ReactiveSurface {
+    let _platform =
+        nativeview_style::scoped_runtime_platform_kind(nativeview_style::PlatformKind::Web);
     let mut surface =
         host.mount_eager(SurfaceId::ROOT, Arc::clone(site), route, base_path, viewport);
     {
@@ -103,18 +101,7 @@ fn os_host(appearance: Appearance, api_index: Option<&Arc<ApiIndex>>) -> DocsHos
 
 /// Renders `route` of `site` for static output: base page plus appearance `<head>` markup.
 pub fn render_docs_ssr(site: &Arc<CompiledSite>, route: &str, base_path: &str, viewport: DocsViewport) -> Result<DocsSsr, String> {
-    render_docs_ssr_with_api(site, None, route, base_path, viewport, None)
-}
-
-/// Renders `route` of `site` with an optional island Frame-0 SSR renderer (`IslandFrame0`).
-pub fn render_docs_ssr_with_island(
-    site: &Arc<CompiledSite>,
-    route: &str,
-    base_path: &str,
-    viewport: DocsViewport,
-    island_frame0: Option<nativeview_island_web::IslandFrame0>,
-) -> Result<DocsSsr, String> {
-    render_docs_ssr_with_api(site, None, route, base_path, viewport, island_frame0)
+    render_docs_ssr_with_api(site, None, route, base_path, viewport)
 }
 
 /// Renders `route` of `site` against an existing [`WebBackend`] (avoiding per-page backend +
@@ -163,6 +150,8 @@ fn render_page(
     base_path: &str,
     viewport: DocsViewport,
 ) -> Result<DocsSsr, String> {
+    let _platform =
+        nativeview_style::scoped_runtime_platform_kind(nativeview_style::PlatformKind::Web);
     let host = os_host(BASE, api_index);
     let mut surface = render_store(backend, &host, site, route, base_path, viewport);
     let chunks = surface.mounted_split_chunks().iter().copied().collect();
@@ -197,22 +186,21 @@ fn render_page(
     Ok(DocsSsr { output, head, chunks })
 }
 
-/// Renders `route` of `site` with optional cached [`ApiIndex`] and island Frame-0 SSR renderer.
+/// Renders `route` of `site` with an optional cached [`ApiIndex`].
 pub fn render_docs_ssr_with_api(
     site: &Arc<CompiledSite>,
     api_index: Option<&Arc<ApiIndex>>,
     route: &str,
     base_path: &str,
     viewport: DocsViewport,
-    island_frame0: Option<nativeview_island_web::IslandFrame0>,
 ) -> Result<DocsSsr, String> {
-    let backend = new_docs_web_backend(island_frame0);
+    let backend = new_docs_web_backend();
     render_page(&backend, site, api_index, route, base_path, viewport)
 }
 
 /// Renders the base appearance of an embedded route (tests and tooling).
 pub fn render_nv_docs_ssr(route: &str, base_path: &str, viewport: DocsViewport) -> Result<SsrOutput, String> {
-    let backend = new_docs_web_backend(None);
+    let backend = new_docs_web_backend();
     let surface = render_store(&backend, &os_host(BASE, None), &embedded_compiled_site(), route, base_path, viewport);
     Ok(backend.render_ssr(surface.store()))
 }
@@ -281,7 +269,7 @@ fn theme_color_metas() -> String {
 pub fn appearance_overrides(route: &str, appearance: Appearance) -> Result<Vec<SsrStyleOverride>, String> {
     let site = embedded_compiled_site();
     let viewport = DocsViewport::desktop_default();
-    let backend = new_docs_web_backend(None);
+    let backend = new_docs_web_backend();
     let base = render_store(&backend, &os_host(BASE, None), &site, route, "", viewport);
     let variant = render_store(&backend, &os_host(appearance, None), &site, route, "", viewport);
     ssr_style_overrides_with_naming(
@@ -299,6 +287,8 @@ mod tests {
 
     #[test]
     fn reconcile_only_ssr_matches_full_web_backend_commit_byte_for_byte() {
+        let _platform =
+            nativeview_style::scoped_runtime_platform_kind(nativeview_style::PlatformKind::Web);
         let site = embedded_compiled_site();
         let viewport = DocsViewport::desktop_default();
         for route in [
@@ -314,7 +304,7 @@ mod tests {
         ] {
             // Reference path: full `WebBackend::commit_to` on base and every appearance variant.
             let mut ref_base = os_host(BASE, None).mount_eager(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
-            let mut ref_backend = new_docs_web_backend(None);
+            let mut ref_backend = new_docs_web_backend();
             {
                 let _enter = ref_base.runtime().enter();
                 provide_root_host_traits(PlatformOs::Web, &ref_backend.host_environment_batch());
@@ -325,7 +315,7 @@ mod tests {
             let mut ref_nodes = String::new();
             for appearance in VARIANTS {
                 let mut var_surface = os_host(appearance, None).mount_eager(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
-                let mut var_backend = new_docs_web_backend(None);
+                let mut var_backend = new_docs_web_backend();
                 {
                     let _enter = var_surface.runtime().enter();
                     provide_root_host_traits(PlatformOs::Web, &var_backend.host_environment_batch());
@@ -343,7 +333,7 @@ mod tests {
             }
 
             // Fast path: `reconcile_frame`-only stores + cached `SsrBaseStyleSnapshot` + reused backend.
-            let shared_backend = new_docs_web_backend(None);
+            let shared_backend = new_docs_web_backend();
             let (fast_out, fast_head) =
                 render_docs_ssr_with_backend(&shared_backend, &site, None, route, "", viewport)
                     .expect("fast SSR");
@@ -359,9 +349,11 @@ mod tests {
 
     #[test]
     fn split_routes_discover_expected_initial_chunks_and_hydrate_cleanly() {
+        let _platform =
+            nativeview_style::scoped_runtime_platform_kind(nativeview_style::PlatformKind::Web);
         let site = embedded_compiled_site();
         let viewport = DocsViewport::desktop_default();
-        let backend = new_docs_web_backend(None);
+        let backend = new_docs_web_backend();
 
         let expected: &[(&str, &[&str])] = &[
             ("/", &["docs_landing"]),
@@ -455,6 +447,8 @@ mod tests {
 
     #[test]
     fn api_linked_pages_hydrate_cleanly_with_slim_manifest_and_stored_refs() {
+        let _platform =
+            nativeview_style::scoped_runtime_platform_kind(nativeview_style::PlatformKind::Web);
         use nativeview_mdx::{
             ApiCrate, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberExample,
             ApiMemberKind, CompileOptions, CompiledPage, SiteSource, compile_site,
@@ -519,7 +513,7 @@ mod tests {
         ));
 
         let viewport = DocsViewport::desktop_default();
-        let backend = new_docs_web_backend(None);
+        let backend = new_docs_web_backend();
 
         // 1. Docs prose page with inline + fenced code API links: SSR and WASM both use
         // `stored_site` + `slim_api`, yielding 0 mismatches and 0 replaced nodes.
@@ -596,6 +590,8 @@ mod tests {
 
     #[test]
     fn no_api_index_stdlib_code_refs_hydrate_with_zero_mismatches() {
+        let _platform =
+            nativeview_style::scoped_runtime_platform_kind(nativeview_style::PlatformKind::Web);
         use nativeview_mdx::{
             ApiIndex, CompileOptions, CompiledPage, CompiledSite, SiteSource, compile_site,
         };
@@ -618,7 +614,7 @@ mod tests {
             (*raw_site.search_index).clone(),
         ));
         let viewport = DocsViewport::desktop_default();
-        let backend = new_docs_web_backend(None);
+        let backend = new_docs_web_backend();
         let (ssr_out, _head, _) =
             render_docs_ssr_with_chunks(&backend, &stored_site, None, "/docs", "", viewport)
                 .expect("SSR without api_index");

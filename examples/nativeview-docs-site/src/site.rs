@@ -81,17 +81,7 @@ pub const CUSTOM_ROUTES: &[CustomRouteMeta] = &[
     CustomRouteMeta {
         route: "/examples",
         title: "Examples — Native View Engine",
-        description: "Run standalone example applications or try individual components and subsystems inline.",
-    },
-    CustomRouteMeta {
-        route: "/examples/studio",
-        title: "Workspace — Native View Engine",
-        description: "Multi-pane issue tracker, docs workbench, virtualized list, and offline sync example application.",
-    },
-    CustomRouteMeta {
-        route: "/examples/kitchen-sink",
-        title: "Component gallery — Native View Engine",
-        description: "Interactive showcase of UI components with theme, density, locale, overlays, vector canvas, and error recovery.",
+        description: "Try individual components, theming, routing, vector canvas, and offline sync playgrounds inline.",
     },
     CustomRouteMeta {
         route: "/demos",

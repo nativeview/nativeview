@@ -25,35 +25,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-examples:
-    if: ${{ !inputs.verified_site_run_id }}
-    name: Build WASM Example Apps (Studio & Kitchen Sink)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: ./.github/actions/setup-docs-build
-        with:
-          cache-key: docs-examples-nightly
-          components: rust-src
-
-      - name: Setup Node.js (web-shell apps.json queries)
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Build lazy-loaded WASM example apps (Studio & Kitchen Sink)
-        env:
-          NV_SKIP_CODEGEN: "1"
-        run: ./hosts/web-shell/build.sh studio kitchen-sink
-
-      - name: Upload WASM example bundles
-        uses: actions/upload-artifact@v4
-        with:
-          name: web-shell-pkg
-          path: hosts/web-shell/pkg
-          retention-days: 1
-
   build-companion:
     name: Build Companion WASM guests
     if: ${{ !inputs.verified_site_run_id }}
@@ -65,12 +36,11 @@ jobs:
         with:
           cache-key: docs-companion
 
-      - name: Build Companion WASM guest bundles (docs-site & kitchen-sink)
+      - name: Build Companion WASM guest bundle (docs-site)
         env:
           NV_SKIP_CODEGEN: "1"
         run: |
           cargo run --locked -p nativeview-cli -- build examples/nativeview-docs-site/cdylib -t wasm-guest --release --out dist/companion-staging/docs-site
-          cargo run --locked -p nativeview-cli -- build examples/kitchen-sink/cdylib -t wasm-guest --release --out dist/companion-staging/kitchen-sink
 
       - name: Emit Companion /.well-known manifests & stage guest bundles
         env:
@@ -82,7 +52,6 @@ jobs:
           cargo run --locked -p nativeview-xtask -- docs-site well-known \
             --out dist/companion-site \
             --site-url https://nativeview.org \
-            --route /examples/kitchen-sink=dist/companion-staging/kitchen-sink:kitchen_sink \
             --route /=dist/companion-staging/docs-site:docs_site
 
       - name: Upload Companion files of the site
@@ -160,14 +129,6 @@ jobs:
           NV_SKIP_CODEGEN: "1"
         run: cargo build --locked --profile docs-build -p nativeview-docs-site --bin nativeview-docs-site
 
-      # The pages contain the hashed file names of the example apps.
-      - name: Fetch WASM example bundles
-        uses: ./.github/actions/await-artifact
-        with:
-          job: Build WASM Example Apps (Studio & Kitchen Sink)
-          name: web-shell-pkg
-          path: hosts/web-shell/pkg
-
       - name: Fetch site WASM
         uses: ./.github/actions/await-artifact
         with:
@@ -191,7 +152,6 @@ jobs:
             --out dist/docs \
             --base-path "" \
             --site-url https://nativeview.org \
-            --web-shell-dist hosts/web-shell \
             --api-index dist/site-inputs/api.nv-api \
             --wasm dist/site-inputs/nativeview_docs_site.wasm \
             --strict-tools

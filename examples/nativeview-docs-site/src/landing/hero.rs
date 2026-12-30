@@ -11,7 +11,7 @@ use nativeview_ui::{link_href_modifier, with_pressable_states};
 use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 
 use crate::landing::hero_card::HeroInteractiveCard;
-use crate::landing::{hard_nav_link_mod, resolve_example_app_href, typo};
+use crate::landing::typo;
 
 const CLI_DEV_CMD: &str = "cargo nv dev";
 const CLI_COPY_KEY: &str = "landing-cli-cmd";
@@ -24,7 +24,7 @@ pub fn LandingHero() -> impl View {
 
     let quickstart_href = config.resolve_href("/docs/getting-started/quickstart");
     let modules_href = config.resolve_href("/docs/modules");
-    let workspace_href = resolve_example_app_href(&config.base_path, "/examples/studio");
+    let demos_href = config.resolve_href("/demos");
 
     let hero_style = TypedStyle::new()
         .width_pct(100.0)
@@ -172,14 +172,14 @@ pub fn LandingHero() -> impl View {
                         )
                         .child(
                             Node::new()
-                                .test_id("landing-cta-studio")
+                                .test_id("landing-cta-demos")
                                 .aria(
                                     AriaProps::new()
                                         .role(AriaRole::Link)
-                                        .label("Open Workspace example"),
+                                        .label("Explore demos"),
                                 )
                                 .with(focusable_mod())
-                                .with(hard_nav_link_mod(workspace_href))
+                                .with(link_href_modifier(demos_href))
                                 .style(move || {
                                     let theme = state.theme();
                                     with_pressable_states(
@@ -196,7 +196,10 @@ pub fn LandingHero() -> impl View {
                                         false,
                                     )
                                 })
-                                .child(Text("Workspace").style(move || {
+                                .on_press(move |_| {
+                                    navigate_to(state, DocsRoute::new("/demos"));
+                                })
+                                .child(Text("Explore demos").style(move || {
                                     let theme = state.theme();
                                     typo::small(&theme).font_weight(500)
                                 })),

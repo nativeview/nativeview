@@ -34,12 +34,9 @@ export function parseArgs(argv) {
   let distDir = "/tmp/nv-site-dist";
   let shotsDir = "/tmp/nv-landing-shots";
   let basePath = "";
-  let allowExampleFallback = process.env.NV_E2E_ALLOW_FALLBACK === "1";
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--allow-example-fallback") {
-      allowExampleFallback = true;
-    } else if (arg === "--shots-dir") {
+    if (arg === "--shots-dir") {
       shotsDir = argv[++i];
     } else if (arg === "--base-path") {
       basePath = argv[++i] || "";
@@ -51,7 +48,7 @@ export function parseArgs(argv) {
   }
   basePath = basePath.trim().replace(/^\/+|\/+$/g, "");
   basePath = basePath ? `/${basePath}` : "";
-  return { distDir: path.resolve(distDir), shotsDir: path.resolve(shotsDir), basePath, allowExampleFallback };
+  return { distDir: path.resolve(distDir), shotsDir: path.resolve(shotsDir), basePath };
 }
 
 export function startStaticServer(rootDir, basePath) {

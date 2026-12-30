@@ -36,7 +36,15 @@ pub(crate) const COMPANION_APP_ID: &str = "org.nativeview.companion";
 
 const WASM_GUEST_META_FILENAME: &str = "wasm-guest-meta.json";
 const COMPANION_DIR_NAME: &str = "companion";
-const UNIVERSAL_LINK_PATHS: &[&str] = &["/docs", "/docs/*", "/examples", "/examples/*", "/open"];
+const UNIVERSAL_LINK_PATHS: &[&str] = &[
+    "/docs",
+    "/docs/*",
+    "/examples",
+    "/examples/*",
+    "/demos",
+    "/demos/*",
+    "/open",
+];
 const DEFAULT_REQUIRED_MODULES: &[&str] = &["image", "svg", "canvas", "motion", "camera", "haptics"];
 const DEFAULT_OPTIONAL_MODULES: &[&str] = &["clipboard", "share", "notifications"];
 const CAMERA_PERMISSION_REASON: &str =

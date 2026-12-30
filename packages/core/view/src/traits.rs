@@ -250,3 +250,73 @@ impl View for PlatformOnly {
         .mount(cx, target);
     }
 }
+
+/// Returns `true` when rendering for a browser DOM: on `wasm32` targets, under an active
+/// [`nativeview_style::scoped_runtime_platform_kind`] Web SSR guard, or inside a reactive tree
+/// whose [`TraitStore`](nativeview_interop::traits::TraitStore) provides [`HostToolkit::WebDom`].
+///
+/// Use this single helper wherever a component emits browser-specific DOM structure (`<details>`,
+/// `role="row"` wrappers, sticky scroll-edge layers) so native Web SSR and `wasm32` hydration stay
+/// structurally identical without diverging on style-only Web previews.
+#[inline]
+pub fn is_web_dom_host() -> bool {
+    nativeview_style::PlatformKind::runtime().is_web()
+        || nativeview_reactive::untrack(|| use_trait::<HostToolkit>() == HostToolkit::WebDom)
+}
+
+#[cfg(test)]
+mod web_dom_host_tests {
+    use core::cell::Cell;
+    use std::rc::Rc;
+
+    use nativeview_abi::{FrameId, SurfaceId};
+    use nativeview_interop::traits::{HostToolkit, ReactiveTraitStore, TraitStore};
+    use nativeview_style::{PlatformKind, StyleEnv, ThemeValues, scoped_runtime_platform_kind};
+
+    use super::{TraitProvider, is_web_dom_host};
+    use crate::{ReactiveSurface, ScopedTheme, ViewFn};
+
+    fn eval_with(toolkit: HostToolkit, style_platform: PlatformKind) -> bool {
+        let mut raw = TraitStore::new();
+        raw.set::<HostToolkit>(toolkit);
+        let traits = ReactiveTraitStore::new_root(raw);
+        let seen = Rc::new(Cell::new(false));
+        let seen_mount = Rc::clone(&seen);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let seen_inner = Rc::clone(&seen_mount);
+            TraitProvider::new(
+                traits,
+                ScopedTheme::new(ThemeValues::light())
+                    .env(StyleEnv {
+                        platform: style_platform,
+                        ..StyleEnv::default()
+                    })
+                    .children(ViewFn::new(move |_cx, _target| {
+                        seen_inner.set(is_web_dom_host());
+                    })),
+            )
+        });
+        let _ = surface.render_nv02_slice(FrameId(1));
+        seen.get()
+    }
+
+    #[test]
+    fn is_web_dom_host_matches_web_dom_and_ssr_guard_only() {
+        {
+            let _native = scoped_runtime_platform_kind(PlatformKind::Macos);
+            assert!(
+                eval_with(HostToolkit::WebDom, PlatformKind::Macos),
+                "HostToolkit::WebDom must be recognized during native Web SSR"
+            );
+            assert!(
+                !eval_with(HostToolkit::Skia, PlatformKind::Web),
+                "style-only Web preview on Skia must not emit Web-DOM structural wrappers"
+            );
+        }
+        let _guard = scoped_runtime_platform_kind(PlatformKind::Web);
+        assert!(
+            is_web_dom_host(),
+            "scoped_runtime_platform_kind(Web) SSR guard must enable Web-DOM host detection"
+        );
+    }
+}

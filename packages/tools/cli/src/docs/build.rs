@@ -17,8 +17,6 @@ pub(crate) struct BuildOptions {
     pub site_url: String,
     pub skip_wasm: bool,
     pub web_engine: String,
-    pub web_shell_dist: Option<PathBuf>,
-    pub with_examples: bool,
     pub site_package: Option<String>,
 }
 
@@ -162,12 +160,6 @@ pub(crate) fn run_build_with_bin(
     }
     if opts.skip_wasm {
         cmd.arg("--skip-wasm");
-    }
-    if let Some(dist) = &opts.web_shell_dist {
-        cmd.arg("--web-shell-dist").arg(dist);
-    }
-    if opts.with_examples {
-        cmd.arg("--with-examples");
     }
 
     let status = cmd.status().map_err(|e| {

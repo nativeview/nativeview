@@ -214,8 +214,7 @@ jobs:
             --content docs/content \
             --out dist/docs \
             --base-path "" \
-            --site-url https://nativeview.org \
-            --web-shell-dist hosts/web-shell
+            --site-url https://nativeview.org
           node examples/nativeview-docs-site/e2e/run.mjs dist/docs --shots-dir /tmp/nv-landing-shots
 
       - name: Build and test Qt 6 backend & host shell (Widgets + Quick, offscreen)

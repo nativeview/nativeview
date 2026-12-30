@@ -13,7 +13,7 @@ path = "src/bin/nativeview_docs_site/main.rs"
 required-features = ["web"]
 
 [features]
-default = ["web", "island-frame0", "devtools", "highlight-full"]
+default = ["web", "devtools", "highlight-full"]
 # Opt-in DevTools instrumentation and embedded `"devtools-sandbox"` playground.
 # Disabled (`default-features = false`) for slim Companion WASM guest builds so
 # `DEVTOOLS_ENABLED = false` dead-strips trace instrumentation and component names.
@@ -105,7 +105,6 @@ web = [
     "dep:nativeview-notifications-web",
     "nativeview-timer/web-dom",
 ]
-island-frame0 = ["web", "dep:nativeview-example-kitchen-sink-app", "dep:nativeview-studio-workspace-app"]
 
 [dependencies]
 flate2 = { workspace = true }
@@ -263,10 +262,7 @@ nativeview-backend-web = { version = "=0.2.0", path = "../../packages/backends/w
 nativeview-canvas-svg = { workspace = true }
 nativeview-cargo = { workspace = true }
 nativeview-export-fonts = { workspace = true }
-nativeview-example-kitchen-sink-app = { workspace = true, features = ["web"], optional = true }
 nativeview-golden = { workspace = true }
-# Same features as `hosts/web-shell`'s `app-studio`, whose bundle hydrates this prerendered frame.
-nativeview-studio-workspace-app = { workspace = true, features = ["filesystem", "web"], optional = true }
 nativeview-svg-export = { workspace = true }
 nativeview-web-delivery = { workspace = true }
 nativeview-web-pack = { workspace = true, features = ["bundle", "bindgen"] }

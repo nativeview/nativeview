@@ -8,7 +8,7 @@ use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_ui::link_href_modifier;
 use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 
-use crate::landing::{hairline_grid_frame, hard_nav_link_mod, resolve_example_app_href, typo};
+use crate::landing::{hairline_grid_frame, typo};
 
 /// Examples showcase strip on the landing page.
 #[component]
@@ -17,8 +17,8 @@ pub fn LiveExamplesStrip() -> impl View {
     let config = state.config();
 
     let examples_href = config.resolve_href("/examples");
-    let studio_href = resolve_example_app_href(&config.base_path, "/examples/studio");
-    let kitchen_sink_href = resolve_example_app_href(&config.base_path, "/examples/kitchen-sink");
+    let demos_href = config.resolve_href("/demos");
+    let modules_href = config.resolve_href("/docs/modules");
 
     let playground_links: [(&str, &str); 4] = [
         ("UI components", "/docs/guides/ui-components"),
@@ -67,19 +67,19 @@ pub fn LiveExamplesStrip() -> impl View {
     let cells: Vec<AnyView> = vec![
         AnyView::new(
             Node::new()
-                .test_id("showcase-card-studio")
+                .test_id("showcase-card-demos")
                 .style(cell_style)
                 .child(
                     Node::new()
                         .style(TypedStyle::new().flex_col().gap(8.0))
-                        .child(Text("Workspace").style(move || {
+                        .child(Text("Interactive demos").style(move || {
                             let theme = state.theme();
                             typo::body(&theme)
                                 .font_weight(600)
                                 .color(theme.text.primary)
                         }))
                         .child(
-                            Text("Multi-pane workspace with layout overlays, live scene inspection, and vector canvas drawing.")
+                            Text("Motion, gestures, shaders, liquid glass, and tactile controls with viewport, slow-motion, and source inspection.")
                                 .style(move || typo::small(&state.theme())),
                         ),
                 )
@@ -88,15 +88,16 @@ pub fn LiveExamplesStrip() -> impl View {
                         .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center))
                         .child(
                             Node::new()
-                                .test_id("showcase-launch-studio")
-                                .aria(AriaProps::new().role(AriaRole::Link).label("Open Workspace example"))
+                                .test_id("showcase-launch-demos")
+                                .aria(AriaProps::new().role(AriaRole::Link).label("Explore interactive demos"))
                                 .with(focusable_mod())
-                                .with(hard_nav_link_mod(studio_href))
+                                .with(link_href_modifier(demos_href))
                                 .style(move || {
                                     let theme = state.theme();
                                     quiet_row(&theme).padding_xy(4.0, 2.0)
                                 })
-                                .child(Text("Open Workspace →").style(move || {
+                                .on_press(move |_| navigate_to(state, DocsRoute::new("/demos")))
+                                .child(Text("Explore demos →").style(move || {
                                     let theme = state.theme();
                                     typo::small(&theme)
                                         .font_weight(500)
@@ -107,19 +108,19 @@ pub fn LiveExamplesStrip() -> impl View {
         ),
         AnyView::new(
             Node::new()
-                .test_id("showcase-card-kitchen-sink")
+                .test_id("showcase-card-modules")
                 .style(cell_style)
                 .child(
                     Node::new()
                         .style(TypedStyle::new().flex_col().gap(8.0))
-                        .child(Text("Component gallery").style(move || {
+                        .child(Text("Module playgrounds").style(move || {
                             let theme = state.theme();
                             typo::body(&theme)
                                 .font_weight(600)
                                 .color(theme.text.primary)
                         }))
                         .child(
-                            Text("Interactive showcase of UI components, theme, density, locale switching, virtualized lists, vector canvas, and error recovery.")
+                            Text("Live interactive stages for every capability module, from camera and audio to notifications, WebView, and widgets.")
                                 .style(move || typo::small(&state.theme())),
                         ),
                 )
@@ -128,15 +129,16 @@ pub fn LiveExamplesStrip() -> impl View {
                         .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center))
                         .child(
                             Node::new()
-                                .test_id("showcase-launch-kitchen-sink")
-                                .aria(AriaProps::new().role(AriaRole::Link).label("Open Component gallery example"))
+                                .test_id("showcase-launch-modules")
+                                .aria(AriaProps::new().role(AriaRole::Link).label("Browse module playgrounds"))
                                 .with(focusable_mod())
-                                .with(hard_nav_link_mod(kitchen_sink_href))
+                                .with(link_href_modifier(modules_href))
                                 .style(move || {
                                     let theme = state.theme();
                                     quiet_row(&theme).padding_xy(4.0, 2.0)
                                 })
-                                .child(Text("Open gallery →").style(move || {
+                                .on_press(move |_| navigate_to(state, DocsRoute::new("/docs/modules")))
+                                .child(Text("Browse modules →").style(move || {
                                     let theme = state.theme();
                                     typo::small(&theme)
                                         .font_weight(500)

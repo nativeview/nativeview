@@ -271,12 +271,18 @@ fn tiles_and_cards_zoom_their_semantic_parts_into_the_module_page() {
         assert_eq!(proj.shared.content, SharedContentMode::ClipMorph);
     }
 
-    // A directory card hands over its own parts; a page without a stage simply has none.
+    // A directory card hands over its semantic parts (`title`, `crate`, `stage`) to the destination page.
     let mut h = InteractiveHarness::mount("/docs/modules");
     h.press("modules-directory-card-updater");
-    let proj = read_layout_projection(h.surface.store(), h.find("docs-page-title")).expect("title part");
-    assert_eq!(proj.layout_id, scoped("modules-directory-updater/title"));
-    assert!(h.maybe_find("docs-split-stage").is_none());
+    for (test_id, part) in [
+        ("docs-page-title", "title"),
+        ("docs-module-crate", "crate"),
+        ("docs-stage-module-updater", "stage"),
+    ] {
+        let proj = read_layout_projection(h.surface.store(), h.find(test_id))
+            .unwrap_or_else(|| panic!("{test_id} adopts the directory card's {part}"));
+        assert_eq!(proj.layout_id, scoped(&format!("modules-directory-updater/{part}")), "{test_id}");
+    }
 
     // Direct visits (and later visits by other means) carry no stale shared element.
     let direct = InteractiveHarness::mount("/docs/modules/camera");

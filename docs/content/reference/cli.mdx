@@ -537,7 +537,7 @@ Unified code generator with three subcommands (see [Bi-Directional Codegen](/ref
 Validates, builds static SSR + WASM documentation sites, and serves them locally with live rebuilds. Standalone MDX validation runs directly via `nativeview-mdx` (`--generic`), while full site builds delegate cleanly to a site package binary (`--site-package`, auto-detecting `nativeview-docs-site` inside the workspace):
 
 - `cargo nv docs check [--content docs/content] [--site-package <PKG>] [--generic]` — Compiles content with `nativeview-mdx`, validates frontmatter, internal links, heading anchors, `_meta.toml` manifests, and (when a site package is active) `<LiveDemo>` IDs.
-- `cargo nv docs build [--content docs/content] [--out dist/docs] [--base-path ""] [--site-url <URL>] [--skip-wasm] [--web-shell-dist <DIR>] [--with-examples] [--site-package <PKG>]` — Emits static semantic HTML5 SSR pages, deterministic `<style>` sheets, `sitemap.xml`, `search.nv-idx`, and the progressive-hydration WASM bundle.
+- `cargo nv docs build [--content docs/content] [--out dist/docs] [--base-path ""] [--site-url <URL>] [--skip-wasm] [--site-package <PKG>]` — Emits static semantic HTML5 SSR pages, deterministic `<style>` sheets, `sitemap.xml`, `search.nv-idx`, and the progressive-hydration WASM bundle.
 - `cargo nv docs dev [--content docs/content] [--port 4173] [--skip-wasm] [--site-package <PKG>]` — Builds once, serves over HTTP, watches content, and incrementally rebuilds on save.
 
 ## `cargo nv debug`

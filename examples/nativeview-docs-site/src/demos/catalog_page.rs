@@ -1,10 +1,10 @@
 //! `/demos` catalog index: editorial gallery with instant search (`/` focus, `Escape` clear),
-//! responsive category rail + full applications links, and hybrid hover-to-wake cards.
+//! responsive category rail, and hybrid hover-to-wake cards.
 
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
-use nativeview_demos::{DEMOS, DemoCategory, DemoSpec, search_demos};
+use nativeview_demos::{DemoCategory, DemoSpec, search_demos};
 use nativeview_docs::shell::icons;
 use nativeview_docs::tokens::{
     active_fill, card_radius, control, control_radius, icon, quiet_row, row_radius, surface,
@@ -20,7 +20,7 @@ use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{NativeTextInput, accent_indicator, use_theme, with_input_states};
 use nativeview_view::{AnyView, AriaProps, Match, Node, Show, Text, View, component};
 
-use crate::demos::card::{DemoGalleryCard, FULL_APP_LINKS, FullAppLink, full_app_card};
+use crate::demos::card::DemoGalleryCard;
 use crate::landing::{SiteFooter, typo};
 
 const SEARCH_INPUT_ID: &str = "demos-search-input";
@@ -29,7 +29,6 @@ const SEARCH_INPUT_ID: &str = "demos-search-input";
 enum CatalogFilter {
     All,
     Category(DemoCategory),
-    FullApps,
 }
 
 impl CatalogFilter {
@@ -37,7 +36,6 @@ impl CatalogFilter {
         match self {
             Self::All => "all",
             Self::Category(cat) => cat.slug(),
-            Self::FullApps => "full-apps",
         }
     }
 
@@ -45,7 +43,6 @@ impl CatalogFilter {
         match self {
             Self::All => "All",
             Self::Category(cat) => cat.label(),
-            Self::FullApps => "Full Apps",
         }
     }
 }
@@ -59,7 +56,6 @@ const RAIL_FILTERS: &[CatalogFilter] = &[
     CatalogFilter::Category(DemoCategory::ShadersAndCanvas),
     CatalogFilter::Category(DemoCategory::InputsAndForms),
     CatalogFilter::Category(DemoCategory::Motion),
-    CatalogFilter::FullApps,
 ];
 
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
@@ -78,9 +74,6 @@ fn focus_dom_search_input() {
 fn focus_dom_search_input() {}
 
 fn matching_demos(filter: CatalogFilter, query: &str) -> Vec<&'static DemoSpec> {
-    if matches!(filter, CatalogFilter::FullApps) {
-        return Vec::new();
-    }
     let searched = search_demos(query);
     match filter {
         CatalogFilter::All => searched,
@@ -88,26 +81,7 @@ fn matching_demos(filter: CatalogFilter, query: &str) -> Vec<&'static DemoSpec> 
             .into_iter()
             .filter(|spec| spec.category == cat)
             .collect(),
-        CatalogFilter::FullApps => Vec::new(),
     }
-}
-
-fn matching_full_apps(filter: CatalogFilter, query: &str) -> Vec<&'static FullAppLink> {
-    if !matches!(filter, CatalogFilter::All | CatalogFilter::FullApps) {
-        return Vec::new();
-    }
-    let q = query.trim();
-    if q.is_empty() {
-        return FULL_APP_LINKS.iter().collect();
-    }
-    FULL_APP_LINKS
-        .iter()
-        .filter(|app| {
-            crate::site::contains_ascii_ci(app.title, q)
-                || crate::site::contains_ascii_ci(app.tagline, q)
-                || crate::site::contains_ascii_ci(app.id, q)
-        })
-        .collect()
 }
 
 fn catalog_search_field(
@@ -320,7 +294,6 @@ fn category_rail_button(
 #[component]
 pub fn DemosCatalogPage() -> impl View {
     let state = use_docs_state();
-    let base_path = state.config().base_path;
 
     let query = LocalSignal::new(String::new());
     let active_filter = LocalSignal::new(CatalogFilter::All);
@@ -462,81 +435,27 @@ pub fn DemosCatalogPage() -> impl View {
                                     results_key,
                                     move |(filter, q): &(CatalogFilter, String)| {
                                         let demos = matching_demos(*filter, q);
-                                        let apps = matching_full_apps(*filter, q);
-                                        let show_apps = !apps.is_empty()
-                                            && (matches!(filter, CatalogFilter::FullApps)
-                                                || (matches!(filter, CatalogFilter::All)
-                                                    && (!q.trim().is_empty() || !DEMOS.is_empty())));
-
-                                        if demos.is_empty() && !show_apps {
+                                        if demos.is_empty() {
                                             return AnyView::new(empty_results_view(
                                                 query,
                                                 active_filter,
                                             ));
                                         }
 
-                                        let mut sections: Vec<AnyView> = Vec::new();
-                                        if !demos.is_empty() {
-                                            let cards: Vec<AnyView> = demos
-                                                .into_iter()
-                                                .map(|spec| AnyView::new(DemoGalleryCard::new(spec)))
-                                                .collect();
-                                            sections.push(AnyView::new(
-                                                Node::new()
-                                                    .test_id("demos-grid")
-                                                    .style(TypedStyle::new().width_pct(100.0))
-                                                    .child(
-                                                        SpanGrid::new(2)
-                                                            .gap(16.0)
-                                                            .collapse_below(767)
-                                                            .build(cards),
-                                                    ),
-                                            ));
-                                        }
-
-                                        if show_apps {
-                                            let app_cards: Vec<AnyView> = apps
-                                                .into_iter()
-                                                .map(|app| full_app_card(&base_path, app))
-                                                .collect();
-                                            sections.push(AnyView::new(
-                                                Node::new()
-                                                    .test_id("demos-full-apps-section")
-                                                    .style(
-                                                        TypedStyle::new()
-                                                            .width_pct(100.0)
-                                                            .flex_col()
-                                                            .gap(16.0),
-                                                    )
-                                                    .child(
-                                                        Node::new()
-                                                            .aria(
-                                                                AriaProps::new()
-                                                                    .role(AriaRole::Heading)
-                                                                    .level(2),
-                                                            )
-                                                            .child(Text("Full applications").style(
-                                                                move || typo::h2(&use_theme()),
-                                                            )),
-                                                    )
-                                                    .child(
-                                                        SpanGrid::new(2)
-                                                            .gap(16.0)
-                                                            .collapse_below(767)
-                                                            .build(app_cards),
-                                                    ),
-                                            ));
-                                        }
-
+                                        let cards: Vec<AnyView> = demos
+                                            .into_iter()
+                                            .map(|spec| AnyView::new(DemoGalleryCard::new(spec)))
+                                            .collect();
                                         AnyView::new(
                                             Node::new()
-                                                .style(
-                                                    TypedStyle::new()
-                                                        .width_pct(100.0)
-                                                        .flex_col()
-                                                        .gap(32.0),
-                                                )
-                                                .children(sections),
+                                                .test_id("demos-grid")
+                                                .style(TypedStyle::new().width_pct(100.0))
+                                                .child(
+                                                    SpanGrid::new(2)
+                                                        .gap(16.0)
+                                                        .collapse_below(767)
+                                                        .build(cards),
+                                                ),
                                         )
                                     },
                                 )),

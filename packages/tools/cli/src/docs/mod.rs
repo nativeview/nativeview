@@ -65,7 +65,7 @@ pub(crate) enum DocsAction {
         /// Optional deployment base path (e.g. `""` or `"/nativeview"`).
         #[arg(long, default_value = "")]
         base_path: String,
-        /// Canonical public site origin + base URL used in sitemap.xml and OpenGraph tags.
+        /// Canonical public site origin used in sitemap.xml and OpenGraph tags (joined with `--base-path`).
         #[arg(
             long,
             default_value = "https://nativeview.org"
@@ -77,13 +77,6 @@ pub(crate) enum DocsAction {
         /// Web hydration engine (`wasm`, `dual` for Safari Lockdown Mode JS fallback, or `js`).
         #[arg(long, value_name = "ENGINE", default_value = "wasm")]
         web_engine: String,
-        /// Optional path to a prebuilt `hosts/web-shell` bundle directory (supports both unified
-        /// `index.html` + `pkg/` and per-app `studio/` + `kitchen-sink/` layouts).
-        #[arg(long)]
-        web_shell_dist: Option<PathBuf>,
-        /// Automatically build `hosts/web-shell` bundles if no prebuilt bundle is found at `--web-shell-dist`.
-        #[arg(long, default_value_t = false)]
-        with_examples: bool,
         /// Cargo site package exposing the static site builder binary (auto-detects `nativeview-docs-site` in workspace).
         #[arg(long)]
         site_package: Option<String>,
@@ -139,8 +132,6 @@ pub(crate) fn cmd_docs(action: DocsAction) {
             site_url,
             skip_wasm,
             web_engine,
-            web_shell_dist,
-            with_examples,
             site_package,
         } => {
             let (content, site_package) = apply_manifest_docs_defaults(content, site_package);
@@ -151,8 +142,6 @@ pub(crate) fn cmd_docs(action: DocsAction) {
                 site_url,
                 skip_wasm,
                 web_engine,
-                web_shell_dist,
-                with_examples,
                 site_package,
             })
         }

@@ -45,6 +45,14 @@ async function hydrated(cdp, label) {
   if (err) throw new Error(`${label}: hydration error ${err}`);
 }
 
+async function selectThemeMode(cdp, mode) {
+  await cdp.eval(`document.querySelector('[data-testid="docs-workbench-toggle"]').click()`);
+  await cdp.waitFor(`!!document.querySelector('[data-testid="docs-theme-mode-option-${mode}"]')`, 4000, `workbench open for ${mode}`);
+  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-${mode}"]').click()`);
+  await cdp.eval(`document.querySelector('[data-testid="docs-workbench-toggle"]').click()`);
+  await cdp.waitFor(`!document.querySelector('[data-testid="docs-theme-mode"]')`, 4000, `workbench close after ${mode}`);
+}
+
 export async function runThemeScenarios({ createPageCdp, debugPort, origin, shotsDir, path, assert }) {
   console.log("==> Theme: first paint per OS appearance, live OS changes, persisted user mode");
 
@@ -57,6 +65,8 @@ export async function runThemeScenarios({ createPageCdp, debugPort, origin, shot
       await emulate(cdp, scheme, contrast);
       await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: CAPTURE_FIRST_PAINT });
       await cdp.navigate(`${origin}${route}`);
+      await cdp.waitFor(`!!window.__NV_FIRST_PAINT__`, 8000, `${label} first paint`);
+      await cdp.eval(`if (typeof window.__NV_HYDRATE_DOCS__ === "function") void window.__NV_HYDRATE_DOCS__()`);
       await hydrated(cdp, label);
       const first = await cdp.eval(`window.__NV_FIRST_PAINT__`);
       assert(first && !first.hydrated, `${label}: first paint must be captured before hydration`);
@@ -95,7 +105,7 @@ export async function runThemeScenarios({ createPageCdp, debugPort, origin, shot
   console.log("    ✓ Live OS appearance changes re-theme mid-session (light, increased contrast, dark)");
 
   // 3. Pinned user mode: SPA popstate + reload keep it; System clears it.
-  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-light"]').click()`);
+  await selectThemeMode(cdp, "light");
   await cdp.waitFor(`window.__NV_DOCS__.theme_mode === "light" && window.__NV_DOCS__.dark_mode === false`, 4000, "pin light");
   const stored = await cdp.eval(`({ ls: localStorage.getItem("nv-docs-theme-mode"), attr: document.documentElement.getAttribute("data-theme-mode"), appearance: document.documentElement.getAttribute("data-nv-appearance") })`);
   assert(stored.ls === "light" && stored.attr === "light" && stored.appearance === "light", `pinned mode persisted: ${JSON.stringify(stored)}`);
@@ -115,7 +125,7 @@ export async function runThemeScenarios({ createPageCdp, debugPort, origin, shot
   assert(reloaded.mode === "light" && reloaded.m === 0, `reload restored the pinned mode: ${JSON.stringify(reloaded)}`);
   await cdp.capturePng(path.join(shotsDir, "theme-pinned-light-on-dark-os.png"));
 
-  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-system"]').click()`);
+  await selectThemeMode(cdp, "system");
   await cdp.waitFor(`window.__NV_DOCS__.theme_mode === "system" && window.__NV_DOCS__.dark_mode === true`, 4000, "back to System");
   const cleared = await cdp.eval(`({ ls: localStorage.getItem("nv-docs-theme-mode"), attr: document.documentElement.getAttribute("data-theme-mode") })`);
   assert(cleared.ls === null && cleared.attr === null, `System clears the pinned mode: ${JSON.stringify(cleared)}`);

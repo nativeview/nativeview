@@ -21,6 +21,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="nativeview.org" android:pathPrefix="/docs" />
                 <data android:scheme="https" android:host="nativeview.org" android:pathPrefix="/examples" />
+                <data android:scheme="https" android:host="nativeview.org" android:pathPrefix="/demos" />
                 <data android:scheme="https" android:host="nativeview.org" android:pathPrefix="/open" />
             </intent-filter>
         </activity>

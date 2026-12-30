@@ -206,6 +206,8 @@ fn emits_all_three_well_known_files_and_parses_with_guest_wasm_scanner() {
             { "/": "/docs/*" },
             { "/": "/examples" },
             { "/": "/examples/*" },
+            { "/": "/demos" },
+            { "/": "/demos/*" },
             { "/": "/open" }
         ])
     );

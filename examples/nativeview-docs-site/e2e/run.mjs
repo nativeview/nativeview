@@ -7,11 +7,7 @@
  *
  * Usage:
  *   node examples/nativeview-docs-site/e2e/run.mjs [distDir] [--shots-dir /tmp/nv-docs-shots]
- *     [--base-path /prefix] [--allow-example-fallback]
- *
- * The `/examples/*` pages must boot the live WASM apps; `--allow-example-fallback` (or
- * `NV_E2E_ALLOW_FALLBACK=1`) accepts their bundle-less fallback cards (only for sites built with
- * `--skip-wasm`), and the final summary then says the live apps were NOT verified.
+ *     [--base-path /prefix]
  */
 
 import fs from "node:fs";
@@ -32,10 +28,9 @@ import {
 } from "./suites/harness.mjs";
 import { runSsrAndHydrationSuites } from "./suites/ssr_and_hydration.mjs";
 import { runMobileAndLayoutSuites } from "./suites/mobile_and_layout.mjs";
-import { runLiveExamplesSuite } from "./suites/live.mjs";
 
 async function run() {
-  const { distDir, shotsDir, basePath, allowExampleFallback } = parseArgs(process.argv.slice(2));
+  const { distDir, shotsDir, basePath } = parseArgs(process.argv.slice(2));
   assert(fs.existsSync(path.join(distDir, "index.html")), `Missing ${distDir}/index.html`);
   fs.mkdirSync(shotsDir, { recursive: true });
 
@@ -54,19 +49,7 @@ async function run() {
     await runMotionStageScenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
     await runNativeControlsScenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
 
-    const examplesLive = await runLiveExamplesSuite({
-      debugPort: chrome.debugPort,
-      origin,
-      distDir,
-      shotsDir,
-      allowExampleFallback,
-    });
-
-    console.log(
-      examplesLive
-        ? "==> [5/5] ALL HEADLESS CHROME LANDING + DOCS + LIVE WASM EXAMPLES E2E CHECKS PASSED!"
-        : "==> [5/5] HEADLESS CHROME LANDING + DOCS E2E CHECKS PASSED (live WASM examples NOT verified: fallback allowed)"
-    );
+    console.log("==> [4/4] ALL HEADLESS CHROME LANDING + DOCS E2E CHECKS PASSED!");
   } finally {
     await stopChrome(chrome);
     server.close();

@@ -88,8 +88,6 @@ pub(crate) struct ApiPageInputs<'a> {
     pub api_bytes: &'a [u8],
     pub base_path: &'a str,
     pub site_url: &'a str,
-    /// Encoded content-hashed island module URLs of the hydration bootstrap.
-    pub island_srcs: &'a str,
     /// Hashed WASM/JS asset paths baked into `<head>` preloads and bootstrap (`None` when `--skip-wasm`).
     pub wasm_assets: Option<&'a str>,
     /// Sidebar navigation every page renders.
@@ -107,13 +105,12 @@ impl ApiPageInputs<'_> {
             .map(|s| format!("{:016x}", xxh64(s.as_bytes(), 0)))
             .unwrap_or_else(|| "none".to_owned());
         Some(format!(
-            "exe={}:{}\napi={:016x}\nbase_path={:016x}\nsite_url={:016x}\nislands={:016x}\nwasm={}\nnav={:016x}\n",
+            "exe={}:{}\napi={:016x}\nbase_path={:016x}\nsite_url={:016x}\nwasm={}\nnav={:016x}\n",
             exe.len(),
             mtime.as_nanos(),
             xxh64(self.api_bytes, 0),
             xxh64(self.base_path.as_bytes(), 0),
             xxh64(self.site_url.as_bytes(), 0),
-            xxh64(self.island_srcs.as_bytes(), 0),
             wasm_hash,
             xxh64(format!("{:?}", self.nav).as_bytes(), 0),
         ))
@@ -480,7 +477,6 @@ mod tests {
             api_bytes: b"index-v1",
             base_path: "/nv",
             site_url: "https://example.org",
-            island_srcs: "studio=a.js",
             wasm_assets: Some("assets/app.111111111111.js|assets/app.222222222222.wasm"),
             nav: &nav,
         };
@@ -515,10 +511,6 @@ mod tests {
             },
             ApiPageInputs {
                 site_url: "https://other.org",
-                ..inputs
-            },
-            ApiPageInputs {
-                island_srcs: "studio=b.js",
                 ..inputs
             },
             ApiPageInputs {

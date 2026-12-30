@@ -100,8 +100,9 @@ pub fn text(size: f32, weight: u16, color: ColorRgba) -> TypedStyle {
 }
 
 /// Small semibold muted group label ("On this page", sidebar groups, drawer sections).
+/// `flex_shrink(0.0)` keeps vertical-column headers at full line height beside scrollable lists.
 pub fn eyebrow(theme: &Theme) -> TypedStyle {
-    text(13.0 * theme.text_scale, 600, theme.text.secondary)
+    text(13.0 * theme.text_scale, 600, theme.text.secondary).flex_shrink(0.0)
 }
 
 /// A quiet interactive row: transparent at rest, hover tint, focus ring, pointer cursor.
@@ -284,11 +285,19 @@ pub fn kbd(label: impl Into<String>) -> impl View {
 #[cfg(test)]
 mod tests {
     use nativeview_abi::ColorRgba;
+    use nativeview_style::StylePayload;
     use nativeview_tables::interaction::InteractionState;
-    use nativeview_tables::tables::{Typography, Visual};
+    use nativeview_tables::tables::{Layout, Typography, Visual};
     use nativeview_ui::{Polarity, Skin, TenantBrand, Theme};
 
-    use super::{composite, control, layer_state, surface};
+    use super::{composite, control, eyebrow, layer_state, surface};
+
+    #[test]
+    fn eyebrow_sets_flex_shrink_zero_so_scroll_siblings_never_squeeze_headers() {
+        let theme = Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS);
+        let payload = StylePayload::from_typed_style(&eyebrow(&theme));
+        assert_eq!(payload.patch.get_prop(Layout::FLEX_SHRINK), Some(0.0));
+    }
 
     #[test]
     fn control_transparent_bg_never_composites_onto_black_in_light_or_dark() {

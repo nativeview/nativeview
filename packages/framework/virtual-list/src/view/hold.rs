@@ -7,7 +7,7 @@
 //! layer when it places rows.
 
 use nativeview_reactive::LocalSignal;
-use nativeview_style::{PlatformKind, TypedStyle};
+use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Position;
 use nativeview_view::{AnyView, IntoAnyView, Node};
 
@@ -18,7 +18,7 @@ impl ScrollEdge {
     /// Whether placed rows need a layer to stay in view. Other platforms scroll and place rows in
     /// the same frame, so there is no edge to hold.
     pub(crate) fn holds(self) -> bool {
-        self == Self::Hold && PlatformKind::runtime().is_web()
+        self == Self::Hold && nativeview_view::is_web_dom_host()
     }
 }
 

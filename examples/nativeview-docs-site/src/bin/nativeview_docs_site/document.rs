@@ -6,12 +6,9 @@ use std::sync::Arc;
 
 use nativeview_backend_web::{ExternalSsrStylesheet, SsrDocumentOptions, WebBackend};
 use nativeview_docs::{DocsSiteConfig, DocsViewport};
-use nativeview_interop::CHANNEL_ID_THEME;
-use nativeview_island::attr as island_attr;
 use nativeview_mdx::{API_MANIFEST_FILE_NAME, ApiLanguage, CompiledSite, api_crate_shard_path};
-use nativeview_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot};
 use nativeview_ui::{Polarity, Skin, TenantBrand, Theme};
-use nativeview_web_delivery::boot_plan::{IslandAssetSpec, SpeculationPolicy, WebBootPlan};
+use nativeview_web_delivery::boot_plan::{SpeculationPolicy, WebBootPlan};
 use nativeview_web_delivery::manifest::{AssetManifest, resolve_asset_url};
 
 /// Document layout chrome derived strictly from `nativeview_ui::Theme` docs tokens.
@@ -139,6 +136,37 @@ pub(crate) struct RoutePreloads<'a> {
     pub benchmarks_data: Option<&'a str>,
     pub has_api_index: bool,
     pub api_crate_shard: Option<&'a str>,
+    /// Pre-formatted JSON object mapping normalized route paths (`"/progress"`, …) to their split
+    /// chunk IDs so a pre-hydration JS-SPA navigation (`replay_page.js`) loads the target route's
+    /// split chunk before `hydrate_docs_app` runs.
+    pub route_chunks_json: Option<&'a str>,
+}
+
+/// Formats a `</script>`-safe JSON object mapping normalized route paths to split chunk IDs.
+pub(crate) fn format_route_chunks_json(routes: &[(&str, &[&str])]) -> String {
+    let mut out = String::from("{");
+    let mut first_route = true;
+    for &(route, chunks) in routes {
+        if chunks.is_empty() {
+            continue;
+        }
+        if !first_route {
+            out.push(',');
+        }
+        first_route = false;
+        let norm = route.trim_end_matches('/');
+        let norm = if norm.is_empty() { "/" } else { norm };
+        let _ = write!(out, "\"{}\":[", escape_inline_js_string(norm));
+        for (idx, chunk) in chunks.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            let _ = write!(out, "\"{}\"", escape_inline_js_string(chunk));
+        }
+        out.push(']');
+    }
+    out.push('}');
+    out
 }
 
 fn push_fetch_preload(out: &mut String, base_path: &str, rel_path: &str) {
@@ -190,171 +218,9 @@ pub(crate) fn docs_head_preloads(
     out
 }
 
-/// Emits route-scoped `<link rel="modulepreload">` / `<link rel="preload" as="fetch">` tags for
-/// an island-hosted example page (`/examples/kitchen-sink/`, `/examples/studio/`), delegating to
-/// [`WebBootPlan::islands_only`] so zero `docs_site.wasm` assets are preloaded.
-pub(crate) fn island_head_preloads(
-    base_path: &str,
-    js_rel: &str,
-    wasm_rel: Option<&str>,
-) -> String {
-    let mut island = IslandAssetSpec::new(js_rel);
-    if let Some(wasm) = wasm_rel {
-        island = island.with_wasm(wasm);
-    }
-    WebBootPlan::islands_only(base_path)
-        .with_island(island)
-        .with_speculation(SpeculationPolicy::Disabled)
-        .head_html()
-}
-
-fn theme_snapshot_js_array(scheme: ColorScheme, contrast: ContrastLevel) -> String {
-    let bytes = ThemeSnapshot {
-        color_scheme: Some(scheme),
-        contrast,
-        ..ThemeSnapshot::default()
-    }
-    .to_repr_c_bytes();
-    let mut out = String::with_capacity(48);
-    out.push('[');
-    for (i, b) in bytes.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        let _ = write!(out, "{b}");
-    }
-    out.push(']');
-    out
-}
-
-/// Body scripts for standalone island-hosted example routes (`/examples/studio/`,
-/// `/examples/kitchen-sink/`): wires static chrome (`?demo=` deep links, appearance toggle +
-/// `CHANNEL_ID_THEME` broadcast, Suspend/Resume/Reset toolbar controls, and Search navigation)
-/// before booting the SSR island directly via [`nativeview_island_web::standalone_island_boot_script`]
-/// with zero `docs_site.wasm`.
-pub(crate) fn island_example_body_scripts(base_path: &str) -> String {
-    let search_href = escape_inline_js_string(&resolve_asset_url(base_path, "docs/?search=1"));
-    let storage_key = escape_inline_js_string(nativeview_docs_site::THEME_MODE_STORAGE_KEY);
-    let light_wire = theme_snapshot_js_array(ColorScheme::Light, ContrastLevel::Standard);
-    let dark_wire = theme_snapshot_js_array(ColorScheme::Dark, ContrastLevel::Standard);
-    let light_hc_wire = theme_snapshot_js_array(ColorScheme::Light, ContrastLevel::High);
-    let dark_hc_wire = theme_snapshot_js_array(ColorScheme::Dark, ContrastLevel::High);
-    let boot = nativeview_island_web::standalone_island_boot_script();
-    format!(
-        r#"<script data-nv-example-chrome>
-(()=>{{
-  const d=document,de=d.documentElement,KEY="{storage_key}",CH={channel_theme};
-  const WIRES={{light:{light_wire},dark:{dark_wire},"light-hc":{light_hc_wire},"dark-hc":{dark_hc_wire}}};
-  const mqDark=window.matchMedia?.("(prefers-color-scheme: dark)");
-  const mqHc=window.matchMedia?.("(prefers-contrast: more)");
-  const host=()=>(d.__nvHost??={{}});
-  function publishTheme(token){{
-    const arr=WIRES[token]||WIRES.dark;
-    const bytes=new Uint8Array(arr);
-    const h=host();
-    h.channels??=new Map();
-    let c=h.channels.get(CH);
-    if(!c)h.channels.set(CH,(c={{last:undefined,subs:new Set()}}));
-    c.last=bytes;
-    for(const f of [...c.subs]){{try{{f(bytes.slice());}}catch(e){{console.error(e);}}}}
-  }}
-  function resolveToken(mode){{
-    const scheme=(mode==="light"||mode==="dark")?mode:(mqDark?.matches?"dark":"light");
-    return scheme+(mqHc?.matches?"-hc":"");
-  }}
-  function currentMode(){{
-    try{{const m=localStorage.getItem(KEY);return(m==="light"||m==="dark")?m:"system";}}catch(_){{return"system";}}
-  }}
-  function applyMode(mode){{
-    try{{if(mode==="system")localStorage.removeItem(KEY);else localStorage.setItem(KEY,mode);}}catch(_){{}}
-    if(mode==="system")de.removeAttribute("data-theme-mode");else de.setAttribute("data-theme-mode",mode);
-    const token=resolveToken(mode);
-    de.setAttribute("data-nv-appearance",token);
-    de.setAttribute("data-theme",token.startsWith("light")?"light":"dark");
-    for(const m of["system","light","dark"]){{
-      const btn=d.querySelector('[data-testid="docs-theme-mode-option-'+m+'"]');
-      if(btn)btn.setAttribute("aria-checked",m===mode?"true":"false");
-    }}
-    publishTheme(token);
-  }}
-  const initialToken=de.getAttribute("data-nv-appearance")||resolveToken(currentMode());
-  const isDark=!initialToken.startsWith("light");
-  const demo=(new URLSearchParams(location.search).get("demo")||"").trim();
-  const hostEl=d.querySelector("[{attr_island}][{attr_src}]");
-  if(hostEl){{
-    const app=hostEl.getAttribute("{attr_app}")||"";
-    let cfg="theme="+(isDark?"dark":"light");
-    if(app==="kitchen-sink"&&demo)cfg+="&chrome=minimal";
-    if(demo)cfg+="&demo="+encodeURIComponent(demo);
-    hostEl.setAttribute("{attr_config}",cfg);
-  }}
-  publishTheme(initialToken);
-  function wire(){{
-    for(const m of["system","light","dark"]){{
-      const btn=d.querySelector('[data-testid="docs-theme-mode-option-'+m+'"]');
-      if(btn){{
-        btn.setAttribute("aria-checked",m===currentMode()?"true":"false");
-        btn.addEventListener("click",(e)=>{{e.preventDefault();applyMode(m);}});
-      }}
-    }}
-    const tog=d.querySelector('[data-testid="docs-theme-toggle"]');
-    if(tog)tog.addEventListener("click",(e)=>{{
-      e.preventDefault();
-      const darkNow=!(de.getAttribute("data-nv-appearance")||"dark").startsWith("light");
-      applyMode(darkNow?"light":"dark");
-    }});
-    const onMq=()=>{{if(currentMode()==="system")applyMode("system");}};
-    mqDark?.addEventListener?.("change",onMq);
-    mqHc?.addEventListener?.("change",onMq);
-    const islandId=hostEl?.getAttribute("{attr_island}");
-    const suspBtn=d.querySelector('[data-testid="portal-suspend-btn"]');
-    if(suspBtn&&islandId){{
-      suspBtn.addEventListener("click",(e)=>{{
-        e.preventDefault();
-        const api=host().islandApi;
-        const cur=api?.get(islandId);
-        if(!cur)return;
-        const next=!cur.suspended;
-        const ok=next?api.suspend(islandId):api.resume(islandId);
-        if(!ok)return;
-        suspBtn.textContent=next?"Resume":"Suspend";
-        suspBtn.setAttribute("aria-label",next?"Resume example":"Suspend example");
-      }});
-    }}
-    const resetBtn=d.querySelector('[data-testid="portal-reset-btn"]');
-    if(resetBtn&&islandId){{
-      resetBtn.addEventListener("click",(e)=>{{
-        e.preventDefault();
-        host().islandApi?.reset(islandId);
-      }});
-    }}
-    const searchBtn=d.getElementById("docs-search-trigger")||d.querySelector('[data-testid="docs-search-trigger"]');
-    if(searchBtn)searchBtn.addEventListener("click",(e)=>{{
-      e.preventDefault();
-      location.assign("{search_href}");
-    }});
-  }}
-  if(d.readyState==="loading")d.addEventListener("DOMContentLoaded",wire,{{once:true}});else wire();
-}})();
-</script>
-{boot}"#,
-        storage_key = storage_key,
-        channel_theme = CHANNEL_ID_THEME,
-        light_wire = light_wire,
-        dark_wire = dark_wire,
-        light_hc_wire = light_hc_wire,
-        dark_hc_wire = dark_hc_wire,
-        attr_island = island_attr::ISLAND,
-        attr_src = island_attr::SRC,
-        attr_app = island_attr::APP,
-        attr_config = island_attr::CONFIG,
-        search_href = search_href,
-        boot = boot,
-    )
-}
-
 fn push_opt_fetch(
-    stmts: &mut String,
+    fetch_stmts: &mut String,
+    resolve_stmts: &mut String,
     var_name: &str,
     base_path: &str,
     rel_path: Option<&str>,
@@ -364,31 +230,32 @@ fn push_opt_fetch(
     };
     let url = escape_inline_js_string(&resolve_asset_url(base_path, rel));
     let _ = writeln!(
-        stmts,
+        fetch_stmts,
         "             const {var_name} = fetch(\"{url}\").then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined);"
     );
-    format!("await {var_name}")
+    let resolved = format!("_{var_name}");
+    let _ = writeln!(resolve_stmts, "                 const {resolved} = await {var_name};");
+    resolved
 }
 
 pub(crate) fn hydration_bootstrap_script(
     base_path: &str,
     wasm_manifest: &AssetManifest,
-    encoded_island_srcs: &str,
     encoded_data_srcs: &str,
     preloads: &RoutePreloads<'_>,
 ) -> String {
     let entry_url = wasm_manifest.entry_url(base_path);
     let escaped_entry = escape_inline_js_string(&entry_url);
     let escaped_base = escape_inline_js_string(base_path);
-    let escaped_srcs = escape_inline_js_string(encoded_island_srcs);
     let escaped_data_srcs = escape_inline_js_string(encoded_data_srcs);
     let mut fetch_stmts = String::new();
-    let nav_arg = push_opt_fetch(&mut fetch_stmts, "navManifest", base_path, preloads.nav_manifest);
-    let page_arg = push_opt_fetch(&mut fetch_stmts, "initialPage", base_path, preloads.initial_page);
-    let prog_arg = push_opt_fetch(&mut fetch_stmts, "progressData", base_path, preloads.progress_data);
-    let bench_arg = push_opt_fetch(&mut fetch_stmts, "benchData", base_path, preloads.benchmarks_data);
+    let mut resolve_stmts = String::new();
+    let nav_arg = push_opt_fetch(&mut fetch_stmts, &mut resolve_stmts, "navManifest", base_path, preloads.nav_manifest);
+    let page_arg = push_opt_fetch(&mut fetch_stmts, &mut resolve_stmts, "initialPage", base_path, preloads.initial_page);
+    let prog_arg = push_opt_fetch(&mut fetch_stmts, &mut resolve_stmts, "progressData", base_path, preloads.progress_data);
+    let bench_arg = push_opt_fetch(&mut fetch_stmts, &mut resolve_stmts, "benchData", base_path, preloads.benchmarks_data);
     let api_rel = preloads.has_api_index.then_some(API_MANIFEST_FILE_NAME);
-    let api_arg = push_opt_fetch(&mut fetch_stmts, "apiIndex", base_path, api_rel);
+    let api_arg = push_opt_fetch(&mut fetch_stmts, &mut resolve_stmts, "apiIndex", base_path, api_rel);
     let shard_rel = if preloads.has_api_index {
         preloads
             .api_crate_shard
@@ -396,9 +263,48 @@ pub(crate) fn hydration_bootstrap_script(
     } else {
         None
     };
-    let shard_arg = push_opt_fetch(&mut fetch_stmts, "apiShard", base_path, shard_rel.as_deref());
+    let shard_arg = push_opt_fetch(&mut fetch_stmts, &mut resolve_stmts, "apiShard", base_path, shard_rel.as_deref());
+    let route_map_json = preloads
+        .route_chunks_json
+        .filter(|json| !json.is_empty())
+        .unwrap_or("{}");
+    let needs_post_nav_sync = route_map_json != "{}" || !encoded_data_srcs.is_empty();
+    let (nav_wait_stmt, hydrate_prog_arg, hydrate_bench_arg) = if needs_post_nav_sync {
+        let norm_base = escape_inline_js_string(&nativeview_docs::normalize_base_path(base_path));
+        let stmt = format!(
+            "{resolve_stmts}\
+                 const _nb = \"{norm_base}\";\n\
+                 const _normPath = () => (_nb && (location.pathname === _nb || location.pathname.startsWith(_nb + \"/\")) ? location.pathname.slice(_nb.length) : location.pathname).replace(/\\/+$/, \"\") || \"/\";\n\
+                 const _rm = {route_map_json};\n\
+                 const _ds = new Map(\"{escaped_data_srcs}\".split(\";\").filter(Boolean).map((p) => {{ const i = p.indexOf(\"=\"); return i > 0 ? [p.slice(0, i), p.slice(i + 1)] : [\"\", \"\"]; }}));\n\
+                 const _fetchBin = (rel) => rel ? fetch((_nb ? _nb + \"/\" : \"/\") + rel.replace(/^\\/+/, \"\")).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined) : Promise.resolve(undefined);\n\
+                 let _prog = {prog_arg};\n\
+                 let _bench = {bench_arg};\n\
+                 for (;;) {{\n\
+                   while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n\
+                   const _np = _normPath();\n\
+                   const _rc = Object.hasOwn(_rm, _np) ? _rm[_np] : null;\n\
+                   const _tasks = [];\n\
+                   if (_rc && document.__nvHost?.loadChunk) _tasks.push(..._rc.map((id) => document.__nvHost.loadChunk(id)));\n\
+                   if (!_prog && (_np === \"/progress\" || _np === \"/\")) _tasks.push(_fetchBin(_ds.get(\"progress\")).then((b) => {{ _prog = b; }}));\n\
+                   if (!_bench && (_np === \"/benchmarks\" || _np === \"/\")) _tasks.push(_fetchBin(_ds.get(\"benchmarks\")).then((b) => {{ _bench = b; }}));\n\
+                   if (_tasks.length) await Promise.all(_tasks);\n\
+                   if (!document.__nvHost?.nav?.app && _normPath() === _np) break;\n\
+                 }}\n"
+        );
+        (stmt, "_prog".to_owned(), "_bench".to_owned())
+    } else {
+        (
+            format!(
+                "{resolve_stmts}\
+                 while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n"
+            ),
+            prog_arg,
+            bench_arg,
+        )
+    };
     let hydrate_args = format!(
-        "\"app\", \"{escaped_base}\", \"{escaped_srcs}\", \"{escaped_data_srcs}\", {nav_arg}, {page_arg}, {prog_arg}, {bench_arg}, {api_arg}, {shard_arg}"
+        "\"app\", \"{escaped_base}\", \"{escaped_data_srcs}\", {nav_arg}, {page_arg}, {hydrate_prog_arg}, {hydrate_bench_arg}, {api_arg}, {shard_arg}"
     );
     if wasm_manifest.js_fallback.is_some() {
         return format!(
@@ -408,7 +314,7 @@ pub(crate) fn hydration_bootstrap_script(
                try {{\n\
 {fetch_stmts}\
                  const mod = await init();\n\
-                 while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n\
+{nav_wait_stmt}\
                  const controller = mod.hydrate_docs_app({hydrate_args});\n\
                  window.__NV_DOCS__ = controller;\n\
                  window.dispatchEvent(new CustomEvent(\"nv:docs-hydrated\", {{ detail: {{ engine: globalThis.__nvWebEngine || \"wasm\", adopted: controller.adopted_nodes, mismatches: controller.mismatches, replayed_events: controller.replayed_events, reconciled_dirty_controls: controller.reconciled_dirty_controls }} }}));\n\
@@ -429,7 +335,7 @@ pub(crate) fn hydration_bootstrap_script(
            try {{\n\
 {fetch_stmts}\
              await init();\n\
-             while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n\
+{nav_wait_stmt}\
              const controller = hydrate_docs_app({hydrate_args});\n\
              window.__NV_DOCS__ = controller;\n\
              window.dispatchEvent(new CustomEvent(\"nv:docs-hydrated\", {{ detail: {{ engine: \"wasm\", adopted: controller.adopted_nodes, mismatches: controller.mismatches, replayed_events: controller.replayed_events, reconciled_dirty_controls: controller.reconciled_dirty_controls }} }}));\n\

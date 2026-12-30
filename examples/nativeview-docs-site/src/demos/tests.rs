@@ -88,12 +88,12 @@ impl Harness {
 }
 
 #[test]
-fn demos_catalog_filters_categories_full_apps_and_wakes_on_focus() {
+fn demos_catalog_filters_categories_and_wakes_on_focus() {
     let mut h = Harness::mount("/demos");
     assert!(h.maybe_find("demos-catalog-page").is_some());
     assert!(h.maybe_find("demos-search-input").is_some());
     assert!(h.maybe_find("demos-category-rail").is_some());
-    assert!(h.maybe_find("demos-full-apps-section").is_some());
+    assert!(h.maybe_find("demos-full-apps-section").is_none());
 
     for spec in DEMOS {
         assert!(
@@ -114,13 +114,6 @@ fn demos_catalog_filters_categories_full_apps_and_wakes_on_focus() {
     h.press("demos-cat-shaders-and-canvas");
     assert!(h.maybe_find("demo-card-shader-field").is_some());
     assert!(h.maybe_find("demo-card-flight-search").is_none());
-    assert!(h.maybe_find("demos-full-apps-section").is_none());
-
-    // Filter to Full Apps.
-    h.press("demos-cat-full-apps");
-    assert!(h.maybe_find("demos-grid").is_none());
-    assert!(h.maybe_find("demo-full-app-studio").is_some());
-    assert!(h.maybe_find("demo-full-app-kitchen-sink").is_some());
 
     // Return to All and navigate to flight-search studio.
     h.press("demos-cat-all");

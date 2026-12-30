@@ -12,6 +12,8 @@ use nativeview_markdown::BlocksView;
 use nativeview_mdx::{Block, CodeBlock, ComponentNode, PropValue, TabItem};
 use nativeview_reactive::Callback;
 use nativeview_style::{tw, TypedStyle};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{ListOption, Select, SelectSlots};
 use nativeview_view::{component, Show, View};
 
@@ -153,7 +155,14 @@ pub fn LanguageMenu() -> impl View {
         }))
         // Navbar density: the 28px row of the search trigger and icon buttons, not the 180x36
         // default form-field box (which overflowed the 44px bar and squeezed its neighbours).
-        .nv_style(TypedStyle::new().width_px(112.0).height_px(28.0).flex_shrink(0.0))
+        // Below 380px (e.g. 320px narrow phones), narrow to 76px so brand + locale + controls fit.
+        .nv_style(
+            TypedStyle::new()
+                .width_px(112.0)
+                .height_px(28.0)
+                .flex_shrink(0.0)
+                .at(MediaQuery::max_width(379), RowPatch::new().width_px(76.0)),
+        )
         .slots(SelectSlots {
             trigger: tw!("min-h-0 h-7 py-0 px-2"),
             value: tw!("text-sm"),

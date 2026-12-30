@@ -26,7 +26,7 @@ pub(crate) enum DocsSiteAction {
         #[arg(long, default_value = "docs/content")]
         content: PathBuf,
     },
-    /// Build the monorepo documentation site (with optional `--with-examples` web-shell bundling).
+    /// Build the monorepo documentation site.
     Build {
         #[arg(long, default_value = "docs/content")]
         content: PathBuf,
@@ -38,10 +38,6 @@ pub(crate) enum DocsSiteAction {
         site_url: String,
         #[arg(long, default_value_t = false)]
         skip_wasm: bool,
-        #[arg(long)]
-        web_shell_dist: Option<PathBuf>,
-        #[arg(long, default_value_t = false)]
-        with_examples: bool,
     },
     /// Delegate to `nv docs dev --site-package nativeview-docs-site`.
     Dev {
@@ -154,8 +150,6 @@ fn run_docs_site(action: DocsSiteAction) -> Result<(), String> {
             base_path,
             site_url,
             skip_wasm,
-            web_shell_dist,
-            with_examples,
         } => {
             let bin = cargo_env::build_workspace_bin_in(&meta, DOCS_SITE_PKG, DOCS_SITE_PKG)?;
             let mut cmd = Command::new(&bin);
@@ -172,12 +166,6 @@ fn run_docs_site(action: DocsSiteAction) -> Result<(), String> {
                 .arg(&meta.target_directory);
             if skip_wasm {
                 cmd.arg("--skip-wasm");
-            }
-            if let Some(dist) = web_shell_dist {
-                cmd.arg("--web-shell-dist").arg(dist);
-            }
-            if with_examples {
-                cmd.arg("--with-examples");
             }
             let status = cmd
                 .status()

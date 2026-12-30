@@ -412,7 +412,6 @@ fn decode_api_index(bytes: Option<Vec<u8>>) -> Option<Arc<ApiIndex>> {
 pub fn hydrate_docs_app(
     container_id: &str,
     base_path: &str,
-    island_srcs: Option<String>,
     data_srcs: Option<String>,
     nav_manifest: Option<Vec<u8>>,
     initial_page: Option<Vec<u8>>,
@@ -423,9 +422,6 @@ pub fn hydrate_docs_app(
 ) -> Result<DocsWebController, JsValue> {
     install_panic_hook();
     nativeview_backend_web_runtime::wasm::view_host::install();
-    if let Some(ref srcs) = island_srcs {
-        crate::landing::island_page::parse_and_set_island_srcs(srcs);
-    }
     if let Some(ref bytes) = progress_data
         && let Err(err) = crate::progress::data::install_progress_dataset_bytes(bytes)
     {
@@ -628,8 +624,7 @@ pub fn hydrate_docs_app(
         schedule_session_repaint(Rc::downgrade(&session));
     }
 
-    // Honor `?search=1` (used when clicking Search from standalone island pages) and strip it
-    // from the URL so reloads do not re-open the modal.
+    // Honor `?search=1` deep links and strip the query flag so reloads do not re-open the modal.
     if consume_initial_search_query_param(&window) {
         let _ = host.state_handle().write_with(|s| s.open_search());
         schedule_session_repaint(Rc::downgrade(&session));

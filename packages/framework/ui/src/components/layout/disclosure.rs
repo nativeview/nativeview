@@ -115,11 +115,7 @@ pub fn Disclosure(
     // emit the exact same node tree with zero mismatches.
     // Other hosts measure the unshrunk child once per intrinsic-size change and
     // animate its parent's clip. This keeps wrapping stable through interruptions.
-    let is_web_dom = nativeview_style::PlatformKind::runtime().is_web()
-        || untrack(|| {
-            nativeview_interop::traits::use_trait::<nativeview_interop::traits::HostToolkit>()
-                == nativeview_interop::traits::HostToolkit::WebDom
-        });
+    let is_web_dom = nativeview_view::is_web_dom_host();
     let native = !(crate::parts::WEB_HTML_ENABLED && is_web_dom);
     let progress = native.then(|| {
         let initial = DisclosureSpring::new(untrack(|| open_ctrl.get()));

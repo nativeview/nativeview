@@ -196,7 +196,8 @@ pub use theme::{
     use_theme_style_cache, use_theme_values, use_token,
 };
 pub use traits::{
-    PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope, override_traits_in_scope,
+    PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope, is_web_dom_host,
+    override_traits_in_scope,
 };
 pub use view::{
     AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, StaticAnd, StaticFalse,

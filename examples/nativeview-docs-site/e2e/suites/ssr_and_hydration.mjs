@@ -11,20 +11,20 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
   // -----------------------------------------------------------------------
   // 1. JS-DISABLED STATIC SSR VERIFICATION (/, /examples/, /docs/, /docs/guides/ui-components/)
   // -----------------------------------------------------------------------
-  console.log("==> [1/5] Verifying JS-disabled static SSR on /, /examples/, /docs/, and /docs/guides/ui-components/...");
+  console.log("==> [1/4] Verifying JS-disabled static SSR on /, /examples/, /docs/, and /docs/guides/ui-components/...");
   const { cdp: ssrCdp } = await createPageCdp(debugPort);
   await ssrCdp.setViewport(1440, 900, false, 1);
   await ssrCdp.send("Emulation.setScriptExecutionDisabled", { value: true });
 
   // 1a. Landing Page (/) & Examples Gallery (/examples/)
   for (const [route, expectedH1] of [
-    ["/", "Cross-platform UI in Rust"],
-    ["/examples/", "Interactive Examples"],
+    ["/", "Real native views."],
+    ["/examples/", "Examples"],
   ]) {
     const resp = await fetch(`${origin}${route}`);
     assert(resp.status === 200, `Expected HTTP 200 for ${route}, got ${resp.status}`);
     const rawHtml = await resp.text();
-    assert(!rawHtml.includes("nativeview_web_shell.js"), `SSR ${route} must NOT preload Studio WASM`);
+    assert(!rawHtml.includes("nativeview_web_shell"), `SSR ${route} must not reference web-shell bundles`);
     await ssrCdp.navigate(`${origin}${route}`);
     const info = await ssrCdp.eval(`(() => {
       const main = document.querySelector("main");
@@ -112,7 +112,7 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
   // -----------------------------------------------------------------------
   // 2. JS-ENABLED HYDRATION ON LANDING (/), HERO TABS, THEME, ⌘K, DOCS & EXAMPLES GALLERY
   // -----------------------------------------------------------------------
-  console.log("==> [2/5] Verifying Landing hydration, hero interactive tabs, theme toggle, ⌘K search, /docs/** & /examples/...");
+  console.log("==> [2/4] Verifying Landing hydration, hero interactive tabs, theme toggle, ⌘K search, /docs/** & /examples/...");
   const { cdp } = await createPageCdp(debugPort);
   await cdp.setViewport(1440, 900, false, 1);
 
@@ -165,45 +165,48 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
   assert(hydrateInfo.h1IdentityPreserved, "Landing SSR <h1> DOM identity was NOT preserved!");
   assert(
     !requestedUrls.some((u) => u.includes("nativeview_web_shell")),
-    `Landing page must NEVER download Studio WASM bundle! Requests: ${requestedUrls.join(", ")}`
+    `Landing page must never request web-shell bundles! Requests: ${requestedUrls.join(", ")}`
   );
   console.log(
-    `    ✓ Landing hydrated in-place: adopted=${hydrateInfo.adopted}, mismatches=0, domIdentityPreserved=true, studioWasmLazy=true`
+    `    ✓ Landing hydrated in-place: adopted=${hydrateInfo.adopted}, mismatches=0, domIdentityPreserved=true`
   );
 
   // Screenshot 1: Landing Desktop Dark (1440x900)
   await cdp.capturePng(path.join(shotsDir, "landing-desktop-dark.png"));
 
-  // Interactive Hero Preview Card checks (Live UI increment -> view! Code -> Binary IR -> Live UI)
-  await cdp.eval(`document.querySelector('[data-testid="hero-live-inc"]').click()`);
+  // Interactive Hero Preview Card checks (Spring preset + impulse -> Rust code tab -> Live UI)
+  await cdp.eval(`document.querySelector('[data-testid="hero-preset-bouncy"]').click()`);
   await cdp.waitFor(
-    `document.querySelector('[data-testid="hero-live-count"]')?.textContent?.includes("Count: 4")`,
+    `document.querySelector('[data-testid="hero-readout"]')?.textContent?.includes("Bouncy")`,
     4000,
-    "hero live counter increment"
+    "hero spring preset Bouncy"
   );
+  await cdp.eval(`document.querySelector('[data-testid="hero-impulse"]').click()`);
   await cdp.eval(`document.querySelector('[data-testid="hero-tab-code"]').click()`);
-  await cdp.waitFor(`!!document.querySelector('[data-testid="hero-panel-code"]')`, 4000, "hero view! Code tab");
-  await cdp.eval(`document.querySelector('[data-testid="hero-tab-ir"]').click()`);
-  await cdp.waitFor(
-    `document.querySelector('[data-testid="hero-panel-ir"]')?.textContent?.includes("Count: 4")`,
-    4000,
-    "hero Binary IR live sync"
-  );
+  await cdp.waitFor(`!!document.querySelector('[data-testid="hero-panel-code"]')`, 4000, "hero Rust code tab");
   await cdp.eval(`document.querySelector('[data-testid="hero-tab-live"]').click()`);
   await cdp.waitFor(`!!document.querySelector('[data-testid="hero-panel-live"]')`, 4000, "hero Live UI restore");
-  console.log("    ✓ Hero Preview Card tabs (Live UI -> view! Code -> Binary IR) verified");
+  console.log("    ✓ Hero Preview Card tabs (Live Spring -> Rust Code -> Live UI) verified");
 
-  // Theme toggle Dark -> Light -> Screenshot 2 -> Dark
+  // Theme toggle Dark -> Light -> Screenshot 2 -> Dark (via desktop Workbench popover)
+  await cdp.eval(`document.querySelector('[data-testid="docs-workbench-toggle"]').click()`);
+  await cdp.waitFor(`!!document.querySelector('[data-testid="docs-theme-mode-option-light"]')`, 4000, "workbench open for light theme");
   await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-light"]').click()`);
   await cdp.waitFor(`window.__NV_DOCS__.dark_mode === false`, 4000, "light theme switch");
+  await cdp.eval(`document.querySelector('[data-testid="docs-workbench-toggle"]').click()`);
+  await cdp.waitFor(`!document.querySelector('[data-testid="docs-theme-mode"]')`, 4000, "workbench close before light screenshot");
   const lightBg = await cdp.eval(`getComputedStyle(document.querySelector('[data-testid="docs-root"]')).backgroundColor`);
   // `Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS).surface.canvas` (#f6f6f8).
   assert(lightBg === "rgb(246, 246, 248)", `Expected light canvas rgb(246, 246, 248), got ${lightBg}`);
   await cdp.capturePng(path.join(shotsDir, "landing-desktop-light.png"));
   console.log(`    ✓ Landing light mode verified (landing-desktop-light.png captured)`);
 
+  await cdp.eval(`document.querySelector('[data-testid="docs-workbench-toggle"]').click()`);
+  await cdp.waitFor(`!!document.querySelector('[data-testid="docs-theme-mode-option-system"]')`, 4000, "workbench open for system theme");
   await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-system"]').click()`);
   await cdp.waitFor(`window.__NV_DOCS__.dark_mode === true`, 4000, "dark theme restore");
+  await cdp.eval(`document.querySelector('[data-testid="docs-workbench-toggle"]').click()`);
+  await cdp.waitFor(`!document.querySelector('[data-testid="docs-theme-mode"]')`, 4000, "workbench close after dark restore");
 
   // Live Progress Teaser & L4 nativeview-charts Benchmark Explorer on `/`: verify SVG charts, Log10/Linear switch, category filter & Table view
   await cdp.eval(`document.querySelector('[data-testid="bench-controls-bar"]').scrollIntoView({ block: "start" })`);
@@ -260,7 +263,7 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
 
   // SPA navigation from Landing -> /progress (treemap weighting/area/drawer + 30-module search)
   await cdp.eval(`window.__SPA_ALIVE__ = "yes";`);
-  await cdp.eval(`document.querySelector('[data-testid="docs-section-progress"]').click()`);
+  await cdp.eval(`document.querySelector('[data-testid="landing-progress-cta"]').click()`);
   await cdp.waitFor(`location.pathname.endsWith("/progress") && !!document.querySelector('[data-testid="progress-page"]')`, 5000, "SPA pushState to /progress");
   assert((await cdp.eval(`window.__SPA_ALIVE__`)) === "yes", "Progress nav reloaded the page!");
   await cdp.waitFor(
@@ -354,7 +357,7 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
   console.log("    ✓ SPA /progress dashboard (treemap weighting/filter/drawer + 30-module matrix search) verified");
 
   // SPA navigation from /progress -> /benchmarks (charts, WASM gauge, table search & Ops/s sort)
-  await cdp.eval(`document.querySelector('[data-testid="docs-section-benchmarks"]').click()`);
+  await cdp.eval(`document.querySelector('[data-testid="progress-to-benchmarks-link"]').click()`);
   await cdp.waitFor(`location.pathname.endsWith("/benchmarks") && !!document.querySelector('[data-testid="benchmarks-page"]')`, 5000, "SPA pushState to /benchmarks");
   assert((await cdp.eval(`window.__SPA_ALIVE__`)) === "yes", "Benchmarks nav reloaded the page!");
   await cdp.waitFor(
@@ -387,9 +390,18 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
   await cdp.capturePng(path.join(shotsDir, "examples-gallery.png"));
   console.log("    ✓ SPA navigation to /examples verified (examples-gallery.png captured)");
 
-  // Switch live embedded playground on /examples
+  // Switch live embedded playgrounds on /examples (CRDT + 100k VirtualList)
   await cdp.eval(`document.querySelector('[data-testid="examples-pg-tab-crdt-simulator"]').click()`);
   await cdp.waitFor(`!!document.querySelector('[data-testid="pg-crdt-convergence"]')`, 4000, "gallery CRDT tab");
+  await cdp.eval(`document.querySelector('[data-testid="examples-pg-tab-virtual-list-100k"]').click()`);
+  await cdp.waitFor(`!!document.querySelector('[data-testid="pg-vlist-jump-75000"]')`, 4000, "gallery 100k VirtualList tab");
+  await cdp.eval(`document.querySelector('[data-testid="pg-vlist-jump-75000"]').click()`);
+  await cdp.waitFor(
+    `document.querySelector('[data-testid="pg-vlist-selected"]')?.textContent?.includes("#75000")`,
+    4000,
+    "VirtualList jump to #75000"
+  );
+  console.log("    ✓ /examples embedded CRDT & 100k VirtualList playgrounds verified");
 
   // SPA navigation from Examples -> Docs (/docs) -> /docs/guides/ui-components
   await cdp.eval(`document.querySelector('[data-testid="docs-section-docs"]').click()`);
@@ -401,19 +413,25 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
     5000,
     "SPA sidebar nav to /docs/guides/ui-components"
   );
-  await cdp.eval(`document.querySelector('[data-testid="pg-ui-btn-primary"]').click()`);
+  await cdp.eval(`document.querySelector('[data-testid="pg-ui-save"]').click()`);
   await cdp.waitFor(
-    `document.querySelector('[data-testid="pg-ui-count-badge"]')?.textContent?.includes("Actions: 1")`,
+    `!!document.querySelector('[data-testid="pg-ui-toast-viewport"]')`,
     4000,
-    "UI playground button click"
+    "UI playground save toast"
   );
-  await cdp.eval(`document.querySelector('[data-testid="pg-vlist-jump-75000"]').click()`);
+  await cdp.eval(`document.querySelector('[data-testid="pg-ui-delete"]').click()`);
   await cdp.waitFor(
-    `document.querySelector('[data-testid="pg-vlist-selected"]')?.textContent?.includes("#75000")`,
+    `!!document.querySelector('[data-testid="pg-ui-confirm-dialog"]')`,
     4000,
-    "VirtualList jump to #75000"
+    "UI playground delete confirmation dialog"
   );
-  console.log("    ✓ Docs /docs/guides/ui-components + UI Playground + 100k VirtualList verified");
+  await cdp.eval(`document.querySelector('[data-testid="pg-ui-confirm-cancel"]').click()`);
+  await cdp.waitFor(
+    `!document.querySelector('[data-testid="pg-ui-confirm-dialog"]')`,
+    4000,
+    "UI playground delete dialog cancel"
+  );
+  console.log("    ✓ Docs /docs/guides/ui-components + UI Playground verified");
 
   // ⌘K Search Modal + real binary SearchIndex query -> /docs/guides/local-first-crdt
   await cdp.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }))`);

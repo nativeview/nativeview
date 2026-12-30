@@ -31,7 +31,11 @@ async function realHover(cdp, selector) {
 
 export async function realClick(cdp, selector, modifiers = 0) {
   const pt = await cdp.eval(`(() => {
-    const el = document.querySelector(${JSON.stringify(selector)});
+    const all = Array.from(document.querySelectorAll(${JSON.stringify(selector)}));
+    const el = all.find((n) => {
+      const r = n.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    }) || all[0];
     if (!el) return null;
     el.scrollIntoView({ block: "center", inline: "nearest" });
     const r = el.getBoundingClientRect();
@@ -120,6 +124,13 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   });
 
   await cdp.navigate(`${origin}/docs/getting-started/quickstart/`);
+  await cdp.waitFor(`typeof window.__NV_HYDRATE_DOCS__ === "function"`, 8000, "Pass-2 desktop islands shell ready");
+  assert(!(await cdp.eval(`!!window.__NV_DOCS__`)), "Prose quickstart must stay zero-WASM on cold load");
+  assert(
+    !netDesktop.some((r) => r.url.split("?")[0].endsWith(".wasm")),
+    "Expected zero .wasm fetches on cold load of prose quickstart"
+  );
+  await cdp.eval(`void window.__NV_HYDRATE_DOCS__()`);
   await cdp.waitFor(`!!window.__NV_DOCS__ || !!window.__NV_DOCS_ERROR__`, 12000, "Pass-2 desktop hydration");
   const err = await cdp.eval(`window.__NV_DOCS_ERROR__ || null`);
   assert(!err, `Pass-2 desktop hydration error: ${err}`);
@@ -288,25 +299,31 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   await realClick(cdp, '[data-testid="docs-nav-getting-started-quickstart"]');
   await cdp.waitFor(`location.pathname.includes("/getting-started/quickstart")`, 4000, "return to quickstart");
 
-  // 4. Real Clipboard Copy + 2s timed auto-reset on docs code block
+  // 4. Real Clipboard Copy + 2s timed auto-reset on docs code block (pick visible active KeepAlive pane)
   const copySel = await cdp.eval(`(() => {
-    const btn = document.querySelector('[data-testid^="docs-code-copy-"]');
+    const btn = Array.from(document.querySelectorAll('[data-testid^="docs-code-copy-"]')).find((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
     return btn ? '[data-testid="' + btn.dataset.testid + '"]' : null;
   })()`);
   assert(copySel, "Missing code block copy button on quickstart");
-  assert((await cdp.eval(`document.querySelector(${JSON.stringify(copySel)}).textContent.trim()`)) === "Copy", "Initial copy label must be Copy");
+  assert(
+    (await cdp.eval(`document.querySelector(${JSON.stringify(copySel)}).getAttribute("aria-label")`)) === "Copy code to clipboard",
+    "Initial copy aria-label must be Copy code to clipboard"
+  );
   await realClick(cdp, copySel);
   await cdp.waitFor(
-    `document.querySelector(${JSON.stringify(copySel)})?.textContent?.trim() === "✓ Copied"`,
+    `document.querySelector(${JSON.stringify(copySel)})?.getAttribute("aria-label") === "Copied to clipboard"`,
     3000,
-    "code block copy label switches to ✓ Copied"
+    "code block copy aria-label switches to Copied to clipboard"
   );
   const clipText = await cdp.eval(`navigator.clipboard.readText()`);
   assert(typeof clipText === "string" && clipText.trim().length > 10, `Expected real clipboard write, got ${JSON.stringify(clipText)}`);
   await cdp.waitFor(
-    `document.querySelector(${JSON.stringify(copySel)})?.textContent?.trim() === "Copy"`,
+    `document.querySelector(${JSON.stringify(copySel)})?.getAttribute("aria-label") === "Copy code to clipboard"`,
     4000,
-    "code block copy label auto-resets to Copy after ~2s"
+    "code block copy aria-label auto-resets to Copy code to clipboard after ~2s"
   );
   console.log(`    ✓ Real clipboard copy (${clipText.trim().length} chars) + 2s auto-reset verified`);
 
@@ -320,13 +337,14 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
     3000,
     "ToC click updates #hash and active state"
   );
-  const scrollAfterClick = await cdp.eval(`document.querySelector('[data-testid="docs-main-scroll"]').scrollTop`);
+  const activeMainScrollExpr = `Array.from(document.querySelectorAll('[data-testid="docs-main-scroll"]')).find((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; })`;
+  const scrollAfterClick = await cdp.eval(`(${activeMainScrollExpr})?.scrollTop ?? 0`);
   assert(scrollAfterClick > 0, `Expected ToC click to scroll docs-main-scroll (>0), got ${scrollAfterClick}`);
 
   // Manual scroll back to 0 -> scroll-spy updates active anchor to first heading WITHOUT moving scrollTop
   await cdp.send("Page.bringToFront");
   await cdp.eval(`(() => {
-    const m = document.querySelector('[data-testid="docs-main-scroll"]');
+    const m = ${activeMainScrollExpr};
     m.scrollTop = 0;
     m.dispatchEvent(new Event("scroll"));
   })()`);
@@ -335,7 +353,7 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
     3000,
     "scroll-spy updates active anchor back to first heading"
   );
-  const scrollAfterSpy = await cdp.eval(`document.querySelector('[data-testid="docs-main-scroll"]').scrollTop`);
+  const scrollAfterSpy = await cdp.eval(`(${activeMainScrollExpr})?.scrollTop ?? -1`);
   assert(scrollAfterSpy === 0, `Scroll-spy fought user scroll position: expected 0, got ${scrollAfterSpy}`);
   console.log(`    ✓ ToC click-scroll (#${targetSlug}, scrollTop=${scrollAfterClick}) + scroll-spy verified`);
 
@@ -363,7 +381,10 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
 
   // 7. :::tabs ArrowRight/ArrowLeft + Theme roving focus + Desktop Light screenshot + Prev/Next
   const tabsReady = await cdp.eval(`(() => {
-    const tabs = document.querySelectorAll('[data-testid^="docs-tabs-"] [role="tab"]');
+    const tabs = Array.from(document.querySelectorAll('[data-testid^="docs-tabs-"] [role="tab"]')).filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
     if (tabs.length < 2) return false;
     tabs[0].focus();
     return true;
@@ -371,45 +392,50 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   assert(tabsReady, "Expected >=2 :::tabs on quickstart");
   await realKey(cdp, { key: "ArrowRight", code: "ArrowRight", keyCode: 39 });
   await cdp.waitFor(
-    `document.querySelectorAll('[data-testid^="docs-tabs-"] [role="tab"]')[1]?.getAttribute("aria-selected") === "true"`,
+    `Array.from(document.querySelectorAll('[data-testid^="docs-tabs-"] [role="tab"]')).filter((el) => el.getBoundingClientRect().width > 0)[1]?.getAttribute("aria-selected") === "true"`,
     3000,
     ":::tabs ArrowRight"
   );
   await realKey(cdp, { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 });
   await cdp.waitFor(
-    `document.querySelectorAll('[data-testid^="docs-tabs-"] [role="tab"]')[0]?.getAttribute("aria-selected") === "true"`,
+    `Array.from(document.querySelectorAll('[data-testid^="docs-tabs-"] [role="tab"]')).filter((el) => el.getBoundingClientRect().width > 0)[0]?.getAttribute("aria-selected") === "true"`,
     3000,
     ":::tabs ArrowLeft"
   );
 
-  // Theme toggle group: role="group" + role="button" + aria-pressed + Enter/Space activation
+  // Theme toggle group inside desktop Workbench popover: role="radiogroup" + role="radio" + aria-checked + roving tabIndex
+  await realClick(cdp, '[data-testid="docs-workbench-toggle"]');
+  await cdp.waitFor(`!!document.querySelector('[data-testid="docs-theme-mode"]')`, 3000, "Workbench popover open");
   const themeGroupAria = await cdp.eval(`(() => {
     const group = document.querySelector('[data-testid="docs-theme-mode"]');
     const btns = ["system", "light", "dark"].map((m) => {
       const el = document.querySelector('[data-testid="docs-theme-mode-option-' + m + '"]');
-      return el ? { role: el.getAttribute("role"), pressed: el.getAttribute("aria-pressed"), tabIndex: el.tabIndex } : null;
+      return el ? { role: el.getAttribute("role"), checked: el.getAttribute("aria-checked"), tabIndex: el.tabIndex } : null;
     });
     return { role: group?.getAttribute("role"), btns };
   })()`);
   assert(
-    themeGroupAria.role === "group"
-      && themeGroupAria.btns.every((b) => b && b.role === "button" && b.tabIndex === 0)
-      && themeGroupAria.btns[0].pressed === "true",
-    `Expected theme toggle group with role=button + aria-pressed: ${JSON.stringify(themeGroupAria)}`
+    themeGroupAria.role === "radiogroup"
+      && themeGroupAria.btns.every((b) => b && b.role === "radio")
+      && themeGroupAria.btns[0].checked === "true"
+      && themeGroupAria.btns[0].tabIndex === 0
+      && themeGroupAria.btns[1].tabIndex === -1
+      && themeGroupAria.btns[2].tabIndex === -1,
+    `Expected theme radiogroup with roving tabIndex + aria-checked: ${JSON.stringify(themeGroupAria)}`
   );
   await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-light"]').focus()`);
   await realKey(cdp, { key: "Enter", code: "Enter", keyCode: 13 });
   await cdp.waitFor(
     `window.__NV_DOCS__.theme_mode === "light" && window.__NV_DOCS__.dark_mode === false && document.documentElement.getAttribute("data-nv-appearance") === "light" && document.querySelector('[data-testid="docs-theme-mode-option-light"]')?.getAttribute("aria-checked") === "true"`,
     3000,
-    "Theme Enter -> Light + data-nv-appearance + aria-pressed"
+    "Theme Enter -> Light + data-nv-appearance + aria-checked"
   );
   await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-dark"]').focus()`);
   await realKey(cdp, { key: " ", code: "Space", keyCode: 32 });
   await cdp.waitFor(
     `window.__NV_DOCS__.theme_mode === "dark" && window.__NV_DOCS__.dark_mode === true && document.documentElement.getAttribute("data-nv-appearance") === "dark" && document.querySelector('[data-testid="docs-theme-mode-option-dark"]')?.getAttribute("aria-checked") === "true"`,
     3000,
-    "Theme Space -> Dark + data-nv-appearance + aria-pressed"
+    "Theme Space -> Dark + data-nv-appearance + aria-checked"
   );
   await realClick(cdp, '[data-testid="docs-theme-mode-option-light"]');
   await cdp.waitFor(
@@ -417,10 +443,16 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
     3000,
     "Theme Click -> Light"
   );
+  await realKey(cdp, { key: "Escape", code: "Escape", keyCode: 27 });
+  await cdp.waitFor(`!document.querySelector('[data-testid="docs-theme-mode"]')`, 3000, "Workbench close before light screenshot");
   await cdp.eval(`document.activeElement?.blur()`);
   await cdp.capturePng(path.join(shotsDir, "desktop-1280-docs-light.png"));
+  await realClick(cdp, '[data-testid="docs-workbench-toggle"]');
+  await cdp.waitFor(`!!document.querySelector('[data-testid="docs-theme-mode-option-system"]')`, 3000, "Workbench reopen for system restore");
   await realClick(cdp, '[data-testid="docs-theme-mode-option-system"]');
   await cdp.waitFor(`window.__NV_DOCS__.theme_mode === "system" && window.__NV_DOCS__.dark_mode === true && document.documentElement.getAttribute("data-nv-appearance") === "dark"`, 3000, "Theme restore System");
+  await realKey(cdp, { key: "Escape", code: "Escape", keyCode: 27 });
+  await cdp.waitFor(`!document.querySelector('[data-testid="docs-theme-mode"]')`, 3000, "Workbench close after system restore");
 
   // Cmd+click and Ctrl+click on an internal docs link must NOT prevent default AND must NOT
   // also trigger client-side SPA navigation in the current tab.
@@ -429,7 +461,10 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   const modClicks = process.platform === "darwin" ? [["Cmd+click", 4]] : [["Cmd+click", 4], ["Ctrl+click", 2]];
   for (const [label, mod] of modClicks) {
     await cdp.eval(`(() => {
-      const a = document.querySelector('[data-testid="docs-next-link"]');
+      const a = Array.from(document.querySelectorAll('[data-testid="docs-next-link"]')).find((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
       window.__MOD_LINK_RESULT__ = null;
       const onDocClick = (ev) => {
         if (a && a.contains(ev.target)) {
@@ -485,7 +520,7 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
     "landing-cli-copy switches to ✓ Copied"
   );
   const cliClip = await cdp.eval(`navigator.clipboard.readText()`);
-  assert(cliClip === "cargo run -p nativeview-cli -- dev", `Expected CLI clipboard text, got ${JSON.stringify(cliClip)}`);
+  assert(cliClip === "cargo nv dev", `Expected CLI clipboard text, got ${JSON.stringify(cliClip)}`);
   await cdp.waitFor(
     `document.querySelector('[data-testid="landing-cli-copy"]')?.textContent?.trim() === "Copy"`,
     4000,
@@ -529,6 +564,9 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   await mob.setViewport(390, 844, true, 2);
   const netMob = attachNetworkTracker(mob);
   await mob.navigate(`${origin}/docs/getting-started/quickstart/`);
+  await mob.waitFor(`typeof window.__NV_HYDRATE_DOCS__ === "function"`, 8000, "Pass-2 mobile islands shell ready");
+  assert(!(await mob.eval(`!!window.__NV_DOCS__`)), "Mobile prose quickstart must stay zero-WASM on cold load");
+  await mob.eval(`void window.__NV_HYDRATE_DOCS__()`);
   await mob.waitFor(`!!window.__NV_DOCS__ || !!window.__NV_DOCS_ERROR__`, 12000, "Pass-2 mobile hydration");
   assert(
     !netMob.some((r) => r.url.includes("search.nv-idx")),
@@ -548,7 +586,7 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
       menu: rect('[data-testid="docs-mobile-menu-toggle"]'),
       brand: rect('[data-testid="docs-brand-link"]'),
       search: rect('[data-testid="docs-search-trigger"]'),
-      theme: rect('[data-testid="docs-theme-mode"]'),
+      theme: rect('[data-testid="docs-theme-toggle"]'),
       tocMobile: rect('[data-testid="docs-toc-mobile"]'),
       prev: rect('[data-testid="docs-prev-link"]'),
       next: rect('[data-testid="docs-next-link"]'),
@@ -570,18 +608,56 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   );
   await mob.capturePng(path.join(shotsDir, "mobile-390-docs-dark.png"));
 
+  // Narrow 320px viewport check: all navbar controls must stay non-overlapping within 320px
+  await mob.setViewport(320, 568, true, 2);
+  await mob.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+  const narrow320 = await mob.eval(`(() => {
+    const rect = (sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, width: r.width };
+    };
+    return {
+      scrollWidth: document.documentElement.scrollWidth,
+      menu: rect('[data-testid="docs-mobile-menu-toggle"]'),
+      brand: rect('[data-testid="docs-brand-link"]'),
+      locale: rect('[data-testid="docs-locale-switcher"]'),
+      lang: rect('[data-testid="docs-language"]'),
+      search: rect('[data-testid="docs-search-trigger"]'),
+      theme: rect('[data-testid="docs-theme-toggle"]'),
+    };
+  })()`);
+  assert(narrow320.scrollWidth <= 320, `320px horizontal overflow: scrollWidth=${narrow320.scrollWidth}`);
+  assert(
+    narrow320.menu && narrow320.brand && narrow320.locale && narrow320.lang && narrow320.search && narrow320.theme,
+    `320px missing navbar controls: ${JSON.stringify(narrow320)}`
+  );
+  assert(narrow320.menu.right <= narrow320.brand.left + 0.5, `320px menu overlaps brand: ${JSON.stringify(narrow320)}`);
+  assert(narrow320.brand.right <= narrow320.locale.left + 0.5, `320px brand overlaps locale switcher: ${JSON.stringify(narrow320)}`);
+  assert(narrow320.locale.right <= narrow320.lang.left + 0.5, `320px locale overlaps language menu: ${JSON.stringify(narrow320)}`);
+  assert(narrow320.lang.right <= narrow320.search.left + 0.5, `320px language overlaps search: ${JSON.stringify(narrow320)}`);
+  assert(narrow320.search.right <= narrow320.theme.left + 0.5, `320px search overlaps theme: ${JSON.stringify(narrow320)}`);
+  assert(narrow320.theme.right <= 320.5, `320px theme clipped: ${JSON.stringify(narrow320)}`);
+  await mob.capturePng(path.join(shotsDir, "mobile-320-docs-dark.png"));
+  await mob.setViewport(390, 844, true, 2);
+  await mob.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+
   // Mobile Sheet drawer (<dialog>:modal left-anchored)
   await realClick(mob, '[data-testid="docs-mobile-menu-toggle"]');
   await mob.waitFor(
-    `document.querySelector('[data-testid="docs-sidebar-drawer"]')?.matches(":modal") === true`,
+    `(() => {
+      const d = document.querySelector('[data-testid="docs-sidebar-drawer"]');
+      return d?.matches(":modal") === true && Math.abs(d.getBoundingClientRect().left) <= 1;
+    })()`,
     4000,
-    "mobile Sheet drawer opens as <dialog>:modal"
+    "mobile Sheet drawer opens as <dialog>:modal and settles at left=0"
   );
   const drawerRect = await mob.eval(`(() => {
     const r = document.querySelector('[data-testid="docs-sidebar-drawer"]').getBoundingClientRect();
     return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
   })()`);
-  assert(drawerRect.left <= 1 && drawerRect.width <= 350 && drawerRect.height >= 800, `Drawer geometry unexpected: ${JSON.stringify(drawerRect)}`);
+  assert(Math.abs(drawerRect.left) <= 1 && drawerRect.width <= 350 && drawerRect.height >= 800, `Drawer geometry unexpected: ${JSON.stringify(drawerRect)}`);
   await mob.capturePng(path.join(shotsDir, "mobile-390-drawer-open.png"));
 
   await realKey(mob, { key: "Escape", code: "Escape", keyCode: 27 });

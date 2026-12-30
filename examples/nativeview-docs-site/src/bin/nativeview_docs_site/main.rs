@@ -18,8 +18,6 @@ mod crate_svgs;
 #[cfg(not(target_arch = "wasm32"))]
 mod document;
 #[cfg(not(target_arch = "wasm32"))]
-mod examples;
-#[cfg(not(target_arch = "wasm32"))]
 mod islands;
 #[cfg(not(target_arch = "wasm32"))]
 mod machine_readable;
@@ -117,8 +115,6 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<ParsedCommand, String> {
                 strict_tools: false,
                 wasm: None,
                 web_engine: wasm_bundle::DocsWebEngine::Wasm,
-                web_shell_dist: None,
-                with_examples: false,
                 target_dir: None,
                 api_index: None,
             };
@@ -152,12 +148,6 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<ParsedCommand, String> {
                         let raw = require_utf8_arg(args, i, "--web-engine")?;
                         opts.web_engine = wasm_bundle::DocsWebEngine::parse(&raw)?;
                     }
-                    Some("--web-shell-dist") => {
-                        i += 1;
-                        opts.web_shell_dist =
-                            Some(PathBuf::from(require_os_arg(args, i, "--web-shell-dist")?));
-                    }
-                    Some("--with-examples") => opts.with_examples = true,
                     Some("--target-dir") => {
                         i += 1;
                         opts.target_dir =

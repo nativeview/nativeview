@@ -44,8 +44,6 @@ pub(crate) fn run_dev(
         site_url: format!("http://127.0.0.1:{port}"),
         skip_wasm,
         web_engine: "wasm".to_owned(),
-        web_shell_dist: None,
-        with_examples: false,
         site_package,
     };
 
@@ -198,8 +196,6 @@ fn watch_and_rebuild(
             site_url: site_url.clone(),
             skip_wasm: true,
             web_engine: "wasm".to_owned(),
-            web_shell_dist: None,
-            with_examples: false,
             site_package: Some(site_bin.package.clone()),
         };
         match run_build_with_bin(&site_bin, &opts) {

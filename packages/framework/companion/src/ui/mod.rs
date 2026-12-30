@@ -63,18 +63,18 @@ pub const FEATURED_SHOWCASE: &[FeaturedItem] = &[
         url: "https://nativeview.org/docs/modules/camera",
     },
     FeaturedItem {
-        id: "kitchen-sink",
-        title: "Kitchen Sink",
-        subtitle: "Component gallery covering inputs, overlays, charts, and themes.",
-        category: "Showcase",
-        url: "https://nativeview.org/examples/kitchen-sink",
+        id: "demos",
+        title: "Interactive Demos",
+        subtitle: "Motion, gestures, shaders, liquid glass, and tactile controls.",
+        category: "Demos",
+        url: "https://nativeview.org/demos",
     },
     FeaturedItem {
-        id: "studio",
-        title: "Studio Workspace",
-        subtitle: "Multi-pane workspace layout, inspector, and canvas viewport.",
-        category: "Workspace",
-        url: "https://nativeview.org/examples/studio",
+        id: "examples",
+        title: "Interactive Examples",
+        subtitle: "Embedded component, routing, vector canvas, and offline sync playgrounds.",
+        category: "Examples",
+        url: "https://nativeview.org/examples",
     },
 ];
 

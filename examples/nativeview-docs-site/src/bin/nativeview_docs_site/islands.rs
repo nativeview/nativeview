@@ -51,7 +51,6 @@ fn blocks_have_playground(blocks: &[Block]) -> bool {
 pub(crate) fn docs_prose_islands_body_scripts(
     base_path: &str,
     wasm_manifest: Option<&AssetManifest>,
-    encoded_island_srcs: &str,
     encoded_data_srcs: &str,
     nav_manifest_rel: Option<&str>,
     initial_page_rel: Option<&str>,
@@ -62,7 +61,6 @@ pub(crate) fn docs_prose_islands_body_scripts(
     let boot = render_island_bootstrap_script(&IslandBootstrapOptions::default());
     let storage_key = escape_inline_js_string(nativeview_docs_site::THEME_MODE_STORAGE_KEY);
     let escaped_base = escape_inline_js_string(base_path);
-    let escaped_srcs = escape_inline_js_string(encoded_island_srcs);
     let escaped_data = escape_inline_js_string(encoded_data_srcs);
     let declare_chunks = initial_chunks_statement(initial_chunks);
     let nav_url = nav_manifest_rel
@@ -116,7 +114,7 @@ const hydrateOnDemand=()=>{{
       {declare_chunks}
       const boot=import(entry).then(async m=>hasFb?m.default():(await m.default(),m));
       const[mod,nav,page,api]=await Promise.all([boot,fetchBin("{nav_url}"),fetchBin("{page_url}"),fetchBin("{api_url}")]);
-      const c=mod.hydrate_docs_app("app","{escaped_base}","{escaped_srcs}","{escaped_data}",nav,page,undefined,undefined,api,undefined);
+      const c=mod.hydrate_docs_app("app","{escaped_base}","{escaped_data}",nav,page,undefined,undefined,api,undefined);
       window.__NV_DOCS__=c;
       dispatchEvent(new CustomEvent("nv:docs-hydrated",{{detail:{{engine:globalThis.__nvWebEngine||"wasm",adopted:c.adopted_nodes,mismatches:c.mismatches,replayed_events:c.replayed_events,reconciled_dirty_controls:c.reconciled_dirty_controls}}}}));
       return c;
@@ -211,7 +209,6 @@ mod tests {
             "",
             Some(&manifest),
             "",
-            "",
             Some("data/nav.bin"),
             Some("data/page.bin"),
             &[],
@@ -239,7 +236,6 @@ mod tests {
         let html = docs_prose_islands_body_scripts(
             "",
             Some(&manifest),
-            "",
             "",
             Some("data/nav.bin"),
             Some("data/page.bin"),

@@ -358,7 +358,10 @@ pub fn DocsNavbar(
                             } else {
                                 surface::sidebar(&theme)
                             };
-                            control(&theme, bg).height_px(26.0).padding_xy(7.0, 0.0)
+                            control(&theme, bg)
+                                .height_px(26.0)
+                                .padding_xy(7.0, 0.0)
+                                .at(MediaQuery::max_width(379), RowPatch::new().padding_xy(5.0, 0.0))
                         })
                         .on_press(move |_| state.switch_locale(&code_press))
                         .child(Text(label).style(move || {
@@ -415,6 +418,12 @@ pub fn DocsNavbar(
                         .padding_insets(safe.add_to_edge_insets(EdgeInsets::symmetric(5.0, 10.0)))
                         .gap(6.0),
                 )
+                .at(
+                    MediaQuery::max_width(379),
+                    RowPatch::new()
+                        .padding_insets(safe.add_to_edge_insets(EdgeInsets::symmetric(5.0, 8.0)))
+                        .gap(4.0),
+                )
         })
         .child(
             Node::new()
@@ -434,7 +443,14 @@ pub fn DocsNavbar(
         )
         .child(
             Node::new()
-                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0).flex_shrink(0.0))
+                .style(
+                    TypedStyle::new()
+                        .flex_row()
+                        .align_items(FlexAlign::Center)
+                        .gap(6.0)
+                        .flex_shrink(0.0)
+                        .at(MediaQuery::max_width(379), RowPatch::new().gap(4.0)),
+                )
                 .child(locale_switcher)
                 .child(LanguageMenu::new())
                 .child(search_trigger(state))

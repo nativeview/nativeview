@@ -24,9 +24,9 @@ pub mod wasm;
 pub mod web_systems;
 
 #[cfg(all(feature = "web", not(target_arch = "wasm32")))]
-pub use web_systems::{register_web_systems, register_web_systems_with_island};
+pub use web_systems::register_web_systems;
 #[cfg(feature = "web")]
-pub use web_systems::{register_shell_web_systems, register_shell_web_systems_with_island};
+pub use web_systems::register_shell_web_systems;
 
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -92,14 +92,11 @@ impl<T: Default + Send + Sync + 'static> LazyDatasetSlot<T> {
 }
 
 pub use host::{DocsHost, LANGUAGE_STORAGE_KEY, THEME_MODE_STORAGE_KEY};
-pub use landing::island_page::{
-    encode_island_srcs, parse_and_set_island_srcs, resolve_island_src, set_island_module_srcs,
-};
 pub use landing::nv_site_custom_pages;
 #[cfg(all(feature = "web", not(target_arch = "wasm32")))]
 pub use ssr::{
     DocsSsr, render_docs_ssr, render_docs_ssr_with_api, render_docs_ssr_with_chunks,
-    render_docs_ssr_with_island, render_nv_docs_ssr,
+    render_nv_docs_ssr,
 };
 pub use native_app::DocsSiteModule;
 pub use playgrounds::{build_playground_registry, nv_docs_playground_registry};

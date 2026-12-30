@@ -25,11 +25,7 @@ use crate::api_pages::{
 use crate::check::validate_content_dir_with_api;
 use crate::document::{
     RoutePreloads, build_minimal_favicon_ico, build_sitemap_xml, canonical_url_for,
-    docs_chrome_css, docs_head_chrome, hydration_bootstrap_script, island_example_body_scripts,
-    island_head_preloads, render_404_page,
-};
-use crate::examples::{
-    ExamplesStageSummary, build_island_frame0, island_slug_for_route, stage_example_apps,
+    docs_chrome_css, docs_head_chrome, hydration_bootstrap_script, render_404_page,
 };
 use crate::islands::{docs_prose_islands_body_scripts, page_has_interactive_playground};
 use crate::machine_readable::{
@@ -55,8 +51,6 @@ pub(crate) struct BuildOptions {
     /// The module `cargo docs-wasm` built, instead of compiling it here.
     pub wasm: Option<PathBuf>,
     pub web_engine: DocsWebEngine,
-    pub web_shell_dist: Option<PathBuf>,
-    pub with_examples: bool,
     pub target_dir: Option<PathBuf>,
     pub api_index: Option<PathBuf>,
 }
@@ -72,7 +66,6 @@ pub(crate) struct BuildSummary {
     pub wasm_gzip_bytes: Option<u64>,
     pub wasm_brotli_bytes: Option<u64>,
     pub js_brotli_bytes: Option<u64>,
-    pub examples: ExamplesStageSummary,
 }
 
 /// Execute the full static documentation site build pipeline.
@@ -109,19 +102,6 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     fs::create_dir_all(&opts.out)
         .map_err(|e| format!("failed to create output dir {}: {e}", opts.out.display()))?;
 
-    // 0. Stage lazy-loaded content-hashed WASM island bundles FIRST so SSR pages and the browser
-    // hydration bootstrap share the exact hashed module URLs.
-    let examples = stage_example_apps(
-        &repo_root,
-        &target_dir,
-        &opts.out,
-        opts.web_shell_dist.as_deref(),
-        opts.with_examples,
-        opts.skip_wasm,
-    )?;
-    nativeview_docs_site::set_island_module_srcs(examples.island_srcs.clone());
-    let encoded_island_srcs = nativeview_docs_site::encode_island_srcs(&examples.island_srcs);
-
     let wasm_manifest = if opts.skip_wasm {
         None
     } else {
@@ -139,8 +119,6 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
 
     let site = Arc::new(report.site);
     let site_cfg = nativeview_docs_site::nv_docs_site_config(&base_path);
-    let has_wasm = wasm_manifest.is_some();
-    let island_frame0 = build_island_frame0(has_wasm || !examples.island_srcs.is_empty());
 
     // 1. Emit binary full-text search index, SSG-native pages/datasets, and optional API index.
     let search_bytes = site
@@ -172,7 +150,6 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         api_bytes: raw,
         base_path: &base_path,
         site_url: &opts.site_url,
-        island_srcs: &encoded_island_srcs,
         wasm_assets: wasm_stamp.as_deref(),
         nav: &site.nav,
     });
@@ -208,7 +185,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     fs::write(opts.out.join(".nojekyll"), b"")
         .map_err(|e| format!("failed to write .nojekyll: {e}"))?;
 
-    // 3. Emit sitemap.xml (Landing, Examples Gallery, Live WASM Examples, /docs/**, and /docs/api/**).
+    // 3. Emit sitemap.xml (Landing, Examples Gallery, Demos, /docs/**, and /docs/api/**).
     let sitemap = build_sitemap_xml(&site, &api_routes, &site_cfg, &site_root);
     fs::write(opts.out.join("sitemap.xml"), &sitemap)
         .map_err(|e| format!("failed to write sitemap.xml: {e}"))?;
@@ -253,7 +230,6 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             hydration_bootstrap_script(
                 &base_path,
                 m,
-                &encoded_island_srcs,
                 &ssg_assets.encoded_data_srcs,
                 preloads,
             )
@@ -261,16 +237,10 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     };
 
     let t_docs = Instant::now();
-    let custom_backend = nativeview_docs_site::ssr::new_docs_web_backend(Some(island_frame0));
+    let custom_backend = nativeview_docs_site::ssr::new_docs_web_backend();
+    let mut rendered_custom = Vec::with_capacity(nativeview_docs_site::CUSTOM_ROUTES.len());
     for meta in nativeview_docs_site::CUSTOM_ROUTES {
-        let is_island = island_slug_for_route(meta.route);
-        let (needs_progress, needs_benchmarks) = match meta.route {
-            "/" => (true, true),
-            "/progress" => (true, false),
-            "/benchmarks" => (false, true),
-            _ => (false, false),
-        };
-        let (ssr_out, head, mounted_chunks) = nativeview_docs_site::ssr::render_docs_ssr_with_chunks(
+        let rendered = nativeview_docs_site::ssr::render_docs_ssr_with_chunks(
             &custom_backend,
             &site,
             None,
@@ -278,43 +248,39 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             &base_path,
             DocsViewport::desktop_default(),
         )?;
-        let (page_head_chrome, page_body_scripts, hydration_mode) =
-            if let Some(slug) = is_island {
-                let js_rel = examples
-                    .island_srcs
-                    .get(slug)
-                    .map(String::as_str)
-                    .unwrap_or("");
-                let wasm_rel = examples.island_wasms.get(slug).map(String::as_str);
-                let head_extra = if js_rel.is_empty() {
-                    base_head.clone()
-                } else {
-                    format!("{base_head}\n{}", island_head_preloads(&base_path, js_rel, wasm_rel))
-                };
-                let body = (!opts.skip_wasm || !js_rel.is_empty())
-                    .then(|| island_example_body_scripts(&base_path));
-                (head_extra, body, SsrHydrationMode::IslandsOnly)
-            } else {
-                let preloads = RoutePreloads {
-                    initial_chunks: &mounted_chunks,
-                    nav_manifest: Some(&ssg_assets.nav_manifest_rel),
-                    initial_page: None,
-                    progress_data: needs_progress.then_some(ssg_assets.progress_data_rel.as_str()),
-                    benchmarks_data: needs_benchmarks
-                        .then_some(ssg_assets.benchmarks_data_rel.as_str()),
-                    has_api_index: false,
-                    api_crate_shard: None,
-                };
-                let scripts = build_scripts(&preloads);
-                let mode = if scripts.is_some() {
-                    SsrHydrationMode::Full
-                } else {
-                    SsrHydrationMode::Static
-                };
-                (build_head(&preloads), scripts, mode)
-            };
+        rendered_custom.push((meta, rendered));
+    }
+    let custom_route_chunks: Vec<(&str, &[&str])> = rendered_custom
+        .iter()
+        .map(|(meta, (_, _, chunks))| (meta.route, chunks.as_slice()))
+        .collect();
+    let custom_route_chunks_json = crate::document::format_route_chunks_json(&custom_route_chunks);
+    for (meta, (ssr_out, head, mounted_chunks)) in &rendered_custom {
+        let (needs_progress, needs_benchmarks) = match meta.route {
+            "/" => (true, true),
+            "/progress" => (true, false),
+            "/benchmarks" => (false, true),
+            _ => (false, false),
+        };
+        let preloads = RoutePreloads {
+            initial_chunks: mounted_chunks,
+            nav_manifest: Some(&ssg_assets.nav_manifest_rel),
+            initial_page: None,
+            progress_data: needs_progress.then_some(ssg_assets.progress_data_rel.as_str()),
+            benchmarks_data: needs_benchmarks.then_some(ssg_assets.benchmarks_data_rel.as_str()),
+            has_api_index: false,
+            api_crate_shard: None,
+            route_chunks_json: Some(custom_route_chunks_json.as_str()),
+        };
+        let page_head_chrome = build_head(&preloads);
+        let page_body_scripts = build_scripts(&preloads);
+        let hydration_mode = if page_body_scripts.is_some() {
+            SsrHydrationMode::Full
+        } else {
+            SsrHydrationMode::Static
+        };
         let (html_len, css_len) = write_ssr_document(
-            &ssr_out, &head, &opts.out, meta.route, &base_path, &site_root,
+            ssr_out, head, &opts.out, meta.route, &base_path, &site_root,
             &site_cfg, None, meta.title, Some(meta.description), &page_head_chrome,
             page_body_scripts.as_deref(), hydration_mode, Some(&external_ssr_css),
         )?;
@@ -323,7 +289,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         pages_emitted += 1;
     }
 
-    let docs_backend = nativeview_docs_site::ssr::new_docs_web_backend(None);
+    let docs_backend = nativeview_docs_site::ssr::new_docs_web_backend();
     let slim_api_arc = api_ref.map(|idx| Arc::new(idx.slim_projection()));
     let emitted_docs_routes: std::collections::BTreeSet<String> = ssr_docs_site
         .pages
@@ -352,7 +318,6 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         let page_scripts = docs_prose_islands_body_scripts(
             &base_path,
             wasm_manifest.as_ref(),
-            &encoded_island_srcs,
             &ssg_assets.encoded_data_srcs,
             Some(&ssg_assets.nav_manifest_rel),
             ssg_assets.page_paths.get(&page.route).map(String::as_str),
@@ -383,7 +348,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         };
         let (api_count, api_html, api_css) = emit_api_routes_parallel(
             &api_routes,
-            || nativeview_docs_site::ssr::new_docs_web_backend(None),
+            nativeview_docs_site::ssr::new_docs_web_backend,
             |worker_backend, public_route, title, desc| {
                 let shard_crate = api_ref.and_then(|_| {
                     nativeview_docs::api_crate_for_public_route(&site_cfg, public_route)
@@ -403,6 +368,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                     nav_manifest: Some(&ssg_assets.nav_manifest_rel),
                     initial_page: None, progress_data: None, benchmarks_data: None,
                     has_api_index: api_ref.is_some(), api_crate_shard: shard_crate,
+                    route_chunks_json: Some(custom_route_chunks_json.as_str()),
                 };
                 let page_head = build_head(&preloads);
                 let page_scripts = build_scripts(&preloads);
@@ -453,6 +419,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         benchmarks_data: Some(ssg_assets.benchmarks_data_rel.as_str()),
         has_api_index: false,
         api_crate_shard: None,
+        route_chunks_json: Some(custom_route_chunks_json.as_str()),
     };
     let fallback_scripts = build_scripts(&fallback_preloads);
     let not_found_html = render_404_page(
@@ -523,7 +490,6 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         wasm_gzip_bytes,
         wasm_brotli_bytes,
         js_brotli_bytes,
-        examples,
     };
 
     print_build_summary(&opts.out, &summary, build_started.elapsed());
@@ -602,8 +568,8 @@ fn write_ssr_document(
 
 fn print_build_summary(out: &Path, s: &BuildSummary, elapsed: Duration) {
     println!(
-        "✓ docs build complete in {:.1}s -> {} ({} pages | examples: studio={}, kitchen-sink={})",
-        elapsed.as_secs_f64(), out.display(), s.pages_emitted, s.examples.studio_mode, s.examples.kitchen_sink_mode,
+        "✓ docs build complete in {:.1}s -> {} ({} pages)",
+        elapsed.as_secs_f64(), out.display(), s.pages_emitted,
     );
     println!(
         "  HTML: {:.1} KiB | CSS (inlined across pages): {:.1} KiB | {SEARCH_INDEX_FILE_NAME}: {:.1} KiB",

@@ -38,8 +38,12 @@ export async function runIslandScenarios({ createPageCdp, debugPort, origin, ass
   await cdp.setViewport(1440, 900, false, 1);
   await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: RECORD_EVENTS });
   await cdp.navigate(`${origin}/docs/guides/ui-components/`);
-  await cdp.waitFor(`!!window.__NV_DOCS__ || !!window.__NV_DOCS_ERROR__`, 12000, "islands hydration");
-  assert(!(await cdp.eval(`window.__NV_DOCS_ERROR__ || null`)), "islands: hydration error");
+  await cdp.waitFor(
+    `typeof window.__NV_HYDRATE_DOCS__ === "function" && !!document.querySelector('[data-nv-island="ui-components"]')`,
+    8000,
+    "islands SSR + bootstrap ready"
+  );
+  assert(!(await cdp.eval(`!!window.__NV_DOCS__`)), "ui-components page must stay zero-WASM before interaction");
 
   const playground = await cdp.eval(regionExpr("ui-components"));
   assert(playground?.hydrate === "interaction", `ui-components trigger: ${JSON.stringify(playground)}`);
@@ -47,11 +51,16 @@ export async function runIslandScenarios({ createPageCdp, debugPort, origin, ass
   // Past load and idle, the interaction region must not have activated early.
   await new Promise((r) => setTimeout(r, 2500));
   assert(!(await cdp.eval(hydratedExpr("ui-components"))), "ui-components activated before its trigger");
+  assert(!(await cdp.eval(`!!window.__NV_DOCS__`)), "WASM hydrated before interaction trigger");
   assert((await cdp.eval(`window.__NV_ISLAND_EVENTS__.length`)) === 0, "no island event before any trigger");
 
-  // interaction: the first real pointer press inside the region.
+  // interaction: the first real pointer press inside the region wakes both the island and docs WASM.
   await realClick(cdp, '[data-testid="docs-demo-tab-preview-ui-components"]');
   await cdp.waitFor(hydratedExpr("ui-components"), 2000, "ui-components activates on interaction");
+  await cdp.waitFor(`!!window.__NV_DOCS__ || !!window.__NV_DOCS_ERROR__`, 12000, "islands on-demand hydration");
+  assert(!(await cdp.eval(`window.__NV_DOCS_ERROR__ || null`)), "islands: hydration error");
+  const hydReport = await cdp.eval(`({ m: window.__NV_DOCS__.mismatches, r: window.__NV_DOCS__.replaced_nodes })`);
+  assert(hydReport.m === 0 && hydReport.r === 0, `islands hydration drift: ${JSON.stringify(hydReport)}`);
 
   // Client-side navigations: regions the live renderer creates are stamped and activated.
   await realClick(cdp, '[data-testid="docs-nav-guides-canvas-draw1"]');

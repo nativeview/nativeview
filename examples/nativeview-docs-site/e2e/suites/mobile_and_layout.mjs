@@ -7,7 +7,7 @@ import { assert, createPageCdp } from "./harness.mjs";
  * deep table / inline-code layout audit across 1440 / 1100 / 390px.
  */
 export async function runMobileAndLayoutSuites({ debugPort, origin, shotsDir }) {
-  console.log("==> [3/5] Verifying mobile 390×844 Landing, zero-flicker /docs/reference/benchmarks, CLS===0, throttled-WASM replay & SPA nav...");
+  console.log("==> [3/4] Verifying mobile 390×844 Landing, zero-flicker /docs/reference/benchmarks, CLS===0, throttled-WASM replay & SPA nav...");
   const { cdp: mobCdp } = await createPageCdp(debugPort);
   await mobCdp.setViewport(390, 844, true, 2);
   await mobCdp.navigate(`${origin}/`);
@@ -89,6 +89,20 @@ export async function runMobileAndLayoutSuites({ debugPort, origin, shotsDir }) 
     `,
   });
   await mobHyd.navigate(`${origin}/docs/reference/benchmarks/`);
+  await mobHyd.waitFor(
+    `typeof window.__NV_HYDRATE_DOCS__ === "function"`,
+    8000,
+    "mobile benchmarks zero-WASM islands shell ready"
+  );
+  const coldBench = await mobHyd.eval(`({
+    hydrated: !!window.__NV_DOCS__,
+    cls: window.__NV_CLS__,
+    scrollWidth: document.documentElement.scrollWidth,
+  })`);
+  assert(!coldBench.hydrated, "prose /docs/reference/benchmarks/ must stay zero-WASM on cold load");
+  assert(coldBench.cls < 0.001, `Mobile benchmarks cold-load CLS too high: ${coldBench.cls}`);
+  assert(coldBench.scrollWidth <= 390, `Mobile cold-load scrollWidth=${coldBench.scrollWidth}`);
+  await mobHyd.eval(`void window.__NV_HYDRATE_DOCS__()`);
   await mobHyd.waitFor(`!!window.__NV_HYDRATED_DETAIL__ || !!window.__NV_DOCS_ERROR__`, 12000, "mobile benchmarks hydration");
   await mobHyd.eval(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
   const mobHydInfo = await mobHyd.eval(`(() => {
@@ -152,7 +166,7 @@ export async function runMobileAndLayoutSuites({ debugPort, origin, shotsDir }) 
         });
       `,
     });
-    await rCdp.send("Page.navigate", { url: `${origin}/docs/reference/benchmarks/` });
+    await rCdp.send("Page.navigate", { url: `${origin}/` });
     await Promise.race([
       wasmHeld,
       new Promise((_, rej) => setTimeout(() => rej(new Error(`Timed out intercepting nativeview_docs_site.js for ${label}`)), 8000)),
@@ -225,7 +239,7 @@ export async function runMobileAndLayoutSuites({ debugPort, origin, shotsDir }) 
         if (/nativeview_docs_site(?:\.[0-9a-f]+)?\.js/.test(url)) {
           heldWasm.push(reqId);
           if (resolveWasmHeld) { resolveWasmHeld(); resolveWasmHeld = null; }
-        } else if (url.includes("/getting-started/quickstart")) {
+        } else if (!url.includes("/data/") && /\/progress\/?(?:$|[?#])/.test(url)) {
           navFetchCount += 1;
           heldNav.push(reqId);
           if (resolveNavHeld) { resolveNavHeld(); resolveNavHeld = null; }
@@ -238,7 +252,7 @@ export async function runMobileAndLayoutSuites({ debugPort, origin, shotsDir }) 
     await navCdp.send("Fetch.enable", {
       patterns: [
         { urlPattern: "*nativeview_docs_site*.js*", requestStage: "Request" },
-        { urlPattern: "*/getting-started/quickstart*", requestStage: "Request" },
+        { urlPattern: `${origin}/progress*`, requestStage: "Request" },
       ],
     });
     await navCdp.send("Page.addScriptToEvaluateOnNewDocument", {
@@ -249,23 +263,23 @@ export async function runMobileAndLayoutSuites({ debugPort, origin, shotsDir }) 
         });
       `,
     });
-    await navCdp.send("Page.navigate", { url: `${origin}/docs/reference/benchmarks/` });
+    await navCdp.send("Page.navigate", { url: `${origin}/` });
     await Promise.race([
       wasmHeld,
       new Promise((_, rej) => setTimeout(() => rej(new Error("Timed out holding WASM for pre-hydration nav test")), 8000)),
     ]);
     await navCdp.waitFor(
-      `typeof document.__nvHost?.replay?.app === "function" && !!document.querySelector('[data-testid="docs-nav-getting-started-quickstart"]')`,
+      `typeof document.__nvHost?.replay?.app === "function" && !!document.querySelector('[data-testid="landing-progress-cta"]')`,
       8000,
       "pre-hydration nav SSR DOM ready"
     );
     await navCdp.eval(`window.__nvPreHydrationSpaMarker = 99;`);
 
-    // Click quickstart twice while its HTML fetch is paused: second click must NOT abort/re-fetch.
-    await navCdp.eval(`document.querySelector('[data-testid="docs-nav-getting-started-quickstart"]').click()`);
+    // Click /progress CTA twice while its HTML fetch is paused: second click must NOT abort/re-fetch.
+    await navCdp.eval(`document.querySelector('[data-testid="landing-progress-cta"]').click()`);
     await Promise.race([
       navHeld,
-      new Promise((_, rej) => setTimeout(() => rej(new Error("Timed out intercepting pre-hydration quickstart fetch")), 5000)),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("Timed out intercepting pre-hydration /progress fetch")), 5000)),
     ]);
     const inFlightState = await navCdp.eval(`({
       hasNavPromise: !!document.__nvHost?.nav?.app,
@@ -281,11 +295,11 @@ export async function runMobileAndLayoutSuites({ debugPort, origin, shotsDir }) 
     assert(!inFlightState.hydrated, "WASM must still be held");
 
     // Second click on same link must reuse the in-flight fetch (no second request).
-    await navCdp.eval(`document.querySelector('[data-testid="docs-nav-getting-started-quickstart"]').click()`);
+    await navCdp.eval(`document.querySelector('[data-testid="landing-progress-cta"]').click()`);
     await new Promise((r) => setTimeout(r, 100));
     assert(navFetchCount === 1, `same-link double-click must not re-fetch (got ${navFetchCount})`);
 
-    // Release WASM *while* quickstart HTML fetch is still in-flight: bootstrap must await and reuse it!
+    // Release WASM *while* /progress HTML fetch is still in-flight: bootstrap must await and reuse it!
     for (const requestId of heldWasm) {
       await navCdp.send("Fetch.continueRequest", { requestId });
     }
@@ -305,7 +319,7 @@ export async function runMobileAndLayoutSuites({ debugPort, origin, shotsDir }) 
       ariaBusy: document.getElementById("app").getAttribute("aria-busy"),
       hasNavPromise: !!document.__nvHost?.nav?.app,
     })`);
-    assert(afterNav.path.includes("/getting-started/quickstart"), `expected quickstart route, got ${afterNav.path}`);
+    assert(afterNav.path.includes("/progress"), `expected /progress route, got ${afterNav.path}`);
     assert(afterNav.marker === 99, `pre-hydration SPA nav caused full page reload! marker=${afterNav.marker}`);
     assert(afterNav.mismatches === 0, `expected 0 mismatches after pre-hydration SPA swap, got ${afterNav.mismatches}`);
     assert(afterNav.adopted > 0, `expected adopted_nodes > 0, got ${afterNav.adopted}`);
@@ -322,6 +336,8 @@ export async function runMobileAndLayoutSuites({ debugPort, origin, shotsDir }) 
   const { cdp: deskBench } = await createPageCdp(debugPort);
   await deskBench.setViewport(1440, 900, false, 1);
   await deskBench.navigate(`${origin}/docs/reference/benchmarks/`);
+  await deskBench.waitFor(`typeof window.__NV_HYDRATE_DOCS__ === "function"`, 8000, "desktop benchmarks islands shell ready");
+  await deskBench.eval(`void window.__NV_HYDRATE_DOCS__()`);
   await deskBench.waitFor(`!!window.__NV_DOCS__`, 12000, "desktop benchmarks hydration");
   await deskBench.capturePng(path.join(shotsDir, "desktop-benchmarks.png"));
   await deskBench.eval(`window.__nvSpaMarker = 42;`);
@@ -418,6 +434,12 @@ export async function runMobileAndLayoutSuites({ debugPort, origin, shotsDir }) 
     await layoutCdp.setViewport(vw, vh, mob, mob ? 2 : 1);
     for (const route of ["/docs/getting-started/why-nativeview/", "/docs/getting-started/quickstart/", "/docs/reference/benchmarks/"]) {
       await layoutCdp.navigate(`${origin}${route}`);
+      await layoutCdp.waitFor(
+        `typeof window.__NV_HYDRATE_DOCS__ === "function" || !!window.__NV_DOCS__`,
+        8000,
+        `${vw}x${vh} ${route} shell ready`
+      );
+      await layoutCdp.eval(`if (typeof window.__NV_HYDRATE_DOCS__ === "function") void window.__NV_HYDRATE_DOCS__()`);
       await layoutCdp.waitFor(`!!window.__NV_DOCS__ || !!window.__NV_DOCS_ERROR__`, 12000, `${vw}x${vh} ${route} hydration`);
       const res = await layoutCdp.eval(layoutExpr);
       assert(res.mismatches === 0, `${vw}x${vh} ${route}: hydration mismatches=${res.mismatches}`);
