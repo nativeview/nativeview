@@ -10,6 +10,7 @@ use nativeview_tables::tables::{BlendMode, CornerCurve, FadingEdgeExtents, MaskI
 use crate::table_system::SvgPainter;
 
 use super::scope::DeferredScope;
+use super::filter::expanded;
 use super::shadow::{paint_box_shadow, paint_shape_shadow};
 use super::{borders, primitives, text, SvgReplaySink};
 
@@ -22,7 +23,7 @@ impl ReplaySink for SvgReplaySink<'_> {
 
     #[inline]
     fn pop_opacity(&mut self) {
-        self.bufs.scopes.pop(&mut self.bufs.body);
+        self.pop_scope();
     }
 
     #[inline]
@@ -37,7 +38,7 @@ impl ReplaySink for SvgReplaySink<'_> {
 
     #[inline]
     fn pop_transform(&mut self) {
-        self.bufs.scopes.pop(&mut self.bufs.body);
+        self.pop_scope();
     }
 
     #[inline]
@@ -52,7 +53,7 @@ impl ReplaySink for SvgReplaySink<'_> {
 
     #[inline]
     fn pop_clip(&mut self) {
-        self.bufs.scopes.pop(&mut self.bufs.body);
+        self.pop_scope();
     }
 
     #[inline]
@@ -62,7 +63,7 @@ impl ReplaySink for SvgReplaySink<'_> {
 
     #[inline]
     fn pop_clip_path(&mut self) {
-        self.bufs.scopes.pop(&mut self.bufs.body);
+        self.pop_scope();
     }
 
     #[inline]
@@ -72,7 +73,7 @@ impl ReplaySink for SvgReplaySink<'_> {
 
     #[inline]
     fn pop_border_shape_clip(&mut self) {
-        self.bufs.scopes.pop(&mut self.bufs.body);
+        self.pop_scope();
     }
 
     #[inline]
@@ -82,7 +83,7 @@ impl ReplaySink for SvgReplaySink<'_> {
 
     #[inline]
     fn pop_filter(&mut self) {
-        self.bufs.scopes.pop(&mut self.bufs.body);
+        self.pop_scope();
     }
 
     fn paint_backdrop_filter(
@@ -98,9 +99,9 @@ impl ReplaySink for SvgReplaySink<'_> {
     }
 
     #[inline] fn push_blend_mode(&mut self, mode: BlendMode) { self.bufs.scopes.push(DeferredScope::BlendMode(mode)); }
-    #[inline] fn pop_blend_mode(&mut self) { self.bufs.scopes.pop(&mut self.bufs.body); }
+    #[inline] fn pop_blend_mode(&mut self) { self.pop_scope(); }
     #[inline] fn push_mask_layer(&mut self, rect: LayoutRect, mask: &MaskImage) { self.bufs.scopes.push_mask_layer(rect, mask); }
-    #[inline] fn pop_mask_layer(&mut self) { self.bufs.scopes.pop(&mut self.bufs.body); }
+    #[inline] fn pop_mask_layer(&mut self) { self.pop_scope(); }
 
     #[inline]
     fn push_fading_edge(&mut self, rect: LayoutRect, edges: FadingEdgeExtents) {
@@ -109,7 +110,7 @@ impl ReplaySink for SvgReplaySink<'_> {
 
     #[inline]
     fn pop_fading_edge(&mut self) {
-        self.bufs.scopes.pop(&mut self.bufs.body);
+        self.pop_scope();
     }
 
     fn paint_local_op(
@@ -130,9 +131,12 @@ impl ReplaySink for SvgReplaySink<'_> {
                 radius, offset_x, offset_y, blur_radius, spread_radius, color, border_width, inset,
                 corner_curve,
             } => {
-                if color.a == 0 { return; }
-                self.flush_scopes();
                 let rect = LayoutRect { x: wx, y: wy, width, height };
+                if color.a == 0 || !rect.is_finite_non_empty() || !blur_radius.is_finite()
+                    || !spread_radius.is_finite() || !offset_x.is_finite() || !offset_y.is_finite() {
+                    return;
+                }
+                self.flush_scopes(shadow_bounds(rect, offset_x, offset_y, blur_radius, spread_radius, inset));
                 paint_box_shadow(
                     &mut self.bufs.defs, &mut self.bufs.body, rect, radius, offset_x, offset_y,
                     blur_radius, spread_radius, color, border_width, inset, corner_curve,
@@ -149,7 +153,7 @@ impl ReplaySink for SvgReplaySink<'_> {
                 if let Some(fill) = scene.arenas().gradient(gradient_idx) {
                     let rect = translate_rect(local_rect, wx, wy);
                     if rect.is_finite_non_empty() {
-                        self.flush_scopes();
+                        self.flush_scopes(rect);
                         primitives::paint_fill_rrect_gradient(
                             &mut self.bufs.defs, &mut self.bufs.stop_scratch, &mut self.bufs.body,
                             rect, radius, fill, corner_curve,
@@ -162,7 +166,7 @@ impl ReplaySink for SvgReplaySink<'_> {
             } => {
                 let rect = translate_rect(local_rect, wx, wy);
                 if rect.is_finite_non_empty() && stroke_w.is_finite() && stroke_w > 0.0 && color.a > 0 {
-                    self.flush_scopes();
+                    self.flush_scopes(rect);
                     borders::paint_border_rrect_styled(
                         &mut self.bufs.body, rect, radius, stroke_w, color, corner_curve,
                         border_style, None,
@@ -182,7 +186,7 @@ impl ReplaySink for SvgReplaySink<'_> {
                 {
                     let rect = translate_rect(local_rect, wx, wy);
                     if rect.is_finite_non_empty() {
-                        self.flush_scopes();
+                        self.flush_scopes_for_shape(rect, shape, 0.0, 0.0);
                         primitives::paint_fill_shape_gradient(
                             &mut self.bufs.defs, &mut self.bufs.stop_scratch, &mut self.bufs.body,
                             rect, shape, fill,
@@ -193,10 +197,22 @@ impl ReplaySink for SvgReplaySink<'_> {
             LocalPaintOp::StrokeShape {
                 local_rect, shape_idx, width: stroke_w, inset_px, color, border_style,
             } => {
-                if let Some(shape) = scene.arenas().shape(shape_idx) {
+                if let Some(shape) = scene.arenas().shape(shape_idx)
+                    && !shape.is_none()
+                {
                     let rect = translate_rect(local_rect, wx, wy);
-                    if rect.is_finite_non_empty() && stroke_w.is_finite() && stroke_w > 0.0 && color.a > 0 {
-                        self.flush_scopes();
+                    if rect.is_finite_non_empty()
+                        && stroke_w.is_finite()
+                        && stroke_w > 0.0
+                        && inset_px.is_finite()
+                        && color.a > 0
+                    {
+                        let path_pad = if matches!(shape, BoxShape::Path(_)) {
+                            (-inset_px).max(0.0) + stroke_w
+                        } else {
+                            0.0
+                        };
+                        self.flush_scopes_for_shape(rect, shape, inset_px, path_pad);
                         borders::paint_border_shape_styled(
                             &mut self.bufs.defs, &mut self.bufs.body, rect, shape, stroke_w,
                             inset_px, color, border_style, None,
@@ -206,13 +222,22 @@ impl ReplaySink for SvgReplaySink<'_> {
             }
             LocalPaintOp::StrokeBoxBorders { local_rect, radius, borders_idx, shape_idx, corner_curve } => {
                 if let Some(b) = scene.arenas().box_borders(borders_idx) {
+                    let rect = translate_rect(local_rect, wx, wy);
+                    if !rect.is_finite_non_empty() || !b.has_visible_border() { return; }
                     let shape = (shape_idx != u32::MAX)
                         .then(|| scene.arenas().shape(shape_idx))
-                        .flatten();
-                    self.flush_scopes();
+                        .flatten()
+                        .filter(|s| !s.is_none());
+                    if let Some(sh) = shape {
+                        let max_w = b.sides.iter().fold(0.0f32, |acc, s| acc.max(super::writer::safe_radius(s.width)));
+                        let path_pad = if matches!(sh, BoxShape::Path(_)) { max_w * 0.5 } else { 0.0 };
+                        self.flush_scopes_for_shape(rect, sh, 0.0, path_pad);
+                    } else {
+                        self.flush_scopes(rect);
+                    }
                     borders::paint_box_borders(
                         &mut self.bufs.defs, &mut self.bufs.body,
-                        translate_rect(local_rect, wx, wy), radius, b, shape, corner_curve,
+                        rect, radius, b, shape, corner_curve,
                     );
                 }
             }
@@ -220,13 +245,33 @@ impl ReplaySink for SvgReplaySink<'_> {
                 if let Some(b) = scene.arenas().box_borders(borders_idx)
                     && let Some(ring) = b.ring
                 {
+                    let rect = translate_rect(local_rect, wx, wy);
+                    if !rect.is_finite_non_empty() || !ring.width.is_finite() || ring.width <= 0.0 || ring.color.a() == 0 {
+                        return;
+                    }
+                    let offset = if ring.offset_width.is_finite() && ring.offset_width > 0.0 {
+                        ring.offset_width
+                    } else {
+                        0.0
+                    };
                     let shape = (shape_idx != u32::MAX)
                         .then(|| scene.arenas().shape(shape_idx))
-                        .flatten();
-                    self.flush_scopes();
+                        .flatten()
+                        .filter(|s| !s.is_none());
+                    if let Some(sh) = shape {
+                        let inset_px = if ring.inset { 0.0 } else { -(offset + ring.width) };
+                        let path_pad = if matches!(sh, BoxShape::Path(_)) {
+                            if ring.inset { ring.width * 0.5 } else { offset + ring.width }
+                        } else {
+                            0.0
+                        };
+                        self.flush_scopes_for_shape(rect, sh, inset_px, path_pad);
+                    } else {
+                        self.flush_scopes(expanded(rect, ring.width + offset));
+                    }
                     borders::paint_focus_ring(
                         &mut self.bufs.defs, &mut self.bufs.body,
-                        translate_rect(local_rect, wx, wy), radius, ring, shape, corner_curve,
+                        rect, radius, ring, shape, corner_curve,
                     );
                 }
             }
@@ -234,9 +279,20 @@ impl ReplaySink for SvgReplaySink<'_> {
                 shape_idx, offset_x, offset_y, blur_radius, spread_radius, color, border_width, inset,
             } => {
                 if let Some(shape) = scene.arenas().shape(shape_idx) {
-                    if color.a == 0 { return; }
-                    self.flush_scopes();
                     let rect = LayoutRect { x: wx, y: wy, width, height };
+                    if color.a == 0 || shape.is_none() || !rect.is_finite_non_empty() || !blur_radius.is_finite()
+                        || !spread_radius.is_finite() || !offset_x.is_finite() || !offset_y.is_finite()
+                        || !border_width.is_finite() {
+                        return;
+                    }
+                    if inset {
+                        self.flush_scopes_for_shape(rect, shape, 0.0, 0.0);
+                    } else {
+                        let shifted = translate_rect(rect, offset_x, offset_y);
+                        let blur_pad = nativeview_engine::shape::physical_blur_sigma(blur_radius, 1.0).unwrap_or(0.0) * 4.0;
+                        let path_pad = if matches!(shape, BoxShape::Path(_)) { spread_radius.max(0.0) } else { 0.0 };
+                        self.flush_scopes_for_shape(shifted, shape, -spread_radius, blur_pad + path_pad);
+                    }
                     paint_shape_shadow(
                         &mut self.bufs.defs, &mut self.bufs.body,
                         &mut self.bufs.path_scratch_a, &mut self.bufs.path_scratch_b,
@@ -251,20 +307,24 @@ impl ReplaySink for SvgReplaySink<'_> {
                 if color.a == 0 { return; }
                 let slice = scene.arenas().str_slice(str_off, str_len);
                 if slice.is_empty() { return; }
-                self.flush_scopes();
+                let rect = translate_rect(local_rect, wx, wy);
+                if !rect.is_finite_non_empty() { return; }
+                self.flush_scopes(rect);
                 text::paint_plain_text(
                     &mut self.bufs.defs, &mut self.bufs.body, &mut self.bufs.text_cache,
-                    self.text_engine, translate_rect(local_rect, wx, wy), slice, font_size,
+                    self.text_engine, rect, slice, font_size,
                     font_weight, text_align, color,
                 );
             }
             LocalPaintOp::DrawParagraph { local_rect, para_slot, .. } => {
                 if let Some(para) = scene.arenas().paragraph(para_slot) {
                     if para.text.is_empty() { return; }
-                    self.flush_scopes();
+                    let rect = translate_rect(local_rect, wx, wy);
+                    if !rect.is_finite_non_empty() { return; }
+                    self.flush_scopes(rect);
                     text::paint_paragraph(
                         &mut self.bufs.defs, &mut self.bufs.body, &mut self.bufs.text_cache,
-                        self.text_engine, translate_rect(local_rect, wx, wy), para,
+                        self.text_engine, rect, para,
                     );
                 }
             }
@@ -277,16 +337,16 @@ impl ReplaySink for SvgReplaySink<'_> {
                 if mask == 0 { return; }
                 let world = translate_rect(local_rect, wx, wy);
                 if !world.is_finite_non_empty() { return; }
-                self.flush_scopes();
+                self.flush_scopes(world);
                 let inherited = ColorRgba::from_u32(inherited_text_color.to_word());
-                let mut painter = SvgPainter::new(
-                    self.bufs, self.text_engine, world, radius, inherited, is_rtl,
-                    is_dark_color_scheme,
-                );
                 registry.for_each_in_mask(mask, |sys| {
+                    let mut painter = SvgPainter::new(
+                        self.bufs, self.text_engine, world, radius, inherited, is_rtl,
+                        is_dark_color_scheme,
+                    );
                     let _ = sys.paint(store, node_id, &mut painter);
+                    painter.finish();
                 });
-                painter.finish();
             }
         }
     }
@@ -298,4 +358,10 @@ impl ReplaySink for SvgReplaySink<'_> {
     fn paint_backdrop(&mut self, rect: LayoutRect, color: ColorRgba) {
         self.paint_fill_rrect(rect, 0.0, color, CornerCurve::Circular);
     }
+}
+
+fn shadow_bounds(rect: LayoutRect, dx: f32, dy: f32, blur: f32, spread: f32, inset: bool) -> LayoutRect {
+    if inset { return rect; }
+    let pad = nativeview_engine::shape::physical_blur_sigma(blur, 1.0).unwrap_or(0.0) * 4.0;
+    expanded(translate_rect(rect, dx, dy), pad + spread.max(0.0))
 }

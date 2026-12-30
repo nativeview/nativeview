@@ -77,14 +77,14 @@ impl SvgDocumentBuffers {
         xml_declaration: bool,
         out: &mut String,
     ) {
-        self.scopes.close_all(&mut self.body);
+        self.scopes.close_all(&mut self.defs, &mut self.body);
         write_vector_document_envelope(
             width,
             height,
             clear_color,
             xml_declaration,
             self.defs.as_str(),
-            &self.body,
+            |out| self.scopes.filters.write_body(out, &self.body),
             out,
         );
     }
@@ -108,7 +108,7 @@ impl<'a> SvgReplaySink<'a> {
     pub fn new(bufs: &'a mut SvgDocumentBuffers, scale: f32) -> Self {
         Self {
             bufs,
-            scale: if scale.is_finite() && scale > 0.0 { scale } else { 1.0 },
+            scale: nativeview_layout::sanitize_scale_factor(scale),
             plugins: None,
             text_engine: None,
         }
@@ -123,7 +123,7 @@ impl<'a> SvgReplaySink<'a> {
     ) -> Self {
         Self {
             bufs,
-            scale: if scale.is_finite() && scale > 0.0 { scale } else { 1.0 },
+            scale: nativeview_layout::sanitize_scale_factor(scale),
             plugins: Some((store, registry)),
             text_engine: None,
         }
@@ -137,8 +137,31 @@ impl<'a> SvgReplaySink<'a> {
     }
 
     #[inline]
-    fn flush_scopes(&mut self) {
+    fn pop_scope(&mut self) {
+        self.bufs.scopes.pop(&mut self.bufs.defs, &mut self.bufs.body);
+    }
+
+    #[inline]
+    fn flush_scopes(&mut self, bounds: LayoutRect) {
         self.bufs.scopes.flush(&mut self.bufs.defs, &mut self.bufs.stop_scratch, &mut self.bufs.body);
+        self.bufs.scopes.filters.include(bounds);
+    }
+
+    #[inline]
+    fn flush_scopes_for_shape(
+        &mut self,
+        rect: LayoutRect,
+        shape: &BoxShape,
+        inset_px: f32,
+        extra_pad: f32,
+    ) {
+        self.bufs.scopes.flush(&mut self.bufs.defs, &mut self.bufs.stop_scratch, &mut self.bufs.body);
+        if self.bufs.scopes.filters.is_active()
+            && let Some(bounds) = writer::box_shape_bounds(rect, shape, inset_px)
+        {
+            let bounds = if extra_pad > 0.0 { filter::expanded(bounds, extra_pad) } else { bounds };
+            self.bufs.scopes.filters.include(bounds);
+        }
     }
 
     fn paint_fill_rrect(
@@ -151,7 +174,7 @@ impl<'a> SvgReplaySink<'a> {
         if !rect.is_finite_non_empty() || color.a == 0 {
             return;
         }
-        self.flush_scopes();
+        self.flush_scopes(rect);
         primitives::paint_fill_rrect(&mut self.bufs.body, rect, radius, color, curve);
     }
 
@@ -159,7 +182,7 @@ impl<'a> SvgReplaySink<'a> {
         if !rect.is_finite_non_empty() || color.a == 0 || shape.is_none() {
             return;
         }
-        self.flush_scopes();
+        self.flush_scopes_for_shape(rect, shape, 0.0, 0.0);
         primitives::paint_fill_shape(&mut self.bufs.body, rect, shape, color);
     }
 }

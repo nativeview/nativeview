@@ -20,8 +20,9 @@
 //! dependencies (for example `nativeview-svg-export` embeds `nv.svg` vector streams natively and
 //! `nativeview-canvas-svg` emits `nv.canvas` shapes as vector elements).
 //!
-//! Standalone SVG 1.1/2 omits cross-layer `backdrop-filter` sampling, projects 4x4 perspective
-//! transforms onto their 2D affine submatrix, and projects directional blur onto the X/Y axes.
+//! Directional blur uses a one-axis Gaussian in the requested direction. Standalone SVG
+//! omits cross-layer `backdrop-filter` sampling. Transforms with constant positive `w` use
+//! homogeneous division. Varying perspective uses an affine approximation at the local origin.
 //!
 //! ## Example
 //!

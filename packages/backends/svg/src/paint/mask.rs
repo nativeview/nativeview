@@ -7,8 +7,9 @@ use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{MaskImage, MaskImageKind, MaskMode};
 
 use super::defs::{DefId, DefKind, DefRegistry};
-use super::gradient::{prepare_stops, write_conic_wedges_from, write_gradient_stops};
-use super::writer::{write_box_shape_subpath, write_num, write_scale};
+use super::gradient::{ResolvedFill, linear_fill, prepare_stops, radial_fill, write_conic_wedges_from};
+use super::writer::{write_box_shape_subpath, write_fill_attrs, write_rect_attrs, xml_char};
+use nativeview_abi::num::finite_or_f32;
 
 /// Interns a deduplicated luminance `<mask>` punching `shapes` out of `rect`.
 ///
@@ -24,33 +25,14 @@ pub(crate) fn intern_cutout_mask_def<'a>(
     if !rect.is_finite_non_empty() {
         return None;
     }
-    let pad = if clip_to_box {
-        0.0
-    } else {
-        rect.width.max(rect.height).max(256.0)
-    };
-    let mx = rect.x - pad;
-    let my = rect.y - pad;
-    let mw = rect.width + pad * 2.0;
-    let mh = rect.height + pad * 2.0;
+    let pad = if clip_to_box { 0.0 } else { rect.width.max(rect.height).max(256.0) };
+    let bounds = super::filter::expanded(rect, pad);
     let id = defs.intern(DefKind::Mask, "<mask", |out| {
-        out.push_str(" maskUnits=\"userSpaceOnUse\" x=\"");
-        write_num(out, mx);
-        out.push_str("\" y=\"");
-        write_num(out, my);
-        out.push_str("\" width=\"");
-        write_num(out, mw);
-        out.push_str("\" height=\"");
-        write_num(out, mh);
-        out.push_str("\" style=\"mask-type:luminance\"><rect x=\"");
-        write_num(out, mx);
-        out.push_str("\" y=\"");
-        write_num(out, my);
-        out.push_str("\" width=\"");
-        write_num(out, mw);
-        out.push_str("\" height=\"");
-        write_num(out, mh);
-        out.push_str("\" fill=\"#fff\"/>");
+        out.push_str(" maskUnits=\"userSpaceOnUse\"");
+        write_rect_attrs(out, bounds);
+        out.push_str(" style=\"mask-type:luminance\"><rect");
+        write_rect_attrs(out, bounds);
+        out.push_str(" fill=\"#fff\"/>");
         for shape in shapes {
             let mut first = true;
             let mark = out.len();
@@ -90,154 +72,67 @@ pub(crate) fn intern_mask_def(
         MaskMode::Luminance => "luminance",
     };
 
-    let grad_id = match &mask.kind {
+    let fill = match &mask.kind {
         MaskImageKind::Linear { angle_deg, stops } => {
-            if stops.is_empty() {
-                return None;
-            }
             let norm = prepare_stops(stops, stop_scratch);
-            let (p0, p1) = LinearGradient::endpoints_for(
-                *angle_deg,
-                rect.x,
-                rect.y,
-                rect.width,
-                rect.height,
-            );
-            Some(defs.intern(DefKind::Gradient, "<linearGradient", |out| {
-                out.push_str(" gradientUnits=\"userSpaceOnUse\" x1=\"");
-                write_num(out, p0.0);
-                out.push_str("\" y1=\"");
-                write_num(out, p0.1);
-                out.push_str("\" x2=\"");
-                write_num(out, p1.0);
-                out.push_str("\" y2=\"");
-                write_num(out, p1.1);
-                out.push_str("\">");
-                write_gradient_stops(out, norm);
-                out.push_str("</linearGradient>");
-            }))
+            let (p0, p1) = LinearGradient::endpoints_for(*angle_deg, rect.x, rect.y, rect.width, rect.height);
+            linear_fill(defs, norm, p0, p1, false)
         }
-        MaskImageKind::Radial {
-            cx: center_x,
-            cy: center_y,
-            rx: radius_x,
-            ry: radius_y,
-            stops,
-        } => {
-            if stops.is_empty() {
-                return None;
-            }
-            let cx = rect.x + rect.width * if center_x.is_finite() { *center_x } else { 0.5 };
-            let cy = rect.y + rect.height * if center_y.is_finite() { *center_y } else { 0.5 };
-            let rx = (if radius_x.is_finite() { radius_x.max(0.0) } else { 1.0 }) * rect.width * 0.5;
-            let ry = (if radius_y.is_finite() { radius_y.max(0.0) } else { 1.0 }) * rect.height * 0.5;
-            let r = rx.max(ry).max(1e-3);
-            let norm = prepare_stops(stops, stop_scratch);
-            Some(defs.intern(DefKind::Gradient, "<radialGradient", |out| {
-                out.push_str(" gradientUnits=\"userSpaceOnUse\" cx=\"");
-                write_num(out, cx);
-                out.push_str("\" cy=\"");
-                write_num(out, cy);
-                out.push_str("\" r=\"");
-                write_num(out, r);
-                out.push('"');
-                if (rx - ry).abs() > 1e-4 && r > 0.0 {
-                    out.push_str(" gradientTransform=\"translate(");
-                    write_num(out, cx);
-                    out.push(' ');
-                    write_num(out, cy);
-                    out.push_str(") scale(");
-                    write_scale(out, rx / r);
-                    out.push(' ');
-                    write_scale(out, ry / r);
-                    out.push_str(") translate(");
-                    write_num(out, -cx);
-                    out.push(' ');
-                    write_num(out, -cy);
-                    out.push_str(")\"");
-                }
-                out.push('>');
-                write_gradient_stops(out, norm);
-                out.push_str("</radialGradient>");
-            }))
+        MaskImageKind::Radial { cx, cy, rx, ry, stops } => {
+            let cx = rect.x + rect.width * finite_or_f32(*cx, 0.5);
+            let cy = rect.y + rect.height * finite_or_f32(*cy, 0.5);
+            let rx = finite_or_f32(*rx, 1.).max(0.) * rect.width * 0.5;
+            let ry = finite_or_f32(*ry, 1.).max(0.) * rect.height * 0.5;
+            radial_fill(defs, prepare_stops(stops, stop_scratch), (cx, cy, rx, ry), false)
         }
-        MaskImageKind::Conic { .. } | MaskImageKind::Image { .. } | MaskImageKind::Cutout { .. } => None,
+        MaskImageKind::Conic { stops, .. } => match stops.as_ref() {
+            [] => return None,
+            [stop] => ResolvedFill::Solid(stop.color),
+            _ => ResolvedFill::Conic,
+        },
+        MaskImageKind::Image { uri } if MaskImage::is_valid_uri(uri) && uri.chars().all(xml_char) => {
+            ResolvedFill::None
+        }
+        MaskImageKind::Image { .. } | MaskImageKind::Cutout { .. } => return None,
     };
-
-    if let MaskImageKind::Image { uri } = &mask.kind
-        && !MaskImage::is_valid_uri(uri)
-    {
+    if fill == ResolvedFill::None && !matches!(mask.kind, MaskImageKind::Image { .. }) {
         return None;
     }
-
-    let mut prefix_buf = [0u8; 64];
-    let prefix_raw = defs.id_prefix();
-    let prefix_len = prefix_raw.len().min(prefix_buf.len());
-    prefix_buf[..prefix_len].copy_from_slice(&prefix_raw.as_bytes()[..prefix_len]);
-    let prefix_overflow = (prefix_raw.len() > prefix_buf.len()).then(|| prefix_raw.to_owned());
-    let prefix: &str = match prefix_overflow.as_deref() {
-        Some(s) => s,
-        None => core::str::from_utf8(&prefix_buf[..prefix_len]).unwrap_or(""),
-    };
-    let id = defs.intern(DefKind::Mask, "<mask", |out| {
-        out.push_str(" maskUnits=\"userSpaceOnUse\" x=\"");
-        write_num(out, rect.x);
-        out.push_str("\" y=\"");
-        write_num(out, rect.y);
-        out.push_str("\" width=\"");
-        write_num(out, rect.width);
-        out.push_str("\" height=\"");
-        write_num(out, rect.height);
-        out.push_str("\" style=\"mask-type:");
+    Some(defs.intern_with_prefix(DefKind::Mask, "<mask", |out, prefix| {
+        out.push_str(" maskUnits=\"userSpaceOnUse\"");
+        write_rect_attrs(out, rect);
+        out.push_str(" style=\"mask-type:");
         out.push_str(mask_type);
         out.push_str("\">");
-        match &mask.kind {
-            MaskImageKind::Linear { .. } | MaskImageKind::Radial { .. } => {
-                if let Some(gid) = grad_id {
-                    out.push_str("<rect x=\"");
-                    write_num(out, rect.x);
-                    out.push_str("\" y=\"");
-                    write_num(out, rect.y);
-                    out.push_str("\" width=\"");
-                    write_num(out, rect.width);
-                    out.push_str("\" height=\"");
-                    write_num(out, rect.height);
-                    out.push_str("\" fill=\"");
-                    gid.write_url(prefix, out);
-                    out.push_str("\"/>");
-                }
-            }
-            MaskImageKind::Conic {
-                cx: center_x,
-                cy: center_y,
-                start_angle_rad,
-                stops,
-            } => {
-                let cx = rect.x + rect.width * if center_x.is_finite() { *center_x } else { 0.5 };
-                let cy = rect.y + rect.height * if center_y.is_finite() { *center_y } else { 0.5 };
-                let start = if start_angle_rad.is_finite() { *start_angle_rad } else { 0.0 };
-                write_conic_wedges_from(out, stop_scratch, rect, cx, cy, start, stops);
-            }
-            MaskImageKind::Image { uri } => {
+        match (&mask.kind, fill) {
+            (MaskImageKind::Image { uri }, _) => {
                 out.push_str("<image href=\"");
-                write_xml_attr_escaped(out, uri);
-                out.push_str("\" x=\"");
-                write_num(out, rect.x);
-                out.push_str("\" y=\"");
-                write_num(out, rect.y);
-                out.push_str("\" width=\"");
-                write_num(out, rect.width);
-                out.push_str("\" height=\"");
-                write_num(out, rect.height);
-                out.push_str("\" preserveAspectRatio=\"none\"/>");
+                nativeview_abi::codec::html_entity::write_xml_escaped(out, uri);
+                out.push('"');
+                write_rect_attrs(out, rect);
+                out.push_str(" preserveAspectRatio=\"none\"/>");
             }
-            MaskImageKind::Cutout { .. } => {}
+            (MaskImageKind::Conic { cx, cy, start_angle_rad, stops }, ResolvedFill::Conic) => {
+                let x = rect.x + rect.width * finite_or_f32(*cx, 0.5);
+                let y = rect.y + rect.height * finite_or_f32(*cy, 0.5);
+                let start = finite_or_f32(*start_angle_rad, 0.0);
+                write_conic_wedges_from(out, stop_scratch, rect, x, y, start, stops);
+            }
+            (_, ResolvedFill::Solid(color)) => {
+                out.push_str("<rect");
+                write_rect_attrs(out, rect);
+                write_fill_attrs(out, color);
+                out.push_str("/>");
+            }
+            (_, ResolvedFill::Gradient(id)) => {
+                out.push_str("<rect");
+                write_rect_attrs(out, rect);
+                out.push_str(" fill=\"");
+                id.write_url(prefix, out);
+                out.push_str("\"/>");
+            }
+            _ => {}
         }
         out.push_str("</mask>");
-    });
-    Some(id)
-}
-
-fn write_xml_attr_escaped(out: &mut String, s: &str) {
-    nativeview_abi::write_xml_escaped(out, s);
+    }))
 }

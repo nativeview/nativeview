@@ -13,7 +13,8 @@ use nativeview_tables::tables::MaskImage;
 use nativeview_tables::transform::Mat4;
 
 use super::defs::{DefKind, DefRegistry};
-use super::filter::{intern_fading_edge_masks, intern_filter_stages};
+use super::filter::intern_fading_edge_masks;
+use super::filter::FilterLayers;
 use super::mask::{intern_cutout_mask_def, intern_mask_def};
 use super::writer::{
     write_alpha, write_box_shape_subpath, write_rrect_element_open, write_transform_attr,
@@ -23,10 +24,11 @@ use super::writer::{
 pub(crate) type DeferredScope = nativeview_compositor::DeferredScope<FilterStages>;
 
 /// [`DeferredScopes`] plus the masks its [`DeferredScope::MaskImage`] scopes index. The value each
-/// scope opens with is its number of `<g>` tags (`0`, `1`, or `2` for dual-axis fading edges).
+/// scope opens with is its number of `<g>` tags, except filters resolved at pop time.
 #[derive(Default)]
 pub(crate) struct ScopeStack {
     scopes: DeferredScopes<FilterStages>,
+    pub(super) filters: FilterLayers,
     masks: Vec<MaskImage>,
     masks_len: usize,
 }
@@ -35,11 +37,16 @@ impl ScopeStack {
     /// Resets stack state in place while preserving any overflow capacities.
     pub(crate) fn clear(&mut self) {
         self.scopes.clear();
+        self.filters.clear();
         self.masks_len = 0;
     }
 
     #[inline]
     pub(crate) fn push(&mut self, scope: DeferredScope) {
+        let scope = match scope {
+            DeferredScope::Transform3D(m) => DeferredScope::Transform(flatten(m)),
+            other => other,
+        };
         self.scopes.push(scope);
     }
 
@@ -81,11 +88,14 @@ impl ScopeStack {
                         1
                     }
                 }
-                DeferredScope::Transform(m) => emit_transform_group(body, m),
-                DeferredScope::Transform3D(m) => {
-                    let affine = Mat4(m).to_affine_2d();
-                    emit_transform_group(body, affine)
+                DeferredScope::Transform(m) => {
+                    let opened = emit_transform_group(body, m);
+                    if opened != 0 {
+                        self.filters.begin_transform();
+                    }
+                    opened
                 }
+                DeferredScope::Transform3D(_) => 0, // reduced to Transform at push
                 DeferredScope::Clip(rect, radius, curve) => {
                     let clip_id = defs.intern(DefKind::Clip, "<clipPath", |out| {
                         out.push('>');
@@ -154,14 +164,10 @@ impl ScopeStack {
                     n
                 }
                 DeferredScope::Filter(stages) => {
-                    if let Some(fid) = intern_filter_stages(defs, &stages) {
-                        body.push_str("<g filter=\"");
-                        fid.write_url(defs.id_prefix(), body);
-                        body.push_str("\">");
-                        1
-                    } else {
-                        0
+                    if !stages.is_empty() {
+                        self.filters.begin(body.len());
                     }
+                    0
                 }
                 DeferredScope::BlendMode(mode) => {
                     if mode.is_normal() {
@@ -224,20 +230,28 @@ impl ScopeStack {
     }
 
     /// Pops the top scope and closes any `<g>` elements that were flushed for it.
-    pub(crate) fn pop(&mut self, body: &mut String) {
+    pub(crate) fn pop(&mut self, defs: &mut DefRegistry, body: &mut String) {
         let Some(PoppedScope { scope, opened }) = self.scopes.pop() else { return };
         if matches!(scope, DeferredScope::MaskImage(..)) {
             self.masks_len = self.masks_len.saturating_sub(1);
         }
-        for _ in 0..opened.unwrap_or(0) {
+        let Some(mut count) = opened else { return };
+        match scope {
+            DeferredScope::Filter(stages) if !stages.is_empty() => {
+                count = self.filters.end(defs, &stages);
+            }
+            DeferredScope::Transform(m) if count > 0 => self.filters.end_transform(m),
+            _ => {}
+        }
+        for _ in 0..count {
             body.push_str("</g>");
         }
     }
 
     /// Closes any still-open flushed groups (safety net at end of document).
-    pub(crate) fn close_all(&mut self, body: &mut String) {
+    pub(crate) fn close_all(&mut self, defs: &mut DefRegistry, body: &mut String) {
         while !self.scopes.is_empty() {
-            self.pop(body);
+            self.pop(defs, body);
         }
     }
 }
@@ -254,4 +268,19 @@ fn emit_transform_group(body: &mut String, m: [f32; 6]) -> u8 {
         body.push('>');
         1
     }
+}
+
+/// Keep homogeneous division when the plane has constant w. For varying w, SVG's affine
+/// fallback is the first-order Taylor expansion of (x'/w,y'/w) at the local origin.
+fn flatten(matrix: [f32; 16]) -> [f32; 6] {
+    if !matrix.iter().all(|v| v.is_finite()) {
+        return Mat4::IDENTITY.to_affine_2d();
+    }
+    let m = Mat4(matrix);
+    let Some((tx, ty)) = m.map_point_2d(0., 0.) else {
+        return [0.; 6];
+    };
+    let [a,b,c,d,_,_] = m.to_affine_2d();
+    let (p,q,w) = (matrix[3], matrix[7], matrix[15]);
+    [(a-tx*p)/w, (b-ty*p)/w, (c-tx*q)/w, (d-ty*q)/w, tx, ty]
 }

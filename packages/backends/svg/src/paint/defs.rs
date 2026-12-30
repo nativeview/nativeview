@@ -232,7 +232,7 @@ impl DefRegistry {
     /// same vector picture or resource is drawn multiple times in one document.
     pub(crate) fn emit_raw_once(&mut self, content_key: u64, write: impl FnOnce(&mut String)) {
         if self.raw_seen.insert(content_key) {
-            write(&mut self.buf);
+            super::writer::write_fragment(&mut self.buf, write);
         }
     }
 }

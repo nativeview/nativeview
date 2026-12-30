@@ -396,3 +396,40 @@ fn paint_bitmap_fallback(
         body.push_str("</g>");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_abi::ColorRgba;
+    use nativeview_engine::LayoutRect;
+    use nativeview_tables::tables::{TextAlign, TextDecorationStyle};
+    use nativeview_text::TextDecorStroke;
+
+    #[test]
+    fn wavy_decorations_are_bounded_by_the_serializable_geometry() {
+        let mut out = String::new();
+        let rect = LayoutRect {x: 0., y:0.,width:100.,height:2.};
+        let origin = LayoutRect{x:2_000_000., ..rect};
+        decor::emit_decor_stroke(&mut out,origin,TextDecorStroke{
+            rect, color:ColorRgba::BLACK,style:TextDecorationStyle::Wavy,
+        });
+        assert!(out.is_empty(),"fully unrepresentable wave {out}");
+    }
+
+    #[cfg(not(target_arch="wasm32"))]
+    #[test]
+    fn crossing_the_wrap_threshold_does_not_reuse_the_previous_line_breaks() {
+        let engine=nativeview_export_fonts::bundled_export_text_engine();
+        let mut cache=TextShapingCache::default();
+        for n in 10..110 {
+            cache.clear();
+            let shape = |cache: &mut TextShapingCache, width| {
+                cache.get_or_shape_plain(&engine,"אבג ABC\nhello world",14.,400,TextAlign::Right,width).total_height
+            };
+            let narrow = shape(&mut cache,n as f32 + 0.74);
+            let wide = shape(&mut cache,n as f32 + 0.76);
+            let fresh = shape(&mut TextShapingCache::default(),n as f32 + 0.76);
+            assert_eq!(wide,fresh,"wrap threshold {n}, previous height {narrow}");
+        }
+    }
+}

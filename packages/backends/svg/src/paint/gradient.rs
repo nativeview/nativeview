@@ -4,8 +4,8 @@
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::paint::{
-    normalize_stops_in_place, sample_normalized_stops, stops_are_normalized, BackgroundFill,
-    ConicGradient, GradientStop,
+    BackgroundFill, ConicGradient, GradientStop, normalize_stops_in_place, sample_normalized_stops,
+    stops_are_normalized,
 };
 
 use super::defs::{DefId, DefKind, DefRegistry};
@@ -19,6 +19,76 @@ pub(crate) enum ResolvedFill {
     Gradient(DefId),
     /// Multi-wedge clipped conic sweep rendered inline by the shape/rrect caller.
     Conic,
+}
+
+pub(super) fn linear_fill(
+    defs: &mut DefRegistry,
+    stops: &[GradientStop],
+    (x1, y1): (f32, f32),
+    (x2, y2): (f32, f32),
+    bbox: bool,
+) -> ResolvedFill {
+    let Some(last) = stops.last() else { return ResolvedFill::None };
+    if stops.len() == 1 || (x1 == x2 && y1 == y2) {
+        return ResolvedFill::Solid(last.color);
+    }
+    ResolvedFill::Gradient(defs.intern(DefKind::Gradient, "<linearGradient", |out| {
+        if !bbox {
+            out.push_str(" gradientUnits=\"userSpaceOnUse\"");
+        }
+        for (attr, v) in [(" x1", x1), (" y1", y1), (" x2", x2), (" y2", y2)] {
+            out.push_str(attr);
+            out.push_str("=\"");
+            write_num(out, v);
+            out.push('"');
+        }
+        out.push('>');
+        write_gradient_stops(out, stops);
+        out.push_str("</linearGradient>");
+    }))
+}
+
+pub(super) fn radial_fill(
+    defs: &mut DefRegistry,
+    stops: &[GradientStop],
+    (cx, cy, rx, ry): (f32, f32, f32, f32),
+    bbox: bool,
+) -> ResolvedFill {
+    let Some(last) = stops.last() else { return ResolvedFill::None };
+    if stops.len() == 1 || rx <= 1e-6 || ry <= 1e-6 || !rx.is_finite() || !ry.is_finite() {
+        return ResolvedFill::Solid(last.color);
+    }
+    let r = rx.max(ry);
+    ResolvedFill::Gradient(defs.intern(DefKind::Gradient, "<radialGradient", |out| {
+        if !bbox {
+            out.push_str(" gradientUnits=\"userSpaceOnUse\"");
+        }
+        out.push_str(" cx=\"");
+        write_num(out, cx);
+        out.push_str("\" cy=\"");
+        write_num(out, cy);
+        out.push_str("\" r=\"");
+        write_scale(out, r);
+        out.push('"');
+        if rx != ry {
+            out.push_str(" gradientTransform=\"translate(");
+            write_num(out, cx);
+            out.push(' ');
+            write_num(out, cy);
+            out.push_str(") scale(");
+            write_scale(out, rx / r);
+            out.push(' ');
+            write_scale(out, ry / r);
+            out.push_str(") translate(");
+            write_num(out, -cx);
+            out.push(' ');
+            write_num(out, -cy);
+            out.push_str(")\"");
+        }
+        out.push('>');
+        write_gradient_stops(out, stops);
+        out.push_str("</radialGradient>");
+    }))
 }
 
 /// Resolves `fill` over `rect` into a solid color or deduplicated gradient [`DefId`].
@@ -49,129 +119,23 @@ pub(crate) fn resolve_background_fill(
                 return ResolvedFill::None;
             }
             let srgb = c.to_srgb_gamut_mapped();
-            if srgb.a == 0 {
-                ResolvedFill::None
-            } else {
-                ResolvedFill::Solid(srgb)
-            }
+            if srgb.a == 0 { ResolvedFill::None } else { ResolvedFill::Solid(srgb) }
         }
         BackgroundFill::Linear(lg) => {
-            if lg.stops.is_empty() {
-                return ResolvedFill::None;
-            }
-            if lg.stops.len() == 1 {
-                let c = lg.stops[0].color;
-                return if c.a == 0 {
-                    ResolvedFill::None
-                } else {
-                    ResolvedFill::Solid(c)
-                };
-            }
             let stops = prepare_stops(&lg.stops, stop_scratch);
             if use_bbox_units && let Some((x1, y1, x2, y2)) = axis_aligned_bbox_endpoints(lg.angle_deg) {
-                let id = defs.intern(DefKind::Gradient, "<linearGradient", |out| {
-                    out.push_str(" x1=\"");
-                    write_num(out, x1);
-                    out.push_str("\" y1=\"");
-                    write_num(out, y1);
-                    out.push_str("\" x2=\"");
-                    write_num(out, x2);
-                    out.push_str("\" y2=\"");
-                    write_num(out, y2);
-                    out.push_str("\">");
-                    write_gradient_stops(out, stops);
-                    out.push_str("</linearGradient>");
-                });
-                return ResolvedFill::Gradient(id);
+                return linear_fill(defs, stops, (x1, y1), (x2, y2), true);
             }
             let (p0, p1) = lg.endpoints(rect.x, rect.y, rect.width, rect.height);
-            let id = defs.intern(DefKind::Gradient, "<linearGradient", |out| {
-                out.push_str(" gradientUnits=\"userSpaceOnUse\" x1=\"");
-                write_num(out, p0.0);
-                out.push_str("\" y1=\"");
-                write_num(out, p0.1);
-                out.push_str("\" x2=\"");
-                write_num(out, p1.0);
-                out.push_str("\" y2=\"");
-                write_num(out, p1.1);
-                out.push_str("\">");
-                write_gradient_stops(out, stops);
-                out.push_str("</linearGradient>");
-            });
-            ResolvedFill::Gradient(id)
+            linear_fill(defs, stops, p0, p1, false)
         }
         BackgroundFill::Radial(rg) => {
-            if rg.stops.is_empty() {
-                return ResolvedFill::None;
-            }
-            if rg.stops.len() == 1 {
-                let c = rg.stops[0].color;
-                return if c.a == 0 {
-                    ResolvedFill::None
-                } else {
-                    ResolvedFill::Solid(c)
-                };
-            }
-            let (cx, cy, rx, ry) = rg.geometry(rect.x, rect.y, rect.width, rect.height);
-            if rx <= 1e-6 || ry <= 1e-6 {
-                let c = rg.stops.last().map_or(ColorRgba::TRANSPARENT, |s| s.color);
-                return if c.a == 0 {
-                    ResolvedFill::None
-                } else {
-                    ResolvedFill::Solid(c)
-                };
-            }
-            let stops = prepare_stops(&rg.stops, stop_scratch);
-            if use_bbox_units {
-                let ncx = if rg.center_x.is_finite() { rg.center_x } else { 0.5 };
-                let ncy = if rg.center_y.is_finite() { rg.center_y } else { 0.5 };
-                let nr = if rg.radius.is_finite() {
-                    rg.radius.max(0.0) * 0.5
-                } else {
-                    0.5
-                };
-                let id = defs.intern(DefKind::Gradient, "<radialGradient", |out| {
-                    out.push_str(" cx=\"");
-                    write_num(out, ncx);
-                    out.push_str("\" cy=\"");
-                    write_num(out, ncy);
-                    out.push_str("\" r=\"");
-                    write_num(out, nr);
-                    out.push_str("\">");
-                    write_gradient_stops(out, stops);
-                    out.push_str("</radialGradient>");
-                });
-                return ResolvedFill::Gradient(id);
-            }
-            let r = rx.max(ry);
-            let id = defs.intern(DefKind::Gradient, "<radialGradient", |out| {
-                out.push_str(" gradientUnits=\"userSpaceOnUse\" cx=\"");
-                write_num(out, cx);
-                out.push_str("\" cy=\"");
-                write_num(out, cy);
-                out.push_str("\" r=\"");
-                write_num(out, r);
-                out.push('"');
-                if (rx - ry).abs() > 1e-4 && r > 0.0 {
-                    out.push_str(" gradientTransform=\"translate(");
-                    write_num(out, cx);
-                    out.push(' ');
-                    write_num(out, cy);
-                    out.push_str(") scale(");
-                    write_scale(out, rx / r);
-                    out.push(' ');
-                    write_scale(out, ry / r);
-                    out.push_str(") translate(");
-                    write_num(out, -cx);
-                    out.push(' ');
-                    write_num(out, -cy);
-                    out.push_str(")\"");
-                }
-                out.push('>');
-                write_gradient_stops(out, stops);
-                out.push_str("</radialGradient>");
-            });
-            ResolvedFill::Gradient(id)
+            let geometry = if use_bbox_units {
+                rg.geometry(0., 0., 1., 1.)
+            } else {
+                rg.geometry(rect.x, rect.y, rect.width, rect.height)
+            };
+            radial_fill(defs, prepare_stops(&rg.stops, stop_scratch), geometry, use_bbox_units)
         }
         BackgroundFill::Conic(cg) => {
             if cg.stops.is_empty() {
@@ -179,11 +143,7 @@ pub(crate) fn resolve_background_fill(
             }
             if cg.stops.len() == 1 {
                 let c = cg.stops[0].color;
-                return if c.a == 0 {
-                    ResolvedFill::None
-                } else {
-                    ResolvedFill::Solid(c)
-                };
+                return if c.a == 0 { ResolvedFill::None } else { ResolvedFill::Solid(c) };
             }
             ResolvedFill::Conic
         }
@@ -219,6 +179,7 @@ pub(crate) fn write_conic_wedges_from(
     if !radius.is_finite() || radius <= 0.0 {
         return;
     }
+    let start_rad = start_rad % core::f32::consts::TAU;
     let step = core::f32::consts::TAU / (SEGMENTS as f32);
     for i in 0..SEGMENTS {
         let t = (i as f32 + 0.5) / (SEGMENTS as f32);
@@ -292,13 +253,8 @@ fn axis_aligned_bbox_endpoints(angle_deg: f32) -> Option<(f32, f32, f32, f32)> {
 pub(crate) fn write_gradient_stops(out: &mut String, stops: &[GradientStop]) {
     for (i, stop) in stops.iter().enumerate() {
         if stop.color.a == 0 {
-            let prev_rgb = (i > 0)
-                .then(|| stops[i - 1].color)
-                .filter(|c| c.a > 0);
-            let next_rgb = stops
-                .get(i + 1)
-                .map(|s| s.color)
-                .filter(|c| c.a > 0);
+            let prev_rgb = (i > 0).then(|| stops[i - 1].color).filter(|c| c.a > 0);
+            let next_rgb = stops.get(i + 1).map(|s| s.color).filter(|c| c.a > 0);
             match (prev_rgb, next_rgb) {
                 (Some(p), Some(n)) if (p.r, p.g, p.b) != (n.r, n.g, n.b) => {
                     write_one_stop(out, stop.offset, ColorRgba::rgba(p.r, p.g, p.b, 0));

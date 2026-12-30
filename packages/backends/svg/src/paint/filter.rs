@@ -1,52 +1,82 @@
-//! SVG `<filter>` graphs for lowered [`FilterStages`] and `<mask>` alpha gradients for scroll
+//! SVG `<filter>` graphs for lowered stages and `<mask>` alpha gradients for scroll
 //! [`FadingEdgeExtents`].
 
 use core::fmt::Write as _;
+use core::ops::Range;
 
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::filter::{FilterStage, FilterStages};
-use nativeview_tables::tables::{fading_edge_mask_stops, FadingEdgeExtents};
+use nativeview_tables::tables::{FadingEdgeExtents, fading_edge_mask_stops};
+use nativeview_tables::transform::{Mat4, affine_map_aabb};
 
 use super::defs::{DefId, DefKind, DefRegistry};
-use super::writer::{write_alpha, write_hex_rgb, write_num};
+use super::writer::{write_alpha, write_hex_rgb, write_num, write_rect_attrs, write_scale};
 
-/// Interns a deduplicated `<filter>` element implementing every stage in `stages`.
-///
-/// Uses `color-interpolation-filters="sRGB"` so color matrices, blurs, and drop shadows match
-/// Skia and CSS sRGB compositing.
-pub(crate) fn intern_filter_stages(
-    defs: &mut DefRegistry,
-    stages: &FilterStages,
-) -> Option<DefId> {
-    let slice = stages.as_slice();
-    if slice.is_empty() {
-        return None;
-    }
-    // Generous objectBoundingBox filter region so wide blurs and drop shadows on small elements
-    // (e.g. glowing dots/halos) are not clipped.
-    let outset = stages.paint_outset();
-    let (fx, fy, fw, fh) = if outset > 24.0 {
-        ("-500%", "-500%", "1100%", "1100%")
-    } else if outset > 12.0 {
-        ("-200%", "-200%", "500%", "500%")
-    } else if outset > 0.0 {
-        ("-100%", "-100%", "300%", "300%")
+/// One Gaussian on a rotated X axis has covariance R diag(σ², 0) Rᵀ. A pair of
+/// independent X/Y blurs would lose the off-diagonal term σ² sin(θ) cos(θ).
+/// Rotation about any common pivot is equivalent by translation invariance.
+fn direction(angle: f32) -> f32 {
+    let a = nativeview_abi::num::finite_or_zero(angle) % 180.0;
+    if a > 90.0 {
+        a - 180.0
+    } else if a < -90.0 {
+        a + 180.0
     } else {
-        ("-10%", "-10%", "120%", "120%")
-    };
-    let id = defs.intern(DefKind::Filter, "<filter", |out| {
-        out.push_str(" x=\"");
-        out.push_str(fx);
-        out.push_str("\" y=\"");
-        out.push_str(fy);
-        out.push_str("\" width=\"");
-        out.push_str(fw);
-        out.push_str("\" height=\"");
-        out.push_str(fh);
-        out.push_str("\" color-interpolation-filters=\"sRGB\">");
-        let mut prev_res: Option<usize> = None;
+        a
+    }
+}
+
+fn rotation(stage: &FilterStage) -> f32 {
+    if let FilterStage::DirectionalBlur { angle_deg, .. } = *stage {
+        let a = direction(angle_deg);
+        if a.abs() != 90.0 {
+            return a;
+        }
+    }
+    0.0
+}
+
+/// Open the last stage first. Only changes of basis split a graph. Earlier results
+/// become SourceGraphic for the enclosing graph, including for shadow merges.
+fn open_groups(
+    defs: &mut DefRegistry,
+    body: &mut String,
+    mut stages: &[FilterStage],
+    bounds: LayoutRect,
+) -> u8 {
+    let mut groups = 0;
+    while let Some(last) = stages.last() {
+        let angle = rotation(last);
+        let start =
+            stages[..stages.len() - 1].iter().rposition(|s| rotation(s) != angle).map_or(0, |i| i + 1);
+        let region =
+            if angle == 0.0 { bounds } else { mapped(bounds, Mat4::rotate_z(-angle).to_affine_2d()) };
+        let id = intern_filter(defs, &stages[start..], region);
+        body.push_str("<g filter=\"");
+        id.write_url(defs.id_prefix(), body);
+        if angle != 0.0 {
+            body.push_str("\" transform=\"rotate(");
+            write_scale(body, angle);
+            body.push_str(")\"><g transform=\"rotate(");
+            write_scale(body, -angle);
+            body.push(')');
+            groups += 1;
+        }
+        body.push_str("\">");
+        groups += 1;
+        stages = &stages[..start];
+    }
+    groups
+}
+
+fn intern_filter(defs: &mut DefRegistry, slice: &[FilterStage], bounds: LayoutRect) -> DefId {
+    defs.intern(DefKind::Filter, "<filter", |out| {
+        out.push_str(" filterUnits=\"userSpaceOnUse\"");
+        super::writer::write_region(out, bounds);
+        out.push_str(" color-interpolation-filters=\"sRGB\">");
         for (i, stage) in slice.iter().enumerate() {
+            let prev_res = i.checked_sub(1);
             let write_in = |out: &mut String| {
                 out.push_str(" in=\"");
                 match prev_res {
@@ -73,17 +103,11 @@ pub(crate) fn intern_filter_stages(
                         if k > 0 {
                             out.push(' ');
                         }
-                        write_num(out, v);
+                        write_scale(out, v);
                     }
                     let _ = write!(out, "\" result=\"s{i}\"/>");
                 }
-                FilterStage::DropShadow {
-                    dx,
-                    dy,
-                    sigma,
-                    spread,
-                    color,
-                } => {
+                FilterStage::DropShadow { dx, dy, sigma, spread, color } => {
                     let c = ColorRgba::from(color);
                     let src_name = prev_res;
                     if spread != 0.0 {
@@ -148,25 +172,23 @@ pub(crate) fn intern_filter_stages(
                     let _ = write!(out, "\" result=\"s{i}\"/>");
                 }
                 FilterStage::DirectionalBlur { sigma, angle_deg } => {
-                    // Standard SVG 1.1 filter primitives cannot rotate intermediate raster planes;
-                    // project `sigma` onto the X/Y axes (exact for 0°/90°/180°/270°).
-                    let rad = angle_deg.to_radians();
-                    let sx = (sigma * rad.cos().abs()).max(0.0);
-                    let sy = (sigma * rad.sin().abs()).max(0.0);
+                    let vertical = direction(angle_deg).abs() == 90.0;
                     out.push_str("<feGaussianBlur");
                     write_in(out);
                     out.push_str(" stdDeviation=\"");
-                    write_num(out, sx);
-                    out.push(' ');
-                    write_num(out, sy);
+                    if vertical {
+                        out.push_str("0 ");
+                    }
+                    write_scale(out, sigma);
+                    if !vertical {
+                        out.push_str(" 0");
+                    }
                     let _ = write!(out, "\" result=\"s{i}\"/>");
                 }
             }
-            prev_res = Some(i);
         }
         out.push_str("</filter>");
-    });
-    Some(id)
+    })
 }
 
 /// Interns up to two `<mask>` definitions (vertical and/or horizontal) implementing
@@ -179,12 +201,10 @@ pub(crate) fn intern_fading_edge_masks(
     if !rect.is_finite_non_empty() || !edges.is_active() {
         return (None, None);
     }
-    let vert = fading_edge_mask_stops(edges.top, edges.bottom, rect.height).map(|(pos, alphas)| {
-        intern_axis_mask(defs, rect, false, pos, alphas)
-    });
-    let horiz = fading_edge_mask_stops(edges.left, edges.right, rect.width).map(|(pos, alphas)| {
-        intern_axis_mask(defs, rect, true, pos, alphas)
-    });
+    let vert = fading_edge_mask_stops(edges.top, edges.bottom, rect.height)
+        .map(|(pos, alphas)| intern_axis_mask(defs, rect, false, pos, alphas));
+    let horiz = fading_edge_mask_stops(edges.left, edges.right, rect.width)
+        .map(|(pos, alphas)| intern_axis_mask(defs, rect, true, pos, alphas));
     (vert, horiz)
 }
 
@@ -215,24 +235,118 @@ fn intern_axis_mask(
         out.push_str("</linearGradient>");
     });
     defs.intern_with_prefix(DefKind::Mask, "<mask", |out, prefix| {
-        out.push_str(" maskUnits=\"userSpaceOnUse\" x=\"");
-        write_num(out, rect.x);
-        out.push_str("\" y=\"");
-        write_num(out, rect.y);
-        out.push_str("\" width=\"");
-        write_num(out, rect.width);
-        out.push_str("\" height=\"");
-        write_num(out, rect.height);
-        out.push_str("\"><rect x=\"");
-        write_num(out, rect.x);
-        out.push_str("\" y=\"");
-        write_num(out, rect.y);
-        out.push_str("\" width=\"");
-        write_num(out, rect.width);
-        out.push_str("\" height=\"");
-        write_num(out, rect.height);
-        out.push_str("\" fill=\"");
+        out.push_str(" maskUnits=\"userSpaceOnUse\"");
+        write_rect_attrs(out, rect);
+        out.push_str("><rect");
+        write_rect_attrs(out, rect);
+        out.push_str(" fill=\"");
         grad.write_url(prefix, out);
         out.push_str("\"/></mask>");
     })
+}
+
+/// Filter regions are hard clips. Measure the painted subtree in its own coordinate system
+/// before interning each filter. Splice opening tags into the final output in paint order,
+/// so neither a second replay nor shifting the whole body at each nested pop is necessary.
+#[derive(Default)]
+pub(super) struct FilterLayers {
+    frames: Vec<(LayoutRect, usize)>,
+    openings: Vec<(usize, Range<usize>)>,
+    tags: String,
+}
+
+impl FilterLayers {
+    pub fn clear(&mut self) {
+        self.frames.clear();
+        self.openings.clear();
+        self.tags.clear();
+    }
+
+    pub fn begin(&mut self, offset: usize) {
+        self.frames.push((LayoutRect::default(), self.openings.len()));
+        self.openings.push((offset, 0..0));
+    }
+
+    pub fn begin_transform(&mut self) {
+        if !self.frames.is_empty() {
+            self.frames.push((LayoutRect::default(), 0));
+        }
+    }
+
+    #[inline]
+    pub fn is_active(&self) -> bool {
+        !self.frames.is_empty()
+    }
+
+    pub fn include(&mut self, rect: LayoutRect) {
+        let Some((r, _)) = self.frames.last_mut() else { return };
+        if !rect.is_finite_non_empty()
+            || !(rect.x + rect.width).is_finite()
+            || !(rect.y + rect.height).is_finite()
+        {
+            return;
+        }
+        if !r.is_finite_non_empty() {
+            *r = rect;
+            return;
+        }
+        let x = r.x.min(rect.x);
+        let y = r.y.min(rect.y);
+        r.width = (r.x + r.width).max(rect.x + rect.width) - x;
+        r.height = (r.y + r.height).max(rect.y + rect.height) - y;
+        r.x = x;
+        r.y = y;
+    }
+
+    pub fn end_transform(&mut self, m: [f32; 6]) {
+        if let Some((r, _)) = self.frames.pop()
+            && r.is_finite_non_empty()
+        {
+            self.include(mapped(r, m));
+        }
+    }
+
+    pub fn end(&mut self, defs: &mut DefRegistry, stages: &FilterStages) -> u8 {
+        let Some((r, slot)) = self.frames.pop() else { return 0 };
+        if !r.is_finite_non_empty() {
+            return 0;
+        }
+        // The compositor budgets 3 sigma per kernel. Allow a fourth for tails and a pixel
+        // for the two resampling steps when changing basis. Include prior stages' outsets
+        // even in outer graphs: SVG object bounding boxes exclude all filter effects.
+        let bounds = expanded(r, stages.paint_outset() * (4.0 / 3.0) + 1.0);
+        let start = self.tags.len();
+        let count = open_groups(defs, &mut self.tags, stages.as_slice(), bounds);
+        if let Some((_, tags)) = self.openings.get_mut(slot) {
+            *tags = start..self.tags.len();
+        }
+        self.include(bounds);
+        count
+    }
+
+    pub fn write_body(&self, out: &mut String, body: &str) {
+        let mut start = 0;
+        for (offset, tags) in &self.openings {
+            if let Some(chunk) = body.get(start..*offset) {
+                out.push_str(chunk);
+                start = *offset;
+            }
+            if let Some(tag) = self.tags.get(tags.clone()) {
+                out.push_str(tag);
+            }
+        }
+        if let Some(rest) = body.get(start..) {
+            out.push_str(rest);
+        }
+    }
+}
+
+fn mapped(r: LayoutRect, m: [f32; 6]) -> LayoutRect {
+    let (x, y, right, bottom) = affine_map_aabb(&m, r.x, r.y, r.x + r.width, r.y + r.height);
+    LayoutRect { x, y, width: right - x, height: bottom - y }
+}
+
+pub(super) fn expanded(r: LayoutRect, pad: f32) -> LayoutRect {
+    let pad = pad.min(super::writer::MAX_COORD_ABS);
+    LayoutRect { x: r.x - pad, y: r.y - pad, width: r.width + 2.0 * pad, height: r.height + 2.0 * pad }
 }

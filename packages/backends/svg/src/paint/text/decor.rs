@@ -79,6 +79,12 @@ pub(super) fn emit_decor_stroke(body: &mut String, origin: LayoutRect, s: TextDe
             body.push_str("\"/>");
         }
         TextDecorationStyle::Wavy => {
+            // Restrict iteration to representable coordinates. At large origins adding a
+            // single wave step to an f32 can round back to the same value forever.
+            let limit = super::super::writer::MAX_COORD_ABS;
+            let end = (x + w).min(limit);
+            let x = x.max(-limit);
+            if x >= end { return; }
             let cy = y + h * 0.5;
             let amp = (h * 1.1).max(1.3);
             let step = (h * 2.6).max(3.2);
@@ -88,8 +94,8 @@ pub(super) fn emit_decor_stroke(body: &mut String, origin: LayoutRect, s: TextDe
             write_num(body, cy);
             let mut cx = x;
             let mut dir = -1.0f32;
-            while cx < x + w {
-                let nx = (cx + step).min(x + w);
+            while cx < end {
+                let nx = (cx + step).min(end);
                 let frac = (nx - cx) / step;
                 let mid = (cx + nx) * 0.5;
                 body.push('Q');

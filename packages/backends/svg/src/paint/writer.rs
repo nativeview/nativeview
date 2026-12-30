@@ -29,83 +29,64 @@ pub(crate) use nativeview_abi::finite_non_neg_f32 as safe_radius;
 /// Writes `v` rounded to at most 3 fractional digits without trailing zeros or `-0`.
 #[inline]
 pub(crate) fn write_num(out: &mut String, v: f32) {
-    let clean = sanitize_coord(v);
-    let scaled = (f64::from(clean) * 1000.0).round() as i64;
-    if scaled == 0 {
-        out.push('0');
-        return;
-    }
-    let neg = scaled < 0;
-    let abs = scaled.unsigned_abs();
-    let int_part = abs / 1000;
-    let frac_part = (abs % 1000) as u32;
-    if neg {
-        out.push('-');
-    }
-    let _ = write!(out, "{int_part}");
-    if frac_part != 0 {
-        out.push('.');
-        if frac_part % 100 == 0 {
-            let _ = write!(out, "{}", frac_part / 100);
-        } else if frac_part % 10 == 0 {
-            let _ = write!(out, "{:02}", frac_part / 10);
-        } else {
-            let _ = write!(out, "{frac_part:03}");
-        }
-    }
+    nativeview_abi::num::write_f32(out, sanitize_coord(v));
 }
 
-/// Writes an opacity/alpha scalar in `[0, 1]` rounded to 4 decimal places without trailing zeros.
+fn write_fixed(out: &mut String, v: f32, places: u8) {
+    let mut buffer = [0; 24];
+    let value = nativeview_abi::num::format_f64_fixed(&mut buffer, f64::from(v), places);
+    out.push_str(value.trim_end_matches('0').trim_end_matches('.'));
+}
+
 #[inline]
 pub(crate) fn write_alpha(out: &mut String, a: f32) {
-    let clamped = if a.is_finite() { a.clamp(0.0, 1.0) } else { 1.0 };
-    let scaled = (f64::from(clamped) * 10_000.0).round() as u32;
-    if scaled == 0 {
-        out.push('0');
-        return;
-    }
-    if scaled >= 10_000 {
-        out.push('1');
-        return;
-    }
-    out.push_str("0.");
-    let mut digits = [
-        b'0' + ((scaled / 1000) % 10) as u8,
-        b'0' + ((scaled / 100) % 10) as u8,
-        b'0' + ((scaled / 10) % 10) as u8,
-        b'0' + (scaled % 10) as u8,
-    ];
-    let mut len = 4usize;
-    while len > 1 && digits[len - 1] == b'0' {
-        len -= 1;
-    }
-    for &b in &digits[..len] {
-        out.push(b as char);
-    }
-    let _ = &mut digits;
+    write_fixed(out, nativeview_abi::num::finite_or_f32(a, 1.0).clamp(0.0, 1.0), 4);
 }
 
-/// Writes a font-unit coordinate rounded to 1 fractional digit without trailing `.0` or `-0`.
 #[inline]
 pub(crate) fn write_font_coord(out: &mut String, v: f32) {
-    let clean = sanitize_coord(v);
-    let scaled = (f64::from(clean) * 10.0).round() as i64;
-    if scaled == 0 {
-        out.push('0');
-        return;
+    write_fixed(out, sanitize_coord(v), 1);
+}
+
+/// XML 1.0 Char production, including its two excluded BMP noncharacters.
+pub(crate) fn xml_char(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r' | ' '..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..)
+}
+
+/// Trusted plugin markup can contain user text from the module's own escaping routine.
+/// Remove XML-forbidden characters in-place, touching only the appended fragment.
+pub(crate) fn write_fragment(out: &mut String, write: impl FnOnce(&mut String)) {
+    let start = out.len();
+    write(out);
+    if let Some(tail) = out.get(start..) && !tail.chars().all(xml_char) {
+        let mut bytes = 0;
+        out.retain(|c| {
+            bytes += c.len_utf8();
+            bytes <= start || xml_char(c)
+        });
     }
-    let neg = scaled < 0;
-    let abs = scaled.unsigned_abs();
-    let int_part = abs / 10;
-    let frac_part = (abs % 10) as u32;
-    if neg {
-        out.push('-');
+}
+
+pub(crate) fn write_rect_attrs(out: &mut String, r: LayoutRect) {
+    write_region(out, LayoutRect {
+        x: sanitize_coord(r.x), y: sanitize_coord(r.y),
+        width: sanitize_coord(r.width), height: sanitize_coord(r.height),
+    });
+}
+
+/// Filter bounds already include clamped source coordinates, padding on both sides
+/// and a possible rotation. Clamping the extent again can cut off the entire source.
+pub(super) fn write_region(out: &mut String, r: LayoutRect) {
+    for (name, value) in [(" x",r.x),(" y",r.y),(" width",r.width),(" height",r.height)] {
+        out.push_str(name);
+        out.push_str("=\"");
+        nativeview_abi::num::write_f32(out, value);
+        out.push('"');
     }
-    let _ = write!(out, "{int_part}");
-    if frac_part != 0 {
-        out.push('.');
-        out.push((b'0' + frac_part as u8) as char);
-    }
+}
+
+pub(crate) fn viewport_edge(v: f32) -> f32 {
+    if v.is_finite() && v > 0.0 { v.clamp(0.001, MAX_COORD_ABS) } else { 1.0 }
 }
 
 /// Writes a small scale factor (e.g. `font_size / units_per_em`) with up to 7 fractional digits,
@@ -292,6 +273,42 @@ pub(crate) fn write_box_shape_subpath(
     out.len() > start_len
 }
 
+/// Computes the sanitized axis-aligned bounding box of a [`BoxShape`] contour (using cubic
+/// Bézier control-point hulls), returning `None` when no verbs are emitted.
+pub(crate) fn box_shape_bounds(
+    rect: LayoutRect,
+    shape: &BoxShape,
+    inset_px: f32,
+) -> Option<LayoutRect> {
+    if !rect.is_finite_non_empty() || !inset_px.is_finite() || shape.is_none() {
+        return None;
+    }
+    let (mut min_x, mut min_y, mut max_x, mut max_y) =
+        (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    let mut push = |x: f32, y: f32| {
+        let (x, y) = (sanitize_coord(x), sanitize_coord(y));
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    };
+    emit_box_shape(shape, rect.x, rect.y, rect.width, rect.height, inset_px, |verb| match verb {
+        PathVerb::MoveTo(x, y) | PathVerb::LineTo(x, y) => push(x, y),
+        PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
+            push(c1x, c1y);
+            push(c2x, c2y);
+            push(x, y);
+        }
+        PathVerb::Close => {}
+    });
+    min_x.is_finite().then_some(LayoutRect {
+        x: min_x,
+        y: min_y,
+        width: (max_x - min_x).max(0.0),
+        height: (max_y - min_y).max(0.0),
+    })
+}
+
 /// Writes `<rect ...` or `<path d="..."` opening for a rounded rect (caller finishes with attrs
 /// and `/>`). Uses `<rect>` for circular corners and `<path>` for G2 continuous squircles.
 pub(crate) fn write_rrect_element_open(
@@ -309,15 +326,8 @@ pub(crate) fn write_rrect_element_open(
         write_rrect_subpath(out, rect, r, CornerCurve::Continuous, &mut first);
         out.push('"');
     } else {
-        out.push_str("<rect x=\"");
-        write_num(out, rect.x);
-        out.push_str("\" y=\"");
-        write_num(out, rect.y);
-        out.push_str("\" width=\"");
-        write_num(out, rect.width);
-        out.push_str("\" height=\"");
-        write_num(out, rect.height);
-        out.push('"');
+        out.push_str("<rect");
+        write_rect_attrs(out, rect);
         if r > 0.01 {
             out.push_str(" rx=\"");
             write_num(out, r);
@@ -332,19 +342,10 @@ pub(crate) fn write_transform_attr(out: &mut String, m: [f32; 6]) {
         return;
     }
     let [a, b, c, d, tx, ty] = m;
-    let is_id = (a - 1.0).abs() <= 1e-6
-        && b.abs() <= 1e-6
-        && c.abs() <= 1e-6
-        && (d - 1.0).abs() <= 1e-6
-        && tx.abs() <= 1e-4
-        && ty.abs() <= 1e-4;
-    if is_id {
+    let is_translate = [a, b, c, d] == [1., 0., 0., 1.];
+    if is_translate && tx == 0. && ty == 0. {
         return;
     }
-    let is_translate = (a - 1.0).abs() <= 1e-6
-        && b.abs() <= 1e-6
-        && c.abs() <= 1e-6
-        && (d - 1.0).abs() <= 1e-6;
     if is_translate {
         out.push_str(" transform=\"translate(");
         write_num(out, tx);
@@ -376,11 +377,11 @@ pub(crate) fn write_vector_document_envelope(
     clear_color: Option<ColorRgba>,
     xml_declaration: bool,
     defs: &str,
-    body: &str,
+    write_body: impl FnOnce(&mut String),
     out: &mut String,
 ) {
-    let w = if width.is_finite() && width > 0.0 { width } else { 1.0 };
-    let h = if height.is_finite() && height > 0.0 { height } else { 1.0 };
+    let w = viewport_edge(width);
+    let h = viewport_edge(height);
     if xml_declaration {
         out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
     }
@@ -410,6 +411,6 @@ pub(crate) fn write_vector_document_envelope(
         write_fill_attrs(out, bg);
         out.push_str("/>");
     }
-    out.push_str(body);
+    write_body(out);
     out.push_str("</svg>");
 }

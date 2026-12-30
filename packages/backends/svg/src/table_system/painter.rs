@@ -5,7 +5,7 @@
 //! all open clip groups cleanly when finished.
 
 use crate::paint::text::{TextShapingCache, paint_plain_text};
-use crate::paint::writer::write_rrect_element_open;
+use crate::paint::writer::{safe_radius, sanitize_coord, write_fragment, write_rrect_element_open};
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::tables::{CornerCurve, TextAlign};
@@ -48,7 +48,7 @@ impl<'a> SvgPainter<'a> {
             body: &mut buffers.body,
             text: (&mut buffers.text_cache, engine),
             world,
-            radius,
+            radius: safe_radius(radius).min(world.width.min(world.height).max(0.0) * 0.5),
             inherited_text_color,
             is_rtl,
             is_dark_color_scheme,
@@ -129,23 +129,24 @@ impl<'a> SvgPainter<'a> {
         }
     }
 
+    /// Only trusted serializers should call this method. Escape any embedded text.
     /// Registers a raw `<defs>` block once per `content_key` in the document root `<defs>`.
     #[inline]
     pub fn emit_raw_def_once(&mut self, content_key: u64, write: impl FnOnce(&mut String)) {
         self.defs.emit_raw_once(content_key, write);
     }
 
-    /// Appends raw vector markup directly inside the node-local group (after any active clips).
+    /// Appends trusted, already escaped vector markup directly inside the node-local group (after any active clips).
     #[inline]
     pub fn write_body(&mut self, write: impl FnOnce(&mut String)) {
         self.ensure_group();
-        write(self.body);
+        write_fragment(self.body, write);
     }
 
-    /// Writes markup with access to the sanitized prefix without copying it.
+    /// Writes trusted, already escaped markup with access to the sanitized prefix without copying it.
     pub fn write_body_with_prefix(&mut self, write: impl FnOnce(&mut String, &str)) {
         self.ensure_group();
-        write(self.body, self.defs.id_prefix());
+        write_fragment(self.body, |out| write(out, self.defs.id_prefix()));
     }
 
     /// Writes a plain accessible title, filtering invalid XML characters.
@@ -155,16 +156,7 @@ impl<'a> SvgPainter<'a> {
         }
         self.write_body(|out| {
             out.push_str("<title>");
-            for c in label.chars() {
-                match c {
-                    '&' => out.push_str("&amp;"),
-                    '<' => out.push_str("&lt;"),
-                    '>' => out.push_str("&gt;"),
-                    '\t' | '\n' | '\r' => out.push(c),
-                    '\0'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => (),
-                    _ => out.push(c),
-                }
-            }
+            nativeview_abi::codec::html_entity::write_xml_escaped(out, label);
             out.push_str("</title>");
         });
     }
@@ -172,6 +164,7 @@ impl<'a> SvgPainter<'a> {
     /// Centers a label in the local viewport using the document's glyph cache.
     pub fn centered_label(&mut self, text: &str, size: f32, weight: u16) {
         self.ensure_group();
+        let size = nativeview_text::sanitize_font_size(size);
         let height = (size * 1.2).min(self.height());
         let rect = LayoutRect {
             x: 0.0,
@@ -203,6 +196,7 @@ impl<'a> SvgPainter<'a> {
         {
             return;
         }
+        let radius = sanitize_coord(radius);
         let (cx, cy) = (self.width() * 0.5, self.height() * 0.5);
         self.write_body(|out| {
             out.push_str("<circle fill=\"none\" cx=\"");
@@ -280,21 +274,7 @@ impl<'a> SvgPainter<'a> {
 
     /// Emits a filled axis-aligned rectangle `(x, y, w, h)` in node-local coordinates.
     pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: ColorRgba) {
-        if color.a == 0 || !all_finite(&[x, y, w, h]) || w <= 0.0 || h <= 0.0 {
-            return;
-        }
-        self.ensure_group();
-        self.body.push_str("<rect x=\"");
-        write_num(self.body, x);
-        self.body.push_str("\" y=\"");
-        write_num(self.body, y);
-        self.body.push_str("\" width=\"");
-        write_num(self.body, w);
-        self.body.push_str("\" height=\"");
-        write_num(self.body, h);
-        self.body.push('"');
-        write_fill_attrs(self.body, color);
-        self.body.push_str("/>");
+        self.fill_rounded_rect(x, y, w, h, 0.0, color);
     }
 
     /// Emits a filled rounded rectangle `(x, y, w, h, radius)` in node-local coordinates.
@@ -447,5 +427,34 @@ mod tests {
                 assert!(!p.has_area());
             }
         }
+    }
+
+    #[test]
+    fn trusted_fragment_and_title_text_use_only_xml_characters() {
+        let mut buffers = crate::SvgDocumentBuffers::default();
+        let world=LayoutRect{x:0.,y:0.,width:30.,height:20.};
+        let mut p = SvgPainter::new(&mut buffers,None,world,0.,ColorRgba::WHITE,false,false);
+        let label="<&>\"' \t\n]]><!-- سلام";
+        p.title(&format!("{label}\0\u{1f}\u{fffe}\u{ffff}"));
+        p.write_body_with_prefix(|out,_|out.push_str("<text>a\0\u{fffe}b</text>"));
+        p.write_body(|out|out.push_str("<desc>c\u{1a}d</desc>"));
+        p.emit_raw_def_once(42,|out|out.push_str("<pattern id=\"x\"><desc>y\u{ffff}z</desc></pattern>"));
+        p.finish();
+        let mut svg=String::new();
+        buffers.finish_into(30.,20.,None,false,&mut svg);
+        let doc = usvg::roxmltree::Document::parse(&svg).expect("well-formed XML");
+        assert_eq!(doc.descendants().find(|n|n.has_tag_name("title")).unwrap().text(),Some(label));
+        for text in ["ab","cd","yz"] {assert!(doc.descendants().any(|n|n.text()==Some(text)),"{svg}");}
+    }
+
+    #[test]
+    fn invalid_radius_and_huge_gauge_values_have_finite_consistent_geometry() {
+        let mut buffers = crate::SvgDocumentBuffers::default();
+        let world=LayoutRect{x:0.,y:0.,width:30.,height:20.};
+        let mut p = SvgPainter::new(&mut buffers,None,world,f32::NAN,ColorRgba::WHITE,false,false);
+        assert_eq!(p.radius(),0.);
+        p.stroke_ring(f32::MAX, 1., 0.5, ColorRgba::WHITE);
+        p.finish();
+        assert!(!buffers.body.contains("stroke-dasharray=\"0 0\""));
     }
 }

@@ -191,3 +191,34 @@ fn warm_reexport_with_text_allocates_zero_heap_bytes() {
         "warm re-export with text must perform 0 heap allocations, got {stats:?}"
     );
 }
+
+#[test]
+fn warm_masks_and_directional_groups_reuse_storage_for_long_prefixes() {
+    use nativeview_backend_svg::{SvgDocumentBuffers, SvgReplaySink};
+    use nativeview_engine::LayoutRect;
+    use nativeview_compositor::ReplaySink;
+    use nativeview_tables::tables::MaskImage;
+
+    let mut buffers=SvgDocumentBuffers::new();
+    buffers.set_id_prefix(&"long-prefix".repeat(12));
+    let rect=LayoutRect{x:1.,y:2.,width:50.,height:40.};
+    let stages=FilterList::from([Filter::Blur(1.),Filter::DirectionalBlur{angle:37.,blur:4.},Filter::Saturate(0.5)]).lower();
+    let mask=MaskImage::linear(45.,[GradientStop::new(0.,ColorRgba::WHITE),GradientStop::new(1.,ColorRgba::TRANSPARENT)]);
+    let mut render=|out:&mut String| {
+        buffers.clear();
+        let mut s=SvgReplaySink::new(&mut buffers,1.);
+        s.push_mask_layer(rect,&mask);
+        s.push_filter(&stages);
+        s.paint_backdrop(rect,ColorRgba::WHITE);
+        s.pop_filter();
+        s.pop_mask_layer();
+        out.clear();
+        buffers.finish_into(100.,100.,None,false,out);
+    };
+    let mut out=String::new();
+    render(&mut out);
+    let expected=out.clone();
+    let (_,stats)=measure_allocs(||render(&mut out));
+    assert_eq!(out,expected);
+    assert_eq!(stats.allocs,0,"{stats:?}");
+}

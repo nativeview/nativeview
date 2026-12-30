@@ -16,6 +16,11 @@ impl<L: StoreLayoutEngine> StoreBackend for SvgBackend<L> {
     }
 
     fn set_viewport(&mut self, _surface_id: SurfaceId, viewport: Viewport) {
+        let viewport = Viewport {
+            width: crate::paint::writer::viewport_edge(viewport.width),
+            height: crate::paint::writer::viewport_edge(viewport.height),
+            scale_factor: nativeview_compositor::sanitize_scale(nativeview_layout::sanitize_scale_factor(viewport.scale_factor)),
+        };
         self.viewport = viewport;
         if self.layout_scene.set_viewport(viewport) {
             self.viewport_dirty = true;

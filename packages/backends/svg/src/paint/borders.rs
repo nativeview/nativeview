@@ -15,7 +15,7 @@ use nativeview_tables::tables::{
 use super::defs::DefRegistry;
 use super::primitives::{paint_border_rrect, paint_border_shape};
 use super::writer::{
-    safe_radius, write_box_shape_subpath, write_fill_attrs, write_num, write_rrect_element_open,
+    safe_radius, write_box_shape_subpath, write_num, write_rrect_element_open,
     write_stroke_attrs,
 };
 
@@ -250,15 +250,13 @@ pub(crate) fn paint_border_shape_styled(
         }
         BorderStyle::Dashed | BorderStyle::Dotted => {
             let mid_inset = inset_px + 0.5 * width;
-            let mut d = String::new();
-            let mut first = true;
-            write_box_shape_subpath(&mut d, rect, shape, mid_inset, &mut first);
-            if d.is_empty() {
+            let mark = out.len();
+            out.push_str(r#"<path d=""#);
+            if !write_box_shape_subpath(out, rect, shape, mid_inset, &mut true) {
+                out.truncate(mark);
                 return;
             }
             let perimeter = shape_inset_perimeter(shape, rect.width, rect.height, mid_inset);
-            out.push_str(r#"<path d=""#);
-            out.push_str(&d);
             out.push_str(r#"" fill="none""#);
             write_stroke_attrs(out, color);
             out.push_str(r#" stroke-width=""#);
@@ -282,68 +280,55 @@ pub(crate) fn paint_box_borders(
     if !rect.is_finite_non_empty() || !borders.has_visible_border() {
         return;
     }
-    let s0 = borders.sides[0];
-    if borders.sides[1] == s0 && borders.sides[2] == s0 && borders.sides[3] == s0 {
-        let col = ColorRgba::from(s0.color);
-        if let Some(sh) = shape.filter(|s| !s.is_none()) {
-            paint_border_shape_styled(
-                defs, out, rect, sh, s0.width, 0.0, col, s0.style, borders.dash,
-            );
-        } else {
-            paint_border_rrect_styled(
-                out, rect, radius, s0.width, col, curve, s0.style, borders.dash,
-            );
-        }
-        return;
-    }
-    let [wt, wr, wb, wl] =
-        borders.sides.map(|s| if s.style == BorderStyle::None { 0.0 } else { s.width });
-    let x0 = rect.x;
-    let y0 = rect.y;
-    let x1 = rect.x + rect.width;
-    let y1 = rect.y + rect.height;
-    let ix0 = (x0 + wl).min(x1);
-    let ix1 = (x1 - wr).max(x0);
-    let iy0 = (y0 + wt).min(y1);
-    let iy1 = (y1 - wb).max(y0);
+    let shape = shape.filter(|s| !s.is_none());
+    let uniform = borders.is_uniform_border();
+    let widths = borders.sides.map(|s| if s.style == BorderStyle::None { 0. } else { safe_radius(s.width) });
+    let (x, y, w, h) = (rect.x, rect.y, rect.width, rect.height);
+    let corners = [(x,y), (x+w,y), (x+w,y+h), (x,y+h)];
+    // Extend each shared miter along the ratio of adjacent widths until it reaches
+    // a midline. The wedge includes the curved part of each side beyond its straight band.
+    let miter = |i: usize| {
+        let dx = widths[if i == 0 || i == 3 { 3 } else { 1 }];
+        let dy = widths[if i < 2 { 0 } else { 2 }];
+        let k = (dx / w).max(dy / h);
+        let (x, y) = corners[i];
+        if k <= 0.0 { return (x, y); }
+        let sx = if i == 0 || i == 3 { 0.5 } else { -0.5 };
+        let sy = if i < 2 { 0.5 } else { -0.5 };
+        (x + sx * dx / k, y + sy * dy / k)
+    };
 
-    for (idx, side) in borders.sides.iter().enumerate() {
-        if side.width <= 0.0 || side.color.a() == 0 || side.style == BorderStyle::None {
+    for (i, side) in borders.sides.iter().enumerate() {
+        let width = widths[i];
+        if width == 0. || side.color.a() == 0 {
             continue;
         }
-        let col = ColorRgba::from(side.color);
-        match side.style {
-            BorderStyle::Solid => {
-                let pts: [(f32, f32); 4] = match idx {
-                    0 => [(x0, y0), (x1, y0), (ix1, iy0), (ix0, iy0)],
-                    1 => [(x1, y0), (x1, y1), (ix1, iy1), (ix1, iy0)],
-                    2 => [(x1, y1), (x0, y1), (ix0, iy1), (ix1, iy1)],
-                    _ => [(x0, y1), (x0, y0), (ix0, iy0), (ix0, iy1)],
-                };
-                out.push_str(r#"<polygon points=""#);
-                for (k, (px, py)) in pts.iter().enumerate() {
-                    if k > 0 {
-                        out.push(' ');
-                    }
-                    write_num(out, *px);
-                    out.push(',');
-                    write_num(out, *py);
+        if !uniform {
+            let j = (i+1) % 4;
+            let clip = defs.intern(super::defs::DefKind::Clip, "<clipPath", |out| {
+                out.push_str("><path d=\"M");
+                for (x,y) in [corners[i], corners[j], miter(j), miter(i)] {
+                    write_num(out, x);
+                    out.push(' ');
+                    write_num(out, y);
+                    out.push(' ');
                 }
-                out.push('"');
-                write_fill_attrs(out, col);
-                out.push_str("/>");
-            }
-            BorderStyle::Double => {
-                let band = (side.width / 3.0).max(0.5);
-                for off in [band * 0.5, side.width - band * 0.5] {
-                    emit_side_line(out, rect, idx, off, band, col, BorderStyle::Solid, None);
-                }
-            }
-            BorderStyle::Dashed | BorderStyle::Dotted => {
-                emit_side_line(out, rect, idx, side.width * 0.5, side.width, col, side.style, borders.dash);
-            }
-            BorderStyle::None => {}
+                out.push_str("Z\"/></clipPath>");
+            });
+            out.push_str("<g clip-path=\"");
+            clip.write_url(defs.id_prefix(), out);
+            out.push_str("\">");
         }
+        let color = ColorRgba::from(side.color);
+        if let Some(sh) = shape {
+            paint_border_shape_styled(defs, out, rect, sh, width, 0.0, color, side.style, borders.dash);
+        } else if !uniform && safe_radius(radius) <= 0.01 && matches!(side.style,BorderStyle::Dashed|BorderStyle::Dotted) {
+            emit_side_line(out, rect, i, width * 0.5, width, color, side.style, borders.dash);
+        } else {
+            paint_border_rrect_styled(out, rect, radius, width, color, curve, side.style, borders.dash);
+        }
+        if uniform { break; }
+        out.push_str("</g>");
     }
 }
 
@@ -361,8 +346,8 @@ fn emit_side_line(
     let (lx1, ly1, lx2, ly2, len) = match idx {
         0 => (rect.x, rect.y + offset, rect.x + rect.width, rect.y + offset, rect.width),
         1 => (rect.x + rect.width - offset, rect.y, rect.x + rect.width - offset, rect.y + rect.height, rect.height),
-        2 => (rect.x, rect.y + rect.height - offset, rect.x + rect.width, rect.y + rect.height - offset, rect.width),
-        _ => (rect.x + offset, rect.y, rect.x + offset, rect.y + rect.height, rect.height),
+        2 => (rect.x + rect.width, rect.y + rect.height - offset, rect.x, rect.y + rect.height - offset, rect.width),
+        _ => (rect.x + offset, rect.y + rect.height, rect.x + offset, rect.y, rect.height),
     };
     out.push_str(r#"<line x1=""#);
     write_num(out, lx1);

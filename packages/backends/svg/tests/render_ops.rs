@@ -19,6 +19,10 @@ use nativeview_tables::tables::{
     Typography, Visual,
 };
 
+fn set_size(backend: &mut SvgBackend, width: f32, height: f32) {
+    backend.set_viewport(SurfaceId::ROOT, Viewport {width, height, scale_factor: 1.0});
+}
+
 fn assert_svg_valid_and_github_safe(svg: &str) {
     assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
     assert!(svg.ends_with("</svg>"));
@@ -144,14 +148,7 @@ fn golden_squircle_card_gradients_and_shadows() {
     }
 
     let mut backend = SvgBackend::new();
-    backend.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 320.0,
-            height: 180.0,
-            scale_factor: 1.0,
-        },
-    );
+    set_size(&mut backend, 320.0, 180.0);
     backend.commit(&store, &changes).expect("commit");
     let svg = backend.export_svg_with_options(
         &store,
@@ -208,14 +205,7 @@ fn golden_transforms_opacity_filters_and_box_shape() {
     }
 
     let mut backend = SvgBackend::new();
-    backend.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 240.0,
-            height: 140.0,
-            scale_factor: 1.0,
-        },
-    );
+    set_size(&mut backend, 240.0, 140.0);
     backend.commit(&store, &changes).expect("commit");
     let svg = backend.export_svg(&store);
     check_svg_golden("shape_filter_transform", &svg);
@@ -330,14 +320,7 @@ fn deduplicates_identical_gradients_and_filters_across_tiles() {
     }
 
     let mut backend = SvgBackend::new();
-    backend.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 300.0,
-            height: 100.0,
-            scale_factor: 1.0,
-        },
-    );
+    set_size(&mut backend, 300.0, 100.0);
     backend.commit(&store, &changes).expect("commit");
     let svg = backend.export_svg(&store);
     assert_svg_valid_and_github_safe(&svg);
@@ -426,14 +409,7 @@ fn golden_vector_text_and_rich_paragraph() {
 
     let engine = nativeview_export_fonts::bundled_export_text_engine();
     let mut backend = SvgBackend::with_text_engine(engine);
-    backend.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 320.0,
-            height: 120.0,
-            scale_factor: 1.0,
-        },
-    );
+    set_size(&mut backend, 320.0, 120.0);
     backend.commit(&store, &changes).expect("commit");
     let svg = backend.export_svg_with_options(
         &store,
@@ -516,14 +492,7 @@ fn id_prefix_scopes_all_defs_and_prevents_inline_collisions() {
 
     let engine = nativeview_export_fonts::bundled_export_text_engine();
     let mut backend = SvgBackend::with_text_engine(engine);
-    backend.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 200.0,
-            height: 80.0,
-            scale_factor: 1.0,
-        },
-    );
+    set_size(&mut backend, 200.0, 80.0);
 
     let (store_a, changes_a) = build_scene(Rgba::rgb(12, 16, 24), "Dark");
     backend.commit(&store_a, &changes_a).expect("commit a");
@@ -601,14 +570,7 @@ fn explicit_wght_variation_deduplicates_glyph_outlines_across_font_weights() {
 
     let engine = nativeview_export_fonts::bundled_export_text_engine();
     let mut backend = SvgBackend::with_text_engine(engine);
-    backend.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 240.0,
-            height: 60.0,
-            scale_factor: 1.0,
-        },
-    );
+    set_size(&mut backend, 240.0, 60.0);
     backend.commit(&store, &changes).expect("commit");
     let svg = backend.export_svg(&store);
     assert_svg_valid_and_github_safe(&svg);
@@ -649,14 +611,7 @@ fn small_glow_shadow_switches_to_user_space_on_use_filter_region() {
     }
 
     let mut backend = SvgBackend::new();
-    backend.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 120.0,
-            height: 120.0,
-            scale_factor: 1.0,
-        },
-    );
+    set_size(&mut backend, 120.0, 120.0);
     backend.commit(&store, &changes).expect("commit");
     let svg = backend.export_svg(&store);
     assert_svg_valid_and_github_safe(&svg);
