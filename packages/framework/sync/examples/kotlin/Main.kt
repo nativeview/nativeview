@@ -27,8 +27,9 @@ private class LocalSyncTransport : NvTransport {
         val w = WireCodec.Writer()
         return when (methodId) {
             SyncDirectConstants.METHOD_CREATE_ROOM -> {
-                r.readStr()
-                r.readU64()
+                if (WireCodec.decodeRawStr(request).isEmpty()) {
+                    throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty room name")
+                }
                 w.putU64(++nextRoom)
                 w.toByteArray()
             }
@@ -93,19 +94,21 @@ private class LocalSyncTransport : NvTransport {
 
 fun main() {
     NvServiceRegistry.setDefaultTransport(LocalSyncTransport())
-
-    // #region quickstart
-    SyncClient().use { sync ->
-        sync.createRoom("design-review").use { room ->
-            sync.setLww(room, "doc.title", SyncValue.Text("Launch Plan"), 1_000L)
-            val title = sync.getLww(room, "doc.title")
-            check(title == SyncValue.Text("Launch Plan"))
-
-            sync.counterIncrement(room, "votes", 3L)
-            check(sync.counterValue(room, "votes") == 3L)
+    try {
+        // #region quickstart
+        val (title, votes) = SyncClient().use { sync ->
+            sync.createRoom("design-review").use { room ->
+                sync.setLww(room, "doc.title", SyncValue.Text("Launch Plan"), 1_000L)
+                sync.counterIncrement(room, "votes", 3L)
+                sync.getLww(room, "doc.title") to sync.counterValue(room, "votes")
+            }
         }
-    }
-    // #endregion quickstart
+        // #endregion quickstart
 
-    println("Kotlin SyncClient example passed")
+        check(title == SyncValue.Text("Launch Plan"))
+        check(votes == 3L)
+        println("Kotlin SyncClient example passed")
+    } finally {
+        NvServiceRegistry.clear()
+    }
 }

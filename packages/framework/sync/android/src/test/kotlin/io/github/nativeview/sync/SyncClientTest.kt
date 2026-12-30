@@ -62,7 +62,7 @@ private class LoopbackSyncTransport : NvTransport {
     private val listeners = CopyOnWriteArrayList<NvTransport.EventListener>()
     private val values = LinkedHashMap<String, SyncValue>()
     private var nextRoom = 1L
-    private val rooms = HashSet<Long>()
+    val rooms = mutableMapOf<Long, String>()
 
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         if (serviceId != SyncDirectConstants.SERVICE_ID) {
@@ -70,19 +70,19 @@ private class LoopbackSyncTransport : NvTransport {
         }
         return when (methodId) {
             SyncDirectConstants.METHOD_CREATE_ROOM -> {
-                val r = WireCodec.Reader(request)
-                r.readStr()
-                r.readU64()
-                r.requireEnd()
+                val name = WireCodec.decodeRawStr(request)
+                if (name.isEmpty()) {
+                    throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty room name")
+                }
                 val id = nextRoom++
-                rooms.add(id)
+                rooms[id] = name
                 WireCodec.Writer().apply { putU64(id) }.toByteArray()
             }
             SyncDirectConstants.METHOD_DESTROY_ROOM -> {
                 val r = WireCodec.Reader(request)
                 val id = r.readU64()
                 r.requireEnd()
-                if (!rooms.remove(id)) {
+                if (rooms.remove(id) == null) {
                     throw DirectException(WireCodec.ModStatus.NULL_HANDLE.code, "closed")
                 }
                 ByteArray(0)
@@ -156,7 +156,8 @@ private suspend fun letCollectorsRun() = repeat(8) { yield() }
 class SyncClientTest {
     @Test
     fun syncClientWireCodecAndEventFlowRoundTrip(): Unit = runBlocking {
-        SyncClient(LoopbackSyncTransport()).use { client ->
+        val transport = LoopbackSyncTransport()
+        SyncClient(transport).use { client ->
             val ev1 = async {
                 withTimeout(5_000) { client.docChanged.take(2).toList() }
             }
@@ -165,7 +166,11 @@ class SyncClientTest {
             }
             letCollectorsRun()
 
-            client.createRoom("design-review").use { room ->
+            assertThrows(DirectException::class.java) { client.createRoom("") }
+            assertEquals(0, client.liveRoomCount())
+            val name = "design-review-東京"
+            client.createRoom(name).use { room ->
+                assertEquals(name, transport.rooms.values.single())
                 assertEquals(1, client.liveRoomCount())
                 val vText: SyncValue = SyncValue.Text("Launch Plan")
                 val vBytes: SyncValue = SyncValue.Bytes(byteArrayOf(1, 2, 3))
