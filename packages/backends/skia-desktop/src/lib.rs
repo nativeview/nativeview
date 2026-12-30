@@ -122,7 +122,7 @@ use nativeview_abi::{
 use nativeview_backend_skia::gpu::GpuBackendKind;
 use nativeview_backend_skia::PixelBuffer;
 use nativeview_engine::loader::LoaderError;
-use nativeview_engine::{BackendError, Frame0Cache, Frame0Miss, PersistenceError};
+use nativeview_engine::{BackendError, Frame0Cache, Frame0Miss, PersistenceError, Viewport};
 use nativeview_interop::AppPresence;
 use nativeview_layout::{DynLayoutEngine, TaffyStoreLayout};
 
@@ -135,7 +135,7 @@ pub use app_adapters::{
     run_reactive_app_with_bridge, ReactiveSkiaApp, RuntimeAppDesktopBridge,
 };
 pub use app_headless::{
-    crop_rect_rgba, has_non_uniform_pixels, press_test_id, render_node_interior,
+    crop_rect_rgba, dispatch_layout_events, has_non_uniform_pixels, press_test_id, render_node_interior,
     render_surface_rgba, run_showcase_cli, HeadlessRgbaFrame,
 };
 pub use debug_overlay::{
@@ -460,6 +460,9 @@ pub trait DesktopApp {
     /// Updates the host's ambient OS [`ColorScheme`] (`Light` / `Dark`) on this app.
     /// Returns `true` when the active scheme changed and the session should re-render.
     fn set_color_scheme(&mut self, _scheme: ColorScheme) -> bool { false }
+    /// Applies the initial logical [`Viewport`] before Frame 0 for in-process apps that consume
+    /// viewport layout events (`SizeClass`, `ContainerSize`).
+    fn apply_initial_viewport(&mut self, _surface_id: SurfaceId, _viewport: Viewport) {}
     /// Synchronizes an in-process desktop session's active text measurer into the app.
     fn set_host_text_measurer(&mut self, _measurer: Option<nativeview_engine::HostTextMeasurer>) {}
     /// Returns where each of `nodes` comes from, with the places of its fields when `fields` is set.

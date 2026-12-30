@@ -24,6 +24,7 @@ struct ResizeAndPass1App {
     dirty: bool,
     mount_b_on_a_layout: bool,
     dirty_on_a_resize: bool,
+    handles_viewport: bool,
     render_count: u32,
     seen_layouts: Vec<(NodeId, f32, f32)>,
 }
@@ -45,6 +46,7 @@ impl ResizeAndPass1App {
                 .width(Length::percent(50.0))
                 .height(Length::points(40.0))
                 .listeners(EventSet::one(LayoutEvent::Layout));
+            tx.set(a, nativeview_tables::tables::Visual::BACKGROUND, nativeview_store::Rgba::rgb(255, 0, 0));
             tx.set_children(NodeId::ROOT, &[a]);
             tx.commit_into(&mut changes);
             a
@@ -62,6 +64,7 @@ impl ResizeAndPass1App {
             dirty: true,
             mount_b_on_a_layout,
             dirty_on_a_resize,
+            handles_viewport: false,
             render_count: 0,
             seen_layouts: Vec::new(),
         }
@@ -87,6 +90,7 @@ impl DesktopApp for ResizeAndPass1App {
         for ev in events.iter() {
             if ev.layout_event() == Some(LayoutEvent::Layout) {
                 let id = ev.node();
+                if ev.is_viewport() && self.handles_viewport { handled = true; }
                 if id != NodeId::ROOT {
                     self.seen_layouts.push((id, ev.width(), ev.height()));
                 }
@@ -119,8 +123,6 @@ impl DesktopApp for ResizeAndPass1App {
                 }
             }
         }
-        // Deliberately ignore ROOT viewport resize events (`handled == false`) to exercise the
-        // empty-delta relayout branch of `DesktopSession::resize`.
         handled
     }
 
@@ -217,4 +219,145 @@ fn pass_one_mounted_layout_observer_receives_initial_layout_event() {
         "pass 1 must deliver initial LayoutEvent::Layout to newly mounted child_b: {:?}",
         session.app().seen_layouts
     );
+}
+
+#[test]
+fn headless_layout_observers_receive_each_changed_rect_once() {
+    use nativeview_backend_skia::SkiaBackend;
+    use nativeview_backend_skia_desktop::{dispatch_layout_events, render_surface_rgba};
+    use nativeview_view::{Node, ReactiveSurface};
+    use std::{cell::RefCell, rc::Rc};
+
+    let widths = Rc::new(RefCell::new(Vec::new()));
+    let seen = widths.clone();
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        Node::new().width(Length::percent(100.0)).height(Length::points(20.0))
+            .on_layout(move |cx| seen.borrow_mut().push(cx.event().width()))
+    });
+    let mut backend = SkiaBackend::new();
+    for (frame, width) in [(1, 120), (2, 240), (3, 240)] {
+        render_surface_rgba(&mut surface, &mut backend, FrameId(frame), width, 40, ColorRgba::TRANSPARENT).unwrap();
+        dispatch_layout_events(&mut surface, &mut backend);
+    }
+    assert_eq!(*widths.borrow(), [120.0, 240.0]);
+}
+
+#[test]
+fn live_resize_after_idle_repaints_even_if_handled_viewport_yields_no_frame() {
+    use nativeview_backend_skia::gpu::SkiaCanvasRenderer;
+    use nativeview_backend_skia_desktop::session::OffscreenMode;
+
+    let mut app = ResizeAndPass1App::new(false, false);
+    app.handles_viewport = true;
+    let mut session = DesktopSession::new(
+        app, SurfaceId::ROOT, Viewport { width: 420.0, height: 100.0, scale_factor: 1.0 },
+        ColorRgba::rgb(0, 0, 0), false,
+    );
+    let renderer = SkiaCanvasRenderer::new();
+    session.set_offscreen_mode(OffscreenMode::CpuOnly);
+    session.ingest_frame().unwrap();
+    session.ingest_frame().unwrap(); // Idle, no pending wire frame.
+    for (width, scale) in [(1040, 1.0), (420, 1.0), (840, 2.0), (2100, 2.0), (500, 1.25)] {
+        session.resize(width, 100, scale).unwrap();
+        let mut pixels = vec![0; width as usize * 100];
+        session.present_to_softbuffer_pixels(&renderer, &mut pixels, width, 100, None).unwrap();
+        let mid = width as usize / 2;
+        assert_eq!(pixels[mid - 1] & 0xFF_FFFF, 0xFF_0000, "red up to {mid}");
+        assert_eq!(pixels[mid] & 0xFF_FFFF, 0, "clear from {mid}");
+    }
+    assert_eq!(session.app().render_count, 1);
+}
+
+#[test]
+fn minimize_preserves_last_drawable_extent_until_restore() {
+    let mut session = DesktopSession::new(
+        ResizeAndPass1App::new(false, false), SurfaceId::ROOT,
+        Viewport { width: 420.0, height: 100.0, scale_factor: 1.0 },
+        ColorRgba::TRANSPARENT, false,
+    );
+    session.ingest_frame().unwrap();
+    for (w, h) in [(0, 0), (0, 100), (420, 0)] {
+        session.resize(w, h, 2.0).unwrap();
+        assert_eq!(session.physical_size(), (420, 100));
+        assert_eq!(session.viewport().scale_factor, 1.0);
+    }
+    session.resize(1800, 200, 2.0).unwrap();
+    assert_eq!(session.viewport().width, 900.0);
+}
+
+#[test]
+fn shared_signal_repaints_idle_cpu_frames_without_pointer_input() {
+    use nativeview_backend_skia::gpu::SkiaCanvasRenderer;
+    use nativeview_backend_skia_desktop::{ReactiveSkiaApp, session::OffscreenMode};
+    use nativeview_reactive::SharedSignal;
+    use nativeview_style::TypedStyle;
+    use nativeview_view::Node;
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+
+    let expanded = SharedSignal::new(false);
+    let source = expanded.clone();
+    let app = ReactiveSkiaApp::from_reactive_view(SurfaceId::ROOT, move || {
+        let open = source.subscribe();
+        Node::new().style(move || TypedStyle::new()
+            .width_px(if open.get() { 80.0 } else { 20.0 })
+            .height_px(30.0)
+            .bg(ColorRgba::rgb(255, 0, 0)))
+    });
+    let mut session = DesktopSession::new(
+        app, SurfaceId::ROOT, Viewport { width: 100.0, height: 40.0, scale_factor: 1.0 },
+        ColorRgba::BLACK, false,
+    );
+    let woken = Arc::new(AtomicBool::new(false));
+    let wake = woken.clone();
+    session.app_mut().install_wake_callback(Arc::new(move || wake.store(true, Ordering::Release)));
+    session.set_offscreen_mode(OffscreenMode::CpuOnly);
+    session.ingest_frame().unwrap();
+    let renderer = SkiaCanvasRenderer::new();
+    let mut pixels = vec![0; 4000];
+    for open in [true, false, true, false] {
+        assert!(!session.app_mut().poll_async_work());
+        woken.store(false, Ordering::Release);
+        expanded.set(open);
+        assert!(woken.load(Ordering::Acquire));
+        assert!(session.app_mut().poll_async_work());
+        session.ingest_frame().unwrap();
+        session.present_to_softbuffer_pixels(&renderer, &mut pixels, 100, 40, None).unwrap();
+        assert_eq!(pixels[50] & 0xFF_FFFF, if open { 0xFF_0000 } else { 0 });
+    }
+}
+
+#[test]
+fn desktop_session_applies_initial_viewport_traits_before_frame_zero() {
+    use nativeview_backend_skia_desktop::ReactiveSkiaApp;
+    use nativeview_interop::traits::{use_trait, ContainerSize, SizeClass};
+    use nativeview_view::Node;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let capture = Rc::clone(&seen);
+    let app = ReactiveSkiaApp::from_reactive_view(SurfaceId::ROOT, move || {
+        let cs = use_trait::<ContainerSize>();
+        let sc = use_trait::<SizeClass>();
+        capture.borrow_mut().push((cs.width, cs.height, sc));
+        Node::new()
+    });
+    let mut session = DesktopSession::new(
+        app,
+        SurfaceId::ROOT,
+        Viewport { width: 1280.0, height: 900.0, scale_factor: 1.0 },
+        ColorRgba::BLACK,
+        false,
+    );
+    // Invalid viewports must not clobber the valid initial viewport.
+    session.app_mut().apply_initial_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 0.0, height: 100.0, scale_factor: 1.0 },
+    );
+    session.app_mut().apply_initial_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: f32::NAN, height: 100.0, scale_factor: 1.0 },
+    );
+    session.ingest_frame().unwrap();
+    assert_eq!(seen.borrow().as_slice(), &[(1280.0, 900.0, SizeClass::Expanded)]);
 }

@@ -117,6 +117,15 @@ pub fn render_node_interior(
     crop_rect_rgba(&full, width, height, rect, inset_px)
 }
 
+/// Delivers changed layout observations after a headless root-surface commit.
+pub fn dispatch_layout_events(surface: &mut ReactiveSurface, backend: &mut SkiaBackend) {
+    let mut batch = EventBatchBuf::new();
+    backend.push_changed_layout_events(surface.store(), &Default::default(), SurfaceId::ROOT, TimestampUs::ZERO, &mut batch);
+    if !batch.is_empty() {
+        surface.dispatch_events(batch.as_validated());
+    }
+}
+
 /// Dispatches a synthetic press event to the UI node identified by `test_id`.
 pub fn press_test_id(surface: &mut ReactiveSurface, test_id: &str) -> Result<(), String> {
     let node = surface.store().get_by_test_id(test_id).map_err(|e| format!("missing node with test_id `{test_id}`: {e}"))?;

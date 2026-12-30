@@ -17,7 +17,7 @@ use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_tables::tables::{Scroll, ScrollAxes};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use crate::window::{DesktopSession, RuntimeAppDesktopBridge};
+use crate::window::{DesktopSession, RuntimeAppDesktopBridge, pump_async_until, wait_for_unmount};
 
 type KitchenSinkSession = DesktopSession<RuntimeAppDesktopBridge<ReactiveRuntimeApp>>;
 
@@ -144,24 +144,6 @@ pub(in crate::window) fn click_test_id(session: &mut KitchenSinkSession, tid: &s
     session
         .handle_click_logical(cx, cy)
         .expect("click test_id");
-}
-
-/// Drives async work the way a woken host loop does (poll + render) until `done` holds; real
-/// `nativeview-timer` delays (tooltip open/close) elapse in wall-clock time. Fails after 5 s without
-/// a frame, so an animation is not cut off when debug-build frames are slow, or after 60 s in all.
-pub(in crate::window) fn pump_async_until(session: &mut KitchenSinkSession, what: &str, done: impl Fn(&KitchenSinkSession) -> bool) {
-    let start = std::time::Instant::now();
-    let mut last_frame = start;
-    while !done(session) {
-        assert!(last_frame.elapsed().as_secs() < 5, "no frame for 5 s while waiting for {what}");
-        assert!(start.elapsed().as_secs() < 60, "timed out waiting for {what}");
-        if crate::window::DesktopApp::poll_async_work(session.app_mut()) {
-            session.render_and_rasterize().expect("async frame");
-            last_frame = std::time::Instant::now();
-        } else {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-    }
 }
 
 #[test]
@@ -396,10 +378,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
     session
         .handle_click_logical(8.0, 8.0)
         .expect("popover outside click");
-    assert!(
-        session.store().find_by_test_id("ks-popover-content").is_none(),
-        "outside click must light-dismiss Popover"
-    );
+    wait_for_unmount(&mut session, "ks-popover-content");
 
     // Tooltip hover opens top-layer bubble near trigger and pointer leave dismisses it.
     let (_, tip_rect) = ensure_visible_in_viewport(&mut session, "ks-tooltip-trigger");
@@ -424,9 +403,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
     session
         .handle_pointer_move_logical(8.0, 8.0)
         .expect("leave tooltip trigger");
-    pump_async_until(&mut session, "leaving Tooltip trigger to dismiss ks-tooltip-bubble", |s| {
-        s.store().find_by_test_id("ks-tooltip-bubble").is_none()
-    });
+    wait_for_unmount(&mut session, "ks-tooltip-bubble");
 
     // Open Dialog -> centered modal overlay with backdrop scrim:
     // 1. Clicking non-interactive interior padding keeps Dialog open.
@@ -470,10 +447,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
     session
         .handle_click_logical(nav_cx, nav_cy)
         .expect("dialog backdrop click over ks-nav-overview");
-    assert!(
-        session.store().find_by_test_id("ks-dialog").is_none(),
-        "backdrop click must dismiss modal Dialog cleanly"
-    );
+    wait_for_unmount(&mut session, "ks-dialog");
     assert!(
         session.store().find_by_test_id("section-overlays").is_some(),
         "Dialog backdrop must block clicks from activating underlying ks-nav-overview button"
@@ -511,9 +485,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
     session
         .handle_pointer_up_logical_ex(hx, hy + 360.0, 0, none)
         .expect("sheet handle up");
-    pump_async_until(&mut session, "BottomSheet close spring to unmount", |s| {
-        s.store().find_by_test_id("ks-bottom-sheet").is_none()
-    });
+    wait_for_unmount(&mut session, "ks-bottom-sheet");
 
     // -------------------------------------------------------------------------
     // 6. Top-Layer Portal Reparenting out of `overflow: hidden` (`ks-portal-clip-box`):
@@ -547,10 +519,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
             cpop_close_rect.y + cpop_close_rect.height * 0.5,
         )
         .expect("click escaped popover close button");
-    assert!(
-        session.store().find_by_test_id("ks-portal-clipped-popover-content").is_none(),
-        "clicking button inside escaped popover outside parent clip box must work"
-    );
+    wait_for_unmount(&mut session, "ks-portal-clipped-popover-content");
 
     // Modal Dialog declared inside `ks-portal-clip-box` escapes clip bounds & locks background scroll.
     let gallery_scroll_id =
@@ -603,10 +572,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
     session
         .handle_keyboard_input(&Key::Named(NamedKey::Escape), None, none)
         .expect("Escape closes clipped modal Dialog");
-    assert!(
-        session.store().find_by_test_id("ks-portal-clipped-dialog").is_none(),
-        "Escape must close clipped modal Dialog"
-    );
+    wait_for_unmount(&mut session, "ks-portal-clipped-dialog");
 
     // MANUAL Toast: non-blocking, stays open on outside click and Escape.
     click_test_id(&mut session, "ks-portal-clipped-toast-trigger");

@@ -83,7 +83,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
 
     fn queue_or_flush_reload_ack(&mut self, generation: u64, applied: bool, started: Instant) {
         let visible: Vec<WindowId> = self.windows.iter()
-            .filter(|(_, sw)| !sw.hibernated && !sw.occluded && !matches!(sw.presenter, WindowPresenter::Vacant))
+            .filter(|(_, sw)| sw.can_present() && !matches!(sw.presenter, WindowPresenter::Vacant))
             .map(|(&wid, _)| wid)
             .collect();
         let hr = self.hot_reload.as_ref();
@@ -388,7 +388,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 sw.sync_title();
                 sw.sync_ime_state();
                 sw.sync_a11y_state(false);
-                if sw.occluded || matches!(sw.presenter, WindowPresenter::Vacant) {
+                if !sw.can_present() || matches!(sw.presenter, WindowPresenter::Vacant) {
                     sw.session.app_mut().ack_presented_frame();
                 } else {
                     sw.request_redraw();

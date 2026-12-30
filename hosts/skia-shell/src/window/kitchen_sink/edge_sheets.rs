@@ -10,9 +10,9 @@ use nativeview_tables::TestIdExt;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::super::{
-    write_pixel_buffer_png, DesktopSession, DesktopSessionTestExt, RuntimeAppDesktopBridge,
+    pump_async_until, write_pixel_buffer_png, DesktopSession, DesktopSessionTestExt, RuntimeAppDesktopBridge,
 };
-use super::e2e::{click_test_id, ensure_visible_in_viewport, pump_async_until};
+use super::e2e::{click_test_id, ensure_visible_in_viewport};
 
 type Session = DesktopSession<RuntimeAppDesktopBridge<ReactiveRuntimeApp>>;
 

@@ -111,6 +111,30 @@ pub(crate) fn locale_to_host_event(locale: &LocaleSnapshot) -> DesktopHostEvent 
     }
 }
 
+/// Drives async work the way a woken host loop does (poll + render) until `done` holds; real
+/// `nativeview-timer` delays (tooltip open/close) elapse in wall-clock time. Fails after 5 s without
+/// a frame, so an animation is not cut off when debug-build frames are slow, or after 60 s in all.
+fn pump_async_until<A: DesktopApp>(session: &mut DesktopSession<A>, what: &str, done: impl Fn(&DesktopSession<A>) -> bool) {
+    let start = std::time::Instant::now();
+    let mut last_frame = start;
+    while !done(session) {
+        assert!(last_frame.elapsed().as_secs() < 5, "no frame for 5 s while waiting for {what}");
+        assert!(start.elapsed().as_secs() < 60, "timed out waiting for {what}");
+        if session.app_mut().poll_async_work() {
+            session.render_and_rasterize().expect("async frame");
+            last_frame = std::time::Instant::now();
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
+/// A logically closed overlay stays mounted through its exit animation.
+fn wait_for_unmount<A: DesktopApp>(session: &mut DesktopSession<A>, id: &str) {
+    use nativeview_tables::TestIdExt;
+    pump_async_until(session, id, |s| s.store().find_by_test_id(id).is_none());
+}
+
 pub(crate) trait DesktopSessionTestExt {
     fn attach_shell_capabilities(&mut self);
     fn attach_shell_capabilities_with_motion(&mut self, values: nativeview_motion::MotionValues);

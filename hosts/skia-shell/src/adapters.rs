@@ -293,21 +293,6 @@ impl DebugOverlayHost for SkiaInspectorOverlay {
 
 pub(crate) struct ClipboardTextExchange(pub(crate) FallbackClipboard<Arc<NativeClipboard>>);
 
-fn guess_paste_mime(path: &std::path::Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref() {
-        Some("png") => "image/png",
-        Some("jpg" | "jpeg") => "image/jpeg",
-        Some("gif") => "image/gif",
-        Some("webp") => "image/webp",
-        Some("svg") => "image/svg+xml",
-        Some("pdf") => "application/pdf",
-        Some("txt" | "md") => "text/plain",
-        Some("html" | "htm") => "text/html",
-        Some("json") => "application/json",
-        _ => "application/octet-stream",
-    }
-}
-
 impl ClipboardTextExchange {
     fn read_paste_snapshot_once(&self) -> (PasteClipboardSnapshot, bool) {
         use std::io::Read as _;
@@ -341,7 +326,7 @@ impl ClipboardTextExchange {
                 let Ok(meta) = file.metadata() else { continue };
                 if !meta.is_file() { continue; }
                 let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_owned();
-                let mime = guess_paste_mime(path).to_owned();
+                let mime = nativeview_engine::drag::infer_mime_from_path(path).to_owned();
                 let overhead = (NV_PASTE_FILE_HEADER_BYTES as usize)
                     .saturating_add(name.len())
                     .saturating_add(mime.len());

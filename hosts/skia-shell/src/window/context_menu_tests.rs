@@ -404,6 +404,8 @@ fn skia_shell_custom_context_menu_mouse_down_scrub_and_short_right_click() {
     let picked: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
     let picked_a = Arc::clone(&picked);
     let picked_b = Arc::clone(&picked);
+    let transitions = Arc::new(Mutex::new(Vec::new()));
+    let changes = Arc::clone(&transitions);
 
     let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
         let picked_a = Arc::clone(&picked_a);
@@ -419,6 +421,7 @@ fn skia_shell_custom_context_menu_mouse_down_scrub_and_short_right_click() {
             .child(
                 context_menu::Root::builder()
                     .presentation(PresentationPolicy::CUSTOM)
+                    .on_open_change(move |open| changes.lock().unwrap().push(open))
                     .children(AnyView::new((
                         context_menu::Trigger::builder()
                             .test_id("custom-cm-trigger")
@@ -500,9 +503,10 @@ fn skia_shell_custom_context_menu_mouse_down_scrub_and_short_right_click() {
         "short right-click must leave Custom menu open"
     );
 
-    // Close via Escape.
+    // The logical close precedes the exit animation and eventual unmount.
     let _ = host.session_mut().expect("session").handle_keydown("Escape", false, false, false, false).expect("esc");
-    assert!(host.session().expect("session").store().find_by_test_id("custom-item-b").is_none());
+    assert_eq!(*transitions.lock().unwrap(), [true, false]);
+    super::wait_for_unmount(host.session_mut().expect("session"), "custom-item-b");
 
     // 2. Continuous right button-down -> drag onto item B -> release activates item B and closes!
     let _ = host
@@ -517,9 +521,7 @@ fn skia_shell_custom_context_menu_mouse_down_scrub_and_short_right_click() {
         .session_mut().expect("session")
         .handle_pointer_up_logical_ex(bx, by, 2, ModifiersState::empty())
         .expect("scrub up");
+    assert_eq!(*transitions.lock().unwrap(), [true, false, true, false]);
     assert_eq!(*picked.lock().unwrap_or_else(|e| e.into_inner()), vec!["b"], "hold -> drag -> release must activate item B");
-    assert!(
-        host.session().expect("session").store().find_by_test_id("custom-item-b").is_none(),
-        "activating Custom menu item must close the menu"
-    );
+    super::wait_for_unmount(host.session_mut().expect("session"), "custom-item-b");
 }

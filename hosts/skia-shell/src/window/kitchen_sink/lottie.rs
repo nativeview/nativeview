@@ -5,6 +5,7 @@
 //! - Toggling **Reduced Motion** snaps cleanly to the poster frame with 0 Hz idle.
 //! - Playing **Once** at `2x` speed advances frames, fires `on_complete` (`Completed: 1`), and
 //!   returns to 0 Hz idle.
+//!
 //! Set `NV_KS_QA_DIR=<dir>` to save rendered PNGs for visual inspection.
 
 use std::time::Duration;

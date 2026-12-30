@@ -152,8 +152,14 @@ impl<A: DesktopApp> DesktopSession<A> {
         clear_color: ColorRgba,
         show_hud: bool,
     ) -> Self {
-        Self::new_with_layout(app, surface_id, viewport, clear_color, show_hud, LayoutEngineChoice::Taffy)
-            .expect("default Taffy layout engine")
+        Self::with_engine(app, surface_id, viewport, clear_color, show_hud, Box::new(nativeview_layout::TaffyStoreLayout::new()))
+    }
+
+    fn with_engine(
+        app: A, surface_id: SurfaceId, viewport: Viewport, clear_color: ColorRgba, show_hud: bool, layout: DynLayoutEngine,
+    ) -> Self {
+        let replica = new_shell_skia_replica_with_layout(surface_id, viewport, layout);
+        Self::from_parts(app, replica, PixelBuffer::new(0, 0), Vec::new(), surface_id, viewport, clear_color, show_hud)
     }
 
     /// Creates a new [`DesktopSession`] with an explicit [`LayoutEngineChoice`].
@@ -174,18 +180,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         bridge: Option<Arc<dyn DesktopHostBridge>>,
     ) -> Result<Self, DesktopHostError> {
         let layout = layout_choice.build_layout_engine_with(bridge.as_deref())?;
-        let replica = new_shell_skia_replica_with_layout(surface_id, viewport, layout);
-        let mut session = Self::from_parts(
-            app,
-            replica,
-            PixelBuffer::new(0, 0),
-            Vec::new(),
-            surface_id,
-            viewport,
-            clear_color,
-            show_hud,
-        )
-        .with_layout_choice(layout_choice);
+        let mut session = Self::with_engine(app, surface_id, viewport, clear_color, show_hud, layout)
+            .with_layout_choice(layout_choice);
         if let Some(b) = bridge {
             session.attach_host_bridge(b);
         }
@@ -307,6 +303,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             ));
         let _ = session.app.bind_tick_hooks(Some(session.app_tick_hooks.clone()));
         let _ = session.report_host_environment();
+        session.app.apply_initial_viewport(session.surface_id, session.viewport);
         session
     }
 
@@ -501,63 +498,44 @@ impl<A: DesktopApp> DesktopSession<A> {
         physical_height: u32,
         scale_factor: f32,
     ) -> Result<(), DesktopHostError> {
-        let pw = physical_width.max(1);
-        let ph = physical_height.max(1);
-        let scale = if scale_factor.is_finite() && scale_factor > 0.0 { scale_factor } else { 1.0 };
-        self.physical_size = (pw, ph);
+        // A minimized window has no drawable. Keep the last viewport until restore.
+        if physical_width == 0 || physical_height == 0 {
+            return Ok(());
+        }
+        let scale = nativeview_layout::sanitize_scale_factor(scale_factor);
+        self.physical_size = (physical_width, physical_height);
         self.viewport = Viewport {
-            width: pw as f32 / scale,
-            height: ph as f32 / scale,
+            width: physical_width as f32 / scale,
+            height: physical_height as f32 / scale,
             scale_factor: scale,
         };
-        self.replica
-            .backend_mut()
-            .set_viewport(self.surface_id, self.viewport);
-        if self.offscreen_mode == OffscreenMode::Lazy {
-            self.pixel_buffer.resize(pw, ph);
-        }
-        self.pixel_buffer_dirty = true;
-
-        let app_handled_resize = self.notify_viewport_resize();
-        self.a11y_needs_full_sync = true;
-
-        if app_handled_resize || self.last_frame_bytes.is_empty() {
-            self.render_and_rasterize()?;
-        } else {
-            self.replica.commit_changes(&ChangeSet::default())?;
-            if self.dispatch_changed_layout_events() {
-                self.ingest_frame()?;
-            }
-            self.rasterize_current();
-        }
-        Ok(())
+        self.commit_viewport(true)
     }
 
-    /// Updates only the logical-to-physical scale factor while preserving the current logical
-    /// viewport extent so interim `CursorMoved`, IME, and a11y coordinates stay aligned
-    /// between `ScaleFactorChanged` and the OS-applied `Resized` physical extent.
+    /// Preserves the logical viewport until the OS applies the new physical extent.
     pub fn set_scale_factor(&mut self, scale_factor: f32) -> Result<(), DesktopHostError> {
-        let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-            scale_factor
-        } else {
-            1.0
-        };
+        let scale = nativeview_layout::sanitize_scale_factor(scale_factor);
         if (self.viewport.scale_factor - scale).abs() <= f32::EPSILON {
             return Ok(());
         }
         self.viewport.scale_factor = scale;
-        self.replica
-            .backend_mut()
-            .set_viewport(self.surface_id, self.viewport);
+        self.commit_viewport(false)
+    }
+
+    fn commit_viewport(&mut self, resize: bool) -> Result<(), DesktopHostError> {
+        self.replica.backend_mut().set_viewport(self.surface_id, self.viewport);
         self.pixel_buffer_dirty = true;
         self.a11y_needs_full_sync = true;
-        self.replica.commit_changes(&ChangeSet::default())?;
-        if self.dispatch_changed_layout_events() {
-            self.ingest_frame()?;
+        // A handled viewport event can produce a clean frame (or an asynchronous pair reply).
+        // Only a real wire commit consumes the backend's pending viewport change.
+        let render = resize && (self.notify_viewport_resize() || self.last_frame_bytes.is_empty());
+        if !render || !self.ingest_frames()? {
+            self.replica.commit_changes(&ChangeSet::default())?;
+            if self.dispatch_changed_layout_events() {
+                self.ingest_frame()?;
+            }
         }
-        if self.offscreen_mode == OffscreenMode::Lazy {
-            self.rasterize_current();
-        }
+        self.rasterize_current();
         Ok(())
     }
 
@@ -565,6 +543,11 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// rasterizing an offscreen CPU/GPU `PixelBuffer`, running bounded multi-pass post-commit
     /// focus recovery and dynamic-height layout-feedback settle passes before returning.
     pub fn ingest_frame(&mut self) -> Result<(), DesktopHostError> {
+        self.ingest_frames().map(|_| ())
+    }
+
+    fn ingest_frames(&mut self) -> Result<bool, DesktopHostError> {
+        let mut committed = false;
         for pass in 0..MAX_INGEST_FEEDBACK_PASSES {
             let mut saw_queued = false;
             let mut frame_committed = false;
@@ -632,11 +615,12 @@ impl<A: DesktopApp> DesktopSession<A> {
                     self.pixel_buffer_dirty = true;
                 }
             }
+            committed |= frame_committed;
             if !self.dispatch_post_commit_events(pass, frame_committed) {
                 break;
             }
         }
-        Ok(())
+        Ok(committed)
     }
 
     /// Renders a frame (or drains ordered queued remote frames) into `SkiaBackend` and rasterizes.

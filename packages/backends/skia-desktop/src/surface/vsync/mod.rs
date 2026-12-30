@@ -31,16 +31,16 @@ use crate::DesktopApp;
 pub type VsyncPacerFactory =
     Box<dyn FnMut(WindowId, EventLoopProxy<HostWakeEvent>) -> Box<dyn VsyncPacer> + Send>;
 
-/// Deduplicates `window.request_redraw()` calls per window while visible until `RedrawRequested`
-/// resets the flag. Never arms `redraw_pending` while occluded.
+/// Explicit damage can still reach a covered macOS window. Visibility queries
+/// involve AppKit, so avoid them on the normal (unoccluded) path.
 #[inline]
-pub(crate) fn claim_redraw(redraw_pending: &mut bool, occluded: bool) -> bool {
-    if occluded || *redraw_pending {
-        false
-    } else {
-        *redraw_pending = true;
-        true
-    }
+pub(crate) fn drawable(occluded: bool, shown: impl FnOnce() -> bool) -> bool {
+    !occluded || (cfg!(target_os = "macos") && shown())
+}
+
+#[inline]
+pub(crate) fn claim_redraw(pending: &mut bool) -> bool {
+    !std::mem::replace(pending, true)
 }
 
 /// Converts a `winit` monitor refresh rate in millihertz into a per-frame [`Duration`].
@@ -386,15 +386,23 @@ mod tests {
     }
 
     #[test]
-    fn redraw_pending_deduplicates_and_resets_across_occlusion() {
+    fn explicit_damage_coalesces_while_covered_without_waking_vsync() {
+        let (manual, handle) = ManualVsyncPacer::new();
+        let mut pacer = WindowVsyncPacer::from_custom(Box::new(manual));
         let mut pending = false;
-        assert!(!claim_redraw(&mut pending, true));
-        assert!(!pending);
-        assert!(claim_redraw(&mut pending, false));
-        assert!(pending);
-        assert!(!claim_redraw(&mut pending, false));
-        pending = false;
-        assert!(claim_redraw(&mut pending, false));
+        let mut request = |covered, shown| drawable(covered, || shown) && claim_redraw(&mut pending);
+        assert!(!request(true, false)); // minimized
+        assert_eq!(request(true, true), cfg!(target_os = "macos"));
+        assert!(!request(true, true));
+        assert_eq!(request(false, true), !cfg!(target_os = "macos"));
+        assert!(!request(false, true));
+        pending = false; // RedrawRequested
+        assert!(claim_redraw(&mut pending));
+        for demand in [TickDemand::Idle, TickDemand::NextFrame, TickDemand::AfterMs(1)] {
+            let action = plan_window_pacing(demand, true, pending, &mut pacer, None, Instant::now(), 0, &mut None);
+            assert_eq!(action, PacingAction::Sleep);
+            assert!(!handle.is_active());
+        }
     }
 
     #[test]

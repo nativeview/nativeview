@@ -9,11 +9,13 @@ use std::time::{Duration, Instant};
 use nativeview_abi::{ColorRgba, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::Viewport;
-use nativeview_tables::tables::{OverlayFlags, OverlayLayer};
+use nativeview_tables::tables::{Accessibility, AriaTriState, OverlayFlags, OverlayLayer};
 use nativeview_tables::TestIdExt;
 
-use super::super::{write_pixel_buffer_png, DesktopSession, DesktopSessionTestExt, RuntimeAppDesktopBridge};
-use super::e2e::{click_test_id, ensure_visible_in_viewport, pump_async_until};
+use super::super::{
+    pump_async_until, wait_for_unmount, write_pixel_buffer_png, DesktopSession, RuntimeAppDesktopBridge,
+};
+use super::e2e::{click_test_id, ensure_visible_in_viewport};
 
 type Session = DesktopSession<RuntimeAppDesktopBridge<ReactiveRuntimeApp>>;
 
@@ -57,7 +59,7 @@ fn hover_card_is_a_reachable_hint_over_an_open_popover() {
     click_test_id(&mut s, "ks-popover-trigger");
     assert!(present(&s, "ks-popover-content"), "Popover opens");
 
-    let (_, trig) = ensure_visible_in_viewport(&mut s, "ks-hover-card-trigger");
+    let (trigger, trig) = ensure_visible_in_viewport(&mut s, "ks-hover-card-trigger");
     s.handle_pointer_move_logical(trig.x + trig.width * 0.5, trig.y + trig.height * 0.5)
         .expect("hover the HoverCard trigger");
     pump_async_until(&mut s, "the delayed HoverCard open", |s| present(s, "ks-hover-card-content"));
@@ -92,13 +94,12 @@ fn hover_card_is_a_reachable_hint_over_an_open_popover() {
     s.handle_pointer_move_logical(trig.x + trig.width * 0.5, trig.y + trig.height * 0.5)
         .expect("back on the trigger");
     pump_for(&mut s, 16);
-    let leave_at = Instant::now();
     s.handle_pointer_move_logical(trig.x + trig.width * 0.5, trig.y - 2.0).expect("leave upward");
     s.handle_pointer_move_logical(trig.x + trig.width * 0.5, trig.y - 30.0).expect("move away");
-    pump_async_until(&mut s, "the HoverCard close", |s| !present(s, "ks-hover-card-content"));
-    assert!(
-        leave_at.elapsed() < Duration::from_millis(150),
-        "moving away must close before the 160 ms grace, took {:?}",
-        leave_at.elapsed()
+    assert_eq!(
+        s.store().row::<Accessibility>(trigger).expanded(),
+        Some(AriaTriState::False),
+        "moving away closes on the pointer turn, before any grace timer fires"
     );
+    wait_for_unmount(&mut s, "ks-hover-card-content");
 }

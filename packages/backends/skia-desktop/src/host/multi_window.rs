@@ -135,11 +135,18 @@ pub struct SurfaceWindow<A: DesktopApp> {
 }
 
 impl<A: DesktopApp> SurfaceWindow<A> {
-    /// Requests an OS redraw at most once per frame while visible until `RedrawRequested` clears
-    /// `redraw_pending`.
+    // AppKit reports a covered window as occluded even while its backing store is
+    // visible to window capture. Pause vsync, but still present explicit invalidations.
+    pub(crate) fn can_present(&self) -> bool {
+        !self.hibernated && !self.recovery.suspended && crate::vsync::drawable(self.occluded, || {
+            self.window.is_visible() == Some(true) && self.window.is_minimized() == Some(false)
+        })
+    }
+
+    /// Coalesce explicit invalidations until winit delivers the next redraw.
     #[inline]
     pub(crate) fn request_redraw(&mut self) {
-        if !self.hibernated && crate::vsync::claim_redraw(&mut self.redraw_pending, self.occluded) {
+        if self.can_present() && crate::vsync::claim_redraw(&mut self.redraw_pending) {
             self.window.request_redraw();
         }
     }
@@ -201,7 +208,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
     }
 
     pub(crate) fn present_pixels(&mut self) -> bool {
-        if self.occluded || self.hibernated {
+        if !self.can_present() {
             return false;
         }
         let mut presented = false;

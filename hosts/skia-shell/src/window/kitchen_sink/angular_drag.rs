@@ -3,6 +3,7 @@
 //!   and spring rebound, detent ticks, and APG keyboard stepping.
 //! - Unbounded inertial spinner: high-velocity flick across `±180°`, VSync frame-clock inertial
 //!   coasting + detent settle, and `prefers-reduced-motion` instant snap.
+//!
 //! Set `NV_KS_QA_DIR=<dir>` to write rendered PNGs for visual inspection.
 
 use nativeview_abi::{ColorRgba, NodeId, SurfaceId, TimestampUs};
@@ -91,8 +92,7 @@ fn step_frames(session: &mut Session, sim_ms: &mut u64, frames: u32) {
 fn drag_arc(
     session: &mut Session,
     rect: LayoutRect,
-    start_deg: f32,
-    end_deg: f32,
+    (start_deg, end_deg): (f32, f32),
     steps: usize,
     step_ms: u64,
     sim_ms: &mut u64,
@@ -152,7 +152,7 @@ fn kitchen_sink_skia_angular_drag_bounded_rubber_band_and_inertial_spinner() {
 
     // 1. Drag bounded dial clockwise across ±180° (145° -> 455° overscroll) and hold.
     let (_, bounded_rect) = visual_rect(&s, "ks-angular-bounded-dial");
-    let last_over = drag_arc(&mut s, bounded_rect, 145.0, 455.0, 20, 4, &mut sim_ms, false);
+    let last_over = drag_arc(&mut s, bounded_rect, (145.0, 455.0), 20, 4, &mut sim_ms, false);
     s.render_and_rasterize().expect("overscroll rasterize");
     let over_readout = text_of(&s, "ks-angular-bounded-readout");
     assert_eq!(text_of(&s, "ks-angular-bounded-value"), "£100");
@@ -194,7 +194,7 @@ fn kitchen_sink_skia_angular_drag_bounded_rubber_band_and_inertial_spinner() {
 
     // 3. Flick unbounded inertial spinner across ±180° and verify coasting after release.
     let (_, spinner_rect) = visual_rect(&s, "ks-angular-spinner-dial");
-    let _ = drag_arc(&mut s, spinner_rect, 140.0, 260.0, 6, 8, &mut sim_ms, true);
+    let _ = drag_arc(&mut s, spinner_rect, (140.0, 260.0), 6, 8, &mut sim_ms, true);
     s.render_and_rasterize().expect("spinner release");
     let immediate = text_of(&s, "ks-angular-spinner-readout");
     step_frames(&mut s, &mut sim_ms, 90);
